@@ -1,0 +1,617 @@
+// SPDX-FileCopyrightText: TimsExperiments
+// SPDX-License-Identifier: AGPL-3.0-or-later
+/** Shared by the backup tests (backup_test.go's helpers): a planted root, backups of it, and crafted files. */
+import { Database } from "bun:sqlite"
+import { expect } from "bun:test"
+import { ConfigProvider, Effect } from "effect"
+import { createHash } from "node:crypto"
+import * as fs from "node:fs"
+import { dirname, join, relative, sep } from "node:path"
+import * as backup from "../../src/backup/backup.ts"
+import { type Done, stage } from "../../src/backup/backup.ts"
+import type { File, Manifest } from "../../src/backup/manifest.ts"
+import { decodeManifest, marshalManifestCompact } from "../../src/backup/manifest.ts"
+import type { Options } from "../../src/backup/options.ts"
+import { withReadOnly } from "../../src/backup/db.ts"
+import type { Report } from "../../src/backup/report.ts"
+import { pack as packTar, readAll, type TarHeader, TYPE_REG } from "../../src/backup/tar.ts"
+import { loadRoot } from "../../src/catalog/feed.ts"
+import { defaultConfig } from "../../src/conf/conf.ts"
+import { init, type Root } from "../../src/root/root.ts"
+import * as Store from "../../src/store/store.ts"
+import * as voices from "../../src/voices/voices.ts"
+import { resetEnv, tempDir, testEnv } from "../root/helpers.ts"
+import { readLine } from "./lines.ts"
+
+export { cleanUpAfterAll, resetEnv, tempDir, testEnv } from "../root/helpers.ts"
+
+// Every directory the effects read from the environment is temporary: the cache a private copy goes in too.
+resetEnv({ XDG_CACHE_HOME: tempDir(), TMPDIR: tempDir() })
+
+export const SECRET_HF = "hf_PLANTED_TOKEN_0001"
+export const SECRET_OTLP = "x-planted=planted-otlp-0000"
+export const SECRET_OIDC = "PLANTED_OIDC_0000"
+export const SECRET_SMTP = "PLANTED_SMTP_0004"
+export const SECRET_HEADER = "PLANTED_HEADER_0005"
+export const VOICE_ID = "voice-0123456789ab"
+export const ALL_SECRETS = [SECRET_HF, "planted-otlp-0000", SECRET_OIDC, SECRET_SMTP, SECRET_HEADER]
+
+const provided = <A, E>(e: Effect.Effect<A, E>) =>
+  e.pipe(Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: { ...testEnv } }))))
+
+/** Runs an effect with the test's environment: its success, or its failure as a value. */
+export const result = <A, E>(e: Effect.Effect<A, E>) => Effect.runPromise(Effect.result(provided(e)))
+
+export const ok = async <A, E>(e: Effect.Effect<A, E>): Promise<A> => {
+  const r = await result(e)
+  if (r._tag === "Failure") throw new Error(`failed: ${String(r.failure)}`, { cause: r.failure })
+  return r.success
+}
+
+export const fail = async <A, E>(e: Effect.Effect<A, E>): Promise<E> => {
+  const r = await result(e)
+  if (r._tag === "Success") throw new Error("succeeded")
+  return r.failure
+}
+
+/** The message of whatever failed. */
+export const text = (e: unknown): string => (e instanceof Error ? e.message : String(e))
+
+export const write = (path: string, body: string | Uint8Array) => {
+  fs.mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
+  fs.writeFileSync(path, body, { mode: 0o600 })
+}
+
+/** Runs statements on a database file directly, as the Go tests do with database/sql. */
+export const execOn = (path: string, ...statements: ReadonlyArray<string>) => {
+  // macOS's SQLite, which Bun uses there, is built defensive: sqlite_master can't be written, and Bun can't
+  // turn that off. The sqlite3 shell can, so a test that rewrites a definition goes through it.
+  const shell = Bun.which("sqlite3")
+  if (statements.some((s) => s.includes("writable_schema")) && shell !== null) {
+    const script = ".bail on\n.dbconfig defensive off\n" + statements.map((s) => s + ";\n").join("")
+    const out = Bun.spawnSync([shell, path], { stdin: new TextEncoder().encode(script), stdout: "ignore" })
+    if (out.exitCode !== 0) throw new Error(`sqlite3: ${out.stderr.toString()}`)
+    return
+  }
+  const db = new Database(path)
+  try {
+    for (const s of statements) db.run(s)
+  } finally {
+    db.close()
+  }
+}
+
+/** Opens a root's store for the length of f. */
+export const withStore = <A, E>(path: string, f: (st: Store.Store) => Effect.Effect<A, E>) =>
+  ok(Effect.acquireUseRelease(Store.open(path), f, (st) => Effect.ignore(st.close)))
+
+/**
+ * newRoot makes a root the way a person would have one: settings, a key, a backend, a catalog entry, a
+ * voice, sign-in, email, credentials, and things that must never travel.
+ */
+export const newRoot = async (parent: string): Promise<{ r: Root; secret: string }> => {
+  const r = await ok(init(join(parent, "root")))
+  const cat = await ok(loadRoot(r.dir))
+  const secret = await withStore(r.db, (st) =>
+    Effect.gen(function* () {
+      const cfg = defaultConfig(r.dir, 64, cat)
+      cfg.hfToken = SECRET_HF
+      cfg.otelHeaders = SECRET_OTLP
+      cfg.otelEndpoint = "https://otel.example.com"
+      cfg.gatewayHost = "0.0.0.0"
+      cfg.gatewayPort = 28300
+      cfg.port = 28301
+      cfg.sttPort = 28302
+      cfg.host = "0.0.0.0"
+      cfg.sttHost = "0.0.0.0"
+      yield* st.saveConfig(cfg)
+      const { raw } = yield* st.createAPIKey("kept", ["inference:chat"])
+      for (const stmt of [
+        `INSERT INTO auth_users (id, status, created_at, updated_at) VALUES ('user-1', 'active', 'x', 'x')`,
+        `INSERT INTO local_sessions (id, token_hash, created_at, last_seen_at, idle_expires_at, absolute_expires_at) VALUES ('s', 'PLANTED_SESSION', 1, 1, 1, 1)`,
+        `INSERT INTO local_login_links (token_hash, created_at, expires_at) VALUES ('PLANTED_LINK', 1, 1)`,
+        `INSERT INTO model_observed_memory (model_id, artifact_sha256, launch_shape, peak_bytes, method, observed_at) VALUES ('m', 'PLANTED_MEASURE', 's', 1, 'm', 'x')`
+      ]) {
+        yield* Effect.ignore(st.sql.unsafe(stmt))
+      }
+      const clip = new TextEncoder().encode("RIFF a planted voice recording")
+      const sum = createHash("sha256").update(clip).digest("hex")
+      yield* st.sql.unsafe(
+        `INSERT INTO tts_custom_voices (id, name, name_key, sha256, size_bytes, duration_ms, created_at, created_by, consent_statement, consent_attested_at)
+		VALUES (?, 'Mine', 'mine', ?, ?, 1000, 'x', 'x', 'x', 'x')`,
+        [VOICE_ID, sum, clip.length]
+      )
+      write(voices.path(r.dir, VOICE_ID) ?? "", clip)
+      return raw
+    })
+  )
+  write(
+    join(r.dir, "ui-access.json"),
+    `{"provider":{"kind":"direct","registrations":[
+		{"kind":"oidc","id":"google","name":"Google","issuer":"https://accounts.example.com","clientId":"cid","clientAuthentication":{"kind":"client-secret-basic","clientSecret":"${SECRET_OIDC}"}},
+		{"kind":"oidc","id":"public","name":"Public","issuer":"https://public.example.com","clientId":"cid2","clientAuthentication":{"kind":"none"}}
+	]},"origin":"https://localbase.example.com","permissions":["inference:chat"]}`
+  )
+  write(
+    join(r.dir, "email-delivery.json"),
+    `{"host":"smtp.example.com","port":587,"security":"starttls","authentication":{"kind":"password","username":"u","password":"${SECRET_SMTP}"},"from":"a@example.com"}`
+  )
+  write(
+    join(r.dir, "credentials", "auth-profiles.json"),
+    `{"profiles":[{"id":"vendor","origins":["https://vendor.example.com"],"headers":{"X-Api-Key":"${SECRET_HEADER}"}}]}`
+  )
+  write(
+    join(r.dir, "backends.d", "custom.json"),
+    `{"schema":"localbase.backend/v1","id":"custom","name":"Custom","engine":"fake-engine","adapter":"process-openai/v1","tasks":["chat"],"capabilities":[],"formats":["gguf"],"architectures":{"supported":["x"]},"platforms":[{"os":"darwin","arch":"arm64","accelerator":"cpu"}],"launch":{"command":"/bin/sh","args":["-c","run --port {port}"],"healthPath":"/health","memory":{"weightsFactor":1,"overheadGb":0,"assumption":"none"}}}`
+  )
+  write(
+    join(r.dir, "catalog.d", "my-model.json"),
+    JSON.stringify({
+      modelId: "my-model",
+      displayName: "Mine",
+      kind: "llm",
+      provider: "Me",
+      family: "Mine",
+      version: "1",
+      size: "1",
+      quant: "Q4_K_M",
+      storageGb: 0.01,
+      source: "https://huggingface.co/me/mine",
+      repositoryRevision: "a".repeat(40),
+      artifacts: [
+        { sourcePath: "m.gguf", filename: "m.gguf", expectedSizeBytes: 10, sha256: "b".repeat(64), role: "primary" }
+      ],
+      inputModalities: ["text"],
+      outputModalities: ["text"],
+      contextWindowTokens: 4096,
+      capabilities: ["text-generation"],
+      commercialStatus: "open",
+      catch: "Test.",
+      notes: "Test."
+    })
+  )
+  write(join(r.dir, "catalog.d", ".former-built-ins"), "an-old-model\nanother-old-model\n")
+  write(join(r.dir, "runs", "run_1.json"), `{"reply":"PLANTED_REPLY"}`)
+  write(join(r.dir, "logs", "events.jsonl"), `{"PLANTED_LOG":1}` + "\n")
+  write(join(r.dir, "models", "llm", "a.gguf"), "PLANTED_MODEL")
+  write(join(r.dir, "runtime", "ui-csrf.key"), "PLANTED_CSRF")
+  write(join(r.dir, "service", "manifest.json"), `{"token":"PLANTED_SERVICE"}`)
+  return { r, secret }
+}
+
+export const NOW = new Date(1_800_000_000_000)
+
+/** create, with a test's options. */
+export const create = (r: Root, exclude: boolean, o: Options = {}) =>
+  ok(
+    backup.create({
+      root: r,
+      output: join(tempDir(), "b" + backup.EXTENSION),
+      excludeSecrets: exclude,
+      version: "9.9.9",
+      now: NOW,
+      opts: o
+    })
+  )
+
+export interface Entry {
+  header: TarHeader
+  body: Uint8Array
+}
+
+export const read = async (path: string): Promise<Array<Entry>> =>
+  (await readAll(path)).map((e) => ({ header: { ...e.header }, body: e.body }))
+
+export const pack = (path: string, entries: ReadonlyArray<Entry>) => packTar(path, entries)
+
+export const manifestOf = (entries: ReadonlyArray<Entry>): Manifest => {
+  const d = decodeManifest(entries[0]?.body ?? new Uint8Array())
+  if (d.err !== undefined) throw d.err
+  return d.value
+}
+
+export const setManifest = (entries: Array<Entry>, m: Manifest) => {
+  const first = entries[0]
+  if (first === undefined) throw new Error("no manifest")
+  first.body = new TextEncoder().encode(marshalManifestCompact(m))
+}
+
+/** reseal makes a manifest match its entries again, as anyone crafting a file would. */
+export const reseal = (entries: Array<Entry>) => {
+  const m = manifestOf(entries)
+  const files: Array<File> = []
+  for (const e of entries.slice(1)) {
+    if (e.header.typeflag !== TYPE_REG || !e.header.name.startsWith(backup.FILES_PREFIX)) continue
+    files.push({
+      path: e.header.name.slice(backup.FILES_PREFIX.length),
+      size: e.body.length,
+      sha256: createHash("sha256").update(e.body).digest("hex")
+    })
+  }
+  setManifest(entries, { ...m, files })
+}
+
+/** editDB runs statements on the backup's database, and reseals it. */
+export const editDB = (entries: Array<Entry>, ...statements: ReadonlyArray<string>) => {
+  const p = join(tempDir(), "db")
+  for (const e of entries) {
+    if (e.header.name !== backup.FILES_PREFIX + "local-base.db") continue
+    fs.writeFileSync(p, e.body, { mode: 0o600 })
+    execOn(p, ...statements)
+    e.body = new Uint8Array(fs.readFileSync(p))
+    reseal(entries)
+    return
+  }
+  throw new Error("no database in the backup")
+}
+
+/** tree describes every path under a directory, by mode and content. A refusal must leave it the same. */
+export const tree = (base: string, ...skip: ReadonlyArray<string>): string => {
+  const lines: Array<string> = []
+  const walk = (p: string) => {
+    let info: fs.Stats
+    try {
+      info = fs.lstatSync(p)
+    } catch {
+      return
+    }
+    const rel = relative(base, p) || "."
+    if (skip.some((s) => rel === s || rel.startsWith(s + sep))) return
+    let line = `${rel} ${info.mode.toString(8)}`
+    if (info.isFile()) line += " " + createHash("sha256").update(fs.readFileSync(p)).digest("hex")
+    lines.push(line)
+    if (info.isDirectory()) for (const n of fs.readdirSync(p)) walk(join(p, n))
+  }
+  walk(base)
+  return lines.sort().join("\n")
+}
+
+export const leftovers = (parent: string): Array<string> =>
+  fs.readdirSync(parent).filter((n) => n.startsWith(backup.TEMPORARY_PREFIX))
+
+/** restore stages and commits, as a person who says yes does. */
+export const restore = async (
+  file: string,
+  target: string,
+  replace: boolean
+): Promise<{ report: Report; done: Done }> => {
+  const s = await ok(stage(file, target, replace))
+  const done = await ok(s.commit())
+  return { report: s.report, done }
+}
+
+/** Every file in a directory tree, as text, for looking for planted secrets. */
+export const allText = (dir: string): string => {
+  let out = ""
+  const walk = (p: string) => {
+    const info = fs.lstatSync(p)
+    if (info.isDirectory()) for (const n of fs.readdirSync(p)) walk(join(p, n))
+    else if (info.isFile()) out += fs.readFileSync(p, "latin1") + "\n"
+  }
+  walk(dir)
+  return out
+}
+
+export const exists = (p: string): boolean => fs.existsSync(p)
+
+/** Runs an effect with the test's environment, for its exit: a crash is a defect. */
+export const exitOf = <A, E>(e: Effect.Effect<A, E>) => Effect.runPromiseExit(provided(e))
+
+export const ISSUER_A = "https://accounts.example.com"
+
+export const OWNER_ROLE = [
+  `INSERT INTO auth_roles (id, name, description, created_at, updated_at) VALUES ('owner', 'owner', 'x', 'x', 'x')`,
+  `INSERT INTO auth_role_permissions (role_id, permission) VALUES ('owner', 'keys:manage'), ('owner', 'access:manage')`
+]
+
+/** Runs statements through the store, as the Go tests' st.DB.Exec does. */
+export const onRootDB = (path: string, ...statements: ReadonlyArray<string>) =>
+  withStore(path, (st) =>
+    Effect.gen(function* () {
+      for (const s of statements) yield* st.sql.unsafe(s)
+    })
+  )
+
+/** A root with an owner role bound to one subject, and a backup of it. */
+export const withRole = async (...extra: ReadonlyArray<string>): Promise<{ rootDir: string; file: string }> => {
+  const { r } = await newRoot(tempDir())
+  await onRootDB(
+    r.db,
+    ...OWNER_ROLE,
+    `INSERT INTO auth_subject_role_bindings (id, role_id, issuer, subject) VALUES ('b1', 'owner', '${ISSUER_A}', 'the-owner')`,
+    `INSERT INTO auth_settings (id, default_role_id, updated_at) VALUES ('default', NULL, 'x')`,
+    ...extra
+  )
+  return { rootDir: r.dir, file: (await create(r, false)).output }
+}
+
+/** A copy of a backup with statements run on its database. */
+export const editedBackup = async (file: string, ...statements: ReadonlyArray<string>): Promise<string> => {
+  const e = await read(file)
+  editDB(e, ...statements)
+  const out = join(tempDir(), "crafted" + backup.EXTENSION)
+  pack(out, e)
+  return out
+}
+
+/** The report a stage gives, with its staging directory removed. */
+export const stageReport = async (file: string, target: string, replace: boolean): Promise<Report> => {
+  const s = await ok(stage(file, target, replace))
+  s.discard()
+  return s.report
+}
+
+export const DATABASE_FILES = ["local-base.db", "local-base.db-wal", "local-base.db-shm", "local-base.db-journal"]
+
+/**
+ * What a root held, to see that it was put back (wal_test.go's rootAsItIs). The database is checked apart,
+ * because a restore takes it out of write-ahead logging to move it, which rewrites part of its header.
+ */
+export const rootAsItIs = (rootDir: string, ...skip: ReadonlyArray<string>) => {
+  const dbPath = join(rootDir, "local-base.db")
+  return {
+    rest: tree(rootDir, ...skip, ...DATABASE_FILES),
+    database: new Uint8Array(fs.readFileSync(dbPath)),
+    mode: fs.statSync(dbPath).mode
+  }
+}
+
+/** The file format versions, the change counter, and the version that wrote it. */
+const headerBytesTheSwitchChanges = (at: number) =>
+  at === 18 || at === 19 || (at >= 24 && at <= 27) || (at >= 92 && at <= 99)
+
+/**
+ * isPutBack checks everything but the database byte for byte, and the database down to those header bytes.
+ * All a killed process may leave beside it is what holds nothing: an empty -wal, or a journal SQLite has
+ * finished with, which it ignores.
+ */
+export const isPutBack = (was: ReturnType<typeof rootAsItIs>, rootDir: string, ...skip: ReadonlyArray<string>) => {
+  expect(tree(rootDir, ...skip, ...DATABASE_FILES)).toBe(was.rest)
+  const dbPath = join(rootDir, "local-base.db")
+  const now = new Uint8Array(fs.readFileSync(dbPath))
+  expect(now.length).toBe(was.database.length)
+  let differs = -1
+  for (let at = 0; at < now.length; at++) {
+    if (now[at] !== was.database[at] && !headerBytesTheSwitchChanges(at)) {
+      differs = at
+      break
+    }
+  }
+  expect(differs).toBe(-1)
+  expect(fs.statSync(dbPath).mode).toBe(was.mode)
+  if (fs.existsSync(dbPath + "-wal")) expect(fs.statSync(dbPath + "-wal").size).toBe(0)
+  for (const suffix of ["-wal", "-journal"]) {
+    if (fs.existsSync(dbPath + suffix)) expect([suffix, fs.statSync(dbPath + suffix).mode & 0o077]).toEqual([suffix, 0])
+  }
+  expect(fs.existsSync(dbPath + "-shm")).toBe(false)
+  if (fs.existsSync(dbPath + "-journal")) {
+    const head = new Uint8Array(fs.readFileSync(dbPath + "-journal")).subarray(0, 8)
+    expect([...head].every((b) => b === 0)).toBe(true)
+  }
+}
+
+/** Runs one query on a database opened read-only, the way the unit reads one. */
+const readOnlyQuery = (path: string, query: string) =>
+  ok(withReadOnly(path, {}, ({ sql }) => Effect.map(sql.unsafe(query).values, (r) => r[0]?.[0])))
+
+/** wholeDatabase: SQLite finds it sound, and it holds the root's key. */
+export const wholeDatabase = async (path: string) => {
+  expect(await readOnlyQuery(path, "PRAGMA integrity_check")).toBe("ok")
+  expect(Number(await readOnlyQuery(path, "SELECT COUNT(*) FROM api_keys"))).toBeGreaterThan(0)
+}
+
+/** takesAWrite opens a database as a command does, writes to it, and checks it's in write-ahead logging. */
+export const takesAWrite = async (dbPath: string) => {
+  await onRootDB(dbPath, `UPDATE api_keys SET name = name`)
+  expect(Store.inWAL(dbPath)).toBe(true)
+}
+
+/** How many rows a query on a database opened through the store counts. */
+export const countOn = (dbPath: string, query: string, params: ReadonlyArray<unknown> = []) =>
+  withStore(dbPath, (st) => Effect.map(st.sql.unsafe(query, [...params]).values, (r) => Number(r[0]?.[0])))
+
+export const keyCount = (dbPath: string) => countOn(dbPath, "SELECT COUNT(*) FROM api_keys")
+
+export const keysNamed = (dbPath: string, name: string) =>
+  countOn(dbPath, "SELECT COUNT(*) FROM api_keys WHERE name = ?", [name])
+
+/** The options that make a busy database cost milliseconds: each read waits a little, a step keeps trying for wait. */
+export const shortBusyWaits = (wait: number): Options => ({ busyWait: Math.max(wait, 1), readBusyMillis: 20 })
+
+const held: Array<() => void> = []
+
+/** Lets go of every database holdLock took; each test file that holds one runs it after each test. */
+export const releaseHeld = () => {
+  for (const release of held.splice(0)) release()
+}
+
+/** SQLite on macOS needs a writer to create the WAL sidecars. Closing a writer
+ * last can remove them on Linux. Leave a reader attached until the writer closes. */
+export const prepareLiveRead = (dbPath: string): void => {
+  const writer = new Database(dbPath)
+  let reader: Database | undefined
+  try {
+    writer.query("SELECT COUNT(*) FROM sqlite_master").values()
+    reader = new Database(dbPath, { readonly: true })
+    reader.query("SELECT COUNT(*) FROM sqlite_master").values()
+  } finally {
+    writer.close()
+    reader?.close()
+  }
+  expect(fs.existsSync(dbPath + "-shm")).toBe(true)
+}
+
+/** An exclusive lock on a database with a shared-memory sidecar. */
+export const holdLock = (dbPath: string): (() => void) => {
+  prepareLiveRead(dbPath)
+  return holdLockNow(dbPath)
+}
+
+/** Lock after the read path has been chosen. */
+export const holdLockNow = (dbPath: string): (() => void) => {
+  const db = new Database(dbPath)
+  expect(db.query("PRAGMA locking_mode=EXCLUSIVE").values()[0]?.[0]).toBe("exclusive")
+  db.run("BEGIN EXCLUSIVE")
+  let released = false
+  const release = () => {
+    if (released) return
+    released = true
+    try {
+      db.run("ROLLBACK")
+    } catch {
+      // nothing held
+    }
+    db.close()
+  }
+  held.push(release)
+  return release
+}
+
+/** inRollbackMode puts a database back as a version before write-ahead logging left it, with no store involved. */
+export const inRollbackMode = (dbPath: string) => {
+  const db = new Database(dbPath)
+  try {
+    expect(db.query("PRAGMA journal_mode=DELETE").values()[0]?.[0]).toBe("delete")
+  } finally {
+    db.close()
+  }
+}
+
+/** stoppedCleanly leaves a root as a clean stop does, with only the main database file. */
+export const stoppedCleanly = async (dbPath: string) => {
+  await onRootDB(dbPath)
+  for (const suffix of ["-wal", "-shm"]) expect([suffix, fs.existsSync(dbPath + suffix)]).toEqual([suffix, false])
+}
+
+/** A -wal left beside a database gets replayed into it, so a restored one has none of these beside it. */
+export const noWorkingFilesBeside = (dbPath: string) => {
+  for (const suffix of ["-wal", "-shm", "-journal"]) {
+    expect([suffix, fs.existsSync(dbPath + suffix)]).toEqual([suffix, false])
+  }
+}
+
+// The second process: test/backup/process.ts.
+
+const PROCESS = join(import.meta.dir, "process.ts")
+
+const processEnv = () => ({ ...process.env, ...testEnv })
+
+/** Runs process.ts to its end, and gives back what it printed and how it ended. */
+export const inAnotherProcess = (...args: ReadonlyArray<string>) => {
+  const r = Bun.spawnSync([process.execPath, PROCESS, ...args], { env: processEnv(), stdout: "pipe", stderr: "pipe" })
+  return { out: r.stdout.toString() + r.stderr.toString(), signal: r.signalCode ?? "", code: r.exitCode }
+}
+
+export const REVOKE_ALL_KEYS = `UPDATE api_keys SET revoked_at = '2026-11-02T00:00:00.000Z' WHERE revoked_at IS NULL`
+
+/**
+ * crashWhileWriting has a real process commit these statements, optionally start a large write and not
+ * finish it, and be killed. What it committed is then only in the -wal.
+ */
+export const crashWhileWriting = (dbPath: string, unfinished: boolean, ...committed: ReadonlyArray<string>) => {
+  const r = inAnotherProcess("crash-writer", dbPath, unfinished ? "1" : "", committed.join("\x1f"))
+  if (r.signal !== "SIGKILL") throw new Error(`the writer wasn't killed: ${r.out}`)
+  if (!fs.existsSync(dbPath + "-wal") || fs.statSync(dbPath + "-wal").size === 0) {
+    throw new Error("no -wal after the crash, so this tests nothing")
+  }
+}
+
+/** triesForTheLock asks another process for the lock a restore takes, without waiting: what it was told. */
+export const triesForTheLock = (dbPath: string): string => {
+  const r = inAnotherProcess("try-lock", dbPath)
+  const line = r.out.split("\n").find((l) => l.startsWith("result: "))
+  if (line === undefined) throw new Error(`the other process said nothing: ${r.out}`)
+  return line.slice("result: ".length)
+}
+
+/**
+ * A process that has opened a database and is doing nothing until told to write. It's spoken to over two
+ * FIFOs, synchronously, so that a commit's step hook can have it write.
+ */
+export interface IdleProcess {
+  /** Has it write ("key" renames every key, "row" adds a row), and says what it was told. */
+  readonly write: (kind: "key" | "row", value: string) => string
+  /** Lets it close its store and exit. */
+  readonly stop: () => Promise<void>
+  /** Ends it with no chance to close anything. */
+  readonly kill: () => Promise<void>
+}
+
+const idle: Array<IdleProcess> = []
+
+/** Kills every idle process still running; each test file that starts one runs it after each test. */
+export const killIdle = async () => {
+  for (const p of idle.splice(0)) await p.kill()
+}
+
+export const idleStore = (dbPath: string): IdleProcess => {
+  const d = tempDir()
+  const commands = join(d, "commands")
+  const replies = join(d, "replies")
+  for (const fifo of [commands, replies]) {
+    const made = Bun.spawnSync(["mkfifo", "-m", "600", fifo])
+    if (made.exitCode !== 0) throw new Error(`mkfifo: ${made.stderr.toString()}`)
+  }
+  const proc = Bun.spawn([process.execPath, PROCESS, "idle-store", dbPath, commands, replies], {
+    env: processEnv(),
+    stdin: "ignore",
+    stdout: "inherit",
+    stderr: "inherit"
+  })
+  // In the order the other process opens them, so that neither waits on the other.
+  const input = fs.openSync(commands, "w")
+  const output = fs.openSync(replies, "r")
+  let gone = false
+  const close = () => {
+    for (const fd of [input, output]) {
+      try {
+        fs.closeSync(fd)
+      } catch {
+        // already closed
+      }
+    }
+  }
+  const line = () => {
+    const l = readLine(output)
+    if (l === undefined) throw new Error("the other process ended")
+    return l
+  }
+  const p: IdleProcess = {
+    write: (kind, value) => {
+      fs.writeSync(input, `${kind} ${value}\n`)
+      return line()
+    },
+    stop: async () => {
+      if (gone) return
+      gone = true
+      fs.closeSync(input)
+      while (readLine(output) !== undefined) {
+        // what it says as it goes
+      }
+      fs.closeSync(output)
+      expect(await proc.exited).toBe(0)
+    },
+    kill: async () => {
+      if (gone) return
+      gone = true
+      proc.kill("SIGKILL")
+      await proc.exited
+      close()
+    }
+  }
+  idle.push(p)
+  const first = line()
+  if (first !== "ready") throw new Error(`the other process: ${first}`)
+  return p
+}
+
+/** The database inside a backup, written out to a file of its own. */
+export const databaseIn = async (archive: string): Promise<string> => {
+  for (const e of await read(archive)) {
+    if (e.header.name !== backup.FILES_PREFIX + "local-base.db") continue
+    const copied = join(tempDir(), "copied.db")
+    fs.writeFileSync(copied, e.body, { mode: 0o600 })
+    return copied
+  }
+  throw new Error("the backup holds no database")
+}

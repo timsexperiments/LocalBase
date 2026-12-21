@@ -2,6 +2,8 @@
 
 `local-base config` manages persisted gateway, runtime, model, and memory settings without prompts. All commands accept `--root <directory>` and `--json`. They ignore runtime environment overrides when reading or writing desired state. `--root` and `LOCALBASE_ROOT` still select the data directory.
 
+On a fresh machine, `local-base config show --defaults` prints a valid starting document without creating the data directory or changing any settings. With `--json`, read `data.document` and `data.source` (defaults). On an existing machine, use plain `config show` to keep saved choices.
+
 Export an initialized installation, edit the document, and review the changes:
 
 ```sh

@@ -36,8 +36,9 @@ func TestDatabaseDescriptorsLevelOff(t *testing.T) {
 		}
 		most = max(most, s.Files.DB)
 	}
-	// A ceiling nothing came near would say nothing.
-	if store.MaxOpenConns > store.MaxIdleConns && most <= store.MaxIdleConns {
+	// A ceiling nothing came near would say nothing. The pool is Go's database/sql one: the Effect
+	// build (lab.External) holds a fixed set of connections, so only the level check above applies.
+	if !lab.External() && store.MaxOpenConns > store.MaxIdleConns && most <= store.MaxIdleConns {
 		t.Errorf("the bursts only reached %d descriptors on the database, so they never filled the pool past its %d idle connections", most, store.MaxIdleConns)
 	}
 }

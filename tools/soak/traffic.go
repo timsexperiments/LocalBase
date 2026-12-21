@@ -27,6 +27,8 @@ type result struct {
 	FirstToken time.Duration
 	// Invalid says what was wrong with an answer that claimed success.
 	Invalid string
+	// StoppingProbe marks the health endpoints' own shutdown response.
+	StoppingProbe bool
 	// Cut marks a stream or run that ended early.
 	Cut bool
 }
@@ -552,14 +554,34 @@ func doImageRun(ctx context.Context, s *soak, w *worker) result {
 	return r
 }
 
+// Health probes report shutdown without an inference error envelope or Retry-After.
+func stoppingProbe(path string, c lab.Call) bool {
+	if c.Status != http.StatusServiceUnavailable || (path != "/health" && path != "/health/ready") {
+		return false
+	}
+	var body struct {
+		Status string `json:"status"`
+		Error  string `json:"error"`
+		Reason string `json:"reason"`
+	}
+	if json.Unmarshal(c.Body, &body) != nil {
+		return false
+	}
+	if path == "/health" {
+		return body.Status == "error" && body.Error == "gateway_stopping"
+	}
+	return body.Status == "unready" && body.Reason == "gateway_stopping"
+}
+
 // doControl is what stays up through everything: health and the model lists.
 func doControl(ctx context.Context, s *soak, w *worker) result {
 	var last lab.Call
 	for _, path := range []string{"/health", "/health/ready", "/v1/models", "/_localbase/models"} {
 		c := s.c.Do(ctx, "GET", path, s.g.Keys.User, "", nil)
 		if c.Err != nil || c.Status != 200 {
+			stopping := stoppingProbe(path, c)
 			c.Body = []byte(path + ": " + string(c.Body))
-			return fromCall(c)
+			return result{Call: c, StoppingProbe: stopping}
 		}
 		last = c
 	}

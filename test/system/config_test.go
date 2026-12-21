@@ -150,6 +150,13 @@ func TestCLIConfigDeclarative(t *testing.T) {
 	}
 	// Apply to a root that does not exist yet creates it.
 	fresh := filepath.Join(filepath.Dir(gr), "fresh-go")
+	defaults := runCLI(t, fresh, "config", "show", "--defaults")
+	if defaults.code != 0 || defaults.stdout != base {
+		t.Fatalf("preview does not match initialized defaults: %s %s", defaults.stdout, defaults.stderr)
+	}
+	if _, err := os.Stat(fresh); !os.IsNotExist(err) {
+		t.Fatalf("preview should leave root absent: %v", err)
+	}
 	runCase(t, fresh, "--json", "config", "show")
 	runCase(t, fresh, "--json", "config", "plan", "--file", change)
 	runCase(t, fresh, "--json", "config", "apply", "--file", invalid["experimental"], "--restart", "never")

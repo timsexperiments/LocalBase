@@ -1,0 +1,535 @@
+// SPDX-FileCopyrightText: TimsExperiments
+// SPDX-License-Identifier: AGPL-3.0-or-later
+/**
+ * A backup: a root's settings in one private file (internal/backup/backup.go, DESIGN §34).
+ *
+ * A backup holds secrets, and restoring one decides who can sign in and which programs run as you. So
+ * the file is private, nothing here reaches a network, and restore treats everything in a file as input
+ * from someone else, its manifest included.
+ */
+import { Effect } from "effect"
+import * as fs from "node:fs"
+import { basename, dirname, join, posix, resolve } from "node:path"
+import * as backends from "../backends/backends.ts"
+import * as catalog from "../catalog/catalog.ts"
+import * as J from "../models/gojson.ts"
+import type { Root } from "../root/root.ts"
+import { writableByOthers } from "../root/secure.ts"
+import { readOwnedRegular } from "../safefile/safefile.ts"
+import * as Store from "../store/store.ts"
+import { isBusy, isUnfinishedWrite, retryBusy } from "./db.ts"
+import { BackupError, failure, messageOf } from "./errors.ts"
+import { describeBindings } from "./issuers.ts"
+import {
+  BEFORE_PREFIX,
+  backendProblem,
+  byBytes,
+  CHANGED_KEY_LINE,
+  defaultDir,
+  describe,
+  HELD_KEY_LINE,
+  holdable,
+  INCLUDED_DIRS,
+  INCLUDED_FILES,
+  inside,
+  isDir,
+  jsonFilesIn,
+  lstat,
+  MANIFEST_ENTRY,
+  MAX_ENTRIES,
+  MAX_FILE_BYTES,
+  MAX_MANIFEST_BYTES,
+  MAX_TOTAL_BYTES,
+  newTemporary,
+  NOT_INCLUDED_TOP,
+  REVOKED_LINE,
+  rfc3339,
+  SIGN_OUT_LINE,
+  sizeOf,
+  stampOf,
+  sweep,
+  sys
+} from "./layout.ts"
+import { EXTENSION, FORMAT, type File, type Manifest, marshalManifest, type NotIncluded } from "./manifest.ts"
+import { chmodFile, linkFile, type Options as TestOptions, syncDirSync } from "./options.ts"
+import { extract } from "./restoreUnpack.ts"
+import { validate } from "./restoreValidate.ts"
+import {
+  appliedMigrations,
+  busyMessage,
+  copyDatabase,
+  ownedByMe,
+  presentRows,
+  quote,
+  readableDatabase,
+  readRoot,
+  readSecrets,
+  selectedModels,
+  unfinishedWriteMessage,
+  writePrivate
+} from "./secrets.ts"
+import { END, entryPadding, GzipWriter, headerBlocks, TYPE_REG } from "./tar.ts"
+
+export * from "./layout.ts"
+export { EXTENSION, FORMAT } from "./manifest.ts"
+
+/** What backup writes and how. */
+export interface Options {
+  readonly root: Root
+  /** "" is the default place */
+  readonly output?: string
+  readonly excludeSecrets?: boolean
+  readonly dryRun?: boolean
+  readonly version?: string
+  readonly now?: Date
+  /** (tests) the waits a busy database gets, and the other points a test reaches into */
+  readonly opts?: TestOptions
+}
+
+/** What happened. warning always goes to the person. */
+export interface Result {
+  readonly output: string
+  bytes: number
+  readonly dryRun: boolean
+  readonly warning: string
+  cautions: Array<string>
+  readonly manifest: Manifest
+}
+
+/** Said every time a backup is made. */
+export const warning = (m: Manifest): string =>
+  m.secretNames.length > 0
+    ? "This file contains your secrets and is not encrypted: " +
+      m.secretNames.join(", ") +
+      ".\n" +
+      "Anyone who can read it can use them. Keep it like a password; LocalBase never uploads it."
+    : "This file leaves out your secrets and is not encrypted. It is not anonymised: it still holds\n" +
+      "users' email addresses, API key hashes, voice recordings and usage totals."
+
+/**
+ * ignoredByTheGateway is what the gateway reads past, by path, with why. A real root can hold a broken
+ * entry for years, since the gateway only reports it. A backup leaves it out and says so.
+ */
+const ignoredByTheGateway = (rootDir: string) =>
+  Effect.gen(function* () {
+    const out = new Map<string, string>()
+    const cat = yield* catalog.load(join(rootDir, "catalog.d"))
+    for (const d of cat.diagnostics) {
+      if (d.tier === "user" && d.path !== "") out.set("catalog.d/" + basename(d.path), d.message)
+    }
+    const builtin = backends.loadSync("")
+    for (const file of jsonFilesIn(backends.dir(rootDir))) {
+      const p = backendProblem(file, builtin)
+      if (p instanceof BackupError) out.set("backends.d/" + basename(file), p.message)
+    }
+    return out
+  })
+
+export const survey = (rootDir: string) =>
+  Effect.gen(function* () {
+    const entries = yield* sys(rootDir, () => fs.readdirSync(rootDir, { withFileTypes: true }))
+    const files: Array<string> = []
+    const left: Array<NotIncluded> = []
+    const unknown = (rel: string, p: string) =>
+      left.push({
+        what: rel,
+        why: "Not something this version knows, so it is not copied",
+        bytes: sizeOf(p),
+        unknown: true
+      })
+    const ignored = yield* ignoredByTheGateway(rootDir)
+    // listed sorts one file of a directory a backup holds from: the same rule restore uses.
+    const listed = (rel: string, p: string, entry: fs.Dirent) => {
+      if (entry.name.endsWith(".tmp"))
+        left.push({ what: rel, why: "A temporary file", bytes: sizeOf(p), unknown: false })
+      else if (!holdable(rel)) unknown(rel, p)
+      else if (entry.isSymbolicLink())
+        files.push(rel) // It stays on the list, so that reading it refuses, and says so.
+      else if ((ignored.get(rel) ?? "") !== "") {
+        left.push({
+          what: rel,
+          why: "LocalBase ignores it, and a restore would refuse it: " + (ignored.get(rel) ?? ""),
+          bytes: sizeOf(p),
+          unknown: false
+        })
+      } else files.push(rel)
+    }
+    for (const e of entries) {
+      const name = e.name
+      const p = join(rootDir, name)
+      if (name === "credentials" || INCLUDED_DIRS.includes(name)) {
+        const inner = yield* sys(p, () => fs.readdirSync(p, { withFileTypes: true }))
+        for (const c of inner) listed(name + "/" + c.name, join(p, c.name), c)
+      } else if (INCLUDED_FILES.includes(name)) {
+        files.push(name)
+      } else if (name.startsWith(BEFORE_PREFIX)) {
+        left.push({
+          what: name,
+          why: "Old files from an earlier restore. They hold secrets, and a backup must not carry them on",
+          bytes: sizeOf(p),
+          unknown: false
+        })
+      } else {
+        const why = NOT_INCLUDED_TOP[name]
+        if (why === undefined) {
+          unknown(name, p)
+          continue
+        }
+        left.push({ what: e.isDirectory() ? name + "/" : name, why, bytes: sizeOf(p), unknown: false })
+      }
+    }
+    files.sort(byBytes)
+    left.sort((a, b) => byBytes(a.what, b.what))
+    return { files, left }
+  })
+
+/** destination says where a backup goes, and refuses what would make it less than private. */
+const destination = (o: Options, now: Date) =>
+  Effect.gen(function* () {
+    const name = "local-base-" + stampOf(now) + EXTENSION
+    const output = o.output ?? ""
+    if (output === "") {
+      const dir = defaultDir(o.root.dir)
+      const info = lstat(dir)
+      if (info === undefined) {
+        const missing = yield* sys(dir, () => {
+          fs.lstatSync(dir)
+        }).pipe(Effect.flip)
+        if (missing.code !== "ENOENT") return yield* missing
+        if (o.dryRun !== true) {
+          yield* sys(dir, () => {
+            fs.mkdirSync(dir, 0o700)
+            fs.chmodSync(dir, 0o700)
+          })
+        }
+      } else if (!info.isDirectory()) {
+        return yield* failure(`${dir} is not a directory`)
+      } else if (!ownedByMe(info)) {
+        return yield* failure(`another user owns ${dir}`)
+      } else if ((info.mode & 0o077) !== 0) {
+        return yield* failure(
+          `other users can reach ${dir}, and a backup holds secrets. Run: chmod 700 '${dir}', or choose a place with --output`
+        )
+      }
+      return { out: join(dir, name), cautions: [] as Array<string> }
+    }
+    let out = resolve(output)
+    if (!out.endsWith(EXTENSION) && isDir(out)) out = join(out, name)
+    if (lstat(out) !== undefined) return yield* failure(`${out} already exists, and a backup never overwrites a file`)
+    const dir = yield* sys(dirname(out), () => fs.realpathSync(dirname(out)))
+    out = join(dir, basename(out))
+    if (inside(out, o.root.dir)) {
+      return yield* failure(`${out} is inside the root, where the next backup and uninstall would reach it`)
+    }
+    const info = yield* sys(dir, () => fs.lstatSync(dir))
+    if (writableByOthers(info)) {
+      return yield* failure(
+        `other users can change ${dir}, and a backup holds secrets. Choose another place, or run: chmod go-w '${dir}'`
+      )
+    }
+    const cautions: Array<string> = []
+    if ((info.mode & 0o055) !== 0) cautions.push("Other users can list " + dir + ". The file itself is private to you.")
+    return { out, cautions }
+  })
+
+/** Writes the archive: the manifest first, then each file under files/. */
+const writeArchive = (archive: string, content: string, m: Manifest) =>
+  Effect.gen(function* () {
+    const manifest = new TextEncoder().encode(marshalManifest(m))
+    if (manifest.length > MAX_MANIFEST_BYTES) return yield* failure("the manifest is larger than a restore accepts")
+    const fd = yield* sys(archive, () => {
+      const fd = fs.openSync(archive, fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_WRONLY, 0o600)
+      fs.fchmodSync(fd, 0o600)
+      return fd
+    })
+    yield* Effect.ensuring(
+      writeEntries(fd, content, m, manifest),
+      Effect.sync(() => fs.closeSync(fd))
+    )
+  })
+
+/** An error of the writer or the files it reads, as Go returns it: in its own words. */
+const asFailure = (e: unknown): BackupError => failure(messageOf(e), e)
+
+/** Writes the gzip'd tar to fd. Should anything fail, the compressor is let go, and the caller removes the file. */
+const writeEntries = (fd: number, content: string, m: Manifest, manifest: Uint8Array) =>
+  Effect.acquireUseRelease(
+    Effect.sync(() => new GzipWriter(fd)),
+    (gz) =>
+      Effect.gen(function* () {
+        const mtime = Math.floor(Date.parse(m.createdAt) / 1000) || 0
+        const write = (b: Uint8Array) => Effect.tryPromise({ try: () => gz.write(b), catch: asFailure })
+        const head = (name: string, size: number) =>
+          write(headerBlocks({ name, typeflag: TYPE_REG, mode: 0o600, size, mtime }))
+        yield* head(MANIFEST_ENTRY, manifest.length)
+        yield* write(manifest)
+        yield* write(entryPadding(manifest.length))
+        const buf = new Uint8Array(1 << 16)
+        for (const f of m.files) {
+          yield* head(posix.join("files", f.path), f.size)
+          yield* Effect.acquireUseRelease(
+            Effect.try({
+              try: () => fs.openSync(join(content, ...f.path.split("/")), fs.constants.O_RDONLY),
+              catch: asFailure
+            }),
+            (in_) =>
+              Effect.gen(function* () {
+                let left = f.size
+                while (left > 0) {
+                  const n = yield* Effect.try({
+                    try: () => fs.readSync(in_, buf, 0, Math.min(buf.length, left), null),
+                    catch: asFailure
+                  })
+                  if (n === 0) return yield* failure(`${f.path} changed while it was written`)
+                  yield* write(buf.slice(0, n))
+                  left -= n
+                }
+              }),
+            (in_) => Effect.sync(() => fs.closeSync(in_))
+          )
+          yield* write(entryPadding(f.size))
+        }
+        yield* write(END)
+        yield* Effect.tryPromise({ try: () => gz.end(), catch: asFailure })
+        yield* Effect.try({ try: () => fs.fsyncSync(fd), catch: asFailure })
+      }),
+    (gz, exit) => (exit._tag === "Success" ? Effect.void : Effect.sync(() => gz.destroy()))
+  )
+
+/**
+ * placeFile puts a finished backup at its name, and never over another file. A link fails if the name is
+ * taken; a filesystem without links gets an exclusive copy instead.
+ */
+export const placeFile = (archive: string, out: string, o: TestOptions): Effect.Effect<void, BackupError> =>
+  Effect.suspend(() => {
+    let linkError: unknown
+    try {
+      linkFile(o, archive, out)
+    } catch (e) {
+      linkError = e
+    }
+    if (linkError === undefined) return syncPlaced(out, o)
+    if (typeof linkError === "object" && linkError !== null && "code" in linkError && linkError.code === "EEXIST") {
+      return Effect.fail(failure(`${out} already exists, and a backup never overwrites a file`))
+    }
+    let in_: number
+    let fd: number
+    try {
+      in_ = fs.openSync(archive, fs.constants.O_RDONLY)
+    } catch (e) {
+      return Effect.fail(failure(messageOf(e), e))
+    }
+    try {
+      try {
+        fd = fs.openSync(out, fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_WRONLY, 0o600)
+      } catch (e) {
+        return Effect.fail(failure(messageOf(e), e))
+      }
+      // The chmod is what makes it 0600 under a umask that takes away the owner's write bit. If it fails,
+      // nothing was copied, and an empty file mustn't be left to look like a backup.
+      try {
+        chmodFile(o, fd, 0o600)
+        const buf = new Uint8Array(1 << 16)
+        for (;;) {
+          const n = fs.readSync(in_, buf, 0, buf.length, null)
+          if (n === 0) break
+          for (let off = 0; off < n;) off += fs.writeSync(fd, buf, off, n - off)
+        }
+        fs.fsyncSync(fd)
+      } catch (e) {
+        fs.closeSync(fd)
+        fs.rmSync(out, { force: true })
+        return Effect.fail(failure(messageOf(e), e))
+      }
+      try {
+        fs.closeSync(fd)
+      } catch (e) {
+        return Effect.fail(failure(messageOf(e), e))
+      }
+    } finally {
+      fs.closeSync(in_)
+    }
+    return syncPlaced(out, o)
+  })
+
+/**
+ * syncPlaced makes a placed backup's name last through a power cut before the command says it was written.
+ * If that fails, it isn't reported as written, so it isn't left at the name either.
+ */
+const syncPlaced = (out: string, o: TestOptions): Effect.Effect<void, BackupError> =>
+  Effect.suspend(() => {
+    const err = syncDirSync(o, dirname(out))
+    if (err === undefined) return Effect.void
+    fs.rmSync(out, { force: true })
+    return Effect.fail(err)
+  })
+
+/** Create writes a backup, or with dryRun says what it would hold. */
+export const create = (o: Options) =>
+  createBackup(o).pipe(
+    Effect.catchIf(
+      (e) => isBusy(e),
+      (e) => {
+        let retry = "local-base --root " + quote(o.root.dir) + " backup"
+        if (o.dryRun === true) retry += " --dry-run"
+        if (o.excludeSecrets === true) retry += " --exclude-secrets"
+        if ((o.output ?? "") !== "") retry += " --output " + quote(o.output ?? "")
+        return Effect.fail(failure(busyMessage(o.root.dir, retry, e), e))
+      }
+    ),
+    Effect.withSpan("backup.create")
+  )
+
+const createBackup = (o: Options) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const opts = o.opts ?? {}
+      const now = o.now ?? new Date()
+      const exclude = o.excludeSecrets === true
+      const dbFile = o.root.db
+      if (lstat(dbFile) === undefined) {
+        const e = yield* Effect.flip(sys(dbFile, () => fs.lstatSync(dbFile)))
+        return yield* failure(`${o.root.dir} has no database to back up: ${e.message}`, e)
+      }
+      const reading = yield* Effect.acquireRelease(readRoot(dbFile, opts), (r) => Effect.sync(r.done))
+      const dbPath = reading.read
+      // Any other failure here shows at the step that needs the data, with that step's name.
+      const check = yield* Effect.result(retryBusy(readableDatabase(dbPath, opts), opts))
+      if (check._tag === "Failure" && isUnfinishedWrite(check.failure)) {
+        return yield* failure(unfinishedWriteMessage(o.root.dir))
+      }
+      const { files, left } = yield* survey(o.root.dir)
+      const facts = yield* retryBusy(
+        Effect.gen(function* () {
+          const secrets = yield* readSecrets(o.root.dir, dbPath, exclude, opts)
+          const migrations = yield* appliedMigrations(dbPath, opts)
+          const rowsPresent = yield* presentRows(dbPath, opts)
+          const models = yield* selectedModels(dbPath, opts)
+          return { secrets, migrations, rowsPresent, models }
+        }),
+        opts
+      )
+      const { secrets } = facts
+      const notIncluded: Array<NotIncluded> = [...left]
+      for (const rel of files) {
+        if (secrets.dropped.has(rel)) {
+          notIncluded.push({
+            what: rel,
+            why: "It holds a secret, and --exclude-secrets was given",
+            bytes: 0,
+            unknown: false
+          })
+        }
+      }
+      const m: Manifest = {
+        format: FORMAT,
+        createdAt: rfc3339(now),
+        version: o.version ?? "",
+        goSchema: Store.GO_SCHEMA_VERSION,
+        migrations: facts.migrations,
+        secrets: exclude ? "excluded" : "included",
+        secretNames: secrets.names.length === 0 ? J.NIL : secrets.names,
+        secretsRemoved: secrets.removed.length === 0 ? J.NIL : secrets.removed,
+        files: J.NIL,
+        notIncluded: notIncluded.length === 0 ? J.NIL : notIncluded,
+        rowsLeftOut: facts.rowsPresent,
+        modelsToInstall: facts.models,
+        issuers: J.NIL,
+        unbound: { Emails: 0, Domains: 0, Invitations: 0 },
+        restoreRules: [SIGN_OUT_LINE, HELD_KEY_LINE, REVOKED_LINE, CHANGED_KEY_LINE]
+      }
+      const { out, cautions } = yield* destination(o, now)
+      const res: Result = {
+        output: out,
+        bytes: 0,
+        dryRun: o.dryRun === true,
+        warning: warning(m),
+        cautions,
+        manifest: m
+      }
+
+      // A dry run does all of this too, so that its answer can be believed, and keeps nothing. It works
+      // beside the root, since the place it would write may not exist yet.
+      const place = o.dryRun === true ? dirname(o.root.dir) : dirname(out)
+      res.cautions.push(...sweep(place, dirname(o.root.dir)))
+      const stage = yield* Effect.acquireRelease(newTemporary(place, "backup"), (s) =>
+        Effect.sync(() => fs.rmSync(s, { recursive: true, force: true }))
+      )
+      const content = join(stage, "content")
+      yield* sys(content, () => fs.mkdirSync(content, 0o700))
+      let total = 0
+      const described: Array<File> = []
+      for (const rel of files) {
+        if (secrets.dropped.has(rel)) continue
+        const to = join(content, ...rel.split("/"))
+        yield* sys(dirname(to), () => fs.mkdirSync(dirname(to), { recursive: true, mode: 0o700 }))
+        if (rel === "local-base.db") {
+          yield* copyDatabase(dbPath, to, stage, exclude, opts)
+        } else {
+          const body = secrets.reduced.get(rel) ?? (yield* readOwnedRegular(join(o.root.dir, ...rel.split("/"))))
+          yield* writePrivate(to, body)
+        }
+        const f = yield* describe(to, rel)
+        if (f.size > MAX_FILE_BYTES) return yield* failure(`${rel} is ${f.size} bytes, more than a restore accepts`)
+        total += f.size
+        if (total > MAX_TOTAL_BYTES) {
+          return yield* failure(`the backup would hold more than a restore accepts (${MAX_TOTAL_BYTES} bytes)`)
+        }
+        described.push(f)
+      }
+      m.files = described.length === 0 ? J.NIL : described
+      if (m.files.length > MAX_ENTRIES) {
+        return yield* failure(`the backup would hold ${m.files.length} files, more than a restore accepts`)
+      }
+      const bindings = yield* describeBindings(content, opts)
+      m.issuers = bindings.issuers
+      m.unbound = bindings.unbound
+      const archive = join(stage, "archive")
+      yield* writeArchive(archive, content, m)
+      // The real defence against backup and restore disagreeing: a file its own restore would refuse is
+      // never kept, or reported as a backup.
+      yield* selfCheck(archive, stage).pipe(
+        Effect.mapError((e) => failure(`This backup would not restore, so it was not kept: ${messageOf(e)}`, e))
+      )
+      res.bytes = (yield* sys(archive, () => fs.statSync(archive))).size
+      if (o.dryRun === true) return res
+      yield* placeFile(archive, out, {})
+      return res
+    })
+  )
+
+/**
+ * selfCheck reads a finished backup the way a restore does, into a directory that goes with the stage,
+ * with every check a restore makes before it changes anything.
+ */
+const selfCheck = (archive: string, stage: string) =>
+  Effect.gen(function* () {
+    const dir = join(stage, "selfcheck")
+    yield* sys(dir, () => fs.mkdirSync(dir, 0o700))
+    const fd = yield* Effect.acquireRelease(
+      sys(archive, () => fs.openSync(archive, fs.constants.O_RDONLY)),
+      (fd) => Effect.sync(() => fs.closeSync(fd))
+    )
+    const m = yield* extract(fd, dir)
+    yield* validate(dir, join(stage, "would-be-root"), m, { newRoot: true, hasData: false, opts: {} }, [])
+  }).pipe(Effect.scoped)
+
+export { BackupError, Refused } from "./errors.ts"
+export { stage, Staged } from "./restore.ts"
+export { type Done, undoRestore as undo } from "./journal.ts"
+export { unfinishedWrite } from "./secrets.ts"
+export {
+  AGAINST_DIFFERS,
+  AGAINST_GONE,
+  AGAINST_NEW,
+  AGAINST_UNREADABLE,
+  type Line,
+  lineText,
+  type SignIn
+} from "./signin.ts"
+export { type OwnSetting, ownSettingText } from "./ownSettings.ts"
+export type { Grant } from "./grants.ts"
+export type { KeyChange, KeyCounts, ModelSource, Program, Report, Setting } from "./report.ts"
+export type { CatalogEntry, DownloadCredential, FileSource } from "./reports.ts"
+export { type PutBack } from "./putback.ts"
+export type { File, IssuerLine, Manifest, NotIncluded, Unbound } from "./manifest.ts"

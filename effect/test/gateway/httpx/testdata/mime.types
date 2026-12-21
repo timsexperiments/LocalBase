@@ -1,0 +1,6 @@
+# A mime.types as Apache ships it, for the table test.
+application/octet-stream		bin dms lrf
+text/plain			txt text # comment
+image/gif gif
+text/x-overridden css
+audio/x-wav wav

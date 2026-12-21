@@ -93,7 +93,7 @@
   <details class="group-card">
     <summary class="group-title min-h-11 cursor-pointer content-center">What will not work</summary>
     <ul class="mt-2 grid list-disc gap-2 pl-5 text-sm">
-      <li>Anything that needs <code>/v1/responses</code>, <code>/v1/completions</code> or Anthropic's <code>/v1/messages</code>. LocalBase serves chat completions.</li>
+      <li>{{if .StatelessResponses}}Saved conversations and hosted tools on <code>/v1/responses</code>. Send the full text and function history with <code>store: false</code>. Unsupported endpoints include{{else}}Anything that needs <code>/v1/responses</code>,{{end}} <code>/v1/completions</code> or Anthropic's <code>/v1/messages</code>. LocalBase serves chat completions.</li>
       <li>A key used from a web page. Browsers are refused on purpose, and there are no CORS headers.</li>
       <li>A service that calls the address from its own servers. It cannot reach this computer's own address, only a public one.</li>
       {{range .Unusable}}<li><span class="font-semibold">{{.Name}}.</span> {{.Why}}<br><a class="inline-flex min-h-11 items-center text-base font-semibold text-accent" href="{{.Docs}}" rel="noreferrer" target="_blank">{{.Name}} documentation</a></li>{{end}}

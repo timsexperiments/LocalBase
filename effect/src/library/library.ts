@@ -1,0 +1,461 @@
+// SPDX-FileCopyrightText: TimsExperiments
+// SPDX-License-Identifier: AGPL-3.0-or-later
+/**
+ * The model sources (built-in and user catalog, imports) joined with this device's backend
+ * selections (internal/library/library.go). Model management, the CLI, the admin API, the UI and
+ * launch planning all read models through it.
+ */
+import { Data, Effect, Result } from "effect"
+import * as fs from "node:fs"
+import {
+  fetchPinned,
+  importedDir,
+  type Plan,
+  type Progress,
+  pruneStaging,
+  type Result as Imported
+} from "../acquire/acquire.ts"
+import {
+  definition,
+  type Definition,
+  load as loadBackends,
+  dir as backendsDir,
+  type Registry
+} from "../backends/definition.ts"
+import {
+  deviceId as probeDeviceId,
+  goArch,
+  goos,
+  type Host,
+  INSTALLABLE,
+  INSTALLED,
+  MISSING,
+  newHost
+} from "../backends/host.ts"
+import { MODE_MANUAL, type Recommendation, recommend, resolve } from "../backends/routing.ts"
+import type { Catalog } from "../catalog/catalog.ts"
+import type { Spec } from "../catalog/spec.ts"
+import { inspectVariantSync, type Inspection } from "../models/inspect.ts"
+import { fromSpec } from "../models/legacy.ts"
+import {
+  decodeModel,
+  hasTask,
+  marshalModel,
+  type Model,
+  model as makeModel,
+  ROLE_PROJECTOR,
+  variantById
+} from "../models/model.ts"
+import type { Root } from "../root/root.ts"
+import { FileSystemError } from "../safefile/safefile.ts"
+import { executable, hasPinnedRuntime, resolveBinary } from "../runtime/binaries.ts"
+import {
+  errorText,
+  failure,
+  LaunchError,
+  ModelNotFoundError,
+  NotInstalledError,
+  RuntimeError,
+  type RuntimeFailure
+} from "../runtime/errors.ts"
+import type { Gate, GateAnswer, Target } from "../runtime/target.ts"
+import type { Store } from "../store/handle.ts"
+import { goQuote } from "../termsafe/termsafe.ts"
+import { Jobs } from "./jobs.ts"
+
+/** ErrNotFound: an unknown model id. */
+export class NotFoundError extends Data.TaggedError("NotFoundError")<{}> {
+  override get message(): string {
+    return "model not found"
+  }
+}
+
+/** A refused request, in Go's fmt.Errorf text. */
+export class LibraryError extends Data.TaggedError("LibraryError")<{ readonly message: string }> {}
+
+/** A model with where its files live. spec is undefined for imports. */
+export interface Entry {
+  readonly model: Model
+  readonly dir: string
+  readonly imported: boolean
+  readonly spec: Spec | undefined
+}
+
+const runsOnThisPlatform = (d: Definition): boolean =>
+  d.platforms.some((p) => (p.os === goos() || p.os === "*") && (p.arch === goArch() || p.arch === "*"))
+
+const cpuOnly = (d: Definition): boolean => d.platforms.every((p) => p.accelerator === "cpu")
+
+/** InstallState reports a backend's install state from the managed runtime layout (and a custom backend's own executable). */
+export const installState =
+  (runtimesDir: string) =>
+  (d: Definition): string => {
+    if (!runsOnThisPlatform(d)) return MISSING
+    if (d.launch !== undefined && d.launch.command !== "") return executable(d.launch.command) ? INSTALLED : MISSING
+    if (d.runtime === undefined) return MISSING
+    if (typeof resolveBinary(runtimesDir, d.runtime.executable) === "string") {
+      // a managed package for another build does not run this one
+      return d.runtime.managed || cpuOnly(d) ? INSTALLED : MISSING
+    }
+    if ((d.runtime.managed || cpuOnly(d)) && hasPinnedRuntime(d.runtime.executable)) return INSTALLABLE
+    return MISSING
+  }
+
+/** Packaged reports a managed package for a built-in backend on this platform. */
+export const packaged = (d: Definition): boolean =>
+  d.runtime !== undefined &&
+  runsOnThisPlatform(d) &&
+  hasPinnedRuntime(d.runtime.executable) &&
+  (d.runtime.managed || cpuOnly(d))
+
+const LLM_TASKS = ["chat", "embeddings", "decision"]
+
+/** The model view of one root on this device. */
+export class Library {
+  /** Lets a launch download a selected catalog variant's pinned files (serve --install-missing). */
+  installMissing = false
+  /** The saved Hugging Face token. */
+  hfToken: () => string = () => ""
+  readonly jobs: Jobs
+  private stamp = "unset"
+  private currentHost: Host
+
+  constructor(
+    readonly root: Root,
+    public store: Store,
+    readonly catalog: Catalog,
+    readonly registry: Registry,
+    readonly deviceId: string,
+    accelerators: ReadonlyArray<string>
+  ) {
+    this.currentHost = newHost(accelerators, registry, installState(root.runtimesDir), packaged)
+    this.jobs = new Jobs(this)
+  }
+
+  /** Reloads the registry when backends.d changed (a backend added or removed while the gateway runs). */
+  refresh(): void {
+    let stamp = ""
+    try {
+      for (const name of fs.readdirSync(backendsDir(this.root.dir)).sort()) {
+        try {
+          stamp += name + String(fs.lstatSync(`${backendsDir(this.root.dir)}/${name}`).mtimeMs) + ";"
+        } catch {
+          // gone meanwhile
+        }
+      }
+    } catch {
+      stamp = ""
+    }
+    if (stamp === this.stamp) return
+    this.registry.reloadSync(this.root.dir)
+    this.stamp = stamp
+    this.currentHost = newHost(
+      this.currentHost.accelerators,
+      this.registry,
+      installState(this.root.runtimesDir),
+      packaged
+    )
+  }
+
+  /** This device as detection sees it. */
+  host(): Host {
+    this.refresh()
+    return this.currentHost
+  }
+
+  private catalogEntry(s: Spec): Entry {
+    return { model: fromSpec(s), dir: this.root.modelsDir(s.kind), imported: false, spec: s }
+  }
+
+  private importedEntry(definitionText: string): Entry | undefined {
+    const d = decodeModel(definitionText)
+    if ("error" in d) return undefined
+    return { model: d.model, dir: importedDir(this.root.dir, d.model.id), imported: true, spec: undefined }
+  }
+
+  /** The imported models, by id; a definition that doesn't decode is left out. */
+  imported() {
+    return Effect.map(this.store.importedModels(), (rows) =>
+      rows
+        .flatMap((r) => {
+          const e = this.importedEntry(r.definition)
+          return e === undefined ? [] : [e]
+        })
+        .sort((a, b) => (a.model.id < b.model.id ? -1 : a.model.id > b.model.id ? 1 : 0))
+    )
+  }
+
+  /** Entries lists catalog models, then imports. */
+  entries() {
+    // Refreshed each time the effect runs, not when it is built, as Go refreshes on every call.
+    return Effect.suspend(() => {
+      this.refresh()
+      const catalog = this.catalog.all().map((s) => this.catalogEntry(s))
+      return Effect.map(this.imported(), (imported) => [...catalog, ...imported])
+    })
+  }
+
+  /** One imported model, reading only its row, or undefined when id isn't one. */
+  importedById(id: string) {
+    return Effect.map(this.store.importedModelById(id), (row) =>
+      row === undefined ? undefined : this.importedEntry(row.definition)
+    )
+  }
+
+  /** Get returns one model. */
+  get(id: string) {
+    const self = this
+    return Effect.gen(function* () {
+      const s = self.catalog.byId(id)
+      if (s !== undefined) return self.catalogEntry(s)
+      const found = (yield* self.imported()).find((e) => e.model.id === id)
+      if (found === undefined) return yield* new NotFoundError()
+      return found
+    })
+  }
+
+  /** Inspect reads each variant's files. */
+  inspect(e: Entry): Map<string, Inspection> {
+    return new Map(e.model.variants.map((v) => [v.id, inspectVariantSync(v, e.dir)]))
+  }
+
+  /** Selection resolves the backend that runs a model on this device. */
+  selection(e: Entry) {
+    const self = this
+    return Effect.gen(function* () {
+      self.refresh()
+      const c = yield* self.store.backendChoice(e.model.id, self.deviceId)
+      const choice = c === undefined ? undefined : { mode: MODE_MANUAL, backendId: c.backendId, variantId: c.variantId }
+      return resolve(self.registry, e.model, self.host(), self.inspect(e), choice)
+    })
+  }
+
+  /** SetBackend stores a manual choice. Any registered backend is accepted, whatever detection says. */
+  setBackend(id: string, backendId: string, variantId: string) {
+    const self = this
+    return Effect.gen(function* () {
+      self.refresh()
+      const e = yield* self.get(id)
+      if (self.registry.get(backendId) === undefined) {
+        return yield* new LibraryError({ message: `backend ${goQuote(backendId)} is not registered` })
+      }
+      if (variantId !== "" && variantById(e.model, variantId) === undefined) {
+        return yield* new LibraryError({ message: `model ${id} has no variant ${goQuote(variantId)}` })
+      }
+      yield* self.store.setBackendChoice(id, self.deviceId, backendId, variantId)
+      return yield* self.selection(e)
+    })
+  }
+
+  /** ResetBackend returns a model to automatic selection on this device. */
+  resetBackend(id: string) {
+    const self = this
+    return Effect.gen(function* () {
+      const e = yield* self.get(id)
+      yield* self.store.resetBackendChoice(id, self.deviceId)
+      return yield* self.selection(e)
+    })
+  }
+
+  /** SaveImport stores an imported model and, when the person chose a backend at import time, that manual choice. */
+  saveImport(res: Imported, backendId: string) {
+    const self = this
+    return Effect.gen(function* () {
+      yield* self.store.saveImportedModel(res.model.id, marshalModel(res.model))
+      if (backendId !== "" && backendId !== "auto") return yield* self.setBackend(res.model.id, backendId, "")
+      return yield* self.selection(yield* self.get(res.model.id))
+    })
+  }
+
+  /**
+   * AddDefinition stores a model definition exported elsewhere as an import here: only the
+   * definition, with its origin "import", so its files are downloaded separately and its backend is
+   * chosen automatically on this device. It gives back the model as stored, origin "import"
+   * (Go sets m.Origin on the caller's model, which `imports add-definition` then prints).
+   */
+  addDefinition(m: Model): Effect.Effect<Model, Effect.Error<ReturnType<Store["saveImportedModel"]>>> {
+    const stored: Model = { ...m, origin: "import" }
+    return Effect.as(this.store.saveImportedModel(stored.id, marshalModel(stored)), stored)
+  }
+
+  /** DeleteImported removes an imported model's definition, every device's choice for it, and its files. */
+  deleteImported(e: Entry) {
+    const self = this
+    return Effect.gen(function* () {
+      yield* self.store.deleteImportedModel(e.model.id)
+      yield* Effect.try({
+        try: () => fs.rmSync(e.dir, { recursive: true, force: true }),
+        catch: (err) => FileSystemError.from(e.dir, err)
+      })
+    })
+  }
+
+  /** Gate resolves a model for the LLM runtime through the selection. */
+  gate(): Gate {
+    return this.gateFor(...LLM_TASKS)
+  }
+
+  /**
+   * GateFor resolves models of the given tasks through the selection, under the caller's fiber: a
+   * download a launch starts stops when the launch does. Only a launch (install) downloads, and only
+   * with installMissing.
+   */
+  gateFor(...tasks: ReadonlyArray<string>): Gate {
+    const self = this
+    return (modelId, install) =>
+      Effect.gen(function* () {
+        const got = yield* Effect.result(self.get(modelId))
+        if (Result.isFailure(got)) {
+          return yield* got.failure instanceof NotFoundError
+            ? new ModelNotFoundError()
+            : failure(errorText(got.failure))
+        }
+        const e = got.success
+        if (!tasks.some((t) => hasTask(e.model, t))) return yield* new ModelNotFoundError()
+        const s = yield* self.selection(e).pipe(Effect.mapError((err) => failure(errorText(err))))
+        const target = (backend: Definition): Target => ({
+          modelId,
+          model: e.model,
+          variant: variantById(e.model, s.variantId),
+          backend,
+          dir: e.dir,
+          manual: s.mode === MODE_MANUAL,
+          imported: e.imported
+        })
+        // A target whose backend is gone or never chosen carries a placeholder: the answer's error comes first.
+        const none = (missing: RuntimeFailure): GateAnswer => ({
+          target: target(definition({ id: s.backendId })),
+          missing
+        })
+        if (s.unavailable) {
+          return none(
+            new LaunchError({
+              code: "backend_unavailable",
+              message: `The backend chosen for ${modelId} (${s.backendId}) is no longer registered. Choose another backend for this model.`
+            })
+          )
+        }
+        const backend = s.backendId === "" ? undefined : self.registry.get(s.backendId)
+        if (backend === undefined) {
+          return none(
+            new LaunchError({
+              code: "backend_not_selected",
+              message: `No backend is selected for ${modelId} on this device. Select a backend to run this model.`
+            })
+          )
+        }
+        const t = target(backend)
+        if (t.variant === undefined) {
+          return {
+            target: t,
+            missing: new LaunchError({
+              code: "backend_not_selected",
+              message: "The selected variant no longer exists. Select a backend to run this model."
+            })
+          }
+        }
+        if (!e.imported && t.variant.id !== "default" && s.needsDownload.length > 0) {
+          if (!install || !self.installMissing) return { target: t, missing: new NotInstalledError({ modelId }) }
+          const fetched = yield* Effect.result(
+            fetchPinned(e.dir, t.variant.artifacts, self.hfToken(), yield* self.logNote(modelId))
+          )
+          if (Result.isFailure(fetched)) return { target: t, missing: failure(errorText(fetched.failure)) }
+        }
+        if (e.imported && s.needsDownload.length > 0) {
+          return {
+            target: t,
+            missing: new LaunchError({
+              code: "model_assets_missing",
+              message: `${modelId} is missing files: [${s.needsDownload.join(" ")}]. Import them again or choose another variant.`
+            })
+          }
+        }
+        return { target: t }
+      }).pipe(Effect.withSpan("library.gate"))
+  }
+
+  /** What a download has to tell a person goes in the log, since a launch has no page. */
+  logNote(modelId: string): Effect.Effect<(p: Progress) => void> {
+    return Effect.map(Effect.context<never>(), (ctx) => (p: Progress) => {
+      if (p.note === "") return
+      Effect.runSyncWith(ctx)(
+        Effect.logWarning(p.note).pipe(
+          Effect.annotateLogs({ event: "models.download-note", model_id: modelId, file: p.file })
+        )
+      )
+    })
+  }
+
+  /**
+   * Preview rates a resolved import before downloading, from the facts the source publishes. The
+   * recommendation is checked again against the downloaded files.
+   */
+  preview(p: Plan): Recommendation {
+    this.refresh()
+    const vision = p.task === "chat" && p.files.some((f) => f.role === ROLE_PROJECTOR)
+    const m = makeModel({
+      id: p.id,
+      name: p.name,
+      tasks: p.task === "" ? [] : [p.task],
+      capabilities: vision ? ["vision"] : [],
+      variants: [p.preview]
+    })
+    return recommend(this.registry, m, this.host())
+  }
+
+  /**
+   * SelectionKey identifies a model's current selection: the stored manual choice (or automatic
+   * mode) and the registry state. One primary-key read, cheap enough for every request.
+   */
+  selectionKey(modelId: string): Effect.Effect<string> {
+    // Refreshed each time the effect runs, not when it is built.
+    return Effect.suspend(() => {
+      this.refresh()
+      const stamp = this.stamp
+      return this.store.backendChoice(modelId, this.deviceId).pipe(
+        Effect.map((c) => (c === undefined ? `auto|${stamp}` : `manual|${c.backendId}|${c.variantId}|${stamp}`)),
+        Effect.orElseSucceed(() => "error")
+      )
+    })
+  }
+
+  // The imports, in jobs.ts.
+  prepareImport(plan: Plan) {
+    return this.jobs.prepareImport(plan)
+  }
+  publishImport(fetched: Parameters<Jobs["publishImport"]>[0], plan: Plan, backend: string) {
+    return this.jobs.publishImport(fetched, plan, backend)
+  }
+  importLimits(plan: Plan) {
+    return this.jobs.importLimits(plan)
+  }
+  startImport(plan: Plan, backend: string) {
+    return this.jobs.start(plan, backend)
+  }
+  cancelImport(id: string): boolean {
+    return this.jobs.cancel(id)
+  }
+  stopImports(graceMs: number) {
+    return this.jobs.stop(graceMs)
+  }
+  job(id: string) {
+    return this.jobs.job(id)
+  }
+}
+
+/** Open builds a library for a root. */
+export const open = Effect.fn("library.open")(function* (
+  r: Root,
+  st: Store,
+  cat: Catalog,
+  accelerators: ReadonlyArray<string>
+) {
+  const reg = yield* loadBackends(r.dir)
+  const id = yield* probeDeviceId({})
+  const l = new Library(r, st, cat, reg, id, accelerators)
+  l.refresh()
+  yield* pruneStaging(r.dir, "")
+  return l
+})
+
+export { RuntimeError }

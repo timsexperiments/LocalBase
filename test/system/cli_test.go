@@ -43,10 +43,7 @@ func goCLI(t *testing.T) string {
 			return
 		}
 		goCLIPath = filepath.Join(dir, "local-base")
-		if out, err := exec.Command("go", harness.GoBuildArgs(goCLIPath)...).CombinedOutput(); err != nil {
-			goCLIErr = err
-			t.Log(string(out))
-		}
+		goCLIErr = harness.BuildGateway(goCLIPath, false)
 	})
 	if goCLIErr != nil {
 		t.Fatal(goCLIErr)
@@ -70,12 +67,7 @@ func goLabCLI(t *testing.T) string {
 			return
 		}
 		goLabCLIPath = filepath.Join(dir, "local-base")
-		args := harness.GoBuildArgs(goLabCLIPath)
-		args = append([]string{args[0], "-tags", "localbase_lab"}, args[1:]...)
-		if out, err := exec.Command("go", args...).CombinedOutput(); err != nil {
-			goLabCLIErr = err
-			t.Log(string(out))
-		}
+		goLabCLIErr = harness.BuildGateway(goLabCLIPath, true)
 	})
 	if goLabCLIErr != nil {
 		t.Fatal(goLabCLIErr)

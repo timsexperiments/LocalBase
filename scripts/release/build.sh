@@ -2,10 +2,12 @@
 # SPDX-FileCopyrightText: TimsExperiments
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# Builds and packages Go release archives. Used by .github/workflows/release.yml
-# and runnable locally; it writes only under OUTPUT.
+# Builds and packages Go and Effect release archives. Used by .github/workflows/release.yml
+# and runnable locally. Effect also stages its build under effect/dist/.
 #
 #   scripts/release/build.sh binaries  OUTPUT   cross-compile every target
+#   scripts/release/build.sh effect    OUTPUT   build Effect archives and SBOM into OUTPUT/effect
+#   scripts/release/build.sh sbom      OUTPUT   inventory all four Go binaries
 #   scripts/release/build.sh package   OUTPUT   archive OUTPUT/bin into OUTPUT/dist
 #   scripts/release/build.sh checksums OUTPUT   write OUTPUT/dist/checksums.txt
 #   scripts/release/build.sh version            print the version in the source
@@ -31,6 +33,52 @@ binaries() {
     GOOS=$goos GOARCH=$goarch VERSION=$version "$build" "$output/bin/local-base-$name" > /dev/null
     printf 'built %s\n' "local-base-$name"
   done
+}
+
+# Syft cannot infer project licensing from binaries or the JS metadata directory.
+project_metadata() {
+  local file=$1
+  jq --arg version "$(source_version)" '
+    (.packages[] | select(.name == "local-base" or .name == "local-base-effect" or
+      .name == "github.com/timsexperiments/LocalBase")) |=
+      (.licenseDeclared = "AGPL-3.0-or-later" | .versionInfo = $version)
+  ' "$file" > "$file.tmp"
+  mv "$file.tmp" "$file"
+}
+
+sbom() {
+  local output=$1 file="$1/dist/local-base.spdx.json" entry
+  for entry in $targets; do
+    test -s "$output/bin/local-base-${entry%%:*}" || { echo "Missing binary for $entry" >&2; exit 1; }
+  done
+  # macOS links dependencies absent from the Linux executable.
+  syft scan "dir:$output/bin" --override-default-catalogers go-module-binary-cataloger \
+    --source-name local-base --source-version "$(source_version)" -o "spdx-json=$file"
+  project_metadata "$file"
+  jq -e '(["modernc.org/sqlite", "github.com/mattn/go-isatty", "github.com/ncruces/go-strftime"] - [.packages[].name]) == []' "$file" >/dev/null
+}
+
+effect() {
+  local output=$1 archives metadata
+  cd "$repo/effect"
+  bun install --frozen-lockfile
+  archives="$(bun run package | tail -1)"
+  metadata="$(dirname "$archives")/metadata"
+  mkdir -p "$output/effect"
+  (
+    cd "$archives"
+    if command -v sha256sum >/dev/null; then sha256sum -c checksums.txt; else shasum -a 256 -c checksums.txt; fi
+    for arch in arm64 x64; do
+      cp "local-base-effect-macos-$arch.zip" "local-base-effect-linux-$arch.tar.gz" "$output/effect/"
+    done
+    cp local-base-windows-x64.zip local-base-effect-source.tar.gz "$output/effect/"
+  )
+  syft scan "dir:$metadata" --override-default-catalogers javascript-package-cataloger \
+    --source-name local-base-effect --source-version "$(source_version)" \
+    -o "spdx-json=$output/effect/local-base-effect.spdx.json"
+  project_metadata "$output/effect/local-base-effect.spdx.json"
+  jq -e '(["bun", "effect", "@effect/platform-bun", "@effect/platform-node-shared", "@effect/sql-sqlite-bun", "ws"] - [.packages[].name]) == []' \
+    "$output/effect/local-base-effect.spdx.json" >/dev/null
 }
 
 package() {
@@ -74,7 +122,7 @@ checksums() {
 command=${1:-}
 case "$command" in
   version) source_version ;;
-  binaries | package | checksums)
+  binaries | effect | sbom | package | checksums)
     [ $# -eq 2 ] || { echo "usage: build.sh $command OUTPUT" >&2; exit 2; }
     mkdir -p "$2"
     output="$(cd "$2" && pwd)"
@@ -82,7 +130,7 @@ case "$command" in
     "$command" "$output"
     ;;
   *)
-    echo "usage: build.sh binaries|package|checksums OUTPUT, or build.sh version" >&2
+    echo "usage: build.sh binaries|effect|sbom|package|checksums OUTPUT, or build.sh version" >&2
     exit 2
     ;;
 esac

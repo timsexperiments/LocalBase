@@ -23,13 +23,14 @@ bun run build:local
 # Produces build/debug-local/bun-debug
 ```
 
-To rebuild LocalBase's compiled executable with this custom Bun, from a LocalBase source checkout run:
+To rebuild LocalBase's compiled executable with this custom Bun, from the root of the matching LocalBase source archive run:
 
 ```sh
+cd effect
 bun install --frozen-lockfile
-/path/to/bun/build/debug-local/bun-debug build src/cli.ts --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --outfile=local-base
+/path/to/bun/build/debug-local/bun-debug build src/main.ts src/gateway/runs/storeWorker.ts --compile --minify --no-compile-autoload-dotenv --no-compile-autoload-bunfig --outfile=local-base
 ```
 
-The install step also generates the UI bundle and migration assets required by the compile. These relink steps are documented but have not been tested end to end with a custom JavaScriptCore build.
+These relink steps are documented but have not been tested end to end with a custom JavaScriptCore build.
 
 Copyright holder for this written offer: TimsExperiments. For at least three years from distribution of this release, TimsExperiments will provide the corresponding source and build material needed to relink the combined LocalBase executable on request through https://github.com/timsexperiments/LocalBase/issues.

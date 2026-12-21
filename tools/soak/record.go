@@ -133,6 +133,10 @@ func (r *recorder) add(class string, w int, res result, start, end, prev *phase)
 			c.Violations++
 			r.violateLocked(name, class, 429, res.Code, "a 429 without Retry-After")
 		}
+	case class == "control" && res.StoppingProbe && (start.drain || end.drain):
+		c.Refused503++
+		c.Codes["gateway_stopping"]++
+		r.notePhaseCode(c, name, "gateway_stopping")
 	case res.Status >= 500:
 		c.Refused503++
 		c.Codes[res.Code]++

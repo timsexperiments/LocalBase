@@ -1,0 +1,83 @@
+{
+  "llama-server": {
+    "tag": "b13520",
+    "assetName": "llama-b13520-bin-win-cpu-x64.zip",
+    "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13520/llama-b13520-bin-win-cpu-x64.zip",
+    "expectedSizeBytes": 27719208,
+    "sha256": "b6725c483c63f6250de49a08eda64c672fdc040c9f6fbbb1bd6cfff0c9a8448a",
+    "format": "zip",
+    "stripComponents": 0
+  },
+  "llama-server-cuda": {
+    "tag": "b13520",
+    "assetName": "llama-b13520-bin-win-cuda-12.4-x64.zip",
+    "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13520/llama-b13520-bin-win-cuda-12.4-x64.zip",
+    "expectedSizeBytes": 407802331,
+    "sha256": "e5cf90f168c26d78903d57de1842e766ff2848f986ecd94353d03761d4dd05f5",
+    "format": "zip",
+    "stripComponents": 0
+  },
+  "llama-cudart": {
+    "tag": "b13520",
+    "assetName": "cudart-llama-bin-win-cuda-12.4-x64.zip",
+    "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13520/cudart-llama-bin-win-cuda-12.4-x64.zip",
+    "expectedSizeBytes": 391443627,
+    "sha256": "8c79a9b226de4b3cacfd1f83d24f962d0773be79f1e7b75c6af4ded7e32ae1d6",
+    "format": "zip",
+    "stripComponents": 0
+  },
+  "whisper-server": {
+    "tag": "b5907",
+    "assetName": "whisper-bin-x64.zip",
+    "url": "https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-x64.zip",
+    "expectedSizeBytes": 9168428,
+    "sha256": "ecca07b277d943e9b9f4712856a144b857271a6b333104e511e1988e80db582b",
+    "format": "zip",
+    "stripComponents": 1
+  },
+  "sd-server": {
+    "tag": "master-1266-da36a8e",
+    "assetName": "sd-master-da36a8e-bin-win-cpu-x64.zip",
+    "url": "https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1266-da36a8e/sd-master-da36a8e-bin-win-cpu-x64.zip",
+    "expectedSizeBytes": 20699803,
+    "sha256": "f9c116ec84d3975222b1f183f526584802ad5b63efcf760c2ad36720b57bb0d8",
+    "format": "zip",
+    "stripComponents": 0
+  },
+  "sd-server-cuda": {
+    "tag": "master-1266-da36a8e",
+    "assetName": "sd-master-da36a8e-bin-win-cuda12-x64.zip",
+    "url": "https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1266-da36a8e/sd-master-da36a8e-bin-win-cuda12-x64.zip",
+    "expectedSizeBytes": 444001533,
+    "sha256": "d8798dad2d6badc28f52ee4b8179df44e8cd70cd5bdb2610cb2f0dc7dca46d44",
+    "format": "zip",
+    "stripComponents": 0
+  },
+  "sd-cudart": {
+    "tag": "master-1266-da36a8e",
+    "assetName": "cudart-sd-bin-win-cu12-x64.zip",
+    "url": "https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1266-da36a8e/cudart-sd-bin-win-cu12-x64.zip",
+    "expectedSizeBytes": 563452046,
+    "sha256": "fe20366827d357c00797eebb58244dddab7fd9a348d70090c3871004c320f38d",
+    "format": "zip",
+    "stripComponents": 0
+  },
+  "crispasr": {
+    "tag": "v0.8.43",
+    "assetName": "crispasr-windows-x86_64-cpu.zip",
+    "url": "https://github.com/CrispStrobe/CrispASR/releases/download/v0.8.43/crispasr-windows-x86_64-cpu.zip",
+    "expectedSizeBytes": 9088774,
+    "sha256": "997bc39f541e5d5d0bd14144159c038bd95d6ab8b523718c34a54e03ab404f47",
+    "format": "zip",
+    "stripComponents": 1
+  },
+  "ffmpeg": {
+    "tag": "b6.1.1",
+    "assetName": "ffmpeg-win32-x64",
+    "url": "https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1/ffmpeg-win32-x64",
+    "expectedSizeBytes": 82797568,
+    "sha256": "04e1307997530f9cf2fe35cba2ca7e8875ca91da02f89d6c7243df819c94ad00",
+    "format": "binary",
+    "stripComponents": 0
+  }
+}

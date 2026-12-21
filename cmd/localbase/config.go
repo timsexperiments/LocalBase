@@ -39,7 +39,7 @@ func configCommand() *cli.Command {
 			{Name: "restart", Value: "<auto|always|never>", Help: "Restart policy (default: auto)"},
 			{Name: "wait", Bool: true, Help: "Wait up to 30 seconds for gateway readiness"}},
 			Run: runConfigApply},
-		{Name: "show", Summary: "Emit a re-applicable TOML document with secrets omitted", InputExitCode: 1, Run: runConfigShow},
+		{Name: "show", Summary: "Emit a re-applicable TOML document with secrets omitted", InputExitCode: 1, Options: []cli.Option{{Name: "defaults", Bool: true, Help: "Print hardware defaults without reading saved settings"}}, Run: runConfigShow},
 	}}
 }
 
@@ -348,12 +348,20 @@ func runConfigShow(c *cli.Ctx) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	if c.Bool("defaults") {
+		host := &env{Host: hostFor(c)}
+		document := conf.Render(conf.Default(dir, host.memoryGB(), cat))
+		if !c.Global.JSON {
+			c.Info("%s", cli.Lines(strings.TrimRight(document, "\n")))
+		}
+		return map[string]any{"document": document, "source": "defaults"}, nil
+	}
 	cfg, pending, err := readConfigIfPresent(dir, cat)
 	if err != nil {
 		return nil, err
 	}
 	if cfg == nil {
-		return nil, invalidConfiguration(dir, "configuration database is missing")
+		return nil, errors.New("No configuration database here. Check --root or use local-base config show --defaults to preview settings.")
 	}
 	document := conf.Render(cfg)
 	if !c.Global.JSON {

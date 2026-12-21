@@ -416,7 +416,14 @@
       },
       "name": "Wan2.1-T2V",
       "object": "model",
-      "owned_by": "local-base"
+      "owned_by": "local-base",
+      "video_profile": {
+        "fps": 16,
+        "frames": 33,
+        "height": 320,
+        "mode": "t2v",
+        "width": 320
+      }
     },
     {
       "architecture": {
@@ -450,7 +457,14 @@
       },
       "name": "FastWan2.2-TI2V",
       "object": "model",
-      "owned_by": "local-base"
+      "owned_by": "local-base",
+      "video_profile": {
+        "fps": 16,
+        "frames": 81,
+        "height": 832,
+        "mode": "ti2v",
+        "width": 480
+      }
     }
   ]
 }

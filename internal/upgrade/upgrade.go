@@ -12,6 +12,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
+	_ "embed"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -60,9 +61,18 @@ type Key struct {
 	Revoked bool
 }
 
-// ReleaseKeys is the gate: "signature verification required". It is empty until the owner
-// creates a release key, and until then this build refuses to install anything (DESIGN §33.2).
-var ReleaseKeys = []Key{}
+// Both distributions embed the same public keys. No key is loaded at runtime.
+//
+//go:embed release-keys.json
+var releaseKeyData []byte
+
+var ReleaseKeys = func() []Key {
+	var keys []Key
+	if err := json.Unmarshal(releaseKeyData, &keys); err != nil {
+		panic("invalid embedded release keys: " + err.Error())
+	}
+	return keys
+}()
 
 // TrustedKeys is what this build will accept: ReleaseKeys, and only in a build tagged
 // localbase_testkey, the test key (testkey_on.go, DESIGN §33.5).

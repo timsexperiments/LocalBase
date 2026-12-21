@@ -569,6 +569,13 @@ func (h *Handler) relay(w http.ResponseWriter, r *http.Request, url string, body
 	if o.kind == "image" {
 		annotateImageSeeds(obj, o.imageSeed)
 	}
+	if o.project != nil {
+		if obj = o.project(obj); obj == nil {
+			httpx.UpstreamFailure(w, r, "Invalid upstream response item.")
+			t.finish("error", resp.StatusCode, "response_validation")
+			return
+		}
+	}
 	if st := t.serverTiming(); st != "" {
 		w.Header().Set("Server-Timing", st)
 	}

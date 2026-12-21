@@ -1,0 +1,194 @@
+[
+  {
+    "in": "{\"id\":\"a.model\",\"name\":\"A\"}",
+    "export": "{\n  \"id\": \"a.model\",\n  \"name\": \"A\",\n  \"tasks\": null,\n  \"capabilities\": null,\n  \"variants\": null,\n  \"origin\": \"\"\n}",
+    "marshal": "{\"id\":\"a.model\",\"name\":\"A\",\"tasks\":null,\"capabilities\":null,\"variants\":null,\"origin\":\"\"}",
+    "valid": "a model needs at least one task"
+  },
+  {
+    "in": "{not json",
+    "err": "invalid character 'n' looking for beginning of object key string"
+  },
+  {
+    "in": "{\"data\":{}}",
+    "export": "{\n  \"id\": \"\",\n  \"name\": \"\",\n  \"tasks\": null,\n  \"capabilities\": null,\n  \"variants\": null,\n  \"origin\": \"\"\n}",
+    "marshal": "{\"id\":\"\",\"name\":\"\",\"tasks\":null,\"capabilities\":null,\"variants\":null,\"origin\":\"\"}",
+    "valid": "model id \"\" must be lowercase letters, digits, '.', '_' or '-'"
+  },
+  {
+    "in": "",
+    "err": "unexpected end of JSON input"
+  },
+  {
+    "in": "   ",
+    "err": "unexpected end of JSON input"
+  },
+  {
+    "in": "[1,2",
+    "err": "unexpected end of JSON input"
+  },
+  {
+    "in": "{\"id\":\"x\",}",
+    "err": "invalid character '}' looking for beginning of object key string"
+  },
+  {
+    "in": "{\"id\" \"x\"}",
+    "err": "invalid character '\"' after object key"
+  },
+  {
+    "in": "{\"id\":\"x\" \"name\":\"y\"}",
+    "err": "invalid character '\"' after object key:value pair"
+  },
+  {
+    "in": "[1 2]",
+    "err": "invalid character '2' after array element"
+  },
+  {
+    "in": "{\"id\":\"x\"} x",
+    "err": "invalid character 'x' after top-level value"
+  },
+  {
+    "in": "{\"id\":tru}",
+    "err": "invalid character '}' in literal true (expecting 'e')"
+  },
+  {
+    "in": "{\"id\":nul}",
+    "err": "invalid character '}' in literal null (expecting 'l')"
+  },
+  {
+    "in": "{\"id\":-}",
+    "err": "invalid character '}' in numeric literal"
+  },
+  {
+    "in": "{\"id\":01}",
+    "err": "invalid character '1' after object key:value pair"
+  },
+  {
+    "in": "{\"id\":1.}",
+    "err": "invalid character '}' after decimal point in numeric literal"
+  },
+  {
+    "in": "{\"id\":1e}",
+    "err": "invalid character '}' in exponent of numeric literal"
+  },
+  {
+    "in": "{\"id\":\"\\x\"}",
+    "err": "invalid character 'x' in string escape code"
+  },
+  {
+    "in": "{\"id\":\"\\u12g4\"}",
+    "err": "invalid character 'g' in \\u hexadecimal character escape"
+  },
+  {
+    "in": "{\"id\":\"a\u0001\"}",
+    "err": "invalid character '\\x01' in string literal"
+  },
+  {
+    "in": "{\"id\":'x'}",
+    "err": "invalid character '\\'' looking for beginning of value"
+  },
+  {
+    "in": "{\"id\":é}",
+    "err": "invalid character 'Ã' looking for beginning of value"
+  },
+  {
+    "in": "{\"id\":5}",
+    "err": "json: cannot unmarshal number into Go struct field Model.id of type string"
+  },
+  {
+    "in": "{\"tasks\":\"chat\"}",
+    "err": "json: cannot unmarshal string into Go struct field Model.tasks of type []string"
+  },
+  {
+    "in": "{\"tasks\":[1]}",
+    "err": "json: cannot unmarshal number into Go struct field Model.tasks of type string"
+  },
+  {
+    "in": "{\"variants\":[{\"artifacts\":[{\"sizeBytes\":\"x\"}]}]}",
+    "err": "json: cannot unmarshal string into Go struct field Artifact.variants.artifacts.sizeBytes of type int64"
+  },
+  {
+    "in": "{\"variants\":[{\"artifacts\":[{\"sizeBytes\":1.5}]}]}",
+    "err": "json: cannot unmarshal number 1.5 into Go struct field Artifact.variants.artifacts.sizeBytes of type int64"
+  },
+  {
+    "in": "{\"variants\":[{\"artifacts\":[{\"sizeBytes\":1e3}]}]}",
+    "err": "json: cannot unmarshal number 1e3 into Go struct field Artifact.variants.artifacts.sizeBytes of type int64"
+  },
+  {
+    "in": "{\"variants\":[{\"contextLength\":{\"value\":\"x\"}}]}",
+    "err": "json: cannot unmarshal string into Go struct field Fact[int].variants.contextLength.value of type int"
+  },
+  {
+    "in": "{\"variants\":[{\"minBackendVersion\":{\"a\":1}}]}",
+    "err": "json: cannot unmarshal number into Go struct field Variant.variants.minBackendVersion of type string"
+  },
+  {
+    "in": "{\"variants\":[{\"minBackendVersion\":[]}]}",
+    "err": "json: cannot unmarshal array into Go struct field Variant.variants.minBackendVersion of type map[string]string"
+  },
+  {
+    "in": "{\"variants\":[{\"artifacts\":[{\"source\":5}]}]}",
+    "err": "json: cannot unmarshal number into Go struct field Artifact.variants.artifacts.source of type models.Source"
+  },
+  {
+    "in": "{\"variants\":{}}",
+    "err": "json: cannot unmarshal object into Go struct field Model.variants of type []models.Variant"
+  },
+  {
+    "in": "[]",
+    "err": "json: cannot unmarshal array into Go value of type models.Model"
+  },
+  {
+    "in": "\"x\"",
+    "err": "json: cannot unmarshal string into Go value of type models.Model"
+  },
+  {
+    "in": "null",
+    "export": "{\n  \"id\": \"\",\n  \"name\": \"\",\n  \"tasks\": null,\n  \"capabilities\": null,\n  \"variants\": null,\n  \"origin\": \"\"\n}",
+    "marshal": "{\"id\":\"\",\"name\":\"\",\"tasks\":null,\"capabilities\":null,\"variants\":null,\"origin\":\"\"}",
+    "valid": "model id \"\" must be lowercase letters, digits, '.', '_' or '-'"
+  },
+  {
+    "in": "{\"ID\":\"up\",\"NAME\":\"N\",\"Tasks\":[\"chat\"],\"unknown\":{\"deep\":[1,2,{\"x\":null}]}}",
+    "export": "{\n  \"id\": \"up\",\n  \"name\": \"N\",\n  \"tasks\": [\n    \"chat\"\n  ],\n  \"capabilities\": null,\n  \"variants\": null,\n  \"origin\": \"\"\n}",
+    "marshal": "{\"id\":\"up\",\"name\":\"N\",\"tasks\":[\"chat\"],\"capabilities\":null,\"variants\":null,\"origin\":\"\"}",
+    "valid": "a model needs at least one variant"
+  },
+  {
+    "in": "{\"id\":\"a\",\"id\":\"b\"}",
+    "export": "{\n  \"id\": \"b\",\n  \"name\": \"\",\n  \"tasks\": null,\n  \"capabilities\": null,\n  \"variants\": null,\n  \"origin\": \"\"\n}",
+    "marshal": "{\"id\":\"b\",\"name\":\"\",\"tasks\":null,\"capabilities\":null,\"variants\":null,\"origin\":\"\"}",
+    "valid": "a model needs at least one task"
+  },
+  {
+    "in": "{\"model\":{\"id\":\"m\"},\"data\":\"x\"}",
+    "export": "{\n  \"id\": \"m\",\n  \"name\": \"\",\n  \"tasks\": null,\n  \"capabilities\": null,\n  \"variants\": null,\n  \"origin\": \"\"\n}",
+    "marshal": "{\"id\":\"m\",\"name\":\"\",\"tasks\":null,\"capabilities\":null,\"variants\":null,\"origin\":\"\"}",
+    "valid": "a model needs at least one task"
+  },
+  {
+    "in": "{\"model\":null,\"data\":{\"model\":null}}",
+    "export": "{\n  \"id\": \"\",\n  \"name\": \"\",\n  \"tasks\": null,\n  \"capabilities\": null,\n  \"variants\": null,\n  \"origin\": \"\"\n}",
+    "marshal": "{\"id\":\"\",\"name\":\"\",\"tasks\":null,\"capabilities\":null,\"variants\":null,\"origin\":\"\"}",
+    "valid": "model id \"\" must be lowercase letters, digits, '.', '_' or '-'"
+  },
+  {
+    "in": "{\"id\":\"\u003c\u0026\u003e\u2028\",\"name\":\"\\ud800x\",\"license\":\"l\",\"variants\":[{\"id\":\"v\",\"minBackendVersion\":{\"b\":\"2\",\"a\":\"1\",\"10\":\"x\",\"9\":\"y\"},\"qualifiedOn\":[],\"artifacts\":[]}],\"tasks\":[],\"capabilities\":null}",
+    "export": "{\n  \"id\": \"\\u003c\\u0026\\u003e\\u2028\",\n  \"name\": \"�x\",\n  \"tasks\": [],\n  \"capabilities\": null,\n  \"variants\": [\n    {\n      \"id\": \"v\",\n      \"format\": {\n        \"value\": \"\",\n        \"source\": \"\"\n      },\n      \"architecture\": {\n        \"value\": \"\",\n        \"source\": \"\"\n      },\n      \"precision\": {\n        \"value\": \"\",\n        \"source\": \"\"\n      },\n      \"contextLength\": {\n        \"value\": 0,\n        \"source\": \"\"\n      },\n      \"dimensions\": {\n        \"value\": 0,\n        \"source\": \"\"\n      },\n      \"artifacts\": [],\n      \"minBackendVersion\": {\n        \"10\": \"x\",\n        \"9\": \"y\",\n        \"a\": \"1\",\n        \"b\": \"2\"\n      }\n    }\n  ],\n  \"origin\": \"\",\n  \"license\": \"l\"\n}",
+    "marshal": "{\"id\":\"\\u003c\\u0026\\u003e\\u2028\",\"name\":\"�x\",\"tasks\":[],\"capabilities\":null,\"variants\":[{\"id\":\"v\",\"format\":{\"value\":\"\",\"source\":\"\"},\"architecture\":{\"value\":\"\",\"source\":\"\"},\"precision\":{\"value\":\"\",\"source\":\"\"},\"contextLength\":{\"value\":0,\"source\":\"\"},\"dimensions\":{\"value\":0,\"source\":\"\"},\"artifacts\":[],\"minBackendVersion\":{\"10\":\"x\",\"9\":\"y\",\"a\":\"1\",\"b\":\"2\"}}],\"origin\":\"\",\"license\":\"l\"}",
+    "valid": "model id \"\u003c\u0026\u003e\\u2028\" must be lowercase letters, digits, '.', '_' or '-'"
+  },
+  {
+    "in": "{\"variants\":[{\"id\":\"v\",\"format\":{\"value\":\"gguf\",\"source\":\"inspected\",\"conflict\":\"c\"},\"contextLength\":{\"value\":4096,\"source\":\"pinned-metadata\"},\"artifacts\":[{\"filename\":\"f\",\"sizeBytes\":12,\"sha256\":\"s\",\"hashTrust\":\"user\",\"source\":{\"kind\":\"url\",\"url\":\"https://x/y\"}}]}]}",
+    "export": "{\n  \"id\": \"\",\n  \"name\": \"\",\n  \"tasks\": null,\n  \"capabilities\": null,\n  \"variants\": [\n    {\n      \"id\": \"v\",\n      \"format\": {\n        \"value\": \"gguf\",\n        \"source\": \"inspected\",\n        \"conflict\": \"c\"\n      },\n      \"architecture\": {\n        \"value\": \"\",\n        \"source\": \"\"\n      },\n      \"precision\": {\n        \"value\": \"\",\n        \"source\": \"\"\n      },\n      \"contextLength\": {\n        \"value\": 4096,\n        \"source\": \"pinned-metadata\"\n      },\n      \"dimensions\": {\n        \"value\": 0,\n        \"source\": \"\"\n      },\n      \"artifacts\": [\n        {\n          \"filename\": \"f\",\n          \"role\": \"\",\n          \"required\": false,\n          \"sizeBytes\": 12,\n          \"sha256\": \"s\",\n          \"hashTrust\": \"user\",\n          \"source\": {\n            \"kind\": \"url\",\n            \"url\": \"https://x/y\"\n          }\n        }\n      ]\n    }\n  ],\n  \"origin\": \"\"\n}",
+    "marshal": "{\"id\":\"\",\"name\":\"\",\"tasks\":null,\"capabilities\":null,\"variants\":[{\"id\":\"v\",\"format\":{\"value\":\"gguf\",\"source\":\"inspected\",\"conflict\":\"c\"},\"architecture\":{\"value\":\"\",\"source\":\"\"},\"precision\":{\"value\":\"\",\"source\":\"\"},\"contextLength\":{\"value\":4096,\"source\":\"pinned-metadata\"},\"dimensions\":{\"value\":0,\"source\":\"\"},\"artifacts\":[{\"filename\":\"f\",\"role\":\"\",\"required\":false,\"sizeBytes\":12,\"sha256\":\"s\",\"hashTrust\":\"user\",\"source\":{\"kind\":\"url\",\"url\":\"https://x/y\"}}]}],\"origin\":\"\"}",
+    "valid": "model id \"\" must be lowercase letters, digits, '.', '_' or '-'"
+  },
+  {
+    "in": "{\"variants\":[{\"id\":\"a\"}],\"variants\":[{\"format\":{\"value\":\"x\"}}]}",
+    "export": "{\n  \"id\": \"\",\n  \"name\": \"\",\n  \"tasks\": null,\n  \"capabilities\": null,\n  \"variants\": [\n    {\n      \"id\": \"a\",\n      \"format\": {\n        \"value\": \"x\",\n        \"source\": \"\"\n      },\n      \"architecture\": {\n        \"value\": \"\",\n        \"source\": \"\"\n      },\n      \"precision\": {\n        \"value\": \"\",\n        \"source\": \"\"\n      },\n      \"contextLength\": {\n        \"value\": 0,\n        \"source\": \"\"\n      },\n      \"dimensions\": {\n        \"value\": 0,\n        \"source\": \"\"\n      },\n      \"artifacts\": null\n    }\n  ],\n  \"origin\": \"\"\n}",
+    "marshal": "{\"id\":\"\",\"name\":\"\",\"tasks\":null,\"capabilities\":null,\"variants\":[{\"id\":\"a\",\"format\":{\"value\":\"x\",\"source\":\"\"},\"architecture\":{\"value\":\"\",\"source\":\"\"},\"precision\":{\"value\":\"\",\"source\":\"\"},\"contextLength\":{\"value\":0,\"source\":\"\"},\"dimensions\":{\"value\":0,\"source\":\"\"},\"artifacts\":null}],\"origin\":\"\"}",
+    "valid": "model id \"\" must be lowercase letters, digits, '.', '_' or '-'"
+  }
+]

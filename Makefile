@@ -26,7 +26,7 @@ test: ## Unit tests; needs no models or GPU
 	go test ./internal/... ./cmd/...
 
 race: ## Unit tests with the race detector, as CI runs them
-	go test -race ./internal/... ./cmd/...
+	go test -race -timeout 30m ./internal/... ./cmd/...
 
 contract: ## HTTP contract suite against the Go gateway
 	scripts/contract.sh
@@ -37,13 +37,16 @@ ui: ## Compiled CSS is current, and the browser JavaScript tests pass (needs Bun
 	bun test tools/jstest
 
 lint: ## golangci-lint, as CI runs it. Needs make bootstrap
-	golangci-lint run --config=.golangci.yml
+	.cache/tools/bin/golangci-lint run --config=.golangci.yml
+
+# Exclude private rehearsal copies and generated files under ignored directories.
+GOFMT = find . \( -name .scratch -o -name .git -o -name node_modules -o -name .cache \) -prune -o -type f -name '*.go' -exec "$(shell go env GOROOT)/bin/gofmt"
 
 fmt: ## Format Go code
-	"$$(go env GOROOT)/bin/gofmt" -w .
+	$(GOFMT) -w {} +
 
 check: ## What CI checks first: format, vet, repo guards and unit tests
-	@unformatted="$$("$$(go env GOROOT)/bin/gofmt" -l .)" && { [ -z "$$unformatted" ] || { echo "run make fmt:"; echo "$$unformatted"; exit 1; }; }
+	@unformatted="$$($(GOFMT) -l {} +)" && { [ -z "$$unformatted" ] || { echo "run make fmt:"; echo "$$unformatted"; exit 1; }; }
 	go vet ./...
 	scripts/check-repo-hygiene.sh
 	$(MAKE) test

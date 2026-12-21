@@ -11,6 +11,7 @@ if [ "${1:-}" = --help ] || [ "${1:-}" = -h ]; then
 Install LocalBase from its GitHub release archive.
 
 LOCALBASE_VERSION      release to install (default: latest)
+LOCALBASE_VARIANT      go (default) or effect (preview)
 LOCALBASE_INSTALL_DIR  CLI destination (default: ~/.local/bin)
 LOCALBASE_LICENSE_DIR  license destination (default: ~/.local/share/doc/local-base)
 LOCALBASE_RELEASE_URL  download from this base URL instead of GitHub
@@ -48,7 +49,12 @@ else
 fi
 
 name="local-base-$os-$arch"
-if [ "$os" = macos ]; then archive="$name.zip"; else archive="$name.tar.gz"; fi
+case "${LOCALBASE_VARIANT:-go}" in
+  go) archive=$name ;;
+  effect) archive=local-base-effect-$os-$arch ;;
+  *) die "LOCALBASE_VARIANT must be go or effect" ;;
+esac
+if [ "$os" = macos ]; then archive="$archive.zip"; else archive="$archive.tar.gz"; fi
 install_dir=${LOCALBASE_INSTALL_DIR:-"$HOME/.local/bin"}
 # Outside the data directory: LocalBase refuses to initialize a nonempty one.
 license_dir=${LOCALBASE_LICENSE_DIR:-"$HOME/.local/share/doc/local-base"}

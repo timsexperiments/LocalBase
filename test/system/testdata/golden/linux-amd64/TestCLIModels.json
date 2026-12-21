@@ -248,7 +248,7 @@
       ],
       "code": 2,
       "stdout": "{\"error\":{\"code\":\"invalid_input\",\"message\":\"reset is destructive. Re-run with --yes to confirm.\"},\"ok\":false}\n",
-      "stderr": "Error: reset is destructive. Re-run with --yes to confirm.\nReset the LocalBase configuration database\n\nUSAGE local-base reset [OPTIONS]\n\nOPTIONS\n\n      --root=\u003cpath\u003e    LocalBase data directory\n  --non-interactive    Never open interactive prompts\n             --json    Emit machine-readable JSON\n          -y, --yes    Confirm reset\n\nLicense: AGPL-3.0-or-later · Source: https://github.com/timsexperiments/LocalBase\n"
+      "stderr": "Error: reset is destructive. Re-run with --yes to confirm.\nReset the LocalBase configuration database\n\nUSAGE local-base reset [OPTIONS]\n\nOPTIONS\n\n      --root=\u003cpath\u003e    LocalBase data directory\n  --non-interactive    Never open interactive prompts\n             --json    Emit machine-readable JSON\n          --dry-run    Preview affected paths and service changes without modifying them\n          -y, --yes    Confirm reset\n\nLicense: AGPL-3.0-or-later · Source: https://github.com/timsexperiments/LocalBase\n"
     },
     {
       "args": [
@@ -277,7 +277,7 @@
       ],
       "code": 2,
       "stdout": "{\"error\":{\"code\":\"invalid_input\",\"message\":\"uninstall removes all managed data. Re-run with --yes to confirm.\"},\"ok\":false}\n",
-      "stderr": "Error: uninstall removes all managed data. Re-run with --yes to confirm.\nRemove all LocalBase-managed data\n\nUSAGE local-base uninstall [OPTIONS]\n\nOPTIONS\n\n      --root=\u003cpath\u003e    LocalBase data directory\n  --non-interactive    Never open interactive prompts\n             --json    Emit machine-readable JSON\n          -y, --yes    Confirm uninstall\n\nLicense: AGPL-3.0-or-later · Source: https://github.com/timsexperiments/LocalBase\n"
+      "stderr": "Error: uninstall removes all managed data. Re-run with --yes to confirm.\nRemove all LocalBase-managed data\n\nUSAGE local-base uninstall [OPTIONS]\n\nOPTIONS\n\n      --root=\u003cpath\u003e    LocalBase data directory\n  --non-interactive    Never open interactive prompts\n             --json    Emit machine-readable JSON\n          --dry-run    Preview affected paths and service changes without modifying them\n          -y, --yes    Confirm uninstall\n\nLicense: AGPL-3.0-or-later · Source: https://github.com/timsexperiments/LocalBase\n"
     },
     {
       "args": [

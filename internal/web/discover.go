@@ -294,7 +294,7 @@ func (u *UI) getModels(w http.ResponseWriter, r *http.Request) {
 		data["AnyForecast"] = slices.ContainsFunc(rows, func(x CatalogRow) bool { return x.Forecast })
 		data["Filter"] = filter
 		// Nothing to chat with yet: the smallest that fits comes before anything to search.
-		if canManage && !u.hasChatModel() {
+		if canManage && (filter == "all" || filter == "chat") && !u.hasChatModel() {
 			for _, c := range u.welcomeChoices(r) {
 				if c.Pick {
 					row := c.CatalogRow

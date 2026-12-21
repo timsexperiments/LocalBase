@@ -26,6 +26,12 @@ rm -rf "$source"
 mkdir -p "$source"
 
 cp "$repo"/docs/*.md "$source/"
+# Link to a single published tag so the ZIP, checksums and source always agree.
+if [[ ${WINDOWS_RELEASE_TAG:-} =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  base="https://github.com/timsexperiments/LocalBase/releases/download/$WINDOWS_RELEASE_TAG"
+  links="[Download Windows x64 ($WINDOWS_RELEASE_TAG)]($base/local-base-windows-x64.zip) · [Checksums]($base/checksums.txt) · [Source]($base/local-base-effect-source.tar.gz)"
+  LINKS="$links" /usr/bin/env perl -i -pe 's/<!-- windows-download -->/$ENV{LINKS}\n/' "$source/install.md"
+fi
 # The site's own pages, unless a real one has landed in docs/.
 for page in "$repo"/docs/site/*.md; do
   name="$(basename "$page")"
@@ -57,9 +63,9 @@ for page in "$source"/*.md; do
     s{\]\(\.\./README\.md(#[^)]*)?\)}{]($ENV{BLOB}/README.md$1)}g;
     s{\]\(README\.md(#[^)]*)?\)}{]($ENV{BLOB}/README.md$1)}g;
     s{\]\(\.\./THIRD_PARTY_NOTICES\.md\)}{]($ENV{BLOB}/THIRD_PARTY_NOTICES.md)}g;
-    s{\]\(\.\./(cmd|internal|test|tools|packaging|scripts|\.github)/}{]($ENV{BLOB}/$1/}g;
+    s{\]\(\.\./(cmd|internal|test|tools|effect|packaging|scripts|\.github)/}{]($ENV{BLOB}/$1/}g;
     s{\]\((?:\.\./)?(internals/|DESIGN\.md)}{]($ENV{BLOB}/docs/$1}g;
-    s{\]\((cmd|internal|test|tools|packaging|scripts|\.github|LICENSE|REUSE\.toml)(/|\))}{]($ENV{BLOB}/$1$2}g;
+    s{\]\((cmd|internal|test|tools|effect|packaging|scripts|\.github|LICENSE|REUSE\.toml)(/|\))}{]($ENV{BLOB}/$1$2}g;
     s{\]\(CONTRIBUTING\.md}{](contributing.md}g;
     s{\]\(DEVELOPMENT\.md}{](development.md}g;
     s{\]\(ROADMAP\.md}{](roadmap.md}g;

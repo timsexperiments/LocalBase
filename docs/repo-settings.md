@@ -1,6 +1,6 @@
 # Recommended repository settings
 
-For the repository owner. Unticked boxes haven't been applied. Ticked ones were on when read on 2026-11-04.
+For the repository owner. The initial review was on 2026-11-04. Release tag protection and private reporting were verified on 2026-12-21.
 
 ## Description and topics
 
@@ -21,14 +21,14 @@ The `default` ruleset covers the default branch.
 
 ## Release tags
 
-A `v*` tag starts a release, and nothing protects those tags yet.
+A `v*` tag starts a release. The active LocalBase release tags ruleset protects these tags.
 
-- [ ] Add a tag ruleset for `refs/tags/v*` that restricts creation, updates and deletion and blocks force pushes, with repository admins able to bypass it. Runtime tags such as `whisper-v0.0.2` don't match.
+- [x] Add a tag ruleset for `refs/tags/v*` that restricts creation, updates and deletion and blocks force pushes, with repository admins able to bypass it. Runtime tags such as `whisper-v0.0.2` don't match.
 - [ ] Consider immutable releases, so published files and their tag can't change. No workflow changes a release after creating it, and `release.yml` publishes a draft, so anything added must be in the draft before it's published.
 
 ## Security
 
-- [ ] Enable private vulnerability reporting, which `SECURITY.md` relies on.
+- [x] Enable private vulnerability reporting, which `SECURITY.md` relies on.
 - [x] Secret scanning and push protection, on top of the gitleaks job.
 - [ ] Enable Dependabot alerts. Version updates are already configured.
 - [ ] After #403 merges, enable Dependabot security updates. Before that, they'd open pull requests against the tree that merge replaces.

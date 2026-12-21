@@ -17,8 +17,18 @@ import (
 	"github.com/timsexperiments/LocalBase/internal/store"
 )
 
+// VideoProfile reports the catalog's qualified generation limits for SDK clients.
+type VideoProfile struct {
+	Mode   string `json:"mode"`
+	Width  int    `json:"width"`
+	Height int    `json:"height"`
+	Frames int    `json:"frames"`
+	FPS    int    `json:"fps"`
+}
+
 // Model is one /v1/models entry.
 type Model struct {
+	VideoProfile  *VideoProfile          `json:"video_profile,omitempty"`
 	ID            string                 `json:"id"`
 	Object        string                 `json:"object"`
 	Created       int64                  `json:"created"`
@@ -140,6 +150,10 @@ func (h *Handler) project(kind, id string, spec *catalog.Spec, runningID string,
 	m.Architecture.Input, m.Architecture.Output = mod[0], mod[1]
 	if spec != nil {
 		m.Name = spec.Family
+		if v := spec.VideoRuntime; v != nil {
+			q := v.Qualification
+			m.VideoProfile = &VideoProfile{Mode: v.Mode, Width: q.MaxWidth, Height: q.MaxHeight, Frames: q.MaxFrames, FPS: q.FPS}
+		}
 		m.Architecture.Input, m.Architecture.Output = spec.InputModalities, spec.OutputModalities
 		switch {
 		case spec.IsEmbedding():

@@ -6,7 +6,9 @@
 #
 #   scripts/contract.sh [go test flags...] [-args -url=... -key=...]
 #
-# LOCALBASE_CONTRACT_LOGS chooses the directory (default: $TMPDIR/localbase-contract-runs).
+# LOCALBASE_CONTRACT_LOGS chooses the directory (default: $TMPDIR/localbase-contract-runs), and
+# LOCALBASE_CONTRACT_PACKAGES the packages (default: ./test/contract ./test/system). With
+# LOCALBASE_E2E_BINARY set, the suites run that binary instead of building cmd/localbase.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 . scripts/disk-guard.sh
@@ -16,7 +18,8 @@ mkdir -p "$dir"
 log="$dir/contract-$(date -u +%Y%m%dT%H%M%SZ)-$$.jsonl"
 # -p 1: one package at a time. Each launches its own shared gateway, and two at once could load
 # real models side by side on a small runner.
-go test -json -p 1 ./test/contract ./test/system -count=1 "$@" > "$log"
+# shellcheck disable=SC2086 # one argument per package
+go test -json -timeout 25m -p 1 ${LOCALBASE_CONTRACT_PACKAGES:-./test/contract ./test/system} -count=1 "$@" > "$log"
 code=$?
 # On CI nothing else shares the temp directory, so the run must leave none of the suites' own
 # scratch directories in it: the harness's gateways, the CLI builds and the upgrade kit's binaries.

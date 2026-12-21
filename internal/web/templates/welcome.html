@@ -3,6 +3,7 @@
 {{/* First run has one thing to do, so it has no tabs or sidebar. "Not now" always leaves. */}}
 {{define "page"}}
 <main id="main" class="welcome">
+  <div id="session-notice" role="alert" aria-live="assertive"></div>
   {{if eq .Step "choose"}}{{template "welcome-choose" .}}
   {{else if eq .Step "getting"}}{{template "welcome-getting" .}}
   {{else}}{{template "welcome-hello" .}}{{end}}
@@ -11,17 +12,19 @@
 
 {{define "welcome-hello"}}
 <span aria-hidden="true" class="welcome-mark">{{template "mark"}}</span>
-<h1 class="welcome-title">Your own AI to talk to, running on {{.Host}}.</h1>
-<p class="mt-3 text-muted">Ask it questions, have it write or explain things. Your chats and files stay on {{.Host}}.</p>
-<p class="mt-2 text-muted">A model is what answers you. To start, you need one.</p>
+<h1 class="welcome-title">Run AI on {{.Host}}.</h1>
+<p class="mt-3 text-muted">Choose a chat model, find a model for a specific job, or connect an app to the local API.</p>
+<p class="mt-2 text-muted">You can review the download size and memory estimate before installing a model.</p>
 {{with .Strip}}<div class="strip strip-here strip-{{.State}} mt-5">{{template "strip-body" .}}</div>{{end}}
 {{if ge .FreeDisk 0}}<p class="mt-1.5 px-1 text-sm text-muted">{{gb .FreeDisk}} of disk free.</p>{{end}}
 {{if .NoSignIn}}
 <p class="welcome-note text-sm text-muted">To sign in on your phone, set up a sign-in provider in a browser on {{.Host}} first.{{if .CanAdmin}} <a class="font-semibold whitespace-nowrap text-ink underline" href="/app/admin?section=access">Set up sign-in</a>{{end}}</p>
 {{end}}
 <div class="welcome-actions">
-  {{if .CanManage}}<a href="/app/welcome/choose" class="btn btn-primary w-full">Choose a model</a>
+  {{if .CanManage}}<a href="/app/welcome/choose" class="btn btn-primary w-full">Choose a chat model</a>
   {{else}}<p class="text-muted">Someone who manages this LocalBase needs to add a model.</p>{{end}}
+  {{if .CanManage}}<a href="/app/models/get?filter=other" class="btn w-full">Browse transcription, embeddings and more</a>{{end}}
+  <a href="/app/connect" class="welcome-skip">Connect an app or use the API</a>
   <a href="/app/chat" hx-boost="false" class="welcome-skip">Not now</a>
 </div>
 {{end}}
@@ -34,7 +37,7 @@
 {{with .Strip}}<div class="mt-3">{{template "memory-strip" .}}</div>{{end}}
 {{with .Failure}}<p class="notice notice-error mt-3" role="alert">{{.}}</p>{{end}}
 <form method="post" action="/app/welcome/get" class="welcome-form">
-  {{with .Confirm}}<div class="notice mt-3 grid gap-2" role="alert">
+  {{with .Confirm}}<div class="notice mt-3 grid gap-2" role="alert" data-confirm-model="{{.ID}}">
     <p><span class="font-semibold">{{.Name}} may not fit.</span> {{mayDetail .MayNotFit}} You can download it, but it may refuse to load when you start it.</p>
   </div>{{end}}
   <p class="mt-3 px-1 text-sm text-muted">{{if .AnyForecast}}Based on memory available now.{{else}}Running memory unknown. We can’t check fit yet.{{end}}</p>
@@ -53,14 +56,14 @@
         {{else if and (eq .Fit "fits") .Forecast}}<span class="choice-fit">Fits now</span>
         {{else if and (eq .Fit "tight") .Installed}}<span class="choice-fit">Fits, with little room left</span>
         {{else if and (eq .Fit "fits") .Installed}}<span class="choice-fit">Fits this computer</span>{{end}}
-        {{if and .Pick (not .Installed)}}<span class="mt-1 block text-sm text-muted">Selected to keep your first download small.</span>{{end}}
+        {{if and .Pick (not .Installed) (not $.Confirm)}}<span class="mt-1 block text-sm text-muted" data-default-choice>Selected to keep your first download small.</span>{{end}}
       </span>
     </label>
     {{end}}
   </fieldset>
   <p class="mt-3 px-1 text-sm text-muted">{{if .AnyForecast}}This can change before a long download finishes. {{end}}Small download means under {{.SmallRule}}. You can add or change models any time.</p>
   <div class="welcome-actions">
-    {{if and .CanManage .Picked}}<button type="submit" class="btn btn-primary w-full"{{if .Confirm}} name="anyway" value="1"{{end}}><span data-action-label-text>{{if .Confirm}}Download anyway{{else if .Picked.Installed}}Use this model{{else}}Download {{size .Picked.DownloadBytes}}{{end}}</span></button>
+    {{if and .CanManage .Picked}}<button type="submit" class="btn btn-primary w-full"{{if .Confirm}} name="anyway" value="{{.Confirm.ID}}"{{end}}><span data-action-label-text>{{if .Confirm}}Download anyway{{else if .Picked.Installed}}Use this model{{else}}Download {{size .Picked.DownloadBytes}}{{end}}</span></button>
     {{else if and .CanManage .DiskShort}}<p class="text-muted">There isn’t enough disk space for any of these. Free some space, then come back.</p>
     <a href="/app/welcome/choose" class="btn btn-primary w-full">Check again</a>
     {{else if .CanManage}}<p class="text-muted">None of these fit this computer. You can look for a smaller model in Get models.</p>

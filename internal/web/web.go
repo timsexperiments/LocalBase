@@ -172,6 +172,7 @@ func New(d Deps) *UI {
 	m := http.NewServeMux()
 	m.HandleFunc("GET /{$}", u.home)
 	m.HandleFunc("GET /app", u.home)
+	m.HandleFunc("GET /app/{$}", u.home)
 	m.HandleFunc("GET /app/welcome", u.need("models:read", u.welcome))
 	m.HandleFunc("GET /app/welcome/choose", u.need("models:read", u.welcomeChoose))
 	m.HandleFunc("POST /app/welcome/get", u.mutating("models:manage", u.welcomeGet))

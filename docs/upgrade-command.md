@@ -1,14 +1,16 @@
 # The upgrade command
 
 ```bash
-local-base upgrade --check      # is there a newer version? Changes nothing. Works today
-local-base upgrade              # not usable yet: refuses until a release signing key exists
-local-base upgrade rollback     # goes back after an upgrade, so it has nothing to do yet
+local-base upgrade --check      # compare versions without installing
+local-base upgrade              # review and confirm a verified upgrade
+local-base upgrade rollback     # restore a saved previous executable
 ```
 
-Nothing installs by itself, ever. **This command is not usable yet:** it needs a release signing key, and until one exists it refuses to install anything and says so. `--check` works today. To update now, re-run the installer.
+Only a command you run installs an update. On Windows, use `.\local-base.exe` in place of `local-base`. For non-interactive installation, supply `--yes` after reviewing the target. The flag confirms replacement and leaves all signature checks in place.
 
-**Rehearsed, and not yet run on a real release.** Its stop, swap, restart and rollback passed under launchd on macOS, most recently at commit `89edb878`, and under systemd in a disposable container. That was a rehearsal: a throwaway signing key and service label, a fake backend and a 1 MiB model. It has not run with a real release, a real signing key or a notarized binary, or on anyone's real install.
+Go and Effect release builds trust the Ed25519 public key `localbase-release-1`. To upgrade in place, the target release must have a matching archive and a valid `checksums.txt.sig`. Older installations without the key need a [manual update](upgrade.md#manual-upgrade) to a trusted build. The first signed release enables upgrades to later signed versions.
+
+Rehearsals used disposable services and test keys. An upgrade between two signed public releases and rollback on a long-lived installation still need verification.
 
 ## Checking for a newer version
 
@@ -30,14 +32,14 @@ On, the gateway makes that same request at most once in 24 hours, and Settings s
 
 ## What an upgrade will do
 
-None of this can run on a real release yet: without a signing key, the command refuses before it downloads a release or changes anything. This is how it behaves once a key exists, and what the rehearsal exercised.
+The updater selects the current implementation and architecture. A Unix Effect installation requests a `local-base-effect-*` archive. The Windows preview requests `local-base-windows-x64.zip`. An update does not switch between Go and Effect.
 
 1. **It checks first, and changes nothing if it refuses:** a development build, a Homebrew install (`brew upgrade local-base`), a directory it can't write, a gateway running in the foreground (stop it first), or a service using a different binary.
 2. **If the gateway is busy, it stops and tells you,** with two ways on: `--wait <seconds>` waits for its work to finish, up to 600 s, and `--force` goes ahead and cuts it.
 3. **It refuses an older release** unless you pass `--allow-downgrade`.
 4. **It verifies what it downloads:** the release's signature over `checksums.txt` first, then the archive against that file, then the binary again immediately before using it. There is no flag to skip this.
 5. **It stops the old gateway** and confirms it and its backends are gone. If something survives, it brings the old version back and refuses.
-6. **It keeps the old binary** as `local-base.previous`, and replaces the binary with a rename, never writing over it.
+6. **It keeps the old binary** as `local-base.previous` on Unix or `local-base.exe.previous.exe` on Windows and replaces it by rename.
 7. **It restarts through the service manager, and runs `local-base smoke`.**
 
 If the new version doesn't start, it goes back automatically. If it starts but smoke fails, the new version stays, because smoke can fail for reasons of its own, such as no model installed. It prints what failed and how to go back.
@@ -50,7 +52,7 @@ With no gateway on the root, it only replaces the binary, and tells you how to s
 local-base upgrade rollback
 ```
 
-This needs `local-base.previous` beside the binary, which only an upgrade leaves, so there is nothing to go back to until an upgrade has run. An install made with `scripts/install.sh` doesn't leave one.
+Rollback requires a previous executable beside the installed one. The Unix installer also preserves `local-base.previous` on replacement. On Windows the updater uses `local-base.exe.previous.exe`. A fresh installation has no previous version.
 
 The version it replaces becomes `.previous`, so this can be undone the same way. If the new binary won't run at all, this needs nothing from it:
 
@@ -62,9 +64,9 @@ Going back is a binary swap, so it is safe unless a release changed the database
 
 ## What the signature protects against
 
-It protects against a tampered download, a mirror, or someone altering release files without the key. It can't protect against a stolen signing key before it is revoked, or a compromised release workflow.
+The updater verifies `checksums.txt.sig` against the exact bytes of `checksums.txt`, then matches the requested archive to its SHA-256 entry. A changed checksum list or archive fails verification. The signature does not prove the build is free of defects or protect against a compromised signing key. It is independent of Apple notarization and Windows publisher trust.
 
-If a key is lost or compromised, a new release adds a new key, revoking the old one if needed. If nothing you trust can vouch for the new key, re-run the installer.
+If the key is lost or compromised, follow the maintainer's verified recovery instructions. An old client cannot learn about revocation on its own. You may need a manual installation from an independently verified release.
 
 ## Limits
 
@@ -83,7 +85,8 @@ To ask a running gateway how busy it is, `upgrade` creates a temporary API key t
 
 | It says | What to do |
 | --- | --- |
-| `signature verification required: this build has no release signing key…` | This is expected today. Update with `scripts/install.sh`. `--check` still works |
+| `signature verification required: this build has no release signing key…` | Install a trusted current release manually. `--check` still works |
+| Missing signature, invalid signature or checksum mismatch | Stop. Check the official release and report the mismatch. Do not bypass verification |
 | `There is no previous version to go back to.` | There is no `local-base.previous`, because no upgrade has run from this install |
 | `This is a development build…` | A build from source has nothing to upgrade from. Rebuild it, or use the installer |
 | `This was installed by Homebrew.` | Run `brew upgrade local-base` |

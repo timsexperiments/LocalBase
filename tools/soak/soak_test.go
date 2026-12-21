@@ -1,6 +1,8 @@
 package main
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -69,6 +71,49 @@ func TestAllowList(t *testing.T) {
 			t.Errorf("%+v", rec.violationList())
 		}
 	})
+}
+
+func TestControlStoppingProbe(t *testing.T) {
+	steady := &phase{name: "steady"}
+	drain := &phase{name: "drain", drain: true, allow: allow(codeStopping, codeMemory)}
+	const health = `{"error":"gateway_stopping","modalities":{},"status":"error","uptimeSeconds":100}`
+	const ready = `{"status":"unready","reason":"gateway_stopping","modalities":[]}`
+	for _, tc := range []struct {
+		name, path, body string
+		status           int
+		start, end       *phase
+		accepted         bool
+	}{
+		{"health", "/health", health, 503, drain, drain, true},
+		{"ready across shutdown", "/health/ready", ready, 503, steady, drain, true},
+		{"outside drain", "/health", health, 503, steady, steady, false},
+		{"other endpoint", "/v1/models", health, 503, drain, drain, false},
+		{"other reason", "/health/ready", `{"status":"unready","reason":"no_request_admission"}`, 503, drain, drain, false},
+		{"wrong shape", "/health", ready, 503, drain, drain, false},
+		{"wrong status", "/health", health, 500, drain, drain, false},
+		{"malformed", "/health", `{"error":"gateway_stopping"`, 503, drain, drain, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == tc.path {
+					w.WriteHeader(tc.status)
+					_, _ = w.Write([]byte(tc.body))
+				}
+			}))
+			defer server.Close()
+			s := testSoak(t)
+			s.c = lab.NewClient(server.URL)
+			defer s.c.CloseIdle()
+			res := doControl(t.Context(), s, nil)
+			s.rec.add("control", 1, res, tc.start, tc.end, nil)
+			if got := s.rec.violationList(); (len(got) == 0) != tc.accepted {
+				t.Fatalf("accepted=%t, violations=%+v", tc.accepted, got)
+			}
+			if tc.accepted && (s.rec.phaseCode("control", "drain", "gateway_stopping") != 1 || s.rec.phaseOK("control", "drain") != 0) {
+				t.Fatal("shutdown probe must count as a refusal, not a success")
+			}
+		})
+	}
 }
 
 type errString string

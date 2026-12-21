@@ -170,7 +170,7 @@ Embeddings.
 | Field | Type | Required | About |
 |---|---|---|---|
 | `dimensions` | integer |  | Within what the model supports. |
-| `encoding_format` | `float` |  |  |
+| `encoding_format` | `float`, `base64` |  |  |
 | `input` | string or list of string or list of number or list of list of number | yes | Text, a list of texts, tokens, or lists of tokens. |
 | `model` | string | yes |  |
 | `user` | string |  |  |

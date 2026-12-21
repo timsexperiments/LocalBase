@@ -51,6 +51,9 @@ func TestEveryTextErrorIsNamed(t *testing.T) {
 		if err != nil {
 			return err
 		}
+		if d.IsDir() && path == filepath.Join("../..", ".scratch") {
+			return filepath.SkipDir
+		}
 		if d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
 			return nil
 		}

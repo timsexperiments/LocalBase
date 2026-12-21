@@ -1,0 +1,466 @@
+// SPDX-FileCopyrightText: TimsExperiments
+// SPDX-License-Identifier: AGPL-3.0-or-later
+/**
+ * The llama-server launch plan (internal/runtime/plan.go): context, parallel slots, KV cache type,
+ * the admission demand, the argv and the context budget a /v1/models entry explains. Pure: the
+ * GGUF geometry is read by the caller.
+ */
+import { join } from "node:path"
+import { type Spec, isDecision, isEmbedding, primary, projector, totalArtifactBytes } from "../catalog/spec.ts"
+import { usesReferenceMeasurements } from "../catalog/former.ts"
+import { type Geometry, kvCacheBytes, readGeometrySync } from "../gguf/gguf.ts"
+import {
+  contextPerSequence,
+  type Demand,
+  estimateLLM,
+  GIB,
+  type LLMLaunch,
+  measuredLLMDemand,
+  MIB,
+  observedMargin,
+  resolveShape
+} from "../memory/estimate.ts"
+import type { Plan as Placement, Request as PlacementRequest } from "../placement/placement.ts"
+import type { Config } from "../store/config.ts"
+import type { ObservedPeak } from "../store/records.ts"
+import { goQuote } from "../termsafe/termsafe.ts"
+import { failure, type RuntimeError } from "./errors.ts"
+import { atoi, fileExists, fileSize } from "./files.ts"
+
+export const MAX_PARALLEL_SLOTS = 4
+export const MIN_CONTEXT_PER_SLOT = 2048
+const RESERVED_RUNTIME_GB = 2
+const CONTEXT_GB_PER_8K = 0.5
+const PARALLEL_SLOT_OVERHEAD_GB = 0.5
+/**
+ * A decision model's per-slot context cap: the whole prompt is one micro-batch, so compute grows
+ * with it (#353).
+ */
+export const DECISION_CONTEXT_TOKENS = 8192
+export const PROMPT_CACHE_RAM_MIB = 2048
+export const DEFAULT_KV_CACHE_TYPE = "q8_0"
+
+/** The resolved slot allocation. */
+export interface Parallel {
+  slots: number
+  isAuto: boolean
+  contextPerSlot: number
+}
+
+/** AllocateParallel (TS allocateParallelSlots). kvGB, when given, is the KV cache in GiB for s slots. */
+export const allocateParallel = (
+  setting: string,
+  memoryGB: number,
+  modelGB: number,
+  ctx: number,
+  kvGB?: (slots: number) => number
+): Parallel | RuntimeError => {
+  if (ctx < MIN_CONTEXT_PER_SLOT) return failure(`context size must be at least ${MIN_CONTEXT_PER_SLOT} tokens`)
+  if (setting !== "auto") {
+    const n = atoi(setting)
+    if (n === undefined || n < 1 || n > MAX_PARALLEL_SLOTS) return failure(`invalid parallel slots ${goQuote(setting)}`)
+    if (ctx < n * MIN_CONTEXT_PER_SLOT) {
+      return failure(`parallel slots ${n} require at least ${n * MIN_CONTEXT_PER_SLOT} total context tokens`)
+    }
+    return { slots: n, isAuto: false, contextPerSlot: Math.trunc(ctx / n) }
+  }
+  const ctxSlots = Math.max(1, Math.min(MAX_PARALLEL_SLOTS, Math.trunc(ctx / MIN_CONTEXT_PER_SLOT)))
+  if (memoryGB <= 0 || modelGB < 0) return { slots: 1, isAuto: true, contextPerSlot: ctx }
+  const avail = memoryGB - modelGB - RESERVED_RUNTIME_GB
+  let memSlots = 1
+  for (let s = MAX_PARALLEL_SLOTS; s > 1; s--) {
+    const ctxGB = kvGB !== undefined ? kvGB(s) : (ctx / 8192) * CONTEXT_GB_PER_8K
+    if (avail - ctxGB >= s * PARALLEL_SLOT_OVERHEAD_GB) {
+      memSlots = s
+      break
+    }
+  }
+  const slots = Math.min(ctxSlots, memSlots)
+  return { slots, isAuto: true, contextPerSlot: Math.trunc(ctx / slots) }
+}
+
+/** JS parseFloat's numeric prefix, as Go's leadingNumber keeps it: digits and one dot. */
+const leadingNumber = (s: string): string => {
+  let end = 0
+  let dot = false
+  while (end < s.length) {
+    const c = s[end]!
+    if (c >= "0" && c <= "9") end++
+    else if (c === "." && !dot) {
+      dot = true
+      end++
+    } else break
+  }
+  return s.slice(0, end)
+}
+
+/** Go's strconv.ParseFloat of a leadingNumber result. */
+const parseLeading = (s: string): number | undefined => (s === "" || s === "." ? undefined : Number(s))
+
+/** RecommendedContext (TS calculateMaxSafeContextSize). */
+export const recommendedContext = (spec: Spec | undefined, memoryGB: number): number => {
+  if (spec === undefined) return memoryGB >= 32 ? 32768 : 8192
+  const p = parseLeading(leadingNumber(spec.size))
+  if (p === undefined) return 8192
+  const avail = (memoryGB - spec.storageGb) * 0.8 - 4.0
+  if (avail <= 0) return 4096
+  const c = avail / (p * 8e-6)
+  let rec = 4096
+  for (const b of [4096, 8192, 16384, 24576, 32768, 49152, 65536, 98304, 131072]) if (b <= c) rec = b
+  const older =
+    spec.family.toLowerCase().includes("phi-3") ||
+    spec.modelId.includes("llama-3.2-") ||
+    spec.modelId.includes("llama-3-8b")
+  const maxCtx = older ? 8192 : 131072
+  let out = Math.min(rec, maxCtx)
+  if (spec.contextWindowTokens !== undefined) out = Math.min(out, spec.contextWindowTokens)
+  return out
+}
+
+/** The automatic context where only the CPU can run a model. */
+export const cpuContextCeiling = (memoryGB: number): number =>
+  memoryGB <= 8 ? 4096 : memoryGB <= 16 ? 16384 : memoryGB <= 32 ? 32768 : 65536
+
+/** The automatic slot count where only the CPU can run a model. */
+export const cpuSlots = (memoryGB: number): number => (memoryGB <= 16 ? 1 : memoryGB <= 32 ? 2 : MAX_PARALLEL_SLOTS)
+
+/** The `context_budget` object in /v1/models (Go's JSON names). */
+export interface ContextBudget {
+  mode: string
+  configured_ceiling: number
+  recommended_max: number
+  process_override: number | null
+  model_context_window: number | null
+  training_context: number | null
+  launch_context: number
+  parallel_slots: number
+  effective_context: number
+  reasons: Array<string>
+}
+
+/** Everything needed to launch and admit llama-server. */
+export interface LLMPlan {
+  modelId: string
+  modelPath: string
+  projectorPath: string
+  host: string
+  port: number
+  ctxSize: number
+  parallel: Parallel
+  embedding: boolean
+  pooling: string
+  decision: boolean
+  kvType: string
+  promptCacheMiB: number
+  geometry: Geometry | undefined
+  artifactBytes: number
+  demand: Demand
+  budget: ContextBudget
+  launch: LLMLaunch
+  /** The CPU/GPU split resolved for this load (DESIGN §20), undefined without placement planning. */
+  placement: Placement | undefined
+  /** When the placement was resolved (epoch ms), 0 without one. */
+  placedAt: number
+  /** Asks the backend for the lines the placement check reads. */
+  logPlacement: boolean
+  /** The stored choice the placement was resolved from. */
+  placementRequest: PlacementRequest | undefined
+}
+
+/** Config and host facts for planLLM. */
+export interface PlanInput {
+  readonly config: Config
+  /** undefined for an uncatalogued file */
+  readonly spec?: Spec | undefined
+  readonly modelId: string
+  readonly modelsDir: string
+  readonly memoryGB: number
+  /** Nothing here can take layers, so a chat model gets a launch scaled to memory. */
+  readonly cpuOnly?: boolean | undefined
+  /** serve --ctx-size; 0 = none */
+  readonly ctxOverride?: number | undefined
+  readonly port: number
+  /** Reads the GGUF geometry; false skips file reads (listing). */
+  readonly readHeader?: boolean | undefined
+  /** Used instead of reading the header. */
+  readonly geometry?: Geometry | undefined
+  /** Replaces the catalog's primary file (serve --llm-model-file). */
+  readonly modelFile?: string | undefined
+  /** For a model without a catalog entry (imports): its task, projector path and weight bytes. */
+  readonly task?: string | undefined
+  readonly projector?: string | undefined
+  readonly artifactBytes?: number | undefined
+}
+
+/** Go's thousands separators. */
+export const fmtInt = (n: number): string => {
+  let s = String(n)
+  for (let i = s.length - 3; i > 0; i -= 3) s = s.slice(0, i) + "," + s.slice(i)
+  return s
+}
+
+/** PlanLLM (TS resolveConfiguredLlmLaunchPlan + resolveLlmLaunchPlan). */
+export const planLLM = (input: PlanInput): LLMPlan | RuntimeError => {
+  const spec = input.spec
+  const cfg = input.config
+  const ctxOverride = input.ctxOverride ?? 0
+  let modelFile = `${input.modelId}.gguf`
+  if (spec === undefined && fileExists(join(input.modelsDir, `${input.modelId}.bin`))) {
+    modelFile = `${input.modelId}.bin`
+  }
+  let artifactBytes = 0
+  let embedding = false
+  let decision = false
+  let pooling = ""
+  let projectorPath = ""
+  if (spec !== undefined) {
+    modelFile = primary(spec)?.filename ?? ""
+    artifactBytes = totalArtifactBytes(spec)
+    embedding = isEmbedding(spec)
+    decision = isDecision(spec)
+    if (embedding) pooling = spec.llmRuntime?.pooling ?? ""
+    const a = projector(spec)
+    if (a !== undefined) {
+      const path = join(input.modelsDir, a.filename)
+      if (fileExists(path)) projectorPath = path
+    }
+  }
+  if (input.modelFile !== undefined && input.modelFile !== "") modelFile = input.modelFile
+  if (spec === undefined) {
+    embedding = input.task === "embeddings"
+    decision = input.task === "decision"
+    artifactBytes = input.artifactBytes ?? 0
+    if (input.projector !== undefined && input.projector !== "" && fileExists(input.projector)) {
+      projectorPath = input.projector
+    }
+  }
+  const modelPath = join(input.modelsDir, modelFile)
+  if (artifactBytes === 0) artifactBytes = fileSize(modelPath)
+  const geometry = input.geometry ?? (input.readHeader === true ? readGeometrySync(modelPath) : undefined)
+
+  // Context: override > explicit ceiling > min(recommended, ceiling).
+  let recommended = recommendedContext(spec, input.memoryGB)
+  const scaled = input.cpuOnly === true && !embedding && !decision
+  if (scaled) recommended = Math.min(recommended, cpuContextCeiling(input.memoryGB))
+  let ctx = Math.min(recommended, cfg.ctxSize)
+  if (cfg.ctxMode === "explicit") ctx = cfg.ctxSize
+  if (ctxOverride > 0) ctx = ctxOverride
+  const preWindow = ctx
+  let window = ctx
+  if (spec?.contextWindowTokens !== undefined) window = Math.min(ctx, spec.contextWindowTokens)
+
+  const kvType = embedding || geometry === undefined || !geometry.q8Compatible ? "f16" : DEFAULT_KV_CACHE_TYPE
+  const promptCacheMiB = !embedding && !decision ? PROMPT_CACHE_RAM_MIB : 0
+  let kvGB: ((s: number) => number) | undefined
+  if (decision) kvGB = () => 0
+  else if (geometry !== undefined) kvGB = (s) => kvCacheBytes(geometry, window, s, kvType, kvType) / GIB
+  const allocated = allocateParallel(cfg.parallel, input.memoryGB, artifactBytes / GIB, window, kvGB)
+  if (allocated instanceof Error) return allocated
+  const par = allocated
+  if (scaled && par.isAuto) {
+    par.slots = Math.min(par.slots, cpuSlots(input.memoryGB))
+    par.contextPerSlot = Math.trunc(window / par.slots)
+  }
+  let ctxSize = window
+  if (decision) {
+    ctxSize = Math.min(window, DECISION_CONTEXT_TOKENS * par.slots)
+    par.contextPerSlot = Math.min(par.contextPerSlot, DECISION_CONTEXT_TOKENS)
+  }
+  const launch: LLMLaunch = {
+    ctxTokens: ctxSize,
+    slots: par.slots,
+    cacheTypeK: kvType,
+    cacheTypeV: kvType,
+    promptCacheBytes: promptCacheMiB * MIB,
+    decision
+  }
+
+  // Estimate, replaced by a measurement at the exact shape for qualified entries.
+  let demand = estimateLLM(
+    artifactBytes,
+    resolveShape(spec?.size ?? "", spec?.quant ?? "", artifactBytes, geometry),
+    launch
+  )
+  if (spec !== undefined && spec.kind === "llm" && usesReferenceMeasurements(spec)) {
+    const d = measuredLLMDemand(spec.modelId, launch, artifactBytes)
+    if (d !== undefined) demand = d
+  }
+
+  // Budget explanation.
+  const b: ContextBudget = {
+    mode: cfg.ctxMode,
+    configured_ceiling: cfg.ctxSize,
+    recommended_max: recommended,
+    process_override: null,
+    model_context_window: null,
+    training_context: null,
+    launch_context: ctxSize,
+    parallel_slots: par.slots,
+    effective_context: 0,
+    reasons: []
+  }
+  if (ctxOverride > 0) {
+    b.process_override = ctxOverride
+    b.reasons.push(
+      `Process override (--ctx-size/LOCALBASE_CTX_SIZE) set the launch context to ${fmtInt(ctxOverride)}; it does not persist across managed service restarts.`
+    )
+  } else if (cfg.ctxMode !== "explicit" && recommended < cfg.ctxSize) {
+    b.reasons.push(
+      `Context mode "auto" reduced the ${fmtInt(cfg.ctxSize)} ceiling to the memory-safe recommendation of ${fmtInt(recommended)}; run "local-base configure --ctx-mode explicit" to launch at the ceiling.`
+    )
+  } else if (cfg.ctxMode === "explicit" && cfg.ctxSize > recommended) {
+    b.reasons.push(
+      `Context mode "explicit" launches at ${fmtInt(cfg.ctxSize)}, above the memory-safe recommendation of ${fmtInt(recommended)}.`
+    )
+  }
+  if (spec?.contextWindowTokens !== undefined) {
+    const w = spec.contextWindowTokens
+    b.model_context_window = w
+    if (w < preWindow) {
+      b.reasons.push(`The model's advertised context window caps the launch context at ${fmtInt(w)}.`)
+    }
+  }
+  if (decision && DECISION_CONTEXT_TOKENS * par.slots < window) {
+    b.reasons.push(
+      `Decision models evaluate a prompt as one micro-batch, so each slot is capped at ${fmtInt(DECISION_CONTEXT_TOKENS)} tokens to bound the compute buffer.`
+    )
+  }
+  const perSlot = contextPerSequence(ctxSize, par.slots)
+  if (par.slots > 1) {
+    const auto = par.isAuto ? " (parallel = auto)" : ""
+    b.reasons.push(
+      `${par.slots} parallel slots${auto} divide the ${fmtInt(ctxSize)} launch context into ${fmtInt(perSlot)} tokens per request; set parallel = 1 to give a single request the full context.`
+    )
+  }
+  b.effective_context = perSlot
+  if (geometry !== undefined && geometry.contextLength > 0) {
+    const t = geometry.contextLength
+    b.training_context = t
+    if (t < perSlot) {
+      b.reasons.push(`The model file's training context limits each request to ${fmtInt(t)} tokens.`)
+      b.effective_context = t
+    }
+  }
+  return {
+    modelId: input.modelId,
+    modelPath,
+    projectorPath,
+    host: backendHost(cfg.host),
+    port: input.port,
+    ctxSize,
+    parallel: par,
+    embedding,
+    pooling,
+    decision,
+    kvType,
+    promptCacheMiB,
+    geometry,
+    artifactBytes,
+    demand,
+    budget: b,
+    launch,
+    placement: undefined,
+    placedAt: 0,
+    logPlacement: false,
+    placementRequest: undefined
+  }
+}
+
+/** The llama-server argv (TS buildLlamaServerArgs). */
+export const planArgs = (p: LLMPlan, darwinArm64: boolean): Array<string> => {
+  const a = [
+    "-m",
+    p.modelPath,
+    "--host",
+    p.host,
+    "--port",
+    String(p.port),
+    "-c",
+    String(p.ctxSize),
+    "--parallel",
+    String(p.parallel.slots),
+    "--no-kv-unified"
+  ]
+  if (p.projectorPath !== "") a.push("--mmproj", p.projectorPath)
+  if (p.decision) {
+    const per = String(contextPerSequence(p.ctxSize, p.parallel.slots))
+    a.push("-b", per, "-ub", per, "--flash-attn", "on")
+  } else if (p.embedding) {
+    a.push("--embedding")
+    if (p.pooling !== "") a.push("--pooling", p.pooling) // imported models: the GGUF header decides
+    if (darwinArm64) a.push("--flash-attn", "auto")
+  } else {
+    a.push("--jinja")
+    // On a Mac this crashes the first chat with no layers on the GPU.
+    if (!(darwinArm64 && p.placement !== undefined && p.placement.gpuLayers === 0)) a.push("--embeddings")
+    a.push("--flash-attn", "on")
+  }
+  a.push("--cache-type-k", p.kvType, "--cache-type-v", p.kvType, "--cache-ram", String(p.promptCacheMiB))
+  if (!p.embedding && !p.decision) a.push("--cache-reuse", "256")
+  if (p.placement !== undefined) a.push(...p.placement.args) // --n-cpu-moe / -ngl (DESIGN §20)
+  if (p.logPlacement) a.push("-lv", "4") // the startup check reads lines printed only from this level
+  return a
+}
+
+/** This process runs on Apple Silicon. */
+export const darwinArm64 = (): boolean => process.platform === "darwin" && process.arch === "arm64"
+
+/** BackendHost: keeps unauthenticated backends on loopback (wildcards included). */
+export const backendHost = (host: string): string => {
+  let h = host.trim()
+  if (h.replace(/\.$/, "").toLowerCase() === "localhost") return h
+  h = h.replace(/^\[/, "").replace(/\]$/, "")
+  h = h.split("%", 2)[0] ?? ""
+  if (h.toLowerCase() === "::1") return "::1"
+  const parts = h.split(".")
+  if (parts.length === 4 && parts[0] === "127") {
+    const ok = parts.every((x) => {
+      const n = atoi(x)
+      return n !== undefined && n >= 0 && n <= 255
+    })
+    if (ok) return h
+  }
+  return "127.0.0.1"
+}
+
+/**
+ * ApplyObserved: an observed macOS footprint peak at the exact sha and shape wins outright
+ * (observed > measured > feed > estimate).
+ */
+export const applyObserved = (d: Demand, peaks: ReadonlyArray<ObservedPeak>, shape: string): Demand => {
+  for (const pk of peaks) {
+    if (pk.method === "footprint" && pk.peakBytes > 0 && pk.launchShape === shape) {
+      const b = pk.peakBytes + observedMargin(pk.peakBytes)
+      return { unifiedBytes: b, hostBytes: b, acceleratorBytes: b, confidence: "observed" }
+    }
+  }
+  return d
+}
+
+/**
+ * The launch shape a media backend's peaks are kept under. Peaks recorded before backends were told
+ * apart are under "default".
+ */
+export const mediaShape = (backendId: string): string => `backend=${backendId}`
+
+/**
+ * RaiseToObserved: what a media backend has been seen to need. It only ever raises the estimate:
+ * the highest footprint seen, plus the observed margin.
+ */
+export const raiseToObserved = (d: Demand, peaks: ReadonlyArray<ObservedPeak>, shape: string): Demand => {
+  let high = 0
+  for (const p of peaks) {
+    if (p.method === "footprint" && (p.launchShape === shape || p.launchShape === "default") && p.peakBytes > high) {
+      high = p.peakBytes
+    }
+  }
+  if (high <= 0) return d
+  const b = high + observedMargin(high)
+  if (b <= d.unifiedBytes) return d
+  return {
+    unifiedBytes: Math.max(d.unifiedBytes, b),
+    hostBytes: Math.max(d.hostBytes, b),
+    acceleratorBytes: Math.max(d.acceleratorBytes, b),
+    confidence: "observed"
+  }
+}

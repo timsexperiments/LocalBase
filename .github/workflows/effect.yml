@@ -1,0 +1,156 @@
+# SPDX-FileCopyrightText: TimsExperiments
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# The Effect build of the gateway (effect/). Not a required check, so a paths filter is fine:
+# it runs when effect/ or what it reads from the Go tree changes (the catalog feed, the store
+# migrations its tests build roots from, the fake backend and the runtime manifest, and the
+# contract suite and its harness, which the parity job runs against the compiled binary).
+name: Effect build
+
+on:
+  pull_request:
+    paths:
+      - effect/**
+      - catalog/**
+      - internal/store/migrations/**
+      - internal/runtime/fakebackend/**
+      - internal/runtime/managed-runtime-manifest.json
+      - internal/upgrade/release-keys.json
+      - internal/web/**
+      - internal/gateway/testdata/**
+      - internal/version/**
+      - test/system/**
+      - test/lab/**
+      - tools/effect-bench/**
+      - scripts/build.sh
+      - scripts/install.sh
+      - scripts/release/test-installer.sh
+      - scripts/runtimes/release-notices/**
+      - test/contract/**
+      - test/harness/**
+      - scripts/contract.sh
+      - .github/workflows/effect.yml
+  push:
+    branches: [main]
+    paths:
+      - effect/**
+      - catalog/**
+      - internal/store/migrations/**
+      - internal/runtime/fakebackend/**
+      - internal/runtime/managed-runtime-manifest.json
+      - internal/upgrade/release-keys.json
+      - internal/web/**
+      - internal/gateway/testdata/**
+      - internal/version/**
+      - test/system/**
+      - test/lab/**
+      - tools/effect-bench/**
+      - scripts/build.sh
+      - scripts/install.sh
+      - scripts/release/test-installer.sh
+      - scripts/runtimes/release-notices/**
+      - test/contract/**
+      - test/harness/**
+      - scripts/contract.sh
+      - .github/workflows/effect.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-15]
+    runs-on: ${{ matrix.os }}
+    # macOS needs time for the database restore tests and both packaging checks.
+    timeout-minutes: ${{ matrix.os == 'macos-15' && 30 || 15 }}
+    defaults:
+      run:
+        working-directory: effect
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The tests run the Go fake llama-server (internal/runtime/fakebackend).
+      - uses: ./.github/actions/go-setup
+      - name: Build the fake backend
+        working-directory: .
+        run: mkdir -p .scratch/bin && go build -o .scratch/bin/fakebackend ./internal/runtime/fakebackend
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version-file: effect/package.json
+      - run: bun install --frozen-lockfile
+      - name: Format
+        run: bunx prettier --check src test bench scripts
+      - name: Typecheck
+        run: bunx tsgo --noEmit
+      - name: Test
+        run: bun test --only-failures
+      - name: Compile and smoke the binary
+        run: |
+          bun run build
+          ./dist/local-base --version
+          ./dist/local-base serve --help
+      - name: Verify candidate build
+        run: |
+          bun run build:candidate
+          cd dist/candidate
+          shasum -a 256 -c SHA256SUMS
+          ./local-base serve --help
+      - name: Rehearse installation and rollback
+        run: |
+          archives="$(bun run package --host-only | tail -1)"
+          test -f "$archives/checksums.txt"
+          ../scripts/release/test-installer.sh "$archives"
+
+  # The parity gate: the Go contract suite (test/contract), unchanged, against the Effect build's
+  # compiled binary. LOCALBASE_E2E_BINARY makes the harness run that binary where it would build
+  # cmd/localbase; see effect/docs/port/e2e.md.
+  contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/go-setup
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version-file: effect/package.json
+      - name: Compile the Effect binary
+        working-directory: effect
+        run: |
+          bun install --frozen-lockfile
+          bun run build
+      - name: Contract suite against the Effect binary
+        env:
+          LOCALBASE_E2E_BINARY: ${{ github.workspace }}/effect/dist/local-base
+          LOCALBASE_CONTRACT_LOGS: ${{ runner.temp }}/contract-runs
+          LOCALBASE_CONTRACT_PACKAGES: ./test/contract ./test/system ./test/harness ./test/lab
+        run: scripts/contract.sh
+      - name: Keep the failing contract run
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: effect-contract-run
+          path: ${{ runner.temp }}/contract-runs
+          if-no-files-found: ignore
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: effect
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version-file: effect/package.json
+      - run: bun install --frozen-lockfile
+      - run: bun run build
+      - run: bun scripts/windows-smoke.ts
