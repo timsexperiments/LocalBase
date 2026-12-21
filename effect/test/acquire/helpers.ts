@@ -15,18 +15,31 @@ const dirs: Array<string> = []
 const servers: Array<{ stop: (force?: boolean) => unknown }> = []
 const saved = new Map<string, string | undefined>()
 
-afterEach(() => {
-  for (const [k, v] of saved) {
-    if (v === undefined) delete process.env[k]
-    else process.env[k] = v
-  }
-  saved.clear()
-  for (const s of servers.splice(0)) s.stop(true)
-})
+// Bun scopes hooks to the registering test file and caches imports across files.
+export const setupAcquireTests = () => {
+  afterEach(() => {
+    for (const [k, v] of saved) {
+      if (v === undefined) delete process.env[k]
+      else process.env[k] = v
+    }
+    saved.clear()
+    for (const s of servers.splice(0)) s.stop(true)
+  })
 
-afterAll(() => {
-  for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true })
-})
+  afterAll(() => {
+    for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true })
+  })
+
+  // No test may reach a proxy, or the real Hugging Face.
+  for (const n of ["HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"])
+    delete process.env[n]
+  delete process.env["HF_ENDPOINT"]
+  delete process.env["LOCALBASE_DOWNLOAD_CA_FILE"]
+  delete process.env["LOCALBASE_DOWNLOAD_IDLE_TIMEOUT_MS"]
+}
+
+const currentEnv = (): Record<string, string> =>
+  Object.fromEntries(Object.entries(process.env).filter((e): e is [string, string] => e[1] !== undefined))
 
 /** A fresh directory, as t.TempDir gives. */
 export const tempDir = (): string => {
@@ -40,16 +53,6 @@ export const setEnv = (name: string, value: string) => {
   if (!saved.has(name)) saved.set(name, process.env[name])
   process.env[name] = value
 }
-
-// No test may reach a proxy, or the real Hugging Face.
-for (const n of ["HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"])
-  delete process.env[n]
-delete process.env["HF_ENDPOINT"]
-delete process.env["LOCALBASE_DOWNLOAD_CA_FILE"]
-delete process.env["LOCALBASE_DOWNLOAD_IDLE_TIMEOUT_MS"]
-
-const currentEnv = (): Record<string, string> =>
-  Object.fromEntries(Object.entries(process.env).filter((e): e is [string, string] => e[1] !== undefined))
 
 /** The environment as it is now: the default provider reads it once per process. */
 export const withEnv = <A, E>(e: Effect.Effect<A, E>): Effect.Effect<A, E> =>

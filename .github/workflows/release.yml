@@ -303,7 +303,7 @@ jobs:
           EXPECT_VERSION: ${{ needs.binaries.outputs.version }}
         run: |
           (cd dist && sha256sum -c checksums.txt)
-          unzip -q dist/local-base-windows-x64.zip -d windows
+          pwsh -NoProfile -NonInteractive -Command 'Expand-Archive -LiteralPath dist/local-base-windows-x64.zip -DestinationPath windows -ErrorAction Stop'
           ./windows/local-base.exe --json --version | jq -e --arg version "$EXPECT_VERSION" --arg commit "$GITHUB_SHA" \
             '.data | .version == $version and .commit == $commit and (.modified != true) and (.goVersion | startswith("bun"))'
           bun effect/scripts/windows-smoke.ts windows/local-base.exe

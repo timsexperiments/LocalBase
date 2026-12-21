@@ -42,6 +42,7 @@ import {
 import { resolve } from "../../src/acquire/resolve.ts"
 import { artifact, source } from "../../src/models/model.ts"
 import {
+  setupAcquireTests,
   endless,
   failure,
   ggufBytes,
@@ -56,6 +57,8 @@ import {
   sum,
   tempDir
 } from "./helpers.ts"
+
+setupAcquireTests()
 
 const client = (): Promise<Client> => run(newClient(undefined, "", [], true, "https://huggingface.co"))
 

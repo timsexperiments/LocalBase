@@ -31,6 +31,7 @@ const start = async (
     {
       env: {
         ...process.env,
+        LOCALBASE_DEVICE_ID: "fixture-device",
         LOCALBASE_LLAMA_SERVER: ensureFakeBackend(),
         ...env
       },

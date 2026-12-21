@@ -26,6 +26,7 @@ import { resolve, type Request } from "../../src/acquire/resolve.ts"
 import { exportModel, HASH_AUTHORITATIVE, HASH_OBSERVED, HASH_USER, ROLE_PROJECTOR } from "../../src/models/model.ts"
 import { SIDECARS } from "../../src/store/walFiles.ts"
 import {
+  setupAcquireTests,
   EPOCH,
   failure,
   ggufBytes,
@@ -43,6 +44,8 @@ import {
   writeGguf,
   writeProfileFile
 } from "./helpers.ts"
+
+setupAcquireTests()
 
 const SECRET = "s3cr3t-header-value-9f1c"
 

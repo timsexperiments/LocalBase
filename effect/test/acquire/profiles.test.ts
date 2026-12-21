@@ -15,7 +15,19 @@ import {
   validate
 } from "../../src/acquire/profiles.ts"
 import { resolve } from "../../src/acquire/resolve.ts"
-import { failure, messageOf, outcome, quiet, run, setEnv, tempDir, writeProfileFile } from "./helpers.ts"
+import {
+  setupAcquireTests,
+  failure,
+  messageOf,
+  outcome,
+  quiet,
+  run,
+  setEnv,
+  tempDir,
+  writeProfileFile
+} from "./helpers.ts"
+
+setupAcquireTests()
 
 const hfRefusal = (origin: string) =>
   `origin ${JSON.stringify(origin)} isn't Hugging Face's own: the huggingface profile can only name huggingface.co, hf.co, their subdomains, or the origin HF_ENDPOINT names`

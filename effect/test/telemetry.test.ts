@@ -32,6 +32,7 @@ test("traces, logs and metrics reach the OTLP endpoint", async () => {
     {
       env: {
         ...process.env,
+        LOCALBASE_DEVICE_ID: "fixture-device",
         LOCALBASE_LLAMA_SERVER: ensureFakeBackend(),
         OTEL_EXPORTER_OTLP_ENDPOINT: `http://127.0.0.1:${collector.port}`,
         OTEL_EXPORTER_OTLP_HEADERS: "x-team=lb"
@@ -123,6 +124,7 @@ test("signal endpoints and headers, decoded", async () => {
     {
       env: {
         ...process.env,
+        LOCALBASE_DEVICE_ID: "fixture-device",
         LOCALBASE_LLAMA_SERVER: ensureFakeBackend(),
         OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: `http://127.0.0.1:${collector.port}/t`,
         OTEL_EXPORTER_OTLP_LOGS_ENDPOINT: `http://127.0.0.1:${collector.port}/l`,
@@ -191,7 +193,12 @@ test("a bad OTEL_* variable refuses to start", async () => {
   const proc = Bun.spawn(
     ["bun", MAIN, "serve", "--root", root.root, "--port", String(p.gateway), "--llm-port", String(p.llm)],
     {
-      env: { ...process.env, LOCALBASE_LLAMA_SERVER: ensureFakeBackend(), OTEL_TRACES_SAMPLER: "nonsense" },
+      env: {
+        ...process.env,
+        LOCALBASE_DEVICE_ID: "fixture-device",
+        LOCALBASE_LLAMA_SERVER: ensureFakeBackend(),
+        OTEL_TRACES_SAMPLER: "nonsense"
+      },
       stdout: "pipe",
       stderr: "pipe"
     }

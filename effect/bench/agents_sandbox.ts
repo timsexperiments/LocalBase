@@ -122,7 +122,8 @@ export const linuxSandbox = (bwrap: string): Sandbox => ({
     const dir = materialize(files)
     try {
       const bun = bunPath()
-      const ro = ["/usr", "/bin", "/lib", "/lib64", "/etc/alternatives"]
+      // Expose only the runtime and shared libraries. Do not mount system commands or the host Bun directory.
+      const ro = ["/lib", "/lib64", "/usr/lib", "/usr/lib64"]
         .filter((p) => existsSync(p))
         .flatMap((p) => ["--ro-bind", p, p])
       const env = Object.entries(baseEnv("/work", options.env)).flatMap(([k, v]) => ["--setenv", k, v])
@@ -135,8 +136,8 @@ export const linuxSandbox = (bwrap: string): Sandbox => ({
         ...env,
         ...ro,
         "--ro-bind",
-        dirname(bun),
-        dirname(bun),
+        bun,
+        "/runtime/bun",
         "--bind",
         dir,
         "/work",
@@ -146,7 +147,9 @@ export const linuxSandbox = (bwrap: string): Sandbox => ({
         "/proc",
         "--dev",
         "/dev",
-        bun,
+        "--remount-ro",
+        "/",
+        "/runtime/bun",
         ...argv
       ]
       return await spawnLimited(cmd, dir, {}, options.timeoutMs)
