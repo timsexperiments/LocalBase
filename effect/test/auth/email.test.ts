@@ -6,6 +6,7 @@
  * next read fail with an i/o timeout, which categorize reports as "timeout").
  */
 import { expect, test } from "bun:test"
+import { writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { cleanUpAfterAll, tempDir } from "../store/helpers.ts"
 
@@ -13,60 +14,101 @@ cleanUpAfterAll()
 
 const openssl = Bun.which("openssl")
 
-/** A self-signed CA certificate for the IP address, and its key. */
-const certFor = (ip: string): { cert: string; key: string } => {
+// Trust only the test issuer as an extra root. The server presents a separate
+// end-entity certificate so the client verifies both the chain and the IP SAN.
+const certFor = (ip: string) => {
   const dir = tempDir()
+  const ca = join(dir, "ca.pem")
   const cert = join(dir, "cert.pem")
   const key = join(dir, "key.pem")
-  const r = Bun.spawnSync([
-    openssl ?? "openssl",
-    "req",
+  const run = (...args: string[]) => {
+    const r = Bun.spawnSync([openssl ?? "openssl", ...args], { cwd: dir })
+    if (r.exitCode !== 0) throw new Error("openssl: " + r.stderr.toString())
+  }
+  // Avoid relying on the runner's default openssl.cnf or EC parameter encoding.
+  writeFileSync(
+    join(dir, "test.cnf"),
+    [
+      "[req]",
+      "distinguished_name=dn",
+      "[dn]",
+      "[issuer]",
+      "basicConstraints=critical,CA:TRUE,pathlen:0",
+      "keyUsage=critical,keyCertSign,cRLSign",
+      "subjectKeyIdentifier=hash",
+      "[server]",
+      "basicConstraints=critical,CA:FALSE",
+      "keyUsage=critical,digitalSignature,keyEncipherment",
+      "extendedKeyUsage=serverAuth",
+      "subjectAltName=IP:" + ip,
+      "authorityKeyIdentifier=keyid"
+    ].join("\n") + "\n"
+  )
+  const request = ["req", "-config", "test.cnf", "-newkey", "rsa:2048", "-nodes", "-sha256"]
+  run(
+    ...request,
     "-x509",
-    "-newkey",
-    // Bun cannot decode the explicit EC parameters emitted by macOS LibreSSL.
-    "rsa:2048",
-    "-nodes",
-    "-keyout",
-    key,
-    "-out",
-    cert,
+    "-extensions",
+    "issuer",
     "-days",
     "2",
     "-subj",
-    "/CN=test",
-    "-addext",
-    `subjectAltName=IP:${ip}`,
-    "-addext",
-    "basicConstraints=critical,CA:TRUE"
-  ])
-  if (r.exitCode !== 0) throw new Error("openssl: " + r.stderr.toString())
-  return { cert, key }
+    "/CN=LocalBase Test CA",
+    "-keyout",
+    "ca.key",
+    "-out",
+    ca
+  )
+  run(...request, "-new", "-subj", "/CN=test", "-keyout", key, "-out", "server.csr")
+  run(
+    "x509",
+    "-req",
+    "-in",
+    "server.csr",
+    "-CA",
+    ca,
+    "-CAkey",
+    "ca.key",
+    "-set_serial",
+    "2",
+    "-days",
+    "2",
+    "-sha256",
+    "-extfile",
+    "test.cnf",
+    "-extensions",
+    "server",
+    "-out",
+    cert
+  )
+  return { ca, cert, key }
 }
 
-/** Runs smtpChild.ts trusting the certificate; its exit code and printed outcome. */
-const deliver = (c: { cert: string; key: string }, mode: "ok" | "stall") => {
-  const r = Bun.spawnSync([process.execPath, join(import.meta.dir, "smtpChild.ts"), c.cert, c.key, mode], {
-    env: { ...process.env, NODE_EXTRA_CA_CERTS: c.cert }
-  })
-  return { exit: r.exitCode, out: r.stdout.toString().trim(), err: r.stderr.toString() }
+const deliver = (c: ReturnType<typeof certFor>, mode: "ok" | "stall") => {
+  const r = Bun.spawnSync(
+    [process.execPath, "--no-env-file", join(import.meta.dir, "smtpChild.ts"), c.cert, c.key, mode],
+    {
+      env: { PATH: process.env.PATH, NODE_EXTRA_CA_CERTS: c.ca }
+    }
+  )
+  const err = r.stderr.toString()
+  expect(err).not.toContain("Unhandled")
+  expect(r.exitCode, err).toBe(0)
+  return { outcome: JSON.parse(r.stdout.toString()), diagnostics: err }
 }
 
 test.skipIf(openssl === null)("delivers to an IP-address host whose certificate names that IP", () => {
   const r = deliver(certFor("127.0.0.1"), "ok")
-  expect(r.err).not.toContain("Unhandled")
-  expect(r.exit).toBe(0)
-  expect(JSON.parse(r.out)).toEqual({ ok: true })
+  expect(r.outcome, r.diagnostics).toEqual({ ok: true })
 })
 
 test.skipIf(openssl === null)("refuses a certificate for another IP address", () => {
   const r = deliver(certFor("127.0.0.2"), "ok")
-  expect(r.exit).toBe(0)
-  expect(JSON.parse(r.out)).toEqual({ ok: false, error: "DeliveryError", category: "tls" })
+  expect(r.outcome, r.diagnostics).toEqual({ ok: false, error: "DeliveryError", category: "tls" })
 })
 
 test.skipIf(openssl === null)("a server that stalls after STARTTLS is a timeout, not a crash", () => {
   const r = deliver(certFor("127.0.0.1"), "stall")
-  expect(r.err).not.toContain("Unhandled")
-  expect(r.exit).toBe(0)
-  expect(JSON.parse(r.out)).toEqual({ ok: false, error: "DeliveryError", category: "timeout" })
+  expect(r.diagnostics).toContain("Last SMTP stage: TLS command MAIL")
+  expect(r.outcome, r.diagnostics).toEqual({ ok: false, error: "DeliveryError", category: "timeout" })
 })

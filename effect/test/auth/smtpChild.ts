@@ -32,15 +32,19 @@ const lines = (socket: net.Socket, onLine: (l: string) => void) => {
   socket.on("error", () => {})
 }
 
+let stage = "waiting for connection"
 const server = net.createServer((raw) => {
+  stage = "connected"
   raw.write("220 fake ESMTP\r\n")
   lines(raw, (l) => {
     const verb = l.split(" ")[0]?.toUpperCase()
     if (verb === "EHLO") raw.write("250-fake\r\n250-STARTTLS\r\n250 8BITMIME\r\n")
     else if (verb === "STARTTLS") {
+      stage = "STARTTLS requested"
       raw.removeAllListeners("data")
       raw.write("220 go ahead\r\n", () => {
         const secure = new tls.TLSSocket(raw, { isServer: true, cert, key })
+        secure.on("error", (e) => console.error("Test server TLS:", e.message))
         let data = false
         lines(secure, (m) => {
           if (data) {
@@ -51,6 +55,7 @@ const server = net.createServer((raw) => {
             return
           }
           const v = m.split(" ")[0]?.toUpperCase()
+          stage = "TLS command " + v
           if (v === "EHLO") secure.write("250-fake\r\n250 8BITMIME\r\n")
           else if (v === "MAIL" && mode === "stall") return
           else if (v === "MAIL" || v === "RCPT") secure.write("250 ok\r\n")
@@ -89,6 +94,7 @@ const result = await Effect.runPromise(
 )
 // Leave time for a late error on a socket the conversation no longer listens to.
 await new Promise((r) => setTimeout(r, 300))
+console.error("Last SMTP stage:", stage)
 console.log(JSON.stringify(result))
 server.close()
 process.exit(0)

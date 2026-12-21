@@ -89,7 +89,7 @@ jobs:
       - name: Typecheck
         run: bunx tsgo --noEmit
       - name: Test
-        run: bun test
+        run: bun test --only-failures
       - name: Compile and smoke the binary
         run: |
           bun run build
