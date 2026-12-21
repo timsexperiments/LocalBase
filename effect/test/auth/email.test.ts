@@ -23,9 +23,8 @@ const certFor = (ip: string): { cert: string; key: string } => {
     "req",
     "-x509",
     "-newkey",
-    "ec",
-    "-pkeyopt",
-    "ec_paramgen_curve:P-256",
+    // Bun cannot decode the explicit EC parameters emitted by macOS LibreSSL.
+    "rsa:2048",
     "-nodes",
     "-keyout",
     key,

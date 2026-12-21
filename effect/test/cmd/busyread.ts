@@ -87,5 +87,8 @@ export const read = async (parent: string): Promise<{ dir: string; st: Store.Sto
   const path = join(dir, "local-base.db")
   const st = await run(Store.openReadOnly(path))
   cleanups.push(() => run(Effect.ignore(st.close)))
+  // This helper tests how the CLI describes a lock, not the production retry interval.
+  // The holder cannot release until the read returns. Fail immediately on this reader only.
+  await run(st.sql`PRAGMA busy_timeout = 0`)
   return { dir, st, hold: () => recoveringElsewhere(path) }
 }
