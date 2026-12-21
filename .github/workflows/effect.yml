@@ -68,7 +68,8 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-15]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    # macOS needs time for the database restore tests and both packaging checks.
+    timeout-minutes: ${{ matrix.os == 'macos-15' && 30 || 15 }}
     defaults:
       run:
         working-directory: effect
