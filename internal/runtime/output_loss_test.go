@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -82,22 +83,31 @@ echo started`
 	}
 }
 
-// The limit is on silence, not on how long the log takes: a slow log still gets the last
-// lines, which are the ones that may say why. Here reading takes far longer than the limit.
+// A slow log must keep draining past the quiet limit while lines keep arriving.
+// Use virtual time so scheduler delays cannot turn 2s of logging into the 20s cap.
+// TestProcessOutputSurvivesItsExit covers the real child and OS pipes.
 func TestProcessOutputWaitsWhileItArrives(t *testing.T) {
-	const lines = 20000 // about 110 KB: more than the reader's buffer and the pipe together hold at once
-	var n atomic.Int64
-	p, err := startProcess("child", "/bin/sh", "", []string{"-c", "seq 1 " + strconv.Itoa(lines)}, nil, slog.New(countLines{&n, 100 * time.Microsecond}), processOptions{drainLimit: 300 * time.Millisecond})
-	if err != nil {
-		t.Fatal(err)
-	}
-	<-p.Done()
-	for last := int64(-1); n.Load() != last; time.Sleep(600 * time.Millisecond) { // until it stops moving
-		last = n.Load()
-	}
-	if got := n.Load(); got != lines {
-		t.Errorf("%d of %d lines reached the log", got, lines)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		const lines = 20000
+		const delay = 100 * time.Microsecond
+		input := strings.NewReader(strings.Repeat("12345\n", lines))
+		var received, logged atomic.Int64
+		drained := make(chan struct{})
+		p := &Process{Name: "child"}
+		go func() {
+			defer close(drained)
+			p.drainOutput(input, &received, slog.New(countLines{&logged, delay}))
+		}()
+
+		start := time.Now()
+		awaitOutput(drained, &received, processOptions{drainLimit: 300 * time.Millisecond})
+		if got := logged.Load(); got != lines {
+			t.Errorf("%d of %d lines reached the log", got, lines)
+		}
+		if elapsed := time.Since(start); elapsed != lines*delay {
+			t.Errorf("waited %s, want %s", elapsed, lines*delay)
+		}
+	})
 }
 
 // A descendant that keeps writing keeps the output "arriving", so the cap ends the wait.
