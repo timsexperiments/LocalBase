@@ -269,7 +269,7 @@ func modelsAdd() *cli.Command {
 				for _, d := range entry.Detected {
 					det = append(det, meta.CapabilityLabel(d))
 				}
-				c.Info("                 %s (detected from the chat template; confirmed after install)", strings.Join(det, ", "))
+				c.Info("                 %s (detected from the chat template; unverified until tested)", strings.Join(det, ", "))
 			}
 			c.Info("  Catalog:       User entry, not qualified by LocalBase (%s)", path)
 			var installed any

@@ -4904,7 +4904,7 @@
             ],
             "description": "Text, a list of texts, tokens, or lists of tokens."
           },
-          "encoding_format": {"const": "float"},
+          "encoding_format": {"enum": ["float", "base64"]},
           "dimensions": {"type": "integer", "exclusiveMinimum": 0, "description": "Within what the model supports."},
           "user": {"type": "string"}
         },
@@ -4923,7 +4923,12 @@
               "properties": {
                 "object": {"const": "embedding"},
                 "index": {"type": "integer"},
-                "embedding": {"type": "array", "items": {"type": "number"}}
+                "embedding": {
+                  "oneOf": [
+                    {"type": "array", "items": {"type": "number"}},
+                    {"type": "string", "contentEncoding": "base64", "description": "Little-endian float32 values"}
+                  ]
+                }
               },
               "required": ["index", "embedding"],
               "additionalProperties": true
@@ -5540,6 +5545,17 @@
           "owned_by": {"type": "string"},
           "name": {"type": "string"},
           "context_length": {"type": "integer", "description": "The context this model runs with here."},
+          "video_profile": {
+            "type": "object",
+            "description": "The fixed local video profile.",
+            "properties": {
+              "width": {"type": "integer"},
+              "height": {"type": "integer"},
+              "frames": {"type": "integer"},
+              "fps": {"type": "number"},
+              "mode": {"type": "string"}
+            }
+          },
           "context_budget": {
             "type": "object",
             "description": "How the context was chosen, and every reduction.",

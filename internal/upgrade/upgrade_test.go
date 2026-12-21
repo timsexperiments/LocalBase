@@ -140,8 +140,8 @@ func runScript(path string) (string, error) { return runVersion(path) }
 // --- signatures -----------------------------------------------------------------------
 
 func TestSignatureGate(t *testing.T) {
-	if len(ReleaseKeys) != 0 {
-		t.Skip("a real key is listed: the gate is open by design")
+	if !Ready(ReleaseKeys) {
+		t.Fatal("release must contain an active verification key")
 	}
 	if Ready(nil) {
 		t.Error("no key in the list: nothing can be verified")

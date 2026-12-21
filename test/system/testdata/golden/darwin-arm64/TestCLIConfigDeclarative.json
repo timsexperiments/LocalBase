@@ -791,13 +791,23 @@
     },
     {
       "args": [
+        "config",
+        "show",
+        "--defaults"
+      ],
+      "code": 0,
+      "stdout": "# Secrets and process overrides are omitted and preserved on apply.\nversion = 1\n\n[gateway]\nhost = \"127.0.0.1\"\nport = 2273\n\n[runtime]\nhost = \"127.0.0.1\"\nport = 18000\nctxSize = 131072\nctxMode = \"auto\"\nparallel = \"auto\"\nsttHost = \"127.0.0.1\"\nsttPort = 18080\n\n[models]\nallowExperimental = false\nselectedLlmModels = [\"qwen3.5-4b-q4_k_m\"]\nselectedSttModels = [\"whisper-base-q8_0\"]\nselectedTtsModels = []\nselectedImageModels = [\"dreamshaper-8-lcm\"]\nselectedVideoModels = []\nactiveLlmModel = \"qwen3.5-4b-q4_k_m\"\nactiveSttModel = \"whisper-base-q8_0\"\nactiveTtsModel = \"\"\nactiveImageModel = \"dreamshaper-8-lcm\"\nactiveVideoModel = \"\"\n\n[memory]\n\n[memory.systemReserve]\npercent = 15\nminimumGb = 8\n\n[memory.acceleratorReserve]\npercent = 10\nminimumGb = 2\n",
+      "stderr": ""
+    },
+    {
+      "args": [
         "--json",
         "config",
         "show"
       ],
       "code": 1,
-      "stdout": "{\"error\":{\"code\":\"operational_error\",\"message\":\"Invalid LocalBase configuration in \u003croot\u003e/local-base.db: configuration database is missing. Repair the invalid row or run \\\"local-base reset --root \u003croot\u003e --yes\\\" to recreate the database.\"},\"ok\":false}\n",
-      "stderr": "Error: Invalid LocalBase configuration in \u003croot\u003e/local-base.db: configuration database is missing. Repair the invalid row or run \"local-base reset --root \u003croot\u003e --yes\" to recreate the database.\n"
+      "stdout": "{\"error\":{\"code\":\"operational_error\",\"message\":\"No configuration database here. Check --root or use local-base config show --defaults to preview settings.\"},\"ok\":false}\n",
+      "stderr": "Error: No configuration database here. Check --root or use local-base config show --defaults to preview settings.\n"
     },
     {
       "args": [

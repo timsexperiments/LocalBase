@@ -7201,7 +7201,7 @@
     "  Pipeline:      image-text-to-text",
     "  Context:       262,144 tokens",
     "  Capabilities:  Text generation (declared)",
-    "                 Tool calling, Reasoning (detected from the chat template; confirmed after install)",
+    "                 Tool calling, Reasoning (detected from the chat template; unverified until tested)",
     "  Catalog:       User entry, not qualified by LocalBase (<root>/catalog.d/qwen_qwen3.5-0.8b-q4_k_m.json)",
     "Install it with: local-base models install qwen_qwen3.5-0.8b-q4_k_m"
    ],
@@ -7358,7 +7358,7 @@
     "  Pipeline:      text-generation",
     "  Context:       262,144 tokens",
     "  Capabilities:  Text generation, Code generation (declared)",
-    "                 Tool calling (detected from the chat template; confirmed after install)",
+    "                 Tool calling (detected from the chat template; unverified until tested)",
     "  Catalog:       User entry, not qualified by LocalBase (<root>/catalog.d/qwen3-coder-next-q8_0.json)",
     "Install it with: local-base models install qwen3-coder-next-q8_0"
    ],
@@ -7416,7 +7416,7 @@
     "  Pipeline:      image-text-to-text",
     "  Context:       262,144 tokens",
     "  Capabilities:  Text generation (declared)",
-    "                 Tool calling, Reasoning (detected from the chat template; confirmed after install)",
+    "                 Tool calling, Reasoning (detected from the chat template; unverified until tested)",
     "  Catalog:       User entry, not qualified by LocalBase (<root>/catalog.d/qwen_qwen3.5-0.8b-q4_k_m.json)",
     "Install it with: local-base models install qwen_qwen3.5-0.8b-q4_k_m"
    ],

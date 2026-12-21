@@ -10,7 +10,7 @@ import (
 	"github.com/timsexperiments/LocalBase/test/harness/fsguard"
 )
 
-// `local-base connect` (DESIGN §30.5), a Go-only command: the snippet on stdout, so it can
+// `local-base connect` (DESIGN §30.5), both builds: the snippet on stdout, so it can
 // go into a file, everything else on stderr, and no secret unless a key was asked for.
 func TestCLIConnect(t *testing.T) {
 	root := filepath.Join(fsguard.ScratchDir(t), "root")
@@ -23,7 +23,29 @@ func TestCLIConnect(t *testing.T) {
 	if over.code != 0 {
 		t.Fatalf("connect: %d %s", over.code, over.stderr)
 	}
-	for _, want := range []string{"not running", "/v1", "local-base connect <client>", "opencode", "Codex CLI"} {
+	version := runCLI(t, root, "--json", "--version")
+	var meta struct {
+		Data struct {
+			GoVersion string `json:"goVersion"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(version.stdout), &meta); err != nil || meta.Data.GoVersion == "" {
+		t.Fatalf("missing build runtime: %s", version.stdout)
+	}
+	effect := strings.HasPrefix(meta.Data.GoVersion, "bun")
+	wantOverview := []string{"not running", "/v1", "local-base connect <client>", "opencode"}
+	verified := []string{"curl", "python", "javascript"}
+	if effect {
+		wantOverview = append(wantOverview, "codex", "ai-sdk")
+		verified = append(verified, "codex", "ai-sdk")
+		codex := runCLI(t, root, "connect", "codex", "--preset", "low-latency")
+		if codex.code != 0 || !strings.Contains(codex.stdout, `wire_api = "responses"`) || !strings.Contains(codex.stdout, `env_key = "LOCALBASE_API_KEY"`) {
+			t.Fatalf("Codex configuration: %s %s", codex.stdout, codex.stderr)
+		}
+	} else {
+		wantOverview = append(wantOverview, "Codex CLI")
+	}
+	for _, want := range wantOverview {
 		if !strings.Contains(over.stdout, want) {
 			t.Errorf("overview is missing %q:\n%s", want, over.stdout)
 		}
@@ -75,7 +97,7 @@ func TestCLIConnect(t *testing.T) {
 		t.Fatal("no clients")
 	}
 	for _, c := range listing.Data.Clients {
-		if c.Run != slices.Contains([]string{"curl", "python", "javascript"}, c.ID) {
+		if c.Run != slices.Contains(verified, c.ID) {
 			t.Errorf("%s: run = %v", c.ID, c.Run)
 		}
 	}

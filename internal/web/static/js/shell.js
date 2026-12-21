@@ -161,12 +161,9 @@ addEventListener("pageshow", (event) => {
   location.reload();
 });
 
-// A request this computer just refused says more than "Ready" does (chat.js). It lasts until the
-// person moves on, or until the gateway's preview would admit that model. Then "try again" still
-// waits for the gateway to stop being short or settling, because a retry before then is refused too.
-// The preview is a good guess, not a promise: its reading can be a second old, and it counts running
-// models as if stopped. So the words say "looks", and a retry refused after them isn't told the same
-// thing again until the reading has really moved.
+// A refused chat request overrides “Ready” until the gateway would admit it.
+// Preview assumes stopped models and may be stale. If another attempt fails,
+// wait for memory to change before suggesting a retry again.
 let refusedWord = null;
 let refusedModel = null;
 let refusedAdmitted = false;
@@ -261,14 +258,9 @@ document.addEventListener("htmx:sendError", (event) => {
 announceChanges();
 
 // --- "Generating…" --------------------------------------------------------------
-// A run started here keeps going while the person is elsewhere; the pill (in
-// the sidebar and above the tab bar) shows it and links back to it. A page
-// that shows the run itself marks <body data-run-page="href">.
-// Video jobs and scripts are not runs (DESIGN §22.18, §22.19), so they are asked
-// about apart. Polled pages call this often: it asks at most every 10 s while one
-// runs, every 60 s when none does, and not at all while the page is hidden. Their
-// own pages show them, and leaving one asks at once.
-// Where a run's result is, when the page that started it recorded no place.
+// The pill links to work running elsewhere. Video and speech have separate job
+// lists (DESIGN §22.18–19). Poll those at 10s while busy, 60s otherwise.
+// Fall back to the target's Studio page for runs started in another browser.
 const RUN_PAGES = { "/v1/images/generations": "/app/studio/image", "/v1/images/edits": "/app/studio/image", "/v1/audio/transcriptions": "/app/studio/transcribe", "/v1/audio/translations": "/app/studio/transcribe" };
 // The landing shows these itself, in Recent.
 const ON_LANDING = new Set(["/app/studio/image", "/app/studio/video", "/app/studio/speech", "/app/studio/transcribe"]);
@@ -296,6 +288,7 @@ async function ownJobs() {
 }
 
 async function syncRuns() {
+  if (document.hidden || !document.querySelector("[data-run-pill]")) return;
   let list = [];
   try {
     list = await runs.active();
@@ -347,7 +340,14 @@ document.addEventListener("htmx:afterSettle", watchDock);
 
 // First run: the button says what picking this model will do.
 document.addEventListener("change", (event) => {
-  const said = event.target.dataset?.actionLabel;
-  const label = document.querySelector("[data-action-label-text]");
-  if (said && label) label.textContent = said;
+  const choice = event.target;
+  if (!choice.dataset?.actionLabel || !choice.form) return;
+  const form = choice.form;
+  const warning = form.querySelector("[data-confirm-model]");
+  const confirming = warning?.dataset.confirmModel === choice.value;
+  if (warning) warning.hidden = !confirming;
+  const hint = form.querySelector("[data-default-choice]");
+  if (hint) hint.hidden = !choice.defaultChecked;
+  const label = form.querySelector("[data-action-label-text]");
+  if (label) label.textContent = confirming ? "Download anyway" : choice.dataset.actionLabel;
 });

@@ -157,23 +157,22 @@ func mayNotFitDetail(text string) string {
 // chooseFrom picks the smallest that fits both memory and disk, so the first download is small.
 func chooseFrom(rows []CatalogRow, disk int64) []welcomeChoice {
 	out := make([]welcomeChoice, 0, len(rows))
-	pick := -1
+	pick, fallback := -1, -1
 	for i, row := range rows {
-		c := welcomeChoice{CatalogRow: row, Small: !row.Installed && row.DownloadBytes < smallDownload, TooBigDisk: disk >= 0 && row.DownloadBytes > disk}
+		c := welcomeChoice{CatalogRow: row, Small: !row.Installed && row.DownloadBytes < smallDownload, TooBigDisk: !row.Installed && disk >= 0 && row.DownloadBytes > disk}
 		// What's already here comes first: there's nothing to download.
 		better := pick < 0 || (row.Installed && !out[pick].Installed) || (row.Installed == out[pick].Installed && row.DownloadBytes < out[pick].DownloadBytes)
-		if (row.Installed || (row.Fit != "wont-fit" && !c.TooBigDisk)) && better {
+		if !c.TooBigDisk && row.Fit != "wont-fit" && better {
 			pick = i
+		}
+		// Only consider models with a warning when nothing clearly fits.
+		if !c.TooBigDisk && c.MayNotFit != "" && (fallback < 0 || c.DownloadBytes < out[fallback].DownloadBytes) {
+			fallback = i
 		}
 		out = append(out, c)
 	}
-	// Nothing clearly fits: the smallest that can be tried at all, with its warning beside it.
-	for i := range out {
-		if pick < 0 || out[i].DownloadBytes < out[pick].DownloadBytes {
-			if out[i].MayNotFit != "" && !out[i].TooBigDisk {
-				pick = i
-			}
-		}
+	if pick < 0 {
+		pick = fallback
 	}
 	if pick >= 0 {
 		out[pick].Pick = true
@@ -246,7 +245,7 @@ func (u *UI) welcomeGet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// A long download of something that may not load is worth one question.
-	if r.PostFormValue("anyway") != "1" && slices.ContainsFunc(u.welcomeChoices(r), func(c welcomeChoice) bool { return c.ID == id && c.MayNotFit != "" }) {
+	if r.PostFormValue("anyway") != id && slices.ContainsFunc(u.welcomeChoices(r), func(c welcomeChoice) bool { return c.ID == id && c.MayNotFit != "" }) {
 		u.renderChooseAsking(w, r, "", id)
 		return
 	}

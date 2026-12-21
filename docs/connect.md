@@ -53,7 +53,7 @@ If it works, the change is one line: set `Run: true` for that client in `interna
 
 ## Limits: what will not work
 
-- **Anything that needs `/v1/responses`, `/v1/completions` or Anthropic's `/v1/messages`.** LocalBase serves chat completions. As of the last check, Codex CLI only speaks the Responses API.
+- **Anything that needs `/v1/responses`, `/v1/completions` or Anthropic's `/v1/messages`.** This limit applies to the Go gateway. The [Effect build](../effect/docs/coding-agents.md) supports stateless Responses and has a Codex CLI preview.
 - **A key used from a web page.** A request carrying `Origin` or `Sec-Fetch-Site` never authenticates with a key, and there are no CORS headers. Run your code on a server or in Node.
 - **A service that calls the address from its own servers.** It cannot reach `127.0.0.1` on your computer, only a public address. Cursor works this way, and its forum also reports that Agent mode needs the Responses API.
 - **Open WebUI in Docker using `127.0.0.1`.** That is the container itself: use an address the container can reach.

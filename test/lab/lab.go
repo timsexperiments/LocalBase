@@ -141,12 +141,7 @@ func (w *Workspace) Close() {
 // Build compiles the gateway (with the race detector when race is set) and the
 // fake backend under its several names.
 func (w *Workspace) Build(ctx context.Context, race bool) error {
-	args := []string{"build", "-tags", "localbase_lab"}
-	if race {
-		args = append(args, "-race")
-	}
-	args = append(args, "-o", filepath.Join(w.Bin, "local-base"), "./cmd/localbase")
-	if err := w.goBuild(ctx, args); err != nil {
+	if err := w.buildGateway(ctx, race); err != nil {
 		return err
 	}
 	fake := filepath.Join(w.Bin, "llama-server")
@@ -159,6 +154,46 @@ func (w *Workspace) Build(ctx context.Context, race bool) error {
 		}
 	}
 	return nil
+}
+
+// BinaryEnv names a local-base binary the lab runs instead of building cmd/localbase
+// (harness.BinaryEnv, the same variable: the parity gate points it at the Effect build).
+// That build has no race detector, so race is ignored for it.
+const BinaryEnv = "LOCALBASE_E2E_BINARY"
+
+// External is whether the lab runs the binary BinaryEnv names rather than the Go build.
+func External() bool { return os.Getenv(BinaryEnv) != "" }
+
+func (w *Workspace) buildGateway(ctx context.Context, race bool) error {
+	out := filepath.Join(w.Bin, "local-base")
+	if ext := os.Getenv(BinaryEnv); ext != "" {
+		if abs, err := filepath.Abs(ext); err == nil {
+			ext = abs
+		}
+		if os.Link(ext, out) == nil {
+			return nil
+		}
+		b, err := os.ReadFile(ext)
+		if err != nil {
+			return fmt.Errorf("%s: %w", BinaryEnv, err)
+		}
+		// The lab launches this private copy when a cross-volume link fails.
+		f, err := os.OpenFile(out, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o700) //nolint:gosec // The test harness must execute this owner-only copy.
+		if err != nil {
+			return err
+		}
+		if _, err := f.Write(b); err != nil {
+			_ = f.Close()
+			return err
+		}
+		return f.Close()
+	}
+	args := []string{"build", "-tags", "localbase_lab"}
+	if race {
+		args = append(args, "-race")
+	}
+	args = append(args, "-o", filepath.Join(w.Bin, "local-base"), "./cmd/localbase")
+	return w.goBuild(ctx, args)
 }
 
 func (w *Workspace) goBuild(ctx context.Context, args []string) error {

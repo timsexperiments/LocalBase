@@ -24,6 +24,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/timsexperiments/LocalBase/internal/testutil"
 	"github.com/timsexperiments/LocalBase/internal/upgrade"
 	"github.com/timsexperiments/LocalBase/test/harness"
 	"github.com/timsexperiments/LocalBase/test/harness/fsguard"
@@ -87,6 +88,9 @@ const testKeyTag = "localbase_testkey"
 // TestUpgradeRefusesBadReleasesRealBinary first shows the key taking effect.
 func (k *upgradeKit) build(t *testing.T, ver string, withKey bool) string {
 	t.Helper()
+	if harness.ExternalBinary() != "" {
+		return k.buildEffect(t, ver, withKey)
+	}
 	flags := "-X " + modulePath + "/version.Version=" + ver + " -X " + modulePath + "/version.Commit=contracttest"
 	var args []string
 	if withKey {
@@ -94,6 +98,31 @@ func (k *upgradeKit) build(t *testing.T, ver string, withKey bool) string {
 		args = []string{"-tags", testKeyTag}
 	}
 	return k.compile(t, fmt.Sprintf("local-base-%s-%v", ver, withKey), args, flags)
+}
+
+// buildEffect is build for the Effect binary (harness.BinaryEnv): a binary can't be restamped, so
+// the kit compiles effect/ as its build script does, stamped with bun build's --define where Go's
+// build takes -X (src/version/version.ts), and LOCALBASE_TEST_KEY standing in for the
+// localbase_testkey tag and the key's -X together (src/upgrade/testkey.ts).
+func (k *upgradeKit) buildEffect(t *testing.T, ver string, withKey bool) string {
+	t.Helper()
+	name := fmt.Sprintf("local-base-%s-%v", ver, withKey)
+	if p, ok := k.bins.Load(name); ok {
+		return p.(string)
+	}
+	out := filepath.Join(k.dir, name)
+	args := []string{"build", "src/main.ts", "src/gateway/runs/storeWorker.ts", "--compile", "--minify",
+		"--define", "LOCALBASE_BUILD_VERSION=\"" + ver + "\"", "--define", "LOCALBASE_BUILD_COMMIT=\"contracttest\""}
+	if withKey {
+		args = append(args, "--define", "LOCALBASE_TEST_KEY=\""+testKeyID+":"+k.pub+"\"")
+	}
+	cmd := exec.Command("bun", append(args, "--outfile", out)...)
+	cmd.Dir = filepath.Join(testutil.ModuleRoot(t), "effect")
+	if b, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("build %s: %v\n%s", name, err, b)
+	}
+	k.bins.Store(name, out)
+	return out
 }
 
 // keyFlag is the -X that sets the test key.
@@ -104,6 +133,7 @@ func (k *upgradeKit) keyFlag() string {
 // compile builds the command once per name, with these go build flags and -ldflags.
 func (k *upgradeKit) compile(t *testing.T, name string, args []string, ldflags string) string {
 	t.Helper()
+	harness.SkipIfExternalBinary(t, "this checks how go build's tags and -X make a binary")
 	if p, ok := k.bins.Load(name); ok {
 		return p.(string)
 	}
@@ -122,6 +152,16 @@ func (k *upgradeKit) signature(id string, priv ed25519.PrivateKey, b []byte) []b
 	return []byte(id + " " + base64.StdEncoding.EncodeToString(ed25519.Sign(priv, b)) + "\n")
 }
 
+// The signed fixture matches the distribution under test. Both Unix variants
+// have the same executable name, but occupy distinct assets on GitHub.
+func upgradeArchive() string {
+	archive := upgrade.AssetArchive(goruntime.GOOS, goruntime.GOARCH)
+	if harness.ExternalBinary() != "" {
+		return strings.Replace(archive, "local-base-", "local-base-effect-", 1)
+	}
+	return archive
+}
+
 // releaseFiles is what a release publishes for this platform.
 func (k *upgradeKit) releaseFiles(t *testing.T, binary string) map[string][]byte {
 	t.Helper()
@@ -129,7 +169,7 @@ func (k *upgradeKit) releaseFiles(t *testing.T, binary string) map[string][]byte
 	if err != nil {
 		t.Fatal(err)
 	}
-	name, archive := upgrade.AssetBinary(goruntime.GOOS, goruntime.GOARCH), upgrade.AssetArchive(goruntime.GOOS, goruntime.GOARCH)
+	name, archive := upgrade.AssetBinary(goruntime.GOOS, goruntime.GOARCH), upgradeArchive()
 	var b bytes.Buffer
 	if strings.HasSuffix(archive, ".zip") {
 		zw := zip.NewWriter(&b)
@@ -334,7 +374,7 @@ func TestUpgradeCheck(t *testing.T) {
 	}
 }
 
-// The gate: with no key, a build will not install anything, and says why. --check still works.
+// A release build must reject the kit’s untrusted signer. --check still works.
 func TestSignatureGateRealBinary(t *testing.T) {
 	k := theKit(t)
 	rel := newFakeReleases(t, "v9.9.9")
@@ -342,7 +382,7 @@ func TestSignatureGateRealBinary(t *testing.T) {
 	bin := installBinary(t, k.build(t, "0.2.0", false))
 	root := filepath.Join(fsguard.ScratchDir(t), "root")
 	res := runBinary(t, bin, rel.env(), "--root", root, "upgrade", "--yes")
-	if res.code != 1 || !strings.Contains(res.stderr+res.stdout, "signature verification required") {
+	if res.code != 1 || !strings.Contains(res.stderr+res.stdout, "signature did not verify against any trusted key") {
 		t.Errorf("%d %s %s", res.code, res.stdout, res.stderr)
 	}
 	if got := versionOf(t, bin); got != "0.2.0" {
@@ -358,7 +398,7 @@ func TestSignatureGateRealBinary(t *testing.T) {
 
 // The attack DESIGN §33.5 closes: a default build given the test key's -X, but not the tag. The
 // linker ignores an -X for a symbol the build doesn't have, so it trusts nothing and refuses a
-// release the test key signed, with the gate's error. (TestUpgradeEndToEnd: the tagged build
+// release the test key signed, with a verification error. (TestUpgradeEndToEnd: the tagged build
 // accepts that release.)
 func TestTheTestKeyNeedsItsTag(t *testing.T) {
 	k := theKit(t)
@@ -367,7 +407,7 @@ func TestTheTestKeyNeedsItsTag(t *testing.T) {
 	stamp := "-X " + modulePath + "/version.Version=0.2.0 -X " + modulePath + "/version.Commit=contracttest"
 	bin := installBinary(t, k.compile(t, "local-base-0.2.0-key-without-tag", nil, stamp+" "+k.keyFlag()))
 	res := runBinary(t, bin, rel.env(), "--root", filepath.Join(fsguard.ScratchDir(t), "root"), "upgrade", "--yes")
-	if res.code != 1 || !strings.Contains(res.stderr+res.stdout, "signature verification required") {
+	if res.code != 1 || !strings.Contains(res.stderr+res.stdout, "signature did not verify against any trusted key") {
 		t.Errorf("the -X alone made a build trust the test key: %d %s %s", res.code, res.stdout, res.stderr)
 	}
 	if got := versionOf(t, bin); got != "0.2.0" {
@@ -467,7 +507,7 @@ func TestUpgradeRefusesBadReleasesRealBinary(t *testing.T) {
 			t.Fatalf("a release the test key signed wasn't accepted, so the key didn't take: %d\n%s\n%s", res.code, res.stdout, res.stderr)
 		}
 	}
-	archive := upgrade.AssetArchive(goruntime.GOOS, goruntime.GOARCH)
+	archive := upgradeArchive()
 	_, otherPriv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)

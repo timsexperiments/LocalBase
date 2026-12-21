@@ -1,8 +1,11 @@
 package infer
 
 import (
+	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
 	"os"
 	"strconv"
@@ -267,7 +270,48 @@ func (h *Handler) Embeddings(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	h.inferLLM(w, r, model, req, inferOpts{path: "/v1/embeddings", kind: "embeddings"}, nil)
+	// The backend is asked for floats; base64 is the OpenAI float32
+	// little-endian encoding of them, made here.
+	o := inferOpts{path: "/v1/embeddings", kind: "embeddings"}
+	if req["encoding_format"] == "base64" {
+		req["encoding_format"] = "float"
+		o.project = base64Embeddings
+	}
+	h.inferLLM(w, r, model, req, o, nil)
+}
+
+// float32Limit is where rounding to float32 overflows to infinity: MaxFloat32
+// plus half its ulp (a tie rounds up, MaxFloat32's mantissa being odd).
+const float32Limit = 0x1p128 - 0x1p103
+
+// base64Embeddings replaces each data[i].embedding with the base64 of its
+// values as float32 little-endian, or returns nil when one is not a number
+// that float32 holds as a finite value.
+func base64Embeddings(obj map[string]any) map[string]any {
+	data, ok := obj["data"].([]any)
+	if !ok {
+		return nil
+	}
+	for _, d := range data {
+		row, ok := d.(map[string]any)
+		if !ok {
+			return nil
+		}
+		vec, ok := row["embedding"].([]any)
+		if !ok {
+			return nil
+		}
+		buf := make([]byte, 4*len(vec))
+		for i, x := range vec {
+			f, ok := number(x)
+			if !ok || math.IsNaN(f) || math.Abs(f) >= float32Limit {
+				return nil
+			}
+			binary.LittleEndian.PutUint32(buf[4*i:], math.Float32bits(float32(f)))
+		}
+		row["embedding"] = base64.StdEncoding.EncodeToString(buf)
+	}
+	return obj
 }
 
 func (h *Handler) Systemone(w http.ResponseWriter, r *http.Request) {
@@ -331,6 +375,9 @@ type inferOpts struct {
 	interrupted func() bool
 	// imageSeed is an image request's seed, the fallback for data[i].seed.
 	imageSeed *int64
+	// project rewrites a validated, accounted response before it is sent;
+	// nil from it is an invalid upstream item.
+	project func(map[string]any) map[string]any
 }
 
 // inferLLM admits the request on the LLM runtime, finishes the body, and

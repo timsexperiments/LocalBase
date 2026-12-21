@@ -286,8 +286,8 @@ POST	/app	307	-	-	-
 PUT	/app	307	-	-	-
 DELETE	/app	307	-	-	-
 PATCH	/app	307	-	-	-
-GET	/app/	404	-	-	-
-HEAD	/app/	404	-	-	-
+GET	/app/	302	-	-	-
+HEAD	/app/	302	-	-	-
 OPTIONS	/app/	403	-	invalid_request_error	insufficient_permissions
 POST	/app/	404	-	-	-
 PUT	/app/	404	-	-	-

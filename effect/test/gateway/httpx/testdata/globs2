@@ -1,0 +1,5 @@
+# shared-mime-info globs2: weight:type:glob
+50:application/x-weird:*.weird
+50:text/x-other:*.css
+50:text/x-glob:*.[ab]
+50:audio/vnd.wave:*.wav

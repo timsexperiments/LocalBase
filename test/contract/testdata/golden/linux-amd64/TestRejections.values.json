@@ -231,10 +231,10 @@
     "status": 400,
     "type": "invalid_request_error"
   },
-  "error: /v1/embeddings {\"model\":\"qwen3-embedding-0.6b-q8_0\",\"input\":\"x\",\"encoding_format\":\"base64\"}": {
+  "error: /v1/embeddings {\"model\":\"qwen3-embedding-0.6b-q8_0\",\"input\":\"x\",\"encoding_format\":\"int8\"}": {
     "allow": "",
     "code": "validation_failed",
-    "message": "Validation failed: encoding_format: Invalid input: expected \"float\"",
+    "message": "Validation failed: encoding_format: Invalid input: expected \"float\" or \"base64\"",
     "param": null,
     "status": 400,
     "type": "invalid_request_error"

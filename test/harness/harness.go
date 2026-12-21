@@ -364,12 +364,8 @@ func Launch(opts ...Option) (*Target, error) {
 	args := []string{"--root", rootDir, "serve", "--host", "127.0.0.1", "--port", fmt.Sprint(port), "--llm-port", fmt.Sprint(llmPort),
 		"--tts-port", fmt.Sprint(testutil.FreePort()), "--image-port", fmt.Sprint(testutil.FreePort()), "--video-port", fmt.Sprint(testutil.FreePort())}
 	bin := filepath.Join(dir, "local-base")
-	build := GoBuildArgs(bin)
-	if o.labHost != "" {
-		build = append([]string{build[0], "-tags", "localbase_lab"}, build[1:]...)
-	}
-	if out, err := exec.Command("go", build...).CombinedOutput(); err != nil {
-		return nil, fmt.Errorf("build: %v %s", err, out)
+	if err := BuildGateway(bin, o.labHost != ""); err != nil {
+		return nil, err
 	}
 	cmd = exec.Command(bin, args...)
 	for _, kv := range os.Environ() {

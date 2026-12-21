@@ -55,6 +55,11 @@ func TestHomeLeadsToFirstRun(t *testing.T) {
 	if got := w.Header().Get("Location"); got != "/app/welcome" {
 		t.Errorf("empty root: %q", got)
 	}
+	w = httptest.NewRecorder()
+	empty.ServeHTTP(w, httptest.NewRequest("GET", "/app/", nil))
+	if got := w.Header().Get("Location"); got != "/app/welcome" {
+		t.Errorf("trailing slash: %q", got)
+	}
 	var chat string
 	for _, s := range cat.All() {
 		if tk, _ := task(s); tk == "Chat" {
@@ -205,8 +210,14 @@ func TestChooseFromPicksTheSmallest(t *testing.T) {
 	if got := picked(chooseFrom(maybe, 100)); got != "b" {
 		t.Errorf("may not fit: %q", got)
 	}
+	if got := picked(chooseFrom(append(maybe, rows...), 100_000_000_000)); got != "small" {
+		t.Errorf("smaller download with a warning displaced a model that fits: %q", got)
+	}
 	// Already here: picked, with nothing to say about a download.
 	here := append([]CatalogRow{{ID: "here", DownloadBytes: 4_000_000_000, Fit: "fits", Installed: true}}, rows...)
+	if chooseFrom(here, 0)[0].TooBigDisk {
+		t.Error("a model already installed needs no download space")
+	}
 	c := chooseFrom(here, 100_000_000_000)
 	if got := picked(c); got != "here" || c[0].Small {
 		t.Errorf("installed: picked %q, small %v", got, c[0].Small)

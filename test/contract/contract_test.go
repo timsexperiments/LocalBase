@@ -366,7 +366,7 @@ var rejectionCases = []struct{ path, body string }{
 	{"/v1/chat/completions", schemaCase(`{"type":"object","properties":{"a":{"type":"string","format":"date"}},"required":["a"],"additionalProperties":false}`)},
 	{"/v1/embeddings", `{"model":"` + harness.EmbeddingModel + `"}`},
 	{"/v1/embeddings", `{"model":"` + harness.EmbeddingModel + `","input":[1,"a"]}`},
-	{"/v1/embeddings", `{"model":"` + harness.EmbeddingModel + `","input":"x","encoding_format":"base64"}`},
+	{"/v1/embeddings", `{"model":"` + harness.EmbeddingModel + `","input":"x","encoding_format":"int8"}`},
 	{"/v1/embeddings", `{"model":"` + harness.EmbeddingModel + `","input":"x","dimensions":-1}`},
 	{"/v1/embeddings", `{"model":"` + harness.EmbeddingModel + `","input":"x","dimensions":5000}`},
 	{"/v1/embeddings", `{"model":"` + harness.DecisionModel + `","input":"x"}`},

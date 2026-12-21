@@ -3,6 +3,63 @@
 LocalBase ships a built-in catalog of qualified models. You can add your own
 models, or adjust built-in ones, without rebuilding LocalBase.
 
+## Find a model that runs on your machine (Effect preview)
+
+The commands in this section use the [Effect preview](install.md). The default Go download on macOS and Linux supports `models catalog --capability tool-calling --fits`, but lacks the task planner, search previews and dry runs shown below. In the web app open **Get models**. Choose the catalog for known models, **Find more models** to search Hugging Face or **Import a model file** for a repository or direct link. The CLI also accepts local files.
+
+### 1. Start with a task
+
+```sh
+local-base --json models recommend --task coding --api responses --max-weights-mb 6000
+local-base models catalog --capability tool-calling --fits
+```
+
+Check the recommendation's `data.status`, `data.models[].reasons` and `data.unchecked` fields. The task planner considers the catalog, existing files, the weight budget and the host. The coding task requires declared tool calling. For an automatically generated Hugging Face entry use `--task chat` and test tool calls separately. A tool-calling label means the model is a candidate. It does not guarantee reliable edits. Try the [coding benchmark](../effect/docs/agent-benchmark.md) on your own machine before relying on a model for unattended work.
+
+### 2. Preview a Hugging Face repository
+
+```sh
+local-base --json models search qwen --preview --limit 5
+local-base --json models add hf:Qwen/Qwen2.5-0.5B-Instruct-GGUF:q4_k_m --dry-run
+```
+
+Search ranks by downloads. With `--preview` the CLI inspects metadata for up to 12 candidate repositories. Look at `data.results[].preview.choices` for file sizes, estimated fit, catalog conflicts and revision-specific annotations. When both `preview` and `reason` are null, the repository was not previewed. A non-null `reason` explains a refusal or lookup failure.
+
+The second command resolves one file or quantization. It reports the exact revision, companion files, checksums, license and estimated memory without registering an entry or downloading weights. Hub metadata may be cached. Check `replaced` to avoid overwriting an existing user entry. For a reviewed revision, replace the placeholder below with the 40-character commit from `data.revision`.
+
+```sh
+local-base models add hf:Qwen/Qwen2.5-0.5B-Instruct-GGUF:q4_k_m --expect-revision '<commit>' --install
+```
+
+If the resolved revision changes, the command stops. Omitting `--install` saves only the catalog entry. For a chat model, preview selection with `local-base --json models provision --task chat --model <id> --max-weights-mb 0` after installation. Add `--apply` to select it, and `--select-only` to preserve the current default. With `--apply`, add `--start-and-check` for a live probe. Disable automatic installation of missing models first. This can start a service and obtain runtime files.
+
+### 3. Check a custom link or local file
+
+```sh
+local-base --json models import 'https://example.org/model.gguf' --task chat --dry-run
+local-base --json models import 'https://example.org/model.gguf' --task chat --dry-run --yes
+local-base --json models import 'https://example.org/model.gguf' --task chat --id my-chat --sha256 '<trusted SHA-256>' --yes
+local-base --json models inspect my-chat
+local-base models backend my-chat
+```
+
+Replace the example URL and checksum. A custom link should point to a model file. Hugging Face repository and file pages are recognized separately. For a trusted private or loopback mirror, add `--allow-private`. Plain HTTP also requires `--allow-http`. Prefer HTTPS. Use a named `--auth-profile` for private headers. Avoid putting credentials in URLs. A local path works with `models import ./model.gguf --task chat` on the machine holding the file.
+
+For agents, the dry run returns one of these values in `data.status`.
+
+- `confirm_source` means the custom host has not been contacted. Review the source first. Adding `--yes` to the dry run authorizes a metadata request that can transfer a small part of the file.
+- `choose_file` means select a weight from `data.plan.choices` with `--file`.
+- `choose_task` means specify what the file does with `--task`.
+- `planned` means the plan is ready for review. Omit `--dry-run` to import. A checksum computed only after downloading records identity but cannot verify the publisher.
+
+Imports live in the model library. They do not automatically become qualified catalog entries. The import inspects actual files and rates available backends. Review `data.selection.finding` in the import result,, missing files and warnings. A model can be stored without a usable backend. The catalog planner cannot select an import. Set the model in your client explicitly. For the example above send this JSON to `POST /v1/chat/completions` on the running gateway with your usual authorization.
+
+```json
+{"model":"my-chat","messages":[{"role":"user","content":"What is the capital of France?"}]}
+```
+
+A successful request verifies execution. Check the output against your own examples before making this your client’s default.
+
 ## Where entries live
 
 User entries live in `<root>/catalog.d/`, one JSON file per model. The default

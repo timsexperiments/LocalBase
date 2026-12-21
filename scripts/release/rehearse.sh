@@ -40,12 +40,16 @@ git rev-parse -q --verify "refs/tags/v$version" > /dev/null && warn "tag v$versi
 step "notices are current"
 scripts/release/generate-notices.sh --check
 
+step "Effect packages, runtime SBOM and corresponding source"
+scripts/release/build.sh effect "$output"
+
 step "cross-compile"
 scripts/release/build.sh binaries "$output"
 
 step "archives"
 scripts/release/build.sh package "$output"
-for archive in "$output"/dist/local-base-*; do
+cp "$output"/effect/* "$output/dist/"
+for archive in "$output"/dist/local-base-*.zip "$output"/dist/local-base-{linux,effect-linux}-*.tar.gz; do
   case "$archive" in
     *.zip) listing="$(unzip -Z1 "$archive")" ;;
     *) listing="$(tar -tzf "$archive" | sed 's#^\./##')" ;;
@@ -56,9 +60,12 @@ for archive in "$output"/dist/local-base-*; do
   name="$(basename "$archive")"
   name=${name%.zip}
   name=${name%.tar.gz}
+  name=${name/local-base-effect-/local-base-}
+  if [ "$name" = local-base-windows-x64 ]; then name=local-base.exe; fi
   printf '%s\n' "$listing" | grep -qx "$name" || fail "$name is missing from $(basename "$archive")"
 done
-echo "4 archives hold the binary, LICENSE, README.md and notices"
+echo "Go and Effect archives hold the binary, LICENSE, README.md and notices"
+tar -tzf "$output/dist/local-base-effect-source.tar.gz" | grep -Fx "LocalBase/effect/src/main.ts" > /dev/null || fail "Effect source missing"
 
 step "binary architectures"
 for pair in "macos-arm64:arm64" "macos-x64:x86_64" "linux-x64:x86-64" "linux-arm64:aarch64"; do
@@ -90,10 +97,7 @@ else
 fi
 
 step "SBOM"
-syft scan "file:$output/bin/local-base-linux-x64" --source-name local-base --source-version "$version" \
-  -o "spdx-json=$output/dist/local-base.spdx.json" > /dev/null 2>&1
-jq -e '.packages | map(.name) | index("modernc.org/sqlite")' "$output/dist/local-base.spdx.json" > /dev/null ||
-  fail "the SBOM doesn't list modernc.org/sqlite"
+scripts/release/build.sh sbom "$output"
 echo "$(jq '.packages | length' "$output/dist/local-base.spdx.json") packages, including modernc.org/sqlite"
 
 step "installer, checksums and Homebrew formula"
@@ -123,7 +127,7 @@ notes="$(awk -v version="$version" '
 echo "$(printf '%s\n' "$notes" | wc -l | tr -d ' ') lines from CHANGELOG.md"
 
 step "installer test on this machine's archive"
-LOCALBASE_EXPECT_VERSION=$version scripts/release/test-installer.sh "$output/dist" "$port"
+LOCALBASE_EXPECT_COMMIT="$(git rev-parse HEAD)" LOCALBASE_EXPECT_VERSION=$version scripts/release/test-installer.sh "$output/dist" "$port"
 
 cat <<'NOTE'
 

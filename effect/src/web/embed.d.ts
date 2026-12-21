@@ -1,0 +1,39 @@
+// SPDX-FileCopyrightText: TimsExperiments
+// SPDX-License-Identifier: AGPL-3.0-or-later
+/** The UI's files, imported `with { type: "file" }` (a path) or `with { type: "text" }` (the text). */
+declare module "*.css" {
+  const value: string
+  export default value
+}
+declare module "*.png" {
+  const path: string
+  export default path
+}
+declare module "*.svg" {
+  const path: string
+  export default path
+}
+declare module "*.woff2" {
+  const path: string
+  export default path
+}
+declare module "*.webmanifest" {
+  const path: string
+  export default path
+}
+declare module "*.txt" {
+  const path: string
+  export default path
+}
+declare module "*/PINS" {
+  const path: string
+  export default path
+}
+declare module "*/htmx-LICENSE" {
+  const path: string
+  export default path
+}
+declare module "*.js" {
+  const path: string
+  export default path
+}

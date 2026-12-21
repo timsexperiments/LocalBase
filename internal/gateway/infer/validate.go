@@ -613,8 +613,8 @@ func validateEmbeddings(req map[string]any) *checker {
 	default:
 		c.fail("input", "Invalid input")
 	}
-	if v, present := req["encoding_format"]; present && v != "float" {
-		c.fail("encoding_format", `Invalid input: expected "float"`)
+	if v, present := req["encoding_format"]; present && v != "float" && v != "base64" {
+		c.fail("encoding_format", `Invalid input: expected "float" or "base64"`)
 	}
 	if v, present := req["dimensions"]; present {
 		f, ok := number(v)

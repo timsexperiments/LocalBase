@@ -19,9 +19,13 @@ import (
 
 func maintenanceCommands() []*cli.Command {
 	yes := cli.Option{Name: "yes", Alias: "y", Bool: true}
+	dryRun := cli.Option{Name: "dry-run", Bool: true, Help: "Preview affected paths and service changes without modifying them"}
 	return []*cli.Command{
-		{Name: "reset", Summary: "Reset the LocalBase configuration database", Options: []cli.Option{withHelp(yes, "Confirm reset")},
+		{Name: "reset", Summary: "Reset the LocalBase configuration database", Options: []cli.Option{dryRun, withHelp(yes, "Confirm reset")},
 			Run: func(c *cli.Ctx) (any, error) {
+				if c.Bool("dry-run") {
+					return maintenancePreview(c, "reset")
+				}
 				if !c.Bool("yes") {
 					return nil, cli.Inputf("reset is destructive. Re-run with --yes to confirm.")
 				}
@@ -70,8 +74,11 @@ func maintenanceCommands() []*cli.Command {
 				c.Info("Initialized default configuration.")
 				return audited.WithResult(map[string]any{"reset": true, "root": r.Dir}), nil
 			}},
-		{Name: "uninstall", Summary: "Remove all LocalBase-managed data", Options: []cli.Option{withHelp(yes, "Confirm uninstall")},
+		{Name: "uninstall", Summary: "Remove all LocalBase-managed data", Options: []cli.Option{dryRun, withHelp(yes, "Confirm uninstall")},
 			Run: func(c *cli.Ctx) (any, error) {
+				if c.Bool("dry-run") {
+					return maintenancePreview(c, "uninstall")
+				}
 				if !c.Bool("yes") {
 					return nil, cli.Inputf("uninstall removes all managed data. Re-run with --yes to confirm.")
 				}
@@ -137,6 +144,59 @@ func maintenanceCommands() []*cli.Command {
 				return out, nil
 			}},
 	}
+}
+
+// maintenancePreview says what reset or uninstall would do to the root and changes nothing: no
+// lease, no service call, no file written or removed (TS preview, maintenance.ts).
+func maintenancePreview(c *cli.Ctx, action string) (any, error) {
+	if c.Bool("yes") {
+		return nil, cli.Inputf("Choose either --dry-run or --yes.")
+	}
+	r, err := root.Open(root.Resolve(c.Global.Root))
+	if err != nil {
+		return nil, err
+	}
+	uninstall := action == "uninstall"
+	svc := "none"
+	if service.HasEvidence(r) {
+		svc = "stop"
+		if uninstall {
+			svc = "remove"
+		}
+	}
+	remove := []string{r.Dir}
+	if !uninstall {
+		remove = []string{r.DB()}
+		for _, s := range store.Sidecars {
+			remove = append(remove, r.DB()+s)
+		}
+	}
+	backups := backupsLeftBehind(r.Dir)
+	var left, reading []store.ReadCopy
+	if uninstall {
+		left, reading = store.ReadCopies(r.Dir)
+	}
+	c.Info("Preview only. Managed service action: %s.", svc)
+	if uninstall {
+		c.Info("Delete the entire root including models, logs, keys and settings: %s", r.Dir)
+	} else {
+		c.Info("Replace the database including keys and settings with defaults, keeping model files: %s", r.Dir)
+	}
+	if backups != "" {
+		c.Info("Backups remain at %s. They may contain secrets.", backups)
+	}
+	c.Info("The executable and external client settings remain. Review local-base backup --dry-run first.")
+	return map[string]any{
+		"action":                action,
+		"dryRun":                true,
+		"root":                  r.Dir,
+		"service":               svc,
+		"remove":                remove,
+		"recursive":             uninstall,
+		"backupsLeftBehind":     backups,
+		"privateCopiesToRemove": len(left),
+		"activeCopiesRetained":  len(reading),
+	}, nil
 }
 
 func withHelp(o cli.Option, help string) cli.Option {

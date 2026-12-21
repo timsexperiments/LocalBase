@@ -16,7 +16,7 @@ LocalBase plans for what the model needs while running, plus a safety reserve, n
 Yes: import it from Hugging Face, a URL or a local file. Imported models aren't qualified by the project. Their fit figures are estimates.
 
 **Does it work on Windows?**
-No, and it isn't planned.
+The [native Windows x64 preview](../effect/README.md#windows-x64-preview) uses Effect and Bun. The standalone ZIP supports CPU chat, embeddings, transcription, image generation, imported Kokoro speech and per-user startup. It is unsigned, so Windows security policy can restrict it. The Go build is for macOS and Linux.
 
 **Does it work with NVIDIA GPUs?**
 Not qualified yet. See [platforms and hardware](../README.md#platforms-and-hardware).
