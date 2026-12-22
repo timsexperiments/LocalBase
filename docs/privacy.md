@@ -15,7 +15,7 @@ LocalBase has **no telemetry by default**. Your prompts and outputs stay on your
 
 ## What OTLP export sends
 
-Export is off until you set an endpoint. When on, it sends operational logs and traces to **your** collector: request timing, status codes, model IDs and runtime events. Prompts, responses, credentials, baggage and arbitrary headers are never exported.
+Export is off until you set an endpoint. When on, it sends logs, traces and metrics to **your** collector: request timing, status codes, token counts, model IDs, the names and IDs of API keys, and runtime events. Prompts, responses and credentials are never exported. See [telemetry](operations.md#telemetry).
 
 ## What is stored, and where
 
@@ -33,7 +33,7 @@ Everything is under the data directory, `~/.local/share/local-base` by default, 
 | Custom voices | `voices/` (0700, files 0600) | The reference audio you added |
 | Models and runtimes | `models/`, `bin/runtimes/` | Downloaded files |
 
-**Chat history is stored in your browser**, not on the server, and only if you turn it on in Settings. Each person's is kept separately. It stays on this device after you sign out and comes back when you sign in, and others signing in on this browser don't see it. It isn't encrypted, so someone with access to this browser's files could read it, and while saving is on, chat names also appear in your browser's history. **Clear saved chats on this device** in Settings removes yours, and clearing your browser's site data removes everyone's. Chats saved before this was added are no longer shown; Clear removes them too.
+**Chat history is stored in your browser**, not on the server, and only if you turn it on in Settings. Each person's is kept separately. It stays on this device after you sign out and comes back when you sign in, and others signing in on this browser don't see it. It isn't encrypted, so someone with access to this browser's files could read it, and while saving is on, chat names also appear in your browser's history. **Clear saved chats on this device** in Settings removes yours, and clearing your browser's site data removes everyone's.
 
 ## Diagnostics bundles
 
@@ -41,7 +41,7 @@ Everything is under the data directory, `~/.local/share/local-base` by default, 
 
 ## Removing your data
 
-`local-base uninstall --yes` removes the data directory, and this root's private read copies left by interrupted reads. See [uninstall](install.md#uninstall). After a rollback to an older version, delete `runs/*.json` by hand, as [the upgrade guide](upgrade.md#roll-back) explains.
+`local-base uninstall --yes` removes the data directory, and this root's private read copies left by interrupted reads. See [uninstall](install.md#uninstall).
 
 ## If you share this gateway
 

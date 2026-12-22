@@ -1,5 +1,5 @@
 // Tells three failures apart when an htmx request does not get a normal
-// response (#363, #364):
+// response:
 // - LocalBase's own session expired: the server answers 401 with HX-Redirect,
 //   which htmx follows to the sign-in page (no code needed here).
 // - The edge sign-in in front of LocalBase (such as Cloudflare Access)
@@ -13,7 +13,7 @@ forgetOthers();
 
 const notice = () => document.getElementById("session-notice");
 
-// The notice showing: connection, action, sign-in or sign-out. Its kind decides what clears it (DESIGN §22.3a).
+// The notice showing: connection, action, sign-in or sign-out. Its kind decides what clears it.
 let shownKind = "";
 
 function show(message, action, kind = "action") {

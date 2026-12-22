@@ -6,7 +6,7 @@ A fresh install has no identity provider, so LocalBase gives you a one-time link
 
 ## Getting a link
 
-`local-base start` and foreground `local-base serve` print a link once, on a data directory with no identity provider. To get another:
+`local-base start` and `local-base serve` print a link the first time, if no identity provider is set up. To get another:
 
 ```sh
 local-base access login-link
@@ -27,6 +27,7 @@ If an identity provider is already configured, `login-link` refuses unless you a
 local-base access sessions list
 local-base access sessions revoke <id>
 local-base access login-link --revoke     # end every local session and unused link
+local-base access sessions revoke --all   # end every browser session, provider sign-ins included
 ```
 
 ## Letting someone else in
@@ -51,5 +52,3 @@ The local session doesn't go through the sign-in policy, so this page's link kee
 - **Reviewing who did what.** Audit events say a local session acted, not which person.
 
 It isn't sign-in for other people or devices.
-
-**Not yet confirmed in real browsers.** This is tested at the HTTP level, and `start`'s link hasn't been tested end to end.

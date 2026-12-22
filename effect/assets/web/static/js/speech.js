@@ -1,4 +1,4 @@
-// The Speech studio (DESIGN §22.19): the count beside the script, voice samples,
+// The Speech studio: the count beside the script, voice samples,
 // and the drawn waveform following the native player. Scripts are made on the
 // gateway; nothing here is needed for that but the count and the samples.
 

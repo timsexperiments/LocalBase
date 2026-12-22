@@ -25,7 +25,7 @@ body:
     id: install
     attributes:
       label: How did you install it?
-      options: [Install script, Homebrew, Release archive, Built from source]
+      options: [Install script, Release archive, Built from source]
     validations:
       required: true
   - type: textarea

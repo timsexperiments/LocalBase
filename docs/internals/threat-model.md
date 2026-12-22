@@ -1,6 +1,6 @@
 # Threat model
 
-This covers the Go gateway: what it protects, from whom, where the lines are, and what is left. To report a problem, see [SECURITY.md](../../SECURITY.md). Decisions that change behaviour are in [DESIGN](../DESIGN.md) §31 and §36.
+What LocalBase protects, from whom, how, and what is left. To report a problem, see [SECURITY.md](../../SECURITY.md).
 
 ## What LocalBase is
 
@@ -11,9 +11,9 @@ A gateway on one computer, usually for one owner. It listens on loopback or behi
 | What | Why it matters |
 | --- | --- |
 | The account that runs it | Whoever controls what it runs controls that account |
-| Keys, sessions, and the secrets in the root ([§27](../DESIGN.md)) | They grant access here and at other services |
+| Keys, sessions and the [secrets in the data directory](../secrets.md) | They grant access here and at other services |
 | Prompts and outputs | They're private to whoever sent them |
-| Disk, memory and backend slots | A local machine has little to spare, and other work runs on it |
+| Disk, memory and backend slots | A personal computer has little to spare, and other work runs on it |
 
 ## Who it defends against
 
@@ -21,100 +21,64 @@ A gateway on one computer, usually for one owner. It listens on loopback or behi
 | --- | --- |
 | Anyone who can reach the port | Public routes and refusals, at little cost to the gateway |
 | Someone who signs in at a provider | Nothing, unless a policy, an invitation or the provider's own permissions give it to them |
-| A key or person with `inference:*` | Inference. Not this machine's network or files, and not anyone else's runs |
-| A holder of `models:manage` | Models from public sources. Not arbitrary programs, and not this machine's network unless the host allows it |
+| A key or person with `inference:*` | Inference. Not this computer's network or files, and not anyone else's runs |
+| A holder of `models:manage` | Models from public sources. Not arbitrary programs, and not this computer's network unless its settings allow it |
 | A holder of `keys:manage` or `access:manage` | Control over what they hold themselves, and no more |
-| Another account on this computer | Nothing in the root. A root another account could have changed is refused |
+| Another account on this computer | Nothing in the data directory |
 | A model file or a download source | Bounded parsing. Files checked against pins, where there are pins |
 
-Out of scope, as in `SECURITY.md`: someone with the same account or write access to the root, flaws inside third-party backends, and what a model says.
+Out of scope: someone with the same account or write access to the data directory, flaws inside third-party backends, and what a model says.
 
-## The lines
+## The boundaries
 
-| Line | How it holds | Where |
+Tests are under `effect/test/`.
+
+| Boundary | How it holds | Tests |
 | --- | --- | --- |
-| Network to gateway | Credentials before a body is read, limits on connections and slow clients, no method exempt | §31.1, `route_matrix_test.go` |
-| Caller to permission | Every route needs a named permission, and a new route is protected unless it's on an explicit public list | `route_matrix_test.go`, `TestOpenAPIPermissions` |
-| Who hands out what | Nobody grants more than they hold, checked under one lock | §13.6 item 5a |
-| Provider to identity | An address belongs to the provider that vouches for it, and signing in gives nothing unless someone said so | §13.6 items 5b, 5c |
-| Request to network | Downloads connect only to public addresses unless the host allows more, judged when the connection is made. A chat content part carries its content, not an address | §31.2, §13.6 item 13 |
-| Request to host | Only the command line registers a backend, and a custom backend runs only for a model someone set it on | §31.4 |
-| Request to CPU and disk | Imports, GGUF headers and structured output schemas have limits | §31.3, §31.5 |
-| Gateway to backend | A gateway only accepts a backend it started | §29 |
-| Root directory | See below | §36 |
+| Network to gateway | Credentials are checked before a body is read, and connections and slow clients have limits | `gateway/server/route_matrix`, `limits`, `write_stall` |
+| Caller to permission | Every route names its permission, or is on an explicit public list | `gateway/server/route_matrix`, `openapi` |
+| Who hands out what | Nobody grants more than they hold | `auth/policy`, `auth/plans` |
+| Provider to identity | An address belongs to the provider that vouches for it. Signing in gives nothing by itself | `auth/issuers`, `auth/signinDefaults` |
+| Request to network | Downloads connect only to public addresses unless this computer allows more, checked when the connection is made. A chat message carries its media, not an address to fetch | `netguard/`, `gateway/server/remote_media` |
+| Request to host | Only the command line registers a backend, and a custom backend runs only for a model someone set it on | `backends/` |
+| Request to CPU and disk | Imports, GGUF headers and structured output schemas have limits | `acquire/`, `gguf/`, `structuredoutput/` |
+| Gateway to backend | A gateway accepts only a backend it started | `runtime/` |
+| Data directory | See below | `root/secure` |
 
-## Root permissions
+## The data directory
 
-A root decides who can sign in and what gets executed, so before anything in it is used:
+It decides who can sign in and what runs, so before anything in it is used:
 
-- **It must be yours.** A root another account owns is refused, with the command to fix it. Under `sudo`, the message says to run as the owner.
-- **It is closed to others.** The directory becomes 0700. If others can still change it afterwards, because the volume ignored the chmod or refused it, the root is refused. A read-only volume is exempt, since nobody can change it.
-- **What decides who can sign in or what runs must not be writable by others.** That covers the database, `ui-access.json`, `email-delivery.json`, `backends.d` and the like.
+- **It must be yours.** One that another account owns is refused, with the command that fixes it. Under `sudo`, the message says to run as the owner.
+- **It is closed to others.** It becomes 0700. If others can still change it afterwards, it is refused.
+- **What decides who can sign in or what runs must not be writable by others.** That covers the database, `backends.d` and similar files.
 
-**Group-writable counts as writable by others, unless the group is provably private.** On macOS, local accounts share `staff`, so a mode that looks harmless lets every other account on the computer write. A group is private only if the local account files show it has nobody but you, and those files are all that decides membership. Unknown means refused, and the message gives the fix: `chmod go-w <path>`.
-
-Tightening a mode later doesn't undo a file planted while it was open, which is why these are refused rather than quietly fixed. `serve` still tightens the rest of an older root (§27).
+**Group-writable counts as writable by others, unless the group is provably only you.** On macOS, local accounts share the group `staff`. If LocalBase can't tell, it refuses and gives the fix: `chmod go-w <path>`. Closing a file later doesn't undo what was planted while it was open, so these are refused rather than quietly fixed.
 
 ## Powerful permissions
 
-`models:manage`, `access:manage`, `keys:manage` and `system:manage` are for named people and specific automation. Never give them to everyone a provider accepts: for a public issuer that may be anyone with an account. [The authentication guide](../../docs/authentication.md) says so too.
+`models:manage`, `access:manage`, `keys:manage` and `system:manage` are for named people and specific automation. Never give them to everyone a provider accepts. For a public provider, that may be anyone with an account.
 
-## Shared on purpose: custom voices
+## Custom voices are shared
 
-Custom voices belong to the gateway, not to a key or a person. Anyone with `models:read` can list them and anyone with `inference:speech` can speak in them, and that includes a default key. Anyone with `models:manage` can play back, rename or delete any of them, whoever made them. Treat a voice as visible to everyone with a key.
+Voices belong to the gateway, not to a key or a person. Anyone with `models:read` can list them, and anyone with `inference:speech` can speak in them. Anyone with `models:manage` can play, rename or delete any of them.
 
-## Residual risks
+## Accepted risks
 
-These are accepted, and each has a reason.
+- **A flood through a tunnel can fill the connection limit,** since it all arrives from one address. Rate limit at the edge.
+- **Secrets at rest are plain text,** and backups hold the same ones. File modes are the only protection.
+- **A writable parent directory can swap the whole data directory.** The checks above can't see that.
+- **Backends have no credentials,** so any process on this computer can use their loopback ports.
+- **Telemetry, sign-in providers, email and runtime downloads bypass the download guard.** They are set on this computer or need powerful permissions, and a collector or provider on the local network is normal.
+- **A configured proxy resolves names,** so a public name that points at a private address gets through it.
+- **With `--allow-private-imports` on,** a `models:manage` holder can tell open ports from closed ones.
+- **A permission nobody holds can't come back through the API.** Use the commands on the computer itself.
+- **A default role covers every sign-in provider,** not only one.
+- **Another process could answer for a backend** if it takes the port just before the backend starts and neither `lsof` nor `ss` is available to notice.
+- **Backend output at debug level** goes to the logs, diagnostics bundles and OTLP. It's off by default, and credentials and URL queries are removed. Not every backend was tested for prompts in its output.
+- **Backends share a prompt cache across keys,** so timing might show that someone already sent a long prefix.
+- **One key can fill the inference queue.**
 
-- **A flood through a tunnel fills the global connection cap,** since everything arrives from one address. The cap protects the process, not availability. Rate limit at the edge.
-- **Secrets at rest are plain text** (§27), and a backup holds the same ones (§34.7). File modes are the only protection.
-- **A writable parent directory can swap the whole root,** or the backups beside it. Owner and mode checks can't see that.
-- **Backends have no credentials,** so any process on this computer can talk to their loopback ports directly.
-- **OTLP, OIDC discovery, SMTP and runtime downloads are outside the download guard** (§31.2). They're set from the host or need the highest permissions, and a local collector or a LAN provider is normal.
-- **A configured proxy resolves names,** so a public name pointing at a private address gets through it (§31.2).
-- **With `--allow-private-imports` on,** a `models:manage` holder can tell open ports from closed ones (§31.2).
-- **Callers can only hand down,** so nobody can regrow a permission through the API once its last holder is gone. The host commands are the way back (§13.6 item 5a).
-- **A default role isn't tied to a provider:** whoever signs in through any configured provider gets it. That's why adding a provider needs every permission (§13.6 item 5b).
-- **A process that wins the moment between the port check and a backend's start** could answer for that backend, where `lsof` is missing. Otherwise it's refused (§29).
-- **After a crash between moving an import's files and recording them,** the next import of that id downloads again (§31.3).
-- **Backend output at debug level** (`runtime.output`) reaches `events.jsonl`, stderr, diagnostics bundles and OTLP. It's off by default. Since [#499](https://github.com/timsexperiments/LocalBase/pull/499), credentials, query values and fragments in URLs are removed. Marker tests on llama-server showed prompts, system text, tool arguments, embeddings input and image-with-text don't appear; other backends weren't tested.
-- **Backends share a prompt cache across keys.** Timing might show that someone already sent a long prefix. This is a possibility from reading the code, not something shown.
-- **One key can fill the inference queue.** Denial of service by a holder of inference access is out of scope in `SECURITY.md`.
+## Not tested
 
-## What was proven, and what was only read
-
-| Area | How far |
-| --- | --- |
-| Route and method coverage | Proven: a matrix built from the source, against a real gateway |
-| Slow clients and connection limits | Proven on a real binary |
-| Download guard | Proven through a recording proxy. Addresses by table test |
-| GGUF and schema limits | Proven with crafted files and schemas, and fuzzed. Schemas also against a real llama-server |
-| Chat content parts | Proven on a real binary with a real llama-server and a small test model |
-| Who hands out what, issuer binding | Proven on real binaries and through the real sign-in flow, with a fake provider. Forced races included |
-| Email delivery changes | Proven end to end in a no-network container, with a test certificate |
-| Root ownership and group rules | Proven as a different user in Linux containers. On macOS the owner checks use a test hook |
-| Backend registration | Proven on a real binary |
-| Standard library | Scanned with `govulncheck`, in CI too. Each advisory wasn't assessed for reachability by hand |
-| Ownership of runs, video jobs and usage | Read, and covered by each area's tests. Not attacked separately |
-| Secrets in logs and diagnostics, file modes | Read, and covered by tests with planted values in some paths |
-| Archive extraction, process launch, service units | Read |
-| Release workflows, installer, pins | Read. Nothing was run |
-
-## What could not be tested
-
-- A real sign-in provider. Tests use a fake one.
-- A real tunnel or proxy in front of the gateway.
-- A disk that's actually full. Tests fake the free-space call.
-- Another real account on macOS.
-- Pages in a real browser, for the security-related messages.
-- A projector that takes audio, and custom backends with a real engine.
-- A real release, and the installer against real assets.
-- The insides of third-party backends.
-
-## How it stays this way
-
-- **Route matrix and OpenAPI permission tests** fail on a route nobody classified.
-- **Fuzz targets** run their seeds in `go test`. `scripts/fuzz.sh` searches on demand; a failing input goes into the target's `testdata/fuzz` and is committed with the fix.
-- **`govulncheck`** runs in the lint job, and weekly.
-- **Mutation checks** by hand on each security fix: revert each rule and see a test fail.
+A real tunnel in front of the gateway, a full disk, a second real account on macOS, and the insides of third-party backends. Sign-in tests use a fake provider.

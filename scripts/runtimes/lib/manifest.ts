@@ -1,8 +1,4 @@
-// The managed runtime manifest's schema, copied verbatim from the TypeScript gateway's
-// src/manager/managed-runtime-manifest.ts when the runtime release scripts stopped importing src/
-// (retirement R4b). The manifest itself lives at manifestPath (./paths.ts), in the Go tree, which
-// embeds it; platformSupportTier and managedRuntimeRelease, which only the TS gateway used, stay
-// behind.
+// The managed runtime manifest's schema. The manifest itself is at manifestPath (./paths.ts).
 import { z } from "zod";
 import { safeFilenameSchema, sha256Schema } from "./checksum";
 

@@ -1,6 +1,6 @@
 #!/bin/bash
 # What macOS does as free memory falls, for choosing the memory reserve
-# (docs/memory-reserve.md). For a real 8 to 24 GiB Mac. Nothing here changes
+# (docs/internals/memory-reserve.md). For a real 8 to 24 GiB Mac. Nothing here changes
 # settings or files.
 #
 #   scripts/reserve-check.sh sample [seconds]   read-only; safe with anything running

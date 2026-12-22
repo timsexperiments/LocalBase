@@ -34,9 +34,8 @@ export const notFound = Effect.fn("web.notFound")(function* (u: UI, r: Req, w: R
     yield* u.noAccess(r, w, p)
     return
   }
-  w.writeHeader(404)
   if (Auth.authenticated(p)) r.principal = p
-  yield* u.render(r, w, "notfound", {})
+  yield* u.refuse(r, w, 404, "notfound", {})
 })
 
 /** stripFragment is the strip's refresh: 204 when nothing a person can see has changed. */

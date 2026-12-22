@@ -509,10 +509,10 @@ test("downgrade decision", () => {
 test("assets", () => {
   const cases: ReadonlyArray<[string, string, string, string]> = [
     ["win32", "amd64", "local-base.exe", "local-base-windows-x64.zip"],
-    ["darwin", "arm64", "local-base-macos-arm64", "local-base-effect-macos-arm64.zip"],
-    ["darwin", "amd64", "local-base-macos-x64", "local-base-effect-macos-x64.zip"],
-    ["linux", "amd64", "local-base-linux-x64", "local-base-effect-linux-x64.tar.gz"],
-    ["linux", "arm64", "local-base-linux-arm64", "local-base-effect-linux-arm64.tar.gz"]
+    ["darwin", "arm64", "local-base-macos-arm64", "local-base-macos-arm64.zip"],
+    ["darwin", "amd64", "local-base-macos-x64", "local-base-macos-x64.zip"],
+    ["linux", "amd64", "local-base-linux-x64", "local-base-linux-x64.tar.gz"],
+    ["linux", "arm64", "local-base-linux-arm64", "local-base-linux-arm64.tar.gz"]
   ]
   for (const [goos, goarch, binary, archive] of cases) {
     expect([U.assetBinary(goos, goarch), U.assetArchive(goos, goarch)]).toEqual([binary, archive])

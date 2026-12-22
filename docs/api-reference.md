@@ -1,6 +1,6 @@
 # API reference
 
-<!-- Generated from internal/gateway/openapi.json. Do not edit this page: change the document, then run `go run ./tools/openapi-docs`. -->
+<!-- Generated from effect/assets/openapi.json. Do not edit this page: change the document, then run `bun effect/scripts/openapi-docs.ts`. -->
 
 `/v1` is the stable API. `/_localbase` is for administering one installation, and can change between releases. Errors use the OpenAI envelope; branch on `error.code`. A request carrying `Origin` or `Sec-Fetch-Site` never authenticates with an API key, and the gateway sends no CORS headers, so a key cannot be used from a web page.
 
@@ -159,6 +159,25 @@ A content part carries its content: one that names an address answers 400 `remot
 - `502`: The backend failed or answered something unusable (`upstream_error`), or a finished reply didn't match the requested JSON Schema (`structured_output_validation_failed`).
 - `503`: Try again: memory pressure (`insufficient_memory`), a restarting backend (`service_unavailable`), a model being unloaded (`model_unloading`), a failed start (`backend_startup_failed`), a backend that placed its work differently from the plan (`placement_mismatch`).
 
+### `POST /v1/decisions`
+
+Answer predicate, choice and score questions.
+
+Requires inference:decision. Supply a string or a single user message with text, JSON or inline images. Use string choice values. The Jev format remains available at /v1/systemone.
+
+**Request:** `application/json`.
+
+| Field | Type | Required | About |
+|---|---|---|---|
+| `input` | string or list of object | yes |  |
+| `model` | string | yes |  |
+| `questions` | list of object | yes |  |
+
+**Responses:**
+
+- `200`: Ordered answers and token usage
+- `400`: Unsupported question or input
+
 ### `POST /v1/embeddings`
 
 Embeddings.
@@ -263,6 +282,40 @@ Text to image.
 - `501`: This modality is not enabled on this gateway (`route_disabled`).
 - `502`: The backend failed or answered something unusable (`upstream_error`).
 - `503`: Try again: memory pressure (`insufficient_memory`), a restarting backend (`service_unavailable`), a model being unloaded (`model_unloading`), a failed start (`backend_startup_failed`), a backend that placed its work differently from the plan (`placement_mismatch`).
+
+### `POST /v1/responses`
+
+Generate a stateless text response or function call.
+
+Requires inference:chat. Supports text input, function calls and results, and streaming. Supply the complete history. Storage, hosted tools and previous_response_id are unsupported.
+
+**Request:** `application/json`.
+
+| Field | Type | Required | About |
+|---|---|---|---|
+| `client_metadata` | object |  | Discarded before inference. |
+| `include` | list of `reasoning.encrypted_content` |  | Accepted for compatibility. No encrypted reasoning is returned. |
+| `input` | string or list of object | yes |  |
+| `instructions` | string |  |  |
+| `max_output_tokens` | integer |  |  |
+| `model` | string | yes |  |
+| `parallel_tool_calls` | boolean |  |  |
+| `prompt_cache_key` | string |  | Accepted and ignored. |
+| `reasoning` | object |  |  |
+| `store` | `false` |  |  |
+| `stream` | boolean |  |  |
+| `temperature` | number |  |  |
+| `text` | object |  |  |
+| `tool_choice` | any |  |  |
+| `tools` | list of object |  |  |
+| `top_p` | number |  |  |
+
+**Responses:**
+
+- `200`: Response object or named server-sent events
+- `400`: Invalid or unsupported input
+- `401`: Authentication required
+- `403`: Chat permission required
 
 ### `POST /v1/systemone`
 
@@ -1402,7 +1455,6 @@ Change browser access, a policy or a user.
 
 - `action: configure-cloudflare`: `origin` (required), `permissions` (required), `provider` (required)
 - `action: upsert-oidc`: `origin` (required), `permissions` (required), `registration` (required)
-- `action: upsert-github`: `origin` (required), `permissions` (required), `registration` (required)
 - `action: upsert-magic-link`: `origin` (required), `permissions` (required), `registration` (required)
 - `action: remove-registration`: `registrationId` (required)
 - `action: disable`
@@ -1576,7 +1628,7 @@ Turn the daily check on or off.
 
 `access:manage` also works. On, the gateway makes one request a day to GitHub, sending nothing about this computer. Nothing here installs anything.
 
-**Needs:** `system:manage` or `[access:manage]`.
+**Needs:** `system:manage` or `access:manage`.
 
 **Request:** `application/json`. At most 4 KiB.
 
@@ -1633,7 +1685,7 @@ Clear the totals, or change retention or recording.
 
 `access:manage` also works, since it can grant itself `system:manage` anyway. This machine's CLI can use the instance token from the root's lock file, on a request from loopback. Clearing removes the counts in memory too.
 
-**Needs:** `system:manage` or `[access:manage]`.
+**Needs:** `system:manage` or `access:manage`.
 
 **Request:** `application/json`. At most 4 KiB.
 

@@ -66,7 +66,7 @@ expect fail "the notarizing password beside a build" "jobs:
     steps:
       - env:
           PASSWORD: \${{ secrets.APPLE_ID_PASSWORD }}
-        run: go build ./..."
+        run: bun run build"
 expect fail "the key's passphrase beside a build" "jobs:
   sign:
     runs-on: macos-14

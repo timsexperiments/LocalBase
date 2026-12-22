@@ -1,8 +1,7 @@
 /* The theme: every value a visual direction chooses, and nothing else. Components only
    use these tokens (input.css), so changing direction is this one file.
-   TestThemeIsOneFile fails if a color appears anywhere else.
 
-   Hearth (DESIGN §25): warm paper, ink for action, and one lamp color that means "live on
+   Hearth: warm paper, ink for action, and one lamp color that means "live on
    your own machine". Dark is a lit window at night. */
 
 @font-face {

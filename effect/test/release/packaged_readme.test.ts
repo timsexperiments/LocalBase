@@ -26,9 +26,9 @@ describe("packaged README links", () => {
   test("relative links point at the packaged commit", () => {
     const out = packagedReadme(
       [
-        "[AI SDK](AI-SDK.md) and [config](../docs/declarative-config.md#apply).",
-        "[notes](docs/port/) and ![logo](img/a.png 'Logo')",
-        "[ref]: docs/coding-agents.md"
+        "[AI SDK](effect/AI-SDK.md) and [config](./docs/declarative-config.md#apply).",
+        "[notes](docs/internals/) and ![logo](img/a.png 'Logo')",
+        "[ref]: LICENSE"
       ].join("\n"),
       commit,
       repo
@@ -36,8 +36,8 @@ describe("packaged README links", () => {
     expect(out).toBe(
       [
         `[AI SDK](${base}/blob/${commit}/effect/AI-SDK.md) and [config](${base}/blob/${commit}/docs/declarative-config.md#apply).`,
-        `[notes](${base}/tree/${commit}/effect/docs/port) and ![logo](${base}/blob/${commit}/effect/img/a.png 'Logo')`,
-        `[ref]: ${base}/blob/${commit}/effect/docs/coding-agents.md`
+        `[notes](${base}/tree/${commit}/docs/internals) and ![logo](${base}/blob/${commit}/img/a.png 'Logo')`,
+        `[ref]: ${base}/blob/${commit}/LICENSE`
       ].join("\n")
     )
   })
@@ -55,17 +55,16 @@ describe("packaged README links", () => {
 
   test("rejects abbreviated commits and links outside the repository", () => {
     expect(() => packagedReadme("[a](b.md)", "36521a691", repo)).toThrow("full commit")
-    expect(() => packagedReadme("[a](../../x.md)", commit, repo)).toThrow("leaves the repository")
+    expect(() => packagedReadme("[a](../x.md)", commit, repo)).toThrow("leaves the repository")
   })
 
-  test("the Effect README keeps no relative links once packaged", () => {
-    const source = readFileSync(join(import.meta.dir, "../../README.md"), "utf8")
+  test("the README keeps no relative links once packaged", () => {
+    const source = readFileSync(join(import.meta.dir, "../../../README.md"), "utf8")
     const out = packagedReadme(source, commit, repo)
     const unfenced = out.replace(/^(```|~~~)[\s\S]*?^\1/gm, "").replace(/`[^`\n]*`/g, "")
     const targets = [...unfenced.matchAll(/\]\(([^)\s]+)/g)].map((m) => m[1]!)
     expect(targets.length).toBeGreaterThan(5)
     for (const target of targets) expect(target).toMatch(/^(https?:|mailto:|#)/)
-    expect(out).toContain(`${base}/blob/${commit}/docs/release-checklist.md`)
-    expect(source).toContain("](../docs/release-checklist.md)")
+    expect(out).toContain(`${base}/blob/${commit}/docs/`)
   })
 })

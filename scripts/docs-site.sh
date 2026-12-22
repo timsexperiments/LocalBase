@@ -29,7 +29,7 @@ cp "$repo"/docs/*.md "$source/"
 # Link to a single published tag so the ZIP, checksums and source always agree.
 if [[ ${WINDOWS_RELEASE_TAG:-} =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
   base="https://github.com/timsexperiments/LocalBase/releases/download/$WINDOWS_RELEASE_TAG"
-  links="[Download Windows x64 ($WINDOWS_RELEASE_TAG)]($base/local-base-windows-x64.zip) · [Checksums]($base/checksums.txt) · [Source]($base/local-base-effect-source.tar.gz)"
+  links="[Download Windows x64 ($WINDOWS_RELEASE_TAG)]($base/local-base-windows-x64.zip) · [Checksums]($base/checksums.txt) · [Source]($base/local-base-source.tar.gz)"
   LINKS="$links" /usr/bin/env perl -i -pe 's/<!-- windows-download -->/$ENV{LINKS}\n/' "$source/install.md"
 fi
 # The site's own pages, unless a real one has landed in docs/.
@@ -47,7 +47,6 @@ root_page() {
   ' "$repo/$1" > "$source/$2"
 }
 root_page CONTRIBUTING.md contributing.md
-root_page DEVELOPMENT.md development.md
 root_page ROADMAP.md roadmap.md
 root_page CHANGELOG.md changelog.md
 root_page SECURITY.md security-policy.md
@@ -55,7 +54,7 @@ root_page SECURITY.md security-policy.md
 # The quickstart is the README's section, so the two can't drift apart.
 {
   awk '/^## Quickstart/ { on = 1; print "# Quickstart"; next } on && /^### |^## / { exit } on { print }' "$repo/README.md"
-} | /usr/bin/env perl -pe 's{\]\(docs/}{](}g; s{\]\((cmd|internal|test|tools)/}{]('"$blob"'/$1/}g' > "$source/quickstart.md"
+} | /usr/bin/env perl -pe 's{\]\(docs/}{](}g; s{\]\((effect|scripts)/}{]('"$blob"'/$1/}g' > "$source/quickstart.md"
 
 # Links that leave the site, and the pages that moved.
 for page in "$source"/*.md; do
@@ -63,15 +62,13 @@ for page in "$source"/*.md; do
     s{\]\(\.\./README\.md(#[^)]*)?\)}{]($ENV{BLOB}/README.md$1)}g;
     s{\]\(README\.md(#[^)]*)?\)}{]($ENV{BLOB}/README.md$1)}g;
     s{\]\(\.\./THIRD_PARTY_NOTICES\.md\)}{]($ENV{BLOB}/THIRD_PARTY_NOTICES.md)}g;
-    s{\]\(\.\./(cmd|internal|test|tools|effect|packaging|scripts|\.github)/}{]($ENV{BLOB}/$1/}g;
-    s{\]\((?:\.\./)?(internals/|DESIGN\.md)}{]($ENV{BLOB}/docs/$1}g;
-    s{\]\((cmd|internal|test|tools|effect|packaging|scripts|\.github|LICENSE|REUSE\.toml)(/|\))}{]($ENV{BLOB}/$1$2}g;
-    s{\]\(CONTRIBUTING\.md}{](contributing.md}g;
-    s{\]\(DEVELOPMENT\.md}{](development.md}g;
-    s{\]\(ROADMAP\.md}{](roadmap.md}g;
-    s{\]\(CHANGELOG\.md}{](changelog.md}g;
-    s{\]\(\.\./CHANGELOG\.md}{](changelog.md}g;
-    s{\]\(SECURITY\.md}{](security-policy.md}g;
+    s{\]\(\.\./(effect|catalog|runtimes|packaging|scripts|\.github)/}{]($ENV{BLOB}/$1/}g;
+    s{\]\((?:\.\./)?(internals/)}{]($ENV{BLOB}/docs/$1}g;
+    s{\]\((effect|catalog|runtimes|packaging|scripts|\.github|LICENSE|REUSE\.toml)(/|\))}{]($ENV{BLOB}/$1$2}g;
+    s{\]\((?:\.\./)?CONTRIBUTING\.md}{](contributing.md}g;
+    s{\]\((?:\.\./)?ROADMAP\.md}{](roadmap.md}g;
+    s{\]\((?:\.\./)?CHANGELOG\.md}{](changelog.md}g;
+    s{\]\((?:\.\./)?SECURITY\.md}{](security-policy.md}g;
     s{\]\(SUPPORT\.md\)}{]($ENV{BLOB}/SUPPORT.md)}g;
     s{\]\(CODE_OF_CONDUCT\.md\)}{]($ENV{BLOB}/CODE_OF_CONDUCT.md)}g;
     s{\]\(THIRD_PARTY_NOTICES\.md\)}{]($ENV{BLOB}/THIRD_PARTY_NOTICES.md)}g;

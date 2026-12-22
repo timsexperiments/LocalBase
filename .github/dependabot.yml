@@ -1,22 +1,5 @@
 version: 2
 updates:
-  - package-ecosystem: gomod
-    directory: /
-    schedule:
-      interval: weekly
-    open-pull-requests-limit: 3
-    groups:
-      go-modules:
-        patterns: ["*"]
-    ignore:
-      # The store runs on SQLite in write-ahead-log mode, and its locking depends on the exact
-      # SQLite build. Bump this by hand only, after re-running the WAL checks on the new version:
-      # the soak, the second-process shape test and the guard test.
-      - dependency-name: modernc.org/sqlite
-      # SQLite is built against an exact libc version, and libc carries the allocator behind the
-      # gateway's measured memory growth. So a libc bump on its own also needs the WAL checks
-      # above, and a memory measurement, before it lands.
-      - dependency-name: modernc.org/libc
   - package-ecosystem: github-actions
     directory: /
     schedule:
@@ -36,11 +19,11 @@ updates:
     ignore:
       # These types describe the Bun runtime, and each package.json pins that runtime in
       # packageManager. Dependabot does not move that pin, so on its own it would put the types
-      # ahead of the Bun the scripts and the Effect build run on. Bump both by hand, together with
+      # ahead of the Bun that LocalBase and its scripts run on. Bump both by hand, together with
       # the Bun version the Kokoro runtime records in runtimes/kokoro/sources.json.
       - dependency-name: "@types/bun"
   - package-ecosystem: docker
-    directories: [/, /test/platform/systemd-check]
+    directory: /effect/test/platform/systemd-check
     schedule:
       interval: weekly
     open-pull-requests-limit: 3

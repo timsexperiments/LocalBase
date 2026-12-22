@@ -4,9 +4,9 @@
 
 Only the latest release is supported with security fixes. LocalBase is pre-1.0, and there are no long-term support branches.
 
-## Legacy browser access
+## Known issue in 0.1.0
 
-On TypeScript 0.1.0, signed-in browser users may list models and run inference beyond their policy grants. Keep the UI private and restrict sign-in at the identity provider. These precautions also apply when [rolling back to 0.1.0](docs/upgrade.md#rolling-back-to-the-typescript-010-binary).
+In 0.1.0, people signed in through a browser may list models and run inference beyond the permissions you gave them. 0.2.0 fixes this. Until you upgrade, keep the web interface private and restrict who can sign in at your identity provider.
 
 ## Reporting a vulnerability
 

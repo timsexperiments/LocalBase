@@ -16,7 +16,7 @@ import * as netguard from "../netguard/netguard.ts"
 import { quoted } from "../termsafe/termsafe.ts"
 import { AcquireError, allows, origin, type Profile, type Redactor, redactUrl, reserved, sets } from "./profiles.ts"
 
-/** Stable codes for a source the policy refuses (DESIGN §31.2). */
+/** Stable codes for a source the policy refuses. */
 export const CODE_PRIVATE_ADDRESS = "import_private_address"
 export const CODE_ADDRESS_REFUSED = "import_address_refused"
 export const CODE_LOCAL_PATH = "import_local_path"

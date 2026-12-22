@@ -10,7 +10,7 @@ work="$(mktemp -d "${TMPDIR:-/tmp}/lb-guard-test.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 cd "$work"
 git init -q
-mkdir -p .github/workflows go
+mkdir -p .github/workflows
 printf 'name: ok\npermissions:\n  contents: read\n' > .github/workflows/ok.yml
 printf 'text\n' > ok.txt
 git add -A
@@ -33,10 +33,10 @@ expect() {
 
 expect pass "clean tree"
 
-printf 'stub\n' > fakebackend
+printf 'stub\n' > local-base
 git add -A
 expect fail "named build output"
-git rm -qf --cached fakebackend && rm fakebackend
+git rm -qf --cached local-base && rm local-base
 
 printf '\000\001\002binary' > tool.dat
 git add -A
@@ -61,10 +61,10 @@ expect pass "action pinned by SHA and a local action"
 git rm -qf --cached .github/workflows/bad.yml && rm .github/workflows/bad.yml
 
 mkdir -p .github/actions/local
-printf 'name: local\nruns:\n  using: composite\n  steps:\n    - uses: actions/setup-go@v6\n' > .github/actions/local/action.yml
+printf 'name: local\nruns:\n  using: composite\n  steps:\n    - uses: actions/cache@v6\n' > .github/actions/local/action.yml
 git add -A
 expect fail "local action using an action pinned by tag"
-printf 'name: local\nruns:\n  using: composite\n  steps:\n    - uses: actions/setup-go@%s # v6\n' "$sha" > .github/actions/local/action.yml
+printf 'name: local\nruns:\n  using: composite\n  steps:\n    - uses: actions/cache@%s # v6\n' "$sha" > .github/actions/local/action.yml
 expect pass "local action pinned by SHA, with no permissions block"
 
 printf 'repo guard test: %s cases pass\n' "$pass"

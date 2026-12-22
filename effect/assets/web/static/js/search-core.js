@@ -1,8 +1,8 @@
-// Search's pure parts (DESIGN §35): text into passages, passages into vectors in batches, and
+// Search's pure parts: text into passages, passages into vectors in batches, and
 // passages ranked by cosine. search.js draws the page; nothing here touches it, the network or
 // storage.
 
-// The page's own limits (§35.2), and how many times it waits on a busy computer before it stops.
+// The page's own limits, and how many times it waits on a busy computer before it stops.
 export const LIMITS = { batch: 32, passageChars: 1000, passages: 2000, busyWaits: 3, shown: 5, most: 20 };
 
 // splitText cuts text into passages of at most maxChars: first at blank lines, then at sentence ends,
@@ -83,7 +83,7 @@ export function capPassages(passages, max = LIMITS.passages) {
   return { passages: passages.slice(0, max), dropped: Math.max(0, passages.length - max) };
 }
 
-// cosine is right whether or not a model normalizes its vectors (§35.1). A zero vector scores 0.
+// cosine is right whether or not a model normalizes its vectors. A zero vector scores 0.
 export function cosine(a, b) {
   let dot = 0, na = 0, nb = 0;
   for (let i = 0; i < a.length; i++) { dot += a[i] * b[i]; na += a[i] * a[i]; nb += b[i] * b[i]; }
@@ -114,7 +114,7 @@ export function closest(query, entries, k = LIMITS.most) {
 
 // marks places each result between the closest and the least close of this one search, as rel from 0
 // to 1, with a word for screen readers. A cosine means nothing across searches or models, so it is
-// never shown as a number (§35.5).
+// never shown as a number.
 export function marks(results) {
   if (results.length === 0) return [];
   const best = results[0].score, least = results.at(-1).score;
@@ -143,10 +143,10 @@ const isTooLong = (e) => e?.status === 400 && e.code === "context_length_exceede
 
 // readFrom reads passages from state.next on, a batch at a time and one request at a time, and adds
 // each batch's vectors to state only once the batch is done. So a cancel (signal) loses nothing, and
-// the batch it stopped in is simply sent again by the next readFrom (§35.3).
+// the batch it stopped in is simply sent again by the next readFrom.
 // A batch the model can't take is halved down to one passage, then that passage is halved at a space
-// twice at most. A part that still can't be read is skipped, and its passage is listed in state.skipped
-// (§35.2). The parts around it are kept.
+// twice at most. A part that still can't be read is skipped, and its passage is listed in state.skipped.
+// The parts around it are kept.
 // embed(inputs, signal) resolves to one vector per input, in order.
 export async function readFrom(state, passages, embed, { signal, onProgress, onBusy, sleep = sleepFor } = {}) {
   const send = async (inputs) => {

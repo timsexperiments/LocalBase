@@ -1,4 +1,4 @@
-// Decisions (DESIGN §22.17): ask a question, read the answer in words, then its
+// Decisions: ask a question, read the answer in words, then its
 // odds. A question and its answers stay in this browser; a run carries them to
 // the model, and the page deletes the run once it has the answer. Everything is
 // kept in one state object, so boosted navigation and a reload find it again.

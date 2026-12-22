@@ -181,14 +181,10 @@ registered, for Cloudflare Access `https://<team-domain>`, and for magic links
 }
 ```
 
-For direct OIDC, set `LOCALBASE_POLICY_ISSUER` to the configured OIDC issuer.
-For GitHub, use `https://github.com`.
-For Cloudflare Access, set it to `https://<team-domain>`. Then apply and test
-the checked-in policy:
+Apply the policy, then test it with an identity before you rely on it. The
+issuer is the one described above:
 
 ```bash
-: "${LOCALBASE_POLICY_ISSUER:?required}"
-
 local-base --non-interactive --json access policy apply \
   --file ./localbase-access-policy.json
 local-base --non-interactive --json access policy test \
@@ -228,9 +224,9 @@ say which one the person will use. Disable a user to deny every browser
 permission, including default, email, and email-domain roles. Enable or remove
 users with `access users enable`, `access users disable`, and `access users remove`.
 
-Bindings and invitations from before this rule name no provider, and grant
-nothing until they do. With one provider configured, the next start gives it to
-them. With several, LocalBase doesn't guess: the gateway starts, `local-base doctor`,
+A binding or invitation made before any provider was configured names none, and
+grants nothing until it does. With one provider configured, the next start gives
+it to them. With several, LocalBase doesn't guess: the gateway starts, `local-base doctor`,
 `local-base status` and the access page say how many are waiting, and you choose:
 
 ```bash
@@ -265,11 +261,6 @@ local-base --non-interactive --json keys revoke key_ID
 
 Scope changes, rotation, and revocation apply to the next request without a
 restart. Provider and access-policy changes require a restart.
-
-Default inference keys include `inference:decision`, which grants
-`POST /v1/systemone` for decision models. Keys created before LocalBase added
-the scope, and keys created with explicit scopes, do not receive it; add it with
-`keys scopes`.
 
 Keys that administer LocalBase need explicit management scopes. Ordinary
 inference keys do not receive them. Give a key only what its job needs. A key that

@@ -27,7 +27,7 @@ files() {
 
 while IFS= read -r path; do
   case "$path" in
-    localbase | local-base | fakebackend | dist/* | .design/*)
+    local-base | dist/* | effect/dist/* | .design/*)
       fail "$path must not be committed (build output or local research)"
       ;;
   esac

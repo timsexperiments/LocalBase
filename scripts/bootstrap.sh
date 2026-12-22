@@ -30,8 +30,6 @@ die() {
 }
 
 command -v git > /dev/null 2>&1 || die "install git first"
-# A full contributor setup needs Go; fetching named tools, as CI does, doesn't.
-[ $# -gt 0 ] || command -v go > /dev/null 2>&1 || die "install Go 1.21 or newer first: https://go.dev/dl/ (it fetches the exact toolchain in go.mod by itself)"
 
 case "$(uname -s)" in
   Darwin) os=darwin ;;
@@ -88,6 +86,8 @@ while read -r tool version pin_platform want url; do
   [ "$pin_platform" = "$platform" ] || continue
   if [ $# -gt 0 ] && [ "${wanted#* "$tool" }" = "$wanted" ]; then continue; fi
   install_tool "$tool" "$version" "$want" "$url"
+  # Bun runs a package's command when it is called bunx; its archive holds only bun.
+  if [ "$tool" = bun ]; then ln -sf bun "$tools/bin/bunx"; fi
 done < "$pins"
 
 printf 'Tools are in %s. `make` finds them by itself.\n' "${tools#"$repo"/}/bin"

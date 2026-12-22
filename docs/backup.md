@@ -27,7 +27,7 @@ While it works, it uses a private directory named `.local-base-temporary-…`, b
 | Included | Secrets in it |
 |---|---|
 | Settings, API keys, users, roles, policies, imported models, backend choices, voice records, usage totals (the database) | Hugging Face token, OTLP headers. **API keys are hashes only**, so they can't be read back. A restored root accepts each key's secret as it was when the backup was made |
-| Sign-in providers (`ui-access.json`) | OIDC and GitHub client secrets |
+| Sign-in providers (`ui-access.json`) | OIDC client secrets |
 | Email delivery (`email-delivery.json`) | SMTP password |
 | Download credentials (`credentials/auth-profiles.json`) | Header values |
 | Catalog entries and custom backends (`catalog.d/`, `backends.d/`) | None that LocalBase knows of. They are copied as they are, so don't put one in them |
@@ -111,7 +111,7 @@ Files are created 0600 and directories 0700, owned by you, and the restored root
 
 - **A root that doesn't fit isn't backed up.** One file can be at most 8 GiB, and the whole backup 16 GiB and 20,000 files. `backup` says what went over, and keeps nothing.
 - **A file with a path over 512 bytes is left out,** and listed with what else was left out.
-- **A restore holds each file to what a root can write,** and refuses one over its limit before unpacking anything: the database 8 GiB, a voice 12 MiB, `catalog.d/.former-built-ins` 1 MiB, any other file 8 MiB, and all those other files 64 MiB together. In the database, a value can be at most 1 MiB, and a table at most 100,000 rows and 16 MiB, except `usage_hourly`, where only each value is limited. So a small compressed file can't make a restore, or a dry run, use gigabytes of memory.
+- **A restore holds each file to what a root can write,** and refuses one over its limit before unpacking anything: the database 8 GiB, a voice 12 MiB, any other file 8 MiB, and all those other files 64 MiB together. In the database, a value can be at most 1 MiB, and a table at most 100,000 rows and 16 MiB, except `usage_hourly`, where only each value is limited. So a small compressed file can't make a restore, or a dry run, use gigabytes of memory.
 - **If a backup of your own root goes over one of these,** `backup` says so and keeps nothing. That root is bigger than LocalBase expects, so please open an issue saying which limit it named.
 - **Each backup is whole.** There's no incremental backup, and nothing deletes old backups for you.
 - **Models aren't in it,** so a restored root installs them again. Restore lists which.
@@ -119,16 +119,9 @@ Files are created 0600 and directories 0700, owned by you, and the restored root
 
 ## What has been tested
 
-Tests cover this on scratch data with a fake backend and tiny models, and one run used real data: **`backup` and `restore` with `--exclude-secrets` on a clone of a real install, at commit `ffc89a72`: a quiet root, with no journal and no writer.** All five commands passed, its schema check gave no false refusal, and it left no temporary files. Handling a busy database and a journal has run only in tests. On 2026-11-03, backup, dry run, restore and `--replace` passed again on a copy of that install at `af6a85b8`, which added the check for rows pointing at nothing, as #603's description records. On 2026-11-05, the later comparison of each table's whole definition was measured against that install's definitions, read from a copy, and they match what it expects, as #650's description records, but no restore has run with it. Later commits have not been through a full run.
+Tests cover backup and restore on scratch data, with a fake backend and tiny models. That includes a busy database, an interrupted restore and damaged files.
 
-**Not tested:**
-
-- A backup with its secrets on real data, including a real `ui-access.json`.
-- Custom backends and email delivery on real data. That install has neither, so only scratch data has been through them.
-- Restoring on a second computer.
-- Signing in with a real provider after a restore.
-- Installing a real model after a restore.
-- A busy database or a journal on real data. That clone had neither, so these have run only in tests, on real SQLite files, with a held lock standing in for a writer and no process actually killed.
+**Not tested:** restoring on a second computer, signing in with a real provider after a restore, and installing a real model after one.
 
 ## Troubleshooting
 

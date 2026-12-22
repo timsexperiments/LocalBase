@@ -14,8 +14,10 @@
   "type": "module",
   "scripts": {
     "typecheck": "bunx tsgo --noEmit",
+    "test": "bun test scripts",
     "format": "bunx prettier --write scripts",
-    "catalog:feed": "go run ./tools/catalog-feed"
+    "check": "bunx prettier --check scripts && bunx tsgo --noEmit",
+    "catalog:feed": "bun effect/scripts/catalog-feed.ts"
   },
   "devDependencies": {
     "@types/bun": "1.4.2",

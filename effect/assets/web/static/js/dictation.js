@@ -1,7 +1,5 @@
-// Dictation: record from the
-// microphone, convert to 16 kHz mono PCM16 WAV in the browser, transcribe
-// it as the signed-in person, and add the text to the draft without
-// sending.
+// Dictation: records from the microphone, converts to 16 kHz mono PCM16 WAV in the browser,
+// transcribes it as the signed-in person, and adds the text to the draft without sending.
 import { gatewayFetch } from "./tools.js";
 
 const SAMPLE_RATE = 16_000;
@@ -235,7 +233,7 @@ export function dictationUnavailable(modelId) {
         : "";
 }
 
-/** The request. With no language the runtime takes speech as English (DESIGN §22.20). */
+/** The request. With no language the runtime takes speech as English. */
 export function dictationForm(audio, modelId) {
   const form = new FormData();
   form.set("model", modelId);

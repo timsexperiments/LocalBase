@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds internal/web/static/app.css with the pinned Tailwind standalone CLI.
+# Builds effect/assets/web/static/app.css with the pinned Tailwind standalone CLI.
 # No Node or npm. The CLI is cached in .cache and verified by sha256.
 #   scripts/tailwind.sh          build
 #   scripts/tailwind.sh --check  build, then fail if app.css changed (CI)
@@ -23,12 +23,11 @@ if [ ! -x "$bin" ]; then
   fi
   chmod +x "$bin.tmp" && mv "$bin.tmp" "$bin"
 fi
-# Tailwind finds class names relative to the working directory: build from
-# the module's top so the result does not depend on where the script is run.
+# Tailwind can resolve class sources from the working directory, so build from a fixed one.
 cd "$here"
-out="$here/internal/web/static/app.css"
+out="$here/effect/assets/web/static/app.css"
 before=$(shasum -a 256 < "$out" 2>/dev/null || true)
-"$bin" --input "$here/internal/web/css/input.css" --output "$out" --minify 2>/dev/null
+"$bin" --input "$here/effect/assets/web/css/input.css" --output "$out" --minify 2>/dev/null
 if [ "${1:-}" = "--check" ]; then
   after=$(shasum -a 256 < "$out")
   [ "$before" = "$after" ] || { echo "app.css is stale; run scripts/tailwind.sh and commit it" >&2; exit 1; }

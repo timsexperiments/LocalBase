@@ -1,7 +1,7 @@
 import { personKey } from "./person.js";
 import { fill, grow, syncChips } from "./lab-prompt.js";
 
-// The Lab's docked prompt (DESIGN §22.10): option chips show what their sheet
+// The Studio tools' docked prompt: option chips show what their sheet
 // has selected, and the prompt grows with its text up to a cap. Results and
 // runs are server-rendered (htmx); nothing here is needed to submit.
 

@@ -1,64 +1,93 @@
 # Upgrading and rolling back
 
-Back up the data you need before upgrading. The [backup command](backup.md) exports settings and may include secrets. Keep it encrypted. If you need a full rollback, also preserve a consistent copy of the stopped gateway's data directory and the current executable.
+```sh
+local-base upgrade --check      # is there a newer version? Installs nothing
+local-base upgrade              # download it, verify it and install it
+local-base upgrade rollback     # go back to the version before
+```
 
-## Signed updates
+On Windows, use `.\local-base.exe` in place of `local-base`. Only a command you run installs an update.
 
-Run `local-base upgrade --check` to check for a new release. On a release build that trusts `localbase-release-1`, use [`local-base upgrade`](upgrade-command.md) to download the matching Go or Effect archive. It verifies the signature on the checksum list and checks the archive before replacement. Use `local-base upgrade rollback` to restore the previous binary when available.
+Make a [backup](backup.md) before an upgrade you can't afford to redo.
 
-The first signed release needs to be installed manually on older builds without the key. If an expected signature is missing or invalid, stop and check the release with the maintainer. A manual installation does not resolve an unexpected verification failure.
+## From 0.1.0
+
+**0.2.0 needs a new data directory.** It doesn't read data from 0.1.0. It refuses the old database and leaves it unchanged.
+
+1. Stop 0.1.0: `local-base stop`.
+2. Move the old data aside: `mv ~/.local/share/local-base ~/.local/share/local-base-0.1`.
+3. Run the [install script](install.md#macos-and-linux). 0.1.0 has no `upgrade` command.
+4. Run `local-base start`, then install models, create API keys and set up sign-in again. GitHub sign-in is gone. Use [OpenID Connect, Cloudflare Access or emailed links](authentication.md).
+
+To go back, stop 0.2.0, move both directories back to where they were, and reinstall with `LOCALBASE_VERSION=0.1.0 sh install.sh`. Read the [known issue in 0.1.0](../SECURITY.md#known-issue-in-010) first.
+
+## What an upgrade does
+
+1. **It checks first, and changes nothing if it refuses:** a build from source, a Homebrew install, a directory it can't write, a gateway running in the foreground (stop it first), or a service that uses a different executable.
+2. **If the gateway is busy, it stops and tells you.** `--wait <seconds>` waits for the work to finish, up to 600 seconds. `--force` goes ahead and cuts it.
+3. **It refuses an older release** unless you pass `--allow-downgrade`.
+4. **It verifies the download:** the release's signature over `checksums.txt`, then the archive against that list, then the executable again just before using it. Nothing skips this.
+5. **It stops the old gateway** and confirms that it and its backends are gone.
+6. **It keeps the old executable** beside the new one, as `local-base.previous` (`local-base.exe.previous.exe` on Windows).
+7. **It restarts the service and runs `local-base smoke`,** which sends one real request.
+
+If the new version doesn't start, the old one comes back by itself. If it starts but the smoke test fails, it stays, because that can fail for its own reasons, such as having no model installed. It prints what failed and how to go back.
+
+Without a gateway, it only replaces the executable. For use in a script, add `--yes`.
+
+You need 512 MiB free beside the executable. A restarted gateway gets 90 seconds to answer.
+
+**Upgrades have been rehearsed only with test keys.** An upgrade between two signed public releases hasn't happened yet.
+
+## Going back
+
+`local-base upgrade rollback` swaps in the previous executable. The one it replaces becomes the previous one, so you can undo it the same way. Only one version back is kept.
+
+If the new executable won't run at all, swap it by hand:
+
+```sh
+mv ~/.local/bin/local-base.previous ~/.local/bin/local-base
+local-base restart
+```
+
+A rollback can't undo a database change. An older version refuses a database a newer one wrote, so the [changelog](../CHANGELOG.md) names releases that change it. If the older version won't start, `rollback` brings the newer one back and says so.
+
+Runs in progress stop when the gateway does.
 
 ## Manual upgrade
 
-For Windows, stop the gateway, keep a copy of the previous executable and use the [verified ZIP](install.md#windows-x64-preview). For the Unix Effect preview, repeat the [Effect install command](install.md#effect-preview-on-macos-and-linux) with the same directories and variant. Omitting the variant selects Go.
+Run the [install script](install.md) again, then `local-base restart`. It keeps the old executable as `local-base.previous`. On Windows, stop the gateway and extract the new ZIP over the old one.
 
-For the default Go build, run the [install script](install.md) again, then apply the new binary:
+**Replace the executable by renaming, not by copying over it.** macOS caches code signatures for each file, so a copy over the old one can make it kill the program every time it runs.
 
-```sh
-sh install.sh
-local-base restart
-local-base status
-local-base smoke      # optional: sends a real request, so it needs a model installed
-```
+## Being told about new versions
 
-The script replaces the binary by rename and keeps the old one as `~/.local/bin/local-base.previous`. **Always replace the binary by rename, not by copying over it.** macOS caches code signatures per inode, so an in-place copy can make the kernel kill the binary on every run.
+`--check` makes one request to `api.github.com` for the latest release, and compares versions on your computer. It sends nothing about you or your computer. GitHub still sees your IP address.
 
-`restart` also rewrites the service definition, so prefer it to `launchctl kickstart` or `systemctl --user restart`.
-
-**A change from 0.2.0:** activating a model no longer writes environment and `serve` flag overrides into the saved configuration, which was a bug. If you set an override once, removed it, and relied on it staying in effect, the gateway uses the saved value at its next start instead, so set what you want with `local-base configure`. Values an older version already saved stay saved.
-
-**A change from 0.2.0 for anyone reading logs or traces:** requests to `/_localbase/computer-name`, `default-chat-models`, `default-model`, `host`, `local-sessions`, `placement-state`, `runs`, `runs/{rest}`, `update`, `usage`, `voices/` and `/openapi.json` were labelled `unmatched-route`, and now carry their real route.
-
-## Roll back
-
-If the built-in rollback command is unavailable on macOS or Linux, the following example restores the previous executable from the default installer directory. Check compatibility first. Stop the gateway and preserve any unfinished runs you need.
+A daily check is available, and off by default. When it is on, Settings says when a newer version exists. It never installs anything.
 
 ```sh
-local-base stop
-mv -f ~/.local/bin/local-base.previous ~/.local/bin/local-base
-local-base start
+local-base upgrade check-updates on
 ```
 
-Use your own install directory and data root if you changed them.
+## What the signature protects
 
-**Review saved runs.** `<root>/runs/` holds checkpoints of detached runs, including model output in plaintext (directory 0700, files 0600). A build with detached runs deletes them on its own, but older binaries ignore that directory, so they would stay on disk until a newer build starts again.
+The updater accepts a release only if the maintainer's Ed25519 key, `localbase-release-1`, signed its checksum list. A changed list or archive fails. The signature doesn't prove a build is free of defects, and it can't help if the key itself is stolen. It is separate from Apple notarization.
 
-If the gateway refuses to open the database and names a file ending in `-wal-owner`, stop and check which process owns the root. Preserve the database and its sidecar files before recovery. The built-in rollback handles the ownership record when reverting to an older version.
+If an expected signature is missing or wrong, stop and [report it](../SECURITY.md). Installing by hand doesn't fix that. If the key is ever lost or replaced, an older version can't find out by itself, and you will need to install a trusted release by hand.
 
-**What a rollback loses:** runs in flight die, and features the older binary lacks stop being available. Pages it doesn't have, such as `/app/studio/*`, return errors, so bookmarks to them break.
+## Troubleshooting
 
-## Database compatibility
+| It says | What to do |
+| --- | --- |
+| `There is no previous version to go back to.` | There is no `local-base.previous`, because this installation hasn't been upgraded |
+| `This is a development build…` | A build from source has no release to upgrade from. Rebuild it, or use the installer |
+| `A gateway is running on this root in the foreground.` | Stop it first. `upgrade` can't restart what it didn't start |
+| `The service on this root runs <path>, not this binary…` | Run `upgrade` from the executable the service runs |
+| `Cannot write in <directory>…` | Run it as the user who owns the executable |
+| `There is not enough room beside <binary>…` | Free up 512 MiB there |
+| `The gateway is busy: …` | Try `--wait <seconds>`, or `--force` to cut that work |
+| `could not reach GitHub` or `GitHub answered HTTP 403` | Check your connection. GitHub limits requests, so it may work later |
+| A missing or invalid signature, or a checksum mismatch | Stop and report it. Don't work around it |
 
-Within the Go releases so far, rollback is a binary swap:
-
-- The Go schema version (`go_schema`) is 1, and the drizzle migration journal matches 0.1.0's.
-- Go-only tables (`imported_models`, `model_backend_selections`, `go_settings`, `model_placements`) stay in place, unused, after a rollback, and are used again when you return.
-- Back up the data directory's `local-base.db` before any upgrade you can't afford to redo.
-
-This was drilled on a scratch root with the Go 0.2.0 tree, an earlier Go build and the TypeScript 0.1.0 binary: each served `/health` and `/v1/models` on the same database. That drill requested no inference. A rollback on a copy of a long-lived install from this exact tree hasn't been rehearsed.
-
-### Rolling back to the TypeScript 0.1.0 binary
-
-**The legacy 0.1.0 UI has a permissions gap.** Browser users may see models and run inference beyond their configured permissions. Keep that UI private and restrict sign-in at the identity provider. The Effect preview is a separate implementation.
-
-The legacy binary starts on the same database only if the active models' files are installed; otherwise it refuses to start. It also lacks everything added in Go, including the fit-aware default model, imports and backend selection, placement, detached runs and the studios. Its data stays in place for your return.
+While it asks a running gateway how busy it is, `upgrade` uses a temporary API key that can only list models. It deletes the key right after. If that fails, it names the key and how to revoke it, and the key expires within a day.

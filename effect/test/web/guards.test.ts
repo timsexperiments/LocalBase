@@ -5,7 +5,7 @@ import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
 import * as Auth from "../../src/auth/auth.ts"
 import { CSRF_COOKIE, CSRF_HEADER } from "../../src/web/csrf.ts"
-import { FakeAPI, plainUI, wrap } from "./harness.ts"
+import { FakeAPI, get, plainUI, wrap } from "./harness.ts"
 
 const person = (permissions: ReadonlyArray<string>): Auth.Principal => ({
   kind: "browser-session",
@@ -70,4 +70,16 @@ describe("state-changing routes", () => {
     for (const path of posts) expect([path, await post(path, good)]).toEqual([path, 403])
     expect(api.calls.filter((call) => !call.startsWith("GET "))).toEqual([])
   })
+})
+
+test.each([
+  ["an unknown page", ["models:read"], "/app/nope", 404],
+  ["a page someone may not open", ["inference:chat"], "/app/models", 403],
+  ["the admin page without either permission", ["models:read"], "/app/admin", 403],
+  ["any page for someone with no permissions", [], "/app/chat", 403]
+])("%s is an HTML page", async (_, permissions, path, status) => {
+  const web = plainUI({ signInEnabled: true, principal: () => Effect.succeed(person(permissions)) })
+  const answer = await get(web, path)
+  expect(answer.status).toBe(status)
+  expect(answer.headers.get("content-type")).toBe("text/html; charset=utf-8")
 })

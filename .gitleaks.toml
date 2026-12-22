@@ -8,11 +8,11 @@ description = "Reviewed test fixtures"
 regexTarget = "match"
 # Each entry is one exact value with the reason above it, checked by
 # scripts/check-gitleaks-allowlist.sh. A new fixture secret should not need an entry:
-# generate it, or name it PLANTED_* (see tools/README.md).
+# generate it, or name it PLANTED_*.
 regexes = [
-  # SHA-256 of internal/store/migrations/0002_api_key_scopes.sql pinned in the Effect rollback test.
+  # The SHA-256 of a database migration.
   '''0bdbc766565e9f4fcf1fd8d4422d8599461af98ea030712bc7cdb1616169bc0a''',
-  # The AWS documentation-style key in the TypeScript log redaction test.
+  # The AWS documentation-style key in a log redaction test.
   '''AKIAABCDEFGHIJKLMNOP''',
   # A made-up video job id in the contract tests and recorded responses.
   '''6f1c2c3e-8a7b-4c1d-9e2f-0123456789ab''',
