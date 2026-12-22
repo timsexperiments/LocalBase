@@ -1,0 +1,406 @@
+// SPDX-FileCopyrightText: TimsExperiments
+// SPDX-License-Identifier: AGPL-3.0-or-later
+/** The inference routes over the fake backend: what is refused, what comes back, and how a backend's failure is told. */
+import { afterEach, beforeAll, describe, expect, test } from "bun:test"
+import { Effect, Result, Tracer } from "effect"
+import * as fs from "node:fs"
+import { join } from "node:path"
+import { GIB } from "../../../src/memory/estimate.ts"
+import type { HostProvider } from "../../../src/memory/host.ts"
+import { makeTracer, type RunSpan } from "../../../src/otlp/trace.ts"
+import type { RuntimeFailure } from "../../../src/runtime/errors.ts"
+import { PressureMonitor } from "../../../src/runtime/pressure.ts"
+import { IdleRecovery } from "../../../src/runtime/recovery.ts"
+import { cleanupStack } from "../../fixture.ts"
+import { run, StepHost } from "../../runtime/llmtest.ts"
+import {
+  type Answer,
+  cases,
+  CHAT_MODEL,
+  DECISION_MODEL,
+  EMBEDDING_MODEL,
+  type Gateway,
+  newGateway,
+  person,
+  retryable,
+  waitFor
+} from "../gatewaytest.ts"
+import { mediaGateway, MODALITIES, openModality, SPEECH_MODEL, TRANSCRIPTION_MODEL } from "./media.ts"
+
+const cleanup = cleanupStack()
+afterEach(async () => {
+  for (const name of ["FAKE_CANCEL_LOG", "FAKE_DELAY_MS", "FAKE_STARTUP_MS"]) delete process.env[name]
+  await cleanup.run()
+})
+
+const CHAT = "/v1/chat/completions"
+const EMBEDDINGS = "/v1/embeddings"
+const DECISION = "/v1/systemone"
+
+let g: Gateway
+beforeAll(async () => {
+  g = await newGateway({ fake: true, noAuth: true, host: new StepHost(50) })
+})
+
+const chat = (extra: object) => ({ model: CHAT_MODEL, messages: [{ role: "user", content: "x" }], ...extra })
+const saying = (content: string, extra: object = {}) => chat({ messages: [{ role: "user", content }], ...extra })
+const structured = (schema: object, name = "s") => ({
+  response_format: { type: "json_schema", json_schema: { name, schema } }
+})
+const decide = (extra: object) => ({ model: DECISION_MODEL, state: null, questions: { q: { type: "noul" } }, ...extra })
+const text = { type: "string" }
+const closed = (properties: object, required = Object.keys(properties)) => ({
+  type: "object",
+  properties,
+  required,
+  additionalProperties: false
+})
+
+const INVALID = "validation_failed"
+const UNSUPPORTED = "unsupported_model_capability"
+const TOO_LONG = "context_length_exceeded"
+const tokens = (model: string) => `The input is about 27,634 tokens, but this ${model} accepts up to 8,192.`
+
+describe("a request the client can fix is a 400 that says how", () => {
+  cases<[string, string, string | object, string, param?: string | undefined, says?: string]>(
+    [
+      ["no model", CHAT, { messages: [] }, INVALID],
+      ["a blank model", CHAT, { model: " ", messages: [] }, INVALID],
+      ["no messages", CHAT, chat({ messages: [] }), INVALID, "messages"],
+      ["an unknown role", CHAT, chat({ messages: [{ role: "robot", content: "x" }] }), INVALID],
+      ["an empty assistant message", CHAT, chat({ messages: [{ role: "assistant" }] }), INVALID],
+      ["a temperature out of range", CHAT, chat({ temperature: 3 }), INVALID],
+      [
+        "a tool choice with no tools",
+        CHAT,
+        chat({ tool_choice: { type: "function", function: { name: "x" } } }),
+        INVALID
+      ],
+      ["not JSON", CHAT, "not json", INVALID],
+      ["a bad schema name", CHAT, chat(structured({}, "bad name")), INVALID, "response_format"],
+      ["a pattern", CHAT, chat(structured(closed({ a: { ...text, pattern: "x" } }))), "unsupported_json_schema"],
+      [
+        "an open object",
+        CHAT,
+        chat(structured({ type: "object", properties: { a: text } })),
+        "unsupported_json_schema"
+      ],
+      ["an array at the root", CHAT, chat(structured({ type: "array", items: text })), "unsupported_json_schema"],
+      ["an unknown keyword", CHAT, chat(structured({ type: "object", foo: 1 })), "invalid_json_schema"],
+      ["an unknown type", CHAT, chat(structured({ type: "strng" })), "invalid_json_schema"],
+      ["a required ghost", CHAT, chat(structured(closed({}, ["missing"]))), "invalid_json_schema"],
+      ["chat with a decision model", CHAT, chat({ model: DECISION_MODEL }), INVALID, undefined, "decision model"],
+      ["chat with an embedding model", CHAT, chat({ model: EMBEDDING_MODEL }), INVALID, undefined, "embeddings only"],
+      ["a decision by a chat model", DECISION, decide({ model: CHAT_MODEL }), UNSUPPORTED],
+      [
+        "embeddings by a decision model",
+        EMBEDDINGS,
+        { model: DECISION_MODEL, input: "x" },
+        INVALID,
+        undefined,
+        "decision model"
+      ],
+      ["embeddings by a chat model", EMBEDDINGS, { model: CHAT_MODEL, input: "x" }, UNSUPPORTED, "model", "/v1/models"],
+      ["mixed embedding input", EMBEDDINGS, { model: EMBEDDING_MODEL, input: [1, "a"] }, INVALID],
+      ["no questions", DECISION, decide({ questions: {} }), INVALID],
+      [
+        "a choice without words",
+        DECISION,
+        decide({ questions: { q: { type: "choice", criteria: { a: null } } } }),
+        INVALID
+      ],
+      ["a score of one", DECISION, decide({ questions: { q: { type: "score", criteria: ["a"] } } }), INVALID],
+      ["decision files", DECISION, decide({ files: ["x"] }), INVALID],
+      ["an extra decision field", DECISION, decide({ extra: 1 }), INVALID],
+      ["a full context", CHAT, saying("fake:context"), TOO_LONG, "messages"],
+      ["a long chat", CHAT, saying("fake:batch"), TOO_LONG, "messages", tokens("model")],
+      ["a long streamed chat", CHAT, saying("fake:batch", { stream: true }), TOO_LONG, "messages", tokens("model")],
+      ["a long decision", DECISION, decide({ state: "fake:batch" }), TOO_LONG, "state", tokens("decision model")],
+      ["a long decision, uncounted", DECISION, decide({ state: "fake:batch-plain" }), TOO_LONG, "state", "Shorten it"],
+      [
+        "a long embedding",
+        EMBEDDINGS,
+        { model: EMBEDDING_MODEL, input: "fake:batch" },
+        TOO_LONG,
+        "input",
+        tokens("embedding model")
+      ]
+    ],
+    async (_name, path, body, code, param, says) => {
+      const r = await g.post(path, body)
+      expect([r.status, r.error.type, r.error.code]).toEqual([400, "invalid_request_error", code])
+      if (param !== undefined) expect(r.error.param).toBe(param)
+      if (says !== undefined) expect(r.error.message).toContain(says)
+    }
+  )
+
+  test("a refused request starts nothing, and an unknown model is 404", async () => {
+    const own = await newGateway({ fake: true, noAuth: true })
+    expect((await own.post(EMBEDDINGS, { model: CHAT_MODEL, input: "x" })).status).toBe(400)
+    const unknown = await own.post(CHAT, chat({ model: "nope" }))
+    expect([unknown.status, unknown.error.code]).toEqual([404, "model_not_found"])
+    expect(own.llm.running().modelId).toBe("")
+  })
+
+  test("the request log names the error, never its message", async () => {
+    const line = (code: string) =>
+      g.logs.events("http.request").find((e) => e.message === `POST ${CHAT} -> 400` && e.ann["error_code"] === code)
+    await g.chat("fake:batch")
+    expect(line(TOO_LONG)?.ann["error_type"]).toBe("invalid_request_error")
+    expect(g.logged()).not.toContain("27,634")
+  })
+})
+
+describe("answers", () => {
+  test("a chat names the public model, renames reasoning and is timed", async () => {
+    const r = await g.chat("fake:reasoning")
+    expect([r.status, r.json.model]).toEqual([200, CHAT_MODEL])
+    expect(r.body).toContain(`"reasoning":"hm"`)
+    expect(r.body).not.toContain("reasoning_content")
+    expect(r.body).toContain("max_tokens=4096")
+    expect(r.headers.get("server-timing")).toMatch(/^queue;dur=\d/)
+  })
+
+  test("a stream does the same and ends with [DONE]", async () => {
+    const r = await g.chat("fake:reasoning", { stream: true })
+    expect(r.headers.get("content-type")).toStartWith("text/event-stream")
+    expect(r.body).toContain(`"reasoning":"hm"`)
+    expect(r.body).not.toContain("reasoning_content")
+    expect(r.body.endsWith("data: [DONE]\n\n")).toBe(true)
+  })
+
+  test("a stream the backend cuts short says so", async () => {
+    expect((await g.chat("fake:truncated", { stream: true })).body).toContain("upstream_error")
+  })
+
+  test("embeddings and decisions", async () => {
+    const embedded = await g.post(EMBEDDINGS, { model: EMBEDDING_MODEL, input: ["a", "b"] })
+    expect([embedded.status, embedded.json.model]).toEqual([200, EMBEDDING_MODEL])
+    const decided = await g.post(DECISION, decide({ state: "x" }))
+    expect([decided.status, decided.body.includes(`"noul"`)]).toEqual([200, true])
+  })
+
+  test("structured output is checked before it is passed on", async () => {
+    const reply = (json: string) =>
+      g.chat(`fake:reply ${json}`, structured(closed({ a: { type: "integer", minimum: 1 } })))
+    const good = await reply(`{"a":2}`)
+    expect([good.status, good.headers.get("server-timing")]).toEqual([200, expect.stringContaining("prepare;dur=")])
+    const bad = await reply(`{"a":0}`)
+    expect([bad.status, bad.error.code]).toEqual([502, "structured_output_validation_failed"])
+  })
+
+  test("tools are refused once the model is known not to take them", async () => {
+    const own = await newGateway({ fake: true, noAuth: true })
+    const tools = { tools: [{ type: "function", function: { name: "f", parameters: closed({ s: text }) } }] }
+    expect((await own.chat("x", tools)).status).toBe(200)
+    let later: Answer | undefined
+    await waitFor(5000, async () => (later = await own.chat("x", tools)).status !== 200)
+    expect([later?.status, later?.error.code, later?.error.param]).toEqual([400, UNSUPPORTED, "tools"])
+  })
+})
+
+const roomyButTiny: HostProvider = {
+  topology: () => ({ unified: true, systemCapacity: 64 * GIB, gpuWorkingSetBytes: 1 << 20 }),
+  snapshot: Effect.succeed({ available: 60 * GIB, pressure: "normal" }),
+  footprint: () => Effect.succeed(undefined)
+}
+const unified = (capacity: number, available: number): HostProvider => ({
+  topology: () => ({ unified: true, systemCapacity: capacity * GIB, gpuWorkingSetBytes: 0 }),
+  snapshot: Effect.succeed({ available: available * GIB, pressure: "normal" }),
+  footprint: () => Effect.succeed(undefined)
+})
+
+describe("each kind of runtime", () => {
+  test.each(Object.keys(MODALITIES))("%s: a model no memory can hold is refused for good", async (name) => {
+    const { say, loaded } = await openModality(name, { host: roomyButTiny })
+    const r = await say("hi")
+    expect([r.status, r.error.code, r.headers.get("retry-after")]).toEqual([422, "model_too_large", null])
+    expect(loaded()).toBe("")
+  })
+
+  test.each([
+    ["chat", "fake:die"],
+    ["chat", "fake:die-body"],
+    ["embeddings", "fake:die"],
+    ["decision", "fake:die"],
+    ["image", "fake:die"],
+    ["image", "fake:die-body"],
+    ["speech", "fake:die"],
+    ["speech", "fake:die-body"],
+    ["transcription", "fake:die"],
+    ["transcription", "fake:die-body"]
+  ])("%s: a crash (%s) is a 503, and the backend comes back", async (name, how) => {
+    const { say } = await openModality(name)
+    expect(retryable(await say(how))).toEqual([503, "service_unavailable", true])
+    expect(await waitFor(5000, async () => (await say("hi")).status === 200)).toBe(true)
+  })
+})
+
+test.each([
+  ["a reserve that rules the model out", unified(8, 7), 422, "model_too_large", false, "after the safety reserve"],
+  ["memory that is low right now", unified(64, 10), 503, "insufficient_memory", true, ""]
+] as const)("%s", async (_name, host, status, code, retry, says) => {
+  const r = await (await newGateway({ fake: true, noAuth: true, host })).chat("hi")
+  expect([r.status, r.error.code, r.headers.has("retry-after")]).toEqual([status, code, retry])
+  expect(r.error.message).toContain(says)
+})
+
+describe("an emergency stop", () => {
+  const emergency = async () => {
+    const host = new StepHost(50)
+    const own = await newGateway({ fake: true, noAuth: true, host })
+    const recovery = new IdleRecovery(own.memory)
+    recovery.add(own.llm)
+    const monitor = new PressureMonitor(own.memory, recovery)
+    const critical = async () => {
+      expect(await waitFor(10_000, () => own.llm.running().modelId !== "")).toBe(true)
+      await Bun.sleep(200)
+      host.avail = 5 * GIB
+      await Effect.runPromise(monitor.poll.pipe(Effect.provide(own.logs.layer)))
+    }
+    return { own, critical }
+  }
+
+  test("answers a waiting request 503", async () => {
+    process.env["FAKE_DELAY_MS"] = "2000"
+    const { own, critical } = await emergency()
+    const [r] = await Promise.all([own.chat("hi"), critical()])
+    expect(retryable(r)).toEqual([503, "service_unavailable", true])
+  }, 30_000)
+
+  test("ends a stream with an error event", async () => {
+    const { own, critical } = await emergency()
+    const [r] = await Promise.all([own.chat("fake:slow 200", { stream: true }), critical()])
+    expect([r.status, r.body.includes("chat.completion.chunk"), r.body.includes("[DONE]")]).toEqual([200, true, false])
+    const last = r.body.trimEnd().split("\n").at(-1)
+    expect(last).toContain(`"code":"service_unavailable"`)
+    expect(last).toContain(`"type":"api_error"`)
+  }, 30_000)
+})
+
+test("a model is held from the moment it starts loading", async () => {
+  process.env["FAKE_STARTUP_MS"] = "800"
+  const own = await newGateway({ fake: true, noAuth: true })
+  expect(own.llm.loadedOrLoading()).toEqual([])
+  const done = own.chat("hi")
+  expect(await waitFor(5000, () => own.llm.loadedOrLoading().includes(CHAT_MODEL))).toBe(true)
+  expect(own.llm.running().modelId).toBe("")
+  expect((await done).status).toBe(200)
+})
+
+describe("an unload that gives up", () => {
+  interface Unloadable {
+    acquire(id: string): Effect.Effect<{ release(): void }, RuntimeFailure>
+    unload(id: string, waitMs: number): Effect.Effect<number, RuntimeFailure>
+  }
+  const failure = async <A>(e: Effect.Effect<A, RuntimeFailure>) => {
+    const r = await run(Effect.result(Effect.timeoutOption(e, "100 millis")))
+    return Result.isFailure(r) ? r.failure._tag : "none"
+  }
+
+  test.each([
+    ["llm", async () => (await newGateway({ fake: true, noAuth: true })).llm, CHAT_MODEL],
+    ["service", async () => (await mediaGateway("stt", TRANSCRIPTION_MODEL)).svc, TRANSCRIPTION_MODEL]
+  ] as ReadonlyArray<readonly [string, () => Promise<Unloadable>, string]>)(
+    "%s: leaves the other one draining",
+    async (_name, open, id) => {
+      const runtime = await open()
+      const held = await run(runtime.acquire(id))
+      const patient = run(Effect.result(runtime.unload(id, 20_000)))
+      const refused = async () => (await failure(runtime.acquire(id))) === "UnloadingError"
+      expect(await waitFor(5000, refused)).toBe(true)
+      expect(await failure(runtime.unload(id, 50))).toBe("BusyError")
+      expect(await refused()).toBe(true)
+      held.release()
+      expect(Result.isSuccess(await patient)).toBe(true)
+    },
+    30_000
+  )
+})
+
+describe("limits on what a backend sends", () => {
+  test("a buffered answer over the limit says so", async () => {
+    const small = await newGateway({ fake: true, noAuth: true, relayBodyLimit: 64 })
+    const r = await small.chat("hi")
+    expect([r.status, r.error.code]).toEqual([502, "upstream_error"])
+    expect(r.error.message).toContain("a response larger than 64 bytes")
+  })
+
+  test("an in-app call over the limit is refused", async () => {
+    const small = await newGateway({ noAuth: true, callBodyLimit: 64 })
+    const r = await small.as(person("no-auth"), "GET", "/v1/models")
+    expect([r.status, r.error.code]).toEqual([502, "upstream_error"])
+    expect(r.error.message).toContain("larger than 64 bytes")
+  })
+
+  test("a stream that goes quiet ends with an error, and so does the backend's work", async () => {
+    const cancelLog = join(cleanup.dir(), "cancel.log")
+    process.env["FAKE_CANCEL_LOG"] = cancelLog
+    const own = await newGateway({ fake: true, noAuth: true, streamIdleLimitMs: 300 })
+    const r = await own.chat("fake:stall", { stream: true })
+    expect(r.body).toContain(`"content":"hello`)
+    expect(r.body).toContain("The model stopped sending output for 300ms.")
+    expect(await waitFor(5000, () => fs.existsSync(cancelLog))).toBe(true)
+  })
+
+  test("a stream may take its time to start", async () => {
+    process.env["FAKE_DELAY_MS"] = "900"
+    const own = await newGateway({ fake: true, noAuth: true, streamIdleLimitMs: 300 })
+    expect((await own.chat("fake:burst 5", { stream: true })).body).toContain("[DONE]")
+  })
+
+  test("a busy speech backend is waited out for a bounded time", async () => {
+    const { g: own } = await mediaGateway("tts", SPEECH_MODEL, { speechBusyForMs: 500 })
+    const r = await own.post("/v1/audio/speech", { model: SPEECH_MODEL, input: "fake:busy", voice: "default" })
+    expect(retryable(r)).toEqual([503, "service_unavailable", true])
+  })
+})
+
+describe("a lookup that fails is not an answer about what was looked up", () => {
+  const imported = (model: string) => chat({ model })
+
+  test.each<[string, string, object]>([
+    ["a key", "/_localbase/api-keys", { action: "revoke", keyId: "key_missing" }],
+    ["an imported chat model", CHAT, imported("imported-x")],
+    ["an imported embedding model", EMBEDDINGS, { model: "imported-x", input: "hi" }],
+    ["an imported decision model", DECISION, decide({ model: "imported-x" })]
+  ])("%s", async (_name, path, body) => {
+    const own = await newGateway({ fake: true, noAuth: true, withLibrary: true })
+    expect((await own.post(path, body)).status).toBe(404)
+    await Effect.runPromise(own.store.close)
+    expect(retryable(await own.post(path, body))).toEqual([503, "service_unavailable", true])
+  })
+
+  test("an imported model is known by what it was imported for", async () => {
+    const own = await newGateway({ fake: true, noAuth: true, withLibrary: true })
+    const row = JSON.stringify({ id: "imported-embed", name: "Imported", tasks: ["embeddings"] })
+    await Effect.runPromise(own.store.saveImportedModel("imported-embed", row))
+    const r = await own.post(CHAT, imported("imported-embed"))
+    expect([r.status, r.body.includes("is imported for embeddings, not chat")]).toEqual([400, true])
+  })
+})
+
+test("a client that leaves before the backend answers is cancelled, not failed", async () => {
+  process.env["FAKE_DELAY_MS"] = "10000"
+  const ended: Array<RunSpan> = []
+  const tracing = makeTracer({ sampler: "parentbased_always_on", sampleRatio: 1 }, (s) => ended.push(s))
+  let waiting = false
+  const tracer = Tracer.make({
+    span(options) {
+      if (options.kind === "client") waiting = true
+      return tracing.span(options)
+    }
+  })
+  const own = await newGateway({ fake: true, noAuth: true, otel: true, tracer })
+  const abort = new AbortController()
+  const pending = own.chat("hello", {}, { signal: abort.signal }).catch(() => undefined)
+  expect(await waitFor(5000, () => waiting)).toBe(true)
+  abort.abort()
+  await pending
+  expect(await waitFor(3000, () => ended.some((s) => s.kind === "server"))).toBe(true)
+  expect(own.llm.snapshot().active).toBe(0)
+  const inference = ended.filter((s) => s.kind === "client")
+  expect(inference.map((s) => [s.attributes.get("localbase.outcome"), s.attributes.has("error.type")])).toEqual([
+    ["cancelled", false]
+  ])
+}, 15_000)

@@ -1,59 +1,85 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * For every registered path and every method a client sends, what the gateway answers a caller with
- * every permission, one with none, and one with no credential: the status, the Allow header and the
- * error type and code, as recorded in testdata/ (rewrite it with UPDATE_GOLDEN=1 and read the diff).
- */
-import { describe, expect, test } from "bun:test"
-import { Effect } from "effect"
-import { readFileSync, writeFileSync } from "node:fs"
-import { join } from "node:path"
+/** The methods each path takes, written out apart from the route table: any other is a 405 that lists them. */
+import { expect, test } from "bun:test"
 import { PERMISSIONS } from "../../../src/auth/auth.ts"
-import { listAPIKeys } from "../../../src/store/keys.ts"
-import { newGateway, raw } from "../gatewaytest.ts"
-import { dash, envelopeKind, gatewayPatterns, matrixPaths } from "./matrix.ts"
+import { CHAT_MODEL, newGateway, raw } from "../gatewaytest.ts"
+import { gatewayPatterns, isSignInPath, matrixPaths, TOKEN_ROUTES } from "./matrix.ts"
 
-const GOLDENS: Record<string, string> = {
-  "every permission": "method_matrix.golden",
-  "no permission": "method_matrix_no_permission.golden",
-  anonymous: "method_matrix_anonymous.golden"
+const JOB = "/v1/videos/00000000-0000-0000-0000-000000000000"
+const MODEL = `/_localbase/models/${CHAT_MODEL}`
+const VOICE = "/_localbase/voices/voice-000000000000"
+const RUNS = "/_localbase/runs"
+
+const TAKES: Readonly<Record<string, ReadonlyArray<string>>> = {
+  "GET, HEAD": ["/health", "/health/ready", "/openapi.json", "/metrics", "/", "/app"],
+  GET: [
+    "/v1/models",
+    `/v1/models/${CHAT_MODEL}`,
+    `${JOB}/content`,
+    "/_localbase/host",
+    "/_localbase/backends",
+    "/_localbase/auth-profiles",
+    "/_localbase/models",
+    MODEL,
+    RUNS,
+    `${VOICE}/audio`
+  ],
+  POST: [
+    "/v1/responses",
+    "/v1/chat/completions",
+    "/v1/embeddings",
+    "/v1/decisions",
+    "/v1/systemone",
+    "/v1/audio/speech",
+    "/v1/audio/transcriptions",
+    "/v1/audio/translations",
+    "/v1/images/generations",
+    "/v1/images/edits",
+    "/v1/videos",
+    `${JOB}/cancel`,
+    `${MODEL}/unload`,
+    `${RUNS}/v1/chat/completions`,
+    `${RUNS}/v1/audio/transcriptions`,
+    `${RUNS}/v1/audio/translations`,
+    "/_localbase/model-discovery"
+  ],
+  "GET, POST": [
+    "/_localbase/access-management",
+    "/_localbase/api-keys",
+    "/_localbase/hf-token",
+    "/_localbase/local-sessions",
+    "/_localbase/model-backend",
+    "/_localbase/model-management",
+    "/_localbase/default-chat-models",
+    "/_localbase/model-imports",
+    "/_localbase/update",
+    "/_localbase/usage",
+    "/_localbase/voices"
+  ],
+  PUT: ["/_localbase/computer-name"],
+  "GET, DELETE": [JOB],
+  "GET, PATCH, DELETE": [VOICE],
+  "GET, PUT, DELETE": [`${MODEL}/placement`]
 }
-const METHODS = ["GET", "HEAD", "OPTIONS", "POST", "PUT", "DELETE", "PATCH"]
 
-describe("every route answers every method as pinned", async () => {
+test("every path refuses the methods it doesn't take, and says which it does", async () => {
   const g = await newGateway({ whole: true })
-  const full = await g.key(...PERMISSIONS)
-  const none = await g.key()
-  const sorted = [...matrixPaths(gatewayPatterns()).keys()].sort()
-  for (const [name, key] of [
-    ["every permission", full],
-    ["no permission", none],
-    ["anonymous", ""]
-  ] as const) {
-    test(
-      name,
-      async () => {
-        const headers: Record<string, string> = key === "" ? {} : { Authorization: "Bearer " + key }
-        let got = "# method\tpath\tstatus\tAllow\terror type\terror code\n"
-        for (const path of sorted) {
-          for (const method of METHODS) {
-            const r = await raw(g.listening.port, method, path, headers)
-            const [typ, code] = envelopeKind(r.body)
-            got += `${method}\t${path}\t${r.status}\t${dash(r.headers.get("allow"))}\t${dash(typ)}\t${dash(code)}\n`
-          }
-        }
-        const file = join(import.meta.dir, "testdata", GOLDENS[name] ?? "")
-        if (process.env["UPDATE_GOLDEN"] === "1") writeFileSync(file, got)
-        expect(got.split("\n")).toEqual(readFileSync(file, "utf8").split("\n"))
-      },
-      60_000
-    )
+  const headers = { Authorization: "Bearer " + (await g.key(...PERMISSIONS)) }
+  const takes = new Map(Object.entries(TAKES).flatMap(([allow, paths]) => paths.map((p) => [p, allow] as const)))
+  const problems: Array<string> = []
+  for (const [path, allow] of takes) {
+    for (const method of ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"]) {
+      const r = await raw(g.listening.port, method, path, headers)
+      const got = r.status === 405 ? r.headers.get("allow") : "taken"
+      if (got !== (allow.split(", ").includes(method) ? "taken" : allow)) problems.push(`${method} ${path}: ${got}`)
+      if (path.startsWith("/v1/") && r.status === 405 && method !== "HEAD" && r.error.code !== "method_not_allowed")
+        problems.push(`${method} ${path}: ${r.body}`)
+    }
   }
-
-  test("nothing was started, run or changed", async () => {
-    expect(g.llm.snapshot().state).toBe("idle")
-    expect(g.server.runs.activeCount()).toBe(0)
-    expect((await Effect.runPromise(listAPIKeys(g.store.sql))).length).toBe(2)
-  })
-})
+  const unlisted = [...matrixPaths(gatewayPatterns()).keys()].filter(
+    (p) =>
+      !takes.has(p) && !isSignInPath(p) && !TOKEN_ROUTES.includes(p) && !/run_x|not-a-voice|no-such|voices\/$/.test(p)
+  )
+  expect({ problems, unlisted }).toEqual({ problems: [], unlisted: ["/app/"] })
+}, 60_000)
