@@ -1,11 +1,13 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** A busy or unreadable database, in plain words. */
+/** A busy, unreadable or unwritable database, in plain words. */
 import { Data, Effect } from "effect"
 import { ReasonedError } from "../cli/cli.ts"
 import { findError } from "../cli/printable.ts"
 import { errorText } from "../shared/errors.ts"
+import { sqliteMessage } from "../store/sqlite.ts"
 import * as Store from "../store/store.ts"
+import { commandError } from "./errors.ts"
 
 /** A failure that says which step met it: "<step>: <the busy message>". */
 class StepError extends Data.TaggedError("StepError")<{ readonly step: string; readonly cause: unknown }> {
@@ -14,8 +16,13 @@ class StepError extends Data.TaggedError("StepError")<{ readonly step: string; r
   }
 }
 
-/** Says a busy database in plain words, whichever command met it, and which step met it. */
+/** Says a busy database, or a disk that failed it, in plain words, whichever command met it, and which step met it. */
 export const explainError = (err: unknown): unknown => {
+  if (Store.isDiskFailure(err)) {
+    return commandError(
+      `The database couldn't be read or written (${sqliteMessage(err)}). The disk may be full: free some space, then try again.`
+    )
+  }
   if (!Store.isBusy(err)) return err
   const busy = new Store.BusyError({ cause: err })
   const failed = findError(err, (x): x is Store.ReadError => x instanceof Store.ReadError)

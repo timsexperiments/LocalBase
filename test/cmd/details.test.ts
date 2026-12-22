@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { Effect, Exit } from "effect"
-import { appendFileSync, mkdirSync } from "node:fs"
+import { appendFileSync, chmodSync, mkdirSync } from "node:fs"
 import { join } from "node:path"
 import { Writable } from "node:stream"
 import { compactJSON, StdoutWriteError, writeOut } from "../../src/cmd/logs.ts"
@@ -88,4 +88,13 @@ test("a follow ends with the error of a write that failed", async () => {
     }
   }
   expect(Exit.isFailure(await Effect.runPromiseExit(writeOut(throwing, "z\n")))).toBe(true)
+})
+
+test("a data directory this account can't write says which, and what to check", async () => {
+  const parent = box.path()
+  mkdirSync(parent, { recursive: true })
+  chmodSync(parent, 0o500)
+  const r = await runApp(["--root", join(parent, "data"), "init"])
+  expect(r.code).toBe(1)
+  expect(r.out).toContain(`This account isn't allowed to use ${join(parent, "data")}. Check who owns it`)
 })

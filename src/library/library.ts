@@ -344,7 +344,7 @@ export class Library {
           return none(
             new LaunchError({
               code: "backend_not_selected",
-              message: `No backend is selected for ${modelId} on this device. Select a backend to run this model.`
+              message: `No backend is selected for ${modelId} on this device. To see which can run it, and why others can't: local-base models backend ${modelId}`
             })
           )
         }
