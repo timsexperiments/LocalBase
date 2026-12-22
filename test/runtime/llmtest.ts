@@ -9,7 +9,6 @@ import { afterAll } from "bun:test"
 import { Effect, Exit, Fiber, Layer, Logger, Result } from "effect"
 import type { ChildProcessSpawner } from "effect/process"
 import * as fs from "node:fs"
-import * as net from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { type Catalog } from "../../src/catalog/catalog.ts"
@@ -23,7 +22,7 @@ import type { LoadDetails, Supervisor } from "../../src/runtime/supervisor.ts"
 import { emptyConfig } from "../../src/store/config.ts"
 import * as Store from "../../src/store/store.ts"
 import { LLM, llmDeps, type LLMDeps } from "../../src/runtime/llm.ts"
-import { ensureFakeBackend } from "../fixture.ts"
+import { ensureFakeBackend, freePort } from "../fixture.ts"
 
 export const MODEL_A = "qwen3.5-9b-q4_k_m"
 export const MODEL_B = "qwen3.5-4b-q4_k_m"
@@ -46,15 +45,7 @@ export const services: Layer.Layer<ChildProcessSpawner.ChildProcessSpawner> = Bu
 export const run = <A, E>(e: Effect.Effect<A, E, ChildProcessSpawner.ChildProcessSpawner>): Promise<A> =>
   Effect.runPromise(e.pipe(Effect.provide(services)))
 
-/** A free port, found by binding port 0 (never a fixed one). */
-export const freePort = (): Promise<number> =>
-  new Promise((resolve) => {
-    const s = net.createServer()
-    s.listen(0, "127.0.0.1", () => {
-      const port = (s.address() as net.AddressInfo).port
-      s.close(() => resolve(port))
-    })
-  })
+export { freePort }
 
 /** A unified 64 GiB host whose available memory a test sets; snapshot may be held (gatedHost). */
 export class StepHost implements HostProvider {

@@ -4,7 +4,8 @@ import { openEnv, storeOf } from "../../src/cmd/env.ts"
 import { probeModel } from "../../src/instance/smoke.ts"
 import { Effect } from "effect"
 import { run } from "./harness.ts"
-import { CHAT_SMALL, EMBEDDING, exerciseEveryModality, freeRun, start } from "./lab.ts"
+import { freePort } from "../fixture.ts"
+import { CHAT_SMALL, EMBEDDING, exerciseEveryModality, start } from "./lab.ts"
 import { sandbox } from "./harness.ts"
 
 const box = sandbox()
@@ -64,8 +65,7 @@ describe("runtime port", () => {
   // The flag reaches every runtime it can start here, on a real gateway: a scratch gateway must not
   // need five flags to stay off another gateway's ports.
   test("runtime port base serves", async () => {
-    const base = await freeRun(5)
-    if (base === undefined) return // no free run of ports
+    const base = await freePort(5)
     const g = await start(box.path("lab"), { ctxSize: 8192, runtimePortBase: base })
     try {
       await exerciseEveryModality(g)
