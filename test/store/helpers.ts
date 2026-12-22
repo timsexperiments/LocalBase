@@ -1,33 +1,14 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** Shared by the store tests: temporary directories, a test's environment, and a second process. */
-import { ConfigProvider, Effect } from "effect"
+import { Effect } from "effect"
 import { createHash } from "node:crypto"
 import * as fs from "node:fs"
 import { join } from "node:path"
 import * as Store from "../../src/store/store.ts"
-import { tempDir } from "../root/helpers.ts"
+import { run, tempDir, testEnv } from "../root/helpers.ts"
 
-export { cleanUpAfterAll, tempDir } from "../root/helpers.ts"
-
-/**
- * The environment the store's effects read. HOME, XDG_CACHE_HOME, XDG_RUNTIME_DIR and TMPDIR are
- * always temporary, so no test reaches the real cache folder, root or coordination directory.
- */
-export const testEnv: Record<string, string> = {}
-export const resetEnv = (env: Record<string, string> = {}) => {
-  for (const k of Object.keys(testEnv)) delete testEnv[k]
-  Object.assign(
-    testEnv,
-    { HOME: tempDir(), XDG_CACHE_HOME: tempDir(), XDG_RUNTIME_DIR: tempDir(), TMPDIR: tempDir() },
-    env
-  )
-}
-resetEnv()
-
-/** Runs an effect with {@link testEnv}: its success, or it throws with the failure. */
-export const run = <A, E>(e: Effect.Effect<A, E>): Promise<A> =>
-  Effect.runPromise(e.pipe(Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: { ...testEnv } })))))
+export { cleanUpAfterAll, resetEnv, run, tempDir, testEnv } from "../root/helpers.ts"
 
 /** Runs an effect with {@link testEnv}: its failure, or it throws when it succeeds. */
 export const runFailure = async <A, E>(e: Effect.Effect<A, E>): Promise<E> => {

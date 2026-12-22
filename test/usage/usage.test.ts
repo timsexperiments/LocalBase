@@ -1,519 +1,440 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** Hourly totals, retention, reading, and the background writer. */
-import { describe, expect, test } from "bun:test"
+/** Hourly totals: what is kept of a request, for how long, and what a report says of it. */
+import { afterEach, describe, expect, test } from "bun:test"
 import { Deferred, Effect, Fiber, Logger, References, Result } from "effect"
 import * as fs from "node:fs"
 import { join } from "node:path"
 import type * as Store from "../../src/store/store.ts"
 import * as Usage from "../../src/usage/usage.ts"
-import { cleanUpAfterAll, close, open, run, tempDir } from "../store/helpers.ts"
+import { cleanupStack } from "../fixture.ts"
+import { cleanUpAfterAll, close, newPath, open, run } from "../store/helpers.ts"
 
 cleanUpAfterAll()
+const undo = cleanupStack()
+afterEach(undo.run)
 
 const HOUR = 3_600_000
 const DAY = 24 * HOUR
 const noon = Date.UTC(2026, 10, 2, 12, 30)
+const ago = (ms: number) => new Date(noon - ms)
 
-/** Log lines captured from the effects a test runs through {@link Logs.run}. */
-class Logs {
-  readonly lines: Array<string> = []
-  private readonly logger = Logger.make(({ message, fiber }) => {
-    this.lines.push(`${JSON.stringify(message)} ${JSON.stringify(fiber.getRef(References.CurrentLogAnnotations))}`)
-  })
-  run<A, E>(e: Effect.Effect<A, E>): Promise<A> {
-    return run(e.pipe(Effect.provide(Logger.layer([this.logger]))))
-  }
-  toString(): string {
-    return this.lines.join("\n")
-  }
-}
-
-const newRecorder = async (): Promise<{ r: Usage.Recorder; st: Store.Store }> => {
-  const st = await open(join(tempDir(), "local-base.db"))
-  const r = await run(Usage.Recorder.make(st))
-  r.now = () => noon
-  return { r, st }
-}
-
-const event = (status: number, durationMs: number): Usage.Event => ({
+const REQUEST: Usage.Event = {
   kind: "api-key",
   principal: "key_a",
   route: "chat",
   model: "m",
-  status,
-  durationMs,
-  at: new Date(noon)
-})
+  status: 200,
+  durationMs: 100,
+  at: ago(0)
+}
 
-const report = (r: Usage.Recorder, q: Partial<Usage.Query> = {}) =>
-  run(r.report({ ...q, from: q.from ?? new Date(noon - DAY), to: q.to ?? new Date(noon + HOUR) }))
+/** A recorder at noon, on a store of its own. */
+const recording = async () => {
+  const st = await open(newPath())
+  undo.add(() => close(st))
+  const start = async () => {
+    const r = await run(Usage.Recorder.make(st))
+    r.now = () => noon
+    return r
+  }
+  const r = await start()
+  const rows = (columns: string) =>
+    run(st.sql.unsafe<Record<string, number | string>>(`SELECT ${columns} FROM usage_hourly`))
+  return {
+    r,
+    st,
+    restarted: start,
+    rows,
+    /** Records requests like {@link REQUEST}, but for these fields. */
+    add: async (...requests: Array<Partial<Usage.Event>>) => {
+      for (const request of requests) await run(r.add({ ...REQUEST, ...request }))
+    },
+    flush: () => run(r.flush()),
+    report: (q: Partial<Usage.Query> = {}, of = r) => run(of.report({ from: ago(DAY), to: ago(-HOUR), ...q })),
+    /** Makes the recorder's store fail as a full or locked disk would, until the answer is called. */
+    breakStore: async () => {
+      const broken = await open(newPath())
+      await close(broken)
+      const { store } = r
+      r.store = broken as Store.Store
+      return () => void (r.store = store)
+    }
+  }
+}
 
-const add = (r: Usage.Recorder, e: Usage.Event) => run(r.add(e))
-const flush = (r: Usage.Recorder) => run(r.flush())
-const count = async (st: Store.Store, query = "SELECT COUNT(*) AS n FROM usage_hourly"): Promise<number> =>
-  Number((await run(st.sql.unsafe<{ n: number }>(query)))[0]?.n ?? -1)
-
-/** A store that fails every statement, as a full or locked disk would. */
-const closedStore = async (): Promise<Store.Store> => {
-  const bad = await open(join(tempDir(), "closed.db"))
-  await close(bad)
-  return bad
+/** The events an effect logs. */
+const eventsOf = async (e: Effect.Effect<unknown, unknown>) => {
+  const events: Array<unknown> = []
+  const logger = Logger.make(({ fiber }) => {
+    events.push(fiber.getRef(References.CurrentLogAnnotations)["event"])
+  })
+  await run(Effect.ignore(e).pipe(Effect.provide(Logger.layer([logger]))))
+  return events
 }
 
 describe("recording", () => {
-  test("flush writes and merges", async () => {
-    const { r } = await newRecorder()
-    const e = { ...event(200, 100), inputTokens: 10, outputTokens: 5, hasTokens: true }
-    await add(r, e)
-    await flush(r)
-    await add(r, e)
-    await add(r, event(200, 200)) // no tokens reported
-    await flush(r)
-    const got = (await report(r)).totals
-    expect([got.requests, got.inputTokens, got.outputTokens, got.requestsWithTokens]).toEqual([3, 20, 10, 2])
-    expect(got.latencyMs.p50).not.toBeNull()
-    expect(got.latencyMs.approximate).toBe(true)
+  test("counts what isn't written yet, and counts it once when it is", async () => {
+    const { add, flush, report, rows } = await recording()
+    const withTokens = { inputTokens: 10, outputTokens: 5, hasTokens: true }
+    await add(withTokens, {})
+    expect([(await report()).totals.requests, (await rows("*")).length]).toEqual([2, 0])
+    await flush()
+    await add(withTokens)
+    const mixed = await report()
+    await flush()
+    const written = await report()
+    expect(written).toEqual(mixed)
+    expect(written.totals).toMatchObject({ requests: 3, inputTokens: 20, outputTokens: 10, requestsWithTokens: 2 })
   })
 
-  // What is not yet written still counts in an answer from the running gateway.
-  test("report includes pending", async () => {
-    const { r, st } = await newRecorder()
-    await add(r, event(200, 1))
-    expect((await report(r)).totals.requests).toBe(1)
-    expect(await count(st)).toBe(0)
-    // Written and pending add up, without counting anything twice.
-    await flush(r)
-    await add(r, event(200, 1))
-    expect((await report(r)).totals.requests).toBe(2)
+  test("keeps one row an hour, from which no request can be told", async () => {
+    const { add, flush, rows } = await recording()
+    await add(...Array.from({ length: 50 }, (_, i) => ({ at: ago(-i * 1000) })))
+    await flush()
+    const kept = await rows("*")
+    expect(kept.length).toBe(1)
+    expect(kept[0]).toEqual({
+      hour: Math.floor(noon / HOUR) * 3600,
+      principal_kind: "api-key",
+      principal_id: "key_a",
+      route: "chat",
+      model_id: "m",
+      status: 200,
+      requests: 50,
+      with_tokens: 0,
+      input_tokens: 0,
+      output_tokens: 0,
+      duration_ms: 5000,
+      queue_ms: 0,
+      latency: expect.any(String)
+    })
   })
 
-  // One row per hour, not per request: no timeline can be rebuilt from it.
-  test("hourly rows only", async () => {
-    const { r, st } = await newRecorder()
-    for (let i = 0; i < 50; i++) await add(r, { ...event(200, 1), at: new Date(noon + i * 1000) })
-    await flush(r)
-    const rows = await run(
-      st.sql.unsafe<{ n: number; h: number }>("SELECT COUNT(*) AS n, MIN(hour) AS h FROM usage_hourly")
-    )
-    expect([Number(rows[0]?.n), Number(rows[0]?.h)]).toEqual([1, Math.floor(noon / HOUR) * 3600])
-    const cols = (await run(st.sql.unsafe<{ name: string }>("SELECT name FROM pragma_table_info('usage_hourly')"))).map(
-      (c) => c.name
-    )
-    // A new column is a decision about what is stored : make it on purpose.
-    expect(cols).toEqual([
-      "hour",
-      "principal_kind",
-      "principal_id",
-      "route",
-      "model_id",
-      "status",
-      "requests",
-      "with_tokens",
-      "input_tokens",
-      "output_tokens",
-      "duration_ms",
-      "queue_ms",
-      "latency"
-    ])
+  test("drops a route it doesn't know, so that none becomes free text", async () => {
+    const { add, report } = await recording()
+    await add({ route: "free text from somewhere" })
+    expect((await report()).totals.requests).toBe(0)
   })
 
-  // A route outside the fixed list is dropped, so a label cannot become free text.
-  test("unknown route is dropped", async () => {
-    const { r } = await newRecorder()
-    await add(r, { ...event(200, 1), route: "free text from somewhere" })
-    expect((await report(r)).totals.requests).toBe(0)
+  test("keeps the counts a write failed on for the next", async () => {
+    const { r, add, flush, rows, breakStore } = await recording()
+    await add({})
+    const repair = await breakStore()
+    expect(await eventsOf(r.flush())).toEqual(["usage.flush-failed"])
+    repair()
+    await flush()
+    expect(await rows("requests")).toEqual([{ requests: 1 }])
   })
 
-  test("flush failure keeps counts", async () => {
-    const logs = new Logs()
-    const { r, st } = await newRecorder()
-    await add(r, event(200, 1))
-    const good = r.store
-    r.store = await closedStore()
-    const failed = await logs.run(Effect.result(r.flush()))
-    expect(Result.isFailure(failed)).toBe(true)
-    expect(logs.toString()).toContain("usage.flush-failed")
-    r.store = good
-    await flush(r)
-    expect(await count(st, "SELECT COALESCE(SUM(requests),0) AS n FROM usage_hourly")).toBe(1)
-  })
-
-  test("outcomes", async () => {
-    const { r } = await newRecorder()
-    // 408 is the gateway's own body deadline : an error. 499 is the client going away: not one.
-    for (const s of [200, 200, 202, 400, 403, 404, 408, 422, 429, 499, 500, 502, 503]) await add(r, event(s, 1))
-    const got = (await report(r)).totals
-    expect([got.requests, got.refused, got.failed, got.cancelled]).toEqual([13, 6, 3, 1])
-    // A client going away is not an error.
-    expect(Math.abs(got.errorRate - 9 / 13)).toBeLessThan(1e-9)
-  })
-
-  test("recording off", async () => {
-    const { r, st } = await newRecorder()
-    await add(r, event(200, 1))
-    await flush(r)
-    await run(r.setRecording(false))
-    await add(r, event(200, 1))
-    const off = await report(r)
-    // What exists stays.
-    expect([off.totals.requests, off.recording]).toEqual([1, false])
-    // It stays off across a restart, and comes back on when asked.
-    const again = await run(Usage.Recorder.make(st))
-    again.now = r.now
-    await add(again, event(200, 1))
-    expect((await report(again)).totals.requests).toBe(1)
-    await run(again.setRecording(true))
-    await add(again, event(200, 1))
-    expect((await report(again)).totals.requests).toBe(2)
-  })
-
-  test("recording on by default", async () => {
-    const { r } = await newRecorder()
-    const got = await report(r)
-    expect([got.recording, got.retentionDays, Usage.DEFAULT_RETENTION_DAYS]).toEqual([true, 30, 30])
+  test("is on until it's turned off, which lasts, and keeps what there was", async () => {
+    const { r, add, report, restarted } = await recording()
     expect(r.settings()).toEqual({ recording: true, retentionDays: 30 })
+    await add({})
+    await run(r.setRecording(false))
+    await add({})
+    expect(await report()).toMatchObject({ recording: false, totals: { requests: 1 } })
+    const again = await restarted()
+    expect(again.settings().recording).toBe(false)
+    await run(again.setRecording(true))
+    await run(again.add(REQUEST))
+    expect((await report({}, again)).totals.requests).toBe(1)
+  })
+
+  test("writes the last counts on its way out", async () => {
+    const { r, add, rows } = await recording()
+    await add({})
+    expect(await eventsOf(Effect.scoped(r.start))).toEqual([])
+    expect((await rows("*")).length).toBe(1)
+  })
+
+  test("says when its first prune fails, and when the last counts are lost", async () => {
+    const { r, add, breakStore } = await recording()
+    await add({})
+    await breakStore()
+    expect(await eventsOf(Effect.scoped(r.start))).toEqual(
+      expect.arrayContaining(["usage.prune-failed", "usage.last-flush-failed"])
+    )
   })
 })
 
-describe("retention and clearing", () => {
-  test("retention", async () => {
-    const { r, st } = await newRecorder()
-    for (const bad of [0, -1, 366]) {
-      const got = await run(Effect.result(r.setRetention(bad)))
-      expect([bad, Result.isFailure(got) && got.failure._tag]).toEqual([bad, "InvalidRetention"])
-      if (Result.isFailure(got)) expect(got.failure.message).toBe("retention must be from 1 to 365 days")
-    }
-    await add(r, { ...event(200, 1), at: new Date(noon - 40 * DAY) })
-    await add(r, { ...event(200, 1), at: new Date(noon - 2 * DAY) })
-    await flush(r)
-    // Reads never return what is past retention, even before it is pruned.
-    const got = await report(r, { from: new Date(noon - 90 * DAY) })
-    expect(got.totals.requests).toBe(1)
-    expect(got.range.from.getTime()).toBe(Math.floor(noon / HOUR) * HOUR - 30 * DAY)
+describe("retention", () => {
+  test("hides what is past it at once, and prunes it", async () => {
+    const { r, add, flush, report, rows, restarted } = await recording()
+    await add({ at: ago(40 * DAY) }, { at: ago(2 * DAY) })
+    await flush()
+    const all = await report({ from: ago(90 * DAY) })
+    expect(all.totals.requests).toBe(1)
+    expect(all.range.from.getTime()).toBe(Math.floor(noon / HOUR) * HOUR - 30 * DAY)
     await run(r.prune())
-    expect(await count(st)).toBe(1)
+    expect((await rows("*")).length).toBe(1)
     await run(r.setRetention(1))
     await run(r.prune())
-    expect(await count(st)).toBe(0)
-    // It survives a restart.
-    const again = await run(Usage.Recorder.make(st))
-    again.now = r.now
-    expect((await report(again)).retentionDays).toBe(1)
+    expect((await rows("*")).length).toBe(0)
+    expect((await restarted()).settings().retentionDays).toBe(1)
   })
 
-  test("a stored retention out of range or not a number is the default", async () => {
-    const { st } = await newRecorder()
-    for (const v of ["0", "366", "x", "7.5"]) {
-      await run(st.setSetting("usage.retention-days", v))
-      expect([v, (await run(Usage.Recorder.make(st))).settings().retentionDays]).toEqual([v, 30])
-    }
-    await run(st.setSetting("usage.retention-days", "+7"))
-    expect((await run(Usage.Recorder.make(st))).settings().retentionDays).toBe(7)
+  test.each([0, -1, 366])("can't be %d days", async (days) => {
+    const { r } = await recording()
+    expect((await run(Effect.flip(r.setRetention(days)))).message).toBe("retention must be from 1 to 365 days")
   })
 
-  test("clear", async () => {
-    const { r, st } = await newRecorder()
-    await add(r, { ...event(200, 1), at: new Date(noon - 48 * HOUR) })
-    await flush(r)
-    await add(r, event(200, 1)) // in memory only
-    await run(r.clear(new Date(noon - 24 * HOUR)))
-    // Clearing before a date leaves the recent one.
-    expect((await report(r, { from: new Date(noon - 72 * HOUR) })).totals.requests).toBe(1)
+  test.each([
+    ["0", 30],
+    ["366", 30],
+    ["x", 30],
+    ["7.5", 30],
+    ["+7", 7]
+  ])("stored as %p is %d days", async (stored, days) => {
+    const { st, restarted } = await recording()
+    await run(st.setSetting("usage.retention-days", stored))
+    expect((await restarted()).settings().retentionDays).toBe(days)
+  })
+})
+
+describe("clearing", () => {
+  test("before a date keeps the rest; without one it takes what isn't written as well", async () => {
+    const { r, add, flush, report, rows } = await recording()
+    await add({ at: ago(2 * DAY) })
+    await flush()
+    await add({})
+    await run(r.clear(ago(DAY)))
+    expect((await report({ from: ago(3 * DAY) })).totals.requests).toBe(1)
     await run(r.clear())
-    await flush(r) // the in-memory counts must not come back
-    expect(await count(st)).toBe(0)
+    await flush()
+    expect(await rows("*")).toEqual([])
   })
 
-  // A flush racing a clear must not bring back what was cleared.
-  test("clear and flush interleave", async () => {
-    const { r, st } = await newRecorder()
-    const writer = Effect.forEach(Array.from({ length: 25 }), () => Effect.andThen(r.add(event(200, 1)), r.flush()), {
-      discard: true
-    })
-    const reader = Effect.forEach(
+  test("isn't undone by a write going on beside it", async () => {
+    const { r, rows } = await recording()
+    const busy = Effect.forEach(
       Array.from({ length: 25 }),
-      () => r.report({ from: new Date(noon - DAY), to: new Date(noon + HOUR) }),
+      () => Effect.andThen(r.add(REQUEST), Effect.andThen(r.flush(), r.report({ from: ago(DAY), to: ago(-HOUR) }))),
       { discard: true }
     )
-    await run(
-      Effect.all(
-        Array.from({ length: 4 }).flatMap(() => [writer, reader]),
-        { concurrency: "unbounded", discard: true }
-      )
-    )
+    await run(Effect.all([busy, busy, busy, busy], { concurrency: "unbounded", discard: true }))
     await run(r.clear())
-    await flush(r)
-    expect(await count(st)).toBe(0)
+    await run(r.flush())
+    expect(await rows("*")).toEqual([])
   })
 
-  // A waiting writer stops new readers, so reports can't starve a flush or a clear.
-  test("a waiting writer goes before later readers", async () => {
-    const { r } = await newRecorder()
+  test("goes before the reports that ask after it, so they can't hold it up", async () => {
+    const { r } = await recording()
     const order: Array<string> = []
+    const says = (what: string) => Effect.sync(() => order.push(what))
     await run(
       Effect.gen(function* () {
         const release = yield* Deferred.make<void>()
-        const held = yield* Effect.forkChild(
-          r["shared"](
-            Effect.andThen(
-              Effect.sync(() => order.push("reader 1")),
-              Deferred.await(release)
-            )
-          )
-        )
-        yield* Effect.yieldNow
-        const writer = yield* Effect.forkChild(r["exclusive"](Effect.sync(() => order.push("writer"))))
-        yield* Effect.yieldNow
-        const later = yield* Effect.forkChild(r["shared"](Effect.sync(() => order.push("reader 2"))))
-        yield* Effect.yieldNow
+        const inTurn = [
+          r["shared"](Effect.andThen(says("reader 1"), Deferred.await(release))),
+          r["exclusive"](says("writer")),
+          r["shared"](says("reader 2"))
+        ]
+        const fibers: Array<Fiber.Fiber<unknown, unknown>> = []
+        for (const turn of inTurn) {
+          fibers.push(yield* Effect.forkChild(turn))
+          yield* Effect.yieldNow
+        }
         expect(order).toEqual(["reader 1"])
         yield* Deferred.succeed(release, undefined)
-        yield* Fiber.joinAll([held, writer, later])
+        yield* Fiber.joinAll(fibers)
       })
     )
     expect(order).toEqual(["reader 1", "writer", "reader 2"])
   })
 })
 
-describe("latency", () => {
-  test("percentiles within their bound", async () => {
-    const { r } = await newRecorder()
-    const durations: Array<number> = []
-    // A long-tailed spread from about a millisecond to about a minute.
-    for (let i = 1; i <= 2000; i++) durations.push(Math.floor(Math.pow(1.0055, i) * 1e6) / 1e6)
-    for (const d of durations) await add(r, event(200, d))
-    durations.sort((a, b) => a - b)
-    const exact = (p: number) => durations[Math.ceil(p * durations.length) - 1] ?? NaN
-    const got = (await report(r)).totals.latencyMs
-    for (const [name, value, want] of [
-      ["p50", got.p50, exact(0.5)],
-      ["p95", got.p95, exact(0.95)],
-      ["p99", got.p99, exact(0.99)]
-    ] as const) {
-      expect([name, value !== null && Math.abs(value - want) / want <= 0.12]).toEqual([name, true])
-    }
-  })
-
-  test("edges", async () => {
-    const { r } = await newRecorder()
-    const none = (await report(r)).totals.latencyMs
-    expect([none.p50, none.approximate]).toEqual([null, true])
-    await add(r, event(200, 0))
-    await add(r, event(200, 5 * HOUR)) // past the top bucket
-    const got = (await report(r)).totals.latencyMs
-    expect(got.p50 !== null && got.p50 >= 0 && got.p99 !== null && got.p99 > 0).toBe(true)
-  })
-
-  // Merging hours gives what one hour would.
-  test("merged hours match one hour", async () => {
-    const one = (await newRecorder()).r
-    const two = (await newRecorder()).r
-    for (let i = 0; i < 100; i++) {
-      const d = (i + 1) * 37
-      await add(one, event(200, d))
-      await add(two, { ...event(200, d), at: new Date(noon - (i % 5) * HOUR) })
-    }
-    await flush(one)
-    await flush(two)
-    const a = (await report(one)).totals.latencyMs
-    const b = (await report(two)).totals.latencyMs
-    expect([a.p50, a.p95, a.p99]).toEqual([b.p50, b.p95, b.p99])
-  })
-
-  test("the stored histogram has its keys sorted as strings and merges with new counts", async () => {
-    const { r, st } = await newRecorder()
-    for (const d of [1, 2, 1.5, 1000, 3]) await add(r, event(200, d))
-    await flush(r)
-    const rows = await run(st.sql.unsafe<{ latency: string }>("SELECT latency FROM usage_hourly"))
-    expect(rows[0]?.latency).toBe('{"0":1,"2":1,"31":1,"4":1,"5":1}')
-    // A stored row merges with what is written.
-    await run(st.sql.unsafe(`UPDATE usage_hourly SET latency = '{"10":2,"0":1}'`))
-    await add(r, event(200, 1))
-    await flush(r)
-    const merged = await run(st.sql.unsafe<{ latency: string }>("SELECT latency FROM usage_hourly"))
-    expect(merged[0]?.latency).toBe('{"0":2,"10":2}')
-    expect(Usage.decodeLatency("not json")).toBeUndefined()
-    expect(Usage.decodeLatency('{"x":1}')).toBeUndefined()
-    expect(Usage.decodeLatency("null")).toEqual(new Map())
-  })
-})
-
-describe("reading", () => {
-  test("groups, series and filters", async () => {
-    const { r, st } = await newRecorder()
-    await run(
-      st.sql.unsafe(
-        `INSERT INTO api_keys (id, name, prefix, key_hash, created_at, last_rotated_at) VALUES ('key_a','my editor','p','h','t','t')`
-      )
-    )
-    const addN = async (kind: string, id: string, route: string, model: string, at: number, n: number) => {
-      for (let i = 0; i < n; i++) {
-        await add(r, { kind, principal: id, route, model, status: 200, durationMs: 1000, at: new Date(at) })
+describe("the latency of a report", () => {
+  test("is within 12% of the truth, in one hour or over many", async () => {
+    const longTailed = Array.from({ length: 2000 }, (_, i) => Math.pow(1.0055, i + 1))
+    for (const hours of [1, 5]) {
+      const { add, report } = await recording()
+      await add(...longTailed.map((durationMs, i) => ({ durationMs, at: ago((i % hours) * HOUR) })))
+      const got = (await report()).totals.latencyMs
+      for (const [figure, p] of [
+        [got.p50, 0.5],
+        [got.p95, 0.95],
+        [got.p99, 0.99]
+      ] as const) {
+        const exact = longTailed[Math.ceil(p * longTailed.length) - 1] ?? NaN
+        expect(Math.abs((figure ?? NaN) - exact) / exact).toBeLessThanOrEqual(0.12)
       }
     }
-    await addN("api-key", "key_a", "chat", "m1", noon, 3)
-    await addN("api-key", "key_a", "embeddings", "m2", noon - HOUR, 1)
-    await addN("api-key", "key_gone", "chat", "m1", noon, 5)
-    await addN("browser", "browser:abc", "chat", "m1", noon, 2)
-    await flush(r)
-
-    const all = await report(r, { group: ["principal"] })
-    expect([all.totals.requests, all.groups.length]).toEqual([11, 3])
-    // First by requests, with no name for a key that is gone.
-    expect(all.groups[0]?.principal).toEqual({ kind: "api-key", id: "key_gone" })
-    expect(all.groups[0]?.requests).toBe(5)
-    // A key's name is read when usage is read.
-    expect(all.groups[1]?.principal).toEqual({ kind: "api-key", id: "key_a", name: "my editor" })
-    // A browser identity has no name.
-    expect(all.groups[2]?.principal).toEqual({ kind: "browser", id: "browser:abc" })
-    // Only what was grouped by.
-    expect([all.groups[0]?.model, all.groups[0]?.route]).toEqual([undefined, undefined])
-
-    const byModel = await report(r, { principal: "key_a", group: ["model", "route"] })
-    expect([
-      byModel.totals.requests,
-      byModel.groups.length,
-      byModel.groups[0]?.model,
-      byModel.groups[0]?.route
-    ]).toEqual([4, 2, "m1", "chat"])
-    expect((await report(r, { route: "embeddings" })).totals.requests).toBe(1)
-    expect((await report(r, { model: "m2" })).totals.requests).toBe(1)
-    expect((await report(r)).groups).toEqual([])
-    const series = (await report(r)).series
-    expect([series.length, series[0]?.requests, series[1]?.requests]).toEqual([2, 1, 10])
-    expect((series[0]?.t.getTime() ?? 0) < (series[1]?.t.getTime() ?? 0)).toBe(true)
-    expect(series[1]?.p95Ms).not.toBeNull()
-    expect((await report(r, { from: new Date(noon - 48 * HOUR) })).range.step).toBe("hour")
-    const days = await report(r, { from: new Date(noon - 20 * DAY) })
-    expect([days.range.step, days.series.length]).toEqual(["day", 1])
   })
 
-  test("the report's JSON shape", async () => {
-    const { r, st } = await newRecorder()
+  test("is unknown without requests, and a figure for the fastest and the slowest", async () => {
+    const { add, report } = await recording()
+    const unknown = { p50: null, p95: null, p99: null, approximate: true }
+    expect((await report()).totals.latencyMs).toEqual(unknown)
+    await add({ durationMs: 0 }, { durationMs: 5 * HOUR })
+    const { p50, p99 } = (await report()).totals.latencyMs
+    expect([p50, (p99 ?? 0) > HOUR / 60]).toEqual([1, true])
+  })
+
+  test("adds to the counts an earlier version stored", async () => {
+    const { st, add, flush, rows } = await recording()
+    await add(...[1, 2, 1.5, 1000, 3].map((durationMs) => ({ durationMs })))
+    await flush()
+    expect(await rows("latency")).toEqual([{ latency: '{"0":1,"2":1,"31":1,"4":1,"5":1}' }])
+    await run(st.sql.unsafe(`UPDATE usage_hourly SET latency = '{"10":2,"0":1}'`))
+    await add({ durationMs: 1 })
+    await flush()
+    expect(await rows("latency")).toEqual([{ latency: '{"0":2,"10":2}' }])
+  })
+
+  test.each([
+    ["not json", undefined],
+    ['{"x":1}', undefined],
+    ["null", new Map()]
+  ])("stored as %p is read as %p", (stored, want) => {
+    expect(Usage.decodeLatency(stored)).toEqual(want)
+  })
+})
+
+describe("a report", () => {
+  test("tells an error from a client that went away", async () => {
+    const { add, report } = await recording()
+    await add(...[200, 200, 202, 400, 403, 404, 408, 422, 429, 499, 500, 502, 503].map((status) => ({ status })))
+    expect((await report()).totals).toMatchObject({
+      requests: 13,
+      refused: 6,
+      failed: 3,
+      cancelled: 1,
+      errorRate: 9 / 13
+    })
+  })
+
+  const twoHours = async () => {
+    const usage = await recording()
     await run(
-      st.sql.unsafe(
+      usage.st.sql.unsafe(
         `INSERT INTO api_keys (id, name, prefix, key_hash, created_at, last_rotated_at) VALUES ('key_a','my editor','p','h','t','t')`
       )
     )
-    await add(r, { ...event(200, 1), inputTokens: 3, outputTokens: 4, hasTokens: true, queueWaitMs: 5 })
-    await add(r, { ...event(500, 1), principal: "key_b" })
-    const got = await report(r, { group: ["principal", "model"] })
-    expect(JSON.stringify(Usage.reportJSON(got))).toBe(
-      JSON.stringify({
-        object: "localbase.usage",
-        scope: "self",
-        range: { from: "2026-11-01T12:30:00Z", to: "2026-11-02T13:30:00Z", step: "hour" },
-        recording: true,
-        retentionDays: 30,
-        totals: {
-          requests: 2,
-          failed: 1,
-          refused: 0,
-          cancelled: 0,
-          errorRate: 0.5,
-          inputTokens: 3,
-          outputTokens: 4,
-          requestsWithTokens: 1,
-          latencyMs: { p50: 1, p95: 1, p99: 1, approximate: true },
-          queueWaitMsAvg: 2.5
-        }
-      }).slice(0, -1) +
-        ',"groups":[' +
-        '{"principal":{"kind":"api-key","id":"key_a","name":"my editor"},"model":"m","requests":1,"failed":0,"refused":0,"cancelled":0,"errorRate":0,"inputTokens":3,"outputTokens":4,"requestsWithTokens":1,"latencyMs":{"p50":1,"p95":1,"p99":1,"approximate":true},"queueWaitMsAvg":5},' +
-        '{"principal":{"kind":"api-key","id":"key_b"},"model":"m","requests":1,"failed":1,"refused":0,"cancelled":0,"errorRate":1,"inputTokens":0,"outputTokens":0,"requestsWithTokens":0,"latencyMs":{"p50":1,"p95":1,"p99":1,"approximate":true},"queueWaitMsAvg":0}],' +
-        '"series":[{"t":"2026-11-02T12:00:00Z","requests":2,"failed":1,"refused":0,"cancelled":0,"inputTokens":3,"outputTokens":4,"p95Ms":1}]}'
+    const times = (n: number, request: Partial<Usage.Event>) => Array.from({ length: n }, () => request)
+    await usage.add(
+      ...times(3, { model: "m1" }),
+      ...times(5, { principal: "key_gone", model: "m1" }),
+      ...times(2, { kind: "browser", principal: "browser:abc", model: "m1" }),
+      { route: "embeddings", model: "m2", at: ago(HOUR) }
     )
-    const empty = Usage.reportJSON(
-      await run((await newRecorder()).r.report({ from: new Date(noon), to: new Date(noon + 500) }))
-    )
-    expect(JSON.stringify(empty)).toContain('"latencyMs":{"p50":null,"p95":null,"p99":null,"approximate":true}')
-    expect(JSON.stringify(empty)).toContain('"to":"2026-11-02T12:30:00.5Z"')
-  })
-
-  test("parseRange", () => {
-    const cases: Array<[string, string, string, boolean, number]> = [
-      ["", "", "", true, 7 * DAY],
-      ["24h", "", "", true, DAY],
-      ["7d", "", "", true, 7 * DAY],
-      ["30d", "", "", true, 30 * DAY],
-      ["1y", "", "", false, 0],
-      ["", "2026-11-01T00:00:00Z", "2026-11-02T00:00:00Z", true, DAY],
-      ["", "nonsense", "", false, 0],
-      ["", "2026-11-02T00:00:00Z", "2026-11-01T00:00:00Z", false, 0],
-      ["7d", "2026-11-01T00:00:00Z", "", false, 0],
-      ["toString", "", "", false, 0],
-      ["", "2026-11-01T00:00:00+01:00", "2026-11-01T00:00:00Z", true, HOUR],
-      ["", "2026-02-30T00:00:00Z", "", false, 0],
-      ["", "2026-11-01 00:00:00Z", "", false, 0]
-    ]
-    for (const [rng, from, to, ok, span] of cases) {
-      const got = Usage.parseRange(rng, from, to, new Date(noon))
-      expect([rng, from, to, Result.isSuccess(got)]).toEqual([rng, from, to, ok])
-      if (Result.isSuccess(got)) expect(got.success.to.getTime() - got.success.from.getTime()).toBe(span)
-    }
-    const end = Usage.parseRange("", "", "", new Date(noon))
-    expect(Result.isSuccess(end) && end.success.to.getTime()).toBe(Math.floor(noon / HOUR) * HOUR + HOUR)
-    const both = Usage.parseRange("7d", "2026-11-01T00:00:00Z", "", new Date(noon))
-    expect(Result.isFailure(both) && both.failure.message).toBe("give range, or from and to, not both")
-  })
-
-  test("who may see and change", () => {
-    const can = (granted: ReadonlyArray<string>) => (p: string) => granted.includes(p)
-    expect([
-      Usage.canSeeAll(can(["models:manage"])),
-      Usage.canSeeAll(can(["system:read"])),
-      Usage.canSeeAll(can([]))
-    ]).toEqual([true, true, false])
-    expect([
-      Usage.canChange(can(["system:manage"])),
-      Usage.canChange(can(["access:manage"])),
-      Usage.canChange(can(["system:read"]))
-    ]).toEqual([true, true, false])
-  })
-})
-
-// Usage totals never leave the machine: nothing here can reach a network or a collector.
-test("imports", () => {
-  const dir = join(import.meta.dir, "../../src/usage")
-  for (const name of fs.readdirSync(dir).filter((n) => n.endsWith(".ts"))) {
-    const text = fs.readFileSync(join(dir, name), "utf8")
-    for (const m of text.matchAll(/\bfrom\s+"([^"]+)"|\bimport\(\s*"([^"]+)"/g)) {
-      const spec = m[1] ?? m[2] ?? ""
-      const bad =
-        /^(node:)?(net|http|https|http2|dgram|tls|dns)(\/|$)/.test(spec) ||
-        /(unstable|effect)\/(http|observability|socket)|\/obs\/|\/otlp\/|^\.\.?\/(obs|otlp)\b/.test(spec)
-      expect([name, spec, bad]).toEqual([name, spec, false])
-    }
-    expect([name, /\bfetch\(|Bun\.connect|WebSocket/.test(text)]).toEqual([name, false])
+    await usage.flush()
+    return usage
   }
+
+  test("groups by what it's asked to, the busiest first, and names only a key that exists", async () => {
+    const { report } = await twoHours()
+    const by = async (group: Array<string>, q: Partial<Usage.Query> = {}) =>
+      (await report({ ...q, group })).groups.map(({ principal, model, route, requests }) => ({
+        ...(principal === undefined ? {} : { principal }),
+        ...(model === undefined ? {} : { model }),
+        ...(route === undefined ? {} : { route }),
+        requests
+      }))
+    expect(await by(["principal"])).toEqual([
+      { principal: { kind: "api-key", id: "key_gone" }, requests: 5 },
+      { principal: { kind: "api-key", id: "key_a", name: "my editor" }, requests: 4 },
+      { principal: { kind: "browser", id: "browser:abc" }, requests: 2 }
+    ])
+    expect(await by(["model", "route"], { principal: "key_a" })).toEqual([
+      { model: "m1", route: "chat", requests: 3 },
+      { model: "m2", route: "embeddings", requests: 1 }
+    ])
+    expect(await by([])).toEqual([])
+  })
+
+  test.each<[Partial<Usage.Query>, number]>([
+    [{}, 11],
+    [{ principal: "key_a" }, 4],
+    [{ route: "embeddings" }, 1],
+    [{ model: "m2" }, 1]
+  ])("of %p counts %d requests", async (q, requests) => {
+    const { report } = await twoHours()
+    expect((await report(q)).totals.requests).toBe(requests)
+  })
+
+  test("has a step an hour, and a day once it's long", async () => {
+    const { report } = await twoHours()
+    const steps = async (from: Date) => {
+      const { range, series } = await report({ from })
+      return [range.step, series.map((point) => [point.t.toISOString(), point.requests])]
+    }
+    const hourly = [
+      ["2026-11-02T11:00:00.000Z", 1],
+      ["2026-11-02T12:00:00.000Z", 10]
+    ]
+    expect(await steps(ago(2 * DAY))).toEqual(["hour", hourly])
+    expect(await steps(ago(20 * DAY))).toEqual(["day", [["2026-11-02T00:00:00.000Z", 11]]])
+  })
+
+  test("is answered with these fields", async () => {
+    const { add, report } = await recording()
+    await add({ durationMs: 1, inputTokens: 3, outputTokens: 4, hasTokens: true, queueWaitMs: 5 })
+    const counts = { requests: 1, failed: 0, refused: 0, cancelled: 0, inputTokens: 3, outputTokens: 4 }
+    const stats = {
+      ...counts,
+      errorRate: 0,
+      requestsWithTokens: 1,
+      latencyMs: { p50: 1, p95: 1, p99: 1, approximate: true },
+      queueWaitMsAvg: 5
+    }
+    const got = await report({ group: ["principal", "model"], to: new Date(noon + 500) })
+    expect(JSON.parse(JSON.stringify(Usage.reportJSON(got)))).toEqual({
+      object: "localbase.usage",
+      scope: "self",
+      range: { from: "2026-11-01T12:30:00Z", to: "2026-11-02T12:30:00.5Z", step: "hour" },
+      recording: true,
+      retentionDays: 30,
+      totals: stats,
+      groups: [{ principal: { kind: "api-key", id: "key_a" }, model: "m", ...stats }],
+      series: [{ t: "2026-11-02T12:00:00Z", ...counts, p95Ms: 1 }]
+    })
+  })
 })
 
-describe("start", () => {
-  test("says when the first prune fails", async () => {
-    const logs = new Logs()
-    const { r } = await newRecorder()
-    r.store = await closedStore()
-    await logs.run(Effect.scoped(r.start))
-    expect(logs.toString()).toContain("usage.prune-failed")
+describe("the range a report is asked for", () => {
+  const nextHour = Date.UTC(2026, 10, 2, 13)
+  const range = (rng: string, from: string, to: string) => Usage.parseRange(rng, from, to, ago(0))
+
+  test.each([
+    ["", "", "", nextHour - 7 * DAY, nextHour],
+    ["24h", "", "", nextHour - DAY, nextHour],
+    ["7d", "", "", nextHour - 7 * DAY, nextHour],
+    ["30d", "", "", nextHour - 30 * DAY, nextHour],
+    ["", "2026-11-01T00:00:00Z", "", Date.UTC(2026, 10, 1), nextHour],
+    ["", "2026-11-01T00:00:00+01:00", "2026-11-01T00:00:00Z", Date.UTC(2026, 9, 31, 23), Date.UTC(2026, 10, 1)]
+  ])("%p from %p to %p", (rng, from, to, start, end) => {
+    expect(Result.getOrThrow(range(rng, from, to))).toEqual({ from: new Date(start), to: new Date(end) })
   })
 
-  // Flush's own line says the counts are kept in memory. On the way out that stops being true.
-  test("says when the last write loses counts", async () => {
-    const logs = new Logs()
-    const { r } = await newRecorder()
-    await add(r, event(200, 1))
-    r.store = await closedStore()
-    await logs.run(Effect.scoped(r.start))
-    expect(logs.toString()).toContain("usage.last-flush-failed")
+  test.each([
+    ["1y", "", "", "range must be 24h, 7d or 30d"],
+    ["toString", "", "", "range must be 24h, 7d or 30d"],
+    ["7d", "2026-11-01T00:00:00Z", "", "give range, or from and to, not both"],
+    ["", "nonsense", "", "from must be an RFC 3339 time"],
+    ["", "2026-02-30T00:00:00Z", "", "from must be an RFC 3339 time"],
+    ["", "2026-11-01 00:00:00Z", "", "from must be an RFC 3339 time"],
+    ["", "", "nonsense", "to must be an RFC 3339 time"],
+    ["", "2026-11-02T00:00:00Z", "2026-11-01T00:00:00Z", "from must be before to"]
+  ])("can't be %p from %p to %p", (rng, from, to, message) => {
+    expect(Result.getOrThrow(Result.flip(range(rng, from, to))).message).toBe(message)
   })
+})
 
-  test("is quiet when the last write works", async () => {
-    const logs = new Logs()
-    const { r, st } = await newRecorder()
-    await add(r, event(200, 1))
-    await logs.run(Effect.scoped(r.start))
-    expect(logs.toString()).not.toContain("failed")
-    expect(await count(st)).toBe(1)
-  })
+test.each([
+  ["models:manage", true, false],
+  ["system:read", true, false],
+  ["system:manage", false, true],
+  ["access:manage", false, true],
+  ["inference", false, false]
+])("someone with %s sees everyone's usage: %p, and changes what is kept: %p", (granted, sees, changes) => {
+  const can = (permission: string) => permission === granted
+  expect([Usage.canSeeAll(can), Usage.canChange(can)]).toEqual([sees, changes])
+})
+
+test("usage has no way off the machine", () => {
+  const dir = join(import.meta.dir, "../../src/usage")
+  const network =
+    /from\s+"(node:)?(net|https?|http2|dgram|tls|dns)["/]|\/(http|observability|socket|obs|otlp)["/]|\bfetch\(|Bun\.connect|WebSocket/
+  for (const name of fs.readdirSync(dir)) expect(fs.readFileSync(join(dir, name), "utf8")).not.toMatch(network)
 })

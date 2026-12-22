@@ -555,8 +555,3 @@ export const running = (canonicalRoot: string, operation: string): Effect.Effect
     const o = readOwner(p.owner)
     return o !== undefined && valid(o) && o.operation === operation && presence(o.pid) !== 0
   })
-
-/** Exposed for tests: the owner record at a lease's path, if it can be read. */
-export const readOperationOwner = readOwner
-/** Exposed for tests: whether a record is one the lease accepts. */
-export const validOwner = valid

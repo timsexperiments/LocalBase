@@ -21,13 +21,10 @@ import { init, open as openRoot, type Root } from "../../src/root/root.ts"
 import { MARKER_NAME } from "../../src/root/files.ts"
 import * as Store from "../../src/store/store.ts"
 import * as voices from "../../src/voices/voices.ts"
-import { resetEnv, tempDir, testEnv } from "../root/helpers.ts"
+import { tempDir, testEnv } from "../root/helpers.ts"
 import { readLine } from "./lines.ts"
 
 export { cleanUpAfterAll, resetEnv, tempDir, testEnv } from "../root/helpers.ts"
-
-// Every directory the effects read from the environment is temporary: the cache a private copy goes in too.
-resetEnv({ XDG_CACHE_HOME: tempDir(), TMPDIR: tempDir() })
 
 export const SECRET_HF = "hf_PLANTED_TOKEN_0001"
 const SECRET_OTLP = "x-planted=planted-otlp-0000"

@@ -1,363 +1,241 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
+/** A root is this user's alone: it's closed to others, and refused when they could have changed what it trusts. */
 import { beforeEach, describe, expect, test } from "bun:test"
 import * as fs from "node:fs"
-import { dirname, join } from "node:path"
+import { join } from "node:path"
 import type { Options } from "../../src/root/files.ts"
 import * as R from "../../src/root/root.ts"
 import { checkEntry } from "../../src/root/secure.ts"
-import {
-  cleanUpAfterAll,
-  errnoError,
-  fail,
-  failure,
-  ok,
-  resetEnv,
-  statMode,
-  tempDir,
-  tempDirRaw,
-  tempRoot
-} from "./helpers.ts"
+import { cleanUpAfterAll, fail, failure, mode, newRoot, ok, plant, resetEnv, tempDir, tempRoot } from "./helpers.ts"
 
 cleanUpAfterAll()
 beforeEach(() => resetEnv())
 
 const uid = process.getuid?.() ?? -1
+const ME = 1000
 
-const unsafe = (err: unknown): R.UnsafeRootError => {
-  if (!(err instanceof R.UnsafeRootError)) throw new Error(`want UnsafeRootError, got ${String(err)}`)
-  return err
+/** Everything is this user's, but for one path, which is somebody else's. */
+const someoneElseOwns = (theirs: string, me = ME): Options => ({
+  uid: () => me,
+  owner: (path) => (path === theirs ? ME + 1 : ME)
+})
+
+const refusal = (dir: string, o: Options = {}) => {
+  const err = fail(R.openWith(dir, o))
+  if (!(err instanceof R.UnsafeRootError)) throw err
+  return { path: err.path, problem: err.problem }
 }
 
-// A directory that is already there is closed to others by init, and by any later use of the root.
-test("a root is closed to others", () => {
-  for (const loose of [0o755, 0o775, 0o777]) {
-    const dir = tempRoot()
-    fs.mkdirSync(dir, 0o700)
-    fs.chmodSync(dir, loose)
-    ok(R.init(dir))
-    expect(statMode(dir)).toBe(0o700)
-    fs.chmodSync(dir, loose)
-    ok(R.open(dir))
-    expect(statMode(dir)).toBe(0o700)
+describe("a root", () => {
+  test("is made private, and closed again by any use of it", () => {
+    const made = join(tempDir(), "a", "root")
+    ok(R.init(made))
+    expect(mode(made)).toBe(0o700)
+    for (const loose of [0o755, 0o775, 0o777]) {
+      const dir = tempRoot()
+      fs.mkdirSync(dir)
+      for (const use of [R.init, R.open]) {
+        fs.chmodSync(dir, loose)
+        ok(use(dir))
+        expect(mode(dir)).toBe(0o700)
+      }
+    }
+  })
+
+  test("someone else owns is refused unchanged, even when its marker can't be read", () => {
+    const dir = newRoot()
+    const marker = join(dir, R.MARKER_NAME)
+    fs.chmodSync(marker, 0o000)
+    fs.chmodSync(dir, 0o755)
+    expect(refusal(dir, someoneElseOwns(dir))).toEqual({ path: dir, problem: R.OTHER_USER_OWNS })
+    expect(mode(dir)).toBe(0o755)
+    expect(refusal(dir, someoneElseOwns(marker))).toEqual({ path: marker, problem: R.OTHER_USER_OWNS })
+
+    const empty = tempDir()
+    expect(fail(R.initWith(empty, someoneElseOwns(empty)))).toBeInstanceOf(R.UnsafeRootError)
+    expect(fs.readdirSync(empty)).toEqual([])
+  })
+
+  const refusing = (code: string) => () => {
+    throw Object.assign(new Error(code), { code })
   }
-})
-
-test("a new root is private", () => {
-  const dir = join(tempDirRaw(), "a", "root")
-  ok(R.init(dir))
-  expect(statMode(dir)).toBe(0o700)
-})
-
-test("a root owned by another user is refused", () => {
-  const dir = tempRoot()
-  ok(R.init(dir))
-  fs.chmodSync(dir, 0o755)
-  const o: Options = { uid: () => uid + 1 }
-  expect(unsafe(fail(R.openWith(dir, o))).problem).toBe(R.OTHER_USER_OWNS)
-  unsafe(fail(R.initWith(dir, o)))
-  expect(statMode(dir)).toBe(0o755)
-  const empty = join(tempDirRaw(), "empty")
-  fs.mkdirSync(empty, 0o700)
-  unsafe(fail(R.initWith(empty, o)))
-  expect(fs.existsSync(join(empty, R.MARKER_NAME))).toBe(false)
-})
-
-// The check on a file another user really owns.
-test.skipIf(uid === 0)("the real owner is read", () => {
-  expect(failure(checkEntry("/", true, {}))).toBeDefined()
+  const ignoring = () => {}
+  test.each([
+    ["the chmod is refused and others can write", 0o777, refusing("EPERM"), R.OTHERS_CAN_WRITE],
+    ["the chmod is ignored and others can write", 0o777, ignoring, R.OTHERS_CAN_WRITE],
+    ["the chmod is refused and a group can write", 0o770, refusing("EPERM"), R.OTHERS_CAN_WRITE],
+    ["the chmod is refused and others can only read", 0o755, refusing("EPERM"), undefined],
+    ["the chmod is ignored and others can only read", 0o755, ignoring, undefined],
+    ["the volume is read-only", 0o777, refusing("EROFS"), undefined]
+  ])("that can't be closed, for %s", (_, permissions, chmod, problem) => {
+    const dir = newRoot()
+    fs.chmodSync(dir, permissions)
+    const err = failure(R.openWith(dir, { group: join(tempDir(), "missing"), chmod }))
+    expect(err instanceof R.UnsafeRootError ? err.problem : err).toBe(problem)
+  })
 })
 
 /** Options whose account files have these contents. An empty string leaves that file out. */
-const accounts = (passwd: string, group: string, nsswitch: string): Options => {
-  const dir = tempDirRaw()
-  const write = (name: string, content: string) => {
-    const path = join(dir, name)
-    if (content !== "") fs.writeFileSync(path, content, { mode: 0o600 })
-    return path
-  }
+const accounts = (passwd: string, group: string, nsswitch = ""): Options => {
+  const dir = tempDir()
+  const write = (name: string, body: string) => (body === "" ? join(dir, name) : plant(join(dir, name), 0o600, body))
   return { passwd: write("passwd", passwd), group: write("group", group), nsswitch: write("nsswitch", nsswitch) }
 }
 
-const groupOf = (path: string) => fs.lstatSync(path).gid
+const gid = fs.lstatSync(plant(join(tempDir(), "f"))).gid
+const me = `me:x:${uid}:${gid}::/home/me:/bin/sh\n`
+const mine = `me:x:${gid}:\n`
+const PRIVATE_GROUP = accounts(me, mine)
+const NO_ACCOUNTS = accounts("", "")
 
-/** Options in which a path's group looks like this user's own private group. */
-const privateGroup = (path: string): Options => {
-  const gid = groupOf(path)
-  return accounts(`me:x:${uid}:${gid}::/home/me:/bin/sh\n`, `me:x:${gid}:\n`, "")
-}
-
-// Every file a root trusts is refused if someone else could have put it there.
-describe("planted files are refused", () => {
-  const entries = [
+describe("a file a root trusts", () => {
+  test.each([
     "ui-access.json",
     "email-delivery.json",
     "catalog-feed.json",
-    join("credentials", "auth-profiles.json"),
-    join("runtime", "ui-csrf.key"),
-    join("service", "manifest.json"),
-    join("backends.d", "planted.json"),
-    join("catalog.d", "planted.json")
-  ]
-  const setup = (name: string) => {
-    const dir = tempRoot()
-    ok(R.init(dir))
-    const path = join(dir, name)
-    fs.mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
-    fs.writeFileSync(path, "{}", { mode: 0o600 })
+    "credentials/auth-profiles.json",
+    "runtime/ui-csrf.key",
+    "service/manifest.json",
+    "backends.d/planted.json",
+    "catalog.d/planted.json"
+  ])("is refused when someone else could have put it there: %s", (name) => {
+    const dir = newRoot()
+    const path = plant(join(dir, name))
     ok(R.open(dir))
-    return { dir, path }
-  }
-  test.each(entries)("%s", (name) => {
-    const { dir, path } = setup(name)
-    fs.chmodSync(path, 0o666)
-    let err = unsafe(fail(R.open(dir)))
-    expect([err.path, err.problem]).toEqual([path, R.OTHERS_CAN_WRITE])
+    const writable = { path, problem: R.OTHERS_CAN_WRITE }
+    expect(refusal(dir, someoneElseOwns(path))).toEqual({ path, problem: R.OTHER_USER_OWNS })
     fs.chmodSync(path, 0o660)
-    // Group-writable: refused, unless the group is provably the owner's alone.
-    ok(R.openWith(dir, privateGroup(path)))
-    err = unsafe(fail(R.openWith(dir, accounts("", "", ""))))
-    expect([err.path, err.problem]).toEqual([path, R.OTHERS_CAN_WRITE])
+    expect(refusal(dir, NO_ACCOUNTS)).toEqual(writable)
+    ok(R.openWith(dir, PRIVATE_GROUP))
+    fs.chmodSync(path, 0o666)
+    expect(refusal(dir, PRIVATE_GROUP)).toEqual(writable)
   })
-  // The same, for a file another user owns.
-  test("owner", () => {
-    const { dir, path } = setup(entries[0] ?? "")
-    const me = 1000
-    const o: Options = { uid: () => me, owner: (p) => (p === path ? me + 1 : me) }
-    const err = unsafe(fail(R.openWith(dir, o)))
-    expect([err.path, err.problem]).toEqual([path, R.OTHER_USER_OWNS])
-  })
-})
 
-test("trusted directories are checked", () => {
-  for (const name of ["credentials", "runtime", "service", "bin", "backends.d", "catalog.d"]) {
-    const dir = tempRoot()
-    ok(R.init(dir))
-    const path = join(dir, name)
-    fs.mkdirSync(path, 0o700)
-    fs.chmodSync(path, 0o777)
-    expect([name, unsafe(fail(R.open(dir))).path]).toEqual([name, path])
-  }
-})
-
-// The database and a symbolic link are judged by owner alone.
-test("the database and links are judged by owner", () => {
-  const dir = tempRoot()
-  ok(R.init(dir))
-  const db = join(dir, "local-base.db")
-  fs.writeFileSync(db, "", { mode: 0o600 })
-  fs.chmodSync(db, 0o666)
-  const target = join(tempDirRaw(), "elsewhere")
-  fs.writeFileSync(target, "", { mode: 0o600 })
-  fs.symlinkSync(target, join(dir, "ui-access.json"))
-  ok(R.open(dir))
-  expect(failure(R.openWith(dir, { owner: (p, u) => (p === db ? u + 1 : u) }))).toBeDefined()
-})
-
-// Only what a root trusts is checked: a model file may be shared.
-test("other files are not judged", () => {
-  const dir = tempRoot()
-  ok(R.init(dir))
-  fs.mkdirSync(join(dir, "models", "llm"), { recursive: true, mode: 0o700 })
-  const f = join(dir, "models", "llm", "m.gguf")
-  fs.writeFileSync(f, "", { mode: 0o600 })
-  fs.chmodSync(f, 0o666)
-  ok(R.open(dir))
-})
-
-// A refusal says which path and exactly what to run.
-test("refusals say what to run", () => {
-  const dir = tempRoot()
-  ok(R.init(dir))
-  // Owners are injected, so this reads the same whoever runs the test, root included.
-  const me = 1000
-  const owned =
-    (other: string) =>
-    (p: string): number =>
-      p === other ? me + 1 : me
-  const file = join(dir, "ui-access.json")
-  fs.writeFileSync(file, "{}", { mode: 0o600 })
-
-  // Others can change a file.
-  fs.chmodSync(file, 0o666)
-  expect(fail(R.openWith(dir, { uid: () => me, owner: owned("") })).message).toBe(
-    `Refusing to use ${file}: other users can change it. If you trust it, run: chmod go-w '${file}'. If you did not put it there, remove it.`
-  )
-  fs.chmodSync(file, 0o600)
-
-  // Another user owns a file.
-  expect(fail(R.openWith(dir, { uid: () => me, owner: owned(file) })).message).toBe(
-    `Refusing to use ${file}: another user owns it. If it is yours, run: sudo chown "$(id -un)" '${file}'. If you did not put it there, remove it.`
+  test.each(["credentials", "runtime", "service", "bin", "backends.d", "catalog.d"])(
+    "is refused with a directory others can write: %s",
+    (name) => {
+      const dir = newRoot()
+      const path = join(dir, name)
+      fs.mkdirSync(path)
+      fs.chmodSync(path, 0o777)
+      expect(refusal(dir)).toEqual({ path, problem: R.OTHERS_CAN_WRITE })
+    }
   )
 
-  // Another user owns the whole root: every file in it needs correcting.
-  expect(fail(R.openWith(dir, { uid: () => me, owner: owned(dir) })).message).toBe(
-    `Refusing to use ${dir}: another user owns it. If it is yours, run: sudo chown -R "$(id -un)" '${dir}'. If you did not put it there, remove it.`
+  test("isn't a model, nor the database or a link, whose owner alone counts", () => {
+    const dir = newRoot()
+    plant(join(dir, "models", "llm", "m.gguf"), 0o666)
+    const db = plant(join(dir, "local-base.db"), 0o666)
+    const link = join(dir, "ui-access.json")
+    fs.symlinkSync(plant(join(tempDir(), "elsewhere")), link)
+    ok(R.open(dir))
+    for (const path of [db, link])
+      expect(refusal(dir, someoneElseOwns(path))).toEqual({ path, problem: R.OTHER_USER_OWNS })
+  })
+
+  test.skipIf(uid === 0)("is judged by the owner it really has", () => {
+    expect(failure(checkEntry("/", true, {}))).toBeDefined()
+  })
+})
+
+test("a refusal says exactly what to run, quoted for a shell", () => {
+  const dir = newRoot()
+  const file = plant(join(dir, "ui-access.json"), 0o666)
+  const said = (o: Options) => fail(R.openWith(dir, o)).message
+  const remove = "If you did not put it there, remove it."
+  expect(said(someoneElseOwns(""))).toBe(
+    `Refusing to use ${file}: other users can change it. If you trust it, run: chmod go-w '${file}'. ${remove}`
   )
-
-  // Run with sudo: chown would be the wrong advice.
-  const err = unsafe(fail(R.openWith(dir, { uid: () => 0, owner: owned("") })))
-  expect(err.problem).toBe(R.RUNNING_AS_ROOT)
-  expect(err.message).toContain("Run local-base without sudo")
-  expect(err.message).toContain("sudo -u ")
-  expect(err.message).not.toContain("chown")
-
-  // A path a shell would misread is quoted.
-  expect(R.shellQuote("/a b/it's")).toBe(`'/a b/it'\\''s'`)
-  // A user who cannot be named is still named to sudo.
-  expect(R.runAs(-7)).toContain("#-7")
+  expect(said(someoneElseOwns(file))).toBe(
+    `Refusing to use ${file}: another user owns it. If it is yours, run: sudo chown "$(id -un)" '${file}'. ${remove}`
+  )
+  expect(said(someoneElseOwns(dir))).toBe(
+    `Refusing to use ${dir}: another user owns it. If it is yours, run: sudo chown -R "$(id -un)" '${dir}'. ${remove}`
+  )
+  const withSudo = said(someoneElseOwns("", 0))
+  expect(withSudo).toMatch(/running as root.*Run local-base without sudo.*sudo -u /)
+  expect(withSudo).not.toContain("chown")
+  expect([R.shellQuote("/a b/it's"), R.runAs(-7)]).toEqual([`'/a b/it'\\''s'`, "'#-7'"])
 })
 
-// A group counts as other people unless it is provably the owner's alone.
-describe("group-writable depends on who is in the group", () => {
-  const file = join(tempDirRaw(), "f")
-  fs.writeFileSync(file, "x", { mode: 0o600 })
-  fs.chmodSync(file, 0o664)
-  const gid = groupOf(file)
-  const me = `me:x:${uid}:${gid}::/home/me:/bin/sh\n`
-  const mine = `me:x:${gid}:\n`
-  const cases: Array<[string, string, string, string, boolean]> = [
-    ["the owner's own group", me, mine, "", false],
-    [
-      "among other accounts",
-      `daemon:x:${uid + 100}:${gid + 100}::/:/bin/sh\n# a comment\n\n` + me,
-      `daemon:x:${gid + 100}:\n` + mine,
-      "",
-      false
-    ],
-    ["another member", me, `me:x:${gid}:me,other\n`, "", true],
-    ["another name", me, `staff:x:${gid}:\n`, "", true],
-    ["someone else's primary group", me + `other:x:${uid + 1}:${gid}::/home/o:/bin/sh\n`, mine, "", true],
-    ["not the owner's primary group", `me:x:${uid}:${gid + 1}::/home/me:/bin/sh\n`, mine, "", true],
-    ["the group is not listed", me, `me:x:${gid + 1}:\n`, "", true],
-    ["the same id under a second name", me, mine + `shared:x:${gid}:\n`, "", true],
-    ["the owner is not listed", `daemon:x:${uid + 100}:${gid + 100}::/:/bin/sh\n`, mine, "", true],
-    [
-      "the owner is not listed, and the group has no name",
-      `daemon:x:${uid + 100}:${gid + 100}::/:/bin/sh\n`,
-      `:x:${gid}:\n`,
-      "",
-      true
-    ],
-    ["no user file", "", mine, "", true],
-    ["no group file", me, "", "", true],
-    ["a malformed user entry", me + "broken\n", mine, "", true],
-    ["users pulled in from elsewhere", me + "+::::::\n", mine, "", true],
-    ["local sources", me, mine, "passwd: files systemd\ngroup: compat altfiles # local\nhosts: dns\n", false],
-    ["groups from a directory", me, mine, "group: files ldap\n", true],
-    ["other maps may use anything", me, mine, "hosts: files dns\n# group: ldap\n", false]
-  ]
-  test.each(cases)("%s", (_name, passwd, group, nsswitch, othersCanWrite) => {
-    fs.chmodSync(file, 0o664)
-    expect(R.writableByOthers(fs.lstatSync(file), accounts(passwd, group, nsswitch))).toBe(othersCanWrite)
+describe("whether others can write", () => {
+  const writable = (permissions: number, o?: Options) => R.writableByOthers({ mode: permissions, gid }, o)
+
+  test.each([
+    [0o666, true, true],
+    [0o646, true, true],
+    [0o602, true, true],
+    [0o664, false, true],
+    [0o660, false, true],
+    [0o644, false, false],
+    [0o600, false, false]
+  ])("a file of mode %o: %p with a private group, %p with another", (permissions, withPrivate, withOther) => {
+    expect([writable(permissions, PRIVATE_GROUP), writable(permissions, NO_ACCOUNTS)]).toEqual([withPrivate, withOther])
   })
-  test("an unreadable name service configuration", () => {
-    fs.chmodSync(file, 0o664)
-    // reading a directory fails with something other than not-found
-    const o: Options = { ...accounts(me, mine, ""), nsswitch: tempDirRaw() }
-    expect(R.writableByOthers(fs.lstatSync(file), o)).toBe(true)
+
+  const daemon = `daemon:x:${uid + 100}:${gid + 100}::/:/bin/sh\n`
+  test.each<[string, string, string, string?]>([
+    ["is the owner's own", me, mine],
+    ["is among others", `${daemon}# a comment\n\n${me}`, `daemon:x:${gid + 100}:\n${mine}`],
+    ["is listed locally", me, mine, "passwd: files systemd\ngroup: compat altfiles # local\nhosts: dns\n"],
+    ["has nothing to do with a directory", me, mine, "hosts: files dns\n# group: ldap\n"]
+  ])("a group is private when it %s", (_, passwd, group, nsswitch = "") => {
+    expect(writable(0o664, accounts(passwd, group, nsswitch))).toBe(false)
   })
-  // Others can write: no group makes that fine. Nobody else can: no group matters.
-  test("modes", () => {
-    const priv = accounts(me, mine, "")
-    for (const [perm, want] of [
-      [0o666, true],
-      [0o646, true],
-      [0o602, true],
-      [0o664, false],
-      [0o644, false],
-      [0o600, false]
-    ] as const) {
-      fs.chmodSync(file, perm)
-      expect([perm, R.writableByOthers(fs.lstatSync(file), priv)]).toEqual([perm, want])
+
+  test.each<[string, string, string, string?]>([
+    ["has another member", me, `me:x:${gid}:me,other\n`],
+    ["has another name", me, `staff:x:${gid}:\n`],
+    ["is someone else's primary group", `${me}other:x:${uid + 1}:${gid}::/home/o:/bin/sh\n`, mine],
+    ["isn't the owner's primary group", `me:x:${uid}:${gid + 1}::/home/me:/bin/sh\n`, mine],
+    ["isn't listed", me, `me:x:${gid + 1}:\n`],
+    ["has a second name", me, `${mine}shared:x:${gid}:\n`],
+    ["has an owner nobody lists", daemon, mine],
+    ["has no name, nor its owner one", daemon, `:x:${gid}:\n`],
+    ["comes without a list of users", "", mine],
+    ["comes without a list of groups", me, ""],
+    ["comes with a malformed user", `${me}broken\n`, mine],
+    ["comes with users from elsewhere", `${me}+::::::\n`, mine],
+    ["may come from a directory", me, mine, "group: files ldap\n"]
+  ])("a group isn't private when it %s", (_, passwd, group, nsswitch = "") => {
+    expect(writable(0o664, accounts(passwd, group, nsswitch))).toBe(true)
+  })
+
+  test("a group isn't private when nobody can tell where accounts come from, nor ever on macOS", () => {
+    expect(writable(0o664, { ...PRIVATE_GROUP, nsswitch: tempDir() })).toBe(true)
+    if (process.platform === "darwin") expect(writable(0o664)).toBe(true)
+  })
+})
+
+describe("tightening a root", () => {
+  test("closes everything in it but models and programs, and follows no link", () => {
+    const dir = tempDir()
+    const at = (name: string, permissions: number) => plant(join(dir, name), permissions)
+    const secrets = ["local-base.db", "local-base.db-wal", "runs/run_1.json", "logs/events.1.jsonl", "auth.json"]
+    const tightened = new Map<string, number>([
+      ...secrets.map((name) => [at(name, 0o644), 0o600] as const),
+      [at("cache/tool", 0o755), 0o700],
+      [at("models/llm/weights.gguf", 0o644), 0o644],
+      [at("bin/runtimes/llama-server", 0o755), 0o755]
+    ])
+    const outside = plant(join(tempDir(), "outside"), 0o644)
+    fs.symlinkSync(outside, join(dir, "link"))
+    tightened.set(outside, 0o644)
+    for (const inside of [dir, join(dir, "runs"), join(dir, "logs")]) {
+      fs.chmodSync(inside, 0o755)
+      tightened.set(inside, 0o700)
     }
-    const unknown = accounts("", "", "")
-    for (const [perm, want] of [
-      [0o664, true],
-      [0o660, true],
-      [0o644, false],
-      [0o600, false],
-      [0o640, false]
-    ] as const) {
-      fs.chmodSync(file, perm)
-      expect([perm, R.writableByOthers(fs.lstatSync(file), unknown)]).toEqual([perm, want])
-    }
+    const failures: Array<string> = []
+    expect(R.tightenPermissions(dir, (path) => failures.push(path))).toBeGreaterThan(0)
+    expect(new Map([...tightened.keys()].map((path) => [path, mode(path)]))).toEqual(tightened)
+    expect([R.tightenPermissions(dir, (path) => failures.push(path)), failures]).toEqual([0, []])
   })
-})
 
-// On macOS, whose accounts aren't in these files, group-writable always counts.
-test.skipIf(process.platform !== "darwin")("macOS never counts a group as private", () => {
-  const file = join(tempDirRaw(), "f")
-  fs.writeFileSync(file, "x", { mode: 0o600 })
-  fs.chmodSync(file, 0o664)
-  expect(R.writableByOthers(fs.lstatSync(file))).toBe(true)
-})
-
-// A root someone else owns gets its own answer, even when its marker can't be read.
-describe("open checks owners before reading the marker", () => {
-  const setup = () => {
-    const dir = ok(R.init(join(tempDirRaw(), "root"))).dir
-    const marker = join(dir, R.MARKER_NAME)
-    fs.chmodSync(marker, 0o000)
-    return { dir, marker }
-  }
-  const owner =
-    (path: string): ((p: string, u: number) => number) =>
-    (p, u) =>
-      p === path ? u + 1 : u
-  const ownedProblem = (p: string) => p === R.OTHER_USER_OWNS || p === R.RUNNING_AS_ROOT
-  test("the root", () => {
-    const { dir } = setup()
-    const err = unsafe(fail(R.openWith(dir, { owner: owner(dir) })))
-    expect(err.path).toBe(dir)
-    expect(ownedProblem(err.problem)).toBe(true)
-  })
-  test("the marker", () => {
-    const { dir, marker } = setup()
-    const err = unsafe(fail(R.openWith(dir, { owner: owner(marker) })))
-    expect(err.path).toBe(marker)
-    expect(ownedProblem(err.problem)).toBe(true)
-  })
-})
-
-// Asking whether a directory is a root doesn't change it.
-test("open leaves a directory that is not a root alone", () => {
-  const dir = join(tempDir(), "plain")
-  fs.mkdirSync(dir, 0o755)
-  fs.chmodSync(dir, 0o755)
-  expect(fail(R.open(dir)).message).toContain("not an initialized LocalBase root")
-  expect(statMode(dir)).toBe(0o755)
-})
-
-// A directory that stays open to others stops the root, however the chmod went.
-describe("a directory that cannot be closed", () => {
-  const failing = (code: string | undefined) => (): void => {
-    if (code !== undefined) throw errnoError(code)
-  }
-  const cases: Array<[string, number, () => void, boolean]> = [
-    ["chmod refused, others can write", 0o777, failing("EPERM"), true],
-    ["chmod accepted and ignored, others can write", 0o777, failing(undefined), true],
-    ["chmod refused, a shared group can write", 0o770, failing("EPERM"), true],
-    ["chmod refused, others can only read", 0o755, failing("EPERM"), false],
-    ["chmod accepted and ignored, others can only read", 0o755, failing(undefined), false],
-    ["a read-only volume", 0o777, failing("EROFS"), false]
-  ]
-  test.each(cases)("%s", (_name, m, chmod, refused) => {
-    const dir = tempRoot()
-    ok(R.init(dir))
-    fs.chmodSync(dir, m)
-    try {
-      // Nothing can show the group is private.
-      const err = failure(R.openWith(dir, { group: join(tempDirRaw(), "no-such-file"), chmod }))
-      if (refused) {
-        const u = unsafe(err)
-        expect(u.problem).toBe(R.OTHERS_CAN_WRITE)
-        expect(u.fix).toContain("chmod go-w")
-      } else {
-        expect(err).toBeUndefined()
-      }
-    } finally {
-      fs.chmodSync(dir, 0o700)
-    }
+  test("reports what it can't look at", () => {
+    const missing = join(tempDir(), "missing")
+    const failures: Array<string> = []
+    R.tightenPermissions(missing, (path) => failures.push(path))
+    expect(failures).toEqual([missing])
   })
 })

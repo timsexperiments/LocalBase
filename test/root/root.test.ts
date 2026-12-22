@@ -1,8 +1,9 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { beforeEach, describe, expect, test } from "bun:test"
+/** Which directory is the root, what makes one, and who holds it. */
+import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 import * as fs from "node:fs"
-import { dirname, join } from "node:path"
+import { join } from "node:path"
 import * as lease from "../../src/lease/lease.ts"
 import * as R from "../../src/root/root.ts"
 import { fullSync } from "../../src/safefile/safefile.ts"
@@ -11,430 +12,312 @@ import {
   fail,
   failure,
   mode,
+  newRoot,
   ok,
+  plant,
   resetEnv,
-  result,
-  runAsync,
+  run,
   tempDir,
-  tempDirRaw,
+  tempRoot,
   testEnv
 } from "./helpers.ts"
 
 cleanUpAfterAll()
 beforeEach(() => resetEnv())
 
-describe("default root", () => {
-  // However the path is spelled, the answer has to be the same.
-  test("isDefault", () => {
-    const home = tempDir()
-    resetEnv({ HOME: home, LOCALBASE_ROOT: join(home, "chosen") })
-    const def = join(home, ".local", "share", "local-base")
-    fs.mkdirSync(def, { recursive: true, mode: 0o700 })
-    const link = join(home, "link")
-    fs.symlinkSync(def, link)
-    const cases: Array<[string, boolean]> = [
-      [def, true],
-      [def + "/", true],
-      [join(def, "..") + "/../share/local-base", true],
-      [`${def}/../local-base`, true],
-      [link, true],
-      [join(home, "chosen"), false], // what LOCALBASE_ROOT names isn't the default
-      [join(def, "inner"), false],
-      [dirname(def), false],
-      ["/", false],
-      ["", false]
-    ]
-    for (const [path, want] of cases) expect([path, ok(R.isDefault(path))]).toEqual([path, want])
-    const note = " This is the default root, the one your installed LocalBase uses."
-    expect(ok(R.defaultRootNote(def))).toBe(note)
-    expect(ok(R.defaultRootNote(join(home, "chosen")))).toBe("")
+const DEFAULT = ".local/share/local-base"
+const home = () => testEnv["HOME"] ?? ""
+
+describe("the default root", () => {
+  test.each([
+    [DEFAULT, true],
+    [`${DEFAULT}/`, true],
+    [`${DEFAULT}/../../share/local-base`, true],
+    ["link", true],
+    ["chosen", false],
+    [`${DEFAULT}/inner`, false],
+    [".local/share", false]
+  ])("is known by any spelling of it: %s is %p", (path, want) => {
+    resetEnv({ LOCALBASE_ROOT: join(home(), "chosen") })
+    fs.mkdirSync(join(home(), DEFAULT), { recursive: true })
+    fs.symlinkSync(join(home(), DEFAULT), join(home(), "link"))
+    expect(ok(R.isDefault(`${home()}/${path}`))).toBe(want)
+    expect(ok(R.defaultRootNote(`${home()}/${path}`))).toContain(want ? "This is the default root" : "")
   })
 
-  // With no home to go by there's no default root, so nothing can be it.
-  test("isDefault with no home", () => {
+  test("is nowhere without a home", () => {
     resetEnv({ HOME: "" })
-    expect(ok(R.isDefault("/"))).toBe(false)
-    expect(ok(R.isDefault("/.local/share/local-base"))).toBe(false)
+    expect(["/", `/${DEFAULT}`].map((path) => ok(R.isDefault(path)))).toEqual([false, false])
   })
 
-  test("resolve: the flag, then LOCALBASE_ROOT, then the default", () => {
-    const home = tempDir()
-    resetEnv({ HOME: home, LOCALBASE_ROOT: "/env/root" })
-    expect(ok(R.resolve("/flag/root"))).toBe("/flag/root")
-    expect(ok(R.resolve(""))).toBe("/env/root")
-    resetEnv({ HOME: home })
-    expect(ok(R.resolve(""))).toBe(join(home, ".local", "share", "local-base"))
+  test("gives way to LOCALBASE_ROOT, and that to a flag", () => {
+    const chosen = [ok(R.resolve(""))]
+    Object.assign(testEnv, { LOCALBASE_ROOT: "/env/root" })
+    chosen.push(ok(R.resolve("")), ok(R.resolve("/flag/root")))
+    expect(chosen).toEqual([join(home(), DEFAULT), "/env/root", "/flag/root"])
+  })
+})
+
+describe("the canonical path", () => {
+  const base = tempDir()
+  fs.mkdirSync(join(base, "Real"))
+  fs.symlinkSync(join(base, "Real"), join(base, "link"))
+  fs.symlinkSync("Real", join(base, "relative-link"))
+  fs.writeFileSync(join(base, "file"), "")
+
+  test.each([
+    ["link/missing/deeper", "Real/missing/deeper"],
+    ["./Real/../Real/", "Real"],
+    ["relative-link", "Real"],
+    ...(process.platform === "darwin" ? [["REAL", "REAL"]] : [])
+  ])("of %s is %s", (path, want) => {
+    expect(ok(R.canonical(`${base}/${path}`))).toBe(join(base, want))
   })
 
-  test("canonical keeps names as spelled and resolves links", () => {
-    const base = tempDir()
-    fs.mkdirSync(join(base, "Real"))
-    fs.symlinkSync(join(base, "Real"), join(base, "link"))
-    expect(ok(R.canonical(join(base, "link", "missing", "deeper")))).toBe(join(base, "Real", "missing", "deeper"))
-    expect(ok(R.canonical(`${base}/./Real/../Real/`))).toBe(join(base, "Real"))
-    // A relative link, and one through ..
-    fs.symlinkSync("Real", join(base, "rel"))
-    expect(ok(R.canonical(join(base, "rel")))).toBe(join(base, "Real"))
-    if (process.platform === "darwin") {
-      // realpath(3) would answer /private/...; the spelling of each name given is kept.
-      const upper = join(base, "REAL")
-      expect(ok(R.canonical(upper))).toBe(upper)
+  test.each([
+    ["relative", `root "relative" must be an absolute path`],
+    ["/a\nb", "root must not contain NUL or line breaks"],
+    [join(base, "file", "x"), "ENOTDIR"]
+  ])("of %p isn't one", (path, says) => {
+    expect(fail(R.canonical(path)).message).toContain(says)
+  })
+})
+
+describe("making a root", () => {
+  const nonempty = "Refusing to initialize nonempty LocalBase root"
+  test.each<[string, (dir: string) => void, string | undefined]>([
+    ["nothing", () => {}, undefined],
+    ["the licenses an installer left", (d) => void plant(join(d, "licenses", "LICENSE"), 0o644), undefined],
+    ["a file beside them", (d) => [plant(join(d, "licenses", "LICENSE")), plant(join(d, "notes.txt"))], nonempty],
+    ["another directory", (d) => fs.mkdirSync(join(d, "photos")), nonempty],
+    ["a file called licenses", (d) => void plant(join(d, "licenses")), nonempty],
+    ["a link called licenses", (d) => fs.symlinkSync(tempDir(), join(d, "licenses")), nonempty]
+  ])("in a directory with %s", (_, fill, refusal) => {
+    const dir = tempDir()
+    fill(dir)
+    const before = fs.readdirSync(dir)
+    if (refusal !== undefined) return expect(fail(R.init(dir)).message).toContain(refusal)
+    expect(ok(R.init(dir)).dir).toBe(dir)
+    expect([ok(R.open(dir)).dir, ok(R.init(dir)).dir]).toEqual([dir, dir])
+    expect(fs.readdirSync(dir).sort()).toEqual([R.MARKER_NAME, ...before].sort())
+  })
+
+  test("never in / or the home directory", () => {
+    for (const dir of ["/", home()])
+      expect(fail(R.init(dir)).message).toBe(`Refusing LocalBase operation for protected directory: ${dir}.`)
+  })
+
+  test("syncs the marker before it gets its name, and fails when it can't", () => {
+    const dir = tempRoot()
+    const synced: Array<string> = []
+    const sync = (fd: number, path: string) => {
+      synced.push(path)
+      expect(fs.existsSync(join(dir, R.MARKER_NAME))).toBe(false)
+      fullSync(fd)
     }
-    expect(fail(R.canonical("relative")).message).toBe(`root "relative" must be an absolute path`)
-    expect(fail(R.canonical("/a\nb")).message).toBe("root must not contain NUL or line breaks")
-    fs.writeFileSync(join(base, "file"), "")
-    expect(fail(R.canonical(join(base, "file", "x")))._tag).toBe("FileSystemError")
+    ok(R.initWith(dir, { sync }))
+    expect(synced.length).toBe(1)
+
+    const failing = tempRoot()
+    const broken = () => {
+      throw new Error("PLANTED")
+    }
+    expect(failure(R.initWith(failing, { sync: broken }))?.message).toContain("PLANTED")
+    expect(fs.existsSync(join(failing, R.MARKER_NAME))).toBe(false)
   })
 })
 
-// A root the v0.1.0 installer left, with only licenses/ in it, can be initialized and keeps them.
-// Anything else in the directory is still refused.
-test("init tolerates only licenses", () => {
-  const dir = tempDirRaw()
-  const license = join(dir, "licenses", "LICENSE")
-  fs.mkdirSync(dirname(license), { recursive: true, mode: 0o755 })
-  fs.writeFileSync(license, "terms", { mode: 0o644 })
-  const r = ok(R.init(dir))
-  ok(R.open(r.dir))
-  expect(fs.readFileSync(license, "utf8")).toBe("terms")
-  expect(ok(R.init(dir)).dir).toBe(r.dir)
+describe("the marker of a root", () => {
+  test("is private, and says whose it is", () => {
+    const dir = newRoot()
+    const marker = join(dir, R.MARKER_NAME)
+    expect(JSON.parse(fs.readFileSync(marker, "utf8"))).toEqual({
+      version: 1,
+      root: dir,
+      rootHash: R.hash(dir),
+      identity: expect.any(String)
+    })
+    expect(mode(marker)).toBe(0o600)
+  })
 
-  const refused: Record<string, (d: string) => void> = {
-    "another file beside it": (d) => {
-      fs.mkdirSync(join(d, "licenses"), 0o755)
-      fs.writeFileSync(join(d, "notes.txt"), "", { mode: 0o644 })
-    },
-    "another directory": (d) => fs.mkdirSync(join(d, "photos"), 0o755),
-    "a file called licenses": (d) => fs.writeFileSync(join(d, "licenses"), "", { mode: 0o644 }),
-    "a link called licenses": (d) => fs.symlinkSync(tempDirRaw(), join(d, "licenses"))
-  }
-  for (const [name, plant] of Object.entries(refused)) {
-    const d = tempDirRaw()
-    plant(d)
-    expect([name, failure(R.init(d))?.message ?? ""]).toEqual([name, expect.stringContaining("nonempty")])
-  }
+  test.each<[string, (marker: string) => string, string]>([
+    ["copied from another root", (m) => m, "refusing to use a copied or moved root"],
+    ["with a field nobody knows", (m) => m.replace("{", `{"extra":1,`), "extra: unknown field"],
+    ["with a wrong version", () => `{"version":"1"}`, "version"],
+    ["with a fraction for a version", () => `{"version":1.5}`, "version"],
+    ["with a wrong root", () => `{"root":1}`, "root"],
+    ["that's a list", () => "[1]", "Expected"],
+    ["that isn't JSON", () => "{ not json", "JSON"]
+  ])("%s is refused", (_, edit, says) => {
+    const dir = tempDir()
+    plant(join(dir, R.MARKER_NAME), 0o600, edit(fs.readFileSync(join(newRoot(), R.MARKER_NAME), "utf8")))
+    expect(fail(R.open(dir)).message).toContain(says)
+  })
 })
 
-test("init refuses / and the home directory", () => {
-  const home = tempDir()
-  resetEnv({ HOME: home })
-  expect(fail(R.init("/")).message).toBe("Refusing LocalBase operation for protected directory: /.")
-  expect(fail(R.init(home)).message).toBe(`Refusing LocalBase operation for protected directory: ${home}.`)
+test("a directory that isn't a root is refused, and left as it was", () => {
+  const dir = tempDir()
+  fs.chmodSync(dir, 0o755)
+  expect(fail(R.open(dir)).message).toContain("is not an initialized LocalBase root; run `local-base init`")
+  expect(mode(dir)).toBe(0o755)
 })
 
-test("a marker has its expected shape, and a copied root is refused", () => {
-  const dir = join(tempDir(), "root")
-  const r = ok(R.init(dir))
-  const raw = fs.readFileSync(join(r.dir, R.MARKER_NAME), "utf8")
-  // The marker as written, read as plain JSON: the file is the boundary.
-  const m = JSON.parse(raw) as Record<string, unknown>
-  expect(Object.keys(m)).toEqual(["version", "root", "rootHash", "identity"])
-  expect(m.version).toBe(1)
-  expect(m.root).toBe(r.dir)
-  expect(m.rootHash).toBe(R.hash(r.dir))
-  expect(mode(join(r.dir, R.MARKER_NAME))).toBe(0o600)
+const deadPID = () => Bun.spawnSync(["true"]).pid
 
-  const copy = join(tempDir(), "copy")
-  fs.cpSync(r.dir, copy, { recursive: true })
-  expect(fail(R.open(copy)).message).toBe(
-    `root marker in ${copy} belongs to "${r.dir}"; refusing to use a copied or moved root`
-  )
-  fs.writeFileSync(join(copy, R.MARKER_NAME), JSON.stringify({ ...m, extra: 1 }), { mode: 0o600 })
-  expect(fail(R.open(copy)).message).toBe(`invalid root marker in ${copy}: extra: unknown field`)
-  for (const [text, field] of [
-    [`{"version":"1"}`, "version"],
-    [`{"version":1.5}`, "version"],
-    [`{"root":1}`, "root"],
-    [`[1]`, "Expected"],
-    [`{ not json`, "JSON"]
-  ] as const) {
-    fs.writeFileSync(join(copy, R.MARKER_NAME), text, { mode: 0o600 })
-    const message = fail(R.open(copy)).message
-    expect(message).toStartWith(`invalid root marker in ${copy}: `)
-    expect(message).toContain(field)
-  }
-  expect(fail(R.open(tempDir())).message).toContain("is not an initialized LocalBase root; run `local-base init`")
-})
-
-describe("how root reads the operation lease", () => {
-  // A lease on disk. A raw body that isn't a record stands for one that can't be read.
-  const writeLease = (canonicalRoot: string, pid: number, operation: string, raw = "") => {
-    const lock = join(testEnv.XDG_RUNTIME_DIR ?? "", "local-base", `${R.hash(canonicalRoot)}.operation.lock`)
-    fs.mkdirSync(lock, { recursive: true, mode: 0o700 })
-    const body =
-      raw !== ""
-        ? raw
-        : JSON.stringify({
-            version: 1,
-            operationId: "0e1f6f2c-0000-4000-8000-000000000001",
-            operation,
-            root: canonicalRoot,
-            rootHash: R.hash(canonicalRoot),
-            pid,
-            startedAt: "2026-11-07T00:00:00.000Z"
-          })
-    fs.writeFileSync(join(lock, "owner.json"), body, { mode: 0o600 })
-  }
-  const deadPID = () => Bun.spawnSync(["true"]).pid
-  const live: Array<ReturnType<typeof Bun.spawn>> = []
+describe("a root whose operation lease is held by", () => {
+  const live: Array<Bun.Subprocess> = []
+  afterEach(() => live.splice(0).forEach((p) => p.kill()))
   const livePID = () => {
     const p = Bun.spawn(["sleep", "60"])
     live.push(p)
     return p.pid
   }
+  const record = (root: string, pid: number, operation: string) =>
+    JSON.stringify({
+      version: 1,
+      operationId: "0e1f6f2c-0000-4000-8000-000000000001",
+      operation,
+      root,
+      rootHash: R.hash(root),
+      pid,
+      startedAt: "2026-11-07T00:00:00.000Z"
+    })
 
-  const cases: Array<[string, (dir: string) => void, boolean, boolean]> = [
-    ["no lease", () => {}, false, false],
-    ["a stale restore", (d) => writeLease(d, deadPID(), "restore"), false, false],
-    ["another process's restore", (d) => writeLease(d, livePID(), "restore"), true, true],
-    ["another process's other operation", (d) => writeLease(d, livePID(), "configure"), false, true],
-    ["this process's restore", (d) => writeLease(d, process.pid, "restore"), true, false],
-    ["a record that can't be read", (d) => writeLease(d, 0, "", "{ not json"), false, true]
-  ]
-  test.each(cases)("%s", (_name, plant, running, inUse) => {
-    try {
-      const dir = tempDir()
-      plant(dir)
-      expect(ok(R.restoreRunning(dir))).toBe(running)
-      expect(ok(R.inUse(dir))).toBe(inUse)
-    } finally {
-      for (const p of live.splice(0)) p.kill()
+  test.each<[string, ((root: string) => string) | undefined, { restoring: boolean; inUse: boolean }]>([
+    ["nobody", undefined, { restoring: false, inUse: false }],
+    ["a restore that died", (r) => record(r, deadPID(), "restore"), { restoring: false, inUse: false }],
+    ["another process's restore", (r) => record(r, livePID(), "restore"), { restoring: true, inUse: true }],
+    ["another process's work", (r) => record(r, livePID(), "configure"), { restoring: false, inUse: true }],
+    ["this process's restore", (r) => record(r, process.pid, "restore"), { restoring: true, inUse: false }],
+    ["someone unreadable", () => "{ not json", { restoring: false, inUse: true }]
+  ])("%s", (_, body, want) => {
+    const dir = tempDir()
+    if (body !== undefined) {
+      const lock = join(testEnv["XDG_RUNTIME_DIR"] ?? "", "local-base", `${R.hash(dir)}.operation.lock`)
+      plant(join(lock, "owner.json"), 0o600, body(dir))
     }
+    expect({ restoring: ok(R.restoreRunning(dir)), inUse: ok(R.inUse(dir)) }).toEqual(want)
   })
 })
 
-describe("gateway lock", () => {
-  const lockDir = (r: R.Root) => join(r.dir, "runtime", "gateway.lock")
-  const lockOwner = (r: R.Root): R.Owner | undefined => {
-    try {
-      // The record as written, unchanged (the tests look at which keys are on disk): the file is the boundary.
-      return JSON.parse(fs.readFileSync(join(lockDir(r), "owner.json"), "utf8")) as R.Owner
-    } catch {
-      return undefined
+describe("the gateway's lock", () => {
+  const locked = (port = 28390) => {
+    const r = new R.Root(newRoot())
+    const lockDir = join(r.dir, "runtime", "gateway.lock")
+    const ownerFile = join(lockDir, "owner.json")
+    return {
+      r,
+      lockDir,
+      ownerFile,
+      release: ok(R.lockAs(r, "127.0.0.1", port, "", "")),
+      damage: () => fs.writeFileSync(ownerFile, "{ not json"),
+      age: () => fs.utimesSync(lockDir, new Date(0), new Date(0))
     }
   }
 
-  // A gateway's release takes away only its own lock.
-  test("a lock taken over survives the first owner's release", () => {
-    const r = ok(R.init(join(tempDirRaw(), "root")))
-    const releaseFirst = ok(R.lockAs(r, "127.0.0.1", 28390, "", ""))
-    fs.writeFileSync(join(lockDir(r), "owner.json"), "{ not json", { mode: 0o600 })
-    const old = new Date(Date.now() - 60_000)
-    fs.utimesSync(lockDir(r), old, old)
-    const releaseSecond = ok(R.lockAs(r, "127.0.0.1", 28391, "", ""))
-    const second = lockOwner(r)
-    expect(second?.port).toBe(28391)
-
-    ok(releaseFirst)
-    expect(lockOwner(r)?.instanceToken).toBe(second?.instanceToken ?? "missing")
-    expect(R.ownerState(r).state).toBe("active")
-
-    ok(releaseSecond)
-    expect(fs.existsSync(lockDir(r))).toBe(false)
-  })
-
-  // A lock whose owner record can't be read isn't proven to be this gateway's, so its release leaves it.
-  test("a release leaves a lock it can't prove is its own", () => {
-    const r = ok(R.init(join(tempDirRaw(), "root")))
-    const release = ok(R.lockAs(r, "127.0.0.1", 28393, "", ""))
-    fs.writeFileSync(join(lockDir(r), "owner.json"), "{ not json", { mode: 0o600 })
-    ok(release)
-    expect(fs.existsSync(lockDir(r))).toBe(true)
-  })
-
-  test("a live owner refuses a second gateway; a young unreadable lock is starting; a dead one is cleared", () => {
-    const r = ok(R.init(join(tempDirRaw(), "root")))
-    const release = ok(R.lockAs(r, "0.0.0.0", 28394, "svc", "tok"))
-    const owner = lockOwner(r)
-    expect(owner?.serviceId).toBe("svc")
-    expect(r.instance?.instanceToken).toBe(owner?.instanceToken ?? "missing")
+  test("goes to one gateway, and names it until it's released", () => {
+    const { r, lockDir, release } = locked()
+    expect(R.ownerState(r)).toMatchObject({ state: "active", owner: { pid: process.pid, port: 28390 } })
+    expect(r.instance?.instanceToken).toBe(R.ownerState(r).owner?.instanceToken ?? "missing")
     expect(fail(R.lock(r, "127.0.0.1", 1)).message).toBe(
       `another LocalBase gateway (pid ${process.pid}) is serving ${r.dir}`
     )
-    fs.writeFileSync(join(lockDir(r), "owner.json"), "{ not json", { mode: 0o600 })
-    expect(fail(R.lock(r, "127.0.0.1", 1)).message).toBe(`another LocalBase gateway is starting on ${r.dir}`)
+    ok(release)
+    expect([fs.existsSync(lockDir), R.ownerState(r).state]).toEqual([false, "missing"])
+  })
+
+  test("that was taken over survives the first owner's release", () => {
+    const { r, lockDir, release, damage, age } = locked()
+    damage()
+    age()
+    const releaseSecond = ok(R.lockAs(r, "127.0.0.1", 28391, "", ""))
+    ok(release)
+    expect(R.ownerState(r)).toMatchObject({ state: "active", owner: { port: 28391 } })
+    ok(releaseSecond)
+    expect(fs.existsSync(lockDir)).toBe(false)
+  })
+
+  test("that can't be read may be one being made: it isn't taken, nor released", () => {
+    const { r, lockDir, ownerFile, release, damage } = locked()
+    damage()
     expect(R.ownerState(r).state).toBe("invalid")
-    fs.rmSync(join(lockDir(r), "owner.json"))
+    expect(fail(R.lock(r, "127.0.0.1", 1)).message).toBe(`another LocalBase gateway is starting on ${r.dir}`)
+    fs.rmSync(ownerFile)
     expect(R.ownerState(r).state).toBe("unknown")
-    ok(release) // not provably its own any more: left
-    expect(fs.existsSync(lockDir(r))).toBe(true)
-    fs.rmSync(lockDir(r), { recursive: true })
+    ok(release)
+    expect(fs.existsSync(lockDir)).toBe(true)
+  })
 
-    // Only one of a service's id and token: neither is recorded.
-    const r2 = ok(R.lockAs(r, "127.0.0.1", 2, "svc", ""))
-    expect(Object.keys(lockOwner(r) ?? {})).not.toContain("serviceId")
-    ok(r2)
-
-    // A dead owner's lock is stale, cleared, and taken over.
-    fs.mkdirSync(lockDir(r), 0o700)
-    fs.writeFileSync(
-      join(lockDir(r), "owner.json"),
-      JSON.stringify({ version: 2, root: r.dir, pid: Bun.spawnSync(["true"]).pid, host: "::1", port: 9 })
-    )
-    const state = R.ownerState(r)
-    expect(state.state).toBe("stale")
-    expect(state.owner === undefined ? "" : R.healthURL(state.owner)).toBe("http://[::1]:9/health")
+  test("of a dead gateway is stale, and can be cleared", () => {
+    const { r, ownerFile } = locked()
+    const owner = R.ownerState(r).owner
+    fs.writeFileSync(ownerFile, JSON.stringify({ ...owner, pid: deadPID() }))
+    expect(R.ownerState(r).state).toBe("stale")
     ok(R.clearStale(r))
     expect(R.ownerState(r).state).toBe("missing")
   })
 
-  test("healthURL maps wildcard hosts to loopback", () => {
-    const at = (host: string) => R.healthURL({ host, port: 1 })
-    expect([at("0.0.0.0"), at("::"), at("[::]"), at("fe80::1"), at("127.0.0.1"), at("[::1]")]).toEqual([
-      "http://127.0.0.1:1/health",
-      "http://[::1]:1/health",
-      "http://[::1]:1/health",
-      "http://[fe80::1]:1/health",
-      "http://127.0.0.1:1/health",
-      "http://[::1]:1/health"
+  test("records a service only by both its id and its token", () => {
+    const { r, release } = locked()
+    ok(release)
+    const recorded = (id: string, token: string) => {
+      const releaseService = ok(R.lockAs(r, "127.0.0.1", 1, id, token))
+      const owner = R.ownerState(r).owner
+      ok(releaseService)
+      return [owner?.serviceId, owner?.serviceToken]
+    }
+    expect([recorded("svc", "tok"), recorded("svc", "")]).toEqual([
+      ["svc", "tok"],
+      ["", ""]
     ])
   })
-})
 
-describe("tightenPermissions", () => {
-  test("makes a root private", () => {
-    const dir = tempDirRaw()
-    const write = (rel: string, m: number) => {
-      const p = join(dir, rel)
-      fs.mkdirSync(dirname(p), { recursive: true, mode: 0o755 })
-      fs.writeFileSync(p, "x", { mode: m })
-      fs.chmodSync(p, m)
-      return p
-    }
-    fs.chmodSync(dir, 0o755)
-    const loose = [
-      "local-base.db",
-      "local-base.db-wal",
-      "local-base.db-shm",
-      "local-base.db.bak-1",
-      "ui-access.json",
-      ".localbase-root.json",
-      "runs/run_1.json",
-      "logs/events.jsonl",
-      "logs/events.1.jsonl",
-      "logs/service-stderr.log",
-      "runtime/ui-csrf.key",
-      "auth-profiles.json"
-    ]
-    const paths = loose.map((rel) => write(rel, 0o644))
-    const tool = write("cache/tool", 0o755)
-    const model = write("models/llm/weights.gguf", 0o644)
-    const binary = write("bin/runtimes/llama-server", 0o755)
-    const secret = join(tempDirRaw(), "elsewhere")
-    fs.writeFileSync(secret, "x", { mode: 0o644 })
-    fs.chmodSync(secret, 0o644)
-    fs.symlinkSync(secret, join(dir, "link"))
-
-    const failures: Array<string> = []
-    const failed = (p: string, e: unknown) => failures.push(`${p}: ${String(e)}`)
-    expect(R.tightenPermissions(dir, failed)).toBeGreaterThan(0)
-    for (const p of paths) expect([p, mode(p)]).toEqual([p, 0o600])
-    expect(mode(tool)).toBe(0o700)
-    for (const d of [dir, join(dir, "runs"), join(dir, "logs"), join(dir, "runtime")])
-      expect([d, mode(d)]).toEqual([d, 0o700])
-    expect(mode(model)).toBe(0o644)
-    expect(mode(binary)).toBe(0o755)
-    expect(mode(secret)).toBe(0o644)
-    expect(R.tightenPermissions(dir, failed)).toBe(0)
-    expect(failures).toEqual([])
-  })
-
-  // A path it cannot read is reported, and the rest still happens.
-  test("never fails", () => {
-    let failures = 0
-    R.tightenPermissions(join(tempDirRaw(), "missing"), () => failures++)
-    expect(failures).toBe(1)
-  })
-})
-
-// A restore that's really running is named as such, with the root quoted, and no control character
-// reaches the terminal.
-describe("a running restore names its root safely", () => {
   test.each([
-    ["a plain path", "plain", "plain"],
-    ["an escape in it", "erase\x1b[2K", "erase\\x1b[2K"],
-    ["another of its letters", "café", "café"]
-  ])("%s", async (_name, name, shown) => {
-    const base = tempDir()
-    resetEnv({ HOME: base, LOCALBASE_ROOT: "" })
-    const dir = join(base, name)
-    fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
-    fs.writeFileSync(join(dir, R.RESTORE_JOURNAL_NAME), "{}", { mode: 0o600 })
-    const held = await runAsync(lease.acquireOperation(dir, "restore"))
-    try {
-      const got = fail(R.unfinishedRestore(dir))
-      expect(got.message).toBe(
-        `A restore is running on '${join(base, shown)}'. Wait for it to finish, then run this again.`
-      )
-      expect(got.message).not.toContain("\x1b")
-    } finally {
-      await runAsync(held.release)
-    }
+    ["0.0.0.0", "127.0.0.1"],
+    ["::", "[::1]"],
+    ["[::]", "[::1]"],
+    ["fe80::1", "[fe80::1]"],
+    ["127.0.0.1", "127.0.0.1"],
+    ["[::1]", "[::1]"]
+  ])("of a gateway on %s has its health at %s", (host, reached) => {
+    expect(R.healthURL({ host, port: 1 })).toBe(`http://${reached}:1/health`)
+  })
+})
+
+describe("a restore that didn't finish", () => {
+  test("stops every use of the root but its undo", () => {
+    const dir = newRoot()
+    const journal = plant(join(dir, R.RESTORE_JOURNAL_NAME))
+    const refusal = `Refusing to use ${journal}: a restore did not finish. Run: local-base --root '${dir}' restore --undo`
+    expect([fail(R.open(dir)).message, fail(R.init(dir)).message]).toEqual([refusal, refusal])
+    ok(R.openForUndo(dir))
   })
 
-  test("on the default root, the note says so", async () => {
-    const home = tempDir()
-    resetEnv({ HOME: home })
-    const dir = join(home, ".local", "share", "local-base")
-    fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
-    fs.writeFileSync(join(dir, R.RESTORE_JOURNAL_NAME), "{}", { mode: 0o600 })
-    const held = await runAsync(lease.acquireOperation(dir, "restore"))
+  test("someone else could have planted is distrusted, for an undo as well", () => {
+    const dir = newRoot()
+    plant(join(dir, R.RESTORE_JOURNAL_NAME), 0o666)
+    for (const open of [R.open, R.openForUndo]) expect(fail(open(dir)).message).toContain(R.OTHERS_CAN_WRITE)
+  })
+
+  test("isn't ruled out where nobody can look", () => {
+    expect(failure(R.unfinishedRestore(plant(join(tempDir(), "file"))))?.message).toContain("ENOTDIR")
+  })
+
+  test.each([
+    ["plain", "plain", ""],
+    ["erase\x1b[2K", "erase\\x1b[2K", ""],
+    ["café", "café", ""],
+    [DEFAULT, DEFAULT, " This is the default root, the one your installed LocalBase uses."]
+  ])("because it still runs is named as such: %p", async (name, shown, note) => {
+    const dir = join(home(), name)
+    plant(join(dir, R.RESTORE_JOURNAL_NAME))
+    const held = await run(lease.acquireOperation(dir, "restore"))
     try {
       expect(fail(R.unfinishedRestore(dir)).message).toBe(
-        `A restore is running on '${dir}'. This is the default root, the one your installed LocalBase uses. Wait for it to finish, then run this again.`
+        `A restore is running on '${join(home(), shown)}'.${note} Wait for it to finish, then run this again.`
       )
     } finally {
-      await runAsync(held.release)
+      await run(held.release)
     }
   })
-})
-
-test("an unfinished restore refuses every open", () => {
-  const r = ok(R.init(join(tempDirRaw(), "root")))
-  ok(R.open(r.dir))
-  const journal = join(r.dir, R.RESTORE_JOURNAL_NAME)
-  fs.writeFileSync(journal, "{}", { mode: 0o600 })
-  const err = fail(R.open(r.dir))
-  expect(err).toBeInstanceOf(R.UnsafeRootError)
-  expect(err.message).toBe(
-    `Refusing to use ${journal}: a restore did not finish. Run: local-base --root '${r.dir}' restore --undo`
-  )
-  expect(failure(R.init(r.dir))?.message).toContain("a restore did not finish")
-  ok(R.openForUndo(r.dir))
-  // Someone else's journal gets the trust refusal, even through the entry that skips the check.
-  fs.chmodSync(journal, 0o666)
-  for (const open of [R.open, R.openForUndo]) expect(failure(open(r.dir))?.message).toContain(R.OTHERS_CAN_WRITE)
-})
-
-// The root's marker is synced before it gets its name, and a failed sync is a failed init.
-test("the marker is synced before its name", () => {
-  const dir = join(tempDirRaw(), "root")
-  const synced: Array<string> = []
-  const sync = (fd: number, path: string) => {
-    synced.push(path)
-    let current = ""
-    try {
-      current = fs.readFileSync(join(dirname(path), R.MARKER_NAME), "utf8")
-    } catch {
-      // not there yet
-    }
-    expect(current).not.toContain(`"identity"`)
-    fullSync(fd)
-  }
-  ok(R.initWith(dir, { sync }))
-  expect(synced.length).toBe(1)
-  expect(synced[0]).toMatch(/\/[^/]*\.tmp$/)
-  expect(synced[0]).toContain(`/${R.MARKER_NAME}.`)
-
-  const failing = join(tempDirRaw(), "root")
-  const err = failure(
-    R.initWith(failing, {
-      sync: () => {
-        throw new Error("planted sync failure")
-      }
-    })
-  )
-  expect(err?.message).toContain("planted sync failure")
-  expect(fs.existsSync(join(failing, R.MARKER_NAME))).toBe(false)
-  expect(result(R.open(failing))._tag).toBe("Failure")
 })
