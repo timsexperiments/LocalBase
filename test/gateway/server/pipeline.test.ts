@@ -90,6 +90,17 @@ test("OPTIONS is refused before any handler, and logged under its route", async 
   expect(lines).toContainEqual(["/v1/models", 403])
 })
 
+test.each([
+  ["/\\evil.example//", "/%5Cevil.example/"],
+  ["//evil.example//", "/evil.example/"],
+  ["/v1//models?next=\\evil", "/v1/models?next=%5Cevil"],
+  ["/v1//models/a%2Fb", "/v1/models/a%2Fb"]
+])("%s is redirected within this gateway", async (target, location) => {
+  const g = await newGateway()
+  const r = await raw(g.listening.port, "GET", target)
+  expect([r.status, r.headers.get("location")]).toEqual([301, location])
+})
+
 test("a guarded handler is reached by no method without a credential", async () => {
   const g = await newGateway()
   let reached = 0

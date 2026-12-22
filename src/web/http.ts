@@ -228,12 +228,14 @@ export const cleanPath = (p: string): string => {
 }
 
 /**
- * Redirects to a path of this server. Characters a path can't hold are escaped, so that a browser
+ * A path of this server as a Location. Characters a path can't hold are escaped, so that a browser
  * can't read a backslash or a control character as the start of another host.
  */
+export const locationOf = (target: string): string =>
+  target.replace(/[^A-Za-z0-9\-_.~!$&'()*+,/:;=?@%#]+/g, encodeURIComponent)
+
 export const redirect = (w: Res, target: string, status: number): void => {
-  const location = target.replace(/[^A-Za-z0-9\-_.~!$&'()*+,/:;=?@%#]+/g, encodeURIComponent)
-  w.headers.set("Location", location)
+  w.headers.set("Location", locationOf(target))
   w.writeHeader(status)
 }
 

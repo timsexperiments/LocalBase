@@ -7,7 +7,7 @@
  * and a subtree root asked for without its slash, are redirected with 301.
  */
 import { pathUnescapeBytes } from "../obs/url.ts"
-import { cleanPath as pathClean } from "../web/http.ts"
+import { cleanPath as pathClean, locationOf } from "../web/http.ts"
 
 /** What the mux made of a request: the pattern it matched ("" for none), or a redirect. */
 export type Match<H> =
@@ -172,11 +172,12 @@ const htmlEscape = (s: string): string =>
     c === "&" ? "&amp;" : c === "<" ? "&lt;" : c === ">" ? "&gt;" : c === '"' ? "&#34;" : "&#39;"
   )
 
-/** A 301 to location: its headers and body for this method. */
+/** A 301 to a path of this gateway: its headers and body for this method. */
 export const redirectAnswer = (
   method: string,
-  location: string
+  target: string
 ): { readonly status: number; readonly headers: Record<string, string>; readonly body: string } => {
+  const location = locationOf(target)
   const headers: Record<string, string> = { location }
   if (method === "GET" || method === "HEAD") headers["content-type"] = "text/html; charset=utf-8"
   return {
