@@ -5,6 +5,7 @@
  * and the context budget a /v1/models entry explains. Pure: the caller reads the GGUF geometry.
  */
 import { join } from "node:path"
+import { catalogGeometry } from "../catalog/geometry.ts"
 import { type Spec, isDecision, isEmbedding, primary, projector, totalArtifactBytes } from "../catalog/spec.ts"
 import { usesReferenceMeasurements } from "../catalog/spec.ts"
 import { type Geometry, kvCacheBytes, readGeometrySync } from "../gguf/gguf.ts"
@@ -304,12 +305,16 @@ const contextBudget = (input: BudgetInput): ContextBudget => {
   return b
 }
 
+/** From the file, or for a catalog model that isn't downloaded, what its file is known to hold. */
+const headerGeometry = (modelPath: string, spec: Spec | undefined): Geometry | undefined =>
+  readGeometrySync(modelPath) ?? (spec === undefined || fileExists(modelPath) ? undefined : catalogGeometry(spec))
+
 export const planLLM = (input: PlanInput): LLMPlan | RuntimeError => {
   const spec = input.spec
   const cfg = input.config
   const ctxOverride = input.ctxOverride ?? 0
   const { modelPath, artifactBytes, embedding, decision, pooling, projectorPath } = modelFacts(input)
-  const geometry = input.geometry ?? (input.readHeader === true ? readGeometrySync(modelPath) : undefined)
+  const geometry = input.geometry ?? (input.readHeader === true ? headerGeometry(modelPath, spec) : undefined)
 
   // Context: override > explicit ceiling > min(recommended, ceiling).
   let recommended = recommendedContext(spec, input.memoryGB)

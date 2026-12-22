@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { expect, test } from "bun:test"
 import { Effect } from "effect"
+import { builtInCatalog } from "../../src/catalog/catalog.ts"
+import { catalogGeometry } from "../../src/catalog/geometry.ts"
 import { loadWithFormer } from "../catalog/former.ts"
 import type { Geometry } from "../../src/gguf/gguf.ts"
 import { CPU, type Plan as Placement, UNIFIED, AUTO } from "../../src/placement/placement.ts"
@@ -280,6 +282,22 @@ const placement = (p: Partial<Placement>): Placement => ({
   note: "",
   hostExperts: [],
   ...p
+})
+
+test.each(
+  builtInCatalog()
+    .models.filter((m) => m.kind === "llm")
+    .map((m) => [m.modelId, m] as const)
+)("%s needs the same memory before and after it is downloaded", (modelId, spec) => {
+  const geometry = catalogGeometry(spec)
+  expect(geometry).toBeDefined()
+  const config = { ...emptyConfig(), ctxSize: 131072, parallel: "auto" }
+  const input = { config, spec, modelId, modelsDir: "/absent", memoryGB: 64, port: 1, readHeader: true }
+  const before = planLLM(input)
+  const after = planLLM({ ...input, geometry })
+  expect(before).not.toBeInstanceOf(Error)
+  expect((before as LLMPlan).demand).toEqual((after as LLMPlan).demand)
+  expect((before as LLMPlan).demand.confidence).not.toBe("estimated")
 })
 
 test("automatic placement on a mac adds no log level", () => {
