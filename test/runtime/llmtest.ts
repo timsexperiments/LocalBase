@@ -113,8 +113,8 @@ export const newTestLLM = async (
   const store = await Effect.runPromise(Store.open(join(dir, "local-base.db")))
   const cfg = {
     ...emptyConfig(),
-    host: "127.0.0.1",
-    port: await freePort(),
+    llmHost: "127.0.0.1",
+    llmPort: await freePort(),
     ctxSize: 8192,
     ctxMode: "auto",
     parallel: "1",

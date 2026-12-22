@@ -4,9 +4,10 @@
  * Where a root is, and its canonical path: `--root`, else `$LOCALBASE_ROOT`, else `~/.local/share/local-base`,
  * with symlinks resolved through the deepest existing ancestor.
  */
-import { Config, Data, Effect } from "effect"
+import { Data, Effect } from "effect"
 import * as fs from "node:fs"
 import { basename, isAbsolute, join, normalize, parse, sep } from "node:path"
+import { environment, platformVariable, valueOf } from "../conf/environment.ts"
 import * as lease from "../lease/lease.ts"
 import { FileSystemError } from "../safefile/safefile.ts"
 import { quoted } from "../termsafe/termsafe.ts"
@@ -14,14 +15,12 @@ import { quoted } from "../termsafe/termsafe.ts"
 /** A root that can't be used, for a reason other than trust ({@link UnsafeRootError}). */
 export class RootError extends Data.TaggedError("RootError")<{ readonly message: string }> {}
 
-const env = (name: string): Effect.Effect<string> => Config.String(name).pipe(Effect.orElseSucceed(() => ""))
-
 /** The user profile on Windows, $HOME elsewhere, or "" when it is unset. */
-export const home: Effect.Effect<string> = env(process.platform === "win32" ? "USERPROFILE" : "HOME")
+export const home: Effect.Effect<string> = platformVariable(process.platform === "win32" ? "USERPROFILE" : "HOME")
 
 /** Use the non-roaming app data directory on Windows and ~/.local/share/local-base on Unix. */
 export const defaultRoot: Effect.Effect<string> = Effect.map(
-  process.platform === "win32" ? env("LOCALAPPDATA") : home,
+  process.platform === "win32" ? platformVariable("LOCALAPPDATA") : home,
   (h) =>
     h === ""
       ? ""
@@ -34,7 +33,7 @@ export const defaultRoot: Effect.Effect<string> = Effect.map(
 export const resolve = (flagValue: string): Effect.Effect<string> =>
   flagValue !== ""
     ? Effect.succeed(flagValue)
-    : Effect.flatMap(env("LOCALBASE_ROOT"), (v) => (v !== "" ? Effect.succeed(v) : defaultRoot))
+    : Effect.flatMap(valueOf(environment.root), (v) => (v !== "" ? Effect.succeed(v) : defaultRoot))
 
 /** sha256 of the canonical path; it names the service unit, and the root's operation lease. */
 export const hash = lease.hash

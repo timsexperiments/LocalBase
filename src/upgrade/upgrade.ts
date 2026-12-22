@@ -6,9 +6,10 @@
  * written over the running binary: it is replaced by a rename, and the old file is kept for rollback.
  */
 import releaseKeys from "../../assets/release-keys.json" with { type: "json" }
-import { Config, Data, Duration, Effect, Option, Stream } from "effect"
+import { Data, Duration, Effect, Option, Stream } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { createHash, createPublicKey, verify } from "node:crypto"
+import { environment, valueOf } from "../conf/environment.ts"
 import { replaceWindows } from "../windows/replace.ts"
 import * as fs from "node:fs"
 import { join } from "node:path"
@@ -179,8 +180,8 @@ export interface Source {
 
 /** The default source with the environment's overrides. */
 export const defaultSource = Effect.gen(function* () {
-  const files = yield* Config.String("LOCALBASE_RELEASE_URL").pipe(Config.withDefault(""))
-  const api = yield* Config.String("LOCALBASE_RELEASE_API_URL").pipe(Config.withDefault(""))
+  const files = yield* valueOf(environment.releaseUrl)
+  const api = yield* valueOf(environment.releaseApiUrl)
   return {
     api: api !== "" ? api : DEFAULT_API,
     files: files !== "" ? files.replace(/\/$/, "") : DEFAULT_FILES

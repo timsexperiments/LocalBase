@@ -66,6 +66,8 @@ export interface Deps {
     | undefined
   /** Lists stored custom voices. */
   readonly voices?: (() => Effect.Effect<ReadonlyArray<Voice>, unknown>) | undefined
+  /** LOCALBASE_COMPUTER_NAME, which wins over the saved name. */
+  readonly computerName?: string | undefined
   /** Where the gateway listens, for Connect's address. */
   readonly listenAddr?: (() => string) | undefined
   /** Receives audit events and what an import warns of. */
@@ -438,7 +440,7 @@ export class UI {
   }
 
   memory(h: HostReading) {
-    return memoryView(h, this.d.llm?.snapshot().state ?? "")
+    return memoryView(h, this.d.llm?.snapshot().state ?? "", this.d.computerName ?? "")
   }
 
   /** The host-and-memory strip; undefined for someone who can't read it. */

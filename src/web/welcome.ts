@@ -360,4 +360,4 @@ export const welcomeProgress = Effect.fn("web.welcomeProgress")(function* (u: UI
 })
 
 /** This computer's name, on its own. */
-const nameOfHost = (u: UI, r: Req) => Effect.map(u.readHost(r), (h) => hostName(h))
+const nameOfHost = (u: UI, r: Req) => Effect.map(u.readHost(r), (h) => hostName(u.d.computerName ?? "", h))

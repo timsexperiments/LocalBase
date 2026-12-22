@@ -27,22 +27,22 @@ const box = sandbox()
 describe("upgrade", () => {
   const uses = (...kinds: Array<string>) => Object.fromEntries(kinds.map((k) => [k, ["some-" + k + "-model"]]))
   const every = { llm: "m", stt: "m", tts: "m", image: "m", video: "m" }
-  const active = { ...emptyConfig(), port: 18000, sttPort: 18001, active: every }
+  const active = { ...emptyConfig(), llmPort: 18000, sttPort: 18001, active: every }
   test.each([
     [
       "selected kinds and serve's flags",
-      { ...emptyConfig(), port: 18000, sttPort: 18080, selected: uses("llm", "stt", "tts", "image", "video") },
+      { ...emptyConfig(), llmPort: 18000, sttPort: 18080, selected: uses("llm", "stt", "tts", "image", "video") },
       ["--root", "/r", "serve", "--tts-port", "28003", "--image-port", "28004"],
       [8091, 18000, 18080, 28003, 28004]
     ],
     // Another root's media backend must not read as a survivor of this one.
     [
       "no media model, no media ports",
-      { ...emptyConfig(), port: 29501, sttPort: 29502, selected: uses("llm") },
+      { ...emptyConfig(), llmPort: 29501, sttPort: 29502, selected: uses("llm") },
       ["serve"],
       [29501]
     ],
-    ["active without selected", { ...emptyConfig(), port: 18000, active: { tts: "voice" } }, [], [8092]],
+    ["active without selected", { ...emptyConfig(), llmPort: 18000, active: { tts: "voice" } }, [], [8092]],
     ["the defaults", active, ["serve"], [8090, 8091, 8092, 18000, 18001]],
     [
       "--x-port in either form",

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** The pieces `serve` is composed from. Whole runs are in serve.test.ts and test/gateway.test.ts. */
 import { describe, expect, test } from "bun:test"
-import { Effect, ConfigProvider, Exit, Fiber } from "effect"
+import { ConfigProvider, Effect, Fiber } from "effect"
 import * as fs from "node:fs"
 import { dirname, join, relative, resolve } from "node:path"
 import { openFileLimit } from "../../src/gateway/filelimit.ts"
@@ -10,7 +10,6 @@ import { startRefusalPath } from "../../src/obs/rootfiles.ts"
 import {
   connectionLimits,
   firstRunLinkAllowed,
-  LAB_STOP_STUCK_ENV,
   labStopStuck,
   ListenerFailed,
   preflight,
@@ -94,16 +93,16 @@ test("a service-managed gateway never prints a link", () => {
 
 test("running overrides are the environment and the flag", () => {
   const apply = (env: Record<string, string>, llmHost: string) => {
-    const c = { ...emptyConfig(), host: "saved.example", port: 1 }
+    const c = { ...emptyConfig(), llmHost: "saved.example", llmPort: 1 }
     const provider = ConfigProvider.layer(ConfigProvider.fromEnv({ env }))
     Effect.runSync(runningOverrides(llmHost)(c).pipe(Effect.provide(provider)))
-    return [c.host, c.port]
+    return [c.llmHost, c.llmPort]
   }
-  const env = { LOCALBASE_HOST: "from-env.example", LOCALBASE_PORT: "25401" }
+  const env = { LOCALBASE_LLM_HOST: "from-env.example", LOCALBASE_LLM_PORT: "25401" }
   expect(apply(env, "")).toEqual(["from-env.example", 25401])
   expect(apply(env, "from-flag.example")).toEqual(["from-flag.example", 25401])
   // An environment that changed since startup is logged, and leaves the saved value.
-  expect(apply({ LOCALBASE_PORT: "many" }, "from-flag.example")).toEqual(["from-flag.example", 1])
+  expect(apply({ LOCALBASE_LLM_PORT: "many" }, "from-flag.example")).toEqual(["from-flag.example", 1])
 })
 
 test("the sign-in pages link the app's style sheet", async () => {
@@ -161,17 +160,14 @@ test("a stop goes in order, and the gateway closes last", async () => {
 })
 
 test("a stop is stuck only in a development build with LOCALBASE_LAB_STOP_STUCK set", async () => {
-  const saved = process.env[LAB_STOP_STUCK_ENV]
-  try {
-    delete process.env[LAB_STOP_STUCK_ENV]
-    expect(Exit.isSuccess(await Effect.runPromiseExit(labStopStuck))).toBe(true)
-    process.env[LAB_STOP_STUCK_ENV] = "1"
-    const stuck = await Effect.runPromise(Effect.timeoutOption(labStopStuck, "50 millis"))
-    expect(stuck._tag).toBe(releaseBuild() ? "Some" : "None")
-  } finally {
-    if (saved === undefined) delete process.env[LAB_STOP_STUCK_ENV]
-    else process.env[LAB_STOP_STUCK_ENV] = saved
-  }
+  const stopWith = (env: Record<string, string>) =>
+    labStopStuck.pipe(
+      Effect.timeoutOption("50 millis"),
+      Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env }))),
+      Effect.runPromise
+    )
+  expect((await stopWith({}))._tag).toBe("Some")
+  expect((await stopWith({ LOCALBASE_LAB_STOP_STUCK: "1" }))._tag).toBe(releaseBuild() ? "Some" : "None")
 })
 
 // Closing any descriptor on the database drops the process's locks on it, and the gateway's lock is

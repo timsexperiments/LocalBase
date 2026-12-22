@@ -1,10 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * The LocalBase data directory: `--root`, else `$LOCALBASE_ROOT`, else
- * `~/.local/share/local-base`.
- */
-import { homedir } from "node:os"
+/** Where a data directory keeps its files. */
 import { join, resolve } from "node:path"
 
 export interface RootPaths {
@@ -15,8 +11,8 @@ export interface RootPaths {
   readonly llmModels: string
 }
 
-export const resolveRoot = (flag: string | undefined, env: NodeJS.ProcessEnv = process.env): RootPaths => {
-  const root = resolve(flag ?? env.LOCALBASE_ROOT ?? join(homedir(), ".local", "share", "local-base"))
+export const rootPaths = (dir: string): RootPaths => {
+  const root = resolve(dir)
   return {
     root,
     database: join(root, "local-base.db"),

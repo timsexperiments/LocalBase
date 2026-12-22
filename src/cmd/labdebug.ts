@@ -4,8 +4,6 @@ import { heapStats } from "bun:jsc"
 import type { Supervisor } from "effect"
 import { readdirSync } from "node:fs"
 
-export const LAB_DEBUG_ENV = "LOCALBASE_LAB_DEBUG_ADDR"
-
 /** Open descriptors, or -1 where they can't be read. */
 const openFiles = (): number => {
   try {
@@ -66,11 +64,10 @@ export interface LabDebug {
 
 /** A listener that can't start says so on stderr, and the command carries on. */
 export const startLabDebug = (
-  addr: string | undefined,
-  release: boolean,
+  addr: string,
   warn: (line: string) => void = (line) => process.stderr.write(line + "\n")
 ): LabDebug | undefined => {
-  if (release || addr === undefined || addr === "") return undefined
+  if (addr === "") return undefined
   const at = splitAddr(addr)
   if (at === undefined) {
     warn(`lab debug listener: listen tcp: address ${addr}: missing port in address`)

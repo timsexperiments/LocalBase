@@ -4,6 +4,7 @@
 import { Effect } from "effect"
 import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
+import { environment, secretOf, valueOf } from "../conf/environment.ts"
 import { DEFAULT_KEY_SCOPES } from "../auth/auth.ts"
 import { publicKey } from "../auth/keys.ts"
 import { builtInCatalog } from "../catalog/catalog.ts"
@@ -13,7 +14,8 @@ import { InvalidError, publicConfig, summary } from "../conf/conf.ts"
 import { type Input, mergeInput, notBuiltIn, toggleChanged } from "../conf/input.ts"
 import { type Overrides, parseOverrides } from "../conf/overrides.ts"
 import * as lease from "../lease/lease.ts"
-import { resolveOtel } from "../obs/otelresolve.ts"
+import { resolveOtelWithEnvironment } from "../obs/otelresolve.ts"
+import { joinHostPort } from "../shared/address.ts"
 import * as root from "../root/root.ts"
 import { isNotExist } from "../safefile/safefile.ts"
 import * as Store from "../store/store.ts"
@@ -34,8 +36,10 @@ export const configureCommand = (): Cmd => ({
   options: [
     { name: "defaults", bool: true, help: "Use saved or default settings" },
     opt("config", "<file>", "Load TOML configuration overrides"),
-    opt("host", "<host>", "LLM host"),
-    opt("port", "<port>", "LLM port"),
+    opt("host", "<host>", "Gateway host; applies on restart"),
+    opt("port", "<port>", "Gateway port; applies on restart"),
+    opt("llm-host", "<host>", "Chat runtime host"),
+    opt("llm-port", "<port>", "Chat runtime port"),
     opt("ctx-size", "<tokens>", "LLM context limit ceiling"),
     opt(
       "ctx-mode",
@@ -72,8 +76,8 @@ export const configureCommand = (): Cmd => ({
     opt("otel-endpoint", "<url>", "OTLP/HTTP base endpoint; empty disables export"),
     opt("otel-headers", "<key=value,...>", "OTLP exporter headers"),
     opt("otel-sample-ratio", "<0-100>", "Percentage of root traces to sample"),
-    opt("stt-host", "<host>", "STT host"),
-    opt("stt-port", "<port>", "STT port"),
+    opt("stt-host", "<host>", "Transcription runtime host"),
+    opt("stt-port", "<port>", "Transcription runtime port"),
     opt("llm-models", "<id,...>", "Selected LLM model IDs"),
     opt("stt-models", "<id,...>", "Selected STT model IDs; use an empty value to disable"),
     opt("tts-models", "<id,...>", "Selected TTS model IDs; use an empty value to disable"),
@@ -134,7 +138,7 @@ const settingsOf = (c: Ctx) =>
 const prepare = (c: Ctx) =>
   Effect.gen(function* () {
     const overrides = c.has("config") ? yield* loadOverrides(c.string("config")) : undefined
-    if (overrides?.root !== undefined && c.global.root === "" && (process.env["LOCALBASE_ROOT"] ?? "") === "") {
+    if (overrides?.root !== undefined && c.global.root === "" && (yield* valueOf(environment.root)) === "") {
       c.global.root = overrides.root
     }
     const builtIn = builtInCatalog()
@@ -175,8 +179,10 @@ const saveConfigured = (e: Env, cfg: Store.Config, settings: ReadonlyArray<Setti
 
 const configure = (c: Ctx, e: Env, overrides: Overrides | undefined, existingRoot: boolean) =>
   Effect.gen(function* () {
-    const cfg = Store.cloneConfig(e.config)
-    const merged = mergeInput(cfg, configureInputOf(c, existingRoot, memoryGB(e)), overrides, e.catalog)
+    const before = e.config
+    const cfg = Store.cloneConfig(before)
+    const input = configureInputOf(c, existingRoot, memoryGB(e), yield* secretOf(environment.hfToken))
+    const merged = mergeInput(cfg, input, overrides, e.catalog)
     for (const w of merged.warnings) c.error`${w}`
     if (merged.error !== undefined) return yield* Effect.fail(inputError(merged.error))
     const changed = yield* saveConfigured(e, cfg, yield* settingsOf(c))
@@ -185,13 +191,14 @@ const configure = (c: Ctx, e: Env, overrides: Overrides | undefined, existingRoo
       yield* e.audit.change("config", "set-setting", "setting", s.key, ["setting", s.key], ["value", s.value])
     }
     c.info`Saved configuration to ${cfg.root}/local-base.db`
+    if (cfg.gatewayHost !== before.gatewayHost || cfg.gatewayPort !== before.gatewayPort) {
+      c.info`The gateway listens on ${joinHostPort(cfg.gatewayHost, cfg.gatewayPort)} from its next start.`
+    }
     for (const k of KINDS) {
       const ids = cfg.selected[k] ?? []
       if (ids.length > 0) c.info`Selected ${KIND_LABEL[k] ?? k} models: ${ids.join(", ")}`
     }
-    const telemetry = yield* Effect.fromResult(
-      resolveOtel(cfg.otelEndpoint, cfg.otelHeaders, cfg.otelSampleRatio, (n) => process.env[n])
-    )
+    const telemetry = yield* resolveOtelWithEnvironment(cfg.otelEndpoint, cfg.otelHeaders, cfg.otelSampleRatio)
     const createdKey = yield* createInitialKey(c, e)
     return { configuration: publicConfig(cfg, telemetry), ...(createdKey === undefined ? {} : { createdKey }) }
   })
@@ -215,7 +222,7 @@ const createInitialKey = (c: Ctx, e: Env) =>
   })
 
 /** What configure was given on the command line. */
-const configureInputOf = (c: Ctx, existingRoot: boolean, memGB: number): Input => {
+const configureInputOf = (c: Ctx, existingRoot: boolean, memGB: number, hfTokenEnv: string): Input => {
   const given = (name: string): string | undefined => (c.has(name) ? c.string(name) : undefined)
   const models: Record<string, ReadonlyArray<string>> = {}
   const active: Record<string, string | undefined> = {}
@@ -227,19 +234,21 @@ const configureInputOf = (c: Ctx, existingRoot: boolean, memGB: number): Input =
     models,
     active,
     defaultLlms: c.has("default-llm-models") ? splitList(c.string("default-llm-models")) : undefined,
-    host: given("host"),
+    gatewayHost: given("host"),
+    llmHost: given("llm-host"),
     sttHost: given("stt-host"),
     ctxMode: given("ctx-mode"),
     otelEndpoint: given("otel-endpoint"),
     otelHeaders: given("otel-headers"),
     parallel: given("parallel"),
     hfToken: given("hf-token"),
-    port: given("port"),
+    gatewayPort: given("port"),
+    llmPort: given("llm-port"),
     sttPort: given("stt-port"),
     ctxSize: given("ctx-size"),
     otelSampleRatio: given("otel-sample-ratio"),
     existingRoot,
-    hfTokenEnv: process.env["HF_TOKEN"] ?? "",
+    hfTokenEnv,
     memoryGB: memGB
   }
 }

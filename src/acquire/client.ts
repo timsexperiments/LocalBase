@@ -5,10 +5,11 @@
  * redirect to another origin cannot carry them; every hop kept to the network policy; HTTPS never
  * redirected to plain HTTP; extra trust anchors from LOCALBASE_DOWNLOAD_CA_FILE.
  */
-import { Config, Data, Effect } from "effect"
+import { Data, Effect } from "effect"
 import * as fs from "node:fs"
 import * as https from "node:https"
 import * as tls from "node:tls"
+import { environment, valueOf } from "../conf/environment.ts"
 import { idleFetch } from "../idle/idle.ts"
 import { type Agents, KEEPALIVE_MS, makeAgents, nodeRequest } from "../localhttp/nodeFetch.ts"
 import { parse as parseURL } from "../obs/url.ts"
@@ -260,23 +261,11 @@ export const makeClient = (o: {
 
 /**
  * The certificates in LOCALBASE_DOWNLOAD_CA_FILE (PEM) added to the system roots, for networks with
- * their own TLS CA (and tests). Validation stays on; this only adds trust anchors. Undefined when the
- * variable is unset or the file can't be read.
+ * their own TLS CA (and tests). Validation stays on; this only adds trust anchors.
  */
-export const extraRoots: Effect.Effect<ReadonlyArray<string> | undefined> = Config.String(
-  "LOCALBASE_DOWNLOAD_CA_FILE"
-).pipe(
-  Effect.orElseSucceed(() => ""),
-  Effect.map((path) => {
-    if (path === "") return undefined
-    try {
-      const pem = fs.readFileSync(path, "utf8")
-      if (!pem.includes("-----BEGIN CERTIFICATE-----")) return undefined
-      return [...tls.rootCertificates, pem]
-    } catch {
-      return undefined
-    }
-  })
+export const extraRoots: Effect.Effect<ReadonlyArray<string> | undefined> = Effect.map(
+  valueOf(environment.downloadCaFile),
+  (path) => (path === "" ? undefined : [...tls.rootCertificates, fs.readFileSync(path, "utf8")])
 )
 
 /** Agents for a guarded client, trusting ca when given. */

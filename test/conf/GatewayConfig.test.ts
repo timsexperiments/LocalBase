@@ -11,7 +11,7 @@ import { SqlClient } from "effect/sql"
 import { existsSync } from "node:fs"
 import { join } from "node:path"
 import { databaseLayer, GatewayConfig, layer, type ServeFlags } from "../../src/conf/GatewayConfig.ts"
-import { resolveRoot } from "../../src/root/paths.ts"
+import { rootPaths } from "../../src/root/paths.ts"
 import { makeRoot, MODEL } from "../fixture.ts"
 import { cleanUpAfterAll, testEnv } from "../store/helpers.ts"
 
@@ -53,13 +53,13 @@ describe("the gateway's database", () => {
         const mode = yield* sql<{ journal_mode: string }>`PRAGMA journal_mode`
         const ctx = yield* sql<{ ctx_size: number }>`SELECT ctx_size FROM config`
         return { rows, mode: mode[0]?.journal_mode, ctx: ctx[0]?.ctx_size }
-      }).pipe(Effect.provide(databaseLayer(resolveRoot(root))), provideEnv({}))
+      }).pipe(Effect.provide(databaseLayer(rootPaths(root))), provideEnv({}))
       expect(await Effect.runPromise(program)).toEqual({ rows: [{ id: "default" }], mode: "wal", ctx: 32768 })
     }))
 
   test("a root without a database says how to make one", async () => {
     const exit = await Effect.runPromiseExit(
-      Effect.provide(Effect.void, databaseLayer(resolveRoot("/nonexistent/lb-root"))).pipe(provideEnv({}))
+      Effect.provide(Effect.void, databaseLayer(rootPaths("/nonexistent/lb-root"))).pipe(provideEnv({}))
     )
     expect(String(exit)).toContain("run `local-base configure` first")
     expect(existsSync("/nonexistent/lb-root")).toBe(false)
@@ -82,12 +82,26 @@ describe("resolveSettings", () => {
         activeLlm: MODEL,
         selectedLlms: [MODEL]
       })
-      const env = await settings({ root }, { LOCALBASE_PORT: "18100", LOCALBASE_CTX_SIZE: "8192" })
+      const fromEnvironment = {
+        LOCALBASE_HOST: "127.0.0.2",
+        LOCALBASE_PORT: "25201",
+        LOCALBASE_LLM_HOST: "127.0.0.3",
+        LOCALBASE_LLM_PORT: "25202",
+        LOCALBASE_CTX_SIZE: "8192"
+      }
+      const env = await settings({ root }, fromEnvironment)
       if (env._tag !== "Success") throw new Error(String(env))
-      expect([env.value.llmPort, env.value.ctxSize]).toEqual([18100, 8192])
-      const flags = await settings({ root, llmPort: 18200, ctxSize: 4096 }, { LOCALBASE_PORT: "18100" })
+      expect(env.value).toMatchObject({
+        host: "127.0.0.2",
+        port: 25201,
+        llmHost: "127.0.0.3",
+        llmPort: 25202,
+        ctxSize: 8192
+      })
+      const fromFlags = { host: "127.0.0.4", port: 25203, llmHost: "127.0.0.5", llmPort: 25204, ctxSize: 4096 }
+      const flags = await settings({ root, ...fromFlags }, fromEnvironment)
       if (flags._tag !== "Success") throw new Error(String(flags))
-      expect([flags.value.llmPort, flags.value.ctxSize]).toEqual([18200, 4096])
+      expect(flags.value).toMatchObject(fromFlags)
     }))
 
   test("a row with no active LLM is refused", () =>

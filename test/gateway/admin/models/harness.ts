@@ -57,8 +57,8 @@ export const newModelsHarness = async (
   // A configured root, as the gateway's tests have: the LLM is never started, so its port is unused.
   const cfg: Config = {
     ...emptyConfig(),
-    host: "127.0.0.1",
-    port: 25499,
+    llmHost: "127.0.0.1",
+    llmPort: 25499,
     ctxSize: 8192,
     ctxMode: "auto",
     parallel: "1",

@@ -6,7 +6,7 @@ import { Cause, Effect, Exit, Fiber } from "effect"
 import * as fs from "node:fs"
 import * as net from "node:net"
 import { join } from "node:path"
-import { BadInput, LAB_STOP_STUCK_ENV, run, type Reporter, type ServeOptions } from "../../src/gatewayrun/run.ts"
+import { BadInput, run, type Reporter, type ServeOptions } from "../../src/gatewayrun/run.ts"
 import { ownerStateOf } from "../../src/root/lock.ts"
 import { releaseBuild } from "../../src/version/version.ts"
 import { ensureFakeBackend, makeRoot, ports } from "../fixture.ts"
@@ -140,7 +140,7 @@ test.skipIf(releaseBuild())(
         "--no-video"
       ],
       {
-        env: { ...process.env, LOCALBASE_LLAMA_SERVER: ensureFakeBackend(), [LAB_STOP_STUCK_ENV]: "1" },
+        env: { ...process.env, LOCALBASE_LLAMA_SERVER: ensureFakeBackend(), LOCALBASE_LAB_STOP_STUCK: "1" },
         stdout: "pipe",
         stderr: "pipe"
       }

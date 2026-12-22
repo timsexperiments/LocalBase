@@ -7,7 +7,8 @@ import { builtInCatalog, type Catalog } from "../../src/catalog/catalog.ts"
 import { loadWithFormer } from "../catalog/former.ts"
 import { isDecision, isEmbedding, type Spec } from "../../src/catalog/spec.ts"
 import { activateFirstInstall, DocumentError } from "../../src/conf/conf.ts"
-import { applyEnv, applyEnvFrom } from "../../src/conf/env.ts"
+import { applyEnv } from "../../src/conf/env.ts"
+import { EnvironmentError } from "../../src/conf/environment.ts"
 import { notBuiltIn, toggleChanged } from "../../src/conf/input.ts"
 import { restartDecision } from "../../src/conf/restart.ts"
 import { type Config, emptyConfig } from "../../src/store/config.ts"
@@ -69,52 +70,34 @@ test.each([
 )
 
 describe("apply env", () => {
-  const start = (): Config => ({ ...emptyConfig(), host: "a", sttHost: "b", port: 1, sttPort: 2, ctxSize: 3 })
-
-  test("applies every variable", async () => {
-    const cfg = start()
-    const r = await withEnv(applyEnv(cfg), {
-      LOCALBASE_HOST: "llm.example",
-      LOCALBASE_STT_HOST: "stt.example",
-      LOCALBASE_PORT: "8081",
-      LOCALBASE_STT_PORT: "8082",
-      LOCALBASE_CTX_SIZE: "4096"
-    })
-    expect(Result.isSuccess(r)).toBe(true)
-    expect([cfg.host, cfg.sttHost, cfg.port, cfg.sttPort, cfg.ctxSize]).toEqual([
-      "llm.example",
-      "stt.example",
-      8081,
-      8082,
-      4096
-    ])
+  const saved = (): Config => ({
+    ...emptyConfig(),
+    ...{ gatewayHost: "g", gatewayPort: 1, llmHost: "l", llmPort: 2, sttHost: "s", sttPort: 3, ctxSize: 4 }
   })
 
-  test("a context size out of range is bad input", async () => {
-    const r = await withEnv(applyEnv(emptyConfig()), { LOCALBASE_CTX_SIZE: "100" })
-    expect(Result.isFailure(r) && r.failure instanceof DocumentError).toBe(true)
-    expect(Result.isFailure(r) ? r.failure.message : "").toBe(
-      "LOCALBASE_CTX_SIZE: must be an integer from 2048 to 2147483647"
-    )
+  test.each([
+    ["LOCALBASE_HOST", "g.example", { gatewayHost: "g.example" }],
+    ["LOCALBASE_PORT", "8080", { gatewayPort: 8080 }],
+    ["LOCALBASE_LLM_HOST", "l.example", { llmHost: "l.example" }],
+    ["LOCALBASE_LLM_PORT", "8081", { llmPort: 8081 }],
+    ["LOCALBASE_STT_HOST", "s.example", { sttHost: "s.example" }],
+    ["LOCALBASE_STT_PORT", "8082", { sttPort: 8082 }],
+    ["LOCALBASE_CTX_SIZE", "4096", { ctxSize: 4096 }]
+  ])("%s replaces only its own setting, and nothing when empty", async (name, value, want) => {
+    const cfg = saved()
+    expect(Result.isSuccess(await withEnv(applyEnv(cfg), { [name]: "" }))).toBe(true)
+    expect(cfg).toEqual(saved())
+    expect(Result.isSuccess(await withEnv(applyEnv(cfg), { [name]: value }))).toBe(true)
+    expect(cfg).toEqual({ ...saved(), ...want })
   })
 
-  test("a port that isn't a number is bad input", () => {
-    expect(applyEnvFrom(emptyConfig(), (n) => (n === "LOCALBASE_PORT" ? "80x" : undefined))?.message).toBe(
-      "LOCALBASE_PORT: must be an integer from 1 to 65535"
+  test("an invalid variable changes nothing", async () => {
+    const cfg = saved()
+    const r = await withEnv(applyEnv(cfg), { LOCALBASE_HOST: "g.example", LOCALBASE_CTX_SIZE: "100" })
+    expect(Result.isFailure(r) ? r.failure : r).toEqual(
+      new EnvironmentError({ message: "LOCALBASE_CTX_SIZE: must be an integer from 2048 to 2147483647" })
     )
-  })
-
-  test("unset or empty variables leave the configuration as it was", async () => {
-    const cfg = start()
-    const empty = Object.fromEntries(
-      ["LOCALBASE_HOST", "LOCALBASE_STT_HOST", "LOCALBASE_PORT", "LOCALBASE_STT_PORT", "LOCALBASE_CTX_SIZE"].map(
-        (n) => [n, ""]
-      )
-    )
-    expect(Result.isSuccess(await withEnv(applyEnv(cfg), empty))).toBe(true)
-    expect(cfg).toEqual(start())
-    expect(applyEnvFrom(cfg, () => undefined)).toBeUndefined()
-    expect(cfg).toEqual(start())
+    expect(cfg).toEqual(saved())
   })
 })
 

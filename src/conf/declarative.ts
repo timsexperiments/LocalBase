@@ -67,8 +67,8 @@ export const document = (c: Config): DocObject => {
     version: 1,
     gateway: { host: n.gatewayHost, port: n.gatewayPort },
     runtime: {
-      host: n.host,
-      port: n.port,
+      llmHost: n.llmHost,
+      llmPort: n.llmPort,
       ctxSize: n.ctxSize,
       ctxMode: n.ctxMode,
       parallel,
@@ -86,8 +86,8 @@ export const project = (c: Config): Config => {
     ...emptyConfig(),
     gatewayHost: c.gatewayHost,
     gatewayPort: c.gatewayPort,
-    host: c.host,
-    port: c.port,
+    llmHost: c.llmHost,
+    llmPort: c.llmPort,
     ctxSize: c.ctxSize,
     ctxMode: c.ctxMode,
     parallel: c.parallel,
@@ -111,8 +111,8 @@ export const compose = (current: Config, desired: Config): Config => {
   const d = project(desired)
   next.gatewayHost = d.gatewayHost
   next.gatewayPort = d.gatewayPort
-  next.host = d.host
-  next.port = d.port
+  next.llmHost = d.llmHost
+  next.llmPort = d.llmPort
   next.ctxSize = d.ctxSize
   next.ctxMode = d.ctxMode
   next.parallel = d.parallel
@@ -356,23 +356,29 @@ class Validator {
         c.gatewayHost = this.host(g, p, "host")
         c.gatewayPort = this.port(g, p, "port")
       })
-      this.field(o, [], "runtime", ["host", "port", "ctxSize", "ctxMode", "parallel", "sttHost", "sttPort"], (r, p) => {
-        c.host = this.host(r, p, "host")
-        c.port = this.port(r, p, "port")
-        c.ctxSize = this.num(r, p, "ctxSize", true, 2048, 2_147_483_647)
-        const mode = r["ctxMode"]
-        if (mode === "auto" || mode === "explicit") c.ctxMode = mode
-        else this.abort(at(p, "ctxMode"), `Invalid option: expected one of "auto"|"explicit"`)
-        const x = r["parallel"]
-        if (typeof x === "string") {
-          if (x === "auto") c.parallel = x
-        } else {
-          if (typeof x === "number" && x >= 1 && x <= 4 && Number.isInteger(x)) c.parallel = String(x)
+      this.field(
+        o,
+        [],
+        "runtime",
+        ["llmHost", "llmPort", "ctxSize", "ctxMode", "parallel", "sttHost", "sttPort"],
+        (r, p) => {
+          c.llmHost = this.host(r, p, "llmHost")
+          c.llmPort = this.port(r, p, "llmPort")
+          c.ctxSize = this.num(r, p, "ctxSize", true, 2048, 2_147_483_647)
+          const mode = r["ctxMode"]
+          if (mode === "auto" || mode === "explicit") c.ctxMode = mode
+          else this.abort(at(p, "ctxMode"), `Invalid option: expected one of "auto"|"explicit"`)
+          const x = r["parallel"]
+          if (typeof x === "string") {
+            if (x === "auto") c.parallel = x
+          } else {
+            if (typeof x === "number" && x >= 1 && x <= 4 && Number.isInteger(x)) c.parallel = String(x)
+          }
+          if (c.parallel === "") this.abort(at(p, "parallel"), "Invalid input")
+          c.sttHost = this.host(r, p, "sttHost")
+          c.sttPort = this.port(r, p, "sttPort")
         }
-        if (c.parallel === "") this.abort(at(p, "parallel"), "Invalid input")
-        c.sttHost = this.host(r, p, "sttHost")
-        c.sttPort = this.port(r, p, "sttPort")
-      })
+      )
       this.field(o, [], "models", MODEL_KEYS, (m, p) => this.models(m, p, c))
       this.field(o, [], "memory", ["systemReserve", "acceleratorReserve"], (m, p) => {
         const reserve = (key: string, dst: MemoryReserve) =>

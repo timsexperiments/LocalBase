@@ -3,6 +3,7 @@
 /** The video job manager over the video runtime. Jobs live under `<root>/tmp/video-jobs`. */
 import { Effect } from "effect"
 import { join, resolve } from "node:path"
+import { environment, valueOf } from "../conf/environment.ts"
 import type { Root } from "../root/root.ts"
 import { ensureBinary } from "../runtime/binaries.ts"
 import type { Service } from "../runtime/service.ts"
@@ -21,10 +22,9 @@ export const newVideoJobs = (svc: Service, r: Root) =>
     const client = yield* Effect.result(VideoClient.make(svc.baseUrl() + "/"))
     if (client._tag === "Failure") return yield* unavailable(client.failure)
     const conv = yield* Converter.make({
-      ensure: Effect.suspend(() => {
-        const p = process.env["LOCALBASE_FFMPEG"]
+      ensure: Effect.flatMap(valueOf(environment.ffmpeg), (own) => {
         // Absolute: the converter runs it from the job's directory.
-        if (p !== undefined && p !== "") return Effect.succeed(resolve(p))
+        if (own !== "") return Effect.succeed(resolve(own))
         return ensureBinary(r.runtimesDir, "ffmpeg").pipe(
           Effect.map((bin) => resolve(bin)),
           Effect.mapError((e) => (e instanceof Error ? e : new Error(String(e))))

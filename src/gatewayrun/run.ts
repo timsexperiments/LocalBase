@@ -10,6 +10,7 @@ import { Context, Deferred, Duration, Effect, Layer, Schedule } from "effect"
 import { FEED_CHECK_INTERVAL } from "../catalog/feed.ts"
 import { makeFeedCheck } from "../catalog/scheduler.ts"
 import { DocumentError } from "../conf/conf.ts"
+import { EnvironmentError } from "../conf/environment.ts"
 import * as GatewayConfig from "../conf/GatewayConfig.ts"
 import type { Listening } from "../gateway/listener.ts"
 import * as Telemetry from "../obs/Telemetry.ts"
@@ -28,7 +29,7 @@ import { loadCatalog, openRoot, preflight, rootRefusal, startupConfig } from "./
 
 export { connectionLimits, firstRunLinkAllowed } from "./listener.ts"
 export { BadInput, ListenerFailed, type MediaOptions, OpenFailed, type Reporter, type ServeOptions } from "./options.ts"
-export { LAB_STOP_STUCK_ENV, labStopStuck } from "./shutdown.ts"
+export { labStopStuck } from "./shutdown.ts"
 export { preflight, ROOT_REFUSAL, rootRefusal, runningOverrides } from "./startup.ts"
 
 /** What a served gateway gives its run. */
@@ -195,11 +196,12 @@ const stopSignals = Effect.gen(function* () {
   return hooks
 })
 
-/** A refusal in the configuration's own words (a LOCALBASE_* value, a flag out of range) is bad input. */
+/** A refusal in the configuration's own words (an environment variable, a flag out of range) is bad input. */
 const badDocument = <A, E, R>(e: Effect.Effect<A, E, R>) =>
   e.pipe(
     Effect.catchIf(
-      (err): err is E & DocumentError => err instanceof DocumentError,
+      (err): err is E & (DocumentError | EnvironmentError) =>
+        err instanceof DocumentError || err instanceof EnvironmentError,
       (d) => Effect.fail(new BadInput({ message: d.message }))
     )
   )

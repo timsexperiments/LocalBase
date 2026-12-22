@@ -15,7 +15,8 @@ import { hasEvidence, Manager } from "../service/manager.ts"
 import * as Store from "../store/store.ts"
 import { printable } from "../termsafe/termsafe.ts"
 import { type Cmd, sayIfInstalled, shownPath } from "./common.ts"
-import { machineHost, memoryGB, scopedStore } from "./env.ts"
+import { makeHostProvider } from "../memory/host.ts"
+import { memoryGB, scopedStore } from "./env.ts"
 import { onFile, removeFile } from "./errors.ts"
 
 /** Replaces the database with the default configuration, stopping the service first. */
@@ -32,7 +33,7 @@ const resetRoot = (c: Ctx) =>
     const st = yield* scopedStore(Store.open(r.db))
     const cat = yield* loadRoot(r.dir)
     // A test's host never applies here.
-    const host = yield* machineHost
+    const host = yield* makeHostProvider
     const cfg = defaultConfig(r.dir, memoryGB({ host }), cat)
     const invalid = check(cfg, cat)
     if (invalid !== undefined) return yield* invalid

@@ -13,6 +13,7 @@ import { PAGES } from "../../src/web/core.ts"
 import { CSRF_COOKIE, CSRF_HEADER } from "../../src/web/csrf.ts"
 import { staticFile, stylesheetURL, themeColor, versionOf } from "../../src/web/assets.ts"
 import * as F from "../../src/web/funcs.ts"
+import { EMPTY_HOST, hostName } from "../../src/web/host.ts"
 import type { CatalogRow } from "../../src/web/models.ts"
 import { task } from "../../src/web/models.ts"
 import { type WelcomeChoice, chooseFrom, installFailure, installWords, paceLeft } from "../../src/web/welcome.ts"
@@ -150,15 +151,11 @@ describe("theme", () => {
     expect(count(F.gaugeSegments(64 * gb, 0, 64 * gb), "free")).toBe(0)
   })
 
-  test("names this computer", () => {
-    const before = process.env.LOCALBASE_COMPUTER_NAME
-    process.env.LOCALBASE_COMPUTER_NAME = "Mac Studio"
-    try {
-      expect(F.computerName()).toBe("Mac Studio")
-    } finally {
-      if (before === undefined) delete process.env.LOCALBASE_COMPUTER_NAME
-      else process.env.LOCALBASE_COMPUTER_NAME = before
-    }
+  test("names this computer: as configured, then as the gateway says, then by its host name", () => {
+    const host = { ...EMPTY_HOST, name: "Attic Mac" }
+    expect(hostName("Mac Studio", host)).toBe("Mac Studio")
+    expect(hostName("", host)).toBe("Attic Mac")
+    expect(hostName("", undefined)).toBe(F.computerName())
   })
 })
 

@@ -142,12 +142,15 @@ const validateOpen = (
     rep.unbound = bindings.unbound
     rep.unboundNote = unboundNote(rep.unbound, access)
     if (cfg !== undefined) {
-      rep.ports = [cfg.gatewayPort, cfg.port, cfg.sttPort]
+      rep.ports = [cfg.gatewayPort, cfg.llmPort, cfg.sttPort]
       // A backend has no authentication, so it only ever listens on loopback, whatever its stored host
       // says. The report says where it will listen, not what is stored.
       rep.settings.push(
         { name: "gateway, reachable from " + reach(cfg.gatewayHost), value: `${cfg.gatewayHost}:${cfg.gatewayPort}` },
-        { name: "chat backend, reachable from this computer only", value: `${backendHost(cfg.host)}:${cfg.port}` },
+        {
+          name: "chat backend, reachable from this computer only",
+          value: `${backendHost(cfg.llmHost)}:${cfg.llmPort}`
+        },
         {
           name: "speech backend, reachable from this computer only",
           value: `${backendHost(cfg.sttHost)}:${cfg.sttPort}`

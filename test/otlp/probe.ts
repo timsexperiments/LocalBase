@@ -7,7 +7,7 @@ import { resolveOtel } from "../../src/obs/otelresolve.ts"
 import { Sink } from "../../src/obs/sink.ts"
 import { startWith } from "../../src/otlp/runtime.ts"
 
-const config = Result.getOrThrow(resolveOtel(process.argv[2] ?? "", "", 100, () => undefined))
+const config = Result.getOrThrow(resolveOtel(process.argv[2] ?? "", "", 100))
 const sink = Sink.openSync(process.argv[3] ?? "")
 
 await Effect.runPromise(

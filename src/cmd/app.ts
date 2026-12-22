@@ -2,13 +2,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** The `local-base` command tree. */
 import type { BunServices } from "@effect/platform-bun"
+import { Effect } from "effect"
 import { accessCommand } from "./access.ts"
 import { backupCommand, restoreCommand } from "./backup.ts"
 import { connectCommand } from "./connect.ts"
 import { diagnosticsCommand } from "./diagnostics.ts"
 import { authProfilesCommand, backendsCommand } from "./imports.ts"
 import { upgradeCommand } from "./upgrade.ts"
-import { App, type Writer } from "../cli/cli.ts"
+import { App, inputf, type Writer } from "../cli/cli.ts"
+import { checkEnvironment } from "../conf/environment.ts"
 import { Version } from "../version/version.ts"
 import { explainError } from "./busy.ts"
 import type { Cmd } from "./common.ts"
@@ -69,6 +71,7 @@ export const app = (io: AppIO = {}): App<BunServices.BunServices> =>
     summary: "Local AI installer, manager, and OpenAI-compatible gateway",
     default: "configure",
     explainError,
+    prepare: Effect.mapError(checkEnvironment, (e) => inputf(e.message)),
     root: { name: "", sub: commands() },
     ...(io.stdout === undefined ? {} : { stdout: io.stdout }),
     ...(io.stderr === undefined ? {} : { stderr: io.stderr })

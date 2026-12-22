@@ -18,6 +18,7 @@ import { findingCodec } from "../backends/detect.ts"
 import { hostCodec, installLabel, installOf, probeAccelerators } from "../backends/host.ts"
 import { MODE_MANUAL, recommendationCodec, type Selection, selectionCodec } from "../backends/routing.ts"
 import { type Ctx, inputf } from "../cli/cli.ts"
+import { namedVariable } from "../conf/environment.ts"
 import { Lines } from "../cli/printable.ts"
 import { padRight } from "../cli/table.ts"
 import { hfToken } from "../hub/settings.ts"
@@ -559,7 +560,7 @@ export const authProfilesCommand = (): Cmd => ({
             const name = eq < 0 ? "" : spec.slice(0, eq)
             const env = eq < 0 ? "" : spec.slice(eq + 1)
             if (eq < 0 || name === "" || env === "") return yield* inputf("--header-env takes Name=ENV_VAR")
-            const v = process.env[env] ?? ""
+            const v = yield* namedVariable(env)
             if (v === "") return yield* inputf(`environment variable ${env} is empty or unset`)
             headers[name] = v
           }

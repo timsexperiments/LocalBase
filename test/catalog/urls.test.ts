@@ -2,8 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** Each row: [url, FeedURLProblem, whatwgURL, HuggingFaceRepoOf, FeedURLForDiagnostics]. */
 import { expect, test } from "bun:test"
-import { huggingFaceRepoOf, whatwgUrl } from "../../src/catalog/annotations.ts"
-import { feedUrlProblem } from "../../src/catalog/feed.ts"
+import { feedUrlProblem, huggingFaceRepoOf, whatwgUrl } from "../../src/catalog/annotations.ts"
 import { feedUrlForDiagnostics } from "../../src/catalog/scheduler.ts"
 
 const cases: ReadonlyArray<readonly [string, string, boolean, string, string]> = [

@@ -61,7 +61,7 @@ const GEOMETRY: Readonly<Record<string, Omit<Geometry, "decisionType"> & { decis
 
 const plan = (modelId: string, ctxSize: number, ctxMode: string, parallel: string, memoryGB: number) => {
   const p = planLLM({
-    config: { ...emptyConfig(), host: "127.0.0.1", ctxSize, ctxMode, parallel },
+    config: { ...emptyConfig(), llmHost: "127.0.0.1", ctxSize, ctxMode, parallel },
     spec: catalog.byId(modelId),
     modelId,
     modelsDir: "/m",

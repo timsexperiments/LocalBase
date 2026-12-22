@@ -7,8 +7,9 @@
  * This module holds the service's identity, its manifest and its definition; manager.ts runs
  * launchctl and systemctl, and status.ts reads what the gateway says.
  */
+import { otelForService, platformVariable } from "../conf/environment.ts"
 import { taskFile, TASK_MANAGER } from "../windows/task.ts"
-import { Config, Effect } from "effect"
+import { Effect } from "effect"
 import { createHash } from "node:crypto"
 import * as fs from "node:fs"
 import { dirname, join } from "node:path"
@@ -37,8 +38,6 @@ export {
 const sys = <A>(path: string, f: () => A): Effect.Effect<A, FileSystemError> =>
   Effect.try({ try: f, catch: (e) => FileSystemError.from(path, e) })
 
-const env = (name: string) => Config.String(name).pipe(Effect.orElseSucceed(() => ""))
-
 /** The service identity of a canonical root. */
 export const metadataFor = Effect.fn("service.metadataFor")(function* (rootDir: string) {
   const platform = process.platform
@@ -60,8 +59,7 @@ export const metadataFor = Effect.fn("service.metadataFor")(function* (rootDir: 
   const h = hash(rootDir)
   const serviceId = "com.localbase.gateway." + h
   const unitName = "local-base-gateway-" + h + ".service"
-  let home = yield* env("HOME")
-  if (home === "") home = (yield* Effect.sync(() => process.env.HOME)) ?? ""
+  const home = yield* platformVariable("HOME")
   if (platform === "darwin") {
     return {
       platform,
@@ -71,7 +69,7 @@ export const metadataFor = Effect.fn("service.metadataFor")(function* (rootDir: 
       definitionPath: join(home, "Library", "LaunchAgents", serviceId + ".plist")
     } satisfies Metadata
   }
-  let cfgHome = yield* env("XDG_CONFIG_HOME")
+  let cfgHome = yield* platformVariable("XDG_CONFIG_HOME")
   if (cfgHome === "") cfgHome = join(home, ".config")
   return {
     platform,
@@ -198,30 +196,6 @@ export const installedInvocation = (rootDir: string): Invocation | undefined => 
     : undefined
 }
 
-const OTEL_NAMES = [
-  "OTEL_EXPORTER_OTLP_ENDPOINT",
-  "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
-  "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT",
-  "OTEL_EXPORTER_OTLP_HEADERS",
-  "OTEL_EXPORTER_OTLP_TRACES_HEADERS",
-  "OTEL_EXPORTER_OTLP_LOGS_HEADERS",
-  "OTEL_EXPORTER_OTLP_PROTOCOL",
-  "OTEL_EXPORTER_OTLP_TRACES_PROTOCOL",
-  "OTEL_EXPORTER_OTLP_LOGS_PROTOCOL",
-  "OTEL_TRACES_SAMPLER",
-  "OTEL_TRACES_SAMPLER_ARG"
-]
-
-/** The caller's OTEL_* settings, passed into the service. */
-export const otelEnvironment: Effect.Effect<Record<string, string>> = Effect.gen(function* () {
-  const out: Record<string, string> = {}
-  for (const n of OTEL_NAMES) {
-    const v = yield* env(n)
-    if (v !== "") out[n] = v
-  }
-  return out
-})
-
 export const fingerprint = (b: Uint8Array | string): string => createHash("sha256").update(b).digest("hex")
 
 /** Whether this process is a compiled binary rather than `bun` running a script. */
@@ -257,7 +231,7 @@ export const newDefinition = Effect.fn("service.newDefinition")(function* (
   token: string
 ) {
   const m = yield* metadataFor(rootDir)
-  const otel = yield* otelEnvironment
+  const otel = yield* otelForService
   if (m.manager === TASK_MANAGER && !compiled())
     return yield* new ServiceError({ message: "Windows background tasks require the compiled local-base.exe" })
   const contents =

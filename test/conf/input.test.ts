@@ -27,14 +27,16 @@ describe("parseOverrides", () => {
     const o = overrides(
       [
         `root = "/x"`,
-        `host = "h"`,
+        `gatewayHost = "h"`,
+        `llmHost = "l"`,
         `sttHost = "s"`,
         `hfToken = "t"`,
         `otelEndpoint = "https://otel.example:4318"`,
         `otelHeaders = "a=b"`,
         `ctxMode = "explicit"`,
         `parallel = 2`,
-        `port = 9000`,
+        `gatewayPort = 9000`,
+        `llmPort = 9002`,
         `sttPort = 9001`,
         `ctxSize = 4096`,
         `otelSampleRatio = 50`,
@@ -48,14 +50,16 @@ describe("parseOverrides", () => {
     )
     expect(o).toEqual({
       root: "/x",
-      host: "h",
+      gatewayHost: "h",
+      llmHost: "l",
       sttHost: "s",
       hfToken: "t",
       otelEndpoint: "https://otel.example:4318",
       otelHeaders: "a=b",
       ctxMode: "explicit",
       parallel: "2",
-      port: 9000,
+      gatewayPort: 9000,
+      llmPort: 9002,
       sttPort: 9001,
       ctxSize: 4096,
       otelSampleRatio: 50,
@@ -68,10 +72,10 @@ describe("parseOverrides", () => {
   })
 
   test.each([
-    ["port = 2273.5", "port: must be an integer from 1 to 65535"],
-    ["port = 0", "port: must be an integer from 1 to 65535"],
+    ["gatewayPort = 2273.5", "gatewayPort: must be an integer from 1 to 65535"],
+    ["llmPort = 0", "llmPort: must be an integer from 1 to 65535"],
     ["otelSampleRatio = 101", "otelSampleRatio: must be an integer from 0 to 100"],
-    ["host = 1", "host: Invalid input: expected string"],
+    ["gatewayHost = 1", "gatewayHost: Invalid input: expected string"],
     [`ctxMode = "fast"`, `ctxMode: Invalid option: expected one of "auto"|"explicit"`],
     ["parallel = 5", `parallel: must be "auto" or 1-4`],
     [`parallel = "2"`, `parallel: must be "auto" or 1-4`],
@@ -86,6 +90,8 @@ describe("parseOverrides", () => {
     [`selectedLlmModels = [1]`, "selectedLlmModels: Invalid input: expected string"],
     ["activeSttModel = 1", "activeSttModel: Invalid input: expected string"],
     ["nope = 1", "nope: Unrecognized key"],
+    [`host = "0.0.0.0"`, "host: Ambiguous key: use gatewayHost for the gateway, or llmHost for the chat runtime"],
+    ["port = 18000", "port: Ambiguous key: use gatewayPort for the gateway, or llmPort for the chat runtime"],
     // Sorted by key, joined.
     ["zeta = 1\nalpha = 2", "alpha: Unrecognized key; zeta: Unrecognized key"]
   ])("%p is refused", (text, want) => {
@@ -102,17 +108,18 @@ describe("mergeInput", () => {
     const cfg = base()
     const r = mergeInput(
       cfg,
-      { host: "flag-host", port: "9100" },
-      overrides(`host = "file"\nsttHost = "file-stt"\nport = 9000\nsttPort = 9001`),
+      { gatewayHost: "flag-host", llmPort: "9100" },
+      overrides(`gatewayHost = "file"\nllmHost = "file-llm"\ngatewayPort = 9000\nllmPort = 9001`),
       cat
     )
     expect(r).toEqual({ warnings: [] })
-    expect([cfg.host, cfg.sttHost, cfg.port, cfg.sttPort]).toEqual(["flag-host", "file-stt", 9100, 9001])
+    expect([cfg.gatewayHost, cfg.llmHost, cfg.gatewayPort, cfg.llmPort]).toEqual(["flag-host", "file-llm", 9000, 9100])
   })
 
   test.each([
-    [{ port: "x" }, "--port must be an integer"],
-    [{ port: " 70000 " }, "port: must be from 1 to 65535"],
+    [{ gatewayPort: "x" }, "--port must be an integer"],
+    [{ llmPort: "x" }, "--llm-port must be an integer"],
+    [{ gatewayPort: " 70000 " }, "port: must be from 1 to 65535"],
     [{ ctxMode: "fast" }, `ctxMode: Invalid option: expected one of "auto"|"explicit"`],
     [{ parallel: "9" }, "Invalid parallel value: 9. Use 'auto' or an integer from 1 to 4."],
     [{ otelEndpoint: "ftp://x" }, "otelEndpoint: must use http or https"],
@@ -197,8 +204,8 @@ describe("row rules", () => {
       root: "r",
       gatewayHost: "a b",
       gatewayPort: 0,
-      host: "",
-      port: 70000,
+      llmHost: "",
+      llmPort: 70000,
       sttHost: "x".repeat(254),
       sttPort: -1,
       ctxSize: 100,
@@ -214,8 +221,8 @@ describe("row rules", () => {
       "root",
       "gatewayHost",
       "gatewayPort",
-      "host",
-      "port",
+      "llmHost",
+      "llmPort",
       "sttHost",
       "sttPort",
       "ctxSize",
@@ -239,11 +246,13 @@ test("publicConfig: key order, secrets left out", () => {
   const c = base()
   c.hfToken = "secret"
   c.parallel = "2"
+  c.gatewayPort = 2274
   c.otelEndpoint = "https://otel.example:4318/base"
   const p = publicConfig(c)
   expect(Object.keys(p)).toEqual([...Object.keys(p)].sort())
   expect(JSON.stringify(p)).not.toContain("secret")
   expect(p["parallel"]).toBe(2)
+  expect([p["port"], p["llmPort"]]).toEqual([2274, 18000])
   expect(p["hfTokenConfigured"]).toBe(true)
   expect(p["llmModelsDir"]).toBe("/r/models/llm")
   expect(p["observability"]).toEqual({

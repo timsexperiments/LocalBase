@@ -35,19 +35,19 @@ test("only the active model is saved; the running overrides stay in memory", asy
     const later = cloneConfig(saved)
     later.hfToken = "hf_saved_later"
     await run(st.saveConfig(later))
-    const running = runningFrom({ ...cloneConfig(saved), port: 19999 })
+    const running = runningFrom({ ...cloneConfig(saved), llmPort: 19999 })
 
     await run(recordActive(root, st.sql, running, "llm", "qwen3.5-4b-q4_k_m"))
     expect(running.sets).toBe(0) // already active: nothing to do
 
     await run(recordActive(root, st.sql, running, "llm", "qwen3.6-35b-a3b-iq4_nl_xl"))
     const after = await run(st.loadConfig())
-    expect([after.active["llm"], after.port, after.hfToken]).toEqual([
+    expect([after.active["llm"], after.llmPort, after.hfToken]).toEqual([
       "qwen3.6-35b-a3b-iq4_nl_xl",
-      saved.port,
+      saved.llmPort,
       "hf_saved_later"
     ])
-    expect([running.config().active["llm"], running.config().port, running.config().hfToken]).toEqual([
+    expect([running.config().active["llm"], running.config().llmPort, running.config().hfToken]).toEqual([
       "qwen3.6-35b-a3b-iq4_nl_xl",
       19999,
       "hf_saved_later"

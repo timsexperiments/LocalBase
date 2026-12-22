@@ -226,7 +226,7 @@ test("admission demand feed adds local extra", async () => {
 })
 
 const cpuPlan = async (memGB: number, cpu: boolean, cfg?: (c: ReturnType<typeof emptyConfig>) => void) => {
-  const c = { ...emptyConfig(), host: "127.0.0.1", port: 1, ctxSize: 131072, ctxMode: "auto", parallel: "auto" }
+  const c = { ...emptyConfig(), llmHost: "127.0.0.1", llmPort: 1, ctxSize: 131072, ctxMode: "auto", parallel: "auto" }
   cfg?.(c)
   const p = planLLM({
     config: c,

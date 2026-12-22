@@ -15,7 +15,7 @@ import { hardwareStatus } from "../memory/status.ts"
 import { formatGB } from "../meta/labels.ts"
 import { isObject } from "../shared/guards.ts"
 import { struct } from "../shared/json.ts"
-import { resolveOtel } from "../obs/otelresolve.ts"
+import { resolveOtelWithEnvironment } from "../obs/otelresolve.ts"
 import { checkRootFiles, startRefusal } from "../obs/rootfiles.ts"
 import { inspectServiceStderr } from "../obs/stderr.ts"
 import { RESERVE_BYTES } from "../placement/placement.ts"
@@ -23,7 +23,7 @@ import * as Store from "../store/store.ts"
 import { printableASCII } from "../termsafe/termsafe.ts"
 import { format as formatBuild, get as buildInfo } from "../version/version.ts"
 import { explainError } from "./busy.ts"
-import { type Cmd, inputError, shownPath } from "./common.ts"
+import { type Cmd, shownPath } from "./common.ts"
 import type { Env } from "./env.ts"
 import { readEnvKeepingProblems } from "./readenv.ts"
 import { reportLogOutages } from "./service.ts"
@@ -103,7 +103,7 @@ export const doctorCommand = (): Cmd => ({
     Effect.scoped(
       Effect.gen(function* () {
         const e = yield* readEnvKeepingProblems(c.global.root, true)
-        yield* applyEnv(e.config).pipe(Effect.mapError(inputError))
+        yield* applyEnv(e.config)
         let problem = ""
         if (e.databaseProblem !== undefined) {
           problem = errorText(explainError(e.databaseProblem))
@@ -116,8 +116,10 @@ export const doctorCommand = (): Cmd => ({
         c.info`RAM: ${s.ramGb} GB`
         for (const l of gpuLines(s, yield* gpuMemoryNow)) c.info`${l}`
         if (problem === "") c.info`Parallel Slots: ${e.config.parallel}`
-        const telemetry = yield* Effect.fromResult(
-          resolveOtel(e.config.otelEndpoint, e.config.otelHeaders, e.config.otelSampleRatio, (n) => process.env[n])
+        const telemetry = yield* resolveOtelWithEnvironment(
+          e.config.otelEndpoint,
+          e.config.otelHeaders,
+          e.config.otelSampleRatio
         )
         if (telemetry.enabled) {
           c.info`OpenTelemetry: enabled via ${telemetry.source} (${printableASCII(telemetry.displayEndpoint)})`

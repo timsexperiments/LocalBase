@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** OTLP endpoint and header settings. */
 import { Data, Result } from "effect"
-import { quoted } from "../termsafe/termsafe.ts"
 import { byteLength } from "./event.ts"
 import { parse, pathUnescapeBytes, toStringWithHost, whatwgHost } from "./url.ts"
 
@@ -67,27 +66,28 @@ const fail = (message: string) => Result.fail(new HeaderError({ message }))
 
 /**
  * Parses `key=value,...` OTLP exporter headers (values may be percent-encoded). Names are
- * lowercased.
+ * lowercased. A failure gives a header's position, not its text, which may be a misplaced secret.
  */
 export const parseHeaders = (v: string): Result.Result<Record<string, string>, HeaderError> => {
   const out: Record<string, string> = {}
   if (trimWhitespace(v) === "") return Result.succeed(out)
   if (byteLength(v) > 8192) return fail("OTLP headers are too long.")
-  for (const entry of v.split(",")) {
+  for (const [i, entry] of v.split(",").entries()) {
+    const header = `OTLP header ${i + 1}`
     const sep = entry.indexOf("=")
     if (sep < 1) return fail("OTLP headers must use key=value.")
     let name = trimWhitespace(entry.slice(0, sep))
     if (byteLength(name) > 128 || !headerNameRe.test(name)) {
-      return fail(`OTLP header name ${quoted(name)} is invalid.`)
+      return fail(`${header} has an invalid name.`)
     }
     name = name.toLowerCase()
-    if (Object.hasOwn(out, name)) return fail(`OTLP header ${name} is duplicated.`)
+    if (Object.hasOwn(out, name)) return fail(`${header} repeats an earlier name.`)
     if (TRANSPORT_OWNED.has(name)) return fail(`OTLP header ${name} is managed by the transport.`)
     const bytes = pathUnescapeBytes(trimWhitespace(entry.slice(sep + 1)))
-    if (bytes === undefined) return fail(`OTLP header ${name} is not valid percent-encoding.`)
+    if (bytes === undefined) return fail(`${header} is not valid percent-encoding.`)
     const decoded = new TextDecoder().decode(bytes)
     if (bytes.length === 0 || bytes.length > 4096 || headerCtrlRe.test(decoded)) {
-      return fail(`OTLP header ${name} has an invalid value.`)
+      return fail(`${header} has an invalid value.`)
     }
     Object.defineProperty(out, name, { value: decoded, enumerable: true, writable: true, configurable: true })
   }

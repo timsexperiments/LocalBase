@@ -7,13 +7,14 @@ import { probeAccelerators } from "../backends/host.ts"
 import type { Catalog } from "../catalog/catalog.ts"
 import { recordActive } from "../conf/active.ts"
 import { ineligible } from "../conf/conf.ts"
+import { environment, valueOf } from "../conf/environment.ts"
 import type * as GatewayConfig from "../conf/GatewayConfig.ts"
 import { byId } from "../install/byid.ts"
 import { open as openLibrary } from "../library/library.ts"
 import { Controller } from "../memory/controller.ts"
 import { GIB } from "../memory/estimate.ts"
 import { GPUPool } from "../memory/gpupool.ts"
-import { type HostProvider, LAB_HOST_ENV, makeHostProvider, probeGpuWorkingSet } from "../memory/host.ts"
+import { type HostProvider, makeHostProvider, probeGpuWorkingSet } from "../memory/host.ts"
 import { RESERVE_BYTES } from "../placement/placement.ts"
 import type { Root } from "../root/root.ts"
 import { resolveBinary } from "../runtime/binaries.ts"
@@ -27,7 +28,6 @@ import { speechMarking } from "../runtime/speech.ts"
 import { errorText } from "../shared/errors.ts"
 import { type Config as StoreConfig } from "../store/config.ts"
 import type { Store } from "../store/handle.ts"
-import { releaseBuild } from "../version/version.ts"
 import { stamp as voiceStamp } from "../voices/voices.ts"
 import type { ServeOptions } from "./options.ts"
 import { newVideoJobs } from "./video.ts"
@@ -82,11 +82,11 @@ export const installer = (
 }
 
 /** The configured external binaries of the media backends, by name ("" means the managed one). */
-const mediaBinaries = (): Record<string, string> => ({
-  "whisper-server": process.env["LOCALBASE_WHISPER_SERVER"] ?? "",
-  "tts-server": process.env["LOCALBASE_TTS_SERVER"] ?? "",
-  crispasr: process.env["LOCALBASE_CRISPASR"] ?? "",
-  "sd-server": process.env["LOCALBASE_SD_SERVER"] ?? ""
+const mediaBinaries: Effect.Effect<Record<string, string>> = Effect.all({
+  "whisper-server": valueOf(environment.whisperServer),
+  "tts-server": valueOf(environment.ttsServer),
+  crispasr: valueOf(environment.crispasr),
+  "sd-server": valueOf(environment.sdServer)
 })
 
 export interface RuntimeInput {
@@ -101,8 +101,7 @@ export interface RuntimeInput {
 
 export const makeRuntimes = Effect.fn("gateway.makeRuntimes")(function* (input: RuntimeInput) {
   const { options, settings, root, store, catalog, config } = input
-  const lab = releaseBuild() ? undefined : process.env[LAB_HOST_ENV]
-  const host = yield* makeHostProvider(lab)
+  const host = yield* makeHostProvider
   const memory = yield* Controller.make(
     host,
     { percent: config.systemReserve.percent, minimumGB: config.systemReserve.minimumGb },
@@ -165,7 +164,7 @@ export const makeRuntimes = Effect.fn("gateway.makeRuntimes")(function* (input: 
       // --llm-port, else the port block's; 0 is the configured port.
       portOverride: options.llmPort ?? portInBlock(options.runtimePortBase ?? 0, "llm", 0),
       modelFileOverride: settings.llmModelFile ?? "",
-      binary: settings.llamaServer ?? "",
+      binary: settings.llamaServer,
       beforeSwitch: probeGPU,
       gate: library.gate(),
       placement,
@@ -179,7 +178,7 @@ export const makeRuntimes = Effect.fn("gateway.makeRuntimes")(function* (input: 
   library.hfToken = () => llm.config().hfToken
 
   // The media modalities: one supervised backend each.
-  const binaries = mediaBinaries()
+  const binaries = yield* mediaBinaries
   const hostPort = (name: string, defaultHost: string, defaultPort: number): readonly [string, number] => {
     const asked = options.media?.[name]
     const h = asked?.host !== undefined && asked.host !== "" ? asked.host : defaultHost

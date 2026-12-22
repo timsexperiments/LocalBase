@@ -1,82 +1,15 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// A release build (a stamped commit) ignores the lab settings a development build honours, so every
-// read of one asks releaseBuild().
 import { describe, expect, test } from "bun:test"
-import { mkdirSync, readdirSync, readFileSync } from "node:fs"
-import { join, relative, resolve } from "node:path"
+import { mkdirSync } from "node:fs"
+import { join, resolve } from "node:path"
 import { sandbox } from "./harness.ts"
 
 const box = sandbox()
 
 const REPO = resolve(import.meta.dir, "../..")
-const SRC = join(REPO, "src")
-
-const sources = (dir: string): Array<string> =>
-  readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
-    e.isDirectory() ? sources(join(dir, e.name)) : e.name.endsWith(".ts") ? [join(dir, e.name)] : []
-  )
-
-const NAME = /"LOCALBASE_LAB_[A-Z_]+"/g
-const DEFINITION = /^export const ([A-Z_]+_ENV) = "LOCALBASE_LAB_[A-Z_]+"$/
-
-/**
- * What is wrong with one file's use of the seam: a lab setting's name written anywhere but its one
- * constant, or a read of one (by that constant or by name) on a line that doesn't ask releaseBuild().
- */
-const seamProblems = (src: string, constants: ReadonlyArray<string>): Array<string> => {
-  const problems: Array<string> = []
-  src.split("\n").forEach((raw, i) => {
-    const line = raw.trim()
-    if (line.startsWith("//") || line.startsWith("*") || line.startsWith("/*")) return
-    if ((line.match(NAME) ?? []).length > 0 && !DEFINITION.test(line)) {
-      problems.push(`line ${i + 1} names a lab setting outside its constant`)
-    }
-    const reads =
-      /process\.env\.LOCALBASE_LAB_/.test(line) ||
-      constants.some((c) => new RegExp(`process\\.env\\[${c}\\]`).test(line))
-    if (reads && !line.includes("releaseBuild()")) problems.push(`line ${i + 1} reads a lab setting in a release build`)
-  })
-  return problems
-}
 
 describe("labseam", () => {
-  // Each read is switched off in a release build on the line that reads it.
-  test("lab seam reads are switched off in a release", () => {
-    const files = sources(SRC).map((f) => ({ name: relative(REPO, f), src: readFileSync(f, "utf8") }))
-    const constants = files.flatMap((f) =>
-      f.src.split("\n").flatMap((l) => {
-        const m = DEFINITION.exec(l.trim())
-        return m?.[1] === undefined ? [] : [m[1]]
-      })
-    )
-    // The seam's three settings, or this test says nothing: update it if they were renamed.
-    expect(constants.toSorted()).toEqual(["LAB_DEBUG_ENV", "LAB_HOST_ENV", "LAB_STOP_STUCK_ENV"])
-    const readers = files.filter((f) => constants.some((c) => f.src.includes(`process.env[${c}]`))).map((f) => f.name)
-    expect(readers.toSorted()).toEqual([
-      "src/cmd/env.ts",
-      "src/gatewayrun/runtimes.ts",
-      "src/gatewayrun/shutdown.ts",
-      "src/main.ts",
-      "src/runtime/LlmManager.ts"
-    ])
-    for (const f of files) {
-      for (const p of seamProblems(f.src, constants)) expect(`${f.name}: ${p}`).toBe("")
-    }
-
-    // The search finds each way of getting it wrong.
-    expect(seamProblems(`const a = process.env[LAB_HOST_ENV]`, constants)).toEqual([
-      "line 1 reads a lab setting in a release build"
-    ])
-    expect(seamProblems(`const a = process.env.LOCALBASE_LAB_DEBUG_ADDR`, constants)).toEqual([
-      "line 1 reads a lab setting in a release build"
-    ])
-    expect(seamProblems(`const a = env("LOCALBASE_LAB_NEW")`, constants)).toEqual([
-      "line 1 names a lab setting outside its constant"
-    ])
-    expect(seamProblems(`const a = releaseBuild() ? undefined : process.env[LAB_HOST_ENV]`, constants)).toEqual([])
-  })
-
   // A development build honours the fake memory host and the debug listener; a release build, stamped with
   // a version and commit, ignores both.
   test("release build has no lab seam", () => {

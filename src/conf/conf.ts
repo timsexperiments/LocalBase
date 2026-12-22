@@ -13,6 +13,8 @@ import type { OtelConfig } from "../obs/otelresolve.ts"
 import { parseHeaders, sanitizedEndpoint, validateEndpoint } from "../obs/otlpconfig.ts"
 import { fitFor } from "../runtime/fit.ts"
 import { type Config, KINDS } from "../store/config.ts"
+import { isHostName } from "../shared/address.ts"
+import { MAX_CONTEXT_TOKENS, MIN_CONTEXT_TOKENS } from "./environment.ts"
 
 export const DEFAULT_GATEWAY_PORT = 2273
 export const DEFAULT_LLM_PORT = 18000
@@ -68,8 +70,8 @@ export const defaultConfig = (root: string, memoryGB: number, cat: Catalog): Con
     root,
     gatewayHost: "127.0.0.1",
     gatewayPort: DEFAULT_GATEWAY_PORT,
-    host: "127.0.0.1",
-    port: DEFAULT_LLM_PORT,
+    llmHost: "127.0.0.1",
+    llmPort: DEFAULT_LLM_PORT,
     ctxSize: DEFAULT_CTX_SIZE,
     ctxMode: "auto",
     sttHost: "127.0.0.1",
@@ -193,14 +195,11 @@ export const validateModels = (c: Config, cat: Catalog, eligibility: boolean): A
   return issues
 }
 
-/** The smallest context the gateway serves with. */
-export const MIN_CONTEXT_TOKENS = 2048
-
 /** Checks the non-model fields. */
 export const validateRow = (c: Config): Array<Issue> => {
   const issues: Array<Issue> = []
   const host = (field: string, h: string) => {
-    if (h === "" || Buffer.byteLength(h) > 253 || /[ \t\r\n]/.test(h)) {
+    if (!isHostName(h)) {
       issues.push({ path: field, message: "must be a host name without whitespace" })
     }
   }
@@ -210,11 +209,11 @@ export const validateRow = (c: Config): Array<Issue> => {
   if (!isAbsolute(c.root)) issues.push({ path: "root", message: "must be an absolute path" })
   host("gatewayHost", c.gatewayHost)
   port("gatewayPort", c.gatewayPort)
-  host("host", c.host)
-  port("port", c.port)
+  host("llmHost", c.llmHost)
+  port("llmPort", c.llmPort)
   host("sttHost", c.sttHost)
   port("sttPort", c.sttPort)
-  if (c.ctxSize < MIN_CONTEXT_TOKENS || c.ctxSize > 2_147_483_647)
+  if (c.ctxSize < MIN_CONTEXT_TOKENS || c.ctxSize > MAX_CONTEXT_TOKENS)
     issues.push({ path: "ctxSize", message: `must be at least ${MIN_CONTEXT_TOKENS}` })
   if (c.ctxMode !== "auto" && c.ctxMode !== "explicit") {
     issues.push({ path: "ctxMode", message: `must be "auto" or "explicit"` })
@@ -292,9 +291,11 @@ export const publicConfig = (c: Config, eff?: OtelConfig): Record<string, unknow
     ctxMode: c.ctxMode,
     ctxSize: c.ctxSize,
     hfTokenConfigured: c.hfToken !== "",
-    host: c.host,
+    host: c.gatewayHost,
     imageModelsDir: dir("image"),
+    llmHost: c.llmHost,
     llmModelsDir: dir("llm"),
+    llmPort: c.llmPort,
     memory: { acceleratorReserve: reserve(c.acceleratorReserve), systemReserve: reserve(c.systemReserve) },
     observability: {
       enabled,
@@ -305,7 +306,7 @@ export const publicConfig = (c: Config, eff?: OtelConfig): Record<string, unknow
       source
     },
     parallel,
-    port: c.port,
+    port: c.gatewayPort,
     root: c.root,
     selectedImageModels: ids("image"),
     selectedLlmModels: ids("llm"),

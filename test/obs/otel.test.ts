@@ -1,10 +1,10 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { expect, test } from "bun:test"
-import { Result } from "effect"
+import { ConfigProvider, Effect, Result } from "effect"
 import * as fs from "node:fs"
 import { join } from "node:path"
-import { resolveOtel } from "../../src/obs/otelresolve.ts"
+import { resolveOtelWithEnvironment } from "../../src/obs/otelresolve.ts"
 import { parseHeaders, sanitizedEndpoint, signalEndpoint, validateEndpoint } from "../../src/obs/otlpconfig.ts"
 import { Sampler } from "../../src/obs/sampler.ts"
 
@@ -26,12 +26,19 @@ interface Case {
   readonly error?: string
 }
 
+const resolve = (config: Case["config"], env: Record<string, string>) =>
+  resolveOtelWithEnvironment(config.otelEndpoint, config.otelHeaders, config.otelSampleRatio).pipe(
+    Effect.result,
+    Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env }))),
+    Effect.runSync
+  )
+
 test("saved settings and OTEL_* variables resolve to the recorded configuration or error", () => {
   const cases: Array<Case> = JSON.parse(fs.readFileSync(join(import.meta.dir, "testdata/otelconfig.json"), "utf8"))
   expect(cases.length).toBeGreaterThanOrEqual(60)
   for (const c of cases) {
     const label = `${c.config.otelEndpoint} ${JSON.stringify(c.env)}`
-    const got = resolveOtel(c.config.otelEndpoint, c.config.otelHeaders, c.config.otelSampleRatio, (k) => c.env[k])
+    const got = resolve(c.config, c.env)
     if (c.error !== undefined) {
       expect({ label, error: Result.isFailure(got) ? got.failure.message : "none" }).toEqual({ label, error: c.error })
       continue
@@ -55,7 +62,7 @@ test("endpoints and headers are validated", () => {
   expect(signalEndpoint("http://h/a%20b/", "logs")).toBe("http://h/a%20b/v1/logs")
   expect(Result.isFailure(parseHeaders("a=%zz"))).toBe(true)
   const bad = parseHeaders("bad name=1")
-  expect(Result.isFailure(bad) ? bad.failure.message : "").toBe('OTLP header name "bad name" is invalid.')
+  expect(Result.isFailure(bad) ? bad.failure.message : "").toBe("OTLP header 1 has an invalid name.")
 })
 
 const t0 = 1_000_000
@@ -104,7 +111,10 @@ test("draining reports everything held back once", () => {
 test("opaque URLs and bad userinfo are refused", () => {
   for (const raw of ["http:foo", "http://a%zz@host", "http://a:b%zz@host"]) {
     expect(validateEndpoint(raw)).toBe("Invalid URL")
-    const got = resolveOtel("", "", 100, (k) => (k === "OTEL_EXPORTER_OTLP_ENDPOINT" ? raw : undefined))
+    const got = resolve(
+      { otelEndpoint: "", otelHeaders: "", otelSampleRatio: 100 },
+      { OTEL_EXPORTER_OTLP_ENDPOINT: raw }
+    )
     expect(Result.isFailure(got)).toBe(true)
   }
   expect(validateEndpoint("http://a%41@host")).toBe(

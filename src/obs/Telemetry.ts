@@ -10,6 +10,7 @@
  */
 import { Cause, Context, Effect, Layer, Logger, Option, References, Tracer } from "effect"
 import type { LogLevel } from "effect"
+import { environment, secretOf } from "../conf/environment.ts"
 import type { GatewaySettings } from "../conf/GatewayConfig.ts"
 import { startWith } from "../otlp/runtime.ts"
 import { correlation } from "../otlp/trace.ts"
@@ -127,9 +128,12 @@ export const effectLevel = (level: number): LogLevel.LogLevel => {
 /** The event log for a gateway. A foreground run, not a service, prints the events on stderr too. */
 export const gatewayLogLayer = (logsDir: string, options: LogOptions & { readonly correlate: boolean }) => {
   const level = options.level ?? LevelInfo
-  const mirror = (options.eventsToStderr ?? true) && !process.env["LOCALBASE_SERVICE_TOKEN"]
+  const events = Effect.map(secretOf(environment.serviceToken), (serviceToken) => {
+    const mirror = (options.eventsToStderr ?? true) && serviceToken === ""
+    return EventLog.layer(logsDir, { level, mirror: mirror ? process.stderr : undefined })
+  })
   return eventLoggerLayer({ correlate: options.correlate }).pipe(
-    Layer.provideMerge(EventLog.layer(logsDir, { level, mirror: mirror ? process.stderr : undefined })),
+    Layer.provideMerge(Layer.unwrap(events)),
     Layer.provideMerge(Layer.succeed(References.MinimumLogLevel, effectLevel(level)))
   )
 }

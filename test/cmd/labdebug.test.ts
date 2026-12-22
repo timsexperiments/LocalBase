@@ -10,7 +10,7 @@ sandbox()
 
 describe("lab debug listener", () => {
   test("serves the process's counts, and frees on asking", async () => {
-    const d = startLabDebug("127.0.0.1:0", false)
+    const d = startLabDebug("127.0.0.1:0")
     if (d === undefined) throw new Error("no listener")
     try {
       const stats = (await (await fetch(`http://127.0.0.1:${d.port}/debug/stats`)).json()) as Record<string, number> // the JSON labStats wrote
@@ -33,23 +33,21 @@ describe("lab debug listener", () => {
     }
   })
 
-  test("a release build, or no address, has none", () => {
-    expect(startLabDebug("127.0.0.1:0", true)).toBeUndefined()
-    expect(startLabDebug(undefined, false)).toBeUndefined()
-    expect(startLabDebug("", false)).toBeUndefined()
+  test("no address, no listener", () => {
+    expect(startLabDebug("")).toBeUndefined()
   })
 
   test("an address it can't use is said and the command carries on", () => {
     const said: Array<string> = []
-    expect(startLabDebug("nowhere", false, (l) => said.push(l))).toBeUndefined()
+    expect(startLabDebug("nowhere", (l) => said.push(l))).toBeUndefined()
     expect(said).toEqual(["lab debug listener: listen tcp: address nowhere: missing port in address"])
   })
 
   // Any unstamped build has the listener, so it stays on loopback.
   test("an address off loopback is refused", () => {
     const said: Array<string> = []
-    expect(startLabDebug(":0", false, (l) => said.push(l))).toBeUndefined()
-    expect(startLabDebug("0.0.0.0:0", false, (l) => said.push(l))).toBeUndefined()
+    expect(startLabDebug(":0", (l) => said.push(l))).toBeUndefined()
+    expect(startLabDebug("0.0.0.0:0", (l) => said.push(l))).toBeUndefined()
     expect(said).toEqual([
       "lab debug listener: address :0: only a loopback address is allowed, such as 127.0.0.1:0",
       "lab debug listener: address 0.0.0.0:0: only a loopback address is allowed, such as 127.0.0.1:0"

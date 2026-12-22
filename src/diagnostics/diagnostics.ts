@@ -21,7 +21,7 @@ import { GIB } from "../memory/estimate.ts"
 import type { HostProvider } from "../memory/host.ts"
 import { detectSpecs } from "../memory/specs.ts"
 import { diagnosticsEvent } from "../obs/diagnostics.ts"
-import { resolveOtel } from "../obs/otelresolve.ts"
+import { resolveOtelWithEnvironment } from "../obs/otelresolve.ts"
 import { snapshot } from "../obs/read.ts"
 import { inspectServiceStderr, type StderrSummary } from "../obs/stderr.ts"
 import * as R from "../root/root.ts"
@@ -311,22 +311,21 @@ const serviceSection = (dir: string, svc: ServiceManager | undefined) =>
     return service
   })
 
-const observabilitySection = (cfg: Config | undefined): Obj => {
-  let observability = unavailable("otel_unavailable")
-  if (cfg !== undefined) {
-    const o = resolveOtel(cfg.otelEndpoint, cfg.otelHeaders, cfg.otelSampleRatio, (n) => process.env[n])
-    if (Result.isSuccess(o)) {
-      const v = o.success
-      observability = available({
-        enabled: v.enabled,
-        source: v.enabled ? v.source : "disabled",
-        endpoint: v.enabled ? v.displayEndpoint : "",
-        sampleRatio: v.sampleRatio
-      })
-    }
-  }
-  return observability
-}
+const observabilitySection = Effect.fn("diagnostics.observabilitySection")(function* (cfg: Config | undefined) {
+  if (cfg === undefined) return unavailable("otel_unavailable")
+  return yield* resolveOtelWithEnvironment(cfg.otelEndpoint, cfg.otelHeaders, cfg.otelSampleRatio).pipe(
+    Effect.match({
+      onFailure: () => unavailable("otel_unavailable"),
+      onSuccess: (v) =>
+        available({
+          enabled: v.enabled,
+          source: v.enabled ? v.source : "disabled",
+          endpoint: v.enabled ? v.displayEndpoint : "",
+          sampleRatio: v.sampleRatio
+        })
+    })
+  )
+})
 
 /** The newest events, redacted again, and what was captured of the service's stderr. */
 const logSection = (dir: string, stderr: StderrSummary | undefined) =>
@@ -383,7 +382,7 @@ const gather = (
     }
 
     const service = yield* serviceSection(dir, svc)
-    const observability = observabilitySection(cfg)
+    const observability = yield* observabilitySection(cfg)
     const stderr = inspectServiceStderr(dir)
     const { logs, logText } = yield* logSection(dir, stderr)
 

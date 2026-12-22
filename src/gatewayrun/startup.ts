@@ -1,10 +1,11 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** Everything that happens before the gateway has anything to serve: the checks, the lock and the configuration. */
-import { Config, Effect } from "effect"
+import { Effect } from "effect"
 import { join } from "node:path"
 import { loadRoot } from "../catalog/feed.ts"
 import { applyEnv } from "../conf/env.ts"
+import { environment, secretOf, valueOf } from "../conf/environment.ts"
 import type * as GatewayConfig from "../conf/GatewayConfig.ts"
 import { serveInitialization } from "../lease/lease.ts"
 import { NoAuthRefusal, noAuthHost } from "../netguard/noauth.ts"
@@ -30,8 +31,6 @@ export const rootRefusal = (options: ServeOptions): BadInput | undefined => {
   return uid === 0 && options.allowRoot !== true ? new BadInput({ message: ROOT_REFUSAL }) : undefined
 }
 
-export const env = (name: string) => Config.String(name).pipe(Config.withDefault(""))
-
 /**
  * What comes before the event log opens: the root's own files (a planted link must not redirect a
  * log), and the bound on a service's captured stderr.
@@ -46,7 +45,7 @@ export const preflight = Effect.fn("gateway.preflight")(function* (rootDir: stri
     return yield* first
   }
   yield* clearStartRefusal(rootDir)
-  if ((yield* env("LOCALBASE_SERVICE_TOKEN")) !== "") {
+  if ((yield* secretOf(environment.serviceToken)) !== "") {
     // launchd never rotates the capture; only an unsafe file stops the start.
     yield* boundServiceStderr(rootDir).pipe(
       Effect.catch((err) => (err instanceof UnsafeFileError ? Effect.fail(err) : Effect.void))
@@ -75,8 +74,8 @@ const privateFiles = Effect.fn("gateway.tightenPermissions")(function* (dir: str
  */
 export const openRoot = Effect.fn("gateway.openRoot")(function* (settings: GatewayConfig.GatewaySettings) {
   const root = new Root(yield* canonicalOrSelf(settings.paths.root))
-  const serviceId = yield* env("LOCALBASE_SERVICE_ID")
-  const serviceToken = yield* env("LOCALBASE_SERVICE_TOKEN")
+  const serviceId = yield* valueOf(environment.serviceId)
+  const serviceToken = yield* secretOf(environment.serviceToken)
   yield* privateFiles(root.dir)
   const noAuth = !settings.auth.enabled
   if (noAuth) {
@@ -111,7 +110,7 @@ export const loadCatalog = Effect.fn("gateway.loadCatalog")(function* (rootDir: 
 export const startupConfig = Effect.fn("gateway.startupConfig")(function* (store: Store, llmHost: string) {
   const config: StoreConfig = yield* loadConfig(store.sql)
   yield* applyEnv(config).pipe(Effect.mapError((e) => new BadInput({ message: e.message })))
-  if (llmHost !== "") config.host = llmHost
+  if (llmHost !== "") config.llmHost = llmHost
   return config
 })
 
@@ -131,7 +130,7 @@ export const runningOverrides =
       ),
       Effect.andThen(
         Effect.sync(() => {
-          if (llmHost !== "") c.host = llmHost
+          if (llmHost !== "") c.llmHost = llmHost
         })
       )
     )

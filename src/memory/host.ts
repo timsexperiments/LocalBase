@@ -2,11 +2,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** Host memory: the pools admission reasons about and one provider per OS. */
 import { freemem, totalmem } from "node:os"
-import { Config, Data, Effect, Option } from "effect"
+import { Data, Effect } from "effect"
 import { readFileSync } from "node:fs"
+import { environment, valueOf } from "../conf/environment.ts"
 import { cleanRecord } from "../childenv/childenv.ts"
 import * as JsonCodec from "../models/json.ts"
-import { trimWhitespace } from "../obs/otlpconfig.ts"
 import { GIB, MIB } from "./estimate.ts"
 import { output, type Spawner, spawner } from "./process.ts"
 import { sysctlInt } from "./specs.ts"
@@ -43,9 +43,6 @@ export interface HostProvider {
 }
 
 // ---- darwin -------------------------------------------------------------------------------------
-
-/** Chooses the GPU working-set limit; no probe replaces it. */
-export const GPU_WORKING_SET_ENV = "LOCALBASE_GPU_WORKING_SET_GB"
 
 /** ~2/3 of memory up to 36 GiB, ~3/4 above. */
 export const appleWorkingSetHeuristic = (total: number): number => {
@@ -135,22 +132,11 @@ export class DarwinHost implements HostProvider {
 export const darwinHost = (topo: Topology, pinned: boolean) =>
   Effect.map(spawner, (sp) => new DarwinHost(topo, pinned, sp))
 
-/** The working-set override in bytes; 0 when unset or not a positive number of GiB. */
-export const workingSetOverride = (raw: string): number => {
-  const gib = Number(raw)
-  return Number.isFinite(gib) && gib > 0 ? Math.trunc(gib * GIB) : 0
-}
-
 const newDarwinHost = Effect.fn("memory.newDarwinHost")(function* (sp: Spawner) {
   const total = yield* sysctlInt(sp, "hw.memsize")
-  const raw = trimWhitespace(
-    (yield* Config.option(Config.String(GPU_WORKING_SET_ENV)).pipe(
-      Effect.orElseSucceed(() => Option.none<string>())
-    )).pipe(Option.getOrElse(() => ""))
-  )
-  const override = workingSetOverride(raw)
-  const pinned = override > 0
-  const ws = pinned ? override : appleWorkingSetHeuristic(total)
+  const chosenGb = yield* valueOf(environment.gpuWorkingSetGb)
+  const pinned = chosenGb !== undefined
+  const ws = pinned ? Math.trunc(chosenGb * GIB) : appleWorkingSetHeuristic(total)
   return new DarwinHost({ unified: true, systemCapacity: total, gpuWorkingSetBytes: ws }, pinned, sp)
 })
 
@@ -161,7 +147,7 @@ const newDarwinHost = Effect.fn("memory.newDarwinHost")(function* (sp: Spawner) 
 export const probeGpuWorkingSet = Effect.fn("memory.probeGpuWorkingSet")(function* (h: HostProvider, binary: string) {
   if (!(h instanceof DarwinHost) || h.pinned) return undefined
   if (h.probed > 0) return h.probed // read once
-  const out = yield* output(h.spawner, binary, ["--list-devices"], { env: cleanRecord(process.env), combined: true })
+  const out = yield* output(h.spawner, binary, ["--list-devices"], { env: cleanRecord(), combined: true })
   if (out === undefined) return undefined
   const v = parseListDevices(out)
   // A limit past all of memory is not a reading to believe.
@@ -204,9 +190,6 @@ export const linuxHost = (capacity: number): HostProvider => ({
 })
 
 // ---- the lab ------------------------------------------------------------------------------------
-
-/** The reliability lab's host file: memory comes from the file, not the machine. */
-export const LAB_HOST_ENV = "LOCALBASE_LAB_HOST_FILE"
 
 export class LabHostError extends Data.TaggedError("LabHostError")<{ readonly message: string }> {}
 
@@ -262,9 +245,10 @@ export const labHost = (path: string): Effect.Effect<HostProvider, LabHostError>
 
 // ---- the host -----------------------------------------------------------------------------------
 
-/** The provider for this OS. labHostFile is the lab build's host file. */
-export const makeHostProvider = Effect.fn("memory.makeHostProvider")(function* (labHostFile?: string) {
-  if (labHostFile !== undefined && labHostFile !== "") return yield* labHost(labHostFile)
+/** The provider for this OS, or the reliability lab's in a development build that names its file. */
+export const makeHostProvider = Effect.gen(function* () {
+  const labHostFile = yield* valueOf(environment.labHostFile)
+  if (labHostFile !== "") return yield* labHost(labHostFile)
   const sp = yield* spawner
   if (process.platform === "darwin") return yield* newDarwinHost(sp)
   if (process.platform === "win32")

@@ -4,7 +4,7 @@ import { afterAll, expect, test } from "bun:test"
 import { ConfigProvider, Effect } from "effect"
 import * as http from "node:http"
 import type { AddressInfo } from "node:net"
-import { DEFAULT_TIMEOUT_MS, idleFetch, IdleTimeoutError, isStall, timeout } from "../../src/idle/idle.ts"
+import { idleFetch, IdleTimeoutError, isStall, timeout } from "../../src/idle/idle.ts"
 
 const servers: Array<http.Server> = []
 afterAll(() => {
@@ -108,14 +108,9 @@ test("a cancel is not a stall", async () => {
 })
 
 test.each([
-  [undefined, DEFAULT_TIMEOUT_MS],
-  ["250", 250],
-  ["-5", DEFAULT_TIMEOUT_MS],
-  ["0", DEFAULT_TIMEOUT_MS],
-  ["1.5", DEFAULT_TIMEOUT_MS],
-  ["nonsense", DEFAULT_TIMEOUT_MS]
-])("the timeout setting %p is %p ms", async (raw, want) => {
-  const env: Record<string, string> = raw === undefined ? {} : { LOCALBASE_DOWNLOAD_IDLE_TIMEOUT_MS: raw }
+  [{}, 60_000],
+  [{ LOCALBASE_DOWNLOAD_IDLE_TIMEOUT_MS: "250" }, 250]
+])("the timeout with %p is %p ms", async (env: Record<string, string>, want) => {
   const layer = ConfigProvider.layer(ConfigProvider.fromEnv({ env }))
   expect(await Effect.runPromise(timeout.pipe(Effect.provide(layer)))).toBe(want)
 })

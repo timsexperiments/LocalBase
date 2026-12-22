@@ -6,16 +6,17 @@
  * sweeps backends an earlier gateway left behind. A memory-pressure monitor runs for the layer's
  * life; closing the layer stops it, ends a load in flight, rejects the queue and stops the backend.
  */
-import { Config, Context, Effect, Layer } from "effect"
+import { Context, Effect, Layer } from "effect"
 import { SqlClient } from "effect/sql"
 import { totalmem } from "node:os"
+import { environment, secretOf, valueOf } from "../conf/environment.ts"
 import { deviceId } from "../backends/host.ts"
 import { CatalogService } from "../catalog/service.ts"
 import { GatewayConfig } from "../conf/GatewayConfig.ts"
 import { Controller, type Reserve } from "../memory/controller.ts"
 import { GIB } from "../memory/estimate.ts"
 import { GPUPool } from "../memory/gpupool.ts"
-import { type HostProvider, LAB_HOST_ENV, makeHostProvider, probeGpuWorkingSet } from "../memory/host.ts"
+import { type HostProvider, makeHostProvider, probeGpuWorkingSet } from "../memory/host.ts"
 import { RESERVE_BYTES } from "../placement/placement.ts"
 import { canonicalOrSelf } from "../root/canonical.ts"
 import { lockScoped, ownerStateOf } from "../root/lock.ts"
@@ -23,7 +24,6 @@ import { Root } from "../root/root.ts"
 import { loadConfig } from "../store/config.ts"
 import * as modelChoices from "../store/modelChoices.ts"
 import * as records from "../store/records.ts"
-import { releaseBuild } from "../version/version.ts"
 import { resolveBinary } from "./binaries.ts"
 import { hostPlacement } from "./hostPlacement.ts"
 import { settingsConfig } from "./launch.ts"
@@ -31,8 +31,6 @@ import { LLM, llmDeps, type StoreReads } from "./llm.ts"
 import { PressureMonitor } from "./pressure.ts"
 import { IdleRecovery } from "./recovery.ts"
 import { sweepBackends } from "./survivors.ts"
-
-const env = (name: string) => Config.String(name).pipe(Config.withDefault(""))
 
 /**
  * Holds the root's gateway lock: kept when this process already owns it, else taken for the scope. A
@@ -42,8 +40,8 @@ const holdRootLock = Effect.fn("runtime.holdRootLock")(function* (rootDir: strin
   const dir = yield* canonicalOrSelf(rootDir)
   const held = ownerStateOf(dir)
   if (held.state === "active" && held.owner?.pid === process.pid) return
-  const serviceId = yield* env("LOCALBASE_SERVICE_ID")
-  const serviceToken = yield* env("LOCALBASE_SERVICE_TOKEN")
+  const serviceId = yield* valueOf(environment.serviceId)
+  const serviceToken = yield* secretOf(environment.serviceToken)
   yield* lockScoped(new Root(dir), host, port, serviceId, serviceToken)
 })
 
@@ -89,8 +87,7 @@ export class LlmManager extends Context.Service<LlmManager, LLM>()("localbase/ru
         stored._tag === "Some"
           ? { percent: stored.value.systemReserve.percent, minimumGB: stored.value.systemReserve.minimumGb }
           : { percent: 15, minimumGB: 8 }
-      const lab = releaseBuild() ? undefined : process.env[LAB_HOST_ENV]
-      const host = yield* makeHostProvider(lab).pipe(Effect.orDie)
+      const host = yield* makeHostProvider.pipe(Effect.orDie)
       const memory = yield* Controller.make(host, reserve, false)
       const recovery = new IdleRecovery(memory)
       // The database is query_only here, so the manager gets the store's reads, not the store.
@@ -117,7 +114,7 @@ export class LlmManager extends Context.Service<LlmManager, LLM>()("localbase/ru
           queueCapacity: settings.queue.capacity,
           queueTimeoutMs: settings.queue.timeoutMs,
           // $LOCALBASE_LLAMA_SERVER, else the managed pin, installed on first use.
-          binary: settings.llamaServer ?? "",
+          binary: settings.llamaServer,
           beforeSwitch: probeGPU,
           recovery,
           placement,

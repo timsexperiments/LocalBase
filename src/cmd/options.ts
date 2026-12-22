@@ -7,6 +7,7 @@ import { PERMISSIONS } from "../auth/auth.ts"
 import { validScopes } from "../auth/keys.ts"
 import { validEmail } from "../auth/policy.ts"
 import { type Ctx, inputf, type InputError } from "../cli/cli.ts"
+import { namedVariable } from "../conf/environment.ts"
 
 const ENV_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/
 
@@ -48,7 +49,7 @@ export const secretFromEnv = (c: Ctx, option: string, field: string, what: strin
     if (!ENV_NAME_RE.test(name)) {
       return yield* inputf(`${field}: Invalid string: must match pattern ${String(ENV_NAME_RE)}`)
     }
-    const secret = process.env[name] ?? ""
+    const secret = yield* namedVariable(name)
     if (secret === "") return yield* inputf(`${what} environment variable ${name} is empty or unavailable.`)
     return secret
   })

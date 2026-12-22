@@ -101,14 +101,12 @@ export const busyWith = (h: HostReading): string => {
   return h.activity.runsActive > 0 ? "Finishing work you started earlier." : ""
 }
 
-/** The owner's name for this computer, else the machine's own. */
-export const hostName = (h: HostReading | undefined): string => {
-  const configured = (process.env.LOCALBASE_COMPUTER_NAME ?? "").trim()
-  return configured === "" && h?.name ? h.name : F.computerName()
-}
+/** The name shown for this computer: LOCALBASE_COMPUTER_NAME, else the saved one, else the machine's own. */
+export const hostName = (configured: string, h: HostReading | undefined): string =>
+  configured || h?.name || F.computerName()
 
 /** What the memory strip and the Running page share. */
-export const memoryView = (h: HostReading, llmState: string) => {
+export const memoryView = (h: HostReading, llmState: string, configuredName: string) => {
   const m = h.memory
   let capacity = 0
   let available = -1
@@ -122,7 +120,7 @@ export const memoryView = (h: HostReading, llmState: string) => {
   }
   const pressure = m.pressure ?? ""
   const [word, state] = F.stripWord(llmState, pressure, m.settling, h.activity.busy)
-  const name = hostName(h)
+  const name = hostName(configuredName, h)
   const places = [other, models].map((n) => (capacity > 0 ? Math.trunc((n * F.GAUGE_SEGMENT_COUNT) / capacity) : 0))
   // Changes only when something a person can see does.
   const key = createHash("sha256")

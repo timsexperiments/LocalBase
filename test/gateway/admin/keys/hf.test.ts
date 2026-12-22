@@ -34,8 +34,8 @@ const configured = async (fetcher?: typeof fetch) => {
   const saved: Config = {
     ...emptyConfig(),
     root: "/srv/localbase",
-    host: "127.0.0.1",
-    port: 25499,
+    llmHost: "127.0.0.1",
+    llmPort: 25499,
     ctxSize: 8192,
     ctxMode: "auto",
     parallel: "1",
@@ -55,16 +55,16 @@ describe("hf token", () => {
   test("a saved token reaches the running configuration", async () => {
     const { k, llm } = await configured()
     const over = cloneConfig(llm.config())
-    over.host = "override.example"
+    over.llmHost = "override.example"
     llm.setConfig(over)
     let r = await k.post("", HF_ROUTE, `{"action":"save","token":"hf_abcdefgh","validate":false}`)
     expect(r.status, r.body).toBe(200)
-    expect([llm.config().hfToken, llm.config().host]).toEqual(["hf_abcdefgh", "override.example"])
+    expect([llm.config().hfToken, llm.config().llmHost]).toEqual(["hf_abcdefgh", "override.example"])
     expect((await run(loadConfig(k.st.sql))).hfToken).toBe("hf_abcdefgh")
     expect(JSON.parse(r.body)).toEqual({ configured: true, envAvailable: false, source: "saved" })
     r = await k.post("", HF_ROUTE, `{"action":"clear"}`)
     expect(r.status).toBe(200)
-    expect([llm.config().hfToken, llm.config().host]).toEqual(["", "override.example"])
+    expect([llm.config().hfToken, llm.config().llmHost]).toEqual(["", "override.example"])
     expect(r.body).toBe(`{"configured":false,"envAvailable":false,"source":null}`)
     expect(r.headers.get("cache-control")).toBe("no-store")
   })

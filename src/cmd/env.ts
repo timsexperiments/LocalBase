@@ -4,7 +4,7 @@
  * What a command runs on: the root, its store and its configuration. Opening a root without a
  * configuration initializes the defaults.
  */
-import { Context, Effect, Result, Scope } from "effect"
+import { Context, Effect, Scope, Result } from "effect"
 import type { ChildProcessSpawner } from "effect/process"
 import * as audit from "../audit/audit.ts"
 import type { Catalog } from "../catalog/catalog.ts"
@@ -13,11 +13,10 @@ import { inputf, type Writer } from "../cli/cli.ts"
 import { updateConfig, writeConfig } from "../conf/active.ts"
 import { check, defaultConfig, InvalidError, validateModels } from "../conf/conf.ts"
 import { GIB } from "../memory/estimate.ts"
-import { type HostProvider, LAB_HOST_ENV, type LabHostError, makeHostProvider } from "../memory/host.ts"
-import { resolveOtel } from "../obs/otelresolve.ts"
+import { type HostProvider, type LabHostError, makeHostProvider } from "../memory/host.ts"
+import { resolveOtelWithEnvironment } from "../obs/otelresolve.ts"
 import * as root from "../root/root.ts"
 import * as Store from "../store/store.ts"
-import { releaseBuild } from "../version/version.ts"
 
 /**
  * The memory provider that stands in for this computer's in a test, so what a test checks doesn't depend on what else the machine is running. main sets none.
@@ -27,16 +26,12 @@ export const TestHost: Context.Reference<HostProvider | undefined> = Context.Ref
   { defaultValue: () => undefined }
 )
 
-/** A lab host file is honoured in a development build only. A test's host never applies. */
-export const machineHost: Effect.Effect<HostProvider, LabHostError, ChildProcessSpawner.ChildProcessSpawner> =
-  Effect.suspend(() => makeHostProvider(releaseBuild() ? undefined : process.env[LAB_HOST_ENV]))
-
 /** This computer's memory, or the host a test provided. */
 export const hostFor: Effect.Effect<HostProvider, LabHostError, ChildProcessSpawner.ChildProcessSpawner> = Effect.gen(
   function* () {
     const h = yield* TestHost
     if (h !== undefined) return h
-    return yield* machineHost
+    return yield* makeHostProvider
   }
 )
 
@@ -68,10 +63,7 @@ export const scopedStore = <E, R>(
 ): Effect.Effect<Store.Store, E, R | Scope.Scope> => Effect.acquireRelease(open, (s) => Effect.ignore(s.close))
 
 /** Rejects invalid OTEL_* variables before a command does anything. */
-export const checkOtelEnvironment = Effect.suspend(() => {
-  const r = resolveOtel("", "", 100, (n) => process.env[n])
-  return Result.isFailure(r) ? Effect.fail(inputf(r.failure.message)) : Effect.void
-})
+export const checkOtelEnvironment = Effect.mapError(resolveOtelWithEnvironment("", "", 100), (e) => inputf(e.message))
 
 /** initializes the root, opens (and migrates) its store, and writes the defaults on a fresh one. */
 export const openEnv = Effect.fn("cmd.openEnv")(function* (globalRoot: string, stderr?: Writer) {

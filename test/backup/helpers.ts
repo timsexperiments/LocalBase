@@ -101,9 +101,9 @@ export const plantRoot = async (parent: string): Promise<{ r: Root; secret: stri
       cfg.otelEndpoint = "https://otel.example.com"
       cfg.gatewayHost = "0.0.0.0"
       cfg.gatewayPort = 28300
-      cfg.port = 28301
+      cfg.llmPort = 28301
       cfg.sttPort = 28302
-      cfg.host = "0.0.0.0"
+      cfg.llmHost = "0.0.0.0"
       cfg.sttHost = "0.0.0.0"
       yield* st.saveConfig(cfg)
       const { raw } = yield* st.createAPIKey("kept", ["inference:chat"])

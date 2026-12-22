@@ -6,8 +6,9 @@
  */
 import { translateDecisions, base64Embeddings } from "./decisions.ts"
 import { asChat, type ToolNames } from "./responses.ts"
-import { Config, Effect, Result, Scope } from "effect"
+import { Effect, Result, Scope } from "effect"
 import { isDecision, isEmbedding, type Spec } from "../../catalog/spec.ts"
+import { environment, valueOf } from "../../conf/environment.ts"
 import { contextPerSequence } from "../../memory/estimate.ts"
 import { isObject } from "../../shared/guards.ts"
 import { prepare } from "../../structuredoutput/schema.ts"
@@ -19,19 +20,6 @@ import { CurrentRequestId, type Handler, leased } from "./handler.ts"
 import { type InferKind, relay, runtimeError } from "./relay.ts"
 import { Inference, logAdmissionRejection } from "./telemetry.ts"
 import { get, has, number, type Obj, validateChat, validateDecision, validateEmbeddings } from "./validate.ts"
-
-/**
- * Applies when a chat request sets neither max_tokens nor max_completion_tokens;
- * a positive LOCALBASE_DEFAULT_MAX_TOKENS overrides it.
- */
-export const defaultMaxTokens: Effect.Effect<number> = Config.String("LOCALBASE_DEFAULT_MAX_TOKENS").pipe(
-  Config.withDefault(""),
-  Effect.map((v) => {
-    const n = /^[+-]?\d+$/.test(v) ? Number(v) : NaN
-    return Number.isSafeInteger(n) && n > 0 ? n : 4096
-  }),
-  Effect.orElseSucceed(() => 4096)
-)
 
 /** Names the first field that asks for tool calling, or "". */
 export const toolParam = (req: Obj): string => {
@@ -284,7 +272,11 @@ export const chat = Effect.fn("infer.chat")(function* (h: Handler, responses = f
         // No template-aware tokenizer here: keep the default within the resolved per-slot context.
         let limit = contextPerSequence(l.ctxSize, l.slots)
         if (l.spec?.contextWindowTokens !== undefined) limit = Math.min(limit, l.spec.contextWindowTokens)
-        req["max_tokens"] = Math.min(yield* defaultMaxTokens, limit, h.opts.runtimes.llm.config().ctxSize)
+        req["max_tokens"] = Math.min(
+          yield* valueOf(environment.defaultMaxTokens),
+          limit,
+          h.opts.runtimes.llm.config().ctxSize
+        )
       })
   )
 })

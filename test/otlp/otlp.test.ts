@@ -1,12 +1,12 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { afterAll, afterEach, describe, expect, test } from "bun:test"
-import { Effect, Exit, Logger, Option, Result, Tracer } from "effect"
+import { ConfigProvider, Effect, Exit, Logger, Option, Tracer } from "effect"
 import { HttpClient } from "effect/http"
 import { join } from "node:path"
 import * as localhttp from "../../src/localhttp/localhttp.ts"
 import { Handler, LevelInfo } from "../../src/obs/handler.ts"
-import { resolveOtel, type OtelConfig } from "../../src/obs/otelresolve.ts"
+import { resolveOtelWithEnvironment, type OtelConfig } from "../../src/obs/otelresolve.ts"
 import { Sink } from "../../src/obs/sink.ts"
 import { eventLogger } from "../../src/obs/Telemetry.ts"
 import { startWith, type Runtime } from "../../src/otlp/runtime.ts"
@@ -30,7 +30,10 @@ afterEach(() => {
 afterAll(cleanup)
 
 const config = (endpoint: string, env: Record<string, string> = {}, headers = ""): OtelConfig =>
-  Result.getOrThrow(resolveOtel(endpoint, headers, 100, (name) => env[name]))
+  resolveOtelWithEnvironment(endpoint, headers, 100).pipe(
+    Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env }))),
+    Effect.runSync
+  )
 
 /** Runs a program with export on and its logs written to a fresh event log; closing sends the rest. */
 const exporting = async <A, E>(cfg: OtelConfig, program: (runtime: Runtime) => Effect.Effect<A, E>) => {

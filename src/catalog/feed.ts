@@ -9,7 +9,7 @@
  * The feed URL is `LOCALBASE_CATALOG_FEED_URL`, then `<root>/catalog-feed.json`, then
  * {@link DEFAULT_FEED_URL}.
  */
-import { Config, Data, Effect, Option, Result, Schema } from "effect"
+import { Data, Effect, Option, Result, Schema } from "effect"
 import { createHash } from "node:crypto"
 import * as fs from "node:fs"
 import { join } from "node:path"
@@ -21,9 +21,10 @@ import { quoted } from "../termsafe/termsafe.ts"
 import { marshal, parse as parseJson } from "../shared/json.ts"
 import { MARKER_NAME } from "../root/files.ts"
 import { writePrivateChecked } from "../safefile/safefile.ts"
-import { hostnameOf, MAX_FEED_ANNOTATIONS, parseUrl, parseAnnotations, whatwgUrl } from "./annotations.ts"
+import { feedUrlProblem, MAX_FEED_ANNOTATIONS, parseAnnotations, parseUrl } from "./annotations.ts"
 import { reservedIds } from "./builtin.ts"
 import { type Catalog, loadLayers, type RemoteLayer } from "./catalog.ts"
+import { environment, valueOf } from "../conf/environment.ts"
 import { isObject } from "../shared/guards.ts"
 
 export const FEED_FORMAT = "localbase-catalog-feed"
@@ -31,7 +32,6 @@ export const FEED_SCHEMA_VERSION = 2
 export const DEFAULT_FEED_URL = "https://raw.githubusercontent.com/timsexperiments/LocalBase/main/catalog/feed-v2.json"
 /** How old the cached feed may get before a check downloads it again (ms). */
 export const FEED_TTL = 24 * 60 * 60 * 1000
-export const FEED_URL_ENV = "LOCALBASE_CATALOG_FEED_URL"
 /** How often the gateway checks the feed (ms). */
 export const FEED_CHECK_INTERVAL = 60 * 60 * 1000
 export const MAX_FEED_BYTES = 8 * 1024 * 1024
@@ -39,27 +39,6 @@ const MAX_FEED_MODELS = 5_000
 const FEED_REQUEST_TIMEOUT = 20_000
 
 type JsonObject = { readonly [k: string]: unknown }
-/**
- * Why a feed URL is unacceptable ("" when fine): feeds are HTTPS; plain HTTP only on the loopback
- * interface.
- */
-export const feedUrlProblem = (raw: string): string => {
-  const u = parseUrl(raw)
-  if (u === undefined || u.scheme === "" || !whatwgUrl(raw)) return "is not a URL"
-  if (u.hasUser) {
-    // Both are empty only for `@` and `:@`.
-    const authority = raw.slice(raw.indexOf("//") + 2).split(/[/?#]/)[0] ?? ""
-    const userinfo = authority.slice(0, authority.lastIndexOf("@"))
-    if (userinfo !== "" && userinfo !== ":") return "must not contain credentials"
-  }
-  if (u.scheme === "https") return ""
-  if (u.scheme === "http") {
-    const host = hostnameOf(u).toLowerCase()
-    if (host === "localhost" || host === "127.0.0.1" || (host === "::1" && u.host.startsWith("["))) return ""
-  }
-  return "must use https:// (plain http:// is allowed only for localhost)"
-}
-
 /** A parsed, verified feed document. */
 export interface Feed {
   readonly schemaVersion: number
@@ -152,13 +131,9 @@ const decodeSettings = Schema.decodeUnknownResult(Schema.Struct({ url: Schema.Nu
 })
 
 /** The feed URL for a root, given the environment variable's value. */
-export const feedSettings = (rootDir: string, env: string | undefined): FeedSettings => {
-  const fromEnv = (env ?? "").trim()
+export const feedSettings = (rootDir: string, fromEnv: string): FeedSettings => {
   if (fromEnv !== "") {
-    if (fromEnv === "off") return { url: "", source: "environment", problem: "" }
-    const p = feedUrlProblem(fromEnv)
-    if (p !== "") return { url: "", source: "environment", problem: `${FEED_URL_ENV} ${p}; the feed is off.` }
-    return { url: fromEnv, source: "environment", problem: "" }
+    return { url: fromEnv === "off" ? "" : fromEnv, source: "environment", problem: "" }
   }
   const path = feedSettingsPath(rootDir)
   let bytes: Uint8Array
@@ -182,12 +157,9 @@ export const feedSettings = (rootDir: string, env: string | undefined): FeedSett
   return p !== "" ? invalid(`url ${p}`) : { url, source: "settings", problem: "" }
 }
 
-const feedEnv = Config.option(Config.String(FEED_URL_ENV)).pipe(Config.map(Option.getOrUndefined))
-
 /** The feed URL for a root, reading LOCALBASE_CATALOG_FEED_URL. */
 export const readFeedSettings = Effect.fn("catalog.readFeedSettings")(function* (rootDir: string) {
-  const env = yield* feedEnv.pipe(Effect.orElseSucceed(() => undefined))
-  return feedSettings(rootDir, env)
+  return feedSettings(rootDir, yield* valueOf(environment.catalogFeedUrl))
 })
 
 /** Saves a URL, "" to turn the feed off, or "default". */

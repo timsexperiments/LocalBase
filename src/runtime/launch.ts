@@ -29,8 +29,8 @@ export interface LaunchPlan {
 export const settingsConfig = (settings: GatewaySettings): Config => ({
   ...emptyConfig(),
   root: settings.paths.root,
-  host: settings.llmHost,
-  port: settings.llmPort,
+  llmHost: settings.llmHost,
+  llmPort: settings.llmPort,
   ctxSize: settings.ctxSize,
   ctxMode: settings.ctxMode,
   parallel: settings.parallel,

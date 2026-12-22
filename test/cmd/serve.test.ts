@@ -124,7 +124,6 @@ describe("noauth", () => {
     for (const host of ["0.0.0.0", "::", "192.168.1.9"]) {
       refused(await runApp(["--root", root, "serve", "--no-auth", "--no-llm", "--host", host, "--port", p]), host)
     }
-    // The saved gateway host, which only a TOML `config apply` can set.
     const doc = (await runApp(["--root", root, "config", "show"])).out
     const loopback = '[gateway]\nhost = "127.0.0.1"\n'
     expect(doc).toContain(loopback)
@@ -138,6 +137,12 @@ describe("noauth", () => {
     expect(applied.out).toBeDefined()
     expect(applied.code).toBe(0)
     refused(await runApp(["--root", root, "serve", "--no-auth", "--no-llm", "--port", p]), "0.0.0.0")
+    process.env["LOCALBASE_HOST"] = "192.168.1.9"
+    try {
+      refused(await runApp(["--root", root, "serve", "--no-auth", "--no-llm", "--port", p]), "192.168.1.9")
+    } finally {
+      delete process.env["LOCALBASE_HOST"]
+    }
     // An empty --host means the saved host, so it is refused here too.
     refused(await runApp(["--root", root, "serve", "--no-auth", "--no-llm", "--host", "", "--port", p]), "0.0.0.0")
     // The flag can still bring it back to loopback: past the check, to the bind.
@@ -154,14 +159,14 @@ describe("noauth", () => {
       expect(r.out).not.toContain("Refusing --no-auth")
       expect(r.code).not.toBe(0)
     }
-    process.env["LOCALBASE_HOST"] = "0.0.0.0"
+    process.env["LOCALBASE_LLM_HOST"] = "0.0.0.0"
     process.env["LOCALBASE_STT_HOST"] = "0.0.0.0"
     try {
       const r = await runApp(["--root", root, "serve", "--no-auth", "--no-llm", "--port", p])
       expect(r.out).not.toContain("Refusing --no-auth")
       expect(r.code).not.toBe(0)
     } finally {
-      delete process.env["LOCALBASE_HOST"]
+      delete process.env["LOCALBASE_LLM_HOST"]
       delete process.env["LOCALBASE_STT_HOST"]
     }
   })
@@ -198,6 +203,7 @@ describe("env overrides", () => {
     const root = await configuredRoot(box.path())
     const want: Record<string, [string, string]> = {
       LOCALBASE_PORT: ["0", "LOCALBASE_PORT: must be an integer from 1 to 65535"],
+      LOCALBASE_LLM_PORT: ["65536", "LOCALBASE_LLM_PORT: must be an integer from 1 to 65535"],
       LOCALBASE_STT_PORT: ["x", "LOCALBASE_STT_PORT: must be an integer from 1 to 65535"],
       LOCALBASE_CTX_SIZE: ["100", "LOCALBASE_CTX_SIZE: must be an integer from 2048 to 2147483647"]
     }
