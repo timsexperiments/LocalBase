@@ -39,6 +39,8 @@ export interface FinishedRequest {
 export class RequestLog {
   /** What requests with no credential may write to the log (replaced in tests). */
   anonLog = new Sampler(ANONYMOUS_LOG_EVERY_MS, ANONYMOUS_LOG_BURST)
+  /** The same for server errors, which a flood of refusals must not hide. */
+  private readonly anonErrorLog = new Sampler(ANONYMOUS_LOG_EVERY_MS, ANONYMOUS_LOG_BURST)
   anonRefused = 0
   anonAdminRefused = 0
 
@@ -82,12 +84,13 @@ export class RequestLog {
         }
       }
       const now = Date.now()
-      const held = self.anonLog.flush(now)
+      const held = self.anonLog.flush(now) + self.anonErrorLog.flush(now)
       if (held > 0) yield* self.anonymousSummary(held)
       if (quietRoute(label, path) && status < 400) return // successful probes and polls are not logged
-      const anonymous = !self.cfg.noAuth && status < 500 && (rec.auth === undefined || rec.auth.kind === "anonymous")
+      const anonymous = !self.cfg.noAuth && (rec.auth === undefined || rec.auth.kind === "anonymous")
       if (anonymous && (status === 401 || status === 403)) self.anonRefused++
-      if (anonymous && !self.anonLog.allow(now)) return // anyone can send these, so a flood can't fill the log
+      const budget = status >= 500 ? self.anonErrorLog : self.anonLog
+      if (anonymous && !budget.allow(now)) return // anyone can send these, so a flood can't fill the log
       let msg = `${req.method} ${label} -> ${status}`
       const attrs: Record<string, unknown> = {
         event: "http.request",
@@ -157,7 +160,8 @@ export class RequestLog {
 
   /** Writes what has been counted and not yet said. */
   logHeldBack(): Effect.Effect<void> {
-    const held = this.anonLog.drain(Date.now())
+    const now = Date.now()
+    const held = this.anonLog.drain(now) + this.anonErrorLog.drain(now)
     return held > 0 || this.anonRefused > 0 || this.anonAdminRefused > 0 ? this.anonymousSummary(held) : Effect.void
   }
 }

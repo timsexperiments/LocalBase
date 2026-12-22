@@ -189,16 +189,16 @@ describe("the request log", () => {
     expect(summaries(g).reduce((n, s) => n + Number(s[1]), lines(g))).toBe(50)
   })
 
-  test("counts only refusals as refused, and logs every server error", async () => {
+  test("counts only refusals as refused, and server errors apart from them", async () => {
     const { g, times } = await sampled(HOUR, 1)
     for (const status of [404, 403, 500])
       g.server.mux.handle(`/test/${status}`, Effect.succeed(HttpServerResponse.empty({ status })))
     await times(20, "/test/404")
     await times(3, "/test/403")
-    await times(10, "/test/500")
-    expect(g.logs.events("http.request").filter((e) => e.ann["http.status"] === 500).length).toBe(10)
+    await times(25, "/test/500")
+    expect(g.logs.events("http.request").filter((e) => e.ann["http.status"] === 500).length).toBe(20)
     await stop(g)
-    expect(summaries(g)).toEqual([["Warn", 22, 3, 0]])
+    expect(summaries(g)).toEqual([["Warn", 27, 3, 0]])
   })
 
   test("has nothing to sum up when it is quiet, or without authentication", async () => {

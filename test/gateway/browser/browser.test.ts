@@ -38,10 +38,12 @@ describe("a local link", () => {
     expect((await g.redeem(good)).status).toBe(303)
   })
 
-  test("posted from another site is expired, and counts as a guess", async () => {
+  test("can't be blocked by another site posting guesses", async () => {
     const g = await newGateway({ whole: true })
-    expect((await g.redeem(await link(g), { Origin: "http://attacker.example" })).status).toBe(410)
-    expect(g.server.access.localFails.count).toBe(1)
+    const good = await link(g)
+    for (let i = 0; i <= LOCAL_REDEEM_FAILURES; i++)
+      expect((await g.redeem(good, { Origin: "http://attacker.example" })).status).toBe(410)
+    expect((await g.redeem(good)).status).toBe(303)
   })
 
   test("has a page of its own, for this computer only", async () => {
@@ -54,6 +56,22 @@ describe("a local link", () => {
     expect((await page("PUT"))[0]).toBe(405)
     expect((await page("GET", { ...PROXIED, Accept: "text/html" }))[0]).toBe(403)
   })
+})
+
+test.each<[string, string, (g: Gateway) => Promise<unknown>]>([
+  ["a local link through a proxy", "auth.local-login-refused", (g) => g.redeem(randomToken(32), PROXIED)],
+  [
+    "a sign-in while the provider is unreachable",
+    "http.request",
+    (g) => g.send("GET", "/app/login?provider=idp", { headers: { Host: SIGN_IN_HOST } })
+  ]
+])("a flood of %s can't fill the log, and is summed up", async (_, event, ask) => {
+  const g = await newGateway({ signIn: PERMISSIONS })
+  for (let i = 0; i < 25; i++) await ask(g)
+  expect(g.logs.events(event).length).toBe(20)
+  await Effect.runPromise(Effect.provide(g.server.logHeldBack(), g.logs.layer))
+  const summary = event === "http.request" ? "http.anonymous-summary" : "auth.local-login-refused-summary"
+  expect(g.logs.events(summary).map(({ ann }) => ann["count"] ?? ann["held_back"])).toEqual([5])
 })
 
 test("a request that came through a proxy or for another host can't sign in or use a local session", async () => {

@@ -35,7 +35,7 @@ Tests are under `test/`.
 
 | Boundary | How it holds | Tests |
 | --- | --- | --- |
-| Network to gateway | Credentials are checked before a body is read, and connections and slow clients have limits | `gateway/server/route_matrix`, `limits`, `write_stall` |
+| Network to gateway | Credentials, permissions and run limits are checked before a body is read, what an anonymous request can log is limited, and connections and slow clients have limits | `gateway/server/route_matrix`, `limits`, `write_stall` |
 | Caller to permission | Every route names its permission, or is on an explicit public list | `gateway/server/route_matrix`, `openapi` |
 | Who hands out what | Nobody grants more than they hold | `auth/policy`, `auth/plans` |
 | Provider to identity | An address belongs to the provider that vouches for it. Signing in gives nothing by itself | `auth/issuers`, `auth/signinDefaults` |

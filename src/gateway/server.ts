@@ -302,6 +302,7 @@ export class Server implements AuditHost {
     const self = this
     return Effect.gen(function* () {
       if (self.cfg.browser !== undefined) yield* self.cfg.browser.logHeldBack()
+      yield* self.access.localRefusals.logHeldBack()
       yield* self.log.logHeldBack()
       yield* self.changes.drain()
     })
