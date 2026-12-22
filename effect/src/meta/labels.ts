@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** Plain-language wording shared by `models show` and the browser UI (internal/meta/labels.go; model-details.ts, capabilities.ts). */
+/** Plain-language wording shared by `models show` and the browser UI. */
 import type { AnnotationSummary } from "../catalog/annotations.ts"
 import { fixed1 } from "../obs/read.ts"
 import type { Mismatch } from "../runtime/capabilities.ts"
@@ -113,7 +113,7 @@ export const describeLaunchShape = (shape: string): string => {
   return `${thousands(ctx)}-token context, ${slots} ${slots === 1 ? "request" : "requests"} at a time, ${cache} cache`
 }
 
-/** strconv.Atoi: an optional sign and decimal digits, within int64. */
+/** An optionally signed base-10 int64. */
 const atoi = (s: string): number | undefined => {
   if (!/^[+-]?\d+$/.test(s)) return undefined
   const n = Number(s)
@@ -279,10 +279,10 @@ export const feedAnnotationLines = (a: AnnotationSummary): Array<string> => {
 
 export { MEASUREMENT_HARDWARE }
 
-/** PlanningMinimumLabel names the computed minimum (minVramGb in JSON): a planning figure at one launch shape, never "VRAM needed" (#368). */
+/** Names the computed minimum (minVramGb in JSON): a planning figure at one launch shape, never "VRAM needed". */
 export const PLANNING_MINIMUM_LABEL = "Planning minimum"
 
-/** PlanningMinimumNote explains the planning minimum (TS planningMinimumNote). */
+/** Explains the planning minimum. */
 export const PLANNING_MINIMUM_NOTE =
   "LocalBase's planning minimum is the estimated or measured accelerator demand at the stated launch settings plus a margin of 512 MiB or 10%, whichever is larger. It is not a hardware requirement, and other settings or machines need different amounts."
 

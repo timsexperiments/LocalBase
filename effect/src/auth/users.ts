@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * Managed users, browser sessions and magic links (internal/auth/users.go, users.ts): people are
+ * Managed users, browser sessions and magic links: people are
  * invited by email with roles, pending until their first sign-in, then active; disabled or removed by
  * an admin.
  */
@@ -27,7 +27,7 @@ export interface User {
   readonly updatedAt: string
 }
 
-/** A user as json.Marshal writes Go's User. */
+/** A user as printed. */
 export const userValue = (u: User): Record<string, unknown> => {
   const out: Record<string, unknown> = { id: u.id, email: u.email, status: u.status, roles: u.roles }
   if (u.issuer !== "") out["issuer"] = u.issuer
@@ -36,7 +36,7 @@ export const userValue = (u: User): Record<string, unknown> => {
   return out
 }
 
-/** Input a user call refuses before reading anything (Go's "validation_failed"). */
+/** Input a user call refuses before reading anything. */
 export class UserValidationError extends Data.TaggedError("UserValidationError")<{ readonly message: string }> {
   constructor() {
     super({ message: "validation_failed" })
@@ -51,7 +51,7 @@ export const userByEmail = Effect.fn("auth.userByEmail")(function* (sql: Sql, em
     sql,
     `SELECT u.id AS id, e.email AS email, u.status AS status, COALESCE(i.issuer, '') AS issuer, u.created_at AS created_at,
 		u.updated_at AS updated_at FROM auth_user_emails e
-		JOIN auth_users u ON e.user_id = u.id LEFT JOIN go_invitation_issuers i ON i.user_id = u.id WHERE e.email = ?`,
+		JOIN auth_users u ON e.user_id = u.id LEFT JOIN invitation_issuers i ON i.user_id = u.id WHERE e.email = ?`,
     email
   )
   const r = rows[0]
@@ -164,7 +164,7 @@ export const inviteUser = Effect.fn("auth.inviteUser")(function* (
         }
         yield* exec(sql, `UPDATE auth_users SET status = 'pending', updated_at = ? WHERE id = ?`, ts, userId)
         yield* exec(sql, `DELETE FROM auth_user_roles WHERE user_id = ?`, userId)
-        yield* exec(sql, `DELETE FROM go_invitation_issuers WHERE user_id = ?`, userId)
+        yield* exec(sql, `DELETE FROM invitation_issuers WHERE user_id = ?`, userId)
       } else {
         userId = uuid()
         yield* exec(
@@ -180,7 +180,7 @@ export const inviteUser = Effect.fn("auth.inviteUser")(function* (
         yield* exec(sql, `INSERT INTO auth_user_roles (user_id, role_id) VALUES (?, ?)`, userId, ids.get(r))
       }
       if (issuer !== "")
-        yield* exec(sql, `INSERT INTO go_invitation_issuers (user_id, issuer) VALUES (?, ?)`, userId, issuer)
+        yield* exec(sql, `INSERT INTO invitation_issuers (user_id, issuer) VALUES (?, ?)`, userId, issuer)
       return yield* userByEmail(sql, email)
     })
   )
@@ -259,7 +259,7 @@ export const removeUser = Effect.fn("auth.removeUser")(function* (db: Db, rawEma
       for (const q of [
         `DELETE FROM auth_magic_link_tokens WHERE user_id = ?`,
         `DELETE FROM auth_user_roles WHERE user_id = ?`,
-        `DELETE FROM go_invitation_issuers WHERE user_id = ?`
+        `DELETE FROM invitation_issuers WHERE user_id = ?`
       ]) {
         yield* exec(sql, q, u.id)
       }
@@ -322,7 +322,7 @@ export const createSession = Effect.fn("auth.createSession")(function* (db: Db, 
 })
 
 /**
- * Validates a stored session by its token hash at time t, without changing it (TS authenticate). The
+ * Validates a stored session by its token hash at time t, without changing it. The
  * verdict is missing, issuer (not an accepted issuer), expired, valid, or valid-touch (valid and due
  * for a last-seen update).
  */
@@ -435,7 +435,7 @@ export const issueMagicLink = Effect.fn("auth.issueMagicLink")(function* (db: Db
       const r = (yield* query(
         sql,
         `SELECT u.id AS id, u.status AS status FROM auth_user_emails e JOIN auth_users u ON e.user_id = u.id WHERE e.email = ?
-			AND (EXISTS (SELECT 1 FROM go_invitation_issuers i WHERE i.user_id = u.id AND i.issuer = ?)
+			AND (EXISTS (SELECT 1 FROM invitation_issuers i WHERE i.user_id = u.id AND i.issuer = ?)
 				OR EXISTS (SELECT 1 FROM auth_identities a WHERE a.user_id = u.id AND a.issuer = ?))`,
         email,
         issuer,

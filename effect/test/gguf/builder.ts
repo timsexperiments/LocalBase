@@ -1,8 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * Writes GGUF headers, including ones no honest tool writes (the Go tests'
- * ggufBuilder). Values are typed explicitly, as Go's binary.Write takes them.
+ * Writes GGUF headers, including ones no honest tool writes. Values are typed explicitly.
  */
 import {
   bytesSource,
@@ -59,7 +58,7 @@ export class GgufBuilder {
 export const newGGUF = (tensors: number | bigint, keys: number | bigint) =>
   new GgufBuilder().put(u32(GGUF_MAGIC), u32(3), u64(tensors), u64(keys))
 
-/** parseHeader keeping every key and the tensor table, as the Go tests' parseAll. */
+/** parseHeader keeping every key and the tensor table. */
 export const parseAll = (src: ByteSource | Uint8Array) =>
   parseHeader(
     src instanceof Uint8Array ? bytesSource(src) : src,

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * Whether looking up who a request is failed (internal/auth/lookup.go). A failed lookup says nothing
+ * Whether looking up who a request is failed. A failed lookup says nothing
  * about the credential, and whatever answers the request has to know that.
  */
 import { Context, Effect } from "effect"

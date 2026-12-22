@@ -1,9 +1,9 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * The detector (internal/backends/detect.go): rates one model variant against one backend on this
- * host, with a stable code and a sentence for every reason. A rating of likely or better only ever
- * comes from facts with evidence, never from a file name.
+ * Rates one model variant against one backend on this host, with a stable code and a sentence for
+ * every reason. A rating of likely or better only ever comes from facts with evidence, never from a
+ * file name.
  */
 import * as J from "../models/json.ts"
 import {
@@ -27,7 +27,7 @@ export const INCOMPATIBLE = "incompatible" // a concrete known mismatch
 
 const RATING_RANK: Readonly<Record<string, number>> = { [SUPPORTED]: 3, [LIKELY]: 2, [UNKNOWN]: 1, [INCOMPATIBLE]: 0 }
 
-/** A rating's rank, higher is better (Go's map zero value, 0, for anything else). */
+/** A rating's rank, higher is better (0 for anything else). */
 export const ratingRank = (r: string): number => lookup(RATING_RANK, r) ?? 0
 
 /** The ratings automatic selection may choose. */
@@ -64,7 +64,7 @@ export const reasonCodec: J.Codec<Reason> = J.struct<Reason>("Reason", "backends
   message: J.field(J.string)
 })
 
-/** encoding/json of a Finding. */
+/** A Finding as JSON. */
 export const findingCodec: J.Codec<Finding> = J.struct<Finding>("Finding", "backends.Finding", {
   backendId: J.field(J.string),
   variantId: J.field(J.string),
@@ -108,9 +108,8 @@ const EVIDENCE: ReadonlyArray<string> = [SOURCE_PINNED, SOURCE_DECLARED, SOURCE_
 const reason = (code: string, message: string): Reason => ({ code, message })
 
 /**
- * Rates variant v of model m against backend d on host h. missing lists the variant's required
- * files that are not present (from inspectVariant, or Go's nil as {@link J.NIL}); downloading is a
- * separate concern, so missing files only add a warning.
+ * Rates variant v of model m against backend d on host h. missing lists the variant's required files
+ * that are not present; downloading is a separate concern, so missing files only add a warning.
  */
 export const assess = (
   m: Model,
@@ -284,9 +283,7 @@ export const assess = (
   }
 }
 
-/**
- * Go's int, which wraps on overflow: a version part is accumulated as n*10+digit in 64 bits.
- */
+/** A version part accumulates in 64 bits and wraps on overflow. */
 const wrap64 = (n: bigint): bigint => BigInt.asIntN(64, n)
 
 const versionParts = (s: string): Array<bigint> => {

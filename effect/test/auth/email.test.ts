@@ -1,9 +1,8 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * SMTP delivery to an IP-address host over STARTTLS (Go: tls.Config{ServerName: c.Host} checks the
- * certificate's IP SANs), and the session deadline after STARTTLS (Go: conn.SetDeadline makes the
- * next read fail with an i/o timeout, which categorize reports as "timeout").
+ * SMTP delivery to an IP-address host over STARTTLS, where the certificate's IP SANs are checked, and the
+ * session deadline after STARTTLS, reported as "timeout".
  */
 import { expect, test } from "bun:test"
 import { writeFileSync } from "node:fs"

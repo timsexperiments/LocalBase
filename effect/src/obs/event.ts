@@ -1,12 +1,8 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * Event sanitizing (internal/obs/event.go, itself ported from logging.ts createLogEvent): every event
- * the sink writes satisfies the TS logEventSchema, so `local-base logs` from any build reads files
- * written by the others.
- *
- * The patterns are Go's RE2 ones. `\s` is spelled out as RE2's ASCII set (JavaScript's also matches
- * Unicode spaces), and the case-insensitive ones use the `u` flag, which folds case as RE2 does.
+ * Event sanitizing: every event the sink writes satisfies the reader's schema (schema.ts).
+ * `\s` is spelled out as ASCII whitespace so the patterns don't treat Unicode spaces as separators.
  */
 
 export const MAX_MESSAGE = 2048
@@ -20,7 +16,7 @@ export const REDACTED = "[REDACTED]"
 export const CATEGORIES: ReadonlyArray<string> = ["gateway", "http", "runtime", "service", "logging"]
 export const RUNTIMES: ReadonlyArray<string> = ["gateway", "llm", "stt", "tts", "image", "video", "service", "cli"]
 
-/** Routes TS recognizes in http.path (route-dispatch.ts gatewayHttpRoutes). */
+/** Route labels allowed in http.path. */
 export const API_ROUTES: ReadonlyArray<string> = [
   "/_localbase/computer-name",
   "/_localbase/default-chat-models",
@@ -79,7 +75,7 @@ export const UI_ROUTES: ReadonlyArray<string> = [
   "/magic-link/callback"
 ]
 
-/** RE2's `\s`: ASCII whitespace without `\v`. */
+/** ASCII whitespace without `\v`. */
 const S = "[\\t\\n\\f\\r ]"
 const NOT_S = "\\t\\n\\f\\r "
 
@@ -97,26 +93,21 @@ const METRIC_KEYS: ReadonlyArray<string> = [
 ]
 const bearerRe = new RegExp(`\\bBearer${S}+[A-Za-z0-9._~+/-]+=*`, "giu")
 const labeledSecretRe = new RegExp(
-  `\\b(authorization|api[-_ ]?key|token|secret|password|hf[-_ ]?token)${S}*[:=]${S}*([^${NOT_S},;]+)`,
+  `\\b(authorization|api[-_ ]?key|token|secret|password|hf[-_ ]?token)["']?${S}*[:=]${S}*["']?([^${NOT_S},;"'}]+)`,
   "giu"
 )
 export const knownTokenRe =
   /\b(?:hf_[A-Za-z0-9_-]{8,}|lb_[A-Za-z0-9_-]{8,}|sk(?:-proj)?-[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9]{12,}|AKIA[A-Z0-9]{16}|[A-Za-z0-9_-]*token[A-Za-z0-9_-]{12,})\b/giu
 const knownTokenTest = new RegExp(knownTokenRe.source, "iu")
 const cookieRe = new RegExp(`\\b(?:set-cookie|cookie)${S}*:${S}*[^\\r\\n]+`, "giu")
-/**
- * A letter of a URL scheme (Go: urlCredentialRe, `([a-z][a-z0-9+.-]*://)[^@\s/]+@`), case folded as RE2's
- * (?i) and JS's /iu fold it (ſ, the Kelvin sign).
- */
+// Case folding with /iu also accepts ſ and the Kelvin sign as scheme letters.
 const schemeLetter = (c: string): boolean => /^[a-z\u017f\u212a]$/iu.test(c)
 const schemeChar = (c: string): boolean => schemeLetter(c) || /^[0-9+.-]$/.test(c)
 const userEnd = (c: string): boolean => c === "@" || c === "/" || "\t\n\f\r ".includes(c)
 
 /**
- * urlCredentialRe.ReplaceAllString(s, "$1[REDACTED]@") in linear time. JS's backtracking makes the pattern
- * quadratic on a long run of letters (200 KiB of a backend's error took seconds; RE2 is linear). A
- * match can only start at the first letter of the scheme-character run just before "://", and from
- * there it is fixed, so the leftmost matches are found in one pass.
+ * Replaces the user info of every `scheme://user@` in one pass. A backtracking regex is quadratic on
+ * a long run of letters, and backend errors can be hundreds of KiB.
  */
 export const redactUrlCredentials = (s: string): string => {
   if (!s.includes("://")) return s
@@ -158,10 +149,10 @@ const ansiRe = /\x1b\[[0-9;]*[A-Za-z]/g
 const attrKeyRe = /^[a-z][a-z0-9_.-]*$/iu
 export const requestIdRe = /^[A-Za-z0-9._:-]+$/
 
-/** Go's len(s): the UTF-8 length. */
+/** The UTF-8 length. */
 export const byteLength = (s: string): number => Buffer.byteLength(s, "utf8")
 
-/** BoundedText redacts credentials and request content and bounds the length (in code points). */
+/** Redacts credentials and request content and bounds the length (in code points). */
 export const boundedText = (input: string, max: number): string => {
   let s = input.replace(ansiRe, "")
   if (embeddedContent.test(s)) return "[REDACTED REQUEST OR MODEL CONTENT]"
@@ -179,16 +170,6 @@ export const boundedText = (input: string, max: number): string => {
 /** Removes what {@link boundedText} removes before it looks for anything to redact. */
 export const stripAnsi = (s: string): string => s.replace(ansiRe, "")
 
-/** Go's unicode.ToLower, one code point to one code point. */
-const lowerCase = (s: string): string => {
-  let out = ""
-  for (const ch of s) {
-    const lower = ch.toLowerCase()
-    out += Array.from(lower).length === 1 ? lower : ch
-  }
-  return out
-}
-
 const trimChars = (s: string, chars: string, left: boolean, right: boolean): string => {
   let a = 0
   let b = s.length
@@ -198,7 +179,7 @@ const trimChars = (s: string, chars: string, left: boolean, right: boolean): str
 }
 
 const normalize = (input: string, allowed: RegExp, max: number, fallback: string): string => {
-  let s = lowerCase(input.replace(ansiRe, "").trim())
+  let s = input.replace(ansiRe, "").trim().toLowerCase()
   s = s.replace(allowed, "-")
   s = trimChars(s, "._-", true, true)
   if (s.length > max) s = trimChars(s.slice(0, max), "._-", false, true)
@@ -235,13 +216,7 @@ export const attribute = (key: string, v: unknown): readonly [string, unknown] |
   return undefined
 }
 
-/** Replaces values whose keys name credentials or request content. */
-export const redact = (key: string, v: unknown): unknown => attribute(key, v)?.[1] ?? REDACTED
-
-/**
- * Maps a route label to a name TS recognizes. Pages of the server-rendered UI are recorded as "/app"
- * (the UI shell route in TS), with the page itself returned beside it.
- */
+/** The route label to record. UI pages are recorded as "/app", with the page returned beside it. */
 export const canonicalRoute = (path: string): { readonly route: string; readonly uiPage: string } => {
   if (API_ROUTES.includes(path) || UI_ROUTES.includes(path)) return { route: path, uiPage: "" }
   if (
@@ -250,7 +225,7 @@ export const canonicalRoute = (path: string): { readonly route: string; readonly
     path === "/_localbase/model-imports" ||
     path === "/_localbase/auth-profiles"
   ) {
-    // Go-only model APIs, recorded under the TS model-management route.
+    // Recorded under the model-management route.
     return { route: "/_localbase/model-management", uiPage: path }
   }
   if (path.startsWith("/app/static/")) return { route: "/app/assets/{asset}", uiPage: "" }

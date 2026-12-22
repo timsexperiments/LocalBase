@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * The browser tests' fixtures (internal/auth/browser_test.go's): an in-process OpenID provider, reached
+ * The browser tests' fixtures: an in-process OpenID provider, reached
  * through the Browser's fetch rather than a TLS server, and requests as the browser layer reads them.
  */
 import { expect } from "bun:test"

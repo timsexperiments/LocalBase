@@ -1,14 +1,14 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** The process's open file limit (Go's syscall.Getrlimit(RLIMIT_NOFILE)), which caps the connection limits. */
+/** The process's open file limit, which caps the connection limits. */
 import { dlopen, FFIType, ptr } from "bun:ffi"
 
 const RLIMIT_NOFILE: Partial<Record<NodeJS.Platform, number>> = { darwin: 8, linux: 7 }
 const LIBC: Partial<Record<NodeJS.Platform, string>> = { darwin: "libc.dylib", linux: "libc.so.6" }
 
 /**
- * The soft limit on open files, or undefined when it can't be read (Go skips the cap then). An
- * unlimited soft limit is larger than any cap, as Go's uint64 is.
+ * The soft limit on open files, or undefined when it can't be read (then nothing is capped by it). An
+ * unlimited soft limit is larger than any cap.
  */
 export const openFileLimit = (): number | undefined => {
   const resource = RLIMIT_NOFILE[process.platform]

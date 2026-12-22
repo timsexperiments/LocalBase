@@ -1,15 +1,12 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * The rotating, private JSONL files behind LocalBase's structured event log (internal/obs/jsonl.go):
- * `<logs>/events.jsonl` with archives `events.1.jsonl` .. `events.5.jsonl`, each rotated at 10 MiB,
- * and `audit.jsonl` beside it for `audit.*` events, which a flood of other events can't push out.
+ * The rotating, private JSONL files behind the structured event log: `<logs>/events.jsonl` with
+ * archives `events.1.jsonl` .. `events.5.jsonl`, each rotated at 10 MiB, and `audit.jsonl` beside
+ * it for `audit.*` events, which a flood of other events can't push out.
  *
- * The writer is synchronous, as Go's is: a line is in the file (or reported missing) when
- * {@link Sink.write} returns, and nothing else of this process runs between a check and the write it
- * guards. Rotation moves the active file through `events.rotating.jsonl`, so a file that can't be
- * moved fails before any archive has moved. A log that can't rotate or be written says so on stderr
- * once per outage, and {@link Sink.outages} reports it for doctor and status.
+ * The writer is synchronous: a line is in the file (or reported missing) when {@link Sink.write}
+ * returns, and nothing else in this process runs between a check and the write it guards.
  */
 import { Effect } from "effect"
 import * as fs from "node:fs"
@@ -38,7 +35,7 @@ export interface WriteResult {
   readonly err?: unknown
 }
 
-/** An open file that knows it was closed, as Go's *os.File does: a closed one is never a reused fd. */
+/** An open file that knows it was closed, so a closed one never writes to a reused fd. */
 export class OsFile {
   closed = false
   constructor(readonly fd: number) {}
@@ -79,8 +76,7 @@ export interface LogOutage {
   onStderr?: number
 }
 
-/** Go's time.Duration.String for a whole number of seconds. */
-const goSeconds = (totalSeconds: number): string => {
+const duration = (totalSeconds: number): string => {
   const sign = totalSeconds < 0 ? "-" : ""
   let s = Math.abs(totalSeconds)
   if (s === 0) return "0s"
@@ -99,7 +95,7 @@ export const describeOutage = (o: LogOutage, now: Date): string => {
   const since = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(o.since)
     ? Date.parse(o.since)
     : NaN
-  if (!Number.isNaN(since)) line += ` (${goSeconds(Math.round((now.getTime() - since) / 1000))} ago)`
+  if (!Number.isNaN(since)) line += ` (${duration(Math.round((now.getTime() - since) / 1000))} ago)`
   line += `. ${o.dropped} events lost`
   if ((o.onStderr ?? 0) > 0) {
     line += `, ${o.onStderr} kept only in the service's stderr`
@@ -111,67 +107,13 @@ export const describeOutage = (o: LogOutage, now: Date): string => {
 const errnoOf = (e: unknown): string | undefined =>
   typeof e === "object" && e !== null && "code" in e && typeof e.code === "string" ? e.code : undefined
 
-/** Go's syscall.Errno text for the errnos a file operation reports, where libuv's differs or may. */
-const ERRNO_TEXT: Record<string, string> = {
-  EACCES: "permission denied",
-  EPERM: "operation not permitted",
-  ENOENT: "no such file or directory",
-  EEXIST: "file exists",
-  EISDIR: "is a directory",
-  ENOTDIR: "not a directory",
-  ELOOP: "too many levels of symbolic links",
-  ENOSPC: "no space left on device",
-  EROFS: "read-only file system",
-  EIO: "input/output error",
-  EBADF: "bad file descriptor",
-  EMFILE: "too many open files",
-  ENFILE: "too many open files in system",
-  ENAMETOOLONG: "file name too long",
-  EFBIG: "file too large",
-  EINVAL: "invalid argument",
-  EAGAIN: "resource temporarily unavailable",
-  EINTR: "interrupted system call",
-  ETXTBSY: "text file busy",
-  ENOTEMPTY: "directory not empty",
-  EMLINK: "too many links",
-  ENOMEM: "cannot allocate memory",
-  EPIPE: "broken pipe",
-  ESPIPE: "illegal seek",
-  ENOSYS: "function not implemented",
-  ENOTSUP: "operation not supported",
-  ...(process.platform === "darwin"
-    ? {
-        EDQUOT: "disc quota exceeded",
-        EXDEV: "cross-device link",
-        EBUSY: "resource busy",
-        ENXIO: "device not configured",
-        ENODEV: "operation not supported by device",
-        ESTALE: "stale NFS file handle",
-        EOVERFLOW: "value too large to be stored in data type",
-        EOPNOTSUPP: "operation not supported on socket"
-      }
-    : {
-        EDQUOT: "disk quota exceeded",
-        EXDEV: "invalid cross-device link",
-        EBUSY: "device or resource busy",
-        ENXIO: "no such device or address",
-        ENODEV: "no such device",
-        ESTALE: "stale file handle",
-        EOVERFLOW: "value too large for defined data type",
-        EOPNOTSUPP: "operation not supported"
-      })
-}
-
 /**
- * What went wrong without the path, which holds a home directory and gets pasted into reports. Node
- * writes `EISDIR: illegal operation on a directory, open '/a'`; this gives Go's text for the errno
- * (`is a directory`), as Go's error does.
+ * What went wrong without the path, which holds a home directory and gets pasted into reports:
+ * `EISDIR: illegal operation on a directory, open '/a'` keeps only the words.
  */
 export const reason = (err: unknown): string => {
   if (err instanceof UnsafeFileError) return err.problem
   if (err instanceof FileSystemError) return reason(err.cause ?? err.message)
-  const code = errnoOf(err)
-  if (code !== undefined && ERRNO_TEXT[code] !== undefined) return ERRNO_TEXT[code]
   const message = err instanceof Error ? err.message : String(err)
   const m = /^[A-Z][A-Z0-9_]*: (.*?)(?:, [a-z_]+(?: '.*')?)?$/s.exec(message)
   return m?.[1] ?? message
@@ -180,7 +122,6 @@ export const reason = (err: unknown): string => {
 const encoder = new TextEncoder()
 const toBytes = (line: Uint8Array | string): Uint8Array => (typeof line === "string" ? encoder.encode(line) : line)
 
-/** os.Lstat, or undefined for anything that fails. */
 const lstatQuiet = (path: string): fs.Stats | undefined => {
   try {
     return fs.lstatSync(path)
@@ -189,26 +130,7 @@ const lstatQuiet = (path: string): fs.Stats | undefined => {
   }
 }
 
-/**
- * os.Rename: Go refuses a directory destination itself, with the source's own error if it has one
- * and EEXIST otherwise (unless both name one file, a case-only rename), before the kernel can say
- * EISDIR or ENOTEMPTY.
- */
-export const goRename = (from: string, to: string): void => {
-  const dest = lstatQuiet(to)
-  if (dest?.isDirectory() === true) {
-    const src = fs.lstatSync(from) // its error is the rename's
-    if (from === to || src.dev !== dest.dev || src.ino !== dest.ino) {
-      throw Object.assign(new Error("EEXIST: file exists, rename"), { code: "EEXIST", syscall: "rename" })
-    }
-  }
-  fs.renameSync(from, to)
-}
-
-/**
- * A rotating, private JSONL file. The fields a test reaches into (the file, its size, the write and
- * where complaints go) are public, as they are visible to Go's tests in the same package.
- */
+/** A rotating, private JSONL file. Fields are public so tests can inject failures. */
 export class Sink {
   lastErr: unknown = undefined
   auditOpenErr: unknown = undefined
@@ -239,21 +161,9 @@ export class Sink {
     this.overrun = options.overrun ?? 0
   }
 
-  /** Go's OpenSink, as a plain call that throws an UnsafeFileError or the file system's error. */
+  /** Throws an UnsafeFileError or the file system's error. */
   static openSync(dir: string, options: { readonly complaints?: Writer } = {}): Sink {
-    try {
-      fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
-    } catch (e) {
-      // Go's MkdirAll on something that isn't a directory says ENOTDIR; Node says EEXIST.
-      const code = typeof e === "object" && e !== null && "code" in e ? e.code : undefined
-      if (code === "EEXIST" && !fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory()) {
-        throw Object.assign(new Error(`ENOTDIR: not a directory, mkdir '${dir}'`), {
-          code: "ENOTDIR",
-          syscall: "mkdir"
-        })
-      }
-      throw e
-    }
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
     const s = new Sink(dir, "events", options)
     s.open()
     return s
@@ -313,7 +223,7 @@ export class Sink {
     if (lstatQuiet(rotating)?.isFile() === true) this.pushArchives()
     let moved = true
     try {
-      goRename(this.path(), rotating)
+      fs.renameSync(this.path(), rotating)
     } catch (e) {
       if (errnoOf(e) !== "ENOENT") throw e
       moved = false // Someone removed it: there is nothing to keep.
@@ -328,7 +238,7 @@ export class Sink {
   private pushArchives(): void {
     for (let i = ARCHIVES - 1; i >= 1; i--) {
       try {
-        goRename(this.archive(i), this.archive(i + 1))
+        fs.renameSync(this.archive(i), this.archive(i + 1))
       } catch (e) {
         if (errnoOf(e) !== "ENOENT") {
           this.complain(`local-base: could not keep an old ${this.name} log: ${reason(e)}\n`)
@@ -336,7 +246,7 @@ export class Sink {
       }
     }
     try {
-      goRename(this.rotatingPath(), this.archive(1))
+      fs.renameSync(this.rotatingPath(), this.archive(1))
     } catch (e) {
       this.complain(
         `local-base: could not keep the last ${this.name} log, the next rotation tries again and may replace it: ${reason(e)}\n`
@@ -384,7 +294,7 @@ export class Sink {
       const now = Number(this.f?.stat().size ?? 0)
       if (now > this.size) this.size = now
     } catch {
-      // as Go: a failed stat changes nothing
+      // keep the size we have
     }
     let problem: unknown = undefined
     if (this.size + line.length > ROTATE_BYTES) {

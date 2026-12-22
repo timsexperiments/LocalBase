@@ -1,9 +1,8 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * Reading rows as Go's database/sql Scan reads them into the auth package's variables: a string takes
- * text or a number, never NULL; a NullString takes NULL as unset. A failure names the column as Go's
- * does, so a row that can't be read stops what was reading it.
+ * Reading rows strictly: a string column takes text or a number, never NULL, and a failure names the column,
+ * so a row that can't be read stops what was reading it.
  */
 import { Data, Effect } from "effect"
 import type { SqlClient } from "effect/sql"
@@ -16,13 +15,13 @@ export type Sql = SqlClient.SqlClient
 
 export type Row = Readonly<Record<string, unknown>>
 
-/** A row that couldn't be read into what Go reads it into. */
+/** A row that couldn't be read. */
 export class ScanError extends Data.TaggedError("ScanError")<{ readonly message: string }> {}
 
 const scanFailed = (index: number, name: string, why: string) =>
   new ScanError({ message: `sql: Scan error on column index ${index}, name "${name}": ${why}` })
 
-/** A column scanned into a Go string. */
+/** A column read as a string. */
 export const scanString = (row: Row, name: string, index = 0): Effect.Effect<string, ScanError> => {
   const v = row[name]
   if (typeof v === "string") return Effect.succeed(v)
@@ -31,7 +30,7 @@ export const scanString = (row: Row, name: string, index = 0): Effect.Effect<str
   return Effect.fail(scanFailed(index, name, "converting NULL to string is unsupported"))
 }
 
-/** A column scanned into a Go int64. */
+/** A column read as an integer. */
 export const scanInt = (row: Row, name: string, index = 0): Effect.Effect<number, ScanError> => {
   const v = row[name]
   if (typeof v === "number" && Number.isInteger(v)) return Effect.succeed(v)
@@ -51,7 +50,7 @@ export const scanNullString = (row: Row, name: string): string | undefined => {
   return String(v)
 }
 
-/** Runs a query written with ? placeholders, as Go's are. */
+/** Runs a query written with ? placeholders. */
 export const query = (sql: Sql, statement: string, ...params: ReadonlyArray<unknown>) =>
   sql.unsafe<Row>(statement, params)
 

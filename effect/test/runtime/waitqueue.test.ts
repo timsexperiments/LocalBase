@@ -1,6 +1,5 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// internal/runtime waitqueue_test.go: a runtime's FIFO of waiting requests.
 import { expect, test } from "bun:test"
 import { Effect, Exit, Fiber } from "effect"
 import { failure, QueueTimeoutError, type RuntimeFailure } from "../../src/runtime/errors.ts"
@@ -13,7 +12,7 @@ interface TestLease {
 const queueOf = (w: Queued<TestLease, RuntimeFailure>) => ({ q: [w], pumps: { n: 0 } })
 const noRelease = () => Effect.sync(() => expect("released").toBe("not released"))
 
-test("TestAWaiterPastTheDeadlineLeavesTheQueue", async () => {
+test("a waiter past the deadline leaves the queue", async () => {
   const w = newQueued<TestLease, RuntimeFailure>("m", "")
   const { q, pumps } = queueOf(w)
   const r = await Effect.runPromise(Effect.result(waitQueued(q, w, 10, () => pumps.n++, noRelease)))
@@ -21,7 +20,7 @@ test("TestAWaiterPastTheDeadlineLeavesTheQueue", async () => {
   expect([q.length, pumps.n]).toEqual([0, 1])
 })
 
-test("TestADeadlineDoesNotCutOffARequestsOwnStart", async () => {
+test("a deadline does not cut off a request's own start", async () => {
   const w = newQueued<TestLease, RuntimeFailure>("m", "")
   const { q, pumps } = queueOf(w)
   w.dispatching = true
@@ -37,7 +36,7 @@ test("TestADeadlineDoesNotCutOffARequestsOwnStart", async () => {
   expect(pumps.n).toBe(0)
 })
 
-test("TestACancelledRequestGivesBackALeaseItWasGranted", async () => {
+test("a cancelled request gives back a lease it was granted", async () => {
   for (const granted of [false, true]) {
     const w = newQueued<TestLease, RuntimeFailure>("m", "")
     const { q, pumps } = queueOf(w)
@@ -69,7 +68,7 @@ test("TestACancelledRequestGivesBackALeaseItWasGranted", async () => {
   }
 })
 
-test("TestARuntimesErrorReachesTheRequest", async () => {
+test("a runtime's error reaches the request", async () => {
   const w = newQueued<TestLease, RuntimeFailure>("m", "")
   const { q, pumps } = queueOf(w)
   const want = failure("start failed")
@@ -80,7 +79,7 @@ test("TestARuntimesErrorReachesTheRequest", async () => {
   expect(pumps.n).toBe(0)
 })
 
-test("TestRemoveDropsOnlyTheWaiterNamed", () => {
+test("remove drops only the waiter named", () => {
   const [a, b, c] = ["a", "b", "c"].map((m) => newQueued<TestLease, RuntimeFailure>(m, ""))
   const q = [a!, b!, c!]
   removeQueued(q, b!)

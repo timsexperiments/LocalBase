@@ -4,7 +4,7 @@
  * A root is private to the account that runs LocalBase, and what is in it decides who can sign in
  * and what gets executed. So before anything in a root is used, the directory is closed to everyone
  * else, and a root that someone else could already have written to is refused: tightening a mode
- * afterwards does not undo a file planted while it was open (internal/root/secure.go).
+ * afterwards does not undo a file planted while it was open.
  */
 import { privatePath } from "../windows/access.ts"
 import { CString, dlopen, read } from "bun:ffi"
@@ -52,7 +52,7 @@ const loadGetPwUid = (): GetPwUid | null => {
   return getpwuid
 }
 
-/** The account name of uid (Go's user.LookupId), or undefined. pw_name is struct passwd's first field everywhere. */
+/** The account name of uid, or undefined. pw_name is struct passwd's first field everywhere. */
 export const userName = (uid: number): string | undefined => {
   if (!Number.isInteger(uid) || uid < 0 || uid > 0xffffffff) return undefined
   const lookup = loadGetPwUid()
@@ -201,8 +201,8 @@ const groupIsPrivate = (gid: number, o: Options): boolean => {
 
 /**
  * The files a root trusts, relative to it. Files LocalBase writes are 0600, so one that others can
- * write did not come from here. The database is not checked for that: older versions created it
- * under the umask, and it is tightened where it opens.
+ * write did not come from here. The database is not checked for that: it is tightened
+ * where it opens.
  */
 const TRUSTED_FILES = [
   MARKER_NAME,

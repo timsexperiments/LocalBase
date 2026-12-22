@@ -1,12 +1,13 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * A backup: a root's settings in one private file (internal/backup/backup.go, DESIGN §34).
+ * A backup: a root's settings in one private file.
  *
  * A backup holds secrets, and restoring one decides who can sign in and which programs run as you. So
  * the file is private, nothing here reaches a network, and restore treats everything in a file as input
  * from someone else, its manifest included.
  */
+import { compareBytes } from "../shared/order.ts"
 import { Effect } from "effect"
 import * as fs from "node:fs"
 import { basename, dirname, join, posix, resolve } from "node:path"
@@ -23,7 +24,6 @@ import { describeBindings } from "./issuers.ts"
 import {
   BEFORE_PREFIX,
   backendProblem,
-  byBytes,
   CHANGED_KEY_LINE,
   defaultDir,
   describe,
@@ -54,15 +54,14 @@ import { chmodFile, linkFile, type Options as TestOptions, syncDirSync } from ".
 import { extract } from "./restoreUnpack.ts"
 import { validate } from "./restoreValidate.ts"
 import {
-  appliedMigrations,
   busyMessage,
   copyDatabase,
   ownedByMe,
-  presentRows,
   quote,
   readableDatabase,
   readRoot,
   readSecrets,
+  ROWS_LEFT_OUT,
   selectedModels,
   unfinishedWriteMessage,
   writePrivate
@@ -178,8 +177,8 @@ export const survey = (rootDir: string) =>
         left.push({ what: e.isDirectory() ? name + "/" : name, why, bytes: sizeOf(p), unknown: false })
       }
     }
-    files.sort(byBytes)
-    left.sort((a, b) => byBytes(a.what, b.what))
+    files.sort(compareBytes)
+    left.sort((a, b) => compareBytes(a.what, b.what))
     return { files, left }
   })
 
@@ -248,7 +247,7 @@ const writeArchive = (archive: string, content: string, m: Manifest) =>
     )
   })
 
-/** An error of the writer or the files it reads, as Go returns it: in its own words. */
+/** An error of the writer or of the files it reads. */
 const asFailure = (e: unknown): BackupError => failure(messageOf(e), e)
 
 /** Writes the gzip'd tar to fd. Should anything fail, the compressor is let go, and the caller removes the file. */
@@ -395,17 +394,18 @@ const createBackup = (o: Options) =>
       const dbPath = reading.read
       // Any other failure here shows at the step that needs the data, with that step's name.
       const check = yield* Effect.result(retryBusy(readableDatabase(dbPath, opts), opts))
-      if (check._tag === "Failure" && isUnfinishedWrite(check.failure)) {
-        return yield* failure(unfinishedWriteMessage(o.root.dir))
+      if (check._tag === "Failure") {
+        if (isUnfinishedWrite(check.failure)) return yield* failure(unfinishedWriteMessage(o.root.dir))
+        if (check.failure instanceof Store.StoreError && !isBusy(check.failure)) {
+          return yield* failure(`${o.root.dir} can't be backed up: ${check.failure.message}`, check.failure)
+        }
       }
       const { files, left } = yield* survey(o.root.dir)
       const facts = yield* retryBusy(
         Effect.gen(function* () {
           const secrets = yield* readSecrets(o.root.dir, dbPath, exclude, opts)
-          const migrations = yield* appliedMigrations(dbPath, opts)
-          const rowsPresent = yield* presentRows(dbPath, opts)
           const models = yield* selectedModels(dbPath, opts)
-          return { secrets, migrations, rowsPresent, models }
+          return { secrets, models }
         }),
         opts
       )
@@ -425,14 +425,13 @@ const createBackup = (o: Options) =>
         format: FORMAT,
         createdAt: rfc3339(now),
         version: o.version ?? "",
-        goSchema: Store.LOCAL_SCHEMA_VERSION,
-        migrations: facts.migrations,
+        schema: Store.SCHEMA_VERSION,
         secrets: exclude ? "excluded" : "included",
         secretNames: secrets.names.length === 0 ? J.NIL : secrets.names,
         secretsRemoved: secrets.removed.length === 0 ? J.NIL : secrets.removed,
         files: J.NIL,
         notIncluded: notIncluded.length === 0 ? J.NIL : notIncluded,
-        rowsLeftOut: facts.rowsPresent,
+        rowsLeftOut: ROWS_LEFT_OUT,
         modelsToInstall: facts.models,
         issuers: J.NIL,
         unbound: { Emails: 0, Domains: 0, Invitations: 0 },

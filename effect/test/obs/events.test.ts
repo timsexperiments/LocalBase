@@ -1,6 +1,5 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// internal/obs: diagnostics_test.go, diagnostics_identity_test.go; and the event a handler writes
 import { expect, test } from "bun:test"
 import { Result } from "effect"
 import * as fs from "node:fs"
@@ -10,7 +9,6 @@ import { attribute, boundedText, canonicalRoute, REDACTED } from "../../src/obs/
 import { buildEvent, Group, LevelError, LevelInfo } from "../../src/obs/handler.ts"
 import { marshalSorted } from "../../src/obs/json.ts"
 import { fixed1, human, matches, parseEvent } from "../../src/obs/read.ts"
-import { REPO } from "../fixture.ts"
 
 const diagnostics = (raw: string): string => {
   const r = diagnosticsEvent(raw)
@@ -18,11 +16,10 @@ const diagnostics = (raw: string): string => {
   return JSON.stringify(r.success)
 }
 
-// TestEventsGolden replays tools/golden/logs.ts: the reader keeps exactly the lines TS's
-// logEventSchema accepts, and a diagnostics bundle holds the same redacted event, byte for byte.
-test("TestEventsGolden", () => {
+// The reader keeps exactly these lines, and a diagnostics bundle holds exactly this redaction of each.
+test("stored lines are accepted or refused and redacted for diagnostics as recorded", () => {
   const cases: Array<{ line: string; accepted: boolean; diagnostics: string }> = JSON.parse(
-    fs.readFileSync(join(REPO, "internal/obs/testdata/events.json"), "utf8")
+    fs.readFileSync(join(import.meta.dir, "testdata/events.json"), "utf8")
   )
   expect(cases.length).toBeGreaterThanOrEqual(40)
   for (const c of cases) {
@@ -35,7 +32,7 @@ test("TestEventsGolden", () => {
 
 // Counts are metrics even when their names look like content; only a non-negative number gets
 // through, so text under those names stays redacted.
-test("TestMetricAttributes", () => {
+test("token and size counts pass only as non-negative numbers", () => {
   for (const key of ["input_chars", "output_bytes", "prompt_tokens"]) {
     expect(attribute(key, 256)).toEqual([key, 256])
     expect(attribute(key, "the secret text")?.[1]).toBe(REDACTED)
@@ -61,7 +58,7 @@ const base = (extra: Record<string, unknown>) =>
   })
 
 // A bundle exists to be shared, so it doesn't say who it came from.
-test("TestABundleSaysNothingOfWhoItCameFrom", () => {
+test("a diagnostics bundle says nothing of who it came from", () => {
   const name = "planted-person"
   const address = "planted@example.com"
   const home = "/Users/" + name + "/.local/share/local-base"
@@ -88,7 +85,7 @@ test("TestABundleSaysNothingOfWhoItCameFrom", () => {
 })
 
 // What makes a bundle useful stays: the event, the model, the status, and which file it was.
-test("TestABundleKeepsWhatHelps", () => {
+test("a diagnostics bundle keeps what helps", () => {
   const raw = `{"schemaVersion":2,"id":"x","timestamp":"t","severity":"error","eventName":"runtime.exited","category":"c","component":"g","runtime":"r",
 		"message":"Could not open /Users/someone/.local/share/local-base/gateway.db: no such file.",
 		"error":{"message":"exit status 1"},
@@ -108,9 +105,8 @@ test("TestABundleKeepsWhatHelps", () => {
   }
 })
 
-// The line a handler writes is Go's json.Marshal of the event map: keys sorted, HTML escaped, and
-// it reads back as a valid event.
-test("an event is written as Go writes it", () => {
+// Keys sorted, HTML escaped, and it reads back as a valid event.
+test("an event is written with sorted keys and escaped HTML", () => {
   const time = new Date("2026-10-20T10:00:00.5Z")
   const { event } = buildEvent({
     time,
@@ -140,7 +136,7 @@ test("an event is written as Go writes it", () => {
   expect(parseEvent(line)).toBeDefined()
 })
 
-test("an empty message and unknown fields fall back as Go's do", () => {
+test("an empty message and unknown fields fall back to defaults", () => {
   const { event } = buildEvent({
     time: new Date(0),
     level: LevelInfo - 4,
@@ -159,7 +155,7 @@ test("an empty message and unknown fields fall back as Go's do", () => {
   expect(event["requestId"]).toBeUndefined()
 })
 
-test("canonicalRoute and boundedText", () => {
+test("routes are canonical and text is redacted and bounded", () => {
   expect(canonicalRoute("/_localbase/backends")).toEqual({
     route: "/_localbase/model-management",
     uiPage: "/_localbase/backends"
@@ -170,45 +166,25 @@ test("canonicalRoute and boundedText", () => {
   expect(boundedText("x".repeat(10), 5)).toBe("xxxx…")
 })
 
-test("review: a line is read as Go's decoder reads it", () => {
-  const line = (over: Record<string, string>) => {
-    const base: Record<string, string> = {
-      schemaVersion: "2",
-      id: '"0b7c4a62-0f3b-4f6f-9d0e-6a8a1d2c3e4f"',
-      timestamp: '"2024-02-30T00:00:00Z"',
-      severity: '"info"',
-      eventName: '"http.request"',
-      category: '"http"',
-      component: '"gateway"',
-      runtime: '"gateway"',
-      message: '"ok"',
-      http: '{"method":"GET","path":"/v1/models","status":200,"durationMs":12.25}',
-      ...over
-    }
-    return (
-      "{" +
-      Object.entries(base)
-        .map(([k, v]) => `"${k}":${v}`)
-        .join(",") +
-      "}"
-    )
-  }
-  // schemaVersion is an int to Go: 2.0 and 2e0 fail the line.
-  expect(parseEvent(line({ schemaVersion: "2.0" }))).toBeUndefined()
-  expect(parseEvent(line({ schemaVersion: "2e0" }))).toBeUndefined()
-  const e = parseEvent(line({}))
+test("a line prints for a person and filters by time", () => {
+  const e = parseEvent(
+    JSON.stringify({
+      schemaVersion: 2,
+      id: "0b7c4a62-0f3b-4f6f-9d0e-6a8a1d2c3e4f",
+      timestamp: "2024-02-29T23:00:00-05:00",
+      severity: "info",
+      eventName: "http.request",
+      category: "http",
+      component: "gateway",
+      runtime: "gateway",
+      message: "ok",
+      http: { method: "GET", path: "/v1/models", status: 200, durationMs: 12.25 }
+    })
+  )
   if (e === undefined) throw new Error("not an event")
-  // fmt's %.1f rounds the tie 12.25 to even.
-  expect(human(e)).toBe("2024-02-30T00:00:00Z INFO gateway ok GET /v1/models 200 12.2ms")
-  // time.Parse has no February 30th, so --since drops it; March 1st passes.
-  const since = new Date("2024-01-01T00:00:00Z")
-  expect(matches({ since }, e)).toBe(false)
-  const march = parseEvent(line({ timestamp: '"2024-03-01T00:00:00Z"' }))
-  expect(march !== undefined && matches({ since }, march)).toBe(true)
-  const leap = parseEvent(line({ timestamp: '"2024-02-29T23:00:00-05:00"' }))
-  expect(leap !== undefined && matches({ since }, leap)).toBe(true)
-  const notLeap = parseEvent(line({ timestamp: '"2023-02-29T00:00:00Z"' }))
-  expect(notLeap !== undefined && matches({ since: new Date(0) }, notLeap)).toBe(false)
+  expect(human(e)).toBe("2024-02-29T23:00:00-05:00 INFO gateway ok GET /v1/models 200 12.2ms")
+  expect(matches({ since: new Date("2024-03-01T03:00:00Z") }, e)).toBe(true)
+  expect(matches({ since: new Date("2024-03-01T05:00:00Z") }, e)).toBe(false)
 })
 
 test.each([
@@ -225,6 +201,6 @@ test.each([
   [2251799813685247.25, "2251799813685247.2"],
   [1e21, "1000000000000000000000.0"],
   [1.2345678901234568e23, "123456789012345685803008.0"]
-])("fixed1(%p) is fmt's %%.1f", (x, want) => {
+])("fixed1(%p) rounds ties to even: %s", (x, want) => {
   expect(fixed1(x)).toBe(want)
 })

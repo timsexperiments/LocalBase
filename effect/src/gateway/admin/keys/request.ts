@@ -1,10 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * The access management API's request body (internal/gateway/admin/keys/keys.go, parseAccessRequest):
- * read as Go reads it into its struct with DisallowUnknownFields, then checked against the per-action
- * TS schema: exactly the action's fields, each valid.
- */
+/** The access management API's request body: exactly the chosen action's fields, each valid, and no others. */
 import {
   type BrowserAccess,
   decodeRegistration,
@@ -30,19 +26,19 @@ import { byteLen } from "../../../auth/web.ts"
 import { tooDeep } from "../../httpx/encode.ts"
 import { isObject } from "../../../shared/guards.ts"
 
-/** An access management request, as Go's accessRequest holds it. */
+/** An access management request. */
 export interface AccessRequest {
   action: string
   provider: Provider | undefined
   registration: Registration | undefined
   origin: string
-  /** undefined: absent or null (Go's nil slice). */
+  /** undefined: absent or null. */
   permissions: Array<string> | undefined
   registrationId: string
   config: EmailConfig | undefined
   to: string
   email: string
-  /** undefined: absent or null (Go's nil slice). */
+  /** undefined: absent or null. */
   roles: Array<string> | undefined
   sendEmail: boolean
   issuer: string
@@ -51,7 +47,7 @@ export interface AccessRequest {
   identity: Identity | undefined
 }
 
-/** What parseAccessRequest decided: a request, or a refusal that may be the policy lockout. */
+/** The outcome of parsing: a request, or a refusal that may be the policy lockout. */
 export type Parsed =
   { readonly ok: true; readonly request: AccessRequest } | { readonly ok: false; readonly lockedOut: boolean }
 
@@ -65,7 +61,7 @@ const list = (v: unknown, name: string): Array<unknown> => {
 
 const strings = (v: unknown): Array<string> => (Array.isArray(v) ? v.map((x) => (typeof x === "string" ? x : "")) : [])
 
-/** A provider, as Go decodes auth.Provider with DisallowUnknownFields. */
+/** A provider, with no unknown fields. */
 const decodeProvider = (v: unknown): Provider => {
   const p = decodeFields(v, { kind: "string", teamDomain: "string", audience: "string", registrations: "any" })
   return {
@@ -100,7 +96,7 @@ const decodeBinding = (v: unknown): Binding => {
   })
 }
 
-/** A policy, as Go decodes auth.Policy with DisallowUnknownFields. */
+/** A policy, with no unknown fields. */
 export const decodePolicy = (v: unknown): Policy => {
   const p = decodeFields(v, { roles: "any", bindings: "any", defaultRole: "string" })
   return {
@@ -115,7 +111,7 @@ const decodeIdentity = (v: unknown): Identity => {
   return { issuer: str(i, "issuer"), subject: str(i, "subject"), verifiedEmail: str(i, "verifiedEmail") }
 }
 
-/** httpx.StrictDecode into accessRequest: undefined where Go's Decode fails. */
+/** The request's fields, or undefined when the body doesn't decode strictly. */
 const strictDecode = (text: string): AccessRequest | undefined => {
   if (tooDeep(text)) return undefined
   try {
@@ -189,14 +185,13 @@ const REGISTRATION_KIND: Readonly<Record<string, string>> = {
 }
 
 /**
- * parseAccessRequest: the request, or a refusal. lockedOut marks the one refusal the API explains: a
- * policy that is invalid only because nobody could manage access with it. The body has already been
- * read as valid JSON.
+ * The request, or a refusal. lockedOut marks the one refusal the API explains: a policy that is invalid
+ * only because nobody could manage access with it. The body has already been read as valid JSON.
  */
 export const parseAccessRequest = (text: string): Parsed => {
   const req = strictDecode(text)
   if (req === undefined) return refused
-  // json.Unmarshal into map[string]json.RawMessage: the members as written (the last of a duplicate).
+  // The members as written; the last of a duplicate wins.
   let raw: unknown
   try {
     raw = JSON.parse(text)

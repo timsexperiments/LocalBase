@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** `start`, `stop`, `restart` and `status` (cmd/localbase/service.go). */
+/** `start`, `stop`, `restart` and `status`. */
 import { Effect } from "effect"
 import { loadAccess } from "../auth/access.ts"
 import type { Ctx } from "../cli/cli.ts"
@@ -19,7 +19,7 @@ import { commandError } from "./errors.ts"
 import { isObject } from "../shared/guards.ts"
 import { joinHostPort } from "../shared/address.ts"
 
-/** An inspection as Go marshals it: its structs' fields in order, empty optional ones left out. */
+/** An inspection's JSON: empty optional fields are left out. */
 export const inspectionJSON = (inn: Inspection): Record<string, unknown> => {
   const s = inn.service
   const g = inn.gateway
@@ -65,7 +65,6 @@ export const printStatus = (c: Ctx, inn: Inspection): void => {
   c.info`Gateway: ${g.state !== "ready" ? `${g.state} (${g.detail ?? ""})` : g.state}`
 }
 
-/** A LogOutage as Go's struct marshals it. */
 const outageJSON = (o: LogOutage): LogOutage =>
   struct({
     log: o.log,

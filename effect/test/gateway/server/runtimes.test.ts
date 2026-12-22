@@ -1,9 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * model_too_large_test.go and unload_race_test.go: a model no memory can hold is refused for good on
- * every modality, and an unload that gives up leaves the other one draining.
- */
+/** A model no memory can hold is refused for good, and an unload racing a load. */
 import { describe, expect, test } from "bun:test"
 import { Effect, Result } from "effect"
 import { crc32, deflateSync } from "node:zlib"

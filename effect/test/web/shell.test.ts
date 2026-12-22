@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** shell_test.go: the tab bar, sidebar, More sheet, account menu and the pages' shared look. */
+/** The tab bar, sidebar, More sheet, account menu and the pages' shared look. */
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
 import { join } from "node:path"
@@ -35,7 +35,7 @@ const count = (s: string, sub: string) => s.split(sub).length - 1
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 
 describe("shell", () => {
-  test("TestSection", () => {
+  test("marks each page's place in the navigation", () => {
     for (const [page, want] of Object.entries({
       chat: "chat",
       library: "models",
@@ -53,7 +53,7 @@ describe("shell", () => {
       expect([page, section(page)]).toEqual([page, want])
   })
 
-  test("TestShellOnEveryPage", async () => {
+  test("has the shared navigation on every page", async () => {
     const u = await shellUI(undefined, "")
     for (const [path, current] of Object.entries({
       "/app/chat": "Chat",
@@ -89,7 +89,7 @@ describe("shell", () => {
     }
   })
 
-  test("TestViewportKeyboardAndZoom", async () => {
+  test("resizes for the keyboard and allows zoom", async () => {
     const u = await shellUI(undefined, "")
     for (const path of [
       "/app/chat",
@@ -107,7 +107,7 @@ describe("shell", () => {
     expect((await get(u, "/app/chat")).body).toContain(`id="composer" aria-label="Message composer" data-docked`)
   })
 
-  test("TestShellAccountAndAdmin", async () => {
+  test("shows Admin only to someone who can open it", async () => {
     let p: Principal = { kind: "browser-session", id: "u", name: "Émile", permissions: ["models:read"] }
     const u = await shellUI(() => p, "https://edge.example/logout")
     const body = (await get(u, "/app/models")).body
@@ -120,7 +120,7 @@ describe("shell", () => {
     expect((await get(await shellUI(undefined, ""), "/app/models")).body).not.toContain("data-logout")
   })
 
-  test("TestModelsSwitch", async () => {
+  test("switches between the model pages", async () => {
     const u = await shellUI(undefined, "")
     for (const [path, current] of Object.entries({ "/app/models": "Library", "/app/models/get": "Get models" })) {
       const re = new RegExp(
@@ -131,7 +131,7 @@ describe("shell", () => {
     expect((await get(u, "/app/studio")).body).not.toContain(`<nav aria-label="Models"`)
   })
 
-  test("TestShellSignedOut", async () => {
+  test("shows no navigation when signed out", async () => {
     const u = makeUI({})
     const rec = await get(u, "/app/models")
     expect(rec.status).toBe(401)
@@ -140,7 +140,7 @@ describe("shell", () => {
     expect(rec.body).toContain("Browser sign-in is not set up")
   })
 
-  test("TestChatSheets", async () => {
+  test("has chat's sheets", async () => {
     const body = (await get(await shellUI(undefined, ""), "/app/chat")).body
     for (const want of [
       `<dialog id="model-picker" aria-labelledby="picker-title" class="sheet`,
@@ -152,7 +152,7 @@ describe("shell", () => {
       expect(body).toContain(want)
   })
 
-  test("TestRunningNow", async () => {
+  test("lists what is loaded now", async () => {
     const main = mainOf((await get(await shellUI(undefined, ""), "/app/models/running")).body)
     for (const want of [
       `<h1 id="running-title" class="page-title">Running</h1>`,
@@ -165,7 +165,7 @@ describe("shell", () => {
     expect(main.indexOf(`id="running-status"`)).toBeLessThan(main.indexOf(`id="running-live"`))
   })
 
-  test("TestUnload", async () => {
+  test("unloads a model and says what happened", async () => {
     for (const c of [
       {
         status: 200,
@@ -208,7 +208,7 @@ describe("shell", () => {
     expect((await get(await shellUI(() => p, ""), "/app/models/running")).body).not.toContain("/app/models/unload/")
   })
 
-  test("TestPagesConsistent", async () => {
+  test("gives pages one look", async () => {
     const u = await shellUI(undefined, "")
     for (const path of [
       "/app/models",

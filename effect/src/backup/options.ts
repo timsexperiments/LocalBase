@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * The points in this unit a test reaches into (internal/backup/options.go). The empty object is how
+ * The points in this unit a test reaches into. The empty object is how
  * the unit runs, and the exported functions pass that, so nothing here can be set from outside.
  */
 import { Effect } from "effect"

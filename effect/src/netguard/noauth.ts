@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
  * --no-auth gives anyone who can reach the gateway every permission, so it is only allowed when the
- * gateway binds loopback (internal/netguard/noauth.go). Only the gateway's listener needs checking:
- * backends always bind loopback, and --no-auth is the only way to turn authentication off.
+ * gateway binds loopback. Only the gateway's listener needs checking: backends always bind loopback,
+ * and --no-auth is the only way to turn authentication off.
  */
 import { Data, Effect } from "effect"
 import * as dns from "node:dns"

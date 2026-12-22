@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** Small file helpers (internal/runtime/files.go). */
+/** Small file helpers. */
 import { statSync } from "node:fs"
 
 /** An existing regular file (symlinks followed). */
@@ -21,7 +21,7 @@ export const fileSize = (path: string): number => {
   }
 }
 
-/** Go's strconv.Atoi: an optional sign and decimal digits, within 64 bits; undefined otherwise. */
+/** An optional sign and decimal digits within the safe integer range; undefined otherwise. */
 export const atoi = (s: string): number | undefined => {
   if (!/^[+-]?\d+$/.test(s)) return undefined
   const n = Number(s)

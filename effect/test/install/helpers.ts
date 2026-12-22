@@ -23,7 +23,7 @@ afterAll(() => {
   }
 })
 
-/** A fresh directory, removed after the test file (t.TempDir). */
+/** A fresh directory, removed after the test file. */
 export const tempDir = (): string => {
   const d = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), "lb-install-")))
   dirs.push(d)
@@ -71,7 +71,7 @@ export const specWith = (url: string, ...artifacts: Array<Artifact>): SpecFields
 
 export const plenty = () => Effect.succeed(2 ** 40)
 
-/** Model into dir with the private opt-in and plenty of space, as Go's installTo. */
+/** Installs into dir with the private opt-in and plenty of space. */
 export const installTo = (dir: string, s: SpecFields, report?: (e: Event) => void, o: Options = {}) =>
   failure(model(s, dir, { available: plenty, allowPrivate: true, ...(report ? { report } : {}), ...o }))
 
@@ -97,7 +97,7 @@ export const exists = (path: string) => {
 }
 
 /**
- * The answer http.ServeContent gives: the whole file, or with `Range: bytes=N-` the rest from N as a
+ * The whole file, or with `Range: bytes=N-` the rest from N as a
  * 206 with its Content-Range.
  */
 export const serveContent = (req: Request, data: Uint8Array): Response => {

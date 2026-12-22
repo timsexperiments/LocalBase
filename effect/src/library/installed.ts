@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** What a root has installed (internal/library/installed.go). */
+/** What a root has installed. */
 import { Effect } from "effect"
 import * as fs from "node:fs"
 import { extname, join } from "node:path"

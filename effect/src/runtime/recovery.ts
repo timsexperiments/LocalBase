@@ -1,13 +1,9 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * Idle-eviction recovery (internal/runtime/recovery.go; TS admitModelWithIdleRecovery): when a
- * model is refused for memory (not a permanent shortfall), the idle runtimes of the other
- * modalities are claimed; if admission would pass with them stopped, they are stopped, the host is
- * sampled until the model is admitted on uncredited memory (10 s, every 100 ms), and the model is
- * started again. A retry refused for memory again answers the first refusal.
- *
- * It is also the pressure monitor's target (pressure.go): evictIdle, evictAll, withinReclaimGrace.
+ * Idle-eviction recovery. When a model is refused for memory (not a permanent shortfall), idle
+ * runtimes of other modalities are stopped if that would admit it, the host is sampled until it is,
+ * and the switch is tried once more. The memory-pressure monitor evicts through here too.
  */
 import { Effect } from "effect"
 import { AdmissionError } from "../memory/admission.ts"
@@ -85,7 +81,7 @@ export class IdleRecovery {
       const deadline = Date.now() + timeout
       while (true) {
         if (life.done) return false // the switch was ended: no retry
-        const r = yield* Effect.result(memory.checkAdmission(demand))
+        const r = yield* Effect.result(memory.checkAdmission(demand)).pipe(Effect.withTracerEnabled(false))
         if (r._tag === "Success") return true
         if (!recoverable(r.failure) || Date.now() > deadline) return false
         yield* life.sleep(Math.min(interval, deadline - Date.now() + 1))
@@ -93,10 +89,7 @@ export class IdleRecovery {
     }).pipe(Effect.ensuring(Effect.sync(() => claims.forEach((p) => p.unclaim()))))
   }
 
-  /**
-   * Runs a switch, and once more after idle recovery when the first attempt was refused for memory.
-   * A retry refused for memory again answers the first refusal, as TS does.
-   */
+  /** A retry refused for memory again answers the first refusal. */
   retryAfterRecovery<R>(
     life: Life,
     modality: string,
@@ -136,7 +129,7 @@ export class IdleRecovery {
     this.lastEviction = Date.now()
   }
 
-  /** Whether a memory eviction happened within the settle timeout (TS isWithinReclaimGrace). */
+  /** Whether a memory eviction happened within the settle timeout. */
   withinReclaimGrace(): boolean {
     return this.lastEviction !== 0 && Date.now() - this.lastEviction < MEMORY_SETTLE_TIMEOUT_MS
   }

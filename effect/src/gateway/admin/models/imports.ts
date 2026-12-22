@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * Admin APIs for model import and backend selection (imports.go, DESIGN §12.6):
+ * Admin APIs for model import and backend selection:
  *
  *   GET  /_localbase/backends                 models:read
  *   GET  /_localbase/model-backend?model=ID   models:read
@@ -39,10 +39,10 @@ type Response = HttpServerResponse.HttpServerResponse
 
 const strings = J.slice(J.string)
 
-/** A list as Go writes a []string built by append: null when nothing was appended. */
+/** A list, or null when it is empty. */
 const appended = (xs: ReadonlyArray<string>) => (xs.length === 0 ? null : raw(J.marshal(xs, strings)))
 
-/** adminPrincipal: the caller, or the 401 or 403 to answer with. */
+/** The caller, or the 401 or 403 to answer with. */
 const adminPrincipal = (h: Handler, reply: Reply, permission: string) =>
   Effect.gen(function* () {
     const p = yield* h.caller
@@ -53,7 +53,7 @@ const adminPrincipal = (h: Handler, reply: Reply, permission: string) =>
 
 const isPrincipal = (v: Principal | Response): v is Principal => "permissions" in v
 
-/** libraryOr503: the library, or the 503 of a gateway without one. */
+/** The library, or the 503 of a gateway without one. */
 const libraryOr = (h: Handler, reply: Reply): Library | Response =>
   h.opts.library ?? reply.error(ApiError.serviceUnavailable("Model management"))
 
@@ -169,7 +169,6 @@ export const modelImportsAPI = (h: Handler): Effect.Effect<Response, never, Req>
       if (job === undefined) {
         return reply.fail(404, "invalid_request_error", "import_not_found", "No import with that id.")
       }
-      // json.Marshal written as it is: no trailing newline.
       return HttpServerResponse.text(marshalJob(job), {
         status: 200,
         headers: { "cache-control": "no-store" },
@@ -274,7 +273,7 @@ export const modelImportsAPI = (h: Handler): Effect.Effect<Response, never, Req>
     return reply.noStore(202, { job: started.success, plan: raw(marshalPlan(plan)) })
   })
 
-/** authProfilesAPI: auth profiles' ids, origins and header names. Header values never leave the credential file. */
+/** Auth profiles' ids, origins and header names. Header values never leave the credential file. */
 export const authProfilesAPI = (h: Handler): Effect.Effect<Response, never, Req> =>
   Effect.gen(function* () {
     const reply = new Reply()

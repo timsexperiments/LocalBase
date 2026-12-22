@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// internal/video sdclient.go (no Go tests of its own; the gateway's video e2e drives it): the base
-// URL rule, the envelope and media checks, the limits and the native request body.
+// The base URL rule, the envelope and media checks, the limits and the native request body.
 import { afterAll, expect, test } from "bun:test"
 import { Effect } from "effect"
 import { ClientError, VideoError } from "../../src/video/errors.ts"
@@ -118,9 +117,6 @@ test("get refuses a bad job ID, a mismatched ID and an invalid envelope", async 
     reply = () => envelope(o)
     expect(await flip(c.get("j1"))).toMatchObject({ code: "backend_response_invalid" })
   }
-  // encoding/json matches struct fields without regard to case
-  reply = () => Response.json({ ID: "j1", Kind: "vid_gen", STATUS: "failed", Created: 0 })
-  expect(await Effect.runPromise(c.get("j1"))).toEqual({ id: "j1", status: "failed" })
 })
 
 test("a failed status, a redirect and an oversized response fail", async () => {
@@ -134,7 +130,7 @@ test("a failed status, a redirect and an oversized response fail", async () => {
   reply = () => new Response(null, { status: 302, headers: { location: "http://example.com/" } })
   const r = await flip(c.get("j1"))
   expect(r).toBeInstanceOf(VideoError)
-  // Go's http.Client puts the Location value, not the request URL, in the url.Error
+  // The refused target is named, not the request URL.
   expect(r.message).toBe(`Get "http://example.com/": redirect refused`)
   reply = () => new Response(null, { status: 307, headers: { location: "/x" } })
   expect((await flip(c.submit({ prompt: "p" }))).message).toBe(`Post "/x": redirect refused`)

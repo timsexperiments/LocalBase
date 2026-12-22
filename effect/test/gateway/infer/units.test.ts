@@ -1,7 +1,5 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// internal/gateway/infer gateway_test.go, video_status_test.go, validation_limits_test.go,
-// imagecheck_test.go, studio_api_test.go and parsers_fuzz_test.go (its seeds).
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
 import { crc32 } from "node:zlib"
@@ -9,6 +7,7 @@ import { validateJPEG, validatePNG } from "../../../src/mediacheck/imagecheck.ts
 import { anchorPattern } from "../../../src/gateway/infer/chat.ts"
 import { annotateImageSeeds, imageSeedFromPNG } from "../../../src/gateway/infer/imageseed.ts"
 import { promptWithTuning } from "../../../src/gateway/infer/images.ts"
+import { relayUpstreamError } from "../../../src/gateway/infer/relay.ts"
 import { validateSpeech, wavSamples } from "../../../src/gateway/infer/speech.ts"
 import { relaySSE, SSE_EVENT_LIMIT } from "../../../src/gateway/infer/sse.ts"
 import {
@@ -51,25 +50,17 @@ describe("validation limits", () => {
   })
 })
 
-// promptWithTuning matches TS promptWithImageTuning output exactly (strings recorded from the TS function).
-test("promptWithTuning", () => {
-  const none = { negativePrompt: "" }
-  expect(promptWithTuning("a cat", none, undefined)).toBe("a cat")
-  expect(
-    promptWithTuning(
-      "a cat",
-      { negativePrompt: 'blur <b> & "q"', seed: 42, steps: 6, cfgScale: 7.5, strength: 0.25 },
-      { path: "/m/lora.safetensors", multiplier: 0.8 }
-    )
-  ).toBe(
+test.each([
+  [{}, undefined, "a cat"],
+  [
+    { negativePrompt: 'blur <b> & "q"', seed: 42, steps: 6, cfgScale: 7.5, strength: 0.25 },
+    { path: "/m/lora.safetensors", multiplier: 0.8 },
     'a cat <sd_cpp_extra_args>{"lora":[{"path":"/m/lora.safetensors","multiplier":0.8,"is_high_noise":false}],"negative_prompt":"blur <b> & \\"q\\"","seed":42,"strength":0.25,"sample_params":{"sample_steps":6,"guidance":{"txt_cfg":7.5}}}</sd_cpp_extra_args>'
-  )
-  expect(promptWithTuning("x", { ...none, cfgScale: 1e21, seed: 0 }, undefined)).toBe(
-    'x <sd_cpp_extra_args>{"seed":0,"sample_params":{"guidance":{"txt_cfg":1e+21}}}</sd_cpp_extra_args>'
-  )
-  expect(promptWithTuning("x", { ...none, steps: 3 }, undefined)).toBe(
-    'x <sd_cpp_extra_args>{"sample_params":{"sample_steps":3}}</sd_cpp_extra_args>'
-  )
+  ],
+  [{ seed: 0 }, undefined, 'a cat <sd_cpp_extra_args>{"seed":0}</sd_cpp_extra_args>'],
+  [{ steps: 3 }, undefined, 'a cat <sd_cpp_extra_args>{"sample_params":{"sample_steps":3}}</sd_cpp_extra_args>']
+])("image tuning %j goes into the prompt", (tuning, lora, want) => {
+  expect(promptWithTuning("a cat", { negativePrompt: "", ...tuning }, lora)).toBe(want)
 })
 
 test("wavSamples", () => {
@@ -159,7 +150,7 @@ describe("image seeds", () => {
   })
 })
 
-// parsers_fuzz_test.go's seeds: what a caller or a backend can send never throws in what reads it first.
+// What a caller or a backend can send never throws in what reads it first.
 describe("parser seeds", () => {
   test("validators", () => {
     for (const seed of [
@@ -200,7 +191,7 @@ describe("parser seeds", () => {
       `{"model":"m","input":"x","voice":"v","speed":1,"instructions":"y","z":1}`,
       `{"input":1}`
     ]) {
-      validateSpeech(seed)
+      validateSpeech(JSON.parse(seed))
     }
   })
 
@@ -212,7 +203,7 @@ describe("parser seeds", () => {
     for (const data of [
       new Uint8Array(png),
       new Uint8Array(0),
-      new Uint8Array(Buffer.from("\x89PNG\r\n\x1a\n", "latin1")),
+      new Uint8Array(png.subarray(0, 8)),
       new Uint8Array([
         0xff, 0xd8, 0xff, 0xc0, 0x00, 0x11, 0x08, 0x00, 0x01, 0x00, 0x01, 0x03, 0x01, 0x11, 0x00, 0x02, 0x11, 0x00,
         0x03, 0x11, 0x00, 0xff, 0xd9
@@ -257,4 +248,8 @@ describe("parser seeds", () => {
       expect(["completed", "error", "cancelled"]).toContain(r.outcome)
     }
   })
+})
+
+test.each([`{"error":"x"}`, `[]`, `not json`])("a backend error of %s becomes a 502", (raw) => {
+  expect(relayUpstreamError(500, raw, "chat").status).toBe(502)
 })

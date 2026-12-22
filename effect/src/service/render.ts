@@ -1,9 +1,8 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * The service definitions (internal/service/service_launchd.go, service_systemd.go): the launchd
- * agent plist and the systemd user unit, rendered byte for byte as the TS and Go builds render them,
- * and the parsers for what launchctl prints.
+ * The service definitions (the launchd agent plist and the systemd user unit) and the parsers for
+ * what launchctl prints.
  */
 import { Effect } from "effect"
 import { join } from "node:path"
@@ -33,12 +32,11 @@ const XML: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"
 
 const xmlEscape = (s: string) => s.replace(/[&<>"']/g, (c) => XML[c] ?? c)
 
-/** Go's sort.Strings: by bytes. */
 const byBytes = (a: string, b: string) => Buffer.compare(Buffer.from(a), Buffer.from(b))
 
 export const sortedKeys = (m: Readonly<Record<string, string>>): Array<string> => Object.keys(m).sort(byBytes)
 
-/** The agent plist, exactly as TS renders it, with the stderr path under the canonical root. */
+/** The agent plist, with the stderr path under the canonical root. */
 export const renderLaunchdWith = (
   m: Pick<Metadata, "serviceId">,
   inv: Invocation,
@@ -84,8 +82,7 @@ export const renderLaunchdWith = (
 }
 
 /**
- * The agent plist, exactly as TS renders it. The stderr path is under the canonical root (TS
- * serviceStderrDirectory), which resolves the nearest existing ancestor (/tmp is /private/tmp).
+ * The agent plist. The stderr path is under the canonical root, which resolves the nearest existing ancestor (/tmp is /private/tmp).
  */
 export const renderLaunchd = (
   m: Pick<Metadata, "serviceId">,
@@ -118,7 +115,7 @@ export const escapeSystemdPath = (v: string): string => {
   return out
 }
 
-/** The user unit, exactly as TS renders it. */
+/** The systemd user unit. */
 export const renderSystemd = (
   m: Pick<Metadata, "serviceId">,
   inv: Invocation,
@@ -165,7 +162,7 @@ const LAUNCHD_FIELD = /^([^=]+?)\s*=\s*(.*?)\s*$/
 
 const count = (s: string, ch: string) => s.split(ch).length - 1
 
-/** strconv.Atoi: decimal digits with an optional sign, in int64. */
+/** Decimal digits with an optional sign. */
 const atoi = (s: string): number | undefined => (/^[+-]?[0-9]+$/.test(s) ? Number(s) : undefined)
 
 /** What launchctl print says of a service: its top-level state, pid and last exit code. */

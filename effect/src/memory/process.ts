@@ -9,14 +9,11 @@ export type Spawner = ChildProcessSpawner.ChildProcessSpawner["Service"]
 export interface RunOptions {
   /** The child's whole environment; the gateway's own when not given. */
   readonly env?: Record<string, string>
-  /** stdout and stderr together, as Go's CombinedOutput. */
+  /** stdout and stderr together. */
   readonly combined?: boolean
 }
 
-/**
- * The program's output when it ran and exited 0 (Go's Output/CombinedOutput without an error), else
- * undefined. Interrupting it stops the program.
- */
+/** The program's output when it ran and exited 0, else undefined. Interrupting it stops the program. */
 export const output = (
   spawner: Spawner,
   command: string,

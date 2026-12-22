@@ -1,10 +1,10 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * /_localbase/models/{id}/placement and /_localbase/placement-state (placement.go, DESIGN §20.2).
- * GET (models:read) shows the stored choice, the split the loaded model runs with, and what the next
- * load would do; PUT and DELETE (models:manage) change the stored choice, which applies on the next
- * load. The runtime is never restarted here, and a change is refused while the model is loading.
+ * /_localbase/models/{id}/placement and /_localbase/placement-state. GET (models:read) shows the stored
+ * choice, the split the loaded model runs with, and what the next load would do; PUT and DELETE
+ * (models:manage) change the stored choice, which applies on the next load. The runtime is never restarted
+ * here, and a change is refused while the model is loading.
  */
 import { Effect, Result } from "effect"
 import { HttpServerRequest, type HttpServerResponse } from "effect/http"
@@ -25,10 +25,7 @@ import { rfc3339Local } from "../../../shared/time.ts"
 type Req = HttpServerRequest.HttpServerRequest
 type Response = HttpServerResponse.HttpServerResponse
 
-/**
- * placementJSON: the plan's split as a Go map (placement.Plan through json.Unmarshal into a map),
- * with when it was planned and the context size.
- */
+/** The plan's split, with when it was planned and the context size. */
 export const placementJSON = (plan: LLMPlan): Record<string, unknown> => {
   const p = plan.placement
   const m = sortedDeep(p === undefined ? {} : JSON.parse(JSON.stringify(planJSON(p)))) as Record<string, unknown> // a decoded object
@@ -37,7 +34,6 @@ export const placementJSON = (plan: LLMPlan): Record<string, unknown> => {
   return sorted(m)
 }
 
-/** A Request's JSON (cpuMoeLayers and gpuLayers left out when unset). */
 const requestJson = (r: Request) => ({
   mode: r.mode,
   ...(r.cpuMoeLayers !== undefined ? { cpuMoeLayers: r.cpuMoeLayers } : {}),
@@ -52,9 +48,8 @@ const sameRequest = (a: Request, b: Request): boolean => {
 }
 
 /**
- * pendingNextLoad: the loaded model's next load would differ from how it was loaded, by another
- * placement or another configured context ceiling. The placement page and the CLI both get this one
- * answer.
+ * The loaded model's next load would differ from how it was loaded, by another placement or another
+ * configured context ceiling. The placement page and the CLI both get this one answer.
  */
 export const pendingNextLoad = (plan: LLMPlan, req: Request, cfg: Config): boolean =>
   !sameRequest(plan.placementRequest ?? { mode: "" }, req) || plan.budget.configured_ceiling !== cfg.ctxSize
@@ -95,7 +90,7 @@ const placementState = (h: Handler, reply: Reply, placement: Placement, id: stri
     return reply.json(200, sorted(out))
   })
 
-/** The PUT body (placementBody); undefined where json.Unmarshal fails. */
+/** The PUT body; undefined when it doesn't decode. */
 const placementBody = (text: string) => {
   const v = unmarshalFields(text, { mode: "string", cpuMoeLayers: "int", gpuLayers: "int", contextSize: "int" })
   if (v === undefined) return undefined

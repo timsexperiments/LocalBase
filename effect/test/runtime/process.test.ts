@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// internal/runtime group_test.go, output_loss_test.go, output_cost_test.go, port_ownership_test.go
-// (the process parts), backend_env_test.go (a started backend) and survivors_test.go's
-// TestWaitHealthyRejectsForeignListener: the supervised process.
+// The supervised process.
 import { BunServices } from "@effect/platform-bun"
 import { afterAll, expect, test } from "bun:test"
 import { Deferred, Effect, Logger, References } from "effect"
@@ -13,7 +11,6 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
   checkPortFree,
-  durationText,
   killAllBackends,
   LineSplitter,
   OUTPUT_LINE_BUFFER,
@@ -221,7 +218,7 @@ test("waitHealthy refuses a listener outside the process group", async () => {
   }
 }, 30_000)
 
-test("waitHealthy's budget names the time in Go's words", async () => {
+test("waitHealthy's failure names the time it waited", async () => {
   const p = await start("/bin/sleep", ["30"])
   try {
     const r = await run(Effect.result(p.waitHealthy("http://127.0.0.1:9/health", 300)))
@@ -229,12 +226,6 @@ test("waitHealthy's budget names the time in Go's words", async () => {
   } finally {
     await Effect.runPromise(p.stop(1000))
   }
-  expect([durationText(60_000), durationText(180_000), durationText(5_000), durationText(1_500)]).toEqual([
-    "1m0s",
-    "3m0s",
-    "5s",
-    "1.5s"
-  ])
 }, 30_000)
 
 const listen = (host: string) =>

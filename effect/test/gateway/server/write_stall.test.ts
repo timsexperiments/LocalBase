@@ -1,9 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * write_stall_test.go: a client that stops reading lets go of what its request holds and is counted
- * as cancelled; a quiet stream and a slow reader are not stalled.
- */
+/** A client that stops reading lets go of what its request holds and is counted. */
 import { describe, expect, test } from "bun:test"
 import { Effect, Stream } from "effect"
 import { HttpServerRequest, HttpServerResponse } from "effect/http"

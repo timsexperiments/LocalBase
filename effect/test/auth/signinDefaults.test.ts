@@ -1,6 +1,5 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** internal/auth/signin_defaults_test.go. */
 import { describe, expect, test } from "bun:test"
 import { type BrowserAccess, DEFAULT_BROWSER_PERMISSIONS, registration } from "../../src/auth/access.ts"
 import { PERMISSIONS } from "../../src/auth/auth.ts"

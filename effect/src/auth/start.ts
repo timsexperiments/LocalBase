@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** What serve does with access at start (internal/auth/start.go). */
+/** What serve does with access at start. */
 import { Data, Effect } from "effect"
 import type { Store } from "../store/handle.ts"
 import type { BrowserAccess } from "./access.ts"
@@ -11,9 +11,9 @@ import { ipIsUnspecified, parseIP } from "./web.ts"
 import { joinHostPort, splitHostPort } from "../shared/address.ts"
 
 /**
- * Gives older email bindings and invitations their sign-in provider when only one could be meant
- * (DESIGN §13.6, item 5b), and says what is left. It never stops a start: what names no provider grants
- * nothing, and the host commands still work.
+ * Gives email bindings and invitations made with no sign-in provider configured theirs when only one could be meant, and says
+ * what is left. It never stops a start: what names no provider grants nothing, and the host commands still
+ * work.
  */
 export const nameBindingIssuers = Effect.fn("auth.nameBindingIssuers")(function* (
   st: Store,
@@ -21,9 +21,9 @@ export const nameBindingIssuers = Effect.fn("auth.nameBindingIssuers")(function*
 ) {
   const adopted = yield* Effect.result(adoptBindingIssuers(st, access))
   if (adopted._tag === "Failure") {
-    yield* Effect.logError(
-      "Naming the sign-in provider on older bindings failed; they grant nothing until it is done."
-    ).pipe(Effect.annotateLogs({ event: "auth.issuers-adopt-failed", error: String(adopted.failure.message) }))
+    yield* Effect.logError("Naming the sign-in provider on bindings failed; they grant nothing until it is done.").pipe(
+      Effect.annotateLogs({ event: "auth.issuers-adopt-failed", error: String(adopted.failure.message) })
+    )
   } else if (adopted.success > 0) {
     yield* Effect.logInfo("Email bindings and invitations now name their sign-in provider.").pipe(
       Effect.annotateLogs({ event: "auth.issuers-adopted", count: adopted.success })

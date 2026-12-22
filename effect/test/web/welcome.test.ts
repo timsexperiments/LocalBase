@@ -1,11 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * welcome_test.go's tests over the API: first run's Get, the memory strip, the forecast and what a
- * rough figure may say, the computer name, and Running's list of runtimes.
- */
 import { afterEach, describe, expect, test } from "bun:test"
-import { Effect } from "effect"
+import { Effect, Result } from "effect"
 import { join } from "node:path"
 import type { Principal } from "../../src/auth/auth.ts"
 import { emptyConfig } from "../../src/store/config.ts"
@@ -74,7 +70,7 @@ describe("welcome over the API", () => {
     expect(other.body).toContain("Embeddings")
     expect(other.body).not.toContain('id="start-here"')
   })
-  test("TestWelcomeGetTurnsAnInstalledModelOn", async () => {
+  test("turns an installed model on", async () => {
     const { cat, chat } = await chatModel()
     for (const c of [
       { name: "today", older: false, want: ["activate"] },
@@ -116,7 +112,7 @@ describe("welcome over the API", () => {
     expect(accepted.headers.get("HX-Redirect")).toContain("/app/welcome/getting")
   })
 
-  test("TestStripReadsTheHost", async () => {
+  test("reads the memory strip from the host", async () => {
     process.env.LOCALBASE_COMPUTER_NAME = ""
     const cat = await catalog()
     let reply = `{"host":{"name":"Attic Mac","nameSource":"setting","memory":{"total":{"bytes":68719476736,"source":"system"},"available":{"bytes":32212254720,"source":"system"},"pressure":"healthy","other":{"bytes":21474836480,"source":"derived"},"localBase":{"bytes":15032385536,"source":"mixed","runtimes":[]}},"activity":{"busy":true,"runs":{"active":1}}}}`
@@ -149,7 +145,7 @@ describe("welcome over the API", () => {
     expect(got[0]?.Kind).toBe("unknown")
   })
 
-  test("TestForecast", async () => {
+  test("forecasts whether a model fits now", async () => {
     const answers: Record<string, string> = {
       a: `{"admitted":true,"requestedBytes":4000000000}`,
       b: `{"admitted":false,"refusal":{"code":"insufficient_memory","permanent":false}}`,
@@ -179,7 +175,7 @@ describe("welcome over the API", () => {
     expect(F.usesText(1 << 20)).toBe("Uses less than 0.1 GiB while running.")
   })
 
-  test("TestComputerNameSave", async () => {
+  test("saves and resets the computer's name", async () => {
     let sent = ""
     const call: APICall = (_p, method, path, _ct, body) => {
       if (method === "PUT" && path === "/_localbase/computer-name") {
@@ -197,7 +193,7 @@ describe("welcome over the API", () => {
     expect(sent).toBe(`{"name":""}`)
   })
 
-  test("TestRunningListsEveryRuntime", async () => {
+  test("lists every runtime that is running", async () => {
     const u = await shellUI(() =>
       answer(
         200,
@@ -226,7 +222,7 @@ describe("welcome over the API", () => {
     expect(body).not.toContain("unload-sheet-stt")
   })
 
-  test("TestForecastIgnoresAGuess", async () => {
+  test("ignores a guessed forecast", async () => {
     const u = await shellUI(() =>
       answer(
         200,
@@ -255,7 +251,7 @@ describe("welcome over the API", () => {
     }
   })
 
-  test("TestRoughFigureDoesNotRefuse", async () => {
+  test("asks, rather than refuses, on a rough figure", async () => {
     let source = "estimated"
     const u = await shellUI((_p, _m, path) => {
       if (path.endsWith("/host"))
@@ -278,9 +274,9 @@ describe("welcome over the API", () => {
       return got[0]
     }
     const exec = (page: string, name: string, data: unknown): string => {
-      const res = u.ui.page(page)?.execute(name, data)
-      if (res === undefined || !res.ok) throw new Error(`${page} ${name}: ${res === undefined ? "no page" : res.error}`)
-      return res.out
+      const templates = u.ui.page(page)
+      if (templates === undefined) throw new Error(`no page ${page}`)
+      return Result.getOrThrow(templates.render(name, data))
     }
     const draw = (c: CatalogRow): [string, string] => [
       exec("welcome", "welcome-choose", { Choices: chooseFrom([c], 100), CanManage: true }),
@@ -324,7 +320,7 @@ describe("welcome over the API", () => {
     expect(getRow).toContain(">Why?<")
   })
 
-  test("TestSearchRecommendationKeepsARoughNo", () => {
+  test("keeps a rough no on the recommendation", () => {
     const only = [{ path: "big.gguf", sizeBytes: 9, quant: "Q4_K_M", verdict: "wont-fit" }]
     expect(F.recommendedChoice(only)).toBe(0)
     const both = [...only, { path: "small.gguf", sizeBytes: 5, quant: "Q4_K_M", verdict: "fits" }]
@@ -332,7 +328,7 @@ describe("welcome over the API", () => {
     expect(FIT_LABELS["wont-fit"]).toBe("May not fit")
   })
 
-  test("TestStripWhileSettling", () => {
+  test("says memory was just freed", () => {
     expect(F.stripWord("", "critical", true, false)).toEqual(["Memory just freed, ready in a few seconds", "settling"])
     expect(F.stripWord("", "critical", false, false)).toEqual(["Not enough memory", "short"])
     expect(F.stripWord("starting", "critical", true, false)[0]).toBe("Getting the model ready")

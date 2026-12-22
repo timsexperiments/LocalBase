@@ -1,9 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * The checked-in calibration records (internal/memory/measurements.json, memory-measurements.ts),
- * read as Go reads them: a field a record leaves out is zero.
- */
+/** The checked-in calibration records. A field a record leaves out is zero. */
 import measurementsText from "../../../internal/memory/measurements.json" with { type: "text" }
 import { isObject } from "../shared/guards.ts"
 
@@ -29,7 +26,7 @@ export interface Measurement {
   readonly systemDeltaBytes: number
 }
 
-// Bun imports the file `with { type: "text" }` as its text; TypeScript types a .json import as its data.
+// Bun imports the file as text, but the type checker types a .json import as its data.
 const RAW: unknown = measurementsText
 
 type Json = { readonly [k: string]: unknown }
@@ -74,6 +71,6 @@ export const MEASUREMENTS: ReadonlyArray<Measurement> = (() => {
 /** The text of measurements.json, which the catalog feed generator reads for the feed's memory peaks. */
 export const measurementsJson = (): string => TEXT
 
-/** The first record of this kind for the model, as TS finds it. */
+/** The first record of this kind for the model. */
 export const byModel = (kind: string, id: string): Measurement | undefined =>
   MEASUREMENTS.find((m) => m.kind === kind && m.modelId === id)

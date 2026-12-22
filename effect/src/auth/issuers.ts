@@ -1,11 +1,9 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * An email address proves nothing by itself: what counts is who vouches for it
- * (internal/auth/issuers.go). Email and domain bindings and invitations each name the sign-in provider
- * they trust, so a provider added later can't sign in as someone else's people by claiming their
- * address (DESIGN §13.6, item 5b). The names live in Go's own tables, so a rollback finds its schema
- * as it left it. A binding or invitation with no name matches nobody.
+ * An email address proves nothing by itself: what counts is who vouches for it. Email and domain bindings and
+ * invitations each name the sign-in provider they trust, so a provider added later can't sign in as someone
+ * else's people by claiming their address. A binding or invitation with no name matches nobody.
  */
 import { Effect } from "effect"
 import { transaction } from "../store/transactions.ts"
@@ -142,7 +140,7 @@ const loadUnbound = (sql: Sql) =>
       const rows = yield* query(
         sql,
         `SELECT b.role_id AS role_id, b.${t.column} AS value FROM ${t.table} b WHERE NOT EXISTS
-			(SELECT 1 FROM go_binding_issuers i WHERE i.kind = ? AND i.role_id = b.role_id AND i.value = b.${t.column})`,
+			(SELECT 1 FROM binding_issuers i WHERE i.kind = ? AND i.role_id = b.role_id AND i.value = b.${t.column})`,
         t.kind
       )
       for (const r of rows) {
@@ -153,7 +151,7 @@ const loadUnbound = (sql: Sql) =>
       sql,
       `SELECT u.id AS id, (SELECT COUNT(DISTINCT a.issuer) FROM auth_identities a WHERE a.user_id = u.id) AS n,
 		(SELECT MIN(a.issuer) FROM auth_identities a WHERE a.user_id = u.id) AS issuer FROM auth_users u
-		WHERE u.status != 'removed' AND NOT EXISTS (SELECT 1 FROM go_invitation_issuers i WHERE i.user_id = u.id)`
+		WHERE u.status != 'removed' AND NOT EXISTS (SELECT 1 FROM invitation_issuers i WHERE i.user_id = u.id)`
     )
     for (const r of rows) {
       const id = yield* scanString(r, "id", 0)
@@ -172,7 +170,7 @@ const writeUnbound = (sql: Sql, u: Unbound, issuer: string) =>
     for (const [kind, role, value] of u.bindings) {
       yield* exec(
         sql,
-        `INSERT INTO go_binding_issuers (kind, role_id, value, issuer) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING`,
+        `INSERT INTO binding_issuers (kind, role_id, value, issuer) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING`,
         kind,
         role,
         value,
@@ -183,7 +181,7 @@ const writeUnbound = (sql: Sql, u: Unbound, issuer: string) =>
     const name = (id: string, issuer: string) =>
       exec(
         sql,
-        `INSERT INTO go_invitation_issuers (user_id, issuer) VALUES (?, ?) ON CONFLICT (user_id) DO NOTHING`,
+        `INSERT INTO invitation_issuers (user_id, issuer) VALUES (?, ?) ON CONFLICT (user_id) DO NOTHING`,
         id,
         issuer
       )

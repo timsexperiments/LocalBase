@@ -1,8 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * Run by the proxy tests in a process of its own, with HTTP_PROXY set from the start, as Go re-runs
- * its test binary: proves the owner of the root in argv[2], reads its health and readiness, and dials
+ * Run by the proxy tests in a process of its own, with HTTP_PROXY set from the start: proves the owner of the root in argv[2], reads its health and readiness, and dials
  * it and makes one call. Prints "RESULT " and what each said, as JSON.
  */
 import { Effect } from "effect"

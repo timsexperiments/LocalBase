@@ -1,11 +1,5 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * Port of internal/structuredoutput/schema_limits_test.go, plus the
- * structured-output cases of internal/gateway (schema_limits_test.go,
- * schema_fuzz_test.go seeds, gateway_test.go TestStructuredOutput*) at the
- * level of prepare/outcome, which is what those HTTP tests exercise.
- */
 import { describe, expect, test } from "bun:test"
 import { Result } from "effect"
 import {
@@ -41,7 +35,7 @@ const run = (schemaText: string, content: string): string | undefined => {
   return outcome(reply(content), p.schema)
 }
 
-describe("validateSchema limits (TestValidationLimits)", () => {
+describe("validateSchema limits", () => {
   const list = decoded(schemaWith(`{"$ref":"#/$defs/a"}`, `"a":{"type":"array","items":{"$ref":"#/$defs/a"}}`))
   const nested = (levels: number) => {
     let v: unknown = []
@@ -93,7 +87,7 @@ const fanOut = (levels: number) => {
   return schemaWith(`{"$ref":"#/$defs/a1"}`, defs.join(","))
 }
 
-describe("references that loop are refused (TestSchemaReferencesThatLoopAreRefused)", () => {
+describe("references that loop are refused", () => {
   const a = `{"$ref":"#/$defs/a"}`
   test.each([
     ["to itself", schemaWith(a, `"a":${a}`)],
@@ -116,7 +110,7 @@ describe("references that loop are refused (TestSchemaReferencesThatLoopAreRefus
   })
 })
 
-describe("recursive schemas that consume input still work (TestRecursiveSchemasThatConsumeInputStillWork)", () => {
+describe("recursive schemas that consume input still work", () => {
   const tree = schemaWith(
     `{"$ref":"#/$defs/a"}`,
     `"a":{"type":"object","properties":{"next":{"anyOf":[{"$ref":"#/$defs/a"},{"type":"null"}]}},"required":["next"],"additionalProperties":false}`
@@ -132,7 +126,7 @@ describe("recursive schemas that consume input still work (TestRecursiveSchemasT
   })
 })
 
-describe("schema alternatives are bounded (TestSchemaAlternativesAreBounded)", () => {
+describe("schema alternatives are bounded", () => {
   const wide = (n: number) => schemaWith(`{"anyOf":[${Array(n).fill(`{"type":"string"}`).join(",")}]}`, "")
   const f11 = fanOut(11)
   const underDefinition = schemaWith(
@@ -162,7 +156,7 @@ describe("schema alternatives are bounded (TestSchemaAlternativesAreBounded)", (
   })
 })
 
-test("checking an answer is bounded (TestCheckingAnAnswerIsBounded)", () => {
+test("checking an answer is bounded", () => {
   const object = `{"type":"object","properties":{"x":{"$ref":"#/$defs/a"}},"required":["x"],"additionalProperties":false}`
   const schema = schemaWith(`{"$ref":"#/$defs/a"}`, `"a":{"anyOf":[${object},${object},{"type":"integer"}]}`)
   const content = `{"p":${`{"x":`.repeat(60)}"not an integer"${"}".repeat(60)}}`
@@ -171,7 +165,7 @@ test("checking an answer is bounded (TestCheckingAnAnswerIsBounded)", () => {
   expect(performance.now() - start).toBeLessThan(20_000)
 })
 
-describe("rejections (TestStructuredOutputRejections)", () => {
+describe("rejections", () => {
   test.each([
     [`{"type":"object","properties":{"a":{"type":"string"}},"required":["a"],"additionalProperties":false}`, undefined],
     [
@@ -195,13 +189,13 @@ describe("rejections (TestStructuredOutputRejections)", () => {
   })
 })
 
-test("validates the completed response (TestStructuredOutputValidatesCompletedResponse)", () => {
+test("validates the completed response", () => {
   const schema = `{"type":"object","properties":{"a":{"type":"integer","minimum":1}},"required":["a"],"additionalProperties":false}`
   expect(run(schema, `{"a":2}`)).toBe("passed")
   expect(run(schema, `{"a":0}`)).toBe("failed")
 })
 
-describe("never throws on what a chat key can send (FuzzStructuredOutput seeds)", () => {
+describe("never throws on what a chat key can send", () => {
   const a = `{"$ref":"#/$defs/a"}`
   test.each([
     [

@@ -1,9 +1,8 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * Where a root is, and its canonical path (internal/root/root.go): `--root`, else `$LOCALBASE_ROOT`,
- * else `~/.local/share/local-base`, with symlinks resolved through the deepest existing ancestor as
- * Go's filepath.EvalSymlinks resolves them.
+ * Where a root is, and its canonical path: `--root`, else `$LOCALBASE_ROOT`, else `~/.local/share/local-base`,
+ * with symlinks resolved through the deepest existing ancestor.
  */
 import { Config, Data, Effect } from "effect"
 import * as fs from "node:fs"
@@ -12,7 +11,7 @@ import * as lease from "../lease/lease.ts"
 import { FileSystemError } from "../safefile/safefile.ts"
 import { quoted } from "../termsafe/termsafe.ts"
 
-/** A root that can't be used, for a reason other than trust ({@link UnsafeRootError}); the message is Go's. */
+/** A root that can't be used, for a reason other than trust ({@link UnsafeRootError}). */
 export class RootError extends Data.TaggedError("RootError")<{ readonly message: string }> {}
 
 const env = (name: string): Effect.Effect<string> => Config.String(name).pipe(Effect.orElseSucceed(() => ""))
@@ -53,9 +52,9 @@ const enotdir = (path: string) =>
   Object.assign(new Error(`ENOTDIR: not a directory, lstat '${path}'`), { code: "ENOTDIR", path })
 
 /**
- * Go's filepath.EvalSymlinks for an absolute path: each component in turn, a link replaced by its
- * target. Unlike realpath(3) it keeps each name as spelled, so on a case-insensitive volume
- * `/users/x` stays `/users/x`, as the marker Go wrote records it. Throws the lstat or readlink error.
+ * Resolves an absolute path one component at a time, a link replaced by its target. Unlike realpath(3) it
+ * keeps each name as spelled, so on a case-insensitive volume `/users/x` stays `/users/x`, matching what the
+ * root marker records. Throws the lstat or readlink error.
  */
 export const evalSymlinks = (input: string): string => {
   if (process.platform === "win32") return fs.realpathSync.native(input)
@@ -108,8 +107,8 @@ export const evalSymlinks = (input: string): string => {
 }
 
 /**
- * Resolves symlinks in the deepest existing ancestor and keeps the missing suffix, like the TS
- * canonicalLocalBaseRoot (on macOS /tmp is /private/tmp, and the marker records the resolved path).
+ * Resolves symlinks in the deepest existing ancestor and keeps the missing suffix (on macOS /tmp is
+ * /private/tmp, and the marker records the resolved path).
  */
 const resolveExistingAncestor = (p: string): Effect.Effect<string, FileSystemError> =>
   Effect.suspend(() => {

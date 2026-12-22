@@ -1,13 +1,14 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** Who could sign in after a restore, set against the root being replaced (internal/backup/signin.go). */
+/** Who could sign in after a restore, set against the root being replaced. */
+import { compareBytes } from "../shared/order.ts"
 import { Effect } from "effect"
 import type { SqlClient } from "effect/sql"
 import { loadAccess, type Registration } from "../auth/access.ts"
 import { canonical } from "../auth/auth.ts"
 import { loadEmail } from "../auth/email.ts"
 import * as J from "../models/json.ts"
-import { nullText, rows, tablesExist, text, withReadOnly } from "./db.ts"
+import { nullText, rows, text, withReadOnly } from "./db.ts"
 import type { Options } from "./options.ts"
 
 // How a line compares with the root being replaced. Empty means it's the same, or there's nothing to
@@ -103,15 +104,10 @@ const wayOf = (r: Registration): Line => {
   return line({ value: "A sign-in provider of a kind this version doesn't name", named })
 }
 
-/**
- * readEveryone says whether there's an access policy, and what it gives anyone who signs in. It reads only
- * the tables that decide that, as loadPolicy does, since that also reads tables a root last opened by an
- * older version doesn't have yet.
- */
+/** Whether there's an access policy, and what it gives anyone who signs in. */
 export const readEveryone = (sql: SqlClient.SqlClient) =>
   Effect.gen(function* () {
     const none = { policy: false, everyone: J.nil<string>() }
-    if (!(yield* tablesExist(sql, "auth_settings", "auth_roles", "auth_role_permissions"))) return none
     const r = yield* rows(sql, `SELECT default_role_id FROM auth_settings WHERE id = 'default'`)
     if (r.length === 0) return none
     const defaultRole = nullText(r[0]?.[0])
@@ -173,10 +169,8 @@ export const readSignIn = (dir: string, sql: SqlClient.SqlClient | undefined): E
     return v
   })
 
-const byBytes = (a: string, b: string): number => Buffer.compare(Buffer.from(a), Buffer.from(b))
-
 /** A list of permissions sorted, once each, joined with commas. */
-export const joined = (perms: ReadonlyArray<string>): string => [...new Set(perms)].sort(byBytes).join(", ")
+export const joined = (perms: ReadonlyArray<string>): string => [...new Set(perms)].sort(compareBytes).join(", ")
 
 /**
  * signInReport is what the backup says, set against what the root being replaced says. With no root to

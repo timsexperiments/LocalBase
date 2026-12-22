@@ -1,11 +1,10 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * The expected failures of commands that are only their words (Go's errors.New and fmt.Errorf in
- * cmd/localbase), and filesystem calls that failed, in the system's words.
+ * The expected failures of commands that are only their words, and filesystem calls that failed, in the system's words.
  */
 import { Data, Effect } from "effect"
-import { errorText } from "../cli/printable.ts"
+import { errorText } from "../shared/errors.ts"
 
 /** A command's failure, said in full by its message. */
 export class CommandError extends Data.TaggedError("CommandError")<{ readonly msg: string }> {

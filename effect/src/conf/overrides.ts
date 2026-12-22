@@ -1,13 +1,14 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * The configure settings a `--config` TOML file may carry (internal/conf/overrides.go).
+ * The configure settings a `--config` TOML file may carry.
  */
 import { Result } from "effect"
 import { parseHeaders, validateEndpoint } from "../obs/otlpconfig.ts"
 import { KINDS, type MemoryReserve } from "../store/config.ts"
-import { parse as parseToml, sortedKeys, TomlError } from "../toml/Toml.ts"
+import { compareBytes } from "../shared/order.ts"
 import { DocumentError, kindField } from "./conf.ts"
+import { parseToml } from "./toml.ts"
 
 /** The configure settings a TOML file may carry; undefined is a key the file doesn't set. */
 export interface Overrides {
@@ -31,6 +32,8 @@ export interface Overrides {
 
 export const emptyOverrides = (): Overrides => ({ selected: {}, active: {} })
 
+const sortedKeys = (t: object) => Object.keys(t).sort(compareBytes)
+
 const isTable = (x: unknown): x is Readonly<Record<string, unknown>> =>
   typeof x === "object" && x !== null && !Array.isArray(x)
 
@@ -39,10 +42,11 @@ const isTable = (x: unknown): x is Readonly<Record<string, unknown>> =>
  * valid is a DocumentError, whose message names the problem.
  */
 export const parseOverrides = (text: string): Result.Result<Overrides, DocumentError> => {
-  const doc = parseToml(text)
-  if (doc instanceof TomlError) {
-    return Result.fail(new DocumentError({ message: `Invalid TOML configuration: ${doc.message}` }))
+  const parsed = parseToml(text)
+  if (Result.isFailure(parsed)) {
+    return Result.fail(new DocumentError({ message: `Invalid TOML configuration: ${parsed.failure}` }))
   }
+  const doc = parsed.success
   const o = emptyOverrides()
   const issues: Array<string> = []
   const bad = (key: string, msg: string) => issues.push(`${key}: ${msg}`)
@@ -54,11 +58,11 @@ export const parseOverrides = (text: string): Result.Result<Overrides, DocumentE
     return v
   }
   const num = (key: string, v: unknown, lo: number, hi: number): number | undefined => {
-    if (typeof v !== "bigint" || v < BigInt(lo) || v > BigInt(hi)) {
+    if (typeof v !== "number" || !Number.isInteger(v) || v < lo || v > hi) {
       bad(key, `must be an integer from ${lo} to ${hi}`)
       return undefined
     }
-    return Number(v)
+    return v
   }
   for (const k of sortedKeys(doc)) {
     const v: unknown = doc[k]
@@ -99,8 +103,8 @@ export const parseOverrides = (text: string): Result.Result<Overrides, DocumentE
         if (typeof v === "string") {
           if (v !== "auto") bad(k, `must be "auto" or 1-4`)
           o.parallel = v
-        } else if (typeof v === "bigint") {
-          if (v < 1n || v > 4n) bad(k, `must be "auto" or 1-4`)
+        } else if (typeof v === "number") {
+          if (!Number.isInteger(v) || v < 1 || v > 4) bad(k, `must be "auto" or 1-4`)
           o.parallel = v.toString()
         } else {
           bad(k, `must be "auto" or 1-4`)
@@ -131,10 +135,9 @@ export const parseOverrides = (text: string): Result.Result<Overrides, DocumentE
           }
           const res: MemoryReserve =
             rk === "acceleratorReserve" ? { percent: 10, minimumGb: 2 } : { percent: 15, minimumGb: 8 }
-          // Go ranges over a map here, in no set order; sorted keys make the issues' order stable.
           for (const fk of sortedKeys(r)) {
             const fv = r[fk]
-            const f = typeof fv === "bigint" ? Number(fv) : typeof fv === "number" ? fv : undefined
+            const f = typeof fv === "number" && Number.isFinite(fv) ? fv : undefined
             if (f === undefined) bad(`memory.${rk}.${fk}`, "Invalid input: expected number")
             else if (fk === "percent" && f >= 0 && f <= 100) res.percent = f
             else if (fk === "minimumGb" && f >= 0) res.minimumGb = f

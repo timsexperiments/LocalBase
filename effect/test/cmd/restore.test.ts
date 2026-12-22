@@ -1,10 +1,8 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// cmd/localbase: restore_report_cli_test.go, restore_own_settings_cli_test.go and restore_roles_cli_test.go:
 // real backups, and the real backup and restore commands.
 import { Database } from "bun:sqlite"
 import { describe, expect, test } from "bun:test"
-import { Effect } from "effect"
 import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import { CHANGED_KEY_LINE, HELD_KEY_LINE } from "../../src/backup/layout.ts"
@@ -22,8 +20,7 @@ import {
   printRestoreReport,
   shellQuoted
 } from "../../src/cmd/backup.ts"
-import * as Store from "../../src/store/store.ts"
-import { busyPort, configuredRoot, run, runApp, sandbox } from "./harness.ts"
+import { busyPort, configuredRoot, runApp, sandbox, onStore } from "./harness.ts"
 
 const box = sandbox()
 
@@ -63,17 +60,17 @@ const dryRunNew = async (file: string, ...global: Array<string>) => {
 const data = (out: string): Record<string, unknown> =>
   (JSON.parse(out.split("\n")[0] ?? "") as { data: Record<string, unknown> }).data // the envelope
 
-describe("restore_report_cli_test.go", () => {
+describe("restore report cli", () => {
   // The report is what a person reads before saying yes, so what's in a file can't move the cursor and
   // erase the line saying what would run as them.
-  test("TestARestoreReportShowsControlCharactersAsEscapes", async () => {
+  test("a restore report shows control characters as escapes", async () => {
     const { out } = await dryRunNew(await backupWithEscapes())
     expect(out).not.toContain("\x1b")
     expect(out).toContain("\\x1b[1A\\x1b[2Kplanted")
   }, 60_000)
 
   // --json carries what the file says, unchanged: a program reading it gets the real value.
-  test("TestARestoreReportInJSONKeepsTheValue", async () => {
+  test("a restore report in JSON keeps the value", async () => {
     const { out } = await dryRunNew(await backupWithEscapes(), "--json")
     const report = data(out)["report"] as { programs: Array<{ command: Array<string> }> } // restore's JSON
     expect(report.programs.length).toBe(1)
@@ -81,10 +78,10 @@ describe("restore_report_cli_test.go", () => {
   }, 60_000)
 })
 
-describe("restore_own_settings_cli_test.go", () => {
+describe("restore own settings cli", () => {
   // Settings changed with their own commands show in the report by what they do, set against the root
   // being restored into, with the caution last before the question.
-  test("TestARestoreReportSaysWhatTheRootDoesByItself", async () => {
+  test("a restore report says what the root does by itself", async () => {
     const root = await configuredRoot(box.path())
     for (const args of [
       ["upgrade", "check-updates", "on"],
@@ -114,7 +111,7 @@ describe("restore_own_settings_cli_test.go", () => {
   }, 60_000)
 
   // The heading, and a line for each setting, in the order the report holds them.
-  test("TestTheOwnSettingsBlockReads", () => {
+  test("the own settings block reads", () => {
     let out = ""
     const w = { write: (s: string) => void (out += s) }
     const rep = emptyReport("", false, emptyManifest())
@@ -167,10 +164,10 @@ const dryRunOver = async (root: string, file: string): Promise<string> => {
 
 const ROLES_CHANGED = `This changes who has a role on this root. See "What each role gives" above.`
 
-describe("restore_roles_cli_test.go", () => {
+describe("restore roles cli", () => {
   // The report names each role, what it gives, and who has it, so a file adding someone to a strong role
   // isn't only a count going up by one.
-  test("TestARestoreReportSaysWhatEachRoleGivesAndWhoHasIt", async () => {
+  test("a restore report says what each role gives and who has it", async () => {
     const root = await configuredRoot(box.path())
     onDatabase(
       root,
@@ -185,7 +182,7 @@ describe("restore_roles_cli_test.go", () => {
   }, 60_000)
 
   // What a file takes away is as much a change as what it adds.
-  test("TestARestoreReportSaysWhoWouldLoseARole", async () => {
+  test("a restore report says who would lose a role", async () => {
     const { root, file } = await rolesRoot()
     onDatabase(
       root,
@@ -198,7 +195,7 @@ describe("restore_roles_cli_test.go", () => {
     expect(out).toContain(ROLES_CHANGED)
   }, 60_000)
 
-  test("TestARestoreReportSaysWhichRolesWouldGo", async () => {
+  test("a restore report says which roles would go", async () => {
     const { root, file } = await rolesRoot()
     onDatabase(
       root,
@@ -214,7 +211,7 @@ describe("restore_roles_cli_test.go", () => {
   }, 60_000)
 
   // A file with no roles at all, over a root with one: the section still prints.
-  test("TestARestoreReportSaysSoWhenTheFileHasNoRoles", async () => {
+  test("a restore report says so when the file has no roles", async () => {
     const root = await configuredRoot(box.path())
     const file = await backupOf(root)
     onDatabase(
@@ -229,65 +226,21 @@ describe("restore_roles_cli_test.go", () => {
     )
     expect(out).toContain("This changes who has a role on this root.")
   }, 60_000)
-
-  // A root last opened by an older version lacks the tables added since. It can be read, and it has
-  // nothing in those tables, so it mustn't be called unreadable or said to differ.
-  test.each([["go_binding_issuers"], ["go_invitation_issuers"]])(
-    "TestARootWithoutTheNewerTablesIsNotCalledUnreadable: %s",
-    async (table) => {
-      const { root, file } = await rolesRoot()
-      onDatabase(root, `DROP TABLE ${table}`)
-      const out = await dryRunOver(root, file)
-      expect(out).not.toContain("can't be read")
-      expect(out).not.toContain("This changes who has a role")
-    },
-    60_000
-  )
-
-  // From before those migrations: no access tables at all. Every role in the file is new to it.
-  test("TestARootWithNoAccessTablesIsNotCalledUnreadable", async () => {
-    const { root, file } = await rolesRoot()
-    const db = new Database(join(root, "local-base.db"))
-    const names = db
-      .query<{ name: string }, []>(
-        `SELECT name FROM sqlite_master WHERE type = 'table' AND (name LIKE 'auth\\_%' ESCAPE '\\' OR name LIKE 'go\\_%' ESCAPE '\\')`
-      )
-      .all()
-      .map((r) => r.name)
-      .filter((n) => n !== "go_migrations")
-    db.close()
-    expect(names.length).toBeGreaterThanOrEqual(8)
-    onDatabase(root, ...names.map((n) => `DROP TABLE ${n}`))
-    const out = await dryRunOver(root, file)
-    expect(out).not.toContain("can't be read")
-    expect(out).toContain(
-      "  owner: access:manage, keys:manage (new to this root)\n    subject the-first at https://accounts.example.com (new to this root)\n"
-    )
-  }, 60_000)
 })
 
-/** The store of root's database, for f; closed after. */
-const onStore = <A, E>(root: string, f: (st: Store.Store) => Effect.Effect<A, E>) =>
-  run(
-    Effect.scoped(
-      Effect.flatMap(
-        Effect.acquireRelease(Store.open(join(root, "local-base.db")), (s) => Effect.ignore(s.close)),
-        f
-      )
-    )
-  )
-
 const secretWorks = async (root: string, secret: string): Promise<boolean> =>
-  (await onStore(root, (st) => st.resolveAPIKey(secret))) !== undefined
+  (await onStore(join(root, "local-base.db"), (st) => st.resolveAPIKey(secret))) !== undefined
 
-describe("restore_keys_cli_test.go", () => {
+describe("restore keys cli", () => {
   // The real commands, from a key rotated by `keys rotate` to a restore with and without the flag.
-  test("TestARestoreLeavesARotatedKeyAloneUnlessItIsNamed", async () => {
+  test("a restore leaves a rotated key alone unless it is named", async () => {
     const root = await configuredRoot(box.path())
-    const { key, raw: old } = await onStore(root, (st) => st.createAPIKey("laptop", ["inference:chat"]))
+    const { key, raw: old } = await onStore(join(root, "local-base.db"), (st) =>
+      st.createAPIKey("laptop", ["inference:chat"])
+    )
     const file = await backupOf(root)
     expect((await runApp(["--root", root, "keys", "rotate", key.id])).code).toBe(0)
-    const rotated = await onStore(root, (st) => st.apiKeyById(key.id))
+    const rotated = await onStore(join(root, "local-base.db"), (st) => st.apiKeyById(key.id))
 
     let r = await runApp(["--root", root, "restore", "--replace", "--dry-run", "--no-port-probe", file])
     expect(r.code).toBe(0)
@@ -326,12 +279,14 @@ describe("restore_keys_cli_test.go", () => {
   }, 60_000)
 
   // An administrator's key onto a new root stays out until it's named, while an ordinary one comes.
-  test("TestARestoreHoldsBackAnAdminKeyUnlessItIsNamed", async () => {
+  test("a restore holds back an admin key unless it is named", async () => {
     const root = await configuredRoot(box.path())
-    const { key: admin, raw: adminSecret } = await onStore(root, (st) =>
+    const { key: admin, raw: adminSecret } = await onStore(join(root, "local-base.db"), (st) =>
       st.createAPIKey("admin", ["inference:chat", "keys:manage"])
     )
-    const { raw: ordinarySecret } = await onStore(root, (st) => st.createAPIKey("laptop", ["inference:chat"]))
+    const { raw: ordinarySecret } = await onStore(join(root, "local-base.db"), (st) =>
+      st.createAPIKey("laptop", ["inference:chat"])
+    )
     const file = await backupOf(root)
 
     const held = box.path("held")
@@ -381,7 +336,7 @@ describe("restore_keys_cli_test.go", () => {
     expect(await secretWorks(named, adminSecret)).toBe(true)
   }, 60_000)
 
-  test("TestARestoreRefusesToNameAKeyItWouldNotChange", async () => {
+  test("a restore refuses to name a key it would not change", async () => {
     const root = await configuredRoot(box.path())
     const file = await backupOf(root)
     const r = await runApp([
@@ -431,10 +386,10 @@ const catalogEntry = (model: string, over: Partial<CatalogEntry> = {}): CatalogE
 
 const two = (n: number) => String(n).padStart(2, "0")
 
-describe("restore_report_test.go", () => {
+describe("restore report", () => {
   // A removed secret is put back with the command built for it, or said to be put back by hand, and what
   // the file itself says about it never reaches the terminal as it is.
-  test("TestAPutBackLineIsPrintedSafely", () => {
+  test("a put back line is printed safely", () => {
     const got = rendered(
       reportWith((r) => {
         r.manifest.secretsRemoved = [
@@ -464,7 +419,7 @@ describe("restore_report_test.go", () => {
 
   // The catalog section says what each entry adds or changes. One that changes where something downloads
   // from is never left out, however many there are, and only the rest are counted past the cap.
-  test("TestTheCatalogSectionSaysWhatEachEntryDoes", () => {
+  test("the catalog section says what each entry does", () => {
     const entries: Array<CatalogEntry> = []
     for (let i = 0; i < 30; i++) entries.push(catalogEntry(`dl-${two(i)}`))
     entries[1] = catalogEntry("dl-01", {
@@ -512,7 +467,7 @@ describe("restore_report_test.go", () => {
 
   // Past 50 entries that change where something downloads from, the report says how many more there are.
   // Past 5 of an entry's files from elsewhere, the same.
-  test("TestDownloadChangesPastTheCapAreCounted", () => {
+  test("download changes past the cap are counted", () => {
     const sixty = Array.from({ length: 60 }, (_, i) => catalogEntry(`dl-${two(i)}`))
     let got = rendered(reportWith((r) => (r.catalog = sixty)))
     expect(got).toContain("  dl-49: new, downloads from")
@@ -535,7 +490,7 @@ describe("restore_report_test.go", () => {
 
   // The download section says where each credential goes, the Hugging Face profile in its own words, and
   // counts what it doesn't list.
-  test("TestTheDownloadSectionSaysWhereEachIsSent", () => {
+  test("the download section says where each is sent", () => {
     const credentials: Array<DownloadCredential> = [
       { id: "huggingface", headers: [], origins: ["https://elsewhere.example"] },
       {
@@ -573,9 +528,8 @@ describe("restore_report_test.go", () => {
     expect(withHeaders).toContain("  huggingface: the Hugging Face token and X-Extra to https://elsewhere.example")
   })
 
-  // Only the fields Go tags report:"letters" keep letters from another alphabet; everything else shows
-  // them as escapes, and --json's report is left as it is.
-  test("TestOnlyThoseFieldsKeepTheirLetters", () => {
+  // Only some fields keep letters from another alphabet; everything else shows them as escapes.
+  test("only those fields keep their letters", () => {
     const a = "xа"
     const key = { id: "key_1", name: a, why: a }
     const rep = reportWith((r) => {
@@ -630,9 +584,9 @@ const replaceDryRun = async (root: string, file: string, ...global: Array<string
   return r.out
 }
 
-describe("restore_lookalike_test.go", () => {
+describe("restore lookalike", () => {
   // A value that names a place shows anything outside ASCII as an escape. --json keeps it as it is.
-  test("TestALookalikeAddressIsShownForWhatItIs", async () => {
+  test("a lookalike address is shown for what it is", async () => {
     const theirs = await signInRoot("https://аccounts.example.com", "https://lоcalbase.example.com", "smtp.еxample.com")
     const file = await backupOf(theirs)
     const mine = await signInRoot("https://accounts.example.com", "https://localbase.example.com", "smtp.example.com")
@@ -648,7 +602,7 @@ describe("restore_lookalike_test.go", () => {
   }, 60_000)
 
   // The other way round: it's this root that has the lookalike, and the note about it shows that.
-  test("TestALookalikeOnThisRootIsShownForWhatItIs", async () => {
+  test("a lookalike on this root is shown for what it is", async () => {
     const theirs = await signInRoot("https://accounts.example.com", "https://localbase.example.com", "smtp.example.com")
     const file = await backupOf(theirs)
     const mine = await signInRoot("https://аccounts.example.com", "https://localbase.example.com", "smtp.example.com")
@@ -657,7 +611,7 @@ describe("restore_lookalike_test.go", () => {
 
   // A binding's issuer is its own value in the database, and a program's path is where a person decides
   // what runs as them.
-  test("TestLookalikesInBindingsAndProgramsAreShownForWhatTheyAre", async () => {
+  test("lookalikes in bindings and programs are shown for what they are", async () => {
     const lookalike = "https://аccounts.example.com"
     const shown = `https://\\u0430ccounts.example.com`
     const theirs = await signInRoot("https://accounts.example.com", "https://localbase.example.com", "smtp.example.com")
@@ -686,7 +640,7 @@ describe("restore_lookalike_test.go", () => {
   }, 60_000)
 
   // A person's own path has to read as they'd type it, in the lines that give them a command to copy.
-  test("TestAPersonsOwnPathKeepsItsLetters", async () => {
+  test("a persons own path keeps its letters", async () => {
     const base = box.path("base")
     const root = join(base, "josé", "root")
     mkdirSync(dirname(root), { recursive: true, mode: 0o700 })
@@ -728,9 +682,9 @@ const bareReport = (target = ""): Report => emptyReport(target, false, emptyMani
 
 const count = (s: string, sub: string): number => s.split(sub).length - 1
 
-describe("restore_keys_cli_test.go (the lines themselves)", () => {
+describe("restore keys cli (the lines themselves)", () => {
   // Each line a person reads, exactly, since these are what they decide by.
-  test("TestTheKeyLinesRead", () => {
+  test("the key lines read", () => {
     const one = [{ id: "key_a", name: "laptop", why: "rotated, permissions changed" }]
     const bare = [{ id: "key_a", name: "laptop", why: "" }]
     const cases: Array<[(r: Report) => void, string]> = [
@@ -768,7 +722,7 @@ describe("restore_keys_cli_test.go (the lines themselves)", () => {
   })
 
   // With nothing to say, none of those headings print.
-  test("TestNoKeyLinesWhenNoKeysDiffer", () => {
+  test("no key lines when no keys differ", () => {
     const got = keyLines(bareReport())
     for (const line of [
       "Keys changed",
@@ -784,7 +738,7 @@ describe("restore_keys_cli_test.go (the lines themselves)", () => {
   })
 
   // A long list doesn't bury what comes after it, and says how many it left out and how to see them.
-  test("TestALongKeyListSaysHowManyMore", () => {
+  test("a long key list says how many more", () => {
     const rep = bareReport()
     rep.keysKept = keyList(MAX_GRANT_LINES + 2)
     const got = keyLines(rep)
@@ -812,7 +766,7 @@ describe("restore_keys_cli_test.go (the lines themselves)", () => {
     "key\\x",
     "key\nx",
     "key_а"
-  ])("TestAnIDAShellWouldActOnIsNotOfferedForPasting %p", (id) => {
+  ])("an IDA shell would act on is not offered for pasting %p", (id) => {
     const rep = bareReport("/a/root")
     rep.keysHeldBack = [{ id, name: "admin", why: "keys:manage" }]
     const { c, buf } = collecting()
@@ -826,14 +780,14 @@ describe("restore_keys_cli_test.go (the lines themselves)", () => {
     }
   })
 
-  test("TestAnIDAShellWouldActOnIsNotOfferedForPasting (ordinary ids)", () => {
+  test("an IDA shell would act on is not offered for pasting (ordinary ids)", () => {
     for (const id of ["key_0f3c9a52-1d4e-4b7a-9c11-2f6e8d7a1b00", "a.b:c-d_e"]) {
       expect(bringBackFlag(id)).toBe("--bring-back-key " + id)
     }
   })
 
   // A path is one word in a line made to be pasted, whatever it holds.
-  test("TestAPathStaysOneWord", () => {
+  test("a path stays one word", () => {
     expect(shellQuoted("/a/it's here")).toBe(`'/a/it'\\''s here'`)
     const rep = bareReport("/a/it's")
     rep.keysHeldBack = [{ id: "key_a", name: "admin", why: "" }]
@@ -850,20 +804,20 @@ describe("restore_keys_cli_test.go (the lines themselves)", () => {
 
   // That line may be pasted from another folder later, so a backup named by a relative path is given
   // in full.
-  test("TestTheBackupIsGivenInFull", () => {
+  test("the backup is given in full", () => {
     expect(backupArgument(collecting(["some.lbbackup"]).c)).toBe(shellQuoted(join(process.cwd(), "some.lbbackup")))
     expect(backupArgument(collecting().c)).toBe("<this backup>")
   })
 
   // With no key held back, nothing about bringing one back is said afterwards.
-  test("TestNoLineAfterwardsWhenNoKeyIsHeldBack", () => {
+  test("no line afterwards when no key is held back", () => {
     const { c, buf } = collecting()
     printRestoreNext(c, bareReport(), { beforeDir: "" })
     expect(buf.out).not.toContain("bring-back-key")
   })
 
   // Several held back: which one is someone's choice, so the line leaves the id to fill in.
-  test("TestTheLineAfterwardsLeavesTheChoiceOfSeveralToThem", () => {
+  test("the line afterwards leaves the choice of several to them", () => {
     const rep = bareReport("/a/root")
     rep.keysHeldBack = [
       { id: "key_a", name: "", why: "" },
@@ -875,7 +829,7 @@ describe("restore_keys_cli_test.go (the lines themselves)", () => {
   })
 
   // A long list of held-back keys says how many more there are, as the other lists do.
-  test("TestALongHeldBackListSaysHowManyMore", () => {
+  test("a long held back list says how many more", () => {
     const rep = bareReport()
     rep.keysHeldBack = keyList(MAX_GRANT_LINES + 2)
     const got = keyLines(rep)
@@ -887,7 +841,7 @@ describe("restore_keys_cli_test.go (the lines themselves)", () => {
 
   // An id is what a person types back, so it can't hide what it is in another alphabet. A name is
   // what they called it, and keeps its letters, since the id beside it says which key it is.
-  test("TestAKeyIDIsShownForWhatItIs", () => {
+  test("a key ID is shown for what it is", () => {
     const lookalike = "key_а"
     const rep = bareReport()
     rep.keysLeftOut = [{ id: lookalike, name: "portátil", why: "" }]
@@ -898,9 +852,9 @@ describe("restore_keys_cli_test.go (the lines themselves)", () => {
   })
 })
 
-describe("restore_report_test.go (letters)", () => {
+describe("restore report (letters)", () => {
   // And those fields do keep them, or a person couldn't read a name of their own.
-  test("TestAFieldThatKeepsItsLettersDoes", () => {
+  test("a field that keeps its letters does", () => {
     const a = "xа"
     const key = { id: "key_1", name: a, why: a }
     const grant = { role: a, gives: { value: a, named: "", thisRoot: "", against: "" }, default: false, who: [] }

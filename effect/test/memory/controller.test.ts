@@ -1,9 +1,5 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * internal/memory: controller_test.go, admission_boundary_test.go, admission_sweep_test.go,
- * sampler_race_test.go and nvidia_stamp_test.go.
- */
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
 import { AdmissionError } from "../../src/memory/admission.ts"
@@ -27,7 +23,7 @@ import {
 const reserveOk = (c: Controller, id: string, d: Demand) => run(c.reserve(id, d))
 
 describe("admission", () => {
-  test("reserves, then refuses what pending reservations leave no room for (TestReserveAdmitsAndRejects)", async () => {
+  test("reserves, then refuses what pending reservations leave no room for", async () => {
     const { c } = await newTestController(30)
     await reserveOk(c, "a", demand(10))
     // "a" is pending (not in the sample yet): 30 - 10 - 15 < 9.6.
@@ -35,21 +31,21 @@ describe("admission", () => {
     expect(await reason(c.reserve("a", demand(1)))).toBe('runtime "a" already has a memory reservation')
   })
 
-  test("a demand past the working set can never fit (TestPermanentShortfall)", async () => {
+  test("a demand past the working set can never fit", async () => {
     const { c } = await newTestController(60)
     const err = await failure(c.reserve("x", demand(55)))
     expect(err instanceof AdmissionError && [err.permanent, err.poolId]).toEqual([true, "gpu-working-set"])
     expect(err?.message).toBe("model needs 55.0 GiB but gpu-working-set can hold at most 52.0 GiB")
   })
 
-  test("the working-set cap applies to the sum of loaded runtimes (TestGPUWorkingSetSum)", async () => {
+  test("the working-set cap applies to the sum of loaded runtimes", async () => {
     const { c } = await newTestController(60)
     const r = await reserveOk(c, "a", demand(30))
     r.materialize(1)
     expect(await reason(c.reserve("b", demand(25)))).toBe("accelerator-memory")
   })
 
-  test("a releasing runtime is credited min(projection, footprint) (TestSwitchPreflightCreditCappedAtFootprint)", async () => {
+  test("a releasing runtime is credited min(projection, footprint)", async () => {
     const { h } = await newTestController(30)
     const measure: { fn: ((pid: number) => number | undefined) | undefined } = { fn: undefined }
     const c = await run(Controller.make(measured(h, measure), RESERVE, false))
@@ -75,12 +71,12 @@ describe("admission", () => {
     expect(await reason(c.checkAdmission(demand(19.9), ["llm"]))).toBe("")
   })
 
-  test("an unavailable measurement refuses (TestUnavailableMeasurementRejects)", async () => {
+  test("an unavailable measurement refuses", async () => {
     const { c } = await newTestController(-1)
     expect(await reason(c.reserve("a", demand(1)))).toBe("measurement-unavailable")
   })
 
-  test("hysteresis (TestHysteresis)", async () => {
+  test("hysteresis", async () => {
     const { c, h } = await newTestController(5) // below the 9.6 reserve: critical
     expect((await run(c.poll())).action).toBe("emergency-stop")
     h.avail = 40 * GIB
@@ -91,7 +87,7 @@ describe("admission", () => {
     expect(await run(c.poll())).toEqual({ state: "healthy", normalSamples: 0, action: "allow" })
   })
 
-  test("a sample older than a runtime still counts it pending (TestResidentCountsOnlyInLaterSamples)", async () => {
+  test("a sample older than a runtime still counts it pending", async () => {
     const { h } = await newTestController(30)
     let during: (() => void) | undefined
     const hold: HostProvider = {
@@ -110,7 +106,7 @@ describe("admission", () => {
     expect(await reason(c.checkAdmission(demand(12)))).toBe("") // a later sample
   })
 
-  test("settling says memory recovered while admission still refuses (TestSettlingMatchesRefusals)", async () => {
+  test("settling says memory recovered while admission still refuses", async () => {
     const { c, h } = await newTestController(30)
     expect(c.settling()).toBe(false)
     h.avail = Math.trunc(1 * GIB)
@@ -228,7 +224,7 @@ const admissionRoutes = async (total: number, avail: number, model: number) => {
   return { Reserve: reserve, CheckAdmission: check, Preview: preview }
 }
 
-describe("admission at the exact boundary (TestAdmissionAtTheExactBoundary)", () => {
+describe("admission at the exact boundary", () => {
   test.each([
     ["model and reserve decide", 80 * GIB, 10 * GIB, false],
     ["the pressure floor decides, a whole number", 80 * GIB, GIB, true],
@@ -253,14 +249,14 @@ describe("admission at the exact boundary (TestAdmissionAtTheExactBoundary)", ()
   })
 })
 
-describe("the sweep (admission_sweep_test.go)", () => {
+describe("the sweep", () => {
   const at = async (avail: number) => {
     const { c, h } = await newTestController(0)
     h.avail = avail
     return c
   }
 
-  test("admission flips once at the boundary for each size (TestAdmissionFlipsOnceAtTheBoundaryForEachSize)", async () => {
+  test("admission flips once at the boundary for each size", async () => {
     const c0 = await at(0)
     const reserve = reserveBytes(RESERVE, 64 * GIB)
     const boundaryOf = (d: Demand) =>
@@ -290,8 +286,8 @@ describe("the sweep (admission_sweep_test.go)", () => {
     expect(boundaries["large"]!).toBeGreaterThan(boundaries["small"]!)
   })
 
-  test("small models flip at the same floor (TestSmallModelsFlipAtTheSameFloor)", async () => {
-    const TENTH = Math.trunc(GIB / 10) // Go int64 division
+  test("small models flip at the same floor", async () => {
+    const TENTH = Math.trunc(GIB / 10)
     const flip = async (gb: number) => {
       for (let avail = 0; avail <= 64 * GIB; avail += TENTH) {
         if ((await reason((await at(avail)).checkAdmission(demand(gb)))) === "") return avail
@@ -311,7 +307,7 @@ describe("the sweep (admission_sweep_test.go)", () => {
   })
 })
 
-test("the sampler is fixed at construction, from the host (TestTheSamplerIsFixedAtConstruction)", async () => {
+test("the sampler is fixed at construction, from the host", async () => {
   const { h } = await newTestController(60)
   let sampled = 0
   const c = await run(
@@ -340,7 +336,7 @@ test("the sampler is fixed at construction, from the host (TestTheSamplerIsFixed
   else expect(row!.measuredBytes).toBe(-1)
 })
 
-test("a refusal carries its host's NVIDIA answer (TestARefusalCarriesItsHostsNVIDIAAnswer)", async () => {
+test("a refusal carries its host's NVIDIA answer", async () => {
   const { h } = await newTestController(10)
   const refusal = async (host: HostProvider) => {
     const c = await run(Controller.make(host, RESERVE, false))

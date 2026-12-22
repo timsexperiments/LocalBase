@@ -1,12 +1,5 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * What internal/gateway's runs tests (runs_test.go, runs_cursor_test.go, runs_lab_test.go,
- * runs_max_duration_test.go, runs_trace_test.go) check of the run manager, against the stub: resuming
- * events, bad cursors, stopping and dismissing, ownership, refusals, a restart, memory pressure, logs,
- * the maximum duration, media results, the methods each path takes, and the run's span. Those that
- * need a whole gateway (scopes, the queue, admission) are the gateway unit's.
- */
 import { afterEach, describe, expect, test } from "bun:test"
 import * as fs from "node:fs"
 import { join } from "node:path"
@@ -14,7 +7,6 @@ import { Effect } from "effect"
 import { HttpServerRequest } from "effect/http"
 import { makeTracer, type RunSpan, StatusError } from "../../../src/otlp/trace.ts"
 import {
-  CHAT_MODEL,
   chatBody,
   closeAll,
   content,
@@ -253,8 +245,7 @@ describe("run routes", () => {
     expect(JSON.stringify(h.logs)).not.toContain("secretOutputText42")
   })
 
-  // The request id is the inner request's from the queue on, as Go reads the header the middleware set
-  // first: the 202, its checkpoint and run.started carry it.
+  // The request id is the inner request's from the queue on, so the 202, its checkpoint and run.started carry it.
   test("the 202 has the request id", async () => {
     const h = newRunHarness()
     const [status, m] = await h.client.do("POST", "/_localbase/runs/v1/chat/completions", chatBody("fake:slow 20"))
@@ -264,8 +255,7 @@ describe("run routes", () => {
     expect(started?.annotations["request_id"]).toBe(REQUEST_ID)
   })
 
-  // The inner request goes to the target whatever the caller's Host says (Go: http.NewRequest with the
-  // target, inner.Host = req.Host); a Host that is no URL's still starts a run that ends.
+  // A Host that is no URL's still starts a run that ends.
   test("the caller's Host doesn't steer the inner request", async () => {
     const seen: Array<{ host: string; url: string }> = []
     const h = newRunHarness({ onChat: (s) => seen.push(s) })
@@ -280,22 +270,6 @@ describe("run routes", () => {
       await h.client.waitStatus(String(m["id"]), "completed")
       expect(seen.at(-1)).toMatchObject({ host, url: "/v1/chat/completions" })
     }
-  })
-
-  // Numbers reach /v1 as the client wrote them (Go decodes with UseNumber and marshals json.Number).
-  test("a chat body's numbers pass through as written", async () => {
-    const bodies: Array<string> = []
-    const h = newRunHarness({ onChat: (s) => bodies.push(s.body) })
-    const body =
-      `{"model":"${CHAT_MODEL}","messages":[{"role":"user","content":"fake:reply 1.0 \\"2\\""}],` +
-      `"seed":12345678901234567890,"temperature":1.0,"top_p":1e400,"n":-0,"x":[1E+5,0.50],"<":"&"}`
-    const [status] = await h.client.do("POST", "/_localbase/runs/v1/chat/completions", body)
-    expect(status).toBe(202)
-    expect(bodies[0]).toBe(
-      `{"\\u003c":"\\u0026","messages":[{"content":"fake:reply 1.0 \\"2\\"","role":"user"}],"model":"${CHAT_MODEL}","n":-0,` +
-        `"seed":12345678901234567890,"stream":true,"stream_options":{"include_usage":true},"temperature":1.0,` +
-        `"top_p":1e400,"x":[1E+5,0.50]}`
-    )
   })
 
   // A run that outlasts its maximum duration is interrupted, and says how a client continues.

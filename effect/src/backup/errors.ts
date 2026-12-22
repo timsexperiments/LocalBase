@@ -1,8 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * The backup unit's errors (internal/backup's Refused, and the wrapped failures Go makes with
- * fmt.Errorf), and a small fmt.Sprintf for the refusals, which quote what a file says.
+ * The backup unit's errors, and a small fmt.Sprintf for the refusals, which quote what a file says.
  */
 import { Data } from "effect"
 import { sqliteMessage } from "../store/sqlite.ts"
@@ -16,8 +15,8 @@ export class Refused extends Data.TaggedError("Refused")<{ readonly why: string 
 }
 
 /**
- * Any other failure, with Go's words: "reading the settings: database is locked", say. cause keeps the
- * error it wraps, so that a busy database is still found as one.
+ * Any other failure: "reading the settings: database is locked", say. cause keeps the error it wraps, so that
+ * a busy database is still found as one.
  */
 export class BackupError extends Data.TaggedError("BackupError")<{ readonly text: string; readonly cause?: unknown }> {
   override get message(): string {
@@ -25,7 +24,7 @@ export class BackupError extends Data.TaggedError("BackupError")<{ readonly text
   }
 }
 
-/** What an error says, as Go's err.Error(): SQLite's own words for a SQL failure. */
+/** What an error says: SQLite's own words for a SQL failure. */
 export const messageOf = (e: unknown): string => {
   if (e instanceof Refused || e instanceof BackupError) return e.message
   if (typeof e === "object" && e !== null && "_tag" in e && e._tag === "SqlError") return sqliteMessage(e)
@@ -43,18 +42,6 @@ export const wrap =
 /** errors.New(text), or fmt.Errorf with a cause kept. */
 export const failure = (text: string, cause?: unknown): BackupError =>
   cause === undefined ? new BackupError({ text }) : new BackupError({ text, cause })
-
-/** Whether e is, or wraps, a Refused. */
-export const asRefused = (e: unknown): Refused | undefined => {
-  const seen = new Set<unknown>()
-  let x: unknown = e
-  while (typeof x === "object" && x !== null && !seen.has(x)) {
-    seen.add(x)
-    if (x instanceof Refused) return x
-    x = "cause" in x ? x.cause : undefined
-  }
-  return undefined
-}
 
 /**
  * fmt.Sprintf for the verbs this unit uses: %s and %v (an error by its message), %q (strconv.Quote),

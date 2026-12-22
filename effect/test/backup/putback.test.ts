@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** Putting back what a backup left out, refusals' text, and placing the file (putback_test.go, refuse_test.go, place_test.go). */
+/** Putting back what a backup left out, refusals' text, and placing the file. */
 import { describe, expect, test } from "bun:test"
 import * as fs from "node:fs"
 import { dirname, join } from "node:path"

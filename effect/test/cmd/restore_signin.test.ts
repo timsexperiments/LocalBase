@@ -1,6 +1,5 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// cmd/localbase: restore_signin_cli_test.go.
 import { describe, expect, test } from "bun:test"
 import { mkdirSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
@@ -17,15 +16,14 @@ import {
 } from "../../src/backup/signin.ts"
 import { Ctx } from "../../src/cli/cli.ts"
 import { MAX_GRANT_LINES, printGrants, printRestoreReport, printSignIn } from "../../src/cmd/backup.ts"
-import { configuredRoot, runApp, sandbox } from "./harness.ts"
+import { configuredRoot, runApp, sandbox, capture } from "./harness.ts"
 
 const box = sandbox()
 
 /** A Ctx writing to text, and the text. */
-const capture = () => {
-  const out = { text: "" }
-  const w = { write: (s: string) => void (out.text += s) }
-  return { c: new Ctx({ root: "", json: false, nonInteractive: true }, w, w), out }
+const captureCtx = () => {
+  const out = capture()
+  return { c: new Ctx({ root: "", json: false, nonInteractive: true }, out, out), out }
 }
 
 const l = (value: string, over: Partial<Line> = {}): Line => ({ value, named: "", thisRoot: "", against: "", ...over })
@@ -48,21 +46,21 @@ const signIn = (over: Partial<SignIn>): SignIn => ({
 })
 
 const signInLines = (s: SignIn): string => {
-  const { c, out } = capture()
+  const { c, out } = captureCtx()
   printSignIn(c, s)
   return out.text
 }
 
 const grantLines = (grants: ReadonlyArray<Grant>, gone: ReadonlyArray<Grant> = []): string => {
-  const { c, out } = capture()
+  const { c, out } = captureCtx()
   printGrants(c, grants, gone)
   return out.text
 }
 
-describe("restore_signin_cli_test.go", () => {
+describe("restore signin cli", () => {
   // The report says where people really sign in, what everyone who does gets, and who can read sign-in
   // links, by the values and not by what the file calls them. No secret in those files reaches it.
-  test("TestARestoreReportSaysWhoCanSignIn", async () => {
+  test("a restore report says who can sign in", async () => {
     const clientSecret = "planted-client-secret"
     const password = "planted-smtp-password"
     const clientId = "planted-client-id"
@@ -168,12 +166,12 @@ Mail server, which can read sign-in links: smtp.x.example:587 (this root's can't
 Everyone who signs in through a provider gets: nothing, unless a role gives it
 `
     ]
-  ])("TestTheSignInLinesRead: %s", (_name, s, want) => {
+  ])("the sign in lines read: %s", (_name, s, want) => {
     expect(signInLines(s)).toBe(want)
   })
 
   // What would go, in the words a person reads, ahead of what stays.
-  test("TestTheLinesForWhatGoesRead", () => {
+  test("the lines for what goes read", () => {
     const got = grantLines(
       [
         grant("owner", l("keys:manage"), [
@@ -199,7 +197,7 @@ Everyone who signs in through a provider gets: nothing, unless a role gives it
   })
 
   // With no role left in the file, the section is still there, since it's all about what goes.
-  test("TestTheRoleSectionPrintsWhenOnlyRolesGo", () => {
+  test("the role section prints when only roles go", () => {
     expect(
       grantLines([], [grant("owner", l(""), [])]).startsWith(
         "What each role gives, and who has it:\n  No longer a role here: owner"
@@ -208,7 +206,7 @@ Everyone who signs in through a provider gets: nothing, unless a role gives it
   })
 
   // A cap can't hide anyone losing a role without saying so, on a role that stays or one that goes.
-  test("TestALongListSaysHowManyAreLosingARole", () => {
+  test("a long list says how many are losing a role", () => {
     const who = () => [
       ...Array.from({ length: MAX_GRANT_LINES }, () => l("someone", { against: AGAINST_GONE })),
       l("late", { against: AGAINST_NEW }),
@@ -220,7 +218,7 @@ Everyone who signs in through a provider gets: nothing, unless a role gives it
     expect(grantLines([], [grant("owner", l(""), who())]).endsWith(more)).toBe(true)
   })
 
-  test("TestTheRoleLinesRead", () => {
+  test("the role lines read", () => {
     const got = grantLines([
       grant("chat", l("inference:chat"), []),
       grant("empty", l(""), [l("subject 1234 at https://x.example")]),
@@ -248,7 +246,7 @@ Everyone who signs in through a provider gets: nothing, unless a role gives it
   })
 
   // A long list says how many it didn't print, and how many of those are new, and where to see them.
-  test("TestALongRoleSaysHowManyMore", () => {
+  test("a long role says how many more", () => {
     const who = [
       l("added", { against: AGAINST_NEW }),
       ...Array.from({ length: MAX_GRANT_LINES + 9 }, () => l("someone")),
@@ -265,8 +263,8 @@ Everyone who signs in through a provider gets: nothing, unless a role gives it
 
   // Who has a role is judged by eye too, so a lookalike in it is shown for what it is, through the same
   // copy as the rest of the report.
-  test("TestALookalikeInWhoHasARoleIsShownForWhatItIs", () => {
-    const { c, out } = capture()
+  test("a lookalike in who has a role is shown for what it is", () => {
+    const { c, out } = captureCtx()
     const rep = emptyReport("", false, emptyManifest())
     rep.grants = [grant("owner", l("keys:manage"), [l("subject 1 at https://аccounts.example.com")])]
     printRestoreReport(c, rep)

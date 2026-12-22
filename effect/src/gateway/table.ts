@@ -1,18 +1,12 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * The route table as data (internal/gateway/routes.go, ui_routes.go, noauth.go, requestlog.go): every
- * path the gateway serves, in the order it registers them, with what usage counts a request as, what
- * the browser may call through /app/api, the methods a route takes, its permission and its audit
- * area. The server (server.ts) gives each row its handler by {@link RouteSpec.handler}; this module
- * holds what is looked up in the table by path, which needs no handler.
+ * Every path the gateway serves: its methods, who may use it, its handler (bound in handlers.ts), and
+ * what follows from the path alone (usage label, what the browser may call through /app/api, audit).
  */
-import type { AuthRequest } from "../auth/web.ts"
 import { LOCAL_ONCE_PATH } from "../auth/local.ts"
-import { loopbackHost, proxied, sameOriginRequest } from "../auth/loopback.ts"
-import { TARGETS } from "./runs/runs.ts"
-import type { ChangeDescriber } from "./audit.ts"
 import {
+  type ChangeDescriber,
   computerNameChange,
   defaultModelsChange,
   discoveryChange,
@@ -21,8 +15,8 @@ import {
   modelsChange,
   voicesChange
 } from "./audit.ts"
+import { TARGETS } from "./runs/runs.ts"
 
-/** The handlers the table names; server.ts maps each to its route. */
 export type HandlerKey =
   | "health"
   | "openAPI"
@@ -69,22 +63,33 @@ export type HandlerKey =
   | "voices"
   | "ui"
   | "unmatched"
+  | "metrics"
 
-/** One path the gateway serves (Go's route). */
+/** A permission of auth.ts, or "signed-in" for any authenticated caller. */
+export type Permission = string
+
+export type Access =
+  /** Anyone: probes, and pages that do their own sign-in. */
+  | "public"
+  /** The local CLI's instance token, else an empty 404. */
+  | "instance-token"
+  /** The gateway checks before the handler runs. */
+  | { readonly require: Permission | ((method: string, escapedPath: string) => Permission) }
+  /** The handler checks, because the rule depends on the caller, the path or the action: the least each method needs. */
+  | { readonly checks: Readonly<Record<string, Permission>> }
+
 export interface RouteSpec {
   readonly pattern: string
   readonly handler: HandlerKey
+  readonly access: Access
+  /** Any other method is 405, after a `require` check. Absent: the handler answers it. */
+  readonly methods?: ReadonlyArray<string>
   /** What a request here is counted as in the hourly totals; absent when it isn't counted. */
   readonly usage?: string
   /** What the browser may call this exact path with through /app/api. */
   readonly ui?: ReadonlyArray<string>
   /** The same for the paths under a pattern ending in a wildcard or "/", given what follows its fixed part. */
   readonly uiSub?: (rest: string, method: string) => boolean
-  /** The only methods the route takes: any other is 405 with them as Allow, once the caller may use the route. */
-  readonly methods?: ReadonlyArray<string>
-  /** Checks the caller first, for permission ("" is any authenticated caller). */
-  readonly guarded?: boolean
-  readonly permission?: string
   /** The area a change through this route is audited under; describe says what changed. */
   readonly audit?: string
   readonly describe?: ChangeDescriber
@@ -144,206 +149,220 @@ export const uiVideoJob = (rest: string, method: string): boolean => {
   return false
 }
 
-const GET_HEAD = ["GET", "HEAD"]
-const POST = ["POST"]
-const GET = ["GET"]
+/** Changing a model's placement or unloading it needs models:manage; everything else there reads. */
+export const modelRoutePermission = (method: string, escapedPath: string): Permission => {
+  const changes =
+    (escapedPath.endsWith("/unload") && method === "POST") ||
+    (escapedPath.endsWith("/placement") && (method === "PUT" || method === "DELETE"))
+  return changes ? "models:manage" : "models:read"
+}
 
-/** The routes before the UI's (routeTable's first list). */
+const GET_HEAD = ["GET", "HEAD"]
+const GET = ["GET"]
+const POST = ["POST"]
+const GET_POST = ["GET", "POST"]
+
+const read = "models:read"
+const manage = "models:manage"
+const video = "inference:video"
+
+/** An inference endpoint: POST only, one permission, counted. */
+const inference = (
+  pattern: string,
+  handler: HandlerKey,
+  permission: Permission,
+  usage: string,
+  browser = true
+): RouteSpec => ({
+  pattern,
+  methods: POST,
+  access: { require: permission },
+  handler,
+  usage,
+  ...(browser ? { ui: POST } : {})
+})
+
+const page = (pattern: string, handler: HandlerKey = "uiAccess"): RouteSpec => ({ pattern, access: "public", handler })
+
 export const API_ROUTES: ReadonlyArray<RouteSpec> = [
-  { pattern: "/health", methods: GET_HEAD, handler: "health" },
-  { pattern: "/openapi.json", methods: GET_HEAD, handler: "openAPI" },
-  { pattern: "/app/login", handler: "uiAccess" },
-  { pattern: LOCAL_ONCE_PATH, handler: "uiAccess" },
-  { pattern: "/oidc/callback", handler: "uiAccess" },
-  { pattern: "/github/callback", handler: "uiAccess" },
-  { pattern: "/app/login/magic", handler: "uiAccess" },
-  { pattern: "/magic-link/callback", handler: "uiAccess" },
-  { pattern: "/app/logout", handler: "uiAccess" },
-  { pattern: "/app/session", handler: "uiAccess" },
-  { pattern: "/app/api", handler: "uiAccess" },
-  { pattern: "/app/api/", handler: "uiAccess" },
-  { pattern: "/health/ready", methods: GET_HEAD, handler: "ready" },
-  { pattern: "/_localbase/instance", handler: "instance" },
-  { pattern: "/_localbase/host", methods: GET, guarded: true, permission: "models:read", handler: "host", ui: GET },
+  { pattern: "/health", methods: GET_HEAD, access: "public", handler: "health" },
+  { pattern: "/openapi.json", methods: GET_HEAD, access: "public", handler: "openAPI" },
+  page("/app/login"),
+  page(LOCAL_ONCE_PATH),
+  page("/oidc/callback"),
+  page("/app/login/magic"),
+  page("/magic-link/callback"),
+  page("/app/logout"),
+  page("/app/session"),
+  page("/app/api"),
+  page("/app/api/"),
+  { pattern: "/health/ready", methods: GET_HEAD, access: "public", handler: "ready" },
+  { pattern: "/_localbase/instance", access: "instance-token", handler: "instance" },
+  {
+    pattern: "/_localbase/host",
+    methods: GET,
+    access: { require: read },
+    handler: "host",
+    ui: GET
+  },
   {
     pattern: "/_localbase/computer-name",
-    audit: "computer-name",
-    describe: computerNameChange,
+    access: { checks: { PUT: manage } },
     handler: "computerName",
-    ui: ["PUT"]
+    ui: ["PUT"],
+    audit: "computer-name",
+    describe: computerNameChange
   },
-  // For the local CLI: an empty 404 without its instance token, by design.
-  { pattern: "/_localbase/default-model", handler: "defaultModel" },
-  { pattern: "/_localbase/placement-state", handler: "placementState" },
-  // For the local CLI's connect: an empty 404 without its instance token.
-  { pattern: "/_localbase/model-context", handler: "modelContext" },
-  { pattern: "/v1/models", methods: GET, guarded: true, permission: "models:read", handler: "listModels" },
-  { pattern: "/v1/models/{model...}", guarded: true, permission: "models:read", handler: "retrieveModel" },
+  { pattern: "/_localbase/default-model", access: "instance-token", handler: "defaultModel" },
+  { pattern: "/_localbase/placement-state", access: "instance-token", handler: "placementState" },
+  { pattern: "/_localbase/model-context", access: "instance-token", handler: "modelContext" },
+  { pattern: "/v1/models", methods: GET, access: { require: read }, handler: "listModels" },
+  { pattern: "/v1/models/{model...}", access: { require: read }, handler: "retrieveModel" },
+  inference("/v1/responses", "responses", "inference:chat", "chat", false),
+  inference("/v1/chat/completions", "chat", "inference:chat", "chat"),
+  inference("/v1/embeddings", "embeddings", "inference:embeddings", "embeddings"),
+  inference("/v1/decisions", "decisions", "inference:decision", "decision", false),
+  inference("/v1/systemone", "systemone", "inference:decision", "decision"),
+  inference("/v1/audio/transcriptions", "transcription", "inference:transcription", "transcription"),
+  inference("/v1/audio/translations", "transcription", "inference:transcription", "translation", false),
+  inference("/v1/audio/speech", "speech", "inference:speech", "speech"),
+  inference("/v1/images/generations", "imageGeneration", "inference:image", "image"),
+  inference("/v1/images/edits", "imageEdit", "inference:image", "image-edit"),
+  inference("/v1/videos", "videoCreate", video, "video"),
+  // An id of another shape is an unmatched route, so the handler checks after it looks.
   {
-    pattern: "/v1/responses",
-    methods: POST,
-    guarded: true,
-    permission: "inference:chat",
-    handler: "responses",
-    usage: "chat"
+    pattern: "/v1/videos/{job_id}",
+    access: { checks: { GET: video, DELETE: video } },
+    handler: "videoStatus",
+    uiSub: uiVideoJob
   },
+  { pattern: "/v1/videos/{job_id}/content", access: { checks: { GET: video } }, handler: "videoContent" },
+  { pattern: "/v1/videos/{job_id}/cancel", access: { checks: { POST: video } }, handler: "videoCancel" },
+  { pattern: "/_localbase/runs", methods: GET, access: { require: "signed-in" }, handler: "runsList", ui: GET },
+  { pattern: "/_localbase/runs/{rest...}", access: { require: "signed-in" }, handler: "runsRoute", uiSub: uiRun },
+  { pattern: "/_localbase/models", access: { require: read }, handler: "modelMetadata", ui: GET },
   {
-    pattern: "/v1/chat/completions",
-    methods: POST,
-    guarded: true,
-    permission: "inference:chat",
-    handler: "chat",
-    usage: "chat",
-    ui: POST
-  },
-  {
-    pattern: "/v1/embeddings",
-    methods: POST,
-    guarded: true,
-    permission: "inference:embeddings",
-    handler: "embeddings",
-    usage: "embeddings",
-    ui: POST
-  },
-  {
-    pattern: "/v1/decisions",
-    methods: POST,
-    guarded: true,
-    permission: "inference:decision",
-    handler: "decisions",
-    usage: "decision"
+    pattern: "/_localbase/models/{model_id...}",
+    access: { require: modelRoutePermission },
+    handler: "modelRoute",
+    uiSub: uiModel
   },
   {
-    pattern: "/v1/systemone",
-    methods: POST,
-    guarded: true,
-    permission: "inference:decision",
-    handler: "systemone",
-    usage: "decision",
-    ui: POST
+    pattern: "/_localbase/access-management",
+    access: { checks: { GET: "access:read", POST: "access:read" } },
+    handler: "accessManagement",
+    ui: GET_POST,
+    audit: "access"
   },
   {
-    pattern: "/v1/audio/transcriptions",
-    methods: POST,
-    guarded: true,
-    permission: "inference:transcription",
-    handler: "transcription",
-    usage: "transcription",
-    ui: POST
+    pattern: "/_localbase/api-keys",
+    access: { checks: { GET: "keys:read", POST: "keys:manage" } },
+    handler: "apiKeys",
+    ui: GET_POST,
+    audit: "api-key"
   },
-  {
-    pattern: "/v1/audio/translations",
-    methods: POST,
-    guarded: true,
-    permission: "inference:transcription",
-    handler: "transcription",
-    usage: "translation"
-  },
-  {
-    pattern: "/v1/audio/speech",
-    methods: POST,
-    guarded: true,
-    permission: "inference:speech",
-    handler: "speech",
-    usage: "speech",
-    ui: POST
-  },
-  {
-    pattern: "/v1/images/generations",
-    methods: POST,
-    guarded: true,
-    permission: "inference:image",
-    handler: "imageGeneration",
-    usage: "image",
-    ui: POST
-  },
-  {
-    pattern: "/v1/images/edits",
-    methods: POST,
-    guarded: true,
-    permission: "inference:image",
-    handler: "imageEdit",
-    usage: "image-edit",
-    ui: POST
-  },
-  {
-    pattern: "/v1/videos",
-    methods: POST,
-    guarded: true,
-    permission: "inference:video",
-    handler: "videoCreate",
-    usage: "video",
-    ui: POST
-  },
-  { pattern: "/v1/videos/{job_id}", handler: "videoStatus", uiSub: uiVideoJob },
-  { pattern: "/v1/videos/{job_id}/content", handler: "videoContent" },
-  { pattern: "/v1/videos/{job_id}/cancel", handler: "videoCancel" },
-  { pattern: "/_localbase/runs", methods: GET, guarded: true, permission: "", handler: "runsList", ui: GET },
-  { pattern: "/_localbase/runs/{rest...}", guarded: true, permission: "", handler: "runsRoute", uiSub: uiRun },
-  { pattern: "/_localbase/models", guarded: true, permission: "models:read", handler: "modelMetadata", ui: GET },
-  { pattern: "/_localbase/models/{model_id...}", handler: "modelRoute", uiSub: uiModel },
-  { pattern: "/_localbase/access-management", audit: "access", handler: "accessManagement", ui: ["GET", "POST"] },
-  { pattern: "/_localbase/api-keys", audit: "api-key", handler: "apiKeys", ui: ["GET", "POST"] },
   {
     pattern: "/_localbase/hf-token",
-    audit: "hf-token",
-    describe: hfTokenChange,
+    access: { checks: { GET: manage, POST: manage } },
     handler: "hfToken",
-    ui: ["GET", "POST"]
+    ui: GET_POST,
+    audit: "hf-token",
+    describe: hfTokenChange
   },
-  { pattern: "/_localbase/backends", methods: GET, handler: "backends", ui: GET },
+  { pattern: "/_localbase/backends", methods: GET, access: { checks: { GET: read } }, handler: "backends", ui: GET },
   {
     pattern: "/_localbase/model-backend",
-    methods: ["GET", "POST"],
-    audit: "model-backend",
+    methods: GET_POST,
+    access: { checks: { GET: read, POST: manage } },
     handler: "modelBackend",
-    ui: ["GET", "POST"]
+    ui: GET_POST,
+    audit: "model-backend"
   },
   {
     pattern: "/_localbase/model-management",
-    audit: "models",
-    describe: modelsChange,
+    access: { checks: { GET: read, POST: manage } },
     handler: "modelManagement",
-    ui: ["GET", "POST"]
+    ui: GET_POST,
+    audit: "models",
+    describe: modelsChange
   },
   {
     pattern: "/_localbase/default-chat-models",
+    access: { checks: { GET: read, POST: manage } },
+    handler: "defaultChatModels",
     audit: "default-models",
-    describe: defaultModelsChange,
-    handler: "defaultChatModels"
+    describe: defaultModelsChange
   },
   {
     pattern: "/_localbase/model-discovery",
-    audit: "discovery",
-    describe: discoveryChange,
+    access: { checks: { POST: manage } },
     handler: "modelDiscovery",
-    ui: POST
+    ui: POST,
+    audit: "discovery",
+    describe: discoveryChange
   },
   {
     pattern: "/_localbase/model-imports",
-    methods: ["GET", "POST"],
-    audit: "imports",
-    describe: importsChange,
+    methods: GET_POST,
+    access: { checks: { GET: manage, POST: manage } },
     handler: "modelImports",
-    ui: ["GET", "POST"]
+    ui: GET_POST,
+    audit: "imports",
+    describe: importsChange
   },
-  { pattern: "/_localbase/auth-profiles", methods: GET, handler: "authProfiles", ui: GET },
-  { pattern: "/_localbase/local-sessions", handler: "localSessions", ui: ["GET", "POST"] },
-  { pattern: "/_localbase/usage", handler: "usage", ui: ["GET", "POST"] },
-  { pattern: "/_localbase/update", handler: "update", ui: ["GET", "POST"] },
-  { pattern: "/_localbase/voices", audit: "voices", describe: voicesChange, handler: "voices", ui: ["GET", "POST"] },
-  { pattern: "/_localbase/voices/", audit: "voices", describe: voicesChange, handler: "voices", uiSub: uiVoice }
+  {
+    pattern: "/_localbase/auth-profiles",
+    methods: GET,
+    access: { checks: { GET: manage } },
+    handler: "authProfiles",
+    ui: GET
+  },
+  {
+    pattern: "/_localbase/local-sessions",
+    access: { checks: { GET: "sessions:read", POST: "sessions:revoke" } },
+    handler: "localSessions",
+    ui: GET_POST
+  },
+  {
+    pattern: "/_localbase/usage",
+    access: { checks: { GET: "signed-in", POST: "system:manage" } },
+    handler: "usage",
+    ui: GET_POST
+  },
+  {
+    pattern: "/_localbase/update",
+    access: { checks: { GET: read, POST: "system:manage" } },
+    handler: "update",
+    ui: GET_POST
+  },
+  {
+    pattern: "/_localbase/voices",
+    access: { checks: { GET: read, POST: manage } },
+    handler: "voices",
+    ui: GET_POST,
+    audit: "voices",
+    describe: voicesChange
+  },
+  {
+    pattern: "/_localbase/voices/",
+    access: { checks: { GET: read, PATCH: manage, DELETE: manage } },
+    handler: "voices",
+    uiSub: uiVoice,
+    audit: "voices",
+    describe: voicesChange
+  },
+  { pattern: "/metrics", methods: GET_HEAD, access: { require: "system:read" }, handler: "metrics" }
 ]
 
 /** The UI's routes, when the gateway has a UI. */
-export const UI_ROUTES: ReadonlyArray<RouteSpec> = [
-  { pattern: "/app", handler: "ui" },
-  { pattern: "/app/", handler: "ui" },
-  { pattern: "/{$}", handler: "ui" }
-]
+export const UI_ROUTES: ReadonlyArray<RouteSpec> = [page("/app", "ui"), page("/app/", "ui"), page("/{$}", "ui")]
 
-/** The last route: whatever no other matches. */
-export const UNMATCHED_ROUTE: RouteSpec = { pattern: "/", handler: "unmatched" }
+/** The last route: whatever no other matches. Its handler answers 401 without a credential, else 404. */
+export const UNMATCHED_ROUTE: RouteSpec = {
+  pattern: "/",
+  access: { checks: { GET: "signed-in" } },
+  handler: "unmatched"
+}
 
 /** Every route of a gateway, with or without a UI, in the order they are registered. */
 export const routeSpecs = (ui: boolean): ReadonlyArray<RouteSpec> => [
@@ -352,23 +371,14 @@ export const routeSpecs = (ui: boolean): ReadonlyArray<RouteSpec> => [
   UNMATCHED_ROUTE
 ]
 
-interface RouteIndex {
-  readonly usage: ReadonlyMap<string, string>
-  readonly uiExact: ReadonlyMap<string, ReadonlyArray<string>>
-  readonly uiPrefixed: ReadonlyArray<{
-    readonly prefix: string
-    readonly allow: (rest: string, method: string) => boolean
-  }>
-}
-
-/** What is looked up in the table by path, built once from it (tableIndex). */
-const INDEX: RouteIndex = (() => {
+/** What is looked up by path, built once from the table. */
+const INDEX = (() => {
   const usage = new Map<string, string>()
   const uiExact = new Map<string, ReadonlyArray<string>>()
   const uiPrefixed: Array<{ readonly prefix: string; readonly allow: (rest: string, method: string) => boolean }> = []
   for (const rt of routeSpecs(true)) {
     if (rt.usage !== undefined) usage.set(rt.pattern, rt.usage)
-    if (rt.ui !== undefined && rt.ui.length > 0) uiExact.set(rt.pattern, rt.ui)
+    if (rt.ui !== undefined) uiExact.set(rt.pattern, rt.ui)
     if (rt.uiSub !== undefined) {
       const brace = rt.pattern.indexOf("{")
       uiPrefixed.push({ prefix: brace < 0 ? rt.pattern : rt.pattern.slice(0, brace), allow: rt.uiSub })
@@ -380,76 +390,10 @@ const INDEX: RouteIndex = (() => {
 /** What is counted, by the route that served it. */
 export const usageRoutes = (): ReadonlyMap<string, string> => INDEX.usage
 
-/**
- * What the browser may call through /app/api: the table's ui methods for an exact path, or its uiSub
- * rule for a path under a pattern.
- */
-export const allowedUIRoute = (method: string, p: string): boolean => {
-  const methods = INDEX.uiExact.get(p)
+/** What the browser may call through /app/api: an exact path's `ui` methods, or a pattern's `uiSub`. */
+export const allowedUIRoute = (method: string, path: string): boolean => {
+  const methods = INDEX.uiExact.get(path)
   if (methods !== undefined) return methods.includes(method)
-  for (const sub of INDEX.uiPrefixed) {
-    if (p.startsWith(sub.prefix)) return sub.allow(p.slice(sub.prefix.length), method)
-  }
-  return false
-}
-
-/**
- * What a request under /_localbase/models/ needs. Changing a model's placement or unloading it needs
- * models:manage and not models:read as well; everything else here reads.
- */
-export const modelRoutePermission = (method: string, escapedPath: string): string => {
-  if (
-    (escapedPath.endsWith("/unload") && method === "POST") ||
-    (escapedPath.endsWith("/placement") && (method === "PUT" || method === "DELETE"))
-  ) {
-    return "models:manage"
-  }
-  return "models:read"
-}
-
-/** What every visible page polls every few seconds, so it is not traced at all. */
-export const UI_POLL_PATH = "/app/strip"
-
-/** Successful probes and page polls are not request-logged. */
-export const quietRoute = (label: string, path: string): boolean =>
-  label === "/health" || label === "/health/ready" || path === UI_POLL_PATH
-
-const FAMILY_PREFIXES = ["/v1/models/", "/v1/videos/", "/v1/", "/_localbase/", "/app/api/"]
-
-/** A route's label without raw path segments: its pattern, or the family of an unmatched path. */
-export const routeLabel = (
-  pattern: string,
-  path: string
-): { readonly label: string; readonly family: string; readonly segments: number } => {
-  if (pattern !== "" && pattern !== "/") {
-    let p = pattern.replaceAll("...}", "}").trim()
-    if (p.endsWith("{$}")) p = p.slice(0, -"{$}".length)
-    return { label: p, family: "", segments: 0 }
-  }
-  const segments = Math.min(16, path.split("/").filter((s) => s !== "").length)
-  for (const prefix of FAMILY_PREFIXES) {
-    if (path.startsWith(prefix)) return { label: "unmatched-route", family: prefix + "*", segments }
-  }
-  return { label: "unmatched-route", family: "other", segments }
-}
-
-/** The routes that act with no credentials under --no-auth. */
-export const noAuthAPIPath = (p: string): boolean =>
-  p.startsWith("/v1/") || p.startsWith("/_localbase/") || p.startsWith("/app/api/") || p === "/app/session"
-
-/**
- * Why a --no-auth gateway refuses this request ("" when it doesn't). A request with no Host at all is
- * not from a browser, nor from a rebinding page.
- */
-export const noAuthRefusal = (r: AuthRequest, path: string): string => {
-  if (r.host !== "" && !loopbackHost(r.host)) {
-    return "This gateway runs with --no-auth, so it only answers requests addressed to this computer (127.0.0.1 or localhost)."
-  }
-  if (proxied(r)) {
-    return "This gateway runs with --no-auth, which is for local development only and must never be put behind a proxy or tunnel."
-  }
-  if (noAuthAPIPath(path) && !sameOriginRequest(r)) {
-    return "This gateway runs with --no-auth, so its API only answers its own pages and clients that are not browsers."
-  }
-  return ""
+  const sub = INDEX.uiPrefixed.find((s) => path.startsWith(s.prefix))
+  return sub !== undefined && sub.allow(path.slice(sub.prefix.length), method)
 }

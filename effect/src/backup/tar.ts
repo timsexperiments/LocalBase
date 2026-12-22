@@ -1,17 +1,15 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * The archive a backup is: a gzip member holding a tar, as Go's archive/tar and compress/gzip write
- * and read it. Only what a backup needs: plain files with PAX records where a name or a size needs
- * them on the way out, and on the way in every header Go's reader understands, so that what it would
- * refuse is refused here too. Errors carry Go's words ("unexpected EOF", "archive/tar: invalid tar
- * header", "gzip: invalid header").
+ * The archive a backup is: a gzip member holding a tar. Only what a backup needs: plain files with PAX records
+ * where a name or a size needs them on the way out, and on the way in every standard header, so that what
+ * should be refused is recognised and refused.
  */
 import * as fs from "node:fs"
 import { Readable } from "node:stream"
 import * as zlib from "node:zlib"
 
-/** A failure reading the archive, in Go's words. */
+/** A failure reading the archive. */
 export class ArchiveError extends Error {
   override readonly name = "ArchiveError"
 }
@@ -28,7 +26,7 @@ const TYPE_PAX_GLOBAL = "g"
 const TYPE_GNU_LONGNAME = "L"
 const TYPE_GNU_LONGLINK = "K"
 
-/** One tar header, as much of Go's tar.Header as a backup reads or a test crafts. */
+/** One tar header, as much of it as a backup reads or a test crafts. */
 export interface TarHeader {
   readonly name: string
   readonly typeflag: string
@@ -50,7 +48,7 @@ const putString = (b: Uint8Array, off: number, len: number, s: string): void => 
 }
 
 const putOctal = (b: Uint8Array, off: number, len: number, n: number): void => {
-  // len-1 octal digits, zero padded, and a NUL, as Go's formatOctal writes them.
+  // len-1 octal digits, zero padded, and a NUL.
   putString(b, off, len - 1, n.toString(8).padStart(len - 1, "0"))
   b[off + len - 1] = 0
 }
@@ -100,10 +98,7 @@ const paxRecord = (key: string, value: string): string => {
   return String(n) + body
 }
 
-/**
- * The blocks that begin an entry: a PAX header first when the name, link or size don't fit ustar, as Go
- * writes one in FormatPAX.
- */
+/** The blocks that begin an entry: a PAX header first when the name, link or size don't fit ustar. */
 export const headerBlocks = (h: TarHeader): Uint8Array => {
   const records: Array<[string, string]> = Object.entries(h.paxRecords ?? {})
   const linkname = h.linkname ?? ""
@@ -250,7 +245,7 @@ const readAtSync = (fd: number, len: number, position: number): Uint8Array => {
   return buf.subarray(0, off)
 }
 
-/** The length of the gzip member header at the start of fd, as Go's gzip.NewReader reads it. */
+/** The length of the gzip member header at the start of fd. */
 const gzipHeaderLength = (fd: number): number => {
   const head = readAtSync(fd, 10, 0)
   if (head.length === 0) throw new ArchiveError("EOF")
@@ -279,8 +274,8 @@ const gzipHeaderLength = (fd: number): number => {
 }
 
 /**
- * One gzip member read from a regular file, as Go's gzip.Reader with Multistream(false): its
- * decompressed bytes, then {@link finish}, which checks the trailer and that nothing follows it.
+ * One gzip member read from a regular file: its decompressed bytes, then {@link finish}, which checks the
+ * trailer and that nothing follows it.
  */
 export class GzipReader {
   readonly #start: number
@@ -362,7 +357,7 @@ const field = (b: Uint8Array, off: number, len: number): string => {
   return dec.decode(nul < 0 ? s : s.subarray(0, nul))
 }
 
-/** Go's parseNumeric: octal text, or base-256 when the first byte's top bit is set. */
+/** Octal text, or base-256 when the first byte's top bit is set. */
 const numeric = (b: Uint8Array): number => {
   if (b.length > 0 && ((b[0] ?? 0) & 0x80) !== 0) {
     const inv = (b[0] ?? 0) & 0x40 ? 0xff : 0
@@ -404,7 +399,7 @@ const parsePAX = (body: Uint8Array): Record<string, string> => {
   return out
 }
 
-/** Go's tar.Reader over a stream of bytes. */
+/** A tar reader over a stream of bytes. */
 export class TarReader {
   #remaining = 0
   #pad = 0

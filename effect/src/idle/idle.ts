@@ -1,58 +1,24 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * Ends HTTP downloads that stop sending (internal/idle). TCP keepalive does not catch a peer that
- * stays connected and sends nothing, and a download has no overall limit that fits a large file, so
- * without this one silent server blocks an install forever.
- *
- * {@link idleFetch} wraps a fetch (the global one, or netguard's) so that the wait for the response
- * and each read of its body may last at most the limit. It plugs into Effect's HttpClient through
- * FetchHttpClient.Fetch, as netguard's does.
+ * Ends HTTP downloads that stop sending. TCP keepalive does not catch a peer that stays connected
+ * and sends nothing, and a download has no overall limit that fits a large file.
  */
 import { Config, Data, Effect } from "effect"
 
 /** How long a download may go without a byte. */
 export const DEFAULT_TIMEOUT_MS = 60_000
 
-/**
- * strconv.Atoi: an optional sign and decimal digits, within int64. Config.Int would also take "1.0"
- * and "1e3", which Go refuses (and so falls back to the default).
- */
-const atoi = (s: string): number | undefined => {
-  if (!/^[+-]?[0-9]+$/.test(s)) return undefined
-  const n = BigInt(s)
-  return n >= -(1n << 63n) && n < 1n << 63n ? Number(n) : undefined
-}
-
 /** The limit in force: LOCALBASE_DOWNLOAD_IDLE_TIMEOUT_MS when it is a positive whole number, or the default. */
-export const timeout: Effect.Effect<number> = Config.String("LOCALBASE_DOWNLOAD_IDLE_TIMEOUT_MS").pipe(
-  Effect.map((raw) => {
-    const ms = atoi(raw)
-    return ms !== undefined && ms > 0 ? ms : DEFAULT_TIMEOUT_MS
-  }),
+export const timeout: Effect.Effect<number> = Config.Int("LOCALBASE_DOWNLOAD_IDLE_TIMEOUT_MS").pipe(
+  Effect.map((ms) => (ms > 0 ? ms : DEFAULT_TIMEOUT_MS)),
   Effect.orElseSucceed(() => DEFAULT_TIMEOUT_MS)
 )
 
-/** time.Duration.String for whole milliseconds: "100ms", "1.5s", "1m0s", "1h0m0s". */
-export const formatDuration = (ms: number): string => {
-  if (ms === 0) return "0s"
-  if (ms < 1000) return `${ms}ms`
-  const h = Math.floor(ms / 3_600_000)
-  const m = Math.floor((ms % 3_600_000) / 60_000)
-  const s = (ms % 60_000) / 1000
-  const secs = `${Number.isInteger(s) ? s : String(Number(s.toFixed(3)))}s`
-  if (h > 0) return `${h}h${m}m${secs}`
-  if (m > 0) return `${m}m${secs}`
-  return secs
-}
-
-/** A server stopped sending. It is a network timeout, and so retryable. */
+/** A server stopped sending. */
 export class IdleTimeoutError extends Data.TaggedError("IdleTimeoutError")<{ readonly afterMs: number }> {
-  /** As Go's net.Error: a timeout, and temporary. */
-  readonly timeout = true
-  readonly temporary = true
   override get message() {
-    return `the server sent nothing for ${formatDuration(this.afterMs)}`
+    return `the server sent nothing for ${this.afterMs}ms`
   }
 }
 
@@ -70,7 +36,7 @@ type Fetch = (input: string | URL | Request, init?: RequestInit) => Promise<Resp
 /**
  * A fetch with the limit applied to the wait for the response and to each read of its body. Only
  * silence counts: time spent handling what arrived does not. A cancel by the caller's signal stays a
- * cancel. Cancelling the body ends the request as usual.
+ * cancel.
  */
 export const idleFetch = (base: Fetch, limitMs: number): typeof globalThis.fetch => {
   const guarded = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {

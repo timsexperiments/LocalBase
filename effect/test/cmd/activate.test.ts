@@ -1,6 +1,5 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// cmd/localbase/activate_test.go: activations (conf.recordActive) and serve's on-demand install token
 // (install.currentHfToken) against a root configure made.
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
@@ -28,10 +27,10 @@ const activationRoot = async () => {
   return { r, st, running, close: () => run(Effect.ignore(st.close)) }
 }
 
-describe("activate_test.go", () => {
+describe("activate", () => {
   // The finding: each activation saved what this process remembered, so activations at once lost each
   // other's kinds.
-  test("TestActivationsAtOnceAllLand", async () => {
+  test("activations at once all land", async () => {
     const { r, st, running, close } = await activationRoot()
     try {
       const want: Record<string, string> = {
@@ -58,7 +57,7 @@ describe("activate_test.go", () => {
   })
 
   // And a freshly saved token was overwritten by the one this process remembered.
-  test("TestAnActivationKeepsAFreshlySavedToken", async () => {
+  test("an activation keeps a freshly saved token", async () => {
     const { r, st, running, close } = await activationRoot()
     try {
       const saved = cloneConfig(await run(loadConfig(st.sql)))
@@ -75,7 +74,7 @@ describe("activate_test.go", () => {
   })
 
   // What only this process has (the environment, serve's flags) isn't saved, and isn't lost from it.
-  test("TestAnActivationDoesNotSaveTheRunningOverrides", async () => {
+  test("an activation does not save the running overrides", async () => {
     const { r, st, running, close } = await activationRoot()
     try {
       const savedHost = running.config().host
@@ -91,7 +90,7 @@ describe("activate_test.go", () => {
   })
 
   // Already active is nothing to do, not a write.
-  test("TestActivatingTheActiveModelWritesNothing", async () => {
+  test("activating the active model writes nothing", async () => {
     const { r, st, running, close } = await activationRoot()
     try {
       await run(recordActive(r.dir, st.sql, running, "stt", "model-b"))
@@ -106,7 +105,7 @@ describe("activate_test.go", () => {
   })
 
   // serve's on-demand install runs long after it read its configuration.
-  test("TestAnOnDemandInstallUsesTheTokenSavedSinceStartup", async () => {
+  test("an on demand install uses the token saved since startup", async () => {
     const { st, running } = await activationRoot()
     const saved = cloneConfig(await run(loadConfig(st.sql)))
     saved.hfToken = "saved-after-the-gateway-started"

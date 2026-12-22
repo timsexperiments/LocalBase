@@ -1,11 +1,13 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * The UI's embedded files (Go's `//go:embed static`, `templates/*.html`, `css/theme.css`). Each static
- * file is imported `with { type: "file" }`, so `bun build --compile` puts it in the binary and the
- * import is a path Bun.file reads from there (or from the repository when run from source).
- * test/web/assets.test.ts checks this list against internal/web/static.
+ * The files the pages need, imported `with { type: "file" }` or `"text"` so that `bun build --compile`
+ * embeds them, and how static files are served.
  */
+import { createHash } from "node:crypto"
+import { readFileSync } from "node:fs"
+import { gzipSync } from "node:zlib"
+import { notFound, type Req, type Res } from "./http.ts"
 import s0 from "../../../internal/web/static/app.css" with { type: "file" }
 import s1 from "../../../internal/web/static/brand/app-icon-180.png" with { type: "file" }
 import s2 from "../../../internal/web/static/brand/app-icon-192.png" with { type: "file" }
@@ -125,7 +127,7 @@ export const STATIC_FILES: ReadonlyArray<readonly [string, string]> = [
   ["vendor/htmx-LICENSE", s45]
 ]
 
-// Bun imports an HTML file `with { type: "text" }` as its text; bun-types types it as an HTML bundle.
+// bun-types types an HTML import as a bundle; with `type: text` it is the text.
 const text = (t: unknown): string => (typeof t === "string" ? t : String(t))
 
 /** Each template file by its name, and its text. */
@@ -154,4 +156,64 @@ export const TEMPLATE_FILES: Readonly<Record<string, string>> = {
 }
 
 /** css/theme.css, which the browser bar colors are read from. */
-export const THEME_CSS: string = themeText
+const THEME_CSS: string = themeText
+
+const staticPaths = new Map(STATIC_FILES)
+const staticBytes = new Map<string, Uint8Array>()
+const versions = new Map<string, string>()
+const gzipped = new Map<string, Uint8Array>()
+
+const cached = <A>(cache: Map<string, A>, key: string, make: () => A): A => {
+  const have = cache.get(key)
+  if (have !== undefined) return have
+  const made = make()
+  cache.set(key, made)
+  return made
+}
+
+/** A static file, read on first request: API-only processes need no scripts or fonts. */
+export const staticFile = (name: string): Uint8Array | undefined => {
+  const path = staticPaths.get(name)
+  return path === undefined ? undefined : cached(staticBytes, name, () => readFileSync(path))
+}
+
+/** The start of a hash of a file's content ("" for none). */
+export const versionOf = (name: string): string => {
+  const bytes = staticFile(name)
+  if (bytes === undefined) return ""
+  return cached(versions, name, () => createHash("sha256").update(bytes).digest("hex").slice(0, 12))
+}
+
+export const assetURL = (name: string): string => `/app/assets/${name}?v=${versionOf(name)}`
+
+/** The link every page, the sign-in pages included, uses for the style sheet. */
+export const stylesheetURL = (): string => assetURL("app.css")
+
+/** The browser bar's color for a color scheme, read from the theme file. */
+export const themeColor = (scheme: "light" | "dark"): string =>
+  new RegExp(`theme-color ${scheme}: (#[0-9a-fA-F]{6})`).exec(THEME_CSS)?.[1] ?? ""
+
+const TYPES: Readonly<Record<string, string>> = {
+  css: "text/css; charset=utf-8",
+  js: "text/javascript; charset=utf-8",
+  svg: "image/svg+xml",
+  png: "image/png",
+  woff2: "font/woff2",
+  webmanifest: "application/manifest+json"
+}
+
+/** Serves a static file by its exact name: immutable when asked for by version. */
+export const serveAsset = (r: Req, w: Res): void => {
+  const name = r.pathValue("name")
+  const bytes = staticFile(name)
+  if (bytes === undefined) return notFound(w)
+  const type = TYPES[name.slice(name.lastIndexOf(".") + 1)] ?? "application/octet-stream"
+  w.headers.set("Content-Type", type)
+  const immutable = r.queryGet("v") === versionOf(name) || name.startsWith("fonts/")
+  w.headers.set("Cache-Control", immutable ? "public, max-age=31536000, immutable" : "no-cache")
+  if (!type.startsWith("text/") && type !== "image/svg+xml") return w.write(bytes)
+  w.headers.set("Vary", "Accept-Encoding")
+  if (!r.header("Accept-Encoding").includes("gzip")) return w.write(bytes)
+  w.headers.set("Content-Encoding", "gzip")
+  w.write(cached(gzipped, name, () => new Uint8Array(gzipSync(bytes, { level: 9 }))))
+}

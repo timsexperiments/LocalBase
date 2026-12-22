@@ -1,9 +1,8 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * The LocalBase user service (internal/service): a launchd agent on macOS or a systemd user unit on
- * Linux, with the same label, definition text, manifest and status rules as the Go and TS builds, so
- * any of them can manage a service another installed.
+ * The LocalBase user service: a launchd agent on macOS or a systemd user unit on
+ * Linux.
  *
  * This module holds the service's identity, its manifest and its definition; manager.ts runs
  * launchctl and systemctl, and status.ts reads what the gateway says.
@@ -229,7 +228,7 @@ export const fingerprint = (b: Uint8Array | string): string => createHash("sha25
 const compiled = () => Bun.main.startsWith("/$bunfs/") || Bun.main.startsWith("B:/~BUN/")
 
 /**
- * This executable serving the root. A compiled binary is the program, as Go's is; run from source,
+ * This executable serving the root. A compiled binary is the program; run from source,
  * the program is bun and the entry script comes first in the arguments.
  */
 export const resolveInvocation = Effect.fn("service.resolveInvocation")(function* (
@@ -297,7 +296,7 @@ const atomicWrite = (path: string, data: string) =>
     yield* writePrivateChecked(path, data)
   })
 
-/** The manifest as Go's json.Marshal writes it: fields in order, the invocation's token left out when empty. */
+/** The manifest file's text; the invocation's token is left out when empty. */
 const manifestText = (m: Manifest): string =>
   marshal({
     version: m.version,

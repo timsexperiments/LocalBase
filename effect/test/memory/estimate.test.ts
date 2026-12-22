@@ -1,15 +1,10 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * internal/memory estimates. The catalog half of internal/runtime's TestCatalogMemoryMatchesTypeScript
- * (internal/memory/testdata/catalog-memory.json, from tools/golden/catalog-memory.ts): every
- * built-in model's estimate and measured demand. The fit figure is runtime's.
- */
+/** Every built-in model's estimate and measured demand. The fit figure is runtime's. */
 import { expect, test } from "bun:test"
-import { Effect } from "effect"
 import * as fs from "node:fs"
 import { join } from "node:path"
-import { loadWithFormer } from "../../src/catalog/catalog.ts"
+import { builtInCatalog } from "../../src/catalog/catalog.ts"
 import {
   estimateCatalog,
   feedDemand,
@@ -32,8 +27,6 @@ import {
   observedMargin,
   resolveShape
 } from "../../src/memory/estimate.ts"
-import { MEASUREMENTS, measurementsJson } from "../../src/memory/measurements.ts"
-import { REPO } from "../fixture.ts"
 
 interface Bytes {
   readonly unifiedBytes: number
@@ -41,13 +34,13 @@ interface Bytes {
   readonly acceleratorBytes: number
 }
 
-const golden = JSON.parse(
-  fs.readFileSync(join(REPO, "internal/memory/testdata/catalog-memory.json"), "utf8")
+const recorded = JSON.parse(
+  fs.readFileSync(join(import.meta.dir, "testdata/catalog-memory.json"), "utf8")
 ) as ReadonlyArray<{
   readonly modelId: string
   readonly estimate: Bytes
   readonly measured: Bytes | null
-}> // the checked-in golden's shape
+}>
 
 const bytes = (d: Bytes): Bytes => ({
   unifiedBytes: d.unifiedBytes,
@@ -55,10 +48,10 @@ const bytes = (d: Bytes): Bytes => ({
   acceleratorBytes: d.acceleratorBytes
 })
 
-test("every built-in model's estimate and measurement match TypeScript (TestCatalogMemoryMatchesTypeScript)", async () => {
-  const cat = await Effect.runPromise(loadWithFormer())
-  expect(golden.length).toBeGreaterThan(0)
-  for (const c of golden) {
+test("every built-in model's estimate and measurement match the recorded ones", async () => {
+  const cat = builtInCatalog()
+  expect(recorded.length).toBeGreaterThan(0)
+  for (const c of recorded) {
     const s = cat.byId(c.modelId)
     if (s === undefined) throw new Error(`${c.modelId} is not in the catalog`)
     expect([c.modelId, bytes(estimateCatalog(s, undefined))]).toEqual([c.modelId, bytes(c.estimate)])
@@ -68,12 +61,6 @@ test("every built-in model's estimate and measurement match TypeScript (TestCata
       c.measured === null ? null : bytes(c.measured)
     ])
   }
-})
-
-test("the embedded measurements are measurements.json", () => {
-  const text = fs.readFileSync(join(REPO, "internal/memory/measurements.json"), "utf8")
-  expect(measurementsJson()).toBe(text)
-  expect(MEASUREMENTS.length).toBe((JSON.parse(text) as ReadonlyArray<unknown>).length)
 })
 
 test("margins, contexts and shapes", () => {
@@ -109,7 +96,7 @@ test("margins, contexts and shapes", () => {
 })
 
 test("feed peaks are planned only at the launch LocalBase plans", async () => {
-  const cat = await Effect.runPromise(loadWithFormer())
+  const cat = builtInCatalog()
   const llm = cat.models.find((s) => s.kind === "llm" && s.llmRuntime === undefined)!
   const shape = launchShape(llmReference(llm, undefined).launch)
   expect(feedPeakMatchesLaunch(llm, shape, undefined)).toBe(true)

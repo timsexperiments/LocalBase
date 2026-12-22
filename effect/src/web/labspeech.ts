@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * The Speech studio (labspeech.go, DESIGN §22.19): a script longer than one request is cut at
+ * The Speech studio: a script longer than one request is cut at
  * sentence boundaries, made one part at a time on the gateway as the signed-in person, and joined
  * into one file. The job lives here rather than in the browser, so a reload loses nothing.
  */
@@ -9,9 +9,10 @@ import { randomBytes } from "node:crypto"
 import { Deferred, Duration, Effect, Fiber } from "effect"
 import * as Auth from "../auth/auth.ts"
 import type { Principal } from "../auth/auth.ts"
-import { type UI, apiError, goJSON } from "./core.ts"
-import { fields } from "./funcs.ts"
-import { type Req, type Res, httpError, queryEscape, serveContent, statusText } from "./http.ts"
+import { apiErrorMessage } from "./api.ts"
+import type { UI } from "./core.ts"
+import { encodeJSON } from "./json.ts"
+import { type Req, type Res, httpError, serveContent, statusText } from "./http.ts"
 import { labOutcome, ownerOf, results } from "./lab.ts"
 import { type LabItemView, type LabNote, agoText, itemView, notesOf } from "./labruns.ts"
 
@@ -21,7 +22,7 @@ export const SPEECH_SCRIPT_LIMIT = 5000
 export const SPEECH_PART_LIMIT = 200
 /** A part's budget in frames (partFrames), under the runtime's cap of 256. */
 export const SPEECH_PART_FRAMES = 200
-export const SPEECH_JOB_TIMEOUT = 30 * 60 * 1000
+const SPEECH_JOB_TIMEOUT = 30 * 60 * 1000
 /** The gap between joined parts, after each side's own silence is trimmed (ms). */
 export const SPEECH_PART_PAUSE = 350
 /** A sample this small is silence at a part's edge. */
@@ -34,14 +35,10 @@ export const SPEECH_PEAKS = 64
 /** The waveform's height. */
 export const SPEECH_BAR_MAX = 24
 const PREVIEW_CACHE_SIZE = 32
-export const PREVIEW_SENTENCE = "Hello. This is how this voice sounds."
+const PREVIEW_SENTENCE = "Hello. This is how this voice sounds."
 
-/** Go's unicode.IsSpace. */
-const isSpace = (c: string): boolean => c !== "" && fields(c).length === 0
-/** Go's unicode.IsDigit. */
-const isDigit = (c: string): boolean => /^\p{Nd}$/u.test(c)
-
-/** sentenceEnd reports a rune that ends a sentence. */
+const isSpace = (c: string): boolean => /\s/.test(c)
+const isDigit = (c: string): boolean => /\p{Nd}/u.test(c)
 const sentenceEnd = (c: string): boolean => ".!?…。！？\n".includes(c)
 
 /** partFrames estimates the frames a part takes to say. */
@@ -51,18 +48,7 @@ export const partFrames = (s: string): number => {
   return Math.trunc(tenths / 10)
 }
 
-/** fits says whether text can be one part. */
 const fits = (s: string, limit: number): boolean => [...s].length <= limit && partFrames(s) <= SPEECH_PART_FRAMES
-
-/** Go's strings.TrimSpace. */
-const trimSpace = (s: string): string => {
-  const r = [...s]
-  let a = 0
-  let b = r.length
-  while (a < b && isSpace(r[a] as string)) a++
-  while (b > a && isSpace(r[b - 1] as string)) b--
-  return r.slice(a, b).join("")
-}
 
 /**
  * splitScript cuts text into parts of at most limit runes and SPEECH_PART_FRAMES: at sentence ends
@@ -73,7 +59,7 @@ export const splitScript = (text: string, limit: number): Array<string> => {
   const sentences: Array<string> = []
   let cur: Array<string> = []
   const flush = () => {
-    const s = trimSpace(cur.join(""))
+    const s = cur.join("").trim()
     if (s !== "") sentences.push(s)
     cur = []
   }
@@ -121,7 +107,7 @@ const cutLong = (r: Array<string>, limitIn: number): [string, string] => {
     if (isSpace(r[i] as string)) at = i + 1
   }
   if (at < 0) at = limit
-  return [trimSpace(r.slice(0, at).join("")), trimSpace(r.slice(at).join(""))]
+  return [r.slice(0, at).join("").trim(), r.slice(at).join("").trim()]
 }
 
 /** What a joined file needs to agree on. */
@@ -269,9 +255,7 @@ export const wavePeaks = (pcm: Uint8Array): Array<WaveBar> | undefined => {
   })
 }
 
-/** durationWords says a length in words. */
-export const durationWords = (ms: number): string => {
-  // Go's Duration.Round(time.Second): halves away from zero.
+const durationWords = (ms: number): string => {
   const seconds = Math.trunc(Math.round(Math.abs(ms) / 1000) * Math.sign(ms))
   if (seconds < 1) return "Under a second"
   if (seconds < 60) return `${seconds} s`
@@ -309,115 +293,117 @@ export const labSpeechAgain = (u: UI, r: Req, w: Res) => {
   return startSpeech(u, r, w, note.prompt, note.speech.Model, note.speech.Voice)
 }
 
-const startSpeech = (u: UI, r: Req, w: Res, scriptIn: string, model: string, voice: string) =>
-  Effect.gen(function* () {
-    const script = trimSpace(scriptIn)
-    const n = [...script].length
-    if (n === 0) return yield* labOutcome(u, r, w, { Error: "Write a script first." })
-    if (n > SPEECH_SCRIPT_LIMIT) {
+const startSpeech = Effect.fn("web.startSpeech")(function* (
+  u: UI,
+  r: Req,
+  w: Res,
+  scriptIn: string,
+  model: string,
+  voice: string
+) {
+  const script = scriptIn.trim()
+  const n = [...script].length
+  if (n === 0) return yield* labOutcome(u, r, w, { Error: "Write a script first." })
+  if (n > SPEECH_SCRIPT_LIMIT) {
+    return yield* labOutcome(u, r, w, {
+      Error: `This script has ${n} characters, and the limit is ${SPEECH_SCRIPT_LIMIT}. Nothing was cut: shorten it and send it again.`
+    })
+  }
+  if (u.d.call === undefined) return yield* labOutcome(u, r, w, { Error: statusText(503) })
+  const p = u.caller(r)
+  const owner = Auth.ownerId(p)
+  const notes = notesOf(u)
+  for (const note of notes.speechJobs(owner).values()) {
+    if (note.speech?.Status === "active") {
       return yield* labOutcome(u, r, w, {
-        Error: `This script has ${n} characters, and the limit is ${SPEECH_SCRIPT_LIMIT}. Nothing was cut: shorten it and send it again.`
+        Error: "One script at a time. Stop the one that’s running, or send this when it finishes."
       })
     }
-    if (u.d.call === undefined) return yield* labOutcome(u, r, w, { Error: statusText(503) })
-    const p = u.caller(r)
-    const owner = Auth.ownerId(p)
-    const notes = notesOf(u)
-    for (const note of notes.speechJobs(owner).values()) {
-      if (note.speech?.Status === "active") {
-        return yield* labOutcome(u, r, w, {
-          Error: "One script at a time. Stop the one that’s running, or send this when it finishes."
-        })
-      }
-    }
-    let name = voice
-    for (const v of yield* labVoices(u, model)) if (v.ID === voice) name = v.Name
-    const id = "sp" + randomBytes(16).toString("hex")
-    const cancelled = Deferred.makeUnsafe<void>()
-    const job: SpeechJob = {
-      Model: model,
-      Voice: voice,
-      VoiceName: name,
-      Parts: splitScript(script, SPEECH_PART_LIMIT),
-      Done: 0,
-      Cut: 0,
-      Status: "active",
-      Error: "",
-      Result: "",
-      Bars: undefined,
-      Length: "",
-      cancel: () => {
-        Deferred.doneUnsafe(cancelled, Effect.void)
-      },
-      cancelled
-    }
-    notes.put(owner, id, script)
-    const note = notes.items.get(id) as LabNote
-    note.speech = job
-    yield* Effect.forkDetach(runSpeech(u, p, job))
-    w.headers.set("HX-Retarget", "#lab-items")
-    w.headers.set("HX-Reswap", "afterbegin")
-    yield* u.fragment(r, w, "lab", "lab-item", speechItem(u, id, note))
-  })
+  }
+  let name = voice
+  for (const v of yield* labVoices(u, model)) if (v.ID === voice) name = v.Name
+  const id = "sp" + randomBytes(16).toString("hex")
+  const cancelled = Deferred.makeUnsafe<void>()
+  const job: SpeechJob = {
+    Model: model,
+    Voice: voice,
+    VoiceName: name,
+    Parts: splitScript(script, SPEECH_PART_LIMIT),
+    Done: 0,
+    Cut: 0,
+    Status: "active",
+    Error: "",
+    Result: "",
+    Bars: undefined,
+    Length: "",
+    cancel: () => {
+      Deferred.doneUnsafe(cancelled, Effect.void)
+    },
+    cancelled
+  }
+  notes.put(owner, id, script)
+  const note = notes.items.get(id) as LabNote
+  note.speech = job
+  yield* Effect.forkDetach(runSpeech(u, p, job))
+  w.headers.set("HX-Retarget", "#lab-items")
+  w.headers.set("HX-Reswap", "afterbegin")
+  yield* u.fragment(w, "lab", "lab-item", speechItem(u, id, note))
+})
 
 /** runSpeech makes the parts one at a time and joins what it got. */
-const runSpeech = (u: UI, p: Principal, job: SpeechJob) =>
-  Effect.gen(function* () {
-    const call = u.d.call
-    if (call === undefined) return
-    const deadline = yield* Effect.forkDetach(
-      Effect.andThen(Effect.sleep(Duration.millis(SPEECH_JOB_TIMEOUT)), Effect.sync(job.cancel))
-    )
-    const made: Array<Uint8Array> = []
-    let failure = ""
-    let stopped = false
-    const isCancelled = Deferred.isDone(job.cancelled)
-    for (const text of job.Parts) {
-      if (yield* isCancelled) {
-        stopped = true
-        break
-      }
-      const body = new TextEncoder().encode(
-        goJSON({ input: text, model: job.Model, response_format: "wav", voice: job.Voice })
-      )
-      const res = yield* Effect.raceFirst(
-        Effect.map(call(p, "POST", "/v1/audio/speech", "application/json", body), (x) => x as typeof x | undefined),
-        Effect.as(Deferred.await(job.cancelled), undefined)
-      )
-      if (res === undefined || (yield* isCancelled)) {
-        stopped = true
-        break
-      }
-      const msg = apiError(res)
-      if (msg !== "") {
-        failure = msg
-        break
-      }
-      made.push(res.body)
-      job.Done++
-      if (res.headers?.get("X-Localbase-Audio-Truncated") === "true") job.Cut++
+const runSpeech = Effect.fn("web.runSpeech")(function* (u: UI, p: Principal, job: SpeechJob) {
+  const call = u.d.call
+  if (call === undefined) return
+  const deadline = yield* Effect.forkDetach(
+    Effect.andThen(Effect.sleep(Duration.millis(SPEECH_JOB_TIMEOUT)), Effect.sync(job.cancel))
+  )
+  const made: Array<Uint8Array> = []
+  let failure = ""
+  let stopped = false
+  const isCancelled = Deferred.isDone(job.cancelled)
+  for (const text of job.Parts) {
+    if (yield* isCancelled) {
+      stopped = true
+      break
     }
-    yield* Fiber.interrupt(deadline)
-    const out = speechResult(made)
-    let result = ""
-    if (out.audio !== undefined && out.audio.length > 0)
-      result = results(u).put(Auth.ownerId(p), "audio/wav", out.audio)
-    job.Result = result
-    job.Length = out.length
-    job.Bars = out.bars
-    if (stopped) job.Status = "stopped"
-    else if (failure !== "") {
-      job.Status = "failed"
-      job.Error = failure
-    } else if (out.error !== undefined) {
-      job.Status = "failed"
-      job.Error = "The parts could not be joined. Try again."
-    } else job.Status = "completed"
-    job.cancel()
-  })
+    const body = encodeJSON({ input: text, model: job.Model, response_format: "wav", voice: job.Voice })
+    const res = yield* Effect.raceFirst(
+      Effect.map(call(p, "POST", "/v1/audio/speech", "application/json", body), (x) => x as typeof x | undefined),
+      Effect.as(Deferred.await(job.cancelled), undefined)
+    )
+    if (res === undefined || (yield* isCancelled)) {
+      stopped = true
+      break
+    }
+    const msg = apiErrorMessage(res)
+    if (msg !== "") {
+      failure = msg
+      break
+    }
+    made.push(res.body)
+    job.Done++
+    if (res.headers?.get("X-Localbase-Audio-Truncated") === "true") job.Cut++
+  }
+  yield* Fiber.interrupt(deadline)
+  const out = speechResult(made)
+  let result = ""
+  if (out.audio !== undefined && out.audio.length > 0) result = results(u).put(Auth.ownerId(p), "audio/wav", out.audio)
+  job.Result = result
+  job.Length = out.length
+  job.Bars = out.bars
+  if (stopped) job.Status = "stopped"
+  else if (failure !== "") {
+    job.Status = "failed"
+    job.Error = failure
+  } else if (out.error !== undefined) {
+    job.Status = "failed"
+    job.Error = "The parts could not be joined. Try again."
+  } else job.Status = "completed"
+  job.cancel()
+})
 
 /** speechResult is the file for the parts made so far. One part stays as it came. */
-export const speechResult = (
+const speechResult = (
   made: ReadonlyArray<Uint8Array>
 ): { audio: Uint8Array | undefined; length: string; bars: Array<WaveBar> | undefined; error?: string } => {
   if (made.length === 0) return { audio: undefined, length: "", bars: undefined }
@@ -443,7 +429,7 @@ const speechRender = (u: UI, r: Req, w: Res) => {
     w.headers.set("Content-Type", "text/html; charset=utf-8")
     return Effect.void
   }
-  return u.fragment(r, w, "lab", "lab-item", speechItem(u, id, note))
+  return u.fragment(w, "lab", "lab-item", speechItem(u, id, note))
 }
 
 /** labSpeechStop stops after the part in hand; what was made stays. */
@@ -482,7 +468,7 @@ export const speechItems = (u: UI, r: Req): Array<LabItemView> => {
 }
 
 /** speechItem describes a script for the tray. */
-export const speechItem = (u: UI, id: string, note: LabNote): LabItemView => {
+const speechItem = (u: UI, id: string, note: LabNote): LabItemView => {
   const job = note.speech as SpeechJob
   const total = job.Parts.length
   const v = itemView({
@@ -549,62 +535,60 @@ export interface LabVoice {
 }
 
 /** labVoices are the voices a speech model accepts: its own, then custom voices for models that clone. */
-export const labVoices = (u: UI, modelID: string) =>
-  Effect.gen(function* () {
-    const s = u.d.catalog?.byId(modelID)
-    const rt = s?.ttsRuntime
-    if (rt === undefined) return [] as Array<LabVoice>
-    const voice = (ID: string, Name: string, Mine = false): LabVoice => ({
-      ID,
-      Name,
-      Mine,
-      Preview: "",
-      Checked: false
-    })
-    const out: Array<LabVoice> = []
-    if (rt.kind === "llama-tts") {
-      out.push(voice("default", "Default"))
-      for (const v of rt.referenceVoices) out.push(voice(v.name, voiceLabel(v.name)))
-      const list = u.d.voices
-      if (list !== undefined) {
-        const got = yield* Effect.result(list())
-        if (got._tag === "Success") for (const v of got.success) out.push(voice(v.id, v.name, true))
-      }
-      return out
-    }
-    for (const v of rt.voices) out.push(voice(v.name, voiceLabel(v.name)))
-    return out
+const labVoices = Effect.fn("web.labVoices")(function* (u: UI, modelID: string) {
+  const s = u.d.catalog?.byId(modelID)
+  const rt = s?.ttsRuntime
+  if (rt === undefined) return [] as Array<LabVoice>
+  const voice = (ID: string, Name: string, Mine = false): LabVoice => ({
+    ID,
+    Name,
+    Mine,
+    Preview: "",
+    Checked: false
   })
+  const out: Array<LabVoice> = []
+  if (rt.kind === "llama-tts") {
+    out.push(voice("default", "Default"))
+    for (const v of rt.referenceVoices) out.push(voice(v.name, voiceLabel(v.name)))
+    const list = u.d.voices
+    if (list !== undefined) {
+      const got = yield* Effect.result(list())
+      if (got._tag === "Success") for (const v of got.success) out.push(voice(v.id, v.name, true))
+    }
+    return out
+  }
+  for (const v of rt.voices) out.push(voice(v.name, voiceLabel(v.name)))
+  return out
+})
 
 /** voiceChoices lists a person's own voices first and checks one: the one asked for, else the model's first. */
-export const voiceChoices = (u: UI, model: string, checked: string) =>
-  Effect.gen(function* () {
-    const list = (yield* labVoices(u, model))
-      .map((v, i) => [v, i] as const)
-      .sort(([a, i], [b, j]) => (a.Mine === b.Mine ? i - j : a.Mine ? -1 : 1))
-      .map(([v]) => v)
-    let picked = false
-    for (const v of list) {
-      v.Preview = previewURL(model, v.ID)
-      if (v.ID === checked) {
-        v.Checked = true
-        picked = true
-      }
+export const voiceChoices = Effect.fn("web.voiceChoices")(function* (u: UI, model: string, checked: string) {
+  const list = (yield* labVoices(u, model))
+    .map((v, i) => [v, i] as const)
+    .sort(([a, i], [b, j]) => (a.Mine === b.Mine ? i - j : a.Mine ? -1 : 1))
+    .map(([v]) => v)
+  let picked = false
+  for (const v of list) {
+    v.Preview = previewURL(model, v.ID)
+    if (v.ID === checked) {
+      v.Checked = true
+      picked = true
     }
-    for (const v of list) {
-      if (!picked && !v.Mine) {
-        v.Checked = true
-        picked = true
-      }
+  }
+  for (const v of list) {
+    if (!picked && !v.Mine) {
+      v.Checked = true
+      picked = true
     }
-    if (!picked && list.length > 0) (list[0] as LabVoice).Checked = true
-    return list
-  })
+  }
+  if (!picked && list.length > 0) (list[0] as LabVoice).Checked = true
+  return list
+})
 
 /** voiceClones says whether a model can speak in a recorded voice. */
 export const voiceClones = (u: UI, model: string): boolean => u.d.catalog?.byId(model)?.ttsRuntime?.kind === "llama-tts"
 
-export const voiceLabel = (nameIn: string): string => {
+const voiceLabel = (nameIn: string): string => {
   let name = nameIn
   const i = name.indexOf("_")
   if (i >= 0) name = name.slice(i + 1)
@@ -613,37 +597,36 @@ export const voiceLabel = (nameIn: string): string => {
 }
 
 /** labVoicePreview speaks a short sentence in a voice, once per model and voice. */
-export const labVoicePreview = (u: UI, r: Req, w: Res) =>
-  Effect.gen(function* () {
-    // A preview can load a model, which can move another out of memory, so a page elsewhere can't
-    // ask for one, not even under the same domain.
-    const site = r.header("Sec-Fetch-Site")
-    if (site !== "" && site !== "same-origin" && site !== "none") {
-      httpError(w, "Forbidden", 403)
+export const labVoicePreview = Effect.fn("web.labVoicePreview")(function* (u: UI, r: Req, w: Res) {
+  // A preview can load a model, which can move another out of memory, so a page elsewhere can't
+  // ask for one, not even under the same domain.
+  const site = r.header("Sec-Fetch-Site")
+  if (site !== "" && site !== "same-origin" && site !== "none") {
+    httpError(w, "Forbidden", 403)
+    return
+  }
+  const model = r.queryGet("model")
+  const voice = r.queryGet("voice")
+  const key = model + "\x00" + voice
+  const previews = u.keep("lab.previews", () => ({ items: new Map<string, Uint8Array>() }))
+  let audio = previews.items.get(key)
+  if (audio === undefined) {
+    const body = encodeJSON({ input: PREVIEW_SENTENCE, model, response_format: "wav", voice })
+    const res = yield* u.call(r, "POST", "/v1/audio/speech", "application/json", body)
+    const msg = apiErrorMessage(res)
+    if (msg !== "") {
+      httpError(w, msg, 502)
       return
     }
-    const model = r.queryGet("model")
-    const voice = r.queryGet("voice")
-    const key = model + "\x00" + voice
-    const previews = u.keep("lab.previews", () => ({ items: new Map<string, Uint8Array>() }))
-    let audio = previews.items.get(key)
-    if (audio === undefined) {
-      const body = new TextEncoder().encode(goJSON({ input: PREVIEW_SENTENCE, model, response_format: "wav", voice }))
-      const res = yield* u.call(r, "POST", "/v1/audio/speech", "application/json", body)
-      const msg = apiError(res)
-      if (msg !== "") {
-        httpError(w, msg, 502)
-        return
-      }
-      audio = res.body
-      if (previews.items.size >= PREVIEW_CACHE_SIZE) previews.items = new Map()
-      previews.items.set(key, audio)
-    }
-    w.headers.set("Content-Type", "audio/wav")
-    w.headers.set("Cache-Control", "private, no-store")
-    serveContent(r, w, audio)
-  })
+    audio = res.body
+    if (previews.items.size >= PREVIEW_CACHE_SIZE) previews.items = new Map()
+    previews.items.set(key, audio)
+  }
+  w.headers.set("Content-Type", "audio/wav")
+  w.headers.set("Cache-Control", "private, no-store")
+  serveContent(r, w, audio)
+})
 
 /** previewURL plays a sample of a voice. */
-export const previewURL = (model: string, voice: string): string =>
-  "/app/lab/voices/preview?model=" + queryEscape(model) + "&voice=" + queryEscape(voice)
+const previewURL = (model: string, voice: string): string =>
+  "/app/lab/voices/preview?model=" + encodeURIComponent(model) + "&voice=" + encodeURIComponent(voice)

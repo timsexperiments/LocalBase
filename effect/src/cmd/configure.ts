@@ -1,9 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * `configure` (cmd/localbase/configure.go). It is flags-only: it behaves as the TS command does under
- * --non-interactive and never prompts (DESIGN §2.8).
- */
+/** `configure`. It is flags-only and never prompts. */
 import { Effect, Result } from "effect"
 import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
@@ -33,7 +30,6 @@ export const configureCommand = (): Cmd => ({
     "local-base configure --llm-models qwen3.5-4b-q4_k_m --active-llm qwen3.5-4b-q4_k_m"
   ],
   options: [
-    { name: "all", bool: true, help: "Accepted for compatibility; Go never prompts" },
     { name: "defaults", bool: true, help: "Use saved or default settings" },
     opt("config", "<file>", "Load TOML configuration overrides"),
     opt("host", "<host>", "LLM host"),
@@ -45,31 +41,31 @@ export const configureCommand = (): Cmd => ({
       "auto clamps ctx-size to the memory-safe recommendation; explicit launches at ctx-size"
     ),
     opt("parallel", "<auto|1-4>", "Parallel request slots"),
-    opt("max-connections", "<connections>", "Maximum open connections, 0 for no cap; applies on restart (Go only)"),
+    opt("max-connections", "<connections>", "Maximum open connections, 0 for no cap; applies on restart"),
     opt(
       "max-connections-per-ip",
       "<connections>",
-      "Maximum open connections from one address other than loopback, 0 for no cap; applies on restart (Go only)"
+      "Maximum open connections from one address other than loopback, 0 for no cap; applies on restart"
     ),
     opt(
       "import-deadline-hours",
       "<hours>",
-      "How long one import may run before it stops and can resume (default 48); applies to the next import (Go only)"
+      "How long one import may run before it stops and can resume (default 48); applies to the next import"
     ),
     opt(
       "import-max-unknown-gib",
       "<GiB>",
-      "Largest file an import may download when its source does not say the size (default 256). A file with a stated size is limited only by free disk; applies to the next import (Go only)"
+      "Largest file an import may download when its source does not say the size (default 256). A file with a stated size is limited only by free disk; applies to the next import"
     ),
     {
       name: "allow-private-imports",
       bool: true,
-      help: "Let imports and catalog installs reach private addresses, such as a LAN mirror (--no-allow-private-imports: do not). Off by default (Go only)"
+      help: "Let imports and catalog installs reach private addresses, such as a LAN mirror (--no-allow-private-imports: do not). Off by default"
     },
     {
       name: "allow-local-path-imports",
       bool: true,
-      help: "Let the API and pages import files from this computer, with the size and checksum they report (--no-allow-local-path-imports: do not). Off by default; the CLI always can (Go only)"
+      help: "Let the API and pages import files from this computer, with the size and checksum they report (--no-allow-local-path-imports: do not). Off by default; the CLI always can"
     },
     opt("otel-endpoint", "<url>", "OTLP/HTTP base endpoint; empty disables export"),
     opt("otel-headers", "<key=value,...>", "OTLP exporter headers"),
@@ -89,7 +85,7 @@ export const configureCommand = (): Cmd => ({
     opt(
       "default-llm-models",
       "<id,...>",
-      "Ordered default chat models: new conversations use the first that fits in memory now; one ID is the active LLM; empty clears (Go only)"
+      "Ordered default chat models: new conversations use the first that fits in memory now; one ID is the active LLM; empty clears"
     ),
     opt("hf-token", "<token>", "Hugging Face token for gated downloads"),
     { name: "create-key", bool: true, help: "Create an initial API key (--no-create-key: do not)" }
@@ -112,8 +108,7 @@ function runConfigure(c: Ctx) {
       if (overrides?.root !== undefined && c.global.root === "" && (process.env["LOCALBASE_ROOT"] ?? "") === "") {
         c.global.root = overrides.root
       }
-      // TS assertCatalogModels runs in the command's validate step, before the root's catalog sources
-      // load: only built-in ids pass it.
+      // Checked before the root's own catalog sources load: only built-in ids pass.
       const builtIn = builtInCatalog()
       for (const k of ["llm", "stt", "tts", "image"]) {
         if (!c.has(`${k}-models`)) continue
@@ -250,7 +245,7 @@ const rootDBPath = (c: Ctx) =>
   })
 
 /**
- * Reads a configure TOML file (TS loadTomlOverrides). A file that isn't valid is bad input (exit 2),
+ * Reads a configure TOML file. A file that isn't valid is bad input (exit 2),
  * with parseOverrides's message.
  */
 export const loadOverrides = (path: string) =>

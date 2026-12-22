@@ -1,10 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * The server span (internal/gateway/server.go's trace stage, span_test.go and trace_test.go): parented
- * by an incoming traceparent read with otlp's extract, as Go reads it, named by the route, and the
- * request's only server span.
- */
+/** The server span: parented by an incoming traceparent and named by the route. */
 import { beforeAll, describe, expect, test } from "bun:test"
 import { makeTracer, type RunSpan, StatusError, StatusUnset } from "../../src/otlp/trace.ts"
 import { type Gateway, newGateway } from "./gatewaytest.ts"
@@ -50,7 +46,7 @@ describe("the server span", () => {
     expect(span.statusCode).toBe(StatusUnset)
   })
 
-  // Go refuses these traceparents, so the request starts a trace of its own.
+  // A malformed traceparent is ignored, so the request starts a trace of its own.
   test.each([
     [`ff-${PARENT}-${PARENT_SPAN}-01`],
     [`00-${PARENT}-${PARENT_SPAN}-01-extra`],
@@ -89,12 +85,12 @@ describe("the server span", () => {
       expect(span.statusCode).toBe(StatusError)
       expect(span.attributes.get("http.response.status_code")).toBe(503)
     } finally {
-      g.server.stoppingFlag = false
+      g.server.status.stopping = false
     }
   })
 })
 
-// serve_span_test.go, serve_trace_test.go: through a --no-auth gateway, as Go's are.
+// Through a --no-auth gateway.
 describe("the server span, without authentication", () => {
   const spans: Array<RunSpan> = []
   let n: Gateway

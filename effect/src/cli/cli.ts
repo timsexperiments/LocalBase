@@ -1,33 +1,25 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * LocalBase's command framework (internal/cli): a command tree, GNU-style flags, and the TS CLI's
- * output contract.
+ * The command framework: a command tree, GNU-style flags and one output contract.
  *
- * - Global options (--root, --json, --non-interactive) may appear anywhere.
+ * - --root, --json and --non-interactive may appear anywhere.
  * - --json prints one envelope on stdout: {"data":...,"ok":true} or
- *   {"error":{"code","message"},"ok":false}; human text goes to stderr.
+ *   {"error":{"code","message"},"ok":false}; text for people goes to stderr.
  * - Exit codes: 0 success, 1 operational failure, 2 invalid input.
- * - Options: --name=value, --name value, --flag, --no-flag; -y style aliases.
- *
- * A command's run is an Effect; it runs in the fiber that runs the App, so it has the services and
- * the interruption of whoever called {@link App.run} (Go's App.Context).
  */
 import { Data, Effect } from "effect"
 import { boundedText } from "../obs/event.ts"
 import { marshalGo } from "../obs/json.ts"
-import { trimWhitespace } from "../obs/otlpconfig.ts"
+import { errorText } from "../shared/errors.ts"
 import { printable } from "../termsafe/termsafe.ts"
-import { errorText, findError, shown, shownMessage } from "./printable.ts"
+import { findError, shown, shownMessage } from "./printable.ts"
 
 /** Invalid command input (exit 2, code invalid_input). */
 export class InputError extends Data.TaggedError("InputError")<{ readonly message: string }> {}
 
 /** An InputError with this message. */
 export const inputf = (message: string): InputError => new InputError({ message })
-
-const MIN_INT64 = -(2n ** 63n)
-const MAX_INT64 = 2n ** 63n - 1n
 
 /**
  * Gives a command's failure a stable reason, added to its JSON error and printed after its message.
@@ -83,7 +75,7 @@ export interface Command<R = never> {
   readonly sub?: ReadonlyArray<Command<R>>
   /** A non-zero exit with a success envelope (doctor, smoke). */
   readonly exitCodeFor?: (data: unknown) => number
-  /** Replaces exit code 2 for bad input (TS inputErrorExitCode). */
+  /** Replaces exit code 2 for bad input. */
   readonly inputExitCode?: number
 }
 
@@ -132,16 +124,14 @@ export class Ctx {
     return this.bools.get(name)
   }
 
-  /**
-   * An integer option, or undefined when absent; fails as Go's strconv.Atoi of
-   * strings.TrimSpace does: any int64 is accepted (one past 2^53 comes back rounded, which only a
-   * caller's range check sees), and a BOM is not space.
-   */
+  /** An integer option, or undefined when absent. */
   int(name: string): Effect.Effect<number | undefined, InputError> {
     if (!this.has(name)) return Effect.succeed(undefined)
-    const s = trimWhitespace(this.string(name))
-    const ok = /^[+-]?\d+$/.test(s) && BigInt(s) >= MIN_INT64 && BigInt(s) <= MAX_INT64
-    return ok ? Effect.succeed(Number(s) + 0) : Effect.fail(inputf(`--${name} must be an integer`)) // + 0: no -0
+    const s = this.string(name).trim()
+    const n = Number(s)
+    return /^[+-]?\d+$/.test(s) && Number.isSafeInteger(n)
+      ? Effect.succeed(n + 0) // no -0
+      : Effect.fail(inputf(`--${name} must be an integer`))
   }
 
   /**
@@ -152,7 +142,7 @@ export class Ctx {
     ;(this.global.json ? this.stderr : this.stdout).write(shown(strings, values) + "\n")
   }
 
-  /** A human message on stderr, with or without --json (TS output.error). Values are escaped. */
+  /** A message for a person on stderr, with or without --json. Values are escaped. */
   error(strings: TemplateStringsArray, ...values: ReadonlyArray<unknown>): void {
     this.stderr.write(shown(strings, values) + "\n")
   }
@@ -167,10 +157,7 @@ export class Ctx {
     this.streamingOK = true
   }
 
-  /**
-   * One JSON value as a line on stdout (streaming commands), as json.Marshal writes it: a plain
-   * object is a map (keys sorted), a struct or class instance a struct (keys in order).
-   */
+  /** One JSON value as a line on stdout, for streaming commands. */
   line(v: unknown): void {
     this.stdout.write(marshalGo(v) + "\n")
   }
@@ -182,23 +169,34 @@ const GLOBAL_OPTIONS: ReadonlyArray<Option> = [
   { name: "json", bool: true, help: "Emit machine-readable JSON" }
 ]
 
-/** The envelope's error detail, keys in Go's (sorted) order. */
+/** The envelope's error detail. */
 const detail = (code: string, message: string, reason: string) =>
   reason === "" ? { code, message } : { code, message, reason }
 
+/** A command's failure as fail() prints it. */
+interface Failure<R> {
+  readonly json: boolean
+  readonly code: "invalid_input" | "operational_error"
+  readonly err: unknown
+  readonly exit: number
+  readonly reason?: string
+  /** The command whose help follows a usage mistake. */
+  readonly help?: { readonly command: Command<R>; readonly path: ReadonlyArray<string> }
+}
+
+const redacted = (err: unknown): string => boundedText(errorText(err), 2048)
+
 /** A CLI program. */
 export class App<R = never> {
-  /** The failing command's ReasonedError reason, for fail. */
-  private reason = ""
   name: string
   version: string
   summary: string
   /** What --version --json reports (default: only the version). */
   versionDetails: (() => unknown) | undefined
   root: Command<R>
-  /** May replace a command's failure with one that says it in plain words, before it is printed. */
+  /** May replace a command's failure with one in plain words, before it is printed. */
   explainError: ((err: unknown) => unknown) | undefined
-  /** Runs when no command is given (TS: configure). */
+  /** Runs when no command is given. */
   default: string
   stdout: Writer
   stderr: Writer
@@ -229,97 +227,87 @@ export class App<R = never> {
     this.stdout.write(marshalGo(v) + "\n")
   }
 
-  private fail(
-    json: boolean,
-    code: string,
-    err: unknown,
-    exit: number,
-    help: Command<R> | undefined,
-    path: ReadonlyArray<string>
-  ) {
-    const raw = errorText(err)
-    // TS redacts every CLI error message like an external log text.
-    const message = boundedText(raw, 2048)
-    if (json) this.writeEnvelope({ error: detail(code, message, this.reason), ok: false })
+  private fail(f: Failure<R>): number {
+    const raw = errorText(f.err)
+    const message = redacted(f.err)
+    const reason = f.reason ?? ""
+    if (f.json) this.writeEnvelope({ error: detail(f.code, message, reason), ok: false })
     // The envelope's JSON encoding keeps its message safe, and a script may compare it.
-    this.stderr.write(`Error: ${shownMessage(err, raw, message)}\n`)
-    if (this.reason !== "") this.stderr.write(`Reason: ${printable(this.reason)}\n`)
-    if (help !== undefined) this.stderr.write(this.help(help, path) + "\n")
-    return exit
+    this.stderr.write(`Error: ${shownMessage(f.err, raw, message)}\n`)
+    if (reason !== "") this.stderr.write(`Reason: ${printable(reason)}\n`)
+    if (f.help !== undefined) this.stderr.write(this.help(f.help.command, f.help.path) + "\n")
+    return f.exit
+  }
+
+  private printVersion(json: boolean): number {
+    if (json) this.writeEnvelope({ data: this.versionDetails?.() ?? { version: this.version }, ok: true })
+    else this.stdout.write(this.version + "\n")
+    return 0
+  }
+
+  /** The command the leading words name, and the arguments left for it. */
+  private resolve(args: ReadonlyArray<string>) {
+    let command = this.root
+    const path: Array<string> = []
+    for (const word of args) {
+      const next = word.startsWith("-") ? undefined : find(command, word)
+      if (next === undefined) break
+      command = next
+      path.push(word)
+    }
+    return { command, path, rest: args.slice(path.length) }
   }
 
   /** Runs args and returns the exit code. */
   run(args: ReadonlyArray<string>): Effect.Effect<number, never, R> {
     const self = this
     return Effect.gen(function* () {
-      self.reason = ""
       const split = splitGlobals(args)
-      if (split instanceof InputError) return self.fail(hasJson(args), "invalid_input", split, 2, self.root, [])
+      if (split instanceof InputError) {
+        const help = { command: self.root, path: [] }
+        return self.fail({ json: hasJson(args), code: "invalid_input", err: split, exit: 2, help })
+      }
       const { global: g } = split
-      let rest = split.rest
-      if (rest.length === 1 && (rest[0] === "--version" || rest[0] === "-v")) {
-        if (g.json) {
-          const data = self.versionDetails !== undefined ? self.versionDetails() : { version: self.version }
-          self.writeEnvelope({ data, ok: true })
-        } else {
-          self.stdout.write(self.version + "\n")
-        }
-        return 0
+      if (split.rest.length === 1 && (split.rest[0] === "--version" || split.rest[0] === "-v")) {
+        return self.printVersion(g.json)
       }
-      let cmd = self.root
-      let path: Array<string> = []
-      let i = 0
-      for (; i < rest.length; i++) {
-        const tok = rest[i] ?? ""
-        if (tok.startsWith("-") || (cmd.run !== undefined && find(cmd, tok) === undefined)) break
-        const next = find(cmd, tok)
-        if (next === undefined) break
-        cmd = next
-        path = [...path, tok]
-      }
-      rest = rest.slice(i)
-      if (helpRequested(rest)) return self.printHelp(g.json, cmd, path)
-      if (cmd.run === undefined) {
+      let { command, path, rest } = self.resolve(split.rest)
+      if (helpRequested(rest)) return self.printHelp(g.json, command, path)
+      if (command.run === undefined) {
         const first = rest[0]
-        const fallback = self.default === "" ? undefined : find(self.root, self.default)
+        const fallback = find(self.root, self.default)
         if (path.length === 0 && (first === undefined || first.startsWith("-")) && fallback !== undefined) {
-          cmd = fallback
+          command = fallback
           path = [self.default]
-        } else if (first === undefined) {
-          return self.printHelp(g.json, cmd, path)
-        } else {
-          return self.fail(g.json, "invalid_input", new Error("Unknown command: " + first), 2, cmd, path)
+        } else if (first !== undefined) {
+          const err = new Error("Unknown command: " + first)
+          return self.fail({ json: g.json, code: "invalid_input", err, exit: 2, help: { command, path } })
         }
       }
-      const run = cmd.run
-      if (run === undefined) return self.printHelp(g.json, cmd, path)
+      if (command.run === undefined) return self.printHelp(g.json, command, path)
+      const help = { command, path }
+      const invalid = (err: unknown) =>
+        self.fail({ json: g.json, code: "invalid_input", err, exit: inputExit(command), help })
       const ctx = new Ctx(g, self.stdout, self.stderr, path)
-      const parsed = parseOptions(ctx, cmd, rest)
-      if (parsed !== undefined) return self.fail(g.json, "invalid_input", parsed, inputExit(cmd), cmd, path)
-      const result = yield* Effect.result(run(ctx))
+      const unparsed = parseOptions(ctx, command, rest)
+      if (unparsed !== undefined) return invalid(unparsed)
+      const result = yield* Effect.result(command.run(ctx).pipe(Effect.withSpan(`cli.${path.join(".")}`)))
       if (result._tag === "Failure") {
         let err: unknown = result.failure
         const input = findError(err, (x): x is InputError => x instanceof InputError)
-        if (input !== undefined) {
-          return self.fail(g.json, "invalid_input", new Error(input.message), inputExit(cmd), cmd, path)
-        }
+        if (input !== undefined) return invalid(input)
         if (self.explainError !== undefined) err = self.explainError(err)
-        const reasoned = findError(err, (x): x is ReasonedError => x instanceof ReasonedError)
-        const reason = reasoned?.reason ?? ""
+        const reason = findError(err, (x): x is ReasonedError => x instanceof ReasonedError)?.reason ?? ""
         if (ctx.streamingOK && g.json) {
-          // Bounded and redacted as fail() does: the JSON line is no way around it.
-          ctx.line({ error: detail("operational_error", boundedText(errorText(err), 2048), reason), event: "error" })
+          // Redacted as fail() does: the JSON line is no way around it.
+          ctx.line({ error: detail("operational_error", redacted(err), reason), event: "error" })
           return 1
         }
-        self.reason = reason
-        return self.fail(g.json, "operational_error", err, 1, undefined, path)
+        return self.fail({ json: g.json, code: "operational_error", err, exit: 1, reason })
       }
-      let data = result.success
-      if (g.json && !ctx.streamingOK) {
-        if (data === undefined || data === null) data = {}
-        self.writeEnvelope({ data, ok: true })
-      }
-      return cmd.exitCodeFor !== undefined ? cmd.exitCodeFor(data) : 0
+      const data = result.success
+      if (g.json && !ctx.streamingOK) self.writeEnvelope({ data: data ?? {}, ok: true })
+      return command.exitCodeFor?.(data) ?? 0
     })
   }
 
@@ -331,34 +319,31 @@ export class App<R = never> {
   }
 
   help(cmd: Command<R>, path: ReadonlyArray<string>): string {
-    let b = ""
-    if (path.length === 0) b += `${this.summary} (${this.name} v${this.version})\n\n`
-    else if (cmd.summary !== undefined && cmd.summary !== "") b += `${cmd.summary}\n\n`
+    const sections: Array<string> = []
+    if (path.length === 0) sections.push(`${this.summary} (${this.name} v${this.version})`)
+    else if (cmd.summary) sections.push(cmd.summary)
     const usage = [this.name, ...path, "[OPTIONS]"]
-    if (cmd.sub !== undefined && cmd.sub.length > 0) usage.push(cmd.sub.map((s) => s.name).join("|"))
-    if (cmd.usage !== undefined && cmd.usage !== "") usage.push(cmd.usage)
-    b += `USAGE ${usage.join(" ")}\n\nOPTIONS\n\n`
-    const opts = [...GLOBAL_OPTIONS, ...(cmd.options ?? [])]
-    const label = (o: Option) => {
-      let l = "--" + o.name
-      if (o.alias !== undefined && o.alias !== "") l = "-" + o.alias + ", " + l
-      if (o.bool !== true) l += "=" + (o.value !== undefined && o.value !== "" ? o.value : "<value>")
-      return l
+    if (cmd.sub?.length) usage.push(cmd.sub.map((s) => s.name).join("|"))
+    if (cmd.usage) usage.push(cmd.usage)
+    sections.push(`USAGE ${usage.join(" ")}`)
+    const options = [...GLOBAL_OPTIONS, ...(cmd.options ?? [])]
+    sections.push("OPTIONS", table(options.map((o) => [optionLabel(o), o.help ?? ""])))
+    if (cmd.sub?.length) {
+      const hint = `Use ${[this.name, ...path].join(" ")} <command> --help for more information about a command.`
+      sections.push("COMMANDS", table(cmd.sub.map((s) => [s.name, s.summary ?? ""])), hint)
     }
-    const width = Math.max(0, ...opts.map((o) => label(o).length))
-    for (const o of opts) b += `  ${label(o).padStart(width)}    ${o.help ?? ""}\n`
-    if (cmd.sub !== undefined && cmd.sub.length > 0) {
-      b += "\nCOMMANDS\n\n"
-      const w = Math.max(0, ...cmd.sub.map((s) => s.name.length))
-      for (const s of cmd.sub) b += `  ${s.name.padStart(w)}    ${s.summary ?? ""}\n`
-      b += `\nUse ${[this.name, ...path].join(" ")} <command> --help for more information about a command.\n`
-    }
-    if (cmd.examples !== undefined && cmd.examples.length > 0) {
-      b += "\nEXAMPLES\n\n"
-      for (const e of cmd.examples) b += `  ${e}\n`
-    }
-    return b + "\nLicense: AGPL-3.0-or-later · Source: https://github.com/timsexperiments/LocalBase"
+    if (cmd.examples?.length) sections.push("EXAMPLES", cmd.examples.map((e) => `  ${e}`).join("\n"))
+    sections.push("License: AGPL-3.0-or-later · Source: https://github.com/timsexperiments/LocalBase")
+    return sections.join("\n\n")
   }
+}
+
+const optionLabel = (o: Option): string =>
+  (o.alias ? `-${o.alias}, ` : "") + "--" + o.name + (o.bool ? "" : `=${o.value || "<value>"}`)
+
+const table = (rows: ReadonlyArray<readonly [string, string]>): string => {
+  const width = Math.max(0, ...rows.map(([label]) => label.length))
+  return rows.map(([label, text]) => `  ${label.padStart(width)}    ${text}`).join("\n")
 }
 
 const hasJson = (args: ReadonlyArray<string>): boolean => {

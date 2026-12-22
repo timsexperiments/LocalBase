@@ -1,9 +1,8 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * A request as the browser layer reads it, from what a server gives: the web `Request`, the peer
- * (Go's RemoteAddr) and the listener it arrived on (http.LocalAddrContextKey), which the loopback
- * rule reads.
+ * A request as the browser layer reads it: the web `Request`, the peer address and the listener it arrived
+ * on, which the loopback rule reads.
  */
 import type { AuthRequest } from "../../auth/web.ts"
 import { joinHostPort } from "../../shared/address.ts"

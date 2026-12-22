@@ -1,9 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * anonymous_log_test.go: requests with no credential are counted rather than logged past a burst,
- * what was held back is summarised with the totals, and someone with a key is always on record.
- */
+/** Requests with no credential are counted rather than logged past a burst. */
 import { expect, test } from "bun:test"
 import { Effect } from "effect"
 import { HttpServerResponse } from "effect/http"

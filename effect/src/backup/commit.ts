@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
  * What the report said about the root being replaced, read again once the root's database is held, so
- * that a restore never acts on an answer to a report that no longer holds (internal/backup/commit.go).
+ * that a restore never acts on an answer to a report that no longer holds.
  */
 import { Effect } from "effect"
 import type { SqlClient } from "effect/sql"
@@ -158,7 +158,7 @@ export const holdRoot = (
     )
     if (opened._tag === "Failure") {
       letGo()
-      // Go opens lazily, so what fails here fails there at the first statement, and says so.
+      // The open is lazy, so what fails here fails at the first statement, and says so.
       return yield* refuse(CANT_READ_NOW, opened.failure)
     }
     const c: Conn = opened.success

@@ -1,9 +1,8 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * How a stop signal ends a command. BunRuntime.runMain interrupts the main fiber on SIGINT or
- * SIGTERM; a command that Go ends cleanly then (serve once it stopped in order, logs --follow) marks
- * it here, and main.ts exits 0 for an interruption it marked.
+ * How a stop signal ends a command. A signal interrupts the main fiber; a command that ends cleanly
+ * then (serve, logs --follow) marks it here, and main.ts exits 0 for an interruption it marked.
  */
 
 let clean = false

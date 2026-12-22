@@ -1,12 +1,10 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// internal/runtime video_args_test.go, video_refusal_test.go, adapters_test.go and
-// backend_env_test.go TestAskingABackendsProgramKeepsCredentialsBack: the media launch arguments.
+// The media launch arguments.
 import { expect, test } from "bun:test"
 import { spawnSync } from "node:child_process"
 import * as fs from "node:fs"
 import { join } from "node:path"
-import { ADAPTERS, startable } from "../../src/backends/definition.ts"
 import { videoRefusal, videoRunsAnywhere } from "../../src/catalog/spec.ts"
 import { GIB } from "../../src/memory/estimate.ts"
 import { LaunchError } from "../../src/runtime/errors.ts"
@@ -17,7 +15,7 @@ import { catalog, tempDir, withEnv } from "./llmtest.ts"
 
 const DIR = "/tmp/localbase-video-launch-contract/"
 
-/** The launch the TS sd-video-launch-contract checked: S2V, every option, a discrete 12 GiB GPU, 8 GiB demand. */
+/** S2V, every option, a discrete 12 GiB GPU, 8 GiB demand. */
 const contractPlan = (): SdVideoPlan => ({
   mode: "s2v",
   decoderKind: "vae",
@@ -34,7 +32,7 @@ const contractPlan = (): SdVideoPlan => ({
   acceleratorBytes: 8 * GIB
 })
 
-test("TestSDVideoArgs", () => {
+test("sd-server video arguments", () => {
   expect(sdVideoArgs(contractPlan())).toEqual([
     "--diffusion-model",
     `${DIR}diffusion.gguf`,
@@ -78,19 +76,18 @@ test("TestSDVideoArgs", () => {
     "--listen-port",
     "8091"
   ])
-  // A fractional accelerator demand is written as JS writes the number.
   expect(sdVideoArgs({ ...contractPlan(), acceleratorBytes: 6 * GIB + GIB / 2 }).at(-1)).toBe("6.5")
 })
 
 // A pinned sd-server must accept the contract plan's arguments and refuse one it doesn't know.
-test.skipIf(process.env["LOCALBASE_SD_SERVER_BINARY"] === undefined)("TestSDServerAcceptsVideoArgs", () => {
+test.skipIf(process.env["LOCALBASE_SD_SERVER_BINARY"] === undefined)("sd-server accepts the video arguments", () => {
   const bin = process.env["LOCALBASE_SD_SERVER_BINARY"]!
   const args = sdVideoArgs(contractPlan())
   expect(spawnSync(bin, [...args, "--help"]).status).toBe(0)
   expect(spawnSync(bin, [...args, "--localbase-video-launch-contract-invalid", "--help"]).status).not.toBe(0)
 })
 
-test("TestVideoEligibleRefusesWithWhatTheTargetsSay", async () => {
+test("video eligible refuses with what the targets say", async () => {
   const cat = await catalog()
   const topo = { unified: true, systemCapacity: 64 * GIB, gpuWorkingSetBytes: 48 * GIB }
   const onAMac = process.platform === "darwin" && process.arch === "arm64"
@@ -114,18 +111,6 @@ test("TestVideoEligibleRefusesWithWhatTheTargetsSay", async () => {
   expect(seen).toBeGreaterThan(0)
 })
 
-// The listing and the start agree: an adapter called startable has a start path, and one that is
-// not has none.
-test("TestStartableAdaptersHaveARunner", () => {
-  const source = ["service.ts", "llm.ts"]
-    .map((f) => fs.readFileSync(join(import.meta.dir, "../../src/runtime", f), "utf8"))
-    .join("\n")
-  for (const a of ADAPTERS) {
-    const has = source.includes(`case "${a}"`) || source.includes(`adapter === "${a}"`)
-    expect([a, has]).toEqual([a, startable(a)])
-  }
-})
-
 /** A program that writes the environment it was given to a file. */
 const envDumper = () => {
   const dir = tempDir()
@@ -141,13 +126,13 @@ const checkEnvDump = (out: string) => {
   expect(b).toContain("ENV_DUMP=")
 }
 
-test("TestAskingABackendsProgramKeepsCredentialsBack: the image contract", async () => {
+test("asking a backend program keeps credentials back: the image contract", async () => {
   const { bin, out, env } = envDumper()
   await withEnv(env, async () => void requireSdGPUContract(bin))
   checkEnvDump(out)
 })
 
-test("TestAskingABackendsProgramKeepsCredentialsBack: a flag in the help", async () => {
+test("asking a backend program keeps credentials back: a flag in the help", async () => {
   const { bin, out, env } = envDumper()
   await withEnv(env, async () => void hasFlag(bin, "--anything"))
   checkEnvDump(out)

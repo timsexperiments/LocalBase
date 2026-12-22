@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * Lockout and authority rules for access management (internal/auth/guard.go, authority.go). Whoever
+ * Lockout and authority rules for access management. Whoever
  * makes a change, the API refuses one that would leave the caller without access:manage, disable or
  * forget the caller's own record, or leave no identity able to manage access; and nobody may change
  * roles, bindings, people or sign-in beyond the permissions they hold. `local-base access` on the host
@@ -260,7 +260,7 @@ export class Guard {
     })
   }
 
-  // --- authority (authority.go) ------------------------------------------------------------
+  // --- authority
 
   /** Everything a sign-in could resolve to: every role, and the provider-wide permissions. */
   private signInReach(): Array<string> {
@@ -340,7 +340,7 @@ export class Guard {
     return needs(holds, want, refusedPolicy)
   }
 
-  // --- issuers (issuers.go) ----------------------------------------------------------------
+  // --- issuers
 
   /**
    * Refuses a new email or domain binding on a provider that isn't configured. One that is already

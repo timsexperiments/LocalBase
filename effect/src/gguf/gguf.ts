@@ -1,13 +1,12 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * GGUF header reading (internal/gguf): only the keys that size the KV cache,
- * the capability keys, and the tensor table, never tensor data. The same
- * bounds as Go against corrupt or hostile headers: total work, kept bytes,
- * skipped bytes, no arrays of arrays, and a stack that never grows with input.
+ * GGUF header reading: only the keys that size the KV cache, the capability keys, and the tensor
+ * table, never tensor data. Corrupt or hostile headers are bounded: total work, kept bytes, skipped
+ * bytes, no arrays of arrays, and a stack that never grows with input.
  *
- * The parser is plain synchronous TypeScript over a {@link ByteSource}; the
- * file readers return `T | GgufError`, and `Effect` wrappers sit at the end.
+ * The parser is synchronous over a {@link ByteSource}; the file readers return `T | GgufError`, and
+ * `Effect` wrappers sit at the end.
  */
 import { Data, Effect } from "effect"
 import { closeSync, fstatSync, openSync, readSync } from "node:fs"
@@ -127,13 +126,13 @@ export interface TensorInfo {
   readonly type: number
 }
 
-/** A header that cannot be read. `nestedArray` is Go's `ErrNestedArray`: the file is not a model. */
+/** A header that cannot be read. `nestedArray` marks a file that is not a model. */
 export class GgufError extends Data.TaggedError("GgufError")<{
   readonly message: string
   readonly nestedArray: boolean
 }> {}
 
-/** Go's `ErrNestedArray` message. */
+/** The message for an array of arrays. */
 export const NESTED_ARRAY_MESSAGE = "GGUF arrays of arrays are not allowed"
 
 const fail = (message: string): never => {
@@ -208,9 +207,8 @@ const BUFFER_SIZE = 1 << 20
 const decoder = new TextDecoder("utf-8", { ignoreBOM: true })
 
 /**
- * How a kept GGUF string becomes text: UTF-8, invalid bytes as U+FFFD, and a
- * leading BOM kept (Go keeps every byte). Anything compared with these strings
- * (the placement check's log names) is decoded the same way.
+ * How a kept GGUF string becomes text: UTF-8, invalid bytes as U+FFFD, and a leading BOM kept.
+ * Anything compared with these strings (the placement check's log names) is decoded the same way.
  */
 export const decodeString = (b: Uint8Array): string => decoder.decode(b)
 
@@ -251,7 +249,7 @@ class Reader {
     return out
   }
 
-  /** A u32 from whatever bytes arrived, zero-padded (Go's ignored-error read). */
+  /** A u32 from whatever bytes arrived, zero-padded. */
   u32Lenient(): number {
     const out = new Uint8Array(4)
     this.readInto(out)
@@ -475,7 +473,7 @@ export const parseHeader = (
     return { values, tensors }
   })
 
-/** Go's syscall.Errno text for the errors a file open, read or stat can give (same on Linux and macOS). */
+/** The text for the errors a file open, read or stat can give (same on Linux and macOS). */
 const errnoCommon: Readonly<Record<string, string>> = {
   ENOENT: "no such file or directory",
   EACCES: "permission denied",
@@ -500,7 +498,7 @@ const errnoCommon: Readonly<Record<string, string>> = {
   ENOTSUP: "operation not supported"
 }
 
-/** The Errno texts that differ between Go's darwin and linux tables. */
+/** The errno texts that differ between macOS and Linux. */
 const errnoPlatform: Readonly<Record<string, string>> =
   process.platform === "darwin"
     ? {
@@ -524,7 +522,7 @@ const errnoPlatform: Readonly<Record<string, string>> =
 
 const errnoText: Readonly<Record<string, string>> = { ...errnoCommon, ...errnoPlatform }
 
-/** Go's *PathError text: "open /p: no such file or directory". */
+/** A file error's text: "open /p: no such file or directory". */
 export const pathError = (op: string, path: string, e: unknown): GgufError => {
   const code = typeof e === "object" && e !== null && "code" in e ? String(e.code) : ""
   const text = errnoText[code] ?? (e instanceof Error ? e.message : String(e))
@@ -881,12 +879,12 @@ export const readTensorTable = Effect.fn("gguf.readTensorTable")(function* (path
   return r
 })
 
-/** {@link readGeometrySync} as an Effect: undefined on any failure, like Go. */
+/** {@link readGeometrySync} as an Effect: undefined on any failure. */
 export const readGeometry = Effect.fn("gguf.readGeometry")(function* (path: string) {
   return readGeometrySync(path)
 })
 
-/** {@link readCapabilityHeaderSync} as an Effect: undefined on any failure, like Go. */
+/** {@link readCapabilityHeaderSync} as an Effect: undefined on any failure. */
 export const readCapabilityHeader = Effect.fn("gguf.readCapabilityHeader")(function* (path: string) {
   return readCapabilityHeaderSync(path)
 })

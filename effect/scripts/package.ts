@@ -175,8 +175,7 @@ export async function packageBuilds(flags: string[], commit: string, run: (cmd: 
       if (
         data.commit !== commit ||
         data.version !== Version ||
-        data.goVersion !== "bun" + Bun.version ||
-        data.modified ||
+        data.runtime !== "bun" + Bun.version ||
         data.date === "unknown"
       )
         throw Error("Wrong packaged revision")

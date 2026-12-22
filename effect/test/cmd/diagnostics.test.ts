@@ -1,7 +1,5 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// cmd/localbase: diagnostics_archive_test.go, diagnostics_refused_test.go, diagnostics_fit_host_test.go and
-// busy_test.go's TestDiagnosticsReportsWhatItCouldNotRead. Bundles are read with unzip(1), as
 // test/diagnostics does.
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
@@ -33,7 +31,7 @@ const bundlePath = (): string => {
   return join(dir, "bundle.zip")
 }
 
-/** Go's sizedHost: a unified computer of gib GiB, all of it free. */
+/** a unified computer of gib GiB, all of it free. */
 const sizedHost = (gib: number): HostProvider => ({
   topology: () => ({ unified: true, systemCapacity: gib * GIB, gpuWorkingSetBytes: gib * GIB }),
   snapshot: Effect.succeed({ available: gib * GIB, pressure: "normal" })
@@ -43,8 +41,8 @@ const voiceRow = (st: Store.Store, id: string) =>
   st.sql`INSERT INTO tts_custom_voices (id, name, name_key, sha256, size_bytes, duration_ms, created_at, created_by, consent_statement, consent_attested_at)
     VALUES (${"voice_" + id}, ${"Name " + id}, ${"name " + id}, ${id.repeat(64)}, 1000, 5000, '2026-01-01T00:00:00.000Z', 'cli', 'I consent.', '2026-01-01T00:00:00.000Z')`
 
-describe("diagnostics_archive_test.go", () => {
-  test("TestDiagnosticsCountsCustomVoices", async () => {
+describe("diagnostics archive", () => {
+  test("diagnostics counts custom voices", async () => {
     const dir = await configuredRoot(box.path())
     const count = async () => {
       const bundle = bundlePath()
@@ -66,10 +64,10 @@ describe("diagnostics_archive_test.go", () => {
   }, 60_000)
 })
 
-describe("diagnostics_refused_test.go", () => {
+describe("diagnostics refused", () => {
   // A root that can't be opened still gets a bundle, and it says the database was unreadable. The reason
   // goes only to the person running it: bundles get shared, and the reason holds a path.
-  test("TestDiagnosticsOnARefusedRootSaysSoAndKeepsTheReasonOut", async () => {
+  test("diagnostics on a refused root says so and keeps the reason out", async () => {
     const dir = await configuredRoot(join(box.path(), "..", "private-root-name"))
     // A root that stopped cleanly has no -wal of its own, so this one is refused.
     writeFileSync(join(dir, "local-base.db-wal"), new Uint8Array(4096).fill(7), { mode: 0o600 })
@@ -96,10 +94,10 @@ describe("diagnostics_refused_test.go", () => {
   }, 60_000)
 })
 
-describe("diagnostics_fit_host_test.go", () => {
+describe("diagnostics fit host", () => {
   // The bundle judges the models' fit against the command's host, as models list and show do. Two hosts
   // no machine is both of, 1 GiB and 512 GiB, give the bundle two different figures and verdicts.
-  test("TestDiagnosticsJudgesFitOnTheCommandsHost", async () => {
+  test("diagnostics judges fit on the commands host", async () => {
     const dir = await configuredRoot(box.path())
     interface ModelMemory {
       readonly id: string
@@ -132,8 +130,8 @@ describe("diagnostics_fit_host_test.go", () => {
   }, 60_000)
 })
 
-describe("busy_test.go (diagnostics)", () => {
-  test("TestDiagnosticsReportsWhatItCouldNotRead", async () => {
+describe("busy (diagnostics)", () => {
+  test("diagnostics reports what it could not read", async () => {
     const dir = box.path()
     const r = await run(root.init(dir))
     writeFileSync(r.db, "this is not a database, and is long enough to be read as one", { mode: 0o600 })
@@ -147,7 +145,7 @@ describe("busy_test.go (diagnostics)", () => {
   })
 })
 
-/** Go's json.MarshalIndent of a decoded map: keys sorted, and <, > and & escaped. */
+/** Indented JSON with keys sorted, and <, > and & escaped. */
 const goIndent = (v: unknown): string => {
   const sorted = (x: unknown): unknown => {
     if (Array.isArray(x)) return x.map(sorted)
@@ -166,10 +164,10 @@ const goIndent = (v: unknown): string => {
     .replaceAll("&", "\\u0026")
 }
 
-describe("diagnostics_golden_test.go", () => {
-  // A bundle from a configured root, with a broken catalog entry, a custom voice and a peak seen for the
-  // active LLM, is Go's golden one, with what depends on the computer masked.
-  test("TestDiagnosticsGolden", async () => {
+describe("diagnostics golden", () => {
+  // The bundle's content with an active LLM matches the golden file, with what depends on the
+  // computer masked.
+  test("diagnostics golden", async () => {
     const names = [
       ...OTEL_ENVIRONMENT_NAMES,
       "LOCALBASE_CATALOG_FEED_URL",
@@ -269,10 +267,9 @@ describe("diagnostics_golden_test.go", () => {
   }, 60_000)
 })
 
-describe("runs_privacy_test.go", () => {
-  // A run's checkpoint holds what a model wrote, and a bundle gets shared: none of it goes in. (Go's test
-  // also reads the repository's shell tools, which aren't this build's; that half isn't ported.)
-  test("TestRunCheckpointsStayOutOfBundles", async () => {
+describe("runs privacy", () => {
+  // A run's checkpoint holds what a model wrote, and a bundle gets shared: none of it goes in.
+  test("run checkpoints stay out of bundles", async () => {
     const dir = await configuredRoot(box.path())
     const secret = "runOutputSecret55"
     mkdirSync(join(dir, "runs"), { recursive: true, mode: 0o700 })

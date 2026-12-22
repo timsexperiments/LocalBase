@@ -1,6 +1,5 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** internal/backends/backends_test.go. */
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
 import * as fs from "node:fs"
@@ -304,7 +303,7 @@ test("built-ins load", () => {
   for (const d of reg.all()) expect(d.builtIn).toBe(true)
   expect(B.compareVersions("b11671", "b10419")).toBeGreaterThan(0)
   expect(B.compareVersions("v1.2.10", "v1.2.9")).toBeGreaterThan(0)
-  // Every file Go embeds is embedded here too.
+  // Every definition file is embedded too.
   const files = fs
     .readdirSync(join(REPO, "internal/backends/builtin"))
     .filter((n) => n.endsWith(".json"))
@@ -448,7 +447,7 @@ test("an adapter with no runner is incompatible", () => {
   expect(f.reasons[0]?.code).toBe(B.CODE_NO_RUNNER)
 })
 
-// Go's os.Remove falls back to rmdir: an empty directory in a definition's place goes too.
+// An empty directory in a definition's place goes too.
 test("remove takes an empty directory as os.Remove does", async () => {
   const root = tempDir()
   const path = join(root, "backends.d", "stray.json")

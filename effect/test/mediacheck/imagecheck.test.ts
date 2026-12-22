@@ -1,10 +1,9 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** Port of internal/mediacheck/imagecheck_test.go. */
 import { describe, expect, test } from "bun:test"
 import { deflateSync } from "node:zlib"
 import { imageMimeFromMagic, PNG_SIGNATURE, validateJPEG, validatePNG } from "../../src/mediacheck/imagecheck.ts"
-import { GRAY16_3x9, GRAY_JPEG_9x4, PALETTED_5x5, RGBA_7x3 } from "./goimages.ts"
+import { GRAY16_3x9, GRAY_JPEG_9x4, PALETTED_5x5, RGBA_7x3 } from "./images.ts"
 
 const b64 = (s: string) => new Uint8Array(Buffer.from(s, "base64"))
 const concat = (...parts: ReadonlyArray<Uint8Array>) => new Uint8Array(Buffer.concat(parts))
@@ -62,6 +61,12 @@ describe("validatePNG", () => {
 
   test("reports dimensions", () => {
     expect(validatePNG(b64(RGBA_7x3))).toEqual({ width: 7, height: 3 })
+  })
+
+  test("accepts transparency before the data only", () => {
+    const trns = bytes(0, 0, 0, 2, "tRNS", 0, 0, 0, 0, 0, 0)
+    expect(validatePNG(rawPNG(2, 1, 8, 0, 0, [0, 1, 2], trns))).toBeDefined()
+    expect(validatePNG(rawPNG(2, 1, 8, 6, 0, new Uint8Array(9), trns))).toBeUndefined()
   })
 
   const good = rawPNG(2, 1, 8, 0, 0, [0, 1, 2])

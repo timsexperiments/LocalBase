@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * Nobody hands out more than they hold (internal/auth/authority.go, DESIGN §13.6, item 5a). A caller
+ * Nobody hands out more than they hold. A caller
  * may grant only permissions it has, may act only on a key whose permissions are all its own, and a key
  * may not give anything a longer life than it has itself. `local-base keys` on the host is not bound by
  * this: having the machine is the authority behind everything here. The access-management checks are

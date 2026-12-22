@@ -1,15 +1,13 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * The management routes' own error shape and bodies (internal/gateway/httpx/management.go):
- * `{"error":{"code","message"}}`, never stored, with a message from a fixed list.
- */
+/** The management routes' own error shape, `{"error":{"code","message"}}`, never stored. */
 import { Data, Effect } from "effect"
 import { HttpServerRequest, HttpServerResponse } from "effect/http"
 import { DecodeError, decodeFields, decodeFirst, type FieldKind } from "../../auth/decode.ts"
-import { jsonText } from "./errors.ts"
+import { json } from "./errors.ts"
 import { tooDeep, utf8Text } from "./encode.ts"
 import { readBounded } from "./json.ts"
+import { isObject } from "../../shared/guards.ts"
 
 export const MANAGEMENT_MESSAGES: Readonly<Record<string, string>> = {
   invalid_api_key: "Authentication is required.",
@@ -32,36 +30,25 @@ export const MANAGEMENT_MESSAGES: Readonly<Record<string, string>> = {
   policy_revision_conflict: "The browser access policy changed. Refresh it and try again."
 }
 
-/**
- * NoStore: v as JSON with status, never stored. Takes any extra headers the route sets.
- */
+/** JSON that is never stored. */
 export const noStore = (
   status: number,
   v: unknown,
   headers: Readonly<Record<string, string>> = {}
-): HttpServerResponse.HttpServerResponse =>
-  HttpServerResponse.text(jsonText(v), {
-    status,
-    headers: { ...headers, "cache-control": "no-store" },
-    contentType: "application/json"
-  })
+): HttpServerResponse.HttpServerResponse => json(status, v, { ...headers, "cache-control": "no-store" })
 
-/**
- * ManagementErrorMessage: a management error with the caller's own message, for a code whose words
- * depend on what happened (email_delivery_unreadable carries LoadEmail's).
- */
+/** A management error with the caller's own message. */
 export const managementErrorMessage = (status: number, code: string, message: string) =>
-  // A map[string]string: Go writes its keys sorted, which "code", "message" already are.
   noStore(status, { error: { code, message } })
 
-/** ManagementError: a management route's error, with the message the list gives its code. */
+/** A management error with the message {@link MANAGEMENT_MESSAGES} gives its code. */
 export const managementError = (status: number, code: string) =>
   managementErrorMessage(status, code, MANAGEMENT_MESSAGES[code] ?? "")
 
 /** The most a management request's body may hold. */
 export const MAX_MANAGEMENT_BODY = 64 * 1024
 
-/** json.Valid: the text is exactly one JSON value, nested no deeper than Go allows. */
+/** The text is exactly one JSON value, within the nesting limit. */
 export const validJSON = (text: string): boolean => {
   if (tooDeep(text)) return false
   try {
@@ -78,18 +65,13 @@ export class ManagementBodyError extends Data.TaggedError("ManagementBodyError")
   readonly code: "validation_failed" | "payload_too_large" | "request_aborted"
 }> {}
 
-/** The answer Go's ReadManagement writes for a refused body: ManagementError with its status and code. */
 export const managementFailureResponse = (e: ManagementBodyError): HttpServerResponse.HttpServerResponse =>
   managementError(e.status, e.code)
 
 const tooLarge = () => new ManagementBodyError({ status: 413, code: "payload_too_large" })
 const invalid = () => new ManagementBodyError({ status: 400, code: "validation_failed" })
 
-/**
- * ReadManagement: the request's body, which must be valid JSON within MAX_MANAGEMENT_BODY. When it
- * isn't, it fails with 413 payload_too_large, 499 request_aborted (the client went away) or 400
- * validation_failed; managementFailureResponse is the answer.
- */
+/** The request's body: valid JSON within {@link MAX_MANAGEMENT_BODY}. */
 export const readManagement: Effect.Effect<string, ManagementBodyError, HttpServerRequest.HttpServerRequest> =
   Effect.gen(function* () {
     const request = yield* HttpServerRequest.HttpServerRequest
@@ -106,9 +88,8 @@ export const readManagement: Effect.Effect<string, ManagementBodyError, HttpServ
   })
 
 /**
- * StrictDecode: the body's first JSON value read into the named fields as Go reads it into a struct
- * with DisallowUnknownFields (names matched exactly, else case-insensitively; an unknown one, or a
- * value of the wrong type, fails; null leaves a field out). undefined where Go's Decode fails.
+ * The body's first JSON value read into the named fields: an unknown field or a wrong type fails,
+ * null leaves a field out. undefined when it fails.
  */
 export const strictDecode = (
   text: string,
@@ -123,10 +104,7 @@ export const strictDecode = (
   }
 }
 
-/**
- * OnlyFields: a JSON object whose members other than "action" are all in fields and none is null
- * (zod's strict, non-nullable objects).
- */
+/** A JSON object whose members other than "action" are all in fields and none is null. */
 export const onlyFields = (text: string, ...fields: ReadonlyArray<string>): boolean => {
   let m: unknown
   if (tooDeep(text)) return false
@@ -135,9 +113,7 @@ export const onlyFields = (text: string, ...fields: ReadonlyArray<string>): bool
   } catch {
     return false
   }
-  // json.Unmarshal into a map: null leaves it nil, with no members; anything else but an object fails.
-  if (m === null) return true
-  if (typeof m !== "object" || Array.isArray(m)) return false
+  if (!isObject(m)) return false
   for (const [k, v] of Object.entries(m)) {
     if (k !== "action" && (!fields.includes(k) || v === null)) return false
   }

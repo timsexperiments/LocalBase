@@ -1,6 +1,5 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// cmd/localbase: connect_audit_test.go, connect_context_test.go and connect_candidates_golden_test.go.
 import { describe, expect, test } from "bun:test"
 import { Effect, Result } from "effect"
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
@@ -17,16 +16,13 @@ import type { HostProvider } from "../../src/memory/host.ts"
 import * as Store from "../../src/store/store.ts"
 import { writeMoEGGUF } from "../placement/placementtest.ts"
 import * as lab from "./lab.ts"
-import { configuredRoot, roomyHost, run, runApp, sandbox } from "./harness.ts"
+import { configuredRoot, roomyHost, run, runApp, sandbox, auditLog } from "./harness.ts"
 
 const box = sandbox()
 
 /** The api-key create records, with their message among the attributes. */
 const keyCreatedLines = (dir: string): Array<Record<string, unknown>> =>
-  readFileSync(join(dir, "logs", "audit.jsonl"), "utf8")
-    .split("\n")
-    .filter((l) => l !== "")
-    .map((l) => JSON.parse(l) as { eventName: string; message: string; attributes: Record<string, unknown> }) // a record
+  auditLog(dir)
     .filter((ev) => ev.eventName === "audit.api-key-changed" && ev.attributes["action"] === "create")
     .map((ev) => ({ ...ev.attributes, message: ev.message }))
 
@@ -34,10 +30,10 @@ const keyCreatedLines = (dir: string): Array<Record<string, unknown>> =>
 const data = (out: string): Record<string, unknown> =>
   (JSON.parse(out.slice(out.indexOf("{")).split("\n")[0] ?? "") as { data: Record<string, unknown> }).data // the envelope
 
-describe("connect_audit_test.go", () => {
+describe("connect audit", () => {
   // connect --create-key logs the key it creates in the line keys create writes for the same key: the same
   // message and attributes, its actor_id and its scopes among them. Only the key's id differs.
-  test("TestConnectLogsTheKeyItCreatesAsKeysCreateDoes", async () => {
+  test("connect logs the key it creates as keys create does", async () => {
     const dir = await configuredRoot(box.path())
     expect((await runApp(["--root", dir, "--json", "connect", "curl", "--create-key"])).code).toBe(0)
     const made = await runApp([
@@ -64,10 +60,10 @@ describe("connect_audit_test.go", () => {
   })
 })
 
-describe("connect_context_test.go", () => {
+describe("connect context", () => {
   // With no gateway running, connect plans an imported chat model through the library, as the page does,
   // and gives its real context.
-  test("TestConnectGivesAnImportedModelsContext", async () => {
+  test("connect gives an imported models context", async () => {
     const host = roomyHost()
     const tmp = box.path("tmp")
     mkdirSync(tmp, { recursive: true })
@@ -187,12 +183,12 @@ describe("connect presets", () => {
   }, 60_000)
 })
 
-describe("connect_candidates_golden_test.go", () => {
+describe("connect candidates golden", () => {
   // connect's installed chat models and its default, on the same root as web's candidates golden: two
   // user catalog LLMs (tiny-chat with its file, zero-chat with its one file at 0 bytes and no expected
   // size), a built-in one not installed, and three imports (one with its file, one without, one with
   // tiny-chat's id). No gateway runs, so the default is the active model.
-  test("TestConnectCandidatesGolden", async () => {
+  test("connect candidates golden", async () => {
     const host = roomyHost()
     const dir = await configuredRoot(box.path(), host)
     const builtIn = JSON.parse(
@@ -257,10 +253,10 @@ describe("connect_candidates_golden_test.go", () => {
   }, 60_000)
 })
 
-describe("connect_gateway_context_test.go", () => {
+describe("connect gateway context", () => {
   // With a gateway running, connect asks it for the model's context, and that is the gateway's answer,
   // not one the command line would come to alone.
-  test("TestConnectAsksTheRunningGatewayForTheContext", async () => {
+  test("connect asks the running gateway for the context", async () => {
     const g = await lab.start(box.path("lab"), { ctxSize: 4096 })
     try {
       const res = await fetch(`${g.base}/v1/models/${lab.CHAT_SMALL}`, {

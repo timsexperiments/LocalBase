@@ -1,17 +1,12 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * internal/memory: diagnostics_test.go. Replays the TS operations
- * (tools/golden/admission-diagnostics.ts): every refusal carries the same
- * runtime.memory-admission-rejected attributes as TS.
- */
+/** Every refusal carries the recorded runtime.memory-admission-rejected attributes. */
 import { expect, test } from "bun:test"
 import { Effect, Result } from "effect"
 import { join } from "node:path"
 import { AdmissionError, admissionAttributes } from "../../src/memory/admission.ts"
 import type { Reservation } from "../../src/memory/controller.ts"
 import { type Demand, GIB } from "../../src/memory/estimate.ts"
-import { REPO } from "../fixture.ts"
 import { controllerOf, failure, FakeHost, run, unsampled } from "./memorytest.ts"
 
 interface GoldenDemand {
@@ -29,11 +24,11 @@ interface Op {
   readonly releasing?: ReadonlyArray<string>
 }
 
-const golden = (await Bun.file(join(REPO, "internal/memory/testdata/admission-diagnostics.json")).json()) as {
+const recorded = (await Bun.file(join(import.meta.dir, "testdata/admission-diagnostics.json")).json()) as {
   readonly scenarios: Readonly<
     Record<string, { readonly ops: ReadonlyArray<Op>; readonly results: ReadonlyArray<unknown> }>
   >
-} // the checked-in golden's shape
+}
 
 const toDemand = (g: GoldenDemand | undefined): Demand => {
   const b = (v: number) => Math.round(v * GIB)
@@ -54,7 +49,7 @@ const attributeMap = (err: unknown): Record<string, unknown> => {
   return m
 }
 
-test.each(Object.entries(golden.scenarios))("%s (TestAdmissionDiagnosticsGolden)", async (_name, sc) => {
+test.each(Object.entries(recorded.scenarios))("%s", async (_name, sc) => {
   const h = new FakeHost({ unified: true, systemCapacity: 64 * GIB, gpuWorkingSetBytes: 48 * GIB }, 0)
   const c = controllerOf(unsampled(h))
   const reservations = new Map<string, Reservation>()

@@ -1,10 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * An install through model management (management.go startInstall, stopInstall, StopManagement) with
- * a stand-in for the download: accepted at once, progress, completion making a first chat model the
- * default, a cancel, a failure with its reason, and a shutdown recorded as an interruption.
- */
+/** An install through model management, from start to cancel or shutdown. */
 import { expect, test } from "bun:test"
 import { Deferred, Effect } from "effect"
 import * as fs from "node:fs"

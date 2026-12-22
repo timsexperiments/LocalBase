@@ -1,32 +1,21 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** What a restore refuses, and what a backup refuses (backup_test.go). */
-import { Database } from "bun:sqlite"
+/** What a restore refuses, and what a backup refuses. */
 import { beforeAll, describe, expect, test } from "bun:test"
-import { Effect } from "effect"
 import * as fs from "node:fs"
 import { join } from "node:path"
 import * as zlib from "node:zlib"
 import * as backup from "../../src/backup/backup.ts"
 import { stage } from "../../src/backup/backup.ts"
-import {
-  FORMER_LOG,
-  MAX_ENTRIES,
-  MAX_FILE_BYTES,
-  MAX_PATH_LENGTH,
-  MAX_TOTAL_BYTES,
-  maxBytesOf
-} from "../../src/backup/layout.ts"
+import { MAX_ENTRIES, MAX_FILE_BYTES, MAX_PATH_LENGTH, MAX_TOTAL_BYTES, maxBytesOf } from "../../src/backup/layout.ts"
 import { TYPE_CHAR, TYPE_REG, TYPE_SYMLINK } from "../../src/backup/tar.ts"
 import { writableByOthers } from "../../src/root/secure.ts"
-import * as Store from "../../src/store/store.ts"
-import { makeClient } from "../../src/store/sqlite.ts"
 import {
   cleanUpAfterAll,
-  create,
   editDB,
   type Entry,
   fail,
+  goodBackup,
   leftovers,
   manifestOf,
   newRoot,
@@ -34,7 +23,6 @@ import {
   pack,
   read,
   reseal,
-  restore,
   result,
   setManifest,
   tempDir,
@@ -67,11 +55,8 @@ const refusal = async (file: string, target = join(tempDir(), "target")) => text
 
 describe("what a restore refuses", () => {
   let good = ""
-  let goodBare = ""
   beforeAll(async () => {
-    const { r } = await newRoot(tempDir())
-    good = (await create(r, false)).output
-    goodBare = (await create(r, true)).output
+    good = await goodBackup()
   })
 
   const cases: Record<string, readonly [(e: Array<Entry>) => Array<Entry>, string]> = {
@@ -126,7 +111,7 @@ describe("what a restore refuses", () => {
       [
         ["a path out of the root", "../../escape"],
         ["an absolute path", "/etc/escape"],
-        ["a dotfile that isn't the adoption log", "catalog.d/.hidden"],
+        ["a dotfile", "catalog.d/.hidden"],
         ["a program in a catalog directory", "backends.d/run.sh"],
         ["a file not on the list", "bin/llama-server"]
       ].map(([name, path]) => [
@@ -144,7 +129,7 @@ describe("what a restore refuses", () => {
     "an entry outside files": [(e) => [...e, regular("elsewhere", "x")], "should not"],
     "a newer format": [
       (e) => {
-        setManifest(e, { ...manifestOf(e), format: "localbase.backup/v2" })
+        setManifest(e, { ...manifestOf(e), format: "localbase.backup/v3" })
         return e
       },
       "Upgrade LocalBase"
@@ -311,35 +296,6 @@ describe("what a restore refuses", () => {
         return e
       },
       "access policy"
-    ],
-    "a newer migration level": [
-      (e) => {
-        editDB(e, `INSERT INTO "__drizzle_migrations" (hash, created_at) VALUES ('future', 99999999999999)`)
-        return e
-      },
-      "newer LocalBase"
-    ],
-    "a newer Go schema": [
-      (e) => {
-        editDB(e, `UPDATE go_schema SET version = 99`)
-        return e
-      },
-      "newer LocalBase"
-    ],
-    // Go scans the version into an int, so text or a fraction there is a failed read, not a version.
-    "a Go schema version that is not a number": [
-      (e) => {
-        editDB(e, `UPDATE go_schema SET version = 'abc'`)
-        return e
-      },
-      "The database can't be read: "
-    ],
-    "a Go schema version with a fraction": [
-      (e) => {
-        editDB(e, `UPDATE go_schema SET version = 1.5`)
-        return e
-      },
-      "The database can't be read: "
     ]
   }
 
@@ -409,81 +365,6 @@ describe("what a restore refuses", () => {
     fs.symlinkSync(good, link)
     expect(await refusal(link)).toContain("link")
   })
-
-  test("a bad adoption log", async () => {
-    const e = await read(good)
-    named(e, FORMER_LOG, "not an id, this is a sentence\n")
-    reseal(e)
-    expect(await refusal(crafted(e))).toContain("not a list of ids")
-  })
-
-  for (const [name, stmt] of Object.entries({
-    "a trigger": `CREATE TRIGGER evil AFTER UPDATE ON auth_roles BEGIN INSERT INTO auth_users (id, status, created_at, updated_at) VALUES ('evil', 'active', 'x', 'x'); END`,
-    "a view": `CREATE VIEW evil AS SELECT * FROM api_keys`,
-    "an extra table": `CREATE TABLE evil (id TEXT)`,
-    "an extra column": `ALTER TABLE api_keys ADD COLUMN evil TEXT`,
-    "an extra index": `CREATE INDEX evil ON api_keys (name)`,
-    "a generated column": `ALTER TABLE api_keys ADD COLUMN evil TEXT GENERATED ALWAYS AS (name) VIRTUAL`,
-    "a trigger on SQLite's own table": `CREATE TRIGGER evil AFTER INSERT ON go_settings BEGIN DELETE FROM api_keys; END`
-  })) {
-    test(`a crafted schema: ${name}`, async () => {
-      const e = await read(good)
-      editDB(e, stmt)
-      const parent = tempDir()
-      const why = await refusal(crafted(e), join(parent, "target"))
-      expect(why).toContain("does not make")
-      expect(why).toContain("evil")
-      expect(leftovers(parent)).toEqual([])
-    })
-  }
-
-  // A table a migration makes must be there. A Go table may not be: those are added without raising a
-  // version, so a real backup from before one lacks it, and opening the database creates it.
-  test("a backup from before each Go table", async () => {
-    for (const table of Store.goTables()) {
-      const e = await read(goodBare)
-      editDB(e, `DROP TABLE ${table}`)
-      const target = join(tempDir(), "target")
-      await restore(crafted(e), target, false)
-      // (read-write: the system SQLite cannot open a database in write-ahead logging read-only with no -shm)
-      const db = new Database(join(target, "local-base.db"))
-      const present = db.query(`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?`).values(table)
-      db.close()
-      expect([table, present[0]?.[0]]).toEqual([table, 1])
-    }
-  })
-
-  for (const [name, stmt] of Object.entries({
-    "a table a migration makes": `DROP TABLE auth_role_permissions`,
-    "a column a migration makes": `ALTER TABLE api_keys DROP COLUMN revoked_at`
-  })) {
-    test(`a missing ${name}`, async () => {
-      const e = await read(goodBare)
-      editDB(e, stmt)
-      expect(await refusal(crafted(e))).toContain("is missing")
-    })
-  }
-
-  // A real older backup must not be refused: the check compares with what this build makes at the backup's
-  // own level, so every level has to pass, and migrate on open.
-  for (let level = 0; level <= Store.migrationCount(); level++) {
-    test(`migration level ${level} is accepted`, async () => {
-      const p = join(tempDir(), "older")
-      const db = new Database(p)
-      await ok(Effect.flatMap(makeClient(db, false), (sql) => Store.createSchemaAt(sql, level)))
-      db.close()
-      const body = new Uint8Array(fs.readFileSync(p))
-      const e: Array<Entry> = []
-      for (const x of await read(goodBare)) {
-        if (x.header.name === backup.FILES_PREFIX + "local-base.db") x.body = body
-        else if (x.header.name.startsWith(backup.FILES_PREFIX + "voices/")) continue // no row for it
-        e.push(x)
-      }
-      reseal(e)
-      const s = await ok(stage(crafted(e), join(tempDir(), "target"), false))
-      s.discard()
-    })
-  }
 })
 
 describe("what a backup refuses", () => {

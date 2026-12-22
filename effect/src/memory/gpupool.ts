@@ -1,10 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * The gpu:0 admission pool for discrete NVIDIA placement (internal/memory/gpupool.go): admit or
- * refuse against the free VRAM sampled now, minus the reserve and the reservations not yet
- * resident. It has no pressure states; the system pool keeps all of its safeguards.
- */
+/** The gpu:0 admission pool for discrete NVIDIA placement. */
 import { Effect } from "effect"
 import { type AdmissionError, admissionError } from "./admission.ts"
 import { spawner } from "./process.ts"

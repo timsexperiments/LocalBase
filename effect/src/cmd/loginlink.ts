@@ -1,9 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * `access login-link` and `access sessions` (cmd/localbase/loginlink.go). gatewayListen,
- * firstRunLoginLink and printLoginLink, which other commands use too, are in shared.ts.
- */
+/** `login-link` and the browser sessions it starts. */
 import { Effect } from "effect"
 import { loadAccess } from "../auth/access.ts"
 import {

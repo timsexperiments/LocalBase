@@ -1,26 +1,16 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * Setting a backup's keys and users against the root being replaced (internal/backup/restore_compare.go).
+ * Setting a backup's keys and users against the root being replaced.
  * These reads are of the root being replaced, where a failure must not look like finding nothing, which
  * would bring a revoked key back.
  */
+import { compareBytes } from "../shared/order.ts"
 import { Effect } from "effect"
 import type { SqlClient } from "effect/sql"
 import { DEFAULT_KEY_SCOPES } from "../auth/auth.ts"
 import * as Store from "../store/store.ts"
-import {
-  columnExists,
-  exec,
-  isBusy,
-  nullText,
-  openReadOnly,
-  retryBusy,
-  rows,
-  tableExists,
-  text,
-  withConn
-} from "./db.ts"
+import { exec, isBusy, nullText, openReadOnly, retryBusy, rows, text, withConn } from "./db.ts"
 import { messageOf, refuse, wrap } from "./errors.ts"
 import { returningBindings } from "./issuers.ts"
 import { type Options, targetReadDone } from "./options.ts"
@@ -29,14 +19,14 @@ import type { KeyChange, Report } from "./report.ts"
 
 /**
  * What a restore compares of a key: everything that decides what it can do, including the hash of its
- * secret. scopes is undefined on a root older than key permissions, which can't say what its keys may do.
+ * secret.
  */
 export interface ComparedKey {
   readonly name: string
   readonly prefix: string
   readonly hash: string
   readonly rotated: string
-  readonly scopes: string | undefined
+  readonly scopes: string
   readonly expires: string | undefined
   readonly revoked: string | undefined
 }
@@ -45,17 +35,15 @@ export interface ComparedKey {
 export const readComparedKeys = (sql: SqlClient.SqlClient) =>
   Effect.gen(function* () {
     const out = new Map<string, ComparedKey>()
-    if (!(yield* tableExists(sql, "api_keys"))) return out
-    const column = (yield* columnExists(sql, "api_keys", "scopes")) ? "scopes" : "NULL"
     for (const r of yield* rows(
       sql,
-      `SELECT id, name, prefix, key_hash, ${column}, last_rotated_at, expires_at, revoked_at FROM api_keys`
+      `SELECT id, name, prefix, key_hash, scopes, last_rotated_at, expires_at, revoked_at FROM api_keys`
     )) {
       out.set(text(r[0]), {
         name: text(r[1]),
         prefix: text(r[2]),
         hash: text(r[3]),
-        scopes: nullText(r[4]),
+        scopes: text(r[4]),
         rotated: text(r[5]),
         expires: nullText(r[6]),
         revoked: nullText(r[7])
@@ -84,7 +72,7 @@ export const differences = (k: ComparedKey, backed: ComparedKey): Array<string> 
   if (k.revoked !== undefined && backed.revoked === undefined) why.push(REVOKED_HERE)
   if (k.revoked === undefined && backed.revoked !== undefined) why.push("revoked in this backup and not on this root")
   if (k.hash !== backed.hash || k.prefix !== backed.prefix || k.rotated !== backed.rotated) why.push("rotated")
-  if (k.scopes !== undefined && k.scopes !== backed.scopes) why.push("permissions changed")
+  if (k.scopes !== backed.scopes) why.push("permissions changed")
   if (k.expires !== backed.expires) why.push("expiry changed")
   if (k.name !== backed.name) why.push("renamed")
   return why
@@ -99,7 +87,7 @@ export const broughtBackWords = (why: ReadonlyArray<string>): string => {
 
 /** A key's permissions. A list that doesn't read is shown as it stands, which is also more than making requests. */
 export const scopeList = (k: ComparedKey): Array<string> => {
-  const raw = k.scopes ?? ""
+  const raw = k.scopes
   try {
     const v: unknown = JSON.parse(raw)
     if (v === null) return []
@@ -110,8 +98,6 @@ export const scopeList = (k: ComparedKey): Array<string> => {
   return [raw]
 }
 
-const byBytes = (a: string, b: string): number => Buffer.compare(Buffer.from(a), Buffer.from(b))
-
 /**
  * What a key may do beyond what a new key gets. Anything else counts, so a permission added later, or one
  * only a file has heard of, is treated as the stronger kind.
@@ -119,7 +105,7 @@ const byBytes = (a: string, b: string): number => Buffer.compare(Buffer.from(a),
 export const beyondRequests = (k: ComparedKey): Array<string> =>
   scopeList(k)
     .filter((s) => !DEFAULT_KEY_SCOPES.includes(s))
-    .sort(byBytes)
+    .sort(compareBytes)
 
 /** What the report says a list of permissions comes to. */
 export const permissions = (scopes: ReadonlyArray<string>): string =>
@@ -194,7 +180,7 @@ export const activeKeys = (sql: SqlClient.SqlClient) =>
   })
 
 export const sortKeys = <A extends { readonly id: string }>(keys: Array<A>): Array<A> =>
-  keys.sort((a, b) => byBytes(a.id, b.id))
+  keys.sort((a, b) => compareBytes(a.id, b.id))
 
 export interface ComparedUser {
   readonly status: string
@@ -204,11 +190,7 @@ export interface ComparedUser {
 export const readComparedUsers = (sql: SqlClient.SqlClient) =>
   Effect.gen(function* () {
     const out = new Map<string, ComparedUser>()
-    if (!(yield* tableExists(sql, "auth_users"))) return out
-    const emails = yield* tableExists(sql, "auth_user_emails")
-    const query = emails
-      ? `SELECT u.id, u.status, COALESCE(e.email, '') FROM auth_users u LEFT JOIN auth_user_emails e ON e.user_id = u.id`
-      : `SELECT id, status, '' FROM auth_users`
+    const query = `SELECT u.id, u.status, COALESCE(e.email, '') FROM auth_users u LEFT JOIN auth_user_emails e ON e.user_id = u.id`
     for (const r of yield* rows(sql, query)) out.set(text(r[0]), { status: text(r[1]), email: text(r[2]) })
     return out
   })
@@ -272,9 +254,8 @@ export const compareWithTarget = (
   })
 
 /**
- * compareKeys sets the backup's keys against the root's, and says whether it could set all of them. A root
- * with none has nothing to compare, as a new root doesn't. A root older than key permissions can't say what
- * its keys may do.
+ * Sets the backup's keys against the root's, and says whether there was anything to set them against: a
+ * root with no keys has not, as a new root hasn't.
  */
 const compareKeys = (
   staged: SqlClient.SqlClient,
@@ -288,8 +269,6 @@ const compareKeys = (
       return false
     }
     const backed = yield* readComparedKeys(staged)
-    let compared = true
-    for (const k of now.values()) compared = compared && k.scopes !== undefined
     const named = new Set(bringBack)
     const used = new Set<string>()
     for (const [id, k] of backed) {
@@ -305,14 +284,6 @@ const compareKeys = (
         }
         continue
       }
-      // A root that can't say what its key may do can't vouch for what a file says it may.
-      if (was.scopes === undefined && k.revoked === undefined) {
-        const beyond = beyondRequests(k)
-        if (beyond.length > 0) {
-          yield* holdBack(staged, id, k, beyond, named, used, rep)
-          continue
-        }
-      }
       const why = differences(was, k)
       if (why.length === 0) continue
       if (named.has(id)) {
@@ -323,8 +294,8 @@ const compareKeys = (
       // What the root has wins, whole, so a key can't come back partly.
       yield* exec(
         staged,
-        `UPDATE api_keys SET name = ?, prefix = ?, key_hash = ?, scopes = COALESCE(?, scopes), last_rotated_at = ?, expires_at = ?, revoked_at = ? WHERE id = ?`,
-        [was.name, was.prefix, was.hash, was.scopes ?? null, was.rotated, was.expires ?? null, was.revoked ?? null, id]
+        `UPDATE api_keys SET name = ?, prefix = ?, key_hash = ?, scopes = ?, last_rotated_at = ?, expires_at = ?, revoked_at = ? WHERE id = ?`,
+        [was.name, was.prefix, was.hash, was.scopes, was.rotated, was.expires ?? null, was.revoked ?? null, id]
       )
       rep.keysKept.push({ id, name: was.name, why: why.join(", ") })
       if (was.revoked !== undefined && k.revoked === undefined) rep.revocationsKept++
@@ -333,5 +304,5 @@ const compareKeys = (
     for (const [id, k] of now) {
       if (!backed.has(id) && k.revoked === undefined) rep.keysLost.push({ id, name: k.name, why: "" })
     }
-    return compared
+    return true
   })

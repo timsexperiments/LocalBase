@@ -1,16 +1,15 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * The Hugging Face Hub client for `models add hf:`, `models search` and the admin UI's model
- * discovery (internal/hub; TS models/huggingface.ts and discovery.ts): search, classification, the
- * files an entry would pin, and generated user catalog entries. Only these commands talk to the
- * Hub; nothing on the request path does.
- *
- * This module is classify.go: licenses, pipelines, LoRA bases and what a repository likely is.
+ * What a Hub repository likely is: licenses, pipelines and LoRA bases. Only `models add hf:`,
+ * `models search` and the admin UI's model discovery talk to the Hub; nothing on the request path
+ * does.
  */
 
 /** The Hub's public origin, used in generated entries and links. Requests go to the client's endpoint. */
-export const PUBLIC_ENDPOINT = "https://huggingface.co"
+import { DEFAULT_HF_ENDPOINT } from "./settings.ts"
+
+export const PUBLIC_ENDPOINT = DEFAULT_HF_ENDPOINT
 
 /** The kinds `models add` can write an entry for. */
 export const ADDABLE_KINDS: ReadonlyArray<string> = ["llm", "stt", "image"]
@@ -230,10 +229,7 @@ export const isDecisionRepository = (tags: ReadonlyArray<string>, ggufArchitectu
     return l === "decision-model" || l === "systemone"
   }) || ggufArchitecture === "clef"
 
-/**
- * What LocalBase would run a repository as, in Go's JSON shape: kind null when it cannot;
- * pipeline and lora only when set.
- */
+/** What LocalBase would run a repository as: kind null when it cannot; pipeline and lora only when set. */
 export interface Likely {
   readonly kind: string | null
   readonly label: string

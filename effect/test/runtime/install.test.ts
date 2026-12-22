@@ -1,9 +1,5 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * internal/runtime runtime_install_test.go, install_lock_test.go, tar_links_test.go, misaki_test.go
- * ffmpeg_test.go and stall_test.go.
- */
 import { afterAll, describe, expect, test } from "bun:test"
 import { ConfigProvider, Effect, Exit, Fiber } from "effect"
 import { createHash } from "node:crypto"
@@ -11,11 +7,10 @@ import * as fs from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import * as zlib from "node:zlib"
-import { ensureBinary, executable, GO_MANIFEST, mergeMisaki, supportPath } from "../../src/runtime/binaries.ts"
+import { ensureBinary, executable, mergeMisaki, supportPath } from "../../src/runtime/binaries.ts"
 import { extractTarGz } from "../../src/runtime/archive.ts"
 import { fileExists } from "../../src/runtime/files.ts"
 import { ARCH } from "../../src/runtime/target.ts"
-import { REPO } from "../fixture.ts"
 
 // The test servers are local: no proxy may stand between. Bun keeps a proxy another test file set and
 // cleared, so 127.0.0.1 is named in NO_PROXY while these tests run.
@@ -47,7 +42,7 @@ interface TarEntry {
 
 const octal = (n: number, width: number) => n.toString(8).padStart(width - 1, "0") + "\0"
 
-/** A ustar .tar.gz of the entries, as Go's archive/tar writes them. */
+/** A ustar .tar.gz of the entries. */
 const tarGz = (entries: ReadonlyArray<TarEntry>): Uint8Array => {
   const blocks: Array<Uint8Array> = []
   for (const e of entries) {
@@ -82,7 +77,7 @@ const tarGz = (entries: ReadonlyArray<TarEntry>): Uint8Array => {
 const run = <A, E>(e: Effect.Effect<A, E>) => Effect.runPromise(e)
 const runExit = <A, E>(e: Effect.Effect<A, E>) => Effect.runPromise(Effect.exit(e))
 
-describe("TestEnsureBinaryInstallsPinnedRelease", () => {
+describe("ensure binary installs pinned release", () => {
   test("installs, verifies, reuses and repairs", async () => {
     const archive = tarGz([
       { name: "pkg/crispasr", body: "#!/bin/sh\n" },
@@ -151,7 +146,7 @@ describe("TestEnsureBinaryInstallsPinnedRelease", () => {
             }
           ]
         })
-      // The real pins win where the TS manifest has the family; crispasr is the Go build's alone.
+      // Managed pins win where they have the family; crispasr has only a build pin.
       const runtimes = join(tempDir(), "runtimes")
       const bad = await runExit(ensureBinary(runtimes, "crispasr", { fetchURL, manifest: manifest("0".repeat(64)) }))
       expect(Exit.isFailure(bad)).toBe(true)
@@ -182,7 +177,7 @@ describe("TestEnsureBinaryInstallsPinnedRelease", () => {
   })
 })
 
-test("TestAnInstallHoldsOnlyItsFamilyAndWaitingCanBeEnded", async () => {
+test("an install holds only its family and waiting can be ended", async () => {
   let releaseSlow: () => void = () => {}
   const slowGate = new Promise<void>((r) => (releaseSlow = r))
   const srv = Bun.serve({
@@ -225,7 +220,7 @@ test("TestAnInstallHoldsOnlyItsFamilyAndWaitingCanBeEnded", async () => {
     expect(Exit.isFailure(waited)).toBe(true)
     expect(Date.now() - began).toBeLessThan(1500)
     began = Date.now()
-    // tts-server is in the TS manifest on most platforms; the point is that it doesn't wait for crispasr.
+    // Installing tts-server does not wait for crispasr.
     await runExit(Effect.timeout(ensureBinary(runtimes, "tts-server", o), 1500))
     expect(Date.now() - began).toBeLessThan(1600)
     expect(first.pollUnsafe()).toBeUndefined()
@@ -236,7 +231,7 @@ test("TestAnInstallHoldsOnlyItsFamilyAndWaitingCanBeEnded", async () => {
   }
 })
 
-test("TestMergeMisaki", () => {
+test("the misaki files are merged into the package", () => {
   const dir = tempDir()
   fs.writeFileSync(
     join(dir, "g.json"),
@@ -246,22 +241,6 @@ test("TestMergeMisaki", () => {
   expect(mergeMisaki(join(dir, "g.json"), join(dir, "s.json"))).toBe(
     `{"1":"one","2":"two","10":{"DEFAULT":"x","NOUN":null},"b":"gold-b","a":"q\\"u\\\\o\\u0001te é","c":"silver-c"}\n`
   )
-})
-
-test("TestFFmpegPinsMatchTheManifest", () => {
-  const golden = JSON.parse(
-    fs.readFileSync(join(REPO, "internal/runtime/testdata/ffmpeg-pins.json"), "utf8")
-  ) as Array<{
-    platform: string
-    architecture: string
-    ffmpeg: unknown
-  }>
-  expect(golden.length).toBe(4)
-  for (const g of golden) {
-    const t = GO_MANIFEST.targets.find((x) => x.platform === g.platform && x.architecture === g.architecture)
-    expect(t).toBeDefined()
-    expect(t!.runtimes["ffmpeg"] as unknown).toEqual(g.ffmpeg)
-  }
 })
 
 /** Unpacks entries into a package directory that has a directory called outside beside it. */
@@ -277,7 +256,7 @@ const extracting = (entries: ReadonlyArray<TarEntry>) => {
 }
 
 describe("tar links", () => {
-  test("TestAPackageMayHoldItsOwnLinks", () => {
+  test("a package may hold its own links", () => {
     const { dir, err } = extracting([
       { name: "Versions/A/", dir: true },
       { name: "Versions/A/lib", body: "the library" },
@@ -309,14 +288,14 @@ describe("tar links", () => {
     ["a link whose target goes through a link", [{ name: "esc", link: "x/y/up/../../outside" }]]
   ]
   for (const [name, entries] of cases) {
-    test(`TestALinkCannotCarryAnEntryOutOfThePackage/${name}`, () => {
+    test(`a link cannot carry an entry out of the package: ${name}`, () => {
       const { outside, err } = extracting([...first, ...entries])
       expect(err).toBeDefined()
       expect(fs.readdirSync(outside)).toEqual([])
     })
   }
 
-  test("TestLinksAreJudgedFromWhereThePackageReallyIs", () => {
+  test("links are judged from where the package really is", () => {
     const parent = tempDir()
     fs.mkdirSync(join(parent, "real", "pkg"), { recursive: true })
     fs.symlinkSync("real", join(parent, "named"))
@@ -331,7 +310,7 @@ describe("tar links", () => {
     expect(extractTarGz(archive, join(parent, "named", "pkg"), 0)).toBeUndefined()
   })
 
-  test("TestACaseVariantCannotGoThroughALink", () => {
+  test("a case variant cannot go through a link", () => {
     const { outside } = extracting([
       ...first,
       { name: "X/Y/UP/q", link: "../../outside" },
@@ -340,17 +319,17 @@ describe("tar links", () => {
     expect(fs.readdirSync(outside)).toEqual([])
   })
 
-  test("TestALinkToThePackageItselfIsRefused", () => {
+  test("a link to the package itself is refused", () => {
     expect(extracting([...first, { name: "root", link: "x/y/up/.." }]).err).toBeDefined()
   })
 
-  test("TestLinksThatPlainlyLeaveAreRefused", () => {
+  test("links that plainly leave are refused", () => {
     for (const link of ["/etc", "..", "../outside", "a/../../outside"]) {
       expect(extracting([{ name: "esc", link }]).err).toBeDefined()
     }
   })
 
-  test("TestALoopOfLinksIsRefused", () => {
+  test("a loop of links is refused", () => {
     const { err } = extracting([
       { name: "a", link: "b" },
       { name: "b", link: "a" }
@@ -359,9 +338,8 @@ describe("tar links", () => {
   })
 })
 
-// stall_test.go TestRuntimeDownloadStallEnds: a runtime download that stalls after some bytes ends
-// under LOCALBASE_DOWNLOAD_IDLE_TIMEOUT_MS (fetchVerified, reached through ensureBinary).
-test("TestRuntimeDownloadStallEnds", async () => {
+// A runtime download that stalls after some bytes ends under LOCALBASE_DOWNLOAD_IDLE_TIMEOUT_MS.
+test("runtime download stall ends", async () => {
   let release = () => {}
   const released = new Promise<void>((r) => (release = r))
   const srv = Bun.serve({

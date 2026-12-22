@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** What a commit compares again once the person answers, and what stops it (commit_test.go). */
+/** What a commit compares again once the person answers, and what stops it. */
 import { Database } from "bun:sqlite"
 import { describe, expect, test } from "bun:test"
 import { Exit } from "effect"
@@ -315,8 +315,8 @@ describe("an undo", () => {
     expect(fs.existsSync(target)).toBe(false)
   })
 
-  // Go ignores what removing the staging directory says. A staging directory that won't go must not stop the
-  // undo before it removes the journal, or every later undo would stop there too and the root stay refused.
+  // A staging directory that won't go must not stop the undo before it removes the journal, or every later
+  // undo would stop there too and the root stay refused.
   test("finishes when the staging directory can't be removed", async () => {
     const { r } = await newRoot(tempDir())
     const s = await stageOver(r)

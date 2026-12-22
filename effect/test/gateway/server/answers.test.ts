@@ -1,10 +1,8 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * Smaller gateway_test.go companions: batch_overflow_test.go, embeddings_refusal_test.go,
- * noauth_principal_test.go, serve_requestid_test.go, instance_token_test.go, model_context_test.go,
- * model_route_permission_test.go, error_attrs_test.go, overrides_test.go, emergency_test.go,
- * fresh_root_test.go, stream_char_test.go and runs_e2e_test.go.
+ * What the gateway answers on smaller paths: refusals, principals, request ids, instance-token routes,
+ * overrides, emergencies and runs.
  */
 import { expect, test } from "bun:test"
 import { Effect, Exit, Scope } from "effect"
@@ -57,7 +55,7 @@ const post = async (g: Gateway, path: string, body: string) => {
 }
 
 // An input over llama-server's physical batch size is the client's to fix: 400
-// context_length_exceeded with the limit in words, not llama's raw 500 (DESIGN §13.6 item 7).
+// context_length_exceeded with the limit in words, not llama's raw 500.
 test("a batch overflow is a 400", async () => {
   const g = await newGateway({ fake: true, noAuth: true, host: new StepHost(50) })
   const q = `"questions":{"ok":{"type":"noul","instructions":"Is this a test?"}}`
@@ -183,7 +181,7 @@ test("no route compares the instance token itself", () => {
 })
 
 // connect asks the running gateway for a model's context: the figure /v1/models gives, to the
-// instance token only, and nothing for a model with no plan (model_context_test.go).
+// instance token only, and nothing for a model with no plan.
 test("the model context is behind the token", async () => {
   const g = await newGateway({ fake: true })
   const scope = await Effect.runPromise(Scope.make())
@@ -218,7 +216,7 @@ test("the model context is behind the token", async () => {
 })
 
 // Changing a model's placement or unloading it takes models:manage and nothing else; reading its
-// placement takes models:read (model_route_permission_test.go).
+// placement takes models:read.
 test("model routes ask for their own permission", async () => {
   const m = await newMatrix()
   const key = async (scope: string) => ({
@@ -243,7 +241,6 @@ test("model routes ask for their own permission", async () => {
 })
 
 // 4xx and 5xx http.request logs name the error envelope's type and code, never its message
-// (error_attrs_test.go).
 test("http.request logs name the error kind", async () => {
   const g = await newGateway({ fake: true, noAuth: true, host: new StepHost(50) })
   await post(
@@ -274,7 +271,7 @@ test("http.request logs name the error kind", async () => {
 })
 
 // A management change through the gateway keeps the running overrides: they reach what is published
-// to the runtimes and are never saved (overrides_test.go).
+// to the runtimes and are never saved.
 test("a management change through the gateway keeps the overrides", async () => {
   const override = "override-token" // a field the fake LLM doesn't use
   const g = await newGateway({
@@ -313,7 +310,7 @@ const waitRunning = async (g: Gateway) => {
 }
 
 // A request whose runtime is stopped because memory turned critical gets a clean 503
-// service_unavailable with Retry-After, not a truncated 200 or a 502 (emergency_test.go).
+// service_unavailable with Retry-After, not a truncated 200 or a 502.
 test("an emergency stop answers 503", async () => {
   process.env["FAKE_DELAY_MS"] = "2000" // the completion is in flight for 2 s
   try {
@@ -385,7 +382,7 @@ test("an emergency stop ends a stream", async () => {
 }, 30_000)
 
 // A configured default is not held until a request starts loading it, and it is held while it loads,
-// before the runtime is up: an install must not race a load (fresh_root_test.go).
+// before the runtime is up: an install must not race a load.
 test("held models", async () => {
   process.env["FAKE_STARTUP_MS"] = "800"
   try {
@@ -405,7 +402,7 @@ test("held models", async () => {
 })
 
 // Only a run's event stream gets the no-marker rule, only for GET: the wiring around
-// sameOriginStream, which an EventSource relies on (stream_char_test.go).
+// sameOriginStream, which an EventSource relies on.
 test("the run event stream rule", async () => {
   const origin = "https://lb.example.com"
   const name = "lb.example.com"
@@ -452,7 +449,7 @@ test("the run event stream rule", async () => {
 })
 
 // A run whose body can't fit in what runs may hold together is refused in the documented shape: a
-// run that has already failed, its reason, and the error a page shows (runs_e2e_test.go).
+// run that has already failed, its reason, and the error a page shows.
 test("a run refused for memory, end to end", async () => {
   const g = await newGateway({ fake: true, runsMemoryLimit: 1 }) // no body fits
   const key = await g.key(...PERMISSIONS)
@@ -469,8 +466,7 @@ test("a run refused for memory, end to end", async () => {
 })
 
 // A gateway stopped the way serve stops it, stopRuns and then close, ends; and close may be called
-// again (lifecycle_test.go). The janitor itself is a fiber of the gateway's scope, so it can't
-// outlive it: Go's goroutine check has nothing to find here.
+// again. The janitor is a fiber of the gateway's scope, so it can't outlive it.
 test("stopRuns then close, and close again", async () => {
   const g = await newGateway({ noAuth: true })
   const started = Date.now()

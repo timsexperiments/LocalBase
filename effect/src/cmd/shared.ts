@@ -1,9 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * Helpers this unit's commands use from Go files that belong to other command units: loginlink.go
- * (printLoginLink, firstRunLoginLink, gatewayListen) and access.go (noManagerWarning). Those units' commands use them from here.
- */
+/** Sign-in link and access-manager helpers several commands share. */
 import { Effect } from "effect"
 import { loadAccess } from "../auth/access.ts"
 import { LOCAL_LINK_TTL_MS } from "../auth/local.ts"
@@ -14,7 +11,7 @@ import { verifiedOwnerState } from "../service/status.ts"
 import { type Env, storeOf } from "./env.ts"
 import { joinHostPort } from "../shared/address.ts"
 
-/** The running gateway's address, else the configured one (Go's gatewayListen). */
+/** The running gateway's address, else the configured one. */
 export const gatewayListen = (e: Env): Effect.Effect<{ readonly addr: string; readonly running: boolean }> =>
   Effect.gen(function* () {
     const v = yield* Effect.result(verifiedOwnerState(e.root))

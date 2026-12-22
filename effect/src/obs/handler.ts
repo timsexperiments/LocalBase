@@ -1,10 +1,10 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * Schema-2 events from log records (the slog.Handler in internal/obs/jsonl.go). Well-known
+ * Schema-2 events from log records. Well-known
  * attributes map to top-level fields: event, category, component, runtime, request_id, error,
  * error_type, http (a group); everything else goes to `attributes`, redacted by key. The line is
- * what Go's json.Marshal writes for the same event: keys sorted, HTML characters escaped.
+ * sorted by key, with HTML characters escaped.
  */
 import {
   attribute,
@@ -52,9 +52,9 @@ export interface LogRecord {
   readonly trace?: { readonly traceId: string; readonly spanId: string } | undefined
 }
 
-/** Connects the handler to an exporter: Export receives every written event except local ones. */
+/** Connects the handler to an exporter, which receives every written event except local ones. */
 export interface Hooks {
-  export?: ((line: string) => void) | undefined
+  export?: ((event: Readonly<Record<string, unknown>>) => void) | undefined
 }
 
 const isPlainObject = (v: unknown): v is Record<string, unknown> => {
@@ -184,7 +184,7 @@ export class Handler {
     const line = marshalSorted(event)
     this.sink.writeLine(line + "\n")
     if (Sink.isAudit(String(event["eventName"]))) this.sink.writeAudit(line + "\n")
-    if (!localOnly) this.hooks.export?.(line)
+    if (!localOnly) this.hooks.export?.(event)
   }
 
   /** slog's Logger.Info and friends, for code that logs outside an Effect (the command line). */

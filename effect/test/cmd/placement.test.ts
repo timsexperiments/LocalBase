@@ -1,8 +1,5 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// cmd/localbase: placement_test.go, placement_pending_test.go, placement_refused_test.go,
-// placement_reserve_test.go, models_status_test.go's TestModelsPlacementCLI, import_sizes_test.go and
-// model_id_rule_test.go.
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
@@ -56,8 +53,8 @@ const field = (d: Record<string, unknown> | undefined, k: string, f: string): un
   return typeof v === "object" && v !== null ? (v as Record<string, unknown>)[f] : undefined // JSON
 }
 
-describe("placement_test.go", () => {
-  test("TestFitLineUsesAdmissionMath", () => {
+describe("placement", () => {
+  test("fit line uses admission math", () => {
     let got = fitLine(8_266_688_480, 16_759_390_208, 8_589_934_592)
     expect(got).toContain("Does not fit")
     expect(got).toContain("needs 7.7 GB")
@@ -67,8 +64,8 @@ describe("placement_test.go", () => {
   })
 })
 
-describe("models_status_test.go (placement)", () => {
-  test("TestModelsPlacementCLI", async () => {
+describe("models status (placement)", () => {
+  test("models placement CLI", async () => {
     const { dir, host } = await rootWithWeights()
     const placement = async (...args: Array<string>) => {
       const r = await runApp(["--root", dir, "--json", "models", "placement", MODEL, ...args], host)
@@ -107,8 +104,8 @@ describe("models_status_test.go (placement)", () => {
   }, 60_000)
 })
 
-describe("placement_refused_test.go", () => {
-  test("TestARefusedPlacementSavesNoContextSize", async () => {
+describe("placement refused", () => {
+  test("a refused placement saves no context size", async () => {
     const { dir, host } = await rootWithWeights()
     const contextSize = async () =>
       field(
@@ -142,8 +139,8 @@ describe("placement_refused_test.go", () => {
   }, 60_000)
 })
 
-describe("placement_pending_test.go", () => {
-  test("TestModelsPlacementTakesTheGatewaysPendingAnswer", async () => {
+describe("placement pending", () => {
+  test("models placement takes the gateways pending answer", async () => {
     const host = roomyHost()
     const dir = await configuredRoot(box.path(), host)
     for (const pending of [true, false]) {
@@ -196,8 +193,8 @@ describe("placement_pending_test.go", () => {
   }, 60_000)
 })
 
-describe("placement_reserve_test.go", () => {
-  test("TestPlacementLLMKeepsTheConfiguredReserve", async () => {
+describe("placement reserve", () => {
+  test("placement LLM keeps the configured reserve", async () => {
     const host = roomyHost()
     const dir = await configuredRoot(box.path(), host)
     const { got, want, none } = await run(
@@ -221,8 +218,8 @@ describe("placement_reserve_test.go", () => {
   }, 60_000)
 })
 
-describe("import_sizes_test.go", () => {
-  test("TestModelsImportSaysSizesInTheOneFormat", async () => {
+describe("import sizes", () => {
+  test("models import says sizes in the one format", async () => {
     const dir = await configuredRoot(box.path())
     const weights = join(dir, "..", "sizes-q4_k_m.gguf")
     writeMoEGGUF(weights, 3 * 2 ** 30 + 300 * 2 ** 20) // sparse: 3.29 GiB on paper
@@ -234,8 +231,8 @@ describe("import_sizes_test.go", () => {
   }, 60_000)
 })
 
-describe("model_id_rule_test.go", () => {
-  test("TestModelsAddIDIsTheOneRule", async () => {
+describe("model id rule", () => {
+  test("models add ID is the one rule", async () => {
     let asked = 0
     const hub = Bun.serve({
       hostname: "127.0.0.1",

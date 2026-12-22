@@ -1,10 +1,10 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * The effective catalog (internal/catalog/catalog.go): the built-in catalog, then the remote feed,
- * then user entries from `<root>/catalog.d/`, lowest first (TS composeCatalog). A new modelId adds a
- * model; an existing one is a shallow patch where each top-level key replaces the lower value whole.
- * Invalid entries are skipped and reported as diagnostics; they never stop startup.
+ * The effective catalog: the built-in catalog, then the remote feed, then user entries from
+ * `<root>/catalog.d/`, lowest first. A new modelId adds a model; an existing one is a shallow patch
+ * where each top-level key replaces the lower value whole. Invalid entries are skipped and reported
+ * as diagnostics; they never stop startup.
  */
 import { Data, Effect, Result } from "effect"
 import * as fs from "node:fs"
@@ -23,7 +23,6 @@ import { builtInEntries, formerEntriesRaw } from "./builtin.ts"
 import {
   artifactSource,
   decodeStrict,
-  describeDecodeError,
   hasCapability,
   LAUNCH_SHAPED,
   primary,
@@ -59,7 +58,7 @@ export interface UserFile {
   readonly data: unknown
 }
 
-/** The embedded catalog data does not decode: a build defect, as Go's LoadLayers error. */
+/** The embedded catalog data does not decode: a build defect. */
 export class CatalogLoadError extends Data.TaggedError("CatalogLoadError")<{ readonly message: string }> {}
 
 interface Parts {
@@ -123,7 +122,7 @@ export class Catalog {
     return this.#byId.get(id)
   }
 
-  /** The models in catalog order (Go's All). */
+  /** The models in catalog order. */
   all(): ReadonlyArray<Spec> {
     return this.#models
   }
@@ -222,15 +221,13 @@ interface Layered {
   readonly patched: ReadonlyArray<string>
 }
 
-/** Go's reflect.DeepEqual of two decoded JSON values. */
+/** Deep equality of two decoded JSON values. */
 const sameJson = (a: unknown, b: unknown): boolean => {
   if (a === undefined || b === undefined) return false
   return marshalSorted(a) === marshalSorted(b)
 }
 
-/**
- * The fields that pin each artifact's download, canonical and sorted (TS artifactPin).
- */
+/** The fields that pin each artifact's download, canonical and sorted. */
 const pinnedFiles = (raw: unknown): ReadonlyArray<string> | undefined => {
   if (!Array.isArray(raw) || !raw.every(isObject)) return undefined
   return raw
@@ -249,8 +246,7 @@ const pinnedFiles = (raw: unknown): ReadonlyArray<string> | undefined => {
 
 /**
  * A complete user spec for a built-in id that pins the built-in's repository, revision and files
- * exactly (a model added before it joined the built-in catalog). It is set aside so the built-in
- * entry applies as shipped (TS supersededByBuiltIn).
+ * exactly. It is set aside so the built-in entry applies as shipped.
  */
 const supersededByBuiltIn = (builtIn: JsonObject, user: JsonObject): boolean => {
   if (Result.isFailure(decodeStrict(user))) return false
@@ -394,7 +390,7 @@ export const composeLayers = (
     const decoded = decodeStrict(merged)
     if (Result.isFailure(decoded)) {
       const prefix = base !== undefined ? "The patched entry is invalid: " : "The entry is invalid: "
-      report(id, prefix + describeDecodeError(decoded.failure))
+      report(id, prefix + decoded.failure.message)
       continue
     }
     seen.set(id, path)
@@ -435,8 +431,8 @@ export const composeLayers = (
 
 // ---- the user layer
 
-/** Go's text for a failed system call: `op path: reason`. */
-export const goPathError = (op: string, path: string, e: unknown): string => {
+/** A failed system call's text: `op path: reason`. */
+export const pathError = (op: string, path: string, e: unknown): string => {
   const code = typeof e === "object" && e !== null && "code" in e && typeof e.code === "string" ? e.code : ""
   const reasons: Record<string, string> = {
     EACCES: "permission denied",
@@ -457,10 +453,7 @@ const errnoOf = (e: unknown) =>
 
 const MAX_USER_FILE = 1 << 20
 
-/**
- * catalog.d/*.json in name order (TS loadUserCatalogLayer); files it cannot use are reported, not
- * fatal.
- */
+/** catalog.d/*.json in name order; files it cannot use are reported, not fatal. */
 export const readUserLayer = (
   dir: string
 ): { readonly files: ReadonlyArray<UserFile>; readonly diagnostics: ReadonlyArray<Diagnostic> } => {
@@ -477,7 +470,7 @@ export const readUserLayer = (
           tier: "user",
           path: dir,
           modelId: "",
-          message: "The user catalog directory could not be read: " + goPathError("open", dir, e)
+          message: "The user catalog directory could not be read: " + pathError("open", dir, e)
         }
       ]
     }
@@ -492,7 +485,7 @@ export const readUserLayer = (
     try {
       st = fs.lstatSync(path)
     } catch (e) {
-      skip(path, `Skipped: unreadable (${goPathError("lstat", path, e)}).`)
+      skip(path, `Skipped: unreadable (${pathError("lstat", path, e)}).`)
       continue
     }
     if (!st.isFile()) {
@@ -507,7 +500,7 @@ export const readUserLayer = (
     try {
       bytes = fs.readFileSync(path)
     } catch (e) {
-      skip(path, `Skipped: unreadable (${goPathError("open", path, e)}).`)
+      skip(path, `Skipped: unreadable (${pathError("open", path, e)}).`)
       continue
     }
     const parsed = parseJson(bytes)
@@ -534,10 +527,14 @@ export const loadLayers = Effect.fn("catalog.loadLayers")(function* (userDir: st
 /** The built-in catalog and the user layer under userDir ("" for none). */
 export const load = (userDir: string) => loadLayers(userDir)
 
-/**
- * The built-in catalog plus every former entry as a user entry: an install that kept them all
- * after upgrading (TS keepFormerCatalogEntries, for tests whose fixtures are former entries).
- */
+/** A shipped entry that is no longer offered, for use as a pipeline template. */
+export const retiredSpec = (modelId: string): Spec | undefined => {
+  const raw = formerEntriesRaw().find((e) => e["modelId"] === modelId)
+  if (raw === undefined) return undefined
+  return Result.getOrUndefined(decodeStrict(raw))
+}
+
+/** The built-in catalog plus the entries no longer offered, as user entries (test fixtures). */
 export const loadWithFormer = Effect.fn("catalog.loadWithFormer")(function* () {
   const files = formerEntriesRaw().map((data, i) => ({ path: `/former/${i}.json`, data }))
   return yield* Effect.fromResult(composeLayers(files, [], undefined))

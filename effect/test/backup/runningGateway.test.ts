@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** What restore says about a gateway running on the root (running_gateway_test.go). */
+/** What restore says about a gateway running on the root. */
 import { describe, expect, test } from "bun:test"
 import { join } from "node:path"
 import { stage } from "../../src/backup/backup.ts"

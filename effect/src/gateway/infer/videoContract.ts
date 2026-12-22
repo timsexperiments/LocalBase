@@ -1,15 +1,21 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * The /v1/videos contract (internal/gateway/infer/video_contract.go, TS video/gateway-contract.ts):
- * the create request, its qualification against the model's catalog profile, and the job
- * projection.
+ * The /v1/videos contract: the create request, its qualification against the model's catalog
+ * profile, and the job projection.
  */
 import type { Spec } from "../../catalog/spec.ts"
 import { failureError } from "../../video/failure.ts"
 import type { Job } from "../../video/jobs.ts"
-import { Checker, expected, has, isObj, number, type Obj, trimFloat } from "./validate.ts"
-import { jsInt, MAX_BASE64_PNG_LENGTH, MAX_BASE64_WAV_LENGTH, num, validVideoInput } from "./videoInput.ts"
+import { Checker, expected, has, number, type Obj } from "./validate.ts"
+import {
+  decodeCanonicalBase64,
+  MAX_BASE64_PNG_LENGTH,
+  MAX_BASE64_WAV_LENGTH,
+  num,
+  validVideoInput
+} from "./videoInput.ts"
+import { isObject } from "../../shared/guards.ts"
 
 const videoStringAt = (c: Checker, obj: Obj, key: string, path: string, lo: number, hi: number, required: boolean) => {
   if (!has(obj, key)) {
@@ -31,22 +37,21 @@ const positiveInt = (c: Checker, obj: Obj, key: string) => {
   const f = number(v)
   if (f === undefined) return c.fail(key, expected("number", v, true))
   if (Number.isNaN(f)) return c.fail(key, "Invalid input: expected number, received NaN")
-  if (jsInt(v) === undefined) return c.fail(key, "Invalid input: expected int, received number")
+  if (!Number.isSafeInteger(f)) return c.fail(key, "Invalid input: expected int, received number")
   if (f <= 0) c.fail(key, "Too small: expected number to be >0")
 }
 
 const inlineMedia = (c: Checker, parent: Obj, path: string, key: string, format: string, maxLength: number) => {
   const v = parent[key]
-  if (!isObj(v)) return c.fail(path, expected("object", v, has(parent, key)))
+  if (!isObject(v)) return c.fail(path, expected("object", v, has(parent, key)))
   if (v["format"] !== format) c.fail(path + ".format", `Invalid input: expected "${format}"`)
   videoStringAt(c, v, "data", path + ".data", 1, maxLength, true)
   c.strict(v, path, "format", "data")
 }
 
-/** input (videoConditioningInputSchema). */
 const conditioning = (c: Checker, obj: Obj) => {
   const v = obj["input"]
-  if (!isObj(v)) return c.fail("input", expected("object", v, has(obj, "input")))
+  if (!isObject(v)) return c.fail("input", expected("object", v, has(obj, "input")))
   switch (v["kind"]) {
     case "text":
       return c.strict(v, "input", "kind")
@@ -62,10 +67,10 @@ const conditioning = (c: Checker, obj: Obj) => {
   }
 }
 
-/** validateVideoCreate checks a create request as videoCreateRequestSchema does, in its field order, then its refinement. */
+/** Checks a create request. */
 export const validateVideoCreate = (v: unknown): Checker => {
   const c = new Checker()
-  if (!isObj(v)) {
+  if (!isObject(v)) {
     c.fail("", expected("object", v, true))
     return c
   }
@@ -78,7 +83,7 @@ export const validateVideoCreate = (v: unknown): Checker => {
   c.strict(v, "", "model", "prompt", "negative_prompt", "width", "height", "frames", "fps", "input", "input_reference")
   if (c.ok() && has(v, "input_reference")) {
     const input = v["input"]
-    if (!isObj(input) || input["kind"] !== "text") {
+    if (!isObject(input) || input["kind"] !== "text") {
       c.fail("input_reference", "input_reference can only be combined with input.kind=text.")
     }
   }
@@ -87,7 +92,6 @@ export const validateVideoCreate = (v: unknown): Checker => {
 
 const PNG_PREFIX = "data:image/png;base64,"
 
-/** canonicalDataURLPayload is the TS /^data:image\/png;base64,([A-Za-z0-9+/]+=*)$/ match. */
 const canonicalDataURLPayload = (s: string): boolean => /^[A-Za-z0-9+/]+=*$/.test(s)
 
 const imageReferenceData = (ref: string): string =>
@@ -95,7 +99,7 @@ const imageReferenceData = (ref: string): string =>
     ? ref.slice(PNG_PREFIX.length)
     : ref
 
-/** qualifiedVideoInput maps a valid request to the native input when it matches the model's qualified profile exactly. */
+/** Maps a valid request to the native input when it matches the model's qualified profile exactly. */
 export const qualifiedVideoInput = (req: Obj, spec: Spec | undefined): Obj | undefined => {
   if (spec === undefined || spec.kind !== "video" || spec.videoRuntime === undefined) return undefined
   const rt = spec.videoRuntime
@@ -108,7 +112,7 @@ export const qualifiedVideoInput = (req: Obj, spec: Spec | undefined): Obj | und
   ) {
     return undefined
   }
-  const input = isObj(req["input"]) ? req["input"] : undefined
+  const input = isObject(req["input"]) ? req["input"] : undefined
   const kind = typeof input?.["kind"] === "string" ? input["kind"] : ""
   const hasRef = has(req, "input_reference")
   if (
@@ -149,28 +153,28 @@ export const qualifiedVideoInput = (req: Obj, spec: Spec | undefined): Obj | und
   return validVideoInput(candidate) ? candidate : undefined
 }
 
-/** videoProfileMismatchMessage names the accepted profile. */
+/** Names the accepted profile. */
 export const videoProfileMismatchMessage = (req: Obj, spec: Spec | undefined): string => {
   if (spec === undefined || spec.kind !== "video" || spec.videoRuntime === undefined) {
     return "This model does not support video generation."
   }
   const q = spec.videoRuntime.qualification
   const mode = spec.videoRuntime.mode
-  const input = isObj(req["input"]) ? req["input"] : undefined
+  const input = isObject(req["input"]) ? req["input"] : undefined
   const kind = typeof input?.["kind"] === "string" ? input["kind"] : ""
   const inputKind = mode === "s2v" ? "speech" : "text"
   const wrongInput = mode === "ti2v" ? kind !== "text" && kind !== "image" : kind !== inputKind
-  let got = `${trimFloat(num(req["width"]))}x${trimFloat(num(req["height"]))}`
+  let got = `${num(req["width"])}x${num(req["height"])}`
   const ref = req["input_reference"]
   if (typeof ref === "string" && ref !== "") {
     const encoded = ref.startsWith(PNG_PREFIX) ? ref.slice(PNG_PREFIX.length) : ref
-    const png = goStdBase64(encoded)
+    const png = decodeCanonicalBase64(encoded)
     if (png !== undefined && png.length >= 24) {
       const dv = new DataView(png.buffer, png.byteOffset, png.byteLength)
       got = `image ${dv.getUint32(16)}x${dv.getUint32(20)}`
     }
   }
-  let msg = `This local video model accepts exactly ${q.maxWidth}x${q.maxHeight} (width x height), ${q.maxFrames} frames at ${q.fps} fps; got ${got}, ${trimFloat(num(req["frames"]))} frames at ${trimFloat(num(req["fps"]))} fps.`
+  let msg = `This local video model accepts exactly ${q.maxWidth}x${q.maxHeight} (width x height), ${q.maxFrames} frames at ${q.fps} fps; got ${got}, ${num(req["frames"])} frames at ${num(req["fps"])} fps.`
   if (wrongInput) {
     msg +=
       mode === "ti2v"
@@ -180,15 +184,7 @@ export const videoProfileMismatchMessage = (req: Obj, spec: Spec | undefined): s
   return msg
 }
 
-/** base64.StdEncoding.DecodeString: padded base64 (\r and \n skipped), else undefined. */
-const goStdBase64 = (s: string): Uint8Array | undefined => {
-  const t = s.replace(/[\r\n]/g, "")
-  if (t.length % 4 !== 0 || !/^[A-Za-z0-9+/]*(?:={0,2})$/.test(t)) return undefined
-  if (/=[^=]/.test(t)) return undefined
-  return new Uint8Array(Buffer.from(t, "base64"))
-}
-
-/** projectVideoJob is the public job object (TS projectVideoJob). */
+/** The public job object. */
 export const projectVideoJob = (j: Job): Obj => {
   const out: Obj = {
     object: "localbase.video.job",
@@ -216,6 +212,6 @@ export const projectVideoJob = (j: Job): Obj => {
   return out
 }
 
-/** videoJobStatus is how a finished job counts in usage (DESIGN §32.2). */
+/** How a finished job counts in usage. */
 export const videoJobStatus = (state: string): number =>
   state === "completed" ? 200 : state === "cancelled" ? 499 : 500

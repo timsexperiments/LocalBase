@@ -1,10 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * Model import, backend selection, backend registration and auth profiles (cmd/localbase/imports.go,
- * DESIGN §12): `models import|backend|inspect|export|add-definition|delete`, `backends` and
- * `auth-profiles`. These commands are Go additions; TS has no equivalent.
- */
+/** The `models import`, `backends` and `auth-profiles` commands. */
 import { Effect, Option, Result } from "effect"
 import { readFileSync, readSync } from "node:fs"
 import type { Result as Imported } from "../acquire/acquire.ts"
@@ -49,21 +45,21 @@ import { type Env, storeOf } from "./env.ts"
 import { commandError } from "./errors.ts"
 import { hubToken } from "./hubcmd.ts"
 
-/** The root's library: its models joined with this device's backends (Go's openLibrary). */
+/** The root's library: its models joined with this device's backends. */
 export const openLibrary = (e: Env) =>
   Effect.flatMap(probeAccelerators({}), (acc) => openLibraryAt(e.root, storeOf(e), e.catalog, acc))
 
-/** A command that runs with the root's library (Go's withLibrary). */
+/** A command that runs with the root's library. */
 export const withLibrary = <A, E, R>(run: (c: Ctx, e: Env, l: Library) => Effect.Effect<A, E, R>) =>
   withEnv((c, e) => Effect.flatMap(openLibrary(e), (l) => run(c, e, l)))
 
-/** An option the TS schema requires, with zod's message (Go's required, in access.go). */
+/** A required option. */
 export const required = (c: Ctx, option: string, field: string): Effect.Effect<string, InputError> =>
   c.has(option)
     ? Effect.succeed(c.string(option))
     : Effect.fail(inputf(`${field}: Invalid input: expected string, received undefined`))
 
-/** Go's %-Ns: left-justified in n runes. */
+/** Left-justified in n characters. */
 export const padRight = (s: string, n: number): string => s + " ".repeat(Math.max(0, n - [...s].length))
 
 const strings = J.slice(J.string)
@@ -231,9 +227,8 @@ export const modelsImportCommand = (): Cmd => ({
           last = line
         }
       }
-      // Go's one deadline context, shared by prepare, fetch and publish. Only a fetch the deadline
-      // stops says TIMED_OUT; prepare or publish waiting past it for the root fail with the
-      // context's own error, as Go's underLease returns ctx.Err().
+      // One deadline is shared by prepare, fetch and publish. Only a fetch the deadline stops is
+      // reported as such.
       const ends = Date.now() + deadline
       const left = () => Math.max(0, ends - Date.now())
       const deadlineExceeded = commandError("context deadline exceeded")
@@ -242,7 +237,7 @@ export const modelsImportCommand = (): Cmd => ({
       // Only publishing holds the root: a download can take hours.
       const fetched = yield* Effect.timeoutOption(fetchPlan(e.root.dir, plan, progress), left())
       if (Option.isNone(fetched)) return yield* commandError(TIMED_OUT)
-      // Once publishing has the root it finishes (Go's SaveImport runs without the cancel), and a
+      // Once publishing has the root it finishes, and a
       // deadline that passes meanwhile must not hide the finished import: done hears of it.
       let finished: { result: Imported; selection: Selection } | undefined
       const published = yield* Effect.timeoutOption(
@@ -301,7 +296,7 @@ export const modelsBackendCommand = (): Cmd => ({
   )
 })
 
-/** Go's map[string]models.Inspection: keys sorted, fields untagged. */
+/** Inspections by model id, keys sorted. */
 const inspectionsJSON = (ins: ReadonlyMap<string, Inspection>) =>
   rawJSON(
     "{" +
@@ -412,7 +407,7 @@ export const modelsAddDefinitionCommand = (): Cmd => ({
       if (Result.isSuccess(yield* Effect.result(l.get(parsed.model.id)))) {
         return yield* inputf(`a model with id ${parsed.model.id} already exists here`)
       }
-      // The model as stored: its origin is "import" (Go sets it on the model it prints).
+      // The model as stored has the origin "import".
       const m: Model = yield* l.addDefinition(parsed.model)
       const en = yield* l.get(m.id)
       const sel = yield* l.selection(en)

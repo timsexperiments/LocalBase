@@ -1,14 +1,10 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * The gateway's LLM manager (llm.ts) as a service: built from the serve settings, the catalog and
- * a memory controller over this host (internal/gatewayrun's wiring). It holds the root's gateway
- * lock before anything else (the lock this process already holds, or one it takes for the layer's
- * life), and only then sweeps the backends an earlier gateway for this root left behind, as Go
- * sweeps after `LockAs`. A model refused for memory may stop the idle runtimes of other modalities
- * (IdleRecovery, `m.d.recovery`, where a media Service registers), and the pressure monitor samples
- * the host every 2 s: constrained stops idle runtimes, critical stops them all. Closing the layer
- * stops the monitor, ends a load in flight, rejects the queue and stops the backend.
+ * The gateway's LLM manager as a service, built from the serve settings, the catalog and a memory
+ * controller over this host. It takes the root's gateway lock before anything else and only then
+ * sweeps backends an earlier gateway left behind. A memory-pressure monitor runs for the layer's
+ * life; closing the layer stops it, ends a load in flight, rejects the queue and stops the backend.
  */
 import { Config, Context, Effect, Layer } from "effect"
 import { SqlClient } from "effect/sql"
@@ -25,7 +21,7 @@ import { canonicalOrSelf } from "../root/canonical.ts"
 import { lockScoped, ownerStateOf } from "../root/lock.ts"
 import { Root } from "../root/root.ts"
 import { loadConfig } from "../store/config.ts"
-import * as localSchema from "../store/localSchema.ts"
+import * as modelChoices from "../store/modelChoices.ts"
 import * as records from "../store/records.ts"
 import { releaseBuild } from "../version/version.ts"
 import { resolveBinary } from "./binaries.ts"
@@ -39,9 +35,8 @@ import { sweepBackends } from "./survivors.ts"
 const env = (name: string) => Config.String(name).pipe(Config.withDefault(""))
 
 /**
- * Holds the root's gateway lock (Go's `r.LockAs` in gatewayrun): kept when this process already
- * owns it, else taken for the scope with the gateway's address and service identity. A root another
- * live gateway serves fails here, before the sweep could touch that gateway's backends.
+ * Holds the root's gateway lock: kept when this process already owns it, else taken for the scope. A
+ * root another live gateway serves fails here, before the sweep could touch its backends.
  */
 const holdRootLock = Effect.fn("runtime.holdRootLock")(function* (rootDir: string, host: string, port: number) {
   const dir = yield* canonicalOrSelf(rootDir)
@@ -53,8 +48,8 @@ const holdRootLock = Effect.fn("runtime.holdRootLock")(function* (rootDir: strin
 })
 
 /**
- * Go's `probeGPU`: the GPU limit from Metal once the managed llama-server exists, logged the first
- * time it is read. A first run has no binary yet, so the next switch tries again.
+ * Reads the GPU limit from Metal once the managed llama-server exists. A first run has no binary yet,
+ * so the next switch tries again.
  */
 const gpuProbe = (host: HostProvider, runtimesDir: string): Effect.Effect<void> => {
   let logged = false
@@ -98,13 +93,11 @@ export class LlmManager extends Context.Service<LlmManager, LLM>()("localbase/ru
       const host = yield* makeHostProvider(lab).pipe(Effect.orDie)
       const memory = yield* Controller.make(host, reserve, false)
       const recovery = new IdleRecovery(memory)
-      // The database is query_only here, so the manager gets the store's reads, not the store:
-      // observed peaks raise admission and the stored placement choice applies, as in Go.
+      // The database is query_only here, so the manager gets the store's reads, not the store.
       const reads: StoreReads = {
         observedPeaks: (modelId, sha) => records.observedPeaks(sql, modelId, sha),
-        placement: (modelId, device) => localSchema.placement(sql, modelId, device)
+        placement: (modelId, device) => modelChoices.placement(sql, modelId, device)
       }
-      // CPU/GPU placement per model on this device (DESIGN §20).
       const placement = yield* hostPlacement({ store: reads, deviceId: yield* deviceId(), memory })
       const gpuPool = yield* GPUPool.make(RESERVE_BYTES)
       const probeGPU = gpuProbe(host, settings.paths.runtimes)

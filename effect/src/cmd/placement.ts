@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * `models placement` (cmd/localbase/placement.go, DESIGN §20): the CPU/GPU placement of one model on
+ * `models placement`: the CPU/GPU placement of one model on
  * this device. It shows the stored choice, the split a running gateway loaded, and what the next load
  * would do; with options it changes the stored choice, which applies on the next load. Also the
  * placement lines of `models show` (showPlacementLines, machineFitLine).
@@ -26,7 +26,7 @@ import { type Env, memoryGB, openEnv, save, storeOf } from "./env.ts"
 import { openLibrary } from "./imports.ts"
 import { isObject } from "../shared/guards.ts"
 
-/** The stored choice for this device as Go's HostPlacement.Request reads it: unset layers stay unset. */
+/** The stored choice for this device: unset layers stay unset. */
 export const storedRequest = (st: Store | undefined, id: string, deviceId: string): Effect.Effect<Request> =>
   st === undefined
     ? Effect.succeed({ mode: "auto" })
@@ -73,7 +73,7 @@ export const placementLLM = (e: Env, lib: Library) =>
     return { llm, mem }
   }).pipe(Effect.provideService(References.MinimumLogLevel, "None"))
 
-/** What a running gateway says of a model's placement (Go's livePlacement). */
+/** What a running gateway says of a model's placement. */
 interface LivePlacement {
   readonly loading: boolean
   readonly loaded: boolean
@@ -81,7 +81,7 @@ interface LivePlacement {
   readonly pendingNextLoad: boolean
 }
 
-/** Asks a running gateway, with its instance token (Go's gatewayPlacement); undefined on any problem. */
+/** Asks a running gateway, with its instance token; undefined on any problem. */
 export const gatewayPlacement = (e: Env, id: string): Effect.Effect<LivePlacement | undefined> =>
   Effect.gen(function* () {
     const { client } = yield* instance.dial(e.root)
@@ -105,7 +105,7 @@ export const gatewayPlacement = (e: Env, id: string): Effect.Effect<LivePlacemen
     }
   }).pipe(Effect.catchCause(() => Effect.succeed(undefined)))
 
-/** The JSON `models placement` returns (Go's placementState), in its field order. */
+/** The JSON `models placement` returns, in its field order. */
 export interface PlacementState {
   auditWritten?: boolean
   auditError?: string
@@ -146,7 +146,7 @@ export const placementStatus = (
     }
     const plan = yield* Effect.result(llm.previewPlacement(id, req))
     if (Result.isSuccess(plan) && plan.success.placement !== undefined) {
-      const next = JSON.parse(JSON.stringify(planJSON(plan.success.placement))) as Record<string, unknown> // a decoded object, as Go's map
+      const next = JSON.parse(JSON.stringify(planJSON(plan.success.placement))) as Record<string, unknown> // A plain copy, so keys print sorted.
       next["contextSize"] = plan.success.ctxSize
       st.next = next
     } else if (Result.isFailure(plan) && plan.failure instanceof PlacementError) {
@@ -155,7 +155,7 @@ export const placementStatus = (
     return st
   }).pipe(Effect.provideService(References.MinimumLogLevel, "None"))
 
-/** A PlacementState as Go's encoding/json writes the struct: the embedded outcome first. */
+/** A PlacementState's JSON: the embedded outcome first. */
 const stateJSON = (st: PlacementState) =>
   struct({
     ...(st.auditWritten !== undefined ? { auditWritten: st.auditWritten } : {}),

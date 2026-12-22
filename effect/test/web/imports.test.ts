@@ -1,10 +1,5 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * backend_choice_test.go, backends_host_test.go, imports_guard_test.go, import_copy_test.go and
- * import_cancel_test.go: the backend panel, the backends page, choosing a backend on record, and
- * the import pages.
- */
 import { describe, expect, test } from "bun:test"
 import { Effect, Result } from "effect"
 import * as fs from "node:fs"
@@ -19,13 +14,12 @@ import type { Recommendation } from "../../src/backends/routing.ts"
 import { loadWithFormer } from "../../src/catalog/catalog.ts"
 import { type Library, open as openLibrary } from "../../src/library/library.ts"
 import { init } from "../../src/root/root.ts"
-import { LOCAL_PATH_IMPORTS_KEY, PRIVATE_IMPORTS_KEY } from "../../src/store/localSchema.ts"
+import { LOCAL_PATH_IMPORTS_KEY, PRIVATE_IMPORTS_KEY } from "../../src/store/settings.ts"
 import { type Store, open as openStore } from "../../src/store/handle.ts"
 import type { Deps } from "../../src/web/core.ts"
 import { type BackendView, customChoice, type ImportForm, type OptionView, resolvePlan } from "../../src/web/imports.ts"
 import { makeUI, type WebUI } from "../../src/web/ui.ts"
 import { cleanup, run, serve, setEnv, slowSource, tempDir } from "../library/helpers.ts"
-import { REPO } from "../fixture.ts"
 import { get, post } from "./harness.ts"
 
 const adminPost = (u: WebUI, path: string, form: Record<string, string>) =>
@@ -113,7 +107,7 @@ const finding = (backendId: string, rating: string): Finding => ({
 })
 
 describe("backend choice", () => {
-  test("TestBlankBackendSaysWhy", async () => {
+  test("says why no backend is chosen", async () => {
     const root = tempDir()
     fs.mkdirSync(backendsDir(root), { recursive: true, mode: 0o700 })
     fs.writeFileSync(join(backendsDir(root), "my-custom.json"), definition("my-custom", "My custom"), { mode: 0o600 })
@@ -133,9 +127,9 @@ describe("backend choice", () => {
 
     const u = makeUI({ noAuth: true, rootDir: root }).ui
     const render = (v: BackendView): string => {
-      const res = u.page("details")?.execute("backend-panel", v)
-      if (res === undefined || !res.ok) throw new Error(`render: ${res === undefined ? "no page" : res.error}`)
-      return res.out
+      const templates = u.page("details")
+      if (templates === undefined) throw new Error("no details page")
+      return Result.getOrThrow(templates.render("backend-panel", v))
     }
     const opts: Array<OptionView> = [
       {
@@ -184,7 +178,7 @@ describe("backend choice", () => {
 const BACKEND_CHANGED = "audit.model-backend-changed"
 
 describe("backends", () => {
-  test("TestBackendsAreRegisteredFromThisComputerOnly", async () => {
+  test("registers backends from this computer only", async () => {
     const p = await newBackendPages()
     const manager = p.ui("models:manage", "models:read", "system:manage", "access:manage")
     const w = await adminPost(manager, "/app/backends", { definition: definition("from-a-page", "x") })
@@ -205,7 +199,7 @@ describe("backends", () => {
     expect(page.body).not.toContain(`name="definition"`)
   })
 
-  test("TestOnlyTheCommandLineChangesBackends", () => {
+  test("has no page or route that changes backends", () => {
     // Nothing a request reaches can register or remove one: no web or gateway source calls them.
     const srcDir = join(import.meta.dir, "../../src")
     const walk = (d: string): Array<string> =>
@@ -225,7 +219,7 @@ describe("backends", () => {
       }
   })
 
-  test("TestChoosingABackendOnAPageIsAudited", async () => {
+  test("records who chose a model's backend", async () => {
     const p = await newBackendPages()
     const manager = p.ui("models:manage", "models:read")
     const model = "qwen3.6-35b-a3b-iq4_nl_xl"
@@ -255,14 +249,14 @@ describe("backends", () => {
     expect(JSON.stringify(p.logs)).not.toContain("planted-value")
   })
 
-  test("TestChoosingABackendWithNoLog", async () => {
+  test("chooses a backend with no log", async () => {
     const p = await newBackendPages()
     const u = p.uiWith({}, "models:manage", "models:read")
     const w = await adminPost(u, "/app/models/backend/qwen3.6-35b-a3b-iq4_nl_xl", { backend: "llama.cpp-cpu" })
     expect(w.status).toBe(200)
   })
 
-  test("TestChoosingABackendOnTheImportPageIsAudited", async () => {
+  test("records a backend chosen while importing", async () => {
     const p = await newBackendPages()
     await run(p.st.setSetting(PRIVATE_IMPORTS_KEY, "on"))
     const src = slowSource()
@@ -296,7 +290,7 @@ describe("backends", () => {
 })
 
 describe("imports", () => {
-  test("TestImportPageKeepsToPublicAddresses", async () => {
+  test("refuses private addresses on the import page", async () => {
     // A configured mirror explicitly allows its host, even when it is on loopback.
     setEnv("HF_ENDPOINT", "")
     const dir = tempDir()
@@ -341,7 +335,7 @@ describe("imports", () => {
     expect(await code(path)).toBe("")
   })
 
-  test("TestImportPageCopy", async () => {
+  test("describes findings and sizes plainly", async () => {
     const p = await newBackendPages()
     const manager = p.ui("models:manage", "models:read")
     const page = (await get(manager, "/app/models/import")).body
@@ -371,7 +365,7 @@ describe("imports", () => {
     expect(w.body).not.toContain("size not reported")
   })
 
-  test("TestImportCancelRoute", async () => {
+  test("cancels an import job", async () => {
     const p = await newBackendPages()
     const src = slowSource()
     const plan = await run(
@@ -423,7 +417,7 @@ describe("imports", () => {
 })
 
 describe("shared audit lines", () => {
-  test("TestThePagesSharedAuditLines", async () => {
+  test("writes one audit line per backend change", async () => {
     const p = await newBackendPages()
     const manager = p.ui("models:manage", "models:read")
     const path = "/app/models/backend/qwen3.6-35b-a3b-iq4_nl_xl"
@@ -431,18 +425,22 @@ describe("shared audit lines", () => {
       const w = await adminPost(manager, path, form)
       expect([w.status, w.body.slice(0, 200)]).toEqual([200, w.body.slice(0, 200)])
     }
-    // As Go's json.Marshal writes a map: keys sorted.
-    const sorted = (o: Record<string, unknown>) =>
-      Object.fromEntries(
-        Object.keys(o)
-          .sort()
-          .map((k) => [k, o[k]])
-      )
-    const got = p.logs
-      .filter((l) => l.attrs.event === BACKEND_CHANGED)
-      .map((l) => JSON.stringify({ attributes: sorted(l.attrs), message: l.message }) + "\n")
-      .join("")
-    const want = fs.readFileSync(join(REPO, "internal/web/testdata/shared_audit_lines.golden"), "utf8")
-    expect(got).toBe(want)
+    const changed = (action: string, backend: string) => ({
+      message: "Administration change.",
+      attrs: {
+        action,
+        actor_id: "browser:someone",
+        actor_kind: "browser-session",
+        backend_id: backend,
+        event: BACKEND_CHANGED,
+        target_id: "qwen3.6-35b-a3b-iq4_nl_xl",
+        target_kind: "model"
+      }
+    })
+    const got = p.logs.filter((l) => l.attrs.event === BACKEND_CHANGED)
+    expect(got.map(({ message, attrs }) => ({ message, attrs }))).toEqual([
+      changed("set", "llama.cpp-cpu"),
+      changed("reset", "")
+    ])
   })
 })

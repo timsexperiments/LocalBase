@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * The Library, Running and a model's page (models.go): the installed models with their memory
+ * The Library, Running and a model's page: the installed models with their memory
  * figures, what is loaded now, unloading, and one model's details.
  */
 import { statfsSync } from "node:fs"
@@ -14,10 +14,11 @@ import { readGeometrySync } from "../gguf/gguf.ts"
 import { installedBytes as libraryInstalledBytes } from "../library/chatCandidates.ts"
 import { fitFor, modelFit } from "../runtime/fit.ts"
 import type { ObservedPeak } from "../store/records.ts"
-import { type Data, type HostReading, type UI, EMPTY_HOST, busyWith, objectField, parseJSON } from "./core.ts"
+import type { Data, UI } from "./core.ts"
+import { EMPTY_HOST, type HostReading, busyWith } from "./host.ts"
+import { field, num, parseJSON, str } from "./json.ts"
 import * as F from "./funcs.ts"
-import { type Req, type Res, notFound, pathEscape } from "./http.ts"
-import { sprintf } from "./template/values.ts"
+import { type Req, type Res, notFound } from "./http.ts"
 import { compareBytes } from "../shared/order.ts"
 
 export const GIB = F.GIB
@@ -83,68 +84,64 @@ export interface Row {
   readonly Trust: string
 }
 
-/** Go's strings.Compare of lower-cased names. */
 const byName = (a: string, b: string): number => compareBytes(a.toLowerCase(), b.toLowerCase())
 
-const rows = (u: UI) =>
-  Effect.gen(function* () {
-    let missing = false
-    const cfg = u.d.llm?.config() ?? emptyConfig
-    const running = u.d.llm?.running() ?? { modelId: "", plan: undefined, active: 0 }
-    const out: Array<Row> = []
-    for (const s of u.d.catalog?.all() ?? []) {
-      const disk = installedBytes(u, s)
-      if (disk === 0) continue
-      const [t, chat] = task(s)
-      const loaded = running.modelId === s.modelId
-      const row: Row = {
-        ID: s.modelId,
-        Name: CatalogSpec.name(s),
-        Initial: F.initial(CatalogSpec.name(s)),
-        Task: t,
-        IsChat: chat,
-        Provider: s.provider,
-        DiskBytes: disk,
-        Trust: s.trust,
-        Enabled: (cfg.selected[s.kind] ?? []).includes(s.modelId) || cfg.active[s.kind] === s.modelId,
-        Default: cfg.active[s.kind] === s.modelId,
-        Loaded: loaded,
-        Busy: loaded && running.active > 0,
-        MemoryGB: 0,
-        MemorySource: ""
-      }
-      const f = yield* Effect.result(
-        modelFit(u.d.store, u.d.catalog, s, join(u.rootDir, "models", s.kind), memoryGB(u))
-      )
-      if (Result.isFailure(f)) missing = true
-      else {
-        row.MemoryGB = f.success.minVramGb
-        row.MemorySource = f.success.source
-      }
-      out.push(row)
+const rows = Effect.fn("web.rows")(function* (u: UI) {
+  let missing = false
+  const cfg = u.d.llm?.config() ?? emptyConfig
+  const running = u.d.llm?.running() ?? { modelId: "", plan: undefined, active: 0 }
+  const out: Array<Row> = []
+  for (const s of u.d.catalog?.all() ?? []) {
+    const disk = installedBytes(u, s)
+    if (disk === 0) continue
+    const [t, chat] = task(s)
+    const loaded = running.modelId === s.modelId
+    const row: Row = {
+      ID: s.modelId,
+      Name: CatalogSpec.name(s),
+      Initial: F.initial(CatalogSpec.name(s)),
+      Task: t,
+      IsChat: chat,
+      Provider: s.provider,
+      DiskBytes: disk,
+      Trust: s.trust,
+      Enabled: (cfg.selected[s.kind] ?? []).includes(s.modelId) || cfg.active[s.kind] === s.modelId,
+      Default: cfg.active[s.kind] === s.modelId,
+      Loaded: loaded,
+      Busy: loaded && running.active > 0,
+      MemoryGB: 0,
+      MemorySource: ""
     }
-    const order: Record<string, number> = {
-      Chat: 0,
-      Decisions: 1,
-      Embeddings: 2,
-      Transcription: 3,
-      Speech: 4,
-      Images: 5,
-      Video: 6
+    const f = yield* Effect.result(modelFit(u.d.store, u.d.catalog, s, join(u.rootDir, "models", s.kind), memoryGB(u)))
+    if (Result.isFailure(f)) missing = true
+    else {
+      row.MemoryGB = f.success.minVramGb
+      row.MemorySource = f.success.source
     }
-    out.sort((a, b) => {
-      const ka = [order[a.Task] ?? 0, a.Default ? 0 : 1, a.Enabled ? 0 : 1]
-      const kb = [order[b.Task] ?? 0, b.Default ? 0 : 1, b.Enabled ? 0 : 1]
-      for (let i = 0; i < 3; i++) if (ka[i] !== kb[i]) return (ka[i] as number) - (kb[i] as number)
-      return byName(a.Name, b.Name)
-    })
-    return { rows: out, missing }
+    out.push(row)
+  }
+  const order: Record<string, number> = {
+    Chat: 0,
+    Decisions: 1,
+    Embeddings: 2,
+    Transcription: 3,
+    Speech: 4,
+    Images: 5,
+    Video: 6
+  }
+  out.sort((a, b) => {
+    const ka = [order[a.Task] ?? 0, a.Default ? 0 : 1, a.Enabled ? 0 : 1]
+    const kb = [order[b.Task] ?? 0, b.Default ? 0 : 1, b.Enabled ? 0 : 1]
+    for (let i = 0; i < 3; i++) if (ka[i] !== kb[i]) return (ka[i] as number) - (kb[i] as number)
+    return byName(a.Name, b.Name)
   })
+  return { rows: out, missing }
+})
 
 /** The tasks the Library and Get models show, in order. */
-export const TASK_ORDER = ["Chat", "Images", "Speech", "Transcription", "Video", "Embeddings", "Decisions"]
+const TASK_ORDER = ["Chat", "Images", "Speech", "Transcription", "Video", "Embeddings", "Decisions"]
 
-/** taskFilter reads ?filter: "all", a task in lower case, or the older "other". */
+/** taskFilter reads ?filter: "all", a task in lower case, or "other" (all but chat). */
 export const taskFilter = (r: Req): string => {
   const f = r.queryGet("filter")
   if (f === "other" || TASK_ORDER.some((t) => t.toLowerCase() === f)) return f
@@ -155,41 +152,40 @@ export const matchesTask = (filter: string, t: string): boolean =>
   filter === "all" || (filter === "other" && t !== "Chat") || t.toLowerCase() === filter
 
 /** presentTasks are the filter chips: the tasks that have at least one model. */
-export const presentTasks = (tasks: ReadonlyArray<string>): Array<string> | undefined => {
+export const presentTasks = (tasks: ReadonlyArray<string>): Array<string> => {
   const out = TASK_ORDER.filter((t) => tasks.includes(t))
-  return out.length === 0 ? undefined : out
+  return out
 }
 
 export const MISSING_FIGURES_NOTICE =
   "Some memory figures couldn't be read, so they're left out. Try again in a moment."
 
-export const library = (u: UI, r: Req, w: Res) =>
-  Effect.gen(function* () {
-    const filter = taskFilter(r)
-    const q = r.queryGet("q").trim()
-    const { rows: all, missing } = yield* rows(u)
-    const shown: Array<Row> = []
-    let disk = 0
-    const tasks: Array<string> = []
-    for (const row of all) {
-      disk += row.DiskBytes
-      tasks.push(row.Task)
-      if (!matchesTask(filter, row.Task)) continue
-      if (q !== "" && !`${row.Name} ${row.Task} ${row.Provider} ${row.ID}`.toLowerCase().includes(q.toLowerCase()))
-        continue
-      shown.push(row)
-    }
-    yield* u.render(r, w, "library", {
-      ReadNotice: missing ? MISSING_FIGURES_NOTICE : "",
-      Rows: shown.length === 0 ? undefined : shown,
-      Installed: all.length,
-      Filter: filter,
-      Query: q,
-      DiskBytes: disk,
-      FreeDisk: freeDisk(u.rootDir),
-      Tasks: presentTasks(tasks)
-    })
+export const library = Effect.fn("web.library")(function* (u: UI, r: Req, w: Res) {
+  const filter = taskFilter(r)
+  const q = r.queryGet("q").trim()
+  const { rows: all, missing } = yield* rows(u)
+  const shown: Array<Row> = []
+  let disk = 0
+  const tasks: Array<string> = []
+  for (const row of all) {
+    disk += row.DiskBytes
+    tasks.push(row.Task)
+    if (!matchesTask(filter, row.Task)) continue
+    if (q !== "" && !`${row.Name} ${row.Task} ${row.Provider} ${row.ID}`.toLowerCase().includes(q.toLowerCase()))
+      continue
+    shown.push(row)
+  }
+  yield* u.render(r, w, "library", {
+    ReadNotice: missing ? MISSING_FIGURES_NOTICE : "",
+    Rows: shown,
+    Installed: all.length,
+    Filter: filter,
+    Query: q,
+    DiskBytes: disk,
+    FreeDisk: freeDisk(u.rootDir),
+    Tasks: presentTasks(tasks)
   })
+})
 
 /** A qualified catalog model on Get models. */
 export interface CatalogRow {
@@ -208,50 +204,47 @@ export interface CatalogRow {
 }
 
 /** catalogRows: the qualified models this computer can install, by task, those that fit first. */
-export const catalogRows = (u: UI, filter: string) =>
-  Effect.gen(function* () {
-    const out: Array<CatalogRow> = []
-    const tasks: Array<string> = []
-    let missing = false
-    for (const s of u.d.catalog?.all() ?? []) {
-      if (!CatalogSpec.qualified(s) || s.experimentalRuntime) continue
-      const [t] = task(s)
-      tasks.push(t)
-      if (!matchesTask(filter, t)) continue
-      const row: CatalogRow = {
-        ID: s.modelId,
-        Name: CatalogSpec.name(s),
-        Initial: F.initial(CatalogSpec.name(s)),
-        Task: t,
-        Installed: installedBytes(u, s) > 0,
-        EditsPictures: CatalogSpec.hasCapability(s, "image-to-image"),
-        DownloadBytes: s.artifacts.reduce((n, a) => n + a.expectedSizeBytes, 0),
-        UsesBytes: 0,
-        FreeFirstBytes: 0,
-        Fit: "",
-        Forecast: false,
-        MayNotFit: ""
-      }
-      const f = yield* Effect.result(
-        modelFit(u.d.store, u.d.catalog, s, join(u.rootDir, "models", s.kind), memoryGB(u))
-      )
-      if (Result.isFailure(f)) missing = true
-      else {
-        row.Fit = f.success.fit
-        row.UsesBytes = f.success.demandBytes
-      }
-      out.push(row)
+export const catalogRows = Effect.fn("web.catalogRows")(function* (u: UI, filter: string) {
+  const out: Array<CatalogRow> = []
+  const tasks: Array<string> = []
+  let missing = false
+  for (const s of u.d.catalog?.all() ?? []) {
+    if (!CatalogSpec.qualified(s) || s.experimentalRuntime) continue
+    const [t] = task(s)
+    tasks.push(t)
+    if (!matchesTask(filter, t)) continue
+    const row: CatalogRow = {
+      ID: s.modelId,
+      Name: CatalogSpec.name(s),
+      Initial: F.initial(CatalogSpec.name(s)),
+      Task: t,
+      Installed: installedBytes(u, s) > 0,
+      EditsPictures: CatalogSpec.hasCapability(s, "image-to-image"),
+      DownloadBytes: s.artifacts.reduce((n, a) => n + a.expectedSizeBytes, 0),
+      UsesBytes: 0,
+      FreeFirstBytes: 0,
+      Fit: "",
+      Forecast: false,
+      MayNotFit: ""
     }
-    const fitRank: Record<string, number> = { fits: 0, tight: 1, "": 2, "wont-fit": 3 }
-    out.sort((a, b) => {
-      const d = TASK_ORDER.indexOf(a.Task) - TASK_ORDER.indexOf(b.Task)
-      if (d !== 0) return d
-      const e = (fitRank[a.Fit] ?? 0) - (fitRank[b.Fit] ?? 0)
-      if (e !== 0) return e
-      return byName(a.Name, b.Name)
-    })
-    return { rows: out, tasks: presentTasks(tasks), missing }
+    const f = yield* Effect.result(modelFit(u.d.store, u.d.catalog, s, join(u.rootDir, "models", s.kind), memoryGB(u)))
+    if (Result.isFailure(f)) missing = true
+    else {
+      row.Fit = f.success.fit
+      row.UsesBytes = f.success.demandBytes
+    }
+    out.push(row)
+  }
+  const fitRank: Record<string, number> = { fits: 0, tight: 1, "": 2, "wont-fit": 3 }
+  out.sort((a, b) => {
+    const d = TASK_ORDER.indexOf(a.Task) - TASK_ORDER.indexOf(b.Task)
+    if (d !== 0) return d
+    const e = (fitRank[a.Fit] ?? 0) - (fitRank[b.Fit] ?? 0)
+    if (e !== 0) return e
+    return byName(a.Name, b.Name)
   })
+  return { rows: out, tasks: presentTasks(tasks), missing }
+})
 
 // ---- Running
 
@@ -319,81 +312,78 @@ const runningRows = (
 }
 
 /** renderRunning draws Running now; notice is the outcome of an unload. */
-export const renderRunning = (u: UI, r: Req, w: Res, notice: string, failed: boolean) =>
-  Effect.gen(function* () {
-    const run = u.d.llm?.running() ?? { modelId: "", plan: undefined, active: 0 }
-    const h = (yield* u.readHost(r)) ?? EMPTY_HOST
-    const state = u.d.llm?.snapshot() ?? { state: "", waiting: 0 }
-    const planned = run.modelId !== "" ? (run.plan?.demand.unifiedBytes ?? 0) : 0
-    const list = runningRows(u, h, run.modelId, planned, run.active, state)
-    const listed = list.reduce((n, row) => n + row.Bytes, 0)
-    const gettingReady = h.memory.localBase.bytes - listed
-    let summary = "Nothing is loaded."
-    const first = list[0]
-    if (state.state === "starting") summary = "A model is starting."
-    else if (list.length > 1) summary = `${list.length} models are loaded.`
-    else if (first !== undefined && first.State === "draining")
-      summary = `${first.Name} is finishing before another model loads.`
-    else if (first !== undefined && first.Active > 0) summary = `${first.Name} is busy.`
-    else if (first !== undefined) summary = `${first.Name} is loaded and idle.`
-    const data: Data = u.memoryView(h)
-    Object.assign(data, {
-      GettingReady: Math.max(gettingReady, 0),
-      BusyWith: busyWith(h),
-      Rows: list,
-      Starting: state.state === "starting" && list.length === 0,
-      Summary: summary,
-      CanManage: Auth.can(u.caller(r), "models:manage"),
-      Notice: notice,
-      Failed: failed
-    })
-    yield* u.render(r, w, "running", data)
+const renderRunning = Effect.fn("web.renderRunning")(function* (
+  u: UI,
+  r: Req,
+  w: Res,
+  notice: string,
+  failed: boolean
+) {
+  const run = u.d.llm?.running() ?? { modelId: "", plan: undefined, active: 0 }
+  const h = (yield* u.readHost(r)) ?? EMPTY_HOST
+  const state = u.d.llm?.snapshot() ?? { state: "", waiting: 0 }
+  const planned = run.modelId !== "" ? (run.plan?.demand.unifiedBytes ?? 0) : 0
+  const list = runningRows(u, h, run.modelId, planned, run.active, state)
+  const listed = list.reduce((n, row) => n + row.Bytes, 0)
+  const gettingReady = h.memory.localBase.bytes - listed
+  let summary = "Nothing is loaded."
+  const first = list[0]
+  if (state.state === "starting") summary = "A model is starting."
+  else if (list.length > 1) summary = `${list.length} models are loaded.`
+  else if (first !== undefined && first.State === "draining")
+    summary = `${first.Name} is finishing before another model loads.`
+  else if (first !== undefined && first.Active > 0) summary = `${first.Name} is busy.`
+  else if (first !== undefined) summary = `${first.Name} is loaded and idle.`
+  const data: Data = u.memory(h)
+  Object.assign(data, {
+    GettingReady: Math.max(gettingReady, 0),
+    BusyWith: busyWith(h),
+    Rows: list,
+    Starting: state.state === "starting" && list.length === 0,
+    Summary: summary,
+    CanManage: Auth.can(u.caller(r), "models:manage"),
+    Notice: notice,
+    Failed: failed
   })
+  yield* u.render(r, w, "running", data)
+})
 
 /** unload asks the gateway to unload a model, then redraws Running with the outcome. */
-export const unload = (u: UI, r: Req, w: Res) =>
-  Effect.gen(function* () {
-    const id = r.pathValue("id")
-    const res = yield* u.call(r, "POST", `/_localbase/models/${pathEscape(id)}/unload`, "", undefined)
-    const p = parseJSON(res.body)
-    const o = p.ok ? objectField(p.value, undefined) : undefined
-    const freed = typeof o?.memoryFreedBytes === "number" ? o.memoryFreedBytes : 0
-    const e = objectField(o, "error") ?? {}
-    const code = typeof e.code === "string" ? e.code : ""
-    const message = typeof e.message === "string" ? e.message : ""
-    const inFlight = typeof e.in_flight === "number" ? e.in_flight : 0
-    if (res.status === 200 && freed > 0) {
-      return yield* renderRunning(
-        u,
-        r,
-        w,
-        `Freed ${sprintf("%.1f", [freed / 1e9])} GB. Its files stay installed.`,
-        false
-      )
-    }
-    if (res.status === 200) return yield* renderRunning(u, r, w, "Done. Its files stay installed.", false)
-    if (code === "model_busy" && inFlight > 0) {
-      return yield* renderRunning(
-        u,
-        r,
-        w,
-        `It’s busy with ${inFlight} ${inFlight === 1 ? "request" : "requests"}. Try again when they finish.`,
-        true
-      )
-    }
-    if (code === "model_busy")
-      return yield* renderRunning(u, r, w, "It is busy, so it stayed loaded. Try again in a moment.", true)
-    if (code === "model_not_loaded") return yield* renderRunning(u, r, w, "It was already out of memory.", false)
-    if (res.status === 404 && code === "") {
-      return yield* renderRunning(u, r, w, "This LocalBase can’t free a model’s memory yet.", true)
-    }
-    yield* renderRunning(u, r, w, message !== "" ? message : "Its memory couldn’t be freed. Try again.", true)
-  })
+export const unload = Effect.fn("web.unload")(function* (u: UI, r: Req, w: Res) {
+  const id = r.pathValue("id")
+  const res = yield* u.call(r, "POST", `/_localbase/models/${encodeURIComponent(id)}/unload`, "", undefined)
+  const answer = parseJSON(res.body)
+  const freed = num(field(answer, "memoryFreedBytes"))
+  const error = field(answer, "error")
+  const code = str(field(error, "code"))
+  const message = str(field(error, "message"))
+  const inFlight = num(field(error, "in_flight"))
+  if (res.status === 200 && freed > 0) {
+    return yield* renderRunning(u, r, w, `Freed ${(freed / 1e9).toFixed(1)} GB. Its files stay installed.`, false)
+  }
+  if (res.status === 200) return yield* renderRunning(u, r, w, "Done. Its files stay installed.", false)
+  if (code === "model_busy" && inFlight > 0) {
+    return yield* renderRunning(
+      u,
+      r,
+      w,
+      `It’s busy with ${inFlight} ${inFlight === 1 ? "request" : "requests"}. Try again when they finish.`,
+      true
+    )
+  }
+  if (code === "model_busy")
+    return yield* renderRunning(u, r, w, "It is busy, so it stayed loaded. Try again in a moment.", true)
+  if (code === "model_not_loaded") return yield* renderRunning(u, r, w, "It was already out of memory.", false)
+  if (res.status === 404 && code === "") {
+    return yield* renderRunning(u, r, w, "This LocalBase can’t free a model’s memory yet.", true)
+  }
+  yield* renderRunning(u, r, w, message !== "" ? message : "Its memory couldn’t be freed. Try again.", true)
+})
 
 // ---- a model's page
 
-/** A spec as details.html reads it, with Go's names. */
-export const specView = (s: Spec) => ({
+/** A spec as details.html reads it. */
+const specView = (s: Spec) => ({
   ModelID: s.modelId,
   Name: CatalogSpec.name(s),
   Provider: s.provider,
@@ -403,17 +393,14 @@ export const specView = (s: Spec) => ({
   RepositoryRevision: s.repositoryRevision,
   Kind: s.kind,
   Trust: s.trust,
-  Capabilities: s.capabilities.length === 0 ? undefined : s.capabilities.map((c) => ({ ID: c.id, Source: c.source })),
-  Artifacts:
-    s.artifacts.length === 0
-      ? undefined
-      : s.artifacts.map((a) => ({
-          Filename: a.filename,
-          ExpectedSizeBytes: a.expectedSizeBytes,
-          SHA256: a.sha256,
-          Role: a.role,
-          SourcePath: a.sourcePath
-        }))
+  Capabilities: s.capabilities.map((c) => ({ ID: c.id, Source: c.source })),
+  Artifacts: s.artifacts.map((a) => ({
+    Filename: a.filename,
+    ExpectedSizeBytes: a.expectedSizeBytes,
+    SHA256: a.sha256,
+    Role: a.role,
+    SourcePath: a.sourcePath
+  }))
 })
 
 /** Hooks the backend panel and the placement card fill in (imports.ts, placement.ts). */
@@ -428,57 +415,55 @@ export interface DetailsParts {
 
 export const detailsParts: { current: DetailsParts | undefined } = { current: undefined }
 
-export const details = (u: UI, r: Req, w: Res) =>
-  Effect.gen(function* () {
-    const id = r.pathValue("id")
-    const s = u.d.catalog?.byId(id)
-    let backend: unknown
-    const parts = detailsParts.current
-    if (parts !== undefined) {
-      const b = yield* parts.backend(u, r, id)
-      backend = b.backend
-      if (s === undefined && b.imported !== undefined) {
-        yield* u.render(r, w, "details", { ...b.imported, Backend: backend })
-        return
-      }
-    }
-    if (s === undefined) {
-      notFound(w)
+export const details = Effect.fn("web.details")(function* (u: UI, r: Req, w: Res) {
+  const id = r.pathValue("id")
+  const s = u.d.catalog?.byId(id)
+  let backend: unknown
+  const parts = detailsParts.current
+  if (parts !== undefined) {
+    const b = yield* parts.backend(u, r, id)
+    backend = b.backend
+    if (s === undefined && b.imported !== undefined) {
+      yield* u.render(r, w, "details", { ...b.imported, Backend: backend })
       return
     }
-    const [t] = task(s)
-    const geo =
-      s.kind === "llm"
-        ? readGeometrySync(join(u.rootDir, "models", "llm", CatalogSpec.primary(s)?.filename ?? ""))
-        : undefined
-    let peaks: ReadonlyArray<ObservedPeak> = []
-    let readNotice = ""
-    const sha = CatalogSpec.primary(s)?.sha256 ?? ""
-    if (sha !== "" && u.d.store !== undefined) {
-      const res = yield* Effect.result(u.d.store.observedPeaks(s.modelId, sha))
-      if (Result.isFailure(res)) {
-        readNotice =
-          "What this model was seen to need couldn't be read, so this is its estimate. Try again in a moment."
-      } else peaks = res.success
-    }
-    const place = s.kind === "llm" && parts !== undefined ? yield* parts.placement(u, r, s.modelId) : undefined
-    const fit = fitFor(s, memoryGB(u), geo, peaks, u.d.catalog?.plannableFeedPeaks(s) ?? [])
-    yield* u.render(r, w, "details", {
-      ReadNotice: readNotice,
-      Spec: specView(s),
-      Task: t,
-      Disk: installedBytes(u, s),
-      Fit: {
-        MinVramGB: fit.minVramGb,
-        Source: fit.source,
-        LaunchShape: fit.launchShape,
-        ObservedPeakBytes: fit.observedPeakBytes ?? undefined,
-        Fit: fit.fit,
-        SystemMemoryGB: fit.systemMemoryGb
-      },
-      Backend: backend,
-      Placement: place
-    })
+  }
+  if (s === undefined) {
+    notFound(w)
+    return
+  }
+  const [t] = task(s)
+  const geo =
+    s.kind === "llm"
+      ? readGeometrySync(join(u.rootDir, "models", "llm", CatalogSpec.primary(s)?.filename ?? ""))
+      : undefined
+  let peaks: ReadonlyArray<ObservedPeak> = []
+  let readNotice = ""
+  const sha = CatalogSpec.primary(s)?.sha256 ?? ""
+  if (sha !== "" && u.d.store !== undefined) {
+    const res = yield* Effect.result(u.d.store.observedPeaks(s.modelId, sha))
+    if (Result.isFailure(res)) {
+      readNotice = "What this model was seen to need couldn't be read, so this is its estimate. Try again in a moment."
+    } else peaks = res.success
+  }
+  const place = s.kind === "llm" && parts !== undefined ? yield* parts.placement(u, r, s.modelId) : undefined
+  const fit = fitFor(s, memoryGB(u), geo, peaks, u.d.catalog?.plannableFeedPeaks(s) ?? [])
+  yield* u.render(r, w, "details", {
+    ReadNotice: readNotice,
+    Spec: specView(s),
+    Task: t,
+    Disk: installedBytes(u, s),
+    Fit: {
+      MinVramGB: fit.minVramGb,
+      Source: fit.source,
+      LaunchShape: fit.launchShape,
+      ObservedPeakBytes: fit.observedPeakBytes ?? undefined,
+      Fit: fit.fit,
+      SystemMemoryGB: fit.systemMemoryGb
+    },
+    Backend: backend,
+    Placement: place
   })
+})
 
 export { F }

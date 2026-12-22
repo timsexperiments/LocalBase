@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// The Effect side of internal/obs: an Effect log becomes the event Go's slog handler writes, in
-// events.jsonl, and `logs --follow` reads new events across a rotation.
+// An Effect log becomes a stored event, and `logs --follow` reads new events across a rotation.
 import { afterAll, expect, test } from "bun:test"
 import { Effect, Fiber, Layer } from "effect"
 import * as fs from "node:fs"
@@ -55,7 +54,6 @@ test("an Effect log is written as a schema-2 event", async () => {
     http: { method: "POST", path: "/v1/chat/completions", status: 502, durationMs: 12.5 },
     attributes: { model_id: "qwen", authorization: "[REDACTED]" }
   })
-  // Keys are sorted, as Go's json.Marshal of a map writes them.
   expect(Object.keys(events[0] ?? {})).toEqual(Object.keys(events[0] ?? {}).sort())
   expect(events[1]).toMatchObject({ eventName: "runtime.ready", category: "runtime", attributes: { port: 8080 } })
   expect(events[3]).toMatchObject({ eventName: "runtime.exited", error: { type: "Error", message: "boom" } })
@@ -111,8 +109,7 @@ test("follow emits new events, across a rotation", async () => {
   }
 })
 
-// serve --log-level: the handler's level (Go's opts.LogLevel), and Effect's minimum level to match.
-test("review: a gateway's log level reaches Debug events, and --json keeps stderr quiet", async () => {
+test("a gateway's log level reaches Debug events, and --json keeps stderr quiet", async () => {
   const logAll = Effect.gen(function* () {
     yield* Effect.logDebug("Probe.").pipe(Effect.annotateLogs({ event: "runtime.probe" }))
     yield* Effect.logInfo("Ready.").pipe(Effect.annotateLogs({ event: "runtime.ready" }))

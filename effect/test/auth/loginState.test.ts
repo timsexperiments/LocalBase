@@ -1,6 +1,5 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** internal/auth/login_state_test.go. */
 import { describe, expect, test } from "bun:test"
 import {
   LOGIN_STATE_COOKIE,

@@ -1,6 +1,5 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** internal/upgrade/decide_test.go and replace_test.go. */
 import { expect, test } from "bun:test"
 import { Effect } from "effect"
 import * as fs from "node:fs"
@@ -20,8 +19,8 @@ test("classify gateway", () => {
     serviceProgram: binary,
     binary
   }
-  expect(D.classifyGateway(ok)).toBe(D.GATEWAY_MANAGED)
-  for (const lock of ["missing", "stale"]) expect(D.classifyGateway({ lockState: lock })).toBe(D.GATEWAY_NONE)
+  expect(D.classifyGateway(ok)).toBe("managed")
+  for (const lock of ["missing", "stale"]) expect(D.classifyGateway({ lockState: lock })).toBe("none")
   const cases: Record<string, [D.GatewayFacts, string]> = {
     foreground: [{ ...ok, ownerManaged: false }, "foreground"],
     "manager unreachable": [{ ...ok, reachable: false }, "cannot be reached"],

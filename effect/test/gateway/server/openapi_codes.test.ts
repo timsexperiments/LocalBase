@@ -1,10 +1,8 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * openapi_codes_test.go: a code is an API, since clients branch on it. Every code the source can send
- * and every code the notes and pages name is on openapi.json's ErrorCode list, and everything on the
- * list is really sent. The Go test reads Go's syntax trees; this reads the TS source's own ways of
- * handing over a code.
+ * An error code is an API, since clients branch on it: every code the source can send is listed in the
+ * OpenAPI document, and every code listed is sent.
  */
 import { expect, test } from "bun:test"
 import * as fs from "node:fs"
@@ -48,12 +46,12 @@ const NOT_ERROR_CODES: Record<string, string> = {
   invalid_base_url: VIDEO_CLIENT_ONLY,
   invalid_job_id: VIDEO_CLIENT_ONLY,
   client_closed_request: "The request log's code for a client that left: no answer reaches it",
-  string: "The type of an error's code in a decoding shape (goFields)"
+  string: "The type of an error's code in a decoding shape (namedFields)"
 }
 
 /** Codes beside a status in the notes that aren't this gateway's (notDocumentedCodes). */
 const NOT_DOCUMENTED_CODES: Record<string, string> = {
-  gateway_error: "What the TS build answered, in a note comparing the two",
+  gateway_error: "Only named in a note comparing codes",
   in_flight: "A field of a 409's body",
   invalid_request_error: "An error.type",
   server_error: "An error.type, and what a backend said",

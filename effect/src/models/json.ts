@@ -1,12 +1,9 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * encoding/json for the model records (internal/models): Go's syntax errors word for word, Unmarshal
- * into typed shapes (case-insensitive keys, unknown keys ignored, the first type error reported
- * after the rest is decoded, nil slices apart from empty ones) and Marshal/MarshalIndent with
- * struct field order, omitempty and Go's escaping.
- *
- * A model definition is something a person writes, so what they see when it is wrong is Go's text.
+ * JSON for stored records: typed decoding (case-insensitive keys, unknown keys ignored, nil lists
+ * apart from empty ones) and encoding with fixed field order, omitted empty fields and escaped
+ * HTML characters.
  */
 import { wellFormedString } from "../structuredoutput/json.ts"
 import { quoted } from "../termsafe/termsafe.ts"
@@ -14,7 +11,6 @@ import { compareBytes } from "../shared/order.ts"
 
 // ---- the tree ----------------------------------------------------------------------------------
 
-/** A parsed JSON value. Numbers keep their literal text, as Go decides with it. */
 export type JValue =
   | { readonly t: "object"; readonly entries: ReadonlyArray<readonly [string, JValue]> }
   | { readonly t: "array"; readonly items: ReadonlyArray<JValue> }
@@ -23,14 +19,12 @@ export type JValue =
   | { readonly t: "bool"; readonly v: boolean }
   | { readonly t: "null" }
 
-/** A Go *json.SyntaxError or *json.UnmarshalTypeError: its Error() text. */
 export class JsonError extends Error {
   override readonly name = "JsonError"
 }
 
 const MAX_NESTING = 10000
 
-/** Go's quoteChar: how the scanner names the byte it stopped at. */
 const quoteChar = (c: number): string => {
   if (c === 0x27) return "'\\''"
   if (c === 0x22) return "'\"'"
@@ -48,12 +42,10 @@ const NAMED: Readonly<Record<number, string>> = {
   0x5c: "\\\\"
 }
 
-/** strconv.Quote of one rune below U+0100, without the quotes. */
 const quotedRune = (r: number): string => {
   const named = NAMED[r]
   if (named !== undefined) return named
   if (r < 0x20 || r === 0x7f) return "\\x" + r.toString(16).padStart(2, "0")
-  // Latin-1: U+0080..U+00A0 and the soft hyphen are not printable in Go.
   if ((r >= 0x80 && r <= 0xa0) || r === 0xad) return "\\u" + r.toString(16).padStart(4, "0")
   return String.fromCharCode(r)
 }
@@ -297,7 +289,6 @@ class Parser {
   }
 }
 
-/** Parses JSON as Go's scanner reads it, or throws its *SyntaxError. */
 const parseOrThrow = (input: string | Uint8Array): JValue => {
   const p = new Parser(typeof input === "string" ? encoder.encode(input) : input)
   const v = p.value(0)
@@ -306,7 +297,6 @@ const parseOrThrow = (input: string | Uint8Array): JValue => {
   return v
 }
 
-/** Parses JSON as Go does: the tree, or Go's syntax error. */
 export const parse = (input: string | Uint8Array): JValue | JsonError => {
   try {
     return parseOrThrow(input)
@@ -346,7 +336,7 @@ export const fromJs = (v: unknown): JValue => {
 
 // ---- Unmarshal ----------------------------------------------------------------------------------
 
-/** Go's nil slice: marshals as null. An empty array literal is Go's empty slice and marshals as []. */
+/** A list that marshals as null; an empty array marshals as []. */
 export const NIL: ReadonlyArray<never> = Object.freeze([])
 
 /** A nil slice of A. */
@@ -354,7 +344,7 @@ export const nil = <A>(): ReadonlyArray<A> => NIL
 
 interface Ctx {
   err: JsonError | undefined
-  /** Decoder.DisallowUnknownFields: a key no struct field takes is an error. */
+  /** A key no struct field takes is an error. */
   strict?: boolean
   struct: string | undefined
   fields: Array<string>
@@ -362,21 +352,19 @@ interface Ctx {
 
 const kindOf = (v: JValue): string => (v.t === "bool" ? "bool" : v.t)
 
-const typeError = (ctx: Ctx, value: string, go: string) => {
+const typeError = (ctx: Ctx, value: string, typeName: string) => {
   if (ctx.err !== undefined) return
   ctx.err =
     ctx.struct !== undefined || ctx.fields.length > 0
       ? new JsonError(
-          `json: cannot unmarshal ${value} into Go struct field ${ctx.struct ?? ""}.${ctx.fields.join(".")} of type ${go}`
+          `json: cannot unmarshal ${value} into field ${ctx.struct ?? ""}.${ctx.fields.join(".")} of type ${typeName}`
         )
-      : new JsonError(`json: cannot unmarshal ${value} into Go value of type ${go}`)
+      : new JsonError(`json: cannot unmarshal ${value} into value of type ${typeName}`)
 }
 
-/** How one Go type decodes and encodes. */
 export interface Codec<A> {
-  /** reflect.Type.String() */
-  readonly go: string
-  /** The type's name for error context: reflect.Type.Name() */
+  readonly typeName: string
+  /** The struct's name, for error context. */
   readonly name: string
   readonly zero: () => A
   readonly decode: (v: JValue, cur: A, ctx: Ctx) => A
@@ -385,7 +373,7 @@ export interface Codec<A> {
 }
 
 export const string: Codec<string> = {
-  go: "string",
+  typeName: "string",
   name: "string",
   zero: () => "",
   decode: (v, cur, ctx) => {
@@ -398,7 +386,7 @@ export const string: Codec<string> = {
 }
 
 export const bool: Codec<boolean> = {
-  go: "bool",
+  typeName: "bool",
   name: "bool",
   zero: () => false,
   decode: (v, cur, ctx) => {
@@ -413,10 +401,9 @@ export const bool: Codec<boolean> = {
 const INT_LITERAL = /^-?\d+$/
 const MAX_INT64 = 2n ** 63n - 1n
 
-/** A Go int or int64: an integer literal within int64 (Go refuses 1.0 and 1e3 by their text). */
-export const int = (go: "int" | "int64"): Codec<number> => ({
-  go,
-  name: go,
+export const int = (typeName: "int" | "int64"): Codec<number> => ({
+  typeName,
+  name: typeName,
   zero: () => 0,
   decode: (v, cur, ctx) => {
     if (v.t === "number") {
@@ -424,19 +411,18 @@ export const int = (go: "int" | "int64"): Codec<number> => ({
         const n = BigInt(v.text)
         if (n <= MAX_INT64 && n >= -MAX_INT64 - 1n) return Number(n)
       }
-      typeError(ctx, "number " + v.text, go)
+      typeError(ctx, "number " + v.text, typeName)
       return cur
     }
-    if (v.t !== "null") typeError(ctx, kindOf(v), go)
+    if (v.t !== "null") typeError(ctx, kindOf(v), typeName)
     return cur
   },
   encode: (n) => ({ t: "number", text: String(n) }),
   empty: (a) => a === 0
 })
 
-/** A Go int64 kept exactly, as a bigint (shapes whose products wrap as Go's do). */
 export const bigint64: Codec<bigint> = {
-  go: "int64",
+  typeName: "int64",
   name: "int64",
   zero: () => 0n,
   decode: (v, cur, ctx) => {
@@ -455,12 +441,8 @@ export const bigint64: Codec<bigint> = {
   empty: (a) => a === 0n
 }
 
-/**
- * A Go float64: any number literal within float64's range (Go's ParseFloat refuses only overflow),
- * written as encoding/json writes it.
- */
 export const float64: Codec<number> = {
-  go: "float64",
+  typeName: "float64",
   name: "float64",
   zero: () => 0,
   decode: (v, cur, ctx) => {
@@ -473,40 +455,36 @@ export const float64: Codec<number> = {
     if (v.t !== "null") typeError(ctx, kindOf(v), "float64")
     return cur
   },
-  // Go and JavaScript agree on the shortest form and on when to use an exponent (below 1e-6, from 1e21).
   encode: (n) => ({ t: "number", text: Object.is(n, -0) ? "-0" : String(n) }),
   empty: (a) => a === 0
 }
 
-/** A Go slice. A nil slice is {@link NIL}. */
 export const slice = <A>(elem: Codec<A>): Codec<ReadonlyArray<A>> => ({
-  go: "[]" + elem.go,
+  typeName: "[]" + elem.typeName,
   name: "",
   zero: () => NIL,
   decode: (v, cur, ctx) => {
     if (v.t === "null") return NIL
     if (v.t !== "array") {
-      typeError(ctx, kindOf(v), "[]" + elem.go)
+      typeError(ctx, kindOf(v), "[]" + elem.typeName)
       return cur
     }
-    // Go decodes into the elements already there.
     return v.items.map((x, i) => elem.decode(x, i < cur.length ? (cur[i] as A) : elem.zero(), ctx))
   },
   encode: (a) => (a === NIL ? { t: "null" } : { t: "array", items: a.map(elem.encode) }),
   empty: (a) => a.length === 0
 })
 
-/** A Go map[string]A, as an object without a prototype; nil is undefined-free {@link NIL_MAP}. */
 export const NIL_MAP: Readonly<Record<string, never>> = Object.freeze(Object.create(null) as Record<string, never>)
 
 export const stringMap = <A>(elem: Codec<A>): Codec<Readonly<Record<string, A>>> => ({
-  go: "map[string]" + elem.go,
+  typeName: "map[string]" + elem.typeName,
   name: "",
   zero: () => NIL_MAP,
   decode: (v, cur, ctx) => {
     if (v.t === "null") return NIL_MAP
     if (v.t !== "object") {
-      typeError(ctx, kindOf(v), "map[string]" + elem.go)
+      typeError(ctx, kindOf(v), "map[string]" + elem.typeName)
       return cur
     }
     const out = Object.assign(Object.create(null) as Record<string, A>, cur)
@@ -525,9 +503,8 @@ export const stringMap = <A>(elem: Codec<A>): Codec<Readonly<Record<string, A>>>
   empty: (m) => Object.keys(m).length === 0
 })
 
-/** A Go pointer: undefined is nil. */
 export const ptr = <A>(elem: Codec<A>): Codec<A | undefined> => ({
-  go: "*" + elem.go,
+  typeName: "*" + elem.typeName,
   name: "",
   zero: () => undefined,
   decode: (v, cur, ctx) => (v.t === "null" ? undefined : elem.decode(v, cur ?? elem.zero(), ctx)),
@@ -545,11 +522,7 @@ export const field = <A>(codec: Codec<A>, omitempty = false): Field<A> => ({ cod
 
 type Fields<A> = { readonly [K in keyof A]: Field<A[K]> }
 
-/**
- * A Go struct whose JSON names are A's keys, in declaration order. name is reflect's Name() (for
- * error context), go its String().
- */
-export const struct = <A extends object>(name: string, go: string, fields: Fields<A>): Codec<A> => {
+export const struct = <A extends object>(name: string, typeName: string, fields: Fields<A>): Codec<A> => {
   const keys = Object.keys(fields) as Array<keyof A & string> // the declared fields, in order
   const fieldOf = (k: keyof A & string): Field<A[keyof A & string]> => fields[k]
   const zero = (): A => {
@@ -558,13 +531,13 @@ export const struct = <A extends object>(name: string, go: string, fields: Field
     return out as A // every key set above
   }
   return {
-    go,
+    typeName,
     name,
     zero,
     decode: (v, cur, ctx) => {
       if (v.t === "null") return cur
       if (v.t !== "object") {
-        typeError(ctx, kindOf(v), go)
+        typeError(ctx, kindOf(v), typeName)
         return cur
       }
       const out: A = { ...cur }
@@ -601,9 +574,8 @@ export const struct = <A extends object>(name: string, go: string, fields: Field
   }
 }
 
-/** Any JSON value as Go's interface{} holds it: undefined for null. */
 export const anyValue: Codec<JValue> = {
-  go: "interface {}",
+  typeName: "interface {}",
   name: "",
   zero: () => ({ t: "null" }),
   decode: (v) => v,
@@ -611,7 +583,7 @@ export const anyValue: Codec<JValue> = {
   empty: (v) => v.t === "null"
 }
 
-/** json.Unmarshal into a value of this codec: the value (as far as it decoded) and the first error. */
+/** The value (as far as it decoded) and the first error. */
 export const unmarshalTree = <A>(
   v: JValue,
   codec: Codec<A>,
@@ -622,7 +594,7 @@ export const unmarshalTree = <A>(
   return ctx.err === undefined ? { value } : { value, err: ctx.err }
 }
 
-/** json.Unmarshal: a syntax error first, else the value and the first type error. */
+/** A syntax error first, else the value and the first type error. */
 export const unmarshal = <A>(
   input: string | Uint8Array,
   codec: Codec<A>
@@ -659,15 +631,14 @@ const HTML_ESCAPES: Readonly<Record<string, string>> = {
 }
 const HTML = new RegExp(`[<>&${LS}${PS}]`, "g")
 
-/** A string as Go's json.Marshal writes it. */
 export const quote = (s: string): string =>
   JSON.stringify(wellFormedString(s)).replace(HTML, (c) => HTML_ESCAPES[c] ?? c)
 
-/** A tree as json.Marshal (no indent) or json.MarshalIndent(v, "", indent) writes it. */
+/** A tree as text, indented when indent is given. */
 export const stringify = (v: JValue, indent = ""): string => {
   const nl = (depth: number) => (indent === "" ? "" : "\n" + indent.repeat(depth))
   const colon = indent === "" ? ":" : ": "
-  const go = (x: JValue, depth: number): string => {
+  const write = (x: JValue, depth: number): string => {
     switch (x.t) {
       case "null":
         return "null"
@@ -679,21 +650,20 @@ export const stringify = (v: JValue, indent = ""): string => {
         return quote(x.v)
       case "array":
         if (x.items.length === 0) return "[]"
-        return "[" + x.items.map((i) => nl(depth + 1) + go(i, depth + 1)).join(",") + nl(depth) + "]"
+        return "[" + x.items.map((i) => nl(depth + 1) + write(i, depth + 1)).join(",") + nl(depth) + "]"
       case "object":
         if (x.entries.length === 0) return "{}"
         return (
           "{" +
-          x.entries.map(([k, i]) => nl(depth + 1) + quote(k) + colon + go(i, depth + 1)).join(",") +
+          x.entries.map(([k, i]) => nl(depth + 1) + quote(k) + colon + write(i, depth + 1)).join(",") +
           nl(depth) +
           "}"
         )
     }
   }
-  return go(v, 0)
+  return write(v, 0)
 }
 
-/** json.Marshal of a value of this codec. */
 export const marshal = <A>(a: A, codec: Codec<A>): string => stringify(codec.encode(a))
 
 /** json.MarshalIndent(v, "", indent) of a value of this codec. */

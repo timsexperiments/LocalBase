@@ -1,9 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * internal/catalog: feed_test.go (the TS golden file), feed_guard_test.go, feedgen_test.go, plus
- * the feed settings, cache, refresh and status.
- */
+/** The catalog feed: parsing, annotations, settings, cache, refresh and status. */
 import { afterAll, describe, expect, test } from "bun:test"
 import { Effect, Result } from "effect"
 import * as fs from "node:fs"
@@ -32,17 +29,6 @@ import { REPO } from "../fixture.ts"
 import { layers, tempDir, value } from "./helpers.ts"
 
 interface Golden {
-  readonly feeds: ReadonlyArray<{
-    readonly name: string
-    readonly text: string
-    readonly ok?: {
-      readonly schemaVersion: number
-      readonly sha256: string
-      readonly models: number
-      readonly annotations: number | null
-    }
-    readonly error?: string
-  }>
   readonly annotations: {
     readonly items: ReadonlyArray<unknown>
     readonly result: { readonly annotations: ReadonlyArray<unknown>; readonly skipped: number }
@@ -57,35 +43,21 @@ interface Golden {
   readonly urlProblems: ReadonlyArray<{ readonly url: string; readonly problem: string | null }>
 }
 
-const golden = JSON.parse(fs.readFileSync(join(REPO, "internal/catalog/testdata/feed.json"), "utf8")) as Golden
+const golden = JSON.parse(fs.readFileSync(join(import.meta.dir, "testdata/annotations.json"), "utf8")) as Golden
 const plain = (v: unknown): unknown => JSON.parse(JSON.stringify(v ?? null))
 
-describe("golden (TS)", () => {
-  test.each(golden.feeds.map((f) => [f.name, f] as const))("TestParseFeedGolden %s", (_name, c) => {
-    const r = parseFeed(c.text)
-    if (c.ok === undefined) {
-      expect(Result.isFailure(r) && r.failure.message).toBe(c.error!)
-      return
-    }
-    expect(Result.isSuccess(r)).toBe(true)
-    if (Result.isSuccess(r)) {
-      const f = r.success
-      expect([f.schemaVersion, f.sha256, f.models.length]).toEqual([c.ok.schemaVersion, c.ok.sha256, c.ok.models])
-      expect(f.annotationItems?.length ?? null).toBe(c.ok.annotations)
-    }
-  })
-
-  test("TestParseAnnotationsGolden", () => {
+describe("annotations and URLs", () => {
+  test("invalid annotation items are skipped and counted", () => {
     const { annotations, skipped } = parseAnnotations(golden.annotations.items)
     expect(skipped).toBe(golden.annotations.result.skipped)
     expect(plain(annotations.map(annotationJson))).toEqual(golden.annotations.result.annotations)
   })
 
-  test.each(golden.urlProblems.map((c) => [c.url, c.problem ?? ""] as const))("TestFeedURLProblemGolden %j", (u, p) => {
+  test.each(golden.urlProblems.map((c) => [c.url, c.problem ?? ""] as const))("feed URL %j", (u, p) => {
     expect(feedUrlProblem(u)).toBe(p)
   })
 
-  test("TestAnnotationApplicationGolden", () => {
+  test("published annotations apply to the built-in models", () => {
     const f = parseFeed(fs.readFileSync(join(REPO, "catalog/feed-v2.json")))
     if (!Result.isSuccess(f)) throw new Error("the published feed")
     const { annotations, skipped } = parseAnnotations(f.success.annotationItems)
@@ -103,17 +75,54 @@ describe("golden (TS)", () => {
 })
 
 describe("feed documents", () => {
-  test("TestADeeplyNestedFeedIsRefused", () => {
+  test("a deeply nested feed is refused", () => {
     for (const doc of ["[".repeat(MAX_FEED_BYTES), '{"a":'.repeat(MAX_FEED_BYTES / 5)]) {
       expect(Result.isFailure(parseFeed(doc))).toBe(true)
     }
   })
 
-  test("TestPublishedFeedsAreCurrent", async () => {
+  test("the published feeds are current", async () => {
     const measurements = fs.readFileSync(join(REPO, "internal/memory/measurements.json"), "utf8")
     const { v1, v2 } = await Effect.runPromise(renderFeeds(measurements, join(REPO, "internal/catalog/data")))
     expect(v1).toBe(fs.readFileSync(join(REPO, "catalog/feed.json"), "utf8"))
     expect(v2).toBe(fs.readFileSync(join(REPO, "catalog/feed-v2.json"), "utf8"))
+  })
+
+  const body = { models: [], annotations: [] }
+  const doc = (extra: Record<string, unknown> = {}) => ({
+    format: "localbase-catalog-feed",
+    schemaVersion: 2,
+    sha256: feedChecksum(body),
+    ...body,
+    ...extra
+  })
+
+  test.each([
+    ["the published feed", fs.readFileSync(join(REPO, "catalog/feed-v2.json"), "utf8")],
+    ["a reformatted document", JSON.stringify(doc(), null, 4)],
+    ["a newer version that says it is readable", JSON.stringify(doc({ schemaVersion: 3, minReaderVersion: 2 }))]
+  ])("%s is read", (_name, text) => {
+    expect(Result.isSuccess(parseFeed(text))).toBe(true)
+  })
+
+  const notFeed = "not a LocalBase catalog feed"
+  test.each([
+    ["not JSON", "x", "The feed is not JSON."],
+    ["an array", "[]", notFeed],
+    ["another format", JSON.stringify(doc({ format: "other" })), notFeed],
+    ["a string version", JSON.stringify(doc({ schemaVersion: "2" })), notFeed],
+    ["a zero minimum reader", JSON.stringify(doc({ minReaderVersion: 0 })), notFeed],
+    ["version 1", JSON.stringify(doc({ schemaVersion: 1 })), "uses schema version 1"],
+    ["an unreadable version", JSON.stringify(doc({ schemaVersion: 3, minReaderVersion: 3 })), "schema version 3"],
+    ["a newer version with no minimum", JSON.stringify(doc({ schemaVersion: 3 })), "schema version 3"],
+    ["a bad sha256", JSON.stringify(doc({ sha256: "x" })), "malformed (sha256:"],
+    ["models not an array", JSON.stringify(doc({ models: {} })), "malformed (models:"],
+    ["annotations not an array", JSON.stringify(doc({ annotations: 1 })), "malformed (annotations:"],
+    ["too many models", JSON.stringify(doc({ models: Array.from({ length: 5001 }, () => 0) })), "malformed (models:"],
+    ["altered contents", JSON.stringify(doc({ extra: 1 })), "does not match its contents"]
+  ])("%s is refused", (_name, text, why) => {
+    const r = parseFeed(text)
+    expect(Result.isFailure(r) && r.failure.message).toContain(why)
   })
 
   test("huggingFaceRepoOf", () => {
@@ -156,21 +165,19 @@ describe("settings", () => {
   })
 
   test.each([
-    ["{", "JSON Parse error: Unable to parse JSON string"],
-    ["[]", "Invalid input: expected object, received array"],
-    [`{"url":"https://a.example","x":1}`, 'Unrecognized key: "x"'],
-    ["{}", "Invalid input: expected string, received undefined"],
-    [`{"url":""}`, "Too small: expected string to have >=1 characters"],
-    [`{"url":1}`, "Invalid input: expected string, received number"],
-    [`{"url":"ftp://a"}`, "must use https:// (plain http:// is allowed only for localhost)"]
+    ["{", "not JSON"],
+    ["[]", "object"],
+    [`{"url":"https://a.example","x":1}`, "x: unknown field"],
+    ["{}", "url: is required"],
+    [`{"url":""}`, "url is not a URL"],
+    [`{"url":1}`, "url:"],
+    [`{"url":"ftp://a"}`, "url must use https://"]
   ])("an invalid settings file %s", (text, why) => {
     const root = tempDir()
     fs.writeFileSync(feedSettingsPath(root), text)
-    expect(feedSettings(root, undefined)).toEqual({
-      url: DEFAULT_FEED_URL,
-      source: "default",
-      problem: `${feedSettingsPath(root)} is invalid (${why}); using the default feed.`
-    })
+    const settings = feedSettings(root, undefined)
+    expect([settings.url, settings.source]).toEqual([DEFAULT_FEED_URL, "default"])
+    expect(settings.problem).toContain(why)
   })
 })
 
@@ -198,7 +205,7 @@ const feedDoc = (models: ReadonlyArray<unknown>) => {
     format: "localbase-catalog-feed",
     schemaVersion: 2,
     minReaderVersion: 2,
-    sha256: feedChecksum(2, body),
+    sha256: feedChecksum(body),
     ...body
   })
 }
@@ -236,7 +243,7 @@ const newRoot = () => {
 }
 
 describe("refresh", () => {
-  test("TestFeedRedirectIsJudged", async () => {
+  test("a redirect is judged by the network policy", async () => {
     let reached = 0
     const target = serve(() => {
       reached++
@@ -266,8 +273,7 @@ describe("refresh", () => {
     )
   })
 
-  // Go judges the Location as written (r.URL.String()): 127.1 is not 127.0.0.1 there, even though
-  // both reach the same address.
+  // 127.1 is not 127.0.0.1 as written, even though both reach the same address.
   test("a redirect is judged by the host as written", async () => {
     let reached = 0
     const feed = serve((req) => {
@@ -294,7 +300,7 @@ describe("refresh", () => {
     expect(res.outcome).toBe("updated")
   })
 
-  // Go ignores a failed MkdirAll: the state write fails quietly, the cache write says so.
+  // The state write fails quietly; the cache write says so.
   test("a cache directory that cannot be made is a failed refresh, not a crash", async () => {
     const root = newRoot()
     fs.writeFileSync(join(root, "cache"), "not a directory")
@@ -437,7 +443,7 @@ describe("refresh", () => {
     expect(res.error).toBe("The feed is larger than 8 MiB.")
   })
 
-  test("feed entries for built-in or former ids never load", async () => {
+  test("feed entries for shipped ids never load", async () => {
     const root = newRoot()
     const builtIn: Record<string, unknown> = { ...builtInEntries()[0], notes: "from the feed" }
     const feed = serve(() => ({ body: feedDoc([builtIn, community("tiny-three")]) }))

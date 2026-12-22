@@ -1,487 +1,290 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * html/template's escaper (escape.go): walks a template's tree once, before its first execution,
- * tracking the HTML context through text, and appends the right escaping functions to every
- * action. A template called from several contexts gets a copy per context. Text in HTML is edited
- * as Go edits it: a stray `<` becomes `&lt;` and HTML comments are dropped.
+ * Contextual auto-escaping, the pages' defence against script injection. Before a template first
+ * runs, its HTML is followed to find where each value lands, and the value gets that context's
+ * escaper. Values are allowed in element text, quoted attribute values, URL attributes and as a
+ * whole `<script>` body. Every other place, such as an unquoted attribute, a tag or attribute name,
+ * inline script or CSS, or an event handler, is a template error.
  */
-import {
-  Attr,
-  Delim,
-  JsCtx,
-  State,
-  UrlPart,
-  attrStartStates,
-  contextAfterText,
-  ctx,
-  eq,
-  errorCtx,
-  isComment,
-  isInScriptLiteral,
-  mangle,
-  type Context
-} from "./context.ts"
-import {
-  copyNode,
-  type ActionNode,
-  type BranchNode,
-  type CommandNode,
-  type ListNode,
-  type Node,
-  type PipeNode,
-  type TemplateNode,
-  type TextNode
-} from "./parse.ts"
+import { templateError, type Node, type Pipe } from "./parse.ts"
 
-interface RangeContext {
-  readonly outer: RangeContext | undefined
-  readonly breaks: Array<Context>
-  readonly continues: Array<Context>
+/** Script source the server vouches for: written verbatim as a `<script>` body. */
+export class TrustedScript {
+  constructor(readonly source: string) {}
 }
 
-/** The trees an escaper reads and adds its context copies to. */
-export interface TreeSet {
-  readonly trees: Map<string, ListNode>
+// ---- escapers
+
+const HTML_ENTITIES: Readonly<Record<string, string>> = {
+  "\0": "\uFFFD",
+  '"': "&#34;",
+  "&": "&amp;",
+  "'": "&#39;",
+  "+": "&#43;",
+  "<": "&lt;",
+  ">": "&gt;"
 }
 
-const predefinedEscapers = new Set(["html", "urlquery"])
-
-const equivEscapers: Record<string, string> = {
-  _html_template_attrescaper: "html",
-  _html_template_htmlescaper: "html",
-  _html_template_rcdataescaper: "html",
-  _html_template_urlescaper: "urlquery",
-  _html_template_urlnormalizer: "urlquery"
+const text = (value: unknown): string => {
+  if (value === undefined || value === null) return ""
+  if (typeof value === "string") return value
+  if (typeof value === "number" || typeof value === "boolean") return String(value)
+  if (value instanceof TrustedScript) return value.source
+  throw templateError(`cannot print ${Array.isArray(value) ? "a list" : typeof value}`)
 }
 
-const normalizeEscFn = (e: string): string => equivEscapers[e] ?? e
+const escapeHTML = (value: unknown): string => text(value).replace(/[\0"&'+<>]/g, (c) => HTML_ENTITIES[c] as string)
 
-const redundantFuncs: Record<string, ReadonlySet<string>> = {
-  _html_template_commentescaper: new Set(["_html_template_attrescaper", "_html_template_htmlescaper"]),
-  _html_template_cssescaper: new Set(["_html_template_attrescaper"]),
-  _html_template_jsregexpescaper: new Set(["_html_template_attrescaper"]),
-  _html_template_jsstrescaper: new Set(["_html_template_attrescaper"]),
-  _html_template_jstmpllitescaper: new Set(["_html_template_attrescaper"]),
-  _html_template_urlescaper: new Set(["_html_template_urlnormalizer"])
+/** A value for a script context: a JSON literal that can't close the element or start a comment. */
+const escapeScript = (value: unknown): string => {
+  if (value instanceof TrustedScript) return value.source
+  const json = (JSON.stringify(value ?? null) ?? "null").replace(
+    /[<>&\u2028\u2029]/g,
+    (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0")
+  )
+  // Spaces keep a bare literal from joining an adjacent identifier.
+  return /^[\w$]|[\w$]$/.test(json) ? ` ${json} ` : json
 }
 
-const identOf = (cmd: CommandNode | undefined): string | undefined => {
-  const a = cmd?.args[0]
-  return a?.type === "identifier" ? a.ident : undefined
-}
-
-const newIdentCmd = (ident: string): CommandNode => ({ type: "command", args: [{ type: "identifier", ident }] })
-
-const appendCmd = (cmds: Array<CommandNode>, cmd: CommandNode): Array<CommandNode> => {
-  const last = identOf(cmds[cmds.length - 1])
-  const next = identOf(cmd)
-  if (last !== undefined && next !== undefined && redundantFuncs[last]?.has(next) === true) return cmds
-  return [...cmds, cmd]
-}
-
-const ensurePipelineContains = (p: PipeNode, s: Array<string>): void => {
-  if (s.length === 0) return
-  let pipelineLen = p.cmds.length
-  if (pipelineLen > 0) {
-    const lastCmd = p.cmds[pipelineLen - 1] as CommandNode
-    const esc = identOf(lastCmd)
-    if (esc !== undefined && predefinedEscapers.has(esc)) {
-      if (p.cmds.length === 1 && lastCmd.args.length > 1) {
-        lastCmd.args[0] = { type: "identifier", ident: "_eval_args_" }
-        p.cmds = appendCmd(p.cmds, newIdentCmd(esc))
-        pipelineLen++
-      }
-      let dup = false
-      s.forEach((escaper, i) => {
-        if (normalizeEscFn(esc) === normalizeEscFn(escaper)) {
-          s[i] = esc
-          dup = true
-        }
-      })
-      if (dup) pipelineLen--
-    }
+const percent = (s: string, keep: RegExp): string => {
+  let out = ""
+  for (const byte of new TextEncoder().encode(s)) {
+    const c = String.fromCharCode(byte)
+    out += keep.test(c) ? c : "%" + byte.toString(16).padStart(2, "0")
   }
-  let newCmds: Array<CommandNode> = p.cmds.slice(0, pipelineLen)
-  const inserted = new Set<string>()
-  for (const cmd of newCmds) {
-    const id = identOf(cmd)
-    if (id !== undefined) inserted.add(normalizeEscFn(id))
-  }
-  for (const name of s) {
-    if (!inserted.has(normalizeEscFn(name))) newCmds = appendCmd(newCmds, newIdentCmd(name))
-  }
-  p.cmds = newCmds
+  return out
 }
 
-/** nudge: the context an action in an ambiguous spot of a tag is in. */
-const nudge = (c: Context): Context => {
+/** Encodes a query or fragment part: only unreserved characters stay. */
+const encodeQueryValue = (value: unknown): string => percent(text(value), /[A-Za-z0-9\-._~]/)
+
+/** Encodes what a URL may not hold, keeping its delimiters and existing escapes. */
+const normalizeURL = (value: unknown): string =>
+  percent(text(value), /[A-Za-z0-9\-._~!#$&*+,/:;=?@[\]%]/).replace(/%(?![0-9A-Fa-f]{2})/g, "%25")
+
+const BLOCKED_URL = "#blocked-url"
+
+/** The start of a URL: relative, http, https or mailto; any other scheme is replaced. */
+const filterURL = (value: unknown): string => {
+  const url = text(value)
+  const scheme = /^([^/:]*):/.exec(url)?.[1]
+  return scheme === undefined || /^(?:https?|mailto)$/i.test(scheme) ? normalizeURL(url) : BLOCKED_URL
+}
+
+// ---- contexts
+
+interface Context {
+  readonly state: "text" | "tag" | "attrName" | "beforeValue" | "value" | "rcdata" | "script"
+  /** The element whose content or start tag this is, when it changes how content reads. */
+  readonly element: "" | "script" | "textarea" | "title"
+  readonly attribute: "plain" | "url" | "forbidden"
+  readonly quote: "" | '"' | "'" | " "
+  readonly url: "start" | "path" | "query" | "unknown"
+}
+
+const context = (over: Partial<Context> = {}): Context => ({
+  state: "text",
+  element: "",
+  attribute: "plain",
+  quote: "",
+  url: "start",
+  ...over
+})
+
+const URL_ATTRIBUTES = new Set(
+  "action archive background cite classid codebase data formaction href icon longdesc manifest poster profile usemap xmlns".split(
+    " "
+  )
+)
+
+const attributeKind = (name: string): Context["attribute"] => {
+  const plain = name.replace(/^data-/, "").replace(/^[^:]*:/, "")
+  if (/^(?:data-)?hx-on/.test(name) || /^(?:on|style$|srcset$|srcdoc$)/.test(plain)) return "forbidden"
+  return URL_ATTRIBUTES.has(plain) || /src|uri|url/.test(plain) || name.startsWith("xmlns:") ? "url" : "plain"
+}
+
+const contentContext = (element: Context["element"]): Context => {
+  if (element === "") return context()
+  return context({ state: element === "script" ? "script" : "rcdata", element })
+}
+
+const urlPart = (part: Context["url"], literal: string): Context["url"] => {
+  if (/[?#]/.test(literal)) return "query"
+  return part === "start" && /\S/.test(literal) ? "path" : part
+}
+
+/** Consumes some of `s` from context `c`: the next context and how much it took. */
+const step = (c: Context, s: string): readonly [Context, number] => {
   switch (c.state) {
-    case State.Tag:
-      return { ...c, state: State.AttrName }
-    case State.BeforeValue:
-      return { ...c, state: attrStartStates[c.attr], delim: Delim.SpaceOrTagEnd, attr: Attr.None }
-    case State.AfterName:
-      return { ...c, state: State.AttrName, attr: Attr.None }
+    case "text": {
+      const tag = /<(\/?)([A-Za-z][A-Za-z0-9:-]*)|<!--/.exec(s)
+      if (tag === null) {
+        if (/<[!/]?$/.test(s)) throw templateError("a value or branch directly after <")
+        return [c, s.length]
+      }
+      if (tag[0] === "<!--") throw templateError("HTML comments are not supported; use {{/* */}}")
+      const name = (tag[2] as string).toLowerCase()
+      const raw = name === "script" || name === "textarea" || name === "title"
+      if (name === "style") throw templateError("<style> elements are not supported")
+      return [context({ state: "tag", element: tag[1] === "" && raw ? name : "" }), tag.index + tag[0].length]
+    }
+    case "rcdata":
+    case "script": {
+      const end = new RegExp(`</${c.element}(?=[\\s/>])`, "i").exec(s)
+      if (c.state === "script" && /\S/.test(s.slice(0, end?.index))) throw templateError("inline script code")
+      return end === null ? [c, s.length] : [context(), end.index]
+    }
+    case "tag":
+    case "attrName": {
+      const space = /^\s+/.exec(s)
+      if (space !== null) return [c, space[0].length]
+      if (s.startsWith(">")) return [contentContext(c.element), 1]
+      if (s.startsWith("/")) return [{ ...c, state: "tag" }, 1]
+      if (s.startsWith("=") && c.state === "attrName") return [{ ...c, state: "beforeValue" }, 1]
+      const name = /^[^\s=>/"'<]+/.exec(s)
+      if (name === null) throw templateError(`unexpected ${JSON.stringify(s.slice(0, 16))} in a tag`)
+      const attribute = attributeKind(name[0].toLowerCase())
+      return [context({ state: "attrName", element: c.element, attribute }), name[0].length]
+    }
+    case "beforeValue": {
+      const open = /^\s*(["']?)/.exec(s) as RegExpExecArray
+      if (open[0].length === s.length && open[1] === "") return [c, s.length]
+      const quote = open[1] === "" ? " " : (open[1] as Context["quote"])
+      return [{ ...c, state: "value", quote }, open[0].length]
+    }
+    case "value": {
+      const close = (c.quote === " " ? /[\s>]/ : new RegExp(c.quote)).exec(s)
+      const literal = s.slice(0, close?.index)
+      if (close === null) return [{ ...c, url: urlPart(c.url, literal) }, s.length]
+      // An unquoted value's terminator belongs to the tag.
+      const taken = close.index + (c.quote === " " ? 0 : 1)
+      return [context({ state: "tag", element: c.element }), taken]
+    }
+  }
+}
+
+const follow = (start: Context, literal: string): Context => {
+  let c = start
+  for (let at = 0; at < literal.length;) {
+    const [next, taken] = step(c, literal.slice(at))
+    c = next
+    at += taken
   }
   return c
 }
 
-const join = (a: Context, b: Context, nodeName: string): Context => {
-  if (a.state === State.Error) return a
-  if (b.state === State.Error) return b
-  if (a.state === State.Dead) return b
-  if (b.state === State.Dead) return a
-  if (eq(a, b)) return a
-  let c: Context = { ...a, urlPart: b.urlPart }
-  if (eq(c, b)) return { ...c, urlPart: UrlPart.Unknown }
-  c = { ...a, jsCtx: b.jsCtx }
-  if (eq(c, b)) return { ...c, jsCtx: JsCtx.Unknown }
-  const c1 = nudge(a)
-  const d1 = nudge(b)
-  if (!(eq(c1, a) && eq(d1, b))) {
-    const e = join(c1, d1, nodeName)
-    if (e.state !== State.Error) return e
-  }
-  return errorCtx(`{{${nodeName}}} branches end in different contexts`)
+/** Where two branches meet. Inside a tag, an added attribute leaves the tag as it was. */
+const join = (a: Context, b: Context): Context => {
+  const inTag = (c: Context) => (c.state === "attrName" ? context({ state: "tag", element: c.element }) : c)
+  const [x, y] = [inTag(a), inTag(b)]
+  const same = x.state === y.state && x.element === y.element && x.attribute === y.attribute && x.quote === y.quote
+  if (!same) throw templateError("branches end in different HTML contexts")
+  return x.url === y.url ? x : { ...x, url: "unknown" }
 }
 
-const joinRange = (c0: Context, rc: RangeContext): Context => {
-  let c = c0
-  for (const b of [...rc.breaks, ...rc.continues]) {
-    c = join(c, b, "range")
-    if (c.state === State.Error) return c
-  }
-  return c
-}
-
-const SPECIAL_SCRIPT_TAG = /<(script|\/script|!--)/i
-
-class Escaper {
-  output = new Map<string, Context>()
-  derived = new Map<string, ListNode>()
-  called = new Set<string>()
-  actionNodeEdits = new Map<ActionNode, Array<string>>()
-  templateNodeEdits = new Map<TemplateNode, string>()
-  textNodeEdits = new Map<TextNode, string>()
-  rangeContext: RangeContext | undefined = undefined
-
-  constructor(readonly ns: TreeSet) {}
-
-  template(name: string): ListNode | undefined {
-    return this.ns.trees.get(name) ?? this.derived.get(name)
-  }
-
-  escape(c: Context, n: Node): Context {
-    switch (n.type) {
-      case "action":
-        return this.escapeAction(c, n)
-      case "break":
-        this.rangeContext?.breaks.push({ ...c, n })
-        return ctx({ state: State.Dead })
-      case "continue":
-        this.rangeContext?.continues.push({ ...c, n })
-        return ctx({ state: State.Dead })
-      case "comment":
-        return c
-      case "if":
-        return this.escapeBranch(c, n, "if")
-      case "with":
-        return this.escapeBranch(c, n, "with")
-      case "range":
-        return this.escapeBranch(c, n, "range")
-      case "list":
-        return this.escapeList(c, n)
-      case "template":
-        return this.escapeTemplate(c, n)
-      case "text":
-        return this.escapeText(c, n)
-      default:
-        return errorCtx(`escaping ${n.type} is unimplemented`)
-    }
-  }
-
-  escapeAction(c0: Context, n: ActionNode): Context {
-    if (n.pipe.decl.length !== 0) return c0
-    let c = nudge(c0)
-    for (let pos = 0; pos < n.pipe.cmds.length; pos++) {
-      const ident = identOf(n.pipe.cmds[pos])
-      if (ident !== undefined && predefinedEscapers.has(ident)) {
-        if (
-          pos < n.pipe.cmds.length - 1 ||
-          (c.state === State.Attr && c.delim === Delim.SpaceOrTagEnd && ident === "html")
-        ) {
-          return errorCtx(`predefined escaper "${ident}" disallowed in template`)
-        }
-      }
-    }
-    const s: Array<string> = []
-    switch (c.state) {
-      case State.Error:
-        return c
-      case State.URL:
-      case State.CSSDqStr:
-      case State.CSSSqStr:
-      case State.CSSDqURL:
-      case State.CSSSqURL:
-      case State.CSSURL:
-        switch (c.urlPart) {
-          case UrlPart.None:
-            s.push("_html_template_urlfilter")
-          // falls through
-          case UrlPart.PreQuery:
-            if (c.state === State.CSSDqStr || c.state === State.CSSSqStr) s.push("_html_template_cssescaper")
-            else s.push("_html_template_urlnormalizer")
-            break
-          case UrlPart.QueryOrFrag:
-            s.push("_html_template_urlescaper")
-            break
-          case UrlPart.Unknown:
-            return errorCtx(`action appears in an ambiguous context within a URL (line ${n.line})`)
-        }
-        break
-      case State.JS:
-        s.push("_html_template_jsvalescaper")
-        c = { ...c, jsCtx: JsCtx.DivOp }
-        break
-      case State.JSDqStr:
-      case State.JSSqStr:
-        s.push("_html_template_jsstrescaper")
-        break
-      case State.JSTmplLit:
-        s.push("_html_template_jstmpllitescaper")
-        break
-      case State.JSRegexp:
-        s.push("_html_template_jsregexpescaper")
-        break
-      case State.CSS:
-        s.push("_html_template_cssvaluefilter")
-        break
-      case State.Text:
-        s.push("_html_template_htmlescaper")
-        break
-      case State.RCDATA:
-        s.push("_html_template_rcdataescaper")
-        break
-      case State.Attr:
-        break
-      case State.AttrName:
-      case State.Tag:
-        c = { ...c, state: State.AttrName }
-        s.push("_html_template_htmlnamefilter")
-        break
-      case State.Srcset:
-        s.push("_html_template_srcsetescaper")
-        break
-      default:
-        if (isComment(c.state)) s.push("_html_template_commentescaper")
-        else return errorCtx(`unexpected state ${c.state}`)
-    }
-    switch (c.delim) {
-      case Delim.None:
-        break
-      case Delim.SpaceOrTagEnd:
-        s.push("_html_template_nospaceescaper")
-        break
-      default:
-        s.push("_html_template_attrescaper")
-    }
-    this.actionNodeEdits.set(n, s)
-    return c
-  }
-
-  escapeBranch(c: Context, n: BranchNode, nodeName: "if" | "with" | "range"): Context {
-    if (nodeName === "range") this.rangeContext = { outer: this.rangeContext, breaks: [], continues: [] }
-    let c0 = this.escapeList(c, n.list)
-    if (nodeName === "range") {
-      if (c0.state !== State.Error) c0 = joinRange(c0, this.rangeContext as RangeContext)
-      this.rangeContext = this.rangeContext?.outer
-      if (c0.state === State.Error) return c0
-      // The loop may run again: its end must lead back into its start.
-      this.rangeContext = { outer: this.rangeContext, breaks: [], continues: [] }
-      const [c1] = this.escapeListConditionally(c0, n.list, undefined)
-      c0 = join(c0, c1, nodeName)
-      if (c0.state === State.Error) {
-        this.rangeContext = this.rangeContext.outer
-        return errorCtx(`on range loop re-entry: ${c0.err ?? ""}`)
-      }
-      c0 = joinRange(c0, this.rangeContext)
-      this.rangeContext = this.rangeContext.outer
-      if (c0.state === State.Error) return c0
-    }
-    const c1 = this.escapeList(c, n.elseList)
-    return join(c0, c1, nodeName)
-  }
-
-  escapeList(c0: Context, n: ListNode | undefined): Context {
-    if (n === undefined) return c0
-    let c = c0
-    for (const m of n.nodes) {
-      c = this.escape(c, m)
-      if (c.state === State.Dead) break
-    }
-    return c
-  }
-
-  escapeListConditionally(
-    c0: Context,
-    n: ListNode,
-    filter: ((e: Escaper, c: Context) => boolean) | undefined
-  ): [Context, boolean] {
-    const e1 = new Escaper(this.ns)
-    e1.rangeContext = this.rangeContext
-    for (const [k, v] of this.output) e1.output.set(k, v)
-    // Derived copies made so far stay visible to the trial.
-    for (const [k, v] of this.derived) e1.derived.set(k, v)
-    const c = e1.escapeList(c0, n)
-    const ok = filter !== undefined && filter(e1, c)
-    if (ok) {
-      for (const [k, v] of e1.output) this.output.set(k, v)
-      for (const [k, v] of e1.derived) this.derived.set(k, v)
-      for (const k of e1.called) this.called.add(k)
-      for (const [k, v] of e1.actionNodeEdits) this.actionNodeEdits.set(k, v)
-      for (const [k, v] of e1.templateNodeEdits) this.templateNodeEdits.set(k, v)
-      for (const [k, v] of e1.textNodeEdits) this.textNodeEdits.set(k, v)
-    }
-    return [c, ok]
-  }
-
-  escapeTemplate(c0: Context, n: TemplateNode): Context {
-    const [c, name] = this.escapeTree(c0, n.name)
-    if (name !== n.name) this.templateNodeEdits.set(n, name)
-    return c
-  }
-
-  escapeTree(c: Context, name: string): [Context, string] {
-    const dname = mangle(c, name)
-    this.called.add(dname)
-    const out = this.output.get(dname)
-    if (out !== undefined) return [out, dname]
-    let t = this.template(name)
-    if (t === undefined) return [errorCtx(`no such template "${name}"`), dname]
-    if (dname !== name) {
-      let dt = this.template(dname)
-      if (dt === undefined) {
-        dt = copyNode(t)
-        this.derived.set(dname, dt)
-      }
-      t = dt
-    }
-    return [this.computeOutCtx(c, dname, t), dname]
-  }
-
-  computeOutCtx(c: Context, name: string, t: ListNode): Context {
-    let [c1, ok] = this.escapeTemplateBody(c, name, t)
-    if (!ok) {
-      const [c2, ok2] = this.escapeTemplateBody(c1, name, t)
-      if (ok2) {
-        c1 = c2
-        ok = true
-      }
-    }
-    if (!ok && c1.state !== State.Error) return errorCtx(`cannot compute output context for template ${name}`)
-    return c1
-  }
-
-  escapeTemplateBody(c: Context, name: string, t: ListNode): [Context, boolean] {
-    const filter = (e1: Escaper, c1: Context): boolean => {
-      if (c1.state === State.Error) return false
-      if (!e1.called.has(name)) return true
-      return eq(c, c1)
-    }
-    this.output.set(name, c)
-    return this.escapeListConditionally(c, t, filter)
-  }
-
-  escapeText(c0: Context, n: TextNode): Context {
-    let c = c0
-    const s = n.text
-    let written = 0
-    let i = 0
-    let b = ""
-    while (i !== s.length) {
-      const [c1, nread] = contextAfterText(c, s.slice(i))
-      const i1 = i + nread
-      if (c.state === State.Text || c.state === State.RCDATA) {
-        let end = i1
-        if (c1.state !== c.state) {
-          for (let j = end - 1; j >= i; j--) {
-            if (s[j] === "<") {
-              end = j
-              break
-            }
-          }
-        }
-        for (let j = i; j < end; j++) {
-          if (
-            s[j] === "<" &&
-            !s
-              .slice(j, j + 9)
-              .toUpperCase()
-              .startsWith("<!DOCTYPE")
-          ) {
-            b += s.slice(written, j) + "&lt;"
-            written = j + 1
-          }
-        }
-      } else if (isComment(c.state) && c.delim === Delim.None) {
-        if (c.state === State.JSBlockCmt) b += /[\n\r\u2028\u2029]/.test(s.slice(written, i1)) ? "\n" : " "
-        else if (c.state === State.CSSBlockCmt) b += " "
-        written = i1
-      }
-      if (c.state !== c1.state && isComment(c1.state) && c1.delim === Delim.None) {
-        let cs = i1 - 2
-        if (c1.state === State.HTMLCmt || c1.state === State.JSHTMLOpenCmt) cs -= 2
-        else if (c1.state === State.JSHTMLCloseCmt) cs -= 1
-        b += s.slice(written, cs)
-        written = i1
-      }
-      if (isInScriptLiteral(c.state) && SPECIAL_SCRIPT_TAG.test(s.slice(i, i1))) {
-        b += s.slice(written, i) + s.slice(i, i1).replace(/<(script|\/script|!--)/gi, "\\x3C$1")
-        written = i1
-      }
-      if (i === i1 && c.state === c1.state) return errorCtx(`infinite loop in escapeText`)
-      c = c1
-      i = i1
-    }
-    if (written !== 0 && c.state !== State.Error) {
-      if (!isComment(c.state) || c.delim !== Delim.None) b += s.slice(written)
-      this.textNodeEdits.set(n, b)
-    }
-    return c
-  }
-
-  commit(): void {
-    for (const [name, t] of this.derived) this.ns.trees.set(name, t)
-    for (const [n, s] of this.actionNodeEdits) ensurePipelineContains(n.pipe, s)
-    for (const [n, name] of this.templateNodeEdits) n.name = name
-    for (const [n, text] of this.textNodeEdits) n.text = text
-    this.called = new Set()
-    this.actionNodeEdits = new Map()
-    this.templateNodeEdits = new Map()
-    this.textNodeEdits = new Map()
+/** The escaper for a value landing in context `c`, and the context after it. */
+const escaperFor = (c: Context): readonly [(value: unknown) => string, Context] => {
+  switch (c.state) {
+    case "text":
+    case "rcdata":
+      return [escapeHTML, c]
+    case "script":
+      return [escapeScript, c]
+    case "value":
+      if (c.quote === " ") throw templateError("a value in an unquoted attribute")
+      if (c.attribute === "forbidden") throw templateError("a value in an event handler, style or markup attribute")
+      if (c.attribute === "plain") return [escapeHTML, c]
+      if (c.url === "unknown") throw templateError("a value in an ambiguous part of a URL")
+      if (c.url === "query") return [(v) => escapeHTML(encodeQueryValue(v)), c]
+      if (c.url === "path") return [(v) => escapeHTML(normalizeURL(v)), c]
+      return [(v) => escapeHTML(filterURL(v)), c]
+    case "beforeValue":
+    case "tag":
+    case "attrName":
+      throw templateError("a value where a tag or attribute name, or an opening quote, belongs")
   }
 }
 
-/** Escapes the template `name` of a set, once, as html/template does before its first execution. */
-export const makeEscaper = (ns: TreeSet) => {
-  const esc = new Escaper(ns)
-  const done = new Map<string, string | undefined>()
-  return (name: string): string | undefined => {
-    if (done.has(name)) return done.get(name)
-    const result = escapeRoot(name)
-    done.set(name, result)
+// ---- compiling
+
+export type Compiled =
+  | string
+  | { readonly type: "value"; readonly pipe: Pipe; readonly escape: (value: unknown) => string }
+  | {
+      readonly type: "if" | "with" | "range"
+      readonly pipe: Pipe
+      readonly body: ReadonlyArray<Compiled>
+      readonly otherwise: ReadonlyArray<Compiled>
+    }
+  | { readonly type: "call"; readonly arg: Pipe | undefined; readonly body: ReadonlyArray<Compiled> }
+
+interface Result {
+  readonly nodes: ReadonlyArray<Compiled>
+  readonly end: Context
+}
+
+/** Attaches escapers to the trees. The returned function compiles a template run as a whole page. */
+export const compiler = (trees: ReadonlyMap<string, ReadonlyArray<Node>>) => {
+  // A template is compiled once for each context it is called from.
+  const done = new Map<string, Result>()
+  const open = new Set<string>()
+
+  const template = (name: string, start: Context): Result => {
+    const tree = trees.get(name)
+    if (tree === undefined) throw templateError(`no such template "${name}"`)
+    const key = `${name} ${JSON.stringify(start)}`
+    const cached = done.get(key)
+    if (cached !== undefined) return cached
+    if (open.has(key)) throw templateError(`template "${name}" calls itself`)
+    open.add(key)
+    const result = list(tree, start)
+    open.delete(key)
+    done.set(key, result)
     return result
   }
-  function escapeRoot(name: string): string | undefined {
-    const root = ns.trees.get(name)
-    if (root === undefined) return `html/template: "${name}" is undefined`
-    const [c] = esc.escapeTree(ctx(), name)
-    if (c.err !== undefined) return `html/template:${name}: ${c.err}`
-    if (c.state !== State.Text) return `html/template:${name}: ends in a non-text context`
-    esc.commit()
-    return undefined
+
+  const list = (tree: ReadonlyArray<Node>, start: Context): Result => {
+    let c = start
+    const nodes: Array<Compiled> = []
+    for (const node of tree) {
+      switch (node.type) {
+        case "text":
+          c = follow(c, node.text)
+          nodes.push(node.text)
+          break
+        case "value": {
+          if (node.pipe.variables.length > 0) {
+            nodes.push({ type: "value", pipe: node.pipe, escape: () => "" })
+            break
+          }
+          const [escape, next] = escaperFor(c)
+          c = next
+          nodes.push({ type: "value", pipe: node.pipe, escape })
+          break
+        }
+        case "call": {
+          const called = template(node.name, c)
+          c = called.end
+          nodes.push({ type: "call", arg: node.arg, body: called.nodes })
+          break
+        }
+        default: {
+          const body = list(node.body, c)
+          // A loop may run again, so its end must lead back to its start.
+          if (node.type === "range") c = join(c, body.end)
+          const otherwise = list(node.otherwise, c)
+          c = join(body.end, otherwise.end)
+          nodes.push({ type: node.type, pipe: node.pipe, body: body.nodes, otherwise: otherwise.nodes })
+        }
+      }
+    }
+    return { nodes, end: c }
+  }
+
+  return (name: string): ReadonlyArray<Compiled> => {
+    const { nodes, end } = template(name, context())
+    if (end.state !== "text") throw templateError(`template "${name}" ends inside a tag, attribute or raw element`)
+    return nodes
   }
 }
-
-export { join as joinContexts }

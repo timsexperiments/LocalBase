@@ -3,14 +3,12 @@
 /**
  * The SQLite connection under the store, and the Effect SQL client over it.
  *
- * One `bun:sqlite` connection per store. Go's pool of sixteen exists so that goroutines can read
- * while one writes; `bun:sqlite` is synchronous, so a second connection in this process would not
- * run anything at the same time as the first. The client's semaphore serializes statements and
- * holds a transaction's connection for the whole transaction, as Go's `_txlock=immediate` pool does
- * for a writer.
+ * One `bun:sqlite` connection per store: it is synchronous, so a second one in this process would run
+ * nothing concurrently. The client's semaphore serializes statements and holds the connection for a
+ * whole transaction.
  *
- * Only the fixed credential lookup uses Bun’s connection-local statement cache. Database.close
- * finalizes it. Each request still reads current permissions, expiration and revocation from SQLite.
+ * Only the credential lookup is cached as a prepared statement; Database.close finalizes it. Each
+ * request still reads current permissions, expiry and revocation from SQLite.
  */
 import { constants, Database, SQLiteError } from "bun:sqlite"
 import { KEY_LOOKUP } from "./keyQuery.ts"
@@ -131,17 +129,16 @@ const connection = (db: Database): SqlConnection.Connection => ({
 })
 
 /**
- * The Effect SQL client over db. Transactions begin `BEGIN IMMEDIATE`, unless the connection is
- * read-only: Go's `_txlock=immediate`, so a write never meets the deferred read-to-write upgrade,
- * which fails at once with SQLITE_BUSY without consulting the busy handler.
+ * The Effect SQL client over db. Transactions begin `BEGIN IMMEDIATE` unless the connection is
+ * read-only, so a write never meets the deferred read-to-write upgrade, which fails at once with
+ * SQLITE_BUSY without consulting the busy handler.
  */
 export const makeClient = (db: Database, readonly: boolean): Effect.Effect<SqlClient.SqlClient> =>
   Effect.map(makeClientWithLock(db, readonly), (c) => c.sql)
 
 /**
- * makeClient, and the semaphore that hands out its connection. A statement or a transaction holds
- * it, so whoever closes the connection takes it first: a transaction under way ends, as Go's
- * DB.Close lets a connection a Tx holds finish before it closes.
+ * makeClient, and the semaphore that hands out its connection. Take it before closing the connection,
+ * so a transaction under way finishes first.
  */
 export const makeClientWithLock = (
   db: Database,

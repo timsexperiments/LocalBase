@@ -1,10 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * Speech recognition: POST /v1/audio/transcriptions and /translations
- * (internal/gateway/infer/audio.go), the TS transcription contract: a multipart form, whisper.cpp
- * behind it.
- */
+/** POST /v1/audio/transcriptions and /translations: a multipart form, whisper.cpp behind it. */
 import { Effect, Scope } from "effect"
 import { HttpServerRequest, HttpServerResponse } from "effect/http"
 import { makeFetch } from "../../localhttp/localhttp.ts"
@@ -15,10 +11,10 @@ import { MAX_REQUEST_BYTES, readBounded } from "../httpx/json.ts"
 import { readMultipart } from "../httpx/multipart.ts"
 import { pathOf } from "../browser/paths.ts"
 import { CurrentRequestId, clientGone, type Handler, leased } from "./handler.ts"
-import { MultipartWriter } from "./form.ts"
-import { backendCall, backendGone, cancelled, goJSON, memoryInterrupted, readLimited, runtimeError } from "./relay.ts"
+import { backendCall, backendGone, cancelled, memoryInterrupted, readLimited, runtimeError } from "./relay.ts"
 import { Inference } from "./telemetry.ts"
-import { trimWhitespace, isObj, type Obj } from "./validate.ts"
+import type { Obj } from "./validate.ts"
+import { isObject } from "../../shared/guards.ts"
 
 const TRANSCRIPTION_FORMATS = ["json", "text", "srt", "verbose_json", "vtt"]
 
@@ -27,8 +23,8 @@ const sttFetch = makeFetch(10 * 60_000)
 
 const decoder = new TextDecoder()
 
-/** normalizeTranscriptText collapses white space runs (Go's \s: ASCII space, \t, \n, \f, \r) and trims. */
-export const normalizeTranscriptText = (s: string): string => trimWhitespace(s.replace(/[\t\n\f\r ]+/g, " "))
+/** Collapses white space runs and trims. */
+export const normalizeTranscriptText = (s: string): string => s.replace(/\s+/g, " ").trim()
 
 /** A JSON answer with an error member, where text was asked for. */
 const looksLikeBackendError = (contentType: string, body: string): boolean => {
@@ -37,20 +33,20 @@ const looksLikeBackendError = (contentType: string, body: string): boolean => {
   if (t === "" || t[0] !== "{") return false
   try {
     const m: unknown = JSON.parse(t)
-    return isObj(m) && Object.hasOwn(m, "error")
+    return isObject(m) && Object.hasOwn(m, "error")
   } catch {
     return false
   }
 }
 
-/** validTranscription mirrors transcriptionResponseSchema: text, and segments with numeric ids and string text. */
+/** Text, and segments with numeric ids and string text. */
 export const validTranscription = (d: Obj): boolean => {
   if (typeof d["text"] !== "string") return false
   if (Object.hasOwn(d, "segments")) {
     const list = d["segments"]
     if (!Array.isArray(list)) return false
     for (const s of list) {
-      if (!isObj(s) || typeof s["id"] !== "number" || typeof s["text"] !== "string") return false
+      if (!isObject(s) || typeof s["id"] !== "number" || typeof s["text"] !== "string") return false
     }
   }
   return true
@@ -107,7 +103,7 @@ export const transcription = (h: Handler) =>
       const file = form.get("file") ?? []
       if (file.length !== 1 || !file[0]!.isFile) issues.push("file: file must be a valid File or Blob object")
       const model = single("model")
-      if (model !== undefined && trimWhitespace(model) === "") issues.push("model: model must not be empty")
+      if (model !== undefined && model.trim() === "") issues.push("model: model must not be empty")
       single("language")
       single("prompt")
       let format = "json"
@@ -119,9 +115,9 @@ export const transcription = (h: Handler) =>
         } else format = rf
       }
       const temp = single("temperature")
-      if (temp !== undefined && trimWhitespace(temp) !== "") {
-        const t = goParseFloat(trimWhitespace(temp))
-        if (t === undefined) issues.push("temperature: Invalid input: expected number, received NaN")
+      if (temp !== undefined && temp.trim() !== "") {
+        const t = Number(temp)
+        if (Number.isNaN(t)) issues.push("temperature: Invalid input: expected number, received NaN")
         else if (t < 0) issues.push("temperature: Too small: expected number to be >=0")
         else if (t > 1) issues.push("temperature: Too big: expected number to be <=1")
       }
@@ -163,20 +159,19 @@ export const transcription = (h: Handler) =>
       yield* t.begin(request.method)
       yield* Scope.addFinalizer(scope, t.finish("cancelled", 499, "request_aborted"))
 
-      // Forward the validated fields; whisper-server has one /inference endpoint, and translation is a flag.
-      const mw = new MultipartWriter()
+      // whisper-server has one /inference endpoint, and translation is a flag.
+      const upstream = new FormData()
       for (const name of ["language", "prompt", "response_format", "temperature"]) {
         const v = form.get(name) ?? []
-        if (v.length === 1) mw.writeField(name, v[0]!.value)
+        if (v.length === 1) upstream.append(name, v[0]!.value)
       }
       for (const name of ["include[]", "timestamp_granularities[]"]) {
-        for (const v of form.get(name) ?? []) mw.writeField(name, v.value)
+        for (const v of form.get(name) ?? []) upstream.append(name, v.value)
       }
-      if (model !== undefined && model !== "") mw.writeField("model", model)
-      if (pathOf(request.url).endsWith("/translations")) mw.writeField("translate", "true")
+      if (model !== undefined && model !== "") upstream.append("model", model)
+      if (pathOf(request.url).endsWith("/translations")) upstream.append("translate", "true")
       const f = file[0]!
-      mw.writeFile("file", f.filename, f.file)
-      const out = mw.close()
+      upstream.append("file", new Blob([new Uint8Array(f.file)]), f.filename)
       const ac = new AbortController()
       yield* Scope.addFinalizer(
         scope,
@@ -187,14 +182,7 @@ export const transcription = (h: Handler) =>
         return cancelled()
       })
       const sent = yield* Effect.result(
-        backendCall(
-          h,
-          t,
-          lease.baseUrl + "/inference",
-          { headers: { "content-type": mw.contentType() }, body: out },
-          ac.signal,
-          sttFetch
-        )
+        backendCall(h, t, lease.baseUrl + "/inference", { headers: {}, body: upstream }, ac.signal, sttFetch)
       )
       if (sent._tag === "Failure") {
         if (yield* clientGone) return yield* gone
@@ -231,95 +219,12 @@ export const transcription = (h: Handler) =>
       } catch {
         data = undefined
       }
-      if (!isObj(data) || !validTranscription(data)) {
+      if (!isObject(data) || !validTranscription(data)) {
         yield* t.finish("error", 502, "response_validation")
         return yield* ApiError.upstreamFailure("The upstream service returned an invalid response.")
       }
-      const answer = goJSON(resp.status, normalizeTranscriptionJSON(data, format))
+      const answer = ApiError.json(resp.status, normalizeTranscriptionJSON(data, format))
       yield* t.finish("completed", resp.status, "")
       return answer
     })
   )
-
-/**
- * Go's underscoreOK: underscores only between digits, or between a base prefix and a digit.
- */
-const underscoreOK = (text: string): boolean => {
-  let t = text
-  if (t[0] === "+" || t[0] === "-") t = t.slice(1)
-  let saw = "^"
-  let i = 0
-  let hex = false
-  if (t.length >= 2 && t[0] === "0" && "bBoOxX".includes(t[1] ?? "")) {
-    i = 2
-    saw = "0"
-    hex = t[1] === "x" || t[1] === "X"
-  }
-  for (; i < t.length; i++) {
-    const c = t[i] ?? ""
-    if ((c >= "0" && c <= "9") || (hex && /^[a-fA-F]$/.test(c))) {
-      saw = "0"
-      continue
-    }
-    if (c === "_") {
-      if (saw !== "0") return false
-      saw = "_"
-      continue
-    }
-    if (saw === "_") return false
-    saw = "!"
-  }
-  return saw !== "_"
-}
-
-/** m·2^e as the nearest float64 (ties to even), including the subnormal range; Infinity past the largest. */
-const scaleBinary = (m: bigint, e: number): number => {
-  if (m === 0n) return 0
-  const bits = m.toString(2).length
-  const top = e + bits - 1
-  if (top > 1023) return Infinity
-  if (top < -1075) return 0 // under half the smallest subnormal
-  const keep = top >= -1022 ? 53 : Math.max(0, 53 - (-1022 - top))
-  let shift = bits - keep
-  let r = m
-  if (shift > 0) {
-    const big = BigInt(shift)
-    const q = m >> big
-    const rem = m - (q << big)
-    const half = 1n << (big - 1n)
-    r = rem > half || (rem === half && (q & 1n) === 1n) ? q + 1n : q
-  } else shift = 0
-  let x = Number(r)
-  let k = e + shift
-  while (k < -1000) {
-    x *= 2 ** -1000
-    k += 1000
-  }
-  return x * 2 ** k
-}
-
-const DECIMAL_FLOAT = /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/
-const HEX_FLOAT = /^([+-]?)0[xX]([0-9a-fA-F]+\.?[0-9a-fA-F]*|\.[0-9a-fA-F]+)[pP]([+-]?\d+)$/
-
-/**
- * strconv.ParseFloat(s, 64) for a form field: undefined where Go returns an error. "Inf",
- * "Infinity" (signed) and "NaN" parse; underscores between digits and hexadecimal floats
- * ("0x1p-2") are accepted; a value out of range ("1e400") is an error, as Go's ErrRange is.
- */
-export const goParseFloat = (text: string): number | undefined => {
-  if (/^[+-]?(inf|infinity)$/i.test(text)) return text.startsWith("-") ? -Infinity : Infinity
-  if (/^nan$/i.test(text)) return NaN
-  if (text.includes("_") && !underscoreOK(text)) return undefined
-  const t = text.replaceAll("_", "")
-  let v: number
-  const hex = HEX_FLOAT.exec(t)
-  if (hex !== null) {
-    const [whole = "", frac = ""] = (hex[2] ?? "").split(".")
-    const m = BigInt("0x" + (whole + frac || "0"))
-    const exp = Number(hex[3])
-    const mag = scaleBinary(m, Number.isFinite(exp) ? exp - 4 * frac.length : Infinity)
-    v = hex[1] === "-" ? -mag : mag
-  } else if (DECIMAL_FLOAT.test(t)) v = Number(t)
-  else return undefined
-  return Number.isFinite(v) ? v : undefined
-}

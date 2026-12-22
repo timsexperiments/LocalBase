@@ -2,9 +2,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
  * What would stop the gateway: an unsafe log, stderr capture or checkpoint path, or one of their
- * directories that is not this user's real directory (internal/obs/rootfiles.go). And the record of
- * a refusal to start, so a service manager's retries log each cause once and doctor can say how long
- * it has gone on.
+ * directories that is not this user's real directory. And the record of a refusal to start, so a
+ * service manager's retries log each cause once and doctor can say how long it has gone on.
  */
 import { privatePath } from "../windows/access.ts"
 import { Effect } from "effect"
@@ -12,12 +11,12 @@ import * as fs from "node:fs"
 import { dirname, join } from "node:path"
 import { checkOwnedRegular, readOwnedRegular, UnsafeFileError, writePrivateAtomic } from "../safefile/safefile.ts"
 import { Handler, LevelError, LevelInfo } from "./handler.ts"
-import { marshal } from "./json.ts"
 import { Sink } from "./sink.ts"
 import { stderrPaths } from "./stderr.ts"
+import { isObject } from "../shared/guards.ts"
 import { rfc3339 } from "../shared/time.ts"
 
-/** filepath.Glob(dir/prefix*suffix): sorted, nothing for a missing directory. */
+/** Paths in dir named prefix*suffix, sorted; nothing for a missing directory. */
 const glob = (dir: string, prefix: string, suffix: string): Array<string> => {
   try {
     return fs
@@ -100,35 +99,12 @@ export const startRefusal = Effect.fn("obs.startRefusal")(function* (rootDir: st
   return decodeStartRefusal(v)
 })
 
-/**
- * Go's case folding of a JSON key, as far as it can meet an ASCII field name: ASCII letters in
- * either case, and the two non-ASCII runes whose fold is an ASCII letter (ſ for s, the Kelvin sign
- * for k). `Path`, `PATH` and `ſince` match; `sınce` (dotless i) does not.
- */
-const foldKey = (k: string): string =>
-  k
-    .replace(/[A-Z]/g, (c) => c.toLowerCase())
-    .replace(/ſ/g, "s")
-    .replace(/K/g, "k")
-
-/**
- * json.Unmarshal of a parsed value into Go's startRefusal struct: null leaves it empty, anything but
- * an object fails, keys match the fields exactly or case-insensitively (a later one wins), a null
- * field is skipped, and a field that isn't a string fails the whole decode.
- */
-export const decodeStartRefusal = (v: unknown): StartRefusal | undefined => {
-  const out = { path: "", problem: "", since: "" }
-  if (v === null) return out
-  if (typeof v !== "object" || Array.isArray(v)) return undefined
-  let ok = true
-  for (const [key, value] of Object.entries(v)) {
-    const field = foldKey(key)
-    if (field !== "path" && field !== "problem" && field !== "since") continue
-    if (value === null) continue
-    if (typeof value !== "string") ok = false
-    else out[field] = value
-  }
-  return ok ? out : undefined
+const decodeStartRefusal = (v: unknown): StartRefusal | undefined => {
+  if (!isObject(v)) return undefined
+  const { path, problem, since } = v
+  return typeof path === "string" && typeof problem === "string" && typeof since === "string"
+    ? { path, problem, since }
+    : undefined
 }
 
 /**
@@ -142,7 +118,7 @@ export const recordStartRefusal = Effect.fn("obs.recordStartRefusal")(function* 
 ) {
   const prior = yield* startRefusal(rootDir)
   if (prior !== undefined && prior.path === cause.path && prior.problem === cause.problem) return false
-  const data = marshal({ path: cause.path, problem: cause.problem, since: rfc3339(now) })
+  const data = JSON.stringify({ path: cause.path, problem: cause.problem, since: rfc3339(now) })
   const dir = dirname(startRefusalPath(rootDir))
   const info = () => {
     try {

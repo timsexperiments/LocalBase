@@ -1,10 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * gateway_test.go: the inference routes through a whole no-auth gateway over the Go fake backend:
- * request validation, model kinds, structured output, response normalization, context overflow, the
- * tool gate, embeddings and systemone.
- */
+/** The inference routes through a whole no-auth gateway over the fake backend. */
 import { beforeAll, describe, expect, test } from "bun:test"
 import { CHAT_MODEL, DECISION_MODEL, EMBEDDING_MODEL, type Gateway, newGateway } from "../gatewaytest.ts"
 

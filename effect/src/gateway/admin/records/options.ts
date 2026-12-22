@@ -1,9 +1,8 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * What the host, computer name, usage, update and voices routes need from the gateway
- * (internal/gateway/admin/records/host.go, Options). Each part is the slice of the real service the
- * routes call, so a test can stand in for it.
+ * What the host, computer name, usage, update and voices routes need from the gateway. Each part is the
+ * slice of the real service the routes call, so a test can stand in for it.
  */
 import type { Effect } from "effect"
 import type { HttpServerRequest, HttpServerResponse } from "effect/http"
@@ -23,7 +22,7 @@ export type Request = HttpServerRequest.HttpServerRequest
 export type Response = HttpServerResponse.HttpServerResponse
 export type Spawner = ChildProcessSpawner.ChildProcessSpawner
 
-/** The LLM manager, as these routes use it (runtime.LLM). */
+/** The LLM manager, as these routes use it. */
 export interface LLMRuntime {
   running(): { readonly modelId: string }
   activity(): { readonly inFlight: number; readonly queued: number }
@@ -35,7 +34,7 @@ export interface LLMRuntime {
   ): Effect.Effect<{ readonly preview: AdmissionPreview; readonly demand: Demand }, unknown>
 }
 
-/** A one-backend service (runtime.Service), as these routes use it. */
+/** A one-backend service, as these routes use it. */
 export interface ServiceRuntime {
   running(): string
   activity(): { readonly inFlight: number; readonly queued: number }
@@ -45,7 +44,7 @@ export interface ServiceRuntime {
   ): Effect.Effect<{ readonly preview: AdmissionPreview; readonly demand: Demand; readonly missing: unknown }, unknown>
 }
 
-/** runtime.Set: undefined is a runtime this gateway runs without. */
+/** undefined is a runtime this gateway runs without. */
 export interface RuntimeSet {
   readonly llm?: LLMRuntime | undefined
   readonly stt?: ServiceRuntime | undefined
@@ -84,6 +83,6 @@ export interface Options {
   readonly activeRuns?: (() => number) | undefined
   /** Answers a path no route has. */
   readonly unmatched: Effect.Effect<Response, never, Request>
-  /** The machine's own name (os.Hostname); tests replace it. */
+  /** The machine's own name; tests replace it. */
   readonly hostname?: (() => string) | undefined
 }

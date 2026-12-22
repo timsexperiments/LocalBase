@@ -1,6 +1,5 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** models_test.go: the Library, Get models' catalog, task filters and the copy rule. */
 import { describe, expect, test } from "bun:test"
 import * as fs from "node:fs"
 import { join } from "node:path"
@@ -33,7 +32,7 @@ const installSparse = async (root: string): Promise<string> => {
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 
 describe("models", () => {
-  test("TestLibraryModelsFirst", async () => {
+  test("lists installed models first", async () => {
     const u = await shellUI()
     const id = await installSparse(u.dir)
     const main = mainOf((await get(u, "/app/models")).body)
@@ -48,7 +47,7 @@ describe("models", () => {
     expect(main).toContain("1 installed · ")
   })
 
-  test("TestLibraryEmpty", async () => {
+  test("points to Get models when none are installed", async () => {
     const main = mainOf((await get(await shellUI(), "/app/models")).body)
     expect(main).toContain("What would you like to do first?")
     expect(main).toContain(`href="/app/welcome/choose"`)
@@ -56,7 +55,7 @@ describe("models", () => {
     expect(main).not.toContain(`aria-label="Filter by task"`)
   })
 
-  test("TestTaskFilter", () => {
+  test("filters models by task", () => {
     for (const [raw, want] of Object.entries({
       "": "all",
       chat: "chat",
@@ -80,7 +79,7 @@ describe("models", () => {
     expect(presentTasks(["Video", "Chat", "Chat"])).toEqual(["Chat", "Video"])
   })
 
-  test("TestNoRankingCopy", () => {
+  test("never ranks models in its copy", () => {
     const web = join(REPO, "internal/web")
     const files = fs
       .readdirSync(join(web, "templates"))
@@ -94,7 +93,7 @@ describe("models", () => {
     }
   })
 
-  test("TestGetModelsCatalog", async () => {
+  test("shows the catalog by task", async () => {
     const u = await shellUI()
     const id = await installSparse(u.dir)
     let main = mainOf((await get(u, "/app/models/get")).body)

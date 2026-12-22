@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** A root whose database a process left mid-write, in rollback-journal mode (journal_test.go). */
+/** A root whose database a process left mid-write, in rollback-journal mode. */
 import { Database } from "bun:sqlite"
 import { describe, expect, test } from "bun:test"
 import { Effect, Exit } from "effect"

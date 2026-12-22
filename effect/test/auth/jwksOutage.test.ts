@@ -1,6 +1,5 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** internal/auth/jwks_outage_test.go, with the key endpoint an in-process fetch. */
 import { describe, expect, test } from "bun:test"
 import { Effect, Fiber } from "effect"
 import { JWKS, JWKS_FETCH_LIMIT_MS, JWKS_RETRY_WAIT_MS } from "../../src/auth/jwt.ts"

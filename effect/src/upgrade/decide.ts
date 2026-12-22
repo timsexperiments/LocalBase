@@ -1,10 +1,9 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * The decisions an upgrade makes apart from the binary steps (internal/upgrade/decide.go, replace.go):
- * whether the gateway on a root can be upgraded under, whether it is busy, whether this binary can
- * be replaced at all, and how the upgrade ended, in words. The command line composes these with the
- * service, store and audit log.
+ * The decisions an upgrade makes apart from the binary steps: whether the gateway on a root can be
+ * upgraded under, whether it is busy, whether this binary can be replaced at all, and how the upgrade
+ * ended, in words.
  */
 import { Effect } from "effect"
 import * as fs from "node:fs"
@@ -17,8 +16,6 @@ import { errorText } from "../shared/errors.ts"
 
 /** What runs on this root, for an upgrade's purposes. */
 export type GatewayState = "none" | "managed"
-export const GATEWAY_NONE: GatewayState = "none"
-export const GATEWAY_MANAGED: GatewayState = "managed"
 
 /** The facts the classification decides from, so each refusal can be tested on its own. */
 export interface GatewayFacts {
@@ -31,12 +28,12 @@ export interface GatewayFacts {
   readonly binary?: string
 }
 
-/** What runs on this root, or why an upgrade cannot safely restart it (Go's words). */
+/** What runs on this root, or why an upgrade cannot safely restart it. */
 export const classifyGateway = (f: GatewayFacts): GatewayState | UpgradeError => {
   switch (f.lockState) {
     case "missing":
     case "stale":
-      return GATEWAY_NONE
+      return "none"
     case "active":
       break
     default: {
@@ -63,7 +60,7 @@ export const classifyGateway = (f: GatewayFacts): GatewayState | UpgradeError =>
       message: `The service on this root runs ${f.serviceProgram ?? ""}, not this binary (${f.binary ?? ""}), so this could not restart it safely. Run that one's upgrade. Nothing was changed.`
     })
   }
-  return GATEWAY_MANAGED
+  return "managed"
 }
 
 const work = J.struct<{ readonly inFlight: number; readonly queued: number }>("", "struct {...}", {

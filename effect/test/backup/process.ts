@@ -1,16 +1,16 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * The second process the backup tests need (Go re-runs its test binary for these: TestHelperCrashWriter,
- * TestHelperIdleStore, TestHelperTriesForTheLock, TestHelperKilledCommit). SQLite shares its locks within a
- * process, and POSIX ones belong to the process, so only another process shows what a restore meets.
+ * The second process the backup tests need. SQLite shares its locks within a process, and POSIX ones belong to
+ * the process, so only another process shows what a restore meets.
  *
- *   bun process.ts <action> <args…>
+ * bun process.ts <action> <args…>
  *
- * crash-writer <db> <unfinished> <statements>  commit statements (split on \x1f) and maybe start a large
- *                                              write, then be killed
+ * crash-writer <db> <unfinished> <statements>  commit statements (split on
+ * x1f) and maybe start a large
+ * write, then be killed
  * idle-store <db> <commands> <replies>         Store.open and read, then write as told, over two FIFOs,
- *                                              until the commands end
+ * until the commands end
  * try-lock <db>                                ask for the lock a restore takes, without waiting
  * kill-commit <file> <root> <step>             stage a restore and be killed at a step of its commit
  * open-root <dir>                              root.open, as every command does first
@@ -138,7 +138,7 @@ const main = async () => {
       for (let i = 0; ; i++) {
         await run(
           opened.success.sql.unsafe(
-            `INSERT OR REPLACE INTO go_settings (key, value, updated_at) VALUES ('test.counter', ?, 'x')`,
+            `INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES ('test.counter', ?, 'x')`,
             [String(i)]
           ).raw
         )

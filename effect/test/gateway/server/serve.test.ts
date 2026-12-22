@@ -1,9 +1,8 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * The request pipeline: noauth_test.go (what a --no-auth gateway refuses), options_test.go (OPTIONS
- * is refused before any handler; guard exempts no method), serve_order_test.go (what is logged, in
- * which order) and panic_test.go (a handler that dies).
+ * The request pipeline: what a --no-auth gateway refuses, OPTIONS, what is logged in which order, and a
+ * handler that dies.
  */
 import { describe, expect, test } from "bun:test"
 import { Effect, Stream } from "effect"

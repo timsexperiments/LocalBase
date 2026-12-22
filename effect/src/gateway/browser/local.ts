@@ -1,9 +1,8 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * What a local session or local sign-in owns among the browser paths
- * (internal/gateway/browser/local.go, DESIGN §28): redeeming a one-time link, signing out, the session
- * probe and /app/api for a local session, and the local sessions API.
+ * What a local session or local sign-in owns among the browser paths: redeeming a one-time link, signing
+ * out, the session probe and /app/api for a local session, and the local sessions API.
  */
 import { Effect } from "effect"
 import { authenticated, can, PERMISSIONS, type Principal } from "../../auth/auth.ts"
@@ -37,7 +36,7 @@ import { setAuth } from "../httpx/recorder.ts"
 import type { Access } from "./browser.ts"
 import { isRunEvents, pathOf } from "./paths.ts"
 
-/** Local sign-in's browser pages (DESIGN §28). The UI provides them; the status is already chosen here. */
+/** Local sign-in's browser pages. The UI provides them; the status is already chosen here. */
 export interface LoginPages {
   loginHelp(r: AuthRequest, status: number): Response
   loginOnce(r: AuthRequest): Response
@@ -72,7 +71,7 @@ export class LocalLimit {
   }
 }
 
-/** httpx.JSON of a Go map: its keys written sorted, as json.Marshal writes a map's. */
+/** JSON with its keys sorted. */
 export const mapResponse = (
   status: number,
   m: Readonly<Record<string, unknown>>,
@@ -246,7 +245,7 @@ export const localSessionsAPI = (a: Access, r: AuthRequest): Effect.Effect<Respo
         if (body === undefined || body.length > 1024) return answer(badPayload())
         let fields: Record<string, unknown>
         try {
-          // json.Unmarshal into { Action string; ID string `json:"id"` }: other fields are ignored.
+          // Fields other than action and id are ignored.
           fields = decodeFields(JSON.parse(utf8Text(body)), { action: "string", id: "string" }, true)
         } catch {
           // Only JSON.parse's SyntaxError and decodeFields' DecodeError are thrown here.

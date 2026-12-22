@@ -1,10 +1,5 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * internal/library: installed_test.go, chat_candidates_test.go, definitions_test.go,
- * gate_context_test.go, gate_install_test.go and the log half of jobs_test.go
- * (TestLaunchDownloadNotesReachTheLog).
- */
 import { describe, expect, test } from "bun:test"
 import { Effect, Fiber } from "effect"
 import * as fs from "node:fs"
@@ -36,7 +31,7 @@ const art = (filename: string, expectedSizeBytes = 0): Artifact => ({
 describe("installed", () => {
   // Installed means every file at its expected size; a file with no expected size counts at its size,
   // so a model whose files are all 0 bytes is not installed.
-  test("TestInstalledBytes", () => {
+  test("installed bytes", () => {
     const dir = tempDir()
     fs.writeFileSync(join(dir, "a.gguf"), new Uint8Array(4))
     fs.writeFileSync(join(dir, "b.gguf"), new Uint8Array(2))
@@ -54,7 +49,7 @@ describe("installed", () => {
 
   // `models list` shows model files placed in a models directory, never dot-prefixed staging (a
   // benchmark parts directory named like a GGUF, a hidden partial file) or directories.
-  test("TestLooseModelFiles", () => {
+  test("loose model files", () => {
     const dir = tempDir()
     for (const n of ["my-model.gguf", "weights.safetensors", ".hidden-partial.gguf", ".checksums.json", "notes.txt"]) {
       fs.writeFileSync(join(dir, n), "x")
@@ -88,7 +83,7 @@ describe("installed", () => {
 describe("chat candidates", () => {
   // The configuration's selected then active LLMs, chat ones only, then chat imports; ready by their
   // files; each id once; no imports without a library.
-  test("TestChatCandidates", async () => {
+  test("chat candidates", async () => {
     const l = await newTestLibrary()
     const cat = await run(loadRoot(l.root.dir))
     let chat = ""
@@ -142,7 +137,7 @@ describe("chat candidates", () => {
 
 describe("definitions", () => {
   // An added definition is stored as an import; deleting an import takes its definition and its files.
-  test("TestAddAndDeleteADefinition", async () => {
+  test("add and delete a definition", async () => {
     const l = await newTestLibrary()
     const added = await run(l.addDefinition(model({ id: "added.model", name: "Added", origin: "elsewhere" })))
     // what `imports add-definition` prints
@@ -184,7 +179,7 @@ describe("the gate", () => {
 
   // Only a launch fetches what a model is missing. A question about the model gets its target and "not
   // installed", and downloads nothing, even on a device that allows downloads.
-  test("TestAQuestionDownloadsNothing", async () => {
+  test("a question downloads nothing", async () => {
     const { l, asked } = await missingVariant()
     const gate = l.gateFor("speech")
     const q = await run(gate(OTHER_MODEL, false))
@@ -199,7 +194,7 @@ describe("the gate", () => {
 
   // A launch that installs what its model needs downloads under the launch's own fiber. When the
   // launch is interrupted, the download stops with it.
-  test("TestALaunchsDownloadStopsWithTheLaunch", async () => {
+  test("a launch's download stops with the launch", async () => {
     let reached = false
     setEnv(
       "HF_ENDPOINT",
@@ -232,7 +227,7 @@ describe("the gate", () => {
   })
 
   // A launch has no page, so what a download has to tell a person goes in the log, and only that.
-  test("TestLaunchDownloadNotesReachTheLog", async () => {
+  test("launch download notes reach the log", async () => {
     const l = await newTestLibrary()
     logs.length = 0
     await run(
@@ -252,7 +247,7 @@ describe("the gate", () => {
   // A preview of a model whose selected files aren't here sizes them by their pinned sizes, so it gets
   // the same demand as once they're here. It answers "not installed" unless only the memory question is
   // asked, and downloads nothing either way.
-  test("TestAPreviewSizesMissingFilesAsTheyWillBe", async () => {
+  test("a preview sizes missing files as they will be", async () => {
     const { l, asked } = await missingVariant()
     const roomy: HostProvider = {
       topology: () => ({ unified: true, systemCapacity: 64 * GIB, gpuWorkingSetBytes: 48 * GIB }),

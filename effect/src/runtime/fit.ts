@@ -1,9 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * A model's memory figure on this machine (internal/runtime/fit.go): the `memory` object of a
- * /v1/models entry.
- */
+/** A model's memory figure on this machine: the `memory` object of a /v1/models entry. */
 import { Effect, Result } from "effect"
 import { join } from "node:path"
 import type { MemoryPeak } from "../catalog/annotations.ts"
@@ -42,7 +39,7 @@ export interface Fit {
   feedPeak: MemoryPeak | undefined
 }
 
-/** The Fit's JSON, in Go's field order. */
+/** The wire form of a Fit. */
 export const fitJson = (f: Fit) => ({
   min_vram_gb: f.minVramGb,
   source: f.source,
@@ -60,8 +57,8 @@ export const referenceShape = (spec: Spec, g: Geometry | undefined): string =>
 const media = (spec: Spec): boolean => taskOf(spec.kind) !== ""
 
 /**
- * FitFor (TS evaluateModelFit): observed (reference shape first, else newest) > measured > feed >
- * estimate. g is the installed GGUF geometry (LLM or TTS talker); feed are the plannable feed peaks.
+ * Observed (reference shape first, else newest) > measured > feed > estimate. `g` is the installed
+ * GGUF geometry; `feed` are the plannable feed peaks.
  */
 export const fitFor = (
   spec: Spec,

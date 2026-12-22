@@ -1,9 +1,8 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * Keeps the remote catalog feed current (internal/catalog/scheduler.go, TS feed-scheduler): one
- * check at start, then every hour; each check downloads only when the cached copy is older than a
- * day. An update reloads the catalog in place.
+ * Keeps the remote catalog feed current: one check at start, then every hour; each check downloads
+ * only when the cached copy is older than a day. An update reloads the catalog in place.
  */
 import { Duration, Effect, Result, Schedule } from "effect"
 import { boundedText } from "../obs/event.ts"
@@ -16,7 +15,7 @@ const pct = (b: number) => "%" + b.toString(16).toUpperCase().padStart(2, "0")
 const PATH_KEEP = /^[A-Za-z0-9\-_.~$&+,/:;=@]$/
 const ENCODED_PATH_KEEP = /^[A-Za-z0-9\-_.~$&+,/:;=@!'()*\[\]%]$/
 
-/** Go's escape(s, encodePath). */
+/** Percent-encodes a path. */
 const escapePath = (s: string): string => {
   let out = ""
   for (const b of new TextEncoder().encode(s)) {
@@ -26,18 +25,18 @@ const escapePath = (s: string): string => {
   return out
 }
 
-/** Go's escape(host, encodeHost) for a host url.Parse accepted: only `%` and non-ASCII bytes change. */
+/** Percent-encodes an already parsed host: only `%` and non-ASCII bytes change. */
 const escapeHost = (s: string): string => {
   let out = ""
   for (const b of new TextEncoder().encode(s)) out += b >= 0x80 || b === 0x25 ? pct(b) : String.fromCharCode(b)
   return out
 }
 
-/** A feed URL fit for a log (Go's FeedURLForDiagnostics): credentials, query and fragment dropped. */
+/** A feed URL fit for a log: credentials, query and fragment dropped. */
 export const feedUrlForDiagnostics = (raw: string): string => {
   const u = parseUrl(raw)
   if (u === undefined || u.scheme === "" || u.host === "") return "<invalid>"
-  // URL.EscapedPath: the path as written when that is validly escaped, else Go's own escaping.
+  // The path as written when that is validly escaped, else encoded here.
   const authorityAt = raw.indexOf("//") + 2
   const rawPath = (raw.slice(authorityAt).match(/^[^/?#]*([^?#]*)/) ?? [])[1] ?? ""
   const path =

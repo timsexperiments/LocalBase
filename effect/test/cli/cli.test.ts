@@ -1,6 +1,5 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// internal/cli: cli_test.go, context_test.go, explain_test.go, printable_test.go, stream_error_test.go
 import { describe, expect, test } from "bun:test"
 import { Context, Effect } from "effect"
 import { App, type Command, Ctx, inputf, ReasonedError } from "../../src/cli/cli.ts"
@@ -17,11 +16,24 @@ class Buffer {
   }
 }
 
+/** An app over these commands, writing to buffers. */
+const appOf = <R = never>(
+  commands: ReadonlyArray<Command<R>>,
+  options: { explainError?: (e: unknown) => unknown } = {}
+) => {
+  const out = new Buffer()
+  const err = new Buffer()
+  const root = { name: "", sub: commands }
+  return {
+    app: new App<R>({ name: "local-base", version: "1.2.3", root, stdout: out, stderr: err, ...options }),
+    out,
+    err
+  }
+}
+
 const run = <R>(app: App<R>, args: Array<string>) => Effect.runSync(app.run(args) as Effect.Effect<number>)
 
 const testApp = (runFn: Command["run"]) => {
-  const out = new Buffer()
-  const err = new Buffer()
   const leaf: Command = {
     name: "create",
     summary: "Create",
@@ -34,11 +46,10 @@ const testApp = (runFn: Command["run"]) => {
       { name: "yes", alias: "y", bool: true }
     ]
   }
-  const root: Command = { name: "", sub: [{ name: "keys", summary: "Keys", sub: [leaf] }] }
-  return { app: new App({ name: "local-base", version: "1.2.3", root, stdout: out, stderr: err }), out, err }
+  return appOf([{ name: "keys", summary: "Keys", sub: [leaf] }])
 }
 
-test("TestParsing", () => {
+test("options may appear anywhere and are read by name", () => {
   let got: Ctx | undefined
   const { app, out } = testApp((c) => {
     got = c
@@ -71,26 +82,25 @@ test("TestParsing", () => {
   expect(out.text).toBe(`{"data":{"ok":1},"ok":true}\n`)
 })
 
-test("TestInputErrors", () => {
-  const { app, out, err } = testApp(() => Effect.succeed(undefined))
-  for (const args of [
-    ["keys", "create", "--bogus"],
-    ["keys", "create", "--name"],
-    ["keys", "create", "--auth=1"],
-    ["keys", "nope"],
-    ["keys", "create", "a", "b"]
-  ]) {
-    out.reset()
-    err.reset()
-    expect({ args, code: run(app, [...args, "--json"]) }).toEqual({ args, code: 2 })
-    expect(out.text).toContain(`"code":"invalid_input"`)
-  }
-  const t2 = testApp(() => Effect.fail(new Error("boom")))
-  expect(run(t2.app, ["keys", "create", "--json"])).toBe(1)
-  expect(t2.out.text).toContain("operational_error")
+test.each([
+  ["an unknown option", ["keys", "create", "--bogus"]],
+  ["a missing value", ["keys", "create", "--name"]],
+  ["a value for a flag", ["keys", "create", "--auth=1"]],
+  ["an unknown command", ["keys", "nope"]],
+  ["too many arguments", ["keys", "create", "a", "b"]]
+])("%s is invalid input", (_name, args) => {
+  const { app, out } = testApp(() => Effect.succeed(undefined))
+  expect(run(app, [...args, "--json"])).toBe(2)
+  expect(out.text).toContain(`"code":"invalid_input"`)
 })
 
-test("TestHelpAndVersion", () => {
+test("a failing command is an operational error", () => {
+  const { app, out } = testApp(() => Effect.fail(new Error("boom")))
+  expect(run(app, ["keys", "create", "--json"])).toBe(1)
+  expect(out.text).toContain("operational_error")
+})
+
+test("help and version", () => {
   const { app, out } = testApp(undefined)
   expect(run(app, ["--version"])).toBe(0)
   expect(out.text.trim()).toBe("1.2.3")
@@ -102,7 +112,7 @@ test("TestHelpAndVersion", () => {
   expect(out.text).toBe(`{"data":{"version":"1.2.3"},"ok":true}\n`)
 })
 
-test("help text is laid out as Go's", () => {
+test("help text layout", () => {
   const { app } = testApp(undefined)
   const leaf = app.root.sub?.[0]?.sub?.[0]
   if (leaf === undefined) throw new Error("no leaf")
@@ -129,19 +139,18 @@ test("help text is laid out as Go's", () => {
 
 // An id can start with '-'. `--` always makes the next token a value, and a command that declares
 // its one positional as an id takes a token that is no option as that id.
-test("TestDashValues", () => {
+test("values that start with a dash", () => {
   const go = (cmd: Command, ...args: Array<string>) => {
     let got: Ctx | undefined
-    const withRun: Command = {
-      ...cmd,
-      run: (c) => {
-        got = c
-        return Effect.succeed({})
+    const { app, out, err } = appOf([
+      {
+        ...cmd,
+        run: (c) => {
+          got = c
+          return Effect.succeed({})
+        }
       }
-    }
-    const out = new Buffer()
-    const err = new Buffer()
-    const app = new App({ name: "x", root: { name: "", sub: [withRun] }, stdout: out, stderr: err })
+    ])
     const code = run(app, [cmd.name, ...args])
     return { c: got, code, msg: out.text + err.text }
   }
@@ -178,7 +187,7 @@ test("TestDashValues", () => {
 
 // A runnable command can also have subcommands: a known name goes to the subcommand, and anything
 // else stays the parent's argument.
-test("TestRunnableCommandWithSubcommands", () => {
+test("a runnable command can have subcommands", () => {
   const ran: Array<string> = []
   const sub: Command = { name: "clear", run: () => Effect.sync(() => void ran.push("clear")) }
   const parent: Command = {
@@ -187,77 +196,54 @@ test("TestRunnableCommandWithSubcommands", () => {
     sub: [sub],
     run: (c) => Effect.sync(() => void ran.push("usage:" + c.args.join(",")))
   }
-  const a = new App({
-    name: "x",
-    version: "1",
-    root: { name: "", sub: [parent] },
-    stdout: new Buffer(),
-    stderr: new Buffer()
-  })
+  const { app: a } = appOf([parent])
   for (const args of [["usage"], ["usage", "clear"], ["usage", "other"]]) expect(run(a, args)).toBe(0)
   expect(ran.join("|")).toBe("usage:|clear|usage:other")
 })
 
 class Marker extends Context.Service<Marker, string>()("test/Marker") {}
 
-// A command runs in the fiber that runs the App: it has that fiber's services (Go: App.Context).
-test("TestCtxContextIsTheApps", () => {
+// A command runs in the fiber that runs the App, so it has that fiber's services.
+test("a command gets the services of whoever runs the app", () => {
   let got = ""
-  const a = new App<Marker>({
-    name: "t",
-    stdout: new Buffer(),
-    stderr: new Buffer(),
-    root: {
-      name: "",
-      sub: [
-        {
-          name: "x",
-          run: () =>
-            Effect.gen(function* () {
-              got = yield* Marker
-            })
-        }
-      ]
+  const { app } = appOf<Marker>([
+    {
+      name: "x",
+      run: () =>
+        Effect.gen(function* () {
+          got = yield* Marker
+        })
     }
-  })
-  Effect.runSync(a.run(["x"]).pipe(Effect.provideService(Marker, "set")))
+  ])
+  Effect.runSync(app.run(["x"]).pipe(Effect.provideService(Marker, "set")))
   expect(got).toBe("set")
 })
 
-test("TestExplainErrorChangesWhatAFailureSays", () => {
+test("explainError changes what a failure says", () => {
   const failing = new Error("raw failure")
-  const app = (fail: unknown, out: Buffer, err: Buffer) =>
-    new App({
-      name: "x",
-      version: "1",
-      stdout: out,
-      stderr: err,
-      explainError: (e) => (e === failing ? new ReasonedError({ err: new Error("plain words"), reason: "named" }) : e),
-      root: { name: "", sub: [{ name: "go", run: () => Effect.fail(fail) }] }
+  const app = (fail: unknown) =>
+    appOf([{ name: "go", run: () => Effect.fail(fail) }], {
+      explainError: (e) => (e === failing ? new ReasonedError({ err: new Error("plain words"), reason: "named" }) : e)
     })
-  const out = new Buffer()
-  const err = new Buffer()
-  expect(run(app(failing, out, err), ["go"])).toBe(1)
-  expect(err.text).toContain("plain words")
-  expect(err.text).toContain("Reason: named")
-  expect(err.text).not.toContain("raw failure")
-  out.reset()
-  err.reset()
-  expect(run(app(failing, out, err), ["--json", "go"])).toBe(1)
-  expect(out.text).toContain(`"reason":"named"`)
+  const human = app(failing)
+  expect(run(human.app, ["go"])).toBe(1)
+  expect(human.err.text).toContain("plain words")
+  expect(human.err.text).toContain("Reason: named")
+  expect(human.err.text).not.toContain("raw failure")
+  const machine = app(failing)
+  expect(run(machine.app, ["--json", "go"])).toBe(1)
+  expect(machine.out.text).toContain(`"reason":"named"`)
   // Anything else, and a mistake in the command line, keep their own words.
-  out.reset()
-  err.reset()
-  run(app(new Error("another failure"), out, err), ["go"])
-  expect(err.text).toContain("another failure")
-  out.reset()
-  err.reset()
-  expect(run(app(inputf("bad input"), out, err), ["go"])).not.toBe(1)
-  expect(err.text).toContain("bad input")
+  const other = app(new Error("another failure"))
+  run(other.app, ["go"])
+  expect(other.err.text).toContain("another failure")
+  const input = app(inputf("bad input"))
+  expect(run(input.app, ["go"])).not.toBe(1)
+  expect(input.err.text).toContain("bad input")
 })
 
 // Values are escaped wherever Info and Error are given one, and the template's text is left alone.
-describe("TestInfoAndErrorEscapeValuesOnly", () => {
+describe("info, error and out escape values only", () => {
   const hostile = "x\x1b[2K\ny"
   const want = "x\\x1b[2K\\ny"
   class Stringer {
@@ -272,10 +258,10 @@ describe("TestInfoAndErrorEscapeValuesOnly", () => {
     ["stringer", (c, f) => c[f]`${new Stringer(hostile)}`, want],
     ["bytes", (c, f) => c[f]`${new TextEncoder().encode(hostile)}`, want],
     ["strings", (c, f) => c[f]`${[hostile]}`, "[" + want + "]"],
-    ["map", (c, f) => c[f]`${{ k: hostile }}`, "map[k:" + want + "]"],
+    ["map", (c, f) => c[f]`${{ k: hostile }}`, "{k:" + want + "}"],
     ["number", (c, f) => c[f]`${42}`, "42"],
     ["numbers", (c, f) => c[f]`${[1, 2]}`, "[1 2]"],
-    ["nil", (c, f) => c[f]`${null}`, "<nil>"],
+    ["nothing", (c, f) => c[f]`${null}`, "none"],
     ["lines", (c, f) => c[f]`${new Lines("one\x1b[2K\ntwo")}`, "one\\x1b[2K\ntwo"],
     ["plain stays", (c, f) => c[f]`${"日本語 and a written \\x1b"}`, "日本語 and a written \\x1b"]
   ]
@@ -294,7 +280,7 @@ describe("TestInfoAndErrorEscapeValuesOnly", () => {
 })
 
 // An error can't fake a line of the output, unless this program wrote the line.
-test("TestFailedCommandsPrintOneEscapedMessage", () => {
+test("a failed command prints one escaped message", () => {
   const hostile = "x\x1b[2K\nFAKE"
   const cases: Array<[string, unknown, string]> = [
     ["plain", new Error(hostile), "Error: x\\x1b[2K\\nFAKE"],
@@ -312,36 +298,22 @@ test("TestFailedCommandsPrintOneEscapedMessage", () => {
     ]
   ]
   for (const [name, error, expected] of cases) {
-    const stdout = new Buffer()
-    const stderr = new Buffer()
-    const a = new App({
-      name: "t",
-      stdout,
-      stderr,
-      root: { name: "t", sub: [{ name: "go", run: () => Effect.fail(error) }] }
-    })
-    run(a, ["go"])
-    expect({ name, got: stderr.text.replace(/\n+$/, "").startsWith(expected) }).toEqual({ name, got: true })
+    const { app, err } = appOf([{ name: "go", run: () => Effect.fail(error) }])
+    run(app, ["go"])
+    expect({ name, got: err.text.replace(/\n+$/, "").startsWith(expected) }).toEqual({ name, got: true })
   }
 })
 
 // A script comparing the message in the envelope still gets it as it was.
-test("TestTheEnvelopeKeepsTheMessage", () => {
-  const stdout = new Buffer()
-  const stderr = new Buffer()
-  const a = new App({
-    name: "t",
-    stdout,
-    stderr,
-    root: { name: "t", sub: [{ name: "go", run: () => Effect.fail(new Error("a\nb")) }] }
-  })
-  run(a, ["--json", "go"])
-  expect(stdout.text).toContain(`"a\\nb"`)
-  expect(stderr.text).toContain("Error: a\\nb")
+test("the envelope keeps the message as it was", () => {
+  const { app, out, err } = appOf([{ name: "go", run: () => Effect.fail(new Error("a\nb")) }])
+  run(app, ["--json", "go"])
+  expect(out.text).toContain(`"a\\nb"`)
+  expect(err.text).toContain("Error: a\\nb")
 })
 
 // A streaming command's error is bounded and redacted like every other CLI error.
-test("TestAStreamingErrorIsRedactedLikeAnyOther", () => {
+test("a streaming error is redacted like any other", () => {
   const secret = "Bearer sk-abcdefghijklmnopqrstuvwxyz0123456789"
   const cmd: Command = {
     name: "stream",
@@ -351,8 +323,7 @@ test("TestAStreamingErrorIsRedactedLikeAnyOther", () => {
         return Effect.fail(new Error("the backend said: " + secret + " " + "x".repeat(5000)))
       })
   }
-  const out = new Buffer()
-  const app = new App({ name: "x", root: { name: "", sub: [cmd] }, stdout: out, stderr: new Buffer() })
+  const { app, out } = appOf([cmd])
   expect(run(app, ["--json", "stream"])).toBe(1)
   const line = JSON.parse(out.text.trim()) as { event: string; error: Record<string, string> }
   expect(line.event).toBe("error")
@@ -362,20 +333,13 @@ test("TestAStreamingErrorIsRedactedLikeAnyOther", () => {
   expect(out.text.startsWith(`{"error":{"code":"operational_error","message":`)).toBe(true)
 })
 
-describe("review: Go's json.Marshal and strconv.Atoi", () => {
-  const intApp = (runFn: Command["run"]) => {
-    const out = new Buffer()
-    const err = new Buffer()
-    const root: Command = {
-      name: "",
-      sub: [
-        { name: "list", summary: "List", options: [{ name: "limit", value: "<n>" }], ...(runFn ? { run: runFn } : {}) }
-      ]
-    }
-    return { app: new App({ name: "local-base", root, stdout: out, stderr: err }), out, err }
-  }
+describe("JSON output and integer options", () => {
+  const intApp = (runFn: Command["run"]) =>
+    appOf([
+      { name: "list", summary: "List", options: [{ name: "limit", value: "<n>" }], ...(runFn ? { run: runFn } : {}) }
+    ])
 
-  test("a plain object is a map (keys sorted), a struct keeps its order", () => {
+  test("a plain object's keys are sorted, a struct keeps its order", () => {
     const { app, out } = intApp((c) => {
       c.streaming()
       c.line({ z: 1, a: { "9": 1, "10": 2, b: "<" } })
@@ -389,15 +353,13 @@ describe("review: Go's json.Marshal and strconv.Atoi", () => {
   })
 
   test.each([
-    ["9007199254740993", 9007199254740992],
-    ["9223372036854775807", 9223372036854775807],
+    ["9007199254740991", 9007199254740991],
+    ["9007199254740993", undefined],
     [" 5 ", 5],
     ["-0", 0],
     ["+7", 7],
-    ["9223372036854775808", undefined],
-    ["\ufeff5", undefined],
     ["1.0", undefined]
-  ])("Ctx.int(%p) is Atoi(TrimSpace)", (value, want) => {
+  ])("integer option %p", (value, want) => {
     let got: number | undefined
     const { app, err } = intApp((c) =>
       c.int("limit").pipe(

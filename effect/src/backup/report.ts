@@ -1,9 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * What a restore would do, shown before anything is asked (internal/backup/restore.go's Report and the
- * types it holds). Field names are Go's JSON names.
- */
+/** What a restore would do, shown before anything is asked. */
 import type { Grant } from "./grants.ts"
 import type { IssuerLine, Manifest, Unbound } from "./manifest.ts"
 import type { OwnSetting } from "./ownSettings.ts"

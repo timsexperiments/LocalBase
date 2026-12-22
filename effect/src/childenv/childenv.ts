@@ -1,12 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * What a program the gateway starts gets from its environment (internal/childenv).
- *
- * A backend runs as the same user, so this isn't a boundary against a hostile one. It keeps the
- * gateway's credentials out of a process that doesn't need them, and out of what that process may
- * print, crash with or pass on to what it starts.
- */
+/** What a program the gateway starts gets from its environment. */
 
 /**
  * Mark a name as holding a credential when one is a whole `_`-separated part of it: HF_TOKEN, and

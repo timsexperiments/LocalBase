@@ -1,9 +1,8 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * How a run's inner request progresses (internal/gateway/httpx/hooks.go): queue() before admission (a
- * queued run holds no memory admission), admit() once admitted, finish() with the inference's
- * terminal source. Ordinary requests have none, and the calls do nothing.
+ * How a detached run follows its inner request: queued, admitted, then finished with the
+ * inference's terminal source. Ordinary requests have no hooks.
  */
 import { Context, Effect } from "effect"
 
@@ -13,7 +12,6 @@ export interface RunHooks {
   readonly finished?: ((source: string) => void) | undefined
 }
 
-/** The request's run hooks (RunHooksKey). */
 export const CurrentRunHooks: Context.Reference<RunHooks | undefined> = Context.Reference<RunHooks | undefined>(
   "localbase/gateway/httpx/RunHooks",
   { defaultValue: () => undefined }

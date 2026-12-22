@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** A backup's database leaves its claimed journal mode behind (journal_mode_test.go). */
+/** A backup's database leaves its claimed journal mode behind. */
 import { Database } from "bun:sqlite"
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"

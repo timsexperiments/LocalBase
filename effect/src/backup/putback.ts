@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** The commands that put back what --exclude-secrets left out (internal/backup/putback.go). */
+/** The commands that put back what --exclude-secrets left out. */
 import { validIssuer, validOrigin } from "../auth/urls.ts"
 import type { RemovedSecret } from "./secrets.ts"
 

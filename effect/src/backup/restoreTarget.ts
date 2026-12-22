@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** What a restore found at its target, and whether it may go there (internal/backup/restore_target.go). */
+/** What a restore found at its target, and whether it may go there. */
 import { Effect } from "effect"
 import * as fs from "node:fs"
 import { dirname, join, sep } from "node:path"

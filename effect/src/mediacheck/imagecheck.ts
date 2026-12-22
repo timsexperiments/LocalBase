@@ -1,9 +1,8 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * Upload checks for image edits (internal/mediacheck): structural PNG and JPEG
- * validation before anything reaches the native decoder. Pure functions over
- * bytes; `undefined` means "rejected".
+ * Structural PNG and JPEG validation of uploads before anything reaches the native decoder.
+ * `undefined` means rejected.
  */
 import { inflateSync } from "node:zlib"
 
@@ -88,100 +87,95 @@ const inflateExactly = (compressed: Uint8Array, expected: number): Uint8Array | 
   }
 }
 
-/** Checks PNG structure and bounds decompression to the exact scanline size. */
-export const validatePNG = (b: Uint8Array): ImageDims | undefined => {
-  if (!hasPngSignature(b)) return undefined
+interface PngHeader extends ImageDims {
+  readonly bitDepth: number
+  readonly colorType: number
+  readonly interlace: number
+}
+
+const pngHeader = (b: Uint8Array, at: number): PngHeader | undefined => {
+  const width = u32(b, at)
+  const height = u32(b, at + 4)
+  const bitDepth = b[at + 8]!
+  const colorType = b[at + 9]!
+  const interlace = b[at + 12]!
+  const valid =
+    width > 0 &&
+    height > 0 &&
+    width <= 2048 &&
+    height <= 2048 &&
+    width * height <= 4_194_304 &&
+    validPngDepth(colorType, bitDepth) &&
+    b[at + 10] === 0 &&
+    b[at + 11] === 0 &&
+    (interlace === 0 || interlace === 1)
+  return valid ? { width, height, bitDepth, colorType, interlace } : undefined
+}
+
+const validPalette = ({ colorType, bitDepth }: PngHeader, length: number) =>
+  colorType !== 0 &&
+  colorType !== 4 &&
+  length > 0 &&
+  length <= 768 &&
+  length % 3 === 0 &&
+  (colorType !== 3 || length / 3 <= 1 << bitDepth)
+
+/** The backend's stb_image decoder rejects the other tRNS layouts. */
+const validTransparency = ({ colorType }: PngHeader, length: number, paletteEntries: number) => {
+  if (colorType === 3) return paletteEntries > 0 && length <= paletteEntries
+  return colorType !== 4 && colorType !== 6 && length === pngChannels(colorType) * 2
+}
+
+/** The chunk payloads of a structurally sound PNG. */
+const pngChunks = (b: Uint8Array) => {
   let offset = 8
-  let dims: ImageDims | undefined
-  let bitDepth = 0
-  let colorType = 0
-  let interlace = 0
-  let sawIDAT = false
-  let sawPalette = false
+  let header: PngHeader | undefined
   let idatEnded = false
-  let sawIEND = false
   let paletteEntries = 0
-  const compressed: Array<Uint8Array> = []
+  const idat: Array<Uint8Array> = []
   while (offset + 12 <= b.length) {
     const length = u32(b, offset)
     const dataStart = offset + 8
     const next = dataStart + length + 4
     if (next > b.length) return undefined
-    const typ = chunkType(b, offset + 4)
-    if (typ !== "IHDR" && typ !== "PLTE" && typ !== "IDAT" && typ !== "IEND" && (b[offset + 4]! & 0x20) === 0) {
-      return undefined
-    }
-    if (dims === undefined) {
-      if (typ !== "IHDR" || offset !== 8 || length !== 13) return undefined
-      const width = u32(b, dataStart)
-      const height = u32(b, dataStart + 4)
-      bitDepth = b[dataStart + 8]!
-      colorType = b[dataStart + 9]!
-      const il = b[dataStart + 12]!
-      if (
-        width === 0 ||
-        height === 0 ||
-        width > 2048 ||
-        height > 2048 ||
-        width * height > 4_194_304 ||
-        !validPngDepth(colorType, bitDepth) ||
-        b[dataStart + 10] !== 0 ||
-        b[dataStart + 11] !== 0 ||
-        (il !== 0 && il !== 1)
-      ) {
-        return undefined
-      }
-      interlace = il
-      dims = { width, height }
-    } else if (typ === "IHDR") {
-      return undefined
-    }
-    if (typ === "PLTE") {
-      if (
-        sawIDAT ||
-        sawPalette ||
-        length === 0 ||
-        length > 768 ||
-        length % 3 !== 0 ||
-        colorType === 0 ||
-        colorType === 4
-      ) {
-        return undefined
-      }
-      if (colorType === 3 && length / 3 > 1 << bitDepth) return undefined
-      sawPalette = true
-      paletteEntries = length / 3
-    } else if (typ === "tRNS") {
-      // The backend's stb_image decoder rejects these tRNS layouts.
-      if (sawIDAT) return undefined
-      if (colorType === 3) {
-        if (!sawPalette || length > paletteEntries) return undefined
-      } else if (colorType === 4 || colorType === 6 || length !== pngChannels(colorType) * 2) {
-        return undefined
-      }
-    }
-    if (typ === "IDAT") {
-      if (idatEnded || sawIEND || (colorType === 3 && !sawPalette)) return undefined
-      sawIDAT = true
-      compressed.push(b.subarray(dataStart, dataStart + length))
+    const type = chunkType(b, offset + 4)
+    if (header === undefined) {
+      if (type !== "IHDR" || length !== 13) return undefined
+      header = pngHeader(b, dataStart)
+      if (header === undefined) return undefined
+    } else if (type === "IDAT") {
+      if (idatEnded || (header.colorType === 3 && paletteEntries === 0)) return undefined
+      idat.push(b.subarray(dataStart, dataStart + length))
     } else {
-      if (sawIDAT && typ !== "IEND") idatEnded = true
-      if (typ === "IEND") {
-        if (length !== 0 || next !== b.length || sawIEND) return undefined
-        sawIEND = true
-        offset = next
-        break
+      if (type === "IEND") {
+        return length === 0 && next === b.length && idat.length > 0 ? { header, idat } : undefined
       }
+      if (type === "PLTE") {
+        if (idat.length > 0 || paletteEntries > 0 || !validPalette(header, length)) return undefined
+        paletteEntries = length / 3
+      } else if (type === "tRNS") {
+        if (idat.length > 0 || !validTransparency(header, length, paletteEntries)) return undefined
+      } else if (type === "IHDR" || (b[offset + 4]! & 0x20) === 0) {
+        return undefined // a second header, or an unknown critical chunk
+      }
+      idatEnded = idat.length > 0
     }
     offset = next
   }
-  if (dims === undefined || !sawIDAT || !sawIEND || offset !== b.length) return undefined
+  return undefined
+}
+
+/** Checks PNG structure and bounds decompression to the exact scanline size. */
+export const validatePNG = (b: Uint8Array): ImageDims | undefined => {
+  if (!hasPngSignature(b)) return undefined
+  const chunks = pngChunks(b)
+  if (chunks === undefined) return undefined
+  const { width, height, bitDepth, colorType, interlace } = chunks.header
   const bitsPerPixel = pngChannels(colorType) * bitDepth
-  const passes = pngPasses(dims.width, dims.height, interlace)
+  const passes = pngPasses(width, height, interlace)
   let expected = 0
   for (const [w, h] of passes) expected += (ceilDiv(w * bitsPerPixel, 8) + 1) * h
-  if (expected === 0 || expected >= 0x7fffffff) return undefined
-  const raw = inflateExactly(Buffer.concat(compressed), expected)
+  const raw = inflateExactly(Buffer.concat(chunks.idat), expected)
   if (raw === undefined) return undefined
   // Each scanline starts with a filter type of 0-4.
   let at = 0
@@ -192,7 +186,7 @@ export const validatePNG = (b: Uint8Array): ImageDims | undefined => {
       at += row + 1
     }
   }
-  return at === raw.length ? dims : undefined
+  return { width, height }
 }
 
 /** Checks JPEG segment bounds, SOF/SOS presence, entropy markers and EOI. */

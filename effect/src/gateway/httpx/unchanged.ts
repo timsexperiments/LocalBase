@@ -1,10 +1,8 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * A change that changes nothing writes no audit line; a refusal is always audited
- * (internal/gateway/httpx/unchanged.go). The audit middleware gives each request a note the handler
- * can mark; the handler marks it when its change left everything as it was (a disable of what was
- * already off, a save of what was already saved).
+ * A change that changes nothing writes no audit line; a refusal is always audited. The audit
+ * middleware gives each request a note, which the handler marks when it left everything as it was.
  */
 import { Context, Effect } from "effect"
 
@@ -17,7 +15,7 @@ const ChangeNote: Context.Reference<Note | undefined> = Context.Reference<Note |
   { defaultValue: () => undefined }
 )
 
-/** Runs effect with a fresh note (WithChangeNote), and returns what it came to and whether it was marked. */
+/** Runs effect with a fresh note, and returns its value and whether the note was marked. */
 export const withChangeNote = <A, E, R>(
   effect: Effect.Effect<A, E, R>
 ): Effect.Effect<{ readonly value: A; readonly unchanged: boolean }, E, R> => {

@@ -1,11 +1,8 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * The small JSON records the lease and the root keep on disk (owner records, the root marker),
- * written and read as Go's encoding/json writes and reads a struct.
- */
+/** The small JSON records the lease and the root keep on disk (owner records, the root marker). */
 
-/** json.Marshal's text: JSON.stringify with Go's HTML-safe escapes. */
+/** JSON.stringify with `<`, `>`, `&` and the line separators escaped. */
 export const marshal = (v: unknown): string =>
   (JSON.stringify(v) ?? "null").replace(
     /[<>&\u2028\u2029]/g,
@@ -18,23 +15,21 @@ export type Decoded<F extends Record<string, FieldKind>> = {
   -readonly [K in keyof F]: F[K] extends "int" ? number : string
 }
 
-/** A decoded record, or why {@link decode} refused it (worded as Go's decoder words it where that is simple). */
+/** A decoded record, or why {@link decode} refused it. */
 export type DecodeResult<A> =
   { readonly ok: true; readonly value: A } | { readonly ok: false; readonly problem: string }
 
 /**
- * json.Unmarshal into a struct of strings and ints: a missing field or a null is the zero value, a
- * field of the wrong type fails, and other fields are ignored unless `strict` (Go's
- * DisallowUnknownFields). `goType` is the struct's Go type (`root.marker`), named in type errors as
- * encoding/json names it.
+ * Reads a record of strings and ints: a missing field or a null is the zero value, a field of the wrong type
+ * fails, and other fields are ignored unless `strict`. `recordName` is the record's name in type errors.
  */
 export const decode = <F extends Record<string, FieldKind>>(
   raw: string,
   fields: F,
-  goType: string,
+  recordName: string,
   strict = false
 ): DecodeResult<Decoded<F>> => {
-  // The source text of each number, by the object holding it: Go names a number by its text.
+  // The source text of each number, by the object holding it: errors name a number by its text.
   const sources = new WeakMap<object, Map<string, string>>()
   let value: unknown
   try {
@@ -53,11 +48,11 @@ export const decode = <F extends Record<string, FieldKind>>(
   for (const [name, kind] of Object.entries(fields)) out[name] = kind === "int" ? 0 : ""
   // A narrow cast: every field of F is set here with the type its kind names.
   const result = { ok: true, value: out as Decoded<F> } as const
-  if (value === null) return result // Go: null leaves a struct as it is
+  if (value === null) return result
   if (typeof value !== "object" || Array.isArray(value)) {
-    return { ok: false, problem: `json: cannot unmarshal ${goKind(value)} into Go value of type ${goType}` }
+    return { ok: false, problem: `json: cannot unmarshal ${kindOf(value)} into value of type ${recordName}` }
   }
-  const struct = goType.slice(goType.lastIndexOf(".") + 1)
+  const struct = recordName.slice(recordName.lastIndexOf(".") + 1)
   const numbers = sources.get(value)
   for (const [name, v] of Object.entries(value)) {
     const kind = fields[name]
@@ -70,7 +65,7 @@ export const decode = <F extends Record<string, FieldKind>>(
       out[name] = v
       continue
     }
-    let found = goKind(v)
+    let found = kindOf(v)
     if (kind === "int" && typeof v === "number") {
       const text = numbers?.get(name) ?? String(v)
       if (fitsInt64(text)) {
@@ -78,36 +73,36 @@ export const decode = <F extends Record<string, FieldKind>>(
         out[name] = Number(text)
         continue
       }
-      found = `number ${text}` // Go's strconv.ParseInt refused it: 1.5, 1.0, 1e2, 2^63
+      found = `number ${text}` // not a 64-bit integer: 1.5, 1.0, 1e2, 2^63
     }
     return {
       ok: false,
-      problem: `json: cannot unmarshal ${found} into Go struct field ${struct}.${name} of type ${kind}`
+      problem: `json: cannot unmarshal ${found} into field ${struct}.${name} of type ${kind}`
     }
   }
   return result
 }
 
-/** The kind encoding/json names a JSON value by in an UnmarshalTypeError. */
-const goKind = (v: unknown): string =>
+/** A JSON value's kind, as named in type errors. */
+const kindOf = (v: unknown): string =>
   Array.isArray(v) ? "array" : typeof v === "boolean" ? "bool" : typeof v === "number" ? "number" : typeof v
 
 const INT64_MIN = -(2n ** 63n)
 const INT64_MAX = 2n ** 63n - 1n
 
-/** strconv.ParseInt(text, 10, 64) succeeds. */
+/** Whether text is a signed 64-bit integer. */
 const fitsInt64 = (text: string): boolean => {
   if (!/^-?\d+$/.test(text)) return false
   const n = BigInt(text)
   return n >= INT64_MIN && n <= INT64_MAX
 }
 
-/** time.Time.UTC().Format("2006-01-02T15:04:05.000Z"). */
+/** The time in UTC with milliseconds. */
 export const isoMillis = (ms: number): string => new Date(ms).toISOString()
 
 const RFC3339 = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(\.\d+)?(Z|[+-]\d{2}:\d{2})$/
 
-/** time.Parse(time.RFC3339Nano, s) as milliseconds, or undefined when it doesn't parse. */
+/** An RFC 3339 time as milliseconds, or undefined when it doesn't parse. */
 export const parseRFC3339 = (s: string): number | undefined => {
   const m = RFC3339.exec(s)
   if (m === null) return undefined

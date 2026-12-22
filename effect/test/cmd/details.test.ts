@@ -1,8 +1,4 @@
-// SPDX-FileCopyrightText: TimsExperiments
-// SPDX-License-Identifier: AGPL-3.0-or-later
-// Formatting details of cmd/localbase that Go gets from its standard library: %g (smoke.go),
-// strconv.Atoi (usage.go), a body cut at 300 bytes (smoke.go errorReason), a json.RawMessage
-// compacted when it is marshalled (logs.go), and os.Stdout.Write's error ending logs --follow.
+// Output formatting details.
 import { describe, expect, test } from "bun:test"
 import { Effect, Exit } from "effect"
 import { appendFileSync, mkdirSync } from "node:fs"
@@ -36,7 +32,7 @@ describe("errorReason", () => {
     const body = "é".repeat(200) // 400 bytes
     const got = errorReason(500, body)
     expect(new TextEncoder().encode(got.slice("HTTP 500: ".length)).length).toBe(300)
-    // 301 bytes splits a character: Go keeps half of it, which reads as U+FFFD.
+    // 301 bytes splits a character, which reads as U+FFFD.
     const odd = errorReason(500, "x" + "é".repeat(200))
     expect(odd.endsWith("�")).toBe(true)
   })
@@ -51,13 +47,13 @@ test("compactJSON drops whitespace outside strings only", () => {
   expect(compactJSON(`{ "a" : [1, 2],\n\t"b": "x y \\" z" }`)).toBe(`{"a":[1,2],"b":"x y \\" z"}`)
 })
 
-test("a refused stdout write says so as Go's does", () => {
+test("a refused stdout write says so", () => {
   expect(new StdoutWriteError({ cause: Object.assign(new Error("EPIPE"), { code: "EPIPE" }) }).message).toBe(
     "write /dev/stdout: broken pipe"
   )
 })
 
-test("usage retention: a number past Go's int is not a whole number", async () => {
+test("usage retention: a number past a safe integer is not a whole number", async () => {
   const root = box.path()
   const r = await runApp(["--root", root, "usage", "retention", "99999999999999999999"])
   expect(r.code).toBe(2)
@@ -67,7 +63,7 @@ test("usage retention: a number past Go's int is not a whole number", async () =
   expect(inRange.out).toContain("retention must be from 1 to 365 days")
 })
 
-test("logs --json writes a stored line compacted, as Go's RawMessage is", async () => {
+test("logs --json writes a stored line compacted", async () => {
   const root = await configuredRoot(box.path(), roomyHost())
   mkdirSync(join(root, "logs"), { recursive: true, mode: 0o700 })
   const event = {

@@ -1,16 +1,13 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** The paths the browser layer owns, and what a forwarded request keeps of its query (browser.go). */
+/** The paths the browser layer owns, and what a forwarded request keeps of its query. */
 import { MAGIC_CALLBACK_PATH, MAGIC_REQUEST_PATH, OIDC_CALLBACK_PATH } from "../../auth/browser.ts"
 import { LOCAL_ONCE_PATH } from "../../auth/local.ts"
 import { encodeQuery, parseQuery } from "../../auth/web.ts"
 
 const isHex = (c: number) => (c >= 48 && c <= 57) || (c >= 65 && c <= 70) || (c >= 97 && c <= 102)
 
-/**
- * The path of a request target, without its query, unescaped as Go's URL.Path is. (Go's server refuses
- * a target with a bad escape before any handler sees it; one is left as it is here.)
- */
+/** The path of a request target, without its query, unescaped. A bad escape is left as it is. */
 export const pathOf = (target: string): string => {
   const q = target.search(/[?#]/)
   const raw = q < 0 ? target : target.slice(0, q)
@@ -47,7 +44,6 @@ export const isUIAccessPath = (p: string): boolean => {
     case "/app/login":
     case LOCAL_ONCE_PATH:
     case OIDC_CALLBACK_PATH:
-    case "/github/callback":
     case MAGIC_CALLBACK_PATH:
     case MAGIC_REQUEST_PATH:
     case "/app/logout":

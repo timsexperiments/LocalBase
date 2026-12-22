@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * Merging what `configure` was given into the configuration (internal/conf/input.go).
+ * Merging what `configure` was given into the configuration.
  */
 import { Result } from "effect"
 import type { Catalog } from "../catalog/catalog.ts"
@@ -155,7 +155,7 @@ export const mergeInput = (
     } else if (ids.length === 1) {
       cfg.active["llm"] = ids[0] ?? ""
     } else if (ids.length >= 2) {
-      // activeLlmModel stays as it is: TS launches it at start after a rollback, without the fit fallback.
+      // activeLlmModel stays as it is: it is launched at start after a rollback, without the fit fallback.
       cfg.defaultLlms = [...ids]
     }
   }
@@ -253,9 +253,8 @@ export const mergeInput = (
 }
 
 /**
- * The ids among ids that the built-in catalog has no kind model for, in order. The command line's ids
- * are checked against the built-in catalog only, before a root's own catalog loads (TS
- * assertCatalogModels).
+ * The ids among ids that the built-in catalog has no kind model for, in order. The command line's ids are
+ * checked against the built-in catalog only, before a root's own catalog loads.
  */
 export const notBuiltIn = (builtIn: Catalog, kind: string, ids: ReadonlyArray<string>): Array<string> =>
   ids.filter((id) => builtIn.byId(id)?.kind !== kind)

@@ -1,6 +1,5 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// internal/termsafe/termsafe_test.go
 import { expect, test } from "bun:test"
 import { quoted, printable, printableASCII } from "../../src/termsafe/termsafe.ts"
 
@@ -57,7 +56,7 @@ test.each([
   expect(printableASCII(input)).toBe(want)
 })
 
-// strconv.Quote's output, as Go's %q writes it.
+// Anything not printable is escaped.
 test.each([
   ["0.0.0.0", '"0.0.0.0"'],
   ['a"b\\c', '"a\\"b\\\\c"'],

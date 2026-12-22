@@ -1,9 +1,8 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * The life of a model switch: Go's context.WithCancelCause. An eviction, an emergency stop or a
- * shutdown ends it with a cause; whatever the switch is waiting on (a download, the gate, a
- * health check, the memory settle) then ends with that cause.
+ * The life of a model switch. An eviction, an emergency stop or a shutdown ends it with a cause, and
+ * whatever the switch is waiting on then fails with that cause.
  */
 import { Deferred, Effect, Exit } from "effect"
 import type { RuntimeFailure } from "./errors.ts"
@@ -20,7 +19,7 @@ export class Life {
     Deferred.doneUnsafe(this.ended, Exit.void)
   }
 
-  /** ctx.Err() != nil. */
+  /** Whether this life has ended. */
   get done(): boolean {
     return this.cause !== undefined
   }

@@ -1,11 +1,11 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * Catalog models' memory (internal/memory/catalog_estimate.go): estimates per kind at the
- * reference shape, the checked-in measurements, and the feed's measured peaks.
+ * Catalog models' memory: estimates per kind at the reference launch, checked-in measurements and
+ * feed peaks.
  */
 import type { MemoryPeak } from "../catalog/annotations.ts"
-import { usesReferenceMeasurements } from "../catalog/former.ts"
+import { usesReferenceMeasurements } from "../catalog/spec.ts"
 import { artifactSize, isDecision, isEmbedding, type Spec, totalArtifactBytes } from "../catalog/spec.ts"
 import type { Geometry } from "../gguf/gguf.ts"
 import {
@@ -341,7 +341,7 @@ export const measuredCatalog = (s: Spec, geometry: Geometry | undefined): Demand
   return r === undefined ? undefined : measuredDemandWith(r, weights, 0, overhead, rounding)
 }
 
-/** The per-kind overhead and rounding a measured peak is planned with (TS measurementDemandOptions). */
+/** The per-kind overhead and rounding a measured peak is planned with. */
 const demandOptions = (s: Spec): { readonly overhead: number; readonly rounding: number } => {
   switch (s.kind) {
     case "stt":
@@ -357,11 +357,7 @@ const demandOptions = (s: Spec): { readonly overhead: number; readonly rounding:
 
 const onOff = (b: boolean) => (b ? "on" : "off")
 
-/**
- * Whether a feed peak describes the launch LocalBase plans for s (TS feedPeakMatchesLaunch): LLMs
- * at the exact reference shape, image at the same --diffusion-fa, video at its qualification
- * bounds, speech at its fixed shape.
- */
+/** Whether a feed peak describes the launch LocalBase plans for s. */
 export const feedPeakMatchesLaunch = (s: Spec, shape: string, geometry: Geometry | undefined): boolean => {
   switch (s.kind) {
     case "llm":

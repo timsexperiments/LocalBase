@@ -8,9 +8,8 @@ import * as fs from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { PUBLIC_ENDPOINT } from "../../src/hub/classify.ts"
-import { REPO } from "../fixture.ts"
 
-export const HUB_TESTDATA = join(REPO, "internal/hub/testdata")
+export const HUB_TESTDATA = join(import.meta.dir, "testdata")
 
 const dirs: Array<string> = []
 const servers: Array<{ stop: (force?: boolean) => unknown }> = []
@@ -27,7 +26,7 @@ afterAll(() => {
 for (const n of ["HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy", "HF_ENDPOINT"])
   delete process.env[n]
 
-/** A fresh directory, as t.TempDir gives. */
+/** A fresh directory, removed after the tests. */
 export const tempDir = (): string => {
   const d = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), "lb-hub-")))
   dirs.push(d)
@@ -63,7 +62,7 @@ export const run = async <A, E>(
 export const value = async <A, E>(e: Effect.Effect<A, E>, env: Record<string, string> = {}): Promise<A> =>
   (await run(e, env)).value
 
-/** The outcome as Go's tests see it: the value, or the error. */
+/** The value, or the error. */
 export const outcome = async <A, E>(e: Effect.Effect<A, E>): Promise<{ readonly ok: A } | { readonly error: E }> => {
   const r = await value(Effect.result(e))
   return r._tag === "Success" ? { ok: r.success } : { error: r.failure }
@@ -76,13 +75,10 @@ export const serve = (fetch: (req: Request) => Response | Promise<Response>): st
   return `http://127.0.0.1:${s.port}`
 }
 
-/** The path and query of a request as sent (Go's RequestURI). */
+/** The path and query of a request as sent. */
 export const requestUri = (req: Request): string => req.url.replace(/^[a-z]+:\/\/[^/]+/, "")
 
-/**
- * The recorded Hub responses (testdata/hub, keyed by the public URL, as tools/golden/hub.ts records
- * them). misses counts requests with no fixture.
- */
+/** Serves testdata/hub, keyed by the public URL. misses counts requests with no fixture. */
 export const fixtureHub = (): { readonly url: string; readonly misses: () => number } => {
   let misses = 0
   const url = serve((req) => {
@@ -101,5 +97,5 @@ export const fixtureHub = (): { readonly url: string; readonly misses: () => num
   return { url, misses: () => misses }
 }
 
-/** A value as JSON sees it: what Go's tests compare. */
+/** A value as JSON sees it. */
 export const plain = (v: unknown): unknown => JSON.parse(JSON.stringify(v) ?? "null")

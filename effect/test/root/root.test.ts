@@ -1,7 +1,5 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// internal/root: default_root_test.go, init_licenses_test.go, lease_reads_test.go, lock_release_test.go,
-// options_test.go, permissions_test.go, restore_running_test.go, restore_test.go, synced_write_test.go
 import { beforeEach, describe, expect, test } from "bun:test"
 import * as fs from "node:fs"
 import { dirname, join } from "node:path"
@@ -81,7 +79,7 @@ describe("default root", () => {
     fs.symlinkSync("Real", join(base, "rel"))
     expect(ok(R.canonical(join(base, "rel")))).toBe(join(base, "Real"))
     if (process.platform === "darwin") {
-      // realpath(3) would answer /private/...; Go keeps the spelling of each name it was given.
+      // realpath(3) would answer /private/...; the spelling of each name given is kept.
       const upper = join(base, "REAL")
       expect(ok(R.canonical(upper))).toBe(upper)
     }
@@ -127,7 +125,7 @@ test("init refuses / and the home directory", () => {
   expect(fail(R.init(home)).message).toBe(`Refusing LocalBase operation for protected directory: ${home}.`)
 })
 
-test("a marker is shared with Go: its shape, and a copied root is refused", () => {
+test("a marker has its expected shape, and a copied root is refused", () => {
   const dir = join(tempDir(), "root")
   const r = ok(R.init(dir))
   const raw = fs.readFileSync(join(r.dir, R.MARKER_NAME), "utf8")
@@ -146,26 +144,26 @@ test("a marker is shared with Go: its shape, and a copied root is refused", () =
   )
   fs.writeFileSync(join(copy, R.MARKER_NAME), JSON.stringify({ ...m, extra: 1 }), { mode: 0o600 })
   expect(fail(R.open(copy)).message).toBe(`invalid root marker in ${copy}: json: unknown field "extra"`)
-  // encoding/json's type errors, word for word (checked against Go 1.26).
+  // Type errors, word for word.
   const typeErrors: ReadonlyArray<readonly [string, string]> = [
-    [`{"version":"1"}`, "cannot unmarshal string into Go struct field marker.version of type int"],
-    [`{"version":true}`, "cannot unmarshal bool into Go struct field marker.version of type int"],
-    [`{"version":[1]}`, "cannot unmarshal array into Go struct field marker.version of type int"],
-    [`{"version":{}}`, "cannot unmarshal object into Go struct field marker.version of type int"],
-    [`{"version":1.5}`, "cannot unmarshal number 1.5 into Go struct field marker.version of type int"],
-    [`{"version":1.0}`, "cannot unmarshal number 1.0 into Go struct field marker.version of type int"],
-    [`{"version":1e2}`, "cannot unmarshal number 1e2 into Go struct field marker.version of type int"],
+    [`{"version":"1"}`, "cannot unmarshal string into field marker.version of type int"],
+    [`{"version":true}`, "cannot unmarshal bool into field marker.version of type int"],
+    [`{"version":[1]}`, "cannot unmarshal array into field marker.version of type int"],
+    [`{"version":{}}`, "cannot unmarshal object into field marker.version of type int"],
+    [`{"version":1.5}`, "cannot unmarshal number 1.5 into field marker.version of type int"],
+    [`{"version":1.0}`, "cannot unmarshal number 1.0 into field marker.version of type int"],
+    [`{"version":1e2}`, "cannot unmarshal number 1e2 into field marker.version of type int"],
     [
       `{"version":9223372036854775808}`,
-      "cannot unmarshal number 9223372036854775808 into Go struct field marker.version of type int"
+      "cannot unmarshal number 9223372036854775808 into field marker.version of type int"
     ],
-    [`{"root":1.5}`, "cannot unmarshal number into Go struct field marker.root of type string"],
-    [`{"version":"1","zz":1}`, "cannot unmarshal string into Go struct field marker.version of type int"],
+    [`{"root":1.5}`, "cannot unmarshal number into field marker.root of type string"],
+    [`{"version":"1","zz":1}`, "cannot unmarshal string into field marker.version of type int"],
     [`{"zz":1,"version":"1"}`, 'unknown field "zz"'],
-    [`"x"`, "cannot unmarshal string into Go value of type root.marker"],
-    [`[1]`, "cannot unmarshal array into Go value of type root.marker"],
-    [`true`, "cannot unmarshal bool into Go value of type root.marker"],
-    [`3`, "cannot unmarshal number into Go value of type root.marker"]
+    [`"x"`, "cannot unmarshal string into value of type root.marker"],
+    [`[1]`, "cannot unmarshal array into value of type root.marker"],
+    [`true`, "cannot unmarshal bool into value of type root.marker"],
+    [`3`, "cannot unmarshal number into value of type root.marker"]
   ]
   for (const [text, want] of typeErrors) {
     fs.writeFileSync(join(copy, R.MARKER_NAME), text, { mode: 0o600 })
@@ -187,8 +185,7 @@ test("a root's paths", () => {
 })
 
 describe("how root reads the operation lease", () => {
-  // A lease on disk in the format the Go and TS CLIs share. A raw body that isn't a record stands
-  // for one that can't be read.
+  // A lease on disk. A raw body that isn't a record stands for one that can't be read.
   const writeLease = (canonicalRoot: string, pid: number, operation: string, raw = "") => {
     const lock = join(testEnv.XDG_RUNTIME_DIR ?? "", "local-base", `${R.hash(canonicalRoot)}.operation.lock`)
     fs.mkdirSync(lock, { recursive: true, mode: 0o700 })
@@ -486,7 +483,8 @@ test("the marker is synced before its name", () => {
   }
   ok(R.initWith(dir, { sync }))
   expect(synced.length).toBe(1)
-  expect(synced[0]?.endsWith(`/${R.MARKER_NAME}.tmp`)).toBe(true)
+  expect(synced[0]).toMatch(/\/[^/]*\.tmp$/)
+  expect(synced[0]).toContain(`/${R.MARKER_NAME}.`)
 
   const failing = join(tempDirRaw(), "root")
   const err = failure(

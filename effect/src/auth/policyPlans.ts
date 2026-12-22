@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * The policy rules both callers apply (internal/auth/policy_plans.go): the check before an apply, and
+ * The policy rules both callers apply: the check before an apply, and
  * the policy test. Applying, clearing, adopting an issuer and the starter policy live elsewhere in
  * this package.
  */

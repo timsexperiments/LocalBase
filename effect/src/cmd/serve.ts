@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * `serve` (cmd/localbase/serve.go): checks every flag before anything starts, then runs the gateway
+ * `serve`: checks every flag before anything starts, then runs the gateway
  * (gatewayrun.run) with openEnv as its opener, so a fresh root gets a first configuration.
  */
 import { Effect } from "effect"
@@ -98,7 +98,7 @@ export const parseSlogLevel = (s: string): number | undefined => {
 const AUTH_MODES = ["bearer", "x-api-key", "either"] as const
 const isAuthMode = (s: string): s is (typeof AUTH_MODES)[number] => (AUTH_MODES as ReadonlyArray<string>).includes(s)
 
-/** serve's flags, checked before anything starts (Go's serveOptions). */
+/** serve's flags, checked before anything starts. */
 export const serveOptions = Effect.fn("cmd.serveOptions")(function* (c: Ctx) {
   let logLevel: number | undefined
   // What slog reads is accepted as before (any case); the rest would quietly have been info.
@@ -168,7 +168,7 @@ export const serveOptions = Effect.fn("cmd.serveOptions")(function* (c: Ctx) {
   return options
 })
 
-/** serve's output (Go's serveReporter): a line for each under --json, else what a person reads. */
+/** serve's output: a line for each under --json, else what a person reads. */
 export const serveReporter = (c: Ctx): Server.Reporter => ({
   streaming: () => {
     if (c.global.json) c.streaming()
@@ -192,7 +192,7 @@ const serve = (c: Ctx) =>
   Effect.gen(function* () {
     const options = yield* serveOptions(c)
     const reporter = serveReporter(c)
-    // openEnv, as Go's opener: the store it opens closes again before the run opens its own.
+    // The store opened here closes again before the run opens its own.
     const services = yield* Effect.context<ChildProcessSpawner.ChildProcessSpawner>()
     const open = Effect.scoped(Effect.asVoid(openEnv(c.global.root, c.stderr))).pipe(
       Effect.mapError((cause) => new Server.OpenFailed({ cause })),
@@ -204,7 +204,7 @@ const serve = (c: Ctx) =>
       reporter: {
         ...reporter,
         stopped: () => {
-          // A run that stopped as it was asked to exits 0, as Go's serve does.
+          // A run that stopped as it was asked to exits 0.
           stopsCleanlyOnSignal()
           reporter.stopped()
         }

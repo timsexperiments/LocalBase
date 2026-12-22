@@ -1,6 +1,5 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// internal/root: secure_test.go
 import { beforeEach, describe, expect, test } from "bun:test"
 import * as fs from "node:fs"
 import { dirname, join } from "node:path"

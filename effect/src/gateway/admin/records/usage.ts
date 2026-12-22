@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * /_localbase/usage (internal/gateway/admin/records/usage.go): GET reports usage (a caller's own, or
- * everyone's for those who may see it); POST clears it or changes its settings.
+ * /_localbase/usage: GET reports usage (a caller's own, or everyone's for those who may see it); POST
+ * clears it or changes its settings.
  */
 import { Effect } from "effect"
 import { HttpServerRequest } from "effect/http"
@@ -28,11 +28,16 @@ import { errorText } from "../../../shared/errors.ts"
 
 const NO_STORE = { "cache-control": "no-store" }
 
+export interface Actor {
+  readonly kind: string
+  readonly id: string
+}
+
 /** The caller of a change: the CLI by its instance token, or an authenticated principal who may change usage. */
 export const changeActor = (
   o: Options,
   needs: (p: Principal) => boolean
-): Effect.Effect<{ readonly kind: string; readonly id: string } | Response, never, Request> =>
+): Effect.Effect<Actor | Response, never, Request> =>
   Effect.gen(function* () {
     const request = yield* HttpServerRequest.HttpServerRequest
     if ((request.headers["x-localbase-instance-token"] ?? "") !== "") {
@@ -106,76 +111,91 @@ const read = (o: Options): Effect.Effect<Response, never, Request> =>
     return ApiError.json(200, reportJSON({ ...report.success, scope }), NO_STORE)
   })
 
+export type UsageChange =
+  | { readonly action: "clear"; readonly before: Date | undefined }
+  | { readonly action: "set-retention"; readonly days: number }
+  | { readonly action: "set-recording"; readonly enabled: boolean }
+
+/** A request body as the change it asks for. */
+export const decodeUsageChange = (text: string): Effect.Effect<UsageChange, ApiError.ApiError> => {
+  const bad = (message: string, param?: string) => Effect.fail(ApiError.badRequest(message, param))
+  const fields = strictDecode(text, { action: "string", before: "string", days: "any", enabled: "bool" })
+  const days = fields?.["days"] ?? undefined
+  if (fields === undefined || (days !== undefined && !(typeof days === "number" && Number.isFinite(days)))) {
+    return bad("Invalid usage request.")
+  }
+  const before = typeof fields["before"] === "string" ? fields["before"] : undefined
+  const enabled = typeof fields["enabled"] === "boolean" ? fields["enabled"] : undefined
+  switch (fields["action"]) {
+    case "clear": {
+      if (days !== undefined || enabled !== undefined) return bad("clear takes only before.")
+      const at = before === undefined ? undefined : parseRFC3339(before)
+      if (before !== undefined && at === undefined) return bad("before must be an RFC 3339 time.", "before")
+      return Effect.succeed({ action: "clear", before: at })
+    }
+    case "set-retention":
+      return typeof days !== "number" || before !== undefined || enabled !== undefined || !Number.isInteger(days)
+        ? bad("set-retention takes days, a whole number.", "days")
+        : Effect.succeed({ action: "set-retention", days })
+    case "set-recording":
+      return enabled === undefined || before !== undefined || days !== undefined
+        ? bad("set-recording takes enabled.", "enabled")
+        : Effect.succeed({ action: "set-recording", enabled })
+    default:
+      return bad("action must be clear, set-retention or set-recording.", "action")
+  }
+}
+
+type Usage = NonNullable<Options["usage"]>
+
+/** Clears usage or changes its settings, records who did, and returns the settings as they now are. */
+export const changeUsage = Effect.fn("admin.changeUsage")(function* (usage: Usage, change: UsageChange, actor: Actor) {
+  const apply: Effect.Effect<void, unknown> =
+    change.action === "clear"
+      ? usage.clear(change.before)
+      : change.action === "set-retention"
+        ? usage.setRetention(change.days)
+        : usage.setRecording(change.enabled)
+  yield* apply.pipe(
+    Effect.catch((e) =>
+      e instanceof InvalidRetention
+        ? Effect.fail(ApiError.badRequest(e.message + ".", "days"))
+        : Effect.logError("Could not change usage.").pipe(
+            Effect.annotateLogs({ event: "usage.change-failed", error: errorText(e) }),
+            Effect.andThen(Effect.fail(ApiError.serviceUnavailable("Usage")))
+          )
+    )
+  )
+  yield* Effect.logInfo("Administration change.").pipe(
+    Effect.annotateLogs({
+      event: "audit.usage-changed",
+      action: change.action,
+      actor_kind: actor.kind,
+      actor_id: actor.id
+    })
+  )
+  const s = usage.settings()
+  return {
+    object: "localbase.usage.settings",
+    recording: s.recording,
+    retentionDays: s.retentionDays,
+    cleared: change.action === "clear"
+  }
+})
+
 const change = (o: Options): Effect.Effect<Response, never, Request> =>
   Effect.gen(function* () {
     const actor = yield* changeActor(o, (p) => canChange((perm) => can(p, perm)))
     if (!("kind" in actor)) return actor
     const usage = o.usage
     if (usage === undefined) return fail(ApiError.notConfigured("Usage"), NO_STORE)
-    const bad = (message: string, param?: string) => fail(ApiError.badRequest(message, param), NO_STORE)
     const body = yield* Effect.result(readBounded(4096))
-    if (body._tag === "Failure") return bad("Invalid usage request.")
+    if (body._tag === "Failure") return fail(ApiError.badRequest("Invalid usage request."), NO_STORE)
     if (body.success.length > 4096) return fail(ApiError.payloadTooLarge(), NO_STORE)
-    const text = utf8Text(body.success)
-    const fields = strictDecode(text, { action: "string", before: "string", days: "any", enabled: "bool" })
-    // *float64: anything but a number (one a float64 holds) fails the decode.
-    if (
-      fields === undefined ||
-      (fields["days"] !== undefined && (typeof fields["days"] !== "number" || !Number.isFinite(fields["days"])))
-    ) {
-      return bad("Invalid usage request.")
-    }
-    const action = typeof fields["action"] === "string" ? fields["action"] : ""
-    const before = typeof fields["before"] === "string" ? fields["before"] : undefined
-    const days = typeof fields["days"] === "number" ? fields["days"] : undefined
-    const enabled = typeof fields["enabled"] === "boolean" ? fields["enabled"] : undefined
-    let cleared = false
-    let done: Effect.Effect<void, unknown>
-    switch (action) {
-      case "clear": {
-        if (days !== undefined || enabled !== undefined) return bad("clear takes only before.")
-        let at: Date | undefined
-        if (before !== undefined) {
-          at = parseRFC3339(before)
-          if (at === undefined) return bad("before must be an RFC 3339 time.", "before")
-        }
-        done = usage.clear(at)
-        cleared = true
-        break
-      }
-      case "set-retention": {
-        if (days === undefined || before !== undefined || enabled !== undefined || !Number.isInteger(days)) {
-          return bad("set-retention takes days, a whole number.", "days")
-        }
-        const r = yield* Effect.result(usage.setRetention(days))
-        if (r._tag === "Failure" && r.failure instanceof InvalidRetention) return bad(r.failure.message + ".", "days")
-        done = r._tag === "Failure" ? Effect.fail(r.failure) : Effect.void
-        break
-      }
-      case "set-recording":
-        if (enabled === undefined || before !== undefined || days !== undefined) {
-          return bad("set-recording takes enabled.", "enabled")
-        }
-        done = usage.setRecording(enabled)
-        break
-      default:
-        return bad("action must be clear, set-retention or set-recording.", "action")
-    }
-    const r = yield* Effect.result(done)
-    if (r._tag === "Failure") {
-      yield* Effect.logError("Could not change usage.").pipe(
-        Effect.annotateLogs({ event: "usage.change-failed", error: errorText(r.failure) })
-      )
-      return fail(ApiError.serviceUnavailable("Usage"), NO_STORE)
-    }
-    yield* Effect.logInfo("Administration change.").pipe(
-      Effect.annotateLogs({ event: "audit.usage-changed", action, actor_kind: actor.kind, actor_id: actor.id })
-    )
-    const s = usage.settings()
-    return jsonMap(
-      200,
-      { object: "localbase.usage.settings", recording: s.recording, retentionDays: s.retentionDays, cleared },
-      NO_STORE
+    return yield* decodeUsageChange(utf8Text(body.success)).pipe(
+      Effect.flatMap((asked) => changeUsage(usage, asked, actor)),
+      Effect.map((settings) => jsonMap(200, settings, NO_STORE)),
+      Effect.catchTag("ApiError", (e) => Effect.succeed(fail(e, NO_STORE)))
     )
   })
 

@@ -1,9 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * internal/auth/policy_clone_test.go, policy_scan_test.go, policy_fail_closed_test.go and
- * users_unchanged_test.go.
- */
+/** Policy copies, row reading and failing closed. */
 import { describe, expect, test } from "bun:test"
 import { bindIssuers } from "../../src/auth/issuers.ts"
 import { binding, clonePolicy, normalizePolicy, type Policy, policyJSON, starterPolicy } from "../../src/auth/policy.ts"

@@ -1,9 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * `models` (cmd/localbase/models.go): catalog, recommend, list, install, show, forget-peaks and
- * cancel, with the subcommands of hubcmd.go, imports.go, feed.go and placement.go in Go's order.
- */
+/** `models`: list, show, install, remove, activate and cancel, plus the subcommands other files add. */
 import { withOperation } from "../lease/lease.ts"
 import { Manager } from "../service/manager.ts"
 import { verifiedOwnerState } from "../service/status.ts"
@@ -66,7 +63,7 @@ export const memoryJSON = (f: Fit): Record<string, unknown> => ({
   systemMemoryGb: f.systemMemoryGb
 })
 
-/** A catalog spec plus the legacy features list, as a map (Go's round trip through map[string]any). */
+/** A catalog spec plus the legacy features list, as a map. */
 export const specJSON = (s: Spec, extra: Record<string, unknown> = {}): Record<string, unknown> => ({
   ...specJson(s),
   features: features(s),
@@ -91,15 +88,15 @@ export const cliVoices = (e: Env, s: Spec): Effect.Effect<ReadonlyArray<Voice>, 
 export const videoCatalogLine = (s: Spec): string =>
   s.videoRuntime !== undefined && !videoRunsAnywhere(s) ? VIDEO_MODEL_REFUSAL : ""
 
-/** Go's %-Ns: left-justified in n runes. */
+/** Left-justified in n characters. */
 const padRight = (s: string, n: number) => s + " ".repeat(Math.max(0, n - [...s].length))
-/** Go's %Nd. */
+/** Right-justified in n characters. */
 const padLeft = (s: string, n: number) => " ".repeat(Math.max(0, n - [...s].length)) + s
 
-/** Go's %.2f for the sizes the catalog states. */
+/** Two decimals, as the catalog states sizes. */
 const fixed2 = (v: number) => v.toFixed(2)
 
-/** The models subcommands of this unit, in Go's order with the others' marked. */
+/** The models subcommands. */
 export const modelsCommand = (): Cmd => ({
   name: "models",
   summary: "Browse and install models",
@@ -196,7 +193,7 @@ const modelsCancel = (): Cmd => ({
 const cancelInstall = (gw: instance.Client, modelId: string) =>
   Effect.gen(function* () {
     const a = yield* Effect.result(
-      gw.post("/_localbase/model-management", { action: "cancel", modelId }, { timeoutMs: 10_000 }) // Go marshals the map with sorted keys
+      gw.post("/_localbase/model-management", { action: "cancel", modelId }, { timeoutMs: 10_000 })
     )
     if (a._tag === "Failure") {
       return yield* Effect.fail(
@@ -410,7 +407,7 @@ export const installModel = (e: Env, id: string, report: (ev: InstallEvent) => v
     )
   )
 
-/** Prints download progress on a terminal, as TS does. */
+/** Prints download progress on a terminal. */
 export const progressReporter = (c: Ctx) => (): ((ev: InstallEvent) => void) => {
   const tty = process.stderr.isTTY === true
   let last = -1
@@ -524,15 +521,14 @@ const modelsShow = (): Cmd => ({
         )
         if (problems.length > 0) return yield* Effect.fail(problems[0])
         const isDefault = KINDS.some((k) => e.config.active[k] === s.modelId)
-        // The contributing file or feed position (TS provenance.path).
+        // The contributing file or feed position.
         const path = s.layerPath
         const fit = s.kind === "llm" && !c.global.json ? yield* machineFitLine(e, s.modelId) : undefined
         for (let l of detailLines(m, m.device.installed, m.device.selected, isDefault, path)) {
           if (fit !== undefined && l.startsWith("  This machine:")) l = fit
           c.info`${l}`
         }
-        // The CPU/GPU placement (DESIGN §20), text only: the JSON stays TS's shape; `models placement
-        // --json` has the details.
+        // The CPU/GPU placement is text only: `models placement` gives it as JSON.
         if (s.kind === "llm" && !c.global.json) {
           for (const l of yield* showPlacementLines(e, s.modelId)) c.info`${l}`
         }

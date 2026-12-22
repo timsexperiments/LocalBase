@@ -1,11 +1,8 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * What most commands need (cmd/localbase/env.go): the root, its database, the catalog and the
- * configuration. Like TS, opening a root without a config row initializes the defaults.
- *
- * {@link openEnv} is scoped: the store it opens is closed when the command's scope closes (Go's
- * `defer e.Close()`).
+ * What a command runs on: the root, its store and its configuration. Opening a root without a
+ * configuration initializes the defaults.
  */
 import { Context, Effect, Result, Scope } from "effect"
 import type { ChildProcessSpawner } from "effect/process"
@@ -23,22 +20,18 @@ import * as Store from "../store/store.ts"
 import { releaseBuild } from "../version/version.ts"
 
 /**
- * The memory provider that stands in for this computer's in a test (Go's testHostKey in the App's
- * Context), so what a test checks doesn't depend on what else the machine is running. main sets none.
+ * The memory provider that stands in for this computer's in a test, so what a test checks doesn't depend on what else the machine is running. main sets none.
  */
 export const TestHost: Context.Reference<HostProvider | undefined> = Context.Reference<HostProvider | undefined>(
   "localbase/cmd/TestHost",
   { defaultValue: () => undefined }
 )
 
-/**
- * This computer's memory (Go's memory.NewHostProvider): a lab host file stands in for the machine
- * in a development build, as Go's lab build and gatewayrun's do. A test's host never applies.
- */
+/** A lab host file is honoured in a development build only. A test's host never applies. */
 export const machineHost: Effect.Effect<HostProvider, LabHostError, ChildProcessSpawner.ChildProcessSpawner> =
   Effect.suspend(() => makeHostProvider(releaseBuild() ? undefined : process.env[LAB_HOST_ENV]))
 
-/** This computer's memory, or the host a test provided (Go's hostFor). */
+/** This computer's memory, or the host a test provided. */
 export const hostFor: Effect.Effect<HostProvider, LabHostError, ChildProcessSpawner.ChildProcessSpawner> = Effect.gen(
   function* () {
     const h = yield* TestHost
@@ -47,7 +40,7 @@ export const hostFor: Effect.Effect<HostProvider, LabHostError, ChildProcessSpaw
   }
 )
 
-/** Go's env. */
+/** What a command runs on. */
 export interface Env {
   /** Why the database could not be read (readEnvKeepingProblems). */
   databaseProblem: unknown
@@ -74,16 +67,13 @@ export const scopedStore = <E, R>(
   open: Effect.Effect<Store.Store, E, R>
 ): Effect.Effect<Store.Store, E, R | Scope.Scope> => Effect.acquireRelease(open, (s) => Effect.ignore(s.close))
 
-/**
- * Rejects invalid OTEL_* variables before a command does anything, as TS context creation does: bad
- * input.
- */
+/** Rejects invalid OTEL_* variables before a command does anything. */
 export const checkOtelEnvironment = Effect.suspend(() => {
   const r = resolveOtel("", "", 100, (n) => process.env[n])
   return Result.isFailure(r) ? Effect.fail(inputf(r.failure.message)) : Effect.void
 })
 
-/** Go's openEnv: initializes the root, opens (and migrates) its store, and writes the defaults on a fresh one. */
+/** initializes the root, opens (and migrates) its store, and writes the defaults on a fresh one. */
 export const openEnv = Effect.fn("cmd.openEnv")(function* (globalRoot: string, stderr?: Writer) {
   yield* checkOtelEnvironment
   const r = yield* root.init(yield* root.resolve(globalRoot))
@@ -121,12 +111,11 @@ export const openEnv = Effect.fn("cmd.openEnv")(function* (globalRoot: string, s
   return e
 })
 
-/** Validates and writes the config, creating the model directories (Go's env.save). */
+/** Validates and writes the config, creating the model directories. */
 export const save = (e: Env, cfg: Store.Config) => saveAs(e, cfg, false)
 
 /**
- * save; marking also records a pending restart when the listener or memory policy changed (TS
- * persistConfiguration, used by configure), and writes settings in the same transaction.
+ * save; marking also records a pending restart when the listener or memory policy changed, and writes settings in the same transaction.
  */
 export const saveAs = Effect.fn("cmd.saveAs")(function* (
   e: Env,

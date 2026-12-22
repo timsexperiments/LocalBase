@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * TestPublishKillHelper: run by TestKilledWhilePublishing as its own process. It imports a model
- * into LB_PUBLISH_ROOT and kills itself at the publishing step LB_PUBLISH_KILL_AT.
+ * Run as its own process by the killed-while-publishing tests. It imports a model into
+ * LB_PUBLISH_ROOT and kills itself at the publishing step LB_PUBLISH_KILL_AT.
  */
 import { BunServices } from "@effect/platform-bun"
 import { ConfigProvider, Effect, Layer } from "effect"

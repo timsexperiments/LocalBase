@@ -1,33 +1,29 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * database_lock_test.go: a store's shared lock is how another process knows it's attached. Closing
- * any descriptor on the database ends all of this process's locks on it, whatever opened it, so
- * nothing a route does may open that file outside the store. These ask from another process.
- */
+/** A store's shared lock is how another process knows it's attached. */
 import { afterAll, describe, expect, test } from "bun:test"
 import { Effect } from "effect"
 import * as fs from "node:fs"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { issueLocalLink, LOCAL_COOKIE, LOCAL_ONCE_PATH } from "../../../src/auth/local.ts"
 import { PERMISSIONS } from "../../../src/auth/auth.ts"
 import { responseCookies } from "../../../src/auth/web.ts"
-import { LOCAL_PATH_IMPORTS_KEY } from "../../../src/store/localSchema.ts"
+import { LOCAL_PATH_IMPORTS_KEY } from "../../../src/store/settings.ts"
 import * as Store from "../../../src/store/store.ts"
 import { type Gateway, newGateway } from "../gatewaytest.ts"
 import { askForTheLock } from "./lockasker.ts"
 import { gatewayPatterns, matrixPaths, newMatrix, uiPatterns } from "./matrix.ts"
+import { tempDir, removeDir } from "../../fixture.ts"
 
 const dirs: Array<string> = []
 const askers: Array<{ kill(): void }> = []
 afterAll(() => {
   for (const a of askers.splice(0)) a.kill()
-  for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true })
+  for (const d of dirs.splice(0)) removeDir(d)
 })
 
 const scratch = () => {
-  const d = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), "lb-dblock-")))
+  const d = tempDir("lb-dblock-")
   dirs.push(d)
   return d
 }

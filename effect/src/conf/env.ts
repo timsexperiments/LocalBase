@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * The LOCALBASE_* process overrides of the in-memory config (internal/conf/env.go).
+ * The LOCALBASE_* process overrides of the in-memory config.
  */
 import { Config, Effect, Option } from "effect"
 import type { Config as StoreConfig } from "../store/config.ts"
@@ -25,10 +25,9 @@ const atoi = (v: string): number | undefined => {
 }
 
 /**
- * Applies LOCALBASE_HOST, LOCALBASE_PORT, LOCALBASE_STT_HOST, LOCALBASE_STT_PORT and
- * LOCALBASE_CTX_SIZE to cfg, as TS does for every command. They are never saved. An empty variable
- * is unset. A number that isn't one, or is out of range, is a DocumentError (bad input); the
- * variables before it are applied by then, as in Go.
+ * Applies LOCALBASE_HOST, LOCALBASE_PORT, LOCALBASE_STT_HOST, LOCALBASE_STT_PORT and LOCALBASE_CTX_SIZE to
+ * cfg. They are never saved. An empty variable is unset. A number that isn't one, or is out of range, is a
+ * DocumentError; the variables before it are applied by then.
  */
 export const applyEnvFrom = (
   cfg: StoreConfig,

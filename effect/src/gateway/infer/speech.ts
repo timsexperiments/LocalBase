@@ -1,9 +1,8 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * Speech generation: POST /v1/audio/speech (internal/gateway/infer/speech.go), the TS contract.
- * tts-server streams raw PCM16 from /v1/generate; CrispASR answers its own /v1/audio/speech. The
- * gateway returns WAV or PCM, or streams them as audio or server-sent events.
+ * POST /v1/audio/speech. tts-server streams raw PCM16 from /v1/generate; CrispASR answers its own
+ * /v1/audio/speech. The gateway returns WAV or PCM, or streams them as audio or server-sent events.
  */
 import { Data, Effect, Scope } from "effect"
 import { HttpServerResponse } from "effect/http"
@@ -16,12 +15,13 @@ import { AUDIO_TRUNCATED_HEADER } from "../httpx/audio.ts"
 import * as ApiError from "../httpx/errors.ts"
 import * as hooks from "../httpx/hooks.ts"
 import { utf8Text } from "../httpx/encode.ts"
-import { MAX_REQUEST_BYTES, readBounded } from "../httpx/json.ts"
+import { isObject } from "../../shared/guards.ts"
+import { decodeBody, MAX_REQUEST_BYTES, readBounded, typeName } from "../httpx/json.ts"
 import { HttpServerRequest } from "effect/http"
 import { CurrentRequestId, clientGone, type Handler, leased, type ServiceLease } from "./handler.ts"
 import { backendCall, backendGone, cancelled, memoryInterrupted, readLimited, runtimeError } from "./relay.ts"
 import { Inference } from "./telemetry.ts"
-import { trimWhitespace, MAX_LISTED_KEYS, shortKey } from "./validate.ts"
+import { MAX_LISTED_KEYS, shortKey } from "./validate.ts"
 
 export const SPEECH_MAX_INPUT_CHARS = 256
 export const SPEECH_MAX_PCM_BYTES = SPEECH_MAX_FRAMES * 1920 * 2
@@ -41,65 +41,23 @@ export interface SpeechRequest {
   streamFormat: string
 }
 
-const runeCount = (s: string): number => {
-  let n = 0
-  for (const _ of s) n++
-  return n
-}
-
-/** jsonKind names a JSON value's type as zod reports it. */
-export const jsonKind = (text: string): string => {
-  const t = text.trim()
-  if (t === "") return "undefined"
-  switch (t[0]) {
-    case "[":
-      return "array"
-    case '"':
-      return "string"
-    case "t":
-    case "f":
-      return "boolean"
-    case "n":
-      return "null"
-  }
-  return "number"
-}
-
-/** The top-level members of a JSON object, or undefined for anything else. */
-const members = (text: string): Array<[string, unknown]> | undefined => {
-  let v: unknown
-  try {
-    v = JSON.parse(text)
-  } catch {
-    return undefined
-  }
-  if (typeof v !== "object" || v === null || Array.isArray(v)) return undefined
-  // JSON.parse keeps the last of duplicate keys, as Go's map does.
-  return Object.entries(v)
-}
-
-/**
- * validateSpeech applies the TS zod schema: strict keys, input 1-256 code points, a built-in voice
- * or a custom voice id, wav|pcm, audio|sse, speed 1.
- */
+/** Strict keys, input 1-256 code points, a built-in or custom voice id, wav|pcm, audio|sse, speed 1. */
 export const validateSpeech = (
-  text: string
+  value: unknown
 ): { readonly req: SpeechRequest | undefined; readonly issues: Array<string>; readonly param: string | undefined } => {
-  const raw = members(text)
-  if (raw === undefined)
+  if (!isObject(value)) {
     return {
       req: undefined,
-      issues: [": Invalid input: expected object, received " + jsonKind(text)],
+      issues: [": Invalid input: expected object, received " + typeName(value)],
       param: undefined
     }
-  const values = new Map(raw)
+  }
+  const values = new Map(Object.entries(value))
   const issues: Array<string> = []
   let param: string | undefined
   const str = (k: string): string | undefined => {
     if (!values.has(k)) return undefined
     const v = values.get(k)
-    // json.Unmarshal of null into a string leaves it empty.
-    if (v === null) return ""
     if (typeof v !== "string") {
       issues.push(`${k}: Invalid input: expected string`)
       return ""
@@ -109,12 +67,12 @@ export const validateSpeech = (
   const req: SpeechRequest = { model: "", input: "", voice: "", responseFormat: "wav", streamFormat: "" }
   const m = str("model")
   if (m === undefined) issues.push("model: Invalid input: expected string, received undefined")
-  else if (trimWhitespace(m) === "") issues.push("model: model must not be empty")
+  else if (m.trim() === "") issues.push("model: model must not be empty")
   else req.model = m
   const input = str("input")
   if (input === undefined) issues.push("input: Invalid input: expected string, received undefined")
   else {
-    const n = runeCount(input)
+    const n = [...input].length
     if (n === 0) issues.push("input: input must not be empty")
     else if (n > SPEECH_MAX_INPUT_CHARS)
       issues.push(`input: input must not exceed ${SPEECH_MAX_INPUT_CHARS} characters`)
@@ -137,11 +95,10 @@ export const validateSpeech = (
     if (sf !== "audio" && sf !== "sse") issues.push("stream_format: stream_format supports only 'audio' or 'sse'")
     else req.streamFormat = sf
   }
-  // The raw text of speed must be exactly 1 (Go compares json.RawMessage).
-  if (values.has("speed") && rawMember(text, "speed") !== "1") issues.push("speed: speed must be 1")
+  if (values.has("speed") && values.get("speed") !== 1) issues.push("speed: speed must be 1")
   if (values.has("instructions")) issues.push("instructions: instructions are not supported")
   let unknown = 0
-  for (const [k] of raw) {
+  for (const k of values.keys()) {
     if (!["model", "input", "voice", "response_format", "stream_format", "speed", "instructions"].includes(k)) {
       if (++unknown <= MAX_LISTED_KEYS) issues.push(`: Unrecognized key: "${shortKey(k)}"`)
     }
@@ -150,52 +107,7 @@ export const validateSpeech = (
   return { req, issues, param }
 }
 
-/** The raw text of the last top-level member named key (json.RawMessage, trimmed). */
-const rawMember = (text: string, key: string): string => {
-  let found = ""
-  let i = text.indexOf("{") + 1
-  const skipSpace = () => {
-    while (i < text.length && " \t\r\n".includes(text[i] ?? "")) i++
-  }
-  const valueEnd = (start: number): number => {
-    let depth = 0
-    let inString = false
-    for (let j = start; j < text.length; j++) {
-      const ch = text[j]
-      if (inString) {
-        if (ch === "\\") j++
-        else if (ch === '"') {
-          inString = false
-          if (depth === 0) return j + 1
-        }
-      } else if (ch === '"') inString = true
-      else if (ch === "{" || ch === "[") depth++
-      else if (ch === "}" || ch === "]") {
-        if (depth === 0) return j
-        depth--
-        if (depth === 0) return j + 1
-      } else if (ch === "," && depth === 0) return j
-    }
-    return text.length
-  }
-  for (;;) {
-    skipSpace()
-    if (text[i] !== '"') return found
-    const keyEnd = valueEnd(i)
-    const k = JSON.parse(text.slice(i, keyEnd)) as string // a JSON string
-    i = keyEnd
-    skipSpace()
-    i++ // ':'
-    skipSpace()
-    const end = valueEnd(i)
-    if (k === key) found = text.slice(i, end).trim()
-    i = end
-    skipSpace()
-    if (text[i] === ",") i++
-  }
-}
-
-/** ttsVoiceAllowed is the TS catalog rule: llama-tts models take default, custom voices and their reference voices. */
+/** llama-tts models take default, custom voices and their reference voices. */
 export const ttsVoiceAllowed = (rt: TTSRuntime | undefined, voice: string): boolean => {
   if (rt === undefined) return false
   if (rt.kind === "llama-tts") {
@@ -205,7 +117,7 @@ export const ttsVoiceAllowed = (rt: TTSRuntime | undefined, voice: string): bool
   return rt.voices.some((v) => v.name === voice)
 }
 
-/** wavHeader is the 44-byte PCM16 mono 24 kHz header (size -1: streaming). */
+/** The 44-byte PCM16 mono 24 kHz header (size -1: streaming). */
 export const wavHeader = (dataBytes: number): Uint8Array => {
   const h = new Uint8Array(44)
   const dv = new DataView(h.buffer)
@@ -227,7 +139,7 @@ export const wavHeader = (dataBytes: number): Uint8Array => {
 }
 
 /**
- * wavSamples returns the data chunk of a 24 kHz mono 16-bit PCM WAV, undefined for anything else.
+ * The data chunk of a 24 kHz mono 16-bit PCM WAV, undefined for anything else.
  * Other chunks (such as a C2PA manifest) are skipped.
  */
 export const wavSamples = (b: Uint8Array): Uint8Array | undefined => {
@@ -256,7 +168,7 @@ export const wavSamples = (b: Uint8Array): Uint8Array | undefined => {
   return undefined
 }
 
-/** writeSpeech: the answer for the request's format and streaming. */
+/** The answer for the request's format and streaming. */
 export const writeSpeech = (
   req: SpeechRequest,
   pcm: Uint8Array,
@@ -271,9 +183,7 @@ export const writeSpeech = (
         contentType: wav ? "audio/wav" : SPEECH_PCM_TYPE
       })
     case "sse": {
-      // Go marshals a map[string]string: its keys sorted, so audio comes before type.
-      const event = (v: Record<string, string>) =>
-        `data: ${JSON.stringify(Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))))}\n\n`
+      const event = (v: Record<string, string>) => `data: ${JSON.stringify(v)}\n\n`
       let out = ""
       if (wav) out += event({ type: "speech.audio.delta", audio: Buffer.from(wavHeader(-1)).toString("base64") })
       out += event({ type: "speech.audio.delta", audio: Buffer.from(pcm).toString("base64") })
@@ -303,7 +213,7 @@ class SpeechFailure extends Data.TaggedError("SpeechFailure")<{
 const gone = () => new SpeechFailure({ kind: "gone", message: "the speech backend went away" })
 const upstream = (message: string) => new SpeechFailure({ kind: "upstream", message })
 
-/** generateSpeech returns PCM16 mono 24 kHz samples. */
+/** PCM16 mono 24 kHz samples. */
 const generateSpeech = (h: Handler, lease: ServiceLease, req: SpeechRequest, t: Inference, signal: AbortSignal) =>
   Effect.gen(function* () {
     const target = lease.target
@@ -334,7 +244,7 @@ const generateSpeech = (h: Handler, lease: ServiceLease, req: SpeechRequest, t: 
           }
           payload["voice"] = file
         }
-        const resp = yield* call("/v1/audio/speech", JSON.stringify(sortKeys(payload)))
+        const resp = yield* call("/v1/audio/speech", JSON.stringify(payload))
         const wav = yield* readLimited(resp, SPEECH_MAX_PCM_BYTES * 4 + (1 << 20)).pipe(Effect.mapError(gone))
         if (resp.status !== 200) return yield* upstream(`Speech runtime rejected the request (HTTP ${resp.status}).`)
         const pcm = wavSamples(wav.subarray(0, SPEECH_MAX_PCM_BYTES * 4 + (1 << 20)))
@@ -379,10 +289,6 @@ const generateSpeech = (h: Handler, lease: ServiceLease, req: SpeechRequest, t: 
     return yield* upstream(`${target.backend.name} does not generate speech in this LocalBase build`)
   })
 
-/** json.Marshal of a map: keys sorted. */
-const sortKeys = (o: Record<string, string>): Record<string, string> =>
-  Object.fromEntries(Object.entries(o).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
-
 /** POST /v1/audio/speech. */
 export const speech = (h: Handler) =>
   leased((scope) =>
@@ -395,13 +301,9 @@ export const speech = (h: Handler) =>
         Effect.mapError((e) => (e.aborted ? ApiError.clientClosed() : ApiError.invalidJson()))
       )
       if (raw.length > MAX_REQUEST_BYTES) return yield* ApiError.payloadTooLarge()
-      const text = utf8Text(raw)
-      try {
-        JSON.parse(text)
-      } catch {
-        return yield* ApiError.invalidJson()
-      }
-      const v = validateSpeech(text)
+      const decoded = decodeBody(utf8Text(raw))
+      if (decoded === undefined) return yield* ApiError.invalidJson()
+      const v = validateSpeech(decoded.value)
       if (v.issues.length > 0 || v.req === undefined) {
         return yield* ApiError.badRequest("Validation failed: " + v.issues.join(", "), v.param)
       }
@@ -499,7 +401,7 @@ export const speech = (h: Handler) =>
             request_id: t.requestId,
             model_id: lease.modelId,
             frames: SPEECH_MAX_FRAMES,
-            input_chars: runeCount(req.input)
+            input_chars: [...req.input].length
           })
         )
       }

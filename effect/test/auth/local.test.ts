@@ -1,9 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * internal/auth/local_test.go, write_errors_test.go, and the local sessions of
- * background_writes_test.go.
- */
+/** Local sign-in links and sessions, and their write errors. */
 import { describe, expect, test } from "bun:test"
 import {
   consumeLocalLink,

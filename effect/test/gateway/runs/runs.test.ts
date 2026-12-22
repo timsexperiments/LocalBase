@@ -1,10 +1,5 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * internal/gateway/runs/runs_test.go, cursor_test.go, studio_test.go and shutdown_test.go: expiry, the
- * limits on active runs and output, the keep-alive, reading events, a media event stream, and runs
- * created while the gateway shuts down.
- */
 import { afterEach, describe, expect, test } from "bun:test"
 import * as fs from "node:fs"
 import { join } from "node:path"
@@ -91,7 +86,7 @@ describe("runs", () => {
     expect(headers.get("content-type")?.startsWith("text/event-stream")).toBe(true)
   })
 
-  // Whatever cursor it is given, reading events leaves the run as it was (Go: the lock is released).
+  // Whatever cursor it is given, reading events leaves the run as it was.
   test("eventsAfter takes any cursor", () => {
     const r = new Run()
     r.emit("status", "{}")

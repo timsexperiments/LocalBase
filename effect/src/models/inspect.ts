@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * What a model file's own bytes say (internal/models/inspect.go). Inspection reads headers and
- * small JSON sidecars only. It never imports, evaluates or runs anything from a model repository.
+ * What a model file's own bytes say. Inspection reads headers and small JSON sidecars only. It never
+ * imports, evaluates or runs anything from a model repository.
  */
 import { Effect } from "effect"
 import { closeSync, fstatSync, openSync, readSync, statSync } from "node:fs"
@@ -145,7 +145,7 @@ const u32 = (b: Uint8Array, at = 0) => new DataView(b.buffer, b.byteOffset, b.by
 const u16 = (b: Uint8Array, at = 0) => new DataView(b.buffer, b.byteOffset, b.byteLength).getUint16(at, true)
 const u64 = (b: Uint8Array, at = 0) => new DataView(b.buffer, b.byteOffset, b.byteLength).getBigUint64(at, true)
 
-/** Go's *PathError reason for the common errnos (os.Open's text, as Go words it). */
+/** The reason for the common errnos when a file cannot be opened. */
 const openProblem = (path: string, e: unknown): string => {
   const code = typeof e === "object" && e !== null && "code" in e ? String(e.code) : ""
   const reason: Readonly<Record<string, string>> = {
@@ -184,7 +184,7 @@ const readMagic = (path: string): { readonly magic: number; readonly size: numbe
 }
 
 /** filepath.Ext: the suffix from the last dot of the last element (".onnx" for "/m/.onnx"). */
-const goExt = (path: string): string => {
+const extensionOf = (path: string): string => {
   for (let i = path.length - 1; i >= 0 && path[i] !== "/"; i--) if (path[i] === ".") return path.slice(i)
   return ""
 }
@@ -198,10 +198,9 @@ const CENTRAL_LEN = 46
 const ZIP64_EXTRA_ID = 0x0001
 
 /**
- * Go's readDirectoryHeader on a reader from pos to the end of the file: the entry's raw name and
- * where the next header starts, or the error Go would return (io.ReadFull's EOF when nothing was
- * left to read, ErrUnexpectedEOF when some was, ErrFormat for anything that is not a header Go
- * accepts, including a size or offset of 0xFFFFFFFF that no zip64 extra field supplies).
+ * One ZIP directory header from pos: the entry's raw name and where the next header starts, or the
+ * error: "EOF" when nothing was left to read, "unexpected EOF" when some was, and a format error for
+ * anything else, including a size or offset of 0xFFFFFFFF that no zip64 extra field supplies.
  */
 const readDirectoryHeader = (
   fd: number,
@@ -242,10 +241,7 @@ const readDirectoryHeader = (
   return { name: d.slice(0, nameLen), next: pos + CENTRAL_LEN + total }
 }
 
-/**
- * The raw names in a ZIP's central directory, as Go's zip.OpenReader lists them, or undefined when
- * Go would not open it (archive/zip readDirectoryEnd and Reader.init).
- */
+/** The raw names in a ZIP's central directory, or undefined when the archive is not one to open. */
 const zipNames = (fd: number, size: number): Array<Uint8Array> | undefined => {
   let block: Uint8Array = new Uint8Array(0)
   let endOffset = -1
@@ -271,9 +267,9 @@ const zipNames = (fd: number, size: number): Array<Uint8Array> | undefined => {
       const loc = readAt(fd, 20, endOffset - 20)
       if (loc.length === 20 && u32(loc) === EOCD64_LOCATOR_SIG && u32(loc, 4) === 0 && u32(loc, 16) === 1) {
         const p = u64(loc, 8)
-        // Past int64 the offset is negative to Go, which then keeps the 32-bit record.
+        // Past int64 the offset is unusable, and the 32-bit record stands.
         if (p <= maxInt64) {
-          if (p > BigInt(size)) return undefined // Go's ReadAt fails
+          if (p > BigInt(size)) return undefined
           const rec = readAt(fd, 56, Number(p))
           if (rec.length < 56 || u32(rec) !== EOCD64_SIG) return undefined
           endOffset = Number(p)
@@ -288,11 +284,10 @@ const zipNames = (fd: number, size: number): Array<Uint8Array> | undefined => {
   let base = BigInt(endOffset) - dirSize - dirOffset
   const start = base + dirOffset
   if (start < 0n || start >= BigInt(size)) return undefined
-  // An archive whose end record names the wrong base: a header Go accepts at the directory's own
-  // offset wins.
+  // An archive whose end record names the wrong base: a header at the directory's own offset wins.
   if (base > 0n && dirOffset < BigInt(size) && typeof readDirectoryHeader(fd, Number(dirOffset)) === "object") base = 0n
   // Headers are read until one is not a header; the count must agree modulo 65536. Running out of
-  // file exactly at a header is io.EOF, which Go returns whatever the count.
+  // file exactly at a header ends the list whatever the count.
   const names: Array<Uint8Array> = []
   let pos = Number(base + dirOffset)
   for (;;) {
@@ -309,7 +304,7 @@ const findSignatureInBlock = (b: Uint8Array): number => {
   for (let i = b.length - 22; i >= 0; i--) {
     if (b[i] === 0x50 && b[i + 1] === 0x4b && b[i + 2] === 0x05 && b[i + 3] === 0x06) {
       const n = u16(b, i + 20)
-      return n + 22 + i > b.length ? -1 : i // a truncated comment: not an end record Go accepts
+      return n + 22 + i > b.length ? -1 : i // a truncated comment: not an end record
     }
   }
   return -1
@@ -355,9 +350,9 @@ const isPickled = (path: string, magic: number): boolean => {
 // ---- GGUF ---------------------------------------------------------------------------------------
 
 /** fmt's %v of a float64 (strconv 'g', shortest): exponent form below 1e-4 and from 1e+06. */
-const goV = (v: GgufValue): string => {
+const showValue = (v: GgufValue): string => {
   if (typeof v === "string") return v
-  if (typeof v !== "number") return "[" + v.map((x) => goV(x)).join(" ") + "]"
+  if (typeof v !== "number") return "[" + v.map((x) => showValue(x)).join(" ") + "]"
   if (Number.isNaN(v)) return "NaN"
   if (!Number.isFinite(v)) return v > 0 ? "+Inf" : "-Inf"
   if (v === 0) return Object.is(v, -0) ? "-0" : "0"
@@ -431,7 +426,7 @@ const inspectGGUF = (path: string): FileFacts => {
   if (raw !== undefined) {
     const n = num("split.count")
     if (n === undefined || n > MAX_SPLIT_COUNT) {
-      return refuse(ff, `the header's split.count (${goV(raw)}) is not a plausible number of parts`)
+      return refuse(ff, `the header's split.count (${showValue(raw)}) is not a plausible number of parts`)
     }
     if (n > 1 && nameCount !== 0 && n !== nameCount) {
       return refuse(ff, `the header says it is one of ${n} parts, the file name says ${nameCount}`)
@@ -527,10 +522,7 @@ export const sidecarArchitecture = (dir: string): string => {
 
 // ---- files and variants -------------------------------------------------------------------------
 
-/**
- * Identifies a file by its header (Go's InspectFile). The extension is a hint for formats without
- * a magic number (ONNX), never proof.
- */
+/** Identifies a file by its header. The extension is a hint for formats without a magic number (ONNX), never proof. */
 export const inspectFileSync = (path: string): FileFacts => {
   const r = readMagic(path)
   if ("problem" in r) return facts({ problem: r.problem })
@@ -543,7 +535,7 @@ export const inspectFileSync = (path: string): FileFacts => {
   }
   const st = inspectSafetensors(path, r.size)
   if (st !== undefined) return st
-  if (goExt(path).toLowerCase() === ".onnx") {
+  if (extensionOf(path).toLowerCase() === ".onnx") {
     // ONNX is protobuf without a magic number: field 1 (ir_version, varint) normally comes first.
     const first = withFile(path, undefined, (fd) => readAt(fd, 1, 0)[0])
     if (first === 0x08) return facts({ format: of("onnx", SOURCE_INSPECT) })
@@ -573,8 +565,8 @@ const regularFile = (path: string): { readonly size: number } | undefined => {
 }
 
 /**
- * Merges what the files in dir say into a copy of v, and lists missing required files, including
- * the other shards of a split GGUF (Go's InspectVariant).
+ * Merges what the files in dir say into a copy of v, and lists missing required files, including the
+ * other shards of a split GGUF.
  */
 export const inspectVariantSync = (v: Variant, dir: string): Inspection => {
   const artifacts: Array<Artifact> = [...v.artifacts]

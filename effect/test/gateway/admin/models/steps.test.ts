@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** internal/gateway/admin/models steps_test.go: what model management's own steps write and publish. */
+/** What model management's own steps write and publish. */
 import { expect, test } from "bun:test"
 import { Effect, Result } from "effect"
 import * as fs from "node:fs"
@@ -14,7 +14,7 @@ const savedHost = async (m: Awaited<ReturnType<typeof newModelsHarness>>) =>
 
 // The finding: a management change published the saved configuration, so an override from the
 // environment or a serve flag disappeared from the running gateway after an unrelated change.
-test("TestAManagementChangeKeepsTheRunningOverrides", async () => {
+test("a management change keeps the running overrides", async () => {
   const m = await newModelsHarness((c) => {
     c.host = "override.example"
   })
@@ -35,7 +35,7 @@ test("TestAManagementChangeKeepsTheRunningOverrides", async () => {
 })
 
 // What another process saved still arrives with a management change, as it did.
-test("TestAManagementChangePublishesWhatWasSavedElsewhere", async () => {
+test("a management change publishes what was saved elsewhere", async () => {
   const m = await newModelsHarness((c) => {
     c.host = "override.example"
   })
@@ -49,7 +49,7 @@ test("TestAManagementChangePublishesWhatWasSavedElsewhere", async () => {
 })
 
 // With no overrides it is the saved configuration.
-test("TestAManagementChangeWithNoOverridesPublishesTheSavedConfiguration", async () => {
+test("a management change with no overrides publishes the saved configuration", async () => {
   const m = await newModelsHarness()
   await Effect.runPromise(
     m.h.updateConfig((c) => {
@@ -61,7 +61,7 @@ test("TestAManagementChangeWithNoOverridesPublishesTheSavedConfiguration", async
 })
 
 // A failed install says it can go on only when there is a part to go on from.
-test("TestAFailedInstallMentionsAPartOnlyWhenOneWasKept", async () => {
+test("a failed install mentions a part only when one was kept", async () => {
   const m = await newModelsHarness()
   const spec = m.cat.all().find((c) => c.artifacts.length > 0)!
   const failed = "Installation failed. Check storage, network access, and catalog verification."

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
  * The LocalBase data directory: `--root`, else `$LOCALBASE_ROOT`, else
- * `~/.local/share/local-base` (internal/root/root.go).
+ * `~/.local/share/local-base`.
  */
 import { homedir } from "node:os"
 import { join, resolve } from "node:path"

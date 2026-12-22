@@ -1,10 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * Host memory (internal/memory/host.go, host_lab.go): the pools admission reasons about and one
- * reading of what is available, from vm_stat on a Mac and /proc/meminfo on Linux; process
- * footprints; Metal's working-set limit from llama-server.
- */
+/** Host memory: the pools admission reasons about and one provider per OS. */
 import { freemem, totalmem } from "node:os"
 import { Config, Data, Effect, Option } from "effect"
 import { readFileSync } from "node:fs"
@@ -40,12 +36,9 @@ export const UNAVAILABLE: Snapshot = { available: -1, pressure: "unknown" }
 export interface HostProvider {
   readonly topology: () => Topology
   readonly snapshot: Effect.Effect<Snapshot>
-  /**
-   * A host that measures its processes' footprints itself (Go's FootprintSampler; tests: fixed
-   * figures, or none). A Controller measures a host without it with {@link footprintWith}.
-   */
+  /** A host that measures its processes' footprints itself (tests use fixed figures). */
   readonly footprint?: (pid: number) => Effect.Effect<number | undefined>
-  /** A host that says itself whether it has an NVIDIA GPU (Go's NVIDIAReporter). */
+  /** A host that says itself whether it has an NVIDIA GPU. */
   readonly nvidiaPresent?: () => boolean
 }
 
@@ -68,11 +61,7 @@ const parseInt64 = (s: string): number | undefined => {
   return n > 2n ** 63n - 1n || n < -(2n ** 63n) ? undefined : Number(n)
 }
 
-/**
- * (free + speculative + inactive) * page size: TS reads free_count + inactive_count from
- * host_statistics64, and vm_stat prints "Pages free" as free_count - speculative_count, with
- * speculative apart. undefined when the counters are missing.
- */
+/** (free + speculative + inactive) pages times the page size. */
 export const parseVMStat = (out: string): number | undefined => {
   const m = VM_STAT_PAGE_RE.exec(out)
   if (m === null) return undefined
@@ -117,10 +106,7 @@ export const parseListDevices = (out: string): number | undefined => {
   return mib * MIB
 }
 
-/**
- * The Mac's provider: free + speculative + inactive pages from vm_stat, the same figure the TS
- * provider reads through host_statistics64.
- */
+/** The Mac's provider, from vm_stat. */
 export class DarwinHost implements HostProvider {
   /** Metal's limit once read; 0 means the heuristic in the topology stands. */
   probed = 0
@@ -149,109 +135,10 @@ export class DarwinHost implements HostProvider {
 export const darwinHost = (topo: Topology, pinned: boolean) =>
   Effect.map(spawner, (sp) => new DarwinHost(topo, pinned, sp))
 
-/**
- * Go's strconv.ParseFloat(s, 64): the value, or undefined for its syntax and range errors. It takes
- * decimal and hexadecimal (0x…p…) forms, underscores between digits where Go allows them, and
- * NaN, Inf and Infinity in any case; a finite form that rounds past float64's range is ErrRange.
- */
-export const goParseFloat = (s: string): number | undefined => {
-  const special = /^([+-]?)(inf|infinity)$/i.exec(s)
-  if (special !== null) return special[1] === "-" ? -Infinity : Infinity
-  if (/^nan$/i.test(s)) return NaN
-  const hex = /^([+-]?)0[xX]([0-9a-fA-F_]*)(?:\.([0-9a-fA-F_]*))?[pP]([+-]?)([0-9][0-9_]*)$/.exec(s)
-  if (hex !== null) {
-    const [, sign = "", int = "", frac = "", esign = "", edigits = ""] = hex
-    const intDigits = int.replaceAll("_", "")
-    const fracDigits = frac.replaceAll("_", "")
-    if (intDigits + fracDigits === "") return undefined
-    if (s.includes("_") && !underscoreOK(s)) return undefined
-    // readFloat stops adding exponent digits once the exponent reaches 10000.
-    let e = 0
-    for (const c of edigits) if (c !== "_" && e < 10000) e = e * 10 + Number(c)
-    const f = hexFloat(BigInt("0x0" + intDigits + fracDigits), (esign === "-" ? -e : e) - 4 * fracDigits.length)
-    if (f === undefined) return undefined
-    return sign === "-" ? -f : f
-  }
-  const dec = /^[+-]?([0-9_]*)(?:\.([0-9_]*))?(?:[eE][+-]?[0-9][0-9_]*)?$/.exec(s)
-  if (dec === null || ((dec[1] ?? "") + (dec[2] ?? "")).replaceAll("_", "") === "") return undefined
-  if (s.includes("_") && !underscoreOK(s)) return undefined
-  const f = Number(s.replaceAll("_", ""))
-  return Number.isFinite(f) ? f : undefined
-}
-
-/** Go's underscoreOK: underscores only between digits, or between a base prefix and a digit. */
-const underscoreOK = (str: string): boolean => {
-  let s = str
-  let saw = "^"
-  let i = 0
-  if (s.startsWith("-") || s.startsWith("+")) s = s.slice(1)
-  let hex = false
-  if (s.length >= 2 && s[0] === "0" && "bBoOxX".includes(s[1] ?? "")) {
-    i = 2
-    saw = "0"
-    hex = s[1] === "x" || s[1] === "X"
-  }
-  for (; i < s.length; i++) {
-    const c = s[i] ?? ""
-    if ((c >= "0" && c <= "9") || (hex && /[a-fA-F]/.test(c))) {
-      saw = "0"
-      continue
-    }
-    if (c === "_") {
-      if (saw !== "0") return false
-      saw = "_"
-      continue
-    }
-    if (saw === "_") return false
-    saw = "!"
-  }
-  return saw !== "_"
-}
-
-/** mantissa·2^exp rounded to float64 as Go's atofHex does (to even), or undefined past its range. */
-const hexFloat = (mantissa: bigint, exp: number): number | undefined => {
-  if (mantissa === 0n) return 0
-  // A 55-bit mantissa: 53 bits and two for rounding, the lowest sticky.
-  let m = mantissa
-  let e = exp + 52
-  const bits = m.toString(2).length
-  if (bits < 55) {
-    m <<= BigInt(55 - bits)
-    e -= 55 - bits
-  } else if (bits > 55) {
-    const shift = BigInt(bits - 55)
-    const sticky = (m & ((1n << shift) - 1n)) === 0n ? 0n : 1n
-    m = (m >> shift) | sticky
-    e += bits - 55
-  }
-  // Denormalize when the exponent is below float64's.
-  while (m > 1n && e < -1022 - 2) {
-    m = (m >> 1n) | (m & 1n)
-    e++
-  }
-  let round = m & 3n
-  m >>= 2n
-  round |= m & 1n
-  e += 2
-  if (round === 3n) {
-    m++
-    if (m === 1n << 53n) {
-      m >>= 1n
-      e++
-    }
-  }
-  if (e > 1023) return undefined
-  // m < 2^53 and e within range: exact.
-  return Number(m) * 2 ** (e - 52)
-}
-
-/**
- * Go's int64(f) for a positive float64: out of range, arm64 saturates at MaxInt64 and amd64 gives
- * MinInt64.
- */
-const goInt64 = (f: number): number => {
-  if (f < 2 ** 63) return Math.trunc(f)
-  return process.arch === "x64" ? -(2 ** 63) : 2 ** 63 - 1
+/** The working-set override in bytes; 0 when unset or not a positive number of GiB. */
+export const workingSetOverride = (raw: string): number => {
+  const gib = Number(raw)
+  return Number.isFinite(gib) && gib > 0 ? Math.trunc(gib * GIB) : 0
 }
 
 const newDarwinHost = Effect.fn("memory.newDarwinHost")(function* (sp: Spawner) {
@@ -261,22 +148,15 @@ const newDarwinHost = Effect.fn("memory.newDarwinHost")(function* (sp: Spawner) 
       Effect.orElseSucceed(() => Option.none<string>())
     )).pipe(Option.getOrElse(() => ""))
   )
-  let ws = 0
-  if (raw !== "") {
-    const gb = goParseFloat(raw)
-    if (gb !== undefined && gb > 0) ws = goInt64(gb * GIB)
-  }
-  const pinned = ws > 0
-  if (ws === 0) ws = appleWorkingSetHeuristic(total)
+  const override = workingSetOverride(raw)
+  const pinned = override > 0
+  const ws = pinned ? override : appleWorkingSetHeuristic(total)
   return new DarwinHost({ unified: true, systemCapacity: total, gpuWorkingSetBytes: ws }, pinned, sp)
 })
 
 /**
- * Replaces the heuristic with Metal's own limit, read from the managed llama-server. binary must
- * be a real llama-server, which only lists its devices and loads nothing; it runs without the
- * gateway's credentials. Resolution order, as TS: the environment override, this probe, the
- * heuristic. On any failure the current limit stands, and it returns undefined. A host that is not
- * a Mac does nothing. Interrupting it stops the program.
+ * Resolution order: the environment override, this probe, then the heuristic. The program is asked
+ * without the gateway's credentials.
  */
 export const probeGpuWorkingSet = Effect.fn("memory.probeGpuWorkingSet")(function* (h: HostProvider, binary: string) {
   if (!(h instanceof DarwinHost) || h.pinned) return undefined
@@ -325,11 +205,7 @@ export const linuxHost = (capacity: number): HostProvider => ({
 
 // ---- the lab ------------------------------------------------------------------------------------
 
-/**
- * The reliability lab's host file (test/lab; Go's localbase_lab build): its memory comes from the
- * file named by this variable, so a harness can change available memory and pressure under a real
- * process without using any memory.
- */
+/** The reliability lab's host file: memory comes from the file, not the machine. */
 export const LAB_HOST_ENV = "LOCALBASE_LAB_HOST_FILE"
 
 export class LabHostError extends Data.TaggedError("LabHostError")<{ readonly message: string }> {}
@@ -350,7 +226,7 @@ const labHostFile = JsonCodec.struct<LabHostFile>("labHostFile", "memory.labHost
   pressure: JsonCodec.field(JsonCodec.string)
 })
 
-/** Go's readLabHost: json.Unmarshal into labHostFile, so any syntax or type error is unreadable. */
+/** Any syntax or type error makes the file unreadable. */
 const readLabHost = (path: string): LabHostFile | string => {
   let bytes: Uint8Array
   try {
@@ -386,10 +262,7 @@ export const labHost = (path: string): Effect.Effect<HostProvider, LabHostError>
 
 // ---- the host -----------------------------------------------------------------------------------
 
-/**
- * The provider for this OS (Go's NewHostProvider). labHostFile is the lab build's host file
- * ({@link LAB_HOST_ENV}); only a lab wiring passes it.
- */
+/** The provider for this OS. labHostFile is the lab build's host file. */
 export const makeHostProvider = Effect.fn("memory.makeHostProvider")(function* (labHostFile?: string) {
   if (labHostFile !== undefined && labHostFile !== "") return yield* labHost(labHostFile)
   const sp = yield* spawner
@@ -409,8 +282,8 @@ const TOTAL_LINE_RE = /\bTOTAL[\t\n\f\r ]*$/
 const FOOTPRINT_UNITS: Readonly<Record<string, number>> = { B: 1, KB: 2 ** 10, MB: 2 ** 20, GB: 2 ** 30, TB: 2 ** 40 }
 
 /**
- * Sums dirty + clean from footprint's TOTAL row, like the TS parser: phys_footprint alone omits
- * clean mapped weights that are resident while a model serves.
+ * Sums dirty + clean from footprint's TOTAL row: phys_footprint alone omits clean mapped weights that
+ * are resident while a model serves.
  */
 export const parseFootprint = (out: string): number | undefined => {
   for (const line of out.split("\n")) {

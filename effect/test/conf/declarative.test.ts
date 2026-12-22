@@ -1,9 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * internal/conf: declarative_test.go (the TS golden), defaults_test.go and document_fuzz_test.go's
- * seeds.
- */
+/** The declarative document: rendering, parsing, planning and defaults. */
 import { describe, expect, test } from "bun:test"
 import { Result } from "effect"
 import { readFileSync } from "node:fs"
@@ -14,7 +11,6 @@ import { compose, document, parseDocument, planChanges, render } from "../../src
 import { type Config, emptyConfig } from "../../src/store/config.ts"
 import * as Store from "../../src/store/store.ts"
 import { cleanUpAfterAll, run, tempDir } from "../store/helpers.ts"
-import { REPO } from "../fixture.ts"
 
 cleanUpAfterAll()
 
@@ -39,7 +35,7 @@ interface Golden {
   }>
 }
 
-const golden: Golden = JSON.parse(readFileSync(join(REPO, "internal/conf/testdata/declarative.json"), "utf8"))
+const golden: Golden = JSON.parse(readFileSync(join(import.meta.dir, "declarative.golden.json"), "utf8"))
 
 const parsed = (text: string): Config => {
   const r = parseDocument(text, cat)
@@ -50,16 +46,16 @@ const parsed = (text: string): Config => {
 /** The value as JSON reads it back, so key order and undefined don't matter. */
 const json = (v: unknown): unknown => JSON.parse(JSON.stringify(v))
 
-describe("TestDeclarativeGolden", () => {
+describe("declarative documents", () => {
   test("the golden decoded", () => {
     expect(golden.cases.length).toBeGreaterThanOrEqual(50)
     expect(golden.cases[1]?.plan.ok).toBeDefined()
   })
 
-  // The saved configuration the plans compare with: the one TS rendered.
+  // The saved configuration the plans compare with.
   const current = compose({ ...emptyConfig(), root: "/r" }, parsed(golden.base))
 
-  test("the base renders as TS rendered it", () => {
+  test("the base renders as expected", () => {
     expect(render(current)).toBe(golden.base)
   })
 
@@ -87,7 +83,7 @@ describe("TestDeclarativeGolden", () => {
   })
 })
 
-describe("TestDefaultLLMModelsDocument", () => {
+describe("the default chat model list", () => {
   const base = defaultConfig("/r", 64, cat)
   base.selected["llm"] = ["qwen3.6-35b-a3b-iq4_nl_xl", "qwen3.5-4b-q4_k_m", "clef-flash-q4_k_m"]
   base.active["llm"] = "qwen3.6-35b-a3b-iq4_nl_xl"
@@ -129,7 +125,7 @@ describe("TestDefaultLLMModelsDocument", () => {
   })
 })
 
-test("TestDefaultLLMsStored", async () => {
+test("the default chat model list is stored", async () => {
   const st = await run(Store.open(join(tempDir(), "local-base.db")))
   try {
     const c = defaultConfig("/r", 64, cat)
@@ -147,7 +143,7 @@ test("TestDefaultLLMsStored", async () => {
   }
 })
 
-// FuzzParseDocument's seeds: a document a person edits never throws.
+// A document a person edits never throws.
 test.each([
   "",
   "a = 1",
@@ -158,6 +154,6 @@ test.each([
   "= 1",
   "[",
   "a = {b = {c = 1}}"
-])("FuzzParseDocument seed %p", (seed) => {
+])("%p is refused", (seed) => {
   expect(Result.isFailure(parseDocument(seed, cat))).toBe(true)
 })

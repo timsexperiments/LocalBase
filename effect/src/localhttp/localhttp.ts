@@ -1,19 +1,12 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * The HTTP client for talking to a LocalBase gateway on this machine (internal/localhttp): the
- * gateway an owner record names, which may carry the instance token and whose answers say what the
- * root is doing.
- *
- * The client goes to that address and nowhere else:
+ * The HTTP client for the gateway an owner record names, which may carry the instance token. It goes
+ * to that address and nowhere else:
  * - no proxy: an owner record may name a gateway bound to a LAN address, and a proxy would see the
  *   token and could answer for the gateway. Bun's fetch honours HTTP_PROXY even for loopback, so
  *   requests go through node:http, which never uses one;
- * - no redirect: a 3xx is returned as it came. A gateway never redirects these routes, and a followed
- *   redirect could carry the token elsewhere.
- *
- * Clients to anywhere else (downloads, sign-in providers, the update check) want the proxy and have
- * their own redirect rules, so they don't use this.
+ * - no redirect: a 3xx is returned as it came, since following it could carry the token elsewhere.
  */
 import { Effect, Layer } from "effect"
 import { FetchHttpClient, HttpClient } from "effect/http"
@@ -30,7 +23,7 @@ const agents = makeAgents()
 
 /**
  * A fetch with no proxy that follows no redirect. timeoutMs is the whole call's limit, reading the
- * body included, as Go's http.Client.Timeout; 0 leaves the limit to the caller's signal.
+ * body included; 0 leaves the limit to the caller's signal.
  */
 export const makeFetch = (timeoutMs: number): typeof globalThis.fetch => {
   const local = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {

@@ -1,12 +1,10 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** What one import can cost (internal/acquire/limits.go, DESIGN §31.3). */
+/** What one import can cost in disk, time and staging space. */
 import { Effect } from "effect"
 import * as fs from "node:fs"
-import { join } from "node:path"
-import { freeBytes } from "../install/install.ts"
+import { dirname, join } from "node:path"
 import { FileSystemError } from "../safefile/safefile.ts"
-import { fixed1 } from "../obs/read.ts"
 import { RefusedError } from "./client.ts"
 import { type Available, type Plan, stagingDir } from "./plan.ts"
 
@@ -34,8 +32,7 @@ export const CODE_TOO_MANY = "import_too_many_files"
 export const CODE_CANCELLED = "import_cancelled"
 export const CODE_TIMED_OUT = "import_timed_out"
 
-/** fmt's "%.1f GiB". */
-const gib = (n: number): string => `${fixed1(n / 2 ** 30)} GiB`
+const gib = (n: number): string => `${(n / 2 ** 30).toFixed(1)} GiB`
 
 const noSpace = (need: number, usable: number) =>
   new RefusedError({
@@ -43,7 +40,13 @@ const noSpace = (need: number, usable: number) =>
     message: `There is not enough free disk space for this model: it needs ${gib(need)}, and ${gib(Math.max(usable, 0))} can be used.`
   })
 
-const defaultAvailable: Available = (dir) => freeBytes(dir)
+/** The space available to an unprivileged user at the deepest existing ancestor of dir. */
+export const freeBytes = Effect.fn("acquire.freeBytes")(function* (dir: string) {
+  let d = dir
+  while (!fs.existsSync(d) && dirname(d) !== d) d = dirname(d)
+  const st = yield* Effect.try({ try: () => fs.statfsSync(d), catch: (e) => FileSystemError.from(d, e) })
+  return Number(st.bavail) * Number(st.bsize)
+})
 
 const size = (path: string): number | undefined => {
   try {
@@ -58,7 +61,7 @@ const size = (path: string): number | undefined => {
  * already staged. A size is a claim, so a running download looks again as it goes.
  */
 export const checkSpace = Effect.fn("acquire.checkSpace")(function* (rootDir: string, p: Plan) {
-  const free = yield* Effect.result((p.available ?? defaultAvailable)(join(rootDir, "models")))
+  const free = yield* Effect.result((p.available ?? freeBytes)(join(rootDir, "models")))
   if (free._tag === "Failure") return // no way to tell here; a running download looks again
   const staging = stagingDir(rootDir, p)
   let need = 0
@@ -90,7 +93,7 @@ export class Budget {
   nextCheck = 0
   /** how often it looks at the free space */
   every = FREE_SPACE_EVERY
-  available: Available = defaultAvailable
+  available: Available = freeBytes
 
   constructor(
     readonly dir: string,
@@ -175,7 +178,7 @@ export const pruneStaging = Effect.fn("acquire.pruneStaging")(function* (rootDir
       try {
         fs.rmSync(dir, { recursive: true, force: true })
       } catch {
-        // Go ignores os.RemoveAll's error: what is left is tried again next time
+        // what is left is tried again next time
       }
     }
   })

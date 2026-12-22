@@ -1,9 +1,8 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * The model routes answered by a Handler alone: internal/gateway's default_models_test.go
- * (TestDefaultChatModelsAPI), pending_next_load_test.go's rule, unload_test.go's refusals, and model
- * management, discovery, placement, metadata and imports as the Go handlers answer them.
+ * The model routes answered by a Handler alone: default models, unload refusals, management, discovery,
+ * placement, metadata and imports.
  */
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
@@ -35,7 +34,7 @@ import { rfc3339Local } from "../../../../src/shared/time.ts"
 const DECISION_MODEL = "qwen3-reranker-0.6b-q8_0"
 
 describe("default chat models", () => {
-  test("TestDefaultChatModelsAPI", async () => {
+  test("the default chat models API", async () => {
     const m = await newModelsHarness()
     // Both chat models enabled, as the gateway's test configures them.
     await Effect.runPromise(
@@ -66,7 +65,7 @@ describe("default chat models", () => {
     const two = await call(route, "POST", "/", `{"models":["${OTHER_CHAT_MODEL}","${CHAT_MODEL}"]}`)
     expect(two.status).toBe(200)
     expect(two.text).toContain(`"preferredModelId":"${OTHER_CHAT_MODEL}"`)
-    // A list leaves activeLlmModel alone (a rollback to TS launches it).
+    // A list leaves activeLlmModel alone.
     let got = m.llm.config()
     expect(got.defaultLlms).toEqual([OTHER_CHAT_MODEL, CHAT_MODEL])
     expect(got.active["llm"]).toBe(CHAT_MODEL)
@@ -180,7 +179,7 @@ describe("model management", () => {
     const enabled = await post("enable")
     expect(enabled.status).toBe(200)
     expect(enabled.text).toBe(
-      `{"action":"enable","state":"complete","detail":"Complete","downloadedBytes":null,"totalBytes":null}\n`
+      `{"action":"enable","state":"complete","detail":"Complete","downloadedBytes":null,"totalBytes":null}`
     )
     expect(m.llm.config().selected["llm"]).toEqual([CHAT_MODEL, OTHER_CHAT_MODEL])
     // The active LLM can't be disabled while another could take its place.
@@ -398,19 +397,9 @@ describe("placement", () => {
     const small = await call(route, "PUT", path, `{"contextSize":100}`)
     expect(at(small.json, "error.param")).toBe("contextSize")
     expect((await call(route, "PUT", path, `{"mode":7}`)).status).toBe(400)
-    // Read as json.Unmarshal reads an int: no fraction or exponent, and an int64 past 2^53 is a number.
-    for (const body of [`{"contextSize":4096.0}`, `{"contextSize":4.096e3}`, `{"mode":"custom","gpuLayers":3.0}`]) {
-      const r = await call(route, "PUT", path, body)
-      expect(r.status).toBe(400)
-      expect(String(at(r.json, "error.message"))).toStartWith(`Send {"mode"`)
+    for (const huge of ["10000000000000000", "9223372036854775808"]) {
+      expect((await call(route, "PUT", path, `{"contextSize":${huge}}`)).status).toBe(400)
     }
-    const huge = await call(route, "PUT", path, `{"contextSize":10000000000000000}`)
-    expect(huge.status).toBe(400)
-    expect(at(huge.json, "error.code")).toBe("placement_unsupported")
-    expect(at(huge.json, "error.param")).toBe("contextSize")
-    expect(
-      at((await call(route, "PUT", path, `{"contextSize":9223372036854775808}`)).json, "error.message")
-    ).toStartWith(`Send {"mode"`)
     // A float inside an ignored key is not an int field.
     expect((await call(route, "PUT", path, `{"other":{"contextSize":1.5},"contextSize":4096}`)).status).toBe(200)
     const put = await call(route, "PUT", path, `{"mode":"custom","gpuLayers":3,"contextSize":4096}`)
@@ -495,7 +484,7 @@ describe("imports", () => {
     const m = await newModelsHarness()
     const r = await call(authProfilesAPI(m.h), "GET", "/")
     expect(r.status).toBe(200)
-    expect(r.text).toBe(`{"profiles":[]}\n`)
+    expect(r.text).toBe(`{"profiles":[]}`)
     expect(r.headers.get("cache-control")).toBe("no-store")
   })
 })

@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** Making a root private after the fact (internal/root/permissions.go). */
+/** Making a root private after the fact. */
 import * as fs from "node:fs"
 import { join } from "node:path"
 

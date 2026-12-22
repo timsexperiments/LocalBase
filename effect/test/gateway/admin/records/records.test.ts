@@ -1,11 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * The records Handler alone: internal/gateway/host_test.go, update_test.go, usage_test.go and the voice
- * routes, with the runtimes as fakes and a real store, memory controller, usage recorder, update
- * checker and voice store. What needs the whole gateway (a real chat load, detached runs, the instance
- * token's loopback rules, the audit middleware) is the gateway's to test.
- */
+/** The records Handler alone: host, computer name, admission preview, usage, update check and voices. */
 import { BunServices } from "@effect/platform-bun"
 import { afterAll, describe, expect, test } from "bun:test"
 import { ConfigProvider, Effect, Logger, References } from "effect"
@@ -180,7 +175,7 @@ describe("host", () => {
     expect(m["other"]).toEqual({ bytes: (64 - 40 - 5) * GIB, source: "derived" })
     expect(m["pressure"]).toBe("healthy")
     expect("settling" in m).toBe(false)
-    // Go's map order, and its structs' field order.
+    // Sorted keys at the top level, declared order below.
     expect(Object.keys(m)).toEqual(["available", "localBase", "other", "pressure", "total"])
     expect(Object.keys(a.json())).toEqual(["capturedAt", "host"])
     image.release()
@@ -267,25 +262,11 @@ describe("host", () => {
     }
     expect(await name()).toEqual(["studio", "system"])
     let a = await f.send(HOST, "PUT", "/_localbase/computer-name", `{"name":"  Kitchen Mac  "}`)
-    expect([a.status, a.body]).toEqual([200, `{"name":"Kitchen Mac","nameSource":"setting"}\n`])
+    expect([a.status, a.body]).toEqual([200, `{"name":"Kitchen Mac","nameSource":"setting"}`])
     expect(await name()).toEqual(["Kitchen Mac", "setting"])
-    for (const bad of [
-      `{}`,
-      `{"name":"${"x".repeat(65)}"}`,
-      `{"name":"a\\u0007b"}`,
-      `not json`,
-      `{"name":5}`,
-      `[]`,
-      // json.Unmarshal takes members in order: a later null sets the name back to nil, and a wrong type fails the decode.
-      `{"name":"Office","NAME":null}`,
-      `{"name":5,"name":"x"}`,
-      `{"Name":["x"],"name":"x"}`
-    ]) {
+    for (const bad of [`{}`, `{"name":"${"x".repeat(65)}"}`, `{"name":"a\\u0007b"}`, `not json`, `{"name":5}`, `[]`]) {
       expect((await f.send(HOST, "PUT", "/_localbase/computer-name", bad)).status, bad).toBe(400)
     }
-    // The last matching member wins, whatever its case; other members are skipped.
-    a = await f.send(HOST, "PUT", "/_localbase/computer-name", `{"name":null,"other":{"name":[1,"}"]},"NaMe":"Den"}`)
-    expect([a.status, a.json()["name"]]).toEqual([200, "Den"])
     // 64 characters, not bytes.
     expect((await f.send(HOST, "PUT", "/_localbase/computer-name", `{"name":"${"é".repeat(64)}"}`)).status).toBe(200)
     a = await f.send(HOST, "PUT", "/_localbase/computer-name", `{"name":""}`)
@@ -369,7 +350,7 @@ describe("admission preview", () => {
     const a = await f.send(HOST, "GET", "/_localbase/models/imported-model/admission")
     expect(a.status).toBe(200)
     expect(a.body).toBe(
-      `{"admitted":true,"availableBytes":${40 * GIB},"demandSource":"derived","modelId":"imported-model","pool":"system","refusal":null,"requestedBytes":${6 * GIB},"reserveBytes":${9 * GIB},"runtime":"llm"}\n`
+      `{"admitted":true,"availableBytes":${40 * GIB},"demandSource":"derived","modelId":"imported-model","pool":"system","refusal":null,"requestedBytes":${6 * GIB},"reserveBytes":${9 * GIB},"runtime":"llm"}`
     )
     expect(a.headers.get("cache-control")).toBe("no-store")
   })
@@ -400,7 +381,7 @@ describe("admission preview", () => {
     const install = fakeLLM({ preview: Effect.fail(new NotInstalledError({ modelId: "m" })) })
     let f = await fixture({ runtimes: { llm: install } })
     let p = (await f.send(HOST, "GET", "/_localbase/models/m/admission")).json()
-    // Go's LLM.PreviewAdmission returns the zero Demand with NotInstalledError: it stops before estimating.
+    // A model that is not installed has no estimate.
     expect([p["admitted"], p["demandSource"], p["requestedBytes"]]).toEqual([false, "", null])
     expect(obj(p["refusal"])["code"]).toBe("model_install_consent_required")
     expect(obj(p["refusal"])["status"]).toBe(409)
@@ -425,8 +406,7 @@ describe("admission preview", () => {
     expect((await f.send(HOST, "POST", "/_localbase/models/speech-model/admission")).headers.get("allow")).toBe("GET")
   })
 
-  // host_test.go TestAdmissionPreviewAssumeInstalled, the handler's part: only ?assumeInstalled=1 asks the
-  // runtime to assume the install. The runtime's answer to it is tested with the runtime.
+  // Only ?assumeInstalled=1 asks the
   test("assumeInstalled reaches the runtime", async () => {
     const llmAsked: Array<boolean> = []
     const ttsAsked: Array<boolean> = []
@@ -536,7 +516,7 @@ describe("usage", () => {
     }
   })
 
-  // DESIGN §32.5, row by row.
+  // Row by row.
   test("who can clear", async () => {
     const f = await withUsage()
     const clear = `{"action":"clear"}`
@@ -591,7 +571,7 @@ describe("usage", () => {
     const big = await post(`{"action":"clear","before":"${"x".repeat(5000)}"}`)
     expect([big.status, big.headers.get("connection")]).toEqual([413, "close"])
     let r = await post(`{"action":"set-retention","days":7}`)
-    expect(r.body).toBe(`{"cleared":false,"object":"localbase.usage.settings","recording":true,"retentionDays":7}\n`)
+    expect(r.body).toBe(`{"cleared":false,"object":"localbase.usage.settings","recording":true,"retentionDays":7}`)
     r = await post(`{"action":"set-recording","enabled":false}`)
     expect([r.status, r.json()["recording"]]).toEqual([200, false])
     r = await post(`{"action":"clear","before":"2026-01-01T00:00:00Z"}`)
@@ -617,7 +597,7 @@ describe("update", () => {
     let r = await read(reader)
     expect([r.status, r.body]).toEqual([
       200,
-      `{"object":"localbase.update","enabled":false,"current":"0.2.0","latest":null,"url":null,"checkedAt":null,"updateAvailable":false}\n`
+      `{"object":"localbase.update","enabled":false,"current":"0.2.0","latest":null,"url":null,"checkedAt":null,"updateAvailable":false}`
     ])
     expect((await read(key("i", "inference:chat"))).status).toBe(403)
     expect((await read(undefined)).status).toBe(401)
@@ -701,7 +681,7 @@ describe("voices", () => {
     const f = await withVoices()
     let r = await f.send(manager, "GET", "/_localbase/voices")
     expect(r.body).toBe(
-      `{"canManage":true,"consentStatement":${JSON.stringify((await import("../../../../src/voices/voices.ts")).CONSENT_STATEMENT)},"data":[],"limits":{"maxSeconds":30,"maxUploadBytes":12582912,"maxVoices":32,"minSeconds":3},"object":"list"}\n`
+      `{"canManage":true,"consentStatement":${JSON.stringify((await import("../../../../src/voices/voices.ts")).CONSENT_STATEMENT)},"data":[],"limits":{"maxSeconds":30,"maxUploadBytes":12582912,"maxVoices":32,"minSeconds":3},"object":"list"}`
     )
     r = await f.send(
       manager,
@@ -762,7 +742,7 @@ describe("voices", () => {
       413
     )
     r = await f.send(manager, "DELETE", "/_localbase/voices/" + id)
-    expect(r.body).toBe(`{"deleted":true,"id":"${id}","object":"localbase.voice"}\n`)
+    expect(r.body).toBe(`{"deleted":true,"id":"${id}","object":"localbase.voice"}`)
     r = await f.send(manager, "GET", "/_localbase/voices/" + id)
     expect([r.status, obj(r.json()["error"])["code"]]).toEqual([404, "voice_not_found"])
   })

@@ -1,12 +1,5 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// net/http's discard of a body a handler left unread (server.go, maxPostHandlerReadBytes): a small
-// remainder is read and thrown away as the answer's header goes out, and the connection carries the
-// next request; a larger one closes it after the answer. Found by the e2e parity gate: Go's client
-// reused a connection the Effect gateway had ended after an unload that ignored its `{}` body, and
-// the next POST failed with EOF (test/system TestAManagementChangeKeepsARealOverride). And a body
-// whose client left: its read fails at once, as a read from Go's closed connection does, so a
-// request held on it ends (test/chaos TestSlowBodies counts them).
 import { describe, expect, test } from "bun:test"
 import { connect } from "node:net"
 import { Effect } from "effect"
@@ -122,9 +115,7 @@ const readBytes = async (g: BodyGuard, n: number) => {
 const run = (g: BodyGuard, contentLength: number | undefined, expectContinue = false) =>
   Effect.runPromise(discardUnread(g, contentLength, expectContinue))
 
-// Go 1.26: net/http keeps its own body (w.reqBody) and Expect reader (w.ecReader) whatever the
-// handler set r.Body to, so writeHeader's stock rules hold for the gateway's guarded body.
-describe("discardUnread follows net/http's writeHeader", () => {
+describe("what happens to an unread body", () => {
   const MAX = MAX_POST_HANDLER_READ_BYTES
 
   test("a touched Content-Length body with the bound or more left closes without reading", async () => {

@@ -1,6 +1,5 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** internal/auth/access_plans_test.go. */
 import { describe, expect, test } from "bun:test"
 import { Result } from "effect"
 import { type BrowserAccess, parseAccess, type Registration, registration } from "../../src/auth/access.ts"

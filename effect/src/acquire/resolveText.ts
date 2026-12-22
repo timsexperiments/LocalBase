@@ -1,12 +1,12 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** The pure parts of resolving a source (internal/acquire/resolve.go): names, roles, paths and escapes. */
+/** The pure parts of resolving a source: names, roles, paths and escapes. */
 import { posix } from "node:path"
 import { ROLE_CONFIG, ROLE_PROJECTOR, ROLE_TOKENIZER, ROLE_VAE, ROLE_WEIGHTS } from "../models/model.ts"
-import { parse as goParse } from "../obs/url.ts"
+import { parse as parseURL } from "../obs/url.ts"
 
 export const HF_REPO_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,95}\/[A-Za-z0-9][A-Za-z0-9._-]{0,95}$/
-/** Go's shardRe, whose `.` (no `(?s)`) matches anything but a newline. */
+/** A numbered shard file name; `.` matches anything but a newline. */
 export const SHARD_RE = /^([^\n]*)-(\d{5})-of-(\d{5})\.gguf$/
 export const SHA256_RE = /^[0-9a-f]{64}$/
 const FILENAME_CLEAN = /[^A-Za-z0-9._-]+/g
@@ -88,7 +88,7 @@ export const roleFor = (name: string): string => {
 
 /** The repository, file and revision of a Hugging Face URL (blob or resolve links). */
 export const parseHfUrl = (raw: string): { readonly repo: string; readonly file: string; readonly rev: string } => {
-  const u = goParse(raw)
+  const u = parseURL(raw)
   const none = { repo: "", file: "", rev: "" }
   if (u === undefined) return none
   const parts = u.path.replace(/^\/+|\/+$/g, "").split("/")
@@ -200,9 +200,8 @@ const decode2231Enc = (v: string): string | undefined => {
 }
 
 /**
- * The parameters of a media type or disposition, as mime.ParseMediaType returns them (RFC 2231
- * continuations and charsets stitched in, so `filename*` overrides `filename`), or undefined
- * where Go returns an error.
+ * The parameters of a media type or disposition (RFC 2231 continuations and charsets stitched in, so
+ * `filename*` overrides `filename`), or undefined when it is malformed.
  */
 export const mediaTypeParams = (header: string): Record<string, string> | undefined => {
   const semi = header.indexOf(";")

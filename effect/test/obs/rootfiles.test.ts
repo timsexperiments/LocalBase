@@ -1,6 +1,5 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// internal/obs: rootfiles_test.go, logs_char_test.go (the service stderr bound)
 import { afterAll, expect, test } from "bun:test"
 import * as fs from "node:fs"
 import { dirname, join } from "node:path"
@@ -9,7 +8,6 @@ import {
   clearStartRefusal,
   logStartRefusal,
   recordStartRefusal,
-  decodeStartRefusal,
   startRefusal
 } from "../../src/obs/rootfiles.ts"
 import { boundServiceStderr, inspectServiceStderr, MAX_SERVICE_STDERR, stderrPaths } from "../../src/obs/stderr.ts"
@@ -34,7 +32,7 @@ const stderrFixture = (bytes: number) => {
   return { root, active, archive }
 }
 
-test("TestBoundServiceStderr", () => {
+test("captured stderr keeps its newest 1 MiB", () => {
   // Nothing captured: nothing to do.
   let f = stderrFixture(-1)
   runOk(boundServiceStderr(f.root))
@@ -64,7 +62,7 @@ test("TestBoundServiceStderr", () => {
   expect(fs.readdirSync(dirname(f.active)).length).toBe(2)
 })
 
-test("TestInspectServiceStderr", () => {
+test("captured stderr is described without its contents", () => {
   const { root, active, archive } = stderrFixture(-1)
   expect(inspectServiceStderr(root)).toBeUndefined()
   fs.writeFileSync(active, "", { mode: 0o600 })
@@ -89,7 +87,7 @@ test("TestInspectServiceStderr", () => {
   expect(inspectServiceStderr(root)).toBeUndefined()
 })
 
-test("TestBoundServiceStderrRefusesALink", () => {
+test("bounding stderr refuses a link", () => {
   const root = tempDir()
   const [active, archive] = stderrPaths(root)
   fs.mkdirSync(dirname(active), { recursive: true, mode: 0o700 })
@@ -102,7 +100,7 @@ test("TestBoundServiceStderrRefusesALink", () => {
   expect(fs.existsSync(archive)).toBe(false)
 })
 
-test("TestCheckRootFiles", () => {
+test("unsafe files and directories under the root are found", () => {
   const root = tempDir()
   for (const d of ["logs", "runs", "runtime"]) fs.mkdirSync(join(root, d), { mode: 0o700 })
   for (const f of [
@@ -146,7 +144,7 @@ test("TestCheckRootFiles", () => {
 })
 
 // Retries of the same cause log once; a new cause, or a clean start, resets it.
-test("TestStartRefusalLoggedOncePerCause", () => {
+test("a start refusal is new once per cause", () => {
   const root = tempDir()
   fs.mkdirSync(join(root, "runtime"), { recursive: true, mode: 0o700 })
   const now = new Date(Date.UTC(2026, 10, 2, 12, 0, 0))
@@ -170,7 +168,7 @@ test("TestStartRefusalLoggedOncePerCause", () => {
   expect(fs.readdirSync(elsewhere)).toEqual([])
 })
 
-test("TestLogStartRefusal", () => {
+test("a start refusal is logged unless the log is the unsafe file", () => {
   let root = tempDir()
   let logs = join(root, "logs")
   const cause = UnsafeFileError.make(join(root, "runs", "run_a.json"), "it is a symbolic link")
@@ -186,26 +184,4 @@ test("TestLogStartRefusal", () => {
   fs.symlinkSync(v.path, join(logs, "events.jsonl"))
   runOk(logStartRefusal(root, logs, UnsafeFileError.make(join(logs, "events.jsonl"), "it is a symbolic link")))
   victimUntouched(v)
-})
-
-// json.Unmarshal into Go's startRefusal struct.
-test.each([
-  [`{"path":5}`, undefined],
-  [`[]`, undefined],
-  [`"x"`, undefined],
-  [`null`, { path: "", problem: "", since: "" }],
-  [`{"Path":"a","PROBLEM":"b","ſince":"c"}`, { path: "a", problem: "b", since: "c" }],
-  [`{"path":null,"problem":"x"}`, { path: "", problem: "x", since: "" }],
-  [`{"sınce":"x"}`, { path: "", problem: "", since: "" }],
-  [`{"path":"a","Path":"b"}`, { path: "b", problem: "", since: "" }],
-  [`{"other":5}`, { path: "", problem: "", since: "" }]
-])("review: start-refusal.json %s decodes as Go's", (text, want) => {
-  expect(decodeStartRefusal(JSON.parse(text))).toEqual(want)
-})
-
-test("review: a null start-refusal.json is a refusal of nothing, as Go reads it", () => {
-  const root = tempDir()
-  fs.mkdirSync(join(root, "runtime"), { recursive: true, mode: 0o700 })
-  fs.writeFileSync(join(root, "runtime", "start-refusal.json"), "null", { mode: 0o600 })
-  expect(runOk(startRefusal(root))).toEqual({ path: "", problem: "", since: "" })
 })

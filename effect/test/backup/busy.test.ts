@@ -1,10 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * A busy database: never read as empty, waited out, and given up on at its wait (busy_test.go,
- * busy_bounds_test.go, issuers_busy_test.go).
- */
-import { Database } from "bun:sqlite"
+/** A busy database: never read as empty, waited out, and given up on at its wait. */
 import { afterEach, describe, expect, test } from "bun:test"
 import * as fs from "node:fs"
 import { join } from "node:path"
@@ -16,13 +12,7 @@ import { bindingKeys, returningBindings } from "../../src/backup/issuers.ts"
 import { BUSY_WAIT_LIMIT_MS, busyWaitFor, READ_BUSY_MILLIS_LIMIT, readBusyMillisFor } from "../../src/backup/options.ts"
 import { stage } from "../../src/backup/restore.ts"
 import { readComparedKeys, readComparedUsers } from "../../src/backup/restoreCompare.ts"
-import {
-  appliedMigrations,
-  configSecrets,
-  copyDatabase,
-  presentRows,
-  selectedModels
-} from "../../src/backup/secrets.ts"
+import { configSecrets, copyDatabase, selectedModels } from "../../src/backup/secrets.ts"
 import {
   cleanUpAfterAll,
   create,
@@ -62,8 +52,6 @@ describe("a busy database", () => {
     const o = shortBusyWaits(0)
     const reads: Record<string, () => Promise<unknown>> = {
       "reading the settings": () => fail(configSecrets(r.db, o)),
-      "reading the migrations": () => fail(appliedMigrations(r.db, o)),
-      "reading the tables": () => fail(presentRows(r.db, o)),
       "reading the models": () => fail(selectedModels(r.db, o))
     }
     for (const [name, read] of Object.entries(reads)) {
@@ -104,8 +92,8 @@ describe("a busy database", () => {
     const res = await create(r, false, shortBusyWaits(30_000))
     await wholeDatabase(await databaseIn(res.output))
     const got = res.manifest
-    expect([got.migrations, got.modelsToInstall, got.rowsLeftOut, got.secretNames]).toEqual([
-      want.migrations,
+    expect([got.schema, got.modelsToInstall, got.rowsLeftOut, got.secretNames]).toEqual([
+      want.schema,
       want.modelsToInstall,
       want.rowsLeftOut,
       want.secretNames
@@ -198,15 +186,6 @@ describe("a busy database", () => {
     expect(text(err)).toContain("is busy")
   })
 
-  // An older database has no models to list, and that is the one failure that means "none".
-  test("the selected models of an older database are none", async () => {
-    const path = join(tempDir(), "older.db")
-    const db = new Database(path)
-    db.run("CREATE TABLE unrelated (x)")
-    db.close()
-    expect(await ok(selectedModels(path, {}))).toEqual([])
-  })
-
   // A path can hold a quote, and the command to run again still has to work when pasted.
   test("the command to run again survives a quote in the path", async () => {
     const { r } = await newRoot(join(tempDir(), "it's"))
@@ -215,9 +194,9 @@ describe("a busy database", () => {
     expect(said).toContain(`it'\\''s`)
   })
 
-  // Stopping the service disables it. A message may only name that command if the person must run it, and
-  // then it has to say so, and how to get the service back. Go reads its sources' string literals; this
-  // reads the unit's sources' lines that aren't comments.
+  // Stopping the service disables it. A message may only name that command if the person must run it, and then
+  // it has to say so, and how to get the service back. This reads the unit's source lines that aren't
+  // comments.
   test("messages that name stop say what it does", () => {
     const dir = join(import.meta.dir, "../../src/backup")
     const names = /local-base[^"`]* stop\b/

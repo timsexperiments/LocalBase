@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * Writes a command's audit records to a root's log (internal/audit), in the line the gateway writes
+ * Writes a command's audit records to a root's log, in the line the gateway writes
  * for the same change: same event, same action word, same target, ids only. A record that can't be
  * written doesn't stop the command, which has already made its change, but it is reported, on the
  * command's warnings and in its result.
@@ -16,7 +16,7 @@ import { metadataFor } from "../service/service.ts"
 import { type APIKey, createAPIKey, deleteAPIKey } from "../store/keys.ts"
 import { printable } from "../termsafe/termsafe.ts"
 
-/** One attribute of a record, as slog's key and value. */
+/** One attribute of a record: key and value. */
 export type Attr = readonly [string, unknown]
 
 const errnoOf = (err: unknown): string | undefined => {
@@ -141,7 +141,6 @@ export class Log {
     )
   }
 
-  /** Writes one record synchronously, as Go's Record does. */
   private recordSync(message: string, attrs: ReadonlyArray<Attr>): void {
     let sink: Sink
     try {
@@ -246,8 +245,6 @@ export class Log {
   policyApplied(p: Policy | undefined) {
     return this.change("access", "apply-policy", "policy", revision(p) ?? "")
   }
-
-  // ---- the command line's own events
 
   /** A local sign-in link: its id (never the token) and whether an unused one was replaced. */
   localLinkIssued(linkId: string, forced: boolean) {

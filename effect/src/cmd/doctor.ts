@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** `doctor` (cmd/localbase/doctor.go): a system health check and the configuration. */
+/** `doctor`: a system health check and the configuration. */
 import { Effect, Result } from "effect"
 import { loadAccess } from "../auth/access.ts"
 import {
@@ -32,7 +32,7 @@ import { type Cmd, inputError, isRecord, shownPath } from "./common.ts"
 import type { Env } from "./env.ts"
 import { readEnvKeepingProblems } from "./readenv.ts"
 import { reportLogOutages } from "./service.ts"
-import { errorText } from "../cli/printable.ts"
+import { errorText } from "../shared/errors.ts"
 
 /** What names no sign-in provider, when there is a provider to choose (undefined: nothing to report). */
 export interface Unbound {

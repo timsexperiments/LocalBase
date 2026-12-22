@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
  * Changing the root: the commit of a staged backup, its undo, and the journal that says what a restore in
- * progress is doing (internal/backup/restore_journal.go).
+ * progress is doing.
  */
 import { Effect } from "effect"
 import * as fs from "node:fs"
@@ -65,7 +65,7 @@ export interface Done {
 const sys = <A>(f: () => A): Effect.Effect<A, BackupError> =>
   Effect.try({ try: f, catch: (e) => failure(messageOf(e), e) })
 
-/** quietly runs f and ignores what it throws, as Go ignores an error it discards. */
+/** Runs f and ignores what it throws. */
 const quietly = (f: () => void): void => {
   try {
     f()
@@ -262,8 +262,8 @@ export const undo = (dir: string, j: Journal, release: () => void, o: Options) =
         if (errnoOf(e) !== "ENOENT") throw e
       }
     })
-    // As Go, which ignores what os.RemoveAll says: a staging directory left behind is only untidy, and stopping
-    // here would leave the journal, so the root stays refused and every later undo stops here too.
+    // A staging directory left behind is only untidy, and stopping here would leave the journal, so the root
+    // stays refused and every later undo stops here too.
     if (j.staging !== "") quietly(() => fs.rmSync(join(dirname(dir), j.staging), { recursive: true, force: true }))
     // The moves reach the disk while the journal still exists, so a failure here can be run again.
     yield* syncDir(o, dir)

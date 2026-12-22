@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * The serve-time placement source (internal/runtime/placement.go HostPlacement): the stored choice
- * for this device, and this machine's platform, free VRAM and system headroom.
+ * Where placement gets its inputs while serving: the stored choice for this device, and this
+ * machine's platform, free VRAM and system headroom.
  */
 import { Effect, Result } from "effect"
 import { spawnSync } from "node:child_process"

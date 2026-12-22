@@ -1,6 +1,5 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** internal/catalog/scheduler_test.go. */
 import { expect, test } from "bun:test"
 import { Effect } from "effect"
 import { join } from "node:path"
@@ -15,13 +14,13 @@ test.each([
   ["https://feed.example.com", "https://feed.example.com/"],
   ["not a url", "<invalid>"],
   ["", "<invalid>"]
-])("TestFeedURLForDiagnostics %j", (raw, want) => {
+])("feed url for diagnostics %j", (raw, want) => {
   expect(feedUrlForDiagnostics(raw)).toBe(want)
 })
 
 // The scheduler checks the feed once as it starts; a check that fails says so, with the feed's
 // address scrubbed of its query; the same failure again says nothing.
-test("TestStartFeedSchedulerSaysAFailedCheck", async () => {
+test("start feed scheduler says a failed check", async () => {
   const root = join(tempDir(), "root")
   const check = makeFeedCheck(root, new Catalog())
   const env = { [FEED_URL_ENV]: "https://127.0.0.1:1/feed.json?token=x" } // unreachable; a query to scrub

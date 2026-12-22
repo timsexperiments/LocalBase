@@ -1,16 +1,15 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * Whether `config apply` restarts the managed service (internal/conf/restart.go).
+ * Whether `config apply` restarts the managed service.
  */
 import { Result } from "effect"
 import { DocumentError } from "./conf.ts"
 
 /**
- * Whether apply restarts the managed service, or why it refuses before saving (TS
- * applyConfiguration), as a DocumentError (bad input): auto restarts for restart-required changes
- * unless the gateway is foreground, unknown or stopping; always restarts; --wait needs a running
- * gateway or a restart.
+ * Whether apply restarts the managed service, or why it refuses before saving, as a DocumentError: auto
+ * restarts for restart-required changes unless the gateway is foreground, unknown or stopping; always
+ * restarts; --wait needs a running gateway or a restart.
  */
 export const restartDecision = (
   policy: string,

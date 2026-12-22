@@ -1,21 +1,22 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * Auth profiles (internal/acquire/profiles.go): LocalBase's private credential storage for download
- * headers, `<root>/credentials/auth-profiles.json`, mode 0600 in a 0700 directory. Model records
- * reference a profile by id; header values never leave this file except as request headers to the
- * profile's origins. Also the redaction every message about a download goes through.
+ * Auth profiles: private credential storage for download headers,
+ * `<root>/credentials/auth-profiles.json`, mode 0600 in a 0700 directory. Model records reference a
+ * profile by id; header values never leave this file except as request headers to the profile's
+ * origins. Also the redaction every message about a download goes through.
  */
-import { Config, Data, Effect } from "effect"
+import { Data, Effect } from "effect"
 import * as fs from "node:fs"
 import { dirname, join } from "node:path"
+import { hfEndpoint } from "../hub/settings.ts"
 import * as J from "../models/json.ts"
 import { parse as goParse, toStringWithoutUser } from "../obs/url.ts"
 import { isNotExist, readOwnedRegular, UnsafeFileError, writePrivateChecked } from "../safefile/safefile.ts"
 import { quoted } from "../termsafe/termsafe.ts"
 import { compareBytes } from "../shared/order.ts"
 
-/** A message about a profile, a source or a download: Go's plain errors. */
+/** A message about a profile, a source or a download. */
 export class AcquireError extends Data.TaggedError("AcquireError")<{
   readonly message: string
   readonly cause?: unknown
@@ -95,19 +96,7 @@ const LOWER_ASCII_HOST = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a
  */
 export const HF_PROFILE_ID = "huggingface"
 
-/** HF_ENDPOINT, trimmed of trailing slashes, or Hugging Face itself. */
-export const hfEndpointOf = (raw: string): string => {
-  const v = raw.replace(/\/+$/, "")
-  return v !== "" ? v : "https://huggingface.co"
-}
-
-/** The Hugging Face base URL (HF_ENDPOINT overrides it). */
-export const hfEndpoint: Effect.Effect<string> = Config.String("HF_ENDPOINT").pipe(
-  Effect.orElseSucceed(() => ""),
-  Effect.map(hfEndpointOf)
-)
-
-/** The scheme://host[:port] of an http(s) URL, or undefined (Go: "not an http(s) URL"). */
+/** The scheme://host[:port] of an http(s) URL, or undefined. */
 export const origin = (raw: string): string | undefined => {
   const u = goParse(raw)
   if (u === undefined || (u.scheme !== "https" && u.scheme !== "http") || u.host === "") return undefined
@@ -138,7 +127,7 @@ const shown = (s: string, max: number): string => {
 
 /**
  * Checks a profile against the origin HF_ENDPOINT named when the profiles were read: the profile with
- * its origins normalized, or Go's error text.
+ * its origins normalized, or what is wrong with it.
  */
 export const check = (p: Profile, endpoint: string): { readonly profile: Profile } | { readonly why: string } => {
   const why = (s: string) => ({ why: s })
@@ -421,3 +410,5 @@ export const redactorFor = (p: Profile | undefined): Redactor => {
   if (p !== undefined) for (const v of Object.values(p.headers)) r.add(v)
   return r
 }
+
+export { hfEndpoint }

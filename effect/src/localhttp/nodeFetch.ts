@@ -35,10 +35,10 @@ export interface Agents {
   readonly https: https.Agent
 }
 
-/** Go's net.Dialer{Timeout: 30s} and http.DefaultTransport's TLSHandshakeTimeout. */
+/** The limits on connecting and on the TLS handshake. */
 export const DIAL_TIMEOUT_MS = 30_000
 export const TLS_HANDSHAKE_TIMEOUT_MS = 10_000
-/** Go's net.Dialer{KeepAlive: 30s}: the TCP keepalive period of a connection. */
+/** The TCP keepalive period of a connection. */
 export const KEEPALIVE_MS = 30_000
 
 export const makeAgents = (): Agents => ({
@@ -46,7 +46,7 @@ export const makeAgents = (): Agents => ({
   https: new https.Agent({ keepAlive: true, keepAliveMsecs: KEEPALIVE_MS })
 })
 
-/** A dial or TLS handshake that took too long, worded as Go's. */
+/** A dial or TLS handshake that took too long. */
 const timeoutError = (message: string) => Object.assign(new Error(message), { code: "ETIMEDOUT", timeout: true })
 
 export interface NodeRequest {
@@ -63,8 +63,8 @@ export interface NodeRequest {
 }
 
 /**
- * A Response with any three-digit status, as Go's client returns one: the constructor refuses a
- * status outside 200-599 (a server answering 600), so such a status is set on the instance instead.
+ * A Response with any three-digit status: the constructor refuses a status outside 200-599 (a server
+ * answering 600), so such a status is set on the instance instead.
  */
 const withStatus = (res: Response, status: number): Response => {
   if (res.status === status) return res
@@ -106,7 +106,7 @@ export const nodeRequest = (r: NodeRequest) =>
       )
     })
     // A new connection may take DIAL_TIMEOUT_MS to connect and then TLS_HANDSHAKE_TIMEOUT_MS to
-    // secure, as Go's transport allows; a reused one is already both.
+    // secure; a reused one is already both.
     let timer: ReturnType<typeof setTimeout> | undefined
     const disarm = () => {
       if (timer !== undefined) clearTimeout(timer)

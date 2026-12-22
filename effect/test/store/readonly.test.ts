@@ -1,6 +1,5 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** internal/store/read_only_test.go: read-only opens, private copies, tokens and owner records. */
 import { beforeEach, describe, expect, test } from "bun:test"
 import * as fs from "node:fs"
 import { basename, join } from "node:path"
@@ -426,8 +425,7 @@ describe("copies", () => {
     for (const p of [recent, alive, otherDir]) expect([p, fs.existsSync(p)]).toEqual([p, true])
   })
 
-  // Go ignores what os.RemoveAll can't do: a copy this user can't remove stays, and the sweep, the
-  // read and the close go on.
+  // A copy this user can't remove stays, and the sweep, the read and the close go on.
   test("a copy that can't be removed is left, quietly", () => {
     const parent = tempDir()
     const old = new Date(Date.now() - 2 * STAGE_MAX_AGE_MS)

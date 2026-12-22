@@ -1,6 +1,5 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** usagepage_test.go. */
 import { describe, expect, test } from "bun:test"
 import { USAGE_NOTE_LINE } from "../../src/web/usage.ts"
 import { type APICall, answer, bodyJSON, connectUI, get, person, post, sameJSON } from "./harness.ts"
@@ -41,7 +40,7 @@ const usageUI = (api: FakeUsageAPI, ...perms: Array<string>) =>
   connectUI(person("models:read", ...perms), api.call, "127.0.0.1:2273")
 
 describe("usage page", () => {
-  test("TestUsagePage", async () => {
+  test("shows usage totals", async () => {
     const api = new FakeUsageAPI()
     const u = await usageUI(api)
     const w = await get(u, "/app/usage")
@@ -72,7 +71,7 @@ describe("usage page", () => {
       expect(w.body).toContain(want)
   })
 
-  test("TestUsagePageNote", async () => {
+  test("says what usage is on every state of the page", async () => {
     const empty = usageReply
       .replace(`"requests":1240`, `"requests":0`)
       .replace(`"requestsWithTokens":1190`, `"requestsWithTokens":0`)
@@ -91,7 +90,7 @@ describe("usage page", () => {
     expect((await get(await usageUI(new FakeUsageAPI("not json")), "/app/usage")).body).toContain("Usage unavailable")
   })
 
-  test("TestUsagePageScopes", async () => {
+  test("shows only what the person's permissions allow", async () => {
     for (const perm of ["models:manage", "system:read"]) {
       const api = new FakeUsageAPI()
       const u = await usageUI(api, perm)
@@ -111,7 +110,7 @@ describe("usage page", () => {
     expect(last).not.toContain("99y")
   })
 
-  test("TestUsagePageChanges", async () => {
+  test("clears, keeps and records usage", async () => {
     for (const perm of ["system:manage", "access:manage"]) {
       const api = new FakeUsageAPI()
       const u = await usageUI(api, perm)
@@ -149,7 +148,7 @@ describe("usage page", () => {
     expect(api.sent.length).toBe(0)
   })
 
-  test("TestUsageLinks", async () => {
+  test("links to usage", async () => {
     const settings = await get(await usageUI(new FakeUsageAPI()), "/app/settings")
     expect(settings.body).toContain(`href="/app/usage"`)
     expect(settings.body).toContain("Your usage")

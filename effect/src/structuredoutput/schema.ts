@@ -1,18 +1,14 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * Structured output (response_format json_schema), ported from
- * internal/structuredoutput without a JSON Schema library. A schema is
- * accepted only inside the subset llama-server's grammar converter handles, so
- * the validator below only needs that subset. ajv's strict-mode compile errors
- * (unknown keywords, malformed keyword values, missing types, undefined
- * required properties, unresolved references) are reproduced as
- * invalid_json_schema; subset violations are unsupported_json_schema.
+ * Structured output (response_format json_schema). A schema is accepted only
+ * inside the subset llama-server's grammar converter handles, so the response
+ * validator only needs that subset. A schema that is not valid strict JSON
+ * Schema is invalid_json_schema; one outside the subset is
+ * unsupported_json_schema.
  */
 import { Data, Result } from "effect"
-import { decodeAnswer, get, has, type JsonObject, marshalledLength, number, sortedKeys, wellFormed } from "./json.ts"
-import { goRegexpCompiles } from "./re2syntax.ts"
-import { compareBytes } from "../shared/order.ts"
+import { get, has, type JsonObject, number } from "./json.ts"
 import { isObject } from "../shared/guards.ts"
 
 export type { JsonObject } from "./json.ts"
@@ -57,12 +53,11 @@ const asObject = (v: unknown): JsonObject | undefined => (isObject(v) ? v : unde
 export const prepare = (responseFormat: unknown): Result.Result<JsonObject | undefined, StructuredOutputRejection> => {
   const rf = asObject(responseFormat)
   if (rf === undefined || get(rf, "type") !== "json_schema") return Result.succeed(undefined)
-  const raw = get(asObject(get(rf, "json_schema")), "schema")
-  if (!isObject(raw)) return unsupported("Structured output schema root must be an object type.")
-  if (marshalledLength(raw, MAX_SCHEMA_BYTES) > MAX_SCHEMA_BYTES) {
+  const schema = get(asObject(get(rf, "json_schema")), "schema")
+  if (!isObject(schema)) return unsupported("Structured output schema root must be an object type.")
+  if (Buffer.byteLength(JSON.stringify(schema)) > MAX_SCHEMA_BYTES) {
     return unsupported("Structured output schema exceeds LocalBase's 256 KiB compile limit.")
   }
-  const schema = wellFormed(raw) as JsonObject // wellFormed keeps the shape: an object stays an object
   const budget = precompileBudgetIssue(schema)
   if (budget !== "") return unsupported(budget)
   if (has(schema, "$schema") && get(schema, "$schema") !== DRAFT7_URI) {
@@ -90,9 +85,9 @@ const childSchemas = (s: JsonObject): Array<JsonObject> | undefined => {
   for (const key of ["properties", "$defs", "definitions"]) {
     if (!has(s, key)) continue
     const m = asObject(get(s, key))
-    if (m === undefined || has(m, "$ref")) return undefined // b10419 mistakes entries named "$ref" for references
-    for (const k of sortedKeys(m)) {
-      const child = asObject(m[k])
+    if (m === undefined || has(m, "$ref")) return undefined // llama-server mistakes entries named "$ref" for references
+    for (const e of Object.values(m)) {
+      const child = asObject(e)
       if (child === undefined) return undefined
       out.push(child)
     }
@@ -201,7 +196,7 @@ const schemaAt = (root: JsonObject, ref: string): JsonObject | undefined => {
   return asObject(get(asObject(get(root, rest.slice(0, slash))), rest.slice(slash + 1)))
 }
 
-// --- ajv strict-mode compile emulation -----------------------------------------
+// --- strict-mode compile ---------------------------------------------------------
 
 const SIMPLE_TYPES = new Set(["array", "boolean", "integer", "null", "number", "object", "string"])
 // prettier-ignore
@@ -253,7 +248,7 @@ const schemaTypesOf = (s: JsonObject): Array<string> => {
 const applicable = (types: ReadonlyArray<string>, kwType: string) =>
   types.includes(kwType) || (kwType === "number" && types.includes("integer"))
 
-/** Whether one keyword's own value is well formed, as ajv (strict, allowUnionTypes) checks it. */
+/** Whether one keyword's own value is well formed, under strict mode with union types allowed. */
 const keywordValid = (root: JsonObject, s: JsonObject, k: string, v: unknown): boolean => {
   if (!AJV_KEYWORDS.has(k)) return false
   if (k === "type") {
@@ -289,7 +284,7 @@ const keywordValid = (root: JsonObject, s: JsonObject, k: string, v: unknown): b
   }
   if (k === "uniqueItems" || k === "readOnly" || k === "writeOnly" || k === "nullable") return typeof v === "boolean"
   if (k === "$ref") return typeof v === "string" && resolvable(root, v)
-  if (k === "pattern") return typeof v === "string" && goRegexpCompiles(v)
+  if (k === "pattern") return typeof v === "string" && regexpCompiles(v)
   if (STRING_KEYS.has(k)) return typeof v === "string"
   if (k === "items") return Array.isArray(v) ? v.every(isSchema) : isSchema(v)
   if (SCHEMA_KEYS.has(k)) return isSchema(v)
@@ -302,11 +297,9 @@ const keywordValid = (root: JsonObject, s: JsonObject, k: string, v: unknown): b
 }
 
 /**
- * Whether ajv (strict, allowUnionTypes) compiles the schema. Each subschema
- * carries the data types known from its parent, as ajv threads them into
- * same-data subschemas (anyOf, allOf, not, if/then/else); data-changing
- * subschemas start without context. Every failure is the same error, so the
- * walk order does not matter and an explicit stack keeps deep schemas safe.
+ * Whether the schema compiles in strict mode. Each subschema carries the data
+ * types known from its parent into same-data subschemas (anyOf, allOf, not,
+ * if/then/else). The explicit stack keeps deep schemas safe.
  */
 const strictCompile = (root: JsonObject): boolean => {
   const pending: Array<readonly [JsonObject, ReadonlyArray<string>]> = [[root, []]]
@@ -345,6 +338,15 @@ const strictCompile = (root: JsonObject): boolean => {
   return true
 }
 
+const regexpCompiles = (pattern: string): boolean => {
+  try {
+    new RegExp(pattern, "u")
+    return true
+  } catch {
+    return false
+  }
+}
+
 /** Follows a local JSON pointer reference. */
 const resolvable = (root: JsonObject, ref: string): boolean => {
   if (ref === "#") return true
@@ -379,8 +381,6 @@ const repetitionIssue = (s: JsonObject, minKey: string, maxKey: string): string 
   return ""
 }
 
-const safeInt = (f: number) => Number.isSafeInteger(f)
-
 const literalsMatchType = (s: JsonObject) => {
   const e = get(s, "enum")
   const values = Array.isArray(e) ? e : [get(s, "const") ?? null]
@@ -392,8 +392,30 @@ const literalsMatchType = (s: JsonObject) => {
   return true
 }
 
+const integerBoundsIssue = (s: JsonObject): string => {
+  if (!hasOnlyType(s, "integer")) return "The managed runtime supports numeric bounds only for integer schemas."
+  for (const k of NUMBER_KEYS) {
+    const f = number(get(s, k))
+    if (f !== undefined && !Number.isSafeInteger(f)) return "Structured output integer bounds must be safe integers."
+  }
+  if ((has(s, "minimum") && has(s, "exclusiveMinimum")) || (has(s, "maximum") && has(s, "exclusiveMaximum"))) {
+    return "Structured output integer bounds cannot combine inclusive and exclusive limits on the same side."
+  }
+  const above = number(get(s, "exclusiveMinimum"))
+  const below = number(get(s, "exclusiveMaximum"))
+  const lo = number(get(s, "minimum")) ?? (above === undefined ? undefined : above + 1)
+  const hi = number(get(s, "maximum")) ?? (below === undefined ? undefined : below - 1)
+  if ((lo !== undefined && !Number.isSafeInteger(lo)) || (hi !== undefined && !Number.isSafeInteger(hi))) {
+    return "Structured output exclusive integer bounds must remain within the safe integer range."
+  }
+  if (lo !== undefined && hi !== undefined && lo > hi) {
+    return "Structured output integer bounds must contain at least one value."
+  }
+  return ""
+}
+
 const inspectNative = (s: JsonObject): string => {
-  for (const k of sortedKeys(s)) {
+  for (const k of Object.keys(s)) {
     if (!SUPPORTED_KEYWORDS.has(k) && !ANNOTATION_KEYWORDS.has(k)) {
       return `Structured output schema uses unsupported keyword '${k}'.`
     }
@@ -440,31 +462,9 @@ const inspectNative = (s: JsonObject): string => {
   if (any("minLength")) return "Structured output schema minLength is unsupported by the managed runtime contract."
   const lengths = repetitionIssue(s, "minLength", "maxLength")
   if (lengths !== "") return lengths
-  if (any("minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum")) {
-    if (!hasOnlyType(s, "integer")) return "The managed runtime supports numeric bounds only for integer schemas."
-    for (const k of NUMBER_KEYS) {
-      const f = number(get(s, k))
-      if (f !== undefined && !safeInt(f)) return "Structured output integer bounds must be safe integers."
-    }
-    if ((any("minimum") && any("exclusiveMinimum")) || (any("maximum") && any("exclusiveMaximum"))) {
-      return "Structured output integer bounds cannot combine inclusive and exclusive limits on the same side."
-    }
-    let lo = number(get(s, "minimum"))
-    if (lo === undefined) {
-      const f = number(get(s, "exclusiveMinimum"))
-      if (f !== undefined) lo = f + 1
-    }
-    let hi = number(get(s, "maximum"))
-    if (hi === undefined) {
-      const f = number(get(s, "exclusiveMaximum"))
-      if (f !== undefined) hi = f - 1
-    }
-    if ((lo !== undefined && !safeInt(lo)) || (hi !== undefined && !safeInt(hi))) {
-      return "Structured output exclusive integer bounds must remain within the safe integer range."
-    }
-    if (lo !== undefined && hi !== undefined && lo > hi) {
-      return "Structured output integer bounds must contain at least one value."
-    }
+  if (any(...NUMBER_KEYS)) {
+    const bounds = integerBoundsIssue(s)
+    if (bounds !== "") return bounds
   }
   if (schemaTypesOf(s).includes("object")) {
     const props = asObject(get(s, "properties"))
@@ -512,37 +512,6 @@ const matchesType = (v: unknown, t: string): boolean => {
 
 const matchesAnyType = (v: unknown, types: ReadonlyArray<string>) => types.some((t) => matchesType(v, t))
 
-/** Equality of two decoded values as their JSON encodings (numbers by value). */
-const jsonEqual = (a: unknown, b: unknown): boolean => {
-  const fa = number(a)
-  const fb = number(b)
-  if (fa !== undefined || fb !== undefined) return fa !== undefined && fb !== undefined && fa === fb
-  if (typeof a === "number" || typeof b === "number") return a === b // out-of-range numbers
-  if (Array.isArray(a)) {
-    return Array.isArray(b) && a.length === b.length && a.every((x, i) => jsonEqual(x, b[i]))
-  }
-  if (isObject(a)) {
-    if (!isObject(b)) return false
-    const ka = Object.keys(a).sort(compareBytes)
-    const kb = Object.keys(b).sort(compareBytes)
-    return ka.length === kb.length && ka.every((k, i) => k === kb[i] && jsonEqual(a[k], b[k]))
-  }
-  return a === b
-}
-
-const codePointCount = (s: string) => {
-  let n = 0
-  for (let i = 0; i < s.length; i++) {
-    const c = s.charCodeAt(i)
-    if (c >= 0xd800 && c <= 0xdbff && i + 1 < s.length) {
-      const d = s.charCodeAt(i + 1)
-      if (d >= 0xdc00 && d <= 0xdfff) i++
-    }
-    n++
-  }
-  return n
-}
-
 class SchemaCheck {
   steps = 0
   constructor(readonly root: JsonObject) {}
@@ -561,9 +530,10 @@ class SchemaCheck {
       return false
     }
     if (has(s, "type") && !matchesAnyType(v, schemaTypesOf(s))) return false
-    if (has(s, "const") && !jsonEqual(get(s, "const"), v)) return false
+    // const and enum values are scalars in the native subset.
+    if (has(s, "const") && get(s, "const") !== v) return false
     const e = get(s, "enum")
-    if (Array.isArray(e) && !e.some((x) => jsonEqual(x, v))) return false
+    if (Array.isArray(e) && !e.includes(v)) return false
     if (Array.isArray(v)) {
       const lo = number(get(s, "minItems"))
       if (lo !== undefined && v.length < lo) return false
@@ -587,7 +557,7 @@ class SchemaCheck {
       }
     } else if (typeof v === "string") {
       const hi = number(get(s, "maxLength"))
-      if (hi !== undefined && codePointCount(v) > hi) return false
+      if (hi !== undefined && [...v].length > hi) return false
     } else {
       const f = number(v)
       if (f !== undefined) {
@@ -612,6 +582,14 @@ class SchemaCheck {
 export const validateSchema = (root: JsonObject, s: JsonObject, v: unknown): boolean =>
   new SchemaCheck(root).valid(s, v, 0)
 
+const answerMatches = (content: string, schema: JsonObject) => {
+  try {
+    return validateSchema(schema, schema, JSON.parse(content))
+  } catch {
+    return false
+  }
+}
+
 export type Outcome = "passed" | "failed" | "skipped"
 
 /**
@@ -631,8 +609,7 @@ export const outcome = (resp: JsonObject, schema: JsonObject): Outcome => {
     if (get(asObject(c), "finish_reason") !== "stop") continue
     const content = get(msg, "content")
     if (typeof content !== "string") return "failed"
-    const decoded = decodeAnswer(content)
-    if (!decoded.ok || !validateSchema(schema, schema, decoded.value)) return "failed"
+    if (!answerMatches(content, schema)) return "failed"
     validated = true
   }
   return validated ? "passed" : "skipped"

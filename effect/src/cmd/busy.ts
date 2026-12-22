@@ -1,9 +1,10 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** A busy or unreadable database, in plain words (cmd/localbase/busy.go). */
+/** A busy or unreadable database, in plain words. */
 import { Data, Effect } from "effect"
 import { ReasonedError } from "../cli/cli.ts"
-import { errorText, findError } from "../cli/printable.ts"
+import { findError } from "../cli/printable.ts"
+import { errorText } from "../shared/errors.ts"
 import * as Store from "../store/store.ts"
 
 /** A failure that says which step met it: "<step>: <the busy message>". */

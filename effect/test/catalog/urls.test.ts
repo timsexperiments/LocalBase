@@ -1,9 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * The catalog judges URLs as Go 1.26 url.Parse does, not as WHATWG URL does. Each row was produced by
- * the Go build: [url, FeedURLProblem, whatwgURL, HuggingFaceRepoOf, FeedURLForDiagnostics].
- */
+/** Each row: [url, FeedURLProblem, whatwgURL, HuggingFaceRepoOf, FeedURLForDiagnostics]. */
 import { expect, test } from "bun:test"
 import { huggingFaceRepoOf, whatwgUrl } from "../../src/catalog/annotations.ts"
 import { feedUrlProblem } from "../../src/catalog/feed.ts"
@@ -81,7 +78,7 @@ const cases: ReadonlyArray<readonly [string, string, boolean, string, string]> =
   ["https://h/%41", "", true, "", "https://h/%41"]
 ]
 
-test.each(cases)("Go url verdicts %j", (raw, problem, whatwg, repo, diagnostics) => {
+test.each(cases)("url verdicts %j", (raw, problem, whatwg, repo, diagnostics) => {
   expect([feedUrlProblem(raw), whatwgUrl(raw), huggingFaceRepoOf(raw), feedUrlForDiagnostics(raw)]).toEqual([
     problem,
     whatwg,

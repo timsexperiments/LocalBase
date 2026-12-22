@@ -1,9 +1,9 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * GET /_localbase/models and /_localbase/models/{id} (metadata.go): catalog facts and observed device
- * state (model-metadata.ts). It never starts runtimes, downloads or hashes files. The paths below a
- * model (placement, admission, unload) are dispatched from here, as Go's route does.
+ * GET /_localbase/models and /_localbase/models/{id}: catalog facts and observed device state. It never
+ * starts runtimes, downloads or hashes files. The paths below a model (placement, admission, unload) are
+ * dispatched from here.
  */
 import { Effect, Result } from "effect"
 import { HttpServerRequest, type HttpServerResponse } from "effect/http"
@@ -23,9 +23,7 @@ type Req = HttpServerRequest.HttpServerRequest
 
 const PREFIX = "/_localbase/models/"
 
-/**
- * url.PathUnescape: %XX decoded to bytes (read as UTF-8); undefined for a bad escape. A + stays a +.
- */
+/** %XX decoded to bytes (read as UTF-8); undefined for a bad escape. A + stays a +. */
 export const pathUnescape = (s: string): string | undefined => {
   if (!s.includes("%")) return s
   const bytes: Array<number> = []
@@ -44,7 +42,7 @@ export const pathUnescape = (s: string): string | undefined => {
   return Buffer.from(bytes).toString("utf8")
 }
 
-/** The escaped path of a request target (Go's URL.EscapedPath). */
+/** The escaped path of a request target. */
 const escapedPathOf = (url: string): string => {
   const q = url.search(/[?#]/)
   const target = q < 0 ? url : url.slice(0, q)
@@ -106,8 +104,7 @@ export const modelMetadata = (
       if (problems.length === 0 && (spec.kind !== "llm" || placement === undefined)) {
         return reply.json(200, raw(marshal(modelJson(model))))
       }
-      // Go only (DESIGN §20.2): device.placement is the split the loaded model runs with, or the
-      // next load's when it is not loaded. The model goes through a Go map, so its keys are sorted.
+      // device.placement is the split the loaded model runs with, or the next load's when it is not loaded.
       const out = sortedDeep(JSON.parse(marshal(modelJson(model)))) as Record<string, unknown> // a decoded object
       if (problems.length > 0) {
         out["degraded"] = true

@@ -1,6 +1,5 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// cmd/localbase/lab_debug.go: the reliability lab's debug listener (Go has no test of its own; the lab
 // reads /debug/stats).
 import { describe, expect, test } from "bun:test"
 import { resolve } from "node:path"
@@ -10,8 +9,8 @@ import { sandbox } from "./harness.ts"
 
 sandbox()
 
-describe("lab_debug.go", () => {
-  test("serves the process's counts in Go's keys, and frees on asking", async () => {
+describe("lab debug listener", () => {
+  test("serves the process's counts, and frees on asking", async () => {
     const d = startLabDebug("127.0.0.1:0", false)
     if (d === undefined) throw new Error("no listener")
     try {
@@ -47,7 +46,7 @@ describe("lab_debug.go", () => {
     expect(said).toEqual(["lab debug listener: listen tcp: address nowhere: missing port in address"])
   })
 
-  // Unlike Go's lab-only build, any unstamped build has the listener, so it stays on loopback.
+  // Any unstamped build has the listener, so it stays on loopback.
   test("an address off loopback is refused", () => {
     const said: Array<string> = []
     expect(startLabDebug(":0", false, (l) => said.push(l))).toBeUndefined()
@@ -58,7 +57,7 @@ describe("lab_debug.go", () => {
     ])
   })
 
-  // Go's listener is a goroutine: a command that finishes isn't held open by it.
+  // The listener doesn't hold a finished command open.
   test("the listener doesn't keep a command running", () => {
     const main = resolve(import.meta.dir, "../../src/main.ts")
     const p = Bun.spawnSync(["bun", main, "--version"], {

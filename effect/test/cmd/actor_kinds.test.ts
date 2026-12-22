@@ -1,7 +1,5 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// cmd/localbase/audit_test.go TestActorKindsAreOneVocabulary. Go walks the AST of cmd/localbase,
-// internal/gateway/..., internal/auth and internal/audit; this reads the same packages' Effect source
 // (src/cmd, src/gateway/..., src/auth, src/audit) for each spelling of an actor kind.
 import { describe, expect, test } from "bun:test"
 import { readdirSync, readFileSync } from "node:fs"
@@ -15,11 +13,6 @@ const EFFECT = resolve(import.meta.dir, "../..")
  */
 const ALLOWED = ["anonymous", "api-key", "browser-session", "cli", "environment", "local"]
 
-/**
- * The chat slice's Auth service (src/auth/auth.ts, the auth unit's) gives --no-auth requests a "host"
- * principal. Nothing provides that service any more (the gateway resolves its own principals, as Go's
- * does), so the kind never reaches the audit log; it is let through there alone.
- */
 const UNUSED = new Map([["host", "src/auth/auth.ts"]])
 
 const sources = (dir: string): Array<string> =>
@@ -104,8 +97,8 @@ const actorKindSpellings = (name: string, text: string): Map<string, string> => 
   return found
 }
 
-describe("audit_test.go", () => {
-  test("TestActorKindsAreOneVocabulary", () => {
+describe("audit", () => {
+  test("actor kinds are one vocabulary", () => {
     const seen = new Set<string>()
     const files = ["src/cmd", "src/gateway", "src/auth", "src/audit"].flatMap((d) => sources(join(EFFECT, d)))
     expect(files.length).toBeGreaterThan(50)

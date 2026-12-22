@@ -1,9 +1,8 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * openapi_test.go's TestOpenAPICoversEveryRoute and TestOpenAPIServed: every documented path reaches
- * a route, every route is documented or exempt with a reason, and the document is served as Go
- * serves it.
+ * Every documented path reaches a route, every route is documented or exempt with a reason, and the
+ * document is served.
  */
 import { expect, test } from "bun:test"
 import { LOCAL_ONCE_PATH } from "../../../src/auth/local.ts"
@@ -15,7 +14,6 @@ const EXEMPT: Readonly<Record<string, string>> = {
   "/app/login": "browser sign-in page",
   [LOCAL_ONCE_PATH]: "browser sign-in page",
   "/oidc/callback": "browser sign-in callback",
-  "/github/callback": "browser sign-in callback",
   "/app/login/magic": "browser sign-in page",
   "/magic-link/callback": "browser sign-in callback",
   "/app/logout": "browser sign-out",
@@ -29,7 +27,7 @@ const EXEMPT: Readonly<Record<string, string>> = {
   "/app": "the browser UI",
   "/app/": "the browser UI",
   "/{$}": "the browser UI",
-  "/metrics": "the Effect build's Prometheus text, not part of Go's API"
+  "/metrics": "Prometheus text for a scraper, not part of the API"
 }
 const UI_ONLY = ["/app", "/app/", "/{$}"]
 

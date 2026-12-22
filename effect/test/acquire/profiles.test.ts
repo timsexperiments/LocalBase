@@ -1,6 +1,5 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** internal/acquire/profile_rules_test.go and profile_authorization_test.go. */
 import { describe, expect, test } from "bun:test"
 import { Effect, Logger, References } from "effect"
 import { makeClient, type Hop } from "../../src/acquire/client.ts"
@@ -236,8 +235,8 @@ test("the token never goes where the profile can't send it", async () => {
   })
 })
 
-// profile_authorization_test.go: a profile's own Authorization header is never replaced by the
-// Hugging Face token, whatever case the profile writes its name in.
+// A profile's own Authorization header is never replaced by the Hugging Face token, whatever case
+// the profile writes its name in.
 describe("a profile's Authorization is kept over the token", () => {
   for (const name of ["Authorization", "authorization", "AUTHORIZATION"]) {
     test(name, async () => {

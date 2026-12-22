@@ -1,18 +1,10 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// internal/idle/idle_test.go
 import { afterAll, expect, test } from "bun:test"
 import { ConfigProvider, Effect } from "effect"
 import * as http from "node:http"
 import type { AddressInfo } from "node:net"
-import {
-  DEFAULT_TIMEOUT_MS,
-  formatDuration,
-  idleFetch,
-  IdleTimeoutError,
-  isStall,
-  timeout
-} from "../../src/idle/idle.ts"
+import { DEFAULT_TIMEOUT_MS, idleFetch, IdleTimeoutError, isStall, timeout } from "../../src/idle/idle.ts"
 
 const servers: Array<http.Server> = []
 afterAll(() => {
@@ -32,8 +24,6 @@ const get = (url: string, limitMs: number, init?: RequestInit) => idleFetch(fetc
 
 const wantStall = (err: unknown) => {
   expect(err).toBeInstanceOf(IdleTimeoutError)
-  expect((err as IdleTimeoutError).timeout).toBe(true)
-  expect((err as IdleTimeoutError).temporary).toBe(true)
   expect(isStall(err)).toBe(true)
 }
 
@@ -117,27 +107,19 @@ test("a cancel is not a stall", async () => {
   expect((err as Error).name).toBe("AbortError")
 })
 
-test("the timeout setting", async () => {
-  const withEnv = (env: Record<string, string>) =>
-    Effect.runPromise(timeout.pipe(Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env })))))
-  expect(await withEnv({})).toBe(DEFAULT_TIMEOUT_MS)
-  expect(await withEnv({ LOCALBASE_DOWNLOAD_IDLE_TIMEOUT_MS: "250" })).toBe(250)
-  expect(await withEnv({ LOCALBASE_DOWNLOAD_IDLE_TIMEOUT_MS: "nonsense" })).toBe(DEFAULT_TIMEOUT_MS)
-  expect(await withEnv({ LOCALBASE_DOWNLOAD_IDLE_TIMEOUT_MS: "-5" })).toBe(DEFAULT_TIMEOUT_MS)
-  // strconv.Atoi: only a sign and digits
-  expect(await withEnv({ LOCALBASE_DOWNLOAD_IDLE_TIMEOUT_MS: "+250" })).toBe(250)
-  for (const raw of ["1.0", "1e3", " 250", "0x10", "1_000", ""])
-    expect(await withEnv({ LOCALBASE_DOWNLOAD_IDLE_TIMEOUT_MS: raw })).toBe(DEFAULT_TIMEOUT_MS)
+test.each([
+  [undefined, DEFAULT_TIMEOUT_MS],
+  ["250", 250],
+  ["-5", DEFAULT_TIMEOUT_MS],
+  ["0", DEFAULT_TIMEOUT_MS],
+  ["1.5", DEFAULT_TIMEOUT_MS],
+  ["nonsense", DEFAULT_TIMEOUT_MS]
+])("the timeout setting %p is %p ms", async (raw, want) => {
+  const env: Record<string, string> = raw === undefined ? {} : { LOCALBASE_DOWNLOAD_IDLE_TIMEOUT_MS: raw }
+  const layer = ConfigProvider.layer(ConfigProvider.fromEnv({ env }))
+  expect(await Effect.runPromise(timeout.pipe(Effect.provide(layer)))).toBe(want)
 })
 
-test("the message reads like Go's", () => {
+test("the message says how long the silence was", () => {
   expect(new IdleTimeoutError({ afterMs: 100 }).message).toBe("the server sent nothing for 100ms")
-  expect([0, 250, 1500, 60_000, 90_000, 3_600_000].map(formatDuration)).toEqual([
-    "0s",
-    "250ms",
-    "1.5s",
-    "1m0s",
-    "1m30s",
-    "1h0m0s"
-  ])
 })

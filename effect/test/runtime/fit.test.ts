@@ -1,17 +1,12 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * internal/runtime fit_test.go (the fit half of TestCatalogMemoryMatchesTypeScript),
- * fit_read_test.go, observed_fit_test.go, capabilities_test.go (TestResolveCapabilitiesMatchesTypeScript
- * against testdata/capabilities.json, TestDetectCapabilitiesMatchesTypeScript with LOCALBASE_TEST_MODELS_ROOT,
- * TestAnalyzeChatTemplate).
- */
+/** LOCALBASE_TEST_MODELS_ROOT adds capability detection from real model files. */
 import { afterAll, expect, test } from "bun:test"
 import { Effect } from "effect"
 import { closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, ftruncateSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { builtInCatalog, loadWithFormer } from "../../src/catalog/catalog.ts"
+import { builtInCatalog } from "../../src/catalog/catalog.ts"
 import { primary } from "../../src/catalog/spec.ts"
 import { ReadError } from "../../src/store/errors.ts"
 import * as Store from "../../src/store/store.ts"
@@ -22,7 +17,6 @@ import {
   resolveCapabilities
 } from "../../src/runtime/capabilities.ts"
 import { fitFor, modelFit, observedFit } from "../../src/runtime/fit.ts"
-import { REPO } from "../fixture.ts"
 import { run } from "../store/helpers.ts"
 
 const dirs: Array<string> = []
@@ -33,21 +27,23 @@ const tempDir = () => {
   return d
 }
 
-test("TestCatalogMemoryMatchesTypeScript (fit)", async () => {
-  const cases = JSON.parse(readFileSync(join(REPO, "internal/memory/testdata/catalog-memory.json"), "utf8")) as Array<{
+test("catalog fit figures match the recorded ones (fit)", async () => {
+  const cases = JSON.parse(
+    readFileSync(join(import.meta.dir, "../memory/testdata/catalog-memory.json"), "utf8")
+  ) as Array<{
     modelId: string
     minVramGb: number
     source: string
     launchShape: string
   }>
-  const cat = Effect.runSync(loadWithFormer())
+  const cat = builtInCatalog()
   for (const c of cases) {
     const f = fitFor(cat.byId(c.modelId)!, 64, undefined, [], [])
     expect([c.modelId, f.minVramGb, f.source, f.launchShape]).toEqual([c.modelId, c.minVramGb, c.source, c.launchShape])
   }
 })
 
-test("TestModelFitReportsAFailedPeakRead", async () => {
+test("model fit reports a failed peak read", async () => {
   const cat = builtInCatalog()
   const spec = cat.all().find((s) => (primary(s)?.sha256 ?? "") !== "")!
   const dir = tempDir()
@@ -70,7 +66,7 @@ test("TestModelFitReportsAFailedPeakRead", async () => {
   }
 })
 
-test("TestObservedFit", async () => {
+test("observed fit", async () => {
   const cat = builtInCatalog()
   const s = cat.all().find((x) => x.kind === "llm" && (primary(x)?.sha256 ?? "") !== "")!
   const st = await run(Store.open(join(tempDir(), "local-base.db")))
@@ -115,14 +111,14 @@ interface CapCase {
 
 const capCases = (): ReadonlyArray<CapCase> =>
   (
-    JSON.parse(readFileSync(join(REPO, "internal/runtime/testdata/capabilities.json"), "utf8")) as {
+    JSON.parse(readFileSync(join(import.meta.dir, "testdata/capabilities.json"), "utf8")) as {
       cases: ReadonlyArray<CapCase>
     }
   ).cases
 
-test("TestResolveCapabilitiesMatchesTypeScript", () => {
+test("resolved capabilities match the recorded ones", () => {
   const cases = capCases()
-  const cat = Effect.runSync(loadWithFormer())
+  const cat = builtInCatalog()
   for (const c of cases) {
     const spec = cat.byId(c.modelId)
     expect(spec).toBeDefined()
@@ -155,11 +151,11 @@ test("TestResolveCapabilitiesMatchesTypeScript", () => {
   }
 })
 
-// TestDetectCapabilitiesMatchesTypeScript: re-reads the files the golden was built from
-// (LOCALBASE_TEST_MODELS_ROOT: the models/ directory, read only). Skipped without it, as in Go.
+// Re-reads the files the recorded capabilities were built from (LOCALBASE_TEST_MODELS_ROOT: the
+// // models/ directory, read only).
 const modelsRoot = process.env.LOCALBASE_TEST_MODELS_ROOT ?? ""
-test.skipIf(modelsRoot === "")("TestDetectCapabilitiesMatchesTypeScript", async () => {
-  const cat = Effect.runSync(loadWithFormer())
+test.skipIf(modelsRoot === "")("capabilities detected from model files match the recorded ones", async () => {
+  const cat = builtInCatalog()
   for (const c of capCases()) {
     if (c.runtime !== null) continue
     const spec = cat.byId(c.modelId)!
@@ -167,7 +163,7 @@ test.skipIf(modelsRoot === "")("TestDetectCapabilitiesMatchesTypeScript", async 
     const want = c.detected
     expect([c.modelId, got === undefined]).toEqual([c.modelId, want === null])
     if (got === undefined || want === null) continue
-    // The Map keeps insertion order, so the entries check both Go's Order and its Capabilities.
+    // The Map keeps insertion order, so the entries check both the order and the capabilities.
     expect<unknown>([c.modelId, [...got.capabilities], got.inputModalities ?? null, got.evidence]).toEqual([
       c.modelId,
       want.capabilities,
@@ -177,7 +173,7 @@ test.skipIf(modelsRoot === "")("TestDetectCapabilitiesMatchesTypeScript", async 
   }
 })
 
-test("TestAnalyzeChatTemplate", () => {
+test("analyze chat template", () => {
   const plain = analyzeChatTemplate("{% for m in messages %}{{ m.content }}{% endfor %}")
   expect(plain.get("tool-calling") === true || plain.get("reasoning") === true).toBe(false)
   const tools = analyzeChatTemplate("{% if tools %}<think>{% endif %}")

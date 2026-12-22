@@ -1,9 +1,8 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * /v1/videos (internal/gateway/infer/videos.go, TS video/gateway-handler.ts and the serve wiring):
- * create a job, read its status, fetch its artifact, cancel or delete it. Jobs belong to the
- * principal that created them; without auth they belong to the local owner.
+ * /v1/videos: create a job, read its status, fetch its artifact, cancel or delete it. Jobs belong to
+ * the principal that created them; without auth they belong to the local owner.
  */
 import { Effect } from "effect"
 import { HttpServerRequest, HttpServerResponse } from "effect/http"
@@ -18,7 +17,6 @@ import { decodeBody, readBounded, readJSON } from "../httpx/json.ts"
 import { readMultipart } from "../httpx/multipart.ts"
 import { CurrentPrincipal } from "../httpx/principal.ts"
 import { clientGone, CurrentRequestId, type Handled, type Handler, type ServiceLease } from "./handler.ts"
-import { jsNumber } from "./form.ts"
 import { payloadTooLargeLimit } from "./images.ts"
 import type { Obj } from "./validate.ts"
 import {
@@ -32,10 +30,10 @@ import {
 export const LOCAL_VIDEO_OWNER = "anonymous:local"
 export const VIDEO_MULTIPART_LIMIT = 9 << 20
 export const VIDEO_REFERENCE_LIMIT = 4 << 20
-/** A job id as the route accepts it; any other path under /v1/videos/ is an unmatched route, as in TS. */
+/** A job id; any other path under /v1/videos/ is an unmatched route. */
 export const VIDEO_JOB_ID = /^[0-9a-fA-F-]{36}$/
 
-/** Who owns the request's jobs (TS principalOwnerId). */
+/** Who owns the request's jobs. */
 export const videoOwner = (h: Handler): Effect.Effect<string> =>
   Effect.map(CurrentPrincipal, (p) =>
     h.opts.noAuth || p === undefined || p.kind === "anonymous" ? LOCAL_VIDEO_OWNER : ownerId(p)
@@ -79,7 +77,7 @@ export const videoJob = (h: Handler, action: VideoAction, id: string): Handled<H
         } catch {
           return yield* videoJobNotFound()
         }
-        // Go streams the open file with the artifact's recorded length; an artifact is at most 64 MiB.
+        // An artifact is at most 64 MiB.
         return HttpServerResponse.uint8Array(data, {
           status: 200,
           contentType: found.artifact.mimeType,
@@ -102,7 +100,7 @@ export const videoJob = (h: Handler, action: VideoAction, id: string): Handled<H
 /** Holds the video runtime for a job: acquire already waited for it to start. */
 const leaseAdmission = (l: ServiceLease): Admission => ({ ready: Effect.void, release: () => l.release() })
 
-/** POST /v1/videos: starts a job (TS handleVideoGatewayRequest, videoCreate). */
+/** POST /v1/videos: starts a job. */
 export const videoCreate = (h: Handler): Handled<HttpServerRequest.HttpServerRequest> =>
   Effect.gen(function* () {
     if (yield* clientGone) return yield* ApiError.clientClosed()
@@ -189,7 +187,7 @@ export const videoCreate = (h: Handler): Handled<HttpServerRequest.HttpServerReq
     return ApiError.json(202, projectVideoJob(job))
   })
 
-/** readVideoCreate: a JSON body, or a multipart form with an optional PNG input_reference file (TS parseCreateRequest). */
+/** A JSON body, or a multipart form with an optional PNG input_reference file. */
 const readVideoCreate: Effect.Effect<Obj, ApiError.ApiError, HttpServerRequest.HttpServerRequest> = Effect.gen(
   function* () {
     const request = yield* HttpServerRequest.HttpServerRequest
@@ -215,8 +213,8 @@ const readVideoCreate: Effect.Effect<Obj, ApiError.ApiError, HttpServerRequest.H
     }
     const numberOf = (name: string): number => {
       const p = get(name)
-      if (p === undefined) return 0 // Number(null)
-      return p.isFile ? NaN : jsNumber(p.value)
+      if (p === undefined) return 0
+      return p.isFile ? NaN : Number(p.value)
     }
     const payload: Obj = {
       model: text("model"),

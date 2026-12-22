@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** A root in write-ahead logging: crashes, the files beside a database, and dry runs (wal_test.go). */
+/** A root in write-ahead logging: crashes, the files beside a database, and dry runs. */
 import { Database } from "bun:sqlite"
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
@@ -218,10 +218,8 @@ describe("the files beside a database", () => {
     expect(REPLACEABLE[0]).toBe("local-base.db")
   })
 
-  // Closing the connection a restore holds deletes whatever journal is at its path in Go's SQLite, even with
-  // its own database moved away. So it has to close while the restore's journal still keeps every command
-  // out. The system SQLite Bun uses leaves that journal once the database has moved, so what shows the close
-  // here is the lock: the database it held takes another connection's lock at once.
+  // The connection a restore holds has to close while the restore's journal still keeps every command out.
+  // What shows the close here is the lock: the database it held takes another connection's lock at once.
   for (const [name, fails] of [
     ["finishing", false],
     ["going back", true]

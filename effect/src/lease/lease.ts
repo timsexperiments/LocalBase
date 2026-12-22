@@ -1,14 +1,13 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * Root operations (internal/lease, TS service/ownership.ts): commands that change a root (configure,
- * service start, access and model management) hold a lease, the directory
- * `<coordination>/<rootHash>.operation.lock` with an `owner.json`. A short mutation lock
- * (`<lease>.mutation`, taken by renaming a candidate directory into place) serializes edits of the
- * owner record. The format is the one the Go and TS CLIs share, so every build excludes the others.
+ * Root operations: commands that change a root (configure, service start, access and model management) hold a
+ * lease, the directory `<coordination>/<rootHash>.operation.lock` with an `owner.json`. A short mutation lock
+ * (`<lease>.mutation`, taken by renaming a candidate directory into place) serializes edits of the owner
+ * record.
  *
- * The file system calls are Node's synchronous ones inside effects, as in safefile: a check and the
- * change it guards happen back to back.
+ * The file system calls are Node's synchronous ones inside effects, as in safefile: a check and the change it
+ * guards happen back to back.
  */
 import { homedir } from "node:os"
 import { privatePath } from "../windows/access.ts"
@@ -16,13 +15,13 @@ import { Config, Data, Duration, Effect } from "effect"
 import { createHash, randomUUID } from "node:crypto"
 import * as fs from "node:fs"
 import { basename, isAbsolute, join } from "node:path"
-import { FileSystemError, fullSync } from "../safefile/safefile.ts"
+import { FileSystemError, writePrivateAtomicWith } from "../safefile/safefile.ts"
 import { decode, isoMillis, marshal, parseRFC3339 } from "./record.ts"
 
 /** How long a handed-off lease waits for the gateway to claim it. */
 export const HANDOFF_TTL_MS = 10_000
 
-/** How long a lease waits for another operation (Go's operationWaitLimit). */
+/** How long a lease waits for another operation. */
 export const OPERATION_WAIT_LIMIT_MS = 10_000
 
 const OPERATION_OWNER = {
@@ -49,7 +48,7 @@ interface OperationOwner {
   readonly handoffExpiresAt: string
 }
 
-/** The record as Go writes it: field order kept, the handoff fields left out when empty. */
+/** The record as written: field order kept, the handoff fields left out when empty. */
 const ownerJSON = (o: OperationOwner) => ({
   version: o.version,
   operationId: o.operationId,
@@ -74,18 +73,15 @@ const valid = (o: OperationOwner): boolean =>
 
 const MUTATION_OWNER = { version: "int", token: "string", pid: "int" } as const
 
-/** A lease failure other than {@link OperationBusyError}; the message is Go's. */
+/** A lease failure other than {@link OperationBusyError}. */
 export class LeaseError extends Data.TaggedError("LeaseError")<{ readonly message: string }> {}
 
-/**
- * Why a lease was not granted when something else holds the root: waiting longer may work (Go's
- * ErrOperationBusy).
- */
+/** Why a lease was not granted when something else holds the root: waiting longer may work. */
 export class OperationBusyError extends Data.TaggedError("OperationBusyError")<{ readonly message: string }> {}
 
 /** The points of this module a test reaches into; `{}` is how it runs. */
 export interface Options {
-  /** How a written record is synced; safefile's fullSync (Go's (*os.File).Sync) by default. */
+  /** How a written record is synced; safefile's fullSync by default. */
   readonly sync?: (fd: number, path: string) => void
   /** How long a lease waits for another operation, in ms; 0 or unset is {@link OPERATION_WAIT_LIMIT_MS}. */
   readonly wait?: number
@@ -131,8 +127,8 @@ const errno = (e: unknown): string | undefined =>
   typeof e === "object" && e !== null && "code" in e && typeof e.code === "string" ? e.code : undefined
 
 /**
- * 1 present, 0 absent, -1 unknown (EPERM). The pid is cut to kill(2)'s 32-bit pid_t first, as the
- * kernel cuts the int Go passes; process.kill refuses a pid outside that range instead of asking.
+ * 1 present, 0 absent, -1 unknown (EPERM). The pid is cut to kill(2)'s 32-bit pid_t first; process.kill
+ * refuses a pid outside that range instead of asking.
  */
 export const presence = (pid: number): 1 | 0 | -1 => {
   try {
@@ -153,14 +149,14 @@ const ownerMissing = (path: string): boolean => {
   }
 }
 
-const readRecord = <F extends Record<string, "string" | "int">>(path: string, fields: F, goType: string) => {
+const readRecord = <F extends Record<string, "string" | "int">>(path: string, fields: F, recordName: string) => {
   let raw: string
   try {
     raw = fs.readFileSync(path, "utf8")
   } catch {
     return undefined
   }
-  const r = decode(raw, fields, goType)
+  const r = decode(raw, fields, recordName)
   return r.ok ? r.value : undefined
 }
 
@@ -182,7 +178,7 @@ const removeQuietly = (p: string): void => {
   try {
     removeAll(p)
   } catch {
-    // os.RemoveAll's error, ignored as Go ignores it
+    // a failure to remove is ignored
   }
 }
 
@@ -190,33 +186,9 @@ const removeQuietly = (p: string): void => {
 const sys = <A>(path: string, f: () => A): Effect.Effect<A, FileSystemError> =>
   Effect.try({ try: f, catch: (e) => FileSystemError.from(path, e) })
 
-/** syncfile.Write: a 0600 file, written, synced, closed. */
-const syncWrite = (path: string, data: string, o: Options): void => {
-  const fd = fs.openSync(path, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_TRUNC, 0o600)
-  try {
-    const bytes = Buffer.from(data)
-    for (let off = 0; off < bytes.length;) off += fs.writeSync(fd, bytes, off)
-    ;(o.sync ?? fullSync)(fd, path)
-  } finally {
-    fs.closeSync(fd)
-  }
-}
-
 /** Writes v as JSON beside path, synced, then renames it into place. */
 export const writeJSONAtomic = (path: string, v: unknown, o: Options = {}): Effect.Effect<void, FileSystemError> =>
-  sys(path, () => {
-    const tmp = `${path}.${randomUUID()}.tmp`
-    try {
-      syncWrite(tmp, marshal(v), o)
-      fs.renameSync(tmp, path)
-    } finally {
-      try {
-        fs.unlinkSync(tmp)
-      } catch {
-        // renamed into place, or never made
-      }
-    }
-  })
+  writePrivateAtomicWith(path, marshal(v), o)
 
 const ensurePrivateDir = (p: string): Effect.Effect<void, FileSystemError | LeaseError> =>
   Effect.gen(function* () {

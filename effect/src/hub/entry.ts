@@ -1,10 +1,10 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** Generated user catalog entries (internal/hub/entry.go; TS generateEntry). */
+/** Generated user catalog entries. */
 import { Result } from "effect"
 import { base } from "../acquire/resolveText.ts"
 import type { Catalog } from "../catalog/catalog.ts"
-import { formerEntry } from "../catalog/former.ts"
+import { retiredSpec } from "../catalog/catalog.ts"
 import { type Artifact, type Spec, specJson } from "../catalog/spec.ts"
 import { toFixed1 } from "../jsjson/jsjson.ts"
 import { validId } from "../models/model.ts"
@@ -20,7 +20,7 @@ import {
   likelyKind,
   PUBLIC_ENDPOINT
 } from "./classify.ts"
-import type { ModelInfo } from "./client.ts"
+import type { ModelInfo } from "./info.ts"
 import {
   CODER_RE,
   ENGLISH_RE,
@@ -40,13 +40,13 @@ import {
   WHISPER_SIZE_RE
 } from "./reference.ts"
 
-/** A JSON object whose key order is its insertion order (Go's *jsjson.Object). */
+/** A JSON object whose key order is its insertion order. */
 export type JsonObject = Record<string, unknown>
 
 /** A JSON object (not an array or null). */
 export const isJsonObject = (v: unknown): v is JsonObject => typeof v === "object" && v !== null && !Array.isArray(v)
 
-/** A generated user catalog entry (Go's hub.Entry; its JSON is {@link entryJson}). */
+/** A generated user catalog entry; its JSON is {@link entryJson}. */
 export interface Entry {
   readonly spec: JsonObject
   readonly modelId: string
@@ -61,7 +61,7 @@ export interface Entry {
   contextLength: number | undefined
 }
 
-/** An entry in the TS GeneratedEntry shape. */
+/** An entry as the API shows it. */
 export const entryJson = (e: Entry): Record<string, unknown> => ({
   spec: e.spec,
   modelId: e.modelId,
@@ -80,7 +80,7 @@ const storageGB = (bytes: number): number => Math.max(0.01, Math.round((bytes / 
 
 const strOrNull = (s: string): string | null => (s === "" ? null : s)
 
-/** The artifact as Go's json.Marshal writes it. */
+/** The artifact as it is written to JSON. */
 const artifactJson = (a: Artifact): JsonObject => {
   const out = specJson({ ...EMPTY_FIELDS, artifacts: [a] })["artifacts"]
   const first: unknown = Array.isArray(out) ? out[0] : undefined
@@ -120,7 +120,7 @@ const EMPTY_FIELDS: Spec = {
   patchedFields: []
 }
 
-/** One top-level field of a spec as Go's json.Marshal writes it, copied. */
+/** One top-level field of a spec as it is written to JSON, copied. */
 const fieldJson = (s: Spec, k: string): JsonObject => {
   const v = specJson(s)[k]
   if (typeof v !== "object" || v === null) return {}
@@ -128,7 +128,7 @@ const fieldJson = (s: Spec, k: string): JsonObject => {
   return isJsonObject(copy) ? copy : {}
 }
 
-/** GenerateEntry builds a user catalog entry for one weights file (TS generateEntry). */
+/** Builds a user catalog entry for one weights file. */
 export const generateEntry = (
   cat: Catalog,
   info: ModelInfo,
@@ -342,7 +342,7 @@ const BF16_RE = /(^|[-_.])bf16($|[-_.])/i
 const FP16_RE = /(^|[-_.])fp16($|[-_.])/i
 const FP8_RE = /(^|[-_.])fp8/i
 const FP32_RE = /(^|[-_.])fp32($|[-_.])/i
-// TS V_PRED_NAME with its negative lookahead (?![a-z0-9]) written as a consumed non-alphanumeric or the end.
+// "v-pred" not followed by a letter or digit.
 const V_PRED_RE = /v[-_]?pred|768[-_]v([^a-z0-9]|$)|v2[-_.]?1[-_]768/i
 const V_PRED_TAG = /^v[-_]?pred(iction)?$/i
 const SCHNELL_RE = /schnell/i
@@ -506,8 +506,8 @@ const pipelineEntry = (
 
 /**
  * The pinned entry a pipeline or LoRA profile borrows its encoders, VAE and runtime profile from. A
- * template that left the built-in catalog is the pinned former entry, so discovering those
- * repositories keeps working (TS pipelineTemplate, #368).
+ * template that left the built-in catalog is its retired entry, so discovering those repositories
+ * keeps working.
  */
 export const pipelineTemplate = (cat: Catalog, modelId: string): Spec | undefined =>
-  cat.byId(modelId) ?? formerEntry(modelId)
+  cat.byId(modelId) ?? retiredSpec(modelId)

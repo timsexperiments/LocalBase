@@ -1,12 +1,11 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * Opens, reads and writes this user's own plain files without letting anything planted at a path (a
- * link, a FIFO, another user's file, a second hard link) redirect a write or a truncate
- * (internal/safefile).
+ * Opens, reads and writes this user's own plain files without letting anything planted at a path (a link, a
+ * FIFO, another user's file, a second hard link) redirect a write or a truncate.
  *
- * The file system calls are Node's synchronous ones, run inside effects: each check and the open it
- * guards happen back to back, as they do in Go, with nothing else of this process in between.
+ * The file system calls are Node's synchronous ones, run inside effects: each check and the open it guards
+ * happen back to back, with nothing else of this process in between.
  */
 import { privatePath } from "../windows/access.ts"
 import { dlopen } from "bun:ffi"
@@ -52,7 +51,7 @@ export class FileSystemError extends Data.TaggedError("FileSystemError")<{
   }
 }
 
-/** Whether an error is a missing file, as Go's errors.Is(err, fs.ErrNotExist). */
+/** Whether an error is a missing file. */
 export const isNotExist = (e: unknown): boolean => e instanceof FileSystemError && e.code === "ENOENT"
 
 /**
@@ -89,7 +88,7 @@ const lstatOrMissing = (path: string): fs.BigIntStats | undefined => {
   }
 }
 
-/** Go's checkOwnedRegular (TS's ownedRegularFile): why info is not this user's own plain file. */
+/** Why info is not this user's own plain file. */
 const problemWith = (path: string, info: fs.BigIntStats, o: Options): string | undefined => {
   if (info.isSymbolicLink()) return "it is a symbolic link"
   if (!info.isFile()) return "it is not a regular file"
@@ -184,9 +183,8 @@ const fcntl =
     : undefined
 
 /**
- * (*os.File).Sync: on macOS F_FULLFSYNC, so the data is on the disk and not only in the drive's cache
- * (Bun's fs.fsyncSync is a plain fsync there, which leaves it in the cache); fsync where that fails
- * (Go falls back for ENOTSUP, as on SMB mounts) and on every other system.
+ * On macOS F_FULLFSYNC, so the data is on the disk and not only in the drive's cache (Bun's fs.fsyncSync is a
+ * plain fsync there); fsync where that fails, as on SMB mounts, and on every other system.
  */
 export const fullSync = (fd: number): void => {
   if (fcntl !== undefined && fcntl(fd, F_FULLFSYNC) === 0) return
@@ -199,7 +197,7 @@ const writeAll = (fd: number, data: Uint8Array) => {
   for (let off = 0; off < data.length;) off += fs.writeSync(fd, data, off)
 }
 
-/** A fresh temporary name beside path, created exclusively and private: Go's os.CreateTemp. */
+/** A fresh temporary name beside path, created exclusively and private. */
 const createTemp = (dir: string, prefix: string, suffix: string): { readonly fd: number; readonly path: string } => {
   for (let attempt = 0; ; attempt++) {
     const path = join(dir, prefix + randomBytes(8).toString("hex") + suffix)
@@ -222,11 +220,12 @@ const removeQuietly = (path: string) => {
 
 const toBytes = (data: Uint8Array | string) => (typeof data === "string" ? new TextEncoder().encode(data) : data)
 
-const writePrivateAtomicSync = (path: string, data: Uint8Array, o: Options) => {
+/** {@link writePrivateAtomic} as a plain call that throws. */
+export const writePrivateAtomicSync = (path: string, data: Uint8Array | string, o: Options = {}) => {
   const tmp = createTemp(dirname(path), basename(path) + ".", ".tmp")
   try {
     try {
-      writeAll(tmp.fd, data)
+      writeAll(tmp.fd, toBytes(data))
       // The data reaches the disk before the name does. Otherwise a crash can keep the rename and
       // lose the data, and a restore journal or a settings file is then there and empty.
       ;(o.sync ?? defaultSync)(tmp.fd, tmp.path)
@@ -241,7 +240,10 @@ const writePrivateAtomicSync = (path: string, data: Uint8Array, o: Options) => {
 
 /** {@link writePrivateAtomic} with the sync a test can see run, and fail. */
 export const writePrivateAtomicWith = (path: string, data: Uint8Array | string, o: Options) =>
-  sys(path, () => writePrivateAtomicSync(path, toBytes(data), o))
+  Effect.try({
+    try: () => writePrivateAtomicSync(path, data, o),
+    catch: (e) => FileSystemError.from(path, e)
+  })
 
 /**
  * Replaces path with a new private file. The temporary name is fresh and exclusive, so nothing
@@ -274,7 +276,7 @@ export const warnRefusedWrite = (error: unknown): Effect.Effect<void> =>
       )
     : Effect.void
 
-// ---- publish.go
+// ---- publishing a new file
 
 /** realDir given a relative directory. */
 export class NotAbsoluteError extends Data.TaggedError("NotAbsoluteError")<{ readonly dir: string }> {

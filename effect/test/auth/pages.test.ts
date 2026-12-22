@@ -1,6 +1,5 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** internal/auth/csp_pins_test.go, browser_stylesheet_test.go and signin_failed_log_test.go. */
 import { describe, expect, test } from "bun:test"
 import { Browser } from "../../src/auth/browser.ts"
 import { Sampler } from "../../src/obs/sampler.ts"

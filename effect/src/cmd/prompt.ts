@@ -1,18 +1,17 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * Asking a person at a terminal (Go's isTerminal and the "Continue? [y/N]" questions of upgrade and
- * restore). The read is interruptible: an interrupt at the question still ends the run and lets its
+ * Asking a person at a terminal. The read is interruptible: an interrupt at the question still ends the run and lets its
  * finalizers remove what it made.
  */
 import { Effect } from "effect"
 
-/** Whether stdin is a terminal (Go's isTerminal(os.Stdin)). */
+/** Whether stdin is a terminal. */
 export const stdinIsTerminal = (): boolean => process.stdin.isTTY === true
 
 /**
  * One line from stdin, with its line ending; at end of input, what came before it ("" for nothing).
- * The second value says whether input ended before a newline (Go's io.EOF).
+ * The second value says whether input ended before a newline.
  */
 export const readLine: Effect.Effect<{ readonly line: string; readonly eof: boolean }> = Effect.callback((resume) => {
   const stdin = process.stdin

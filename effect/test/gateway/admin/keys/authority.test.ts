@@ -1,9 +1,8 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * The key and access rules over the keys Handler alone: internal/gateway/key_authority_test.go,
- * access_authority_test.go, lockout_test.go, policy_lockout_test.go and email_unreadable_test.go,
- * without the gateway around the handler (the audit lines and the /app/api forward are the gateway's).
+ * The key and access rules over the keys Handler alone: nobody grants past what they hold, and nothing
+ * locks everyone out.
  */
 import { afterAll, describe, expect, test } from "bun:test"
 import * as fs from "node:fs"
@@ -353,7 +352,7 @@ describe("key authority", () => {
     }
   })
 
-  // API keys with access:manage are managing principals too (lockout_test.go TestKeyLockout).
+  // API keys with access:manage are managing principals too.
   test("key lockout", async () => {
     const f = await keyFixture()
     const { key: k1 } = await f.key("one", 0, "keys:manage", "access:manage")
@@ -391,7 +390,7 @@ describe("key API requests", () => {
     expect(listed.status).toBe(201)
     expect(listed.headers.get("cache-control")).toBe("no-store")
     expect(Object.keys(JSON.parse(listed.body) as object)).toEqual(["key", "secret"])
-    // GET lists them, without hashes, its keys sorted as Go writes a map.
+    // GET lists them, without hashes, with sorted keys.
     const got = await f.send(
       new Request("http://127.0.0.1" + KEYS_ROUTE, { headers: { authorization: "Bearer " + reader } })
     )
@@ -408,7 +407,7 @@ describe("key API requests", () => {
     const anon = await f.post("lb_nope", KEYS_ROUTE, `{}`)
     expect([anon.status, anon.body]).toEqual([
       401,
-      `{"error":{"code":"invalid_api_key","message":"Authentication is required."}}\n`
+      `{"error":{"code":"invalid_api_key","message":"Authentication is required."}}`
     ])
     // Another method: a bare 405 with Allow.
     const put = await f.call(HOST, "PUT", KEYS_ROUTE, "{}")
@@ -801,7 +800,7 @@ describe("access authority", () => {
   test("access reports what is not bound", async () => {
     const f = await accessFixture()
     expect((await f.stateOf())["unboundBindings"]).toBeUndefined()
-    await run(f.st.sql.unsafe(`DELETE FROM go_binding_issuers`))
+    await run(f.st.sql.unsafe(`DELETE FROM binding_issuers`))
     expect((await f.stateOf())["unboundBindings"]).toBe(1)
     await run(disableAccess(f.root))
     expect((await f.stateOf())["unboundBindings"]).toBeUndefined()
@@ -996,7 +995,7 @@ describe("access authority", () => {
 })
 
 describe("access lockout", () => {
-  // lockout_test.go TestAccessLockout, without the audit lines (the gateway's middleware writes them).
+  // The audit lines are written by the gateway's middleware.
   test("access lockout", async () => {
     const f = await keyFixture()
     const browser = (email: string): Principal => ({
@@ -1076,7 +1075,7 @@ describe("access lockout", () => {
     )
   })
 
-  // policy_lockout_test.go: the API answers the plain sentence, which is what Admin shows.
+  // The API answers the plain sentence, which is what Admin shows.
   test("a policy nobody could manage access with is explained", async () => {
     const f = await keyFixture()
     const { secret } = await f.key("admin", 0, "access:read", "access:manage")
@@ -1093,7 +1092,6 @@ describe("access lockout", () => {
 })
 
 describe("email delivery", () => {
-  // email_unreadable_test.go
   test("an unreadable email file is said as such", async () => {
     const f = await keyFixture()
     await f.access("", CONFIGURE_CLOUDFLARE, 200, "")
@@ -1145,12 +1143,12 @@ describe("email delivery", () => {
     r = await f.post("", ACCESS_ROUTE, `{"action":"disable-email-delivery"}`)
     expect([r.status, r.body, r.unchanged]).toEqual([
       200,
-      `{"emailDeliveryDisabled":true,"restartRequired":false}\n`,
+      `{"emailDeliveryDisabled":true,"restartRequired":false}`,
       false
     ])
     r = await f.post("", ACCESS_ROUTE, `{"action":"disable-email-delivery"}`)
-    expect([r.body, r.unchanged]).toEqual([`{"emailDeliveryDisabled":false,"restartRequired":false}\n`, true])
-    // An unknown field inside the configuration is refused, as Go's strict decoder refuses it.
+    expect([r.body, r.unchanged]).toEqual([`{"emailDeliveryDisabled":false,"restartRequired":false}`, true])
+    // An unknown field inside the configuration is refused.
     r = await f.post(
       "",
       ACCESS_ROUTE,
@@ -1188,13 +1186,13 @@ describe("access requests", () => {
     const r = await f.post("", ACCESS_ROUTE, `{"action":"clear-policy","expectedPolicyRevision":null}`)
     expect([r.status, r.body, r.unchanged]).toEqual([
       200,
-      `{"cleared":false,"policyRevision":null,"restartRequired":false}\n`,
+      `{"cleared":false,"policyRevision":null,"restartRequired":false}`,
       true
     ])
-    // The GET's members, in Go's map order.
+    // The GET's members, sorted.
     const got = await f.call(HOST, "GET", ACCESS_ROUTE)
     expect(got.body).toBe(
-      `{"config":null,"emailDelivery":null,"policy":null,"policyRevision":null,"roles":[],"users":[]}\n`
+      `{"config":null,"emailDelivery":null,"policy":null,"policyRevision":null,"roles":[],"users":[]}`
     )
   })
 })

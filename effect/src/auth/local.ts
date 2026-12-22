@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * One-time local sign-in (internal/auth/local.go, DESIGN §28). Whoever can run the CLI on this root
+ * One-time local sign-in. Whoever can run the CLI on this root
  * already controls it, so the CLI may hand that person a browser session, as long as it can only be used
  * from this computer. A session therefore has every permission on purpose, and is not an identity anyone
  * else can see or manage.

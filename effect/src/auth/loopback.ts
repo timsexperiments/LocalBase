@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** Where a request comes from (internal/auth/loopback.go). */
+/** Where a request comes from. */
 import { type AuthRequest, header, ipIsLoopback } from "./web.ts"
 import { splitHostPort } from "../shared/address.ts"
 

@@ -1,10 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * chat_import_test.go, studio_boxes_test.go, form_restore_test.go, controls_test.go,
- * results_title_test.go, picture_edit_test.go, preview_site_test.go and read_failure_test.go:
- * what the pages promise beyond one handler.
- */
+/** What the pages promise beyond one handler. */
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
 import * as fs from "node:fs"
@@ -37,7 +33,7 @@ const scripts = () =>
 const all = (re: RegExp, s: string) => [...s.matchAll(re)]
 
 describe("chat import", () => {
-  test("TestChatOffersImportedModels", async () => {
+  test("offers imported chat models in chat", async () => {
     const l = await newTestLibrary()
     const variants = [
       variant({ id: "q4", artifacts: [artifact({ filename: "w.gguf", role: "weights", required: true })] })
@@ -74,7 +70,7 @@ describe("chat import", () => {
 })
 
 describe("templates", () => {
-  test("TestStudioBoxesStayOutOfFormRestore", () => {
+  test("keeps Studio boxes out of form restore", () => {
     const box = /<(?:textarea|input)\b[^>]*>/g
     const notTyped = /type="(?:hidden|radio|checkbox|file|range)"/
     let seen = 0
@@ -92,7 +88,7 @@ describe("templates", () => {
     for (const line of built) expect(line).toContain(`autocomplete: "off"`)
   })
 
-  test("TestTypedBoxesStayOutOfFormRestore", () => {
+  test("keeps typed boxes out of form restore", () => {
     const tag = /<(input|textarea)\b[^>]*>/g
     const notTyped = /type="?(hidden|checkbox|radio|file|submit|button|range|color)"?/
     const name = /(?:id|name)="([^"]*)"/
@@ -120,7 +116,7 @@ describe("templates", () => {
     expect(boxes).toBeGreaterThanOrEqual(30)
   })
 
-  test("TestControlsAtLeast16px", () => {
+  test("sizes controls at 16px or more", () => {
     const control = /<(input|textarea|select)\b[^>]*>/g
     const klass = /class="([^"]*)"/
     const small = /\btext-(xs|sm|\[(1[0-5]|[0-9])px\])\b/
@@ -143,7 +139,7 @@ describe("templates", () => {
     expect(checked).toBeGreaterThanOrEqual(20)
   })
 
-  test("TestInteractiveTextAtLeast16px", () => {
+  test("sizes interactive text at 16px or more", () => {
     const small = /\btext-(xs|sm|\[(1[0-5]|[0-9])px\]|\[0\.\d+rem\])\b/
     const tags = /<(a|button|summary|label)\b[^>]*class="([^"]*)"/g
     let checked = 0
@@ -166,7 +162,7 @@ describe("templates", () => {
     expect(checked).toBeGreaterThanOrEqual(50)
   })
 
-  test("TestResultsAreNamedApartFromTheirPage", () => {
+  test("names results apart from their page", () => {
     const headings = all(
       /eq \.Tab "(\w+)"\}\}<h2 id="results-title" class="sr-only">([^<]+)<\/h2>/g,
       template("lab.html")
@@ -182,7 +178,7 @@ describe("templates", () => {
 })
 
 describe("pages", () => {
-  test("TestGetSaysWhichCanEditPictures", async () => {
+  test("says which models can edit pictures", async () => {
     const u = await connectUI(undefined, () => answer(200, "{}"), "127.0.0.1:2273")
     const main = mainOf((await get(u, "/app/models/get?filter=images")).body)
     const rows = all(/<li class="model-row" id="cat-([^"]+)">[\s\S]*?<\/li>/g, main)
@@ -201,7 +197,7 @@ describe("pages", () => {
     expect(page).not.toContain(`<li class="badge">image-to-image</li>`)
   })
 
-  test("TestAVoicePreviewIsForThisSiteOnly", async () => {
+  test("plays a voice preview for this site only", async () => {
     for (const [site, want] of [
       ["same-origin", 200],
       ["none", 200],
@@ -224,7 +220,7 @@ describe("pages", () => {
     }
   })
 
-  test("TestPagesReportAFailedPeakRead", async () => {
+  test("says when memory figures couldn't be read", async () => {
     const u = await connectUI(undefined, () => answer(200, "{}"), "127.0.0.1:2273")
     const cat = u.ui.d.catalog
     const st = u.ui.d.store

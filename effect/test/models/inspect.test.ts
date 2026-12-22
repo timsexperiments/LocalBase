@@ -1,9 +1,5 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * internal/models: inspect_limits_test.go, inspect_pickle_test.go and the seeds of
- * inspect_fuzz_test.go (plus random bytes under the same name).
- */
 import { describe, expect, test } from "bun:test"
 import * as fs from "node:fs"
 import { join } from "node:path"
@@ -27,7 +23,7 @@ const splitHeader = (dir: string, name: string, kv: Readonly<Record<string, KV>>
   return path
 }
 
-describe("implausible splits are refused (TestImplausibleSplitsAreRefused)", () => {
+describe("implausible splits are refused", () => {
   const huge = { u64: 1_000_000_000_000 }
   test.each([
     ["huge count", "m-00001-of-00002.gguf", { "split.count": huge }, "split.count"],
@@ -64,7 +60,7 @@ describe("implausible splits are refused (TestImplausibleSplitsAreRefused)", () 
     }
   )
 
-  test("the problems read as Go's", () => {
+  test("each problem is described", () => {
     const dir = tempDir()
     expect(inspectFileSync(splitHeader(dir, "a.gguf", { "split.count": huge })).problem).toBe(
       "the header's split.count (1e+12) is not a plausible number of parts"
@@ -88,7 +84,7 @@ describe("implausible splits are refused (TestImplausibleSplitsAreRefused)", () 
   })
 })
 
-test("real split sets keep working, by header and by name alone (TestRealSplitsStillExpand)", () => {
+test("real split sets keep working, by header and by name alone", () => {
   let dir = tempDir()
   splitHeader(dir, "m-00001-of-00003.gguf", { "split.count": { u64: 3 }, "split.no": { u64: 0 } })
   splitHeader(dir, "m-00002-of-00003.gguf", { "split.count": { u64: 3 }, "split.no": { u64: 1 } })
@@ -141,7 +137,7 @@ test("an added shard keeps the source's place, without its URL", () => {
   )
 })
 
-test("the largest set a file may claim stays cheap to inspect (TestLargestAllowedSplit)", () => {
+test("the largest set a file may claim stays cheap to inspect", () => {
   const dir = tempDir()
   const name = `m-00001-of-${String(MAX_SPLIT_COUNT).padStart(5, "0")}.gguf`
   splitHeader(dir, name, { "split.count": { u64: MAX_SPLIT_COUNT } })
@@ -150,7 +146,7 @@ test("the largest set a file may claim stays cheap to inspect (TestLargestAllowe
   expect(inspected.missing.length).toBe(MAX_SPLIT_COUNT - 1)
 })
 
-test("a sidecar is read up to its limit, however large the file is (TestSidecarsAreReadWithinTheirLimit)", () => {
+test("a sidecar is read up to its limit, however large the file is", () => {
   const dir = tempDir()
   const path = join(dir, "config.json")
   fs.writeFileSync(path, "")
@@ -166,7 +162,7 @@ test("a sidecar is read up to its limit, however large the file is (TestSidecars
   expect(sidecarArchitecture(dir)).toBe("llama")
 })
 
-test("a nested header is refused, not merely unreadable (TestNestedHeaderIsRefused)", () => {
+test("a nested header is refused, not merely unreadable", () => {
   const path = join(tempDir(), "m.gguf")
   fs.writeFileSync(path, newGGUF(0, 1).str("k").put(u32(9), u32(9), u64(1)).bytes())
   expect(inspectFileSync(path).refused).toBe(true)
@@ -214,10 +210,10 @@ describe("pickles", () => {
     ["a pickle named in capitals", zipOf("archive/DATA.PKL")],
     // strings.EqualFold folds U+212A KELVIN SIGN to k.
     ["a pickle named with a Kelvin sign", zipOf("archive/data.p\u212Al")],
-    // Go lists from the end record's base: the header at the bare offset has no zip64 extra for
-    // its 0xFFFFFFFF size, so Go does not take it.
-    ["a zip whose bare offset holds a header Go refuses", rebased(false)]
-  ])("%s is refused whatever it is called (TestAPickleIsRefusedWhateverItIsCalled)", (_name, body) => {
+    // The listing is from the end record's base: the header at the bare offset has no zip64 extra
+    // for its 0xFFFFFFFF size, so it is not taken.
+    ["a zip whose bare offset holds a header that is refused", rebased(false)]
+  ])("%s is refused whatever it is called", (_name, body) => {
     const ff = inspectFileSync(named("pytorch_model.bin", body))
     expect(ff.refused).toBe(true)
   })
@@ -232,15 +228,15 @@ describe("pickles", () => {
     ["a zip whose directory lies about its count", zipOf("data.pkl").map((b, i, a) => (i === a.length - 12 ? 2 : b))],
     ["a zip with a pickle in a directory's name", zipOf("data.pkl/weights", "data.pkl/")],
     ["a zip with names that only start like a pickle", zipOf("data.pk", "data.pkls", "data.p\u212A")],
-    // The header at the bare offset carries its size in a zip64 extra, so Go lists from there.
-    ["a zip whose bare offset holds a header Go takes", rebased(true)],
+    // The header at the bare offset carries its size in a zip64 extra, so the listing is from there.
+    ["a zip whose bare offset holds a header that is taken", rebased(true)],
     ["text", bytes('{"a":1}')]
-  ])("%s is not refused (TestFilesThatAreNotPicklesAreNotRefused)", (_name, body) => {
+  ])("%s is not refused", (_name, body) => {
     const ff = inspectFileSync(named("model.bin", body))
     expect(ff.refused).toBe(false)
   })
 
-  test("a refused pickle says why (TestARefusedPickleSaysWhy)", () => {
+  test("a refused pickle says why", () => {
     expect(inspectFileSync(named("pytorch_model.bin", bytes("\x80\x02}q\x00."))).problem).toBe(
       "it is a pickle, which runs code when something loads it"
     )

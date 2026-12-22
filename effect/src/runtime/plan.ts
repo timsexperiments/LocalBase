@@ -1,13 +1,12 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * The llama-server launch plan (internal/runtime/plan.go): context, parallel slots, KV cache type,
- * the admission demand, the argv and the context budget a /v1/models entry explains. Pure: the
- * GGUF geometry is read by the caller.
+ * The llama-server launch plan: context, parallel slots, KV cache type, admission demand, arguments
+ * and the context budget a /v1/models entry explains. Pure: the caller reads the GGUF geometry.
  */
 import { join } from "node:path"
 import { type Spec, isDecision, isEmbedding, primary, projector, totalArtifactBytes } from "../catalog/spec.ts"
-import { usesReferenceMeasurements } from "../catalog/former.ts"
+import { usesReferenceMeasurements } from "../catalog/spec.ts"
 import { type Geometry, kvCacheBytes, readGeometrySync } from "../gguf/gguf.ts"
 import {
   contextPerSequence,
@@ -32,10 +31,7 @@ export const MIN_CONTEXT_PER_SLOT = 2048
 const RESERVED_RUNTIME_GB = 2
 const CONTEXT_GB_PER_8K = 0.5
 const PARALLEL_SLOT_OVERHEAD_GB = 0.5
-/**
- * A decision model's per-slot context cap: the whole prompt is one micro-batch, so compute grows
- * with it (#353).
- */
+/** A decision model's per-slot context cap: the whole prompt is one micro-batch, so compute grows with it. */
 export const DECISION_CONTEXT_TOKENS = 8192
 export const PROMPT_CACHE_RAM_MIB = 2048
 export const DEFAULT_KV_CACHE_TYPE = "q8_0"
@@ -47,7 +43,7 @@ export interface Parallel {
   contextPerSlot: number
 }
 
-/** AllocateParallel (TS allocateParallelSlots). kvGB, when given, is the KV cache in GiB for s slots. */
+/** `kvGB`, when given, is the KV cache in GiB for s slots. */
 export const allocateParallel = (
   setting: string,
   memoryGB: number,
@@ -79,7 +75,7 @@ export const allocateParallel = (
   return { slots, isAuto: true, contextPerSlot: Math.trunc(ctx / slots) }
 }
 
-/** JS parseFloat's numeric prefix, as Go's leadingNumber keeps it: digits and one dot. */
+/** The leading digits of a model size such as "3.5B", with at most one dot. */
 const leadingNumber = (s: string): string => {
   let end = 0
   let dot = false
@@ -94,10 +90,8 @@ const leadingNumber = (s: string): string => {
   return s.slice(0, end)
 }
 
-/** Go's strconv.ParseFloat of a leadingNumber result. */
 const parseLeading = (s: string): number | undefined => (s === "" || s === "." ? undefined : Number(s))
 
-/** RecommendedContext (TS calculateMaxSafeContextSize). */
 export const recommendedContext = (spec: Spec | undefined, memoryGB: number): number => {
   if (spec === undefined) return memoryGB >= 32 ? 32768 : 8192
   const p = parseLeading(leadingNumber(spec.size))
@@ -124,7 +118,7 @@ export const cpuContextCeiling = (memoryGB: number): number =>
 /** The automatic slot count where only the CPU can run a model. */
 export const cpuSlots = (memoryGB: number): number => (memoryGB <= 16 ? 1 : memoryGB <= 32 ? 2 : MAX_PARALLEL_SLOTS)
 
-/** The `context_budget` object in /v1/models (Go's JSON names). */
+/** The `context_budget` object in /v1/models. */
 export interface ContextBudget {
   mode: string
   configured_ceiling: number
@@ -157,7 +151,7 @@ export interface LLMPlan {
   demand: Demand
   budget: ContextBudget
   launch: LLMLaunch
-  /** The CPU/GPU split resolved for this load (DESIGN §20), undefined without placement planning. */
+  /** The CPU/GPU split resolved for this load; undefined without placement planning. */
   placement: Placement | undefined
   /** When the placement was resolved (epoch ms), 0 without one. */
   placedAt: number
@@ -192,14 +186,12 @@ export interface PlanInput {
   readonly artifactBytes?: number | undefined
 }
 
-/** Go's thousands separators. */
 export const fmtInt = (n: number): string => {
   let s = String(n)
   for (let i = s.length - 3; i > 0; i -= 3) s = s.slice(0, i) + "," + s.slice(i)
   return s
 }
 
-/** PlanLLM (TS resolveConfiguredLlmLaunchPlan + resolveLlmLaunchPlan). */
 export const planLLM = (input: PlanInput): LLMPlan | RuntimeError => {
   const spec = input.spec
   const cfg = input.config
@@ -366,7 +358,6 @@ export const planLLM = (input: PlanInput): LLMPlan | RuntimeError => {
   }
 }
 
-/** The llama-server argv (TS buildLlamaServerArgs). */
 export const planArgs = (p: LLMPlan, darwinArm64: boolean): Array<string> => {
   const a = [
     "-m",
@@ -397,7 +388,7 @@ export const planArgs = (p: LLMPlan, darwinArm64: boolean): Array<string> => {
   }
   a.push("--cache-type-k", p.kvType, "--cache-type-v", p.kvType, "--cache-ram", String(p.promptCacheMiB))
   if (!p.embedding && !p.decision) a.push("--cache-reuse", "256")
-  if (p.placement !== undefined) a.push(...p.placement.args) // --n-cpu-moe / -ngl (DESIGN §20)
+  if (p.placement !== undefined) a.push(...p.placement.args) // --n-cpu-moe / -ngl
   if (p.logPlacement) a.push("-lv", "4") // the startup check reads lines printed only from this level
   return a
 }

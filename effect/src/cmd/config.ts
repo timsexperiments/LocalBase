@@ -1,8 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * `config validate|plan|apply|show` (cmd/localbase/config.go): the declarative TOML document (TS
- * domains/config/commands/config.ts). None of them initializes a root: plan and show read the
+ * `config validate|plan|apply|show`: the declarative TOML document. None of them initializes a root: plan and show read the
  * database read-only, and apply creates the root only when it saves.
  */
 import { Effect, Result } from "effect"
@@ -12,7 +11,8 @@ import { unfinishedWrite } from "../backup/secrets.ts"
 import type { Catalog } from "../catalog/catalog.ts"
 import { loadRoot } from "../catalog/feed.ts"
 import { type Ctx, inputf, type Option } from "../cli/cli.ts"
-import { errorText, Lines } from "../cli/printable.ts"
+import { Lines } from "../cli/printable.ts"
+import { errorText } from "../shared/errors.ts"
 import {
   defaultConfig,
   InvalidError,
@@ -104,7 +104,7 @@ const readDocument = (c: Ctx, dir: string) =>
     return { desired: desired.success, cat }
   })
 
-/** Go's invalid-configuration message, naming how to recreate the database. */
+/** The invalid-configuration message, naming how to recreate the database. */
 export const invalidConfiguration = (dir: string, detail: string): CommandError =>
   commandError(
     `Invalid LocalBase configuration in ${dir}/local-base.db: ${detail}. Repair the invalid row or run "local-base reset --root ${dir} --yes" to recreate the database.`
@@ -154,7 +154,6 @@ const printPlan = (c: Ctx, p: Plan): void => {
   }
 }
 
-/** A plan as Go's struct marshals it. */
 const planJSON = (p: Plan) =>
   struct({
     changed: p.changed,

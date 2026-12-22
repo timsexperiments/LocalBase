@@ -1,14 +1,12 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * A stored event re-redacted for a diagnostics bundle (internal/obs/diagnostics.go, TS
- * redactLogEventForDiagnostics).
+ * A stored event re-redacted for a diagnostics bundle.
  *
  * A bundle exists to be shared, so it doesn't say who it came from: request ids, HTTP and trace
  * details are dropped, text is redacted again, identifiers that needed redaction fall back to fixed
  * names, and attributes that name a person, what they called a key or where they keep their files
- * go. A home directory or an address anywhere in the text is replaced. The result keeps the TS key
- * order.
+ * go. A home directory or an address anywhere in the text is replaced.
  */
 import { Data, Result } from "effect"
 import { parse, type JsonParseError } from "../jsjson/jsjson.ts"
@@ -33,10 +31,9 @@ const withoutIdentity = (s: string): string => s.replace(homeDirRe, "$1/<someone
 
 type Obj = Record<string, unknown>
 
-/** An own property, or null where Go's jsjson.Object has none. */
+/** An own property, or null. */
 const get = (o: Obj, k: string): unknown => (Object.hasOwn(o, k) ? o[k] : null)
 
-/** Not an object: what DiagnosticsEvent refuses. */
 export class NotAnEventError extends Data.TaggedError("NotAnEventError")<{}> {
   override get message() {
     return "not an event"

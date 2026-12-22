@@ -1,9 +1,5 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * web_test.go, csrf_test.go, theme_test.go, choice_test.go, localsignin_csp_test.go,
- * signin_stylesheet_test.go and welcome_test.go's tests of pure functions and simple pages.
- */
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
 import { createHash } from "node:crypto"
@@ -13,15 +9,9 @@ import type { Principal } from "../../src/auth/auth.ts"
 import { Browser } from "../../src/auth/browser.ts"
 import * as Store from "../../src/store/store.ts"
 import { STATIC_FILES, TEMPLATE_FILES } from "../../src/web/assets.ts"
-import {
-  CSRF_COOKIE,
-  CSRF_HEADER,
-  PAGES,
-  staticFile,
-  stylesheetURL,
-  themeColor,
-  versionOf
-} from "../../src/web/core.ts"
+import { PAGES } from "../../src/web/core.ts"
+import { CSRF_COOKIE, CSRF_HEADER } from "../../src/web/csrf.ts"
+import { staticFile, stylesheetURL, themeColor, versionOf } from "../../src/web/assets.ts"
 import * as F from "../../src/web/funcs.ts"
 import type { CatalogRow } from "../../src/web/models.ts"
 import { task } from "../../src/web/models.ts"
@@ -58,11 +48,11 @@ describe("assets", () => {
     for (const f of files) expect(TEMPLATE_FILES[f]).toBe(fs.readFileSync(join(WEB, "templates", f), "utf8"))
   })
 
-  test("TestVendorPins", () => {
+  test("ships the vendored files its pins name", () => {
     const pins = new TextDecoder().decode(staticFile("vendor/PINS"))
     let checked = 0
     for (const line of pins.split("\n")) {
-      const f = F.fields(line)
+      const f = F.words(line)
       if (f.length < 2 || (f[0] ?? "").startsWith("#")) continue
       const b = staticFile("vendor/" + f[0])
       expect(b).toBeDefined()
@@ -76,15 +66,15 @@ describe("assets", () => {
     expect(checked).toBeGreaterThan(0)
   })
 
-  test("TestTemplatesParse", () => {
+  test("parses each page's templates when first used", () => {
     const web = plainUI()
     expect(web.ui.pages.size).toBe(0)
     expect(web.ui.page("missing")).toBeUndefined()
     const chat = web.ui.page("chat")
-    expect(chat?.lookup("layout")).toBe(true)
+    expect(chat?.has("layout")).toBe(true)
     expect(web.ui.page("chat")).toBe(chat)
     expect(web.ui.pages.size).toBe(1)
-    for (const name of PAGES) expect(web.ui.page(name)?.lookup("layout")).toBe(true)
+    for (const name of PAGES) expect(web.ui.page(name)?.has("layout")).toBe(true)
     expect(web.ui.pages.size).toBe(PAGES.length)
   })
 
@@ -100,7 +90,7 @@ describe("assets", () => {
 })
 
 describe("theme", () => {
-  test("TestThemeIsOneFile", () => {
+  test("keeps colors in the theme file", () => {
     const hex = /#[0-9a-fA-F]{6}\b|#[0-9a-fA-F]{3}\b/
     const fn = /\brgba?\(|\bhsla?\(|\boklch\(/
     const six = /#[0-9a-fA-F]{6}\b/
@@ -115,13 +105,13 @@ describe("theme", () => {
       check(join(WEB, "static/js", f), six)
   })
 
-  test("TestThemeColorComesFromTheTheme", () => {
+  test("takes the browser bar color from the theme", () => {
     expect(themeColor("light")).not.toBe("")
     expect(themeColor("dark")).not.toBe("")
     expect(themeColor("light")).not.toBe(themeColor("dark"))
   })
 
-  test("TestGaugeSegments", () => {
+  test("draws the memory gauge", () => {
     const count = (s: ReadonlyArray<F.GaugeSegment>, kind: string) => s.filter((x) => x.Kind === kind).length
     const gb = F.GIB
     const s = F.gaugeSegments(37 * gb, 3 * gb, 64 * gb)
@@ -160,7 +150,7 @@ describe("theme", () => {
     expect(count(F.gaugeSegments(64 * gb, 0, 64 * gb), "free")).toBe(0)
   })
 
-  test("TestComputerName", () => {
+  test("names this computer", () => {
     const before = process.env.LOCALBASE_COMPUTER_NAME
     process.env.LOCALBASE_COMPUTER_NAME = "Mac Studio"
     try {
@@ -172,61 +162,37 @@ describe("theme", () => {
   })
 })
 
-describe("choice", () => {
-  test("TestChoiceGolden", () => {
-    interface Golden {
-      Sets: Array<{
-        Name: string
-        Choices: Array<{ Path: string; SizeBytes: number; Quant: string | null; Fit: { Verdict: string } | null }>
-        Recommended: string | null
-        Ordered: Array<string> | null
-      }>
-      Quants: Array<{ Quant: string | null; Low: boolean }>
-      Models: Array<{
-        ID: string
-        Catalog: { Name: string; DisplayName: string; Source: string; QualificationState: string; Trust: string }
-      }>
-      Matches: Array<{ Repo: string; Match: string | null }>
+describe("choosing a download", () => {
+  interface Recorded {
+    sets: Array<{ name: string; choices: Array<F.DownloadChoice>; recommended: string; ordered: Array<string> }>
+    quants: Array<{ quant?: string; low: boolean }>
+    models: Array<F.CatalogIdentity>
+    matches: Array<{ repo: string; match: string }>
+  }
+  const recorded = JSON.parse(fs.readFileSync(join(import.meta.dir, "testdata/choice.json"), "utf8")) as Recorded
+
+  test("recommends and orders each recorded repository's files", () => {
+    for (const { name, choices, recommended, ordered } of recorded.sets) {
+      const best = F.recommendedChoice(choices)
+      expect([name, choices[best]?.path ?? ""]).toEqual([name, recommended])
+      expect([name, F.orderedChoices(choices).map((i) => choices[i]?.path)]).toEqual([name, ordered])
     }
-    // Go's json.Unmarshal matches field names case-insensitively.
-    const fold = (v: unknown): unknown => {
-      if (Array.isArray(v)) return v.map(fold)
-      if (typeof v === "object" && v !== null)
-        return Object.fromEntries(
-          Object.entries(v).map(([k, x]) => [k === "id" ? "ID" : k[0]!.toUpperCase() + k.slice(1), fold(x)])
-        )
-      return v
-    }
-    const g = fold(JSON.parse(fs.readFileSync(join(WEB, "testdata/choice.json"), "utf8"))) as Golden
-    for (const s of g.Sets) {
-      const choices: Array<F.DownloadChoice> = s.Choices.map((c) => ({
-        path: c.Path,
-        sizeBytes: c.SizeBytes,
-        quant: c.Quant ?? undefined,
-        verdict: c.Fit?.Verdict ?? ""
-      }))
-      const rec = F.recommendedChoice(choices)
-      expect([s.Name, rec >= 0 ? choices[rec]?.path : ""]).toEqual([s.Name, s.Recommended ?? ""])
-      expect([s.Name, F.orderedChoices(choices).map((i) => choices[i]?.path)]).toEqual([s.Name, s.Ordered ?? []])
-    }
-    for (const q of g.Quants) expect([q.Quant, F.lowQualityQuant(q.Quant ?? undefined)]).toEqual([q.Quant, q.Low])
-    const models: Array<F.CatalogIdentity> = g.Models.map((m) => ({
-      id: m.ID,
-      name: m.Catalog.Name ?? "",
-      displayName: m.Catalog.DisplayName ?? "",
-      source: m.Catalog.Source ?? "",
-      qualificationState: m.Catalog.QualificationState ?? "",
-      trust: m.Catalog.Trust ?? ""
-    }))
-    for (const m of g.Matches) {
-      const i = F.qualifiedCatalogMatch(m.Repo, models)
-      expect([m.Repo, i >= 0 ? models[i]?.id : ""]).toEqual([m.Repo, m.Match ?? ""])
+  })
+
+  test("knows which quantizations are very low-bit", () => {
+    for (const { quant, low } of recorded.quants) expect([quant, F.lowQualityQuant(quant)]).toEqual([quant, low])
+  })
+
+  test("matches a repository to its qualified catalog model", () => {
+    for (const { repo, match } of recorded.matches) {
+      const i = F.qualifiedCatalogMatch(repo, recorded.models)
+      expect([repo, recorded.models[i]?.ID ?? ""]).toEqual([repo, match])
     }
   })
 })
 
 describe("sign-in pages", () => {
-  test("TestLocalSignInPagesCSP", async () => {
+  test("allows only the sign-in script on sign-in pages", async () => {
     const u = plainUI({ noAuth: true }).ui
     const req = (url: string, host = "127.0.0.1") => ({ method: "GET", url, host, headers: new Headers() })
     const pages: Record<string, () => Response> = {
@@ -250,7 +216,7 @@ describe("sign-in pages", () => {
     }
   })
 
-  test("TestAuthSignInPagesLinkTheUIsStylesheet", async () => {
+  test("gives auth's sign-in pages the UI's style sheet", async () => {
     const dir = tempDir()
     const st = await Effect.runPromise(Store.open(join(dir, "local-base.db")))
     const b = new Browser(st, dir, undefined)
@@ -260,7 +226,7 @@ describe("sign-in pages", () => {
     expect(body).toContain(`<link rel="stylesheet" href="/app/assets/app.css?v=${versionOf("app.css")}">`)
   })
 
-  test("TestStylesheetURLIsWhatTheUIsPagesLink", async () => {
+  test("links the same style sheet from every page", async () => {
     const w = await get(plainUI({ noAuth: true }), "/app/chat")
     const m = /<link rel="stylesheet" href="([^"]+)">/.exec(w.body)
     expect(m).not.toBeNull()
@@ -271,7 +237,7 @@ describe("sign-in pages", () => {
 })
 
 describe("csrf", () => {
-  test("TestCSRF", async () => {
+  test("accepts a post only with this session's token", async () => {
     const p: Principal = { kind: "browser-session", id: "u", name: "", permissions: ["models:read", "models:manage"] }
     const sent: Array<Record<string, unknown>> = []
     const call: APICall = (_p, method, path, _ct, body) => {
@@ -287,7 +253,7 @@ describe("csrf", () => {
     expect(cookie).toContain("HttpOnly")
     expect(cookie).toContain("SameSite=Strict")
     expect(cookie).toContain("Path=/app")
-    expect(page.body).toContain(`"X-CSRF-Token": "${web.ui.csrfFor(session)}"`)
+    expect(page.body).toContain(`"X-CSRF-Token": "${web.ui.csrf.tokenFor(session)}"`)
 
     const send = (edit: (h: Headers) => void) =>
       post(
@@ -299,7 +265,7 @@ describe("csrf", () => {
           edit: (h) => {
             h.set("Sec-Fetch-Site", "same-origin")
             h.set("Cookie", `${CSRF_COOKIE}=${session}`)
-            h.set(CSRF_HEADER, web.ui.csrfFor(session))
+            h.set(CSRF_HEADER, web.ui.csrf.tokenFor(session))
             edit(h)
           }
         }
@@ -315,7 +281,9 @@ describe("csrf", () => {
       })
     ).toBe(403)
     expect(await send((h) => h.delete(CSRF_HEADER))).toBe(403)
-    expect(await send((h) => h.set(CSRF_HEADER, web.ui.csrfFor("another-session-0123456789abcdefghij")))).toBe(403)
+    expect(await send((h) => h.set(CSRF_HEADER, web.ui.csrf.tokenFor("another-session-0123456789abcdefghij")))).toBe(
+      403
+    )
     expect(sent.length).toBe(1)
   })
 })
@@ -336,7 +304,7 @@ const row = (r: Partial<CatalogRow> & { ID: string }): CatalogRow => ({
 })
 
 describe("welcome", () => {
-  test("TestInstallWords", () => {
+  test("says what a download is doing", () => {
     for (const [detail, want] of Object.entries({
       "download-progress": "Downloading.",
       "verification-completed": "Checking each file as it arrives.",
@@ -346,7 +314,7 @@ describe("welcome", () => {
       expect(installWords(detail)).toBe(want)
   })
 
-  test("TestInstallPace", () => {
+  test("estimates time left from the measured speed", () => {
     const p = new Map<string, { at: number; bytes: number }>()
     const start = 1_000_000
     const unknown = "How long this takes depends on your connection."
@@ -357,7 +325,7 @@ describe("welcome", () => {
     expect(paceLeft(p, "slow", start + 30_000, 1_000_000, 3_000_000_000)).toBe(unknown)
   })
 
-  test("TestInstallFailureSaysWhy", () => {
+  test("says why a download stopped", () => {
     const generic = "Installation failed. Check storage, network access, and catalog verification."
     expect(installFailure(generic, 3_000_000_000, 1_000_000_000)).toContain("enough disk space")
     expect(installFailure(generic, 3_000_000_000, 9_000_000_000)).toContain("usually the connection")
@@ -366,7 +334,7 @@ describe("welcome", () => {
     )
   })
 
-  test("TestChooseFromPicksTheSmallest", () => {
+  test("picks the smallest model that fits", () => {
     const rows = [
       row({ ID: "big", DownloadBytes: 20_000_000_000, Fit: "fits" }),
       row({ ID: "huge", DownloadBytes: 1_000_000_000, Fit: "wont-fit" }),
@@ -398,7 +366,7 @@ describe("welcome", () => {
     expect(picked(chooseFrom([...maybe, ...here], 100_000_000_000))).toBe("here")
   })
 
-  test("TestMemoryRowsSumToTotal", () => {
+  test("shows memory figures that add up", () => {
     const gb = F.GIB
     for (const [total, available, models] of [
       [64 * gb, 30 * gb, 4 * gb + gb / 2],
@@ -417,7 +385,7 @@ describe("welcome", () => {
     }
   })
 
-  test("TestStripAdvice", () => {
+  test("advises only when memory is short", () => {
     for (const p of ["critical", "constrained"]) {
       expect(F.stripAdvice(p, true)).toBe("")
       const a = F.stripAdvice(p, false)
@@ -427,24 +395,23 @@ describe("welcome", () => {
     expect(F.stripAdvice("", false)).toBe("")
   })
 
-  test("TestPersonKey", () => {
+  test("names a person's storage without saying who they are", () => {
     const a: Principal = { kind: "browser-session", id: "alice@example.com", name: "", permissions: [] }
     const b: Principal = { kind: "browser-session", id: "bob@example.com", name: "", permissions: [] }
     expect(F.personKey(a)).not.toBe("")
     expect(F.personKey(a)).toBe(F.personKey({ ...a }))
     expect(F.personKey(a)).not.toBe(F.personKey(b))
     expect(F.personKey(a)).not.toContain("alice")
-    expect(F.personKey(undefined)).toBe("")
   })
 
-  test("TestNotFoundPage", async () => {
+  test("has a not-found page", async () => {
     const w = await get(plainUI({ noAuth: true }), "/app/nope")
     expect(w.status).toBe(404)
     expect(w.body).toContain("This page isn’t here")
     expect(w.body).toContain(`href="/app"`)
   })
 
-  test("TestNoAccessPage", async () => {
+  test("tells someone with no permissions", async () => {
     const cat = await catalog()
     const p: Principal = { kind: "browser-session", id: "u", name: "someone@example.com", permissions: [] }
     const web = plainUI({ ...signedIn(p), catalog: cat })
@@ -463,7 +430,7 @@ describe("welcome", () => {
     }
   })
 
-  test("TestSignedOutPage", async () => {
+  test("says a person is signed out", async () => {
     const none = () => Effect.succeed(undefined)
     const w = await get(plainUI({ signInEnabled: true, principal: none }), "/app?signedout=1")
     expect(w.status).toBe(200)
@@ -473,7 +440,7 @@ describe("welcome", () => {
     expect(local.body).not.toContain("switch=1")
   })
 
-  test("TestSignInFailedPage", async () => {
+  test("says sign-in failed", async () => {
     const w = await get(
       plainUI({ signInEnabled: true, principal: () => Effect.succeed(undefined) }),
       "/app?signin=failed"
@@ -483,7 +450,7 @@ describe("welcome", () => {
     expect(w.body).toContain(`href="/app/login"`)
   })
 
-  test("TestHomeLeadsToFirstRun", async () => {
+  test("leads to first run when there is no chat model", async () => {
     const cat = await catalog()
     const ui = plainUI({ noAuth: true, catalog: cat })
     for (const path of ["/app", "/app/"]) expect((await get(ui, path)).headers.get("Location")).toBe("/app/welcome")

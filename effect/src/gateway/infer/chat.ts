@@ -1,16 +1,15 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * POST /v1/chat/completions, /v1/embeddings and /v1/systemone (internal/gateway/infer/chat.go): the
- * request checks, then admission on the LLM runtime and the relay. The lease is held until the
- * answer is relayed: for a stream, until the stream ends.
+ * POST /v1/chat/completions, /v1/embeddings and /v1/systemone: the request checks, then admission
+ * on the LLM runtime and the relay. The lease is held until the answer is relayed.
  */
 import { translateDecisions, base64Embeddings } from "./decisions.ts"
 import { asChat, type ToolNames } from "./responses.ts"
 import { Config, Effect, Result, Scope } from "effect"
 import { isDecision, isEmbedding, type Spec } from "../../catalog/spec.ts"
 import { contextPerSequence } from "../../memory/estimate.ts"
-import { marshalSorted } from "../../obs/json.ts"
+import { isObject } from "../../shared/guards.ts"
 import { prepare } from "../../structuredoutput/schema.ts"
 import type { JsonObject } from "../../structuredoutput/json.ts"
 import * as ApiError from "../httpx/errors.ts"
@@ -19,21 +18,10 @@ import { readJSON } from "../httpx/json.ts"
 import { CurrentRequestId, type Handler, leased } from "./handler.ts"
 import { type InferKind, relay, runtimeError } from "./relay.ts"
 import { Inference, logAdmissionRejection } from "./telemetry.ts"
-import {
-  get,
-  trimWhitespace,
-  has,
-  isObj,
-  number,
-  type Obj,
-  trimFloat,
-  validateChat,
-  validateDecision,
-  validateEmbeddings
-} from "./validate.ts"
+import { get, has, number, type Obj, validateChat, validateDecision, validateEmbeddings } from "./validate.ts"
 
 /**
- * DefaultMaxTokens applies when a chat request sets neither max_tokens nor max_completion_tokens;
+ * Applies when a chat request sets neither max_tokens nor max_completion_tokens;
  * a positive LOCALBASE_DEFAULT_MAX_TOKENS overrides it.
  */
 export const defaultMaxTokens: Effect.Effect<number> = Config.String("LOCALBASE_DEFAULT_MAX_TOKENS").pipe(
@@ -45,7 +33,7 @@ export const defaultMaxTokens: Effect.Effect<number> = Config.String("LOCALBASE_
   Effect.orElseSucceed(() => 4096)
 )
 
-/** toolParam names the first field that asks for tool calling, or "". */
+/** Names the first field that asks for tool calling, or "". */
 export const toolParam = (req: Obj): string => {
   const tools = get(req, "tools")
   if (Array.isArray(tools) && tools.length > 0) return "tools"
@@ -55,7 +43,7 @@ export const toolParam = (req: Obj): string => {
   if (has(req, "function_call") && req["function_call"] !== "none") return "function_call"
   const msgs = get(req, "messages")
   for (const [i, m] of (Array.isArray(msgs) ? msgs : []).entries()) {
-    const msg = isObj(m) ? m : undefined
+    const msg = isObject(m) ? m : undefined
     if (get(msg, "role") === "tool") return `messages[${i}]`
     const calls = get(msg, "tool_calls")
     if (Array.isArray(calls) && calls.length > 0 && get(msg, "role") === "assistant") return `messages[${i}].tool_calls`
@@ -66,7 +54,7 @@ export const toolParam = (req: Obj): string => {
 const DATA_KEYWORDS = ["enum", "const", "default", "examples"]
 const SCHEMA_MAP_KEYWORDS = ["properties", "patternProperties", "$defs", "definitions", "dependentSchemas"]
 
-/** anchorPattern wraps an unanchored pattern in ^...$. */
+/** Wraps an unanchored pattern in ^...$. */
 export const anchorPattern = (p: string): string => {
   const start = p.startsWith("^")
   const end = p.endsWith("$") && !p.endsWith("\\$")
@@ -78,18 +66,18 @@ export const anchorPattern = (p: string): string => {
 }
 
 /**
- * anchorPatterns wraps unanchored `pattern` strings in ^...$; llama.cpp rejects unanchored ones
+ * Anchors every `pattern` string: llama.cpp rejects unanchored ones
  * while JSON Schema treats patterns as unanchored.
  */
 export const anchorPatterns = (v: unknown): unknown => {
   if (Array.isArray(v)) return v.map(anchorPatterns)
-  if (!isObj(v)) return v
+  if (!isObject(v)) return v
   const out: Obj = {}
   for (const [k, e] of Object.entries(v)) {
     let value: unknown
     if (k === "pattern") value = typeof e === "string" ? anchorPattern(e) : anchorPatterns(e)
     else if (DATA_KEYWORDS.includes(k)) value = e
-    else if (SCHEMA_MAP_KEYWORDS.includes(k) && isObj(e)) {
+    else if (SCHEMA_MAP_KEYWORDS.includes(k) && isObject(e)) {
       const inner: Obj = {}
       for (const [name, schema] of Object.entries(e)) define(inner, name, anchorPatterns(schema))
       value = inner
@@ -104,7 +92,7 @@ const define = (o: Obj, k: string, v: unknown) =>
   Object.defineProperty(o, k, { value: v, enumerable: true, writable: true, configurable: true })
 
 /**
- * prepareChat removes no-op tool fields, anchors tool schema patterns for llama.cpp's grammar
+ * Removes no-op tool fields, anchors tool schema patterns for llama.cpp's grammar
  * converter, and turns a named tool_choice into "required" over that one tool.
  */
 export const prepareChat = (req: Obj): void => {
@@ -118,7 +106,7 @@ export const prepareChat = (req: Obj): void => {
   const msgs = get(req, "messages")
   if (Array.isArray(msgs)) {
     for (const m of msgs) {
-      if (isObj(m) && m["role"] === "assistant") {
+      if (isObject(m) && m["role"] === "assistant") {
         const calls = get(m, "tool_calls")
         if (Array.isArray(calls) && calls.length === 0) delete m["tool_calls"]
       }
@@ -127,13 +115,13 @@ export const prepareChat = (req: Obj): void => {
   const raw = get(req, "tools")
   const tools = Array.isArray(raw) ? raw : []
   for (const t of tools) {
-    const fn = isObj(t) ? t["function"] : undefined
-    if (isObj(fn) && has(fn, "parameters")) fn["parameters"] = anchorPatterns(fn["parameters"])
+    const fn = isObject(t) ? t["function"] : undefined
+    if (isObject(fn) && has(fn, "parameters")) fn["parameters"] = anchorPatterns(fn["parameters"])
   }
   const tc = get(req, "tool_choice")
-  if (isObj(tc)) {
+  if (isObject(tc)) {
     const name = (tc["function"] as Obj)["name"] // validated: an object with a name
-    const selected = tools.filter((t) => isObj(t) && isObj(t["function"]) && t["function"]["name"] === name)
+    const selected = tools.filter((t) => isObject(t) && isObject(t["function"]) && t["function"]["name"] === name)
     req["tools"] = selected.length > 0 ? selected : null
     req["tool_choice"] = "required"
   }
@@ -156,7 +144,7 @@ interface InferLLMOpts {
   readonly prepareMs?: number | undefined
 }
 
-/** inferLLM admits the request on the LLM runtime, finishes the body, and relays the backend response. */
+/** Admits the request on the LLM runtime, finishes the body, and relays the backend response. */
 const inferLLM = (
   h: Handler,
   model: string,
@@ -188,7 +176,7 @@ const inferLLM = (
         yield* finish({ spec: lease.spec, ctxSize: lease.plan.ctxSize, slots: lease.plan.parallel.slots })
       }
       req["model"] = lease.modelId
-      const body = marshalSorted(req)
+      const body = JSON.stringify(req)
       const t = new Inference({
         modality: "llm",
         modelId: lease.modelId,
@@ -330,21 +318,19 @@ export const embeddings = (h: Handler) =>
     }
     const dims = spec !== undefined && isEmbedding(spec) ? spec.llmRuntime?.dimensions : undefined
     if (dims !== undefined && dims !== null && has(req, "dimensions")) {
-      const d = isObj(dims) ? dims : {}
-      const fold = (name: string) => {
-        // json.Unmarshal into struct{ Minimum, Maximum float64 }: names match case-insensitively.
-        let v = 0
-        for (const [k, x] of Object.entries(d)) if (k.toLowerCase() === name && typeof x === "number") v = x
-        return v
+      const d = isObject(dims) ? dims : {}
+      const bound = (name: string) => {
+        const x = d[name]
+        return typeof x === "number" ? x : 0
       }
-      const min = fold("minimum")
-      const max = fold("maximum")
+      const min = bound("minimum")
+      const max = bound("maximum")
       const n = number(req["dimensions"]) ?? 0
       if (n < min || n > max) {
         const msg =
           min === max
-            ? `Model '${model}' supports ${trimFloat(min)} dimensions.`
-            : `Model '${model}' supports dimensions from ${trimFloat(min)} through ${trimFloat(max)}.`
+            ? `Model '${model}' supports ${min} dimensions.`
+            : `Model '${model}' supports dimensions from ${min} through ${max}.`
         return yield* ApiError.badRequest(msg)
       }
     }
@@ -382,7 +368,7 @@ export const systemone = (h: Handler, decisions = false) =>
     for (const [id, q] of Object.entries(req["questions"] as Obj)) {
       const qm = q as Obj // validated: objects
       const ins = get(qm, "instructions")
-      if (!has(qm, "instructions") || (typeof ins === "string" && trimWhitespace(ins) === "")) qm["instructions"] = id
+      if (!has(qm, "instructions") || (typeof ins === "string" && ins.trim() === "")) qm["instructions"] = id
     }
     return yield* inferLLM(h, model, req, { path: "/v1/systemone", kind: "decision", project: translated?.project })
   })

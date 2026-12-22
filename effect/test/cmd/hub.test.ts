@@ -1,6 +1,5 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// cmd/localbase: hub_search_read_only_test.go.
 import { Database } from "bun:sqlite"
 import { describe, expect, test } from "bun:test"
 import { createHash } from "node:crypto"
@@ -11,10 +10,10 @@ import { runApp, sandbox } from "./harness.ts"
 
 const box = sandbox()
 
-describe("hub_search_read_only_test.go", () => {
+describe("hub search read only", () => {
   // models search reads the saved Hugging Face token without writing: no migration, no change to the
   // database, and no line saying it read a copy.
-  test("TestModelsSearchReadsTheTokenWithoutWriting", async () => {
+  test("models search reads the token without writing", async () => {
     const auths: Array<string> = []
     const hub = Bun.serve({
       hostname: "127.0.0.1",
@@ -77,8 +76,7 @@ describe("hub_search_read_only_test.go", () => {
   }, 60_000)
 })
 
-// Not a Go test: what `models search --limit` says for inputs strconv.ParseFloat reads, checked
-// against hubcmd.go's switch run on darwin/arm64.
+// What `models search --limit` says for each spelling of a number.
 describe("models search --limit", () => {
   const nan = "limit: Invalid input: expected number, received NaN"
   const int = "limit: Invalid input: expected int, received number"

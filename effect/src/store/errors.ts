@@ -1,16 +1,16 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** The store's typed failures (internal/store's errors, busy.go, read_error.go). */
+/** The store's typed failures. */
 import { Data } from "effect"
 import { SQLITE_BUSY, SQLITE_LOCKED, sqliteCode, sqliteMessage } from "./sqlite.ts"
 
-/** A failure of the store's own, with Go's message. cause is the error underneath, if any. */
+/** A failure of the store's own. cause is the error underneath, if any. */
 export class StoreError extends Data.TaggedError("StoreError")<{
   readonly message: string
   readonly cause?: unknown
 }> {}
 
-/** Go's ErrInUse: something else held the database for longer than the busy timeout while it was opened. */
+/** Something else held the database longer than the busy timeout while it was opened. */
 export const IN_USE_MESSAGE = "Another LocalBase process is using this root. Stop it or wait, then try again."
 
 export class InUseError extends Data.TaggedError("InUseError")<{ readonly cause?: unknown }> {
@@ -19,15 +19,14 @@ export class InUseError extends Data.TaggedError("InUseError")<{ readonly cause?
   }
 }
 
-/** Go's ErrNotConfigured, and an unusable config row. */
+/** There is no config row, or it is unusable. */
 export const NOT_CONFIGURED_MESSAGE = "LocalBase is not configured; run `local-base configure`"
 
 export class NotConfiguredError extends Data.TaggedError("NotConfiguredError")<{ readonly message: string }> {}
 
-/** A -wal beside the database that may not be its own: checkWALBelongs' refusal, in Go's words. */
+/** A -wal beside the database that may not be its own. */
 export class WALRefusedError extends Data.TaggedError("WALRefusedError")<{ readonly message: string }> {}
 
-/** Go's ErrKeyNotFound. */
 export class KeyNotFoundError extends Data.TaggedError("KeyNotFoundError")<{ readonly id: string }> {
   override get message(): string {
     return `API key not found: ${this.id}`
@@ -35,7 +34,7 @@ export class KeyNotFoundError extends Data.TaggedError("KeyNotFoundError")<{ rea
 }
 
 /**
- * IsBusy: whether a failure was only the database being locked by someone else (SQLITE_BUSY or
+ * Whether a failure was only the database being locked by someone else (SQLITE_BUSY or
  * SQLITE_LOCKED), so that a caller can say so rather than treat it as a broken or empty database.
  * Only SQLite's own error counts, found anywhere in the chain of causes.
  */
@@ -67,7 +66,6 @@ export class ReadError extends Data.TaggedError("ReadError")<{
   readonly kind: string
 }> {
   override get message(): string {
-    // SQLite's own message ("database is locked"), as Go's err.Error() carries the driver's.
     return `${this.step}: ${sqliteMessage(this.cause)}`
   }
 

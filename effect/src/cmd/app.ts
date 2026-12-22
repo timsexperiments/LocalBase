@@ -1,12 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * The `local-base` command tree (cmd/localbase/main.go). Commands follow the TypeScript CLI's names,
- * options and JSON envelopes; see docs/DESIGN.md §5.
- *
- * The order is Go's (the TS command order). Commands of the other command units go where Go puts
- * them, marked below.
- */
+/** The `local-base` command tree. */
 import type { BunServices } from "@effect/platform-bun"
 import { accessCommand } from "./access.ts"
 import { backupCommand, restoreCommand } from "./backup.ts"
@@ -15,7 +9,7 @@ import { diagnosticsCommand } from "./diagnostics.ts"
 import { authProfilesCommand, backendsCommand } from "./imports.ts"
 import { upgradeCommand } from "./upgrade.ts"
 import { App, type Writer } from "../cli/cli.ts"
-import { get as buildInfo, Version } from "../version/version.ts"
+import { Version } from "../version/version.ts"
 import { explainError } from "./busy.ts"
 import type { Cmd } from "./common.ts"
 import { configCommand } from "./config.ts"
@@ -39,7 +33,7 @@ export interface AppIO {
   readonly stderr?: Writer
 }
 
-/** The commands, in Go's order. */
+/** The commands, in help order. */
 export const commands = (): Array<Cmd> => [
   configCommand(),
   initCommand(),
@@ -66,12 +60,12 @@ export const commands = (): Array<Cmd> => [
   versionCommand()
 ]
 
-/** The local-base program (Go's app()). */
+/** The local-base program. */
 export const app = (io: AppIO = {}): App<BunServices.BunServices> =>
   new App<BunServices.BunServices>({
     name: "local-base",
     version: Version,
-    versionDetails: () => buildJSON(buildInfo()),
+    versionDetails: buildJSON,
     summary: "Local AI installer, manager, and OpenAI-compatible gateway",
     default: "configure",
     explainError,

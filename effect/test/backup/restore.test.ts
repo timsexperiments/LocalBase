@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** A restore's commit, its failures and crashes, and its undo (backup_test.go). */
+/** A restore's commit, its failures and crashes, and its undo. */
 import { Database } from "bun:sqlite"
 import { describe, expect, test } from "bun:test"
 import { Effect, Exit } from "effect"
@@ -60,7 +60,7 @@ describe("a restore", () => {
       e,
       `INSERT INTO local_sessions (id, token_hash, created_at, last_seen_at, idle_expires_at, absolute_expires_at) VALUES ('crafted', 'crafted', 1, 9999999999, 9999999999, 9999999999)`,
       `INSERT INTO local_login_links (token_hash, created_at, expires_at) VALUES ('crafted', 1, 9999999999)`,
-      `INSERT OR REPLACE INTO go_settings (key, value, updated_at) VALUES ('access.first-run-link-shown', '1', 'x')`,
+      `INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES ('access.first-run-link-shown', '1', 'x')`,
       `INSERT INTO model_observed_memory (model_id, artifact_sha256, launch_shape, peak_bytes, method, observed_at) VALUES ('m', 'crafted', 's', 1, 'm', 'x')`
     )
     const crafted = join(tempDir(), "crafted.lbbackup")
@@ -72,9 +72,9 @@ describe("a restore", () => {
       for (const table of ROWS_LEFT_OUT) {
         expect([table, db.query(`SELECT COUNT(*) FROM ${table}`).values()[0]?.[0]]).toEqual([table, 0])
       }
-      expect(
-        db.query(`SELECT COUNT(*) FROM go_settings WHERE key = 'access.first-run-link-shown'`).values()[0]?.[0]
-      ).toBe(0)
+      expect(db.query(`SELECT COUNT(*) FROM settings WHERE key = 'access.first-run-link-shown'`).values()[0]?.[0]).toBe(
+        0
+      )
     } finally {
       db.close()
     }

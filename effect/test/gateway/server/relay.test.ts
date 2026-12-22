@@ -1,13 +1,9 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * relay_bounds_test.go and retryable_test.go: what the gateway holds of an answer, how long a quiet
- * stream may last, and a service that can't be reached for now (review 02, M4 to M9).
- */
+/** What the gateway holds of an answer, how long a quiet backend is waited for, and what is retryable. */
 import { afterEach, expect, test } from "bun:test"
 import { Effect, Tracer } from "effect"
 import * as fs from "node:fs"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { PERMISSIONS, type Principal } from "../../../src/auth/auth.ts"
 import { sizeText } from "../../../src/memory/gib.ts"
@@ -15,6 +11,7 @@ import { makeTracer, type RunSpan } from "../../../src/otlp/trace.ts"
 import { readLimited } from "../../../src/gateway/infer/relay.ts"
 import { CHAT_MODEL, chatBody, type Gateway, newGateway, waitFor } from "../gatewaytest.ts"
 import { mediaGateway, SPEECH_MODEL } from "./media.ts"
+import { tempDir, removeDir } from "../../fixture.ts"
 
 const ENV = ["FAKE_CANCEL_LOG", "FAKE_DELAY_MS"]
 afterEach(() => {
@@ -65,7 +62,7 @@ test("a buffered answer over the limit says so", async () => {
 
 // A stream that goes quiet after it started ends, with an error event, and the backend call ends with it.
 test("a stream that goes quiet ends", async () => {
-  const dir = fs.mkdtempSync(join(tmpdir(), "lb-quiet-"))
+  const dir = tempDir("lb-quiet-")
   try {
     const cancelLog = join(dir, "cancel.log")
     process.env["FAKE_CANCEL_LOG"] = cancelLog
@@ -77,7 +74,7 @@ test("a stream that goes quiet ends", async () => {
     const read = () => (fs.existsSync(cancelLog) ? fs.readFileSync(cancelLog, "utf8") : "")
     expect(await waitFor(5000, () => read().includes("cancelled"))).toBe(true)
   } finally {
-    fs.rmSync(dir, { recursive: true, force: true })
+    removeDir(dir)
   }
 })
 

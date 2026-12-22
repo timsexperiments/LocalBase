@@ -1,27 +1,24 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * The answers model management writes, as Go's encoding/json writes them: a struct's fields in the
- * order they are declared, a map's keys sorted by bytes ({@link sorted}), and values another package
- * already encodes as Go does ({@link Raw}) passed through as they are.
+ * The JSON model management answers with: fields in the order they are set, maps with sorted keys
+ * ({@link sorted}), and already-encoded values ({@link Raw}) passed through.
  */
 import { HttpServerResponse } from "effect/http"
 import { marshal } from "../../../obs/json.ts"
 import * as ApiError from "../../httpx/errors.ts"
 import { compareBytes } from "../../../shared/order.ts"
 
-/** JSON text written by another package's codec, written as it is. */
+/** JSON text written by another module's codec, written as it is. */
 export class Raw {
   constructor(readonly text: string) {}
 }
 
-/** A value whose text is already Go's. */
 export const raw = (text: string): Raw => new Raw(text)
 
 /**
- * The JSON text of v: a {@link Raw} as it is, an array element by element, an object's own fields in
- * the order they were set (a field holding undefined is left out, as omitempty leaves it), anything
- * else as json.Marshal writes it.
+ * The JSON text of v: a {@link Raw} as it is, arrays and objects member by member (an undefined field is
+ * left out), anything else as marshal writes it.
  */
 export const encode = (v: unknown): string => {
   if (v instanceof Raw) return v.text
@@ -36,14 +33,14 @@ export const encode = (v: unknown): string => {
   return v === undefined ? "null" : marshal(v)
 }
 
-/** A Go map: the same fields, with the keys sorted by bytes as json.Marshal sorts a map's. */
+/** The same fields, with the keys sorted by bytes. */
 export const sorted = (m: Readonly<Record<string, unknown>>): Record<string, unknown> => {
   const out: Record<string, unknown> = {}
   for (const k of Object.keys(m).sort(compareBytes)) out[k] = m[k]
   return out
 }
 
-/** Every object of a decoded JSON value turned into a Go map: json.Unmarshal into any, then Marshal. */
+/** Every object of a decoded value with its keys sorted. */
 export const sortedDeep = (v: unknown): unknown => {
   if (Array.isArray(v)) return v.map(sortedDeep)
   if (typeof v === "object" && v !== null && !(v instanceof Raw)) {
@@ -55,10 +52,7 @@ export const sortedDeep = (v: unknown): unknown => {
   return v
 }
 
-/**
- * The headers one request's answer carries, whatever it turns out to be: Go's handlers set
- * Cache-Control (or Connection) on the writer before deciding, and the error answers keep it.
- */
+/** The headers one request's answer carries, whatever it turns out to be, errors included. */
 export class Reply {
   readonly headers: Record<string, string> = {}
 
@@ -67,16 +61,15 @@ export class Reply {
     return this
   }
 
-  /** httpx.JSON: v with status, json.Encoder's text with its newline. */
+  /** v as JSON with status. */
   json(status: number, v: unknown): HttpServerResponse.HttpServerResponse {
-    return HttpServerResponse.text(encode(v) + "\n", {
+    return HttpServerResponse.text(encode(v), {
       status,
       headers: this.headers,
       contentType: "application/json"
     })
   }
 
-  /** httpx.NoStore: json, never stored. */
   noStore(status: number, v: unknown): HttpServerResponse.HttpServerResponse {
     return this.set("Cache-Control", "no-store").json(status, v)
   }
@@ -100,7 +93,6 @@ export class Reply {
     return this.error(new ApiError.ApiError({ status, type, code, message, param }))
   }
 
-  /** A status with no body (Go's bare WriteHeader). */
   empty(status: number): HttpServerResponse.HttpServerResponse {
     return HttpServerResponse.empty({ status, headers: this.headers })
   }

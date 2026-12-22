@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** Reading a backup into a private directory beside its target, and checking it (internal/backup/restore.go). */
+/** Reading a backup into a private directory beside its target, and checking it. */
 import { Effect } from "effect"
 import * as fs from "node:fs"
 import { dirname, join } from "node:path"
@@ -103,8 +103,9 @@ const stageRestore = (
         state.liveDB = r.success.read
         // A database that is only busy is left for the comparison, which refuses it.
         const read = yield* Effect.result(retryBusy(readableDatabase(r.success.read, o), o))
-        if (read._tag === "Failure" && isUnfinishedWrite(read.failure)) {
-          return yield* refuse("%s", unfinishedWriteMessage(target))
+        if (read._tag === "Failure" && !isBusy(read.failure)) {
+          if (isUnfinishedWrite(read.failure)) return yield* refuse("%s", unfinishedWriteMessage(target))
+          state.liveErr = read.failure
         }
       }
     }

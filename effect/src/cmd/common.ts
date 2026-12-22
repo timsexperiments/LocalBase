@@ -1,9 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * Small helpers the commands share (Go: intOpt in serve.go, withEnv and contains in keys.go,
- * inputError in config.go, sayIfInstalled in audit.go, shownPath and withHelp in maintenance.go,
- * kinds and kindLabel in models.go and configure.go).
+ * Small helpers the commands share.
  */
 import type { BunServices } from "@effect/platform-bun"
 import { Effect, Scope } from "effect"
@@ -27,7 +25,7 @@ export const KIND_LABEL: Readonly<Record<string, string>> = {
   video: "Video"
 }
 
-/** An integer option, checked against [lo, hi] when given (Go's intOpt); undefined when absent. */
+/** An integer option, checked against [lo, hi] when given; undefined when absent. */
 export const intOpt = (c: Ctx, name: string, lo: number, hi: number): Effect.Effect<number | undefined, InputError> =>
   Effect.flatMap(c.int(name), (n) =>
     n !== undefined && (n < lo || n > hi)
@@ -35,20 +33,20 @@ export const intOpt = (c: Ctx, name: string, lo: number, hi: number): Effect.Eff
       : Effect.succeed(n)
   )
 
-/** A document the person gave that isn't valid is bad input, in its own words (Go's inputError). */
+/** A document the person gave that isn't valid is bad input, in its own words. */
 export const inputError = (err: unknown): unknown => {
   const de = findError(err, (x): x is DocumentError => x instanceof DocumentError)
   return de !== undefined ? inputf(de.message) : err
 }
 
-/** Whether a value is a plain record, as Go's `data.(map[string]any)`. */
+/** Whether a value is a plain record. */
 export const isRecord = (v: unknown): v is Record<string, unknown> => {
   if (typeof v !== "object" || v === null || Array.isArray(v)) return false
   const proto: unknown = Object.getPrototypeOf(v)
   return proto === Object.prototype || proto === null
 }
 
-/** A command that runs on the opened root (Go's withEnv); its store closes when it ends. */
+/** A command that runs on the opened root; its store closes when it ends. */
 export const withEnv =
   <A, E, R>(run: (c: Ctx, e: Env) => Effect.Effect<A, E, R>) =>
   (c: Ctx) =>
@@ -91,10 +89,7 @@ export const isInputError = (err: unknown): boolean =>
 /** A command of this program: its run may use the Bun platform's services. */
 export type Cmd = Command<BunServices.BunServices>
 
-/**
- * Marks every plain object in v as a Go struct (struct), for a value built in Go's field order,
- * such as one a ported package gives in its JSON shape. Returns v.
- */
+/** Makes every plain object in v keep its key order in the JSON output. Returns v. */
 export const structDeep = <A>(v: A): A => {
   if (Array.isArray(v)) {
     for (const x of v) structDeep(x)

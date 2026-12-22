@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** The hardware summary and NVIDIA GPUs (internal/memory/specs.go). */
+/** The hardware summary and NVIDIA GPUs. */
 import { nvidiaProgram } from "../windows/nvidia.ts"
 import { cpus, totalmem } from "node:os"
 import { Effect } from "effect"
@@ -15,7 +15,7 @@ export interface NvidiaGPU {
   readonly memoryMiB: number
 }
 
-/** The hardware summary TS detectSpecs reports (doctor, defaults). JSON names are Go's. */
+/** The hardware summary doctor and the defaults read. */
 export interface Specs {
   readonly osName: string
   readonly ramGb: number
@@ -28,7 +28,7 @@ export interface Specs {
   readonly nvidiaGpus: ReadonlyArray<NvidiaGPU>
 }
 
-/** Specs with Go's zero values for what is not given. */
+/** Specs with zero values for what is not given. */
 export const specs = (s: Partial<Specs> = {}): Specs => ({
   osName: "",
   ramGb: 0,
@@ -41,7 +41,7 @@ export const specs = (s: Partial<Specs> = {}): Specs => ({
   ...s
 })
 
-/** Specs as Go's json.Marshal writes them: a struct, in field order (nvidiaGpus omitted when empty). */
+/** The wire form of specs; nvidiaGpus is omitted when empty. */
 export const specsJson = (s: Specs): Record<string, unknown> =>
   struct({
     osName: s.osName,
@@ -58,7 +58,7 @@ export const specsJson = (s: Specs): Record<string, unknown> =>
 
 const lines = (out: string) => out.trim().split("\n")
 
-/** strconv.Atoi: a decimal integer, else 0. */
+/** A decimal integer; undefined otherwise. */
 const atoi = (s: string): number | undefined => (/^[+-]?\d+$/.test(s) ? Number(s) : undefined)
 
 /** Reads nvidia-smi's "name, MiB" lines. */

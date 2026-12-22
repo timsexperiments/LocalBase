@@ -1,10 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * A whole run (internal/gatewayrun's run_test.go): the root refusal before the root is opened, a run
- * as root when asked to, a stop that comes while the run is still starting, the GitHub sign-in that is
- * ignored, and a second signal during a stop.
- */
+/** A whole run: what it refuses, how it stops during startup, and what a second signal does. */
 import { afterEach, describe, expect, test } from "bun:test"
 import { Cause, Effect, Exit, Fiber } from "effect"
 import * as fs from "node:fs"
@@ -55,9 +51,7 @@ const failureOf = (exit: Exit.Exit<unknown, unknown>): unknown => {
 }
 
 describe("run", () => {
-  // A gateway runs the backends it downloads and reads model files from anywhere, so as root all of
-  // that runs as root. It stops before it opens the root, binds or changes anything, unless asked not
-  // to, and says how to go ahead.
+  // As root, the backends it downloads and the model files it reads would all run as root.
   test("refuses root before opening it", async () => {
     const { root, cleanup } = makeRoot()
     cleanups.push(cleanup)
@@ -121,52 +115,7 @@ describe("run", () => {
   }, 60_000)
 })
 
-/** Runs serve on root until it has started, then stops it as a signal would, and gives its events. */
-const runAndStop = async (options: ServeOptions): Promise<string> => {
-  let fiber: Fiber.Fiber<void, unknown> | undefined
-  const reporter: Reporter = {
-    started: () => setTimeout(() => fiber && Effect.runFork(Fiber.interrupt(fiber)), 0),
-    stopped: () => {}
-  }
-  fiber = Effect.runFork(run({ ...options, reporter }))
-  const exit = await Effect.runPromise(Fiber.await(fiber))
-  expect(failureOf(exit)).toBeUndefined()
-  return fs.readFileSync(join(options.root ?? "", "logs", "events.jsonl"), "utf8")
-}
-
-// GitHub OAuth was dropped (DESIGN §11): a registration of it is kept in the file for a rollback, and
-// the run says, once per registration, that it offers no sign-in (run.go's auth.registration-ignored).
-test("a GitHub sign-in registration is logged as ignored", async () => {
-  const { root, cleanup } = makeRoot()
-  cleanups.push(cleanup)
-  fs.writeFileSync(
-    join(root, "ui-access.json"),
-    JSON.stringify({
-      provider: {
-        kind: "direct",
-        registrations: [
-          { kind: "magic-link", id: "mail", name: "Email" },
-          { kind: "github-oauth", id: "gh", name: "GitHub", clientId: "c", clientSecret: "s" }
-        ]
-      },
-      origin: "https://lb.example.com",
-      permissions: []
-    }),
-    { mode: 0o600 }
-  )
-  const events = (await runAndStop({ ...runOptions(root, ports().gateway, calls().reporter), auth: true }))
-    .split("\n")
-    .filter(Boolean)
-    .map((l) => JSON.parse(l) as Record<string, unknown>)
-  const ignored = events.filter((e) => e["eventName"] === "auth.registration-ignored")
-  expect(ignored.map((e) => e["message"])).toEqual([
-    "GitHub sign-in (gh) is not supported by this version and is ignored."
-  ])
-  expect(ignored[0]?.["severity"]).toBe("warn")
-}, 60_000)
-
-// Once the stop on a signal has begun, a second one ends the process at once (Go's signal.Stop), even
-// when the stop itself never returns (a lab build's stuck stop).
+// Once the stop on a signal has begun, a second one ends the process at once, even
 test.skipIf(releaseBuild())(
   "a second signal during the stop ends the process at once",
   async () => {

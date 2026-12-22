@@ -1,10 +1,10 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * Feed annotations (internal/catalog/annotations.go, TS catalog/annotations.ts): what the project
- * verified about a Hugging Face repository at a pinned revision (status, capability marks, measured
- * memory peaks and multi-file recipes), published in the v2 feed. Readers are tolerant: a bad
- * annotation is skipped and counted, a bad field inside a good one is dropped.
+ * Feed annotations: what the project verified about a Hugging Face repository at a pinned revision
+ * (status, capability marks, measured memory peaks and multi-file recipes), published in the v2
+ * feed. Readers are tolerant: a bad annotation is skipped and counted, a bad field inside a good one
+ * is dropped.
  */
 import { isIPv6 } from "node:net"
 import { type ParsedUrl, parse as splitUrl } from "../obs/url.ts"
@@ -46,7 +46,7 @@ export interface Recipe {
   readonly totalBytes: number
 }
 
-/** One published annotation, invalid optional fields dropped ("" and [] where Go has zero values). */
+/** One published annotation, with invalid optional fields dropped. */
 export interface Annotation {
   readonly repo: string
   readonly revision: string
@@ -216,9 +216,8 @@ const parsePeak = (v: unknown): MemoryPeak | undefined => {
 const SPECIAL_SCHEMES = ["http", "https", "ftp", "ws", "wss"]
 
 /**
- * Go 1.26's url.Parse. obs/goUrl.ts covers the rest; this adds the host rules it leaves out: a
- * `[` only at the start, a bracketed host must be an IPv6 address, and an http(s) host may hold
- * only one colon (urlstrictcolons).
+ * Adds the host rules parseURL leaves out: a `[` only at the start, a bracketed host must be an IPv6
+ * address, and an http(s) host may hold only one colon.
  */
 export const parseUrl = (raw: string): ParsedUrl | undefined => {
   const u = splitUrl(raw)
@@ -226,7 +225,7 @@ export const parseUrl = (raw: string): ParsedUrl | undefined => {
   const hash = raw.indexOf("#")
   const noFrag = hash === -1 ? raw : raw.slice(0, hash)
   const slashes = noFrag.indexOf("//")
-  // No authority: Go has no host to check (a scheme-less `///x` is a path too).
+  // No authority: there is no host to check (a scheme-less `///x` is a path too).
   if (slashes === -1 || (u.host === "" && !u.hasUser)) return u
   const authority = noFrag.slice(slashes + 2).split(/[/?]/)[0] ?? ""
   const host = authority.slice(authority.lastIndexOf("@") + 1)
@@ -248,8 +247,8 @@ export const parseUrl = (raw: string): ParsedUrl | undefined => {
   return u
 }
 
-/** Go's URL.Hostname: the host without its port and IPv6 brackets. */
-export const goHostname = (u: ParsedUrl): string => {
+/** The host without its port and IPv6 brackets. */
+export const hostnameOf = (u: ParsedUrl): string => {
   let host = u.host
   const colon = host.lastIndexOf(":")
   if (colon !== -1 && /^:\d*$/.test(host.slice(colon))) host = host.slice(0, colon)
@@ -258,9 +257,8 @@ export const goHostname = (u: ParsedUrl): string => {
 }
 
 /**
- * Go's whatwgURL (zod's url() as the Go build reads it): Go's url.Parse with a scheme; the special
- * schemes need a host. WHATWG's own parser disagrees both ways (it accepts `%zz` and escaped ASCII
- * in hosts, refuses ports above 65535 and rewrites hosts like `127.1`), so it decides nothing here.
+ * A URL with a scheme; the special schemes need a host. WHATWG's own parser is not used: it accepts
+ * `%zz` and escaped ASCII in hosts, refuses ports above 65535 and rewrites hosts like `127.1`.
  */
 export const whatwgUrl = (s: string): boolean => {
   const u = parseUrl(s)
@@ -313,7 +311,7 @@ const parseRecipe = (v: unknown): Recipe | undefined => {
   return { modelId, files, totalBytes }
 }
 
-/** TS validItems: an array of at most 64 (else nothing), keeping the items that validate. */
+/** An array of at most 64 (else nothing), keeping the items that validate. */
 const validItems = <A>(o: JsonObject, k: string, parse: (v: unknown) => A | undefined): Array<A> => {
   const arr = o[k]
   if (!Array.isArray(arr) || arr.length > 64) return []
@@ -327,7 +325,7 @@ const validItems = <A>(o: JsonObject, k: string, parse: (v: unknown) => A | unde
 
 const ANNOTATION_KINDS = ["llm", "stt", "tts", "image", "video"]
 
-/** A feed's annotations, skipping the ones that do not validate (TS parseFeedAnnotations). */
+/** A feed's annotations, skipping the ones that do not validate. */
 export const parseAnnotations = (
   items: ReadonlyArray<unknown> | undefined
 ): { readonly annotations: Array<Annotation>; readonly skipped: number } => {
@@ -373,7 +371,7 @@ export const parseAnnotations = (
 /** `org/name` for a Hugging Face model URL, "" otherwise. */
 export const huggingFaceRepoOf = (raw: string): string => {
   const u = parseUrl(raw)
-  if (u === undefined || goHostname(u).toLowerCase() !== "huggingface.co") return ""
+  if (u === undefined || hostnameOf(u).toLowerCase() !== "huggingface.co") return ""
   if (u.scheme !== "https" && u.scheme !== "http") return ""
   const segments = u.path.split("/").filter((p) => p !== "")
   if (segments.length < 2) return ""

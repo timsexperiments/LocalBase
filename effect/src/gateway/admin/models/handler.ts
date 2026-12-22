@@ -1,10 +1,9 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * Model management for one gateway (internal/gateway/admin/models management.go): the catalog with
- * install state, and install, uninstall, enable, disable, activate and cancel. One install runs at a
- * time in the background; GET reports its progress. "active" means the persisted default, not a
- * resident runtime. The routes are in the files beside this one; they take a {@link Handler}.
+ * Model management for one gateway: the catalog with install state, and install, uninstall, enable,
+ * disable, activate and cancel. One install runs at a time in the background; GET reports its progress.
+ * "active" means the persisted default, not a resident runtime. The routes are in the files beside this one.
  */
 import { Cause, Context, Deferred, Duration, Effect, Exit, Fiber, Result } from "effect"
 import type { HttpServerRequest, HttpServerResponse } from "effect/http"
@@ -40,7 +39,7 @@ import {
 } from "./files.ts"
 import { isObject } from "../../../shared/guards.ts"
 
-/** The runtimes model management reads and unloads (runtime.Set). */
+/** The runtimes model management reads and unloads. */
 export interface Runtimes {
   readonly llm: LLM
   readonly stt?: Service | undefined
@@ -49,14 +48,14 @@ export interface Runtimes {
   readonly video?: Service | undefined
 }
 
-/** The stored placement choice of this device (runtime.HostPlacement's DeviceID and Request). */
+/** The stored placement choice of this device. */
 export interface Placement {
   readonly deviceId: string
   /** The stored choice for a model, layers left out when they are NULL; auto when there is none. */
   request(modelId: string): Effect.Effect<PlacementRequest>
 }
 
-/** The stored placement of deviceId in store, as HostPlacement.Request reads it. */
+/** The stored placement of deviceId in store. */
 export const storedPlacement = (store: Pick<Store, "placement">, deviceId: string): Placement => ({
   deviceId,
   request: (modelId) =>
@@ -73,12 +72,12 @@ export const storedPlacement = (store: Pick<Store, "placement">, deviceId: strin
 
 type Req = HttpServerRequest.HttpServerRequest
 
-/** What a Handler needs from the gateway (Options). */
+/** What a Handler needs from the gateway. */
 export interface Options {
   readonly store: Store
   readonly root: Root
   readonly catalog: Catalog
-  /** undefined: no placement routes (Go's nil Placement). */
+  /** undefined: no placement routes. */
   readonly placement?: Placement | undefined
   readonly memory?: Controller | undefined
   readonly memoryGb: number
@@ -111,9 +110,7 @@ export interface Options {
   readonly installModel?: ((spec: Spec, dir: string, o: Install.Options) => Effect.Effect<unknown, unknown>) | undefined
 }
 
-/**
- * The gateway's reportReads: each failed read logged, and the kinds named in X-Localbase-Warning.
- */
+/** Logs each failed read and names the kinds in X-Localbase-Warning. */
 export const reportReads = (problems: ReadonlyArray<ReadError>): Effect.Effect<Record<string, string>> =>
   Effect.gen(function* () {
     const kinds: Array<string> = []
@@ -126,7 +123,7 @@ export const reportReads = (problems: ReadonlyArray<ReadError>): Effect.Effect<R
     return kinds.length > 0 ? { "x-localbase-warning": kinds.join(", ") } : {}
   })
 
-/** One model's operation (mgmtOperation). */
+/** One model's operation. */
 export interface Operation {
   readonly action: string
   /** running | complete | failed | cancelled */
@@ -138,7 +135,6 @@ export interface Operation {
   readonly error?: { readonly reason: string } | undefined
 }
 
-/** mgmtOperation's JSON. */
 export const operationJson = (op: Operation) => ({
   action: op.action,
   state: op.state,
@@ -198,14 +194,14 @@ class Management {
   /** "" for a handler without a root: nothing is kept. */
   constructor(readonly path: string) {}
 
-  /** The operations as written, ids sorted as Go writes a map's keys. */
+  /** The operations as written, ids sorted. */
   text(): string {
     const ids = [...this.operations.keys()].sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)))
-    const ops = ids.map((id) => `${JSON.stringify(id)}:${opText(this.operations.get(id)!)}`) // ids from the map
+    const ops = ids.map((id) => `${JSON.stringify(id)}:${opText(this.operations.get(id)!)}`)
     return `{"operations":{${ops.join(",")}},"version":1}`
   }
 
-  /** persist: the operations written (progress at most every two seconds). */
+  /** Writes the operations file (progress at most every two seconds). */
   persist(force: boolean): Effect.Effect<void> {
     if (this.path === "" || (!force && Date.now() - this.saved < PERSIST_EVERY_MS)) return Effect.void
     this.saved = Date.now()
@@ -224,7 +220,7 @@ class Management {
 }
 
 const opText = (op: Operation): string => {
-  // encode is not imported here to keep the file's own text: the same shape as operationJson.
+  // The same shape as operationJson.
   const parts = [
     `"action":${JSON.stringify(op.action)}`,
     `"state":${JSON.stringify(op.state)}`,
@@ -239,7 +235,7 @@ const opText = (op: Operation): string => {
 const num = (v: unknown): number | undefined => (typeof v === "number" ? v : undefined)
 const str = (v: unknown): string => (typeof v === "string" ? v : "")
 
-/** A saved operation, as json.Unmarshal reads mgmtOperation; undefined for null. */
+/** A saved operation; undefined for null. */
 const savedOperation = (v: unknown): Operation | undefined => {
   if (!isObject(v)) return undefined
   const e = v["error"]
@@ -262,8 +258,8 @@ export class Handler {
   ) {}
 
   /**
-   * NewHandler: model management for o, with the operations a previous gateway left under its root.
-   * An install that was running then is recorded as interrupted.
+   * Model management for o, with the operations a previous gateway left under its root. An install that
+   * was running then is recorded as interrupted.
    */
   static make(o: Options): Effect.Effect<Handler> {
     return Effect.gen(function* () {
@@ -322,7 +318,7 @@ export class Handler {
     return spec.artifacts.map((a) => join(this.opts.root.modelsDir(spec.kind), a.filename))
   }
 
-  /** inspectModel: what is on disk of a model, and whether its download size is authoritative. */
+  /** What is on disk of a model, and whether its download size is authoritative. */
   inspectModel(spec: Spec): Checked<Facts> {
     let installed = true
     let installedBytes = 0
@@ -343,7 +339,7 @@ export class Handler {
     return Result.succeed({ installed, installedBytes, downloadBytes: authoritative ? total : undefined })
   }
 
-  /** referencedModels: the models a runtime holds or is switching to. */
+  /** The models a runtime holds or is switching to. */
   referencedModels(): Set<string> {
     const out = new Set<string>()
     const id = this.llm.snapshot().modelId
@@ -356,8 +352,8 @@ export class Handler {
   }
 
   /**
-   * heldModels: the models a runtime has loaded or is loading now. A configured default that is not
-   * loaded is not among them, unlike referencedModels.
+   * The models a runtime has loaded or is loading now. Unlike referencedModels, a configured default that is
+   * not loaded is not among them.
    */
   heldModels(): Set<string> {
     const out = new Set<string>(this.llm.loadedOrLoading())
@@ -369,9 +365,9 @@ export class Handler {
   }
 
   /**
-   * installConflict: why installing spec could disturb a model in use: a runtime holds one of its
-   * files, or a selected or active model that could be loaded at any moment shares them. A selected
-   * model with files missing cannot be loaded, so it blocks nothing.
+   * Why installing spec could disturb a model in use: a runtime holds one of its files, or a selected or
+   * active model that could be loaded at any moment shares them. A selected model with files missing cannot
+   * be loaded, so it blocks nothing.
    */
   installConflict(cfg: Config, spec: Spec, held: ReadonlySet<string>): string {
     const targets = new Set(this.artifactPaths(spec))
@@ -391,15 +387,15 @@ export class Handler {
   }
 
   /**
-   * mayBeInstalled: true unless the model is known to have files missing; a model that cannot be
-   * inspected counts as installed, which refuses the install.
+   * True unless the model is known to have files missing; a model that cannot be inspected counts as
+   * installed, which refuses the install.
    */
   mayBeInstalled(spec: Spec): boolean {
     const f = this.inspectModel(spec)
     return Result.isFailure(f) || f.success.installed
   }
 
-  /** missingFiles: true only when the model is known not to be installed. */
+  /** True only when the model is known not to be installed. */
   missingFiles(spec: Spec): boolean {
     return !this.mayBeInstalled(spec)
   }
@@ -436,9 +432,8 @@ export class Handler {
   }
 
   /**
-   * updateConfig: applies a change to the stored configuration under the root operation lease and
-   * hands it to the runtimes, with this process's overrides applied after saving, so that they are
-   * not saved.
+   * Applies a change to the stored configuration under the root operation lease and hands it to the runtimes.
+   * This process's overrides are applied after saving, so that they are not saved.
    */
   updateConfig<E>(fn: (c: Config) => Result.Result<void, E>): Effect.Effect<void, E | ManagementFailure> {
     const self = this
@@ -457,7 +452,7 @@ export class Handler {
     ).pipe(Effect.mapError((e) => (isLeaseFailure(e) ? new ManagementFailure({ cause: e }) : e)))
   }
 
-  /** activateFirstInstall: a freshly installed chat model becomes the default when the current one can't run. */
+  /** A freshly installed chat model becomes the default when the current one can't run. */
   activateFirstInstall(spec: Spec): Effect.Effect<void, ManagementFailure> {
     return this.updateConfig((c) => {
       activateFirstInstall(c, spec, this.opts.catalog, (other) => !this.missingFiles(other))
@@ -465,7 +460,7 @@ export class Handler {
     })
   }
 
-  /** The catalog with install state, and the storage of the root (readManagement). */
+  /** The catalog with install state, and the storage of the root. */
   readManagement(): { readonly storage: Storage; readonly entries: Array<Record<string, unknown>> } {
     const cfg = this.llm.config()
     const held = this.heldModels()
@@ -478,7 +473,7 @@ export class Handler {
       let err: MgmtError | ManagementFailure | undefined
       const inspected = this.inspectModel(spec)
       if (Result.isFailure(inspected)) {
-        err = inspected.failure // as TS: not installed, nothing counted
+        err = inspected.failure // not installed, so nothing is counted
       } else {
         facts = inspected.success
         const checksums = safeFile(this.opts.root.dir, join(this.opts.root.modelsDir(spec.kind), ".checksums.json"))
@@ -513,7 +508,7 @@ export class Handler {
     return { storage: storageAt(this.opts.root.dir), entries }
   }
 
-  /** runManagement: one management action, accepted or refused. */
+  /** One management action, accepted or refused. */
   runManagement(modelId: string, action: string): Effect.Effect<Operation, MgmtError | ManagementFailure> {
     const self = this
     return Effect.gen(function* () {
@@ -621,9 +616,8 @@ export class Handler {
   }
 
   /**
-   * stopInstall: cancels the running install of this model. The partial stays on disk, where it
-   * counts as used space until the install is resumed. A cancel sent again, or as the install ended,
-   * answers with how it ended, so a retry is safe.
+   * Cancels the running install of this model. The partial stays on disk, where it counts as used space until
+   * the install is resumed. A cancel sent again, or as the install ended, answers with how it ended.
    */
   stopInstall(modelId: string): Effect.Effect<Operation, MgmtError> {
     const self = this
@@ -657,8 +651,8 @@ export class Handler {
   }
 
   /**
-   * startInstall: the pre-checks run under the root operation lease, then the download runs in the
-   * background; it answers once the install is accepted (or refused).
+   * The pre-checks run under the root operation lease, then the download runs in the background; it answers
+   * once the install is accepted (or refused).
    */
   startInstall(spec: Spec): Effect.Effect<Operation, MgmtError | ManagementFailure> {
     const self = this
@@ -746,9 +740,8 @@ export class Handler {
           })
         })
 
-      // Go's lease and checks don't read the install's context, so a cancel cuts neither short: the
-      // fiber starts uninterruptible (a cancel before it starts, or while it waits for the lease,
-      // is held back) and only the download is interruptible, so a cancel ends it as it starts.
+      // A cancel must not cut the lease and checks short: the fiber starts uninterruptible (a cancel before it
+      // starts, or while it waits for the lease, is held back) and only the download is interruptible.
       const leased = withOperation(
         self.opts.root.dir,
         "install model",
@@ -825,14 +818,14 @@ export class Handler {
     })
   }
 
-  /** WaitManagementIdle: waits for an accepted install to settle. Call it after the server stopped admitting requests. */
+  /** Waits for an accepted install to settle. Call it after the server stopped admitting requests. */
   waitManagementIdle(): Effect.Effect<void> {
     return Fiber.awaitAll([...this.mgmt.inFlight]).pipe(Effect.asVoid)
   }
 
   /**
-   * StopManagement: lets an accepted install finish within grace, then interrupts it; the
-   * interruption is recorded, and the partial download stays for the next install to resume.
+   * Lets an accepted install finish within grace, then interrupts it; the interruption is recorded, and the
+   * partial download stays for the next install to resume.
    */
   stopManagement(graceMs: number): Effect.Effect<void> {
     const self = this

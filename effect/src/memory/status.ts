@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** Doctor's verdict on this computer (internal/memory/status.go). */
+/** Doctor's verdict on this computer. */
 import type { Specs } from "./specs.ts"
 
 /**

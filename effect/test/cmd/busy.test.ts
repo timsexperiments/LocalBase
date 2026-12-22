@@ -1,6 +1,5 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// cmd/localbase/busy_test.go. A database held busy by another process is Go's own busyread helper
 // (busyread.ts).
 import { Database } from "bun:sqlite"
 import { describe, expect, test } from "bun:test"
@@ -26,9 +25,9 @@ const box = sandbox()
 
 const initRoot = async (dir: string) => run(root.init(dir))
 
-describe("busy_test.go", () => {
+describe("busy", () => {
   // The database turning busy after it opened: the settings must not quietly become the defaults.
-  test("TestPersistedConfigOfABusyDatabaseIsAnError", async () => {
+  test("persisted config of a busy database is an error", async () => {
     const path = join(await attachedRoot(box.path()), "local-base.db")
     await run(
       Effect.scoped(
@@ -44,7 +43,7 @@ describe("busy_test.go", () => {
   }, 30_000)
 
   // The same, seen by the command: doctor must not go on to report the defaults.
-  test("TestReadEnvStopsWhenTheDatabaseTurnsBusy", async () => {
+  test("read env stops when the database turns busy", async () => {
     const dir = await attachedRoot(box.path())
     const arrive = Effect.asVoid(Effect.promise(() => recoveringElsewhere(join(dir, "local-base.db"))))
     const got = await run(
@@ -57,19 +56,19 @@ describe("busy_test.go", () => {
     expect(got._tag === "Failure" && Store.isBusy(got.failure)).toBe(true)
   }, 30_000)
 
-  test("TestExplainErrorOnlyChangesABusyDatabase", () => {
+  test("explain error only changes a busy database", () => {
     const other = new Error("something else")
     expect(explainError(other)).toBe(other)
   })
 
   // Stopping the service disables it, which is far too much to suggest for a lock that will pass.
-  test("TestABusyDatabaseNamesNoCommandToRun", () => {
+  test("a busy database names no command to run", () => {
     expect(new BusyError({ cause: undefined }).message).not.toContain("local-base")
   })
 
   // A busy read of a model's memory peaks used to give figures with none, and of its voices a page with
   // none, as if nothing had been seen. Each now says which step it was.
-  test("TestABusyReadNamesItsStep", async () => {
+  test("a busy read names its step", async () => {
     const cat = builtInCatalog()
     const all = cat.all()
     const withSHA = all.find((s) => (primary(s)?.sha256 ?? "") !== "")
@@ -107,10 +106,8 @@ describe("busy_test.go", () => {
     }
   }, 60_000)
 
-  // The same habit that has bitten three times: a store read whose error is thrown away reads as nothing
-  // there. Go looks for `, _ := st.X(`; here a store call whose failure is ignored or turned into a
-  // value. The list would say why each exception is one, and is empty.
-  test("TestNoStoreReadThrowsAwayItsError", () => {
+  // A store call whose failure is ignored or turned into a default is looked for in the source.
+  test("no store read throws away its error", () => {
     const exceptions = new Map<string, string>()
     const swallowed =
       /(?:e\.store|st|store|storeOf\(e\))\.[a-z]\w*\([^()]*\)\.pipe\(\s*Effect\.(?:ignore|option|orElseSucceed|catch\w*|orElse)\b|Effect\.(?:ignore|option|orElseSucceed)\(\s*(?:e\.store|st|store|storeOf\(e\))\.(?!close\b)[a-z]\w*\(/
@@ -128,7 +125,7 @@ describe("busy_test.go", () => {
 
   // doctor on a database it can't read: that first and plain, everything else it can still say, and a
   // failing exit.
-  test("TestDoctorReportsAnUnreadableDatabaseAndCarriesOn", async () => {
+  test("doctor reports an unreadable database and carries on", async () => {
     const r = await initRoot(box.path())
     writeFileSync(r.db, "this is not a database, and is long enough to be read as one", { mode: 0o600 })
     const text = await runApp(["--root", r.dir, "doctor"])
@@ -151,7 +148,7 @@ describe("busy_test.go", () => {
   })
 
   // A database that opens but can't give its settings is the same: the settings exist.
-  test("TestSettingsThatCannotBeReadAreAnError", async () => {
+  test("settings that cannot be read are an error", async () => {
     const r = await initRoot(box.path())
     await run(Effect.scoped(Effect.asVoid(scopedStore(Store.open(r.db)))))
     const db = new Database(r.db)
@@ -168,7 +165,7 @@ describe("busy_test.go", () => {
   })
 
   // No database yet, or none configured, is still the defaults.
-  test("TestNoSettingsYetIsStillTheDefaults", async () => {
+  test("no settings yet is still the defaults", async () => {
     const dir = box.path()
     const none = await runApp(["--root", dir, "doctor"])
     expect(none.code).toBe(0)

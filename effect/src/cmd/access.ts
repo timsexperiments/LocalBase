@@ -1,8 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * `access` (cmd/localbase/access.go, access_providers.go, access_email.go, access_policy.go,
- * access_users.go; TS auth/commands/access): browser sign-in providers, email delivery, the
+ * `access`: browser sign-in providers, email delivery, the
  * authorization policy and managed users. GitHub OAuth is not offered (DESIGN §11); existing GitHub
  * registrations can still be listed and removed. Every change holds the root's operation lease.
  */
@@ -78,7 +77,7 @@ const emailOption = (c: Ctx, option: string, field: string) =>
     validEmail(v) === "" ? Effect.fail(inputf(`${field}: Invalid email address`)) : Effect.succeed(v)
   )
 
-/** Domain errors as their messages (Go's accessError). */
+/** Domain errors as their messages. */
 const accessError = <A, E, R>(eff: Effect.Effect<A, E, R>) =>
   Effect.mapError(eff, (err): E | ReturnType<typeof commandError> =>
     err instanceof AccessError ? commandError(err.message) : err
@@ -89,7 +88,7 @@ const issuerInput = <E>(err: E): E | InputError => (err instanceof AccessError ?
 
 const userJSON = (u: User) => struct(userValue(u))
 
-/** Puts a group's subcommands in the TS help order. */
+/** Puts a group's subcommands in help order. */
 const ordered = (c: Cmd, ...names: ReadonlyArray<string>): Cmd => ({
   ...c,
   sub: names.flatMap((n) => (c.sub ?? []).filter((s) => s.name === n))
@@ -116,7 +115,7 @@ export const accessCommand = (): Cmd =>
     "sessions"
   )
 
-// ---- providers (access_providers.go)
+// ---- providers
 
 /** --permissions; undefined when omitted. */
 const permissionsOption = (c: Ctx): Effect.Effect<ReadonlyArray<string> | undefined, InputError> => {
@@ -420,7 +419,7 @@ const accessProviderCommands = (): Array<Cmd> => {
   ]
 }
 
-// ---- email delivery (access_email.go)
+// ---- email delivery
 
 const accessEmailCommands = (): Array<Cmd> => [
   {
@@ -550,7 +549,7 @@ const accessEmailCommands = (): Array<Cmd> => [
   }
 ]
 
-// ---- policy (access_policy.go)
+// ---- policy
 
 const roleCodec = J.struct<{ name: string; description: string; permissions: ReadonlyArray<string> }>(
   "Role",
@@ -589,7 +588,7 @@ const policyCodec = J.struct<{
   defaultRole: J.field(J.ptr(J.string))
 })
 
-/** Decodes a policy file rejecting unknown fields: the policy, or Go's error without its "json: ". */
+/** Decodes a policy file, rejecting unknown fields. */
 export const strictPolicy = (b: Uint8Array): Policy | string => {
   const r = J.decode(b, policyCodec, { disallowUnknownFields: true })
   if (r.err !== undefined) return r.err.message.replace(/^json: /, "")
@@ -602,7 +601,7 @@ export const strictPolicy = (b: Uint8Array): Policy | string => {
 
 const policyValue = (p: Policy) => rawJSON(policyJSON(p))
 
-/** Go's json.Valid: one JSON value, nothing but space after it. */
+/** one JSON value, nothing but space after it. */
 const validJSON = (b: Uint8Array): boolean => !(J.parse(b) instanceof J.JsonError)
 
 const accessPolicyCommands = (): Array<Cmd> => [
@@ -809,7 +808,7 @@ const accessPolicyCommands = (): Array<Cmd> => [
   }
 ]
 
-// ---- users (access_users.go)
+// ---- users
 
 const rolesOption = (c: Ctx, min: number) =>
   Effect.flatMap(required(c, "roles", "roles"), (v) => {

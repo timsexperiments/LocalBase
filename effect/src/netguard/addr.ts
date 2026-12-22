@@ -1,8 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * IP addresses as bytes, read the way Go's net/netip reads them: what netguard and netlimit judge
- * addresses with.
+ * IP addresses as bytes: what netguard and netlimit judge addresses with.
  */
 
 /** An address: 4 bytes for IPv4, 16 for IPv6. */

@@ -1,11 +1,10 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * Browser sign-in (internal/auth/browser.go, login.go, loginstate.go, oidc.go, magic.go,
- * cloudflare.go, csrf.go): Cloudflare Access, or direct OpenID Connect and magic-link providers with a
+ * Browser sign-in: Cloudflare Access, or direct OpenID Connect and magic-link providers with a
  * session cookie. Handlers take an {@link AuthRequest} and answer with a web Response.
  */
-import { Data, Effect, Fiber, Semaphore } from "effect"
+import { Data, Effect, Fiber, Semaphore, Schema } from "effect"
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto"
 import { Sampler } from "../obs/sampler.ts"
 import type { Store } from "../store/handle.ts"
@@ -13,7 +12,6 @@ import { marshal } from "../lease/record.ts"
 import type { BrowserAccess, Registration } from "./access.ts"
 import type { Decision, Identity } from "./decision.ts"
 import { resolvePolicy } from "./decision.ts"
-import { decodeFields, str } from "./decode.ts"
 import { issuersOf, magicIssuer } from "./issuers.ts"
 import { type Fetch, JWKS, readLimited } from "./jwt.ts"
 import { validEmail } from "./policy.ts"
@@ -54,6 +52,24 @@ import {
   queryGet,
   queryOf
 } from "./web.ts"
+
+const Text = Schema.optional(Schema.NullOr(Schema.String))
+const Texts = Schema.optional(Schema.NullOr(Schema.Array(Schema.String)))
+
+/** What is read of a provider's discovery document and token response; providers send more. */
+const decodeDiscovery = Schema.decodeUnknownEffect(
+  Schema.Struct({
+    issuer: Text,
+    authorization_endpoint: Text,
+    token_endpoint: Text,
+    jwks_uri: Text,
+    response_types_supported: Texts,
+    code_challenge_methods_supported: Texts,
+    id_token_signing_alg_values_supported: Texts,
+    token_endpoint_auth_methods_supported: Texts
+  })
+)
+const decodeTokenResponse = Schema.decodeUnknownEffect(Schema.Struct({ id_token: Text }))
 
 export const LOGIN_STATE_COOKIE = "__Host-localbase-login-state"
 export const SESSION_COOKIE = "__Host-localbase-session"
@@ -135,7 +151,7 @@ const CHOICE_CSP =
 const idpFetch: Fetch = (input, init) =>
   globalThis.fetch(input, { ...init, redirect: "error", signal: init?.signal ?? AbortSignal.timeout(5000) })
 
-/** Why a magic link wasn't delivered: Go's error, its message all that's read (DeliveryError, …). */
+/** Why a magic link wasn't delivered; only its message is read. */
 export interface DeliverFailure {
   readonly message: string
 }
@@ -144,8 +160,8 @@ export interface DeliverFailure {
 export type Deliver = (to: string, link: string) => Effect.Effect<void, DeliverFailure>
 
 /**
- * Browser access for one configuration. config undefined: browser access off. The login state key is
- * this process's, so a restart ends sign-ins in progress, as it does in Go.
+ * Browser access for one configuration. config undefined: browser access off. The login state key is this
+ * process's, so a restart ends sign-ins in progress.
  */
 export class Browser {
   /** What a sign-in page links ("" for the default). */
@@ -289,8 +305,8 @@ export class Browser {
   }
 
   /**
-   * sameOrigin for a GET event stream (DESIGN §21.3). An EventSource cannot add X-Localbase-Ui, so it
-   * rests on the session cookie, the exact host, and the browser's same-origin markers.
+   * sameOrigin for a GET event stream. An EventSource cannot add X-Localbase-Ui, so it rests on the session
+   * cookie, the exact host, and the browser's same-origin markers.
    */
   sameOriginStream(r: AuthRequest): boolean {
     const cfg = this.config
@@ -455,35 +471,16 @@ export class Browser {
           return yield* Effect.fail(discoveryFailed())
         }
         const raw = yield* Effect.mapError(self.boundedJSON(resp), discoveryFailed)
-        // decodeFields throws only DecodeError: a document Go's decoder refuses.
-        const f = yield* Effect.try({
-          try: () =>
-            decodeFields(
-              raw,
-              {
-                issuer: "string",
-                authorization_endpoint: "string",
-                token_endpoint: "string",
-                jwks_uri: "string",
-                response_types_supported: "strings",
-                code_challenge_methods_supported: "strings",
-                id_token_signing_alg_values_supported: "strings",
-                token_endpoint_auth_methods_supported: "strings"
-              },
-              true
-            ),
-          catch: discoveryFailed
-        })
-        const list = (name: string): ReadonlyArray<string> | undefined => f[name] as ReadonlyArray<string> | undefined
+        const d = yield* Effect.mapError(decodeDiscovery(raw), discoveryFailed)
         const m: OidcMetadata = {
-          issuer: str(f, "issuer"),
-          authorizationEndpoint: str(f, "authorization_endpoint"),
-          tokenEndpoint: str(f, "token_endpoint"),
-          jwksUri: str(f, "jwks_uri"),
-          responseTypes: list("response_types_supported") ?? [],
-          codeChallengeMethods: list("code_challenge_methods_supported") ?? [],
-          signingAlgs: list("id_token_signing_alg_values_supported") ?? [],
-          tokenAuthMethods: list("token_endpoint_auth_methods_supported")
+          issuer: d.issuer ?? "",
+          authorizationEndpoint: d.authorization_endpoint ?? "",
+          tokenEndpoint: d.token_endpoint ?? "",
+          jwksUri: d.jwks_uri ?? "",
+          responseTypes: d.response_types_supported ?? [],
+          codeChallengeMethods: d.code_challenge_methods_supported ?? [],
+          signingAlgs: d.id_token_signing_alg_values_supported ?? [],
+          tokenAuthMethods: d.token_endpoint_auth_methods_supported ?? undefined
         }
         const okAlg = m.signingAlgs.some((a) => ALLOWED_ALGS.includes(a))
         if (
@@ -539,11 +536,8 @@ export class Browser {
         return yield* Effect.fail(exchangeFailed())
       }
       const raw = yield* Effect.mapError(self.boundedJSON(resp), exchangeFailed)
-      // decodeFields throws only DecodeError: a response Go's decoder refuses.
-      const idToken = yield* Effect.try({
-        try: () => str(decodeFields(raw, { id_token: "string" }, true), "id_token"),
-        catch: exchangeFailed
-      })
+      const token = yield* Effect.mapError(decodeTokenResponse(raw), exchangeFailed)
+      const idToken = token.id_token ?? ""
       if (idToken === "" || idToken.length > 48 * 1024) return yield* Effect.fail(exchangeFailed())
       const keys = rt.keys
       if (keys === undefined) return yield* Effect.fail(exchangeFailed())

@@ -1,7 +1,5 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// internal/runtime/pressure_test.go: TestMemoryPressureGolden (the TS sample sequences) and
-// TestPressureStopsRuntimes (a real LLM and STT runtime under the monitor).
 import { expect, test } from "bun:test"
 import { Effect, Result } from "effect"
 import * as fs from "node:fs"
@@ -13,7 +11,6 @@ import type { HostProvider } from "../../src/memory/host.ts"
 import { type RuntimeFailure, UnavailableError } from "../../src/runtime/errors.ts"
 import { PressureMonitor, type PressureTarget } from "../../src/runtime/pressure.ts"
 import { IdleRecovery } from "../../src/runtime/recovery.ts"
-import { REPO } from "../fixture.ts"
 import { capture } from "./logs.ts"
 import { chat, controller, MODEL_A, newTestLLM, run, services, sleep, StepHost } from "./llmtest.ts"
 import { newTestService, tryAcquire } from "./servicetest.ts"
@@ -33,14 +30,14 @@ interface Want {
   readonly events: ReadonlyArray<{ severity: string; event: string; attributes: Record<string, string> }>
 }
 
-const golden = JSON.parse(fs.readFileSync(join(REPO, "internal/runtime/testdata/memory-pressure.json"), "utf8")) as {
+const recorded = JSON.parse(fs.readFileSync(join(import.meta.dir, "testdata/memory-pressure.json"), "utf8")) as {
   sequences: Record<string, ReadonlyArray<Want>>
 }
 
 const LEVEL: Record<string, string> = { Info: "info", Warn: "warn", Error: "error", Debug: "debug" }
 
-for (const [name, steps] of Object.entries(golden.sequences)) {
-  test(`TestMemoryPressureGolden/${name}`, async () => {
+for (const [name, steps] of Object.entries(recorded.sequences)) {
+  test(`memory pressure: ${name}`, async () => {
     let step: Step = {}
     const host: HostProvider = {
       topology: () => ({ unified: true, systemCapacity: 64 * GIB, gpuWorkingSetBytes: 48 * GIB }),
@@ -89,12 +86,11 @@ for (const [name, steps] of Object.entries(golden.sequences)) {
   })
 }
 
-// TestPressureStopsRuntimes: a host sampler driven down through constrained into critical with a
-// real LLM and STT runtime (the fake backend). While constrained, the idle STT runtime stops and
-// the LLM serving an active request keeps running and answers it; on critical, queued work is
-// rejected with the memory emergency and every runtime stops, the active one included. Recovery
-// needs three normal samples, after which requests start the runtimes again.
-test("TestPressureStopsRuntimes", async () => {
+// A host sampler driven down through constrained into critical with a real LLM and STT runtime (the
+// // fake backend). While constrained, the idle STT runtime stops and the LLM serving an active request
+// // keeps running and answers it; on critical, queued work is rejected with the memory emergency and
+// // every runtime stops. Recovery needs three normal samples, after which requests start them again.
+test("pressure stops runtimes", async () => {
   const host = new StepHost(50)
   const mem = controller(host)
   const { m: llm } = await newTestLLM(mem)

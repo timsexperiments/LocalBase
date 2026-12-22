@@ -1,10 +1,9 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * The HTTP client imports use (internal/acquire/client.go): credentials added per request by that
- * request's own origin, so a redirect to another origin cannot carry them; every hop kept to the
- * network policy; HTTPS never redirected to plain HTTP; extra trust anchors from
- * LOCALBASE_DOWNLOAD_CA_FILE.
+ * The HTTP client downloads use: credentials added per request by that request's own origin, so a
+ * redirect to another origin cannot carry them; every hop kept to the network policy; HTTPS never
+ * redirected to plain HTTP; extra trust anchors from LOCALBASE_DOWNLOAD_CA_FILE.
  */
 import { Config, Data, Effect } from "effect"
 import * as fs from "node:fs"
@@ -12,7 +11,7 @@ import * as https from "node:https"
 import * as tls from "node:tls"
 import { idleFetch } from "../idle/idle.ts"
 import { type Agents, KEEPALIVE_MS, makeAgents, nodeRequest } from "../localhttp/nodeFetch.ts"
-import { parse as goParse } from "../obs/url.ts"
+import { parse as parseURL } from "../obs/url.ts"
 import * as netguard from "../netguard/netguard.ts"
 import { quoted } from "../termsafe/termsafe.ts"
 import { AcquireError, allows, origin, type Profile, type Redactor, redactUrl, reserved, sets } from "./profiles.ts"
@@ -62,7 +61,7 @@ export const refusal = <E>(err: E, onHost: boolean): E | RefusedError => {
 
 /** url.URL.Hostname: the host without brackets or port, "" when raw doesn't parse. */
 export const hostnameOf = (raw: string): string => {
-  const host = goParse(raw)?.host ?? ""
+  const host = parseURL(raw)?.host ?? ""
   if (host.startsWith("[")) {
     const end = host.indexOf("]")
     return end < 0 ? host.slice(1) : host.slice(1, end)
@@ -103,12 +102,12 @@ export const redirectPolicy = (
   via: ReadonlyArray<string>
 ): DowngradeError | RedirectLimitError | undefined => {
   if (via.length >= 10) return new RedirectLimitError()
-  const scheme = (u: string) => goParse(u)?.scheme ?? ""
+  const scheme = (u: string) => parseURL(u)?.scheme ?? ""
   if (via.some((v) => scheme(v) === "https") && scheme(next) !== "https") return new DowngradeError()
   return undefined
 }
 
-/** A failed request, as Go's *url.Error: the method, the URL and the reason (its cause). */
+/** A failed request: the method, the URL and the reason (its cause). */
 export class RequestError extends Data.TaggedError("RequestError")<{
   readonly op: string
   readonly url: string
@@ -134,7 +133,7 @@ export const redactErr = (err: unknown, red: Redactor | undefined): netguard.Blo
   return err instanceof AcquireError && text === err.message ? err : new AcquireError({ message: text, cause: err })
 }
 
-/** A response and the URL that answered, after redirects (Go's resp.Request.URL). */
+/** A response and the URL that answered, after redirects. */
 export interface Answer {
   readonly response: Response
   readonly url: string
@@ -179,7 +178,7 @@ export const scopedHeaders = (
   return h
 }
 
-/** The origin of a request URL as Go's transport sees it: scheme and host as written, lower case. */
+/** The origin of a request URL: scheme and host as written, lower case. */
 const hopOriginOf = (u: URL): string => origin(u.href) ?? `${u.protocol.slice(0, -1)}://${u.host.toLowerCase()}`
 
 /** The guarded single hop: the policy's checks, a configured proxy, or a direct dial to allowed addresses. */
@@ -286,7 +285,7 @@ export const agentsFor = (ca: ReadonlyArray<string> | undefined): Agents =>
     ? makeAgents()
     : { ...makeAgents(), https: new https.Agent({ keepAlive: true, keepAliveMsecs: KEEPALIVE_MS, ca: [...ca] }) }
 
-/** The import client for these credentials and this policy (Go's newClient). */
+/** The download client for these credentials and this policy. */
 export const newClient = Effect.fn("acquire.newClient")(function* (
   profile: Profile | undefined,
   hfToken: string,

@@ -1,9 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * LLM memory demand (internal/memory/estimate.go): the GGUF geometry, or a size-based fallback, and
- * the launch shape give a runtime's reservation per pool view.
- */
+/** LLM memory demand from the GGUF geometry, or a size-based fallback, and the launch shape. */
 import { type Geometry, kvCacheBytes } from "../gguf/gguf.ts"
 import { byModel, type Measurement } from "./measurements.ts"
 
@@ -120,7 +117,7 @@ export interface LLMLaunch {
   readonly decision: boolean
 }
 
-/** A launch with Go's zero values for what is not given. */
+/** A launch with zero for what is not given. */
 export const llmLaunch = (l: Partial<LLMLaunch>): LLMLaunch => ({
   ctxTokens: 0,
   slots: 0,

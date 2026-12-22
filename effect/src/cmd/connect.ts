@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** `connect` (cmd/localbase/connect.go): how to point an app at this gateway. */
+/** `connect`: how to point an app at this gateway. */
 import { Effect, References, Result } from "effect"
 import { loadAccess } from "../auth/access.ts"
 import { publicKey } from "../auth/keys.ts"

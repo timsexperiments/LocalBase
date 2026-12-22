@@ -1,10 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * database_lock_test.go's other process: for each line on stdin, asks for what a restore asks for on
- * the database named by argv[2] and prints granted, refused or failed. A process can't see its own
- * locks, so this runs apart from the gateway.
- */
+/** The other process of database_lock.test.ts: for each line on stdin, asks for what a restore asks for. */
 import { Database } from "bun:sqlite"
 
 /** askForTheLock: an exclusive lock on the database, or why not. */

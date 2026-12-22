@@ -1,15 +1,7 @@
-// SPDX-FileCopyrightText: TimsExperiments
-// SPDX-License-Identifier: AGPL-3.0-or-later
-// cmd/localbase: audit_test.go (TestEveryCommandIsClassified, the keys half of
-// TestAccessCommandsAreAudited, TestAnAuditRecordThatCannotBeWrittenIsMentioned without the access and
-// placement commands) and audit_rest_test.go's TestOtherCommandsAreAudited for this unit's commands.
-// The access, backends, auth-profiles, models import/backend/delete/feed/placement and upgrade steps are
-// those units'.
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
 import {
   chmodSync,
-  existsSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -27,11 +19,11 @@ import { writeMoEGGUF } from "../placement/placementtest.ts"
 import type { Command } from "../../src/cli/cli.ts"
 import { app } from "../../src/cmd/app.ts"
 import * as Store from "../../src/store/store.ts"
-import { configuredRoot, run, runApp, sandbox } from "./harness.ts"
+import { configuredRoot, run, runApp, sandbox, auditLog, cliOn } from "./harness.ts"
 
 const box = sandbox()
 
-/** auditClasses: what each command is, for the audit log (Go's table, every unit's commands). */
+/** auditClasses: what each command is, for the audit log. */
 const auditClasses: Record<string, string> = {
   "keys list": "read",
   "keys create": "audited",
@@ -172,49 +164,39 @@ interface AuditLine {
 
 /** auditLines: the root's audit log, read the way a person would. */
 const auditLines = (rootDir: string): Array<AuditLine> => {
-  const file = join(rootDir, "logs", "audit.jsonl")
-  if (!existsSync(file)) return []
-  return readFileSync(file, "utf8")
-    .split("\n")
-    .filter((l) => l !== "")
-    .map((l) => {
-      const ev = JSON.parse(l) as { eventName: string; attributes?: Record<string, unknown> } // an audit record
-      const a = ev.attributes ?? {}
-      // Ids and permission names only: anything else needs a reason to be here.
-      for (const k of Object.keys(a)) {
-        expect([
-          "action",
-          "actor_kind",
-          "actor_id",
-          "target_kind",
-          "target_id",
-          "backend_id",
-          "scopes",
-          "count",
-          "purpose",
-          "setting",
-          "value"
-        ]).toContain(k)
-      }
-      const get = (k: string) => (typeof a[k] === "string" ? a[k] : "")
-      return {
-        event: ev.eventName,
-        action: get("action"),
-        actorKind: get("actor_kind"),
-        targetKind: get("target_kind"),
-        targetId: get("target_id"),
-        scopes: get("scopes"),
-        purpose: get("purpose")
-      }
-    })
+  return auditLog(rootDir).map((ev) => {
+    const a = ev.attributes
+    // Ids and permission names only: anything else needs a reason to be here.
+    for (const k of Object.keys(a)) {
+      expect([
+        "action",
+        "actor_kind",
+        "actor_id",
+        "target_kind",
+        "target_id",
+        "backend_id",
+        "scopes",
+        "count",
+        "purpose",
+        "setting",
+        "value"
+      ]).toContain(k)
+    }
+    const get = (k: string) => (typeof a[k] === "string" ? a[k] : "")
+    return {
+      event: ev.eventName,
+      action: get("action"),
+      actorKind: get("actor_kind"),
+      targetKind: get("target_kind"),
+      targetId: get("target_id"),
+      scopes: get("scopes"),
+      purpose: get("purpose")
+    }
+  })
 }
 
 /** run: one command with --json, its data; it must succeed. */
-const runJSON = async (root: string, ...args: Array<string>): Promise<Record<string, unknown>> => {
-  const r = await runApp(["--root", root, "--json", ...args])
-  if (r.code !== 0) throw new Error(`${args.join(" ")}: ${r.code} ${r.out}`)
-  return (JSON.parse(r.stdout.split("\n")[0] ?? "") as { data: Record<string, unknown> }).data // the envelope
-}
+const runJSON = (root: string, ...args: Array<string>) => cliOn(root).json(...args)
 
 /** Nothing a person would mind being in a log is in any of the root's logs. */
 const expectNoSecrets = (root: string, secrets: Record<string, string>) => {
@@ -272,8 +254,8 @@ const voiceClip = (): Uint8Array => {
   return b
 }
 
-describe("audit_test.go", () => {
-  test("TestEveryCommandIsClassified", () => {
+describe("audit", () => {
+  test("every command is classified", () => {
     const seen = new Set<string>()
     for (const c of app().root.sub ?? []) {
       for (const path of leafCommands(c.name, c)) {
@@ -288,7 +270,7 @@ describe("audit_test.go", () => {
 
   // Each keys command writes one line saying so, in the words the route for the same change uses, and
   // nothing that logs a secret.
-  test("TestAccessCommandsAreAudited (keys)", async () => {
+  test("access commands are audited (keys)", async () => {
     const root = await configuredRoot(box.path())
     const secrets: Record<string, string> = {}
     let keyId = ""
@@ -376,7 +358,7 @@ describe("audit_test.go", () => {
         mkdirSync(join(root, "logs", "audit.jsonl"), { mode: 0o700 })
       }
     ]
-  ] as const)("TestAnAuditRecordThatCannotBeWrittenIsMentioned: %s", async (_name, cls, breakIt) => {
+  ] as const)("an audit record that cannot be written is mentioned: %s", async (_name, cls, breakIt) => {
     const tmp = box.path("tmp")
     mkdirSync(tmp, { recursive: true })
     const root = await configuredRoot(join(realpathSync(tmp), "root"))
@@ -401,10 +383,10 @@ describe("audit_test.go", () => {
   })
 })
 
-describe("audit_rest_test.go", () => {
+describe("audit rest", () => {
   // The commands that change settings, models and voices write one line each, in the words their routes
   // use, with nothing a person would mind in a log.
-  test("TestOtherCommandsAreAudited", async () => {
+  test("other commands are audited", async () => {
     const tmp = box.path("tmp")
     mkdirSync(tmp, { recursive: true })
     const root = await configuredRoot(join(tmp, "root"))
@@ -524,21 +506,21 @@ describe("audit_rest_test.go", () => {
   })
 })
 
-/** Go's forgetBindingIssuers: the root forgets which issuer its bindings were made for. */
+/** the root forgets which issuer its bindings were made for. */
 const forgetBindingIssuers = (dir: string) =>
   run(
     Effect.scoped(
       Effect.flatMap(
         Effect.acquireRelease(Store.open(join(dir, "local-base.db")), (s) => Effect.ignore(s.close)),
-        (st) => st.sql`DELETE FROM go_binding_issuers`
+        (st) => st.sql`DELETE FROM binding_issuers`
       )
     )
   )
 
-describe("audit_test.go (cmd-ops)", () => {
+describe("audit (cmd-ops)", () => {
   // Each access command writes one line saying so, in the words the route for the same change uses, and
   // nothing that logs a secret.
-  test("TestAccessCommandsAreAudited (access)", async () => {
+  test("access commands are audited (access)", async () => {
     const tmp = box.path("tmp")
     mkdirSync(tmp, { recursive: true })
     const root = await configuredRoot(join(tmp, "root"))
@@ -760,10 +742,10 @@ describe("audit_test.go (cmd-ops)", () => {
   }, 60_000)
 })
 
-describe("audit_rest_test.go (cmd-ops)", () => {
+describe("audit rest (cmd-ops)", () => {
   // The cmd-ops commands that change backends, imports, profiles, the feed and placement write one line
   // each, in the words their routes use, with nothing a person would mind in a log.
-  test("TestOtherCommandsAreAudited (cmd-ops)", async () => {
+  test("other commands are audited (cmd-ops)", async () => {
     const tmp = box.path("tmp")
     mkdirSync(tmp, { recursive: true })
     const root = await configuredRoot(join(tmp, "root"))
@@ -948,7 +930,7 @@ describe("audit_rest_test.go (cmd-ops)", () => {
   }, 60_000)
 
   // A root whose marker is broken can't be opened, so feed use writes its setting and no audit fields.
-  test("TestFeedUseWithARootThatCannotBeOpenedHasNoAuditFields", async () => {
+  test("feed use with a root that cannot be opened has no audit fields", async () => {
     const dir = await configuredRoot(box.path())
     writeFileSync(join(dir, ".localbase-root.json"), "{", { mode: 0o600 })
     const r = await runApp(["--root", dir, "--json", "models", "feed", "use", "default"])

@@ -1,14 +1,11 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * What a running backend reported, what this machine saw a model use, and the stored custom voices
- * (internal/store/capabilities.go, observed.go, voices.go).
- */
+/** What a running backend reported, what this computer saw a model use, and the stored custom voices. */
 import { Effect } from "effect"
 import type { SqlClient } from "effect/sql"
-import { marshal } from "../lease/record.ts"
+import { isObject } from "../shared/guards.ts"
+import { now } from "./settings.ts"
 import { changesOf } from "./sqlite.ts"
-import { now } from "./localSchema.ts"
 
 type Sql = SqlClient.SqlClient
 
@@ -33,11 +30,9 @@ const parseOr = <A>(text: string, ok: (v: unknown) => v is A, fallback: A): A =>
 }
 
 const isFlags = (v: unknown): v is Record<string, boolean> =>
-  v === null ||
-  (typeof v === "object" && !Array.isArray(v) && Object.values(v as object).every((x) => typeof x === "boolean"))
+  isObject(v) && Object.values(v).every((x) => typeof x === "boolean")
 
-const isStrings = (v: unknown): v is Array<string> =>
-  v === null || (Array.isArray(v) && v.every((x) => typeof x === "string"))
+const isStrings = (v: unknown): v is Array<string> => Array.isArray(v) && v.every((x) => typeof x === "string")
 
 /** What was recorded for a model's artifact, or undefined. */
 export const runtimeCapabilitiesFor = (sql: Sql, modelId: string, sha: string) =>
@@ -55,15 +50,14 @@ export const runtimeCapabilitiesFor = (sql: Sql, modelId: string, sha: string) =
       return {
         modelId,
         artifactSha256: sha,
-        capabilities: parseOr(r.capabilities, isFlags, {}) ?? {},
-        inputModalities: parseOr(r.input_modalities, isStrings, ["text"]) ?? [],
+        capabilities: parseOr(r.capabilities, isFlags, {}),
+        inputModalities: parseOr(r.input_modalities, isStrings, ["text"]),
         buildInfo: r.build_info,
         observedAt: r.observed_at
       }
     }
   )
 
-/** A map as Go's json.Marshal writes one: keys sorted. */
 const sortedFlags = (m: Readonly<Record<string, boolean>>): Record<string, boolean> =>
   Object.fromEntries(
     Object.keys(m)
@@ -74,7 +68,7 @@ const sortedFlags = (m: Readonly<Record<string, boolean>>): Record<string, boole
 export const recordRuntimeCapabilities = (sql: Sql, r: RuntimeCapabilities) => {
   const observed = r.observedAt === undefined || r.observedAt === "" ? now() : r.observedAt
   return sql`INSERT INTO model_runtime_capabilities
-		(model_id, artifact_sha256, capabilities, input_modalities, build_info, observed_at) VALUES (${r.modelId}, ${r.artifactSha256}, ${marshal(sortedFlags(r.capabilities))}, ${marshal(r.inputModalities)}, ${r.buildInfo}, ${observed})
+		(model_id, artifact_sha256, capabilities, input_modalities, build_info, observed_at) VALUES (${r.modelId}, ${r.artifactSha256}, ${JSON.stringify(sortedFlags(r.capabilities))}, ${JSON.stringify(r.inputModalities)}, ${r.buildInfo}, ${observed})
 		ON CONFLICT (model_id, artifact_sha256) DO UPDATE SET capabilities = excluded.capabilities,
 			input_modalities = excluded.input_modalities, build_info = excluded.build_info, observed_at = excluded.observed_at`.pipe(
     Effect.asVoid
@@ -130,7 +124,7 @@ export const recordObservedPeak = (sql: Sql, p: ObservedPeak) =>
 export const forgetObservedPeaks = (sql: Sql, modelId: string) =>
   Effect.map(sql`DELETE FROM model_observed_memory WHERE model_id = ${modelId}`.raw, changesOf)
 
-/** A `tts_custom_voices` row (#366). */
+/** A `tts_custom_voices` row. */
 export interface Voice {
   readonly id: string
   readonly name: string

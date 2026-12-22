@@ -1,6 +1,5 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// internal/gguf/gguf_limits_test.go
 import { describe, expect, test } from "bun:test"
 import { heapSize, memoryUsage } from "bun:jsc"
 import {
@@ -131,9 +130,8 @@ describe("gguf limits", () => {
   })
 
   // The tensor table grows with entries that arrive, not with the number claimed.
-  // Go bounds cumulative allocation (TotalAlloc) by 8 MiB. Bun has no cumulative
-  // counter, so this bounds both the JS heap and the native allocator's growth by
-  // the same 8 MiB, from a collected heap and with no collection forced between.
+  // Bun has no cumulative allocation counter, so this bounds both the JS heap and the native
+  // allocator's growth by 8 MiB, from a collected heap and with no collection forced between.
   test("tensor table does not trust its count", () => {
     const data = newGGUF(MAX_TENSOR_COUNT, 0).bytes()
     Bun.gc(true)
@@ -147,7 +145,7 @@ describe("gguf limits", () => {
     expect(nativeGrew).toBeLessThan(8 * 2 ** 20)
   })
 
-  // Go keeps a string's bytes as they are: a leading BOM is part of the key or value.
+  // A string's bytes are kept: a leading BOM is part of the key or value.
   test("a leading BOM is kept", () => {
     const data = newGGUF(0, 2)
       .str("\ufeffgeneral.architecture")

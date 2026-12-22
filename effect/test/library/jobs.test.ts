@@ -1,6 +1,5 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** internal/library: jobs_test.go and publish_test.go. */
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
 import * as fs from "node:fs"
@@ -16,7 +15,7 @@ import type { Library } from "../../src/library/library.ts"
 import { plan, progress } from "../../src/acquire/plan.ts"
 import { LeaseError, OperationBusyError, withOperation } from "../../src/lease/lease.ts"
 import { FileSystemError } from "../../src/safefile/safefile.ts"
-import { IMPORT_DEADLINE_KEY, IMPORT_MAX_UNKNOWN_KEY } from "../../src/store/localSchema.ts"
+import { IMPORT_DEADLINE_KEY, IMPORT_MAX_UNKNOWN_KEY } from "../../src/store/settings.ts"
 import { open as openStore } from "../../src/store/handle.ts"
 import {
   downloading,
@@ -53,7 +52,7 @@ const busy = () => new OperationBusyError({ message: "held" })
 
 describe("imports", () => {
   // A person can stop an import, and what it downloaded goes with it.
-  test("TestCancelStopsAnImportAndRemovesItsFiles", async () => {
+  test("cancel stops an import and removes its files", async () => {
     const l = await newTestLibrary()
     const id = await start(l, slowSource(), "c1")
     await waitJob(l, id, downloading)
@@ -73,7 +72,7 @@ describe("imports", () => {
   })
 
   // A cancel that could not remove the download says so, instead of saying it did.
-  test.skipIf(process.getuid?.() === 0)("TestCancelSaysWhenItCouldNotRemoveTheFiles", async () => {
+  test.skipIf(process.getuid?.() === 0)("cancel says when it could not remove the files", async () => {
     const l = await newTestLibrary()
     logs.length = 0
     const id = await start(l, slowSource(), "c3")
@@ -94,9 +93,9 @@ describe("imports", () => {
     }
   })
 
-  // A person cancelling a job whose log goes nowhere still gets the same answer. (Go's library may have
-  // no log; here every line goes to the Effect logger, so this runs with the test logger cleared.)
-  test.skipIf(process.getuid?.() === 0)("TestCancelWithNoLogWhenItCouldNotRemoveTheFiles", async () => {
+  // A person cancelling a job whose log goes nowhere still gets the same answer, so this runs with the
+  // test logger cleared.
+  test.skipIf(process.getuid?.() === 0)("cancel with no log when it could not remove the files", async () => {
     const l = await newTestLibrary()
     const id = await start(l, slowSource(), "c4")
     await waitJob(l, id, downloading)
@@ -111,7 +110,7 @@ describe("imports", () => {
   })
 
   // A download does not hold the root: a configuration change can happen meanwhile.
-  test("TestADownloadDoesNotHoldTheRoot", async () => {
+  test("a download does not hold the root", async () => {
     const l = await newTestLibrary()
     const id = await start(l, slowSource(), "c2")
     await waitJob(l, id, downloading)
@@ -122,7 +121,7 @@ describe("imports", () => {
     await waitJob(l, id, ended)
   })
 
-  test("TestImportsAreCapped", async () => {
+  test("imports are capped", async () => {
     const l = await newTestLibrary()
     const src = slowSource()
     const ids: Array<string> = []
@@ -139,7 +138,7 @@ describe("imports", () => {
   })
 
   // An import that keeps moving but never finishes ends at the deadline, and can resume.
-  test("TestImportsHaveADeadline", async () => {
+  test("imports have a deadline", async () => {
     const l = await newTestLibrary()
     l.jobs.hooks = { deadlineMs: 300 }
     const id = await start(l, slowSource(), "d1")
@@ -149,7 +148,7 @@ describe("imports", () => {
   })
 
   // A shutdown ends imports and keeps what they downloaded, to resume after a restart.
-  test("TestStopImportsKeepsThePartial", async () => {
+  test("stop imports keeps the partial", async () => {
     const l = await newTestLibrary()
     const id = await start(l, slowSource(), "s1")
     await waitJob(l, id, downloading)
@@ -161,7 +160,7 @@ describe("imports", () => {
   })
 
   // Finished jobs do not pile up.
-  test("TestFinishedJobsAreForgotten", async () => {
+  test("finished jobs are forgotten", async () => {
     const l = await newTestLibrary()
     const base = Date.now()
     for (let i = 0; i < KEPT_FINISHED_IMPORTS + 10; i++) {
@@ -188,7 +187,7 @@ describe("imports", () => {
 describe("publishing", () => {
   // Two downloads and a configuration change don't get in each other's way, and each ends up whole.
   // Publishing waits for the root while something else holds it.
-  test("TestTwoDownloadsAndAConfigureInterleave", async () => {
+  test("two downloads and a configure interleave", async () => {
     const l = await newTestLibrary()
     const gate = new Gate()
     const src = gatedSource(gate)
@@ -225,7 +224,7 @@ describe("publishing", () => {
   })
 
   // A finished download isn't thrown away because the root is busy. A person can still stop it while it waits.
-  test("TestPublishWaitsForABusyRoot: it waits", async () => {
+  test("publish waits for a busy root: it waits", async () => {
     const l = await newTestLibrary()
     let tries = 0
     l.jobs.hooks = {
@@ -240,7 +239,7 @@ describe("publishing", () => {
     expect(tries).toBeGreaterThanOrEqual(4)
   })
 
-  test("TestPublishWaitsForABusyRoot: a cancel still works", async () => {
+  test("publish waits for a busy root: a cancel still works", async () => {
     const l = await newTestLibrary()
     let held = false
     l.jobs.hooks = {
@@ -261,7 +260,7 @@ describe("publishing", () => {
     expect([await listed(l, "stopped"), stagedFiles(l)]).toEqual([false, 0])
   })
 
-  test("TestPublishWaitsForABusyRoot: any other failure is not retried", async () => {
+  test("publish waits for a busy root: any other failure is not retried", async () => {
     const l = await newTestLibrary()
     let tries = 0
     l.jobs.hooks = {
@@ -293,7 +292,7 @@ describe("publishing", () => {
 
   // The move and the record happen under one hold of the root, and a cancel that comes after the move
   // doesn't stop the record: that would leave the files with nothing listing them.
-  test("TestPublishIsOneStepUnderTheRoot", async () => {
+  test("publish is one step under the root", async () => {
     const l = await newTestLibrary()
     let inside = false
     let steps = 0
@@ -332,7 +331,7 @@ describe("publishing", () => {
 
   // Files can appear after the import started, from another process's crash: publishing clears them
   // too, under the lease that makes checking them safe.
-  test("TestPublishClearsWhatAppearedDuringTheDownload", async () => {
+  test("publish clears what appeared during the download", async () => {
     const l = await newTestLibrary()
     const gate = new Gate()
     const id = await start(l, gatedSource(gate), "late")
@@ -347,7 +346,7 @@ describe("publishing", () => {
   })
 
   // Clearing what a crash left only ever touches files nothing records.
-  test("TestReclaimLeavesRecordedModelsAlone", async () => {
+  test("reclaim leaves recorded models alone", async () => {
     const l = await newTestLibrary()
     const dest = importedDir(l.root.dir, "kept")
     fs.mkdirSync(dest, { recursive: true })
@@ -374,7 +373,7 @@ describe("publishing", () => {
   })
 
   // The limits come from this root's settings, and the defaults hold without them.
-  test("TestImportLimitsFromSettings", async () => {
+  test("import limits from settings", async () => {
     const l = await newTestLibrary()
     let p = plan()
     expect([await run(l.importLimits(p)), p.maxUnknownBytes]).toEqual([IMPORT_DEADLINE_MS, 0])
@@ -391,7 +390,7 @@ describe("publishing", () => {
   })
 
   // A running import keeps to what the root sets.
-  test("TestStartedImportUsesTheRootsLimits", async () => {
+  test("started import uses the roots limits", async () => {
     const l = await newTestLibrary()
     l.jobs.hooks = { deadlineMs: 50 } // the root's hour must win over this
     await run(l.store.setSetting(IMPORT_DEADLINE_KEY, "1"))
@@ -408,7 +407,7 @@ describe("publishing", () => {
 
   // Clearing what a crash left takes the root first: without it, this could remove files another
   // process has moved into place and is about to record.
-  test("TestPrepareTakesTheRootBeforeClearing", async () => {
+  test("prepare takes the root before clearing", async () => {
     const l = await newTestLibrary()
     const dest = importedDir(l.root.dir, "left")
     fs.mkdirSync(dest, { recursive: true })
@@ -452,7 +451,7 @@ describe("publishing", () => {
 
 // A process killed at any step of publishing leaves a model that is listed and whole, or one that is
 // not listed at all and can be imported again. Never half of one.
-describe("TestKilledWhilePublishing", () => {
+describe("killed while publishing", () => {
   const helper = join(import.meta.dir, "fixtures", "publishKill.ts")
   for (const tc of [
     { stage: "before-publish", listedAfter: false, filesAfter: 0, retryCompletes: true },

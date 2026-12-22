@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** What a restore does with the keys of the root it replaces (keys_test.go). */
+/** What a restore does with the keys of the root it replaces. */
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
 import * as fs from "node:fs"
@@ -235,8 +235,6 @@ describe("keys", () => {
 
 const oneKey = (got: ReadonlyArray<KeyChange>, want: KeyChange) => expect(got).toEqual([want])
 
-const dropScopes = (r: Root) => onRootDB(r.db, `ALTER TABLE api_keys DROP COLUMN scopes`)
-
 const unreadable = (r: Root) => {
   for (const suffix of ["-wal", "-shm"]) fs.rmSync(r.db + suffix, { force: true })
   fs.writeFileSync(r.db, "not a database ".repeat(400), { mode: 0o600 })
@@ -392,25 +390,6 @@ describe("keys, more", () => {
   })
 
   // A root too old to say what its key may do can't vouch for a file saying it may run the root.
-  test("a root older than key permissions cannot vouch for an admin key", async () => {
-    const k = await withKey()
-    const bad = await editedBackup(k.file, `UPDATE api_keys SET scopes = '["keys:manage"]' WHERE id = '${k.id}'`)
-    await dropScopes(k.r)
-    const rep = await stageReport(bad, k.r.dir, true)
-    oneKey(rep.keysHeldBack, change(k.id, "kept", "keys:manage"))
-    expect(rep.keysActive).toEqual([])
-    const named = await ok(stage(bad, k.r.dir, true, [k.id]))
-    named.discard()
-    oneKey(named.report.keysBroughtBack, change(k.id, "kept", "can do keys:manage"))
-    // Revoked in the file, it does nothing, so there's nothing to hold back.
-    const revoked = await editedBackup(
-      k.file,
-      `UPDATE api_keys SET scopes = '["keys:manage"]', revoked_at = 'x' WHERE id = '${k.id}'`
-    )
-    expect((await stageReport(revoked, k.r.dir, true)).keysHeldBack).toEqual([])
-  })
-
-  // Everything that differs is named, and comparing is by what's stored, not by a date alone.
   test("everything that differs is said", async () => {
     const k = await withKey()
     const bad = await editedBackup(
@@ -617,21 +596,6 @@ describe("keys, more", () => {
     expect(said).toContain("revoked or rotated")
   })
 
-  // A root older than key permissions: everything else is still compared, nothing fails, and the keys are listed.
-  test("a root older than key permissions still compares", async () => {
-    const k = await withKey()
-    const current = await rotate(k.r, k.id)
-    await dropScopes(k.r)
-    const { report } = await restore(k.file, k.r.dir, true)
-    oneKey(report.keysKept, change(k.id, "kept", "rotated"))
-    oneKey(report.keysActive, change(k.id, "kept", "inference:chat"))
-    expect(await works(k.r.db, k.secret)).toBe(false)
-    expect(await works(k.r.db, current)).toBe(true)
-    const got = await withStore(k.r.db, (st) => st.resolveAPIKey(current))
-    expect(got?.scopes).toEqual(["inference:chat"])
-  })
-
-  // A key whose permissions don't read would stop every key working, so a file holding one is refused.
   test("a key whose permissions do not read is refused", async () => {
     const k = await withKey()
     const bad = await editedBackup(k.file, `UPDATE api_keys SET scopes = 'not a list' WHERE id = '${k.id}'`)

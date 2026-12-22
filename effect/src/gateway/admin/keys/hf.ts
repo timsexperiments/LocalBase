@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * /_localbase/hf-token (internal/gateway/admin/keys/keys.go, HFToken): where the Hugging Face token
- * comes from, saving and clearing it, and asking the Hub whose it is.
+ * /_localbase/hf-token: where the Hugging Face token comes from, saving and clearing it, and asking the
+ * Hub whose it is.
  */
 import { Config, Effect } from "effect"
 import { HttpServerRequest, HttpServerResponse } from "effect/http"
@@ -16,7 +16,7 @@ import * as ApiError from "../../httpx/errors.ts"
 import { utf8Text } from "../../httpx/encode.ts"
 import { readBounded } from "../../httpx/json.ts"
 import { strictDecode, validJSON } from "../../httpx/management.ts"
-import { error, fail, goMap, jsonMap } from "../respond.ts"
+import { error, fail, sortedKeys, jsonMap } from "../respond.ts"
 import { isObject } from "../../../shared/guards.ts"
 
 type Request = HttpServerRequest.HttpServerRequest
@@ -45,7 +45,7 @@ export const hfEndpoint: Effect.Effect<string> = Effect.map(env("HF_ENDPOINT"), 
 const CHECK_TIMEOUT_MS = 15_000
 const MAX_ANSWER = 1 << 20
 
-/** The first MAX_ANSWER bytes of a body (io.LimitReader). */
+/** The first MAX_ANSWER bytes of a body. */
 const limited = async (r: globalThis.Response): Promise<string> => {
   const reader = r.body?.getReader()
   if (reader === undefined) return ""
@@ -64,7 +64,7 @@ const limited = async (r: globalThis.Response): Promise<string> => {
   return utf8Text(Buffer.concat(chunks).subarray(0, MAX_ANSWER))
 }
 
-/** json.Decoder.Decode of whoami-v2 into Go's struct: the name and role, or undefined when it can't. */
+/** The name and role in the Hub's whoami answer, or undefined when it can't be read. */
 const readWho = (text: string): { readonly name: unknown; readonly role: unknown } | undefined => {
   try {
     const who = decodeFields(decodeFirst(text), { name: "any", auth: "any" }, true)
@@ -83,11 +83,11 @@ const readWho = (text: string): { readonly name: unknown; readonly role: unknown
   }
 }
 
-/** CheckHFToken: asks the Hub who a token belongs to. */
+/** Asks the Hub who a token belongs to. */
 export const checkHFToken = (token: string, fetcher: typeof fetch = fetch): Effect.Effect<Record<string, unknown>> =>
   Effect.gen(function* () {
     const base = yield* hfEndpoint
-    const unreachable = (message: string) => goMap({ state: "unreachable", message })
+    const unreachable = (message: string) => sortedKeys({ state: "unreachable", message })
     return yield* Effect.promise(async (): Promise<Record<string, unknown>> => {
       let r: globalThis.Response
       try {
@@ -105,7 +105,7 @@ export const checkHFToken = (token: string, fetcher: typeof fetch = fetch): Effe
         }
         const who = readWho(await limited(r).catch(() => ""))
         if (who === undefined) return unreachable("Hugging Face sent an unexpected answer while checking the token.")
-        return goMap({ state: "valid", name: who.name, role: who.role })
+        return sortedKeys({ state: "valid", name: who.name, role: who.role })
       } finally {
         await r.body?.cancel().catch(() => {})
       }
@@ -137,7 +137,7 @@ const saveLocked = (o: HFOptions, token: string) =>
 const save = (o: HFOptions, token: string) =>
   withOperation(o.rootDir, "update runtime configuration", saveLocked(o, token))
 
-/** A JSON object member that is present and null (zod's optional() rejects null). */
+/** A JSON object member that is present and null. */
 const nullField = (text: string, name: string): boolean => {
   try {
     const v: unknown = JSON.parse(text)
@@ -149,7 +149,7 @@ const nullField = (text: string, name: string): boolean => {
 
 const NO_STORE = { "cache-control": "no-store" }
 
-/** HFToken: the route. */
+/** The route. */
 export const hfToken = (o: HFOptions): Effect.Effect<Response, never, Request> =>
   Effect.gen(function* () {
     const p = yield* o.caller

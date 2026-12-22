@@ -1,35 +1,34 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * The remote catalog feed (internal/catalog/feed.go, TS catalog/remote-feed.ts): the project
- * publishes its catalog as a feed a gateway downloads about once a day, so new models arrive
- * without a release. The document is checked as a whole (format, version, a sha256 of its body),
- * then each entry like any catalog entry. The last good download under
+ * The remote catalog feed: the project publishes its catalog, which a gateway downloads about once a
+ * day, so new models arrive without a release. The document is checked as a whole (format, version,
+ * a sha256 of its body), then each entry like any catalog entry. The last good download under
  * `<root>/cache/catalog-feed/` is what every process loads; a failed refresh keeps it.
  *
- * The feed URL is `LOCALBASE_CATALOG_FEED_URL` (read through Config), then
- * `<root>/catalog-feed.json`, then {@link DEFAULT_FEED_URL}.
+ * The feed URL is `LOCALBASE_CATALOG_FEED_URL`, then `<root>/catalog-feed.json`, then
+ * {@link DEFAULT_FEED_URL}.
  */
-import { Config, Data, Effect, Option, Result } from "effect"
+import { Config, Data, Effect, Option, Result, Schema } from "effect"
 import { createHash } from "node:crypto"
 import * as fs from "node:fs"
 import { join } from "node:path"
 import { parse as parseJson } from "../jsjson/jsjson.ts"
 import { parseRFC3339 } from "../lease/record.ts"
 import * as netguard from "../netguard/netguard.ts"
+import { BodyTooLargeError, readBounded } from "../shared/body.ts"
+import { describeSchemaError } from "../shared/schema.ts"
 import { quoted } from "../termsafe/termsafe.ts"
 import { marshal } from "../obs/json.ts"
 import { MARKER_NAME } from "../root/files.ts"
 import { writePrivateChecked } from "../safefile/safefile.ts"
-import { goHostname, MAX_FEED_ANNOTATIONS, parseUrl, parseAnnotations, whatwgUrl } from "./annotations.ts"
-import { builtInEntries } from "./builtin.ts"
+import { hostnameOf, MAX_FEED_ANNOTATIONS, parseUrl, parseAnnotations, whatwgUrl } from "./annotations.ts"
+import { builtInEntries, formerEntriesRaw } from "./builtin.ts"
 import { type Catalog, loadLayers, type RemoteLayer } from "./catalog.ts"
-import { adoptFormerEntries, formerIds } from "./former.ts"
 import { isObject } from "../shared/guards.ts"
 
 export const FEED_FORMAT = "localbase-catalog-feed"
 export const FEED_SCHEMA_VERSION = 2
-export const FEED_LEGACY_VERSION = 1
 export const DEFAULT_FEED_URL = "https://raw.githubusercontent.com/timsexperiments/LocalBase/main/catalog/feed-v2.json"
 /** How old the cached feed may get before a check downloads it again (ms). */
 export const FEED_TTL = 24 * 60 * 60 * 1000
@@ -40,8 +39,6 @@ export const MAX_FEED_BYTES = 8 * 1024 * 1024
 const MAX_FEED_MODELS = 5_000
 const FEED_REQUEST_TIMEOUT = 20_000
 
-const FEED_SHA_RE = /^[0-9a-f]{64}$/
-
 type JsonObject = { readonly [k: string]: unknown }
 /**
  * Why a feed URL is unacceptable ("" when fine): feeds are HTTPS; plain HTTP only on the loopback
@@ -51,14 +48,14 @@ export const feedUrlProblem = (raw: string): string => {
   const u = parseUrl(raw)
   if (u === undefined || u.scheme === "" || !whatwgUrl(raw)) return "is not a URL"
   if (u.hasUser) {
-    // Go's user name and password are both empty only for `@` and `:@` (an escape decodes to a byte).
+    // Both are empty only for `@` and `:@`.
     const authority = raw.slice(raw.indexOf("//") + 2).split(/[/?#]/)[0] ?? ""
     const userinfo = authority.slice(0, authority.lastIndexOf("@"))
     if (userinfo !== "" && userinfo !== ":") return "must not contain credentials"
   }
   if (u.scheme === "https") return ""
   if (u.scheme === "http") {
-    const host = goHostname(u).toLowerCase()
+    const host = hostnameOf(u).toLowerCase()
     if (host === "localhost" || host === "127.0.0.1" || (host === "::1" && u.host.startsWith("["))) return ""
   }
   return "must use https:// (plain http:// is allowed only for localhost)"
@@ -80,84 +77,63 @@ export class FeedError extends Data.TaggedError("FeedError")<{ readonly message:
 
 const HEADER_KEYS = new Set(["format", "schemaVersion", "minReaderVersion", "sha256"])
 
-/** JavaScript's default string order (UTF-16 code units). */
-const utf16Compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
-
-/**
- * The sha256 of JSON.stringify of the models (v1) or of the body keys, sorted (v2 and later).
- */
-export const feedChecksum = (version: number, doc: JsonObject): string => {
-  let payload: string
-  if (version === FEED_LEGACY_VERSION) {
-    payload = JSON.stringify(doc["models"]) ?? "null"
-  } else {
-    const body: Record<string, unknown> = {}
-    for (const k of Object.keys(doc)
-      .filter((k) => !HEADER_KEYS.has(k))
-      .sort(utf16Compare)) {
-      body[k] = doc[k]
-    }
-    payload = JSON.stringify(body)
-  }
-  return createHash("sha256").update(payload, "utf8").digest("hex")
+/** The sha256 of JSON.stringify of the document's keys outside the header, sorted. */
+export const feedChecksum = (doc: JsonObject): string => {
+  const body: Record<string, unknown> = {}
+  for (const k of Object.keys(doc).sort()) if (!HEADER_KEYS.has(k)) body[k] = doc[k]
+  return createHash("sha256").update(JSON.stringify(body), "utf8").digest("hex")
 }
 
-const positiveInt = (v: unknown): number | undefined =>
-  typeof v === "number" && Number.isInteger(v) && v > 0 && v <= Number.MAX_SAFE_INTEGER ? v : undefined
+const PositiveInt = Schema.Int.check(Schema.isGreaterThan(0))
 
-const readableVersion = (schema: number, minReader: number | undefined, hasMin: boolean) =>
-  schema <= FEED_SCHEMA_VERSION || (hasMin && minReader !== undefined && minReader <= FEED_SCHEMA_VERSION)
+/** What says whether this version can read a document. */
+const Header = Schema.Struct({
+  format: Schema.Literal(FEED_FORMAT),
+  schemaVersion: PositiveInt,
+  minReaderVersion: Schema.optionalKey(PositiveInt)
+})
 
-const kindOf = (v: unknown): string =>
-  v === null
-    ? "null"
-    : Array.isArray(v)
-      ? "array"
-      : typeof v === "object"
-        ? "object"
-        : typeof v === "string" || typeof v === "boolean" || typeof v === "number"
-          ? typeof v
-          : "undefined"
+const Body = Schema.Struct({
+  sha256: Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/)),
+  models: Schema.Array(Schema.Unknown).check(Schema.isMaxLength(MAX_FEED_MODELS)),
+  annotations: Schema.optionalKey(Schema.Array(Schema.Unknown).check(Schema.isMaxLength(MAX_FEED_ANNOTATIONS)))
+})
 
-/** A downloaded feed document parsed and checked (TS parseCatalogFeed, with its messages). */
+const decodeHeader = Schema.decodeUnknownResult(Header)
+const decodeBody = Schema.decodeUnknownResult(Body)
+
+/** A document's envelope, everything but the checksum. */
+const readFeed = (doc: unknown): Result.Result<Feed, FeedError> => {
+  const fail = (message: string) => Result.fail(new FeedError({ message }))
+  const header = decodeHeader(doc)
+  if (!isObject(doc) || Result.isFailure(header)) {
+    return fail(`The document is not a LocalBase catalog feed (expected "format": "${FEED_FORMAT}").`)
+  }
+  const { schemaVersion, minReaderVersion } = header.success
+  const readable =
+    schemaVersion === FEED_SCHEMA_VERSION ||
+    (schemaVersion > FEED_SCHEMA_VERSION && (minReaderVersion ?? Infinity) <= FEED_SCHEMA_VERSION)
+  if (!readable) {
+    return fail(
+      `The feed uses schema version ${schemaVersion}; this LocalBase reads version ${FEED_SCHEMA_VERSION}. Upgrade LocalBase to use it.`
+    )
+  }
+  const body = decodeBody(doc)
+  if (Result.isFailure(body)) return fail(`The feed is malformed (${describeSchemaError(body.failure)}).`)
+  const { sha256, models, annotations } = body.success
+  return Result.succeed({ schemaVersion, sha256, models, annotationItems: annotations, raw: doc })
+}
+
+/** A downloaded feed document parsed and checked. */
 export const parseFeed = (text: string | Uint8Array): Result.Result<Feed, FeedError> => {
   const fail = (message: string) => Result.fail(new FeedError({ message }))
   const parsed = parseJson(text)
   if (Result.isFailure(parsed)) return fail("The feed is not JSON.")
-  const doc = parsed.success
-  const notFeed = `The document is not a LocalBase catalog feed (expected "format": "${FEED_FORMAT}").`
-  if (!isObject(doc)) return fail(notFeed)
-  const schema = positiveInt(doc["schemaVersion"])
-  const hasMin = Object.hasOwn(doc, "minReaderVersion")
-  const minReader = positiveInt(doc["minReaderVersion"])
-  if (doc["format"] !== FEED_FORMAT || schema === undefined || (hasMin && minReader === undefined)) return fail(notFeed)
-  if (!readableVersion(schema, minReader, hasMin)) {
-    return fail(
-      `The feed uses schema version ${schema}; this LocalBase reads up to version ${FEED_SCHEMA_VERSION}. Upgrade LocalBase to use it.`
-    )
-  }
-  const malformed = (path: string, msg: string) => fail(`The feed is malformed (${path}: ${msg}).`)
-  const sha = doc["sha256"]
-  if (typeof sha !== "string") return malformed("sha256", "Invalid input: expected string, received " + kindOf(sha))
-  if (!FEED_SHA_RE.test(sha)) return malformed("sha256", "Invalid string: must match pattern /^[0-9a-f]{64}$/")
-  const models = doc["models"]
-  if (!Array.isArray(models)) return malformed("models", "Invalid input: expected array, received " + kindOf(models))
-  if (models.length > MAX_FEED_MODELS) {
-    return malformed("models", `Too big: expected array to have <=${MAX_FEED_MODELS} items`)
-  }
-  let annotationItems: ReadonlyArray<unknown> | undefined
-  if (Object.hasOwn(doc, "annotations")) {
-    const av = doc["annotations"]
-    if (!Array.isArray(av)) return malformed("annotations", "Invalid input: expected array, received " + kindOf(av))
-    if (av.length > MAX_FEED_ANNOTATIONS) {
-      return malformed("annotations", `Too big: expected array to have <=${MAX_FEED_ANNOTATIONS} items`)
-    }
-    annotationItems = av
-  }
-  if (feedChecksum(schema, doc) !== sha) {
-    return fail("The feed's sha256 does not match its contents; it was truncated or altered.")
-  }
-  return Result.succeed({ schemaVersion: schema, sha256: sha, models, annotationItems, raw: doc })
+  return Result.flatMap(readFeed(parsed.success), (feed) =>
+    feedChecksum(feed.raw) === feed.sha256
+      ? Result.succeed(feed)
+      : fail("The feed's sha256 does not match its contents; it was truncated or altered.")
+  )
 }
 
 // ---- settings
@@ -171,6 +147,10 @@ export interface FeedSettings {
 }
 
 export const feedSettingsPath = (rootDir: string) => join(rootDir, "catalog-feed.json")
+
+const decodeSettings = Schema.decodeUnknownResult(Schema.Struct({ url: Schema.NullOr(Schema.String) }), {
+  onExcessProperty: "error"
+})
 
 /** The feed URL for a root, given the environment variable's value. */
 export const feedSettings = (rootDir: string, env: string | undefined): FeedSettings => {
@@ -194,20 +174,13 @@ export const feedSettings = (rootDir: string, env: string | undefined): FeedSett
     problem: `${path} is invalid (${why}); using the default feed.`
   })
   const parsed = parseJson(bytes)
-  if (Result.isFailure(parsed)) return invalid("JSON Parse error: Unable to parse JSON string")
-  const o = parsed.success
-  if (!isObject(o)) return invalid("Invalid input: expected object, received " + kindOf(o))
-  const extra = Object.keys(o).find((k) => k !== "url")
-  if (extra !== undefined) return invalid(`Unrecognized key: "${extra}"`)
-  const u = o["url"]
-  if (u === null) return { url: "", source: "settings", problem: "" }
-  if (typeof u === "string") {
-    if (u === "") return invalid("Too small: expected string to have >=1 characters")
-    const p = feedUrlProblem(u)
-    if (p !== "") return invalid(p)
-    return { url: u, source: "settings", problem: "" }
-  }
-  return invalid("Invalid input: expected string, received " + kindOf(u))
+  if (Result.isFailure(parsed)) return invalid("not JSON")
+  const settings = decodeSettings(parsed.success)
+  if (Result.isFailure(settings)) return invalid(describeSchemaError(settings.failure))
+  const url = settings.success.url
+  if (url === null) return { url: "", source: "settings", problem: "" }
+  const p = feedUrlProblem(url)
+  return p !== "" ? invalid(`url ${p}`) : { url, source: "settings", problem: "" }
 }
 
 const feedEnv = Config.option(Config.String(FEED_URL_ENV)).pipe(Config.map(Option.getOrUndefined))
@@ -245,16 +218,25 @@ export const writeFeedSettings = Effect.fn("catalog.writeFeedSettings")(function
 
 export const feedCacheDir = (rootDir: string) => join(rootDir, "cache", "catalog-feed")
 
-interface CachedFeed {
-  readonly url: string
-  readonly fetchedAt: string
-  readonly etag: string | null
-}
+const Timestamp = Schema.String.check(
+  Schema.isPattern(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/)
+)
 
-const ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/
+const CacheRecord = Schema.Struct({
+  url: Schema.String,
+  fetchedAt: Timestamp,
+  etag: Schema.NullOr(Schema.String),
+  feed: Schema.Unknown
+})
 
-/** A JSON file as a Go struct would read it: fields of the wrong type refuse the whole file. */
-const readRecord = (path: string): JsonObject | undefined => {
+const StateRecord = Schema.Struct({
+  url: Schema.String,
+  checkedAt: Timestamp,
+  lastError: Schema.NullOr(Schema.String)
+})
+
+/** A record in the cache directory, or undefined when it is absent or unreadable. */
+const readRecord = <S extends Schema.ConstraintDecoder<unknown>>(path: string, schema: S): S["Type"] | undefined => {
   let bytes: Uint8Array
   try {
     bytes = fs.readFileSync(path)
@@ -262,65 +244,21 @@ const readRecord = (path: string): JsonObject | undefined => {
     return undefined
   }
   const parsed = parseJson(bytes)
-  return Result.isSuccess(parsed) && isObject(parsed.success) ? parsed.success : undefined
+  if (Result.isFailure(parsed)) return undefined
+  return Option.getOrUndefined(Schema.decodeUnknownOption(schema)(parsed.success))
 }
 
-const stringField = (o: JsonObject, k: string): string | undefined => {
-  const v = o[k]
-  return v === undefined || v === null ? "" : typeof v === "string" ? v : undefined
+/** The cached feed for url. Its checksum was verified when it was stored. */
+const readCached = (rootDir: string, url: string) => {
+  const cached = readRecord(join(feedCacheDir(rootDir), "feed.json"), CacheRecord)
+  if (cached === undefined || cached.url !== url) return undefined
+  const feed = Result.getOrUndefined(readFeed(cached.feed))
+  return feed === undefined ? undefined : { cached, feed }
 }
 
-/**
- * A cached document: the same checks as a download except the checksum, which was verified when
- * it was stored.
- */
-const parseCachedFeed = (doc: unknown): Feed | undefined => {
-  if (!isObject(doc)) return undefined
-  const schema = positiveInt(doc["schemaVersion"])
-  const hasMin = Object.hasOwn(doc, "minReaderVersion")
-  if (schema === undefined || !readableVersion(schema, positiveInt(doc["minReaderVersion"]), hasMin)) return undefined
-  const sha = typeof doc["sha256"] === "string" ? doc["sha256"] : ""
-  const models = doc["models"]
-  if (!Array.isArray(models) || !FEED_SHA_RE.test(sha)) return undefined
-  const av = doc["annotations"]
-  return {
-    schemaVersion: schema,
-    sha256: sha,
-    models,
-    annotationItems: Object.hasOwn(doc, "annotations") ? (Array.isArray(av) ? av : undefined) : undefined,
-    raw: doc
-  }
-}
-
-/** The cached feed for url, re-parsed and still readable by this version. */
-const readCached = (rootDir: string, url: string): { readonly cached: CachedFeed; readonly feed: Feed } | undefined => {
-  const o = readRecord(join(feedCacheDir(rootDir), "feed.json"))
-  if (o === undefined) return undefined
-  const cachedUrl = stringField(o, "url")
-  const fetchedAt = stringField(o, "fetchedAt")
-  const etag = o["etag"]
-  if (cachedUrl !== url || fetchedAt === undefined || !ISO_RE.test(fetchedAt)) return undefined
-  if (etag !== undefined && etag !== null && typeof etag !== "string") return undefined
-  const feed = parseCachedFeed(o["feed"])
-  if (feed === undefined) return undefined
-  return { cached: { url: cachedUrl, fetchedAt, etag: typeof etag === "string" ? etag : null }, feed }
-}
-
-interface FeedState {
-  readonly url: string
-  readonly checkedAt: string
-  readonly lastError: string | null
-}
-
-const readState = (rootDir: string, url: string): FeedState | undefined => {
-  const o = readRecord(join(feedCacheDir(rootDir), "state.json"))
-  if (o === undefined) return undefined
-  const stateUrl = stringField(o, "url")
-  const checkedAt = stringField(o, "checkedAt")
-  const lastError = o["lastError"]
-  if (stateUrl !== url || checkedAt === undefined || !ISO_RE.test(checkedAt)) return undefined
-  if (lastError !== undefined && lastError !== null && typeof lastError !== "string") return undefined
-  return { url: stateUrl, checkedAt, lastError: typeof lastError === "string" ? lastError : null }
+const readState = (rootDir: string, url: string) => {
+  const state = readRecord(join(feedCacheDir(rootDir), "state.json"), StateRecord)
+  return state?.url === url ? state : undefined
 }
 
 const isoNow = (ms: number) => new Date(ms).toISOString()
@@ -335,12 +273,9 @@ const modelIdOf = (raw: unknown): string => {
 
 let builtInIdSet: ReadonlySet<string> | undefined
 
-/**
- * The model ids this binary ships or an earlier release shipped (former entries); a feed never
- * provides them. The published feed keeps former entries for older binaries.
- */
+/** The model ids this binary ships, offered or not; a feed never provides them. */
 export const builtInIds = (): ReadonlySet<string> => {
-  builtInIdSet ??= new Set([...formerIds(), ...builtInEntries().map(modelIdOf)])
+  builtInIdSet ??= new Set([...builtInEntries(), ...formerEntriesRaw()].map(modelIdOf))
   return builtInIdSet
 }
 
@@ -362,12 +297,8 @@ export const readRemoteLayer = Effect.fn("catalog.readRemoteLayer")(function* (r
   return remoteLayerFor(rootDir, yield* readFeedSettings(rootDir))
 })
 
-/**
- * The effective catalog of a root: built-in, the cached remote feed and catalog.d. Installed former
- * entries are kept as user entries first (TS loadCatalogSources).
- */
+/** The effective catalog of a root: built-in, the cached remote feed and catalog.d. */
 export const loadRoot = Effect.fn("catalog.loadRoot")(function* (rootDir: string) {
-  yield* adoptFormerEntries(rootDir, [])
   const remote = yield* readRemoteLayer(rootDir)
   return yield* loadLayers(join(rootDir, "catalog.d"), remote)
 })
@@ -393,33 +324,12 @@ const MAX_REDIRECTS = 20
 const REDIRECT_STATUSES = [301, 302, 303, 307, 308]
 
 class Refused extends Data.TaggedError("Refused")<{ readonly message: string }> {}
-/** Reading the body failed after the response arrived (Go: "The feed download failed"). */
-class BodyError extends Data.TaggedError("BodyError")<{ readonly cause: unknown }> {}
 
-/** The reason of a failed request, as Go's errMessage takes it out of a *url.Error. */
+/** The reason of a failed request. */
 const reasonOf = (e: unknown): string => {
   if (e instanceof netguard.UrlError) return e.cause.message
-  if (e instanceof Error && (e.name === "TimeoutError" || e.name === "AbortError")) return "context deadline exceeded"
+  if (e instanceof Error && (e.name === "TimeoutError" || e.name === "AbortError")) return "the request timed out"
   return e instanceof Error ? e.message : String(e)
-}
-
-/** Reads a body up to limit + 1 bytes. */
-const readLimited = async (res: Response, limit: number): Promise<Uint8Array> => {
-  const reader = res.body?.getReader()
-  if (reader === undefined) return new Uint8Array()
-  const chunks: Array<Uint8Array> = []
-  let size = 0
-  for (;;) {
-    const { done, value } = await reader.read()
-    if (done) break
-    chunks.push(value)
-    size += value.byteLength
-    if (size > limit) {
-      await reader.cancel()
-      break
-    }
-  }
-  return Buffer.concat(chunks)
 }
 
 const exists = (path: string) => {
@@ -451,7 +361,7 @@ export const refreshFeed = Effect.fn("catalog.refreshFeed")(function* (rootDir: 
   // Never create files in a directory that is not a LocalBase root yet.
   const writable = exists(join(rootDir, MARKER_NAME))
   const dir = feedCacheDir(rootDir)
-  // Go ignores a failed MkdirAll; the write that follows says what went wrong.
+  // A failure here shows up in the write that follows.
   const makeDir = Effect.try(() => fs.mkdirSync(dir, { recursive: true, mode: 0o700 })).pipe(Effect.ignore)
   const record = (lastError: string) =>
     writable
@@ -493,20 +403,11 @@ export const refreshFeed = Effect.fn("catalog.refreshFeed")(function* (rootDir: 
         if (location === null || !REDIRECT_STATUSES.includes(res.status)) {
           if (res.status === 304 && found !== undefined) return { status: 304, body: undefined, etag: null }
           if (res.status < 200 || res.status > 299) return { status: res.status, body: undefined, etag: null }
-          const length = Number(res.headers.get("content-length") ?? "-1")
-          if (length > MAX_FEED_BYTES) {
-            await res.body?.cancel()
-            return { status: res.status, body: "too-large" as const, etag: null }
-          }
-          const body = await readLimited(res, MAX_FEED_BYTES).catch((cause: unknown) => {
-            throw new BodyError({ cause })
-          })
-          return { status: res.status, body, etag: res.headers.get("etag") }
+          return { status: res.status, body: res, etag: res.headers.get("etag") }
         }
         await res.body?.cancel()
         if (hop + 1 >= MAX_REDIRECTS) throw new Error(`stopped after ${MAX_REDIRECTS} redirects`)
-        // Go resolves the Location against the request URL and judges the result as written
-        // (r.URL.String()), so a host like 127.1 or 0x7f000001 is not taken for 127.0.0.1.
+        // Judged as written, so a host like 127.1 or 0x7f000001 is not taken for 127.0.0.1.
         const ref = parseUrl(location)
         if (ref === undefined) throw new Error(`failed to parse Location header ${quoted(location)}`)
         const written =
@@ -528,19 +429,24 @@ export const refreshFeed = Effect.fn("catalog.refreshFeed")(function* (rootDir: 
   if (Result.isFailure(answer)) {
     const e = answer.failure
     if (e instanceof Refused) return yield* fail(`The feed redirected to a URL that ${e.message}.`)
-    if (e instanceof BodyError) return yield* fail(`The feed download failed (${reasonOf(e.cause)}).`)
     return yield* fail(`Could not reach the feed (${reasonOf(e)}).`)
   }
-  const { status, body, etag } = answer.success
+  const { status, etag } = answer.success
   if (status === 304 && found !== undefined) {
     yield* record("")
     return { outcome: "unchanged", url, error: "" } satisfies RefreshResult
   }
   if (status < 200 || status > 299) return yield* fail(`The feed server answered ${status}.`)
-  if (body === "too-large" || body === undefined || body.byteLength > MAX_FEED_BYTES) {
-    return yield* fail("The feed is larger than 8 MiB.")
+  if (answer.success.body === undefined) return yield* fail(`The feed server answered ${status}.`)
+  const body = yield* Effect.result(readBounded(answer.success.body, MAX_FEED_BYTES))
+  if (Result.isFailure(body)) {
+    return yield* fail(
+      body.failure instanceof BodyTooLargeError
+        ? "The feed is larger than 8 MiB."
+        : `The feed download failed (${reasonOf(body.failure.cause)}).`
+    )
   }
-  const parsed = parseFeed(body)
+  const parsed = parseFeed(body.success)
   if (Result.isFailure(parsed)) return yield* fail(parsed.failure.message)
   const feed = parsed.success
   const prev = readCached(rootDir, url)
@@ -566,7 +472,7 @@ export const refreshFeed = Effect.fn("catalog.refreshFeed")(function* (rootDir: 
 
 // ---- status
 
-/** The feed for a root (TS CatalogFeedStatus), as the API returns it. */
+/** The feed for a root, as the API returns it. */
 export interface FeedStatus {
   readonly enabled: boolean
   readonly url: string | null

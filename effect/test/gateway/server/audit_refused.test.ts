@@ -1,9 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * audit_refused_test.go: every grant, rotation and revocation names who did it, and a refused one is
- * recorded too. Nothing a caller sends reaches the log unchecked, and no secret reaches it at all.
- */
+/** Every grant, rotation and revocation names who did it, and a refused one is logged too. */
 import { expect, test } from "bun:test"
 import { Effect } from "effect"
 import type { Principal } from "../../../src/auth/auth.ts"

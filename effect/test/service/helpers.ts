@@ -111,7 +111,7 @@ export const ownedRootAt = async (host: string, handler: (req: Request) => Respo
   return { root: r, owner: st.owner, port: server.port ?? 0 }
 }
 
-/** What a request asked for, as Go's tests record it. */
+/** What a request asked for. */
 export const describeRequest = (req: Request) =>
   `${new URL(req.url).pathname} token=${req.headers.get("x-localbase-instance-token") ?? ""}`
 

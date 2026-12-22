@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// internal/video jobs_test.go and terminate_result_test.go: the job manager's owners, retention,
-// limits, deadline, shutdown, memory pressure and the supervised stop.
+// The job manager's owners, retention, limits, deadline, shutdown, memory pressure and supervised stop.
 import { expect, test } from "bun:test"
 import { Deferred, Effect, Fiber, References } from "effect"
 import * as fs from "node:fs"
@@ -88,7 +87,7 @@ const wait = (done: Effect.Effect<Job>) => run(done.pipe(Effect.timeout(5_000)))
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
-test("TestJobOwnersAndRetention", async () => {
+test("job owners and retention", async () => {
   const { m, released } = await newTestManager()
   const { job: j, terminal } = await start(m, released, "api-key:a", "ok", 100, 60_000)
   const got = await wait(terminal)
@@ -105,7 +104,7 @@ test("TestJobOwnersAndRetention", async () => {
   expect(fs.statSync(a?.path ?? "").size).toBe(100)
 })
 
-test("TestJobDeadlineAndShutdown", async () => {
+test("job deadline and shutdown", async () => {
   const { m, released } = await newTestManager()
   let s = await start(m, released, "o", "slow", 1, 50)
   let got = await wait(s.terminal)
@@ -124,7 +123,7 @@ test("TestJobDeadlineAndShutdown", async () => {
   )
 })
 
-test("TestJobArtifactLimits", async () => {
+test("job artifact limits", async () => {
   const { m, released } = await newTestManager({
     maxArtifactBytes: 1000,
     maxArtifactBytesTotal: 2500,
@@ -146,7 +145,7 @@ test("TestJobArtifactLimits", async () => {
   for (const id of ids.slice(1)) expect(await run(m.artifact("o", id))).toBeDefined()
 })
 
-test("TestJobTTL", async () => {
+test("finished jobs expire", async () => {
   let now = 1_760_000_000_000
   const { m, released } = await newTestManager({ now: () => now })
   const s = await start(m, released, "o", "ok", 10, 60_000)
@@ -157,7 +156,7 @@ test("TestJobTTL", async () => {
   expect(await run(m.get("o", s.job.id))).toBeUndefined()
 })
 
-test("TestPressureFailsActiveJob", async () => {
+test("memory pressure fails the active job", async () => {
   const { m, released } = await newTestManager()
   const s = await start(m, released, "o", "slow", 1, 60_000)
   await sleep(30)
@@ -168,9 +167,8 @@ test("TestPressureFailsActiveJob", async () => {
   expect(got.failure instanceof AdmissionError && got.failure.reason).toBe("memory-pressure")
 })
 
-// A supervised stop that fails leaves the job running; a later cancel retries it (TS contain
-// resets the termination).
-test("TestFailedStopRetries", async () => {
+// A supervised stop that fails leaves the job running; a later cancel retries it.
+test("failed stop retries", async () => {
   const { m, released } = await newTestManager()
   let fail = true
   const stop = Effect.suspend(() => (fail ? Effect.fail(videoError("still running")) : Effect.void))
@@ -187,7 +185,7 @@ test("TestFailedStopRetries", async () => {
 
 // Two cancels at once: the second waits for the first's stop and hears how it went. A stop that
 // failed leaves the runtime possibly running, so neither cancel may report it stopped.
-test("TestASecondCancelHearsHowTheStopWent", async () => {
+test("a second cancel hears how the stop went", async () => {
   const { m, released } = await newTestManager()
   const entered = Deferred.makeUnsafe<void>()
   const release = Deferred.makeUnsafe<void>()

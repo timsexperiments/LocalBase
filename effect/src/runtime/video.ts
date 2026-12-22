@@ -1,10 +1,8 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * sd-server video runtimes (internal/runtime/video.go; TS resolveVideoLaunchPlan, the video
- * supervisor factory and buildSdVideoServerArgs): a catalog model with a video runtime profile,
- * eligible on this device, with every artifact verified, served by the pinned sd-server in vid_gen
- * mode.
+ * sd-server video runtimes: a catalog model with a video profile, eligible on this device, with every
+ * artifact verified, served by the pinned sd-server in vid_gen mode.
  */
 import { Effect } from "effect"
 import { dirname, join, resolve } from "node:path"
@@ -15,15 +13,14 @@ import { GIB } from "../memory/estimate.ts"
 import type { Topology } from "../memory/host.ts"
 import { failure, LaunchError, type RuntimeFailure } from "./errors.ts"
 import { fileExists } from "./files.ts"
-import { type CommandContext, environ, jsNumber, requireSdGPUContract, type ServiceCommand } from "./image.ts"
+import { type CommandContext, environ, installedBinary, type ServiceCommand } from "./command.ts"
+import { jsNumber, requireSdGPUContract } from "./image.ts"
 import type { Life } from "./life.ts"
 import type { Target } from "./target.ts"
 import { errorText } from "../shared/errors.ts"
 
-/** TS VIDEO_STARTUP_TIMEOUT_MS. */
 export const VIDEO_STARTUP_MS = 180_000
 
-/** TS model-eligibility.ts. */
 export const EXPERIMENTAL_OPT_IN = "Experimental models require models.allowExperimental = true."
 
 /** Checks a catalog artifact before a video launch: size and sha256, with the checksum cache. */
@@ -35,7 +32,7 @@ export const defaultVerify: Verify = (path, a, dir) =>
     Effect.mapError((e) => failure(errorText(e)))
   )
 
-/** The device a video profile must support (TS videoTargetFromTopology); undefined: none runs here. */
+/** The device a video profile must support; undefined: none runs here. */
 export const videoTarget = (
   topo: Topology | undefined
 ): { readonly platform: string; readonly arch: string; readonly accelerator: string } | undefined => {
@@ -46,10 +43,7 @@ export const videoTarget = (
   return undefined
 }
 
-/**
- * Refuses an experimental model without the opt-in and a profile that does not support this device
- * (TS assertModelEligible).
- */
+/** Refuses an experimental model without the opt-in and a profile that does not support this device. */
 export const videoEligible = (
   spec: Spec,
   allowExperimental: boolean,
@@ -91,7 +85,7 @@ export interface SdVideoPlan {
   readonly acceleratorBytes: number
 }
 
-/** The sd-server vid_gen argv (TS buildSdVideoServerArgs). */
+/** The sd-server vid_gen arguments. */
 export const sdVideoArgs = (p: SdVideoPlan): Array<string> => {
   const decoder = p.mode === "s2v" || p.decoderKind === "vae" ? "--vae" : "--tae"
   const args = ["--diffusion-model", p.diffusion, "--t5xxl", p.textEncoder, decoder, p.decoder]
@@ -144,9 +138,7 @@ export const sdVideoCommand = (
       }
       yield* c.verify(at(a.filename), a, t.dir)
     }
-    const found = yield* c
-      .binary(life, "sd-server", t)
-      .pipe(Effect.mapError((e) => failure(`${t.backend.name} is not installed on this device: ${errorText(e)}`)))
+    const found = yield* installedBinary(c, life, "sd-server", t)
     const bin = resolve(found)
     const o = rt.qualification.launchOptions
     const topo = c.topology()

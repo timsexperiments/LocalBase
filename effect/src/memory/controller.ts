@@ -1,13 +1,8 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * Memory admission (internal/memory/controller.go): the TS MemorySafetyController for one system
- * pool. Runtimes reserve memory before they start; a reservation is pending until the runtime is
- * resident (its memory shows in samples taken from then on); pressure hysteresis refuses starts
- * while the host recovers.
- *
- * Bookkeeping happens in synchronous steps, so it is atomic on the JS thread. A host sample runs
- * between steps, as Go samples outside its lock.
+ * Memory admission for the system pool: reservations, the pressure hysteresis, and crediting what a
+ * stopped runtime gives back. The host is sampled between steps, outside any critical section.
  */
 import { Data, Effect, Semaphore } from "effect"
 import { quoted } from "../termsafe/termsafe.ts"
@@ -48,11 +43,7 @@ interface Entry {
   residentAt: number
 }
 
-/**
- * The pressure state after a sample (TS MemorySafetyTransition): the hysteresis state (healthy,
- * constrained or critical), the consecutive normal samples toward recovery, and the action (allow,
- * constrain or emergency-stop).
- */
+/** The pressure state after a sample. */
 export interface Transition {
   readonly state: string
   readonly normalSamples: number
@@ -151,10 +142,7 @@ export class Controller {
     this.nvidia = options.nvidia
   }
 
-  /**
-   * The controller of host's memory (Go's NewController). Its sampler and its NVIDIA answer are
-   * fixed here, from host, so they can't change while admission reads them.
-   */
+  /** A controller of this host's memory. */
   static make(host: HostProvider, system: Reserve, bypass: boolean) {
     return Effect.gen(function* () {
       const sp = yield* spawner
@@ -294,7 +282,7 @@ export class Controller {
       nvidiaPresent: this.nvidia()
     }
     const { pending, freed, resident } = this.ledger(releasing, measured, seen)
-    // reject attaches the figures behind the refusal (TS reject).
+    // reject attaches the figures behind the refusal.
     const reject = (f: Partial<AdmissionFields>): AdmissionError => {
       let reservedBytes = 0
       for (const [id, r] of this.reservations) if (!releasing.has(id)) reservedBytes += r.projected
@@ -352,9 +340,8 @@ export class Controller {
   }
 
   /**
-   * TS's rejection diagnostics for a refusal on pool: the sample (crediting releasing runtimes),
-   * the pool's reserve, the pending demand and the request. The GPU working set is not a sampled
-   * pool.
+   * The figures for a refusal on pool: the sample (crediting releasing runtimes), the reserve and what
+   * is pending.
    */
   private diagnose(
     pool: string,
@@ -420,7 +407,7 @@ export class Controller {
           }
       }
       return this.transition()
-    }).pipe(Effect.withSpan("memory.poll"))
+    })
   }
 
   private transition(): Transition {

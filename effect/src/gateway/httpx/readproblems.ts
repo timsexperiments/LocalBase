@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** What our own routes say about a store read that failed (internal/gateway/httpx/readproblems.go). */
+/** A failed store read, as our own routes report it. */
 import type { ReadError } from "../../store/errors.ts"
 
 export const readProblemsJSON = (

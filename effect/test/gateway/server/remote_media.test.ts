@@ -1,10 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * remote_media_test.go: a chat content part carries its content. The gateway refuses one that names
- * an address instead, with one code, before anything reaches a backend, through an API key and
- * through a signed-in page alike.
- */
+/** A chat content part carries its content: the gateway refuses one that names a URL to fetch. */
 import { beforeAll, describe, expect, test } from "bun:test"
 import { Effect } from "effect"
 import { type BrowserAccess, registration } from "../../../src/auth/access.ts"

@@ -1,15 +1,14 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** Shared fixtures of the placement tests (placement_test.go, check_test.go). */
+/** Shared fixtures of the placement tests. */
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { geometryFromMetadata, type Geometry } from "../../src/gguf/gguf.ts"
 import { PlacementError, tensorBytes, type Model, type Plan, type Tensor } from "../../src/placement/placement.ts"
-import { REPO } from "../fixture.ts"
 
 export const MIB = 2 ** 20
 export const GIB = 2 ** 30
-export const TESTDATA = join(REPO, "internal/placement/testdata")
+export const TESTDATA = join(import.meta.dir, "testdata")
 
 /**
  * The GPT-OSS-20B fixtures: the header-derived evidence of the GPU test host

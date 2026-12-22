@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * Reading a whole backup into a private directory (internal/backup/restore_unpack.go). Every entry must be
+ * Reading a whole backup into a private directory. Every entry must be
  * one the manifest lists, of the size and hash it says, and within limits that are constants.
  */
 import { Effect } from "effect"
@@ -32,8 +32,8 @@ const probeCodec = J.struct<{ format: string }>("", 'struct { Format string "jso
 })
 
 /**
- * read runs one call into the archive reader, which reports a damaged archive by rejecting, as Go's
- * archive/tar and compress/gzip return an error. Each caller says what that means for a backup.
+ * Runs one call into the archive reader, which reports a damaged archive by rejecting. Each caller says what
+ * that means for a backup.
  */
 const read = <A>(f: () => Promise<A>, why: (e: unknown) => Refused): Effect.Effect<A, Refused> =>
   Effect.tryPromise({ try: f, catch: why })
@@ -42,7 +42,7 @@ const read = <A>(f: () => Promise<A>, why: (e: unknown) => Refused): Effect.Effe
 const readSync = <A>(f: () => A, why: (e: unknown) => Refused): Effect.Effect<A, Refused> =>
   Effect.try({ try: f, catch: why })
 
-/** A failure of this machine rather than of the backup: Go returns the os error as it is. */
+/** A failure of this machine rather than of the backup. */
 const sys = <A>(f: () => A): Effect.Effect<A, BackupError> =>
   Effect.try({ try: f, catch: (e) => failure(messageOf(e), e) })
 

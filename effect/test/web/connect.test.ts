@@ -1,6 +1,5 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** connect_test.go. */
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
 import { saveAccess } from "../../src/auth/access.ts"
@@ -41,7 +40,7 @@ class FakeKeysAPI {
 const between = (body: string, a: string, b: string) => body.slice(body.indexOf(a), body.indexOf(b))
 
 describe("connect", () => {
-  test("TestConnectPage", async () => {
+  test("shows each client's settings with the address and model", async () => {
     const u = await connectUI(person("models:read"), new FakeKeysAPI().call, "127.0.0.1:2273", CONNECT_MODEL_A)
     const w = await get(u, "/app/connect")
     expect(w.status).toBe(200)
@@ -82,7 +81,7 @@ describe("connect", () => {
     expect((await get(u, "/app/connect?client=%3Cb%3Eevil")).body).not.toContain("evil")
   })
 
-  test("TestConnectNeedsSignIn", async () => {
+  test("needs a signed-in person", async () => {
     const anon: Auth.Principal = { kind: "anonymous", id: "", name: "", permissions: [] }
     const u = await connectUI(anon, new FakeKeysAPI().call, "127.0.0.1:2273")
     expect((await get(u, "/app/connect")).status).toBe(303)
@@ -90,7 +89,7 @@ describe("connect", () => {
     expect((await get(reader, "/app/connect")).status).toBe(403)
   })
 
-  test("TestConnectNoModelYet", async () => {
+  test("works with no model installed", async () => {
     const u = await connectUI(person("models:read"), new FakeKeysAPI().call, "127.0.0.1:2273")
     const { body } = await get(u, "/app/connect")
     expect(body).toContain(Connect.MODEL_TOKEN)
@@ -99,7 +98,7 @@ describe("connect", () => {
     for (const s of (await catalog()).all()) expect([s.modelId, main.includes(s.modelId)]).toEqual([s.modelId, false])
   })
 
-  test("TestConnectChoices", async () => {
+  test("takes only a listed model, client and address", async () => {
     const u = await connectUI(
       person("models:read"),
       new FakeKeysAPI().call,
@@ -123,7 +122,7 @@ describe("connect", () => {
     expect(bad).not.toContain("evil.example")
   })
 
-  test("TestConnectAddresses", async () => {
+  test("offers every address an app could use", async () => {
     const u = await connectUI(person("models:read"), new FakeKeysAPI().call, "0.0.0.0:2273")
     await Effect.runPromise(
       saveAccess(u.dir, {
@@ -153,7 +152,7 @@ describe("connect", () => {
     expect((await get(u, "/app/connect", { Host: "localhost:2273" })).body).not.toContain("This page&#39;s address")
   })
 
-  test("TestConnectCreateKey", async () => {
+  test("creates a key and fills it in once", async () => {
     const secret = "lb_connect_test_secret_0123456789"
     const api = new FakeKeysAPI(secret)
     const u = await connectUI(person("models:read", "keys:manage"), api.call, "127.0.0.1:2273", CONNECT_MODEL_A)
@@ -175,7 +174,7 @@ describe("connect", () => {
     expect((await get(u, "/app/connect")).body).not.toContain(secret)
   })
 
-  test("TestConnectPresets", async () => {
+  test("creates each preset with its scopes", async () => {
     const api = new FakeKeysAPI("lb_x")
     const u = await connectUI(person("models:read", "keys:manage"), api.call, "127.0.0.1:2273")
     for (const p of CONNECT_PRESETS) for (const s of p.Scopes) expect(Auth.DEFAULT_KEY_SCOPES).toContain(s)
@@ -190,7 +189,7 @@ describe("connect", () => {
     expect(api.sent.length).toBe(0)
   })
 
-  test("TestConnectKeyRefusals", async () => {
+  test("refuses a key without the permission or a known preset", async () => {
     const secret = "lb_never_shown"
     const api = new FakeKeysAPI(secret)
     const reader = await connectUI(person("models:read"), api.call, "127.0.0.1:2273")
@@ -206,7 +205,7 @@ describe("connect", () => {
     expect(w.body).not.toContain(secret)
   })
 
-  test("TestConnectNoAuth", async () => {
+  test("needs no key under --no-auth", async () => {
     const u = await connectUI(undefined, new FakeKeysAPI().call, "127.0.0.1:2273")
     const { body } = await get(u, "/app/connect")
     expect(body).toContain("without sign-in")

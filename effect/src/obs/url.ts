@@ -1,10 +1,9 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * The parts of Go's net/url that OTLP endpoint checks depend on: url.Parse (absolute URLs and
- * opaque ones), PathUnescape, and String for a URL without user, query or fragment. WHATWG's URL
- * accepts and rewrites more (spaces, backslashes, IDNA, dot segments), so an endpoint is judged as
- * the Go build judges it.
+ * A strict URL parser for OTLP endpoints: absolute and opaque URLs, path unescaping, and writing a
+ * URL back. WHATWG's URL accepts and rewrites more (spaces, backslashes, IDNA, dot segments), which
+ * would send telemetry somewhere the operator did not write.
  */
 
 export interface ParsedUrl {
@@ -12,11 +11,11 @@ export interface ParsedUrl {
   readonly opaque: string
   readonly hasUser: boolean
   readonly host: string
-  /** Unescaped, as Go's URL.Path. */
+  /** Unescaped. */
   readonly path: string
-  /** The path as written (still escaped), from which Go takes URL.RawPath. */
+  /** The path as written (still escaped). */
   readonly rawPath: string
-  /** Go's URL.OmitHost: a scheme followed by a single slash (`https:/x`). */
+  /** A scheme followed by a single slash (`https:/x`). */
   readonly omitHost: boolean
   readonly rawQuery: string
   readonly forceQuery: boolean
@@ -27,7 +26,6 @@ type Mode = "path" | "host" | "zone" | "userinfo" | "query" | "fragment"
 
 const isHex = (c: string) => /^[0-9a-fA-F]$/.test(c)
 
-/** shouldEscape for the modes unescape checks against. */
 const shouldEscape = (c: string, mode: Mode): boolean => {
   if (/^[A-Za-z0-9]$/.test(c)) return false
   if ((mode === "host" || mode === "zone") && "!$&'()*+,;=:[]<>\"".includes(c)) return false
@@ -50,7 +48,7 @@ const shouldEscape = (c: string, mode: Mode): boolean => {
   return true
 }
 
-/** Go's unescape: the bytes, or undefined for a bad escape or a character a host can't hold. */
+/** The bytes, or undefined for a bad escape or a character a host can't hold. */
 const unescapeBytes = (s: string, mode: Mode): Uint8Array | undefined => {
   const out: Array<number> = []
   const bytes = new TextEncoder().encode(s)
@@ -83,7 +81,7 @@ const unescape = (s: string, mode: Mode): string | undefined => {
   return b === undefined ? undefined : decoder.decode(b)
 }
 
-/** url.PathUnescape: the decoded bytes, or undefined for a bad escape. */
+/** The decoded bytes of a path, or undefined for a bad escape. */
 export const pathUnescapeBytes = (s: string): Uint8Array | undefined => unescapeBytes(s, "path")
 
 const hasCtl = (s: string) => /[\x00-\x1f\x7f]/.test(s)
@@ -110,7 +108,7 @@ const parseHost = (host: string): string | undefined => {
 
 const validUserinfo = (s: string) => /^[A-Za-z0-9\-._:~!$&'()*+,;=%@]*$/.test(s)
 
-/** url.Parse, or undefined where Go returns an error. */
+/** The parsed URL, or undefined for one that is malformed. */
 export const parse = (raw: string): ParsedUrl | undefined => {
   const hash = raw.indexOf("#")
   const u = hash < 0 ? raw : raw.slice(0, hash)
@@ -170,7 +168,7 @@ export const parse = (raw: string): ParsedUrl | undefined => {
       h = parseHost(authority.slice(at + 1))
       const userinfo = authority.slice(0, at)
       if (!validUserinfo(userinfo)) return undefined
-      // Go unescapes the user name and password, so a bad escape (%zz) fails the parse.
+      // A bad escape (%zz) in the user name or password fails the parse.
       const colon = userinfo.indexOf(":")
       const parts = colon < 0 ? [userinfo] : [userinfo.slice(0, colon), userinfo.slice(colon + 1)]
       if (parts.some((p) => unescape(p, "userinfo") === undefined)) return undefined
@@ -184,7 +182,7 @@ export const parse = (raw: string): ParsedUrl | undefined => {
   return { ...base, opaque: "", hasUser, host, path, rawPath: rest, omitHost }
 }
 
-/** URL.Port: what follows the host's last colon, when that is digits. */
+/** What follows the host's last colon, when that is digits. */
 export const port = (u: ParsedUrl): string => {
   const i = u.host.lastIndexOf(":")
   if (i < 0 || u.host.indexOf("]", i) >= 0) return ""
@@ -212,8 +210,8 @@ export const whatwgHost = (u: ParsedUrl): string => {
 }
 
 /**
- * URL.String for a URL with no user, query or fragment, given its host and path. An opaque URL
- * (`http:foo`) is written as its opaque part, whatever the path: Go ignores the path then.
+ * The text of a URL with no user, query or fragment, given its host and path. An opaque URL
+ * (`http:foo`) is written as its opaque part, whatever the path.
  */
 export const toStringWithHost = (u: ParsedUrl, host: string, path: string): string => {
   if (u.opaque !== "") return u.scheme + ":" + u.opaque
@@ -232,7 +230,7 @@ const escapeBytes = (bytes: Uint8Array, mode: Mode): string => {
   return out
 }
 
-/** validEncoded for a path: RFC 3986's pchar plus `[]` and `%`, by Go's rules. */
+/** RFC 3986's pchar plus `[]` and `%`. */
 const validEncodedPath = (s: string): boolean => {
   for (const b of new TextEncoder().encode(s)) {
     const c = String.fromCharCode(b)
@@ -242,7 +240,7 @@ const validEncodedPath = (s: string): boolean => {
   return true
 }
 
-/** URL.EscapedPath: the path as written when that is a valid encoding of it, else Go's escaping. */
+/** The path as written when that is a valid encoding of it, else escaped afresh. */
 const escapedPath = (u: ParsedUrl): string => {
   if (u.rawPath !== "" && validEncodedPath(u.rawPath)) return u.rawPath
   if (u.path === "*") return "*"
@@ -250,8 +248,8 @@ const escapedPath = (u: ParsedUrl): string => {
 }
 
 /**
- * URL.String for a parsed URL whose user info and fragment are dropped and whose query is
- * rawQuery (with ForceQuery's lone `?` kept).
+ * The text of a parsed URL whose user info and fragment are dropped and whose query is
+ * rawQuery (a lone `?` is kept).
  */
 export const toStringWithoutUser = (u: ParsedUrl, rawQuery: string): string => {
   let out = ""

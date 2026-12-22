@@ -1,9 +1,8 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * Browser access configuration: `<root>/ui-access.json`, the TS browser-access-contract format
- * (internal/auth/access.go). GitHub OAuth registrations (dropped in Go, DESIGN §11) are kept in the
- * file so a rollback finds them, but they offer no sign-in.
+ * Browser access configuration: `<root>/ui-access.json`. A GitHub OAuth registration can be stored but offers
+ * no sign-in.
  */
 import { Data, Effect } from "effect"
 import * as fs from "node:fs"
@@ -11,7 +10,7 @@ import { join } from "node:path"
 import { marshal } from "../lease/record.ts"
 import { writePrivateChecked } from "../safefile/safefile.ts"
 import { canonical, isPermission } from "./auth.ts"
-import { decodeFields, decodeFirst, DecodeError, str } from "./decode.ts"
+import { decodeFields, DecodeError, str } from "./decode.ts"
 import { validIssuer, validOrigin } from "./urls.ts"
 import { byteLen } from "./web.ts"
 import { isObject } from "../shared/guards.ts"
@@ -78,7 +77,7 @@ const REGISTRATION_ID = /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/
 
 const trimmed = (s: string): boolean => s !== "" && s.trim() === s
 
-/** The TS schema rules: the reason a configuration is invalid, or undefined. */
+/** The reason a configuration is invalid, or undefined. */
 export const validateAccess = (b: BrowserAccess): string | undefined => {
   if (!validOrigin(b.origin))
     return "origin: Expected an exact HTTPS origin without path, credentials, or trailing slash."
@@ -158,7 +157,7 @@ export const accessValue = (a: BrowserAccess): unknown => {
   return { provider, origin: a.origin, permissions: a.permissions }
 }
 
-/** Reads one registration as Go's Registration.UnmarshalJSON does; throws DecodeError where Go fails. */
+/** Reads one registration; throws DecodeError. */
 export const decodeRegistration = (v: unknown): Registration => {
   const f = decodeFields(v, {
     kind: "string",
@@ -187,7 +186,7 @@ export const decodeRegistration = (v: unknown): Registration => {
   return r
 }
 
-/** Reads a configuration as Go decodes ui-access.json; throws DecodeError where Go fails. */
+/** Reads ui-access.json's value; throws DecodeError. */
 export const decodeAccess = (v: unknown): BrowserAccess => {
   const f = decodeFields(v, { provider: "any", origin: "string", permissions: "strings" })
   const p = decodeFields(f["provider"] ?? null, {
@@ -210,10 +209,10 @@ export const decodeAccess = (v: unknown): BrowserAccess => {
   }
 }
 
-/** Parses ui-access.json's text; undefined where Go's decoder fails. */
+/** Parses ui-access.json's text; undefined if it can't be read. */
 export const parseAccess = (text: string): BrowserAccess | undefined => {
   try {
-    const v: unknown = decodeFirst(text)
+    const v: unknown = JSON.parse(text)
     if (!isObject(v) && v !== null) return undefined
     return decodeAccess(v)
   } catch {
@@ -221,20 +220,7 @@ export const parseAccess = (text: string): BrowserAccess | undefined => {
   }
 }
 
-/** A deep copy. */
-export const cloneAccess = (a: BrowserAccess): BrowserAccess => ({
-  provider: {
-    ...a.provider,
-    registrations: a.provider.registrations.map((r) => ({
-      ...r,
-      clientAuthentication: r.clientAuthentication === undefined ? undefined : { ...r.clientAuthentication }
-    }))
-  },
-  origin: a.origin,
-  permissions: [...a.permissions]
-})
-
-/** MarshalIndent(v, "", "  ") with Go's HTML-safe escapes. */
+/** Indented JSON with `<`, `>`, `&` and the line separators escaped. */
 export const marshalIndent = (v: unknown): string =>
   (JSON.stringify(v, null, 2) ?? "null").replace(
     /[<>&\u2028\u2029]/g,
@@ -343,7 +329,7 @@ export const removeRegistration = (
   return { state: "configured", next: { ...current, provider: { ...current.provider, registrations: regs } } }
 }
 
-/** The configuration without secrets, its keys in the order Go writes a map's. */
+/** The configuration without secrets. */
 export const accessSummary = (b: BrowserAccess): Record<string, unknown> => {
   let provider: Record<string, unknown>
   if (b.provider.kind === "cloudflare-access") {

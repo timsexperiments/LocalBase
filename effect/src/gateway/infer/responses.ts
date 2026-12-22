@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { isObj, type Obj } from "./validate.ts"
+import type { Obj } from "./validate.ts"
+import { isObject } from "../../shared/guards.ts"
 
 export type ToolNames = Map<string, { name: string; namespace: string }>
 function toolName(fn: Obj) {
@@ -36,10 +37,10 @@ export function asChat(body: Obj, names: ToolNames = new Map()): Obj | string {
   if (include !== undefined && (!Array.isArray(include) || include.some((v) => v !== "reasoning.encrypted_content")))
     return "Unsupported Responses include."
   if (prompt_cache_key !== undefined && typeof prompt_cache_key !== "string") return "Expected a prompt cache key."
-  if (client_metadata !== undefined && !isObj(client_metadata)) return "Expected client metadata."
+  if (client_metadata !== undefined && !isObject(client_metadata)) return "Expected client metadata."
   if (
     reasoning !== undefined &&
-    (!isObj(reasoning) ||
+    (!isObject(reasoning) ||
       Object.keys(reasoning).some((k) => k !== "effort" && k !== "summary") ||
       (reasoning.summary !== undefined && reasoning.summary !== "none" && reasoning.summary !== "auto") ||
       (reasoning.effort !== undefined && reasoning.effort !== "none"))
@@ -47,7 +48,7 @@ export function asChat(body: Obj, names: ToolNames = new Map()): Obj | string {
     return "Only default or disabled reasoning is supported."
   let format: Obj | undefined
   if (text !== undefined) {
-    if (!isObj(text) || Object.keys(text).some((k) => k !== "format") || !isObj(text.format))
+    if (!isObject(text) || Object.keys(text).some((k) => k !== "format") || !isObject(text.format))
       return "Expected text.format."
     const { type, ...fields } = text.format
     format = type === "json_schema" ? { type, json_schema: fields } : text.format
@@ -60,7 +61,7 @@ export function asChat(body: Obj, names: ToolNames = new Map()): Obj | string {
   const items = typeof input === "string" ? [{ role: "user", content: input }] : input
   if (!Array.isArray(items) || !items.length) return "Provide text or a nonempty input list."
   for (const item of items) {
-    if (!isObj(item)) return "Expected a message or function item."
+    if (!isObject(item)) return "Expected a message or function item."
     if (item.type === "function_call") {
       const call = { type: "function", id: item.call_id, function: { name: toolName(item), arguments: item.arguments } }
       const prev = messages.at(-1)
@@ -70,7 +71,7 @@ export function asChat(body: Obj, names: ToolNames = new Map()): Obj | string {
       let output = item.output
       if (
         Array.isArray(output) &&
-        output.every((p) => isObj(p) && p.type === "input_text" && typeof p.text === "string")
+        output.every((p) => isObject(p) && p.type === "input_text" && typeof p.text === "string")
       )
         output = output.map((p) => p.text).join("")
       if (typeof output !== "string") return "Expected a text function result."
@@ -84,7 +85,7 @@ export function asChat(body: Obj, names: ToolNames = new Map()): Obj | string {
         if (
           !content.length ||
           !content.every(
-            (p) => isObj(p) && (p.type === "input_text" || p.type === "output_text") && typeof p.text === "string"
+            (p) => isObject(p) && (p.type === "input_text" || p.type === "output_text") && typeof p.text === "string"
           )
         )
           return "Only text content parts are supported."
@@ -102,21 +103,21 @@ export function asChat(body: Obj, names: ToolNames = new Map()): Obj | string {
     }
   }
   const req: Obj = { model, messages }
-  if (isObj(reasoning) && reasoning.effort === "none") req.chat_template_kwargs = { enable_thinking: false }
+  if (isObject(reasoning) && reasoning.effort === "none") req.chat_template_kwargs = { enable_thinking: false }
   if (format) req.response_format = format
   if (tools !== undefined) {
     if (!Array.isArray(tools)) return "Expected tools."
     const flat: Obj[] = []
     const used = new Set<string>()
     for (const entry of tools) {
-      if (!isObj(entry)) return "Expected a tool."
+      if (!isObject(entry)) return "Expected a tool."
       const grouped = entry.type === "namespace"
       const members = grouped ? entry.tools : [entry]
       if (!Array.isArray(members) || !members.length || (grouped && (typeof entry.name !== "string" || !entry.name)))
         return "Invalid tool namespace."
       for (const member of members) {
         if (
-          !isObj(member) ||
+          !isObject(member) ||
           member.type !== "function" ||
           typeof member.name !== "string" ||
           !member.name ||
@@ -135,7 +136,7 @@ export function asChat(body: Obj, names: ToolNames = new Map()): Obj | string {
   }
   if (tool_choice !== undefined)
     req.tool_choice =
-      isObj(tool_choice) && tool_choice.type === "function"
+      isObject(tool_choice) && tool_choice.type === "function"
         ? { type: "function", function: { name: toolName(tool_choice) } }
         : tool_choice
   if (max_output_tokens !== undefined) {
@@ -204,7 +205,7 @@ export class ResponseOutput {
   private add(chunk: Obj, stream: boolean) {
     let out = ""
     const u = chunk.usage
-    if (isObj(u))
+    if (isObject(u))
       this.usage = {
         input_tokens: u.prompt_tokens ?? 0,
         output_tokens: u.completion_tokens ?? 0,
@@ -213,12 +214,12 @@ export class ResponseOutput {
         output_tokens_details: { reasoning_tokens: 0 }
       }
     const choice = Array.isArray(chunk.choices) ? chunk.choices[0] : undefined
-    if (!choice && isObj(u)) return out
-    if (!isObj(choice)) throw Error()
+    if (!choice && isObject(u)) return out
+    if (!isObject(choice)) throw Error()
     if (typeof choice.finish_reason === "string") this.reason = choice.finish_reason
     const m = stream ? choice.delta : choice.message
     if (
-      !isObj(m) ||
+      !isObject(m) ||
       (m.content != null && typeof m.content !== "string") ||
       (m.tool_calls != null && !Array.isArray(m.tool_calls))
     )
@@ -252,7 +253,7 @@ export class ResponseOutput {
     }
     if (Array.isArray(m.tool_calls))
       for (const [i, t] of m.tool_calls.entries()) {
-        if (!isObj(t) || !isObj(t.function)) throw Error()
+        if (!isObject(t) || !isObject(t.function)) throw Error()
         const index = stream ? t.index : i
         if (typeof index !== "number" || index >= 128 || !Number.isSafeInteger(index) || index < 0) throw Error()
         let n = this.calls.get(index)
@@ -294,7 +295,7 @@ export class ResponseOutput {
       return undefined
     }
   }
-  // relaySSE hands us complete normalized events, even across split UTF-8 reads.
+  // The relay hands us complete normalized events, even across split UTF-8 reads.
   encode(batch: string) {
     if (this.ended) return ""
     let out = ""
@@ -326,7 +327,7 @@ export class ResponseOutput {
         this.bytes += Buffer.byteLength(data)
         if (this.bytes > this.limit) throw Error()
         const chunk: unknown = JSON.parse(data)
-        if (!isObj(chunk) || chunk.error) throw Error()
+        if (!isObject(chunk) || chunk.error) throw Error()
         out += this.add(chunk, true)
       }
       return out

@@ -58,7 +58,7 @@ export const setEnv = (name: string, value: string) => {
 export const withEnv = <A, E>(e: Effect.Effect<A, E>): Effect.Effect<A, E> =>
   Effect.provide(e, ConfigProvider.layer(ConfigProvider.fromEnv({ env: currentEnv() })))
 
-/** Runs with no logger, as the Go tests pass a quiet one. */
+/** Runs with no logger. */
 export const quiet = <A, E>(e: Effect.Effect<A, E>): Effect.Effect<A, E> => Effect.provide(e, Logger.layer([]))
 
 export const run = <A, E>(e: Effect.Effect<A, E>): Promise<A> => Effect.runPromise(withEnv(e))
@@ -82,7 +82,7 @@ export const messageOf = (err: unknown): string => (err instanceof Error ? err.m
 
 export const sum = (b: Uint8Array): string => createHash("sha256").update(b).digest("hex")
 
-/** A GGUF of size bytes for arch, as the Go tests' ggufBytes. */
+/** A GGUF of size bytes for arch. */
 export const ggufBytes = (arch: string, size: number): Uint8Array => {
   const p = join(tempDir(), "w.gguf")
   writeGGUF(p, { "general.architecture": arch, "general.file_type": 15, [`${arch}.context_length`]: 8192 }, size)
@@ -150,7 +150,7 @@ export const serve = (
 export const redirect = (location: string, status = 302) =>
   new Response(null, { status, headers: { Location: location } })
 
-/** A server that sends data with no length, until the client goes away (Go's endless). */
+/** A server that sends data with no length, until the client goes away. */
 export const endless = () =>
   serve((req) => {
     const chunk = new Uint8Array(64 << 10)
@@ -178,7 +178,7 @@ export const writeProfileFile = (root: string, body: string) => {
   fs.writeFileSync(join(dir, "auth-profiles.json"), body, { mode: 0o600 })
 }
 
-/** A node:http server, for a handler that must break its connection (Go's panic(http.ErrAbortHandler)). */
+/** A node:http server, for a handler that must break its connection. */
 export const serveNode = async (handler: (req: http.IncomingMessage, res: http.ServerResponse) => void) => {
   const s = http.createServer(handler)
   await new Promise<void>((r) => s.listen(0, "127.0.0.1", r))

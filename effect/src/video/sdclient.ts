@@ -1,13 +1,8 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * The stable-diffusion.cpp video API (internal/video/sdclient.go, TS stable-diffusion-video-client.ts):
- * /sdcpp/v1/vid_gen and /sdcpp/v1/jobs/{id} on a numeric loopback address, with bounded responses
- * and checked container signatures.
- *
- * Requests go through node:http (localhttp's nodeRequest): Bun's fetch would send loopback traffic
- * to an HTTP_PROXY, which Go's client never does for 127.0.0.1 or ::1. Redirects are refused, as
- * Go's CheckRedirect refuses them.
+ * The stable-diffusion.cpp video API. Requests go through node:http, because Bun's fetch would send
+ * loopback traffic to an HTTP_PROXY. Redirects are refused.
  */
 import { Effect } from "effect"
 import { makeAgents, nodeRequest } from "../localhttp/nodeFetch.ts"
@@ -28,21 +23,14 @@ export type ClientFailure = ClientError | VideoError
 
 const agents = makeAgents()
 
-/**
- * http://127.0.0.1[:port][/] or http://[::1][:port][/], as Go's url.Parse and the checks of NewClient
- * accept them (an empty query or fragment marker included). The WHATWG parser is not used: it would
- * turn 127.1 or 0x7f.0.0.1 into 127.0.0.1, which Go refuses.
- */
+/** A loopback base URL, written literally: parsing would turn 127.1 or 0x7f.0.0.1 into 127.0.0.1. */
 const BASE = /^([A-Za-z][A-Za-z0-9+.-]*):\/\/(127\.0\.0\.1|\[::1\])(:[0-9]*)?\/?\??#?$/
 
-/** Go's url.Error text for a failed request: `Post "http://…": <err>`. */
+/** The message for a failed request. */
 const urlErrorText = (method: string, url: string, err: string) =>
   `${method[0]}${method.slice(1).toLowerCase()} ${quoted(url)}: ${err}`
 
-/**
- * Go's x == float64(int64(x)) (and float64(int(x)) on 64-bit): an integer that int64 holds. At 2^63
- * and above the conversion is out of range (amd64 gives -2^63), so Go refuses those values.
- */
+/** Whether x is an integer that int64 holds. */
 const isInt64 = (x: number) => Number.isInteger(x) && x >= -(2 ** 63) && x < 2 ** 63
 
 /** Reads at most limit + 1 bytes of a body, then stops reading it. */
@@ -89,7 +77,7 @@ const envelopeCodec = JsonCodec.struct<Envelope>("envelope", "video.envelope", {
   created: JsonCodec.field(JsonCodec.anyValue)
 })
 
-/** A JSON number as Go's float64 holds it; undefined for anything else (or out of range). */
+/** A finite JSON number; undefined for anything else. */
 const float = (v: JsonCodec.JValue | undefined): number | undefined => {
   if (v === undefined || v.t !== "number") return undefined
   const n = Number(v.text)
@@ -126,7 +114,7 @@ export const containerSignature = (format: string, b: Uint8Array): boolean => {
 
 const MIME: Record<string, string> = { webm: "video/webm", webp: "image/webp", avi: "video/x-msvideo" }
 
-/** The sd-server request body (TS toBackendVideoInput). */
+/** The sd-server request body. */
 export const backendInput = (input: Readonly<Record<string, unknown>>): Record<string, unknown> => {
   const out: Record<string, unknown> = { prompt: input["prompt"] ?? null }
   const names: ReadonlyArray<readonly [string, string]> = [
@@ -230,7 +218,7 @@ export class Client {
           return { id: env.id, status: "completed", media: yield* self.media(env.result) }
       }
       return yield* invalidResponse()
-    }).pipe(Effect.withSpan("video.get"))
+    })
   }
 
   private job(method: string, url: string, body?: string): Effect.Effect<Envelope, ClientFailure> {
@@ -245,8 +233,7 @@ export class Client {
       const consumed = { done: false }
       return yield* Effect.gen(function* () {
         const status = res.status
-        // Go's http.Client returns a 3xx without a Location as it is; otherwise CheckRedirect fails and
-        // the url.Error carries the Location value, not the request URL.
+        // A 3xx without a Location is returned as it is; any other redirect is refused.
         const location = res.headers.get("location") ?? ""
         if ([301, 302, 303, 307, 308].includes(status) && location !== "") {
           return yield* videoError(urlErrorText(method, location, "redirect refused"))

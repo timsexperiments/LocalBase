@@ -1,9 +1,8 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * POST /_localbase/models/{id}/unload (unload.go, models:manage, DESIGN §23): drain the loaded model
- * like an eviction, then stop it and release its reservation. ?wait=false refuses at once while
- * requests (detached runs included) are in flight.
+ * POST /_localbase/models/{id}/unload (models:manage): drain the loaded model like an eviction, then stop it
+ * and release its reservation. ?wait=false refuses at once while requests (detached runs included) are in flight.
  */
 import { Effect, Result } from "effect"
 import { HttpServerRequest, type HttpServerResponse } from "effect/http"
@@ -18,7 +17,7 @@ export const UNLOAD_WAIT_MS = 30_000
 
 type Unload = (id: string, waitMs: number) => Effect.Effect<number, RuntimeFailure>
 
-/** loadedRuntime: the runtime that has id loaded now, and its unload. */
+/** The runtime that has id loaded now, and its unload. */
 export const loadedRuntime = (
   h: Handler,
   id: string

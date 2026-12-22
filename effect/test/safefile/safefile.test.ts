@@ -1,6 +1,5 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// internal/safefile: safefile_test.go, sync_test.go, write_test.go, publish_test.go
 import { afterAll, describe, expect, test } from "bun:test"
 import { Effect, Exit, Logger, References } from "effect"
 import * as fs from "node:fs"

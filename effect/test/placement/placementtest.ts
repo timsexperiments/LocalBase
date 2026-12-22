@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * Synthetic GGUF headers for placement tests (internal/placement/placementtest).
- */
+/** Synthetic GGUF headers for placement tests. */
 import { truncateSync, writeFileSync } from "node:fs"
 import { GgufBuilder, u32, u64 } from "../gguf/builder.ts"
 

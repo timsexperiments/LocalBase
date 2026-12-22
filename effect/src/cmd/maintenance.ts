@@ -1,13 +1,13 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** `reset` and `uninstall` (cmd/localbase/maintenance.go). */
+/** `reset` and `uninstall`. */
 import { Effect } from "effect"
 import { readdirSync, rmSync, unlinkSync } from "node:fs"
 import { defaultDir } from "../backup/layout.ts"
 import * as audit from "../audit/audit.ts"
 import { loadRoot } from "../catalog/feed.ts"
 import { inputf, type Ctx, type Option } from "../cli/cli.ts"
-import { errorText } from "../cli/printable.ts"
+import { errorText } from "../shared/errors.ts"
 import { check, defaultConfig } from "../conf/conf.ts"
 import * as lease from "../lease/lease.ts"
 import * as root from "../root/root.ts"
@@ -53,7 +53,7 @@ export const maintenanceCommands = (): Array<Cmd> => {
             }
             const st = yield* scopedStore(Store.open(r.db))
             const cat = yield* loadRoot(r.dir)
-            // Go's reset asks memory.NewHostProvider directly: a test's host never applies here.
+            // A test's host never applies here.
             const host = yield* machineHost
             const cfg = defaultConfig(r.dir, memoryGB({ host }), cat)
             const invalid = check(cfg, cat)
@@ -133,7 +133,7 @@ export const maintenanceCommands = (): Array<Cmd> => {
   ]
 }
 
-/** The default backup directory of a root when it holds anything, else "" (Go's backupsLeftBehind, backup.go). */
+/** The default backup directory of a root when it holds anything, else "". */
 export const backupsLeftBehind = (rootDir: string): string => {
   const dir = defaultDir(rootDir)
   try {

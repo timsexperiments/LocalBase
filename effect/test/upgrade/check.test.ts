@@ -1,10 +1,10 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** internal/upgrade/check_test.go: the daily update check against a real store and a fake GitHub. */
+/** the daily update check against a real store and a fake GitHub. */
 import { expect, test } from "bun:test"
 import { Effect, Exit, Logger, References, Scope } from "effect"
 import * as Store from "../../src/store/store.ts"
-import { Checker, ETAG_KEY, formatRFC3339, parseRFC3339 } from "../../src/upgrade/check.ts"
+import { Checker, ETAG_KEY } from "../../src/upgrade/check.ts"
 import { cleanUpAfterAll, newPath, open, run } from "../store/helpers.ts"
 import { serveWith } from "./helpers.ts"
 
@@ -165,13 +165,4 @@ test("turned off", async () => {
   const before = f.requests
   expect(await run(c.checkIfDue)).toBe(false)
   expect(f.requests).toBe(before)
-})
-
-test("RFC 3339", () => {
-  expect(formatRFC3339(new Date(Date.UTC(2026, 10, 2, 12, 0, 0, 999)))).toBe("2026-11-02T12:00:00Z")
-  expect(parseRFC3339("2026-11-02T12:00:00Z")).toBe(Date.UTC(2026, 10, 2, 12))
-  expect(parseRFC3339("2026-11-02T13:30:00.5+01:30")).toBe(Date.UTC(2026, 10, 2, 12, 0, 0, 500))
-  for (const bad of ["", "2026-11-02", "2026-13-02T12:00:00Z", "2026-02-30T12:00:00Z", "2026-11-02 12:00:00Z"]) {
-    expect(parseRFC3339(bad)).toBeUndefined()
-  }
 })

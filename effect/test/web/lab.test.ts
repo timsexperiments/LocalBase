@@ -1,12 +1,11 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** lab_test.go and labruns_test.go: the Studio's tools, the tray of runs, the landing and voices. */
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
 import { gunzipSync } from "node:zlib"
 import type { Principal } from "../../src/auth/auth.ts"
 import { readMultipart } from "../../src/gateway/httpx/multipart.ts"
-import { unloadingMessage, apiError } from "../../src/web/core.ts"
+import { apiErrorMessage, unloadingMessage } from "../../src/web/api.ts"
 import { TEMPLATE_FILES } from "../../src/web/assets.ts"
 import { results } from "../../src/web/lab.ts"
 import { randomSeed } from "../../src/web/labimage.ts"
@@ -49,7 +48,7 @@ const waitSpeech = async (web: ReturnType<typeof plainUI>, started: string): Pro
   throw new Error("the script never ended")
 }
 
-/** fakeRuns answers the runs API the way the gateway does (DESIGN §21). */
+/** fakeRuns answers the runs API the way the gateway does. */
 class FakeRuns {
   calls: Array<string> = []
   constructor(
@@ -111,7 +110,7 @@ const testPNG = (w: number, h: number): Uint8Array => {
 }
 
 describe("lab", () => {
-  test("TestLabSpeechCallsTheAPIAndServesTheResult", async () => {
+  test("speaks through the API and serves the result", async () => {
     const api = new FakeAPI()
     api.reply = answer(200, "RIFFwav")
     const u = noAuthUI(api.call)
@@ -128,7 +127,7 @@ describe("lab", () => {
     expect(res.body).toBe("RIFFwav")
   })
 
-  test("TestLabShowsAPIErrors", async () => {
+  test("shows the API's errors", async () => {
     const api = new FakeAPI()
     api.reply = answer(400, `{"error":{"message":"Voice \\"x\\" is not supported <b>.","code":"voice_not_supported"}}`)
     const u = noAuthUI(api.call)
@@ -141,7 +140,7 @@ describe("lab", () => {
     expect(api.path).toBe("/v1/audio/speech")
   })
 
-  test("TestLabRequiresUIRequests", async () => {
+  test("accepts posts only from the app's own pages", async () => {
     const api = new FakeAPI()
     const u = noAuthUI(api.call)
     for (const path of [
@@ -158,7 +157,7 @@ describe("lab", () => {
     }
   })
 
-  test("TestVoicesPage", async () => {
+  test("lists, adds, renames and deletes voices", async () => {
     const list = `{"object":"list","data":[{"id":"voice-0123456789ab","name":"Narrator <i>","durationMs":4000,"sizeBytes":10,"sha256":"x","createdAt":"2026-10-20T10:00:00.000Z","consent":{"statement":"voice-consent-v1","attestedAt":"2026-10-20T10:00:00.000Z"}}],
 		"canManage":%s,"limits":{"minSeconds":3,"maxSeconds":30,"maxUploadBytes":1,"maxVoices":32},"consentStatement":"I have the right."}`
     for (const manage of ["true", "false"]) {
@@ -180,19 +179,18 @@ describe("lab", () => {
     expect(w.body).toContain("Added N.")
   })
 
-  test("TestLabVideo", async () => {
+  test("makes, follows, repeats and removes a video", async () => {
     const cat = await catalog()
-    const ids = ["wan2.1-t2v-1.3b-q8_0", "fastwan2.2-ti2v-5b-q6_k", "wan2.2-s2v-14b-fp8"]
-    const cfg = configWith({ video: ids }, { video: "wan2.1-t2v-1.3b-q8_0" })
+    const ids = ["fastwan2.2-ti2v-5b-q6_k", "wan2.2-s2v-14b-fp8"]
+    const cfg = configWith({ video: ids }, { video: "fastwan2.2-ti2v-5b-q6_k" })
     const api = new FakeAPI()
     const u = noAuthUI(api.call, { catalog: cat, llm: llmView(cfg), rootDir: installedRoot(cat, ...ids) })
 
     const page = (await get(u, "/app/studio/video")).body
-    expect(page).toContain(`value="wan2.1-t2v-1.3b-q8_0"`)
     expect(page).toContain(`value="fastwan2.2-ti2v-5b-q6_k"`)
     expect(page).not.toContain(`value="wan2.2-s2v-14b-fp8"`)
-    expect(page).toContain("About 2 seconds, square. It can take up to")
-    expect(page).not.toContain("data-video-source")
+    expect(page).toContain("About 5 seconds, tall. It can take up to")
+    expect(page).toContain("data-video-source")
     const opts = await get(u, "/app/lab/video/options?model=fastwan2.2-ti2v-5b-q6_k", {
       "HX-Request": "true",
       "HX-Target": "lab-video-options"
@@ -289,7 +287,7 @@ describe("lab", () => {
     expect((await get(u, "/app/studio/video")).body).not.toContain(`id="run-`)
   })
 
-  test("TestVoicesSheets", async () => {
+  test("edits a voice in its own sheet", async () => {
     const list = `{"object":"list","data":[{"id":"voice-0123456789ab","name":"Narrator","durationMs":4000,"createdAt":"2026-10-20T10:00:00.000Z"}],
 		"canManage":%s,"limits":{"minSeconds":3,"maxSeconds":30},"consentStatement":"I have the right."}`
     const api = new FakeAPI()
@@ -312,7 +310,7 @@ describe("lab", () => {
     expect(html).toContain("Narrator")
   })
 
-  test("TestLabImageSeed", async () => {
+  test("picks a seed and shows it", async () => {
     const api = new FakeAPI()
     api.reply = answer(200, `{"data":[{"b64_json":"cG5n"}]}`)
     const u = noAuthUI(api.call)
@@ -333,11 +331,11 @@ describe("lab", () => {
     expect(seen.size).toBeGreaterThanOrEqual(2)
   })
 
-  test("TestTranscribeDetectsLanguage", () => {
+  test("asks the API to detect the language by default", () => {
     expect(TEMPLATE_FILES["lab.html"]).toContain(`name="language" value="auto" data-label="Detect language" checked`)
   })
 
-  test("TestEnglishOnlyModel", async () => {
+  test("says which models hear English only", async () => {
     const u = plainUI({ noAuth: true, catalog: await catalog() })
     for (const [id, want] of Object.entries({
       "whisper-tiny.en-q8_0": true,
@@ -349,7 +347,7 @@ describe("lab", () => {
       expect([id, englishOnly(u.ui, id)]).toEqual([id, want])
   })
 
-  test("TestTranscribeSendsLanguage", async () => {
+  test("sends the chosen language", async () => {
     for (const [chosen, want] of Object.entries({ "": "auto", auto: "auto", es: "es" })) {
       const api = new FakeAPI()
       api.reply = answer(200, `{"text":"hi"}`)
@@ -360,7 +358,7 @@ describe("lab", () => {
     }
   })
 
-  test("TestAssetCompression", async () => {
+  test("compresses text assets for a browser that asks", async () => {
     const u = plainUI({ noAuth: true })
     const plain = await send(u, "GET", "/app/assets/app.css")
     const h = new Headers({ "Accept-Encoding": "br, gzip" })
@@ -378,7 +376,7 @@ describe("lab", () => {
 })
 
 describe("labruns", () => {
-  test("TestLabImageRun", async () => {
+  test("follows an image run to its result", async () => {
     const f = new FakeRuns("in_progress")
     const u = noAuthUI(f.call)
     const w = await post(u, "/app/lab/image", { prompt: "a paper   boat", size: "512x512" })
@@ -427,7 +425,7 @@ describe("labruns", () => {
     expect(f.calls[f.calls.length - 1]).toBe("DELETE /_localbase/runs/run_1")
   })
 
-  test("TestLabRunInterrupted", async () => {
+  test("offers to try an interrupted run again", async () => {
     const f = new FakeRuns("interrupted", "gateway_restart")
     const u = noAuthUI(f.call)
     const out = (await get(u, "/app/lab/runs/run_1")).body
@@ -439,7 +437,7 @@ describe("labruns", () => {
     expect(w.body).toContain("Stopped.")
   })
 
-  test("TestLabDock", async () => {
+  test("shows a prompt only for a tool that can run", async () => {
     const cat = await catalog()
     const cfg = configWith({ image: ["dreamshaper-8-lcm"] }, { image: "dreamshaper-8-lcm" })
     const u = noAuthUI(new FakeRuns("completed").call, {
@@ -465,7 +463,7 @@ describe("labruns", () => {
     expect(main.indexOf(`id="lab-items"`)).toBeLessThan(main.indexOf(`class="lab-dock"`))
   })
 
-  test("TestModelUnloadingMessage", async () => {
+  test("says a model is being unloaded", async () => {
     const f = new FakeRuns("failed")
     const u = noAuthUI((p, m, path, ct, b) =>
       path === "/_localbase/runs/run_1"
@@ -476,10 +474,10 @@ describe("labruns", () => {
         : f.call(p, m, path, ct, b)
     )
     expect((await get(u, "/app/lab/runs/run_1")).body).toContain(unloadingMessage)
-    expect(apiError(answer(503, `{"error":{"code":"model_unloading","message":"x"}}`))).toBe(unloadingMessage)
+    expect(apiErrorMessage(answer(503, `{"error":{"code":"model_unloading","message":"x"}}`))).toBe(unloadingMessage)
   })
 
-  test("TestStudioLanding", async () => {
+  test("says what each tool makes and whether it can run", async () => {
     const cat = await catalog()
     const llm = llmView(configWith({ image: ["dreamshaper-8-lcm"] }))
     const p: { -readonly [K in keyof Principal]: Principal[K] } = {
@@ -532,7 +530,7 @@ describe("labruns", () => {
     expect(tool).not.toContain(`class="lab-dock"`)
   })
 
-  test("TestStudioTile", async () => {
+  test("redraws one result on the landing", async () => {
     const f = new FakeRuns("in_progress")
     const u = noAuthUI(f.call)
     const active = (await get(u, "/app/studio/tile/run_1")).body
@@ -548,7 +546,7 @@ describe("labruns", () => {
     expect(gone.body.trim()).toBe("")
   })
 
-  test("TestLostRuns", async () => {
+  test("clears runs a restart left nothing of", async () => {
     const calls: Array<string> = []
     const lost = (id: string) =>
       `{"id":"${id}","target":"/v1/images/generations","status":"interrupted","reason":"gateway_restart"}`
@@ -583,20 +581,7 @@ describe("labruns", () => {
     expect(calls).toEqual([])
   })
 
-  test("TestLabRedirects", async () => {
-    const u = plainUI({ noAuth: true })
-    for (const [from, to] of Object.entries({
-      "/app/lab": "/app/studio",
-      "/app/lab?tab=speech": "/app/studio/speech",
-      "/app/lab?tab=bogus": "/app/studio"
-    })) {
-      const w = await get(u, from)
-      expect([from, w.status, w.headers.get("Location")]).toEqual([from, 302, to])
-    }
-    expect((await get(u, "/app/studio/bogus")).status).toBe(404)
-  })
-
-  test("TestResultImageFallback", async () => {
+  test("says when a result is no longer available", async () => {
     const u = noAuthUI(new FakeRuns("completed").call)
     const out = (await get(u, "/app/lab/runs/run_1")).body
     expect(out).toContain(`data-result-img>`)
@@ -614,7 +599,7 @@ describe("labruns", () => {
     expect(agoText(0, now)).toBe("")
   })
 
-  test("TestImageBatch", async () => {
+  test("makes a batch and removes one picture", async () => {
     const f = new ImageCalls("in_progress")
     const u = noAuthUI(f.call)
     const w = await post(u, "/app/lab/image", {
@@ -646,7 +631,7 @@ describe("labruns", () => {
     }
   })
 
-  test("TestImageAgain", async () => {
+  test("regenerates and varies a picture", async () => {
     const f = new ImageCalls("completed")
     f.seeds = [7, 8]
     const u = noAuthUI(f.call)
@@ -688,7 +673,7 @@ describe("labruns", () => {
     expect(gone.body).toContain("no longer available")
   })
 
-  test("TestImageDelete", async () => {
+  test("deletes an image run", async () => {
     const f = new ImageCalls("completed")
     f.seeds = [1, 2]
     const u = noAuthUI(f.call)
@@ -703,7 +688,7 @@ describe("labruns", () => {
     expect(f.calls.join(" ")).toContain("DELETE /_localbase/runs/run_1")
   })
 
-  test("TestDecisionsPage", async () => {
+  test("offers decisions only with an installed model", async () => {
     const cat = await catalog()
     const cfg = configWith({ llm: ["qwen3.5-4b-q4_k_m", "clef-flash-q4_k_m"] })
     const perms = ["models:read", "models:manage", "inference:decision"]
@@ -746,7 +731,7 @@ describe("labruns", () => {
     expect(mainOf((await get(u, "/app/studio")).body)).toContain(`href="/app/models/get?filter=decisions"`)
   })
 
-  test("TestImageEdit", async () => {
+  test("edits from a kept picture, and never makes a new one instead", async () => {
     const cat = await catalog()
     const plain = "dreamshaper-8-lcm"
     const capable = "juggernaut-xl-v9"

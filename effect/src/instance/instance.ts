@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * The CLI's one client of the gateway that owns a root (internal/instance). It talks only to a
+ * The CLI's one client of the gateway that owns a root. It talks only to a
  * gateway that has proven it is that root's (service.verifiedOwnerState), sends the instance token
  * straight to it on localhttp's client (no proxy, no redirect), bounds what it reads, and gives a
  * call {@link DEFAULT_TIMEOUT_MS} unless the caller names its own limit ({@link CallOptions.timeoutMs}).
@@ -18,7 +18,7 @@ import { verifiedOwnerState } from "../service/status.ts"
 /**
  * The limit a call gets when its caller names none. It is not a ceiling: a limit the caller names in
  * {@link CallOptions.timeoutMs} stands, longer or shorter. (An Effect.timeout around the call can
- * only shorten it: Go's context deadline is the option here.)
+ * only shorten it.)
  */
 export const DEFAULT_TIMEOUT_MS = 10_000
 
@@ -51,35 +51,19 @@ export class Answer {
 /** A query: each name and its values, encoded here (sorted by name), so a value can't change the URL. */
 export type Query = Readonly<Record<string, ReadonlyArray<string>>>
 
-/** url.QueryEscape: unreserved bytes kept, a space as `+`, everything else `%XX`. */
-const queryEscape = (s: string): string => {
-  let out = ""
-  for (const b of new TextEncoder().encode(s)) {
-    const c = String.fromCharCode(b)
-    if (/[A-Za-z0-9\-_.~]/.test(c)) out += c
-    else if (c === " ") out += "+"
-    else out += "%" + b.toString(16).toUpperCase().padStart(2, "0")
-  }
-  return out
-}
-
-/** url.Values.Encode. */
 export const encodeQuery = (q: Query): string =>
-  Object.keys(q)
-    .sort()
-    .flatMap((k) => (q[k] ?? []).map((v) => `${queryEscape(k)}=${queryEscape(v)}`))
-    .join("&")
+  new URLSearchParams(
+    Object.keys(q)
+      .sort()
+      .flatMap((k) => (q[k] ?? []).map((v): [string, string] => [k, v]))
+  ).toString()
 
-/** A call's own limit (Go's context deadline), replacing {@link DEFAULT_TIMEOUT_MS}. */
+/** A call's own limit, replacing {@link DEFAULT_TIMEOUT_MS}. */
 export interface CallOptions {
   readonly timeoutMs?: number
 }
 
-/** Go's *url.Error text: the method as Go names it, the quoted URL, then the cause. */
-const urlError = (method: string, target: string, text: string): string =>
-  `${method.charAt(0) + method.slice(1).toLowerCase()} ${quoted(target)}: ${text}`
-
-const DEADLINE = "context deadline exceeded"
+const DEADLINE = "timed out"
 const READING = "instance: reading the gateway's answer: "
 
 const local = localhttp.makeFetch(0)
@@ -110,10 +94,10 @@ export class Client {
     const headers: Record<string, string> = { "X-Localbase-Instance-Token": this.token }
     if (body !== undefined) headers["Content-Type"] = "application/json"
     const limit = o.timeoutMs ?? DEFAULT_TIMEOUT_MS
-    // Whether the answer's head came: a failure after it is one reading the body, which Go wraps.
+    // A failure after the answer's head came is one reading the body.
     let answered = false
     const failed = (text: string, cause: unknown) =>
-      new CallError({ message: answered ? READING + text : urlError(method, target, text), cause })
+      new CallError({ message: answered ? READING + text : `${method} ${quoted(target)}: ${text}`, cause })
     return Effect.tryPromise({
       try: async (signal) => {
         const res = await local(target, { method, headers, signal, ...(body !== undefined ? { body } : {}) })

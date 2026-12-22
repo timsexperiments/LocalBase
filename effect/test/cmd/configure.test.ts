@@ -1,17 +1,14 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// cmd/localbase: configure_refused_test.go, configure_tx_test.go, configure_toggles_audit_test.go,
-// usage_test.go
 import { Database } from "bun:sqlite"
 import { describe, expect, test } from "bun:test"
-import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { Ctx } from "../../src/cli/cli.ts"
 import { printUsage, stopGatewayAdvice } from "../../src/cmd/usage.ts"
 import type { Owner } from "../../src/root/lock.ts"
-import { LOCAL_PATH_IMPORTS_KEY, MAX_CONNECTIONS_KEY, PRIVATE_IMPORTS_KEY } from "../../src/store/localSchema.ts"
+import { LOCAL_PATH_IMPORTS_KEY, MAX_CONNECTIONS_KEY, PRIVATE_IMPORTS_KEY } from "../../src/store/settings.ts"
 import type { Report, Stats } from "../../src/usage/usage.ts"
-import { configuredRoot, roomyHost, run, runApp, sandbox } from "./harness.ts"
+import { configuredRoot, roomyHost, run, runApp, sandbox, auditLog, capture } from "./harness.ts"
 
 const box = sandbox()
 
@@ -39,34 +36,28 @@ const AUDIT_ATTRIBUTES = [
   "value"
 ]
 
-/** Go's auditLines: the root's audit log as a person reads it, checking it holds ids and names only. */
+/** the root's audit log as a person reads it, checking it holds ids and names only. */
 const auditLines = (root: string): Array<AuditLine> => {
-  const file = join(root, "logs", "audit.jsonl")
-  if (!existsSync(file)) return []
-  return readFileSync(file, "utf8")
-    .split("\n")
-    .filter((l) => l !== "")
-    .map((l) => {
-      const ev = JSON.parse(l)
-      const a: Record<string, unknown> = ev.attributes ?? {}
-      for (const k of Object.keys(a)) expect(AUDIT_ATTRIBUTES).toContain(k)
-      const s = (k: string) => (typeof a[k] === "string" ? String(a[k]) : "")
-      return {
-        event: String(ev.eventName),
-        action: s("action"),
-        actorKind: s("actor_kind"),
-        targetKind: s("target_kind"),
-        targetId: s("target_id"),
-        setting: s("setting"),
-        value: s("value")
-      }
-    })
+  return auditLog(root).map((ev) => {
+    const a = ev.attributes
+    for (const k of Object.keys(a)) expect(AUDIT_ATTRIBUTES).toContain(k)
+    const s = (k: string) => (typeof a[k] === "string" ? String(a[k]) : "")
+    return {
+      event: String(ev.eventName),
+      action: s("action"),
+      actorKind: s("actor_kind"),
+      targetKind: s("target_kind"),
+      targetId: s("target_id"),
+      setting: s("setting"),
+      value: s("value")
+    }
+  })
 }
 
 const settingOf = (root: string, key: string): string | undefined => {
   const db = new Database(join(root, "local-base.db"))
   try {
-    const row = db.query("SELECT value FROM go_settings WHERE key = ?").get(key) as { value: string } | null
+    const row = db.query("SELECT value FROM settings WHERE key = ?").get(key) as { value: string } | null
     return row?.value
   } finally {
     db.close()
@@ -82,9 +73,9 @@ const configOf = (root: string): { port: number; ctx_size: number } => {
   }
 }
 
-describe("configure_refused_test.go", () => {
+describe("configure refused", () => {
   // A configure refused for one bad option writes nothing.
-  test("TestARefusedConfigureWritesNothing", async () => {
+  test("a refused configure writes nothing", async () => {
     const host = roomyHost()
     const root = await configuredRoot(box.path(), host)
     const read = () => [configOf(root).port, settingOf(root, PRIVATE_IMPORTS_KEY)] as const
@@ -110,14 +101,14 @@ describe("configure_refused_test.go", () => {
   })
 })
 
-describe("configure_tx_test.go", () => {
+describe("configure tx", () => {
   // configure saves the configuration and its settings in one transaction.
-  test("TestAConfigureThatFailsPartwaySavesNothing", async () => {
+  test("a configure that fails partway saves nothing", async () => {
     const root = await configuredRoot(box.path())
     const before = configOf(root)
     const db = new Database(join(root, "local-base.db"))
     db.run(
-      `CREATE TRIGGER refuse_private BEFORE INSERT ON go_settings WHEN NEW.key = '${PRIVATE_IMPORTS_KEY}' BEGIN SELECT RAISE(ABORT, 'refused by the test'); END`
+      `CREATE TRIGGER refuse_private BEFORE INSERT ON settings WHEN NEW.key = '${PRIVATE_IMPORTS_KEY}' BEGIN SELECT RAISE(ABORT, 'refused by the test'); END`
     )
     db.close()
     const audited = auditLines(root).length
@@ -140,12 +131,12 @@ describe("configure_tx_test.go", () => {
   })
 })
 
-describe("configure_toggles_audit_test.go", () => {
+describe("configure toggles audit", () => {
   for (const toggle of [
     { flag: "allow-private-imports", key: PRIVATE_IMPORTS_KEY },
     { flag: "allow-local-path-imports", key: LOCAL_PATH_IMPORTS_KEY }
   ]) {
-    test(`TestConfigureAuditsAChangedImportToggle/${toggle.flag}`, async () => {
+    test(`configure audits a changed import toggle/${toggle.flag}`, async () => {
       const root = await configuredRoot(box.path())
       const toggles = async (...args: Array<string>) => {
         const before = auditLines(root).length
@@ -191,7 +182,7 @@ describe("configure_toggles_audit_test.go", () => {
   }
 })
 
-describe("usage_test.go", () => {
+describe("usage", () => {
   const stats: Stats = {
     requests: 0,
     failed: 0,
@@ -214,19 +205,17 @@ describe("usage_test.go", () => {
     groups: [stats],
     series: []
   }
-  const discard = { write: () => undefined }
 
-  // The table is buffered until the end, so this is the only place a failed write can show. Go's
-  // brokenWriter fails every write and Info ignores it; here the writer fails the table's write.
-  test("TestUsageTableThatCannotBeWrittenIsAnError", () => {
+  // The table is buffered until the end, so this is the only place a failed write can show.
+  test("usage table that cannot be written is an error", () => {
     const broken = {
       write: (chunk: string) => {
         if (chunk.startsWith("WHO")) throw new Error("broken pipe")
       }
     }
     const g = { root: "", json: false, nonInteractive: false }
-    expect(printUsage(new Ctx(g, broken, discard), report)).toBeInstanceOf(Error)
-    expect(printUsage(new Ctx(g, discard, discard), report)).toBeUndefined()
+    expect(printUsage(new Ctx(g, broken, capture()), report)).toBeInstanceOf(Error)
+    expect(printUsage(new Ctx(g, capture(), capture()), report)).toBeUndefined()
   })
 
   const owner = (serviceId: string): Owner => ({
@@ -245,14 +234,14 @@ describe("usage_test.go", () => {
   const advice = (dir: string, o: Owner) => run(stopGatewayAdvice(dir, o))
 
   // Stopping the service disables it, so advice to do that has to say so, and how to undo it.
-  test("TestStopAdviceSaysWhatItDoes", async () => {
+  test("stop advice says what it does", async () => {
     const said = await advice("/it's", owner("a-service"))
     for (const want of ["--root '/it'\\''s' stop", "disables the service", "--root '/it'\\''s' start"]) {
       expect(said).toContain(want)
     }
   })
 
-  test("TestStopAdviceFitsTheRootAndTheGateway", async () => {
+  test("stop advice fits the root and the gateway", async () => {
     const def = join(process.env["HOME"] ?? "", ".local", "share", "local-base")
     const note = " This is the default root, the one your installed LocalBase uses."
     const service = owner("a-service")

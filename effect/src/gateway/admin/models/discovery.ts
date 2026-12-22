@@ -1,9 +1,8 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * POST /_localbase/model-discovery (discovery.go, models:manage): the admin UI's Hugging Face search,
- * repository preview, add, and install of a published recipe (TS runDiscoveryRequest). Hub failures
- * are 502s, bad input 400s; the token never appears in a response.
+ * POST /_localbase/model-discovery (models:manage): Hugging Face search, repository preview, add, and
+ * install of a published recipe. Hub failures are 502s, bad input 400s; the token never appears in a response.
  */
 import { Config, Effect, Result } from "effect"
 import { HttpServerRequest, type HttpServerResponse } from "effect/http"
@@ -22,7 +21,7 @@ import { type Handler, operationJson } from "./handler.ts"
 import { Reply } from "./json.ts"
 import { contentLength, readUpTo } from "./management.ts"
 
-/** A discovery request (discoveryRequest). */
+/** A discovery request. */
 export interface DiscoveryRequest {
   readonly action: string
   readonly query: string
@@ -33,7 +32,7 @@ export interface DiscoveryRequest {
   readonly install: boolean
 }
 
-/** parseDiscovery: the TS discriminated union (strict objects); undefined when the body is not one. */
+/** The request the body asks for, or undefined when it is not one. */
 export const parseDiscovery = (text: string): DiscoveryRequest | undefined => {
   let raw: unknown
   try {
@@ -97,19 +96,16 @@ export const parseDiscovery = (text: string): DiscoveryRequest | undefined => {
 
 const UPSTREAM_HUB_RE = /Could not reach|answered \d|not JSON|does not understand/
 
-/** hubTokenOr: the saved token, else HF_TOKEN. */
+/** The saved token, else HF_TOKEN. */
 export const hubTokenOr = (saved: string): Effect.Effect<string> =>
   saved !== "" ? Effect.succeed(saved) : Config.String("HF_TOKEN").pipe(Effect.orElseSucceed(() => ""))
 
-/**
- * discoveryInstall: starts an install and reports its operation, or a failed one with the reason (TS
- * deps.install).
- */
+/** Starts an install and reports its operation, or a failed one with the reason. */
 export const discoveryInstall = (h: Handler, modelId: string) =>
   h.runManagement(modelId, "install").pipe(
     Effect.map(operationJson),
     Effect.catch((e) =>
-      // A map in Go: its keys sorted.
+      // Keys are written sorted.
       Effect.succeed({ action: "install", detail: e.message, state: "failed" })
     )
   )

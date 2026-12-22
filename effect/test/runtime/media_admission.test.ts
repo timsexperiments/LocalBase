@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// internal/runtime media_admission_test.go, media_observed_test.go, the service cases of
-// admission_events_test.go and close_cancels_test.go: what a media model is admitted with, idle
-// recovery for it, and what its switches log.
+// What a media model is admitted with, idle recovery for it, and what its switches log.
 import { expect, test } from "bun:test"
 import { Effect, Result } from "effect"
 import { primary, type Spec } from "../../src/catalog/spec.ts"
@@ -12,7 +10,8 @@ import { type Demand, GIB, observedMargin } from "../../src/memory/estimate.ts"
 import { NotInstalledError, type RuntimeFailure } from "../../src/runtime/errors.ts"
 import { fitFor } from "../../src/runtime/fit.ts"
 import { mediaShape, raiseToObserved } from "../../src/runtime/plan.ts"
-import { catalogServiceDemand, type Service } from "../../src/runtime/service.ts"
+import type { Service } from "../../src/runtime/service.ts"
+import { catalogServiceDemand } from "../../src/runtime/serviceDemand.ts"
 import type { Target } from "../../src/runtime/target.ts"
 import type { ObservedPeak } from "../../src/store/records.ts"
 import type { Store } from "../../src/store/handle.ts"
@@ -21,7 +20,7 @@ import { catalog, controller, run, sleep, StepHost } from "./llmtest.ts"
 import {
   FakePeer,
   MISSING_IMAGE,
-  mediaAdmissionGolden,
+  recordedMediaAdmission,
   missingImageBoundary,
   newLoggedService,
   newMissingImageService,
@@ -39,8 +38,8 @@ const isAdmission = (r: Result.Result<unknown, RuntimeFailure>) =>
 const isNotInstalled = (r: Result.Result<unknown, RuntimeFailure>) =>
   Result.isFailure(r) && r.failure instanceof NotInstalledError
 
-test("TestMediaAdmissionGolden", async () => {
-  const g = mediaAdmissionGolden()
+test("media models are admitted on their recorded demand", async () => {
+  const g = recordedMediaAdmission()
   const cat = await catalog()
   expect(reserveBytes({ percent: 15, minimumGB: 8 }, g.capacityBytes)).toBe(g.reserveBytes)
   expect([g.capacityBytes, g.gpuWorkingSetBytes]).toEqual([64 * GIB, 48 * GIB])
@@ -67,7 +66,7 @@ test("TestMediaAdmissionGolden", async () => {
   expect(seen).toBe(1)
 })
 
-test("TestServiceMissingCatalogImageChecksFitFirst", async () => {
+test("service missing catalog image checks fit first", async () => {
   const boundary = missingImageBoundary()
   for (const [avail, wantFit] of [
     [boundary - 1, false],
@@ -82,7 +81,7 @@ test("TestServiceMissingCatalogImageChecksFitFirst", async () => {
   }
 }, 30_000)
 
-test("TestIdleRecoveryStopsIdlePeers", async () => {
+test("idle recovery stops idle peers", async () => {
   const boundary = missingImageBoundary()
   const h = host(boundary - GIB)
   const { s, mem, recovery, activated } = await newMissingImageService(h, {})
@@ -96,7 +95,7 @@ test("TestIdleRecoveryStopsIdlePeers", async () => {
   expect(activated).toEqual([`image:${MISSING_IMAGE}`])
 }, 30_000)
 
-test("TestIdleRecoveryKeepsPeersWhenItCannotHelp: not enough to free", async () => {
+test("idle recovery keeps peers when it cannot help: not enough to free", async () => {
   const boundary = missingImageBoundary()
   const h = host(boundary - 4 * GIB)
   const { s, mem, recovery, activated } = await newMissingImageService(h, {})
@@ -107,7 +106,7 @@ test("TestIdleRecoveryKeepsPeersWhenItCannotHelp: not enough to free", async () 
   expect(activated).toEqual([])
 }, 30_000)
 
-test("TestIdleRecoveryKeepsPeersWhenItCannotHelp: memory does not settle", async () => {
+test("idle recovery keeps peers when it cannot help: memory does not settle", async () => {
   const boundary = missingImageBoundary()
   const h = host(boundary - GIB)
   const { s, mem, recovery } = await newMissingImageService(h, { settleTimeoutMs: 300, settleIntervalMs: 20 })
@@ -117,8 +116,6 @@ test("TestIdleRecoveryKeepsPeersWhenItCannotHelp: memory does not settle", async
   expect(isAdmission(await tryAcquire(s, MISSING_IMAGE))).toBe(true)
   expect(llm.stopped).toBe(true)
 }, 30_000)
-
-// ---- media_observed_test.go
 
 const imageTarget = async (s: Service): Promise<{ readonly target: Target; readonly spec: Spec }> => {
   const target = (await run(s.d.gate!(MISSING_IMAGE, false))).target!
@@ -141,7 +138,7 @@ const observe = (st: Store, spec: Spec, shape: string, peak: number) =>
 const withMargin = (peak: number) => peak + observedMargin(peak)
 const demand = (s: Service, t: Target) => Effect.runPromise(s.demand(t))
 
-test("TestAMediaModelSeenSmallIsNotAdmittedBelowItsEstimate", async () => {
+test("a media model seen small is not admitted below its estimate", async () => {
   for (const percent of [1, 10, 25, 50, 75, 90, 100, 110, 125, 150, 200, 400]) {
     const { s, store } = await newMissingImageService(host(60 * GIB))
     const { target, spec } = await imageTarget(s)
@@ -163,7 +160,7 @@ test("TestAMediaModelSeenSmallIsNotAdmittedBelowItsEstimate", async () => {
   }
 }, 60_000)
 
-test("TestASmallPeakDoesNotMoveTheAdmissionBoundary", async () => {
+test("a small peak does not move the admission boundary", async () => {
   const boundary = missingImageBoundary()
   const h = host(boundary - 1)
   const { s, store } = await newMissingImageService(h)
@@ -174,7 +171,7 @@ test("TestASmallPeakDoesNotMoveTheAdmissionBoundary", async () => {
   expect(isNotInstalled(await tryAcquire(s, MISSING_IMAGE))).toBe(true)
 }, 30_000)
 
-test("TestAMediaModelSeenLargerIsRefusedOnThat", async () => {
+test("a media model seen larger is refused on that", async () => {
   const { s, store } = await newMissingImageService(host(missingImageBoundary()))
   const { target, spec } = await imageTarget(s)
   expect(isNotInstalled(await tryAcquire(s, MISSING_IMAGE))).toBe(true)
@@ -182,7 +179,7 @@ test("TestAMediaModelSeenLargerIsRefusedOnThat", async () => {
   expect(isAdmission(await tryAcquire(s, MISSING_IMAGE))).toBe(true)
 }, 30_000)
 
-test("TestAMediaModelSeenLargerStopsIdlePeers", async () => {
+test("a media model seen larger stops idle peers", async () => {
   const h = host(missingImageBoundary())
   const { s, store, mem, recovery } = await newMissingImageService(h, {})
   const { target, spec } = await imageTarget(s)
@@ -197,7 +194,7 @@ test("TestAMediaModelSeenLargerStopsIdlePeers", async () => {
   expect(peer.stopped).toBe(true)
 }, 30_000)
 
-test("TestTheHighestPeakCountsNotTheLast", async () => {
+test("the highest peak counts not the last", async () => {
   const { s, store } = await newMissingImageService(host(60 * GIB))
   const { target, spec } = await imageTarget(s)
   const high = (await demand(s, target)).unifiedBytes * 2
@@ -221,7 +218,7 @@ test("TestTheHighestPeakCountsNotTheLast", async () => {
   }
 }, 30_000)
 
-test("TestWhichPeaksCount", () => {
+test("which peaks count", () => {
   const peak = 20 * GIB
   const estimate: Demand = { unifiedBytes: GIB, hostBytes: GIB, acceleratorBytes: GIB, confidence: "estimated" }
   const shape = mediaShape(SD_BACKEND)
@@ -244,7 +241,7 @@ test("TestWhichPeaksCount", () => {
   }
 })
 
-test("TestPeaksAreForThisFile", async () => {
+test("peaks are for this file", async () => {
   const { s, store } = await newMissingImageService(host(60 * GIB))
   const { target, spec } = await imageTarget(s)
   const estimate = await demand(s, target)
@@ -262,7 +259,7 @@ test("TestPeaksAreForThisFile", async () => {
   expect((await demand(s, { ...target, imported: true })).confidence).not.toBe("observed")
 }, 30_000)
 
-test("TestAFailedPeakReadKeepsTheEstimateAndSaysSo", async () => {
+test("a failed peak read keeps the estimate and says so", async () => {
   const { s, store } = await newMissingImageService(host(60 * GIB))
   const { target, spec } = await imageTarget(s)
   const estimate = await demand(s, target)
@@ -274,7 +271,7 @@ test("TestAFailedPeakReadKeepsTheEstimateAndSaysSo", async () => {
   expect(logs.events("memory.observed-read-failed").length).toBe(1)
 }, 30_000)
 
-test("TestTheFitFigureOfAMediaModelIsWhatAdmissionUses", async () => {
+test("the fit figure of a media model is what admission uses", async () => {
   const { s } = await newMissingImageService(host(60 * GIB))
   const { spec } = await imageTarget(s)
   const before = fitFor(spec, 64, undefined, [], [])
@@ -292,9 +289,7 @@ test("TestTheFitFigureOfAMediaModelIsWhatAdmissionUses", async () => {
   expect([got.demandBytes, got.source]).toEqual([large, "observed"])
 }, 30_000)
 
-// ---- admission_events_test.go (services)
-
-test("TestSwitchPreflightRejectedEvent", async () => {
+test("a rejected switch preflight is logged", async () => {
   const h = new StepHost(30)
   const logs = capture()
   const { s } = await newLoggedService(h, {}, logs.layer)
@@ -314,7 +309,7 @@ test("TestSwitchPreflightRejectedEvent", async () => {
   expect(e.attrs["demand_confidence"]).toBe("estimated")
 }, 30_000)
 
-test("TestPostStopRollback", async () => {
+test("a rejection after the stop rolls back", async () => {
   const h = new StepHost(30)
   const logs = capture()
   const { s, cfg } = await newLoggedService(h, { hooks: { settleMs: 300, settleStepMs: 20 } }, logs.layer)
@@ -336,7 +331,7 @@ test("TestPostStopRollback", async () => {
   expect([rb.attrs["from_model"], rb.attrs["to_model"], rb.attrs["reload"]]).toEqual(["a", "b", true])
 }, 30_000)
 
-test("TestStartRejectedEvent", async () => {
+test("a rejected start is logged", async () => {
   const logs = capture()
   const { s } = await newLoggedService(new StepHost(10), {}, logs.layer)
   expect(isAdmission(await tryAcquire(s, "a"))).toBe(true)
@@ -345,8 +340,7 @@ test("TestStartRejectedEvent", async () => {
   checkRejected(got[0]!, "memory-pressure", {})
 }, 30_000)
 
-// close_cancels_test.go TestCloseEndsARestoredModelsReload.
-test("TestCloseEndsARestoredModelsReload", async () => {
+test("close ends a restored models reload", async () => {
   const h = new StepHost(30)
   const logs = capture()
   const { s } = await newLoggedService(h, { hooks: { settleMs: 400, settleStepMs: 20 } }, logs.layer)

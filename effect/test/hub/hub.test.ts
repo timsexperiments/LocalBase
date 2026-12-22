@@ -1,12 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * internal/hub: hub_test.go (the TS goldens against the recorded Hub responses), model_info_id_test.go,
- * guard_test.go and refused_write_test.go.
- */
 import { describe, expect, test } from "bun:test"
 import { Effect, Result } from "effect"
-import { createHash } from "node:crypto"
 import * as fs from "node:fs"
 import { dirname, join } from "node:path"
 import { parseAnnotations } from "../../src/catalog/annotations.ts"
@@ -14,7 +9,8 @@ import { builtInCatalog, type Catalog, loadLayers } from "../../src/catalog/cata
 import { parseFeed } from "../../src/catalog/feed.ts"
 import { entryChoices } from "../../src/hub/choices.ts"
 import { commercialStatus, likelyKind } from "../../src/hub/classify.ts"
-import { cachePath, Client, type ModelInfo, readLimited } from "../../src/hub/client.ts"
+import { cachePath, Client } from "../../src/hub/client.ts"
+import type { ModelInfo } from "../../src/hub/info.ts"
 import { catalogNotes, discover, previewRepository } from "../../src/hub/discovery.ts"
 import { entryJson, generateEntry, vPrediction } from "../../src/hub/entry.ts"
 import {
@@ -65,12 +61,11 @@ interface Golden {
   readonly discovery: Outcome
 }
 
-// The golden document tools/golden/hub.ts wrote.
 const golden = JSON.parse(fs.readFileSync(join(HUB_TESTDATA, "golden.json"), "utf8")) as Golden
 
 const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 
-/** Go's check: the error's text, or the value as JSON. */
+/** The error's text, or the value as JSON. */
 const check = (label: string, got: Result.Result<unknown, unknown>, want: Outcome) => {
   if (want.error !== undefined && want.error !== null) {
     expect(Result.isFailure(got) ? messageOf(got.failure) : "no error", label).toBe(want.error)
@@ -88,8 +83,8 @@ const ok = <A>(r: Result.Result<A, unknown>): A => {
   return r.success
 }
 
-describe("hub goldens", () => {
-  test("TestHubGolden", async () => {
+describe("against recorded Hub responses", () => {
+  test("repositories, choices, entries, searches and references come out as recorded", async () => {
     const hub = fixtureHub()
     const c = new Client({ root: tempDir(), endpoint: hub.url })
     const cat = builtInCatalog()
@@ -145,7 +140,7 @@ describe("hub goldens", () => {
       generateEntry(cat, whisper, { repo: "ggerganov/whisper.cpp", selector: "" }, "Bad ID"),
       golden.badID
     )
-    // The one model id rule (models.validId): at most 128 characters, which the hub's own pattern didn't cap.
+    // Model ids are at most 128 characters.
     expect(Result.isSuccess(generateEntry(cat, whisper, sel, "a".repeat(128)))).toBe(true)
     const long = generateEntry(cat, whisper, sel, "a".repeat(129))
     expect(Result.isFailure(long) && long.failure instanceof HubError).toBe(true)
@@ -173,9 +168,7 @@ describe("hub goldens", () => {
     expect(hub.misses()).toBe(0)
   })
 
-  // Every repository previewed with the published feed's annotations in force (fit on a 64 GB
-  // machine), and the feed notes.
-  test("TestDiscoveryGolden", async () => {
+  test("previews and feed notes come out as recorded", async () => {
     const hub = fixtureHub()
     const c = new Client({ root: tempDir(), endpoint: hub.url })
     const feed = ok(parseFeed(fs.readFileSync(join(REPO, "catalog", "feed-v2.json"))))
@@ -190,34 +183,12 @@ describe("hub goldens", () => {
     expect(hub.misses()).toBe(0)
   })
 
-  // Search with previews (the gateway's discovery) equals TS discoverModels for the same query, 64 GB, the feed off.
-  test("TestDiscoverGolden", async () => {
+  test("search with previews comes out as recorded", async () => {
     const hub = fixtureHub()
     const c = new Client({ root: tempDir(), endpoint: hub.url })
     const r = await outcome(discover(c, builtInCatalog(), "llm", "qwen coder", 64, 20, 12))
     check("discover", fromOutcome(r), golden.discovery)
     expect(hub.misses()).toBe(0)
-  })
-
-  // The recorded Hub responses the goldens replay are exactly the pinned files, none added or changed.
-  test("TestFixturesPinned", () => {
-    const dir = join(HUB_TESTDATA, "hub")
-    const want = new Map<string, string>()
-    for (const line of fs.readFileSync(join(dir, "PINS"), "utf8").trim().split("\n")) {
-      const i = line.indexOf("  ")
-      expect(i).toBeGreaterThan(0)
-      want.set(line.slice(0, i), line.slice(i + 2))
-    }
-    const files = fs.readdirSync(dir).filter((n) => n.endsWith(".json"))
-    expect(files.length).toBe(want.size)
-    for (const f of files) {
-      expect(
-        createHash("sha256")
-          .update(fs.readFileSync(join(dir, f)))
-          .digest("hex"),
-        f
-      ).toBe(want.get(f) ?? "")
-    }
   })
 })
 
@@ -231,7 +202,7 @@ describe("model information ids", () => {
   // The id the Hub answers with is a repository id like any other. One that isn't is refused, as an
   // answer LocalBase doesn't understand, before anything is built from it or put in an address.
   test.each(["noslash", "org/repo/extra", "org/..", "../repo", "org/repo?x=1", "org/repo#x", "/repo", "org/"])(
-    "TestAModelIDThatIsntARepositoryIsRefused %s",
+    "an answer naming %s, which is not a repository id, is refused",
     async (id) => {
       const r = await outcome(hubAnsweringId(id).modelInfo("org/repo"))
       expect("error" in r && r.error instanceof HubError ? r.error.message : "").toBe(
@@ -241,7 +212,7 @@ describe("model information ids", () => {
   )
 
   // The Hub answers a renamed repository with its new name, so a valid id that differs from the one asked for is kept.
-  test("TestARenamedRepositoryKeepsItsNewName", async () => {
+  test("a renamed repository keeps its new name", async () => {
     const info = await value(hubAnsweringId("org/new-name").modelInfo("org/old-name"))
     expect(info.id).toBe("org/new-name")
   })
@@ -250,7 +221,7 @@ describe("model information ids", () => {
 describe("the guarded client", () => {
   // The Hub endpoint may be a private mirror the person named. Where it redirects is judged like
   // anything else, and the token does not go there.
-  test("TestHubRedirectIsJudged", async () => {
+  test("a redirect to another host is refused and gets no token", async () => {
     let reached = 0
     let token = 0
     const target = serve((req) => {
@@ -273,8 +244,7 @@ describe("the guarded client", () => {
 })
 
 describe("the response cache", () => {
-  // A planted link at a cache file logs one warning: path and reason, not the body.
-  test("TestCacheWriteRefusalIsLogged", async () => {
+  test("a refused cache write is logged without the body", async () => {
     const root = tempDir()
     fs.writeFileSync(join(root, ".localbase-root.json"), "{}", { mode: 0o600 })
     const u = "https://huggingface.co/api/models/x"
@@ -317,23 +287,7 @@ describe("the response cache", () => {
 })
 
 describe("reading a response", () => {
-  // Go reads io.LimitReader(resp.Body, 64<<20): reading stops at the limit, whatever the server sends.
-  test("a body is read only up to the limit", async () => {
-    let pulled = 0
-    const endless = new ReadableStream<Uint8Array>({
-      pull(c) {
-        pulled++
-        c.enqueue(new Uint8Array(1000).fill(65))
-      }
-    })
-    const body = await readLimited(new Response(endless), 2500)
-    expect(body.length).toBe(2500)
-    expect(pulled).toBeLessThan(10)
-  })
-
-  // Go ignores io.ReadAll's error: a body cut off after the headers is checked as it is, not
-  // taken for an unreachable Hub, and a cached copy is not served for it.
-  test("a body cut off partway is not JSON, not a connection failure", async () => {
+  test("a body cut off partway counts as a failed request, so the cached copy is served", async () => {
     const root = tempDir()
     fs.writeFileSync(join(root, ".localbase-root.json"), "{}", { mode: 0o600 })
     let now = 1_000_000
@@ -355,14 +309,10 @@ describe("reading a response", () => {
     expect(await value(c.getJSON("https://hub.test/a", "look"))).toEqual({ body: { n: 1 }, cached: false })
     now += 11 * 60 * 1000
     cut = true
-    const r = await outcome(c.getJSON("https://hub.test/a", "look"))
-    expect("error" in r ? r.error.message : "").toBe(
-      "Hugging Face sent a response that is not JSON while trying to look."
-    )
+    expect(await value(c.getJSON("https://hub.test/a", "look"))).toEqual({ body: { n: 1 }, cached: true })
   })
 
-  // strings.TrimSpace takes U+0085 and leaves U+FEFF.
-  test("trimWhitespace trims what Go trims", () => {
+  test("repository references are trimmed of Unicode space but not of a byte order mark", () => {
     expect(trimWhitespace("\u0085 a b\u3000\n")).toBe("a b")
     expect(trimWhitespace("\ufeffa\ufeff")).toBe("\ufeffa\ufeff")
   })

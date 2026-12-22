@@ -1,98 +1,71 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * Judging a backup's database before anything runs against it, and leaving the staged one as one file
- * (internal/backup/restore_database.go).
- */
+/** Judging a backup's database before anything runs against it, and leaving the staged one as one file. */
 import { Effect } from "effect"
 import type { SqlClient } from "effect/sql"
+import { compareBytes } from "../shared/order.ts"
 import * as Store from "../store/store.ts"
-import { closeConn, openReadOnly, quoteName, rows, scanInt, tableExists, text } from "./db.ts"
-import { failure, messageOf, refuse } from "./errors.ts"
+import { closeConn, openReadOnly, quoteName, rows, text } from "./db.ts"
+import { refuse } from "./errors.ts"
 import { MAX_DATABASE_ROWS, MAX_DATABASE_TABLE_BYTES, MAX_DATABASE_VALUE_BYTES } from "./layout.ts"
 import type { Options } from "./options.ts"
-import { migrationLevel } from "./secrets.ts"
 
-/** usageTable piles up, and a restore never reads it into memory, so only its values are limited. */
+/** usage_hourly piles up, and a restore never reads it into memory, so only its values are limited. */
 const USAGE_TABLE = "usage_hourly"
 
-const byBytes = (a: string, b: string): number => Buffer.compare(Buffer.from(a), Buffer.from(b))
+const unreadable = (e: unknown) => refuse("The database can't be read: %v", e)
+const damaged = (e: unknown) => refuse("The database is damaged: %v", e)
 
 /**
- * checkDatabase judges the file before anything runs against it: read-only, with the schema's functions
- * untrusted, and before any migration. integrity_check alone would pass a trigger that adds a role binding
- * after every policy change, and no report would show it.
+ * Judges the file before anything runs against it: read-only, with the schema's functions untrusted, and
+ * before any migration. integrity_check alone would pass a trigger that adds a role binding after every
+ * policy change, and no report would show it.
  */
 export const checkDatabase = (dbPath: string, o: Options) =>
   Effect.acquireUseRelease(
-    // Go's sql.Open is lazy, so a file that can't be opened fails there at integrity_check, and says so.
-    openReadOnly(dbPath, o).pipe(Effect.mapError((e) => refuse("The database is damaged: %v", e))),
+    openReadOnly(dbPath, o).pipe(Effect.mapError(damaged)),
     ({ sql }) =>
       Effect.gen(function* () {
-        const unreadable = (e: unknown) => refuse("The database can't be read: %v", e)
-        const result = yield* rows(sql, `PRAGMA integrity_check(1)`).pipe(
-          Effect.mapError((e) => refuse("The database is damaged: %v", e))
-        )
+        const result = yield* rows(sql, `PRAGMA integrity_check(1)`).pipe(Effect.mapError(damaged))
         const first = text(result[0]?.[0])
         if (first !== "ok") return yield* refuse("The database is damaged: %s", first)
-        const level = yield* migrationLevel(sql).pipe(Effect.mapError(unreadable))
-        const known = Store.migrationCount()
-        if (level > known) {
-          return yield* refuse(
-            "A newer LocalBase wrote this backup: its database has %d migrations, and this version knows %d. Upgrade LocalBase to restore it.",
-            level,
-            known
-          )
-        }
-        if (yield* tableExists(sql, "go_schema").pipe(Effect.mapError(unreadable))) {
-          const r = yield* rows(sql, `SELECT version FROM go_schema WHERE id = 1`).pipe(Effect.mapError(unreadable))
-          // No row is a version of 0, as Go leaves v at 0 on sql.ErrNoRows. A row must scan into an int.
-          const scanned = r.length === 0 ? { value: 0 } : scanInt(r[0]?.[0], "version")
-          if ("err" in scanned) return yield* refuse("The database can't be read: %v", scanned.err)
-          const v = scanned.value
-          if (v > Store.LOCAL_SCHEMA_VERSION) {
-            return yield* refuse(
-              "A newer LocalBase wrote this backup: its database schema is %d, and this version knows %d. Upgrade LocalBase to restore it.",
-              v,
-              Store.LOCAL_SCHEMA_VERSION
-            )
-          }
-        }
-        const shape = yield* Store.readShape(sql).pipe(Effect.mapError(unreadable))
-        const expected = yield* Store.expectedShape(level).pipe(Effect.mapError((e) => failure(messageOf(e), e)))
-        const bad = Store.unexpected(shape, expected)
+        yield* Store.schemaVersion(sql).pipe(Effect.mapError((e) => refuse("The database can't be used: %v", e)))
+        const bad = yield* Store.schemaDifferences(sql).pipe(Effect.mapError(unreadable))
         if (bad.length > 0) {
           return yield* refuse(
             "The database holds what LocalBase does not make, so it was changed by something else: %s.",
             bad.join("; ")
           )
         }
-        yield* checkDatabaseSize(sql, shape)
+        yield* checkDatabaseSize(sql)
         yield* checkForeignKeys(sql)
       }),
     closeConn
   ).pipe(Effect.withSpan("backup.checkDatabase"))
 
 /**
- * checkDatabaseSize refuses a database holding more than a root could, before anything reads it into
+ * Refuses a database holding more than a root could, before anything reads it into
  * memory. octet_length takes a value's size from its header, so a large value isn't read to find out that
  * it's large.
  */
-const checkDatabaseSize = (sql: SqlClient.SqlClient, shape: Store.Shape) =>
+const checkDatabaseSize = (sql: SqlClient.SqlClient) =>
   Effect.gen(function* () {
-    for (const name of [...shape.tables.keys()].sort(byBytes)) {
-      const table = shape.tables.get(name)
-      if (table === undefined) continue
+    const tables = yield* rows(sql, `SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name`).pipe(
+      Effect.mapError(unreadable)
+    )
+    for (const [table] of tables) {
+      const name = text(table)
+      const columns = (yield* rows(sql, `SELECT name FROM pragma_table_info(?)`, [name]).pipe(
+        Effect.mapError(unreadable)
+      )).map((r) => quoteName(text(r[0])))
       let query = `SELECT COUNT(*)`
-      for (const column of table.columns) {
-        query += `, COALESCE(MAX(octet_length(${quoteName(column.name)})), 0), COALESCE(SUM(octet_length(${quoteName(column.name)})), 0)`
+      for (const column of columns) {
+        query += `, COALESCE(MAX(octet_length(${column})), 0), COALESCE(SUM(octet_length(${column})), 0)`
       }
-      const r = yield* rows(sql, query + ` FROM ${quoteName(name)}`).pipe(
-        Effect.mapError((e) => refuse("The database can't be read: %v", e))
-      )
+      const r = yield* rows(sql, query + ` FROM ${quoteName(name)}`).pipe(Effect.mapError(unreadable))
       const values = (r[0] ?? []).map((v) => Number(v ?? 0))
       let total = 0
-      for (let i = 0; i < table.columns.length; i++) {
+      for (let i = 0; i < columns.length; i++) {
         const largest = values[1 + 2 * i] ?? 0
         if (largest > MAX_DATABASE_VALUE_BYTES) {
           return yield* refuse(
@@ -157,9 +130,8 @@ export const settleJournalMode = (sql: SqlClient.SqlClient) =>
   })
 
 /**
- * checkForeignKeys refuses a database with rows pointing at something that isn't there. LocalBase keeps
- * foreign keys on, so only an edit of the file can make one. It runs after the schema is compared, so the
- * foreign keys it checks are the ones this version makes. It says how many rows, and nothing in them.
+ * Refuses a database with rows pointing at something that isn't there. LocalBase keeps foreign keys on,
+ * so only an edit of the file can make one. It says how many rows, and nothing in them.
  */
 const checkForeignKeys = (sql: SqlClient.SqlClient) =>
   Effect.gen(function* () {
@@ -172,7 +144,7 @@ const checkForeignKeys = (sql: SqlClient.SqlClient) =>
       const table = text(row[0])
       counts.set(table, (counts.get(table) ?? 0) + 1)
     }
-    const found = [...counts].map(([t, n]) => `${t}: ${n}`).sort(byBytes)
+    const found = [...counts].map(([t, n]) => `${t}: ${n}`).sort(compareBytes)
     return yield* refuse(
       "The database has rows pointing at something that isn't there, so it was changed by something else. %s.",
       found.join(", ")

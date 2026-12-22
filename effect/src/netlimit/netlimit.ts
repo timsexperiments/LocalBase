@@ -1,11 +1,8 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * Caps on open connections (internal/netlimit, DESIGN §31.1).
- *
- * Go wraps the listener. Bun.serve has no hook before a connection reaches HTTP, so here the caps
- * apply to a node:net listener whose connections are then handed to the HTTP server
- * ({@link limitConnections}): one over a cap is answered with a 503 and never reaches HTTP.
+ * Caps on open connections. Bun.serve has no hook before a connection reaches HTTP, so they apply to
+ * a node:net listener whose admitted connections are handed to the HTTP server.
  */
 import { Effect } from "effect"
 import type * as net from "node:net"

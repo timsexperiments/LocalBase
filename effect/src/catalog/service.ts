@@ -17,13 +17,10 @@ export class CatalogService extends Context.Service<CatalogService, Catalog>()("
   /** A catalog of these models only (tests). */
   static readonly fromCatalog = (cat: Catalog) => Layer.succeed(CatalogService, cat)
 
-  /** A root's effective catalog: built-in, the cached remote feed and catalog.d (Go's LoadRoot). */
+  /** A root's effective catalog: built-in, the cached remote feed and catalog.d. */
   static readonly layerRoot = (rootDir: string) => Layer.effect(CatalogService, loadRoot(rootDir))
 
-  /**
-   * The root of the gateway being served ({@link GatewayConfig}), loaded as Go's gateway loads it
-   * (LoadRoot). The feed scheduler is the gateway's to start.
-   */
+  /** The root of the gateway being served ({@link GatewayConfig}). The feed scheduler is the gateway's to start. */
   static readonly layerGateway = Layer.effect(
     CatalogService,
     Effect.gen(function* () {

@@ -1,13 +1,12 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * usage_test.go: what the gateway counts, under whom, and what it never stores, through the real
- * routes over the Go fake backend.
+ * What the gateway counts, under whom, and what it never stores, through the real routes over the fake
+ * backend.
  */
 import { describe, expect, test } from "bun:test"
 import { Effect, Exit, Logger, Option, Result, Scope } from "effect"
 import * as fs from "node:fs"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DEFAULT_KEY_SCOPES, PERMISSIONS, type Principal } from "../../../src/auth/auth.ts"
 import { DEFAULT_BROWSER_PERMISSIONS } from "../../../src/auth/access.ts"
@@ -28,6 +27,7 @@ import type { Report, Stats } from "../../../src/usage/usage.ts"
 import { HttpServerRequest } from "effect/http"
 import { CHAT_MODEL, chatBody, EMBEDDING_MODEL, type Gateway, newGateway, raw, waitFor } from "../gatewaytest.ts"
 import { mediaGateway, pcm16WAV, TRANSCRIPTION_MODEL } from "./media.ts"
+import { tempDir, removeDir } from "../../fixture.ts"
 
 const HOUR = 3_600_000
 
@@ -151,7 +151,7 @@ test("usage stores no content", async () => {
   }
 })
 
-// A browser identity is its owner hash, and nothing else, anywhere (DESIGN §32.1).
+// A browser identity is its owner hash, and nothing else, anywhere.
 test("usage keeps no identity", async () => {
   const g = await usageGateway()
   const email = "planted.person@example.test"
@@ -202,7 +202,7 @@ test("usage keeps no identity", async () => {
   expect(raw.id.startsWith("browser:")).toBe(true)
 })
 
-// DESIGN §32.2, row by row, through the real routes.
+// Row by row, through the real routes.
 test("usage outcomes", async () => {
   const g = await usageGateway()
   const k = await key(g, "k", ...DEFAULT_KEY_SCOPES)
@@ -356,7 +356,7 @@ test("usage scopes", async () => {
   expect(rep.groups?.[0]?.principal.name).toBe("b")
 })
 
-// DESIGN §32.5, row by row.
+// Row by row.
 test("the owner can clear usage", async () => {
   const clear = `{"action":"clear"}`
   const g = await usageGateway()
@@ -485,7 +485,7 @@ describe("usage browser route", () => {
   })
 })
 
-// The instance token is this machine's CLI: writes only, loopback only (DESIGN §32.4).
+// The instance token is this machine's CLI: writes only, loopback only.
 test("usage and the instance token", async () => {
   const g = await usageGateway()
   const scope = await Effect.runPromise(Scope.make())
@@ -542,7 +542,7 @@ test("usage and the instance token", async () => {
 })
 
 // With a collector attached, what is exported is what always was: this table adds nothing
-// (DESIGN §32.1).
+//.
 test("usage stays out of OTLP", async () => {
   const bodies: Array<Uint8Array> = []
   const collector = Bun.serve({
@@ -553,7 +553,7 @@ test("usage stays out of OTLP", async () => {
       return new Response(null)
     }
   })
-  const dir = fs.mkdtempSync(join(tmpdir(), "lb-usage-otlp-"))
+  const dir = tempDir("lb-usage-otlp-")
   const scope = await Effect.runPromise(Scope.make())
   try {
     const cfg = resolveOtel(`http://127.0.0.1:${collector.port}`, "", 100, () => undefined)
@@ -593,11 +593,11 @@ test("usage stays out of OTLP", async () => {
   } finally {
     await Effect.runPromise(Scope.close(scope, Exit.void))
     collector.stop(true)
-    fs.rmSync(dir, { recursive: true, force: true })
+    removeDir(dir)
   }
 })
 
-// A browser's call through /app/api counts once, as the person (DESIGN §32), under the route it
+// A browser's call through /app/api counts once, as the person, under the route it
 // reached: the forwarded request, not /app/api/, is what the end of ServeHTTP must see.
 test("usage counts a UI call through /app/api once", async () => {
   const g = await newGateway({ fake: true, countUsage: true, whole: true })

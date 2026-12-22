@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** `models search | add hf: | remove-entry` (cmd/localbase/hubcmd.go, TS models/commands/hf.ts). */
+/** `models search | add hf: | remove-entry`. */
 import { Effect, Result } from "effect"
 import { existsSync } from "node:fs"
 import { join } from "node:path"
@@ -25,7 +25,7 @@ import { installModel, progressReporter } from "./models.ts"
 export const hubToken = (cfg: Pick<Store.Config, "hfToken"> | undefined): string =>
   cfg !== undefined && cfg.hfToken !== "" ? cfg.hfToken : (process.env["HF_TOKEN"] ?? "")
 
-/** A download count as the TS table writes it: 1.2M, 3.4k, 999. */
+/** A download count in short form: 1.2M, 3.4k, 999. */
 export const compactCount = (v: number): string => {
   if (v >= 1e6) return toFixed1(v / 1e6) + "M"
   if (v >= 1e3) return toFixed1(v / 1e3) + "k"
@@ -35,11 +35,7 @@ export const compactCount = (v: number): string => {
 const DECIMAL_FLOAT = /^[+-]?(\d+(?:_\d+)*(?:\.(?:\d+(?:_\d+)*)?)?|\.\d+(?:_\d+)*)(?:e[+-]?\d+(?:_\d+)*)?$/i
 const HEX_FLOAT = /^([+-]?)0x(_?[0-9a-f]+(?:_[0-9a-f]+)*)?(?:\.([0-9a-f]*))?p([+-]?\d+(?:_\d+)*)$/i
 
-/**
- * Go's strconv.ParseFloat(s, 64): the number, or undefined where it returns an error (bad syntax,
- * or a finite number too large for a float64). It takes inf, infinity and nan in any case, digits
- * split by single underscores, and hex floats, which need a p exponent.
- */
+/** The number s spells, or undefined. */
 export const parseFloatGo = (s: string): number | undefined => {
   if (/^[+-]?(inf|infinity)$/i.test(s)) return s.startsWith("-") ? -Infinity : Infinity
   if (/^nan$/i.test(s)) return NaN
@@ -58,10 +54,8 @@ export const parseFloatGo = (s: string): number | undefined => {
   return Number.isFinite(n) ? n : undefined
 }
 
-/** Go's int conversion test of --limit, n != float64(int(n)), as it runs on arm64 (int saturates). */
 const notInt = (n: number): boolean => !Number.isInteger(n) || n < -(2 ** 63) || n > 2 ** 63
 
-/** Go's ParseFloat range check of --limit, in zod's words. */
 export const limitOf = (raw: string): number | InputError => {
   const t = raw.trim()
   const n = t === "" ? undefined : parseFloatGo(t)
@@ -320,7 +314,6 @@ const modelsAdd = (): Cmd => ({
           files: entry.weights.map((f) => ({ path: f.path, sizeBytes: f.size, sha256: f.sha256 })),
           projector: entry.projector?.path ?? null,
           declaredCapabilities: declared,
-          // Go's GenerateEntry starts Detected as []string{}, so it is [] when nothing was detected.
           detectedCapabilities: entry.detected,
           contextWindowTokens: entry.contextLength ?? null,
           replaced,

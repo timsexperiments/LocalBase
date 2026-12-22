@@ -1,6 +1,5 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** host.go: the accelerator probe, the device id, the host and its install labels (no Go tests). */
 import { expect, test } from "bun:test"
 import { BunServices } from "@effect/platform-bun"
 import { ConfigProvider, Effect } from "effect"

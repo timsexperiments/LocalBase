@@ -28,7 +28,7 @@
       "input": "{"
     },
     {
-      "error": "invalid backend definition: json: cannot unmarshal number into Go struct field Definition.schema of type string",
+      "error": "invalid backend definition: json: cannot unmarshal number into field Definition.schema of type string",
       "input": "{\"schema\":1}"
     },
     {
@@ -41,7 +41,7 @@
       "marshal": "{\"schema\":\"localbase.backend/v1\",\"id\":\"x\",\"name\":\"\",\"engine\":\"\",\"adapter\":\"\",\"tasks\":null,\"capabilities\":null,\"formats\":null,\"architectures\":{},\"platforms\":null}"
     },
     {
-      "error": "invalid backend definition: json: cannot unmarshal number 1e999 into Go struct field Memory.launch.memory.weightsFactor of type float64",
+      "error": "invalid backend definition: json: cannot unmarshal number 1e999 into field Memory.launch.memory.weightsFactor of type float64",
       "input": "{\"schema\":\"localbase.backend/v1\",\"id\":\"x\",\"name\":\"X\",\"engine\":\"x\",\"adapter\":\"process-openai/v1\",\"tasks\":[\"chat\"],\"formats\":[\"gguf\"],\"platforms\":[{\"os\":\"linux\",\"arch\":\"x64\",\"accelerator\":\"cpu\"}],\"launch\":{\"command\":\"/bin/sh\",\"args\":[\"{port}\"],\"memory\":{\"weightsFactor\":1e999}}}"
     },
     {

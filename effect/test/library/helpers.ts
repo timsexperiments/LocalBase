@@ -132,7 +132,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 export const slowSource = (): string =>
   serve((req) => {
     const chunk = new Uint8Array(16 << 10)
-    // Streamed, as Go's flushed write is: no Content-Length, so the size stays unknown.
+    // Streamed: no Content-Length, so the size stays unknown.
     if (req.headers.get("range") === "bytes=0-0")
       return new Response(
         new ReadableStream<Uint8Array>({

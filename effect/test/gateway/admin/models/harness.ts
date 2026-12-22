@@ -1,15 +1,11 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * harness_test.go: a Handler alone on a scratch root, with the built-in catalog and a real LLM
- * manager that is never started. What the tests check is what the Handler writes and publishes.
- */
+/** A Handler alone on a scratch root, with the built-in catalog and a real LLM manager. */
 import { afterAll } from "bun:test"
 import { Effect } from "effect"
 import { HttpServerRequest, HttpServerResponse } from "effect/http"
 import type { ChildProcessSpawner } from "effect/process"
 import * as fs from "node:fs"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { ANONYMOUS, PERMISSIONS, type Principal } from "../../../../src/auth/auth.ts"
 import type { Catalog } from "../../../../src/catalog/catalog.ts"
@@ -19,6 +15,7 @@ import { LLM, llmDeps } from "../../../../src/runtime/llm.ts"
 import { type Config, emptyConfig } from "../../../../src/store/config.ts"
 import * as Store from "../../../../src/store/store.ts"
 import { catalog, controller, StepHost, run } from "../../../runtime/llmtest.ts"
+import { tempDir, removeDir } from "../../../fixture.ts"
 
 /** gatewaytest.ChatModel. */
 export const CHAT_MODEL = "qwen3.5-9b-q4_k_m"
@@ -28,7 +25,7 @@ const dirs: Array<string> = []
 const cleanups: Array<() => Promise<void>> = []
 afterAll(async () => {
   for (const c of cleanups.splice(0).reverse()) await c()
-  dirs.forEach((d) => fs.rmSync(d, { recursive: true, force: true }))
+  dirs.forEach((d) => removeDir(d))
 })
 
 export const ADMIN: Principal = { kind: "api-key", id: "k1", name: "admin", permissions: [...PERMISSIONS] }
@@ -52,7 +49,7 @@ export const newModelsHarness = async (
   overrides?: (c: Config) => void,
   extra: Partial<Options> = {}
 ): Promise<Harness> => {
-  const dir = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), "lb-admin-models-")))
+  const dir = tempDir("lb-admin-models-")
   dirs.push(dir)
   const root = await Effect.runPromise(R.init(dir))
   const store = await Effect.runPromise(Store.open(root.db))

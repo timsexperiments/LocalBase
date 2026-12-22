@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * internal/store: wal_test.go, busy_test.go, permissions_test.go, held_file_test.go, rollback_test.go.
- */
+/** Write-ahead logging: busy databases, permissions, the held file and rollback journals. */
 import { Database } from "bun:sqlite"
 import { describe, expect, test } from "bun:test"
 import { Effect, Logger, References } from "effect"
@@ -359,10 +357,10 @@ describe("held files", () => {
 })
 
 describe("rollback", () => {
-  // An older version of LocalBase opens the database as SQLite does, with no record of whose -wal is
+  // Another program opens the database as SQLite does, with no record of whose -wal is
   // beside it. Killed with commits in its -wal, this version refuses that -wal until the record goes,
-  // which is what a rollback does. Then it opens, with every write, including the older one's.
-  test("an older version's crash opens once the record is gone", async () => {
+  // and then opens with every write, including that one.
+  test("another program's crash opens once the record is gone", async () => {
     const path = newPath()
     let st = await open(path)
     await run(st.setSetting("newer", "kept"))

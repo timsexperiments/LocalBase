@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** internal/catalog/file_collision_test.go: a feed entry may not take another model's file. */
+/** A feed entry may not take another model's file. */
 import { expect, test } from "bun:test"
 import type { Catalog } from "../../src/catalog/catalog.ts"
 import type { Artifact } from "../../src/catalog/spec.ts"
@@ -51,7 +51,7 @@ const refusedForItsFile = (c: Catalog, id: string) =>
 
 const c64 = "c".repeat(64)
 
-test("TestACommunityEntryCannotTakeABuiltInModelsFile", () => {
+test("a community entry cannot take a built-in model's file", () => {
   const { kind, a } = builtInFile()
   const c = loadFeed(
     communityEntry("takes-the-file", kind, a.filename, c64),
@@ -66,17 +66,17 @@ test("TestACommunityEntryCannotTakeABuiltInModelsFile", () => {
   expect(d?.message).toMatch(/^Skipped: its file ".*" would replace the one .* uses\.$/)
 })
 
-test("TestACommunityEntryMayShareAFileThatIsTheSame", () => {
+test("a community entry may share a file that is the same", () => {
   const { kind, a } = builtInFile()
   expect(loadFeed(communityEntry("same-bytes", kind, a.filename, a.sha256)).byId("same-bytes")).toBeDefined()
 })
 
-test("TestAFileNameInAnotherKindIsAnotherFile", () => {
+test("a file name in another kind is another file", () => {
   const { a } = builtInFile()
   expect(refusedForItsFile(loadFeed(communityEntry("other-kind", "tts", a.filename, c64)), "other-kind")).toBe(false)
 })
 
-test("TestTwoCommunityEntriesCannotShareAName", () => {
+test("two community entries cannot share a name", () => {
   const c = loadFeed(
     communityEntry("first", "stt", "ggml-shared-name.bin", c64),
     communityEntry("second", "stt", "ggml-shared-name.bin", "d".repeat(64))
@@ -85,12 +85,12 @@ test("TestTwoCommunityEntriesCannotShareAName", () => {
   expect(refusedForItsFile(c, "second")).toBe(true)
 })
 
-test("TestAnEntryWithNoChecksumIsNotTheSameFile", () => {
+test("an entry with no checksum is not the same file", () => {
   const { kind, a } = builtInFile()
   expect(loadFeed(communityEntry("no-sum", kind, a.filename, "")).byId("no-sum")).toBeUndefined()
 })
 
-test("TestEveryFileOfAnEntryIsLookedAt", () => {
+test("every file of an entry is looked at", () => {
   const { kind, a } = builtInFile()
   const c = loadFeed(
     communityEntry("second-file-taken", kind, "ggml-community-main.bin", c64, a.filename),
@@ -100,7 +100,7 @@ test("TestEveryFileOfAnEntryIsLookedAt", () => {
   expect(c.byId("second-file-free")).toBeDefined()
 })
 
-test("TestARefusedEntryClaimsNothing", () => {
+test("a refused entry claims nothing", () => {
   const { kind, a } = builtInFile()
   const c = loadFeed(
     communityEntry("refused", kind, "ggml-community-free.bin", c64, a.filename),
@@ -109,7 +109,7 @@ test("TestARefusedEntryClaimsNothing", () => {
   expect(c.byId("next")).toBeDefined()
 })
 
-test("TestTwoEntriesWithNoChecksumAreNotTheSameFile", () => {
+test("two entries with no checksum are not the same file", () => {
   const c = loadFeed(
     communityEntry("first", "stt", "ggml-shared-name.bin", ""),
     communityEntry("second", "stt", "ggml-shared-name.bin", "")
@@ -118,7 +118,7 @@ test("TestTwoEntriesWithNoChecksumAreNotTheSameFile", () => {
   expect(refusedForItsFile(c, "second")).toBe(true)
 })
 
-test("TestARefusedEntryIsGoneFromTheList", () => {
+test("a refused entry is gone from the list", () => {
   const { kind, a } = builtInFile()
   const c = loadFeed(communityEntry("takes-the-file", kind, a.filename, c64))
   expect(c.models.some((s) => s.modelId === "takes-the-file")).toBe(false)
@@ -135,11 +135,7 @@ test("remote entries: unusable, unknown fields, duplicates, invalid", () => {
     ["feed#models[1]", "", 'The entry needs a non-empty "modelId".'],
     ["feed#models[2]", "ok", "Unknown field(s): extra."],
     ["feed#models[4]", "ok", 'Duplicate entry for "ok"; feed#models[3] wins.'],
-    [
-      "feed#models[5]",
-      "bad",
-      "The entry is invalid: json: cannot unmarshal string into Go struct field Spec.storageGb of type float64"
-    ]
+    ["feed#models[5]", "bad", "The entry is invalid: storageGb: Expected number"]
   ])
   expect(c.byId("ok")?.trust).toBe("community")
 })

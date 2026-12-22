@@ -1,6 +1,5 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** settings_test.go and updatecheck_test.go. */
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
 import * as Auth from "../../src/auth/auth.ts"
@@ -39,7 +38,7 @@ const mainOf = (body: string) => /<main[\s\S]*<\/main>/.exec(body)?.[0] ?? ""
 const shellUI = () => connectUI(undefined, () => answer(200, "{}"), "127.0.0.1:2273")
 
 describe("settings", () => {
-  test("TestSettingsHFToken", async () => {
+  test("saves, checks and clears the Hugging Face token", async () => {
     const who = {
       p: {
         kind: "browser-session",
@@ -89,7 +88,7 @@ describe("settings", () => {
     expect((await tokenPost({ action: "clear" })).status).toBe(403)
   })
 
-  test("TestSettingsGrouped", async () => {
+  test("groups settings", async () => {
     const main = mainOf((await get(await shellUI(), "/app/settings")).body)
     for (const want of [
       `<h1 id="settings-title" class="page-title">Settings</h1>`,
@@ -102,7 +101,7 @@ describe("settings", () => {
     expect(main).not.toContain(`class="card`)
   })
 
-  test("TestDefaultModelsAutoSave", async () => {
+  test("saves the default chat models", async () => {
     const main = mainOf((await get(await shellUI(), "/app/settings")).body)
     if (!main.includes(`id="default-models"`)) return // no default-models group in this setup
     const section = /<section id="default-models"[\s\S]*?<\/section>/.exec(main)?.[0] ?? ""
@@ -126,7 +125,7 @@ const updateUI = (api: FakeUpdateAPI, ...perms: Array<string>) =>
   connectUI(person("models:read", ...perms), api.call, "127.0.0.1:2273")
 
 describe("update check", () => {
-  test("TestUpdateCheckInSettings", async () => {
+  test("shows the update check", async () => {
     const off = `{"object":"localbase.update","enabled":false,"current":"0.2.0","latest":null,"url":null,"checkedAt":null,"updateAvailable":false}`
     const on = `{"object":"localbase.update","enabled":true,"current":"0.2.0","latest":"v0.3.0","url":"https://example.test/r","checkedAt":"2026-11-02T12:00:00Z","updateAvailable":true}`
     let body = (await get(await updateUI(new FakeUpdateAPI(off), "access:manage"), "/app/settings")).body
@@ -147,7 +146,7 @@ describe("update check", () => {
     expect(body).toContain("system:manage")
   })
 
-  test("TestUpdateCheckToggle", async () => {
+  test("turns the update check on and off", async () => {
     const api = new FakeUpdateAPI(
       `{"object":"localbase.update","enabled":true,"current":"0.2.0","latest":null,"url":null,"checkedAt":null,"updateAvailable":false}`
     )

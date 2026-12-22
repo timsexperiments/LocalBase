@@ -1,10 +1,9 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * The audit of changes through admin routes (internal/gateway/audit.go, audit_routes.go): each change,
- * and each one refused, as one line of ids (who, what action, what target), never emails, names,
- * secrets, key material or request bodies. What a refused request can put in the log is whatever the
- * caller sent, so only what can't hold anything else gets through.
+ * The audit of changes through admin routes: each change, and each one refused, as one line of ids (who,
+ * what action, what target), never emails, names, secrets, key material or request bodies. A refused
+ * request holds whatever the caller sent, so only what can't hold anything else gets through.
  */
 import { Effect } from "effect"
 import type * as Scope from "effect/Scope"
@@ -44,7 +43,7 @@ export interface AuditedChange {
 export interface RequestLine {
   readonly method: string
   readonly path: string
-  /** Go's URL.EscapedPath(). */
+  /** The path of a request URL, still escaped. */
   readonly escapedPath: string
 }
 
@@ -57,11 +56,10 @@ export type ChangeDescriber = (r: RequestLine, body: Uint8Array, response: Uint8
 type FieldSpec = { readonly [name: string]: "string" | "strings" | FieldSpec }
 
 /**
- * json.Unmarshal into a struct of these fields, as far as it gets: text that isn't one JSON value
- * fills nothing; keys match exactly or case-insensitively; a field whose value has the wrong type is
- * skipped, the rest still filled.
+ * The named fields of a JSON object, as far as they can be read: text that isn't one JSON value fills
+ * nothing; keys match exactly or case-insensitively; a field of the wrong type is skipped.
  */
-export const goFields = (input: Uint8Array | string, spec: FieldSpec): Record<string, unknown> => {
+export const namedFields = (input: Uint8Array | string, spec: FieldSpec): Record<string, unknown> => {
   const text = typeof input === "string" ? input : utf8Text(input)
   if (!validJSON(text)) return {}
   return fill(JSON.parse(text), spec)
@@ -90,7 +88,7 @@ const str = (v: unknown): string => (typeof v === "string" ? v : "")
 
 /** The error code of a refusal: this gateway's own words. */
 export const auditReason = (response: Uint8Array): string => {
-  const e = goFields(response, { error: { code: "string" } })["error"]
+  const e = namedFields(response, { error: { code: "string" } })["error"]
   return typeof e === "object" && e !== null ? str((e as Record<string, unknown>)["code"]) : ""
 }
 
@@ -98,7 +96,7 @@ export const auditReason = (response: Uint8Array): string => {
 export const auditScopes = (response: Uint8Array): string | undefined => {
   const text = utf8Text(response)
   if (!validJSON(text)) return undefined
-  const key = goFields(text, { key: { scopes: "strings" } })["key"]
+  const key = namedFields(text, { key: { scopes: "strings" } })["key"]
   if (typeof key !== "object" || key === null) return undefined
   const scopes = (key as Record<string, unknown>)["scopes"]
   return Array.isArray(scopes) ? scopes.join(",") : ""
@@ -112,7 +110,7 @@ export const auditTarget = (
   upsertId: string,
   response: Uint8Array
 ): readonly [string, string] => {
-  const out = goFields(response, { user: { id: "string" }, key: { id: "string" }, policyRevision: "string" })
+  const out = namedFields(response, { user: { id: "string" }, key: { id: "string" }, policyRevision: "string" })
   const obj = (v: unknown) => (typeof v === "object" && v !== null ? (v as Record<string, unknown>) : undefined)
   const key = obj(out["key"])
   const user = obj(out["user"])
@@ -221,13 +219,13 @@ export interface AuditHost {
 
 type Level = "info" | "warn" | "error"
 
-/** Logs one line at level with these attributes (the obs handler writes them as Go's slog). */
+/** Logs one line at level with these attributes. */
 export const logAt = (level: Level, message: string, attrs: Record<string, unknown>): Effect.Effect<void> => {
   const log = level === "error" ? Effect.logError : level === "warn" ? Effect.logWarning : Effect.logInfo
   return log(message).pipe(Effect.annotateLogs(attrs))
 }
 
-/** The first n bytes written to it, the rest accepted and dropped (limitedWriter). */
+/** The first n bytes written to it, the rest accepted and dropped. */
 class Bounded {
   private chunks: Array<Uint8Array> = []
   private left: number
@@ -300,12 +298,11 @@ const refusal = (status: number, methodNotAllowed: boolean): boolean =>
   status >= 400 && status < 500 && status !== 408 && status !== 499 && !(methodNotAllowed && status === 405)
 
 /**
- * Logs each change (POST) through an admin route, and each one refused: the action, who made it, what
- * it changed and, for a key, the permissions it now has; for a refusal, the status and the reason.
+ * Logs each change (POST) through an admin route, and each one refused: the action, who made it, what it
+ * changed and, for a key, the permissions it now has; for a refusal, the status and the reason.
  *
- * A change runs to the end, its line included, even when the client goes away: as Go's handler, which
- * is never stopped, only told through its request's context (here, the exchange's signal). Otherwise a
- * change could be made and the line that records it never written.
+ * A change runs to the end, its line included, even when the client goes away (the handler is told
+ * through the exchange's signal). Otherwise a change could be made and its line never written.
  */
 export const audited =
   (host: AuditHost, area: string) =>
@@ -324,7 +321,7 @@ const auditChange = (host: AuditHost, area: string, next: Route): Route =>
     const body = responseBytes(response)
     const refused = refusal(status, false)
     if (!refused && (status >= 300 || unchanged)) return response // a change that changed nothing writes no line
-    const inFields = goFields(seen, {
+    const inFields = namedFields(seen, {
       action: "string",
       model: "string",
       backendId: "string",
@@ -461,7 +458,7 @@ export const modelIdFromPath = (escapedPath: string, suffix: string): string => 
   return pathUnescape(raw) ?? ""
 }
 
-/** The escaped path of a request's URL (Go's URL.EscapedPath). */
+/** The escaped path of a request's URL. */
 export const escapedPathOf = (url: string): string => {
   const q = url.indexOf("?")
   return q < 0 ? url : url.slice(0, q)
@@ -495,34 +492,34 @@ export const auditedModelRoute =
   }
 
 export const modelsChange: ChangeDescriber = (_r, body) => {
-  const f = goFields(body, { modelId: "string", action: "string" }) // a body that doesn't parse is a refusal with no target
+  const f = namedFields(body, { modelId: "string", action: "string" }) // a body that doesn't parse is a refusal with no target
   return { action: str(f["action"]), targetKind: "model", targetId: str(f["modelId"]) }
 }
 
 export const defaultModelsChange: ChangeDescriber = (_r, body) => {
-  const models = goFields(body, { models: "strings" })["models"]
+  const models = namedFields(body, { models: "strings" })["models"]
   const first = Array.isArray(models) && typeof models[0] === "string" ? models[0] : ""
   return { action: "set", targetKind: "model", targetId: first }
 }
 
 export const importsChange: ChangeDescriber = (_r, body, response) => {
-  const f = goFields(body, { action: "string", job: "string" })
+  const f = namedFields(body, { action: "string", job: "string" })
   const action = str(f["action"])
   if (action === "resolve") return undefined // only looks
   let job = str(f["job"])
-  if (action === "start") job = str(goFields(response, { job: "string" })["job"]) // a refusal has no job
+  if (action === "start") job = str(namedFields(response, { job: "string" })["job"]) // a refusal has no job
   return { action, targetKind: "import-job", targetId: job }
 }
 
 export const discoveryChange: ChangeDescriber = (_r, body, response) => {
-  const action = str(goFields(body, { action: "string" })["action"])
+  const action = str(namedFields(body, { action: "string" })["action"])
   if (action === "search" || action === "preview") return undefined // only look
-  const modelId = str(goFields(response, { modelId: "string" })["modelId"]) // a refusal has no model
+  const modelId = str(namedFields(response, { modelId: "string" })["modelId"]) // a refusal has no model
   return { action, targetKind: "model", targetId: modelId }
 }
 
 export const hfTokenChange: ChangeDescriber = (_r, body) => {
-  const action = str(goFields(body, { action: "string" })["action"]) // and nothing else: the token is in this body
+  const action = str(namedFields(body, { action: "string" })["action"]) // and nothing else: the token is in this body
   if (action === "validate") return undefined
   return { action, targetKind: "hf-token", targetId: "" }
 }
@@ -531,7 +528,7 @@ export const voicesChange: ChangeDescriber = (r, _body, response) => {
   const id = r.path.startsWith("/_localbase/voices/") ? r.path.slice("/_localbase/voices/".length) : r.path
   switch (r.method) {
     case "POST":
-      return { action: "create", targetKind: "voice", targetId: str(goFields(response, { id: "string" })["id"]) }
+      return { action: "create", targetKind: "voice", targetId: str(namedFields(response, { id: "string" })["id"]) }
     case "PATCH":
       return { action: "rename", targetKind: "voice", targetId: id }
     case "DELETE":

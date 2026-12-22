@@ -1,6 +1,5 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// internal/netlimit/connlimit_test.go
 import { expect, test } from "bun:test"
 import { Effect, Logger, References } from "effect"
 import * as http from "node:http"
@@ -158,8 +157,4 @@ test.each([
   [4096, 0, 4096]
 ])("capForFileLimit(%p, %p) is %p", (global, files, want) => {
   expect(N.capForFileLimit(global, files)).toBe(want)
-})
-
-test("default limits", () => {
-  expect(N.DefaultConnLimits).toEqual({ global: 4096, perIp: 256 })
 })

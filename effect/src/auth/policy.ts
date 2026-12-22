@@ -1,10 +1,9 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * The browser access policy (internal/auth/policy.go, access-control.ts): roles with permissions,
- * bindings by subject, email or email domain, and an optional default role. Policies are plain
- * mutable records, as Go's structs are: Normalize and BindIssuers change the one they are given, and
- * {@link clonePolicy} is the copy that keeps an original as it was.
+ * The browser access policy: roles with permissions, bindings by subject, email or email domain, and an
+ * optional default role. Policies are plain mutable records: normalizing and issuer binding change the one
+ * they are given, and {@link clonePolicy} is the copy that keeps an original as it was.
  */
 import { Data } from "effect"
 import { createHash } from "node:crypto"
@@ -51,16 +50,13 @@ export interface Policy {
   defaultRole: string | undefined
 }
 
-/** A domain error with a TS code. */
+/** A domain error with a code. */
 export class AccessError extends Data.TaggedError("AccessError")<{ readonly code: string; readonly message: string }> {}
 
-/** A policy Normalize refused, in Go's words. */
+/** A policy that normalizing refused. */
 export class PolicyError extends Data.TaggedError("PolicyError")<{ readonly message: string }> {}
 
-/**
- * Refuses a policy no one could manage access under. It is plainer than TS's "At least one reachable
- * role must grant access:manage." (DESIGN §13.6 item 12).
- */
+/** Refuses a policy no one could manage access under. */
 export const POLICY_LOCKOUT_MESSAGE =
   "This policy would lock everyone out: at least one person it names must be able to manage access."
 
@@ -70,7 +66,7 @@ export class PolicyLockoutError extends Data.TaggedError("PolicyLockoutError")<{
   }
 }
 
-/** A binding's JSON as Go's Binding.MarshalJSON writes it: the fields of its kind, in TS key order. */
+/** A binding's JSON: the fields of its kind. */
 export const bindingJSON = (b: Binding): string => {
   switch (b.kind) {
     case "subject":
@@ -89,7 +85,7 @@ export const bindingJSON = (b: Binding): string => {
   )
 }
 
-/** The value of a binding as a Go map key: every field. */
+/** The value of a binding as a map key: every field. */
 export const bindingKey = (b: Binding): string =>
   JSON.stringify([b.kind, b.role, b.issuer, b.subject, b.email, b.domain])
 

@@ -1,6 +1,5 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// cmd/localbase: models_library_golden_test.go.
 import { describe, expect, test } from "bun:test"
 import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
@@ -9,7 +8,7 @@ import { configuredRoot, roomyHost, runApp, sandbox } from "./harness.ts"
 
 const box = sandbox()
 
-/** Go's json.Marshal of a decoded value: map keys sorted, and <, > and & escaped. */
+/** JSON with map keys sorted, and <, > and & escaped. */
 const goMarshal = (v: unknown): string => {
   const sorted = (x: unknown): unknown => {
     if (Array.isArray(x)) return x.map(sorted)
@@ -34,10 +33,10 @@ const decoded = (line: string): unknown => {
   }
 }
 
-describe("models_library_golden_test.go", () => {
-  // The library commands' answers, from list and recommend to import, delete and add-definition, are Go's
-  // golden ones, with this device's backend selection masked.
-  test("TestModelsLibraryGolden", async () => {
+describe("models library golden", () => {
+  // The library commands' answers, from list and recommend to import, delete and add-definition, match
+  // the golden file.
+  test("models library golden", async () => {
     const host = roomyHost()
     const tmp = box.path("tmp")
     mkdirSync(tmp, { recursive: true })

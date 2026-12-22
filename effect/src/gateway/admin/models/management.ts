@@ -1,9 +1,9 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * /_localbase/model-management (management.go ModelManagementAPI): GET (models:read) lists the
- * catalog with install state; POST (models:manage) runs an action. The command line on this machine,
- * with the instance token, may cancel an install, and nothing else.
+ * /_localbase/model-management: GET (models:read) lists the catalog with install state; POST
+ * (models:manage) runs an action. The command line on this machine, with the instance token, may cancel an
+ * install, and nothing else.
  */
 import { Effect } from "effect"
 import { HttpServerRequest, type HttpServerResponse } from "effect/http"
@@ -19,7 +19,7 @@ import { Reply } from "./json.ts"
 
 const ACTIONS = ["install", "uninstall", "enable", "disable", "activate", "cancel"]
 
-/** The body's declared length, or -1 (Go's ContentLength). */
+/** The body's declared length, or -1. */
 export const contentLength = (r: HttpServerRequest.HttpServerRequest): number => {
   const v = r.headers["content-length"]
   if (v === undefined || !/^\d+$/.test(v)) return -1

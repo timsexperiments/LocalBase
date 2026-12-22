@@ -1,6 +1,5 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// internal/placement/check_test.go
 import { describe, expect, test } from "bun:test"
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
@@ -102,7 +101,6 @@ describe("placement check", () => {
     expect(err!.message).toContain("blk.4.ffn_down_exps.weight")
   })
 
-  // Go compares the raw bytes of both sides; a non-ASCII name is the same name in the plan and the log.
   test("accepts host experts with non-ASCII names", () => {
     const base = denseModel(2, 100 * MIB)
     const name = "blk.0.ffn_up_exps.wéight"

@@ -1,6 +1,5 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** admin_test.go. */
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
 import * as Auth from "../../src/auth/auth.ts"
@@ -69,7 +68,7 @@ const last = (f: FakeAdmin) => f.sent[f.sent.length - 1] ?? {}
 const obj = (v: unknown) => v as Record<string, unknown>
 
 describe("admin", () => {
-  test("TestAdminSections", async () => {
+  test("offers the sections a person's permissions open", async () => {
     const { web, who } = adminUI("models:read")
     expect((await get(web, "/app/admin")).status).toBe(403)
     expect((await get(web, "/app/settings")).body).not.toContain(`href="/app/admin"`)
@@ -85,7 +84,7 @@ describe("admin", () => {
     expect(body).toContain(`<span class="badge ">Revoked</span>`)
   })
 
-  test("TestAdminReadOnlyAccess", async () => {
+  test("shows access read-only to someone who can't manage it", async () => {
     const { web } = adminUI("models:read", "access:read")
     const people = (await get(web, "/app/admin?section=people")).body
     for (const want of ["friend@example.com", "disabled · chat", "Default: chat", "access:read, access:manage"])
@@ -96,7 +95,7 @@ describe("admin", () => {
     expect(access).not.toContain("hx-post")
   })
 
-  test("TestAdminPeopleActions", async () => {
+  test("changes people through the API", async () => {
     const { web, f } = adminUI("models:read", "access:read", "access:manage")
     const body = (await get(web, "/app/admin?section=people")).body
     for (const want of [
@@ -159,7 +158,7 @@ describe("admin", () => {
     expect(obj(last(f).policy).defaultRole).toBeNull()
   })
 
-  test("TestAdminAccessActions", async () => {
+  test("changes browser access through the API", async () => {
     const { web, f } = adminUI("models:read", "access:read", "access:manage")
     const body = (await get(web, "/app/admin?section=access&edit=google")).body
     for (const want of [
@@ -195,7 +194,7 @@ describe("admin", () => {
     expect(last(f).expectedPolicyRevision).toBe("abc123")
   })
 
-  test("TestAdminKeySecretOnce", async () => {
+  test("shows a new key's secret once", async () => {
     const { web, f } = adminUI("models:read", "keys:read", "keys:manage")
     f.reply.create = `{"key":{},"secret":"lb_sekret_value"}`
     const w = await post(web, "/app/admin/keys", {
@@ -222,7 +221,7 @@ describe("admin", () => {
     expect((await post(reader.web, "/app/admin/keys", { action: "revoke", keyId: "key_1" })).status).toBe(403)
   })
 
-  test("TestAdminKeysSheet", async () => {
+  test("edits a key's scopes in its own sheet", async () => {
     const { web } = adminUI("keys:read", "keys:manage", "access:read")
     const body = (await get(web, "/app/admin?section=keys")).body
     for (const want of [
@@ -236,7 +235,7 @@ describe("admin", () => {
       expect(body).toContain(want)
   })
 
-  test("TestAdminShowsPolicyLockout", async () => {
+  test("shows the API's refusal to lock everyone out", async () => {
     const { web, f } = adminUI("access:read", "access:manage")
     f.fail["apply-policy"] = POLICY_LOCKOUT_MESSAGE
     const out = await post(web, "/app/admin/access", {
@@ -254,7 +253,7 @@ describe("admin", () => {
     return (await get(web, "/app/admin?section=access")).body
   }
 
-  test("TestAccessPageSaysWhatIsNotBound", async () => {
+  test("says how many bindings match nobody", async () => {
     expect(await page(ADMIN_ACCESS)).not.toContain("data-unbound-bindings")
     const got = await page(ADMIN_ACCESS.replace(`"emailDelivery":null,`, `"emailDelivery":null,"unboundBindings":3,`))
     for (const want of [
@@ -265,7 +264,7 @@ describe("admin", () => {
       expect(got).toContain(want)
   })
 
-  test("TestAccessPageShowsOpenSignInAndWhoSignedIn", async () => {
+  test("shows who can sign in and who has", async () => {
     const plain = await page(ADMIN_ACCESS)
     expect(plain).not.toContain("data-open-sign-in")
     expect(plain).not.toContain("data-signed-in")
@@ -285,7 +284,7 @@ describe("admin", () => {
       expect(got).toContain(want)
   })
 
-  test("TestStarterPolicyHasNoDefaultRole", async () => {
+  test("gives the starter policy no default role", async () => {
     const { web, f, who } = adminUI("access:read", "access:manage")
     who.p = {
       ...who.p,
@@ -305,8 +304,7 @@ describe("admin", () => {
     expect(JSON.stringify(policy.roles)).toContain("member")
   })
 
-  // review03_test.go 03-M7: saving a role that doesn't exist says so, and sends nothing.
-  test("TestSavingAMissingRoleSaysSo", async () => {
+  test("says so when saving a role that doesn't exist, and sends nothing", async () => {
     const { web, f } = adminUI("models:read", "access:read", "access:manage")
     const before = f.sent.length
     const send = (name: string, description: string) =>

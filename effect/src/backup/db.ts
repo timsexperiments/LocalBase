@@ -2,8 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
  * The raw reads this unit makes of a database, outside the store: read-only, with the schema's
- * functions untrusted, and a busy wait of its own (internal/backup/secrets.go's openReadOnly,
- * retryBusy, tableExists and the like). A failed read is always an error, never an answer of "none".
+ * functions untrusted, and a busy wait of its own. A failed read is always an error, never an answer of "none".
  */
 import type { Database } from "bun:sqlite"
 import { Effect } from "effect"
@@ -13,7 +12,6 @@ import { dsn } from "../store/handle.ts"
 import { connect, makeClient } from "../store/sqlite.ts"
 import { isBusy as storeIsBusy } from "../store/errors.ts"
 import { inWAL } from "../store/walFiles.ts"
-import { quoted } from "../termsafe/termsafe.ts"
 import { busyWaitFor, type Options, readBusyMillisFor } from "./options.ts"
 
 /** A connection of this unit's own: the SQL client, and the connection under it. */
@@ -76,12 +74,12 @@ export const openConn = (
 export const closeConn = (c: Conn): Effect.Effect<void> => Effect.sync(() => closeQuietly(c.db))
 
 /**
- * openReadOnly: mode=ro, the wait a test may shorten, and the schema's functions untrusted.
+ * Opens read-only, with the schema's functions untrusted.
  *
- * A database in write-ahead logging with no -shm beside it is a private copy (readRoot reads an original
- * like that only through one). The system SQLite Bun uses can't open such a file read-only: it won't
- * make the -shm and -wal a read needs, where the Go build's SQLite does. So a copy is opened read-write,
- * which only ever changes the copy, and is still only read.
+ * A database in write-ahead logging with no -shm beside it is a private copy (readRoot reads an original like
+ * that only through one). The system SQLite Bun uses can't open such a file read-only: it won't make the -shm
+ * and -wal a read needs. So a copy is opened read-write, which only ever changes the copy, and is still only
+ * read.
  */
 export const openReadOnly = (path: string, o: Options): Effect.Effect<Conn, SqlError.SqlError> => {
   const pragmas = [`PRAGMA busy_timeout = ${readBusyMillisFor(o)}`, "PRAGMA trusted_schema = OFF"]
@@ -113,7 +111,7 @@ export const exec = (
   params: ReadonlyArray<unknown> = []
 ): Effect.Effect<void, SqlError.SqlError> => Effect.asVoid(sql.unsafe(query, params).raw)
 
-/** The first column of the first row, or undefined when there is no row (Go's sql.ErrNoRows). */
+/** The first column of the first row, or undefined when there is no row. */
 export const scalar = (sql: SqlClient.SqlClient, query: string, params: ReadonlyArray<unknown> = []) =>
   Effect.map(rows(sql, query, params), (r) => (r.length === 0 ? undefined : r[0]?.[0]))
 
@@ -121,7 +119,7 @@ export const scalar = (sql: SqlClient.SqlClient, query: string, params: Readonly
 export const count = (sql: SqlClient.SqlClient, query: string, params: ReadonlyArray<unknown> = []) =>
   Effect.map(scalar(sql, query, params), (v) => Number(v ?? 0))
 
-/** A value as Go scans it into a string: text as it is, a number in its decimal form, NULL as "". */
+/** A value read as a string: a number in its decimal form, NULL as "". */
 export const text = (v: unknown): string => {
   if (v === null || v === undefined) return ""
   if (typeof v === "string") return v
@@ -129,28 +127,8 @@ export const text = (v: unknown): string => {
   return String(v)
 }
 
-/** A value as Go scans it into a sql.NullString: undefined for NULL. */
+/** A value read as an optional string: undefined for NULL. */
 export const nullText = (v: unknown): string | undefined => (v === null || v === undefined ? undefined : text(v))
-
-/**
- * tableExists says so when it can't tell. An answer of "no" on a failed read once made a busy database
- * look like one with no migrations, no models and no revocations.
- */
-export const tableExists = (sql: SqlClient.SqlClient, table: string) =>
-  Effect.map(count(sql, `SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?`, [table]), (n) => n > 0)
-
-/**
- * tablesExist says whether a database has all of these. A root last opened by an older version lacks
- * the tables added since, which is having no rows in them, not a failed read.
- */
-export const tablesExist = (sql: SqlClient.SqlClient, ...tables: ReadonlyArray<string>) =>
-  Effect.gen(function* () {
-    for (const t of tables) if (!(yield* tableExists(sql, t))) return false
-    return true
-  })
-
-export const columnExists = (sql: SqlClient.SqlClient, table: string, column: string) =>
-  Effect.map(count(sql, `SELECT COUNT(*) FROM pragma_table_info(?) WHERE name = ?`, [table, column]), (n) => n > 0)
 
 const BUSY_RETRY_PAUSE_MS = 100
 
@@ -172,36 +150,3 @@ export const retryBusy = <A, E, R>(read: Effect.Effect<A, E, R>, o: Options): Ef
 
 /** quoteName quotes an identifier for SQLite. */
 export const quoteName = (name: string): string => `"${name.replaceAll(`"`, `""`)}"`
-
-/** A value's text as Go's database/sql asString gives it before parsing a number, and its Go type. */
-const goScanText = (v: unknown): { readonly type: string; readonly s: string } => {
-  if (typeof v === "string") return { type: "string", s: v }
-  if (v instanceof Uint8Array) return { type: "[]uint8", s: new TextDecoder().decode(v) }
-  if (typeof v === "bigint") return { type: "int64", s: v.toString() }
-  if (typeof v === "number") {
-    // SQLite's integers fit an int64 exactly; anything else came back as a REAL, which Go formats with 'g'.
-    const integer = Number.isSafeInteger(v)
-    return { type: integer ? "int64" : "float64", s: String(v).replace(/e([+-])(\d)$/, "e$10$2") }
-  }
-  return { type: typeof v, s: String(v) }
-}
-
-const INT64_MIN = -(2n ** 63n)
-const INT64_MAX = 2n ** 63n - 1n
-
-/**
- * scanInt is Go's Row.Scan of a column into an int: NULL, text that isn't a decimal integer, a REAL with a
- * fraction, or a number outside an int64 is an error, in Go's words.
- */
-export const scanInt = (v: unknown, column: string): { readonly value: number } | { readonly err: string } => {
-  const prefix = `sql: Scan error on column index 0, name ${quoted(column)}: `
-  if (v === null || v === undefined) return { err: prefix + "converting NULL to int is unsupported" }
-  const { type, s } = goScanText(v)
-  const bad = (why: string) => ({
-    err: prefix + `converting driver.Value type ${type} (${quoted(s)}) to a int: ${why}`
-  })
-  if (!/^[+-]?[0-9]+$/.test(s)) return bad("invalid syntax")
-  const n = BigInt(s)
-  if (n < INT64_MIN || n > INT64_MAX) return bad("value out of range")
-  return { value: Number(n) }
-}

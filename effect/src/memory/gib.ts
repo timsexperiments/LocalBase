@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** Byte counts as people read them (internal/memory/gib.go). */
+/** Byte counts as people read them. */
 import { fixed1 } from "../obs/read.ts"
 import { GIB } from "./estimate.ts"
 

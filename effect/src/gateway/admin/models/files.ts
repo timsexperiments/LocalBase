@@ -1,15 +1,14 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * What model management reads of the files under the root (internal/gateway/admin/models
- * management.go): a model file that must stay inside the root with no link on its way, and the space
- * left on the file system.
+ * What model management reads of the files under the root: a model file that must stay inside the root with
+ * no link on its way, and the space left on the file system.
  */
 import { Data, Result } from "effect"
 import * as fs from "node:fs"
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
 
-/** A rejection before an operation is accepted (Go's mgmtError): 400 for invalid_request, else 409. */
+/** A rejection before an operation is accepted: 400 for invalid_request, else 409. */
 export class MgmtError extends Data.TaggedError("MgmtError")<{ readonly code: string; readonly message: string }> {}
 
 /** Any other failure of a management step (the store, the root lease, the file system). */
@@ -30,8 +29,8 @@ const errnoOf = (e: unknown): string | undefined =>
   typeof e === "object" && e !== null && "code" in e && typeof e.code === "string" ? e.code : undefined
 
 /**
- * safeFile: path's information, or undefined when it is missing. Every link below the canonical root
- * is refused, directory components included, and so is anything but a regular file at the end.
+ * path's information, or undefined when it is missing. Every link below the canonical root is refused,
+ * directory components included, and so is anything but a regular file at the end.
  */
 export const safeFile = (rootDir: string, path: string): Checked<fs.Stats | undefined> => {
   let canonical: string
@@ -72,7 +71,7 @@ export interface Storage {
   readonly totalBytes: number | undefined
 }
 
-/** storageAt: the file system space at path or its nearest existing parent. */
+/** The file system space at path or its nearest existing parent. */
 export const storageAt = (path: string): Storage => {
   for (let current = path; ; current = dirname(current)) {
     try {
@@ -86,7 +85,6 @@ export const storageAt = (path: string): Storage => {
   }
 }
 
-/** mgmtStorage's JSON. */
 export const storageJson = (s: Storage) => ({
   availableBytes: s.availableBytes ?? null,
   totalBytes: s.totalBytes ?? null

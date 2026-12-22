@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** Backend ports (internal/runtime/ports.go, backend_ports.go). */
+/** Backend ports. */
 import { Effect } from "effect"
 import { connect } from "node:net"
 import type { Config } from "../store/config.ts"

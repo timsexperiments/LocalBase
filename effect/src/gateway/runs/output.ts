@@ -1,10 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * A chat run's result so far, accumulated from its chunks (internal/gateway/runs/writer.go's
- * runOutput, add and snapshot).
- */
-import { struct } from "../../obs/json.ts"
+/** A chat run's result so far, accumulated from its chunks. */
 import { RUN_MAX_TOOL_CALLS } from "./runs.ts"
 import { isObject } from "../../shared/guards.ts"
 
@@ -31,7 +27,7 @@ export const emptyOutput = (): RunOutput => ({
 
 const recordOr = (v: unknown): Record<string, unknown> => (isObject(v) ? v : {})
 
-/** add: folds one chat.completion.chunk into the output. */
+/** Folds one chat.completion.chunk into the output. */
 export const addChunk = (o: RunOutput, chunk: Record<string, unknown>): void => {
   const usage = chunk["usage"]
   if (isObject(usage)) o.usage = usage
@@ -68,58 +64,35 @@ export const addChunk = (o: RunOutput, chunk: Record<string, unknown>): void => 
   }
 }
 
-/**
- * snapshot: a copy sharing nothing that add changes in place, as the JSON object Go encodes for a
- * runOutput (a struct: its fields in order, the empty ones left out). Usage is replaced whole, never
- * changed.
- */
-export const snapshot = (o: RunOutput): Record<string, unknown> => {
-  const out: Record<string, unknown> = { content: o.content }
-  if (o.reasoning !== "") out["reasoning"] = o.reasoning
-  if (o.toolCalls.length > 0) out["toolCalls"] = o.toolCalls.map((c) => ({ ...c, function: { ...c.function } }))
-  if (o.finishReason !== "") out["finishReason"] = o.finishReason
-  if (o.usage !== undefined && Object.keys(o.usage).length > 0) out["usage"] = o.usage
-  return struct(out)
+/** A copy sharing nothing that {@link addChunk} changes in place; empty fields are left out. */
+export const snapshot = (o: RunOutput): Record<string, unknown> => ({
+  content: o.content,
+  ...(o.reasoning !== "" && { reasoning: o.reasoning }),
+  ...(o.toolCalls.length > 0 && { toolCalls: o.toolCalls.map((c) => ({ ...c, function: { ...c.function } })) }),
+  ...(o.finishReason !== "" && { finishReason: o.finishReason }),
+  ...(o.usage !== undefined && Object.keys(o.usage).length > 0 && { usage: o.usage })
+})
+
+const toolCall = (value: Record<string, unknown>): ToolCall => {
+  const fn = recordOr(value["function"])
+  return {
+    ...value,
+    function: {
+      ...fn,
+      name: typeof fn["name"] === "string" ? fn["name"] : "",
+      arguments: typeof fn["arguments"] === "string" ? fn["arguments"] : ""
+    }
+  }
 }
 
 /** The output a checkpoint holds, read back; undefined when it isn't one. */
 export const outputFrom = (v: unknown): RunOutput | undefined => {
   if (v === null || v === undefined) return emptyOutput()
   if (!isObject(v)) return undefined
-  const o = emptyOutput()
-  const str = (k: string): string | undefined => {
-    const x = v[k]
-    if (x === undefined || x === null) return ""
-    return typeof x === "string" ? x : undefined
+  const { content = "", reasoning = "", finishReason = "", usage, toolCalls = [] } = v
+  if (typeof content !== "string" || typeof reasoning !== "string" || typeof finishReason !== "string") return undefined
+  if ((usage !== undefined && !isObject(usage)) || !Array.isArray(toolCalls) || !toolCalls.every(isObject)) {
+    return undefined
   }
-  const content = str("content")
-  const reasoning = str("reasoning")
-  const finishReason = str("finishReason")
-  if (content === undefined || reasoning === undefined || finishReason === undefined) return undefined
-  o.content = content
-  o.reasoning = reasoning
-  o.finishReason = finishReason
-  const usage = v["usage"]
-  if (isObject(usage)) o.usage = usage
-  else if (usage !== undefined && usage !== null) return undefined
-  const calls = v["toolCalls"]
-  if (Array.isArray(calls)) {
-    for (const c of calls) {
-      if (c === null) {
-        o.toolCalls.push({ type: "function", function: { name: "", arguments: "" } })
-        continue
-      }
-      if (!isObject(c)) return undefined
-      const fn = recordOr(c["function"])
-      o.toolCalls.push({
-        ...c,
-        function: {
-          ...fn,
-          name: typeof fn["name"] === "string" ? fn["name"] : "",
-          arguments: typeof fn["arguments"] === "string" ? fn["arguments"] : ""
-        }
-      })
-    }
-  } else if (calls !== undefined && calls !== null) return undefined
-  return o
+  return { content, reasoning, finishReason, usage, toolCalls: toolCalls.map(toolCall) }
 }

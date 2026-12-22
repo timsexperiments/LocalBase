@@ -1,13 +1,9 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * What one request can cost the gateway (internal/gateway/httpx/limits.go, DESIGN §31.1). A caller
- * who has not authenticated gets a short deadline for its whole body. Once it has authenticated, an
- * upload only has to keep moving, so a phone on a slow link can finish.
- *
- * Go sets these as read deadlines on the connection. Bun has none per request, so a request's body
- * is read through a {@link BodyGuard}, which races each read against the same deadline and stops the
- * body when it passes.
+ * What one request can cost the gateway. A caller who has not authenticated gets a short deadline for
+ * its whole body; once authenticated, an upload only has to keep moving. Bun has no per-request read
+ * deadline, so bodies are read through a {@link BodyGuard}.
  */
 import { Effect } from "effect"
 import { equalFold, type HeaderSource, header } from "../../auth/web.ts"
@@ -73,16 +69,12 @@ export const withDefaults = (l: Partial<Limits>): Limits => {
   return out
 }
 
-/**
- * The server-wide part of the limits, as Bun.serve takes it (Go's Limits.Apply). Bun's idle timeout
- * is in whole seconds, at most 255. It has no header deadline or header size option: its header
- * limit is the runtime's own (`--max-http-header-size`).
- */
+// Bun.serve's idle timeout is in whole seconds, at most 255; it has no header deadline or size option.
 export const serveOptions = (l: Partial<Limits>): { readonly idleTimeout: number } => ({
   idleTimeout: Math.min(255, Math.max(1, Math.ceil(withDefaults(l).idle / SECOND)))
 })
 
-/** A read that passed the body's deadline (os.ErrDeadlineExceeded). */
+/** A read that passed the body's deadline. */
 export class DeadlineExceeded extends Error {
   constructor() {
     super("i/o timeout")
@@ -90,7 +82,7 @@ export class DeadlineExceeded extends Error {
   }
 }
 
-/** A read of a body whose connection went before it ended (Go's io.ErrUnexpectedEOF from the conn). */
+/** A read of a body whose connection went before it ended. */
 export class BodyGone extends Error {
   constructor() {
     super("unexpected EOF")
@@ -110,8 +102,7 @@ interface ChunkReader {
 /**
  * A request body whose read deadline follows the request: short until the caller authenticates, then
  * moving with each read, never past `uploadTotal` from the start. A read that passes it fails with
- * {@link DeadlineExceeded}, and so does every read after it: the body is stopped, as Go's connection
- * is.
+ * {@link DeadlineExceeded}, and so does every read after it.
  */
 export class BodyGuard {
   private readonly reader: ChunkReader
@@ -120,7 +111,7 @@ export class BodyGuard {
   private draining = false
   /** Something has read from the body. */
   touched = false
-  /** How many bytes of the body have been read (what Go's body has taken off its Content-Length). */
+  /** How many bytes of the body have been read. */
   received = 0
   /** Sees each piece a handler reads (the audit's bounded copy of the body); not the drain's. */
   onRead: ((chunk: Uint8Array) => void) | undefined = undefined
@@ -193,8 +184,7 @@ export class BodyGuard {
   }
 
   /**
-   * The connection went before the body ended: a read waiting for more fails now, as Go's read from a
-   * closed connection does, rather than at its deadline, so nothing waits on a client that left.
+   * The connection went before the body ended: a waiting read fails now rather than at its deadline.
    */
   connectionGone(): void {
     if (this.done || this.gone) return
@@ -231,28 +221,20 @@ export class BodyGuard {
     this.deadline = Date.now() + this.limits.refusedDrain
   }
 
-  /** Starts reading what a handler left of the body, under the deadline it had (discardUnread). */
+  /** Starts reading what a handler left of the body, under the deadline it had. */
   startDiscard(): void {
     this.draining = true
   }
 }
 
-/** How much of a body a handler left unread is read so its connection can be kept (Go's maxPostHandlerReadBytes). */
+/** How much of an unread body is read so its connection can be kept. */
 export const MAX_POST_HANDLER_READ_BYTES = 256 << 10
 
 /**
- * What net/http (Go 1.26, server.go writeHeader and transfer.go body.Close) does as an answer's
- * header goes out when the handler left some of the body unread. The gateway's bodyGuard replaces
- * only r.Body; net/http keeps its own body (w.reqBody) and Expect reader (w.ecReader), so the stock
- * rules apply unchanged:
- * - the client sent `Expect: 100-continue` and the body has not ended: close, reading nothing,
- *   whether or not the 100 was sent (w.ecReader != nil && w.reqBody.bodyRemains());
- * - a Content-Length body with MAX_POST_HANDLER_READ_BYTES or more still to come: close, reading
- *   nothing (unreadDataSizeLocked, what is left, not the whole length, touched or not);
- * - otherwise (less left, or a chunked body): read and throw away up to MAX_POST_HANDLER_READ_BYTES+1
- *   bytes; the connection is kept only if the body ends within the bound, and a failed read closes it.
- * A refused request's body was drained already (drainRefused), and what it left closes the connection.
- * Says whether it must close.
+ * Says whether the connection must close as an answer goes out with some of the body unread. It
+ * closes without reading when the client sent `Expect: 100-continue`, the body was already drained,
+ * or MAX_POST_HANDLER_READ_BYTES or more are still to come. Otherwise it reads that much, and keeps
+ * the connection only if the body ends within it.
  */
 export const discardUnread = (
   guard: BodyGuard | undefined,
@@ -262,7 +244,6 @@ export const discardUnread = (
   Effect.promise(async () => {
     if (guard === undefined || guard.done) return { close: false }
     const left = contentLength === undefined ? undefined : contentLength - guard.received
-    // Go's body sees EOF with the read that takes its last declared byte.
     if (left !== undefined && left <= 0) return { close: false }
     if (expectContinue || guard.isDraining) return { close: true }
     if (left !== undefined && left >= MAX_POST_HANDLER_READ_BYTES) return { close: true }
@@ -280,7 +261,7 @@ export const discardUnread = (
     return { close: true }
   })
 
-/** Starts a request's deadline (GuardBody). undefined when there is no body. */
+/** Starts a request's deadline. undefined when there is no body. */
 export const guardBody = (
   limits: Limits,
   body: ReadableStream<Uint8Array> | null | undefined
@@ -306,8 +287,7 @@ const drainStream = async (stream: ReadableStream<Uint8Array>, max: number): Pro
 
 /**
  * Reads a bounded part of what is left of a refused request's body, so a client still sending a small
- * body reads the answer at a request boundary (drainRefused). Says whether the connection must close
- * after the answer: a body that does not end within the bounds costs no more than that.
+ * body reads the answer at a request boundary. Says whether the connection must close after it.
  */
 export const drainRefused = (
   headers: HeaderSource,

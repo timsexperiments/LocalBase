@@ -1,6 +1,5 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** internal/auth/login_switch_test.go and policy_session_test.go. */
 import { describe, expect, test } from "bun:test"
 import { registration } from "../../src/auth/access.ts"
 import { LOGIN_STATE_COOKIE, MAGIC_CALLBACK_PATH, OIDC_CALLBACK_PATH, SESSION_COOKIE } from "../../src/auth/browser.ts"

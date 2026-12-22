@@ -1,7 +1,5 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// The relay's event-stream reader (internal/gateway/infer relay.go relaySSE): run_limits_test.go,
-// relay_idle_test.go, and the stream rewriting the earlier Effect slice's sse tests pinned.
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
 import {
@@ -88,7 +86,6 @@ describe("run limits", () => {
     expect(r.outcome).toBe("completed")
   })
 
-  // Go's heap-growth test, on a 64 MiB stream: what is held does not grow with the stream.
   test("a streaming request's heap does not grow with the stream", async () => {
     const event = encoder.encode(`data: {"choices":[{"delta":{"content":"${"x".repeat(4 << 10)}"}}]}\n\n`)
     const total = 64 << 20
@@ -311,9 +308,4 @@ test("a split multibyte sequence cannot turn a partial data line into a delimite
     SSE_EVENT_LIMIT
   )
   expect(result.out).toBe("data: {}\n�\n\ndata: [DONE]\n\n")
-})
-
-test("a trailing JSON object is ignored as by the Go streaming decoder", async () => {
-  const r = await relay(fromText('data: {"b":2,"a":1}{"bad":3}\n\ndata: [DONE]\n\n'), SSE_EVENT_LIMIT)
-  expect(r.out).toBe('data: {"a":1,"b":2}\n\ndata: [DONE]\n\n')
 })

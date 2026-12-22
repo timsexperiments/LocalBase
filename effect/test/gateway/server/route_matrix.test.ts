@@ -1,9 +1,9 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * route_matrix_test.go: no request without a credential, or with a key that has no permissions,
- * reaches a handler it may not use, whatever its method, path tricks, headers or the instance token,
- * and nothing it sends is read before authentication.
+ * No request without a credential, or with a key that has no permissions, reaches a handler it may not use,
+ * whatever its method, path tricks, headers or the instance token, and nothing it sends is read before
+ * authentication.
  */
 import { describe, expect, test } from "bun:test"
 import { Effect, Exit, Scope } from "effect"

@@ -1,8 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * What the browser layer answers with (internal/auth/browser.go's responses, pages.go, csrf.go's form
- * rule): no-store redirects, the UI access failure, the sign-in pages, and its cookies.
+ * What the browser layer answers with: no-store redirects, the UI access failure, the sign-in pages, and its cookies.
  */
 import { Effect } from "effect"
 import {
@@ -49,7 +48,7 @@ export const redirect = (location: string, ...set: ReadonlyArray<SetCookie>): Re
   return new Response(null, { status: 303, headers })
 }
 
-/** The TS UI access failure body. */
+/** The UI access failure body. */
 export const deny = (status: number, extra: Readonly<Record<string, string>> = {}): Response =>
   new Response(`{"error":{"message":"UI access denied.","type":"authentication_error","code":"ui_access_denied"}}`, {
     status,

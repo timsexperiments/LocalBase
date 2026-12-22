@@ -1,6 +1,5 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// internal/obs: audit_sink_test.go, audit_err_test.go
 import { afterAll, describe, expect, test } from "bun:test"
 import * as fs from "node:fs"
 import { join } from "node:path"
@@ -12,7 +11,7 @@ import { Captured, cleanup, count, info, read, runOk, tempDir } from "./helpers.
 afterAll(cleanup)
 
 // What someone with authority did is kept apart from everything else that gets logged.
-test("TestAuditEventsHaveAFileOfTheirOwn", () => {
+test("audit events also go to a private file of their own", () => {
   const dir = tempDir()
   const sink = Sink.openSync(dir)
   const log = new Handler(sink, LevelInfo)
@@ -31,7 +30,7 @@ test("TestAuditEventsHaveAFileOfTheirOwn", () => {
 })
 
 // However much else is written, an audit event stays, where the main log has moved on.
-test("TestAuditEventsOutlastAFlood", () => {
+test("audit events outlast a flood", () => {
   const root = tempDir()
   const dir = join(root, "logs")
   const sink = Sink.openSync(dir)
@@ -60,7 +59,7 @@ test("TestAuditEventsOutlastAFlood", () => {
 }, 60_000)
 
 // The audit file rotates by itself, keeping as much as the main log does.
-test("TestAuditFileRotates", () => {
+test("the audit file rotates by itself", () => {
   const dir = tempDir()
   const sink = Sink.openSync(dir)
   try {
@@ -76,7 +75,7 @@ test("TestAuditFileRotates", () => {
 }, 60_000)
 
 // A planted link isn't followed, as for the main log.
-test("TestAuditFileRefusesALink", () => {
+test("the audit file refuses a link", () => {
   const dir = tempDir()
   const target = join(tempDir(), "elsewhere")
   fs.writeFileSync(target, "", { mode: 0o600 })
@@ -93,8 +92,8 @@ test("TestAuditFileRefusesALink", () => {
   }
 })
 
-// AuditErr answers for the audit file alone: a warning that a record is missing has to be true.
-describe("TestAuditErrIsAboutTheAuditFile", () => {
+// A warning that a record is missing has to be true.
+describe("auditErr answers for the audit file alone", () => {
   const write = (s: Sink) => info(s, "x", ["event", "audit.test-changed"])
 
   test("the main log fails and the audit file doesn't", () => {
@@ -139,9 +138,7 @@ describe("TestAuditErrIsAboutTheAuditFile", () => {
   })
 })
 
-// AuditErr follows each write through rotation: a failure is reported, a later line that gets in
-// clears it.
-test("TestAuditErrFollowsTheRotatingWrite", () => {
+test("auditErr follows each write", () => {
   const s = Sink.openSync(tempDir())
   s.complaints = new Captured()
   try {

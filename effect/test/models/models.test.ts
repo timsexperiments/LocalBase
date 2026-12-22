@@ -1,18 +1,10 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * internal/models: models_test.go, definition_test.go, plus Go's own output for definitions and
- * for every catalog entry as a model (definitions.golden.json and fromspec.golden.json were
- * written by the Go build: ParseDefinition, Export, json.Marshal and Validate of each input, and
- * json.Marshal(FromSpec(s)) for every entry of catalog.LoadWithFormer). Regenerate them with the
- * Go build when the catalog changes.
- */
 import { describe, expect, test } from "bun:test"
-import { Effect } from "effect"
 import * as fs from "node:fs"
 import { join } from "node:path"
-import { builtInCatalog, loadWithFormer } from "../../src/catalog/catalog.ts"
-import { fromSpec } from "../../src/models/legacy.ts"
+import { builtInCatalog } from "../../src/catalog/catalog.ts"
+import { fromSpec } from "../../src/models/fromSpec.ts"
 import { inspectFileSync, inspectVariantSync } from "../../src/models/inspect.ts"
 import {
   artifact,
@@ -20,7 +12,6 @@ import {
   HASH_AUTHORITATIVE,
   importTask,
   known,
-  marshalModel,
   merge,
   model,
   of,
@@ -38,33 +29,21 @@ import {
   validId,
   variant
 } from "../../src/models/model.ts"
-import definitions from "./definitions.golden.json" with { type: "json" }
-import fromSpecGolden from "./fromspec.golden.json" with { type: "json" }
 import { tempDir, writeGGUF } from "./helpers.ts"
 
-describe("FromSpec", () => {
-  test("the whole built-in catalog (TestFromSpecWholeCatalog)", () => {
-    for (const s of builtInCatalog().models) {
-      const m = fromSpec(s)
-      expect([s.modelId, validate(m)]).toEqual([s.modelId, undefined])
-      const v = m.variants[0]!
-      if (s.kind !== "video") expect([s.modelId, v.qualifiedOn.length > 0]).toEqual([s.modelId, true])
-      // An LLM's architecture must come from the GGUF header, not the record.
-      if (s.kind === "llm") expect([s.modelId, known(v.architecture)]).toEqual([s.modelId, false])
-      for (const a of v.artifacts) if (a.sha256 !== "") expect(a.hashTrust).toBe(HASH_AUTHORITATIVE)
-    }
-  })
-
-  test("every entry, built-in and former, marshals as Go's FromSpec does", async () => {
-    const cat = await Effect.runPromise(loadWithFormer())
-    const golden: Readonly<Record<string, string>> = fromSpecGolden
-    const got: Record<string, string> = {}
-    for (const s of cat.all()) got[s.modelId] = marshalModel(fromSpec(s))
-    expect(got).toEqual(golden)
-  })
+test("every built-in entry becomes a valid model with pinned facts only", () => {
+  for (const s of builtInCatalog().models) {
+    const m = fromSpec(s)
+    expect([s.modelId, validate(m)]).toEqual([s.modelId, undefined])
+    const v = m.variants[0]!
+    if (s.kind !== "video") expect([s.modelId, v.qualifiedOn.length > 0]).toEqual([s.modelId, true])
+    // An LLM's architecture must come from the GGUF header, not the record.
+    if (s.kind === "llm") expect([s.modelId, known(v.architecture)]).toEqual([s.modelId, false])
+    for (const a of v.artifacts) if (a.sha256 !== "") expect(a.hashTrust).toBe(HASH_AUTHORITATIVE)
+  }
 })
 
-test("Merge (TestMerge)", () => {
+test("evidence merges by the strength of its source", () => {
   const pinned = of("Q4_K_M", SOURCE_PINNED)
   const inspected = of("Q8_0", SOURCE_INSPECT)
   const got = merge(pinned, inspected)
@@ -84,45 +63,38 @@ test("Merge (TestMerge)", () => {
 })
 
 describe("definitions", () => {
-  test("bare and wrapped (TestParseDefinition)", () => {
-    for (const input of [
-      `{"id":"a.model","name":"A"}`,
-      `{"model":{"id":"a.model","name":"A"}}`,
-      `{"data":{"model":{"id":"a.model","name":"A"}},"ok":true}`,
-      `{"model":{"id":"other","name":"B"},"data":{"model":{"id":"a.model","name":"A"}}}`
-    ]) {
-      const r = parseDefinition(input)
-      expect("model" in r && [r.model.id, r.model.name]).toEqual(["a.model", "A"])
-    }
-    const bad = parseDefinition("{not json")
-    expect("error" in bad && bad.error).toContain("invalid character 'n'")
-    // A wrapping with nothing in it is read as a bare model with no id, for validate to refuse.
-    const empty = parseDefinition(`{"data":{}}`)
-    expect("model" in empty && empty.model.id).toBe("")
-  })
-
-  test.each(definitions.map((d) => [d.in, d] as const))("as Go reads %j", (input, want) => {
+  test.each([
+    `{"id":"a.model","name":"A"}`,
+    `{"model":{"id":"a.model","name":"A"}}`,
+    `{"data":{"model":{"id":"a.model","name":"A"}},"ok":true}`,
+    `{"model":{"id":"other","name":"B"},"data":{"model":{"id":"a.model","name":"A"}}}`,
+    `{"id":"a.model","name":"A","tasks":null,"extra":1}`
+  ])("reads %s", (input) => {
     const r = parseDefinition(input)
-    if ("error" in r) {
-      expect(r.error).toBe(want.err ?? "")
-      return
-    }
-    expect(want.err).toBeUndefined()
-    expect(marshalModel(r.model)).toBe(want.marshal ?? "")
-    expect(exportModel(r.model)).toBe(want.export ?? "")
-    expect(validate(r.model) ?? "").toBe(want.valid ?? "")
+    expect("model" in r && [r.model.id, r.model.name, r.model.tasks]).toEqual(["a.model", "A", []])
   })
 
-  test("bytes are read as Go reads them", () => {
-    const r = parseDefinition(new Uint8Array([0x7b, 0x22, 0x69, 0x64, 0x22, 0x3a, 0x22, 0xff, 0x22, 0x7d]))
-    expect("model" in r && r.model.id).toBe("�")
-    const deep = "[".repeat(10001) + "]".repeat(10001)
-    const e = parseDefinition(deep)
-    expect("error" in e && e.error).toBe("exceeded max depth")
+  test.each([
+    ["{not json", "not valid JSON: "],
+    ["[1]", "Expected object"],
+    [`{"id":1}`, "id: Expected string"],
+    [`{"variants":[{"artifacts":[{"sizeBytes":1.5}]}]}`, "variants.0.artifacts.0.sizeBytes: Expected an integer"],
+    ["[".repeat(10_001) + "]".repeat(10_001), ""]
+  ])("refuses %.60s and says why", (input, problem) => {
+    const r = parseDefinition(input)
+    expect("error" in r && r.error).toContain(problem)
+  })
+
+  test("an exported model reads back unchanged", () => {
+    for (const s of builtInCatalog().models) {
+      const exported = exportModel(fromSpec(s))
+      const r = parseDefinition(exported)
+      expect("model" in r && exportModel(r.model)).toBe(exported)
+    }
   })
 })
 
-test("records", () => {
+test("validation, required capabilities and sizes", () => {
   const m = model({
     id: "m",
     tasks: ["embeddings", "chat"],
@@ -159,7 +131,7 @@ test("records", () => {
   ).toBe("variant v has no artifacts")
 })
 
-test("formats (TestInspectFormats)", () => {
+test("inspection recognises each model format", () => {
   const dir = tempDir()
   // safetensors with a config.json sidecar.
   const header = new TextEncoder().encode(

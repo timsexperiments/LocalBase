@@ -1,10 +1,8 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * Byte-for-byte parity with the Go build: backends.golden.json was written by Go (a throwaway test in
- * internal/backends; see docs/port/backends.md) and holds json.MarshalIndent of every built-in,
- * ReadCustom's errors and json.Marshal of what it decoded for a set of files, and json.Marshal of
- * Resolve for a set of models, hosts and choices.
+ * Exact bytes: every built-in definition, custom files and their errors, and resolutions for a set of
+ * models, hosts and choices.
  */
 import { expect, test } from "bun:test"
 import * as fs from "node:fs"
@@ -15,14 +13,14 @@ import { modelCodec, variantById } from "../../src/models/model.ts"
 import golden from "./backends.golden.json" with { type: "json" }
 import { tempDir } from "../models/helpers.ts"
 
-test("built-ins marshal as Go's", () => {
+test("built-ins are written as recorded", () => {
   const reg = B.loadSync("")
   const got: Record<string, string> = {}
   for (const d of reg.all()) got[d.id] = B.marshalDefinitionIndent(d)
   expect(got).toEqual(golden.builtins)
 })
 
-test("custom files read as Go reads them", () => {
+test("custom files are read as recorded", () => {
   const dir = tempDir()
   golden.decode.forEach((row: { input: string; error?: string; marshal?: string }, i) => {
     const path = join(dir, `${i}.json`)
@@ -30,7 +28,7 @@ test("custom files read as Go reads them", () => {
     const r = B.readCustomSync(path)
     if (r instanceof B.BackendError) {
       expect([row.input, r.message]).toEqual([row.input, row.error ?? "<no error>"])
-      // Go returns the decoded definition with its validation error; here only the error.
+      // The golden holds the definition with its validation error; here only the error.
     } else {
       expect([row.input, row.error]).toEqual([row.input, undefined])
       expect(B.marshalDefinition(r)).toBe(row.marshal ?? "")
@@ -46,7 +44,7 @@ const scenarioCodec = J.struct("scenario", "backends.scenario", {
   missing: J.field(J.stringMap(J.slice(J.string)))
 })
 
-test("resolve marshals as Go's", () => {
+test("resolutions are written as recorded", () => {
   const reg = B.loadSync("")
   for (const row of golden.resolve) {
     const { value: s, err } = J.unmarshal(row.input, scenarioCodec)

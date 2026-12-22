@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * /v1/models (internal/gateway/infer/models.go): what the gateway routes to, per kind the active
- * model plus the selected ones and the imported LLMs, filtered to what the principal may invoke.
+ * /v1/models: what the gateway routes to, per kind the active model plus the selected ones and the
+ * imported LLMs, filtered to what the principal may invoke.
  */
 import { Effect } from "effect"
 import { HttpServerRequest } from "effect/http"
@@ -19,7 +19,7 @@ import * as ApiError from "../httpx/errors.ts"
 import { CurrentPrincipal } from "../httpx/principal.ts"
 import type { Handled, Handler } from "./handler.ts"
 
-/** One /v1/models entry, its keys in Go's field order (undefined fields are left out). */
+/** One /v1/models entry. */
 export interface Model {
   id: string
   object: "model"
@@ -134,7 +134,7 @@ const importedLLMs = (h: Handler): Effect.Effect<ReadonlyArray<Entry>, unknown> 
   return Effect.map(lib.entries(), (entries) => entries.filter((e) => e.imported && importTask(e.model) !== ""))
 }
 
-/** ServedModels: what the gateway routes to, filtered to what p may invoke (undefined = all), or the one with id only. */
+/** What the gateway routes to, filtered to what p may invoke (undefined = all), or the one with id only. */
 export const servedModels = (h: Handler, p: Principal | undefined, only: string) =>
   Effect.gen(function* () {
     const cfg = h.opts.runtimes.llm.config()
@@ -185,11 +185,10 @@ export const listModels = (h: Handler): Handled<never> =>
   Effect.gen(function* () {
     const { data, problems } = yield* servedModels(h, yield* principalForListing(h), "")
     const headers = yield* h.opts.reportReads(problems)
-    // a map in Go: "data" sorts before "object"
     return ApiError.json(200, { data, object: "list" }, headers)
   })
 
-/** GET /v1/models/{model}: percent-decoded, the rest of the path is the id; ids the key cannot list are 404 (#362). */
+/** GET /v1/models/{model}: the rest of the path is the id, percent-decoded; ids the key cannot list are 404. */
 export const retrieveModel = (h: Handler): Handled<HttpServerRequest.HttpServerRequest> =>
   Effect.gen(function* () {
     const request = yield* HttpServerRequest.HttpServerRequest
@@ -231,21 +230,11 @@ const withHeaders = (e: ApiError.ApiError, headers: Readonly<Record<string, stri
         headers: { ...e.headers, ...headers }
       })
 
-/** url.PathUnescape: %XX sequences decoded as bytes (undefined for a malformed escape); `+` stays. */
+/** Percent-decoding; undefined for a malformed escape. */
 export const pathUnescape = (s: string): string | undefined => {
-  if (/%(?![0-9a-fA-F]{2})/.test(s)) return undefined
-  const bytes: Array<number> = []
-  for (let i = 0; i < s.length;) {
-    if (s[i] === "%") {
-      bytes.push(parseInt(s.slice(i + 1, i + 3), 16))
-      i += 3
-      continue
-    }
-    const cp = s.codePointAt(i) ?? 0
-    const ch = String.fromCodePoint(cp)
-    for (const b of Buffer.from(ch, "utf8")) bytes.push(b)
-    i += ch.length
+  try {
+    return decodeURIComponent(s)
+  } catch {
+    return undefined
   }
-  // Go keeps the bytes; an invalid sequence can match no model id, so U+FFFD is as good.
-  return Buffer.from(bytes).toString("utf8")
 }

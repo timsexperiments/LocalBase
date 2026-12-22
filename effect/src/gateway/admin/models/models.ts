@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * Model management, discovery, imports and the /_localbase/models routes for one gateway
- * (internal/gateway/admin/models): `import * as Models from "../gateway/admin/models/models.ts"`.
+ * Model management, discovery, imports and the /_localbase/models routes for one gateway:
+ * `import * as Models from "../gateway/admin/models/models.ts"`.
  */
 export { defaultChatModelsAPI } from "./defaultModels.ts"
 export { discoveryInstall, hubTokenOr, modelDiscoveryAPI, parseDiscovery } from "./discovery.ts"

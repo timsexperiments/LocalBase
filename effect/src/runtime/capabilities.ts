@@ -1,9 +1,8 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * Capability detection and resolution (internal/runtime/capabilities.go, TS
- * capability-detection.ts). Precedence per capability: verified > runtime > detected > declared,
- * and a catalog "unsupported" mark yields only to a verified round trip.
+ * Capability detection and resolution. Precedence per capability: verified > runtime > detected >
+ * declared, and a catalog "unsupported" mark yields only to a verified round trip.
  */
 import { Effect, Result } from "effect"
 import { closeSync, openSync, readSync, statSync } from "node:fs"
@@ -29,7 +28,7 @@ import { compareBytes } from "../shared/order.ts"
 /** A capability's opinion: true (supported) or false (ruled out); absent means the source can't tell. */
 export type Opinions = Map<string, boolean>
 
-/** What the installed files and engine facts say. Opinions keep insertion order, as TS objects do. */
+/** What the installed files and engine facts say. Opinions keep insertion order. */
 export interface Detected {
   capabilities: Opinions
   /** undefined when the source cannot tell */
@@ -43,7 +42,7 @@ const detected = (evidence: Array<string> = [], pairs: ReadonlyArray<readonly [s
   evidence
 })
 
-/** Sources that disagree, for diagnostics (Go's JSON: absent opinions are omitted). */
+/** Sources that disagree, for diagnostics. */
 export interface Mismatch {
   readonly id: string
   readonly declared: boolean
@@ -414,7 +413,7 @@ export const resolveCapabilitiesWith = (
     }
   }
   const order = new Map<string, number>()
-  // Go's map assignment keeps the last index of a repeated id.
+  // A repeated id keeps its last position.
   s.capabilities.forEach((c, i) => order.set(c.id, i))
   const pos = (id: string) => order.get(id) ?? 2 ** 30
   capabilities.sort((a, b) => pos(a.id) - pos(b.id))
@@ -440,7 +439,7 @@ export const resolveCapabilitiesWith = (
   }
 }
 
-/** A mismatch as Go's encoding/json writes it. */
+/** A mismatch as /_localbase/models reports it: absent opinions are omitted. */
 export const mismatchJson = (m: Mismatch): Record<string, unknown> => {
   const out: Record<string, unknown> = { id: m.id, declared: m.declared }
   if (m.detected !== undefined) out["detected"] = m.detected

@@ -1,11 +1,8 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * The test signing key (internal/upgrade/testkey_on.go, testkey_off.go, DESIGN §33.5). Go compiles a
- * test key in only with the localbase_testkey build tag and `-X .../upgrade.testKey=id:base64`. A Bun
- * build stands in for the tag with `bun build --define LOCALBASE_TEST_KEY='"id:base64"'` (or `'""'`
- * for a tagged build with no key). A release build defines nothing, so it trusts the release keys
- * alone: an undefined name cannot add one.
+ * A build made with `--define LOCALBASE_TEST_KEY='"id:base64"'` (or `'""'` for one with no key)
+ * trusts that test key too. A release build defines nothing, so it trusts the release keys alone.
  */
 import type { Key } from "./upgrade.ts"
 

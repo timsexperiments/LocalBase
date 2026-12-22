@@ -1,13 +1,11 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * The HTTP pieces the browser layer reads and writes, as Go's net/http reads and writes them: header
- * lookup, cookies (Request.Cookies, Cookie.String), query strings (url.ParseQuery, Values.Encode,
- * QueryEscape), host:port splitting and IP parsing (net.SplitHostPort, net.ParseIP), and
- * html.EscapeString.
+ * The HTTP pieces the browser layer reads and writes: header lookup, cookies, query strings, host:port
+ * splitting, IP parsing and HTML escaping.
  *
- * A request is {@link AuthRequest}: what a handler reads, whichever server it came through. Answers are
- * web `Response`s, which `HttpServerResponse.fromWeb` serves.
+ * A request is {@link AuthRequest}: what a handler reads, whichever server it came through. Answers are web
+ * `Response`s, which `HttpServerResponse.fromWeb` serves.
  */
 import { Effect } from "effect"
 import { isLoopback, parseAddr, type Addr } from "../netguard/addr.ts"
@@ -22,7 +20,7 @@ export const header = (h: HeaderSource, name: string): string =>
 /** A request as the browser layer reads it. */
 export interface AuthRequest {
   readonly method: string
-  /** The request target: path and query, as Go's RequestURI ("/app/login?provider=x"). */
+  /** The request target: path and query ("/app/login?provider=x"). */
   readonly url: string
   /** The Host the request names (r.Host). */
   readonly host: string
@@ -68,7 +66,7 @@ export const queryUnescape = (s: string): string | undefined => {
   return new TextDecoder().decode(Uint8Array.from(out))
 }
 
-/** url.ParseQuery: the values, and whether anything was refused (Go's err). */
+/** url.ParseQuery: the values, and whether anything was refused. */
 export const parseQuery = (query: string): { readonly values: Map<string, Array<string>>; readonly ok: boolean } => {
   const values = new Map<string, Array<string>>()
   let ok = true
@@ -115,7 +113,7 @@ export const encodeQuery = (values: ReadonlyMap<string, ReadonlyArray<string>>):
 export const htmlEscape = (s: string): string =>
   s.replace(/[&'<>"]/g, (c) => ({ "&": "&amp;", "'": "&#39;", "<": "&lt;", ">": "&gt;", '"': "&#34;" })[c] ?? c)
 
-/** The length of s in bytes, as Go's len. */
+/** The length of s in bytes. */
 export const byteLen = (s: string): number => Buffer.byteLength(s, "utf8")
 
 // --- cookies ----------------------------------------------------------------------------
@@ -150,7 +148,7 @@ export const cookies = (r: AuthRequest): Array<{ readonly name: string; readonly
   return out
 }
 
-/** A Set-Cookie, as Go's http.Cookie. maxAge < 0 deletes it (Max-Age=0); 0 leaves Max-Age out. */
+/** A Set-Cookie. maxAge < 0 deletes it (Max-Age=0); 0 leaves Max-Age out. */
 export interface SetCookie {
   readonly name: string
   readonly value: string
@@ -251,8 +249,8 @@ const single = (ch: string, lower: boolean): string => {
 }
 
 /**
- * strings.ToLower: each code point by its simple lowercase mapping. JS toLowerCase uses the full
- * mapping (U+0130 becomes two code points) and lowers a final capital sigma to U+03C2; Go does neither.
+ * Lowercases each code point by its simple mapping. toLowerCase uses the full mapping (U+0130 becomes two code
+ * points) and lowers a final capital sigma to U+03C2, which would change who an address matches.
  */
 export const toLower = (s: string): string => {
   if (/^[\x00-\x7f]*$/.test(s)) return s.toLowerCase()

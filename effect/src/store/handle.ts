@@ -1,23 +1,18 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * Opening and closing the LocalBase database (internal/store/store.go), and the store's handle.
- *
- * The schema and its migration journal are shared with the Go and TypeScript builds: the same drizzle
- * SQL files are applied, and the `__drizzle_migrations` rows are byte-identical (sha256 of each file
- * and the journal timestamp), so either binary opens a database the other created.
- */
+/** Opening and closing the LocalBase database, and the store's handle. */
 import type { Database } from "bun:sqlite"
 import { Effect, type Semaphore } from "effect"
 import type { SqlClient } from "effect/sql"
 import * as fs from "node:fs"
 import * as config from "./config.ts"
 import { InUseError, StoreError, WALRefusedError } from "./errors.ts"
-import * as localSchema from "./localSchema.ts"
+import * as modelChoices from "./modelChoices.ts"
 import { type HeldFile, holdFile, letGo } from "./heldFile.ts"
 import * as keys from "./keys.ts"
-import { loadMigrations, DRIZZLE_TABLE, statements } from "./migrations.ts"
 import * as records from "./records.ts"
+import { migrate, schemaVersion } from "./schema.ts"
+import * as settings from "./settings.ts"
 import {
   connect,
   dropWALOnClose,
@@ -50,9 +45,9 @@ export const WAL_SIZE_LIMIT = 64 << 20
 export const BUSY_TIMEOUT_MS = 5000
 
 /**
- * The "file:" name SQLite opens for path, with query after it, as Go's url.URL writes it. SQLite reads
- * that name as a URI, so the path is escaped: unescaped, a "?" or "#" in a root's path ends the file
- * name and "%41" is read as "A", and SQLite then opens another file than the one the store guards.
+ * The "file:" name SQLite opens for path, with query after it. SQLite reads that name as a URI, so the
+ * path is escaped: unescaped, a "?" or "#" in a root's path ends the file name and "%41" is read as
+ * "A", and SQLite then opens another file than the one the store guards.
  */
 export const dsn = (path: string, query: string): string => {
   if (process.platform === "win32") path = "/" + path.replaceAll("\\", "/")
@@ -79,7 +74,7 @@ const plainIfBusy = (err: StoreError): StoreError | InUseError =>
 
 /**
  * Creates the database file 0600 if it is missing, since SQLite would create it under the umask and it
- * holds secrets (DESIGN §27), and tightens the file and its journals if they exist. SQLite gives new
+ * holds secrets, and tightens the file and its journals if they exist. SQLite gives new
  * journals the database's mode. It never fails: what can't be changed or opened is said elsewhere.
  */
 const makePrivate = (path: string): void => {
@@ -129,42 +124,7 @@ const useWAL = Effect.fn("store.useWAL")(function* (sql: SqlClient.SqlClient) {
   }
 })
 
-/** Applies the pending migrations and the Go schema, in one transaction. */
-const migrate = (sql: SqlClient.SqlClient) =>
-  transaction(
-    sql,
-    "store.migrate",
-    Effect.gen(function* () {
-      const migrations = loadMigrations()
-      yield* sql.unsafe(DRIZZLE_TABLE)
-      const done = yield* sql<{
-        hash: string
-        created_at: number
-      }>`SELECT hash, created_at FROM "__drizzle_migrations" ORDER BY created_at`
-      if (done.length > migrations.length) {
-        return yield* new StoreError({
-          message: `database has ${done.length} migrations but this build knows ${migrations.length}; a newer LocalBase wrote it`
-        })
-      }
-      for (const [i, a] of done.entries()) {
-        const m = migrations[i]
-        if (m !== undefined && (a.hash !== m.hash || Number(a.created_at) !== m.createdAt)) {
-          return yield* new StoreError({
-            message: `migration journal mismatch at ${m.tag}: hashes or order differ from this build`
-          })
-        }
-      }
-      for (const m of migrations.slice(done.length)) {
-        for (const stmt of statements(m.sql)) {
-          yield* sql.unsafe(stmt).pipe(Effect.mapError(describe(`migration ${m.tag}: `)))
-        }
-        yield* sql`INSERT INTO "__drizzle_migrations" ("hash", "created_at") VALUES (${m.hash}, ${m.createdAt})`
-      }
-      yield* localSchema.applyLocalSchema(sql)
-    })
-  ).pipe(Effect.mapError((e) => (e instanceof StoreError ? e : describe("")(e))))
-
-/** An open store. Its methods are Go's *Store methods. */
+/** An open store. */
 export class Store {
   private closed = false
 
@@ -183,8 +143,7 @@ export class Store {
 
   /**
    * Closes the connection, removes any copy, records a clean stop, and lets go of the file. It waits
-   * for the connection first: a statement or transaction another fiber is running finishes, as Go's
-   * DB.Close lets a connection a Tx holds finish and closes it when it is given back.
+   * for the connection first, so a statement or transaction another fiber is running finishes.
    */
   readonly close: Effect.Effect<void, StoreError> = Effect.suspend(() => {
     if (this.closed) return Effect.void
@@ -218,7 +177,6 @@ export class Store {
     )
   }
 
-  // config.go, activation.go
   loadConfig() {
     return config.loadConfig(this.sql)
   }
@@ -228,8 +186,8 @@ export class Store {
   saveConfig(c: config.Config) {
     return config.saveConfig(this.sql, c)
   }
-  saveConfigMarking(c: config.Config, ...settings: ReadonlyArray<localSchema.SettingValue>) {
-    return config.saveConfigMarking(this.sql, c, settings)
+  saveConfigMarking(c: config.Config, ...values: ReadonlyArray<settings.SettingValue>) {
+    return config.saveConfigMarking(this.sql, c, values)
   }
   markRestartPending(c: config.Config) {
     return config.markRestartPending(this.sql, c)
@@ -244,7 +202,6 @@ export class Store {
     return config.acknowledgeStatic(this.sql, started)
   }
 
-  // keys.go
   listAPIKeys() {
     return keys.listAPIKeys(this.sql)
   }
@@ -273,7 +230,6 @@ export class Store {
     return keys.deleteAPIKey(this.sql, id)
   }
 
-  // capabilities.go, observed.go, voices.go
   runtimeCapabilitiesFor(modelId: string, sha: string) {
     return records.runtimeCapabilitiesFor(this.sql, modelId, sha)
   }
@@ -296,60 +252,56 @@ export class Store {
     return records.countVoices(this.sql)
   }
 
-  // localSchema.go
   saveImportedModel(id: string, definition: string) {
-    return localSchema.saveImportedModel(this.sql, id, definition)
+    return modelChoices.saveImportedModel(this.sql, id, definition)
   }
   importedModels() {
-    return localSchema.importedModels(this.sql)
+    return modelChoices.importedModels(this.sql)
   }
   importedModelById(id: string) {
-    return localSchema.importedModelById(this.sql, id)
+    return modelChoices.importedModelById(this.sql, id)
   }
   deleteImportedModel(id: string) {
-    return localSchema.deleteImportedModel(this.sql, id)
+    return modelChoices.deleteImportedModel(this.sql, id)
   }
   backendChoice(modelId: string, deviceId: string) {
-    return localSchema.backendChoice(this.sql, modelId, deviceId)
+    return modelChoices.backendChoice(this.sql, modelId, deviceId)
   }
   setBackendChoice(modelId: string, deviceId: string, backendId: string, variantId: string) {
-    return localSchema.setBackendChoice(this.sql, modelId, deviceId, backendId, variantId)
+    return modelChoices.setBackendChoice(this.sql, modelId, deviceId, backendId, variantId)
   }
   resetBackendChoice(modelId: string, deviceId: string) {
-    return localSchema.resetBackendChoice(this.sql, modelId, deviceId)
+    return modelChoices.resetBackendChoice(this.sql, modelId, deviceId)
   }
   setting(key: string) {
-    return localSchema.setting(this.sql, key)
+    return settings.setting(this.sql, key)
   }
   setSetting(key: string, value: string) {
-    return localSchema.setSetting(this.sql, key, value)
+    return settings.setSetting(this.sql, key, value)
   }
   settingInt(key: string) {
-    return localSchema.settingInt(this.sql, key)
+    return settings.settingInt(this.sql, key)
   }
   privateImportsAllowed() {
-    return localSchema.privateImportsAllowed(this.sql)
+    return settings.privateImportsAllowed(this.sql)
   }
   localPathImportsAllowed() {
-    return localSchema.localPathImportsAllowed(this.sql)
+    return settings.localPathImportsAllowed(this.sql)
   }
   placement(modelId: string, deviceId: string) {
-    return localSchema.placement(this.sql, modelId, deviceId)
+    return modelChoices.placement(this.sql, modelId, deviceId)
   }
-  setPlacement(modelId: string, deviceId: string, p: localSchema.Placement) {
-    return localSchema.setPlacement(this.sql, modelId, deviceId, p)
+  setPlacement(modelId: string, deviceId: string, p: modelChoices.Placement) {
+    return modelChoices.setPlacement(this.sql, modelId, deviceId, p)
   }
   resetPlacement(modelId: string, deviceId: string) {
-    return localSchema.resetPlacement(this.sql, modelId, deviceId)
+    return modelChoices.resetPlacement(this.sql, modelId, deviceId)
   }
 }
 
 export type OpenError = StoreError | InUseError | WALRefusedError
 
-/**
- * Opens a read-only store, saying on notice when it reads a copy (OpenReadOnly writes to stderr,
- * OpenReadOnlyQuiet nowhere).
- */
+/** Opens a read-only store, saying on notice when it reads a copy. */
 export const openReadOnlyWith = Effect.fn("store.openReadOnly")(function* (path: string, notice: Notice) {
   const refused = walBelongs(path)
   if (refused !== undefined) return yield* refused
@@ -357,7 +309,7 @@ export const openReadOnlyWith = Effect.fn("store.openReadOnly")(function* (path:
   const opened = yield* Effect.result(attachReadOnly(read, stage))
   if (opened._tag === "Success") return opened.success
   // macOS's SQLite won't read a database in write-ahead logging in place, read-only, with a -shm but
-  // no -wal (Go's would make the -wal): a -shm it can't use, so a copy is read, as PrivateCopy is for.
+  // no -wal, so read a copy.
   if (stage === "" && sqliteCode(opened.failure) === SQLITE_CANTOPEN && inWAL(path)) {
     const copy = yield* privateCopy(path, notice)
     return yield* attachReadOnly(copy.read, copy.stage)
@@ -380,8 +332,8 @@ const attachReadOnly = (read: string, stage: string): Effect.Effect<Store, Store
       yield* exec(db, `PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`)
       if (copy) yield* exec(db, "PRAGMA query_only = 1")
       const { sql, lock } = yield* makeClientWithLock(db, true)
-      // Opening doesn't read the file, and a database that can't be read should fail here.
-      yield* sql`SELECT count(*) AS n FROM sqlite_master`.pipe(Effect.mapError(describe("")))
+      // Opening doesn't read the file, so an unreadable or unknown database fails here.
+      yield* schemaVersion(sql)
       return new Store(sql, db, "", stage, held, lock)
     })
     return yield* ready.pipe(Effect.tapError(() => Effect.sync(() => closeQuietly(db))))
@@ -401,7 +353,10 @@ export const openReadOnly = (path: string) => openReadOnlyWith(path, toStderr)
 /** openReadOnly without the note that it read a copy, for a read only incidental to what a command does. */
 export const openReadOnlyQuiet = (path: string) => openReadOnlyWith(path, () => {})
 
-/** Opens (creating if needed) the database and applies pending migrations. */
+/**
+ * Opens (creating if needed) the database and applies pending migrations. A database LocalBase does
+ * not know is refused before any statement changes it.
+ */
 export const open = Effect.fn("store.open")(function* (path: string) {
   makePrivate(path)
   const held = holdFile(path)
@@ -416,15 +371,18 @@ export const open = Effect.fn("store.open")(function* (path: string) {
       const db = yield* connect(dsn(path, ""), false).pipe(Effect.mapError(describe("")))
       const ready = Effect.gen(function* () {
         // busy_timeout: the gateway and CLI share this file; wait for another process's write lock
-        // instead of failing with SQLITE_BUSY (#359). journal_size_limit: what a checkpoint leaves of
+        // instead of failing with SQLITE_BUSY. journal_size_limit: what a checkpoint leaves of
         // the -wal file, so a burst doesn't keep its size.
         yield* exec(db, `PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`)
         yield* exec(db, "PRAGMA foreign_keys = 1")
         yield* exec(db, `PRAGMA journal_size_limit = ${WAL_SIZE_LIMIT}`)
         dropWALOnClose(db)
         const { sql, lock } = yield* makeClientWithLock(db, false)
+        yield* schemaVersion(sql)
         yield* useWAL(sql)
-        yield* migrate(sql)
+        yield* transaction(sql, "store.migrate", migrate(sql)).pipe(
+          Effect.mapError((e) => (e instanceof StoreError ? e : describe("")(e)))
+        )
         return new Store(sql, db, path, "", held, lock)
       })
       return yield* ready.pipe(Effect.tapError(() => Effect.sync(() => closeQuietly(db))))

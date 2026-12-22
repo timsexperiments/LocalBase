@@ -1,10 +1,9 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * What a restore meets from another process (wal_other_process_test.go), and a backup beside a writer
- * (backup_test.go's TestBackupWhileWriting). A connection in this process can't show it: SQLite shares its
- * locks within a process, and POSIX ones belong to the process. These use a real second process, opened the
- * way every command opens a database: test/backup/process.ts.
+ * What a restore meets from another process, and a backup beside a writer. A connection in this process can't
+ * show it: SQLite shares its locks within a process, and POSIX ones belong to the process. These use a real
+ * second process, opened the way every command opens a database: test/backup/process.ts.
  */
 import { afterEach, describe, expect, test } from "bun:test"
 import { Effect } from "effect"
@@ -167,8 +166,8 @@ test("a backup while another process writes", async () => {
     for (let i = 0; i < 3; i++) {
       const res = await create(r, false)
       const got = res.manifest
-      expect([got.migrations, got.modelsToInstall, got.rowsLeftOut, got.secretNames]).toEqual([
-        want.migrations,
+      expect([got.schema, got.modelsToInstall, got.rowsLeftOut, got.secretNames]).toEqual([
+        want.schema,
         want.modelsToInstall,
         want.rowsLeftOut,
         want.secretNames

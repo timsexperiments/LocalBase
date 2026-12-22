@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * The client templates (internal/connect/clients.go).
+ * The client templates.
  *
  * Each client's fields come from its own current documentation, not from memory, and
  * were last checked on CHECKED. `run` marks the ones whose snippets have been run for real

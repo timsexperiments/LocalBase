@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** internal/usage/usage_test.go: hourly totals, retention, reading, and the background writer. */
+/** Hourly totals, retention, reading, and the background writer. */
 import { describe, expect, test } from "bun:test"
 import { Deferred, Effect, Fiber, Logger, References, Result } from "effect"
 import * as fs from "node:fs"
@@ -100,7 +100,7 @@ describe("recording", () => {
     const cols = (await run(st.sql.unsafe<{ name: string }>("SELECT name FROM pragma_table_info('usage_hourly')"))).map(
       (c) => c.name
     )
-    // A new column is a decision about what is stored (DESIGN §32.1): make it on purpose.
+    // A new column is a decision about what is stored : make it on purpose.
     expect(cols).toEqual([
       "hour",
       "principal_kind",
@@ -141,7 +141,7 @@ describe("recording", () => {
 
   test("outcomes", async () => {
     const { r } = await newRecorder()
-    // 408 is the gateway's own body deadline (DESIGN §31.1): an error. 499 is the client going away: not one.
+    // 408 is the gateway's own body deadline : an error. 499 is the client going away: not one.
     for (const s of [200, 200, 202, 400, 403, 404, 408, 422, 429, 499, 500, 502, 503]) await add(r, event(s, 1))
     const got = (await report(r)).totals
     expect([got.requests, got.refused, got.failed, got.cancelled]).toEqual([13, 6, 3, 1])
@@ -247,7 +247,7 @@ describe("retention and clearing", () => {
     expect(await count(st)).toBe(0)
   })
 
-  // As with Go's RWMutex, a waiting writer stops new readers, so reports can't starve a flush or a clear.
+  // A waiting writer stops new readers, so reports can't starve a flush or a clear.
   test("a waiting writer goes before later readers", async () => {
     const { r } = await newRecorder()
     const order: Array<string> = []
@@ -321,14 +321,13 @@ describe("latency", () => {
     expect([a.p50, a.p95, a.p99]).toEqual([b.p50, b.p95, b.p99])
   })
 
-  test("the stored histogram is Go's json.Marshal of a map[int]int64", async () => {
+  test("the stored histogram has its keys sorted as strings and merges with new counts", async () => {
     const { r, st } = await newRecorder()
     for (const d of [1, 2, 1.5, 1000, 3]) await add(r, event(200, d))
     await flush(r)
-    // Keys sorted as strings, as Go writes them.
     const rows = await run(st.sql.unsafe<{ latency: string }>("SELECT latency FROM usage_hourly"))
     expect(rows[0]?.latency).toBe('{"0":1,"2":1,"31":1,"4":1,"5":1}')
-    // A row Go wrote merges with what this writes.
+    // A stored row merges with what is written.
     await run(st.sql.unsafe(`UPDATE usage_hourly SET latency = '{"10":2,"0":1}'`))
     await add(r, event(200, 1))
     await flush(r)
@@ -390,7 +389,7 @@ describe("reading", () => {
     expect([days.range.step, days.series.length]).toEqual(["day", 1])
   })
 
-  test("the report's JSON is Go's", async () => {
+  test("the report's JSON shape", async () => {
     const { r, st } = await newRecorder()
     await run(
       st.sql.unsafe(
@@ -474,7 +473,7 @@ describe("reading", () => {
   })
 })
 
-// Nothing here can reach a network or a collector (DESIGN §32.1).
+// Usage totals never leave the machine: nothing here can reach a network or a collector.
 test("imports", () => {
   const dir = join(import.meta.dir, "../../src/usage")
   for (const name of fs.readdirSync(dir).filter((n) => n.endsWith(".ts"))) {
@@ -483,7 +482,7 @@ test("imports", () => {
       const spec = m[1] ?? m[2] ?? ""
       const bad =
         /^(node:)?(net|http|https|http2|dgram|tls|dns)(\/|$)/.test(spec) ||
-        /unstable\/http|\/obs\/|\/otlp\/|^\.\.?\/(obs|otlp)\b/.test(spec)
+        /(unstable|effect)\/(http|observability|socket)|\/obs\/|\/otlp\/|^\.\.?\/(obs|otlp)\b/.test(spec)
       expect([name, spec, bad]).toEqual([name, spec, false])
     }
     expect([name, /\bfetch\(|Bun\.connect|WebSocket/.test(text)]).toEqual([name, false])

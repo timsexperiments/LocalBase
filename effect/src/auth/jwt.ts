@@ -1,13 +1,12 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * JWS verification with a JWKS (internal/auth/jwt.go, which replaces jose): RS256/384/512,
+ * JWS verification with a JWKS: RS256/384/512,
  * PS256/384/512, ES256/384/512 and EdDSA (Ed25519), with issuer, audience, expiry and required-claim
  * checks. Signatures are checked with node:crypto.
  */
 import { Data, Effect, Semaphore } from "effect"
 import { constants, createPublicKey, type KeyObject, verify } from "node:crypto"
-import { decodeFirst } from "./decode.ts"
 
 /** How long after a failed fetch the next one waits: every caller waits behind a fetch. */
 export const JWKS_RETRY_WAIT_MS = 30_000
@@ -38,7 +37,7 @@ interface ParsedKey {
 
 const B64URL = /^[A-Za-z0-9_-]*$/
 
-/** base64.RawURLEncoding.DecodeString after trimming "=": undefined where Go errors. */
+/** Unpadded base64url, trailing "=" and line breaks ignored; undefined if it is anything else. */
 export const b64 = (s: string): Uint8Array | undefined => {
   const t = s.replace(/=+$/, "").replace(/[\r\n]/g, "")
   if (!B64URL.test(t) || t.length % 4 === 1) return undefined
@@ -68,7 +67,7 @@ const padTo = (b: Uint8Array, size: number): Uint8Array | undefined => {
 
 const enc = (b: Uint8Array) => Buffer.from(b).toString("base64url")
 
-/** A JWK's public key, or undefined for one Go's parse refuses. */
+/** A JWK's public key, or undefined for one that is not usable. */
 export const parseJwk = (k: Jwk): ParsedKey | undefined => {
   try {
     switch (k.kty) {
@@ -154,7 +153,7 @@ const field = (m: Record<string, unknown>, name: string): string => {
   return typeof v === "string" ? v : ""
 }
 
-/** A JWK as Go's jwk.UnmarshalJSON reads it: the standard member names, strings only. */
+/** The standard members of a JWK, strings only. */
 export const readJwk = (v: unknown): Jwk | undefined => {
   if (typeof v !== "object" || v === null || Array.isArray(v)) return undefined
   const m = v as Record<string, unknown>
@@ -253,10 +252,9 @@ export class JWKS {
       await resp.body?.cancel().catch(() => {})
       throw new Error(`JWKS fetch failed: ${resp.status}`)
     }
-    // json.Decoder.Decode: the first value, trailing bytes ignored; null leaves the set empty.
-    const set: unknown = decodeFirst(new TextDecoder().decode(await readLimited(resp, MAX_JWKS - 1)))
+    const set: unknown = JSON.parse(new TextDecoder().decode(await readLimited(resp, MAX_JWKS - 1)))
     if (typeof set !== "object" || Array.isArray(set)) throw new Error("JWKS: not an object")
-    const entry = set === null ? undefined : Object.entries(set).find(([k]) => k.toLowerCase() === "keys")?.[1]
+    const entry = set === null ? undefined : (set as { readonly keys?: unknown }).keys
     if (entry !== undefined && entry !== null && !Array.isArray(entry)) throw new Error("JWKS: keys is not a list")
     const keys: Array<Jwk> = []
     for (const v of (entry ?? []) as Array<unknown>) {
@@ -346,7 +344,7 @@ export class JWKS {
   }
 }
 
-/** The header as Go decodes it into {Alg, Kid, Typ string; Crit []string}; undefined where Go errors. */
+/** The token header's alg, kid, typ and crit; undefined if one has the wrong type. */
 const decodeHeader = (
   b: Uint8Array
 ): { readonly alg: string; readonly kid: string; readonly crit: boolean } | undefined => {

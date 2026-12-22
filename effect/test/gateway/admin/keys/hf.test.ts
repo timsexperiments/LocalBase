@@ -1,9 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * /_localbase/hf-token over the keys Handler: internal/gateway/hf_token_publish_test.go, and the
- * route's answers (the Hub is a fake fetch).
- */
+/** /_localbase/hf-token over the keys Handler. */
 import { afterAll, describe, expect, test } from "bun:test"
 import { Effect } from "effect"
 import { PERMISSIONS, type Principal } from "../../../../src/auth/auth.ts"
@@ -52,7 +49,7 @@ describe("hf token", () => {
     r = await k.post("", HF_ROUTE, `{"action":"clear"}`)
     expect(r.status).toBe(200)
     expect([llm.config().hfToken, llm.config().host]).toEqual(["", "override.example"])
-    expect(r.body).toBe(`{"configured":false,"envAvailable":false,"source":null}\n`)
+    expect(r.body).toBe(`{"configured":false,"envAvailable":false,"source":null}`)
     expect(r.headers.get("cache-control")).toBe("no-store")
   })
 
@@ -63,7 +60,7 @@ describe("hf token", () => {
     expect(r.status, r.body).toBe(200)
     expect(valid.asked).toEqual(["Bearer hf_abcdefgh"])
     expect(r.body).toBe(
-      `{"check":{"name":"someone","role":"read","state":"valid"},"configured":true,"envAvailable":false,"source":"saved"}\n`
+      `{"check":{"name":"someone","role":"read","state":"valid"},"configured":true,"envAvailable":false,"source":"saved"}`
     )
     // validate checks the saved one.
     const again = await k.post("", HF_ROUTE, `{"action":"validate"}`)
@@ -127,7 +124,7 @@ describe("hf token", () => {
     const anonymous: Principal = { kind: "anonymous", id: "", name: "", permissions: PERMISSIONS }
     expect((await k.call(anonymous, "DELETE", HF_ROUTE)).status).toBe(401)
     const got = await k.call(HOST, "GET", HF_ROUTE)
-    expect([got.status, got.body]).toEqual([200, `{"configured":false,"envAvailable":false,"source":null}\n`])
+    expect([got.status, got.body]).toEqual([200, `{"configured":false,"envAvailable":false,"source":null}`])
   })
 
   test("HF_ENDPOINT moves the check", async () => {

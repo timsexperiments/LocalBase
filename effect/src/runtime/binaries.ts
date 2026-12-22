@@ -1,21 +1,20 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * Managed runtime executables (internal/runtime/binaries.go, runtime_install.go, misaki.go; TS
- * manager/binaries.ts ensureBinary): a pinned release archive is downloaded, checked against its
- * size and sha256, extracted into staging and published as
- * `<root>/bin/runtimes/<family>/<archive sha256>/`, with the TS receipt (.managed-binaries.json) so
- * either implementation can verify it.
+ * Managed runtime executables. A pinned release archive is downloaded, checked against its size and
+ * sha256, extracted into staging and published as `<root>/bin/runtimes/<family>/<archive sha256>/`
+ * with a receipt (.managed-binaries.json).
  */
-import { Effect, Result, Semaphore } from "effect"
+import { Context, Effect, Result, Semaphore } from "effect"
 import { createHash } from "node:crypto"
 import * as fs from "node:fs"
 import { dirname, join, resolve, sep } from "node:path"
 import { cudaComplete, cudaReceipt } from "../windows/cuda.ts"
 import pins from "../windows/runtimes.json" with { type: "json" }
-import goManifestFile from "../../../internal/runtime/go-runtime-manifest.json" with { type: "json" }
-import tsManifestFile from "../../../internal/runtime/managed-runtime-manifest.json" with { type: "json" }
+import buildPins from "../../../internal/runtime/go-runtime-manifest.json" with { type: "json" }
+import managedPins from "../../../internal/runtime/managed-runtime-manifest.json" with { type: "json" }
 import { idleFetch, timeout as idleTimeout } from "../idle/idle.ts"
+import { sha256File } from "../install/install.ts"
 import * as jsjson from "../jsjson/jsjson.ts"
 import { openOwnedRegularSync } from "../safefile/safefile.ts"
 import { extractTarGz, extractZip } from "./archive.ts"
@@ -63,15 +62,15 @@ interface Manifest {
 
 /** How a runtime is installed. The empty object is how the package runs. */
 export interface InstallOptions {
-  /** Replaces the Go build's pins (tests): the manifest's JSON. */
+  /** Replaces the build's pins (tests): the manifest's JSON. */
   readonly manifest?: string | undefined
   /** Maps a pinned URL to where it is fetched from (tests); the checksums still apply. */
   readonly fetchURL?: ((url: string) => string) | undefined
 }
 
-/** The Go build's own pins (CrispASR, ffmpeg), as embedded. */
-export const GO_MANIFEST: Manifest = goManifestFile as Manifest
-const TS_MANIFEST: Manifest = tsManifestFile as Manifest
+/** Pins for the runtimes LocalBase builds or repackages itself. */
+export const BUILD_PINS: Manifest = buildPins as Manifest
+const MANAGED_PINS: Manifest = managedPins as Manifest
 
 /** An executable's runtime package. */
 export const EXECUTABLE_FAMILY: Readonly<Record<string, string>> = {
@@ -88,8 +87,8 @@ export const EXECUTABLE_FAMILY: Readonly<Record<string, string>> = {
 const executableName = (name: string) => (process.platform === "win32" ? name.replace(/-cuda$/, "") + ".exe" : name)
 const target = (m: Manifest) => m.targets.find((t) => t.platform === process.platform && t.architecture === ARCH)
 
-const goManifest = (o: InstallOptions): Manifest | undefined => {
-  if (o.manifest === undefined) return GO_MANIFEST
+const buildManifest = (o: InstallOptions): Manifest | undefined => {
+  if (o.manifest === undefined) return BUILD_PINS
   try {
     return JSON.parse(o.manifest) as Manifest
   } catch {
@@ -104,7 +103,7 @@ interface Release {
   readonly support: ReadonlyArray<SupportFile>
 }
 
-/** The pinned release of an executable's family: the TS manifest's, else the Go build's. */
+/** The pinned release of an executable's family. */
 export const release = (name: string, o: InstallOptions = {}): Release | undefined => {
   const family = EXECUTABLE_FAMILY[name] ?? ""
   if (
@@ -116,18 +115,18 @@ export const release = (name: string, o: InstallOptions = {}): Release | undefin
     const artifact = pins[name as keyof typeof pins]
     const support =
       name === "crispasr"
-        ? (GO_MANIFEST.targets.find((t) => t.platform === "darwin" && t.architecture === "arm64")?.runtimes["crispasr"]
+        ? (BUILD_PINS.targets.find((t) => t.platform === "darwin" && t.architecture === "arm64")?.runtimes["crispasr"]
             ?.supportFiles ?? [])
         : []
     const companion =
       name === "llama-server-cuda" ? pins["llama-cudart"] : name === "sd-server-cuda" ? pins["sd-cudart"] : undefined
     return { family: name, artifact, support, ...(companion ? { companion } : {}) }
   }
-  const ts = target(TS_MANIFEST)?.runtimes[family]
-  if (ts !== undefined) return { family, artifact: ts, support: [] }
-  const m = goManifest(o)
-  const go = m === undefined ? undefined : target(m)?.runtimes[family]
-  if (go !== undefined) return { family, artifact: go, support: go.supportFiles ?? [] }
+  const managed = target(MANAGED_PINS)?.runtimes[family]
+  if (managed !== undefined) return { family, artifact: managed, support: [] }
+  const m = buildManifest(o)
+  const built = m === undefined ? undefined : target(m)?.runtimes[family]
+  if (built !== undefined) return { family, artifact: built, support: built.supportFiles ?? [] }
   return undefined
 }
 
@@ -172,27 +171,28 @@ export const supportPath = (runtimesDir: string, name: string, filename: string,
     : ""
 }
 
-const sha256File = (p: string): string | undefined => {
-  try {
-    return createHash("sha256").update(fs.readFileSync(p)).digest("hex")
-  } catch {
-    return undefined
+const supportComplete = Effect.fnUntraced(function* (dir: string, files: ReadonlyArray<SupportFile>) {
+  for (const f of files) {
+    const sum = yield* sha256File(join(dir, f.filename)).pipe(Effect.orElseSucceed(() => ""))
+    if (sum !== f.sha256) return false
   }
-}
+  return true
+})
 
-const supportComplete = (dir: string, files: ReadonlyArray<SupportFile>): boolean =>
-  files.every((f) => sha256File(join(dir, f.filename)) === f.sha256)
+/** One install at a time per runtime family; an interrupted caller stops waiting. */
+const InstallLocks = Context.Reference<Map<string, Semaphore.Semaphore>>("localbase/runtime/InstallLocks", {
+  defaultValue: () => new Map()
+})
 
-/** One lock per runtime family; a wait for it ends when the waiting fiber is interrupted. */
-const installLocks = new Map<string, Semaphore.Semaphore>()
-const lockFor = (family: string): Semaphore.Semaphore => {
-  let s = installLocks.get(family)
-  if (s === undefined) {
-    s = Semaphore.makeUnsafe(1)
-    installLocks.set(family, s)
+const lockFor = Effect.fnUntraced(function* (family: string) {
+  const locks = yield* InstallLocks
+  let lock = locks.get(family)
+  if (lock === undefined) {
+    lock = Semaphore.makeUnsafe(1)
+    locks.set(family, lock)
   }
-  return s
-}
+  return lock
+})
 
 const DOWNLOAD_LIMIT_MS = 30 * 60 * 1000
 
@@ -313,7 +313,7 @@ const buildSupport = (work: string, staging: string, f: SupportFile, o: InstallO
     fs.writeFileSync(join(staging, f.filename), out, { mode: 0o600 })
   })
 
-/** The TS receipt's file identity of p (Go's map, so its keys are sorted). */
+/** The receipt's identity of a file, keys in sorted order. */
 const fileIdentity = (p: string): Record<string, number> | null => {
   try {
     const st = fs.statSync(p)
@@ -336,8 +336,8 @@ export const ensureBinary = (runtimesDir: string, name: string, o: InstallOption
       return p instanceof Error ? yield* p : p
     }
     const ready = resolveBinary(runtimesDir, name, o)
-    if (typeof ready === "string" && supportComplete(dirname(ready), r.support)) return ready
-    return yield* lockFor(r.family).withPermits(1)(install(runtimesDir, name, r, o))
+    if (typeof ready === "string" && (yield* supportComplete(dirname(ready), r.support))) return ready
+    return yield* (yield* lockFor(r.family)).withPermits(1)(install(runtimesDir, name, r, o))
   }).pipe(Effect.withSpan("runtime.ensureBinary", { attributes: { name } }))
 
 const install = (runtimesDir: string, name: string, r: Release, o: InstallOptions) =>
@@ -346,7 +346,9 @@ const install = (runtimesDir: string, name: string, r: Release, o: InstallOption
     const packageDir = join(runtimesDir, r.family, rel.sha256.toLowerCase())
     const filename = executableName(name)
     const dest = join(packageDir, filename)
-    if (typeof resolveBinary(runtimesDir, name, o) === "string" && supportComplete(packageDir, r.support)) return dest
+    if (typeof resolveBinary(runtimesDir, name, o) === "string" && (yield* supportComplete(packageDir, r.support))) {
+      return dest
+    }
     const work = yield* Effect.try({
       try: () => {
         fs.mkdirSync(dirname(packageDir), { recursive: true, mode: 0o700 })
@@ -388,8 +390,7 @@ const install = (runtimesDir: string, name: string, r: Release, o: InstallOption
       for (const f of r.support) yield* buildSupport(work, staging, f, o)
       const exe = join(staging, filename)
       if (process.platform !== "win32") fs.chmodSync(exe, fs.statSync(exe).mode | 0o111)
-      const sum = sha256File(exe)
-      if (sum === undefined) return yield* failure(`reading ${exe}`)
+      const sum = yield* sha256File(exe).pipe(Effect.mapError(() => failure(`reading ${exe}`)))
       const receipt = {
         runtimes: {
           [name]: {

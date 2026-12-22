@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * Custom voice profiles (internal/gateway/admin/records/voices.go, the TS voice-http contract):
+ * Custom voice profiles:
  *
  *     GET    /_localbase/voices             models:read    list, limits, consent statement
  *     POST   /_localbase/voices             models:manage  multipart name, consent=true, audio (WAV)
@@ -91,7 +91,7 @@ const logVoice = (action: string, v: Voice) =>
     })
   )
 
-/** A decoded JSON value's type, as zod names it. */
+/** A decoded JSON value's type, for the validation message. */
 const jsonKindOf = (v: unknown): string => {
   if (v === null) return "null"
   if (Array.isArray(v)) return "array"
@@ -115,8 +115,7 @@ export const objectKeys = (text: string): Array<string> => {
     return []
   }
   if (typeof v !== "object" || v === null || Array.isArray(v)) return []
-  // JSON.parse keeps keys in insertion order, except that integer-like keys come first; read them
-  // from the text instead, as Go's token stream does.
+  // JSON.parse puts integer-like keys first, so the order is read from the text.
   const keys: Array<string> = []
   const seen = new Set<string>()
   let depth = 0

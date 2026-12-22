@@ -1,9 +1,8 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * service_test.go's and media_admission_test.go's fixtures: an stt Service over two imported-like
- * models served by the Go fake (as whisper-server), and an image Service whose catalog model's
- * files are missing.
+ * An stt Service over two imported-like models served by the fake backend (as whisper-server), and an
+ *  * image Service whose catalog model's files are missing.
  */
 import { Effect, Exit, Fiber, Layer, Logger, Result } from "effect"
 import * as fs from "node:fs"
@@ -36,7 +35,7 @@ export interface ServiceFixture {
   readonly dir: string
 }
 
-/** newTestServiceWith: models "a" and "b" (fake whisper-server), a store, the queue defaults. */
+/** Models "a" and "b" (fake whisper-server), a store and the queue defaults. */
 export const newTestService = async (
   mem: Controller = controller(new StepHost(50)),
   deps: Partial<ServiceDeps> = {},
@@ -95,7 +94,7 @@ export const newTestService = async (
   return { s, store, cfg, activated, dir }
 }
 
-/** As newLoggedService: activation updates the configuration as the gateway's does. */
+/** Activation updates the configuration as the gateway's does. */
 export const newLoggedService = (host: StepHost, deps: Partial<ServiceDeps>, logs: Layer.Layer<never>) => {
   const holder: { cfg?: Config } = {}
   return newTestService(
@@ -114,10 +113,10 @@ export const newLoggedService = (host: StepHost, deps: Partial<ServiceDeps>, log
   })
 }
 
-export const MISSING_IMAGE = "realvis-xl-v5.0"
+export const MISSING_IMAGE = "juggernaut-xl-v9"
 export const SD_BACKEND = "stable-diffusion.cpp-metal"
 
-interface Golden {
+interface Recorded {
   readonly capacityBytes: number
   readonly gpuWorkingSetBytes: number
   readonly reserveBytes: number
@@ -130,14 +129,14 @@ interface Golden {
   }>
 }
 
-export const mediaAdmissionGolden = (): Golden =>
-  JSON.parse(fs.readFileSync(join(import.meta.dir, "../../../internal/runtime/testdata/media-admission.json"), "utf8"))
+export const recordedMediaAdmission = (): Recorded =>
+  JSON.parse(fs.readFileSync(join(import.meta.dir, "testdata/media-admission.json"), "utf8"))
 
-/** The least available memory at which TS admits MISSING_IMAGE (reserve + demand). */
+/** The least available memory that admits MISSING_IMAGE (reserve + demand). */
 export const missingImageBoundary = (): number => {
-  const g = mediaAdmissionGolden()
+  const g = recordedMediaAdmission()
   const m = g.models.find((x) => x.modelId === MISSING_IMAGE)
-  if (m === undefined) throw new Error(`the golden lacks ${MISSING_IMAGE}`)
+  if (m === undefined) throw new Error(`the recorded cases lack ${MISSING_IMAGE}`)
   return g.reserveBytes + m.demand.unifiedBytes
 }
 
@@ -145,7 +144,7 @@ export interface ImageFixture extends ServiceFixture {
   readonly mem: Controller
 }
 
-/** newMissingImageService: image with MISSING_IMAGE selected and its files absent. */
+/** An image service with MISSING_IMAGE selected and its files absent. */
 export const newMissingImageService = async (
   host: StepHost,
   recovery?: { readonly settleTimeoutMs?: number; readonly settleIntervalMs?: number },

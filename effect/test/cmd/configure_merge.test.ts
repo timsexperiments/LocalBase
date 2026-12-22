@@ -1,6 +1,5 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// cmd/localbase/configure_merge_test.go: what configure does with each setting given on the command
 // line, in a --config file, in both or in neither; and what it refuses.
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
@@ -120,7 +119,7 @@ const scalarSettings = (): Array<MergeSetting> => {
 const modelSettings = (): Array<MergeSetting> => {
   const out: Array<MergeSetting> = []
   for (const k of KINDS) {
-    // Video's row is the empty selection on every platform, as in Go: its eligibility is per platform.
+    // Video's row is the empty selection on every platform: its eligibility is per platform.
     const ids = k === "video" ? [] : eligibleIds(k)
     const title = kindField(k)
     const a = ids[0] ?? ""
@@ -151,11 +150,11 @@ const modelSettings = (): Array<MergeSetting> => {
   return out
 }
 
-describe("configure_merge_test.go", () => {
+describe("configure merge", () => {
   // The flag wins over the file; with neither, the saved value stands.
   for (const s of [...scalarSettings(), ...modelSettings()]) {
     const name = s.flag === undefined ? s.field : `${s.field} ${s.flag("…")[0]}`
-    test(`TestConfigureMergesFlagsAndTheConfigFile/${name}`, async () => {
+    test(`configure merges flags and the config file/${name}`, async () => {
       const m = await mergeRoot()
       const before = s.read(await m.saved())
       expect((await m.configure("")).code).toBe(0)
@@ -171,19 +170,19 @@ describe("configure_merge_test.go", () => {
     })
   }
 
-  // Every configuration field the merge sets has a row above or a test named here. Go reads
-  // MergeInput's AST; here mergeInput's source (src/conf/input.ts), for `cfg.X = ` and `cfg.X[k] = `.
-  test("TestConfigureMergeTableCoversEverySetting", () => {
+  // Every configuration field the merge sets has a row above or a test named here, found by reading
+  // mergeInput's source for `cfg.X = ` and `cfg.X[k] = `.
+  test("configure merge table covers every setting", () => {
     const covered = new Map<string, string>([
-      ["defaultLlms", "TestConfigureDefaultLLMModels"],
-      ["hfToken", "TestConfigureHFToken"],
-      ["selected", "TestConfigureMergesFlagsAndTheConfigFile (modelSettings)"],
+      ["defaultLlms", "configure default LLM models"],
+      ["hfToken", "configure HF token"],
+      ["selected", "configure merges flags and the config file (modelSettings)"],
       [
         "active",
-        "TestConfigureMergesFlagsAndTheConfigFile (modelSettings), TestConfigureActiveFallsBackToTheFirstSelected"
+        "configure merges flags and the config file (modelSettings), TestConfigureActiveFallsBackToTheFirstSelected"
       ]
     ])
-    for (const s of scalarSettings()) covered.set(s.field, "TestConfigureMergesFlagsAndTheConfigFile")
+    for (const s of scalarSettings()) covered.set(s.field, "configure merges flags and the config file")
     const text = readFileSync(resolve(import.meta.dir, "../../src/conf/input.ts"), "utf8")
     const start = text.indexOf("export const mergeInput")
     expect(start).toBeGreaterThan(0)
@@ -194,7 +193,7 @@ describe("configure_merge_test.go", () => {
     expect([...set].filter((f) => !covered.has(f))).toEqual([])
   })
 
-  test("TestConfigureActiveFallsBackToTheFirstSelected", async () => {
+  test("configure active falls back to the first selected", async () => {
     const [a, b] = twoLLMs()
     const m = await mergeRoot()
     expect((await m.configure("", "--llm-models", `${a},${b}`, "--active-llm", b)).code).toBe(0)
@@ -202,7 +201,7 @@ describe("configure_merge_test.go", () => {
     expect((await m.saved()).active["llm"]).toBe(a)
   })
 
-  test("TestConfigureDefaultLLMModels", async () => {
+  test("configure default LLM models", async () => {
     const [a, b] = twoLLMs()
     const m = await mergeRoot()
     expect(
@@ -220,7 +219,7 @@ describe("configure_merge_test.go", () => {
     expect(c.defaultLlms).toEqual([b, a])
   })
 
-  test("TestConfigureHFToken", async () => {
+  test("configure HF token", async () => {
     const m = await mergeRoot()
     try {
       expect((await m.saved()).hfToken).toBe("")
@@ -280,7 +279,7 @@ describe("configure_merge_test.go", () => {
     ["a file that isn't TOML", "port = ", [], "Invalid TOML configuration: "],
     ["an unknown key in the file", `colour = "red"`, [], "colour: Unrecognized key"]
   ] as const) {
-    test(`TestConfigureRefusesBadInput/${name}`, async () => {
+    test(`configure refuses bad input/${name}`, async () => {
       const m = await mergeRoot()
       const before = await m.saved()
       const r = await m.configure(toml, ...flags)

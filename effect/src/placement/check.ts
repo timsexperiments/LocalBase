@@ -1,16 +1,13 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * The startup placement check (DESIGN §20.5, §20.8 item 4): llama-server's own
- * output is compared with the plan, and a difference fails the start. The
- * output is matched as bytes (latin1, one char per byte); only the expert
- * tensor names it reports are decoded, the way the GGUF reader decodes the
- * plan's names, so both sides compare as Go's raw bytes do.
+ * The startup placement check: llama-server's own placement lines are compared with the plan, as raw
+ * bytes.
  */
 import { decodeString } from "../gguf/gguf.ts"
 import { DISCRETE, expertRe, PlacementError, UNIFIED, type Plan } from "./placement.ts"
 
-// Go's RE2 \s is [\t\n\f\r ] and \S its complement; JavaScript's would also take 0x85 and 0xA0.
+// Only ASCII whitespace: JavaScript's \s would also take 0x85 and 0xA0.
 const overrideRe = /tensor ([^\t\n\f\r ]+) \([^\n]*?\) buffer type overridden to ([^\t\n\f\r ]+)/g
 const offloadedRe = /offloaded (\d+)\/(\d+) layers to GPU/g
 const computeRe = /CUDA0 compute buffer size =[\t\n\f\r ]*([0-9.]+) MiB/g
@@ -25,7 +22,7 @@ const mismatch = (message: string) =>
     message: "The model's placement on this device differs from the plan, so it was stopped: " + message
   })
 
-/** Go's strconv.Atoi / ParseFloat with the error ignored: 0 when it does not parse. */
+/** 0 when it does not parse. */
 const parseNumber = (s: string) => {
   const n = Number(s)
   return Number.isFinite(n) ? n : 0
@@ -132,7 +129,7 @@ export const lastLines = (log: Uint8Array, n: number): string => {
   return toValidUTF8(body.subarray(start))
 }
 
-/** Go's strings.ToValidUTF8(s, "�"). */
+/** Replaces invalid UTF-8 with U+FFFD. */
 export const toValidUTF8 = (b: Uint8Array): string => {
   const out: Array<string> = []
   let valid = 0 // start of the current valid run
@@ -163,7 +160,7 @@ export const toValidUTF8 = (b: Uint8Array): string => {
   return out.join("")
 }
 
-/** The length of the valid UTF-8 sequence at i (Go's utf8.DecodeRune rules), or 0 when invalid. */
+/** The length of the valid UTF-8 sequence at i, or 0 when invalid. */
 const runeSize = (b: Uint8Array, i: number): number => {
   const c0 = b[i]!
   if (c0 < 0x80) return 1
@@ -181,7 +178,7 @@ const runeSize = (b: Uint8Array, i: number): number => {
   return 0
 }
 
-/** Go's %.0f: to the nearest integer, exact ties to even. */
+/** To the nearest integer, exact ties to even. */
 const formatRounded = (x: number): string => {
   const f = Math.floor(x)
   const d = x - f

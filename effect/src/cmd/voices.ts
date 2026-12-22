@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** `voices` (cmd/localbase/voices.go): custom TTS voices. */
+/** `voices`: custom TTS voices. */
 import { Effect } from "effect"
 import { readFileSync, statSync } from "node:fs"
 import { inputf } from "../cli/cli.ts"
@@ -16,7 +16,6 @@ export const CLI_CREATOR = "cli"
 export const describeVoice = (v: voices.Voice): string =>
   `${v.id} | ${v.name} | ${voices.toFixed1(v.durationMs / 1000)} s | created=${v.createdAt} | by=${v.createdBy === undefined || v.createdBy === "" ? "unknown" : v.createdBy}`
 
-/** A voice as Go's struct marshals it. */
 export const voiceJSON = (v: voices.Voice): voices.Voice =>
   struct({
     id: v.id,

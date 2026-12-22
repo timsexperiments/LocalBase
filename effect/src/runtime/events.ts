@@ -1,9 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * The runtime's admission events (internal/runtime/admission_events.go) and how a refusal reaches
- * a client (internal/gateway/httpx/errors.go, the AdmissionError case).
- */
+/** The runtime's admission events and how a failure reaches a client. */
 import { Effect } from "effect"
 import * as ApiError from "../gateway/httpx/errors.ts"
 import { AdmissionError, admissionAttributes } from "../memory/admission.ts"
@@ -26,7 +23,7 @@ import { redactUrl } from "../acquire/profiles.ts"
 import { Group } from "../obs/handler.ts"
 import { fixed1 } from "../obs/read.ts"
 
-/** Each modality's component in reconciler events (TS modalityComponents). */
+/** Each modality's component name in events. */
 export const MODALITY_COMPONENTS: Readonly<Record<string, string>> = {
   llm: "llama-server",
   stt: "whisper-server",
@@ -36,8 +33,8 @@ export const MODALITY_COMPONENTS: Readonly<Record<string, string>> = {
 }
 
 /**
- * TS runtime.memory-admission-rejected: a memory refusal with its diagnostics, then the stage
- * context (none for a start; stage switch-preflight or post-stop with from_model and to_model).
+ * A memory refusal with its figures, then the stage context: none for a start, else stage with
+ * from_model and to_model.
  */
 export const logAdmissionRejected = (
   modality: string,
@@ -119,9 +116,9 @@ export const settleAfterStop = (
       if (r.failure.permanent || Date.now() >= deadline) return yield* r.failure
       yield* Effect.sleep(Math.min(stepMs, deadline - Date.now() + 1))
     }
-  })
+  }).pipe(Effect.withTracerEnabled(false))
 
-/** TS model.switch-rolled-back: a switch undone because memory did not settle, after the refusal. */
+/** A switch undone because memory did not settle. */
 export const logRolledBack = (modality: string, from: string, to: string, reload: boolean, err: AdmissionError) =>
   logAdmissionRejected(modality, err, [
     ["stage", "post-stop"],
@@ -148,12 +145,11 @@ export const logRolledBack = (modality: string, from: string, to: string, reload
 const OUTPUT_URL_RE = /[a-zA-Z][a-zA-Z0-9+.-]*:\/\/[^\s'"<>]+/g
 
 /**
- * Takes credentials, query values and fragments out of URLs in a backend's output (process.go
- * redactOutputURLs): llama-server logs the image URLs requests send.
+ * Removes credentials, query values and fragments from URLs in a backend's output: llama-server logs
+ * the image URLs requests send.
  */
 export const redactOutputURLs = (line: string): string => line.replace(OUTPUT_URL_RE, (u) => redactUrl(u))
 
-/** TS backend.start-failed: a backend that could not start, with the cause. */
 export const logStartFailed = (modality: string, error: string) =>
   Effect.logError("Backend startup failed.").pipe(
     Effect.annotateLogs({
@@ -194,12 +190,7 @@ export const logStopped = (runtime: string, modelId: string, reason: string, fre
   )
 }
 
-/**
- * How a runtime failure reaches a client (internal/gateway/httpx/errors.go RuntimeError): the
- * queue's 429s, an unknown model, a memory emergency, an unload, the install consent, a selection
- * problem, a chosen backend's own start error, placement, memory; anything else is transient, a
- * 503 for the service.
- */
+/** How a runtime failure reaches a client. Anything not listed is transient: a 503 for the service. */
 export const runtimeApiError = (err: unknown, model: string, service = "LLM"): ApiError.ApiError => {
   if (err instanceof ApiError.ApiError) return err
   if (err instanceof QueueFullError) return ApiError.queueFull()

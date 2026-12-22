@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * The user rules both callers apply (internal/auth/user_plans.go): what an invitation says. Changing
+ * The user rules both callers apply: what an invitation says. Changing
  * roles, enabling, disabling and removing someone live in users.ts.
  */
 import type { BrowserAccess } from "./access.ts"

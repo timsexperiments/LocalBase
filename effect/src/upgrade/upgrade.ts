@@ -1,10 +1,9 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * Finding, verifying and installing a release of this binary (internal/upgrade/upgrade.go, DESIGN
- * §33). The check sends nothing about this computer. A release is only installed if a compiled-in
- * key signed its checksums, and nothing is written over the running binary: it is replaced by a
- * rename, and the old file is kept for rollback.
+ * Finding, verifying and installing a release of this binary. The check sends nothing about this
+ * computer. A release is only installed if a compiled-in key signed its checksums, and nothing is
+ * written over the running binary: it is replaced by a rename, and the old file is kept for rollback.
  */
 import releaseKeys from "../../../internal/upgrade/release-keys.json" with { type: "json" }
 import { Config, Data, Duration, Effect, Option, Stream } from "effect"
@@ -21,6 +20,7 @@ import { quoted } from "../termsafe/termsafe.ts"
 import { ArchiveError, extractTarGz, extractZip } from "./archive.ts"
 import { extraKeys } from "./testkey.ts"
 import { errorText } from "../shared/errors.ts"
+import { rfc3339Local } from "../shared/time.ts"
 
 /** The one request the check makes. */
 export const DEFAULT_API = "https://api.github.com/repos/timsexperiments/LocalBase/releases/latest"
@@ -39,7 +39,7 @@ export const MAX_BINARY_BYTES = 512 << 20
 
 // ---- errors -------------------------------------------------------------------------------------
 
-/** Why an upgrade step refused or failed: Go's error text. */
+/** Why an upgrade step refused or failed. */
 export class UpgradeError extends Data.TaggedError("UpgradeError")<{
   readonly message: string
   readonly cause?: unknown
@@ -50,7 +50,7 @@ export class GateError extends Data.TaggedError("GateError")<{}> {
   override get message() {
     if (process.platform === "win32")
       return "signature verification required: this build has no release signing key. Use upgrade --check, then verify and extract the Windows ZIP manually."
-    return "signature verification required: this build has no release signing key, so it cannot verify a release and will not install one. `local-base upgrade --check` still works. To keep the Effect build, run LOCALBASE_VARIANT=effect sh install.sh from a verified release."
+    return "signature verification required: this build has no release signing key, so it cannot verify a release and will not install one. `local-base upgrade --check` still works. To update, install a verified release."
   }
 }
 
@@ -70,7 +70,7 @@ export interface Key {
   readonly revoked?: boolean
 }
 
-/** Embedded at build time, shared with the Go distribution. */
+/** Embedded at build time. */
 export const RELEASE_KEYS: ReadonlyArray<Key> = releaseKeys
 
 /** What this build accepts: RELEASE_KEYS and, only in a build defined with a test key, that key. */
@@ -81,24 +81,12 @@ export const ready = (keys: ReadonlyArray<Key>): boolean => keys.some((k) => k.r
 
 const BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/
 
-/** base64.StdEncoding.DecodeString: the bytes, or undefined for anything it refuses. */
+/** Strict padded base64: the bytes, or undefined. */
 export const decodeBase64 = (s: string): Uint8Array | undefined =>
   BASE64.test(s) ? new Uint8Array(Buffer.from(s, "base64")) : undefined
 
-/** unicode.IsSpace, which strings.Fields splits on. */
-const GO_SPACE = new RegExp(
-  "[" +
-    [0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x20, 0x85, 0xa0, 0x1680, 0x2028, 0x2029, 0x202f, 0x205f, 0x3000]
-      .map((c) => String.fromCharCode(c))
-      .join("") +
-    String.fromCharCode(0x2000) +
-    "-" +
-    String.fromCharCode(0x200a) +
-    "]+"
-)
-
-/** strings.Fields. */
-export const fields = (s: string): Array<string> => s.split(GO_SPACE).filter((f) => f !== "")
+/** The words of a line. */
+export const fields = (s: string): Array<string> => s.split(/\s+/).filter((f) => f !== "")
 
 const SPKI_ED25519 = Buffer.from("302a300506032b6570032100", "hex")
 
@@ -159,7 +147,6 @@ export const assetBinary = (goos: string, goarch: string): string => {
   return t === "" ? "" : "local-base-" + t
 }
 
-/** Unix releases also carry Go binaries. Always stay on the installed implementation. */
 export const assetArchive = (goos: string, goarch: string): string => {
   if (goos === "win32" && goarch === "amd64") return "local-base-windows-x64.zip"
   const target = assetTarget(goos, goarch)
@@ -167,7 +154,7 @@ export const assetArchive = (goos: string, goarch: string): string => {
   return "local-base-effect-" + target + (goos === "darwin" ? ".zip" : ".tar.gz")
 }
 
-/** Go's GOOS and GOARCH of this process. */
+/** This process's platform and architecture, as release assets name them. */
 export const thisPlatform = (): { readonly goos: string; readonly goarch: string } => ({
   goos: process.platform,
   goarch: process.arch === "x64" ? "amd64" : process.arch
@@ -200,19 +187,13 @@ export const defaultSource = Effect.gen(function* () {
   } satisfies Source
 })
 
-/** Go's validUserinfo: the characters url.Parse accepts before the '@'. */
+/** The characters a URL may have before the '@'. */
 const validUserinfo = (s: string): boolean => /^[A-Za-z0-9\-._:~!$&'()*+,;=%@]*$/.test(s)
 
-/**
- * The ASCII characters url.Parse accepts in a host (shouldEscape in encodeHost mode). Anything else,
- * a backslash in particular, Go refuses while WHATWG's URL quietly reads it as something else.
- */
+/** Rejects ASCII that a host may not hold, such as a backslash, which URL parsers read as something else. */
 const validHost = (s: string): boolean => /^[^\x00-\x7f]*$/.test(s.replace(/[A-Za-z0-9\-._~!$&'()*+,;=:[\]<>"%]/g, ""))
 
-/**
- * The scheme and host of a URL as Go's url.Parse reads them, or undefined when Go would refuse it or
- * it has no host. Go refuses control characters anywhere and invalid userinfo or host characters.
- */
+/** The scheme and host as written, or undefined for a URL with control characters, bad userinfo or no host. */
 const schemeAndHost = (raw: string): { readonly scheme: string; readonly host: string } | undefined => {
   if (/[\x00-\x1f\x7f]/.test(raw)) return undefined
   const m = /^([A-Za-z][A-Za-z0-9+.-]*):\/\/([^/?#]*)/.exec(raw)
@@ -225,7 +206,7 @@ const schemeAndHost = (raw: string): { readonly scheme: string; readonly host: s
   return { scheme: (m[1] ?? "").toLowerCase(), host }
 }
 
-/** url.URL.Hostname: the host without its port or IPv6 brackets. */
+/** The host without its port or IPv6 brackets. */
 const hostnameOf = (host: string): string => {
   if (host.startsWith("[")) {
     const end = host.indexOf("]")
@@ -235,7 +216,6 @@ const hostnameOf = (host: string): string => {
   return colon < 0 ? host : host.slice(0, colon)
 }
 
-/** Go's decision for a scheme and a url.URL.Hostname. */
 const allowedHost = (scheme: string, hostname: string): boolean => {
   if (scheme === "https") return true
   if (scheme !== "http") return false
@@ -245,8 +225,8 @@ const allowedHost = (scheme: string, hostname: string): boolean => {
 }
 
 /**
- * HTTPS, or plain HTTP only to this computer. Go's reading of raw must allow it, and so must the URL
- * that is actually fetched (WHATWG's reading), so the two can never disagree about where it goes.
+ * HTTPS, or plain HTTP only to this computer. The URL as written and the URL as fetched must both
+ * allow it, so the two can never disagree about where it goes.
  */
 export const allowedURL = (raw: string): boolean => {
   const u = schemeAndHost(raw)
@@ -266,8 +246,8 @@ const MAX_REDIRECTS = 5
 const agents = makeAgents()
 
 /**
- * The upgrade's client (Go's NewClient): the environment's proxy, no compression asked for (when
- * direct), and redirects followed only to HTTPS or this computer, at most four.
+ * The upgrade's client: the environment's proxy, no compression asked for (when direct), and
+ * redirects followed only to HTTPS or this computer, at most four.
  */
 export const makeFetch = (): Fetch => async (raw, init) => {
   let u = new URL(raw)
@@ -295,7 +275,7 @@ export const makeFetch = (): Fetch => async (raw, init) => {
 
 const fetchOf = (s: Source): Fetch => s.fetch ?? makeFetch()
 
-/** A request's failure as Go's client words it: `Get "<url>": <reason>`. */
+/** A request's failure: `Get "<url>": <reason>`. */
 const requestError = (url: string, e: unknown): string =>
   e instanceof UrlError ? e.message : `Get ${quoted(url)}: ${errorText(e)}`
 
@@ -311,20 +291,8 @@ export interface Latest {
 export class RateLimited extends Data.TaggedError("RateLimited")<{ readonly reset: Date | undefined }> {
   override get message() {
     if (this.reset === undefined) return "GitHub's rate limit was reached. Try again later"
-    return "GitHub's rate limit was reached. It resets at " + rfc1123Local(this.reset)
+    return "GitHub's rate limit was reached. It resets at " + rfc3339Local(this.reset.getTime())
   }
-}
-
-const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
-const two = (n: number) => String(n).padStart(2, "0")
-
-/** time.Time.Local().Format(time.RFC1123): "Mon, 02 Jan 2006 15:04:05 MST". */
-export const rfc1123Local = (d: Date): string => {
-  const zone =
-    new Intl.DateTimeFormat("en-US", { timeZoneName: "short" }).formatToParts(d).find((p) => p.type === "timeZoneName")
-      ?.value ?? "UTC"
-  return `${DAYS[d.getDay()]}, ${two(d.getDate())} ${MONTHS[d.getMonth()]} ${d.getFullYear()} ${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())} ${zone}`
 }
 
 const releaseCodec = J.struct<{ readonly tag_name: string; readonly html_url: string }>("", "struct {...}", {
@@ -380,7 +348,6 @@ export const latest = Effect.fn("upgrade.latest")(function* (s: Source, etag: st
         if (res.status !== 200) return fail(`GitHub answered HTTP ${res.status}`)
         const chunks: Array<Uint8Array> = []
         await readLimited(res, 4 << 20, (c) => chunks.push(c))
-        // Go's Decoder reads the first value of what it was given, up to 4 MiB.
         const body = J.decode(Buffer.concat(chunks), releaseCodec)
         if (body.err !== undefined) return fail("GitHub's answer could not be read")
         return {
@@ -398,7 +365,7 @@ export const latest = Effect.fn("upgrade.latest")(function* (s: Source, etag: st
     Effect.timeoutOrElse({
       duration: CHECK_TIMEOUT,
       orElse: () =>
-        Effect.succeed(fail(`could not reach GitHub: ${requestError(s.api, new Error("context deadline exceeded"))}`))
+        Effect.succeed(fail(`could not reach GitHub: ${requestError(s.api, new Error("it took too long"))}`))
     })
   )
   const r = yield* answer
@@ -411,7 +378,7 @@ const lastSegment = (raw: string): string => {
   return path.slice(path.lastIndexOf("/") + 1)
 }
 
-/** Downloads raw into sink, refusing more than limit bytes (Go's Source.fetch). */
+/** Downloads raw into sink, refusing more than limit bytes. */
 const fetchInto = (s: Source, raw: string, limit: number, sink: (chunk: Uint8Array) => void) =>
   Effect.gen(function* () {
     if (!allowedURL(raw)) return yield* fail(`refused to download from ${quoted(raw)}: it must be HTTPS`)
@@ -451,7 +418,7 @@ const TAG_RE = /^v(\d+)\.(\d+)\.(\d+)$/
 const VERSION_RE = /^(\d+)\.(\d+)\.(\d+)$/
 const MAX_INT = 2n ** 63n - 1n
 
-/** The three numbers, as strconv.Atoi takes them (an int64 on the 64-bit platforms released). */
+/** The three numbers, each within an int64. */
 const parts = (re: RegExp, s: string): [bigint, bigint, bigint] | undefined => {
   const m = re.exec(s)
   if (m === null) return undefined
@@ -515,12 +482,12 @@ export interface Candidate {
 /** Deletes a candidate's working directory. */
 export const removeCandidate = (c: Candidate): void => removeQuietly(c.dir)
 
-/** Go's os.RemoveAll with its error dropped: cleanup never replaces the outcome it follows. */
+/** Cleanup never replaces the outcome it follows. */
 const removeQuietly = (path: string): void => {
   try {
     fs.rmSync(path, { recursive: true, force: true })
   } catch {
-    // Best effort, as in Go.
+    // Best effort.
   }
 }
 
@@ -608,7 +575,7 @@ export const prepare = <R>(s: Source, o: PrepareOptions<R>) =>
         catch: (e) => fail(errorText(e), e)
       })
       const h = createHash("sha256")
-      // As in Go, a close error counts only when the download itself went well.
+      // A close error counts only when the download itself went well.
       let closeErr: unknown
       yield* fetchInto(s, base + archive, MAX_ARCHIVE_BYTES, (c) => {
         h.update(c)
@@ -654,12 +621,6 @@ export interface Ops<R = never> {
   /** Restarts through the binary at the installed path, and waits for readiness. */
   readonly start?: Effect.Effect<void, unknown, R>
   readonly smoke?: Effect.Effect<void, unknown, R>
-  /**
-   * Runs once a rollback has the previous version in place and started, before smoke. Not if the
-   * gateway couldn't be stopped, the swap failed, or the previous version didn't start and this
-   * one came back.
-   */
-  readonly onPrevious?: Effect.Effect<void, unknown, R>
 }
 
 /** An op's outcome: undefined, or what it failed with. */
@@ -872,8 +833,6 @@ export const rollback = <R>(binary: string, ops: Ops<R>) =>
       }
       return yield* fail(`the previous version did not start, so this version is back: ${errorText(started)}`, started)
     }
-    const previous = yield* call(ops.onPrevious)
-    if (previous !== undefined) return yield* fail(errorText(previous), previous)
     const smoked = yield* call(ops.smoke)
     if (smoked !== undefined) return yield* fail(errorText(smoked), smoked)
   }).pipe(Effect.withSpan("upgrade.rollback"))

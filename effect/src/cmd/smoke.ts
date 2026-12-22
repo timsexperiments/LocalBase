@@ -1,14 +1,15 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * `smoke` (cmd/localbase/smoke.go): checks that the running gateway serves real inference (#356,
+ * `smoke`: checks that the running gateway serves real inference (#356,
  * #360): health, then a 4-token chat or one decision question with a temporary key that is deleted
  * afterwards, and optionally a switch to another LLM and back.
  */
 import { Data, Effect } from "effect"
 import { isDecision } from "../catalog/spec.ts"
 import { type Ctx, inputf } from "../cli/cli.ts"
-import { errorText, findError } from "../cli/printable.ts"
+import { findError } from "../cli/printable.ts"
+import { errorText } from "../shared/errors.ts"
 import { makeFetch } from "../localhttp/localhttp.ts"
 import { struct } from "../obs/json.ts"
 import { healthURL } from "../root/lock.ts"
@@ -26,10 +27,7 @@ export class SmokeFailure extends Data.TaggedError("SmokeFailure")<{ readonly ms
 
 const failf = (msg: string) => Effect.fail(new SmokeFailure({ msg }))
 
-/**
- * Go's %g of a number of seconds: the shortest digits, with an exponent (at least two digits) when it
- * is below -4 or at least 6, as in `1e+06`.
- */
+/** A number of seconds in its shortest form. */
 export const goG = (n: number): string => {
   if (Number.isNaN(n)) return "NaN"
   if (!Number.isFinite(n)) return n > 0 ? "+Inf" : "-Inf"
@@ -53,7 +51,7 @@ const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object
 /** Why a request was refused: its error message and code, or the start of its body. */
 export const errorReason = (status: number, body: string): string => {
   let msg = body.trim()
-  // Go cuts the body at 300 bytes, which can split a character: that shows as U+FFFD.
+  // The cut can split a character, which shows as U+FFFD.
   const bytes = new TextEncoder().encode(msg)
   if (bytes.length > 300) msg = new TextDecoder().decode(bytes.subarray(0, 300))
   try {

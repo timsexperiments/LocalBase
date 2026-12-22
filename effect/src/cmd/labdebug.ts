@@ -1,26 +1,12 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * The reliability lab's view inside a gateway (cmd/localbase/lab_debug.go, test/lab): when
- * LOCALBASE_LAB_DEBUG_ADDR is set, this process serves its open file, heap and object counts on that
- * address, for leak checks. Go builds this only with the localbase_lab tag; here, as the lab host file
- * is, it is honoured outside release builds and never in one. Because that is more builds than Go's
- * (any unstamped one, `bun src/main.ts` included), it listens only on a loopback address (the lab
- * uses 127.0.0.1): an address on another interface, or none (":port"), is refused.
- *
- * Go's goroutine count is the number of live fibers here: main.ts installs liveFibers as the
- * program's Supervisor when the listener starts, so every fiber the command forks (a request's
- * handler among them, held while its body arrives) is counted from its start to its end, as a
- * goroutine is. Go's thread and GC counts have no Bun equivalent and are 0, and Go's pprof handlers
- * are not served: the lab reads only /debug/stats for its checks.
- */
 import { heapStats } from "bun:jsc"
 import type { Supervisor } from "effect"
 import { readdirSync } from "node:fs"
 
 export const LAB_DEBUG_ENV = "LOCALBASE_LAB_DEBUG_ADDR"
 
-/** The open descriptors, as Go counts /dev/fd's names; -1 where it can't be read. */
+/** Open descriptors, or -1 where they can't be read. */
 const openFiles = (): number => {
   try {
     return readdirSync("/dev/fd").length
@@ -43,7 +29,7 @@ export const liveFibers: Supervisor.Supervisor = {
   onUnblock: () => {}
 }
 
-/** /debug/stats, in Go's keys: the lab decodes them into its Stats. */
+/** /debug/stats. */
 export const labStats = (): Record<string, number> => {
   const heap = heapStats()
   return {
@@ -58,7 +44,7 @@ export const labStats = (): Record<string, number> => {
   }
 }
 
-/** Go's address forms: "host:port" or ":port" (every interface). */
+/** "host:port", or ":port" for every interface. */
 const splitAddr = (addr: string): { hostname: string; port: number } | undefined => {
   const i = addr.lastIndexOf(":")
   if (i < 0) return undefined
@@ -78,10 +64,7 @@ export interface LabDebug {
   readonly stop: () => void
 }
 
-/**
- * Starts the listener when addr is set, outside a release build. It never keeps the process alive, and
- * a listener that can't start says so on stderr, as Go's does, and the command carries on.
- */
+/** A listener that can't start says so on stderr, and the command carries on. */
 export const startLabDebug = (
   addr: string | undefined,
   release: boolean,

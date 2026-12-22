@@ -1,20 +1,19 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * The names a root keeps, and the points of the root module a test reaches into
- * (internal/root/files.go).
+ * The names a root keeps, and the points of the root module a test reaches into.
  */
 import * as fs from "node:fs"
 
 /** The marker that makes a directory a LocalBase root. */
 export const MARKER_NAME = ".localbase-root.json"
 
-/** Left in a root by a restore that did not finish (DESIGN §34.5). */
+/** Left in a root by a restore that did not finish. */
 export const RESTORE_JOURNAL_NAME = ".restore-journal.json"
 
 /** The points a test reaches into. `{}` is how the module runs. */
 export interface Options {
-  /** How a written marker is synced; safefile's fullSync (Go's (*os.File).Sync) by default. Throws on failure. */
+  /** How a written marker is synced; safefile's fullSync by default. Throws on failure. */
   readonly sync?: (fd: number, path: string) => void
   /** This user's id; process.getuid by default. */
   readonly uid?: () => number

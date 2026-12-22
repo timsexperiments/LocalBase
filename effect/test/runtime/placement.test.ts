@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// internal/runtime placement_test.go and one_figure_test.go: a load's CPU/GPU placement, its check
-// against the backend's startup lines, the gpu:0 pool, and one memory figure for a CPU load.
+// A load's CPU/GPU placement, its check against the backend's startup lines, the gpu:0 pool, and one
+// // memory figure for a CPU load.
 import { expect, test } from "bun:test"
 import { Effect, Result } from "effect"
 import { join } from "node:path"
@@ -69,7 +69,7 @@ const failureOf = async (m: LLM, id: string) => {
   return r.failure
 }
 
-test("TestPlacementAutoOffloadsExperts", async () => {
+test("placement auto offloads experts", async () => {
   const { m, stub } = await newPlacedLLM()
   ;(await run(m.acquire(MODEL_A))).release()
   const plan = m.running().plan!
@@ -89,7 +89,7 @@ for (const [env, val] of [
   ["FAKE_PLACEMENT_BUG", "cuda0"],
   ["FAKE_COMPUTE_MIB", "900"]
 ] as const) {
-  test(`TestPlacementMismatchFailsClosed/${env}`, async () => {
+  test(`placement mismatch fails closed: ${env}`, async () => {
     await withEnv({ [env]: val }, async () => {
       const { m } = await newPlacedLLM()
       const err = await failureOf(m, MODEL_A)
@@ -99,7 +99,7 @@ for (const [env, val] of [
   }, 30_000)
 }
 
-test("TestPlacementGPUOnlyNeverFallsBack", async () => {
+test("placement GPU only never falls back", async () => {
   const { m, stub } = await newPlacedLLM()
   stub.req = { mode: GPU }
   const err = await failureOf(m, MODEL_A)
@@ -107,7 +107,7 @@ test("TestPlacementGPUOnlyNeverFallsBack", async () => {
   expect(m.running().modelId).toBe("")
 }, 30_000)
 
-test("TestPlacementGPUPool", async () => {
+test("placement GPU pool", async () => {
   {
     const { m, stub } = await newPlacedLLM()
     const free = stub.free
@@ -160,7 +160,7 @@ const cpuLLM = async (host: HostProvider) => {
 
 const preview = (m: LLM) => run(Effect.result(m.previewPlacement(MODEL_B, { mode: AUTO })))
 
-test("TestCPUPlanReportsTheAdmissionFigure", async () => {
+test("CPU plan reports the admission figure", async () => {
   const m = await cpuLLM(cpuHost(60))
   const r = await preview(m)
   if (Result.isFailure(r)) throw r.failure
@@ -172,18 +172,18 @@ test("TestCPUPlanReportsTheAdmissionFigure", async () => {
   expect(p?.note).toContain(gb)
 }, 30_000)
 
-test("TestCPUPlanRefusalNamesTheReserve", async () => {
+test("CPU plan refusal names the reserve", async () => {
   const m = await cpuLLM(cpuHost(9))
   const r = await preview(m)
   expect(Result.isFailure(r) && r.failure.message).toContain("after keeping 8.0 GB for your computer")
 }, 30_000)
 
-test("TestCPUPlanCountsWhatAdmissionCounts", async () => {
+test("CPU plan counts what admission counts", async () => {
   const m = await cpuLLM(cpuHost(8 + 3 + 0.5))
   expect(Result.isFailure(await preview(m))).toBe(true)
 }, 30_000)
 
-test("TestNextLoadBytesIsAdmissionsFigure", async () => {
+test("the next load size is admission's figure", async () => {
   const m = await cpuLLM(cpuHost(60))
   const need = await Effect.runPromise(m.nextLoadBytes(MODEL_B))
   const r = await preview(m)
@@ -192,13 +192,13 @@ test("TestNextLoadBytesIsAdmissionsFigure", async () => {
   expect(need).toBe(want)
 }, 30_000)
 
-test("TestCPUPlanOnASmallComputerIsTooLarge", async () => {
+test("CPU plan on a small computer is too large", async () => {
   const m = await cpuLLM(cpuHost(9, 10))
   const r = await preview(m)
   expect(Result.isFailure(r) && r.failure instanceof PlacementError && r.failure.code).toBe("model_too_large")
 }, 30_000)
 
-test("TestCPUOnlyScalingReachesThePlan", async () => {
+test("CPU only scaling reaches the plan", async () => {
   const m = await cpuLLM(cpuHost(15))
   m.d.memoryGB = 16
   m.setConfig({ ...emptyConfig(), host: "127.0.0.1", port: 1, ctxSize: 131072, ctxMode: "auto", parallel: "auto" })

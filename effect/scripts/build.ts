@@ -31,8 +31,6 @@ if (candidate) {
   if (run(["git", "status", "--porcelain"])) throw new Error("Candidate builds require a clean checkout")
   commit = run(["git", "rev-parse", "HEAD"])
   const date = run(["git", "show", "-s", "--format=%cI", "HEAD"])
-  const sourceVersion = run(["bash", "../scripts/build.sh", "--version"])
-  if (sourceVersion !== Version) throw new Error("Go and Effect versions differ")
   for (const [key, value] of Object.entries({ VERSION: Version, COMMIT: commit, DATE: date })) {
     flags.push("--define", `LOCALBASE_BUILD_${key}=${JSON.stringify(value)}`)
   }
@@ -49,7 +47,7 @@ if (matrix) {
   console.log(identity)
   if (candidate) {
     const { data } = JSON.parse(identity)
-    if (data.commit !== commit || data.version !== Version || data.modified || data.date === "unknown") {
+    if (data.commit !== commit || data.version !== Version || data.date === "unknown") {
       throw new Error("Compiled binary failed its version check")
     }
     const hash = createHash("sha256")

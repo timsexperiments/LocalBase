@@ -1,9 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * internal/runtime plan_test.go (TestPlanMatchesTypeScript against testdata/llm-plans.json) and
- * plan_args_test.go, TestGeometryMatchesTypeScript (with LOCALBASE_TEST_MODELS_DIR), plus ports_test.go and the hooks' zero values (test_hooks_test.go).
- */
+/** LOCALBASE_TEST_MODELS_DIR adds geometry checks against real model files. */
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
 import { readFileSync } from "node:fs"
@@ -15,7 +12,6 @@ import { CPU, type Plan as Placement, UNIFIED, AUTO } from "../../src/placement/
 import { emptyConfig } from "../../src/store/config.ts"
 import { backendHost, type LLMPlan, planArgs, planLLM } from "../../src/runtime/plan.ts"
 import { MEDIA_DEFAULT_PORTS, portInBlock } from "../../src/runtime/ports.ts"
-import { REPO } from "../fixture.ts"
 
 interface GoldenCase {
   readonly modelId: string
@@ -38,13 +34,13 @@ interface GoldenCase {
   readonly budget: unknown
 }
 
-const golden = JSON.parse(readFileSync(join(REPO, "internal/runtime/testdata/llm-plans.json"), "utf8")) as {
+const recorded = JSON.parse(readFileSync(join(import.meta.dir, "testdata/llm-plans.json"), "utf8")) as {
   readonly platform: string
   readonly cases: ReadonlyArray<GoldenCase>
 }
 const catalog = Effect.runSync(loadWithFormer())
 
-/** The golden's TS geometry as a Geometry (tsGeometry.toGo). */
+/** A recorded geometry as a Geometry. */
 const toGeometry = (g: GoldenCase["geometry"]): Geometry | undefined =>
   g === null
     ? undefined
@@ -64,8 +60,8 @@ const toGeometry = (g: GoldenCase["geometry"]): Geometry | undefined =>
         decisionType: g.decisionType
       }
 
-describe("TestPlanMatchesTypeScript", () => {
-  for (const c of golden.cases) {
+describe("launch plans match the recorded ones", () => {
+  for (const c of recorded.cases) {
     test(`${c.modelId}/${c.config.ctxSize}-${c.config.ctxMode}-${c.config.parallel}/${c.memoryGb}GB`, () => {
       const cfg = {
         ...emptyConfig(),
@@ -90,18 +86,17 @@ describe("TestPlanMatchesTypeScript", () => {
       if (p instanceof Error) throw p
       expect([p.ctxSize, p.parallel.slots, p.kvType]).toEqual([c.ctxSize, c.slots, c.kvType])
       expect<unknown>(p.demand).toEqual(c.demand)
-      expect(planArgs(p, golden.platform === "darwin-arm64")).toEqual([...c.args])
+      expect(planArgs(p, recorded.platform === "darwin-arm64")).toEqual([...c.args])
       expect<unknown>(p.budget).toEqual(c.budget)
     })
   }
 })
 
-// TestGeometryMatchesTypeScript: reads the GGUF headers the golden generator read
-// (LOCALBASE_TEST_MODELS_DIR, read only). Skipped without it, as in Go.
+// Reads the GGUF headers the recorded geometry came from (LOCALBASE_TEST_MODELS_DIR, read only).
 const modelsDir = process.env.LOCALBASE_TEST_MODELS_DIR ?? ""
-test.skipIf(modelsDir === "")("TestGeometryMatchesTypeScript", () => {
+test.skipIf(modelsDir === "")("model geometry read from GGUF headers matches the recorded geometry", () => {
   const seen = new Set<string>()
-  for (const c of golden.cases) {
+  for (const c of recorded.cases) {
     if (seen.has(c.modelId) || c.geometry === null) continue
     seen.add(c.modelId)
     const file = primary(catalog.byId(c.modelId)!)!.filename
@@ -142,13 +137,13 @@ const placement = (p: Partial<Placement>): Placement => ({
   ...p
 })
 
-test("TestAutomaticPlacementOnAMacAddsNoLogLevel", () => {
+test("automatic placement on a mac adds no log level", () => {
   const a = planArgs(basePlan(placement({ totalLayers: 29, gpuLayers: 29 })), true)
   expect(a).not.toContain("-lv")
   expect(a).toContain("--embeddings")
 })
 
-test("TestMacCPUPlacementOmitsEmbeddings", () => {
+test("mac CPU placement omits embeddings", () => {
   const p = basePlan(placement({ mode: CPU, gpuLayers: 0, args: ["-ngl", "0"] }))
   expect(planArgs(p, true)).not.toContain("--embeddings")
   expect(planArgs(p, false)).toContain("--embeddings")
@@ -165,11 +160,11 @@ test("BackendHost keeps backends on loopback", () => {
   expect(backendHost("192.168.1.2")).toBe("127.0.0.1")
 })
 
-test("TestPortInBlock", () => {
+test("a port belongs to its block", () => {
   expect(portInBlock(0, "stt", 8081)).toBe(8081)
   ;["llm", "stt", "tts", "image", "video"].forEach((name, i) => expect(portInBlock(30000, name, 8081)).toBe(30000 + i))
 })
 
-test("TestMediaDefaultPorts", () => {
+test("media default ports", () => {
   expect(MEDIA_DEFAULT_PORTS).toEqual({ tts: 8092, image: 8090, video: 8091 })
 })

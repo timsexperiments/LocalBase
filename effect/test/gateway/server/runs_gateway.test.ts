@@ -1,19 +1,15 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * The parts of runs_test.go and errors_test.go that need a whole gateway over the fake backend: a
- * chat client that leaves cancels upstream, a run outlives its readers, the run routes through
- * /app/api, and memory refusals that can never pass (422) or can later (503), direct and detached.
- */
+/** Detached runs through a whole gateway over the fake backend. */
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
 import * as fs from "node:fs"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { allowedUIRoute } from "../../../src/gateway/table.ts"
 import { GIB } from "../../../src/memory/estimate.ts"
 import type { HostProvider } from "../../../src/memory/host.ts"
 import { CHAT_MODEL, chatBody, type Gateway, newGateway, waitFor } from "../gatewaytest.ts"
+import { tempDir, removeDir } from "../../fixture.ts"
 
 type Json = Record<string, unknown>
 
@@ -59,7 +55,7 @@ const runClient = (g: Gateway) => {
 }
 
 const withCancelLog = async (f: (path: string) => Promise<void>) => {
-  const dir = fs.mkdtempSync(join(tmpdir(), "lb-cancel-"))
+  const dir = tempDir("lb-cancel-")
   const path = join(dir, "cancel.log")
   const before = process.env["FAKE_CANCEL_LOG"]
   process.env["FAKE_CANCEL_LOG"] = path
@@ -68,7 +64,7 @@ const withCancelLog = async (f: (path: string) => Promise<void>) => {
   } finally {
     if (before === undefined) delete process.env["FAKE_CANCEL_LOG"]
     else process.env["FAKE_CANCEL_LOG"] = before
-    fs.rmSync(dir, { recursive: true, force: true })
+    removeDir(dir)
   }
 }
 

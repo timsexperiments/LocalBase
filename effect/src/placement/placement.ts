@@ -1,16 +1,12 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * Where an LLM's tensors live, GPU or host memory, so that it fits
- * (internal/placement, DESIGN §20). It is capacity placement, not a speed
- * choice. The planner is pure: it reads the GGUF tensor table and the launch
- * geometry, never the weights.
- */
+/** CPU/GPU placement. It is capacity placement, not a speed optimizer. */
 import { Data, Effect } from "effect"
 import { statSync } from "node:fs"
 import { GgufError, pathError, readTensorTableSync } from "../gguf/gguf.ts"
+import { quoted } from "../termsafe/termsafe.ts"
 
-/** Modes (DESIGN §20.1). */
+/** Modes. */
 export const AUTO = "auto"
 export const GPU = "gpu"
 export const CPU = "cpu"
@@ -69,14 +65,14 @@ export interface Device {
   readonly gpuLayers?: boolean
 }
 
-/** The stored choice; its JSON form is Go's (`mode`, `cpuMoeLayers`, `gpuLayers`). */
+/** The stored choice. */
 export interface Request {
   readonly mode: string
   readonly cpuMoeLayers?: number
   readonly gpuLayers?: number
 }
 
-/** The resolved split. Property names are Go's JSON names; `args` and `hostExperts` are not serialized. */
+/** The resolved split. `args` and `hostExperts` are not serialized. */
 export interface Plan {
   mode: string
   platform: string
@@ -99,7 +95,7 @@ export interface Plan {
   hostExperts: Array<string>
 }
 
-/** A plan as Go's encoding/json writes it: the same keys in the same order. */
+/** The wire form of a plan. */
 export const planJSON = (p: Plan) => ({
   mode: p.mode,
   platform: p.platform,
@@ -128,42 +124,6 @@ export class PlacementError extends Data.TaggedError("PlacementError")<{
 }> {}
 
 const unsupported = (message: string) => new PlacementError({ code: "placement_unsupported", message })
-
-// Go's unicode.IsPrint: letters, marks, numbers, punctuation, symbols and the ASCII space.
-const printable = /^[\p{L}\p{M}\p{N}\p{P}\p{S} ]$/u
-const controlEscapes: Readonly<Record<string, string>> = {
-  "\x07": "\\a",
-  "\b": "\\b",
-  "\f": "\\f",
-  "\n": "\\n",
-  "\r": "\\r",
-  "\t": "\\t",
-  "\v": "\\v"
-}
-const hex = (n: number, width: number) => n.toString(16).padStart(width, "0")
-
-/**
- * Go's %q (strconv.Quote) for the strings it quotes here. A lone surrogate is
- * U+FFFD, as Go's JSON decoding would have made it.
- */
-export const quote = (s: string): string => {
-  let out = '"'
-  for (const ch of s) {
-    let r = ch.codePointAt(0)!
-    let c = ch
-    if (r >= 0xd800 && r <= 0xdfff) {
-      r = 0xfffd
-      c = "\ufffd"
-    }
-    if (c === '"' || c === "\\") out += "\\" + c
-    else if (printable.test(c)) out += c
-    else if (controlEscapes[c] !== undefined) out += controlEscapes[c]
-    else if (r < 0x20 || r === 0x7f) out += "\\x" + hex(r, 2)
-    else if (r < 0x10000) out += "\\u" + hex(r, 4)
-    else out += "\\U" + hex(r, 8)
-  }
-  return out + '"'
-}
 
 // --- tensor sizes ----------------------------------------------------------------
 
@@ -218,32 +178,13 @@ export const tensorBytes = (t: Tensor): [number, boolean] => {
 export const expertRe = /^blk\.(\d+)\.ffn_(up|down|gate|gate_up)_(ch|)exps/
 const layerRe = /^blk\.(\d+)\./
 
-/**
- * A layer number from a tensor name. Numbers past 2^53 are bigints, so that
- * each stays its own layer as Go's int does; no real model has one.
- */
-export type Layer = number | bigint
-
 /** A model's expert tensors by layer. */
 export interface ExpertSet {
   tensors: number
   /** layer → expert bytes */
-  readonly byLayer: Map<Layer, number>
+  readonly byLayer: Map<number, number>
   /** layer → expert tensor names */
-  readonly names: Map<Layer, Array<string>>
-}
-
-const MAX_INT64 = 2n ** 63n - 1n
-const MAX_SAFE = BigInt(Number.MAX_SAFE_INTEGER)
-
-/**
- * Go's strconv.Atoi on a run of digits with the error ignored: exact up to
- * int64, math.MaxInt64 when it overflows.
- */
-export const atoi = (s: string): Layer => {
-  const n = BigInt(s)
-  const c = n > MAX_INT64 ? MAX_INT64 : n
-  return c <= MAX_SAFE ? Number(c) : c
+  readonly names: Map<number, Array<string>>
 }
 
 /** The tensors --n-cpu-moe keeps on the host. */
@@ -252,7 +193,7 @@ export const experts = (ts: ReadonlyArray<Tensor>): ExpertSet => {
   for (const t of ts) {
     const m = expertRe.exec(t.name)
     if (m === null) continue
-    const l = atoi(m[1]!)
+    const l = Number(m[1])
     const [b] = tensorBytes(t)
     e.tensors++
     e.byLayer.set(l, (e.byLayer.get(l) ?? 0) + b)
@@ -284,8 +225,8 @@ const measure = (m: Model): Sizes => {
     if (!ok) s.unknownType = true
     const mm = layerRe.exec(t.name)
     if (mm !== null) {
-      const l = atoi(mm[1]!)
-      if (typeof l === "number" && l < m.layers) s.layer[l]! += b
+      const l = Number(mm[1])
+      if (l < m.layers) s.layer[l]! += b
     } else if (t.name.startsWith("output.")) {
       s.output += b
     }
@@ -346,7 +287,7 @@ const fits = (sp: Split, d: Device) => {
 export const resolve = (m: Model, kv: number, d: Device, r: Request): Plan | PlacementError => {
   const mode = r.mode === "" ? AUTO : r.mode
   if (mode !== AUTO && mode !== GPU && mode !== CPU && mode !== CUSTOM) {
-    return unsupported(`Unknown placement mode ${quote(mode)}. Use auto, gpu, cpu or custom.`)
+    return unsupported(`Unknown placement mode ${quoted(mode)}. Use auto, gpu, cpu or custom.`)
   }
   const gpuCount = d.gpuCount ?? 0
   if (gpuCount > 1) {
@@ -495,10 +436,7 @@ export const resolve = (m: Model, kv: number, d: Device, r: Request): Plan | Pla
   return p
 }
 
-/**
- * Go's strconv.FormatFloat(b/2^30, 'f', 1) + " GB": one decimal, ties to
- * even, computed on integers so it matches Go exactly.
- */
+/** Bytes as "N.N GB", ties to even, computed on integers so it is exact. */
 export const gib = (bytes: number): string => {
   const sign = bytes < 0 ? "-" : ""
   const b = Math.abs(bytes) * 10

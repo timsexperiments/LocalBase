@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// internal/runtime admission_events_test.go (TestLLMSwitchRejectedEvents), stop_events_test.go and
-// gate_install_test.go (the LLM half): what the LLM manager logs, and when it asks a gate to install.
+// What the LLM manager logs, and when it asks a gate to install.
 import { expect, test } from "bun:test"
 import { Effect, Result } from "effect"
 import { AdmissionError } from "../../src/memory/admission.ts"
@@ -13,7 +12,7 @@ import type { Gate } from "../../src/runtime/target.ts"
 import { capture, checkRejected } from "./logs.ts"
 import { controller, MODEL_A, MODEL_B, newTestLLM, run, sleep, StepHost } from "./llmtest.ts"
 
-test("TestLLMSwitchRejectedEvents", async () => {
+test("a rejected LLM switch is logged", async () => {
   const host = new StepHost(50)
   const logs = capture()
   const { m } = await newTestLLM(controller(host), { hooks: { settleMs: 300, settleStepMs: 20 } }, logs.layer)
@@ -38,7 +37,7 @@ test("TestLLMSwitchRejectedEvents", async () => {
   expect(got[2]!.attrs["reload"]).toBe(true)
 }, 60_000)
 
-test("TestStopEvents", async () => {
+test("stop events", async () => {
   const logs = capture()
   const { m } = await newTestLLM(controller(new StepHost(50)), {}, logs.layer)
   const acquire = async (id: string) => (await run(m.acquire(id))).release()
@@ -66,7 +65,7 @@ test("TestStopEvents", async () => {
   ])
 }, 60_000)
 
-test("TestAdmissionRejectionNamesPoolWithNVIDIA", async () => {
+test("admission rejection names pool with NVIDIA", async () => {
   const host = new StepHost(1)
   const mem = new Controller({
     host,
@@ -87,7 +86,7 @@ test("TestAdmissionRejectionNamesPoolWithNVIDIA", async () => {
   }
 }, 30_000)
 
-test("TestOnlyALaunchAsksTheGateToInstall (llm)", async () => {
+test("only a launch asks the gate to install (llm)", async () => {
   const { m } = await newTestLLM(controller(new StepHost(50)))
   m.setPlacementSource({
     request: () => Effect.succeed({ mode: AUTO }),

@@ -131,7 +131,7 @@ License: AGPL-3.0-or-later · Source: https://github.com/timsexperiments/LocalBa
 
 $ models add-definition <tmp>/not.json
 exit 2
-Error: not a model definition: invalid character 'n' looking for beginning of object key string
+Error: not a model definition: not valid JSON: JSON Parse error: Expected '}'
 Add a model definition exported by models export
 
 USAGE local-base models add-definition [OPTIONS] <file.json>

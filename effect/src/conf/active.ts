@@ -1,12 +1,11 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * Recording which model is active (internal/conf/active.go).
- */
-import { Effect } from "effect"
+/** Changing the saved configuration of a root. */
+import { Effect, Result } from "effect"
 import type { SqlClient } from "effect/sql"
 import { withOperation } from "../lease/lease.ts"
 import { cloneConfig, type Config, loadConfig, saveConfig } from "../store/config.ts"
+import { InvalidError, validateRow } from "./conf.ts"
 
 /**
  * The configuration a running gateway uses. It can differ from the saved one, by the environment and
@@ -18,10 +17,40 @@ export interface RunningConfig {
 }
 
 /**
- * Makes a model the active one of its kind. The saved configuration is read under the root's lease,
- * so that activations don't overwrite each other, or a token or setting saved since the gateway
- * started. Only the one value changes: the running configuration's overrides are not saved, and the
- * saved one's other values are not replaced by what this process remembers.
+ * Takes the root's lease, applies `change` to the saved configuration, checks the row, saves it, and
+ * hands what was saved to `publish`. Reading under the lease keeps one writer from undoing another's
+ * change. `unsaved` is what to start from on a root with no configuration yet.
+ */
+export const updateConfig = Effect.fn("conf.update")(function* <E>(
+  rootDir: string,
+  sql: SqlClient.SqlClient,
+  change: (saved: Config) => Result.Result<void, E>,
+  publish: (saved: Config) => void,
+  unsaved?: () => Config
+) {
+  yield* withOperation(
+    rootDir,
+    "update runtime configuration",
+    Effect.gen(function* () {
+      const load = loadConfig(sql)
+      const saved = cloneConfig(
+        yield* unsaved === undefined
+          ? load
+          : load.pipe(Effect.catchTag("NotConfiguredError", () => Effect.succeed(unsaved())))
+      )
+      const changed = change(saved)
+      if (Result.isFailure(changed)) return yield* Effect.fail(changed.failure)
+      const issues = validateRow(saved)
+      if (issues.length > 0) return yield* new InvalidError({ root: saved.root, issues })
+      yield* saveConfig(sql, saved)
+      publish(saved)
+    })
+  )
+})
+
+/**
+ * Makes a model the active one of its kind. Only that value and the saved token reach the running
+ * configuration: its overrides are not saved, and nothing else is replaced under it.
  */
 export const recordActive = Effect.fn("conf.recordActive")(function* (
   rootDir: string,
@@ -31,21 +60,19 @@ export const recordActive = Effect.fn("conf.recordActive")(function* (
   modelId: string
 ) {
   if (running.config().active[kind] === modelId) return
-  yield* withOperation(
+  yield* updateConfig(
     rootDir,
-    "update runtime configuration",
-    Effect.gen(function* () {
-      const saved = cloneConfig(
-        yield* loadConfig(sql).pipe(
-          Effect.catchTag("NotConfiguredError", () => Effect.succeed(cloneConfig(running.config())))
-        )
-      )
+    sql,
+    (saved) => {
       saved.active[kind] = modelId
-      yield* saveConfig(sql, saved)
+      return Result.succeed(undefined)
+    },
+    (saved) => {
       const next = cloneConfig(running.config())
       next.active[kind] = modelId
       next.hfToken = saved.hfToken
       running.setConfig(next)
-    })
+    },
+    () => running.config()
   )
 })

@@ -1,16 +1,12 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * backend_audit_test.go, profile_log_test.go and connect_snippets_test.go: choosing what runs a model
- * is on record, an import says in the gateway's log what the huggingface profile can't name, and
- * what Connect hands out works against a real gateway.
- */
+/** Choosing what runs a model: the audit and log lines, and the connect snippets. */
 import { afterEach, expect, test } from "bun:test"
 import { Effect } from "effect"
 import * as fs from "node:fs"
 import { join } from "node:path"
 import { clients, find, type Target } from "../../../src/connect/Connect.ts"
-import { PRIVATE_IMPORTS_KEY } from "../../../src/store/localSchema.ts"
+import { PRIVATE_IMPORTS_KEY } from "../../../src/store/settings.ts"
 import { CHAT_MODEL, chatBody, type Gateway, newGateway, waitFor } from "../gatewaytest.ts"
 
 const HF = process.env["HF_ENDPOINT"]
@@ -161,10 +157,7 @@ test("an import logs what the huggingface profile can't name", async () => {
   expect([found, r.status]).toEqual([true, r.status])
 })
 
-/**
- * Runs a shell script with only a PATH, as Go's test does, and returns its output. Not spawnSync: the
- * gateway it talks to answers on this thread.
- */
+/** Runs a shell script with only a PATH and returns its output. Not spawnSync: the */
 const sh = async (script: string) => {
   const p = Bun.spawn(["sh", "-c", script], {
     env: { PATH: "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin" },
@@ -175,7 +168,7 @@ const sh = async (script: string) => {
   return { ok: code === 0, stdout: out, out: out + err }
 }
 
-// What Connect hands out works (DESIGN §30.7): the curl snippet, run by a real shell with a real
+// What Connect hands out works: the curl snippet, run by a real shell with a real
 // curl, gets a real answer from a real gateway, using the scopes the page's one tap grants.
 test.skipIf(Bun.which("curl") === null)(
   "Connect's snippets work against the gateway",

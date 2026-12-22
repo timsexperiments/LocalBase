@@ -1,9 +1,8 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * The gateway lock (internal/root/lock.go, in_use.go): the directory `runtime/gateway.lock` with an
- * `owner.json`, as the TS gateway writes it. Writing the same shape keeps the builds mutually
- * exclusive on one root and lets any CLI report who owns it.
+ * The gateway lock: the directory `runtime/gateway.lock` with an `owner.json`. It keeps one gateway per root
+ * and lets any command report who owns it.
  */
 import { Data, Effect } from "effect"
 import { randomUUID } from "node:crypto"
@@ -15,7 +14,7 @@ import { FileSystemError } from "../safefile/safefile.ts"
 import { canonicalOrSelf, hash } from "./canonical.ts"
 import type { Root } from "./root.ts"
 
-/** Why the gateway lock was not taken; the message is Go's. */
+/** Why the gateway lock was not taken. */
 export class GatewayLockError extends Data.TaggedError("GatewayLockError")<{ readonly message: string }> {}
 
 /** The recorded gateway owner of a root. serviceId and serviceToken are "" for a foreground gateway. */
@@ -47,7 +46,7 @@ const OWNER = {
   serviceToken: "string"
 } as const
 
-/** The record as Go writes it: field order kept, the service fields left out when empty. */
+/** The record as written: field order kept, the service fields left out when empty. */
 const ownerJSON = (o: Owner) => ({
   version: o.version,
   instanceId: o.instanceId,
@@ -82,8 +81,8 @@ const sys = <A>(path: string, f: () => A): Effect.Effect<A, FileSystemError> =>
   Effect.try({ try: f, catch: (e) => FileSystemError.from(path, e) })
 
 /**
- * Removes the gateway lock only while its owner record is still this gateway's, as the TS gateway's
- * release does. A lock taken over meanwhile belongs to the gateway that took it.
+ * Removes the gateway lock only while its owner record is still this gateway's. A lock taken over meanwhile
+ * belongs to the gateway that took it.
  */
 const releaseIfOurs = (dir: string, ownerPath: string, token: string): Effect.Effect<void> =>
   Effect.sync(() => {
@@ -92,7 +91,7 @@ const releaseIfOurs = (dir: string, ownerPath: string, token: string): Effect.Ef
     try {
       removeAll(dir)
     } catch {
-      // os.RemoveAll's error, ignored as Go ignores it
+      // a failure to remove is ignored
     }
   })
 
@@ -166,8 +165,8 @@ export const lockAs = Effect.fn("root.lock")(function* (
 })
 
 /**
- * Takes the gateway lock for the life of the process, as the TS gateway does. A lock left by a dead
- * process is removed. Succeeds with the release.
+ * Takes the gateway lock for the life of the process. A lock left by a dead process is removed. Succeeds with
+ * the release.
  */
 export const lock = (r: Root, host: string, port: number) => lockAs(r, host, port, "", "")
 

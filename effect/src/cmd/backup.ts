@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * `backup` and `restore` (cmd/localbase/backup.go): write a root's settings to one private file, and
+ * `backup` and `restore`: write a root's settings to one private file, and
  * restore them from one, after a report a person reads before anything changes.
  */
 import { Effect } from "effect"
@@ -102,10 +102,7 @@ export const restoreCommand = (): Cmd => ({
   run: runRestore
 })
 
-/**
- * Says on stderr what an interruption left, as Go's commands return it. The run still ends interrupted,
- * which main.ts turns into the exit an interrupted command has.
- */
+/** Says on stderr what an interruption left. The run still ends interrupted. */
 const saysWhenInterrupted =
   (c: Ctx, message: string) =>
   <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
@@ -145,7 +142,6 @@ const runBackup = (c: Ctx) =>
     return resultJSON(res)
   })
 
-/** backup.Result as Go writes it. */
 const resultJSON = (res: Result) => {
   const out: Record<string, unknown> = {}
   if (res.output !== "") out["output"] = res.output
@@ -286,9 +282,7 @@ const runRestore = (c: Ctx) =>
             const v = line.trim().toLowerCase()
             if (v !== "y" && v !== "yes") return yield* commandError("Stopped. Nothing was changed.")
           }
-          // Go traps SIGINT and SIGTERM for the whole run and never hands that context to Commit:
-          // once the answer is yes, a signal does not stop the restore. An interrupt here would leave
-          // a half-applied root with its journal, since commitStaged rolls back only on failure.
+          // A signal must not interrupt the commit half way.
           return yield* Effect.uninterruptible(
             Effect.gen(function* () {
               const done = yield* s.commit()
@@ -312,9 +306,7 @@ const runRestore = (c: Ctx) =>
     )
   })
 
-// The report as Go's json.Marshal writes it: structs in field order, and the fields Go tags omitempty
-// left out when empty. Program.command is an array Go always writes; PutBack.command is the string it
-// leaves out.
+// The report's JSON: empty optional fields are left out.
 const OMIT_EMPTY = new Set([
   "why",
   "secretsUnlisted",
@@ -368,12 +360,8 @@ export const reportJSON = (rep: Report): unknown => {
 }
 
 /**
- * A copy of the report that's safe to show on a terminal. Every string in it, wherever it came from, has
- * been through printableASCII, because a person judges what's in this report by eye, and a letter from
- * another alphabet can make one address or program look like another. Only a field Go tags
- * report:"letters" (a key's name, a role, the target and the cautions), which is a name a person gave or
- * the path they typed, keeps its letters, through printable. The report itself stays as it is for --json.
- * Go walks the struct by reflection; here each type has its copy, and the types make a new field show.
+ * Escapes what a person judges by its letters: a letter from another alphabet can make one address or
+ * program look like another.
  */
 export const printableReport = (rep: Report): Report => {
   const a = (s: string): string => printableASCII(s)

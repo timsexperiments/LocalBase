@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** Who has which role, as a restore's report says it (grants_test.go). */
+/** Who has which role, as a restore's report says it. */
 import { Database } from "bun:sqlite"
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
@@ -21,7 +21,6 @@ import {
   editedBackup,
   fail,
   ISSUER_A,
-  ok,
   onRootDB,
   OWNER_ROLE,
   stageReport,
@@ -62,7 +61,7 @@ describe("roles", () => {
       "an address",
       [
         `INSERT INTO auth_email_role_bindings (id, role_id, email) VALUES ('b', 'owner', 'a@example.com')`,
-        `INSERT INTO go_binding_issuers (kind, role_id, value, issuer) VALUES ('email', 'owner', 'a@example.com', '${ISSUER_A}')`
+        `INSERT INTO binding_issuers (kind, role_id, value, issuer) VALUES ('email', 'owner', 'a@example.com', '${ISSUER_A}')`
       ],
       `a@example.com, signing in through ${ISSUER_A}`
     ],
@@ -75,7 +74,7 @@ describe("roles", () => {
       "a domain",
       [
         `INSERT INTO auth_domain_role_bindings (id, role_id, domain) VALUES ('b', 'owner', 'example.com')`,
-        `INSERT INTO go_binding_issuers (kind, role_id, value, issuer) VALUES ('email-domain', 'owner', 'example.com', '${ISSUER_A}')`
+        `INSERT INTO binding_issuers (kind, role_id, value, issuer) VALUES ('email-domain', 'owner', 'example.com', '${ISSUER_A}')`
       ],
       `anyone at example.com, signing in through ${ISSUER_A}`
     ],
@@ -89,7 +88,7 @@ describe("roles", () => {
     ],
     [
       "someone invited",
-      [...person("u", "pending"), `INSERT INTO go_invitation_issuers (user_id, issuer) VALUES ('u', '${ISSUER_A}')`],
+      [...person("u", "pending"), `INSERT INTO invitation_issuers (user_id, issuer) VALUES ('u', '${ISSUER_A}')`],
       `u@example.com, invited, signing in through ${ISSUER_A}`
     ]
   ] as const) {
@@ -132,78 +131,6 @@ describe("roles", () => {
     db.close()
     await fail(grantsOf(db))
   })
-
-  // One table that's there and can't be read is enough, whatever the others say.
-  for (const tables of [
-    ["auth_roles"],
-    ["auth_role_permissions"],
-    ["auth_subject_role_bindings"],
-    ["auth_email_role_bindings"],
-    ["auth_domain_role_bindings"],
-    ["auth_settings"],
-    ["auth_user_roles", "auth_users", "auth_identities"],
-    ["auth_user_roles", "auth_users", "auth_identities", "auth_user_emails"]
-  ]) {
-    test(`a failed read of any role table is an error: ${tables.join("-")}`, async () => {
-      const db = new Database(join(tempDir(), "broken.db"))
-      try {
-        for (const t of tables) db.run(`CREATE TABLE ${t} (nothing_useful TEXT)`)
-        await fail(grantsOf(db))
-      } finally {
-        db.close()
-      }
-    })
-  }
-
-  // A database with none of these tables can be read, and has no roles. That's a root from before them.
-  test("a database with no access tables has no roles", async () => {
-    const db = new Database(join(tempDir(), "empty.db"))
-    try {
-      expect(await ok(grantsOf(db))).toEqual([])
-    } finally {
-      db.close()
-    }
-  })
-
-  // Each table this reads, gone in turn: a root last opened by an older version isn't unreadable.
-  for (const [table, rows, want] of [
-    [
-      "go_binding_issuers",
-      [`INSERT INTO auth_email_role_bindings (id, role_id, email) VALUES ('b', 'owner', 'a@example.com')`],
-      "a@example.com, once a sign-in provider is chosen"
-    ],
-    [
-      "go_binding_issuers",
-      [`INSERT INTO auth_domain_role_bindings (id, role_id, domain) VALUES ('b', 'owner', 'example.com')`],
-      "anyone at example.com, once a sign-in provider is chosen"
-    ],
-    [
-      "go_invitation_issuers",
-      [
-        `INSERT INTO auth_users (id, status, created_at, updated_at) VALUES ('u', 'pending', 'x', 'x')`,
-        `INSERT INTO auth_user_roles (user_id, role_id) VALUES ('u', 'owner')`,
-        `INSERT INTO auth_user_emails (user_id, email) VALUES ('u', 'u@example.com')`
-      ],
-      "u@example.com, invited, once a sign-in provider is chosen"
-    ],
-    ...[
-      "auth_subject_role_bindings",
-      "auth_email_role_bindings",
-      "auth_domain_role_bindings",
-      "auth_user_roles",
-      "auth_users",
-      "auth_identities",
-      "auth_user_emails",
-      "auth_settings",
-      "auth_role_permissions"
-    ].map((t) => [t, [], ""] as const)
-  ] as const) {
-    test(`a table that is not there has no rows: ${table} ${want.length}`, async () => {
-      const g = await grantsIn(...rows, `DROP TABLE ${table}`)
-      expect(g.map((x) => x.role)).toEqual(["owner"])
-      if (want !== "") expect(g[0]?.who.map((w) => w.value)).toEqual([want])
-    })
-  }
 })
 
 describe("roles set against this root's", () => {

@@ -1,111 +1,151 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * The template engine against Go's html/template: each case in testdata/template-cases.json
- * (written by testdata/gen-cases.ts) rendered here and by Go (testdata/template-go.json, written by
- * testdata/gotemplate), byte for byte. The page cases run the real templates with stand-in functions.
- */
 import { describe, expect, test } from "bun:test"
-import { readFileSync } from "node:fs"
-import { join } from "node:path"
-import { Templates, type TemplateFunc } from "../../src/web/template/exec.ts"
-import { CSS, HTML, HTMLAttr, JS, JSStr, Srcset, URL, sprintf } from "../../src/web/template/values.ts"
-import { REPO } from "../fixture.ts"
+import { Result } from "effect"
+import { PAGES } from "../../src/web/core.ts"
+import { TEMPLATE_FILES } from "../../src/web/assets.ts"
+import { parse } from "../../src/web/template/parse.ts"
+import { Templates, TrustedScript } from "../../src/web/template/templates.ts"
 
-type File = { name: string; text: string } | { repo: string }
-interface Case {
-  readonly name: string
-  readonly files: ReadonlyArray<File>
-  readonly exec: string
-  readonly data: unknown
-}
-interface GoResult {
-  readonly name: string
-  readonly out: string
-  readonly error?: boolean
-}
+const set = (text: string) => new Templates([{ name: "t", text }])
+const render = (text: string, data: unknown): string => Result.getOrThrow(set(text).render("t", data))
 
-const dir = join(import.meta.dir, "testdata")
-const cases: Array<Case> = JSON.parse(readFileSync(join(dir, "template-cases.json"), "utf8"))
-const want: Array<GoResult> = JSON.parse(readFileSync(join(dir, "template-go.json"), "utf8"))
+/** Every character that means something in markup. */
+const HOSTILE = `<a href="x">&'"+`
+const ESCAPED = "&lt;a href=&#34;x&#34;&gt;&amp;&#39;&#34;&#43;"
 
-const typed: Record<string, (s: string) => unknown> = {
-  $html: HTML,
-  $js: JS,
-  $url: URL,
-  $attr: HTMLAttr,
-  $css: CSS,
-  $jsstr: JSStr,
-  $srcset: Srcset
-}
-
-const convert = (v: unknown): unknown => {
-  if (Array.isArray(v)) return v.map(convert)
-  if (typeof v === "object" && v !== null) {
-    const keys = Object.keys(v)
-    const make = keys.length === 1 ? typed[keys[0] as string] : undefined
-    if (make !== undefined) return make(String((v as Record<string, unknown>)[keys[0] as string]))
-    return Object.fromEntries(Object.entries(v).map(([k, e]) => [k, convert(e)]))
-  }
-  return v
-}
-
-const stubs: Record<string, TemplateFunc> = {
-  gaugeSegments: () => [{ X: 1, Y: 2, W: 3, H: 4, Kind: "free" }],
-  themeColor: (scheme: string) => "#" + scheme,
-  asset: (name: string) => `/app/assets/${name}?v=0`,
-  gb: (b: number) => `${b} GB`,
-  size: (b: number) => `${b} B`,
-  capability: (id: string) => "cap " + id,
-  num: (n: number) => String(n),
-  gib: (b: number) => `${b} GiB`,
-  seconds: (ms: number) => ms / 1000,
-  list: (...v: Array<string>) => v,
-  dict: (...kv: Array<unknown>) => {
-    const m: Record<string, unknown> = {}
-    for (let i = 0; i + 1 < kv.length; i += 2) m[String(kv[i])] = kv[i + 1]
-    return m
-  },
-  section: () => "more",
-  lower: (s: string) => s.toLowerCase(),
-  canAdmin: () => false,
-  initial: () => "A",
-  firstWords: (t: string) => t,
-  studioName: (tool: string) => "Tool " + tool,
-  uses: () => "uses",
-  mayDetail: () => "detail",
-  aboutGib: () => "about",
-  pct: () => "50"
-}
-
-const sources = (c: Case) =>
-  c.files.map((f) =>
-    "repo" in f
-      ? { name: f.repo, text: readFileSync(join(REPO, "internal/web/templates", f.repo), "utf8") }
-      : { name: f.name, text: f.text }
-  )
-
-describe("templates render as Go's html/template does", () => {
-  test("every case has Go's answer", () => {
-    expect(want.map((w) => w.name)).toEqual(cases.map((c) => c.name))
+describe("escaping by context", () => {
+  test.each<[string, string, unknown, string]>([
+    ["text", "<p>{{.}}</p>", HOSTILE, `<p>${ESCAPED}</p>`],
+    ["a double-quoted attribute", `<p title="{{.}}">x</p>`, HOSTILE, `<p title="${ESCAPED}">x</p>`],
+    ["a single-quoted attribute", `<p title='{{.}}'>x</p>`, HOSTILE, `<p title='${ESCAPED}'>x</p>`],
+    ["a textarea", "<textarea>{{.}}</textarea>", "</textarea><b>", "<textarea>&lt;/textarea&gt;&lt;b&gt;</textarea>"],
+    ["a title", "<title>{{.}}</title>", "</title><b>", "<title>&lt;/title&gt;&lt;b&gt;</title>"],
+    ["a script: URL", `<a href="{{.}}">x</a>`, "javascript:alert(1)", `<a href="#blocked-url">x</a>`],
+    ["a data: URL", `<img src="{{.}}">`, "data:text/html,x", `<img src="#blocked-url">`],
+    [
+      "a whole URL",
+      `<a href="{{.}}">x</a>`,
+      "https://example.com/a b?c=d e",
+      `<a href="https://example.com/a%20b?c=d%20e">x</a>`
+    ],
+    ["a URL's path", `<a href="/m/{{.}}">x</a>`, "org/a b é?x=1#f", `<a href="/m/org/a%20b%20%c3%a9?x=1#f">x</a>`],
+    ["a URL's query", `<a href="/x?q={{.}}">x</a>`, "a b&c=d/é", `<a href="/x?q=a%20b%26c%3dd%2f%c3%a9">x</a>`],
+    ["a URL's fragment", `<a href="#{{.}}">x</a>`, "a b", `<a href="#a%20b">x</a>`],
+    [
+      "other URL attributes",
+      `<form action="/a/{{.}}"><button formaction="{{.}}" data-url="{{.}}"><video poster="{{.}}">`,
+      "x y",
+      `<form action="/a/x%20y"><button formaction="x%20y" data-url="x%20y"><video poster="x%20y">`
+    ],
+    [
+      "htmx attributes that are not URL-escaped",
+      `<div hx-get="/x?id={{.}}" hx-vals='{"id": "{{.}}"}'></div>`,
+      `a"b`,
+      `<div hx-get="/x?id=a&#34;b" hx-vals='{"id": "a&#34;b"}'></div>`
+    ],
+    [
+      "a JSON script block",
+      `<script type="application/json">{{.}}</script>`,
+      [{ name: "</script><!-- & \u2028" }],
+      `<script type="application/json">[{"name":"\\u003c/script\\u003e\\u003c!-- \\u0026 \\u2028"}]</script>`
+    ],
+    [
+      "a trusted script",
+      "<script>{{.}}</script>",
+      new TrustedScript("if (a < b) {}"),
+      "<script>if (a < b) {}</script>"
+    ],
+    ["an untrusted script value", "<script>{{.}}</script>", "alert(1)", `<script>"alert(1)"</script>`],
+    [
+      "one template in several contexts",
+      `{{define "v"}}{{.}}{{end}}<p title="{{template "v" .}}">{{template "v" .}}</p><a href="/{{template "v" .}}">`,
+      `a "b`,
+      `<p title="a &#34;b">a &#34;b</p><a href="/a%20%22b">`
+    ]
+  ])("%s", (_, text, data, want) => {
+    expect(render(text, data)).toBe(want)
   })
-  for (const [i, c] of cases.entries()) {
-    const w = want[i] as GoResult
-    test(c.name, () => {
-      const set = new Templates(sources(c), stubs)
-      const got = set.execute(c.exec, convert(c.data))
-      if (w.error === true) {
-        // Go refused to run it (a type its reflection rejects): nothing to compare.
-        return
-      }
-      if (!got.ok) throw new Error(got.error)
-      expect(got.out).toBe(w.out)
-    })
-  }
 })
 
-describe("sprintf", () => {
-  test("rounds a tie to even, as strconv does", () => {
-    expect(sprintf("%.1f %.1f %.0f %.0f %.2f", [0.25, 1.25, 2.5, 3.5, 1.005])).toBe("0.2 1.2 2 4 1.00")
+describe("contexts no value may reach", () => {
+  test.each([
+    "<p title={{.}}>",
+    "<input {{.}}>",
+    "<{{.}}>",
+    "<a{{.}}>",
+    "a <{{.}}",
+    `<button onclick="go({{.}})">`,
+    `<p style="color: {{.}}">`,
+    "<style>a { color: {{.}} }</style>",
+    `<img srcset="{{.}}">`,
+    `<iframe srcdoc="{{.}}">`,
+    `<div hx-on:click="{{.}}">`,
+    "<script>var x = {{.}};</script>",
+    `<script>var x = "{{.}}";</script>`,
+    "<!-- {{.}} -->",
+    `<a href="{{if .}}/a?{{end}}{{.}}">`,
+    `{{if .}}<p title="{{end}}">`,
+    `<p title="{{.}}`,
+    `{{define "x"}}{{template "x"}}{{end}}{{template "x"}}`
+  ])("%s", (text) => {
+    expect(Result.isFailure(set(text).render("t", "x"))).toBe(true)
   })
+})
+
+describe("the language", () => {
+  test.each<[string, string, unknown, string]>([
+    ["missing fields print nothing", `<p title="{{.No}}">{{.A.B}}</p>`, {}, `<p title=""></p>`],
+    ["if chains", "{{if .A}}a{{else if .B}}b{{else}}c{{end}}", { B: 1 }, "b"],
+    ["an empty list is false", "{{if .}}some{{else}}none{{end}}", [], "none"],
+    ["with", "{{with .A}}{{.}}{{else}}none{{end}}", { A: "a" }, "a"],
+    [
+      "range with an index, and the root",
+      "{{range $i, $e := .L}}{{$i}}{{$e}}{{$.N}};{{end}}",
+      { L: ["a"], N: 1 },
+      "0a1;"
+    ],
+    ["range over nothing", "{{range .X}}x{{else}}none{{end}}", {}, "none"],
+    ["assignment reaches the outer variable", `{{$x := "a"}}{{if true}}{{$x = "b"}}{{end}}{{$x}}`, null, "b"],
+    [
+      "logic and comparison",
+      `{{or .Z .A}} {{and .A .Z}}{{eq .A "b" "a"}} {{ne .A "a"}} {{ge 2 2}}`,
+      { A: "a", Z: "" },
+      "a true false true"
+    ],
+    [
+      "functions on lists and text",
+      `{{len .L}}{{index .L 1}}{{slice "hello" 1 3}} {{printf "%.2s %.1f" "abc" 2}}`,
+      { L: ["a", "b"] },
+      "2bel ab 2.0"
+    ],
+    ["methods", `{{if .Can "x"}}yes{{end}}`, { Can: (p: string) => p === "x" }, "yes"],
+    ["a later file's define replaces a block", `{{block "b" .}}old{{end}}{{define "b"}}new{{end}}`, null, "new"],
+    ["comments leave no trace", "a{{/* b */}}c", null, "ac"]
+  ])("%s", (_, text, data, want) => {
+    expect(render(text, data)).toBe(want)
+  })
+
+  test("a failure while running gives none of the output", () => {
+    expect(Result.isFailure(set("<p>part</p>{{index . 5}}").render("t", []))).toBe(true)
+  })
+})
+
+describe("the app's templates", () => {
+  const files = (names: ReadonlyArray<string>) => names.map((name) => ({ name, text: TEMPLATE_FILES[name] ?? "" }))
+
+  test.each([...PAGES.map((page) => ["layout.html", "parts.html", `${page}.html`]), ["localsignin.html"]])(
+    "%s %s %s: every template escapes",
+    (...names) => {
+      const sources = files(names.filter((name) => typeof name === "string"))
+      const templates = new Templates(sources)
+      for (const source of sources) {
+        for (const name of parse(source.name, source.text).keys()) {
+          // A fragment htmx swaps, or the page itself; the rest are only ever called from these.
+          const checked = templates.check(name)
+          expect([name, Result.isFailure(checked) ? checked.failure.message : ""]).toEqual([name, ""])
+        }
+      }
+    }
+  )
 })

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * `diagnostics` (internal/diagnostics): a redacted ZIP for bug reports. The manifest holds hardware,
+ * `diagnostics`: a redacted ZIP for bug reports. The manifest holds hardware,
  * configuration shape, models, service, telemetry, log and voice summaries; logs/events.jsonl holds
  * the newest events, redacted again. Each section is reported unavailable rather than failing the
  * bundle. Nothing is created or migrated: the database is read-only.
@@ -50,9 +50,6 @@ const unavailable = (code: string): Obj => ({ available: false, error: code })
  */
 export const databaseProblem = (openFailed: boolean, unfinished: boolean): string =>
   unfinished ? "unfinished_write" : openFailed ? "database_unavailable" : ""
-
-/** process.arch. */
-const nodeArch = (): string => osArch()
 
 /** The reads a bundle had to go without: the step and the reason, with no paths. */
 export class ReadProblems {
@@ -223,7 +220,7 @@ export const collect = (dir: string, svc: ServiceManager | undefined, host: Host
     const systemGB = Math.round(host.topology().systemCapacity / GIB)
     const hardware = available({
       os: specs.osName,
-      arch: nodeArch(),
+      arch: osArch(),
       cpu: specs.cpuModel,
       gpu: specs.gpuName,
       memoryGb: specs.ramGb,
@@ -255,21 +252,11 @@ export const collect = (dir: string, svc: ServiceManager | undefined, host: Host
     )
   })
 
-const gather = (
-  dir: string,
-  st: Store | undefined,
-  databaseErr: unknown,
-  problems: ReadProblems,
-  svc: ServiceManager | undefined,
-  systemGB: number,
-  generatedAt: string,
-  hardware: Obj
-) =>
+const configurationSection = (st: Store | undefined, haveCatalog: boolean, problems: ReadProblems) =>
   Effect.gen(function* () {
     let cfg: Config | undefined
-    const cat = yield* Effect.option(loadRoot(dir))
     let configuration = unavailable("configuration_unavailable")
-    if (st !== undefined && Option.isSome(cat)) {
+    if (st !== undefined && haveCatalog) {
       const loaded = yield* Effect.result(st.loadConfig())
       if (Result.isFailure(loaded)) {
         const err = loaded.failure
@@ -294,14 +281,11 @@ const gather = (
         })
       }
     }
+    return { cfg, configuration }
+  })
 
-    let models = unavailable("models_unavailable")
-    let modelData: Obj | undefined
-    if (cfg !== undefined && Option.isSome(cat)) {
-      modelData = yield* diagnosticModels(dir, st, cat.value, cfg, systemGB, problems)
-      models = available(modelData)
-    }
-
+const serviceSection = (dir: string, svc: ServiceManager | undefined) =>
+  Effect.gen(function* () {
     let service = unavailable("service_unavailable")
     if (svc !== undefined) {
       const inspected = yield* Effect.result(svc.inspect(new R.Root(dir), false))
@@ -324,22 +308,29 @@ const gather = (
         })
       }
     }
+    return service
+  })
 
-    let observability = unavailable("otel_unavailable")
-    if (cfg !== undefined) {
-      const o = resolveOtel(cfg.otelEndpoint, cfg.otelHeaders, cfg.otelSampleRatio, (n) => process.env[n])
-      if (Result.isSuccess(o)) {
-        const v = o.success
-        observability = available({
-          enabled: v.enabled,
-          source: v.enabled ? v.source : "disabled",
-          endpoint: v.enabled ? v.displayEndpoint : "",
-          sampleRatio: v.sampleRatio
-        })
-      }
+const observabilitySection = (cfg: Config | undefined): Obj => {
+  let observability = unavailable("otel_unavailable")
+  if (cfg !== undefined) {
+    const o = resolveOtel(cfg.otelEndpoint, cfg.otelHeaders, cfg.otelSampleRatio, (n) => process.env[n])
+    if (Result.isSuccess(o)) {
+      const v = o.success
+      observability = available({
+        enabled: v.enabled,
+        source: v.enabled ? v.source : "disabled",
+        endpoint: v.enabled ? v.displayEndpoint : "",
+        sampleRatio: v.sampleRatio
+      })
     }
+  }
+  return observability
+}
 
-    const stderr = inspectServiceStderr(dir)
+/** The newest events, redacted again, and what was captured of the service's stderr. */
+const logSection = (dir: string, stderr: StderrSummary | undefined) =>
+  Effect.gen(function* () {
     let logs = unavailable("logs_unavailable")
     let logText = ""
     const rootOk = yield* Effect.result(R.open(dir))
@@ -367,6 +358,34 @@ const gather = (
         }
       }
     }
+    return { logs, logText }
+  })
+
+const gather = (
+  dir: string,
+  st: Store | undefined,
+  databaseErr: unknown,
+  problems: ReadProblems,
+  svc: ServiceManager | undefined,
+  systemGB: number,
+  generatedAt: string,
+  hardware: Obj
+) =>
+  Effect.gen(function* () {
+    const cat = yield* Effect.option(loadRoot(dir))
+    const { cfg, configuration } = yield* configurationSection(st, Option.isSome(cat), problems)
+
+    let models = unavailable("models_unavailable")
+    let modelData: Obj | undefined
+    if (cfg !== undefined && Option.isSome(cat)) {
+      modelData = yield* diagnosticModels(dir, st, cat.value, cfg, systemGB, problems)
+      models = available(modelData)
+    }
+
+    const service = yield* serviceSection(dir, svc)
+    const observability = observabilitySection(cfg)
+    const stderr = inspectServiceStderr(dir)
+    const { logs, logText } = yield* logSection(dir, stderr)
 
     let voices = unavailable("voices_unavailable")
     if (st !== undefined) {
@@ -378,7 +397,7 @@ const gather = (
       schemaVersion: 1,
       generatedAt,
       version: Version,
-      platform: { os: process.platform, arch: nodeArch() },
+      platform: { os: process.platform, arch: osArch() },
       hardware,
       configuration,
       models,
@@ -407,12 +426,12 @@ const gather = (
     return bundle
   })
 
-/** An expected failure of a diagnostics bundle, in the words Go's errors use. */
+/** An expected failure of a diagnostics bundle. */
 export class DiagnosticsError extends Data.TaggedError("DiagnosticsError")<{ readonly message: string }> {}
 
 const refused = (message: string) => Result.fail(new DiagnosticsError({ message }))
 
-/** Resolves --output, or a fresh name in the working directory (Go's OutputPath). */
+/** Resolves --output, or a fresh name in the working directory . */
 export const outputPath = (requested: string, cwd: string = process.cwd()): Result.Result<string, DiagnosticsError> => {
   if (/[\x00\r\n]/.test(requested)) return refused("Diagnostics output path contains invalid characters.")
   let path: string
@@ -433,7 +452,7 @@ const dosTime = (d: Date): readonly [number, number] => [
   ((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate()
 ]
 
-/** A ZIP of the entries, each deflated (level 6), with UTF-8 names, as Go's archive/zip writes one. */
+/** A ZIP of the entries, each deflated (level 6), with UTF-8 names. */
 export const zipEntries = (entries: ReadonlyArray<Entry>, now: Date = new Date()): Uint8Array => {
   const [time, date] = dosTime(now)
   const parts: Array<Buffer> = []
@@ -500,13 +519,11 @@ export const writeArchive = (path: string, entries: ReadonlyArray<Entry>): Effec
   Effect.gen(function* () {
     const total = entries.reduce((n, e) => n + e.data.length, 0)
     if (total > MAX_DIAGNOSTICS_SOURCE) {
-      return yield* Effect.fail(
-        new DiagnosticsError({ message: "Diagnostics archive exceeds the uncompressed size limit." })
-      )
+      return yield* new DiagnosticsError({ message: "Diagnostics archive exceeds the uncompressed size limit." })
     }
     const zip = zipEntries(entries)
     if (zip.length > MAX_DIAGNOSTICS_ZIP) {
-      return yield* Effect.fail(new DiagnosticsError({ message: "Diagnostics archive exceeds the size limit." }))
+      return yield* new DiagnosticsError({ message: "Diagnostics archive exceeds the size limit." })
     }
     const parent = yield* secureParent(dirname(path))
     const published = yield* Effect.result(publishNew(parent, basename(path), ".localbase-diagnostics-", zip))
@@ -515,21 +532,19 @@ export const writeArchive = (path: string, entries: ReadonlyArray<Entry>): Effec
       if (err._tag === "PublishError") {
         switch (err.step) {
           case "create":
-            return yield* Effect.fail(
-              new DiagnosticsError({ message: "Secure diagnostics temporary file creation failed." })
-            )
+            return yield* new DiagnosticsError({ message: "Secure diagnostics temporary file creation failed." })
           case "write":
-            return yield* Effect.fail(new DiagnosticsError({ message: "Secure diagnostics archive write failed." }))
+            return yield* new DiagnosticsError({ message: "Secure diagnostics archive write failed." })
           case "link":
-            return yield* Effect.fail(
-              new DiagnosticsError({ message: "Secure diagnostics archive publication; output already exists failed." })
-            )
+            return yield* new DiagnosticsError({
+              message: "Secure diagnostics archive publication; output already exists failed."
+            })
           case "sync":
           // The archive is published, and it is for sharing now, so it goes ahead; only whether its
           // name would survive a crash is unknown.
         }
       } else {
-        return yield* Effect.fail(new DiagnosticsError({ message: "Secure diagnostics archive write failed." }))
+        return yield* new DiagnosticsError({ message: "Secure diagnostics archive write failed." })
       }
     }
     return zip.length

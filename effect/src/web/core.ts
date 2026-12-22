@@ -1,16 +1,11 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * The server-rendered browser UI's core (internal/web/web.go, csrf.go, localsignin.go, gauge.go,
- * the guards of imports.go and lab.go): what it depends on, its pages and assets, who a request
- * is, the guards every route runs, rendering, CSRF and the memory strip. The routes and the pages'
- * handlers live beside it; {@link makeUI} in ui.ts puts them together.
+ * What every page shares: what the UI depends on, who a request is, the guards each route runs,
+ * rendering and calls into the API. ui.ts holds the routes; the other modules hold the pages.
  */
-import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto"
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
-import { dirname, join } from "node:path"
-import { gzipSync } from "node:zlib"
-import { Effect } from "effect"
+import { createHash } from "node:crypto"
+import { Effect, Result } from "effect"
 import * as Auth from "../auth/auth.ts"
 import { LOCAL_ONCE_PATH, LOCAL_REDEEM_SCRIPT, localRequest } from "../auth/local.ts"
 import { lookupFailed } from "../auth/lookup.ts"
@@ -24,32 +19,25 @@ import type { LLMPlan } from "../runtime/plan.ts"
 import type { Config } from "../store/config.ts"
 import type { Store } from "../store/store.ts"
 import type { Voice } from "../voices/voices.ts"
-import { STATIC_FILES, TEMPLATE_FILES, THEME_CSS } from "./assets.ts"
+import { apiFailure, ApiError, type APIResult } from "./api.ts"
+import { assetURL, TEMPLATE_FILES, themeColor } from "./assets.ts"
+import { Csrf, sameOriginUI } from "./csrf.ts"
 import * as F from "./funcs.ts"
-import { Req, Res, httpError, notFound, redirect, statusText as statusTextOf } from "./http.ts"
-import { Templates, type TemplateFunc } from "./template/exec.ts"
-import { JS, sprintf } from "./template/values.ts"
+import { decodeHost, type HostReading, memoryView } from "./host.ts"
+import { Req, Res, httpError, redirect } from "./http.ts"
+import { encodeJSON, parseJSON } from "./json.ts"
+import { Templates, TrustedScript, type TemplateFunc } from "./template/templates.ts"
 
-// ---- dependencies
-
-/** An in-process API response (Go's APIResult). */
-export interface APIResult {
-  readonly status: number
-  readonly headers?: Headers | undefined
-  readonly body: Uint8Array
-}
-
-/** What the UI reads of the LLM runtime (runtime.LLM). */
+/** What the UI reads of the LLM runtime. */
 export interface LLMView {
   config(): Config
   defaultModel(decision: boolean): Effect.Effect<DefaultChoice>
   running(): { readonly modelId: string; readonly plan: LLMPlan | undefined; readonly active: number }
   snapshot(): Snapshot
-  /** The launch plan of a model (runtime.LLM.Plan); absent when the runtime has none. */
   plan?(modelId: string): Effect.Effect<LLMPlan, unknown>
 }
 
-/** What the UI needs from the gateway (Go's Deps). */
+/** What the UI needs from the gateway. */
 export interface Deps {
   readonly store?: Store | undefined
   readonly catalog?: Catalog | undefined
@@ -59,7 +47,7 @@ export interface Deps {
   readonly rootDir?: string | undefined
   /** The signed-in browser identity of a request (undefined when none). */
   readonly principal?: ((r: AuthRequest) => Effect.Effect<Auth.Principal | undefined>) | undefined
-  /** Browser access is configured (ui-access.json). */
+  /** Browser access is configured. */
   readonly signInEnabled?: boolean | undefined
   /** Where a Cloudflare Access session signs out ("" otherwise). */
   readonly logoutURL?: string | undefined
@@ -84,71 +72,9 @@ export interface Deps {
     ((level: "info" | "warn" | "error", message: string, attrs: Record<string, unknown>) => void) | undefined
 }
 
-// ---- the embedded files
-
-/** An embedded asset's version: the start of a hash of its content. */
-export const assetVersion = (b: Uint8Array): string => createHash("sha256").update(b).digest("hex").slice(0, 12)
-
-const staticPaths = new Map(STATIC_FILES)
-const staticBytes = new Map<string, Uint8Array>()
-const assetVer = new Map<string, string>()
-
-/** Read only requested embedded assets. API-only processes need no scripts or fonts. */
-export const staticFile = (name: string): Uint8Array | undefined => {
-  const cached = staticBytes.get(name)
-  if (cached !== undefined) return cached
-  const path = staticPaths.get(name)
-  if (path === undefined) return undefined
-  const bytes = readFileSync(path)
-  staticBytes.set(name, bytes)
-  return bytes
-}
-
-/** Every embedded static file's name. */
-export const staticNames = (): Array<string> => [...staticPaths.keys()]
-
-/** An asset's version ("" for none). */
-export const versionOf = (name: string): string => {
-  const cached = assetVer.get(name)
-  if (cached !== undefined) return cached
-  const bytes = staticFile(name)
-  if (bytes === undefined) return ""
-  const version = assetVersion(bytes)
-  assetVer.set(name, version)
-  return version
-}
-
-/** The app's style sheet with its version: the link every page and auth's sign-in pages use. */
-export const stylesheetURL = (): string => "/app/assets/app.css?v=" + versionOf("app.css")
-
-/** themeColor reads the browser bar's color from the theme file. */
-export const themeColor = (scheme: string): string => {
-  const m = new RegExp(`theme-color ${scheme.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}: (#[0-9a-fA-F]{6})`).exec(
-    THEME_CSS
-  )
-  return m === null ? "" : (m[1] as string)
-}
-
-// ---- principals as templates see them
-
-/** A principal with Go's field names, for templates. */
-export interface PrincipalView {
-  readonly Kind: string
-  readonly ID: string
-  readonly Name: string
-  readonly Permissions: ReadonlyArray<string>
-  readonly Can: (perm: string) => boolean
-}
-
-export const principalView = (p: Auth.Principal): PrincipalView => ({
-  Kind: p.kind,
-  ID: p.id,
-  Name: p.name,
-  Permissions: p.permissions,
-  Can: (perm: string) => Auth.can(p, perm)
-})
-
-// ---- the pages
+/** The signed-in person as the layout reads them. */
+const principalView = (p: Auth.Principal) => ({ Name: p.name, Can: (perm: string) => Auth.can(p, perm) })
+export type PrincipalView = ReturnType<typeof principalView>
 
 export const PAGES = [
   "library",
@@ -171,38 +97,6 @@ export const PAGES = [
   "usage"
 ] as const
 
-const templateFuncs: Record<string, TemplateFunc> = {
-  gaugeSegments: F.gaugeSegments,
-  themeColor,
-  asset: (name: string) => `/app/assets/${name}?v=${versionOf(name)}`,
-  gb: F.gb,
-  size: F.sizeText,
-  capability: (id: string) => CAPABILITY_LABELS[id] ?? id,
-  num: F.num,
-  gib: F.gibText,
-  seconds: (ms: number) => ms / 1000,
-  list: (...v: Array<string>) => v,
-  dict: (...kv: Array<unknown>) => {
-    const m: Record<string, unknown> = {}
-    for (let i = 0; i + 1 < kv.length; i += 2) m[String(kv[i])] = kv[i + 1]
-    return m
-  },
-  section: F.section,
-  lower: (s: string) => s.toLowerCase(),
-  canAdmin: (p: PrincipalView | undefined) =>
-    p !== undefined && p !== null && (p.Can("access:read") || p.Can("keys:read")),
-  initial: F.initial,
-  firstWords: F.firstWords,
-  studioName: (tool: string) => STUDIO_NAMES[tool] ?? "",
-  uses: F.usesText,
-  mayDetail: F.mayNotFitDetail,
-  aboutGib: F.aboutGib,
-  pct: F.pct
-}
-
-/** A catalog capability for people: "Image editing", not "image-to-image" (catalog.CapabilityLabels). */
-export { CAPABILITY_LABELS }
-
 export const STUDIO_NAMES: Readonly<Record<string, string>> = {
   image: "Image",
   video: "Video",
@@ -212,52 +106,82 @@ export const STUDIO_NAMES: Readonly<Record<string, string>> = {
   search: "Search"
 }
 
-const source = (name: string) => ({ name, text: TEMPLATE_FILES[name] ?? "" })
+const templateFuncs: Record<string, TemplateFunc> = {
+  aboutGib: F.aboutGib,
+  asset: assetURL,
+  canAdmin: (p: PrincipalView | undefined) => p !== undefined && (p.Can("access:read") || p.Can("keys:read")),
+  capability: (id: string) => CAPABILITY_LABELS[id] ?? id,
+  dict: (...pairs: Array<unknown>) =>
+    Object.fromEntries(Array.from({ length: pairs.length >> 1 }, (_, i) => [String(pairs[2 * i]), pairs[2 * i + 1]])),
+  firstWords: F.firstWords,
+  gaugeSegments: F.gaugeSegments,
+  gb: F.gb,
+  gib: F.gibText,
+  initial: F.initial,
+  list: (...v: Array<unknown>) => v,
+  lower: (s: string) => s.toLowerCase(),
+  mayDetail: F.mayNotFitDetail,
+  num: F.num,
+  pct: F.pct,
+  seconds: (ms: number) => ms / 1000,
+  section: F.section,
+  size: F.sizeText,
+  studioName: (tool: string) => STUDIO_NAMES[tool] ?? "",
+  themeColor,
+  uses: F.usesText
+}
 
-// ---- the UI
+const templates = (...names: Array<string>): Templates =>
+  new Templates(
+    names.map((name) => ({ name, text: TEMPLATE_FILES[name] ?? "" })),
+    templateFuncs
+  )
 
 export type Handler = (u: UI, r: Req, w: Res) => Effect.Effect<void>
 
-const CSP =
+export const CSP =
   "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; style-src 'self'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
 
-const csrfKeys = new Map<string, Uint8Array>()
-
-export const CSRF_COOKIE = "lb_csrf"
-export const CSRF_HEADER = "X-Csrf-Token"
-
-/** A page's data: Go's map[string]any. */
+/** A page's data, by the names its templates read. */
 export type Data = Record<string, unknown>
+
+/** The fields the local sign-in template gets. */
+interface LocalSignIn {
+  readonly Mode: string
+  readonly Origin?: string
+  readonly Provider?: boolean
+  readonly Local?: boolean
+  readonly Action?: string
+  readonly Script?: TrustedScript
+}
+
+const FORM_LIMIT = 64 << 10
 
 export class UI {
   readonly pages = new Map<string, Templates>()
-  readonly localSignIn: Templates
-  readonly zips = new Map<string, Uint8Array>()
-  /** Per-feature state the page modules keep (the Go UI struct's fields). */
-  readonly state = new Map<string, unknown>()
+  readonly csrf: Csrf
+  private readonly localSignIn = templates("localsignin.html")
+  private readonly state = new Map<string, unknown>()
 
   constructor(readonly d: Deps) {
-    this.localSignIn = new Templates([source("localsignin.html")], templateFuncs)
+    this.csrf = new Csrf(this.rootDir)
   }
 
-  /** Parse each page with its own layout and parts only when it is used. */
+  /** A page with the layout and parts, parsed when first used. */
   page(name: string): Templates | undefined {
     const cached = this.pages.get(name)
     if (cached !== undefined) return cached
     if (!PAGES.some((page) => page === name)) return undefined
-    const templates = new Templates(
-      [source("layout.html"), source("parts.html"), source(name + ".html")],
-      templateFuncs
-    )
-    this.pages.set(name, templates)
-    return templates
+    const made = templates("layout.html", "parts.html", name + ".html")
+    this.pages.set(name, made)
+    return made
   }
 
   get rootDir(): string {
     return this.d.rootDir ?? ""
   }
 
-  /** Some state of the UI's, made on first use. */
+  /** State a page module keeps for this UI, made on first use. */
   keep<A>(key: string, make: () => A): A {
     if (!this.state.has(key)) this.state.set(key, make())
     return this.state.get(key) as A
@@ -273,93 +197,89 @@ export class UI {
     return Effect.map(resolve(r.auth), (p) => p ?? Auth.ANONYMOUS)
   }
 
-  /** Who the page acts as (Go's caller): the principal `need` let in. */
+  /** Who the page acts as: the principal {@link need} let in. */
   caller(r: Req): Auth.Principal {
     return r.principal ?? Auth.ANONYMOUS
   }
 
-  /** need requires a permission (see web.go). */
+  // ---- guards
+
+  /** Lets in only someone who holds the permission. */
   need(permission: string, next: Handler): Handler {
     return (u, r, w) =>
       Effect.gen(function* () {
         const p = yield* u.principal(r)
-        if (!Auth.authenticated(p)) {
-          if (yield* lookupFailed) {
-            w.headers.set("Retry-After", "5")
-            if (r.header("HX-Request") === "true") {
-              w.writeHeader(503)
-              return
-            }
-            u.renderLocalSignIn(w, 503, { Mode: "busy" })
-            return
-          }
-          if (u.d.signInEnabled !== true) {
-            u.loginHelpInto(w, r, 401)
-            return
-          }
-          if (r.header("HX-Request") === "true") {
-            w.headers.set("HX-Redirect", "/app/login")
-            w.writeHeader(401)
-            return
-          }
-          redirect(w, r, "/app/login", 303)
-          return
-        }
-        if (p.permissions.length === 0) {
-          yield* u.noAccess(r, w, p)
-          return
-        }
+        if (!Auth.authenticated(p)) return yield* u.askToSignIn(r, w)
+        if (p.permissions.length === 0) return yield* u.noAccess(r, w, p)
         if (!Auth.can(p, permission)) {
           w.writeHeader(403)
-          yield* u.render(r, w, "forbidden", { Permission: permission })
-          return
+          return yield* u.render(r, w, "forbidden", { Permission: permission })
         }
         r.principal = p
         yield* next(u, r, w)
       })
   }
 
-  /** mutating guards a state-changing form post: same origin, the UI header, the CSRF token. */
+  private askToSignIn(r: Req, w: Res): Effect.Effect<void> {
+    const self = this
+    return Effect.gen(function* () {
+      const htmx = r.header("HX-Request") === "true"
+      if (yield* lookupFailed) {
+        w.headers.set("Retry-After", "5")
+        if (htmx) w.writeHeader(503)
+        else self.renderLocalSignIn(w, 503, { Mode: "busy" })
+        return
+      }
+      if (self.d.signInEnabled !== true) {
+        self.renderLocalSignIn(w, 401, { Mode: "help", Local: localRequest(r.auth) })
+      } else if (htmx) {
+        w.headers.set("HX-Redirect", "/app/login")
+        w.writeHeader(401)
+      } else redirect(w, "/app/login", 303)
+    })
+  }
+
+  /** Guards a state change: the permission, then same origin, the UI header and the CSRF token. */
+  private changing(permission: string, next: Handler): Handler {
+    return this.need(permission, (u, r, w) => {
+      if (sameOriginUI(r) && u.csrf.valid(r)) return next(u, r, w)
+      httpError(w, "Forbidden", 403)
+      return Effect.void
+    })
+  }
+
+  /** A state-changing form post, with its form parsed. */
   mutating(permission: string, next: Handler): Handler {
-    return this.need(permission, (u, r, w) =>
-      Effect.gen(function* () {
-        if (!sameOriginUI(r) || !u.csrfValid(r)) {
-          httpError(w, "Forbidden", 403)
-          return
-        }
-        if (!(yield* r.parseForm(64 << 10))) {
-          httpError(w, "Bad request", 400)
-          return
-        }
-        yield* next(u, r, w)
+    return this.changing(permission, (u, r, w) =>
+      Effect.flatMap(r.parseForm(FORM_LIMIT), (ok) => {
+        if (ok) return next(u, r, w)
+        httpError(w, "Bad request", 400)
+        return Effect.void
       })
     )
   }
 
-  /** uploading is mutating for multipart forms: the same checks, a larger limit, no form parsing. */
+  /** A state-changing multipart post: the handler reads the form under a larger limit. */
   uploading(permission: string, limit: number, next: Handler): Handler {
-    return this.need(permission, (u, r, w) =>
-      Effect.gen(function* () {
-        if (!sameOriginUI(r) || !u.csrfValid(r)) {
-          httpError(w, "Forbidden", 403)
-          return
-        }
-        r.bodyLimit = limit
-        yield* next(u, r, w)
-      })
-    )
+    return this.changing(permission, (u, r, w) => {
+      r.bodyLimit = limit
+      return next(u, r, w)
+    })
   }
 
-  /** render draws a page, or the fragment htmx targets. */
-  render(r: Req, w: Res, page: string, data: Data): Effect.Effect<void> {
+  // ---- rendering
+
+  /**
+   * Draws a page, or one fragment of it: `fragment` when the handler names one, else the one htmx
+   * targets.
+   */
+  render(r: Req, w: Res, page: string, data: Data, fragment?: string): Effect.Effect<void> {
     const self = this
     return Effect.gen(function* () {
       const t = self.page(page)
-      let name = "layout"
-      if (r.header("HX-Request") === "true" && r.header("HX-Boosted") !== "true") {
-        const frag = r.header("HX-Target")
-        if (frag !== "" && t?.lookup(frag) === true) name = frag
-      }
+      const targeted = r.header("HX-Request") === "true" && r.header("HX-Boosted") !== "true"
+      const wanted = fragment ?? (targeted ? r.header("HX-Target") : "")
+      const name = wanted !== "" && t?.has(wanted) === true ? wanted : "layout"
       if (r.principal !== undefined) {
         data.Principal = principalView(r.principal)
         data.PersonKey = F.personKey(r.principal)
@@ -369,7 +289,7 @@ export class UI {
         const strip = yield* self.memoryStrip(r)
         if (strip !== undefined) data.Strip = strip
       }
-      data.CSRF = self.csrfToken(r, w)
+      data.CSRF = self.csrf.token(r, w)
       data.LogoutURL = self.d.logoutURL ?? ""
       data.NoAuth = self.d.noAuth === true
       w.headers.set("Content-Type", "text/html; charset=utf-8")
@@ -378,24 +298,24 @@ export class UI {
     })
   }
 
-  /** fragment draws one named template of a page, as htmx swaps it. */
-  fragment(r: Req, w: Res, page: string, name: string, data: unknown): Effect.Effect<void> {
-    w.headers.set("Content-Type", "text/html; charset=utf-8")
-    w.headers.set("Cache-Control", "no-store")
-    this.execute(w, this.page(page), page, name, data)
-    void r
-    return Effect.void
+  /** Draws one named template of a page, as htmx swaps it. */
+  fragment(w: Res, page: string, name: string, data: unknown): Effect.Effect<void> {
+    return Effect.sync(() => {
+      w.headers.set("Content-Type", "text/html; charset=utf-8")
+      w.headers.set("Cache-Control", "no-store")
+      this.execute(w, this.page(page), page, name, data)
+    })
   }
 
-  /** execute runs a template whole: a failure sends a 500 with none of the page, logged. */
-  execute(w: Res, t: Templates | undefined, page: string, name: string, data: unknown): void {
-    const res = t === undefined ? { ok: false as const, error: "no such page" } : t.execute(name, data)
-    if (!res.ok) {
-      this.log("error", "A page failed to render.", { page, template: name, error: res.error })
+  /** Runs a template whole: a failure sends a 500 with none of the page, and is logged. */
+  private execute(w: Res, t: Templates | undefined, page: string, name: string, data: unknown): void {
+    const res = t === undefined ? Result.fail({ message: "no such page" }) : t.render(name, data)
+    if (Result.isFailure(res)) {
+      this.log("error", "A page failed to render.", { page, template: name, error: res.failure.message })
       httpError(w, "render failed", 500)
       return
     }
-    w.write(res.out)
+    w.write(res.success)
   }
 
   log(level: "info" | "warn" | "error", message: string, attrs: Record<string, unknown>): void {
@@ -412,135 +332,30 @@ export class UI {
   }
 
   /**
-   * apiCall runs an API request and decodes a success; it fails with the API's message. `decode`
-   * is Go's json.Unmarshal into the caller's struct: undefined means the body didn't fit it.
+   * A JSON API request: fails with the API's error, or when `decode` says the answer doesn't have
+   * the shape it expects.
    */
-  apiCall<A>(
+  api<A = void>(
     r: Req,
     method: string,
     path: string,
-    body: unknown,
+    body?: unknown,
     decode?: (v: unknown) => A | undefined
-  ): Effect.Effect<{ readonly msg: string; readonly value: A | undefined }> {
-    const self = this
-    return Effect.gen(function* () {
-      const b = body === undefined ? undefined : new TextEncoder().encode(goJSON(body))
-      const res = yield* self.call(r, method, path, body === undefined ? "" : "application/json", b)
-      if (res.status < 200 || res.status >= 300) {
-        const msg = apiError(res)
-        return { msg: msg !== "" ? msg : `Request failed (${res.status}). Try again.`, value: undefined }
-      }
-      if (decode === undefined) return { msg: "", value: undefined }
+  ): Effect.Effect<A, ApiError> {
+    const ctype = body === undefined ? "" : "application/json"
+    const sent = body === undefined ? undefined : encodeJSON(body)
+    return Effect.flatMap(this.call(r, method, path, ctype, sent), (res) => {
+      if (res.status < 200 || res.status >= 300) return Effect.fail(apiFailure(res))
+      if (decode === undefined) return Effect.succeed(undefined as A)
       const parsed = parseJSON(res.body)
-      const value = parsed.ok ? decode(parsed.value) : undefined
-      if (value === undefined) return { msg: "The gateway returned an unexpected response.", value: undefined }
-      return { msg: "", value }
+      const value = parsed === undefined ? undefined : decode(parsed)
+      if (value !== undefined) return Effect.succeed(value)
+      const message = "The gateway returned an unexpected response."
+      return Effect.fail(new ApiError({ status: res.status, code: "", message, detail: {} }))
     })
   }
 
-  // ---- CSRF
-
-  csrfSecret(): Uint8Array {
-    const root = this.rootDir
-    const have = csrfKeys.get(root)
-    if (have !== undefined) return have
-    let key: Uint8Array | undefined
-    if (root !== "") {
-      const path = join(root, "runtime", "ui-csrf.key")
-      try {
-        const b = readFileSync(path)
-        if (b.length === 32) key = new Uint8Array(b)
-      } catch {
-        key = undefined
-      }
-      if (key === undefined) {
-        const b = new Uint8Array(randomBytes(32))
-        try {
-          mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
-          writeFileSync(path, b, { mode: 0o600 })
-          chmodSync(path, 0o600)
-          key = b
-        } catch {
-          key = undefined
-        }
-      }
-    }
-    if (key === undefined) key = new Uint8Array(randomBytes(32))
-    csrfKeys.set(root, key)
-    return key
-  }
-
-  csrfFor(session: string): string {
-    return createHmac("sha256", this.csrfSecret()).update(session).digest("hex")
-  }
-
-  /** csrfToken returns the page's token, starting a session cookie if needed. */
-  csrfToken(r: Req, w: Res): string {
-    const c = r.cookie(CSRF_COOKIE)
-    if (c !== undefined && c.length >= 32) return this.csrfFor(c)
-    const session = randomBytes(32).toString("base64url")
-    const secure = r.tls || r.header("X-Forwarded-Proto") === "https"
-    w.headers.append(
-      "Set-Cookie",
-      `${CSRF_COOKIE}=${session}; Path=/app; HttpOnly; ${secure ? "Secure; " : ""}SameSite=Strict`
-    )
-    r.added.set(CSRF_COOKIE, session)
-    return this.csrfFor(session)
-  }
-
-  /** csrfValid reports a request carrying its session's token. */
-  csrfValid(r: Req): boolean {
-    const c = r.cookie(CSRF_COOKIE)
-    if (c === undefined || c.length < 32) return false
-    const a = Buffer.from(r.header(CSRF_HEADER))
-    const b = Buffer.from(this.csrfFor(c))
-    return a.length === b.length && timingSafeEqual(a, b)
-  }
-
-  // ---- assets
-
-  asset(r: Req, w: Res): Effect.Effect<void> {
-    const name = cleanAssetName(r.pathValue("name"))
-    const b0 = staticFile(name)
-    if (b0 === undefined || name.startsWith("..")) {
-      notFound(w)
-      return Effect.void
-    }
-    let b = b0
-    const ext = name.slice(name.lastIndexOf("."))
-    const types: Record<string, string> = {
-      ".css": "text/css; charset=utf-8",
-      ".js": "text/javascript; charset=utf-8",
-      ".svg": "image/svg+xml",
-      ".png": "image/png",
-      ".woff2": "font/woff2",
-      ".webmanifest": "application/manifest+json"
-    }
-    const type = name.includes(".") ? (types[ext] ?? "application/octet-stream") : "application/octet-stream"
-    w.headers.set("Content-Type", type)
-    if (r.queryGet("v") === versionOf(name) || name.startsWith("fonts/")) {
-      w.headers.set("Cache-Control", "public, max-age=31536000, immutable")
-    } else w.headers.set("Cache-Control", "no-cache")
-    if (type.startsWith("text/") || type === "image/svg+xml") {
-      w.headers.set("Vary", "Accept-Encoding")
-      if (r.header("Accept-Encoding").includes("gzip")) {
-        w.headers.set("Content-Encoding", "gzip")
-        b = this.zipped(name, b)
-      }
-    }
-    w.write(b)
-    return Effect.void
-  }
-
-  zipped(name: string, b: Uint8Array): Uint8Array {
-    const have = this.zips.get(name)
-    if (have !== undefined) return have
-    const z = new Uint8Array(gzipSync(b, { level: 9 }))
-    this.zips.set(name, z)
-    return z
-  }
-
-  // ---- local sign-in pages
+  // ---- sign-in pages, which the gateway also asks for
 
   renderLocalSignIn(w: Res, status: number, d: LocalSignIn): void {
     const sum = createHash("sha256").update(LOCAL_REDEEM_SCRIPT).digest("base64")
@@ -552,18 +367,14 @@ export class UI {
     w.headers.set("Content-Type", "text/html; charset=utf-8")
     w.headers.set("Referrer-Policy", "same-origin")
     w.headers.set("X-Content-Type-Options", "nosniff")
-    const data = { Origin: "", Provider: false, Local: false, Action: "", Script: JS(""), ...d }
-    const res = this.localSignIn.execute("localsignin.html", data)
-    if (!res.ok) {
+    const data = { Origin: "", Provider: false, Local: false, Action: "", Script: new TrustedScript(""), ...d }
+    const res = this.localSignIn.render("localsignin.html", data)
+    if (Result.isFailure(res)) {
       httpError(w, "Sign-in page failed.", 500)
       return
     }
     w.writeHeader(status)
-    w.write(res.out)
-  }
-
-  loginHelpInto(w: Res, r: Req, status: number): void {
-    this.renderLocalSignIn(w, status, { Mode: "help", Local: localRequest(r.auth) })
+    w.write(res.success)
   }
 
   private signInPage(status: number, d: LocalSignIn): Response {
@@ -572,303 +383,57 @@ export class UI {
     return w.toResponse()
   }
 
-  /** LoginHelp says how to sign in when no identity provider is configured. */
+  /** How to sign in when no identity provider is configured. */
   loginHelp(r: AuthRequest, status: number): Response {
     return this.signInPage(status, { Mode: "help", Local: localRequest(r) })
   }
-  /** LoginOnce posts the token in the URL fragment. */
+  /** Posts the token in the URL fragment. */
   loginOnce(_r: AuthRequest): Response {
-    return this.signInPage(200, {
-      Mode: "redeem",
-      Local: true,
-      Action: LOCAL_ONCE_PATH,
-      Script: JS(LOCAL_REDEEM_SCRIPT)
-    })
+    const script = new TrustedScript(LOCAL_REDEEM_SCRIPT)
+    return this.signInPage(200, { Mode: "redeem", Local: true, Action: LOCAL_ONCE_PATH, Script: script })
   }
-  /** LoginExpired answers a wrong, used or expired link, all alike. */
+  /** A wrong, used or expired link, all answered alike. */
   loginExpired(r: AuthRequest, status: number): Response {
     return this.signInPage(status, { Mode: "expired", Local: localRequest(r) })
   }
-  /** LoginTooMany answers after too many failed tries. */
   loginTooMany(_r: AuthRequest): Response {
     return this.signInPage(429, { Mode: "too-many", Local: true })
   }
-  /** LoginWrongAddress says where sign-in lives, for a request to another host name. */
+  /** Says where sign-in lives, for a request to another host name. */
   loginWrongAddress(_r: AuthRequest, origin: string): Response {
     return this.signInPage(403, { Mode: "wrong-address", Origin: origin })
   }
-  /** LoginBusy: who someone is couldn't be read. */
+  /** Who someone is couldn't be read. */
   loginBusy(_r: AuthRequest): Response {
     return this.signInPage(503, { Mode: "busy" })
   }
-  /** LoginUnavailable: a way in this gateway doesn't offer. */
+  /** A way in this gateway doesn't offer. */
   loginUnavailable(_r: AuthRequest, status: number): Response {
     return this.signInPage(status, { Mode: "unavailable" })
   }
 
   // ---- shared pages
 
-  /** noAccess is the page for someone signed in with no permissions. */
+  /** The page for someone signed in with no permissions. */
   noAccess(r: Req, w: Res, p: Auth.Principal): Effect.Effect<void> {
     w.writeHeader(403)
     r.principal = p
     return this.render(r, w, "noaccess", {})
   }
 
-  // ---- the memory strip (gauge.go)
+  // ---- this computer
 
-  /** readHost asks the gateway what this computer is doing. */
+  /** What this computer is doing; undefined for someone who can't read it. */
   readHost(r: Req): Effect.Effect<HostReading | undefined> {
-    return Effect.map(this.apiCall(r, "GET", "/_localbase/host", undefined, decodeHost), (res) =>
-      res.msg === "" ? res.value : undefined
-    )
+    return this.api(r, "GET", "/_localbase/host", undefined, decodeHost).pipe(Effect.orElseSucceed(() => undefined))
   }
 
-  /** hostName: the owner's name for this computer, else the machine's own. */
-  hostName(h: HostReading | undefined): string {
-    if (
-      (process.env.LOCALBASE_COMPUTER_NAME ?? "").trim() === "" &&
-      h !== undefined &&
-      h.name !== undefined &&
-      h.name !== ""
-    ) {
-      return h.name
-    }
-    return F.computerName()
+  memory(h: HostReading) {
+    return memoryView(h, this.d.llm?.snapshot().state ?? "")
   }
 
-  /** memoryView is what the strip and Running share. */
-  memoryView(h: HostReading): Data {
-    const m = h.memory
-    const known = m.total !== undefined && m.available !== undefined
-    let capacity = 0
-    let available = -1
-    let other = -1
-    let models = m.localBase.bytes
-    let free = "Memory reading unavailable"
-    if (m.total !== undefined && m.available !== undefined) {
-      capacity = m.total
-      ;[models, other, available] = F.memoryRows(capacity, m.available, m.localBase.bytes)
-      free = `${sprintf("%.0f", [available / F.GIB])} GiB free`
-    }
-    const pressure = m.pressure ?? ""
-    const st = this.d.llm?.snapshot()
-    const [word, state] = F.stripWord(st?.state ?? "", pressure, m.settling, h.activity.busy)
-    const name = this.hostName(h)
-    let places = "[0 0]"
-    if (capacity > 0) {
-      places = `[${Math.trunc((other * F.GAUGE_SEGMENT_COUNT) / capacity)} ${Math.trunc(
-        (models * F.GAUGE_SEGMENT_COUNT) / capacity
-      )}]`
-    }
-    const key = F.fnv32a(`${word}|${free}|${name}|${places}`).toString(16)
-    return {
-      Host: name,
-      Word: word,
-      State: state,
-      Free: free,
-      Known: known,
-      Key: key,
-      Capacity: capacity,
-      Available: available,
-      Other: other,
-      Models: models,
-      Source: F.SOURCE_WORDS[m.localBase.source] ?? "",
-      Advice: F.stripAdvice(pressure, m.settling)
-    }
-  }
-
-  /** memoryStrip is the host-and-memory strip; undefined for someone who can't read it. */
+  /** The host-and-memory strip; undefined for someone who can't read it. */
   memoryStrip(r: Req): Effect.Effect<Data | undefined> {
-    return Effect.map(this.readHost(r), (h) => (h === undefined ? undefined : this.memoryView(h)))
+    return Effect.map(this.readHost(r), (h) => (h === undefined ? undefined : this.memory(h)))
   }
 }
-
-/** The fields the local sign-in template gets. */
-export interface LocalSignIn {
-  readonly Mode: string
-  readonly Origin?: string
-  readonly Provider?: boolean
-  readonly Local?: boolean
-  readonly Action?: string
-  readonly Script?: ReturnType<typeof JS>
-}
-
-const cleanAssetName = (name: string): string => {
-  const parts: Array<string> = []
-  for (const p of name.split("/")) {
-    if (p === "" || p === ".") continue
-    if (p === "..") {
-      if (parts.length > 0 && parts[parts.length - 1] !== "..") parts.pop()
-      else parts.push("..")
-    } else parts.push(p)
-  }
-  return parts.length === 0 ? "." : parts.join("/")
-}
-
-/** sameOriginUI accepts only htmx requests from this origin with the UI header. */
-export const sameOriginUI = (r: Req): boolean => {
-  const site = r.header("Sec-Fetch-Site")
-  const origin = r.header("Origin")
-  let sameOrigin = origin === ""
-  if (origin !== "") {
-    try {
-      sameOrigin = new URL(origin).host === r.host
-    } catch {
-      sameOrigin = false
-    }
-  }
-  return (
-    r.header("X-Localbase-Ui") === "1" &&
-    r.header("HX-Request") === "true" &&
-    sameOrigin &&
-    (site === "" || site === "same-origin")
-  )
-}
-
-export const unloadingMessage = "This model is being unloaded. Try again in a moment."
-
-/** apiError is the message of an API error envelope ("" if none). */
-export const apiError = (a: APIResult): string => {
-  const p = parseJSON(a.body)
-  const err = p.ok ? objectField(objectField(p.value, "error"), undefined) : undefined
-  if (err !== undefined) {
-    if (err.code === "model_unloading") return unloadingMessage
-    if (typeof err.message === "string" && err.message !== "") return err.message
-  }
-  if (a.status >= 400) return statusTextOf(a.status)
-  return ""
-}
-
-/** A JSON value, or why it isn't one. */
-export const parseJSON = (b: Uint8Array | string): { ok: true; value: unknown } | { ok: false } => {
-  try {
-    return { ok: true, value: JSON.parse(typeof b === "string" ? b : new TextDecoder().decode(b)) }
-  } catch {
-    return { ok: false }
-  }
-}
-
-/** An object member that is itself an object (Go's json into a struct field), or undefined. */
-export const objectField = (v: unknown, name: string | undefined): Record<string, unknown> | undefined => {
-  const o =
-    name === undefined ? v : typeof v === "object" && v !== null ? (v as Record<string, unknown>)[name] : undefined
-  return typeof o === "object" && o !== null && !Array.isArray(o) ? (o as Record<string, unknown>) : undefined
-}
-
-/** Go's json.Marshal of a request body (HTML-escaped). */
-export const goJSON = (v: unknown): string =>
-  JSON.stringify(v).replace(/[<>&\u2028\u2029]/g, (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"))
-
-// ---- GET /_localbase/host
-
-export interface HostActivity {
-  readonly inFlight: number
-  readonly queued: number
-}
-
-/** The parts of GET /_localbase/host the UI reads (hostReading). */
-export interface HostReading {
-  readonly name: string | undefined
-  readonly memory: {
-    readonly total: number | undefined
-    readonly available: number | undefined
-    readonly pressure: string | undefined
-    readonly settling: boolean
-    readonly other: number | undefined
-    readonly localBase: {
-      readonly bytes: number
-      readonly source: string
-      readonly runtimes: ReadonlyArray<{
-        readonly runtime: string
-        readonly modelId: string | undefined
-        readonly bytes: number
-        readonly source: string
-      }>
-    }
-  }
-  readonly activity: {
-    readonly busy: boolean
-    readonly runsActive: number
-    readonly byRuntime: Readonly<Record<string, HostActivity>>
-  }
-}
-
-export const EMPTY_HOST: HostReading = {
-  name: undefined,
-  memory: {
-    total: undefined,
-    available: undefined,
-    pressure: undefined,
-    settling: false,
-    other: undefined,
-    localBase: { bytes: 0, source: "", runtimes: [] }
-  },
-  activity: { busy: false, runsActive: 0, byRuntime: {} }
-}
-
-const num = (v: unknown): number | undefined => (typeof v === "number" ? v : undefined)
-const str = (v: unknown): string | undefined => (typeof v === "string" ? v : undefined)
-const figure = (v: unknown): number | undefined => num(objectField(v, undefined)?.bytes)
-
-/** Reads a host reading as Go's json.Unmarshal into hostReading does (fields it knows, by name). */
-export const decodeHost = (v: unknown): HostReading | undefined => {
-  if (typeof v !== "object" || v === null || Array.isArray(v)) return undefined
-  const host = objectField(v, "host") ?? {}
-  const mem = objectField(host, "memory") ?? {}
-  const lb = objectField(mem, "localBase") ?? {}
-  const act = objectField(host, "activity") ?? {}
-  const runtimes = Array.isArray(lb.runtimes) ? lb.runtimes : []
-  const activity = (name: string): HostActivity => {
-    const a = objectField(act, name) ?? {}
-    return { inFlight: num(a.inFlight) ?? 0, queued: num(a.queued) ?? 0 }
-  }
-  return {
-    name: str(host.name),
-    memory: {
-      total: figure(mem.total),
-      available: figure(mem.available),
-      pressure: str(mem.pressure),
-      settling: mem.settling === true,
-      other: figure(mem.other),
-      localBase: {
-        bytes: num(lb.bytes) ?? 0,
-        source: str(lb.source) ?? "",
-        runtimes: runtimes.map((x: unknown) => {
-          const o = objectField(x, undefined) ?? {}
-          return {
-            runtime: str(o.runtime) ?? "",
-            modelId: str(o.modelId),
-            bytes: num(o.bytes) ?? 0,
-            source: str(o.source) ?? ""
-          }
-        })
-      }
-    },
-    activity: {
-      busy: act.busy === true,
-      runsActive: num(objectField(act, "runs")?.active) ?? 0,
-      byRuntime: {
-        llm: activity("llm"),
-        stt: activity("stt"),
-        tts: activity("tts"),
-        image: activity("image"),
-        video: activity("video")
-      }
-    }
-  }
-}
-
-/** busyWith says what "Busy" means right now. */
-export const busyWith = (h: HostReading): string => {
-  const doing: Array<string> = []
-  for (const rt of ["llm", "image", "video", "tts", "stt"]) {
-    const a = h.activity.byRuntime[rt]
-    if (a !== undefined && a.inFlight + a.queued > 0) doing.push(F.RUNTIME_TASKS[rt] ?? "")
-  }
-  if (doing.length > 0) return "Working on: " + doing.join(", ") + "."
-  if (h.activity.runsActive > 0) return "Finishing work you started earlier."
-  return ""
-}
-
-export { CSP }

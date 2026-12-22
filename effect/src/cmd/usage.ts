@@ -1,9 +1,9 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** `usage` (cmd/localbase/usage.go): requests, tokens, errors and latency, and the totals' settings. */
+/** `usage`: requests, tokens, errors and latency, and the totals' settings. */
 import { Effect, Result } from "effect"
 import { type Ctx, inputf, type Writer } from "../cli/cli.ts"
-import { errorText } from "../cli/printable.ts"
+import { errorText } from "../shared/errors.ts"
 import * as instance from "../instance/instance.ts"
 import { fixed1 } from "../obs/read.ts"
 import * as root from "../root/root.ts"
@@ -167,7 +167,7 @@ export const printUsage = (c: Ctx, r: usage.Report): Error | undefined => {
  */
 export const principalLabel = (p: usage.Principal): string => {
   if (p.name !== undefined && p.name !== "") return `${p.name} (${p.id})`
-  // Go slices bytes; ids are ASCII.
+  // Ids are ASCII.
   if (p.id.length > 20) return p.id.slice(0, 20) + "…"
   return p.id
 }
@@ -210,7 +210,7 @@ const runUsageClear = (c: Ctx, e: Env) =>
 const runUsageRetention = (c: Ctx, e: Env) =>
   Effect.gen(function* () {
     const arg = c.args[0] ?? ""
-    // strconv.Atoi: decimal digits with an optional sign, within Go's 64-bit int.
+    // Decimal digits with an optional sign.
     if (!/^[+-]?\d+$/.test(arg)) return yield* inputf("days: expected a whole number")
     const whole = BigInt(arg)
     if (whole < -(2n ** 63n) || whole >= 2n ** 63n) return yield* inputf("days: expected a whole number")

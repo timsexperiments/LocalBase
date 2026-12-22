@@ -1,12 +1,8 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * Browser access routes (internal/gateway/browser/browser.go, ui/access.ts): sign-in, sign-out, the
- * session probe, and /app/api/* forwarding, which lets the UI's own fetches (chat streaming, media,
- * admin) reach the API as the signed-in browser identity.
- *
- * Requests are the auth unit's {@link AuthRequest} and answers web `Response`s, as the auth handlers
- * these call take and give them.
+ * Browser access routes: sign-in, sign-out, the session probe, and /app/api/* forwarding, which lets the
+ * UI's own fetches (chat streaming, media, admin) reach the API as the signed-in browser identity.
  */
 import { Effect } from "effect"
 import { PERMISSIONS, type Principal } from "../../auth/auth.ts"
@@ -35,7 +31,7 @@ export interface Options {
   readonly browser?: Browser | undefined
   /** --no-auth (loopback development), where the UI acts with every permission. */
   readonly noAuth?: boolean | undefined
-  /** Renders local sign-in's pages (DESIGN §28); undefined in tests without a UI. */
+  /** Renders local sign-in's pages; undefined in tests without a UI. */
   readonly pages?: LoginPages | undefined
   /** Holds the email settings a magic link is sent with. */
   readonly rootDir: string
@@ -154,8 +150,6 @@ export class Access {
         case OIDC_CALLBACK_PATH:
           if (r.method !== "GET" || !exact || !b.direct()) return self.denyPerson(r, 403)
           return yield* b.completeLogin(r)
-        case "/github/callback":
-          return self.denyPerson(r, 403) // GitHub OAuth is not offered (DESIGN §11)
         case MAGIC_REQUEST_PATH:
           if (r.method !== "POST" || !exact || !b.direct()) return self.denyPerson(r, 403)
           return yield* b.requestMagicLink(r, (to, link) =>

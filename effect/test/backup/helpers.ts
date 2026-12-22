@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** Shared by the backup tests (backup_test.go's helpers): a planted root, backups of it, and crafted files. */
+/** Shared by the backup tests: a planted root, backups of it, and crafted files. */
 import { Database } from "bun:sqlite"
 import { expect } from "bun:test"
 import { ConfigProvider, Effect } from "effect"
@@ -62,7 +62,7 @@ export const write = (path: string, body: string | Uint8Array) => {
   fs.writeFileSync(path, body, { mode: 0o600 })
 }
 
-/** Runs statements on a database file directly, as the Go tests do with database/sql. */
+/** Runs statements on a database file directly. */
 export const execOn = (path: string, ...statements: ReadonlyArray<string>) => {
   // macOS's SQLite, which Bun uses there, is built defensive: sqlite_master can't be written, and Bun can't
   // turn that off. The sqlite3 shell can, so a test that rewrites a definition goes through it.
@@ -170,7 +170,6 @@ export const newRoot = async (parent: string): Promise<{ r: Root; secret: string
       notes: "Test."
     })
   )
-  write(join(r.dir, "catalog.d", ".former-built-ins"), "an-old-model\nanother-old-model\n")
   write(join(r.dir, "runs", "run_1.json"), `{"reply":"PLANTED_REPLY"}`)
   write(join(r.dir, "logs", "events.jsonl"), `{"PLANTED_LOG":1}` + "\n")
   write(join(r.dir, "models", "llm", "a.gguf"), "PLANTED_MODEL")
@@ -193,6 +192,18 @@ export const create = (r: Root, exclude: boolean, o: Options = {}) =>
       opts: o
     })
   )
+
+let fixture: string | undefined
+
+/** One backup of a full root, with its secrets, shared by the tests that only read it. */
+export const goodBackup = async (): Promise<string> => {
+  // Each test file removes its temporary directories when it ends.
+  if (fixture === undefined || !fs.existsSync(fixture)) {
+    const { r } = await newRoot(tempDir())
+    fixture = (await create(r, false)).output
+  }
+  return fixture
+}
 
 export interface Entry {
   header: TarHeader
@@ -304,7 +315,7 @@ export const OWNER_ROLE = [
   `INSERT INTO auth_role_permissions (role_id, permission) VALUES ('owner', 'keys:manage'), ('owner', 'access:manage')`
 ]
 
-/** Runs statements through the store, as the Go tests' st.DB.Exec does. */
+/** Runs statements through the store. */
 export const onRootDB = (path: string, ...statements: ReadonlyArray<string>) =>
   withStore(path, (st) =>
     Effect.gen(function* () {
@@ -344,8 +355,8 @@ export const stageReport = async (file: string, target: string, replace: boolean
 export const DATABASE_FILES = ["local-base.db", "local-base.db-wal", "local-base.db-shm", "local-base.db-journal"]
 
 /**
- * What a root held, to see that it was put back (wal_test.go's rootAsItIs). The database is checked apart,
- * because a restore takes it out of write-ahead logging to move it, which rewrites part of its header.
+ * What a root held, to see that it was put back. The database is checked apart, because a restore takes it out
+ * of write-ahead logging to move it, which rewrites part of its header.
  */
 export const rootAsItIs = (rootDir: string, ...skip: ReadonlyArray<string>) => {
   const dbPath = join(rootDir, "local-base.db")

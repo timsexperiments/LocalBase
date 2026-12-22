@@ -1,8 +1,5 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// cmd/localbase: keys_scopes_test.go, doctor_status_test.go, config_test.go, config_unreadable_test.go,
-// activation_failed_test.go, models_status_test.go (show status, defaults, NVIDIA lines),
-// test_seams_test.go (hostFor)
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
 import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
@@ -17,8 +14,8 @@ import { configuredRoot, roomyHost, runApp, sandbox, run } from "./harness.ts"
 
 const box = sandbox()
 
-describe("keys_scopes_test.go", () => {
-  test("TestKeyScopesAreTrimmedAndCanonical", async () => {
+describe("keys scopes", () => {
+  test("key scopes are trimmed and canonical", async () => {
     const root = await configuredRoot(box.path())
     const r = await runApp([
       "--root",
@@ -49,8 +46,8 @@ describe("keys_scopes_test.go", () => {
   })
 })
 
-describe("doctor_status_test.go", () => {
-  test("TestDoctorSaysTheHardwareStatus", async () => {
+describe("doctor status", () => {
+  test("doctor says the hardware status", async () => {
     const root = await configuredRoot(box.path())
     const r = await runApp(["--root", root, "doctor"])
     const want = "Status: " + hardwareStatus(await run(detectSpecs())) + "\n"
@@ -59,8 +56,8 @@ describe("doctor_status_test.go", () => {
   })
 })
 
-describe("config_test.go", () => {
-  test("TestUnreadableSettingsAreNotShownAsDefaults", async () => {
+describe("config", () => {
+  test("unreadable settings are not shown as defaults", async () => {
     const root = await configuredRoot(box.path())
     const db = join(root, "local-base.db")
     for (const suffix of ["-wal", "-shm"]) rmSync(db + suffix, { force: true })
@@ -76,8 +73,8 @@ describe("config_test.go", () => {
   })
 })
 
-describe("config_unreadable_test.go", () => {
-  test.skipIf(process.getuid?.() === 0)("TestAnUnreadableDatabaseIsNotAMissingOne", async () => {
+describe("config unreadable", () => {
+  test.skipIf(process.getuid?.() === 0)("an unreadable database is not a missing one", async () => {
     const dir = box.path()
     mkdirSync(dir, { recursive: true, mode: 0o700 })
     writeFileSync(join(dir, "local-base.db"), "x", { mode: 0o600 })
@@ -101,8 +98,8 @@ describe("config_unreadable_test.go", () => {
   })
 })
 
-describe("activation_failed_test.go", () => {
-  test("TestActivationFailedSaysARestartIsOwedIfItCouldNotRecordThat", () => {
+describe("activation failed", () => {
+  test("activation failed says a restart is owed if it could not record that", () => {
     let got = activationFailed(new Error("no answer"), undefined).message
     expect(got).toContain("no answer")
     expect(got).toContain("Retry local-base restart")
@@ -114,9 +111,9 @@ describe("activation_failed_test.go", () => {
   })
 })
 
-describe("models_status_test.go", () => {
+describe("models status", () => {
   // `models show` reports Enabled and Default from the saved configuration, not fresh defaults.
-  test("TestModelsShowStatusFromSavedConfig", async () => {
+  test("models show status from saved config", async () => {
     const root = await configuredRoot(box.path())
     const pref = "qwen3.6-35b-a3b-iq4_nl_xl"
     const other = "qwen3.8-27b-q4_k_m"
@@ -153,7 +150,7 @@ describe("models_status_test.go", () => {
   })
 
   // configure --default-llm-models with two or more models leaves activeLlmModel as it is; one sets it.
-  test("TestConfigureDefaultsLeaveActive", async () => {
+  test("configure defaults leave active", async () => {
     const root = await configuredRoot(box.path())
     const big = "qwen3.6-35b-a3b-iq4_nl_xl"
     const small = "qwen3.5-4b-q4_k_m"
@@ -173,7 +170,7 @@ describe("models_status_test.go", () => {
     expect(await active()).toBe(big)
   })
 
-  test("TestDoctorNVIDIALines", () => {
+  test("doctor NVIDIA lines", () => {
     const s = specs({
       osName: "Ubuntu",
       gpuName: "NVIDIA GeForce RTX 3060",
@@ -201,9 +198,9 @@ describe("models_status_test.go", () => {
   })
 })
 
-describe("test_seams_test.go", () => {
+describe("test seams", () => {
   // A command gets the host a test put in the App's Context, and this computer's without one.
-  test("TestHostForTakesTheContextsHost", async () => {
+  test("host for takes the contexts host", async () => {
     const fixed = roomyHost()
     expect(await run(hostFor.pipe(Effect.provideService(TestHost, fixed)))).toBe(fixed)
     const real = await run(hostFor)

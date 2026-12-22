@@ -1,9 +1,9 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** The video package's errors (internal/video), with Go's messages. */
+/** The video package's errors. */
 import { Data } from "effect"
 
-/** ErrArtifactLimit: an artifact exceeds the per-job or aggregate limit. `fmt.Errorf("%w: <where>")`. */
+/** An artifact exceeds the per-job or aggregate limit. */
 export class ArtifactLimitError extends Data.TaggedError("ArtifactLimitError")<{
   /** per job | prepared, per job | aggregate */
   readonly where: string
@@ -13,7 +13,7 @@ export class ArtifactLimitError extends Data.TaggedError("ArtifactLimitError")<{
   }
 }
 
-/** ErrBackendFailed: the backend reported the job failed. */
+/** The backend reported the job failed. */
 export class BackendFailedError extends Data.TaggedError("BackendFailedError")<{}> {
   override get message(): string {
     return "Video backend job failed."
@@ -51,7 +51,7 @@ export const invalidResponse = (): ClientError =>
     status: 0
   })
 
-/** Any other failure: Go's errors.New text, a transport or a file system error. */
+/** Any other failure: a transport or a file system error. */
 export class VideoError extends Data.TaggedError("VideoError")<{
   readonly message: string
   readonly cause?: unknown

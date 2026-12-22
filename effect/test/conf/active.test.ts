@@ -1,6 +1,5 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** internal/conf/active.go: RecordActive (Go covers it through the gateway's activation tests). */
 import { expect, test } from "bun:test"
 import { join } from "node:path"
 import { builtInCatalog } from "../../src/catalog/catalog.ts"
