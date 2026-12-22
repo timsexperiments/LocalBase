@@ -4,30 +4,16 @@
 import { afterAll } from "bun:test"
 import { BunServices } from "@effect/platform-bun"
 import { ConfigProvider, Effect } from "effect"
-import { createHash, generateKeyPairSync, sign, type KeyObject } from "node:crypto"
-import * as fs from "node:fs"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { createHash, generateKeyPairSync, sign } from "node:crypto"
 import * as zlib from "node:zlib"
 import * as U from "../../src/upgrade/upgrade.ts"
+import { cleanupStack } from "../fixture.ts"
 
-const dirs: Array<string> = []
-const servers: Array<{ stop: (force?: boolean) => unknown }> = []
-
-afterAll(() => {
-  for (const s of servers.splice(0)) s.stop(true)
-  for (const d of dirs.splice(0)) {
-    Bun.spawnSync(["chmod", "-R", "u+rwx", d])
-    fs.rmSync(d, { recursive: true, force: true })
-  }
-})
+const undo = cleanupStack()
+afterAll(undo.run)
 
 /** A fresh directory, removed after the test file. */
-export const tempDir = (): string => {
-  const d = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), "lb-upgrade-")))
-  dirs.push(d)
-  return d
-}
+export const tempDir = (): string => undo.dir("lb-upgrade-")
 
 /** Runs an effect with Bun's services and an empty environment. */
 export const run = <A, E>(e: Effect.Effect<A, E, BunServices.BunServices>): Promise<A> =>
@@ -44,7 +30,6 @@ export const failure = async <A, E>(e: Effect.Effect<A, E, BunServices.BunServic
 
 export interface KeyPair {
   readonly id: string
-  readonly priv: KeyObject
   readonly listed: U.Key
   readonly sign: (b: Uint8Array) => string
 }
@@ -54,14 +39,13 @@ export const newKey = (id: string): KeyPair => {
   const raw = publicKey.export({ format: "der", type: "spki" }).subarray(12)
   return {
     id,
-    priv: privateKey,
     listed: { id, public: Buffer.from(raw).toString("base64") },
     sign: (b) => `${id} ${sign(null, b, privateKey).toString("base64")}\n`
   }
 }
 
 /** A script standing in for local-base: it prints a version. */
-export const fakeBinary = (version: string): Uint8Array =>
+const fakeBinary = (version: string): Uint8Array =>
   new TextEncoder().encode(`#!/bin/sh\nif [ "$1" = --version ]; then echo ${version}; exit 0; fi\nexit 0\n`)
 
 const enc = new TextEncoder()
@@ -108,7 +92,7 @@ export const targz = (...entries: ReadonlyArray<TarEntry>): Uint8Array => {
   return new Uint8Array(zlib.gzipSync(Buffer.concat(parts)))
 }
 
-/** A .zip holding one deflated entry. With descriptor, the */
+/** A .zip holding one deflated entry, with a data descriptor of this checksum when one is given. */
 export const zipped = (name: string, body: Uint8Array, descriptor?: number): Uint8Array => {
   const data = zlib.deflateRawSync(body)
   const crc = zlib.crc32(body)
@@ -156,39 +140,52 @@ export const sha256 = (b: Uint8Array) => createHash("sha256").update(b).digest("
 export const LINUX_BINARY = U.assetBinary("linux", "amd64")
 export const LINUX_ARCHIVE = U.assetArchive("linux", "amd64")
 
-/** What a release publishes, signed by key, for linux-x64. */
-export const newRelease = (key: KeyPair, version: string): Map<string, Uint8Array> => {
-  const archive = targz({ name: "./" + LINUX_BINARY, body: fakeBinary(version), mode: 0o755 })
-  const checksums = enc.encode(`${sha256(archive)}  ${LINUX_ARCHIVE}\n`)
-  return new Map([
-    [LINUX_ARCHIVE, archive],
-    ["checksums.txt", checksums],
-    ["checksums.txt.sig", enc.encode(key.sign(checksums))]
-  ])
+export const LINUX = { goos: "linux", goarch: "amd64" }
+export const MACOS = { goos: "darwin", goarch: "arm64" }
+
+/** What a release holds, and what of it a test makes wrong. */
+export interface ReleaseParts {
+  readonly platform?: typeof LINUX
+  /** What the binary inside prints; the release's own version by default. */
+  readonly reports?: string
+  readonly archive?: Uint8Array
+  /** What replaces the archive after its checksum was taken. */
+  readonly swappedFor?: Uint8Array
+  readonly checksums?: string
+  readonly signature?: ((checksums: Uint8Array) => string) | undefined
 }
 
-/** Serves a release's files under /<tag>/ on a free loopback port; asked lists the paths requested. */
+/** A release's files, by name, signed by a key. */
+export const release = (key: KeyPair, version: string, parts: ReleaseParts = {}) => {
+  const { platform = LINUX, reports = version } = parts
+  const [binary, name] = [U.assetBinary(platform.goos, platform.goarch), U.assetArchive(platform.goos, platform.goarch)]
+  const body = fakeBinary(reports)
+  const archive = parts.archive ?? (name.endsWith(".zip") ? zipped(binary, body) : targz({ name: "./" + binary, body }))
+  const checksums = enc.encode(parts.checksums ?? `${sha256(archive)}  ${name}\n`)
+  const files = new Map([
+    [name, parts.swappedFor ?? archive],
+    ["checksums.txt", checksums]
+  ])
+  const signature = "signature" in parts ? parts.signature : key.sign
+  if (signature !== undefined) files.set("checksums.txt.sig", enc.encode(signature(checksums)))
+  return files
+}
+
+/** Serves a release's files under /<tag>/; asked lists the paths requested. */
 export const serve = (tag: string, files: ReadonlyMap<string, Uint8Array>) => {
   const asked: Array<string> = []
-  const server = Bun.serve({
-    port: 0,
-    hostname: "127.0.0.1",
-    fetch: (req) => {
-      const path = new URL(req.url).pathname
-      asked.push(path)
-      const b = files.get(path.slice(`/${tag}/`.length))
-      return path.startsWith(`/${tag}/`) && b !== undefined
-        ? new Response(b)
-        : new Response("404 page not found\n", { status: 404 })
-    }
+  const url = serveWith((req) => {
+    const path = new URL(req.url).pathname
+    asked.push(path)
+    const body = files.get(path.replace(`/${tag}/`, ""))
+    return body === undefined ? new Response(null, { status: 404 }) : new Response(body)
   })
-  servers.push(server)
-  return { url: `http://127.0.0.1:${server.port}`, asked }
+  return { url, asked }
 }
 
 /** Any handler on a free loopback port. */
 export const serveWith = (fetch: (req: Request) => Response | Promise<Response>) => {
   const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch })
-  servers.push(server)
+  undo.add(() => server.stop(true))
   return `http://127.0.0.1:${server.port}`
 }

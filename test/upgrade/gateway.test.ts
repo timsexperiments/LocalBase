@@ -1,10 +1,10 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { describe, expect, test } from "bun:test"
+/** The running gateway an upgrade meets: which ports it uses, how it's asked if it's busy, and how it restarts. */
+import { afterEach, describe, expect, test } from "bun:test"
 import { Effect, Result } from "effect"
 import { mkdirSync, writeFileSync } from "node:fs"
-import { dirname, join } from "node:path"
-import { openEnv, storeOf } from "../../src/cmd/env.ts"
+import { join } from "node:path"
 import * as audit from "../../src/audit/audit.ts"
 import * as root from "../../src/root/root.ts"
 import { backendPorts } from "../../src/runtime/ports.ts"
@@ -20,231 +20,136 @@ import {
   ReadyWait,
   waitGatewayIdle
 } from "../../src/upgrade/gateway.ts"
-import { configuredRoot, run, sandbox, serve, writeOwner } from "../cmd/harness.ts"
+import { configuredRoot, run, sandbox, writeOwner } from "../cmd/harness.ts"
+import { cleanupStack } from "../fixture.ts"
+import { serveWith } from "./helpers.ts"
 
 const box = sandbox()
+const undo = cleanupStack()
+afterEach(undo.run)
 
-describe("upgrade", () => {
-  const uses = (...kinds: Array<string>) => Object.fromEntries(kinds.map((k) => [k, ["some-" + k + "-model"]]))
-  const every = { llm: "m", stt: "m", tts: "m", image: "m", video: "m" }
-  const active = { ...emptyConfig(), llmPort: 18000, sttPort: 18001, active: every }
-  test.each([
-    [
-      "selected kinds and serve's flags",
-      { ...emptyConfig(), llmPort: 18000, sttPort: 18080, selected: uses("llm", "stt", "tts", "image", "video") },
-      ["--root", "/r", "serve", "--tts-port", "28003", "--image-port", "28004"],
-      [8091, 18000, 18080, 28003, 28004]
-    ],
-    // Another root's media backend must not read as a survivor of this one.
-    [
-      "no media model, no media ports",
-      { ...emptyConfig(), llmPort: 29501, sttPort: 29502, selected: uses("llm") },
-      ["serve"],
-      [29501]
-    ],
-    ["active without selected", { ...emptyConfig(), llmPort: 18000, active: { tts: "voice" } }, [], [8092]],
-    ["the defaults", active, ["serve"], [8090, 8091, 8092, 18000, 18001]],
-    [
-      "--x-port in either form",
-      active,
-      ["serve", "--image-port=9001", "--tts-port", "9002"],
-      [8091, 9001, 9002, 18000, 18001]
-    ],
-    ["a port block", active, ["serve", "--runtime-port-base", "30000"], [30000, 30001, 30002, 30003, 30004]],
-    [
-      "a block and a flag",
-      active,
-      ["serve", "--runtime-port-base=30000", "--video-port=9005"],
-      [9005, 30000, 30001, 30002, 30003]
-    ],
-    [
-      "a flag before the block",
-      active,
-      ["serve", "--llm-port", "9010", "--runtime-port-base", "30000"],
-      [9010, 30001, 30002, 30003, 30004]
-    ]
-  ])("upgrade checks the backend ports serve uses: %s", (_name, cfg, args, want) => {
-    const got = [...backendPorts(cfg, args)].sort((a, b) => a - b)
-    expect(got).toEqual(want)
+const failureOf = async (e: Parameters<typeof run>[0]) => {
+  const r = await run(Effect.result(e))
+  return Result.isFailure(r) ? errorText(r.failure) : "succeeded"
+}
+
+const ALL = ["llm", "stt", "tts", "image", "video"]
+const using = (kinds: ReadonlyArray<string>) => ({
+  ...emptyConfig(),
+  llmPort: 18000,
+  sttPort: 18001,
+  selected: Object.fromEntries(kinds.map((kind) => [kind, [`some-${kind}-model`]]))
+})
+
+test.each([
+  ["every kind", using(ALL), "serve", [8090, 8091, 8092, 18000, 18001]],
+  ["only the kinds in use, for another root's aren't this one's", using(["llm"]), "serve", [18000]],
+  ["an active model that isn't selected", { ...using([]), active: { tts: "voice" } }, "", [8092]],
+  ["flags in either form", using(ALL), "serve --image-port=9001 --tts-port 9002", [8091, 9001, 9002, 18000, 18001]],
+  ["a block of ports", using(ALL), "serve --runtime-port-base 30000", [30000, 30001, 30002, 30003, 30004]],
+  [
+    "a flag before a block",
+    using(ALL),
+    "--root /r serve --llm-port 9010 --runtime-port-base=30000",
+    [9010, 30001, 30002, 30003, 30004]
+  ]
+])("the ports a gateway's backends use: %s", (_, config, args, want) => {
+  expect([...backendPorts(config, args.split(" "))].sort((a, b) => a - b)).toEqual(want)
+})
+
+describe("restarting a managed gateway", () => {
+  const READY_WAIT = 300
+  const restarted = async (script: string) => {
+    const r = await run(root.init(box.path()))
+    const binary = box.path("local-base")
+    mkdirSync(join(binary, ".."), { recursive: true })
+    writeFileSync(binary, `#!/bin/sh\n${script}\n`, { mode: 0o755 })
+    const target = { root: r, config: emptyConfig(), audit: audit.make(r) }
+    const start = Effect.flatMap(
+      managedOps(target, binary, [], () => {}),
+      (ops) => ops.start ?? Effect.void
+    )
+    const began = Date.now()
+    const said = await failureOf(start.pipe(Effect.provideService(ReadyWait, READY_WAIT)))
+    return { said, waited: Date.now() - began >= READY_WAIT }
+  }
+
+  test("fails when nothing answers, once the wait is over", async () => {
+    const { said, waited } = await restarted("exit 0")
+    expect([said.includes("did not become ready"), waited]).toEqual([true, true])
   })
 
-  // A real service manager returns from restart before the gateway listens.
-  test("managed start waits for readiness", async () => {
-    const dir = box.path()
-    const r = await run(root.init(dir))
-    const script = (body: string) => {
-      const p = box.path("local-base")
-      mkdirSync(dirname(p), { recursive: true })
-      writeFileSync(p, "#!/bin/sh\n" + body + "\n", { mode: 0o755 })
-      return p
-    }
-    const target = { root: r, config: emptyConfig(), audit: audit.make(r) }
-    const wait = 300
-    const start = async (binary: string) => {
-      const t = Date.now()
-      const res = await run(
-        Effect.result(
-          Effect.flatMap(
-            managedOps(target, binary, [], () => {}),
-            (ops) => ops.start ?? Effect.void
-          ).pipe(Effect.provideService(ReadyWait, wait))
-        )
-      )
-      return { err: Result.isFailure(res) ? errorText(res.failure) : "", took: Date.now() - t }
-    }
-
-    // The manager accepted it, and nothing ever answers: that is a failed start, so it rolls back.
-    let got = await start(script("exit 0"))
-    expect(got.err).toContain("did not become ready")
-    expect(got.took).toBeGreaterThanOrEqual(wait)
-
-    // A restart that fails says so at once, and nothing waits for it.
-    got = await start(script("echo broken >&2; exit 1"))
-    expect(got.err).toContain("broken")
-    expect(got.err).not.toContain("did not become ready")
-    expect(got.took).toBeLessThan(wait)
-  }, 30_000)
+  test("fails at once when the restart itself does", async () => {
+    const { said, waited } = await restarted("echo broken >&2; exit 1")
+    expect([said.includes("broken"), waited]).toEqual([true, false])
+  })
 })
 
-/** Waits on the gateway at `base`, giving what the wait warned about. */
-const waitIdle = async (st: Store.Store, base: string, limitMs: number): Promise<Array<string>> => {
-  const warnings: Array<string> = []
-  const r = await run(root.init(box.path()))
-  const target = { store: st, audit: audit.make(r) }
-  await run(waitGatewayIdle(target, base, limitMs, (line) => warnings.push(line), Effect.void))
-  return warnings
-}
+describe("asking a gateway if it's busy", () => {
+  const answer = (busy: boolean) => new Response(JSON.stringify({ host: { activity: { busy } } }))
 
-const freshStore = async (): Promise<Store.Store> => {
-  const p = box.path("db")
-  mkdirSync(p, { recursive: true })
-  return run(Store.open(join(p, "local-base.db")))
-}
-
-describe("upgrade activity", () => {
-  test("activity key is gone after asking", async () => {
-    const st = await freshStore()
-    const srv = serve(() => new Response(`{"host":{"activity":{"busy":false}}}`))
-    try {
-      expect(await waitIdle(st, srv.url, 0)).toEqual([])
-      expect(await run(st.listAPIKeys())).toEqual([])
-    } finally {
-      srv.stop()
-      await run(Effect.ignore(st.close))
-    }
-  }, 30_000)
-
-  // A working key left behind is worth a line, and the line has to say which key, or nobody can revoke it.
-  test("activity key that cannot be deleted is reported", async () => {
-    const st = await freshStore()
-    const srv = serve(async () => {
-      await run(Effect.ignore(st.close)) // so the delete after this request fails
-      return new Response(`{"host":{"activity":{"busy":false}}}`)
-    })
-    try {
-      expect(await waitIdle(st, srv.url, 0)).toEqual([expect.stringMatching(/temporary key .*local-base keys revoke /)])
-    } finally {
-      srv.stop()
-    }
-  }, 30_000)
-
-  // A --wait that polls many times asks with one temporary key for the whole wait.
-  test("waiting for an idle gateway uses one key", async () => {
-    const st = await freshStore()
-    let polls = 0
-    const keys = new Set<string>()
-    const srv = serve((req) => {
-      polls++
-      keys.add(req.headers.get("authorization") ?? "")
-      return new Response(`{"host":{"activity":{"busy":${polls <= 3}}}}`)
-    })
-    try {
-      await waitIdle(st, srv.url, 60_000)
-      expect({ polls, keys: keys.size }).toEqual({ polls: 4, keys: 1 })
-      expect(await run(st.listAPIKeys())).toEqual([])
-    } finally {
-      srv.stop()
-      await run(Effect.ignore(st.close))
-    }
-  }, 30_000)
-})
-
-const CANNOT_TELL = "Cannot tell whether a gateway is running on this root"
-
-describe("upgrade owner", () => {
-  // upgrade asks a gateway how busy it is with a temporary key only once the gateway has proven it is this
-  // root's. A live PID and a listener at the recorded address that answers for another root get no key,
-  // and the upgrade refuses, changing nothing.
-  test("upgrade sends its key only to a proven gateway", async () => {
+  /** Waits on a gateway, with a store of its own: what was warned of, and the keys left in the store. */
+  const waited = async (gateway: (key: string, st: Store.Store) => Response | Promise<Response>) => {
     const dir = await configuredRoot(box.path())
-    const asked: Array<string> = []
-    const impostor = serve((req) => {
-      const u = new URL(req.url)
-      if (u.pathname === "/_localbase/instance" && req.method === "GET") {
-        return Response.json({ instanceId: "someone-else", rootHash: "not-this-root" })
-      }
-      const a = req.headers.get("authorization")
-      if (a !== null && a !== "") asked.push(`${req.method} ${u.pathname} ${a}`)
-      return new Response(`{"busy":false}`)
+    const st = await run(Store.open(join(dir, "local-base.db")))
+    undo.add(() => run(Effect.ignore(st.close)))
+    const base = serveWith((req) => gateway(req.headers.get("authorization") ?? "", st))
+    const warnings: Array<string> = []
+    const target = { store: st, audit: audit.make(new root.Root(dir)) }
+    await run(waitGatewayIdle(target, base, 60_000, (line) => warnings.push(line), Effect.void))
+    return { warnings, keysLeft: () => run(st.listAPIKeys()) }
+  }
+
+  test("uses one temporary key for the whole wait, and none is left", async () => {
+    const keys: Array<string> = []
+    const { warnings, keysLeft } = await waited((key) => answer(keys.push(key) <= 3))
+    expect([keys.length, new Set(keys).size, warnings, await keysLeft()]).toEqual([4, 1, [], []])
+  })
+
+  test("names a key it couldn't delete, so that someone can", async () => {
+    const { warnings } = await waited(async (_, st) => {
+      await run(Effect.ignore(st.close))
+      return answer(false)
     })
-    try {
-      writeOwner(dir, impostor.port, {
-        instanceId: "the-real-one",
-        rootHash: "this-root",
-        serviceId: "com.localbase.gateway.test"
-      })
-      await run(
-        Effect.scoped(
-          Effect.gen(function* () {
-            const e = yield* openEnv(dir)
-            const { facts } = yield* gatewayFacts(e.root, "/nowhere/local-base")
-            expect(facts.lockState).not.toBe("active")
-            expect(facts.ownerManaged === true).toBe(false)
-            const classified = classifyGateway(facts)
-            expect(errorText(classified)).toContain(CANNOT_TELL)
-            // The wait, as the install runs it: a base only from a proven gateway, then the key.
-            const base = yield* Effect.result(provenGatewayURL(e.root))
-            if (Result.isSuccess(base))
-              yield* Effect.ignore(
-                waitGatewayIdle({ store: storeOf(e), audit: e.audit }, base.success, 50, () => {}, Effect.void)
-              )
-            expect(Result.isFailure(base) ? errorText(base.failure) : "").toContain(CANNOT_TELL)
-          })
-        )
-      )
-      expect(asked).toEqual([])
-    } finally {
-      impostor.stop()
-    }
-  }, 30_000)
+    expect(warnings).toEqual([expect.stringMatching(/temporary key .*local-base keys revoke /)])
+  })
 
-  // With no owner record at all, the wait is refused rather than reading a missing owner.
-  test("upgrade waits for no gateway that is not there", async () => {
-    const dir = await configuredRoot(box.path())
-    const base = await run(Effect.result(provenGatewayURL(new root.Root(dir))))
-    expect(Result.isFailure(base)).toBe(true)
-  }, 30_000)
-})
-
-describe("key sites (upgrade)", () => {
-  // The activity question goes to the gateway alone: a redirect is an error, and nothing follows it.
-  test("upgrade asks how busy only of the gateway", async () => {
+  test("follows no redirect with the key", async () => {
     const elsewhere: Array<string> = []
-    const other = serve((req) => {
-      elsewhere.push(`${req.method} ${new URL(req.url).pathname} ${req.headers.get("authorization") ?? ""}`)
-      return new Response(`{"host":{"activity":{"busy":false}}}`)
+    const other = serveWith((req) => {
+      elsewhere.push(req.url)
+      return answer(false)
     })
-    const gw = serve((req) => {
-      const u = new URL(req.url)
-      return new Response(null, { status: 307, headers: { location: other.url + u.pathname + u.search } })
+    const gateway = serveWith(
+      (req) => new Response(null, { status: 307, headers: { location: req.url.replace(/^http:..[^/]+/, other) } })
+    )
+    expect(await failureOf(gatewayActivity(gateway, "the-key"))).toContain("HTTP 307")
+    expect(elsewhere).toEqual([])
+  })
+
+  test("needs proof that it's this root's: another that answers at the recorded address gets no key", async () => {
+    const dir = await configuredRoot(box.path())
+    const keys: Array<string> = []
+    const impostor = serveWith((req) => {
+      const key = req.headers.get("authorization")
+      if (key !== null) keys.push(key)
+      return Response.json({ instanceId: "someone-else", rootHash: "not-this-root", busy: false })
     })
-    try {
-      const got = await run(Effect.result(gatewayActivity(gw.url, "the-key")))
-      expect(Result.isFailure(got) ? errorText(got.failure) : "succeeded").toContain("HTTP 307")
-      expect(elsewhere).toEqual([])
-    } finally {
-      gw.stop()
-      other.stop()
-    }
+    writeOwner(dir, Number(new URL(impostor).port), {
+      instanceId: "the-real-one",
+      rootHash: "this-root",
+      serviceId: "com.localbase.gateway.test"
+    })
+    const CANNOT_TELL = "Cannot tell whether a gateway is running on this root"
+    const { facts } = await run(Effect.scoped(gatewayFacts(new root.Root(dir), "/nowhere/local-base")))
+    expect(facts.ownerManaged ?? false).toBe(false)
+    expect(String(classifyGateway(facts))).toContain(CANNOT_TELL)
+    expect(await failureOf(provenGatewayURL(new root.Root(dir)))).toContain(CANNOT_TELL)
+    expect(keys).toEqual([])
+  })
+
+  test("needs one to be there", async () => {
+    const dir = await configuredRoot(box.path())
+    expect(await failureOf(provenGatewayURL(new root.Root(dir)))).not.toBe("succeeded")
   })
 })

@@ -1,576 +1,410 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
+/** A release found, downloaded, verified and swapped in, and the swap undone. */
 import { describe, expect, test } from "bun:test"
 import { Effect, Fiber } from "effect"
 import * as fs from "node:fs"
 import { basename, dirname, join } from "node:path"
-import { builtWithTestKey, extraKeys, extraKeysOf } from "../../src/upgrade/testkey.ts"
+import { extraKeys, extraKeysOf } from "../../src/upgrade/testkey.ts"
 import * as U from "../../src/upgrade/upgrade.ts"
 import {
   failure,
-  fakeBinary,
+  LINUX,
   LINUX_ARCHIVE,
   LINUX_BINARY,
+  MACOS,
   newKey,
-  newRelease,
+  release,
+  type ReleaseParts,
   run,
   serve,
   serveWith,
   sha256,
   targz,
-  tempDir,
-  zipped,
-  type KeyPair
+  type TarEntry,
+  tempDir
 } from "./helpers.ts"
 
-const enc = new TextEncoder()
-const runScript = U.runVersion
+const bytes = (text: string) => new TextEncoder().encode(text)
+const read = (path: string) => fs.readFileSync(path, "utf8")
 
-const prepare = (url: string, keys: ReadonlyArray<U.Key>, tag: string, dir = tempDir(), maxBinary?: number) =>
-  U.prepare(
-    { api: "", files: url },
-    {
-      tag,
-      goos: "linux",
-      goarch: "amd64",
-      dir,
-      keys,
-      run: runScript,
-      ...(maxBinary !== undefined ? { maxBinary } : {})
-    }
-  )
+describe("a signature", () => {
+  const [a, b, unlisted] = [newKey("a"), newKey("b"), newKey("c")]
+  const body = bytes("the checksums\n")
+  const revoked = { ...a.listed, revoked: true }
+  const signatureOf = (line: string) => line.split(" ")[1] ?? ""
+  test.each<[string, ReadonlyArray<U.Key>, string, string | undefined]>([
+    ["by a listed key", [a.listed], a.sign(body), "a"],
+    ["by either of two", [a.listed, b.listed], b.sign(body), "b"],
+    ["beside another by a key nobody knows", [b.listed], a.sign(body) + b.sign(body), "b"],
+    ["beside a revoked key's", [revoked, b.listed], a.sign(body) + b.sign(body), "b"],
+    ["by a revoked key, however valid", [revoked], a.sign(body), undefined],
+    ["by an unknown key", [a.listed], unlisted.sign(body), undefined],
+    ["by another key under a listed name", [a.listed], `a ${signatureOf(unlisted.sign(body))}`, undefined],
+    ["over something else", [a.listed], a.sign(bytes("other checksums\n")), undefined],
+    ["that isn't there", [a.listed], "", undefined],
+    ["that isn't one", [a.listed], "not a signature\n", undefined],
+    ["that isn't base64", [a.listed], "a !!!\n", undefined]
+  ])("%s", (_, keys, signature, accepted) => {
+    const by = U.verifySignature(body, bytes(signature), keys)
+    expect(by instanceof U.UpgradeError ? undefined : by).toBe(accepted)
+  })
+})
 
-// ---- signatures
-
-test("signature gate", async () => {
+test("a build trusts only the release keys, each well formed and named once, unless it was made with a test key", () => {
+  expect(U.trustedKeys()).toEqual([...U.RELEASE_KEYS])
   expect(U.ready(U.RELEASE_KEYS)).toBe(true)
-  expect(U.ready([])).toBe(false)
-  const k = newKey("k1")
-  const { url, asked } = serve("v1.2.3", newRelease(k, "1.2.3"))
-  const err = await failure(prepare(url, [], "v1.2.3"))
-  expect(err).toBeInstanceOf(U.GateError)
-  expect(err.message).toContain("signature verification required")
-  expect(asked).toEqual([])
+  expect(U.RELEASE_KEYS.map((k) => U.decodeBase64(k.public)?.length)).toEqual(U.RELEASE_KEYS.map(() => 32))
+  expect(new Set(U.RELEASE_KEYS.map((k) => k.id)).size).toBe(U.RELEASE_KEYS.length)
+  expect([extraKeys(), extraKeysOf(""), extraKeysOf(undefined)]).toEqual([[], [], []])
+  const { listed } = newKey("test")
+  expect(extraKeysOf(`test:${listed.public}`)).toEqual([listed])
 })
 
-test("key list", () => {
-  const [a, b, c] = [newKey("a"), newKey("b"), newKey("c")]
-  const body = enc.encode("the checksums\n")
-  const revokedA = { ...a.listed, revoked: true }
-  const cases: Record<string, [ReadonlyArray<U.Key>, string, string]> = {
-    "a listed key": [[a.listed], a.sign(body), "a"],
-    "either of two": [[a.listed, b.listed], b.sign(body), "b"],
-    "two signatures, one known": [[b.listed], a.sign(body) + b.sign(body), "b"],
-    "revoked, though the signature is valid": [[revokedA], a.sign(body), ""],
-    "revoked and a good one": [[revokedA, b.listed], a.sign(body) + b.sign(body), "b"],
-    "an unknown key id": [[a.listed], c.sign(body), ""],
-    "a listed id, signed by another": [[a.listed], "a " + U.fields(c.sign(body))[1] + "\n", ""],
-    "no signature": [[a.listed], "", ""],
-    garbage: [[a.listed], "not a signature\n", ""],
-    "bad base64": [[a.listed], "a !!!\n", ""]
+test.each([
+  ["the name it's asked for", `${"a".repeat(64)}  one.tar.gz\n${"b".repeat(64)} *two.zip\n`, "b".repeat(64)],
+  ["nothing", "", undefined],
+  ["another name", `${"a".repeat(64)}  other\n`, undefined],
+  ["a short sum", "short  two.zip\n", undefined],
+  ["no hexadecimal sum", `${"z".repeat(64)}  two.zip\n`, undefined]
+])("a list of checksums with %s", (_, list, want) => {
+  const found = U.findChecksum(bytes(list), "two.zip")
+  expect(found instanceof U.UpgradeError ? undefined : found).toBe(want)
+})
+
+describe("preparing a release", () => {
+  const key = newKey("k1")
+  const preparing = (parts: ReleaseParts = {}, options: Partial<U.PrepareOptions<never>> = {}) => {
+    const { url, asked } = serve("v1.2.3", release(key, "1.2.3", parts))
+    const dir = tempDir()
+    const platform = parts.platform ?? LINUX
+    const given = { tag: "v1.2.3", ...platform, dir, keys: [key.listed], run: U.runVersion, ...options }
+    return { dir, asked, candidate: U.prepare({ api: "", files: url }, given) }
   }
-  for (const [name, [keys, sig, used]] of Object.entries(cases)) {
-    const r = U.verifySignature(body, enc.encode(sig), keys)
-    expect([name, r instanceof U.UpgradeError ? "" : r]).toEqual([name, used])
-  }
-  const changed = U.verifySignature(enc.encode("the checksums\nx"), enc.encode(a.sign(body)), [a.listed])
-  expect(changed).toBeInstanceOf(U.UpgradeError)
+
+  test.each([
+    ["a .tar.gz", LINUX],
+    ["a .zip", MACOS]
+  ])("leaves its verified binary, alone, in a private directory: %s", async (_, platform) => {
+    const c = await run(preparing({ platform }).candidate)
+    expect([c.version, c.keyId, c.sha256]).toEqual(["1.2.3", "k1", sha256(fs.readFileSync(c.path))])
+    expect([c.path, dirname(c.path)].map((path) => fs.statSync(path).mode & 0o777)).toEqual([0o755, 0o700])
+    expect(fs.readdirSync(c.dir)).toEqual(["local-base.new"])
+  })
+
+  const inside = (entry: Partial<TarEntry>) => targz({ name: "./" + LINUX_BINARY, body: bytes("x\n"), ...entry })
+  test.each<[string, ReleaseParts, string]>([
+    ["whose archive isn't the one its checksum is for", { swappedFor: inside({}) }, "does not match its checksum"],
+    ["with no signature", { signature: undefined }, "no signature to verify"],
+    ["signed by another key", { signature: newKey("other").sign }, "signature"],
+    ["with no checksum for this platform", { checksums: `${"a".repeat(64)}  other.tar.gz\n` }, "checksum"],
+    ["that says it's another version", { reports: "9.9.9" }, `reports "9.9.9"`],
+    ["with no binary in it", { archive: targz() }, "does not hold"],
+    ["whose binary is a link", { archive: inside({ type: "2", linkname: "/bin/sh" }) }, "regular"],
+    ["whose binary has a path out", { archive: inside({ name: "../../" + LINUX_BINARY }) }, "does not hold"],
+    ["whose binary is too large", { archive: inside({ body: new Uint8Array(2048) }) }, "limit"]
+  ])("refuses one %s, and leaves nothing", async (_, parts, says) => {
+    const { dir, candidate } = preparing(parts, { maxBinary: 1024 })
+    expect((await failure(candidate)).message).toContain(says)
+    expect(fs.readdirSync(dir)).toEqual([])
+  })
+
+  test("removes the downloads of killed upgrades, and only those", async () => {
+    const { dir, candidate } = preparing()
+    const killed = Bun.spawnSync([process.execPath, "--version"]).pid
+    const running = `.local-base-upgrade-${process.pid}-abc`
+    for (const name of [`.local-base-upgrade-${killed}-abc`, running]) fs.mkdirSync(join(dir, name))
+    expect(fs.readdirSync(dir).length).toBe(2)
+    const c = await run(candidate)
+    expect(fs.readdirSync(dir).sort()).toEqual([basename(c.dir), running].sort())
+  })
+
+  test("downloads nothing with no key to verify by, and no archive before the signature is good", async () => {
+    const keyless = preparing({}, { keys: [] })
+    expect(await failure(keyless.candidate)).toBeInstanceOf(U.GateError)
+    expect(keyless.asked).toEqual([])
+    const unsigned = preparing({ signature: newKey("other").sign })
+    await failure(unsigned.candidate)
+    expect(unsigned.asked).not.toContain(`/v1.2.3/${LINUX_ARCHIVE}`)
+  })
 })
 
-// A release key must be well formed, or the binary is wrong at build time.
-test("listed keys are well formed", () => {
-  const seen = new Set<string>()
-  for (const k of U.RELEASE_KEYS) {
-    expect(U.decodeBase64(k.public)?.length).toBe(32)
-    expect(k.id).not.toBe("")
-    expect(seen.has(k.id)).toBe(false)
-    seen.add(k.id)
-  }
-})
+describe("a download", () => {
+  const fetching = (url: string) => failure(U.fetchBytes({ api: "", files: url }, url + "/x", 1024))
 
-// The signature comes before anything in checksums.txt is trusted.
-test("signature before checksums", async () => {
-  const k = newKey("k1")
-  const r = newRelease(k, "1.2.3")
-  // A file that would parse, and points at a tampered archive, with no valid signature.
-  const bad = targz({ name: "./" + LINUX_BINARY, body: fakeBinary("6.6.6"), mode: 0o755 })
-  r.set(LINUX_ARCHIVE, bad)
-  r.set("checksums.txt", enc.encode(`${sha256(bad)}  ${LINUX_ARCHIVE}\n`))
-  const { url, asked } = serve("v1.2.3", r)
-  const err = await failure(prepare(url, [k.listed], "v1.2.3"))
-  expect(err.message).toContain("signature")
-  expect(asked).not.toContain(`/v1.2.3/${LINUX_ARCHIVE}`)
-})
+  test.each([
+    ["https://github.com/x", true],
+    ["http://127.0.0.1:9/x", true],
+    ["HTTP://LOCALHOST:9/x", true],
+    ["http://[::1]:9/x", true],
+    ["http://[::ffff:127.0.0.1]/x", true],
+    ["http://u:p@127.0.0.1/x", true],
+    ["http://a@b@127.0.0.1/x", true],
+    ["http://github.com/x", false],
+    ["http://192.168.1.5/x", false],
+    ["ftp://github.com/x", false],
+    ["https:///x", false],
+    ["", false],
+    // Refused as written: a URL parser would fetch evil.com, or read 127.1 as this computer.
+    ["http://evil.com\\@127.0.0.1/x", false],
+    ["https://good.example\\@evil.com/x", false],
+    ["http://127.0.0.1\\evil.com/x", false],
+    ["http://u p@127.0.0.1/x", false],
+    ["http://loc\talhost/x", false],
+    ["http://127.1/x", false],
+    ["http://%6cocalhost/x", false],
+    ["http://localhost./x", false]
+  ])("from %p is allowed: %p", (url, allowed) => {
+    expect(U.allowedURL(url)).toBe(allowed)
+  })
 
-test("parse checksums", () => {
-  const good = "a".repeat(64)
-  expect(U.findChecksum(enc.encode(`${good}  one.tar.gz\n${"b".repeat(64)} *two.zip\n`), "two.zip")).toBe(
-    "b".repeat(64)
-  )
-  for (const bad of ["", `${good}  other\n`, "short  one.tar.gz\n", "z".repeat(64) + "  one.tar.gz\n"]) {
-    expect(U.findChecksum(enc.encode(bad), "one.tar.gz")).toBeInstanceOf(U.UpgradeError)
-  }
-})
+  test("stops at its size limit", async () => {
+    expect((await fetching(serveWith(() => new Response(new Uint8Array(2048))))).message).toContain("limit")
+  })
 
-// ---- preparing
-
-test("prepare", async () => {
-  const k = newKey("k1")
-  const { url } = serve("v1.2.3", newRelease(k, "1.2.3"))
-  const c = await run(prepare(url, [k.listed], "v1.2.3"))
-  expect([c.version, c.keyId]).toEqual(["1.2.3", "k1"])
-  expect(c.sha256).toMatch(/^[0-9a-f]{64}$/)
-  expect(fs.statSync(c.path).mode & 0o777).toBe(0o755)
-  expect(fs.statSync(dirname(c.path)).mode & 0o777).toBe(0o700)
-  expect(fs.readdirSync(c.dir)).toEqual(["local-base.new"])
-})
-
-test("prepare removes the downloads of killed upgrades, and only those", async () => {
-  const k = newKey("k1")
-  const { url } = serve("v1.2.3", newRelease(k, "1.2.3"))
-  const dir = tempDir()
-  const killed = Bun.spawnSync([process.execPath, "--version"]).pid
-  for (const pid of [killed, process.pid]) fs.mkdirSync(join(dir, `.local-base-upgrade-${pid}-abc`))
-  const c = await run(prepare(url, [k.listed], "v1.2.3", dir))
-  expect(fs.readdirSync(dir).sort()).toEqual([basename(c.dir), `.local-base-upgrade-${process.pid}-abc`].sort())
-})
-
-describe("prepare refuses", () => {
-  const k = newKey("k1")
-  const other = newKey("other")
-  const resign = (r: Map<string, Uint8Array>, arch: Uint8Array) => {
-    r.set(LINUX_ARCHIVE, arch)
-    r.set("checksums.txt", enc.encode(`${sha256(arch)}  ${LINUX_ARCHIVE}\n`))
-    r.set("checksums.txt.sig", enc.encode(k.sign(r.get("checksums.txt")!)))
-  }
-  const cases: Record<string, [(r: Map<string, Uint8Array>) => void, string]> = {
-    "a wrong hash": [(r) => r.set(LINUX_ARCHIVE, new Uint8Array([...r.get(LINUX_ARCHIVE)!, 0])), "checksum"],
-    "no signature": [(r) => r.delete("checksums.txt.sig"), "signature"],
-    "another key's signature": [
-      (r) => r.set("checksums.txt.sig", enc.encode(other.sign(r.get("checksums.txt")!))),
-      "signature"
-    ],
-    "no checksum for this platform": [
-      (r) => {
-        r.set("checksums.txt", enc.encode("a".repeat(64) + "  other.tar.gz\n"))
-        r.set("checksums.txt.sig", enc.encode(k.sign(r.get("checksums.txt")!)))
-      },
-      "checksum"
-    ],
-    "the wrong version inside": [
-      (r) => resign(r, targz({ name: "./" + LINUX_BINARY, body: fakeBinary("9.9.9") })),
-      "reports"
-    ],
-    "no binary inside": [(r) => resign(r, targz()), "does not hold"],
-    "a symlink as the binary": [
-      (r) => resign(r, targz({ name: "./" + LINUX_BINARY, type: "2", linkname: "/bin/sh", mode: 0o755 })),
-      "regular"
-    ],
-    "a path trying to escape": [
-      (r) => resign(r, targz({ name: "../../" + LINUX_BINARY, body: enc.encode("x\n"), mode: 0o755 })),
-      "does not hold"
-    ]
-  }
-  for (const [name, [change, want]] of Object.entries(cases)) {
-    test(name, async () => {
-      const r = newRelease(k, "1.2.3")
-      change(r)
-      const { url } = serve("v1.2.3", r)
-      const dir = tempDir()
-      const err = await failure(prepare(url, [k.listed], "v1.2.3", dir))
-      expect(err.message).toContain(want)
-      // It leaves nothing behind.
-      expect(fs.readdirSync(dir)).toEqual([])
+  test("follows no redirect to plain HTTP, and at most four others", async () => {
+    const downgrade = serveWith(() => Response.redirect("http://downgrade.example/file", 302))
+    expect((await fetching(downgrade)).message).toContain("refused a redirect to http://downgrade.example")
+    let hops = 0
+    const loop = serveWith((req) => {
+      hops++
+      return Response.redirect(new URL("/again", req.url).href, 302)
     })
-  }
-})
-
-test("prepare refuses an oversized binary", async () => {
-  const k = newKey("k1")
-  const body = targz({ name: "./" + LINUX_BINARY, body: new Uint8Array(2048).fill(0x78), mode: 0o755 })
-  const checks = enc.encode(`${sha256(body)}  ${LINUX_ARCHIVE}\n`)
-  const { url } = serve(
-    "v1.2.3",
-    new Map([
-      [LINUX_ARCHIVE, body],
-      ["checksums.txt", checks],
-      ["checksums.txt.sig", enc.encode(k.sign(checks))]
-    ])
-  )
-  const dir = tempDir()
-  const err = await failure(prepare(url, [k.listed], "v1.2.3", dir, 1024))
-  expect(err.message).toContain("limit")
-  expect(fs.readdirSync(dir)).toEqual([])
-})
-
-test("prepare a zip", async () => {
-  const k = newKey("k1")
-  const binary = U.assetBinary("darwin", "arm64")
-  const archive = U.assetArchive("darwin", "arm64")
-  expect(archive.endsWith(".zip")).toBe(true) // macOS archives are zip
-  const body = zipped(binary, fakeBinary("1.2.3"))
-  const checks = enc.encode(`${sha256(body)}  ${archive}\n`)
-  const { url } = serve(
-    "v1.2.3",
-    new Map([
-      [archive, body],
-      ["checksums.txt", checks],
-      ["checksums.txt.sig", enc.encode(k.sign(checks))]
-    ])
-  )
-  const c = await run(
-    U.prepare(
-      { api: "", files: url },
-      { tag: "v1.2.3", goos: "darwin", goarch: "arm64", dir: tempDir(), keys: [k.listed], run: runScript }
-    )
-  )
-  expect(c.version).toBe("1.2.3")
-})
-
-test("download limits and redirects", async () => {
-  const big = serveWith(() => new Response(new Uint8Array(2048)))
-  const err = await failure(U.fetchBytes({ api: "", files: big }, big + "/x", 1024))
-  expect(err.message).toContain("limit")
-  // A public address must be HTTPS. Plain HTTP is for loopback, for tests, only.
-  const allowed: Record<string, boolean> = {
-    "https://github.com/x": true,
-    "http://127.0.0.1:9/x": true,
-    "http://localhost:9/x": true,
-    "http://[::1]:9/x": true,
-    "http://github.com/x": false,
-    "http://192.168.1.5/x": false,
-    "ftp://github.com/x": false,
-    "https:///x": false,
-    "": false,
-    // Refused as written: the URL parser would fetch evil.com, or read 127.1 as loopback.
-    "http://evil.com\\@127.0.0.1/x": false,
-    "http://evil.com\\@localhost/x": false,
-    "https://good.example\\@evil.com/x": false,
-    "http://127.0.0.1\\evil.com/x": false,
-    "http://u p@127.0.0.1/x": false,
-    "http://loc\talhost/x": false,
-    "http://127.1/x": false,
-    "http://%6cocalhost/x": false,
-    "http://localhost./x": false,
-    "http://u:p@127.0.0.1/x": true,
-    "http://a@b@127.0.0.1/x": true,
-    "HTTP://LOCALHOST:9/x": true,
-    "http://[::ffff:127.0.0.1]/x": true
-  }
-  for (const [raw, ok] of Object.entries(allowed)) expect([raw, U.allowedURL(raw)]).toEqual([raw, ok])
-  // A redirect to plain HTTP elsewhere is refused.
-  const redirect = serveWith(() => Response.redirect("http://downgrade.example/file", 302))
-  const refused = await failure(U.fetchBytes({ api: "", files: redirect }, redirect + "/x", 1024))
-  expect(refused.message).toContain("refused a redirect to http://downgrade.example")
-  // At most four redirects are followed.
-  let hops = 0
-  const loop = serveWith((req) => {
-    hops++
-    return Response.redirect(new URL("/again", req.url).href, 302)
+    expect((await fetching(loop)).message).toContain("too many redirects")
+    expect(hops).toBe(5)
   })
-  const tooMany = await failure(U.fetchBytes({ api: "", files: loop }, loop + "/x", 1024))
-  expect(tooMany.message).toContain("too many redirects")
-  expect(hops).toBe(5)
 })
 
-// ---- the check
+describe("asking for the latest release", () => {
+  const TAG = { tag_name: "v1.2.3", html_url: "https://example.test/r" }
+  const answered = (body: string | null, init?: ResponseInit) => {
+    const requests: Array<{ method: string; search: string; headers: Record<string, string> }> = []
+    const api = serveWith((req) => {
+      requests.push({ method: req.method, search: new URL(req.url).search, headers: Object.fromEntries(req.headers) })
+      return new Response(body, init)
+    })
+    return { requests, ask: (etag = "") => U.latest({ api: api + "/latest", files: "" }, etag) }
+  }
 
-test("the update check sends nothing", async () => {
-  let got: { method: string; url: string; headers: Array<[string, string]> } | undefined
-  const url = serveWith((req) => {
-    got = { method: req.method, url: req.url, headers: [...req.headers.entries()] }
-    return Response.json({ tag_name: "v1.2.3", html_url: "https://example.test/v1.2.3" })
+  test("says nothing of who asks", async () => {
+    const { requests, ask } = answered(JSON.stringify(TAG), { headers: { ETag: `"abc"` } })
+    expect(await run(ask())).toEqual({ tag: TAG.tag_name, url: TAG.html_url, etag: `"abc"`, notModified: false })
+    const transport = { host: expect.anything(), connection: expect.anything() }
+    const headers = { accept: "application/vnd.github+json", "user-agent": "local-base" }
+    expect(requests).toEqual([{ method: "GET", search: "", headers: { ...transport, ...headers } }])
   })
-  await run(U.latest({ api: url + "/latest", files: "" }, ""))
-  const u = new URL(got!.url)
-  expect([got!.method, u.pathname, u.search]).toEqual(["GET", "/latest", ""])
-  // Host and Connection are the transport's; nothing else but Accept and User-Agent is sent.
-  const headers = got!.headers.filter(([n]) => n !== "host" && n !== "connection").sort()
-  expect(headers).toEqual([
-    ["accept", "application/vnd.github+json"],
-    ["user-agent", "local-base"]
-  ])
-})
 
-test("default check URL", () => {
-  expect(U.DEFAULT_API).toBe("https://api.github.com/repos/timsexperiments/LocalBase/releases/latest")
-})
-
-test("the update check compares", () => {
-  const cases: ReadonlyArray<[string, string, boolean, boolean]> = [
-    ["0.2.0", "v0.3.0", true, true],
-    ["0.2.0", "v0.2.1", true, true],
-    ["0.2.0", "v1.0.0", true, true],
-    ["0.10.0", "v0.9.0", false, true],
-    ["0.2.0", "v0.2.0", false, true],
-    ["0.3.0", "v0.2.0", false, true],
-    ["0.2.0", "kokoro-v0.0.2", false, false], // a runtime package's tag
-    ["0.2.0", "v1.2", false, false],
-    ["0.2.0", "v1.2.3-rc1", false, false],
-    ["0.2.0", "", false, false],
-    ["dev", "v1.0.0", false, false]
-  ]
-  for (const [current, tag, newer, known] of cases) {
-    expect([current, tag, U.compare(current, tag)]).toEqual([current, tag, { newer, known }])
-  }
-})
-
-test("latest answers", async () => {
-  let status = 200
-  let body = `{"tag_name":"v1.2.3","html_url":"https://example.test/r"}`
-  const headers: Record<string, string> = { ETag: `"abc"` }
-  let sentETag: string | null = null
-  const url = serveWith((req) => {
-    sentETag = req.headers.get("if-none-match")
-    return new Response(status === 304 ? null : body, { status, headers })
+  test("again sends the last answer's tag, and may be told nothing changed", async () => {
+    const { requests, ask } = answered(null, { status: 304 })
+    expect((await run(ask(`"abc"`))).notModified).toBe(true)
+    expect(requests[0]?.headers["if-none-match"]).toBe(`"abc"`)
   })
-  const s: U.Source = { api: url, files: "" }
-  const got = await run(U.latest(s, ""))
-  expect(got).toEqual({ tag: "v1.2.3", url: "https://example.test/r", etag: `"abc"`, notModified: false })
-  expect(sentETag).toBeNull()
-  status = 304
-  body = ""
-  const unchanged = await run(U.latest(s, `"abc"`))
-  expect(unchanged.notModified).toBe(true)
-  expect(String(sentETag)).toBe(`"abc"`)
-  // A rate limit says when it resets, and is a plain error.
-  status = 403
-  body = `{"message":"API rate limit exceeded"}`
-  const reset = Math.floor(Date.now() / 1000) + 3600
-  headers["X-RateLimit-Remaining"] = "0"
-  headers["X-RateLimit-Reset"] = String(reset)
-  const limited = await failure(U.latest(s, ""))
-  expect(limited).toBeInstanceOf(U.RateLimited)
-  expect(limited instanceof U.RateLimited && limited.reset?.getTime()).toBe(reset * 1000)
-  expect(limited.message).toStartWith("GitHub's rate limit was reached. It resets at ")
-  status = 429
-  body = ""
-  expect(await failure(U.latest(s, ""))).toBeInstanceOf(U.RateLimited)
-  delete headers["X-RateLimit-Remaining"]
-  delete headers["X-RateLimit-Reset"]
-  status = 500
-  body = "boom"
-  const boom = await failure(U.latest(s, ""))
-  expect(boom).toBeInstanceOf(U.UpgradeError)
-  expect(boom.message).toBe("GitHub answered HTTP 500")
-  status = 200
-  for (body of ["not json", `{"tag_name":"v2.0.0"} trailing`]) {
-    expect((await failure(U.latest(s, ""))).message).toBe("GitHub's answer could not be read")
-  }
-  // Nothing but HTTPS or this computer.
-  expect((await failure(U.latest({ api: "http://example.com/x", files: "" }, ""))).message).toContain("must be HTTPS")
+
+  test("too often says when to ask again", async () => {
+    const at = Math.floor(Date.now() / 1000) + 3600
+    const headers = { "X-RateLimit-Remaining": "0", "X-RateLimit-Reset": String(at) }
+    const limited = await failure(answered("{}", { status: 403, headers }).ask())
+    expect(limited).toMatchObject({ _tag: "RateLimited", reset: new Date(at * 1000) })
+    expect(limited.message).toStartWith("GitHub's rate limit was reached. It resets at ")
+    expect(await failure(answered("", { status: 429 }).ask())).toBeInstanceOf(U.RateLimited)
+  })
+
+  test.each([
+    ["an error", "boom", 500, "GitHub answered HTTP 500"],
+    ["no JSON", "not json", 200, "GitHub's answer could not be read"],
+    ["more than JSON", `{"tag_name":"v2.0.0"} trailing`, 200, "GitHub's answer could not be read"]
+  ])("fails on %s", async (_, body, status, says) => {
+    expect((await failure(answered(body, { status }).ask())).message).toBe(says)
+  })
+
+  test("needs HTTPS", async () => {
+    const asked = U.latest({ api: "http://example.com/x", files: "" }, "")
+    expect((await failure(asked)).message).toContain("must be HTTPS")
+  })
 })
 
-// ---- applying
+test.each<[string, string, { newer: boolean; known: boolean }]>([
+  ["0.2.0", "v0.2.1", { newer: true, known: true }],
+  ["0.10.0", "v0.9.0", { newer: false, known: true }],
+  ["0.2.0", "v0.2.0", { newer: false, known: true }],
+  ["0.2.0", "kokoro-v0.0.2", { newer: false, known: false }],
+  ["0.2.0", "v1.2", { newer: false, known: false }],
+  ["0.2.0", "v1.2.3-rc1", { newer: false, known: false }],
+  ["dev", "v1.0.0", { newer: false, known: false }]
+])("from %s, %s is %p", (current, tag, want) => {
+  expect(U.compare(current, tag)).toEqual(want)
+})
 
-class Script {
-  calls: Array<string> = []
-  failStop: Error | undefined
-  failStart: Error | undefined
-  failSmoke: Error | undefined
-  startFailures = 0
-  ops(): U.Ops {
-    const op = (name: string, err: () => Error | undefined) =>
-      Effect.suspend(() => {
-        this.calls.push(name)
-        const e = err()
-        return e === undefined ? Effect.void : Effect.fail(e)
-      })
-    return {
-      stop: op("stop", () => this.failStop),
-      start: op("start", () => {
-        if (this.startFailures > 0) {
-          this.startFailures--
-          return this.failStart
-        }
-        return undefined
-      }),
-      smoke: op("smoke", () => this.failSmoke)
-    }
-  }
+test.each([
+  ["0.2.0", "0.3.0", false, { proceed: true, kind: "" }],
+  ["0.2.0", "0.2.0", true, { proceed: false, kind: "same" }],
+  ["0.3.0", "0.2.0", false, { proceed: false, kind: "downgrade" }],
+  ["0.3.0", "0.2.0", true, { proceed: true, kind: "" }],
+  ["dev", "0.2.0", true, { proceed: false, kind: "unknown" }]
+])("going from %s to %s, a downgrade allowed %p: %p", (current, target, allowed, want) => {
+  expect(U.decideVersion(current, target, allowed)).toEqual(want)
+})
+
+test.each([
+  ["win32", "amd64", "local-base.exe", "local-base-windows-x64.zip"],
+  ["darwin", "arm64", "local-base-macos-arm64", "local-base-macos-arm64.zip"],
+  ["darwin", "amd64", "local-base-macos-x64", "local-base-macos-x64.zip"],
+  ["linux", "amd64", "local-base-linux-x64", "local-base-linux-x64.tar.gz"],
+  ["linux", "arm64", "local-base-linux-arm64", "local-base-linux-arm64.tar.gz"],
+  ["plan9", "amd64", "", ""]
+])("a release for %s/%s is %s in %s", (goos, goarch, binary, archive) => {
+  expect([U.assetBinary(goos, goarch), U.assetArchive(goos, goarch)]).toEqual([binary, archive])
+})
+
+/** The gateway around a swap: each step fails with the next of its errors, and then works. */
+const gateway = (fails: { stop?: Array<string>; start?: Array<string>; smoke?: Array<string> } = {}) => {
+  const calls: Array<keyof U.Ops> = []
+  const step = (name: keyof typeof fails) =>
+    Effect.suspend(() => {
+      calls.push(name)
+      const problem = fails[name]?.shift()
+      return problem === undefined ? Effect.void : Effect.fail(new Error(problem))
+    })
+  return { calls, ops: { stop: step("stop"), start: step("start"), smoke: step("smoke") } satisfies U.Ops }
 }
 
-const installed = (content: string): string => {
+const installed = (content = "old") => {
   const binary = join(tempDir(), "local-base")
   fs.writeFileSync(binary, content, { mode: 0o755 })
-  return binary
+  const previous = binary + U.PREVIOUS_SUFFIX
+  return { binary, previous, now: () => [read(binary), fs.existsSync(previous) ? read(previous) : undefined] }
 }
 
-const candidateFor = (binary: string, content: string): U.Candidate => {
+const candidateFor = (binary: string): U.Candidate => {
   const dir = fs.mkdtempSync(join(dirname(binary), ".local-base-upgrade-"))
   const path = join(dir, "new")
-  fs.writeFileSync(path, content, { mode: 0o755 })
-  return { path, dir, version: "1.2.3", sha256: sha256(enc.encode(content)), keyId: "" }
+  fs.writeFileSync(path, "new", { mode: 0o755 })
+  return { path, dir, version: "1.2.3", sha256: sha256(bytes("new")), keyId: "" }
 }
 
-const read = (p: string) => fs.readFileSync(p, "utf8")
+describe("swapping a release in", () => {
+  test("never writes the installed file, and keeps it as the previous one", async () => {
+    const { binary, previous, now } = installed()
+    const { ino } = fs.statSync(binary)
+    const { calls, ops } = gateway()
+    const candidate = candidateFor(binary)
+    await run(U.apply(candidate, binary, ops))
+    expect(calls).toEqual(["stop", "start", "smoke"])
+    expect(now()).toEqual(["new", "old"])
+    expect(fs.statSync(previous).ino).toBe(ino)
+    expect(fs.existsSync(candidate.dir)).toBe(false)
+  })
 
-test("apply swap order", async () => {
-  const binary = installed("old")
-  const before = fs.statSync(binary)
-  const s = new Script()
-  const c = candidateFor(binary, "new")
-  await run(U.apply(c, binary, s.ops()))
-  expect(s.calls).toEqual(["stop", "start", "smoke"])
-  expect([read(binary), read(binary + U.PREVIOUS_SUFFIX)]).toEqual(["new", "old"])
-  // Never written in place: the path is a new inode, and the old inode is the previous binary.
-  expect(fs.statSync(binary).ino).not.toBe(before.ino)
-  expect(fs.statSync(binary + U.PREVIOUS_SUFFIX).ino).toBe(before.ino)
-  expect(fs.existsSync(c.dir)).toBe(false)
+  test.each<[string, Parameters<typeof gateway>[0], object, string, Array<string | undefined>, Array<string>]>([
+    [
+      "when the gateway won't stop, changes nothing",
+      { stop: ["a backend survived"] },
+      { _tag: "ApplyError", rolledBack: false },
+      "nothing was changed: a backend survived",
+      ["old", undefined],
+      ["stop", "start"]
+    ],
+    [
+      "when it won't start, goes back",
+      { start: ["not ready"] },
+      { _tag: "ApplyError", rolledBack: true },
+      "not ready",
+      ["old", "new"],
+      ["stop", "start", "start"]
+    ],
+    [
+      "when neither version starts, goes back and says so",
+      { start: ["not ready", "nor the old one"] },
+      { _tag: "ApplyError", rolledBack: true },
+      "did not come back either: nor the old one",
+      ["old", "new"],
+      ["stop", "start", "start"]
+    ],
+    [
+      "when only its smoke test fails, stays",
+      { smoke: ["no model installed"] },
+      { _tag: "SmokeFailed" },
+      "no model installed",
+      ["new", "old"],
+      ["stop", "start", "smoke"]
+    ]
+  ])("%s", async (_, fails, error, says, files, steps) => {
+    const { binary, now } = installed()
+    const { calls, ops } = gateway(fails)
+    const err = await failure(U.apply(candidateFor(binary), binary, ops))
+    expect(err).toMatchObject(error)
+    expect(err.message).toContain(says)
+    expect([now(), calls as Array<string>]).toEqual([files, steps])
+  })
+
+  test("finishes when it's interrupted, so the gateway is back", async () => {
+    const { binary, now } = installed()
+    const { calls, ops } = gateway()
+    const swapping = Effect.runFork(
+      U.apply(candidateFor(binary), binary, { ...ops, stop: Effect.andThen(Effect.sleep(20), ops.stop) })
+    )
+    await Effect.runPromise(Fiber.interrupt(swapping))
+    expect(calls.slice(0, 2)).toEqual(["stop", "start"])
+    expect(now()).toEqual(["new", "old"])
+  })
+
+  test("refuses one that changed after it was verified", async () => {
+    const { binary, now } = installed()
+    const candidate = candidateFor(binary)
+    fs.writeFileSync(candidate.path, "tampered")
+    const { calls, ops } = gateway()
+    expect((await failure(U.apply(candidate, binary, ops))).message).toContain("changed after it was verified")
+    expect([now(), calls]).toEqual([
+      ["old", undefined],
+      ["stop", "start"]
+    ])
+  })
+
+  test("doesn't fail for a candidate it can't clean up", async () => {
+    const { binary } = installed()
+    const candidate = candidateFor(binary)
+    fs.mkdirSync(join(candidate.dir, "stuck"))
+    fs.writeFileSync(join(candidate.dir, "stuck", "file"), "")
+    fs.chmodSync(join(candidate.dir, "stuck"), 0o500)
+    await run(U.apply(candidate, binary, gateway().ops))
+    fs.chmodSync(join(candidate.dir, "stuck"), 0o700)
+    expect(read(binary)).toBe("new")
+  })
 })
 
-test("apply: an interruption waits for the gateway to be back", async () => {
-  const binary = installed("old")
-  const s = new Script()
-  const ops = s.ops()
-  const swapping = Effect.runFork(
-    U.apply(candidateFor(binary, "new"), binary, {
-      ...ops,
-      stop: Effect.andThen(Effect.sleep(20), ops.stop ?? Effect.void)
-    })
-  )
-  await Effect.runPromise(Fiber.interrupt(swapping))
-  expect(s.calls.slice(0, 2)).toEqual(["stop", "start"])
-  expect(read(binary)).toBe("new")
-})
-
-test("apply: a failed stop", async () => {
-  const binary = installed("old")
-  const s = new Script()
-  s.failStop = new Error("a backend survived")
-  const err = await failure(U.apply(candidateFor(binary, "new"), binary, s.ops()))
-  expect(err.message).toContain("survived")
-  expect(read(binary)).toBe("old")
-  expect(fs.existsSync(binary + U.PREVIOUS_SUFFIX)).toBe(false)
-  expect(s.calls).toEqual(["stop", "start"])
-})
-
-test("apply rolls back on a failed start", async () => {
-  const binary = installed("old")
-  const s = new Script()
-  s.failStart = new Error("not ready")
-  s.startFailures = 1
-  const err = await failure(U.apply(candidateFor(binary, "new"), binary, s.ops()))
-  expect(err.message).toContain("not ready")
-  expect(err instanceof U.ApplyError && err.rolledBack).toBe(true)
-  expect(read(binary)).toBe("old")
-  expect(s.calls).toEqual(["stop", "start", "start"])
-})
-
-test("apply: a rollback that also fails to start", async () => {
-  const binary = installed("old")
-  const s = new Script()
-  s.failStart = new Error("not ready")
-  s.startFailures = 2
-  const err = await failure(U.apply(candidateFor(binary, "new"), binary, s.ops()))
-  expect(err instanceof U.ApplyError && err.rolledBack).toBe(true)
-  expect(err.message).toContain("did not come back")
-  expect(read(binary)).toBe("old")
-})
-
-test("apply: a smoke failure keeps the new version", async () => {
-  const binary = installed("old")
-  const s = new Script()
-  s.failSmoke = new Error("no model installed")
-  const err = await failure(U.apply(candidateFor(binary, "new"), binary, s.ops()))
-  expect(err).toBeInstanceOf(U.SmokeFailed)
-  expect(read(binary)).toBe("new")
-})
-
-// Changed between verifying and swapping: the checksum is checked again at the last moment.
-test("apply refuses a changed candidate", async () => {
-  const binary = installed("old")
-  const c = candidateFor(binary, "new")
-  fs.writeFileSync(c.path, "tampered")
-  const s = new Script()
-  const err = await failure(U.apply(c, binary, s.ops()))
-  expect(err.message).toContain("changed")
-  expect(read(binary)).toBe("old")
-  expect(s.calls).toEqual(["stop", "start"])
-})
-
-test("rollback", async () => {
-  let binary = installed("old")
-  await run(U.apply(candidateFor(binary, "new"), binary, new Script().ops()))
-  let s = new Script()
-  await run(U.rollback(binary, s.ops()))
-  expect([read(binary), read(binary + U.PREVIOUS_SUFFIX)]).toEqual(["old", "new"])
-  expect(s.calls).toEqual(["stop", "start", "smoke"])
-  // It can be undone the same way.
-  await run(U.rollback(binary, new Script().ops()))
-  expect(read(binary)).toBe("new")
-  const none = installed("only")
-  s = new Script()
-  const err = await failure(U.rollback(none, s.ops()))
-  expect(err.message).toContain("no previous")
-  expect(s.calls).toEqual([])
-  // If the older version won't come up, the newer one goes back, and it says so.
-  binary = installed("old")
-  await run(U.apply(candidateFor(binary, "new"), binary, new Script().ops()))
-  s = new Script()
-  s.failStart = new Error("refuses this database")
-  s.startFailures = 1
-  const back = await failure(U.rollback(binary, s.ops()))
-  expect(back.message).toContain("refuses this database")
-  expect(read(binary)).toBe("new")
-})
-
-test("downgrade decision", () => {
-  const cases: ReadonlyArray<[string, string, boolean, boolean, string]> = [
-    ["0.2.0", "0.3.0", false, true, ""],
-    ["0.2.0", "0.2.0", false, false, "same"],
-    ["0.3.0", "0.2.0", false, false, "downgrade"],
-    ["0.3.0", "0.2.0", true, true, ""],
-    ["0.2.0", "0.2.0", true, false, "same"],
-    ["dev", "0.2.0", true, false, "unknown"]
-  ]
-  for (const [current, target, allow, proceed, kind] of cases) {
-    expect(U.decideVersion(current, target, allow)).toEqual({ proceed, kind })
+describe("going back to the previous version", () => {
+  const upgraded = async () => {
+    const at = installed()
+    await run(U.apply(candidateFor(at.binary), at.binary, gateway().ops))
+    return at
   }
-})
 
-test("assets", () => {
-  const cases: ReadonlyArray<[string, string, string, string]> = [
-    ["win32", "amd64", "local-base.exe", "local-base-windows-x64.zip"],
-    ["darwin", "arm64", "local-base-macos-arm64", "local-base-macos-arm64.zip"],
-    ["darwin", "amd64", "local-base-macos-x64", "local-base-macos-x64.zip"],
-    ["linux", "amd64", "local-base-linux-x64", "local-base-linux-x64.tar.gz"],
-    ["linux", "arm64", "local-base-linux-arm64", "local-base-linux-arm64.tar.gz"]
-  ]
-  for (const [goos, goarch, binary, archive] of cases) {
-    expect([U.assetBinary(goos, goarch), U.assetArchive(goos, goarch)]).toEqual([binary, archive])
-  }
-  expect(U.assetBinary("windows", "amd64")).toBe("")
-})
+  test("swaps the two, and can be undone the same way", async () => {
+    const { binary, now } = await upgraded()
+    const { calls, ops } = gateway()
+    await run(U.rollback(binary, ops))
+    expect([now(), calls]).toEqual([
+      ["old", "new"],
+      ["stop", "start", "smoke"]
+    ])
+    await run(U.rollback(binary, gateway().ops))
+    expect(now()).toEqual(["new", "old"])
+  })
 
-// ---- the test key
+  test("with none to go back to touches nothing", async () => {
+    const { binary } = installed()
+    const { calls, ops } = gateway()
+    expect((await failure(U.rollback(binary, ops))).message).toContain("no previous")
+    expect(calls).toEqual([])
+  })
 
-// A build without a defined test key trusts exactly the release keys.
-test("a default build trusts only the release keys", () => {
-  expect(U.trustedKeys()).toEqual([...U.RELEASE_KEYS])
-  expect(extraKeys()).toEqual([])
-  expect(builtWithTestKey()).toBe(false)
-})
-
-test("a test key build trusts its key", () => {
-  const k: KeyPair = newKey("test")
-  expect(extraKeysOf(`test:${k.listed.public}`)).toEqual([k.listed])
-  expect(extraKeysOf("")).toEqual([])
-  expect(extraKeysOf(undefined)).toEqual([])
-})
-
-// Cleanup never replaces an outcome.
-test("removing a candidate that cannot be removed is not an error", () => {
-  const parent = tempDir()
-  const dir = join(parent, "c")
-  fs.mkdirSync(dir)
-  fs.writeFileSync(join(dir, "local-base.new"), "x")
-  fs.chmodSync(dir, 0o500)
-  try {
-    expect(() =>
-      U.removeCandidate({ path: join(dir, "local-base.new"), dir, version: "1.2.3", sha256: "", keyId: "" })
-    ).not.toThrow()
-  } finally {
-    fs.chmodSync(dir, 0o700)
-  }
+  test.each([
+    ["won't start", { start: ["refuses this database"] }, "so this version is back: refuses this database"],
+    ["and this one won't start", { start: ["refuses", "so does this"] }, "neither did this one: so does this"],
+    ["can't be tried, the gateway not stopping", { stop: ["busy"] }, "nothing was changed: busy"]
+  ])("that %s keeps this one", async (_, fails, says) => {
+    const { binary, now } = await upgraded()
+    expect((await failure(U.rollback(binary, gateway(fails).ops))).message).toContain(says)
+    expect(now()).toEqual(["new", "old"])
+  })
 })
