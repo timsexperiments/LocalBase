@@ -11,6 +11,7 @@ import { UnsafeFileError } from "../../src/safefile/safefile.ts"
 import { type CommandResult, executable, Manager, waitStopped } from "../../src/service/manager.ts"
 import {
   installedInvocation,
+  lastingPath,
   manifestPath,
   metadataFor,
   newDefinition,
@@ -141,6 +142,13 @@ describe("a definition", () => {
     for (const file of [d.metadata.definitionPath, manifestPath(dir)])
       expect(fs.statSync(file).mode & 0o777).toBe(0o600)
   })
+
+  test.each([
+    ["/opt/homebrew/Cellar/local-base/0.2.0_1/bin/local-base", "/opt/homebrew/opt/local-base/bin/local-base"],
+    ["/home/me/.local/bin/local-base", "/home/me/.local/bin/local-base"]
+  ])("runs %s from %s, which an upgrade doesn't delete", (executable, program) =>
+    expect(lastingPath(executable)).toBe(program)
+  )
 
   test("for launchd isn't written when its log is a planted link", async () => {
     const root = tempDir()

@@ -200,6 +200,9 @@ export const fingerprint = (b: Uint8Array | string): string => createHash("sha25
 /** Whether this process is a compiled binary rather than `bun` running a script. */
 const compiled = () => Bun.main.startsWith("/$bunfs/") || Bun.main.startsWith("B:/~BUN/")
 
+/** Homebrew deletes a version's own directory when it upgrades, and moves its `opt` link to the new one. */
+export const lastingPath = (executable: string): string => executable.replace(/\/Cellar\/([^/]+)\/[^/]+\//, "/opt/$1/")
+
 /**
  * This executable serving the root. A compiled binary is the program; run from source,
  * the program is bun and the entry script comes first in the arguments.
@@ -208,7 +211,7 @@ export const resolveInvocation = Effect.fnUntraced(function* (rootDir: string, i
   const resolved = (path: string) => sys(path, () => evalSymlinks(path))
   const exe = yield* resolved(process.execPath)
   const args = ["--root", rootDir, "serve", ...(installMissing ? ["--install-missing"] : [])]
-  if (compiled()) return { program: exe, arguments: args } satisfies Invocation
+  if (compiled()) return { program: lastingPath(exe), arguments: args } satisfies Invocation
   const script = yield* resolved(Bun.main)
   return { program: exe, arguments: [script, ...args] } satisfies Invocation
 })
