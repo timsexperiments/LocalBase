@@ -162,11 +162,10 @@ const serviceJourney = async (c: Container) => {
 const upgradeJourney = (c: Container) => {
   const files = `LOCALBASE_RELEASE_URL=${RELEASES}`
   c.succeeds("upgrade --check", `${files} local-base upgrade --check`, new RegExp(`v${next}`))
-  // Its smoke test needs a model, so the exit code says nothing here.
-  c.user(`${files} local-base upgrade --yes`)
-  check("upgrade", health(c).output.includes(`"version":"${next}"`), health(c).output)
-  c.user("local-base upgrade rollback")
-  check("rollback", health(c).output.includes(`"version":"${current}"`), health(c).output)
+  c.succeeds("upgrade without a model", `${files} local-base upgrade --yes`, /Smoke was skipped/)
+  check("the new version runs", health(c).output.includes(`"version":"${next}"`), health(c).output)
+  c.succeeds("rollback", "local-base upgrade rollback", /Back on the previous version/)
+  check("the old version runs", health(c).output.includes(`"version":"${current}"`), health(c).output)
 }
 
 const uninstallJourney = (c: Container) => {

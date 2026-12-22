@@ -123,7 +123,7 @@ const runUpgradeInstall = (c: Ctx, e: Env) =>
     }
     const binary = yield* installedBinary
     yield* checkReplaceable(binary)
-    const { state, ops } = yield* gatewayOps(e, binary, (line) => c.info`${line}`)
+    const { state, ops } = yield* gatewayOps({ ...e, store: storeOf(e) }, binary, (line) => c.info`${line}`)
 
     // Which release, before asking anything of the gateway.
     const src = yield* defaultSource
@@ -218,7 +218,7 @@ const runUpgradeRollback = (c: Ctx, e: Env) =>
     if (!existsSync(binary + PREVIOUS_SUFFIX)) {
       return yield* commandError("There is no previous version to go back to. Nothing was changed.")
     }
-    const { ops } = yield* gatewayOps(e, binary, (line) => c.info`${line}`)
+    const { ops } = yield* gatewayOps({ ...e, store: storeOf(e) }, binary, (line) => c.info`${line}`)
     // What it goes back to, for the record, if the file will say.
     const v = yield* Effect.result(runVersion(binary + PREVIOUS_SUFFIX))
     const to = Result.isSuccess(v) ? versionForAudit(v.success) : "unknown"

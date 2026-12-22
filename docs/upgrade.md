@@ -29,9 +29,9 @@ To go back, stop 0.2.0, move both directories back to where they were, and reins
 4. **It verifies the download:** the release's signature over `checksums.txt`, then the archive against that list, then the executable again just before using it. Nothing skips this.
 5. **It stops the old gateway** and confirms that it and its backends are gone.
 6. **It keeps the old executable** beside the new one, as `local-base.previous` (`local-base.exe.previous.exe` on Windows).
-7. **It restarts the service and runs `local-base smoke`,** which sends one real request.
+7. **It restarts the service and runs `local-base smoke`,** which sends one real request. It skips the request if the default chat model isn't installed.
 
-If the new version doesn't start, the old one comes back by itself. That can take 90 seconds, which is how long a restarted gateway gets to answer. The version that failed becomes the previous one, so don't run `rollback` after that. If it starts but the smoke test fails, it stays, because that can fail for its own reasons, such as having no model installed. It prints what failed and how to go back.
+If the new version doesn't start, the old one comes back by itself. That can take 90 seconds, which is how long a restarted gateway gets to answer. The version that failed becomes the previous one, so don't run `rollback` after that. If it starts but the smoke test fails, it stays, because that can fail for its own reasons, such as too little free memory. It prints what failed and how to go back.
 
 Without a gateway, it only replaces the executable. For use in a script, add `--yes`.
 
