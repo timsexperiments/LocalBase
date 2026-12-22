@@ -22,6 +22,7 @@ import { refusalText } from "../memory/refusal.ts"
 import { redactUrl } from "../acquire/profiles.ts"
 import { Group } from "../obs/handler.ts"
 import { fixed1 } from "../obs/read.ts"
+import { errorText } from "../shared/errors.ts"
 
 /** Each modality's component name in events. */
 export const MODALITY_COMPONENTS: Readonly<Record<string, string>> = {
@@ -119,7 +120,7 @@ export const settleAfterStop = (
   }).pipe(Effect.withTracerEnabled(false))
 
 /** A switch undone because memory did not settle. */
-export const logRolledBack = (modality: string, from: string, to: string, reload: boolean, err: AdmissionError) =>
+export const logRolledBack = (modality: string, from: string, to: string, err: AdmissionError) =>
   logAdmissionRejected(modality, err, [
     ["stage", "post-stop"],
     ["from_model", from],
@@ -135,11 +136,35 @@ export const logRolledBack = (modality: string, from: string, to: string, reload
           attributes: new Group([
             ["from_model", from],
             ["to_model", to],
-            ["reload", reload]
+            ["reload", true]
           ])
         })
       )
     )
+  )
+
+/** A switch undone because the new model did not start. */
+export const logSwitchRollback = (modality: string, from: string, to: string, err: unknown) =>
+  Effect.logWarning("Switch failed; restoring the previous model.").pipe(
+    Effect.annotateLogs({
+      event: "runtime.switch-rollback",
+      runtime: modality,
+      model_id: to,
+      previous_model_id: from,
+      error: errorText(err)
+    })
+  )
+
+export const logReloadFailed = (modality: string, modelId: string, err: unknown) =>
+  Effect.logWarning("Restored model could not be reloaded; it will start on demand.").pipe(
+    Effect.annotateLogs({
+      event: "model.switch-restore-failed",
+      category: "runtime",
+      component: MODALITY_COMPONENTS[modality] ?? modality,
+      runtime: modality,
+      error: errorText(err),
+      attributes: new Group([["model", modelId]])
+    })
   )
 
 const OUTPUT_URL_RE = /[a-zA-Z][a-zA-Z0-9+.-]*:\/\/[^\s'"<>]+/g

@@ -6,7 +6,7 @@
  */
 import { BunServices } from "@effect/platform-bun"
 import { afterAll } from "bun:test"
-import { Effect, Layer, Logger } from "effect"
+import { Effect, Exit, Fiber, Layer, Logger, Result } from "effect"
 import type { ChildProcessSpawner } from "effect/process"
 import * as fs from "node:fs"
 import * as net from "node:net"
@@ -18,6 +18,8 @@ import type { Spec } from "../../src/catalog/spec.ts"
 import { Controller } from "../../src/memory/controller.ts"
 import { GIB } from "../../src/memory/estimate.ts"
 import type { HostProvider, Snapshot, Topology } from "../../src/memory/host.ts"
+import { failure, type RuntimeFailure } from "../../src/runtime/errors.ts"
+import type { LoadDetails, Supervisor } from "../../src/runtime/supervisor.ts"
 import { emptyConfig } from "../../src/store/config.ts"
 import * as Store from "../../src/store/store.ts"
 import { LLM, llmDeps, type LLMDeps } from "../../src/runtime/llm.ts"
@@ -154,6 +156,34 @@ export const chat = async (baseUrl: string): Promise<string> => {
 }
 
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+export const waitFor = async (what: string, met: () => boolean | Promise<boolean>, ms = 10_000) => {
+  for (const deadline = Date.now() + ms; !(await met()); await sleep(5)) {
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`)
+  }
+}
+
+type Acquirer<D extends LoadDetails> = Pick<Supervisor<D>, "acquire">
+
+export const tryAcquire = <D extends LoadDetails>(runtime: Acquirer<D>, id: string) =>
+  run(Effect.result(runtime.acquire(id)))
+
+/** Starts an acquire in the background; `released` resolves with its error, or undefined after a release. */
+export const acquireLater = <D extends LoadDetails>(runtime: Acquirer<D>, id: string) => {
+  const fiber = Effect.runFork(Effect.result(runtime.acquire(id)))
+  const result = Effect.runPromise(Fiber.await(fiber)).then((e) =>
+    Exit.isSuccess(e) ? e.value : Result.fail<RuntimeFailure>(failure("interrupted"))
+  )
+  return {
+    fiber,
+    result,
+    released: result.then((r) => {
+      if (Result.isFailure(r)) return r.failure
+      r.success.release()
+      return undefined
+    })
+  }
+}
 
 /** Sets environment variables the fake backend reads, for the duration of fn. */
 export const withEnv = async <A>(env: Record<string, string>, fn: () => Promise<A>): Promise<A> => {
