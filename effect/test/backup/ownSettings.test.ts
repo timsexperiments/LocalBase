@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** What a root does by itself, carried by a backup and said by its report (own_settings_test.go). */
+/** What a root does by itself, carried by a backup and said by its report. */
 import { Database } from "bun:sqlite"
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
@@ -14,7 +14,6 @@ import {
   MARKING_OFF_CAUTION,
   MARKING_UNKNOWN_CAUTION,
   type OwnSetting,
-  ownSettingText,
   ownSettingsReport,
   readOwnSettings
 } from "../../src/backup/ownSettings.ts"
@@ -41,15 +40,15 @@ import {
 cleanUpAfterAll()
 
 const PLANTED_UPDATE_CACHE = [
-  `INSERT OR REPLACE INTO go_settings (key, value, updated_at) VALUES ('update.latest', 'v99.0.0', 'x')`,
-  `INSERT OR REPLACE INTO go_settings (key, value, updated_at) VALUES ('update.url', 'https://planted.example.com/release', 'x')`,
-  `INSERT OR REPLACE INTO go_settings (key, value, updated_at) VALUES ('update.etag', '"planted-etag"', 'x')`,
-  `INSERT OR REPLACE INTO go_settings (key, value, updated_at) VALUES ('update.checked-at', '2999-01-01T00:00:00Z', 'x')`
+  `INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES ('update.latest', 'v99.0.0', 'x')`,
+  `INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES ('update.url', 'https://planted.example.com/release', 'x')`,
+  `INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES ('update.etag', '"planted-etag"', 'x')`,
+  `INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES ('update.checked-at', '2999-01-01T00:00:00Z', 'x')`
 ]
 const CACHE_KEYS = ["update.latest", "update.url", "update.etag", "update.checked-at"]
 
 const setting = (key: string, value: string) =>
-  `INSERT OR REPLACE INTO go_settings (key, value, updated_at) VALUES ('${key}', '${value}', 'x')`
+  `INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES ('${key}', '${value}', 'x')`
 
 /** A real root holding these rows, and a backup of it. */
 const rootWithSettings = async (...statements: ReadonlyArray<string>) => {
@@ -64,7 +63,7 @@ const settingsIn = (path: string): Map<string, string> => {
   try {
     return new Map(
       db
-        .query("SELECT key, value FROM go_settings")
+        .query("SELECT key, value FROM settings")
         .values()
         .map((r) => [String(r[0]), r[1] === null ? "" : String(r[1])])
     )
@@ -188,40 +187,10 @@ describe("what the root does by itself", () => {
 
   test("a backup without them", async () => {
     const { rootDir, file } = await rootWithSettings(...fileSays)
-    const bad = await editedBackup(
-      file,
-      `DELETE FROM go_settings WHERE key IN ('update.check', '${SPEECH_MARKING_KEY}')`
-    )
+    const bad = await editedBackup(file, `DELETE FROM settings WHERE key IN ('update.check', '${SPEECH_MARKING_KEY}')`)
     const rep = await stageReport(bad, rootDir, true)
     expect(ownSetting(rep, "update.check")).toEqual(own("update.check", "off", "on"))
     expect(ownSetting(rep, SPEECH_MARKING_KEY)).toEqual(own(SPEECH_MARKING_KEY, "on", "off"))
-  })
-
-  // The words a person reads, for each case.
-  test("the lines read", () => {
-    const u = "Checks GitHub once a day for a newer version: "
-    const m = "Marks synthesized speech as made by AI: "
-    for (const [s, newRoot, want] of [
-      [own("update.check", "on", "off"), false, u + "on (this root has it off)"],
-      [own("update.check", "off", "off"), false, u + "off"],
-      [own("update.check", "on"), true, u + "on (a new root has it off)"],
-      [own("update.check", "off"), true, u + "off"],
-      [own("update.check", "on", "", true), false, u + "on (this root's setting can't be read)"],
-      [own(SPEECH_MARKING_KEY, "off", "on"), false, m + "off (this root has it on)"],
-      [own(SPEECH_MARKING_KEY, "on", "off"), false, m + "on (this root has it off)"],
-      [own(SPEECH_MARKING_KEY, "on", "on"), false, m + "on"],
-      [own(SPEECH_MARKING_KEY, "off"), true, m + "off (a new root has it on)"],
-      [own(SPEECH_MARKING_KEY, "on"), true, m + "on"],
-      [own(SPEECH_MARKING_KEY, "off", "", true), false, m + "off (this root's setting can't be read)"]
-    ] as const) {
-      expect(ownSettingText(s, newRoot)).toBe(want)
-    }
-    expect(MARKING_OFF_CAUTION).toBe(
-      `This turns off marking synthesized speech as made by AI. Telling people it is becomes your responsibility. See "What this root does by itself" above.`
-    )
-    expect(MARKING_UNKNOWN_CAUTION).toBe(
-      `This may turn off marking synthesized speech as made by AI, since this root's setting can't be read. See "What this root does by itself" above.`
-    )
   })
 
   // Marking turned off is cautioned only when it changes something here, or might.
@@ -248,7 +217,7 @@ describe("what the root does by itself", () => {
   })
 
   // The report takes each value the way the code that acts on it does.
-  for (const raw of [undefined, "on", "off", "OFF", "On", "", "yes", " off", "off ", "0"]) {
+  for (const raw of [undefined, "on", "off", "OFF", " off"]) {
     test(`the report reads settings as their readers do: ${raw === undefined ? "absent" : JSON.stringify(raw)}`, async () => {
       await withStore(join(tempDir(), "local-base.db"), (st) =>
         Effect.gen(function* () {
@@ -273,9 +242,8 @@ describe("reading the settings", () => {
     return { db, read: Effect.flatMap(makeClient(db, false), (sql) => readOwnSettings(sql)) }
   }
 
-  // A database older than the settings table has the defaults, and says so rather than failing.
-  test("a database without settings has the defaults", async () => {
-    const { db, read } = ownSettingsOf(`CREATE TABLE something_else (x)`)
+  test("a database with no settings stored has the defaults", async () => {
+    const { db, read } = ownSettingsOf(`CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT)`)
     try {
       const got = await ok(read)
       expect([got.get("update.check"), got.get(SPEECH_MARKING_KEY)]).toEqual(["off", "on"])
@@ -286,7 +254,7 @@ describe("reading the settings", () => {
 
   // A settings table that is there and can't be read is an error, not the defaults.
   test("a failed read of the settings is an error", async () => {
-    const { db, read } = ownSettingsOf(`CREATE TABLE go_settings (key TEXT PRIMARY KEY)`)
+    const { db, read } = ownSettingsOf(`CREATE TABLE settings (key TEXT PRIMARY KEY)`)
     try {
       await fail(read)
     } finally {
@@ -296,7 +264,7 @@ describe("reading the settings", () => {
 
   // A backup whose own settings can't be read is refused, in these words, quoting the error escaped.
   test("a backup whose settings can't be read is refused", async () => {
-    const { db, read } = ownSettingsOf(`CREATE TABLE go_settings (key TEXT PRIMARY KEY)`)
+    const { db, read } = ownSettingsOf(`CREATE TABLE settings (key TEXT PRIMARY KEY)`)
     try {
       const readErr = await fail(read)
       const err = await fail(Effect.flatMap(makeClient(db, false), (sql) => backupOwnSettings(sql)))

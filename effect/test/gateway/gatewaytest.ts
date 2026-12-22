@@ -7,8 +7,6 @@
 import { afterAll } from "bun:test"
 import { Effect, Exit, Logger, Scope, Tracer } from "effect"
 import * as fs from "node:fs"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
 import { connect as netConnect } from "node:net"
 import { Resolver } from "../../src/auth/auth.ts"
 import type { BrowserAccess } from "../../src/auth/access.ts"
@@ -17,7 +15,7 @@ import { Service, serviceDeps } from "../../src/runtime/service.ts"
 import { make as makeVoices } from "../../src/voices/voices.ts"
 import { makeUI } from "../../src/web/ui.ts"
 import type { Catalog } from "../../src/catalog/catalog.ts"
-import { storedPlacement } from "../../src/gateway/admin/models/models.ts"
+import { storedPlacement } from "../../src/library/placementChange.ts"
 import { type Listening, listen } from "../../src/gateway/listener.ts"
 import type { ConnLimits } from "../../src/netlimit/netlimit.ts"
 import { type Config as GatewayConfig, Server } from "../../src/gateway/server.ts"
@@ -30,7 +28,7 @@ import type { Controller } from "../../src/memory/controller.ts"
 import type { HostProvider } from "../../src/memory/host.ts"
 import { open as openLibrary } from "../../src/library/library.ts"
 import { Recorder as UsageRecorder } from "../../src/usage/usage.ts"
-import { ensureFakeBackend } from "../fixture.ts"
+import { ensureFakeBackend, tempDir, removeDir } from "../fixture.ts"
 import { capture } from "../runtime/logs.ts"
 import { catalog, controller, freePort, installSparse, run, StepHost } from "../runtime/llmtest.ts"
 
@@ -57,7 +55,7 @@ const cleanups: Array<() => Promise<void>> = []
 const dirs: Array<string> = []
 afterAll(async () => {
   for (const c of cleanups.splice(0).reverse()) await c()
-  for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true })
+  for (const d of dirs.splice(0)) removeDir(d)
 })
 
 export interface Gateway {
@@ -96,8 +94,8 @@ export interface Options extends Partial<Omit<GatewayConfig, "store" | "catalog"
   /** Browser access (with whole). */
   readonly access?: BrowserAccess
   /**
-   * The LLM over the Go fake backend, with the chat, embedding and decision models installed (as
-   * sparse files) and selected: Go's newTestGateway.
+   * The LLM over the fake backend, with the chat, embedding and decision models installed (as sparse
+   * files) and selected.
    */
   readonly fake?: boolean
   /** The memory host (fake); undefined is a roomy one. */
@@ -116,7 +114,7 @@ export interface Options extends Partial<Omit<GatewayConfig, "store" | "catalog"
 }
 
 export const newGateway = async (o: Options = {}): Promise<Gateway> => {
-  const dir = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), "lb-gateway-")))
+  const dir = tempDir("lb-gateway-")
   dirs.push(dir)
   const root = await Effect.runPromise(R.init(dir))
   const store = await Effect.runPromise(Store.open(root.db))
@@ -146,7 +144,9 @@ export const newGateway = async (o: Options = {}): Promise<Gateway> => {
           : { active: { llm: CHAT_MODEL }, selected: { llm: [CHAT_MODEL] } }),
     root: root.dir,
     gatewayHost: "127.0.0.1",
-    sttHost: "127.0.0.1"
+    gatewayPort: 25498,
+    sttHost: "127.0.0.1",
+    sttPort: 25497
   }
   await Effect.runPromise(store.saveConfig(cfg))
   if (fake) cfg.port = await freePort()

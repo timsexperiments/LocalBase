@@ -1,10 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * limits_test.go: what a slow, silent or refused client can hold, through the whole gateway on a
- * real socket: body deadlines before and after authentication, the drain of a refused body, and an
- * answer that outlives them all.
- */
+/** What a slow, silent or refused client can hold, through the whole gateway. */
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
 import { connect, type Socket } from "node:net"

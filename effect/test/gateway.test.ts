@@ -1,9 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * End to end: the real CLI in a subprocess, a root with the Go schema, and
- * the Go fake llama-server as the backend.
- */
+/** End to end: the real CLI in a subprocess, a prepared root, and a fake llama-server as the backend. */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test"
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
@@ -328,7 +325,7 @@ describe("shutdown", () => {
       const pid = /"pid":(\d+)/.exec(g.output())?.[1]
       expect(pid).toBeDefined()
       const code = await g.stop()
-      // A stop that went as asked exits 0, as Go's serve does.
+
       expect(code).toBe(0)
       expect(Bun.spawnSync(["kill", "-0", pid!]).exitCode).not.toBe(0)
       expect(g.output()).toContain(`"reason":"shutdown"`)
@@ -356,7 +353,7 @@ describe("shutdown", () => {
   })
 })
 
-describe("memory admission (internal/runtime)", () => {
+describe("memory admission", () => {
   const GIB = 2 ** 30
   const host = (dir: string, availableGiB: number, capacityGiB = 64) => {
     const path = join(dir, "small-host.json")
@@ -446,7 +443,7 @@ describe("memory admission (internal/runtime)", () => {
   }, 30_000)
 })
 
-describe("switch failure (llm_switch.go)", () => {
+describe("switch failure", () => {
   test("a switch the host has no room for keeps the current model (switch-preflight)", async () => {
     const key = newKey()
     const root = makeRoot({ keys: [{ raw: key }], selected: [MODEL, OTHER_MODEL] })

@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** A failed video job's error code and its memory refusal text (internal/video/failure.go). */
+/** A failed video job's error code and its memory refusal text. */
 import { AdmissionError } from "../memory/admission.ts"
 import { gibText } from "../memory/gib.ts"
 import { refusalText } from "../memory/refusal.ts"
@@ -12,7 +12,7 @@ export const FREE_MEMORY_HINT = "Free memory from a loaded model or close other 
 /** A failed job's error object: its code, and a message only for the codes a person can act on. */
 export type FailureJson = { readonly code: string; readonly message?: string }
 
-/** Names a failed job's error code (TS videoFailureError). */
+/** Names a failed job's error code. */
 export const failureError = (err: unknown): FailureJson => {
   if (err instanceof AdmissionError) return { code: "insufficient_memory", message: memoryMessage(err) }
   if (err instanceof NotInstalledError) return { code: "model_install_consent_required", message: err.message }

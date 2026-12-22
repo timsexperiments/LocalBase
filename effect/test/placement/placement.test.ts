@@ -1,6 +1,5 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// internal/placement/placement_test.go
 import { afterAll, describe, expect, test } from "bun:test"
 import { Effect } from "effect"
 import { mkdtempSync, rmSync } from "node:fs"
@@ -31,7 +30,7 @@ import { writeMoEGGUF } from "./placementtest.ts"
 
 describe("placement", () => {
   // The planner reproduces the qualified GPT-OSS-20B offload from the header alone.
-  test("GPT-OSS-20B golden", () => {
+  test("GPT-OSS-20B offload", () => {
     const { model: m, geometry: g } = loadGptoss()
     const ex = experts(m.tensors)
     expect(ex.tensors).toBe(144)
@@ -172,54 +171,13 @@ describe("placement", () => {
     )
   })
 
-  test("an unknown mode is quoted like Go's %q", () => {
-    const message = (mode: string) => {
-      const r = resolve(denseModel(2, MIB), 0, { platform: CPU_ONLY }, { mode })
-      if (!(r instanceof PlacementError)) throw new Error("want a PlacementError")
-      return r.message.slice("Unknown placement mode ".length, -". Use auto, gpu, cpu or custom.".length)
-    }
-    // Go: fmt.Sprintf("%q", ...) for each input.
-    expect(message("a \x7f")).toBe(String.raw`"a \x7f"`)
-    expect(message("\u00a0\u2028")).toBe(String.raw`"\u00a0\u2028"`)
-    expect(message('q"\\\t\n\x07\x01')).toBe(String.raw`"q\"\\\t\n\a\x01"`)
-    expect(message("é 😀 中")).toBe('"é 😀 中"')
-    expect(message("\u{e0001}\ufeff")).toBe(String.raw`"\U000e0001\ufeff"`)
-    expect(message("\ud800")).toBe('"\ufffd"')
-  })
-
-  // Go's strconv.Atoi with the error ignored: exact to int64, MaxInt64 past it.
-  test("expert layers past 2^53 stay their own layers", () => {
-    const t = (layer: string) => ({ name: `blk.${layer}.ffn_up_exps.weight`, dims: [MIB / 4], type: 0 })
-    const ex = experts([
-      t("0"),
-      t("99999999999999999999"),
-      t("9007199254740992"),
-      t("9007199254740993"),
-      t("9223372036854775807")
-    ])
-    expect(ex.tensors).toBe(5)
-    expect([...ex.byLayer.keys()]).toEqual([0, 2n ** 63n - 1n, 9007199254740992n, 9007199254740993n])
-    expect(ex.byLayer.get(0)).toBe(MIB)
-    expect(ex.byLayer.get(2n ** 63n - 1n)).toBe(2 * MIB)
-    expect(ex.names.get(0)).toEqual(["blk.0.ffn_up_exps.weight"])
-    // Two expert layers: custom 2 is allowed, 3 is not, and layer 0 keeps only its own tensor.
-    const m = {
-      ...denseModel(2, 100 * MIB),
-      tensors: [...denseModel(2, 100 * MIB).tensors, t("0"), t("99999999999999999999")]
-    }
-    const dev: Device = { platform: DISCRETE, freeVram: 8 * GIB, hostAvailable: 8 * GIB, cpuMoe: true, gpuLayers: true }
-    const p = ok(resolve(m, MIB, dev, { mode: CUSTOM, cpuMoeLayers: 1 }))
-    expect(p.hostExperts).toEqual(["blk.0.ffn_up_exps.weight"])
-    expect(isCode(resolve(m, MIB, dev, { mode: CUSTOM, cpuMoeLayers: 3 }), "placement_unsupported")).toBe(true)
-  })
-
   test("an empty mode is auto", () => {
     const p = ok(resolve(denseModel(2, MIB), 0, { platform: CPU_ONLY, hostAvailable: GIB }, { mode: "" }))
     expect(p.mode).toBe(AUTO)
     expect(p.note).toBe(describePlan(p, AUTO))
   })
 
-  test("GB figures round like Go's FormatFloat", () => {
+  test("GB figures round ties to even", () => {
     expect(gib(0)).toBe("0.0 GB")
     expect(gib(512 * MIB)).toBe("0.5 GB")
     expect(gib(GIB / 4)).toBe("0.2 GB") // an exact tie rounds to even
@@ -227,7 +185,7 @@ describe("placement", () => {
     expect(gib(15 * GIB)).toBe("15.0 GB")
   })
 
-  test("the JSON form has Go's keys in Go's order", () => {
+  test("the JSON form keeps its keys in order", () => {
     const p = ok(resolve(denseModel(2, MIB), 0, { platform: CPU_ONLY, hostAvailable: GIB }, { mode: AUTO }))
     expect(Object.keys(planJSON(p))).toEqual([
       "mode",

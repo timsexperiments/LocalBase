@@ -2,12 +2,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
  * --no-auth gives anyone who can reach the gateway every permission, so it is only allowed when the
- * gateway binds loopback (internal/netguard/noauth.go). Only the gateway's listener needs checking:
- * backends always bind loopback, and --no-auth is the only way to turn authentication off.
+ * gateway binds loopback. Only the gateway's listener needs checking: backends always bind loopback,
+ * and --no-auth is the only way to turn authentication off.
  */
 import { Data, Effect } from "effect"
 import * as dns from "node:dns"
-import { goQuote } from "../termsafe/termsafe.ts"
+import { quoted } from "../termsafe/termsafe.ts"
 import { isLoopback, parseAddr } from "./addr.ts"
 
 /** A --no-auth gateway that would reach beyond loopback. A command line answers it as bad input. */
@@ -47,7 +47,7 @@ export const hostIsLoopback = (host: string, lookup: Lookup = systemLookup): Eff
 export const noAuthHost = Effect.fn("netguard.noAuthHost")(function* (host: string, lookup?: Lookup) {
   if (yield* hostIsLoopback(host, lookup)) return
   return yield* new NoAuthRefusal({
-    message: `Refusing --no-auth: the gateway would bind ${goQuote(host)}, which is not a loopback address, and without authentication anyone who can reach it gets full access. Bind loopback (--host 127.0.0.1), or remove --no-auth and use an API key.`
+    message: `Refusing --no-auth: the gateway would bind ${quoted(host)}, which is not a loopback address, and without authentication anyone who can reach it gets full access. Bind loopback (--host 127.0.0.1), or remove --no-auth and use an API key.`
   })
 })
 

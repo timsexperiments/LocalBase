@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * The email delivery rules both callers apply (internal/auth/email_plans.go). Configuring email
+ * The email delivery rules both callers apply. Configuring email
  * delivery has no plan: it never reads the current file, so it can replace one that can't be read,
  * and validateEmail is its whole check.
  */

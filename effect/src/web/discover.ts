@@ -1,24 +1,23 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * Get models (discover.go, §15 step 5): the catalog, and Hugging Face discovery over
+ * Get models: the catalog, and Hugging Face discovery over
  * /_localbase/model-discovery as the signed-in person. Search is a GET with the query in the URL;
- * the card actions are htmx POSTs that redraw the part of the card they change. The API's JSON is
- * read into views with Go's field names, as Go's json reads it into hub's types.
+ * the card actions are htmx POSTs that redraw the part of the card they change.
  */
 import { Effect } from "effect"
 import * as Auth from "../auth/auth.ts"
 import * as CatalogSpec from "../catalog/spec.ts"
 import { describeLaunchShape, formatFileSize, formatGB } from "../meta/labels.ts"
-import { type Data, type UI, goJSON, parseJSON } from "./core.ts"
+import type { Data, UI } from "./core.ts"
 import * as F from "./funcs.ts"
 import { type Req, type Res } from "./http.ts"
-import { goField } from "./lab.ts"
+import { encodeJSON, field, num, optionalString, parseJSON, str } from "./json.ts"
+import { isObject } from "../shared/guards.ts"
 import { type CatalogRow, MISSING_FIGURES_NOTICE, catalogRows, hasChatModel, taskFilter } from "./models.ts"
-import { sprintf } from "./template/values.ts"
 import { welcomeChoices, withForecast } from "./welcome.ts"
 
-export const DISCOVERY_KINDS: ReadonlyArray<{ readonly Value: string; readonly Label: string }> = [
+const DISCOVERY_KINDS: ReadonlyArray<{ readonly Value: string; readonly Label: string }> = [
   { Value: "llm", Label: "Chat" },
   { Value: "stt", Label: "Transcription" },
   { Value: "image", Label: "Image" }
@@ -39,30 +38,17 @@ export interface DiscoveryFailure {
   readonly Token: boolean
 }
 
-// ---- the API's JSON, as Go's json reads it into hub's types
+// ---- the API's JSON
 
-const s = (v: unknown, name: string): string => {
-  const x = goField(v, name)
-  return typeof x === "string" ? x : ""
-}
-const sp = (v: unknown, name: string): string | undefined => {
-  const x = goField(v, name)
-  return typeof x === "string" ? x : undefined
-}
-const n = (v: unknown, name: string): number => {
-  const x = goField(v, name)
-  return typeof x === "number" ? x : 0
-}
-const b = (v: unknown, name: string): boolean => goField(v, name) === true
-const obj = (v: unknown, name: string): unknown => {
-  const x = goField(v, name)
-  return typeof x === "object" && x !== null && !Array.isArray(x) ? x : undefined
-}
+const s = (v: unknown, name: string): string => str(field(v, name))
+const sp = (v: unknown, name: string): string | undefined => optionalString(field(v, name))
+const n = (v: unknown, name: string): number => num(field(v, name))
+const b = (v: unknown, name: string): boolean => field(v, name) === true
+const obj = (v: unknown, name: string): unknown => (isObject(field(v, name)) ? field(v, name) : undefined)
 const arr = (v: unknown, name: string): ReadonlyArray<unknown> => {
-  const x = goField(v, name)
+  const x = field(v, name)
   return Array.isArray(x) ? x : []
 }
-const nilIfEmpty = <A>(a: ReadonlyArray<A>): ReadonlyArray<A> | undefined => (a.length === 0 ? undefined : a)
 
 interface MemoryPeakView {
   readonly Variant: string
@@ -95,14 +81,12 @@ const annotationView = (v: unknown): AnnotationView | undefined => {
     ModelID: sp(v, "modelId"),
     Status: sp(v, "status"),
     RevisionMatch: b(v, "revisionMatch"),
-    UnsupportedCapabilities: nilIfEmpty(
-      arr(v, "unsupportedCapabilities").map((m) => ({
-        ID: s(m, "id"),
-        Label: s(m, "label"),
-        Reason: s(m, "reason"),
-        Applied: b(m, "applied")
-      }))
-    ),
+    UnsupportedCapabilities: arr(v, "unsupportedCapabilities").map((m) => ({
+      ID: s(m, "id"),
+      Label: s(m, "label"),
+      Reason: s(m, "reason"),
+      Applied: b(m, "applied")
+    })),
     MemoryPeaks: arr(v, "memoryPeaks").map((p) => ({
       Variant: s(p, "variant"),
       LaunchShape: s(p, "launchShape"),
@@ -163,7 +147,6 @@ interface CatalogNoteView extends AnnotationView {
   readonly Installable: boolean
 }
 
-/** A search result with Go's field names. */
 interface HitView {
   readonly Repo: string
   readonly URL: string
@@ -204,21 +187,15 @@ const hitView = (v: unknown): HitView => {
 /** discovery asks the discovery API; out reads its answer. */
 const discovery = <A>(u: UI, r: Req, body: Record<string, unknown>, out: (v: unknown) => A | undefined) =>
   Effect.gen(function* () {
-    const res = yield* u.call(
-      r,
-      "POST",
-      "/_localbase/model-discovery",
-      "application/json",
-      new TextEncoder().encode(goJSON(body))
-    )
-    const p = parseJSON(res.body)
+    const res = yield* u.call(r, "POST", "/_localbase/model-discovery", "application/json", encodeJSON(body))
+    const parsed = parseJSON(res.body)
     if (res.status !== 200) {
-      const e = obj(p.ok ? p.value : undefined, "error")
+      const e = obj(parsed, "error")
       let msg = s(e, "message")
       if (msg === "") msg = `Request failed (${res.status}). Try again.`
       return { failure: { Message: msg, Token: TOKEN_CODES.has(s(e, "code")) } as DiscoveryFailure }
     }
-    const value = p.ok && typeof p.value === "object" && p.value !== null ? out(p.value) : undefined
+    const value = typeof parsed === "object" && parsed !== null ? out(parsed) : undefined
     if (value === undefined) {
       return { failure: { Message: "The gateway returned an unexpected response.", Token: false } as DiscoveryFailure }
     }
@@ -272,7 +249,7 @@ interface CardView {
   Status: string
   Fit: string
   FitHint: string
-  Match: F.CatalogIdentityView | undefined
+  Match: F.CatalogIdentity | undefined
   Files: FilesView | undefined
   Reason: string
   TokenHint: boolean
@@ -283,18 +260,18 @@ interface CardView {
 
 /** compactCount: 1.2M, 3.4k, 56. */
 export const compactCount = (v: number): string => {
-  if (v >= 1e6) return sprintf("%.1fM", [v / 1e6])
-  if (v >= 1e3) return sprintf("%.1fk", [v / 1e3])
+  if (v >= 1e6) return `${(v / 1e6).toFixed(1)}M`
+  if (v >= 1e3) return `${(v / 1e3).toFixed(1)}k`
   return String(v)
 }
 
-/** discoverySize is TS size(): GiB above 1 GiB, else MiB. */
-export const discoverySize = (v: number): string => {
-  if (v >= 2 ** 30) return sprintf("%.1f GiB", [v / 2 ** 30])
+/** GiB above 1 GiB, else MiB. */
+const discoverySize = (v: number): string => {
+  if (v >= 2 ** 30) return `${(v / 2 ** 30).toFixed(1)} GiB`
   return `${Math.max(1, Math.trunc(v / 2 ** 20 + 0.5))} MiB`
 }
 
-const catalogIdentities = (u: UI): Array<F.CatalogIdentityView> =>
+const catalogIdentities = (u: UI): Array<F.CatalogIdentity> =>
   (u.d.catalog?.all() ?? []).map((spec) => ({
     ID: spec.modelId,
     Name: spec.family,
@@ -325,7 +302,7 @@ const feedStatus = (a: AnnotationView | undefined, showRevision: boolean): strin
   return label
 }
 
-/** files builds the download part of a card from a preview (TS DiscoveryCard). */
+/** The download part of a card, from a preview. */
 const files = (card: string, p: PreviewData, match: boolean, canManage: boolean): FilesView => {
   const choices: Array<F.DownloadChoice> = p.Choices.map((c) => ({
     path: c.Path,
@@ -335,7 +312,7 @@ const files = (card: string, p: PreviewData, match: boolean, canManage: boolean)
   }))
   const order = F.orderedChoices(choices)
   const rec = F.recommendedChoice(choices)
-  // TS initialPath: the recommendation, else an unidentified file that fits.
+  // Preselected: the recommendation, else an unidentified file that fits.
   let selected = rec
   if (selected < 0) {
     for (const i of order) {
@@ -381,7 +358,7 @@ const files = (card: string, p: PreviewData, match: boolean, canManage: boolean)
     if (!v.Low) v.FitLabel = c.Fit !== undefined ? (FIT_LABELS[c.Fit.Verdict] ?? "") : "Fit unknown"
     if (c.Fit !== undefined) {
       v.Badge = FIT_LABELS[c.Fit.Verdict] ?? ""
-      v.Memory = sprintf("~%.1f GB", [c.Fit.MinVramGB])
+      v.Memory = `~${c.Fit.MinVramGB.toFixed(1)} GB`
     }
     const peak = headlinePeak(c.Annotation)
     if (peak !== undefined) {
@@ -395,12 +372,12 @@ const files = (card: string, p: PreviewData, match: boolean, canManage: boolean)
     Card: card,
     Open: !match,
     CanManage: canManage,
-    Choices: nilIfEmpty(out),
+    Choices: out,
     Selected: [...out].reverse().find((c) => c.Selected)
   }
 }
 
-const card = (k: number, h: HitView, idents: ReadonlyArray<F.CatalogIdentityView>, canManage: boolean): CardView => {
+const card = (k: number, h: HitView, idents: ReadonlyArray<F.CatalogIdentity>, canManage: boolean): CardView => {
   const slash = h.Repo.indexOf("/")
   const c: CardView = {
     Hit: h,
@@ -419,7 +396,7 @@ const card = (k: number, h: HitView, idents: ReadonlyArray<F.CatalogIdentityView
     CanShow: false,
     Recipes: undefined
   }
-  const i = F.qualifiedCatalogMatch(h.Repo, idents.map(F.identityOf))
+  const i = F.qualifiedCatalogMatch(h.Repo, idents)
   if (i >= 0) c.Match = idents[i]
   if (h.Preview !== undefined) {
     c.Files = files(c.ID, h.Preview, c.Match !== undefined, canManage)
@@ -457,76 +434,74 @@ const card = (k: number, h: HitView, idents: ReadonlyArray<F.CatalogIdentityView
     if (peak !== undefined) rv.Facts += " · peak " + describePeak(peak)
     recipes.push(rv)
   }
-  c.Recipes = nilIfEmpty(recipes) as Array<RecipeView> | undefined
+  c.Recipes = recipes as Array<RecipeView> | undefined
   return c
 }
 
 // ---- the page and its posts
 
-export const getModels = (u: UI, r: Req, w: Res) =>
-  Effect.gen(function* () {
-    const canManage = Auth.can(u.caller(r), "models:manage")
-    const q = r.queryGet("q").trim()
-    let kind = r.queryGet("kind")
-    if (kind !== "stt" && kind !== "image") kind = "llm"
-    const data: Data = { Query: q, Kind: kind, Kinds: DISCOVERY_KINDS, CanManage: canManage }
-    if (q === "") {
-      const filter = taskFilter(r)
-      const got = yield* catalogRows(u, filter)
-      if (got.missing) data.ReadNotice = MISSING_FIGURES_NOTICE
-      let rows: Array<CatalogRow> = yield* withForecast(u, r, got.rows)
-      data.Tasks = got.tasks
-      data.AnyForecast = rows.some((x) => x.Forecast)
-      data.Filter = filter
-      // Nothing to chat with yet: the smallest that fits comes before anything to search.
-      if (canManage && (filter === "all" || filter === "chat") && !hasChatModel(u)) {
-        for (const c of yield* welcomeChoices(u, r)) {
-          if (c.Pick) {
-            const row: CatalogRow = { ...c }
-            data.Recommended = row
-            // Once on the page is enough.
-            rows = rows.filter((x) => x.ID !== row.ID)
-          }
+export const getModels = Effect.fn("web.getModels")(function* (u: UI, r: Req, w: Res) {
+  const canManage = Auth.can(u.caller(r), "models:manage")
+  const q = r.queryGet("q").trim()
+  let kind = r.queryGet("kind")
+  if (kind !== "stt" && kind !== "image") kind = "llm"
+  const data: Data = { Query: q, Kind: kind, Kinds: DISCOVERY_KINDS, CanManage: canManage }
+  if (q === "") {
+    const filter = taskFilter(r)
+    const got = yield* catalogRows(u, filter)
+    if (got.missing) data.ReadNotice = MISSING_FIGURES_NOTICE
+    let rows: Array<CatalogRow> = yield* withForecast(u, r, got.rows)
+    data.Tasks = got.tasks
+    data.AnyForecast = rows.some((x) => x.Forecast)
+    data.Filter = filter
+    // Nothing to chat with yet: the smallest that fits comes before anything to search.
+    if (canManage && (filter === "all" || filter === "chat") && !hasChatModel(u)) {
+      for (const c of yield* welcomeChoices(u, r)) {
+        if (c.Pick) {
+          const row: CatalogRow = { ...c }
+          data.Recommended = row
+          // Once on the page is enough.
+          rows = rows.filter((x) => x.ID !== row.ID)
         }
       }
-      data.Catalog = nilIfEmpty(rows)
     }
-    for (const k of DISCOVERY_KINDS) if (k.Value === kind) data.KindLabel = k.Label.toLowerCase()
-    if (q !== "" && canManage) {
-      const res = yield* discovery(u, r, { action: "search", kind, query: q }, (v) => ({
-        cached: b(v, "cached"),
-        hits: arr(v, "hits").map(hitView)
-      }))
-      if ("failure" in res) data.Failure = res.failure
-      else {
-        const idents = catalogIdentities(u)
-        data.Cards = res.value.hits.map((h, i) => card(i, h, idents, canManage))
-        data.Cached = res.value.cached
-        data.Searched = true
-      }
+    data.Catalog = rows
+  }
+  for (const k of DISCOVERY_KINDS) if (k.Value === kind) data.KindLabel = k.Label.toLowerCase()
+  if (q !== "" && canManage) {
+    const res = yield* discovery(u, r, { action: "search", kind, query: q }, (v) => ({
+      cached: b(v, "cached"),
+      hits: arr(v, "hits").map(hitView)
+    }))
+    if ("failure" in res) data.Failure = res.failure
+    else {
+      const idents = catalogIdentities(u)
+      data.Cards = res.value.hits.map((h, i) => card(i, h, idents, canManage))
+      data.Cached = res.value.cached
+      data.Searched = true
     }
-    yield* u.render(r, w, "get", data)
-  })
+  }
+  yield* u.render(r, w, "get", data)
+})
 
 /** discoverPreview reads a repository's files ("Show files"). */
-export const discoverPreview = (u: UI, r: Req, w: Res) =>
-  Effect.gen(function* () {
-    const repo = r.postFormValue("repo")
-    const cardID = safeID(r.postFormValue("card"))
-    const data: Data = { Card: cardID, Repo: repo }
-    const res = yield* discovery(u, r, { action: "preview", repo }, (v) => ({
-      preview: previewData(obj(v, "preview"))
-    }))
-    const preview = "value" in res ? res.value.preview : undefined
-    if ("failure" in res || preview === undefined) {
-      data.Failure = "failure" in res ? res.failure : { Message: "Could not read the repo.", Token: false }
-      return yield* u.fragment(r, w, "get", "discover-preview-failed", data)
-    }
-    const match = F.qualifiedCatalogMatch(repo, catalogIdentities(u).map(F.identityOf)) >= 0
-    const f = files(cardID, preview, match, true)
-    f.Repo = repo
-    yield* u.fragment(r, w, "get", "discover-files", f)
-  })
+export const discoverPreview = Effect.fn("web.discoverPreview")(function* (u: UI, r: Req, w: Res) {
+  const repo = r.postFormValue("repo")
+  const cardID = safeID(r.postFormValue("card"))
+  const data: Data = { Card: cardID, Repo: repo }
+  const res = yield* discovery(u, r, { action: "preview", repo }, (v) => ({
+    preview: previewData(obj(v, "preview"))
+  }))
+  const preview = "value" in res ? res.value.preview : undefined
+  if ("failure" in res || preview === undefined) {
+    data.Failure = "failure" in res ? res.failure : { Message: "Could not read the repo.", Token: false }
+    return yield* u.fragment(w, "get", "discover-preview-failed", data)
+  }
+  const match = F.qualifiedCatalogMatch(repo, catalogIdentities(u)) >= 0
+  const f = files(cardID, preview, match, true)
+  f.Repo = repo
+  yield* u.fragment(w, "get", "discover-files", f)
+})
 
 const operationOf = (v: unknown) => {
   const op = obj(v, "operation")
@@ -534,63 +509,61 @@ const operationOf = (v: unknown) => {
 }
 
 /** discoverAdd saves the chosen file to the catalog, and installs it on request. */
-export const discoverAdd = (u: UI, r: Req, w: Res) =>
-  Effect.gen(function* () {
-    const repo = r.postFormValue("repo")
-    const selector = r.postFormValue("selector")
-    const install = r.postFormValue("install") === "1"
-    const data: Data = {}
-    if (selector === "") {
-      data.Failure = { Message: "Choose a file to add.", Token: false }
-      return yield* u.fragment(r, w, "get", "discover-result", data)
-    }
-    const res = yield* discovery(u, r, { action: "add", install, repo, selector }, (v) => ({
-      modelId: s(v, "modelId"),
-      displayName: s(v, "displayName"),
-      replaced: b(v, "replaced"),
-      operation: operationOf(v)
-    }))
-    if ("failure" in res) {
-      data.Failure = res.failure
-      return yield* u.fragment(r, w, "get", "discover-result", data)
-    }
-    const out = res.value
-    const failed = out.operation?.State === "failed"
-    let notice = `${out.replaced ? "Updated" : "Added"} ${out.displayName} (${out.modelId})`
-    if (install && !failed) notice += "; installing now"
-    data.Notice = notice + "."
-    data.ModelID = out.modelId
-    if (failed) {
-      const detail = out.operation?.Detail !== "" ? out.operation?.Detail : "unknown error"
-      data.Failure = { Message: "Added, but the install did not start: " + detail, Token: false }
-    }
-    yield* u.fragment(r, w, "get", "discover-result", data)
-  })
+export const discoverAdd = Effect.fn("web.discoverAdd")(function* (u: UI, r: Req, w: Res) {
+  const repo = r.postFormValue("repo")
+  const selector = r.postFormValue("selector")
+  const install = r.postFormValue("install") === "1"
+  const data: Data = {}
+  if (selector === "") {
+    data.Failure = { Message: "Choose a file to add.", Token: false }
+    return yield* u.fragment(w, "get", "discover-result", data)
+  }
+  const res = yield* discovery(u, r, { action: "add", install, repo, selector }, (v) => ({
+    modelId: s(v, "modelId"),
+    displayName: s(v, "displayName"),
+    replaced: b(v, "replaced"),
+    operation: operationOf(v)
+  }))
+  if ("failure" in res) {
+    data.Failure = res.failure
+    return yield* u.fragment(w, "get", "discover-result", data)
+  }
+  const out = res.value
+  const failed = out.operation?.State === "failed"
+  let notice = `${out.replaced ? "Updated" : "Added"} ${out.displayName} (${out.modelId})`
+  if (install && !failed) notice += "; installing now"
+  data.Notice = notice + "."
+  data.ModelID = out.modelId
+  if (failed) {
+    const detail = out.operation?.Detail !== "" ? out.operation?.Detail : "unknown error"
+    data.Failure = { Message: "Added, but the install did not start: " + detail, Token: false }
+  }
+  yield* u.fragment(w, "get", "discover-result", data)
+})
 
 /** discoverRecipe installs a catalog-feed recipe. */
-export const discoverRecipe = (u: UI, r: Req, w: Res) =>
-  Effect.gen(function* () {
-    const data: Data = {}
-    const res = yield* discovery(u, r, { action: "install-recipe", modelId: r.postFormValue("modelId") }, (v) => ({
-      modelId: s(v, "modelId"),
-      displayName: s(v, "displayName"),
-      operation: operationOf(v)
-    }))
-    if ("failure" in res) data.Failure = res.failure
-    else if (res.value.operation?.State === "failed") {
-      const detail = res.value.operation.Detail !== "" ? res.value.operation.Detail : "unknown error"
-      data.Failure = { Message: "The install did not start: " + detail, Token: false }
-    } else {
-      data.Notice = `Installing ${res.value.displayName} (${res.value.modelId}).`
-      data.ModelID = res.value.modelId
-    }
-    // A catalog row has room for a word, not a sentence.
-    if (r.postFormValue("compact") === "1") return yield* u.fragment(r, w, "get", "catalog-installing", data)
-    yield* u.fragment(r, w, "get", "discover-result", data)
-  })
+export const discoverRecipe = Effect.fn("web.discoverRecipe")(function* (u: UI, r: Req, w: Res) {
+  const data: Data = {}
+  const res = yield* discovery(u, r, { action: "install-recipe", modelId: r.postFormValue("modelId") }, (v) => ({
+    modelId: s(v, "modelId"),
+    displayName: s(v, "displayName"),
+    operation: operationOf(v)
+  }))
+  if ("failure" in res) data.Failure = res.failure
+  else if (res.value.operation?.State === "failed") {
+    const detail = res.value.operation.Detail !== "" ? res.value.operation.Detail : "unknown error"
+    data.Failure = { Message: "The install did not start: " + detail, Token: false }
+  } else {
+    data.Notice = `Installing ${res.value.displayName} (${res.value.modelId}).`
+    data.ModelID = res.value.modelId
+  }
+  // A catalog row has room for a word, not a sentence.
+  if (r.postFormValue("compact") === "1") return yield* u.fragment(w, "get", "catalog-installing", data)
+  yield* u.fragment(w, "get", "discover-result", data)
+})
 
 /** safeID keeps an element id the page made (letters, digits, '-'). */
-export const safeID = (id: string): string => {
+const safeID = (id: string): string => {
   if (!/^[-a-z0-9]*$/.test(id) || id === "" || id.length > 40) return "card"
   return id
 }

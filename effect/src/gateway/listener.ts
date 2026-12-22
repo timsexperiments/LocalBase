@@ -1,9 +1,9 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * The gateway on a TCP listener (gatewayrun's http.Server): node:http behind a node:net listener the
- * connection caps count, so each request knows its peer and the address it arrived on, its answer
- * has real backpressure and write deadlines, and a client that leaves is noticed.
+ * The gateway on a TCP listener: node:http behind a node:net listener the connection caps count, so each
+ * request knows its peer and the address it arrived on, its answer has real backpressure and write
+ * deadlines, and a client that leaves is noticed.
  */
 import { Data, Deferred, Effect, Option } from "effect"
 import { HttpServerRequest } from "effect/http"
@@ -11,11 +11,12 @@ import * as http from "node:http"
 import * as net from "node:net"
 import { Readable } from "node:stream"
 import type * as Scope from "effect/Scope"
-import { joinHostPort } from "../auth/web.ts"
 import { type ConnLimits, limitConnections } from "../netlimit/netlimit.ts"
 import { nodeConn } from "./conn.ts"
 import { BodyGuard, discardUnread } from "./httpx/limits.ts"
-import { INNER_ORIGIN, newExchange, type Server } from "./server.ts"
+import { INNER_ORIGIN, newExchange } from "./exchange.ts"
+import type { Server } from "./server.ts"
+import { joinHostPort } from "../shared/address.ts"
 
 export class ListenError extends Data.TaggedError("ListenError")<{
   readonly address: string
@@ -36,14 +37,13 @@ export interface Listening {
   /** Stops accepting, lets requests in flight finish for up to ms, then breaks what is left. */
   readonly shutdown: (ms: number) => Effect.Effect<void>
   /**
-   * Waits until the listener fails for good after it started listening (Go: Serve returns an error
-   * other than ErrServerClosed), and gives that error. An accept error Go retries (a temporary one,
-   * such as too many open files) is not a failure: node goes on accepting.
+   * Waits until the listener fails for good after it started listening, and gives that error. A temporary
+   * accept error, such as too many open files, is not a failure: node goes on accepting.
    */
   readonly failed: Effect.Effect<unknown>
 }
 
-/** The accept errors Go's Serve retries (syscall.Errno.Temporary): node goes on listening after them. */
+/** Accept errors that pass by themselves. */
 const TEMPORARY_ACCEPT_ERRORS: ReadonlySet<string> = new Set([
   "EINTR",
   "EMFILE",
@@ -55,7 +55,7 @@ const TEMPORARY_ACCEPT_ERRORS: ReadonlySet<string> = new Set([
   "ETIMEDOUT"
 ])
 
-/** Whether an error the listener emits is one Go's Serve would retry. */
+/** Whether an error the listener emits passes by itself. */
 export const temporaryAcceptError = (err: unknown): boolean => {
   const code = typeof err === "object" && err !== null && "code" in err ? err.code : undefined
   return typeof code === "string" && TEMPORARY_ACCEPT_ERRORS.has(code)
@@ -70,7 +70,7 @@ export interface ListenOptions {
   readonly onBodyRead?: ((n: number) => void) | undefined
 }
 
-/** The request target as Go's URL.RequestURI gives it: an absolute form becomes its path and query. */
+/** The request target as a path and query, from either an origin or an absolute form. */
 export const requestTarget = (raw: string): string => {
   if (raw.startsWith("/")) return raw
   if (raw === "*") return "*"
@@ -83,10 +83,9 @@ export const requestTarget = (raw: string): string => {
 }
 
 /**
- * The host a request target names, as net/http's readRequest sets r.Host from the parsed URL: the
- * authority of an absolute form (`GET http://host/path`) or of CONNECT's authority form; undefined
- * for an origin form, which takes the Host header. That host is what the loopback and same-origin
- * checks read, so a Host header can't stand in for the host the target names.
+ * The host a request target names: the authority of an absolute form (`GET http://host/path`) or of
+ * CONNECT's authority form; undefined for an origin form, which takes the Host header. The loopback
+ * and same-origin checks read this, so a Host header can't stand in for the host the target names.
  */
 export const targetHost = (method: string, raw: string): string | undefined => {
   if (raw.startsWith("/") || raw === "*") return undefined
@@ -98,10 +97,10 @@ export const targetHost = (method: string, raw: string): string | undefined => {
   return host === "" ? undefined : host
 }
 
-/** How long a connection closed with its request unread waits before it goes (Go's rstAvoidanceDelay). */
+/** How long a connection closed with its request unread waits before it goes. */
 const RST_AVOIDANCE_MS = 500
 
-/** Whether a request has a body to guard (Go: Body != NoBody). */
+/** Whether a request has a body to guard. */
 const hasBody = (req: http.IncomingMessage): boolean => {
   if (req.headers["transfer-encoding"] !== undefined) return true
   const n = req.headers["content-length"]
@@ -110,7 +109,7 @@ const hasBody = (req: http.IncomingMessage): boolean => {
 
 /**
  * A node request's body as a web stream, each read counted when asked. A client that waits for
- * permission to send (Expect: 100-continue) is asked when the body is first read, as Go asks it.
+ * permission to send (Expect: 100-continue) is asked when the body is first read.
  */
 const bodyOf = (
   req: http.IncomingMessage,
@@ -172,8 +171,8 @@ export const listen = (server: Server, opts: ListenOptions): Effect.Effect<Liste
     let active = 0
     const idle: Array<() => void> = []
     let closed = false
-    // Go's ReadHeaderTimeout and IdleTimeout, kept here: node checks its own only every 30 s, and Bun
-    // not at all. A connection waits readHeader for its first request, and idle for each next one.
+    // Node checks its own header and idle timeouts only every 30 s, and Bun not at all. A connection waits
+    // readHeader for its first request, and idle for each next one.
     const waits = new WeakMap<net.Socket, ReturnType<typeof setTimeout>>()
     const wait = (socket: net.Socket, ms: number) => {
       stopWaiting(socket)
@@ -194,8 +193,8 @@ export const listen = (server: Server, opts: ListenOptions): Effect.Effect<Liste
       res.on("finish", () => {
         if (res.shouldKeepAlive && !socket.destroyed) wait(socket, limits.idle)
       })
-      // As the header goes out, what the handler left of the body is read (up to Go's bound), so the
-      // connection can carry the next request; guard is set below, before any handler runs.
+      // As the header goes out, what the handler left of the body is read, up to a bound, so the connection
+      // can carry the next request; guard is set below, before any handler runs.
       const length = Number(req.headers["content-length"])
       const nc = nodeConn(res, () =>
         discardUnread(guard, Number.isSafeInteger(length) && length >= 0 ? length : undefined, expectContinue)
@@ -212,7 +211,7 @@ export const listen = (server: Server, opts: ListenOptions): Effect.Effect<Liste
       const local =
         sock.localAddress === undefined ? undefined : { address: sock.localAddress, port: sock.localPort ?? 0 }
       const onRead = opts.onBodyRead
-      // What the drain of a refused body reads is not a handler using the body (route_matrix_test's fromRejectionDrain).
+      // What the drain of a refused body reads is not a handler using the body.
       const counted = onRead === undefined ? undefined : (n: number) => guard?.isDraining === true || onRead(n)
       const askToSend = expectContinue
         ? () => {
@@ -238,9 +237,9 @@ export const listen = (server: Server, opts: ListenOptions): Effect.Effect<Liste
         const out = yield* server.serve(nc.conn, sreq, ex, guard)
         if (out.abort) return nc.abort()
         yield* nc.end()
-        // What a handler left unread of the body is not read again: the connection goes. As Go's
-        // closeWriteAndWait, the answer is sent and the write side closed first, and the socket is only
-        // destroyed a moment later: closing with unread data sends a reset that can lose the answer.
+        // What a handler left unread of the body is not read again: the connection goes. The answer is sent and
+        // the write side closed first, and the socket is destroyed a moment later, because closing with unread
+        // data sends a reset that can lose the answer.
         if (guard !== undefined && !guard.done) {
           sock.end()
           setTimeout(() => sock.destroy(), RST_AVOIDANCE_MS).unref()
@@ -263,10 +262,10 @@ export const listen = (server: Server, opts: ListenOptions): Effect.Effect<Liste
     )
     httpServer.headersTimeout = limits.readHeader
     httpServer.keepAliveTimeout = limits.idle
-    // A client waiting to be asked for its body is asked only when a handler reads it, so a refusal
-    // goes out without it (Go's expectContinueReader).
+    // A client waiting to be asked for its body is asked only when a handler reads it, so a refusal goes out
+    // without it.
     httpServer.on("checkContinue", (req: http.IncomingMessage, res: http.ServerResponse) => onRequest(req, res, true))
-    // node hands CONNECT to its own event; Go serves it like any request (its path is not cleaned), and the
+    // node hands CONNECT to its own event. It is served like any request (its path is not cleaned), and the
     // connection closes after the answer.
     httpServer.on("connect", (req: http.IncomingMessage, socket: net.Socket) => {
       const res = new http.ServerResponse(req)
@@ -275,7 +274,7 @@ export const listen = (server: Server, opts: ListenOptions): Effect.Effect<Liste
       res.on("finish", () => socket.end())
       onRequest(req, res)
     })
-    // As net/http answers a request it can't read: headers over the limit are a 431, anything else a 400.
+    // A request that can't be read: headers over the limit are a 431, anything else a 400.
     httpServer.on("clientError", (err: Error & { readonly code?: string }, socket: net.Socket) => {
       if (!socket.writable) return void socket.destroy()
       const status = err.code === "HPE_HEADER_OVERFLOW" ? "431 Request Header Fields Too Large" : "400 Bad Request"

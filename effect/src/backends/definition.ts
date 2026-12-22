@@ -1,36 +1,33 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * The backend registry (internal/backends/definition.go): versioned definitions of the engines
- * LocalBase can run models with, built in or registered by a person under <root>/backends.d.
- * Detection (detect.ts) informs; it never hides a backend or overrides a person's choice.
- *
- * Definitions are read as Go reads them (json.Decoder with DisallowUnknownFields, Go's error text)
- * and written as Go writes them (json.MarshalIndent), so either build reads the other's files.
+ * The backend registry: versioned definitions of the engines LocalBase can run models with, built in
+ * or registered by a person under <root>/backends.d. Detection informs; it never hides a backend or
+ * overrides a person's choice. A definition with an unknown field is refused.
  */
 import { Data, Effect } from "effect"
 import * as fs from "node:fs"
 import { basename, isAbsolute, join } from "node:path"
 import { pathError } from "../gguf/gguf.ts"
-import * as J from "../models/gojson.ts"
+import * as J from "../models/json.ts"
 import { TASKS, type Model } from "../models/model.ts"
-import { goTrimSpace } from "../obs/otlpconfig.ts"
+import { trimWhitespace } from "../obs/otlpconfig.ts"
 import * as safefile from "../safefile/safefile.ts"
-import { goQuote } from "../termsafe/termsafe.ts"
-import crispasrCpu from "../../../internal/backends/builtin/crispasr-cpu.json" with { type: "text" }
-import crispasrMetal from "../../../internal/backends/builtin/crispasr-metal.json" with { type: "text" }
-import crispasrVulkan from "../../../internal/backends/builtin/crispasr-vulkan.json" with { type: "text" }
-import llamaCpu from "../../../internal/backends/builtin/llama.cpp-cpu.json" with { type: "text" }
-import llamaCuda from "../../../internal/backends/builtin/llama.cpp-cuda.json" with { type: "text" }
-import llamaMetal from "../../../internal/backends/builtin/llama.cpp-metal.json" with { type: "text" }
-import llamaVulkan from "../../../internal/backends/builtin/llama.cpp-vulkan.json" with { type: "text" }
-import onnxCpu from "../../../internal/backends/builtin/onnx-cpu.json" with { type: "text" }
-import sdMetal from "../../../internal/backends/builtin/stable-diffusion.cpp-metal.json" with { type: "text" }
-import sdVulkan from "../../../internal/backends/builtin/stable-diffusion.cpp-vulkan.json" with { type: "text" }
-import ttsServer from "../../../internal/backends/builtin/tts-server.json" with { type: "text" }
-import whisperMetal from "../../../internal/backends/builtin/whisper.cpp-metal.json" with { type: "text" }
-import whisperVulkan from "../../../internal/backends/builtin/whisper.cpp-vulkan.json" with { type: "text" }
-import routingText from "../../../internal/backends/routing.json" with { type: "text" }
+import { quoted } from "../termsafe/termsafe.ts"
+import crispasrCpu from "../../assets/backends/builtin/crispasr-cpu.json" with { type: "text" }
+import crispasrMetal from "../../assets/backends/builtin/crispasr-metal.json" with { type: "text" }
+import crispasrVulkan from "../../assets/backends/builtin/crispasr-vulkan.json" with { type: "text" }
+import llamaCpu from "../../assets/backends/builtin/llama.cpp-cpu.json" with { type: "text" }
+import llamaCuda from "../../assets/backends/builtin/llama.cpp-cuda.json" with { type: "text" }
+import llamaMetal from "../../assets/backends/builtin/llama.cpp-metal.json" with { type: "text" }
+import llamaVulkan from "../../assets/backends/builtin/llama.cpp-vulkan.json" with { type: "text" }
+import onnxCpu from "../../assets/backends/builtin/onnx-cpu.json" with { type: "text" }
+import sdMetal from "../../assets/backends/builtin/stable-diffusion.cpp-metal.json" with { type: "text" }
+import sdVulkan from "../../assets/backends/builtin/stable-diffusion.cpp-vulkan.json" with { type: "text" }
+import ttsServer from "../../assets/backends/builtin/tts-server.json" with { type: "text" }
+import whisperMetal from "../../assets/backends/builtin/whisper.cpp-metal.json" with { type: "text" }
+import whisperVulkan from "../../assets/backends/builtin/whisper.cpp-vulkan.json" with { type: "text" }
+import routingText from "../../assets/backends/routing.json" with { type: "text" }
 
 /** The definition format version this build reads. */
 export const SCHEMA = "localbase.backend/v1"
@@ -105,7 +102,7 @@ export interface Launch {
   readonly memory: Memory | undefined
 }
 
-/** A definition's JSON fields, in Go's order. */
+/** A definition's JSON fields, in the order they are written. */
 export interface DefinitionFields {
   readonly schema: string
   readonly id: string
@@ -125,8 +122,8 @@ export interface DefinitionFields {
   readonly runtime: Runtime | undefined
   readonly launch: Launch | undefined
   /**
-   * false keeps a backend out of automatic selection (for example until a managed package is
-   * pinned); it stays selectable. undefined is Go's nil: automatic.
+   * false keeps a backend out of automatic selection; it stays selectable. undefined means
+   * automatic.
    */
   readonly automatic: boolean | undefined
   /**
@@ -175,7 +172,7 @@ const launchCodec = J.struct<Launch>("Launch", "backends.Launch", {
   memory: J.field(J.ptr(memoryCodec), true)
 })
 
-/** encoding/json of a Definition (BuiltIn is `json:"-"`). */
+/** A Definition as JSON (BuiltIn is not written). */
 export const definitionCodec: J.Codec<DefinitionFields> = J.struct<DefinitionFields>(
   "Definition",
   "backends.Definition",
@@ -201,14 +198,14 @@ export const definitionCodec: J.Codec<DefinitionFields> = J.struct<DefinitionFie
   }
 )
 
-/** A definition with Go's zero values for every field not given. */
+/** A definition with empty values for every field not given. */
 export const definition = (d: Partial<Definition> = {}): Definition => ({
   ...definitionCodec.zero(),
   builtIn: false,
   ...d
 })
 
-/** A launch with Go's zero values for every field not given. */
+/** A launch with empty values for every field not given. */
 export const launch = (l: Partial<Launch> = {}): Launch => ({
   command: "",
   args: J.NIL,
@@ -223,10 +220,7 @@ export const marshalDefinition = (d: DefinitionFields): string => J.marshal(d, d
 /** json.MarshalIndent(d, "", "  "), as Add writes the file. */
 export const marshalDefinitionIndent = (d: DefinitionFields): string => J.marshalIndent(d, definitionCodec)
 
-/**
- * json.NewDecoder with DisallowUnknownFields, Decode into a Definition: the definition, or Go's
- * error text (unknown fields, wrong types, syntax).
- */
+/** Decodes one definition, or says what is wrong (unknown fields, wrong types, syntax). */
 export const decodeDefinition = (
   b: string | Uint8Array,
   builtIn = false
@@ -241,21 +235,21 @@ const DEF_ID_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/
 
 const byteLength = (s: string): number => Buffer.byteLength(s, "utf8")
 
-/** Checks a definition: Go's error text, or undefined when it is valid. */
+/** Checks a definition: what is wrong, or undefined when it is valid. */
 export const validate = (d: Definition): string | undefined => {
-  if (d.schema !== SCHEMA) return `schema must be ${goQuote(SCHEMA)}`
-  if (!DEF_ID_RE.test(d.id)) return `id ${goQuote(d.id)} must be lowercase letters, digits, '.', '_' or '-'`
-  if (goTrimSpace(d.name) === "" || byteLength(d.name) > 80) return "name is required (at most 80 characters)"
+  if (d.schema !== SCHEMA) return `schema must be ${quoted(SCHEMA)}`
+  if (!DEF_ID_RE.test(d.id)) return `id ${quoted(d.id)} must be lowercase letters, digits, '.', '_' or '-'`
+  if (trimWhitespace(d.name) === "" || byteLength(d.name) > 80) return "name is required (at most 80 characters)"
   if (!DEF_ID_RE.test(d.engine)) return "engine must be a lowercase identifier"
   if (!ADAPTERS.includes(d.adapter)) {
-    return `adapter ${goQuote(d.adapter)} is not an interface this LocalBase implements (${ADAPTERS.join(", ")})`
+    return `adapter ${quoted(d.adapter)} is not an interface this LocalBase implements (${ADAPTERS.join(", ")})`
   }
   if (d.tasks.length === 0) return "tasks must list at least one task"
   if (d.formats.length === 0) return "formats must list at least one format"
   if (d.platforms.length === 0) return "platforms must list at least one platform"
-  for (const t of d.tasks) if (!TASKS.includes(t)) return `unknown task ${goQuote(t)}`
+  for (const t of d.tasks) if (!TASKS.includes(t)) return `unknown task ${quoted(t)}`
   for (const t of d.automaticTasks) {
-    if (!d.tasks.includes(t)) return `automaticTasks lists ${goQuote(t)}, which is not one of the backend's tasks`
+    if (!d.tasks.includes(t)) return `automaticTasks lists ${quoted(t)}, which is not one of the backend's tasks`
   }
   for (const p of d.platforms) {
     if (p.os === "" || p.arch === "" || p.accelerator === "") return "each platform needs os, arch and accelerator"
@@ -268,7 +262,7 @@ export const validate = (d: Definition): string | undefined => {
     if (!isAbsolute(l.command)) return "launch.command must be an absolute path"
     if (d.adapter === "process-openai/v1") {
       const m = l.memory
-      if (m === undefined || m.weightsFactor < 1 || m.overheadGb < 0 || goTrimSpace(m.assumption) === "") {
+      if (m === undefined || m.weightsFactor < 1 || m.overheadGb < 0 || trimWhitespace(m.assumption) === "") {
         return "launch.memory needs weightsFactor >= 1, overheadGb >= 0 and an assumption saying what they cover"
       }
       if (!l.args.some((a) => a.includes("{port}"))) {
@@ -299,17 +293,17 @@ export const supports = (d: Definition, taskOrCapability: string): boolean =>
 
 // ---- errors -------------------------------------------------------------------------------------
 
-/** A definition that cannot be read, registered or removed: Go's error text. */
+/** A definition that cannot be read, registered or removed. */
 export class BackendError extends Data.TaggedError("BackendError")<{ readonly message: string }> {}
 
 const fail = (message: string) => new BackendError({ message })
 
 // ---- the built-ins ------------------------------------------------------------------------------
 
-/** A file imported `with { type: "text" }`: TypeScript types a .json import as its data, Bun gives its text. */
+/** A file imported `with { type: "text" }`: the compiler types a .json import as data, Bun gives its text. */
 const asText = (v: unknown): string => (typeof v === "string" ? v : JSON.stringify(v))
 
-/** builtin/*.json in Go's embed order (by file name). */
+/** The built-in definitions, by file name. */
 const BUILTIN_FILES: ReadonlyArray<readonly [string, unknown]> = [
   ["crispasr-cpu.json", crispasrCpu],
   ["crispasr-metal.json", crispasrMetal],
@@ -346,15 +340,11 @@ const routingCodec = J.struct<Routing>("routing", "backends.routing", {
   schema: J.field(J.string),
   rules: J.field(
     J.slice(
-      J.struct<RoutingRule>(
-        "",
-        'struct { OS string "json:\\"os\\""; Arch string "json:\\"arch\\""; Prefer []string "json:\\"prefer\\"" }',
-        {
-          os: J.field(J.string),
-          arch: J.field(J.string),
-          prefer: J.field(strings)
-        }
-      )
+      J.struct<RoutingRule>("", "backends.rule", {
+        os: J.field(J.string),
+        arch: J.field(J.string),
+        prefer: J.field(strings)
+      })
     )
   )
 })
@@ -368,7 +358,7 @@ let builtins: Builtins | undefined
 
 /**
  * The embedded definitions and routing table, decoded and validated once. They ship with the build,
- * so one that does not load is a bug (Go's Load returns it as an error every time).
+ * so one that does not load is a bug.
  */
 export const builtinsFor = (platform: string): Builtins => {
   const defs = new Map<string, Definition>()
@@ -511,7 +501,7 @@ export class Registry {
   }
 }
 
-/** Glob(<dir>/*.json), sorted: dot files included, as Go's Match lets `*` match a leading dot. */
+/** <dir>/*.json, sorted, dot files included. */
 const jsonFiles = (d: string): Array<string> => {
   let names: Array<string>
   try {
@@ -525,7 +515,7 @@ const jsonFiles = (d: string): Array<string> => {
     .sort(compareIds)
 }
 
-/** Reads and validates a custom definition file: the definition, or Go's error text. */
+/** Reads and validates a custom definition file, or says what is wrong. */
 export const readCustomSync = (path: string): Definition | BackendError => {
   let b: Uint8Array
   try {
@@ -561,7 +551,7 @@ export const loadSync = (rootDir: string): Registry => {
   for (const f of jsonFiles(d)) {
     let r = readCustomSync(f)
     if (!(r instanceof BackendError) && defs.get(r.id)?.builtIn === true) {
-      r = fail(`id ${goQuote(r.id)} is a built-in backend`)
+      r = fail(`id ${quoted(r.id)} is a built-in backend`)
     }
     if (!(r instanceof BackendError) && basename(f) !== r.id + ".json") r = fail(`file name must be ${r.id}.json`)
     if (r instanceof BackendError) {
@@ -596,7 +586,7 @@ export const add = Effect.fn("backends.add")(function* (rootDir: string, d: Defi
   const custom: Definition = { ...d, builtIn: false }
   const problem = validate(custom)
   if (problem !== undefined) return yield* fail(problem)
-  if (loadBuiltins().defs.has(custom.id)) return yield* fail(`id ${goQuote(custom.id)} is a built-in backend`)
+  if (loadBuiltins().defs.has(custom.id)) return yield* fail(`id ${quoted(custom.id)} is a built-in backend`)
   const command = custom.launch?.command ?? ""
   if (!executableFile(command)) return yield* fail(`launch.command ${command} is not an executable file`)
   const d2 = dir(rootDir)
@@ -613,8 +603,8 @@ export const add = Effect.fn("backends.add")(function* (rootDir: string, d: Defi
 const codeOf = (e: unknown): string => (typeof e === "object" && e !== null && "code" in e ? String(e.code) : "")
 
 /**
- * Go's os.Remove: unlink, and failing that rmdir (so an empty directory goes too). When both fail, the
- * rmdir error is reported unless it is ENOTDIR. Returns the error, or undefined once removed.
+ * Removes a file or an empty directory. When both unlink and rmdir fail, the rmdir error is reported
+ * unless it is ENOTDIR. Returns the error, or undefined once removed.
  */
 const osRemove = (path: string): unknown => {
   let unlinkErr: unknown
@@ -637,7 +627,7 @@ const osRemove = (path: string): unknown => {
  * report it as unavailable.
  */
 export const remove = Effect.fn("backends.remove")(function* (rootDir: string, id: string) {
-  if (!DEF_ID_RE.test(id)) return yield* fail(`invalid backend id ${goQuote(id)}`)
+  if (!DEF_ID_RE.test(id)) return yield* fail(`invalid backend id ${quoted(id)}`)
   const path = join(dir(rootDir), id + ".json")
   return yield* Effect.try({
     try: () => {

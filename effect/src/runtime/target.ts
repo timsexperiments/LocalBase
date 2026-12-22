@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * A model resolved through this device's backend selection (internal/runtime/target.go): the
- * backend that runs it, the variant and where its files are.
+ * A model resolved through this device's backend selection: the backend that runs it, the variant and
+ * where its files are.
  */
 import type { Effect } from "effect"
 import { statSync } from "node:fs"
@@ -34,7 +34,7 @@ export type Gate = (modelId: string, install: boolean) => Effect.Effect<GateAnsw
 
 /** A gate's answer: the target, and for a question, the NotInstalledError a launch would meet. */
 export interface GateAnswer {
-  /** undefined: no selection applies (Go's nil target): the managed llama-server runs it. */
+  /** undefined: no selection applies and the managed llama-server runs it. */
   readonly target: Target | undefined
   readonly missing?: RuntimeFailure | undefined
 }
@@ -114,7 +114,7 @@ export const voiceNames = (t: Target): Array<string> => {
   return out
 }
 
-/** Go's GOARCH as the backends name it. */
+/** The CPU architecture as backend definitions name it. */
 export const ARCH: string = ({ x64: "x64", arm64: "arm64" } as Record<string, string>)[process.arch] ?? ""
 
 /** A platform entry for this OS and architecture. The backend reports a missing device itself. */
@@ -139,7 +139,7 @@ export const declaredDemand = (weightBytes: number, d: Definition): Demand => {
   return { unifiedBytes: b, hostBytes: b, acceleratorBytes: b, confidence: "declared" }
 }
 
-/** Go's strings.NewReplacer for a launch's argument templates (left to right, first match). */
+/** Fills a launch argument's placeholders, left to right. */
 export const replaceTemplates = (arg: string, values: Readonly<Record<string, string>>): string => {
   const keys = Object.keys(values)
   let out = ""
@@ -158,6 +158,5 @@ export const replaceTemplates = (arg: string, values: Readonly<Record<string, st
   return out
 }
 
-/** Go's GOARCH, for messages that name this platform as Go does (darwin/arm64, linux/amd64). */
-export const goArch = (): string =>
-  (({ x64: "amd64", arm64: "arm64" }) as Record<string, string>)[process.arch] ?? process.arch
+/** This platform as os/arch, for messages. */
+export const platformName = (): string => `${process.platform}/${process.arch === "x64" ? "amd64" : process.arch}`

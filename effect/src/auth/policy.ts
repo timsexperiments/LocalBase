@@ -1,17 +1,17 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * The browser access policy (internal/auth/policy.go, access-control.ts): roles with permissions,
- * bindings by subject, email or email domain, and an optional default role. Policies are plain
- * mutable records, as Go's structs are: Normalize and BindIssuers change the one they are given, and
- * {@link clonePolicy} is the copy that keeps an original as it was.
+ * The browser access policy: roles with permissions, bindings by subject, email or email domain, and an
+ * optional default role. Policies are plain mutable records: normalizing and issuer binding change the one
+ * they are given, and {@link clonePolicy} is the copy that keeps an original as it was.
  */
 import { Data } from "effect"
 import { createHash } from "node:crypto"
-import { marshal } from "../lease/record.ts"
+import { marshal } from "../shared/json.ts"
 import { canonical, isPermission, PERMISSIONS } from "./auth.ts"
 import { validIssuer } from "./urls.ts"
-import { byteLen, goToLower, parseIP } from "./web.ts"
+import { byteLen, toLower, parseIP } from "./web.ts"
+import { compareBytes } from "../shared/order.ts"
 
 /** A named permission set. */
 export interface Role {
@@ -50,16 +50,13 @@ export interface Policy {
   defaultRole: string | undefined
 }
 
-/** A domain error with a TS code. */
+/** A domain error with a code. */
 export class AccessError extends Data.TaggedError("AccessError")<{ readonly code: string; readonly message: string }> {}
 
-/** A policy Normalize refused, in Go's words. */
+/** A policy that normalizing refused. */
 export class PolicyError extends Data.TaggedError("PolicyError")<{ readonly message: string }> {}
 
-/**
- * Refuses a policy no one could manage access under. It is plainer than TS's "At least one reachable
- * role must grant access:manage." (DESIGN §13.6 item 12).
- */
+/** Refuses a policy no one could manage access under. */
 export const POLICY_LOCKOUT_MESSAGE =
   "This policy would lock everyone out: at least one person it names must be able to manage access."
 
@@ -69,7 +66,7 @@ export class PolicyLockoutError extends Data.TaggedError("PolicyLockoutError")<{
   }
 }
 
-/** A binding's JSON as Go's Binding.MarshalJSON writes it: the fields of its kind, in TS key order. */
+/** A binding's JSON: the fields of its kind. */
 export const bindingJSON = (b: Binding): string => {
   switch (b.kind) {
     case "subject":
@@ -88,7 +85,7 @@ export const bindingJSON = (b: Binding): string => {
   )
 }
 
-/** The value of a binding as a Go map key: every field. */
+/** The value of a binding as a map key: every field. */
 export const bindingKey = (b: Binding): string =>
   JSON.stringify([b.kind, b.role, b.issuer, b.subject, b.email, b.domain])
 
@@ -143,7 +140,7 @@ export const validEmail = (s: string): string => {
   if (m === null) return ""
   // consumeDomainLiteral: a domain literal must be an IP address (net.ParseIP).
   if (m[1] !== undefined && parseIP(m[1]) === undefined) return ""
-  return goToLower(s)
+  return toLower(s)
 }
 
 const validBoundIssuer = (issuer: string): boolean => issuer === "" || (byteLen(issuer) <= 2048 && validIssuer(issuer))
@@ -194,7 +191,7 @@ export const normalizePolicy = (p: Policy): PolicyError | PolicyLockoutError | u
         }
         break
       case "email-domain":
-        b.domain = goToLower(b.domain)
+        b.domain = toLower(b.domain)
         if (!DOMAIN.test(b.domain) || byteLen(b.domain) > 253 || b.email !== "" || !validBoundIssuer(b.issuer)) {
           return new PolicyError({ message: `bindings.${i}: invalid domain binding` })
         }
@@ -215,16 +212,13 @@ export const normalizePolicy = (p: Policy): PolicyError | PolicyLockoutError | u
 
 const sha256Hex = (s: string): string => createHash("sha256").update(s).digest("hex")
 
-/** Go's sort.Strings order: bytewise. */
-export const byteOrder = (a: string, b: string): number => Buffer.compare(Buffer.from(a), Buffer.from(b))
-
 /** The sha256 of the canonical policy (accessControlRevision); undefined for no policy. */
 export const revision = (p: Policy | undefined): string | undefined => {
   if (p === undefined) return undefined
   const roles = [...p.roles]
-    .sort((a, b) => byteOrder(a.name, b.name))
-    .map((r) => ({ ...r, permissions: [...r.permissions].sort(byteOrder) }))
-  const bindings = [...p.bindings].sort((a, b) => byteOrder(bindingJSON(a), bindingJSON(b)))
+    .sort((a, b) => compareBytes(a.name, b.name))
+    .map((r) => ({ ...r, permissions: [...r.permissions].sort(compareBytes) }))
+  const bindings = [...p.bindings].sort((a, b) => compareBytes(bindingJSON(a), bindingJSON(b)))
   return sha256Hex(policyJSON({ roles, bindings, defaultRole: p.defaultRole }))
 }
 

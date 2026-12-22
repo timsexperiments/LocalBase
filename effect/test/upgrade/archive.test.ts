@@ -93,7 +93,7 @@ test("zip: links, directories, checksums", async () => {
   })
 })
 
-// Go's checksumReader, checked against archive/zip with the same bytes.
+// Sizes and checksums, including data descriptors.
 test("zip: sizes, CRC 0 and data descriptors as archive/zip reads them", async () => {
   const body = enc.encode("zip body here")
   const setCentral = (z: Uint8Array, off: number, v: number) => {
@@ -117,7 +117,7 @@ test("zip: sizes, CRC 0 and data descriptors as archive/zip reads them", async (
   expect(await extract("zip", setCentral(zipped(NAME, body, 0), 16, 0))).toEqual({ error: "zip: checksum error" })
 })
 
-// Go wraps only gzip.NewReader's and tr.Next's errors; writeBinary's come back as they are.
+// Errors reading an entry's body are not wrapped.
 test("tar: errors reading the entry's body are not wrapped", async () => {
   const raw = zlib.gunzipSync(targz({ name: NAME, body: new Uint8Array(5000).fill(65) }))
   // LICENSE is two blocks; the binary's header is the third. Cut in its body, then in its header.
@@ -127,12 +127,12 @@ test("tar: errors reading the entry's body are not wrapped", async () => {
   expect(await extract("tar", new Uint8Array(zlib.gzipSync(raw.subarray(0, 512 * 2 + 300))))).toEqual({
     error: "the archive could not be read: unexpected EOF"
   })
-  // A gzip stream cut short is Go's unexpected EOF too.
+  // A gzip stream cut short is an unexpected EOF too.
   const gz = targz({ name: NAME, body: enc.encode("x") })
   expect(await extract("tar", gz.subarray(0, gz.length - 30))).toEqual({
     error: "the archive could not be read: unexpected EOF"
   })
-  // The output's own open error is Go's *PathError, unwrapped.
+  // The output's own open error is not wrapped.
   const dir = tempDir()
   const path = join(dir, "a.tar.gz")
   fs.writeFileSync(path, targz({ name: NAME, body: enc.encode("x") }))

@@ -1,31 +1,26 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * The published feeds, built from the catalog data files (internal/catalog/feedgen.go; Go's
- * `go run ./tools/catalog-feed` writes them to catalog/ at the repository root):
+ * The published feed, catalog/feed-v2.json, built from the catalog data files: models plus
+ * annotations (status, capability marks, measured memory peaks, multi-file recipes).
  *
- * - catalog/feed-v2.json: models plus annotations (status, capability marks, measured memory
- *   peaks, multi-file recipes);
- * - catalog/feed.json: the models-only v1 document older binaries read.
- *
- * Former built-in entries stay in both feeds; their annotations say verified rather than
- * qualified. Models are the data files as written, in order.txt order.
+ * Models are the data files as written, in order.txt order. Those no longer offered stay in the feed,
+ * annotated verified rather than qualified.
  */
 import { Data, Effect, Result } from "effect"
 import * as fs from "node:fs"
 import { join } from "node:path"
 import { type Annotation, annotationJson, type MemoryPeak, type Recipe } from "./annotations.ts"
 import { primaryKey } from "./catalog.ts"
-import { FEED_FORMAT, FEED_LEGACY_VERSION, FEED_SCHEMA_VERSION, feedChecksum } from "./feed.ts"
+import { FEED_FORMAT, FEED_SCHEMA_VERSION, feedChecksum } from "./feed.ts"
 import { artifactSource, decodeStrict, type Spec } from "./spec.ts"
+import { isObject } from "../shared/guards.ts"
 
 /** A data file or the measurements that would not read. */
 export class FeedRenderError extends Data.TaggedError("FeedRenderError")<{ readonly message: string }> {}
 
 type JsonObject = { readonly [k: string]: unknown }
-const isObject = (v: unknown): v is JsonObject => typeof v === "object" && v !== null && !Array.isArray(v)
-
-/** One checked-in memory measurement record (internal/memory/measurements.json), as Go reads it. */
+/** One checked-in memory measurement record. */
 interface FeedMeasurement {
   readonly kind: string
   readonly modelId: string
@@ -140,8 +135,8 @@ const recipeOf = (spec: Spec): Recipe | undefined => {
 }
 
 /**
- * One annotation per entry whose primary file lives on Hugging Face (TS buildFeedAnnotations).
- * status overrides the entry's own ("verified" for former entries); "" derives it.
+ * One annotation per entry whose primary file lives on Hugging Face. status overrides the entry's
+ * own; "" derives it.
  */
 const feedAnnotations = (
   specs: ReadonlyArray<Spec>,
@@ -202,12 +197,8 @@ const readFeedData = (dir: string): Result.Result<{ models: Array<unknown>; spec
 
 const render = (v: unknown) => JSON.stringify(v, null, 2) + "\n"
 
-/**
- * catalog/feed.json (v1) and catalog/feed-v2.json from the catalog data directory
- * (internal/catalog/data) and the memory measurement records (the text of
- * internal/memory/measurements.json), each as JSON.stringify(feed, null, 2) plus a newline.
- */
-export const renderFeeds = Effect.fn("catalog.renderFeeds")(function* (measurementsJson: string, dataDir: string) {
+/** The feed document from the catalog data directory and the text of the memory measurements. */
+export const renderFeed = Effect.fn("catalog.renderFeed")(function* (measurementsJson: string, dataDir: string) {
   const measured = yield* Effect.try({
     try: () => JSON.parse(measurementsJson) as unknown,
     catch: (e) => new FeedRenderError({ message: `measurements: ${String(e)}` })
@@ -222,19 +213,13 @@ export const renderFeeds = Effect.fn("catalog.renderFeeds")(function* (measureme
     ...feedAnnotations(former.specs, measurements, "verified")
   ].map(annotationJson)
 
-  const legacy = {
-    format: FEED_FORMAT,
-    schemaVersion: FEED_LEGACY_VERSION,
-    sha256: feedChecksum(FEED_LEGACY_VERSION, { models }),
-    models
-  }
   const body = { models, annotations }
   const v2 = {
     format: FEED_FORMAT,
     schemaVersion: FEED_SCHEMA_VERSION,
     minReaderVersion: FEED_SCHEMA_VERSION,
-    sha256: feedChecksum(FEED_SCHEMA_VERSION, body),
+    sha256: feedChecksum(body),
     ...body
   }
-  return { v1: render(legacy), v2: render(v2) }
+  return render(v2)
 })

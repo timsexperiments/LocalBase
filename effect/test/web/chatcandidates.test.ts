@@ -1,6 +1,5 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** chat_candidates_golden_test.go: the chat picker's and the connect page's models, against Go's golden. */
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
 import * as fs from "node:fs"
@@ -23,7 +22,7 @@ import { cleanup, run, tempDir } from "../library/helpers.ts"
 import { StepHost } from "../runtime/llmtest.ts"
 
 /**
- * chatCandidatesRoot: two user catalog LLMs (tiny-chat, whose file is there, and zero-chat, whose one
+ * two user catalog LLMs (tiny-chat, whose file is there, and zero-chat, whose one
  * file is there at 0 bytes and expects no size), a built-in one not installed, and three imported
  * chat models: one with its file, one without, and one that has tiny-chat's id.
  */
@@ -31,7 +30,7 @@ const chatCandidatesRoot = async () => {
   const r = await run(init(join(tempDir(), "root")))
   const st = await run(openStore(r.db))
   cleanup(() => run(Effect.ignore(st.close)))
-  const base = fs.readFileSync(join(REPO, "internal/catalog/data/llm/qwen3.5-4b-q4_k_m.json"), "utf8")
+  const base = fs.readFileSync(join(REPO, "effect/assets/catalog/llm/qwen3.5-4b-q4_k_m.json"), "utf8")
   for (const [id, size] of [
     ["tiny-chat", 4],
     ["zero-chat", 0]
@@ -70,7 +69,7 @@ const chatCandidatesRoot = async () => {
 }
 
 describe("chat candidates", () => {
-  test("TestChatCandidatesGolden", async () => {
+  test("lists installed and imported models once, in order", async () => {
     const { r, st, cat } = await chatCandidatesRoot()
     const loaded = await run(Effect.result(st.loadConfig()))
     const cfg = loaded._tag === "Success" ? loaded.success : { ...emptyConfig(), root: r.dir }
@@ -103,12 +102,21 @@ describe("chat candidates", () => {
     cleanup(() => run(llm.close()))
     const u = makeUI({ noAuth: true, library: lib, catalog: cat, store: st, rootDir: r.dir, llm }).ui
     const picker = await run(chatModels(u))
-    // The one behaviour change 5-7f makes here: an import with a catalog model's id is listed once.
+    // An import with a catalog model's id is listed once.
     expect(picker.filter((m) => m.id === "tiny-chat").length).toBe(1)
     let got = "chat picker:\n"
     for (const m of picker) got += "  " + m.id + (m.ready ? " ready" : "") + (m.default ? " default" : "") + "\n"
     got += "connect page:\n"
     for (const m of await run(connectModels(u))) got += "  " + m.ID + "\n"
-    expect(got).toBe(fs.readFileSync(join(REPO, "internal/web/testdata/chat_candidates.golden"), "utf8"))
+    expect(got).toBe(`chat picker:
+  tiny-chat ready default
+  imp-ready ready
+  zero-chat
+  qwen3.5-4b-q4_k_m
+  imp-missing
+connect page:
+  tiny-chat
+  imp-ready
+`)
   })
 })

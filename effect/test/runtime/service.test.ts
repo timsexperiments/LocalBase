@@ -1,11 +1,8 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// internal/runtime service_test.go, service_queue_test.go, the service cases of
-// media_admission_test.go (claim), port_ownership_test.go, starting_evict_test.go,
-// gate_context_test.go, gate_install_test.go, close_waits_test.go and survivors_test.go: a media
-// Service over the Go fake backend.
+// A media Service over the fake backend.
 import { expect, test } from "bun:test"
-import { Deferred, Effect, Result } from "effect"
+import { Deferred, Effect, Exit, Fiber, Layer, Logger, Result, Scope } from "effect"
 import * as fs from "node:fs"
 import * as http from "node:http"
 import { join } from "node:path"
@@ -18,6 +15,8 @@ import {
   UnavailableError
 } from "../../src/runtime/errors.ts"
 import { Life } from "../../src/runtime/life.ts"
+import { ProcessRegistry, type Process } from "../../src/runtime/process.ts"
+import { IdleRecovery } from "../../src/runtime/recovery.ts"
 import type { Hooks } from "../../src/runtime/llm.ts"
 import { sweepBackends } from "../../src/runtime/survivors.ts"
 import type { Gate } from "../../src/runtime/target.ts"
@@ -25,7 +24,7 @@ import { primary } from "../../src/catalog/spec.ts"
 import { GIB, observedMargin } from "../../src/memory/estimate.ts"
 import { mediaShape } from "../../src/runtime/plan.ts"
 import { capture } from "./logs.ts"
-import { run, sleep, tempDir, withEnv } from "./llmtest.ts"
+import { run, sleep, tempDir, withEnv, services } from "./llmtest.ts"
 import { acquireLater, newTestService, tryAcquire } from "./servicetest.ts"
 
 const waitFor = async (cond: () => boolean, ms = 5000) => {
@@ -43,7 +42,7 @@ const pidAlive = (pid: number) => {
   }
 }
 
-test("TestServiceSwitchSerializeAndRecover", async () => {
+test("service switch serialize and recover", async () => {
   const { s, activated } = await newTestService()
   expect(await run(s.resolve(""))).toBe("a")
   const l = await run(s.acquire("a"))
@@ -74,7 +73,7 @@ test("TestServiceSwitchSerializeAndRecover", async () => {
   expect(Result.isFailure(unknown) && unknown.failure instanceof ModelNotFoundError).toBe(true)
 }, 30_000)
 
-test("TestServiceCloseRejectsQueue", async () => {
+test("service close rejects queue", async () => {
   const { s } = await newTestService()
   const l = await run(s.acquire("a"))
   const queued = acquireLater(s, "a")
@@ -85,8 +84,8 @@ test("TestServiceCloseRejectsQueue", async () => {
   expect(Result.isFailure(r) && r.failure instanceof UnavailableError).toBe(true)
 }, 30_000)
 
-// service_queue_test.go: the request that started a load is in the load, not queueing.
-test("TestAMediaLoadLongerThanTheQueueTimeoutAnswersTheRequestThatStartedIt", async () => {
+// The request that started a load is in the load, not queueing.
+test("a media load longer than the queue timeout answers the request that started it", async () => {
   await withEnv({ FAKE_STARTUP_MS: "900" }, async () => {
     const { s } = await newTestService(undefined, { queueTimeoutMs: 150 })
     const start = Date.now()
@@ -96,7 +95,7 @@ test("TestAMediaLoadLongerThanTheQueueTimeoutAnswersTheRequestThatStartedIt", as
   })
 }, 30_000)
 
-test("TestOthersWaitingOnALoadStillTimeOut", async () => {
+test("others waiting on a load still time out", async () => {
   await withEnv({ FAKE_STARTUP_MS: "1500" }, async () => {
     const { s } = await newTestService(undefined, { queueTimeoutMs: 150 })
     const first = acquireLater(s, "a")
@@ -109,7 +108,7 @@ test("TestOthersWaitingOnALoadStillTimeOut", async () => {
   })
 }, 30_000)
 
-test("TestAMediaLoadPastItsBudgetAnswersWithTheStartError", async () => {
+test("a media load past its budget answers with the start error", async () => {
   await withEnv({ FAKE_STARTUP_MS: "30000" }, async () => {
     const { s } = await newTestService(undefined, { queueTimeoutMs: 100, startupMs: 700 })
     const start = Date.now()
@@ -121,7 +120,7 @@ test("TestAMediaLoadPastItsBudgetAnswersWithTheStartError", async () => {
   })
 }, 30_000)
 
-test("TestAFailedMediaStartAfterTheDeadlineIsNotA429", async () => {
+test("a failed media start after the deadline is not a 429", async () => {
   const failing = join(tempDir(), "fail")
   fs.writeFileSync(failing, "x")
   await withEnv({ FAKE_STARTUP_MS: "500", FAKE_FAIL_FILE: failing }, async () => {
@@ -131,7 +130,7 @@ test("TestAFailedMediaStartAfterTheDeadlineIsNotA429", async () => {
   })
 }, 30_000)
 
-test("TestACancelledRequestLeavesALoadAtOnce", async () => {
+test("a cancelled request leaves a load at once", async () => {
   await withEnv({ FAKE_STARTUP_MS: "2000" }, async () => {
     const { s } = await newTestService(undefined, { queueTimeoutMs: 100 })
     const start = Date.now()
@@ -141,8 +140,7 @@ test("TestACancelledRequestLeavesALoadAtOnce", async () => {
   })
 }, 30_000)
 
-// media_admission_test.go TestServiceClaimHoldsRequests.
-test("TestServiceClaimHoldsRequests", async () => {
+test("service claim holds requests", async () => {
   const { s } = await newTestService()
   const l = await run(s.acquire("a"))
   expect(s.claimIdle()).toBe(false)
@@ -158,8 +156,7 @@ test("TestServiceClaimHoldsRequests", async () => {
   expect(s.running()).toBe("a")
 }, 30_000)
 
-// port_ownership_test.go TestServiceRefusesOccupiedPort.
-test("TestServiceRefusesOccupiedPort", async () => {
+test("service refuses occupied port", async () => {
   const { s } = await newTestService()
   const srv = http.createServer((_, res) => res.end(`{"status":"ok"}`))
   await new Promise<void>((r) => srv.listen(s.d.port, "127.0.0.1", () => r()))
@@ -173,8 +170,7 @@ test("TestServiceRefusesOccupiedPort", async () => {
   }
 }, 30_000)
 
-// starting_evict_test.go TestEmergencyStopEndsAStartingService.
-test("TestEmergencyStopEndsAStartingService", async () => {
+test("emergency stop ends a starting service", async () => {
   const critical = failure("critical")
   await withEnv({ FAKE_STARTUP_MS: "1500" }, async () => {
     const { s } = await newTestService()
@@ -188,8 +184,8 @@ test("TestEmergencyStopEndsAStartingService", async () => {
   })
 }, 30_000)
 
-// gate_context_test.go: a launch gives the gate a life that stopping the loads ends.
-test("TestAStoppedServiceLaunchEndsTheGatesWork", async () => {
+// A launch gives the gate a life that stopping the loads ends.
+test("a stopped service launch ends the gate's work", async () => {
   const entered = Deferred.makeUnsafe<void>()
   // A question gets an unknown model at once; a launch holds until its life ends.
   const gate: Gate = (_, install) =>
@@ -208,8 +204,8 @@ test("TestAStoppedServiceLaunchEndsTheGatesWork", async () => {
   expect(err).toBeInstanceOf(UnavailableError)
 }, 30_000)
 
-// gate_install_test.go (media): only a launch may have the gate install.
-test("TestOnlyALaunchAsksTheGateToInstall (media)", async () => {
+// Only a launch may have the gate install.
+test("only a launch asks the gate to install (media)", async () => {
   const calls: Array<boolean> = []
   const f = await newTestService()
   const inner = f.s.d.gate!
@@ -229,8 +225,7 @@ test("TestOnlyALaunchAsksTheGateToInstall (media)", async () => {
   expect(take()).toContain(true)
 }, 30_000)
 
-// starting_evict_test.go TestServiceBinaryDownloadHonorsTheSwitch.
-test("TestServiceBinaryDownloadHonorsTheSwitch", async () => {
+test("service binary download honors the switch", async () => {
   const { s } = await newTestService(undefined, { binaries: {}, runtimesDir: tempDir() })
   const life = new Life()
   const ended = failure("ended")
@@ -240,8 +235,7 @@ test("TestServiceBinaryDownloadHonorsTheSwitch", async () => {
   expect(Result.isFailure(r) && r.failure).toBe(ended)
 })
 
-// survivors_test.go TestServiceAndLLMRecordTheirBackends (stt).
-test("TestServiceAndLLMRecordTheirBackends (stt)", async () => {
+test("service and LLM record their backends (stt)", async () => {
   const root = tempDir()
   const { s } = await newTestService(undefined, { rootDir: root })
   const l = await run(s.acquire("a"))
@@ -266,7 +260,7 @@ test("unload drains and stops the service's model", async () => {
   expect(Result.isFailure(again) && again.failure._tag).toBe("NotLoadedError")
 }, 30_000)
 
-// close_waits_test.go, the service half. Samples are macOS only.
+// Samples are macOS only.
 const darwin = process.platform === "darwin"
 
 /** startService: the fake served under a catalog stt model's id, so its memory is sampled. */
@@ -307,7 +301,7 @@ const holdSample = (honorCancel: boolean) => {
 }
 
 test.skipIf(!darwin)(
-  "TestServiceCloseWaitsForMemorySample",
+  "service close waits for memory sample",
   async () => {
     const { hooks, reached, release } = holdSample(false)
     const { s, store, spec } = await startService(hooks)
@@ -326,7 +320,7 @@ test.skipIf(!darwin)(
 )
 
 test.skipIf(!darwin)(
-  "TestServiceClosePromptDuringMemorySample",
+  "service close prompt during memory sample",
   async () => {
     const { hooks, reached } = holdSample(true)
     const { s } = await startService(hooks)
@@ -339,7 +333,7 @@ test.skipIf(!darwin)(
 )
 
 test.skipIf(!darwin)(
-  "TestAPeakThatCannotBeWrittenComesRoundAgain",
+  "a peak that cannot be written comes round again",
   async () => {
     let bytes = GIB
     const logs = capture()
@@ -367,9 +361,9 @@ test.skipIf(!darwin)(
   30_000
 )
 
-// media_observed_test.go: a peak is kept under the backend that ran it, which is what admission looks for.
+// A peak is kept under the backend that ran it, which is what admission looks for.
 test.skipIf(!darwin)(
-  "TestAMediaPeakIsRecordedForItsBackend",
+  "a media peak is recorded for its backend",
   async () => {
     const { s, store, spec } = await startService({ sample: () => Effect.succeed(7 * GIB) })
     const target = (await run(s.d.gate!(spec.modelId, false))).target!
@@ -387,3 +381,50 @@ test.skipIf(!darwin)(
   },
   30_000
 )
+
+test("an eviction interrupted while the backend stops still lets the next request run", async () => {
+  const { s } = await newTestService(undefined, { queueTimeoutMs: 2000 })
+  const first = await run(s.acquire("a"))
+  first.release()
+  const recovery = new IdleRecovery(undefined)
+  recovery.add(s)
+  const eviction = Effect.runFork(recovery.evictIdle())
+  await run(Fiber.interrupt(eviction))
+  const next = await run(s.acquire("a"))
+  next.release()
+}, 30_000)
+
+test.each([
+  ["a running backend", false],
+  ["a backend still starting", true]
+])(
+  "closing the owning scope stops %s",
+  async (_, whileStarting) => {
+    const scope = Scope.makeUnsafe()
+    const running = new Set<Process>()
+    const { s } = await newTestService(
+      undefined,
+      {},
+      Layer.mergeAll(Layer.succeed(Scope.Scope, scope), Logger.layer([]))
+    )
+    const acquired = Effect.runFork(
+      s.acquire("a").pipe(Effect.provideService(ProcessRegistry, running), Effect.provide(services))
+    )
+    if (whileStarting) await waitFor(() => s.snapshot().state === "starting")
+    else (await run(Fiber.join(acquired))).release()
+    await run(Scope.close(scope, Exit.void))
+    expect(s.running()).toBe("")
+    expect(s.snapshot().state).toBe("stopping")
+    expect(running.size).toBe(0)
+  },
+  30_000
+)
+
+test("a switch that dies fails its request and leaves the queue working", async () => {
+  let dies = true
+  const gate: Gate = () => (dies ? Effect.die(new Error("the gate broke")) : Effect.fail(new ModelNotFoundError()))
+  const { s } = await newTestService(undefined, { gate, queueTimeoutMs: 2000 })
+  expect(await run(Effect.flip(s.acquire("a")))).toMatchObject({ message: "the gate broke" })
+  dies = false
+  expect(await run(Effect.flip(s.acquire("a")))).toBeInstanceOf(ModelNotFoundError)
+})

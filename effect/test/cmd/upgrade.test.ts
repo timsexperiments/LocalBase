@@ -1,8 +1,5 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// cmd/localbase: upgrade_test.go (TestBackendPorts, TestManagedStartWaitsForReadiness),
-// upgrade_ports_test.go, upgrade_activity_test.go, upgrade_owner_test.go, test_seams_test.go's
-// TestReadyWaitLimit and key_sites_test.go's TestUpgradeAsksHowBusyOnlyOfTheGateway.
 import { describe, expect, test } from "bun:test"
 import { Effect, Result } from "effect"
 import { mkdirSync, writeFileSync } from "node:fs"
@@ -16,7 +13,6 @@ import {
   idleWaitBase,
   managedOps,
   ReadyWait,
-  readyWaitLimit,
   waitGatewayIdle
 } from "../../src/cmd/upgrade.ts"
 import * as root from "../../src/root/root.ts"
@@ -24,61 +20,64 @@ import { backendPorts } from "../../src/runtime/ports.ts"
 import { emptyConfig } from "../../src/store/config.ts"
 import * as Store from "../../src/store/store.ts"
 import { classifyGateway } from "../../src/upgrade/decide.ts"
-import { configuredRoot, run, sandbox } from "./harness.ts"
+import { configuredRoot, run, sandbox, capture, serve, writeOwner } from "./harness.ts"
 
 const box = sandbox()
 
-const discard = { write: () => {} }
-
 /** A Ctx whose output goes to text. */
-const capture = () => {
-  const out = { text: "" }
-  const w = { write: (s: string) => void (out.text += s) }
-  return { c: new Ctx({ root: "", json: false, nonInteractive: true }, w, w), out }
-}
-
-/** A server on a free loopback port. */
-const serve = (handler: (req: Request) => Response | Promise<Response>) => {
-  const s = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: handler })
-  return { port: s.port ?? 0, url: `http://127.0.0.1:${s.port}`, stop: () => void s.stop(true) }
+const captureCtx = () => {
+  const out = capture()
+  return { c: new Ctx({ root: "", json: false, nonInteractive: true }, out, out), out }
 }
 
 const errText = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 
-describe("test_seams_test.go", () => {
-  test("TestReadyWaitLimit", async () => {
-    expect(await Effect.runPromise(readyWaitLimit)).toBe(90_000)
-    expect(await Effect.runPromise(readyWaitLimit.pipe(Effect.provideService(ReadyWait, 1000)))).toBe(1000)
-  })
-})
-
-describe("upgrade_test.go", () => {
-  test("TestBackendPorts", () => {
-    const uses = (...kinds: Array<string>) => Object.fromEntries(kinds.map((k) => [k, ["some-" + k + "-model"]]))
-    let has = new Set(
-      backendPorts(
-        { ...emptyConfig(), port: 18000, sttPort: 18080, selected: uses("llm", "stt", "tts", "image", "video") },
-        ["--root", "/r", "serve", "--tts-port", "28003", "--image-port", "28004"]
-      )
-    )
-    for (const want of [18000, 18080, 28003, 28004, 8091])
-      expect({ want, has: has.has(want) }).toEqual({ want, has: true })
-    expect(has.has(8092) || has.has(8090)).toBe(false)
-
-    // A root with no media model never started a media backend, so another root's on that port must not
-    // read as a survivor of this one.
-    has = new Set(
-      backendPorts({ ...emptyConfig(), port: 29501, sttPort: 29502, selected: uses("llm") }, ["--root", "/r", "serve"])
-    )
-    expect([...has]).toEqual([29501])
-
-    // Active without selected still counts.
-    has = new Set(backendPorts({ ...emptyConfig(), port: 18000, active: { tts: "voice" } }, []))
-    expect([...has]).toEqual([8092])
+describe("upgrade", () => {
+  const uses = (...kinds: Array<string>) => Object.fromEntries(kinds.map((k) => [k, ["some-" + k + "-model"]]))
+  const every = { llm: "m", stt: "m", tts: "m", image: "m", video: "m" }
+  const active = { ...emptyConfig(), port: 18000, sttPort: 18001, active: every }
+  test.each([
+    [
+      "selected kinds and serve's flags",
+      { ...emptyConfig(), port: 18000, sttPort: 18080, selected: uses("llm", "stt", "tts", "image", "video") },
+      ["--root", "/r", "serve", "--tts-port", "28003", "--image-port", "28004"],
+      [8091, 18000, 18080, 28003, 28004]
+    ],
+    // Another root's media backend must not read as a survivor of this one.
+    [
+      "no media model, no media ports",
+      { ...emptyConfig(), port: 29501, sttPort: 29502, selected: uses("llm") },
+      ["serve"],
+      [29501]
+    ],
+    ["active without selected", { ...emptyConfig(), port: 18000, active: { tts: "voice" } }, [], [8092]],
+    ["the defaults", active, ["serve"], [8090, 8091, 8092, 18000, 18001]],
+    [
+      "--x-port in either form",
+      active,
+      ["serve", "--image-port=9001", "--tts-port", "9002"],
+      [8091, 9001, 9002, 18000, 18001]
+    ],
+    ["a port block", active, ["serve", "--runtime-port-base", "30000"], [30000, 30001, 30002, 30003, 30004]],
+    [
+      "a block and a flag",
+      active,
+      ["serve", "--runtime-port-base=30000", "--video-port=9005"],
+      [9005, 30000, 30001, 30002, 30003]
+    ],
+    [
+      "a flag before the block",
+      active,
+      ["serve", "--llm-port", "9010", "--runtime-port-base", "30000"],
+      [9010, 30001, 30002, 30003, 30004]
+    ]
+  ])("upgrade checks the backend ports serve uses: %s", (_name, cfg, args, want) => {
+    const got = [...backendPorts(cfg, args)].sort((a, b) => a - b)
+    expect(got).toEqual(want)
   })
 
   // A real service manager returns from restart before the gateway listens.
-  test("TestManagedStartWaitsForReadiness", async () => {
+  test("managed start waits for readiness", async () => {
     const dir = box.path()
     const r = await run(root.init(dir))
     const script = (body: string) => {
@@ -87,7 +86,7 @@ describe("upgrade_test.go", () => {
       writeFileSync(p, "#!/bin/sh\n" + body + "\n", { mode: 0o755 })
       return p
     }
-    const c = new Ctx({ root: dir, json: false, nonInteractive: true }, discard, discard)
+    const c = new Ctx({ root: dir, json: false, nonInteractive: true }, capture(), capture())
     const e: Env = await run(
       Effect.scoped(Effect.map(readEnv(dir, false), (x) => ({ ...x, root: r, config: emptyConfig() })))
     )
@@ -117,37 +116,7 @@ describe("upgrade_test.go", () => {
   }, 30_000)
 })
 
-describe("upgrade_ports_test.go", () => {
-  // upgrade's survivor check looks for backends where serve put them: --x-port in either form, and
-  // --runtime-port-base's block, as serve resolves them.
-  test("TestUpgradeChecksTheBackendPortsServeUses", () => {
-    const all = { llm: "m", stt: "m", tts: "m", image: "m", video: "m" }
-    const cfg = { ...emptyConfig(), port: 18000, sttPort: 18001, active: all }
-    for (const [args, want] of [
-      [["serve"], [8090, 8091, 8092, 18000, 18001]],
-      [
-        ["serve", "--image-port=9001", "--tts-port", "9002"],
-        [8091, 9001, 9002, 18000, 18001]
-      ],
-      [
-        ["serve", "--runtime-port-base", "30000"],
-        [30000, 30001, 30002, 30003, 30004]
-      ],
-      [
-        ["serve", "--runtime-port-base=30000", "--video-port=9005"],
-        [9005, 30000, 30001, 30002, 30003]
-      ],
-      [
-        ["serve", "--llm-port", "9010", "--runtime-port-base", "30000"],
-        [9010, 30001, 30002, 30003, 30004]
-      ]
-    ] as const) {
-      expect({ args, got: [...backendPorts(cfg, args)].sort((a, b) => a - b) }).toEqual({ args, got: [...want] })
-    }
-  })
-})
-
-/** A scratch root's env with a store of its own, as Go's activityEnv. */
+/** A scratch root's env with a store of its own. */
 const activityEnv = async (st: Store.Store): Promise<Env> => {
   const dir = await configuredRoot(box.path())
   return run(Effect.scoped(Effect.map(openEnv(dir), (e) => ({ ...e, store: st }))))
@@ -159,12 +128,12 @@ const freshStore = async (): Promise<Store.Store> => {
   return run(Store.open(join(p, "local-base.db")))
 }
 
-describe("upgrade_activity_test.go", () => {
-  test("TestActivityKeyIsGoneAfterAsking", async () => {
+describe("upgrade activity", () => {
+  test("activity key is gone after asking", async () => {
     const st = await freshStore()
     const srv = serve(() => new Response(`{"host":{"activity":{"busy":false}}}`))
     try {
-      const { c, out } = capture()
+      const { c, out } = captureCtx()
       await run(waitGatewayIdle(c, await activityEnv(st), srv.url, 0, Effect.void))
       expect(await run(st.listAPIKeys())).toEqual([])
       expect(out.text).toBe("")
@@ -175,14 +144,14 @@ describe("upgrade_activity_test.go", () => {
   }, 30_000)
 
   // A working key left behind is worth a line, and the line has to say which key, or nobody can revoke it.
-  test("TestActivityKeyThatCannotBeDeletedIsReported", async () => {
+  test("activity key that cannot be deleted is reported", async () => {
     const st = await freshStore()
     const srv = serve(async () => {
       await run(Effect.ignore(st.close)) // so the delete after this request fails
       return new Response(`{"host":{"activity":{"busy":false}}}`)
     })
     try {
-      const { c, out } = capture()
+      const { c, out } = captureCtx()
       await run(waitGatewayIdle(c, await activityEnv(st), srv.url, 0, Effect.void))
       expect(out.text).toContain("temporary key")
       expect(out.text).toContain("local-base keys revoke ")
@@ -192,7 +161,7 @@ describe("upgrade_activity_test.go", () => {
   }, 30_000)
 
   // A --wait that polls many times asks with one temporary key for the whole wait.
-  test("TestWaitingForAnIdleGatewayUsesOneKey", async () => {
+  test("waiting for an idle gateway uses one key", async () => {
     const st = await freshStore()
     let polls = 0
     const keys = new Set<string>()
@@ -202,7 +171,7 @@ describe("upgrade_activity_test.go", () => {
       return new Response(`{"host":{"activity":{"busy":${polls <= 3}}}}`)
     })
     try {
-      await run(waitGatewayIdle(capture().c, await activityEnv(st), srv.url, 60_000, Effect.void))
+      await run(waitGatewayIdle(captureCtx().c, await activityEnv(st), srv.url, 60_000, Effect.void))
       expect({ polls, keys: keys.size }).toEqual({ polls: 4, keys: 1 })
       expect(await run(st.listAPIKeys())).toEqual([])
     } finally {
@@ -214,11 +183,11 @@ describe("upgrade_activity_test.go", () => {
 
 const CANNOT_TELL = "Cannot tell whether a gateway is running on this root"
 
-describe("upgrade_owner_test.go", () => {
+describe("upgrade owner", () => {
   // upgrade asks a gateway how busy it is with a temporary key only once the gateway has proven it is this
   // root's. A live PID and a listener at the recorded address that answers for another root get no key,
   // and the upgrade refuses, changing nothing.
-  test("TestUpgradeSendsItsKeyOnlyToAProvenGateway", async () => {
+  test("upgrade sends its key only to a proven gateway", async () => {
     const dir = await configuredRoot(box.path())
     const asked: Array<string> = []
     const impostor = serve((req) => {
@@ -231,24 +200,11 @@ describe("upgrade_owner_test.go", () => {
       return new Response(`{"busy":false}`)
     })
     try {
-      const lock = join(dir, "runtime", "gateway.lock")
-      mkdirSync(lock, { recursive: true, mode: 0o700 })
-      writeFileSync(
-        join(lock, "owner.json"),
-        JSON.stringify({
-          version: 2,
-          instanceId: "the-real-one",
-          root: dir,
-          rootHash: "this-root",
-          pid: process.pid,
-          startedAt: "2026-11-10T00:00:00Z",
-          host: "127.0.0.1",
-          port: impostor.port,
-          instanceToken: "the-token",
-          serviceId: "com.localbase.gateway.test"
-        }),
-        { mode: 0o600 }
-      )
+      writeOwner(dir, impostor.port, {
+        instanceId: "the-real-one",
+        rootHash: "this-root",
+        serviceId: "com.localbase.gateway.test"
+      })
       await run(
         Effect.scoped(
           Effect.gen(function* () {
@@ -261,7 +217,7 @@ describe("upgrade_owner_test.go", () => {
             // The wait, as the install runs it: a base only from a proven gateway, then the key.
             const base = yield* Effect.result(idleWaitBase(e))
             if (Result.isSuccess(base))
-              yield* Effect.ignore(waitGatewayIdle(capture().c, e, base.success, 50, Effect.void))
+              yield* Effect.ignore(waitGatewayIdle(captureCtx().c, e, base.success, 50, Effect.void))
             expect(Result.isFailure(base) ? errText(base.failure) : "").toContain(CANNOT_TELL)
           })
         )
@@ -273,16 +229,16 @@ describe("upgrade_owner_test.go", () => {
   }, 30_000)
 
   // With no owner record at all, the wait is refused rather than reading a missing owner.
-  test("TestUpgradeWaitsForNoGatewayThatIsNotThere", async () => {
+  test("upgrade waits for no gateway that is not there", async () => {
     const dir = await configuredRoot(box.path())
     const base = await run(Effect.scoped(Effect.flatMap(readEnv(dir, true), (e) => Effect.result(idleWaitBase(e)))))
     expect(Result.isFailure(base)).toBe(true)
   }, 30_000)
 })
 
-describe("key_sites_test.go (upgrade)", () => {
+describe("key sites (upgrade)", () => {
   // The activity question goes to the gateway alone: a redirect is an error, and nothing follows it.
-  test("TestUpgradeAsksHowBusyOnlyOfTheGateway", async () => {
+  test("upgrade asks how busy only of the gateway", async () => {
     const elsewhere: Array<string> = []
     const other = serve((req) => {
       elsewhere.push(`${req.method} ${new URL(req.url).pathname} ${req.headers.get("authorization") ?? ""}`)

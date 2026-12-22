@@ -1,13 +1,9 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * What the sources may do: transactions_test.go's TestEveryTransactionIsClassified and
- * held_file_test.go's TestOnlyThisFileOpensADatabase, reading the TypeScript sources as Go reads its own.
- */
+/** Only the store's own files may open a database: one close of another descriptor drops its locks. */
 import { describe, expect, test } from "bun:test"
 import * as fs from "node:fs"
 import { join, relative } from "node:path"
-import { TRANSACTION_SITES } from "../../src/store/transactions.ts"
 
 const SRC = join(import.meta.dir, "../../src")
 
@@ -30,36 +26,12 @@ const declarations = (text: string): Array<{ readonly name: string; readonly bod
   return out
 }
 
-describe("transactions", () => {
-  // A writable store begins every transaction BEGIN IMMEDIATE, so a read that doesn't need one queues
-  // behind writers. Each goes through transaction(), naming a site with what it is for.
-  test("every transaction is classified", () => {
-    const seen = new Set<string>()
-    for (const file of sources(SRC)) {
-      const where = relative(SRC, file)
-      const text = fs.readFileSync(file, "utf8")
-      if (where !== join("store", "transactions.ts")) {
-        expect([where, /\bwithTransaction\b/.test(text)]).toEqual([where, false])
-      }
-      for (const m of text.matchAll(/\btransaction\(\s*[A-Za-z0-9_.]+,\s*(?:"([^"]*)")?/g)) {
-        if (where === join("store", "transactions.ts")) continue
-        const site = m[1] ?? "(not a literal)"
-        seen.add(site)
-        expect([where, site, TRANSACTION_SITES[site] !== undefined]).toEqual([where, site, true])
-      }
-    }
-    // The other sites are for units not yet ported (auth, usage), listed as Go lists them.
-    for (const site of Object.keys(TRANSACTION_SITES).filter((s) => s.startsWith("store."))) {
-      expect([site, seen.has(site)]).toEqual([site, true])
-    }
-  })
-})
-
 describe("opens", () => {
   // Each function in the store that opens a file directly, and why it isn't a database, or is the one
   // place that may. A new one fails until someone has read heldFile.ts.
   const OPENS_ALLOWED: Record<string, string> = {
     "heldFile.ts:holdFile": "the shared descriptor",
+    "schema.ts:createDatabase": "O_EXCL: it opens only a file that didn't exist",
     "heldFile.ts:readFile": "the shared descriptor's fallback, with no store holding the file",
     "handle.ts:makePrivate": "O_EXCL: it opens only a file that didn't exist",
     "walFiles.ts:readOwner": "the owner file",

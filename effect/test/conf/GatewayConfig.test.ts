@@ -1,9 +1,8 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * The settings `serve` resolves (conf/GatewayConfig.ts): the store opens the root's database as Go's
- * does, the config row comes from Store.loadConfig, and the LOCALBASE_* overrides apply as Go's
- * gatewayrun applies them (conf.ApplyEnv).
+ * The settings `serve` resolves: the store opens the root's database, the config row is loaded, and the
+ * LOCALBASE_* overrides apply.
  */
 import { describe, expect, test } from "bun:test"
 import { Database } from "bun:sqlite"
@@ -91,7 +90,7 @@ describe("resolveSettings", () => {
       expect([flags.value.llmPort, flags.value.ctxSize]).toEqual([18200, 4096])
     }))
 
-  test("a row with no active LLM is refused as Go's store.LoadConfig refuses it", () =>
+  test("a row with no active LLM is refused", () =>
     withRoot(async (root) => {
       setRow(root, "active_llm_model = ''")
       const exit = await settings({ root })
@@ -99,7 +98,7 @@ describe("resolveSettings", () => {
       expect(String(exit)).toContain("config active_llm_model is empty")
     }))
 
-  test("a row whose models do not validate against the catalog is refused as Go's openEnv refuses it", () =>
+  test("a row whose models do not validate against the catalog is refused", () =>
     withRoot(async (root) => {
       setRow(root, "active_llm_model = 'no-such-model'")
       const exit = await settings({ root })
@@ -115,7 +114,7 @@ describe("resolveSettings", () => {
       expect(String(exit)).toContain("LOCALBASE_CTX_SIZE: must be an integer from 2048 to 2147483647")
     }))
 
-  test("--no-auth on a wide host is left to serve, which refuses it in Go's words (netguard.noAuthHost)", () =>
+  test("--no-auth on a wide host is left to serve, which refuses it", () =>
     withRoot(async (root) => {
       const exit = await settings({ root, auth: false, host: "0.0.0.0" })
       expect(exit._tag).toBe("Success")

@@ -1,16 +1,16 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * The second process the store tests need (Go re-runs its test binary for these). A lock in this
- * process can only be seen from another: within a process SQLite answers from its own records.
+ * The second process the store tests need. A lock in this process can only be seen from another: within a
+ * process SQLite answers from its own records.
  *
- *   bun probe.ts <action> <path>
+ * bun probe.ts <action> <path>
  *
  * exclusive            what a restore asks for: RESULT granted, or RESULT refused: …
- * open and close       Store.open and close: RESULT close: <nil>
+ * open and close       Store.open and close: RESULT close: ok
  * read only and close  Store.openReadOnly and close
  * read the setting     Store.open and read the setting "after"
- * older                an older LocalBase's write, with no owner record, then wait to be killed
+ * older                a plain SQLite write, with no owner record, then wait to be killed
  * hold-root            hold a root as a gateway (HOLD_KIND=gateway) or a lease, until stdin closes
  * read-copy            Store.openReadOnly, print HOLDING <stage>, wait on stdin
  */
@@ -42,7 +42,7 @@ const main = async () => {
       )
       if (r._tag === "Failure") return result("open: " + show(r.failure))
       const c = await Effect.runPromise(Effect.result(r.success.close))
-      return result("close: " + (c._tag === "Success" ? "<nil>" : show(c.failure)))
+      return result("close: " + (c._tag === "Success" ? "ok" : show(c.failure)))
     }
     case "read the setting": {
       const r = await Effect.runPromise(Effect.result(Store.open(path)))
@@ -50,13 +50,13 @@ const main = async () => {
       const v = await Effect.runPromise(Effect.result(r.success.setting("after")))
       await Effect.runPromise(Effect.ignore(r.success.close))
       if (v._tag === "Failure") return result("setting: " + show(v.failure))
-      return result(`setting: ${v.success ?? ""} ${v.success !== undefined} <nil>`)
+      return result(`setting: ${v.success ?? ""} ${v.success !== undefined} ok`)
     }
     case "older": {
       try {
         const db = new Database(path)
         db.run("PRAGMA busy_timeout = 5000")
-        db.run(`INSERT INTO go_settings (key, value, updated_at) VALUES ('older', 'kept', '2026-11-05T00:00:00.000Z')`)
+        db.run(`INSERT INTO settings (key, value, updated_at) VALUES ('older', 'kept', '2026-11-05T00:00:00.000Z')`)
       } catch (e) {
         console.log("FAILED", show(e))
         return

@@ -1,9 +1,8 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * The host, computer name, usage, update and voices routes for one gateway
- * (internal/gateway/admin/records). Each route reads the request from `HttpServerRequest` and answers
- * an `HttpServerResponse`; none fails.
+ * The host, computer name, usage, update and voices routes for one gateway. Each reads the request from
+ * `HttpServerRequest` and answers an `HttpServerResponse`; none fails.
  */
 import type { Effect } from "effect"
 import { admissionAPI, computerNameAPI, hostAPI } from "./host.ts"

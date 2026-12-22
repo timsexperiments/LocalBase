@@ -2,8 +2,8 @@
 // a move changes one line here.
 import { resolve } from "node:path";
 
-// The managed runtime manifest: the Go gateway embeds it, and the sync workflows update it.
+// The managed runtime manifest: the gateway embeds it, and the sync workflows update it.
 export const repositoryManifestPath = resolve(
   import.meta.dir,
-  "../../../internal/runtime/managed-runtime-manifest.json",
+  "../../../effect/assets/runtime/managed-runtime-manifest.json",
 );

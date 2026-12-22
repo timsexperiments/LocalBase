@@ -1,9 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * `access login-link` and `access sessions` (cmd/localbase/loginlink.go). gatewayListen,
- * firstRunLoginLink and printLoginLink, which other commands use too, are in shared.ts.
- */
+/** `login-link` and the browser sessions it starts. */
 import { Effect } from "effect"
 import { loadAccess } from "../auth/access.ts"
 import {
@@ -15,12 +12,12 @@ import {
 } from "../auth/local.ts"
 import { localLinkURL } from "../auth/start.ts"
 import { inputf } from "../cli/cli.ts"
-import { rfc3339 } from "../gateway/admin/models/placement.ts"
-import { goStruct } from "../obs/json.ts"
+import { struct } from "../shared/json.ts"
 import { type Cmd, withEnv } from "./common.ts"
 import { type Env, storeOf } from "./env.ts"
 import { commandError } from "./errors.ts"
 import { gatewayListen, printLoginLink } from "./shared.ts"
+import { rfc3339Local } from "../shared/time.ts"
 
 /** Issues a one-time local sign-in link for addr, and records it. */
 export const issueLoginLink = (e: Env, addr: string, forced: boolean) =>
@@ -73,11 +70,11 @@ export const localSessionsCommand = (): Cmd => ({
           const list = yield* listLocalSessions(storeOf(e).sql)
           if (list.length === 0) c.info`No local sessions.`
           for (const s of list) {
-            c.info`${s.id}  last used ${rfc3339(s.lastSeenAt)}  expires ${rfc3339(s.expiresAt)}`
+            c.info`${s.id}  last used ${rfc3339Local(s.lastSeenAt)}  expires ${rfc3339Local(s.expiresAt)}`
           }
           return {
             sessions: list.map((s) =>
-              goStruct({ id: s.id, createdAt: s.createdAt, lastSeenAt: s.lastSeenAt, expiresAt: s.expiresAt })
+              struct({ id: s.id, createdAt: s.createdAt, lastSeenAt: s.lastSeenAt, expiresAt: s.expiresAt })
             )
           }
         })

@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** Making a root private after the fact (internal/root/permissions.go). */
+/** Making a root private after the fact. */
 import * as fs from "node:fs"
 import { join } from "node:path"
 
@@ -9,8 +9,7 @@ import { join } from "node:path"
  * execute bit kept. It leaves models/ and bin/ alone: they hold no secrets and can be large, and
  * bin/ keeps its packages' modes. It never follows a symlink, does nothing to what is already
  * tight, and never fails: fail hears about anything it could not change. It returns how many
- * entries it changed. The walk is filepath.WalkDir's: lexical order, each directory changed before
- * it is listed.
+ * entries it changed. It walks in lexical order and changes each directory before listing it.
  */
 export const tightenPermissions = (dir: string, fail: (path: string, err: unknown) => void): number => {
   // Windows roots are checked against the DACL on open. chmod cannot restrict a Windows ACL.

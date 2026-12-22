@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
  * Lets a few events through each interval and counts the rest, for what anyone can cause without a
- * credential: enough to see it happening, without it writing the log (internal/obs/sampler.go).
+ * credential: enough to see it happening, without it writing the log.
  * Times are milliseconds since the epoch.
  */
 export class Sampler {

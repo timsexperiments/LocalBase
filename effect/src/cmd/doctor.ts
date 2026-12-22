@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** `doctor` (cmd/localbase/doctor.go): a system health check and the configuration. */
+/** `doctor`: a system health check and the configuration. */
 import { Effect, Result } from "effect"
 import { loadAccess } from "../auth/access.ts"
 import {
@@ -19,7 +19,7 @@ import { publicConfig } from "../conf/conf.ts"
 import { type GPUMemory, detectSpecs, gpuMemoryNow, type Specs, specsJson } from "../memory/specs.ts"
 import { hardwareStatus } from "../memory/status.ts"
 import { formatGB } from "../meta/labels.ts"
-import { goStruct } from "../obs/json.ts"
+import { struct } from "../shared/json.ts"
 import { resolveOtel } from "../obs/otelresolve.ts"
 import { checkRootFiles, startRefusal } from "../obs/rootfiles.ts"
 import { inspectServiceStderr } from "../obs/stderr.ts"
@@ -32,7 +32,7 @@ import { type Cmd, inputError, isRecord, shownPath } from "./common.ts"
 import type { Env } from "./env.ts"
 import { readEnvKeepingProblems } from "./readenv.ts"
 import { reportLogOutages } from "./service.ts"
-import { errorText } from "../cli/printable.ts"
+import { errorText } from "../shared/errors.ts"
 
 /** What names no sign-in provider, when there is a provider to choose (undefined: nothing to report). */
 export interface Unbound {
@@ -68,7 +68,7 @@ export const openSignIn = (e: Env): Effect.Effect<string> =>
   })
 
 /**
- * doctor's GPU lines, with where CPU/GPU placement applies (DESIGN §20): planned against an NVIDIA
+ * doctor's GPU lines, with where CPU/GPU placement applies: planned against an NVIDIA
  * GPU's free memory, not applicable on unified memory.
  */
 export const gpuLines = (s: Specs, gpus: ReadonlyArray<GPUMemory>): Array<string> => {
@@ -165,7 +165,7 @@ export const doctorCommand = (): Cmd => ({
         if (st !== undefined) {
           const archive = st.archiveBytes > 0 ? `; ${st.archiveBytes} bytes in the .1 archive` : ""
           c.info`Service stderr: ${st.bytes} bytes captured at ${st.path} (last written ${st.modifiedAt}${archive}). It holds unredacted gateway crash output; review it before sharing.`
-          data["serviceStderr"] = goStruct({
+          data["serviceStderr"] = struct({
             path: st.path,
             bytes: st.bytes,
             modifiedAt: st.modifiedAt,
@@ -182,7 +182,7 @@ export const doctorCommand = (): Cmd => ({
             data["startRefusedSince"] = since.since
           }
           c.info`${line}`
-          data["unsafeFiles"] = problems.map((p) => goStruct({ path: p.path, problem: p.problem }))
+          data["unsafeFiles"] = problems.map((p) => struct({ path: p.path, problem: p.problem }))
         }
         const leftFiles = abandoned(e.root.dir)
         if (leftFiles.length > 0) {
@@ -198,7 +198,7 @@ export const doctorCommand = (): Cmd => ({
             const shown = shownPath(copied.path)
             c.info`An interrupted read left a private copy of this root's database at ${shown} (${copied.bytes} bytes). It may hold secrets. To delete it: rm -rf ${shown}`
           }
-          data["leftoverReadCopies"] = copies.left.map((r) => goStruct({ path: r.path, bytes: r.bytes }))
+          data["leftoverReadCopies"] = copies.left.map((r) => struct({ path: r.path, bytes: r.bytes }))
         }
         const n = yield* unendedSessions(e.root.dir)
         if (n > 0) {

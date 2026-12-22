@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * The Image studio (labimage.go, DESIGN §22.16). A batch is one run with n pictures and consecutive
+ * The Image studio. A batch is one run with n pictures and consecutive
  * seeds. The page always picks the seed, so every result can show it and repeat it. A look only adds
  * words to the prompt and the negative prompt; an edit starts from a kept picture.
  */
@@ -9,7 +9,9 @@ import { randomInt } from "node:crypto"
 import { join } from "node:path"
 import { Effect, Result } from "effect"
 import { capabilitiesFor, has } from "../runtime/capabilities.ts"
-import { type UI, apiError, goJSON } from "./core.ts"
+import { apiErrorMessage } from "./api.ts"
+import type { UI } from "./core.ts"
+import { encodeJSON, parseInteger } from "./json.ts"
 import { type Req, type Res } from "./http.ts"
 import { labOutcome, ownerOf, results } from "./lab.ts"
 import { decodeStarted, labItem, notesOf, pictureOf, runsServed } from "./labruns.ts"
@@ -105,18 +107,17 @@ export interface ImageRequest {
   Change: string
 }
 
-/** words is the prompt and the negative prompt, with the look's words added. */
 export const words = (q: ImageRequest): { prompt: string; avoid: string } => {
   const look = lookByID(q.Look)
   let prompt = q.Prompt
   let avoid = q.Avoid
   if (look.Add !== "") prompt += ", " + look.Add
-  if (look.Avoid !== "") avoid = trimSet(avoid + ", " + look.Avoid, ", ")
+  if (look.Avoid !== "") avoid = trimChars(avoid + ", " + look.Avoid, ", ")
   return { prompt, avoid }
 }
 
-/** Go's strings.Trim. */
-const trimSet = (s: string, cut: string): string => {
+/** Trims any of `cut`'s characters from both ends. */
+const trimChars = (s: string, cut: string): string => {
   let a = 0
   let b = s.length
   while (a < b && cut.includes(s[a] as string)) a++
@@ -124,7 +125,6 @@ const trimSet = (s: string, cut: string): string => {
   return s.slice(a, b)
 }
 
-/** imageBody is the generation request, as Go's json.Marshal of a map writes it (keys sorted). */
 export const imageBody = (q: ImageRequest): Uint8Array => {
   const { prompt, avoid } = words(q)
   const req: Record<string, unknown> = { prompt, size: q.Size, response_format: "b64_json", seed: q.Seed }
@@ -132,13 +132,10 @@ export const imageBody = (q: ImageRequest): Uint8Array => {
   if (q.Model !== "") req.model = q.Model
   if (avoid !== "") req.negative_prompt = avoid
   if (q.Steps !== "") req.steps = Number(q.Steps)
-  const sorted: Record<string, unknown> = {}
-  for (const k of Object.keys(req).sort()) sorted[k] = req[k]
-  return new TextEncoder().encode(goJSON(sorted))
+  return encodeJSON(req)
 }
 
-/** editBody is the same request as an edit's form: the words, the settings and the starting picture. */
-export const editBody = (q: ImageRequest, picture: Uint8Array, ctype: string) => {
+const editBody = (q: ImageRequest, picture: Uint8Array, ctype: string) => {
   const { prompt, avoid } = words(q)
   const fields: Array<{ name: string; value: string | Uint8Array; filename?: string; ctype?: string }> = []
   const field = (name: string, value: string) => {
@@ -157,20 +154,19 @@ export const editBody = (q: ImageRequest, picture: Uint8Array, ctype: string) =>
   return multipartBody(fields)
 }
 
-export const imageSizeOffered = (size: string): boolean =>
+const imageSizeOffered = (size: string): boolean =>
   Object.values(IMAGE_SHAPES).some((s) => s.standard === size || s.large === size)
 
 /** imageEdits says whether a picture model can start from a picture, by the same answer the API goes by. */
-export const imageEdits = (u: UI, id: string) =>
-  Effect.gen(function* () {
-    const s = u.d.catalog?.byId(id)
-    if (s === undefined) return false
-    const res = yield* Effect.result(capabilitiesFor(u.d.store, u.d.catalog, s, join(u.rootDir, "models", s.kind)))
-    return Result.isSuccess(res) && has(res.success, "image-to-image")
-  })
+export const imageEdits = Effect.fn("web.imageEdits")(function* (u: UI, id: string) {
+  const s = u.d.catalog?.byId(id)
+  if (s === undefined) return false
+  const res = yield* Effect.result(capabilitiesFor(u.d.store, u.d.catalog, s, join(u.rootDir, "models", s.kind)))
+  return Result.isSuccess(res) && has(res.success, "image-to-image")
+})
 
-/** imageSize reads a PNG's or a JPEG's size (Go's image.DecodeConfig), or undefined. */
-export const imageSize = (b: Uint8Array): { width: number; height: number } | undefined => {
+/** imageSize reads a PNG's or a JPEG's size, or undefined. */
+const imageSize = (b: Uint8Array): { width: number; height: number } | undefined => {
   const view = new DataView(b.buffer, b.byteOffset, b.byteLength)
   if (b.length >= 24 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) {
     if (String.fromCharCode(...b.slice(12, 16)) !== "IHDR") return undefined
@@ -198,25 +194,22 @@ export const imageSize = (b: Uint8Array): { width: number; height: number } | un
   return undefined
 }
 
-/** editRequest builds an edit's request; the new picture keeps the starting picture's size. */
-export const editRequest = (u: UI, r: Req, q: ImageRequest) =>
-  Effect.gen(function* () {
-    const source = results(u).get(ownerOf(u, r), q.Source)
-    if (source === undefined) {
-      return { msg: "The picture to edit is no longer here. Pictures stay for 30 minutes." } as const
-    }
-    if (u.d.catalog === undefined || !(yield* imageEdits(u, q.Model))) {
-      return { msg: "This model can’t edit pictures. Choose one that can." } as const
-    }
-    const size = imageSize(source.body)
-    if (size !== undefined) q.Size = `${size.width}x${size.height}`
-    return { msg: "", ...editBody(q, source.body, source.ctype) } as const
-  })
+const editRequest = Effect.fn("web.editRequest")(function* (u: UI, r: Req, q: ImageRequest) {
+  const source = results(u).get(ownerOf(u, r), q.Source)
+  if (source === undefined) {
+    return { msg: "The picture to edit is no longer here. Pictures stay for 30 minutes." } as const
+  }
+  if (u.d.catalog === undefined || !(yield* imageEdits(u, q.Model))) {
+    return { msg: "This model can’t edit pictures. Choose one that can." } as const
+  }
+  const size = imageSize(source.body)
+  if (size !== undefined) q.Size = `${size.width}x${size.height}`
+  return { msg: "", ...editBody(q, source.body, source.ctype) } as const
+})
 
 /** randomSeed leaves room for a batch: the API takes seeds up to 2^31-1. */
 export const randomSeed = (): number => randomInt(0, 2147483647 - 10)
 
-/** imageForm reads the Image studio's form; msg says what is wrong with it. */
 export const imageForm = (r: Req): { q: ImageRequest; msg: string } => {
   const v = (n: string) => r.postFormValue(n)
   const q: ImageRequest = {
@@ -239,90 +232,81 @@ export const imageForm = (r: Req): { q: ImageRequest; msg: string } => {
   }
   const seed = v("seed").trim()
   if (seed !== "") {
-    const n = goParseInt(seed, 32)
-    if (n === undefined || n < 0) return { q, msg: "seed must be a whole number." }
+    const n = parseInteger(seed)
+    if (n === undefined || n < 0 || n > MAX_SEED) return { q, msg: "seed must be a whole number." }
     q.Seed = n
   }
   const steps = v("steps").trim()
   if (steps !== "") {
-    const n = goParseInt(steps, 64)
+    const n = parseInteger(steps)
     if (n === undefined || n <= 0) return { q, msg: "steps must be a whole number." }
     q.Steps = String(n)
   }
-  q.N = goParseInt(v("count"), 64) ?? 0
+  q.N = parseInteger(v("count")) ?? 0
   if (![1, 2, 4].includes(q.N)) q.N = 1
   q.Source = v("source")
   if (q.Source !== "") q.Change = changeByID(v("change")).ID
   return { q, msg: "" }
 }
 
-/** Go's strconv.ParseInt(s, 10, bits) (and Atoi for 64): undefined on any error. */
-export const goParseInt = (s: string, bits: 32 | 64): number | undefined => {
-  if (!/^[+-]?\d+$/.test(s)) return undefined
-  const n = BigInt(s)
-  const max = bits === 32 ? 2n ** 31n - 1n : 2n ** 63n - 1n
-  if (n > max || n < -max - 1n) return undefined
-  return Number(n)
-}
+const MAX_SEED = 2 ** 31 - 1
 
 /** startImages starts one run for the batch and answers with its tray item; false: no runs here. */
-export const startImages = (u: UI, r: Req, w: Res, q: ImageRequest) =>
-  Effect.gen(function* () {
-    if (!(yield* runsServed(u, r))) return false
-    if (q.Seed < 0) q.Seed = randomSeed()
-    let target = "/_localbase/runs/v1/images/generations"
-    let ctype = "application/json"
-    let body = imageBody(q)
-    if (q.Source !== "") {
-      target = "/_localbase/runs/v1/images/edits"
-      const e = yield* editRequest(u, r, q)
-      if (e.msg !== "") {
-        yield* labOutcome(u, r, w, { Error: e.msg })
-        return true
-      }
-      if ("body" in e) {
-        body = e.body
-        ctype = e.ctype
-      }
-    }
-    const res = yield* u.call(r, "POST", target, ctype, body)
-    const msg = apiError(res)
-    if (msg !== "") {
-      yield* labOutcome(u, r, w, { Error: msg })
+export const startImages = Effect.fn("web.startImages")(function* (u: UI, r: Req, w: Res, q: ImageRequest) {
+  if (!(yield* runsServed(u, r))) return false
+  if (q.Seed < 0) q.Seed = randomSeed()
+  let target = "/_localbase/runs/v1/images/generations"
+  let ctype = "application/json"
+  let body = imageBody(q)
+  if (q.Source !== "") {
+    target = "/_localbase/runs/v1/images/edits"
+    const e = yield* editRequest(u, r, q)
+    if (e.msg !== "") {
+      yield* labOutcome(u, r, w, { Error: e.msg })
       return true
     }
-    const run = decodeStarted(res)
-    if (run === undefined) {
-      yield* labOutcome(u, r, w, { Error: "LocalBase did not start the request. Try again." })
-      return true
+    if ("body" in e) {
+      body = e.body
+      ctype = e.ctype
     }
-    const owner = ownerOf(u, r)
-    notesOf(u).put(owner, run.ID, q.Prompt)
-    notesOf(u).setImage(owner, run.ID, q)
-    const v = yield* labItem(u, r, run)
-    v.Fresh = true
-    w.headers.set("HX-Retarget", "#lab-items")
-    w.headers.set("HX-Reswap", "afterbegin")
-    yield* u.fragment(r, w, "lab", "lab-item", v)
+  }
+  const res = yield* u.call(r, "POST", target, ctype, body)
+  const msg = apiErrorMessage(res)
+  if (msg !== "") {
+    yield* labOutcome(u, r, w, { Error: msg })
     return true
-  })
+  }
+  const run = decodeStarted(res)
+  if (run === undefined) {
+    yield* labOutcome(u, r, w, { Error: "LocalBase did not start the request. Try again." })
+    return true
+  }
+  const owner = ownerOf(u, r)
+  notesOf(u).put(owner, run.ID, q.Prompt)
+  notesOf(u).setImage(owner, run.ID, q)
+  const v = yield* labItem(u, r, run)
+  v.Fresh = true
+  w.headers.set("HX-Retarget", "#lab-items")
+  w.headers.set("HX-Reswap", "afterbegin")
+  yield* u.fragment(w, "lab", "lab-item", v)
+  return true
+})
 
 /** labImageAgain repeats one picture of a result: Regenerate with its seed, Vary with a new one. */
-export const labImageAgain = (u: UI, r: Req, w: Res) =>
-  Effect.gen(function* () {
-    const note = notesOf(u).get(ownerOf(u, r), r.pathValue("id"))
-    const d = note?.data
-    if (d === undefined || d.image === undefined) {
-      return yield* labOutcome(u, r, w, {
-        Error: "The settings for this picture are no longer available. Generate it again."
-      })
-    }
-    const q: ImageRequest = { ...d.image, N: 1 }
-    if (r.postFormValue("mode") === "same") {
-      const p = pictureOf(d, r.postFormValue("picture"))
-      if (p !== undefined) q.Seed = p.Seed
-    } else q.Seed = randomSeed()
-    if (!(yield* startImages(u, r, w, q))) {
-      yield* labOutcome(u, r, w, { Error: "This LocalBase cannot repeat a picture yet." })
-    }
-  })
+export const labImageAgain = Effect.fn("web.labImageAgain")(function* (u: UI, r: Req, w: Res) {
+  const note = notesOf(u).get(ownerOf(u, r), r.pathValue("id"))
+  const d = note?.data
+  if (d === undefined || d.image === undefined) {
+    return yield* labOutcome(u, r, w, {
+      Error: "The settings for this picture are no longer available. Generate it again."
+    })
+  }
+  const q: ImageRequest = { ...d.image, N: 1 }
+  if (r.postFormValue("mode") === "same") {
+    const p = pictureOf(d, r.postFormValue("picture"))
+    if (p !== undefined) q.Seed = p.Seed
+  } else q.Seed = randomSeed()
+  if (!(yield* startImages(u, r, w, q))) {
+    yield* labOutcome(u, r, w, { Error: "This LocalBase cannot repeat a picture yet." })
+  }
+})

@@ -1,9 +1,5 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * internal/service: service_test.go, units_test.go (against testdata/units.json), stderr_prepare_test.go,
- * default_root_test.go, remove_test.go, wait_stopped_test.go and local_client_test.go.
- */
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
 import * as fs from "node:fs"
@@ -36,7 +32,6 @@ import {
   writeDefinition
 } from "../../src/service/service.ts"
 import { answersReady, readHealth, verifiedOwnerState } from "../../src/service/status.ts"
-import { REPO } from "../fixture.ts"
 import {
   answerAsTheGateway,
   describeRequest,
@@ -53,7 +48,7 @@ import {
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
-test("TestParseLaunchctl", () => {
+test("parse launchctl", () => {
   const out =
     "gui/501/com.localbase.gateway.x = {\n\tactive count = 1\n\tstate = running\n\tpid = 4242\n\tlast exit code = (never exited)\n\tendpoints = {\n\t\tstate = nested\n\t}\n}\n"
   expect(parseLaunchctl(out)).toEqual({ state: "running", pid: 4242, lastExit: undefined })
@@ -62,7 +57,7 @@ test("TestParseLaunchctl", () => {
   expect(parseLaunchctl("x = {\n\tstate = waiting\n\tlast exit code = 78\n}\n")).toMatchObject({ lastExit: 78 })
 })
 
-test("TestParseLaunchdEnabled", () => {
+test("parse launchd enabled", () => {
   const out =
     'disabled services = {\n\t"com.localbase.gateway.a" => enabled\n\t"com.localbase.gateway.b" => disabled\n}\n'
   expect(parseLaunchdEnabled(out, "com.localbase.gateway.a")).toBe(true)
@@ -70,7 +65,7 @@ test("TestParseLaunchdEnabled", () => {
   expect(parseLaunchdEnabled(out, "other")).toBeUndefined()
 })
 
-test("TestRenderSystemd", () => {
+test("render systemd", () => {
   const got = renderSystemd(
     { serviceId: "com.localbase.gateway.h" },
     { program: "/opt/local base/lb", arguments: ["--root", "/r 1", "serve"] },
@@ -89,10 +84,9 @@ test("TestRenderSystemd", () => {
   expect(quoteSystemd(`a$b%c"d\\e`, true)).toBe(`"a$$b%%c\\"d\\\\e"`)
 })
 
-// The systemd user unit and the launchd plist for awkward paths, arguments and telemetry, byte for
-// byte as TS renders them (tools/golden/service-units.ts).
-test("TestUnitsMatchTS", async () => {
-  const g = JSON.parse(fs.readFileSync(join(REPO, "internal/service/testdata/units.json"), "utf8")) as {
+// The systemd user unit and the launchd plist for awkward paths, arguments and telemetry, byte for byte.
+test("rendered units and plists match the golden ones", async () => {
+  const g = JSON.parse(fs.readFileSync(join(import.meta.dir, "testdata/units.json"), "utf8")) as {
     readonly hash: string
     readonly cases: ReadonlyArray<{
       readonly name: string
@@ -116,7 +110,7 @@ test("TestUnitsMatchTS", async () => {
 
 // launchd opens the stderr path itself, so preparing it must not create or touch anything through a
 // planted link.
-test("TestPrepareStderrRefusesALink", async () => {
+test("prepare stderr refuses a link", async () => {
   let root = tempDir()
   const logs = join(root, "logs")
   fs.mkdirSync(logs, { mode: 0o700 })
@@ -174,7 +168,7 @@ const stoppedManager = () => {
 
 // A test run is refused the default root before any command runs. HOME is a scratch directory here,
 // so "the default root" is too, and nothing real is reached even if the refusal were gone.
-test("TestATestIsRefusedTheDefaultRoot", async () => {
+test("a test is refused the default root", async () => {
   resetEnv()
   const { g, calls } = stoppedManager()
   const r = new Root(await ok(defaultRoot))
@@ -217,7 +211,7 @@ const keep = (path: string) => {
 describe("remove", () => {
   // A definition that stays would start the service again at the next login, so a removal that
   // leaves it says so, and doesn't report the service removed.
-  test.skipIf(skipAsRoot)("TestRemovingAServiceSaysItsDefinitionStayed", async () => {
+  test.skipIf(skipAsRoot)("removing a service says its definition stayed", async () => {
     const { r, m } = await installed()
     const undo = keep(m.definitionPath)
     try {
@@ -232,7 +226,7 @@ describe("remove", () => {
   })
 
   // A manifest that stays keeps LocalBase reporting a service, so that is said too.
-  test.skipIf(skipAsRoot)("TestRemovingAServiceSaysItsManifestStayed", async () => {
+  test.skipIf(skipAsRoot)("removing a service says its manifest stayed", async () => {
     const { r, m } = await installed()
     const undo = keep(manifestPath(r.dir))
     try {
@@ -247,14 +241,14 @@ describe("remove", () => {
   })
 
   // Files already gone are what removing wants, and aren't errors.
-  test("TestRemovingAServiceWithNothingLeftIsFine", async () => {
+  test("removing a service with nothing left is fine", async () => {
     const { r, m } = await installed()
     for (const p of [m.definitionPath, manifestPath(r.dir)]) fs.rmSync(p)
     expect(await failure(stoppedManager().g.remove(r))).toBeUndefined()
   })
 
-  // os.Remove removes an empty directory too, and a failure gives Go's errno text alone.
-  test("a definition that is an empty directory is removed; a full one gives Go's text", async () => {
+  // An empty directory is removed too, and a failure gives the system's text alone.
+  test("a definition that is an empty directory is removed, a full one is reported", async () => {
     const { r, m } = await installed()
     fs.rmSync(m.definitionPath)
     fs.mkdirSync(m.definitionPath)
@@ -270,8 +264,8 @@ describe("remove", () => {
     fs.rmSync(again.m.definitionPath, { recursive: true })
   })
 
-  // Every command a removal runs goes through the Manager it was asked of, in Go's order.
-  test("TestRemoveRunsEveryCommandThroughItsManager", async () => {
+  // Every command a removal runs goes through the Manager it was asked of, in order.
+  test("remove runs every command through its manager", async () => {
     const { r, m } = await installed()
     const { g, calls } = stoppedManager()
     const inspected = await ok(g.remove(r))
@@ -307,7 +301,7 @@ describe("remove", () => {
 
 // The stop is confirmed when the root has no owner and no backend port answers; else it says which
 // is left once the time is up.
-test("TestWaitStopped", async () => {
+test("wait stopped", async () => {
   const r = await newRoot()
   const never = () => Effect.succeed(false)
   expect(await failure(waitStopped(r, [9000], never, 1000))).toBeUndefined()
@@ -329,7 +323,7 @@ test("TestWaitStopped", async () => {
 // Nothing that talks to the owner follows a redirect. Here the recorded address redirects every
 // route to a server that answers exactly as the real gateway would, so following it would prove the
 // owner, read its health and its readiness, and hand that server the instance token.
-test("TestTheOwnerProbesFollowNoRedirect", async () => {
+test("the owner probes follow no redirect", async () => {
   const elsewhere: Array<string> = []
   const other = Bun.serve({
     port: 0,
@@ -362,12 +356,9 @@ test("a proven owner is active, an unproven one unknown", async () => {
   })
 })
 
-// Nothing that talks to the owner goes through HTTP_PROXY. The probes run in a process of their own
-// with HTTP_PROXY set from the start, against a gateway on a non-loopback address of this machine
-// (Bun's own fetch would proxy loopback too, but Go's never does, so this keeps Go's test). The
-// "proxy" forwards what it gets, so a proxied probe would still succeed; only its record shows it.
+// Bun's own fetch would proxy loopback too.
 const host = nonLoopbackIPv4()
-test.skipIf(host === "")("TestTheOwnerProbesDoNotGoThroughAProxy", async () => {
+test.skipIf(host === "")("the owner probes do not go through a proxy", async () => {
   const { root } = await ownedRootAt(host, (req) =>
     new URL(req.url).pathname === "/through-the-client" ? Response.json({}) : answerAsTheGateway(req)
   )
@@ -390,7 +381,7 @@ test.skipIf(host === "")("TestTheOwnerProbesDoNotGoThroughAProxy", async () => {
   expect(proxy.seen).toEqual([])
 })
 
-test("manifests: missing, invalid and valid, as Go reads them", async () => {
+test("manifests: missing, invalid and valid, ", async () => {
   const dir = tempDir()
   expect(readManifest(dir).state).toBe("missing")
   fs.mkdirSync(join(dir, "service"))

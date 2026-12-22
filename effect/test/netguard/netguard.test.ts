@@ -1,6 +1,5 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// internal/netguard: netguard_test.go, dial_attempts_test.go
 import { afterAll, beforeAll, describe, expect, test } from "bun:test"
 import { Effect } from "effect"
 import { HttpClient } from "effect/http"
@@ -127,8 +126,7 @@ describe("checkUrl", () => {
     expect(N.checkUrl({}, raw)).toBeInstanceOf(N.BlockedError)
   })
 
-  // Go also passes https://1.2.3.4.5/; the WHATWG URL parser refuses it outright, so no fetch can
-  // reach it here, and checkUrl refuses what doesn't parse.
+  // The WHATWG URL parser refuses https://1.2.3.4.5/ outright, and checkUrl refuses what doesn't parse.
   test.each([
     "https://huggingface.co/",
     "https://example.com:8443/x",
@@ -141,7 +139,7 @@ describe("checkUrl", () => {
     expect(N.checkUrl({}, raw)).toBeUndefined()
   })
 
-  test("the loose forms Go reads that WHATWG URLs never reach", () => {
+  test("loose address forms that WHATWG URLs never produce", () => {
     expect(N.literal("1.2.3.4.5")).toBeUndefined()
     expect(N.literal("0x7f.1")).toEqual(new Uint8Array([127, 0, 0, 1]))
     expect(N.literal("0o177.0.0.1")).toEqual(new Uint8Array([127, 0, 0, 1]))
@@ -349,7 +347,7 @@ test("a proxy is not the destination", async () => {
   }
 })
 
-test("proxyFor follows Go's ProxyFromEnvironment", () => {
+test("the proxy is chosen from the environment", () => {
   process.env.HTTPS_PROXY = "proxy.example:3128"
   process.env.NO_PROXY = "internal.example,.corp.example"
   try {
@@ -366,7 +364,7 @@ test("proxyFor follows Go's ProxyFromEnvironment", () => {
   }
 })
 
-// NO_PROXY as golang.org/x/net/http/httpproxy reads it.
+// NO_PROXY matching.
 test.each([
   // a name matches itself and below it; ".name" and "*.name" only below it
   ["example.com", "https://example.com/", true],
@@ -402,8 +400,8 @@ test.each([
   }
 })
 
-// Go's client returns a *url.Error: the method, the URL, then the reason.
-test("a refusal and the redirect limit read as Go's client errors do", async () => {
+// A failed call says the method, the URL, then the reason.
+test("a refusal and the redirect limit name the request", async () => {
   const refused = await N.makeFetch({})("http://user:pw@10.0.0.1/x", { method: "POST" }).then(
     () => undefined,
     (e: unknown) => e

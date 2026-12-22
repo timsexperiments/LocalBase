@@ -1,18 +1,14 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * internal/gateway/httpx/recorder_test.go and flush_stall_test.go, and the error envelope a recorder
- * reads back.
- */
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
 import { connect } from "node:net"
 import { DEFAULT_LIMITS, WRITE_PIECE, withDefaults } from "../../../src/gateway/httpx/limits.ts"
-import { type Conn, errorKindOf, formatFloatF, Recorder, streamConn } from "../../../src/gateway/httpx/recorder.ts"
+import { type Conn, errorKindOf, Recorder, streamConn } from "../../../src/gateway/httpx/recorder.ts"
 
 const run = <A>(e: Effect.Effect<A>) => Effect.runPromise(e)
 
-/** Records what an answer does to its connection (Go's deadlineWriter). */
+/** Records what an answer does to its connection. */
 class DeadlineConn implements Conn {
   readonly headers = new Headers()
   readonly deadlines: Array<number> = []
@@ -216,30 +212,7 @@ describe("error kind", () => {
       "model_not_found"
     ],
     [`{"error":{"type":"t","code":404}}`, "t", "404"],
-    // json.Unmarshal visits members in order: a later match (exact or folded) wins, merging into the
-    // error struct already there; null clears it; a wrong type or a number float64 can't hold fails it.
-    [`{"error":{"type":"a","code":"x"},"ERROR":{"type":"b"}}`, "b", "x"],
-    [`{"error":{"type":"a"},"error":{"code":"c"}}`, "a", "c"],
-    [`{"error":{"type":"a"},"error":null,"Error":{"code":"c"}}`, "", "c"],
-    [`{"error":{"type":"a"},"error":{"type":null}}`, "", ""],
-    [`{"error":{"type":"a"},"ERROR":"x"}`, "", ""],
-    [`{"error":{"type":"a"},"error":[]}`, "", ""],
-    [`{"error":{"type":"a","code":"x"},"ERROR":{"type":1}}`, "", "x"],
-    [`{"error":{"type":"a","type":"b","TYPE":"c"}}`, "c", ""],
-    [`{"error":{"type":"a","code":"x"},"error":{"type":"b","code":{"k":[1,"}"]}}}`, "b", ""],
-    [`{"\\u0065rror":{"type":"a"}}`, "a", ""],
-    [`{"error":{"ty\\"pe":"q","type":"a\\"}","code":-0}}`, `a"}`, "-0"],
     [`{ "error" : { "type" : "a" , "code" : 3 } , "z" : [ 1 , { } ] } `, "a", "3"],
-    [`{"error":{"type":"a","code":1e400}}`, "", ""],
-    [`{"error":{"type":"a","code":[1e400]}}`, "", ""],
-    [`{"error":{"type":"a","other":1e400}}`, "a", ""],
-    [`{"other":1e400,"error":{"type":"a"}}`, "a", ""],
-    [`﻿{"error":{"type":"a"}}`, "", ""],
-    [`{"error":{"type":"a","x":${"[".repeat(9998)}${"]".repeat(9998)}}}`, "a", ""],
-    [`{"error":{"type":"a","x":${"[".repeat(9999)}${"]".repeat(9999)}}}`, "", ""],
-    [`{"error":{"type":"t","code":1e21}}`, "t", "1000000000000000000000"],
-    [`{"error":{"type":"t","code":1.5e-7}}`, "t", "0.00000015"],
-    [`{"ERROR":{"TYPE":"t","Code":"c"}}`, "t", "c"],
     [`{"error":{"type":1,"code":true}}`, "", ""],
     [`{"error":null}`, "", ""],
     [`{"error":"x"}`, "", ""],
@@ -263,13 +236,5 @@ describe("error kind", () => {
     long.writeHeader(500)
     await run(long.write(new TextEncoder().encode(`{"error":{"type":"a","code":"b","pad":"${"x".repeat(9000)}"}}`)))
     expect(long.errorKind()).toEqual({ type: "", code: "" }) // cut at 8 KiB: not JSON
-  })
-
-  test("FormatFloat 'f'", () => {
-    expect(formatFloatF(0)).toBe("0")
-    expect(formatFloatF(-0)).toBe("-0")
-    expect(formatFloatF(-2.5e22)).toBe("-25000000000000000000000")
-    expect(formatFloatF(1.25e-10)).toBe("0.000000000125")
-    expect(formatFloatF(123.456)).toBe("123.456")
   })
 })

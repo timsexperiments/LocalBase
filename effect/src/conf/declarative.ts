@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * Declarative configuration (internal/conf/declarative.go, TS declarative.ts): the versioned TOML
+ * Declarative configuration: the versioned TOML
  * document `config validate/plan/apply/show` read and write. It holds the listener, runtime, model and
  * memory settings; secrets, observability and process overrides are not part of it and are preserved
  * on apply.
@@ -9,27 +9,28 @@
 import { Result } from "effect"
 import type { Catalog } from "../catalog/catalog.ts"
 import { isDecision, isEmbedding } from "../catalog/spec.ts"
-import { goTrimSpace } from "../obs/otlpconfig.ts"
+import { trimWhitespace } from "../obs/otlpconfig.ts"
 import { cloneConfig, type Config, emptyConfig, KINDS, type MemoryReserve } from "../store/config.ts"
-import { compareBytes, parseDocument as parseToml, TomlError, type TomlDocument, type TomlTable } from "../toml/Toml.ts"
+import { parseToml } from "./toml.ts"
 import { compatible, DocumentError, ineligible, type Issue, kindField, summary } from "./conf.ts"
+import { compareBytes } from "../shared/order.ts"
 
-/** A document value: what JSON.stringify writes as the TS build does. */
+/** A value of the printed document. */
 export type DocValue = string | number | boolean | null | ReadonlyArray<DocValue> | DocObject
 export interface DocObject {
   readonly [key: string]: DocValue
 }
 
 /**
- * Validates a TOML document as the TS zod schema does and returns its settings: a configuration with
- * only the declarative fields set, selections sorted.
+ * Validates a TOML document and returns its settings: a configuration with only the declarative fields set,
+ * selections sorted.
  */
 export const parseDocument = (text: string, cat: Catalog): Result.Result<Config, DocumentError> => {
   const doc = parseToml(text)
-  // Parser diagnostics can contain source text, including pasted secrets.
-  if (doc instanceof TomlError) return Result.fail(new DocumentError({ message: "Invalid TOML configuration." }))
-  const v = new Validator(doc, cat)
-  const c = v.document(doc.root)
+  // Parser diagnostics can name text from the file, including pasted secrets.
+  if (Result.isFailure(doc)) return Result.fail(new DocumentError({ message: "Invalid TOML configuration." }))
+  const v = new Validator(cat)
+  const c = v.document(doc.success)
   if (v.issues.length > 0) return Result.fail(new DocumentError({ message: summary(v.issues) }))
   normalize(c)
   return Result.succeed(c)
@@ -39,7 +40,7 @@ const normalize = (c: Config): void => {
   for (const k of KINDS) c.selected[k] = [...(c.selected[k] ?? [])].sort(compareBytes)
 }
 
-/** The declarative view of a configuration, in the TS schema's key order, selections sorted. */
+/** The declarative view of a configuration, selections sorted. */
 export const document = (c: Config): DocObject => {
   const n = project(c)
   normalize(n)
@@ -60,7 +61,7 @@ export const document = (c: Config): DocObject => {
     activeImageModel: active("image"),
     activeVideoModel: active("video")
   }
-  // Go only (DESIGN §18): rendered only when set, so a TS-shaped document stays byte-identical.
+  // Rendered only when there are at least two.
   if (n.defaultLlms !== undefined && n.defaultLlms.length >= 2) models["defaultLlmModels"] = [...n.defaultLlms]
   return {
     version: 1,
@@ -104,7 +105,7 @@ export const project = (c: Config): Config => {
   return n
 }
 
-/** Applies a document's settings over current (TS composeConfiguration): everything else, secrets included, is kept. */
+/** Applies a document's settings over current: everything else, secrets included, is kept. */
 export const compose = (current: Config, desired: Config): Config => {
   const next = cloneConfig(current)
   const d = project(desired)
@@ -135,7 +136,7 @@ export interface Change {
   readonly activation: string
 }
 
-/** A document compared with the saved configuration (TS configurationPlanSchema), in Go's JSON key order. */
+/** A document compared with the saved configuration. */
 export interface Plan {
   readonly changed: boolean
   readonly restartRequired: boolean
@@ -209,7 +210,7 @@ export const planChanges = (
 }
 
 /**
- * Writes the document as TOML (TS renderConfiguration): scalars first in each table, then its
+ * Writes the document as TOML: scalars first in each table, then its
  * subtables, values JSON-encoded.
  */
 export const render = (c: Config): string => {
@@ -227,9 +228,9 @@ export const render = (c: Config): string => {
   return lines.join("\n") + "\n"
 }
 
-// ---- validation (the TS zod schema, issue for issue)
+// ---- validation
 
-type Table = TomlTable
+type Table = Readonly<Record<string, unknown>>
 type Path = ReadonlyArray<string>
 
 const isTable = (x: unknown): x is Table => typeof x === "object" && x !== null && !Array.isArray(x)
@@ -243,8 +244,6 @@ const received = (x: unknown, present: boolean): string => {
       return "string"
     case "boolean":
       return "boolean"
-    case "bigint":
-      return "number"
     case "number":
       return Number.isNaN(x) ? "NaN" : "number"
   }
@@ -252,10 +251,6 @@ const received = (x: unknown, present: boolean): string => {
   if (typeof x === "object") return "object"
   return "unknown"
 }
-
-/** A TOML integer (bigint) or float as a JavaScript number. */
-const numberOf = (x: unknown): number | undefined =>
-  typeof x === "bigint" ? Number(x) : typeof x === "number" ? x : undefined
 
 const MODEL_KEYS: ReadonlyArray<string> = [
   "allowExperimental",
@@ -279,10 +274,7 @@ class Validator {
   /** Issues that stop a parent refinement (zod's invalid type and unrecognized-key issues). */
   private aborted = 0
 
-  constructor(
-    private readonly doc: TomlDocument,
-    private readonly cat: Catalog
-  ) {}
+  constructor(private readonly cat: Catalog) {}
 
   private add(path: Path, message: string): void {
     const p = path.join(".")
@@ -294,13 +286,6 @@ class Validator {
     this.aborted++
   }
 
-  /** A table's keys in JavaScript enumeration order: integer-like keys ascending, then the rest as written. */
-  private keys(t: Table): Array<string> {
-    const o: Record<string, null> = Object.create(null)
-    for (const k of this.doc.keys(t)) o[k] = null
-    return Object.keys(o)
-  }
-
   /** A strict object: fn reads the known keys, then extra keys are reported. */
   private object(x: unknown, present: boolean, p: Path, known: ReadonlyArray<string>, fn: (o: Table, p: Path) => void) {
     if (!isTable(x)) {
@@ -308,7 +293,7 @@ class Validator {
       return
     }
     fn(x, p)
-    const extra = this.keys(x)
+    const extra = Object.keys(x)
       .filter((k) => !known.includes(k))
       .map((k) => `"${k}"`)
     if (extra.length === 1) this.abort(p, `Unrecognized key: ${extra[0]}`)
@@ -323,7 +308,7 @@ class Validator {
   private num(o: Table, path: Path, key: string, integer: boolean, lo: number, hi: number): number {
     const p = at(path, key)
     const x = o[key]
-    const f = numberOf(x)
+    const f = typeof x === "number" ? x : undefined
     if (f === undefined || Number.isNaN(f)) {
       this.abort(p, `Invalid input: expected number, received ${received(x, has(o, key))}`)
       return 0
@@ -355,7 +340,7 @@ class Validator {
     if (s === undefined) return ""
     if (s.length < 1) this.add(p, "Too small: expected string to have >=1 characters")
     else if (s.length > 253) this.add(p, "Too big: expected string to have <=253 characters")
-    if (s !== goTrimSpace(s) || /\s/.test(s)) this.add(p, "must not contain whitespace")
+    if (s !== trimWhitespace(s) || /\s/.test(s)) this.add(p, "must not contain whitespace")
     return s
   }
 
@@ -366,8 +351,7 @@ class Validator {
   document(root: Table): Config {
     const c = emptyConfig()
     this.object(root, true, [], ["version", "gateway", "runtime", "models", "memory"], (o) => {
-      const version = numberOf(o["version"])
-      if (version !== 1) this.abort(["version"], "Invalid input: expected 1")
+      if (o["version"] !== 1) this.abort(["version"], "Invalid input: expected 1")
       this.field(o, [], "gateway", ["host", "port"], (g, p) => {
         c.gatewayHost = this.host(g, p, "host")
         c.gatewayPort = this.port(g, p, "port")
@@ -383,8 +367,7 @@ class Validator {
         if (typeof x === "string") {
           if (x === "auto") c.parallel = x
         } else {
-          const f = numberOf(x)
-          if (f !== undefined && f >= 1 && f <= 4 && f === Math.trunc(f)) c.parallel = String(f)
+          if (typeof x === "number" && x >= 1 && x <= 4 && Number.isInteger(x)) c.parallel = String(x)
         }
         if (c.parallel === "") this.abort(at(p, "parallel"), "Invalid input")
         c.sttHost = this.host(r, p, "sttHost")
@@ -405,8 +388,8 @@ class Validator {
   }
 
   /**
-   * createModelConfigurationSchema with eligibility checked for every kind but video (TS
-   * parseConfiguration); the selection refinement runs only when the object itself parsed.
+   * Eligibility is checked for every kind but video; the selection rules run only when the object itself
+   * parsed.
    */
   private models(m: Table, p: Path, c: Config): void {
     const start = this.aborted
@@ -458,7 +441,7 @@ class Validator {
     }
     // Unrecognized keys are reported by the caller after this returns, and they also stop the
     // refinement: check for them here.
-    if (this.keys(m).some((k) => !MODEL_KEYS.includes(k))) return
+    if (Object.keys(m).some((k) => !MODEL_KEYS.includes(k))) return
     if (this.aborted > start) return
     const allow = c.allowExperimental
     for (const k of KINDS) {
@@ -491,8 +474,8 @@ class Validator {
   }
 
   /**
-   * The ordered default chat model list (Go only, DESIGN §18): selected chat models, no duplicates.
-   * One entry is the active LLM itself, so it is stored as no list.
+   * The ordered default chat model list: selected chat models, no duplicates. One entry is the active LLM
+   * itself, so it is stored as no list.
    */
   private defaultLlms(p: Path, ids: ReadonlyArray<string> | undefined, c: Config): void {
     if (ids === undefined) return
@@ -512,7 +495,7 @@ class Validator {
     c.defaultLlms = [...ids]
   }
 
-  /** TS modelIdSchema: non-empty, a catalog model of the kind, not catalog-only, and eligible. */
+  /** Non-empty, a catalog model of the kind, not catalog-only, and eligible. */
   private modelId(p: Path, id: string, kind: string, allow: boolean, eligibility: boolean): void {
     if (id === "") this.add(p, "Too small: expected string to have >=1 characters")
     const s = this.cat.byId(id)

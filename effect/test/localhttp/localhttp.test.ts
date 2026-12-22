@@ -1,6 +1,5 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// internal/localhttp has no Go tests; these check what its comment promises.
 import { afterAll, expect, test } from "bun:test"
 import { Effect } from "effect"
 import * as net from "node:net"
@@ -113,7 +112,7 @@ test("a status outside 200-599 comes back as sent", async () => {
   }
 })
 
-// Go's transport gives a TLS handshake 10 seconds (here shortened) after the dial.
+// The TLS handshake has its own limit (here shortened) after the dial.
 test("a TLS handshake that never finishes times out", async () => {
   const srv = await rawServer(undefined)
   try {

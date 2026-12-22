@@ -1,16 +1,14 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * Configuration rules that need the catalog (internal/conf/conf.go): defaults, model-selection
+ * Configuration rules that need the catalog: defaults, model-selection
  * validation, and the public JSON shape of the config.
  */
-import { Data, Effect, Result } from "effect"
+import { Data, Result } from "effect"
 import { isAbsolute, join } from "node:path"
 import type { Catalog } from "../catalog/catalog.ts"
-import { loadRoot } from "../catalog/feed.ts"
-import { adoptFormerEntries, missingFormerIds } from "../catalog/former.ts"
 import { isDecision, isEmbedding, type Spec, videoRefusal, windowsVideoPreview } from "../catalog/spec.ts"
-import { goStruct } from "../obs/json.ts"
+import { struct } from "../shared/json.ts"
 import type { OtelConfig } from "../obs/otelresolve.ts"
 import { parseHeaders, sanitizedEndpoint, validateEndpoint } from "../obs/otlpconfig.ts"
 import { fitFor } from "../runtime/fit.ts"
@@ -20,7 +18,7 @@ export const DEFAULT_GATEWAY_PORT = 2273
 export const DEFAULT_LLM_PORT = 18000
 export const DEFAULT_STT_PORT = 18080
 export const DEFAULT_CTX_SIZE = 131072
-/** The compact chat model on every machine (#368). */
+/** The compact chat model on every machine. */
 const DEFAULT_LLM = "qwen3.5-4b-q4_k_m"
 const DEFAULT_IMAGE = "dreamshaper-8-lcm"
 
@@ -54,7 +52,7 @@ export const activateFirstInstall = (c: Config, s: Spec, cat: Catalog, installed
 }
 
 /**
- * A fresh configuration for root (TS defaultConfig). The STT default is the third smallest STT model
+ * A fresh configuration for root. The STT default is the third smallest STT model
  * that fits memoryGB.
  */
 export const defaultConfig = (root: string, memoryGB: number, cat: Catalog): Config => {
@@ -110,10 +108,7 @@ export const compatible = (s: Spec | undefined, kind: string): s is Spec => {
   )
 }
 
-/**
- * The host's video runtime target, or "" when the host has none (TS videoTargetFromTopology). Linux
- * NVIDIA targets are deferred (§11).
- */
+/** The host's video runtime target, or "" when the host has none. Linux NVIDIA targets are not supported. */
 export const videoTarget = (): string =>
   process.platform === "darwin" && process.arch === "arm64" ? "darwin/arm64/apple-unified" : ""
 
@@ -140,7 +135,7 @@ const FIELD_NAMES: Readonly<Record<string, string>> = {
 /** A kind as it appears inside a configuration field's name: "llm" is the Llm of selectedLlmModels. */
 export const kindField = (kind: string): string => FIELD_NAMES[kind] ?? ""
 
-/** One validation failure, formatted like TS issue summaries. */
+/** One validation failure. */
 export interface Issue {
   readonly path: string
   readonly message: string
@@ -148,12 +143,12 @@ export interface Issue {
 
 export const issueString = (i: Issue): string => `${i.path}: ${i.message}`
 
-/** Formats issues as TS issueSummary does. */
+/** The issues as one line. */
 export const summary = (issues: ReadonlyArray<Issue>): string => issues.map(issueString).join("; ")
 
 /**
- * Checks selections and active models against the catalog. eligibility also applies the
- * experimental and platform rules (saving); loading skips them, as TS does.
+ * Checks selections and active models against the catalog. eligibility also applies the experimental and
+ * platform rules (saving); loading skips them.
  */
 export const validateModels = (c: Config, cat: Catalog, eligibility: boolean): Array<Issue> => {
   const issues: Array<Issue> = []
@@ -198,6 +193,9 @@ export const validateModels = (c: Config, cat: Catalog, eligibility: boolean): A
   return issues
 }
 
+/** The smallest context the gateway serves with. */
+export const MIN_CONTEXT_TOKENS = 2048
+
 /** Checks the non-model fields. */
 export const validateRow = (c: Config): Array<Issue> => {
   const issues: Array<Issue> = []
@@ -216,7 +214,8 @@ export const validateRow = (c: Config): Array<Issue> => {
   port("port", c.port)
   host("sttHost", c.sttHost)
   port("sttPort", c.sttPort)
-  if (c.ctxSize < 2048 || c.ctxSize > 2_147_483_647) issues.push({ path: "ctxSize", message: "must be at least 2048" })
+  if (c.ctxSize < MIN_CONTEXT_TOKENS || c.ctxSize > 2_147_483_647)
+    issues.push({ path: "ctxSize", message: `must be at least ${MIN_CONTEXT_TOKENS}` })
   if (c.ctxMode !== "auto" && c.ctxMode !== "explicit") {
     issues.push({ path: "ctxMode", message: `must be "auto" or "explicit"` })
   }
@@ -260,8 +259,8 @@ export const check = (c: Config, cat: Catalog): InvalidError | undefined => {
 }
 
 /**
- * The configuration as commands print it (secrets omitted). eff, when given, is the effective
- * exporter setting (OTEL_* applied). Keys are in the order Go's json.Marshal of a map writes them.
+ * The configuration as commands print it (secrets omitted). eff, when given, is the effective exporter setting
+ * (OTEL_* applied). Keys are sorted.
  */
 export const publicConfig = (c: Config, eff?: OtelConfig): Record<string, unknown> => {
   const dir = (k: string) => join(c.root, "models", k)
@@ -283,7 +282,7 @@ export const publicConfig = (c: Config, eff?: OtelConfig): Record<string, unknow
   const ids = (k: string) => c.selected[k] ?? null
   const active = (k: string) => c.active[k] ?? ""
   // store.MemoryReserve is a struct: percent, then minimumGb.
-  const reserve = (r: Config["systemReserve"]) => goStruct({ percent: r.percent, minimumGb: r.minimumGb })
+  const reserve = (r: Config["systemReserve"]) => struct({ percent: r.percent, minimumGb: r.minimumGb })
   return {
     activeImageModel: active("image"),
     activeLlmModel: active("llm"),
@@ -320,22 +319,3 @@ export const publicConfig = (c: Config, eff?: OtelConfig): Record<string, unknow
     videoModelsDir: dir("video")
   }
 }
-
-/**
- * Settings saved by an earlier release can name a model that has since left the built-in catalog
- * without its files being installed. Those are kept as user entries before validation so the
- * settings stay valid, and cat is reloaded in place (TS keepFormerCatalogSelections).
- */
-export const keepFormerSelections = Effect.fn("conf.keepFormerSelections")(function* (
-  rootDir: string,
-  c: Config,
-  cat: Catalog
-) {
-  const ids = [...KINDS.flatMap((k) => c.selected[k] ?? []), ...KINDS.map((k) => c.active[k] ?? "")]
-  const missing = missingFormerIds(ids, (id) => cat.byId(id) !== undefined)
-  if (missing.length === 0) return
-  const written = yield* adoptFormerEntries(rootDir, missing)
-  if (written.length === 0) return
-  const next = yield* Effect.result(loadRoot(rootDir))
-  if (Result.isSuccess(next)) cat.replace(next.success)
-})

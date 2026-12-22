@@ -1,15 +1,15 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * Routing (internal/backends/routing.go, selection.go): the versioned rule table turns ratings into
- * an automatic recommendation, and a stored per-device choice combines with fresh detection into
- * the selection that runs a model on this device.
+ * Routing: the versioned rule table turns ratings into an automatic recommendation, and a stored
+ * per-device choice combines with fresh detection into the selection that runs a model on this
+ * device.
  *
  * routing.json, per platform, lists the order automatic selection tries backends: a backend id, or
  * "engine:<name>" for any backend of that engine. Backends no rule names are never chosen
  * automatically, only by hand.
  */
-import * as J from "../models/gojson.ts"
+import * as J from "../models/json.ts"
 import type { Inspection } from "../models/inspect.ts"
 import { variantById, type Model, type Variant } from "../models/model.ts"
 import { automaticFor, type Registry } from "./definition.ts"
@@ -52,7 +52,7 @@ export interface Recommendation {
   readonly options: ReadonlyArray<Finding>
 }
 
-/** encoding/json of a Recommendation. */
+/** A Recommendation as JSON. */
 export const recommendationCodec: J.Codec<Recommendation> = J.struct<Recommendation>(
   "Recommendation",
   "backends.Recommendation",
@@ -113,12 +113,12 @@ export const recommend = (r: Registry, m: Model, h: Host, inspections?: Inspecti
       if (d.id === backendId && f.variantId !== variantId) continue
       if (best === undefined || better(f, best)) best = f
     }
-    // Go appends *best, which panics for a model with no variants; a record always has one.
+    // A record always has a variant.
     if (best !== undefined) options.push(best)
   }
   const rank = new Map(order.map((id, i) => [id, i] as const))
   const position = (f: Finding): number => (f.backendId === backendId ? -1 : (rank.get(f.backendId) ?? rank.size))
-  // Recommended first; the rest by rating, then by the routing order. Stable, as Go's SliceStable.
+  // Recommended first; the rest by rating, then by the routing order.
   options.sort((a, b) => {
     const ra = ratingRank(a.rating)
     const rb = ratingRank(b.rating)
@@ -144,7 +144,7 @@ export interface Choice {
   readonly variantId: string
 }
 
-/** encoding/json of a Choice. */
+/** A Choice as JSON. */
 export const choiceCodec: J.Codec<Choice> = J.struct<Choice>("Choice", "backends.Choice", {
   mode: J.field(J.string),
   backendId: J.field(J.string),
@@ -174,7 +174,7 @@ export interface Selection {
   readonly recommendation: Recommendation
 }
 
-/** encoding/json of a Selection. */
+/** A Selection as JSON. */
 export const selectionCodec: J.Codec<Selection> = J.struct<Selection>("Selection", "backends.Selection", {
   mode: J.field(J.string),
   backendId: J.field(J.string),

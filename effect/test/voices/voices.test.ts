@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** internal/voices/voices_test.go and stamp_test.go: the normalizer and name rules against the TS goldens, and the store. */
+/** The normalizer and name rules against recorded results, and the store. */
 import { describe, expect, test } from "bun:test"
 import { Effect, Result } from "effect"
 import { createHash } from "node:crypto"
@@ -8,7 +8,6 @@ import * as fs from "node:fs"
 import { join } from "node:path"
 import type * as Store from "../../src/store/store.ts"
 import * as Voices from "../../src/voices/voices.ts"
-import { REPO } from "../fixture.ts"
 import { cleanUpAfterAll, close, open, run, runFailure, tempDir } from "../store/helpers.ts"
 
 cleanUpAfterAll()
@@ -35,7 +34,7 @@ interface Spec {
   readonly raw?: string
 }
 
-/** tools/golden/voices.ts build(), as voices_test.go mirrors it. */
+/** Builds a recorded case's input WAV. */
 const build = (s: Spec): Uint8Array => {
   if (s.raw !== undefined) return new Uint8Array(Buffer.from(s.raw, "base64"))
   let x = (s.seed ?? 1) >>> 0
@@ -115,7 +114,7 @@ const build = (s: Spec): Uint8Array => {
   return out.subarray(0, out.length - (s.truncate ?? 0))
 }
 
-interface Golden {
+interface Recorded {
   readonly audio: ReadonlyArray<{
     readonly spec: Spec
     readonly inputSha256: string
@@ -133,12 +132,12 @@ interface Golden {
   }>
 }
 
-const golden: Golden = JSON.parse(fs.readFileSync(join(REPO, "internal/voices/testdata/voices.json"), "utf8"))
+const recorded: Recorded = JSON.parse(fs.readFileSync(join(import.meta.dir, "testdata/voices.json"), "utf8"))
 const hex = (b: Uint8Array) => createHash("sha256").update(b).digest("hex")
 
-describe("golden", () => {
-  // TestNormalizeAudioGolden: the TS normalizer's output bytes and errors for every golden input.
-  test.each(golden.audio.map((c) => [c.spec.case ?? "", c] as const))("normalize %s", (_, c) => {
+describe("recorded cases", () => {
+  // The normalizer's output bytes and errors for every recorded input.
+  test.each(recorded.audio.map((c) => [c.spec.case ?? "", c] as const))("normalize %s", (_, c) => {
     const input = build(c.spec)
     expect(hex(input)).toBe(c.inputSha256)
     const out = Voices.normalizeAudio(input)
@@ -155,9 +154,9 @@ describe("golden", () => {
     ])
   })
 
-  // TestNameRulesGolden: the TS name schema and uniqueness key.
+  // The name schema and uniqueness key.
   test("name rules", () => {
-    for (const c of golden.names) {
+    for (const c of recorded.names) {
       const r = Voices.parseName(c.input)
       if (c.error) {
         expect([c.input, Result.isFailure(r) ? r.failure.message : r.success]).toEqual([c.input, c.error])
@@ -264,7 +263,7 @@ describe("store", () => {
     await close(st)
   })
 
-  // TestStamp: each stored voice by id and content, oldest first, so it changes when the set does.
+  // Each stored voice by id and content, oldest first, so the stamp changes when the set does.
   test("stamp", async () => {
     const { s, st } = await testStore()
     expect(await run(Voices.stamp(st))).toBe("")

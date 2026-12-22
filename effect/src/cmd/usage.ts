@@ -1,11 +1,11 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** `usage` (cmd/localbase/usage.go): requests, tokens, errors and latency, and the totals' settings. */
+/** `usage`: requests, tokens, errors and latency, and the totals' settings. */
 import { Effect, Result } from "effect"
 import { type Ctx, inputf, type Writer } from "../cli/cli.ts"
-import { errorText } from "../cli/printable.ts"
+import { errorText } from "../shared/errors.ts"
 import * as instance from "../instance/instance.ts"
-import { goFixed1 } from "../obs/read.ts"
+import { fixed1 } from "../obs/read.ts"
 import * as root from "../root/root.ts"
 import type { Owner } from "../root/lock.ts"
 import { printable } from "../termsafe/termsafe.ts"
@@ -14,7 +14,7 @@ import { type Cmd, structDeep, withEnv } from "./common.ts"
 import { type Env, storeOf } from "./env.ts"
 import { commandError } from "./errors.ts"
 
-/** The one line that says what this is, here and on the page (DESIGN §32.1). */
+/** The one line that says what this is, here and on the page. */
 export const USAGE_NOTE = "Counts only, stored on this computer, never prompts or replies; turn off or clear any time"
 
 export const usageCommand = (): Cmd => ({
@@ -121,7 +121,7 @@ export const printUsage = (c: Ctx, r: usage.Report): Error | undefined => {
   if (r.totals.requests === 0) c.info`No requests in this period.`
   else {
     const t = r.totals
-    c.info`${count(t.requests)} requests, ${count(t.failed + t.refused)} errors (${goFixed1(t.errorRate * 100)}%), ${count(t.cancelled)} cancelled`
+    c.info`${count(t.requests)} requests, ${count(t.failed + t.refused)} errors (${fixed1(t.errorRate * 100)}%), ${count(t.cancelled)} cancelled`
     c.info`Tokens: ${count(t.inputTokens)} in, ${count(t.outputTokens)} out, from the ${count(t.requestsWithTokens)} requests that reported them`
     if (t.latencyMs.p50 !== null) {
       c.info`Latency, approximately: ${ms(t.latencyMs.p50)} p50, ${ms(t.latencyMs.p95 ?? 0)} p95, ${ms(t.latencyMs.p99 ?? 0)} p99`
@@ -167,7 +167,7 @@ export const printUsage = (c: Ctx, r: usage.Report): Error | undefined => {
  */
 export const principalLabel = (p: usage.Principal): string => {
   if (p.name !== undefined && p.name !== "") return `${p.name} (${p.id})`
-  // Go slices bytes; ids are ASCII.
+  // Ids are ASCII.
   if (p.id.length > 20) return p.id.slice(0, 20) + "…"
   return p.id
 }
@@ -189,7 +189,7 @@ const fixed0 = (v: number): string => {
 }
 
 /** A latency in ms, or in seconds from 1000 ms. */
-export const ms = (v: number): string => (v >= 1000 ? `${goFixed1(v / 1000)} s` : `${fixed0(v)} ms`)
+export const ms = (v: number): string => (v >= 1000 ? `${fixed1(v / 1000)} s` : `${fixed0(v)} ms`)
 
 const runUsageClear = (c: Ctx, e: Env) =>
   Effect.gen(function* () {
@@ -210,7 +210,7 @@ const runUsageClear = (c: Ctx, e: Env) =>
 const runUsageRetention = (c: Ctx, e: Env) =>
   Effect.gen(function* () {
     const arg = c.args[0] ?? ""
-    // strconv.Atoi: decimal digits with an optional sign, within Go's 64-bit int.
+    // Decimal digits with an optional sign.
     if (!/^[+-]?\d+$/.test(arg)) return yield* inputf("days: expected a whole number")
     const whole = BigInt(arg)
     if (whole < -(2n ** 63n) || whole >= 2n ** 63n) return yield* inputf("days: expected a whole number")
@@ -249,7 +249,7 @@ const usageWrite = <E>(e: Env, body: Record<string, unknown>, direct: (r: usage.
   )
 
 /**
- * Makes a change without going behind a running gateway's back (DESIGN §32.4): with one running, the
+ * Makes a change without going behind a running gateway's back: with one running, the
  * change goes through it, and otherwise this refuses. It writes the database only when no gateway has
  * the root.
  */

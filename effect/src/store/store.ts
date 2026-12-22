@@ -1,11 +1,10 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * The LocalBase SQLite database (internal/store): `import * as Store from "../store/store.ts"`.
+ * The LocalBase SQLite database: `import * as Store from "../store/store.ts"`.
  *
- * `Store.open(path)` opens (creating and migrating) the database and gives a {@link Store} handle whose
- * methods are Go's; `Store.Service` is the handle as a service, and `Store.layer(path)` provides it
- * together with its `SqlClient` for code that queries directly.
+ * `Store.open(path)` gives a {@link Store} handle; `Store.layer(path)` provides it as a service
+ * together with its `SqlClient`.
  */
 import { Context, Effect, Layer } from "effect"
 import { SqlClient } from "effect/sql"
@@ -13,7 +12,7 @@ import { type OpenError, openScoped, type Store } from "./handle.ts"
 
 export * from "./config.ts"
 export * from "./errors.ts"
-export * from "./goschema.ts"
+export * from "./modelChoices.ts"
 export {
   BUSY_TIMEOUT_MS,
   dsn,
@@ -28,14 +27,12 @@ export {
 export type { OpenError } from "./handle.ts"
 export { HELD_DESCRIPTORS, holdFileFor as holdFile } from "./heldFile.ts"
 export * from "./keys.ts"
-export { loadMigrations, type Migration } from "./migrations.ts"
 export * from "./records.ts"
-export * from "./schema.ts"
+export { createDatabase, SCHEMA_VERSION, schemaDifferences, schemaVersion } from "./schema.ts"
 export { changesOf, connect, makeClient } from "./sqlite.ts"
-export { TRANSACTION_SITES } from "./transactions.ts"
+export * from "./settings.ts"
 export {
   checkWALBelongs,
-  forgetWALOwner,
   inWAL,
   NOTICE_COPY,
   privateCopyFor as privateCopy,

@@ -1,14 +1,12 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * Go 1.22's http.ServeMux, for the patterns the gateway registers (internal/gateway/routes.go): no
- * methods or hosts, literal segments, `{name}` (one non-empty segment), `{name...}` and a trailing
- * `/` (the rest of the path), `{$}` (the trailing slash itself). Matching walks a tree as Go's does:
- * at each segment a literal child first, then a single wildcard, then a multi wildcard. A path that
- * isn't clean, and a subtree root asked for without its slash, are redirected with 301, as Go's
- * mux redirects them.
+ * Route matching for the patterns in the route table: literal segments, `{name}` (one non-empty segment),
+ * `{name...}` and a trailing `/` (the rest of the path), `{$}` (the trailing slash itself). At each
+ * segment a literal child wins, then a single wildcard, then a multi wildcard. A path that isn't clean,
+ * and a subtree root asked for without its slash, are redirected with 301.
  */
-import { pathUnescapeBytes } from "../obs/goUrl.ts"
+import { pathUnescapeBytes } from "../obs/url.ts"
 import { cleanPath as pathClean } from "../web/http.ts"
 
 /** What the mux made of a request: the pattern it matched ("" for none), or a redirect. */
@@ -33,17 +31,17 @@ const node = <H>(): Node<H> => ({ literal: new Map(), segments: 0, isMulti: fals
 
 const utf8 = new TextDecoder()
 
-/** url.PathUnescape: the unescaped path, or undefined for a bad escape. Bytes that aren't UTF-8 become U+FFFD. */
+/** The unescaped path, or undefined for a bad escape. Bytes that aren't UTF-8 become U+FFFD. */
 export const pathUnescape = (s: string): string | undefined => {
   if (!s.includes("%")) return s
   const b = pathUnescapeBytes(s)
   return b === undefined ? undefined : utf8.decode(b)
 }
 
-/** url.PathUnescape, keeping a bad escape as it is (Go's mux would have refused the request first). */
+/** The unescaped segment, keeping a bad escape as it is. */
 const unescape = (s: string): string => pathUnescape(s) ?? s
 
-/** Go's firstSegment: the first segment, unescaped, and the rest of the path. */
+/** The first segment, unescaped, and the rest of the path. */
 const firstSegment = (path: string): readonly [string, string] => {
   if (path === "/") return ["/", ""]
   const p = path.slice(1)
@@ -52,7 +50,7 @@ const firstSegment = (path: string): readonly [string, string] => {
   return [unescape(p.slice(0, end)), p.slice(end)]
 }
 
-/** net/http's cleanPath: path.Clean, rooted, keeping a trailing slash. */
+/** The path rooted and without dot or empty segments, keeping a trailing slash. */
 export const cleanPath = (p: string): string => {
   if (p === "") return "/"
   if (!p.startsWith("/")) p = "/" + p
@@ -85,7 +83,7 @@ const parse = (
   return out
 }
 
-/** A ServeMux over handlers of type H. */
+/** Routes a path to one of the handlers of type H. */
 export class Mux<H> {
   private readonly root: Node<H> = node()
   readonly patterns: Array<string> = []
@@ -138,7 +136,7 @@ export class Mux<H> {
     return this.matchPath(this.root, path)
   }
 
-  /** Go's exactMatch: the pattern matched the whole path, not only a prefix of it. */
+  /** The pattern matched the whole path, not only a prefix of it. */
   private static exact<H>(n: Node<H> | undefined, path: string): boolean {
     if (n === undefined) return false
     if (!n.isMulti) return true
@@ -168,13 +166,13 @@ export class Mux<H> {
   }
 }
 
-/** Go's htmlEscape of a URL in a redirect's body. */
+/** A URL escaped for the HTML body of a redirect. */
 const htmlEscape = (s: string): string =>
   s.replace(/[&<>"']/g, (c) =>
     c === "&" ? "&amp;" : c === "<" ? "&lt;" : c === ">" ? "&gt;" : c === '"' ? "&#34;" : "&#39;"
   )
 
-/** http.RedirectHandler(location, 301)'s answer: its headers and body for this method. */
+/** A 301 to location: its headers and body for this method. */
 export const redirectAnswer = (
   method: string,
   location: string

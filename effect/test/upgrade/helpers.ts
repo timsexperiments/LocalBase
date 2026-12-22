@@ -97,7 +97,7 @@ const tarHeader = (e: TarEntry, size: number): Uint8Array => {
   return h
 }
 
-/** A .tar.gz of entries, LICENSE first, as the Go test writes one. */
+/** A .tar.gz of entries, LICENSE first. */
 export const targz = (...entries: ReadonlyArray<TarEntry>): Uint8Array => {
   const parts: Array<Uint8Array> = []
   for (const e of [{ name: "./LICENSE", body: enc.encode("x\n") }, ...entries]) {
@@ -108,10 +108,7 @@ export const targz = (...entries: ReadonlyArray<TarEntry>): Uint8Array => {
   return new Uint8Array(zlib.gzipSync(Buffer.concat(parts)))
 }
 
-/**
- * A .zip holding one deflated entry, as Go's zip.Writer CreateHeader writes one. With descriptor, the
- * entry has flag bit 3 and a data descriptor (signed) after its data, holding descriptor's CRC.
- */
+/** A .zip holding one deflated entry. With descriptor, the */
 export const zipped = (name: string, body: Uint8Array, descriptor?: number): Uint8Array => {
   const data = zlib.deflateRawSync(body)
   const crc = zlib.crc32(body)

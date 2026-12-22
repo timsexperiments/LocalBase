@@ -1,10 +1,8 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// internal/collate/collate_test.go
 import { expect, test } from "bun:test"
-import { compare, fold, ORDER } from "../../src/collate/collate.ts"
+import { compare, fold } from "../../src/collate/collate.ts"
 
-// Expected orders come from Bun's localeCompare.
 test.each([
   ["ab", "a-b", 1],
   ["a b", "ab", -1],
@@ -16,11 +14,6 @@ test.each([
   ["abc", "ab", 1]
 ] as const)("compare(%p, %p) has sign %p", (a, b, want) => {
   expect(Math.sign(compare(a, b))).toBe(want)
-})
-
-test("ASCII sorts in the root order", () => {
-  const shuffled = ORDER.split("").sort()
-  expect(shuffled.sort(compare).join("")).toBe(ORDER)
 })
 
 test("fold ignores case", () => {

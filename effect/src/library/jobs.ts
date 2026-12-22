@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * Imports running in the gateway (internal/library/jobs.go): the download holds nothing a
- * configuration change or another import needs; only publishing takes the root's operation lease.
+ * Imports running in the gateway: the download holds nothing a configuration change or another
+ * import needs; only publishing takes the root's operation lease.
  */
 import { Cause, Data, Duration, Effect, Exit, Fiber } from "effect"
 import * as fs from "node:fs"
@@ -23,15 +23,15 @@ import {
 } from "../acquire/acquire.ts"
 import { progress as makeProgress } from "../acquire/plan.ts"
 import { type Selection, selectionCodec } from "../backends/routing.ts"
-import { marshal } from "../models/gojson.ts"
+import { marshal } from "../models/json.ts"
 import { type Model, modelCodec } from "../models/model.ts"
 import { boundedText } from "../obs/event.ts"
 import { OperationBusyError, withOperation } from "../lease/lease.ts"
 import { newId } from "../root/root.ts"
 import { FileSystemError } from "../safefile/safefile.ts"
-import { errorText } from "../runtime/errors.ts"
-import { IMPORT_DEADLINE_KEY, IMPORT_MAX_UNKNOWN_KEY } from "../store/goschema.ts"
+import { IMPORT_DEADLINE_KEY, IMPORT_MAX_UNKNOWN_KEY } from "../store/settings.ts"
 import type { Library } from "./library.ts"
+import { errorText } from "../shared/errors.ts"
 
 /** Bounds downloads running at once. */
 export const MAX_ACTIVE_IMPORTS = 4
@@ -100,7 +100,7 @@ const rfc3339 = (ms: number): string => {
   )
 }
 
-/** A job as Go's encoding/json writes it. */
+/** A job as it is written to JSON. */
 export const marshalJob = (j: Job): string => {
   let out = `{"id":${JSON.stringify(j.id)},"state":${JSON.stringify(j.state)},"progress":${marshalProgress(j.progress)}`
   if (j.error !== "") out += `,"error":${JSON.stringify(j.error)}`
@@ -367,7 +367,7 @@ export class Jobs {
         const failure = reasons.find(Cause.isFailReason)
         const defect = reasons.find(Cause.isDieReason)
         // A defect is still the import's failure, said as it is; only an interruption alone is a
-        // shutdown: Go's context.Canceled.
+        // shutdown.
         const text =
           failure !== undefined
             ? errorText(failure.error)

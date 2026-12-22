@@ -1,6 +1,5 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** internal/auth/email_plans_test.go, policy_plans_test.go and user_plans_test.go. */
 import { describe, expect, test } from "bun:test"
 import * as fs from "node:fs"
 import { join } from "node:path"

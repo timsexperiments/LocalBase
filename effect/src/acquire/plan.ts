@@ -1,10 +1,10 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** The records an import is planned and reported in (internal/acquire's Plan, PlannedFile, Warning, Progress). */
+/** The records an import is planned and reported in. */
 import type { Effect } from "effect"
 import { createHash } from "node:crypto"
 import { join } from "node:path"
-import * as J from "../models/gojson.ts"
+import * as J from "../models/json.ts"
 import { type Source, sourceCodec, type Variant, variant, variantCodec } from "../models/model.ts"
 import type { Profile } from "./profiles.ts"
 
@@ -85,7 +85,7 @@ export interface Plan {
   checkEvery: number
 }
 
-/** A Plan with Go's zero values for what is not given. */
+/** A Plan with empty values for what is not given. */
 export const plan = (p: Partial<Plan> = {}): Plan => ({
   id: "",
   name: "",
@@ -113,7 +113,7 @@ export const plan = (p: Partial<Plan> = {}): Plan => ({
   ...p
 })
 
-/** A PlannedFile with Go's zero values for what is not given. */
+/** A PlannedFile with empty values for what is not given. */
 export const plannedFile = (f: Partial<PlannedFile> = {}): PlannedFile => ({
   filename: "",
   role: "",
@@ -144,7 +144,7 @@ const plannedFileCodec: J.Codec<ShownFile> = J.struct<ShownFile>("PlannedFile", 
   source: J.field(sourceCodec)
 })
 
-/** A slice Go only ever leaves nil when it is empty: written as null. */
+/** A list that is null when empty. */
 const nilWhenEmpty = <A>(c: J.Codec<ReadonlyArray<A>>): J.Codec<ReadonlyArray<A>> => ({
   ...c,
   encode: (a) => (a.length === 0 ? { t: "null" } : c.encode(a))
@@ -205,7 +205,7 @@ export interface Progress {
   readonly note: string
 }
 
-/** A Progress with Go's zero values for what is not given. */
+/** A Progress with empty values for what is not given. */
 export const progress = (p: Partial<Progress> & Pick<Progress, "phase">): Progress => ({
   file: "",
   done: 0,

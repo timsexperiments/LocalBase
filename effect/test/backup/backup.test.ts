@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** What a backup holds and leaves out (backup_test.go). */
+/** What a backup holds and leaves out. */
 import { Database } from "bun:sqlite"
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
@@ -12,6 +12,7 @@ import { open as openRoot } from "../../src/root/root.ts"
 import * as voices from "../../src/voices/voices.ts"
 import { abandoned, newTemporary, TEMPORARY_PREFIX, TEMPORARY_RE } from "../../src/backup/layout.ts"
 import {
+  backedUpRoot,
   ALL_SECRETS,
   cleanUpAfterAll,
   create,
@@ -36,8 +37,7 @@ const joined = (entries: ReadonlyArray<{ body: Uint8Array }>): string =>
 
 describe("what a backup holds", () => {
   test("it holds secrets or not", async () => {
-    const { r } = await newRoot(tempDir())
-    const full = await create(r, false)
+    const { r, res: full } = await backedUpRoot()
     let body = joined(await read(full.output))
     // This proves the scan can find them, so the next one means something.
     for (const s of ALL_SECRETS) expect([s, body.includes(s)]).toEqual([s, true])
@@ -196,7 +196,6 @@ describe("what a backup holds", () => {
     expect(left.get("catalog.d/half.json.123.tmp")?.why ?? "").not.toBe("")
     const held = new Set(res.manifest.files.map((f) => f.path))
     for (const want of [
-      "catalog.d/.former-built-ins",
       "catalog.d/my-model.json",
       `catalog.d/${builtin}.json`,
       "backends.d/custom.json",
@@ -211,9 +210,6 @@ describe("what a backup holds", () => {
 
     const target = join(tempDir(), "restored")
     await restore(res.output, target, false)
-    expect(fs.readFileSync(join(target, "catalog.d", ".former-built-ins"), "utf8")).toBe(
-      "an-old-model\nanother-old-model\n"
-    )
     await ok(openRoot(target))
     const restored = await ok(loadCatalog(join(target, "catalog.d")))
     expect(restored.diagnostics).toEqual([])

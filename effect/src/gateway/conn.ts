@@ -1,20 +1,18 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * Where a gateway answer goes (Go's ResponseWriter for each way a request arrives):
+ * Where a gateway answer goes, for each way a request arrives:
  *
- * - {@link nodeConn}: a client's connection (node:http's ServerResponse), with a write deadline for
- *   each piece, as Go's ResponseController gives the gateway. A piece has left when the socket has
- *   taken it; one that waits past its deadline fails, and the connection is closed.
- * - {@link bufferConn}: an in-process call (call.go's bufferWriter), holding at most a limit.
- * - {@link pipeConn}: a detached run's inner request, read as a web stream (no deadlines: Go's
- *   runWriter supports none).
+ * - {@link nodeConn}: a client's connection, with a write deadline for each piece. A piece has left when
+ *   the socket has taken it; one that waits past its deadline fails, and the connection is closed.
+ * - {@link bufferConn}: an in-process call, holding at most a limit.
+ * - {@link pipeConn}: a detached run's inner request, read as a web stream, with no deadlines.
  */
 import { Deferred, Effect, Exit } from "effect"
 import type * as http from "node:http"
 import { type Conn, streamConn, type WriteResult } from "./httpx/recorder.ts"
 
-/** A write that passed its deadline (os.ErrDeadlineExceeded). */
+/** A write that passed its deadline. */
 export class WriteTimeout extends Error {
   constructor() {
     super("i/o timeout")
@@ -54,9 +52,8 @@ const nodeHeaders = (h: Headers): Record<string, string | Array<string>> => {
 }
 
 /**
- * A Conn over node:http's ServerResponse. beforeHeader runs once, just before the header goes out;
- * when it says close, the answer says Connection: close and the connection ends after it (Go's
- * discard of an unread body as it writes the header).
+ * A Conn over node:http's ServerResponse. beforeHeader runs once, just before the header goes out; when it
+ * says close, the answer says Connection: close and the connection ends after it.
  */
 export const nodeConn = (
   res: http.ServerResponse,
@@ -115,7 +112,7 @@ export const nodeConn = (
       if (deadline !== undefined) {
         timer = setTimeout(
           () => {
-            // A client that stopped reading: the connection goes, as Go's write deadline breaks it.
+            // A client that stopped reading: the connection goes.
             res.destroy()
             done(new WriteTimeout())
           },
@@ -194,7 +191,7 @@ export class CallTooLarge extends Error {
   }
 }
 
-/** An in-process call's answer, held in memory (call.go's bufferWriter); limit 0 is none. */
+/** An in-process call's answer, held in memory; limit 0 is none. */
 export const bufferConn = (limit: number) => {
   const headers = new Headers()
   let status = 0

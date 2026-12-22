@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * `speech` (cmd/localbase/speech.go): speech settings. `speech marking` is the single switch for
+ * `speech`: speech settings. `speech marking` is the single switch for
  * CrispASR's AI-content marking (watermark, C2PA, spoken disclaimer); it is on unless set to off. A
  * running gateway restarts its speech server on the next request.
  */

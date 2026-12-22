@@ -1,32 +1,66 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * A throwaway LocalBase root for integration tests: the Go build's schema
- * (internal/store/migrations), a config row, API keys, a placeholder GGUF,
- * and the Go fake llama-server (internal/runtime/fakebackend) built once.
+ * Pieces integration tests are built from: temporary directories and cleanup, a LocalBase root with
+ * its database, keys and placeholder models, and the fake llama-server. A gateway served in the
+ * test's process is test/gateway/gatewaytest.ts.
  */
 import { Database } from "bun:sqlite"
 import { createHash, randomBytes } from "node:crypto"
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, truncateSync, writeFileSync } from "node:fs"
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  truncateSync,
+  writeFileSync
+} from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { Effect } from "effect"
 import { init } from "../src/root/root.ts"
-import { GO_SCHEMA } from "../src/store/goschema.ts"
-import { loadMigrations } from "../src/store/migrations.ts"
+import { createDatabase } from "../src/store/schema.ts"
 
 export const REPO = resolve(import.meta.dir, "../..")
 const BIN_DIR = join(REPO, ".scratch/bin")
 export const FAKE_BACKEND = join(BIN_DIR, "fakebackend")
 
+/** A new canonical directory under the system's temporary one. */
+export const tempDir = (prefix = "lb-test-") => realpathSync(mkdtempSync(join(tmpdir(), prefix)))
+
+export const removeDir = (dir: string) => rmSync(dir, { recursive: true, force: true })
+
+/**
+ * What a test file has to undo: `afterEach(cleanup.run)` or `afterAll(cleanup.run)`. The last added
+ * runs first.
+ */
+export const cleanupStack = () => {
+  const pending: Array<() => unknown> = []
+  return {
+    add: (undo: () => unknown) => void pending.push(undo),
+    /** A temporary directory removed with the rest. */
+    dir: (prefix?: string) => {
+      const dir = tempDir(prefix)
+      pending.push(() => removeDir(dir))
+      return dir
+    },
+    run: async () => {
+      for (const undo of pending.splice(0).reverse()) await undo()
+    }
+  }
+}
+
 /**
  * The memory every gateway these tests start admits against (LOCALBASE_LAB_HOST_FILE, honoured by
- * development builds): a roomy unified host, so admission never depends on the machine running
- * the tests. Spawns pass process.env on, so setting it here reaches each gateway.
+ * development builds): a roomy unified host, so admission never depends on the machine running the
+ * tests. Spawns pass process.env on, so setting it here reaches each gateway.
  */
 export const LAB_HOST_FILE = (() => {
-  const dir = mkdtempSync(join(tmpdir(), "lb-lab-host-"))
-  const path = join(dir, "host.json")
+  const path = join(tempDir("lb-lab-host-"), "host.json")
   const GIB = 2 ** 30
   writeFileSync(
     path,
@@ -42,12 +76,34 @@ export const LAB_HOST_FILE = (() => {
   return path
 })()
 
-/** Builds the Go fake backend if it is missing. */
+/** What the fake backend is compiled from. */
+const fakeBackendSources = () => {
+  const dir = join(import.meta.dir, "support")
+  const parts = readdirSync(join(dir, "fakebackend")).map((f) => join(dir, "fakebackend", f))
+  return [join(dir, "fakebackend.ts"), ...parts.sort(), join(REPO, "effect/src/gguf/gguf.ts")]
+}
+
+let fakeBackendBuilt = false
+
+/** The fake backend's executable, compiled when it is missing or its source has changed. */
 export const ensureFakeBackend = () => {
-  if (existsSync(FAKE_BACKEND)) return FAKE_BACKEND
-  mkdirSync(BIN_DIR, { recursive: true })
-  const r = Bun.spawnSync(["go", "build", "-o", FAKE_BACKEND, "./internal/runtime/fakebackend"], { cwd: REPO })
-  if (r.exitCode !== 0) throw new Error(`go build fakebackend failed: ${r.stderr.toString()}`)
+  if (fakeBackendBuilt) return FAKE_BACKEND
+  const sources = fakeBackendSources()
+  const hash = createHash("sha256")
+  for (const source of sources) hash.update(readFileSync(source))
+  const sum = hash.digest("hex")
+  const stamp = `${FAKE_BACKEND}.sha256`
+  if (!existsSync(FAKE_BACKEND) || !existsSync(stamp) || readFileSync(stamp, "utf8") !== sum) {
+    mkdirSync(BIN_DIR, { recursive: true })
+    // Built aside and renamed: other test processes may be spawning the old one.
+    const next = `${FAKE_BACKEND}.${process.pid}`
+    const flags = ["--compile", "--no-compile-autoload-dotenv", "--no-compile-autoload-bunfig"]
+    const r = Bun.spawnSync([process.execPath, "build", ...flags, sources[0]!, "--outfile", next], { cwd: BIN_DIR })
+    if (r.exitCode !== 0) throw new Error(`building the fake backend failed: ${r.stderr.toString()}`)
+    renameSync(next, FAKE_BACKEND)
+    writeFileSync(stamp, sum)
+  }
+  fakeBackendBuilt = true
   return FAKE_BACKEND
 }
 
@@ -72,22 +128,8 @@ export const newKey = () => `lb_${randomBytes(24).toString("base64url")}`
 
 const CHAT = ["inference:chat", "models:read"]
 
-export const makeRoot = (options: RootOptions = {}) => {
-  // A root as Go makes one: canonical, with its marker, or the real CLI refuses it.
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "lb-effect-")))
-  Effect.runSync(init(root))
-  const db = new Database(join(root, "local-base.db"), { create: true })
-  // As the Go store opens it.
-  db.run("PRAGMA journal_mode = WAL")
-  db.run(`CREATE TABLE "__drizzle_migrations" (id INTEGER PRIMARY KEY, hash text NOT NULL, created_at numeric)`)
-  // Each migration and its journal row, as the store records them, so the store opens it as its own.
-  for (const m of loadMigrations()) {
-    for (const stmt of m.sql.split("--> statement-breakpoint")) {
-      if (stmt.trim() !== "") db.run(stmt)
-    }
-    db.query(`INSERT INTO "__drizzle_migrations" (hash, created_at) VALUES (?, ?)`).run(m.hash, m.createdAt)
-  }
-  // Fill every NOT NULL column without a default, then set the ones that matter.
+/** Writes the one config row: every required column filled, then the ones that matter. */
+const insertConfig = (db: Database, root: string, options: RootOptions) => {
   const columns = db.query(`PRAGMA table_info(config)`).all() as Array<{
     name: string
     type: string
@@ -114,17 +156,17 @@ export const makeRoot = (options: RootOptions = {}) => {
     selected_stt_models: "[]",
     selected_tts_models: "[]",
     selected_image_models: "[]",
-    selected_video_models: "[]",
-    otel_endpoint: "",
-    otel_headers: "",
-    otel_sample_ratio: 100
+    selected_video_models: "[]"
   })
   const names = Object.keys(values).filter((n) => columns.some((c) => c.name === n))
   db.query(`INSERT INTO config (${names.join(", ")}) VALUES (${names.map(() => "?").join(", ")})`).run(
     ...(names.map((n) => values[n]) as Array<string | number>)
   )
+}
+
+const insertKeys = (db: Database, keys: ReadonlyArray<Key>) => {
   const now = new Date().toISOString()
-  for (const [i, k] of (options.keys ?? []).entries()) {
+  for (const [i, k] of keys.entries()) {
     db.query(
       `INSERT INTO api_keys (id, name, prefix, key_hash, created_at, last_rotated_at, expires_at, revoked_at, scopes)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
@@ -140,34 +182,44 @@ export const makeRoot = (options: RootOptions = {}) => {
       JSON.stringify(k.scopes ?? CHAT)
     )
   }
-  // A CPU-only CI host has no automatic GPU backend. Pin the test process
-  // explicitly so these HTTP tests do not depend on hardware discovery.
-  if (process.platform === "linux") {
-    for (const stmt of GO_SCHEMA) db.run(stmt)
-    for (const id of selected) {
-      db.query(
-        "INSERT INTO model_backend_selections(model_id, device_id, backend_id, updated_at) VALUES (?, ?, ?, ?)"
-      ).run(id, "fixture-device", "llama.cpp-cpu", new Date().toISOString())
-    }
+}
+
+// A CPU-only host has no automatic GPU backend: pin one so these tests don't depend on the hardware.
+const pinCpuBackend = (db: Database, models: ReadonlyArray<string>) => {
+  if (process.platform !== "linux") return
+  for (const id of models) {
+    db.query(
+      "INSERT INTO model_backend_selections(model_id, device_id, backend_id, updated_at) VALUES (?, ?, ?, ?)"
+    ).run(id, "fixture-device", "llama.cpp-cpu", new Date().toISOString())
   }
-  db.run("PRAGMA wal_checkpoint(TRUNCATE)")
-  db.close()
-  // What a clean Go stop leaves: the database alone, no -wal or -shm.
-  for (const side of ["-wal", "-shm"]) rmSync(join(root, `local-base.db${side}`), { force: true })
-  const models = join(root, "models", "llm")
-  mkdirSync(models, { recursive: true })
-  // Sparse, at the catalog's sizes: the runtime checks an install by its files' sizes (llm_test.go installSparse).
+}
+
+/** Sparse files at the catalog's sizes: the runtime checks an install by its files' sizes. */
+const installModels = (root: string) => {
+  const dir = join(root, "models", "llm")
+  mkdirSync(dir, { recursive: true })
   for (const [file, size] of [
     ["Qwen_Qwen3.5-4B-Q4_K_M.gguf", 3013027808],
     ["Qwen3.8-27B-Q4_K_M.gguf", 17772537440]
   ] as const) {
-    writeFileSync(join(models, file), Buffer.alloc(4096))
-    truncateSync(join(models, file), size)
+    writeFileSync(join(dir, file), Buffer.alloc(4096))
+    truncateSync(join(dir, file), size)
   }
-  return {
-    root,
-    cleanup: () => rmSync(root, { recursive: true, force: true })
-  }
+}
+
+/** A configured root with both models installed. */
+export const makeRoot = (options: RootOptions = {}) => {
+  const root = tempDir("lb-effect-")
+  Effect.runSync(init(root))
+  const path = join(root, "local-base.db")
+  createDatabase(path)
+  const db = new Database(path)
+  insertConfig(db, root, options)
+  insertKeys(db, options.keys ?? [])
+  pinCpuBackend(db, options.selected ?? [MODEL])
+  db.close()
+  installModels(root)
+  return { root, cleanup: () => removeDir(root) }
 }
 
 let nextPort = 23000 + Math.floor(Math.random() * 2000) * 2

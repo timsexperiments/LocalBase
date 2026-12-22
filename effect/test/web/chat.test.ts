@@ -1,12 +1,10 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** chat_test.go and strip_test.go. */
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
 import type * as Auth from "../../src/auth/auth.ts"
-import { goJSON } from "../../src/web/core.ts"
-import { Templates } from "../../src/web/template/exec.ts"
-import { JS } from "../../src/web/template/values.ts"
+import { Result } from "effect"
+import { Templates } from "../../src/web/template/templates.ts"
 import { answer, get, plainUI } from "./harness.ts"
 
 const as = (who: { p: Auth.Principal }) => plainUI({ signInEnabled: true, principal: () => Effect.succeed(who.p) })
@@ -15,7 +13,7 @@ const someone = (...permissions: Array<string>) => ({
 })
 
 describe("chat", () => {
-  test("TestAppOpensChat", async () => {
+  test("opens chat from the app's root", async () => {
     const u = plainUI({ noAuth: true })
     for (const p of ["/", "/app"]) {
       const w = await get(u, p)
@@ -23,7 +21,7 @@ describe("chat", () => {
     }
   })
 
-  test("TestChatWithoutReadyModel", async () => {
+  test("points to Models when no model is ready", async () => {
     const body = (await get(plainUI({ noAuth: true }), "/app/chat")).body
     for (const want of [
       `role="log"`,
@@ -43,7 +41,7 @@ describe("chat", () => {
     expect(body).not.toContain("user-scalable")
   })
 
-  test("TestChatWithoutPermission", async () => {
+  test("needs the chat permission", async () => {
     const who = someone("models:read")
     const u = as(who)
     const w = await get(u, "/app/chat")
@@ -53,15 +51,13 @@ describe("chat", () => {
     expect((await get(u, "/app/chat")).status).toBe(403)
   })
 
-  test("TestChatModelsJSONIsInert", () => {
-    const b = goJSON([{ id: "x", name: "</script><script>alert(1)</script>" }])
-    const t = new Templates([{ name: "t", text: `<script type="application/json">{{.}}</script>` }], {})
-    const out = t.execute("t", JS(b))
-    expect(out.ok).toBe(true)
-    expect(out.ok ? out.out.split("</script>").length - 1 : -1).toBe(1)
+  test("a model name can't end the script block its JSON sits in", () => {
+    const t = new Templates([{ name: "t", text: `<script type="application/json">{{.}}</script>` }])
+    const out = Result.getOrThrow(t.render("t", [{ id: "x", name: "</script><script>alert(1)</script>" }]))
+    expect(out.split("</script>")).toHaveLength(2)
   })
 
-  test("TestSettingsPage", async () => {
+  test("offers to keep or clear saved chats", async () => {
     const body = (await get(plainUI({ noAuth: true }), "/app/settings")).body
     for (const want of [
       "Save text history on this device",
@@ -76,7 +72,7 @@ describe("chat", () => {
       expect(body).toContain(want)
   })
 
-  test("TestChatDictationNeedsTranscription", async () => {
+  test("offers dictation only with the transcription permission", async () => {
     const who = someone("models:read", "inference:chat")
     const u = as(who)
     let body = (await get(u, "/app/chat")).body
@@ -88,7 +84,7 @@ describe("chat", () => {
     expect(body).toContain(`aria-label="Dictate message"`)
   })
 
-  test("TestChatToolPermissions", async () => {
+  test("tells the script which tools the person may use", async () => {
     const body = (await get(as(someone("models:read", "inference:chat", "inference:speech")), "/app/chat")).body
     expect(body).toContain(`id="chat-permissions">["inference:speech"]</script>`)
     expect(body).toContain(`aria-label="Generation controls"`)
@@ -96,7 +92,7 @@ describe("chat", () => {
 })
 
 describe("strip", () => {
-  test("TestStripRefreshWhenTheHostCantBeRead", async () => {
+  test("refreshes without a memory reading, logging no error", async () => {
     const before = process.env.LOCALBASE_COMPUTER_NAME
     process.env.LOCALBASE_COMPUTER_NAME = "Mac Studio"
     const logs: Array<string> = []

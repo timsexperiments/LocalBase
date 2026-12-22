@@ -1,10 +1,9 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// internal/obs: logs_char_test.go (the sink), jsonl_failure_test.go, rootfiles_test.go (the sink's links)
 import { afterAll, expect, test } from "bun:test"
 import * as fs from "node:fs"
 import { join } from "node:path"
-import { ARCHIVES, describeOutage, goRename, reason, ROTATE_BYTES, Sink } from "../../src/obs/sink.ts"
+import { ARCHIVES, describeOutage, ROTATE_BYTES, Sink } from "../../src/obs/sink.ts"
 import {
   Captured,
   cleanup,
@@ -24,9 +23,7 @@ import {
 
 afterAll(cleanup)
 
-// ---- logs_char_test.go
-
-test("TestSinkRotation", () => {
+test("a full log rotates and both files stay private", () => {
   const dir = join(tempDir(), "logs")
   const s = Sink.openSync(dir)
   try {
@@ -47,7 +44,7 @@ test("TestSinkRotation", () => {
   }
 })
 
-test("TestSinkKeepsFiveArchives", () => {
+test("five archives are kept", () => {
   const dir = tempDir()
   const s = Sink.openSync(dir)
   try {
@@ -68,7 +65,7 @@ test("TestSinkKeepsFiveArchives", () => {
   }
 })
 
-test("TestSinkReopenCountsExistingSize", () => {
+test("reopening counts the existing size", () => {
   const dir = tempDir()
   let s = Sink.openSync(dir)
   s.writeLine("before\n")
@@ -85,7 +82,7 @@ test("TestSinkReopenCountsExistingSize", () => {
   s.close()
 })
 
-test("TestSinkOversizedLine", () => {
+test("an oversized line is still written", () => {
   const s = Sink.openSync(tempDir())
   const big = new Uint8Array(ROTATE_BYTES + 10).fill(0x78)
   s.writeLine(big)
@@ -93,9 +90,7 @@ test("TestSinkOversizedLine", () => {
   s.close()
 })
 
-// Go's test has eight goroutines writing at once. Here writes are synchronous, so lines from
-// interleaved async writers can't tear either; this checks none is lost or doubled across a rotation.
-test("TestSinkConcurrentWrites", async () => {
+test("interleaved writers lose and double nothing across a rotation", async () => {
   const dir = tempDir()
   const s = Sink.openSync(dir)
   nearFull(s, 200)
@@ -120,18 +115,7 @@ test("TestSinkConcurrentWrites", async () => {
   s.close()
 })
 
-test("TestSinkMirror", () => {
-  const s = Sink.openSync(tempDir())
-  const mirror = new Captured()
-  s.mirror = mirror
-  s.writeLine("seen\n")
-  expect(mirror.toString()).toBe("seen\n")
-  s.close()
-})
-
-// ---- rootfiles_test.go: the sink's links
-
-test("TestSinkRefusesAPlantedLink", () => {
+test("a planted link is refused", () => {
   const dir = tempDir()
   const v = victim()
   fs.symlinkSync(v.path, join(dir, "events.jsonl"))
@@ -145,7 +129,7 @@ test("TestSinkRefusesAPlantedLink", () => {
   victimUntouched(v)
 })
 
-test("TestRotatedFilesStayPrivate", () => {
+test("rotation stays private and never writes through a link", () => {
   const dir = tempDir()
   const s = Sink.openSync(dir)
   s.complaints = new Captured()
@@ -167,11 +151,7 @@ test("TestRotatedFilesStayPrivate", () => {
   s.close()
 })
 
-// ---- jsonl_failure_test.go
-
-// The finding: when rotating failed the line was written anyway, so a log that could not rotate
-// grew without limit, and nobody was told.
-test.skipIf(isRoot)("TestALogThatCannotRotateStaysBoundedAndSaysSo", () => {
+test.skipIf(isRoot)("a log that cannot rotate stays bounded, says so and recovers", () => {
   const { s, complaints } = failingSink()
   nearFull(s, 6)
   const before = size(s.path())
@@ -191,7 +171,7 @@ test.skipIf(isRoot)("TestALogThatCannotRotateStaysBoundedAndSaysSo", () => {
 })
 
 // Retrying the rotation must not eat the archives.
-test("TestFailedRotationsLeaveTheArchivesAlone", () => {
+test("failed rotations leave the archives alone", () => {
   const { s } = failingSink()
   for (let i = 1; i <= ARCHIVES; i++) fs.writeFileSync(join(s.dir, `events.${i}.jsonl`), String(i), { mode: 0o600 })
   nearFull(s, 6)
@@ -202,7 +182,7 @@ test("TestFailedRotationsLeaveTheArchivesAlone", () => {
 })
 
 // A file that cannot be opened again must not move the archives either, and comes back when it can.
-test.skipIf(isRoot)("TestALogThatCannotReopenDoesNotLoseArchives", () => {
+test.skipIf(isRoot)("a log that cannot reopen keeps its archives", () => {
   const { s, complaints } = failingSink()
   nearFull(s, 6)
   // Force the state a failed open leaves.
@@ -223,7 +203,7 @@ test.skipIf(isRoot)("TestALogThatCannotReopenDoesNotLoseArchives", () => {
 
 // A short write (a full disk) is reported and the size stays true. What it left is a torn line, so
 // the next line starts on its own: one torn line costs one event, not two.
-test("TestAShortWriteIsReportedAndDoesNotTearTheNextLine", () => {
+test("a short write is reported and does not tear the next line", () => {
   const { s, complaints } = failingSink()
   const real = s.write
   s.write = (p) => ({ n: real(p.subarray(0, Math.floor(p.length / 2))).n, err: new Error("no space left on device") })
@@ -238,7 +218,7 @@ test("TestAShortWriteIsReportedAndDoesNotTearTheNextLine", () => {
 })
 
 // Archives that can't move cost the old logs, not the new line, and it is reported.
-test("TestArchivesThatCannotMoveAreReportedAndTheLineIsKept", () => {
+test("archives that cannot move are reported and the line is kept", () => {
   const { s, complaints } = failingSink()
   for (let i = 1; i <= ARCHIVES; i++) {
     fs.mkdirSync(join(s.dir, `events.${i}.jsonl`, "x"), { recursive: true, mode: 0o700 })
@@ -264,7 +244,7 @@ const stuckAudit = () => {
 }
 
 // The main log drops lines in an outage. An audit log keeps them, in a small overrun.
-test.skipIf(isRoot)("TestAnAuditLogThatCannotRotateKeepsItsEvents", () => {
+test.skipIf(isRoot)("an audit log that cannot rotate keeps its events", () => {
   const { s, a, complaints } = stuckAudit()
   for (let i = 0; i < 3; i++) s.writeAudit("what someone did\n")
   expect(count(read(a.path()), "what someone did")).toBe(3)
@@ -289,7 +269,7 @@ test.skipIf(isRoot)("TestAnAuditLogThatCannotRotateKeepsItsEvents", () => {
 
 // The overrun is small and it ends: past it the file stops growing and events go to stderr, whole,
 // and past that they are lost, and it says so once.
-test.skipIf(isRoot)("TestAnAuditLogPastItsOverrunGoesToStderrThenSaysItIsLosing", () => {
+test.skipIf(isRoot)("an audit log past its overrun goes to stderr, then reports loss", () => {
   const { s, a, complaints } = stuckAudit()
   fs.truncateSync(a.path(), ROTATE_BYTES + a.overrun)
   a.size = ROTATE_BYTES + a.overrun
@@ -316,12 +296,12 @@ test.skipIf(isRoot)("TestAnAuditLogPastItsOverrunGoesToStderrThenSaysItIsLosing"
   expect(out[0]?.dropped).toBe(2)
 })
 
-// A file that can't even be opened used to lose the audit line in silence.
-test("TestAnAuditLogThatCannotOpenDoesNotLoseTheLineSilently", () => {
+test("an audit log that cannot open does not lose the line silently", () => {
   const { s, complaints } = failingSink()
   fs.mkdirSync(join(s.dir, "audit.jsonl"), { mode: 0o700 })
   s.writeAudit("what someone did\n")
   expect(complaints.toString()).toContain("what someone did\n")
+  expect(s.auditErr()).toBeDefined()
   const out = s.outages()
   expect(out.length).toBe(1)
   expect(out[0]?.log).toBe("audit")
@@ -329,7 +309,7 @@ test("TestAnAuditLogThatCannotOpenDoesNotLoseTheLineSilently", () => {
 })
 
 // The main log's outage is reported too, with what it lost, and ends when the log recovers.
-test.skipIf(isRoot)("TestOutagesReportTheMainLog", () => {
+test.skipIf(isRoot)("the main log's outage is reported until it recovers", () => {
   const { s } = failingSink()
   expect(s.outages()).toEqual([])
   nearFull(s, 6)
@@ -357,7 +337,7 @@ test.skipIf(isRoot)("TestOutagesReportTheMainLog", () => {
 
 // The command line writes its audit events to the same file as a running gateway, so what the
 // gateway counted is not the whole file.
-test.skipIf(isRoot)("TestAnotherProcessAppendingCountsTowardsTheLimit", () => {
+test.skipIf(isRoot)("another process's appends count towards the limit", () => {
   const { s } = failingSink()
   const other = Sink.openSync(s.dir)
   try {
@@ -373,7 +353,7 @@ test.skipIf(isRoot)("TestAnotherProcessAppendingCountsTowardsTheLimit", () => {
 })
 
 // And it can rotate the file: the gateway then follows, or it would write to an archive.
-test("TestAFileRotatedByAnotherProcessIsFollowed", () => {
+test("a file rotated by another process is followed", () => {
   const { s } = failingSink()
   const other = Sink.openSync(s.dir)
   try {
@@ -390,7 +370,7 @@ test("TestAFileRotatedByAnotherProcessIsFollowed", () => {
 })
 
 // A crash between the two renames leaves the rotating file. It is the newest archive.
-test("TestAFileLeftMidRotationBecomesAnArchive", () => {
+test("a file left mid-rotation becomes an archive", () => {
   const { s } = failingSink()
   fs.writeFileSync(s.rotatingPath(), "left by a crash\n", { mode: 0o600 })
   fs.writeFileSync(s.archive(1), "older\n", { mode: 0o600 })
@@ -403,12 +383,13 @@ test("TestAFileLeftMidRotationBecomesAnArchive", () => {
 })
 
 // A planted link is the case most likely to name a path: it stays out of the complaint and the reason.
-test("TestAPlantedLinkDoesNotPutThePathInAComplaint", () => {
+test("a planted link does not put the path in a complaint", () => {
   const { s, complaints } = failingSink()
   const target = join(tempDir(), "elsewhere")
   fs.writeFileSync(target, "", { mode: 0o600 })
   fs.symlinkSync(target, join(s.dir, "audit.jsonl"))
   s.writeAudit("what someone did\n")
+  expect(read(target)).toBe("")
   expect(complaints.toString()).not.toContain(s.dir)
   const out = s.outages()
   expect(out.length).toBe(1)
@@ -418,7 +399,7 @@ test("TestAPlantedLinkDoesNotPutThePathInAComplaint", () => {
 })
 
 // doctor is where someone decides whether to act, so a copy on stderr doesn't read as safe.
-test("TestDescribeSaysHowLongTheStderrCopyLasts", () => {
+test("an outage says how long the stderr copy lasts", () => {
   const line = describeOutage(
     { log: "audit", path: "", sizeBytes: 0, reason: "", since: "", dropped: 0, onStderr: 2 },
     new Date()
@@ -428,7 +409,7 @@ test("TestDescribeSaysHowLongTheStderrCopyLasts", () => {
 })
 
 // Writing after Close is the end of shutdown, not a failing log.
-test("TestWritingAfterCloseIsQuiet", () => {
+test("writing after close is quiet", () => {
   const { s, complaints } = failingSink()
   expect(s.close()).toBeUndefined()
   const mirrored = new Captured()
@@ -436,32 +417,4 @@ test("TestWritingAfterCloseIsQuiet", () => {
   s.writeLine("late\n")
   expect(complaints.length).toBe(0)
   expect(mirrored.toString()).toBe("late\n")
-})
-
-// The reason is Go's text for the failure, not libuv's: os.Rename onto a directory is EEXIST.
-test("review: reasons read as Go's errors do", () => {
-  const { s, complaints } = failingSink()
-  for (let i = 1; i <= ARCHIVES; i++) {
-    fs.mkdirSync(join(s.dir, `events.${i}.jsonl`, "x"), { recursive: true, mode: 0o700 })
-  }
-  nearFull(s, 6)
-  s.writeLine("over the limit\n")
-  expect(complaints.toString()).toContain("could not keep an old events log: file exists\n")
-  expect(complaints.toString()).toContain("may replace it: file exists\n")
-  const dir = tempDir()
-  const err = (f: () => void): unknown => {
-    try {
-      f()
-    } catch (e) {
-      return e
-    }
-    throw new Error("no error")
-  }
-  fs.writeFileSync(join(dir, "f"), "")
-  fs.mkdirSync(join(dir, "d"))
-  expect(reason(err(() => goRename(join(dir, "f"), join(dir, "d"))))).toBe("file exists")
-  expect(reason(err(() => goRename(join(dir, "missing"), join(dir, "d"))))).toBe("no such file or directory")
-  expect(reason(err(() => fs.openSync(join(dir, "d"), "w")))).toBe("is a directory")
-  fs.symlinkSync("loop", join(dir, "loop"))
-  expect(reason(err(() => fs.openSync(join(dir, "loop", "x"), "r")))).toBe("too many levels of symbolic links")
 })

@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** Who can sign in, as a restore's report says it (signin_test.go). */
+/** Who can sign in, as a restore's report says it. */
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
 import * as fs from "node:fs"
@@ -285,13 +285,11 @@ describe("who can sign in", () => {
   // Each way of signing in that has no issuer is said in words, and Cloudflare by both of its values.
   test("ways with no issuer are said in words", async () => {
     const access = `{"provider":{"kind":"direct","registrations":[
-		{"kind":"github-oauth","id":"gh","name":"GitHub","clientId":"cid","clientSecret":"secret"},
 		{"kind":"magic-link","id":"email","name":"Email"}
 	]},"origin":"https://localbase.example.com","permissions":[]}`
     let c = await crafted("ui-access.json", () => access)
     let s = signInOf(await stageReport(c.file, join(tempDir(), "target"), false))
     expect(s.who.map((l) => lineText(l, "has"))).toEqual([
-      "GitHub accounts (this file names it github-oauth:gh)",
       "Invited people, with a link sent by email (this file names it magic-link:email)"
     ])
     const cloudflare = `{"provider":{"kind":"cloudflare-access","teamDomain":"team.cloudflareaccess.com","audience":"the-audience"},"origin":"https://localbase.example.com","permissions":[]}`
@@ -315,13 +313,6 @@ describe("who can sign in", () => {
 })
 
 describe("what everyone gets, read from the database", () => {
-  const readIn = (...rows: ReadonlyArray<string>) =>
-    withStore(join(tempDir(), "local-base.db"), (st) =>
-      Effect.gen(function* () {
-        for (const s of rows) yield* st.sql.unsafe(s)
-        return yield* readEveryone(st.sql)
-      })
-    )
   const everyoneIn = (...rows: ReadonlyArray<string>) =>
     withStore(join(tempDir(), "local-base.db"), (st) =>
       Effect.gen(function* () {
@@ -332,7 +323,7 @@ describe("what everyone gets, read from the database", () => {
       })
     )
 
-  // What everyone gets, read from only the tables that decide it, matches the policy the gateway loads.
+  // What everyone gets matches the policy the gateway loads.
   const role = `INSERT INTO auth_roles (id, name, description, created_at, updated_at) VALUES ('m', 'member', 'x', 'x', 'x')`
   for (const [name, rows] of Object.entries({
     "no policy": [],
@@ -356,35 +347,6 @@ describe("what everyone gets, read from the database", () => {
         for (const r of policy.roles) if (r.name === policy.defaultRole) want = r.permissions
       }
       expect([read.policy, (read.everyone ?? []).join(",")]).toEqual([policy !== undefined, want.join(",")])
-    })
-  }
-
-  // A root last opened by an older version lacks tables added since. What it has is still read.
-  test("it is read without the newer tables", async () => {
-    const read = await readIn(
-      `INSERT INTO auth_roles (id, name, description, created_at, updated_at) VALUES ('m', 'member', 'x', 'x', 'x')`,
-      `INSERT INTO auth_role_permissions (role_id, permission) VALUES ('m', 'models:read')`,
-      `INSERT INTO auth_settings (id, default_role_id, updated_at) VALUES ('default', 'm', 'x')`,
-      `DROP TABLE go_binding_issuers`,
-      `DROP TABLE go_invitation_issuers`
-    )
-    expect([read.policy, (read.everyone ?? []).join(",")]).toEqual([true, "models:read"])
-  })
-
-  // Without each of the tables that decide it there's no policy, and that isn't a failed read.
-  for (const table of ["auth_settings", "auth_roles", "auth_role_permissions"]) {
-    test(`without ${table} there is no policy`, async () => {
-      const r = await withStore(join(tempDir(), "local-base.db"), (st) =>
-        Effect.gen(function* () {
-          yield* st.sql.unsafe(
-            `INSERT INTO auth_settings (id, default_role_id, updated_at) VALUES ('default', NULL, 'x')`
-          )
-          yield* st.sql.unsafe(`PRAGMA foreign_keys=OFF`)
-          yield* st.sql.unsafe(`DROP TABLE ${table}`)
-          return yield* readEveryone(st.sql)
-        })
-      )
-      expect([r.policy, (r.everyone ?? []).length]).toEqual([false, 0])
     })
   }
 

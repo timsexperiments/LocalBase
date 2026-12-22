@@ -1,9 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * audit_unchanged_test.go: a change that changes nothing writes no audit line; a refusal is always
- * audited, and a real change still writes its line.
- */
+/** A change that changes nothing writes no audit line; a refusal is always written. */
 import { expect, test } from "bun:test"
 import { PERMISSIONS } from "../../../src/auth/auth.ts"
 import { ADMIN_ROLE, CHAT_ROLE, CONFIGURE_CLOUDFLARE, policyRequest } from "../admin/keys/harness.ts"

@@ -1,14 +1,15 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * Turns an import request into a plan without downloading weights (internal/acquire/resolve.go):
- * Hugging Face repositories at an immutable commit, direct HTTP(S) URLs, and local files.
+ * Turns an import request into a plan without downloading weights: Hugging Face repositories at an
+ * immutable commit, direct HTTP(S) URLs, and local files.
  */
-import { Effect } from "effect"
+import { Effect, Option, Schema } from "effect"
 import * as fs from "node:fs"
+import { hfEndpoint, hfToken } from "../hub/settings.ts"
 import { basename, dirname, join, resolve as absolute } from "node:path"
 import { inspectFileSync } from "../models/inspect.ts"
-import * as J from "../models/gojson.ts"
+import { readBounded } from "../shared/body.ts"
 import {
   artifact,
   HASH_AUTHORITATIVE,
@@ -21,8 +22,8 @@ import {
   validId,
   variant
 } from "../models/model.ts"
-import { parse as goParse } from "../obs/goUrl.ts"
-import { goQuote } from "../termsafe/termsafe.ts"
+import { parse as goParse } from "../obs/url.ts"
+import { quoted } from "../termsafe/termsafe.ts"
 import { SIDECARS } from "../store/walFiles.ts"
 import * as netguard from "../netguard/netguard.ts"
 import {
@@ -51,8 +52,6 @@ import {
 import {
   AcquireError,
   allows,
-  byteOrder,
-  hfEndpoint,
   hfTokenOrigins,
   loadProfiles,
   origin as originOf,
@@ -66,7 +65,7 @@ import {
   deriveId,
   dispositionFilename,
   escapePath,
-  goLower,
+  lowerCase,
   HF_REPO_RE,
   joinRepoPath,
   parseHfUrl,
@@ -78,6 +77,7 @@ import {
   shardName,
   stem
 } from "./resolveText.ts"
+import { compareBytes } from "../shared/order.ts"
 
 /** An import request. */
 export interface Request {
@@ -109,7 +109,7 @@ export interface Request {
   readonly maxFiles?: number
 }
 
-/** A request with every field filled, as Go's struct is. */
+/** A request with every field filled. */
 interface Req {
   readonly source: string
   readonly files: ReadonlyArray<string>
@@ -147,122 +147,40 @@ const PIPELINE_TASKS: Readonly<Record<string, string>> = {
 
 // ---- Hugging Face
 
-interface HfLfs {
-  readonly sha256: string
-  readonly size: number
-}
-interface HfSibling {
-  readonly rfilename: string
-  readonly size: number
-  readonly lfs: HfLfs | undefined
-}
-interface HfGguf {
-  readonly architecture: string
-  readonly context_length: number
-}
-interface HfInfo {
-  readonly sha: string
-  readonly pipeline_tag: string
-  readonly gguf: HfGguf | undefined
-  readonly cardData: { readonly license: J.JValue }
-  readonly siblings: ReadonlyArray<HfSibling>
-}
+const maybe = <S extends Schema.Constraint>(schema: S) => Schema.optional(Schema.NullOr(schema))
 
-const hfInfoCodec: J.Codec<HfInfo> = J.struct<HfInfo>("hfInfo", "acquire.hfInfo", {
-  sha: J.field(J.string),
-  pipeline_tag: J.field(J.string),
-  gguf: J.field(
-    J.ptr(
-      J.struct<HfGguf>(
-        "",
-        'struct { Architecture string "json:\\"architecture\\""; ContextLength int "json:\\"context_length\\"" }',
-        {
-          architecture: J.field(J.string),
-          context_length: J.field(J.int("int"))
-        }
-      )
-    )
-  ),
-  cardData: J.field(
-    J.struct<{ readonly license: J.JValue }>("", "struct { License interface {} }", { license: J.field(J.anyValue) })
-  ),
-  siblings: J.field(
-    J.slice(
-      J.struct<HfSibling>("", "struct { RFilename string; Size int64; LFS *struct { SHA256 string; Size int64 } }", {
-        rfilename: J.field(J.string),
-        size: J.field(J.int("int64")),
-        lfs: J.field(
-          J.ptr(
-            J.struct<HfLfs>("", "struct { SHA256 string; Size int64 }", {
-              sha256: J.field(J.string),
-              size: J.field(J.int("int64"))
-            })
-          )
-        )
+const HfInfo = Schema.Struct({
+  sha: Schema.String,
+  pipeline_tag: maybe(Schema.String),
+  gguf: maybe(Schema.Struct({ architecture: maybe(Schema.String), context_length: maybe(Schema.Int) })),
+  cardData: maybe(Schema.Struct({ license: Schema.optional(Schema.Unknown) })),
+  siblings: maybe(
+    Schema.Array(
+      Schema.Struct({
+        rfilename: Schema.String,
+        size: maybe(Schema.Int),
+        lfs: maybe(Schema.Struct({ sha256: Schema.String, size: Schema.Int }))
       })
     )
   )
 })
+type HfInfo = typeof HfInfo.Type
+
+const decodeHfInfo = Schema.decodeUnknownOption(HfInfo)
 
 const MAX_INFO_BYTES = 32 << 20
 
-/** Reads at most limit bytes of a body, dropping the rest. */
-const readLimited = async (res: Response, limit: number): Promise<Uint8Array> => {
-  const reader = res.body?.getReader()
-  if (reader === undefined) return new Uint8Array()
-  const chunks: Array<Uint8Array> = []
-  let total = 0
-  while (total < limit) {
-    const { done, value } = await reader.read()
-    if (done) break
-    const take = value.subarray(0, Math.min(value.length, limit - total))
-    chunks.push(take)
-    total += take.length
+/** Reads the revision response; undefined when it isn't one. */
+const decodeInfo = (bytes: Uint8Array): HfInfo | undefined => {
+  try {
+    return Option.getOrUndefined(decodeHfInfo(JSON.parse(new TextDecoder().decode(bytes))))
+  } catch {
+    return undefined
   }
-  await reader.cancel().catch(() => {})
-  return Buffer.concat(chunks)
 }
 
-/** The first JSON value in bytes, as json.Decoder.Decode reads it: undefined when it doesn't decode. */
-const decodeFirst = (bytes: Uint8Array): HfInfo | undefined => {
-  const text = new TextDecoder().decode(bytes)
-  // json.Decoder stops after the first value; a full parse is tried first, then the longest prefix
-  // that is one value.
-  let { value, err } = J.unmarshal(text, hfInfoCodec)
-  if (
-    err !== undefined &&
-    err.message.startsWith("invalid character") &&
-    err.message.includes("after top-level value")
-  ) {
-    const end = topLevelEnd(text)
-    if (end > 0) ({ value, err } = J.unmarshal(text.slice(0, end), hfInfoCodec))
-  }
-  return err === undefined ? value : undefined
-}
-
-/** Where the first top-level object or array of text ends, or 0. */
-const topLevelEnd = (text: string): number => {
-  let depth = 0
-  let inString = false
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i]
-    if (inString) {
-      if (c === "\\") i++
-      else if (c === '"') inString = false
-      continue
-    }
-    if (c === '"') inString = true
-    else if (c === "{" || c === "[") depth++
-    else if (c === "}" || c === "]") {
-      depth--
-      if (depth === 0) return i + 1
-    }
-  }
-  return 0
-}
-
-const isGguf = (n: string) => goLower(n).endsWith(".gguf")
-const isProjector = (n: string) => isGguf(n) && goLower(base(n)).includes("mmproj")
+const isGguf = (n: string) => lowerCase(n).endsWith(".gguf")
+const isProjector = (n: string) => isGguf(n) && lowerCase(base(n)).includes("mmproj")
 
 const resolveHf = Effect.fn("acquire.resolveHf")(function* (
   repo: string,
@@ -270,7 +188,7 @@ const resolveHf = Effect.fn("acquire.resolveHf")(function* (
   req: Req,
   profile: Profile | undefined
 ) {
-  if (!HF_REPO_RE.test(repo)) return yield* fail(`${goQuote(repo)} is not a Hugging Face repository (owner/name)`)
+  if (!HF_REPO_RE.test(repo)) return yield* fail(`${quoted(repo)} is not a Hugging Face repository (owner/name)`)
   const rev = req.revision === "" ? "main" : req.revision
   const client = yield* newClient(profile, req.hfToken, req.hfOrigins, req.allowPrivate, req.endpoint)
   const api = `${req.endpoint}/api/models/${repo}/revision/${pathEscape(rev)}?blobs=true`
@@ -284,11 +202,10 @@ const resolveHf = Effect.fn("acquire.resolveHf")(function* (
   }
   if (status === 404) return yield* fail(`Hugging Face has no repository ${repo} at revision ${rev}`)
   if (status !== 200) return yield* fail(`Hugging Face answered HTTP ${status} for ${repo}`)
-  const body = yield* Effect.tryPromise({
-    try: () => readLimited(answer.response, MAX_INFO_BYTES),
-    catch: () => fail("Hugging Face returned no immutable commit for that revision")
-  })
-  const info = decodeFirst(body)
+  const body = yield* readBounded(answer.response, MAX_INFO_BYTES).pipe(
+    Effect.mapError(() => fail("Hugging Face returned no immutable commit for that revision"))
+  )
+  const info = decodeInfo(body)
   if (info === undefined || !/^[0-9a-f]{40}$/.test(info.sha)) {
     return yield* fail("Hugging Face returned no immutable commit for that revision")
   }
@@ -297,22 +214,24 @@ const resolveHf = Effect.fn("acquire.resolveHf")(function* (
     origin: originOf(req.endpoint) ?? "",
     revision: info.sha,
     display: `hf:${repo}@${info.sha}`,
-    task: PIPELINE_TASKS[info.pipeline_tag] ?? "",
+    task: PIPELINE_TASKS[info.pipeline_tag ?? ""] ?? "",
     warnings: []
   })
-  if (info.cardData.license.t === "string") p.license = info.cardData.license.v
-  if (info.gguf !== undefined) {
+  const license = info.cardData?.license
+  if (typeof license === "string") p.license = license
+  if (info.gguf) {
+    const { architecture, context_length: context } = info.gguf
     p.preview = {
       ...p.preview,
       format: of("gguf", SOURCE_PINNED),
-      ...(info.gguf.architecture !== "" ? { architecture: of(info.gguf.architecture, SOURCE_PINNED) } : {}),
-      ...(info.gguf.context_length > 0 ? { contextLength: of(info.gguf.context_length, SOURCE_PINNED) } : {})
+      ...(architecture ? { architecture: of(architecture, SOURCE_PINNED) } : {}),
+      ...(context && context > 0 ? { contextLength: of(context, SOURCE_PINNED) } : {})
     }
   }
-  const sibs = info.siblings.map((s) => ({
+  const sibs = (info.siblings ?? []).map((s) => ({
     name: s.rfilename,
-    size: s.lfs !== undefined && s.lfs.size > 0 ? s.lfs.size : s.size,
-    sha256: s.lfs !== undefined ? s.lfs.sha256.toLowerCase() : ""
+    size: s.lfs && s.lfs.size > 0 ? s.lfs.size : (s.size ?? 0),
+    sha256: s.lfs?.sha256.toLowerCase() ?? ""
   }))
   const byName = new Map(sibs.map((s) => [s.name, s]))
   let files = file !== "" ? [file, ...req.files] : [...req.files]
@@ -327,7 +246,7 @@ const resolveHf = Effect.fn("acquire.resolveHf")(function* (
       .map((s) => s.name)
     if (sets.length === 1) files = sets
     else if (sets.length > 1) {
-      p.choices = sets.sort(byteOrder)
+      p.choices = sets.sort(compareBytes)
       p.id = deriveId(base(repo))
       p.name = base(repo)
       return p
@@ -335,7 +254,7 @@ const resolveHf = Effect.fn("acquire.resolveHf")(function* (
       // A non-GGUF repository: its data files (weights, configs, tokenizers), never code or pickles.
       files = sibs
         .map((s) => s.name)
-        .filter((n) => !refused(n) && !base(n).startsWith(".") && goLower(base(n)) !== "readme.md")
+        .filter((n) => !refused(n) && !base(n).startsWith(".") && lowerCase(base(n)) !== "readme.md")
       if (files.length === 0) return yield* fail(`${repo} has no model files LocalBase can download`)
     }
   }
@@ -412,7 +331,7 @@ const send = (
       (c, exit) => Effect.sync(() => (exit._tag === "Failure" ? c.abort() : undefined))
     )
     return yield* Effect.tryPromise({
-      // Go's ResponseHeaderTimeout: 60 s for the answer.
+      // 60 s for the answer.
       try: () => client(url, { headers, signal: abort.signal, idleMs: 60_000 }),
       catch: (e) => redactErr(e, red)
     })
@@ -457,7 +376,7 @@ const resolveUrl = Effect.fn("acquire.resolveUrl")(function* (raw: string, req: 
     const client = yield* newClient(profile, "", [], req.allowPrivate, req.endpoint)
     const answer = yield* send(client, raw, { Range: "bytes=0-0" }, redactorFor(profile))
     const res = answer.response
-    yield* Effect.promise(() => readLimited(res, 1 << 16).catch(() => new Uint8Array()))
+    yield* readBounded(res, 1 << 16).pipe(Effect.ignore)
     if (res.status === 206) {
       const cr = res.headers.get("content-range") ?? ""
       const slash = cr.lastIndexOf("/")
@@ -491,7 +410,7 @@ const resolveUrl = Effect.fn("acquire.resolveUrl")(function* (raw: string, req: 
   return p
 })
 
-/** strconv.ParseInt(s, 10, 64), or otherwise when it fails. */
+/** A base-10 int64, or otherwise when it isn't one. */
 const parseInt64 = (s: string, otherwise = 0): number => {
   if (!/^[+-]?[0-9]+$/.test(s)) return otherwise
   const n = BigInt(s)
@@ -577,7 +496,7 @@ const resolveLocal = Effect.fn("acquire.resolveLocal")(function* (rootDir: strin
         })
       )
     }
-    p.files.sort((a, b) => byteOrder(a.filename, b.filename))
+    p.files.sort((a, b) => compareBytes(a.filename, b.filename))
   } else {
     p.files = [pf]
   }
@@ -607,7 +526,7 @@ export const resolve = Effect.fn("acquire.resolve")(function* (rootDir: string, 
     if (profile === undefined) {
       const invalid = ps.invalidError(authProfile)
       if (invalid !== undefined) return yield* invalid
-      return yield* fail(`auth profile ${goQuote(authProfile)} does not exist`)
+      return yield* fail(`auth profile ${quoted(authProfile)} does not exist`)
     }
   }
   let sha256 = request.sha256 ?? ""
@@ -630,7 +549,7 @@ export const resolve = Effect.fn("acquire.resolve")(function* (rootDir: string, 
     id: request.id ?? "",
     name: request.name ?? "",
     task: request.task ?? "",
-    hfToken: request.hfToken ?? "",
+    hfToken: yield* hfToken(request.hfToken),
     maxFiles: request.maxFiles ?? 0,
     hfOrigins: yield* hfTokenOrigins(rootDir),
     endpoint
@@ -656,7 +575,7 @@ export const resolve = Effect.fn("acquire.resolve")(function* (rootDir: string, 
   if (req.id !== "") p.id = req.id
   if (!validId(p.id)) {
     return yield* fail(
-      `model id ${goQuote(p.id)} must be lowercase letters, digits, '.', '_' or '-' (set one with --id)`
+      `model id ${quoted(p.id)} must be lowercase letters, digits, '.', '_' or '-' (set one with --id)`
     )
   }
   if (req.task !== "") p.task = req.task

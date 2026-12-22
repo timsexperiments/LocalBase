@@ -1,9 +1,5 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * search_page_test.go, theme_test.go's TestSizeBudgets, settings_permissions_test.go,
- * tray_code_test.go and asset_imports_test.go.
- */
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
 import * as fs from "node:fs"
@@ -17,18 +13,15 @@ import { REPO } from "../fixture.ts"
 import { catalog } from "../runtime/llmtest.ts"
 import { type APICall, answer, configWith, get, installedRoot, llmView, mainOf, wrap } from "./harness.ts"
 
-const STATIC = join(REPO, "internal/web/static")
+const STATIC = join(REPO, "effect/assets/web/static")
 
-// Budgets, in gzipped bytes (DESIGN §25).
+// Budgets, in gzipped bytes.
 const BUDGET_PAGE_ASSETS = 62 << 10
 const BUDGET_PAGE_HTML = 8 << 10
 const BUDGET_FONTS = 82 << 10
 const BUDGET_CHAT_ASSETS = (86 << 10) + 512
 
-/**
- * zlib (Bun) and Go's compress/flate differ: zlib's best compression comes out about 0.4% larger on
- * these files (app.css: 15,989 against 15,926 bytes). The budgets allow for that much.
- */
+/** Room over each budget for how much compressors differ. */
 const COMPRESSOR_ALLOWANCE = 1.01
 
 const gzipSize = (b: Uint8Array | string): number =>
@@ -55,7 +48,7 @@ const pageAssets = (html: string): Set<string> => {
 }
 
 describe("search", () => {
-  test("TestSearchPage", async () => {
+  test("offers the models Search can read with", async () => {
     const chat = "qwen3.5-4b-q4_k_m"
     const embed = "qwen3-embedding-0.6b-q8_0"
     const embed2 = "qwen3-embedding-4b-q4_k_m"
@@ -112,7 +105,7 @@ describe("search", () => {
     expect(main).not.toContain(`data-open-sheet="lab-model"`)
     expect(body).toContain("js/search.js")
     expect(gzipSize(body)).toBeLessThanOrEqual(BUDGET_PAGE_HTML)
-    // Each tool loads its own code (§27.2f).
+    // Each tool loads its own code.
     for (const other of ["js/image.js", "js/video.js", "js/speech.js", "js/transcribe.js", "js/decisions.js"])
       expect(body).not.toContain(other)
     expect((await get(u, "/app/studio/image")).body).not.toContain("js/search.js")
@@ -139,7 +132,7 @@ describe("search", () => {
     expect(mainOf((await get(u, "/app/studio")).body)).toContain(`href="/app/models/get?filter=embeddings"`)
   })
 
-  test("TestSizeBudgets", async () => {
+  test("keeps each page within its size budget", async () => {
     const cat = await catalog()
     const cfg = configWith({ llm: ["qwen3.5-4b-q4_k_m", "clef-flash-q4_k_m"], image: ["dreamshaper-8-lcm"] })
     const u = makeUI({ noAuth: true, catalog: cat, llm: llmView(cfg) })
@@ -177,7 +170,7 @@ describe("search", () => {
 })
 
 describe("settings and tray", () => {
-  test("TestSettingsListsOnlyPermissionsThatDoSomething", async () => {
+  test("lists only permissions that do something", async () => {
     const p: Principal = { kind: "browser-session", id: "u", name: "Someone", permissions: [...PERMISSIONS] }
     const u = makeUI({
       signInEnabled: true,
@@ -189,7 +182,7 @@ describe("settings and tray", () => {
     for (const nothing of ["See configuration", "Change configuration"]) expect(body).not.toContain(nothing)
   })
 
-  test("TestTheTrayReadsARunWhoseErrorCodeIsANumber", async () => {
+  test("shows a run whose error code is a number", async () => {
     const image = `{"id":"run_1","target":"/v1/images/generations","status":"failed","label":"Image","error":{"type":"server_error","code":500,"message":"The picture model stopped."}}`
     const chat = `{"id":"run_c","target":"/v1/chat/completions","status":"failed","error":{"type":"exceed_context_size_error","code":400,"message":"the request exceeds the available context size"}}`
     const call: APICall = (_p, method, path) => {
@@ -205,7 +198,7 @@ describe("settings and tray", () => {
     expect((await get(u, "/app/lab/runs/run_1")).body).toContain("The picture model stopped.")
   })
 
-  test("TestARunErrorCodeIsReadAsText", () => {
+  test("reads a run's error code as text", () => {
     for (const [raw, want] of [
       [`"model_unloading"`, "model_unloading"],
       [`400`, "400"],
@@ -218,7 +211,7 @@ describe("settings and tray", () => {
     }
   })
 
-  test("TestRelativeImportsAreNeverCachedStale", async () => {
+  test("never caches a relative script import as immutable", async () => {
     const u = makeUI({ noAuth: true })
     const spec = /(?:from|import\()\s*"\.\/([a-z0-9-]+\.js)"/g
     const seen = new Map<string, string>()

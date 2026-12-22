@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * The device detection rates against (internal/backends/host.go): its platform, accelerators, and
- * each backend's install state; and the per-device id manual choices are kept under.
+ * The device detection rates against: its platform, accelerators, and each backend's install state;
+ * and the per-device id manual choices are kept under.
  */
 import { Config, Duration, Effect, Option } from "effect"
 import type { ChildProcessSpawner } from "effect/process"
@@ -10,9 +10,9 @@ import { createHash } from "node:crypto"
 import * as fs from "node:fs"
 import { nvidiaProgram } from "../windows/nvidia.ts"
 import { hostname } from "node:os"
-import * as J from "../models/gojson.ts"
+import * as J from "../models/json.ts"
 import { output, spawner } from "../memory/process.ts"
-import { goTrimSpace } from "../obs/otlpconfig.ts"
+import { trimWhitespace } from "../obs/otlpconfig.ts"
 import type { Definition, Registry } from "./definition.ts"
 
 /** Install states of a backend on this device. */
@@ -40,7 +40,7 @@ export interface Host {
 
 const NO_FLAGS: Readonly<Record<string, boolean>> = J.NIL_MAP
 
-/** A host with Go's zero values for every field not given. */
+/** A host with empty values for every field not given. */
 export const host = (h: Partial<Host> = {}): Host => ({
   os: "",
   arch: "",
@@ -51,7 +51,7 @@ export const host = (h: Partial<Host> = {}): Host => ({
   ...h
 })
 
-/** encoding/json of a Host. */
+/** A Host as JSON. */
 export const hostCodec: J.Codec<Host> = J.struct<Host>("Host", "backends.Host", {
   os: J.field(J.string),
   arch: J.field(J.string),
@@ -68,7 +68,7 @@ export const has = (h: Host, acc: string): boolean => h.accelerators.includes(ac
 export const lookup = <A>(m: Readonly<Record<string, A>>, k: string): A | undefined =>
   Object.prototype.hasOwnProperty.call(m, k) ? m[k] : undefined
 
-/** The install state of a backend: "" when the host does not know it (Go's map zero value). */
+/** The install state of a backend: "" when the host does not know it. */
 export const installOf = (h: Host, id: string): string => lookup(h.install, id) ?? ""
 
 /** The install state in words, for lists and selectors. */
@@ -85,21 +85,21 @@ export const installLabel = (h: Host, id: string): string => {
 
 /** The commands and files the probes read, and the platform they think they run on (tests). */
 export interface ProbeOptions {
-  /** A program's stdout when it exits 0, else undefined (Go: an error). */
+  /** A program's stdout when it exits 0, else undefined. */
   readonly run?: (name: string, args: ReadonlyArray<string>) => Effect.Effect<string | undefined>
   readonly exists?: (path: string) => boolean
   /** A directory's entries, or [] (Glob of <dir>/*.json reads it). */
   readonly readDir?: (path: string) => ReadonlyArray<string>
   readonly readFile?: (path: string) => string | undefined
-  /** Go's GOOS and GOARCH. */
+  /** The platform and architecture, as manifests name them. */
   readonly goos?: string
   readonly goarch?: string
 }
 
-/** Go's runtime.GOOS of this process. */
+/** This process's platform, as manifests name it. */
 export const goos = (): string => process.platform
 
-/** Go's runtime.GOARCH of this process. */
+/** This process's architecture, as manifests name it. */
 export const goarchOf = (arch: string): string => (arch === "x64" ? "amd64" : arch === "ia32" ? "386" : arch)
 
 const runCommand =
@@ -177,7 +177,7 @@ export const probeAccelerators = Effect.fn("backends.probeAccelerators")(functio
 /** The manifest architecture name of a GOARCH ("" for one LocalBase has no build for). */
 export const manifestArch = (goarch: string): string => (goarch === "amd64" ? "x64" : goarch === "arm64" ? "arm64" : "")
 
-/** Go's GoArch: the manifest architecture name of this build. */
+/** The manifest architecture name of this build. */
 export const goArch = (): string => manifestArch(goarchOf(process.arch))
 
 /**
@@ -231,15 +231,15 @@ export const deviceId = Effect.fn("backends.deviceId")(function* (o: ProbeOption
       for (const line of out.split("\n")) {
         if (!line.includes('"IOPlatformUUID"')) continue
         const i = line.lastIndexOf("=")
-        if (i >= 0) raw = trimQuotes(goTrimSpace(line.slice(i + 1)))
+        if (i >= 0) raw = trimQuotes(trimWhitespace(line.slice(i + 1)))
       }
       break
     }
     case "linux":
       for (const p of ["/etc/machine-id", "/var/lib/dbus/machine-id"]) {
         const b = readFile(p)
-        if (b !== undefined && goTrimSpace(b) !== "") {
-          raw = goTrimSpace(b)
+        if (b !== undefined && trimWhitespace(b) !== "") {
+          raw = trimWhitespace(b)
           break
         }
       }

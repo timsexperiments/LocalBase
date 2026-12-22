@@ -1,21 +1,13 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * An install through model management (management.go startInstall, stopInstall, StopManagement) with
- * a stand-in for the download: accepted at once, progress, completion making a first chat model the
- * default, a cancel, a failure with its reason, and a shutdown recorded as an interruption.
- */
+/** An install through model management, from start to cancel or shutdown. */
 import { expect, test } from "bun:test"
 import { Deferred, Effect } from "effect"
 import * as fs from "node:fs"
 import { join } from "node:path"
 import type { Spec } from "../../../../src/catalog/spec.ts"
-import {
-  CANCEL_DETAIL,
-  FAILED_DETAIL,
-  INTERRUPTED_DETAIL,
-  type Options
-} from "../../../../src/gateway/admin/models/handler.ts"
+import type { Options } from "../../../../src/gateway/admin/models/handler.ts"
+import { CANCEL_DETAIL, FAILED_DETAIL, INTERRUPTED_DETAIL } from "../../../../src/library/management.ts"
 import { modelManagementAPI } from "../../../../src/gateway/admin/models/management.ts"
 import type * as Install from "../../../../src/install/install.ts"
 import { HTTPStatusError } from "../../../../src/install/reason.ts"
@@ -69,15 +61,15 @@ test("an install is accepted, reports progress and completes", async () => {
   expect(at(accepted.json, "state")).toBe("running")
   expect(at(accepted.json, "detail")).toBe("Preparing installation")
   expect(at(accepted.json, "totalBytes")).toBeGreaterThan(0)
-  await waitFor(() => m.h.operation(OTHER_CHAT_MODEL)?.detail === "download-progress")
-  expect(m.h.operation(OTHER_CHAT_MODEL)?.downloadedBytes).toBe(7)
+  await waitFor(() => m.h.management.operation(OTHER_CHAT_MODEL)?.detail === "download-progress")
+  expect(m.h.management.operation(OTHER_CHAT_MODEL)?.downloadedBytes).toBe(7)
   // One install at a time.
   const second = await post(m, CHAT_MODEL, "enable")
   expect(second.status).toBe(409)
   expect(at(second.json, "error.message")).toBe("Wait for the current installation to finish.")
   Deferred.doneUnsafe(release, Effect.void)
   await Effect.runPromise(m.h.waitManagementIdle())
-  const op = m.h.operation(OTHER_CHAT_MODEL)!
+  const op = m.h.management.operation(OTHER_CHAT_MODEL)!
   expect(op.state).toBe("complete")
   expect(op.detail).toBe("Installation complete")
   expect(op.downloadedBytes).toBe(op.totalBytes)
@@ -104,7 +96,9 @@ test("a cancel while the install waits for the operation lease still ends it can
   // Another operation holds the root's lease, so the install waits for it before its checks.
   const held = await Effect.runPromise(acquireOperation(m.root.dir, "test"))
   const install = post(m, OTHER_CHAT_MODEL, "install")
-  await waitFor(() => m.h.operation(OTHER_CHAT_MODEL) === undefined && m.h.mgmt.installing === OTHER_CHAT_MODEL)
+  await waitFor(
+    () => m.h.management.operation(OTHER_CHAT_MODEL) === undefined && m.h.management.installing === OTHER_CHAT_MODEL
+  )
   const cancel = post(m, OTHER_CHAT_MODEL, "cancel")
   await new Promise((r) => setTimeout(r, 100))
   await Effect.runPromise(held.release)
@@ -113,7 +107,7 @@ test("a cancel while the install waits for the operation lease still ends it can
   expect(at(accepted.json, "state")).toBe("running")
   expect(at((await cancel).json, "state")).toBe("cancelled")
   await Effect.runPromise(m.h.waitManagementIdle())
-  expect(m.h.operation(OTHER_CHAT_MODEL)?.state).toBe("cancelled")
+  expect(m.h.management.operation(OTHER_CHAT_MODEL)?.state).toBe("cancelled")
   const saved = JSON.parse(fs.readFileSync(join(m.root.dir, "runtime", "model-operations.json"), "utf8"))
   expect(saved.operations[OTHER_CHAT_MODEL].state).toBe("cancelled")
 })
@@ -123,7 +117,7 @@ test("a failed install says why", async () => {
   const m = await newModelsHarness(undefined, { installModel: fail })
   expect((await post(m, OTHER_CHAT_MODEL, "install")).status).toBe(202)
   await Effect.runPromise(m.h.waitManagementIdle())
-  const op = m.h.operation(OTHER_CHAT_MODEL)!
+  const op = m.h.management.operation(OTHER_CHAT_MODEL)!
   expect(op.state).toBe("failed")
   expect(op.detail).toBe(FAILED_DETAIL)
   expect(op.error).toEqual({ reason: "gated_or_auth_required" })
@@ -135,7 +129,7 @@ test("a shutdown interrupts an install and records it", async () => {
   const m = await newModelsHarness(undefined, { installModel: writer(Deferred.makeUnsafe<void>()) })
   expect((await post(m, OTHER_CHAT_MODEL, "install")).status).toBe(202)
   await Effect.runPromise(m.h.stopManagement(20))
-  const op = m.h.operation(OTHER_CHAT_MODEL)!
+  const op = m.h.management.operation(OTHER_CHAT_MODEL)!
   expect(op.state).toBe("failed")
   expect(op.detail).toBe(INTERRUPTED_DETAIL)
   expect(op.error).toEqual({ reason: "interrupted" })

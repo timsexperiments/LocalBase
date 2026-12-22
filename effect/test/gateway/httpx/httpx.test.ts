@@ -1,10 +1,5 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * internal/gateway/httpx/instance_test.go, and what httpx answers with: the error envelope as Go's
- * json.Encoder writes it, bounded JSON bodies, the management shape, request body deadlines, and the
- * request-scoped notes.
- */
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
 import { HttpServerRequest, HttpServerResponse } from "effect/http"
@@ -35,7 +30,7 @@ import { BrowserPrincipal, principalFrom } from "../../../src/gateway/httpx/prin
 import { readProblemsJSON } from "../../../src/gateway/httpx/readproblems.ts"
 import { CurrentRecorder, markAuthenticated, noteFrom, Recorder, setAuth } from "../../../src/gateway/httpx/recorder.ts"
 import { milliseconds, round2, utf16Length } from "../../../src/gateway/httpx/timing.ts"
-import { unchanged, withChangeNote } from "../../../src/gateway/httpx/unchanged.ts"
+import { unchanged, withChangeNote } from "../../../src/shared/unchanged.ts"
 import { ReadError } from "../../../src/store/errors.ts"
 
 const run = <A, E>(e: Effect.Effect<A, E>) => Effect.runPromise(e)
@@ -77,17 +72,17 @@ const bodyOf = async (r: HttpServerResponse.HttpServerResponse): Promise<string>
 }
 
 describe("errors", () => {
-  test("the envelope is written as json.Encoder writes it", async () => {
+  test("the envelope is the OpenAI error shape", async () => {
     const r = ApiError.toResponse(ApiError.modelNotFound("<a&b>"))
     expect(r.status).toBe(404)
     expect(HttpServerResponse.toWeb(r).headers.get("content-type")).toBe("application/json")
     expect(await bodyOf(r)).toBe(
-      `{"error":{"message":"The model '\\u003ca\\u0026b\\u003e' does not exist.","type":"invalid_request_error","param":"model","code":"model_not_found"}}\n`
+      `{"error":{"message":"The model '<a&b>' does not exist.","type":"invalid_request_error","param":"model","code":"model_not_found"}}`
     )
     const web = ApiError.toWebResponse(ApiError.serviceUnavailable("LLM"))
     expect(web.headers.get("retry-after")).toBe("5")
     expect(await web.text()).toBe(
-      `{"error":{"message":"LLM service is currently restarting or unavailable. Please try again shortly.","type":"api_error","param":null,"code":"service_unavailable"}}\n`
+      `{"error":{"message":"LLM service is currently restarting or unavailable. Please try again shortly.","type":"api_error","param":null,"code":"service_unavailable"}}`
     )
   })
 
@@ -169,15 +164,6 @@ describe("JSON bodies", () => {
     expect(r._tag === "Failure" && [r.failure.status, r.failure.message]).toEqual([400, message])
   })
 
-  // json.Decoder.More does not count a closing bracket as another value.
-  test("what Go's decoder accepts after the value", () => {
-    expect(decodeBody(` {"a":1} \n`)).toEqual({ value: { a: 1 } })
-    expect(decodeBody(`{"a":1}}`)).toEqual({ value: { a: 1 } })
-    expect(decodeBody(`{"a":1}]x`)).toEqual({ value: { a: 1 } })
-    expect(decodeBody(`{"a":"}"}`)).toEqual({ value: { a: "}" } })
-    expect(decodeBody(`1 2`)).toBeUndefined()
-  })
-
   test("past 25 MiB is a 413 that closes the connection", async () => {
     const declared = await readWith(readJSON, "{}", { "content-length": String(MAX_REQUEST_BYTES + 1) })
     expect(declared._tag === "Failure" && declared.failure.status).toBe(413)
@@ -203,12 +189,12 @@ describe("JSON bodies", () => {
     ])
   })
 
-  test("a byte order mark is refused, as Go's decoder refuses it", async () => {
+  test("a byte order mark is refused", async () => {
     const r = await readWith(readJSON, BOM + "{}")
     expect(r._tag === "Failure" && [r.failure.status, r.failure.message]).toEqual([400, "Invalid JSON payload."])
   })
 
-  test("Go's nesting limit: 10000 deep is read, 10001 is not", () => {
+  test("a body may nest 10000 deep and no deeper", () => {
     expect(decodeBody(nested(9999))).toBeDefined()
     expect(decodeBody(nested(10000))).toBeUndefined()
     expect(decodeBody(`"[[[" `)).toEqual({ value: "[[[" })
@@ -233,10 +219,10 @@ describe("management", () => {
     const web = HttpServerResponse.toWeb(r)
     expect(web.status).toBe(404)
     expect(web.headers.get("cache-control")).toBe("no-store")
-    expect(await web.text()).toBe(`{"error":{"code":"key_not_found","message":"The API key was not found."}}\n`)
+    expect(await web.text()).toBe(`{"error":{"code":"key_not_found","message":"The API key was not found."}}`)
     expect(Object.keys(MANAGEMENT_MESSAGES).length).toBe(18)
     expect(await HttpServerResponse.toWeb(managementError(400, "unknown")).text()).toBe(
-      `{"error":{"code":"unknown","message":""}}\n`
+      `{"error":{"code":"unknown","message":""}}`
     )
   })
 
@@ -260,7 +246,7 @@ describe("management", () => {
     expect([validJSON(nested(9999)), validJSON(nested(10000)), validJSON(BOM + "1")]).toEqual([true, false, false])
   })
 
-  test("a refused body is a typed failure; its answer is Go's", async () => {
+  test("a refused body is a typed failure; answered in the management shape", async () => {
     const gone = await run(
       Effect.result(Effect.provideService(readManagement, HttpServerRequest.HttpServerRequest, abandoned()))
     )
@@ -274,7 +260,7 @@ describe("management", () => {
     expect([web.status, web.headers.get("cache-control"), await web.text()]).toEqual([
       499,
       "no-store",
-      `{"error":{"code":"request_aborted","message":"The management request was cancelled."}}\n`
+      `{"error":{"code":"request_aborted","message":"The management request was cancelled."}}`
     ])
     const broken = await run(
       Effect.result(Effect.provideService(readManagement, HttpServerRequest.HttpServerRequest, unreadable()))
@@ -287,15 +273,14 @@ describe("management", () => {
 
   test("strict decoding", () => {
     const fields = { action: "string", keyId: "string", scopes: "strings" } as const
-    expect(strictDecode(`{"action":"a","KEYID":"k"}`, fields)).toEqual({ action: "a", keyId: "k" })
+    expect(strictDecode(`{"action":"a","keyId":"k"}`, fields)).toEqual({ action: "a", keyId: "k" })
     expect(strictDecode(`{"action":"a","other":1}`, fields)).toBeUndefined()
     expect(strictDecode(`{"action":1}`, fields)).toBeUndefined()
     expect(strictDecode(`{"action":null}`, fields)).toEqual({})
     expect(strictDecode(`null`, fields)).toEqual({})
-    expect(strictDecode(`{"action":"a"} trailing`, fields)).toEqual({ action: "a" })
+    expect(strictDecode(`{"action":"a"} trailing`, fields)).toBeUndefined()
     expect(strictDecode(`[]`, fields)).toBeUndefined()
     expect(strictDecode(`{`, fields)).toBeUndefined()
-    // Go's nesting limit holds here too.
     expect(strictDecode(nested(9999), { a: "any" })).toBeDefined()
     expect(strictDecode(nested(10000), { a: "any" })).toBeUndefined()
     expect([onlyFields(nested(9999), "a"), onlyFields(nested(10000), "a")]).toEqual([true, false])
@@ -306,7 +291,7 @@ describe("management", () => {
     expect(onlyFields(`{"action":null,"a":1}`, "a")).toBe(true)
     expect(onlyFields(`{"a":null}`, "a")).toBe(false)
     expect(onlyFields(`{"b":1}`, "a")).toBe(false)
-    expect(onlyFields(`null`, "a")).toBe(true)
+    expect(onlyFields(`null`, "a")).toBe(false)
     expect(onlyFields(`[]`, "a")).toBe(false)
     expect(onlyFields(`{`, "a")).toBe(false)
   })
@@ -357,7 +342,6 @@ describe("limits", () => {
     expect(new TextDecoder().decode(await g.read())).toBe("a")
     await expect(g.read()).rejects.toBeInstanceOf(DeadlineExceeded)
     expect(g.expired).toBe(true)
-    // The body is stopped, as Go's connection is.
     await expect(g.read()).rejects.toBeInstanceOf(DeadlineExceeded)
   })
 

@@ -1,8 +1,5 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// internal/runtime close_waits_test.go and close_cancels_test.go (the LLM half), gate_context_test.go
-// (LLM), starting_evict_test.go TestInstallRefusesAnEndedSwitch, media_admission_test.go
-// TestLLMClaimHoldsRequests, port_ownership_test.go TestPortDuringSetConfig and test_hooks_test.go.
 import { expect, test } from "bun:test"
 import { Deferred, Effect, Result } from "effect"
 import * as http from "node:http"
@@ -13,9 +10,8 @@ import { GIB } from "../../src/memory/estimate.ts"
 import { footprint } from "../../src/memory/host.ts"
 import { probeLlamaServer } from "../../src/runtime/capabilities.ts"
 import { failure, type RuntimeFailure } from "../../src/runtime/errors.ts"
-import { MEMORY_SETTLE_INTERVAL_MS, MEMORY_SETTLE_TIMEOUT_MS } from "../../src/runtime/events.ts"
 import { Life } from "../../src/runtime/life.ts"
-import { hookPeriod, type Hooks, hookSettleInterval, hookSettleLimit, type LLM } from "../../src/runtime/llm.ts"
+import type { Hooks, LLM } from "../../src/runtime/llm.ts"
 import type { Gate } from "../../src/runtime/target.ts"
 import * as Store from "../../src/store/store.ts"
 import { capture } from "./logs.ts"
@@ -23,29 +19,7 @@ import { catalog, controller, MODEL_A, MODEL_B, newTestLLM, run, sleep, StepHost
 
 const darwin = process.platform === "darwin"
 
-test("TestTheHooksZeroValueIsProduction", async () => {
-  const none: Hooks = {}
-  expect([hookPeriod(none), hookSettleLimit(none), hookSettleInterval(none)]).toEqual([
-    5000,
-    MEMORY_SETTLE_TIMEOUT_MS,
-    MEMORY_SETTLE_INTERVAL_MS
-  ])
-  const set: Hooks = { sample: () => Effect.succeed(42), samplePeriodMs: 1, settleMs: 2, settleStepMs: 3 }
-  expect(await Effect.runPromise(set.sample!(1, Life.background()))).toBe(42)
-  expect([hookPeriod(set), hookSettleLimit(set), hookSettleInterval(set)]).toEqual([1, 2, 3])
-})
-
-// In Go, port read the configuration without a lock. A JS thread cannot race; what is left is that
-// the port follows the configuration it was given.
-test("TestPortDuringSetConfig", async () => {
-  const { m } = await newTestLLM(controller(new StepHost(50)))
-  for (const port of [1, 2, 1]) {
-    m.setConfig({ ...m.config(), port })
-    expect(m["port"]()).toBe(port)
-  }
-})
-
-test("TestLLMClaimHoldsRequests", async () => {
+test("LLM claim holds requests", async () => {
   const { m } = await newTestLLM(controller(new StepHost(50)))
   const l = await run(m.acquire(MODEL_A))
   expect(m.claimIdle()).toBe(false)
@@ -62,7 +36,7 @@ test("TestLLMClaimHoldsRequests", async () => {
   expect(m.running().modelId).toBe(MODEL_A)
 }, 30_000)
 
-test("TestAStoppedLLMLaunchEndsTheGatesWork", async () => {
+test("a stopped LLM launch ends the gate's work", async () => {
   const entered = Deferred.makeUnsafe<void>()
   // A question gets no target (as no gate); a launch holds until its life ends.
   const gate: Gate = (_, install) =>
@@ -81,7 +55,7 @@ test("TestAStoppedLLMLaunchEndsTheGatesWork", async () => {
   expect(r !== "timeout" && Result.isFailure(r)).toBe(true)
 }, 30_000)
 
-test("TestInstallRefusesAnEndedSwitch", async () => {
+test("install refuses an ended switch", async () => {
   const { m } = await newTestLLM(controller(new StepHost(50)))
   ;(await run(m.acquire(MODEL_A))).release()
   const b = m["cur"]!
@@ -89,13 +63,13 @@ test("TestInstallRefusesAnEndedSwitch", async () => {
   const critical = failure("critical")
   const life = new Life()
   life.cancel(critical)
-  const r = await run(Effect.result(m["install"](life, b)))
+  const r = await run(Effect.result(m["makeCurrent"](life, b)))
   expect(Result.isFailure(r) && r.failure).toBe(critical)
   expect(m.running().modelId).toBe("")
   await Effect.runPromise(Deferred.await(b.proc.done).pipe(Effect.timeout(5000)))
 }, 30_000)
 
-test("TestCloseDoesNotWaitOutAnLLMSettle", async () => {
+test("close does not wait out an LLM settle", async () => {
   const host = new StepHost(50)
   const { m } = await newTestLLM(controller(host), { hooks: { settleMs: 5000, settleStepMs: 20 } })
   ;(await run(m.acquire(MODEL_A))).release()
@@ -136,7 +110,7 @@ const startLLM = async (hooks: Hooks): Promise<LLM> => {
 }
 
 test.skipIf(!darwin)(
-  "TestLLMCloseWaitsForMemorySample",
+  "LLM close waits for memory sample",
   async () => {
     const { hooks, reached, release } = holdSample(false)
     const m = await startLLM(hooks)
@@ -152,7 +126,7 @@ test.skipIf(!darwin)(
 )
 
 test.skipIf(!darwin)(
-  "TestLLMClosePromptDuringMemorySample",
+  "LLM close prompt during memory sample",
   async () => {
     const { hooks, reached } = holdSample(true)
     const m = await startLLM(hooks)
@@ -165,7 +139,7 @@ test.skipIf(!darwin)(
 )
 
 // The real sampler stops when asked: it kills the tool it runs.
-test.skipIf(!darwin)("TestFootprintHonorsCancel", async () => {
+test.skipIf(!darwin)("footprint honors cancel", async () => {
   const began = Date.now()
   const r = await run(footprint(process.pid).pipe(Effect.timeoutOption(1)))
   expect(r._tag).toBe("None")
@@ -173,7 +147,7 @@ test.skipIf(!darwin)("TestFootprintHonorsCancel", async () => {
 })
 
 // What a runtime reports about itself that can't be stored is said at a level anyone sees.
-test("TestCapabilitiesThatCannotBeStoredAreNotSilent", async () => {
+test("capabilities that cannot be stored are not silent", async () => {
   const st = await Effect.runPromise(Store.open(join(tempDir(), "local-base.db")))
   try {
     await Effect.runPromise(

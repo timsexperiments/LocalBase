@@ -1,12 +1,11 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * Reference clips are decoded here, in bounded code, instead of handing an untrusted file to a native
- * decoder (internal/voices/audio.go). Only RIFF/WAVE PCM and IEEE float are accepted; the UI converts
- * recordings to WAV before upload.
+ * Converts an uploaded reference recording to the stored mono PCM16 WAV. Only RIFF/WAVE PCM and IEEE
+ * float are accepted; the UI converts recordings to WAV before upload.
  *
- * The arithmetic is the TS normalizer's, byte for byte (a stored voice's sha256 is part of the API):
- * samples and kernels are float32 (`Math.fround`), sums are float64, rounding is `Math.round`.
+ * A stored voice's sha256 is part of the API, so the arithmetic must not drift: samples and kernels
+ * are float32 (`Math.fround`), sums are float64, rounding is `Math.round`.
  */
 import { Result } from "effect"
 import { MAX_SECONDS, MAX_UPLOAD_BYTES, MIN_SECONDS, SAMPLE_RATE_HZ, VoiceError, voiceError } from "./error.ts"
@@ -183,10 +182,7 @@ const resampleMono = (input: Float32Array, inputRate: number, outputRate: number
   return output
 }
 
-/**
- * JavaScript's `toFixed(1)` (Go's ToFixed1, which reproduces it for non-negative finite values):
- * the exact decimal value, ties toward the larger number.
- */
+/** JavaScript's `toFixed(1)` for non-negative finite values: */
 export const toFixed1 = (x: number): string => x.toFixed(1)
 
 const encodePCM16WAV = (samples: Float32Array, sampleRate: number): Uint8Array => {

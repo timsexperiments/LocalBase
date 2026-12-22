@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** internal/install: identity_test.go (one hash per download, and the record after publishing). */
+/** One hash per download, and the checksum record after publishing. */
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
 import * as fs from "node:fs"
@@ -21,7 +21,7 @@ const verified = async (path: string, dir: string, hash?: Hash) => {
 }
 
 // One hash for a download, and none for the verify that starts a video runtime.
-test("TestNoSecondHashAfterPublish", async () => {
+test("a download is hashed once", async () => {
   const srv = artifactServer({ "m.bin": modelBytes })
   const dir = tempDir()
   const { counter, hash } = countHashes()
@@ -33,7 +33,7 @@ test("TestNoSecondHashAfterPublish", async () => {
 })
 
 // A complete partial left by an earlier run publishes the same way.
-test("TestNoSecondHashForACompletePartial", async () => {
+test("a complete partial is hashed once", async () => {
   const srv = artifactServer({ "m.bin": modelBytes })
   const dir = tempDir()
   fs.writeFileSync(join(dir, "m.bin.partial"), modelBytes, { mode: 0o600 })
@@ -45,12 +45,12 @@ test("TestNoSecondHashForACompletePartial", async () => {
 
 // The check stays as strict: a rewrite in place that keeps the size, inode and mtime is still
 // caught, because ctime is still in the identity.
-test("TestRewriteInPlaceIsStillCaught", async () => {
+test("a rewrite that keeps size, inode and mtime is still caught", async () => {
   const srv = artifactServer({ "m.bin": modelBytes })
   const dir = tempDir()
   expect(await installTo(dir, specWith(srv.url, artifactOf("m.bin", modelBytes)))).toBeUndefined()
   const path = join(dir, "m.bin")
-  // A whole second, which utimes can set exactly (Go's Chtimes keeps nanoseconds; JS's can't), and a
+  // A whole second, which utimes can set exactly, and a
   // verify that records the file with it.
   const second = new Date(Math.floor(Date.now() / 1000) * 1000 - 60_000)
   fs.utimesSync(path, second, second)
@@ -71,7 +71,7 @@ test("TestRewriteInPlaceIsStillCaught", async () => {
 
 // Whatever goes wrong between the rename and the record costs one extra hash, not a failed install,
 // and never records a file that was not the one hashed.
-describe("TestPublishWindowDegradesToOneHash", () => {
+describe("a failure between the rename and the record costs one extra hash", () => {
   const a = artifactOf("m.bin", modelBytes)
   test("the file changed in the window", async () => {
     const srv = artifactServer({ "m.bin": modelBytes })
@@ -117,38 +117,32 @@ describe("TestPublishWindowDegradesToOneHash", () => {
   })
 })
 
-// The cache is the file the Go and TS builds read: Go's MarshalIndent, version 1, the identity's
-// fields in Go's order.
-test("the checksum cache is written as Go writes it", async () => {
+test("the checksum cache records each file's identity, and a malformed one is ignored", async () => {
   const srv = artifactServer({ "m.bin": modelBytes })
   const dir = tempDir()
   expect(await installTo(dir, specWith(srv.url, artifactOf("m.bin", modelBytes)))).toBeUndefined()
   const text = fs.readFileSync(join(dir, ".checksums.json"), "utf8")
   const st = fs.statSync(join(dir, "m.bin"), { bigint: true })
   const ms = (ns: bigint) => Number(ns / 1_000_000_000n) * 1e3 + Number(ns % 1_000_000_000n) / 1e6
-  expect(text).toBe(
-    [
-      "{",
-      '  "version": 1,',
-      '  "entries": {',
-      '    "m.bin": {',
-      `      "authoritativeSha256": "${artifactOf("m.bin", modelBytes).sha256}",`,
-      `      "expectedSizeBytes": ${modelBytes.length},`,
-      '      "file": {',
-      `        "size": ${modelBytes.length},`,
-      `        "mtimeMs": ${ms(st.mtimeNs)},`,
-      `        "ctimeMs": ${ms(st.ctimeNs)},`,
-      `        "dev": ${st.dev},`,
-      `        "ino": ${st.ino}`,
-      "      }",
-      "    }",
-      "  }",
-      "}"
-    ].join("\n")
-  )
+  expect(JSON.parse(text)).toEqual({
+    version: 1,
+    entries: {
+      "m.bin": {
+        authoritativeSha256: artifactOf("m.bin", modelBytes).sha256,
+        expectedSizeBytes: modelBytes.length,
+        file: {
+          size: modelBytes.length,
+          mtimeMs: ms(st.mtimeNs),
+          ctimeMs: ms(st.ctimeNs),
+          dev: Number(st.dev),
+          ino: Number(st.ino)
+        }
+      }
+    }
+  })
   expect(fs.statSync(join(dir, ".checksums.json")).mode & 0o777).toBe(0o600)
   expect(fs.statSync(join(dir, ".checksums.json.lock.db")).mode & 0o777).toBe(0o600)
-  // A cache Go would refuse (a field of the wrong type) is read as empty: the file is hashed again.
+  // A field of the wrong type makes the cache empty: the file is hashed again.
   fs.writeFileSync(join(dir, ".checksums.json"), text.replace(`"size": ${modelBytes.length}`, '"size": "x"'))
   expect(await verified(join(dir, "m.bin"), dir)).toBe("sha256")
 })

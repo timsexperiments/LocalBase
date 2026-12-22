@@ -55,9 +55,9 @@ These are individual smoke tests. Retries, concurrent work, different context li
 
 - The [Vercel AI SDK](../AI-SDK.md) completed the 9B deduplication task over stateless Responses with `generateText`, `store: false`, read and write functions and a four-step limit. The result passed all six checks. It issued the same write twice before stopping. Make writes idempotent and bound the number of steps.
 
-## Codex CLI preview
+## Codex CLI
 
-Use the Effect gateway with a tool-capable text model. Set `LOCALBASE_API_KEY` to a scoped chat key in your shell. From a disposable project, try a separate Codex home so the generated configuration cannot replace your regular provider settings.
+Use a tool-capable text model. Set `LOCALBASE_API_KEY` to a scoped chat key in your shell. From a disposable project, try a separate Codex home so the generated configuration cannot replace your regular provider settings.
 
 ```sh
 (

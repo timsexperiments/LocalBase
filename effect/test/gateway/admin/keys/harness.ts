@@ -1,11 +1,8 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * A keys Handler alone, with a real root and store (internal/gateway/admin/keys/harness_test.go), and
- * the fixtures of the gateway tests that exercise its routes (gatewaytest, key_authority_test.go).
- *
- * A request's caller is its bearer key, resolved as the gateway resolves one; a request naming a
- * principal (`as`) is that principal, as the Go tests' `s.Call`; any other request is the host.
+ * A keys Handler alone, with a real root and store. A request sent as a principal (`as`) is that
+ * principal; any other request is the host.
  */
 import { Deferred, Effect } from "effect"
 import { HttpServerRequest, HttpServerResponse } from "effect/http"
@@ -13,7 +10,7 @@ import { join } from "node:path"
 import { ANONYMOUS, PERMISSIONS, type Principal, Resolver } from "../../../../src/auth/auth.ts"
 import type { Browser } from "../../../../src/auth/browser.ts"
 import { Handler, type LLMConfig } from "../../../../src/gateway/admin/keys/keys.ts"
-import { withChangeNote } from "../../../../src/gateway/httpx/unchanged.ts"
+import { withChangeNote } from "../../../../src/shared/unchanged.ts"
 import type { Store } from "../../../../src/store/handle.ts"
 import { type APIKey, createAPIKey } from "../../../../src/store/keys.ts"
 import { close, open, run, tempDir } from "../../../store/helpers.ts"
@@ -52,7 +49,7 @@ export interface Harness {
   readonly root: string
   /** POST body to path as a bearer secret, or as the host when secret is "". */
   post(secret: string, path: string, body: string): Promise<Answer>
-  /** A request as a principal, as the Go tests' s.Call. */
+  /** A request as a principal. */
   call(p: Principal, method: string, path: string, body?: string): Promise<Answer>
   /** A raw request (headers and all), as the host unless it carries a bearer key. */
   send(req: Request): Promise<Answer>
@@ -138,7 +135,7 @@ export const newHarness = async (o: HarnessOptions = {}): Promise<Harness> => {
         arrived++
         if (arrived >= 2) yield* Deferred.succeed(release, undefined)
         const met = yield* Deferred.await(release).pipe(Effect.timeoutOption("200 millis"))
-        // Nobody else came: as in Go, the next one waits again.
+        // Nobody else came, so the next one waits again.
         if (met._tag === "None") arrived--
       })
     },

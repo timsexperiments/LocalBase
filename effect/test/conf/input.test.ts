@@ -1,9 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * internal/conf: input.go, overrides.go and conf.go's row rules and public shape. Go covers these
- * through cmd/localbase's configure tests; these check the same rules directly.
- */
+/** Command-line input, override files, row rules and the public shape. */
 import { describe, expect, test } from "bun:test"
 import { Result } from "effect"
 import { builtInCatalog } from "../../src/catalog/catalog.ts"
@@ -71,7 +68,7 @@ describe("parseOverrides", () => {
   })
 
   test.each([
-    ["port = 2273.0", "port: must be an integer from 1 to 65535"],
+    ["port = 2273.5", "port: must be an integer from 1 to 65535"],
     ["port = 0", "port: must be an integer from 1 to 65535"],
     ["otelSampleRatio = 101", "otelSampleRatio: must be an integer from 0 to 100"],
     ["host = 1", "host: Invalid input: expected string"],
@@ -238,7 +235,7 @@ describe("row rules", () => {
   })
 })
 
-test("publicConfig: Go's key order, secrets left out", () => {
+test("publicConfig: key order, secrets left out", () => {
   const c = base()
   c.hfToken = "secret"
   c.parallel = "2"

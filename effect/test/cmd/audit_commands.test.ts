@@ -1,15 +1,7 @@
-// SPDX-FileCopyrightText: TimsExperiments
-// SPDX-License-Identifier: AGPL-3.0-or-later
-// cmd/localbase: audit_test.go (TestEveryCommandIsClassified, the keys half of
-// TestAccessCommandsAreAudited, TestAnAuditRecordThatCannotBeWrittenIsMentioned without the access and
-// placement commands) and audit_rest_test.go's TestOtherCommandsAreAudited for this unit's commands.
-// The access, backends, auth-profiles, models import/backend/delete/feed/placement and upgrade steps are
-// those units'.
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
 import {
   chmodSync,
-  existsSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -27,11 +19,11 @@ import { writeMoEGGUF } from "../placement/placementtest.ts"
 import type { Command } from "../../src/cli/cli.ts"
 import { app } from "../../src/cmd/app.ts"
 import * as Store from "../../src/store/store.ts"
-import { configuredRoot, run, runApp, sandbox } from "./harness.ts"
+import { auditLog, cliOn, configuredRoot, onStore, run, runApp, sandbox } from "./harness.ts"
 
 const box = sandbox()
 
-/** auditClasses: what each command is, for the audit log (Go's table, every unit's commands). */
+/** What each command is, for the audit log. */
 const auditClasses: Record<string, string> = {
   "keys list": "read",
   "keys create": "audited",
@@ -43,8 +35,6 @@ const auditClasses: Record<string, string> = {
   "access oidc add": "audited",
   "access oidc list": "read",
   "access oidc remove": "audited",
-  "access github list": "read",
-  "access github remove": "audited-same-code",
   "access magic-link add": "audited",
   "access magic-link list": "read",
   "access magic-link remove": "audited",
@@ -131,30 +121,6 @@ const auditClasses: Record<string, string> = {
   "access sessions revoke": "audited-elsewhere"
 }
 
-/** The cmd-ops unit's commands, whose audit steps are in the cmd-ops describe blocks below. */
-const OTHER_UNITS = [
-  "access",
-  "backends",
-  "auth-profiles",
-  "connect",
-  "backup",
-  "restore",
-  "upgrade",
-  "diagnostics",
-  "models search",
-  "models inspect",
-  "models export",
-  "models feed",
-  "models backend",
-  "models placement",
-  "models delete",
-  "models import",
-  "models add",
-  "models add-definition",
-  "models remove-entry"
-]
-const otherUnits = (path: string) => OTHER_UNITS.some((p) => path === p || path.startsWith(p + " "))
-
 const leafCommands = (prefix: string, c: Command<unknown>): Array<string> => [
   ...((c.sub ?? []).length === 0 || c.run !== undefined ? [prefix] : []),
   ...(c.sub ?? []).flatMap((s) => leafCommands(`${prefix} ${s.name}`, s))
@@ -170,50 +136,37 @@ interface AuditLine {
   readonly purpose: string
 }
 
-/** auditLines: the root's audit log, read the way a person would. */
+/** The root's audit records. They hold ids and permission names only. */
 const auditLines = (rootDir: string): Array<AuditLine> => {
-  const file = join(rootDir, "logs", "audit.jsonl")
-  if (!existsSync(file)) return []
-  return readFileSync(file, "utf8")
-    .split("\n")
-    .filter((l) => l !== "")
-    .map((l) => {
-      const ev = JSON.parse(l) as { eventName: string; attributes?: Record<string, unknown> } // an audit record
-      const a = ev.attributes ?? {}
-      // Ids and permission names only: anything else needs a reason to be here.
-      for (const k of Object.keys(a)) {
-        expect([
-          "action",
-          "actor_kind",
-          "actor_id",
-          "target_kind",
-          "target_id",
-          "backend_id",
-          "scopes",
-          "count",
-          "purpose",
-          "setting",
-          "value"
-        ]).toContain(k)
-      }
-      const get = (k: string) => (typeof a[k] === "string" ? a[k] : "")
-      return {
-        event: ev.eventName,
-        action: get("action"),
-        actorKind: get("actor_kind"),
-        targetKind: get("target_kind"),
-        targetId: get("target_id"),
-        scopes: get("scopes"),
-        purpose: get("purpose")
-      }
-    })
-}
-
-/** run: one command with --json, its data; it must succeed. */
-const runJSON = async (root: string, ...args: Array<string>): Promise<Record<string, unknown>> => {
-  const r = await runApp(["--root", root, "--json", ...args])
-  if (r.code !== 0) throw new Error(`${args.join(" ")}: ${r.code} ${r.out}`)
-  return (JSON.parse(r.stdout.split("\n")[0] ?? "") as { data: Record<string, unknown> }).data // the envelope
+  return auditLog(rootDir).map((ev) => {
+    const a = ev.attributes
+    // Ids and permission names only: anything else needs a reason to be here.
+    for (const k of Object.keys(a)) {
+      expect([
+        "action",
+        "actor_kind",
+        "actor_id",
+        "target_kind",
+        "target_id",
+        "backend_id",
+        "scopes",
+        "count",
+        "purpose",
+        "setting",
+        "value"
+      ]).toContain(k)
+    }
+    const get = (k: string) => (typeof a[k] === "string" ? a[k] : "")
+    return {
+      event: ev.eventName,
+      action: get("action"),
+      actorKind: get("actor_kind"),
+      targetKind: get("target_kind"),
+      targetId: get("target_id"),
+      scopes: get("scopes"),
+      purpose: get("purpose")
+    }
+  })
 }
 
 /** Nothing a person would mind being in a log is in any of the root's logs. */
@@ -228,7 +181,7 @@ const expectNoSecrets = (root: string, secrets: Record<string, string>) => {
   }
 }
 
-/** changedConfig: the root's configuration as config show prints it, with ctxSize changed. */
+/** the root's configuration as config show prints it, with ctxSize changed. */
 const changedConfig = async (root: string, dir: string): Promise<string> => {
   const r = await runApp(["--root", root, "config", "show"])
   if (r.code !== 0) throw new Error(r.out)
@@ -247,7 +200,7 @@ const changedConfig = async (root: string, dir: string): Promise<string> => {
   return p
 }
 
-/** voiceClip: five seconds of quiet speech-rate noise, a recording a voice can be made from. */
+/** five seconds of quiet speech-rate noise, a recording a voice can be made from. */
 const voiceClip = (): Uint8Array => {
   const rate = 24000
   const data = 5 * rate * 2
@@ -272,8 +225,87 @@ const voiceClip = (): Uint8Array => {
   return b
 }
 
-describe("audit_test.go", () => {
-  test("TestEveryCommandIsClassified", () => {
+interface Step {
+  readonly command: string
+  readonly args: () => Array<string> | Promise<Array<string>>
+  /** "access" stands for audit.access-changed; a name starting "audit." is taken whole. */
+  readonly event: string
+  readonly action: string
+  readonly kind: string
+  /** The exact target id; any non-empty one when omitted. */
+  readonly target?: () => string
+  readonly after?: (data: Record<string, unknown>) => void | Promise<void>
+}
+
+const step = (
+  command: string,
+  args: Step["args"],
+  event: string,
+  action: string,
+  kind: string,
+  target?: string | (() => string),
+  after?: Step["after"]
+): Step => ({
+  command,
+  args,
+  event,
+  action,
+  kind,
+  ...(target === undefined ? {} : { target: typeof target === "string" ? () => target : target }),
+  ...(after === undefined ? {} : { after })
+})
+
+const driven = new Set<string>()
+
+/** Runs each step and expects exactly one record from it, saying what the step says. */
+const expectAudited = async (root: string, steps: ReadonlyArray<Step>) => {
+  for (const s of steps) {
+    const { command, event, action, kind } = s
+    driven.add(command)
+    const before = auditLines(root).length
+    const data = await cliOn(root).json(...(await s.args()))
+    await s.after?.(data)
+    expect(data["auditWritten"]).toBeUndefined()
+    const added = auditLines(root).slice(before)
+    const got = added[0]
+    expect({
+      command,
+      added: added.length,
+      event: got?.event,
+      action: got?.action,
+      actor: got?.actorKind,
+      kind: got?.targetKind
+    }).toEqual({
+      command,
+      added: 1,
+      event: event.startsWith("audit.") ? event : `audit.${event}-changed`,
+      action,
+      actor: "cli",
+      kind
+    })
+    if (s.target === undefined) expect(got?.targetId).not.toBe("")
+    else expect({ command, id: got?.targetId }).toEqual({ command, id: s.target() })
+  }
+}
+
+/** A new root in a directory of its own, and a writer of private files beside it. */
+const scratchRoot = async () => {
+  const tmp = box.path("tmp")
+  mkdirSync(tmp, { recursive: true })
+  const root = await configuredRoot(join(realpathSync(tmp), "root"))
+  const write = (name: string, content: Uint8Array | string) => {
+    const path = join(tmp, name)
+    writeFileSync(path, content, { mode: 0o600 })
+    return path
+  }
+  return { tmp, root, write }
+}
+
+const onRoot = <A, E>(root: string, f: (st: Store.Store) => Effect.Effect<A, E>) =>
+  onStore(join(root, "local-base.db"), f)
+
+describe("audit", () => {
+  test("every command is classified", () => {
     const seen = new Set<string>()
     for (const c of app().root.sub ?? []) {
       for (const path of leafCommands(c.name, c)) {
@@ -286,74 +318,43 @@ describe("audit_test.go", () => {
     }
   })
 
-  // Each keys command writes one line saying so, in the words the route for the same change uses, and
-  // nothing that logs a secret.
-  test("TestAccessCommandsAreAudited (keys)", async () => {
+  test("keys commands are audited", async () => {
     const root = await configuredRoot(box.path())
     const secrets: Record<string, string> = {}
     let keyId = ""
-    const steps: ReadonlyArray<{
-      readonly command: string
-      readonly args: () => Array<string>
-      readonly action: string
-      readonly after?: (d: Record<string, unknown>) => void
-      readonly known: boolean
-    }> = [
-      {
-        command: "keys create",
-        args: () => ["keys", "create", "--name", "k", "--scopes", "models:read"],
-        action: "create",
-        known: false,
-        after: (d) => {
-          keyId = String((d["key"] as Record<string, unknown>)["id"]) // keys create's JSON
+    const id = () => keyId
+    const key = (
+      name: string,
+      args: () => Array<string>,
+      action: string,
+      target?: () => string,
+      after?: Step["after"]
+    ) => step(name, args, "audit.api-key-changed", action, "api-key", target, after)
+    await expectAudited(root, [
+      key(
+        "keys create",
+        () => ["keys", "create", "--name", "k", "--scopes", "models:read"],
+        "create",
+        undefined,
+        (d) => {
+          keyId = String((d["key"] as Record<string, unknown>)["id"])
           secrets["a new key"] = String(d["secret"])
         }
-      },
-      {
-        command: "keys scopes",
-        args: () => ["keys", "scopes", keyId, "--scopes", "models:read,inference:chat"],
-        action: "set-scopes",
-        known: true
-      },
-      {
-        command: "keys rotate",
-        args: () => ["keys", "rotate", keyId],
-        action: "rotate",
-        known: true,
-        after: (d) => void (secrets["a rotated key's new secret"] = String(d["secret"]))
-      },
-      { command: "keys revoke", args: () => ["keys", "revoke", keyId], action: "revoke", known: true }
-    ]
-    const ran = new Set<string>()
-    for (const s of steps) {
-      const before = auditLines(root).length
-      const data = await runJSON(root, ...s.args())
-      s.after?.(data)
-      ran.add(s.command)
-      expect(data["auditWritten"]).toBeUndefined()
-      const lines = auditLines(root)
-      expect({ command: s.command, added: lines.length - before }).toEqual({ command: s.command, added: 1 })
-      const got = lines[lines.length - 1]
-      expect({
-        command: s.command,
-        event: got?.event,
-        action: got?.action,
-        actor: got?.actorKind,
-        kind: got?.targetKind
-      }).toEqual({
-        command: s.command,
-        event: "audit.api-key-changed",
-        action: s.action,
-        actor: "cli",
-        kind: "api-key"
-      })
-      if (s.known) expect(got?.targetId).toBe(keyId)
-      else expect(got?.targetId).not.toBe("")
-      expect(got?.scopes).not.toBe("")
-    }
-    for (const [command, cls] of Object.entries(auditClasses)) {
-      if (cls === "audited" && command.startsWith("keys")) expect(ran.has(command)).toBe(true)
-    }
+      ),
+      key("keys scopes", () => ["keys", "scopes", keyId, "--scopes", "models:read,inference:chat"], "set-scopes", id),
+      key(
+        "keys rotate",
+        () => ["keys", "rotate", keyId],
+        "rotate",
+        id,
+        (d) => {
+          secrets["a rotated secret"] = String(d["secret"])
+        }
+      ),
+      key("keys revoke", () => ["keys", "revoke", keyId], "revoke", id)
+    ])
+    for (const line of auditLines(root).filter((l) => l.event === "audit.api-key-changed"))
+      expect(line.scopes).not.toBe("")
     expectNoSecrets(root, secrets)
   })
 
@@ -376,7 +377,7 @@ describe("audit_test.go", () => {
         mkdirSync(join(root, "logs", "audit.jsonl"), { mode: 0o700 })
       }
     ]
-  ] as const)("TestAnAuditRecordThatCannotBeWrittenIsMentioned: %s", async (_name, cls, breakIt) => {
+  ] as const)("an audit record that cannot be written is mentioned: %s", async (_name, cls, breakIt) => {
     const tmp = box.path("tmp")
     mkdirSync(tmp, { recursive: true })
     const root = await configuredRoot(join(realpathSync(tmp), "root"))
@@ -399,64 +400,46 @@ describe("audit_test.go", () => {
       })
     }
   })
-})
 
-describe("audit_rest_test.go", () => {
-  // The commands that change settings, models and voices write one line each, in the words their routes
-  // use, with nothing a person would mind in a log.
-  test("TestOtherCommandsAreAudited", async () => {
-    const tmp = box.path("tmp")
-    mkdirSync(tmp, { recursive: true })
-    const root = await configuredRoot(join(tmp, "root"))
-    const secrets: Record<string, string> = {}
-    const write = (name: string, b: Uint8Array | string) => {
-      const p = join(tmp, name)
-      writeFileSync(p, b, { mode: 0o600 })
-      return p
-    }
+  test("settings, voices and reset are audited", async () => {
+    const { tmp, root, write } = await scratchRoot()
     const model = "qwen3.5-4b-q4_k_m"
     let voiceId = ""
-    const shown = new Set<string>()
-    const steps: ReadonlyArray<readonly [string, () => Promise<Array<string>>, string, string, string, string]> = [
-      [
+    await expectAudited(root, [
+      step(
         "configure",
-        async () => ["configure", "--defaults", "--no-create-key"],
+        () => ["configure", "--defaults", "--no-create-key"],
         "config",
         "configure",
         "configuration",
         ""
-      ],
-      ["speech marking", async () => ["speech", "marking", "off"], "speech", "off", "setting", "speech-marking"],
-      ["usage retention", async () => ["usage", "retention", "7"], "usage", "set-retention", "usage", ""],
-      ["usage recording", async () => ["usage", "recording", "off"], "usage", "set-recording", "usage", ""],
-      ["usage clear", async () => ["usage", "clear", "--yes"], "usage", "clear", "usage", ""],
-      [
+      ),
+      step("speech marking", () => ["speech", "marking", "off"], "speech", "off", "setting", "speech-marking"),
+      step("usage retention", () => ["usage", "retention", "7"], "usage", "set-retention", "usage", ""),
+      step("usage recording", () => ["usage", "recording", "off"], "usage", "set-recording", "usage", ""),
+      step("usage clear", () => ["usage", "clear", "--yes"], "usage", "clear", "usage", ""),
+      step(
         "voices add",
-        async () => ["voices", "add", write("voice.wav", voiceClip()), "--name", "PLANTED voice name", "--consent"],
+        () => ["voices", "add", write("voice.wav", voiceClip()), "--name", "PLANTED voice name", "--consent"],
         "voices",
         "create",
         "voice",
-        "*"
-      ],
-      ["voices remove", async () => ["voices", "remove", voiceId], "voices", "delete", "voice", "*"],
-      [
+        undefined,
+        () => void (voiceId = auditLines(root).at(-1)?.targetId ?? "")
+      ),
+      step("voices remove", () => ["voices", "remove", voiceId], "voices", "delete", "voice"),
+      step(
         "models forget-peaks",
         async () => {
           // A peak to forget, as a load would have recorded it.
-          await run(
-            Effect.scoped(
-              Effect.flatMap(
-                Effect.acquireRelease(Store.open(join(root, "local-base.db")), (s) => Effect.ignore(s.close)),
-                (st) =>
-                  st.recordObservedPeak({
-                    modelId: model,
-                    artifactSha256: "a".repeat(64),
-                    launchShape: "default",
-                    peakBytes: 2 ** 30,
-                    method: "footprint"
-                  })
-              )
-            )
+          await onRoot(root, (st) =>
+            st.recordObservedPeak({
+              modelId: model,
+              artifactSha256: "a".repeat(64),
+              launchShape: "default",
+              peakBytes: 2 ** 30,
+              method: "footprint"
+            })
           )
           return ["models", "forget-peaks", model]
         },
@@ -464,84 +447,33 @@ describe("audit_rest_test.go", () => {
         "forget-peaks",
         "model",
         model
-      ],
-      [
+      ),
+      step(
         "config apply",
         async () => ["config", "apply", "--file", await changedConfig(root, tmp), "--restart", "never"],
         "config",
         "apply",
         "configuration",
         ""
-      ],
-      ["reset", async () => ["reset", "--yes"], "config", "reset", "configuration", ""]
-    ]
-    for (const [command, args, event, action, kind, id] of steps) {
-      shown.add(command)
-      expect(auditClasses[command]).toBe("audited")
-      const before = auditLines(root).length
-      const data = await runJSON(root, ...(await args()))
-      expect(data["auditWritten"]).toBeUndefined()
-      const lines = auditLines(root)
-      expect({ command, added: lines.length - before }).toEqual({ command, added: 1 })
-      const got = lines[before]
-      if (command === "voices add") voiceId = got?.targetId ?? ""
-      expect({ command, event: got?.event, action: got?.action, actor: got?.actorKind, kind: got?.targetKind }).toEqual(
-        {
-          command,
-          event: `audit.${event}-changed`,
-          action,
-          actor: "cli",
-          kind
-        }
-      )
-      if (id === "*") expect(got?.targetId).not.toBe("")
-      else expect(got?.targetId).toBe(id)
-    }
-
-    // A first key is a key made, and says what for.
-    {
-      const before = auditLines(root).length
-      const data = await runJSON(root, "configure", "--create-key")
-      secrets["configure's key"] = String((data["createdKey"] as Record<string, unknown>)["secret"]) // configure's JSON
-      const lines = auditLines(root).slice(before)
-      expect(lines.length).toBe(2)
-      expect(lines.some((l) => l.event === "audit.config-changed")).toBe(true)
-      expect(
-        lines.some(
-          (l) =>
-            l.event === "audit.api-key-changed" && l.action === "create" && l.purpose === "initial" && l.targetId !== ""
-        )
-      ).toBe(true)
-    }
-
-    // Everything of this unit's classified as audited is shown, here or for keys.
-    for (const [command, cls] of Object.entries(auditClasses)) {
-      if (cls !== "audited" || command.startsWith("keys") || otherUnits(command)) continue
-      expect({ command, shown: shown.has(command) }).toEqual({ command, shown: true })
-    }
-    secrets["a voice's name"] = "PLANTED voice name"
-    expectNoSecrets(root, secrets)
+      ),
+      step("reset", () => ["reset", "--yes"], "config", "reset", "configuration", "")
+    ])
+    expectNoSecrets(root, { "a voice's name": "PLANTED voice name" })
   })
-})
 
-/** Go's forgetBindingIssuers: the root forgets which issuer its bindings were made for. */
-const forgetBindingIssuers = (dir: string) =>
-  run(
-    Effect.scoped(
-      Effect.flatMap(
-        Effect.acquireRelease(Store.open(join(dir, "local-base.db")), (s) => Effect.ignore(s.close)),
-        (st) => st.sql`DELETE FROM go_binding_issuers`
-      )
-    )
-  )
+  test("a first key from configure is audited as one", async () => {
+    const root = await configuredRoot(box.path())
+    const data = await cliOn(root).json("configure", "--create-key")
+    const added = auditLines(root).slice(-2)
+    expect(added.map((l) => [l.event, l.action, l.purpose])).toEqual([
+      ["audit.config-changed", "configure", ""],
+      ["audit.api-key-changed", "create", "initial"]
+    ])
+    expectNoSecrets(root, { "configure's key": String((data["createdKey"] as Record<string, unknown>)["secret"]) })
+  })
 
-describe("audit_test.go (cmd-ops)", () => {
-  // Each access command writes one line saying so, in the words the route for the same change uses, and
-  // nothing that logs a secret.
-  test("TestAccessCommandsAreAudited (access)", async () => {
-    const tmp = box.path("tmp")
-    mkdirSync(tmp, { recursive: true })
-    const root = await configuredRoot(join(tmp, "root"))
+  test("access commands are audited", async () => {
+    const { root, write } = await scratchRoot()
     const clientSecret = "PLANTED_oidc_client_secret_5c1f0a77e2"
     const smtpPassword = "PLANTED_smtp_password_91ae44d07b"
     const email = "planted-person@example.com"
@@ -550,230 +482,151 @@ describe("audit_test.go (cmd-ops)", () => {
     const issuer = "https://identity.example"
     process.env["AUDIT_TEST_CLIENT_SECRET"] = clientSecret
     process.env["AUDIT_TEST_SMTP_PASSWORD"] = smtpPassword
-    const policyFile = join(tmp, "policy.json")
-    const secrets: Record<string, string> = { "OIDC client secret": clientSecret, "SMTP password": smtpPassword }
     let userId = ""
-    const steps: ReadonlyArray<{
-      readonly command: string
-      readonly args: () => Promise<Array<string>>
-      readonly action: string
-      readonly kind: string
-      readonly target?: () => string
-      readonly after?: (d: Record<string, unknown>) => void
-    }> = [
-      {
-        command: "access cloudflare",
-        args: async () => [
-          "access",
-          "cloudflare",
-          "--team-domain",
-          "team.cloudflareaccess.com",
-          "--audience",
-          "planted-audience",
-          "--origin",
-          origin
-        ],
-        action: "configure-cloudflare",
-        kind: "provider",
-        target: () => "browser-access"
-      },
-      {
-        command: "access disable",
-        args: async () => ["access", "disable"],
-        action: "disable",
-        kind: "provider",
-        target: () => "browser-access"
-      },
-      {
-        command: "access oidc add",
-        args: async () => [
-          "access",
-          "oidc",
-          "add",
-          "--id",
-          "idp",
-          "--name",
-          "Provider",
-          "--issuer",
-          issuer,
-          "--client-id",
-          "client",
-          "--client-secret-env",
-          "AUDIT_TEST_CLIENT_SECRET",
-          "--origin",
-          origin
-        ],
-        action: "upsert-oidc",
-        kind: "registration",
-        target: () => "idp"
-      },
-      {
-        command: "access email configure",
-        args: async () => [
-          "access",
-          "email",
-          "configure",
-          "--host",
-          "smtp.example",
-          "--port",
-          "587",
-          "--security",
-          "starttls",
-          "--username",
-          "user",
-          "--password-env",
-          "AUDIT_TEST_SMTP_PASSWORD",
-          "--from",
-          "sender@example.com"
-        ],
-        action: "configure-email-delivery",
-        kind: "email-delivery",
-        target: () => "smtp"
-      },
-      {
-        command: "access magic-link add",
-        args: async () => ["access", "magic-link", "add", "--id", "email", "--name", "Email", "--origin", origin],
-        action: "upsert-magic-link",
-        kind: "registration",
-        target: () => "email"
-      },
-      {
-        command: "access magic-link remove",
-        args: async () => ["access", "magic-link", "remove", "email"],
-        action: "remove-registration",
-        kind: "registration",
-        target: () => "email"
-      },
-      {
-        command: "access policy starter",
-        args: async () => ["access", "policy", "starter", "--email", email, "--issuer", issuer],
-        action: "apply-policy",
-        kind: "policy"
-      },
-      {
-        command: "access users invite",
-        args: async () => ["access", "users", "invite", "--email", invited, "--roles", "admin", "--issuer", issuer],
-        action: "invite-user",
-        kind: "user",
-        after: (d) => void (userId = String((d["user"] as Record<string, unknown>)["id"])) // invite's JSON
-      },
-      {
-        command: "access users roles",
-        args: async () => ["access", "users", "roles", "--email", invited, "--roles", ""],
-        action: "replace-user-roles",
-        kind: "user",
-        target: () => userId
-      },
-      {
-        command: "access users disable",
-        args: async () => ["access", "users", "disable", "--email", invited],
-        action: "disable-user",
-        kind: "user",
-        target: () => userId
-      },
-      {
-        command: "access users enable",
-        args: async () => ["access", "users", "enable", "--email", invited],
-        action: "enable-user",
-        kind: "user",
-        target: () => userId
-      },
-      {
-        command: "access users remove",
-        args: async () => ["access", "users", "remove", "--email", invited],
-        action: "remove-user",
-        kind: "user",
-        target: () => userId
-      },
-      {
-        command: "access policy clear",
-        args: async () => ["access", "policy", "clear"],
-        action: "clear-policy",
-        kind: "policy",
-        target: () => ""
-      },
-      {
-        command: "access policy apply",
-        args: async () => {
-          writeFileSync(policyFile, JSON.stringify(starterPolicy(email, issuer)), { mode: 0o600 })
-          return ["access", "policy", "apply", "--file", policyFile]
-        },
-        action: "apply-policy",
-        kind: "policy"
-      },
-      {
-        command: "access bindings adopt",
-        args: async () => {
-          await forgetBindingIssuers(root)
-          return ["access", "bindings", "adopt", "--issuer", issuer]
-        },
-        action: "adopt-binding-issuer",
-        kind: "issuer",
-        target: () => issuer
-      },
-      {
-        command: "access email disable",
-        args: async () => ["access", "email", "disable"],
-        action: "disable-email-delivery",
-        kind: "email-delivery",
-        target: () => "smtp"
-      },
-      {
-        command: "access oidc remove",
-        args: async () => ["access", "oidc", "remove", "idp"],
-        action: "remove-registration",
-        kind: "registration",
-        target: () => "idp"
-      }
-    ]
-    const ran = new Set<string>()
+    const access = (
+      command: string,
+      args: Array<string> | (() => Promise<Array<string>> | Array<string>),
+      action: string,
+      kind: string,
+      target?: string | (() => string),
+      after?: Step["after"]
+    ) =>
+      step(`access ${command}`, typeof args === "function" ? args : () => args, "access", action, kind, target, after)
+    const run = (...args: Array<string>) => ["access", ...args]
+    const user = () => userId
+    const onUser = (command: string, action: string, ...more: Array<string>) =>
+      access(`users ${command}`, run("users", command, "--email", invited, ...more), action, "user", user)
     try {
-      for (const s of steps) {
-        const before = auditLines(root).length
-        const data = await runJSON(root, ...(await s.args()))
-        s.after?.(data)
-        ran.add(s.command)
-        expect(data["auditWritten"]).toBeUndefined()
-        const lines = auditLines(root)
-        expect({ command: s.command, added: lines.length - before }).toEqual({ command: s.command, added: 1 })
-        const got = lines[lines.length - 1]
-        expect({
-          command: s.command,
-          event: got?.event,
-          action: got?.action,
-          actor: got?.actorKind,
-          kind: got?.targetKind
-        }).toEqual({ command: s.command, event: "audit.access-changed", action: s.action, actor: "cli", kind: s.kind })
-        if (s.target !== undefined)
-          expect({ command: s.command, id: got?.targetId }).toEqual({ command: s.command, id: s.target() })
-        else expect(got?.targetId).not.toBe("")
-      }
+      await expectAudited(root, [
+        access(
+          "cloudflare",
+          run(
+            "cloudflare",
+            "--team-domain",
+            "team.cloudflareaccess.com",
+            "--audience",
+            "planted-audience",
+            "--origin",
+            origin
+          ),
+          "configure-cloudflare",
+          "provider",
+          "browser-access"
+        ),
+        access("disable", run("disable"), "disable", "provider", "browser-access"),
+        access(
+          "oidc add",
+          run(
+            "oidc",
+            "add",
+            "--id",
+            "idp",
+            "--name",
+            "Provider",
+            "--issuer",
+            issuer,
+            "--client-id",
+            "client",
+            "--client-secret-env",
+            "AUDIT_TEST_CLIENT_SECRET",
+            "--origin",
+            origin
+          ),
+          "upsert-oidc",
+          "registration",
+          "idp"
+        ),
+        access(
+          "email configure",
+          run(
+            "email",
+            "configure",
+            "--host",
+            "smtp.example",
+            "--port",
+            "587",
+            "--security",
+            "starttls",
+            "--username",
+            "user",
+            "--password-env",
+            "AUDIT_TEST_SMTP_PASSWORD",
+            "--from",
+            "sender@example.com"
+          ),
+          "configure-email-delivery",
+          "email-delivery",
+          "smtp"
+        ),
+        access(
+          "magic-link add",
+          run("magic-link", "add", "--id", "email", "--name", "Email", "--origin", origin),
+          "upsert-magic-link",
+          "registration",
+          "email"
+        ),
+        access(
+          "magic-link remove",
+          run("magic-link", "remove", "email"),
+          "remove-registration",
+          "registration",
+          "email"
+        ),
+        access(
+          "policy starter",
+          run("policy", "starter", "--email", email, "--issuer", issuer),
+          "apply-policy",
+          "policy"
+        ),
+        access(
+          "users invite",
+          run("users", "invite", "--email", invited, "--roles", "admin", "--issuer", issuer),
+          "invite-user",
+          "user",
+          undefined,
+          (d) => void (userId = String((d["user"] as Record<string, unknown>)["id"]))
+        ),
+        onUser("roles", "replace-user-roles", "--roles", ""),
+        onUser("disable", "disable-user"),
+        onUser("enable", "enable-user"),
+        onUser("remove", "remove-user"),
+        access("policy clear", run("policy", "clear"), "clear-policy", "policy", ""),
+        access(
+          "policy apply",
+          () => run("policy", "apply", "--file", write("policy.json", JSON.stringify(starterPolicy(email, issuer)))),
+          "apply-policy",
+          "policy"
+        ),
+        access(
+          "bindings adopt",
+          async () => {
+            // As a policy stored before its bindings named a provider.
+            await onRoot(root, (st) => st.sql`DELETE FROM binding_issuers`)
+            return run("bindings", "adopt", "--issuer", issuer)
+          },
+          "adopt-binding-issuer",
+          "issuer",
+          issuer
+        ),
+        access("email disable", run("email", "disable"), "disable-email-delivery", "email-delivery", "smtp"),
+        access("oidc remove", run("oidc", "remove", "idp"), "remove-registration", "registration", "idp")
+      ])
     } finally {
       delete process.env["AUDIT_TEST_CLIENT_SECRET"]
       delete process.env["AUDIT_TEST_SMTP_PASSWORD"]
     }
-    for (const [command, cls] of Object.entries(auditClasses)) {
-      if (cls === "audited" && command.startsWith("access"))
-        expect({ command, ran: ran.has(command) }).toEqual({ command, ran: true })
-    }
-    expectNoSecrets(root, { ...secrets, "an email address": email, "an invited address": invited })
+    expectNoSecrets(root, {
+      "OIDC client secret": clientSecret,
+      "SMTP password": smtpPassword,
+      "an email address": email,
+      "an invited address": invited
+    })
   }, 60_000)
-})
 
-describe("audit_rest_test.go (cmd-ops)", () => {
-  // The cmd-ops commands that change backends, imports, profiles, the feed and placement write one line
-  // each, in the words their routes use, with nothing a person would mind in a log.
-  test("TestOtherCommandsAreAudited (cmd-ops)", async () => {
-    const tmp = box.path("tmp")
-    mkdirSync(tmp, { recursive: true })
-    const root = await configuredRoot(join(tmp, "root"))
+  test("model, backend and profile commands are audited", async () => {
+    const { tmp, root, write } = await scratchRoot()
     const header = "PLANTED_auth_profile_header_value_77c1"
     process.env["AUDIT_TEST_HEADER"] = header
-    const write = (name: string, b: string) => {
-      const p = join(tmp, name)
-      writeFileSync(p, b, { mode: 0o600 })
-      return p
-    }
     const fake = write("fake-backend", "#!/bin/sh\nexit 1\n")
     chmodSync(fake, 0o700)
     const arch = process.arch === "arm64" ? "arm64" : "x64"
@@ -800,155 +653,117 @@ describe("audit_rest_test.go (cmd-ops)", () => {
     writeMoEGGUF(weights, 1 << 20)
     const model = "qwen3.5-4b-q4_k_m"
     let exported = ""
-    const shown = new Set<string>()
-    const steps: ReadonlyArray<readonly [string, () => Array<string>, string, string, string, string]> = [
-      ["models feed use", () => ["models", "feed", "use", "off"], "feed", "use", "feed", ""],
-      [
-        "backends add",
-        () => ["backends", "add", "--file", write("backend.json", definition)],
-        "audit.backend-registered",
-        "add",
-        "backend",
-        "audit-fake"
-      ],
-      [
-        "models import",
-        () => ["models", "import", weights, "--task", "chat", "--id", "audit-import", "--name", "Audit"],
-        "imports",
-        "import",
-        "model",
-        "audit-import"
-      ],
-      [
-        "models backend",
-        () => ["models", "backend", "audit-import", "--set", "audit-fake"],
-        "audit.model-backend-changed",
-        "set",
-        "model",
-        "audit-import"
-      ],
-      [
-        "models backend",
-        () => ["models", "backend", "audit-import", "--auto"],
-        "audit.model-backend-changed",
-        "reset",
-        "model",
-        "audit-import"
-      ],
-      [
-        "models delete",
-        () => ["models", "delete", "audit-import", "--yes"],
-        "imports",
-        "delete",
-        "model",
-        "audit-import"
-      ],
-      [
-        "models add-definition",
-        () => ["models", "add-definition", exported],
-        "imports",
-        "add-definition",
-        "model",
-        "audit-import"
-      ],
-      [
-        "backends remove",
-        () => ["backends", "remove", "audit-fake"],
-        "audit.backend-removed",
-        "remove",
-        "backend",
-        "audit-fake"
-      ],
-      [
-        "auth-profiles add",
-        () => [
+    const backend = (command: string, args: Array<string>, event: string, action: string) =>
+      step(command, () => args, event, action, "backend", "audit-fake")
+    const imported = (
+      command: string,
+      args: () => Array<string>,
+      event: string,
+      action: string,
+      after?: Step["after"]
+    ) => step(command, args, event, action, "model", "audit-import", after)
+    try {
+      await expectAudited(root, [
+        step("models feed use", () => ["models", "feed", "use", "off"], "feed", "use", "feed", ""),
+        backend(
+          "backends add",
+          ["backends", "add", "--file", write("backend.json", definition)],
+          "audit.backend-registered",
+          "add"
+        ),
+        imported(
+          "models import",
+          () => ["models", "import", weights, "--task", "chat", "--id", "audit-import", "--name", "Audit"],
+          "imports",
+          "import",
+          async () => {
+            exported = write(
+              "definition.json",
+              (await runApp(["--root", root, "models", "export", "audit-import"])).out
+            )
+          }
+        ),
+        imported(
+          "models backend",
+          () => ["models", "backend", "audit-import", "--set", "audit-fake"],
+          "audit.model-backend-changed",
+          "set"
+        ),
+        imported(
+          "models backend",
+          () => ["models", "backend", "audit-import", "--auto"],
+          "audit.model-backend-changed",
+          "reset"
+        ),
+        imported("models delete", () => ["models", "delete", "audit-import", "--yes"], "imports", "delete"),
+        imported("models add-definition", () => ["models", "add-definition", exported], "imports", "add-definition"),
+        backend("backends remove", ["backends", "remove", "audit-fake"], "audit.backend-removed", "remove"),
+        step(
+          "auth-profiles add",
+          () => [
+            "auth-profiles",
+            "add",
+            "--id",
+            "audit-profile",
+            "--origin",
+            "https://models.example",
+            "--header-env",
+            "X-Planted=AUDIT_TEST_HEADER"
+          ],
           "auth-profiles",
           "add",
-          "--id",
-          "audit-profile",
-          "--origin",
-          "https://models.example",
-          "--header-env",
-          "X-Planted=AUDIT_TEST_HEADER"
-        ],
-        "auth-profiles",
-        "add",
-        "auth-profile",
-        "audit-profile"
-      ],
-      [
-        "auth-profiles remove",
-        () => ["auth-profiles", "remove", "audit-profile"],
-        "auth-profiles",
-        "remove",
-        "auth-profile",
-        "audit-profile"
-      ],
-      ["models placement", () => ["models", "placement", model, "--reset"], "placement", "clear", "model", model]
-    ]
-    try {
-      for (const [command, args, event, action, kind, id] of steps) {
-        shown.add(command)
-        expect(auditClasses[command]).toBe("audited")
-        const before = auditLines(root).length
-        const data = await runJSON(root, ...args())
-        if (command === "models import") {
-          exported = write("definition.json", (await runApp(["--root", root, "models", "export", "audit-import"])).out)
-        }
-        expect(data["auditWritten"]).toBeUndefined()
-        const lines = auditLines(root)
-        expect({ command, added: lines.length - before }).toEqual({ command, added: 1 })
-        const got = lines[before]
-        const want = event.startsWith("audit.") ? event : `audit.${event}-changed`
-        expect({
-          command,
-          event: got?.event,
-          action: got?.action,
-          actor: got?.actorKind,
-          kind: got?.targetKind
-        }).toEqual({ command, event: want, action, actor: "cli", kind })
-        expect({ command, id: got?.targetId }).toEqual({ command, id })
-      }
+          "auth-profile",
+          "audit-profile"
+        ),
+        step(
+          "auth-profiles remove",
+          () => ["auth-profiles", "remove", "audit-profile"],
+          "auth-profiles",
+          "remove",
+          "auth-profile",
+          "audit-profile"
+        ),
+        step("models placement", () => ["models", "placement", model, "--reset"], "placement", "clear", "model", model)
+      ])
     } finally {
       delete process.env["AUDIT_TEST_HEADER"]
-    }
-
-    // upgrade's temporary key: made and deleted, each line saying what for.
-    {
-      const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("", { status: 200 }) })
-      try {
-        const before = auditLines(root).length
-        const discard = { write: () => {} }
-        const c = new Ctx({ root, json: false, nonInteractive: true }, discard, discard)
-        await run(
-          Effect.scoped(
-            Effect.flatMap(openEnv(root), (e) =>
-              Effect.ignore(waitGatewayIdle(c, e, `http://127.0.0.1:${server.port}`, 0, Effect.void))
-            )
-          )
-        )
-        const lines = auditLines(root).slice(before)
-        expect(lines.map((l) => [l.action, l.purpose])).toEqual([
-          ["create", "upgrade"],
-          ["delete", "upgrade"]
-        ])
-        expect(lines[0]?.targetId).not.toBe("")
-        expect(lines[0]?.targetId).toBe(lines[1]?.targetId ?? "")
-      } finally {
-        void server.stop(true)
-      }
-    }
-
-    // Everything of this unit's classified as audited is shown, here or for access.
-    for (const [command, cls] of Object.entries(auditClasses)) {
-      if (cls !== "audited" || command.startsWith("access") || !otherUnits(command)) continue
-      expect({ command, shown: shown.has(command) }).toEqual({ command, shown: true })
     }
     expectNoSecrets(root, { "an auth profile's header": header })
   }, 60_000)
 
+  test("upgrade's temporary key is audited when made and deleted", async () => {
+    const root = await configuredRoot(box.path())
+    const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("", { status: 200 }) })
+    try {
+      const before = auditLines(root).length
+      const discard = { write: () => {} }
+      const c = new Ctx({ root, json: false, nonInteractive: true }, discard, discard)
+      await run(
+        Effect.scoped(
+          Effect.flatMap(openEnv(root), (e) =>
+            Effect.ignore(waitGatewayIdle(c, e, `http://127.0.0.1:${server.port}`, 0, Effect.void))
+          )
+        )
+      )
+      const added = auditLines(root).slice(before)
+      expect(added.map((l) => [l.action, l.purpose])).toEqual([
+        ["create", "upgrade"],
+        ["delete", "upgrade"]
+      ])
+      expect(added[0]?.targetId).not.toBe("")
+      expect(added[0]?.targetId).toBe(added[1]?.targetId ?? "")
+    } finally {
+      void server.stop(true)
+    }
+  })
+
+  test("every audited command is driven above", () => {
+    const audited = Object.keys(auditClasses).filter((c) => auditClasses[c] === "audited")
+    expect(audited.filter((c) => !driven.has(c))).toEqual([])
+  })
+
   // A root whose marker is broken can't be opened, so feed use writes its setting and no audit fields.
-  test("TestFeedUseWithARootThatCannotBeOpenedHasNoAuditFields", async () => {
+  test("feed use with a root that cannot be opened has no audit fields", async () => {
     const dir = await configuredRoot(box.path())
     writeFileSync(join(dir, ".localbase-root.json"), "{", { mode: 0o600 })
     const r = await runApp(["--root", dir, "--json", "models", "feed", "use", "default"])

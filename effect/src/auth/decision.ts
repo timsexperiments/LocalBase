@@ -1,13 +1,14 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** What a policy grants a verified browser identity (internal/auth/decision.go). */
+/** What a policy grants a verified browser identity. */
 import { Data, Effect } from "effect"
 import { transaction } from "../store/transactions.ts"
 import { uuid } from "../store/keys.ts"
 import { canonical } from "./auth.ts"
-import { byteOrder, now } from "./policy.ts"
+import { now } from "./policy.ts"
 import { type Db, exec, query, scanNullString, scanString } from "./sqlscan.ts"
-import { goToLower } from "./web.ts"
+import { toLower } from "./web.ts"
+import { compareBytes } from "../shared/order.ts"
 
 /** A verified browser identity. verifiedEmail is "" when the provider vouched for none. */
 export interface Identity {
@@ -48,7 +49,7 @@ export const evaluatePolicy = (db: Db, id: Identity, claim: boolean, readOnly: b
     const setting = settings[0]
     if (setting === undefined) return undefined
     const defaultId = scanNullString(setting, "default_role_id")
-    const email = goToLower(id.verifiedEmail)
+    const email = toLower(id.verifiedEmail)
     const lookup = Effect.gen(function* () {
       const rows = yield* query(
         sql,
@@ -72,7 +73,7 @@ export const evaluatePolicy = (db: Db, id: Identity, claim: boolean, readOnly: b
       const rows = yield* query(
         sql,
         `SELECT e.user_id AS user_id, u.status AS status, i.issuer AS issuer FROM auth_user_emails e JOIN auth_users u ON e.user_id = u.id
-			LEFT JOIN go_invitation_issuers i ON i.user_id = e.user_id WHERE e.email = ?`,
+			LEFT JOIN invitation_issuers i ON i.user_id = e.user_id WHERE e.email = ?`,
         email
       )
       const r = rows[0]
@@ -126,7 +127,7 @@ export const evaluatePolicy = (db: Db, id: Identity, claim: boolean, readOnly: b
     )
     if (email !== "") {
       yield* collect(
-        `SELECT b.role_id AS role_id FROM auth_email_role_bindings b JOIN go_binding_issuers i
+        `SELECT b.role_id AS role_id FROM auth_email_role_bindings b JOIN binding_issuers i
 			ON i.kind = 'email' AND i.role_id = b.role_id AND i.value = b.email WHERE b.email = ? AND i.issuer = ?`,
         email,
         id.issuer
@@ -134,7 +135,7 @@ export const evaluatePolicy = (db: Db, id: Identity, claim: boolean, readOnly: b
       const at = email.lastIndexOf("@")
       if (at >= 0) {
         yield* collect(
-          `SELECT b.role_id AS role_id FROM auth_domain_role_bindings b JOIN go_binding_issuers i
+          `SELECT b.role_id AS role_id FROM auth_domain_role_bindings b JOIN binding_issuers i
 			ON i.kind = 'email-domain' AND i.role_id = b.role_id AND i.value = b.domain WHERE b.domain = ? AND i.issuer = ?`,
           email.slice(at + 1),
           id.issuer
@@ -154,7 +155,7 @@ export const evaluatePolicy = (db: Db, id: Identity, claim: boolean, readOnly: b
         perms.push(yield* scanString(p, "permission", 0))
       }
     }
-    matchedRoles.sort(byteOrder)
+    matchedRoles.sort(compareBytes)
     const d: Decision = { matchedRoles, permissions: canonical(perms) }
     return d
   })

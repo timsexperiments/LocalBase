@@ -1,34 +1,22 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * What a root holds that is secret, and the reads of a root's database a backup makes
- * (internal/backup/secrets.go).
+ * What a root holds that is secret, and the reads of a root's database a backup makes.
  */
 import { Effect } from "effect"
 import type { SqlClient } from "effect/sql"
 import * as fs from "node:fs"
 import { basename, join } from "node:path"
-import * as J from "../models/gojson.ts"
+import * as J from "../models/json.ts"
+import { isObject } from "../shared/guards.ts"
 import { isNotExist, readOwnedRegular } from "../safefile/safefile.ts"
 import * as Store from "../store/store.ts"
 import { dsn } from "../store/handle.ts"
-import {
-  columnExists,
-  count,
-  exec,
-  isBusy,
-  isUnfinishedWrite,
-  retryBusy,
-  tableExists,
-  withConn,
-  withReadOnly
-} from "./db.ts"
-import { openConn } from "./db.ts"
+import { count, exec, isBusy, isUnfinishedWrite, openConn, retryBusy, withConn, withReadOnly } from "./db.ts"
 import { BackupError, failure, messageOf, wrap } from "./errors.ts"
 import { type Options } from "./options.ts"
 import {
   KIND_DOWNLOAD,
-  KIND_GITHUB,
   KIND_HF_TOKEN,
   KIND_OIDC,
   KIND_OTLP_HEADERS,
@@ -40,7 +28,7 @@ import {
 /**
  * RemovedSecret names something --exclude-secrets took out, and how to put it back. It never holds a
  * value. A restore builds its command from the fields, checked, and never prints restore, which a file
- * can say anything in. restore stays for older versions, which print it.
+ * can say anything in.
  */
 export interface RemovedSecret {
   name: string
@@ -92,43 +80,21 @@ const found = (s: SecretSet, r: RemovedSecret, exclude: boolean): void => {
   s.removed.push(r)
 }
 
-/** A JSON object as Go's map[string]any holds it: keys sorted, the last of a repeated key kept. */
-type GoValue = J.JValue
+type Json = Record<string, unknown>
 
-const asGoMap = (v: J.JValue): J.JValue => {
-  switch (v.t) {
-    case "object": {
-      const m = new Map<string, J.JValue>()
-      for (const [k, x] of v.entries) m.set(k, asGoMap(x))
-      const keys = [...m.keys()].sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)))
-      return { t: "object", entries: keys.map((k) => [k, m.get(k) ?? { t: "null" }] as const) }
-    }
-    case "array":
-      return { t: "array", items: v.items.map(asGoMap) }
-    default:
-      return v
-  }
-}
+const get = (v: unknown, key: string): unknown => (isObject(v) ? v[key] : undefined)
+const str = (v: unknown): string => (typeof v === "string" ? v : "")
+const items = (v: unknown): ReadonlyArray<unknown> => (Array.isArray(v) ? v : [])
 
-const get = (v: GoValue | undefined, key: string): GoValue | undefined =>
-  v?.t === "object" ? v.entries.find(([k]) => k === key)?.[1] : undefined
-const str = (v: GoValue | undefined): string => (v?.t === "string" ? v.v : "")
-const items = (v: GoValue | undefined): ReadonlyArray<GoValue> => (v?.t === "array" ? v.items : [])
-
-/** readJSON reads a root's file through the check that refuses a link or another user's file. */
-const readJSON = (path: string) =>
+/** A root's JSON object, read through the check that refuses a link or another user's file. */
+const readJSONIfThere = (path: string) =>
   Effect.gen(function* () {
     const raw = yield* readOwnedRegular(path)
-    const tree = J.parseFirst(raw)
-    if (tree instanceof J.GoJsonError || (tree.t !== "object" && tree.t !== "null")) {
-      return yield* failure(`${basename(path)} is not valid JSON`)
-    }
-    return asGoMap(tree)
-  })
-
-/** readJSON, with a missing file as undefined. */
-const readJSONIfThere = (path: string) =>
-  readJSON(path).pipe(Effect.catchIf(isNotExist, () => Effect.succeed(undefined)))
+    const invalid = () => failure(`${basename(path)} is not valid JSON`)
+    const doc = yield* Effect.try({ try: () => JSON.parse(new TextDecoder().decode(raw)) as unknown, catch: invalid })
+    if (!isObject(doc)) return yield* invalid()
+    return doc as Json
+  }).pipe(Effect.catchIf(isNotExist, () => Effect.succeed(undefined)))
 
 const readAccess = (s: SecretSet, rootDir: string, exclude: boolean) =>
   Effect.gen(function* () {
@@ -137,67 +103,36 @@ const readAccess = (s: SecretSet, rootDir: string, exclude: boolean) =>
     if (doc === undefined) return
     const provider = get(doc, "provider")
     const regs = items(get(provider, "registrations"))
-    const kept: Array<GoValue> = []
+    const kept: Array<unknown> = []
     for (const item of regs) {
-      const kind = str(get(item, "kind"))
       const id = str(get(item, "id"))
-      const name = str(get(item, "name"))
-      let secret = str(get(item, "clientSecret"))
-      const auth = get(item, "clientAuthentication")
-      if (auth?.t === "object" && secret === "") secret = str(get(auth, "clientSecret"))
+      const secret = str(get(item, "clientSecret")) || str(get(get(item, "clientAuthentication"), "clientSecret"))
       if (secret === "") {
         kept.push(item)
         continue
       }
-      if (kind === "oidc") {
-        found(
-          s,
-          removedSecret({
-            kind: KIND_OIDC,
-            id,
-            label: name,
-            issuer: str(get(item, "issuer")),
-            clientId: str(get(item, "clientId"))
-          }),
-          exclude
-        )
-      } else {
-        found(s, removedSecret({ kind: KIND_GITHUB, id }), exclude)
-      }
+      const oidc = removedSecret({
+        kind: KIND_OIDC,
+        id,
+        label: str(get(item, "name")),
+        issuer: str(get(item, "issuer")),
+        clientId: str(get(item, "clientId"))
+      })
+      found(s, oidc, exclude)
     }
     if (!exclude || kept.length === regs.length) return
     if (kept.length === 0) {
       s.dropped.add(rel)
       return
     }
-    // provider is an object: it held the registrations.
-    const next: J.JValue =
-      doc.t === "object"
-        ? {
-            t: "object",
-            entries: doc.entries.map(([k, v]) =>
-              k === "provider" && v.t === "object"
-                ? ([
-                    k,
-                    {
-                      t: "object",
-                      entries: v.entries.map(([pk, pv]) =>
-                        pk === "registrations" ? ([pk, { t: "array", items: kept }] as const) : ([pk, pv] as const)
-                      )
-                    }
-                  ] as const)
-                : ([k, v] as const)
-            )
-          }
-        : doc
-    s.reduced.set(rel, new TextEncoder().encode(J.stringify(next, "  ") + "\n"))
+    const next = { ...doc, provider: { ...(provider as Json), registrations: kept } }
+    s.reduced.set(rel, new TextEncoder().encode(JSON.stringify(next, null, 2) + "\n"))
   })
 
 const readEmail = (s: SecretSet, rootDir: string, exclude: boolean) =>
   Effect.gen(function* () {
     const rel = "email-delivery.json"
     const doc = yield* readJSONIfThere(join(rootDir, rel))
-    if (doc === undefined) return
     if (str(get(get(doc, "authentication"), "password")) === "") return
     found(s, removedSecret({ kind: KIND_SMTP }), exclude)
     if (exclude) s.dropped.add(rel)
@@ -209,16 +144,14 @@ const readProfiles = (s: SecretSet, rootDir: string, exclude: boolean) =>
     const doc = yield* readJSONIfThere(join(rootDir, rel))
     if (doc === undefined) return
     for (const p of items(get(doc, "profiles"))) {
-      const id = str(get(p, "id"))
-      const list = get(p, "origins")
-      const origins = list?.t === "array" ? list.items.flatMap((o) => (o.t === "string" ? [o.v] : [])) : []
+      const origins = items(get(p, "origins")).filter((o) => typeof o === "string")
       const h = get(p, "headers")
-      const headers = h?.t === "object" ? h.entries.map(([k]) => k).sort() : []
+      const headers = isObject(h) ? Object.keys(h).sort() : []
       found(
         s,
         removedSecret({
           kind: KIND_DOWNLOAD,
-          id,
+          id: str(get(p, "id")),
           origins: origins.length === 0 ? J.NIL : origins,
           headers: headers.length === 0 ? J.NIL : headers
         }),
@@ -242,9 +175,15 @@ export const readSecrets = (rootDir: string, dbPath: string, exclude: boolean, o
     return s
   })
 
-/** readableDatabase says whether a database can be read without changing anything. */
+/** Succeeds when the database can be read, without changing it, and has this version's schema. */
 export const readableDatabase = (path: string, o: Options) =>
-  withReadOnly(path, o, (c) => Effect.asVoid(count(c.sql, `SELECT COUNT(*) FROM sqlite_master`)))
+  withReadOnly(path, o, ({ sql }) =>
+    Effect.gen(function* () {
+      if ((yield* Store.schemaVersion(sql)) !== Store.SCHEMA_VERSION) {
+        return yield* new Store.StoreError({ message: "The database is not set up." })
+      }
+    })
+  )
 
 /**
  * UnfinishedWrite says what to do about a root whose database a process left mid-write, or "" when
@@ -299,16 +238,12 @@ export const busyMessage = (rootDir: string, retry: string, err: unknown): strin
   return `The database on ${rootDir} is busy: the gateway or another command is writing to it. Nothing was changed. Try again in a moment: ${retry}. If it keeps happening, stop the gateway, or whatever else is writing. (This was while ${step}.)`
 }
 
-/**
- * configSecrets reads the database directly: an older one may lack a column, and being wrong here would
- * print the wrong warning.
- */
+/** Which of the config's secret columns are set. */
 export const configSecrets = (dbPath: string, o: Options) =>
   withReadOnly(dbPath, o, ({ sql }) =>
     Effect.gen(function* () {
       const read = (column: string) =>
         Effect.gen(function* () {
-          if (!(yield* columnExists(sql, "config", column))) return false
           return (yield* count(sql, `SELECT COUNT(*) FROM config WHERE ${column} != ''`)) > 0
         }).pipe(Effect.mapError(wrap("reading the settings")))
       const hf = yield* read("hf_token")
@@ -316,15 +251,6 @@ export const configSecrets = (dbPath: string, o: Options) =>
       return { hf, otel }
     })
   )
-
-export const migrationLevel = (sql: SqlClient.SqlClient) =>
-  Effect.gen(function* () {
-    if (!(yield* tableExists(sql, "__drizzle_migrations"))) return 0
-    return yield* count(sql, `SELECT COUNT(*) FROM "__drizzle_migrations"`)
-  })
-
-export const appliedMigrations = (dbPath: string, o: Options) =>
-  withReadOnly(dbPath, o, ({ sql }) => migrationLevel(sql).pipe(Effect.mapError(wrap("reading the migrations"))))
 
 /** rowsLeftOut are rows that are not settings. They are dropped when a backup is written and again on restore. */
 export const ROWS_LEFT_OUT: ReadonlyArray<string> = [
@@ -345,18 +271,8 @@ export const ROWS_LEFT_OUT: ReadonlyArray<string> = [
  */
 export const UPDATE_CACHE: ReadonlyArray<string> = ["update.latest", "update.url", "update.etag", "update.checked-at"]
 
-export const presentRows = (dbPath: string, o: Options) =>
-  withReadOnly(dbPath, o, ({ sql }) =>
-    Effect.gen(function* () {
-      const out: Array<string> = []
-      for (const t of ROWS_LEFT_OUT) if (yield* tableExists(sql, t)) out.push(t)
-      return out.length === 0 ? J.nil<string>() : out
-    })
-  ).pipe(Effect.mapError(wrap("reading the tables")))
-
 /**
- * selectedModels are the ids a restored root would want installed. It reads through the store. An older
- * database that can't be read that way lists none, and any other failure is a failure.
+ * The ids a restored root would want installed. A root that isn't configured has none.
  */
 export const selectedModels = (dbPath: string, o: Options) =>
   withReadOnly(dbPath, o, ({ sql }) => Store.loadConfig(sql)).pipe(
@@ -374,7 +290,7 @@ export const selectedModels = (dbPath: string, o: Options) =>
       return out.sort() as ReadonlyArray<string>
     }),
     Effect.catch((err) =>
-      err instanceof Store.NotConfiguredError || messageOf(err).includes("no such ")
+      err instanceof Store.NotConfiguredError
         ? Effect.succeed(J.nil<string>())
         : Effect.fail(wrap("reading the models")(err))
     )
@@ -383,19 +299,11 @@ export const selectedModels = (dbPath: string, o: Options) =>
 /** dropRows removes what a backup and a restored root must never hold. */
 export const dropRows = (sql: SqlClient.SqlClient) =>
   Effect.gen(function* () {
-    for (const t of ROWS_LEFT_OUT) {
-      const step = Effect.gen(function* () {
-        if (!(yield* tableExists(sql, t))) return
-        yield* exec(sql, `DELETE FROM ${t}`)
-      })
-      yield* step.pipe(Effect.mapError(wrap(t)))
-    }
-    if (yield* tableExists(sql, "go_settings")) {
-      // So that start shows a first-run link again, on a root everyone is signed out of.
-      yield* exec(sql, `DELETE FROM go_settings WHERE key = 'access.first-run-link-shown'`)
-      // What the last check for a newer version found: a file's own answer would show as available.
-      for (const key of UPDATE_CACHE) yield* exec(sql, `DELETE FROM go_settings WHERE key = ?`, [key])
-    }
+    for (const t of ROWS_LEFT_OUT) yield* exec(sql, `DELETE FROM ${t}`).pipe(Effect.mapError(wrap(t)))
+    // So that start shows a first-run link again, on a root everyone is signed out of.
+    yield* exec(sql, `DELETE FROM settings WHERE key = 'access.first-run-link-shown'`)
+    // What the last check for a newer version found: a file's own answer would show as available.
+    for (const key of UPDATE_CACHE) yield* exec(sql, `DELETE FROM settings WHERE key = ?`, [key])
   })
 
 /** writePrivate writes a new file that is 0600 from its first moment, whatever the umask. */
@@ -444,10 +352,10 @@ export const copyDatabase = (from: string, to: string, stage: string, exclude: b
           yield* dropRows(sql).pipe(Effect.mapError(wrap("cleaning the copy")))
           const clean = Effect.gen(function* () {
             // A backup names no path. Restore sets this to the root it restores into.
-            if (yield* columnExists(sql, "config", "root")) yield* exec(sql, `UPDATE config SET root = ''`)
+            yield* exec(sql, `UPDATE config SET root = ''`)
             if (exclude) {
               for (const column of ["hf_token", "otel_headers"]) {
-                if (yield* columnExists(sql, "config", column)) yield* exec(sql, `UPDATE config SET ${column} = ''`)
+                yield* exec(sql, `UPDATE config SET ${column} = ''`)
               }
             }
           })

@@ -1,0 +1,146 @@
+// SPDX-FileCopyrightText: TimsExperiments
+// SPDX-License-Identifier: AGPL-3.0-or-later
+/**
+ * Chat completions and embeddings. The last user message selects the behaviour:
+ * - "fake:reply <text>" answers <text>.
+ * - "fake:context" is refused as a prompt over the context size; "fake:overflow" only while the
+ *   request has more than four messages, so a compacted retry succeeds.
+ * - "fake:reasoning" adds reasoning_content.
+ * - "fake:truncated" ends a stream without [DONE].
+ * - "fake:slow <n>" streams n words 50 ms apart; "fake:burst <n>" with no pause.
+ * - "fake:stall" streams one word and then nothing until the client leaves.
+ *
+ * Embeddings are made from each input's words, so texts that share words point the same way and a
+ * page's ranking can be tested. They mean nothing else.
+ */
+import { batchOverflow, body, crash, errorJson, type Handler, json, noteCancelled, str } from "./wire.ts"
+
+const count = (value: string) => (/^[+-]?\d+$/.test(value) ? Number(value) : 0)
+const numbered = (n: number) => Array.from({ length: n }, (_, i) => `w${i + 1} `).join("")
+
+/** Streamed words. A reply of several lines keeps its own whitespace, so markdown blocks survive. */
+const parts = (content: string) =>
+  content.includes("\n")
+    ? (content.match(/\s*\S+\s*/g) ?? [])
+    : content
+        .split(/\s+/)
+        .filter((word) => word !== "")
+        .map((word) => `${word} `)
+
+interface Message {
+  readonly role?: unknown
+  readonly content?: unknown
+}
+
+const stream = (request: Request, model: string, mode: string, content: string, pauseMs: number) => {
+  let left = false
+  const leave = () => {
+    if (left) return
+    left = true
+    noteCancelled()
+  }
+  const encoder = new TextEncoder()
+  const events = new ReadableStream<Uint8Array>({
+    start: async (controller) => {
+      const send = (data: string) => controller.enqueue(encoder.encode(`data: ${data}\n\n`))
+      for (const part of parts(content)) {
+        if (request.signal.aborted) return leave()
+        const delta = { content: part, ...(mode === "fake:reasoning" ? { reasoning_content: "hm" } : {}) }
+        send(
+          JSON.stringify({
+            choices: [{ delta, finish_reason: null, index: 0 }],
+            created: 1,
+            id: "c",
+            model,
+            object: "chat.completion.chunk"
+          })
+        )
+        if (mode === "fake:stall") {
+          request.signal.addEventListener("abort", leave)
+          return
+        }
+        if (pauseMs > 0) await Bun.sleep(pauseMs)
+      }
+      if (left) return
+      if (mode !== "fake:truncated") {
+        const choices = [{ index: 0, delta: {}, finish_reason: "stop" }]
+        send(JSON.stringify({ id: "c", object: "chat.completion.chunk", created: 1, model, choices }))
+        send("[DONE]")
+      }
+      controller.close()
+    },
+    cancel: leave
+  })
+  return new Response(events, { headers: { "content-type": "text/event-stream" } })
+}
+
+export const chat =
+  (model: string): Handler =>
+  async (request) => {
+    const req = await body(request)
+    await Bun.sleep(Number(process.env["FAKE_DELAY_MS"] ?? 0))
+    const messages = (Array.isArray(req["messages"]) ? req["messages"] : []) as Array<Message | null>
+    const mode = str(messages.findLast((m) => m?.role === "user")?.content)
+    const failure = crash(mode) ?? batchOverflow(mode)
+    if (failure !== undefined) return failure
+    if (mode === "fake:context" || (mode === "fake:overflow" && messages.length > 4)) {
+      const error = {
+        code: 400,
+        message: "request (9000 tokens) exceeds the available context size (8192 tokens), try increasing it",
+        type: "exceed_context_size_error",
+        n_prompt_tokens: 9000,
+        n_ctx: 8192
+      }
+      return errorJson(error, 400)
+    }
+    const maxTokens = typeof req["max_tokens"] === "number" ? Math.trunc(req["max_tokens"]) : 0
+    let content = `hello from ${model} (max_tokens=${maxTokens})`
+    let pauseMs = 10
+    if (mode.startsWith("fake:reply ")) content = mode.slice("fake:reply ".length)
+    if (mode.startsWith("fake:slow ")) [content, pauseMs] = [numbered(count(mode.slice("fake:slow ".length))), 50]
+    if (mode.startsWith("fake:burst ")) [content, pauseMs] = [numbered(count(mode.slice("fake:burst ".length))), 0]
+    if (req["stream"] === true) return stream(request, model, mode, content, pauseMs)
+    const message = {
+      role: "assistant",
+      content,
+      ...(mode === "fake:reasoning" ? { reasoning_content: "hm" } : {})
+    }
+    return json({
+      id: "chatcmpl-fake",
+      object: "chat.completion",
+      created: 1,
+      model,
+      choices: [{ index: 0, finish_reason: "stop", message }],
+      usage: { prompt_tokens: 3, completion_tokens: 5, total_tokens: 8 }
+    })
+  }
+
+/** Word counts in 64 buckets by FNV-1a hash, not normalized, since a real backend need not. */
+const embedding = (input: string) => {
+  const vector = new Array<number>(64).fill(0)
+  for (const word of input.toLowerCase().split(/[^\p{L}\p{Nd}]+/u)) {
+    if (word === "") continue
+    let hash = 0x811c9dc5
+    for (const byte of Buffer.from(word)) hash = Math.imul(hash ^ byte, 0x01000193)
+    vector[(hash >>> 0) % 64]! += 1
+  }
+  return vector
+}
+
+export const embeddings =
+  (model: string): Handler =>
+  async (request) => {
+    const { input } = await body(request)
+    const inputs = typeof input === "string" ? [input] : Array.isArray(input) ? input.map(str) : []
+    for (const one of inputs) {
+      const failure = crash(one) ?? batchOverflow(one)
+      if (failure !== undefined) return failure
+    }
+    const tokens = inputs.reduce((sum, one) => sum + one.split(/\s+/).filter((w) => w !== "").length, 0)
+    return json({
+      object: "list",
+      model,
+      data: inputs.map((one, index) => ({ object: "embedding", index, embedding: embedding(one) })),
+      usage: { prompt_tokens: tokens, total_tokens: tokens }
+    })
+  }

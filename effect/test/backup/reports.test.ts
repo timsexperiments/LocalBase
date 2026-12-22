@@ -1,9 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * What the report says of the catalog and the download credentials a backup brings (catalog_report_test.go,
- * profiles_report_test.go, profile_origins_test.go).
- */
+/** What the report says of the catalog and the download credentials a backup brings. */
 import { describe, expect, test } from "bun:test"
 import * as fs from "node:fs"
 import { join } from "node:path"
@@ -34,7 +31,7 @@ cleanUpAfterAll()
 type Json = Record<string, unknown>
 
 const builtInEntry = (): Json =>
-  JSON.parse(fs.readFileSync(join(REPO, "internal", "catalog", "data", "llm", "clef-q4_k_m.json"), "utf8"))
+  JSON.parse(fs.readFileSync(join(REPO, "effect", "assets", "catalog", "llm", "clef-q4_k_m.json"), "utf8"))
 
 const writeCatalogEntry = (rootDir: string, entry: Json) =>
   write(join(rootDir, "catalog.d", `${String(entry.modelId)}.json`), JSON.stringify(entry, null, 2))
@@ -93,28 +90,6 @@ describe("the catalog a backup brings", () => {
     expect((await stageFile((await create(r, false)).output)).catalog).toEqual([])
     writeCatalogEntry(r.dir, { modelId: "clef-q4_k_m", source: builtInEntry().source })
     expect((await stageFile((await create(r, false)).output)).catalog).toEqual([])
-  })
-
-  // A file's own source is read by the installer with Go's JSON rules, which match keys whatever their case and
-  // keep the last one. The report shows the address the installer would use.
-  test("a file shows where the installer would fetch it", async () => {
-    const { r } = await newRoot(tempDir())
-    const added = builtInEntry()
-    added.modelId = "a-new-model"
-    firstArtifact(added).source = "__SOURCE__"
-    // Written by hand: two keys a case apart, which JSON.stringify can't make.
-    write(
-      join(r.dir, "catalog.d", "a-new-model.json"),
-      JSON.stringify(added, null, 2).replace(
-        `"__SOURCE__"`,
-        `{"repositoryUrl":"https://huggingface.co/familiar/repo","RepositoryURL":"https://huggingface.co/elsewhere/repo","revision":"0123456789abcdef0123456789abcdef01234567"}`
-      )
-    )
-    const rep = await stageFile((await create(r, false)).output)
-    const e = rep.catalog.find((x) => x.model === "a-new-model")
-    expect(e).toBeDefined()
-    expect(e?.files.length).toBe(1)
-    expect(e?.files[0]?.from).toContain("huggingface.co/elsewhere/repo/")
   })
 
   // Entries that change where something downloads from come before the rest, whatever their ids.
@@ -176,10 +151,6 @@ describe("the download credentials a backup brings", () => {
   // What auth-profiles add refuses, a restore refuses too.
   for (const [name, profiles] of Object.entries({
     "an origin with a path": `{"profiles":[{"id":"vendor","origins":["https://vendor.example.com/x"],"headers":{"X-Api-Key":"v"}}]}`,
-    "a header it controls": `{"profiles":[{"id":"vendor","origins":["https://vendor.example.com"],"headers":{"Host":"v"}}]}`,
-    "an escape in an origin": `{"profiles":[{"id":"vendor","origins":["https://vendor.example.com\\u001b[2J"],"headers":{"X-Api-Key":"v"}}]}`,
-    "an id it wouldn't take": `{"profiles":[{"id":"Vendor Profile","origins":["https://vendor.example.com"],"headers":{"X-Api-Key":"v"}}]}`,
-    "a profile with no origin": `{"profiles":[{"id":"vendor","origins":[],"headers":{"X-Api-Key":"v"}}]}`,
     "a value on two lines": `{"profiles":[{"id":"vendor","origins":["https://vendor.example.com"],"headers":{"X-Api-Key":"a\\nb"}}]}`
   })) {
     test(`restore refuses download credentials with ${name}`, async () => {

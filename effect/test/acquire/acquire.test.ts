@@ -1,6 +1,5 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** internal/acquire/acquire_test.go, pickle_test.go and own_database_test.go. */
 import { describe, expect, test } from "bun:test"
 import * as fs from "node:fs"
 import { join } from "node:path"
@@ -13,7 +12,8 @@ import {
   RefusedError,
   redirectPolicy
 } from "../../src/acquire/client.ts"
-import { HashMismatchError, importPlan, writeValidator } from "../../src/acquire/fetch.ts"
+import { writeValidator } from "../../src/acquire/download.ts"
+import { HashMismatchError, importPlan } from "../../src/acquire/fetch.ts"
 import {
   CUSTOM_SOURCE_WARNING,
   importedDir,
@@ -271,18 +271,18 @@ test("HF token CDN scope", async () => {
   })
   setEnv("HF_ENDPOINT", hf.url)
   const root = tempDir()
-  const go = async (id: string, token: string) => {
+  const importAs = async (id: string, token: string) => {
     const p = await run(quiet(resolve(root, { source: "hf:org/m", hfToken: token, id })))
     await run(importPlan(root, p))
   }
-  await go("anonymous", "") // public repository, no token at all
-  await go("tokened", "hf_scopetest123")
+  await importAs("anonymous", "") // public repository, no token at all
+  await importAs("tokened", "hf_scopetest123")
   expect(cdnRec.anyHeader("hf_scopetest123")).toBe(false)
   // This CDN isn't one of Hugging Face's own hosts, so the huggingface profile can't name it, and a
   // file that does gets it nothing.
   await failure(saveProfile(root, { id: HF_PROFILE_ID, origins: [cdn.url], headers: {} }))
   writeProfileFile(root, `{"profiles":[{"id":"huggingface","origins":["${cdn.url}"]}]}`)
-  await go("planted", "hf_scopetest123")
+  await importAs("planted", "hf_scopetest123")
   expect(cdnRec.anyHeader("hf_scopetest123")).toBe(false)
 })
 
@@ -526,8 +526,8 @@ test("parser tricks are refused or judged", async () => {
   expect(seen).toBe(0)
 })
 
-// pickle_test.go: a name nothing refuses, and bytes that are only known once they're here. It stops
-// before anything can load it, with nothing left behind.
+// A name nothing refuses, and bytes that are only known once they're here. It stops before anything
+// can load it, with nothing left behind.
 test("an imported pickle is not published", async () => {
   const pickle = Buffer.from("\x80\x02}q\x00(X\x01\x00\x00\x00aq\x01K\x01u.padding to look like weights", "latin1")
   const srv = serve((r) => serveRange(r, pickle))
@@ -553,8 +553,7 @@ test("an imported pickle is not published", async () => {
   expect(left).toEqual([])
 })
 
-// own_database_test.go: everything here is a valid model file, so the only thing that can refuse it
-// is what it is.
+// Everything here is a valid model file, so the only thing that can refuse it is what it is.
 describe("a part of the root's database is not imported", () => {
   const plant = (path: string) => writeGguf(path, { "general.architecture": "qwen3" }, 1024)
   const resolveFrom = (root: string, source: string) =>

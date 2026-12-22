@@ -1,9 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * internal/auth/background_writes_test.go (the browser sessions), magic_link_reissue_test.go and
- * magic_issue_errors_test.go: the parts on the store, without a Browser.
- */
+/** Browser sessions, magic link reissue and issue errors, on the store alone. */
 import { describe, expect, test } from "bun:test"
 import type { Identity } from "../../src/auth/decision.ts"
 import { magicIssuer } from "../../src/auth/issuers.ts"

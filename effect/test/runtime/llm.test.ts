@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// internal/runtime llm_test.go, port_ownership_test.go (the LLM half), startup_accounting_test.go,
-// stop_once_test.go, starting_evict_test.go (the LLM cases), unload: the LLM manager with the Go
-// fake backend.
+// The LLM manager against the fake backend.
 import { expect, test } from "bun:test"
 import { Deferred, Effect, Exit, Fiber, Result } from "effect"
 import * as net from "node:net"
@@ -59,7 +57,7 @@ const waitFor = async (cond: () => boolean, ms = 5000) => {
   }
 }
 
-test("TestColdStartAndSwitch", async () => {
+test("cold start and switch", async () => {
   const { m } = await newLLM()
   const l = await acquire(m, MODEL_A)
   expect(await chat(l.baseUrl)).toContain("Qwen_Qwen3.5-9B")
@@ -73,7 +71,7 @@ test("TestColdStartAndSwitch", async () => {
   if (Result.isSuccess(lb)) lb.success.release()
 }, 30_000)
 
-test("TestFIFOAcrossSwitch", async () => {
+test("FIFO across switch", async () => {
   const { m } = await newLLM()
   const l = await acquire(m, MODEL_A)
   const order: Array<string> = []
@@ -90,7 +88,7 @@ test("TestFIFOAcrossSwitch", async () => {
   expect(order).toEqual([MODEL_B, MODEL_A])
 }, 30_000)
 
-test("TestQueueFullAndTimeout", async () => {
+test("queue full and timeout", async () => {
   const { m } = await newLLM()
   m.d.queueTimeoutMs = 300
   const l = await acquire(m, MODEL_A)
@@ -108,7 +106,7 @@ test("TestQueueFullAndTimeout", async () => {
   }
 }, 30_000)
 
-test("TestSwitchFailureRestoresPrevious", async () => {
+test("switch failure restores previous", async () => {
   await withEnv({ FAKE_FAIL_MODEL: "Qwen3.5-4B" }, async () => {
     const { m } = await newLLM()
     ;(await acquire(m, MODEL_A)).release()
@@ -118,7 +116,7 @@ test("TestSwitchFailureRestoresPrevious", async () => {
   })
 }, 30_000)
 
-test("TestPreflightRejectionKeepsCurrent", async () => {
+test("preflight rejection keeps current", async () => {
   const { m, host } = await newLLM()
   ;(await acquire(m, MODEL_A)).release()
   host.avail = 4 * GIB // 4 + A credit (~8.7) - B (~5.5) is below the 9.6 GiB reserve
@@ -127,7 +125,7 @@ test("TestPreflightRejectionKeepsCurrent", async () => {
   expect(m.running().modelId).toBe(MODEL_A)
 }, 30_000)
 
-test("TestCrashedBackendRestartsOnNextRequest", async () => {
+test("crashed backend restarts on next request", async () => {
   const { m } = await newLLM()
   ;(await acquire(m, MODEL_A)).release()
   process.kill(m.runningPid(), "SIGKILL")
@@ -135,7 +133,7 @@ test("TestCrashedBackendRestartsOnNextRequest", async () => {
   ;(await acquire(m, MODEL_A)).release()
 }, 30_000)
 
-test("TestLLMRefusesOccupiedPort", async () => {
+test("LLM refuses occupied port", async () => {
   const logs = capture()
   const { m } = await newLLM(50, {}, logs)
   const port = m.config().port
@@ -153,7 +151,7 @@ test("TestLLMRefusesOccupiedPort", async () => {
 }, 30_000)
 
 // A starting model has not shown up in the host's free memory yet, so its demand must still count.
-test("TestStartingBackendStillCountsAsPending", async () => {
+test("starting backend still counts as pending", async () => {
   await withEnv({ FAKE_STARTUP_MS: "1500" }, async () => {
     const { m } = await newLLM()
     const done = acquireLater(m, MODEL_A)
@@ -180,7 +178,7 @@ const stopsOf = (logs: ReturnType<typeof capture>, model: string) =>
 
 const critical = (): RuntimeFailure => failure("critical")
 
-test("TestSwitchAndEmergencyStopSameBackend", async () => {
+test("switch and emergency stop same backend", async () => {
   const logs = capture()
   const { m, host } = await newLLM(50, {}, logs)
   const inLogs = <A, E>(e: Effect.Effect<A, E, never>) => Effect.runPromise(e.pipe(Effect.provide(logs.layer)))
@@ -209,7 +207,7 @@ test("TestSwitchAndEmergencyStopSameBackend", async () => {
   expect(stopsOf(logs, MODEL_A)).toBe("memory")
 }, 30_000)
 
-test("TestStopAfterCrashReportsOnce", async () => {
+test("stop after crash reports once", async () => {
   const logs = capture()
   const { m } = await newLLM(50, {}, logs)
   ;(await run(m.acquire(MODEL_A).pipe(Effect.provide(logs.layer)))).release()
@@ -218,7 +216,7 @@ test("TestStopAfterCrashReportsOnce", async () => {
   expect(stopsOf(logs, MODEL_A)).toBe("crash")
 }, 30_000)
 
-test("TestEmergencyStopEndsAStartingLLM", async () => {
+test("emergency stop ends a starting LLM", async () => {
   const { m } = await newLLM()
   await withEnv({ FAKE_STARTUP_MS: "1500" }, async () => {
     const done = acquireLater(m, MODEL_A)
@@ -235,7 +233,7 @@ test("TestEmergencyStopEndsAStartingLLM", async () => {
   expect(await acquireLater(m, MODEL_A).released).toBeUndefined()
 }, 30_000)
 
-test("TestCloseCancelsAStart", async () => {
+test("close cancels a start", async () => {
   const { m } = await newLLM()
   await withEnv({ FAKE_STARTUP_MS: "60000" }, async () => {
     const done = acquireLater(m, MODEL_A)
@@ -248,7 +246,7 @@ test("TestCloseCancelsAStart", async () => {
   })
 }, 30_000)
 
-test("TestCloseCancelsAnInstall", async () => {
+test("close cancels an install", async () => {
   const installing = Deferred.makeUnsafe<void>()
   const { m, models } = await newLLM(50, {
     install: () =>
@@ -302,3 +300,12 @@ test("Life.bound ends work with the cause", async () => {
 })
 
 void net
+
+test("an unload abandoned while the backend stops leaves the runtime usable", async () => {
+  const { m } = await newTestLLM(controller(new StepHost(50)))
+  ;(await run(m.acquire(MODEL_A))).release()
+  const unloading = Effect.runFork(m.unload(MODEL_A, 5000))
+  await Effect.runPromise(Fiber.interrupt(unloading))
+  ;(await run(m.acquire(MODEL_A))).release()
+  expect(m.running().modelId).toBe(MODEL_A)
+}, 30_000)

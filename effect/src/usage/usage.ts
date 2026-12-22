@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * Hourly totals of inference requests (internal/usage, DESIGN §32): counts, token totals and durations,
+ * Hourly totals of inference requests: counts, token totals and durations,
  * per principal, route, model and status. It never holds a prompt, a reply, a body, a file name or a
  * credential, and it has no way to send anything anywhere: a test keeps network and telemetry modules
  * out of this folder.
@@ -10,6 +10,8 @@ import { Data, Effect, Fiber, Result, Semaphore } from "effect"
 import type { Scope } from "effect"
 import type * as Store from "../store/store.ts"
 import { transaction } from "../store/transactions.ts"
+import { errorText } from "../shared/errors.ts"
+import { compareBytes } from "../shared/order.ts"
 
 /** How long totals are kept unless changed. */
 export const DEFAULT_RETENTION_DAYS = 30
@@ -23,8 +25,7 @@ const RECORDING_KEY = "usage.recording"
 export const FLUSH_INTERVAL_MS = 30_000
 const PRUNE_INTERVAL_MS = 60 * 60_000
 
-// Latency buckets are 25% apart, from 1 ms to about an hour: a value reads back within about 12%
-// (DESIGN §32.3).
+// Latency buckets are 25% apart, from 1 ms to about an hour: a value reads back within about 12%.
 const BUCKET_FACTOR = 1.25
 const TOP_BUCKET = 68
 
@@ -44,11 +45,11 @@ export const ROUTES: ReadonlyArray<string> = [
   "video"
 ]
 
-/** Who may read everything, by a caller's permission check (DESIGN §32.5). */
+/** Who may read everything, by a caller's permission check. */
 export const canSeeAll = (can: (permission: string) => boolean): boolean => can("models:manage") || can("system:read")
 
 /**
- * Who may clear and change settings (DESIGN §32.5). access:manage can grant itself system:manage
+ * Who may clear and change settings. access:manage can grant itself system:manage
  * anyway, so allowing it escalates nothing.
  */
 export const canChange = (can: (permission: string) => boolean): boolean => can("system:manage") || can("access:manage")
@@ -112,7 +113,7 @@ const merge = (t: Totals, o: Totals): void => {
   for (const [b, n] of o.latency) t.latency.set(b, (t.latency.get(b) ?? 0) + n)
 }
 
-/** A histogram as Go's json.Marshal writes a map[int]int64: keys sorted as strings. */
+/** A histogram as stored: bucket to count, keys sorted as strings. */
 export const encodeLatency = (m: ReadonlyMap<number, number>): string =>
   "{" +
   [...m.entries()]
@@ -122,7 +123,7 @@ export const encodeLatency = (m: ReadonlyMap<number, number>): string =>
     .join(",") +
   "}"
 
-/** A stored histogram, or undefined where Go's json.Unmarshal into map[int]int64 fails. */
+/** A stored histogram, or undefined for text that isn't one. */
 export const decodeLatency = (text: string): Map<number, number> | undefined => {
   let v: unknown
   try {
@@ -181,7 +182,7 @@ export interface Latency {
   readonly approximate: boolean
 }
 
-/** The figures every level of a report has, in Go's JSON field order. */
+/** The figures every level of a report has. */
 export interface Stats {
   readonly requests: number
   readonly failed: number
@@ -228,7 +229,7 @@ export interface Span {
   readonly step: string
 }
 
-/** What /_localbase/usage answers; {@link reportJSON} gives Go's JSON shape. */
+/** What /_localbase/usage answers; {@link reportJSON} gives its JSON shape. */
 export interface Report {
   readonly object: string
   readonly scope: string
@@ -240,15 +241,15 @@ export interface Report {
   readonly series: ReadonlyArray<Point>
 }
 
-/** A UTC time as Go's time.Time marshals one: RFC 3339 with the fraction's trailing zeros trimmed. */
-export const goTime = (d: Date): string =>
+/** RFC 3339 with the fraction's trailing zeros trimmed. */
+const wireTime = (d: Date): string =>
   d.toISOString().replace(/\.(\d*?)0*Z$/, (_, f: string) => (f === "" ? "Z" : `.${f}Z`))
 
-/** The report as Go's encoding/json writes it: field order, omitted fields and times. */
+/** The report as the API answers it: field order, omitted fields and times. */
 export const reportJSON = (r: Report): unknown => ({
   object: r.object,
   scope: r.scope,
-  range: { from: goTime(r.range.from), to: goTime(r.range.to), step: r.range.step },
+  range: { from: wireTime(r.range.from), to: wireTime(r.range.to), step: r.range.step },
   recording: r.recording,
   retentionDays: r.retentionDays,
   totals: statsJSON(r.totals),
@@ -267,7 +268,7 @@ export const reportJSON = (r: Report): unknown => ({
     ...statsJSON(g)
   })),
   series: r.series.map((p) => ({
-    t: goTime(p.t),
+    t: wireTime(p.t),
     requests: p.requests,
     failed: p.failed,
     refused: p.refused,
@@ -291,14 +292,14 @@ const statsJSON = (s: Stats) => ({
   queueWaitMsAvg: s.queueWaitMsAvg
 })
 
-/** A range that can't be read. The message is Go's. */
+/** A range that can't be read. */
 export class InvalidRange extends Data.TaggedError("InvalidRange")<{ readonly message: string }> {}
 
 const DAYS_IN_MONTH = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
 
 /**
- * Go's time.Parse(time.RFC3339, s): four-digit year, two-digit month, day, minute and second, a one or
- * two digit hour, an optional fraction after "." or ",", then "Z" or ±hh:mm. The fraction is kept to
+ * An RFC 3339 time: four-digit year, two-digit month, day, minute and second, a one or two digit
+ * hour, an optional fraction after "." or ",", then "Z" or ±hh:mm. The fraction is kept to
  * the millisecond.
  */
 export const parseRFC3339 = (s: string): Date | undefined => {
@@ -409,10 +410,97 @@ const percentile = (hist: ReadonlyMap<number, number>, total: number, p: number)
   return null
 }
 
-/** Go's sort.Strings: byte order of the UTF-8. */
-const compareBytes = (a: string, b: string): number => Buffer.compare(Buffer.from(a), Buffer.from(b))
+type Sums = ReadonlyMap<string, { readonly g: Omit<Group, keyof Stats>; readonly a: Accum }>
 
-/** Far more readers than can ever run at once; a writer takes them all (Go's sync.RWMutex). */
+/** Sums the rows the query selects: overall, per group and per time step. */
+const aggregate = (rows: Iterable<{ readonly key: RowKey; readonly totals: Totals }>, q: Query, step: number) => {
+  const group = q.group ?? []
+  const all = new Accum()
+  const groups = new Map<string, { readonly g: Omit<Group, keyof Stats>; readonly a: Accum }>()
+  const points = new Map<number, Accum>()
+  for (const { key: k, totals: t } of rows) {
+    if (
+      (q.principal !== undefined && q.principal !== "" && k.principal !== q.principal) ||
+      (q.model !== undefined && q.model !== "" && k.model !== q.model) ||
+      (q.route !== undefined && q.route !== "" && k.route !== q.route)
+    ) {
+      continue
+    }
+    all.add(k.status, t)
+    const slot = Math.floor((k.hour * 1000) / step) * step
+    let point = points.get(slot)
+    if (point === undefined) points.set(slot, (point = new Accum()))
+    point.add(k.status, t)
+    if (group.length === 0) continue
+    let id = ""
+    let principal: Principal | undefined
+    if (group.includes("principal")) {
+      principal = { kind: k.kind, id: k.principal }
+      id += k.kind + "\x00" + k.principal
+    }
+    id += "\x00"
+    const model = group.includes("model") ? k.model : undefined
+    if (model !== undefined) id += model
+    id += "\x00"
+    const route = group.includes("route") ? k.route : undefined
+    if (route !== undefined) id += route
+    let e = groups.get(id)
+    if (e === undefined) {
+      e = {
+        g: {
+          ...(principal === undefined ? {} : { principal }),
+          ...(model === undefined ? {} : { model }),
+          ...(route === undefined ? {} : { route })
+        },
+        a: new Accum()
+      }
+      groups.set(id, e)
+    }
+    e.a.add(k.status, t)
+  }
+  return { all, groups, points }
+}
+
+/** The groups, most requests first, with key labels. */
+const namedGroups = (groups: Sums, names: ReadonlyMap<string, string>): Array<Group> => {
+  const out: Array<Group> = [...groups.entries()]
+    .sort(([a], [b]) => compareBytes(a, b))
+    .map(([, e]) => {
+      const p = e.g.principal
+      const name = p !== undefined && p.kind === "api-key" ? names.get(p.id) : undefined
+      return {
+        ...e.g,
+        ...(p === undefined ? {} : { principal: name === undefined || name === "" ? p : { ...p, name } }),
+        ...e.a.finish()
+      }
+    })
+  out.sort((a, b) => b.requests - a.requests)
+  return out
+}
+
+const seriesOf = (points: ReadonlyMap<number, Accum>): Array<Point> => {
+  const series: Array<Point> = [...points.entries()]
+    .sort(([a], [b]) => a - b)
+    .map(([s, point]) => {
+      const f = point.finish()
+      return {
+        t: new Date(s),
+        requests: f.requests,
+        failed: f.failed,
+        refused: f.refused,
+        cancelled: f.cancelled,
+        inputTokens: f.inputTokens,
+        outputTokens: f.outputTokens,
+        p95Ms: f.latencyMs.p95
+      }
+    })
+  return series
+}
+
+/** Usage totals stay on this machine, so their statements are kept out of traces. */
+const untraced = Effect.withTracerEnabled(false)
+
+/** Far more readers than can ever run at once; a writer takes them all. */
 const READERS = 1 << 16
 
 interface Row {
@@ -440,13 +528,13 @@ export class Recorder {
 
   /**
    * Keeps a flush and a clear from interleaving, and a read from seeing counts that have left memory
-   * but not reached the database. With `turnstile` it is Go's sync.RWMutex.
+   * but not reached the database. With `turnstile` it is a read-write lock.
    */
   private readonly io = Semaphore.makeUnsafe(READERS)
 
   /**
    * A writer holds this while it waits for every `io` permit, and a reader passes through it first, so
-   * once a writer is waiting no new reader starts (as with Go's RWMutex). Without it, a stream of
+   * once a writer is waiting no new reader starts. Without it, a stream of
    * overlapping reports could keep `io` from ever being free: Semaphore lets a smaller later take
    * overtake a larger waiting one.
    */
@@ -459,8 +547,8 @@ export class Recorder {
     private retention: number
   ) {}
 
-  /** Reads the settings. Recording is on and retention is 30 days unless changed (Go's usage.New). */
-  static make = Effect.fn("usage.New")(function* (st: Store.Store) {
+  /** Reads the settings. Recording is on and retention is 30 days unless changed. */
+  static make = Effect.fn("usage.make")(function* (st: Store.Store) {
     const on = yield* st.setting(RECORDING_KEY)
     const days = yield* st.setting(RETENTION_KEY)
     let retention = DEFAULT_RETENTION_DAYS
@@ -507,21 +595,19 @@ export class Recorder {
     t.latency.set(b, (t.latency.get(b) ?? 0) + 1)
   }
 
-  /** Go's io.Lock. */
   private exclusive<A, E>(effect: Effect.Effect<A, E>): Effect.Effect<A, E> {
-    return this.turnstile.withPermits(1)(this.io.withPermits(READERS)(effect))
+    return this.turnstile.withPermits(1)(this.io.withPermits(READERS)(untraced(effect)))
   }
 
-  /** Go's io.RLock. */
   private shared<A, E>(effect: Effect.Effect<A, E>): Effect.Effect<A, E> {
-    return Effect.andThen(this.turnstile.withPermits(1)(Effect.void), this.io.withPermits(1)(effect))
+    return Effect.andThen(this.turnstile.withPermits(1)(Effect.void), this.io.withPermits(1)(untraced(effect)))
   }
 
   /**
    * Writes what is in memory in one transaction. A failure keeps the counts, logs usage.flush-failed,
    * and never reaches a request.
    */
-  readonly flush = Effect.fn("usage.Flush")({ self: this }, function* () {
+  readonly flush = Effect.fn("usage.flush")({ self: this }, function* () {
     return yield* this.exclusive(
       Effect.suspend(() => {
         const taken = this.pending
@@ -577,14 +663,14 @@ export class Recorder {
   }
 
   /** Removes what is past retention. */
-  readonly prune = Effect.fn("usage.Prune")({ self: this }, function* () {
+  readonly prune = Effect.fn("usage.prune")({ self: this }, function* () {
     yield* this.exclusive(
       Effect.suspend(() => this.store.sql`DELETE FROM usage_hourly WHERE hour < ${unix(this.floor())}`)
     )
   })
 
   /** Removes every total, or only those before a time, here and in memory. */
-  readonly clear = Effect.fn("usage.Clear")({ self: this }, function* (before?: Date) {
+  readonly clear = Effect.fn("usage.clear")({ self: this }, function* (before?: Date) {
     yield* this.exclusive(
       Effect.suspend(() => {
         const cut = before === undefined ? undefined : unix(before.getTime())
@@ -604,7 +690,7 @@ export class Recorder {
   }
 
   /** Keeps totals for this many days. */
-  readonly setRetention = Effect.fn("usage.SetRetention")({ self: this }, function* (days: number) {
+  readonly setRetention = Effect.fn("usage.setRetention")({ self: this }, function* (days: number) {
     if (!Number.isInteger(days) || days < MIN_RETENTION_DAYS || days > MAX_RETENTION_DAYS) {
       return yield* new InvalidRetention({ days })
     }
@@ -613,7 +699,7 @@ export class Recorder {
   })
 
   /** Turns counting on or off. What exists stays until it is cleared or ages out. */
-  readonly setRecording = Effect.fn("usage.SetRecording")({ self: this }, function* (on: boolean) {
+  readonly setRecording = Effect.fn("usage.setRecording")({ self: this }, function* (on: boolean) {
     yield* this.store.setSetting(RECORDING_KEY, on ? "on" : "off")
     this.recording = on
   })
@@ -628,7 +714,7 @@ export class Recorder {
 
   /**
    * Writes every 30 s and prunes hourly, for the scope's lifetime; it prunes once first. Closing the
-   * scope stops it after one last write (Go's Start and the function it returns).
+   * scope stops it after one last write.
    */
   readonly start: Effect.Effect<void, never, Scope.Scope> = Effect.suspend(() => {
     let pruned = false
@@ -640,7 +726,12 @@ export class Recorder {
     )
     // Flush logs a failure and keeps the counts in memory, and the next tick retries.
     const flushes = Effect.forever(
-      Effect.andThen(Effect.sleep(FLUSH_INTERVAL_MS), Effect.uninterruptible(Effect.ignore(this.flush())))
+      Effect.andThen(
+        Effect.sleep(FLUSH_INTERVAL_MS),
+        Effect.suspend(() =>
+          this.pending.size === 0 ? Effect.void : Effect.uninterruptible(Effect.ignore(this.flush()))
+        )
+      )
     )
     const prunes = Effect.forever(
       Effect.andThen(Effect.sleep(PRUNE_INTERVAL_MS), Effect.uninterruptible(this.pruneOrWarn))
@@ -665,20 +756,9 @@ export class Recorder {
     )
   })
 
-  /** Answers a query from the database and what is still in memory. */
-  readonly report = Effect.fn("usage.Report")(
-    { self: this },
-    function* (q: Query) {
-      let from = q.from.getTime()
-      const to = q.to.getTime()
-      const floor = this.floor()
-      if (from < floor) from = floor
-      const day = to - from > 7 * DAY_MS + HOUR_MS
-      const step = day ? DAY_MS : HOUR_MS
-      const lo = hourOf(from)
-      const hi = unix(to)
-
-      // The database, then what has not reached it.
+  /** The stored totals of the hours in [lo, hi), with what has not reached the database added. */
+  private rows(lo: number, hi: number) {
+    return Effect.gen({ self: this }, function* () {
       const rows = new Map<string, { readonly key: RowKey; readonly totals: Totals }>()
       const list = yield* this.store.sql<Row>`SELECT hour, principal_kind, principal_id, route, model_id, status,
           requests, with_tokens, input_tokens, output_tokens, duration_ms, queue_ms, latency FROM usage_hourly
@@ -715,79 +795,27 @@ export class Recorder {
           rows.set(id, { key, totals: c })
         }
       }
+      return rows
+    })
+  }
 
+  /** Answers a query from the database and what is still in memory. */
+  readonly report = Effect.fn("usage.Report")(
+    { self: this },
+    function* (q: Query) {
+      let from = q.from.getTime()
+      const to = q.to.getTime()
+      const floor = this.floor()
+      if (from < floor) from = floor
+      const day = to - from > 7 * DAY_MS + HOUR_MS
+      const step = day ? DAY_MS : HOUR_MS
+      const lo = hourOf(from)
+      const hi = unix(to)
+
+      const rows = yield* this.rows(lo, hi)
       const group = q.group ?? []
-      const all = new Accum()
-      const groups = new Map<string, { readonly g: Omit<Group, keyof Stats>; readonly a: Accum }>()
-      const points = new Map<number, Accum>()
-      for (const { key: k, totals: t } of rows.values()) {
-        if (
-          (q.principal !== undefined && q.principal !== "" && k.principal !== q.principal) ||
-          (q.model !== undefined && q.model !== "" && k.model !== q.model) ||
-          (q.route !== undefined && q.route !== "" && k.route !== q.route)
-        ) {
-          continue
-        }
-        all.add(k.status, t)
-        const slot = Math.floor((k.hour * 1000) / step) * step
-        let point = points.get(slot)
-        if (point === undefined) points.set(slot, (point = new Accum()))
-        point.add(k.status, t)
-        if (group.length === 0) continue
-        let id = ""
-        let principal: Principal | undefined
-        if (group.includes("principal")) {
-          principal = { kind: k.kind, id: k.principal }
-          id += k.kind + "\x00" + k.principal
-        }
-        id += "\x00"
-        const model = group.includes("model") ? k.model : undefined
-        if (model !== undefined) id += model
-        id += "\x00"
-        const route = group.includes("route") ? k.route : undefined
-        if (route !== undefined) id += route
-        let e = groups.get(id)
-        if (e === undefined) {
-          e = {
-            g: {
-              ...(principal === undefined ? {} : { principal }),
-              ...(model === undefined ? {} : { model }),
-              ...(route === undefined ? {} : { route })
-            },
-            a: new Accum()
-          }
-          groups.set(id, e)
-        }
-        e.a.add(k.status, t)
-      }
+      const { all, groups, points } = aggregate(rows.values(), q, step)
       const names = yield* this.keyNames(group)
-      const out: Array<Group> = [...groups.entries()]
-        .sort(([a], [b]) => compareBytes(a, b))
-        .map(([, e]) => {
-          const p = e.g.principal
-          const name = p !== undefined && p.kind === "api-key" ? names.get(p.id) : undefined
-          return {
-            ...e.g,
-            ...(p === undefined ? {} : { principal: name === undefined || name === "" ? p : { ...p, name } }),
-            ...e.a.finish()
-          }
-        })
-      out.sort((a, b) => b.requests - a.requests)
-      const series: Array<Point> = [...points.entries()]
-        .sort(([a], [b]) => a - b)
-        .map(([s, point]) => {
-          const f = point.finish()
-          return {
-            t: new Date(s),
-            requests: f.requests,
-            failed: f.failed,
-            refused: f.refused,
-            cancelled: f.cancelled,
-            inputTokens: f.inputTokens,
-            outputTokens: f.outputTokens,
-            p95Ms: f.latencyMs.p95
-          }
-        })
       const report: Report = {
         object: "localbase.usage",
         scope: "self",
@@ -795,8 +823,8 @@ export class Recorder {
         recording: this.recording,
         retentionDays: this.retention,
         totals: all.finish(),
-        groups: out,
-        series
+        groups: namedGroups(groups, names),
+        series: seriesOf(points)
       }
       return report
     },
@@ -812,5 +840,3 @@ export class Recorder {
     )
   }
 }
-
-const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err))

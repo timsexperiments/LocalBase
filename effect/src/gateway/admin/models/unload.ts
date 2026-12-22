@@ -1,40 +1,22 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * POST /_localbase/models/{id}/unload (unload.go, models:manage, DESIGN §23): drain the loaded model
- * like an eviction, then stop it and release its reservation. ?wait=false refuses at once while
- * requests (detached runs included) are in flight.
+ * POST /_localbase/models/{id}/unload (models:manage): drain the loaded model like an eviction, then stop it
+ * and release its reservation. ?wait=false refuses at once while requests (detached runs included) are in flight.
  */
 import { Effect, Result } from "effect"
 import { HttpServerRequest, type HttpServerResponse } from "effect/http"
 import { can } from "../../../auth/auth.ts"
-import { BusyError, NotLoadedError, type RuntimeFailure } from "../../../runtime/errors.ts"
+import { NotFoundError } from "../../../library/library.ts"
+import { unloadModel } from "../../../library/unload.ts"
+import { BusyError } from "../../../runtime/errors.ts"
+import { Refused } from "../../../shared/refusal.ts"
 import * as ApiError from "../../httpx/errors.ts"
 import type { Handler } from "./handler.ts"
 import { Reply } from "./json.ts"
 
 /** How long an unload waits for in-flight requests, unless Options.unloadWaitMs gives another bound. */
 export const UNLOAD_WAIT_MS = 30_000
-
-type Unload = (id: string, waitMs: number) => Effect.Effect<number, RuntimeFailure>
-
-/** loadedRuntime: the runtime that has id loaded now, and its unload. */
-export const loadedRuntime = (
-  h: Handler,
-  id: string
-): { readonly name: string; readonly unload: Unload } | undefined => {
-  if (h.llm.running().modelId === id) return { name: "llm", unload: (m, w) => h.llm.unload(m, w) }
-  const r = h.opts.runtimes
-  for (const [name, s] of [
-    ["stt", r.stt],
-    ["tts", r.tts],
-    ["image", r.image],
-    ["video", r.video]
-  ] as const) {
-    if (s !== undefined && s.running() === id) return { name, unload: (m, w) => s.unload(m, w) }
-  }
-  return undefined
-}
 
 export const unloadAPI = (
   h: Handler,
@@ -59,31 +41,21 @@ export const unloadAPI = (
       default:
         return reply.error(ApiError.badRequest("wait must be true or false.", "wait"))
     }
-    const notLoaded = () =>
-      reply.fail(404, "invalid_request_error", "model_not_loaded", `Model '${id}' is not loaded.`, "model")
-    const loaded = loadedRuntime(h, id)
-    if (loaded === undefined) {
-      if (h.opts.catalog.byId(id) === undefined) {
-        const t = h.opts.importedTask === undefined ? Result.succeed("") : yield* Effect.result(h.opts.importedTask(id))
-        if (Result.isFailure(t)) return reply.error(ApiError.serviceUnavailable("LLM"))
-        if (t.success === "") return reply.error(ApiError.modelNotFound(id))
-      }
-      return notLoaded()
-    }
-    const started = Date.now()
-    const freed = yield* Effect.result(loaded.unload(id, wait))
-    if (Result.isSuccess(freed)) {
+    const result = yield* Effect.result(unloadModel(h.management, h.opts.importedTask, id, wait, yield* h.actor))
+    if (Result.isSuccess(result)) {
+      const { drainedMs, freed, runtime } = result.success
       return reply.json(200, {
-        drainedMs: Date.now() - started,
+        drainedMs,
         id,
-        memoryFreedBytes: freed.success,
+        memoryFreedBytes: freed,
         object: "localbase.model.unload",
-        runtime: loaded.name,
+        runtime,
         unloaded: true
       })
     }
-    const err = freed.failure
-    if (err instanceof NotLoadedError) return notLoaded()
+    const err = result.failure
+    if (err instanceof NotFoundError) return reply.error(ApiError.modelNotFound(id))
+    if (err instanceof Refused) return reply.refused(err)
     if (err instanceof BusyError) {
       let msg = `Model '${id}' is busy: ${err.inFlight} request(s) in flight.`
       msg +=
@@ -94,5 +66,5 @@ export const unloadAPI = (
         error: { code: "model_busy", in_flight: err.inFlight, message: msg, param: null, type: "invalid_request_error" }
       })
     }
-    return reply.error(ApiError.serviceUnavailable("Model unload"))
+    return reply.error(ApiError.serviceUnavailable(err.service))
   })

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
  * A process's locks on a file are cancelled when it closes any descriptor on that file, whatever
- * opened it (internal/store/held_file.go). A connection in write-ahead logging holds a shared lock on
+ * opened it. A connection in write-ahead logging holds a shared lock on
  * the database for as long as it lives, which is how another process knows it's attached, and SQLite
  * thinks it still holds that lock, so it never takes it again. One `fs.openSync` and `closeSync` of
  * the database by this process would quietly end that. So while a store has the database open, every
@@ -26,7 +26,7 @@ const heldFiles = new Map<string, HeldFile>()
 /** How many files are held, for tests. */
 export const heldCount = (): number => heldFiles.size
 
-/** fileID: which file this is, whatever it's called ("dev:ino"). It throws as stat does. */
+/** Which file this is, whatever it's called ("dev:ino"). It throws as stat does. */
 export const fileID = (path: string): string => {
   const st = fs.statSync(path, { bigint: true })
   return `${st.dev}:${st.ino}`
@@ -78,7 +78,7 @@ export const letGo = (h: HeldFile | undefined): void => {
 }
 
 /**
- * HoldFile, for a caller that opens a database its own way, as a store does for itself: call it
+ * holdFile, for a caller that opens a database its own way, as a store does for itself: call it
  * before the first connection, and the result after the last has closed. It can be called more than
  * once.
  */

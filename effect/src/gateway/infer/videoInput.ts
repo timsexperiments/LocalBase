@@ -1,14 +1,14 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * Native video input validation (internal/gateway/infer/video_input.go, TS video-input.ts
- * videoGenerationInputSchema): the input after catalog qualification. Speech conditioning accepts
- * only canonical inline PCM16 or normalized float32 WAV and non-interlaced 8-bit RGB or RGBA PNG;
- * image conditioning the same PNG.
+ * Native video input validation, after catalog qualification. Speech conditioning accepts only
+ * canonical inline PCM16 or normalized float32 WAV and non-interlaced 8-bit RGB or RGBA PNG; image
+ * conditioning the same PNG.
  */
-import { constants, crc32, inflateSync } from "node:zlib"
+import { crc32, inflateSync } from "node:zlib"
 import { PNG_SIGNATURE, validatePNG } from "../../mediacheck/imagecheck.ts"
-import { isObj, number, type Obj } from "./validate.ts"
+import { number, type Obj } from "./validate.ts"
+import { isObject } from "../../shared/guards.ts"
 
 export const MAX_VIDEO_WAV_BYTES = 8 << 20
 export const MAX_VIDEO_PNG_BYTES = 4 << 20
@@ -30,29 +30,23 @@ const COMMON = [
   "generation"
 ]
 
-/** jsString: a string whose UTF-16 length is within [lo, hi]. */
-export const jsString = (v: unknown, lo: number, hi: number): boolean =>
+/** A string whose length is within [lo, hi]. */
+const stringWithin = (v: unknown, lo: number, hi: number): boolean =>
   typeof v === "string" && v.length >= lo && v.length <= hi
 
-/** jsInt reads a Zod int: a finite whole number within the safe range. */
-export const jsInt = (v: unknown): number | undefined => {
-  const f = number(v)
-  if (f === undefined || !Number.isFinite(f) || f !== Math.trunc(f) || Math.abs(f) > Number.MAX_SAFE_INTEGER)
-    return undefined
-  return f
-}
+const integer = (v: unknown): number | undefined => (Number.isSafeInteger(v) ? Number(v) : undefined)
 
-/** num: a number, else 0. */
+/** A number, else 0. */
 export const num = (v: unknown): number => number(v) ?? 0
 
 const optional = (obj: Obj, key: string, valid: (v: unknown) => boolean): boolean =>
   !Object.hasOwn(obj, key) || valid(obj[key])
 
-/** inlineMedia reads a strict {format, data} object. */
+/** A strict {format, data} object. */
 const inlineMedia = (v: unknown, format: string, maxLength: number): string | undefined => {
-  if (!isObj(v) || Object.keys(v).length !== 2 || v["format"] !== format) return undefined
+  if (!isObject(v) || Object.keys(v).length !== 2 || v["format"] !== format) return undefined
   const data = v["data"]
-  return typeof data === "string" && jsString(data, 1, maxLength) ? data : undefined
+  return typeof data === "string" && stringWithin(data, 1, maxLength) ? data : undefined
 }
 
 /** Canonical padded base64 decoded, or undefined. */
@@ -63,11 +57,11 @@ export const decodeCanonicalBase64 = (s: string): Uint8Array | undefined => {
 }
 
 const validVideoGeneration = (v: unknown): boolean => {
-  if (!isObj(v)) return false
+  if (!isObject(v)) return false
   for (const k of Object.keys(v))
     if (!["sampler", "scheduler", "steps", "cfgScale", "flowShift"].includes(k)) return false
   const scheduler = typeof v["scheduler"] === "string" ? v["scheduler"] : ""
-  const steps = jsInt(v["steps"])
+  const steps = integer(v["steps"])
   const cfg = number(v["cfgScale"])
   const shift = number(v["flowShift"])
   return (
@@ -85,7 +79,7 @@ const validVideoGeneration = (v: unknown): boolean => {
   )
 }
 
-/** validVideoInput reports whether in passes videoGenerationInputSchema. */
+/** Whether the native input is valid. */
 export const validVideoInput = (input: Obj): boolean => {
   const kind = typeof input["kind"] === "string" ? input["kind"] : ""
   let keys: Array<string>
@@ -103,7 +97,10 @@ export const validVideoInput = (input: Obj): boolean => {
       return false
   }
   for (const k of Object.keys(input)) if (!keys.includes(k)) return false
-  if (!jsString(input["prompt"], 1, 16_384) || !optional(input, "negativePrompt", (v) => jsString(v, 0, 16_384))) {
+  if (
+    !stringWithin(input["prompt"], 1, 16_384) ||
+    !optional(input, "negativePrompt", (v) => stringWithin(v, 0, 16_384))
+  ) {
     return false
   }
   const canvasRequired = kind !== "text"
@@ -117,11 +114,11 @@ export const validVideoInput = (input: Obj): boolean => {
       if (canvasRequired) return false
       continue
     }
-    const n = jsInt(input[key])
+    const n = integer(input[key])
     if (n === undefined || n <= 0 || n > max) return false
   }
   if (
-    !optional(input, "seed", (v) => jsInt(v) !== undefined) ||
+    !optional(input, "seed", (v) => integer(v) !== undefined) ||
     !optional(input, "outputFormat", (v) => v === "webm" || v === "webp" || v === "avi") ||
     !optional(input, "generation", validVideoGeneration)
   ) {
@@ -162,7 +159,7 @@ const u32 = (b: Uint8Array, at: number) => new DataView(b.buffer, b.byteOffset, 
 const tag = (b: Uint8Array, at: number) => String.fromCharCode(...b.subarray(at, at + 4))
 
 /**
- * videoPNG is the stricter PNG policy of video conditioning on top of the image-edit checks: 8-bit
+ * The stricter PNG policy of video conditioning on top of the image-edit checks: 8-bit
  * RGB or RGBA, no interlace, valid CRCs, no unknown critical chunks, ancillary chunks only before the
  * image data, and exactly the scanlines the header declares with valid filter bytes.
  */
@@ -225,8 +222,7 @@ export const videoPNG = (b: Uint8Array): { readonly width: number; readonly heig
   if (!sawEnd || !sawHeader || dataLength === 0) return undefined
   let out: Uint8Array
   try {
-    // A stream cut short after its data is read as Go reads it (io.ErrUnexpectedEOF is accepted).
-    out = inflateSync(Buffer.concat(data), { maxOutputLength: inflated + 1, finishFlush: constants.Z_SYNC_FLUSH })
+    out = inflateSync(Buffer.concat(data), { maxOutputLength: inflated + 1 })
   } catch {
     return undefined
   }
@@ -235,7 +231,7 @@ export const videoPNG = (b: Uint8Array): { readonly width: number; readonly heig
   return { width, height }
 }
 
-/** parseVideoWAV reads a canonical PCM16 or normalized float32 WAV. */
+/** Reads a canonical PCM16 or normalized float32 WAV. */
 export const parseVideoWAV = (b: Uint8Array): { readonly rate: number; readonly frames: number } | undefined => {
   if (b.length < 44 || tag(b, 0) !== "RIFF" || tag(b, 8) !== "WAVE") return undefined
   const dv = new DataView(b.buffer, b.byteOffset, b.byteLength)

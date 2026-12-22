@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** A root a restore left half done (internal/root/restore.go). */
+/** A root a restore left half done. */
 import { Effect } from "effect"
 import * as fs from "node:fs"
 import { join } from "node:path"

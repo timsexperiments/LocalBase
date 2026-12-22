@@ -1,10 +1,9 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** labspeech_test.go and labtranscript_test.go: scripts cut into parts and joined, and transcripts' exports. */
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
 import type { Principal } from "../../src/auth/auth.ts"
-import { fields } from "../../src/web/funcs.ts"
+import { words } from "../../src/web/funcs.ts"
 import { notesOf } from "../../src/web/labruns.ts"
 import {
   SPEECH_BAR_MAX,
@@ -60,7 +59,7 @@ const ok = <A extends object>(x: A | { error: string }): A => {
 }
 
 describe("labspeech", () => {
-  test("TestSplitScript", () => {
+  test("cuts a script into parts", () => {
     expect(splitScript("One. Two! Three?", 10).join("|")).toBe("One. Two!|Three?")
     expect(splitScript("It costs 3.50 today.", 200).length).toBe(1)
     const zh = splitScript("你好。今天很好。", 4)
@@ -79,11 +78,11 @@ describe("labspeech", () => {
     }
     expect(got.join(" ")).toBe(numbers)
     const text = "First sentence here. Second, with a comma, and more words after it! Third?\nFourth line."
-    expect(fields(splitScript(text, 30).join(" ")).join(" ")).toBe(fields(text).join(" "))
+    expect(words(splitScript(text, 30).join(" ")).join(" ")).toBe(words(text).join(" "))
     expect(splitScript("  \n ", 50)).toEqual([])
   })
 
-  test("TestJoinWAV", () => {
+  test("joins WAV parts with a pause", () => {
     const j = ok(joinWAV([testWAV(1, 2), testWAV(3)]))
     const pause = Math.trunc((SPEECH_PART_PAUSE / 1000) * 48000) & ~1
     expect(j.format.Rate).toBe(24000)
@@ -105,7 +104,7 @@ describe("labspeech", () => {
     expect(ok(parseWAV(list)).samples.length).toBe(2)
   })
 
-  test("TestShapeEdges", () => {
+  test("trims and fades a part's edges", () => {
     const format = { Channels: 1, Bits: 16, Rate: 24000 }
     const silence = new Array<number>(24000).fill(0)
     const tone = new Array<number>(2400).fill(10000)
@@ -123,7 +122,7 @@ describe("labspeech", () => {
     expect(shapeEdges(make16(silence), format, true, true).length).toBeLessThanOrEqual(2 * keep + 2)
   })
 
-  test("TestWavePeaks", () => {
+  test("draws a waveform", () => {
     const samples = new Array<number>(SPEECH_PEAKS * 10).fill(0)
     samples[0] = 10000
     samples[samples.length - 1] = -20000
@@ -135,7 +134,7 @@ describe("labspeech", () => {
     expect(wavePeaks(new Uint8Array())).toBeUndefined()
   })
 
-  test("TestSpeechJob", async () => {
+  test("makes a long script part by part, and stops", async () => {
     let inputs: Array<string> = []
     // The gate lets one part through per token; a part that is stopped stops waiting.
     let tokens = 0
@@ -202,7 +201,7 @@ describe("labspeech", () => {
     for (const want of ["/app/lab/results/", "<rect", "Make again"]) expect(done).toContain(want)
     const parts = inputs.length
     for (const input of inputs) expect(runes(input)).toBeLessThanOrEqual(SPEECH_PART_LIMIT)
-    expect(fields(inputs.join(" ")).join(" ")).toBe(script.trim())
+    expect(words(inputs.join(" ")).join(" ")).toBe(script.trim())
     expect(parts).toBeGreaterThanOrEqual(2)
     inputs = []
     cut = true
@@ -248,7 +247,7 @@ describe("labspeech", () => {
 })
 
 describe("labtranscript", () => {
-  test("TestSubtitleFormats", () => {
+  test("writes SRT and VTT", () => {
     const segments = [segment(0, 1.5, "One"), segment(3661.25, 3662, "二")]
     const srt = transcriptSRT(segments)
     expect(srt).toContain("1\n00:00:00,000 --> 00:00:01,500\nOne\n\n")
@@ -259,7 +258,7 @@ describe("labtranscript", () => {
     expect(subtitleTime(-1, ",")).toBe("00:00:00,000")
   })
 
-  test("TestSegmentWords", () => {
+  test("says each stretch's time", () => {
     for (const [start, stamp, spoken] of [
       [0, "0:00", "0 seconds"],
       [1, "0:01", "1 second"],
@@ -279,7 +278,7 @@ describe("labtranscript", () => {
     expect(transcriptCaption("talk.mp3")).toBe("talk.mp3")
   })
 
-  test("TestTranscriptExport", async () => {
+  test("downloads a transcript", async () => {
     const p: Principal = { kind: "browser-session", id: "u", name: "", permissions: ["models:read"] }
     const u = plainUI({ signInEnabled: true, principal: () => Effect.succeed(p) })
     const notes = notesOf(u.ui)

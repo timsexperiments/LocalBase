@@ -1,8 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * Metrics. The Go gateway exports traces and logs only; these are new, and
- * reach the same OTLP endpoint (`/v1/metrics`) and `GET /metrics`
+ * Metrics, sent to the OTLP endpoint (`/v1/metrics`) and served at `GET /metrics`
  * (Prometheus text) when enabled.
  *
  * Names follow the OpenTelemetry semantic conventions where one exists

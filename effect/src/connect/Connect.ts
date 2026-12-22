@@ -1,12 +1,12 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * How to point an app at this gateway: its base URLs, and each client's snippets
- * (internal/connect). The page and the CLI both render from here, so they cannot
- * disagree (DESIGN §30.3). It knows nothing about the gateway.
+ * How to point an app at this gateway: its base URLs and each client's snippets. The page and the CLI
+ * both render from here, so they cannot disagree. It knows nothing about the gateway.
  */
 import { Data } from "effect"
 import { isIPv6 } from "node:net"
+import * as address from "../shared/address.ts"
 import { clientTemplates, type ClientTemplate, type FieldTemplate, type Preset } from "./clients.ts"
 
 export {
@@ -104,7 +104,7 @@ export interface Base {
   readonly note: string
 }
 
-/** Go's JSON for a snippet: empty path, fields and status are left out. */
+/** A snippet as JSON: an empty path, fields or status is left out. */
 export const snippetJSON = (s: Snippet) => ({
   label: s.label,
   ...(s.path !== "" ? { path: s.path } : {}),
@@ -115,7 +115,7 @@ export const snippetJSON = (s: Snippet) => ({
   ...(s.status !== "" ? { status: s.status } : {})
 })
 
-/** Go's JSON for a client (encoding/json of connect.Client): usesContext is not in it. */
+/** A client as JSON. */
 export const clientJSON = (c: Client) => ({
   id: c.id,
   name: c.name,
@@ -126,35 +126,15 @@ export const clientJSON = (c: Client) => ({
   snippets: c.snippets.map(snippetJSON)
 })
 
-/** Go's JSON for a base: an empty note is left out. */
+/** A base as JSON: an empty note is left out. */
 export const baseJSON = (b: Base) => ({ label: b.label, url: b.url, ...(b.note !== "" ? { note: b.note } : {}) })
 
-/** Go's net.SplitHostPort. */
 export const splitHostPort = (hostport: string): readonly [string, string] | undefined => {
-  const i = hostport.lastIndexOf(":")
-  if (i < 0) return undefined
-  let host: string
-  let j = 0
-  let k = 0
-  if (hostport.startsWith("[")) {
-    const end = hostport.indexOf("]")
-    if (end < 0 || end + 1 === hostport.length || end + 1 !== i) return undefined
-    host = hostport.slice(1, end)
-    j = 1
-    k = end + 1
-  } else {
-    host = hostport.slice(0, i)
-    if (host.includes(":")) return undefined
-  }
-  if (hostport.indexOf("[", j) >= 0 || hostport.indexOf("]", k) >= 0) return undefined
-  return [host, hostport.slice(i + 1)]
+  const parts = address.splitHostPort(hostport)
+  return parts && [parts.host, parts.port]
 }
 
-/** Go's net.JoinHostPort. */
-export const joinHostPort = (host: string, port: string) =>
-  host.includes(":") ? `[${host}]:${port}` : `${host}:${port}`
-
-/** Go's net.ParseIP(host).IsUnspecified(): 0.0.0.0, ::, or either spelled another way. */
+/** 0.0.0.0, ::, or either spelled another way. */
 const isUnspecifiedIP = (host: string): boolean => {
   if (host === "0.0.0.0") return true
   if (!isIPv6(host) || host.includes("%")) return false
@@ -179,7 +159,7 @@ export const baseURLs = (listen: string, origin: string, edgeAccess: boolean): A
       note =
         "It also listens on this computer's other addresses. From another device, use the address you reach this computer by."
     }
-    out.push({ label: "This computer", url: "http://" + joinHostPort(host, port) + "/v1", note })
+    out.push({ label: "This computer", url: "http://" + address.joinHostPort(host, port) + "/v1", note })
   }
   if (origin !== "") {
     out.push({
@@ -197,192 +177,17 @@ export class InvalidBaseURL extends Data.TaggedError("InvalidBaseURL")<{ readonl
 
 const INVALID_BASE_URL = "expected an http or https address, such as https://example.com or https://example.com/v1"
 
-// The URL is handled as a byte string (one UTF-16 code unit per byte), as Go handles it.
-const toBytes = (s: string): string => {
-  let out = ""
-  for (const b of new TextEncoder().encode(s)) out += String.fromCharCode(b)
-  return out
-}
-const fromBytes = (b: string): string => new TextDecoder().decode(Uint8Array.from(b, (c) => c.charCodeAt(0)))
-
-// Go's strings.TrimSpace (unicode.IsSpace). String.prototype.trim also strips U+FEFF and keeps U+0085.
-const SPACE = "[\\t\\n\\v\\f\\r \\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]"
-const trimSpace = (s: string) => s.replace(new RegExp(`^${SPACE}+|${SPACE}+$`, "g"), "")
-
-// Go's url.shouldEscape(c, encodeHost) is false for these ASCII bytes.
-const HOST_OK = /^[A-Za-z0-9\-._~!$&'()*+,;=:[\]<>"]$/
-// Go's url.validEncoded(s, encodePath) accepts these bytes as they are.
-const PATH_OK = /^[A-Za-z0-9\-._~!$&'()*+,;=:@[\]/%]$/
-// Go's url.shouldEscape(c, encodePath) is false for these bytes.
-const PATH_KEEP = /^[A-Za-z0-9\-._~$&+,/:;=@]$/
-
-const isHex = (c: string) => /^[0-9a-fA-F]$/.test(c)
-
-/** Go's url.unescape for a host, zone or path, over bytes; undefined where Go returns an error. */
-const unescape = (s: string, mode: "host" | "zone" | "path"): string | undefined => {
-  let out = ""
-  for (let i = 0; i < s.length;) {
-    const c = s[i]!
-    if (c === "%") {
-      if (i + 2 >= s.length || !isHex(s[i + 1]!) || !isHex(s[i + 2]!)) return undefined
-      const v = parseInt(s.slice(i + 1, i + 3), 16)
-      const is25 = s.slice(i, i + 3) === "%25"
-      if (mode === "host" && v < 0x80 && !is25) return undefined
-      if (mode === "zone" && !is25 && v !== 0x20 && !(v < 0x80 && HOST_OK.test(String.fromCharCode(v))))
-        return undefined
-      out += String.fromCharCode(v)
-      i += 3
-    } else {
-      if (mode !== "path" && c.charCodeAt(0) < 0x80 && !HOST_OK.test(c)) return undefined
-      out += c
-      i++
-    }
-  }
-  return out
-}
-
-/** Go's parseIPv4Fields: four decimal octets, no leading zeros. */
-const parsesAsIPv4 = (s: string): boolean => {
-  const fields = s.split(".")
-  return fields.length === 4 && fields.every((f) => /^(0|[1-9][0-9]{0,2})$/.test(f) && Number(f) <= 255)
-}
-
-/** Go's netip.parseIPv6, as a yes or no. */
-const parsesAsIPv6 = (input: string): boolean => {
-  let s = input
-  const pct = s.indexOf("%")
-  if (pct >= 0) {
-    if (pct === s.length - 1) return false
-    s = s.slice(0, pct)
-  }
-  let ellipsis = -1
-  if (s.startsWith("::")) {
-    ellipsis = 0
-    s = s.slice(2)
-    if (s === "") return true
-  }
-  let i = 0
-  while (i < 16) {
-    const group = /^[0-9a-fA-F]*/.exec(s)![0]
-    if (group.length > 4) return false
-    if (group === "") return false
-    if (s[group.length] === ".") {
-      if ((ellipsis < 0 && i !== 12) || i + 4 > 16 || !parsesAsIPv4(s)) return false
-      s = ""
-      i += 4
-      break
-    }
-    i += 2
-    s = s.slice(group.length)
-    if (s === "") break
-    if (s[0] !== ":" || s.length === 1) return false
-    s = s.slice(1)
-    if (s[0] === ":") {
-      if (ellipsis >= 0) return false
-      ellipsis = i
-      s = s.slice(1)
-      if (s === "") break
-    }
-  }
-  if (s !== "") return false
-  return i < 16 ? ellipsis >= 0 : ellipsis < 0
-}
-
-/** Go's netip.ParseAddr: which family the string parses as, or undefined. */
-const parseAddr = (s: string): 4 | 6 | undefined => {
-  for (const c of s) {
-    if (c === ".") return parsesAsIPv4(s) ? 4 : undefined
-    if (c === ":") return parsesAsIPv6(s) ? 6 : undefined
-    if (c === "%") return undefined
-  }
-  return undefined
-}
-
-const validOptionalPort = (p: string) => /^(:[0-9]*)?$/.test(p)
-
-/** Go's url.parseHost (Go 1.26.11, http and https): the host unescaped, or undefined where Go returns an error. */
-const parseHost = (host: string): string | undefined => {
-  const open = host.lastIndexOf("[")
-  if (open > 0) return undefined
-  if (open === 0) {
-    const close = host.lastIndexOf("]")
-    if (close < 0) return undefined
-    const colonPort = host.slice(close + 1)
-    if (!validOptionalPort(colonPort)) return undefined
-    const hostname = host.slice(1, close)
-    const zone = hostname.indexOf("%25")
-    const name =
-      zone >= 0
-        ? [unescape(hostname.slice(0, zone), "host"), unescape(hostname.slice(zone), "zone")]
-        : [unescape(hostname, "host")]
-    if (name.some((part) => part === undefined)) return undefined
-    const unescaped = name.join("")
-    // Only an IPv6 address may be in brackets (an IPv4-mapped one is IPv6).
-    if (parseAddr(unescaped) !== 6) return undefined
-    return "[" + unescaped + "]" + colonPort
-  }
-  // Strict colons (urlstrictcolons): everything from the first colon is the port.
-  const colon = host.indexOf(":")
-  if (colon >= 0 && !validOptionalPort(host.slice(colon))) return undefined
-  return unescape(host, "host")
-}
-
-/** Go's (*url.URL).EscapedPath for a path as written (bytes). */
-const escapedPath = (raw: string): string | undefined => {
-  const decoded = unescape(raw, "path")
-  if (decoded === undefined) return undefined
-  if ([...raw].every((c) => PATH_OK.test(c))) return raw
-  let out = ""
-  for (const c of decoded) {
-    out += PATH_KEEP.test(c) ? c : "%" + c.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0")
-  }
-  return out
-}
-
-/**
- * An address a person gave, as its /v1 URL. Follows Go's url.Parse: the scheme is
- * lowercased, the host unescaped, the path kept in its escaped form.
- */
+/** An address a person gave, as its /v1 URL. */
 export const normalizeBaseURL = (raw: string): string | InvalidBaseURL => {
   const invalid = new InvalidBaseURL({ message: INVALID_BASE_URL })
-  const s = toBytes(trimSpace(raw))
-  if (/[\x00-\x1f\x7f]/.test(s)) return invalid
-  const hash = s.indexOf("#")
-  if (hash >= 0 && s.slice(hash + 1) !== "") return invalid
-  let rest = hash >= 0 ? s.slice(0, hash) : s
-  const scheme = /^([A-Za-z][A-Za-z0-9+\-.]*):/.exec(rest)
-  if (scheme === null) return invalid
-  const lowered = scheme[1]!.toLowerCase()
-  if (lowered !== "http" && lowered !== "https") return invalid
-  rest = rest.slice(scheme[0].length)
-  const q = rest.indexOf("?")
-  if (q >= 0) {
-    if (rest.slice(q + 1) !== "") return invalid
-    rest = rest.slice(0, q)
-  }
-  if (!rest.startsWith("//")) return invalid
-  rest = rest.slice(2)
-  const slash = rest.indexOf("/")
-  const authority = slash >= 0 ? rest.slice(0, slash) : rest
-  if (authority.includes("@")) return invalid // a user, or an error parsing one
-  const host = parseHost(authority)
-  if (host === undefined || host === "") return invalid
-  let p = escapedPath(slash >= 0 ? rest.slice(slash) : "")
-  if (p === undefined) return invalid
-  if (p.endsWith("/")) p = p.slice(0, -1)
-  if (!p.endsWith("/v1")) p += "/v1"
-  // Go returns the host's bytes as they are; bytes that are not UTF-8 become U+FFFD here.
-  return fromBytes(`${lowered}://${host}${p}`)
+  const text = raw.trim()
+  // The URL parser drops tabs and newlines and accepts "http:host", so both are refused first.
+  if (/[\x00-\x1f\x7f]/.test(text) || !/^https?:\/\/[^/\\]/i.test(text) || !URL.canParse(text)) return invalid
+  const url = new URL(text)
+  if (url.username !== "" || url.password !== "" || url.search !== "" || url.hash !== "") return invalid
+  const path = url.pathname.replace(/\/$/, "")
+  return `${url.protocol}//${url.host}${path.endsWith("/v1") ? path : path + "/v1"}`
 }
-
-/** Go's encoding/json for a string: <, >, &, U+2028 and U+2029 escaped, a lone surrogate U+FFFD. */
-export const goJSONString = (v: string): string =>
-  JSON.stringify(v.replace(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, "�"))
-    .replaceAll("<", "\\u003c")
-    .replaceAll(">", "\\u003e")
-    .replaceAll("&", "\\u0026")
-    .replaceAll(" ", "\\u2028")
-    .replaceAll(" ", "\\u2029")
 
 /**
  * Makes a value safe where a template places it. Every template puts values inside double
@@ -391,15 +196,15 @@ export const goJSONString = (v: string): string =>
  * command or broken JSON.
  */
 const escape = (language: string, v: string): string => {
-  const s = goJSONString(v).slice(1, -1)
+  const s = JSON.stringify(v).slice(1, -1)
   return language === "sh" ? s.replaceAll("'", "'\\''") : s
 }
 
 const trimV1 = (u: string) => (u.endsWith("/v1") ? u.slice(0, -3) : u)
 
 /**
- * strings.NewReplacer: one pass from the left, replacements are never scanned again, and
- * only the given marks match, so an unknown @NAME@ does not consume a following mark.
+ * One pass from the left: replacements are never scanned again, and only the given marks match, so an
+ * unknown @NAME@ does not consume a following mark.
  */
 export const replaceMarks = (text: string, marks: Record<string, string>): string =>
   text.replace(new RegExp(`@(${Object.keys(marks).join("|")})@`, "g"), (_, name: string) => marks[name] ?? "")

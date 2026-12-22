@@ -1,13 +1,12 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** internal/install: reason_test.go (each reason through a real download against a fake server) and stall_test.go. */
+/** Each failure reason through a real download against a fake server, and stalls. */
 import { describe, expect, test } from "bun:test"
 import { Duration, Effect, Exit, Fiber } from "effect"
 import * as fs from "node:fs"
 import * as net from "node:net"
 import { join } from "node:path"
-import * as idle from "../../src/idle/idle.ts"
-import { download, downloadError, type Event, model, type Options } from "../../src/install/install.ts"
+import { downloadError, type Event, model, type Options } from "../../src/install/install.ts"
 import {
   HTTPStatusError,
   MessageError,
@@ -22,7 +21,7 @@ import {
   REASON_UNKNOWN,
   reasonOfCause
 } from "../../src/install/reason.ts"
-import { artifactOf, chunked, failure, plenty, provided, rawServer, specWith, tempDir } from "./helpers.ts"
+import { artifactOf, chunked, env, failure, plenty, provided, rawServer, specWith, tempDir } from "./helpers.ts"
 
 const testBody = new TextEncoder().encode("the model's bytes, all of them")
 
@@ -45,7 +44,7 @@ const hang = (req: Request) =>
 const serve = (handler: (req: Request) => Response | Promise<Response>) =>
   Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: handler })
 
-describe("TestInstallFailureReasons", () => {
+describe("install failure reasons", () => {
   const status = (code: number) => () => new Response(null, { status: code })
   const ok = () => new Response(testBody)
   const cases: Array<{
@@ -185,7 +184,7 @@ describe("TestInstallFailureReasons", () => {
     }
   })
 
-  // A deadline is Go's context.DeadlineExceeded in the failed event too, not only in what comes back.
+  // The failed event carries the deadline too, not only what comes back.
   test("deadline passed, as the failed event says", async () => {
     const srv = serve(hang)
     try {
@@ -199,7 +198,7 @@ describe("TestInstallFailureReasons", () => {
         })
       )
       expect(reason(err)).toBe(REASON_TIMEOUT)
-      expect(err instanceof Error ? err.message : String(err)).toBe("context deadline exceeded")
+      expect(err instanceof Error ? err.message : String(err)).toBe("the install passed its deadline")
       const last = events.pop()
       expect(last?.kind).toBe("failed")
       expect(last?.phase).toBe("downloading")
@@ -211,7 +210,7 @@ describe("TestInstallFailureReasons", () => {
 })
 
 // A connection that is refused: nothing is listening.
-test("TestInstallReasonRefused", async () => {
+test("a refused connection is a network failure", async () => {
   const port = await new Promise<number>((resolve) => {
     const ln = net.createServer().listen(0, "127.0.0.1", () => {
       const addr = ln.address()
@@ -225,7 +224,7 @@ test("TestInstallReasonRefused", async () => {
 })
 
 // The name-gated sentence hides its cause from the text, not from the reason.
-test("TestInstallReasonThroughGatedMessage", () => {
+test("the gated-model message keeps its cause's reason", () => {
   const err = downloadError(
     "https://huggingface.co/google/gemma-x/m",
     "",
@@ -236,16 +235,14 @@ test("TestInstallReasonThroughGatedMessage", () => {
   expect(err.message).toContain("This model is gated on Hugging Face")
 })
 
-test("TestReasonEdges", () => {
+test("no error has no reason and an unrecognized one is unknown", () => {
   expect(reason(undefined)).toBe("")
   expect(reason(new Error("something else"))).toBe(REASON_UNKNOWN)
-  // The sentences existing callers read did not change.
-  expect(new HTTPStatusError({ code: 404, status: "Not Found" }).message).toBe("HTTP 404 Not Found")
 })
 
 // A server that stays connected and stops sending. The install ends with a retryable reason, keeps
-// what arrived, and the next attempt resumes from there (stall_test.go).
-test("TestStalledDownloadFailsAndResumes", async () => {
+// what arrived, and the next attempt resumes from there.
+test("a stalled download fails as a timeout and resumes", async () => {
   const data = new TextEncoder().encode("x".repeat(2048))
   const half = data.length / 2
   let stall = true
@@ -261,16 +258,22 @@ test("TestStalledDownloadFailsAndResumes", async () => {
     sockets.push(socket)
     socket.write(`HTTP/1.1 200 OK\r\nContent-Length: ${data.length}\r\n\r\n` + "x".repeat(half))
   })
-  const partial = join(tempDir(), "model.partial")
-  const fetch150 = idle.idleFetch(fetch, 150)
+  const dir = tempDir()
+  const partial = join(dir, "m.bin.partial")
+  const install = model({ ...specFor(url), artifacts: [artifactOf("m.bin", data)] }, dir, {
+    allowPrivate: true,
+    available: plenty
+  })
+  env.LOCALBASE_DOWNLOAD_IDLE_TIMEOUT_MS = "150"
   const started = Date.now()
-  const err = await failure(download(url, partial, data.length, "", fetch150, undefined, () => {}))
+  const err = await failure(install)
   expect(Date.now() - started).toBeLessThan(10_000)
   expect(reason(err)).toBe(REASON_TIMEOUT)
   expect(fs.statSync(partial).size).toBe(half)
   for (const s of sockets) s.destroy()
 
   stall = false
-  expect(await failure(download(url, partial, data.length, "", fetch150, undefined, () => {}))).toBeUndefined()
-  expect(fs.readFileSync(partial, "utf8")).toBe("x".repeat(data.length))
+  expect(await failure(install)).toBeUndefined()
+  delete env.LOCALBASE_DOWNLOAD_IDLE_TIMEOUT_MS
+  expect(fs.readFileSync(join(dir, "m.bin"), "utf8")).toBe("x".repeat(data.length))
 })

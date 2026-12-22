@@ -1,28 +1,63 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** Shared fixtures of the placement tests (placement_test.go, check_test.go). */
+/** Shared fixtures of the placement tests. */
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { geometryFromMetadata, type Geometry } from "../../src/gguf/gguf.ts"
 import { PlacementError, tensorBytes, type Model, type Plan, type Tensor } from "../../src/placement/placement.ts"
-import { REPO } from "../fixture.ts"
 
 export const MIB = 2 ** 20
 export const GIB = 2 ** 30
-export const TESTDATA = join(REPO, "internal/placement/testdata")
+export const TESTDATA = join(import.meta.dir, "testdata")
 
-/**
- * The GPT-OSS-20B fixtures: the header-derived evidence of the GPU test host
- * qualification, the tensor table and the architecture metadata, no weights.
- */
-export const loadGptoss = (): { model: Model; geometry: Geometry } => {
-  const tf = JSON.parse(readFileSync(join(TESTDATA, "gptoss20b-tensors.json"), "utf8")) as {
-    tensors: Array<{ name: string; dimensions: Array<number>; type: number }>
+/** One GPT-OSS-20B block: [tensor, dimensions, GGML type]. */
+const BLOCK: ReadonlyArray<[string, Array<number>, number]> = [
+  ["attn_k.bias", [512], 0],
+  ["attn_k.weight", [2880, 512], 6],
+  ["attn_norm.weight", [2880], 0],
+  ["attn_output.bias", [2880], 0],
+  ["attn_output.weight", [4096, 2880], 12],
+  ["attn_q.bias", [4096], 0],
+  ["attn_q.weight", [2880, 4096], 6],
+  ["attn_sinks.weight", [64], 0],
+  ["attn_v.bias", [512], 0],
+  ["attn_v.weight", [2880, 512], 6],
+  ["ffn_down_exps.bias", [2880, 32], 0],
+  ["ffn_down_exps.weight", [2880, 2880, 32], 39],
+  ["ffn_gate_exps.bias", [2880, 32], 0],
+  ["ffn_gate_exps.weight", [2880, 2880, 32], 39],
+  ["ffn_gate_inp.bias", [32], 0],
+  ["ffn_gate_inp.weight", [2880, 32], 0],
+  ["ffn_up_exps.bias", [2880, 32], 0],
+  ["ffn_up_exps.weight", [2880, 2880, 32], 39],
+  ["post_attention_norm.weight", [2880], 0]
+]
+
+/** The layers whose value projection is Q8_0 (type 8) rather than the block's type. */
+const Q8_VALUE_LAYERS = new Set([0, 1, 2, 5, 8, 11, 14, 17, 20, 21, 22, 23])
+
+/** The tensor table of the GPT-OSS-20B Q4_K_M header. */
+const gptossTensors = (): Array<Tensor> => {
+  const tensors: Array<Tensor> = [
+    { name: "output.weight", dims: [2880, 201088], type: 8 },
+    { name: "output_norm.weight", dims: [2880], type: 0 },
+    { name: "token_embd.weight", dims: [2880, 201088], type: 6 }
+  ]
+  for (let i = 0; i < 24; i++) {
+    for (const [name, dims, type] of BLOCK) {
+      const q8 = name === "attn_v.weight" && Q8_VALUE_LAYERS.has(i)
+      tensors.push({ name: blk(i, name), dims, type: q8 ? 8 : type })
+    }
   }
+  return tensors
+}
+
+/** GPT-OSS-20B as placement sees it: the tensor table and architecture metadata, no weights. */
+export const loadGptoss = (): { model: Model; geometry: Geometry } => {
   const model: Model = {
     artifactBytes: 11624759488,
     layers: 24,
-    tensors: tf.tensors.map((x) => ({ name: x.name, dims: x.dimensions, type: x.type }))
+    tensors: gptossTensors()
   }
   const mf = JSON.parse(readFileSync(join(TESTDATA, "gptoss20b-metadata.json"), "utf8")) as {
     metadata: Record<string, unknown>

@@ -1,186 +1,124 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * internal/gateway/httpx/multipart_test.go, multipart_fuzz_test.go, filetype_test.go, and the forms Go
- * reads (testdata/multipart-go.json, written by testdata/gomultipart from multipart-cases.json).
- */
 import { describe, expect, test } from "bun:test"
-import { join } from "node:path"
 import { MAX_REQUEST_BYTES } from "../../../src/gateway/httpx/json.ts"
-import { fileTypeOf, loadTable, parseMediaType } from "../../../src/gateway/httpx/mediatype.ts"
+import { parseMediaType } from "../../../src/gateway/httpx/mediatype.ts"
 import { MAX_FORM_PARTS, readMultipart } from "../../../src/gateway/httpx/multipart.ts"
 
-/** gatewaytest.FormType and FormOf: n empty parts called x, then the parts given. */
 const FORM_TYPE = "multipart/form-data; boundary=b"
-const formOf = (n: number, ...more: ReadonlyArray<string>): Uint8Array =>
-  new TextEncoder().encode(
-    `--b\r\nContent-Disposition: form-data; name="x"\r\n\r\n\r\n`.repeat(n) + more.join("") + "--b--\r\n"
+const bytes = (text: string) => new TextEncoder().encode(text)
+
+/** One part with the given Content-Disposition parameters. */
+const part = (disposition: string, content: string) =>
+  `--b\r\nContent-Disposition: form-data; ${disposition}\r\n\r\n${content}\r\n`
+
+/** Each field's parts as [filename, content]; a plain field has no filename. */
+const read = (contentType: string, body: string) => {
+  const r = readMultipart(contentType, bytes(body))
+  if ("error" in r) return "refused"
+  return Object.fromEntries(
+    [...r.form].map(([name, parts]) => [
+      name,
+      parts.map((p) => (p.isFile ? [p.filename, new TextDecoder().decode(p.file)] : [undefined, p.value]))
+    ])
   )
+}
 
 describe("multipart", () => {
-  test("a form up to the limit is read", () => {
+  test.each([
+    [
+      "fields and files",
+      part('name="model"', "m") + part('name="file"; filename="a.wav"', "x") + "--b--\r\n",
+      { model: [[undefined, "m"]], file: [["a.wav", "x"]] }
+    ],
+    [
+      "a repeated name",
+      part('name="x"', "") + part('name="x"', "v2") + "--b--",
+      {
+        x: [
+          [undefined, ""],
+          [undefined, "v2"]
+        ]
+      }
+    ],
+    [
+      "a preamble and an epilogue",
+      "preamble\r\n" + part('name="a"', "1") + "--b--\r\nepilogue",
+      { a: [[undefined, "1"]] }
+    ],
+    [
+      "padding after a boundary",
+      '--b \t\r\nContent-Disposition: form-data; name="a"\r\n\r\nx\r\n--b--',
+      {
+        a: [[undefined, "x"]]
+      }
+    ],
+    ["line breaks in a value", part('name="a"', "1\r\n--\r\n2") + "--b--", { a: [[undefined, "1\r\n--\r\n2"]] }],
+    ["an empty filename", part('name="f"; filename=""', "x") + "--b--", { f: [["", "x"]] }],
+    ["a Windows path", part('name="f"; filename="C:\\dev\\x.json"', "x") + "--b--", { f: [["C:\\dev\\x.json", "x"]] }],
+    ["a part without headers", "--b\r\n\r\nx\r\n--b--", { "": [[undefined, "x"]] }],
+    ["no parts", "--b--", {}],
+    ["an empty body", "", "refused"],
+    ["no closing boundary", part('name="a"', "x"), "refused"],
+    ["a part that never ends", '--b\r\nContent-Disposition: form-data; name="a"\r\n\r\nno end', "refused"],
+    ["headers that never end", '--b\r\nContent-Disposition: form-data; name="a"\r\n', "refused"],
+    ["text after a boundary", "--bx\r\n\r\nx\r\n--b--", "refused"]
+  ])("%s", (_name, body, want) => {
+    expect(read(FORM_TYPE, body)).toEqual(want as never)
+  })
+
+  test.each(["application/json", "multipart/mixed; boundary=b", "multipart/form-data", ""])(
+    "content type %p is not a form",
+    (contentType) => {
+      expect(read(contentType, "--b--")).toBe("refused")
+    }
+  )
+
+  test("the content type comes from the filename, not the part", () => {
+    const body = ["a.png", "b.JPG", "c.unknownext", "png"].map((n) => part(`name="f"; filename="${n}"`, "x")).join("")
+    const r = readMultipart(FORM_TYPE, bytes(body + "--b--"))
+    if ("error" in r) throw r.error
+    expect(r.form.get("f")?.map((p) => p.ctype)).toEqual(["image/png", "image/jpeg", "", ""])
+  })
+
+  const formOf = (parts: number) => bytes(part('name="x"', "").repeat(parts) + "--b--\r\n")
+
+  test("a form is read up to the part limit and refused past it", () => {
+    expect(MAX_FORM_PARTS).toBe(1000)
     const r = readMultipart(FORM_TYPE, formOf(MAX_FORM_PARTS))
     if ("error" in r) throw r.error
     expect(r.form.get("x")?.length).toBe(MAX_FORM_PARTS)
-  })
-
-  test("a form past the limit is refused", () => {
     expect("error" in readMultipart(FORM_TYPE, formOf(MAX_FORM_PARTS + 1))).toBe(true)
   })
 
-  test("the limit is the stated one", () => {
-    expect(MAX_FORM_PARTS).toBe(1000)
-  })
-
-  // Parts cost memory however little is in them, and a form at the body limit holds millions of the
-  // smallest. Reading stops at the limit, so the largest costs about what the smallest does.
-  test("a form at the body limit costs little", () => {
+  // Parts cost memory however little is in them, and a form at the body limit holds millions of them.
+  test("a form of tiny parts at the body limit is refused quickly", () => {
     const smallest = "--b\r\n\r\n\r\n"
-    const time = (size: number) => {
-      const body = new TextEncoder().encode(smallest.repeat(Math.floor(size / smallest.length)))
-      const began = performance.now()
-      expect("error" in readMultipart(FORM_TYPE, body)).toBe(true)
-      return performance.now() - began
-    }
-    time(1 << 20)
-    expect(time(MAX_REQUEST_BYTES)).toBeLessThan(1000)
+    const body = bytes(smallest.repeat(Math.floor(MAX_REQUEST_BYTES / smallest.length)))
+    const began = performance.now()
+    expect("error" in readMultipart(FORM_TYPE, body)).toBe(true)
+    expect(performance.now() - began).toBeLessThan(1000)
   })
 
-  const SEED_BOUNDARY = "BOUNDARY"
-  const part = (name: string, filename: string, body: string) =>
-    filename !== ""
-      ? `--${SEED_BOUNDARY}\r\nContent-Disposition: form-data; name=${JSON.stringify(name)}; filename=${JSON.stringify(filename)}\r\n\r\n${body}\r\n`
-      : `--${SEED_BOUNDARY}\r\nContent-Disposition: form-data; name=${JSON.stringify(name)}\r\n\r\n${body}\r\n`
-  // gatewaytest.MultipartSeeds.
-  const seeds: ReadonlyArray<readonly [string, string]> = [
-    [SEED_BOUNDARY, ""],
-    [SEED_BOUNDARY, part("model", "", "m") + part("file", "a.wav", "x") + "--" + SEED_BOUNDARY + "--\r\n"],
-    [SEED_BOUNDARY, part("image[]", "a.png", "x") + part("image[]", "", "y")],
-    ["", "--\r\n"],
-    [`a"b`, `--a"b\r\n\r\n`]
-  ]
-
-  // FuzzMultipart: no form, however malformed, makes reading it fail other than with an error. There is
-  // no fuzzer: the seeds and mutations of them run as an ordinary test.
-  test("fuzz: seeds and their mutations never throw", () => {
-    let seed = 7
-    const rnd = (n: number) => {
-      seed = (seed * 1103515245 + 12345) & 0x7fffffff
-      return seed % n
+  test("mutated forms are read or refused, never thrown", () => {
+    const seed = part('name="model"', "m") + part('name="file"; filename="a.wav"', "x") + "--b--\r\n"
+    let state = 7
+    const random = (n: number) => {
+      state = (state * 1103515245 + 12345) & 0x7fffffff
+      return state % n
     }
-    const pieces = ["\r", "\n", "-", "--", "\r\n--BOUNDARY", '"', ";", "=", " ", ":", "filename=", "*", "'", "%", "\\"]
+    const pieces = ["\r", "\n", "-", "--", "\r\n--b", '"', ";", "=", " ", ":", "filename=", "\\"]
     for (let i = 0; i < 2000; i++) {
-      const [b, body] = seeds[rnd(seeds.length)] ?? ["", ""]
-      let s = body
-      for (let m = 0; m < 1 + rnd(4); m++) {
-        const at = rnd(s.length + 1)
+      let s = seed
+      for (let m = 0; m <= random(4); m++) {
+        const at = random(s.length + 1)
         s =
-          rnd(2) === 0
-            ? s.slice(0, at) + (pieces[rnd(pieces.length)] ?? "") + s.slice(at)
+          random(2) === 0
+            ? s.slice(0, at) + pieces[random(pieces.length)] + s.slice(at)
             : s.slice(0, at) + s.slice(at + 1)
       }
-      const r = readMultipart("multipart/form-data; boundary=" + b, new TextEncoder().encode(s))
-      expect("form" in r || "error" in r).toBe(true)
+      expect(() => readMultipart(FORM_TYPE, bytes(s))).not.toThrow()
     }
-  })
-
-  test("the seeds read as Go reads them", () => {
-    const form = readMultipart(
-      "multipart/form-data; boundary=" + SEED_BOUNDARY,
-      new TextEncoder().encode(seeds[1]?.[1])
-    )
-    if ("error" in form) throw form.error
-    expect(form.form.get("model")?.[0]?.value).toBe("m")
-    const file = form.form.get("file")?.[0]
-    expect(file?.isFile).toBe(true)
-    expect(file?.filename).toBe("a.wav")
-    expect(new TextDecoder().decode(file?.file)).toBe("x")
-    // No closing boundary: cut short.
-    expect(
-      "error" in
-        readMultipart("multipart/form-data; boundary=" + SEED_BOUNDARY, new TextEncoder().encode(seeds[2]?.[1]))
-    ).toBe(true)
-  })
-
-  // Each case as Go's ReadMultipart read it: boundaries in either line ending, preambles and
-  // epilogues, RFC 2231 file names, folded headers, refused headers, cut-short forms.
-  test("forms read as Go reads them", async () => {
-    const dir = join(import.meta.dir, "testdata")
-    const cases: Array<[string, string]> = await Bun.file(join(dir, "multipart-cases.json")).json()
-    type Expected = { form?: Record<string, Array<{ filename: string; ctype: string }>> }
-    const want: Expected[] = await Bun.file(join(dir, "multipart-go.json")).json()
-    expect(want).toHaveLength(cases.length)
-    // The checked-in Go run used macOS's Apache mime.types, which overrides
-    // the built-in WAV type. A Linux globs2 database preserves Go's audio/wav.
-    const wav = loadTable().lower.get(".wav")
-    for (const result of want) {
-      for (const parts of Object.values(result.form ?? {})) {
-        for (const p of parts) if (p.filename.toLowerCase().endsWith(".wav")) p.ctype = wav ?? "audio/wav"
-      }
-    }
-    cases.forEach(([ct, body], i) => {
-      const r = readMultipart(ct, new TextEncoder().encode(body))
-      let got: unknown = { error: true }
-      if ("form" in r) {
-        const form: Record<string, unknown> = {}
-        for (const k of [...r.form.keys()].sort()) {
-          form[k] = (r.form.get(k) ?? []).map((p) => ({
-            value: p.value,
-            file: Buffer.from(p.file).toString("base64"),
-            filename: p.filename,
-            ctype: p.ctype,
-            isFile: p.isFile
-          }))
-        }
-        got = { form }
-      }
-      expect({ i, got }).toEqual({ i, got: want[i] })
-    })
-  })
-})
-
-describe("file types", () => {
-  test.each([
-    ["a.png", "image/png"],
-    ["x.PNG", "image/png"],
-    ["x.jpe", "image/jpeg"],
-    ["a.b.JPG", "image/jpeg"],
-    ["image", ""],
-    [".png", ""],
-    ["x.", ""],
-    ["", ""]
-  ])("%p is %p", (name, want) => {
-    expect(fileTypeOf(name)).toBe(want)
-  })
-
-  test("known extensions have a type", () => {
-    expect(fileTypeOf("x.gif")).not.toBe("")
-  })
-
-  test("Go media defaults are available even without a system MIME database", () => {
-    const builtIn = loadTable([], []).lower
-    expect(builtIn.get(".wav")).toBe("audio/wav")
-    expect(builtIn.get(".bin")).toBe("application/octet-stream")
-    expect(builtIn.get(".txt")).toBe("text/plain; charset=utf-8")
-    expect(builtIn.get(".mp3")).toBe("audio/mpeg")
-    expect(builtIn.get(".webm")).toBe("audio/webm")
-  })
-
-  test("the system's table is read as Go reads it", () => {
-    const dir = join(import.meta.dir, "testdata")
-    const t = loadTable([], [join(dir, "mime.types")])
-    expect(t.lower.get(".dms")).toBe("application/octet-stream")
-    expect(t.lower.get(".wav")).toBe("audio/x-wav")
-    expect(t.lower.get(".txt")).toBe("text/plain; charset=utf-8")
-    expect(t.lower.get(".gif")).toBe("image/gif")
-    expect(t.lower.get(".json")).toBe("application/json") // built in
-    expect(t.lower.get(".css")).toBe("text/x-overridden; charset=utf-8") // mime.types overrides
-    const globs = loadTable([join(dir, "globs2")], [join(dir, "mime.types")])
-    expect(globs.lower.get(".css")).toBe("text/css; charset=utf-8") // globs2 keeps what is known
-    expect(globs.lower.get(".weird")).toBe("application/x-weird")
-    expect(globs.lower.get(".wav")).toBe("audio/wav")
-    expect(globs.lower.get(".bin")).toBe("application/octet-stream")
-    expect(globs.lower.get(".dms")).toBeUndefined() // a globs2 database replaces mime.types
   })
 })
 
@@ -189,31 +127,16 @@ describe("media types", () => {
     ["multipart/form-data; boundary=b", "multipart/form-data", { boundary: "b" }],
     ['Form-Data; Name="a\\"b"', "form-data", { name: 'a"b' }],
     ['form-data; filename="C:\\dev\\x"', "form-data", { filename: "C:\\dev\\x" }],
-    ["form-data; filename*=UTF-8''%E2%82%AC", "form-data", { filename: "€" }],
-    ["form-data; filename*=latin1''x", "form-data", {}],
-    ["form-data; a*0=x; a*1*=%41; a*2=z", "form-data", { a: "xAz" }],
     ["text/plain;", "text/plain", {}],
     ["text/plain; charset=utf-8;  ", "text/plain", { charset: "utf-8" }]
   ])("%p", (input, mediatype, params) => {
     const m = parseMediaType(input)
     expect(m.error).toBeUndefined()
     expect(m.mediatype).toBe(mediatype)
-    expect(Object.fromEntries(m.params ?? [])).toEqual(params)
+    expect(Object.fromEntries(m.params)).toEqual(params)
   })
 
-  test.each([
-    ["", "mime: no media type"],
-    ["text/", "mime: expected token after slash"],
-    ["text/plain/x", "mime: unexpected content after media subtype"],
-    ["a; b=1; b=2", "mime: duplicate parameter name"]
-  ])("%p is refused", (input, error) => {
-    expect(parseMediaType(input).error).toBe(error)
-  })
-
-  test("a malformed parameter keeps the type", () => {
-    const m = parseMediaType("form-data; name=")
-    expect(m.mediatype).toBe("form-data")
-    expect(m.params).toBeUndefined()
-    expect(m.error).toBe("mime: invalid media parameter")
+  test.each(["", "text/", "text/plain/x"])("%p is refused", (input) => {
+    expect(parseMediaType(input)).toMatchObject({ mediatype: "", error: "invalid media type" })
   })
 })

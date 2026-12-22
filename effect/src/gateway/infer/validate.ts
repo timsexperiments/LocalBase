@@ -1,28 +1,21 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * Request validation for the JSON inference routes (internal/gateway/infer/validate.go). These port
- * the TS Zod schemas: the same fields are checked with the same bounds, and failures produce
- * `400 validation_failed` with "Validation failed: path: message".
+ * Request validation for the JSON inference routes. Failures are `400 validation_failed` with
+ * "Validation failed: path: message".
  */
 import * as ApiError from "../httpx/errors.ts"
 import { typeName } from "../httpx/json.ts"
-import { goTrimSpace } from "../../obs/otlpconfig.ts"
+import { isObject } from "../../shared/guards.ts"
+import { compareBytes } from "../../shared/order.ts"
 
-/** Go's strings.TrimSpace (Unicode White_Space: U+0085 yes, U+FEFF no, unlike String.prototype.trim). */
-export { goTrimSpace }
-
-/**
- * How many problems one answer lists. It is part of the API's stated behaviour: an answer past it
- * ends with ", and more".
- */
+// Stated API behaviour: an answer past it ends with ", and more".
 export const MAX_VALIDATION_ISSUES = 100
 /** How many bytes of a caller's own key go into an answer. */
 export const MAX_PATH_KEY = 64
 /** How many unrecognized keys one issue names. */
 export const MAX_LISTED_KEYS = 20
 
-/** Go rejects a chat request with no messages (DESIGN §13.6 item 8). */
 export const EMPTY_MESSAGES = "Too small: expected array to have >=1 items"
 
 export type Obj = Record<string, unknown>
@@ -32,9 +25,6 @@ export interface Issue {
   readonly msg: string
 }
 
-export const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v)
-
-/** Own-property presence, as a Go map lookup reads it. */
 export const has = (o: Obj, k: string): boolean => Object.hasOwn(o, k)
 
 /** An own property's value (undefined when absent). */
@@ -45,31 +35,13 @@ export const isString = (v: unknown): v is string => typeof v === "string"
 
 export const nonEmptyString = (v: unknown): boolean => typeof v === "string" && v !== ""
 
-/** number(v): a JSON number (NaN included, as a form field can produce one). */
+/** A JSON number (NaN included, as a form field can produce one). */
 export const number = (v: unknown): number | undefined => (typeof v === "number" ? v : undefined)
-
-/** strconv.FormatFloat(f, 'f', -1, 64). */
-export const trimFloat = (f: number): string => {
-  if (Number.isNaN(f)) return "NaN"
-  if (!Number.isFinite(f)) return f > 0 ? "+Inf" : "-Inf"
-  if (Number.isInteger(f) && Math.abs(f) >= 1e21) return BigInt(f).toString()
-  const s = String(f)
-  if (!s.includes("e")) return s
-  // Small numbers: expand the exponent.
-  const [mant = "", exp = "0"] = s.split("e")
-  const e = Number(exp)
-  const neg = mant.startsWith("-")
-  const digits = mant.replace("-", "").replace(".", "")
-  const point = mant.replace("-", "").indexOf(".")
-  const intLen = (point < 0 ? mant.replace("-", "").length : point) + e
-  const out = intLen <= 0 ? "0." + "0".repeat(-intLen) + digits : digits.slice(0, intLen) + "." + digits.slice(intLen)
-  return (neg ? "-" : "") + out
-}
 
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
 
-/** shortKey keeps a caller's own key short enough to repeat, cut between characters. */
+/** Keeps a caller's own key short enough to repeat, cut between characters. */
 export const shortKey = (k: string): string => {
   const b = encoder.encode(k)
   if (b.length <= MAX_PATH_KEY) return k
@@ -86,15 +58,11 @@ export const join = (path: string, key: string | number): string => {
 export const expected = (want: string, v: unknown, present: boolean): string =>
   `Invalid input: expected ${want}, received ${present ? typeName(v) : "undefined"}`
 
-/** Sorts as Go's sort.Strings: by UTF-8 bytes. */
-export const byteSort = (list: Array<string>): Array<string> =>
-  list.sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)))
-
-/** isDataURL: a value that carries its content as a data: URL (any scheme case). */
+/** A value that carries its content as a data: URL (any scheme case). */
 export const isDataURL = (v: string): boolean => v.length >= 5 && v.slice(0, 5).toLowerCase() === "data:"
 
 /**
- * holdsContent: a field that takes base64 or an id holds that, or a data: URL. An address needs a
+ * A field that takes base64 or an id holds that, or a data: URL. An address needs a
  * character neither uses.
  */
 export const holdsContent = (v: string): boolean => {
@@ -178,9 +146,9 @@ export class Checker {
     if (f === undefined) return this.fail(p, expected("number", v, true))
     if (Number.isNaN(f)) return this.fail(p, "Invalid input: expected number, received NaN")
     if (!Number.isNaN(lo) && (f < lo || (loExclusive && f === lo))) {
-      this.fail(p, `Too small: expected number to be ${loExclusive ? ">" : ">="}${trimFloat(lo)}`)
+      this.fail(p, `Too small: expected number to be ${loExclusive ? ">" : ">="}${lo}`)
     }
-    if (!Number.isNaN(hi) && f > hi) this.fail(p, `Too big: expected number to be <=${trimFloat(hi)}`)
+    if (!Number.isNaN(hi) && f > hi) this.fail(p, `Too big: expected number to be <=${hi}`)
   }
 
   optString(obj: Obj, path: string, key: string): void {
@@ -191,12 +159,12 @@ export class Checker {
     if (has(obj, key) && typeof obj[key] !== "boolean") this.fail(join(path, key), expected("boolean", obj[key], true))
   }
 
-  /** Keys outside allowed, as Zod's .strict() reports them. */
+  /** Reports keys outside allowed. */
   strict(obj: Obj, path: string, ...allowed: ReadonlyArray<string>): void {
     let extra: Array<string> = []
     for (const k of Object.keys(obj)) if (!allowed.includes(k)) extra.push(`"${shortKey(k)}"`)
     if (extra.length === 0) return
-    byteSort(extra)
+    extra.sort(compareBytes)
     const key = extra.length > 1 ? "keys" : "key"
     let more = ""
     if (extra.length > MAX_LISTED_KEYS) {
@@ -213,11 +181,10 @@ export class Checker {
       this.fail("model", expected("string", v, has(obj, "model")))
       return ""
     }
-    if (goTrimSpace(v) === "") this.fail("model", "model must not be empty")
+    if (v.trim() === "") this.fail("model", "model must not be empty")
     return v
   }
 
-  /** z.enum(options).optional(). */
   optEnum(obj: Obj, key: string, ...options: ReadonlyArray<string>): void {
     if (!has(obj, key)) return
     const v = obj[key]
@@ -226,29 +193,21 @@ export class Checker {
     }
   }
 
-  /** z.number().int().min(lo).max(hi).optional(). */
   optInt(obj: Obj, key: string, lo: number, hi: number): void {
     if (!has(obj, key)) return
     const v = obj[key]
     const f = number(v)
     if (f === undefined) return this.fail(key, expected("number", v, true))
     if (Number.isNaN(f)) return this.fail(key, "Invalid input: expected number, received NaN")
-    // Zod's int check aborts the remaining checks.
     if (f !== Math.trunc(f)) return this.fail(key, "Invalid input: expected int, received number")
-    if (f < lo) this.fail(key, "Too small: expected number to be >=" + trimFloat(lo))
-    if (f > hi) this.fail(key, "Too big: expected number to be <=" + trimFloat(hi))
+    if (f < lo) this.fail(key, "Too small: expected number to be >=" + lo)
+    if (f > hi) this.fail(key, "Too big: expected number to be <=" + hi)
   }
 }
 
 // --- chat completions --------------------------------------------------------------------------
 
 const SCHEMA_NAME = /^[A-Za-z0-9_-]+$/
-
-const runeCount = (s: string): number => {
-  let n = 0
-  for (const _ of s) n++
-  return n
-}
 
 export const validateChat = (req: Obj): Checker => {
   const c = new Checker()
@@ -278,7 +237,7 @@ export const validateChat = (req: Obj): Checker => {
   c.optNumber(req, "", "frequency_penalty", -2, 2, false)
   const bias = get(req, "logit_bias")
   if (has(req, "logit_bias") && bias !== null) {
-    if (isObj(bias)) {
+    if (isObject(bias)) {
       for (const [k, e] of Object.entries(bias)) {
         if (number(e) === undefined) c.fail(join("logit_bias", k), expected("number", e, true))
       }
@@ -296,11 +255,11 @@ export const validateChat = (req: Obj): Checker => {
     const tc = req["tool_choice"]
     if (typeof tc === "string") {
       if (tc !== "none" && tc !== "auto" && tc !== "required") c.fail("tool_choice", "Invalid input")
-    } else if (isObj(tc)) {
+    } else if (isObject(tc)) {
       c.strict(tc, "tool_choice", "type", "function")
       if (get(tc, "type") !== "function") c.fail("tool_choice.type", `Invalid input: expected "function"`)
       const fn = get(tc, "function")
-      if (!isObj(fn)) {
+      if (!isObject(fn)) {
         c.fail("tool_choice.function", expected("object", fn, true))
       } else {
         c.strict(fn, "tool_choice.function", "name")
@@ -323,7 +282,7 @@ export const validateChat = (req: Obj): Checker => {
 }
 
 const chatMessage = (c: Checker, m: unknown, path: string): void => {
-  if (!isObj(m)) return c.fail(path, expected("object", m, true))
+  if (!isObject(m)) return c.fail(path, expected("object", m, true))
   const content = get(m, "content")
   const contentPath = join(path, "content")
   switch (get(m, "role")) {
@@ -345,7 +304,7 @@ const chatMessage = (c: Checker, m: unknown, path: string): void => {
         if (Array.isArray(content)) {
           content.forEach((p, i) => {
             const pp = join(contentPath, i)
-            if (isObj(p) && get(p, "type") === "refusal") {
+            if (isObject(p) && get(p, "type") === "refusal") {
               if (typeof get(p, "refusal") !== "string")
                 c.fail(join(pp, "refusal"), expected("string", get(p, "refusal"), true))
             } else textPart(c, p, pp)
@@ -387,19 +346,19 @@ const chatMessage = (c: Checker, m: unknown, path: string): void => {
 }
 
 const textPart = (c: Checker, p: unknown, path: string): void => {
-  if (!isObj(p)) return c.fail(path, expected("object", p, true))
+  if (!isObject(p)) return c.fail(path, expected("object", p, true))
   if (get(p, "type") !== "text") c.fail(join(path, "type"), `Invalid input: expected "text"`)
   if (typeof get(p, "text") !== "string") c.fail(join(path, "text"), expected("string", get(p, "text"), true))
 }
 
 const userPart = (c: Checker, p: unknown, path: string): void => {
-  if (!isObj(p)) return c.fail(path, "Invalid input")
+  if (!isObject(p)) return c.fail(path, "Invalid input")
   switch (get(p, "type")) {
     case "text":
       return textPart(c, p, path)
     case "image_url": {
       const img = get(p, "image_url")
-      if (!isObj(img) || !nonEmptyString(get(img, "url"))) return c.fail(join(path, "image_url"), "Invalid input")
+      if (!isObject(img) || !nonEmptyString(get(img, "url"))) return c.fail(join(path, "image_url"), "Invalid input")
       const url = get(img, "url") as string // a nonempty string, checked above
       if (!isDataURL(url)) {
         c.remoteMedia(
@@ -415,7 +374,7 @@ const userPart = (c: Checker, p: unknown, path: string): void => {
     }
     case "input_audio": {
       const a = get(p, "input_audio")
-      const ao = isObj(a) ? a : undefined
+      const ao = isObject(a) ? a : undefined
       if (
         ao === undefined ||
         !nonEmptyString(get(ao, "data")) ||
@@ -434,7 +393,7 @@ const userPart = (c: Checker, p: unknown, path: string): void => {
     }
     case "file": {
       const f = get(p, "file")
-      const fo = isObj(f) ? f : undefined
+      const fo = isObject(f) ? f : undefined
       const n = fo === undefined ? 0 : Object.keys(fo).length
       const valid =
         fo !== undefined &&
@@ -458,11 +417,11 @@ const userPart = (c: Checker, p: unknown, path: string): void => {
 }
 
 const toolCall = (c: Checker, tc: unknown, path: string): void => {
-  if (!isObj(tc)) return c.fail(path, expected("object", tc, true))
+  if (!isObject(tc)) return c.fail(path, expected("object", tc, true))
   if (!nonEmptyString(get(tc, "id"))) c.fail(join(path, "id"), "Too small: expected string to have >=1 characters")
   if (get(tc, "type") !== "function") c.fail(join(path, "type"), `Invalid input: expected "function"`)
   const fn = get(tc, "function")
-  if (!isObj(fn)) return c.fail(join(path, "function"), expected("object", fn, true))
+  if (!isObject(fn)) return c.fail(join(path, "function"), expected("object", fn, true))
   if (!nonEmptyString(get(fn, "name"))) {
     c.fail(join(path, "function.name"), "Too small: expected string to have >=1 characters")
   }
@@ -473,14 +432,14 @@ const toolCall = (c: Checker, tc: unknown, path: string): void => {
 
 /** One tools[] entry; returns its name. */
 const functionTool = (c: Checker, t: unknown, path: string): string => {
-  if (!isObj(t)) {
+  if (!isObject(t)) {
     c.fail(path, expected("object", t, true))
     return ""
   }
   c.strict(t, path, "type", "function")
   if (get(t, "type") !== "function") c.fail(join(path, "type"), `Invalid input: expected "function"`)
   const fn = get(t, "function")
-  if (!isObj(fn)) {
+  if (!isObject(fn)) {
     c.fail(join(path, "function"), expected("object", fn, true))
     return ""
   }
@@ -490,7 +449,7 @@ const functionTool = (c: Checker, t: unknown, path: string): string => {
   const name = typeof raw === "string" ? raw : ""
   if (name === "") c.fail(join(fp, "name"), "Too small: expected string to have >=1 characters")
   c.optString(fn, fp, "description")
-  if (has(fn, "parameters") && !isObj(fn["parameters"])) {
+  if (has(fn, "parameters") && !isObject(fn["parameters"])) {
     c.fail(join(fp, "parameters"), expected("record", fn["parameters"], true))
   }
   c.optBool(fn, fp, "strict")
@@ -498,7 +457,7 @@ const functionTool = (c: Checker, t: unknown, path: string): string => {
 }
 
 const responseFormat = (c: Checker, v: unknown): void => {
-  if (!isObj(v)) return c.fail("response_format", expected("object", v, true))
+  if (!isObject(v)) return c.fail("response_format", expected("object", v, true))
   switch (get(v, "type")) {
     case "text":
     case "json_object":
@@ -506,18 +465,18 @@ const responseFormat = (c: Checker, v: unknown): void => {
     case "json_schema": {
       c.strict(v, "response_format", "type", "json_schema")
       const js = get(v, "json_schema")
-      if (!isObj(js)) return c.fail("response_format.json_schema", expected("object", js, true))
+      if (!isObject(js)) return c.fail("response_format.json_schema", expected("object", js, true))
       c.strict(js, "response_format.json_schema", "name", "description", "schema", "strict")
       const raw = get(js, "name")
       const name = typeof raw === "string" ? raw : ""
       if (name === "") c.fail("response_format.json_schema.name", "Too small: expected string to have >=1 characters")
-      else if (runeCount(name) > 64) {
+      else if ([...name].length > 64) {
         c.fail("response_format.json_schema.name", "Too big: expected string to have <=64 characters")
       } else if (!SCHEMA_NAME.test(name)) {
         c.fail("response_format.json_schema.name", "Invalid string: must match pattern /^[A-Za-z0-9_-]+$/")
       }
       c.optString(js, "response_format.json_schema", "description")
-      if (!isObj(get(js, "schema"))) {
+      if (!isObject(get(js, "schema"))) {
         c.fail("response_format.json_schema.schema", expected("record", get(js, "schema"), true))
       }
       c.optBool(js, "response_format.json_schema", "strict")
@@ -568,7 +527,6 @@ export const validateDecision = (req: Obj): Checker => {
   const c = new Checker()
   c.strict(req, "", "model", "state", "files", "images", "questions")
   c.modelID(req)
-  // TS declares state required but its schema accepts a missing one.
   if (has(req, "state")) {
     const v = req["state"]
     if (!(v === null || typeof v === "string" || typeof v === "object")) c.fail("state", "Invalid input")
@@ -588,16 +546,16 @@ export const validateDecision = (req: Obj): Checker => {
     }
   }
   const qs = get(req, "questions")
-  if (!isObj(qs)) {
+  if (!isObject(qs)) {
     c.fail("questions", expected("record", qs, has(req, "questions")))
     return c
   }
   if (Object.keys(qs).length === 0) c.fail("questions", "questions must contain at least one question.")
-  for (const id of byteSort(Object.keys(qs))) {
+  for (const id of Object.keys(qs).sort(compareBytes)) {
     if (c.more) break // nothing past the limit is listed, so nothing is built for it
     const path = join("questions", id)
     const q = qs[id]
-    if (!isObj(q)) {
+    if (!isObject(q)) {
       c.fail(path, expected("object", q, true))
       continue
     }
@@ -611,7 +569,7 @@ export const validateDecision = (req: Obj): Checker => {
       case "choice": {
         c.strict(q, path, "type", "instructions", "criteria")
         const crit = get(q, "criteria")
-        if (!isObj(crit)) {
+        if (!isObject(crit)) {
           c.fail(critPath, expected("record", crit, true))
           break
         }
@@ -646,7 +604,7 @@ export const validateDecision = (req: Obj): Checker => {
         c.strict(q, path, "type", "instructions", "criteria")
         if (has(q, "criteria")) {
           const crit = q["criteria"]
-          if (!isObj(crit)) {
+          if (!isObject(crit)) {
             c.fail(critPath, expected("object", crit, true))
             break
           }
@@ -677,12 +635,11 @@ export const IMAGE_SIZES: ReadonlyArray<string> = [
 export const IMAGE_LORA_MAX_STRENGTH = 2
 export const EXTRA_ARGS_MARKER = "sd_cpp_extra_args"
 
-/** The refine that keeps callers from writing the tuning block. */
+/** Keeps callers from writing the tuning block. */
 const noExtraArgs = (c: Checker, key: string, s: string): void => {
   if (s.toLowerCase().includes(EXTRA_ARGS_MARKER)) c.fail(key, `${key} must not contain sd_cpp_extra_args.`)
 }
 
-/** The imageTuningSchema fields in schema order. */
 export const imageTuning = (c: Checker, obj: Obj, withStrength: boolean): void => {
   if (has(obj, "negative_prompt")) {
     const v = obj["negative_prompt"]

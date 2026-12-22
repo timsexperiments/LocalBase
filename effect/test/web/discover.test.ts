@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** discover_test.go and placement_test.go: Get models' discovery, and the Placement card. */
+/** Get models' discovery, and the Placement card. */
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
 import { join } from "node:path"
@@ -53,7 +53,7 @@ const discoverUI = async (...perms: Array<string>) => {
 }
 
 describe("discover", () => {
-  test("TestDiscoverSearch", async () => {
+  test("searches and lists results with their downloads", async () => {
     const { u, f } = await discoverUI("models:read", "models:manage")
     const body = (await get(u, "/app/models/get?q=+good+&kind=stt")).body
     expect([f.sent[0]?.action, f.sent[0]?.query, f.sent[0]?.kind]).toEqual(["search", "good", "stt"])
@@ -84,7 +84,7 @@ describe("discover", () => {
     )
   })
 
-  test("TestDiscoverReadOnly", async () => {
+  test("offers no downloads to someone who can't manage models", async () => {
     const { u, f } = await discoverUI("models:read")
     const body = (await get(u, "/app/models/get?q=good")).body
     expect(body).toContain("Read-only access.")
@@ -94,7 +94,7 @@ describe("discover", () => {
     expect(out.body.includes("Forbidden") || f.sent.length === 0).toBe(true)
   })
 
-  test("TestDiscoverActions", async () => {
+  test("previews, adds and installs through the API", async () => {
     const { u, f } = await discoverUI("models:read", "models:manage")
     f.reply.preview = `{"preview":{"kind":"llm","defaultPath":null,"choices":[{"path":"only.gguf","sizeBytes":5,"partCount":1,"quant":null,"modelId":"only","existing":null,"fit":null}]}}`
     let out = (await post(u, "/app/models/get/preview", { repo: "org/Other", card: "hit-4" })).body
@@ -136,7 +136,7 @@ describe("discover", () => {
     expect(out).toContain("Installing Recipe Model (rec).")
   })
 
-  test("TestRecipeCompact", async () => {
+  test("answers a catalog row's install in one word", async () => {
     const { u, f } = await discoverUI("models:read", "models:manage")
     f.reply["install-recipe"] = `{"modelId":"rec","displayName":"Recipe Model","operation":{"state":"running"}}`
     const out = (await post(u, "/app/models/get/recipe", { modelId: "rec", compact: "1" })).body
@@ -173,7 +173,7 @@ const placementUI = async (perms: Array<string>, calls: Array<string>) => {
 }
 
 describe("placement", () => {
-  test("TestPlacementCard", async () => {
+  test("shows where a model runs and why", async () => {
     const u = await placementUI(["models:read", "models:manage"], [])
     const body = (await get(u, "/app/models/m/qwen3.5-4b-q4_k_m")).body
     for (const want of [
@@ -200,7 +200,7 @@ describe("placement", () => {
     expect(reader).not.toContain(`hx-post="/app/models/placement/`)
   })
 
-  test("TestPlacementCardSaves", async () => {
+  test("saves and resets placement", async () => {
     const calls: Array<string> = []
     const u = await placementUI(["models:read", "models:manage"], calls)
     const send = (form: Record<string, string>) =>

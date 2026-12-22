@@ -1,9 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * What the /v1 inference routes need from the gateway (internal/gateway/infer/relay.go Handler and
- * Options), the runtimes as the routes see them, and the request-scoped request id.
- */
+/** What the /v1 inference routes need from the gateway, and the request-scoped request id. */
 import { Context, Effect, Exit, Scope, Stream } from "effect"
 import { HttpServerRequest, HttpServerResponse } from "effect/http"
 import type { Catalog } from "../../catalog/catalog.ts"
@@ -20,15 +17,14 @@ import type { Store } from "../../store/handle.ts"
 import type { Manager as VideoManager } from "../../video/jobs.ts"
 import type { VoiceStore } from "../../voices/voices.ts"
 import type { Principal } from "../../auth/auth.ts"
-import type * as ApiError from "../httpx/errors.ts"
 
-/** The request's `X-Localbase-Request-Id` (Go reads it back from the response headers). */
+/** The request's `X-Localbase-Request-Id`. */
 export const CurrentRequestId: Context.Reference<string> = Context.Reference<string>(
   "localbase/gateway/infer/RequestId",
   { defaultValue: () => "" }
 )
 
-/** An admitted LLM request (runtime.Lease). */
+/** An admitted LLM request. */
 export interface LLMLease {
   readonly modelId: string
   readonly spec: Spec | undefined
@@ -42,7 +38,7 @@ export interface LLMLease {
   interrupted(): boolean
 }
 
-/** The LLM runtime as the routes use it (runtime.LLM). */
+/** The LLM runtime as the routes use it. */
 export interface LLMRuntime {
   config(): Config
   running(): { readonly modelId: string; readonly plan: LLMPlan | undefined }
@@ -51,7 +47,7 @@ export interface LLMRuntime {
   acquire(modelId: string): Effect.Effect<LLMLease, RuntimeFailure>
 }
 
-/** A media request's exclusive use of its backend (runtime.ServiceLease). */
+/** A media request's exclusive use of its backend. */
 export interface ServiceLease {
   readonly modelId: string
   readonly baseUrl: string
@@ -63,7 +59,7 @@ export interface ServiceLease {
   kill(): Effect.Effect<void>
 }
 
-/** A media runtime as the routes use it (runtime.Service). */
+/** A media runtime as the routes use it. */
 export interface ServiceRuntime {
   config(): Config
   resolve(model: string): Effect.Effect<string, RuntimeFailure>
@@ -71,7 +67,7 @@ export interface ServiceRuntime {
   installConsent(modelId: string): Effect.Effect<void, NotInstalledError>
 }
 
-/** runtime.Set: the LLM always, the media runtimes when configured. */
+/** The LLM always, the media runtimes when configured. */
 export interface Runtimes {
   readonly llm: LLMRuntime
   readonly stt?: ServiceRuntime | undefined
@@ -80,15 +76,14 @@ export interface Runtimes {
   readonly video?: ServiceRuntime | undefined
 }
 
-/** Options: what Handler needs from the gateway. The limits are test seams: undefined is the default. */
+/** What Handler needs from the gateway. The limits are test seams: undefined is the default. */
 export interface Options {
   readonly store?: Store | undefined
-  /** Root.ModelsDir(kind). */
   readonly modelsDir: (kind: string) => string
   readonly catalog: Catalog
   readonly memoryGB: number
   readonly runtimes: Runtimes
-  /** Whether traces are exported (Go's Otel.Enabled()). */
+  /** Whether traces are exported. */
   readonly otel: boolean
   readonly noAuth: boolean
   readonly library?: Library | undefined
@@ -99,7 +94,7 @@ export interface Options {
   readonly relayBodyLimit?: number | undefined
   readonly streamIdleLimitMs?: number | undefined
   readonly videoJobs?: VideoManager | undefined
-  /** Counts a video job when it ends (DESIGN §32.2). */
+  /** Counts a video job when it ends. */
   readonly recordVideoJob?:
     ((p: Principal | undefined, model: string, status: number, durationMs: number) => Effect.Effect<void>) | undefined
   /** An imported model's LLM task ("" when id isn't an imported LLM). A failure means the library couldn't be read. */
@@ -114,13 +109,11 @@ export const RELAY_BODY_LIMIT = 64 << 20
 export class Handler {
   constructor(readonly opts: Options) {}
 
-  /** relayBodyLimit, unless Options.relayBodyLimit says otherwise. */
   bodyLimit(): number {
     const n = this.opts.relayBodyLimit
     return n !== undefined && n > 0 ? n : RELAY_BODY_LIMIT
   }
 
-  /** streamIdleLimit, unless Options.streamIdleLimitMs says otherwise. */
   idleLimitMs(): number {
     const d = this.opts.streamIdleLimitMs
     return d !== undefined && d > 0 ? d : 5 * 60_000
@@ -184,6 +177,3 @@ export const clientGone: Effect.Effect<boolean, never, HttpServerRequest.HttpSer
   HttpServerRequest.HttpServerRequest,
   (r) => r.source instanceof Request && r.source.signal.aborted
 )
-
-/** A handler's answer, its errors answered. */
-export type Handled<R> = Effect.Effect<HttpServerResponse.HttpServerResponse, ApiError.ApiError, R>

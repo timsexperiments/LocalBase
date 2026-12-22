@@ -1,12 +1,13 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * What a person sees of a value or an error (internal/cli/printable.go). A value from somewhere else
+ * What a person sees of a value or an error. A value from somewhere else
  * is escaped wherever it is printed, so it can't move the cursor, erase a line or fake one; the
  * program's own text around it isn't.
  */
 import { Data } from "effect"
 import { stripAnsi } from "../obs/event.ts"
+import { isObject } from "../shared/guards.ts"
 import { printable } from "../termsafe/termsafe.ts"
 
 /**
@@ -33,11 +34,7 @@ export class TextError extends Data.TaggedError("TextError")<{ readonly text: st
   }
 }
 
-/** An error's text, as Go's err.Error(). */
-export const errorText = (e: unknown): string =>
-  e instanceof Error ? e.message : typeof e === "string" ? e : e === undefined || e === null ? "<nil>" : String(e)
-
-/** errors.As: the first error in e's chain (through `cause` and `err`) that is a T. */
+/** The first error in e's chain (through `cause` and `err`) that matches. */
 export const findError = <T>(e: unknown, is: (x: unknown) => x is T): T | undefined => {
   const seen = new Set<unknown>()
   let cur: unknown = e
@@ -53,39 +50,27 @@ export const findError = <T>(e: unknown, is: (x: unknown) => x is T): T | undefi
 
 const isNumberLike = (v: unknown) => typeof v === "number" || typeof v === "bigint" || typeof v === "boolean"
 
-/** Go's %v of a value, before escaping. */
-const goFormat = (v: unknown): string => {
-  if (v === undefined || v === null) return "<nil>"
-  if (typeof v === "string") return v
-  if (isNumberLike(v)) return String(v)
+const format = (v: unknown): string => {
+  if (v === undefined || v === null) return "none"
   if (v instanceof Lines) return v.text
   if (v instanceof Error) return v.message
   if (v instanceof Uint8Array) return new TextDecoder().decode(v)
-  if (Array.isArray(v)) return "[" + v.map(goFormat).join(" ") + "]"
-  if (typeof v === "object") {
-    const proto: unknown = Object.getPrototypeOf(v)
-    if (proto === Object.prototype || proto === null) {
-      const o = v as Record<string, unknown> // a plain record
-      return (
-        "map[" +
-        Object.keys(o)
-          .sort()
-          .map((k) => `${k}:${goFormat(o[k])}`)
-          .join(" ") +
-        "]"
-      )
-    }
+  if (Array.isArray(v)) return "[" + v.map(format).join(" ") + "]"
+  if (isObject(v) && Object.getPrototypeOf(v) === Object.prototype) {
+    const entries = Object.keys(v)
+      .sort()
+      .map((k) => `${k}:${format(v[k])}`)
+    return "{" + entries.join(" ") + "}"
   }
   return String(v)
 }
 
-/** A value as Info, Error and Out show it: escaped, except numbers and {@link Lines}' line breaks. */
+/** A value as info, error and out show it: escaped, except for {@link Lines}' line breaks. */
 export const shownValue = (v: unknown): string => {
-  if (v === undefined || v === null || isNumberLike(v)) return goFormat(v)
+  if (v === undefined || v === null || isNumberLike(v)) return format(v)
   if (v instanceof Lines) return v.printable()
   if (v instanceof Uint8Array) return printable(v)
-  if (Array.isArray(v) && v.every(isNumberLike)) return goFormat(v) // numbers, for a verb like %d
-  return printable(goFormat(v))
+  return printable(format(v))
 }
 
 /** A template whose values are escaped and whose own text isn't. */

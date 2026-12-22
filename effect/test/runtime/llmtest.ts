@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * llm_test.go's fixture: an LLM manager over two sparse catalog models, a store, the Go fake
- * llama-server and a memory controller over a host the test sets.
+ * An LLM manager over two sparse catalog models, a store, the fake llama-server and a memory
+ *  * controller over a host the test sets.
  */
 import { BunServices } from "@effect/platform-bun"
 import { afterAll } from "bun:test"
@@ -12,7 +12,8 @@ import * as fs from "node:fs"
 import * as net from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { type Catalog, loadWithFormer } from "../../src/catalog/catalog.ts"
+import { type Catalog } from "../../src/catalog/catalog.ts"
+import { loadWithFormer } from "../catalog/former.ts"
 import type { Spec } from "../../src/catalog/spec.ts"
 import { Controller } from "../../src/memory/controller.ts"
 import { GIB } from "../../src/memory/estimate.ts"
@@ -67,7 +68,7 @@ export class StepHost implements HostProvider {
   footprint = () => Effect.succeed(undefined)
 }
 
-/** A controller over host whose processes are never measured (memorytest.Unsampled). */
+/** A controller over host whose processes are never measured. */
 export const controller = (host: HostProvider): Controller =>
   new Controller({
     host,
@@ -96,7 +97,7 @@ export interface Fixture {
   readonly store: Store.Store
 }
 
-/** newTestLLMWith: queue of 4, 3 s timeout, the fake backend. */
+/** A queue of 4, a 3 s timeout and the fake backend. */
 export const newTestLLM = async (
   mem: Controller,
   deps: Partial<LLMDeps> = {},

@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** internal/diagnostics: archive_test.go, diagnostics_test.go, and busy_test.go's reason. */
+/** The diagnostics archive, its limits and what the manifest says. */
 import { afterAll, describe, expect, test } from "bun:test"
 import { Effect, Result } from "effect"
 import { Database } from "bun:sqlite"

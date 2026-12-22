@@ -1,0 +1,95 @@
+{
+  "capacityBytes": 68719476736,
+  "gpuWorkingSetBytes": 51539607552,
+  "reserveBytes": 10307921510,
+  "residents": {
+    "stt": {
+      "unifiedBytes": 629145600,
+      "hostBytes": 629145600,
+      "acceleratorBytes": 629145600,
+      "confidence": "measured"
+    },
+    "llm": {
+      "unifiedBytes": 2147483648,
+      "hostBytes": 2147483648,
+      "acceleratorBytes": 2147483648,
+      "confidence": "measured"
+    }
+  },
+  "models": [
+    {
+      "modelId": "whisper-base-q8_0",
+      "kind": "stt",
+      "demand": {
+        "unifiedBytes": 767316617,
+        "hostBytes": 618639497,
+        "acceleratorBytes": 364663433,
+        "confidence": "derived"
+      },
+      "verdicts": [
+        { "availableBytes": 10737418240, "verdict": "memory-pressure" },
+        { "availableBytes": 11811160064, "verdict": "memory-pressure" },
+        { "availableBytes": 12348030976, "verdict": "admitted" },
+        { "availableBytes": 42949672960, "verdict": "admitted" },
+        { "availableBytes": 11075238126, "verdict": "memory-pressure" },
+        { "availableBytes": 11075238127, "verdict": "memory-pressure" }
+      ]
+    },
+    {
+      "modelId": "whisper-large-v3-turbo",
+      "kind": "stt",
+      "demand": {
+        "acceleratorBytes": 2076017728,
+        "hostBytes": 1900625920,
+        "unifiedBytes": 2076017728,
+        "confidence": "measured"
+      },
+      "verdicts": [
+        { "availableBytes": 10737418240, "verdict": "memory-pressure" },
+        { "availableBytes": 11811160064, "verdict": "memory-pressure" },
+        { "availableBytes": 12348030976, "verdict": "admitted" },
+        { "availableBytes": 12383939238, "verdict": "admitted" }
+      ]
+    },
+    {
+      "modelId": "z-image-turbo-q4_0",
+      "kind": "image",
+      "demand": {
+        "acceleratorBytes": 13859679109,
+        "hostBytes": 7087439872,
+        "unifiedBytes": 13859679109,
+        "confidence": "measured"
+      },
+      "verdicts": [
+        { "availableBytes": 10737418240, "verdict": "memory-pressure" },
+        { "availableBytes": 12348030976, "verdict": "memory-pressure" },
+        { "availableBytes": 12884901888, "verdict": "system-memory" },
+        { "availableBytes": 24159191040, "verdict": "system-memory" },
+        { "availableBytes": 24696061952, "verdict": "admitted" },
+        { "availableBytes": 42949672960, "verdict": "admitted" },
+        { "availableBytes": 24167600618, "verdict": "system-memory" },
+        { "availableBytes": 24167600619, "verdict": "admitted" }
+      ]
+    },
+    {
+      "modelId": "juggernaut-xl-v9",
+      "kind": "image",
+      "demand": {
+        "acceleratorBytes": 15536079503,
+        "hostBytes": 7788806144,
+        "unifiedBytes": 15536079503,
+        "confidence": "measured"
+      },
+      "verdicts": [
+        { "availableBytes": 10737418240, "verdict": "memory-pressure" },
+        { "availableBytes": 12348030976, "verdict": "memory-pressure" },
+        { "availableBytes": 12884901888, "verdict": "system-memory" },
+        { "availableBytes": 25769803776, "verdict": "system-memory" },
+        { "availableBytes": 26306674688, "verdict": "admitted" },
+        { "availableBytes": 42949672960, "verdict": "admitted" },
+        { "availableBytes": 25844001012, "verdict": "system-memory" },
+        { "availableBytes": 25844001013, "verdict": "admitted" }
+      ]
+    }
+  ]
+}

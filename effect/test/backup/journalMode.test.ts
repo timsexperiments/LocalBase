@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** A backup's database leaves its claimed journal mode behind (journal_mode_test.go). */
+/** A backup's database leaves its claimed journal mode behind. */
 import { Database } from "bun:sqlite"
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
@@ -69,6 +69,9 @@ describe("journal mode", () => {
       other.run("BEGIN")
       expect(other.query("SELECT v FROM t").values()).toEqual([["x"]])
       await fail(Effect.flatMap(makeClient(db, false), (sql) => settleJournalMode(sql)))
+      const closed = new Database(join(tempDir(), "closed.db"))
+      closed.close()
+      await fail(Effect.flatMap(makeClient(closed, false), (sql) => settleJournalMode(sql)))
     } finally {
       other.run("ROLLBACK")
       other.close()
@@ -130,7 +133,7 @@ describe("journal mode", () => {
   for (const [name, err, says] of [
     [
       "the mode stayed",
-      new ModeStayedError("wal"),
+      new ModeStayedError({ mode: "wal" }),
       "This backup's database can't be used: its journal mode stayed wal, so nothing was changed."
     ],
     ["the change failed", new Error("disk I/O error"), "The database can't be used: disk I/O error"]
@@ -152,11 +155,4 @@ describe("journal mode", () => {
       expect(tree(k.r.dir)).toBe(before)
     })
   }
-
-  // A connection that's closed is an error too, not a mode.
-  test("a failed change of mode is an error", async () => {
-    const db = new Database(join(tempDir(), "closed.db"))
-    db.close()
-    await fail(Effect.flatMap(makeClient(db, false), (sql) => settleJournalMode(sql)))
-  })
 })

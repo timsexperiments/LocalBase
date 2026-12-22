@@ -227,10 +227,9 @@ test("embeddings relay", async () => {
 })
 
 describe("models", () => {
-  test("the list has the configured LLM, data before object as Go's map", async () => {
+  test("the list has the configured LLM", async () => {
     const r = await call("GET", "/v1/models")
     expect(r.status).toBe(200)
-    expect(r.text.startsWith('{"data":[')).toBe(true)
     const out = JSON.parse(r.text)
     expect(out.object).toBe("list")
     expect(out.data).toEqual([

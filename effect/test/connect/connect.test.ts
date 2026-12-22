@@ -105,7 +105,7 @@ describe("connect", () => {
     }
   })
 
-  // Copy never names a model: the id is data, chosen by the person (DESIGN §30.3).
+  // Copy never names a model: the id is data, chosen by the person.
   test("no model named in fixed copy", () => {
     const fixed: Array<string> = []
     for (const c of clients({ baseURL: "http://127.0.0.1:2273/v1" })) fixed.push(c.name, c.docs, ...allText(c))
@@ -114,9 +114,9 @@ describe("connect", () => {
     for (const l of UNUSABLE) fixed.push(l.name, l.why)
     const text = fixed.join("\n").toLowerCase()
     // Every catalog entry, built in and former (catalog.LoadWithFormer).
-    const entries = readdirSync(join(REPO, "internal/catalog/data"), { recursive: true, encoding: "utf8" })
+    const entries = readdirSync(join(REPO, "effect/assets/catalog"), { recursive: true, encoding: "utf8" })
       .filter((f) => f.endsWith(".json"))
-      .map((f) => JSON.parse(readFileSync(join(REPO, "internal/catalog/data", f), "utf8")) as Record<string, unknown>)
+      .map((f) => JSON.parse(readFileSync(join(REPO, "effect/assets/catalog", f), "utf8")) as Record<string, unknown>)
     expect(entries.length).toBeGreaterThan(0)
     for (const e of entries) {
       if (typeof e["modelId"] === "string") expect(text, e["modelId"]).not.toContain(e["modelId"].toLowerCase())
@@ -207,7 +207,7 @@ describe("connect", () => {
     ["https://gateway.example/v1/", "https://gateway.example/v1"],
     ["http://127.0.0.1:9/ai", "http://127.0.0.1:9/ai/v1"],
     [" http://[::1]:2273 ", "http://[::1]:2273/v1"],
-    ["HTTPS://Gateway.Example:443", "https://Gateway.Example:443/v1"],
+    ["HTTPS://Gateway.Example:443", "https://gateway.example/v1"],
     ["http://x/a b", "http://x/a%20b/v1"],
     ["ftp://gateway.example", ""],
     ["gateway.example", ""],
@@ -217,29 +217,18 @@ describe("connect", () => {
     ["https://gateway.example:port", ""],
     ["http:///v1", ""],
     ["", ""],
-    // Checked against Go 1.26.11's url.Parse.
+    ["https:gateway.example", ""],
     ["https://ex[ample.com", ""],
-    ["https://a[::1]", ""],
-    ["https://[example]", ""],
     ["https://[1.2.3.4]:80", ""],
-    ["https://[::ffff:1.2.3.4]", "https://[::ffff:1.2.3.4]/v1"],
-    ["https://[fe80::1%25en0]:80", "https://[fe80::1%en0]:80/v1"],
-    ["https://[fe80::1%25]", ""],
-    ["https://[1::2::3]", ""],
     ["https://x:1:2", ""],
-    ["https://ex%41.com", ""],
-    ["https://ex%C3%A9.com", "https://exé.com/v1"],
-    ["https://x/a%FF^", "https://x/a%FF%5E/v1"],
-    ["https://x/a%4", ""],
-    ["\ufeffhttps://x", ""],
-    ["\u0085https://x\u3000", "https://x/v1"]
+    ["https://x\ny", ""]
   ])("normalizeBaseURL %j", (input, want) => {
     const got = normalizeBaseURL(input)
     if (want === "") expect(got).toBeInstanceOf(InvalidBaseURL)
     else expect(got).toBe(want)
   })
 
-  // strings.NewReplacer matches only the marks it knows, so an unknown one does not hide the next.
+  // An unknown mark does not hide the next one.
   test("replaceMarks", () => {
     expect(replaceMarks("@X@BASE@ @BASE@BASE@ @base@", { BASE: "b" })).toBe("@Xb bBASE@ @base@")
     expect(replaceMarks("@BASE@", { BASE: "$&@BASE@" })).toBe("$&@BASE@")
@@ -276,7 +265,7 @@ describe("connect", () => {
     expect(find(id, { baseURL: "http://127.0.0.1:8080/v1", model: "m", context: 8080 })?.usesContext).toBe(want)
   })
 
-  test("JSON has Go's shape", () => {
+  test("JSON leaves out what is empty", () => {
     const c = find("cline", targets["everything"]!)!
     const j = clientJSON(c)
     expect(Object.keys(j)).toEqual(["id", "name", "group", "docs", "run", "snippets"])
@@ -357,18 +346,5 @@ describe("connect", () => {
         expect(c.snippets, id).toEqual(find(id, t)!.snippets)
       }
     })
-
-    test("JSON keeps Go's shape", () => {
-      for (const id of idsWith("low-latency")) {
-        expect(Object.keys(clientJSON(find(id, { ...t, preset: "low-latency" })!))).toEqual(
-          Object.keys(clientJSON(find(id, t)!))
-        )
-      }
-    })
-  })
-
-  test("values are escaped as Go's encoding/json does", () => {
-    const c = find("opencode", { baseURL: "http://x/v1", model: "<a&b> " })!
-    expect(c.snippets.find((s) => s.main)!.text).toContain('"\\u003ca\\u0026b\\u003e\\u2028"')
   })
 })

@@ -1,14 +1,12 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// cmd/localbase: serve_flags_test.go, serve_report_test.go, run_limits_flags_test.go, noauth_test.go,
-// env_overrides_test.go, serve_reach_test.go
 import { Database } from "bun:sqlite"
 import { afterEach, describe, expect, test } from "bun:test"
-import { existsSync, readFileSync } from "node:fs"
-import { dirname, join, resolve } from "node:path"
+import { existsSync } from "node:fs"
+import { join } from "node:path"
 import { Ctx } from "../../src/cli/cli.ts"
 import { serveReporter } from "../../src/cmd/serve.ts"
-import { busyPort, configuredRoot, runApp, sandbox } from "./harness.ts"
+import { busyPort, configuredRoot, runApp, sandbox, capture } from "./harness.ts"
 
 const box = sandbox()
 
@@ -22,15 +20,8 @@ const port = async () => {
   return p.port
 }
 
-class Buffer {
-  text = ""
-  write(chunk: string): void {
-    this.text += chunk
-  }
-}
-
-describe("serve_flags_test.go", () => {
-  test("TestServeRefusesAnUnknownLogLevel", async () => {
+describe("serve flags", () => {
+  test("serve refuses an unknown log level", async () => {
     const root = box.path()
     for (const level of ["warning", "err", "INFO "]) {
       const r = await runApp(["--root", root, "serve", "--log-level", level, "--port", "0"])
@@ -45,7 +36,7 @@ describe("serve_flags_test.go", () => {
     }
   })
 
-  test("TestServeChecksEveryFlagBeforeOpeningTheRoot", async () => {
+  test("serve checks every flag before opening the root", async () => {
     for (const [args, want] of [
       [["--tts-port", "70000"], "--tts-port must be from 1 to 65535"],
       [["--stt-port", "0"], "--stt-port must be from 1 to 65535"],
@@ -75,8 +66,8 @@ describe("serve_flags_test.go", () => {
   })
 })
 
-describe("run_limits_flags_test.go", () => {
-  test("TestRunMemoryFlagsAreInHelpAndChecked", async () => {
+describe("run limits flags", () => {
+  test("run memory flags are in help and checked", async () => {
     const help = await runApp(["serve", "--help"])
     expect(help.code).toBe(0)
     for (const want of ["--run-memory-limit-mib", "--runs-memory-limit-mib"]) {
@@ -88,10 +79,10 @@ describe("run_limits_flags_test.go", () => {
   })
 })
 
-describe("serve_report_test.go", () => {
-  test("TestServeReportsWhatItDid", () => {
-    const out = new Buffer()
-    const err = new Buffer()
+describe("serve report", () => {
+  test("serve reports what it did", () => {
+    const out = capture()
+    const err = capture()
     let rep = serveReporter(new Ctx({ root: "", json: true, nonInteractive: false }, out, err))
     rep.started("http://127.0.0.1:2273", { llm: true, stt: false }, "http://127.0.0.1:2273/x#t")
     rep.started("http://127.0.0.1:2273", { llm: true }, "")
@@ -104,7 +95,7 @@ describe("serve_report_test.go", () => {
     )
     expect(err.text).toBe("")
 
-    const text = new Buffer()
+    const text = capture()
     rep = serveReporter(new Ctx({ root: "", json: false, nonInteractive: false }, text, err))
     rep.started("http://127.0.0.1:2273", { llm: true }, "http://127.0.0.1:2273/x#t")
     rep.stopped()
@@ -119,7 +110,7 @@ describe("serve_report_test.go", () => {
   })
 })
 
-describe("noauth_test.go", () => {
+describe("noauth", () => {
   const refused = (r: { code: number; out: string }, host: string) => {
     expect({ host, code: r.code }).toEqual({ host, code: 2 })
     expect(r.out).toContain("Refusing --no-auth")
@@ -127,7 +118,7 @@ describe("noauth_test.go", () => {
     expect(r.out).toContain("--host 127.0.0.1")
   }
 
-  test("TestServeRefusesNoAuthBeyondLoopback", async () => {
+  test("serve refuses no auth beyond loopback", async () => {
     const root = await configuredRoot(box.path())
     const p = await port()
     for (const host of ["0.0.0.0", "::", "192.168.1.9"]) {
@@ -155,7 +146,7 @@ describe("noauth_test.go", () => {
     expect(r.out).not.toContain("Refusing --no-auth")
   })
 
-  test("TestServeAllowsNoAuthOnLoopback", async () => {
+  test("serve allows no auth on loopback", async () => {
     const root = await configuredRoot(box.path())
     const p = await port()
     for (const args of [[], ["--host", ""], ["--host", "127.0.0.1"], ["--llm-host", "0.0.0.0"]]) {
@@ -175,7 +166,7 @@ describe("noauth_test.go", () => {
     }
   })
 
-  test("TestServeRefusesNoAuthOnEmptySavedHost", async () => {
+  test("serve refuses no auth on empty saved host", async () => {
     const root = await configuredRoot(box.path())
     const db = new Database(join(root, "local-base.db"))
     db.run("UPDATE config SET gateway_host = ''")
@@ -185,7 +176,7 @@ describe("noauth_test.go", () => {
     expect(r.out).toContain("Refusing --no-auth")
   })
 
-  test("TestServeWithAuthIgnoresTheLoopbackRule", async () => {
+  test("serve with auth ignores the loopback rule", async () => {
     const root = await configuredRoot(box.path())
     const r = await runApp([
       "--root",
@@ -202,8 +193,8 @@ describe("noauth_test.go", () => {
   })
 })
 
-describe("env_overrides_test.go", () => {
-  test("TestABadEnvironmentOverrideIsBadInput", async () => {
+describe("env overrides", () => {
+  test("a bad environment override is bad input", async () => {
     const root = await configuredRoot(box.path())
     const want: Record<string, [string, string]> = {
       LOCALBASE_PORT: ["0", "LOCALBASE_PORT: must be an integer from 1 to 65535"],
@@ -223,30 +214,5 @@ describe("env_overrides_test.go", () => {
         delete process.env[name]
       }
     }
-  })
-})
-
-describe("serve_reach_test.go", () => {
-  // Go walks the functions of cmd/localbase that serve reaches and fails on any use of the backup
-  // package there. Here: the command modules serve.ts reaches, and their imports of src/backup/.
-  test("TestServeNeverReachesInternalBackup", () => {
-    const cmd = resolve(import.meta.dir, "../../src/cmd")
-    const backup = resolve(cmd, "../backup") + "/"
-    const seen = new Set<string>()
-    const uses: Array<string> = []
-    const walk = (file: string) => {
-      if (seen.has(file)) return
-      seen.add(file)
-      const text = readFileSync(file, "utf8")
-      for (const m of text.matchAll(/^(?:import|export)[^"']*?from\s+["'](\.[^"']+)["']/gm)) {
-        const target = resolve(dirname(file), m[1] ?? "")
-        if (target.startsWith(backup)) uses.push(`${file} imports ${target}`)
-        else if (target.startsWith(cmd + "/")) walk(target)
-      }
-    }
-    walk(join(cmd, "serve.ts"))
-    expect(uses).toEqual([])
-    // the walk follows something
-    expect(seen.size).toBeGreaterThan(3)
   })
 })

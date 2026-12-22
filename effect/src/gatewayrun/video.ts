@@ -1,10 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * The video job manager over the video runtime (internal/gatewayrun/video.go; TS serve's
- * VideoJobManager with the stable-diffusion.cpp client and the pinned converter). Jobs live under
- * `<root>/tmp/video-jobs`.
- */
+/** The video job manager over the video runtime. Jobs live under `<root>/tmp/video-jobs`. */
 import { Effect } from "effect"
 import { join, resolve } from "node:path"
 import type { Root } from "../root/root.ts"
@@ -14,7 +10,7 @@ import { Converter } from "../video/convert.ts"
 import { Manager as VideoManager } from "../video/jobs.ts"
 import { Client as VideoClient } from "../video/sdclient.ts"
 
-/** Go's newVideoJobs: the job manager over the video runtime, or undefined when it can't be made. */
+/** The job manager, or undefined when it can't be made. */
 export const newVideoJobs = (svc: Service, r: Root) =>
   Effect.gen(function* () {
     const unavailable = (err: unknown) =>
@@ -27,7 +23,7 @@ export const newVideoJobs = (svc: Service, r: Root) =>
     const conv = yield* Converter.make({
       ensure: Effect.suspend(() => {
         const p = process.env["LOCALBASE_FFMPEG"]
-        // Absolute, as Go's filepath.Abs: the converter runs it from the job's directory.
+        // Absolute: the converter runs it from the job's directory.
         if (p !== undefined && p !== "") return Effect.succeed(resolve(p))
         return ensureBinary(r.runtimesDir, "ffmpeg").pipe(
           Effect.map((bin) => resolve(bin)),

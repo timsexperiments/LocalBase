@@ -1,8 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * The multipart bodies the UI sends the API in-process (Go's mime/multipart.Writer): WriteField,
- * CreateFormFile and CreatePart, laid out as Go lays them out, with a random boundary.
+ * The multipart bodies the UI sends the API in-process, with a random boundary.
  */
 import { randomBytes } from "node:crypto"
 import type { MultipartField } from "./lab.ts"

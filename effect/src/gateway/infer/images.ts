@@ -1,9 +1,8 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * Image generation and edits (internal/gateway/infer/images.go), served by sd-server's
- * OpenAI-compatible API. Tuning that sd-server reads from an inline <sd_cpp_extra_args> block is
- * appended to the prompt.
+ * Image generation and edits, served by sd-server. Tuning that sd-server reads from an inline
+ * <sd_cpp_extra_args> block is appended to the prompt.
  */
 import { Effect, Scope } from "effect"
 import { HttpServerRequest } from "effect/http"
@@ -16,7 +15,6 @@ import * as hooks from "../httpx/hooks.ts"
 import { readBounded, readJSON } from "../httpx/json.ts"
 import { type FormPart, readMultipart } from "../httpx/multipart.ts"
 import { CurrentRequestId, type Handler, leased, type ServiceLease } from "./handler.ts"
-import { goQuote, jsNumber, marshalNoEscape, MultipartWriter } from "./form.ts"
 import { sdSeed } from "./imageseed.ts"
 import { relay, runtimeError } from "./relay.ts"
 import { Inference, logAdmissionRejection } from "./telemetry.ts"
@@ -69,7 +67,7 @@ export const imageLoraFor = (
   return m <= 0 ? undefined : { path, multiplier: m }
 }
 
-/** promptWithTuning appends the sd_cpp_extra_args block (TS promptWithImageTuning, same key order). */
+/** Appends the sd_cpp_extra_args block. */
 export const promptWithTuning = (prompt: string, t: ImageTuning, lora: ImageLora | undefined): string => {
   const extra: Record<string, unknown> = {}
   if (lora !== undefined) extra["lora"] = [{ path: lora.path, multiplier: lora.multiplier, is_high_noise: false }]
@@ -81,8 +79,7 @@ export const promptWithTuning = (prompt: string, t: ImageTuning, lora: ImageLora
   if (t.cfgScale !== undefined) sample["guidance"] = { txt_cfg: t.cfgScale }
   if (Object.keys(sample).length > 0) extra["sample_params"] = sample
   if (Object.keys(extra).length === 0) return prompt
-  // json.Marshal would HTML-escape the result; JSON.stringify does not.
-  return `${prompt} <sd_cpp_extra_args>${marshalNoEscape(extra)}</sd_cpp_extra_args>`
+  return `${prompt} <sd_cpp_extra_args>${JSON.stringify(extra)}</sd_cpp_extra_args>`
 }
 
 /** A lora_strength for a model that has no LoRA. */
@@ -113,7 +110,7 @@ export const payloadTooLargeLimit = (limit: number) =>
 
 const activeImageModel = (h: Handler): string => h.opts.runtimes.llm.config().active["image"] ?? ""
 
-/** acquireImage resolves and admits an image model; the lease is the scope's. */
+/** Resolves and admits an image model; the lease is the scope's. */
 const acquireImage = (h: Handler, scope: Scope.Closeable, model: string) =>
   Effect.gen(function* () {
     const image = h.opts.runtimes.image
@@ -159,7 +156,7 @@ const imageTelemetry = (h: Handler, lease: ServiceLease, started: number) =>
   )
 
 /** POST /v1/images/generations. */
-export const imageGeneration = (h: Handler) =>
+export const imageGeneration = Effect.fn("infer.imageGeneration")((h: Handler) =>
   leased((scope) =>
     Effect.gen(function* () {
       const started = Date.now()
@@ -178,7 +175,7 @@ export const imageGeneration = (h: Handler) =>
         tuning,
         imageLoraFor(h.opts.catalog.byId(lease.modelId), lease.target.dir, tuning.loraStrength)
       )
-      const body = marshalNoEscape(req, true)
+      const body = JSON.stringify(req)
       const t = yield* imageTelemetry(h, lease, started)
       return yield* relay(
         h,
@@ -195,6 +192,7 @@ export const imageGeneration = (h: Handler) =>
       )
     })
   )
+)
 
 interface EditFile {
   readonly data: Uint8Array
@@ -203,7 +201,7 @@ interface EditFile {
 }
 
 /** POST /v1/images/edits. */
-export const imageEdit = (h: Handler) =>
+export const imageEdit = Effect.fn("infer.imageEdit")((h: Handler) =>
   leased((scope) =>
     Effect.gen(function* () {
       const started = Date.now()
@@ -258,7 +256,7 @@ export const imageEdit = (h: Handler) =>
       if (images.length < 1 || images.length > 4) {
         return yield* bad("Provide between 1 and 4 image files using image or image[].", "image")
       }
-      const n = present("n") ? jsNumber(text("n") ?? "") : 1
+      const n = present("n") ? Number(text("n") ?? "") : 1
       if (n !== Math.trunc(n) || n < 1 || n > 10) return yield* bad("n must be an integer from 1 to 10.", "n")
       const size = text("size") ?? ""
       if (size !== "" && !IMAGE_SIZES.includes(size)) {
@@ -269,13 +267,13 @@ export const imageEdit = (h: Handler) =>
         if (v !== "url" && v !== "b64_json")
           return yield* bad("response_format must be url or b64_json.", "response_format")
       }
-      // Tuning fields go through the same schema as JSON numbers.
+      // Tuning fields are checked like the JSON ones.
       const tuningObj: Obj = {}
       const negative = text("negative_prompt")
       if (negative !== undefined && negative.trim() !== "") tuningObj["negative_prompt"] = negative
       for (const k of ["seed", "steps", "cfg_scale", "strength", "lora_strength"]) {
         const v = text(k)
-        if (v !== undefined && v.trim() !== "") tuningObj[k] = jsNumber(v)
+        if (v !== undefined && v.trim() !== "") tuningObj[k] = Number(v)
       }
       const c = new Checker()
       imageTuning(c, tuningObj, true)
@@ -316,38 +314,31 @@ export const imageEdit = (h: Handler) =>
         }
       }
       const lease = yield* acquireImage(h, scope, modelId)
-      const mw = new MultipartWriter()
-      mw.writeField(
+      const upstream = new FormData()
+      upstream.append(
         "prompt",
         promptWithTuning(prompt, tuning, imageLoraFor(spec, lease.target.dir, tuning.loraStrength))
       )
-      mw.writeField("n", String(Math.trunc(n)))
-      mw.writeField("output_format", outputFormat)
-      if (size !== "") mw.writeField("size", size)
+      upstream.append("n", String(n))
+      upstream.append("output_format", outputFormat)
+      if (size !== "") upstream.append("size", size)
       const part = (field: string, f: EditFile, fallback: string) =>
-        mw.writePart(
-          [
-            [
-              "Content-Disposition",
-              `form-data; name=${goQuote(field)}; filename=${goQuote(f.name !== "" ? f.name : fallback)}`
-            ],
-            ["Content-Type", f.ctype !== "" ? f.ctype : "application/octet-stream"]
-          ],
-          f.data
+        upstream.append(
+          field,
+          new Blob([new Uint8Array(f.data)], { type: f.ctype || "application/octet-stream" }),
+          f.name || fallback
         )
       for (const img of images) part("image[]", img, "image.png")
       if (mask !== undefined) part("mask", mask, "mask.png")
-      const body = mw.close()
       const t = yield* imageTelemetry(h, lease, started)
       return yield* relay(
         h,
         scope,
         lease.baseUrl + "/v1/images/edits",
-        body,
+        upstream,
         lease.modelId,
         {
           kind: "image",
-          contentType: mw.contentType(),
           interrupted: () => lease.interrupted(),
           imageSeed: sdSeed(lease.target.backend.adapter, tuning.seed)
         },
@@ -355,3 +346,4 @@ export const imageEdit = (h: Handler) =>
       )
     })
   )
+)

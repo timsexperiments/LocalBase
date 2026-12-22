@@ -1,19 +1,16 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * The parts of Go's reliability lab (test/lab) the command tests use: a scratch root with a model of
- * every modality installed as sparse files, the Go fake backend under each runtime's name, and a real
- * `local-base serve` process on it, with a scrubbed environment, a fake memory host, and free ports.
- *
- * Everything is under the workspace directory the caller gives: the root, HOME, XDG_RUNTIME_DIR, the
- * fake binaries' links and the log. Nothing reaches the user's root or service.
+ * A real gateway for the command tests: a scratch root with a model of every modality installed as
+ * sparse files, the fake backend under each runtime's name, and `local-base serve` on it, with a
+ * scrubbed environment, a fake memory host and free ports.
  */
 import { Effect } from "effect"
 import * as fs from "node:fs"
 import * as net from "node:net"
 import { join, resolve } from "node:path"
 import { PERMISSIONS } from "../../src/auth/auth.ts"
-import { loadWithFormer } from "../../src/catalog/catalog.ts"
+import { loadWithFormer } from "../catalog/former.ts"
 import { defaultConfig } from "../../src/conf/conf.ts"
 import * as root from "../../src/root/root.ts"
 import { saveConfig } from "../../src/store/config.ts"
@@ -77,7 +74,7 @@ export const freeRun = async (n: number): Promise<number | undefined> => {
   return undefined
 }
 
-/** The fake backend under each runtime's executable name, in dir (Go's Workspace.Build). */
+/** The fake backend under each runtime's executable name, in dir. */
 const linkFakes = (dir: string): string => {
   const fake = ensureFakeBackend()
   fs.mkdirSync(dir, { recursive: true })

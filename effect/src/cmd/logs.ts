@@ -1,17 +1,17 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** `logs` (cmd/localbase/logs.go): the structured operational log, or the audit log. */
+/** `logs`: the structured operational log, or the audit log. */
 import { Data, Effect } from "effect"
 import { Writable } from "node:stream"
 import { inputf, type Writer } from "../cli/cli.ts"
-import { rawJSON } from "../obs/json.ts"
+import { rawJSON } from "../shared/json.ts"
 import { type Filters, follow, human, snapshot } from "../obs/read.ts"
 import * as root from "../root/root.ts"
 import { parseRFC3339 } from "../usage/usage.ts"
 import type { Cmd } from "./common.ts"
 import { stopsCleanlyOnSignal } from "./signals.ts"
 
-/** A line of logs --follow --json that stdout refused (Go returns os.Stdout.Write's error). */
+/** A line of logs --follow --json that stdout refused. */
 export class StdoutWriteError extends Data.TaggedError("StdoutWriteError")<{ readonly cause: unknown }> {
   override get message(): string {
     const c = this.cause
@@ -20,10 +20,7 @@ export class StdoutWriteError extends Data.TaggedError("StdoutWriteError")<{ rea
   }
 }
 
-/**
- * Writes a chunk and waits for the writer to take it, failing if it refuses: a closed pipe ends a
- * follow as it does in Go. A plain Writer (a test's) only fails if write throws.
- */
+/** A failed write to stdout ends the follow. A plain Writer only fails if write throws. */
 export const writeOut = (w: Writer, chunk: string): Effect.Effect<void, StdoutWriteError> =>
   w instanceof Writable
     ? Effect.callback<void, StdoutWriteError>((resume) => {
@@ -40,10 +37,7 @@ export const writeOut = (w: Writer, chunk: string): Effect.Effect<void, StdoutWr
       })
     : Effect.try({ try: () => void w.write(chunk), catch: (cause) => new StdoutWriteError({ cause }) })
 
-/**
- * JSON text without insignificant whitespace: what encoding/json does to a json.RawMessage it
- * marshals, so a stored line written with spaces reads as Go's does.
- */
+/** Stored lines are written compact. */
 export const compactJSON = (text: string): string => {
   let out = ""
   let inString = false

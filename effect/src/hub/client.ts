@@ -1,18 +1,22 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * The Hub client for one root (internal/hub/client.go): responses are cached under
+ * The Hub client for one root: responses are cached under
  * <root>/cache/hf/ for ten minutes, and a failed request falls back to the cached copy when one
  * exists. Model information and search.
  */
-import { Config, Effect } from "effect"
+import { Effect, Result } from "effect"
 import { createHash } from "node:crypto"
 import * as fs from "node:fs"
 import { join } from "node:path"
 import * as netguard from "../netguard/netguard.ts"
 import { warnRefusedWrite, writePrivateChecked } from "../safefile/safefile.ts"
-import { license, type Likely, likelyKind, PUBLIC_ENDPOINT } from "./classify.ts"
-import { HubError, InvalidRepoError, SHA256_RE, SHA_RE, type Sibling, validRepoId } from "./reference.ts"
+import { likelyKind, PUBLIC_ENDPOINT } from "./classify.ts"
+import { type Hit, type ModelInfo, parseHits, parseModelInfo } from "./info.ts"
+import { endpointOf, hfEndpoint, hfToken } from "./settings.ts"
+import { BodyTooLargeError, readBounded } from "../shared/body.ts"
+import { HubError, InvalidRepoError, validRepoId } from "./reference.ts"
+import { isObject } from "../shared/guards.ts"
 
 const CACHE_TTL_MS = 10 * 60 * 1000
 const REQUEST_TIMEOUT_MS = 15_000
@@ -62,9 +66,7 @@ interface Fetched {
   readonly cached: boolean
 }
 
-const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v)
-
-/** scheme://host of a URL as written, the way Go compares Scheme+"://"+Host. */
+/** scheme://host of a URL as written. */
 const schemeHost = (u: string): string => {
   const m = /^([A-Za-z][A-Za-z0-9+.-]*):\/\/([^/?#]*)/.exec(u)
   return m === null ? "" : (m[1] ?? "").toLowerCase() + "://" + (m[2] ?? "")
@@ -74,38 +76,6 @@ const reasonOf = (e: unknown): string => {
   if (e instanceof netguard.UrlError) return e.cause.message
   if (e instanceof Error && e.name === "TimeoutError") return "context deadline exceeded"
   return e instanceof Error ? e.message : String(e)
-}
-
-/**
- * Reads at most limit bytes of a response body, the way Go reads io.LimitReader(resp.Body, limit) with
- * io.ReadAll: reading stops at the limit, so memory use has a fixed ceiling, and a read that fails partway
- * (connection reset, timeout) is not an error; the bytes read so far are the body.
- */
-export const readLimited = async (r: Response, limit: number): Promise<Uint8Array> => {
-  const reader = r.body?.getReader()
-  if (reader === undefined) return new Uint8Array(0)
-  const chunks: Array<Uint8Array> = []
-  let size = 0
-  try {
-    while (size < limit) {
-      const { done, value } = await reader.read()
-      if (done) break
-      const take = value.length > limit - size ? value.subarray(0, limit - size) : value
-      chunks.push(take)
-      size += take.length
-    }
-  } catch {
-    // Go ignores io.ReadAll's error and checks the partial body.
-  } finally {
-    reader.cancel().catch(() => undefined)
-  }
-  const out = new Uint8Array(size)
-  let at = 0
-  for (const c of chunks) {
-    out.set(c, at)
-    at += c.length
-  }
-  return out
 }
 
 /** The Hub client for one root. */
@@ -119,11 +89,7 @@ export class Client {
   /** The Hub API origin: the client's endpoint, else HF_ENDPOINT, else the public Hub. */
   get endpoint(): Effect.Effect<string> {
     const own = this.options.endpoint ?? ""
-    if (own !== "") return Effect.succeed(own.endsWith("/") ? own.slice(0, -1) : own)
-    return Config.String("HF_ENDPOINT").pipe(
-      Effect.orElseSucceed(() => ""),
-      Effect.map((e) => (e === "" ? PUBLIC_ENDPOINT : e.endsWith("/") ? e.slice(0, -1) : e))
-    )
+    return own !== "" ? Effect.succeed(endpointOf(own)) : hfEndpoint
   }
 
   private now(): number {
@@ -170,7 +136,7 @@ export class Client {
       if (cached !== undefined && now - cached.fetchedAt < CACHE_TTL_MS) return { body: cached.body, cached: true }
       const endpoint = yield* self.endpoint
       const headers: Record<string, string> = { Accept: "application/json" }
-      const token = self.options.token ?? ""
+      const token = yield* hfToken(self.options.token)
       if (token !== "" && schemeHost(u) === endpoint) headers["Authorization"] = "Bearer " + token
       const doFetch = self.options.fetch ?? defaultClient(endpoint)
       const res = yield* Effect.tryPromise({
@@ -179,11 +145,17 @@ export class Client {
             headers,
             signal: AbortSignal.any([signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)])
           })
-          return { status: r.status, body: await readLimited(r, MAX_BODY) }
+          return r
         },
         catch: (e) => e
-      }).pipe(Effect.result)
+      }).pipe(
+        Effect.flatMap((r) => Effect.map(readBounded(r, MAX_BODY), (body) => ({ status: r.status, body }))),
+        Effect.result
+      )
       if (res._tag === "Failure") {
+        if (res.failure instanceof BodyTooLargeError) {
+          return yield* HubError.of(`Hugging Face sent too large a response while trying to ${what}.`)
+        }
         if (cached !== undefined) return { body: cached.body, cached: true }
         return yield* HubError.of(
           `Could not reach Hugging Face to ${what} (${reasonOf(res.failure)}). Check the network connection and try again; nothing was changed.`
@@ -222,21 +194,23 @@ export class Client {
     })
   }
 
-  /** ModelInfo fetches a repository's information (with the scheduler prediction of single-file image repositories). */
+  /** Fetches a repository's information (with the scheduler prediction of single-file image repositories). */
   modelInfo(repo: string): Effect.Effect<ModelInfo, HubError | InvalidRepoError> {
     const self = this
     return Effect.gen(function* () {
       if (!validRepoId(repo)) return yield* new InvalidRepoError()
       const endpoint = yield* self.endpoint
       const { body } = yield* self.getJSON(`${endpoint}/api/models/${repo}?blobs=true`, "look up " + repo)
-      const info = parseModelInfo(body)
+      const parsed = parseModelInfo(body)
       // The id the Hub answers with is built into entries and addresses, so it has to be a repository id too.
       // It can differ from the one asked for: a renamed repository answers with its new name.
-      if (info === undefined || !validRepoId(info.id)) {
+      if (Result.isFailure(parsed) || !validRepoId(parsed.success.id)) {
+        const problem = Result.isFailure(parsed) ? ` (${parsed.failure})` : ""
         return yield* HubError.of(
-          `Hugging Face returned model information for ${repo} that LocalBase does not understand.`
+          `Hugging Face returned model information for ${repo} that LocalBase does not understand${problem}.`
         )
       }
+      const info = parsed.success
       return { ...info, schedulerPrediction: yield* self.schedulerPrediction(endpoint, info) }
     }).pipe(Effect.withSpan("hub.modelInfo"))
   }
@@ -277,23 +251,25 @@ export class Client {
       for (const f of SEARCH_FIELDS) pairs.push(["expand[]", f])
       const endpoint = yield* self.endpoint
       const page = yield* self
-        .getJSON(`${endpoint}/api/models?${urlSearchParams(pairs)}`, "search models")
+        .getJSON(`${endpoint}/api/models?${new URLSearchParams(pairs)}`, "search models")
         .pipe(Effect.result)
       if (page._tag === "Failure") {
         if (optional) return { hits: [], cached: true }
         return yield* page.failure
       }
       const hits = parseHits(page.success.body)
-      if (hits === undefined) {
+      if (Result.isFailure(hits)) {
         if (optional) return { hits: [], cached: true }
-        return yield* HubError.of("Hugging Face returned search results LocalBase does not understand.")
+        return yield* HubError.of(
+          `Hugging Face returned search results LocalBase does not understand (${hits.failure}).`
+        )
       }
-      return { hits, cached: page.success.cached }
+      return { hits: hits.success, cached: page.success.cached }
     })
   }
 
   /**
-   * Search searches the Hub, most downloaded first: GGUF repositories for language models,
+   * Searches the Hub, most downloaded first: GGUF repositories for language models,
    * recognition repositories for speech, text-to-image ones for images (plus image-to-image and
    * GGUF repositories of a pipeline LocalBase can launch).
    */
@@ -347,229 +323,9 @@ export class Client {
   }
 }
 
-// ---- model information ------------------------------------------------------------------------
-
-/** The Hub's model information (the fields LocalBase reads). Absent strings are "". */
-export interface ModelInfo {
-  readonly id: string
-  readonly sha: string
-  readonly pipelineTag: string
-  readonly tags: ReadonlyArray<string>
-  readonly library: string
-  readonly gated: boolean
-  /** The card's license: a string or a list of strings, undefined when absent. */
-  readonly cardLicense: unknown
-  readonly cardData: Readonly<Record<string, unknown>> | undefined
-  readonly gguf: { readonly architecture: string; readonly contextLength: number; readonly chatTemplate: string }
-  readonly siblings: ReadonlyArray<Sibling>
-  /** Set by LocalBase: eps or v, from the diffusers scheduler config ("" when unknown). */
-  readonly schedulerPrediction: string
-}
-
-/** A whole JSON number at least min within float64's exact integers. */
-const isInt = (v: unknown, min: number): number | undefined =>
-  typeof v === "number" && Number.isInteger(v) && v >= min && Math.abs(v) <= Number.MAX_SAFE_INTEGER ? v : undefined
-
-/** IsGated: the Hub reports false, "auto" or "manual". */
-export const isGated = (v: unknown): boolean => {
-  if (v === null || v === undefined) return false
-  if (typeof v === "boolean") return v
-  if (typeof v === "string") return v !== "false"
-  return true
-}
-
 const SCHEDULER_CONFIG = "scheduler/scheduler_config.json"
-
-const NOT_UNDERSTOOD = Symbol("not understood")
-
-/** parseModelInfo validates like the TS modelInfoSchema; undefined when LocalBase doesn't understand it. */
-export const parseModelInfo = (raw: unknown): ModelInfo | undefined => {
-  if (!isObject(raw)) return undefined
-  const str = (o: Record<string, unknown>, k: string): string | typeof NOT_UNDERSTOOD => {
-    if (!Object.hasOwn(o, k)) return ""
-    const v = o[k]
-    return typeof v === "string" ? v : NOT_UNDERSTOOD
-  }
-  const id = raw["id"]
-  if (typeof id !== "string" || id === "") return undefined
-  const sha = raw["sha"]
-  if (typeof sha !== "string" || !SHA_RE.test(sha)) return undefined
-  const pipelineTag = str(raw, "pipeline_tag")
-  const library = str(raw, "library_name")
-  if (pipelineTag === NOT_UNDERSTOOD || library === NOT_UNDERSTOOD) return undefined
-  const tags: Array<string> = []
-  if (Object.hasOwn(raw, "tags")) {
-    const t = raw["tags"]
-    if (!Array.isArray(t)) return undefined
-    for (const x of t) {
-      if (typeof x !== "string") return undefined
-      tags.push(x)
-    }
-  }
-  let gated = false
-  if (Object.hasOwn(raw, "gated")) {
-    const g = raw["gated"]
-    if (typeof g !== "boolean" && typeof g !== "string") return undefined
-    gated = isGated(g)
-  }
-  let cardData: Record<string, unknown> | undefined
-  let cardLicense: unknown
-  if (Object.hasOwn(raw, "cardData")) {
-    const cd = raw["cardData"]
-    if (!isObject(cd)) return undefined
-    cardData = cd
-    if (Object.hasOwn(cd, "license")) {
-      const l = cd["license"]
-      if (Array.isArray(l)) {
-        if (!l.every((e) => typeof e === "string")) return undefined
-      } else if (typeof l !== "string") return undefined
-      cardLicense = l
-    }
-  }
-  const gguf = { architecture: "", contextLength: 0, chatTemplate: "" }
-  if (Object.hasOwn(raw, "gguf")) {
-    const g = raw["gguf"]
-    if (!isObject(g)) return undefined
-    if (Object.hasOwn(g, "architecture")) {
-      if (typeof g["architecture"] !== "string") return undefined
-      gguf.architecture = g["architecture"]
-    }
-    if (Object.hasOwn(g, "context_length")) {
-      const n = isInt(g["context_length"], 1)
-      if (n === undefined) return undefined
-      gguf.contextLength = n
-    }
-    if (Object.hasOwn(g, "chat_template")) {
-      if (typeof g["chat_template"] !== "string") return undefined
-      gguf.chatTemplate = g["chat_template"]
-    }
-  }
-  const siblings: Array<Sibling> = []
-  if (Object.hasOwn(raw, "siblings")) {
-    const s = raw["siblings"]
-    if (!Array.isArray(s)) return undefined
-    for (const x of s) {
-      if (!isObject(x)) return undefined
-      const rfilename = x["rfilename"]
-      if (typeof rfilename !== "string" || rfilename === "") return undefined
-      if (Object.hasOwn(x, "size") && isInt(x["size"], 0) === undefined) return undefined
-      if (Object.hasOwn(x, "lfs")) {
-        const l = x["lfs"]
-        if (!isObject(l)) return undefined
-        const sha256 = l["sha256"]
-        const size = isInt(l["size"], 1)
-        if (typeof sha256 !== "string" || !SHA256_RE.test(sha256) || size === undefined) return undefined
-        siblings.push({ rfilename, lfs: { sha256, size } })
-      } else siblings.push({ rfilename })
-    }
-  }
-  return {
-    id,
-    sha,
-    pipelineTag,
-    tags,
-    library,
-    gated,
-    cardLicense,
-    cardData,
-    gguf,
-    siblings,
-    schedulerPrediction: ""
-  }
-}
-
-// ---- search -------------------------------------------------------------------------------------
-
-/** One search result, in Go's JSON shape (likes and sha only when known). */
-export interface Hit {
-  readonly repo: string
-  readonly downloads: number
-  readonly likes?: number
-  readonly license: string | null
-  readonly pipelineTag: string | null
-  readonly libraryName: string | null
-  readonly gated: boolean
-  readonly sha?: string
-  readonly likely: Likely
-}
-
-const strOrNull = (s: string): string | null => (s === "" ? null : s)
 
 const SEARCH_FIELDS = ["downloads", "likes", "pipeline_tag", "tags", "gated", "library_name", "sha"]
 
-/** application/x-www-form-urlencoded as URLSearchParams writes it (spaces as +). */
-const formEncode = (s: string): string => {
-  let out = ""
-  for (const c of new TextEncoder().encode(s)) {
-    const ch = String.fromCharCode(c)
-    if (/[a-zA-Z0-9*\-._]/.test(ch)) out += ch
-    else if (c === 0x20) out += "+"
-    else out += "%" + c.toString(16).toUpperCase().padStart(2, "0")
-  }
-  return out
-}
-
-/** Pairs encoded like URLSearchParams. */
-export const urlSearchParams = (pairs: ReadonlyArray<readonly [string, string]>): string =>
-  pairs.map(([k, v]) => formEncode(k) + "=" + formEncode(v)).join("&")
-
-/** The hits of a search page; undefined when LocalBase doesn't understand it. */
-export const parseHits = (raw: unknown): Array<Hit> | undefined => {
-  if (!Array.isArray(raw)) return raw === null ? [] : undefined
-  const hits: Array<Hit> = []
-  for (const m of raw) {
-    if (!isObject(m)) return undefined
-    const id = m["id"]
-    if (typeof id !== "string" || id === "") return undefined
-    let downloads = 0
-    if (Object.hasOwn(m, "downloads")) {
-      const d = isInt(m["downloads"], 0)
-      if (d === undefined) return undefined
-      downloads = d
-    }
-    let likes: number | undefined
-    if (Object.hasOwn(m, "likes")) {
-      likes = isInt(m["likes"], 0)
-      if (likes === undefined) return undefined
-    }
-    const str = (k: string): string | undefined => {
-      if (!Object.hasOwn(m, k)) return ""
-      const v = m[k]
-      return typeof v === "string" ? v : undefined
-    }
-    const pipeline = str("pipeline_tag")
-    const library = str("library_name")
-    const sha = str("sha")
-    if (pipeline === undefined || library === undefined || sha === undefined) return undefined
-    const tags: Array<string> = []
-    if (Object.hasOwn(m, "tags")) {
-      const t = m["tags"]
-      if (!Array.isArray(t)) return undefined
-      for (const x of t) {
-        if (typeof x !== "string") return undefined
-        tags.push(x)
-      }
-    }
-    let gated = false
-    if (Object.hasOwn(m, "gated")) {
-      const g = m["gated"]
-      if (typeof g !== "boolean" && typeof g !== "string") return undefined
-      gated = isGated(g)
-    }
-    hits.push({
-      repo: id,
-      downloads,
-      ...(likes !== undefined ? { likes } : {}),
-      license: strOrNull(license(tags, undefined)),
-      pipelineTag: strOrNull(pipeline),
-      libraryName: strOrNull(library),
-      gated,
-      ...(SHA_RE.test(sha) ? { sha: sha.toLowerCase() } : {}),
-      likely: likelyKind(pipeline, tags, id, library)
-    })
-  }
-  return hits
-}
-
-/** RepoURL: where a person accepts a gated repository's terms. */
+/** Where a person accepts a gated repository's terms. */
 export const repoUrl = (repo: string): string => PUBLIC_ENDPOINT + "/" + repo

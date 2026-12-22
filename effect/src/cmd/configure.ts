@@ -1,9 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * `configure` (cmd/localbase/configure.go). It is flags-only: it behaves as the TS command does under
- * --non-interactive and never prompts (DESIGN §2.8).
- */
+/** `configure`. It is flags-only and never prompts. */
 import { Effect, Result } from "effect"
 import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
@@ -33,7 +30,6 @@ export const configureCommand = (): Cmd => ({
     "local-base configure --llm-models qwen3.5-4b-q4_k_m --active-llm qwen3.5-4b-q4_k_m"
   ],
   options: [
-    { name: "all", bool: true, help: "Accepted for compatibility; Go never prompts" },
     { name: "defaults", bool: true, help: "Use saved or default settings" },
     opt("config", "<file>", "Load TOML configuration overrides"),
     opt("host", "<host>", "LLM host"),
@@ -45,31 +41,31 @@ export const configureCommand = (): Cmd => ({
       "auto clamps ctx-size to the memory-safe recommendation; explicit launches at ctx-size"
     ),
     opt("parallel", "<auto|1-4>", "Parallel request slots"),
-    opt("max-connections", "<connections>", "Maximum open connections, 0 for no cap; applies on restart (Go only)"),
+    opt("max-connections", "<connections>", "Maximum open connections, 0 for no cap; applies on restart"),
     opt(
       "max-connections-per-ip",
       "<connections>",
-      "Maximum open connections from one address other than loopback, 0 for no cap; applies on restart (Go only)"
+      "Maximum open connections from one address other than loopback, 0 for no cap; applies on restart"
     ),
     opt(
       "import-deadline-hours",
       "<hours>",
-      "How long one import may run before it stops and can resume (default 48); applies to the next import (Go only)"
+      "How long one import may run before it stops and can resume (default 48); applies to the next import"
     ),
     opt(
       "import-max-unknown-gib",
       "<GiB>",
-      "Largest file an import may download when its source does not say the size (default 256). A file with a stated size is limited only by free disk; applies to the next import (Go only)"
+      "Largest file an import may download when its source does not say the size (default 256). A file with a stated size is limited only by free disk; applies to the next import"
     ),
     {
       name: "allow-private-imports",
       bool: true,
-      help: "Let imports and catalog installs reach private addresses, such as a LAN mirror (--no-allow-private-imports: do not). Off by default (Go only)"
+      help: "Let imports and catalog installs reach private addresses, such as a LAN mirror (--no-allow-private-imports: do not). Off by default"
     },
     {
       name: "allow-local-path-imports",
       bool: true,
-      help: "Let the API and pages import files from this computer, with the size and checksum they report (--no-allow-local-path-imports: do not). Off by default; the CLI always can (Go only)"
+      help: "Let the API and pages import files from this computer, with the size and checksum they report (--no-allow-local-path-imports: do not). Off by default; the CLI always can"
     },
     opt("otel-endpoint", "<url>", "OTLP/HTTP base endpoint; empty disables export"),
     opt("otel-headers", "<key=value,...>", "OTLP exporter headers"),
@@ -89,7 +85,7 @@ export const configureCommand = (): Cmd => ({
     opt(
       "default-llm-models",
       "<id,...>",
-      "Ordered default chat models: new conversations use the first that fits in memory now; one ID is the active LLM; empty clears (Go only)"
+      "Ordered default chat models: new conversations use the first that fits in memory now; one ID is the active LLM; empty clears"
     ),
     opt("hf-token", "<token>", "Hugging Face token for gated downloads"),
     { name: "create-key", bool: true, help: "Create an initial API key (--no-create-key: do not)" }
@@ -104,6 +100,31 @@ interface Setting {
   readonly toggle: boolean
 }
 
+/** The stored settings the flags ask to change, in the order they are written. */
+const settingsOf = (c: Ctx) =>
+  Effect.gen(function* () {
+    const settings: Array<Setting> = []
+    for (const o of [
+      { flag: "max-connections", key: Store.MAX_CONNECTIONS_KEY, low: 0 },
+      { flag: "max-connections-per-ip", key: Store.MAX_CONNECTIONS_PER_IP_KEY, low: 0 },
+      { flag: "import-deadline-hours", key: Store.IMPORT_DEADLINE_KEY, low: 1 },
+      { flag: "import-max-unknown-gib", key: Store.IMPORT_MAX_UNKNOWN_KEY, low: 1 }
+    ]) {
+      if (c.has(o.flag)) {
+        const n = yield* intOpt(c, o.flag, o.low, 10_000_000)
+        settings.push({ key: o.key, value: String(n ?? 0), toggle: false })
+      }
+    }
+    for (const o of [
+      { flag: "allow-private-imports", key: Store.PRIVATE_IMPORTS_KEY },
+      { flag: "allow-local-path-imports", key: Store.LOCAL_PATH_IMPORTS_KEY }
+    ]) {
+      const v = c.optBool(o.flag)
+      if (v !== undefined) settings.push({ key: o.key, value: v ? "on" : "off", toggle: true })
+    }
+    return settings
+  })
+
 function runConfigure(c: Ctx) {
   return Effect.scoped(
     Effect.gen(function* () {
@@ -112,8 +133,7 @@ function runConfigure(c: Ctx) {
       if (overrides?.root !== undefined && c.global.root === "" && (process.env["LOCALBASE_ROOT"] ?? "") === "") {
         c.global.root = overrides.root
       }
-      // TS assertCatalogModels runs in the command's validate step, before the root's catalog sources
-      // load: only built-in ids pass it.
+      // Checked before the root's own catalog sources load: only built-in ids pass.
       const builtIn = builtInCatalog()
       for (const k of ["llm", "stt", "tts", "image"]) {
         if (!c.has(`${k}-models`)) continue
@@ -126,28 +146,8 @@ function runConfigure(c: Ctx) {
       const merged = mergeInput(cfg, configureInputOf(c, hasConfig, memoryGB(e)), overrides, e.catalog)
       for (const w of merged.warnings) c.error`${w}`
       if (merged.error !== undefined) return yield* Effect.fail(inputError(merged.error))
-      // Every setting option is checked before anything is written, then the configuration and the
-      // settings go in together, in this order and in one transaction: a refused command writes
-      // nothing, and neither does one whose write fails partway.
-      const settings: Array<Setting> = []
-      for (const o of [
-        { flag: "max-connections", key: Store.MAX_CONNECTIONS_KEY, low: 0 },
-        { flag: "max-connections-per-ip", key: Store.MAX_CONNECTIONS_PER_IP_KEY, low: 0 },
-        { flag: "import-deadline-hours", key: Store.IMPORT_DEADLINE_KEY, low: 1 },
-        { flag: "import-max-unknown-gib", key: Store.IMPORT_MAX_UNKNOWN_KEY, low: 1 }
-      ]) {
-        if (c.has(o.flag)) {
-          const n = yield* intOpt(c, o.flag, o.low, 10_000_000)
-          settings.push({ key: o.key, value: String(n ?? 0), toggle: false })
-        }
-      }
-      for (const o of [
-        { flag: "allow-private-imports", key: Store.PRIVATE_IMPORTS_KEY },
-        { flag: "allow-local-path-imports", key: Store.LOCAL_PATH_IMPORTS_KEY }
-      ]) {
-        const v = c.optBool(o.flag)
-        if (v !== undefined) settings.push({ key: o.key, value: v ? "on" : "off", toggle: true })
-      }
+      // All checked before anything is written; saved with the configuration in one transaction.
+      const settings = yield* settingsOf(c)
       // The toggles whose value this command changes; unset counts as off.
       const changed: Array<Setting> = []
       const saved = yield* Effect.result(
@@ -250,7 +250,7 @@ const rootDBPath = (c: Ctx) =>
   })
 
 /**
- * Reads a configure TOML file (TS loadTomlOverrides). A file that isn't valid is bad input (exit 2),
+ * Reads a configure TOML file. A file that isn't valid is bad input (exit 2),
  * with parseOverrides's message.
  */
 export const loadOverrides = (path: string) =>

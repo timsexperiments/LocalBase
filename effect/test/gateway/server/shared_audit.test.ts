@@ -1,23 +1,21 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * shared_audit_lines_golden_test.go: the gateway's lines for the two events the command line writes
- * too (audit.local-sessions-revoked and audit.model-backend-changed), from each writer, against Go's
- * golden. The API key's id is masked.
+ * The gateway's log lines for the two events the command line writes too (audit.local-sessions-revoked
+ * and audit.model-backend-changed), from each writer. The API key's id is masked.
  */
 import { expect, test } from "bun:test"
 import { Effect } from "effect"
 import * as fs from "node:fs"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { PERMISSIONS } from "../../../src/auth/auth.ts"
-import { LOCAL_PATH_IMPORTS_KEY } from "../../../src/store/goschema.ts"
+import { LOCAL_PATH_IMPORTS_KEY } from "../../../src/store/settings.ts"
 import { createAPIKey } from "../../../src/store/keys.ts"
-import { REPO } from "../../fixture.ts"
 import { writeMoEGGUF } from "../../placement/placementtest.ts"
 import { newGateway, waitFor } from "../gatewaytest.ts"
+import { tempDir, removeDir } from "../../fixture.ts"
 
-const GOLDEN = join(REPO, "internal/gateway/testdata/shared_audit_lines.golden")
+const GOLDEN = join(import.meta.dir, "testdata/shared_audit_lines.golden")
 
 const sorted = (v: unknown): unknown => {
   if (Array.isArray(v)) return v.map(sorted)
@@ -31,8 +29,8 @@ const sorted = (v: unknown): unknown => {
   return v
 }
 
-/** encoding/json's escaping of <, > and &. */
-const goJSON = (v: unknown) =>
+/** Sorted keys, with <, > and & escaped. */
+const canonicalJSON = (v: unknown) =>
   JSON.stringify(sorted(v)).replace(/[<>&]/g, (c) => `\\u00${c.charCodeAt(0).toString(16).padStart(2, "0")}`)
 
 test("the gateway's shared audit lines", async () => {
@@ -40,7 +38,7 @@ test("the gateway's shared audit lines", async () => {
   const k = await Effect.runPromise(createAPIKey(g.store.sql, "all", PERMISSIONS))
   // The import uses a local file, which is opt-in over the API.
   await Effect.runPromise(g.store.setSetting(LOCAL_PATH_IMPORTS_KEY, "on"))
-  const dir = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), "lb-golden-")))
+  const dir = tempDir("lb-golden-")
   const source = join(dir, "golden-weights-q4_k_m.gguf")
   writeMoEGGUF(source, 1 << 20)
   const send = async (method: string, path: string, body?: string) => {
@@ -79,8 +77,8 @@ test("the gateway's shared audit lines", async () => {
     const event = attrs["event"]
     if (event !== "audit.local-sessions-revoked" && event !== "audit.model-backend-changed") continue
     if (attrs["actor_id"] === k.key.id) attrs["actor_id"] = "<the API key's id>"
-    got += goJSON({ attributes: attrs, message: r.message }) + "\n"
+    got += canonicalJSON({ attributes: attrs, message: r.message }) + "\n"
   }
   expect(got).toBe(fs.readFileSync(GOLDEN, "utf8"))
-  fs.rmSync(dir, { recursive: true, force: true })
+  removeDir(dir)
 })

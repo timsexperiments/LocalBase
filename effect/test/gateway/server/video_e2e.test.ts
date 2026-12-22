@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * video_e2e_test.go: video jobs end to end through the gateway, on the fake sd-server and a fake
- * converter. Also usage_test.go's TestUsageVideoJobCountsOnce, which needs the same gateway.
+ * Video jobs end to end through the gateway, on the fake sd-server and a fake converter, including how
+ * usage counts them.
  */
 import { afterEach, expect, test } from "bun:test"
 import { Effect } from "effect"
@@ -10,7 +10,7 @@ import * as fs from "node:fs"
 import { join } from "node:path"
 import { loadSync } from "../../../src/backends/definition.ts"
 import type { Target } from "../../../src/runtime/target.ts"
-import { fromSpec } from "../../../src/models/legacy.ts"
+import { fromSpec } from "../../../src/models/fromSpec.ts"
 import { ModelNotFoundError } from "../../../src/runtime/errors.ts"
 import { Service, serviceDeps } from "../../../src/runtime/service.ts"
 import { videoTarget } from "../../../src/runtime/video.ts"
@@ -266,7 +266,7 @@ test.skipIf(!runsHere)(
   60_000
 )
 
-// usage_test.go: a job counts once, when it ends, however long it runs and whoever polls it.
+// A job counts once, when it ends, however long it runs and whoever polls it.
 test.skipIf(!runsHere)(
   "a video job counts once",
   async () => {
@@ -302,7 +302,7 @@ test.skipIf(!runsHere)(
 )
 
 // Video jobs are the exception: the request is accepted and the job then fails, with the only code a
-// job's schema allows here (model_too_large_test.go's TestModelTooLargeVideoJobKeepsTSCode).
+// job's schema allows here.
 test.skipIf(!runsHere)("a video model too large fails its job with insufficient_memory", async () => {
   const tinyHost: HostProvider = {
     topology: () => ({ unified: true, systemCapacity: 64 * GIB, gpuWorkingSetBytes: 1 << 20 }),

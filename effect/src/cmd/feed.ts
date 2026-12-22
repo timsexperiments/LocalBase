@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * `models feed status|refresh|use` (cmd/localbase/feed.go). These need no database: they read and
+ * `models feed status|refresh|use`. These need no database: they read and
  * write the feed settings and cache under the root.
  */
 import { Effect } from "effect"
@@ -19,7 +19,7 @@ import {
   writeFeedSettings
 } from "../catalog/feed.ts"
 import { inputf } from "../cli/cli.ts"
-import { goStruct } from "../obs/json.ts"
+import { struct } from "../shared/json.ts"
 import * as root from "../root/root.ts"
 import type { Cmd } from "./common.ts"
 import { isRecord } from "./common.ts"
@@ -30,7 +30,7 @@ const SOURCE_LABELS: Readonly<Record<string, string>> = {
   environment: "set by " + FEED_URL_ENV
 }
 
-/** The human lines for a feed's status (Go's feedStatusLines). */
+/** The human lines for a feed's status. */
 export const feedStatusLines = (s: FeedStatus): Array<string> => {
   const lines = [`Feed:      ${s.url ?? "Off"} (${SOURCE_LABELS[s.source] ?? ""})`]
   if (s.problem !== null) lines.push("Warning:   " + s.problem)
@@ -60,12 +60,12 @@ export const feedStatusLines = (s: FeedStatus): Array<string> => {
 
 const feedRoot = (globalRoot: string) => Effect.flatMap(root.resolve(globalRoot), root.canonical)
 
-/** The feed's status as the API returns it, in Go's field order. */
+/** The feed's status as the API returns it. */
 const currentFeedStatus = (dir: string) =>
   Effect.gen(function* () {
     const cat = yield* Effect.option(loadRoot(dir))
     const st = yield* status(dir, cat._tag === "Some" ? cat.value : undefined, Date.now())
-    return goStruct({ ...st })
+    return struct({ ...st })
   })
 
 export const feedCommand = (): Cmd => ({

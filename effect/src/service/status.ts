@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * What the gateway that owns a root says of itself (internal/service/service_status.go): its proven
+ * What the gateway that owns a root says of itself: its proven
  * identity, its health and its readiness, all asked on localhttp's client (no proxy, no redirect),
  * and the shapes `status` reports.
  */
@@ -9,8 +9,9 @@ import { Effect } from "effect"
 import * as localhttp from "../localhttp/localhttp.ts"
 import { healthURL, type Owner, ownerState, type OwnerStateName } from "../root/lock.ts"
 import type { Root } from "../root/root.ts"
+import { isObject } from "../shared/guards.ts"
 
-/** The service part of an inspection (TS ServiceStatus). */
+/** The service part of an inspection. */
 export interface Status {
   readonly manager: string
   readonly serviceId: string
@@ -76,17 +77,6 @@ const ask = (url: string, headers: Record<string, string> = {}) =>
     Effect.map((o) => (o._tag === "Some" ? o.value : undefined))
   )
 
-/** encoding/json's field match: the exact key, else one equal under case folding. */
-const field = (o: unknown, name: string): unknown => {
-  if (typeof o !== "object" || o === null || Array.isArray(o)) return undefined
-  const rec = o as Record<string, unknown> // a JSON object
-  if (Object.hasOwn(rec, name)) return rec[name]
-  const k = Object.keys(rec).find((key) => key.toLowerCase() === name.toLowerCase())
-  return k === undefined ? undefined : rec[k]
-}
-
-const decodable = (body: unknown) => body === null || (typeof body === "object" && !Array.isArray(body))
-
 /**
  * root.ownerState with the gateway's identity proven: "active" only when the process at the recorded
  * address answers with this root's instance id and root hash. A live PID alone can be a reused one,
@@ -110,9 +100,9 @@ export const verifiedOwnerState = Effect.fn("service.verifiedOwnerState")(functi
     a === undefined ||
     a.status !== 200 ||
     !a.parsed ||
-    !decodable(a.body) ||
-    field(a.body, "InstanceID") !== o.instanceId ||
-    field(a.body, "RootHash") !== o.rootHash
+    !isObject(a.body) ||
+    a.body["instanceId"] !== o.instanceId ||
+    a.body["rootHash"] !== o.rootHash
   ) {
     return { state: "unknown", owner: o, detail: UNPROVEN } satisfies VerifiedOwner
   }
@@ -127,8 +117,8 @@ export const readHealth = (o: Pick<Owner, "host" | "port">): Effect.Effect<unkno
 export const answersReady = (health: string): Effect.Effect<boolean> =>
   Effect.map(
     ask(health.replace(/\/health$/, "") + "/health/ready"),
-    (a) => a !== undefined && a.status === 200 && field(a.body, "Status") === "ready"
+    (a) => a !== undefined && a.status === 200 && isObject(a.body) && a.body["status"] === "ready"
   )
 
 /** Whether a /health answer says ok. */
-export const healthOK = (h: unknown): boolean => field(h, "Status") === "ok"
+export const healthOK = (h: unknown): boolean => isObject(h) && h["status"] === "ok"

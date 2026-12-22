@@ -1,9 +1,9 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * What a restore says about a backup's catalog entries and download credentials
- * (internal/backup/catalog_report.go and profiles_report.go).
+ * What a restore says about a backup's catalog entries and download credentials.
  */
+import { compareBytes } from "../shared/order.ts"
 import { Effect } from "effect"
 import { type Profiles, validate as validateProfile } from "../acquire/profiles.ts"
 import { builtInCatalog, type Catalog } from "../catalog/catalog.ts"
@@ -87,15 +87,13 @@ export const catalogEntries = (cat: Catalog): Array<CatalogEntry> => {
   return out
 }
 
-const byBytes = (a: string, b: string): number => Buffer.compare(Buffer.from(a), Buffer.from(b))
-
 /**
  * Puts those that change where something downloads from first, then the rest, each by id. The file chooses
  * the ids, so harmless entries sorting first can't push the one that matters out of a list that's cut short.
  */
 export const orderCatalogEntries = (entries: Array<CatalogEntry>): void => {
   entries.sort((a, b) =>
-    a.changesDownloads !== b.changesDownloads ? (a.changesDownloads ? -1 : 1) : byBytes(a.model, b.model)
+    a.changesDownloads !== b.changesDownloads ? (a.changesDownloads ? -1 : 1) : compareBytes(a.model, b.model)
   )
 }
 
@@ -120,7 +118,7 @@ export const downloadCredentials = (ps: Profiles) =>
       yield* validateProfile(p).pipe(
         Effect.mapError((e) => refuse("The download credentials in this backup are not valid: %v", e))
       )
-      out.push({ id: p.id, headers: Object.keys(p.headers).sort(byBytes), origins: [...p.origins] })
+      out.push({ id: p.id, headers: Object.keys(p.headers).sort(compareBytes), origins: [...p.origins] })
     }
-    return out.sort((a, b) => byBytes(a.id, b.id))
+    return out.sort((a, b) => compareBytes(a.id, b.id))
   })

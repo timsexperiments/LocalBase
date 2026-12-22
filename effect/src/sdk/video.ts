@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** Server-side AI SDK 7 adapter for LocalBase's asynchronous video jobs. */
+/** Server-side AI SDK adapter for the asynchronous video jobs. */
 import type { Experimental_VideoModelV4 } from "@ai-sdk/provider"
 import { setTimeout as delay } from "node:timers/promises"
 

@@ -1,13 +1,13 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// internal/runtime/default_llm_test.go: the fit-aware default chat model. modelA (9B) is preferred,
-// modelB (4B) the fallback.
+// The fit-aware default chat model: modelA (9B) is preferred, modelB (4B) is the fallback.
 import { expect, test } from "bun:test"
 import { Effect, Result } from "effect"
 import { AdmissionError } from "../../src/memory/admission.ts"
 import { GIB } from "../../src/memory/estimate.ts"
 import { cloneConfig } from "../../src/store/config.ts"
-import { DEFAULT_DWELL_MS, type LLM, UPGRADE_MARGIN, UPGRADE_SAMPLES } from "../../src/runtime/llm.ts"
+import { DEFAULT_DWELL_MS, UPGRADE_MARGIN, UPGRADE_SAMPLES } from "../../src/runtime/defaultModel.ts"
+import type { LLM } from "../../src/runtime/llm.ts"
 import { capture } from "./logs.ts"
 import { catalog, controller, installSparse, MODEL_A, MODEL_B, newTestLLM, run, StepHost } from "./llmtest.ts"
 
@@ -44,14 +44,14 @@ const newFixture = async (defaults: Array<string> | undefined) => {
 
 const resolve = async (m: LLM, model: string) => (await run(m.resolve(model))).modelId
 
-test("TestDefaultPreferredFits", async () => {
+test("default preferred fits", async () => {
   const f = await newFixture([MODEL_A, MODEL_B])
   f.host.avail = f.roomy
   expect(await f.decide()).toEqual({ modelId: MODEL_A, preferred: MODEL_A, reason: "" })
   expect(await resolve(f.m, "")).toBe(MODEL_A)
 }, 30_000)
 
-test("TestDefaultFallsBackWithReason", async () => {
+test("default falls back with reason", async () => {
   const f = await newFixture([MODEL_A, MODEL_B])
   f.host.avail = f.tight
   const c = await f.decide()
@@ -64,7 +64,7 @@ test("TestDefaultFallsBackWithReason", async () => {
   expect(e[0]!.ann["reason"]).toBe("insufficient_memory")
 }, 30_000)
 
-test("TestDefaultMovesBackAfterHysteresis", async () => {
+test("default moves back after hysteresis", async () => {
   const f = await newFixture([MODEL_A, MODEL_B])
   f.host.avail = f.tight
   expect((await f.decide()).modelId).toBe(MODEL_B)
@@ -91,7 +91,7 @@ test("TestDefaultMovesBackAfterHysteresis", async () => {
   }
 }, 30_000)
 
-test("TestDefaultNoneFitsUsesLast", async () => {
+test("default none fits uses last", async () => {
   const f = await newFixture([MODEL_A, MODEL_B])
   f.host.avail = GIB
   expect((await f.decide()).modelId).toBe(MODEL_B)
@@ -100,7 +100,7 @@ test("TestDefaultNoneFitsUsesLast", async () => {
   expect(Result.isFailure(r) && r.failure).toBeInstanceOf(AdmissionError)
 }, 30_000)
 
-test("TestExplicitRequestIsNeverSubstituted", async () => {
+test("explicit request is never substituted", async () => {
   const f = await newFixture([MODEL_A, MODEL_B])
   f.host.avail = f.tight
   await f.decide()
@@ -111,7 +111,7 @@ test("TestExplicitRequestIsNeverSubstituted", async () => {
   expect(err instanceof AdmissionError && err.permanent).toBe(false)
 }, 30_000)
 
-test("TestDefaultDoesNotChangeMidStream", async () => {
+test("default does not change mid stream", async () => {
   const f = await newFixture([MODEL_A, MODEL_B])
   f.host.avail = f.roomy
   expect((await f.decide()).modelId).toBe(MODEL_A)
@@ -124,7 +124,7 @@ test("TestDefaultDoesNotChangeMidStream", async () => {
   expect((await f.decide()).modelId).toBe(MODEL_A)
 }, 30_000)
 
-test("TestSingleDefaultIsTheActiveModel", async () => {
+test("single default is the active model", async () => {
   const f = await newFixture(undefined)
   f.host.avail = f.tight // even when it does not fit
   expect(await f.decide()).toMatchObject({ modelId: MODEL_A, reason: "" })
@@ -132,7 +132,7 @@ test("TestSingleDefaultIsTheActiveModel", async () => {
   expect(f.logs.events("model.default-selected")).toEqual([])
 }, 30_000)
 
-test("TestDecisionRequestDoesNotBecomeDefault", async () => {
+test("decision request does not become default", async () => {
   const decision = "clef-flash-q4_k_m"
   const activated: Array<string> = []
   let m!: LLM

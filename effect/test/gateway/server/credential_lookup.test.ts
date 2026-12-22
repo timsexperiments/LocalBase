@@ -1,10 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * credential_lookup_test.go: when a credential can't be looked up, nothing about it is known. A good
- * key is never told it is bad or lacks permission, and a signed-in person is never signed out: the
- * answer is a 503 that says when to come back.
- */
+/** When a credential can't be looked up, nothing about it is known, so the answer is 503 and not a refusal. */
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
 import { SESSION_COOKIE } from "../../../src/auth/browser.ts"

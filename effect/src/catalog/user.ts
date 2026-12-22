@@ -1,18 +1,18 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** User catalog entries under `<root>/catalog.d/` (internal/catalog/user.go). */
+/** User catalog entries under `<root>/catalog.d/`. */
 import { Data, Effect, Result } from "effect"
 import * as fs from "node:fs"
 import { dirname, join, sep } from "node:path"
 import { FileSystemError, writePrivateChecked } from "../safefile/safefile.ts"
-import { goQuote } from "../termsafe/termsafe.ts"
+import { quoted } from "../termsafe/termsafe.ts"
 import type { Catalog } from "./catalog.ts"
 import { decodeStrict, type Spec } from "./spec.ts"
 
 /** A model id that cannot name a file under catalog.d. */
 export class UnsafeEntryNameError extends Data.TaggedError("UnsafeEntryNameError")<{ readonly name: string }> {
   override get message() {
-    return `${goQuote(this.name)} is not a safe catalog file name`
+    return `${quoted(this.name)} is not a safe catalog file name`
   }
 }
 
@@ -26,8 +26,8 @@ export const userEntryPath = (rootDir: string, modelId: string): Result.Result<s
 }
 
 /**
- * Writes a complete user entry atomically, as JSON with two-space indentation (TS
- * writeUserCatalogEntry). Succeeds with its path and the decoded spec.
+ * Writes a complete user entry atomically, as JSON with two-space indentation. Succeeds with its path
+ * and the decoded spec.
  */
 export const writeUserEntry = Effect.fn("catalog.writeUserEntry")(function* (
   rootDir: string,

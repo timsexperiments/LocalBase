@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** The chat models the page and the command line offer (internal/library/chat_candidates.go). */
+/** The chat models the page and the command line offer. */
 import { Effect, Result } from "effect"
 import * as fs from "node:fs"
 import { join } from "node:path"

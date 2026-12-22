@@ -1,12 +1,13 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** Installing one catalog model by id (internal/install/byid.go). */
+/** Installing one catalog model by id. */
 import { Data, Effect } from "effect"
 import type { Catalog } from "../catalog/catalog.ts"
 import type { Spec } from "../catalog/spec.ts"
 import type { Root } from "../root/root.ts"
 import type { Config } from "../store/config.ts"
 import type { Store } from "../store/handle.ts"
+import { errorText } from "../shared/errors.ts"
 import { type Event, model } from "./install.ts"
 
 /**
@@ -30,7 +31,7 @@ export class ByIdRefusal extends Data.TaggedError("ByIdRefusal")<{ readonly mess
 /** A download or verification that failed, as model said: a caller can read reason(error). */
 export class InstallFailed extends Data.TaggedError("InstallFailed")<{ readonly error: unknown }> {
   override get message() {
-    return this.error instanceof Error ? this.error.message : String(this.error)
+    return errorText(this.error)
   }
 }
 

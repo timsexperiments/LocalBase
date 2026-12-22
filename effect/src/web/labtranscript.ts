@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * The Transcribe studio (labtranscript.go, DESIGN §22.20): a recording or a file becomes a detached
+ * The Transcribe studio: a recording or a file becomes a detached
  * run, and the transcript comes back with the times of each stretch, which seek the audio and make
  * the subtitle exports.
  */
@@ -10,7 +10,6 @@ import type { UI } from "./core.ts"
 import { type Req, type Res, notFound } from "./http.ts"
 import { type LabModel, labModels, ownerOf } from "./lab.ts"
 import { notesOf } from "./labruns.ts"
-import { sprintf } from "./template/values.ts"
 
 /** One stretch of a transcript, with its times as people read and hear them. */
 export interface LabSegment {
@@ -31,17 +30,17 @@ export const segment = (start: number, end: number, text: string): LabSegment =>
   Spoken: () => spoken(start)
 })
 
-/** Go's int(float64): toward zero. */
-const goInt = (f: number): number => Math.trunc(f)
+const two = (n: number): string => String(n).padStart(2, "0")
 
 export const stamp = (start: number): string => {
-  const total = goInt(start)
-  if (total >= 3600) return sprintf("%d:%02d:%02d", [Math.trunc(total / 3600), Math.trunc(total / 60) % 60, total % 60])
-  return sprintf("%d:%02d", [Math.trunc(total / 60), total % 60])
+  const total = Math.trunc(start)
+  const minutes = Math.trunc(total / 60)
+  if (total < 3600) return `${minutes}:${two(total % 60)}`
+  return `${Math.trunc(total / 3600)}:${two(minutes % 60)}:${two(total % 60)}`
 }
 
 export const spoken = (start: number): string => {
-  const total = goInt(start)
+  const total = Math.trunc(start)
   const unit = (n: number, name: string) => (n === 1 ? "1 " + name : `${n} ${name}s`)
   if (total < 60) return unit(total, "second")
   return unit(Math.trunc(total / 60), "minute") + " " + unit(total % 60, "second")
@@ -64,7 +63,6 @@ export const TRANSCRIPT_LANGUAGES: ReadonlyArray<{ readonly Code: string; readon
   ["hi", "Hindi"]
 ].map(([Code, Name]) => ({ Code: Code as string, Name: Name as string }))
 
-/** languageName names a language the model reports, by code or by its own name. */
 export const languageName = (codeIn: string): string => {
   const code = codeIn.trim()
   for (const l of TRANSCRIPT_LANGUAGES) {
@@ -86,7 +84,6 @@ export const englishOnly = (u: UI, id: string): boolean => {
   return ENGLISH_ONLY_RE.test(id)
 }
 
-/** sttModels are the selected transcription models, each saying if it hears English only. */
 export const sttModels = (u: UI): Array<LabModel> => {
   const models = labModels(u, "stt")
   for (const m of models) m.EnglishOnly = englishOnly(u, m.ID)
@@ -99,24 +96,16 @@ export const transcriptCaption = (file: string): string =>
 
 /** subtitleTime formats seconds for SRT (a comma) or VTT (a dot). */
 export const subtitleTime = (seconds: number, mark: string): string => {
-  // Go's math.Round rounds halves away from zero, as Math.round does for a number that isn't negative.
   const ms = Math.round(Math.max(seconds, 0) * 1000)
-  return sprintf("%02d:%02d:%02d%s%03d", [
-    Math.trunc(ms / 3600000),
-    Math.trunc(ms / 60000) % 60,
-    Math.trunc(ms / 1000) % 60,
-    mark,
-    ms % 1000
-  ])
+  const clock = [ms / 3600000, (ms / 60000) % 60, (ms / 1000) % 60].map((n) => two(Math.trunc(n))).join(":")
+  return clock + mark + String(ms % 1000).padStart(3, "0")
 }
 
-/** transcriptSRT writes numbered subtitles. */
 export const transcriptSRT = (segments: ReadonlyArray<LabSegment>): string =>
   segments
     .map((s, i) => `${i + 1}\n${subtitleTime(s.Start, ",")} --> ${subtitleTime(s.End, ",")}\n${s.Text}\n\n`)
     .join("")
 
-/** transcriptVTT writes web subtitles. */
 export const transcriptVTT = (segments: ReadonlyArray<LabSegment>): string =>
   "WEBVTT\n\n" +
   segments.map((s) => `${subtitleTime(s.Start, ".")} --> ${subtitleTime(s.End, ".")}\n${s.Text}\n\n`).join("")

@@ -1,22 +1,21 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * audit_routes_test.go: every route is classified for the audit log, the change limiter keeps the
- * log small without hiding key and access changes, and an id that isn't the shape of one never
- * reaches the log.
+ * Every route is classified for the audit log, the change limiter keeps the log small without hiding key
+ * and access changes, and an id that isn't the shape of one never reaches the log.
  */
 import { expect, test } from "bun:test"
 import { Effect } from "effect"
 import { HttpServerResponse } from "effect/http"
 import { PERMISSIONS } from "../../../src/auth/auth.ts"
+import { auditedRoute } from "../../../src/gateway/audit.ts"
 import {
   auditActorLabel,
-  auditedRoute,
   CHANGE_AUDIT_ACTORS,
   CHANGE_AUDIT_BURST,
   CHANGE_AUDIT_EVERY_MS,
   ChangeLimiter
-} from "../../../src/gateway/audit.ts"
+} from "../../../src/shared/changeLog.ts"
 import { listAPIKeys } from "../../../src/store/keys.ts"
 import { type Gateway, newGateway } from "../gatewaytest.ts"
 import { gatewayPatterns, isSignInPath } from "./matrix.ts"
@@ -69,6 +68,7 @@ const ROUTE_AUDIT_CLASSES: Readonly<Record<string, string>> = {
   "/app": "pages",
   "/app/": "pages",
   "/{$}": "pages",
+  "/metrics": "nothing: reads only",
   "/": "nothing: unmatched paths"
 }
 
@@ -191,8 +191,7 @@ test("a change with an odd target logs no target", async () => {
 })
 
 test("a change whose client goes away still runs to its audit line", async () => {
-  // Go never stops a handler (it only cancels the request's context), so audited always writes its
-  // line after next returns. Here the client goes before the handler is done.
+  // A handler is never stopped part way, so audited always writes its
   const g = await newGateway()
   let done = false
   const h = auditedRoute(g.server, "voices", () => ({ action: "rename", targetKind: "voice", targetId: "v1" }))(

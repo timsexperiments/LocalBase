@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** The URL rules browser access checks, judged as Go's url.Parse reads a URL (internal/auth). */
-import { parse } from "../obs/goUrl.ts"
+/** The URL rules browser access checks. */
+import { parse } from "../obs/url.ts"
 
 /** An exact HTTPS origin: no path, credentials or trailing slash. */
 export const validOrigin = (o: string): boolean => {

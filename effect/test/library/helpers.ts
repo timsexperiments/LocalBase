@@ -8,7 +8,7 @@ import * as fs from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { type Plan, resolve } from "../../src/acquire/acquire.ts"
-import { loadWithFormer } from "../../src/catalog/catalog.ts"
+import { loadWithFormer } from "../catalog/former.ts"
 import type { Job } from "../../src/library/jobs.ts"
 import { type Library, open as openLibrary } from "../../src/library/library.ts"
 import { init, open as openRoot } from "../../src/root/root.ts"
@@ -132,7 +132,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 export const slowSource = (): string =>
   serve((req) => {
     const chunk = new Uint8Array(16 << 10)
-    // Streamed, as Go's flushed write is: no Content-Length, so the size stays unknown.
+    // Streamed: no Content-Length, so the size stays unknown.
     if (req.headers.get("range") === "bytes=0-0")
       return new Response(
         new ReadableStream<Uint8Array>({

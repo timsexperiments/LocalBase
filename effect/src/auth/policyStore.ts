@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** The stored policy (internal/auth/policystore.go): its rows, read, replaced and cleared. */
+/** The stored policy: its rows, read, replaced and cleared. */
 import { Effect } from "effect"
 import { compare } from "../collate/collate.ts"
 import { uuid } from "../store/keys.ts"
@@ -64,7 +64,7 @@ export const loadPolicy = Effect.fn("auth.loadPolicy")(function* (sql: Sql) {
   for (const r of yield* query(
     sql,
     `SELECT b.role_id AS role_id, b.email AS email, COALESCE(i.issuer, '') AS issuer FROM auth_email_role_bindings b
-		LEFT JOIN go_binding_issuers i ON i.kind = 'email' AND i.role_id = b.role_id AND i.value = b.email`
+		LEFT JOIN binding_issuers i ON i.kind = 'email' AND i.role_id = b.role_id AND i.value = b.email`
   )) {
     bindings.push(
       binding({
@@ -78,7 +78,7 @@ export const loadPolicy = Effect.fn("auth.loadPolicy")(function* (sql: Sql) {
   for (const r of yield* query(
     sql,
     `SELECT b.role_id AS role_id, b.domain AS domain, COALESCE(i.issuer, '') AS issuer FROM auth_domain_role_bindings b
-		LEFT JOIN go_binding_issuers i ON i.kind = 'email-domain' AND i.role_id = b.role_id AND i.value = b.domain`
+		LEFT JOIN binding_issuers i ON i.kind = 'email-domain' AND i.role_id = b.role_id AND i.value = b.domain`
   )) {
     bindings.push(
       binding({
@@ -104,7 +104,7 @@ const nameBindingIssuer = (sql: Sql, kind: string, roleId: string, value: string
     : Effect.asVoid(
         exec(
           sql,
-          `INSERT INTO go_binding_issuers (kind, role_id, value, issuer) VALUES (?, ?, ?, ?)`,
+          `INSERT INTO binding_issuers (kind, role_id, value, issuer) VALUES (?, ?, ?, ?)`,
           kind,
           roleId,
           value,
@@ -162,7 +162,7 @@ export const applyPolicy = Effect.fn("auth.applyPolicy")(function* (db: Db, p: P
         `DELETE FROM auth_subject_role_bindings`,
         `DELETE FROM auth_email_role_bindings`,
         `DELETE FROM auth_domain_role_bindings`,
-        `DELETE FROM go_binding_issuers`,
+        `DELETE FROM binding_issuers`,
         `DELETE FROM auth_role_permissions`
       ]) {
         yield* exec(sql, q)
@@ -247,7 +247,7 @@ export const clearPolicy = Effect.fn("auth.clearPolicy")(function* (db: Db) {
         `DELETE FROM auth_subject_role_bindings`,
         `DELETE FROM auth_email_role_bindings`,
         `DELETE FROM auth_domain_role_bindings`,
-        `DELETE FROM go_binding_issuers`,
+        `DELETE FROM binding_issuers`,
         `DELETE FROM auth_settings`,
         `DELETE FROM auth_roles`
       ]) {

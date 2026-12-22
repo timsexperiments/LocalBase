@@ -1,134 +1,65 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * The LLM manager (internal/runtime llm.go, llm_queue.go, llm_backend.go, llm_switch.go,
- * unload.go, default_llm.go, placement.go, target.go's launch command): the one llama-server (or
- * chosen backend) the gateway runs, a FIFO queue in front of it, model switches with preflight,
- * settle and restore, memory admission, placement, peak sampling and the capability probe.
+ * The LLM manager: the one llama-server (or chosen backend) the gateway runs, a FIFO queue in front
+ * of it, and switching between models. A switch checks admission before it stops the current model,
+ * waits for that memory to come back and restores the previous model if the new one fails.
  *
- * Go guards its state with a mutex; here every state change is synchronous code on the JS thread,
- * so the same steps are atomic without one. Work Go runs in goroutines (a switch, a watch, a probe)
- * runs in fibers this manager tracks, so Close can wait for them.
+ * State changes are synchronous code, so each is atomic without a lock. Work that outlives a request
+ * (switch, watch, probe) runs in fibers that close waits for.
  */
-import { Context, Deferred, Effect, Exit, Fiber, Result } from "effect"
+import { Effect, Result, type Scope } from "effect"
 import type { ChildProcessSpawner } from "effect/process"
-import { existsSync, statSync } from "node:fs"
-import { basename, dirname, join } from "node:path"
+import { existsSync } from "node:fs"
+import { basename, join } from "node:path"
 import type { Catalog } from "../catalog/catalog.ts"
 import { installation } from "../catalog/download.ts"
-import type { MemoryPeak } from "../catalog/annotations.ts"
-import { isDecision, isEmbedding, name as specName, primary, type Spec, totalArtifactBytes } from "../catalog/spec.ts"
-import { kvCacheBytes, readGeometrySync, type Geometry } from "../gguf/gguf.ts"
+import { isDecision, isEmbedding, name as specName, primary, type Spec } from "../catalog/spec.ts"
 import { AdmissionError } from "../memory/admission.ts"
-import { feedDemand } from "../memory/catalogEstimate.ts"
-import { type AdmissionPreview, type Controller, ReservationExistsError } from "../memory/controller.ts"
-import { type Demand, GIB, hostExtraBytes, launchShape, resolveShape } from "../memory/estimate.ts"
-import type { GPUPool, GPUReservation } from "../memory/gpupool.ts"
+import type { AdmissionPreview, Controller } from "../memory/controller.ts"
+import { type Demand, GIB, launchShape } from "../memory/estimate.ts"
+import type { GPUPool } from "../memory/gpupool.ts"
 import { footprint } from "../memory/host.ts"
-import { check as checkPlacementLog } from "../placement/check.ts"
-import {
-  CPU_ONLY,
-  type Device,
-  DISCRETE,
-  describe as describePlacement,
-  loadModel,
-  PlacementError,
-  type Request as PlacementRequest,
-  resolve as resolvePlacement,
-  UNIFIED
-} from "../placement/placement.ts"
-import type { Config } from "../store/config.ts"
-import { defaultLlmList } from "../store/config.ts"
+import { type Device, DISCRETE, PlacementError, type Request as PlacementRequest } from "../placement/placement.ts"
+import { errorText } from "../shared/errors.ts"
+import { type Config, defaultLlmList } from "../store/config.ts"
 import type { Store } from "../store/handle.ts"
-import { ensureBinary } from "./binaries.ts"
+import { type Backend, type Hooks, launch, settle, startFailed, stopBackend, watchBackend } from "./backend.ts"
 import { probeLlamaServer } from "./capabilities.ts"
+import { DefaultChooser, type DefaultChoice, NOT_INSTALLED } from "./defaultModel.ts"
 import {
-  BackendStartError,
-  BusyError,
-  errorText,
   failure,
   ModelNotFoundError,
   NotInstalledError,
-  NotLoadedError,
   QueueFullError,
   type RuntimeFailure,
-  StartupFailedError,
   unavailable,
   UnloadingError
 } from "./errors.ts"
-import {
-  logAdmissionRejected,
-  logRolledBack,
-  logStartFailed,
-  logStopped,
-  MEMORY_SETTLE_INTERVAL_MS,
-  MEMORY_SETTLE_TIMEOUT_MS,
-  settleAfterStop,
-  STOP_CRASH,
-  STOP_MEMORY,
-  STOP_SHUTDOWN,
-  STOP_SWITCH,
-  STOP_UNLOAD
-} from "./events.ts"
+import { logAdmissionRejected, logRolledBack, STOP_MEMORY, STOP_SHUTDOWN, STOP_SWITCH, STOP_UNLOAD } from "./events.ts"
+import { type Fibers, scopedRuntime } from "./fibers.ts"
 import { Life } from "./life.ts"
-import { applyObserved, darwinArm64, type LLMPlan, planArgs, planLLM, type PlanInput } from "./plan.ts"
-import {
-  checkPortFree,
-  DEFAULT_STARTUP_BUDGET_MS,
-  LARGE_STARTUP_BUDGET_MS,
-  LOAD_STOP_GRACE_MS,
-  type Process,
-  spanned,
-  startProcess,
-  STOP_GRACE_MS
-} from "./process.ts"
+import { llmCommand } from "./llmCommand.ts"
+import { applyPlacement, verifyPlacement } from "./llmPlacement.ts"
+import { LlmPlanner } from "./llmPlan.ts"
+import type { LLMPlan } from "./plan.ts"
+import { DEFAULT_STARTUP_BUDGET_MS, LARGE_STARTUP_BUDGET_MS } from "./process.ts"
 import type { IdlePeer, IdleRecovery } from "./recovery.ts"
-import { recordBackend } from "./survivors.ts"
-import {
-  cpuOnlyBackend,
-  type Gate,
-  goArch,
-  projectorFile,
-  replaceTemplates,
-  runsHere,
-  type Target,
-  targetTask,
-  weights
-} from "./target.ts"
+import { type Gate, type Target, targetTask } from "./target.ts"
+import { UnloadGate } from "./unload.ts"
 import { answer, newQueued, type Queued, removeQueued, waitQueued } from "./waitqueue.ts"
 
+export type { Hooks } from "./backend.ts"
+export type { DefaultChoice } from "./defaultModel.ts"
+
 export const LARGE_STARTUP_WEIGHTS = 10 * GIB
-/** How often a running model's memory is sampled. */
-export const SAMPLE_PERIOD_MS = 5000
-/** How often an unload's drain checks for the last lease. */
-export const UNLOAD_POLL_MS = 20
-/** placement.go: the wait for llama-server's placement lines after /health answers. */
-export const PLACEMENT_SETTLE_MS = 2000
-export const CPU_PLACEMENT_SETTLE_MS = 250
-/** default_llm.go */
-export const DEFAULT_DWELL_MS = 30_000
-export const UPGRADE_SAMPLES = 3
-export const UPGRADE_MARGIN = 1 << 30
+const DEFAULT_QUEUE_CAPACITY = 16
+const DEFAULT_QUEUE_TIMEOUT_MS = 60_000
+const FOOTPRINT_TIMEOUT_MS = 3000
 
 type Spawner = ChildProcessSpawner.ChildProcessSpawner
 
-/**
- * What a runtime's tests change: how it reads a backend's memory, how often, and the post-stop
- * settle. Nothing set is how the package runs.
- */
-export interface Hooks {
-  /** Reads a backend's memory; `sampling` ends when the backend stops. Default: footprint. */
-  readonly sample?: ((pid: number, sampling: Life) => Effect.Effect<number | undefined>) | undefined
-  readonly samplePeriodMs?: number | undefined
-  readonly settleMs?: number | undefined
-  readonly settleStepMs?: number | undefined
-}
-
-export const hookPeriod = (h: Hooks): number => h.samplePeriodMs ?? SAMPLE_PERIOD_MS
-export const hookSettleLimit = (h: Hooks): number => h.settleMs ?? MEMORY_SETTLE_TIMEOUT_MS
-export const hookSettleInterval = (h: Hooks): number => h.settleStepMs ?? MEMORY_SETTLE_INTERVAL_MS
-
-/** Where a load's placement inputs come from (HostPlacement at serve time). */
+/** Where a load's placement inputs come from. */
 export interface PlacementSource {
   /** The stored choice for a model on this device. */
   request(modelId: string): Effect.Effect<PlacementRequest>
@@ -136,19 +67,15 @@ export interface PlacementSource {
   device(t: Target | undefined): Effect.Effect<Device>
 }
 
-/** The store reads the manager and its placement source make; a write-free view of the store. */
+/** The store reads admission and placement need. */
 export type StoreReads = Pick<Store, "observedPeaks" | "placement">
 
-/** The LLM manager's collaborators (LLMDeps). */
 export interface LLMDeps {
   root: string
   modelsDir: string
   runtimesDir: string
   store: Store | undefined
-  /**
-   * The store reads admission needs, for a manager without a store (a gateway whose database is
-   * `query_only`): observed peaks still raise the demand, as they do in Go.
-   */
+  /** Store reads for a gateway whose database is `query_only`, which has no `store`. */
   reads?: StoreReads | undefined
   catalog: Catalog
   memory: Controller
@@ -159,17 +86,17 @@ export interface LLMDeps {
   portOverride: number
   queueCapacity: number
   queueTimeoutMs: number
-  /** Overrides managed resolution (tests: a fake backend). */
+  /** Overrides managed resolution (tests use a fake backend). */
   binary: string
   /** Runs before a switch computes admission. */
   beforeSwitch?: Effect.Effect<void> | undefined
-  /** Downloads a missing model (serve --install-missing); undefined: NotInstalledError. */
+  /** Downloads a missing model (serve --install-missing); without it, NotInstalledError. */
   install?: ((modelId: string) => Effect.Effect<void, RuntimeFailure>) | undefined
-  /** Resolves the backend selection (undefined: every model runs on the managed llama-server). */
+  /** Resolves the backend selection; without it every model runs on the managed llama-server. */
   gate?: Gate | undefined
   /** Persists modelId as the active model of kind after a switch to it. */
   activate?: ((kind: string, modelId: string) => Effect.Effect<void>) | undefined
-  /** Identifies a model's current backend selection; a changed key restarts it on its next request. */
+  /** Identifies a model's backend selection; a changed key restarts it on its next request. */
   selectionKey?: ((modelId: string) => Effect.Effect<string>) | undefined
   /** Stops idle runtimes of other modalities when a model is refused for memory. */
   recovery?: IdleRecovery | undefined
@@ -188,31 +115,18 @@ export const llmDeps = (d: Pick<LLMDeps, "catalog" | "memory"> & Partial<LLMDeps
   ctxOverride: 0,
   modelFileOverride: "",
   portOverride: 0,
-  queueCapacity: 16,
-  queueTimeoutMs: 60_000,
+  queueCapacity: DEFAULT_QUEUE_CAPACITY,
+  queueTimeoutMs: DEFAULT_QUEUE_TIMEOUT_MS,
   binary: "",
   hooks: {},
   ...d
 })
 
-interface Backend {
-  readonly modelId: string
-  key: string
+interface LlmBackend extends Backend {
   readonly spec: Spec | undefined
   readonly target: Target | undefined
   readonly demand: Demand
   readonly plan: LLMPlan
-  readonly proc: Process
-  readonly res: { bytes(): number; release(): void; materialize(pid: number): void }
-  readonly baseUrl: string
-  /** Closed when the backend is stopped on purpose. */
-  readonly stop: Deferred.Deferred<void>
-  /** Ends with the backend: a stop does not wait out a memory sample. */
-  readonly sampling: Life
-  /** The whole end of the backend, once, whoever gets there first; a second caller waits on it. */
-  stopped: Deferred.Deferred<void> | undefined
-  /** Stopped because memory turned critical. */
-  emergency: boolean
 }
 
 /** An admitted request. Release it when the response body completes. */
@@ -223,7 +137,7 @@ export class Lease {
 
   constructor(
     private readonly m: LLM,
-    /** @internal */ readonly b: Backend,
+    private readonly b: Backend,
     readonly baseUrl: string,
     readonly modelId: string,
     readonly plan: LLMPlan,
@@ -241,7 +155,7 @@ export class Lease {
     this.m.pump()
   }
 
-  /** Whether the lease's runtime was stopped because memory turned critical (a 503 with Retry-After). */
+  /** Whether the lease's runtime was stopped because memory turned critical. */
   interrupted(): boolean {
     return this.b.emergency
   }
@@ -262,90 +176,63 @@ export interface Snapshot {
   readonly accepting: boolean
 }
 
-/** The effective default chat model. */
-export interface DefaultChoice {
-  readonly modelId: string
-  readonly preferred: string
-  /** Why the preferred model is not used, in product words ("" when it is). */
-  readonly reason: string
-}
-
 /** The active model plus the selected ones, in order. */
-export const configuredIds = (cfg: Config, kind: string): Array<string> => {
-  const ids: Array<string> = []
-  for (const id of [cfg.active[kind] ?? "", ...(cfg.selected[kind] ?? [])]) {
-    if (id !== "" && !ids.includes(id)) ids.push(id)
+export const configuredIds = (cfg: Config, kind: string): Array<string> =>
+  [...new Set([cfg.active[kind] ?? "", ...(cfg.selected[kind] ?? [])])].filter((id) => id !== "")
+
+const padDemand = (d: Demand, margin: number): Demand => {
+  const pad = Math.max(margin, Math.trunc(d.unifiedBytes / 10))
+  return {
+    ...d,
+    unifiedBytes: d.unifiedBytes + pad,
+    hostBytes: d.hostBytes + pad,
+    acceleratorBytes: d.acceleratorBytes + pad
   }
-  return ids
-}
-
-/** A custom backend's declared memory rule: an estimate whose assumption the definition states. */
-export const customDemand = (t: Target, plan: LLMPlan): Demand => {
-  const mem = t.backend.launch?.memory
-  const b = Math.trunc(plan.artifactBytes * (mem?.weightsFactor ?? 0)) + Math.trunc((mem?.overheadGb ?? 0) * GIB)
-  return { unifiedBytes: b, hostBytes: b, acceleratorBytes: b, confidence: "declared" }
-}
-
-const NOT_INSTALLED = "not installed" as const
-
-const joinHostPort = (host: string, port: number) => (host.includes(":") ? `[${host}]:${port}` : `${host}:${port}`)
-
-interface TargetAnswer {
-  readonly target: Target | undefined
-  readonly err: RuntimeFailure | undefined
 }
 
 export class LLM implements IdlePeer {
   /** @internal */ active = 0
-  /** @internal */ readonly queue: Array<Waiter> = []
-  private cur: Backend | undefined
+  private readonly queue: Array<Waiter> = []
+  private cur: LlmBackend | undefined
   private starting = false
   private cancelSwitch: Life | undefined
   private stopping = false
   private closed = false
   private failed = false
   private claimed = false
-  private unloading = ""
-  private unloaders = 0
-  private readonly geometry = new Map<string, { mtime: number; g: Geometry | undefined }>()
-  private readonly switches = new Set<Fiber.Fiber<unknown, unknown>>()
-  private readonly watches = new Set<Fiber.Fiber<unknown, unknown>>()
-  private readonly probes = new Set<Fiber.Fiber<unknown, unknown>>()
-  private readonly chooser = {
-    list: [] as Array<string>,
-    cur: "",
-    reason: "",
-    since: 0,
-    streak: 0,
-    now: undefined as (() => number) | undefined
-  }
+  private readonly unloads = new UnloadGate(() => this.pump())
+  private readonly planner: LlmPlanner
+  private readonly chooser = new DefaultChooser({
+    fits: (id, margin) => this.fitsNow(id, margin),
+    busy: () => this.busy(),
+    modelName: (id) => {
+      const s = this.d.catalog.byId(id)
+      return s === undefined ? id : specName(s)
+    }
+  })
 
   private constructor(
     readonly d: LLMDeps,
     private cfg: Config,
-    private readonly context: Context.Context<Spawner>
+    private readonly fibers: Readonly<Record<"switches" | "watches" | "probes", Fibers>>
   ) {
-    if (d.queueCapacity <= 0) d.queueCapacity = 16
-    if (d.queueTimeoutMs <= 0) d.queueTimeoutMs = 60_000
+    if (d.queueCapacity <= 0) d.queueCapacity = DEFAULT_QUEUE_CAPACITY
+    if (d.queueTimeoutMs <= 0) d.queueTimeoutMs = DEFAULT_QUEUE_TIMEOUT_MS
+    this.planner = new LlmPlanner(d, {
+      config: () => this.cfg,
+      device: (t) => (d.placement === undefined ? Effect.undefined : d.placement.device(t))
+    })
   }
 
   static make(d: LLMDeps, cfg: Config): Effect.Effect<LLM, never, Spawner> {
-    return Effect.map(Effect.context<Spawner>(), (ctx) => new LLM(d, cfg, ctx))
+    return scopedRuntime(["switches", "watches", "probes"], (fibers) => new LLM(d, cfg, fibers))
   }
 
-  /** Runs an effect in a fiber of its own, tracked in set until it ends. */
-  private fork(set: Set<Fiber.Fiber<unknown, unknown>>, effect: Effect.Effect<unknown, unknown, Spawner>): void {
-    const fiber = Effect.runForkWith(this.context)(effect)
-    set.add(fiber)
-    fiber.addObserver(() => set.delete(fiber))
-  }
-
-  /** The configuration snapshot the manager runs with. */
   config(): Config {
     return this.cfg
   }
 
-  /** Replaces the configuration snapshot (after the active model changed). */
+  /** Replaces the configuration after the active model changed. */
   setConfig(cfg: Config): void {
     this.cfg = cfg
   }
@@ -355,194 +242,50 @@ export class LLM implements IdlePeer {
     this.chooser.now = now
   }
 
-  private port(): number {
-    return this.d.portOverride > 0 ? this.d.portOverride : this.cfg.port
-  }
-
   // ---- resolution and planning -------------------------------------------------------------
 
   /** Maps a requested model ("" = the default) to a configured id, with its catalog entry. */
-  resolve(
-    model: string
-  ): Effect.Effect<{ readonly modelId: string; readonly spec: Spec | undefined }, RuntimeFailure, Spawner> {
-    const self = this
-    return Effect.gen(function* () {
-      let id = model
-      if (id === "") id = (yield* self.defaultModel(true)).modelId
-      if (!configuredIds(self.cfg, "llm").includes(id)) {
-        // Imported models run without being configured.
-        const t = yield* self.target(Life.background(), id, false)
-        if (t.target === undefined || !t.target.imported || targetTask(t.target) === "") {
-          return yield* new ModelNotFoundError()
-        }
-      }
-      return { modelId: id, spec: self.d.catalog.byId(id) }
-    })
-  }
-
-  /** GGUF geometry, cached by path and modification time. */
-  private geometryFor(path: string): Geometry | undefined {
-    let mtime: number
-    try {
-      mtime = statSync(path).mtimeMs
-    } catch {
-      return undefined
+  readonly resolve = Effect.fn("llm.resolve")({ self: this }, function* (model: string) {
+    const id = model === "" ? (yield* this.defaultModel(true)).modelId : model
+    if (!configuredIds(this.cfg, "llm").includes(id)) {
+      // Imported models run without being configured.
+      const { target } = yield* this.target(new Life(), id, false)
+      if (target === undefined || !target.imported || targetTask(target) === "") return yield* new ModelNotFoundError()
     }
-    const e = this.geometry.get(path)
-    if (e !== undefined && e.mtime === mtime) return e.g
-    const g = readGeometrySync(path)
-    this.geometry.set(path, { mtime, g })
-    return g
-  }
+    return { modelId: id, spec: this.d.catalog.byId(id) }
+  })
 
   /**
-   * Resolves the model through the gate; no target without one. A launch passes its own life (a
-   * download the gate starts ends with it) and install; a question downloads nothing.
+   * Resolves the model through the gate. A launch passes its own life, which a download the gate
+   * starts ends with, and `install`; a question downloads nothing.
    */
-  private target(life: Life, modelId: string, install: boolean): Effect.Effect<TargetAnswer> {
+  private target(life: Life, modelId: string, install: boolean) {
+    type Answer = { readonly target: Target | undefined; readonly err: RuntimeFailure | undefined }
     const gate = this.d.gate
-    if (gate === undefined) return Effect.succeed({ target: undefined, err: undefined })
+    if (gate === undefined) return Effect.succeed<Answer>({ target: undefined, err: undefined })
     return life.bound(gate(modelId, install)).pipe(
-      Effect.map((a) => ({ target: a.target, err: a.missing })),
-      Effect.catch((err: RuntimeFailure) => Effect.succeed({ target: undefined, err }))
+      Effect.map((a): Answer => ({ target: a.target, err: a.missing })),
+      Effect.catch((err: RuntimeFailure) => Effect.succeed<Answer>({ target: undefined, err }))
     )
   }
 
   /** The launch plan for a model, without starting anything. */
   plan(modelId: string): Effect.Effect<LLMPlan, RuntimeFailure> {
-    return Effect.flatMap(this.target(Life.background(), modelId, false), (t) => this.planFor(modelId, t.target))
+    return Effect.flatMap(this.target(new Life(), modelId, false), (t) => this.planner.plan(modelId, t.target))
   }
 
-  private planFor(modelId: string, t: Target | undefined): Effect.Effect<LLMPlan, RuntimeFailure> {
-    const self = this
-    return Effect.gen(function* () {
-      const cpuOnly = yield* self.cpuOnly(t)
-      if (t !== undefined && t.imported) {
-        if (t.variant === undefined) {
-          const first = t.model?.variants[0]
-          if (first === undefined) return yield* failure("the model has no variant")
-          t.variant = first // listing a model without a selection
-        }
-        const w = weights(t)
-        if (typeof w !== "string") return yield* w
-        let artifactBytes = 0
-        for (const a of t.variant.artifacts) {
-          if (a.role === "weights") {
-            try {
-              artifactBytes += statSync(join(t.dir, a.filename)).size
-            } catch {
-              // missing: counts nothing
-            }
-          }
-        }
-        const p = projectorFile(t)
-        const input: PlanInput = {
-          cpuOnly,
-          config: self.cfg,
-          modelId,
-          modelsDir: t.dir,
-          modelFile: w,
-          memoryGB: self.d.memoryGB,
-          ctxOverride: self.d.ctxOverride,
-          port: self.port(),
-          task: targetTask(t),
-          geometry: self.geometryFor(join(t.dir, w)),
-          projector: p === "" ? undefined : join(t.dir, p),
-          artifactBytes
-        }
-        const plan = planLLM(input)
-        return plan instanceof Error ? yield* plan : plan
-      }
-      const spec = self.d.catalog.byId(modelId)
-      let file = spec === undefined ? `${modelId}.gguf` : (primary(spec)?.filename ?? `${modelId}.gguf`)
-      let override = ""
-      if (self.d.modelFileOverride !== "" && modelId === self.cfg.active["llm"]) {
-        override = self.d.modelFileOverride
-        file = override
-      }
-      const plan = planLLM({
-        cpuOnly,
-        config: self.cfg,
-        spec,
-        modelId,
-        modelsDir: self.d.modelsDir,
-        memoryGB: self.d.memoryGB,
-        ctxOverride: self.d.ctxOverride,
-        port: self.port(),
-        modelFile: override === "" ? undefined : override,
-        geometry: self.geometryFor(join(self.d.modelsDir, file))
-      })
-      return plan instanceof Error ? yield* plan : plan
-    })
-  }
-
-  /** Whether this machine and backend cannot take any layers on a GPU. */
-  private cpuOnly(t: Target | undefined): Effect.Effect<boolean> {
-    const p = this.d.placement
-    if (p === undefined) return Effect.succeed(false)
-    return Effect.map(p.device(t), (d) => d.platform === CPU_ONLY)
-  }
-
-  /** A model's catalog entry, unless it runs as an import. */
-  private specFor(modelId: string, t: Target | undefined): Spec | undefined {
-    return t?.imported === true ? undefined : this.d.catalog.byId(modelId)
-  }
-
-  /** The demand this launch is admitted with. */
-  private demandFor(modelId: string, plan: LLMPlan, t: Target | undefined): Effect.Effect<Demand> {
-    if (t !== undefined && t.backend.adapter === "process-openai/v1") return Effect.succeed(customDemand(t, plan))
-    return this.admissionDemand(this.specFor(modelId, t), plan)
-  }
-
-  /**
-   * The demand a launch is admitted with, most trusted first: this machine's observed peak, the
-   * checked-in measurement, a feed peak for exactly this file and launch shape, the estimate.
-   * Evidence applies only when the launch loads the catalog's primary file.
-   */
   admissionDemand(spec: Spec | undefined, plan: LLMPlan): Effect.Effect<Demand> {
-    const self = this
-    return Effect.gen(function* () {
-      const p = spec === undefined ? undefined : primary(spec)
-      if (spec === undefined || basename(plan.modelPath) !== (p?.filename ?? "")) return plan.demand
-      const shape = launchShape(plan.launch)
-      const sha = p?.sha256 ?? ""
-      const reads = self.d.store ?? self.d.reads
-      if (sha !== "" && reads !== undefined) {
-        const peaks = yield* Effect.result(reads.observedPeaks(spec.modelId, sha))
-        if (Result.isSuccess(peaks)) {
-          const d = applyObserved(plan.demand, peaks.success, shape)
-          if (d.confidence === "observed") return d
-        }
-      }
-      if (plan.demand.confidence === "measured") return plan.demand
-      let best: MemoryPeak | undefined
-      for (const fp of self.d.catalog.plannableFeedPeaks(spec)) {
-        if (fp.launchShape === shape && (best === undefined || fp.peakBytes > best.peakBytes)) best = fp
-      }
-      if (best === undefined) return plan.demand
-      const catalogBytes = totalArtifactBytes(spec)
-      const feed = feedDemand(spec, best, catalogBytes, plan.launch.promptCacheBytes)
-      // The feed measured the catalog file; a larger local file adds its extra.
-      const extra = Math.max(plan.artifactBytes, catalogBytes) - catalogBytes
-      return {
-        ...feed,
-        unifiedBytes: feed.unifiedBytes + extra,
-        hostBytes: feed.hostBytes + extra,
-        acceleratorBytes: feed.acceleratorBytes + extra
-      }
-    })
+    return this.planner.admissionDemand(spec, plan)
   }
 
   // ---- state -------------------------------------------------------------------------------
 
   /** The resident model and its plan, if any, and the requests in flight. */
   running(): { readonly modelId: string; readonly plan: LLMPlan | undefined; readonly active: number } {
-    return this.cur === undefined
-      ? { modelId: "", plan: undefined, active: this.active }
-      : { modelId: this.cur.modelId, plan: this.cur.plan, active: this.active }
+    return { modelId: this.cur?.modelId ?? "", plan: this.cur?.plan, active: this.active }
   }
 
-  /** The running backend's pid, 0 without one (tests and diagnostics). */
+  /** The running backend's pid, 0 without one. */
   runningPid(): number {
     return this.cur?.proc.pid ?? 0
   }
@@ -556,7 +299,7 @@ export class LLM implements IdlePeer {
   }
 
   snapshot(): Snapshot {
-    let state: string
+    let state = "idle"
     let modelId = this.cfg.active["llm"] ?? ""
     let slots = 0
     if (this.closed) state = "stopping"
@@ -567,7 +310,6 @@ export class LLM implements IdlePeer {
       slots = this.cur.plan.parallel.slots
       if (this.queue.length > 0 && this.queue[0]!.model !== this.cur.modelId && this.active > 0) state = "draining"
     } else if (this.failed) state = "failed"
-    else state = "idle"
     if (configuredIds(this.cfg, "llm").length === 0) state = "disabled"
     return {
       state,
@@ -590,7 +332,7 @@ export class LLM implements IdlePeer {
     return this.active > 0 || this.starting || this.queue.length > 0
   }
 
-  /** Whether modelId is being started now (a placement change is refused then). */
+  /** Whether modelId is being started now; a placement change is refused then. */
   loading(modelId: string): boolean {
     return this.starting && this.queue.length > 0 && this.queue[0]!.model === modelId
   }
@@ -599,58 +341,46 @@ export class LLM implements IdlePeer {
   footprint(): Effect.Effect<number | undefined, never, Spawner> {
     const b = this.cur
     if (b === undefined) return Effect.succeed(undefined)
-    return footprint(b.proc.pid).pipe(Effect.timeoutOrElse({ duration: 3000, orElse: () => Effect.succeed(undefined) }))
+    return footprint(b.proc.pid).pipe(
+      Effect.timeoutOrElse({ duration: FOOTPRINT_TIMEOUT_MS, orElse: () => Effect.succeed(undefined) })
+    )
   }
 
   // ---- the queue ---------------------------------------------------------------------------
-
-  private selectionKey(modelId: string): Effect.Effect<string> {
-    return this.d.selectionKey?.(modelId) ?? Effect.succeed("")
-  }
 
   /**
    * Waits in the FIFO queue until the model is running and a slot is free. The queue deadline covers
    * waiting and model transitions, not the backend start this request itself triggers.
    */
-  acquire(modelId: string): Effect.Effect<Lease, RuntimeFailure> {
-    const self = this
-    return Effect.gen(function* () {
-      const start = Date.now()
-      const key = yield* self.selectionKey(modelId)
-      if (self.closed) return yield* unavailable()
-      if (self.unloading === modelId) return yield* new UnloadingError()
-      if (self.queue.length >= self.d.queueCapacity) return yield* new QueueFullError()
-      const w = newQueued<Lease, RuntimeFailure>(modelId, key)
-      self.queue.push(w)
-      self.pump()
-      const lease = yield* waitQueued(
-        self.queue,
-        w,
-        self.d.queueTimeoutMs,
-        () => self.pump(),
-        (l) => Effect.sync(() => l.release())
-      )
-      lease.waitedMs = w.dispatched - start
-      return lease
-    })
-  }
+  readonly acquire = Effect.fn("llm.acquire")({ self: this }, function* (modelId: string): Effect.fn.Return<
+    Lease,
+    RuntimeFailure
+  > {
+    const start = Date.now()
+    const key = yield* this.d.selectionKey?.(modelId) ?? Effect.succeed("")
+    if (this.closed) return yield* unavailable()
+    if (this.unloads.model === modelId) return yield* new UnloadingError()
+    if (this.queue.length >= this.d.queueCapacity) return yield* new QueueFullError()
+    const w = newQueued<Lease, RuntimeFailure>(modelId, key)
+    this.queue.push(w)
+    this.pump()
+    const lease = yield* waitQueued(
+      this.queue,
+      w,
+      this.d.queueTimeoutMs,
+      () => this.pump(),
+      (l) => Effect.sync(() => l.release())
+    )
+    lease.waitedMs = w.dispatched - start
+    return lease
+  })
 
-  private grant(w: Waiter): void {
-    const b = this.cur!
+  private grant(w: Waiter, b: LlmBackend): void {
     this.queue.shift()
     this.active++
     if (w.dispatched === 0) w.dispatched = Date.now()
-    w.lease = new Lease(
-      this,
-      b,
-      b.baseUrl,
-      b.modelId,
-      b.plan,
-      b.spec,
-      this.active,
-      b.plan.parallel.slots,
-      this.queue.length
-    )
+    const { slots } = b.plan.parallel
+    w.lease = new Lease(this, b, b.baseUrl, b.modelId, b.plan, b.spec, this.active, slots, this.queue.length)
     answer(w, undefined)
   }
 
@@ -661,11 +391,11 @@ export class LLM implements IdlePeer {
 
   /** Dispatches from the head of the queue. Later requests never bypass a switch the head waits for. */
   pump(): void {
-    while (this.queue.length > 0 && !this.starting && !this.claimed && !this.closed && this.unloading === "") {
+    while (this.queue.length > 0 && !this.starting && !this.claimed && !this.closed && this.unloads.model === "") {
       const head = this.queue[0]!
       if (this.cur !== undefined && this.cur.modelId === head.model && this.cur.key === head.key) {
         if (this.active >= this.cur.plan.parallel.slots) return
-        this.grant(head)
+        this.grant(head, this.cur)
         continue
       }
       if (this.stopping) {
@@ -678,99 +408,71 @@ export class LLM implements IdlePeer {
       head.dispatched = Date.now()
       const life = new Life()
       this.cancelSwitch = life
-      const { model, key } = head
-      this.fork(this.switches, this.switchTo(life, model, key))
+      this.fibers.switches.fork(this.switchTo(life, head.model, head.key))
       return
     }
   }
 
   // ---- switching ---------------------------------------------------------------------------
 
-  /**
-   * Replaces the running model. Preflight checks admission as if the current model were stopped,
-   * crediting it at most its measured footprint, so a switch that cannot fit never stops the current
-   * model. If the new model fails after the old one stopped, the old one is restored.
-   */
-  private switchTo(life: Life, modelId: string, key: string): Effect.Effect<void, never, Spawner> {
-    const self = this
-    return Effect.gen(function* () {
-      const attempt = self.doSwitch(life, modelId, key)
-      const err =
-        self.d.recovery === undefined
-          ? (yield* attempt)[1]
-          : yield* self.d.recovery.retryAfterRecovery(life, "llm", attempt)
-      self.starting = false
-      self.cancelSwitch = undefined
-      self.failed = err !== undefined && self.cur === undefined && !life.done // an eviction is not a failed start
+  private readonly switchTo = Effect.fn("llm.switch")(
+    { self: this },
+    function* (life: Life, modelId: string, key: string) {
+      const attempt = this.attemptSwitch(life, modelId, key)
+      const err: RuntimeFailure | undefined = yield* (
+        this.d.recovery === undefined
+          ? Effect.map(attempt, ([, e]) => e)
+          : this.d.recovery.retryAfterRecovery(life, "llm", attempt)
+      ).pipe(Effect.catchDefect((defect) => Effect.succeed(failure(errorText(defect)))))
+      this.starting = false
+      this.cancelSwitch = undefined
+      this.failed = err !== undefined && this.cur === undefined && !life.done // an eviction is not a failed start
       if (err !== undefined) {
-        while (self.queue.length > 0 && self.queue[0]!.model === modelId && self.queue[0]!.key === key) {
-          self.fail(self.queue[0]!, err)
+        while (this.queue.length > 0 && this.queue[0]!.model === modelId && this.queue[0]!.key === key) {
+          this.fail(this.queue[0]!, err)
         }
       }
-      self.pump()
-    })
+      this.pump()
+    }
+  )
+
+  /** One try at a switch: the demand it was admitted with and why it failed, if it did. */
+  private attemptSwitch(life: Life, modelId: string, key: string) {
+    const attempted: { demand: Demand } = {
+      demand: { unifiedBytes: 0, hostBytes: 0, acceleratorBytes: 0, confidence: "" }
+    }
+    return Effect.map(
+      Effect.result(this.doSwitch(life, modelId, key, attempted)),
+      (r) => [attempted.demand, Result.isFailure(r) ? r.failure : undefined] as const
+    )
   }
 
-  private doSwitch(
-    life: Life,
-    modelId: string,
-    key: string
-  ): Effect.Effect<readonly [Demand, RuntimeFailure | undefined], never, Spawner> {
-    const self = this
-    let demand: Demand = { unifiedBytes: 0, hostBytes: 0, acceleratorBytes: 0, confidence: "" }
-    const run = Effect.gen(function* () {
-      if (self.d.beforeSwitch !== undefined) yield* self.d.beforeSwitch
-      // Catalog models keep the install check (and its consent error) first; then the selection: an
-      // unselected or unavailable backend fails before the current model is stopped.
-      const cataloged = self.d.catalog.byId(modelId) !== undefined
-      if (cataloged) yield* self.ensureInstalled(life, modelId)
-      const ta = yield* self.target(life, modelId, true)
-      if (ta.err !== undefined) return yield* Effect.fail(ta.err)
-      const t = ta.target
-      if (t === undefined && !cataloged) yield* self.ensureInstalled(life, modelId)
-      const plan = yield* self.planFor(modelId, t)
-      const spec = t?.imported === true ? undefined : self.d.catalog.byId(modelId)
-      // The placement is resolved once per load and kept with it: it does not follow free VRAM.
-      yield* self.place(modelId, plan, t)
-      demand = yield* self.demandFor(modelId, plan, t)
-      const prev = self.cur
-      if (prev !== undefined) {
-        const pre = yield* Effect.result(self.d.memory.checkAdmission(demand, ["llm"]))
-        if (Result.isFailure(pre)) {
-          yield* logAdmissionRejected(
-            "llm",
-            pre.failure,
-            prev.modelId !== modelId
-              ? [
-                  ["stage", "switch-preflight"],
-                  ["from_model", prev.modelId],
-                  ["to_model", modelId]
-                ]
-              : []
-          )
-          return yield* Effect.fail(pre.failure)
-        }
-        yield* self.stopBackend(prev, STOP_SWITCH)
-        // Memory must settle before the new model starts; if it never does, the previous model is
-        // restored (TS rollBackRejectedSwitch).
-        if (prev.modelId !== modelId && !life.done) {
-          const settled = yield* Effect.result(
-            life.bound(
-              settleAfterStop(self.d.memory, demand, hookSettleLimit(self.d.hooks), hookSettleInterval(self.d.hooks))
-            )
-          )
-          if (Result.isFailure(settled)) {
-            if (life.done) return yield* Effect.fail(life.cause!) // ended on purpose: nothing is restored
-            if (settled.failure instanceof AdmissionError) {
-              yield* logRolledBack("llm", prev.modelId, modelId, true, settled.failure)
-            }
-            yield* self.restore(life, prev)
-            return yield* Effect.fail(settled.failure)
-          }
-        }
-      }
+  private readonly doSwitch = Effect.fnUntraced(
+    { self: this },
+    function* (
+      life: Life,
+      modelId: string,
+      key: string,
+      attempted: { demand: Demand }
+    ): Effect.fn.Return<void, RuntimeFailure, Spawner> {
+      if (this.d.beforeSwitch !== undefined) yield* this.d.beforeSwitch
+      // A catalog model's install check (and its consent error) comes first, then the selection: an
+      // unavailable backend fails before the current model is stopped.
+      const cataloged = this.d.catalog.byId(modelId) !== undefined
+      if (cataloged) yield* this.ensureInstalled(life, modelId)
+      const { target: t, err } = yield* this.target(life, modelId, true)
+      if (err !== undefined) return yield* Effect.fail(err)
+      if (t === undefined && !cataloged) yield* this.ensureInstalled(life, modelId)
+      const plan = yield* this.planner.plan(modelId, t)
+      // Resolved once per load and kept with it: it does not follow free VRAM.
+      yield* this.place(modelId, plan, t)
+      attempted.demand = yield* this.planner.demandFor(modelId, plan, t)
+      const demand = attempted.demand
+      const prev = this.cur
+      if (prev !== undefined) yield* this.stopForSwitch(life, prev, modelId, demand)
       if (life.done) return yield* Effect.fail(life.cause!)
-      const started = yield* Effect.result(self.startBackend(life, modelId, spec, plan, demand, t))
+      const spec = this.planner.specFor(modelId, t)
+      const started = yield* Effect.result(this.startBackend(life, modelId, spec, plan, demand, t))
       if (Result.isFailure(started)) {
         if (life.done) return yield* Effect.fail(life.cause!) // ended on purpose: nothing comes back
         // A changed backend for the same model is not rolled back: the person chose it, and the old
@@ -785,390 +487,230 @@ export class LLM implements IdlePeer {
               error: errorText(started.failure)
             })
           )
-          yield* self.restore(life, prev)
+          yield* this.restore(life, prev)
         }
         return yield* Effect.fail(started.failure)
       }
       const b = started.success
       b.key = key
-      yield* self.install(life, b)
+      yield* this.makeCurrent(life, b)
       // Only a chat model becomes the active LLM: a decision or embedding request must not make the
       // next default a model that rejects chat.
-      if (self.d.activate !== undefined && t?.imported !== true && self.isChat(modelId)) {
-        yield* self.d.activate("llm", modelId)
+      if (this.d.activate !== undefined && t?.imported !== true && this.isChat(modelId)) {
+        yield* this.d.activate("llm", modelId)
       }
-    })
-    return Effect.result(run).pipe(Effect.map((r) => [demand, Result.isFailure(r) ? r.failure : undefined] as const))
-  }
+    }
+  )
+
+  /**
+   * Preflights admission as if the current model were stopped, so a switch that cannot fit never
+   * stops it; then stops it and waits for its memory. If that never comes back, it is restored.
+   */
+  private readonly stopForSwitch = Effect.fnUntraced(
+    { self: this },
+    function* (
+      life: Life,
+      prev: LlmBackend,
+      modelId: string,
+      demand: Demand
+    ): Effect.fn.Return<void, RuntimeFailure, Spawner> {
+      const switching = prev.modelId !== modelId
+      const pre = yield* Effect.result(this.d.memory.checkAdmission(demand, ["llm"]))
+      if (Result.isFailure(pre)) {
+        yield* logAdmissionRejected(
+          "llm",
+          pre.failure,
+          switching
+            ? [
+                ["stage", "switch-preflight"],
+                ["from_model", prev.modelId],
+                ["to_model", modelId]
+              ]
+            : []
+        )
+        return yield* Effect.fail(pre.failure)
+      }
+      yield* this.stopBackend(prev, STOP_SWITCH)
+      if (!switching || life.done) return
+      const settled = yield* Effect.result(life.bound(settle(this.d.memory, demand, this.d.hooks)))
+      if (Result.isSuccess(settled)) return
+      if (life.done) return yield* Effect.fail(life.cause!) // ended on purpose: nothing is restored
+      if (settled.failure instanceof AdmissionError) {
+        yield* logRolledBack("llm", prev.modelId, modelId, true, settled.failure)
+      }
+      yield* this.restore(life, prev)
+      return yield* Effect.fail(settled.failure)
+    }
+  )
 
   /** Makes a started backend current, unless its switch was ended meanwhile. */
-  private install(life: Life, b: Backend): Effect.Effect<void, RuntimeFailure, Spawner> {
-    const self = this
-    return Effect.gen(function* () {
-      if (self.closed) {
-        yield* self.stopBackend(b, STOP_SHUTDOWN)
+  private readonly makeCurrent = Effect.fnUntraced(
+    { self: this },
+    function* (life: Life, b: LlmBackend): Effect.fn.Return<void, RuntimeFailure, Spawner> {
+      if (this.closed) {
+        yield* this.stopBackend(b, STOP_SHUTDOWN)
         return yield* unavailable()
       }
       if (life.done) {
         b.emergency = true
-        yield* self.stopBackend(b, STOP_MEMORY)
+        yield* this.stopBackend(b, STOP_MEMORY)
         return yield* Effect.fail(life.cause!)
       }
-      self.cur = b
-      self.fork(self.watches, self.watch(b))
-      const store = self.d.store
-      const spec = b.spec
-      if (
-        spec !== undefined &&
-        store !== undefined &&
-        (b.target === undefined || b.target.backend.adapter === "llama-server/v1")
-      ) {
-        self.fork(
-          self.probes,
-          probeLlamaServer(store, b.baseUrl, spec).pipe(
-            Effect.matchEffect({
-              onFailure: (e) =>
-                Effect.logDebug("Runtime capability probe failed.").pipe(
-                  Effect.annotateLogs({ runtime: "llm", model_id: b.modelId, error: errorText(e) })
-                ),
-              onSuccess: (rec) =>
-                rec === undefined
-                  ? Effect.void
-                  : Effect.logInfo(`Recorded runtime capabilities for ${b.modelId} (${rec.buildInfo}).`).pipe(
-                      Effect.annotateLogs({
-                        event: "runtime.capabilities-recorded",
-                        category: "runtime",
-                        runtime: "llm",
-                        model_id: b.modelId
-                      })
-                    )
-            })
-          )
-        )
+      this.cur = b
+      this.fibers.watches.fork(this.watch(b))
+      const llama = b.target === undefined || b.target.backend.adapter === "llama-server/v1"
+      if (b.spec !== undefined && this.d.store !== undefined && llama) {
+        this.fibers.probes.fork(probe(this.d.store, b, b.spec))
       }
-    })
-  }
+    }
+  )
 
   /** Checks the model's files (sizes, no hashing) before the current model is touched, installing them when allowed. */
-  private ensureInstalled(life: Life, modelId: string): Effect.Effect<void, RuntimeFailure> {
-    const self = this
-    return Effect.gen(function* () {
-      const spec = self.d.catalog.byId(modelId)
+  private readonly ensureInstalled = Effect.fnUntraced(
+    { self: this },
+    function* (life: Life, modelId: string): Effect.fn.Return<void, RuntimeFailure> {
+      const { catalog, modelsDir, install } = this.d
+      const spec = catalog.byId(modelId)
       const installed =
         spec !== undefined
-          ? (yield* installation(spec, self.d.modelsDir)).complete
-          : existsSync(join(self.d.modelsDir, `${modelId}.bin`)) ||
-            existsSync(join(self.d.modelsDir, `${modelId}.gguf`))
+          ? (yield* installation(spec, modelsDir)).complete
+          : existsSync(join(modelsDir, `${modelId}.bin`)) || existsSync(join(modelsDir, `${modelId}.gguf`))
       if (installed) return
-      if (self.d.install === undefined) return yield* new NotInstalledError({ modelId })
-      yield* life.bound(self.d.install(modelId))
-    })
-  }
+      if (install === undefined) return yield* new NotInstalledError({ modelId })
+      yield* life.bound(install(modelId))
+    }
+  )
 
   /** Starts the previous model again after a switch failed. */
-  private restore(life: Life, prev: Backend): Effect.Effect<void, never, Spawner> {
-    const self = this
-    return Effect.gen(function* () {
-      if (life.done) return // the switch was ended; a backend started now would be stopped at once
-      const rb = yield* Effect.result(
-        self.startBackend(life, prev.modelId, prev.spec, prev.plan, prev.demand, prev.target)
-      )
-      if (Result.isSuccess(rb)) {
-        rb.success.key = prev.key
-        yield* Effect.ignore(self.install(life, rb.success)) // its only refusal is an ended switch
-      }
-    })
-  }
+  private readonly restore = Effect.fnUntraced({ self: this }, function* (life: Life, prev: LlmBackend) {
+    if (life.done) return // a backend started now would be stopped at once
+    const restored = yield* Effect.result(
+      this.startBackend(life, prev.modelId, prev.spec, prev.plan, prev.demand, prev.target)
+    )
+    if (Result.isFailure(restored)) return
+    restored.success.key = prev.key
+    yield* Effect.ignore(this.makeCurrent(life, restored.success)) // its only refusal is an ended switch
+  })
 
   // ---- the backend -------------------------------------------------------------------------
 
-  /**
-   * The process name, executable, argv and health path for the selected backend. Every adapter keeps
-   * the same admission, health and process supervision; only the command differs.
-   */
-  private launchCommand(
-    life: Life,
-    plan: LLMPlan,
-    t: Target | undefined
-  ): Effect.Effect<readonly [string, string, ReadonlyArray<string>, string], RuntimeFailure, Spawner> {
-    const self = this
-    return Effect.gen(function* () {
-      const arm = darwinArm64()
-      if (t === undefined) {
-        let bin = self.d.binary
-        if (bin === "")
-          bin = yield* life.bound(ensureBinary(self.d.runtimesDir, "llama-server")).pipe(Effect.mapError(asFailure))
-        return ["llama-server", bin, planArgs(plan, arm), "/health"] as const
-      }
-      const d = t.backend
-      if (!runsHere(d)) return yield* failure(`${d.name} has no build for ${process.platform}/${goArch()}`)
-      if (d.adapter === "llama-server/v1") {
-        const args = planArgs(plan, arm)
-        const cpu = cpuOnlyBackend(d)
-        if (cpu && (plan.placement === undefined || !plan.placement.args.includes("-ngl"))) {
-          args.push("-ngl", "0") // the chosen CPU build: no layers offloaded
-        }
-        let bin: string
-        if (d.launch !== undefined && d.launch.command !== "")
-          bin = d.launch.command // a custom build
-        else if (self.d.binary !== "") bin = self.d.binary
-        else if (d.runtime !== undefined) {
-          const exe = d.runtime.executable
-          bin = yield* life
-            .bound(ensureBinary(self.d.runtimesDir, exe))
-            .pipe(Effect.mapError((e) => failure(`${d.name} is not installed on this device: ${errorText(e)}`)))
-        } else return yield* failure(`${d.name} has no executable`)
-        if (
-          d.runtime !== undefined &&
-          !d.runtime.managed &&
-          (d.launch === undefined || d.launch.command === "") &&
-          self.d.binary === "" &&
-          !cpu
-        ) {
-          return yield* failure(
-            `${d.name} has no managed package for this platform; register a build of it as a custom backend`
-          )
-        }
-        return ["llama-server", bin, args, "/health"] as const
-      }
-      if (d.adapter === "process-openai/v1" && d.launch !== undefined) {
-        const l = d.launch
-        const values = {
-          "{model}": plan.modelPath,
-          "{model_dir}": dirname(plan.modelPath),
-          "{projector}": plan.projectorPath,
-          "{host}": plan.host,
-          "{port}": String(plan.port),
-          "{ctx}": String(plan.ctxSize)
-        }
-        const args = l.args.map((a) => replaceTemplates(a, values))
-        return [d.id, l.command, args, l.healthPath === "" ? "/v1/models" : l.healthPath] as const
-      }
-      return yield* failure(`${d.name} (adapter ${d.adapter}) does not run ${targetTask(t)} models`)
-    })
-  }
-
-  private startBackend(
-    life: Life,
-    modelId: string,
-    spec: Spec | undefined,
-    plan: LLMPlan,
-    demand: Demand,
-    t: Target | undefined
-  ): Effect.Effect<Backend, RuntimeFailure, Spawner> {
-    const self = this
-    const fail = (err: unknown) =>
-      Effect.gen(function* () {
-        const detail = errorText(err)
-        yield* logStartFailed("llm", detail)
-        return yield* Effect.fail<RuntimeFailure>(
-          t !== undefined && (t.manual || t.imported)
-            ? new BackendStartError({ backendId: t.backend.id, detail })
-            : new StartupFailedError({ detail })
-        )
+  private readonly startBackend = Effect.fnUntraced(
+    { self: this },
+    function* (
+      life: Life,
+      modelId: string,
+      spec: Spec | undefined,
+      plan: LLMPlan,
+      demand: Demand,
+      t: Target | undefined
+    ): Effect.fn.Return<LlmBackend, RuntimeFailure, Spawner> {
+      const own = t !== undefined && (t.manual || t.imported) ? t.backend.id : undefined
+      const failed = startFailed("llm", own)
+      if (!existsSync(plan.modelPath)) return yield* failed(`model file ${basename(plan.modelPath)} is not installed`)
+      const command = yield* Effect.result(llmCommand(this.d, life, plan, t))
+      if (Result.isFailure(command)) return yield* failed(command.failure)
+      const { name, bin, args, health } = command.success
+      const backend = yield* launch({
+        runtime: "llm",
+        modelId,
+        name,
+        bin,
+        args,
+        host: plan.host,
+        port: plan.port,
+        health,
+        budgetMs: plan.artifactBytes >= LARGE_STARTUP_WEIGHTS ? LARGE_STARTUP_BUDGET_MS : DEFAULT_STARTUP_BUDGET_MS,
+        demand,
+        memory: this.d.memory,
+        root: this.d.root,
+        foreignListenerOK: t?.backend.launch !== undefined,
+        annotations: { ctx_size: plan.ctxSize, slots: plan.parallel.slots },
+        life,
+        failed,
+        admit: this.admitGpu(modelId, plan, name),
+        verify: (proc) => verifyPlacement(proc, plan)
       })
-    return Effect.gen(function* () {
-      if (!existsSync(plan.modelPath)) return yield* fail(`model file ${basename(plan.modelPath)} is not installed`)
-      const cmd = yield* Effect.result(self.launchCommand(life, plan, t))
-      if (Result.isFailure(cmd)) return yield* fail(cmd.failure)
-      const [name, bin, args, health] = cmd.success
-      const free = yield* Effect.result(checkPortFree(plan.host, plan.port))
-      if (Result.isFailure(free)) return yield* fail(free.failure)
-      const reserved = yield* Effect.result(self.d.memory.reserve("llm", demand))
-      if (Result.isFailure(reserved)) {
-        if (life.done) return yield* Effect.fail(life.cause!) // ended on purpose, not refused for memory
-        const e = reserved.failure
-        if (e instanceof ReservationExistsError) return yield* failure(e.message)
-        yield* logAdmissionRejected("llm", e, [], name)
-        return yield* Effect.fail(e)
-      }
-      const res = reserved.success
-      // A discrete placement also reserves its GPU bytes on gpu:0.
-      let gpuRes: GPUReservation | undefined
-      const p = plan.placement
-      if (p !== undefined && p.platform === DISCRETE && p.gpuLayers > 0 && self.d.gpuPool !== undefined) {
-        const admitted = yield* Effect.result(self.d.gpuPool.admit("llm", p.gpuBytes))
-        if (Result.isFailure(admitted)) {
-          res.release()
-          yield* logAdmissionRejected(
-            "llm",
-            admitted.failure,
-            [
-              ["model_id", modelId],
-              ["placement_mode", p.mode]
-            ],
-            name
-          )
-          return yield* Effect.fail(admitted.failure)
-        }
-        gpuRes = admitted.success
-      }
-      return yield* Effect.gen(function* () {
-        yield* Effect.logInfo(`Starting ${name} for ${modelId}.`).pipe(
-          Effect.annotateLogs({
-            event: "runtime.starting",
-            runtime: "llm",
-            model_id: modelId,
-            ctx_size: plan.ctxSize,
-            slots: plan.parallel.slots,
-            demand_bytes: demand.unifiedBytes,
-            demand_confidence: demand.confidence
-          })
-        )
-        const started = yield* Effect.result(spanned("localbase.backend.start", name, startProcess(name, bin, args)))
-        if (Result.isFailure(started)) {
-          res.release()
-          return yield* fail(started.failure)
-        }
-        const proc = started.success
-        yield* recordBackend(self.d.root, "llm", plan.port, proc.pid, Deferred.await(proc.done))
-        proc.foreignListenerOK = t?.backend.launch !== undefined
-        const budget = plan.artifactBytes >= LARGE_STARTUP_WEIGHTS ? LARGE_STARTUP_BUDGET_MS : DEFAULT_STARTUP_BUDGET_MS
-        const base = `http://${joinHostPort(plan.host, plan.port)}`
-        const healthy = yield* Effect.result(
-          spanned("localbase.backend.model_load", name, life.bound(proc.waitHealthy(base + health, budget)))
-        )
-        if (Result.isFailure(healthy)) {
-          yield* proc.stop(LOAD_STOP_GRACE_MS)
-          res.release()
-          return yield* fail(healthy.failure)
-        }
-        const placed = yield* self.checkPlacement(proc, plan)
-        if (placed !== undefined) {
-          yield* proc.stop(STOP_GRACE_MS)
-          res.release()
-          yield* logStartFailed("llm", placed.message)
-          return yield* Effect.fail(placed)
-        }
-        res.materialize(proc.pid)
-        yield* Effect.logInfo(`${name} is ready for ${modelId}.`).pipe(
-          Effect.annotateLogs({ event: "runtime.ready", runtime: "llm", model_id: modelId, pid: proc.pid })
-        )
-        const backend: Backend = {
-          modelId,
-          key: "",
-          spec,
-          target: t,
-          demand,
-          plan,
-          proc,
-          res,
-          baseUrl: base,
-          stop: Deferred.makeUnsafe<void>(),
-          sampling: new Life(),
-          stopped: undefined,
-          emergency: false
-        }
-        return backend
-      }).pipe(Effect.ensuring(Effect.sync(() => gpuRes?.release()))) // resident (or failed) by now
-    })
-  }
+      return { ...backend, spec, target: t, demand, plan }
+    }
+  )
 
-  /** Stops b, once, whoever comes first; a caller that comes second waits until the memory is released. */
-  private stopBackend(b: Backend, reason: string): Effect.Effect<void> {
-    const self = this
-    return Effect.suspend(() => {
-      if (self.cur === b) self.cur = undefined
-      if (b.stopped !== undefined) return Deferred.await(b.stopped)
-      const stopped = Deferred.makeUnsafe<void>()
-      b.stopped = stopped
-      b.sampling.cancel(unavailable())
-      Deferred.doneUnsafe(b.stop, Exit.void)
-      return Effect.gen(function* () {
-        yield* b.proc.stop(STOP_GRACE_MS)
-        yield* logStopped("llm", b.modelId, reason, b.res.bytes(), b.proc.pid)
-        b.res.release()
-      }).pipe(Effect.ensuring(Deferred.succeed(stopped, undefined)), Effect.uninterruptible)
-    })
-  }
-
-  /** Samples the observed peak and handles an unexpected exit: the slot clears, the next request starts it again. */
-  private watch(b: Backend): Effect.Effect<void, never, Spawner> {
-    const self = this
-    const hooks = this.d.hooks
-    const sha = b.spec === undefined ? "" : (primary(b.spec)?.sha256 ?? "")
-    const record = sha !== "" && process.platform === "darwin" && this.d.store !== undefined
-    let peak = 0
-    const sample = Effect.gen(function* () {
-      if (!record) return
-      const read =
-        hooks.sample !== undefined
-          ? hooks.sample(b.proc.pid, b.sampling)
-          : b.sampling.bound(footprint(b.proc.pid)).pipe(Effect.orElseSucceed(() => undefined))
-      const bytes = yield* read.pipe(Effect.timeoutOrElse({ duration: 4000, orElse: () => Effect.succeed(undefined) }))
-      // Stopped meanwhile: leave the store alone. A write already begun finishes.
-      if (bytes !== undefined && bytes > peak && !b.sampling.done) {
-        const store = self.d.store!
-        const written = yield* Effect.result(
-          store.recordObservedPeak({
-            modelId: b.modelId,
-            artifactSha256: sha,
-            launchShape: launchShape(b.plan.launch),
-            peakBytes: bytes,
-            method: "footprint"
-          })
-        )
-        // Only a recorded peak counts: a failed write comes round again at the next sample.
-        if (Result.isFailure(written)) yield* store.writeFailed("observed-peak", written.failure)
-        else peak = bytes
-      }
-    })
-    return Effect.gen(function* () {
-      yield* sample
-      while (true) {
-        const next = yield* Effect.raceAll([
-          Deferred.await(b.stop).pipe(Effect.as("stop" as const)),
-          Deferred.await(b.proc.done).pipe(Effect.as("exit" as const)),
-          Effect.sleep(hookPeriod(hooks)).pipe(Effect.as("tick" as const))
-        ])
-        if (next === "stop") return
-        if (next === "exit") {
-          const crashed = self.cur === b
-          if (crashed) self.cur = undefined
-          if (crashed) {
-            yield* Effect.logError("llama-server exited unexpectedly.").pipe(
-              Effect.annotateLogs({
-                event: "runtime.exited",
-                runtime: "llm",
-                model_id: b.modelId,
-                error: b.proc.exitErr()
-              })
+  /** A discrete placement also reserves its GPU bytes on gpu:0 while it loads. */
+  private admitGpu(modelId: string, plan: LLMPlan, name: string): Effect.Effect<void, RuntimeFailure, Scope.Scope> {
+    const pool = this.d.gpuPool
+    const p = plan.placement
+    if (pool === undefined || p === undefined || p.platform !== DISCRETE || p.gpuLayers <= 0) return Effect.void
+    return Effect.asVoid(
+      Effect.acquireRelease(
+        pool.admit("llm", p.gpuBytes).pipe(
+          Effect.tapError((e) =>
+            logAdmissionRejected(
+              "llm",
+              e,
+              [
+                ["model_id", modelId],
+                ["placement_mode", p.mode]
+              ],
+              name
             )
-            if (b.stopped === undefined) {
-              const stopped = Deferred.makeUnsafe<void>()
-              b.stopped = stopped
-              b.sampling.cancel(unavailable())
-              yield* logStopped("llm", b.modelId, STOP_CRASH, b.res.bytes(), b.proc.pid)
-              b.res.release()
-              yield* Deferred.succeed(stopped, undefined)
-            }
-            self.pump()
-          }
-          return
-        }
-        yield* sample
-      }
-    }).pipe(Effect.ensuring(Effect.sync(() => b.sampling.cancel(unavailable()))))
+          )
+        ),
+        (reservation) => Effect.sync(() => reservation.release())
+      )
+    )
+  }
+
+  private stopBackend(b: LlmBackend, reason: string): Effect.Effect<void> {
+    return Effect.suspend(() => {
+      if (this.cur === b) this.cur = undefined
+      return stopBackend("llm", b, reason)
+    })
+  }
+
+  private watch(b: LlmBackend) {
+    const sha = b.spec === undefined ? "" : (primary(b.spec)?.sha256 ?? "")
+    const store = this.d.store
+    return watchBackend({
+      runtime: "llm",
+      backend: b,
+      hooks: this.d.hooks,
+      record:
+        sha === "" || store === undefined
+          ? undefined
+          : { store, artifactSha256: sha, launchShape: () => launchShape(b.plan.launch) },
+      vacate: () => {
+        if (this.cur !== b) return false
+        this.cur = undefined
+        return true
+      },
+      exited: Effect.suspend(() =>
+        Effect.logError("llama-server exited unexpectedly.").pipe(
+          Effect.annotateLogs({
+            event: "runtime.exited",
+            runtime: "llm",
+            model_id: b.modelId,
+            error: b.proc.exitErr()
+          })
+        )
+      ),
+      after: () => this.pump()
+    })
   }
 
   // ---- stopping ----------------------------------------------------------------------------
 
   /** Stops the runtime and rejects queued work (memory critical). */
-  emergencyStop(reason: RuntimeFailure): Effect.Effect<void> {
-    const self = this
-    return Effect.gen(function* () {
-      const b = self.cur
-      if (b !== undefined) b.emergency = true
-      while (self.queue.length > 0) self.fail(self.queue[0]!, reason)
-      self.cancelSwitch?.cancel(reason)
-      if (b !== undefined) yield* self.stopBackend(b, STOP_MEMORY)
-      yield* awaitAll(self.probes)
-    })
-  }
+  readonly emergencyStop = Effect.fn("llm.emergencyStop")({ self: this }, function* (reason: RuntimeFailure) {
+    const b = this.cur
+    if (b !== undefined) b.emergency = true
+    while (this.queue.length > 0) this.fail(this.queue[0]!, reason)
+    this.cancelSwitch?.cancel(reason)
+    if (b !== undefined) yield* this.stopBackend(b, STOP_MEMORY)
+    yield* this.fibers.probes.await
+  })
 
   /**
-   * Ends a load in flight and starts no other. The gateway calls it first when it stops: a model
-   * already loaded goes on serving what it holds until close.
+   * Ends a load in flight and starts no other. A model already loaded goes on serving what it holds
+   * until close.
    */
   stopLoads(): void {
     this.stopping = true
@@ -1177,77 +719,49 @@ export class LLM implements IdlePeer {
   }
 
   /** Rejects queued work and stops the runtime, after a switch in flight has finished. */
-  close(): Effect.Effect<void> {
-    const self = this
-    return Effect.gen(function* () {
-      self.closed = true
-      while (self.queue.length > 0) self.fail(self.queue[0]!, unavailable())
-      self.cancelSwitch?.cancel(unavailable())
-      // A switch in flight finishes (and sees closed) before the backend stops, and probes finish
-      // before the store they write to is closed.
-      yield* awaitAll(self.switches)
-      const b = self.cur
-      if (b !== undefined) yield* self.stopBackend(b, STOP_SHUTDOWN)
-      yield* awaitAll(self.watches)
-      yield* awaitAll(self.probes)
-    })
-  }
+  readonly close = Effect.fn("llm.close")({ self: this }, function* () {
+    this.closed = true
+    while (this.queue.length > 0) this.fail(this.queue[0]!, unavailable())
+    this.cancelSwitch?.cancel(unavailable())
+    // A switch in flight finishes (and sees closed) before the backend stops, and probes finish
+    // before the store they write to is closed.
+    yield* this.fibers.switches.await
+    if (this.cur !== undefined) yield* this.stopBackend(this.cur, STOP_SHUTDOWN)
+    yield* this.fibers.watches.await
+    yield* this.fibers.probes.await
+  })
 
   // ---- unload ------------------------------------------------------------------------------
 
   /**
    * Drains modelId and stops it, waiting up to waitMs for in-flight requests (0: refuse at once if
-   * any). Queued requests for the model that have not started are refused with UnloadingError, as
-   * are new ones until the drain ends. Returns the reserved bytes it freed.
+   * any). Queued requests for the model that have not started are refused, as are new ones until the
+   * drain ends. Returns the reserved bytes it freed.
    */
-  unload(modelId: string, waitMs: number): Effect.Effect<number, RuntimeFailure> {
-    const self = this
-    return Effect.gen(function* () {
-      const b = self.cur
-      if (b === undefined || b.modelId !== modelId) return yield* new NotLoadedError()
-      if (self.starting || (self.unloading !== "" && self.unloading !== modelId)) {
-        return yield* new BusyError({ modelId, inFlight: self.active })
-      }
-      if (waitMs <= 0 && self.active > 0) return yield* new BusyError({ modelId, inFlight: self.active })
-      self.unloading = modelId
-      self.unloaders++
-      for (const w of [...self.queue]) if (w.model === modelId && !w.dispatching) self.fail(w, new UnloadingError())
-      const deadline = Date.now() + waitMs
-      while (true) {
-        if (self.cur !== b) {
-          // Stopped meanwhile (memory, a crash): nothing left to unload.
-          self.endUnload()
-          return 0
+  readonly unload = Effect.fn("llm.unload")({ self: this }, function* (modelId: string, waitMs: number) {
+    return yield* this.unloads.drain<LlmBackend>({
+      modelId,
+      waitMs,
+      resident: () => this.cur,
+      switching: () => this.starting,
+      inFlight: () => this.active,
+      claimed: () => this.claimed,
+      refuseQueued: () => {
+        for (const w of [...this.queue]) {
+          if (w.model === modelId && !w.dispatching) this.fail(w, new UnloadingError())
         }
-        if (self.active === 0 && !self.starting && !self.claimed) {
-          self.claimed = true
-          const freed = b.res.bytes()
-          yield* self.stopBackend(b, STOP_UNLOAD)
-          self.claimed = false
-          self.endUnload()
-          return freed
-        }
-        if (Date.now() > deadline) {
-          const n = self.active
-          self.endUnload()
-          return yield* new BusyError({ modelId, inFlight: n })
-        }
-        yield* Effect.sleep(UNLOAD_POLL_MS)
-      }
-    }).pipe(
-      Effect.onInterrupt(() =>
-        Effect.sync(() => {
-          if (self.unloaders > 0) self.endUnload()
-        })
-      )
-    )
-  }
-
-  /** One unload of the model finishing; its protection ends with the last of them. */
-  private endUnload(): void {
-    if (--this.unloaders === 0) this.unloading = ""
-    this.pump()
-  }
+      },
+      stop: (b) =>
+        Effect.acquireUseRelease(
+          Effect.sync(() => {
+            this.claimed = true
+            return b.res.bytes()
+          }),
+          (freed) => Effect.as(this.stopBackend(b, STOP_UNLOAD), freed),
+          () => Effect.sync(() => (this.claimed = false))
+        )
+    })
+  })
 
   // ---- idle recovery -----------------------------------------------------------------------
 
@@ -1256,14 +770,7 @@ export class LLM implements IdlePeer {
   }
 
   idle(): boolean {
-    return (
-      this.cur !== undefined &&
-      this.active === 0 &&
-      !this.starting &&
-      !this.claimed &&
-      !this.closed &&
-      this.queue.length === 0
-    )
+    return this.cur !== undefined && !this.claimed && !this.closed && !this.busy()
   }
 
   claimIdle(): boolean {
@@ -1286,320 +793,135 @@ export class LLM implements IdlePeer {
 
   // ---- placement ---------------------------------------------------------------------------
 
-  /** Resolves the CPU/GPU placement for this load, kept with the plan until the model loads again. */
+  setPlacementSource(p: PlacementSource | undefined): void {
+    this.d.placement = p
+  }
+
   private place(modelId: string, plan: LLMPlan, t: Target | undefined): Effect.Effect<void, PlacementError> {
-    const p = this.d.placement
-    if (p === undefined) return Effect.void
-    return Effect.flatMap(p.request(modelId), (req) => this.placeWith(modelId, plan, t, req))
+    const source = this.d.placement
+    if (source === undefined) return Effect.void
+    return Effect.flatMap(source.request(modelId), (request) => this.placeWith(modelId, plan, t, request))
   }
 
   private placeWith(
     modelId: string,
     plan: LLMPlan,
     t: Target | undefined,
-    req: PlacementRequest
+    request: PlacementRequest
   ): Effect.Effect<void, PlacementError> {
-    const self = this
     const source = this.d.placement
-    return Effect.gen(function* () {
-      if (source === undefined || plan.embedding) return
-      const layers = plan.geometry?.blockCount ?? 0
-      if (layers === 0) return // no geometry: today's launch, nothing planned
-      const loaded = yield* Effect.result(loadModel(plan.modelPath, layers))
-      if (Result.isFailure(loaded)) return // an unreadable tensor table keeps today's launch
-      const dev = yield* source.device(t)
-      const spec = self.specFor(modelId, t)
-      const model = {
-        ...loaded.success,
-        hostExtraBytes: hostExtraBytes(
-          resolveShape(spec?.size ?? "", spec?.quant ?? "", plan.artifactBytes, plan.geometry),
-          plan.launch
-        )
-      }
-      const kv = kvCacheBytes(
-        plan.geometry!,
-        plan.launch.ctxTokens,
-        Math.max(1, plan.launch.slots),
-        plan.launch.cacheTypeK,
-        plan.launch.cacheTypeV
-      )
-      const p = resolvePlacement(model, kv, dev, req)
-      if (p instanceof PlacementError) {
-        yield* Effect.logWarning(`The placement for ${modelId} cannot be used: ${p.message}`).pipe(
-          Effect.annotateLogs({
-            event: "runtime.placement-refused",
-            runtime: "llm",
-            model_id: modelId,
-            mode: req.mode,
-            code: p.code
-          })
-        )
-        return yield* p
-      }
-      // One figure: a CPU load reports what admission will ask for, the same evidence and all.
-      if (p.gpuLayers === 0) {
-        p.hostBytes = self.d.memory.projected(yield* self.demandFor(modelId, plan, t))
-        p.note = describePlacement(p, req.mode)
-      }
-      plan.placement = p
-      plan.placedAt = Date.now()
-      plan.placementRequest = req
-      plan.logPlacement = !(dev.noLogVerbosity ?? false) && !(p.platform === UNIFIED && p.args.length === 0)
-      yield* Effect.logInfo(`Placement for ${modelId}: ${p.note}`).pipe(
-        Effect.annotateLogs({
-          event: "runtime.placement",
-          runtime: "llm",
-          model_id: modelId,
-          mode: p.mode,
-          platform: p.platform,
-          gpu_layers: p.gpuLayers,
-          total_layers: p.totalLayers,
-          cpu_moe_layers: p.cpuMoeLayers,
-          host_bytes: p.hostBytes,
-          gpu_bytes: p.gpuBytes,
-          free_vram_bytes: p.freeVramBytes
-        })
-      )
-    })
-  }
-
-  /** Validates the backend's startup output against the plan; fails closed on a difference. */
-  private checkPlacement(proc: Process, plan: LLMPlan): Effect.Effect<PlacementError | undefined> {
-    const p = plan.placement
-    if (p === undefined || (p.platform === UNIFIED && p.args.length === 0)) return Effect.succeed(undefined)
-    return Effect.gen(function* () {
-      // A plan with no GPU layers: the line may never come, so do not wait it out.
-      const settle = p.gpuLayers === 0 ? CPU_PLACEMENT_SETTLE_MS : PLACEMENT_SETTLE_MS
-      const deadline = Date.now() + settle
-      const marker = new TextEncoder().encode("layers to GPU")
-      let log = proc.startupLog()
-      while (!contains(log, marker) && Date.now() < deadline) {
-        yield* Effect.sleep(25)
-        log = proc.startupLog()
-      }
-      return checkPlacementLog(log, p)
+    if (source === undefined) return Effect.void
+    return applyPlacement({
+      modelId,
+      plan,
+      request,
+      spec: this.planner.specFor(modelId, t),
+      device: source.device(t),
+      admittedBytes: Effect.map(this.planner.demandFor(modelId, plan, t), (d) => this.d.memory.projected(d))
     })
   }
 
   /** The placement the running model was loaded with. */
   loadedPlacement(modelId: string): LLMPlan | undefined {
-    return this.cur !== undefined && this.cur.modelId === modelId ? this.cur.plan : undefined
+    return this.cur?.modelId === modelId ? this.cur.plan : undefined
   }
 
-  /** Resolves req for modelId now, without loading anything: what the next load would do. */
-  previewPlacement(modelId: string, req: PlacementRequest): Effect.Effect<LLMPlan, RuntimeFailure> {
-    const self = this
-    return Effect.gen(function* () {
-      if (self.d.placement === undefined) return yield* failure("placement planning is not available")
-      const t = yield* self.target(Life.background(), modelId, false)
-      const plan = yield* self.planFor(modelId, t.target)
-      yield* self.placeWith(modelId, plan, t.target, req)
+  /** What the next load would do under req, without loading anything. */
+  readonly previewPlacement = Effect.fn("llm.previewPlacement")(
+    { self: this },
+    function* (modelId: string, req: PlacementRequest): Effect.fn.Return<LLMPlan, RuntimeFailure> {
+      if (this.d.placement === undefined) return yield* failure("placement planning is not available")
+      const { target } = yield* this.target(new Life(), modelId, false)
+      const plan = yield* this.planner.plan(modelId, target)
+      yield* this.placeWith(modelId, plan, target, req)
       return plan
-    })
-  }
+    }
+  )
 
-  /** What the model's next load would count for against this computer's memory; undefined when it cannot be told. */
-  nextLoadBytes(modelId: string): Effect.Effect<number | undefined> {
-    const self = this
-    return Effect.gen(function* () {
-      const t = yield* self.target(Life.background(), modelId, false)
-      const plan = yield* Effect.result(self.planFor(modelId, t.target))
-      if (Result.isFailure(plan)) return undefined
-      if (self.d.placement !== undefined) yield* Effect.ignore(self.place(modelId, plan.success, t.target)) // a refusal still leaves a figure
-      return self.d.memory.projected(yield* self.demandFor(modelId, plan.success, t.target))
-    })
-  }
-
-  /** Sets the placement source (before any load). */
-  setPlacementSource(p: PlacementSource | undefined): void {
-    this.d.placement = p
-  }
+  /** What the model's next load would count against this computer's memory; undefined when unknown. */
+  readonly nextLoadBytes = Effect.fn("llm.nextLoadBytes")({ self: this }, function* (modelId: string) {
+    const { target } = yield* this.target(new Life(), modelId, false)
+    const plan = yield* Effect.result(this.planner.plan(modelId, target))
+    if (Result.isFailure(plan)) return undefined
+    yield* Effect.ignore(this.place(modelId, plan.success, target)) // a refusal still leaves a figure
+    return this.d.memory.projected(yield* this.planner.demandFor(modelId, plan.success, target))
+  })
 
   // ---- the default chat model --------------------------------------------------------------
 
-  private clock(): number {
-    return this.chooser.now?.() ?? Date.now()
-  }
-
-  /**
-   * The effective default chat model. decision marks a decision point (a new conversation, or a
-   * request that names no model); otherwise the last choice is reported, choosing only if none was.
-   */
+  /** The effective default chat model; see DefaultChooser. */
   defaultModel(decision: boolean): Effect.Effect<DefaultChoice> {
-    const self = this
-    return Effect.gen(function* () {
-      const cfg = self.cfg
-      const list = defaultLlmList(cfg)
-      if (list.length < 2) {
-        const id = self.chatDefault(cfg.active["llm"] ?? "", cfg.selected["llm"] ?? [])
-        return { modelId: id, preferred: id, reason: "" }
-      }
-      const c = self.chooser
-      if (c.list.length !== list.length || c.list.some((x, i) => x !== list[i])) {
-        c.list = [...list]
-        c.cur = ""
-        c.reason = ""
-        c.streak = 0
-      }
-      const now = self.clock()
-      const keep =
-        c.cur !== "" && list.includes(c.cur) && (!decision || self.busy() || now - c.since < DEFAULT_DWELL_MS)
-      if (keep) return { modelId: c.cur, preferred: list[0]!, reason: c.reason }
-      const prev = c.cur
-      const [chosen, reason, cause] = yield* self.chooseDefault(list, prev)
-      if (chosen !== prev) {
-        c.since = now
-        yield* Effect.logInfo("Default chat model selected.").pipe(
-          Effect.annotateLogs({
-            event: "model.default-selected",
-            preferred_model_id: list[0]!,
-            model_id: chosen,
-            previous_model_id: prev,
-            reason: cause
-          })
-        )
-      }
-      c.cur = chosen
-      c.reason = reason
-      return { modelId: chosen, preferred: list[0]!, reason }
+    return Effect.suspend(() => {
+      const list = defaultLlmList(this.cfg)
+      if (list.length >= 2) return this.chooser.choose(list, decision)
+      const id = this.chatDefault(this.cfg.active["llm"] ?? "", this.cfg.selected["llm"] ?? [])
+      return Effect.succeed({ modelId: id, preferred: id, reason: "" })
     })
   }
 
-  /** The choice rule with hysteresis. cause is the admission outcome for the log. */
-  private chooseDefault(list: ReadonlyArray<string>, cur: string): Effect.Effect<readonly [string, string, string]> {
-    const self = this
-    const c = this.chooser
-    return Effect.gen(function* () {
-      let first = -1
-      const why = new Map<string, unknown>()
-      for (const [i, id] of list.entries()) {
-        const err = yield* self.fitsNow(id, 0)
-        if (err !== undefined) {
-          why.set(id, err)
-          continue
-        }
-        first = i
-        break
-      }
-      const ci = list.indexOf(cur)
-      let chosen: string
-      if (first < 0) {
-        chosen = list[list.length - 1]! // none fits: the last one, with its admission error
-        c.streak = 0
-      } else if (ci < 0 || first >= ci) {
-        chosen = list[first]! // first choice, or the current one no longer fits
-        c.streak = 0
-      } else {
-        // An earlier default fits again: move up only when it fits by a margin at UPGRADE_SAMPLES
-        // decision points in a row.
-        chosen = cur
-        if ((yield* self.fitsNow(list[first]!, UPGRADE_MARGIN)) === undefined) {
-          c.streak++
-          if (c.streak >= UPGRADE_SAMPLES) {
-            chosen = list[first]!
-            c.streak = 0
-          }
-        } else c.streak = 0
-      }
-      if (chosen === list[0]) return [chosen, "", "fits"] as const
-      const pref = list[0]!
-      let err = why.get(pref)
-      if (err === undefined) err = yield* self.fitsNow(pref, UPGRADE_MARGIN) // fits, but the upgrade is not settled
-      return [chosen, self.describeFallback(chosen, pref, err), errCause(err)] as const
-    })
-  }
-
-  private modelName(id: string): string {
-    const s = this.d.catalog.byId(id)
-    return s === undefined ? id : specName(s)
-  }
-
-  /** The short, factual reason the UI shows. */
-  private describeFallback(chosen: string, preferred: string, err: unknown): string {
-    let why = "needs more free memory than is available"
-    if (err === undefined) why = "fits again; LocalBase switches back once it has room to spare"
-    else if (err === NOT_INSTALLED) why = "is not installed"
-    else if (!(err instanceof AdmissionError)) why = `cannot start: ${errorText(err).replace(/\.$/, "")}`
-    return `Using ${this.modelName(chosen)}: ${this.modelName(preferred)} ${why}.`
-  }
-
-  /** The admission check a switch to id would face now, plus margin, without starting or stopping anything. */
-  /**  (tests) */
-  fitsNow(id: string, margin: number): Effect.Effect<unknown> {
-    const self = this
-    return Effect.gen(function* () {
-      const running = self.cur !== undefined && self.cur.modelId === id
-      if (running && margin === 0) return undefined
-      const sd = yield* Effect.result(self.switchDemand(id, running, false))
-      if (Result.isFailure(sd)) return sd.failure
-      let demand = sd.success
-      if (margin > 0) {
-        const pad = Math.max(margin, Math.trunc(demand.unifiedBytes / 10))
-        demand = {
-          ...demand,
-          unifiedBytes: demand.unifiedBytes + pad,
-          hostBytes: demand.hostBytes + pad,
-          acceleratorBytes: demand.acceleratorBytes + pad
-        }
-      }
-      const r = yield* Effect.result(
-        self.d.memory.checkAdmission(demand, ["llm", ...(self.d.recovery?.idleIds("llm") ?? [])])
-      )
-      return Result.isFailure(r) ? r.failure : undefined
-    })
-  }
-
-  /** The demand a switch to id would be admitted with, as doSwitch computes it, installing nothing. */
-  private switchDemand(
-    id: string,
-    running: boolean,
-    assumeInstalled: boolean
-  ): Effect.Effect<Demand, RuntimeFailure | typeof NOT_INSTALLED> {
-    const self = this
-    return Effect.gen(function* () {
-      let spec = self.d.catalog.byId(id)
-      const ta = yield* self.target(Life.background(), id, false)
-      let err = ta.err
-      if (err instanceof NotInstalledError) {
-        // The selected variant's files aren't here, and a question doesn't fetch them.
-        if (!running && !assumeInstalled) return yield* Effect.fail(NOT_INSTALLED)
-        err = undefined
-      }
-      if (err !== undefined) return yield* Effect.fail(err)
-      const t = ta.target
-      if (spec !== undefined && t?.imported !== true) {
-        const { complete } = yield* installation(spec, self.d.modelsDir)
-        if (!complete && !running && !assumeInstalled) return yield* Effect.fail(NOT_INSTALLED)
-      }
-      const plan = yield* self.planFor(id, t)
-      if (t?.imported === true) spec = undefined
-      let demand = yield* self.admissionDemand(spec, plan)
-      if (t !== undefined && t.backend.adapter === "process-openai/v1") demand = customDemand(t, plan)
-      return demand
-    })
+  private admissionIds(): Array<string> {
+    return ["llm", ...(this.d.recovery?.idleIds("llm") ?? [])]
   }
 
   /**
-   * What a request for id would meet now: the demand a switch would use, on the admission a real one
-   * would face, crediting this runtime and every idle one recovery could stop. It changes nothing.
-   * assumeInstalled answers the memory question alone, for a model not yet on disk.
+   * Why a switch to id would be refused now with margin bytes to spare, or undefined. Starts and
+   * stops nothing.
    */
-  previewAdmission(
-    id: string,
-    assumeInstalled: boolean
-  ): Effect.Effect<{ readonly preview: AdmissionPreview; readonly demand: Demand }, RuntimeFailure> {
-    const self = this
-    return Effect.gen(function* () {
-      const running = self.cur !== undefined && self.cur.modelId === id
-      const demand = yield* self
-        .switchDemand(id, running, assumeInstalled)
-        .pipe(Effect.mapError((e) => (e === NOT_INSTALLED ? new NotInstalledError({ modelId: id }) : e)))
-      const p = yield* self.d.memory.preview(demand, ["llm", ...(self.d.recovery?.idleIds("llm") ?? [])])
-      return { preview: running ? { ...p, err: undefined } : p, demand } // already loaded: nothing to admit
-    })
+  fitsNow(id: string, margin: number): Effect.Effect<unknown> {
+    const running = this.cur?.modelId === id
+    if (running && margin === 0) return Effect.undefined
+    return this.switchDemand(id, running, false).pipe(
+      Effect.flatMap((demand) =>
+        this.d.memory.checkAdmission(margin > 0 ? padDemand(demand, margin) : demand, this.admissionIds())
+      ),
+      Effect.match({ onFailure: (e): unknown => e, onSuccess: () => undefined })
+    )
   }
 
-  /** A chat-capable LLM (not decision or embedding). Models outside the catalog (imported) are chat. */
+  /** The demand a switch to id would be admitted with, installing nothing. */
+  private readonly switchDemand = Effect.fnUntraced(
+    { self: this },
+    function* (
+      id: string,
+      running: boolean,
+      assumeInstalled: boolean
+    ): Effect.fn.Return<Demand, RuntimeFailure | typeof NOT_INSTALLED> {
+      const needsFiles = !running && !assumeInstalled
+      const { target: t, err } = yield* this.target(new Life(), id, false)
+      // NotInstalledError: the selected variant's files aren't here, and a question doesn't fetch them.
+      if (err !== undefined) {
+        if (!(err instanceof NotInstalledError)) return yield* Effect.fail(err)
+        if (needsFiles) return yield* Effect.fail(NOT_INSTALLED)
+      }
+      const spec = this.planner.specFor(id, t)
+      if (spec !== undefined && needsFiles && !(yield* installation(spec, this.d.modelsDir)).complete) {
+        return yield* Effect.fail(NOT_INSTALLED)
+      }
+      const plan = yield* this.planner.plan(id, t)
+      return yield* this.planner.demandFor(id, plan, t)
+    }
+  )
+
+  /**
+   * What a request for id would meet now: the demand a switch would use, crediting this runtime and
+   * every idle one recovery could stop. assumeInstalled answers the memory question alone.
+   */
+  readonly previewAdmission = Effect.fn("llm.previewAdmission")(
+    { self: this },
+    function* (
+      id: string,
+      assumeInstalled: boolean
+    ): Effect.fn.Return<{ readonly preview: AdmissionPreview; readonly demand: Demand }, RuntimeFailure> {
+      const running = this.cur?.modelId === id
+      const demand = yield* this.switchDemand(id, running, assumeInstalled).pipe(
+        Effect.mapError((e) => (e === NOT_INSTALLED ? new NotInstalledError({ modelId: id }) : e))
+      )
+      const preview = yield* this.d.memory.preview(demand, this.admissionIds())
+      return { preview: running ? { ...preview, err: undefined } : preview, demand }
+    }
+  )
+
+  /** A chat-capable LLM, not a decision or embedding model. Imported models count as chat. */
   isChat(id: string): boolean {
     const s = this.d.catalog.byId(id)
     return s === undefined || (s.kind === "llm" && !isDecision(s) && !isEmbedding(s))
@@ -1612,23 +934,24 @@ export class LLM implements IdlePeer {
   }
 }
 
-const errCause = (err: unknown): string => {
-  if (err === undefined) return "settling"
-  if (err instanceof AdmissionError) return "insufficient_memory"
-  if (err === NOT_INSTALLED) return "not_installed"
-  return errorText(err)
-}
-
-const asFailure = (e: unknown): RuntimeFailure =>
-  typeof e === "object" && e !== null && "_tag" in e ? (e as RuntimeFailure) : failure(errorText(e))
-
-const contains = (hay: Uint8Array, needle: Uint8Array): boolean => {
-  outer: for (let i = 0; i + needle.length <= hay.length; i++) {
-    for (let j = 0; j < needle.length; j++) if (hay[i + j] !== needle[j]) continue outer
-    return true
-  }
-  return false
-}
-
-const awaitAll = (set: Set<Fiber.Fiber<unknown, unknown>>): Effect.Effect<void> =>
-  Effect.suspend(() => (set.size === 0 ? Effect.void : Effect.asVoid(Fiber.awaitAll([...set]))))
+/** Records what a healthy llama-server says it supports. A failure only costs the report. */
+const probe = (store: Store, b: Backend, spec: Spec) =>
+  probeLlamaServer(store, b.baseUrl, spec).pipe(
+    Effect.matchEffect({
+      onFailure: (e) =>
+        Effect.logDebug("Runtime capability probe failed.").pipe(
+          Effect.annotateLogs({ runtime: "llm", model_id: b.modelId, error: errorText(e) })
+        ),
+      onSuccess: (rec) =>
+        rec === undefined
+          ? Effect.void
+          : Effect.logInfo(`Recorded runtime capabilities for ${b.modelId} (${rec.buildInfo}).`).pipe(
+              Effect.annotateLogs({
+                event: "runtime.capabilities-recorded",
+                category: "runtime",
+                runtime: "llm",
+                model_id: b.modelId
+              })
+            )
+    })
+  )

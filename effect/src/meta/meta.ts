@@ -1,9 +1,9 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * Catalog facts and device state for one model (internal/meta; model-metadata.ts, catalog-query.ts):
- * the /_localbase/models entries, `models show`, and the catalog query both the API and the CLI
- * filter with. It never starts runtimes, downloads or hashes files.
+ * Catalog facts and device state for one model: the /_localbase/models entries, `models show`, and
+ * the catalog query both the API and the CLI filter with. It never starts runtimes, downloads or
+ * hashes files.
  */
 import { Effect, Result } from "effect"
 import { join } from "node:path"
@@ -120,7 +120,7 @@ const unsupportedJson = (u: Unsupported) => ({
   reason: u.reason
 })
 
-/** A model as Go's encoding/json writes it. */
+/** A model as it is written to JSON. */
 export const modelJson = (m: Model): Record<string, unknown> => {
   const c = m.catalog
   return {
@@ -139,7 +139,7 @@ export const modelJson = (m: Model): Record<string, unknown> => {
   }
 }
 
-/** Features: the legacy `features` tag list. */
+/** The `features` tags: capability ids and how the model runs. */
 export const features = (s: Spec): Array<string> => {
   const tags = s.capabilities.map((c) => c.id)
   if (s.outputFormat !== "") tags.push(s.outputFormat + "-output")
@@ -160,7 +160,7 @@ const intField = (o: unknown, k: string): number => {
   return typeof v === "number" && Number.isInteger(v) ? v : 0
 }
 
-/** The kind-specific `capabilities` object (keys as Go writes a map: sorted), or null. */
+/** The kind-specific `capabilities` object (keys sorted), or null. */
 export const kindCapabilities = (s: Spec, voices: ReadonlyArray<Voice>): Record<string, unknown> | null => {
   if (isEmbedding(s)) {
     const d = s.llmRuntime?.dimensions
@@ -251,7 +251,7 @@ export interface Input {
   readonly snapshot?: Snapshot | undefined
   /** Supplies the feed annotations in force (undefined: none). */
   readonly catalog?: Catalog | undefined
-  /** CLI uses observed peaks without the installation rule or geometry, as TS cliMemoryInputs does. */
+  /** CLI uses observed peaks without the installation rule or geometry. */
   readonly cli?: boolean
 }
 
@@ -505,5 +505,5 @@ export const recommend = (cat: Catalog, kind: string, vramGb: number): Array<Spe
   return picks.slice(0, 6)
 }
 
-/** MeasurementHardware: the machine every checked-in memory record was measured on (TS MEASUREMENT_HARDWARE). */
+/** The machine every checked-in memory record was measured on. */
 export const MEASUREMENT_HARDWARE = "Apple M-series 64 GiB, macOS 26"

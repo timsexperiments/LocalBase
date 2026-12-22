@@ -1,14 +1,12 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// internal/obs: otelresolve_test.go, sampler_test.go
 import { expect, test } from "bun:test"
 import { Result } from "effect"
 import * as fs from "node:fs"
 import { join } from "node:path"
-import { jsNumber, resolveOtel } from "../../src/obs/otelresolve.ts"
+import { resolveOtel } from "../../src/obs/otelresolve.ts"
 import { parseHeaders, sanitizedEndpoint, signalEndpoint, validateEndpoint } from "../../src/obs/otlpconfig.ts"
 import { Sampler } from "../../src/obs/sampler.ts"
-import { REPO } from "../fixture.ts"
 
 interface Case {
   readonly config: { readonly otelEndpoint: string; readonly otelHeaders: string; readonly otelSampleRatio: number }
@@ -28,10 +26,8 @@ interface Case {
   readonly error?: string
 }
 
-// TestResolveOtelGolden replays tools/golden/otelconfig.ts: saved settings under OTEL_* environments
-// resolve to the TS configuration, or fail with the message the TS CLI prints.
-test("TestResolveOtelGolden", () => {
-  const cases: Array<Case> = JSON.parse(fs.readFileSync(join(REPO, "internal/obs/testdata/otelconfig.json"), "utf8"))
+test("saved settings and OTEL_* variables resolve to the recorded configuration or error", () => {
+  const cases: Array<Case> = JSON.parse(fs.readFileSync(join(import.meta.dir, "testdata/otelconfig.json"), "utf8"))
   expect(cases.length).toBeGreaterThanOrEqual(60)
   for (const c of cases) {
     const label = `${c.config.otelEndpoint} ${JSON.stringify(c.env)}`
@@ -50,7 +46,7 @@ test("TestResolveOtelGolden", () => {
   }
 })
 
-test("endpoints and headers as Go reads them", () => {
+test("endpoints and headers are validated", () => {
   expect(validateEndpoint("not a url")).toBe("Invalid URL")
   expect(validateEndpoint("mailto:x")).toBe("Invalid URL")
   expect(validateEndpoint("http://h:x")).toBe("Invalid URL")
@@ -60,12 +56,6 @@ test("endpoints and headers as Go reads them", () => {
   expect(Result.isFailure(parseHeaders("a=%zz"))).toBe(true)
   const bad = parseHeaders("bad name=1")
   expect(Result.isFailure(bad) ? bad.failure.message : "").toBe('OTLP header name "bad name" is invalid.')
-  expect(jsNumber(" 0.5 ")).toBe(0.5)
-  expect(jsNumber("0x10")).toBe(16)
-  expect(jsNumber("0x1p3")).toBe(8)
-  expect(jsNumber("0b1")).toBeNaN()
-  expect(jsNumber("1e400")).toBeNaN()
-  expect(jsNumber("-Infinity")).toBe(-Infinity)
 })
 
 const t0 = 1_000_000
@@ -73,7 +63,7 @@ const SEC = 1000
 const MIN = 60 * SEC
 const HOUR = 60 * MIN
 
-test("TestSampler", () => {
+test("the sampler holds back past its limit and counts what it held", () => {
   const s = new Sampler(MIN, 3)
   for (let i = 0; i < 3; i++) expect(s.allow(t0 + i * SEC)).toBe(true)
   for (let i = 0; i < 10; i++) expect(s.allow(t0 + 10 * SEC)).toBe(false)
@@ -94,7 +84,7 @@ test("TestSampler", () => {
 })
 
 // At the end, what this interval held back is said too, and only once.
-test("TestDrainSaysEverythingHeldBackOnce", () => {
+test("draining reports everything held back once", () => {
   const s = new Sampler(MIN, 1)
   s.allow(t0)
   s.allow(t0) // held back in an interval that will end
@@ -111,18 +101,11 @@ test("TestDrainSaysEverythingHeldBackOnce", () => {
   expect(q.allow(t0)).toBe(false)
 })
 
-test("review: opaque endpoints and userinfo escapes as Go's net/url treats them", () => {
-  // An opaque URL is written as its opaque part: Go's URL.String ignores the new path.
-  expect(signalEndpoint("http:foo", "traces")).toBe("http:foo")
-  const opaque = resolveOtel("", "", 100, (k) => (k === "OTEL_EXPORTER_OTLP_ENDPOINT" ? "http:foo" : undefined))
-  if (Result.isFailure(opaque)) throw new Error(opaque.failure.message)
-  expect(opaque.success.tracesEndpoint).toBe("http:foo")
-  expect(opaque.success.logsEndpoint).toBe("http:foo")
-  // Go unescapes userinfo, so a bad escape there is no URL at all.
-  for (const raw of ["http://a%zz@host", "http://a:b%zz@host"]) {
+test("opaque URLs and bad userinfo are refused", () => {
+  for (const raw of ["http:foo", "http://a%zz@host", "http://a:b%zz@host"]) {
     expect(validateEndpoint(raw)).toBe("Invalid URL")
     const got = resolveOtel("", "", 100, (k) => (k === "OTEL_EXPORTER_OTLP_ENDPOINT" ? raw : undefined))
-    expect(Result.isFailure(got) ? got.failure.message : "none").toBe("Invalid URL")
+    expect(Result.isFailure(got)).toBe(true)
   }
   expect(validateEndpoint("http://a%41@host")).toBe(
     "must not contain credentials, query parameters, or a fragment; use OTLP headers for authentication"

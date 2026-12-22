@@ -1,9 +1,8 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * One admitted request's content-free outcome (internal/gateway/infer/relay.go inference): the
- * `localbase.inference` span, the `inference.completed` event, the request's usage note and its run
- * hooks, plus the gateway's inference metrics.
+ * One admitted request's content-free outcome: the `localbase.inference` span, the
+ * `inference.completed` event, the usage note, the run hooks and the inference metrics.
  */
 import { Effect, Exit, Metric, type Tracer } from "effect"
 import { artifactSource, primary, type Spec } from "../../catalog/spec.ts"
@@ -12,10 +11,12 @@ import * as Metrics from "../../obs/Metrics.ts"
 import { Group } from "../../obs/handler.ts"
 import { RunSpan } from "../../otlp/trace.ts"
 import { QueueFullError, QueueTimeoutError, UnavailableError } from "../../runtime/errors.ts"
+import { isObject } from "../../shared/guards.ts"
+import { compareBytes } from "../../shared/order.ts"
 import * as hooks from "../httpx/hooks.ts"
 import { CurrentRecorder } from "../httpx/recorder.ts"
 import { milliseconds, round2 } from "../httpx/timing.ts"
-import { isObj, type Obj } from "./validate.ts"
+import type { Obj } from "./validate.ts"
 
 export const RUNTIME_NAMES: Readonly<Record<string, string>> = {
   llm: "llama-server",
@@ -29,8 +30,6 @@ const KNOWN_FINISH_REASONS = ["stop", "length", "tool_calls", "content_filter", 
 
 const finiteNonNeg = (v: unknown): number | undefined =>
   typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : undefined
-
-const byBytes = (a: string, b: string) => Buffer.compare(Buffer.from(a), Buffer.from(b))
 
 export interface InferenceInit {
   readonly modality: string
@@ -92,25 +91,25 @@ export class Inference {
     const choices = v["choices"]
     if (Array.isArray(choices)) {
       for (const c of choices) {
-        const fr = isObj(c) ? c["finish_reason"] : undefined
+        const fr = isObject(c) ? c["finish_reason"] : undefined
         if (typeof fr === "string") {
           this.finishReasons ??= new Set()
           this.finishReasons.add(KNOWN_FINISH_REASONS.includes(fr) ? fr : "unknown")
         }
-        if (this.streaming && this.firstTokenAt === undefined && isObj(c) && isObj(c["delta"])) {
+        if (this.streaming && this.firstTokenAt === undefined && isObject(c) && isObject(c["delta"])) {
           const d = c["delta"]
           if (d["content"] || d["reasoning_content"] || d["reasoning"]) this.firstTokenAt = Date.now()
         }
       }
     }
     const u = v["usage"]
-    if (isObj(u)) {
+    if (isObject(u)) {
       this.promptTokens = finiteNonNeg(u["prompt_tokens"]) ?? this.promptTokens
       this.completionTokens = finiteNonNeg(u["completion_tokens"]) ?? this.completionTokens
       this.totalTokens = finiteNonNeg(u["total_tokens"]) ?? this.totalTokens
     }
     const tm = v["timings"]
-    if (isObj(tm)) {
+    if (isObject(tm)) {
       this.promptMs = finiteNonNeg(tm["prompt_ms"]) ?? this.promptMs
       this.predictedMs = finiteNonNeg(tm["predicted_ms"]) ?? this.predictedMs
     }
@@ -208,7 +207,7 @@ export class Inference {
         ] as const) {
           if (v !== undefined) attrs.push([k, v])
         }
-        const reasons = self.finishReasons === undefined ? [] : [...self.finishReasons].sort(byBytes)
+        const reasons = self.finishReasons === undefined ? [] : [...self.finishReasons].sort(compareBytes)
         if (reasons.length > 0) attrs.push(["finish_reasons", reasons.join(",")])
         self.finishSpan(outcome, status, source, totalMs, reasons)
         yield* self.metrics(outcome, totalMs)
@@ -230,7 +229,7 @@ export class Inference {
     })
   }
 
-  /** Tells the request's hourly totals what only the inference knows (DESIGN §32). */
+  /** Tells the request's hourly totals what only the inference knows. */
   private noteUsage(outcome: string, status: number): Effect.Effect<void> {
     return Effect.map(CurrentRecorder, (rec) => {
       if (rec === undefined || this.span === undefined) return
@@ -274,7 +273,6 @@ export class Inference {
     if (outcome !== "completed" && sp instanceof RunSpan) sp.setError("")
   }
 
-  /** The gateway's own inference metrics (the Go build exports none). */
   private metrics(outcome: string, totalMs: number): Effect.Effect<void> {
     const model = this.modelId
     const labels = { model, outcome, streaming: String(this.streaming) }
@@ -310,7 +308,7 @@ export class Inference {
   }
 }
 
-/** Records why a request was not admitted (logAdmissionRejection). */
+/** Records why a request was not admitted. */
 export const logAdmissionRejection = (
   requestId: string,
   modality: string,

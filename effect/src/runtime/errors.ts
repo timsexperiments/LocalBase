@@ -1,10 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * The runtime's failures (internal/runtime llm.go, unload.go, target.go, service.go). Go's sentinel
- * errors are tagged errors here; `isStartupFailed` and `isUnavailable` stand in for errors.Is.
- * Messages are Go's Error() text.
- */
+/** The runtime's failures, as tagged errors. */
 import { Data } from "effect"
 import type { AdmissionError } from "../memory/admission.ts"
 import type { PlacementError } from "../placement/placement.ts"
@@ -23,10 +19,7 @@ export class QueueTimeoutError extends Data.TaggedError("QueueTimeoutError")<{}>
   }
 }
 
-/**
- * ErrUnavailable. `emergency` is ErrMemoryEmergency (TS "Inference rejected by memory emergency.",
- * a 503 for "Inference"), which wraps it.
- */
+/** `emergency` marks a request rejected because memory turned critical. */
 export class UnavailableError extends Data.TaggedError("UnavailableError")<{ readonly emergency: boolean }> {
   override get message(): string {
     return this.emergency ? "runtime unavailable: inference rejected by memory emergency" : "runtime unavailable"
@@ -50,7 +43,6 @@ export class NotConfiguredError extends Data.TaggedError("NotConfiguredError")<{
   }
 }
 
-/** ErrStartupFailed, with Go's `%w: %v` detail when there is one. */
 export class StartupFailedError extends Data.TaggedError("StartupFailedError")<{ readonly detail: string }> {
   override get message(): string {
     return this.detail === "" ? "runtime failed to start" : `runtime failed to start: ${this.detail}`
@@ -105,7 +97,7 @@ export class BusyError extends Data.TaggedError("BusyError")<{ readonly modelId:
   }
 }
 
-/** Any other failure: Go's errors.New and fmt.Errorf text. */
+/** Any other failure. */
 export class RuntimeError extends Data.TaggedError("RuntimeError")<{ readonly message: string }> {}
 
 export const failure = (message: string): RuntimeError => new RuntimeError({ message })
@@ -134,7 +126,3 @@ export const isStartupFailed = (e: unknown): e is StartupFailedError | BackendSt
 
 /** errors.Is(err, ErrUnavailable). */
 export const isUnavailable = (e: unknown): e is UnavailableError => e instanceof UnavailableError
-
-/** An error's text, as Go's err.Error(). */
-export const errorText = (e: unknown): string =>
-  e instanceof Error ? e.message : typeof e === "string" ? e : String(e)

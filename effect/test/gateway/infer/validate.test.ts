@@ -1,6 +1,5 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// The chat request checks (internal/gateway/infer validate.go), as the earlier Effect slice pinned them.
 import { describe, expect, test } from "bun:test"
 import { toolParam } from "../../../src/gateway/infer/chat.ts"
 import { validateChat } from "../../../src/gateway/infer/validate.ts"
@@ -12,7 +11,7 @@ describe("validateChat", () => {
     expect(validateChat({ ...ok, mirostat: 2 }).ok()).toBe(true)
   })
 
-  test("reports issues in order, with Go's wording", () => {
+  test("reports issues in order", () => {
     const r = validateChat({
       model: 3,
       messages: "x",

@@ -1,10 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * The route table on its own: routes_test.go (usage labels, what is registered), ui_oracle_test.go
- * (the UI allow-list against the hand-written one it replaced) and telemetry_routes_test.go (every
- * route has a telemetry name).
- */
+/** The route table on its own: usage labels, what is registered, the browser allow-list and telemetry names. */
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
 import { canonicalRoute } from "../../../src/obs/event.ts"
@@ -34,8 +30,7 @@ describe("the table is what is registered", () => {
     test(`ui ${ui}`, async () => {
       const g = await newGateway(ui ? { ui: () => Effect.succeed(new Response("ui")) } : {})
       const table = routeSpecs(ui).map((r) => r.pattern)
-      // The table, then /metrics, which the Effect build adds.
-      expect(g.server.routes).toEqual([...table, "/metrics"])
+      expect(g.server.routes).toEqual(table)
       expect(new Set(table).size).toBe(table.length)
       expect(table.includes("/app")).toBe(ui)
       expect(table.includes("/{$}")).toBe(ui)
@@ -66,8 +61,8 @@ test("a named route is logged by name", async () => {
   expect(paths).not.toContain("unmatched-route")
 })
 
-/** oldAllowedUIRoute: the hand-written list the table replaced. */
-const oldAllowedUIRoute = (method: string, p: string): boolean => {
+/** What the browser may call, written out apart from the table so a change to either is noticed. */
+const allowedByHand = (method: string, p: string): boolean => {
   switch (p) {
     case "/_localbase/access-management":
     case "/_localbase/api-keys":
@@ -144,13 +139,13 @@ const oldAllowedUIRoute = (method: string, p: string): boolean => {
   return false
 }
 
-test("the UI allow-list is the oracle", () => {
+test("the browser may call exactly what is listed", () => {
   const methods = [...MATRIX_METHODS, "get", "PROPFIND"]
   const base = new Set<string>(["", "/"])
   for (const p of matrixPaths(gatewayPatterns()).keys()) base.add(p)
   for (const extra of MATRIX_EXTRA_PATHS["/app/api/"] ?? []) base.add("/" + extra)
-  // The exact paths the hand-written list names, read from its source as Go's oraclePaths does.
-  const src = oldAllowedUIRoute.toString()
+  // The exact paths named above.
+  const src = allowedByHand.toString()
   for (const m of src.matchAll(/"(\/[^"]*)"/g)) base.add(m[1] ?? "")
   for (const target of Object.keys(TARGETS)) base.add("/_localbase/runs" + target)
   for (const p of [
@@ -199,7 +194,7 @@ test("the UI allow-list is the oracle", () => {
   const wrong: Array<string> = []
   for (const p of paths) {
     for (const m of methods) {
-      const want = oldAllowedUIRoute(m, p)
+      const want = allowedByHand(m, p)
       if (allowedUIRoute(m, p) !== want) wrong.push(`${m} ${JSON.stringify(p)}: the hand-written list says ${want}`)
       if (want) allowed++
     }

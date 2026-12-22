@@ -1,9 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * The Go tests' helpers (connect_test.go's connectUI and person, csrf_test.go's withCSRF, chat_test.go's
- * get): a UI over a scratch root, requests as httptest builds them, and answers read back.
- */
+/** A UI over a scratch root, requests as a browser sends them, and answers read back. */
 import { Effect } from "effect"
 import * as fs from "node:fs"
 import { join } from "node:path"
@@ -13,8 +10,9 @@ import * as Store from "../../src/store/store.ts"
 import { LLM, llmDeps } from "../../src/runtime/llm.ts"
 import type { Catalog } from "../../src/catalog/catalog.ts"
 import type { Config } from "../../src/store/config.ts"
-import type { APIResult, Deps, LLMView, UI } from "../../src/web/core.ts"
-import { CSRF_COOKIE, CSRF_HEADER } from "../../src/web/core.ts"
+import type { APIResult } from "../../src/web/api.ts"
+import type { Deps, LLMView, UI } from "../../src/web/core.ts"
+import { CSRF_COOKIE, CSRF_HEADER } from "../../src/web/csrf.ts"
 import { makeUI, type WebUI } from "../../src/web/ui.ts"
 import { ensureFakeBackend } from "../fixture.ts"
 import { StepHost, catalog, controller, installSparse, run, tempDir } from "../runtime/llmtest.ts"
@@ -55,7 +53,7 @@ export const wrap =
   (p, m, path, ct, b) =>
     Effect.sync(() => call(p, m, path, ct, b))
 
-/** connectUI: a UI on a scratch root, with the given chat models installed and a real LLM runtime. */
+/** A UI on a scratch root, with the given chat models installed and a real LLM runtime. */
 export const connectUI = async (
   p: Principal | undefined,
   call: APICall,
@@ -125,7 +123,7 @@ const read = async (res: Response): Promise<Answer> => ({
   body: await res.text()
 })
 
-/** A GET as httptest.NewRequest makes it, with Host 127.0.0.1:2273 unless headers name another. */
+/** A GET with Host 127.0.0.1:2273 unless headers name another. */
 export const get = (web: WebUI, target: string, headers: Record<string, string> = {}): Promise<Answer> => {
   const h = new Headers()
   let host = "127.0.0.1:2273"
@@ -138,11 +136,11 @@ export const get = (web: WebUI, target: string, headers: Record<string, string> 
 
 export const TEST_CSRF_SESSION = "test-session-0123456789abcdefghijklmnop"
 
-/** withCSRF: the session cookie and its token, as the page sends them. */
+/** The session cookie and its token, as the page sends them. */
 export const withCSRF = (u: UI, h: Headers, session: string = TEST_CSRF_SESSION) => {
   const cookie = h.get("Cookie")
   h.set("Cookie", (cookie === null ? "" : cookie + "; ") + `${CSRF_COOKIE}=${session}`)
-  h.set(CSRF_HEADER, u.csrfFor(session))
+  h.set(CSRF_HEADER, u.csrf.tokenFor(session))
 }
 
 /** An htmx form post from the app's own page, with a CSRF token unless csrf is false. */
@@ -167,7 +165,6 @@ export const post = (
   ).then(read)
 }
 
-/** Go's url.Values.Encode of the body, decoded back for comparison. */
 export const sameJSON = (a: unknown, b: unknown): boolean => JSON.stringify(sortKeys(a)) === JSON.stringify(sortKeys(b))
 
 const sortKeys = (v: unknown): unknown => {
@@ -181,7 +178,7 @@ const sortKeys = (v: unknown): unknown => {
   return v
 }
 
-/** A runtime that only answers what the Studio reads: its configuration (runtime.NewLLM without a backend). */
+/** A runtime that only answers what the Studio reads: its configuration. */
 export const llmView = (cfg: Config): LLMView => ({
   config: () => cfg,
   defaultModel: () => Effect.succeed({ modelId: "", preferred: "", reason: "" }),
@@ -197,14 +194,14 @@ export const llmView = (cfg: Config): LLMView => ({
   })
 })
 
-/** A configuration that selects models (store.Config with Selected and Active). */
+/** A configuration that selects models. */
 export const configWith = (selected: Record<string, Array<string>>, active: Record<string, string> = {}): Config => ({
   ...emptyConfig(),
   selected,
   active
 })
 
-/** installedRoot: a scratch root with the models' files at their expected sizes. */
+/** A scratch root with the models' files at their expected sizes. */
 export const installedRoot = (cat: Catalog, ...ids: Array<string>): string => {
   const root = tempDir()
   for (const id of ids) {
@@ -220,10 +217,10 @@ export const installedRoot = (cat: Catalog, ...ids: Array<string>): string => {
   return root
 }
 
-/** The page's main element (Go's mainRe). */
+/** The page's main element. */
 export const mainOf = (body: string): string => /<main id="main"[\s\S]*?<\/main>/.exec(body)?.[0] ?? ""
 
-/** A recording fake API (lab_test.go's fakeAPI). */
+/** A recording fake API. */
 export class FakeAPI {
   method = ""
   path = ""
@@ -244,7 +241,7 @@ export class FakeAPI {
   }
 }
 
-/** A request with any method, headers and body, as httptest.NewRequest makes it. */
+/** A request with any method, headers and body. */
 export const send = (
   web: WebUI,
   method: string,
@@ -277,7 +274,7 @@ export const upload = (web: WebUI, path: string, body: Uint8Array, ctype: string
   return send(web, "POST", path, h, body)
 }
 
-/** Go's multipart.Writer in a test: fields, then files. */
+/** A multipart body: fields, then files. */
 export const multipartForm = (
   fields: Array<[string, string]>,
   files: Array<[string, string, Uint8Array]> = []

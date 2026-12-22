@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** internal/install: byid_test.go, cache_lock_path_test.go, lock_test.go, plus currentHfToken. */
+/** Installing by id, the saved token, and the model and checksum locks. */
 import { describe, expect, test } from "bun:test"
 import { Duration, Effect, Fiber, Option } from "effect"
 import * as fs from "node:fs"
@@ -26,7 +26,7 @@ const openStore = async () => {
 // byId refuses an unknown id and an ineligible model in their own words, before anything is
 // downloaded, and never as an InstallFailed (which is for what model says). The eligibility
 // judgement is the caller's.
-test("TestByIDRefusesWhatIsNotThere", async () => {
+test("installing by id refuses unknown and ineligible models", async () => {
   const cat = Effect.runSync(loadLayers(""))
   const store = await openStore()
   let judged: Spec | undefined
@@ -52,7 +52,7 @@ test("TestByIDRefusesWhatIsNotThere", async () => {
   await result(store.close)
 })
 
-test("TestInstallFailedUnwraps", () => {
+test("install failed unwraps", () => {
   const inner = new HTTPStatusError({ code: 403, status: "Forbidden" })
   const err = new InstallFailed({ error: inner })
   expect(err.message).toBe("HTTP 403 Forbidden")
@@ -72,7 +72,7 @@ test("currentHfToken: the saved token, else the one it started with", async () =
 
 // The checksum cache's lock database is the file its directory names, whatever the root's path
 // holds: SQLite reads a "file:" name as a URI, and an unescaped "?" or "#" would put it elsewhere.
-describe("TestTheCacheLockIsWhereItsDirectoryIs", () => {
+describe("the checksum lock is in its directory whatever the path holds", () => {
   for (const name of ["plain", "a?b", "a#b", "a%41b"]) {
     test(name, async () => {
       const parent = tempDir()
@@ -111,8 +111,8 @@ test("the cache lock is exclusive and waits", async () => {
   expect(order).toEqual(["first in", "first out", "second"])
 })
 
-test("TestLockModel", async () => {
-  const key = "TestLockModel"
+test("the model lock is per model and released on interruption", async () => {
+  const key = "model-lock"
   await Effect.runPromise(
     Effect.gen(function* () {
       const held = yield* Effect.forkChild(withModelLock(key, Effect.never))

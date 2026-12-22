@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
  * The model sources (built-in and user catalog, imports) joined with this device's backend
- * selections (internal/library/library.go). Model management, the CLI, the admin API, the UI and
- * launch planning all read models through it.
+ * selections. Model management, the CLI, the admin API, the UI and launch planning all read models
+ * through it.
  */
 import { Data, Effect, Result } from "effect"
 import * as fs from "node:fs"
@@ -34,9 +34,10 @@ import {
 } from "../backends/host.ts"
 import { MODE_MANUAL, type Recommendation, recommend, resolve } from "../backends/routing.ts"
 import type { Catalog } from "../catalog/catalog.ts"
+import { ChangeLog } from "../shared/changeLog.ts"
 import type { Spec } from "../catalog/spec.ts"
 import { inspectVariantSync, type Inspection } from "../models/inspect.ts"
-import { fromSpec } from "../models/legacy.ts"
+import { fromSpec } from "../models/fromSpec.ts"
 import {
   decodeModel,
   hasTask,
@@ -50,7 +51,6 @@ import type { Root } from "../root/root.ts"
 import { FileSystemError } from "../safefile/safefile.ts"
 import { executable, hasPinnedRuntime, resolveBinary } from "../runtime/binaries.ts"
 import {
-  errorText,
   failure,
   LaunchError,
   ModelNotFoundError,
@@ -60,8 +60,9 @@ import {
 } from "../runtime/errors.ts"
 import type { Gate, GateAnswer, Target } from "../runtime/target.ts"
 import type { Store } from "../store/handle.ts"
-import { goQuote } from "../termsafe/termsafe.ts"
+import { quoted } from "../termsafe/termsafe.ts"
 import { Jobs } from "./jobs.ts"
+import { errorText } from "../shared/errors.ts"
 
 /** ErrNotFound: an unknown model id. */
 export class NotFoundError extends Data.TaggedError("NotFoundError")<{}> {
@@ -70,7 +71,7 @@ export class NotFoundError extends Data.TaggedError("NotFoundError")<{}> {
   }
 }
 
-/** A refused request, in Go's fmt.Errorf text. */
+/** A refused request. */
 export class LibraryError extends Data.TaggedError("LibraryError")<{ readonly message: string }> {}
 
 /** A model with where its files live. spec is undefined for imports. */
@@ -117,6 +118,8 @@ export class Library {
   /** The saved Hugging Face token. */
   hfToken: () => string = () => ""
   readonly jobs: Jobs
+  /** Where changes made through this library are recorded; the gateway and its pages share it. */
+  readonly changes = new ChangeLog()
   private stamp = "unset"
   private currentHost: Host
 
@@ -187,7 +190,7 @@ export class Library {
 
   /** Entries lists catalog models, then imports. */
   entries() {
-    // Refreshed each time the effect runs, not when it is built, as Go refreshes on every call.
+    // Refreshed each time the effect runs, not when it is built.
     return Effect.suspend(() => {
       this.refresh()
       const catalog = this.catalog.all().map((s) => this.catalogEntry(s))
@@ -237,10 +240,10 @@ export class Library {
       self.refresh()
       const e = yield* self.get(id)
       if (self.registry.get(backendId) === undefined) {
-        return yield* new LibraryError({ message: `backend ${goQuote(backendId)} is not registered` })
+        return yield* new LibraryError({ message: `backend ${quoted(backendId)} is not registered` })
       }
       if (variantId !== "" && variantById(e.model, variantId) === undefined) {
-        return yield* new LibraryError({ message: `model ${id} has no variant ${goQuote(variantId)}` })
+        return yield* new LibraryError({ message: `model ${id} has no variant ${quoted(variantId)}` })
       }
       yield* self.store.setBackendChoice(id, self.deviceId, backendId, variantId)
       return yield* self.selection(e)
@@ -268,10 +271,9 @@ export class Library {
   }
 
   /**
-   * AddDefinition stores a model definition exported elsewhere as an import here: only the
-   * definition, with its origin "import", so its files are downloaded separately and its backend is
-   * chosen automatically on this device. It gives back the model as stored, origin "import"
-   * (Go sets m.Origin on the caller's model, which `imports add-definition` then prints).
+   * Stores a model definition exported elsewhere as an import here: only the definition, with its
+   * origin "import", so its files are downloaded separately and its backend is chosen automatically
+   * on this device. Returns the model as stored.
    */
   addDefinition(m: Model): Effect.Effect<Model, Effect.Error<ReturnType<Store["saveImportedModel"]>>> {
     const stored: Model = { ...m, origin: "import" }

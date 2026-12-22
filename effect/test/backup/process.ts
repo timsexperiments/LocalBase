@@ -1,16 +1,16 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * The second process the backup tests need (Go re-runs its test binary for these: TestHelperCrashWriter,
- * TestHelperIdleStore, TestHelperTriesForTheLock, TestHelperKilledCommit). SQLite shares its locks within a
- * process, and POSIX ones belong to the process, so only another process shows what a restore meets.
+ * The second process the backup tests need. SQLite shares its locks within a process, and POSIX ones belong to
+ * the process, so only another process shows what a restore meets.
  *
- *   bun process.ts <action> <args…>
+ * bun process.ts <action> <args…>
  *
- * crash-writer <db> <unfinished> <statements>  commit statements (split on \x1f) and maybe start a large
- *                                              write, then be killed
+ * crash-writer <db> <unfinished> <statements>  commit statements (split on
+ * x1f) and maybe start a large
+ * write, then be killed
  * idle-store <db> <commands> <replies>         Store.open and read, then write as told, over two FIFOs,
- *                                              until the commands end
+ * until the commands end
  * try-lock <db>                                ask for the lock a restore takes, without waiting
  * kill-commit <file> <root> <step>             stage a restore and be killed at a step of its commit
  * open-root <dir>                              root.open, as every command does first
@@ -89,7 +89,7 @@ const main = async () => {
                 st.sql.unsafe("INSERT INTO written VALUES (?)", [value]).raw
               )
         )
-        say("wrote: " + (wrote._tag === "Success" ? "<nil>" : show(wrote.failure)))
+        say("wrote: " + (wrote._tag === "Success" ? "ok" : show(wrote.failure)))
       }
       await run(st.close)
       fs.closeSync(output)
@@ -102,7 +102,7 @@ const main = async () => {
         db.run("PRAGMA busy_timeout = 0")
         db.query("PRAGMA locking_mode=EXCLUSIVE").values()
         db.run("BEGIN EXCLUSIVE")
-        console.log("result: <nil>")
+        console.log("result: ok")
       } catch (e) {
         console.log("result: " + show(e))
       }
@@ -138,7 +138,7 @@ const main = async () => {
       for (let i = 0; ; i++) {
         await run(
           opened.success.sql.unsafe(
-            `INSERT OR REPLACE INTO go_settings (key, value, updated_at) VALUES ('test.counter', ?, 'x')`,
+            `INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES ('test.counter', ?, 'x')`,
             [String(i)]
           ).raw
         )
@@ -154,7 +154,7 @@ const main = async () => {
       fs.writeFileSync(trying, "")
       try {
         db.run("UPDATE api_keys SET name = 'written during the move'")
-        console.log("wrote: <nil>")
+        console.log("wrote: ok")
       } catch (e) {
         console.log("wrote: " + show(e))
       }

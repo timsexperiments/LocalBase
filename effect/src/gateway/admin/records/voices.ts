@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * Custom voice profiles (internal/gateway/admin/records/voices.go, the TS voice-http contract):
+ * Custom voice profiles:
  *
  *     GET    /_localbase/voices             models:read    list, limits, consent statement
  *     POST   /_localbase/voices             models:manage  multipart name, consent=true, audio (WAV)
@@ -18,7 +18,7 @@ import { HttpServerRequest, HttpServerResponse } from "effect/http"
 import * as fs from "node:fs"
 import { authenticated, can, ownerId } from "../../../auth/auth.ts"
 import { pathOf } from "../../browser/paths.ts"
-import { goQuote } from "../../../termsafe/termsafe.ts"
+import { quoted } from "../../../termsafe/termsafe.ts"
 import {
   CONSENT_STATEMENT,
   ID_PATTERN,
@@ -32,12 +32,13 @@ import {
   VoiceError
 } from "../../../voices/voices.ts"
 import * as ApiError from "../../httpx/errors.ts"
-import { utf8Text } from "../../httpx/gojson.ts"
+import { utf8Text } from "../../httpx/encode.ts"
 import { readBounded } from "../../httpx/json.ts"
 import { validJSON } from "../../httpx/management.ts"
 import { readMultipart } from "../../httpx/multipart.ts"
-import { error, fail, jsonMap } from "../respond.ts"
+import { error, fail } from "../respond.ts"
 import type { Options, Request, Response } from "./options.ts"
+import { errorText } from "../../../shared/errors.ts"
 
 /**
  * What a voice upload's form may add to the audio's own limit (MAX_UPLOAD_BYTES): the body is refused
@@ -77,9 +78,6 @@ export const voiceErrorResponse = (err: unknown): Response | undefined => {
 
 const notFound = () => error(404, "voice_not_found", "Voice not found.", undefined, NO_STORE)
 
-const errorText = (e: unknown): string =>
-  typeof e === "object" && e !== null && "message" in e && typeof e.message === "string" ? e.message : String(e)
-
 /** A change, by id only: display names can be personal names, and audio never leaves the store. */
 const logVoice = (action: string, v: Voice) =>
   Effect.logInfo("Custom voice " + action + ".").pipe(
@@ -93,7 +91,7 @@ const logVoice = (action: string, v: Voice) =>
     })
   )
 
-/** A decoded JSON value's type, as zod names it. */
+/** A decoded JSON value's type, for the validation message. */
 const jsonKindOf = (v: unknown): string => {
   if (v === null) return "null"
   if (Array.isArray(v)) return "array"
@@ -117,8 +115,7 @@ export const objectKeys = (text: string): Array<string> => {
     return []
   }
   if (typeof v !== "object" || v === null || Array.isArray(v)) return []
-  // JSON.parse keeps keys in insertion order, except that integer-like keys come first; read them
-  // from the text instead, as Go's token stream does.
+  // JSON.parse puts integer-like keys first, so the order is read from the text.
   const keys: Array<string> = []
   const seen = new Set<string>()
   let depth = 0
@@ -177,7 +174,7 @@ const parseRename = (): Effect.Effect<Result.Result<string, Response>, never, Re
     if (Result.isFailure(parsed)) return invalid(parsed.failure.message)
     const extra = objectKeys(text)
       .filter((k) => k !== "name")
-      .map(goQuote)
+      .map(quoted)
     if (extra.length === 0) return Result.succeed(raw)
     if (extra.length === 1) return invalid("Unrecognized key: " + (extra[0] ?? ""))
     return invalid("Unrecognized keys: " + extra.join(", "))
@@ -275,19 +272,19 @@ export const voicesAPI = (o: Options): Effect.Effect<Response, never, Request> =
         if (!canRead) return yield* forbidden
         const list = yield* Effect.result(store.list())
         if (list._tag === "Failure") return yield* failed(list.failure)
-        return jsonMap(
+        return ApiError.json(
           200,
           {
-            object: "list",
-            data: list.success.map(shown),
             canManage,
+            consentStatement: CONSENT_STATEMENT,
+            data: list.success.map(shown),
             limits: {
               maxSeconds: MAX_SECONDS,
               maxUploadBytes: MAX_UPLOAD_BYTES,
               maxVoices: LIMIT,
               minSeconds: MIN_SECONDS
             },
-            consentStatement: CONSENT_STATEMENT
+            object: "list"
           },
           NO_STORE
         )
@@ -348,7 +345,7 @@ export const voicesAPI = (o: Options): Effect.Effect<Response, never, Request> =
         const v = yield* Effect.result(store.remove(id))
         if (v._tag === "Failure") return yield* failed(v.failure)
         yield* logVoice("deleted", v.success)
-        return jsonMap(200, { id: v.success.id, object: "localbase.voice", deleted: true }, NO_STORE)
+        return ApiError.json(200, { deleted: true, id: v.success.id, object: "localbase.voice" }, NO_STORE)
       }
     }
     // Checked here, not by the route table's gate: the method allowed depends on the path below the route.

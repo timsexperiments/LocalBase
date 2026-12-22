@@ -1,14 +1,13 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * The managed macOS gateway's stderr goes to one private, size-bounded file (#357): launchd never
- * rotates job output (internal/obs/stderr.go).
+ * The managed macOS gateway's stderr goes to one private, size-bounded file: launchd never rotates
+ * job output.
  */
 import { Effect } from "effect"
 import * as fs from "node:fs"
 import { dirname, join } from "node:path"
 import { FileSystemError, isNotExist, openOwnedRegularScoped } from "../safefile/safefile.ts"
-import { goRename } from "./sink.ts"
 
 export const MAX_SERVICE_STDERR = 1 << 20
 
@@ -44,7 +43,7 @@ export const boundServiceStderr = Effect.fn("obs.boundServiceStderr")(function* 
   })
   const tmp = join(dirname(active), `.service-stderr.${crypto.randomUUID()}.tmp`)
   yield* sys(tmp, () => fs.writeFileSync(tmp, tail, { mode: 0o600 }))
-  yield* sys(archive, () => goRename(tmp, archive)).pipe(
+  yield* sys(archive, () => fs.renameSync(tmp, archive)).pipe(
     Effect.tapError(() => Effect.sync(() => fs.rmSync(tmp, { force: true })))
   )
   yield* sys(active, () => fs.ftruncateSync(fd, 0))

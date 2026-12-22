@@ -1,6 +1,5 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// internal/lease: operation_test.go, operation_busy_test.go, synced_write_test.go
 import { afterAll, describe, expect, test } from "bun:test"
 import { ConfigProvider, Effect, Fiber } from "effect"
 import * as fs from "node:fs"
@@ -79,7 +78,7 @@ describe("busy", () => {
 })
 
 describe("operation lease", () => {
-  // os.Stat failing with anything but ENOENT is not a lease mid-creation: the metadata is invalid.
+  // A stat failing with anything but ENOENT is not a lease mid-creation: the metadata is invalid.
   test("a lease path that is a plain file is invalid metadata, not busy", async () => {
     const dir = tempDir()
     const run = inRuntime(dir)
@@ -94,8 +93,8 @@ describe("operation lease", () => {
     expect(performance.now() - start).toBeLessThan(2500)
   })
 
-  // kill(2) takes a 32-bit pid_t: Go's int is cut to it, so a recorded pid of 2^31 asks about a
-  // process group that is not there, and 2^32 + pid asks about pid.
+  // kill(2) takes a 32-bit pid_t: a larger recorded pid is cut to it, so 2^31 asks about a process group that
+  // is not there, and 2^32 + pid asks about pid.
   test("presence cuts a pid to pid_t", () => {
     expect(L.presence(2 ** 31)).toBe(0)
     expect(L.presence(2 ** 32 + process.pid)).toBe(1)

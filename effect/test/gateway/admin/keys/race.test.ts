@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** internal/gateway/admin/keys/race_test.go */
+/** Concurrent changes to keys and access can't leave nobody able to manage them. */
 import { afterAll, describe, expect, test } from "bun:test"
 import { loadAccess } from "../../../../src/auth/access.ts"
 import { activeKey, loadGuard } from "../../../../src/auth/guard.ts"

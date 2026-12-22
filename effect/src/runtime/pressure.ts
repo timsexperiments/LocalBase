@@ -1,20 +1,16 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * Pressure-driven runtime stops (internal/runtime/pressure.go; TS MemoryPressureMonitor with
- * serve's applyElevatedMemoryPressure and reportMemoryPressureTransition). Host memory is sampled
- * every 2 s without overlapping samples. While the hysteresis state is constrained, every sample
- * stops the idle runtimes (requests in flight and queued work keep theirs); when nothing was idle
- * on a fresh constrained sample outside the reclaim grace, active video jobs fail. On entering
- * critical, video jobs fail, queued work is rejected and every runtime stops, active or not. Each
- * state change logs runtime.memory-pressure-changed.
+ * Stops runtimes under host memory pressure, sampled every 2 s without overlap. While constrained,
+ * idle runtimes stop (requests in flight and queued work keep theirs); if nothing was idle on a fresh
+ * sample outside the reclaim grace, video jobs fail. On critical, video jobs fail, queued work is
+ * rejected and every runtime stops.
  */
 import { Effect, Schedule, Semaphore } from "effect"
 import type { Controller, Transition } from "../memory/controller.ts"
 import { Group } from "../obs/handler.ts"
 import { memoryEmergency, type RuntimeFailure } from "./errors.ts"
 
-/** TS memoryPressurePollIntervalMs. */
 export const PRESSURE_POLL_INTERVAL_MS = 2000
 
 /** What the monitor acts on: the runtimes recovery knows (IdleRecovery). */
@@ -23,12 +19,12 @@ export interface PressureTarget {
   evictIdle(): Effect.Effect<number>
   /** Rejects queued work with reason and stops every runtime. */
   evictAll(reason: RuntimeFailure): Effect.Effect<void>
-  /** Whether a memory eviction happened within the settle timeout (TS isWithinReclaimGrace). */
+  /** Whether a memory eviction happened within the settle timeout. */
   withinReclaimGrace(): boolean
 }
 
 export class PressureMonitor {
-  /** Fails active video jobs (TS failActiveForMemoryPressure). */
+  /** Fails active video jobs. */
   failVideo: Effect.Effect<void> | undefined
   /** The last applied state. */
   private last = "healthy"

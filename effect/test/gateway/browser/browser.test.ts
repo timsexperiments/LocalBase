@@ -1,10 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * internal/gateway/browser's tests: local_test.go (through Access alone, with what they read inside
- * it), harness_test.go, admission_query_test.go, unload_query_test.go, usage_query_test.go and
- * run_events_test.go; and what Access answers itself on the paths those tests do not reach.
- */
+/** The browser layer on its own: sign-in, sign-out, local sessions and /app/api forwarding. */
 import { afterAll, describe, expect, test } from "bun:test"
 import { Effect, Logger } from "effect"
 import { PERMISSIONS, type Principal } from "../../../src/auth/auth.ts"
@@ -293,7 +289,6 @@ describe("without browser sign-in", () => {
     expect(session.resp.status).toBe(401)
     expect(session.body).toContain(`"code":"ui_access_denied"`)
     expect((await send(h, "GET", "/app/api/_localbase/models", "", { Accept: "text/html" })).resp.status).toBe(401)
-    expect((await send(h, "GET", "/github/callback", "", { Accept: "text/html" })).body).toBe("help local")
   })
 
   test("--no-auth: the UI acts with every permission", async () => {
@@ -328,23 +323,23 @@ describe("the local sessions API", () => {
       JSON.stringify({ action: "revoke", id: sessions[0]?.id }),
       {}
     )
-    expect([one.resp.status, one.body]).toEqual([200, `{"revoked":1}\n`])
+    expect([one.resp.status, one.body]).toEqual([200, `{"revoked":1}`])
     const again = await send(
       h,
       "POST",
       "/_localbase/sessions/local",
-      JSON.stringify({ Action: "revoke", ID: sessions[0]?.id }),
+      JSON.stringify({ action: "revoke", id: sessions[0]?.id }),
       {}
     )
-    expect(again.body).toBe(`{"revoked":0}\n`)
+    expect(again.body).toBe(`{"revoked":0}`)
     const all = await send(h, "POST", "/_localbase/sessions/local", `{"action":"revoke-all","other":1}`, {})
-    expect(all.body).toBe(`{"revoked":1}\n`)
+    expect(all.body).toBe(`{"revoked":1}`)
     for (const bad of [
       `{"action":"revoke"}`,
       `{"action":"revoke-all","id":"x"}`,
       `{"action":1}`,
       `{`,
-      // json.Unmarshal refuses a byte order mark.
+      // A byte order mark is not JSON.
       `\ufeff{"action":"revoke-all"}`,
       "x".repeat(1025)
     ]) {
@@ -412,7 +407,6 @@ describe("paths and queries", () => {
       "/app/login",
       "/app/login/once",
       "/oidc/callback",
-      "/github/callback",
       "/magic-link/callback",
       "/app/login/magic",
       "/app/logout",
@@ -425,7 +419,7 @@ describe("paths and queries", () => {
     for (const p of ["/app", "/app/apix", "/v1/models", "/app/session/x"]) expect(isUIAccessPath(p)).toBe(false)
   })
 
-  test("paths are unescaped as Go's URL.Path is", () => {
+  test("paths are unescaped", () => {
     expect(pathOf("/app/api/_localbase/models/a%2Fb%20c?x=1")).toBe("/app/api/_localbase/models/a/b c")
     expect(pathOf("/a%zz")).toBe("/a%zz")
   })

@@ -1,10 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * The TS logEventSchema (internal/obs/schema.go): the reader keeps exactly the lines TS keeps, so
- * `logs` and diagnostics see the same events from any build.
- *
- * Values are checked as Go's json.Unmarshal reads them: a null where a string is wanted reads as "".
+ * The schema of a stored event: `logs` and diagnostics keep exactly the lines that match it.
  */
 import {
   API_ROUTES,
@@ -19,6 +16,7 @@ import {
   RUNTIMES,
   UI_ROUTES
 } from "./event.ts"
+import { isObject } from "../shared/guards.ts"
 
 const uuidRe =
   /^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$/
@@ -28,7 +26,7 @@ const componentRe = /^[a-z][a-z0-9-]*$/
 const attrNameRe = /^[a-z][a-z0-9_.-]*$/
 const traceIdRe = /^[0-9a-f]{32}$/
 const spanIdRe = /^[0-9a-f]{16}$/
-export const eventNameRe = /^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$/
+const eventNameRe = /^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$/
 const SEVERITIES = ["debug", "info", "warn", "error"]
 const HTTP_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"]
 const GATEWAY_PATHS: ReadonlyArray<string> = [
@@ -40,8 +38,6 @@ const GATEWAY_PATHS: ReadonlyArray<string> = [
 
 type Obj = Record<string, unknown>
 
-const isObject = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v)
-
 /** An object with no keys outside allowed. */
 const strict = (v: unknown, ...allowed: Array<string>): Obj | undefined => {
   if (!isObject(v)) return undefined
@@ -49,11 +45,9 @@ const strict = (v: unknown, ...allowed: Array<string>): Obj | undefined => {
   return v
 }
 
-/** A string (or null, read as "") whose UTF-16 length is within bounds. */
+/** A string whose UTF-16 length is within bounds. */
 const str = (v: unknown, lo: number, hi: number): string | undefined => {
-  const s = v === null ? "" : typeof v === "string" ? v : undefined
-  if (s === undefined || s.length < lo || s.length > hi) return undefined
-  return s
+  return typeof v === "string" && v.length >= lo && v.length <= hi ? v : undefined
 }
 
 const num = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) ? v : undefined)

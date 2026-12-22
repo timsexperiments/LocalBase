@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** internal/audit's tests: audit_test.go, events_test.go, sessions_test.go, shared_lines_golden_test.go, temporary_key_test.go. */
-import { afterAll, describe, expect, test } from "bun:test"
+/** Audit records, the unended session count and temporary keys. */
+import { afterAll, expect, test } from "bun:test"
 import { ConfigProvider, Effect } from "effect"
 import * as fs from "node:fs"
 import { tmpdir } from "node:os"
@@ -14,7 +14,6 @@ import { Sink } from "../../src/obs/sink.ts"
 import * as R from "../../src/root/root.ts"
 import { listAPIKeys } from "../../src/store/keys.ts"
 import * as Store from "../../src/store/store.ts"
-import { REPO } from "../fixture.ts"
 
 const dirs: Array<string> = []
 afterAll(() => {
@@ -87,157 +86,150 @@ const lineOf = async (write: (l: Log) => Effect.Effect<void>) => {
   return got.join("\n")
 }
 
-// Each constructor writes exactly the line its call site wrote by hand before it existed.
-describe("each event writes the line its call wrote", () => {
-  const cases: ReadonlyArray<readonly [string, (l: Log) => Effect.Effect<void>, (l: Log) => Effect.Effect<void>]> = [
+type Case = readonly [string, (l: Log) => Effect.Effect<void>, string, ReadonlyArray<readonly [string, unknown]>]
+
+const events: ReadonlyArray<Case> = [
+  [
+    "LocalLinkIssued",
+    (l: Log) => l.localLinkIssued("a1b2c3d4", true),
+    "Local sign-in link issued.",
     [
-      "LocalLinkIssued",
-      (l) =>
-        l.record(
-          "Local sign-in link issued.",
-          ["event", "audit.local-login-issued"],
-          ["link_id", "a1b2c3d4"],
-          ["actor_kind", "cli"],
-          ["forced", true]
-        ),
-      (l) => l.localLinkIssued("a1b2c3d4", true)
-    ],
+      ["event", "audit.local-login-issued"],
+      ["link_id", "a1b2c3d4"],
+      ["actor_kind", "cli"],
+      ["forced", true]
+    ]
+  ],
+  [
+    "LocalSessionsRevoked",
+    (l: Log) => l.localSessionsRevoked(3),
+    "Local sessions revoked.",
     [
-      "LocalSessionsRevoked",
-      (l) =>
-        l.record(
-          "Local sessions revoked.",
-          ["event", "audit.local-sessions-revoked"],
-          ["actor_kind", "cli"],
-          ["actor_id", ""],
-          ["count", 3]
-        ),
-      (l) => l.localSessionsRevoked(3)
-    ],
+      ["event", "audit.local-sessions-revoked"],
+      ["actor_kind", "cli"],
+      ["actor_id", ""],
+      ["count", 3]
+    ]
+  ],
+  [
+    "LocalSessionRevoked",
+    (l: Log) => l.localSessionRevoked("sess_1"),
+    "Local sessions revoked.",
     [
-      "LocalSessionRevoked",
-      (l) =>
-        l.record(
-          "Local sessions revoked.",
-          ["event", "audit.local-sessions-revoked"],
-          ["actor_kind", "cli"],
-          ["actor_id", ""],
-          ["session_id", "sess_1"],
-          ["count", 1]
-        ),
-      (l) => l.localSessionRevoked("sess_1")
-    ],
+      ["event", "audit.local-sessions-revoked"],
+      ["actor_kind", "cli"],
+      ["actor_id", ""],
+      ["session_id", "sess_1"],
+      ["count", 1]
+    ]
+  ],
+  [
+    "SessionsRevoked",
+    (l: Log) => l.sessionsRevoked(5),
+    "All sessions revoked.",
     [
-      "SessionsRevoked",
-      (l) =>
-        l.record("All sessions revoked.", ["event", "audit.sessions-revoked"], ["actor_kind", "cli"], ["count", 5]),
-      (l) => l.sessionsRevoked(5)
-    ],
+      ["event", "audit.sessions-revoked"],
+      ["actor_kind", "cli"],
+      ["count", 5]
+    ]
+  ],
+  [
+    "BackendChanged",
+    (l: Log) => l.backendChanged("set", "m.1", "b.1"),
+    "Administration change.",
     [
-      "BackendChanged",
-      (l) =>
-        l.record(
-          "Administration change.",
-          ["event", "audit.model-backend-changed"],
-          ["action", "set"],
-          ["actor_kind", "cli"],
-          ["actor_id", ""],
-          ["target_kind", "model"],
-          ["target_id", "m.1"],
-          ["backend_id", "b.1"]
-        ),
-      (l) => l.backendChanged("set", "m.1", "b.1")
-    ],
+      ["event", "audit.model-backend-changed"],
+      ["action", "set"],
+      ["actor_kind", "cli"],
+      ["actor_id", ""],
+      ["target_kind", "model"],
+      ["target_id", "m.1"],
+      ["backend_id", "b.1"]
+    ]
+  ],
+  [
+    "BackendChanged reset",
+    (l: Log) => l.backendChanged("reset", "m.1", ""),
+    "Administration change.",
     [
-      "BackendChanged reset",
-      (l) =>
-        l.record(
-          "Administration change.",
-          ["event", "audit.model-backend-changed"],
-          ["action", "reset"],
-          ["actor_kind", "cli"],
-          ["actor_id", ""],
-          ["target_kind", "model"],
-          ["target_id", "m.1"],
-          ["backend_id", ""]
-        ),
-      (l) => l.backendChanged("reset", "m.1", "")
-    ],
+      ["event", "audit.model-backend-changed"],
+      ["action", "reset"],
+      ["actor_kind", "cli"],
+      ["actor_id", ""],
+      ["target_kind", "model"],
+      ["target_id", "m.1"],
+      ["backend_id", ""]
+    ]
+  ],
+  [
+    "BackendRegistered",
+    (l: Log) => l.backendRegistered("b.1"),
+    "Administration change.",
     [
-      "BackendRegistered",
-      (l) =>
-        l.record(
-          "Administration change.",
-          ["event", "audit.backend-registered"],
-          ["action", "add"],
-          ["actor_kind", "cli"],
-          ["target_kind", "backend"],
-          ["target_id", "b.1"],
-          ["backend_id", "b.1"]
-        ),
-      (l) => l.backendRegistered("b.1")
-    ],
+      ["event", "audit.backend-registered"],
+      ["action", "add"],
+      ["actor_kind", "cli"],
+      ["target_kind", "backend"],
+      ["target_id", "b.1"],
+      ["backend_id", "b.1"]
+    ]
+  ],
+  [
+    "BackendRemoved",
+    (l: Log) => l.backendRemoved("b.1"),
+    "Administration change.",
     [
-      "BackendRemoved",
-      (l) =>
-        l.record(
-          "Administration change.",
-          ["event", "audit.backend-removed"],
-          ["action", "remove"],
-          ["actor_kind", "cli"],
-          ["target_kind", "backend"],
-          ["target_id", "b.1"],
-          ["backend_id", "b.1"]
-        ),
-      (l) => l.backendRemoved("b.1")
-    ],
+      ["event", "audit.backend-removed"],
+      ["action", "remove"],
+      ["actor_kind", "cli"],
+      ["target_kind", "backend"],
+      ["target_id", "b.1"],
+      ["backend_id", "b.1"]
+    ]
+  ],
+  [
+    "BackupCreated",
+    (l: Log) => l.backupCreated(true, 12345),
+    "backup.created",
     [
-      "BackupCreated",
-      (l) =>
-        l.record(
-          "backup.created",
-          ["event", "backup.created"],
-          ["category", "audit"],
-          ["component", "backup"],
-          ["secretsIncluded", true],
-          ["bytes", 12345]
-        ),
-      (l) => l.backupCreated(true, 12345)
-    ],
+      ["event", "backup.created"],
+      ["category", "audit"],
+      ["component", "backup"],
+      ["secretsIncluded", true],
+      ["bytes", 12345]
+    ]
+  ],
+  [
+    "BackupRestored",
+    (l: Log) =>
+      l.backupRestored({
+        secretsIncluded: false,
+        revocationsKept: 2,
+        keysKept: 3,
+        keysLeftOut: 1,
+        keysHeldBack: 4,
+        keysBroughtBack: ["key_a", "key_b"]
+      }),
+    "backup.restored",
     [
-      "BackupRestored",
-      (l) =>
-        l.record(
-          "backup.restored",
-          ["event", "backup.restored"],
-          ["category", "audit"],
-          ["component", "backup"],
-          ["secretsIncluded", false],
-          ["revocationsKept", 2],
-          ["keysKept", 3],
-          ["keysLeftOut", 1],
-          ["keysHeldBack", 4],
-          ["keysBroughtBack", "key_a,key_b"]
-        ),
-      (l) =>
-        l.backupRestored({
-          secretsIncluded: false,
-          revocationsKept: 2,
-          keysKept: 3,
-          keysLeftOut: 1,
-          keysHeldBack: 4,
-          keysBroughtBack: ["key_a", "key_b"]
-        })
+      ["event", "backup.restored"],
+      ["category", "audit"],
+      ["component", "backup"],
+      ["secretsIncluded", false],
+      ["revocationsKept", 2],
+      ["keysKept", 3],
+      ["keysLeftOut", 1],
+      ["keysHeldBack", 4],
+      ["keysBroughtBack", "key_a,key_b"]
     ]
   ]
-  for (const [name, was, now] of cases) {
-    test(name, async () => {
-      expect(await lineOf(now)).toBe(await lineOf(was))
-    })
-  }
+]
+
+test.each(events)("%s writes its message and attributes", async (_, write, message, attrs) => {
+  expect(await lineOf(write)).toBe(await lineOf((l) => l.record(message, ...attrs)))
 })
 
-// The command line's lines for the two events the gateway writes too, against Go's golden file.
+// The command line's lines for the events the gateway writes too.
 test("the command line's shared audit lines", async () => {
   const r = await newRoot()
   const l = new Log(r, discard)
@@ -263,7 +255,7 @@ test("the command line's shared audit lines", async () => {
     )
     out += JSON.stringify(sorted) + "\n"
   }
-  const want = fs.readFileSync(join(REPO, "internal/audit/testdata/shared_audit_lines.golden"), "utf8")
+  const want = fs.readFileSync(join(import.meta.dir, "testdata/audit_lines.golden"), "utf8")
   expect(out).toBe(want)
 })
 

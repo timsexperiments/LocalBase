@@ -1,6 +1,5 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** internal/auth/cloudflare_char_test.go: Cloudflare Access, with a fake key set. */
 import { describe, expect, test } from "bun:test"
 import { Browser, browserOwnerId, SESSION_COOKIE } from "../../src/auth/browser.ts"
 import { binding } from "../../src/auth/policy.ts"

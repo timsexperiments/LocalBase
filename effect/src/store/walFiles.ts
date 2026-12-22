@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * The files beside a database (internal/store/wal_files.go): whose -wal sits beside it, its token, and
+ * The files beside a database: whose -wal sits beside it, its token, and
  * the private copies a read-only open reads when the root's own files can't be read as they are.
  */
 import { tmpdir } from "node:os"
@@ -11,6 +11,7 @@ import { Config, Effect } from "effect"
 import type { SqlClient } from "effect/sql"
 import { randomBytes } from "node:crypto"
 import * as fs from "node:fs"
+import { writePrivateAtomicSync } from "../safefile/safefile.ts"
 import { basename, dirname, isAbsolute, join } from "node:path"
 import { canonical, clean, hash } from "../root/canonical.ts"
 import { inUse } from "../root/lock.ts"
@@ -35,23 +36,6 @@ const exists = (p: string): boolean => {
     return false
   }
 }
-
-/**
- * Removes the record of whose -wal sits beside the database at path. An older version of LocalBase
- * doesn't keep that record, so after one has run, a -wal it left in a crash is its own but doesn't
- * match: removing the record is what lets it open, as the refusal says. A rollback does this.
- */
-export const forgetWALOwner = (path: string): Effect.Effect<void, StoreError> =>
-  Effect.try({
-    try: () => {
-      try {
-        fs.unlinkSync(path + OWNER_SUFFIX)
-      } catch (e) {
-        if (errnoOf(e) !== "ENOENT") throw e
-      }
-    },
-    catch: (cause) => new StoreError({ message: cause instanceof Error ? cause.message : String(cause), cause })
-  })
 
 /** Byte 18 of a database, its write version, when it is in write-ahead logging. */
 const WAL_HEADER_MODE = 2
@@ -119,20 +103,10 @@ export const writeOwner = (path: string, o: OwnerRecord): void => {
   } catch {
     // write it
   }
-  const tmp = owner + ".tmp"
   try {
-    fs.writeFileSync(tmp, ownerText(o), { mode: 0o600 })
+    writePrivateAtomicSync(owner, ownerText(o))
   } catch {
-    return
-  }
-  try {
-    fs.renameSync(tmp, owner)
-  } catch {
-    try {
-      fs.unlinkSync(tmp)
-    } catch {
-      // it stays unable to tell, as in claimWAL
-    }
+    // it stays unable to tell, as in claimWAL
   }
 }
 
@@ -153,7 +127,7 @@ export const markCleanStop = (path: string): void => {
 
 /**
  * Writes a random token, unless another process got there first, and checkpoints so that it reaches
- * the main file's header. On a connection of its own, as Go's setToken takes one from the pool.
+ * the main file's header.
  */
 export const setToken = (sql: SqlClient.SqlClient) =>
   Effect.scoped(
@@ -204,7 +178,7 @@ export const claimWAL = (sql: SqlClient.SqlClient, path: string): Effect.Effect<
     writeOwner(path, { token, wal: walID })
   })
 
-/** The refusal of a -wal that may not be this database's: the operator-approved text. */
+/** The refusal of a -wal that may not be this database's. */
 export const walRefusal = (path: string): WALRefusedError => {
   const wal = path + "-wal"
   const owner = path + OWNER_SUFFIX
@@ -279,7 +253,7 @@ export const STAGE_LOCK_NAME = ".owner"
 
 const env = (name: string): Effect.Effect<string> => Config.String(name).pipe(Effect.orElseSucceed(() => ""))
 
-/** os.UserCacheDir: the user's cache folder, or undefined where there is none. */
+/** The user's cache folder, or undefined where there is none. */
 const userCacheDir: Effect.Effect<string | undefined> = Effect.gen(function* () {
   if (process.platform === "win32") return process.env.LOCALAPPDATA || undefined
   if (process.platform === "darwin") {
@@ -292,7 +266,6 @@ const userCacheDir: Effect.Effect<string | undefined> = Effect.gen(function* () 
   return home === "" ? undefined : join(home, ".cache")
 })
 
-/** os.TempDir: $TMPDIR, or /tmp. */
 const tempDir: Effect.Effect<string> = Effect.map(env("TMPDIR"), (t) =>
   process.platform === "win32" ? tmpdir() : t === "" ? "/tmp" : t
 )
@@ -456,7 +429,7 @@ export const sweepStages = (parent: string, now: number): void => {
   }
 }
 
-/** Go's os.MkdirTemp: a new private folder named prefix and random digits. */
+/** A new private folder named prefix and random digits. */
 const makeTempDir = (parent: string, prefix: string): string => {
   for (;;) {
     const p = join(parent, prefix + String(randomBytes(4).readUInt32BE(0)))
@@ -485,12 +458,12 @@ const copyPrivate = (from: string, to: string): void =>
     }
   })
 
-/** Go's `_ = os.RemoveAll(path)`: removes what it can, and a failure is ignored. */
+/** Removes what it can, ignoring failures. */
 const removeAll = (path: string): void => {
   try {
     fs.rmSync(path, { recursive: true, force: true })
   } catch {
-    // as Go: what can't be removed stays, and nothing waits on it
+    // nothing waits on what stays
   }
 }
 
@@ -570,7 +543,7 @@ export const readablePath = (
 }
 
 /**
- * ReadablePath: the file a read of this database should open, by the same rule as openReadOnly, for a
+ * The file a read of this database should open, by the same rule as openReadOnly, for a
  * command that reads it several times. done removes any copy.
  */
 export const readablePathFor = (path: string) =>
@@ -580,7 +553,7 @@ export const readablePathFor = (path: string) =>
     return { read, done: () => removeStage(stage) }
   })
 
-/** PrivateCopy: a copy of this database and its -wal to read. done removes it. */
+/** A copy of this database and its -wal to read. done removes it. */
 export const privateCopyFor = (path: string) =>
   Effect.map(privateCopy(path, toStderr), ({ stage, read }) => ({ read, done: () => removeStage(stage) }))
 

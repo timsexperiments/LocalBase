@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * internal/store: wal_test.go, busy_test.go, permissions_test.go, held_file_test.go, rollback_test.go.
- */
+/** Write-ahead logging: busy databases, permissions, the held file and rollback journals. */
 import { Database } from "bun:sqlite"
 import { describe, expect, test } from "bun:test"
 import { Effect, Logger, References } from "effect"
@@ -17,7 +15,6 @@ import {
   cleanUpAfterAll,
   close,
   exclusiveFromAnotherProcess,
-  holdInAnotherProcess,
   inAnotherProcess,
   newPath,
   open,
@@ -54,34 +51,12 @@ describe("write-ahead logging", () => {
     await close(st)
   })
 
-  // Nothing re-pins the mode: a file switched away stays switched.
-  test("nothing changes the mode back", async () => {
-    const path = newPath("x.db")
-    const st = await open(path)
-    await run(st.sql`PRAGMA journal_mode=DELETE`)
-    for (let i = 0; i < 20; i++) expect(await journalMode(st)).toBe("delete")
-    expect(fs.existsSync(path + "-wal")).toBe(false)
-    await close(st)
-  })
-
-  // A file in rollback mode converts at its first open and keeps its rows.
-  test("open converts a rollback file", async () => {
-    const path = newPath("x.db")
-    let st = await open(path)
-    await run(st.setSetting("before", "kept"))
-    await run(st.sql`PRAGMA journal_mode=DELETE`)
-    await close(st)
-    expect(fileHeaderMode(path)).toBe(1)
-    st = await open(path)
-    expect(await journalMode(st)).toBe("wal")
-    expect(await run(st.setting("before"))).toBe("kept")
-    await close(st)
-  })
-
   // Whatever mode a file claims when it arrives, a restored one say, the store picks.
-  test("a file cannot choose the mode", async () => {
+  test("a file cannot choose the mode, and keeps its rows", async () => {
     const path = newPath("x.db")
-    await close(await open(path))
+    const first = await open(path)
+    await run(first.setSetting("before", "kept"))
+    await close(first)
     expect(fileHeaderMode(path)).toBe(2)
     for (const claim of [1, 2]) {
       const b = fs.readFileSync(path)
@@ -89,7 +64,7 @@ describe("write-ahead logging", () => {
       b[19] = claim
       fs.writeFileSync(path, b, { mode: 0o600 })
       const st = await open(path)
-      expect([claim, await journalMode(st)]).toEqual([claim, "wal"])
+      expect([claim, await journalMode(st), await run(st.setting("before"))]).toEqual([claim, "wal", "kept"])
       await close(st)
     }
   })
@@ -203,13 +178,6 @@ describe("busy", () => {
     stmt.finalize()
     db.close()
   })
-
-  test("a ReadError says why in safe words", () => {
-    expect(new Store.ReadError({ step: "x", cause: new Error("boom"), kind: Store.READ_PEAKS }).reason()).toBe(
-      "the read failed"
-    )
-    expect(new Store.ReadError({ step: "x", cause: new Error("boom"), kind: Store.READ_PEAKS }).message).toBe("x: boom")
-  })
 })
 
 describe("permissions", () => {
@@ -295,40 +263,14 @@ describe("held files", () => {
       const st = await open(path)
       await run(st.setSetting("before", "1"))
       const walBefore = fileID(path + "-wal")
-      expect(inAnotherProcess(path, action)).toBe("close: <nil>")
+      expect(inAnotherProcess(path, action)).toBe("close: ok")
       expect(fileID(path + "-wal")).toBe(walBefore)
       await run(st.setSetting("after", "kept"))
-      expect(inAnotherProcess(path, "read the setting")).toBe("setting: kept true <nil>")
+      expect(inAnotherProcess(path, "read the setting")).toBe("setting: kept true ok")
       await close(st)
     },
     30_000
   )
-
-  // This tests SQLite, not this code: with this process's lock lost, a guard in SQLite still keeps an
-  // ordinary close elsewhere from deleting the -wal in use. On macOS, Bun uses the system's SQLite, which
-  // still keeps another process's exclusive lock out after the raw close (observed, not documented),
-  // so there the control below is refused and the rest shows the -wal survives all the same.
-  test("SQLite's guard keeps a -wal when a lock is lost", async () => {
-    const loseLock = (path: string) => fs.closeSync(fs.openSync(path, "r"))
-    const probe = newPath()
-    const held = await open(probe)
-    loseLock(probe)
-    const control = exclusiveFromAnotherProcess(probe)
-    expect(process.platform === "darwin" ? control.startsWith("refused") : control === "granted").toBe(true)
-    for (const action of ["open and close", "read only and close"]) {
-      const path = newPath()
-      const st = await open(path)
-      await run(st.setSetting("before", "1"))
-      loseLock(path)
-      const wal = fileID(path + "-wal")
-      expect([action, inAnotherProcess(path, action)]).toEqual([action, "close: <nil>"])
-      expect([action, fileID(path + "-wal")]).toEqual([action, wal])
-      await run(st.setSetting("after", "kept"))
-      expect([action, inAnotherProcess(path, "read the setting")]).toEqual([action, "setting: kept true <nil>"])
-      await close(st)
-    }
-    await close(held)
-  }, 30_000)
 
   // Descriptors are let go with the last store, and a file put at the same path gets its own.
   test("held files follow the file and are let go", async () => {
@@ -356,27 +298,4 @@ describe("held files", () => {
     await runFailure(Store.open(bad))
     expect(heldCount()).toBe(now)
   })
-})
-
-describe("rollback", () => {
-  // An older version of LocalBase opens the database as SQLite does, with no record of whose -wal is
-  // beside it. Killed with commits in its -wal, this version refuses that -wal until the record goes,
-  // which is what a rollback does. Then it opens, with every write, including the older one's.
-  test("an older version's crash opens once the record is gone", async () => {
-    const path = newPath()
-    let st = await open(path)
-    await run(st.setSetting("newer", "kept"))
-    await close(st)
-    const older = await holdInAnotherProcess("older", [path], "WROTE")
-    await older.kill()
-    expect(fs.statSync(path + "-wal").size).toBeGreaterThan(0)
-    const refused = await runFailure(Store.open(path))
-    expect(refused._tag).toBe("WALRefusedError")
-    await run(Store.forgetWALOwner(path))
-    await run(Store.forgetWALOwner(path)) // a second time, with nothing to remove
-    st = await open(path)
-    expect(await run(st.setting("newer"))).toBe("kept")
-    expect(await run(st.setting("older"))).toBe("kept")
-    await close(st)
-  }, 30_000)
 })

@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** `upgrade`, `upgrade rollback` and `upgrade check-updates` (cmd/localbase/upgrade.go). */
+/** `upgrade`, `upgrade rollback` and `upgrade check-updates`. */
 import { Context, Effect, Result } from "effect"
 import { existsSync, realpathSync } from "node:fs"
 import { dirname } from "node:path"
@@ -12,14 +12,12 @@ import { backendPorts, portListening } from "../runtime/ports.ts"
 import { Manager, waitStopped } from "../service/manager.ts"
 import { installedInvocation } from "../service/service.ts"
 import { verifiedOwnerState } from "../service/status.ts"
-import { forgetWALOwner } from "../store/walFiles.ts"
-import { goQuote, printableASCII } from "../termsafe/termsafe.ts"
+import { quoted, printableASCII } from "../termsafe/termsafe.ts"
 import { Checker } from "../upgrade/check.ts"
 import {
   applyOutcome,
   checkReplaceable,
   classifyGateway,
-  GATEWAY_MANAGED,
   type GatewayFacts,
   readActivity,
   versionForAudit,
@@ -50,6 +48,7 @@ import { type Env, openEnv, storeOf } from "./env.ts"
 import { commandError } from "./errors.ts"
 import { readLine, stdinIsTerminal } from "./prompt.ts"
 import { writeThroughGateway } from "./usage.ts"
+import { errorText } from "../shared/errors.ts"
 
 /** The longest --wait, in seconds. */
 export const UPGRADE_MAX_WAIT = 600
@@ -58,12 +57,12 @@ export const UPGRADE_NEEDS_BYTES = 512 << 20
 /** How long a restarted gateway gets to answer ready. */
 export const UPGRADE_READY_WAIT_MS = 90_000
 
-/** A shorter wait for a restarted gateway (Go's env.readyWait, set by tests); 0 is the default. */
+/** A shorter wait for a restarted gateway, for tests; 0 is the default. */
 export const ReadyWait: Context.Reference<number> = Context.Reference<number>("localbase/cmd/ReadyWait", {
   defaultValue: () => 0
 })
 
-/** UPGRADE_READY_WAIT_MS, or the shorter wait a test set (Go's readyWaitLimit). */
+/** UPGRADE_READY_WAIT_MS, or the shorter wait a test set. */
 export const readyWaitLimit: Effect.Effect<number> = Effect.map(ReadyWait, (w) => (w > 0 ? w : UPGRADE_READY_WAIT_MS))
 
 const runUpgradeCheck = (c: Ctx) =>
@@ -80,7 +79,7 @@ const runUpgradeCheck = (c: Ctx) =>
     data["newer"] = cmp.newer
     data["known"] = cmp.known
     if (!cmp.known) {
-      c.info`Current version: ${Version}. GitHub's answer (${goQuote(l.tag)}) is not a LocalBase release, so there is nothing to compare.`
+      c.info`Current version: ${Version}. GitHub's answer (${quoted(l.tag)}) is not a LocalBase release, so there is nothing to compare.`
     } else if (cmp.newer) {
       c.info`A newer version is available: ${l.tag} (this is ${Version}).`
       c.info`Release notes: ${printableASCII(l.url)}`
@@ -91,7 +90,7 @@ const runUpgradeCheck = (c: Ctx) =>
     return data
   })
 
-/** The installed binary, symlinks resolved (Go's os.Executable and EvalSymlinks). */
+/** The installed binary, symlinks resolved. */
 export const upgradeBinaryPath = Effect.try({
   try: () => realpathSync(process.execPath),
   catch: (e) => commandError(e instanceof Error ? e.message : String(e))
@@ -113,15 +112,13 @@ export const idleWaitBase = (e: Env) =>
     return healthURL(owner).replace(/\/health$/, "")
   })
 
-const errText = (e: unknown) => (e instanceof Error ? e.message : String(e))
-
 /** Asks the running gateway how busy it is, with the key it is given. */
 export const gatewayActivity = (base: string, raw: string) =>
   Effect.tryPromise({
     // The key goes to the gateway alone: no proxy, no redirect.
     try: (signal) =>
       makeFetch(5000)(base + "/_localbase/host", { headers: { Authorization: "Bearer " + raw }, signal }),
-    catch: (e) => commandError(errText(e))
+    catch: (e) => commandError(errorText(e))
   }).pipe(
     Effect.flatMap((res) => Effect.promise(() => readActivity(res))),
     Effect.flatMap((a) => (a instanceof UpgradeError ? Effect.fail(a) : Effect.succeed(a)))
@@ -144,7 +141,7 @@ export const waitGatewayIdle = (
     )
     if (Result.isFailure(made)) {
       return yield* commandError(
-        `Could not ask the gateway how busy it is: ${errText(made.failure)}. Nothing was changed. --force goes ahead anyway.`
+        `Could not ask the gateway how busy it is: ${errorText(made.failure)}. Nothing was changed. --force goes ahead anyway.`
       )
     }
     const { key: k, raw, end } = made.success
@@ -173,7 +170,7 @@ export const runSelf = (binary: string, rootDir: string, ...args: Array<string>)
       ])
       return { text: (out + err).trim(), code }
     },
-    catch: (e) => commandError(`${args.join(" ")}: ${errText(e)}: `)
+    catch: (e) => commandError(`${args.join(" ")}: ${errorText(e)}: `)
   }).pipe(
     Effect.flatMap(({ text, code }) => {
       if (code === 0) return Effect.void
@@ -183,10 +180,7 @@ export const runSelf = (binary: string, rootDir: string, ...args: Array<string>)
     })
   )
 
-/**
- * Stops and restarts through the service manager. Stopping is confirmed, because the sweep of §29
- * cannot cover this: a backend from before that version has no record for it.
- */
+/** Stops and restarts through the service manager, confirming the backends' ports are free. */
 export const managedOps = (c: Ctx, e: Env, binary: string, args: ReadonlyArray<string>) =>
   Effect.map(Manager.make, (svc): Ops => ({
     stop: Effect.gen(function* () {
@@ -205,7 +199,7 @@ export const managedOps = (c: Ctx, e: Env, binary: string, args: ReadonlyArray<s
       // roll back.
       const ready = yield* Effect.result(svc.waitReady(e.root, yield* readyWaitLimit))
       if (Result.isFailure(ready)) {
-        return yield* commandError(`the gateway did not become ready: ${errText(ready.failure)}`)
+        return yield* commandError(`the gateway did not become ready: ${errorText(ready.failure)}`)
       }
     }),
     smoke: Effect.gen(function* () {
@@ -273,7 +267,7 @@ const runUpgradeInstall = (c: Ctx, e: Env) =>
     const src = yield* defaultSource
     let tag = c.string("version")
     if (tag === "") tag = (yield* latest(src, "")).tag
-    if (!compare("0.0.0", tag).known) return yield* inputf(`version: ${goQuote(tag)} is not a release, such as v1.2.3`)
+    if (!compare("0.0.0", tag).known) return yield* inputf(`version: ${quoted(tag)} is not a release, such as v1.2.3`)
     const target = tag.replace(/^v/, "")
     const data: Record<string, unknown> = { current: Version, target }
     const { proceed, kind } = decideVersion(Version, target, c.bool("allow-downgrade"))
@@ -295,7 +289,7 @@ const runUpgradeInstall = (c: Ctx, e: Env) =>
     }
 
     // Busy, or not. --force skips asking.
-    if (state === GATEWAY_MANAGED && !c.bool("force")) {
+    if (state === "managed" && !c.bool("force")) {
       const base = yield* idleWaitBase(e)
       yield* waitGatewayIdle(c, e, base, (wait ?? 0) * 1000)
     }
@@ -308,7 +302,7 @@ const runUpgradeInstall = (c: Ctx, e: Env) =>
         Effect.gen(function* () {
           data["signedBy"] = cand.keyId
           let plan = `This replaces ${binary} (${Version} to ${target}) and keeps the old one for rollback.`
-          if (state === GATEWAY_MANAGED) {
+          if (state === "managed") {
             plan += " It stops the gateway, restarts it through the service manager, and runs smoke."
           }
           c.info`${plan}`
@@ -321,7 +315,7 @@ const runUpgradeInstall = (c: Ctx, e: Env) =>
             const a = line.trim().toLowerCase()
             if (a !== "y" && a !== "yes") return yield* commandError("Stopped. Nothing was changed.")
           }
-          const ops = state === GATEWAY_MANAGED ? yield* managedOps(c, e, binary, args) : {}
+          const ops = state === "managed" ? yield* managedOps(c, e, binary, args) : {}
           const res = yield* Effect.result(apply(cand, binary, ops))
           const err = Result.isFailure(res) ? res.failure : undefined
           data["rolledBack"] = typeof err === "object" && err !== null && "rolledBack" in err && err.rolledBack === true
@@ -336,7 +330,7 @@ const runUpgradeInstall = (c: Ctx, e: Env) =>
           data["changed"] = true
           e.audit.withResult(data)
           c.info`Now running ${target}.`
-          if (state !== GATEWAY_MANAGED) c.info`No gateway was running here. To start one: local-base start`
+          if (state !== "managed") c.info`No gateway was running here. To start one: local-base start`
           c.info`To go back: local-base upgrade rollback`
           c.info`If that will not run: ${rollbackLine(binary)}`
           return data
@@ -378,13 +372,10 @@ const runUpgradeRollback = (c: Ctx, e: Env) =>
     }
     const { facts, args } = yield* gatherGatewayFacts(e, binary)
     const state = yield* classify(facts)
-    const base: Ops = state === GATEWAY_MANAGED ? yield* managedOps(c, e, binary, args) : {}
+    const ops: Ops = state === "managed" ? yield* managedOps(c, e, binary, args) : {}
     // What it goes back to, for the record, if the file will say.
     const v = yield* Effect.result(runVersion(binary + PREVIOUS_SUFFIX))
     const to = Result.isSuccess(v) ? versionForAudit(v.success) : "unknown"
-    // The previous version doesn't keep the -wal owner record, so a crash under it would leave a
-    // -wal the next upgrade refuses. Only once it's in place, and nothing else is removed.
-    const ops: Ops = { ...base, onPrevious: forgetWALOwner(e.root.db) }
     const done = yield* Effect.result(rollback(binary, ops))
     if (Result.isFailure(done)) {
       yield* e.audit.upgrade("audit.upgrade-rolled-back", Version, to, "", "failed")

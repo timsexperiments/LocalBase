@@ -1,7 +1,3 @@
-// SPDX-FileCopyrightText: TimsExperiments
-// SPDX-License-Identifier: AGPL-3.0-or-later
-// cmd/localbase: shutdown_order_test.go, runtime_port_test.go, on a real `local-base serve` over the Go
-// fake backends (lab.ts, Go's test/lab).
 import { describe, expect, test } from "bun:test"
 import * as net from "node:net"
 import { openEnv } from "../../src/cmd/env.ts"
@@ -27,11 +23,11 @@ const dial = (port: number): Promise<boolean> =>
     })
   })
 
-describe("shutdown_order_test.go", () => {
+describe("shutdown order", () => {
   // A real gateway with a backend up for every modality, stopped: "LocalBase stopped." must be the last
   // word about them. The media runtimes used to stop after it, so a reader of the log, or a service
   // manager waiting on it, saw a stopped gateway with backends running.
-  test("TestRuntimesStopBeforeGatewayStopped", async () => {
+  test("runtimes stop before gateway stopped", async () => {
     const g = await start(box.path("lab"), { ctxSize: 8192 })
     try {
       await exerciseEveryModality(g)
@@ -63,12 +59,12 @@ describe("shutdown_order_test.go", () => {
   }, 180_000)
 })
 
-describe("runtime_port_test.go", () => {
+describe("runtime port", () => {
   // The flag reaches every runtime it can start here, on a real gateway: a scratch gateway must not
   // need five flags to stay off another gateway's ports.
-  test("TestRuntimePortBaseServes", async () => {
+  test("runtime port base serves", async () => {
     const base = await freeRun(5)
-    if (base === undefined) return // Go skips: no free run of ports
+    if (base === undefined) return // no free run of ports
     const g = await start(box.path("lab"), { ctxSize: 8192, runtimePortBase: base })
     try {
       await exerciseEveryModality(g)

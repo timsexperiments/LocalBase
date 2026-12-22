@@ -1,19 +1,13 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * Detached runs (DESIGN §21; internal/gateway/runs/runs.go, exec.go, writer.go, events.go, store.go,
- * http.go): a UI inference request that runs on the server independent of any browser connection.
- * A run dispatches its body to the real /v1 handler on a fiber of its own, so validation, scopes,
- * admission, the queue and memory pressure are the API's own. Pages follow it over SSE, resume with
- * Last-Event-ID, and only an explicit Stop cancels it. Nothing about /v1 itself changes.
+ * Detached runs: a UI inference request that runs on the server whatever the browser's connection
+ * does. A run dispatches its body to the real /v1 handler on a fiber of its own, so validation,
+ * scopes, admission and the queue are the API's own. Pages follow it over SSE, resume with
+ * Last-Event-ID, and only an explicit Stop cancels it.
  *
- * The /v1 handler is an Effect HTTP app (`Options.handler`). Its answer is read as Go's runWriter
- * reads what the handler writes: a chat event stream becomes run events and accumulated output, any
- * other body is kept (a media result, or the error). Stopping a run aborts the inner request's
- * signal and interrupts the handler and the reading of its body, as Go cancels its context.
- *
- * Everything here runs on one thread, so Go's locks have no counterpart: each state change is a
- * synchronous step that nothing interleaves with.
+ * A chat event stream becomes run events and accumulated output; any other body is kept (a media
+ * result, or the error). Stopping a run aborts the inner request's signal and interrupts the handler.
  */
 import { randomBytes } from "node:crypto"
 import * as fs from "node:fs"
@@ -21,15 +15,16 @@ import { join } from "node:path"
 import { Context, Deferred, Effect, Exit, Fiber, Layer, Option, Queue, Scope, Stream, Tracer } from "effect"
 import type { LogLevel } from "effect"
 import { HttpServerRequest, HttpServerResponse } from "effect/http"
-import { marshalGo, marshalSorted } from "../../obs/json.ts"
 import { RunSpan } from "../../otlp/trace.ts"
 import { readOwnedRegular, warnRefusedWrite } from "../../safefile/safefile.ts"
 import { AUDIO_TRUNCATED_HEADER, NOTE_AUDIO_TRUNCATED } from "../httpx/audio.ts"
 import * as ApiError from "../httpx/errors.ts"
-import { utf8Text } from "../httpx/gojson.ts"
+import { isObject } from "../../shared/guards.ts"
+import { utf8Text } from "../httpx/encode.ts"
 import { type RunHooks, withRunHooks } from "../httpx/hooks.ts"
-import { MAX_REQUEST_BYTES, readBounded } from "../httpx/json.ts"
+import { decodeBody, MAX_REQUEST_BYTES, readBounded } from "../httpx/json.ts"
 import { BrowserPrincipal, CurrentPrincipal } from "../httpx/principal.ts"
+import type { Principal } from "../../auth/auth.ts"
 import { CurrentRecorder } from "../httpx/recorder.ts"
 import { milliseconds, round2 } from "../httpx/timing.ts"
 import { pathOf } from "../browser/paths.ts"
@@ -66,7 +61,6 @@ import {
   RUN_STOP_WAIT,
   RUNS_MAX_HELD,
   type RunError,
-  rfc3339Nano,
   stamp
 } from "./runs.ts"
 
@@ -80,11 +74,11 @@ export type InnerHandler = Effect.Effect<
   HttpServerRequest.HttpServerRequest
 >
 
-/** Options: what the run manager needs from the gateway around it. */
+/** What the run manager needs from the gateway around it. */
 export interface Options {
   /** The gateway, which serves a run's inner request. */
   readonly handler: InnerHandler
-  /** Whose runs a request may see (runOwner). */
+  /** Whose runs a request may see. */
   readonly owner: Effect.Effect<string, never, HttpServerRequest.HttpServerRequest>
   /** "" or absent keeps runs in memory only. */
   readonly dir?: string | undefined
@@ -102,7 +96,7 @@ export interface RunEvent {
   readonly data: string
 }
 
-/** newRunID: 128 random bits. */
+/** 128 random bits. */
 export const newRunID = (): string => "run_" + randomBytes(16).toString("hex")
 
 /** A run: its public state (the checkpoint's record) and what it holds while it is retained. */
@@ -121,7 +115,6 @@ export class Run implements RunRecord {
   startedAt: number | undefined = undefined
   endedAt: number | undefined = undefined
   expiresAt: number | undefined = undefined
-  /** The checkpoint's event count (Go's Events). */
   events = 0
 
   output: RunOutput = emptyOutput()
@@ -162,9 +155,8 @@ export class Run implements RunRecord {
   }
 
   /**
-   * emit: appends an event and wakes the readers. They wake once the step that emitted it is over (Go
-   * holds the run's lock through it): finish emits its status and its end together, and a reader woken
-   * in between would see a finished run without its end event.
+   * Appends an event and wakes the readers once the step that emitted it is over, so none sees a
+   * finished run without its end event.
    */
   emit(name: string, data: string): void {
     this.eventList.push({ id: this.eventList.length + 1, name, data })
@@ -176,14 +168,14 @@ export class Run implements RunRecord {
   setStatus(status: string, reason: string): void {
     this.status = status
     this.reason = reason
-    this.emit("status", marshalSorted(reason === "" ? { status } : { status, reason }))
+    this.emit("status", JSON.stringify(reason === "" ? { status } : { status, reason }))
   }
 
   lastEventID(): number {
     return this.restored ? this.events + 2 : this.eventList.length // snapshot, end
   }
 
-  /** view: the public run object. */
+  /** The public run object. */
   view(withOutput: boolean): Record<string, unknown> {
     const v: Record<string, unknown> = {
       id: this.id,
@@ -193,7 +185,7 @@ export class Run implements RunRecord {
       model: this.model,
       status: this.status,
       error: listError(this.error) ?? null,
-      createdAt: rfc3339Nano(this.createdAt),
+      createdAt: stamp(this.createdAt),
       startedAt: stamp(this.startedAt),
       endedAt: stamp(this.endedAt),
       expiresAt: stamp(this.expiresAt),
@@ -223,7 +215,7 @@ export class Run implements RunRecord {
     return v
   }
 
-  /** eventsAfter: what a stream has yet to send. */
+  /** What a stream has yet to send. */
   eventsAfter(after: number): {
     readonly pending: ReadonlyArray<RunEvent>
     readonly notify: Deferred.Deferred<void>
@@ -242,7 +234,7 @@ export class Run implements RunRecord {
 
 const EVENT_STREAM = "text/event-stream"
 
-/** runWriter: receives the inner /v1 answer. An event stream becomes run events and accumulated output; anything else is kept for the result or the error. */
+/** Receives the inner /v1 answer: an event stream becomes run events and output, anything else is kept. */
 export class RunWriter {
   headers = new Headers()
   status = 0
@@ -299,7 +291,7 @@ export class RunWriter {
     }
   }
 
-  /** event: takes one relayed SSE event: a chunk, [DONE], or an error. */
+  /** Takes one relayed SSE event: a chunk, [DONE], or an error. */
   event(block: string): void {
     const data: Array<string> = []
     for (const line of block.split("\n")) {
@@ -316,18 +308,15 @@ export class RunWriter {
     } catch {
       return
     }
-    // json.Unmarshal of null into a map leaves it nil, with no error.
-    if (parsed !== null && (typeof parsed !== "object" || Array.isArray(parsed))) return
-    const obj = (parsed ?? {}) as Record<string, unknown> // an object or null, checked above
+    if (!isObject(parsed)) return
+    const obj = parsed
     const r = this.r
     const m = this.m
     const e = obj["error"]
-    if (typeof e === "object" && e !== null && !Array.isArray(e)) {
-      // The run keeps the error as its read gives it, and the event carries the same, in the envelope
-      // the backend used: each field only as its own kind, each text bounded and redacted, the
-      // backend's own fields left out. Nothing keeps the backend's bytes.
-      r.error = listError(e as RunError) // an object, checked above
-      const event = marshalGo({ error: r.error })
+    if (isObject(e)) {
+      // Only bounded, redacted fields are kept and relayed; nothing keeps the backend's bytes.
+      r.error = listError(e)
+      const event = JSON.stringify({ error: r.error })
       const n = byteLength(event)
       r.held += n
       m.held += n
@@ -376,7 +365,7 @@ const readBody = (body: HttpServerResponse.HttpServerResponse["body"], w: RunWri
       const raw: unknown = body._tag === "Raw" ? body.body : body.formData
       if (typeof raw === "string") return Effect.sync(() => w.write(encoder.encode(raw)))
       if (raw instanceof Uint8Array) return Effect.sync(() => w.write(raw))
-      const web = raw instanceof Response ? raw : new Response(raw as ConstructorParameters<typeof Response>[0]) // what a web Response takes
+      const web = raw instanceof Response ? raw : new Response(raw as ConstructorParameters<typeof Response>[0])
       return readStream(web.body, w)
     }
   }
@@ -412,13 +401,9 @@ const aborted = (signal: AbortSignal): Effect.Effect<void> =>
 const clientGone = (request: HttpServerRequest.HttpServerRequest): Effect.Effect<void> =>
   request.source instanceof Request ? aborted(request.source.signal) : Effect.never
 
-/** httpx.JSON: v as Go's json.Encoder writes it (maps' keys sorted), with status. */
-const jsonAnswer = (status: number, v: unknown, headers: Readonly<Record<string, string>> = {}) =>
-  HttpServerResponse.text(marshalGo(v) + "\n", { status, headers, contentType: "application/json" })
+const answer = ApiError.toResponse
 
-const answer = (e: ApiError.ApiError) => ApiError.toResponse(e)
-
-/** tooManyRuns: the refusal over ACTIVE_PER_OWNER or RUN_ACTIVE_TOTAL. */
+/** The refusal over ACTIVE_PER_OWNER or RUN_ACTIVE_TOTAL. */
 const tooManyRuns = () =>
   new ApiError.ApiError({
     status: 429,
@@ -448,19 +433,17 @@ const END_EVENTS: Readonly<Record<string, string>> = {
   [RUN_INTERRUPTED]: "run.interrupted"
 }
 
-/** closeRunsWait: how long closing the manager gives a run that is still going to end (ms). */
+/** How long closing the manager gives a run that is still going to end (ms). */
 export const CLOSE_RUNS_WAIT = 1000
 
 const nowNanos = (): bigint => BigInt(Date.now()) * 1_000_000n
 
-/** The origin of a run's inner request (as call.go's): its URL is this and the target, whatever the caller's Host. */
+// The inner request's URL is this and the target, whatever the caller's Host.
 const INNER_ORIGIN = "http://localbase.internal"
 
 /**
- * innerRequestId: the request id the gateway's middleware gave the inner request. The middleware puts
- * it on the request's span (`localbase.request_id`) before the handler runs, as Go's sets the
- * X-Localbase-Request-Id header first; it is read from the spans of the fiber the queued hook runs
- * on, up to the run's own. "" when there is none.
+ * The request id the gateway's middleware put on the inner request's span, read from the spans of
+ * the fiber the queued hook runs on, up to the run's own. "" when there is none.
  */
 const innerRequestId = (run: Tracer.Span): string => {
   const fiber = Fiber.getCurrent()
@@ -474,7 +457,32 @@ const innerRequestId = (run: Tracer.Span): string => {
   return ""
 }
 
-/** Manager: the runs, and the routes under /_localbase/runs. */
+interface InnerRequest {
+  readonly request: HttpServerRequest.HttpServerRequest
+  readonly principal: Principal | undefined
+}
+
+/** The /v1 request a run makes, acting as the caller so the /v1 guard checks their scope. */
+const innerRequest = (
+  req: HttpServerRequest.HttpServerRequest,
+  target: string,
+  body: Uint8Array,
+  signal: AbortSignal
+): Effect.Effect<InnerRequest> =>
+  Effect.map(CurrentPrincipal, (principal) => {
+    // The caller's Host is only a header, never part of where the request goes.
+    const headers: Record<string, string> = {}
+    for (const name of ["host", "content-type"]) {
+      const value = req.headers[name]
+      if (value !== undefined) headers[name] = value
+    }
+    const request = HttpServerRequest.fromWeb(
+      new Request(INNER_ORIGIN + target, { method: "POST", body: body.slice(), headers, signal })
+    ).modify({ remoteAddress: req.remoteAddress })
+    return { request, principal }
+  })
+
+/** The runs, and the routes under /_localbase/runs. */
 export class Manager {
   readonly dir: string
   now: () => number = Date.now
@@ -491,7 +499,7 @@ export class Manager {
   readonly runs = new Map<string, Run>()
   closing = false
   readonly quit: Deferred.Deferred<void> = Deferred.makeUnsafe<void>()
-  /** The runs whose inner request has not ended (Go's wait group). */
+  /** The runs whose inner request has not ended. */
   private readonly going = new Set<Deferred.Deferred<void>>()
   /** Where checkpoints are written, off the gateway's thread. */
   readonly store: CheckpointStore = new CheckpointStore((e) => this.runSync(warnRefusedWrite(e)))
@@ -515,7 +523,7 @@ export class Manager {
     return Effect.runSyncWith(this.context)(effect)
   }
 
-  /** charge: counts n more bytes held for a chat run, unless that passes a limit: then it counts nothing and says which. */
+  /** Counts n more bytes held for a chat run, or counts nothing and says which limit that would pass. */
   charge(r: Run, n: number): string {
     if (r.held + n > this.maxHeld) return "output_limit"
     if (this.held + n > this.maxHeldTotal) return "memory_limit"
@@ -524,13 +532,13 @@ export class Manager {
     return ""
   }
 
-  /** memoryFullError: what holds the memory and what to do, for a run stopped by the total limit. */
+  /** What holds the memory and what to do, for a run stopped by the total limit. */
   memoryFullError(): RunError {
     const runs = [...this.runs.values()].map((r) => ({ terminal: r.terminal(), held: r.held, expiresAt: r.expiresAt }))
     return memoryFullError(runs, this.held, this.maxHeldTotal, this.now())
   }
 
-  /** release: ends what a run holds, when it is dropped. */
+  /** Ends what a run holds, when it is dropped. */
   release(r: Run): void {
     this.held -= r.held + r.body
     r.held = 0
@@ -538,7 +546,7 @@ export class Manager {
   }
 
   /**
-   * dismiss: drops a run its owner deleted. A run that hadn't ended by then (a stop it took longer than
+   * Drops a run its owner deleted. A run that hadn't ended by then (a stop it took longer than
    * stopWait to obey) is given back once more when it ends, by finish.
    */
   dismiss(r: Run): void {
@@ -549,7 +557,7 @@ export class Manager {
     this.log(r, "run.dismissed")
   }
 
-  /** overActive: whether owner may start no more runs. */
+  /** Whether owner may start no more runs. */
   overActive(owner: string): boolean {
     let active = 0
     let mine = 0
@@ -561,14 +569,14 @@ export class Manager {
     return mine >= ACTIVE_PER_OWNER || active >= RUN_ACTIVE_TOTAL
   }
 
-  /** ActiveCount: how many runs have not finished, whoever owns them. */
+  /** How many runs have not finished, whoever owns them. */
   activeCount(): number {
     let n = 0
     for (const o of this.runs.values()) if (!o.terminal()) n++
     return n
   }
 
-  /** stop: cancels an active run with a final status. The first stop wins. */
+  /** Cancels an active run with a final status. The first stop wins. */
   stop(r: Run, status: string, reason: string): void {
     if (r.terminal() || r.stopStatus !== "" || r.cancel === undefined) return
     r.stopStatus = status
@@ -576,7 +584,7 @@ export class Manager {
     r.cancel()
   }
 
-  /** trim: drops the owner's oldest finished runs over the retained limit. */
+  /** Drops the owner's oldest finished runs over the retained limit. */
   trim(owner: string): void {
     const mine = [...this.runs.values()].filter((r) => r.owner === owner)
     if (mine.length <= RUN_RETAINED_PER_OWNER) return
@@ -595,7 +603,7 @@ export class Manager {
 
   // --- telemetry
 
-  /** log: records a lifecycle event: ids and outcomes, never content. */
+  /** Records a lifecycle event: ids and outcomes, never content. */
   log(r: Run, event: string): void {
     const attrs: Record<string, unknown> = {
       event,
@@ -625,10 +633,7 @@ export class Manager {
     return join(this.dir, id + ".json")
   }
 
-  /**
-   * checkpoint: writes the run's state, output included, for a restart to report (DESIGN §21.6). The
-   * write itself is the store's thread's (store.ts): this step only hands it the bytes.
-   */
+  /** Writes the run's state, output included, for a restart to report. */
   checkpoint(r: Run): void {
     if (this.dir === "") return
     const text = encodeRecord({ ...r, events: r.restored ? r.events : r.eventList.length }, r.output)
@@ -646,7 +651,7 @@ export class Manager {
   }
 
   /**
-   * sweepStart: reads the checkpoints a previous gateway left: unfinished runs become interrupted
+   * Reads the checkpoints a previous gateway left: unfinished runs become interrupted
    * (gateway_restart), expired and unreadable files go.
    */
   sweepStart(): void {
@@ -704,11 +709,11 @@ export class Manager {
     try {
       fs.rmSync(p, { force: true, recursive: false })
     } catch {
-      // as os.Remove
+      // Nothing to do about it.
     }
   }
 
-  /** sweepExpired: deletes finished runs past their retention. */
+  /** Deletes finished runs past their retention. */
   sweepExpired(): void {
     const now = this.now()
     const gone: Array<Run> = []
@@ -725,7 +730,7 @@ export class Manager {
     }
   }
 
-  /** Janitor: sweeps expired runs every minute until the manager closes. */
+  /** Sweeps expired runs every minute until the manager closes. */
   janitor(): Effect.Effect<void> {
     return Effect.sleep(60_000).pipe(
       Effect.andThen(Effect.sync(() => this.sweepExpired())),
@@ -737,127 +742,102 @@ export class Manager {
   // --- execution
 
   /**
-   * create: starts a run of target with the request's body. A request the /v1 handler refuses before
+   * Starts a run of target with the request's body. A request the /v1 handler refuses before
    * queueing (validation, scope, unknown model) is answered here as /v1 would, and no run exists.
    */
-  create(
-    target: string
-  ): Effect.Effect<HttpServerResponse.HttpServerResponse, never, HttpServerRequest.HttpServerRequest> {
+  readonly create = Effect.fn("runs.create")({ self: this }, function* (this: Manager, target: string) {
+    const label = labelOf(target)
+    if (label === undefined) return answer(ApiError.routeDisabled())
+    const req = yield* HttpServerRequest.HttpServerRequest
+    // Checked here, not by the route table's gate: the method allowed depends on the path below the route.
+    if (req.method !== "POST") return answer(ApiError.methodNotAllowed("POST"))
+    const owner = yield* this.options.owner
+    // Before the body is read (up to MAX_BODY), and again below, where it counts.
+    if (this.overActive(owner)) return answer(tooManyRuns())
+    const body = yield* readRunBody(target)
+    if (body instanceof ApiError.ApiError) return answer(body)
+    const r = new Run({ id: newRunID(), owner, target, label, status: RUN_QUEUED, createdAt: this.now() })
+    r.model = requestModel(req.headers["content-type"] ?? "", body)
+    if (this.closing) return answer(ApiError.serviceUnavailable("Gateway"))
+    if (this.overActive(owner)) return answer(tooManyRuns())
+    // The body counts towards what runs hold while the inner request holds it.
+    if (this.held + body.length > this.maxHeldTotal) return this.rejectForMemory(r)
+    this.held += body.length
+    r.body = body.length
+    return yield* this.start(r, req, body)
+  })
+
+  private accepted(r: Run, view: Record<string, unknown>): HttpServerResponse.HttpServerResponse {
+    return ApiError.json(202, view, { location: "/_localbase/runs/" + r.id, "cache-control": "no-store" })
+  }
+
+  /** A body that doesn't fit gives a run that has already ended, as a run stopped by that limit ends. */
+  private rejectForMemory(r: Run): HttpServerResponse.HttpServerResponse {
+    r.error = this.memoryFullError()
+    r.endedAt = r.createdAt
+    r.expiresAt = r.createdAt + this.retention
+    r.setStatus(RUN_FAILED, "memory_limit")
+    r.emit("end", JSON.stringify(r.view(false)))
+    Deferred.doneUnsafe(r.done, Exit.void)
+    this.runs.set(r.id, r)
+    this.trim(r.owner)
+    this.checkpoint(r)
+    const view = r.view(true)
+    this.log(r, "run.failed")
+    return this.accepted(r, view)
+  }
+
+  private hooks(r: Run, span: Tracer.Span, onQueued: () => void): RunHooks {
+    return {
+      queued: () => {
+        r.queuedSeen = true
+        r.requestId = innerRequestId(span)
+        r.setStatus(RUN_QUEUED, "")
+        this.checkpoint(r)
+        this.log(r, "run.started")
+        onQueued()
+      },
+      admitted: () => {
+        r.startedAt = this.now()
+        r.setStatus(RUN_IN_PROGRESS, "")
+        this.checkpoint(r)
+      },
+      finished: (source) => {
+        r.source = source
+      }
+    }
+  }
+
+  /** Forks the inner request and answers once the run is queued, or has been refused. */
+  private start(r: Run, req: HttpServerRequest.HttpServerRequest, body: Uint8Array) {
     const m = this
     return Effect.gen(function* () {
-      const label = labelOf(target)
-      if (label === undefined) return answer(ApiError.routeDisabled())
-      const req = yield* HttpServerRequest.HttpServerRequest
-      // Checked here, not by the route table's gate: the method allowed depends on the path below the route.
-      if (req.method !== "POST") return answer(ApiError.methodNotAllowed("POST"))
-      const owner = yield* m.options.owner
-      // Before the body is read (up to MAX_BODY), and again below, where it counts.
-      if (m.overActive(owner)) return answer(tooManyRuns())
-      const read = yield* readRunBody(target)
-      if (read instanceof ApiError.ApiError) return answer(read)
-      const body = read
-      const now = m.now()
-      const r = new Run({ id: newRunID(), owner, target, label, status: RUN_QUEUED, createdAt: now })
-      r.model = requestModel(req.headers["content-type"] ?? "", body)
-      // The body counts towards what runs hold while the inner request holds it. One that doesn't
-      // fit gives a run that has already ended, as a run stopped by that limit ends.
-      let size = body.length
-      let fullError: RunError | undefined
-      if (m.held + size > m.maxHeldTotal) {
-        fullError = m.memoryFullError()
-        size = 0
-      }
-      if (m.closing) return answer(ApiError.serviceUnavailable("Gateway"))
-      if (m.overActive(owner)) return answer(tooManyRuns())
-      const location = { location: "/_localbase/runs/" + r.id, "cache-control": "no-store" }
-      if (fullError !== undefined) {
-        r.error = fullError
-        r.endedAt = now
-        r.expiresAt = now + m.retention
-        r.setStatus(RUN_FAILED, "memory_limit")
-        r.emit("end", marshalGo(r.view(false)))
-        Deferred.doneUnsafe(r.done, Exit.void)
-        m.runs.set(r.id, r)
-        m.trim(owner)
-        m.checkpoint(r)
-        const v = r.view(true)
-        m.log(r, "run.failed")
-        return jsonAnswer(202, v, location)
-      }
-      m.held += size
-      r.body = size
       // Everything shutdown needs is in place before the run can be seen: it either refused this run
-      // above or finds it here, stops it and waits for it.
+      // or finds it here, stops it and waits for it.
       const abort = new AbortController()
       r.cancel = () => abort.abort()
       const going = Deferred.makeUnsafe<void>()
       m.going.add(going)
       m.runs.set(r.id, r)
-      m.trim(owner)
+      m.trim(r.owner)
       if (m.afterPublish !== undefined) yield* m.afterPublish()
 
       const span = yield* Effect.makeSpan("localbase.run", { kind: "internal" })
       r.span = span
       span.attribute("localbase.run.id", r.id)
-      span.attribute("localbase.run.target", target)
+      span.attribute("localbase.run.target", r.target)
       const ready = Deferred.makeUnsafe<void>()
       const signal = () => Deferred.doneUnsafe(ready, Exit.void)
       const rw = new RunWriter(m, r)
       const queued = Deferred.makeUnsafe<void>()
-      const hooks: RunHooks = {
-        queued: () => {
-          r.queuedSeen = true
-          r.requestId = innerRequestId(span)
-          Deferred.doneUnsafe(queued, Exit.void)
-          r.setStatus(RUN_QUEUED, "")
-          m.checkpoint(r)
-          m.log(r, "run.started")
-          signal()
-        },
-        admitted: () => {
-          r.startedAt = m.now()
-          r.setStatus(RUN_IN_PROGRESS, "")
-          m.checkpoint(r)
-        },
-        finished: (source) => {
-          r.source = source
-        }
-      }
-      // The inner request acts as the caller: the /v1 guard checks its scope.
-      const principal = yield* CurrentPrincipal
-      // The URL is the target on a fixed origin, as http.NewRequest(POST, target) gives Go: the caller's
-      // Host is only a header (Go's inner.Host), never part of where the request goes.
-      const headers: Record<string, string> = {}
-      const host = req.headers["host"]
-      if (host !== undefined) headers["host"] = host
-      const contentType = req.headers["content-type"]
-      if (contentType !== undefined) headers["content-type"] = contentType
-      const inner = HttpServerRequest.fromWeb(
-        new Request(INNER_ORIGIN + target, {
-          method: "POST",
-          body: body.slice(),
-          headers,
-          signal: abort.signal
-        })
-      ).modify({ remoteAddress: req.remoteAddress })
-      const serve = Effect.gen(function* () {
-        const response = yield* m.options.handler.pipe(
-          Effect.provideService(HttpServerRequest.HttpServerRequest, inner),
-          Effect.provideService(CurrentRecorder, undefined),
-          Effect.provideService(BrowserPrincipal, principal),
-          withRunHooks(hooks),
-          Effect.catchCause(() => Effect.succeed(HttpServerResponse.empty({ status: 500 })))
-        )
-        for (const [k, v] of Object.entries(response.headers)) rw.headers.set(k, v)
-        const ct = "contentType" in response.body ? response.body.contentType : undefined
-        if (!rw.headers.has("content-type") && ct !== undefined && ct !== "") rw.headers.set("content-type", ct)
-        rw.writeHeader(response.status)
-        yield* readBody(response.body, rw).pipe(withRunHooks(hooks))
+      const hooks = m.hooks(r, span, () => {
+        Deferred.doneUnsafe(queued, Exit.void)
+        signal()
       })
+      const serve = m.serveInner(yield* innerRequest(req, r.target, body, abort.signal), rw, hooks)
       const timer = setTimeout(() => m.stop(r, RUN_INTERRUPTED, "max_duration"), m.maxDuration)
-      // A stop interrupts the inner request once it has reached the queue. Before that the handler
-      // still answers as it would (Go's runs on a cancelled context, which its checks before the
-      // queue don't look at), and create answers with that.
+      // A stop interrupts the inner request once it has reached the queue; before that the handler
+      // answers as it would, and that answer is the run's.
       yield* Effect.raceFirst(serve, aborted(abort.signal).pipe(Effect.andThen(Deferred.await(queued)))).pipe(
         Effect.ensuring(
           Effect.sync(() => {
@@ -872,29 +852,48 @@ export class Manager {
         Effect.forkDetach
       )
       yield* Deferred.await(ready)
-
-      if (!r.queuedSeen) {
-        // Refused before the queue: answer as /v1 and forget the run.
-        m.runs.delete(r.id)
-        m.release(r)
-        m.remove(r.id)
-        span.end(nowNanos(), Exit.void)
-        const status = rw.status === 0 || rw.status < 400 ? 502 : rw.status
-        const headers: Record<string, string> = {}
-        rw.headers.forEach((v, k) => {
-          if (k !== "x-localbase-request-id" && k !== "content-type" && k !== "content-length") headers[k] = v
-        })
-        return HttpServerResponse.uint8Array(rw.body(), {
-          status,
-          headers,
-          contentType: "application/json; charset=utf-8"
-        })
-      }
-      return jsonAnswer(202, r.view(true), location)
+      return r.queuedSeen ? m.accepted(r, r.view(true)) : m.refused(r, rw, span)
     })
   }
 
-  /** finish: settles a run once its inner request has returned. */
+  /** Runs the /v1 handler on the inner request, as the caller, and reads its answer into rw. */
+  private serveInner(inner: InnerRequest, rw: RunWriter, hooks: RunHooks) {
+    const handler = this.options.handler
+    return Effect.gen(function* () {
+      const response = yield* handler.pipe(
+        Effect.provideService(HttpServerRequest.HttpServerRequest, inner.request),
+        Effect.provideService(CurrentRecorder, undefined),
+        Effect.provideService(BrowserPrincipal, inner.principal),
+        withRunHooks(hooks),
+        Effect.catchCause(() => Effect.succeed(HttpServerResponse.empty({ status: 500 })))
+      )
+      for (const [k, v] of Object.entries(response.headers)) rw.headers.set(k, v)
+      const ct = "contentType" in response.body ? response.body.contentType : undefined
+      if (!rw.headers.has("content-type") && ct !== undefined && ct !== "") rw.headers.set("content-type", ct)
+      rw.writeHeader(response.status)
+      yield* readBody(response.body, rw).pipe(withRunHooks(hooks))
+    })
+  }
+
+  /** Refused before the queue: answer as /v1 did and forget the run. */
+  private refused(r: Run, rw: RunWriter, span: Tracer.Span): HttpServerResponse.HttpServerResponse {
+    this.runs.delete(r.id)
+    this.release(r)
+    this.remove(r.id)
+    span.end(nowNanos(), Exit.void)
+    const status = rw.status === 0 || rw.status < 400 ? 502 : rw.status
+    const headers: Record<string, string> = {}
+    rw.headers.forEach((v, k) => {
+      if (k !== "x-localbase-request-id" && k !== "content-type" && k !== "content-length") headers[k] = v
+    })
+    return HttpServerResponse.uint8Array(rw.body(), {
+      status,
+      headers,
+      contentType: "application/json; charset=utf-8"
+    })
+  }
+
+  /** Settles a run once its inner request has returned. */
   finish(r: Run, rw: RunWriter): void {
     const full = r.stopReason === "memory_limit"
     this.held -= r.body // the inner request is done with it
@@ -932,7 +931,7 @@ export class Manager {
     r.endedAt = now
     r.expiresAt = now + this.retention
     r.setStatus(status, reason)
-    r.emit("end", marshalGo(r.view(false)))
+    r.emit("end", JSON.stringify(r.view(false)))
     this.checkpoint(r)
     Deferred.doneUnsafe(r.done, Exit.void)
     if (r.dismissed) {
@@ -949,7 +948,7 @@ export class Manager {
   }
 
   /**
-   * Shutdown: interrupts active runs (gateway_restart) and ends every event stream, before the HTTP
+   * Interrupts active runs (gateway_restart) and ends every event stream, before the HTTP
    * server drains and the runtimes stop. wait is in ms.
    */
   shutdown(wait: number): Effect.Effect<void> {
@@ -959,7 +958,7 @@ export class Manager {
       m.closing = true
       for (const r of [...m.runs.values()]) m.stop(r, RUN_INTERRUPTED, "gateway_restart")
       const going = [...m.going]
-      // The runs' last checkpoints are part of their ending, as Go writes them before Done.
+      // The runs' last checkpoints are part of their ending.
       yield* Effect.raceFirst(
         Effect.forEach(going, (d) => Deferred.await(d), { discard: true }).pipe(Effect.andThen(m.store.flush)),
         Effect.sleep(wait)
@@ -970,14 +969,14 @@ export class Manager {
 
   // --- routes
 
-  /** lookup: the caller's run, or undefined: someone else's run is as unknown as a missing one. */
+  /** The caller's run, or undefined: someone else's run is as unknown as a missing one. */
   private lookup(id: string): Effect.Effect<Run | undefined, never, HttpServerRequest.HttpServerRequest> {
     const r = this.runs.get(id)
     if (r === undefined) return Effect.succeed(undefined)
     return Effect.map(this.options.owner, (owner) => (r.owner === owner ? r : undefined))
   }
 
-  /** List: GET /_localbase/runs: the caller's runs for the "Generating…" indicator, newest first, without output or request text. */
+  /** GET /_localbase/runs: the caller's runs for the "Generating…" indicator, newest first, without output or request text. */
   get list(): Effect.Effect<HttpServerResponse.HttpServerResponse, never, HttpServerRequest.HttpServerRequest> {
     const m = this
     return Effect.gen(function* () {
@@ -992,7 +991,7 @@ export class Manager {
           label: r.label,
           model: r.model,
           status: r.status,
-          createdAt: rfc3339Nano(r.createdAt),
+          createdAt: stamp(r.createdAt),
           startedAt: stamp(r.startedAt),
           endedAt: stamp(r.endedAt)
         }
@@ -1001,12 +1000,12 @@ export class Manager {
         if (r.error !== undefined) item["error"] = listError(r.error)
         return item
       })
-      return jsonAnswer(200, { object: "list", data }, { "cache-control": "no-store" })
-    })
+      return ApiError.json(200, { object: "list", data }, { "cache-control": "no-store" })
+    }).pipe(Effect.withSpan("runs.list"))
   }
 
   /**
-   * Route: serves /_localbase/runs/{rest...}: v1/<route> creates; {id}, {id}/events, {id}/cancel and
+   * Serves /_localbase/runs/{rest...}: v1/<route> creates; {id}, {id}/events, {id}/cancel and
    * {id}/result act on one run.
    */
   get route(): Effect.Effect<HttpServerResponse.HttpServerResponse, never, HttpServerRequest.HttpServerRequest> {
@@ -1025,7 +1024,7 @@ export class Manager {
       if (r === undefined) return answer(runNotFound())
       switch (action) {
         case "":
-          if (req.method === "GET") return jsonAnswer(200, r.view(true), { "cache-control": "no-store" })
+          if (req.method === "GET") return ApiError.json(200, r.view(true), { "cache-control": "no-store" })
           if (req.method === "DELETE") {
             m.stop(r, RUN_CANCELLED, "stopped")
             const outcome = yield* Effect.raceAll([
@@ -1036,7 +1035,7 @@ export class Manager {
             // The caller left: the run is stopped, and stays until it expires.
             if (outcome === "gone") return HttpServerResponse.empty({ status: 200 })
             m.dismiss(r)
-            return jsonAnswer(200, { id: r.id, object: "localbase.run.deleted", deleted: true })
+            return ApiError.json(200, { id: r.id, object: "localbase.run.deleted", deleted: true })
           }
           // Checked here, not by the route table's gate: the method allowed depends on the path below the route.
           return answer(ApiError.methodNotAllowed("GET, DELETE"))
@@ -1044,7 +1043,7 @@ export class Manager {
           if (req.method !== "POST") return answer(ApiError.methodNotAllowed("POST"))
           m.stop(r, RUN_CANCELLED, "stopped")
           yield* Effect.raceFirst(Deferred.await(r.done), Effect.sleep(m.stopWait))
-          return jsonAnswer(200, r.view(true))
+          return ApiError.json(200, r.view(true))
         case "result": {
           if (req.method !== "GET") return answer(ApiError.methodNotAllowed("GET"))
           const body = r.result
@@ -1070,12 +1069,12 @@ export class Manager {
         default:
           return answer(runNotFound())
       }
-    })
+    }).pipe(Effect.withSpan("runs.route"))
   }
 
   /**
-   * events: streams a run: everything after Last-Event-ID (or ?after=), then live, with a comment
-   * keep-alive, until the end event (DESIGN §21.3).
+   * Streams a run: everything after Last-Event-ID (or ?after=), then live, with a comment
+   * keep-alive, until the end event.
    */
   events(req: HttpServerRequest.HttpServerRequest, r: Run): HttpServerResponse.HttpServerResponse {
     const after = eventCursor(req)
@@ -1100,8 +1099,8 @@ export class Manager {
           // checkpointed events.
           const base = r.events
           yield* send(
-            format({ id: base + 1, name: "snapshot", data: marshalGo(r.view(true)) }) +
-              format({ id: base + 2, name: "end", data: marshalGo(r.view(false)) })
+            format({ id: base + 1, name: "snapshot", data: JSON.stringify(r.view(true)) }) +
+              format({ id: base + 2, name: "end", data: JSON.stringify(r.view(false)) })
           )
           yield* Queue.end(queue)
           return
@@ -1144,22 +1143,12 @@ export class Manager {
   }
 }
 
-/** The envelope's error, as json.Unmarshal into struct{ Error map[string]any } reads it. */
 const envelopeError = (body: Uint8Array): RunError | undefined => {
-  let v: unknown
-  try {
-    v = JSON.parse(utf8Text(body))
-  } catch {
-    return undefined
-  }
-  if (typeof v !== "object" || v === null || Array.isArray(v)) return undefined
-  let found: unknown
-  for (const [k, x] of Object.entries(v)) if (k.toLowerCase() === "error") found = x
-  if (typeof found !== "object" || found === null || Array.isArray(found)) return undefined
-  return found as RunError // an object, checked above
+  const value = decodeBody(utf8Text(body))?.value
+  return isObject(value) && isObject(value["error"]) ? value["error"] : undefined
 }
 
-/** eventCursor: where a stream resumes: Last-Event-ID, or else ?after=. No cursor is the start. undefined: not a cursor. */
+/** Where a stream resumes: Last-Event-ID, or else ?after=, or the start. undefined: not a cursor. */
 export const eventCursor = (req: HttpServerRequest.HttpServerRequest): number | undefined => {
   let raw = req.headers["last-event-id"] ?? ""
   if (raw === "") {
@@ -1167,16 +1156,13 @@ export const eventCursor = (req: HttpServerRequest.HttpServerRequest): number | 
     raw = q < 0 ? "" : (new URLSearchParams(req.url.slice(q + 1)).get("after") ?? "")
   }
   if (raw === "") return 0
-  // strconv.Atoi: an optional sign, then decimal digits, within 64 bits.
-  if (!/^[+-]?\d+$/.test(raw)) return undefined
-  const n = BigInt(raw)
-  return n >= 0n && n <= 0x7fffffffffffffffn ? Number(n) : undefined
+  const cursor = Number(raw)
+  return /^\d+$/.test(raw) && Number.isSafeInteger(cursor) ? cursor : undefined
 }
 
 /**
- * readRunBody: reads the /v1 body. Chat runs always stream upstream so that partial output exists at
- * every moment (DESIGN §21.1); media bodies (JSON or multipart) pass through as they are, for the /v1
- * route to check.
+ * The /v1 body. Chat runs always stream upstream so that partial output exists at every moment;
+ * media bodies pass through as they are, for the /v1 route to check.
  */
 const readRunBody = (
   target: string
@@ -1190,7 +1176,6 @@ const readRunBody = (
       if (b.length > MAX_BODY) return ApiError.payloadTooLarge()
       return b
     }
-    // httpx.ReadJSON's reading: 413 past its limit (declared or read), 499 for a client that went away.
     const req = yield* HttpServerRequest.HttpServerRequest
     if (Number(req.headers["content-length"] ?? "NaN") > MAX_REQUEST_BYTES) return ApiError.payloadTooLarge()
     const b = yield* readBounded(MAX_REQUEST_BYTES).pipe(
@@ -1202,7 +1187,7 @@ const readRunBody = (
     return typeof text === "string" ? encoder.encode(text) : text
   })
 
-/** make: a Manager with the checkpoints of a previous gateway read back; closing the scope shuts it down. */
+/** A Manager with the checkpoints of a previous gateway read back; closing the scope shuts it down. */
 export const make = (options: Options): Effect.Effect<Manager, never, Scope.Scope> =>
   Effect.gen(function* () {
     const context = yield* Effect.context<never>()

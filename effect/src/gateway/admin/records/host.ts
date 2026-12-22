@@ -1,10 +1,9 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * GET /_localbase/host, PUT /_localbase/computer-name and GET /_localbase/models/{id}/admission
- * (internal/gateway/admin/records/host.go, DESIGN §26): what the machine is doing, truthfully and
- * cheaply. An unknown figure is null, never 0. Reads share one sample a second, so polling never
- * spawns a process per call.
+ * GET /_localbase/host, PUT /_localbase/computer-name and GET /_localbase/models/{id}/admission: what
+ * the machine is doing. An unknown figure is null, never 0. Reads share one sample a second, so polling
+ * never spawns a process per call.
  */
 import { Effect } from "effect"
 import { HttpServerRequest } from "effect/http"
@@ -16,13 +15,13 @@ import type { AdmissionPreview } from "../../../memory/controller.ts"
 import type { Demand } from "../../../memory/estimate.ts"
 import { ModelNotFoundError } from "../../../runtime/errors.ts"
 import { runtimeApiError } from "../../../runtime/events.ts"
-import { setSetting, setting } from "../../../store/goschema.ts"
+import { setSetting, setting } from "../../../store/settings.ts"
 import { failureError } from "../../../video/failure.ts"
 import * as ApiError from "../../httpx/errors.ts"
-import { utf8Text } from "../../httpx/gojson.ts"
+import { utf8Text } from "../../httpx/encode.ts"
 import { readBounded } from "../../httpx/json.ts"
-import { goTrimSpace } from "../../../obs/otlpconfig.ts"
-import { goMap, jsonMap } from "../respond.ts"
+import { trimWhitespace } from "../../../obs/otlpconfig.ts"
+import { isObject } from "../../../shared/guards.ts"
 import type { Options, Request, Response, ServiceRuntime, Spawner } from "./options.ts"
 
 /** Holds the owner's name for this computer. It stays out of logs and diagnostics. */
@@ -103,122 +102,78 @@ const hostMemory = (o: Options): Effect.Effect<Record<string, unknown>> =>
       total >= 0 && available >= 0
         ? { bytes: Math.max(0, total - available - sum), source: "derived" }
         : { bytes: null, source: "unavailable" }
-    const out: Record<string, unknown> = {
-      total: memoryFigure(total),
+    return {
       available: memoryFigure(available),
-      pressure: available >= 0 ? o.memory.pressureState() : null,
       localBase: { bytes: sum, runtimes, source },
-      other
+      other,
+      pressure: available >= 0 ? o.memory.pressureState() : null,
+      // Absent unless it is.
+      ...(available >= 0 && o.memory.settling() ? { settling: true } : {}),
+      total: memoryFigure(total)
     }
-    // Absent otherwise.
-    if (available >= 0 && o.memory.settling()) out["settling"] = true
-    return goMap(out)
   })
 
 const hostActivity = (o: Options): Record<string, unknown> => {
-  const out: Record<string, unknown> = {}
   let busy = false
-  const add = (name: string, configured: boolean, inFlight: number, queued: number) => {
-    out[name] = { configured, inFlight, queued }
+  const activity = (configured: boolean, inFlight: number, queued: number) => {
     busy = busy || inFlight > 0 || queued > 0
+    return { configured, inFlight, queued }
   }
-  const llm = o.runtimes.llm
-  if (llm !== undefined) {
-    const a = llm.activity()
-    add("llm", true, a.inFlight, a.queued)
-  } else add("llm", false, 0, 0)
-  for (const name of ["stt", "tts", "image", "video"]) {
+  const media = (name: "stt" | "tts" | "image" | "video") => {
     const svc = service(o, name)
-    if (svc === undefined) {
-      add(name, false, 0, 0)
-      continue
-    }
-    const a = svc.activity()
-    let inFlight = a.inFlight
-    if (name === "video" && o.videoJobs !== undefined) inFlight = Math.max(inFlight, o.videoJobs.activeJobs)
-    add(name, true, inFlight, a.queued)
+    if (svc === undefined) return activity(false, 0, 0)
+    const { inFlight, queued } = svc.activity()
+    const jobs = name === "video" ? (o.videoJobs?.activeJobs ?? 0) : 0
+    return activity(true, Math.max(inFlight, jobs), queued)
   }
+  const image = media("image")
+  const a = o.runtimes.llm?.activity()
+  const llm = a === undefined ? activity(false, 0, 0) : activity(true, a.inFlight, a.queued)
+  const stt = media("stt")
+  const tts = media("tts")
+  const video = media("video")
   const runs = o.activeRuns?.() ?? 0
-  out["runs"] = { active: runs }
-  out["busy"] = busy || runs > 0
-  return goMap(out)
+  return { busy: busy || runs > 0, image, llm, runs: { active: runs }, stt, tts, video }
 }
 
 /** hostAPI serves GET /_localbase/host (models:read; the route table checks it). */
 export const hostAPI = (o: Options): Effect.Effect<Response> =>
   Effect.gen(function* () {
     const { name, source } = yield* computerName(o)
-    const host = goMap({
+    const memory = yield* hostMemory(o)
+    const host = {
+      activity: hostActivity(o),
+      memory,
       name: name === "" ? null : name,
-      nameSource: source,
-      memory: yield* hostMemory(o),
-      activity: hostActivity(o)
-    })
-    return jsonMap(200, { host, capturedAt: Date.now() }, NO_STORE)
+      nameSource: source
+    }
+    return ApiError.json(200, { capturedAt: Date.now(), host }, NO_STORE)
   })
 
-/** Go's unicode.IsControl: C0, DEL and C1. */
 const CONTROL = /[\u0000-\u001f\u007f-\u009f]/
 
-/** The top-level members of a valid JSON object text, in order, duplicates kept (JSON.parse keeps only the last). */
-const members = (text: string): Array<readonly [string, unknown]> => {
-  const out: Array<readonly [string, unknown]> = []
-  const ws = (i: number) => {
-    while (i < text.length && " \t\n\r".includes(text.charAt(i))) i++
-    return i
+/** Sets the owner's name for this computer; an empty one goes back to the machine's own. */
+export const setComputerName = Effect.fn("admin.setComputerName")(function* (o: Options, given: string) {
+  const name = trimWhitespace(given)
+  if ([...name].length > 64 || CONTROL.test(name)) {
+    return yield* ApiError.badRequest("A computer name is at most 64 characters, with no control characters.")
   }
-  // The end of the string literal that starts at i (its opening quote).
-  const stringEnd = (i: number) => {
-    for (i++; text.charAt(i) !== '"'; i++) if (text.charAt(i) === "\\") i++
-    return i + 1
-  }
-  let i = ws(ws(0) + 1) // past the opening brace
-  while (text.charAt(i) === '"') {
-    const keyEnd = stringEnd(i)
-    const key: unknown = JSON.parse(text.slice(i, keyEnd))
-    const from = ws(ws(keyEnd) + 1) // past the colon
-    let j = from
-    let depth = 0
-    for (; j < text.length; j++) {
-      const c = text.charAt(j)
-      if (c === '"') j = stringEnd(j) - 1
-      else if (c === "{" || c === "[") depth++
-      else if (c === "}" || c === "]") {
-        if (depth === 0) break
-        depth--
-      } else if (c === "," && depth === 0) break
-    }
-    out.push([String(key), JSON.parse(text.slice(from, j))])
-    i = text.charAt(j) === "," ? ws(j + 1) : j
-  }
-  return out
-}
+  yield* setSetting(o.store.sql, COMPUTER_NAME_KEY, name).pipe(
+    Effect.mapError(() => ApiError.serviceUnavailable("Settings"))
+  )
+  return yield* computerName(o)
+})
 
-/**
- * json.Unmarshal into struct{ Name *string }: the name, or undefined when that fails or leaves it nil.
- * Members are taken in order: a later null sets the name back to nil, and a member of the wrong type
- * fails the whole decode even when a later one is a string.
- */
-const nameField = (text: string): string | undefined => {
-  let v: unknown
+const nameOf = (text: string): string | undefined => {
   try {
-    v = JSON.parse(text)
+    const v: unknown = JSON.parse(text)
+    return isObject(v) && typeof v["name"] === "string" ? v["name"] : undefined
   } catch {
     return undefined
   }
-  if (v === null || typeof v !== "object" || Array.isArray(v)) return undefined
-  let name: string | undefined
-  // Go matches the field name exactly, else case-insensitively; the last member that matches wins.
-  for (const [k, value] of members(text)) {
-    if (k.toLowerCase() !== "name") continue
-    if (value === null) name = undefined
-    else if (typeof value !== "string") return undefined
-    else name = value
-  }
-  return name
 }
 
-/** computerNameAPI serves PUT /_localbase/computer-name (models:manage). An empty name goes back to the machine's own. */
+/** computerNameAPI serves PUT /_localbase/computer-name (models:manage). */
 export const computerNameAPI = (o: Options): Effect.Effect<Response, never, Request> =>
   Effect.gen(function* () {
     const p = yield* o.caller
@@ -230,19 +185,12 @@ export const computerNameAPI = (o: Options): Effect.Effect<Response, never, Requ
     }
     if (!can(p, "models:manage")) return ApiError.toResponse(yield* ApiError.forbiddenHere)
     const body = yield* Effect.result(readBounded(1024))
-    const given = body._tag === "Failure" || body.success.length > 1024 ? undefined : nameField(utf8Text(body.success))
+    const given = body._tag === "Failure" || body.success.length > 1024 ? undefined : nameOf(utf8Text(body.success))
     if (given === undefined) return ApiError.toResponse(ApiError.badRequest("Provide a name."))
-    const name = goTrimSpace(given)
-    if ([...name].length > 64 || CONTROL.test(name)) {
-      return ApiError.toResponse(
-        ApiError.badRequest("A computer name is at most 64 characters, with no control characters.")
-      )
-    }
-    if ((yield* Effect.result(setSetting(o.store.sql, COMPUTER_NAME_KEY, name)))._tag === "Failure") {
-      return ApiError.toResponse(ApiError.serviceUnavailable("Settings"))
-    }
-    const got = yield* computerName(o)
-    return jsonMap(200, { name: got.name, nameSource: got.source })
+    return yield* setComputerName(o, given).pipe(
+      Effect.map((got) => ApiError.json(200, { name: got.name, nameSource: got.source })),
+      Effect.catchTag("ApiError", (e) => Effect.succeed(ApiError.toResponse(e)))
+    )
   })
 
 /** What a refusal would answer, so a preview shows the real refusal's status, code and message. */
@@ -251,27 +199,20 @@ const refusalFor = (err: unknown, id: string, service: string): Record<string, u
   if (service === "video") {
     // A video request is accepted and its job then fails with this code.
     const f = failureError(err)
-    return goMap({
-      status: null,
-      jobFailure: true,
-      code: f.code,
-      message: f.message ?? null,
-      permanent,
-      retryAfter: null
-    })
+    return { code: f.code, jobFailure: true, message: f.message ?? null, permanent, retryAfter: null, status: null }
   }
   const e = runtimeApiError(err, id, service)
   const retry = Object.entries(e.headers ?? {}).find(([k]) => k.toLowerCase() === "retry-after")?.[1]
   // A bodiless answer (499) has no message to show.
   const bodiless = e.status === 499 && e.code === "client_closed_request"
-  return goMap({
-    status: e.status,
-    jobFailure: false,
+  return {
     code: bodiless ? null : e.code,
+    jobFailure: false,
     message: bodiless ? "" : e.message,
     permanent,
-    retryAfter: retry === undefined || retry === "" ? null : retry
-  })
+    retryAfter: retry === undefined || retry === "" ? null : retry,
+    status: e.status
+  }
 }
 
 const SERVICE_NAMES: Readonly<Record<string, string>> = { stt: "STT", tts: "TTS", image: "Image", video: "video" }
@@ -328,26 +269,19 @@ export const admissionAPI = (o: Options, id: string): Effect.Effect<Response, ne
     if (outcome.err instanceof ModelNotFoundError) return ApiError.toResponse(ApiError.modelNotFound(id))
     const { preview } = outcome
     const err = outcome.err ?? preview.err
-    const body: Record<string, unknown> = {
-      modelId: id,
-      runtime: name,
+    // A refusal with no demand still says what was asked for, when the runtime knows.
+    const asked = preview.requestedBytes > 0 || preview.reserveBytes > 0
+    const figures = asked ? preview : err instanceof AdmissionError ? err : undefined
+    const body = {
       admitted: err === undefined,
+      availableBytes: asked ? known(preview.availableBytes) : null,
       demandSource: outcome.demand?.confidence ?? "",
-      refusal: null,
-      requestedBytes: null,
-      reserveBytes: null,
-      availableBytes: null,
-      pool: null
+      modelId: id,
+      pool: asked ? preview.poolId : null,
+      refusal: err === undefined ? null : refusalFor(err, id, serviceName),
+      requestedBytes: figures?.requestedBytes ?? null,
+      reserveBytes: figures?.reserveBytes ?? null,
+      runtime: name
     }
-    if (preview.requestedBytes > 0 || preview.reserveBytes > 0) {
-      body["requestedBytes"] = preview.requestedBytes
-      body["reserveBytes"] = preview.reserveBytes
-      body["availableBytes"] = known(preview.availableBytes)
-      body["pool"] = preview.poolId
-    } else if (err instanceof AdmissionError) {
-      body["requestedBytes"] = err.requestedBytes
-      body["reserveBytes"] = err.reserveBytes
-    }
-    if (err !== undefined) body["refusal"] = refusalFor(err, id, serviceName)
-    return jsonMap(200, body, NO_STORE)
+    return ApiError.json(200, body, NO_STORE)
   })

@@ -1,13 +1,12 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * The llama-server launch plan (internal/runtime/plan.go): context, parallel slots, KV cache type,
- * the admission demand, the argv and the context budget a /v1/models entry explains. Pure: the
- * GGUF geometry is read by the caller.
+ * The llama-server launch plan: context, parallel slots, KV cache type, admission demand, arguments
+ * and the context budget a /v1/models entry explains. Pure: the caller reads the GGUF geometry.
  */
 import { join } from "node:path"
 import { type Spec, isDecision, isEmbedding, primary, projector, totalArtifactBytes } from "../catalog/spec.ts"
-import { usesReferenceMeasurements } from "../catalog/former.ts"
+import { usesReferenceMeasurements } from "../catalog/spec.ts"
 import { type Geometry, kvCacheBytes, readGeometrySync } from "../gguf/gguf.ts"
 import {
   contextPerSequence,
@@ -23,7 +22,7 @@ import {
 import type { Plan as Placement, Request as PlacementRequest } from "../placement/placement.ts"
 import type { Config } from "../store/config.ts"
 import type { ObservedPeak } from "../store/records.ts"
-import { goQuote } from "../termsafe/termsafe.ts"
+import { quoted } from "../termsafe/termsafe.ts"
 import { failure, type RuntimeError } from "./errors.ts"
 import { atoi, fileExists, fileSize } from "./files.ts"
 
@@ -32,10 +31,7 @@ export const MIN_CONTEXT_PER_SLOT = 2048
 const RESERVED_RUNTIME_GB = 2
 const CONTEXT_GB_PER_8K = 0.5
 const PARALLEL_SLOT_OVERHEAD_GB = 0.5
-/**
- * A decision model's per-slot context cap: the whole prompt is one micro-batch, so compute grows
- * with it (#353).
- */
+/** A decision model's per-slot context cap: the whole prompt is one micro-batch, so compute grows with it. */
 export const DECISION_CONTEXT_TOKENS = 8192
 export const PROMPT_CACHE_RAM_MIB = 2048
 export const DEFAULT_KV_CACHE_TYPE = "q8_0"
@@ -47,7 +43,7 @@ export interface Parallel {
   contextPerSlot: number
 }
 
-/** AllocateParallel (TS allocateParallelSlots). kvGB, when given, is the KV cache in GiB for s slots. */
+/** `kvGB`, when given, is the KV cache in GiB for s slots. */
 export const allocateParallel = (
   setting: string,
   memoryGB: number,
@@ -58,7 +54,7 @@ export const allocateParallel = (
   if (ctx < MIN_CONTEXT_PER_SLOT) return failure(`context size must be at least ${MIN_CONTEXT_PER_SLOT} tokens`)
   if (setting !== "auto") {
     const n = atoi(setting)
-    if (n === undefined || n < 1 || n > MAX_PARALLEL_SLOTS) return failure(`invalid parallel slots ${goQuote(setting)}`)
+    if (n === undefined || n < 1 || n > MAX_PARALLEL_SLOTS) return failure(`invalid parallel slots ${quoted(setting)}`)
     if (ctx < n * MIN_CONTEXT_PER_SLOT) {
       return failure(`parallel slots ${n} require at least ${n * MIN_CONTEXT_PER_SLOT} total context tokens`)
     }
@@ -79,7 +75,7 @@ export const allocateParallel = (
   return { slots, isAuto: true, contextPerSlot: Math.trunc(ctx / slots) }
 }
 
-/** JS parseFloat's numeric prefix, as Go's leadingNumber keeps it: digits and one dot. */
+/** The leading digits of a model size such as "3.5B", with at most one dot. */
 const leadingNumber = (s: string): string => {
   let end = 0
   let dot = false
@@ -94,10 +90,8 @@ const leadingNumber = (s: string): string => {
   return s.slice(0, end)
 }
 
-/** Go's strconv.ParseFloat of a leadingNumber result. */
 const parseLeading = (s: string): number | undefined => (s === "" || s === "." ? undefined : Number(s))
 
-/** RecommendedContext (TS calculateMaxSafeContextSize). */
 export const recommendedContext = (spec: Spec | undefined, memoryGB: number): number => {
   if (spec === undefined) return memoryGB >= 32 ? 32768 : 8192
   const p = parseLeading(leadingNumber(spec.size))
@@ -124,7 +118,7 @@ export const cpuContextCeiling = (memoryGB: number): number =>
 /** The automatic slot count where only the CPU can run a model. */
 export const cpuSlots = (memoryGB: number): number => (memoryGB <= 16 ? 1 : memoryGB <= 32 ? 2 : MAX_PARALLEL_SLOTS)
 
-/** The `context_budget` object in /v1/models (Go's JSON names). */
+/** The `context_budget` object in /v1/models. */
 export interface ContextBudget {
   mode: string
   configured_ceiling: number
@@ -157,7 +151,7 @@ export interface LLMPlan {
   demand: Demand
   budget: ContextBudget
   launch: LLMLaunch
-  /** The CPU/GPU split resolved for this load (DESIGN §20), undefined without placement planning. */
+  /** The CPU/GPU split resolved for this load; undefined without placement planning. */
   placement: Placement | undefined
   /** When the placement was resolved (epoch ms), 0 without one. */
   placedAt: number
@@ -192,18 +186,15 @@ export interface PlanInput {
   readonly artifactBytes?: number | undefined
 }
 
-/** Go's thousands separators. */
 export const fmtInt = (n: number): string => {
   let s = String(n)
   for (let i = s.length - 3; i > 0; i -= 3) s = s.slice(0, i) + "," + s.slice(i)
   return s
 }
 
-/** PlanLLM (TS resolveConfiguredLlmLaunchPlan + resolveLlmLaunchPlan). */
-export const planLLM = (input: PlanInput): LLMPlan | RuntimeError => {
+/** What the plan takes from the catalog entry, or for an uncatalogued file from the input. */
+const modelFacts = (input: PlanInput) => {
   const spec = input.spec
-  const cfg = input.config
-  const ctxOverride = input.ctxOverride ?? 0
   let modelFile = `${input.modelId}.gguf`
   if (spec === undefined && fileExists(join(input.modelsDir, `${input.modelId}.bin`))) {
     modelFile = `${input.modelId}.bin`
@@ -236,57 +227,26 @@ export const planLLM = (input: PlanInput): LLMPlan | RuntimeError => {
   }
   const modelPath = join(input.modelsDir, modelFile)
   if (artifactBytes === 0) artifactBytes = fileSize(modelPath)
-  const geometry = input.geometry ?? (input.readHeader === true ? readGeometrySync(modelPath) : undefined)
+  return { modelPath, artifactBytes, embedding, decision, pooling, projectorPath }
+}
 
-  // Context: override > explicit ceiling > min(recommended, ceiling).
-  let recommended = recommendedContext(spec, input.memoryGB)
-  const scaled = input.cpuOnly === true && !embedding && !decision
-  if (scaled) recommended = Math.min(recommended, cpuContextCeiling(input.memoryGB))
-  let ctx = Math.min(recommended, cfg.ctxSize)
-  if (cfg.ctxMode === "explicit") ctx = cfg.ctxSize
-  if (ctxOverride > 0) ctx = ctxOverride
-  const preWindow = ctx
-  let window = ctx
-  if (spec?.contextWindowTokens !== undefined) window = Math.min(ctx, spec.contextWindowTokens)
+interface BudgetInput {
+  readonly cfg: Config
+  readonly spec: Spec | undefined
+  readonly geometry: Geometry | undefined
+  readonly decision: boolean
+  readonly ctxOverride: number
+  readonly recommended: number
+  /** The context asked for, before and after the model's advertised window. */
+  readonly preWindow: number
+  readonly window: number
+  readonly ctxSize: number
+  readonly par: Parallel
+}
 
-  const kvType = embedding || geometry === undefined || !geometry.q8Compatible ? "f16" : DEFAULT_KV_CACHE_TYPE
-  const promptCacheMiB = !embedding && !decision ? PROMPT_CACHE_RAM_MIB : 0
-  let kvGB: ((s: number) => number) | undefined
-  if (decision) kvGB = () => 0
-  else if (geometry !== undefined) kvGB = (s) => kvCacheBytes(geometry, window, s, kvType, kvType) / GIB
-  const allocated = allocateParallel(cfg.parallel, input.memoryGB, artifactBytes / GIB, window, kvGB)
-  if (allocated instanceof Error) return allocated
-  const par = allocated
-  if (scaled && par.isAuto) {
-    par.slots = Math.min(par.slots, cpuSlots(input.memoryGB))
-    par.contextPerSlot = Math.trunc(window / par.slots)
-  }
-  let ctxSize = window
-  if (decision) {
-    ctxSize = Math.min(window, DECISION_CONTEXT_TOKENS * par.slots)
-    par.contextPerSlot = Math.min(par.contextPerSlot, DECISION_CONTEXT_TOKENS)
-  }
-  const launch: LLMLaunch = {
-    ctxTokens: ctxSize,
-    slots: par.slots,
-    cacheTypeK: kvType,
-    cacheTypeV: kvType,
-    promptCacheBytes: promptCacheMiB * MIB,
-    decision
-  }
-
-  // Estimate, replaced by a measurement at the exact shape for qualified entries.
-  let demand = estimateLLM(
-    artifactBytes,
-    resolveShape(spec?.size ?? "", spec?.quant ?? "", artifactBytes, geometry),
-    launch
-  )
-  if (spec !== undefined && spec.kind === "llm" && usesReferenceMeasurements(spec)) {
-    const d = measuredLLMDemand(spec.modelId, launch, artifactBytes)
-    if (d !== undefined) demand = d
-  }
-
-  // Budget explanation.
+/** Why the launch context is what it is. */
+const contextBudget = (input: BudgetInput): ContextBudget => {
+  const { cfg, spec, geometry, decision, ctxOverride, recommended, preWindow, window, ctxSize, par } = input
   const b: ContextBudget = {
     mode: cfg.ctxMode,
     configured_ceiling: cfg.ctxSize,
@@ -341,6 +301,65 @@ export const planLLM = (input: PlanInput): LLMPlan | RuntimeError => {
       b.effective_context = t
     }
   }
+  return b
+}
+
+export const planLLM = (input: PlanInput): LLMPlan | RuntimeError => {
+  const spec = input.spec
+  const cfg = input.config
+  const ctxOverride = input.ctxOverride ?? 0
+  const { modelPath, artifactBytes, embedding, decision, pooling, projectorPath } = modelFacts(input)
+  const geometry = input.geometry ?? (input.readHeader === true ? readGeometrySync(modelPath) : undefined)
+
+  // Context: override > explicit ceiling > min(recommended, ceiling).
+  let recommended = recommendedContext(spec, input.memoryGB)
+  const scaled = input.cpuOnly === true && !embedding && !decision
+  if (scaled) recommended = Math.min(recommended, cpuContextCeiling(input.memoryGB))
+  let ctx = Math.min(recommended, cfg.ctxSize)
+  if (cfg.ctxMode === "explicit") ctx = cfg.ctxSize
+  if (ctxOverride > 0) ctx = ctxOverride
+  const preWindow = ctx
+  let window = ctx
+  if (spec?.contextWindowTokens !== undefined) window = Math.min(ctx, spec.contextWindowTokens)
+
+  const kvType = embedding || geometry === undefined || !geometry.q8Compatible ? "f16" : DEFAULT_KV_CACHE_TYPE
+  const promptCacheMiB = !embedding && !decision ? PROMPT_CACHE_RAM_MIB : 0
+  let kvGB: ((s: number) => number) | undefined
+  if (decision) kvGB = () => 0
+  else if (geometry !== undefined) kvGB = (s) => kvCacheBytes(geometry, window, s, kvType, kvType) / GIB
+  const allocated = allocateParallel(cfg.parallel, input.memoryGB, artifactBytes / GIB, window, kvGB)
+  if (allocated instanceof Error) return allocated
+  const par = allocated
+  if (scaled && par.isAuto) {
+    par.slots = Math.min(par.slots, cpuSlots(input.memoryGB))
+    par.contextPerSlot = Math.trunc(window / par.slots)
+  }
+  let ctxSize = window
+  if (decision) {
+    ctxSize = Math.min(window, DECISION_CONTEXT_TOKENS * par.slots)
+    par.contextPerSlot = Math.min(par.contextPerSlot, DECISION_CONTEXT_TOKENS)
+  }
+  const launch: LLMLaunch = {
+    ctxTokens: ctxSize,
+    slots: par.slots,
+    cacheTypeK: kvType,
+    cacheTypeV: kvType,
+    promptCacheBytes: promptCacheMiB * MIB,
+    decision
+  }
+
+  // Estimate, replaced by a measurement at the exact shape for qualified entries.
+  let demand = estimateLLM(
+    artifactBytes,
+    resolveShape(spec?.size ?? "", spec?.quant ?? "", artifactBytes, geometry),
+    launch
+  )
+  if (spec !== undefined && spec.kind === "llm" && usesReferenceMeasurements(spec)) {
+    const d = measuredLLMDemand(spec.modelId, launch, artifactBytes)
+    if (d !== undefined) demand = d
+  }
+
+  const b = contextBudget({ cfg, spec, geometry, decision, ctxOverride, recommended, preWindow, window, ctxSize, par })
   return {
     modelId: input.modelId,
     modelPath,
@@ -366,7 +385,6 @@ export const planLLM = (input: PlanInput): LLMPlan | RuntimeError => {
   }
 }
 
-/** The llama-server argv (TS buildLlamaServerArgs). */
 export const planArgs = (p: LLMPlan, darwinArm64: boolean): Array<string> => {
   const a = [
     "-m",
@@ -397,7 +415,7 @@ export const planArgs = (p: LLMPlan, darwinArm64: boolean): Array<string> => {
   }
   a.push("--cache-type-k", p.kvType, "--cache-type-v", p.kvType, "--cache-ram", String(p.promptCacheMiB))
   if (!p.embedding && !p.decision) a.push("--cache-reuse", "256")
-  if (p.placement !== undefined) a.push(...p.placement.args) // --n-cpu-moe / -ngl (DESIGN §20)
+  if (p.placement !== undefined) a.push(...p.placement.args) // --n-cpu-moe / -ngl
   if (p.logPlacement) a.push("-lv", "4") // the startup check reads lines printed only from this level
   return a
 }

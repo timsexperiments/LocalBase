@@ -1,15 +1,11 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * Model import, backend selection, backend registration and auth profiles (cmd/localbase/imports.go,
- * DESIGN §12): `models import|backend|inspect|export|add-definition|delete`, `backends` and
- * `auth-profiles`. These commands are Go additions; TS has no equivalent.
- */
+/** The `models import`, `backends` and `auth-profiles` commands. */
 import { Effect, Option, Result } from "effect"
 import { readFileSync, readSync } from "node:fs"
 import type { Result as Imported } from "../acquire/acquire.ts"
 import { fetchPlan } from "../acquire/fetch.ts"
-import { marshalPlan, type Progress } from "../acquire/plan.ts"
+import { marshalPlan, type Plan, type Progress } from "../acquire/plan.ts"
 import { loadProfiles, type Profile, publicProfile, removeProfile, saveProfile } from "../acquire/profiles.ts"
 import { resolve } from "../acquire/resolve.ts"
 import {
@@ -25,10 +21,11 @@ import { MODE_MANUAL, recommend, recommendationCodec, type Selection, selectionC
 import type { Registry } from "../backends/definition.ts"
 import { type Ctx, inputf, InputError } from "../cli/cli.ts"
 import { Lines } from "../cli/printable.ts"
+import { hfToken } from "../hub/settings.ts"
 import { withOperation } from "../lease/lease.ts"
 import { type Library, NotFoundError, open as openLibraryAt } from "../library/library.ts"
 import { bytesText } from "../memory/gib.ts"
-import * as J from "../models/gojson.ts"
+import * as J from "../models/json.ts"
 import type { Inspection } from "../models/inspect.ts"
 import {
   exportModel,
@@ -42,28 +39,27 @@ import {
   validate as validateModel,
   variantCodec
 } from "../models/model.ts"
-import { rawJSON } from "../obs/json.ts"
-import { goQuote, printableASCII } from "../termsafe/termsafe.ts"
+import { rawJSON } from "../shared/json.ts"
+import { quoted, printableASCII } from "../termsafe/termsafe.ts"
 import { type Cmd, withEnv } from "./common.ts"
 import { type Env, storeOf } from "./env.ts"
 import { commandError } from "./errors.ts"
-import { hubToken } from "./hubcmd.ts"
 
-/** The root's library: its models joined with this device's backends (Go's openLibrary). */
+/** The root's library: its models joined with this device's backends. */
 export const openLibrary = (e: Env) =>
   Effect.flatMap(probeAccelerators({}), (acc) => openLibraryAt(e.root, storeOf(e), e.catalog, acc))
 
-/** A command that runs with the root's library (Go's withLibrary). */
+/** A command that runs with the root's library. */
 export const withLibrary = <A, E, R>(run: (c: Ctx, e: Env, l: Library) => Effect.Effect<A, E, R>) =>
   withEnv((c, e) => Effect.flatMap(openLibrary(e), (l) => run(c, e, l)))
 
-/** An option the TS schema requires, with zod's message (Go's required, in access.go). */
+/** A required option. */
 export const required = (c: Ctx, option: string, field: string): Effect.Effect<string, InputError> =>
   c.has(option)
     ? Effect.succeed(c.string(option))
     : Effect.fail(inputf(`${field}: Invalid input: expected string, received undefined`))
 
-/** Go's %-Ns: left-justified in n runes. */
+/** Left-justified in n characters. */
 export const padRight = (s: string, n: number): string => s + " ".repeat(Math.max(0, n - [...s].length))
 
 const strings = J.slice(J.string)
@@ -93,7 +89,7 @@ export const printSelection = (c: Ctx, s: Selection, reg: Registry): void => {
   }
 }
 
-const notInCatalog = (id: string) => inputf(`model ${goQuote(id)} is not in the catalog or imported`)
+const notInCatalog = (id: string) => inputf(`model ${quoted(id)} is not in the catalog or imported`)
 
 /** The library's NotFoundError as bad input. */
 const orNotFound = <A, E, R>(id: string, eff: Effect.Effect<A, E, R>) =>
@@ -105,6 +101,145 @@ const orNotFound = <A, E, R>(id: string, eff: Effect.Effect<A, E, R>) =>
 
 const TIMED_OUT =
   "The import took too long and was stopped. Run it again to resume it. To allow longer, run: local-base configure --import-deadline-hours <hours>"
+
+const resolvePlan = (c: Ctx, e: Env) =>
+  Effect.gen(function* () {
+    return yield* resolve(e.root.dir, {
+      source: c.args[0] ?? "",
+      files: c.strings("file"),
+      revision: c.string("revision"),
+      sha256: c.string("sha256"),
+      authProfile: c.string("auth-profile"),
+      allowPrivate: c.bool("allow-private") || (yield* storeOf(e).privateImportsAllowed()),
+      allowLocal: true,
+      onHost: true,
+      confirmed: c.bool("yes"),
+      allowHttp: c.bool("allow-http"),
+      id: c.string("id"),
+      name: c.string("name"),
+      task: c.string("task"),
+      hfToken: yield* hfToken(e.config.hfToken)
+    })
+  })
+
+const printSource = (c: Ctx, plan: Plan): void => {
+  c.info`Source: ${plan.display}`
+  if (plan.revision !== "") c.info`Revision: ${plan.revision}`
+  for (const w of plan.warnings) c.info`Warning: ${w.text}`
+}
+
+const printFiles = (c: Ctx, plan: Plan): void => {
+  for (const f of plan.files) {
+    const size = f.sizeBytes > 0 ? bytesText(f.sizeBytes) : "size unknown"
+    const trust =
+      f.hashTrust === HASH_AUTHORITATIVE
+        ? "publisher checksum"
+        : f.hashTrust === HASH_USER
+          ? "your checksum"
+          : "checksum computed after download (identity only)"
+    c.info`  ${f.filename} (${f.role}, ${size}, ${trust})`
+  }
+  if (plan.sizeKnown) c.info`Total: ${bytesText(plan.totalBytes)}`
+}
+
+const printPreview = (c: Ctx, backend: string, detected: string): void => {
+  if (backend !== "" && backend !== "auto") c.info`Backend: ${backend} (your choice)`
+  else if (detected !== "") {
+    c.info`Backend: ${detected} (automatic, from the source's metadata; checked again after download)`
+  } else {
+    c.info`Backend: none detected yet. The import can finish without one; choose one later with local-base models backend.`
+  }
+}
+
+const dryRunStatus = (c: Ctx, plan: Plan): string => {
+  const status = plan.custom && !c.bool("yes") ? "confirm_source" : !plan.task ? "choose_task" : "planned"
+  if (status === "confirm_source")
+    c.info`Source not contacted. After reviewing the URL, use --yes --dry-run to request metadata.`
+  if (!plan.task) c.info`Choose --task before importing.`
+  return status
+}
+
+/** Phase and percentage on stderr, each line once. */
+const progressPrinter = (c: Ctx) => {
+  let last = ""
+  return (p: Progress): void => {
+    if (c.global.json) return
+    if (p.note !== "") {
+      c.error`${p.note}`
+      return
+    }
+    const line = p.total > 0 ? `${p.phase} ${p.file} ${Math.floor((p.done * 100) / p.total)}%` : `${p.phase} ${p.file}`
+    if (line !== last) {
+      c.error`${line}`
+      last = line
+    }
+  }
+}
+
+/** Downloads and publishes a plan under the one deadline that prepare, fetch and publish share. */
+const importPlan = (e: Env, l: Library, plan: Plan, backend: string, progress: (p: Progress) => void) =>
+  Effect.gen(function* () {
+    const ends = Date.now() + (yield* l.importLimits(plan))
+    const left = () => Math.max(0, ends - Date.now())
+    const deadlineExceeded = commandError("context deadline exceeded")
+    if (Option.isNone(yield* Effect.timeoutOption(l.prepareImport(plan), left()))) return yield* deadlineExceeded
+    // Only publishing holds the root: a download can take hours.
+    const fetched = yield* Effect.timeoutOption(fetchPlan(e.root.dir, plan, progress), left())
+    if (Option.isNone(fetched)) return yield* commandError(TIMED_OUT)
+    // Publishing finishes once it has the root, and a deadline passing meanwhile must not hide that.
+    let finished: { result: Imported; selection: Selection } | undefined
+    const published = yield* Effect.timeoutOption(
+      l.jobs.publishImport(fetched.value, plan, backend, (result, selection) => {
+        finished = { result, selection }
+      }),
+      left()
+    )
+    const done = Option.isSome(published) ? published.value : finished
+    if (done === undefined) return yield* deadlineExceeded
+    if (backend !== "" && backend !== "auto") yield* e.audit.backendChanged("import", done.result.model.id, backend)
+    yield* e.audit.change("imports", "import", "model", done.result.model.id)
+    return done
+  })
+
+const runImport = (c: Ctx, e: Env, l: Library) =>
+  Effect.gen(function* () {
+    const backend = c.string("backend")
+    if (backend !== "" && backend !== "auto" && l.registry.get(backend) === undefined) {
+      return yield* inputf(`backend ${quoted(backend)} is not registered (see local-base backends list)`)
+    }
+    const task = c.string("task")
+    if (task !== "" && !TASKS.includes(task)) return yield* inputf(`task must be one of ${TASKS.join(", ")}`)
+    const plan = yield* resolvePlan(c, e)
+    printSource(c, plan)
+    if (plan.choices.length > 0) {
+      if (!c.bool("dry-run")) {
+        return yield* inputf(
+          `the repository has several weight files; choose one with --file: ${plan.choices.join(", ")}`
+        )
+      }
+      c.info`Choose one weight file with --file from ${plan.choices.join(", ")}`
+      return { plan: rawJSON(marshalPlan(plan)), status: "choose_file", recommendation: null }
+    }
+    printFiles(c, plan)
+    const preview = l.preview(plan)
+    printPreview(c, backend, preview.backendId)
+    const out = { plan: rawJSON(marshalPlan(plan)), recommendation: raw(preview, recommendationCodec) }
+    if (c.bool("dry-run")) {
+      const status = dryRunStatus(c, plan)
+      return { ...out, status, unchecked: ["file_contents", "runtime", "memory_admission", "inference"] }
+    }
+    if (plan.custom && !c.bool("yes")) {
+      return yield* inputf("this is a custom source; read the warning above and re-run with --yes to download it")
+    }
+    if (plan.task === "") {
+      return yield* inputf(`the source does not say what the model does; choose --task (${TASKS.join(", ")})`)
+    }
+    const { result, selection } = yield* importPlan(e, l, plan, backend, progressPrinter(c))
+    c.info`Imported ${result.model.id} into ${result.dir}.`
+    c.info`Downloading a model does not prove it runs; the backend below starts it on first use.`
+    printSelection(c, selection, l.registry)
+    return { ...out, model: raw(result.model, modelCodec), selection: raw(selection, selectionCodec) }
+  })
 
 export const modelsImportCommand = (): Cmd => ({
   name: "import",
@@ -144,126 +279,7 @@ export const modelsImportCommand = (): Cmd => ({
     { name: "yes", alias: "y", bool: true, help: "Confirm a custom-source download after reading its warning" },
     { name: "dry-run", bool: true, help: "Resolve and show the plan without downloading" }
   ],
-  run: withLibrary((c, e, l) =>
-    Effect.gen(function* () {
-      const backend = c.string("backend")
-      if (backend !== "" && backend !== "auto" && l.registry.get(backend) === undefined) {
-        return yield* inputf(`backend ${goQuote(backend)} is not registered (see local-base backends list)`)
-      }
-      const task = c.string("task")
-      if (task !== "" && !TASKS.includes(task)) return yield* inputf(`task must be one of ${TASKS.join(", ")}`)
-      const allowPrivate = c.bool("allow-private") || (yield* storeOf(e).privateImportsAllowed())
-      const plan = yield* resolve(e.root.dir, {
-        source: c.args[0] ?? "",
-        files: c.strings("file"),
-        revision: c.string("revision"),
-        sha256: c.string("sha256"),
-        authProfile: c.string("auth-profile"),
-        allowPrivate,
-        allowLocal: true,
-        onHost: true,
-        confirmed: c.bool("yes"),
-        allowHttp: c.bool("allow-http"),
-        id: c.string("id"),
-        name: c.string("name"),
-        task,
-        hfToken: hubToken(e.config)
-      })
-      c.info`Source: ${plan.display}`
-      if (plan.revision !== "") c.info`Revision: ${plan.revision}`
-      for (const w of plan.warnings) c.info`Warning: ${w.text}`
-      if (plan.choices.length > 0) {
-        if (c.bool("dry-run")) {
-          c.info`Choose one weight file with --file from ${plan.choices.join(", ")}`
-          return { plan: rawJSON(marshalPlan(plan)), status: "choose_file", recommendation: null }
-        }
-        return yield* inputf(
-          `the repository has several weight files; choose one with --file: ${plan.choices.join(", ")}`
-        )
-      }
-      for (const f of plan.files) {
-        const size = f.sizeBytes > 0 ? bytesText(f.sizeBytes) : "size unknown"
-        const trust =
-          f.hashTrust === HASH_AUTHORITATIVE
-            ? "publisher checksum"
-            : f.hashTrust === HASH_USER
-              ? "your checksum"
-              : "checksum computed after download (identity only)"
-        c.info`  ${f.filename} (${f.role}, ${size}, ${trust})`
-      }
-      if (plan.sizeKnown) c.info`Total: ${bytesText(plan.totalBytes)}`
-      const preview = l.preview(plan)
-      if (backend !== "" && backend !== "auto") c.info`Backend: ${backend} (your choice)`
-      else if (preview.backendId !== "") {
-        c.info`Backend: ${preview.backendId} (automatic, from the source's metadata; checked again after download)`
-      } else {
-        c.info`Backend: none detected yet. The import can finish without one; choose one later with local-base models backend.`
-      }
-      const out: Record<string, unknown> = {
-        plan: rawJSON(marshalPlan(plan)),
-        recommendation: raw(preview, recommendationCodec)
-      }
-      if (c.bool("dry-run")) {
-        const status = plan.custom && !c.bool("yes") ? "confirm_source" : !plan.task ? "choose_task" : "planned"
-        if (status === "confirm_source")
-          c.info`Source not contacted. After reviewing the URL, use --yes --dry-run to request metadata.`
-        if (!plan.task) c.info`Choose --task before importing.`
-        return { ...out, status, unchecked: ["file_contents", "runtime", "memory_admission", "inference"] }
-      }
-      if (plan.custom && !c.bool("yes")) {
-        return yield* inputf("this is a custom source; read the warning above and re-run with --yes to download it")
-      }
-      if (plan.task === "") {
-        return yield* inputf(`the source does not say what the model does; choose --task (${TASKS.join(", ")})`)
-      }
-      const deadline = yield* l.importLimits(plan)
-      let last = ""
-      const progress = (p: Progress) => {
-        if (c.global.json) return
-        if (p.note !== "") {
-          c.error`${p.note}`
-          return
-        }
-        const line =
-          p.total > 0 ? `${p.phase} ${p.file} ${Math.floor((p.done * 100) / p.total)}%` : `${p.phase} ${p.file}`
-        if (line !== last) {
-          c.error`${line}`
-          last = line
-        }
-      }
-      // Go's one deadline context, shared by prepare, fetch and publish. Only a fetch the deadline
-      // stops says TIMED_OUT; prepare or publish waiting past it for the root fail with the
-      // context's own error, as Go's underLease returns ctx.Err().
-      const ends = Date.now() + deadline
-      const left = () => Math.max(0, ends - Date.now())
-      const deadlineExceeded = commandError("context deadline exceeded")
-      const prepared = yield* Effect.timeoutOption(l.prepareImport(plan), left())
-      if (Option.isNone(prepared)) return yield* deadlineExceeded
-      // Only publishing holds the root: a download can take hours.
-      const fetched = yield* Effect.timeoutOption(fetchPlan(e.root.dir, plan, progress), left())
-      if (Option.isNone(fetched)) return yield* commandError(TIMED_OUT)
-      // Once publishing has the root it finishes (Go's SaveImport runs without the cancel), and a
-      // deadline that passes meanwhile must not hide the finished import: done hears of it.
-      let finished: { result: Imported; selection: Selection } | undefined
-      const published = yield* Effect.timeoutOption(
-        l.jobs.publishImport(fetched.value, plan, backend, (result, selection) => {
-          finished = { result, selection }
-        }),
-        left()
-      )
-      const done = Option.isSome(published) ? published.value : finished
-      if (done === undefined) return yield* deadlineExceeded
-      const { result: res, selection: sel } = done
-      if (backend !== "" && backend !== "auto") yield* e.audit.backendChanged("import", res.model.id, backend)
-      yield* e.audit.change("imports", "import", "model", res.model.id)
-      c.info`Imported ${res.model.id} into ${res.dir}.`
-      c.info`Downloading a model does not prove it runs; the backend below starts it on first use.`
-      printSelection(c, sel, l.registry)
-      out["model"] = raw(res.model, modelCodec)
-      out["selection"] = raw(sel, selectionCodec)
-      return out
-    })
-  )
+  run: withLibrary(runImport)
 })
 
 export const modelsBackendCommand = (): Cmd => ({
@@ -301,7 +317,7 @@ export const modelsBackendCommand = (): Cmd => ({
   )
 })
 
-/** Go's map[string]models.Inspection: keys sorted, fields untagged. */
+/** Inspections by model id, keys sorted. */
 const inspectionsJSON = (ins: ReadonlyMap<string, Inspection>) =>
   rawJSON(
     "{" +
@@ -412,7 +428,7 @@ export const modelsAddDefinitionCommand = (): Cmd => ({
       if (Result.isSuccess(yield* Effect.result(l.get(parsed.model.id)))) {
         return yield* inputf(`a model with id ${parsed.model.id} already exists here`)
       }
-      // The model as stored: its origin is "import" (Go sets it on the model it prints).
+      // The model as stored has the origin "import".
       const m: Model = yield* l.addDefinition(parsed.model)
       const en = yield* l.get(m.id)
       const sel = yield* l.selection(en)
@@ -437,7 +453,7 @@ export const modelsDeleteCommand = (): Cmd => ({
       const got = yield* Effect.result(l.get(id))
       if (Result.isFailure(got) || !got.success.imported) {
         return yield* inputf(
-          `${goQuote(id)} is not an imported model (catalog models are removed with their files from the models directory)`
+          `${quoted(id)} is not an imported model (catalog models are removed with their files from the models directory)`
         )
       }
       const en = got.success
@@ -450,103 +466,106 @@ export const modelsDeleteCommand = (): Cmd => ({
   )
 })
 
+const backendList = (): Cmd => ({
+  name: "list",
+  summary: "List registered backends and their state on this device",
+  run: withLibrary((c, _e, l) =>
+    Effect.sync(() => {
+      const out = l.registry.all().map((d) => {
+        const h = l.host()
+        c.info`${padRight(d.id, 30)} ${padRight(d.builtIn ? "built-in" : "custom", 10)} ${padRight(installLabel(h, d.id), 40)} ${d.tasks.join(",")}`
+        return {
+          id: d.id,
+          name: d.name,
+          engine: d.engine,
+          builtIn: d.builtIn,
+          install: installOf(h, d.id),
+          installLabel: installLabel(h, d.id),
+          automatic: d.automatic === undefined || d.automatic,
+          automaticTasks: raw(d.automaticTasks, strings),
+          tasks: raw(d.tasks, strings),
+          adapter: d.adapter
+        }
+      })
+      const skipped = l.registry.skipped()
+      for (const d of skipped) c.info`Skipped: ${d}`
+      c.info`Accelerators on this device: ${l.host().accelerators.join(", ")}`
+      return {
+        backends: out,
+        skipped: skipped.length === 0 ? null : skipped,
+        host: raw(l.host(), hostCodec)
+      }
+    })
+  )
+})
+
+const backendShow = (): Cmd => ({
+  name: "show",
+  summary: "Show a backend definition",
+  usage: "<backendId>",
+  minArgs: 1,
+  maxArgs: 1,
+  run: withLibrary((c, _e, l) =>
+    Effect.gen(function* () {
+      const id = c.args[0] ?? ""
+      const d = l.registry.get(id)
+      if (d === undefined) return yield* inputf(`backend ${quoted(id)} is not registered`)
+      if (!c.global.json) c.info`${new Lines(marshalDefinitionIndent(d))}`
+      return { backend: rawJSON(marshalDefinition(d)), builtIn: d.builtIn, install: installOf(l.host(), d.id) }
+    })
+  )
+})
+
+const backendAdd = (): Cmd => ({
+  name: "add",
+  summary: "Register a custom backend from a definition file",
+  options: [{ name: "file", value: "<definition.json>", help: "A localbase.backend/v1 definition" }],
+  run: withEnv((c, e) =>
+    Effect.gen(function* () {
+      const path = yield* required(c, "file", "file")
+      let b: Uint8Array
+      try {
+        b = readFileSync(path)
+      } catch {
+        return yield* inputf(`unable to read ${path}`)
+      }
+      const decoded = decodeDefinition(b)
+      if ("error" in decoded) return yield* inputf(`invalid backend definition: ${decoded.error}`)
+      const d = decoded.definition
+      const added = yield* Effect.result(withOperation(e.root.dir, "register backend", addBackend(e.root.dir, d)))
+      if (Result.isFailure(added)) return yield* inputf(added.failure.message)
+      yield* e.audit.backendRegistered(d.id)
+      c.info`Registered backend ${d.id}. LocalBase starts ${d.launch?.command ?? ""} only when a model you chose it for runs.`
+      return { backend: rawJSON(marshalDefinition(d)) }
+    })
+  )
+})
+
+const backendRemove = (): Cmd => ({
+  name: "remove",
+  summary: "Unregister a custom backend",
+  usage: "<backendId>",
+  minArgs: 1,
+  maxArgs: 1,
+  run: withEnv((c, e) =>
+    Effect.gen(function* () {
+      const id = c.args[0] ?? ""
+      const removed = yield* withOperation(e.root.dir, "register backend", removeBackend(e.root.dir, id))
+      if (removed) {
+        yield* e.audit.backendRemoved(id)
+        c.info`Removed ${id}. Models set to it keep that choice and show it as unavailable.`
+      } else {
+        c.info`${id} is not a registered custom backend.`
+      }
+      return { removed }
+    })
+  )
+})
+
 export const backendsCommand = (): Cmd => ({
   name: "backends",
   summary: "List and register model backends",
-  sub: [
-    {
-      name: "list",
-      summary: "List registered backends and their state on this device",
-      run: withLibrary((c, _e, l) =>
-        Effect.sync(() => {
-          const out = l.registry.all().map((d) => {
-            const h = l.host()
-            c.info`${padRight(d.id, 30)} ${padRight(d.builtIn ? "built-in" : "custom", 10)} ${padRight(installLabel(h, d.id), 40)} ${d.tasks.join(",")}`
-            return {
-              id: d.id,
-              name: d.name,
-              engine: d.engine,
-              builtIn: d.builtIn,
-              install: installOf(h, d.id),
-              installLabel: installLabel(h, d.id),
-              automatic: d.automatic === undefined || d.automatic,
-              automaticTasks: raw(d.automaticTasks, strings),
-              tasks: raw(d.tasks, strings),
-              adapter: d.adapter
-            }
-          })
-          const skipped = l.registry.skipped()
-          for (const d of skipped) c.info`Skipped: ${d}`
-          c.info`Accelerators on this device: ${l.host().accelerators.join(", ")}`
-          return {
-            backends: out,
-            skipped: skipped.length === 0 ? null : skipped,
-            host: raw(l.host(), hostCodec)
-          }
-        })
-      )
-    },
-    {
-      name: "show",
-      summary: "Show a backend definition",
-      usage: "<backendId>",
-      minArgs: 1,
-      maxArgs: 1,
-      run: withLibrary((c, _e, l) =>
-        Effect.gen(function* () {
-          const id = c.args[0] ?? ""
-          const d = l.registry.get(id)
-          if (d === undefined) return yield* inputf(`backend ${goQuote(id)} is not registered`)
-          if (!c.global.json) c.info`${new Lines(marshalDefinitionIndent(d))}`
-          return { backend: rawJSON(marshalDefinition(d)), builtIn: d.builtIn, install: installOf(l.host(), d.id) }
-        })
-      )
-    },
-    {
-      name: "add",
-      summary: "Register a custom backend from a definition file",
-      options: [{ name: "file", value: "<definition.json>", help: "A localbase.backend/v1 definition" }],
-      run: withEnv((c, e) =>
-        Effect.gen(function* () {
-          const path = yield* required(c, "file", "file")
-          let b: Uint8Array
-          try {
-            b = readFileSync(path)
-          } catch {
-            return yield* inputf(`unable to read ${path}`)
-          }
-          const decoded = decodeDefinition(b)
-          if ("error" in decoded) return yield* inputf(`invalid backend definition: ${decoded.error}`)
-          const d = decoded.definition
-          const added = yield* Effect.result(withOperation(e.root.dir, "register backend", addBackend(e.root.dir, d)))
-          if (Result.isFailure(added)) return yield* inputf(added.failure.message)
-          yield* e.audit.backendRegistered(d.id)
-          c.info`Registered backend ${d.id}. LocalBase starts ${d.launch?.command ?? ""} only when a model you chose it for runs.`
-          return { backend: rawJSON(marshalDefinition(d)) }
-        })
-      )
-    },
-    {
-      name: "remove",
-      summary: "Unregister a custom backend",
-      usage: "<backendId>",
-      minArgs: 1,
-      maxArgs: 1,
-      run: withEnv((c, e) =>
-        Effect.gen(function* () {
-          const id = c.args[0] ?? ""
-          const removed = yield* withOperation(e.root.dir, "register backend", removeBackend(e.root.dir, id))
-          if (removed) {
-            yield* e.audit.backendRemoved(id)
-            c.info`Removed ${id}. Models set to it keep that choice and show it as unavailable.`
-          } else {
-            c.info`${id} is not a registered custom backend.`
-          }
-          return { removed }
-        })
-      )
-    }
-  ]
+  sub: [backendList(), backendShow(), backendAdd(), backendRemove()]
 })
 
 /** The first line of stdin, up to 32 KiB, without its line ending; undefined when there is none. */
@@ -555,7 +574,7 @@ const stdinLine = (): string | undefined => {
   let n = 0
   try {
     for (;;) {
-      const got = readSyncSafe(buf, n)
+      const got = readSync(0, buf, n, buf.length - n, null)
       if (got <= 0) break
       n += got
       if (buf.subarray(0, n).includes(0x0a) || n >= buf.length) break
@@ -567,8 +586,6 @@ const stdinLine = (): string | undefined => {
   const nl = text.indexOf("\n")
   return (nl >= 0 ? text.slice(0, nl) : text).replace(/[\r\n]+$/, "")
 }
-
-const readSyncSafe = (buf: Buffer, offset: number): number => readSync(0, buf, offset, buf.length - offset, null)
 
 /**
  * Manages private download headers. Values come from environment variables or stdin, never from the

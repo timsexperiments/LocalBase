@@ -1,15 +1,11 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * A backup's manifest, as Go's encoding/json writes and reads it (internal/backup's Manifest, File,
- * NotIncluded, RemovedSecret and IssuerLine): its field names, nil lists as null, omitempty, and a
- * decoder that refuses a field it doesn't know.
- */
-import * as J from "../models/gojson.ts"
+/** A backup's manifest, as JSON. A field the decoder doesn't know is refused. */
+import * as J from "../models/json.ts"
 import type { RemovedSecret } from "./secrets.ts"
 
 /** Format is what this version writes and reads. */
-export const FORMAT = "localbase.backup/v1"
+export const FORMAT = "localbase.backup/v2"
 /** A backup's file extension. */
 export const EXTENSION = ".lbbackup"
 
@@ -37,7 +33,7 @@ export interface IssuerLine {
   readonly active: boolean
 }
 
-/** auth.UnboundCount, as Go writes it: its field names have no tags. */
+/** The counts of unbound bindings and invitations, under the names the manifest stores. */
 export interface Unbound {
   readonly Emails: number
   readonly Domains: number
@@ -49,8 +45,8 @@ export interface Manifest {
   format: string
   createdAt: string
   version: string
-  goSchema: number
-  migrations: number
+  /** The database's schema version. */
+  schema: number
   /** included | excluded */
   secrets: string
   secretNames: ReadonlyArray<string>
@@ -110,8 +106,7 @@ export const manifestCodec = J.struct<Manifest>("Manifest", "backup.Manifest", {
   format: J.field(J.string),
   createdAt: J.field(J.string),
   version: J.field(J.string),
-  goSchema: J.field(int),
-  migrations: J.field(int),
+  schema: J.field(int),
   secrets: J.field(J.string),
   secretNames: J.field(strings),
   secretsRemoved: J.field(J.slice(removedSecretCodec)),
@@ -136,6 +131,3 @@ export const marshalManifestCompact = (m: Manifest): string => J.marshal(m, mani
 /** json.NewDecoder with DisallowUnknownFields, as restore reads a manifest. */
 export const decodeManifest = (raw: Uint8Array | string) =>
   J.decode(raw, manifestCodec, { disallowUnknownFields: true })
-
-/** json.Unmarshal, without refusing unknown fields. */
-export const unmarshalManifest = (raw: Uint8Array | string) => J.unmarshal(raw, manifestCodec)

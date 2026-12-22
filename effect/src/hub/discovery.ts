@@ -1,20 +1,19 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * Model discovery (internal/hub/discovery.go; TS models/discovery.ts): search results with the
- * files `models add` would pin and how each fits this machine, and the add step. The CLI and the
- * gateway share it, so both write the same entries.
+ * Model discovery: search results with the files `models add` would pin and how each fits this
+ * machine, and the add step. The CLI and the gateway share it, so both write the same entries.
  */
 import { Data, Effect, Result } from "effect"
 import { type AnnotationSummary, summarizeAnnotation, type Annotation } from "../catalog/annotations.ts"
 import type { Catalog } from "../catalog/catalog.ts"
 import { decodeSpec, type Spec, type Unsupported } from "../catalog/spec.ts"
 import { writeUserEntry } from "../catalog/user.ts"
-import { toFixed1 } from "../jsjson/jsjson.ts"
 import { fitFor } from "../runtime/fit.ts"
-import { goQuote } from "../termsafe/termsafe.ts"
+import { quoted } from "../termsafe/termsafe.ts"
 import { entryChoices } from "./choices.ts"
-import { type Client, type Hit, type ModelInfo, repoUrl } from "./client.ts"
+import { type Client, repoUrl } from "./client.ts"
+import { type Hit, type ModelInfo } from "./info.ts"
 import { type Entry, generateEntry, isJsonObject, type JsonObject } from "./entry.ts"
 import { HubError, type InvalidRepoError, quantOf } from "./reference.ts"
 
@@ -32,7 +31,7 @@ export interface Fit {
   readonly message: string
 }
 
-/** One file a repository could be added with (Go's JSON shape). */
+/** One file a repository could be added with. */
 export interface Choice {
   readonly path: string
   readonly sizeBytes: number
@@ -97,7 +96,7 @@ export const catalogNotes = (cat: Catalog, repo: string, sha: string): Array<Cat
   })
 }
 
-/** Unsupported as Go's json.Marshal writes it. */
+/** Unsupported as it is written to JSON. */
 const unsupportedJson = (m: Unsupported): JsonObject => ({
   id: m.id,
   supported: m.supported,
@@ -129,12 +128,12 @@ export const withFeedMarks = (spec: JsonObject, marks: ReadonlyArray<Unsupported
   return out
 }
 
-/** A generated entry's fit, as TS evaluateModelFit. */
+/** A generated entry's fit. */
 export const fitOf = (cat: Catalog, spec: JsonObject, systemGB: number): Fit | null => {
   const decoded = decodeSpec(JSON.stringify(spec))
   if (Result.isFailure(decoded)) return null
   let s: Spec = decoded.success
-  // Reference measurements follow the id's catalog provenance, as TS usesReferenceMeasurements does.
+  // Reference measurements follow the id's catalog provenance.
   const existing = cat.byId(s.modelId)
   if (existing !== undefined) s = { ...s, trust: existing.trust, origin: existing.origin, tier: existing.tier }
   const f = fitFor(s, systemGB, undefined, [], cat.plannableFeedPeaks(s))
@@ -144,7 +143,7 @@ export const fitOf = (cat: Catalog, spec: JsonObject, systemGB: number): Fit | n
     message:
       f.fit === "wont-fit"
         ? `Requires ${f.minVramGb}GB (${f.source}), you have ${systemGB}GB`
-        : `Leaves ${toFixed1(systemGB - f.minVramGb)}GB headroom (${f.source})`
+        : `Leaves ${(systemGB - f.minVramGb).toFixed(1)}GB headroom (${f.source})`
   }
 }
 
@@ -194,7 +193,7 @@ export const previewFor = (cat: Catalog, info: ModelInfo, systemGB: number): Res
   return Result.succeed({ kind: available.kind, choices, defaultPath: picked?.path ?? null })
 }
 
-/** A search result with its preview: the hit's fields, then these (Go's JSON shape). */
+/** A search result with its preview: the hit's fields, then these. */
 export interface DiscoveryHit extends Hit {
   readonly url: string
   readonly preview: Preview | null
@@ -217,7 +216,7 @@ export const discover = (
     const limit = limitIn <= 0 ? 20 : limitIn
     let budget = previewLimitIn <= 0 ? 12 : previewLimitIn
     const { hits, cached } = yield* c.search(kind, query, limit)
-    // Previews are taken in result order, as TS hands them out.
+    // Previews are taken in result order.
     const previewed = hits.map((h) => {
       if (h.likely.kind !== null && budget > 0) {
         budget--
@@ -294,7 +293,7 @@ export const addFromHub = Effect.fn("hub.addFromHub")(function* (
     const owner = catalogOwner(cat, id)
     if (owner !== "" && owner !== "user") {
       return Effect.fail(
-        new ConflictError({ message: `${goQuote(id)} is already a ${owner} catalog model. Choose another id.` })
+        new ConflictError({ message: `${quoted(id)} is already a ${owner} catalog model. Choose another id.` })
       )
     }
     return Effect.succeed(owner === "user")

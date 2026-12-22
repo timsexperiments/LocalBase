@@ -1,6 +1,5 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// internal/netguard/noauth_test.go
 import { expect, test } from "bun:test"
 import { Effect } from "effect"
 import { hostIsLoopback, NoAuthRefusal, noAuthHost, noAuthListener } from "../../src/netguard/noauth.ts"
@@ -59,7 +58,7 @@ test("refusals say why", async () => {
   expect(err.message).toBe(
     `Refusing --no-auth: the gateway would bind "0.0.0.0", which is not a loopback address, and without authentication anyone who can reach it gets full access. Bind loopback (--host 127.0.0.1), or remove --no-auth and use an API key.`
   )
-  // the host is quoted as Go's %q quotes it
+  // the host is quoted and escaped
   const odd = await Effect.runPromise(Effect.flip(noAuthHost("a\x01b\u2028c", () => Promise.resolve([]))))
   expect(odd.message).toContain('would bind "a\\x01b\\u2028c", which')
   expect(noAuthListener({ address: "192.168.1.9", port: 1 })?.message).toBe(

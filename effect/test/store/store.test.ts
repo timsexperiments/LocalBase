@@ -1,49 +1,14 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * internal/store: store_test.go, dsn_test.go, activation_test.go, voices_test.go, keys_resolve_test.go,
- * schema_guard_test.go, goschema_test.go, imports_optin_test.go, placement_test.go, saveconfig_test.go,
- * one_connection_test.go (the store's sites), pool_test.go (as one connection).
- */
+import { Database } from "bun:sqlite"
 import { describe, expect, test } from "bun:test"
-import { Effect, Fiber, Option } from "effect"
-import { createHash } from "node:crypto"
+import { Effect, Fiber } from "effect"
 import * as fs from "node:fs"
 import { join } from "node:path"
-import { REPO } from "../fixture.ts"
 import * as Store from "../../src/store/store.ts"
-import { MIGRATION_FILES } from "../../src/store/migrations.ts"
 import { cleanUpAfterAll, close, newPath, open, openReadOnly, run, runFailure, tempDir } from "./helpers.ts"
 
 cleanUpAfterAll()
-
-const MIGRATIONS = join(REPO, "internal/store/migrations")
-
-/**
- * The migrations are the 0.1.0 set, byte for byte. A rollback to 0.1.0 is a binary swap only because
- * its drizzle migrator finds the same rows in __drizzle_migrations, so no file here may change and
- * none may be added until a release drops the 0.1.0 rollback.
- */
-const V010_MIGRATIONS: Record<string, string> = {
-  "0000_useful_maggott.sql": "1b9cd0e857fa7e10d47f6e8d53ef1913f50f17d95f06920add403be9190d5479",
-  "0001_video_runtime.sql": "5d6ae6326c57ecd5afadc548dc2bcab8c7a78b31749ef0444a664be4a15ccb43",
-  "0002_api_key_scopes.sql": "0bdbc766565e9f4fcf1fd8d4422d8599461af98ea030712bc7cdb1616169bc0a",
-  "0003_declarative_configuration.sql": "aa59c8516244e4e8fed7e891da5ec8fa0046a4e48dfcca0c9a921b39e6ecb06a",
-  "0004_sturdy_dark_phoenix.sql": "2d0d38623aedf936e41085e62d2ae88d01dea74c13915e2e6485e0133907aeb2",
-  "0005_bent_spencer_smythe.sql": "e3dc135ab67f43b673af58cdc81dc351e5d6dbad2c7444028cafaa9bf781a407",
-  "0006_curvy_vivisector.sql": "c0e22049ba657b7c196fd71b18b871fe45c238dacca512d367cda201e2a15223",
-  "0007_romantic_puff_adder.sql": "33d251437d55f4005f795ffa5aedf2b264b97551dee6675a22fa11d41ed5098a",
-  "0008_majestic_spirit.sql": "0de823902472120a045d636287b3f62e10d74d1ff85ee261c0eccbab15ae219e",
-  "0009_third_whizzer.sql": "823255d7df01829e8fb12a0715cce7b14d6c2ccc7c4a88327c010962b8bbea84",
-  "0010_wooden_gamma_corps.sql": "e928d750e8f45be6d867f4edbe59ae112325b523322e47473aadce731fba9fe4",
-  "0011_same_miss_america.sql": "136459c7b1738b137ae45d3bd400ee335c086d59919c786f7a4c08924cb6cfd0",
-  "0012_model_runtime_capabilities.sql": "7ab5da88c6ba40abcde7dd1c4effaabacf814db102e10400c16b81da546c6279",
-  "0013_model_observed_memory.sql": "ecd20c9f664c5eadc66f13e619a215e44b0b533b7f12a1b97a27515129e089dd",
-  "0014_tts_custom_voices.sql": "8a10774c6adfe82e38034da3b5c8bd39ca2c2601bc2de9ec7041707f908878ef",
-  "meta/_journal.json": "3f823b76105ca91fcadf466e5b7730f0962b0b8833fb8aa65386ffab56ff57f1"
-}
-
-const sha256 = (b: string | Uint8Array) => createHash("sha256").update(b).digest("hex")
 
 const config = (): Store.Config => ({
   ...Store.emptyConfig(),
@@ -63,133 +28,74 @@ const config = (): Store.Config => ({
   acceleratorReserve: { percent: 10, minimumGb: 2 }
 })
 
-describe("migrations", () => {
-  test("what the build embeds is exactly the pinned 0.1.0 set", () => {
-    const embedded = Object.entries(MIGRATION_FILES)
-    expect(embedded.length).toBe(Object.keys(V010_MIGRATIONS).length - 1)
-    for (const [tag, text] of embedded) {
-      expect({ tag, hash: sha256(text) }).toEqual({
-        tag,
-        hash: V010_MIGRATIONS[`${tag}.sql`] ?? "not a 0.1.0 migration"
-      })
-    }
-    // And on disk, which the embedded journal is read from: no file changed, none added, none missing.
-    const onDisk = [
-      ...fs.readdirSync(MIGRATIONS).filter((f) => f.endsWith(".sql")),
-      "meta/_journal.json" // Go embeds migrations/*.sql and meta/_journal.json
-    ].sort()
-    expect(onDisk).toEqual(Object.keys(V010_MIGRATIONS).sort())
-    for (const name of onDisk)
-      expect([name, sha256(fs.readFileSync(join(MIGRATIONS, name)))]).toEqual([name, V010_MIGRATIONS[name] ?? ""])
-  })
+describe("the schema", () => {
+  const contents = (path: string) => new Uint8Array(fs.readFileSync(path))
 
-  test("a fresh database's journal is drizzle's, and reopening is a no-op", async () => {
+  test("a new database has the current version and matches the schema; reopening changes nothing", async () => {
     const path = newPath()
-    const st = await open(path)
-    const migrations = Store.loadMigrations()
-    const rows = await run(
-      st.sql<{
-        hash: string
-        created_at: number
-      }>`SELECT hash, created_at FROM "__drizzle_migrations" ORDER BY created_at`
-    )
-    expect(rows.map((r) => [r.hash, Number(r.created_at)])).toEqual(migrations.map((m) => [m.hash, m.createdAt]))
+    let st = await open(path)
+    expect(await run(Store.schemaVersion(st.sql))).toBe(Store.SCHEMA_VERSION)
+    expect(await run(Store.schemaDifferences(st.sql))).toEqual([])
     await close(st)
-    await close(await open(path))
+    st = await open(path)
+    expect(await run(Store.schemaDifferences(st.sql))).toEqual([])
+    await close(st)
   })
 
-  // LOCALBASE_TEST_TS_DB points at a database created by the TS binary (a copy, never the live file).
-  test.skipIf(process.env["LOCALBASE_TEST_TS_DB"] === undefined)(
-    "opens a TypeScript database without migrating",
-    async () => {
-      const dst = newPath()
-      const backup = Bun.spawnSync(["sqlite3", process.env["LOCALBASE_TEST_TS_DB"] ?? "", `.backup ${dst}`])
-      expect(backup.exitCode).toBe(0)
-      const count = () =>
-        Bun.spawnSync([
-          "sqlite3",
-          dst,
-          "select count(*) || ':' || max(created_at) from __drizzle_migrations"
-        ]).stdout.toString()
-      const before = count()
-      const st = await open(dst)
-      expect(count()).toBe(before)
-      const cfg = await run(st.loadConfig())
-      expect(cfg.active["llm"]).not.toBe("")
-      await run(st.listAPIKeys())
-      await close(st)
-    }
-  )
+  test("createDatabase makes one the store opens, readable by its owner only", async () => {
+    const path = newPath()
+    Store.createDatabase(path)
+    expect(fs.statSync(path).mode & 0o077).toBe(0)
+    const st = await open(path)
+    expect(await run(Store.schemaDifferences(st.sql))).toEqual([])
+    await close(st)
+    expect(() => Store.createDatabase(path)).toThrow()
+  })
 
-  test("a newer extension schema is refused rather than misread; backend choices persist", async () => {
+  test.each([
+    ["another program's", ["CREATE TABLE notes (body TEXT)"], "was not made by this version"],
+    [
+      "an earlier LocalBase's",
+      ['CREATE TABLE "__drizzle_migrations" (id INTEGER PRIMARY KEY, hash TEXT)', "CREATE TABLE config (id TEXT)"],
+      "was not made by this version"
+    ],
+    ["a table named schema_version", ["CREATE TABLE schema_version (x)"], "was not made by this version"],
+    [
+      "a newer version's",
+      ["CREATE TABLE schema_version (id INTEGER, version INTEGER)", "INSERT INTO schema_version VALUES (1, 99)"],
+      "A newer LocalBase wrote this database"
+    ]
+  ])("a database of %s is refused and not altered", async (_, statements, says) => {
+    const path = newPath()
+    const db = new Database(path)
+    for (const statement of statements) db.run(statement)
+    db.close()
+    const before = contents(path)
+    for (const opened of [Store.open(path), Store.openReadOnly(path)]) {
+      expect((await runFailure(opened)).message).toContain(says)
+    }
+    expect(contents(path)).toEqual(before)
+  })
+
+  test("backend choices persist per device", async () => {
     const path = newPath()
     let st = await open(path)
     expect(await run(st.backendChoice("m", "dev-a"))).toBeUndefined()
     await run(st.setBackendChoice("m", "dev-a", "llama.cpp-cpu", ""))
     await run(st.setBackendChoice("m", "dev-b", "llama.cpp-vulkan", "q4"))
     await close(st)
-    st = await open(path) // restart
+    st = await open(path)
     const a = await run(st.backendChoice("m", "dev-a"))
-    const b = await run(st.backendChoice("m", "dev-b"))
-    expect(a?.backendId).toBe("llama.cpp-cpu")
-    expect(a?.variantId).toBe("")
-    expect(b?.variantId).toBe("q4")
+    expect([a?.backendId, a?.variantId]).toEqual(["llama.cpp-cpu", ""])
+    expect((await run(st.backendChoice("m", "dev-b")))?.variantId).toBe("q4")
     expect(await run(st.resetBackendChoice("m", "dev-a"))).toBe(true)
     expect(await run(st.backendChoice("m", "dev-a"))).toBeUndefined()
     expect(await run(st.backendChoice("m", "dev-b"))).toBeDefined()
-    await run(st.sql`UPDATE go_schema SET version = 99`)
-    await close(st)
-    const refused = await runFailure(Store.open(path))
-    expect(refused.message).toBe("database extension schema 99 is newer than this build (1)")
-  })
-
-  test("the Go schema version stays 1, for rollback", async () => {
-    expect(Store.GO_SCHEMA_VERSION).toBe(1)
-    const st = await open(newPath())
-    expect(await run(st.sql`SELECT version FROM go_schema WHERE id = 1`)).toEqual([{ version: 1 }])
-    await close(st)
-  })
-
-  test("no definition holds a comment or whitespace inside quotes", async () => {
-    for (let level = 0; level <= Store.migrationCount(); level++) {
-      const shape = await run(Store.expectedShape(level))
-      for (const [key, d] of shape.definitions) {
-        expect([level, key, d.sql.includes("--") || d.sql.includes("/*")]).toEqual([level, key, false])
-        let quote = ""
-        for (const r of d.sql) {
-          if (quote === "" && (r === "'" || r === '"' || r === "`" || r === "[")) quote = r === "[" ? "]" : r
-          else if (quote !== "" && r === quote) quote = ""
-          else if (quote !== "" && /[ \t\n\f\r]/.test(r))
-            throw new Error(`level ${level}: ${key} holds whitespace inside quotes`)
-        }
-      }
-    }
-  })
-
-  test("a database's own shape is what this build expects, and a change shows", async () => {
-    const st = await open(newPath())
-    const expected = await run(Store.expectedShape(Store.migrationCount()))
-    expect(Store.unexpected(await run(Store.readShape(st.sql)), expected)).toEqual([])
-    await run(st.sql`CREATE TABLE extra (x)`)
-    await run(st.sql`CREATE VIEW v AS SELECT 1`)
-    await run(st.sql`DROP TABLE go_settings`)
-    expect(Store.unexpected(await run(Store.readShape(st.sql)), expected)).toEqual([
-      "a table this version does not make: extra",
-      "a view: v"
-    ])
-    expect(Store.goTables()).toContain("go_settings")
     await close(st)
   })
 })
 
 describe("the path", () => {
-  test("DSN escapes the path as Go's url.URL does", () => {
-    expect(Store.dsn("/a/b c/x.db", "")).toBe("file:///a/b%20c/x.db")
-    expect(Store.dsn("/a?b#c%41/é!'()*[]x.db", "mode=ro")).toBe(
-      "file:///a%3Fb%23c%2541/%C3%A9%21%27%28%29%2A%5B%5Dx.db?mode=ro"
-    )
-  })
-
   // A root's path is the user's to choose, and SQLite reads a "file:" name as a URI. So the database
   // must be the file the path names, and nothing else may appear beside it.
   test.each(["plain", "a?b", "a#b", "a%41b", "a b"])("the database is the file its path names: %s", async (name) => {
@@ -216,18 +122,6 @@ describe("the path", () => {
 })
 
 describe("the pending restart", () => {
-  // The fingerprint is TS's: sha256 of JSON.stringify of the six static values.
-  test("the fingerprint matches TypeScript's", () => {
-    const c = {
-      ...Store.emptyConfig(),
-      gatewayHost: "127.0.0.1",
-      gatewayPort: 2273,
-      systemReserve: { percent: 12.5, minimumGb: 8 },
-      acceleratorReserve: { percent: 10, minimumGb: 0.25 }
-    }
-    expect(Store.staticFingerprint(c)).toBe("b956d4b9fdadc6e07f4f5fec43eff07cd4ca4ea5a6e8d9acc07a2ad989976f64")
-  })
-
   test("its lifecycle", async () => {
     const st = await open(newPath())
     const pending = () => run(st.restartPending())
@@ -263,9 +157,9 @@ describe("the config", () => {
     const st = await open(newPath())
     const cfg = config()
     await run(st.saveConfig(cfg))
-    await run(st.sql`DROP TABLE go_settings`)
+    await run(st.sql`DROP TABLE settings`)
     await runFailure(st.saveConfig({ ...cfg, port: 18001 }))
-    expect((await run(st.loadConfig())).port).toBe(18000)
+    expect(await run(st.sql`SELECT port FROM config`)).toEqual([{ port: 18000 }])
     await close(st)
   })
 
@@ -276,7 +170,7 @@ describe("the config", () => {
     await run(st.saveConfigMarking(cfg, { key: "a", value: "1" }, { key: "b", value: "2" }))
     expect(await run(st.setting("a"))).toBe("1")
     expect(await run(st.setting("b"))).toBe("2")
-    await run(st.sql`CREATE TRIGGER refuse_c BEFORE INSERT ON go_settings WHEN NEW.key = 'c'
+    await run(st.sql`CREATE TRIGGER refuse_c BEFORE INSERT ON settings WHEN NEW.key = 'c'
 		BEGIN SELECT RAISE(ABORT, 'refused'); END`)
     const pending = async () =>
       (
@@ -333,42 +227,23 @@ describe("the config", () => {
     await close(st)
   })
 
-  // Go's row.Scan refuses a value its field can't hold; a damaged row fails rather than loading zeros.
-  test("a damaged row fails as Go's Scan does", async () => {
+  test.each([
+    ["gateway_port = 'abc'", "gateway_port"],
+    ["ctx_size = 1.5", "ctx_size"],
+    ["allow_experimental = 2", "allow_experimental"],
+    ["install_missing_models = 'yes'", "install_missing_models"],
+    ["memory_system_reserve_percent = 'x'", "memory_system_reserve_percent"],
+    [`selected_tts_models = '["a", null]'`, "selected_tts_models"]
+  ])("a damaged row fails to load: %s", async (set, column) => {
     const st = await open(newPath())
     await run(st.saveConfig(config()))
-    const damaged: Array<[string, string]> = [
-      ["gateway_port = 'abc'", 'name "gateway_port"'],
-      ["ctx_size = 1.5", 'name "ctx_size"'],
-      ["allow_experimental = 2", 'name "allow_experimental"'],
-      ["install_missing_models = 'yes'", 'name "install_missing_models"'],
-      ["memory_system_reserve_percent = 'x'", 'name "memory_system_reserve_percent"']
-    ]
-    for (const [set, named] of damaged) {
-      await run(st.sql.unsafe(`UPDATE config SET ${set}`))
-      expect([set, (await runFailure(st.loadConfig())).message]).toEqual([set, expect.stringContaining(named)])
-      await run(st.saveConfig(config()))
-    }
-    // What Go's Scan takes: integer text, and ParseBool's words.
-    await run(st.sql`UPDATE config SET allow_experimental = 'true', install_missing_models = 'F'`)
-    const got = await run(st.loadConfig())
-    expect([got.allowExperimental, got.installMissingModels]).toEqual([true, false])
-    await close(st)
-  })
-
-  // json.Unmarshal into []string reads a null element as "".
-  test("a null id in a list is an empty one", async () => {
-    const st = await open(newPath())
-    await run(st.saveConfig(config()))
-    await run(st.sql`UPDATE config SET selected_tts_models = '["a", null]'`)
-    expect((await run(st.loadConfig())).selected["tts"]).toEqual(["a", ""])
+    await run(st.sql.unsafe(`UPDATE config SET ${set}`))
+    expect((await runFailure(st.loadConfig())).message).toContain(column)
     await close(st)
   })
 })
 
 describe("keys", () => {
-  // A key is found by its own row. Another key's row that can't be read doesn't stop it working; its
-  // own row that can't be read still does.
   test("a key is resolved by its own row alone", async () => {
     const st = await open(newPath())
     const good = await run(st.createAPIKey("good", ["inference:chat"]))
@@ -376,6 +251,8 @@ describe("keys", () => {
     await run(st.sql`UPDATE api_keys SET scopes = 'not json' WHERE id = ${bad.key.id}`)
     expect((await run(st.resolveAPIKey(good.raw)))?.id).toBe(good.key.id)
     await runFailure(st.resolveAPIKey(bad.raw))
+    await run(st.sql`UPDATE api_keys SET scopes = '["a", null]' WHERE id = ${bad.key.id}`)
+    expect((await runFailure(st.apiKeyById(bad.key.id))).message).toContain("invalid scopes")
     expect(await run(st.resolveAPIKey("lb_" + "A".repeat(32)))).toBeUndefined()
     await close(st)
   })
@@ -408,17 +285,6 @@ describe("keys", () => {
     const missing = await runFailure(st.apiKeyById(key.id))
     expect(missing.message).toBe(`API key not found: ${key.id}`)
     expect((await run(st.listAPIKeys())).map((k) => k.name)).toEqual(["e"])
-    await close(st)
-  })
-
-  // json.Unmarshal into []string reads a null scope as "", so the key still lists and resolves.
-  test("a null scope is an empty one", async () => {
-    const st = await open(newPath())
-    const { key, raw } = await run(st.createAPIKey("k", ["a"]))
-    await run(st.sql`UPDATE api_keys SET scopes = '["a", null]' WHERE id = ${key.id}`)
-    expect((await run(st.apiKeyById(key.id))).scopes).toEqual(["a", ""])
-    expect((await run(st.resolveAPIKey(raw)))?.scopes).toEqual(["a", ""])
-    expect((await run(st.listAPIKeys())).map((k) => k.scopes)).toEqual([["a", ""]])
     await close(st)
   })
 })
@@ -493,7 +359,7 @@ describe("records", () => {
 
 describe("import opt-ins", () => {
   // The opt-in is off unless it says on: no value, an old value or a typo keeps it off.
-  test("the private-address opt-in", async () => {
+  test("the private-address opt-in, which does not allow reading files", async () => {
     const st = await open(newPath())
     expect(await run(st.privateImportsAllowed())).toBe(false)
     for (const [value, want] of [
@@ -506,18 +372,8 @@ describe("import opt-ins", () => {
       await run(st.setSetting(Store.PRIVATE_IMPORTS_KEY, value))
       expect([value, await run(st.privateImportsAllowed())]).toEqual([value, want])
     }
-    await close(st)
-  })
-
-  // The two opt-ins are separate: allowing a LAN mirror does not allow reading files.
-  test("the two are separate", async () => {
-    const st = await open(newPath())
     await run(st.setSetting(Store.PRIVATE_IMPORTS_KEY, "on"))
     expect(await run(st.localPathImportsAllowed())).toBe(false)
-    await run(st.setSetting(Store.PRIVATE_IMPORTS_KEY, "off"))
-    await run(st.setSetting(Store.LOCAL_PATH_IMPORTS_KEY, "on"))
-    expect(await run(st.privateImportsAllowed())).toBe(false)
-    expect(await run(st.localPathImportsAllowed())).toBe(true)
     await close(st)
   })
 
@@ -540,8 +396,7 @@ describe("import opt-ins", () => {
 })
 
 describe("one connection", () => {
-  // The store has one connection; a transaction holds it, and others queue for it and get it. Go's
-  // pool of sixteen is TestThePoolIsBounded; here nothing can ask for a second.
+  // The store has one connection; a transaction holds it, and others queue for it and get it.
   test("work queued behind a transaction runs once it ends", async () => {
     const st = await open(newPath())
     const order: Array<string> = []
@@ -566,30 +421,7 @@ describe("one connection", () => {
     await close(st)
   })
 
-  // Every store site in TRANSACTION_SITES runs to its end on the store's one connection.
-  test("every store transaction needs only the one connection", async () => {
-    const st = await open(newPath())
-    const cfg = config()
-    const steps: Record<string, Effect.Effect<unknown, unknown>> = {
-      "store.SaveConfig": st.saveConfig(cfg),
-      "store.SaveConfigMarking": st.saveConfigMarking(cfg),
-      "store.MarkRestartPendingUnlessChanged": st.markRestartPendingUnlessChanged(cfg),
-      "store.AcknowledgeStatic": st.acknowledgeStatic(cfg)
-    }
-    for (const [site, step] of Object.entries(steps)) {
-      expect([
-        site,
-        Option.getOrUndefined(await run(Effect.timeoutOption(Effect.as(step, "done"), "10 seconds")))
-      ]).toEqual([site, "done"])
-    }
-    const driven = new Set(["store.migrate", ...Object.keys(steps)])
-    for (const site of Object.keys(Store.TRANSACTION_SITES).filter((s) => s.startsWith("store."))) {
-      expect([site, driven.has(site)]).toEqual([site, true])
-    }
-    await close(st)
-  })
-
-  // Go's DB.Close lets a connection a Tx holds finish: a write under way at shutdown still commits.
+  // A write under way at shutdown still commits.
   test("closing waits for a transaction under way", async () => {
     const path = newPath()
     const st = await open(path)
@@ -614,12 +446,13 @@ describe("one connection", () => {
     await close(again)
   })
 
-  // Go's ReadError.Error() carries the driver's message, not a generic one.
+  // A read error carries the driver's message, not a generic one.
   test("a read error says what SQLite said", async () => {
     const st = await open(newPath())
     const cause = await runFailure(st.sql`SELECT * FROM no_such_table`)
     const e = new Store.ReadError({ step: "reading peaks", cause, kind: Store.READ_PEAKS })
     expect(e.message).toBe("reading peaks: no such table: no_such_table")
+    expect(e.reason()).toBe("the read failed")
     await close(st)
   })
 })

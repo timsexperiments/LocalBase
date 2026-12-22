@@ -1,325 +1,361 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * A database's shape, compared with what this build creates (internal/store/schema.go). A backup is
- * input from someone else (DESIGN §34.5), so its shape comes from SQLite's own view of each table,
- * not the text it was created with: the builds write the same definitions with different quoting and
- * spacing, and a false refusal would make a real backup useless.
+ * The database schema and its migrations. To change the schema, append a migration to MIGRATIONS;
+ * never edit one that has shipped. `schema_version` records how many a database has had.
  */
 import { Database } from "bun:sqlite"
 import { Effect } from "effect"
 import type { SqlClient } from "effect/sql"
+import * as fs from "node:fs"
 import { StoreError } from "./errors.ts"
-import { GO_SCHEMA } from "./goschema.ts"
-import { DRIZZLE_TABLE, DRIZZLE_TABLE_NAME, loadMigrations, statements } from "./migrations.ts"
-import { makeClient } from "./sqlite.ts"
+import { sqliteMessage } from "./sqlite.ts"
 
 type Sql = SqlClient.SqlClient
 
-/** What pragma_table_xinfo says about a column. hidden is non-zero for a generated column. */
-export interface Column {
-  readonly name: string
-  readonly type: string
-  readonly default: string
-  readonly notNull: boolean
-  readonly primaryKey: number
-  readonly hidden: number
+const INITIAL: ReadonlyArray<string> = [
+  `CREATE TABLE schema_version (id INTEGER PRIMARY KEY CHECK (id = 1), version INTEGER NOT NULL)`,
+
+  `CREATE TABLE config (
+    id TEXT PRIMARY KEY NOT NULL,
+    root TEXT NOT NULL,
+    gateway_host TEXT NOT NULL DEFAULT '127.0.0.1',
+    gateway_port INTEGER NOT NULL DEFAULT 2273,
+    host TEXT NOT NULL,
+    port INTEGER NOT NULL,
+    ctx_size INTEGER NOT NULL,
+    ctx_mode TEXT NOT NULL DEFAULT 'auto',
+    stt_host TEXT NOT NULL,
+    stt_port INTEGER NOT NULL,
+    selected_llm_models TEXT NOT NULL,
+    selected_stt_models TEXT NOT NULL,
+    selected_tts_models TEXT NOT NULL,
+    selected_image_models TEXT NOT NULL,
+    selected_video_models TEXT NOT NULL DEFAULT '[]',
+    active_llm_model TEXT NOT NULL,
+    active_stt_model TEXT NOT NULL,
+    active_tts_model TEXT NOT NULL,
+    active_image_model TEXT NOT NULL,
+    active_video_model TEXT NOT NULL DEFAULT '',
+    allow_experimental INTEGER NOT NULL DEFAULT 0,
+    hf_token TEXT NOT NULL,
+    install_missing_models INTEGER NOT NULL DEFAULT 0,
+    parallel TEXT NOT NULL DEFAULT 'auto',
+    otel_endpoint TEXT NOT NULL DEFAULT '',
+    otel_headers TEXT NOT NULL DEFAULT '',
+    otel_sample_ratio INTEGER NOT NULL DEFAULT 100,
+    memory_system_reserve_percent REAL NOT NULL,
+    memory_system_reserve_minimum_gb REAL NOT NULL,
+    memory_accelerator_reserve_percent REAL NOT NULL,
+    memory_accelerator_reserve_minimum_gb REAL NOT NULL
+  )`,
+  // The settings a restart has yet to apply.
+  `CREATE TABLE config_activation (id TEXT PRIMARY KEY NOT NULL, pending_static_config TEXT NOT NULL)`,
+  `CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL)`,
+
+  `CREATE TABLE api_keys (
+    id TEXT PRIMARY KEY NOT NULL,
+    name TEXT NOT NULL,
+    prefix TEXT NOT NULL,
+    key_hash TEXT NOT NULL,
+    scopes TEXT NOT NULL DEFAULT '[]',
+    created_at TEXT NOT NULL,
+    last_rotated_at TEXT NOT NULL,
+    expires_at TEXT,
+    revoked_at TEXT
+  )`,
+
+  `CREATE TABLE auth_users (
+    id TEXT PRIMARY KEY NOT NULL,
+    status TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  )`,
+  `CREATE TABLE auth_user_emails (
+    user_id TEXT PRIMARY KEY NOT NULL REFERENCES auth_users(id) ON DELETE CASCADE,
+    email TEXT NOT NULL
+  )`,
+  `CREATE UNIQUE INDEX auth_user_emails_email_unique ON auth_user_emails (email)`,
+  `CREATE TABLE auth_identities (
+    id TEXT PRIMARY KEY NOT NULL,
+    user_id TEXT NOT NULL REFERENCES auth_users(id) ON DELETE CASCADE,
+    issuer TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    verified_email TEXT,
+    created_at TEXT NOT NULL,
+    last_seen_at TEXT NOT NULL
+  )`,
+  `CREATE UNIQUE INDEX auth_identities_issuer_subject_unique ON auth_identities (issuer, subject)`,
+
+  `CREATE TABLE auth_roles (
+    id TEXT PRIMARY KEY NOT NULL,
+    name TEXT NOT NULL,
+    description TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  )`,
+  `CREATE UNIQUE INDEX auth_roles_name_unique ON auth_roles (name)`,
+  `CREATE TABLE auth_role_permissions (
+    role_id TEXT NOT NULL REFERENCES auth_roles(id) ON DELETE CASCADE,
+    permission TEXT NOT NULL,
+    PRIMARY KEY (role_id, permission)
+  )`,
+  `CREATE TABLE auth_user_roles (
+    user_id TEXT NOT NULL REFERENCES auth_users(id) ON DELETE CASCADE,
+    role_id TEXT NOT NULL REFERENCES auth_roles(id) ON DELETE CASCADE,
+    PRIMARY KEY (user_id, role_id)
+  )`,
+  `CREATE TABLE auth_settings (
+    id TEXT PRIMARY KEY NOT NULL,
+    default_role_id TEXT REFERENCES auth_roles(id) ON DELETE SET NULL,
+    updated_at TEXT NOT NULL
+  )`,
+  `CREATE TABLE auth_email_role_bindings (
+    id TEXT PRIMARY KEY NOT NULL,
+    role_id TEXT NOT NULL REFERENCES auth_roles(id) ON DELETE CASCADE,
+    email TEXT NOT NULL
+  )`,
+  `CREATE UNIQUE INDEX auth_email_role_bindings_unique ON auth_email_role_bindings (role_id, email)`,
+  `CREATE TABLE auth_domain_role_bindings (
+    id TEXT PRIMARY KEY NOT NULL,
+    role_id TEXT NOT NULL REFERENCES auth_roles(id) ON DELETE CASCADE,
+    domain TEXT NOT NULL
+  )`,
+  `CREATE UNIQUE INDEX auth_domain_role_bindings_unique ON auth_domain_role_bindings (role_id, domain)`,
+  `CREATE TABLE auth_subject_role_bindings (
+    id TEXT PRIMARY KEY NOT NULL,
+    role_id TEXT NOT NULL REFERENCES auth_roles(id) ON DELETE CASCADE,
+    issuer TEXT NOT NULL,
+    subject TEXT NOT NULL
+  )`,
+  `CREATE UNIQUE INDEX auth_subject_role_bindings_unique ON auth_subject_role_bindings (role_id, issuer, subject)`,
+  // Which sign-in provider vouches for an email or domain binding; value is the address or domain.
+  `CREATE TABLE binding_issuers (
+    kind TEXT NOT NULL,
+    role_id TEXT NOT NULL,
+    value TEXT NOT NULL,
+    issuer TEXT NOT NULL,
+    PRIMARY KEY (kind, role_id, value, issuer)
+  )`,
+  `CREATE TABLE invitation_issuers (user_id TEXT PRIMARY KEY, issuer TEXT NOT NULL)`,
+
+  `CREATE TABLE auth_magic_link_tokens (
+    user_id TEXT PRIMARY KEY NOT NULL REFERENCES auth_users(id) ON DELETE CASCADE,
+    token_hash TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  )`,
+  `CREATE UNIQUE INDEX auth_magic_link_tokens_hash_unique ON auth_magic_link_tokens (token_hash)`,
+  `CREATE TABLE auth_browser_sessions (
+    token_hash TEXT PRIMARY KEY NOT NULL,
+    owner_id TEXT NOT NULL,
+    issuer TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    verified_email TEXT,
+    created_at INTEGER NOT NULL,
+    last_seen_at INTEGER NOT NULL,
+    idle_expires_at INTEGER NOT NULL,
+    absolute_expires_at INTEGER NOT NULL
+  )`,
+  // One-time local sign-in links and the sessions they open. Hashes only.
+  `CREATE TABLE local_login_links (
+    token_hash TEXT PRIMARY KEY,
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL
+  )`,
+  `CREATE TABLE local_sessions (
+    id TEXT PRIMARY KEY,
+    token_hash TEXT NOT NULL UNIQUE,
+    created_at INTEGER NOT NULL,
+    last_seen_at INTEGER NOT NULL,
+    idle_expires_at INTEGER NOT NULL,
+    absolute_expires_at INTEGER NOT NULL
+  )`,
+
+  // Hourly totals only: never content, and no per-request rows.
+  `CREATE TABLE usage_hourly (
+    hour INTEGER NOT NULL,
+    principal_kind TEXT NOT NULL,
+    principal_id TEXT NOT NULL,
+    route TEXT NOT NULL,
+    model_id TEXT NOT NULL,
+    status INTEGER NOT NULL,
+    requests INTEGER NOT NULL,
+    with_tokens INTEGER NOT NULL,
+    input_tokens INTEGER NOT NULL,
+    output_tokens INTEGER NOT NULL,
+    duration_ms INTEGER NOT NULL,
+    queue_ms INTEGER NOT NULL,
+    latency TEXT NOT NULL,
+    PRIMARY KEY (hour, principal_kind, principal_id, route, model_id, status)
+  ) WITHOUT ROWID`,
+
+  `CREATE TABLE imported_models (
+    id TEXT PRIMARY KEY,
+    definition TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  )`,
+  // Manual choices per model and device; no row means automatic.
+  `CREATE TABLE model_backend_selections (
+    model_id TEXT NOT NULL,
+    device_id TEXT NOT NULL,
+    backend_id TEXT NOT NULL,
+    variant_id TEXT,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (model_id, device_id)
+  )`,
+  `CREATE TABLE model_placements (
+    model_id TEXT NOT NULL,
+    device_id TEXT NOT NULL,
+    mode TEXT NOT NULL,
+    gpu_layers INTEGER,
+    cpu_moe_layers INTEGER,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (model_id, device_id)
+  )`,
+  `CREATE TABLE model_runtime_capabilities (
+    model_id TEXT NOT NULL,
+    artifact_sha256 TEXT NOT NULL,
+    capabilities TEXT NOT NULL,
+    input_modalities TEXT NOT NULL,
+    build_info TEXT NOT NULL,
+    observed_at TEXT NOT NULL,
+    PRIMARY KEY (model_id, artifact_sha256)
+  )`,
+  `CREATE TABLE model_observed_memory (
+    model_id TEXT NOT NULL,
+    artifact_sha256 TEXT NOT NULL,
+    launch_shape TEXT NOT NULL,
+    peak_bytes INTEGER NOT NULL,
+    method TEXT NOT NULL,
+    observed_at TEXT NOT NULL,
+    PRIMARY KEY (model_id, artifact_sha256, launch_shape)
+  )`,
+  `CREATE TABLE tts_custom_voices (
+    id TEXT PRIMARY KEY NOT NULL,
+    name TEXT NOT NULL,
+    name_key TEXT NOT NULL,
+    sha256 TEXT NOT NULL,
+    size_bytes INTEGER NOT NULL,
+    duration_ms INTEGER NOT NULL,
+    created_at TEXT NOT NULL,
+    created_by TEXT NOT NULL,
+    consent_statement TEXT NOT NULL,
+    consent_attested_at TEXT NOT NULL
+  )`,
+  `CREATE UNIQUE INDEX tts_custom_voices_name_key ON tts_custom_voices (name_key)`
+]
+
+export const MIGRATIONS: ReadonlyArray<ReadonlyArray<string>> = [INITIAL]
+
+export const SCHEMA_VERSION = MIGRATIONS.length
+
+const RECORD_VERSION = `INSERT INTO schema_version (id, version) VALUES (1, ${SCHEMA_VERSION})
+  ON CONFLICT (id) DO UPDATE SET version = excluded.version`
+
+const unrecognised = () =>
+  new StoreError({
+    message:
+      "This database was not made by this version of LocalBase, so it was left unchanged. Move it aside to start a new one."
+  })
+
+const failed = (cause: unknown) => new StoreError({ message: sqliteMessage(cause), cause })
+
+/**
+ * The database's schema version, or 0 when it holds nothing. Fails for a database LocalBase did not
+ * make or that a newer version wrote. It only reads.
+ */
+export const schemaVersion = Effect.fn("store.schemaVersion")(function* (sql: Sql) {
+  const tables = yield* sql<{ name: string }>`SELECT name FROM sqlite_master`.pipe(Effect.mapError(failed))
+  if (tables.length === 0) return 0
+  if (!tables.some((t) => t.name === "schema_version")) return yield* unrecognised()
+  const rows = yield* sql<Record<string, unknown>>`SELECT * FROM schema_version`.pipe(Effect.mapError(failed))
+  const version = rows.find((r) => r["id"] === 1)?.["version"]
+  if (typeof version !== "number" || !Number.isInteger(version) || version < 1) return yield* unrecognised()
+  if (version > SCHEMA_VERSION) {
+    return yield* new StoreError({
+      message: `A newer LocalBase wrote this database (schema ${version}; this version reads ${SCHEMA_VERSION}). Upgrade LocalBase.`
+    })
+  }
+  return version
+})
+
+/** Applies the pending migrations. Run it inside a write transaction. */
+export const migrate = Effect.fn("store.migrate")(function* (sql: Sql) {
+  const version = yield* schemaVersion(sql)
+  if (version === SCHEMA_VERSION) return
+  for (const statement of MIGRATIONS.slice(version).flat()) {
+    yield* sql.unsafe(statement).pipe(Effect.mapError(failed))
+  }
+  yield* sql.unsafe(RECORD_VERSION).pipe(Effect.mapError(failed))
+})
+
+const apply = (db: Database) =>
+  db.transaction(() => {
+    for (const statement of MIGRATIONS.flat()) db.run(statement)
+    db.run(RECORD_VERSION)
+  })()
+
+/** Creates an initialised database, readable by its owner only, at a path where there is none. */
+export const createDatabase = (path: string): void => {
+  fs.closeSync(fs.openSync(path, fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_WRONLY, 0o600))
+  const db = new Database(path)
+  try {
+    apply(db)
+  } finally {
+    db.close()
+  }
 }
 
-/** What pragma_index_list and pragma_index_info say about an index. */
-export interface Index {
-  readonly name: string
-  readonly origin: string
-  readonly unique: boolean
-  readonly partial: boolean
-  readonly columns: ReadonlyArray<string>
-}
-
-/** One row of pragma_foreign_key_list. */
-export interface ForeignKey {
-  readonly table: string
-  readonly from: string
-  readonly to: string
-  readonly onUpdate: string
-  readonly onDelete: string
-}
-
-/** One table's shape. */
-export interface Table {
-  readonly columns: ReadonlyArray<Column>
-  readonly indexes: ReadonlyArray<Index>
-  readonly foreignKeys: ReadonlyArray<ForeignKey>
-}
-
-/** A table's or an index's statement as SQLite keeps it, with whitespace collapsed. */
+/** One table, index, trigger or view as SQLite keeps it. */
 export interface Definition {
   readonly type: string
   readonly name: string
-  readonly table: string
   readonly sql: string
 }
 
-/** A database's tables, and the other objects it holds. */
-export interface Shape {
-  readonly tables: Map<string, Table>
-  /** By "type name". They hold what no pragma says: a CHECK, a COLLATE, an index's order or condition. */
-  readonly definitions: Map<string, Definition>
-  /** Refused outright. This build creates neither. */
-  readonly triggers: Array<string>
-  readonly views: Array<string>
-}
-
-/**
- * Runs together only the whitespace SQLite's tokenizer skips. SQLite reads other spaces, such as a
- * non-breaking one, as part of a word, so collapsing those too could make two different definitions
- * look the same.
- */
-export const collapse = (sql: string): string =>
+/** Collapses only the whitespace SQLite's tokenizer skips: other spaces are part of a word to it. */
+const collapse = (sql: string): string =>
   sql
     .split(/[ \t\n\f\r]+/)
     .filter((s) => s !== "")
     .join(" ")
 
-const readTable = Effect.fn("store.readTable")(function* (sql: Sql, name: string) {
-  const cols = yield* sql<{
-    name: string
-    type: string
-    notnull: number
-    dflt: string
-    pk: number
-    hidden: number
-  }>`SELECT name, type, "notnull", COALESCE(dflt_value, '') AS dflt, pk, hidden FROM pragma_table_xinfo(${name}) ORDER BY cid`
-  const columns: Array<Column> = cols.map((c) => ({
-    name: String(c.name),
-    type: String(c.type).toUpperCase(),
-    default: String(c.dflt),
-    notNull: Number(c.notnull) !== 0,
-    primaryKey: Number(c.pk),
-    hidden: Number(c.hidden)
-  }))
-  const list = yield* sql<{
-    name: string
-    unique: number
-    origin: string
-    partial: number
-  }>`SELECT name, "unique", origin, partial FROM pragma_index_list(${name})`
-  const indexes: Array<Index> = []
-  for (const i of list) {
-    const info = yield* sql<{
-      name: string
-    }>`SELECT COALESCE(name, '') AS name FROM pragma_index_info(${i.name}) ORDER BY seqno`
-    indexes.push({
-      name: String(i.name),
-      unique: Number(i.unique) !== 0,
-      origin: String(i.origin),
-      partial: Number(i.partial) !== 0,
-      columns: info.map((c) => String(c.name))
-    })
+const DEFINITIONS = `SELECT type, name, sql FROM sqlite_master WHERE sql IS NOT NULL`
+
+/** SQLite's own bookkeeping tables. Nothing else is skipped, whatever its name. */
+const isInternal = (d: Definition) => d.type === "table" && /^sqlite_(sequence|stat[1-4])$/.test(d.name)
+
+const byKey = (rows: ReadonlyArray<Definition>): ReadonlyMap<string, Definition> =>
+  new Map(rows.filter((d) => !isInternal(d)).map((d) => [`${d.type} ${d.name}`, { ...d, sql: collapse(d.sql) }]))
+
+const expectedDefinitions = (): ReadonlyMap<string, Definition> => {
+  const db = new Database(":memory:")
+  try {
+    apply(db)
+    return byKey(db.query<Definition, []>(DEFINITIONS).all())
+  } finally {
+    db.close()
   }
-  const fks = yield* sql<{
-    table: string
-    from: string
-    to: string
-    on_update: string
-    on_delete: string
-  }>`SELECT "table", "from", COALESCE("to", '') AS "to", on_update, on_delete FROM pragma_foreign_key_list(${name})`
-  const foreignKeys: Array<ForeignKey> = fks.map((f) => ({
-    table: String(f.table),
-    from: String(f.from),
-    to: String(f.to),
-    onUpdate: String(f.on_update),
-    onDelete: String(f.on_delete)
-  }))
-  return { columns, indexes, foreignKeys } satisfies Table
-})
-
-/** ReadShape: a database's shape. It runs no SQL the database supplies. */
-export const readShape = Effect.fn("store.readShape")(function* (sql: Sql) {
-  const rows = yield* sql<{
-    type: string
-    name: string
-    tbl_name: string
-    sql: string
-  }>`SELECT type, name, tbl_name, COALESCE(sql, '') AS sql FROM sqlite_master`
-  const shape: Shape = { tables: new Map(), definitions: new Map(), triggers: [], views: [] }
-  const tables: Array<string> = []
-  for (const r of rows) {
-    // An index SQLite makes for a constraint has no statement of its own: its table's says it.
-    if ((r.type === "table" || r.type === "index") && r.sql !== "") {
-      shape.definitions.set(`${r.type} ${r.name}`, {
-        type: r.type,
-        name: r.name,
-        table: r.tbl_name,
-        sql: collapse(r.sql)
-      })
-    }
-    if (r.type === "table") tables.push(r.name)
-    else if (r.type === "trigger") shape.triggers.push(r.name)
-    else if (r.type === "view") shape.views.push(r.name)
-  }
-  for (const name of tables) {
-    const t = yield* readTable(sql, name).pipe(
-      Effect.mapError(
-        (cause) =>
-          new StoreError({ message: `table ${name}: ${cause instanceof Error ? cause.message : String(cause)}`, cause })
-      )
-    )
-    shape.tables.set(name, t)
-  }
-  return shape
-})
-
-/**
- * CreateSchemaAt: makes what this build creates at a migration level, on an empty database, and
- * records that level in the migration journal.
- */
-export const createSchemaAt = Effect.fn("store.createSchemaAt")(function* (sql: Sql, level: number) {
-  const migrations = loadMigrations()
-  const upTo = Math.min(level, migrations.length)
-  yield* sql.unsafe(DRIZZLE_TABLE)
-  for (const m of migrations.slice(0, upTo)) {
-    for (const stmt of statements(m.sql)) {
-      yield* sql.unsafe(stmt).pipe(
-        Effect.mapError(
-          (cause) =>
-            new StoreError({
-              message: `migration ${m.tag}: ${cause instanceof Error ? cause.message : String(cause)}`,
-              cause
-            })
-        )
-      )
-    }
-    yield* sql`INSERT INTO "__drizzle_migrations" (hash, created_at) VALUES (${m.hash}, ${m.createdAt})`
-  }
-  for (const stmt of GO_SCHEMA) yield* sql.unsafe(stmt)
-})
-
-/** ExpectedShape: what this build creates at a migration level, Go tables included. */
-export const expectedShape = (level: number) =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const db = yield* Effect.acquireRelease(
-        Effect.sync(() => new Database(":memory:")),
-        (db) => Effect.sync(() => db.close())
-      )
-      const sql = yield* makeClient(db, false)
-      yield* createSchemaAt(sql, level)
-      return yield* readShape(sql)
-    })
-  )
-
-const GO_TABLE = /CREATE TABLE IF NOT EXISTS ([a-z_]+)/
-
-/** GoTables: the tables this build adds on open, rather than through a migration. */
-export const goTables = (): ReadonlyArray<string> =>
-  GO_SCHEMA.flatMap((stmt) => {
-    const m = GO_TABLE.exec(stmt)
-    return m?.[1] === undefined ? [] : [m[1]]
-  })
-
-/**
- * Whether this build adds a table on open. Those are added without raising a version, so an older
- * database at the same level can lack them, and opening it creates them.
- */
-const goTable = (name: string): boolean => name === DRIZZLE_TABLE_NAME || goTables().includes(name)
-
-const sameColumn = (a: Column, b: Column) =>
-  a.name === b.name &&
-  a.type === b.type &&
-  a.default === b.default &&
-  a.notNull === b.notNull &&
-  a.primaryKey === b.primaryKey &&
-  a.hidden === b.hidden
-
-const sameKey = (a: ForeignKey, b: ForeignKey) =>
-  a.table === b.table && a.from === b.from && a.to === b.to && a.onUpdate === b.onUpdate && a.onDelete === b.onDelete
-
-const sameList = (a: ReadonlyArray<string>, b: ReadonlyArray<string>) =>
-  a.length === b.length && a.every((x, i) => x === b[i])
-
-const tableUnexpected = (table: string, t: Table, want: Table): Array<string> => {
-  const out: Array<string> = []
-  for (const c of t.columns) {
-    const w = want.columns.find((x) => x.name === c.name)
-    if (w === undefined) out.push(`a column this version does not make: ${table}.${c.name}`)
-    else if (!sameColumn(w, c)) out.push(`a column defined differently: ${table}.${c.name}`)
-  }
-  for (const x of t.indexes) {
-    // An automatic index's name depends on its table's history, so only its meaning is compared.
-    // One someone created is compared by name too.
-    const found = want.indexes.some(
-      (w) =>
-        !((x.origin === "c" && w.name !== x.name) || w.origin !== x.origin) &&
-        w.unique === x.unique &&
-        w.partial === x.partial &&
-        sameList(w.columns, x.columns)
-    )
-    if (!found) out.push(`an index this version does not make: ${table}.${x.name}`)
-  }
-  for (const f of t.foreignKeys) {
-    if (!want.foreignKeys.some((w) => sameKey(w, f)))
-      out.push(`a foreign key this version does not make: ${table}.${f.from}`)
-  }
-  // Missing counts too: a table rebuilt without its foreign key can hold rows nothing would catch.
-  for (const f of want.foreignKeys) {
-    if (!t.foreignKeys.some((h) => sameKey(h, f)))
-      out.push(`a foreign key this version needs is missing: ${table}.${f.from}`)
-  }
-  return out
 }
 
-/** Go's sort.Strings order: by UTF-8 bytes, which for these names is by UTF-16 code unit. */
-const byBytes = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
-
 /**
- * Unexpected: how s differs from expected: a trigger or view, a table this build does not make, a
- * column or index it does not, or one that differs. A Go table may be missing, since opening the
- * database creates it. A table or column a migration makes may not.
+ * How a database differs from the current schema, empty when it does not. It compares the statements
+ * SQLite keeps and runs none of them, so it is safe on a database someone else made.
  */
-export const unexpected = (s: Shape, expected: Shape): Array<string> => {
-  const out: Array<string> = []
-  for (const [name, want] of expected.tables) {
-    const t = s.tables.get(name)
-    if (t === undefined) {
-      if (!goTable(name)) out.push(`a table this version needs is missing: ${name}`)
-      continue
-    }
-    if (goTable(name)) continue
-    for (const c of want.columns) {
-      if (!t.columns.some((have) => have.name === c.name))
-        out.push(`a column this version needs is missing: ${name}.${c.name}`)
-    }
+export const schemaDifferences = Effect.fn("store.schemaDifferences")(function* (sql: Sql) {
+  const actual = byKey(yield* sql.unsafe<Definition>(DEFINITIONS))
+  const expected = expectedDefinitions()
+  const differences: Array<string> = []
+  for (const [key, want] of expected) {
+    const have = actual.get(key)
+    if (have === undefined) differences.push(`a missing ${want.type}: ${want.name}`)
+    else if (have.sql !== want.sql)
+      differences.push(`${want.type === "index" ? "an" : "a"} ${want.type} defined differently: ${want.name}`)
   }
-  for (const name of s.triggers) out.push(`a trigger: ${name}`)
-  for (const name of s.views) out.push(`a view: ${name}`)
-  // A table or index is made by the same statements wherever it was made, so its definition is the
-  // same, apart from whitespace. Go's own tables have only ever been added to, never changed.
-  for (const [key, want] of expected.definitions) {
-    // TypeScript's migrator made this one, and other versions of it may have written it differently.
-    if (want.table === DRIZZLE_TABLE_NAME) continue
-    const have = s.definitions.get(key)
-    const tableHere = s.tables.has(want.table)
-    if (have === undefined && want.type === "index" && tableHere) {
-      out.push(`an index this version needs is missing: ${want.name}`)
-    } else if (have === undefined || have.sql === want.sql) {
-      // A missing table is said above, and a missing Go table is allowed.
-    } else if (want.type === "table") {
-      out.push(`a table defined differently: ${want.name}`)
-    } else {
-      out.push(`an index defined differently: ${want.name}`)
-    }
+  for (const [key, have] of actual) {
+    if (!expected.has(key)) differences.push(`an unknown ${have.type}: ${have.name}`)
   }
-  for (const [name, t] of s.tables) {
-    if (name.startsWith("sqlite_")) continue // SQLite's own, such as sqlite_sequence
-    const want = expected.tables.get(name)
-    if (want === undefined) {
-      out.push(`a table this version does not make: ${name}`)
-      continue
-    }
-    out.push(...tableUnexpected(name, t, want))
-  }
-  return out.sort(byBytes)
-}
-
-/** How many migrations this build knows. */
-export const migrationCount = (): number => loadMigrations().length
+  return differences.sort()
+})

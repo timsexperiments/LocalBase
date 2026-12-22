@@ -1,6 +1,5 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** internal/upgrade/upgrade_test.go, testkey_off_test.go and testkey_on_test.go. */
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
 import * as fs from "node:fs"
@@ -233,7 +232,7 @@ test("download limits and redirects", async () => {
     "ftp://github.com/x": false,
     "https:///x": false,
     "": false,
-    // Go's url.Parse refuses these; WHATWG's URL would fetch evil.com, or read 127.1 as loopback.
+    // Refused as written: the URL parser would fetch evil.com, or read 127.1 as loopback.
     "http://evil.com\\@127.0.0.1/x": false,
     "http://evil.com\\@localhost/x": false,
     "https://good.example\\@evil.com/x": false,
@@ -347,7 +346,7 @@ test("latest answers", async () => {
   status = 200
   body = "not json"
   expect((await failure(U.latest(s, ""))).message).toBe("GitHub's answer could not be read")
-  // Only the first value is read, as Go's Decoder reads it.
+  // Only the first value is read.
   body = `{"tag_name":"v2.0.0"} trailing`
   expect((await run(U.latest(s, ""))).tag).toBe("v2.0.0")
   // Nothing but HTTPS or this computer.
@@ -362,7 +361,7 @@ class Script {
   failStart: Error | undefined
   failSmoke: Error | undefined
   startFailures = 0
-  ops(previous = false): U.Ops {
+  ops(): U.Ops {
     const op = (name: string, err: () => Error | undefined) =>
       Effect.suspend(() => {
         this.calls.push(name)
@@ -378,8 +377,7 @@ class Script {
         }
         return undefined
       }),
-      smoke: op("smoke", () => this.failSmoke),
-      ...(previous ? { onPrevious: op("previous", () => undefined) } : {})
+      smoke: op("smoke", () => this.failSmoke)
     }
   }
 }
@@ -522,31 +520,7 @@ test("assets", () => {
   expect(U.assetBinary("windows", "amd64")).toBe("")
 })
 
-// A rollback lets go of the newer version's records only once the previous version is in place and
-// running. If it can't get there, they stay, since the newer version is still the one in use.
-test("rollback runs onPrevious only once the previous version is in", async () => {
-  const setUp = async () => {
-    const binary = installed("old")
-    await run(U.apply(candidateFor(binary, "new"), binary, new Script().ops()))
-    return { binary, s: new Script() }
-  }
-  let { binary, s } = await setUp()
-  await run(U.rollback(binary, s.ops(true)))
-  expect(s.calls).toEqual(["stop", "start", "previous", "smoke"])
-  ;({ binary, s } = await setUp())
-  s.failStop = new Error("will not stop")
-  await failure(U.rollback(binary, s.ops(true)))
-  expect(s.calls).not.toContain("previous")
-  expect(read(binary)).toBe("new")
-  ;({ binary, s } = await setUp())
-  s.failStart = new Error("refuses this database")
-  s.startFailures = 1
-  await failure(U.rollback(binary, s.ops(true)))
-  expect(s.calls).not.toContain("previous")
-  expect(read(binary)).toBe("new")
-})
-
-// ---- the test key (testkey_off_test.go, testkey_on_test.go)
+// ---- the test key
 
 // A build without a defined test key trusts exactly the release keys.
 test("a default build trusts only the release keys", () => {
@@ -562,7 +536,7 @@ test("a test key build trusts its key", () => {
   expect(extraKeysOf(undefined)).toEqual([])
 })
 
-// Go's Candidate.Remove drops os.RemoveAll's error: cleanup never replaces an outcome.
+// Cleanup never replaces an outcome.
 test("removing a candidate that cannot be removed is not an error", () => {
   const parent = tempDir()
   const dir = join(parent, "c")

@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** Where a model's files come from and what an install still needs (internal/catalog/download.go). */
+/** Where a model's files come from and what an install still needs. */
 import { Effect } from "effect"
 import * as fs from "node:fs"
 import { join } from "node:path"
@@ -10,7 +10,7 @@ import { type Artifact, artifactSource, type SpecFields } from "./spec.ts"
 const PATH_SEGMENT_SAFE = /^[A-Za-z0-9\-_.~$&+:=@]$/
 
 /** url.PathEscape: a path segment with everything but unreserved characters and `$&+:=@` escaped. */
-export const goPathEscape = (s: string): string => {
+export const escapeSegment = (s: string): string => {
   let out = ""
   for (const ch of s) {
     if (PATH_SEGMENT_SAFE.test(ch)) {
@@ -35,7 +35,7 @@ export const downloadUrl = (s: SpecFields, a: Artifact): string => {
   const path = a.sourcePath.replace(/^\/+/, "")
   const u = parseUrl(base)
   if (u !== undefined && u.host === "github.com") {
-    return `https://raw.githubusercontent.com${u.path}/${rev}/${path.split("/").map(goPathEscape).join("/")}`
+    return `https://raw.githubusercontent.com${u.path}/${rev}/${path.split("/").map(escapeSegment).join("/")}`
   }
   return `${base}/resolve/${rev}/${path}`
 }

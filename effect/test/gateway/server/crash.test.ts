@@ -1,10 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * crash_test.go: a backend that crashes under a request is a transient failure, and the next request
- * starts it again, so the client gets what every transient failure gets: 503 with Retry-After
- * (DESIGN §13.6).
- */
+/** A backend that crashes under a request is a transient failure, and the next request works. */
 import { describe, expect, test } from "bun:test"
 import {
   CHAT_MODEL,

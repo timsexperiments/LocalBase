@@ -1,9 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** internal/gateway/runs/error_event_test.go and list_error_test.go: a run's error, as its read, its list entry and its event stream give it. */
 import { afterEach, describe, expect, test } from "bun:test"
 import { boundedText, redactUrlCredentials } from "../../../src/obs/event.ts"
-import { marshalGo } from "../../../src/obs/json.ts"
 import {
   CODE_MEMORY_FULL,
   listError,
@@ -82,7 +80,7 @@ describe("error events", () => {
     const r = h.mgr.runs.get(id)
     if (r === undefined) throw new Error("no run")
     const events = r.eventList.filter((e) => e.name === "error").reduce((n, e) => n + bytes(e.data), 0)
-    const envelope = marshalGo({ error: r.error })
+    const envelope = JSON.stringify({ error: r.error })
     expect(events).toBe(bytes(envelope))
     // What a run holds besides its error is its output: here only the stream's first chunk.
     expect(r.held).toBe(bytes(envelope) + 2 * r.bytes + RUN_EVENT_HELD_FOR)

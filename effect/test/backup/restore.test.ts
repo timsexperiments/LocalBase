@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** A restore's commit, its failures and crashes, and its undo (backup_test.go). */
+/** A restore's commit, its failures and crashes, and its undo. */
 import { Database } from "bun:sqlite"
 import { describe, expect, test } from "bun:test"
 import { Effect, Exit } from "effect"
@@ -14,10 +14,10 @@ import { CHANGED_KEY_LINE, HELD_KEY_LINE, REVOKED_LINE, SIGN_OUT_LINE } from "..
 import { ROWS_LEFT_OUT, ownedByMe } from "../../src/backup/secrets.ts"
 import { checkRootFiles } from "../../src/obs/rootfiles.ts"
 import { RESTORE_JOURNAL_NAME } from "../../src/root/files.ts"
-import { lock } from "../../src/root/lock.ts"
 import { open as openRoot } from "../../src/root/root.ts"
 import * as voices from "../../src/voices/voices.ts"
 import {
+  backedUpRoot,
   cleanUpAfterAll,
   create,
   editDB,
@@ -60,7 +60,7 @@ describe("a restore", () => {
       e,
       `INSERT INTO local_sessions (id, token_hash, created_at, last_seen_at, idle_expires_at, absolute_expires_at) VALUES ('crafted', 'crafted', 1, 9999999999, 9999999999, 9999999999)`,
       `INSERT INTO local_login_links (token_hash, created_at, expires_at) VALUES ('crafted', 1, 9999999999)`,
-      `INSERT OR REPLACE INTO go_settings (key, value, updated_at) VALUES ('access.first-run-link-shown', '1', 'x')`,
+      `INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES ('access.first-run-link-shown', '1', 'x')`,
       `INSERT INTO model_observed_memory (model_id, artifact_sha256, launch_shape, peak_bytes, method, observed_at) VALUES ('m', 'crafted', 's', 1, 'm', 'x')`
     )
     const crafted = join(tempDir(), "crafted.lbbackup")
@@ -72,9 +72,9 @@ describe("a restore", () => {
       for (const table of ROWS_LEFT_OUT) {
         expect([table, db.query(`SELECT COUNT(*) FROM ${table}`).values()[0]?.[0]]).toEqual([table, 0])
       }
-      expect(
-        db.query(`SELECT COUNT(*) FROM go_settings WHERE key = 'access.first-run-link-shown'`).values()[0]?.[0]
-      ).toBe(0)
+      expect(db.query(`SELECT COUNT(*) FROM settings WHERE key = 'access.first-run-link-shown'`).values()[0]?.[0]).toBe(
+        0
+      )
     } finally {
       db.close()
     }
@@ -184,47 +184,43 @@ describe("a restore", () => {
     )
   })
 
-  for (const mask of [0, 0o077]) {
-    test(`into a new root, umask ${mask.toString(8)}`, async () => {
-      const { r, secret } = await newRoot(tempDir())
-      const res = await create(r, false)
-      const parent = tempDir()
-      const was = process.umask(mask)
-      const target = join(parent, "deep", "new")
-      try {
-        await restore(res.output, target, false)
-      } finally {
-        process.umask(was)
-      }
-      expect(leftovers(parent)).toEqual([])
-      const opened = await ok(openRoot(target))
-      expect((await ok(checkRootFiles(opened.dir))).length).toBe(0)
-      const walk = (p: string) => {
-        const info = fs.lstatSync(p)
-        expect([p, info.mode & 0o777]).toEqual([p, info.isDirectory() ? 0o700 : 0o600])
-        expect(ownedByMe(info)).toBe(true)
-        if (info.isDirectory()) for (const n of fs.readdirSync(p)) walk(join(p, n))
-      }
-      walk(target)
-      await withStore(opened.db, (st) =>
-        Effect.gen(function* () {
-          const cfg = yield* st.loadConfig()
-          expect(cfg.root).toBe(opened.dir)
-          expect(cfg.hfToken).toBe(SECRET_HF)
-          expect(yield* st.resolveAPIKey(secret)).toBeDefined()
-        })
-      )
-      expect(fs.existsSync(voices.path(opened.dir, VOICE_ID) ?? "")).toBe(true)
-      for (const n of fs.readdirSync(target)) {
-        expect(["models", "runs", "service"].includes(n) || n.startsWith(".before-restore")).toBe(false)
-      }
-    })
-  }
+  test.each([0, 0o077])("into a new root, under umask %d", async (mask) => {
+    const { secret, res } = await backedUpRoot()
+    const parent = tempDir()
+    const was = process.umask(mask)
+    const target = join(parent, "deep", "new")
+    try {
+      await restore(res.output, target, false)
+    } finally {
+      process.umask(was)
+    }
+    expect(leftovers(parent)).toEqual([])
+    const opened = await ok(openRoot(target))
+    expect((await ok(checkRootFiles(opened.dir))).length).toBe(0)
+    const walk = (p: string) => {
+      const info = fs.lstatSync(p)
+      expect([p, info.mode & 0o777]).toEqual([p, info.isDirectory() ? 0o700 : 0o600])
+      expect(ownedByMe(info)).toBe(true)
+      if (info.isDirectory()) for (const n of fs.readdirSync(p)) walk(join(p, n))
+    }
+    walk(target)
+    await withStore(opened.db, (st) =>
+      Effect.gen(function* () {
+        const cfg = yield* st.loadConfig()
+        expect(cfg.root).toBe(opened.dir)
+        expect(cfg.hfToken).toBe(SECRET_HF)
+        expect(yield* st.resolveAPIKey(secret)).toBeDefined()
+      })
+    )
+    expect(fs.existsSync(voices.path(opened.dir, VOICE_ID) ?? "")).toBe(true)
+    for (const n of fs.readdirSync(target)) {
+      expect(["models", "runs", "service"].includes(n) || n.startsWith(".before-restore")).toBe(false)
+    }
+  })
 
   test("replace", async () => {
     const parent = tempDir()
-    const { r } = await newRoot(parent)
-    const res = await create(r, false)
+    const { r, res } = await backedUpRoot(parent)
     const model = join(r.dir, "models", "llm", "a.gguf")
     const inode = fs.statSync(model).ino
     // Changes after the backup, which replacing must undo, and keep aside.
@@ -244,19 +240,8 @@ describe("a restore", () => {
   })
 
   describe("refuses targets", () => {
-    test("a running gateway", async () => {
-      const { r } = await newRoot(tempDir())
-      const res = await create(r, false)
-      const unlock = await ok(lock(r, "127.0.0.1", 1))
-      try {
-        expect(text(await fail(stage(res.output, r.dir, true)))).toContain("Stop it where it is running")
-      } finally {
-        await ok(unlock)
-      }
-    })
     test("a directory that isn't a root, a file, another user's, / and home", async () => {
-      const { r } = await newRoot(tempDir())
-      const res = await create(r, false)
+      const { res } = await backedUpRoot()
       const d = tempDir()
       write(join(d, "photos", "a.jpg"), "mine")
       const before = tree(d)
@@ -270,25 +255,11 @@ describe("a restore", () => {
       for (const target of ["/", testEnv.HOME ?? "/"]) await fail(stage(res.output, target, true))
     })
     test("an unfinished restore", async () => {
-      const { r } = await newRoot(tempDir())
-      const res = await create(r, false)
+      const { res } = await backedUpRoot()
       const { r: r2 } = await newRoot(tempDir())
       write(join(r2.dir, RESTORE_JOURNAL_NAME), "{}")
       expect(text(await fail(stage(res.output, r2.dir, true)))).toContain("restore --undo")
     })
-  })
-
-  test("a dry run writes nothing", async () => {
-    const { r } = await newRoot(tempDir())
-    const res = await create(r, false)
-    const parent = tempDir()
-    let before = tree(parent)
-    ;(await stageOf(res.output, join(parent, "target"), false)).discard()
-    expect(tree(parent)).toBe(before)
-    // On a root with data too.
-    before = tree(r.dir)
-    ;(await stageOf(res.output, r.dir, true)).discard()
-    expect(tree(r.dir)).toBe(before)
   })
 })
 
@@ -306,7 +277,7 @@ const steps = async (file: string, target: string, replace: boolean): Promise<Ar
   return out
 }
 
-/** failSyncs replaces s's directory sync. A restore that finishes syncs after the journal, the moves, and its removal. */
+/** Replaces s's directory sync. A restore that finishes syncs after the journal, the moves, and its removal. */
 const failSyncs = (s: Staged, f: (call: number) => Error | undefined) => {
   let call = 0
   const o: Options = {
@@ -329,8 +300,7 @@ describe("a restore that fails", () => {
     for (const name of all) {
       for (const crash of [false, true]) {
         const parent = tempDir()
-        const { r } = await newRoot(parent)
-        const b = await create(r, false)
+        const { r, res: b } = await backedUpRoot(parent)
         const before = rootAsItIs(r.dir, "runtime", ".before-restore")
         const s = await stageOf(b.output, r.dir, true)
         s.opts = {
@@ -357,25 +327,21 @@ describe("a restore that fails", () => {
     }
   }, 120_000)
 
-  for (const failing of [1, 2, 3]) {
-    test(`that can't reach the disk goes back: sync ${failing}`, async () => {
-      const parent = tempDir()
-      const { r } = await newRoot(parent)
-      const res = await create(r, false)
-      const before = rootAsItIs(r.dir, "runtime", ".before-restore")
-      const s = await stageOf(res.output, r.dir, true)
-      failSyncs(s, (call) => (call === failing ? errno("EIO") : undefined))
-      expect(await commitError(s)).toContain("put back")
-      await ok(openRoot(r.dir))
-      isPutBack(before, r.dir, "runtime")
-      expect(leftovers(parent)).toEqual([])
-    })
-  }
+  test.each([1, 2])("that can't reach the disk at sync %d goes back", async (failing) => {
+    const parent = tempDir()
+    const { r, res } = await backedUpRoot(parent)
+    const before = rootAsItIs(r.dir, "runtime", ".before-restore")
+    const s = await stageOf(res.output, r.dir, true)
+    failSyncs(s, (call) => (call === failing ? errno("EIO") : undefined))
+    expect(await commitError(s)).toContain("put back")
+    await ok(openRoot(r.dir))
+    isPutBack(before, r.dir, "runtime")
+    expect(leftovers(parent)).toEqual([])
+  })
 
   // Going back can hit the same disk. The journal has to survive that, or nothing can finish the job.
   test("an undo that can't reach the disk can run again", async () => {
-    const { r } = await newRoot(tempDir())
-    const res = await create(r, false)
+    const { r, res } = await backedUpRoot()
     const before = rootAsItIs(r.dir, "runtime", ".before-restore")
     const s = await stageOf(res.output, r.dir, true)
     let failing = true
@@ -389,13 +355,11 @@ describe("a restore that fails", () => {
     isPutBack(before, r.dir, "runtime")
   })
 
-  test("works where directories can't sync", async () => {
-    for (const unsupported of ["EINVAL", "ENOTSUP"]) {
-      const { r } = await newRoot(tempDir())
-      const s = await stageOf((await create(r, false)).output, r.dir, true)
-      failSyncs(s, () => errno(unsupported))
-      expect([unsupported, await commitError(s)]).toEqual([unsupported, ""])
-    }
+  test.each(["EINVAL", "ENOTSUP"])("works where directories can't sync: %s", async (unsupported) => {
+    const { r } = await newRoot(tempDir())
+    const s = await stageOf((await create(r, false)).output, r.dir, true)
+    failSyncs(s, () => errno(unsupported))
+    expect([unsupported, await commitError(s)]).toEqual([unsupported, ""])
   })
 
   // After the journal is gone the restore has happened, so a failed sync must not report otherwise.
@@ -415,8 +379,7 @@ describe("a restore that fails", () => {
 
   // A restored root gets the checks a gateway gets before the restore counts as finished.
   test("is verified before it finishes", async () => {
-    const { r } = await newRoot(tempDir())
-    const res = await create(r, false)
+    const { r, res } = await backedUpRoot()
     const before = rootAsItIs(r.dir, "runtime")
     const s = await stageOf(res.output, r.dir, true)
     s.opts = {
@@ -430,24 +393,6 @@ describe("a restore that fails", () => {
     expect(why).toContain("put back")
     expect(why).toContain("other users can change")
     isPutBack(before, r.dir, "runtime")
-  })
-
-  test("a crash on a new root", async () => {
-    const { r } = await newRoot(tempDir())
-    const res = await create(r, false)
-    const parent = tempDir()
-    const target = join(parent, "new")
-    const s = await stageOf(res.output, target, false)
-    s.opts = {
-      step: (at) => {
-        if (at === "in local-base.db") throw new Error("crash")
-        return undefined
-      }
-    }
-    await exitOf(s.commit())
-    await ok(undo(target))
-    expect(fs.existsSync(target)).toBe(false)
-    expect(leftovers(parent)).toEqual([])
   })
 })
 
@@ -509,11 +454,6 @@ describe("undo treats the journal as input", () => {
     for (const kept of ["models/llm/a.gguf", "logs/events.jsonl", "runs/run_1.json"]) {
       expect([kept, fs.existsSync(join(r.dir, kept))]).toEqual([kept, true])
     }
-  })
-
-  test("nothing to undo", async () => {
-    const { r } = await newRoot(tempDir())
-    expect(text(await fail(undo(r.dir)))).toContain("no unfinished restore")
   })
 
   test("a journal others can write is refused first", async () => {

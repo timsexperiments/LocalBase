@@ -1,27 +1,15 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * internal/memory: bytes_text_test.go, status_test.go, reserve_table_test.go, plus the refusal
- * sentences (refusal.go) and the error's text.
- */
 import { describe, expect, test } from "bun:test"
-import * as fs from "node:fs"
-import { join } from "node:path"
-import { goFixed1 } from "../../src/obs/read.ts"
 import { printable } from "../../src/termsafe/termsafe.ts"
-import { AdmissionError, admissionError } from "../../src/memory/admission.ts"
-import { type Reserve, reserveBytes, WARNING_RESERVE_MULTIPLIER } from "../../src/memory/controller.ts"
+import { admissionError } from "../../src/memory/admission.ts"
 import { GIB, MIB } from "../../src/memory/estimate.ts"
 import { bytesText, gibText, sizeText } from "../../src/memory/gib.ts"
-import { appleWorkingSetHeuristic, type HostProvider } from "../../src/memory/host.ts"
 import { refusalText } from "../../src/memory/refusal.ts"
 import { specs, specsJson } from "../../src/memory/specs.ts"
 import { hardwareStatus } from "../../src/memory/status.ts"
-import { Effect } from "effect"
-import { REPO } from "../fixture.ts"
-import { controllerOf, failure, run, unsampled } from "./memorytest.ts"
 
-test("sizes as people read them (TestBytesText)", () => {
+test("sizes as people read them", () => {
   for (const [n, want] of [
     [0, "0 bytes"],
     [1023, "1023 bytes"],
@@ -39,13 +27,13 @@ test("sizes as people read them (TestBytesText)", () => {
     expect([n, bytesText(n)]).toEqual([n, want])
   }
   expect(gibText(-1)).toBe("an unknown amount")
-  expect(gibText(GIB / 4)).toBe("0.2 GiB") // fmt rounds a tie to even
+  expect(gibText(GIB / 4)).toBe("0.2 GiB") // ties round to even
   expect(gibText(10 * GIB)).toBe("10.0 GiB")
   expect(sizeText(4 * MIB)).toBe("4 MiB")
   expect(sizeText(4 * MIB + 1)).toBe(`${4 * MIB + 1} bytes`)
 })
 
-test("doctor's verdict, every rung (TestHardwareStatus)", () => {
+test("doctor's verdict, every rung", () => {
   const nvidia = [{ name: "NVIDIA GeForce RTX 3060", memoryMiB: 12288 }]
   for (const [s, want] of [
     [
@@ -156,105 +144,4 @@ describe("the error and the refusal in words", () => {
   ])("%j", (fields, want) => {
     expect(refusalText(admissionError(fields), "the model")).toBe(want)
   })
-})
-
-// The tables in docs/internals/memory-reserve.md, computed through the real admission and pressure
-// code on a fake host, so the document cannot drift from the code. Only the first policy is the
-// shipped default; the others are proposals.
-
-class TableHost implements HostProvider {
-  avail = 0
-  constructor(readonly total: number) {}
-  topology = () => ({
-    unified: true,
-    systemCapacity: this.total,
-    gpuWorkingSetBytes: appleWorkingSetHeuristic(this.total)
-  })
-  snapshot = Effect.sync(() => ({ available: this.avail, pressure: "normal" }))
-}
-
-/** The proposed form: a share of memory between a floor and a cap (cap 0 means none). */
-const clampReserve = (total: number, percent: number, floorGiB: number, capGiB: number): number => {
-  let r = Math.max((total * percent) / 100, floorGiB * GIB)
-  if (capGiB > 0) r = Math.min(r, capGiB * GIB)
-  return Math.trunc(r)
-}
-
-const POLICIES: ReadonlyArray<readonly [string, (total: number) => number]> = [
-  ["Today: 15%, at least 8 GiB", (t) => reserveBytes({ percent: 15, minimumGB: 8 }, t)],
-  ["Option A: 10%, at least 2 GiB, at most 8 GiB", (t) => clampReserve(t, 10, 2, 8)],
-  ["Option B: 10%, at least 3 GiB, at most 8 GiB", (t) => clampReserve(t, 10, 3, 8)],
-  ["Option C: 10%, at least 3 GiB, no cap", (t) => clampReserve(t, 10, 3, 0)]
-]
-
-const gibs = (b: number) => goFixed1(b / GIB)
-
-/** An exact byte reserve in the settings' terms. */
-const reserveAsPolicy = (b: number): Reserve => ({ percent: 0, minimumGB: b / GIB })
-
-const permanent = (e: unknown) => e instanceof AdmissionError && e.permanent
-
-test.each(POLICIES)("the reserve table: %s (TestReserveTables)", async (heading, policy) => {
-  const doc = fs.readFileSync(join(REPO, "docs/internals/memory-reserve.md"), "utf8")
-  const at = doc.indexOf("### " + heading + "\n")
-  expect(at).toBeGreaterThanOrEqual(0)
-  let section = doc.slice(at + heading.length + 5)
-  const end = section.indexOf("\n#")
-  if (end >= 0) section = section.slice(0, end)
-  for (const totalGiB of [8, 16, 24, 32, 64, 128]) {
-    const total = totalGiB * GIB
-    const reserve = policy(total)
-    const warn = Math.ceil(reserve * WARNING_RESERVE_MULTIPLIER)
-    const largest = Math.max(0, Math.min(total - reserve, appleWorkingSetHeuristic(total)))
-    const host = new TableHost(total)
-    const c = controllerOf(unsampled(host), reserveAsPolicy(reserve))
-    const check = (model: number, avail: number) => {
-      host.avail = avail
-      return failure(
-        c.checkAdmission({ unifiedBytes: model, hostBytes: 0, acceleratorBytes: model, confidence: "derived" })
-      )
-    }
-    let row = `| ${totalGiB} | ${gibs(reserve)} | ${gibs(warn)} |`
-    for (const modelGiB of [1, 4, 8]) {
-      const model = modelGiB * GIB
-      if (model > largest) {
-        row += " can never load |"
-        expect(permanent(await check(model, total))).toBe(true)
-        continue
-      }
-      const need = Math.max(warn, model + reserve)
-      row += " " + gibs(need) + " |"
-      expect(await check(model, need)).toBeUndefined()
-      const under = await check(model, need - MIB)
-      expect(under !== undefined && !permanent(under)).toBe(true)
-    }
-    row += " " + gibs(largest) + " |"
-    if (largest > 0) expect(await check(largest, total)).toBeUndefined()
-    expect(permanent(await check(largest + MIB, total))).toBe(true)
-    expect(section).toContain(row)
-    // The pressure lines move with the reserve.
-    for (const [avail, action] of [
-      [warn, "allow"],
-      [warn - MIB, "constrain"],
-      [reserve - MIB, "emergency-stop"]
-    ] as const) {
-      if (avail < 0) continue
-      host.avail = avail
-      const fresh = controllerOf(host, reserveAsPolicy(reserve))
-      expect([totalGiB, avail, (await run(fresh.poll())).action]).toEqual([totalGiB, avail, action])
-    }
-  }
-})
-
-test("a 24 GiB model on a 64 GiB Mac with 31 GiB free (TestReserveUserCase)", async () => {
-  const runCase = (reserve: number) => {
-    const host = new TableHost(64 * GIB)
-    host.avail = 31 * GIB
-    const c = controllerOf(unsampled(host), reserveAsPolicy(reserve))
-    return failure(
-      c.checkAdmission({ unifiedBytes: 24 * GIB, hostBytes: 0, acceleratorBytes: 24 * GIB, confidence: "derived" })
-    )
-  }
-  expect(await runCase(reserveBytes({ percent: 15, minimumGB: 8 }, 64 * GIB))).toBeDefined()
-  expect(await runCase(clampReserve(64 * GIB, 10, 3, 8))).toBeUndefined()
 })

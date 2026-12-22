@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** route_matrix_test.go's helpers: a concrete path for each pattern of the table, and more for routes that dispatch on the rest. */
+/** A concrete path for each pattern of the table, and more for routes that dispatch on the rest. */
 import { LOCAL_ONCE_PATH } from "../../../src/auth/local.ts"
 import { routeSpecs } from "../../../src/gateway/table.ts"
 import { readFileSync } from "node:fs"
@@ -69,7 +69,7 @@ export const MATRIX_EXTRA_PATHS: Readonly<Record<string, ReadonlyArray<string>>>
   ]
 }
 
-/** The table's patterns as Go's gatewayPatterns reads them: each literal `pattern: "..."` in routes.go (so not auth.LocalOncePath). */
+/** The table's patterns, without the one-time sign-in path. */
 export const gatewayPatterns = (): Array<string> =>
   routeSpecs(true)
     .map((r) => r.pattern)
@@ -122,7 +122,6 @@ export const PUBLIC_ROUTES: ReadonlyArray<string> = [
 export const SIGN_IN_ROUTES: ReadonlyArray<string> = [
   "/app/login",
   "/oidc/callback",
-  "/github/callback",
   "/app/login/magic",
   "/magic-link/callback",
   "/app/logout",
@@ -137,7 +136,7 @@ export const TOKEN_ROUTES: ReadonlyArray<string> = [
   "/_localbase/model-context"
 ]
 
-/** uiPatterns: the patterns the web UI registers, read from its source as Go reads web.go. */
+/** The patterns the web UI registers, read from its source. */
 export const uiPatterns = (): Array<string> => {
   const src = readFileSync(join(import.meta.dir, "../../../src/web/ui.ts"), "utf8")
   return [...src.matchAll(/(?<![.\w])add\("([^"]+)"/g)].map((m) => m[1] ?? "")

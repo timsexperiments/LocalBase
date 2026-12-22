@@ -1,33 +1,30 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * internal/catalog: catalog_test.go, download_test.go, video_refusal_test.go, plus the decoder's
- * Go error texts and json.Marshal output.
- */
+/** The built-in and user catalog layers, decoding, download URLs and video refusals. */
 import { describe, expect, test } from "bun:test"
 import { Effect, Result } from "effect"
 import * as fs from "node:fs"
 import { join } from "node:path"
-import { BUILT_IN_FILES, FORMER_FILES, builtInEntries, formerEntriesRaw } from "../../src/catalog/builtin.ts"
+import { BUILT_IN_FILES, builtInEntries } from "../../src/catalog/builtin.ts"
 import { load } from "../../src/catalog/catalog.ts"
 import { downloadUrl, installation, requiredBytes } from "../../src/catalog/download.ts"
 import * as S from "../../src/catalog/spec.ts"
 import { REPO } from "../fixture.ts"
 import { layers, tempDir } from "./helpers.ts"
 
-const DATA = join(REPO, "internal/catalog/data")
+const DATA = join(REPO, "effect/assets/catalog")
 
 describe("built-in catalog", () => {
   test("the embedded entries are the data files, in order", () => {
-    const files = [...BUILT_IN_FILES, ...FORMER_FILES.map((f) => `former/${f}`)]
-    const embedded = [...builtInEntries(), ...formerEntriesRaw()]
+    const files = BUILT_IN_FILES
+    const embedded = builtInEntries()
     expect(embedded.length).toBe(files.length)
     files.forEach((rel, i) => {
       expect(JSON.stringify(embedded[i])).toBe(JSON.stringify(JSON.parse(fs.readFileSync(join(DATA, rel), "utf8"))))
     })
   })
 
-  test("TestBuiltInCatalogDecodesStrictly", () => {
+  test("every built-in entry decodes", () => {
     const c = layers("")
     expect(c.models.length).toBeGreaterThanOrEqual(10)
     const clef = c.byId("clef-flash-q4_k_m")
@@ -39,7 +36,21 @@ describe("built-in catalog", () => {
     expect(c.diagnostics).toEqual([])
   })
 
-  test("TestUserLayer", () => {
+  test.each([
+    ["the same files", {}, "qualified", "built-in"],
+    ["another revision", { repositoryRevision: "0".repeat(40) }, "modified", "user"]
+  ])("a complete user entry for a built-in id with %s", (_name, change, trust, tier) => {
+    const dir = tempDir()
+    const id = "qwen3-embedding-0.6b-q8_0"
+    const builtIn = builtInEntries().find((e) => e["modelId"] === id)!
+    const added = { ...builtIn, notes: "mine", contextWindowTokens: 4096, ...change }
+    fs.writeFileSync(join(dir, "added.json"), JSON.stringify(added), { mode: 0o600 })
+    const c = Effect.runSync(load(dir))
+    expect(c.diagnostics).toEqual([])
+    expect(c.byId(id)).toMatchObject({ trust, tier })
+  })
+
+  test("user patches set trust, and bad files are reported", () => {
     const dir = tempDir()
     const write = (name: string, body: string) => fs.writeFileSync(join(dir, name), body, { mode: 0o600 })
     // Non-launch patch keeps qualified trust.
@@ -91,7 +102,7 @@ describe("built-in catalog", () => {
       "6.json Skipped: larger than 1 MiB.",
       "7.json Skipped: not a regular file.",
       `2.json Duplicate entry for "my-model"; ${join(dir, "1.json")} wins.`,
-      "3.json The patched entry is invalid: storageGb: Invalid input: expected number, received string",
+      "3.json The patched entry is invalid: storageGb: Expected number",
       "4.json The file must contain one JSON object (a model spec).",
       '5.json The entry needs a non-empty "modelId".'
     ])
@@ -116,69 +127,17 @@ describe("built-in catalog", () => {
 })
 
 describe("decoding", () => {
-  // The texts encoding/json gives (checked against Go 1.26).
-  const cases: ReadonlyArray<readonly [string, string, string]> = [
-    [
-      `{"modelId":"x","artifacts":[{"expectedSizeBytes":"a"}]}`,
-      "json: cannot unmarshal string into Go struct field Artifact.artifacts.expectedSizeBytes of type int64",
-      "artifacts.expectedSizeBytes: Invalid input: expected number, received string"
-    ],
-    [
-      `{"modelId":"x","artifacts":[{"expectedSizeBytes":1.5}]}`,
-      "json: cannot unmarshal number 1.5 into Go struct field Artifact.artifacts.expectedSizeBytes of type int64",
-      "artifacts.expectedSizeBytes: Invalid input: expected number, received number 1.5"
-    ],
-    [
-      `{"modelId":"x","capabilities":[1]}`,
-      "json: cannot unmarshal number into Go struct field Spec.capabilities of type catalog.plain",
-      "capabilities: Invalid input: expected object, received number"
-    ],
-    [
-      `{"modelId":"x","capabilities":[{"id":1}]}`,
-      "json: cannot unmarshal number into Go struct field Spec.capabilities.id of type string",
-      "capabilities.id: Invalid input: expected string, received number"
-    ],
-    [`{"modelId":"x","capabilities":[{"zz":1}]}`, 'json: unknown field "zz"', 'json: unknown field "zz"'],
-    [
-      `{"modelId":"x","videoRuntime":{"qualification":{"maxWidth":"a"}}}`,
-      "json: cannot unmarshal string into Go struct field .videoRuntime.qualification.maxWidth of type int",
-      "videoRuntime.qualification.maxWidth: Invalid input: expected number, received string"
-    ],
-    [
-      `{"modelId":"x","imageRuntime":{"generation":{"steps":true}}}`,
-      "json: cannot unmarshal bool into Go struct field Generation.imageRuntime.generation.steps of type int",
-      "imageRuntime.generation.steps: Invalid input: expected number, received boolean"
-    ],
-    [
-      `{"modelId":"x","storageGb":"1"}`,
-      "json: cannot unmarshal string into Go struct field Spec.storageGb of type float64",
-      "storageGb: Invalid input: expected number, received string"
-    ],
-    [
-      `{"modelId":"x","llmRuntime":[]}`,
-      "json: cannot unmarshal array into Go struct field Spec.llmRuntime of type catalog.LLMRuntime",
-      "llmRuntime: Invalid input: expected object, received array"
-    ],
-    [
-      `{"modelId":"x","artifacts":{}}`,
-      "json: cannot unmarshal object into Go struct field Spec.artifacts of type []catalog.Artifact",
-      "artifacts: Invalid input: expected array, received object"
-    ],
-    [`{"modelId":"x","artifacts":[{"bogus":1}]}`, 'json: unknown field "bogus"', 'json: unknown field "bogus"'],
-    // Go quotes the key with %q.
-    [
-      `{"modelId":"x","artifacts":[{"a\\u0001\u007f":1}]}`,
-      'json: unknown field "a\\x01\\x7f"',
-      'json: unknown field "a\\x01\\x7f"'
-    ]
-  ]
-  test.each(cases)("%s", (text, message, described) => {
+  test.each([
+    [`{"modelId":"x","artifacts":[{"expectedSizeBytes":1.5}]}`, "artifacts.0.expectedSizeBytes:"],
+    [`{"modelId":"x","capabilities":[1]}`, "capabilities.0:"],
+    [`{"modelId":"x","storageGb":"1"}`, "storageGb:"],
+    [`{"modelId":"x","llmRuntime":[]}`, "llmRuntime:"],
+    [`{"modelId":"x","imageRuntime":{"artifacts":{},"generation":{"steps":true}}}`, "imageRuntime.generation.steps:"],
+    [`{"modelId":"x","artifacts":[{"bogus":1}]}`, "artifacts.0.bogus: unknown field"],
+    [`{"modelId":"x","Notes":"a"}`, "Notes: unknown field"]
+  ])("%s names the field", (text, field) => {
     const r = S.decodeSpec(text)
-    expect(Result.isFailure(r)).toBe(true)
-    if (Result.isFailure(r)) {
-      expect(r.failure.message).toBe(message)
-      expect(S.describeDecodeError(r.failure)).toBe(described)
-    }
+    expect(Result.isFailure(r) && r.failure.message).toStartWith(field)
   })
 
   const minimal = (extra: Record<string, unknown>) =>
@@ -212,42 +171,33 @@ describe("decoding", () => {
     expect(Result.isFailure(r) && r.failure.message).toBe(message)
   })
 
-  test("case-insensitive nested keys, string capabilities and defaults", () => {
-    const r = S.decodeSpec(
-      minimal({
-        artifacts: [{ Filename: "a", role: "primary" }],
-        capabilities: ["tool-calling", { id: "reasoning", source: "probe" }, null]
-      })
-    )
-    expect(Result.isSuccess(r)).toBe(true)
-    if (Result.isSuccess(r)) {
-      expect(r.success.artifacts[0]?.filename).toBe("a")
-      expect(r.success.capabilities).toEqual([
-        { id: "tool-calling", source: "declared" },
-        { id: "reasoning", source: "probe" },
-        { id: "", source: "declared" }
-      ])
-      expect(r.success.qualificationState).toBe("qualified")
-      expect(S.hasCapability(r.success, "reasoning")).toBe(true)
-    }
-  })
-
-  test("marshalSpec writes Go's field order and omitempty", () => {
-    const r = S.decodeSpec(minimal({ notes: "<a & b>", contextWindowTokens: 4096 }))
+  test("string capabilities and defaults", () => {
+    const r = S.decodeSpec(minimal({ capabilities: ["tool-calling", { id: "reasoning", source: "probe" }] }))
     if (!Result.isSuccess(r)) throw new Error("decode")
-    expect(S.marshalSpec(r.success)).toBe(
-      '{"modelId":"x","qualificationState":"qualified","kind":"llm","provider":"","family":"","version":"","size":"","quant":"","storageGb":0,"source":"","repositoryRevision":"","artifacts":[{"sourcePath":"a","filename":"a","role":"primary"}],"inputModalities":["text"],"outputModalities":["text"],"contextWindowTokens":4096,"capabilities":[],"commercialStatus":"","catch":"","notes":"\\u003ca \\u0026 b\\u003e"}'
-    )
+    expect(r.success.capabilities).toEqual([
+      { id: "tool-calling", source: "declared" },
+      { id: "reasoning", source: "probe" }
+    ])
+    expect(r.success.qualificationState).toBe("qualified")
+    expect(S.hasCapability(r.success, "reasoning")).toBe(true)
   })
 
-  test("every built-in and former data file round-trips through marshalSpec", () => {
-    for (const raw of [...builtInEntries(), ...formerEntriesRaw()]) {
+  test("specJson keeps schema order and leaves empty optional fields out", () => {
+    const r = S.decodeSpec(minimal({ notes: "n", contextWindowTokens: 4096 }))
+    if (!Result.isSuccess(r)) throw new Error("decode")
+    const json = S.specJson(r.success)
+    expect(Object.keys(json)).toEqual(S.SPEC_KEY_ORDER.filter((k) => k in json))
+    expect(json["artifacts"]).toEqual([{ sourcePath: "a", filename: "a", role: "primary" }])
+    expect("displayName" in json).toBe(false)
+    expect("llmRuntime" in json).toBe(false)
+  })
+
+  test("every shipped data file round-trips through specJson", () => {
+    for (const raw of builtInEntries()) {
       const r = S.decodeStrict(raw)
-      expect(Result.isSuccess(r)).toBe(true)
-      if (Result.isSuccess(r)) {
-        const again = S.decodeSpec(S.marshalSpec(r.success))
-        expect(Result.isSuccess(again) && S.marshalSpec(again.success)).toBe(S.marshalSpec(r.success))
-      }
+      if (!Result.isSuccess(r)) throw new Error(r.failure.message)
+      const again = S.decodeStrict(S.specJson(r.success))
+      expect(Result.isSuccess(again) && again.success).toEqual(r.success)
     }
   })
 })
@@ -296,7 +246,7 @@ describe("download", () => {
   }
   const spec = (source: string): S.SpecFields => ({ ...layers("").models[0]!, source, repositoryRevision: "rev" })
 
-  test("TestDownloadURL", () => {
+  test("download URLs", () => {
     expect(downloadUrl(spec("https://huggingface.co/org/repo/"), a)).toBe(
       "https://huggingface.co/org/repo/resolve/rev/dir/my file.bin"
     )
@@ -307,21 +257,7 @@ describe("download", () => {
     expect(downloadUrl(spec("https://huggingface.co/org/repo"), own)).toBe(
       "https://huggingface.co/other/repo/resolve/pinned/dir/my file.bin"
     )
-    // Go unmarshals the source into struct{ RepositoryURL, Revision string }: keys match in any
-    // case, and a field of the wrong type makes the whole source unusable.
-    const cased = { ...a, source: { RepositoryURL: "https://huggingface.co/other/repo", REVISION: "pinned" } }
-    expect(downloadUrl(spec("https://huggingface.co/org/repo"), cased)).toBe(
-      "https://huggingface.co/other/repo/resolve/pinned/dir/my file.bin"
-    )
-    const badRevision = { ...a, source: { repositoryUrl: "https://huggingface.co/other/repo", revision: 1 } }
-    expect(downloadUrl(spec("https://huggingface.co/org/repo"), badRevision)).toBe(
-      "https://huggingface.co/org/repo/resolve/rev/dir/my file.bin"
-    )
-    const nullRevision = { ...a, source: { repositoryUrl: "https://huggingface.co/other/repo", revision: null } }
-    expect(downloadUrl(spec("https://huggingface.co/org/repo"), nullRevision)).toBe(
-      "https://huggingface.co/other/repo/resolve//dir/my file.bin"
-    )
-    // Go's url.Parse refuses the escaped ASCII host, so this is not GitHub.
+    // An escaped host is not taken for GitHub.
     expect(downloadUrl(spec("https://git%68ub.com/org/repo"), a)).toBe(
       "https://git%68ub.com/org/repo/resolve/rev/dir/my file.bin"
     )
@@ -337,7 +273,7 @@ describe("video refusals", () => {
     return { ...base, videoRuntime: { ...video, supportedTargets: targets } }
   }
 
-  test("TestVideoRefusalsFollowTheTargets", () => {
+  test("video refusals follow the targets", () => {
     expect(S.videoRefusal(withTargets(nvidia))).toBe(S.VIDEO_MODEL_REFUSAL)
     expect(S.videoRefusal(withTargets(nvidia, mac))).toBe(S.VIDEO_HOST_REFUSAL)
     expect(S.videoRefusalOn(withTargets(nvidia), ["linux/x64/nvidia"])).not.toBe(S.VIDEO_MODEL_REFUSAL)
@@ -345,11 +281,11 @@ describe("video refusals", () => {
     expect(S.videoRunsAnywhere({ ...layers("").models[0]! })).toBe(false)
   })
 
-  test("TestTheHostRefusalNamesTheSupportedHosts", () => {
+  test("the supported video hosts", () => {
     expect(S.supportedVideoTargets()).toEqual(["darwin/arm64/apple-unified"])
   })
 
-  test("TestEveryCatalogVideoModelGetsTheRightRefusal", () => {
+  test("every catalog video model gets the right refusal", () => {
     let seen = 0
     for (const s of layers("").all()) {
       if (s.videoRuntime === undefined) continue

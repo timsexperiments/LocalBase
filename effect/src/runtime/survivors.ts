@@ -1,9 +1,9 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * Backends a gateway leaves behind (internal/runtime/survivors.go). Each backend's process group is
- * recorded under `<root>/runtime/backends`, and a guard stops the group when the gateway dies
- * without stopping it. A later gateway for the same root stops any group the guard missed.
+ * Backends a gateway leaves behind. Each backend's process group is recorded under
+ * `<root>/runtime/backends`, and a guard stops the group when the gateway dies without stopping it.
+ * A later gateway for the same root stops any group the guard missed.
  */
 import { windowsListeners } from "../windows/listeners.ts"
 import { Effect } from "effect"
@@ -218,10 +218,9 @@ export const sweepBackends = Effect.fn("runtime.sweepBackends")(function* (root:
 })
 
 /**
- * The guard waits on a pipe only the gateway holds. When the gateway is gone, however it went,
- * the read ends: the guard sends the backend's group TERM, waits up to 5 s, then KILL. Go puts
- * the guard in the backend's group and signals group 0; a Bun child can't be moved into another
- * group, so this guard leads its own group and names the backend's.
+ * The guard waits on a pipe only the gateway holds. When the gateway is gone, however it went, the
+ * read ends and the guard sends the backend's group TERM, waits up to 5 s, then KILL. A Bun child
+ * cannot join another process group, so the guard leads its own and names the backend's.
  */
 const GUARD_SCRIPT = `trap '' TERM INT HUP
 read -r _

@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// internal/video failure.go, as internal/gateway/infer video_test.go (projections) and
-// memory_refusal_test.go pin it: a failed job's error code and its memory refusal text.
+// A failed job's error code and its memory refusal text.
 import { expect, test } from "bun:test"
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
@@ -10,11 +9,11 @@ import { GIB } from "../../src/memory/estimate.ts"
 import { LaunchError, NotInstalledError } from "../../src/runtime/errors.ts"
 import { FREE_MEMORY_HINT, failureError, memoryMessage } from "../../src/video/failure.ts"
 import { videoError } from "../../src/video/errors.ts"
-import { REPO } from "../fixture.ts"
 
-const golden = JSON.parse(readFileSync(join(REPO, "internal/gateway/infer/testdata/video.json"), "utf8")) as {
-  projections: Record<string, { error?: unknown }>
-}
+const expected = JSON.parse(readFileSync(join(import.meta.dir, "testdata/failures.json"), "utf8")) as Record<
+  string,
+  unknown
+>
 
 const gib = (f: number) => Math.trunc(f * GIB)
 const diag = (requested: number, effective: number, reserve: number): AdmissionDiagnostics => ({
@@ -60,8 +59,8 @@ const failures: Record<string, Error> = {
   consent: new NotInstalledError({ modelId: "wan2.1-t2v-1.3b-q8_0" })
 }
 
-test.each(Object.entries(failures))("TestVideoGolden/projections failed-%s error", (name, err) => {
-  expect<unknown>(failureError(err)).toEqual(golden.projections[`failed-${name}`]?.error)
+test.each(Object.entries(failures))("video: projections failed-%s error", (name, err) => {
+  expect<unknown>(failureError(err)).toEqual(expected[name])
 })
 
 test("launch refusals keep their code and message", () => {
@@ -73,7 +72,7 @@ test("launch refusals keep their code and message", () => {
   })
 })
 
-test("TestMemoryRefusalWords (video)", () => {
+test("memory refusal wording (video)", () => {
   expect(FREE_MEMORY_HINT).toContain("Free memory from a loaded model")
   const working = memoryMessage(admissionError({ reason: "accelerator-memory", poolId: "gpu-working-set" }))
   expect(working).toContain("Free memory from a loaded model, then try again.")

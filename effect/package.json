@@ -1,5 +1,6 @@
 {
   "name": "@localbase/effect",
+  "version": "0.2.0",
   "private": true,
   "license": "AGPL-3.0-or-later",
   "type": "module",
@@ -34,7 +35,6 @@
     "test:sdk": "bun test --timeout 60000 test/cmd/sdk.test.ts test/gateway/infer/{routes,responses,decisions}.test.ts test/gateway/server/{video_e2e,method_matrix}.test.ts",
     "format": "prettier --write src test bench scripts",
     "check": "prettier --check src test bench scripts && tsgo --noEmit && bun test",
-    "bench:agents": "bun bench/agents.ts",
-    "bench": "go run ../tools/effect-bench"
+    "bench:agents": "bun bench/agents.ts"
   }
 }

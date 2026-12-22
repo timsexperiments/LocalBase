@@ -18,14 +18,14 @@ export const cleanUpAfterAll = () =>
     }
   })
 
-/** A fresh directory, as t.TempDir gives (not resolved: on macOS it is under /var, a link). */
+/** A fresh directory (not resolved: on macOS it is under /var, a link). */
 export const tempDirRaw = (): string => {
   const d = fs.mkdtempSync(join(tmpdir(), "lb-root-"))
   dirs.push(d)
   return d
 }
 
-/** A fresh directory with its symlinks resolved, as filepath.EvalSymlinks(t.TempDir()) gives. */
+/** A fresh directory with its symlinks resolved. */
 export const tempDir = (): string => fs.realpathSync(tempDirRaw())
 
 /** A path for a root, resolved as a root's own path is. */

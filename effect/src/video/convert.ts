@@ -1,10 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * The AVI to MP4 converter (internal/video/convert.go, TS video-converter.ts): only the private AVI
- * the backend produced is converted, by the pinned ffmpeg, with a fixed command, a 120 s deadline,
- * bounded output, and a frame count that must match.
- */
+/** The AVI to MP4 converter. Only the private AVI that the job manager wrote is read. */
 import { Context, Effect, Exit, Scope, Stream } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import * as fs from "node:fs"
@@ -232,8 +228,7 @@ export class Converter {
         )
         .pipe(Effect.mapError(fromUnknown))
       const progress = new ProgressReader()
-      // As in Go, a progress read error or a failed wait (ffmpeg killed by a signal included) ends in
-      // the fixed message below, never the platform's text.
+      // A progress read error or a failed wait (ffmpeg killed by a signal included) fails the conversion.
       const read = yield* handle.stdout.pipe(
         Stream.runForEach((chunk) => Effect.sync(() => progress.push(chunk))),
         Effect.map(() => progress.end()),

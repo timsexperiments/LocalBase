@@ -1,76 +1,139 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** `models search | add hf: | remove-entry` (cmd/localbase/hubcmd.go, TS models/commands/hf.ts). */
+/** `models search | add hf: | remove-entry`. */
 import { Effect, Result } from "effect"
 import { existsSync } from "node:fs"
 import { join } from "node:path"
 import type { Catalog } from "../catalog/catalog.ts"
 import { loadRoot } from "../catalog/feed.ts"
-import { decodeStrict, totalArtifactBytes } from "../catalog/spec.ts"
-import { memoryGB, openEnv, hostFor } from "./env.ts"
+import { decodeStrict, type Spec, totalArtifactBytes } from "../catalog/spec.ts"
+import { type Env, hostFor, memoryGB, openEnv } from "./env.ts"
 import { readEnv } from "./readenv.ts"
 import { removeUserEntry, writeUserEntry, userEntryPath } from "../catalog/user.ts"
-import { inputf, InputError } from "../cli/cli.ts"
+import { type Ctx, inputf, InputError } from "../cli/cli.ts"
 import { ADDABLE_KINDS, Client, generateEntry, parseReference, fitOf, SHA_RE, discover } from "../hub/hub.ts"
-import { toFixed1 } from "../jsjson/jsjson.ts"
+import type { Reference } from "../hub/reference.ts"
+import { hfToken } from "../hub/settings.ts"
 import { capabilityLabel, formatFileSize, thousands } from "../meta/labels.ts"
 import { validId } from "../models/model.ts"
 import * as root from "../root/root.ts"
 import * as Store from "../store/store.ts"
-import { goQuote, printable } from "../termsafe/termsafe.ts"
-import { type Cmd, withEnv } from "./common.ts"
+import { quoted, printable } from "../termsafe/termsafe.ts"
+import { type Cmd, intOpt, withEnv } from "./common.ts"
 import { installModel, progressReporter } from "./models.ts"
 
-/** The saved token, else HF_TOKEN; sent only to the Hub. */
-export const hubToken = (cfg: Pick<Store.Config, "hfToken"> | undefined): string =>
-  cfg !== undefined && cfg.hfToken !== "" ? cfg.hfToken : (process.env["HF_TOKEN"] ?? "")
-
-/** A download count as the TS table writes it: 1.2M, 3.4k, 999. */
-export const compactCount = (v: number): string => {
-  if (v >= 1e6) return toFixed1(v / 1e6) + "M"
-  if (v >= 1e3) return toFixed1(v / 1e3) + "k"
+/** A download count in short form: 1.2M, 3.4k, 999. */
+const compactCount = (v: number): string => {
+  if (v >= 1e6) return (v / 1e6).toFixed(1) + "M"
+  if (v >= 1e3) return (v / 1e3).toFixed(1) + "k"
   return String(v)
 }
 
-const DECIMAL_FLOAT = /^[+-]?(\d+(?:_\d+)*(?:\.(?:\d+(?:_\d+)*)?)?|\.\d+(?:_\d+)*)(?:e[+-]?\d+(?:_\d+)*)?$/i
-const HEX_FLOAT = /^([+-]?)0x(_?[0-9a-f]+(?:_[0-9a-f]+)*)?(?:\.([0-9a-f]*))?p([+-]?\d+(?:_\d+)*)$/i
-
 /**
- * Go's strconv.ParseFloat(s, 64): the number, or undefined where it returns an error (bad syntax,
- * or a finite number too large for a float64). It takes inf, infinity and nan in any case, digits
- * split by single underscores, and hex floats, which need a p exponent.
+ * The root's saved token, or "" when it has none. The database is opened read-only, because a search
+ * writes nothing, and a failure only warns: searching needs no token.
  */
-export const parseFloatGo = (s: string): number | undefined => {
-  if (/^[+-]?(inf|infinity)$/i.test(s)) return s.startsWith("-") ? -Infinity : Infinity
-  if (/^nan$/i.test(s)) return NaN
-  let n: number
-  if (DECIMAL_FLOAT.test(s)) n = Number(s.replaceAll("_", ""))
+const savedToken = (c: Ctx, rootDir: string) =>
+  Effect.gen(function* () {
+    const db = join(rootDir, "local-base.db")
+    if (!existsSync(db)) return ""
+    const read = yield* Effect.result(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const st = yield* Effect.acquireRelease(Store.openReadOnlyQuiet(db), (s) => Effect.ignore(s.close))
+          return yield* st.loadConfig()
+        })
+      )
+    )
+    if (Result.isSuccess(read)) return read.success.hfToken
+    if (!(read.failure instanceof Store.NotConfiguredError)) {
+      c.error`Could not read this root's saved Hugging Face token, so searching without it: ${read.failure}`
+    }
+    return ""
+  })
+
+const NOTHING_FOUND: Readonly<Record<string, string>> = {
+  llm: "No GGUF models on Hugging Face match that search.",
+  stt: "No speech recognition models on Hugging Face match that search.",
+  image: "No text-to-image models on Hugging Face match that search."
+}
+
+const searchHub = (c: Ctx, kind: string, query: string, limit: number) =>
+  Effect.gen(function* () {
+    const dir = yield* root.canonical(yield* root.resolve(c.global.root))
+    const client = new Client({ root: dir, token: yield* hfToken(yield* savedToken(c, dir)) })
+    const details = c.bool("preview")
+      ? yield* discover(client, yield* loadRoot(dir), kind, query, memoryGB({ host: yield* hostFor }), limit, 12)
+      : undefined
+    const { hits, cached } = details ?? (yield* client.search(kind, query, limit))
+    return { hits, cached, details }
+  })
+
+type Found = Effect.Success<ReturnType<typeof searchHub>>
+
+const printHits = (c: Ctx, kind: string, { hits, cached, details }: Found): void => {
+  if (hits.length === 0) c.info`${NOTHING_FOUND[kind] ?? ""}`
   else {
-    const m = HEX_FLOAT.exec(s)
-    if (m === null) return undefined
-    const whole = (m[2] ?? "").replaceAll("_", "")
-    const frac = m[3] ?? ""
-    if (whole === "" && frac === "") return undefined
-    const exp = Number((m[4] ?? "").replaceAll("_", ""))
-    n = parseInt(whole + frac, 16) * 2 ** (exp - 4 * frac.length)
-    if (m[1] === "-") n = -n
+    const rows: Array<Array<string>> = [["MODEL", "DOWNLOADS", "LICENSE", "PIPELINE", "GATED", "LIKELY KIND"]]
+    for (const h of hits) {
+      rows.push([
+        printable(h.repo),
+        compactCount(h.downloads),
+        printable(h.license ?? "-"),
+        printable(h.pipelineTag ?? "-"),
+        h.gated ? "yes" : "-",
+        h.likely.label
+      ])
+    }
+    const widths = (rows[0] ?? []).map((_, i) => Math.max(...rows.map((r) => (r[i] ?? "").length)))
+    for (const row of rows) {
+      const line = row.map((cell, i) => (i < row.length - 1 ? cell.padEnd(widths[i] ?? 0) : cell)).join("  ")
+      c.info`${line}`
+    }
+    c.info``
+    if (details) printPreviews(c, details.hits)
+    c.info`Add one with: local-base models add hf:<org>/<repo>[:<file-or-quant>]`
+    if (hits.some((h) => h.gated)) {
+      c.info`Gated repositories need their terms accepted at https://huggingface.co/<org>/<repo> and a saved Hugging Face token.`
+    }
   }
-  return Number.isFinite(n) ? n : undefined
+  if (cached) c.info`(Results from the local cache.)`
 }
 
-/** Go's int conversion test of --limit, n != float64(int(n)), as it runs on arm64 (int saturates). */
-const notInt = (n: number): boolean => !Number.isInteger(n) || n < -(2 ** 63) || n > 2 ** 63
-
-/** Go's ParseFloat range check of --limit, in zod's words. */
-export const limitOf = (raw: string): number | InputError => {
-  const t = raw.trim()
-  const n = t === "" ? undefined : parseFloatGo(t)
-  if (n === undefined) return inputf("limit: Invalid input: expected number, received NaN")
-  if (notInt(n)) return inputf("limit: Invalid input: expected int, received number")
-  if (n < 1) return inputf("limit: Too small: expected number to be >=1")
-  if (n > 100) return inputf("limit: Too big: expected number to be <=100")
-  return n
+const printPreviews = (c: Ctx, hits: NonNullable<Found["details"]>["hits"]): void => {
+  c.info`File estimates only. Runtime support and inference are unverified.`
+  for (const hit of hits) {
+    const options = hit.preview
+    const pick = options?.choices.find((f) => f.path === options.defaultPath)
+    const summary = pick
+      ? pick.path + " · " + formatFileSize(pick.sizeBytes) + " · " + (pick.fit?.verdict ?? "fit unknown")
+      : (hit.reason ?? (options ? "choose a file" : "not previewed"))
+    c.info`${printable(hit.repo)}  ${printable(summary)}`
+  }
 }
+
+const searchResults = ({ hits, details }: Found) =>
+  hits.map((h, index) => {
+    const r: Record<string, unknown> = {
+      repo: h.repo,
+      downloads: h.downloads,
+      license: h.license,
+      pipelineTag: h.pipelineTag,
+      likelyKind: h.likely.label,
+      kind: h.likely.kind,
+      gated: h.gated,
+      addable: h.likely.kind !== null
+    }
+    const expanded = details?.hits[index]
+    if (expanded) {
+      r["preview"] = expanded.preview
+      r["reason"] = expanded.reason
+      r["reasonCode"] = expanded.reasonCode ?? null
+      r["catalog"] = expanded.catalog
+    }
+    if (h.likes !== undefined) r["likes"] = h.likes
+    return r
+  })
 
 const modelsSearch = (): Cmd => ({
   name: "search",
@@ -97,118 +160,24 @@ const modelsSearch = (): Cmd => ({
   ],
   run: (c) =>
     Effect.gen(function* () {
-      let kind = "llm"
-      if (c.has("kind")) {
-        kind = c.string("kind")
-        if (!ADDABLE_KINDS.includes(kind))
-          return yield* inputf(`kind: Invalid option: expected one of "llm"|"stt"|"image"`)
-      }
-      let limit = 20
-      if (c.has("limit")) {
-        const n = limitOf(c.string("limit"))
-        if (n instanceof InputError) return yield* n
-        limit = n
-      }
-      const dir = yield* root.canonical(yield* root.resolve(c.global.root))
-      let cfg: Store.Config | undefined
-      const db = join(dir, "local-base.db")
-      if (existsSync(db)) {
-        // Only for a saved token, so a search goes on without one, and says so. Read-only: a search
-        // writes nothing, and a read-write open would migrate the database. Quiet: whether it read a
-        // copy means nothing to someone searching the Hub.
-        const read = yield* Effect.result(
-          Effect.scoped(
-            Effect.gen(function* () {
-              const st = yield* Effect.acquireRelease(Store.openReadOnlyQuiet(db), (s) => Effect.ignore(s.close))
-              return yield* st.loadConfig()
-            })
-          )
-        )
-        if (Result.isSuccess(read)) cfg = read.success
-        else if (!(read.failure instanceof Store.NotConfiguredError)) {
-          c.error`Could not read this root's saved Hugging Face token, so searching without it: ${read.failure}`
-        }
-      }
+      const kind = c.has("kind") ? c.string("kind") : "llm"
+      if (!ADDABLE_KINDS.includes(kind))
+        return yield* inputf(`kind: Invalid option: expected one of "llm"|"stt"|"image"`)
+      const limit = (yield* intOpt(c, "limit", 1, 100)) ?? 20
       const query = c.args.join(" ")
-      const client = new Client({ root: dir, token: hubToken(cfg) })
-      const details = c.bool("preview")
-        ? yield* discover(client, yield* loadRoot(dir), kind, query, memoryGB({ host: yield* hostFor }), limit, 12)
-        : undefined
-      const { hits, cached } = details ?? (yield* client.search(kind, query, limit))
-      if (hits.length === 0) {
-        if (kind === "llm") c.info`No GGUF models on Hugging Face match that search.`
-        else if (kind === "stt") c.info`No speech recognition models on Hugging Face match that search.`
-        else c.info`No text-to-image models on Hugging Face match that search.`
-      } else {
-        const rows: Array<Array<string>> = [["MODEL", "DOWNLOADS", "LICENSE", "PIPELINE", "GATED", "LIKELY KIND"]]
-        for (const h of hits) {
-          rows.push([
-            printable(h.repo),
-            compactCount(h.downloads),
-            printable(h.license ?? "-"),
-            printable(h.pipelineTag ?? "-"),
-            h.gated ? "yes" : "-",
-            h.likely.label
-          ])
-        }
-        // Widths in UTF-16 units, as padEnd counts them.
-        const widths = (rows[0] ?? []).map((_, i) => Math.max(...rows.map((r) => (r[i] ?? "").length)))
-        for (const row of rows) {
-          const line = row
-            .map((cell, i) => (i < row.length - 1 ? cell + " ".repeat((widths[i] ?? 0) - cell.length) : cell))
-            .join("  ")
-          c.info`${line}`
-        }
-        c.info``
-        if (details) {
-          c.info`File estimates only. Runtime support and inference are unverified.`
-          for (const hit of details.hits) {
-            const options = hit.preview
-            const pick = options?.choices.find((f) => f.path === options.defaultPath)
-            const summary = pick
-              ? pick.path + " · " + formatFileSize(pick.sizeBytes) + " · " + (pick.fit?.verdict ?? "fit unknown")
-              : (hit.reason ?? (options ? "choose a file" : "not previewed"))
-            c.info`${printable(hit.repo)}  ${printable(summary)}`
-          }
-        }
-        c.info`Add one with: local-base models add hf:<org>/<repo>[:<file-or-quant>]`
-        if (hits.some((h) => h.gated)) {
-          c.info`Gated repositories need their terms accepted at https://huggingface.co/<org>/<repo> and a saved Hugging Face token.`
-        }
-      }
-      if (cached) c.info`(Results from the local cache.)`
-      const results = hits.map((h, index) => {
-        const r: Record<string, unknown> = {
-          repo: h.repo,
-          downloads: h.downloads,
-          license: h.license,
-          pipelineTag: h.pipelineTag,
-          likelyKind: h.likely.label,
-          kind: h.likely.kind,
-          gated: h.gated,
-          addable: h.likely.kind !== null
-        }
-        const expanded = details?.hits[index]
-        if (expanded) {
-          r["preview"] = expanded.preview
-          r["reason"] = expanded.reason
-          r["reasonCode"] = expanded.reasonCode ?? null
-          r["catalog"] = expanded.catalog
-        }
-        if (h.likes !== undefined) r["likes"] = h.likes
-        return r
-      })
-      return { query, kind, cached, results }
+      const found = yield* searchHub(c, kind, query, limit)
+      printHits(c, kind, found)
+      return { query, kind, cached: found.cached, results: searchResults(found) }
     })
 })
 
 /** Refuses ids a built-in or remote entry owns; true when a user entry already has the id. */
-export const userOwned = (cat: Catalog, modelId: string): boolean | InputError => {
+const userOwned = (cat: Catalog, modelId: string): boolean | InputError => {
   const s = cat.byId(modelId)
   if (s === undefined) return false
   if (s.origin !== "user") {
     return inputf(
-      `${goQuote(modelId)} is already a ${s.origin} catalog model. Choose another id with --id, or patch the existing entry by hand in catalog.d (see docs/user-catalog.md).`
+      `${quoted(modelId)} is already a ${s.origin} catalog model. Choose another id with --id, or patch the existing entry by hand in catalog.d (see docs/user-catalog.md).`
     )
   }
   return true
@@ -218,6 +187,95 @@ const owned = (cat: Catalog, id: string) => {
   const r = userOwned(cat, id)
   return r instanceof InputError ? Effect.fail(r) : Effect.succeed(r)
 }
+
+/** What a Hub reference would add to the user catalog; nothing is written. */
+const resolveEntry = (e: Env, reference: Reference, id: string, expected: string) =>
+  Effect.gen(function* () {
+    if (id !== "") yield* owned(e.catalog, id)
+    const client = new Client({ root: e.root.dir, token: yield* hfToken(e.config.hfToken) })
+    const info = yield* client.modelInfo(reference.repo)
+    if (expected && info.sha.toLowerCase() !== expected.toLowerCase())
+      return yield* inputf("Hub revision changed. Preview the model again before adding it.")
+    const entry = yield* Effect.fromResult(generateEntry(e.catalog, info, reference, id))
+    return { entry, replaced: yield* owned(e.catalog, entry.modelId) }
+  })
+
+type Entry = Effect.Success<ReturnType<typeof resolveEntry>>["entry"]
+
+const printEntry = (c: Ctx, entry: Entry, model: Spec, verb: string, path: string): void => {
+  c.info`${verb} ${model.modelId} (${model.displayName})`
+  c.info`  From:          ${entry.repo} at ${entry.revision}`
+  for (const f of entry.weights) {
+    c.info`  File:          ${f.path} (${formatFileSize(f.size)}, sha256 ${f.sha256.slice(0, 12)}…)`
+  }
+  if (entry.projector !== undefined) c.info`  Projector:     ${entry.projector.path} (image input)`
+  c.info`  License:       ${entry.license ?? "not stated"} (${model.commercialStatus})`
+  c.info`  Pipeline:      ${entry.pipelineTag ?? "not stated"}`
+  if (entry.kind === "llm") {
+    const ctxText =
+      entry.contextLength !== undefined ? thousands(entry.contextLength) + " tokens" : "unknown until installed"
+    c.info`  Context:       ${ctxText}`
+  }
+  c.info`  Capabilities:  ${model.capabilities.map((cp) => capabilityLabel(cp.id)).join(", ")} (declared)`
+  if (entry.detected.length > 0) {
+    c.info`                 ${entry.detected.map(capabilityLabel).join(", ")} (detected from the chat template; unverified until tested)`
+  }
+  c.info`  Catalog:       User entry, not qualified by LocalBase (${path})`
+}
+
+const entryResult = (entry: Entry, model: Spec, path: string, replaced: boolean, installedPath: string | null) => ({
+  modelId: model.modelId,
+  path,
+  repo: entry.repo,
+  revision: entry.revision,
+  license: entry.license,
+  pipelineTag: entry.pipelineTag,
+  files: entry.weights.map((f) => ({ path: f.path, sizeBytes: f.size, sha256: f.sha256 })),
+  projector: entry.projector?.path ?? null,
+  declaredCapabilities: model.capabilities.map((cp) => cp.id),
+  detectedCapabilities: entry.detected,
+  contextWindowTokens: entry.contextLength ?? null,
+  replaced,
+  installedPath
+})
+
+const previewEntry = (c: Ctx, e: Env, entry: Entry, replaced: boolean) =>
+  Effect.gen(function* () {
+    const path = yield* Effect.fromResult(userEntryPath(e.root.dir, entry.modelId))
+    const model = yield* Effect.fromResult(decodeStrict(entry.spec))
+    const fit = fitOf(e.catalog, entry.spec, memoryGB(e))
+    printEntry(c, entry, model, replaced ? "Would update" : "Would add", path)
+    c.info`  Total files:   ${formatFileSize(totalArtifactBytes(model))} including companions`
+    c.info`  Memory:        ${fit?.message ?? "unknown"}`
+    c.info`No entry or weights saved. Runtime support and inference are unverified.`
+    return {
+      dryRun: true,
+      fit,
+      artifacts: model.artifacts,
+      totalBytes: totalArtifactBytes(model),
+      unchecked: ["runtime", "memory_admission", "inference"],
+      ...entryResult(entry, model, path, replaced, null)
+    }
+  })
+
+const addEntry = (c: Ctx, e: Env, entry: Entry, replaced: boolean) =>
+  Effect.gen(function* () {
+    const { path, spec: model } = yield* writeUserEntry(e.root.dir, entry.spec)
+    yield* e.audit.change("discovery", "add", "model", model.modelId)
+    printEntry(c, entry, model, replaced ? "Updated" : "Added", path)
+    let installed: string | null = null
+    if (c.optBool("install") === true) {
+      const next = yield* Effect.result(loadRoot(e.root.dir))
+      if (Result.isSuccess(next)) e.catalog.replace(next.success)
+      installed = yield* installModel(e, model.modelId, progressReporter(c)())
+      c.info`Installed: ${installed}`
+    } else {
+      c.info`Install it with: local-base models install ${model.modelId}`
+    }
+    const result = entryResult(entry, model, path, replaced, installed)
+    e.audit.withResult(result)
+    return result
+  })
 
 const modelsAdd = (): Cmd => ({
   name: "add",
@@ -254,80 +312,8 @@ const modelsAdd = (): Cmd => ({
         if (c.has("id") && !validId(id)) return yield* inputf("id: use lowercase letters, digits, '.', '_' and '-'")
         const ref = yield* Effect.fromResult(parseReference(c.args[0] ?? ""))
         const e = preview ? yield* readEnv(c.global.root, false) : yield* openEnv(c.global.root, c.stderr)
-        if (id !== "") yield* owned(e.catalog, id)
-        const client = new Client({ root: e.root.dir, token: hubToken(e.config) })
-        const info = yield* client.modelInfo(ref.repo)
-        if (expected && info.sha.toLowerCase() !== expected.toLowerCase())
-          return yield* inputf("Hub revision changed. Preview the model again before adding it.")
-        const entry = yield* Effect.fromResult(generateEntry(e.catalog, info, ref, id))
-        const replaced = yield* owned(e.catalog, entry.modelId)
-        const { path, spec: model } = preview
-          ? {
-              path: yield* Effect.fromResult(userEntryPath(e.root.dir, entry.modelId)),
-              spec: yield* Effect.fromResult(decodeStrict(entry.spec))
-            }
-          : yield* writeUserEntry(e.root.dir, entry.spec)
-        if (!preview) yield* e.audit.change("discovery", "add", "model", model.modelId)
-        c.info`${preview ? (replaced ? "Would update" : "Would add") : replaced ? "Updated" : "Added"} ${model.modelId} (${model.displayName})`
-        c.info`  From:          ${entry.repo} at ${entry.revision}`
-        for (const f of entry.weights) {
-          c.info`  File:          ${f.path} (${formatFileSize(f.size)}, sha256 ${f.sha256.slice(0, 12)}…)`
-        }
-        if (entry.projector !== undefined) c.info`  Projector:     ${entry.projector.path} (image input)`
-        c.info`  License:       ${entry.license ?? "not stated"} (${model.commercialStatus})`
-        c.info`  Pipeline:      ${entry.pipelineTag ?? "not stated"}`
-        if (entry.kind === "llm") {
-          const ctxText =
-            entry.contextLength !== undefined ? thousands(entry.contextLength) + " tokens" : "unknown until installed"
-          c.info`  Context:       ${ctxText}`
-        }
-        const declared = model.capabilities.map((cp) => cp.id)
-        c.info`  Capabilities:  ${declared.map(capabilityLabel).join(", ")} (declared)`
-        if (entry.detected.length > 0) {
-          c.info`                 ${entry.detected.map(capabilityLabel).join(", ")} (detected from the chat template; unverified until tested)`
-        }
-        c.info`  Catalog:       User entry, not qualified by LocalBase (${path})`
-        let installed: string | null = null
-        const fit = preview ? fitOf(e.catalog, entry.spec, memoryGB(e)) : null
-        if (preview) {
-          c.info`  Total files:   ${formatFileSize(totalArtifactBytes(model))} including companions`
-          c.info`  Memory:        ${fit?.message ?? "unknown"}`
-          c.info`No entry or weights saved. Runtime support and inference are unverified.`
-        } else if (c.optBool("install") === true) {
-          const next = yield* Effect.result(loadRoot(e.root.dir))
-          if (Result.isSuccess(next)) e.catalog.replace(next.success)
-          installed = yield* installModel(e, model.modelId, progressReporter(c)())
-          c.info`Installed: ${installed}`
-        } else {
-          c.info`Install it with: local-base models install ${model.modelId}`
-        }
-        const result = {
-          ...(preview
-            ? {
-                dryRun: true,
-                fit,
-                artifacts: model.artifacts,
-                totalBytes: totalArtifactBytes(model),
-                unchecked: ["runtime", "memory_admission", "inference"]
-              }
-            : {}),
-          modelId: model.modelId,
-          path,
-          repo: entry.repo,
-          revision: entry.revision,
-          license: entry.license,
-          pipelineTag: entry.pipelineTag,
-          files: entry.weights.map((f) => ({ path: f.path, sizeBytes: f.size, sha256: f.sha256 })),
-          projector: entry.projector?.path ?? null,
-          declaredCapabilities: declared,
-          // Go's GenerateEntry starts Detected as []string{}, so it is [] when nothing was detected.
-          detectedCapabilities: entry.detected,
-          contextWindowTokens: entry.contextLength ?? null,
-          replaced,
-          installedPath: installed
-        }
-        if (!preview) e.audit.withResult(result)
-        return result
+        const { entry, replaced } = yield* resolveEntry(e, ref, id, expected)
+        return preview ? yield* previewEntry(c, e, entry, replaced) : yield* addEntry(c, e, entry, replaced)
       })
     )
 })
@@ -348,17 +334,17 @@ const modelsRemoveEntry = (): Cmd => ({
       // catalog no longer has.
       if (selected && s !== undefined && s.origin === "user") {
         return yield* inputf(
-          `${goQuote(id)} is selected. Deselect it first with \`local-base configure\`, then remove the entry.`
+          `${quoted(id)} is selected. Deselect it first with \`local-base configure\`, then remove the entry.`
         )
       }
       const path = yield* removeUserEntry(e.root.dir, e.catalog, id)
       if (path === "") {
         if (s !== undefined) {
           return yield* inputf(
-            `${goQuote(id)} is a ${s.origin} catalog model with no user file; there is nothing to remove.`
+            `${quoted(id)} is a ${s.origin} catalog model with no user file; there is nothing to remove.`
           )
         }
-        return yield* inputf(`No user catalog entry named ${goQuote(id)}.`)
+        return yield* inputf(`No user catalog entry named ${quoted(id)}.`)
       }
       yield* e.audit.change("discovery", "remove-entry", "model", id)
       c.info`Removed ${path}`

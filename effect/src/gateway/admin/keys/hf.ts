@@ -1,22 +1,25 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * /_localbase/hf-token (internal/gateway/admin/keys/keys.go, HFToken): where the Hugging Face token
- * comes from, saving and clearing it, and asking the Hub whose it is.
+ * /_localbase/hf-token: where the Hugging Face token comes from, saving and clearing it, and asking the
+ * Hub whose it is.
  */
-import { Config, Effect } from "effect"
+import { Effect, Result } from "effect"
 import { HttpServerRequest, HttpServerResponse } from "effect/http"
 import { authenticated, can, type Principal } from "../../../auth/auth.ts"
-import { decodeFields, decodeFirst, isObject } from "../../../auth/godecode.ts"
-import { withOperation } from "../../../lease/lease.ts"
-import { goTrimSpace } from "../../../obs/otlpconfig.ts"
+import { decodeFields, decodeFirst } from "../../../auth/decode.ts"
+import { updateConfig } from "../../../conf/active.ts"
+import { hfEndpoint, hfToken as hubToken } from "../../../hub/settings.ts"
+import { trimWhitespace } from "../../../obs/otlpconfig.ts"
 import { type Config as StoreConfig, cloneConfig } from "../../../store/config.ts"
 import type { Store } from "../../../store/handle.ts"
 import * as ApiError from "../../httpx/errors.ts"
-import { utf8Text } from "../../httpx/gojson.ts"
-import { readBounded } from "../../httpx/json.ts"
+import { utf8Text } from "../../httpx/encode.ts"
+import { readBounded as readRequest } from "../../httpx/json.ts"
 import { strictDecode, validJSON } from "../../httpx/management.ts"
-import { error, fail, goMap, jsonMap } from "../respond.ts"
+import { error, fail } from "../respond.ts"
+import { readBounded } from "../../../shared/body.ts"
+import { isObject } from "../../../shared/guards.ts"
 
 type Request = HttpServerRequest.HttpServerRequest
 type Response = HttpServerResponse.HttpServerResponse
@@ -33,37 +36,10 @@ export interface HFOptions {
 
 const HF_TOKEN = /^[\x21-\x7e]{8,256}$/
 
-const env = (name: string): Effect.Effect<string> => Config.String(name).pipe(Effect.orElseSucceed(() => ""))
-
-/** The Hugging Face base URL (HF_ENDPOINT overrides it). */
-export const hfEndpoint: Effect.Effect<string> = Effect.map(env("HF_ENDPOINT"), (v) => {
-  const trimmed = v.replace(/\/+$/, "")
-  return trimmed !== "" ? trimmed : "https://huggingface.co"
-})
-
 const CHECK_TIMEOUT_MS = 15_000
 const MAX_ANSWER = 1 << 20
 
-/** The first MAX_ANSWER bytes of a body (io.LimitReader). */
-const limited = async (r: globalThis.Response): Promise<string> => {
-  const reader = r.body?.getReader()
-  if (reader === undefined) return ""
-  const chunks: Array<Uint8Array> = []
-  let size = 0
-  try {
-    while (size < MAX_ANSWER) {
-      const { value, done } = await reader.read()
-      if (done) break
-      chunks.push(value)
-      size += value.length
-    }
-  } finally {
-    await reader.cancel().catch(() => {})
-  }
-  return utf8Text(Buffer.concat(chunks).subarray(0, MAX_ANSWER))
-}
-
-/** json.Decoder.Decode of whoami-v2 into Go's struct: the name and role, or undefined when it can't. */
+/** The name and role in the Hub's whoami answer, or undefined when it can't be read. */
 const readWho = (text: string): { readonly name: unknown; readonly role: unknown } | undefined => {
   try {
     const who = decodeFields(decodeFirst(text), { name: "any", auth: "any" }, true)
@@ -82,33 +58,33 @@ const readWho = (text: string): { readonly name: unknown; readonly role: unknown
   }
 }
 
-/** CheckHFToken: asks the Hub who a token belongs to. */
+const unreachable = (message: string) => ({ message, state: "unreachable" })
+
+/** What the Hub's whoami answer says of the token it was asked about. */
+const verdict = (r: globalThis.Response) =>
+  Effect.gen(function* () {
+    if (r.status === 401 || r.status === 403) return { state: "invalid" }
+    if (!r.ok) return unreachable(`Hugging Face answered ${r.status} while checking the token.`)
+    const body = yield* Effect.option(readBounded(r, MAX_ANSWER))
+    const who = body._tag === "Some" ? readWho(utf8Text(body.value)) : undefined
+    if (who === undefined) return unreachable("Hugging Face sent an unexpected answer while checking the token.")
+    return { name: who.name, role: who.role, state: "valid" }
+  }).pipe(Effect.ensuring(Effect.promise(async () => r.body?.cancel().catch(() => {}))))
+
+/** Asks the Hub who a token belongs to. */
 export const checkHFToken = (token: string, fetcher: typeof fetch = fetch): Effect.Effect<Record<string, unknown>> =>
   Effect.gen(function* () {
     const base = yield* hfEndpoint
-    const unreachable = (message: string) => goMap({ state: "unreachable", message })
-    return yield* Effect.promise(async (): Promise<Record<string, unknown>> => {
-      let r: globalThis.Response
-      try {
-        r = await fetcher(base + "/api/whoami-v2", {
+    const answered = yield* Effect.option(
+      Effect.tryPromise(() =>
+        fetcher(base + "/api/whoami-v2", {
           headers: { Accept: "application/json", Authorization: "Bearer " + token },
           signal: AbortSignal.timeout(CHECK_TIMEOUT_MS)
         })
-      } catch {
-        return unreachable("Could not reach Hugging Face to check the token.")
-      }
-      try {
-        if (r.status === 401 || r.status === 403) return { state: "invalid" }
-        if (r.status < 200 || r.status > 299) {
-          return unreachable(`Hugging Face answered ${r.status} while checking the token.`)
-        }
-        const who = readWho(await limited(r).catch(() => ""))
-        if (who === undefined) return unreachable("Hugging Face sent an unexpected answer while checking the token.")
-        return goMap({ state: "valid", name: who.name, role: who.role })
-      } finally {
-        await r.body?.cancel().catch(() => {})
-      }
-    })
+      )
+    )
+    if (answered._tag === "None") return unreachable("Could not reach Hugging Face to check the token.")
+    return yield* verdict(answered.value)
   })
 
 /** Where the token comes from: saved, HF_TOKEN, or nowhere. */
@@ -116,27 +92,28 @@ const status = (st: Store): Effect.Effect<Record<string, unknown>> =>
   Effect.gen(function* () {
     const cfg = yield* Effect.option(st.loadConfig())
     const saved = cfg._tag === "Some" && cfg.value.hfToken !== ""
-    const fromEnv = (yield* env("HF_TOKEN")) !== ""
-    return { configured: saved || fromEnv, source: saved ? "saved" : fromEnv ? "env" : null, envAvailable: fromEnv }
-  })
-
-const saveLocked = (o: HFOptions, token: string) =>
-  Effect.gen(function* () {
-    const cfg = yield* o.store.loadConfig()
-    cfg.hfToken = token
-    yield* o.store.saveConfig(cfg)
-    if (o.llm !== undefined) {
-      // Downloads read it from here. Only this changes: the rest may hold overrides.
-      const next = cloneConfig(o.llm.config())
-      next.hfToken = token
-      o.llm.setConfig(next)
-    }
+    const fromEnv = (yield* hubToken()) !== ""
+    return { configured: saved || fromEnv, envAvailable: fromEnv, source: saved ? "saved" : fromEnv ? "env" : null }
   })
 
 const save = (o: HFOptions, token: string) =>
-  withOperation(o.rootDir, "update runtime configuration", saveLocked(o, token))
+  updateConfig(
+    o.rootDir,
+    o.store.sql,
+    (saved) => {
+      saved.hfToken = token
+      return Result.succeed(undefined)
+    },
+    (saved) => {
+      if (o.llm === undefined) return
+      // Downloads read it from here. Only this changes: the rest may hold overrides.
+      const next = cloneConfig(o.llm.config())
+      next.hfToken = saved.hfToken
+      o.llm.setConfig(next)
+    }
+  )
 
-/** A JSON object member that is present and null (zod's optional() rejects null). */
+/** A JSON object member that is present and null. */
 const nullField = (text: string, name: string): boolean => {
   try {
     const v: unknown = JSON.parse(text)
@@ -148,7 +125,7 @@ const nullField = (text: string, name: string): boolean => {
 
 const NO_STORE = { "cache-control": "no-store" }
 
-/** HFToken: the route. */
+/** The route. */
 export const hfToken = (o: HFOptions): Effect.Effect<Response, never, Request> =>
   Effect.gen(function* () {
     const p = yield* o.caller
@@ -159,14 +136,14 @@ export const hfToken = (o: HFOptions): Effect.Effect<Response, never, Request> =
       return ApiError.toResponse(ApiError.methodNotAllowed("GET, POST"))
     }
     if (!can(p, "models:manage")) return ApiError.toResponse(yield* ApiError.forbiddenHere)
-    if (request.method === "GET") return jsonMap(200, yield* status(o.store), NO_STORE)
+    if (request.method === "GET") return ApiError.json(200, yield* status(o.store), NO_STORE)
     const tooLarge = () =>
       error(413, "validation_failed", "Hugging Face token body exceeds the 1024 byte limit.", undefined, {
         ...NO_STORE,
         connection: "close"
       })
     if (Number(request.headers["content-length"] ?? "NaN") > 1024) return tooLarge()
-    const read = yield* Effect.result(readBounded(1024))
+    const read = yield* Effect.result(readRequest(1024))
     if (read._tag === "Failure" || read.success.length > 1024) return tooLarge()
     const text = utf8Text(read.success)
     const badRequest = (message: string) => fail(ApiError.badRequest(message), NO_STORE)
@@ -176,7 +153,7 @@ export const hfToken = (o: HFOptions): Effect.Effect<Response, never, Request> =
     const action = typeof fields?.["action"] === "string" ? fields["action"] : ""
     const given = typeof fields?.["token"] === "string" ? fields["token"] : undefined
     const validate = typeof fields?.["validate"] === "boolean" ? fields["validate"] : undefined
-    const token = given === undefined ? "" : goTrimSpace(given)
+    const token = given === undefined ? "" : trimWhitespace(given)
     switch (action) {
       case "save":
         ok = ok && given !== undefined && HF_TOKEN.test(token) && !nullField(text, "validate")
@@ -195,12 +172,11 @@ export const hfToken = (o: HFOptions): Effect.Effect<Response, never, Request> =
         if ((yield* Effect.result(save(o, "")))._tag === "Failure") {
           return fail(ApiError.serviceUnavailable("Configuration"), NO_STORE)
         }
-        return jsonMap(200, yield* status(o.store), NO_STORE)
+        return ApiError.json(200, yield* status(o.store), NO_STORE)
       }
       case "validate": {
         const cfg = yield* Effect.option(o.store.loadConfig())
-        let t = yield* env("HF_TOKEN")
-        if (cfg._tag === "Some" && cfg.value.hfToken !== "") t = cfg.value.hfToken
+        const t = yield* hubToken(cfg._tag === "Some" ? cfg.value.hfToken : "")
         if (t === "") {
           return error(
             409,
@@ -211,8 +187,8 @@ export const hfToken = (o: HFOptions): Effect.Effect<Response, never, Request> =
           )
         }
         const out = yield* status(o.store)
-        out["check"] = yield* checkHFToken(t, fetcher)
-        return jsonMap(200, out, NO_STORE)
+        const check = yield* checkHFToken(t, fetcher)
+        return ApiError.json(200, { check, ...out }, NO_STORE)
       }
     }
     let check: Record<string, unknown> | undefined
@@ -232,6 +208,5 @@ export const hfToken = (o: HFOptions): Effect.Effect<Response, never, Request> =
       return fail(ApiError.serviceUnavailable("Configuration"), NO_STORE)
     }
     const out = yield* status(o.store)
-    if (check !== undefined) out["check"] = check
-    return jsonMap(200, out, NO_STORE)
+    return ApiError.json(200, check === undefined ? out : { check, ...out }, NO_STORE)
   })

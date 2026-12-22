@@ -1,14 +1,10 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * Makes text safe to put on a terminal (internal/termsafe). What it returns holds no control
- * character, no format character and no escape sequence: nothing in it can move the cursor, erase or
- * reorder what was printed, or change the terminal's state. What was there is shown as an escape, so
- * a reader can still see it.
- *
- * Go strings are bytes and may hold invalid UTF-8, which shows as `\xNN`. A JavaScript string cannot,
- * so bytes can be passed as a Uint8Array to get the same; in a string, a lone surrogate (what
- * invalid UTF-16 looks like) shows as `\uXXXX`.
+ * Makes text safe to put on a terminal. What it returns holds no control character, no format
+ * character and no escape sequence: nothing in it can move the cursor, erase or reorder what was
+ * printed, or change the terminal's state. What was there is shown as an escape, so a reader can
+ * still see it. Invalid UTF-8 in bytes shows as `\xNN`, a lone surrogate in a string as `\uXXXX`.
  */
 
 const NEEDS_ESCAPE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Cs}]/u
@@ -30,7 +26,7 @@ const printableString = (s: string): string => {
   return out
 }
 
-/** Decodes UTF-8 as Go's range loop does: each invalid byte stands alone, shown as `\xNN`. */
+/** Each invalid byte stands alone. */
 const printableBytes = (b: Uint8Array): string => {
   const decoder = new TextDecoder("utf-8", { fatal: true })
   let out = ""
@@ -91,7 +87,7 @@ export const printableASCII = (s: string | Uint8Array): string => {
   return out
 }
 
-const GO_PRINT = /^[\p{L}\p{M}\p{N}\p{P}\p{S} ]$/u
+const QUOTABLE = /^[\p{L}\p{M}\p{N}\p{P}\p{S} ]$/u
 const QUOTE_ESCAPES: Record<string, string> = {
   "\x07": "\\a",
   "\b": "\\b",
@@ -104,12 +100,8 @@ const QUOTE_ESCAPES: Record<string, string> = {
   '"': '\\"'
 }
 
-/**
- * Go's strconv.Quote (what `%q` writes for a string), for messages that must read as Go's do: a
- * double-quoted string in which anything unicode.IsPrint refuses is escaped (`\x01`, ` `,
- * `\U000e0001`). A lone surrogate, which Go cannot have, shows as `\uXXXX`.
- */
-export const goQuote = (s: string): string => {
+/** A double-quoted string in which anything not printable is escaped. */
+export const quoted = (s: string): string => {
   let out = '"'
   for (const ch of s) {
     const known = QUOTE_ESCAPES[ch]
@@ -117,7 +109,7 @@ export const goQuote = (s: string): string => {
       out += known
       continue
     }
-    if (GO_PRINT.test(ch)) {
+    if (QUOTABLE.test(ch)) {
       out += ch
       continue
     }

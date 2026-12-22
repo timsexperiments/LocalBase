@@ -1,16 +1,17 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * Logical models (internal/models/model.go, importtask.go): one identity with one or more
+ * Logical models: one identity with one or more
  * executable variants, each a set of artifacts plus facts about them. Every fact names where it
  * came from; a fact nobody established stays unknown. Records here describe models only: which
  * backend runs a model is decided per device by the backends.
- *
- * The records keep Go's zero values ("" and 0, not absent fields) and Go's nil slices
- * ({@link nil}), so a record marshals to the bytes Go writes.
  */
-import { goQuote } from "../termsafe/termsafe.ts"
-import * as J from "./gojson.ts"
+import { Effect, Result, Schema } from "effect"
+import { errorText } from "../shared/errors.ts"
+import { isObject } from "../shared/guards.ts"
+import { describeSchemaError } from "../shared/schema.ts"
+import { quoted } from "../termsafe/termsafe.ts"
+import * as J from "./json.ts"
 
 // ---- facts --------------------------------------------------------------------------------------
 
@@ -65,7 +66,7 @@ export const merge = <T extends string | number>(a: Fact<T>, b: Fact<T>): Fact<T
   if (a.value === b.value) return rank(b.source) > rank(a.source) ? b : a
   if (rank(b.source) > rank(a.source)) return b // the file itself says something else than the record: the file wins
   return {
-    value: (typeof a.value === "number" ? 0 : "") as T, // Go's zero Value, of T's kind
+    value: (typeof a.value === "number" ? 0 : "") as T,
     source: a.source,
     conflict: `${a.value} (${a.source}) vs ${b.value} (${b.source})`
   }
@@ -148,13 +149,13 @@ export interface Model {
   readonly createdAt: string
 }
 
-/** Go's nil slice (marshals as null); `[]` is an empty slice (marshals as []). */
+/** A list that marshals as null rather than []. */
 export const nil = J.nil
 
 /** Whether a source is a direct URL, which never gains curated status. */
 export const custom = (s: Source): boolean => s.kind === "url"
 
-// ---- codecs (Go's field order, tags and type names) ---------------------------------------------
+// ---- codecs ---------------------------------------------
 
 const factCodec = <T extends string | number>(name: string, value: J.Codec<T>): J.Codec<Fact<T>> =>
   J.struct<Fact<T>>(name, "models." + name, {
@@ -209,16 +210,16 @@ export const modelCodec: J.Codec<Model> = J.struct<Model>("Model", "models.Model
   createdAt: J.field(J.string, true)
 })
 
-/** A Source with Go's zero values for what is not given. */
+/** A Source with empty values for what is not given. */
 export const source = (s: Partial<Source> = {}): Source => ({ ...sourceCodec.zero(), ...s })
 
-/** An Artifact with Go's zero values for what is not given. */
+/** An Artifact with empty values for what is not given. */
 export const artifact = (a: Partial<Artifact> = {}): Artifact => ({ ...artifactCodec.zero(), ...a })
 
-/** A Variant with Go's zero values for what is not given. */
+/** A Variant with empty values for what is not given. */
 export const variant = (v: Partial<Variant> = {}): Variant => ({ ...variantCodec.zero(), ...v })
 
-/** A Model with Go's zero values for what is not given. */
+/** A Model with empty values for what is not given. */
 export const model = (m: Partial<Model> = {}): Model => ({ ...modelCodec.zero(), ...m })
 
 // ---- rules --------------------------------------------------------------------------------------
@@ -239,15 +240,15 @@ const ID_RE = /^[a-z0-9][a-z0-9._-]{0,127}$/
 /** Whether s is a valid model or variant id. */
 export const validId = (s: string): boolean => ID_RE.test(s)
 
-/** Checks the structure, not the facts: the error's text, or undefined when the model is valid. */
+/** Checks the structure, not the facts: the problem, or undefined when the model is valid. */
 export const validate = (m: Model): string | undefined => {
-  if (!validId(m.id)) return `model id ${goQuote(m.id)} must be lowercase letters, digits, '.', '_' or '-'`
+  if (!validId(m.id)) return `model id ${quoted(m.id)} must be lowercase letters, digits, '.', '_' or '-'`
   if (m.tasks.length === 0) return "a model needs at least one task"
-  for (const t of m.tasks) if (!TASKS.includes(t)) return `unknown task ${goQuote(t)}`
+  for (const t of m.tasks) if (!TASKS.includes(t)) return `unknown task ${quoted(t)}`
   if (m.variants.length === 0) return "a model needs at least one variant"
   const seen = new Set<string>()
   for (const v of m.variants) {
-    if (!validId(v.id) || seen.has(v.id)) return `variant id ${goQuote(v.id)} is invalid or repeated`
+    if (!validId(v.id) || seen.has(v.id)) return `variant id ${quoted(v.id)} is invalid or repeated`
     seen.add(v.id)
     if (v.artifacts.length === 0) return `variant ${v.id} has no artifacts`
     const names = new Set<string>()
@@ -259,7 +260,7 @@ export const validate = (m: Model): string | undefined => {
         a.filename === ".." ||
         names.has(a.filename)
       ) {
-        return `variant ${v.id}: artifact filename ${goQuote(a.filename)} is invalid or repeated`
+        return `variant ${v.id}: artifact filename ${quoted(a.filename)} is invalid or repeated`
       }
       names.add(a.filename)
       if (a.source.url !== "" && a.source.url.includes("@")) {
@@ -295,40 +296,86 @@ export const importTask = (m: Model): string => ["chat", "embeddings", "decision
 
 // ---- JSON ---------------------------------------------------------------------------------------
 
-/** json.Marshal of a model: the bytes Go stores. */
 export const marshalModel = (m: Model): string => J.marshal(m, modelCodec)
 
-/**
- * The model record for sharing (Go's Export: json.MarshalIndent with two spaces). Device-local
- * state never lives in a Model, and sources keep only auth-profile ids.
- */
+/** The model record for sharing: device-local state never lives in a Model. */
 export const exportModel = (m: Model): string => J.marshalIndent(m, modelCodec)
 
-/** json.Unmarshal into a Model: the model, or Go's error text. */
-export const decodeModel = (b: string | Uint8Array): { readonly model: Model } | { readonly error: string } => {
-  const r = J.unmarshal(b, modelCodec)
-  return r.err === undefined ? { model: r.value } : { error: r.err.message }
+const text = Schema.String.pipe(Schema.withDecodingDefaultKey(Effect.succeed("")))
+const texts = Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([])))
+const count = Schema.Int.pipe(Schema.withDecodingDefaultKey(Effect.succeed(0)))
+const emptyFact = Effect.succeed({})
+const StringFactSchema = Schema.Struct({ value: text, source: text, conflict: text }).pipe(
+  Schema.withDecodingDefaultKey(emptyFact)
+)
+const IntFactSchema = Schema.Struct({ value: count, source: text, conflict: text }).pipe(
+  Schema.withDecodingDefaultKey(emptyFact)
+)
+const SourceSchema = Schema.Struct({
+  kind: text,
+  repo: text,
+  revision: text,
+  path: text,
+  url: text,
+  authProfile: text
+}).pipe(Schema.withDecodingDefaultKey(emptyFact))
+const ArtifactSchema = Schema.Struct({
+  filename: text,
+  role: text,
+  required: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
+  sizeBytes: count,
+  sha256: text,
+  hashTrust: text,
+  source: SourceSchema
+})
+export const VariantSchema = Schema.Struct({
+  id: text,
+  format: StringFactSchema,
+  architecture: StringFactSchema,
+  precision: StringFactSchema,
+  contextLength: IntFactSchema,
+  dimensions: IntFactSchema,
+  artifacts: Schema.Array(ArtifactSchema).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
+  qualifiedOn: texts,
+  minBackendVersion: Schema.Record(Schema.String, Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed({})))
+})
+const ModelSchema = Schema.Struct({
+  id: text,
+  name: text,
+  tasks: texts,
+  capabilities: texts,
+  variants: Schema.Array(VariantSchema).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
+  origin: text,
+  license: text,
+  sourceUrl: text,
+  createdAt: text
+})
+const decodeRecord = Schema.decodeUnknownResult(ModelSchema)
+
+type Parsed = { readonly model: Model } | { readonly error: string }
+
+const parseWith = (input: string | Uint8Array, unwrap: (value: unknown) => unknown): Parsed => {
+  let value: unknown
+  try {
+    // A null field reads as an absent one.
+    value = JSON.parse(typeof input === "string" ? input : new TextDecoder().decode(input), (_, v) => v ?? undefined)
+  } catch (error) {
+    return { error: `not valid JSON: ${errorText(error)}` }
+  }
+  const decoded = decodeRecord(unwrap(value))
+  return Result.isSuccess(decoded) ? { model: decoded.success } : { error: describeSchemaError(decoded.failure) }
 }
 
-const wrappedCodec = J.struct<{
-  readonly model: Model | undefined
-  readonly data: { readonly model: Model | undefined } | undefined
-}>("", "struct {...}", {
-  model: J.field(J.ptr(modelCodec)),
-  data: J.field(J.ptr(J.struct("", "struct {...}", { model: J.field(J.ptr(modelCodec)) })))
-})
+/** A stored model record, or what is wrong with it. */
+export const decodeModel = (input: string | Uint8Array): Parsed => parseWith(input, (value) => value)
 
 /**
  * Reads a model definition as `models export` writes it: the model on its own, or wrapped in
- * {"model": …} or in the command line's {"data": {"model": …}}. The error is the JSON's, as Go
- * words it.
+ * {"model": …} or in the command line's {"data": {"model": …}}.
  */
-export const parseDefinition = (b: string | Uint8Array): { readonly model: Model } | { readonly error: string } => {
-  const tree = J.parse(b)
-  if (tree instanceof J.GoJsonError) return { error: tree.message }
-  const wrapped = J.unmarshalTree(tree, wrappedCodec)
-  if (wrapped.err === undefined && wrapped.value.data?.model !== undefined) return { model: wrapped.value.data.model }
-  if (wrapped.value.model !== undefined) return { model: wrapped.value.model }
-  const bare = J.unmarshalTree(tree, modelCodec)
-  return bare.err === undefined ? { model: bare.value } : { error: bare.err.message }
-}
+export const parseDefinition = (input: string | Uint8Array): Parsed =>
+  parseWith(input, (value) => {
+    if (!isObject(value)) return value
+    const data = isObject(value.data) ? value.data.model : undefined
+    return data ?? value.model ?? value
+  })

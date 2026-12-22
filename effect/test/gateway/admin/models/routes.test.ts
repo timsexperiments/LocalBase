@@ -1,9 +1,8 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * The model routes answered by a Handler alone: internal/gateway's default_models_test.go
- * (TestDefaultChatModelsAPI), pending_next_load_test.go's rule, unload_test.go's refusals, and model
- * management, discovery, placement, metadata and imports as the Go handlers answer them.
+ * The model routes answered by a Handler alone: default models, unload refusals, management, discovery,
+ * placement, metadata and imports.
  */
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
@@ -11,13 +10,15 @@ import * as fs from "node:fs"
 import { join } from "node:path"
 import { defaultChatModelsAPI } from "../../../../src/gateway/admin/models/defaultModels.ts"
 import { parseDiscovery, modelDiscoveryAPI } from "../../../../src/gateway/admin/models/discovery.ts"
-import { safeFile } from "../../../../src/gateway/admin/models/files.ts"
-import { Handler, INTERRUPTED_DETAIL, storedPlacement } from "../../../../src/gateway/admin/models/handler.ts"
+import { safeFile } from "../../../../src/library/files.ts"
+import { Handler } from "../../../../src/gateway/admin/models/handler.ts"
+import { INTERRUPTED_DETAIL } from "../../../../src/library/management.ts"
+import { storedPlacement } from "../../../../src/library/placementChange.ts"
 import { authProfilesAPI, backendsAPI, modelImportsAPI } from "../../../../src/gateway/admin/models/imports.ts"
 import { encode, raw, sorted } from "../../../../src/gateway/admin/models/json.ts"
 import { modelManagementAPI } from "../../../../src/gateway/admin/models/management.ts"
 import { modelMetadata, pathUnescape } from "../../../../src/gateway/admin/models/metadata.ts"
-import { pendingNextLoad, placementRuntimeState, rfc3339 } from "../../../../src/gateway/admin/models/placement.ts"
+import { pendingNextLoad, placementRuntimeState } from "../../../../src/gateway/admin/models/placement.ts"
 import { Result } from "effect"
 import {
   ADMIN,
@@ -30,15 +31,16 @@ import {
   OTHER_CHAT_MODEL,
   READER
 } from "./harness.ts"
+import { rfc3339Local } from "../../../../src/shared/time.ts"
 
 const DECISION_MODEL = "qwen3-reranker-0.6b-q8_0"
 
 describe("default chat models", () => {
-  test("TestDefaultChatModelsAPI", async () => {
+  test("the default chat models API", async () => {
     const m = await newModelsHarness()
     // Both chat models enabled, as the gateway's test configures them.
     await Effect.runPromise(
-      m.h.updateConfig((c) => {
+      m.h.management.updateConfig((c) => {
         c.selected["llm"] = [CHAT_MODEL, OTHER_CHAT_MODEL]
         return Result.succeed(undefined)
       })
@@ -61,11 +63,13 @@ describe("default chat models", () => {
     ]) {
       expect((await call(route, "POST", "/_localbase/default-chat-models", bad)).status).toBe(400)
     }
+    const unknown = await call(route, "POST", "/_localbase/default-chat-models", `{"models":["nope"]}`)
+    expect(at(unknown.json, "error.code")).toBe("invalid_request")
     // Two chat models: a list. The first becomes the preferred model.
     const two = await call(route, "POST", "/", `{"models":["${OTHER_CHAT_MODEL}","${CHAT_MODEL}"]}`)
     expect(two.status).toBe(200)
     expect(two.text).toContain(`"preferredModelId":"${OTHER_CHAT_MODEL}"`)
-    // A list leaves activeLlmModel alone (a rollback to TS launches it).
+    // A list leaves activeLlmModel alone.
     let got = m.llm.config()
     expect(got.defaultLlms).toEqual([OTHER_CHAT_MODEL, CHAT_MODEL])
     expect(got.active["llm"]).toBe(CHAT_MODEL)
@@ -179,7 +183,7 @@ describe("model management", () => {
     const enabled = await post("enable")
     expect(enabled.status).toBe(200)
     expect(enabled.text).toBe(
-      `{"action":"enable","state":"complete","detail":"Complete","downloadedBytes":null,"totalBytes":null}\n`
+      `{"action":"enable","state":"complete","detail":"Complete","downloadedBytes":null,"totalBytes":null}`
     )
     expect(m.llm.config().selected["llm"]).toEqual([CHAT_MODEL, OTHER_CHAT_MODEL])
     // The active LLM can't be disabled while another could take its place.
@@ -266,7 +270,7 @@ describe("model management", () => {
       { mode: 0o600 }
     )
     const h = await Effect.runPromise(Handler.make(m.h.opts))
-    expect(h.operation(OTHER_CHAT_MODEL)).toEqual({
+    expect(h.management.operation(OTHER_CHAT_MODEL)).toEqual({
       action: "install",
       state: "failed",
       detail: INTERRUPTED_DETAIL,
@@ -274,7 +278,7 @@ describe("model management", () => {
       totalBytes: 9,
       error: { reason: "interrupted" }
     })
-    expect(h.operation("old")?.error).toEqual({ reason: "unknown" })
+    expect(h.management.operation("old")?.error).toEqual({ reason: "unknown" })
     expect(fs.readFileSync(path, "utf8")).toBe(
       `{"operations":{"old":{"action":"install","state":"failed","detail":"y","downloadedBytes":null,"totalBytes":null,"error":{"reason":"unknown"}},` +
         `"${OTHER_CHAT_MODEL}":{"action":"install","state":"failed","detail":"${INTERRUPTED_DETAIL}","downloadedBytes":5,"totalBytes":9,"error":{"reason":"interrupted"}}},"version":1}`
@@ -394,22 +398,12 @@ describe("placement", () => {
     const layers = await call(route, "PUT", path, `{"mode":"gpu","gpuLayers":3}`)
     expect(layers.status).toBe(400)
     expect(at(layers.json, "error.code")).toBe("placement_unsupported")
-    const small = await call(route, "PUT", path, `{"contextSize":100}`)
+    const small = await call(route, "PUT", path, `{"contextSize":2047}`)
     expect(at(small.json, "error.param")).toBe("contextSize")
     expect((await call(route, "PUT", path, `{"mode":7}`)).status).toBe(400)
-    // Read as json.Unmarshal reads an int: no fraction or exponent, and an int64 past 2^53 is a number.
-    for (const body of [`{"contextSize":4096.0}`, `{"contextSize":4.096e3}`, `{"mode":"custom","gpuLayers":3.0}`]) {
-      const r = await call(route, "PUT", path, body)
-      expect(r.status).toBe(400)
-      expect(String(at(r.json, "error.message"))).toStartWith(`Send {"mode"`)
+    for (const huge of ["10000000000000000", "9223372036854775808"]) {
+      expect((await call(route, "PUT", path, `{"contextSize":${huge}}`)).status).toBe(400)
     }
-    const huge = await call(route, "PUT", path, `{"contextSize":10000000000000000}`)
-    expect(huge.status).toBe(400)
-    expect(at(huge.json, "error.code")).toBe("placement_unsupported")
-    expect(at(huge.json, "error.param")).toBe("contextSize")
-    expect(
-      at((await call(route, "PUT", path, `{"contextSize":9223372036854775808}`)).json, "error.message")
-    ).toStartWith(`Send {"mode"`)
     // A float inside an ignored key is not an int field.
     expect((await call(route, "PUT", path, `{"other":{"contextSize":1.5},"contextSize":4096}`)).status).toBe(200)
     const put = await call(route, "PUT", path, `{"mode":"custom","gpuLayers":3,"contextSize":4096}`)
@@ -444,7 +438,7 @@ describe("placement", () => {
   })
 
   test("plannedAt is RFC 3339 in seconds", () => {
-    expect(rfc3339(Date.UTC(2026, 0, 2, 3, 4, 5, 678))).toMatch(/^2026-01-0[12]T\d\d:04:05(Z|[+-]\d\d:\d\d)$/)
+    expect(rfc3339Local(Date.UTC(2026, 0, 2, 3, 4, 5, 678))).toMatch(/^2026-01-0[12]T\d\d:04:05(Z|[+-]\d\d:\d\d)$/)
   })
 })
 
@@ -494,7 +488,7 @@ describe("imports", () => {
     const m = await newModelsHarness()
     const r = await call(authProfilesAPI(m.h), "GET", "/")
     expect(r.status).toBe(200)
-    expect(r.text).toBe(`{"profiles":[]}\n`)
+    expect(r.text).toBe(`{"profiles":[]}`)
     expect(r.headers.get("cache-control")).toBe("no-store")
   })
 })

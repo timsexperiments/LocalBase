@@ -1,9 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * `models` (cmd/localbase/models.go): catalog, recommend, list, install, show, forget-peaks and
- * cancel, with the subcommands of hubcmd.go, imports.go, feed.go and placement.go in Go's order.
- */
+/** `models`: list, show, install, remove, activate and cancel, plus the subcommands other files add. */
 import { withOperation } from "../lease/lease.ts"
 import { Manager } from "../service/manager.ts"
 import { verifiedOwnerState } from "../service/status.ts"
@@ -23,11 +20,11 @@ import { installed as libraryInstalled } from "../library/installed.ts"
 import { GIB } from "../memory/estimate.ts"
 import { detailLines, PLANNING_MINIMUM_NOTE } from "../meta/labels.ts"
 import { features, MEASUREMENT_HARDWARE, modelJson, project, queryWithText, recommend, tier } from "../meta/meta.ts"
-import { goFixed1 } from "../obs/read.ts"
+import { fixed1 } from "../obs/read.ts"
 import type { Fit } from "../runtime/fit.ts"
 import { observedFit } from "../runtime/fit.ts"
 import type { Voice } from "../store/store.ts"
-import { goQuote } from "../termsafe/termsafe.ts"
+import { quoted } from "../termsafe/termsafe.ts"
 import { failedRead } from "./busy.ts"
 import { type Cmd, KINDS, structDeep, withEnv } from "./common.ts"
 import { type Env, memoryGB, openEnv, save, storeOf } from "./env.ts"
@@ -66,7 +63,7 @@ export const memoryJSON = (f: Fit): Record<string, unknown> => ({
   systemMemoryGb: f.systemMemoryGb
 })
 
-/** A catalog spec plus the legacy features list, as a map (Go's round trip through map[string]any). */
+/** A catalog spec with its `features` tags. */
 export const specJSON = (s: Spec, extra: Record<string, unknown> = {}): Record<string, unknown> => ({
   ...specJson(s),
   features: features(s),
@@ -91,15 +88,15 @@ export const cliVoices = (e: Env, s: Spec): Effect.Effect<ReadonlyArray<Voice>, 
 export const videoCatalogLine = (s: Spec): string =>
   s.videoRuntime !== undefined && !videoRunsAnywhere(s) ? VIDEO_MODEL_REFUSAL : ""
 
-/** Go's %-Ns: left-justified in n runes. */
+/** Left-justified in n characters. */
 const padRight = (s: string, n: number) => s + " ".repeat(Math.max(0, n - [...s].length))
-/** Go's %Nd. */
+/** Right-justified in n characters. */
 const padLeft = (s: string, n: number) => " ".repeat(Math.max(0, n - [...s].length)) + s
 
-/** Go's %.2f for the sizes the catalog states. */
+/** Two decimals, as the catalog states sizes. */
 const fixed2 = (v: number) => v.toFixed(2)
 
-/** The models subcommands of this unit, in Go's order with the others' marked. */
+/** The models subcommands. */
 export const modelsCommand = (): Cmd => ({
   name: "models",
   summary: "Browse and install models",
@@ -196,7 +193,7 @@ const modelsCancel = (): Cmd => ({
 const cancelInstall = (gw: instance.Client, modelId: string) =>
   Effect.gen(function* () {
     const a = yield* Effect.result(
-      gw.post("/_localbase/model-management", { action: "cancel", modelId }, { timeoutMs: 10_000 }) // Go marshals the map with sorted keys
+      gw.post("/_localbase/model-management", { action: "cancel", modelId }, { timeoutMs: 10_000 })
     )
     if (a._tag === "Failure") {
       return yield* Effect.fail(
@@ -225,6 +222,69 @@ const cancelInstall = (gw: instance.Client, modelId: string) =>
   })
 
 const SORTS = ["name", "size", "memory", "fit", "context"]
+
+/** The catalog filters and sort the flags ask for. */
+const catalogQuery = (c: Ctx, kind: string, sort: string): URLSearchParams => {
+  const q = new URLSearchParams()
+  if (c.bool("fits")) q.append("fit", "fits,tight")
+  else for (const f of c.strings("fit")) q.append("fit", f)
+  for (const v of c.strings("capability")) q.append("capability", v)
+  for (const v of c.strings("license")) q.append("license", v)
+  q.set("q", c.string("search"))
+  const inst = c.optBool("installed")
+  if (inst !== undefined) q.set("installed", String(inst))
+  q.set("sort", sort)
+  if (c.bool("reverse")) q.set("reverse", "true")
+  if (kind !== "") q.set("kind", kind)
+  return q
+}
+
+/** The models a query picks, and how many there were to pick from. */
+const queryCatalog = (e: Env, q: URLSearchParams, kind: string) =>
+  Effect.gen(function* () {
+    const input = {
+      store: e.store,
+      rootDir: e.root.dir,
+      config: e.config,
+      memoryGb: memoryGB(e),
+      cli: true,
+      catalog: e.catalog
+    }
+    const rows = []
+    let listed = 0
+    for (const s of e.catalog.all()) {
+      if (
+        (kind !== "" && s.kind !== kind) ||
+        (s.qualificationState === "experimental" && !e.config.allowExperimental)
+      ) {
+        continue
+      }
+      listed++
+      const { model, problems } = yield* project(input, s)
+      if (problems.length > 0) return yield* Effect.fail(problems[0])
+      rows.push(model)
+    }
+    const picked = queryWithText(rows, q, (m) => {
+      const s = e.catalog.byId(m.id)
+      return s === undefined ? [] : [s.family, s.provider, s.quant, s.size, s.catch, s.notes]
+    })
+    return { picked, listed }
+  })
+
+const printCatalogModel = (c: Ctx, s: Spec, f: Fit): void => {
+  c.info`${padRight(s.kind, 5)} | ${padRight(s.modelId, 38)} | size=${padRight(s.size, 10)} | plan_min=${padLeft(String(f.minVramGb), 3)} GB ${padRight(f.source, 8)} | fit=${padRight(f.fit, 8)} | storage=${fixed2(s.storageGb)} GB | status=${s.commercialStatus}`
+  let line = `      in=${s.inputModalities.join(",")} out=${s.outputModalities.join(",")} features=${features(s).join(",")}`
+  if (s.qualificationState === "experimental") line += " qualification=experimental (unqualified)"
+  if (s.trust !== "qualified") line += ` trust=${s.trust} source=${tier(s)}`
+  c.info`${line}`
+  for (const u of s.unsupportedCapabilities) c.info`      unsupported: ${u.id} (verified: ${u.reason})`
+  if (f.source === "observed") {
+    c.info`      memory: ${f.minVramGb} GB (observed peak ${fixed1(f.demandBytes / GIB)} GB at ${f.launchShape}; ${f.referenceSource} ${fixed1(f.referenceBytes / GIB)} GB)`
+  }
+  const video = videoCatalogLine(s)
+  if (video !== "") c.info`      ${video}`
+  c.info`      catch: ${s.catch}`
+}
 
 const modelsCatalog = (): Cmd => ({
   name: "catalog",
@@ -274,60 +334,13 @@ const modelsCatalog = (): Cmd => ({
         }
         const e = yield* readEnv(c.global.root, false)
         const memGB = memoryGB(e)
-        const q = new URLSearchParams()
-        if (c.bool("fits")) q.append("fit", "fits,tight")
-        else for (const f of c.strings("fit")) q.append("fit", f)
-        for (const v of c.strings("capability")) q.append("capability", v)
-        for (const v of c.strings("license")) q.append("license", v)
-        q.set("q", c.string("search"))
-        const inst = c.optBool("installed")
-        if (inst !== undefined) q.set("installed", String(inst))
-        q.set("sort", sort)
-        if (c.bool("reverse")) q.set("reverse", "true")
-        if (kind !== "") q.set("kind", kind)
-        const input = {
-          store: e.store,
-          rootDir: e.root.dir,
-          config: e.config,
-          memoryGb: memGB,
-          cli: true,
-          catalog: e.catalog
-        }
-        const rows = []
-        let listed = 0
-        for (const s of e.catalog.all()) {
-          if (
-            (kind !== "" && s.kind !== kind) ||
-            (s.qualificationState === "experimental" && !e.config.allowExperimental)
-          ) {
-            continue
-          }
-          listed++
-          const { model, problems } = yield* project(input, s)
-          if (problems.length > 0) return yield* Effect.fail(problems[0])
-          rows.push(model)
-        }
-        const picked = queryWithText(rows, q, (m) => {
-          const s = e.catalog.byId(m.id)
-          return s === undefined ? [] : [s.family, s.provider, s.quant, s.size, s.catch, s.notes]
-        })
+        const { picked, listed } = yield* queryCatalog(e, catalogQuery(c, kind, sort), kind)
         const out: Array<Record<string, unknown>> = []
         for (const m of picked) {
           const s = e.catalog.byId(m.id)
           if (s === undefined) continue
           const f = yield* cliFit(e, s, memGB)
-          c.info`${padRight(s.kind, 5)} | ${padRight(s.modelId, 38)} | size=${padRight(s.size, 10)} | plan_min=${padLeft(String(f.minVramGb), 3)} GB ${padRight(f.source, 8)} | fit=${padRight(f.fit, 8)} | storage=${fixed2(s.storageGb)} GB | status=${s.commercialStatus}`
-          let line = `      in=${s.inputModalities.join(",")} out=${s.outputModalities.join(",")} features=${features(s).join(",")}`
-          if (s.qualificationState === "experimental") line += " qualification=experimental (unqualified)"
-          if (s.trust !== "qualified") line += ` trust=${s.trust} source=${tier(s)}`
-          c.info`${line}`
-          for (const u of s.unsupportedCapabilities) c.info`      unsupported: ${u.id} (verified: ${u.reason})`
-          if (f.source === "observed") {
-            c.info`      memory: ${f.minVramGb} GB (observed peak ${goFixed1(f.demandBytes / GIB)} GB at ${f.launchShape}; ${f.referenceSource} ${goFixed1(f.referenceBytes / GIB)} GB)`
-          }
-          const video = videoCatalogLine(s)
-          if (video !== "") c.info`      ${video}`
-          c.info`      catch: ${s.catch}`
+          printCatalogModel(c, s, f)
           out.push(specJSON(s, { ...memoryJSON(f), trust: s.trust, catalogTier: tier(s) }))
         }
         if (out.length === 0 && listed > 0) c.info`No models match these filters.`
@@ -410,7 +423,7 @@ export const installModel = (e: Env, id: string, report: (ev: InstallEvent) => v
     )
   )
 
-/** Prints download progress on a terminal, as TS does. */
+/** Prints download progress on a terminal. */
 export const progressReporter = (c: Ctx) => (): ((ev: InstallEvent) => void) => {
   const tty = process.stderr.isTTY === true
   let last = -1
@@ -449,12 +462,12 @@ const modelsInstall = (): Cmd => ({
           c.info`Installing all ${ids.length} selected models...`
           for (const id of ids) {
             if (e.catalog.byId(id) === undefined) {
-              c.info`Skipping ${goQuote(id)}: Model does not exist in the catalog.`
+              c.info`Skipping ${quoted(id)}: Model does not exist in the catalog.`
               continue
             }
             const done = yield* Effect.result(installModel(e, id, progress()))
             if (done._tag === "Failure") {
-              c.error`Failed to install ${goQuote(id)}: ${done.failure}`
+              c.error`Failed to install ${quoted(id)}: ${done.failure}`
               return yield* Effect.fail(done.failure)
             }
             yield* e.audit.change("models", "install", "model", id)
@@ -524,15 +537,14 @@ const modelsShow = (): Cmd => ({
         )
         if (problems.length > 0) return yield* Effect.fail(problems[0])
         const isDefault = KINDS.some((k) => e.config.active[k] === s.modelId)
-        // The contributing file or feed position (TS provenance.path).
+        // The contributing file or feed position.
         const path = s.layerPath
         const fit = s.kind === "llm" && !c.global.json ? yield* machineFitLine(e, s.modelId) : undefined
         for (let l of detailLines(m, m.device.installed, m.device.selected, isDefault, path)) {
           if (fit !== undefined && l.startsWith("  This machine:")) l = fit
           c.info`${l}`
         }
-        // The CPU/GPU placement (DESIGN §20), text only: the JSON stays TS's shape; `models placement
-        // --json` has the details.
+        // The CPU/GPU placement is text only: `models placement` gives it as JSON.
         if (s.kind === "llm" && !c.global.json) {
           for (const l of yield* showPlacementLines(e, s.modelId)) c.info`${l}`
         }
@@ -543,6 +555,70 @@ const modelsShow = (): Cmd => ({
       })
     )
 })
+
+/** The configuration with id selected for its kind, and made the default when asked. */
+const withSelection = (cfg: Env["config"], spec: Spec, activate: boolean) => {
+  const next = cloneConfig(cfg)
+  const ids = next.selected[spec.kind] ?? []
+  if (!ids.includes(spec.modelId)) next.selected[spec.kind] = [...ids, spec.modelId]
+  if (activate) {
+    next.active[spec.kind] = spec.modelId
+    if (canBeDefaultLlm(spec) && next.defaultLlms) {
+      next.defaultLlms = [spec.modelId, ...next.defaultLlms.filter((x) => x !== spec.modelId)]
+    }
+  }
+  return next
+}
+
+/**
+ * Installs, verifies and saves one model under the root's lease. expected is the default the plan
+ * saw when the model is to become the default, undefined to leave the defaults.
+ */
+const selectModel = (
+  c: Ctx,
+  rootDir: string,
+  kind: string,
+  id: string,
+  expected: string | null | undefined,
+  { probe, weightBudget }: { readonly probe: boolean; readonly weightBudget: number | undefined }
+) =>
+  withOperation(
+    rootDir,
+    "provision model",
+    Effect.gen(function* () {
+      const e = yield* openEnv(rootDir, c.stderr)
+      const spec = e.catalog.byId(id)
+      if (!spec || spec.kind !== kind || !spec.artifacts.length)
+        return yield* inputf("Catalog changed or missing artifacts. Preview again.")
+      if (probe && e.config.installMissingModels)
+        return yield* inputf("Disable installMissingModels before starting the service with a single-model plan.")
+      const activate = expected !== undefined
+      const invalid = check(withSelection(e.config, spec, activate), e.catalog)
+      if (invalid) return yield* invalid
+      const path = yield* installModel(e, id, progressReporter(c)(), weightBudget)
+      yield* e.audit.change("models", "install", "model", id)
+      const latest = yield* storeOf(e).loadConfig()
+      if (activate && (latest.active[spec.kind] ?? null) !== expected)
+        return yield* inputf("Default changed during installation. Files verified. Preview again to select.")
+      yield* save(e, withSelection(latest, spec, activate))
+      yield* e.audit.change("models", "provision", "model", id)
+      return { e, path }
+    })
+  )
+
+/** Starts the managed gateway if none runs, then sends the model a test request. */
+const startAndCheck = (e: Env, id: string, task: string, api: string | null) =>
+  Effect.gen(function* () {
+    const state = yield* verifiedOwnerState(e.root)
+    if (state.state !== "active") {
+      const manager = yield* Manager.make
+      const started = yield* Effect.result(manager.start(e.root, false, false))
+      yield* e.audit.service("audit.service-started", started._tag === "Failure" ? started.failure : undefined)
+      if (started._tag === "Failure") return yield* Effect.fail(started.failure)
+      yield* manager.waitReady(e.root, 30000)
+    }
+    return yield* checkSelected(e, id, task, api)
+  })
 
 const provision = (): Cmd => ({
   name: "provision",
@@ -591,57 +667,12 @@ const provision = (): Cmd => ({
           return { ...plan, changes, applied: false }
         }
         const budget = yield* c.int("max-weights-mb")
-        const { e, path } = yield* withOperation(
-          plan.root,
-          "provision model",
-          Effect.gen(function* () {
-            const e = yield* openEnv(plan.root, c.stderr)
-            const spec = e.catalog.byId(id)
-            if (!spec || spec.kind !== pick.kind || !spec.artifacts.length)
-              return yield* inputf("Catalog changed or missing artifacts. Preview again.")
-            if (probe && e.config.installMissingModels)
-              return yield* inputf("Disable installMissingModels before starting the service with a single-model plan.")
-            const selection = (cfg: typeof e.config) => {
-              const next = cloneConfig(cfg)
-              const ids = next.selected[spec.kind] ?? []
-              if (!ids.includes(id)) next.selected[spec.kind] = [...ids, id]
-              if (activate) {
-                next.active[spec.kind] = id
-                if (canBeDefaultLlm(spec) && next.defaultLlms)
-                  next.defaultLlms = [id, ...next.defaultLlms.filter((x) => x !== id)]
-              }
-              return next
-            }
-            const invalid = check(selection(e.config), e.catalog)
-            if (invalid) return yield* invalid
-            const path = yield* installModel(
-              e,
-              id,
-              progressReporter(c)(),
-              budget === undefined ? undefined : budget * 1_000_000
-            )
-            yield* e.audit.change("models", "install", "model", id)
-            const latest = yield* storeOf(e).loadConfig()
-            if (activate && (latest.active[spec.kind] ?? null) !== previous)
-              return yield* inputf("Default changed during installation. Files verified. Preview again to select.")
-            yield* save(e, selection(latest))
-            yield* e.audit.change("models", "provision", "model", id)
-            return { e, path }
-          })
-        )
+        const { e, path } = yield* selectModel(c, plan.root, pick.kind, id, activate ? previous : undefined, {
+          probe,
+          weightBudget: budget === undefined ? undefined : budget * 1_000_000
+        })
         c.info`Verified and selected ${id}.`
-        if (probe) {
-          const state = yield* verifiedOwnerState(e.root)
-          if (state.state !== "active") {
-            const manager = yield* Manager.make
-            const started = yield* Effect.result(manager.start(e.root, false, false))
-            yield* e.audit.service("audit.service-started", started._tag === "Failure" ? started.failure : undefined)
-            if (started._tag === "Failure") return yield* Effect.fail(started.failure)
-            yield* manager.waitReady(e.root, 30000)
-          }
-          const detail = yield* checkSelected(e, id, plan.task, plan.api)
-          c.info`Inference check passed: ${detail}`
-        }
+        if (probe) c.info`Inference check passed: ${yield* startAndCheck(e, id, plan.task, plan.api)}`
         return e.audit.withResult({
           changes,
           applied: true,

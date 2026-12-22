@@ -1,10 +1,10 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * Schema-2 events from log records (the slog.Handler in internal/obs/jsonl.go). Well-known
+ * Schema-2 events from log records. Well-known
  * attributes map to top-level fields: event, category, component, runtime, request_id, error,
  * error_type, http (a group); everything else goes to `attributes`, redacted by key. The line is
- * what Go's json.Marshal writes for the same event: keys sorted, HTML characters escaped.
+ * sorted by key, with HTML characters escaped.
  */
 import {
   attribute,
@@ -19,10 +19,10 @@ import {
   RUNTIMES,
   safeRequestId
 } from "./event.ts"
-import { marshalSorted } from "./json.ts"
+import { marshalSorted } from "../shared/json.ts"
 import { Sink } from "./sink.ts"
 
-/** slog's levels. */
+/** Event levels. */
 export const LevelDebug = -4
 export const LevelInfo = 0
 export const LevelWarn = 4
@@ -37,7 +37,7 @@ export const LOCAL_ONLY = "localbase.local_only"
 export const severity = (level: number): string =>
   level >= LevelError ? "error" : level >= LevelWarn ? "warn" : level >= LevelInfo ? "info" : "debug"
 
-/** A value made of attributes, as slog.Group: its attributes are read as if given one by one. */
+/** A value made of attributes: its attributes are read as if given one by one. */
 export class Group {
   constructor(readonly attrs: ReadonlyArray<readonly [string, unknown]>) {}
 }
@@ -52,9 +52,9 @@ export interface LogRecord {
   readonly trace?: { readonly traceId: string; readonly spanId: string } | undefined
 }
 
-/** Connects the handler to an exporter: Export receives every written event except local ones. */
+/** Connects the handler to an exporter, which receives every written event except local ones. */
 export interface Hooks {
-  export?: ((line: string) => void) | undefined
+  export?: ((event: Readonly<Record<string, unknown>>) => void) | undefined
 }
 
 const isPlainObject = (v: unknown): v is Record<string, unknown> => {
@@ -184,10 +184,10 @@ export class Handler {
     const line = marshalSorted(event)
     this.sink.writeLine(line + "\n")
     if (Sink.isAudit(String(event["eventName"]))) this.sink.writeAudit(line + "\n")
-    if (!localOnly) this.hooks.export?.(line)
+    if (!localOnly) this.hooks.export?.(event)
   }
 
-  /** slog's Logger.Info and friends, for code that logs outside an Effect (the command line). */
+  /** Logs from code outside an Effect (the command line). */
   log(level: number, message: string, ...attrs: ReadonlyArray<readonly [string, unknown]>): void {
     if (!this.enabled(level)) return
     this.handle({ time: new Date(), level, message, attrs })

@@ -1,9 +1,9 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * /_localbase/update (internal/gateway/admin/records/update.go): the optional daily check for a newer
- * version (DESIGN §33.1). Reading says what is stored and asks nobody. This route never installs
- * anything: an upgrade restarts the gateway serving it, and it belongs on the computer.
+ * /_localbase/update: the optional daily check for a newer version. Reading says what is stored and asks
+ * nobody. This route never installs anything: an upgrade restarts the gateway serving it, so it is done
+ * on the computer.
  */
 import { Effect } from "effect"
 import { HttpServerRequest } from "effect/http"
@@ -11,16 +11,17 @@ import { authenticated, can } from "../../../auth/auth.ts"
 import type { State } from "../../../upgrade/check.ts"
 import { canChange } from "../../../usage/usage.ts"
 import * as ApiError from "../../httpx/errors.ts"
-import { utf8Text } from "../../httpx/gojson.ts"
+import { utf8Text } from "../../httpx/encode.ts"
 import { readBounded } from "../../httpx/json.ts"
 import { strictDecode } from "../../httpx/management.ts"
 import { fail } from "../respond.ts"
 import type { Options, Request, Response } from "./options.ts"
+import type { Actor } from "../../../usage/change.ts"
 import { changeActor } from "./usage.ts"
+import { errorText } from "../../../shared/errors.ts"
 
 const NO_STORE = { "cache-control": "no-store" }
 
-/** The state as encoding/json writes upgrade.State. */
 export const stateValue = (s: State) => ({
   object: s.object,
   enabled: s.enabled,
@@ -31,8 +32,33 @@ export const stateValue = (s: State) => ({
   updateAvailable: s.updateAvailable
 })
 
-const errorText = (e: unknown): string =>
-  typeof e === "object" && e !== null && "message" in e && typeof e.message === "string" ? e.message : String(e)
+type Updates = NonNullable<Options["updates"]>
+
+/** Turns the daily update check on or off, and records who did. */
+export const setUpdateCheck = Effect.fn("admin.setUpdateCheck")(function* (
+  updates: Updates,
+  enabled: boolean,
+  actor: Actor
+) {
+  yield* updates.setEnabled(enabled).pipe(
+    Effect.tapError((e) =>
+      Effect.logError("Could not change the update check.").pipe(
+        Effect.annotateLogs({ event: "update.change-failed", error: errorText(e) })
+      )
+    ),
+    Effect.mapError(() => ApiError.serviceUnavailable("Update check"))
+  )
+  yield* Effect.logInfo("Administration change.").pipe(
+    Effect.annotateLogs({
+      event: "audit.update-changed",
+      action: "set-check",
+      enabled,
+      actor_kind: actor.kind,
+      actor_id: actor.id
+    })
+  )
+  return yield* updates.read
+})
 
 const change = (o: Options): Effect.Effect<Response, never, Request> =>
   Effect.gen(function* () {
@@ -48,23 +74,10 @@ const change = (o: Options): Effect.Effect<Response, never, Request> =>
     if (fields === undefined || fields["action"] !== "set-check" || typeof enabled !== "boolean") {
       return fail(ApiError.badRequest(`Expected {"action":"set-check","enabled":true or false}.`), NO_STORE)
     }
-    const set = yield* Effect.result(updates.setEnabled(enabled))
-    if (set._tag === "Failure") {
-      yield* Effect.logError("Could not change the update check.").pipe(
-        Effect.annotateLogs({ event: "update.change-failed", error: errorText(set.failure) })
-      )
-      return fail(ApiError.serviceUnavailable("Update check"), NO_STORE)
-    }
-    yield* Effect.logInfo("Administration change.").pipe(
-      Effect.annotateLogs({
-        event: "audit.update-changed",
-        action: "set-check",
-        enabled,
-        actor_kind: actor.kind,
-        actor_id: actor.id
-      })
+    return yield* setUpdateCheck(updates, enabled, actor).pipe(
+      Effect.map((state) => ApiError.json(200, stateValue(state), NO_STORE)),
+      Effect.catchTag("ApiError", (e) => Effect.succeed(fail(e, NO_STORE)))
     )
-    return ApiError.json(200, stateValue(yield* updates.read), NO_STORE)
   })
 
 /** updateAPI serves /_localbase/update. */

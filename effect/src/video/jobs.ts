@@ -1,16 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * Local video generation jobs (internal/video/jobs.go, TS video-job-manager.ts): one job at a time
- * on the stable-diffusion.cpp video runtime, its private artifact files, and their bounded
- * retention.
- *
- * Go guards the jobs with a mutex and runs each job on a goroutine with a cancellable context. Here
- * each job runs on its own fiber; every state change happens in one synchronous step, so the
- * checks Go makes under the lock hold here between yields. The context is a Deferred: cancelling
- * it interrupts whatever the job is waiting on (admission, the backend, the converter, the poll
- * sleep).
- */
+/** Local video generation jobs, one at a time. */
 import { Cause, Deferred, Effect, Exit, Fiber } from "effect"
 import * as fs from "node:fs"
 import { join } from "node:path"
@@ -49,7 +39,7 @@ export interface Job {
   readonly state: State
   /** epoch milliseconds */
   readonly createdAt: number
-  /** epoch milliseconds; undefined until the job is terminal (Go's zero time) */
+  /** epoch milliseconds; undefined until the job is terminal */
   readonly terminalAt: number | undefined
   /** completed */
   readonly artifact: Artifact | undefined
@@ -89,16 +79,14 @@ export interface Admission {
 }
 
 /**
- * Admits the video runtime for a job; undefined means it is unavailable. When the job is cancelled
- * while it waits, it is interrupted (where Go's acquire sees its ctx end) and the manager waits for
- * it to end. An Admission it returned before the interrupt took effect is kept and released, as Go
- * keeps whatever acquire returned. Effect drops the value of an effect whose interrupt lands as it
- * completes, so acquire must be interrupt-safe: interrupted, it leaves nothing admitted (the
- * runtime's ServiceManager.acquire releases a lease handed to an interrupted waiter).
+ * Admits the video runtime for a job; undefined means it is unavailable. A cancelled job interrupts it
+ * and waits for it to end. An Admission it returned before the interrupt landed is kept and released.
+ * Effect drops the value of an effect whose interrupt lands as it completes, so acquire must leave
+ * nothing admitted when interrupted.
  */
 export type Acquire = Effect.Effect<Admission | undefined, Error>
 
-/** Options of a Manager. Missing or non-positive limits take the TS defaults. */
+/** Options of a Manager. Missing or non-positive limits take the defaults. */
 export interface Options {
   readonly backend: Backend
   /** Holds video-jobs/<id>/ (removed when the manager starts). */
@@ -259,7 +247,7 @@ export class Manager {
     acquire: Acquire,
     stop: Effect.Effect<void, Error>
   ): Effect.Effect<Started, VideoBusyError | VideoError> {
-    return Effect.suspend((): Effect.Effect<Started, VideoBusyError | VideoError> => {
+    const begin = Effect.suspend((): Effect.Effect<Started, VideoBusyError | VideoError> => {
       this.prune()
       if (this.stopping || this.active !== undefined) return Effect.fail(new VideoBusyError())
       let j: JobEntry
@@ -277,12 +265,13 @@ export class Manager {
       )
       const run = this.run(j, input, acquire)
       return Effect.gen(function* () {
-        // detached, as Go's goroutine and timer outlive the request, but with the caller's services
+        // Detached, so the job and its deadline outlive the request while keeping the caller's services.
         j.deadline = yield* Effect.forkDetach(deadline)
         yield* Effect.forkDetach(run)
         return { job, terminal: Deferred.await(j.terminal) }
-      }).pipe(Effect.uninterruptible)
+      })
     })
+    return Effect.uninterruptible(begin)
   }
 
   /** The owner's job. */
@@ -355,7 +344,7 @@ export class Manager {
     })
   }
 
-  /** Fails the active job with a memory-pressure refusal (TS failActiveForMemoryPressure). */
+  /** Fails the active job with a memory-pressure refusal. */
   failActiveForMemoryPressure(): Effect.Effect<void, Error> {
     return Effect.suspend(() => {
       this.prune()
@@ -414,9 +403,8 @@ export class Manager {
   }
 
   /**
-   * Runs acquire until it ends or the context does. Cancelled, it is interrupted and waited for; an
-   * Admission it had already returned is kept (Go keeps whatever acquire(ctx) returned), so finish
-   * releases it. raceFirst would drop it.
+   * Runs acquire until it ends or the job is cancelled. An Admission already returned is kept so finish
+   * can release it; raceFirst would drop it.
    */
   private admit(j: JobEntry, acquire: Acquire): Effect.Effect<Exit.Exit<Admission | undefined, Error>> {
     return Effect.gen(function* () {
@@ -442,10 +430,14 @@ export class Manager {
           j.state = "in_progress"
           const done = Deferred.makeUnsafe<void>()
           j.completing = done
-          const persisted = yield* Effect.exit(self.persist(j, update.media))
-          j.completing = undefined
-          Deferred.doneUnsafe(done, Exit.void)
-          const a = yield* persisted
+          const a = yield* self.persist(j, update.media).pipe(
+            Effect.ensuring(
+              Effect.sync(() => {
+                j.completing = undefined
+                Deferred.doneUnsafe(done, Exit.void)
+              })
+            )
+          )
           if (!j.stopped) {
             j.artifact = a
             j.state = "completed"
@@ -480,11 +472,11 @@ export class Manager {
    */
   private terminate(j: JobEntry, reason: string, failure: Error | undefined): Effect.Effect<void, Error> {
     const self = this
-    return Effect.suspend(() => {
+    const attempt = (restore: <A, E>(e: Effect.Effect<A, E>) => Effect.Effect<A, E>): Effect.Effect<void, Error> => {
       if (j.terminalAt !== undefined) return Effect.void
       const current = j.terminating
       if (current !== undefined) {
-        return Deferred.await(current.done).pipe(
+        return restore(Deferred.await(current.done)).pipe(
           Effect.andThen(Effect.suspend(() => (current.err !== undefined ? Effect.fail(current.err) : Effect.void)))
         )
       }
@@ -522,8 +514,9 @@ export class Manager {
           j.state = "cancelled"
         }
         self.finish(j)
-      }).pipe(Effect.ensuring(Effect.sync(() => Deferred.doneUnsafe(t.done, Exit.void))), Effect.uninterruptible)
-    })
+      }).pipe(Effect.ensuring(Effect.sync(() => Deferred.doneUnsafe(t.done, Exit.void))))
+    }
+    return Effect.uninterruptibleMask((restore) => Effect.suspend(() => attempt(restore)))
   }
 
   private report(j: JobEntry, source: string, err: Error): Effect.Effect<void> {

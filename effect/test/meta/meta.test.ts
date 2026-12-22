@@ -1,9 +1,5 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * internal/meta: labels_backend_test.go, project_read_test.go, recommend_test.go and tier_test.go,
- * plus the query, the wording and the JSON shape of a projection.
- */
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
 import * as fs from "node:fs"
@@ -29,7 +25,7 @@ import { open } from "../../src/store/handle.ts"
 const tempDir = () => fs.realpathSync(fs.mkdtempSync(join(tmpdir(), "lb-meta-")))
 
 describe("meta", () => {
-  test("TestDescribeLaunchShapeNamesABackend", () => {
+  test("describe launch shape names a backend", () => {
     expect(describeLaunchShape("backend=whisper.cpp-metal")).toBe("the whisper.cpp-metal backend")
     expect(describeLaunchShape("default")).toBe("standard settings")
     expect(describeLaunchShape("ctx=32768;slots=1;kv=q8_0/q8_0")).toBe(
@@ -42,7 +38,7 @@ describe("meta", () => {
   })
 
   // A tier the catalog recorded wins; else a qualified entry is built-in and anything else is the user's.
-  test("TestTier", () => {
+  test("tier", () => {
     expect(tier({ tier: "remote", trust: "qualified" })).toBe("remote")
     expect(tier({ tier: "", trust: "qualified" })).toBe("built-in")
     expect(tier({ tier: "", trust: "community" })).toBe("user")
@@ -51,7 +47,7 @@ describe("meta", () => {
 
   // Only the kind asked for and only what fits; LLMs largest minimum first, without their own runtime;
   // the rest smallest on disk first; never more than six; no video.
-  test("TestRecommend", () => {
+  test("recommend", () => {
     const cat = builtInCatalog()
     const minGb = (s: Spec) => fitFor(s, 0, undefined, [], cat.plannableFeedPeaks(s)).minVramGb
     for (const kind of ["llm", "stt", "tts", "image"]) {
@@ -74,7 +70,7 @@ describe("meta", () => {
     expect(recommend(cat, "image", 1000).length).toBe(Math.min(images, 6))
   })
 
-  test("TestProjectReportsAFailedPeakRead", async () => {
+  test("project reports a failed peak read", async () => {
     const cat = builtInCatalog()
     const spec = cat.all().find((s) => (primary(s)?.sha256 ?? "") !== "")
     if (spec === undefined) throw new Error("no spec with a checksum")

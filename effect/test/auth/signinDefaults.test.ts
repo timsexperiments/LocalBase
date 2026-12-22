@@ -1,6 +1,5 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** internal/auth/signin_defaults_test.go. */
 import { describe, expect, test } from "bun:test"
 import { type BrowserAccess, DEFAULT_BROWSER_PERMISSIONS, registration } from "../../src/auth/access.ts"
 import { PERMISSIONS } from "../../src/auth/auth.ts"
@@ -233,22 +232,6 @@ describe("sign-in defaults", () => {
         withDefault,
         [],
         "Anyone who can sign in through Cloudflare Access gets: inference:chat."
-      ],
-      [
-        "a provider that can't sign in",
-        {
-          provider: {
-            kind: "direct",
-            teamDomain: "",
-            audience: "",
-            registrations: [registration({ kind: "github-oauth", id: "gh", name: "GitHub" })]
-          },
-          origin: TEST_ORIGIN,
-          permissions: []
-        },
-        withDefault,
-        [],
-        ""
       ]
     ]
     for (const [name, cfg, policy, perms, want] of cases)

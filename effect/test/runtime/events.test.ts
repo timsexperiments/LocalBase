@@ -1,13 +1,12 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// internal/runtime/output_redact_test.go and the admission events (admission_events.go).
 import { expect, test } from "bun:test"
 import { Effect } from "effect"
 import { admissionApiError, redactOutputURLs, settleAfterStop } from "../../src/runtime/events.ts"
 import { GIB } from "../../src/memory/estimate.ts"
 import { controllerOf, demand, FakeHost, unsampled } from "../memory/memorytest.ts"
 
-test("TestBackendOutputRedactsURLs", () => {
+test("backend output redacts URLs", () => {
   const got = [
     "0.03.012 I srv  handle_media: downloading image from 'https://user:hunter2pw@example.test/a.png?sig=SECRETTOKEN&x=1#frag'",
     "listening on http://127.0.0.1:8080"
@@ -18,7 +17,7 @@ test("TestBackendOutputRedactsURLs", () => {
   for (const kept of ["example.test/a.png", "sig=REDACTED", "http://127.0.0.1:8080"]) expect(got).toContain(kept)
 })
 
-test("TestRedactOutputLeavesOtherTextAlone", () => {
+test("redact output leaves other text alone", () => {
   const line = "0.00.705 I load_tensors: offloaded 0/29 layers to GPU; ratio 1:2, see foo://"
   expect(redactOutputURLs(line)).toBe(line)
 })

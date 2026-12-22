@@ -1,19 +1,18 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * Reading the event log back (internal/obs/read.go): the newest matching events
- * ({@link snapshot}), following new ones across rotations ({@link follow}), and the human line
- * `local-base logs` prints ({@link human}).
+ * Reading the event log back: the newest matching events ({@link snapshot}), following new ones
+ * across rotations ({@link follow}), and the line `local-base logs` prints ({@link human}).
  */
 import { Duration, Effect } from "effect"
 import * as fs from "node:fs"
 import { join } from "node:path"
 import { openOwnedRegularSync, readOwnedRegular } from "../safefile/safefile.ts"
-import { byteLength, CATEGORIES, RUNTIMES } from "./event.ts"
-import { eventNameRe, validEvent } from "./schema.ts"
+import { byteLength } from "./event.ts"
+import { validEvent } from "./schema.ts"
 import { ARCHIVES } from "./sink.ts"
 
-/** Which events to select (logs.ts matchesLogFilters). */
+/** Which events to select. */
 export interface Filters {
   /** Read the audit log instead of the main one. */
   readonly audit?: boolean | undefined
@@ -28,6 +27,7 @@ const MAX_LINE_BYTES = 16 * 1024
 /** A decoded event; raw keeps its JSON for output. */
 export interface Event {
   readonly timestamp: string
+  readonly eventName: string
   readonly severity: string
   readonly runtime: string
   readonly requestId: string
@@ -43,43 +43,22 @@ export interface Event {
   readonly raw: string
 }
 
-const MAX_INT64 = 2n ** 63n - 1n
-
 const s = (v: unknown): string => (typeof v === "string" ? v : "")
 
-/** Whether a JSON number's source text decodes into a Go int: no fraction, no exponent, in range. */
-const isGoInt = (source: string): boolean => /^-?(?:0|[1-9]\d*)$/.test(source) && BigInt(source) <= MAX_INT64
-
-/**
- * A line that is a schema-2 event, decoded; undefined for anything else. An http.status or
- * schemaVersion Go can't read into an int (`200.0`, `2e2`) fails the line, as it does there.
- */
+/** A line that is a schema-2 event, decoded; undefined for anything else. */
 export const parseEvent = (line: string): Event | undefined => {
   if (line.length === 0 || byteLength(line) > MAX_LINE_BYTES) return undefined
-  // The source text of the numbers Go decodes into an int (http.status, schemaVersion), by holder.
-  const statusSource = new WeakMap<object, string>()
-  const versionSource = new WeakMap<object, string>()
   let parsed: unknown
   try {
-    parsed = JSON.parse(line, function (this: unknown, key, value, context?: { source?: string }) {
-      if (typeof this === "object" && this !== null && context?.source !== undefined) {
-        if (key === "status") statusSource.set(this, context.source)
-        else if (key === "schemaVersion") versionSource.set(this, context.source)
-      }
-      return value
-    })
+    parsed = JSON.parse(line)
   } catch {
     return undefined
   }
-  if (!validEvent(parsed) || typeof parsed !== "object" || parsed === null) return undefined
-  if (!isGoInt(versionSource.get(parsed) ?? "")) return undefined // 2.0 or 2e0 is no int to Go
+  if (!validEvent(parsed)) return undefined
   const m = parsed as Record<string, unknown> // checked by validEvent
-  if (!eventNameRe.test(s(m["eventName"])) || !CATEGORIES.includes(s(m["category"]))) return undefined
-  if (s(m["message"]) === "" || !RUNTIMES.includes(s(m["runtime"]))) return undefined
   let http: Event["http"]
   const h = m["http"]
   if (typeof h === "object" && h !== null) {
-    if (!isGoInt(statusSource.get(h) ?? "")) return undefined
     const o = h as Record<string, unknown> // checked by validEvent
     http = {
       method: s(o["method"]),
@@ -96,6 +75,7 @@ export const parseEvent = (line: string): Event | undefined => {
   }
   return {
     timestamp: s(m["timestamp"]),
+    eventName: s(m["eventName"]),
     severity: s(m["severity"]),
     runtime: s(m["runtime"]),
     requestId: s(m["requestId"]),
@@ -107,39 +87,10 @@ export const parseEvent = (line: string): Event | undefined => {
   }
 }
 
-const RFC3339 = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(\.\d+)?(Z|[+-]\d{2}:\d{2})$/
-
-const daysIn = (month: number, year: number): number =>
-  month === 2
-    ? year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0)
-      ? 29
-      : 28
-    : [4, 6, 9, 11].includes(month)
-      ? 30
-      : 31
-
-/**
- * time.Parse(time.RFC3339Nano, …) to milliseconds, or undefined. A day the month doesn't have
- * (2024-02-30) fails, as in Go; Date.parse would roll it over into the next month.
- */
-const parseRfc3339 = (ts: string): number | undefined => {
-  const m = RFC3339.exec(ts)
-  if (m === null) return undefined
-  const n = (i: number) => Number(m[i])
-  const [year, month, day, hour, min, sec] = [n(1), n(2), n(3), n(4), n(5), n(6)]
-  if (month < 1 || month > 12 || day < 1 || day > daysIn(month, year) || hour > 23 || min > 59 || sec > 59) {
-    return undefined
-  }
-  const zone = m[8] ?? "Z"
-  if (zone !== "Z" && (Number(zone.slice(1, 3)) > 23 || Number(zone.slice(4, 6)) > 59)) return undefined
-  const ms = Date.parse(`${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6]}${(m[7] ?? "").slice(0, 4)}${m[8]}`)
-  return Number.isNaN(ms) ? undefined : ms
-}
-
 export const matches = (f: Filters, e: Event): boolean => {
   if (f.since !== undefined) {
-    const t = parseRfc3339(e.timestamp)
-    if (t === undefined || t < f.since.getTime()) return false
+    const t = Date.parse(e.timestamp)
+    if (Number.isNaN(t) || t < f.since.getTime()) return false
   }
   return (
     (f.level === undefined || f.level === "" || e.severity === f.level) &&
@@ -314,11 +265,8 @@ export const follow = <E, R>(rootDir: string, f: Filters, emit: (e: Event) => Ef
       })
   ).pipe(Effect.withSpan("obs.follow"))
 
-/**
- * fmt's `%.1f`: the exact binary value rounded half to even, written in full (never in exponent
- * form). toFixed rounds a tie up and switches to exponent form at 1e21.
- */
-export const goFixed1 = (x: number): string => {
+/** One decimal with ties to even, never in exponent form. */
+export const fixed1 = (x: number): string => {
   if (Number.isNaN(x)) return "NaN"
   if (!Number.isFinite(x)) return x > 0 ? "+Inf" : "-Inf"
   const sign = x < 0 || Object.is(x, -0) ? "-" : ""
@@ -334,10 +282,10 @@ export const goFixed1 = (x: number): string => {
   return sign + a.toFixed(1)
 }
 
-/** An event as logs.ts formatHumanLogEvent prints it. */
+/** An event as one line for a person. */
 export const human = (e: Event): string => {
   const trace = e.trace === undefined ? "" : ` trace=${e.trace.traceId}/${e.trace.spanId}`
   const req =
-    e.http === undefined ? "" : ` ${e.http.method} ${e.http.path} ${e.http.status} ${goFixed1(e.http.durationMs)}ms`
+    e.http === undefined ? "" : ` ${e.http.method} ${e.http.path} ${e.http.status} ${fixed1(e.http.durationMs)}ms`
   return `${e.timestamp} ${e.severity.toUpperCase()} ${e.component} ${e.message}${trace}${req}`
 }

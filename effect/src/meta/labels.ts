@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** Plain-language wording shared by `models show` and the browser UI (internal/meta/labels.go; model-details.ts, capabilities.ts). */
+/** Plain-language wording shared by `models show` and the browser UI. */
 import type { AnnotationSummary } from "../catalog/annotations.ts"
-import { goFixed1 } from "../obs/read.ts"
+import { fixed1 } from "../obs/read.ts"
 import type { Mismatch } from "../runtime/capabilities.ts"
 import { MEASUREMENT_HARDWARE, type Model } from "./meta.ts"
 
@@ -71,13 +71,13 @@ export const capabilityLabel = (id: string): string => CAPABILITY_LABELS[id] ?? 
 const GIB = 2 ** 30
 
 /** FormatGB: bytes as GB with one decimal. */
-export const formatGB = (b: number): string => `${goFixed1(b / GIB)} GB`
+export const formatGB = (b: number): string => `${fixed1(b / GIB)} GB`
 
 /** FormatFileSize scales small files so they do not show as 0.0 GB. */
 export const formatFileSize = (b: number | null | undefined): string => {
   if (b === null || b === undefined) return "Unknown size"
   if (b < 1 << 20) return `${Math.max(1, goRound(b / 1024))} KB`
-  if (b < GIB) return `${goFixed1(b / (1 << 20))} MB`
+  if (b < GIB) return `${fixed1(b / (1 << 20))} MB`
   return formatGB(b)
 }
 
@@ -113,7 +113,7 @@ export const describeLaunchShape = (shape: string): string => {
   return `${thousands(ctx)}-token context, ${slots} ${slots === 1 ? "request" : "requests"} at a time, ${cache} cache`
 }
 
-/** strconv.Atoi: an optional sign and decimal digits, within int64. */
+/** An optionally signed base-10 int64. */
 const atoi = (s: string): number | undefined => {
   if (!/^[+-]?\d+$/.test(s)) return undefined
   const n = Number(s)
@@ -279,10 +279,10 @@ export const feedAnnotationLines = (a: AnnotationSummary): Array<string> => {
 
 export { MEASUREMENT_HARDWARE }
 
-/** PlanningMinimumLabel names the computed minimum (minVramGb in JSON): a planning figure at one launch shape, never "VRAM needed" (#368). */
+/** Names the computed minimum (minVramGb in JSON): a planning figure at one launch shape, never "VRAM needed". */
 export const PLANNING_MINIMUM_LABEL = "Planning minimum"
 
-/** PlanningMinimumNote explains the planning minimum (TS planningMinimumNote). */
+/** Explains the planning minimum. */
 export const PLANNING_MINIMUM_NOTE =
   "LocalBase's planning minimum is the estimated or measured accelerator demand at the stated launch settings plus a margin of 512 MiB or 10%, whichever is larger. It is not a hardware requirement, and other settings or machines need different amounts."
 

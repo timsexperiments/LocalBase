@@ -1,9 +1,8 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * Custom speech voice profiles (internal/voices): a consented reference recording under
- * `<root>/voices`, addressed only by a server-issued id, and its `tts_custom_voices` row (the TS voice
- * store, #366).
+ * Custom speech voice profiles: a consented reference recording under `<root>/voices`, addressed only
+ * by a server-issued id, and its `tts_custom_voices` row.
  */
 import { Data, Effect, Result, Semaphore } from "effect"
 import type { SqlClient } from "effect/sql"
@@ -39,7 +38,7 @@ export class VoiceFileError extends Data.TaggedError("VoiceFileError")<{
 const fileError = (cause: unknown): VoiceFileError =>
   new VoiceFileError({ message: cause instanceof Error ? cause.message : String(cause), cause })
 
-/** A stored profile, in the TS response field order. createdBy is there only for callers that can manage voices. */
+/** A stored profile. createdBy is there only for callers that can manage voices. */
 export interface Voice {
   readonly id: string
   readonly name: string
@@ -51,7 +50,7 @@ export interface Voice {
   readonly createdBy?: string
 }
 
-/** The profile without its creator (Go's Voice.Public). */
+/** The profile without its creator. */
 export const publicVoice = (v: Voice): Voice => {
   const { createdBy: _, ...rest } = v
   return rest
@@ -60,14 +59,12 @@ export const publicVoice = (v: Voice): Voice => {
 const makeVoice = (v: Omit<Voice, "createdBy" | "consent">, attestedAt: string, createdBy: string): Voice => ({
   ...v,
   consent: { statement: CONSENT_STATEMENT_ID, attestedAt },
-  // Go's `json:"createdBy,omitempty"`.
   ...(createdBy === "" ? {} : { createdBy })
 })
 
 /**
- * The TS name schema: NFC, trimmed, inner whitespace collapsed, 1–48 UTF-16 units, no control or
- * format characters, not a built-in voice name and not shaped like a voice id. The failure is the
- * first failing rule's message.
+ * NFC, trimmed, inner whitespace collapsed, 1–48 UTF-16 units, no control or format characters, not a
+ * built-in voice name and not shaped like a voice id. The failure is the first broken rule's message.
  */
 export const parseName = (input: string): Result.Result<string, VoiceError> => {
   const name = input
@@ -150,11 +147,11 @@ const removeQuietly = (p: string) => {
   try {
     fs.rmSync(p, { force: true })
   } catch {
-    // Go ignores os.Remove's error here.
+    // Removal is best effort.
   }
 }
 
-/** The voice store of one root (Go's *voices.Store). */
+/** The voice store of one root. */
 export class VoiceStore {
   private readonly sql: SqlClient.SqlClient
   /** Serializes the name and limit checks with their insert. */
@@ -252,9 +249,8 @@ export class VoiceStore {
           yield* ensurePrivateDir(dir(self.root))
           const target = join(dir(self.root), `${v.id}.wav`)
           const tmp = `${target}.${randomHex(4)}.partial`
-          // Go removes both files whenever the write or the INSERT fails, a cancelled request included.
-          // The step is uninterruptible apart from the INSERT itself, so an interruption either lands in
-          // the INSERT (and the files go) or after it has stored the row (and the file stays with it).
+          // Both files are removed if the write or the INSERT fails or the request is cancelled. Only the
+          // INSERT is interruptible, so a stored row always keeps its file.
           yield* Effect.uninterruptibleMask((restore) =>
             Effect.gen(function* () {
               yield* Effect.try({
@@ -318,7 +314,7 @@ export class VoiceStore {
   })
 }
 
-/** The voice store of one root (Go's voices.New). */
+/** The voice store of one root. */
 export const make = (st: Store.Store, rootDir: string): VoiceStore => new VoiceStore(st, rootDir)
 
 /**

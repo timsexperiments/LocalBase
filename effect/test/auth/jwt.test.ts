@@ -1,6 +1,5 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** internal/auth/jwt_test.go and keys_test.go. */
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
 import * as crypto from "node:crypto"
@@ -145,10 +144,7 @@ describe("keys", () => {
   })
 })
 
-/**
- * internal/auth/jwt_fuzz_test.go's seeds, and random tokens built from them: nothing here can be signed
- * by the key held, so nothing may be accepted.
- */
+/** Seed and random tokens: nothing here can be signed by the key held, so nothing may be accepted. */
 describe("JWKS verify, fuzz seeds", () => {
   test("accepts nothing it cannot have signed", async () => {
     const pub = crypto.generateKeyPairSync("ed25519").publicKey.export({ format: "jwk" })

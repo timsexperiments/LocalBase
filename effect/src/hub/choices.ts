@@ -1,13 +1,13 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** The files `models add` could pin for a repository (internal/hub/choices.go). */
+/** The files `models add` could pin for a repository. */
 import { Result } from "effect"
 import { base } from "../acquire/resolveText.ts"
 import type { Catalog } from "../catalog/catalog.ts"
 import { compare } from "../collate/collate.ts"
-import { goQuote } from "../termsafe/termsafe.ts"
+import { quoted } from "../termsafe/termsafe.ts"
 import { IMAGE_PIPELINES, likelyKind } from "./classify.ts"
-import type { ModelInfo } from "./client.ts"
+import type { ModelInfo } from "./info.ts"
 import {
   auxiliaryGGUF,
   type File,
@@ -209,7 +209,7 @@ export const selectFile = (repo: string, c: Choices, selector: string): Result.R
     }
     return Result.fail(
       HubError.of(
-        `${repo} has no ${NOUN[c.kind] ?? ""} file or quant named ${goQuote(selector)}. Choose one of:\n${list()}`
+        `${repo} has no ${NOUN[c.kind] ?? ""} file or quant named ${quoted(selector)}. Choose one of:\n${list()}`
       )
     )
   }

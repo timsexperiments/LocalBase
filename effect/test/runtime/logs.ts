@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** Captures the log records an effect writes, as the Go tests read a JSON handler's lines. */
+/** Captures the log records an effect writes. */
 import { expect } from "bun:test"
 import { Logger, References } from "effect"
 import { Group } from "../../src/obs/handler.ts"
@@ -32,7 +32,7 @@ export const capture = () => {
   }
 }
 
-/** The TS memoryAdmissionRejectedAttributes keys. */
+/** The keys of a memory-admission rejection. */
 export const DIAGNOSTIC_KEYS = [
   "reason",
   "pool",
@@ -49,7 +49,7 @@ export const DIAGNOSTIC_KEYS = [
   "demand_confidence"
 ]
 
-/** admission_events_test.go checkRejected: the refusal's diagnostics and exactly the stage context given. */
+/** The refusal's diagnostics and exactly the stage context given. */
 export const checkRejected = (e: Captured, reason: string, context: Record<string, unknown>) => {
   expect(e.level).toBe("Warn")
   expect(e.message).toBe("Insufficient memory to start the requested runtime.")

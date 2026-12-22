@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * Chat (chat.go): the page, with the person's chat models as a JSON data block; static/js/chat.js
+ * Chat: the page, with the person's chat models as a JSON data block; static/js/chat.js
  * streams replies through /app/api as the signed-in person. Conversations stay in the browser.
  */
 import { join } from "node:path"
@@ -11,10 +11,9 @@ import * as CatalogSpec from "../catalog/spec.ts"
 import { type ChatCandidate, chatCandidates } from "../library/chatCandidates.ts"
 import { capabilitiesFor, has } from "../runtime/capabilities.ts"
 import type { DefaultChoice } from "../runtime/llm.ts"
-import { type UI, goJSON } from "./core.ts"
+import type { UI } from "./core.ts"
 import type { Req, Res } from "./http.ts"
 import { installedBytes } from "./models.ts"
-import { JS } from "./template/values.ts"
 import { downloading } from "./welcome.ts"
 
 /** One chat model the picker offers. */
@@ -29,58 +28,43 @@ interface ChatModel {
   readonly context: number
 }
 
-/** Go's json.Marshal of a chatModel (context omitted when 0). */
-const chatModelJSON = (m: ChatModel) => {
-  const o: Record<string, unknown> = {
-    id: m.id,
-    name: m.name,
-    ready: m.ready,
-    default: m.default,
-    vision: m.vision,
-    inputs: m.inputs,
-    tools: m.tools
-  }
-  if (m.context !== 0) o.context = m.context
-  return o
-}
+/** A model for the page's JSON; an unknown context is left out. */
+const chatModelJSON = (m: ChatModel) => ({ ...m, context: m.context === 0 ? undefined : m.context })
 
-/** Go's json.Marshal of a runtime.DefaultChoice. */
-export const defaultChoiceJSON = (c: DefaultChoice | undefined) => {
-  const o: Record<string, unknown> = { modelId: c?.modelId ?? "", preferredModelId: c?.preferred ?? "" }
-  if (c !== undefined && c.reason !== "") o.reason = c.reason
-  return o
+/** The default choice for the page's JSON. */
+const defaultChoiceJSON = (c: DefaultChoice | undefined) => {
+  return { modelId: c?.modelId ?? "", preferredModelId: c?.preferred ?? "", reason: c?.reason || undefined }
 }
 
 /** chatModels: the selected chat models, ready ones first and the default first among them. */
-export const chatModels = (u: UI) =>
-  Effect.gen(function* () {
-    const llm = u.d.llm
-    const cat = u.d.catalog
-    if (llm === undefined || cat === undefined) return [] as Array<ChatModel>
-    const cfg = llm.config()
-    const def = yield* llm.defaultModel(true)
-    const cands = yield* chatCandidates(cfg, cat, join(u.rootDir, "models", "llm"), u.d.library)
-    const out: Array<ChatModel> = []
-    for (const c of cands) {
-      const s = c.spec
-      if (s === undefined) continue
-      const caps = yield* capabilitiesFor(u.d.store, cat, s, join(u.rootDir, "models", s.kind))
-      const inputs = [...caps.inputModalities]
-      out.push({
-        id: c.id,
-        name: CatalogSpec.name(s),
-        ready: c.ready,
-        default: c.id === def.modelId,
-        context: s.contextWindowTokens ?? 0,
-        inputs,
-        vision: inputs.includes("image"),
-        tools: has(caps, "tool-calling")
-      })
-    }
-    out.push(...importedChatModels(cands))
-    const rank = (m: ChatModel) => (m.ready && m.default ? 0 : m.ready ? 1 : 2)
-    return out.sort((a, b) => rank(a) - rank(b))
-  })
+export const chatModels = Effect.fn("web.chatModels")(function* (u: UI) {
+  const llm = u.d.llm
+  const cat = u.d.catalog
+  if (llm === undefined || cat === undefined) return [] as Array<ChatModel>
+  const cfg = llm.config()
+  const def = yield* llm.defaultModel(true)
+  const cands = yield* chatCandidates(cfg, cat, join(u.rootDir, "models", "llm"), u.d.library)
+  const out: Array<ChatModel> = []
+  for (const c of cands) {
+    const s = c.spec
+    if (s === undefined) continue
+    const caps = yield* capabilitiesFor(u.d.store, cat, s, join(u.rootDir, "models", s.kind))
+    const inputs = [...caps.inputModalities]
+    out.push({
+      id: c.id,
+      name: CatalogSpec.name(s),
+      ready: c.ready,
+      default: c.id === def.modelId,
+      context: s.contextWindowTokens ?? 0,
+      inputs,
+      vision: inputs.includes("image"),
+      tools: has(caps, "tool-calling")
+    })
+  }
+  out.push(...importedChatModels(cands))
+  const rank = (m: ChatModel) => (m.ready && m.default ? 0 : m.ready ? 1 : 2)
+  return out.sort((a, b) => rank(a) - rank(b))
+})
 
 /** importedChatModels: the imported models among cands; ready when a variant has all its files. */
 export const importedChatModels = (cands: ReadonlyArray<ChatCandidate>): Array<ChatModel> => {
@@ -119,32 +103,30 @@ const dictationModel = (u: UI): string => {
 }
 
 /** chatDefault is the effective default chat model for a new conversation. */
-export const chatDefault = (u: UI, _r: Req, w: Res) =>
-  Effect.gen(function* () {
-    const c = u.d.llm === undefined ? undefined : yield* u.d.llm.defaultModel(true)
-    w.headers.set("Content-Type", "application/json")
-    w.headers.set("Cache-Control", "no-store")
-    w.write(goJSON(defaultChoiceJSON(c)) + "\n")
-  })
+export const chatDefault = Effect.fn("web.chatDefault")(function* (u: UI, _r: Req, w: Res) {
+  const c = u.d.llm === undefined ? undefined : yield* u.d.llm.defaultModel(true)
+  w.headers.set("Content-Type", "application/json")
+  w.headers.set("Cache-Control", "no-store")
+  w.write(JSON.stringify(defaultChoiceJSON(c)) + "\n")
+})
 
-export const chat = (u: UI, r: Req, w: Res) =>
-  Effect.gen(function* () {
-    const p = u.caller(r)
-    const got = yield* Effect.result(chatModels(u))
-    const models = Result.isSuccess(got) ? got.success : []
-    const ready = models.filter((m) => m.ready).length
-    const perms = ["inference:image", "inference:video", "inference:speech"].filter((perm) => Auth.can(p, perm))
-    const def = u.d.llm === undefined ? undefined : yield* u.d.llm.defaultModel(false)
-    yield* u.render(r, w, "chat", {
-      PermissionsJSON: JS(goJSON(perms)),
-      DefaultJSON: JS(goJSON(defaultChoiceJSON(def))),
-      ModelsJSON: JS(goJSON(models.map(chatModelJSON))),
-      Ready: ready,
-      FirstChat: r.queryGet("ready") === "1",
-      Downloading: ready === 0 && (yield* downloading(u, r)) !== "",
-      CanChat: Auth.can(p, "inference:chat"),
-      CanManage: Auth.can(p, "models:manage"),
-      CanDictate: Auth.can(p, "inference:transcription"),
-      DictationModel: dictationModel(u)
-    })
+export const chat = Effect.fn("web.chat")(function* (u: UI, r: Req, w: Res) {
+  const p = u.caller(r)
+  const got = yield* Effect.result(chatModels(u))
+  const models = Result.isSuccess(got) ? got.success : []
+  const ready = models.filter((m) => m.ready).length
+  const perms = ["inference:image", "inference:video", "inference:speech"].filter((perm) => Auth.can(p, perm))
+  const def = u.d.llm === undefined ? undefined : yield* u.d.llm.defaultModel(false)
+  yield* u.render(r, w, "chat", {
+    PermissionsJSON: perms,
+    DefaultJSON: defaultChoiceJSON(def),
+    ModelsJSON: models.map(chatModelJSON),
+    Ready: ready,
+    FirstChat: r.queryGet("ready") === "1",
+    Downloading: ready === 0 && (yield* downloading(u, r)) !== "",
+    CanChat: Auth.can(p, "inference:chat"),
+    CanManage: Auth.can(p, "models:manage"),
+    CanDictate: Auth.can(p, "inference:transcription"),
+    DictationModel: dictationModel(u)
   })
+})

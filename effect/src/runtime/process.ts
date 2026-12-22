@@ -1,20 +1,8 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * One supervised backend process (internal/runtime/process.go).
- *
- * - it runs in its own process group, so a stop reaches any children, with the scrubbed environment
- * - its output is read to the end, however long a line: the first 4 MiB are kept raw for the
- *   placement check and startup errors (a line keeps at most 64 KiB), and each line is a
- *   `runtime.output` debug log, bounded and with URLs redacted, only when debug logs are kept
- * - `done` comes once the leader has exited, the rest of its group is gone (TERM, then KILL, each
- *   with 2 s; `runtime.group-survived` if the group outlives that) and its output has ended or
- *   stopped arriving (2 s of silence, 20 s at most, for a descendant outside the group that holds
- *   the pipes open)
- * - a guard stops the group if the gateway dies (survivors.ts)
- */
+/** One supervised backend process. */
 import { supervise } from "../windows/job.ts"
-import { Deferred, Effect, Exit, Fiber, LogLevel, References, Scope, Stream } from "effect"
+import { Context, Deferred, Duration, Effect, Exit, Fiber, LogLevel, References, Scope, Stream } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { spawnSync } from "node:child_process"
 import * as http from "node:http"
@@ -57,19 +45,6 @@ export interface ProcessOptions {
   readonly onLine?: ((line: string) => Effect.Effect<void>) | undefined
 }
 
-/** Go's Duration.String for a whole number of milliseconds. */
-export const goDuration = (ms: number): string => {
-  if (ms === 0) return "0s"
-  if (ms < 1000) return `${ms}ms`
-  const h = Math.floor(ms / 3_600_000)
-  const m = Math.floor((ms % 3_600_000) / 60_000)
-  const s = (ms % 60_000) / 1000
-  const sec = `${Number.isInteger(s) ? s : String(s)}s`
-  if (h > 0) return `${h}h${m}m${sec}`
-  if (m > 0) return `${m}m${sec}`
-  return sec
-}
-
 const SIGNAL_TEXT: Readonly<Record<string, string>> = {
   SIGTERM: "terminated",
   SIGKILL: "killed",
@@ -83,10 +58,10 @@ const SIGNAL_TEXT: Readonly<Record<string, string>> = {
   SIGPIPE: "broken pipe"
 }
 
-/** cmd.Wait's error text: "<nil>" for a clean exit, "exit status N", "signal: killed". */
+/** "exit status N" or "signal: killed". */
 export const exitText = (status: ChildProcessSpawner.ExitStatus | undefined): string => {
-  if (status === undefined) return "<nil>"
-  if (status._tag === "Exited") return status.code === 0 ? "<nil>" : `exit status ${status.code}`
+  if (status === undefined) return "unknown status"
+  if (status._tag === "Exited") return `exit status ${status.code}`
   return `signal: ${SIGNAL_TEXT[status.signal] ?? status.signal}`
 }
 
@@ -109,16 +84,20 @@ export const processGroup = (pid: number): number | undefined => {
   return Number.isInteger(n) && n > 0 ? n : undefined
 }
 
-/** Every backend this gateway has started and not yet seen end, for a stop out of time. */
-const liveProcesses = new Set<Process>()
+const everyProcess = new Set<Process>()
+
+/** The backends started and not yet seen to end. */
+export const ProcessRegistry = Context.Reference<Set<Process>>("localbase/runtime/ProcessRegistry", {
+  defaultValue: () => everyProcess
+})
 
 /**
  * Sends SIGKILL to every backend's process group at once and says how many. It is for a gateway out
  * of time to stop: the managers' own stops are one at a time and polite.
  */
 export const killAllBackends = (): number => {
-  for (const p of liveProcesses) p.signal("SIGKILL")
-  return liveProcesses.size
+  for (const p of everyProcess) p.signal("SIGKILL")
+  return everyProcess.size
 }
 
 /** Splits output into lines, keeping at most OUTPUT_LINE_BUFFER bytes of each (bufio.ReadLine). */
@@ -295,7 +274,10 @@ export class Process {
           return
         }
         const left = deadline - Date.now()
-        if (left <= 0) return yield* failure(`${self.name} did not become healthy within ${goDuration(budgetMs)}`)
+        if (left <= 0)
+          return yield* failure(
+            `${self.name} did not become healthy within ${Duration.format(Duration.millis(budgetMs))}`
+          )
         const exited = yield* Deferred.await(self.done).pipe(
           Effect.as(true),
           Effect.timeoutOrElse({ duration: Math.min(250, left), orElse: () => Effect.succeed(false) })
@@ -316,7 +298,7 @@ export const urlPort = (raw: string): number => {
   }
 }
 
-/** One GET of the health URL with a timeout: whether it answered 200 (net/http, as Go's client). */
+/** One GET of the health URL: whether it answered 200 in time. node:http ignores proxy variables. */
 const probe = (url: string, timeoutMs: number): Effect.Effect<boolean> =>
   Effect.callback<boolean>((resume) => {
     let done = false
@@ -429,7 +411,8 @@ export const startProcess = Effect.fn("runtime.startProcess")(function* (
         )
       : undefined
   const proc = new Process(name, handle.pid, done, closeJob)
-  liveProcesses.add(proc)
+  const registry = yield* ProcessRegistry
+  registry.add(proc)
 
   let lines = 0
   const drained = yield* Deferred.make<void>()
@@ -486,7 +469,7 @@ export const startProcess = Effect.fn("runtime.startProcess")(function* (
     )
     yield* Fiber.interruptAll(drains)
     yield* Scope.close(scope, Exit.void)
-    liveProcesses.delete(proc)
+    registry.delete(proc)
     yield* Deferred.succeed(done, undefined)
   }).pipe(Effect.forkDetach)
   return proc
@@ -533,7 +516,3 @@ export const checkPortFree = (host: string, port: number): Effect.Effect<void, R
       yield* Effect.sleep(50)
     }
   })
-
-/** A backend lifecycle span (TS localbase.backend.start and localbase.backend.model_load). */
-export const spanned = <A, E, R>(name: string, backend: string, effect: Effect.Effect<A, E, R>) =>
-  effect.pipe(Effect.withSpan(name, { attributes: { "localbase.backend": backend } }))

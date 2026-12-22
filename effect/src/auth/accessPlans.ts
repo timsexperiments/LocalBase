@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * The plan cores for browser access (internal/auth/access_plans.go): each takes the current
+ * The plan cores for browser access: each takes the current
  * configuration (undefined when browser access is off) and the change, and returns the configuration
  * it would leave, validated. None reads or writes a file, so a caller runs its own checks on the
  * result (the gateway's lockout) before it writes it with saveAccess, or removes the file with

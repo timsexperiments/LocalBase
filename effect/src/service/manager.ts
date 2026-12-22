@@ -1,8 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * The user service manager's commands (internal/service: service.go's Manager, service_control.go,
- * service_status.go's Inspect): starting, stopping, removing and inspecting a root's service with
+ * The user service manager's commands: starting, stopping, removing and inspecting a root's service with
  * launchctl or systemctl. Every command one operation runs goes through the Manager it was asked of,
  * so a test's Manager sees them all.
  */
@@ -14,7 +13,7 @@ import * as fs from "node:fs"
 import { basename } from "node:path"
 import * as lease from "../lease/lease.ts"
 import { reason as errnoReason } from "../obs/sink.ts"
-import { parseRFC3339 } from "../lease/record.ts"
+import { parseRFC3339 } from "../shared/time.ts"
 import { isDefault } from "../root/canonical.ts"
 import { clearStale, healthURL, type Owner, ownerState } from "../root/lock.ts"
 import type { Root } from "../root/root.ts"
@@ -131,7 +130,7 @@ const stopped = (o: Observation, m: Metadata) => (m.manager === "launchd" ? !o.l
 const sleep = (ms: number) => Effect.sleep(Duration.millis(ms))
 
 /**
- * Whether this is a test run, as Go's testing.Testing says: `bun test` runs a test file as main.
+ * Whether this is a test run: `bun test` runs a test file as main.
  * Nothing in the environment decides it (not NODE_ENV=test, which a user's shell may hold), so a
  * real run is never refused.
  */
@@ -192,7 +191,7 @@ export const hasEvidence = (r: Root): Effect.Effect<boolean> =>
 
 /**
  * Removes path, fine if it's already gone: os.Remove, which also removes an empty directory. A failure
- * gives its cause alone (Go's errno text), since the message it goes in names the path.
+ * gives its cause alone, since the message it goes in names the path.
  */
 const removeIfThere = (path: string): string | undefined => {
   try {

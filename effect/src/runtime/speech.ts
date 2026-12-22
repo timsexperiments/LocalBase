@@ -1,9 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * Speech backends (internal/runtime/speech.go; TS speech-supervisor.ts and the CrispASR screen).
- * Both keep the model resident and answer one request at a time.
- */
+/** Speech backends. Both keep the model resident and answer one request at a time. */
 import { Effect, Result } from "effect"
 import { mkdirSync } from "node:fs"
 import { dirname, join } from "node:path"
@@ -12,18 +9,19 @@ import { known, ROLE_PROJECTOR } from "../models/model.ts"
 import type { Store } from "../store/handle.ts"
 import * as Voices from "../voices/voices.ts"
 import { supportPath } from "./binaries.ts"
-import { errorText, failure, type RuntimeFailure } from "./errors.ts"
+import { failure, type RuntimeFailure } from "./errors.ts"
 import { fileExists } from "./files.ts"
-import { type CommandContext, environ, type ServiceCommand } from "./image.ts"
+import { type CommandContext, environ, installedBinary, type ServiceCommand } from "./command.ts"
 import type { Life } from "./life.ts"
 import { artifactPath, defaultVoice, gpuAccelerator, type Target } from "./target.ts"
+import { errorText } from "../shared/errors.ts"
 
-/** Bounds of the Qwen TTS talker (TS SPEECH_CONTEXT_TOKENS, SPEECH_MAX_FRAMES). */
+/** Bounds of the Qwen TTS talker. */
 export const SPEECH_CONTEXT_TOKENS = 2048
 export const SPEECH_MAX_FRAMES = 256
 export const SPEECH_SAMPLE_RATE = 24000
 
-/** The Go setting that controls CrispASR's AI-content marking ("on", the default, or "off"). */
+/** The setting that controls CrispASR's AI-content marking: "on" (default) or "off". */
 export const SPEECH_MARKING_KEY = "speech.provenance-marking"
 
 /** CrispASR's full opt-out: no watermark, no C2PA signing, no spoken disclaimer, with the attestation. */
@@ -75,9 +73,6 @@ export interface SpeechContext extends CommandContext {
   readonly cacheDir: string
 }
 
-const notInstalled = (t: Target) => (e: RuntimeFailure) =>
-  failure(`${t.backend.name} is not installed on this device: ${errorText(e)}`)
-
 export const ttsServerCommand = (
   c: SpeechContext,
   life: Life,
@@ -89,7 +84,7 @@ export const ttsServerCommand = (
   Effect.gen(function* () {
     const projector = artifactPath(t, ROLE_PROJECTOR)
     if (projector === "") return yield* failure(`${t.backend.name} needs the model's projector file`)
-    const bin = yield* c.binary(life, "tts-server", t).pipe(Effect.mapError(notInstalled(t)))
+    const bin = yield* installedBinary(c, life, "tts-server", t)
     const args = [
       "--host",
       host,
@@ -140,7 +135,7 @@ export const crispasrCommand = (
         `${t.backend.name} runs ${arch.value} only with a reference voice and consent attestation, which LocalBase does not pass yet`
       )
     }
-    const bin = yield* c.binary(life, "crispasr", t).pipe(Effect.mapError(notInstalled(t)))
+    const bin = yield* installedBinary(c, life, "crispasr", t)
     const voice = defaultVoice(t)
     if (voice === "") return yield* failure(`${t.backend.name} needs a Kokoro voice file in the variant`)
     const cache = join(c.cacheDir, "crispasr")

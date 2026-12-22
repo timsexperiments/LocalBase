@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * Request principals and their permissions (internal/auth/auth.go), and the {@link Auth} service the
+ * Request principals and their permissions, and the {@link Auth} service the
  * gateway's /v1 routes check them with.
  *
  * - `Authorization: Bearer <key>` or `X-Api-Key`, per the auth mode
@@ -71,7 +71,7 @@ export const authenticated = (p: Principal | undefined): boolean => p !== undefi
 export const can = (p: Principal | undefined, permission: string): boolean =>
   p !== undefined && p.permissions.includes(permission)
 
-/** The TS principalOwnerId (video and voice ownership). */
+/** The id that owns a principal's videos and voices. */
 export const ownerId = (p: Principal): string => {
   switch (p.kind) {
     case "api-key":
@@ -121,7 +121,7 @@ export const constantTimeEqual = (a: string, b: string): boolean => {
   return x.length === y.length && timingSafeEqual(x, y)
 }
 
-/** Turns request credentials into a principal (Go's Resolver). */
+/** Turns request credentials into a principal. */
 export class Resolver {
   constructor(
     readonly sql: SqlClient.SqlClient,

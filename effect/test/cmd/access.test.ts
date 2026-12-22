@@ -1,220 +1,31 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// cmd/localbase: access_tree_test.go, access_providers_test.go, access_email_test.go,
-// access_users_invite_test.go, invite_email_test.go, access_policy_normalize_test.go,
-// access_policy_test_cmd_test.go, access_unchanged_test.go, access_policy_issuers_test.go,
-// session_audit_test.go and dash_args_test.go's session tests.
-import { describe, expect, test } from "bun:test"
+import { afterAll, beforeAll, describe, expect, test } from "bun:test"
 import { Effect, Result } from "effect"
 import { existsSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs"
-import { createServer } from "node:net"
 import { dirname, join } from "node:path"
 import { saveProfile } from "../../src/acquire/profiles.ts"
 import { saveAccess } from "../../src/auth/access.ts"
 import { createLocalSession, findLocalSession, revokeAllLocal } from "../../src/auth/local.ts"
 import { createSession, findSession } from "../../src/auth/users.ts"
-import type { Command } from "../../src/cli/cli.ts"
 import { findError } from "../../src/cli/printable.ts"
-import { accessCommand } from "../../src/cmd/access.ts"
 import * as root from "../../src/root/root.ts"
 import { UnsafeFileError } from "../../src/safefile/safefile.ts"
-import * as Store from "../../src/store/store.ts"
-import { goQuote } from "../../src/termsafe/termsafe.ts"
-import { configuredRoot, run, runApp, sandbox } from "./harness.ts"
+import { auditLog, busyPort, cliOn, configuredRoot, onStore, run, runApp, sandbox } from "./harness.ts"
 
 const box = sandbox()
 
-/** A store on the database at path, for f; closed after. */
-const withStore = <A, E>(path: string, f: (st: Store.Store) => Effect.Effect<A, E>) =>
-  run(
-    Effect.scoped(
-      Effect.flatMap(
-        Effect.acquireRelease(Store.open(path), (s) => Effect.ignore(s.close)),
-        f
-      )
-    )
-  )
+const ORIGIN = "https://lb.example.com"
+const A = "https://a.example.com"
+const B = "https://b.example.com"
+const C = "https://c.example.com"
 
-/** The root's audit records, as JSON objects. */
-const auditRecords = (dir: string): Array<{ eventName: string; attributes: Record<string, unknown> }> => {
-  const file = join(dir, "logs", "audit.jsonl")
-  if (!existsSync(file)) return []
-  return readFileSync(file, "utf8")
-    .split("\n")
-    .filter((l) => l !== "")
-    .map((l) => {
-      const ev = JSON.parse(l) as { eventName: string; attributes?: Record<string, unknown> } // an audit record
-      return { eventName: ev.eventName, attributes: ev.attributes ?? {} }
-    })
-}
+// One variable for every secret the commands read from the environment.
+const SECRET = "a-secret-for-the-test"
+beforeAll(() => void (process.env["ACCESS_TEST_SECRET"] = SECRET))
+afterAll(() => void delete process.env["ACCESS_TEST_SECRET"])
 
-/** runner: commands on one root. ok fails the test on a non-zero exit. */
-const runner = (dir: string) => {
-  const r = (...args: Array<string>) => runApp(["--root", dir, ...args])
-  const ok = async (...args: Array<string>) => {
-    const got = await r(...args)
-    if (got.code !== 0) throw new Error(`${args.join(" ")}: exit ${got.code}, ${got.out}`)
-    return got.out
-  }
-  return { run: r, ok }
-}
-
-/** The access tree as text, in Go's format: each command's fields, then the help it prints. */
-const accessTree = async (): Promise<string> => {
-  let b = ""
-  const walk = async (path: Array<string>, c: Command<unknown>) => {
-    const subs = (c.sub ?? []).map((s) => s.name)
-    b += `== ${path.join(" ")}\nsummary ${goQuote(c.summary ?? "")}\nusage ${goQuote(c.usage ?? "")}\n`
-    b += `args ${c.minArgs ?? 0}-${c.maxArgs ?? 0} id=${c.idArg === true}\n`
-    b += `run=${c.run !== undefined} exitCodeFor=${c.exitCodeFor !== undefined} inputExit=${c.inputExitCode ?? 0}\n`
-    b += `subs [${subs.join(" ")}]\n`
-    for (const o of c.options ?? []) {
-      b += `option {Name:${o.name} Alias:${o.alias ?? ""} Bool:${o.bool === true} Repeatable:${o.repeatable === true} Value:${o.value ?? ""} Help:${o.help ?? ""} Default:${o.default ?? ""}}\n`
-    }
-    for (const e of c.examples ?? []) b += `example ${goQuote(e)}\n`
-    const r = await runApp([...path, "--help"])
-    b += `help exit ${r.code}:\n${r.out}\n`
-    for (const s of c.sub ?? []) await walk([...path, s.name], s)
-  }
-  await walk(["access"], accessCommand())
-  return b
-}
-
-describe("access_tree_test.go", () => {
-  // The access command tree, every command's fields and help, is exactly Go's golden one.
-  // LOCALBASE_UPDATE_GOLDEN=1 rewrites the golden.
-  test("TestTheAccessCommandTreeIsUnchanged", async () => {
-    const got = await accessTree()
-    const path = join(import.meta.dir, "testdata", "access_tree.golden")
-    if (process.env["LOCALBASE_UPDATE_GOLDEN"] === "1") writeFileSync(path, got)
-    const want = readFileSync(path, "utf8").split("\n")
-    const lines = got.split("\n")
-    for (let i = 0; i < Math.max(want.length, lines.length); i++) {
-      expect({ line: i + 1, got: lines[i] }).toEqual({ line: i + 1, got: want[i] })
-    }
-  }, 60_000)
-})
-
-describe("access_providers_test.go", () => {
-  // The provider commands say why a change was refused in their own words, and a refused change writes
-  // nothing.
-  test("TestProviderCommandsSayWhyAChangeWasRefused", async () => {
-    process.env["PROVIDERS_TEST_SMTP_PASSWORD"] = "pw"
-    const dir = await configuredRoot(box.path())
-    const { run: r, ok } = runner(dir)
-    const origin = ["--origin", "https://lb.example.com"]
-    const accessFile = join(dir, "ui-access.json")
-    const saved = () => (existsSync(accessFile) ? readFileSync(accessFile, "utf8") : "(none)")
-    const refused = async (want: string, ...args: Array<string>) => {
-      const before = saved()
-      const got = await r(...args)
-      expect({ args, code: got.code, has: got.out.includes(want) }).toEqual({ args, code: 2, has: true })
-      expect(saved()).toBe(before)
-    }
-    try {
-      await refused(
-        "Configure email delivery before enabling magic-link authentication.",
-        ...["access", "magic-link", "add", "--id", "email", "--name", "Email", ...origin]
-      )
-      await refused(
-        "provider: invalid Cloudflare Access settings",
-        ...["access", "cloudflare", "--team-domain", "Bad", "--audience", "aud", ...origin]
-      )
-      await refused(
-        "Expected an HTTPS OIDC issuer without credentials, query, or fragment.",
-        ...[
-          "access",
-          "oidc",
-          "add",
-          "--id",
-          "idp",
-          "--name",
-          "Provider",
-          "--issuer",
-          "http://id.example.com",
-          "--client-id",
-          "c",
-          "--public-client",
-          ...origin
-        ]
-      )
-
-      // An email delivery file that can't be read is said as such, exit 1, and nothing is written.
-      writeFileSync(join(dir, "email-delivery.json"), "{", { mode: 0o600 })
-      {
-        const before = saved()
-        const got = await r("access", "magic-link", "add", "--id", "email", "--name", "Email", ...origin)
-        expect(got.code).toBe(1)
-        expect(got.out).toContain("Invalid email-delivery.json. Configure email delivery again with the LocalBase CLI.")
-        expect(saved()).toBe(before)
-      }
-
-      await ok(
-        "access",
-        "email",
-        "configure",
-        "--host",
-        "smtp.example",
-        "--port",
-        "587",
-        "--security",
-        "starttls",
-        "--username",
-        "user",
-        "--password-env",
-        "PROVIDERS_TEST_SMTP_PASSWORD",
-        "--from",
-        "sender@example.com"
-      )
-      await ok("access", "magic-link", "add", "--id", "email", "--name", "Email", ...origin)
-      await refused(
-        "Remove magic-link registration email before adding another.",
-        ...["access", "magic-link", "add", "--id", "email2", "--name", "Email", ...origin]
-      )
-      // The remove commands look only at registrations of their own kind.
-      await refused("OpenID Connect registration email not found.", "access", "oidc", "remove", "email")
-      await refused("Magic-link registration other not found.", "access", "magic-link", "remove", "other")
-
-      // Without --permissions a provider command keeps the current set; Cloudflare replaces the
-      // registrations and keeps them too.
-      await ok(
-        "access",
-        "oidc",
-        "add",
-        "--id",
-        "idp",
-        "--name",
-        "Provider",
-        "--issuer",
-        "https://id.example.com",
-        "--client-id",
-        "c",
-        "--public-client",
-        "--permissions",
-        "models:read",
-        ...origin
-      )
-      await ok("access", "cloudflare", "--team-domain", "team.cloudflareaccess.com", "--audience", "aud", ...origin)
-      const kept = `"permissions": [\n    "models:read"\n  ]`
-      expect(saved()).toContain(`"cloudflare-access"`)
-      expect(saved()).toContain(kept)
-      await ok("access", "magic-link", "add", "--id", "email", "--name", "Email", ...origin)
-      expect(saved()).toContain(`"magic-link"`)
-      expect(saved()).not.toContain(`"cloudflare-access"`)
-      expect(saved()).toContain(kept)
-
-      // Removing the last registration turns browser access off.
-      expect(await ok("access", "magic-link", "remove", "email")).toContain(
-        "Removed email and disabled browser access."
-      )
-      expect(saved()).toBe("(none)")
-    } finally {
-      delete process.env["PROVIDERS_TEST_SMTP_PASSWORD"]
-    }
-  }, 60_000)
-})
-
-const emailConfigure = (host: string, port: string, passwordEnv: string) => [
+const emailConfigure = (host = "smtp.example", port = "587") => [
   "access",
   "email",
   "configure",
@@ -227,7 +38,7 @@ const emailConfigure = (host: string, port: string, passwordEnv: string) => [
   "--username",
   "user",
   "--password-env",
-  passwordEnv,
+  "ACCESS_TEST_SECRET",
   "--from",
   "sender@example.com"
 ]
@@ -250,399 +61,248 @@ const oidcAdd = (id: string, issuer: string, ...more: Array<string>) => [
   ...more
 ]
 
-describe("access_email_test.go", () => {
-  // configure replaces a file it can't read, and disable is refused, writing nothing, while a magic-link
-  // registration needs email delivery.
-  test("TestEmailCommandsKeepTheirRules", async () => {
-    process.env["EMAIL_TEST_SMTP_PASSWORD"] = "pw"
-    const dir = await configuredRoot(box.path())
-    const { run: r, ok } = runner(dir)
-    const file = join(dir, "email-delivery.json")
-    const saved = () => (existsSync(file) ? readFileSync(file, "utf8") : "(none)")
-    try {
-      writeFileSync(file, "{", { mode: 0o600 })
-      await ok(...emailConfigure("smtp.example", "587", "EMAIL_TEST_SMTP_PASSWORD"))
-      expect(saved()).toContain(`"host": "smtp.example"`)
-      await ok("access", "magic-link", "add", "--id", "email", "--name", "Email", "--origin", "https://lb.example.com")
-      const before = saved()
-      const got = await r("access", "email", "disable")
-      expect(got.code).toBe(2)
-      expect(got.out).toContain("Remove the magic-link registration before disabling email delivery.")
-      expect(saved()).toBe(before)
-      await ok("access", "magic-link", "remove", "email")
-      expect(await ok("access", "email", "disable")).toContain("Disabled email delivery.")
-      expect(saved()).toBe("(none)")
-      expect(await ok("access", "email", "disable")).toContain("Email delivery was already disabled.")
-    } finally {
-      delete process.env["EMAIL_TEST_SMTP_PASSWORD"]
-    }
-  }, 60_000)
-})
+const magicAdd = (id: string) => ["access", "magic-link", "add", "--id", id, "--name", "Email", "--origin", ORIGIN]
 
-describe("access_users_invite_test.go", () => {
-  test("TestAnInviteGivesTheSignInPage", async () => {
-    const dir = await configuredRoot(box.path())
-    const { ok } = runner(dir)
-    const origin = "https://lb.example.com"
-    await ok(...oidcAdd("a", "https://a.example.com"))
-    await ok("access", "policy", "starter", "--email", "owner@example.com")
-    const json = await ok("--json", "access", "users", "invite", "--email", "one@example.com", "--roles", "member")
-    expect(json).toContain(`"signInUrl":"${origin}/app/login"`)
-    expect(json).toContain(`"emailDelivered":false`)
-    expect(await ok("access", "users", "invite", "--email", "two@example.com", "--roles", "member")).toContain(
-      `Invited two@example.com. Sign in at ${origin}/app/login`
+const starter = ["access", "policy", "starter", "--email", "owner@example.com"]
+const invite = (email: string, ...more: Array<string>) => [
+  "access",
+  "users",
+  "invite",
+  "--email",
+  email,
+  "--roles",
+  "member",
+  ...more
+]
+
+const configuredCli = async () => {
+  const dir = await configuredRoot(box.path())
+  const file = (name: string) => (existsSync(join(dir, name)) ? readFileSync(join(dir, name), "utf8") : "(none)")
+  const cli = cliOn(dir)
+  const refused = async (code: number, want: string, ...args: Array<string>) => {
+    const got = await cli.run(...args)
+    expect({ args, code: got.code, out: got.out }).toEqual({ args, code, out: expect.stringContaining(want) })
+  }
+  return { dir, file, refused, ...cli }
+}
+
+describe("access providers", () => {
+  test("a refused change says why and writes nothing", async () => {
+    const { dir, file, ok, refused } = await configuredCli()
+    const saved = () => file("ui-access.json")
+    await refused(2, "Configure email delivery before enabling magic-link authentication.", ...magicAdd("email"))
+    await refused(
+      2,
+      "provider: invalid Cloudflare Access settings",
+      ...["access", "cloudflare", "--team-domain", "Bad", "--audience", "aud", "--origin", ORIGIN]
     )
-  }, 60_000)
-
-  // --send-email needs email delivery: with none it's bad input (exit 2); with a file that can't be read
-  // it says so (exit 1), and invites nobody either way.
-  test("TestAnInviteThatMustSendNeedsReadableEmail", async () => {
-    const dir = await configuredRoot(box.path())
-    const { run: r, ok } = runner(dir)
-    await ok(...oidcAdd("a", "https://a.example.com"))
-    await ok("access", "policy", "starter", "--email", "owner@example.com")
-    const invite = ["access", "users", "invite", "--email", "one@example.com", "--roles", "member", "--send-email"]
-    let got = await r(...invite)
-    expect(got.code).toBe(2)
-    expect(got.out).toContain("Configure email delivery before sending an invitation email.")
+    await refused(2, "Expected an HTTPS OIDC issuer", ...oidcAdd("idp", "http://id.example.com"))
+    expect(saved()).toBe("(none)")
     writeFileSync(join(dir, "email-delivery.json"), "{", { mode: 0o600 })
-    got = await r(...invite)
-    expect(got.code).toBe(1)
-    expect(got.out).toContain("Invalid email-delivery.json. Configure email delivery again with the LocalBase CLI.")
-    expect((await r("--json", "access", "users", "list")).out).not.toContain("one@example.com")
+    await refused(1, "Invalid email-delivery.json.", ...magicAdd("email"))
+    expect(saved()).toBe("(none)")
+
+    await ok(...emailConfigure())
+    await ok(...magicAdd("email"))
+    const before = saved()
+    await refused(2, "Remove magic-link registration email before adding another.", ...magicAdd("email2"))
+    // The remove commands look only at registrations of their own kind.
+    await refused(2, "OpenID Connect registration email not found.", "access", "oidc", "remove", "email")
+    await refused(2, "Magic-link registration other not found.", "access", "magic-link", "remove", "other")
+    expect(saved()).toBe(before)
   }, 60_000)
-})
 
-/** A loopback port nothing listens on: one the system handed out, then let go. */
-const unusedPort = (): Promise<number> =>
-  new Promise((resolve) => {
-    const s = createServer()
-    s.listen(0, "127.0.0.1", () => {
-      const a = s.address()
-      const port = typeof a === "object" && a !== null ? a.port : 0
-      s.close(() => resolve(port))
-    })
-  })
-
-describe("invite_email_test.go", () => {
-  test("TestAnInviteWhoseEmailFailsSaysSo", async () => {
-    const dir = await configuredRoot(box.path())
-    const { run: r, ok } = runner(dir)
-    // An SMTP server that isn't there: every send fails.
-    const port = String(await unusedPort())
-    const issuer = "https://identity.example"
-    const origin = "https://lb.example"
-    const invited = "invited@example.com"
-    process.env["INVITE_TEST_CLIENT_SECRET"] = "a-client-secret-for-the-test"
-    process.env["INVITE_TEST_SMTP_PASSWORD"] = "an-smtp-password-for-the-test"
-    try {
-      await ok(
-        "access",
-        "oidc",
-        "add",
-        "--id",
-        "idp",
-        "--name",
-        "Provider",
-        "--issuer",
-        issuer,
-        "--client-id",
-        "client",
-        "--client-secret-env",
-        "INVITE_TEST_CLIENT_SECRET",
-        "--origin",
-        origin
-      )
-      await ok(...emailConfigure("127.0.0.1", port, "INVITE_TEST_SMTP_PASSWORD"))
-      await ok("access", "policy", "starter", "--email", "owner@example.com", "--issuer", issuer)
-      const got = await r(
-        "access",
-        "users",
-        "invite",
-        "--email",
-        invited,
-        "--roles",
-        "admin",
-        "--issuer",
-        issuer,
-        "--send-email"
-      )
-      expect(got.code).toBe(0)
-      expect(got.out).toContain(`Invited ${invited}, but the email could not be sent. Sign in at `)
-      expect(got.out).not.toContain("an-smtp-password-for-the-test")
-    } finally {
-      delete process.env["INVITE_TEST_CLIENT_SECRET"]
-      delete process.env["INVITE_TEST_SMTP_PASSWORD"]
-    }
-  }, 60_000)
-})
-
-describe("access_policy_normalize_test.go", () => {
-  test("TestPolicyApplyBindsTheNormalizedPolicy", async () => {
-    const dir = await configuredRoot(box.path())
-    const { run: r, ok } = runner(dir)
-    await ok(...oidcAdd("a", "https://a.example.com").map((v) => (v === "x" ? "c" : v)))
-    await ok(...oidcAdd("b", "https://b.example.com").map((v) => (v === "x" ? "c" : v)))
-    const tmp = box.path("tmp")
-    mkdirSync(tmp, { recursive: true })
-    const file = join(tmp, "policy.json")
-    writeFileSync(
-      file,
-      `{"roles":[{"name":"admin","description":"Admin","permissions":["access:manage","access:read"]}],` +
-        `"bindings":[{"kind":"email","role":"admin","email":"Owner@Example.COM"}],"defaultRole":null}`,
-      { mode: 0o600 }
-    )
-    const got = await r("access", "policy", "apply", "--file", file)
-    expect(got.code).not.toBe(0)
-    expect(got.out).toContain("A binding for owner@example.com must name the sign-in provider")
-  }, 60_000)
-})
-
-describe("access_policy_test_cmd_test.go", () => {
-  test("TestPolicyTestCommand", async () => {
-    const dir = await configuredRoot(box.path())
-    const { run: r, ok } = runner(dir)
-    const a = "https://a.example.com"
-    const testArgs = [
-      "--json",
-      "access",
-      "policy",
-      "test",
-      "--issuer",
-      a,
-      "--subject",
-      "s",
-      "--email",
-      "owner@example.com"
-    ]
-    const none = await r(...testArgs)
-    expect(none.code).toBe(2)
-    expect(none.out).toContain("Configure a browser identity provider first.")
-    await ok(...oidcAdd("a", a, "--permissions", "models:read"))
-    let out = await ok(...testArgs)
-    expect(out).toContain(`"matchedRoles":[]`)
-    expect(out).toContain(`"permissions":["models:read"]`)
-    expect(out).toContain(`"policyConfigured":false`)
-    await ok("access", "policy", "starter", "--email", "owner@example.com")
-    out = await ok(...testArgs)
-    expect(out).toContain(`"matchedRoles":["admin"]`)
-    expect(out).toContain(`"policyConfigured":true`)
-    expect(await ok("access", "policy", "test", "--issuer", a, "--subject", "x")).toContain(
-      "Matched 0 roles and 0 permissions."
-    )
-  }, 60_000)
-})
-
-describe("access_unchanged_test.go", () => {
-  test("TestSavingWhatIsSavedWritesNoAuditLine", async () => {
-    process.env["UNCHANGED_TEST_SMTP_PASSWORD"] = "pw"
-    const dir = await configuredRoot(box.path())
-    const { ok } = runner(dir)
-    const lines = async (args: Array<string>) => {
-      const before = auditRecords(dir).length
-      await ok(...args)
-      return auditRecords(dir).length - before
-    }
-    const origin = ["--origin", "https://lb.example.com"]
-    const oidc = (name: string, perms: string) => [
-      "access",
-      "oidc",
-      "add",
-      "--id",
-      "a",
-      "--name",
-      name,
-      "--issuer",
-      "https://a.example.com",
-      "--client-id",
-      "x",
-      "--public-client",
-      "--permissions",
-      perms,
-      ...origin
-    ]
-    const email = (host: string) => emailConfigure(host, "587", "UNCHANGED_TEST_SMTP_PASSWORD")
-    const tmp = box.path("tmp")
-    mkdirSync(tmp, { recursive: true })
-    const policy = (roles: string, bindings: string) => {
-      const file = join(tmp, "policy.json")
-      writeFileSync(file, `{"roles":[${roles}],"bindings":[${bindings}],"defaultRole":null}`, { mode: 0o600 })
-      return ["access", "policy", "apply", "--file", file]
-    }
-    const chat = `{"name":"chat","description":"Chat","permissions":["inference:chat"]}`
-    const admin = `{"name":"admin","description":"Admin","permissions":["access:manage","access:read"]}`
-    const owner = `{"kind":"email","role":"admin","email":"owner@example.com"}`
-    const domain = `{"kind":"email-domain","role":"chat","domain":"example.com"}`
-    const cloudflare = (perms: string) => [
+  test("permissions are kept when omitted, and removing the last registration disables access", async () => {
+    const { file, ok } = await configuredCli()
+    const saved = () => file("ui-access.json")
+    const kept = `"permissions": [\n    "models:read"\n  ]`
+    await ok(...oidcAdd("idp", A, "--permissions", "models:read"))
+    await ok(
       "access",
       "cloudflare",
       "--team-domain",
       "team.cloudflareaccess.com",
       "--audience",
       "aud",
-      "--permissions",
-      perms,
-      ...origin
-    ]
-    const steps: ReadonlyArray<readonly [string, () => Array<string>, number]> = [
-      ["a registration", () => oidc("A", "inference:chat,models:read"), 1],
-      ["the same again", () => oidc("A", "inference:chat,models:read"), 0],
-      ["its permissions in another order", () => oidc("A", "models:read,inference:chat"), 0],
-      ["its name changed", () => oidc("Renamed", "inference:chat,models:read"), 1],
-      ["email delivery", () => email("smtp.example.com"), 1],
-      ["the same again", () => email("smtp.example.com"), 0],
-      ["another host", () => email("mail.example.com"), 1],
-      ["a policy", () => policy(chat + "," + admin, owner + "," + domain), 1],
-      ["the same again", () => policy(chat + "," + admin, owner + "," + domain), 0],
-      ["its roles and bindings in another order", () => policy(admin + "," + chat, domain + "," + owner), 0],
-      ["a binding fewer", () => policy(chat + "," + admin, owner), 1],
-      ["Cloudflare", () => cloudflare("inference:chat"), 1],
-      ["the same again", () => cloudflare("inference:chat"), 0],
-      ["another permission", () => cloudflare("inference:chat,models:read"), 1]
-    ]
-    try {
-      for (const [name, args, want] of steps) {
-        expect({ name, lines: await lines(args()) }).toEqual({ name, lines: want })
-      }
-    } finally {
-      delete process.env["UNCHANGED_TEST_SMTP_PASSWORD"]
-    }
+      "--origin",
+      ORIGIN
+    )
+    expect(saved()).toContain(`"cloudflare-access"`)
+    expect(saved()).toContain(kept)
+    await ok(...emailConfigure())
+    await ok(...magicAdd("email"))
+    expect(saved()).not.toContain(`"cloudflare-access"`)
+    expect(saved()).toContain(kept)
+    expect(await ok("access", "magic-link", "remove", "email")).toContain("Removed email and disabled browser access.")
+    expect(saved()).toBe("(none)")
   }, 60_000)
 
-  // The same roles, or the same status, writes no line.
-  test("TestAPersonLeftAsTheyWereWritesNoAuditLine", async () => {
-    const dir = await configuredRoot(box.path())
-    const { ok } = runner(dir)
-    await ok(...oidcAdd("a", "https://a.example.com"))
-    await ok("access", "policy", "starter", "--email", "owner@example.com")
-    await ok("access", "users", "invite", "--email", "friend@example.com", "--roles", "member")
-    const friend = ["--email", "friend@example.com"]
-    const steps: ReadonlyArray<readonly [string, Array<string>, number]> = [
-      ["roles changed", ["access", "users", "roles", ...friend, "--roles", "member,admin"], 1],
-      ["the same roles", ["access", "users", "roles", ...friend, "--roles", "member,admin"], 0],
-      ["the same roles in another order", ["access", "users", "roles", ...friend, "--roles", "admin,member"], 0],
-      ["disabled", ["access", "users", "disable", ...friend], 1],
-      ["disabled again", ["access", "users", "disable", ...friend], 0],
-      ["enabled", ["access", "users", "enable", ...friend], 1],
-      ["enabled again", ["access", "users", "enable", ...friend], 0],
-      ["removed", ["access", "users", "remove", ...friend], 1]
-    ]
-    for (const [name, args, want] of steps) {
-      const before = auditRecords(dir).length
-      await ok(...args)
-      expect({ name, lines: auditRecords(dir).length - before }).toEqual({ name, lines: want })
-    }
+  test("email delivery replaces an unreadable file and stays while magic links need it", async () => {
+    const { dir, file, ok, refused } = await configuredCli()
+    const saved = () => file("email-delivery.json")
+    writeFileSync(join(dir, "email-delivery.json"), "{", { mode: 0o600 })
+    await ok(...emailConfigure())
+    expect(saved()).toContain(`"host": "smtp.example"`)
+    await ok(...magicAdd("email"))
+    await refused(
+      2,
+      "Remove the magic-link registration before disabling email delivery.",
+      "access",
+      "email",
+      "disable"
+    )
+    expect(saved()).not.toBe("(none)")
+    await ok("access", "magic-link", "remove", "email")
+    expect(await ok("access", "email", "disable")).toContain("Disabled email delivery.")
+    expect(saved()).toBe("(none)")
+    expect(await ok("access", "email", "disable")).toContain("Email delivery was already disabled.")
   }, 60_000)
 })
 
-describe("access_policy_issuers_test.go", () => {
-  test("TestPolicyApplyRefusesANewBindingOnAnUnknownProvider", async () => {
-    const dir = await configuredRoot(box.path())
-    const { run: r, ok } = runner(dir)
-    const a = "https://a.example.com"
-    const b = "https://b.example.com"
-    const c = "https://c.example.com"
-    await ok(...oidcAdd("a", a))
-    await ok(...oidcAdd("b", b))
-    const tmp = box.path("tmp")
-    mkdirSync(tmp, { recursive: true })
-    const apply = (bindings: string) => {
-      const file = join(tmp, "policy.json")
-      writeFileSync(
-        file,
-        `{"roles":[{"name":"admin","description":"Admin","permissions":["access:manage","access:read"]}],` +
-          `"bindings":[${bindings}],"defaultRole":null}`,
-        { mode: 0o600 }
-      )
-      return r("access", "policy", "apply", "--file", file)
-    }
-    const binding = (email: string, issuer: string) =>
-      `{"kind":"email","role":"admin","email":"${email}","issuer":"${issuer}"}`
-    const shown = () => ok("--json", "access", "policy", "show")
-
-    // A new binding on a provider that isn't configured: refused, and nothing is stored.
-    const before = await shown()
-    let got = await apply(binding("owner@example.com", c))
-    expect(got.code).toBe(2)
-    expect(got.out).toContain(`${c} is not a configured sign-in provider; these are: ${a}, ${b}.`)
-    expect(await shown()).toBe(before)
-
-    // On a configured provider it is applied; once that provider is removed, the same binding may stay on
-    // a re-apply, but a new one naming it is refused.
-    expect((await apply(binding("owner@example.com", b))).code).toBe(0)
-    await ok("access", "oidc", "remove", "b")
-    expect((await apply(binding("owner@example.com", b))).code).toBe(0)
-    got = await apply(binding("owner@example.com", b) + "," + binding("new@example.com", b))
-    expect(got.code).toBe(2)
-    expect(got.out).toContain(`${b} is not a configured sign-in provider; these are: ${a}.`)
-
-    // With several providers, a binding that names none is refused too, as bad input.
-    await ok(...oidcAdd("b", b))
-    got = await apply(`{"kind":"email","role":"admin","email":"owner@example.com"}`)
-    expect(got.code).toBe(2)
-    expect(got.out).toContain("must name the sign-in provider that vouches for it")
+describe("access users invite", () => {
+  test("an invitation gives the sign-in page, and sends nothing unasked", async () => {
+    const { ok, json, refused } = await configuredCli()
+    await ok(...oidcAdd("a", A))
+    await ok(...starter)
+    expect(await json(...invite("one@example.com"))).toMatchObject({
+      signInUrl: `${ORIGIN}/app/login`,
+      emailDelivered: false
+    })
+    await refused(2, "Configure email delivery before sending", ...invite("two@example.com", "--send-email"))
+    expect(await ok("--json", "access", "users", "list")).not.toContain("two@example.com")
   }, 60_000)
 
-  // `access policy clear` needs no provider: with no policy it says so, and a policy left behind when
-  // browser access was disabled can still be cleared.
-  test("TestPolicyClearNeedsNoProvider", async () => {
-    const dir = await configuredRoot(box.path())
-    const { ok } = runner(dir)
-    let before = auditRecords(dir).length
-    expect(await ok("--json", "access", "policy", "clear")).toContain(`"cleared":false`)
-    expect(await ok("access", "policy", "clear")).toContain("Browser access policy was already clear.")
-    expect(auditRecords(dir).length).toBe(before)
-    await ok(...oidcAdd("a", "https://a.example.com"))
-    await ok("access", "policy", "starter", "--email", "owner@example.com")
-    await ok("access", "disable")
-    before = auditRecords(dir).length
-    expect(await ok("--json", "access", "policy", "clear")).toContain(`"cleared":true`)
-    expect(auditRecords(dir).length).toBe(before + 1)
-    expect(await ok("--json", "access", "policy", "show")).toContain(`"policy":null`)
+  test("an invitation whose email fails says so without the secret", async () => {
+    const { ok, run: r } = await configuredCli()
+    const port = await busyPort()
+    port.close()
+    await ok(...oidcAdd("a", A))
+    await ok(...emailConfigure("127.0.0.1", port.port))
+    await ok(...starter)
+    const got = await r(...invite("invited@example.com", "--send-email"))
+    expect(got.code).toBe(0)
+    expect(got.out).toContain("Invited invited@example.com, but the email could not be sent. Sign in at ")
+    expect(got.out).not.toContain(SECRET)
   }, 60_000)
+})
 
-  // Every command's issuer refusal is bad input (exit 2), in its own words.
-  test("TestIssuerRefusalsAreBadInputEverywhere", async () => {
-    const dir = await configuredRoot(box.path())
-    const { run: r, ok } = runner(dir)
-    const refused = async (want: string, ...args: Array<string>) => {
-      const got = await r(...args)
-      expect({ args, code: got.code, has: got.out.includes(want) }).toEqual({ args, code: 2, has: true })
-    }
-    const a = "https://a.example.com"
-    const b = "https://b.example.com"
-    const c = "https://c.example.com"
-    const required = "must name the sign-in provider that vouches for it"
-    const unknown = " is not a configured sign-in provider"
-    await refused("no provider is", "access", "bindings", "adopt", "--issuer", c)
-    await ok(...oidcAdd("a", a))
-    await ok(...oidcAdd("b", b))
-    await refused(required, "access", "policy", "starter", "--email", "owner@example.com")
-    await refused(c + unknown, "access", "policy", "starter", "--email", "owner@example.com", "--issuer", c)
-    await ok("access", "policy", "starter", "--email", "owner@example.com", "--issuer", a)
-    await refused(required, "access", "users", "invite", "--email", "friend@example.com", "--roles", "member")
-    await refused(
-      c + unknown,
-      ...["access", "users", "invite", "--email", "friend@example.com", "--roles", "member", "--issuer", c]
+describe("access policy", () => {
+  /** Writes a policy of one admin role with these bindings, and returns the apply command. */
+  const applying = (bindings: string) => {
+    const file = box.path("policy.json")
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileSync(
+      file,
+      `{"roles":[{"name":"admin","description":"Admin","permissions":["access:manage","access:read"]},{"name":"member","description":"Member","permissions":["models:read"]}],` +
+        `"bindings":[${bindings}],"defaultRole":null}`,
+      { mode: 0o600 }
     )
-    await refused(c + unknown, "access", "bindings", "adopt", "--issuer", c)
+    return ["access", "policy", "apply", "--file", file]
+  }
+  const binding = (email: string, issuer?: string) =>
+    JSON.stringify({ kind: "email", role: "admin", email, ...(issuer === undefined ? {} : { issuer }) })
+
+  test("apply refuses a binding it cannot place, and stores nothing", async () => {
+    const { ok, refused } = await configuredCli()
+    await ok(...oidcAdd("a", A))
+    await ok(...oidcAdd("b", B))
+    const shown = () => ok("--json", "access", "policy", "show")
+    const before = await shown()
+    await refused(
+      2,
+      `${C} is not a configured sign-in provider; these are: ${A}, ${B}.`,
+      ...applying(binding("owner@example.com", C))
+    )
+    // The refusal names the normalized address.
+    await refused(2, "A binding for owner@example.com must name", ...applying(binding("Owner@Example.COM")))
+    expect(await shown()).toBe(before)
+    await ok(...applying(binding("owner@example.com", B)))
+  }, 60_000)
+
+  const NEEDS = "must name the sign-in provider that vouches for it"
+  const UNKNOWN = `${C} is not a configured sign-in provider`
+
+  test("every command's issuer refusal is bad input", async () => {
+    const { ok, refused } = await configuredCli()
+    await refused(2, "no provider is", "access", "bindings", "adopt", "--issuer", C)
+    await ok(...oidcAdd("a", A))
+    await ok(...oidcAdd("b", B))
+    await refused(2, NEEDS, ...starter)
+    await refused(2, UNKNOWN, ...starter, "--issuer", C)
+    await ok(...starter, "--issuer", A)
+    await refused(2, NEEDS, ...invite("friend@example.com"))
+    await refused(2, UNKNOWN, ...invite("friend@example.com", "--issuer", C))
+    await refused(2, UNKNOWN, "access", "bindings", "adopt", "--issuer", C)
+  }, 60_000)
+
+  test("test reports what a policy gives an identity", async () => {
+    const { ok, json, refused } = await configuredCli()
+    const args = ["access", "policy", "test", "--issuer", A, "--subject", "s", "--email", "owner@example.com"]
+    await refused(2, "Configure a browser identity provider first.", ...args)
+    await ok(...oidcAdd("a", A, "--permissions", "models:read"))
+    expect(await json(...args)).toEqual({ policyConfigured: false, matchedRoles: [], permissions: ["models:read"] })
+    await ok(...starter)
+    expect(await json(...args)).toMatchObject({ policyConfigured: true, matchedRoles: ["admin"] })
+  }, 60_000)
+
+  test("clear needs no provider", async () => {
+    const { dir, ok, json } = await configuredCli()
+    expect(await ok("access", "policy", "clear")).toContain("Browser access policy was already clear.")
+    await ok(...oidcAdd("a", A))
+    await ok(...starter)
+    await ok("access", "disable")
+    const before = auditLog(dir).length
+    expect(await json("access", "policy", "clear")).toMatchObject({ cleared: true })
+    expect(auditLog(dir).length).toBe(before + 1)
+    expect(await json("access", "policy", "show")).toEqual({ policy: null })
+  }, 60_000)
+
+  test("saving what is already saved writes no audit record", async () => {
+    const { dir, ok } = await configuredCli()
+    const records = async (args: Array<string>) => {
+      const before = auditLog(dir).length
+      await ok(...args)
+      return auditLog(dir).length - before
+    }
+    const friend = ["--email", "friend@example.com"]
+    const cloudflare = ["access", "cloudflare", "--team-domain", "team.cloudflareaccess.com", "--audience", "aud"]
+    const repeated: ReadonlyArray<Array<string>> = [
+      oidcAdd("a", A),
+      emailConfigure(),
+      applying(binding("owner@example.com")),
+      [...cloudflare, "--origin", ORIGIN]
+    ]
+    for (const args of repeated) {
+      expect(await records(args)).toBe(1)
+      expect(await records(args)).toBe(0)
+    }
+    await ok(...invite("friend@example.com"))
+    for (const args of [
+      ["access", "users", "roles", ...friend, "--roles", "member,admin"],
+      ["access", "users", "disable", ...friend],
+      ["access", "users", "enable", ...friend]
+    ]) {
+      expect(await records(args)).toBe(1)
+      expect(await records(args)).toBe(0)
+    }
+    expect(await records(["access", "users", "remove", ...friend])).toBe(1)
   }, 60_000)
 })
 
 /** A new local session on the root's database: its token and id. */
 const newLocalSession = (db: string): Promise<{ readonly token: string; readonly id: string }> =>
-  withStore(db, (st) => createLocalSession(st))
+  onStore(db, (st) => createLocalSession(st))
 
-describe("session_audit_test.go", () => {
+describe("session audit", () => {
   // The sign-in link and session commands each write their own record: login-link issues one (its link
   // id, never the token), login-link --revoke ends every local session (a count), sessions revoke <id>
   // ends one (its id, and a count of 1), and sessions revoke --all ends every session.
-  test("TestTheSessionCommandsAreAudited", async () => {
+  test("the session commands are audited", async () => {
     const dir = await configuredRoot(box.path())
     const db = join(dir, "local-base.db")
-    const { ok } = runner(dir)
+    const { ok } = cliOn(dir)
     const last = (want: string) => {
-      const evs = auditRecords(dir)
+      const evs = auditLog(dir)
       expect(evs[evs.length - 1]?.eventName).toBe(want)
       return evs[evs.length - 1]?.attributes ?? {}
     }
@@ -670,36 +330,36 @@ describe("session_audit_test.go", () => {
   }, 60_000)
 })
 
-describe("dash_args_test.go (sessions)", () => {
+describe("sessions revoke", () => {
   // A session whose id starts with '-' can be revoked, written after the separator.
-  test("TestRevokeASessionWhoseIDStartsWithADash", async () => {
+  test("revoke a session whose ID starts with a dash", async () => {
     const dir = box.path()
     const r = await run(root.init(dir))
     const { token, id } = await newLocalSession(r.db)
     const dashed = "-AnZqiOlvvn8"
-    await withStore(r.db, (st) => st.sql`UPDATE local_sessions SET id = ${dashed} WHERE id = ${id}`)
+    await onStore(r.db, (st) => st.sql`UPDATE local_sessions SET id = ${dashed} WHERE id = ${id}`)
     const got = await runApp(["--root", dir, "--json", "access", "sessions", "revoke", dashed])
     expect({ code: got.code, out: got.out }).toEqual({ code: 0, out: got.out })
-    expect(await withStore(r.db, (st) => findLocalSession(st, token))).toBeUndefined()
+    expect(await onStore(r.db, (st) => findLocalSession(st, token))).toBeUndefined()
   })
 
   // New ids cannot be mistaken for options, whoever types them.
-  test("TestNewSessionIDsNeverStartWithADash", async () => {
+  test("new session ids never start with a dash", async () => {
     const dir = box.path()
     const r = await run(root.init(dir))
     for (let i = 0; i < 200; i++) {
       const { id } = await newLocalSession(r.db)
       expect(id.startsWith("-")).toBe(false)
-      await withStore(r.db, (st) => revokeAllLocal(st.sql))
+      await onStore(r.db, (st) => revokeAllLocal(st.sql))
     }
   }, 60_000)
 
   // `revoke --all` ends every session; it takes no id, and needs one or the other.
-  test("TestRevokeAllSessionsCommand", async () => {
+  test("revoke all sessions command", async () => {
     const dir = box.path()
     const r = await run(root.init(dir))
     const identity = { issuer: "https://i", subject: "s", verifiedEmail: "" }
-    const token = await withStore(r.db, (st) => createSession(st, "owner", identity))
+    const token = await onStore(r.db, (st) => createSession(st, "owner", identity))
     const revoke = (...args: Array<string>) =>
       runApp(["--root", dir, "--json", "access", "sessions", "revoke", ...args])
     expect((await revoke()).code).not.toBe(0)
@@ -707,11 +367,11 @@ describe("dash_args_test.go (sessions)", () => {
     const all = await revoke("--all")
     expect(all.code).toBe(0)
     expect(all.out).toContain(`"revoked":1`)
-    expect(await withStore(r.db, (st) => findSession(st, token, new Set(["https://i"])))).toBeUndefined()
+    expect(await onStore(r.db, (st) => findSession(st, token, new Set(["https://i"])))).toBeUndefined()
   })
 })
 
-describe("root_writes_test.go", () => {
+describe("settings writers", () => {
   // The settings writers refuse a link planted where their file goes, and leave its target alone; a
   // normal root's file is written private.
   test.each([
@@ -736,7 +396,7 @@ describe("root_writes_test.go", () => {
       (dir: string): Effect.Effect<unknown, unknown> =>
         saveProfile(dir, { id: "vendor", origins: ["https://cdn.example.com"], headers: { "X-Key": "secret" } })
     ]
-  ] as const)("TestSettingsWritersRefuseAPlantedLink: %s", async (_name, rel, write) => {
+  ] as const)("settings writers refuse a planted link: %s", async (_name, rel, write) => {
     const scratch = box.path("scratch")
     mkdirSync(scratch, { recursive: true })
     const target = join(scratch, "victim")

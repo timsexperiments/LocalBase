@@ -1,62 +1,28 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// cmd/localbase: owner_proof_test.go, instance_reads_test.go, instance_writes_test.go and
-// key_sites_test.go (this unit's commands: the placement and upgrade parts are those units'), and
-// dash_args_test.go's walk of the real command tree.
 import { BunServices } from "@effect/platform-bun"
 import { describe, expect, test } from "bun:test"
 import { ConfigProvider, Effect } from "effect"
-import { mkdirSync, writeFileSync } from "node:fs"
-import { join } from "node:path"
 import { Ctx, type Command } from "../../src/cli/cli.ts"
-import { errorText } from "../../src/cli/printable.ts"
+import { errorText } from "../../src/shared/errors.ts"
 import { app } from "../../src/cmd/app.ts"
 import type { Env } from "../../src/cmd/env.ts"
 import { readEnv } from "../../src/cmd/readenv.ts"
 import { gatewayDefaultModel, reportLogOutages } from "../../src/cmd/service.ts"
 import { writeThroughGateway } from "../../src/cmd/usage.ts"
-import { configuredRoot, run, runApp, sandbox } from "./harness.ts"
+import { configuredRoot, run, runApp, sandbox, capture, serve, writeOwner } from "./harness.ts"
 
 const box = sandbox()
-
-const discard = { write: () => {} }
-
-/** writeOwner: a gateway owner for the root, alive (this process) at host:port. */
-const writeOwner = (rootDir: string, host: string, port: number, instanceId: string, rootHash: string) => {
-  const lock = join(rootDir, "runtime", "gateway.lock")
-  mkdirSync(lock, { recursive: true, mode: 0o700 })
-  writeFileSync(
-    join(lock, "owner.json"),
-    JSON.stringify({
-      version: 2,
-      instanceId,
-      root: rootDir,
-      rootHash,
-      pid: process.pid,
-      startedAt: "2026-11-06T00:00:00Z",
-      host,
-      port,
-      instanceToken: "the-token"
-    }),
-    { mode: 0o600 }
-  )
-}
-
-/** A server on a free loopback port, recording what reached it beyond the identity check. */
-const serve = (handler: (req: Request) => Response | Promise<Response>) => {
-  const s = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: handler })
-  return { port: s.port ?? 0, url: `http://127.0.0.1:${s.port}`, stop: () => void s.stop(true) }
-}
 
 /** readEnv for dir, run with f; the env's store is closed after. */
 const withEnv = <A>(dir: string, f: (e: Env) => Effect.Effect<A, unknown>) =>
   run(Effect.scoped(Effect.flatMap(readEnv(dir, true), f)))
 
-describe("owner_proof_test.go", () => {
+describe("owner proof", () => {
   // A live PID in owner.json isn't proof that the gateway it names is answering at that address. The
   // CLI asks for proof (instance id and root hash) before it sends the instance token on any other
   // route or writes through it. Here an impostor answers with someone else's identity.
-  test("TestTheCLITrustsOnlyAProvenGateway", async () => {
+  test("the CLI trusts only a proven gateway", async () => {
     const dir = await configuredRoot(box.path())
     const asked: Array<string> = []
     const impostor = serve((req) => {
@@ -68,13 +34,13 @@ describe("owner_proof_test.go", () => {
       return Response.json({ modelId: "x", defaults: ["x"] })
     })
     try {
-      writeOwner(dir, "127.0.0.1", impostor.port, "the-real-one", "this-root")
+      writeOwner(dir, impostor.port, { instanceId: "the-real-one", rootHash: "this-root" })
       let wrote = false
       await withEnv(dir, (e) =>
         Effect.gen(function* () {
           expect(yield* gatewayDefaultModel(e)).toBeUndefined()
           expect(
-            yield* reportLogOutages(new Ctx({ root: dir, json: false, nonInteractive: true }, discard, discard), e)
+            yield* reportLogOutages(new Ctx({ root: dir, json: false, nonInteractive: true }, capture(), capture()), e)
           ).toEqual([])
           const w = yield* Effect.result(
             writeThroughGateway(
@@ -102,27 +68,27 @@ describe("owner_proof_test.go", () => {
 
   // An owner record whose host isn't one: the requests fail as errors, not crashes. (The model id's
   // escaping is checked through gatewayPlacement, the placement unit's.)
-  test("TestRequestsToTheGatewayAreBuiltSafely", async () => {
+  test("requests to the gateway are built safely", async () => {
     const dir = await configuredRoot(box.path())
-    writeOwner(dir, "127.0.0.1\x7f", 1, "id", "hash") // not a host
+    writeOwner(dir, 1, { host: "127.0.0.1\x7f" }) // not a host
     await withEnv(dir, (e) =>
       Effect.gen(function* () {
         expect(yield* gatewayDefaultModel(e)).toBeUndefined()
         expect(
-          yield* reportLogOutages(new Ctx({ root: dir, json: false, nonInteractive: true }, discard, discard), e)
+          yield* reportLogOutages(new Ctx({ root: dir, json: false, nonInteractive: true }, capture(), capture()), e)
         ).toEqual([])
       })
     )
   })
 })
 
-const ctx = (dir: string, out: { write: (s: string) => void } = discard) =>
+const ctx = (dir: string, out: { write: (s: string) => void } = capture()) =>
   new Ctx({ root: dir, json: false, nonInteractive: true }, out, out)
 
-describe("instance_reads_test.go", () => {
+describe("instance reads", () => {
   // A proven gateway is asked on each read site's own route, with the instance token, and what it
   // answers is what the site returns.
-  test("TestTheReadSitesAskTheProvenGateway", async () => {
+  test("the read sites ask the proven gateway", async () => {
     const dir = await configuredRoot(box.path())
     const asked: Array<string> = []
     const gw = serve((req) => {
@@ -141,7 +107,7 @@ describe("instance_reads_test.go", () => {
       return new Response(null, { status: 404 })
     })
     try {
-      writeOwner(dir, "127.0.0.1", gw.port, "id", "hash")
+      writeOwner(dir, gw.port)
       await withEnv(dir, (e) =>
         Effect.gen(function* () {
           expect((yield* gatewayDefaultModel(e))?.modelId).toBe("the-default")
@@ -160,7 +126,7 @@ describe("instance_reads_test.go", () => {
   // The read sites follow no redirect. The proven gateway answers its identity check, then sends each
   // read elsewhere, to a server that answers as the gateway would. reportLogOutages reads the identity
   // route itself, so once it runs, the second call there is the one sent elsewhere.
-  test("TestTheReadSitesFollowNoRedirect", async () => {
+  test("the read sites follow no redirect", async () => {
     const dir = await configuredRoot(box.path())
     const elsewhere: Array<string> = []
     const other = serve((req) => {
@@ -186,7 +152,7 @@ describe("instance_reads_test.go", () => {
       return Response.redirect(other.url + u.pathname + u.search, 307)
     })
     try {
-      writeOwner(dir, "127.0.0.1", gw.port, "id", "hash")
+      writeOwner(dir, gw.port)
       await withEnv(dir, (e) =>
         Effect.gen(function* () {
           expect(yield* gatewayDefaultModel(e)).toBeUndefined()
@@ -202,7 +168,7 @@ describe("instance_reads_test.go", () => {
   })
 })
 
-describe("instance_writes_test.go", () => {
+describe("instance writes", () => {
   /** sent: the method, route, token, type and JSON body of each write a fake gateway got. */
   const describeWrite = async (req: Request) =>
     `${req.method} ${new URL(req.url).pathname} token=${req.headers.get("x-localbase-instance-token") ?? ""} type=${req.headers.get("content-type") ?? ""} ${(await req.text()).trim()}`
@@ -216,13 +182,13 @@ describe("instance_writes_test.go", () => {
       }
       return handler(req)
     })
-    writeOwner(dir, "127.0.0.1", gw.port, "id", "hash")
+    writeOwner(dir, gw.port)
     return { dir, stop: gw.stop }
   }
 
   // models cancel posts its cancel to the proven gateway, with the token, and answers with the
   // gateway's operation; a refusal the gateway explains is the gateway's own message.
-  test("TestModelsCancelAsksTheProvenGateway", async () => {
+  test("models cancel asks the proven gateway", async () => {
     const got: Array<string> = []
     let refuse = false
     const { dir, stop } = await writeSitesRoot(async (req) => {
@@ -247,7 +213,7 @@ describe("instance_writes_test.go", () => {
 
   // A write through the gateway posts the body to the proven gateway, with the token, and answers with
   // what the gateway did, marked as through the gateway.
-  test("TestAWriteGoesThroughTheProvenGateway", async () => {
+  test("a write goes through the proven gateway", async () => {
     const got: Array<string> = []
     const { dir, stop } = await writeSitesRoot(async (req) => {
       got.push(await describeWrite(req))
@@ -278,7 +244,7 @@ describe("instance_writes_test.go", () => {
 
   // Neither write follows a redirect. The proven gateway sends each write elsewhere, to a server that
   // accepts it as the gateway would: following it would hand that server the token and the change.
-  test("TestTheWritesFollowNoRedirect", async () => {
+  test("the writes follow no redirect", async () => {
     const elsewhere: Array<string> = []
     const other = serve(async (req) => {
       elsewhere.push(await describeWrite(req))
@@ -305,12 +271,12 @@ describe("instance_writes_test.go", () => {
   })
 })
 
-describe("key_sites_test.go", () => {
+describe("key sites", () => {
   // smoke sends its temporary key, as Authorization and X-Api-Key, to the proven gateway alone. Here the
   // gateway proves itself and answers /health, then redirects the first keyed request to a server that
   // would answer it. No redirect is followed, so that server sees no request at all, and smoke reports
   // the 3xx as a failed step, not a pass.
-  test("TestSmokeSendsItsKeyNowhereButTheGateway", async () => {
+  test("smoke sends its key nowhere but the gateway", async () => {
     const dir = await configuredRoot(box.path())
     const record = (req: Request) =>
       `${req.method} ${new URL(req.url).pathname} authorization=${req.headers.get("authorization") ?? ""} x-api-key=${req.headers.get("x-api-key") ?? ""}`
@@ -330,7 +296,7 @@ describe("key_sites_test.go", () => {
       return Response.redirect(other.url + u.pathname + u.search, 307)
     })
     try {
-      writeOwner(dir, "127.0.0.1", gw.port, "id", "hash")
+      writeOwner(dir, gw.port)
       const r = await runApp(["--root", dir, "--json", "smoke", "--timeout", "5"])
       expect(r.out).toContain("Smoke check failed")
       expect(r.out).toContain("HTTP 307")
@@ -346,12 +312,12 @@ describe("key_sites_test.go", () => {
   })
 })
 
-describe("dash_args_test.go", () => {
+describe("dash args", () => {
   // Every command that takes a positional, walked from the real tree so a new one is covered: after
   // `--`, a value that starts with '-' reaches it as that value.
-  test("TestEveryPositionalTakesADashValueAfterTheSeparator", async () => {
+  test("every positional takes a dash value after the separator", async () => {
     type Cmd = Command<BunServices.BunServices>
-    const a = app({ stdout: discard, stderr: discard })
+    const a = app({ stdout: capture(), stderr: capture() })
     let got: ReadonlyArray<string> = []
     const targets: Array<ReadonlyArray<string>> = []
     // The tree again, each runnable command with a positional answering with what it was given.
@@ -387,7 +353,6 @@ describe("dash_args_test.go", () => {
       )
       expect({ path: path.join(" "), first: got[0] }).toEqual({ path: path.join(" "), first: "-AnZqiOlvvn8" })
     }
-    // Go's floor, with every unit's commands.
     expect(targets.length).toBeGreaterThanOrEqual(15)
   })
 })

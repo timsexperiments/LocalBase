@@ -1,6 +1,5 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** internal/gateway/runs/limits_test.go and bounds_test.go: what runs may hold, and the bounds on waiting for them. */
 import { afterEach, describe, expect, test } from "bun:test"
 import * as fs from "node:fs"
 import { Deferred, Effect, Exit } from "effect"

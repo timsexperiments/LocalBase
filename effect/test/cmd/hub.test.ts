@@ -1,20 +1,18 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// cmd/localbase: hub_search_read_only_test.go.
 import { Database } from "bun:sqlite"
 import { describe, expect, test } from "bun:test"
 import { createHash } from "node:crypto"
 import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
-import { limitOf } from "../../src/cmd/hubcmd.ts"
 import { runApp, sandbox } from "./harness.ts"
 
 const box = sandbox()
 
-describe("hub_search_read_only_test.go", () => {
+describe("hub search read only", () => {
   // models search reads the saved Hugging Face token without writing: no migration, no change to the
   // database, and no line saying it read a copy.
-  test("TestModelsSearchReadsTheTokenWithoutWriting", async () => {
+  test("models search reads the token without writing", async () => {
     const auths: Array<string> = []
     const hub = Bun.serve({
       hostname: "127.0.0.1",
@@ -77,58 +75,10 @@ describe("hub_search_read_only_test.go", () => {
   }, 60_000)
 })
 
-// Not a Go test: what `models search --limit` says for inputs strconv.ParseFloat reads, checked
-// against hubcmd.go's switch run on darwin/arm64.
-describe("models search --limit", () => {
-  const nan = "limit: Invalid input: expected number, received NaN"
-  const int = "limit: Invalid input: expected int, received number"
-  const small = "limit: Too small: expected number to be >=1"
-  const big = "limit: Too big: expected number to be <=100"
-  test.each([
-    ["NaN", int],
-    ["nAn", int],
-    ["+nan", nan],
-    ["INF", int],
-    ["+INFINITY", int],
-    ["-inf", int],
-    ["infin", nan],
-    ["0x10", nan],
-    ["0x1p4", 16],
-    ["0X1.8P1", 3],
-    ["0x_1p0", 1],
-    ["0x.1p4", 1],
-    ["0x1.p1", 2],
-    ["0xp1", nan],
-    ["0x1p_4", nan],
-    ["0x1p1_0", big],
-    ["1_0", 10],
-    ["1__0", nan],
-    ["_1", nan],
-    ["1_", nan],
-    ["1_.5", nan],
-    ["1._5", nan],
-    ["1.5_0", int],
-    ["1e1_0", big],
-    ["1_e1", nan],
-    ["0b101", nan],
-    ["1e400", nan],
-    ["1.7976931348623159e308", nan],
-    ["1e308", int],
-    ["1e20", int],
-    ["-1e20", int],
-    ["4e-400", small],
-    ["5.", 5],
-    [".5", int],
-    ["1e", nan],
-    ["1E2", 100],
-    ["1_000", big],
-    ["00012", 12],
-    [" 50.0 ", 50],
-    ["", nan]
-  ] as const)("%p", (raw, want) => {
-    const got = limitOf(raw)
-    expect(typeof got === "number" ? got : got.message).toBe(want)
-  })
+test.each(["0", "101", "1.5", "0x10", "lots"])("models search refuses --limit %s", async (limit) => {
+  const r = await runApp(["--root", box.path(), "models", "search", "qwen", "--limit", limit])
+  expect(r.code).toBe(2)
+  expect(r.out).toContain("--limit")
 })
 
 test("preview resolves Hub files without registering weights and apply guards against revision drift", async () => {

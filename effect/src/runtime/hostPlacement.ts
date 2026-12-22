@@ -1,10 +1,10 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * The serve-time placement source (internal/runtime/placement.go HostPlacement): the stored choice
- * for this device, and this machine's platform, free VRAM and system headroom.
+ * Where placement gets its inputs while serving: the stored choice for this device, and this
+ * machine's platform, free VRAM and system headroom.
  */
-import { Effect, Result } from "effect"
+import { Cache, Effect, Result } from "effect"
 import { spawnSync } from "node:child_process"
 import * as ChildEnv from "../childenv/childenv.ts"
 import type { Controller } from "../memory/controller.ts"
@@ -25,22 +25,19 @@ export interface HostPlacementOptions {
   readonly gpus?: (() => Effect.Effect<ReadonlyArray<GPUMemory>>) | undefined
 }
 
-/** Whether a program's --help mentions flag, asked once per program and flag. */
-const helpCache = new Map<string, boolean>()
-export const hasFlag = (bin: string, flag: string): boolean => {
-  const key = `${bin}\x00${flag}`
-  const known = helpCache.get(key)
-  if (known !== undefined) return known
+/** What a program prints for --help. */
+export const helpText = (bin: string): string => {
   const r = spawnSync(bin, ["--help"], { timeout: 5000, env: ChildEnv.cleanRecord(process.env), encoding: "utf8" })
-  const v = `${r.stdout ?? ""}${r.stderr ?? ""}`.includes(flag)
-  helpCache.set(key, v)
-  return v
+  return `${r.stdout ?? ""}${r.stderr ?? ""}`
 }
 
 export const hostPlacement = (
   o: HostPlacementOptions
 ): Effect.Effect<PlacementSource, never, ChildProcessSpawner.ChildProcessSpawner> =>
-  Effect.map(Effect.context<ChildProcessSpawner.ChildProcessSpawner>(), (ctx) => {
+  Effect.gen(function* () {
+    const ctx = yield* Effect.context<ChildProcessSpawner.ChildProcessSpawner>()
+    // Asked once per program: a custom backend's help does not change while this source lives.
+    const help = yield* Cache.make({ capacity: 64, lookup: (bin: string) => Effect.sync(() => helpText(bin)) })
     const gpuNow = o.gpus ?? (() => gpuMemoryNow.pipe(Effect.provideContext(ctx)))
     return {
       request: (modelId) =>
@@ -72,8 +69,9 @@ export const hostPlacement = (
             cpuOnly = cpuOnlyBackend(t.backend)
             const command = t.backend.launch?.command ?? ""
             if (command !== "") {
-              d.cpuMoe = hasFlag(command, "--n-cpu-moe")
-              d.noLogVerbosity = !hasFlag(command, "--verbosity")
+              const text = yield* Cache.get(help, command)
+              d.cpuMoe = text.includes("--n-cpu-moe")
+              d.noLogVerbosity = !text.includes("--verbosity")
             }
           }
           let platform = o.platform ?? ""

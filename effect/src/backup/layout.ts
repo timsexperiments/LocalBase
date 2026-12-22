@@ -1,10 +1,10 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * What a backup is made of, for writing one and for reading one (internal/backup/backup.go's constants,
- * limits and the rules both directions share): the paths a backup may hold, its limits, its working
+ * What a backup is made of, for writing one and for reading one: the paths a backup may hold, its limits, its working
  * directories and how they're cleaned up.
  */
+import { compareBytes } from "../shared/order.ts"
 import { Effect } from "effect"
 import { createHash } from "node:crypto"
 import * as fs from "node:fs"
@@ -25,8 +25,6 @@ export const BEFORE_PREFIX = ".before-restore-"
  * backup holds, secrets included, for as long as it exists.
  */
 export const TEMPORARY_PREFIX = ".local-base-temporary-"
-/** The one name in those directories that isn't a JSON entry: the ids of former built-ins already kept. */
-export const FORMER_LOG = "catalog.d/.former-built-ins"
 
 /** Said before a restore asks, and in every manifest. */
 export const SIGN_OUT_LINE =
@@ -50,7 +48,6 @@ export const MAX_ENTRIES = 20000
 // are read into memory, so each is held to what a root writes.
 export const MAX_SETTINGS_FILE_BYTES = 8 << 20
 export const MAX_SETTINGS_TOTAL_BYTES = 64 << 20
-export const MAX_FORMER_BYTES = 1 << 20
 // What a database can really hold. Usage piles up, and nothing here reads it.
 export const MAX_DATABASE_ROWS = 100_000
 export const MAX_DATABASE_TABLE_BYTES = 16 << 20
@@ -116,12 +113,9 @@ export const sizeOf = (p: string): number => {
   return total
 }
 
-export const byBytes = (a: string, b: string): number => Buffer.compare(Buffer.from(a), Buffer.from(b))
-
 /** maxBytesOf is the most a file in a backup can be, by what it is. */
 export const maxBytesOf = (rel: string): number => {
   if (rel === "local-base.db") return MAX_FILE_BYTES
-  if (rel === FORMER_LOG) return MAX_FORMER_BYTES
   if (rel.startsWith("voices/")) return VOICE_MAX_BYTES
   return MAX_SETTINGS_FILE_BYTES
 }
@@ -150,7 +144,7 @@ export const holdable = (rel: string): boolean => {
   ) {
     return false
   }
-  if (INCLUDED_FILES.includes(rel) || rel === FORMER_LOG) return true
+  if (INCLUDED_FILES.includes(rel)) return true
   const slash = rel.lastIndexOf("/")
   const dir = slash < 0 ? "" : rel.slice(0, slash)
   const name = rel.slice(slash + 1)
@@ -176,13 +170,13 @@ export const backendProblem = (file: string, builtin: backends.Registry): backen
   return d
 }
 
-/** The JSON files of a directory, as filepath.Glob(dir/*.json) finds them, sorted. */
+/** The JSON files of a directory, sorted. */
 export const jsonFilesIn = (dir: string): Array<string> => {
   try {
     return fs
       .readdirSync(dir)
       .filter((n) => n.endsWith(".json"))
-      .sort(byBytes)
+      .sort(compareBytes)
       .map((n) => join(dir, n))
   } catch {
     return []
@@ -237,7 +231,7 @@ export const abandonedIn = (dir: string): Array<string> => {
     return []
   }
   const out: Array<string> = []
-  for (const name of names.sort(byBytes)) {
+  for (const name of names.sort(compareBytes)) {
     const m = TEMPORARY_RE.exec(name)
     if (m === null) continue
     const info = lstat(join(dir, name))
@@ -292,14 +286,11 @@ export const inside = (p: string, dir: string): boolean => {
   return !isAbsolute(rel) && rel !== ".." && !rel.startsWith("../")
 }
 
-/** UTC as Go's "20060102-150405". */
+/** UTC as "20060102-150405". */
 export const stampOf = (d: Date): string => {
   const p = (n: number, w = 2) => String(n).padStart(w, "0")
   return `${p(d.getUTCFullYear(), 4)}${p(d.getUTCMonth() + 1)}${p(d.getUTCDate())}-${p(d.getUTCHours())}${p(d.getUTCMinutes())}${p(d.getUTCSeconds())}`
 }
-
-/** RFC 3339 in UTC, to the second, as Go's time.RFC3339 writes it. */
-export const rfc3339 = (d: Date): string => d.toISOString().replace(/\.\d{3}Z$/, "Z")
 
 /** describe reads a file's size and SHA-256. */
 export const describe = (path: string, rel: string) =>

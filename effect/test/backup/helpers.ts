@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** Shared by the backup tests (backup_test.go's helpers): a planted root, backups of it, and crafted files. */
+/** Shared by the backup tests: a planted root, backups of it, and crafted files. */
 import { Database } from "bun:sqlite"
 import { expect } from "bun:test"
 import { ConfigProvider, Effect } from "effect"
@@ -17,7 +17,8 @@ import type { Report } from "../../src/backup/report.ts"
 import { pack as packTar, readAll, type TarHeader, TYPE_REG } from "../../src/backup/tar.ts"
 import { loadRoot } from "../../src/catalog/feed.ts"
 import { defaultConfig } from "../../src/conf/conf.ts"
-import { init, type Root } from "../../src/root/root.ts"
+import { init, open as openRoot, type Root } from "../../src/root/root.ts"
+import { MARKER_NAME } from "../../src/root/files.ts"
 import * as Store from "../../src/store/store.ts"
 import * as voices from "../../src/voices/voices.ts"
 import { resetEnv, tempDir, testEnv } from "../root/helpers.ts"
@@ -62,7 +63,7 @@ export const write = (path: string, body: string | Uint8Array) => {
   fs.writeFileSync(path, body, { mode: 0o600 })
 }
 
-/** Runs statements on a database file directly, as the Go tests do with database/sql. */
+/** Runs statements on a database file directly. */
 export const execOn = (path: string, ...statements: ReadonlyArray<string>) => {
   // macOS's SQLite, which Bun uses there, is built defensive: sqlite_master can't be written, and Bun can't
   // turn that off. The sqlite3 shell can, so a test that rewrites a definition goes through it.
@@ -86,10 +87,10 @@ export const withStore = <A, E>(path: string, f: (st: Store.Store) => Effect.Eff
   ok(Effect.acquireUseRelease(Store.open(path), f, (st) => Effect.ignore(st.close)))
 
 /**
- * newRoot makes a root the way a person would have one: settings, a key, a backend, a catalog entry, a
- * voice, sign-in, email, credentials, and things that must never travel.
+ * A root the way a person would have one: settings, a key, a backend, a catalog entry, a voice, sign-in,
+ * email, credentials, and things that must never travel.
  */
-export const newRoot = async (parent: string): Promise<{ r: Root; secret: string }> => {
+export const plantRoot = async (parent: string): Promise<{ r: Root; secret: string }> => {
   const r = await ok(init(join(parent, "root")))
   const cat = await ok(loadRoot(r.dir))
   const secret = await withStore(r.db, (st) =>
@@ -170,7 +171,6 @@ export const newRoot = async (parent: string): Promise<{ r: Root; secret: string
       notes: "Test."
     })
   )
-  write(join(r.dir, "catalog.d", ".former-built-ins"), "an-old-model\nanother-old-model\n")
   write(join(r.dir, "runs", "run_1.json"), `{"reply":"PLANTED_REPLY"}`)
   write(join(r.dir, "logs", "events.jsonl"), `{"PLANTED_LOG":1}` + "\n")
   write(join(r.dir, "models", "llm", "a.gguf"), "PLANTED_MODEL")
@@ -193,6 +193,50 @@ export const create = (r: Root, exclude: boolean, o: Options = {}) =>
       opts: o
     })
   )
+
+export type Created = Awaited<ReturnType<typeof create>>
+
+interface Fixture {
+  readonly dir: string
+  readonly secret: string
+  res?: Created
+}
+
+let fixture: Fixture | undefined
+
+// Each test file removes its temporary directories when it ends, so the fixture is planted again after that.
+const planted = async (): Promise<Fixture> => {
+  if (fixture === undefined || !fs.existsSync(fixture.dir)) {
+    const { r, secret } = await plantRoot(tempDir())
+    fixture = { dir: r.dir, secret }
+  }
+  return fixture
+}
+
+/** A copy of the fixture root under parent, with its key's secret. */
+export const newRoot = async (parent: string): Promise<{ r: Root; secret: string }> => {
+  const t = await planted()
+  const { dir } = await ok(init(join(parent, "root")))
+  // The marker names its own directory, so the copy keeps the one init wrote.
+  fs.cpSync(t.dir, dir, { recursive: true, filter: (from) => from !== join(t.dir, MARKER_NAME) })
+  await withStore(join(dir, "local-base.db"), (st) => st.sql.unsafe("UPDATE config SET root = ?", [dir]))
+  return { r: await ok(openRoot(dir)), secret: t.secret }
+}
+
+/** One backup of the fixture root with its secrets, shared by the tests that only read it. */
+const goodBackupResult = async (): Promise<Created> => {
+  const t = await planted()
+  if (t.res === undefined) t.res = await create((await newRoot(tempDir())).r, false)
+  return t.res
+}
+
+export const goodBackup = async (): Promise<string> => (await goodBackupResult()).output
+
+/** A copy of the fixture root, and the shared backup, which holds exactly what the copy does. */
+export const backedUpRoot = async (parent: string = tempDir()) => ({
+  ...(await newRoot(parent)),
+  res: await goodBackupResult()
+})
 
 export interface Entry {
   header: TarHeader
@@ -304,7 +348,7 @@ export const OWNER_ROLE = [
   `INSERT INTO auth_role_permissions (role_id, permission) VALUES ('owner', 'keys:manage'), ('owner', 'access:manage')`
 ]
 
-/** Runs statements through the store, as the Go tests' st.DB.Exec does. */
+/** Runs statements through the store. */
 export const onRootDB = (path: string, ...statements: ReadonlyArray<string>) =>
   withStore(path, (st) =>
     Effect.gen(function* () {
@@ -344,8 +388,8 @@ export const stageReport = async (file: string, target: string, replace: boolean
 export const DATABASE_FILES = ["local-base.db", "local-base.db-wal", "local-base.db-shm", "local-base.db-journal"]
 
 /**
- * What a root held, to see that it was put back (wal_test.go's rootAsItIs). The database is checked apart,
- * because a restore takes it out of write-ahead logging to move it, which rewrites part of its header.
+ * What a root held, to see that it was put back. The database is checked apart, because a restore takes it out
+ * of write-ahead logging to move it, which rewrites part of its header.
  */
 export const rootAsItIs = (rootDir: string, ...skip: ReadonlyArray<string>) => {
   const dbPath = join(rootDir, "local-base.db")
@@ -390,7 +434,7 @@ export const isPutBack = (was: ReturnType<typeof rootAsItIs>, rootDir: string, .
   }
 }
 
-/** Runs one query on a database opened read-only, the way the unit reads one. */
+/** Runs one query on a database opened read-only, as a backup reads one. */
 const readOnlyQuery = (path: string, query: string) =>
   ok(withReadOnly(path, {}, ({ sql }) => Effect.map(sql.unsafe(query).values, (r) => r[0]?.[0])))
 

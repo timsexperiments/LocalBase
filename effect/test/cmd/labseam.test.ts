@@ -1,9 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// cmd/localbase/labseam_test.go. Go keeps the reliability lab's seam out of a release binary with the
-// localbase_lab build tag. The Effect build switches it off at run time in a release build (a stamped
-// commit, src/version/version.ts releaseBuild), so these test that instead: every read of a lab setting
-// asks releaseBuild, and a release build ignores the settings a development build honours.
+// A release build (a stamped commit) ignores the lab settings a development build honours, so every
+// read of one asks releaseBuild().
 import { describe, expect, test } from "bun:test"
 import { mkdirSync, readdirSync, readFileSync } from "node:fs"
 import { join, relative, resolve } from "node:path"
@@ -42,10 +40,9 @@ const seamProblems = (src: string, constants: ReadonlyArray<string>): Array<stri
   return problems
 }
 
-describe("labseam_test.go", () => {
-  // Go's TestLabSeamFilesAreTagged: every file naming the seam is built only with the tag. Here every
-  // read of a lab setting is switched off in a release build on the line that reads it.
-  test("TestLabSeamReadsAreSwitchedOffInARelease", () => {
+describe("labseam", () => {
+  // Each read is switched off in a release build on the line that reads it.
+  test("lab seam reads are switched off in a release", () => {
     const files = sources(SRC).map((f) => ({ name: relative(EFFECT, f), src: readFileSync(f, "utf8") }))
     const constants = files.flatMap((f) =>
       f.src.split("\n").flatMap((l) => {
@@ -58,7 +55,8 @@ describe("labseam_test.go", () => {
     const readers = files.filter((f) => constants.some((c) => f.src.includes(`process.env[${c}]`))).map((f) => f.name)
     expect(readers.toSorted()).toEqual([
       "src/cmd/env.ts",
-      "src/gatewayrun/run.ts",
+      "src/gatewayrun/runtimes.ts",
+      "src/gatewayrun/shutdown.ts",
       "src/main.ts",
       "src/runtime/LlmManager.ts"
     ])
@@ -79,10 +77,9 @@ describe("labseam_test.go", () => {
     expect(seamProblems(`const a = releaseBuild() ? undefined : process.env[LAB_HOST_ENV]`, constants)).toEqual([])
   })
 
-  // Go's TestDefaultBuildHasNoLabSeam: the release shape of the binary has no fake memory host and no
-  // debug listener. A development build honours both settings; a release build, stamped as
-  // scripts/build.sh stamps one, ignores them.
-  test("TestReleaseBuildHasNoLabSeam", () => {
+  // A development build honours the fake memory host and the debug listener; a release build, stamped as
+  // scripts/build.sh stamps one, ignores both.
+  test("release build has no lab seam", () => {
     const build = (dir: string, defines: ReadonlyArray<string>): string => {
       mkdirSync(dir, { recursive: true })
       const out = join(dir, "local-base")

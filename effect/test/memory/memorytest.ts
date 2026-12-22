@@ -1,9 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * The memory test hosts (internal/memory/memorytest and the memory package's own test hosts), and
- * running effects with Bun's services.
- */
+/** Memory test hosts, and running effects with Bun's services. */
 import { BunServices } from "@effect/platform-bun"
 import { Effect, Result } from "effect"
 import type { ChildProcessSpawner } from "effect/process"
@@ -46,10 +43,7 @@ export class FakeHost implements HostProvider {
   )
 }
 
-/**
- * A host whose processes are never measured (Go's memorytest.Unsampled): what a test checks is the
- * host's figures alone. It hides the host's NVIDIA answer, as Go's wrapper does.
- */
+/** A host whose processes are never measured, for tests of the host's figures alone. */
 export const unsampled = (h: HostProvider): HostProvider => ({
   topology: () => h.topology(),
   snapshot: Effect.suspend(() => h.snapshot),

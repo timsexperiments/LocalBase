@@ -1,17 +1,11 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * `hf:` references, repository files and the names LocalBase derives from a weights file
- * (internal/hub/reference.go).
- */
+/** `hf:` references, repository files and the names LocalBase derives from a weights file. */
 import { Data, Result } from "effect"
 import { base } from "../acquire/resolveText.ts"
-import { goQuote } from "../termsafe/termsafe.ts"
+import { quoted } from "../termsafe/termsafe.ts"
 
-/**
- * A Hub failure explained in plain words (Go's *hub.Error). code is hub_auth_required or
- * hub_rate_limited when a token might help, else "".
- */
+/** A Hub failure explained in plain words. code is hub_auth_required or hub_rate_limited when a token might help, else "". */
 export class HubError extends Data.TaggedError("HubError")<{ readonly message: string; readonly code: string }> {
   static of(message: string, code = ""): HubError {
     return new HubError({ message, code })
@@ -31,7 +25,7 @@ export interface Reference {
   readonly selector: string
 }
 
-/** A Reference as Go's encoding/json writes it (selector omitted when empty). */
+/** A Reference as JSON (selector omitted when empty). */
 export const referenceJson = (r: Reference): Record<string, unknown> =>
   r.selector === "" ? { repo: r.repo } : { repo: r.repo, selector: r.selector }
 
@@ -49,17 +43,17 @@ const REFERENCE_RE = /^hf:([^:]+)(?::(.+))?$/
  * strings.TrimSpace: white space as unicode.IsSpace has it, at both ends. Spelled out, since
  * JavaScript's \s also takes U+FEFF and leaves U+0085.
  */
-const GO_TRIM_RE =
+const TRIM_RE =
   /^[\t\n\v\f\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+|[\t\n\v\f\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+$/gu
-export const goTrimSpace = (s: string): string => s.replace(GO_TRIM_RE, "")
+export const trimWhitespace = (s: string): string => s.replace(TRIM_RE, "")
 
 /** ParseReference parses an hf: reference. */
 export const parseReference = (value: string): Result.Result<Reference, HubError> => {
-  const m = REFERENCE_RE.exec(goTrimSpace(value))
-  if (m === null) return Result.fail(HubError.of(`Expected hf:<org>/<repo>[:<file-or-quant>], got ${goQuote(value)}.`))
+  const m = REFERENCE_RE.exec(trimWhitespace(value))
+  if (m === null) return Result.fail(HubError.of(`Expected hf:<org>/<repo>[:<file-or-quant>], got ${quoted(value)}.`))
   const repo = m[1] ?? ""
   if (!validRepoId(repo)) {
-    return Result.fail(HubError.of(`${goQuote(repo)} is not a Hugging Face repository name (expected <org>/<repo>).`))
+    return Result.fail(HubError.of(`${quoted(repo)} is not a Hugging Face repository name (expected <org>/<repo>).`))
   }
   return Result.succeed({ repo, selector: m[2] ?? "" })
 }
@@ -72,7 +66,7 @@ export interface File {
 }
 
 export const SHARD_RE = /-(\d{5})-of-(\d{5})\.gguf$/i
-// TS QUANT with its trailing lookahead (?=[-_.]|$) consumed.
+// The quantization tag, followed by a separator or the end.
 const QUANT_RE = /(?:^|[-_.])((?:IQ|Q)\d(?:_[A-Z0-9]+)*|BF16|F16|F32|MXFP4(?:_MOE)?)(?:[-_.]|$)/i
 export const WEIGHT_EXT_RE = /\.(gguf|safetensors|ckpt|bin)$/i
 const AUXILIARY_RE =
@@ -104,7 +98,7 @@ export const auxiliaryGGUF = (p: string): boolean => base(p).toLowerCase().inclu
 const SLUG_INVALID_RE = /[^a-z0-9._-]+/g
 const SLUG_TRIM_RE = /^[-._]+|[-._]+$/g
 export const GGML_PREFIX_RE = /^ggml[-_]?/i
-// TS sizeOf with its trailing lookahead consumed.
+// The size tag, followed by a separator or the end.
 const SIZE_RE = /(?:^|[-_.])(\d+(?:\.\d+)?)([BM])(?:[-_.]|$)/i
 export const WHISPER_SIZE_RE = /(tiny|base|small|medium|large(?:-v\d)?(?:-turbo)?)/i
 export const GGUF_SUFFIX_RE = /[-_]?GGUF$/i

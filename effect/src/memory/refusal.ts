@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** Why a runtime wasn't started, in words (internal/memory/refusal.go). */
+/** Why a runtime wasn't started, in words. */
 import type { AdmissionError } from "./admission.ts"
 import { gibText } from "./gib.ts"
 

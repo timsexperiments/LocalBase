@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// internal/runtime/survivors_test.go: the backend records, the sweep and the guard.
+// The backend records, the sweep and the guard.
 import { afterAll, afterEach, expect, test } from "bun:test"
 import { Deferred, Effect, Logger, References } from "effect"
 import { spawn } from "node:child_process"
@@ -84,7 +84,7 @@ const sweep = (root: string, logs: Array<string> = []) => {
   )
 }
 
-test("TestSweepStopsARecordedSurvivor", async () => {
+test("sweep stops a recorded survivor", async () => {
   const root = tempDir()
   const pid = orphanLike("exec sleep 60")
   await Bun.sleep(50) // past the exec, so the identity is sleep's
@@ -96,7 +96,7 @@ test("TestSweepStopsARecordedSurvivor", async () => {
   expect(fs.existsSync(path)).toBe(false)
 })
 
-test("TestSweepSparesAReusedPid", async () => {
+test("sweep spares a reused pid", async () => {
   const pid = orphanLike("exec sleep 60")
   await Bun.sleep(50)
   const id = processIdentity(pid)!
@@ -112,7 +112,7 @@ test("TestSweepSparesAReusedPid", async () => {
   }
 })
 
-test("TestSweepStopsGroupWhoseLeaderIsGone", async () => {
+test("sweep stops group whose leader is gone", async () => {
   const root = tempDir()
   const out = join(tempDir(), "child")
   // The member ignores TERM, so only the group's KILL can end it.
@@ -129,7 +129,7 @@ test("TestSweepStopsGroupWhoseLeaderIsGone", async () => {
   expect(await waitGone(child, 2000)).toBe(true)
 })
 
-test("TestSweepIgnoresWhatIsAlreadyGone", async () => {
+test("sweep ignores what is already gone", async () => {
   const root = tempDir()
   const pid = orphanLike("exit 0")
   expect(await waitGone(pid, 3000)).toBe(true)
@@ -146,7 +146,7 @@ test("TestSweepIgnoresWhatIsAlreadyGone", async () => {
   }
 })
 
-test("TestBackendDiesWithItsGateway", async () => {
+test("backend dies with its gateway", async () => {
   // A successor's backend is another group: nothing here may touch it.
   const successor = orphanLike("exec sleep 60")
   const helper = Bun.spawn([process.execPath, join(import.meta.dir, "guardHelper.ts")], { stdout: "pipe" })
@@ -174,7 +174,7 @@ test("TestBackendDiesWithItsGateway", async () => {
   }
 }, 15_000)
 
-test("TestGuardEndsWithItsBackend and TestBackendSurvivesItsGuardBeingKilled", async () => {
+test("a guard ends with its backend and a backend survives its guard being killed", async () => {
   const pid = orphanLike("exec sleep 30")
   const guard = await Effect.runPromise(startGuard(pid))
   expect(guard).toBeDefined()
@@ -187,7 +187,7 @@ test("TestGuardEndsWithItsBackend and TestBackendSurvivesItsGuardBeingKilled", a
   expect(pidAlive(pid)).toBe(true)
 })
 
-test("TestSweepNeverSignalsASuccessorsBackend", async () => {
+test("a sweep never signals a successor's backend", async () => {
   const root = tempDir()
   const pid = orphanLike("exec sleep 30")
   await Bun.sleep(50)
@@ -197,7 +197,7 @@ test("TestSweepNeverSignalsASuccessorsBackend", async () => {
   expect(pidAlive(pid)).toBe(true)
 })
 
-test("TestBackendRecordFollowsTheProcess", async () => {
+test("backend record follows the process", async () => {
   const root = tempDir()
   const pid = orphanLike("exec sleep 30")
   await Bun.sleep(50)
@@ -214,7 +214,7 @@ test("TestBackendRecordFollowsTheProcess", async () => {
   expect(fs.existsSync(path)).toBe(false)
 })
 
-test("TestSweepIgnoresARecordFromAnotherRoot", async () => {
+test("sweep ignores a record from another root", async () => {
   const source = tempDir()
   const copied = tempDir()
   const pid = orphanLike("exec sleep 30")
@@ -233,7 +233,7 @@ test("TestSweepIgnoresARecordFromAnotherRoot", async () => {
   expect(await sweep(source)).toBe(1)
 })
 
-test("TestRootIdentityDiffersForACopyAtTheSamePath", () => {
+test("root identity differs for a copy at the same path", () => {
   const root = join(tempDir(), "root")
   fs.mkdirSync(root)
   const before = identifyRoot(root)!
@@ -244,7 +244,7 @@ test("TestRootIdentityDiffersForACopyAtTheSamePath", () => {
   expect(after.path).toBe(before.path)
 })
 
-test("TestSweepLeavesARenamedRootsRecordsAlone", async () => {
+test("sweep leaves a renamed roots records alone", async () => {
   const root = join(tempDir(), "root")
   fs.mkdirSync(root)
   const pid = orphanLike("exec sleep 30")

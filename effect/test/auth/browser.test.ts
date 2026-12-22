@@ -1,6 +1,5 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** internal/auth/browser_test.go, and the browser sign-in of issuers_test.go. */
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
 import { registration } from "../../src/auth/access.ts"

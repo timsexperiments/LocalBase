@@ -1,6 +1,5 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// internal/gguf/tensors_test.go, plus the file readers the rest of the app uses.
 import { afterAll, describe, expect, test } from "bun:test"
 import { Effect, Exit } from "effect"
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
@@ -52,7 +51,7 @@ describe("tensor table", () => {
     expect((await Effect.runPromise(readHeader(path, () => true))).get("general.architecture")).toBe("gpt-oss")
   })
 
-  test("a missing file fails with Go's open error", async () => {
+  test("a missing file fails with the open error", async () => {
     const path = join(dir, "absent.gguf")
     const r = readHeaderSync(path, () => true)
     expect(r instanceof GgufError && r.message).toBe(`open ${path}: no such file or directory`)
@@ -60,7 +59,7 @@ describe("tensor table", () => {
     expect(Exit.isFailure(exit)).toBe(true)
   })
 
-  test("errno text is Go's, not Bun's", () => {
+  test("errno text does not depend on the runtime", () => {
     const long = join(dir, "x".repeat(300) + ".gguf")
     const r = readHeaderSync(long, () => true)
     expect(r instanceof GgufError && r.message).toBe(`open ${long}: file name too long`)

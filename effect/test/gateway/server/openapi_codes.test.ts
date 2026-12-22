@@ -1,10 +1,8 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * openapi_codes_test.go: a code is an API, since clients branch on it. Every code the source can send
- * and every code the notes and pages name is on openapi.json's ErrorCode list, and everything on the
- * list is really sent. The Go test reads Go's syntax trees; this reads the TS source's own ways of
- * handing over a code.
+ * An error code is an API, since clients branch on it: every code the source can send is listed in the
+ * OpenAPI document, and every code listed is sent.
  */
 import { expect, test } from "bun:test"
 import * as fs from "node:fs"
@@ -13,7 +11,7 @@ import { REPO } from "../../fixture.ts"
 
 const SRC = join(import.meta.dir, "../../../src")
 
-const document = JSON.parse(fs.readFileSync(join(REPO, "internal/gateway/openapi.json"), "utf8")) as {
+const document = JSON.parse(fs.readFileSync(join(REPO, "effect/assets/openapi.json"), "utf8")) as {
   readonly paths: unknown
   readonly components: {
     readonly schemas: { readonly ErrorCode: { readonly enum: Array<string> } }
@@ -22,7 +20,7 @@ const document = JSON.parse(fs.readFileSync(join(REPO, "internal/gateway/openapi
 }
 const ENUM = document.components.schemas.ErrorCode.enum
 
-const FIX = "Fix: the list is components.schemas.ErrorCode in internal/gateway/openapi.json."
+const FIX = "Fix: the list is components.schemas.ErrorCode in effect/assets/openapi.json."
 
 /** Directories that hold no code a request can get back (notErrorCodePackages). */
 const NOT_ERROR_CODE_DIRS: Record<string, string> = {
@@ -48,12 +46,12 @@ const NOT_ERROR_CODES: Record<string, string> = {
   invalid_base_url: VIDEO_CLIENT_ONLY,
   invalid_job_id: VIDEO_CLIENT_ONLY,
   client_closed_request: "The request log's code for a client that left: no answer reaches it",
-  string: "The type of an error's code in a decoding shape (goFields)"
+  string: "The type of an error's code in a decoding shape (namedFields)"
 }
 
 /** Codes beside a status in the notes that aren't this gateway's (notDocumentedCodes). */
 const NOT_DOCUMENTED_CODES: Record<string, string> = {
-  gateway_error: "What the TS build answered, in a note comparing the two",
+  gateway_error: "Only named in a note comparing codes",
   in_flight: "A field of a 409's body",
   invalid_request_error: "An error.type",
   server_error: "An error.type, and what a backend said",
@@ -71,16 +69,17 @@ const sources = (dir: string): Array<string> =>
 
 /**
  * The codes the source hands over, and where: `code: "x"` (an error's fields, a table's rows), a
- * body written out by hand (`"code":"x"`), and a comparison with a code (`e.code === "x"`).
+ * body written out by hand (`"code":"x"`), a comparison with a code (`e.code === "x"`) and a
+ * refusal (`refused(status, "x")`).
  */
 const sourceErrorCodes = (): Map<string, string> => {
   const handed =
-    /\b(?:code|errorCode)\??: *"([a-z][a-z0-9_]*)"|"code": *"([a-z][a-z0-9_]*)"|(?<!typeof [\w.]*)\b[\w.]*[cC]ode [!=]== *"([a-z][a-z0-9_]*)"/g
+    /\b(?:code|errorCode)\??: *"([a-z][a-z0-9_]*)"|"code": *"([a-z][a-z0-9_]*)"|(?<!typeof [\w.]*)\b[\w.]*[cC]ode [!=]== *"([a-z][a-z0-9_]*)"|\brefused\(\s*[\w.]+,\s*"([a-z][a-z0-9_]*)"/g
   const found = new Map<string, string>()
   for (const file of sources(SRC)) {
     const text = fs.readFileSync(file, "utf8")
     for (const m of text.matchAll(handed)) {
-      const code = m[1] ?? m[2] ?? m[3] ?? ""
+      const code = m[1] ?? m[2] ?? m[3] ?? m[4] ?? ""
       if (SHAPE.test(code) && !found.has(code)) {
         found.set(code, `${relative(SRC, file)}:${text.slice(0, m.index).split("\n").length}`)
       }

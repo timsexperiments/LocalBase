@@ -1,22 +1,23 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * Which network addresses a download may reach (internal/netguard). The check runs when a
- * connection is made, on the address actually being dialled, so it holds across redirects and for a
- * name that resolves differently than it did earlier.
+ * Which network addresses a download may reach. The check runs when a connection is made, on the
+ * address actually being dialled, so it holds across redirects and for a name that resolves
+ * differently than it did earlier.
  *
  * Bun's fetch cannot be told how to resolve a name, so a guarded request that goes direct is made
  * with node:http(s), whose `lookup` hook sees every address before it is dialled; one that goes
  * through a configured proxy uses fetch, since the proxy resolves the name and {@link checkUrl} is
- * then what protects it, as in Go.
+ * then what protects it.
  */
 import { Data, Effect, Layer } from "effect"
 import { FetchHttpClient, HttpClient } from "effect/http"
 import * as dns from "node:dns"
 import type { LookupAddress, LookupAllOptions, LookupOneOptions } from "node:dns"
 import { makeAgents, nodeRequest, requestParts } from "../localhttp/nodeFetch.ts"
-import { goQuote } from "../termsafe/termsafe.ts"
+import { quoted } from "../termsafe/termsafe.ts"
 import { contains, isLoopback, parseAddr, parsePrefix, unmap, type Addr, type Prefix } from "./addr.ts"
+import { splitHostPort } from "../shared/address.ts"
 
 /** What an address is to a download. */
 export type Class = "public" | "private" | "never"
@@ -125,7 +126,7 @@ const check = (p: Policy, host: string, ip: Addr | string, extra: ReadonlyArray<
   return new BlockedError({ host, class: c })
 }
 
-/** strconv.ParseUint(s, 0, 64): decimal, 0x hex, 0o or leading-0 octal, 0b binary, Go's underscores. */
+/** An unsigned integer: decimal, 0x hex, 0o or leading-0 octal, 0b binary, with underscores. */
 const parseUintBase0 = (s: string): bigint | undefined => {
   let base = 10
   let digits = s
@@ -250,24 +251,7 @@ export const proxyHosts = (): Array<string> =>
     .filter((u): u is URL => u !== undefined && hostname(u) !== "")
     .map(hostname)
 
-/** net.SplitHostPort: the host (without brackets) and port, or undefined when s has no port. */
-const splitHostPort = (s: string): { host: string; port: string } | undefined => {
-  const i = s.lastIndexOf(":")
-  if (i < 0) return undefined
-  let host: string
-  if (s.startsWith("[")) {
-    const end = s.indexOf("]")
-    if (end < 0 || end + 1 !== i) return undefined
-    host = s.slice(1, end)
-  } else {
-    host = s.slice(0, i)
-    if (host.includes(":")) return undefined
-  }
-  if (host.includes("[") || host.includes("]") || s.slice(i + 1).includes("]")) return undefined
-  return { host, port: s.slice(i + 1) }
-}
-
-/** net.ParseIP, unmapped so that comparing two is Go's IP.Equal. */
+/** An IP address, unmapped so that comparing two ignores the IPv4-in-IPv6 form. */
 const parseIP = (s: string): Addr | undefined => {
   const a = s.includes("%") ? undefined : parseAddr(s)
   return a === undefined ? undefined : unmap(a)
@@ -330,8 +314,8 @@ const noProxy = (host: string, port: string): boolean => {
 }
 
 /**
- * The proxy Go's ProxyFromEnvironment would use for u: HTTP_PROXY or HTTPS_PROXY by scheme, none for
- * a host NO_PROXY names, and none for localhost or a loopback address.
+ * The proxy for u: HTTP_PROXY or HTTPS_PROXY by scheme, none for a host NO_PROXY names, and none for
+ * localhost or a loopback address.
  */
 export const proxyFor = (u: URL): URL | undefined => {
   const raw = u.protocol === "https:" ? env("HTTPS_PROXY", "https_proxy") : env("HTTP_PROXY", "http_proxy")
@@ -392,7 +376,7 @@ export const lookup =
 
 const MAX_REDIRECTS = 10
 
-/** Go's defaultCheckRedirect refusal: the 11th request of one call is not sent. */
+/** The redirect limit's refusal: the 11th request of one call is not sent. */
 export class RedirectLimitError extends Data.TaggedError("RedirectLimitError")<{ readonly limit: number }> {
   override get message() {
     return `stopped after ${this.limit} redirects`
@@ -400,8 +384,8 @@ export class RedirectLimitError extends Data.TaggedError("RedirectLimitError")<{
 }
 
 /**
- * What Go's http.Client returns for a failed call (*url.Error): the method, the URL and the reason,
- * as in `Get "https://example.com/x": refusing to connect to …`. The reason stays the cause, so
+ * A failed call: the method, the URL and the reason, as in
+ * `Get "https://example.com/x": refusing to connect to …`. The reason stays the cause, so
  * {@link isBlocked} still sees a refusal.
  */
 export class UrlError extends Data.TaggedError("UrlError")<{
@@ -410,7 +394,7 @@ export class UrlError extends Data.TaggedError("UrlError")<{
   readonly cause: Error
 }> {
   override get message() {
-    return `${this.op} ${goQuote(this.url)}: ${this.cause.message}`
+    return `${this.op} ${quoted(this.url)}: ${this.cause.message}`
   }
 }
 
@@ -426,7 +410,7 @@ const stripPassword = (u: URL) => {
 }
 const SENSITIVE = ["authorization", "www-authenticate", "cookie", "cookie2", "proxy-authorization"]
 
-/** Whether Go would forward sensitive headers from a redirect's origin to target: the same host, or below it. */
+/** Whether sensitive headers follow a redirect from origin to target: the same host, or below it. */
 const sameOrSubdomain = (from: URL, to: URL) => {
   const a = hostname(from).toLowerCase()
   const b = hostname(to).toLowerCase()
@@ -436,8 +420,8 @@ const sameOrSubdomain = (from: URL, to: URL) => {
 /**
  * A fetch that keeps to the policy: every URL, the first and each redirect, passes {@link checkUrl};
  * a direct connection dials only addresses the policy allows; a request through a configured proxy
- * goes to the proxy. Redirects follow Go's client: at most 10, a 301/302/303 becomes a GET without a
- * body, and credentials are not carried to another host. `redirect: "manual"` returns the 3xx.
+ * goes to the proxy. At most 10 redirects, a 301/302/303 becomes a GET without a body, and
+ * credentials are not carried to another host. `redirect: "manual"` returns the 3xx.
  */
 export const makeFetch = (p: Policy): typeof globalThis.fetch => {
   const agents = makeAgents()
@@ -464,7 +448,7 @@ export const makeFetch = (p: Policy): typeof globalThis.fetch => {
             })
           : nodeRequest({ url: u, method, headers, body, signal, lookup: policyLookup, agents })
       ).catch((err: unknown) => {
-        // A refusal at the dial reads as Go's does; other failures (a cancel above all) stay as they are.
+        // A dial refusal is wrapped like any failed call; other failures (a cancel above all) stay as they are.
         throw isBlocked(err) && err instanceof Error ? new UrlError({ op, url: stripPassword(u), cause: err }) : err
       })
       const location = res.headers.get("location")

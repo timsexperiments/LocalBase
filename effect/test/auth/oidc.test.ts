@@ -1,6 +1,5 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** internal/auth/oidc_char_test.go. */
 import { describe, expect, test } from "bun:test"
 import * as crypto from "node:crypto"
 import { type Browser, OIDC_CALLBACK_PATH, s256, SESSION_COOKIE } from "../../src/auth/browser.ts"

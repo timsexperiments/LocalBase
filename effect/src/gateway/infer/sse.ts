@@ -1,18 +1,16 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * The chat stream relay (internal/gateway/infer/relay.go relaySSE, readSSELine, idleReader).
- *
- * It forwards an upstream event stream event by event. Data events get the public model id and
- * `reasoning` normalization; an upstream `{"error":...}` event is forwarded and ends the stream;
- * unparseable data ends it with upstream_error. Lines are cut from the bytes as Go's bufio reader
- * cuts them, so the per-event limit counts bytes. Nothing but the current event is held, however
- * long the stream runs.
+ * The chat stream relay. It forwards an upstream event stream event by event: data events get the
+ * public model id and `reasoning` normalization, an upstream error event is forwarded and ends the
+ * stream, and unparseable data ends it with upstream_error. Lines are cut from the bytes, so the
+ * per-event limit counts bytes, and nothing but the current event is held.
  */
 import { Data, Effect } from "effect"
-import { marshal, marshalParsed } from "../../obs/json.ts"
-import { MAX_NESTING_DEPTH } from "../httpx/gojson.ts"
-import { isObj, type Obj } from "./validate.ts"
+import { isObject } from "../../shared/guards.ts"
+import * as ApiError from "../httpx/errors.ts"
+import { decodeBody } from "../httpx/json.ts"
+import type { Obj } from "./validate.ts"
 
 /** The most one line or event of an upstream stream may hold in memory: 16 MiB. */
 export const SSE_EVENT_LIMIT = 16 << 20
@@ -24,8 +22,7 @@ export const STREAM_IDLE_LIMIT_MS = 5 * 60_000
 export class ReadFailure extends Data.TaggedError("ReadFailure")<{
   /**
    * idle: the stream went quiet past its limit; error: anything else. A client that goes away
-   * (Go's ctx.Err(), request_aborted) interrupts the relay instead of failing a read: the caller
-   * records request_aborted when it is interrupted.
+   * interrupts the relay instead of failing a read.
    */
   readonly kind: "idle" | "error"
 }> {}
@@ -51,43 +48,23 @@ export interface SseOptions {
   readonly idleLimitMs: number
 }
 
-/** upstreamErrorEvent: an upstream_error event (json.Marshal of httpx.APIError keeps its field order). */
-export const upstreamErrorEvent = (message: string): string =>
-  "data: " + marshal({ error: { message, type: "server_error", param: null, code: "upstream_error" } }) + "\n\n"
+const errorEvent = (error: ApiError.ApiError): string => "data: " + ApiError.envelope(error) + "\n\n"
 
-export const UPSTREAM_INVALID_STREAM = `data: {"error":{"message":"The upstream service returned an invalid event stream.","type":"server_error","param":null,"code":"upstream_error"}}\n\n`
+export const upstreamErrorEvent = (message: string): string => errorEvent(ApiError.upstreamFailure(message))
+
+export const UPSTREAM_INVALID_STREAM = upstreamErrorEvent("The upstream service returned an invalid event stream.")
 
 /** Ends a stream whose runtime was stopped because memory turned critical. */
-export const MEMORY_EMERGENCY_EVENT = `data: {"error":{"message":"Inference service is currently restarting or unavailable. Please try again shortly.","type":"api_error","param":null,"code":"service_unavailable"}}\n\n`
+export const MEMORY_EMERGENCY_EVENT = errorEvent(ApiError.serviceUnavailable("Inference"))
 
-/** idleText says how long a stream was quiet: in minutes when it is whole minutes, else as Go's Duration.String. */
+/** How long a stream was quiet, in words. */
 export const idleText = (ms: number): string => {
   if (ms === 60_000) return "1 minute"
-  if (ms > 0 && ms % 60_000 === 0) return `${ms / 60_000} minutes`
-  return goDuration(ms)
+  if (ms % 60_000 === 0) return `${ms / 60_000} minutes`
+  return ms < 1000 ? `${ms}ms` : `${ms / 1000}s`
 }
 
-/** time.Duration.String for a whole number of milliseconds or more. */
-export const goDuration = (ms: number): string => {
-  if (ms === 0) return "0s"
-  const neg = ms < 0
-  let rest = Math.abs(ms)
-  let out: string
-  if (rest < 1000) out = `${trimZeros(rest)}ms`
-  else {
-    const h = Math.floor(rest / 3_600_000)
-    rest -= h * 3_600_000
-    const m = Math.floor(rest / 60_000)
-    rest -= m * 60_000
-    const s = trimZeros(rest / 1000)
-    out = h > 0 ? `${h}h${m}m${s}s` : m > 0 ? `${m}m${s}s` : `${s}s`
-  }
-  return (neg ? "-" : "") + out
-}
-
-const trimZeros = (n: number): string => String(Number(n.toFixed(9)))
-
-/** normalizeReasoning reports reasoning_content as `reasoning`; reasoning_content itself is dropped. */
+/** Reports reasoning_content as `reasoning`; reasoning_content itself is dropped. */
 export const normalizeReasoning = (m: Obj): void => {
   if (!Object.hasOwn(m, "reasoning_content")) return
   const rc = m["reasoning_content"]
@@ -95,59 +72,15 @@ export const normalizeReasoning = (m: Obj): void => {
   if (!Object.hasOwn(m, "reasoning") && rc !== null) m["reasoning"] = rc
 }
 
-const SPACE = " \t\r\n"
-
-/**
- * The first JSON value of text as json.Decoder.Decode into a map reads it: an object, whatever
- * follows it. undefined when it is not one (null included).
- */
-export const firstObject = (text: string): Obj | undefined => {
-  // A complete, short JSON value cannot exceed the nesting limit. Most
-  // token events take this path. Fall back to Go's first-value semantics
-  // when there is trailing data or we need to check depth before parsing.
-  if (text.length <= MAX_NESTING_DEPTH * 2 && text.startsWith("{") && text.endsWith("}")) {
-    try {
-      const object: unknown = JSON.parse(text)
-      if (isObj(object)) return object
-    } catch {
-      /* scan the first value below */
-    }
-  }
-  let i = 0
-  while (i < text.length && SPACE.includes(text[i] ?? "")) i++
-  if (text[i] !== "{") return undefined
-  let depth = 0
-  let inString = false
-  let end = -1
-  for (let j = i; j < text.length; j++) {
-    const ch = text[j]
-    if (inString) {
-      if (ch === "\\") j++
-      else if (ch === '"') inString = false
-    } else if (ch === '"') inString = true
-    else if (ch === "{" || ch === "[") {
-      if (++depth > MAX_NESTING_DEPTH) return undefined
-    } else if (ch === "}" || ch === "]") {
-      depth--
-      if (depth === 0) {
-        end = j + 1
-        break
-      }
-    }
-  }
-  if (end < 0) return undefined
-  const slice = text.slice(i, end)
-  try {
-    const v: unknown = JSON.parse(slice)
-    return isObj(v) ? v : undefined
-  } catch {
-    return undefined
-  }
+/** The JSON object text holds, or undefined. */
+export const parseObject = (text: string): Obj | undefined => {
+  const value = decodeBody(text)?.value
+  return isObject(value) ? value : undefined
 }
 
 const NL = 0x0a
 /**
- * relaySSE: forwards a chat stream event by event, writing each one as it completes. Returns the
+ * Forwards a chat stream event by event, writing each one as it completes. Returns the
  * inference outcome and terminal source.
  */
 export const relaySSE = (read: Read, write: Write, o: SseOptions): Effect.Effect<SseResult> =>
@@ -174,7 +107,7 @@ export const relaySSE = (read: Read, write: Write, o: SseOptions): Effect.Effect
           out += "data: [DONE]\n"
           continue
         }
-        const obj = firstObject(data)
+        const obj = parseObject(data)
         if (obj === undefined)
           return { out: UPSTREAM_INVALID_STREAM, end: { outcome: "error", source: "response_validation" } }
         if (Object.hasOwn(obj, "error")) {
@@ -184,11 +117,11 @@ export const relaySSE = (read: Read, write: Write, o: SseOptions): Effect.Effect
         const choices = obj["choices"]
         if (Array.isArray(choices)) {
           for (const c of choices) {
-            if (isObj(c) && isObj(c["delta"])) normalizeReasoning(c["delta"])
+            if (isObject(c) && isObject(c["delta"])) normalizeReasoning(c["delta"])
           }
         }
         if (Object.hasOwn(obj, "model")) obj["model"] = o.modelId
-        out += "data: " + marshalParsed(obj) + "\n"
+        out += "data: " + JSON.stringify(obj) + "\n"
       }
       event = []
       return { out: out + "\n" }

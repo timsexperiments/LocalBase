@@ -1,10 +1,8 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * The environment of listing commands (cmd/localbase/models.go's readEnv): it never creates the
- * root or the database. Without a database the defaults stand in, as TS does.
- *
- * Kept apart from env.ts: it reads through internal/backup, which nothing serve runs may reach.
+ * Reads what a command needs without writing the root or the database; without a database the
+ * defaults stand in. Kept apart from env.ts, which `serve` reaches and this must not be.
  */
 import { Effect } from "effect"
 import { existsSync } from "node:fs"

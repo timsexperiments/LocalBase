@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// internal/video convert.go (no Go tests of its own; the gateway's video e2e drives it with a real
-// ffmpeg): the input check, the progress reader, and a conversion with a stand-in ffmpeg.
+// The input check, the progress reader, and a conversion with a stand-in ffmpeg.
 import { BunServices } from "@effect/platform-bun"
 import { expect, test } from "bun:test"
 import { Effect } from "effect"
@@ -94,7 +93,7 @@ test("a conversion that fails, misses frames, writes no MP4 or runs too long is 
     [fakeFfmpeg(bin, "frame=32\\nprogress=end\\n", MP4), failed],
     [fakeFfmpeg(bin, "frame=33\\nprogress=end\\n", MP4, 1), failed],
     [fakeFfmpeg(bin, "frame=33\\n", MP4), failed],
-    // killed by a signal (the OOM killer, say): Go's fixed message, not the platform's
+    // killed by a signal (the OOM killer, say): a fixed message, not the platform's
     [fakeFfmpeg(bin, "frame=33\\nprogress=end\\n", MP4, "kill -KILL $$"), failed],
     [fakeFfmpeg(bin, "frame=33\\nprogress=end\\n", "short"), "Converted video exceeds its size limit or is empty."],
     [

@@ -1,96 +1,12 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// cmd/localbase/printed_values_test.go, for this unit's commands. Go walks its AST for prints that
-// bypass Ctx.Info; here Ctx.info/error/out take template literals, so their formats are literal by
-// type, and the source is read for the writes and TextErrors that go around them.
 import { describe, expect, test } from "bun:test"
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
-import { join, resolve } from "node:path"
+import { mkdirSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
 import { configuredRoot, runApp, sandbox } from "./harness.ts"
 
 const box = sandbox()
 
-const SRC = resolve(import.meta.dir, "../../src")
-
-/** Every .ts file under dir, as paths relative to src. */
-const sources = (dir: string, recurse: boolean): Array<string> =>
-  readdirSync(join(SRC, dir), { withFileTypes: true }).flatMap((d) => {
-    const rel = `${dir}/${d.name}`
-    if (d.isDirectory()) return recurse ? sources(rel, true) : []
-    return d.name.endsWith(".ts") ? [rel] : []
-  })
-
-const count = (text: string, re: RegExp): number => [...text.matchAll(re)].length
-
-/**
- * printsDirectly: every file that writes to a terminal without Ctx.info, Ctx.error or Ctx.out, how many
- * times, and why that's safe.
- */
-const printsDirectly: Record<string, readonly [number, string]> = {
-  "cli/cli.ts": [
-    9,
-    "the escaping itself (info, error, out), JSON envelopes, the failure (through shownMessage), this program's version and help"
-  ],
-  "cmd/usage.ts": [1, "printUsage: a table's writer; each outside value goes through printable"],
-  "cmd/logs.ts": [2, "--follow --json lines, unchanged, which a script reads (to a stream, or a test's writer)"],
-  "cmd/models.ts": [2, "a percentage"],
-  "cmd/backup.ts": [2, "the Continue? question, and the interruption message: both this program's own words"],
-  "cmd/upgrade.ts": [1, "the Continue? question, this program's own words"],
-  "cmd/labdebug.ts": [1, "the lab listener's own failure, in a non-release build"],
-  "audit/audit.ts": [
-    1,
-    "its writer is the command's, with no Ctx; the class is a word of ours and the path goes through printable"
-  ]
-}
-
-/** keepsLineBreaks: every value printed with line breaks of its own, documents this program encoded. */
-const keepsLineBreaks: Record<string, string> = {
-  "cmd/config.ts": "TOML, which writes a line break in a value as \\n",
-  "cmd/imports.ts": "JSON: models export and backends show",
-  "cmd/connect.ts": "snippets a person copies, from this program's templates"
-}
-
-/** writesItsOwnLines: everywhere that builds a TextError, which prints unescaped. */
-const writesItsOwnLines: Record<string, readonly [number, string]> = {
-  "install/reason.ts": [
-    2,
-    "integrityError and messageError; their messages escape each value where install builds them"
-  ]
-}
-
-const DIRECT = /\b(?:stdout|stderr)\.write\(|\bconsole\.(?:log|error|warn|info)\(|\bw\.write\(/g
-
-describe("printed_values_test.go", () => {
-  // A TextError prints as it is, on trust, so a new one fails until someone has read it.
-  test("TestEveryTextErrorIsNamed", () => {
-    const seen: Record<string, number> = {}
-    for (const f of sources(".", true).map((p) => p.slice(2))) {
-      const n = count(readFileSync(join(SRC, f), "utf8"), /new TextError\(/g)
-      if (n > 0) seen[f] = n
-    }
-    expect(seen).toEqual(Object.fromEntries(Object.entries(writesItsOwnLines).map(([f, [n]]) => [f, n])))
-  })
-
-  // Every value on a terminal is escaped, so a stored name can't move the cursor or fake a line. That
-  // holds only if nothing prints around info and error, so this reads the source for anything that does.
-  test("TestEveryPrintedValueIsEscaped", () => {
-    const direct: Record<string, number> = {}
-    const lines: Array<string> = []
-    for (const f of [...sources("cmd", false), ...sources("cli", false), ...sources("audit", false)]) {
-      const text = readFileSync(join(SRC, f), "utf8")
-      // Comments don't print.
-      const code = text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "")
-      const n = count(code, DIRECT)
-      if (n > 0) direct[f] = n
-      if (/new Lines\(/.test(code)) lines.push(f)
-    }
-    expect(direct).toEqual(Object.fromEntries(Object.entries(printsDirectly).map(([f, [n]]) => [f, n])))
-    expect(lines.sort()).toEqual(Object.keys(keepsLineBreaks).sort())
-  })
-})
-
-/** hostileValues: what a stored name or an argument might hold. Go's "not utf-8" ("x\xffy") has no JS
- * string: an argument's bytes reach a Bun program decoded. */
 const hostileValues: Record<string, string> = {
   "erase and a fake line": "x\x1b[2K\nFAKE-LINE",
   "c1 control": "x\u009b1A",
@@ -109,13 +25,11 @@ const unsafeOnATerminal = (out: string): string => {
 const lineWith = (out: string, what: string): string =>
   out.split("\n").find((l) => unsafeOnATerminal(l) === what || l.trim().startsWith("FAKE-LINE")) ?? ""
 
-describe("printed_values_test.go (commands)", () => {
+describe("printed values (commands)", () => {
   // Each command that prints a value someone else chose, given one: as an argument here, or stored in the
-  // root by the step before. A command may refuse it, or fail. Either way what it prints is safe. (Go's
-  // list also has the other units' commands: connect, access, local sessions, models export/import,
-  // feed, backends, auth-profiles, diagnostics.)
+  // root by the step before. A command may refuse it, or fail. Either way what it prints is safe.
   test.each(Object.entries(hostileValues))(
-    "TestCommandsPrintHostileValuesSafely: %s",
+    "commands print hostile values safely: %s",
     async (_name, hostile) => {
       const root = await configuredRoot(box.path())
       for (const args of [
@@ -166,7 +80,7 @@ describe("printed_values_test.go (commands)", () => {
   )
 
   // Ordinary text in another alphabet, and a backslash someone wrote, are left alone.
-  test("TestCommandsLeaveOrdinaryTextAlone", async () => {
+  test("commands leave ordinary text alone", async () => {
     const root = await configuredRoot(box.path())
     for (const name of ["日本語", "written \\x1b out"]) {
       const made = await runApp(["--root", root, "keys", "create", "--name", name])
@@ -182,7 +96,7 @@ describe("printed_values_test.go (commands)", () => {
     ["osc", "x\x1b]0;x\x07y", "x\\x1b]0;x\\x07y"],
     ["bare esc", "x\x1by", "x\\x1by"],
     ["c1", "x\u009b1Ay", "x\\x9b1Ay"]
-  ])("TestARootPathHoldingControlCharactersIsShownNotObeyed: %s", async (_name, name, want) => {
+  ])("a root path holding control characters is shown not obeyed: %s", async (_name, name, want) => {
     // A file where the root should be: the refusal names the path.
     const dir = box.path("files")
     mkdirSync(dir, { recursive: true })

@@ -1,14 +1,11 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** A refused reservation and the figures behind it (internal/memory/controller.go AdmissionError). */
+/** A refused reservation and the figures behind it. */
 import { Data } from "effect"
-import { goFixed1 } from "../obs/read.ts"
+import { fixed1 } from "../obs/read.ts"
 import { GIB } from "./estimate.ts"
 
-/**
- * TS's RuntimeMemoryAdmissionError diagnostics. Byte figures of -1 are "unavailable" (the GPU
- * working set is not sampled).
- */
+/** Byte figures of -1 are unavailable. */
 export interface AdmissionDiagnostics {
   /** the sample, crediting releasing runtimes */
   readonly measuredAvailable: number
@@ -52,7 +49,7 @@ export interface AdmissionFields {
   readonly nvidiaPresent: boolean
 }
 
-const gib = (b: number) => goFixed1(b / GIB)
+const gib = (b: number) => fixed1(b / GIB)
 
 /** A rejected reservation. */
 export class AdmissionError extends Data.TaggedError("AdmissionError")<AdmissionFields> {
@@ -63,7 +60,7 @@ export class AdmissionError extends Data.TaggedError("AdmissionError")<Admission
     return `insufficient memory (${this.reason}): needs ${gib(this.requestedBytes)} GiB, ${gib(this.availableBytes - this.reserveBytes - this.pendingBytes)} GiB available above the ${gib(this.reserveBytes)} GiB reserve`
   }
 
-  /** Go's json.Marshal of the error: its exported fields, without nvidiaPresent. */
+  /** The wire form of the error, without nvidiaPresent. */
   override toJSON(): Record<string, unknown> {
     const g = this.diagnostics
     return {
@@ -114,10 +111,7 @@ export const admissionError = (f: Partial<AdmissionFields>): AdmissionError =>
     ...f
   })
 
-/**
- * The runtime.memory-admission-rejected attributes, in TS order (memoryAdmissionRejectedAttributes),
- * as key, value pairs.
- */
+/** The runtime.memory-admission-rejected attributes, in order. */
 export const admissionAttributes = (e: AdmissionError, now = Date.now()): Array<readonly [string, string | number]> => {
   const attrs: Array<readonly [string, string | number]> = [
     ["reason", e.reason],

@@ -1,20 +1,18 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * `api_keys` rows (internal/store/keys.go). The raw key (`lb_` + 32 base64url characters) is never
- * stored; keyHash is its sha256 hex.
- */
+/** `api_keys` rows. The raw key (`lb_` + 32 base64url characters) is never stored, only its sha256. */
 import { Effect } from "effect"
 import type { SqlClient } from "effect/sql"
 import { createHash, randomBytes, randomUUID } from "node:crypto"
-import { marshal, parseRFC3339 } from "../lease/record.ts"
+import { parseRFC3339 } from "../shared/time.ts"
+import { errorText } from "../shared/errors.ts"
 import { KeyNotFoundError, StoreError } from "./errors.ts"
-import { now } from "./goschema.ts"
+import { now } from "./settings.ts"
 import { KEY_LOOKUP, KEY_ROW_COLUMNS } from "./keyQuery.ts"
 
 type Sql = SqlClient.SqlClient
 
-/** An `api_keys` row. Fields are mutable, as Go's methods change the record they return. */
+/** An `api_keys` row. */
 export interface APIKey {
   id: string
   name: string
@@ -37,7 +35,6 @@ export const keyActive = (k: APIKey, nowMs: number = Date.now()): boolean => {
   return t !== undefined && t > nowMs
 }
 
-/** A random version 4 UUID. */
 export const uuid = (): string => randomUUID()
 
 /** `lb_` + base64url(24 random bytes); the prefix is the first eight characters after `lb_`. */
@@ -63,8 +60,7 @@ const scanAPIKey = (r: KeyRow): Effect.Effect<APIKey, StoreError> =>
   Effect.try({
     try: () => {
       const scopes: unknown = JSON.parse(r.scopes)
-      // As json.Unmarshal into []string: null is no list, and a null element is "".
-      if (scopes !== null && (!Array.isArray(scopes) || !scopes.every((s) => s === null || typeof s === "string"))) {
+      if (!Array.isArray(scopes) || !scopes.every((s) => typeof s === "string")) {
         throw new Error("not a list of strings")
       }
       return {
@@ -72,18 +68,14 @@ const scanAPIKey = (r: KeyRow): Effect.Effect<APIKey, StoreError> =>
         name: r.name,
         prefix: r.prefix,
         keyHash: r.key_hash,
-        scopes: scopes === null ? [] : scopes.map((s: string | null) => s ?? ""),
+        scopes,
         createdAt: r.created_at,
         lastRotatedAt: r.last_rotated_at,
         expiresAt: r.expires_at ?? undefined,
         revokedAt: r.revoked_at ?? undefined
       }
     },
-    catch: (cause) =>
-      new StoreError({
-        message: `api key ${r.id}: invalid scopes: ${cause instanceof Error ? cause.message : String(cause)}`,
-        cause
-      })
+    catch: (cause) => new StoreError({ message: `api key ${r.id}: invalid scopes: ${errorText(cause)}`, cause })
   })
 
 /** Every key, oldest first. */
@@ -112,7 +104,7 @@ export const resolveAPIKey = Effect.fn("store.resolveAPIKey")(function* (sql: Sq
 
 const DAY_MS = 24 * 60 * 60 * 1000
 
-/** CreateAPIKeyExpiring: inserts a key expiring in expiresDays (0 = never); the record and the raw secret, shown once. */
+/** Inserts a key expiring in expiresDays (0 = never). The raw secret is returned once. */
 export const createAPIKey = Effect.fn("store.createAPIKey")(function* (
   sql: Sql,
   name: string,
@@ -137,7 +129,7 @@ export const createAPIKey = Effect.fn("store.createAPIKey")(function* (
     revokedAt: undefined
   }
   yield* sql`INSERT INTO api_keys (id, name, prefix, key_hash, scopes, created_at, last_rotated_at, expires_at, revoked_at)
-		VALUES (${k.id}, ${k.name}, ${k.prefix}, ${k.keyHash}, ${marshal(scopes)}, ${k.createdAt}, ${k.lastRotatedAt}, ${k.expiresAt ?? null}, NULL)`
+		VALUES (${k.id}, ${k.name}, ${k.prefix}, ${k.keyHash}, ${JSON.stringify(scopes)}, ${k.createdAt}, ${k.lastRotatedAt}, ${k.expiresAt ?? null}, NULL)`
   return { key: k, raw }
 })
 
@@ -175,7 +167,7 @@ export const setAPIKeyScopes = Effect.fn("store.setAPIKeyScopes")(function* (
   scopes: ReadonlyArray<string>
 ) {
   const k = yield* apiKeyById(sql, id)
-  yield* sql`UPDATE api_keys SET scopes = ${marshal(scopes)} WHERE id = ${id}`
+  yield* sql`UPDATE api_keys SET scopes = ${JSON.stringify(scopes)} WHERE id = ${id}`
   k.scopes = [...scopes]
   return k
 })

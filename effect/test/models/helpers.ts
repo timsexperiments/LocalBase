@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** Shared by the models tests: temporary directories and GGUF headers (internal/testutil.GGUF). */
+/** Shared by the models tests: temporary directories and GGUF headers. */
 import { afterAll } from "bun:test"
 import * as fs from "node:fs"
 import { tmpdir } from "node:os"
@@ -20,7 +20,7 @@ export const tempDir = (): string => {
   return d
 }
 
-/** A GGUF value as Go's testutil.GGUF writes it: string, bool, int (uint32) or uint64. */
+/** A GGUF value: string, bool, int (uint32) or uint64. */
 export type KV = string | boolean | number | { readonly u64: number | bigint }
 
 /** Writes a GGUF v3 header holding kv (keys sorted), padded with zeros to size bytes. */
@@ -40,7 +40,7 @@ export const writeGGUF = (path: string, kv: Readonly<Record<string, KV>>, size: 
   fs.writeFileSync(path, b)
 }
 
-/** A ZIP of stored entries, each holding "bytes", as Go's zip.Writer writes one. */
+/** A ZIP of stored entries, each holding "bytes". */
 export const zipOf = (...names: ReadonlyArray<string>): Uint8Array => {
   const parts: Array<Uint8Array> = []
   const central: Array<Uint8Array> = []

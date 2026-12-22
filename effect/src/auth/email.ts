@@ -1,20 +1,20 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * Email delivery (internal/auth/email.go, email-delivery.ts): `<root>/email-delivery.json`, and a
- * plain-text message over SMTP the way Go's net/smtp sends one (EHLO, STARTTLS or implicit TLS, AUTH
- * PLAIN, MAIL, RCPT, DATA, QUIT).
+ * Email delivery: `<root>/email-delivery.json`, and a plain-text message over SMTP (EHLO, STARTTLS or implicit
+ * TLS, AUTH PLAIN, MAIL, RCPT, DATA, QUIT).
  */
 import { Data, Effect } from "effect"
 import { randomBytes } from "node:crypto"
 import * as net from "node:net"
 import { join } from "node:path"
 import * as tls from "node:tls"
-import { marshal } from "../lease/record.ts"
+import { marshal } from "../shared/json.ts"
 import { AccessLoadError, readConfigFile, removeFile, writePrivate } from "./access.ts"
-import { decodeFields, decodeFirst, isObject, str } from "./godecode.ts"
+import { decodeFields, str } from "./decode.ts"
 import { validEmail } from "./policy.ts"
 import { byteLen } from "./web.ts"
+import { isObject } from "../shared/guards.ts"
 
 /** SMTP authentication. */
 export interface EmailAuth {
@@ -34,7 +34,7 @@ export interface EmailConfig {
   from: string
 }
 
-/** The TS schema rules: why a configuration is invalid, or undefined. */
+/** Why a configuration is invalid, or undefined. */
 export const validateEmail = (c: EmailConfig): string | undefined => {
   const a = c.authentication
   if (c.host === "" || byteLen(c.host) > 253 || c.host.trim() !== c.host || /[ \t\n]/.test(c.host)) {
@@ -53,7 +53,7 @@ export const validateEmail = (c: EmailConfig): string | undefined => {
   return undefined
 }
 
-/** The configuration without credentials, its keys in the order Go writes a map's. */
+/** The configuration without credentials. */
 export const emailSummary = (c: EmailConfig): Record<string, unknown> => ({
   authentication: c.authentication.kind,
   from: c.from,
@@ -72,10 +72,10 @@ export const emailValue = (c: EmailConfig): unknown => {
 
 export const emailJSON = (c: EmailConfig): string => marshal(emailValue(c))
 
-/** Parses email-delivery.json's text; undefined where Go's decoder fails. */
+/** Parses email-delivery.json's text; undefined if it can't be read. */
 export const parseEmail = (text: string): EmailConfig | undefined => {
   try {
-    const v: unknown = decodeFirst(text)
+    const v: unknown = JSON.parse(text)
     if (!isObject(v) && v !== null) return undefined
     return decodeEmail(v)
   } catch {
@@ -83,7 +83,7 @@ export const parseEmail = (text: string): EmailConfig | undefined => {
   }
 }
 
-/** Reads a parsed configuration as Go decodes the struct (unknown fields refused); throws DecodeError where Go fails. */
+/** Reads a parsed configuration, unknown fields refused; throws DecodeError. */
 export const decodeEmail = (v: unknown): EmailConfig => {
   const f = decodeFields(v, {
     host: "string",
@@ -147,10 +147,10 @@ export class InvalidMessageError extends Data.TaggedError("InvalidMessageError")
   }
 }
 
-/** A server's answer that wasn't the one expected, as Go's textproto.Error prints it: "550 text". */
+/** A server's answer that wasn't the one expected: "550 text". */
 class SmtpReply extends Error {}
 
-/** Go's categorize, for the errors Node and the server give. */
+/** The category of an error from Node or the server. */
 export const categorize = (err: unknown): DeliveryError => {
   if (err instanceof DeliveryError) return err
   const code = typeof err === "object" && err !== null && "code" in err ? String(err.code) : ""
@@ -361,9 +361,8 @@ class Conversation {
 }
 
 /**
- * The TLS options for host: Go's tls.Config{ServerName: c.Host}. Bun refuses an IP address as
- * servername, so an IP host goes as host only; the certificate is then checked against its IP SANs,
- * as Go does.
+ * The TLS options for host. Bun refuses an IP address as servername, so an IP host goes as host only; the
+ * certificate is then checked against its IP SANs.
  */
 const tlsTarget = (host: string): { host: string; servername?: string } =>
   net.isIP(host) === 0 ? { host, servername: host } : { host }
@@ -399,7 +398,7 @@ const startTLS = (socket: net.Socket, host: string): Promise<tls.TLSSocket> =>
     secure.once("error", reject)
   })
 
-/** How long a whole SMTP session may take once connected (Go's conn.SetDeadline); tests shorten it. */
+/** How long a whole SMTP session may take once connected; tests shorten it. */
 export const smtpTiming = { deadlineMs: 30_000 }
 
 const send = async (c: EmailConfig, to: string, data: string): Promise<void> => {
@@ -410,9 +409,9 @@ const send = async (c: EmailConfig, to: string, data: string): Promise<void> => 
     throw categorize(e)
   }
   const talk = new Conversation(socket)
-  // Without it, a server that stops answering holds the sign-in that's waiting for this. Like Go's
-  // conn.SetDeadline it fails the conversation's next read; it destroys the socket the conversation
-  // is on now (the TLS one after STARTTLS), whose 'error' listener turns it into a timeout.
+  // Without it, a server that stops answering holds the sign-in that's waiting for this. It destroys the
+  // socket the conversation is on now (the TLS one after STARTTLS), whose 'error' listener turns it into a
+  // timeout.
   const deadline = setTimeout(
     () => talk.socket.destroy(Object.assign(new Error("i/o timeout"), { code: "ETIMEDOUT" })),
     smtpTiming.deadlineMs

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
  * Checking everything a backup holds, with the validators the gateway uses, and writing the staged
- * database's fixes. It is the staged copy, and nothing else is touched (internal/backup/restore_validate.go).
+ * database's fixes. It is the staged copy, and nothing else is touched.
  */
 import { Effect } from "effect"
 import type { SqlClient } from "effect/sql"
@@ -16,17 +16,18 @@ import { loadPolicy } from "../auth/policyStore.ts"
 import * as backends from "../backends/backends.ts"
 import type { Catalog } from "../catalog/catalog.ts"
 import { loadRoot as loadCatalogRoot } from "../catalog/feed.ts"
-import { keepFormerSelections, validateModels } from "../conf/conf.ts"
-import * as J from "../models/gojson.ts"
+import { validateModels } from "../conf/conf.ts"
+import * as J from "../models/json.ts"
+import { compareBytes } from "../shared/order.ts"
 import { modelCodec, validate as validateModel } from "../models/model.ts"
 import { backendHost } from "../runtime/plan.ts"
 import * as Store from "../store/store.ts"
 import { path as voicePath } from "../voices/voices.ts"
-import { count, exec, rows, tableExists, text } from "./db.ts"
+import { count, exec, rows, text } from "./db.ts"
 import { BackupError, failure, messageOf, Refused, refuse } from "./errors.ts"
 import { compareGrants, GRANTS_CHANGED_CAUTION, GRANTS_UNKNOWN_CAUTION, liveGrants, readGrants } from "./grants.ts"
 import { bindingsOf, checkBindingRows, unboundNote } from "./issuers.ts"
-import { backendProblem, describe, FORMER_LOG } from "./layout.ts"
+import { backendProblem, describe } from "./layout.ts"
 import type { Manifest } from "./manifest.ts"
 import { OWN_SETTINGS, backupOwnSettings, liveOwnSettings, ownSettingsReport } from "./ownSettings.ts"
 import { putBack } from "./putback.ts"
@@ -37,8 +38,6 @@ import type { TargetState } from "./restoreTarget.ts"
 import { dropRows, readSecrets } from "./secrets.ts"
 import { liveSignIn, readSignIn, signInReport, type SignInValues } from "./signin.ts"
 import { emptyReport, manifestToShow, type ModelSource, type Program, type Report, type Setting } from "./report.ts"
-
-const FORMER_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
 
 /**
  * validate checks everything else, with the validators the gateway uses, and writes the staged database's
@@ -221,7 +220,7 @@ const checkBackends = (dir: string) =>
   Effect.gen(function* () {
     let names: Array<string>
     try {
-      names = fs.readdirSync(backends.dir(dir)).sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)))
+      names = fs.readdirSync(backends.dir(dir)).sort(compareBytes)
     } catch (e) {
       if (errnoOf(e) === "ENOENT") return []
       return yield* failure(messageOf(e), e)
@@ -249,19 +248,6 @@ const checkBackends = (dir: string) =>
  */
 const checkCatalog = (dir: string, cfg: Store.Config | undefined) =>
   Effect.gen(function* () {
-    let former: string | undefined
-    try {
-      former = fs.readFileSync(join(dir, ...FORMER_LOG.split("/")), "utf8")
-    } catch (e) {
-      if (errnoOf(e) !== "ENOENT") return yield* failure(messageOf(e), e)
-    }
-    if (former !== undefined) {
-      for (const line of former.split("\n")) {
-        const id = line.trim()
-        if (id !== "" && !FORMER_ID.test(id))
-          return yield* refuse("%s in this backup is not a list of ids.", FORMER_LOG)
-      }
-    }
     const cat: Catalog = yield* loadCatalogRoot(dir).pipe(
       Effect.mapError((e) => refuse("The catalog in this backup is not valid: %v", e))
     )
@@ -272,7 +258,6 @@ const checkCatalog = (dir: string, cfg: Store.Config | undefined) =>
       }
     }
     if (cfg === undefined) return cat
-    yield* keepFormerSelections(dir, cfg, cat)
     const issues = validateModels(cfg, cat, false)
     const first = issues[0]
     if (first !== undefined) {
@@ -298,7 +283,7 @@ const checkVoices = (dir: string, sql: SqlClient.SqlClient) =>
     }
   })
 
-/** filepath.IsLocal, for a name with no separators in it. */
+/** Whether a name stays inside its directory, for a name with no separators in it. */
 const isLocal = (name: string): boolean =>
   name !== "" && !name.startsWith("/") && posix.normalize(name) !== ".." && !posix.normalize(name).startsWith("../")
 
@@ -349,7 +334,6 @@ const fillCounts = (sql: SqlClient.SqlClient, rep: Report) =>
       else if (Store.keyActive(k, now)) rep.keys.active++
       else rep.keys.expired++
     }
-    if (!(yield* tableExists(sql, "auth_users"))) return
     rep.users = yield* count(sql, `SELECT COUNT(*) FROM auth_users`)
   })
 
@@ -362,10 +346,9 @@ export const reach = (host: string): string => {
 /** exposureSettings are stored settings that change who can reach this root, or where it reaches. */
 const exposureSettings = (sql: SqlClient.SqlClient) =>
   Effect.gen(function* () {
-    if (!(yield* tableExists(sql, "go_settings"))) return [] as Array<Setting>
     const r = yield* rows(
       sql,
-      `SELECT key, value FROM go_settings WHERE key LIKE 'imports.%' OR key LIKE 'gateway.%' ORDER BY key`
+      `SELECT key, value FROM settings WHERE key LIKE 'imports.%' OR key LIKE 'gateway.%' ORDER BY key`
     )
     return r.map((x): Setting => ({ name: text(x[0]), value: text(x[1]) }))
   })

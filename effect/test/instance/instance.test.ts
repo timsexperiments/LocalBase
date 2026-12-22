@@ -1,6 +1,5 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** internal/instance: instance_test.go. */
 import { expect, test } from "bun:test"
 import { Duration, Effect } from "effect"
 import { join } from "node:path"
@@ -61,7 +60,7 @@ const decoded = (a: Answer) => a.decode()
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
 // A gateway that proves it is the root's gets a client, and every call carries the instance token.
-test("TestDialAProvenGateway", async () => {
+test("dial a proven gateway", async () => {
   const { root, seen } = await ownedRoot(true, () => Response.json({ ok: true }))
   const d = await ok(dial(root))
   expect(d.state).toBe("active")
@@ -74,7 +73,7 @@ test("TestDialAProvenGateway", async () => {
 
 // A gateway that doesn't prove it is the root's gets no client and no call: only the identity
 // check reaches it.
-test("TestDialRefusesAnUnprovenGateway", async () => {
+test("dial refuses an unproven gateway", async () => {
   const { root, seen } = await ownedRoot(false, () => new Response())
   const d = await ok(dial(root))
   expect(d.client).toBeUndefined()
@@ -84,25 +83,24 @@ test("TestDialRefusesAnUnprovenGateway", async () => {
 })
 
 // With no owner record, there is no gateway to dial.
-test("TestDialWithNoGateway", async () => {
+test("dial with no gateway", async () => {
   const d = await ok(dial(await newRoot()))
   expect([d.client, d.state]).toEqual([undefined, "missing"])
 })
 
 // A query value is encoded, so one with &, a space or a control byte can't change the URL.
-test("TestAQueryValueCannotChangeTheURL", async () => {
+test("a query value cannot change the URL", async () => {
   const { root, seen } = await ownedRoot(true, () => Response.json({}))
   const c = await client(root)
   const id = "a b&model=other\x01"
   expect(await failure(c.get("/_localbase/placement-state", { model: [id] }))).toBeUndefined()
   expect(seen.length).toBe(1)
   expect(seen[0]?.query.getAll("model")).toEqual([id])
-  // url.Values.Encode, as Go writes it.
-  expect(encodeQuery({ z: ["1"], a: ["x y", "~*"] })).toBe("a=x+y&a=~%2A&z=1")
+  expect(encodeQuery({ z: ["1"], a: ["x y", "&="] })).toBe("a=x+y&a=%26%3D&z=1")
 })
 
 // post sends its value as a JSON body.
-test("TestPostSendsJSON", async () => {
+test("post sends JSON", async () => {
   const { root, seen } = await ownedRoot(true, () => Response.json({}, { status: 202 }))
   const c = await client(root)
   const a = await ok(c.post("/_localbase/model-management", { action: "cancel", modelId: "m" }))
@@ -113,7 +111,7 @@ test("TestPostSendsJSON", async () => {
 })
 
 // An answer larger than MAX_ANSWER is refused rather than read whole.
-test("TestAnAnswerPastTheLimitIsRefused", async () => {
+test("an answer past the limit is refused", async () => {
   const { root } = await ownedRoot(true, () => new Response("x".repeat(MAX_ANSWER + 1)))
   expect(await failure((await client(root)).get("/big"))).toBeInstanceOf(AnswerTooLargeError)
   const { root: r2 } = await ownedRoot(true, () => new Response("x".repeat(MAX_ANSWER)))
@@ -121,7 +119,7 @@ test("TestAnAnswerPastTheLimitIsRefused", async () => {
 })
 
 // A call keeps to its limit: its own, or one the caller puts around it.
-test("TestACallKeepsToItsDeadline", async () => {
+test("a call keeps to its deadline", async () => {
   const slow = (req: Request) =>
     new Promise<Response>((resolve) => {
       const t = setTimeout(() => resolve(new Response()), 5000)
@@ -140,8 +138,8 @@ test("TestACallKeepsToItsDeadline", async () => {
   expect(Date.now() - start).toBeLessThan(2000)
 })
 
-// A deadline gives Go's texts: *url.Error's before the answer came, the reading error's after.
-test("a call's deadline reads as Go's error", async () => {
+// A deadline says whether it passed before the answer came or while it was read.
+test("a passed deadline says where it was", async () => {
   const { root } = await ownedRoot(true, (req) => {
     if (new URL(req.url).pathname === "/head") {
       return new Response(new ReadableStream({ start: (ctl) => ctl.enqueue(new TextEncoder().encode("{")) }))
@@ -156,16 +154,16 @@ test("a call's deadline reads as Go's error", async () => {
   })
   const c = await client(root)
   expect(errorText(await failure(c.get("/slow", { a: ["b"] }, { timeoutMs: 100 })))).toBe(
-    `Get "${c.base}/slow?a=b": context deadline exceeded`
+    `GET "${c.base}/slow?a=b": timed out`
   )
   expect(errorText(await failure(c.post("/head", {}, { timeoutMs: 300 })))).toBe(
-    "instance: reading the gateway's answer: context deadline exceeded"
+    "instance: reading the gateway's answer: timed out"
   )
 })
 
 // A redirect isn't followed: the caller gets the 3xx as it came, and where it points never sees the
 // instance token.
-test("TestARedirectIsNotFollowed", async () => {
+test("a redirect is not followed", async () => {
   const elsewhere: Array<string> = []
   const other = Bun.serve({
     port: 0,
@@ -189,7 +187,7 @@ test("TestARedirectIsNotFollowed", async () => {
 // the identity check before them. They run in a process of their own (test/service/probe.ts) with
 // HTTP_PROXY set from the start; the "proxy" forwards what it gets, and records it.
 const host = nonLoopbackIPv4()
-test.skipIf(host === "")("TestACallDoesNotGoThroughAProxy", async () => {
+test.skipIf(host === "")("a call does not go through a proxy", async () => {
   const { root } = await ownedRootAt(host, (req) => {
     const u = new URL(req.url)
     if (u.pathname === "/_localbase/instance") {
@@ -206,7 +204,7 @@ test.skipIf(host === "")("TestACallDoesNotGoThroughAProxy", async () => {
     stderr: "pipe"
   })
   const out = await new Response(child.stdout).text()
-  expect(await child.exited).toBe(0)
+  expect([await child.exited, await new Response(child.stderr).text()]).toEqual([0, ""])
   expect(out).toContain('"called":200')
   expect(proxy.seen).toEqual([])
 })

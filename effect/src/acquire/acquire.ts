@@ -2,8 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
  * Resolves and downloads model artifacts from Hugging Face, direct HTTP(S) URLs and local files into
- * staging, validates them, and publishes them (internal/acquire). Acquisition is independent of
- * whether any backend can run the result.
+ * staging, validates them, and publishes them, whether or not any backend can run the result.
  */
 export {
   ADDRESS_REFUSED_MESSAGE,
@@ -18,11 +17,9 @@ export {
   redirectPolicy
 } from "./client.ts"
 export {
-  type DownloadError,
   fetchPinned,
   fetchPlan,
   Fetched,
-  fileSha256,
   HashMismatchError,
   importPlan,
   NOTE_CANNOT_RESUME,

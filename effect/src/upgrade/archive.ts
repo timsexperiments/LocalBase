@@ -1,9 +1,8 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * Taking the binary out of a release archive (internal/upgrade/upgrade.go: extractTarGz, extractZip,
- * writeBinary): one exact plain name is ever taken, a path with a directory in it never matches, and
- * the entry must be a regular file. What is taken is bounded.
+ * Taking the binary out of a release archive: one exact plain name is ever taken, a path with a
+ * directory in it never matches, and the entry must be a regular file. What is taken is bounded.
  *
  * Neither reader holds an archive in memory: the tar is read as a gunzip stream, the zip by its
  * central directory and then the one entry's bytes.
@@ -14,21 +13,14 @@ import { Readable } from "node:stream"
 import * as zlib from "node:zlib"
 import { pathError } from "../gguf/gguf.ts"
 
-/**
- * Why an archive gave no binary: Go's words. This module is Promise code (prepare runs it under
- * Effect.tryPromise), so it is thrown here and becomes an UpgradeError there.
- */
+/** Why an archive gave no binary. Thrown, and turned into an UpgradeError by prepare. */
 export class ArchiveError extends Data.TaggedError("ArchiveError")<{ readonly message: string }> {}
 
 const archiveError = (message: string): ArchiveError => new ArchiveError({ message })
 
-/** io.ErrUnexpectedEOF, as Go's readers report a stream that stops short. */
 const UNEXPECTED_EOF = "unexpected EOF"
 
-/**
- * A stream error in Go's words where they are known: zlib's truncated input is Go's unexpected EOF.
- * Other zlib errors keep zlib's text (Go's flate words name byte offsets zlib does not report).
- */
+/** zlib reports truncated input as a buffer error. */
 const streamError = (e: unknown): Error => {
   if (e instanceof ArchiveError) return e
   const code = typeof e === "object" && e !== null && "code" in e ? String(e.code) : ""
@@ -44,23 +36,22 @@ async function* bytesOf(stream: AsyncIterable<unknown>): AsyncGenerator<Uint8Arr
   }
 }
 
-/** An entry's plain name, or "" for anything with a directory in it (Go's archiveName). */
+/** An entry's plain name, or "" for anything with a directory in it. */
 export const archiveName = (name: string): string => {
   const clean = name.startsWith("./") ? name.slice(2) : name
   if (clean === "" || clean.includes("/") || clean.includes("\\")) return ""
   return clean
 }
 
-/** A file operation's error as Go's *PathError reads ("open <path>: file exists"). */
+/** A file operation's error as "open <path>: file exists". */
 const fileError = (op: string, path: string, e: unknown): Error =>
-  // EEXIST (O_EXCL) is the one this adds to pathError's table.
   typeof e === "object" && e !== null && "code" in e && e.code === "EEXIST"
     ? new Error(`${op} ${path}: file exists`)
     : new Error(pathError(op, path, e).message)
 
 /**
- * Writes the binary from chunks, mode 0755, refusing more than limit bytes (Go's writeBinary). As in
- * Go, a close error counts only when the copy went well.
+ * Writes the binary from chunks, mode 0755, refusing more than limit bytes. A close error counts
+ * only when the copy went well.
  */
 const writeBinary = async (out: string, chunks: AsyncIterable<Uint8Array>, limit: number): Promise<void> => {
   let fd: number
@@ -170,13 +161,12 @@ const tarNumber = (b: Uint8Array): number => {
   if (b.length > 0 && ((b[0] ?? 0) & 0x80) !== 0) {
     let n = BigInt((b[0] ?? 0) & 0x7f)
     for (let i = 1; i < b.length; i++) n = (n << 8n) | BigInt(b[i] ?? 0)
-    if (n > BigInt(Number.MAX_SAFE_INTEGER))
-      throw archiveError("the archive could not be read: archive/tar: invalid tar header")
+    if (n > BigInt(Number.MAX_SAFE_INTEGER)) throw archiveError("the archive could not be read: invalid tar header")
     return Number(n)
   }
   const text = latin.decode(b).replace(/\0.*$/s, "").trim()
   if (text === "") return 0
-  if (!/^[0-7]+$/.test(text)) throw archiveError("the archive could not be read: archive/tar: invalid tar header")
+  if (!/^[0-7]+$/.test(text)) throw archiveError("the archive could not be read: invalid tar header")
   return parseInt(text, 8)
 }
 
@@ -201,8 +191,7 @@ const paxRecords = (b: Uint8Array): Map<string, string> => {
     const sp = text.indexOf(" ", i)
     if (sp < 0) break
     const len = parseInt(text.slice(i, sp), 10)
-    if (!Number.isFinite(len) || len <= 0)
-      throw archiveError("the archive could not be read: archive/tar: invalid tar header")
+    if (!Number.isFinite(len) || len <= 0) throw archiveError("the archive could not be read: invalid tar header")
     const rec = text.slice(sp + 1, i + len - 1)
     const eq = rec.indexOf("=")
     if (eq > 0) out.set(rec.slice(0, eq), rec.slice(eq + 1))
@@ -213,20 +202,19 @@ const paxRecords = (b: Uint8Array): Map<string, string> => {
 
 const padded = (n: number): number => Math.ceil(n / BLOCK) * BLOCK
 
-/** Takes the entry called name out of a .tar.gz into out (Go's extractTarGz). */
+/** Takes the entry called name out of a .tar.gz into out. */
 export const extractTarGz = async (archive: string, name: string, out: string, limit: number): Promise<void> => {
   const gunzip = fs.createReadStream(archive).pipe(zlib.createGunzip())
   const r = new ByteReader(bytesOf(gunzip))
   let longName: string | undefined
   let pax: Map<string, string> | undefined
-  // Go's tr.Next: every error up to the matched entry is "the archive could not be read". What
-  // writeBinary meets after that (the body's read, the file's open and write) comes back as it is.
+  // Errors up to the matched entry are "the archive could not be read"; later ones pass through.
   const next = async (): Promise<number> => {
     for (;;) {
       const h = await r.read(BLOCK)
       if (h.length === 0 || h.every((c) => c === 0)) throw archiveError(`the archive does not hold ${name}`)
       if (h.length < BLOCK) throw archiveError("the archive could not be read: unexpected EOF")
-      if (!checksumOK(h)) throw archiveError("the archive could not be read: archive/tar: invalid tar header")
+      if (!checksumOK(h)) throw archiveError("the archive could not be read: invalid tar header")
       let type = h[156] ?? 0
       let size = tarNumber(h.subarray(124, 136))
       let entry = cString(h.subarray(0, 100))
@@ -303,7 +291,7 @@ interface ZipEntry {
 const S_IFMT = 0xf000
 const S_IFREG = 0x8000
 
-/** Go's FileHeader.Mode().IsRegular() for an entry. */
+/** Whether the entry is a regular file, by the mode its creating system recorded. */
 const isRegular = (madeBy: number, external: number, name: string): boolean => {
   if (name.endsWith("/")) return false
   const creator = madeBy >> 8
@@ -370,7 +358,7 @@ const zipEntries = (fd: number): Array<ZipEntry> => {
   return out
 }
 
-/** Takes the entry called name out of a .zip into out (Go's extractZip). */
+/** Takes the entry called name out of a .zip into out. */
 export const extractZip = async (archive: string, name: string, out: string, limit: number): Promise<void> => {
   const fd = fs.openSync(archive, "r")
   let entry: ZipEntry | undefined
@@ -394,8 +382,7 @@ export const extractZip = async (archive: string, name: string, out: string, lim
   const body = entry.method === 8 ? raw.pipe(zlib.createInflateRaw()) : raw
   const e = entry
   const descriptorAt = start + e.compressed
-  // Go's checksumReader: more than the directory's size is not a zip, less is unexpected EOF, and
-  // the CRC is checked against a data descriptor's (which must agree with the directory's) or, with
+  // More than the directory's size is not a zip, less is unexpected EOF, and the CRC is checked against a data descriptor's (which must agree with the directory's) or, with
   // none, against the directory's when it is set.
   async function* checked(): AsyncGenerator<Uint8Array> {
     let crc = 0
@@ -424,10 +411,7 @@ export const extractZip = async (archive: string, name: string, out: string, lim
   }
 }
 
-/**
- * The CRC in the data descriptor at pos (Go's readDataDescriptor), with or without its signature, or
- * undefined when the archive ends first.
- */
+/** The data descriptor's CRC, with or without its signature; undefined when the archive ends first. */
 const readDescriptorCRC = (archive: string, pos: number): number | undefined => {
   const fd = fs.openSync(archive, "r")
   try {

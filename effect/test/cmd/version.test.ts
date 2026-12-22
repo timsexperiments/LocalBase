@@ -1,7 +1,5 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// cmd/localbase/version_test.go. Go builds the command with -ldflags -X; this builds it as
-// `bun run build` does, stamped with --define (src/version/version.ts, src/upgrade/testkey.ts).
 import { describe, expect, test } from "bun:test"
 import { mkdirSync, readFileSync } from "node:fs"
 import { join, resolve } from "node:path"
@@ -47,10 +45,10 @@ const runBin = (bin: string, ...args: Array<string>): string => {
   return p.stdout.toString().trim()
 }
 
-describe("version_test.go", () => {
+describe("version", () => {
   // The stamps a release uses reach every place a build says what it is, and bare --version stays the
   // number alone for scripts.
-  test("TestVersionStamping", () => {
+  test("version stamping", () => {
     const bin = build(box.path(), STAMPED)
     expect(runBin(bin, "--version")).toBe("9.8.7")
     expect(runBin(bin, "version")).toContain("9.8.7 (commit 0123456789ab, 2026-11-02T10:00:00Z, bun1.")
@@ -58,13 +56,13 @@ describe("version_test.go", () => {
     expect(env.data.version).toBe("9.8.7")
     expect(env.data.commit).toBe("0123456789abcdef")
     expect(env.data.date).toBe("2026-11-02T10:00:00Z")
-    expect(env.data.goVersion).toStartWith("bun1.")
-    expect(Object.keys(env.data)).toEqual(["version", "commit", "date", "goVersion"])
+    expect(env.data.runtime).toStartWith("bun1.")
+    expect(Object.keys(env.data)).toEqual(["version", "commit", "date", "runtime"])
   }, 120_000)
 
   // The same source and flags give the same bytes. The output's name is the same in both: on macOS the
   // binary's ad-hoc signature carries its file name.
-  test("TestBuildIsReproducible", () => {
+  test("build is reproducible", () => {
     const dir = box.path()
     const a = readFileSync(build(join(dir, "a"), STAMPED))
     const b = readFileSync(build(join(dir, "b"), STAMPED))
@@ -73,8 +71,8 @@ describe("version_test.go", () => {
   }, 120_000)
 
   // A build with the test signing key says so in `local-base version`; a build without it, as every
-  // release is, never does (DESIGN §33.5). A Bun build stands in for the tag with LOCALBASE_TEST_KEY.
-  test("TestOnlyATestKeyBuildSaysSoInVersion", () => {
+  // release is, never does. A Bun build stands in for the tag with LOCALBASE_TEST_KEY.
+  test("only a test key build says so in version", () => {
     const line = "Built with the test signing key: not for release."
     const dir = box.path()
     for (const [name, defines, want] of [

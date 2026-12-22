@@ -1,10 +1,9 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** `diagnostics` (cmd/localbase/diagnostics.go): a redacted diagnostics bundle. */
+/** `diagnostics`: a redacted diagnostics bundle. */
 import { Effect } from "effect"
 import { type Ctx, inputf } from "../cli/cli.ts"
 import { collect, outputPath, writeArchive } from "../diagnostics/diagnostics.ts"
-import { number as jsNumber } from "../jsjson/jsjson.ts"
 import { capabilityLabel } from "../meta/labels.ts"
 import * as root from "../root/root.ts"
 import { Manager } from "../service/manager.ts"
@@ -18,11 +17,11 @@ const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !
 const obj = (v: unknown): Obj => (isObj(v) ? v : {})
 const list = (v: unknown): ReadonlyArray<unknown> => (Array.isArray(v) ? v : [])
 
-/** Go's %v of a decoded JSON value. */
+/** A decoded JSON value as one line of text. */
 const v = (x: unknown): string => {
   if (x === undefined || x === null) return "<nil>"
   if (Array.isArray(x)) return "[" + x.map(v).join(" ") + "]"
-  if (typeof x === "number") return jsNumber(x)
+  if (typeof x === "number") return JSON.stringify(x)
   return String(x)
 }
 
@@ -64,7 +63,7 @@ export const printDiagnosticModels = (c: Ctx, data: Obj): void => {
     const o = obj(m)
     const id = v(o["id"])
     const mem = obj(o["memory"])
-    const gb = typeof mem["minimumGb"] === "number" ? jsNumber(mem["minimumGb"]) : "0"
+    const gb = typeof mem["minimumGb"] === "number" ? JSON.stringify(mem["minimumGb"]) : "0"
     c.info`Memory for ${id}: ${gb} GB (${v(mem["source"])}), ${v(mem["verdict"])}`
     const trust = o["trust"]
     if (trust !== "qualified") {

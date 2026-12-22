@@ -1,34 +1,28 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// cmd/localbase: forget_peaks_test.go, video_refusal_test.go, read_copies_test.go
 import { afterEach, describe, expect, test } from "bun:test"
 import { Effect } from "effect"
 import { closeSync, existsSync, mkdirSync, openSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { builtInCatalog } from "../../src/catalog/catalog.ts"
 import { VIDEO_MODEL_REFUSAL, videoRunsAnywhere } from "../../src/catalog/spec.ts"
-import { scopedStore } from "../../src/cmd/env.ts"
 import { videoCatalogLine } from "../../src/cmd/models.ts"
 import { ineligible } from "../../src/conf/conf.ts"
 import { canonical } from "../../src/root/canonical.ts"
 import { shellQuote } from "../../src/root/secure.ts"
-import * as Store from "../../src/store/store.ts"
 import { STAGE_LOCK_NAME, STAGE_PREFIX, stageParent, stageTag, tryLock } from "../../src/store/walFiles.ts"
-import { configuredRoot, runApp, sandbox, run } from "./harness.ts"
+import { configuredRoot, runApp, sandbox, run, onStore } from "./harness.ts"
 
 const box = sandbox()
 
-const withStore = <A, E>(db: string, f: (st: Store.Store) => Effect.Effect<A, E>) =>
-  run(Effect.scoped(Effect.flatMap(scopedStore(Store.open(db)), f)))
-
-describe("forget_peaks_test.go", () => {
+describe("forget peaks", () => {
   // The way out of a peak that over-refuses: it goes, for every backend and file of that model, and
   // no other model's.
-  test("TestForgetPeaksClearsOneModel", async () => {
+  test("forget peaks clears one model", async () => {
     const dir = await configuredRoot(box.path())
     const db = join(dir, "local-base.db")
     const record = (modelId: string, artifactSha256: string, launchShape: string) =>
-      withStore(db, (st) =>
+      onStore(db, (st) =>
         st.recordObservedPeak({ modelId, artifactSha256, launchShape, peakBytes: 2 ** 30, method: "footprint" })
       )
     await record("a-model", "sha1", "default")
@@ -39,9 +33,9 @@ describe("forget_peaks_test.go", () => {
     expect(r.code).toBe(0)
     expect(r.out).toContain("Forgot 3 memory peaks for a-model")
     for (const sha of ["sha1", "sha2"]) {
-      expect(await withStore(db, (st) => st.observedPeaks("a-model", sha))).toEqual([])
+      expect(await onStore(db, (st) => st.observedPeaks("a-model", sha))).toEqual([])
     }
-    expect((await withStore(db, (st) => st.observedPeaks("other", "sha1"))).length).toBe(1)
+    expect((await onStore(db, (st) => st.observedPeaks("other", "sha1"))).length).toBe(1)
     r = await runApp(["--root", dir, "models", "forget-peaks", "a-model"])
     expect(r.code).toBe(0)
     expect(r.out).toContain("No memory peaks")
@@ -51,9 +45,9 @@ describe("forget_peaks_test.go", () => {
   })
 })
 
-describe("video_refusal_test.go", () => {
+describe("video refusal", () => {
   // The catalog's note and the eligibility check follow each model's targets.
-  test("TestVideoCatalogLineAndIneligibleFollowTheTargets", () => {
+  test("video catalog line and ineligible follow the targets", () => {
     for (const s of builtInCatalog().all()) {
       if (s.videoRuntime === undefined) continue
       if (videoRunsAnywhere(s)) {
@@ -66,7 +60,7 @@ describe("video_refusal_test.go", () => {
   })
 })
 
-describe("read_copies_test.go", () => {
+describe("read copies", () => {
   /** The lock files held open, as a live reader holds its copy's; closed after each test. */
   const held: Array<number> = []
   afterEach(() => {
@@ -93,7 +87,7 @@ describe("read_copies_test.go", () => {
   }
   const leftCopy = (rootDir: string, name: string) => readCopy(rootDir, name, false)
 
-  test("TestDoctorNamesALeftReadCopyAndLeavesIt", async () => {
+  test("doctor names a left read copy and leaves it", async () => {
     const r = await configuredRoot(box.path())
     const left = await leftCopy(r, "left")
     const live = await readCopy(r, "held", true)
@@ -111,7 +105,7 @@ describe("read_copies_test.go", () => {
     expect(env.data.leftoverReadCopies).toEqual([{ path: left, bytes: 10 }])
   })
 
-  test("TestUninstallRemovesThisRootsLeftReadCopiesOnly", async () => {
+  test("uninstall removes this roots left read copies only", async () => {
     const r = await configuredRoot(box.path())
     const one = await leftCopy(r, "one")
     const two = await leftCopy(r, "two")
@@ -129,7 +123,7 @@ describe("read_copies_test.go", () => {
     expect(out.out).not.toContain(other)
   })
 
-  test("TestUninstallSaysOneCopyInTheSingular", async () => {
+  test("uninstall says one copy in the singular", async () => {
     const r = await configuredRoot(box.path())
     await leftCopy(r, "one")
     const out = await runApp(["--root", r, "--json", "uninstall", "--yes"])

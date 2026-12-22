@@ -1,12 +1,8 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * The resolved settings for one `serve`: command-line flags win over environment variables, which win
- * over the `config` row in `<root>/local-base.db` (Go: cmd/localbase/serve.go, internal/gatewayrun,
- * internal/conf/env.go).
- *
- * The database is opened as the store opens it (Store.layer): migrated, in write-ahead logging,
- * writable, so the gateway writes the same rows Go's does.
+ * The resolved settings for one `serve`: command-line flags win over environment variables, which win over the
+ * `config` row in `<root>/local-base.db`.
  */
 import { Config, Context, Effect, Layer, Option, Redacted, Result } from "effect"
 import { SqlClient } from "effect/sql"
@@ -18,7 +14,7 @@ import { loadConfig } from "../store/config.ts"
 import { NotConfiguredError } from "../store/errors.ts"
 import * as Store from "../store/store.ts"
 import { loadRoot } from "../catalog/feed.ts"
-import { DocumentError, InvalidError, keepFormerSelections, validateModels } from "./conf.ts"
+import { DocumentError, InvalidError, MIN_CONTEXT_TOKENS, validateModels } from "./conf.ts"
 import { applyEnv } from "./env.ts"
 
 export type AuthMode = "bearer" | "x-api-key" | "either"
@@ -40,8 +36,8 @@ export interface ServeFlags {
 }
 
 /**
- * OTLP export, resolved as Go resolves it (obs.ResolveOtel): the saved endpoint, headers and sample
- * percentage, overridden by the OTEL_* environment, with per-signal endpoints and headers.
+ * OTLP export: the saved endpoint, headers and sample percentage, overridden by the OTEL_* environment, with
+ * per-signal endpoints and headers.
  */
 export interface OtelSettings extends OtelConfig {
   /** `<base>/v1/metrics` when a base endpoint is set (the Effect build also exports metrics), else "". */
@@ -100,13 +96,8 @@ const pick = <A>(...candidates: ReadonlyArray<A | undefined>): A | undefined =>
   candidates.find((c): c is A => c !== undefined)
 
 /**
- * The settings for one `serve` from the saved config (Store.loadConfig), the LOCALBASE_* process
- * overrides (conf.applyEnv, as Go's gatewayrun applies them) and the flags.
- *
- * The row is checked first as Go's openEnv (cmd/localbase/env.go) checks it: the root's catalog is
- * loaded, loadConfig refuses what store.LoadConfig refuses (an empty active_llm_model among them), the
- * row must belong to this root, former catalog selections are kept, and its models must validate
- * against the catalog (validateModels without eligibility) or serve fails with Go's InvalidError.
+ * The settings for one `serve` from the saved config, the LOCALBASE_* process overrides and the flags. The row
+ * must belong to this root and its models must validate against the root's catalog.
  */
 export const resolveSettings = Effect.fn("GatewayConfig.resolve")(function* (flags: ServeFlags, paths: RootPaths) {
   const env = yield* Env
@@ -119,7 +110,6 @@ export const resolveSettings = Effect.fn("GatewayConfig.resolve")(function* (fla
       issues: [{ path: "root", message: `root is "${cfg.root}" but this database was opened for "${paths.root}"` }]
     })
   }
-  yield* keepFormerSelections(paths.root, cfg, cat)
   const issues = validateModels(cfg, cat, false)
   if (issues.length > 0) return yield* new InvalidError({ root: paths.root, issues })
   yield* applyEnv(cfg)
@@ -162,19 +152,18 @@ export const resolveSettings = Effect.fn("GatewayConfig.resolve")(function* (fla
   const invalid = [
     range("--port", settings.port, 1, 65535),
     range("--llm-port", settings.llmPort, 1, 65535),
-    range("--ctx-size", settings.ctxSize, 2048, Number.MAX_SAFE_INTEGER),
+    range("--ctx-size", settings.ctxSize, MIN_CONTEXT_TOKENS, Number.MAX_SAFE_INTEGER),
     range("--inference-queue-capacity", settings.queue.capacity, 1, 10_000),
     range("--inference-queue-timeout-ms", settings.queue.timeoutMs, 1, 3_600_000)
   ].filter((m) => m !== undefined)
   if (invalid.length > 0) return yield* new DocumentError({ message: invalid.join("; ") })
-  // --no-auth on a host beyond loopback is refused by serve (netguard.noAuthHost), in Go's words.
+  // --no-auth on a host beyond loopback is refused by serve.
   return settings
 })
 
 /**
- * The store for `<root>/local-base.db` (Store.layer): opened, migrated and held as Go's store opens
- * it, with its SqlClient. A root without a database is refused rather than created: `serve` does not
- * yet write a first configuration as Go's does.
+ * The store for `<root>/local-base.db` with its SqlClient. A root without a database is refused rather than
+ * created.
  */
 export const databaseLayer = (paths: RootPaths) =>
   Layer.unwrap(

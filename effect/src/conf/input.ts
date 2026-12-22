@@ -1,12 +1,12 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * Merging what `configure` was given into the configuration (internal/conf/input.go).
+ * Merging what `configure` was given into the configuration.
  */
 import { Result } from "effect"
 import type { Catalog } from "../catalog/catalog.ts"
 import { isDecision, isEmbedding } from "../catalog/spec.ts"
-import { goTrimSpace, parseHeaders, validateEndpoint } from "../obs/otlpconfig.ts"
+import { trimWhitespace, parseHeaders, validateEndpoint } from "../obs/otlpconfig.ts"
 import { cloneConfig, type Config, KINDS } from "../store/config.ts"
 import { DocumentError, issueString, kindField, summary, validateModels } from "./conf.ts"
 import { emptyOverrides, type Overrides } from "./overrides.ts"
@@ -68,7 +68,7 @@ const intInput = (
   hi: number
 ): Result.Result<number | undefined, DocumentError> => {
   if (given === undefined) return Result.succeed(undefined)
-  const n = atoi(goTrimSpace(given))
+  const n = atoi(trimWhitespace(given))
   if (n === undefined) return Result.fail(new DocumentError({ message: `--${name} must be an integer` }))
   if (n < lo || n > hi) return Result.fail(new DocumentError({ message: `${name}: must be from ${lo} to ${hi}` }))
   return Result.succeed(n)
@@ -155,7 +155,7 @@ export const mergeInput = (
     } else if (ids.length === 1) {
       cfg.active["llm"] = ids[0] ?? ""
     } else if (ids.length >= 2) {
-      // activeLlmModel stays as it is: TS launches it at start after a rollback, without the fit fallback.
+      // activeLlmModel stays as it is: it is launched at start after a rollback, without the fit fallback.
       cfg.defaultLlms = [...ids]
     }
   }
@@ -218,7 +218,7 @@ export const mergeInput = (
   warnings.push(...secretOptionWarnings(input))
   const parallel = input.parallel ?? overrides.parallel ?? ""
   if (parallel !== "") {
-    const p = goTrimSpace(parallel).toLowerCase()
+    const p = trimWhitespace(parallel).toLowerCase()
     if (p !== "auto" && !["1", "2", "3", "4"].includes(p)) {
       return refuse(`Invalid parallel value: ${parallel}. Use 'auto' or an integer from 1 to 4.`)
     }
@@ -253,9 +253,8 @@ export const mergeInput = (
 }
 
 /**
- * The ids among ids that the built-in catalog has no kind model for, in order. The command line's ids
- * are checked against the built-in catalog only, before a root's own catalog loads (TS
- * assertCatalogModels).
+ * The ids among ids that the built-in catalog has no kind model for, in order. The command line's ids are
+ * checked against the built-in catalog only, before a root's own catalog loads.
  */
 export const notBuiltIn = (builtIn: Catalog, kind: string, ids: ReadonlyArray<string>): Array<string> =>
   ids.filter((id) => builtIn.byId(id)?.kind !== kind)

@@ -1,9 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * internal/auth/magic_flood_test.go, and the Browser parts of magic_issue_errors_test.go and
- * magic_link_reissue_test.go.
- */
+/** Magic links: flooding, issue errors and reissue. */
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
 import { registration } from "../../src/auth/access.ts"

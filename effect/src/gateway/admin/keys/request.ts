@@ -1,20 +1,11 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * The access management API's request body (internal/gateway/admin/keys/keys.go, parseAccessRequest):
- * read as Go reads it into its struct with DisallowUnknownFields, then checked against the per-action
- * TS schema: exactly the action's fields, each valid.
- */
-import {
-  type BrowserAccess,
-  decodeRegistration,
-  type Provider,
-  type Registration,
-  validateAccess
-} from "../../../auth/access.ts"
+/** The access management API's request body: exactly the chosen action's fields, each valid, and no others. */
+import type { AccessRequest } from "../../../auth/accessChange.ts"
+import { type BrowserAccess, decodeRegistration, type Provider, validateAccess } from "../../../auth/access.ts"
 import type { Identity } from "../../../auth/decision.ts"
-import { decodeEmail, type EmailConfig, validateEmail } from "../../../auth/email.ts"
-import { decodeFields, decodeFirst, DecodeError, isObject, str } from "../../../auth/godecode.ts"
+import { decodeEmail, validateEmail } from "../../../auth/email.ts"
+import { decodeFields, decodeFirst, DecodeError, str } from "../../../auth/decode.ts"
 import { validScopes } from "../../../auth/keys.ts"
 import {
   binding,
@@ -27,30 +18,10 @@ import {
 } from "../../../auth/policy.ts"
 import { validOrigin } from "../../../auth/urls.ts"
 import { byteLen } from "../../../auth/web.ts"
-import { tooDeep } from "../../httpx/gojson.ts"
+import { tooDeep } from "../../httpx/encode.ts"
+import { isObject } from "../../../shared/guards.ts"
 
-/** An access management request, as Go's accessRequest holds it. */
-export interface AccessRequest {
-  action: string
-  provider: Provider | undefined
-  registration: Registration | undefined
-  origin: string
-  /** undefined: absent or null (Go's nil slice). */
-  permissions: Array<string> | undefined
-  registrationId: string
-  config: EmailConfig | undefined
-  to: string
-  email: string
-  /** undefined: absent or null (Go's nil slice). */
-  roles: Array<string> | undefined
-  sendEmail: boolean
-  issuer: string
-  policy: Policy | undefined
-  expectedRevision: string | undefined
-  identity: Identity | undefined
-}
-
-/** What parseAccessRequest decided: a request, or a refusal that may be the policy lockout. */
+/** The outcome of parsing: a request, or a refusal that may be the policy lockout. */
 export type Parsed =
   { readonly ok: true; readonly request: AccessRequest } | { readonly ok: false; readonly lockedOut: boolean }
 
@@ -64,7 +35,7 @@ const list = (v: unknown, name: string): Array<unknown> => {
 
 const strings = (v: unknown): Array<string> => (Array.isArray(v) ? v.map((x) => (typeof x === "string" ? x : "")) : [])
 
-/** A provider, as Go decodes auth.Provider with DisallowUnknownFields. */
+/** A provider, with no unknown fields. */
 const decodeProvider = (v: unknown): Provider => {
   const p = decodeFields(v, { kind: "string", teamDomain: "string", audience: "string", registrations: "any" })
   return {
@@ -99,7 +70,7 @@ const decodeBinding = (v: unknown): Binding => {
   })
 }
 
-/** A policy, as Go decodes auth.Policy with DisallowUnknownFields. */
+/** A policy, with no unknown fields. */
 export const decodePolicy = (v: unknown): Policy => {
   const p = decodeFields(v, { roles: "any", bindings: "any", defaultRole: "string" })
   return {
@@ -114,7 +85,7 @@ const decodeIdentity = (v: unknown): Identity => {
   return { issuer: str(i, "issuer"), subject: str(i, "subject"), verifiedEmail: str(i, "verifiedEmail") }
 }
 
-/** httpx.StrictDecode into accessRequest: undefined where Go's Decode fails. */
+/** The request's fields, or undefined when the body doesn't decode strictly. */
 const strictDecode = (text: string): AccessRequest | undefined => {
   if (tooDeep(text)) return undefined
   try {
@@ -162,7 +133,6 @@ const strictDecode = (text: string): AccessRequest | undefined => {
 export const ACCESS_FIELDS: Readonly<Record<string, ReadonlyArray<string>>> = {
   "configure-cloudflare": ["provider", "origin", "permissions"],
   "upsert-oidc": ["registration", "origin", "permissions"],
-  "upsert-github": ["registration", "origin", "permissions"],
   "upsert-magic-link": ["registration", "origin", "permissions"],
   "remove-registration": ["registrationId"],
   disable: [],
@@ -183,19 +153,17 @@ const REVISION = /^[a-f0-9]{64}$/
 
 const REGISTRATION_KIND: Readonly<Record<string, string>> = {
   "upsert-oidc": "oidc",
-  "upsert-github": "github-oauth",
   "upsert-magic-link": "magic-link"
 }
 
 /**
- * parseAccessRequest: the request, or a refusal. lockedOut marks the one refusal the API explains: a
- * policy that is invalid only because nobody could manage access with it. The body has already been
- * read as valid JSON.
+ * The request, or a refusal. lockedOut marks the one refusal the API explains: a policy that is invalid
+ * only because nobody could manage access with it. The body has already been read as valid JSON.
  */
 export const parseAccessRequest = (text: string): Parsed => {
   const req = strictDecode(text)
   if (req === undefined) return refused
-  // json.Unmarshal into map[string]json.RawMessage: the members as written (the last of a duplicate).
+  // The members as written; the last of a duplicate wins.
   let raw: unknown
   try {
     raw = JSON.parse(text)
@@ -220,7 +188,6 @@ export const parseAccessRequest = (text: string): Parsed => {
   switch (req.action) {
     case "configure-cloudflare":
     case "upsert-oidc":
-    case "upsert-github":
     case "upsert-magic-link": {
       if (!validOrigin(req.origin) || !has("permissions")) return refused
       if (validScopes(req.permissions ?? []) === undefined) return refused

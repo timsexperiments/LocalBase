@@ -1,21 +1,18 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * The stable-diffusion.cpp video API (internal/video/sdclient.go, TS stable-diffusion-video-client.ts):
- * /sdcpp/v1/vid_gen and /sdcpp/v1/jobs/{id} on a numeric loopback address, with bounded responses
- * and checked container signatures.
- *
- * Requests go through node:http (localhttp's nodeRequest): Bun's fetch would send loopback traffic
- * to an HTTP_PROXY, which Go's client never does for 127.0.0.1 or ::1. Redirects are refused, as
- * Go's CheckRedirect refuses them.
+ * The stable-diffusion.cpp video API. Requests go through node:http, because Bun's fetch would send
+ * loopback traffic to an HTTP_PROXY. Redirects are refused.
  */
 import { Effect } from "effect"
 import { makeAgents, nodeRequest } from "../localhttp/nodeFetch.ts"
-import { marshalSorted } from "../obs/json.ts"
-import { goQuote } from "../termsafe/termsafe.ts"
-import * as GoJson from "../models/gojson.ts"
+import { marshalSorted } from "../shared/json.ts"
+import { quoted } from "../termsafe/termsafe.ts"
+import * as JsonCodec from "../models/json.ts"
 import { ClientError, invalidResponse, type VideoError, fromUnknown, videoError } from "./errors.ts"
 import type { BackendJob, Media } from "./jobs.ts"
+import { isObject } from "../shared/guards.ts"
+import { BodyTooLargeError, readBounded } from "../shared/body.ts"
 
 export const DEFAULT_MAX_RESPONSE_BYTES = 32 << 20
 export const DEFAULT_MAX_MEDIA_BYTES = 23 << 20
@@ -27,69 +24,34 @@ export type ClientFailure = ClientError | VideoError
 
 const agents = makeAgents()
 
-/**
- * http://127.0.0.1[:port][/] or http://[::1][:port][/], as Go's url.Parse and the checks of NewClient
- * accept them (an empty query or fragment marker included). The WHATWG parser is not used: it would
- * turn 127.1 or 0x7f.0.0.1 into 127.0.0.1, which Go refuses.
- */
+/** A loopback base URL, written literally: parsing would turn 127.1 or 0x7f.0.0.1 into 127.0.0.1. */
 const BASE = /^([A-Za-z][A-Za-z0-9+.-]*):\/\/(127\.0\.0\.1|\[::1\])(:[0-9]*)?\/?\??#?$/
 
-/** Go's url.Error text for a failed request: `Post "http://…": <err>`. */
+/** The message for a failed request. */
 const urlErrorText = (method: string, url: string, err: string) =>
-  `${method[0]}${method.slice(1).toLowerCase()} ${goQuote(url)}: ${err}`
+  `${method[0]}${method.slice(1).toLowerCase()} ${quoted(url)}: ${err}`
 
-/**
- * Go's x == float64(int64(x)) (and float64(int(x)) on 64-bit): an integer that int64 holds. At 2^63
- * and above the conversion is out of range (amd64 gives -2^63), so Go refuses those values.
- */
+/** Whether x is an integer that int64 holds. */
 const isInt64 = (x: number) => Number.isInteger(x) && x >= -(2 ** 63) && x < 2 ** 63
-
-/** Reads at most limit + 1 bytes of a body, then stops reading it. */
-const readBounded = async (body: ReadableStream<Uint8Array> | null, limit: number): Promise<Uint8Array> => {
-  if (body === null) return new Uint8Array()
-  const reader = body.getReader()
-  const chunks: Array<Uint8Array> = []
-  let n = 0
-  try {
-    while (n <= limit) {
-      const { done, value } = await reader.read()
-      if (done) break
-      chunks.push(value)
-      n += value.length
-    }
-  } finally {
-    if (n > limit) await reader.cancel().catch(() => {})
-    reader.releaseLock()
-  }
-  const out = new Uint8Array(Math.min(n, limit + 1))
-  let at = 0
-  for (const c of chunks) {
-    if (at >= out.length) break
-    const part = c.subarray(0, out.length - at)
-    out.set(part, at)
-    at += part.length
-  }
-  return out
-}
 
 interface Envelope {
   readonly id: string
   readonly kind: string
   readonly status: string
-  readonly result: GoJson.JValue
-  readonly created: GoJson.JValue
+  readonly result: JsonCodec.JValue
+  readonly created: JsonCodec.JValue
 }
 
-const envelopeCodec = GoJson.struct<Envelope>("envelope", "video.envelope", {
-  id: GoJson.field(GoJson.string),
-  kind: GoJson.field(GoJson.string),
-  status: GoJson.field(GoJson.string),
-  result: GoJson.field(GoJson.anyValue),
-  created: GoJson.field(GoJson.anyValue)
+const envelopeCodec = JsonCodec.struct<Envelope>("envelope", "video.envelope", {
+  id: JsonCodec.field(JsonCodec.string),
+  kind: JsonCodec.field(JsonCodec.string),
+  status: JsonCodec.field(JsonCodec.string),
+  result: JsonCodec.field(JsonCodec.anyValue),
+  created: JsonCodec.field(JsonCodec.anyValue)
 })
 
-/** A JSON number as Go's float64 holds it; undefined for anything else (or out of range). */
-const float = (v: GoJson.JValue | undefined): number | undefined => {
+/** A finite JSON number; undefined for anything else. */
+const float = (v: JsonCodec.JValue | undefined): number | undefined => {
   if (v === undefined || v.t !== "number") return undefined
   const n = Number(v.text)
   return Number.isFinite(n) ? n : undefined
@@ -125,9 +87,7 @@ export const containerSignature = (format: string, b: Uint8Array): boolean => {
 
 const MIME: Record<string, string> = { webm: "video/webm", webp: "image/webp", avi: "video/x-msvideo" }
 
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v)
-
-/** The sd-server request body (TS toBackendVideoInput). */
+/** The sd-server request body. */
 export const backendInput = (input: Readonly<Record<string, unknown>>): Record<string, unknown> => {
   const out: Record<string, unknown> = { prompt: input["prompt"] ?? null }
   const names: ReadonlyArray<readonly [string, string]> = [
@@ -141,7 +101,7 @@ export const backendInput = (input: Readonly<Record<string, unknown>>): Record<s
   ]
   for (const [from, to] of names) if (Object.hasOwn(input, from)) out[to] = input[from] ?? null
   const g = input["generation"]
-  if (isRecord(g)) {
+  if (isObject(g)) {
     out["sample_params"] = {
       sample_method: g["sampler"] ?? null,
       scheduler: g["scheduler"] ?? null,
@@ -154,13 +114,13 @@ export const backendInput = (input: Readonly<Record<string, unknown>>): Record<s
     case "speech": {
       const portrait = input["portrait"]
       const audio = input["audio"]
-      out["init_image"] = (isRecord(portrait) ? portrait["data"] : undefined) ?? null
-      out["audio"] = { format: "wav", data: (isRecord(audio) ? audio["data"] : undefined) ?? null }
+      out["init_image"] = (isObject(portrait) ? portrait["data"] : undefined) ?? null
+      out["audio"] = { format: "wav", data: (isObject(audio) ? audio["data"] : undefined) ?? null }
       break
     }
     case "image": {
       const image = input["image"]
-      out["init_image"] = (isRecord(image) ? image["data"] : undefined) ?? null
+      out["init_image"] = (isObject(image) ? image["data"] : undefined) ?? null
       break
     }
   }
@@ -231,7 +191,7 @@ export class Client {
           return { id: env.id, status: "completed", media: yield* self.media(env.result) }
       }
       return yield* invalidResponse()
-    }).pipe(Effect.withSpan("video.get"))
+    })
   }
 
   private job(method: string, url: string, body?: string): Effect.Effect<Envelope, ClientFailure> {
@@ -243,11 +203,9 @@ export class Client {
         try: (signal) => nodeRequest({ url: new URL(url), method, headers, body, signal, agents }),
         catch: (e) => fromUnknown(e)
       }).pipe(Effect.mapError((e) => videoError(urlErrorText(method, url, e.message), e.cause)))
-      const consumed = { done: false }
       return yield* Effect.gen(function* () {
         const status = res.status
-        // Go's http.Client returns a 3xx without a Location as it is; otherwise CheckRedirect fails and
-        // the url.Error carries the Location value, not the request URL.
+        // A 3xx without a Location is returned as it is; any other redirect is refused.
         const location = res.headers.get("location") ?? ""
         if ([301, 302, 303, 307, 308].includes(status) && location !== "") {
           return yield* videoError(urlErrorText(method, location, "redirect refused"))
@@ -268,13 +226,10 @@ export class Client {
         if (length !== null && /^[0-9]+$/.test(length.trim()) && Number(length.trim()) > self.maxResponse) {
           return yield* tooLarge
         }
-        const raw = yield* Effect.tryPromise({
-          try: () => readBounded(res.body, self.maxResponse),
-          catch: (e) => fromUnknown(e)
-        })
-        consumed.done = true
-        if (raw.length > self.maxResponse) return yield* tooLarge
-        const decoded = GoJson.unmarshal(raw, envelopeCodec)
+        const raw = yield* readBounded(res, self.maxResponse).pipe(
+          Effect.mapError((e) => (e instanceof BodyTooLargeError ? tooLarge : fromUnknown(e.cause)))
+        )
+        const decoded = JsonCodec.unmarshal(raw, envelopeCodec)
         const env = decoded.value
         const created = float(env.created)
         if (
@@ -298,19 +253,20 @@ export class Client {
         return yield* invalidResponse()
       }).pipe(
         Effect.ensuring(
+          // a body the reader took is already cancelled
           Effect.promise(async () => {
-            if (!consumed.done && res.body !== null) await res.body.cancel().catch(() => {})
+            if (res.body?.locked === false) await res.body.cancel().catch(() => {})
           })
         )
       )
     })
   }
 
-  private media(raw: GoJson.JValue): Effect.Effect<Media, ClientError> {
+  private media(raw: JsonCodec.JValue): Effect.Effect<Media, ClientError> {
     const self = this
     return Effect.gen(function* () {
       if (raw.t !== "object") return yield* invalidResponse()
-      const r = new Map<string, GoJson.JValue>()
+      const r = new Map<string, JsonCodec.JValue>()
       for (const [k, v] of raw.entries) {
         // a number out of float64's range is Unmarshal's error
         if (v.t === "number" && float(v) === undefined) return yield* invalidResponse()

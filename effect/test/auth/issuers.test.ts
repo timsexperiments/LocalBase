@@ -1,6 +1,5 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** internal/auth/issuers_test.go, all but the browser sign-in in TestNewProviderCannotClaimABoundAddress. */
 import { describe, expect, test } from "bun:test"
 import { type BrowserAccess, registration } from "../../src/auth/access.ts"
 import { PERMISSIONS } from "../../src/auth/auth.ts"
@@ -84,10 +83,7 @@ describe("issuers", () => {
       })
     ).toEqual(["https://team.cloudflareaccess.com"])
     const mixed = direct(issuerB, issuerA, issuerA)
-    mixed.provider.registrations.push(
-      registration({ kind: "magic-link", id: "email", name: "Email" }),
-      registration({ kind: "github-oauth", id: "gh", name: "GitHub" })
-    )
+    mixed.provider.registrations.push(registration({ kind: "magic-link", id: "email", name: "Email" }))
     expect(issuersOf(mixed)).toEqual([issuerA, issuerB, magicIssuer(TEST_ORIGIN)])
   })
 
@@ -125,7 +121,7 @@ describe("issuers", () => {
     await run(applyPolicy(st, p!))
     expect(revision(await run(loadPolicy(st.sql)))).toBe(rev!)
     await run(clearPolicy(st))
-    expect(await count(st, `SELECT COUNT(*) FROM go_binding_issuers`)).toBe(0)
+    expect(await count(st, `SELECT COUNT(*) FROM binding_issuers`)).toBe(0)
   })
 
   test("a binding's issuer must be well formed", () => {
@@ -175,7 +171,7 @@ describe("issuers", () => {
     const names = () =>
       count(
         st,
-        `SELECT COUNT(*) FROM go_invitation_issuers i JOIN auth_user_emails e ON e.user_id = i.user_id WHERE e.email = 'again@example.com'`
+        `SELECT COUNT(*) FROM invitation_issuers i JOIN auth_user_emails e ON e.user_id = i.user_id WHERE e.email = 'again@example.com'`
       )
     expect(await names()).toBe(1)
     await run(removeUser(st, "again@example.com"))
@@ -259,7 +255,7 @@ describe("issuers", () => {
     const id = await run(consumeMagicLink(st, token, magic))
     expect(id).toBeDefined()
     expect(await decision(st, id!, true)).toEqual(["inference:chat"])
-    await sqlExec(st, `DELETE FROM go_invitation_issuers`)
+    await sqlExec(st, `DELETE FROM invitation_issuers`)
     expect((await run(issueMagicLink(st, "mine@example.com", magic))).token).not.toBe("")
   })
 
@@ -330,7 +326,7 @@ const oldRows = async (st: Store) => {
   await run(inviteUser(st, "pending@example.com", ["chat"], ""))
 }
 
-describe("upgrades", () => {
+describe("naming the provider on rows that have none", () => {
   test("with one provider the owner stays signed in", async () => {
     const st = await testStore()
     await oldRows(st)
@@ -352,7 +348,7 @@ describe("upgrades", () => {
     const cfg = direct(issuerA, issuerB)
     expect(await run(adoptBindingIssuers(st, cfg))).toBe(0)
     expect(
-      await count(st, `SELECT (SELECT COUNT(*) FROM go_binding_issuers) + (SELECT COUNT(*) FROM go_invitation_issuers)`)
+      await count(st, `SELECT (SELECT COUNT(*) FROM binding_issuers) + (SELECT COUNT(*) FROM invitation_issuers)`)
     ).toBe(0)
     for (const issuer of [issuerA, issuerB]) {
       expect(await decision(st, ident(issuer, "o", "owner@example.com"), true)).toEqual([])
@@ -380,17 +376,6 @@ describe("upgrades", () => {
     await oldRows(st)
     expect(await run(adoptBindingIssuers(st, undefined))).toBe(0)
     expect(unboundTotal(await run(countUnbound(st.sql)))).toBe(3)
-    const onlyOld: BrowserAccess = {
-      origin: TEST_ORIGIN,
-      permissions: [],
-      provider: {
-        kind: "direct",
-        teamDomain: "",
-        audience: "",
-        registrations: [registration({ kind: "github-oauth", id: "gh", name: "GitHub" })]
-      }
-    }
-    expect(await run(adoptBindingIssuers(st, onlyOld))).toBe(0)
   })
 
   test("people keep their provider", async () => {
@@ -407,7 +392,7 @@ describe("upgrades", () => {
     await run(inviteUser(st, "linked@example.com", ["chat"], issuerB))
     const linked = ident(issuerB, "linked", "linked@example.com")
     await decision(st, linked, true)
-    await sqlExec(st, `DELETE FROM go_invitation_issuers`)
+    await sqlExec(st, `DELETE FROM invitation_issuers`)
     expect(unboundTotal(await run(countUnbound(st.sql)))).toBe(0)
     expect(await run(adoptBindingIssuers(st, direct(issuerA, issuerB)))).toBe(1)
     expect((await run(listUsers(st)))[0]?.issuer).toBe(issuerB)

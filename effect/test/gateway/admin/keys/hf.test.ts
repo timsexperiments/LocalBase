@@ -1,9 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * /_localbase/hf-token over the keys Handler: internal/gateway/hf_token_publish_test.go, and the
- * route's answers (the Hub is a fake fetch).
- */
+/** /_localbase/hf-token over the keys Handler. */
 import { afterAll, describe, expect, test } from "bun:test"
 import { Effect } from "effect"
 import { PERMISSIONS, type Principal } from "../../../../src/auth/auth.ts"
@@ -33,7 +30,23 @@ const configured = async (fetcher?: typeof fetch) => {
   const llm = { config: () => llmConfig, setConfig: (c: Config) => void (llmConfig = c) }
   const k = await newHarness({ llm, ...(fetcher === undefined ? {} : { fetch: fetcher }) })
   harnesses.push(k)
-  await run(saveConfig(k.st.sql, { ...emptyConfig(), selected: { llm: ["m"] }, active: { llm: "m" } }))
+  // A configured root: a save checks the row it writes.
+  const saved: Config = {
+    ...emptyConfig(),
+    root: "/srv/localbase",
+    host: "127.0.0.1",
+    port: 25499,
+    ctxSize: 8192,
+    ctxMode: "auto",
+    parallel: "1",
+    gatewayHost: "127.0.0.1",
+    gatewayPort: 25498,
+    sttHost: "127.0.0.1",
+    sttPort: 25497,
+    selected: { llm: ["m"] },
+    active: { llm: "m" }
+  }
+  await run(saveConfig(k.st.sql, saved))
   return { k, llm }
 }
 
@@ -52,7 +65,7 @@ describe("hf token", () => {
     r = await k.post("", HF_ROUTE, `{"action":"clear"}`)
     expect(r.status).toBe(200)
     expect([llm.config().hfToken, llm.config().host]).toEqual(["", "override.example"])
-    expect(r.body).toBe(`{"configured":false,"envAvailable":false,"source":null}\n`)
+    expect(r.body).toBe(`{"configured":false,"envAvailable":false,"source":null}`)
     expect(r.headers.get("cache-control")).toBe("no-store")
   })
 
@@ -63,7 +76,7 @@ describe("hf token", () => {
     expect(r.status, r.body).toBe(200)
     expect(valid.asked).toEqual(["Bearer hf_abcdefgh"])
     expect(r.body).toBe(
-      `{"check":{"name":"someone","role":"read","state":"valid"},"configured":true,"envAvailable":false,"source":"saved"}\n`
+      `{"check":{"name":"someone","role":"read","state":"valid"},"configured":true,"envAvailable":false,"source":"saved"}`
     )
     // validate checks the saved one.
     const again = await k.post("", HF_ROUTE, `{"action":"validate"}`)
@@ -127,7 +140,7 @@ describe("hf token", () => {
     const anonymous: Principal = { kind: "anonymous", id: "", name: "", permissions: PERMISSIONS }
     expect((await k.call(anonymous, "DELETE", HF_ROUTE)).status).toBe(401)
     const got = await k.call(HOST, "GET", HF_ROUTE)
-    expect([got.status, got.body]).toEqual([200, `{"configured":false,"envAvailable":false,"source":null}\n`])
+    expect([got.status, got.body]).toEqual([200, `{"configured":false,"envAvailable":false,"source":null}`])
   })
 
   test("HF_ENDPOINT moves the check", async () => {

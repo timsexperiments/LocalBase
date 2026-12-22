@@ -3,12 +3,12 @@
 /**
  * What a root does by itself, with nobody asking: settings whose effect none of the report's other lines
  * shows. Each is shown by what it does, read the way the code that acts on it reads it, and set against the
- * root being replaced (internal/backup/own_settings.go).
+ * root being replaced.
  */
 import { Effect } from "effect"
 import type { SqlClient } from "effect/sql"
 import { SPEECH_MARKING_KEY } from "../runtime/speech.ts"
-import { nullText, rows, tableExists, withReadOnly } from "./db.ts"
+import { nullText, rows, withReadOnly } from "./db.ts"
 import { refuse } from "./errors.ts"
 import type { Options } from "./options.ts"
 
@@ -66,19 +66,14 @@ export const MARKING_OFF_CAUTION = `This turns off marking synthesized speech as
 export const MARKING_UNKNOWN_CAUTION = `This may turn off marking synthesized speech as made by AI, since this root's setting can't be read. See "What this root does by itself" above.`
 
 /**
- * readOwnSettings says what each setting does in a database. One with no settings table has the defaults,
- * since a root last opened by an older version has none. A failed read is an error.
+ * What each setting does in a database. A failed read is an error.
  */
 export const readOwnSettings = (sql: SqlClient.SqlClient) =>
   Effect.gen(function* () {
-    const present = yield* tableExists(sql, "go_settings")
     const out = new Map<string, string>()
     for (const o of OWN_SETTINGS) {
-      let raw: string | undefined
-      if (present) {
-        const r = yield* rows(sql, `SELECT value FROM go_settings WHERE key = ?`, [o.key])
-        if (r.length > 0) raw = nullText(r[0]?.[0]) ?? ""
-      }
+      const r = yield* rows(sql, `SELECT value FROM settings WHERE key = ?`, [o.key])
+      const raw = r.length > 0 ? (nullText(r[0]?.[0]) ?? "") : undefined
       out.set(o.key, o.value(raw))
     }
     return out

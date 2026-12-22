@@ -1,8 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// internal/gguf/gguf_fuzz_test.go: the seeds, plus a fixed number of seeded
-// mutations of them. The reader must never throw, overflow the stack or keep
-// more than its budget.
+// Seeds, plus a fixed number of seeded mutations of them. The reader must never throw, overflow the
+// stack or keep more than its budget.
 import { expect, test } from "bun:test"
 import {
   geometryFromMetadata,

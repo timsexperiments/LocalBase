@@ -1,12 +1,11 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * The backup unit's errors (internal/backup's Refused, and the wrapped failures Go makes with
- * fmt.Errorf), and a small fmt.Sprintf for the refusals, which quote what a file says.
+ * Backup and restore errors, and the formatter for refusals, which quote what a file says.
  */
 import { Data } from "effect"
 import { sqliteMessage } from "../store/sqlite.ts"
-import { goQuote, printable } from "../termsafe/termsafe.ts"
+import { quoted, printable } from "../termsafe/termsafe.ts"
 
 /** A backup or a target that restore will not use. Nothing has changed. */
 export class Refused extends Data.TaggedError("Refused")<{ readonly why: string }> {
@@ -16,8 +15,8 @@ export class Refused extends Data.TaggedError("Refused")<{ readonly why: string 
 }
 
 /**
- * Any other failure, with Go's words: "reading the settings: database is locked", say. cause keeps the
- * error it wraps, so that a busy database is still found as one.
+ * Any other failure: "reading the settings: database is locked", say. cause keeps the error it wraps, so that
+ * a busy database is still found as one.
  */
 export class BackupError extends Data.TaggedError("BackupError")<{ readonly text: string; readonly cause?: unknown }> {
   override get message(): string {
@@ -25,7 +24,7 @@ export class BackupError extends Data.TaggedError("BackupError")<{ readonly text
   }
 }
 
-/** What an error says, as Go's err.Error(): SQLite's own words for a SQL failure. */
+/** What an error says: SQLite's own words for a SQL failure. */
 export const messageOf = (e: unknown): string => {
   if (e instanceof Refused || e instanceof BackupError) return e.message
   if (typeof e === "object" && e !== null && "_tag" in e && e._tag === "SqlError") return sqliteMessage(e)
@@ -34,31 +33,18 @@ export const messageOf = (e: unknown): string => {
   return String(e)
 }
 
-/** fmt.Errorf("prefix: %w", cause). */
+/** An error reading "prefix: <cause>", keeping the cause. */
 export const wrap =
   (prefix: string) =>
   (cause: unknown): BackupError =>
     new BackupError({ text: prefix + ": " + messageOf(cause), cause })
 
-/** errors.New(text), or fmt.Errorf with a cause kept. */
+/** An error with this text, keeping any cause. */
 export const failure = (text: string, cause?: unknown): BackupError =>
   cause === undefined ? new BackupError({ text }) : new BackupError({ text, cause })
 
-/** Whether e is, or wraps, a Refused. */
-export const asRefused = (e: unknown): Refused | undefined => {
-  const seen = new Set<unknown>()
-  let x: unknown = e
-  while (typeof x === "object" && x !== null && !seen.has(x)) {
-    seen.add(x)
-    if (x instanceof Refused) return x
-    x = "cause" in x ? x.cause : undefined
-  }
-  return undefined
-}
-
 /**
- * fmt.Sprintf for the verbs this unit uses: %s and %v (an error by its message), %q (strconv.Quote),
- * %d, and %%.
+ * Fills %s and %v (an error by its message), %q (quoted), %d and %%.
  */
 export const sprintf = (format: string, ...args: ReadonlyArray<unknown>): string => {
   let i = 0
@@ -67,7 +53,7 @@ export const sprintf = (format: string, ...args: ReadonlyArray<unknown>): string
     const a = args[i++]
     const text =
       typeof a === "string" ? a : a instanceof Error || (typeof a === "object" && a !== null) ? messageOf(a) : String(a)
-    return verb === "q" ? goQuote(text) : text
+    return verb === "q" ? quoted(text) : text
   })
 }
 

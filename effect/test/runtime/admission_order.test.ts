@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// internal/runtime admission_order_test.go (which evidence sizes a model: observed > measured > feed >
-// estimate), host_scaled_test.go (CPU-only launches scale with memory) and preview_missing_test.go.
+// Which evidence sizes a model: observed > measured > feed > estimate. CPU-only launches scale with memory.
 import { BunServices } from "@effect/platform-bun"
 import { afterAll, expect, test } from "bun:test"
 import { Effect, Result } from "effect"
@@ -13,7 +12,7 @@ import { type Catalog, load, loadLayers } from "../../src/catalog/catalog.ts"
 import { primary, type Spec, totalArtifactBytes } from "../../src/catalog/spec.ts"
 import { load as loadBackends } from "../../src/backends/definition.ts"
 import { GIB, launchShape, llmLaunch } from "../../src/memory/estimate.ts"
-import { fromSpec } from "../../src/models/legacy.ts"
+import { fromSpec } from "../../src/models/fromSpec.ts"
 import { emptyConfig } from "../../src/store/config.ts"
 import * as Store from "../../src/store/store.ts"
 import { NotInstalledError } from "../../src/runtime/errors.ts"
@@ -104,7 +103,7 @@ const plan = (file: string, artifactBytes: number, bytes: number, confidence: st
     launch,
     artifactBytes,
     demand: { unifiedBytes: bytes, hostBytes: bytes, acceleratorBytes: bytes, confidence }
-  }) as unknown as LLMPlan // the fields admissionDemand reads, as the Go test builds it
+  }) as unknown as LLMPlan // the fields admissionDemand reads
 
 const good = { sha, shape, method: "footprint" }
 const cases: ReadonlyArray<{
@@ -186,7 +185,7 @@ const cases: ReadonlyArray<{
 ]
 
 for (const c of cases) {
-  test(`TestAdmissionDemandOrder/${c.name}`, async () => {
+  test(`admission demand order: ${c.name}`, async () => {
     const cat = await Effect.runPromise(
       loadLayers("", c.feed === undefined ? undefined : { url: "feed", entries: [], annotations: [c.feed] })
     )
@@ -207,7 +206,7 @@ for (const c of cases) {
   })
 }
 
-test("TestAdmissionDemandFeedAddsLocalExtra", async () => {
+test("admission demand feed adds local extra", async () => {
   const an = annotation(spec.repositoryRevision, undefined, peak(shape, GIB))
   const cat = await Effect.runPromise(loadLayers("", { url: "feed", entries: [], annotations: [an] }))
   const { m, close } = await managerWith(cat)
@@ -242,7 +241,7 @@ const cpuPlan = async (memGB: number, cpu: boolean, cfg?: (c: ReturnType<typeof 
   return p
 }
 
-test("TestCPUOnlyDefaultsScaleWithMemory", async () => {
+test("CPU only defaults scale with memory", async () => {
   for (const [gb, ctx, slots] of [
     [8, 4096, 1],
     [16, 16384, 1],
@@ -257,14 +256,14 @@ test("TestCPUOnlyDefaultsScaleWithMemory", async () => {
   expect(small.demand.hostBytes).toBeLessThan(full.demand.hostBytes)
 })
 
-test("TestGPUHostsKeepTheirDefaults", async () => {
+test("GPU hosts keep their defaults", async () => {
   for (const gb of [16, 64]) {
     const a = await cpuPlan(gb, false)
     expect(a.ctxSize).toBe(Math.min(recommendedContext(base.byId(MODEL_B), gb), 131072))
   }
 })
 
-test("TestCPUOnlyDefaultsYieldToExplicitSettings", async () => {
+test("CPU only defaults yield to explicit settings", async () => {
   const p = await cpuPlan(16, true, (c) => {
     c.ctxMode = "explicit"
     c.ctxSize = 65536
@@ -273,7 +272,7 @@ test("TestCPUOnlyDefaultsYieldToExplicitSettings", async () => {
   expect([p.ctxSize, p.parallel.slots]).toEqual([65536, 2])
 })
 
-test("TestAnLLMPreviewOfFilesThatArentHere", async () => {
+test("an LLM preview of files that arent here", async () => {
   const f = await newTestLLM(controller(new StepHost(50)))
   const m = f.m
   const reg = await Effect.runPromise(loadBackends(""))

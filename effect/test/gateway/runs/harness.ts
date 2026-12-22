@@ -1,10 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * internal/gateway/runs/harness_test.go and gatewaytest/runs.go: a Manager whose inner requests go to
- * stubInner, not to a gateway, served over a real socket for one caller, "local", and a client that
- * talks to it as the pages do.
- */
+/** A run Manager whose inner requests go to a stub, served over a socket for one caller, and its client. */
 import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -14,7 +10,6 @@ import { pathOf } from "../../../src/gateway/browser/paths.ts"
 import { CurrentRunHooks } from "../../../src/gateway/httpx/hooks.ts"
 import * as Hooks from "../../../src/gateway/httpx/hooks.ts"
 import { type InnerHandler, make, type Manager, type Options } from "../../../src/gateway/runs/manager.ts"
-import { marshalSorted } from "../../../src/obs/json.ts"
 
 /** gatewaytest.ChatModel: the chat model of the test catalog. */
 export const CHAT_MODEL = "qwen3.5-9b-q4_k_m"
@@ -43,7 +38,7 @@ const jsonAnswer = (status: number, text: string) =>
 
 /**
  * asGateway: what the gateway's request middleware does around a route: a server span carrying the
- * request id (set before the route runs, as Go's middleware sets the header first), and the id on the
+ * request id (set before the route runs), and the id on the
  * answer's X-Localbase-Request-Id.
  */
 const asGateway = (route: InnerHandler): InnerHandler =>
@@ -124,7 +119,7 @@ export const stubInner = (o: StubOptions = {}): InnerHandler =>
       const chunk = (delta: Record<string, unknown>, finish: string | null) =>
         enc.encode(
           "data: " +
-            marshalSorted({
+            JSON.stringify({
               id: "chatcmpl-stub",
               object: "chat.completion.chunk",
               model: CHAT_MODEL,

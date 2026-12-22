@@ -1,6 +1,5 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** internal/auth/policy_read_test.go and missing_role_test.go. */
 import { Database } from "bun:sqlite"
 import { describe, expect, test } from "bun:test"
 import { evaluatePolicy, type Identity, resolvePolicy } from "../../src/auth/decision.ts"
@@ -120,7 +119,7 @@ describe("missing roles", () => {
       "an email's binding",
       [
         `INSERT INTO auth_email_role_bindings (id, role_id, email) VALUES ('b', 'ghost', '${email}')`,
-        `INSERT INTO go_binding_issuers (kind, role_id, value, issuer) VALUES ('email', 'ghost', '${email}', '${iss}')`
+        `INSERT INTO binding_issuers (kind, role_id, value, issuer) VALUES ('email', 'ghost', '${email}', '${iss}')`
       ],
       someone
     ],
@@ -128,7 +127,7 @@ describe("missing roles", () => {
       "a domain's binding",
       [
         `INSERT INTO auth_domain_role_bindings (id, role_id, domain) VALUES ('b', 'ghost', 'example.com')`,
-        `INSERT INTO go_binding_issuers (kind, role_id, value, issuer) VALUES ('email-domain', 'ghost', 'example.com', '${iss}')`
+        `INSERT INTO binding_issuers (kind, role_id, value, issuer) VALUES ('email-domain', 'ghost', 'example.com', '${iss}')`
       ],
       someone
     ],

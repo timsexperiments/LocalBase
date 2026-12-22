@@ -1,27 +1,24 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * speech_truncation_test.go: audio cut at the frame cap is unchanged and says so, on every way /v1
- * answers and on a run's result, and the production log pipeline records it without the text.
- */
+/** Audio cut at the frame cap is unchanged and says so, on every way /v1 is reached. */
 import { afterAll, expect, test } from "bun:test"
 import * as fs from "node:fs"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Handler, LevelInfo } from "../../../src/obs/handler.ts"
 import { Sink } from "../../../src/obs/sink.ts"
 import { eventLogger } from "../../../src/obs/Telemetry.ts"
 import { type Gateway, waitFor } from "../gatewaytest.ts"
 import { mediaGateway, SPEECH_MODEL } from "./media.ts"
+import { tempDir, removeDir } from "../../fixture.ts"
 
 const dirs: Array<string> = []
 afterAll(() => {
-  for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true })
+  for (const d of dirs.splice(0)) removeDir(d)
 })
 
 /** newSpeechGateway: the fake tts-server behind a no-auth gateway, logging through the production pipeline. */
 const newSpeechGateway = async () => {
-  const dir = fs.mkdtempSync(join(tmpdir(), "lb-speech-logs-"))
+  const dir = tempDir("lb-speech-logs-")
   dirs.push(dir)
   const handler = new Handler(Sink.openSync(dir), LevelInfo)
   const { g } = await mediaGateway("tts", SPEECH_MODEL, { logger: eventLogger(handler, { correlate: false }) })

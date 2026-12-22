@@ -1,9 +1,8 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** internal/auth/access_plans_test.go. */
 import { describe, expect, test } from "bun:test"
 import { Result } from "effect"
-import { type BrowserAccess, parseAccess, type Registration, registration } from "../../src/auth/access.ts"
+import { type BrowserAccess, type Registration, registration } from "../../src/auth/access.ts"
 import { cloudflare, oidcReg, planDirect, TEST_ORIGIN } from "./helpers.ts"
 import {
   accessChanged,
@@ -15,12 +14,6 @@ import {
 import { canonical } from "../../src/auth/auth.ts"
 import type { EmailConfig } from "../../src/auth/email.ts"
 
-const parsed = (s: string): BrowserAccess => {
-  const a = parseAccess(s)
-  if (a === undefined) throw new Error("unparsable: " + s)
-  return a
-}
-
 const renamed = (r: Registration, name: string): Registration => ({ ...r, name })
 const withSecret = (secret: string): Registration => ({
   ...oidcReg("a"),
@@ -30,10 +23,6 @@ const withSecret = (secret: string): Registration => ({
 describe("access plans", () => {
   const read = "models:read"
   const chat = "inference:chat"
-  const github = (space: string) =>
-    `{"provider":{"kind":"direct","registrations":[{"kind":"github-oauth","id":"gh","name":"GitHub",` +
-    space +
-    `"clientId":"c","clientSecret":"s"}]},"origin":"https://lb.example.com","permissions":[]}`
   const cases: Array<[string, BrowserAccess | undefined, BrowserAccess | undefined, boolean]> = [
     ["both off", undefined, undefined, false],
     ["turned on", undefined, planDirect([], oidcReg("a")), true],
@@ -62,8 +51,7 @@ describe("access plans", () => {
     ],
     ["a name differs in case", planDirect([], oidcReg("a")), planDirect([], renamed(oidcReg("a"), "PROVIDER a")), true],
     ["a client secret differs", planDirect([], withSecret("one")), planDirect([], withSecret("two")), true],
-    ["Cloudflare for direct", cloudflare([]), planDirect([], oidcReg("a")), true],
-    ["a GitHub registration spaced differently", parsed(github("")), parsed(github("\n  ")), false]
+    ["Cloudflare for direct", cloudflare([]), planDirect([], oidcReg("a")), true]
   ]
   for (const [name, current, next, want] of cases)
     test(`accessChanged compares the saved form: ${name}`, () => {

@@ -1,8 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * Unpacking a managed runtime's release archive into its staging directory
- * (internal/runtime/runtime_install.go extractTarGz, extractZip): every entry below the stripped
+ * Unpacks a runtime's release archive into its staging directory: every entry below the stripped
  * components, nothing that escapes the package, links only when they stay inside it.
  */
 import * as fs from "node:fs"
@@ -60,7 +59,7 @@ interface TarEntry {
   readonly body: Uint8Array
 }
 
-/** Go's archive/tar reader, for what a release archive holds. */
+/** Reads the tar entries a release archive can hold. */
 const tarEntries = (data: Uint8Array): Array<TarEntry> => {
   const out: Array<TarEntry> = []
   let p = 0

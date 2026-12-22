@@ -1,16 +1,13 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * A media runtime over the Go fake backend for a test gateway: openAPIGateway's service helper, and
- * newImageGateway, newSpeechGateway and newTranscriptionGateway's runtimes.
- */
+/** A media runtime over the fake backend for a test gateway. */
 import { Effect } from "effect"
 import * as fs from "node:fs"
 import { loadSync } from "../../../src/backends/definition.ts"
 import type { Catalog } from "../../../src/catalog/catalog.ts"
 import type { Config as GatewayConfig } from "../../../src/gateway/server.ts"
 import type { Controller } from "../../../src/memory/controller.ts"
-import { fromSpec } from "../../../src/models/legacy.ts"
+import { fromSpec } from "../../../src/models/fromSpec.ts"
 import type * as R from "../../../src/root/root.ts"
 import { ModelNotFoundError } from "../../../src/runtime/errors.ts"
 import { Service, serviceDeps } from "../../../src/runtime/service.ts"
@@ -54,7 +51,7 @@ export const fakeService = async (
   const [backendId, binary] = BACKENDS[modality]
   const template = loadSync("").get(backendId)
   if (template === undefined) throw new Error(`no backend ${backendId}`)
-  // Only the launch contract comes from the registry. The Go fake runs on the host CPU.
+  // Only the launch contract comes from the registry. The fake runs on the host CPU.
   const backend = { ...template, platforms: [{ os: "*", arch: "*", accelerator: "cpu" }] }
   const cfg: Config = { ...emptyConfig(), active: { [modality]: modelId }, selected: { [modality]: [modelId] } }
   return run(

@@ -1,12 +1,12 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** The pure parts of resolving a source (internal/acquire/resolve.go): names, roles, paths and escapes. */
+/** The pure parts of resolving a source: names, roles, paths and escapes. */
 import { posix } from "node:path"
 import { ROLE_CONFIG, ROLE_PROJECTOR, ROLE_TOKENIZER, ROLE_VAE, ROLE_WEIGHTS } from "../models/model.ts"
-import { parse as goParse } from "../obs/goUrl.ts"
+import { parse as parseURL } from "../obs/url.ts"
 
 export const HF_REPO_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,95}\/[A-Za-z0-9][A-Za-z0-9._-]{0,95}$/
-/** Go's shardRe, whose `.` (no `(?s)`) matches anything but a newline. */
+/** A numbered shard file name; `.` matches anything but a newline. */
 export const SHARD_RE = /^([^\n]*)-(\d{5})-of-(\d{5})\.gguf$/
 export const SHA256_RE = /^[0-9a-f]{64}$/
 const FILENAME_CLEAN = /[^A-Za-z0-9._-]+/g
@@ -35,7 +35,7 @@ export const ext = (name: string): string => {
 }
 
 /** Whether a name is code or a pickle. */
-export const refused = (name: string): boolean => REFUSED_EXT.includes(goLower(ext(name)))
+export const refused = (name: string): boolean => REFUSED_EXT.includes(lowerCase(ext(name)))
 
 /** Replaces every run of characters a file name shouldn't hold. */
 export const cleanFilename = (s: string, by: string): string => s.replace(FILENAME_CLEAN, by)
@@ -44,7 +44,7 @@ export const cleanFilename = (s: string, by: string): string => s.replace(FILENA
  * strings.ToLower: each code point by its simple lowercase mapping. JavaScript's toLowerCase uses the
  * full mapping, which turns U+0130 (İ) into two code points; one at a time, sigma stays σ.
  */
-export const goLower = (s: string): string => {
+export const lowerCase = (s: string): string => {
   let out = ""
   for (const c of s) {
     const l = c.toLowerCase()
@@ -55,7 +55,7 @@ export const goLower = (s: string): string => {
 
 /** A model id from a file or repository name. */
 export const deriveId = (raw: string): string => {
-  let s = goLower(raw)
+  let s = lowerCase(raw)
   if (s.endsWith(".gguf")) s = s.slice(0, -5)
   s = s.replace(FILENAME_CLEAN, "-").replace(/^[-._]+|[-._]+$/g, "")
   return s.length > 100 ? s.slice(0, 100) : s
@@ -77,7 +77,7 @@ export const stem = (name: string): string => {
 
 /** What a file in a repository is for, by its name. */
 export const roleFor = (name: string): string => {
-  const b = goLower(base(name))
+  const b = lowerCase(base(name))
   if (b.includes("mmproj")) return ROLE_PROJECTOR
   if (b.startsWith("tokenizer") || b === "vocab.json" || b === "merges.txt" || b === "spiece.model")
     return ROLE_TOKENIZER
@@ -88,7 +88,7 @@ export const roleFor = (name: string): string => {
 
 /** The repository, file and revision of a Hugging Face URL (blob or resolve links). */
 export const parseHfUrl = (raw: string): { readonly repo: string; readonly file: string; readonly rev: string } => {
-  const u = goParse(raw)
+  const u = parseURL(raw)
   const none = { repo: "", file: "", rev: "" }
   if (u === undefined) return none
   const parts = u.path.replace(/^\/+|\/+$/g, "").split("/")
@@ -200,14 +200,13 @@ const decode2231Enc = (v: string): string | undefined => {
 }
 
 /**
- * The parameters of a media type or disposition, as mime.ParseMediaType returns them (RFC 2231
- * continuations and charsets stitched in, so `filename*` overrides `filename`), or undefined
- * where Go returns an error.
+ * The parameters of a media type or disposition (RFC 2231 continuations and charsets stitched in, so
+ * `filename*` overrides `filename`), or undefined when it is malformed.
  */
 export const mediaTypeParams = (header: string): Record<string, string> | undefined => {
   const semi = header.indexOf(";")
   const baseType = semi < 0 ? header : header.slice(0, semi)
-  const mediatype = trimLeft(goLower(baseType)).replace(TRAILING_SPACE, "")
+  const mediatype = trimLeft(lowerCase(baseType)).replace(TRAILING_SPACE, "")
   const [typ, after] = consumeToken(mediatype)
   if (typ === "") return undefined
   if (after !== "") {

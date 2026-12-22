@@ -1,15 +1,13 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * sd-server (stable-diffusion.cpp) image runtimes (internal/runtime/image.go): the TS launcher's
- * model-specific arguments (buildSdImageServerArgs) and startup budgets.
- */
+/** sd-server (stable-diffusion.cpp) image runtimes: model-specific arguments and startup budgets. */
 import { Effect } from "effect"
 import { spawnSync } from "node:child_process"
 import { delimiter, dirname, join, resolve } from "node:path"
 import type { Generation, Spec } from "../catalog/spec.ts"
 import * as ChildEnv from "../childenv/childenv.ts"
-import { errorText, failure, type RuntimeFailure } from "./errors.ts"
+import { type CommandContext, environ, installedBinary, type ServiceCommand } from "./command.ts"
+import { failure, type RuntimeFailure } from "./errors.ts"
 import { fileExists } from "./files.ts"
 import type { Life } from "./life.ts"
 import type { Target } from "./target.ts"
@@ -19,35 +17,13 @@ export const IMAGE_LARGE_STARTUP_MS = 180_000
 /** The weight total, across every component file, at which sd-server gets the long startup budget. */
 export const IMAGE_LARGE_STARTUP_BYTES = 10 * 2 ** 30
 
-/** A backend's command line, as a service starts it. */
-export interface ServiceCommand {
-  readonly name: string
-  readonly bin: string
-  readonly dir: string
-  readonly args: ReadonlyArray<string>
-  /** `NAME=value` entries; undefined: the gateway's own. */
-  readonly env: ReadonlyArray<string> | undefined
-  readonly health: string
-  /** 0: the service default. */
-  readonly startupMs: number
-}
-
-/** What a command builder needs from its service. */
-export interface CommandContext {
-  readonly modality: string
-  /** The catalog entry of a model, unless it runs as an import. */
-  readonly spec: (t: Target) => Spec | undefined
-  /** The managed (or overridden) executable for name. */
-  readonly binary: (life: Life, name: string, t: Target) => Effect.Effect<string, RuntimeFailure>
-}
-
 /** The LoRA file a catalog image model applies ("" if none). */
 export const imageLoraPath = (spec: Spec | undefined, modelsDir: string): string => {
   const lora = spec?.imageLaunchOptions?.lora
   return lora === undefined ? "" : resolve(join(modelsDir, lora.artifactFilename))
 }
 
-/** strconv.FormatFloat(f, 'f', -1, 64) as JS writes the number. */
+/** A number as sd-server arguments write it. */
 export const jsNumber = (f: number): string => String(f)
 
 const generationArgs = (g: Generation): Array<string> => {
@@ -86,10 +62,6 @@ export const imageModelArgs = (
   return { args: [...args, ...generationArgs(p.generation)], paths }
 }
 
-/** The environment a process inherits, as `NAME=value` entries (os.Environ). */
-export const environ = (): Array<string> =>
-  Object.entries(process.env).flatMap(([k, v]) => (v === undefined ? [] : [`${k}=${v}`]))
-
 export const sdServerCommand = (
   c: CommandContext,
   life: Life,
@@ -104,9 +76,7 @@ export const sdServerCommand = (
     const lora = imageLoraPath(spec, t.dir)
     if (lora !== "") paths.push(lora)
     for (const p of paths) if (!fileExists(p)) return yield* failure(`Image artifact not found: ${p}`)
-    const found = yield* c
-      .binary(life, "sd-server", t)
-      .pipe(Effect.mapError((e) => failure(`${t.backend.name} is not installed on this device: ${errorText(e)}`)))
+    const found = yield* installedBinary(c, life, "sd-server", t)
     const bin = resolve(found)
     const o = spec?.imageLaunchOptions
     if (o !== undefined) {
@@ -130,8 +100,8 @@ export const sdServerCommand = (
   })
 
 /**
- * Refuses a Linux sd-server without the LocalBase GPU-pinning contract (TS requireSdGpuContract);
- * CPU fallback is disabled. The program is asked without the gateway's credentials.
+ * Refuses a Linux sd-server that cannot pin itself to the GPU; CPU fallback is disabled. The program
+ * is asked without the gateway's credentials.
  */
 export const requireSdGPUContract = (bin: string): RuntimeFailure | undefined => {
   const r = spawnSync(bin, ["--localbase-capabilities"], {

@@ -1,21 +1,21 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * The gateway lock (internal/root/lock.go, in_use.go): the directory `runtime/gateway.lock` with an
- * `owner.json`, as the TS gateway writes it. Writing the same shape keeps the builds mutually
- * exclusive on one root and lets any CLI report who owns it.
+ * The gateway lock: the directory `runtime/gateway.lock` with an `owner.json`. It keeps one gateway per root
+ * and lets any command report who owns it.
  */
-import { Data, Effect } from "effect"
+import { Data, Effect, Result, Schema } from "effect"
 import { randomUUID } from "node:crypto"
 import * as fs from "node:fs"
 import { join } from "node:path"
 import * as lease from "../lease/lease.ts"
-import { decode, isoMillis, marshal } from "../lease/record.ts"
+import { integer, recordDecoder, text } from "../lease/record.ts"
+import { marshal } from "../shared/json.ts"
 import { FileSystemError } from "../safefile/safefile.ts"
 import { canonicalOrSelf, hash } from "./canonical.ts"
 import type { Root } from "./root.ts"
 
-/** Why the gateway lock was not taken; the message is Go's. */
+/** Why the gateway lock was not taken. */
 export class GatewayLockError extends Data.TaggedError("GatewayLockError")<{ readonly message: string }> {}
 
 /** The recorded gateway owner of a root. serviceId and serviceToken are "" for a foreground gateway. */
@@ -33,21 +33,23 @@ export interface Owner {
   readonly serviceToken: string
 }
 
-const OWNER = {
-  version: "int",
-  instanceId: "string",
-  root: "string",
-  rootHash: "string",
-  pid: "int",
-  startedAt: "string",
-  host: "string",
-  port: "int",
-  instanceToken: "string",
-  serviceId: "string",
-  serviceToken: "string"
-} as const
+const decodeOwner = recordDecoder(
+  Schema.Struct({
+    version: integer,
+    instanceId: text,
+    root: text,
+    rootHash: text,
+    pid: integer,
+    startedAt: text,
+    host: text,
+    port: integer,
+    instanceToken: text,
+    serviceId: text,
+    serviceToken: text
+  })
+)
 
-/** The record as Go writes it: field order kept, the service fields left out when empty. */
+/** The record as written: field order kept, the service fields left out when empty. */
 const ownerJSON = (o: Owner) => ({
   version: o.version,
   instanceId: o.instanceId,
@@ -62,12 +64,11 @@ const ownerJSON = (o: Owner) => ({
   ...(o.serviceToken === "" ? {} : { serviceToken: o.serviceToken })
 })
 
-const readOwner = (path: string): { readonly ok: true; readonly owner: Owner } | { readonly ok: false } => {
+const readOwner = (path: string): Owner | undefined => {
   try {
-    const r = decode(fs.readFileSync(path, "utf8"), OWNER, "root.gatewayOwner")
-    return r.ok ? { ok: true, owner: r.value } : { ok: false }
+    return Result.getOrUndefined(decodeOwner(fs.readFileSync(path, "utf8")))
   } catch {
-    return { ok: false }
+    return undefined
   }
 }
 
@@ -82,17 +83,16 @@ const sys = <A>(path: string, f: () => A): Effect.Effect<A, FileSystemError> =>
   Effect.try({ try: f, catch: (e) => FileSystemError.from(path, e) })
 
 /**
- * Removes the gateway lock only while its owner record is still this gateway's, as the TS gateway's
- * release does. A lock taken over meanwhile belongs to the gateway that took it.
+ * Removes the gateway lock only while its owner record is still this gateway's. A lock taken over meanwhile
+ * belongs to the gateway that took it.
  */
 const releaseIfOurs = (dir: string, ownerPath: string, token: string): Effect.Effect<void> =>
   Effect.sync(() => {
-    const o = readOwner(ownerPath)
-    if (!o.ok || o.owner.instanceToken !== token) return
+    if (readOwner(ownerPath)?.instanceToken !== token) return
     try {
       removeAll(dir)
     } catch {
-      // os.RemoveAll's error, ignored as Go ignores it
+      // a failure to remove is ignored
     }
   })
 
@@ -129,7 +129,7 @@ export const lockAs = Effect.fn("root.lock")(function* (
         root: r.dir,
         rootHash: hash(r.dir),
         pid: process.pid,
-        startedAt: isoMillis(Date.now()),
+        startedAt: new Date().toISOString(),
         host,
         port,
         instanceToken: randomUUID(),
@@ -145,12 +145,12 @@ export const lockAs = Effect.fn("root.lock")(function* (
     const err = FileSystemError.from(dir, mkdirError)
     if (err.code !== "EEXIST") return yield* err
     const o = readOwner(ownerPath)
-    if (o.ok && processAlive(o.owner.pid)) {
+    if (o !== undefined && processAlive(o.pid)) {
       return yield* new GatewayLockError({
-        message: `another LocalBase gateway (pid ${o.owner.pid}) is serving ${r.dir}`
+        message: `another LocalBase gateway (pid ${o.pid}) is serving ${r.dir}`
       })
     }
-    if (!o.ok) {
+    if (o === undefined) {
       // A lock directory without a readable owner may be mid-creation.
       try {
         if (Date.now() - fs.statSync(dir).mtimeMs < 10_000) {
@@ -166,8 +166,8 @@ export const lockAs = Effect.fn("root.lock")(function* (
 })
 
 /**
- * Takes the gateway lock for the life of the process, as the TS gateway does. A lock left by a dead
- * process is removed. Succeeds with the release.
+ * Takes the gateway lock for the life of the process. A lock left by a dead process is removed. Succeeds with
+ * the release.
  */
 export const lock = (r: Root, host: string, port: number) => lockAs(r, host, port, "", "")
 
@@ -204,11 +204,11 @@ export const ownerStateOf = (rootDir: string): OwnerState => {
     }
     return { state: "invalid", owner: undefined, detail: err.message }
   }
-  const o = decode(raw, OWNER, "root.gatewayOwner")
-  if (!o.ok || o.value.version !== 2 || o.value.pid <= 0 || o.value.root !== rootDir) {
+  const owner = Result.getOrUndefined(decodeOwner(raw))
+  if (owner === undefined || owner.version !== 2 || owner.pid <= 0 || owner.root !== rootDir) {
     return { state: "invalid", owner: undefined, detail: "gateway owner record is invalid" }
   }
-  return { state: processAlive(o.value.pid) ? "active" : "stale", owner: o.value, detail: "" }
+  return { state: processAlive(owner.pid) ? "active" : "stale", owner, detail: "" }
 }
 
 /** Removes a lock left by a dead owner. */

@@ -1,0 +1,37 @@
+{
+  "generic": {
+    "code": "video_generation_failed"
+  },
+  "pressure": {
+    "code": "insufficient_memory",
+    "message": "This computer is under memory pressure, so video generation wasn't started. LocalBase has nothing loaded, so other apps are using this memory. Close other apps, then try again."
+  },
+  "accelerator-pressure": {
+    "code": "insufficient_memory",
+    "message": "This computer is under memory pressure, so video generation wasn't started. LocalBase has nothing loaded, so other apps are using this memory. Close other apps, then try again."
+  },
+  "measurement": {
+    "code": "insufficient_memory",
+    "message": "Available memory could not be measured reliably, so the video runtime was not started. Retry shortly."
+  },
+  "system-memory": {
+    "code": "insufficient_memory",
+    "message": "Not enough free memory to start video generation: it needs 12.0 GiB, and 5.4 GiB is free after keeping 9.6 GiB for your computer. LocalBase has nothing loaded, so other apps are using this memory. Close other apps, then try again."
+  },
+  "system-memory-unknown": {
+    "code": "insufficient_memory",
+    "message": "Not enough free memory to start video generation. LocalBase has nothing loaded, so other apps are using this memory. Close other apps, then try again."
+  },
+  "accelerator-memory": {
+    "code": "insufficient_memory",
+    "message": "Not enough free accelerator (GPU) memory to start the video runtime: it needs 30.0 GiB but only 18.0 GiB is usable after the safety reserve. Free memory from a loaded model or close other apps, then try again."
+  },
+  "gpu-working-set": {
+    "code": "insufficient_memory",
+    "message": "Not enough GPU working set to start the video runtime alongside the models already loaded: it needs 20.0 GiB, other loaded models use 30.0 GiB, and the GPU working-set limit is 48.0 GiB. Free memory from a loaded model, then try again."
+  },
+  "consent": {
+    "code": "model_install_consent_required",
+    "message": "Model \"wan2.1-t2v-1.3b-q8_0\" is not installed. Install it with \"local-base models install wan2.1-t2v-1.3b-q8_0\" or restart serve with --install-missing."
+  }
+}

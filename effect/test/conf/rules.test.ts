@@ -1,33 +1,21 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * internal/conf: configure_rules_test.go, restart_test.go, env_test.go, first_install_test.go and
- * former_test.go.
- */
+/** Configure rules, restart decisions, the environment and the first install. */
 import { describe, expect, test } from "bun:test"
 import { ConfigProvider, Effect, Result } from "effect"
-import { builtInCatalog, type Catalog, loadWithFormer } from "../../src/catalog/catalog.ts"
-import { loadRoot } from "../../src/catalog/feed.ts"
+import { builtInCatalog, type Catalog } from "../../src/catalog/catalog.ts"
+import { loadWithFormer } from "../catalog/former.ts"
 import { isDecision, isEmbedding, type Spec } from "../../src/catalog/spec.ts"
-import {
-  activateFirstInstall,
-  defaultConfig,
-  DocumentError,
-  keepFormerSelections,
-  validateModels
-} from "../../src/conf/conf.ts"
+import { activateFirstInstall, DocumentError } from "../../src/conf/conf.ts"
 import { applyEnv, applyEnvFrom } from "../../src/conf/env.ts"
 import { notBuiltIn, toggleChanged } from "../../src/conf/input.ts"
 import { restartDecision } from "../../src/conf/restart.ts"
 import { type Config, emptyConfig } from "../../src/store/config.ts"
-import { cleanUpAfterAll, tempDir } from "../store/helpers.ts"
-
-cleanUpAfterAll()
 
 const withEnv = <A, E>(e: Effect.Effect<A, E>, env: Record<string, string> = {}) =>
   Effect.runPromise(Effect.result(e).pipe(Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env })))))
 
-test("TestNotBuiltIn", () => {
+test("not built in", () => {
   const builtIn = builtInCatalog()
   const llm = builtIn.all().find((s) => s.kind === "llm")?.modelId ?? ""
   const stt = builtIn.all().find((s) => s.kind === "stt")?.modelId ?? ""
@@ -43,11 +31,11 @@ test.each([
   ["on", "off", true],
   ["on", "on", false],
   ["off", "off", false]
-] as const)("TestToggleChanged %p -> %p", (was, value, want) => {
+] as const)("toggle changed %p -> %p", (was, value, want) => {
   expect(toggleChanged(was, value)).toBe(want)
 })
 
-// The TS apply cases (apply.test.ts) as decisions.
+// Apply's restart cases, as decisions.
 test.each([
   ["auto", false, true, "stopped", true, true, ""], // auto starts a stopped managed service
   ["auto", false, true, "not_installed", true, true, ""], // and an uninstalled one
@@ -68,7 +56,7 @@ test.each([
   ["never", true, false, "running", true, false, ""], // and a running one
   ["auto", true, true, "running", true, true, ""] // auto restarts, then waits
 ] as const)(
-  "TestApplyDecision %s wait=%p required=%p %s manager=%p",
+  "apply decision %s wait=%p required=%p %s manager=%p",
   (policy, wait, required, state, manager, restart, err) => {
     const r = restartDecision(policy, wait, required, state, manager)
     if (err === "") {
@@ -80,7 +68,7 @@ test.each([
   }
 )
 
-describe("TestApplyEnv", () => {
+describe("apply env", () => {
   const start = (): Config => ({ ...emptyConfig(), host: "a", sttHost: "b", port: 1, sttPort: 2, ctxSize: 3 })
 
   test("applies every variable", async () => {
@@ -116,7 +104,6 @@ describe("TestApplyEnv", () => {
     )
   })
 
-  // TestApplyEnvLeavesWhatIsUnset
   test("unset or empty variables leave the configuration as it was", async () => {
     const cfg = start()
     const empty = Object.fromEntries(
@@ -131,7 +118,7 @@ describe("TestApplyEnv", () => {
   })
 })
 
-describe("TestActivateFirstInstall", async () => {
+describe("activate first install", async () => {
   const loaded = await Effect.runPromise(loadWithFormer())
   const cat: Catalog = loaded
   let chat: Spec | undefined
@@ -170,25 +157,4 @@ describe("TestActivateFirstInstall", async () => {
       expect(cfg.selected["llm"]?.length).toBe(0)
     }
   })
-})
-
-// Settings saved by an earlier release that name a former built-in entry, installed or not, stay
-// valid after the upgrade (#368).
-test("TestKeepFormerSelections", async () => {
-  const root = tempDir()
-  const loaded = await withEnv(loadRoot(root))
-  if (Result.isFailure(loaded)) throw new Error(String(loaded.failure))
-  const cat = loaded.success
-  const cfg = defaultConfig(root, 64, cat)
-  expect([cfg.active["llm"], cfg.active["image"]]).toEqual(["qwen3.5-4b-q4_k_m", "dreamshaper-8-lcm"])
-  cfg.selected["llm"] = ["qwen3.5-9b-q4_k_m", "gpt-oss-20b-q4_k_m"]
-  cfg.active["llm"] = "qwen3.5-9b-q4_k_m"
-  cfg.selected["stt"] = ["whisper-tiny-en-q8_0"]
-  cfg.active["stt"] = "whisper-tiny-en-q8_0"
-  expect(validateModels(cfg, cat, false).length).toBeGreaterThan(0)
-  expect(Result.isSuccess(await withEnv(keepFormerSelections(root, cfg, cat)))).toBe(true)
-  expect(validateModels(cfg, cat, false)).toEqual([])
-  for (const id of ["qwen3.5-9b-q4_k_m", "gpt-oss-20b-q4_k_m", "whisper-tiny-en-q8_0"]) {
-    expect(cat.byId(id)?.tier).toBe("user")
-  }
 })

@@ -1,22 +1,14 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** internal/acquire/integrity_test.go, stall_test.go and limits_test.go. */
+/** Resuming, integrity, stalls and limits of import downloads. */
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
 import * as fs from "node:fs"
 import type * as http from "node:http"
 import { dirname, join } from "node:path"
 import { type Client, newClient } from "../../src/acquire/client.ts"
-import {
-  download,
-  Fetched,
-  fetchPinned,
-  fetchPlan,
-  HashMismatchError,
-  NOTE_FETCHED_AGAIN,
-  type ResumeRule,
-  validatorPath
-} from "../../src/acquire/fetch.ts"
+import { download, validatorPath } from "../../src/acquire/download.ts"
+import { Fetched, fetchPinned, fetchPlan, HashMismatchError, NOTE_FETCHED_AGAIN } from "../../src/acquire/fetch.ts"
 import {
   Budget,
   budgetFor,
@@ -62,10 +54,13 @@ setupAcquireTests()
 
 const client = (): Promise<Client> => run(newClient(undefined, "", [], true, "https://huggingface.co"))
 
-const tryDownload = async (url: string, partial: string, expected: number, rule: ResumeRule) =>
-  outcome(
-    download(await client(), url, partial, expected, undefined, new Budget(dirname(partial), expected), rule, () => {})
-  )
+const tryDownload = async (
+  url: string,
+  partial: string,
+  expected: number,
+  rule: { readonly pinned: boolean; readonly onCannotResume?: () => void }
+) =>
+  outcome(download(await client(), { url, partial, expected, budget: new Budget(dirname(partial), expected), ...rule }))
 
 const pinnedArtifact = (right: Uint8Array) =>
   artifact({
@@ -159,7 +154,7 @@ describe("resume across a changed object", () => {
       const srv = await serveNode((r, w) => s.handle(r, w))
       const partial = join(tempDir(), "m.gguf.partial")
       let notices = 0
-      const rule = { pinned: false, cannotResume: () => notices++ }
+      const rule = { pinned: false, onCannotResume: () => notices++ }
       expect(await tryDownload(srv.url, partial, 0, rule)).toBeDefined()
       s.body = changed
       s.etag = tags[1]
@@ -215,7 +210,7 @@ test("cannot resume is said once", async () => {
   let notices = 0
   for (let i = 0; i < 4; i++) {
     s.cut = size / 2
-    await tryDownload(srv.url, partial, 0, { pinned: false, cannotResume: () => notices++ })
+    await tryDownload(srv.url, partial, 0, { pinned: false, onCannotResume: () => notices++ })
   }
   expect(notices).toBe(1)
 })
@@ -248,7 +243,7 @@ test("fetchPinned says when it fetches again", async () => {
   expect(notes).toEqual([])
 })
 
-// stall_test.go: an import from a server that stops sending ends, keeping what arrived.
+// An import from a server that stops sending ends, keeping what arrived.
 test("an import download that stalls ends", async () => {
   setEnv("LOCALBASE_DOWNLOAD_IDLE_TIMEOUT_MS", "150")
   let release: () => void = () => {}
@@ -275,7 +270,7 @@ test("an import download that stalls ends", async () => {
   expect(fs.readFileSync(partial, "utf8")).toBe("partial")
 })
 
-// ---- limits_test.go
+// ---- limits
 
 /** A plan's free space when there is plenty of it. */
 const plenty: Available = () => Effect.succeed(2 ** 50)

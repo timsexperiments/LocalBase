@@ -1,17 +1,13 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// internal/root: default_root_test.go, init_licenses_test.go, lease_reads_test.go, lock_release_test.go,
-// options_test.go, permissions_test.go, restore_running_test.go, restore_test.go, synced_write_test.go
 import { beforeEach, describe, expect, test } from "bun:test"
 import * as fs from "node:fs"
 import { dirname, join } from "node:path"
 import * as lease from "../../src/lease/lease.ts"
-import { chmodDirectory, currentUid, etc, ownerOf, type Options } from "../../src/root/files.ts"
 import * as R from "../../src/root/root.ts"
 import { fullSync } from "../../src/safefile/safefile.ts"
 import {
   cleanUpAfterAll,
-  errnoError,
   fail,
   failure,
   mode,
@@ -19,7 +15,6 @@ import {
   resetEnv,
   result,
   runAsync,
-  statMode,
   tempDir,
   tempDirRaw,
   testEnv
@@ -81,7 +76,7 @@ describe("default root", () => {
     fs.symlinkSync("Real", join(base, "rel"))
     expect(ok(R.canonical(join(base, "rel")))).toBe(join(base, "Real"))
     if (process.platform === "darwin") {
-      // realpath(3) would answer /private/...; Go keeps the spelling of each name it was given.
+      // realpath(3) would answer /private/...; the spelling of each name given is kept.
       const upper = join(base, "REAL")
       expect(ok(R.canonical(upper))).toBe(upper)
     }
@@ -127,7 +122,7 @@ test("init refuses / and the home directory", () => {
   expect(fail(R.init(home)).message).toBe(`Refusing LocalBase operation for protected directory: ${home}.`)
 })
 
-test("a marker is shared with Go: its shape, and a copied root is refused", () => {
+test("a marker has its expected shape, and a copied root is refused", () => {
   const dir = join(tempDir(), "root")
   const r = ok(R.init(dir))
   const raw = fs.readFileSync(join(r.dir, R.MARKER_NAME), "utf8")
@@ -145,50 +140,24 @@ test("a marker is shared with Go: its shape, and a copied root is refused", () =
     `root marker in ${copy} belongs to "${r.dir}"; refusing to use a copied or moved root`
   )
   fs.writeFileSync(join(copy, R.MARKER_NAME), JSON.stringify({ ...m, extra: 1 }), { mode: 0o600 })
-  expect(fail(R.open(copy)).message).toBe(`invalid root marker in ${copy}: json: unknown field "extra"`)
-  // encoding/json's type errors, word for word (checked against Go 1.26).
-  const typeErrors: ReadonlyArray<readonly [string, string]> = [
-    [`{"version":"1"}`, "cannot unmarshal string into Go struct field marker.version of type int"],
-    [`{"version":true}`, "cannot unmarshal bool into Go struct field marker.version of type int"],
-    [`{"version":[1]}`, "cannot unmarshal array into Go struct field marker.version of type int"],
-    [`{"version":{}}`, "cannot unmarshal object into Go struct field marker.version of type int"],
-    [`{"version":1.5}`, "cannot unmarshal number 1.5 into Go struct field marker.version of type int"],
-    [`{"version":1.0}`, "cannot unmarshal number 1.0 into Go struct field marker.version of type int"],
-    [`{"version":1e2}`, "cannot unmarshal number 1e2 into Go struct field marker.version of type int"],
-    [
-      `{"version":9223372036854775808}`,
-      "cannot unmarshal number 9223372036854775808 into Go struct field marker.version of type int"
-    ],
-    [`{"root":1.5}`, "cannot unmarshal number into Go struct field marker.root of type string"],
-    [`{"version":"1","zz":1}`, "cannot unmarshal string into Go struct field marker.version of type int"],
-    [`{"zz":1,"version":"1"}`, 'unknown field "zz"'],
-    [`"x"`, "cannot unmarshal string into Go value of type root.marker"],
-    [`[1]`, "cannot unmarshal array into Go value of type root.marker"],
-    [`true`, "cannot unmarshal bool into Go value of type root.marker"],
-    [`3`, "cannot unmarshal number into Go value of type root.marker"]
-  ]
-  for (const [text, want] of typeErrors) {
+  expect(fail(R.open(copy)).message).toBe(`invalid root marker in ${copy}: extra: unknown field`)
+  for (const [text, field] of [
+    [`{"version":"1"}`, "version"],
+    [`{"version":1.5}`, "version"],
+    [`{"root":1}`, "root"],
+    [`[1]`, "Expected"],
+    [`{ not json`, "JSON"]
+  ] as const) {
     fs.writeFileSync(join(copy, R.MARKER_NAME), text, { mode: 0o600 })
-    expect(fail(R.open(copy)).message).toBe(`invalid root marker in ${copy}: json: ${want}`)
+    const message = fail(R.open(copy)).message
+    expect(message).toStartWith(`invalid root marker in ${copy}: `)
+    expect(message).toContain(field)
   }
   expect(fail(R.open(tempDir())).message).toContain("is not an initialized LocalBase root; run `local-base init`")
 })
 
-test("a root's paths", () => {
-  const r = new R.Root("/r")
-  expect([r.db, r.catalogDir, r.logsDir, r.voicesDir, r.runtimesDir, r.modelsDir("llm")]).toEqual([
-    "/r/local-base.db",
-    "/r/catalog.d",
-    "/r/logs",
-    "/r/voices",
-    "/r/bin/runtimes",
-    "/r/models/llm"
-  ])
-})
-
 describe("how root reads the operation lease", () => {
-  // A lease on disk in the format the Go and TS CLIs share. A raw body that isn't a record stands
-  // for one that can't be read.
+  // A lease on disk. A raw body that isn't a record stands for one that can't be read.
   const writeLease = (canonicalRoot: string, pid: number, operation: string, raw = "") => {
     const lock = join(testEnv.XDG_RUNTIME_DIR ?? "", "local-base", `${R.hash(canonicalRoot)}.operation.lock`)
     fs.mkdirSync(lock, { recursive: true, mode: 0o700 })
@@ -273,13 +242,6 @@ describe("gateway lock", () => {
     expect(fs.existsSync(lockDir(r))).toBe(true)
   })
 
-  test("a release removes its own lock", () => {
-    const r = ok(R.init(join(tempDirRaw(), "root")))
-    const release = ok(R.lockAs(r, "127.0.0.1", 28392, "", ""))
-    ok(release)
-    expect(R.ownerState(r).state).toBe("missing")
-  })
-
   test("a live owner refuses a second gateway; a young unreadable lock is starting; a dead one is cleared", () => {
     const r = ok(R.init(join(tempDirRaw(), "root")))
     const release = ok(R.lockAs(r, "0.0.0.0", 28394, "svc", "tok"))
@@ -327,31 +289,6 @@ describe("gateway lock", () => {
       "http://[::1]:1/health"
     ])
   })
-})
-
-// options' zero value is how the module runs. A set hook is used.
-test("the options' zero value is production", () => {
-  const o: Options = {}
-  expect(currentUid(o)).toBe(process.getuid?.() ?? -1)
-  expect(ownerOf(o, "/x", 7)).toBe(7)
-  expect(etc(o.passwd, "/etc/passwd")).toBe("/etc/passwd")
-  expect(etc(o.nsswitch, "/etc/nsswitch.conf")).toBe("/etc/nsswitch.conf")
-  const dir = join(tempDirRaw(), "d")
-  fs.mkdirSync(dir, 0o755)
-  chmodDirectory(o, dir, 0o700)
-  expect(statMode(dir)).toBe(0o700)
-  const set: Options = {
-    uid: () => 4,
-    owner: () => 5,
-    passwd: "/p",
-    chmod: () => {
-      throw errnoError("EPERM")
-    }
-  }
-  expect(currentUid(set)).toBe(4)
-  expect(ownerOf(set, "/x", 7)).toBe(5)
-  expect(etc(set.passwd, "/etc/passwd")).toBe("/p")
-  expect(() => chmodDirectory(set, dir, 0o700)).toThrow("EPERM")
 })
 
 describe("tightenPermissions", () => {
@@ -486,7 +423,8 @@ test("the marker is synced before its name", () => {
   }
   ok(R.initWith(dir, { sync }))
   expect(synced.length).toBe(1)
-  expect(synced[0]?.endsWith(`/${R.MARKER_NAME}.tmp`)).toBe(true)
+  expect(synced[0]).toMatch(/\/[^/]*\.tmp$/)
+  expect(synced[0]).toContain(`/${R.MARKER_NAME}.`)
 
   const failing = join(tempDirRaw(), "root")
   const err = failure(

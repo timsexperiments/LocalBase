@@ -1,20 +1,21 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** Send one trace from a fresh Bun process configured with an HTTP proxy. */
+/** Exports one span to argv[2]. A process of its own, because Bun caches proxy settings for life. */
 import { Effect, Result } from "effect"
+import { Handler } from "../../src/obs/handler.ts"
 import { resolveOtel } from "../../src/obs/otelresolve.ts"
-import { make } from "../../src/otlp/runtime.ts"
-import { withSpan } from "../../src/otlp/trace.ts"
+import { Sink } from "../../src/obs/sink.ts"
+import { startWith } from "../../src/otlp/runtime.ts"
 
-const config = resolveOtel(process.argv[2]!, "", 100, () => undefined)
-if (Result.isFailure(config)) throw config.failure
+const config = Result.getOrThrow(resolveOtel(process.argv[2] ?? "", "", 100, () => undefined))
+const sink = Sink.openSync(process.argv[3] ?? "")
 
 await Effect.runPromise(
   Effect.scoped(
     Effect.gen(function* () {
-      const runtime = yield* make(config.success, "test")
-      if (runtime === undefined) throw new Error("Trace exporter disabled")
-      yield* Effect.void.pipe(withSpan("x"), Effect.withTracer(runtime.tracer))
+      const runtime = yield* startWith(config, new Handler(sink))
+      if (runtime !== undefined) yield* Effect.void.pipe(Effect.withSpan("probe"), Effect.withTracer(runtime.tracer))
     })
   )
 )
+sink.close()

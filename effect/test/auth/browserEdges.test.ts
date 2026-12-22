@@ -1,6 +1,5 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** internal/auth/browser_edges_char_test.go. */
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
 import { createHash } from "node:crypto"
@@ -137,7 +136,6 @@ describe("browser edges", () => {
   })
 })
 
-/** internal/auth/browser_setup_test.go, as far as the parts can be seen from outside. */
 describe("new Browser", () => {
   test("sets up what sign-in needs", async () => {
     const st = await testStore()

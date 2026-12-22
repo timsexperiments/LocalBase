@@ -1,9 +1,5 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * internal/memory: gpulimit_test.go, gpupool_test.go, nvidia_test.go and the parsers of
- * controller_test.go (TestParseVMStatAndFootprint), plus the lab host.
- */
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
 import * as fs from "node:fs"
@@ -17,7 +13,7 @@ import {
   appleWorkingSetHeuristic,
   darwinHost,
   type DarwinHost,
-  goParseFloat,
+  workingSetOverride,
   type HostProvider,
   labHost,
   makeHostProvider,
@@ -33,7 +29,7 @@ import { controllerOf, failure, RESERVE, run, unsampled } from "./memorytest.ts"
 
 const tempDir = () => fs.realpathSync(fs.mkdtempSync(join(tmpdir(), "lb-memory-")))
 
-test("vm_stat and footprint (TestParseVMStatAndFootprint)", () => {
+test("vm_stat and footprint", () => {
   const vm =
     "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:                                   100.\nPages active:      5.\nPages inactive:                              50.\nPages speculative:                           25.\n"
   expect(parseVMStat(vm)).toBe(175 * 16384)
@@ -55,7 +51,7 @@ test("/proc/meminfo", () => {
   expect(linuxHost(5).topology()).toEqual({ unified: false, systemCapacity: 5, gpuWorkingSetBytes: 0 })
 })
 
-test("nvidia-smi (TestParseNvidiaSMI, TestParseGPUMemory)", () => {
+test("nvidia-smi", () => {
   expect(parseNvidiaSMI("NVIDIA GeForce RTX 3060, 12288\nNVIDIA A10, 23028\n\n")).toEqual([
     { name: "NVIDIA GeForce RTX 3060", memoryMiB: 12288 },
     { name: "NVIDIA A10", memoryMiB: 23028 }
@@ -69,7 +65,7 @@ test("nvidia-smi (TestParseNvidiaSMI, TestParseGPUMemory)", () => {
 })
 
 describe("Metal's working-set limit", () => {
-  test("llama-server --list-devices (TestParseListDevices)", () => {
+  test("llama-server --list-devices", () => {
     const real =
       "Available devices:\n  MTL0: Apple M4 Max (53084 MiB, 53083 MiB free)\n  BLAS: Accelerate (0 MiB, 0 MiB free)\n"
     expect(parseListDevices(real)).toBe(53084 * MIB)
@@ -101,7 +97,7 @@ describe("Metal's working-set limit", () => {
     )
   const METAL_LINE = `echo "  MTL0: Apple M4 Max (53084 MiB, 53083 MiB free)"`
 
-  test("the probe replaces the heuristic, once (TestProbeGPUWorkingSet)", async () => {
+  test("the probe replaces the heuristic, once", async () => {
     const d = await macProvider(false)
     expect(d.topology().gpuWorkingSetBytes).toBe(48 * GIB)
     const marker = join(tempDir(), "ran")
@@ -113,7 +109,7 @@ describe("Metal's working-set limit", () => {
     expect(fs.readFileSync(marker, "utf8")).toBe("x\n")
   })
 
-  test("on any failure the current limit stands (TestProbeGPUWorkingSetFallbacks)", async () => {
+  test("on any failure the current limit stands", async () => {
     for (const script of [
       "exit 1",
       `echo "  BLAS: Accelerate (0 MiB, 0 MiB free)"`,
@@ -144,7 +140,7 @@ describe("Metal's working-set limit", () => {
     expect(await run(probeGpuWorkingSet(other, fakeServer(METAL_LINE)))).toBeUndefined()
   })
 
-  test("the real limit reaches admission (TestGPULimitReachesAdmission)", async () => {
+  test("the real limit reaches admission", async () => {
     const d = await macProvider(false)
     const host: HostProvider = {
       topology: () => d.topology(),
@@ -159,7 +155,7 @@ describe("Metal's working-set limit", () => {
     expect(after instanceof AdmissionError && after.permanent).toBe(false)
   })
 
-  test("asking about devices keeps the gateway's credentials back (TestProbingDevicesKeepsCredentialsBack)", async () => {
+  test("asking about devices keeps the gateway's credentials back", async () => {
     const dir = tempDir()
     const bin = join(dir, "dump")
     const out = join(dir, "env.txt")
@@ -182,7 +178,7 @@ describe("Metal's working-set limit", () => {
   })
 })
 
-test("the gpu:0 pool (TestGPUPool)", async () => {
+test("the gpu:0 pool", async () => {
   let free = 10 * GIB
   const p = new GPUPool({
     reserve: 512 * MIB,
@@ -232,12 +228,12 @@ test("the lab host reads its file on every sample", async () => {
   expect(c.topology().unified).toBe(true)
 })
 
-test("the lab host file is read as json.Unmarshal reads it", async () => {
+test("the lab host file is read leniently and rejects wrong types", async () => {
   const path = join(tempDir(), "host.json")
   const h = await run(labHost((fs.writeFileSync(path, "{}"), path)))
   const sample = (text: string) => (fs.writeFileSync(path, text), run(h.snapshot))
-  // Keys match case-insensitively; null and unknown keys leave the zero value.
-  expect(await sample('{"AvailableBytes":5,"PRESSURE":"normal","other":[1]}')).toEqual({
+  // Null and unknown keys leave the zero value.
+  expect(await sample('{"availableBytes":5,"pressure":"normal","other":[1]}')).toEqual({
     available: 5,
     pressure: "normal"
   })
@@ -258,59 +254,16 @@ test("the lab host file is read as json.Unmarshal reads it", async () => {
   expect(await failure(labHost(path))).toBeDefined()
 })
 
-test("LOCALBASE_GPU_WORKING_SET_GB is read as strconv.ParseFloat reads it", () => {
-  // Each expectation is what Go's strconv.ParseFloat(s, 64) returned; undefined is an error.
-  const cases: ReadonlyArray<readonly [string, number | undefined]> = [
-    ["1", 1],
-    ["1.5", 1.5],
-    ["1e400", undefined],
-    ["-1e400", undefined],
-    ["1e-400", 0],
-    ["0x1p4", 16],
-    ["0X1P-2", 0.25],
-    ["0x1.8p1", 3],
-    ["0x.8p1", 1],
-    ["0x1p", undefined],
-    ["0xp1", undefined],
-    ["0x1", undefined],
-    ["0x", undefined],
-    ["0x1_0p4", 256],
-    ["0x_1p4", 16],
-    ["0x1__0p4", undefined],
-    ["0x1p1_0", 1024],
-    ["1_000", 1000],
-    ["1__0", undefined],
-    ["_1", undefined],
-    ["1_", undefined],
-    ["1e5_0", 1e50],
-    ["1._5", undefined],
-    ["inf", Infinity],
-    ["+Inf", Infinity],
-    ["-infinity", -Infinity],
-    ["Infinity", Infinity],
-    ["infin", undefined],
-    ["+nan", undefined],
-    [".5", 0.5],
-    ["5.", 5],
-    [".", undefined],
-    ["+", undefined],
-    ["1e", undefined],
-    ["1e+", undefined],
-    ["abc", undefined],
-    ["0x1fffffffffffffp971", 1.7976931348623157e308],
-    ["0x1fffffffffffff8p967", undefined],
-    ["0x1p1024", undefined],
-    ["0x1p-1074", 5e-324],
-    ["0x1p-1075", 0],
-    ["0x3p-1076", 5e-324],
-    ["0x123456789abcdef0123456789p-20", 8.596805828370696e22],
-    ["123456789012345678901234567890", 1.2345678901234568e29],
-    ["1.7976931348623159e308", undefined],
-    ["0x1p99999999", undefined],
-    ["0x0p99999", 0]
-  ]
-  for (const [s, want] of cases) expect([s, goParseFloat(s)]).toEqual([s, want])
-  expect(goParseFloat("NaN")).toBeNaN()
+test.each([
+  ["24", 24 * GIB],
+  ["1.5", 1.5 * GIB],
+  ["", 0],
+  ["0", 0],
+  ["-8", 0],
+  ["abc", 0],
+  ["Infinity", 0]
+])("a working-set override of %j pins %d bytes", (raw, bytes) => {
+  expect(workingSetOverride(raw)).toBe(bytes)
 })
 
 test("this computer: its provider reads memory, and its summary names it", async () => {

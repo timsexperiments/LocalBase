@@ -1,9 +1,8 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * The LocalBase user service (internal/service): a launchd agent on macOS or a systemd user unit on
- * Linux, with the same label, definition text, manifest and status rules as the Go and TS builds, so
- * any of them can manage a service another installed.
+ * The LocalBase user service: a launchd agent on macOS or a systemd user unit on
+ * Linux.
  *
  * This module holds the service's identity, its manifest and its definition; manager.ts runs
  * launchctl and systemctl, and status.ts reads what the gateway says.
@@ -13,7 +12,7 @@ import { Config, Effect } from "effect"
 import { createHash } from "node:crypto"
 import * as fs from "node:fs"
 import { dirname, join } from "node:path"
-import { marshal } from "../obs/json.ts"
+import { marshal } from "../shared/json.ts"
 import { evalSymlinks, hash } from "../root/canonical.ts"
 import { FileSystemError, openOwnedRegular, UnsafeFileError, writePrivateChecked } from "../safefile/safefile.ts"
 import { ServiceError } from "./errors.ts"
@@ -114,8 +113,8 @@ const INVOCATION_FIELDS = ["program", "arguments", "serviceToken"] as const
 class Bad extends Error {}
 
 /**
- * The keys of a JSON object matched to a struct's fields as encoding/json matches them (exactly, else
- * case-insensitively); with DisallowUnknownFields any other key is refused.
+ * A JSON object's keys matched to the expected fields, exactly or else ignoring case; any other key is
+ * refused.
  */
 const fields = <K extends string>(v: unknown, names: ReadonlyArray<K>): Partial<Record<K, unknown>> => {
   if (v === null) return {}
@@ -229,7 +228,7 @@ export const fingerprint = (b: Uint8Array | string): string => createHash("sha25
 const compiled = () => Bun.main.startsWith("/$bunfs/") || Bun.main.startsWith("B:/~BUN/")
 
 /**
- * This executable serving the root. A compiled binary is the program, as Go's is; run from source,
+ * This executable serving the root. A compiled binary is the program; run from source,
  * the program is bun and the entry script comes first in the arguments.
  */
 export const resolveInvocation = Effect.fn("service.resolveInvocation")(function* (
@@ -297,7 +296,7 @@ const atomicWrite = (path: string, data: string) =>
     yield* writePrivateChecked(path, data)
   })
 
-/** The manifest as Go's json.Marshal writes it: fields in order, the invocation's token left out when empty. */
+/** The manifest file's text; the invocation's token is left out when empty. */
 const manifestText = (m: Manifest): string =>
   marshal({
     version: m.version,

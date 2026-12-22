@@ -1,19 +1,16 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * Browser access configuration: `<root>/ui-access.json`, the TS browser-access-contract format
- * (internal/auth/access.go). GitHub OAuth registrations (dropped in Go, DESIGN §11) are kept in the
- * file so a rollback finds them, but they offer no sign-in.
- */
+/** Browser access configuration: `<root>/ui-access.json`. */
 import { Data, Effect } from "effect"
 import * as fs from "node:fs"
 import { join } from "node:path"
-import { marshal } from "../lease/record.ts"
+import { marshal } from "../shared/json.ts"
 import { writePrivateChecked } from "../safefile/safefile.ts"
 import { canonical, isPermission } from "./auth.ts"
-import { decodeFields, decodeFirst, DecodeError, isObject, str } from "./godecode.ts"
+import { decodeFields, DecodeError, str } from "./decode.ts"
 import { validIssuer, validOrigin } from "./urls.ts"
 import { byteLen } from "./web.ts"
+import { isObject } from "../shared/guards.ts"
 
 /** The OIDC token endpoint authentication. */
 export interface ClientAuth {
@@ -24,17 +21,13 @@ export interface ClientAuth {
 
 /** One direct sign-in provider. */
 export interface Registration {
-  /** oidc | magic-link | github-oauth */
+  /** oidc | magic-link */
   kind: string
   id: string
   name: string
   issuer: string
   clientId: string
   clientAuthentication: ClientAuth | undefined
-  /** github-oauth only. */
-  clientSecret: string
-  /** github-oauth: the registration as written, kept as it was. */
-  raw?: unknown
 }
 
 /** A registration with only the fields given set. */
@@ -45,7 +38,6 @@ export const registration = (
   issuer: "",
   clientId: "",
   clientAuthentication: undefined,
-  clientSecret: "",
   ...r
 })
 
@@ -77,7 +69,7 @@ const REGISTRATION_ID = /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/
 
 const trimmed = (s: string): boolean => s !== "" && s.trim() === s
 
-/** The TS schema rules: the reason a configuration is invalid, or undefined. */
+/** The reason a configuration is invalid, or undefined. */
 export const validateAccess = (b: BrowserAccess): string | undefined => {
   if (!validOrigin(b.origin))
     return "origin: Expected an exact HTTPS origin without path, credentials, or trailing slash."
@@ -118,8 +110,6 @@ export const validateAccess = (b: BrowserAccess): string | undefined => {
           case "magic-link":
             magic++
             break
-          case "github-oauth":
-            break
           default:
             return `unknown registration kind ${r.kind}`
         }
@@ -133,9 +123,8 @@ export const validateAccess = (b: BrowserAccess): string | undefined => {
 
 // --- JSON -----------------------------------------------------------------------------------
 
-/** A registration as json.Marshal writes it: the original for a GitHub one. */
+/** A registration as it is written, empty fields left out. */
 export const registrationValue = (r: Registration): unknown => {
-  if (r.raw !== undefined) return r.raw
   const out: Record<string, unknown> = { kind: r.kind, id: r.id, name: r.name }
   if (r.issuer !== "") out["issuer"] = r.issuer
   if (r.clientId !== "") out["clientId"] = r.clientId
@@ -144,11 +133,10 @@ export const registrationValue = (r: Registration): unknown => {
     if (r.clientAuthentication.clientSecret !== "") ca["clientSecret"] = r.clientAuthentication.clientSecret
     out["clientAuthentication"] = ca
   }
-  if (r.clientSecret !== "") out["clientSecret"] = r.clientSecret
   return out
 }
 
-/** A configuration as json.Marshal writes the struct, in its field order. */
+/** A configuration as it is written. */
 export const accessValue = (a: BrowserAccess): unknown => {
   const provider: Record<string, unknown> = { kind: a.provider.kind }
   if (a.provider.teamDomain !== "") provider["teamDomain"] = a.provider.teamDomain
@@ -157,7 +145,7 @@ export const accessValue = (a: BrowserAccess): unknown => {
   return { provider, origin: a.origin, permissions: a.permissions }
 }
 
-/** Reads one registration as Go's Registration.UnmarshalJSON does; throws DecodeError where Go fails. */
+/** Reads one registration; throws DecodeError. */
 export const decodeRegistration = (v: unknown): Registration => {
   const f = decodeFields(v, {
     kind: "string",
@@ -165,28 +153,24 @@ export const decodeRegistration = (v: unknown): Registration => {
     name: "string",
     issuer: "string",
     clientId: "string",
-    clientAuthentication: "any",
-    clientSecret: "string"
+    clientAuthentication: "any"
   })
   let clientAuthentication: ClientAuth | undefined
   if (f["clientAuthentication"] !== undefined) {
     const ca = decodeFields(f["clientAuthentication"], { kind: "string", clientSecret: "string" })
     clientAuthentication = { kind: str(ca, "kind"), clientSecret: str(ca, "clientSecret") }
   }
-  const r: Registration = {
+  return {
     kind: str(f, "kind"),
     id: str(f, "id"),
     name: str(f, "name"),
     issuer: str(f, "issuer"),
     clientId: str(f, "clientId"),
-    clientAuthentication,
-    clientSecret: str(f, "clientSecret")
+    clientAuthentication
   }
-  if (r.kind === "github-oauth") r.raw = v
-  return r
 }
 
-/** Reads a configuration as Go decodes ui-access.json; throws DecodeError where Go fails. */
+/** Reads ui-access.json's value; throws DecodeError. */
 export const decodeAccess = (v: unknown): BrowserAccess => {
   const f = decodeFields(v, { provider: "any", origin: "string", permissions: "strings" })
   const p = decodeFields(f["provider"] ?? null, {
@@ -209,10 +193,10 @@ export const decodeAccess = (v: unknown): BrowserAccess => {
   }
 }
 
-/** Parses ui-access.json's text; undefined where Go's decoder fails. */
+/** Parses ui-access.json's text; undefined if it can't be read. */
 export const parseAccess = (text: string): BrowserAccess | undefined => {
   try {
-    const v: unknown = decodeFirst(text)
+    const v: unknown = JSON.parse(text)
     if (!isObject(v) && v !== null) return undefined
     return decodeAccess(v)
   } catch {
@@ -220,20 +204,7 @@ export const parseAccess = (text: string): BrowserAccess | undefined => {
   }
 }
 
-/** A deep copy. */
-export const cloneAccess = (a: BrowserAccess): BrowserAccess => ({
-  provider: {
-    ...a.provider,
-    registrations: a.provider.registrations.map((r) => ({
-      ...r,
-      clientAuthentication: r.clientAuthentication === undefined ? undefined : { ...r.clientAuthentication }
-    }))
-  },
-  origin: a.origin,
-  permissions: [...a.permissions]
-})
-
-/** MarshalIndent(v, "", "  ") with Go's HTML-safe escapes. */
+/** Indented JSON with `<`, `>`, `&` and the line separators escaped. */
 export const marshalIndent = (v: unknown): string =>
   (JSON.stringify(v, null, 2) ?? "null").replace(
     /[<>&\u2028\u2029]/g,
@@ -274,7 +245,7 @@ export const loadAccess = Effect.fn("auth.loadAccess")(function* (rootDir: strin
   const a = parseAccess(text)
   if (a === undefined || validateAccess(a) !== undefined) {
     return yield* new AccessLoadError({
-      message: "Invalid ui-access.json. Configure browser access again with the LocalBase CLI."
+      message: "Invalid ui-access.json. Run `local-base access disable`, then configure browser access again."
     })
   }
   a.permissions = canonical(a.permissions)
@@ -342,7 +313,7 @@ export const removeRegistration = (
   return { state: "configured", next: { ...current, provider: { ...current.provider, registrations: regs } } }
 }
 
-/** The configuration without secrets, its keys in the order Go writes a map's. */
+/** The configuration without secrets. */
 export const accessSummary = (b: BrowserAccess): Record<string, unknown> => {
   let provider: Record<string, unknown>
   if (b.provider.kind === "cloudflare-access") {
@@ -350,10 +321,9 @@ export const accessSummary = (b: BrowserAccess): Record<string, unknown> => {
   } else {
     provider = {
       kind: b.provider.kind,
-      registrations: b.provider.registrations.map((r) => {
-        switch (r.kind) {
-          case "oidc":
-            return {
+      registrations: b.provider.registrations.map((r) =>
+        r.kind === "oidc"
+          ? {
               clientAuthentication: r.clientAuthentication?.kind ?? "",
               clientId: r.clientId,
               id: r.id,
@@ -361,11 +331,8 @@ export const accessSummary = (b: BrowserAccess): Record<string, unknown> => {
               kind: r.kind,
               name: r.name
             }
-          case "github-oauth":
-            return { clientAuthentication: "client-secret", clientId: r.clientId, id: r.id, kind: r.kind, name: r.name }
-        }
-        return { id: r.id, kind: r.kind, name: r.name }
-      })
+          : { id: r.id, kind: r.kind, name: r.name }
+      )
     }
   }
   return { origin: b.origin, permissions: b.permissions, provider }
