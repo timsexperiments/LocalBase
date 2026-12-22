@@ -19,8 +19,10 @@ import { logRun, logRuns } from "./telemetry.ts"
 
 export class RetainedRuns {
   readonly runs = new Map<string, Run>()
-  /** What all of them hold, in bytes. */
+  /** What all of them and the uploads that start one hold, in bytes. */
   held = 0
+  /** The owner of each upload that has yet to become a run. */
+  private readonly uploads: Array<string> = []
 
   constructor(
     private readonly policy: RunPolicy,
@@ -40,8 +42,25 @@ export class RetainedRuns {
 
   /** Whether owner may start no more runs. */
   overActive(owner: string): boolean {
-    const mine = this.ownedBy(owner).filter((r) => !r.terminal()).length
-    return mine >= ACTIVE_PER_OWNER || this.activeCount() >= RUN_ACTIVE_TOTAL
+    const running = this.ownedBy(owner).filter((r) => !r.terminal()).length
+    const uploading = this.uploads.filter((o) => o === owner).length
+    return running + uploading >= ACTIVE_PER_OWNER || this.activeCount() + this.uploads.length >= RUN_ACTIVE_TOTAL
+  }
+
+  /** Reads an upload while it counts as one of owner's runs, holding bytes. */
+  reserving<A, E, R>(owner: string, bytes: number, read: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> {
+    return Effect.acquireUseRelease(
+      Effect.sync(() => {
+        this.uploads.push(owner)
+        this.held += bytes
+      }),
+      () => read,
+      () =>
+        Effect.sync(() => {
+          this.uploads.splice(this.uploads.indexOf(owner), 1)
+          this.held -= bytes
+        })
+    )
   }
 
   // --- memory

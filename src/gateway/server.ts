@@ -31,6 +31,7 @@ import { Mux } from "./mux.ts"
 import { forwardRequest, handleRequest, type Pipeline } from "./pipeline.ts"
 import { RequestLog } from "./requestLog.ts"
 import * as Runs from "./runs/manager.ts"
+import { inferencePermission } from "./table.ts"
 import { MAX_RESULT } from "./runs/runs.ts"
 import { Status } from "./status.ts"
 import { allowedUIRoute, routeSpecs } from "./table.ts"
@@ -129,6 +130,7 @@ export class Server implements AuditHost {
       self.runs = yield* Runs.make({
         handler: runHandler(self.pipeline),
         owner: self.identity.runOwner,
+        permitted: (target) => self.identity.holds(inferencePermission(target)),
         dir: cfg.runsDir ?? (cfg.root === undefined ? "" : `${cfg.root.dir}/runs`),
         maxHeld: cfg.runMemoryLimit,
         maxHeldTotal: cfg.runsMemoryLimit,

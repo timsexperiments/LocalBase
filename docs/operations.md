@@ -21,7 +21,7 @@ The time limit covers waiting only, not loading a model or writing an answer. To
 
 Generation started in the web interface carries on when you close the page. Its output is held in memory, and in `<root>/runs/` as plain text, until you dismiss it or 30 minutes after it ends.
 
-One chat run can hold 32 MiB, and all runs together 256 MiB. A run that goes over ends `failed` with what it had. When the total is full, new runs are refused with `runs_memory_full` until you remove finished ones. `serve --run-memory-limit-mib` and `--runs-memory-limit-mib` change this.
+One chat run can hold 32 MiB, and all runs together 256 MiB. A run that goes over ends `failed` with what it had. A request body being uploaded counts by its declared size, or by the route's limit when it declares none. When the total is full, new runs are refused with `runs_memory_full` until you remove finished ones. `serve --run-memory-limit-mib` and `--runs-memory-limit-mib` change this.
 
 A run in progress when the gateway stops comes back as `interrupted`, with the output it had.
 

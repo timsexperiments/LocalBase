@@ -14,8 +14,9 @@ import {
   RUN_IN_PROGRESS,
   RUN_RETAINED_PER_OWNER
 } from "../../../src/gateway/runs/runs.ts"
-import { chatBody, raw, runOutOfMemory, waitFor } from "../gatewaytest.ts"
+import { chatBody, type Options, raw, runOutOfMemory, waitFor } from "../gatewaytest.ts"
 import { mediaGateway, IMAGE_MODEL } from "../server/media.ts"
+import { dial } from "../socket.ts"
 import { cleanupStack } from "../../fixture.ts"
 import { StepHost } from "../../runtime/llmtest.ts"
 import { CHAT_RUN, content, RUNS, runGateway, runsOf, textOf, words, wordsOf } from "./harness.ts"
@@ -449,6 +450,55 @@ test("a caller has only so many runs at once, refused before their body is read"
   for (const id of ids) await runs.send("POST", `/${id}/cancel`)
 })
 
+describe("before a run's body is read", () => {
+  /** Uploads that have begun and not ended, on a gateway that counts what it reads. */
+  const uploading = async (o: Options = {}) => {
+    let read = 0
+    const { g, mgr } = await runGateway({ noAuth: false, onBodyRead: (n) => void (read += n), ...o })
+    const begin = async (key: string, size: number) => {
+      const before = read
+      const client = await dial(g)
+      client.head(
+        `POST ${CHAT_RUN}`,
+        `Authorization: Bearer ${key}`,
+        "Content-Type: application/json",
+        `Content-Length: ${size}`
+      )
+      client.write("{")
+      await waitFor(5000, () => read > before)
+      return client
+    }
+    return { g, mgr, begin, bytesRead: () => read }
+  }
+
+  test("its caller needs the permission of what it runs", async () => {
+    const { g, bytesRead } = await uploading()
+    const refused = await g.post(CHAT_RUN, chatBody("hi"), await g.key("inference:image", "models:read"))
+    expect([refused.status, refused.error.code, bytesRead()]).toEqual([403, "insufficient_permissions", 0])
+  })
+
+  test("it counts as one of its caller's, until its upload is given up", async () => {
+    const { g, begin, bytesRead } = await uploading()
+    const key = await g.key("inference:chat")
+    const uploads = await Promise.all(Array.from({ length: ACTIVE_PER_OWNER }, () => begin(key, 1 << 20)))
+    expect(await waitFor(5000, () => bytesRead() === ACTIVE_PER_OWNER)).toBe(true)
+    expect((await g.post(CHAT_RUN, chatBody("hi"), key)).error.code).toBe("too_many_runs")
+    expect(bytesRead()).toBe(ACTIVE_PER_OWNER)
+    uploads[0]!.close()
+    const started = async () => (await g.post(CHAT_RUN, chatBody("hi"), key)).status === 202
+    expect(await waitFor(5000, started)).toBe(true)
+  })
+
+  test("its size counts towards what all runs may hold", async () => {
+    const { g, mgr, begin, bytesRead } = await uploading({ runsMemoryLimit: 5000 })
+    const upload = await begin(await g.key("inference:chat"), 4990)
+    const { status, json } = await g.post(CHAT_RUN, chatBody("hi"), await g.key("inference:chat"))
+    expect([status, json.reason, bytesRead()]).toEqual([202, "memory_limit", 1])
+    upload.close()
+    expect(await waitFor(5000, () => mgr.retained.held === 0)).toBe(true)
+  })
+})
+
 describe("dismissing a run", () => {
   /** A run whose request won't obey a stop, holding output and a body. */
   const stuck = async () => {
@@ -479,7 +529,7 @@ describe("dismissing a run", () => {
     Deferred.doneUnsafe(run.done, Exit.void)
   })
 
-  test("that its request then refuses still ends", async () => {
+  test("before it is queued ends it, and says so", async () => {
     const { runs, mgr } = await runGateway()
     let dismissed: Promise<{ readonly status: number }> | undefined
     mgr.lifecycle.afterPublish = () =>
@@ -488,8 +538,8 @@ describe("dismissing a run", () => {
         dismissed = runs.send("DELETE", `/${run!.id}`)
         await waitFor(5000, () => run!.stopStatus !== "")
       })
-    const created = await runs.create(CHAT_TARGET, chatBody("x", { model: "nope" }))
-    expect(created.status).toBeGreaterThanOrEqual(400)
+    const created = await runs.create(CHAT_TARGET, chatBody("x"))
+    expect([created.status, created.error.code]).toEqual([409, "run_stopped"])
     expect((await dismissed)?.status).toBe(200)
     expect(await runs.list()).toEqual([])
   }, 15_000)

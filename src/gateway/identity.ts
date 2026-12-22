@@ -80,6 +80,12 @@ export class Identity {
     return ownerId((yield* CurrentPrincipal) ?? ANONYMOUS)
   })
 
+  /** Whether the principal the guard let in holds permission; everyone does without authentication. */
+  holds(permission: string): Effect.Effect<boolean> {
+    if (this.cfg.noAuth) return Effect.succeed(true)
+    return Effect.map(CurrentPrincipal, (p) => can(p ?? ANONYMOUS, permission))
+  }
+
   /**
    * Runs next only for a caller with permission ("signed-in": any authenticated one). A browser
    * identity forwarded through /app/api arrives already resolved.

@@ -12,7 +12,7 @@ import type { Checkpoints } from "./checkpoints.ts"
 import { type InnerHandler, innerRequest, innerRequestId, serveInner } from "./innerRequest.ts"
 import { requestModel } from "./model.ts"
 import type { RunPolicy } from "./policy.ts"
-import { readRunBody } from "./requestBody.ts"
+import { bodyReservation, readRunBody } from "./requestBody.ts"
 import type { RetainedRuns } from "./retention.ts"
 import { newRunID, Run } from "./run.ts"
 import {
@@ -34,6 +34,8 @@ export interface LifecycleOptions {
   /** The gateway, which serves a run's inner request. */
   readonly handler: InnerHandler
   readonly owner: Effect.Effect<string, never, HttpServerRequest.HttpServerRequest>
+  /** Whether the caller holds the permission of the /v1 route a run wraps. */
+  readonly permitted: (target: string) => Effect.Effect<boolean>
   readonly policy: RunPolicy
   readonly retained: RetainedRuns
   readonly checkpoints: Checkpoints
@@ -50,6 +52,16 @@ const tooManyRuns = () =>
     message: `Too many generations are running (at most ${ACTIVE_PER_OWNER} per account). Wait for one to finish or stop one.`,
     headers: { "retry-after": "5" }
   })
+
+const stoppedBeforeQueued = (reason: string): ApiError.ApiError =>
+  reason === "gateway_restart"
+    ? ApiError.serviceUnavailable("Gateway")
+    : new ApiError.ApiError({
+        status: 409,
+        type: "invalid_request_error",
+        code: "run_stopped",
+        message: "This run was stopped before it started."
+      })
 
 const END_EVENTS: Readonly<Record<string, RunLogEvent>> = {
   [RUN_COMPLETED]: "run.completed",
@@ -113,14 +125,19 @@ export class RunLifecycle {
     const req = yield* HttpServerRequest.HttpServerRequest
     // Checked here, not by the route table's gate: the method allowed depends on the path below the route.
     if (req.method !== "POST") return refusal(ApiError.methodNotAllowed("POST"))
+    if (!(yield* this.o.permitted(target))) return refusal(yield* ApiError.forbiddenHere)
     const owner = yield* this.o.owner
-    // Before the body is read (up to MAX_BODY), and again below, where it counts.
+    const size = bodyReservation(target, req.headers)
+    if (size instanceof ApiError.ApiError) return refusal(size)
+    const newRun = () => new Run({ id: newRunID(), owner, target, label, status: RUN_QUEUED, createdAt: policy.now() })
     if (retained.overActive(owner)) return refusal(tooManyRuns())
-    const body = yield* readRunBody(target)
+    if (!retained.fits(size)) return yield* this.rejectForMemory(newRun())
+    const body = yield* retained.reserving(owner, size, readRunBody(target))
     if (body instanceof ApiError.ApiError) return refusal(body)
-    const r = new Run({ id: newRunID(), owner, target, label, status: RUN_QUEUED, createdAt: policy.now() })
+    const r = newRun()
     r.model = requestModel(req.headers["content-type"] ?? "", body)
     if (this.closing) return refusal(ApiError.serviceUnavailable("Gateway"))
+    // Others may have started since the reservation ended.
     if (retained.overActive(owner)) return refusal(tooManyRuns())
     if (!retained.fits(body.length)) return yield* this.rejectForMemory(r)
     return yield* this.start(r, this.publish(r, body.length), req, body)
@@ -246,13 +263,14 @@ export class RunLifecycle {
   /** Refused before the queue: answer as /v1 answered and forget the run. */
   private refused(r: Run, answer: RunAnswer): HttpServerResponse.HttpServerResponse {
     this.o.retained.forget(r)
-    const status = answer.status === 0 || answer.status < 400 ? 502 : answer.status
+    if (r.stopStatus !== "") return refusal(stoppedBeforeQueued(r.stopReason))
+    if (answer.status < 400) return refusal(ApiError.upstreamFailure("The run ended before it was queued."))
     const headers: Record<string, string> = {}
     answer.headers.forEach((v, k) => {
       if (k !== "x-localbase-request-id" && k !== "content-type" && k !== "content-length") headers[k] = v
     })
     return HttpServerResponse.uint8Array(answer.body(), {
-      status,
+      status: answer.status,
       headers,
       contentType: "application/json; charset=utf-8"
     })

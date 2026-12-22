@@ -1070,7 +1070,7 @@ Newest first, with no prompt or output text.
 
 Start a text-to-speech run.
 
-The `/v1/audio/speech` body, at most 32 MiB, and that route's permission. It runs on the server, independent of this connection. A request the route refuses before queueing gets that route's status and error, and no run exists.
+The `/v1/audio/speech` body, at most 32 MiB, and that route's permission. It runs on the server, independent of this connection. A request the route refuses before queueing gets that route's status and error, and no run exists. One stopped before it is queued gets 409 `run_stopped`.
 
 **Needs:** `inference:speech`.
 
@@ -1105,7 +1105,7 @@ The `/v1/audio/speech` body, at most 32 MiB, and that route's permission. It run
 
 Start a speech-to-text run.
 
-The `/v1/audio/transcriptions` body, at most 32 MiB, and that route's permission. It runs on the server, independent of this connection. A request the route refuses before queueing gets that route's status and error, and no run exists.
+The `/v1/audio/transcriptions` body, at most 32 MiB, and that route's permission. It runs on the server, independent of this connection. A request the route refuses before queueing gets that route's status and error, and no run exists. One stopped before it is queued gets 409 `run_stopped`.
 
 **Needs:** `inference:transcription`.
 
@@ -1142,7 +1142,7 @@ The `/v1/audio/transcriptions` body, at most 32 MiB, and that route's permission
 
 Start a speech-to-English run.
 
-The `/v1/audio/translations` body, at most 32 MiB, and that route's permission. It runs on the server, independent of this connection. A request the route refuses before queueing gets that route's status and error, and no run exists.
+The `/v1/audio/translations` body, at most 32 MiB, and that route's permission. It runs on the server, independent of this connection. A request the route refuses before queueing gets that route's status and error, and no run exists. One stopped before it is queued gets 409 `run_stopped`.
 
 **Needs:** `inference:transcription`.
 
@@ -1179,7 +1179,7 @@ The `/v1/audio/translations` body, at most 32 MiB, and that route's permission. 
 
 Start a chat run.
 
-The `/v1/chat/completions` body, at most 32 MiB, and that route's permission. It runs on the server, independent of this connection. A request the route refuses before queueing gets that route's status and error, and no run exists.
+The `/v1/chat/completions` body, at most 32 MiB, and that route's permission. It runs on the server, independent of this connection. A request the route refuses before queueing gets that route's status and error, and no run exists. One stopped before it is queued gets 409 `run_stopped`.
 
 **Needs:** `inference:chat`.
 
@@ -1224,7 +1224,7 @@ The `/v1/chat/completions` body, at most 32 MiB, and that route's permission. It
 
 Start an image-to-image run.
 
-The `/v1/images/edits` body, at most 32 MiB, and that route's permission. It runs on the server, independent of this connection. A request the route refuses before queueing gets that route's status and error, and no run exists.
+The `/v1/images/edits` body, at most 32 MiB, and that route's permission. It runs on the server, independent of this connection. A request the route refuses before queueing gets that route's status and error, and no run exists. One stopped before it is queued gets 409 `run_stopped`.
 
 **Needs:** `inference:image`.
 
@@ -1260,7 +1260,7 @@ The `/v1/images/edits` body, at most 32 MiB, and that route's permission. It run
 
 Start a text-to-image run.
 
-The `/v1/images/generations` body, at most 32 MiB, and that route's permission. It runs on the server, independent of this connection. A request the route refuses before queueing gets that route's status and error, and no run exists.
+The `/v1/images/generations` body, at most 32 MiB, and that route's permission. It runs on the server, independent of this connection. A request the route refuses before queueing gets that route's status and error, and no run exists. One stopped before it is queued gets 409 `run_stopped`.
 
 **Needs:** `inference:image`.
 
@@ -1302,7 +1302,7 @@ The `/v1/images/generations` body, at most 32 MiB, and that route's permission. 
 
 Start a decision run.
 
-The `/v1/systemone` body, at most 32 MiB, and that route's permission. It runs on the server, independent of this connection. A request the route refuses before queueing gets that route's status and error, and no run exists.
+The `/v1/systemone` body, at most 32 MiB, and that route's permission. It runs on the server, independent of this connection. A request the route refuses before queueing gets that route's status and error, and no run exists. One stopped before it is queued gets 409 `run_stopped`.
 
 **Needs:** `inference:decision`.
 
@@ -1957,6 +1957,7 @@ Every code this gateway's own routes answer with. `error.code` can also hold a c
 - `route_disabled`
 - `run_not_found`
 - `run_result_unavailable`
+- `run_stopped`
 - `runs_memory_full`
 - `service_unavailable`
 - `storage_unavailable`

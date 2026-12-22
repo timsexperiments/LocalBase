@@ -2205,7 +2205,7 @@
         "operationId": "createSpeechRun",
         "summary": "Start a text-to-speech run",
         "tags": ["Runs"],
-        "description": "The `/v1/audio/speech` body, at most 32 MiB, and that route's permission. It runs on the server, independent of this connection. A request the route refuses before queueing gets that route's status and error, and no run exists.",
+        "description": "The `/v1/audio/speech` body, at most 32 MiB, and that route's permission. It runs on the server, independent of this connection. A request the route refuses before queueing gets that route's status and error, and no run exists. One stopped before it is queued gets 409 `run_stopped`.",
         "x-localbase-permission": "inference:speech",
         "x-localbase-stability": "unstable",
         "requestBody": {
@@ -2244,7 +2244,7 @@
         "operationId": "createTranscriptionRun",
         "summary": "Start a speech-to-text run",
         "tags": ["Runs"],
-        "description": "The `/v1/audio/transcriptions` body, at most 32 MiB, and that route's permission. It runs on the server, independent of this connection. A request the route refuses before queueing gets that route's status and error, and no run exists.",
+        "description": "The `/v1/audio/transcriptions` body, at most 32 MiB, and that route's permission. It runs on the server, independent of this connection. A request the route refuses before queueing gets that route's status and error, and no run exists. One stopped before it is queued gets 409 `run_stopped`.",
         "x-localbase-permission": "inference:transcription",
         "x-localbase-stability": "unstable",
         "requestBody": {
@@ -2283,7 +2283,7 @@
         "operationId": "createTranslationRun",
         "summary": "Start a speech-to-English run",
         "tags": ["Runs"],
-        "description": "The `/v1/audio/translations` body, at most 32 MiB, and that route's permission. It runs on the server, independent of this connection. A request the route refuses before queueing gets that route's status and error, and no run exists.",
+        "description": "The `/v1/audio/translations` body, at most 32 MiB, and that route's permission. It runs on the server, independent of this connection. A request the route refuses before queueing gets that route's status and error, and no run exists. One stopped before it is queued gets 409 `run_stopped`.",
         "x-localbase-permission": "inference:transcription",
         "x-localbase-stability": "unstable",
         "requestBody": {
@@ -2322,7 +2322,7 @@
         "operationId": "createChatRun",
         "summary": "Start a chat run",
         "tags": ["Runs"],
-        "description": "The `/v1/chat/completions` body, at most 32 MiB, and that route's permission. It runs on the server, independent of this connection. A request the route refuses before queueing gets that route's status and error, and no run exists.",
+        "description": "The `/v1/chat/completions` body, at most 32 MiB, and that route's permission. It runs on the server, independent of this connection. A request the route refuses before queueing gets that route's status and error, and no run exists. One stopped before it is queued gets 409 `run_stopped`.",
         "x-localbase-permission": "inference:chat",
         "x-localbase-stability": "unstable",
         "requestBody": {
@@ -2361,7 +2361,7 @@
         "operationId": "createImageEditRun",
         "summary": "Start an image-to-image run",
         "tags": ["Runs"],
-        "description": "The `/v1/images/edits` body, at most 32 MiB, and that route's permission. It runs on the server, independent of this connection. A request the route refuses before queueing gets that route's status and error, and no run exists.",
+        "description": "The `/v1/images/edits` body, at most 32 MiB, and that route's permission. It runs on the server, independent of this connection. A request the route refuses before queueing gets that route's status and error, and no run exists. One stopped before it is queued gets 409 `run_stopped`.",
         "x-localbase-permission": "inference:image",
         "x-localbase-stability": "unstable",
         "requestBody": {
@@ -2421,7 +2421,7 @@
         "operationId": "createImageRun",
         "summary": "Start a text-to-image run",
         "tags": ["Runs"],
-        "description": "The `/v1/images/generations` body, at most 32 MiB, and that route's permission. It runs on the server, independent of this connection. A request the route refuses before queueing gets that route's status and error, and no run exists.",
+        "description": "The `/v1/images/generations` body, at most 32 MiB, and that route's permission. It runs on the server, independent of this connection. A request the route refuses before queueing gets that route's status and error, and no run exists. One stopped before it is queued gets 409 `run_stopped`.",
         "x-localbase-permission": "inference:image",
         "x-localbase-stability": "unstable",
         "requestBody": {
@@ -2460,7 +2460,7 @@
         "operationId": "createDecisionRun",
         "summary": "Start a decision run",
         "tags": ["Runs"],
-        "description": "The `/v1/systemone` body, at most 32 MiB, and that route's permission. It runs on the server, independent of this connection. A request the route refuses before queueing gets that route's status and error, and no run exists.",
+        "description": "The `/v1/systemone` body, at most 32 MiB, and that route's permission. It runs on the server, independent of this connection. A request the route refuses before queueing gets that route's status and error, and no run exists. One stopped before it is queued gets 409 `run_stopped`.",
         "x-localbase-permission": "inference:decision",
         "x-localbase-stability": "unstable",
         "requestBody": {
@@ -5166,6 +5166,7 @@
           "route_disabled",
           "run_not_found",
           "run_result_unavailable",
+          "run_stopped",
           "runs_memory_full",
           "service_unavailable",
           "storage_unavailable",
