@@ -1,7 +1,7 @@
 @import "tailwindcss" source(none);
 @source "../templates";
 @source "../static/js";
-@source "../../../src";
+@source "../../../src/{auth,web}";
 /* Classes the templates assemble from a value. */
 @source inline("video-{square,tall,wide} image-{square,portrait,landscape}");
 

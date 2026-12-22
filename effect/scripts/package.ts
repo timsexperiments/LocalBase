@@ -62,6 +62,9 @@ const notices = (metadata: string) => {
   store("bun", JSON.stringify({ name: "bun", version: Bun.version, license: "MIT" }))
   return [
     text("../THIRD_PARTY_NOTICES.md"),
+    "htmx\n" + text("assets/web/static/vendor/htmx-LICENSE"),
+    "Figtree font\n" + text("assets/web/static/fonts/LICENSE-figtree.txt"),
+    "Newsreader font\n" + text("assets/web/static/fonts/LICENSE-newsreader.txt"),
     text(`licenses/Bun-${Bun.version}.md`),
     runtimeNotices(),
     ...dependencies.map((name) => {
@@ -75,15 +78,15 @@ const notices = (metadata: string) => {
 
 const linkTarget = /^(<?)([^\s)>]+)(>?)((?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\s*)$/
 
-// Archives carry README.md without the repository around it, so links relative to
-// effect/ are rewritten to the packaged commit. Absolute URLs and anchors are kept.
+// Archives carry README.md without the repository around it, so relative links are
+// rewritten to the packaged commit. Absolute URLs and anchors are kept.
 export function packagedReadme(markdown: string, commit: string, repo: string) {
   if (!/^[0-9a-f]{40}$/.test(commit)) throw Error("Packaged README links need a full commit")
   if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) throw Error("Unexpected repository " + repo)
   const absolute = (target: string) => {
     if (/^(?:[a-z][a-z0-9+.-]*:|#|\/)/i.test(target)) return target
     const [, path = "", suffix = ""] = /^([^?#]*)(.*)$/.exec(target) ?? []
-    const full = posix.normalize(posix.join("effect", path))
+    const full = posix.normalize(path)
     if (full === ".." || full.startsWith("../")) throw Error("README link leaves the repository: " + target)
     const kind = path.endsWith("/") || path === "" ? "tree" : "blob"
     const tail = full === "." ? "" : "/" + full.replace(/\/$/, "")
@@ -139,7 +142,7 @@ export async function packageBuilds(flags: string[], commit: string, run: (cmd: 
   const documents = ["LICENSE", "README.md", "THIRD_PARTY_NOTICES.txt"]
   copyFileSync("../LICENSE", join(stage, "LICENSE"))
   const repo = process.env["GITHUB_REPOSITORY"] || "timsexperiments/LocalBase"
-  writeFileSync(join(stage, "README.md"), packagedReadme(readFileSync("README.md", "utf8"), commit, repo))
+  writeFileSync(join(stage, "README.md"), packagedReadme(readFileSync("../README.md", "utf8"), commit, repo))
   writeFileSync(join(stage, "THIRD_PARTY_NOTICES.txt"), notices(join(work, "metadata")))
   const archives: string[] = []
   for (const [name, target] of Object.entries(targets)) {
@@ -149,8 +152,7 @@ export async function packageBuilds(flags: string[], commit: string, run: (cmd: 
     const mac = name.startsWith("macos")
     const binary = "local-base-" + name
     const path = join(stage, windows ? "local-base.exe" : binary)
-    const asset = windows ? binary : "local-base-effect-" + name
-    const archive = join(out, asset + (mac || windows ? ".zip" : ".tar.gz"))
+    const archive = join(out, binary + (mac || windows ? ".zip" : ".tar.gz"))
     console.log("Building", name)
     run([...flags, "--target=" + target, "--outfile", path])
     if (mac && signing && identity) {
@@ -161,7 +163,7 @@ export async function packageBuilds(flags: string[], commit: string, run: (cmd: 
         "--options",
         "runtime",
         "--identifier",
-        "com.timsexperiments.localbase.effect",
+        "com.timsexperiments.localbase",
         "--entitlements",
         "scripts/entitlements.plist",
         "--sign",
@@ -212,7 +214,7 @@ export async function packageBuilds(flags: string[], commit: string, run: (cmd: 
       ])
     archives.push(archive)
   }
-  const source = join(out, "local-base-effect-source.tar.gz")
+  const source = join(out, "local-base-source.tar.gz")
   run(["git", "-C", "..", "archive", "--format=tar.gz", "--prefix=LocalBase/", "-o", source, commit])
   archives.push(source)
   const sums = []

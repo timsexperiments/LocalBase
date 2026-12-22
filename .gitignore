@@ -1,13 +1,9 @@
-# Dependencies of the Bun scripts
+# Dependencies
 node_modules/
 
 # Build output. CI rejects these if they are ever committed.
 dist/
 /release/
-# Binaries `go build` and `make build` leave at the top. Anchored: unanchored, localbase would
-# also ignore cmd/localbase/ and fakebackend internal/runtime/fakebackend/.
-/fakebackend
-/localbase
 /local-base
 
 # Local research, scratch data and model files

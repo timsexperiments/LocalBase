@@ -9,7 +9,7 @@ const box = sandbox()
 
 const EFFECT = resolve(import.meta.dir, "../..")
 
-/** The release stamps (scripts/build.sh's -X flags), as defines. */
+/** The build details that packaging defines. */
 const STAMPED = [
   `LOCALBASE_BUILD_VERSION="9.8.7"`,
   `LOCALBASE_BUILD_COMMIT="0123456789abcdef"`,

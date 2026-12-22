@@ -150,9 +150,8 @@ export const assetBinary = (goos: string, goarch: string): string => {
 
 export const assetArchive = (goos: string, goarch: string): string => {
   if (goos === "win32" && goarch === "amd64") return "local-base-windows-x64.zip"
-  const target = assetTarget(goos, goarch)
-  if (target === "") return ""
-  return "local-base-effect-" + target + (goos === "darwin" ? ".zip" : ".tar.gz")
+  const binary = assetBinary(goos, goarch)
+  return binary === "" ? "" : binary + (goos === "darwin" ? ".zip" : ".tar.gz")
 }
 
 /** This process's platform and architecture, as release assets name them. */

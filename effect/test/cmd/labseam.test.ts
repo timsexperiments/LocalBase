@@ -77,8 +77,8 @@ describe("labseam", () => {
     expect(seamProblems(`const a = releaseBuild() ? undefined : process.env[LAB_HOST_ENV]`, constants)).toEqual([])
   })
 
-  // A development build honours the fake memory host and the debug listener; a release build, stamped as
-  // scripts/build.sh stamps one, ignores both.
+  // A development build honours the fake memory host and the debug listener; a release build, stamped with
+  // a version and commit, ignores both.
   test("release build has no lab seam", () => {
     const build = (dir: string, defines: ReadonlyArray<string>): string => {
       mkdirSync(dir, { recursive: true })

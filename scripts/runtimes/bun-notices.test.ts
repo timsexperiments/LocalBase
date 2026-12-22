@@ -1,6 +1,5 @@
 // The helpers that regenerate the Bun notices the Kokoro runtime packages (scripts/runtimes/release-notices:
-// bun-<version>.txt and native/), with the generate-*-notices.ts scripts. These cases came from
-// release-notices.test.ts, which went with the TypeScript release.
+// bun-<version>.txt and native/), with the generate-*-notices.ts scripts.
 import { expect, test } from "bun:test";
 import { packageClosure, type Lock } from "./bun-lock-closure";
 import { readmeLicenseSection } from "./package-readme-license";

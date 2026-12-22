@@ -13,16 +13,6 @@ set -euo pipefail
 dist="$(cd "$1" && pwd)"
 port=${2:-26010}
 repo="$(cd "$(dirname "$0")/../.." && pwd)"
-# A combined release must work with the default installer and with the explicit
-# Effect option. The host-only Effect rehearsal has no Go archive.
-if [ -z "${LOCALBASE_VARIANT:-}" ]; then
-  if compgen -G "$dist/local-base-effect-macos-*.zip" >/dev/null || compgen -G "$dist/local-base-effect-linux-*.tar.gz" >/dev/null; then
-    if compgen -G "$dist/local-base-macos-*.zip" >/dev/null || compgen -G "$dist/local-base-linux-*.tar.gz" >/dev/null; then
-      LOCALBASE_VARIANT=go "$0" "$dist" "$port"
-    fi
-    export LOCALBASE_VARIANT=effect
-  fi
-fi
 work="$(mktemp -d "${TMPDIR:-/tmp}/lb-installer-test.XXXXXX")"
 serve_pid=
 # The gateway's root is inside $work and it keeps writing while it stops (logs, the database's
@@ -61,17 +51,9 @@ version="$("$bin" --version)"
 want="${LOCALBASE_EXPECT_VERSION:-$version}"
 [ "$version" = "$want" ] || fail "version $version, want $want"
 
-if [ "${LOCALBASE_VARIANT:-go}" = effect ]; then
-  build="$("$bin" --json --version)"
-  printf '%s\n' "$build" | grep -q '"runtime":"bun' || fail "Effect installer did not select the Bun build"
-  if [ -n "${LOCALBASE_EXPECT_COMMIT:-}" ]; then
-    printf '%s\n' "$build" | grep -Fq "\"commit\":\"$LOCALBASE_EXPECT_COMMIT\"" || fail "wrong Effect commit"
-  fi
-elif "$bin" --json --version | grep -q '"runtime":"bun'; then
-  fail "Go installer selected the Effect build"
+if [ -n "${LOCALBASE_EXPECT_COMMIT:-}" ]; then
+  "$bin" --json --version | grep -Fq "\"commit\":\"$LOCALBASE_EXPECT_COMMIT\"" || fail "wrong commit"
 fi
-if LOCALBASE_VARIANT=invalid installer "$dist" > "$work/out.log" 2>&1; then fail "unknown build was accepted"; fi
-grep -q "LOCALBASE_VARIANT" "$work/out.log" || fail "unknown build failed for the wrong reason"
 
 step "the README flow initializes the default data directory after installing"
 "$bin" --non-interactive init > /dev/null || fail "init on the default data directory failed after install"
@@ -103,16 +85,14 @@ cp "$dist/checksums.txt" "$bad/"
 # Only the host archive needs a corrupt copy.
 case "$(uname -s)" in Darwin) os=macos ;; *) os=linux ;; esac
 case "$(uname -m)" in arm64|aarch64) arch=arm64 ;; *) arch=x64 ;; esac
-prefix=local-base
-if [ "${LOCALBASE_VARIANT:-go}" = effect ]; then prefix=local-base-effect; fi
-cp "$dist/$prefix-$os-$arch".* "$bad/"
+cp "$dist/local-base-$os-$arch".* "$bad/"
 for archive in "$bad"/local-base-*; do printf 'x' >> "$archive"; done
 if installer "$bad" > "$work/out.log" 2>&1; then fail "tampered archive was accepted"; fi
 grep -q 'checksum mismatch' "$work/out.log" || fail "wrong error: $(cat "$work/out.log")"
 [ "$(cksum < "$bin")" = "$before" ] || fail "binary changed"
 
 step "missing checksum entry is refused"
-cp "$dist/$prefix-$os-$arch".* "$bad/"
+cp "$dist/local-base-$os-$arch".* "$bad/"
 printf '0000  other\n' > "$bad/checksums.txt"
 if installer "$bad" > "$work/out.log" 2>&1; then fail "missing entry was accepted"; fi
 grep -q 'checksum entry missing' "$work/out.log" || fail "wrong error: $(cat "$work/out.log")"
@@ -135,4 +115,4 @@ printf '%s' "$health" | grep -q "\"version\":\"$version\"" || fail "/health vers
 code="$(curl -s -m 2 -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/v1/models")"
 [ "$code" = 401 ] || fail "/v1/models without a key returned $code, want 401"
 
-printf 'installer test passed (%s): %s on %s/%s\n' "${LOCALBASE_VARIANT:-go}" "$version" "$(uname -s)" "$(uname -m)"
+printf 'installer test passed: %s on %s/%s\n' "$version" "$(uname -s)" "$(uname -m)"

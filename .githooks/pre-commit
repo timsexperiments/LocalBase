@@ -4,11 +4,8 @@
 #
 # Optional and fast; `make hooks` turns it on. Skip once with `git commit --no-verify`.
 set -eu
-top=$(git rev-parse --show-toplevel)
-unformatted=$(cd "$top/go" && "$(go env GOROOT)/bin/gofmt" -l .)
-if [ -n "$unformatted" ]; then
-  echo "Run make fmt. Not formatted:" >&2
-  echo "$unformatted" >&2
-  exit 1
-fi
-"$top/scripts/check-repo-hygiene.sh" > /dev/null
+cd "$(git rev-parse --show-toplevel)"
+PATH="$PWD/.cache/tools/bin:$PATH"
+bunx prettier --check scripts > /dev/null || { echo "Run make format." >&2; exit 1; }
+(cd effect && bunx prettier --check src test bench scripts > /dev/null) || { echo "Run make format." >&2; exit 1; }
+scripts/check-repo-hygiene.sh > /dev/null

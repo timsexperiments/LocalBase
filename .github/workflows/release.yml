@@ -12,7 +12,6 @@ on:
       - "effect/package.json"
       - "effect/bun.lock"
       - "effect/assets/release-keys.json"
-      - "internal/upgrade/release-keys.json"
       - "packaging/**"
       - "scripts/install.sh"
       - "scripts/release/**"
@@ -29,32 +28,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # On a pull request, macOS smoke runs only when the release itself changes: the workflow, the
-  # installer, scripts/release or packaging. A change to the Go code alone gets the two Linux smoke runs.
-  # A tag always gets all four.
-  scope:
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      pull-requests: read
-    outputs:
-      runners: ${{ steps.scope.outputs.runners }}
-    steps:
-      - name: Choose the smoke runners
-        id: scope
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR: ${{ github.event.pull_request.number }}
-        run: |
-          files="$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --jq '.[].filename')"
-          if printf '%s\n' "$files" | grep -Eq '^(\.github/workflows/release\.yml|scripts/install\.sh|scripts/release/|scripts/runtimes/release-notices/|packaging/|effect/|internal/upgrade/release-keys\.json$)'; then
-            echo 'runners=["ubuntu-24.04","ubuntu-24.04-arm","macos-15","macos-15-intel"]' >> "$GITHUB_OUTPUT"
-          else
-            echo 'runners=["ubuntu-24.04","ubuntu-24.04-arm"]' >> "$GITHUB_OUTPUT"
-          fi
-
-  binaries:
+  build:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     outputs:
@@ -64,11 +38,6 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-          cache-dependency-path: go.sum
       - name: Resolve the version
         id: version
         env:
@@ -88,53 +57,36 @@ jobs:
         run: |
           base="$(gh api "repos/$GITHUB_REPOSITORY/compare/$GITHUB_SHA...main" --jq '.merge_base_commit.sha')"
           [ "$base" = "$GITHUB_SHA" ] || { echo "The release commit must be on main" >&2; exit 1; }
-      - name: Notices are current
-        run: scripts/release/generate-notices.sh --check
-      - name: Cross-compile
-        run: scripts/release/build.sh binaries "$RUNNER_TEMP/out"
-      - name: No test key in the binaries
-        # Reads what was built, so it also sees a build flag that reached it from the environment
-        # rather than the recipe. Before anything is kept, signed or packaged.
-        run: scripts/check-release-artifact.sh "$RUNNER_TEMP"/out/bin/*
-      - name: Keep the binaries
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: binaries
-          path: ${{ runner.temp }}/out/bin
-          if-no-files-found: error
-
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version-file: effect/package.json
-      - name: Install the pinned SBOM tool
-        run: LOCALBASE_TOOLS_DIR="$RUNNER_TEMP/tools" scripts/bootstrap.sh syft
-      - name: Cross-compile Effect for Windows, macOS and Linux
-        run: PATH="$RUNNER_TEMP/tools/bin:$PATH" scripts/release/build.sh effect "$RUNNER_TEMP/out"
-      - name: Keep the Effect archives
+      - name: Install syft
+        # At the version and checksum in scripts/tools.pins.
+        run: scripts/bootstrap.sh syft
+      - name: Build the archives and SBOM
+        # Stops if a binary trusts the upgrade test key.
+        run: PATH="$PWD/.cache/tools/bin:$PATH" scripts/release/build.sh archives "$RUNNER_TEMP/out"
+      - name: Keep the archives
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: effect-archives
-          path: ${{ runner.temp }}/out/effect
+          name: archives
+          path: ${{ runner.temp }}/out/dist
           if-no-files-found: error
           compression-level: 0
 
   sign-macos:
     # Secret names are documented in docs/install.md.
     if: github.ref_type == 'tag'
-    needs: binaries
+    needs: build
     runs-on: macos-15
     timeout-minutes: 60
     steps:
-      - name: Fetch the binaries
+      - name: Fetch the archives
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: binaries
-          path: bin
-      - name: Fetch the Effect archives
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: effect-archives
-          path: effect-archives
+          name: archives
+          path: archives
       - name: Import the signing certificate
         env:
           BUILD_CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE }}
@@ -173,24 +125,16 @@ jobs:
           plutil -insert com\\.apple\\.security\\.cs\\.allow-jit -bool YES "$entitlement"
           for arch in arm64 x64; do
             name="local-base-macos-$arch"
-            chmod 755 "bin/$name"
-            codesign --force --options runtime --timestamp --sign "Developer ID Application:" "bin/$name"
-            codesign --verify --strict --verbose=2 "bin/$name"
-            ditto -c -k "bin/$name" "$RUNNER_TEMP/$name.zip"
-            notarize "$RUNNER_TEMP/$name.zip"
-            cp "bin/$name" signed/
-
-            archive="local-base-effect-macos-$arch.zip"
-            unzip -p "effect-archives/$archive" "$name" > "$RUNNER_TEMP/$name"
+            unzip -p "archives/$name.zip" "$name" > "$RUNNER_TEMP/$name"
             chmod 755 "$RUNNER_TEMP/$name"
             codesign --force --options runtime --timestamp --sign "Developer ID Application:" \
-              --identifier com.timsexperiments.localbase.effect --entitlements "$entitlement" "$RUNNER_TEMP/$name"
+              --identifier com.timsexperiments.localbase --entitlements "$entitlement" "$RUNNER_TEMP/$name"
             codesign --verify --strict --verbose=2 "$RUNNER_TEMP/$name"
-            cp "effect-archives/$archive" "signed/$archive"
-            zip -qjX "signed/$archive" "$RUNNER_TEMP/$name"
-            notarize "signed/$archive"
+            cp "archives/$name.zip" signed/
+            zip -qjX "signed/$name.zip" "$RUNNER_TEMP/$name"
+            notarize "signed/$name.zip"
           done
-      - name: Keep the signed binaries
+      - name: Keep the signed archives
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: signed-macos
@@ -201,9 +145,9 @@ jobs:
         run: security delete-keychain "$RUNNER_TEMP/signing.keychain-db" || true
 
   package:
-    needs: [binaries, sign-macos]
+    needs: [build, sign-macos]
     # sign-macos is skipped on pull requests; packaging still runs, unsigned.
-    if: ${{ !cancelled() && needs.binaries.result == 'success' && (needs.sign-macos.result == 'success' || (github.event_name == 'pull_request' && needs.sign-macos.result == 'skipped')) }}
+    if: ${{ !cancelled() && needs.build.result == 'success' && (needs.sign-macos.result == 'success' || (github.event_name == 'pull_request' && needs.sign-macos.result == 'skipped')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -211,45 +155,21 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Fetch the Effect archives
+      - name: Fetch the archives
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: effect-archives
-          path: effect-archives
-      - name: Fetch the binaries
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: binaries
-          path: out/bin
-      - name: Fetch the signed macOS binaries
+          name: archives
+          path: out/dist
+      - name: Replace the macOS archives with the signed ones
         if: needs.sign-macos.result == 'success'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: signed-macos
-          path: signed
-      - name: Archive
+          path: out/dist
+      - name: Add the installer, Homebrew formula and checksums
         run: |
-          if [[ "${{ needs.sign-macos.result }}" == success ]]; then
-            for arch in x64 arm64; do
-              cp "signed/local-base-macos-$arch" out/bin/
-              cp "signed/local-base-effect-macos-$arch.zip" effect-archives/
-            done
-          fi
-          scripts/release/build.sh package out
-          cp effect-archives/* out/dist/
-      - name: Install syft
-        # At the version and checksum in scripts/tools.pins.
-        run: LOCALBASE_TOOLS_DIR="$RUNNER_TEMP/tools" scripts/bootstrap.sh syft
-      - name: Write the SBOM
-        run: |
-          PATH="$RUNNER_TEMP/tools/bin:$PATH" scripts/release/build.sh sbom out
-      - name: Add the installer and Homebrew formula
-        run: |
-          cp scripts/install.sh out/dist/install.sh
-          scripts/release/build.sh checksums out
-          scripts/release/render-formula.sh "${{ needs.binaries.outputs.version }}" out/dist/checksums.txt > out/dist/local-base.rb
+          scripts/release/build.sh finish out
           ruby -c out/dist/local-base.rb
-          scripts/release/build.sh checksums out
       - name: Keep the release files
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -258,12 +178,12 @@ jobs:
           if-no-files-found: error
 
   smoke:
-    needs: [binaries, package, scope]
+    needs: [build, package]
     if: ${{ !cancelled() && needs.package.result == 'success' }}
     strategy:
       fail-fast: false
       matrix:
-        runner: ${{ fromJSON(needs.scope.outputs.runners || '["ubuntu-24.04","ubuntu-24.04-arm","macos-15","macos-15-intel"]') }}
+        runner: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, macos-15-intel]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     steps:
@@ -279,11 +199,11 @@ jobs:
       - name: Install, verify and serve on a scratch root
         env:
           LOCALBASE_EXPECT_COMMIT: ${{ github.sha }}
-          LOCALBASE_EXPECT_VERSION: ${{ needs.binaries.outputs.version }}
+          LOCALBASE_EXPECT_VERSION: ${{ needs.build.outputs.version }}
         run: scripts/release/test-installer.sh dist
 
   windows-smoke:
-    needs: [binaries, package]
+    needs: [build, package]
     if: ${{ !cancelled() && needs.package.result == 'success' }}
     runs-on: windows-latest
     timeout-minutes: 10
@@ -301,7 +221,7 @@ jobs:
       - name: Verify and run the packaged Windows executable
         shell: bash
         env:
-          EXPECT_VERSION: ${{ needs.binaries.outputs.version }}
+          EXPECT_VERSION: ${{ needs.build.outputs.version }}
         run: |
           (cd dist && sha256sum -c checksums.txt)
           pwsh -NoProfile -NonInteractive -Command 'Expand-Archive -LiteralPath dist/local-base-windows-x64.zip -DestinationPath windows -ErrorAction Stop'
@@ -311,7 +231,7 @@ jobs:
 
   publish:
     if: ${{ !cancelled() && github.ref_type == 'tag' && needs.smoke.result == 'success' && needs.windows-smoke.result == 'success' }}
-    needs: [binaries, smoke, windows-smoke]
+    needs: [build, smoke, windows-smoke]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -341,28 +261,13 @@ jobs:
           subject-path: |
             dist/local-base-macos-*.zip
             dist/local-base-linux-*.tar.gz
-          sbom-path: dist/local-base.spdx.json
-      - name: Attest the Effect runtime SBOM
-        uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
-        with:
-          subject-path: |
-            dist/local-base-effect-macos-*.zip
-            dist/local-base-effect-linux-*.tar.gz
             dist/local-base-windows-x64.zip
-          sbom-path: dist/local-base-effect.spdx.json
+          sbom-path: dist/local-base.spdx.json
       - name: Create the draft release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
-          VERSION: ${{ needs.binaries.outputs.version }}
+          VERSION: ${{ needs.build.outputs.version }}
         run: |
-          awk -v version="$VERSION" '
-            index($0, "## [" version "]") == 1 { found = 1; next }
-            found && /^## \[/ { exit }
-            found { print }
-          ' CHANGELOG.md | sed -E "s@\]\((docs|effect)/@](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/\1/@g" > notes.md
-          printf '\n## Windows x64 preview\n\n[Download the unsigned Windows ZIP](https://github.com/%s/releases/download/%s/local-base-windows-x64.zip) · [Checksums](https://github.com/%s/releases/download/%s/checksums.txt) · [Setup instructions](https://github.com/%s/blob/%s/docs/install.md#windows-x64-preview)\n' \
-            "$GITHUB_REPOSITORY" "$TAG" "$GITHUB_REPOSITORY" "$TAG" "$GITHUB_REPOSITORY" "$TAG" >> notes.md
-          printf '\n## macOS and Linux builds\n\nThe standard installer selects Go. To install the Effect preview, run %s or choose a %s archive. [Effect setup and source build](https://github.com/%s/blob/%s/effect/README.md)\n' \
-            "\`LOCALBASE_VARIANT=effect sh install.sh\`" "\`local-base-effect-*\`" "$GITHUB_REPOSITORY" "$TAG" >> notes.md
+          scripts/release/build.sh notes > notes.md
           gh release create "$TAG" dist/* --draft --verify-tag --latest --title "LocalBase $VERSION" --notes-file notes.md

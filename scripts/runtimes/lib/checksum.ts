@@ -1,5 +1,4 @@
-// The checksum helpers the runtime release scripts use, copied verbatim from the TypeScript
-// gateway's src/utils/checksum.ts when the scripts stopped importing src/ (retirement R4b).
+// The checksum helpers the runtime release scripts use.
 import { z } from "zod";
 
 export const sha256Schema = z.string().regex(/^[a-fA-F0-9]{64}$/);
