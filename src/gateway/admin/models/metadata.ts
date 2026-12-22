@@ -16,7 +16,7 @@ import { READ_LIBRARY, ReadError } from "../../../store/errors.ts"
 import type { Voice } from "../../../store/records.ts"
 import * as ApiError from "../../httpx/errors.ts"
 import { readProblemsJSON } from "../../httpx/readproblems.ts"
-import { type Handler, reportReads } from "./handler.ts"
+import type { Handler } from "./handler.ts"
 import { Reply } from "./reply.ts"
 import { placementAPI, placementJSON } from "./placement.ts"
 import { unloadAPI } from "./unload.ts"
@@ -95,7 +95,7 @@ export const modelMetadata = (
       // Checked here, not by the route table's gate: the method allowed depends on the path below the route.
       return reply.error(ApiError.methodNotAllowed("GET"))
     }
-    const report = h.opts.reportReads ?? reportReads
+    const report = h.opts.reportReads
     const snapshot = h.llm.snapshot()
     const input: Input = {
       store: h.opts.store,

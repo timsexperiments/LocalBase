@@ -119,6 +119,3 @@ export type RuntimeFailure =
 /** A startup failure, or an error that wraps one. */
 export const isStartupFailed = (e: unknown): e is StartupFailedError | BackendStartError =>
   e instanceof StartupFailedError || e instanceof BackendStartError
-
-/** An unavailable backend, or an error that wraps that. */
-export const isUnavailable = (e: unknown): e is UnavailableError => e instanceof UnavailableError

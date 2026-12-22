@@ -6,7 +6,7 @@
  */
 export { defaultChatModelsAPI } from "./defaultModels.ts"
 export { modelDiscoveryAPI, parseDiscovery } from "./discovery.ts"
-export { Handler, type Options, reportReads } from "./handler.ts"
+export { Handler, type Options } from "./handler.ts"
 export { authProfilesAPI, backendsAPI, modelBackendAPI, modelImportsAPI } from "./imports.ts"
 export { modelManagementAPI } from "./management.ts"
 export { modelMetadata } from "./metadata.ts"

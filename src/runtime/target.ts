@@ -101,19 +101,6 @@ export const voiceFile = (t: Target, voice: string): string => {
   return ""
 }
 
-/** The variant's voice names. */
-export const voiceNames = (t: Target): Array<string> => {
-  const out: Array<string> = []
-  for (const a of artifacts(t)) {
-    if (a.role !== ROLE_VOICE) continue
-    let base = a.filename.slice(0, a.filename.length - extname(a.filename).length)
-    const i = base.lastIndexOf("voice-")
-    if (i >= 0) base = base.slice(i + "voice-".length)
-    out.push(base)
-  }
-  return out
-}
-
 /** The CPU architecture as backend definitions name it. */
 export const ARCH: string = ({ x64: "x64", arm64: "arm64" } as Record<string, string>)[process.arch] ?? ""
 

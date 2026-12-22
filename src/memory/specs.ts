@@ -89,8 +89,6 @@ export const detectNvidiaWith = (sp: Spawner): Effect.Effect<ReadonlyArray<Nvidi
     ? Effect.succeed([])
     : smi(sp, "name,memory.total").pipe(Effect.map((out) => (out === undefined ? [] : parseNvidiaSMI(out))))
 
-export const detectNvidia = Effect.flatMap(spawner, detectNvidiaWith)
-
 /** Whether an NVIDIA GPU is present, asked once per process. */
 export const nvidiaPresentWith = (sp: Spawner): Effect.Effect<boolean> =>
   nvidiaOnce !== undefined

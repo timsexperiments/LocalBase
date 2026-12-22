@@ -873,8 +873,3 @@ export const readTensorTable = Effect.fnUntraced(function* (path: string) {
   if (r instanceof GgufError) return yield* r
   return r
 })
-
-/** {@link readGeometrySync} as an Effect: undefined on any failure. */
-export const readGeometry = Effect.fnUntraced(function* (path: string) {
-  return readGeometrySync(path)
-})
