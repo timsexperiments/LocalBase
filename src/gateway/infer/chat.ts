@@ -167,6 +167,7 @@ const inferLLM = (
       const body = JSON.stringify(req)
       const t = new Inference({
         modality: "llm",
+        operation: o.kind,
         modelId: lease.modelId,
         spec: lease.spec,
         requestId,
@@ -212,7 +213,7 @@ const importedTask = (h: Handler, model: string) =>
   h.opts.importedTask(model).pipe(Effect.mapError(() => ApiError.serviceUnavailable("LLM")))
 
 /** POST /v1/chat/completions. */
-export const chat = Effect.fn("infer.chat")(function* (h: Handler, responses = false) {
+export const chat = Effect.fnUntraced(function* (h: Handler, responses = false) {
   const body = yield* readJSON
   const names: ToolNames | undefined = responses ? new Map() : undefined
   const req = names ? asChat(body, names) : body
@@ -282,7 +283,7 @@ export const chat = Effect.fn("infer.chat")(function* (h: Handler, responses = f
 })
 
 /** POST /v1/embeddings. */
-export const embeddings = Effect.fn("infer.embeddings")(function* (h: Handler) {
+export const embeddings = Effect.fnUntraced(function* (h: Handler) {
   const req = yield* readJSON
   const c = validateEmbeddings(req)
   if (!c.ok()) return yield* c.error()
@@ -334,7 +335,7 @@ export const embeddings = Effect.fn("infer.embeddings")(function* (h: Handler) {
 })
 
 /** POST /v1/systemone. */
-export const systemone = Effect.fn("infer.systemone")(function* (h: Handler, decisions = false) {
+export const systemone = Effect.fnUntraced(function* (h: Handler, decisions = false) {
   const body = yield* readJSON
   const translated = decisions ? translateDecisions(body) : undefined
   if (typeof translated === "string") return yield* ApiError.badRequest(translated)

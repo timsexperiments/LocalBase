@@ -12,7 +12,7 @@ import { lookupFailed } from "../auth/lookup.ts"
 import { header } from "../auth/web.ts"
 import * as Metrics from "../obs/Metrics.ts"
 import { Sampler } from "../obs/sampler.ts"
-import { RunSpan } from "../otlp/trace.ts"
+import { nameRoute, RunSpan } from "../otlp/trace.ts"
 import { logAt } from "./audit.ts"
 import { pathOf } from "./browser/paths.ts"
 import type { Config } from "./config.ts"
@@ -68,22 +68,18 @@ export class RequestLog {
       const auth = yield* self.authTelemetry(req, rec)
       const kind = rec.errorKind()
       const span = yield* Effect.currentSpan.pipe(Effect.option)
+      // Forwarded inside the gateway (/app/api): name the route it reached.
+      if (ex.pattern !== "" && label !== startLabel) yield* nameRoute(req.method, label)
       if (span._tag === "Some") {
         const sp = span.value
-        if (ex.pattern !== "" && label !== startLabel) {
-          // Forwarded inside the gateway (/app/api): name the route it reached.
-          if (sp instanceof RunSpan) sp.setName(`${req.method} ${label}`)
-          sp.attribute("http.route", label)
-        }
         sp.attribute("http.response.status_code", status)
-        sp.attribute("localbase.http.response.duration_ms", durationMs)
-        if ((status >= 500 || clientGone) && sp instanceof RunSpan) sp.setError("")
-        if (kind.type !== "") sp.attribute("localbase.error.type", kind.type)
-        if (kind.code !== "") {
-          sp.attribute("localbase.error.code", kind.code)
-          sp.attribute("error.type", kind.code)
+        sp.attribute("localbase.outcome", clientGone ? "cancelled" : status >= 400 ? "error" : "completed")
+        const errorType = kind.code || kind.type || String(status)
+        if (status >= 500 && sp instanceof RunSpan) sp.setError(errorType)
+        else if (status >= 400 && !clientGone) sp.attribute("error.type", errorType)
+        for (const [k, v] of auth) {
+          if (k !== "auth_principal_name") sp.attribute("localbase.auth." + k.replace(/^auth_/, ""), v)
         }
-        for (const [k, v] of auth) sp.attribute("localbase.auth." + k.replace(/^auth_/, ""), v)
       }
       const now = Date.now()
       const held = self.anonLog.flush(now)
@@ -110,8 +106,8 @@ export class RequestLog {
       if (kind.type !== "") attrs["error_type"] = kind.type
       if (kind.code !== "") attrs["error_code"] = kind.code
       for (const [k, v] of auth) attrs[k] = v
-      const level =
-        status >= 500 ? "error" : status === 401 && label === "/app/session" ? "info" : status >= 400 ? "warn" : "info"
+      const expected = clientGone || (status === 401 && label === "/app/session")
+      const level = status >= 500 ? "error" : status >= 400 && !expected ? "warn" : "info"
       yield* logAt(level, msg, attrs)
     })
   }
@@ -125,7 +121,8 @@ export class RequestLog {
     return Effect.gen(function* () {
       const p = rec.auth
       if (yield* lookupFailed) return [["auth_outcome", "unavailable"]]
-      if (self.cfg.noAuth || p === undefined) return [["auth_outcome", "disabled"]]
+      if (self.cfg.noAuth) return [["auth_outcome", "disabled"]]
+      if (p === undefined) return []
       const authenticatedAs = (id: string, source: string) =>
         [
           ["auth_outcome", "authenticated"],

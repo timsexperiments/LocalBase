@@ -109,7 +109,7 @@ export class Access {
         identity
       }
       return { principal, identity }
-    })
+    }).pipe(Effect.withSpan("auth.authenticate"))
   }
 
   /** Runs an API route as the browser identity (forwardAsBrowser), without credentials. */

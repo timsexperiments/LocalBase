@@ -4,11 +4,12 @@
  * The life of one resident backend process: admission, launch, readiness, memory sampling, crash
  * detection and a stop that happens exactly once.
  */
-import { Deferred, Effect, Exit, Result, type Scope } from "effect"
+import { Deferred, Effect, Exit, Metric, Result, type Scope } from "effect"
 import type { ChildProcessSpawner } from "effect/process"
 import { type Controller, ReservationExistsError } from "../memory/controller.ts"
 import type { Demand } from "../memory/estimate.ts"
 import { footprint } from "../memory/host.ts"
+import * as Metrics from "../obs/Metrics.ts"
 import type { Store } from "../store/handle.ts"
 import { joinHostPort } from "../shared/address.ts"
 import { errorText } from "../shared/errors.ts"
@@ -128,7 +129,7 @@ const reserve = Effect.fnUntraced(function* (o: Launch) {
  * Reserves the demand, starts the process and waits until it answers its health check. Any other
  * outcome, including interruption, stops the process and releases the reservation.
  */
-export const launch = Effect.fn("runtime.launch")(function* (o: Launch) {
+const launchUnmeasured = Effect.fnUntraced(function* (o: Launch) {
   const free = yield* Effect.result(checkPortFree(o.host, o.port))
   if (Result.isFailure(free)) return yield* o.failed(free.failure)
   let proc: Process | undefined
@@ -145,6 +146,28 @@ export const launch = Effect.fn("runtime.launch")(function* (o: Launch) {
   )
 })
 
+/** {@link launchUnmeasured} in its span, counted and timed. */
+export const launch = (o: Launch) =>
+  Effect.suspend(() => {
+    const began = Date.now()
+    const { runtime, modelId } = o
+    return launchUnmeasured(o).pipe(
+      Effect.onExit((exit) => {
+        const ready = Exit.isSuccess(exit)
+        const result = ready ? "ready" : "failed"
+        const started = Metric.update(Metric.withAttributes(Metrics.backendStarts, { runtime, result }), 1)
+        const took = (Date.now() - began) / 1000
+        const labels = { runtime, "gen_ai.request.model": modelId }
+        return ready
+          ? Effect.andThen(started, Metric.update(Metric.withAttributes(Metrics.backendStartDuration, labels), took))
+          : started
+      }),
+      Effect.withSpan("runtime.launch", {
+        attributes: { "localbase.runtime": runtime, "localbase.backend": o.name, "gen_ai.request.model": modelId }
+      })
+    )
+  })
+
 const start = (o: Launch, res: Backend["res"], spawned: (child: Process) => void) =>
   Effect.gen(function* () {
     if (o.admit !== undefined) yield* o.admit
@@ -158,13 +181,11 @@ const start = (o: Launch, res: Backend["res"], spawned: (child: Process) => void
         demand_confidence: o.demand.confidence
       })
     )
-    const span = { attributes: { "localbase.backend": o.name } }
     const started = yield* Effect.result(
       // Uninterruptible: a child spawned but not yet handed over would have no owner.
       startProcess(o.name, o.bin, o.args, { cwd: o.cwd, env: o.env }).pipe(
         Effect.tap((child) => Effect.sync(() => spawned(child))),
-        Effect.uninterruptible,
-        Effect.withSpan("localbase.backend.start", span)
+        Effect.uninterruptible
       )
     )
     if (Result.isFailure(started)) return yield* o.failed(started.failure)
@@ -172,11 +193,7 @@ const start = (o: Launch, res: Backend["res"], spawned: (child: Process) => void
     yield* recordBackend(o.root, o.runtime, o.port, child.pid, Deferred.await(child.done))
     child.foreignListenerOK = o.foreignListenerOK
     const base = `http://${joinHostPort(o.host, o.port)}`
-    const healthy = yield* Effect.result(
-      o.life
-        .bound(child.waitHealthy(base + o.health, o.budgetMs))
-        .pipe(Effect.withSpan("localbase.backend.model_load", span))
-    )
+    const healthy = yield* Effect.result(o.life.bound(child.waitHealthy(base + o.health, o.budgetMs)))
     if (Result.isFailure(healthy)) {
       yield* child.stop(LOAD_STOP_GRACE_MS)
       return yield* o.failed(healthy.failure)
@@ -208,6 +225,7 @@ const start = (o: Launch, res: Backend["res"], spawned: (child: Process) => void
 const released = (runtime: string, b: Backend, reason: string, done: Deferred.Deferred<void>) =>
   logStopped(runtime, b.modelId, reason, b.res.bytes(), b.proc.pid).pipe(
     Effect.andThen(Effect.sync(() => b.res.release())),
+    Effect.andThen(Metric.update(Metric.withAttributes(Metrics.backendExits, { runtime, reason }), 1)),
     Effect.andThen(Deferred.succeed(done, undefined))
   )
 
@@ -224,15 +242,15 @@ export const stopBackend = (runtime: string, b: Backend, reason: string): Effect
     if (b.stopped !== undefined) return Deferred.await(b.stopped)
     const done = claimEnd(b)
     Deferred.doneUnsafe(b.stop, Exit.void)
-    return b.proc
-      .stop(STOP_GRACE_MS)
-      .pipe(
-        Effect.andThen(released(runtime, b, reason, done)),
-        Effect.ensuring(Deferred.succeed(done, undefined)),
-        Effect.asVoid,
-        Effect.uninterruptible,
-        Effect.withSpan("runtime.stopBackend", { attributes: { runtime, reason } })
-      )
+    return b.proc.stop(STOP_GRACE_MS).pipe(
+      Effect.andThen(released(runtime, b, reason, done)),
+      Effect.ensuring(Deferred.succeed(done, undefined)),
+      Effect.asVoid,
+      Effect.uninterruptible,
+      Effect.withSpan("runtime.stopBackend", {
+        attributes: { "localbase.runtime": runtime, "localbase.stop.reason": reason, "gen_ai.request.model": b.modelId }
+      })
+    )
   })
 
 export interface Watch {

@@ -298,7 +298,7 @@ const generateSpeech = (h: Handler, lease: ServiceLease, req: SpeechRequest, t: 
   })
 
 /** POST /v1/audio/speech. */
-export const speech = Effect.fn("infer.speech")((h: Handler) =>
+export const speech = (h: Handler) =>
   leased((scope) =>
     Effect.gen(function* () {
       const started = Date.now()
@@ -360,7 +360,7 @@ export const speech = Effect.fn("infer.speech")((h: Handler) =>
         slots: 1,
         waiting: 0
       })
-      yield* t.begin(request.method)
+      yield* t.begin(lease.baseUrl)
       yield* Scope.addFinalizer(scope, t.finish("cancelled", 499, "request_aborted"))
       const ac = new AbortController()
       yield* Scope.addFinalizer(
@@ -418,4 +418,3 @@ export const speech = Effect.fn("infer.speech")((h: Handler) =>
       return answer
     })
   )
-)

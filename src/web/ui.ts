@@ -6,6 +6,7 @@
  */
 import { Effect } from "effect"
 import type { AuthRequest } from "../auth/web.ts"
+import { nameRoute } from "../otlp/trace.ts"
 import * as admin from "./admin.ts"
 import { serveAsset } from "./assets.ts"
 import * as chat from "./chat.ts"
@@ -31,6 +32,8 @@ import * as welcome from "./welcome.ts"
 
 interface Route {
   readonly pattern: string
+  /** The pattern's path, as traces name it. */
+  readonly path: string
   readonly method: string | undefined
   readonly segments: ReadonlyArray<string>
   /** The pattern ends in "/": it matches every path under it. */
@@ -42,13 +45,12 @@ interface Route {
 const parsePattern = (pattern: string, handler: Handler): Route => {
   const space = pattern.indexOf(" ")
   const method = space < 0 ? undefined : pattern.slice(0, space)
-  const segments = pattern
-    .slice(space + 1)
-    .split("/")
-    .slice(1)
+  const path = pattern.slice(space + 1)
+  const segments = path.split("/").slice(1)
   const prefix = segments.at(-1) === ""
   if (prefix) segments.pop()
-  return { pattern, method, segments, prefix, handler }
+  const named = path.replace("{$}", "").replaceAll("...}", "}")
+  return { pattern, path: named, method, segments, prefix, handler }
 }
 
 const unescape = (s: string): string => {
@@ -203,7 +205,7 @@ export const makeUI = (d: Deps): WebUI => {
     const { best, others } = find(r.method, path)
     if (best !== undefined) {
       r.pathValues = best.values
-      return best.route.handler(u, r, w)
+      return Effect.andThen(nameRoute(r.method, best.route.path), best.route.handler(u, r, w))
     }
     if (others.size === 0) notFound(w)
     else {

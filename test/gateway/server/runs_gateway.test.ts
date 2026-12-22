@@ -151,13 +151,13 @@ test("a run stays in the trace of the request that started it", async () => {
   const inTrace = (name: string) => ended.find((s) => s.traceId === traceId && s.name === name)
   const creating = "POST /_localbase/runs/{rest}"
   const inner = "POST /v1/chat/completions"
-  const spans = [creating, "localbase.run", inner, "infer.chat", "llm.acquire"]
+  const spans = [creating, "localbase.run", inner, "llm.acquire"]
   await waitFor(5000, () => spans.every((name) => inTrace(name) !== undefined))
   expect(spans.filter((name) => inTrace(name) === undefined)).toEqual([])
 
   const lineage = (span: Tracer.AnySpan | undefined): Array<string> =>
     span?._tag === "Span" ? [span.name, ...lineage(Option.getOrUndefined(span.parent))] : []
-  expect(lineage(inTrace("localbase.run"))).toEqual(["localbase.run", "runs.create", "runs.route", creating])
+  expect(lineage(inTrace("localbase.run"))).toEqual(["localbase.run", creating])
   expect(Option.getOrUndefined(inTrace(inner)!.parent)?.spanId).toBe(inTrace("localbase.run")!.spanId)
   const endOf = (name: string) => {
     const status = inTrace(name)?.status

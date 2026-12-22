@@ -115,6 +115,17 @@ describe("run", () => {
   }, 60_000)
 })
 
+test("a bad OTEL_* variable refuses to start, saying what it may be", () => {
+  const { root, cleanup } = makeRoot()
+  cleanups.push(cleanup)
+  const { exitCode, stdout, stderr } = Bun.spawnSync(
+    ["bun", join(import.meta.dir, "../../src/main.ts"), "serve", "--root", root, "--port", String(ports().gateway)],
+    { env: { ...process.env, OTEL_TRACES_SAMPLER: "nonsense" }, timeout: 20_000 }
+  )
+  expect(exitCode).toBeGreaterThan(0)
+  expect(`${stdout}${stderr}`).toContain("OTEL_TRACES_SAMPLER: must be one of")
+}, 30_000)
+
 // Once the stop on a signal has begun, a second one ends the process at once, even
 test.skipIf(releaseBuild())(
   "a second signal during the stop ends the process at once",

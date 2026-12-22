@@ -453,7 +453,10 @@ describe.each(KINDS.map((kind) => [kind.name, kind] as const))("%s runtime", (_,
     const named = (name: string) => spans.find((span) => span.name === name)!
     const switched = named(`${kind.spanArea}.switch`)
     expect(Option.getOrThrow(switched.parent).spanId).toBe(named(`${kind.spanArea}.acquire`).spanId)
-    expect(Object.fromEntries(switched.attributes)).toMatchObject({ runtime: kind.id, model_id: f.first })
+    expect(Object.fromEntries(switched.attributes)).toMatchObject({
+      "localbase.runtime": kind.id,
+      "gen_ai.request.model": f.first
+    })
     expect(named("runtime.launch").traceId).toBe(switched.traceId)
   }, 30_000)
 

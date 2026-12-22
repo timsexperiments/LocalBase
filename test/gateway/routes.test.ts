@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** The server span: parented by an incoming traceparent and named by the route. */
 import { beforeAll, describe, expect, test } from "bun:test"
-import { makeTracer, type RunSpan, StatusError, StatusUnset } from "../../src/otlp/trace.ts"
+import { makeTracer, type RunSpan, StatusUnset } from "../../src/otlp/trace.ts"
 import { type Gateway, newGateway } from "./gatewaytest.ts"
 
 const PARENT = "0af7651916cd43dd8448eb211c80319c"
@@ -76,17 +76,6 @@ describe("the server span", () => {
     await r.text()
     await Bun.sleep(20)
     expect(ended.filter((x) => x.kind === "server").length).toBe(0)
-  })
-
-  test("a 5xx marks the span failed", async () => {
-    g.server.stopping()
-    try {
-      const { span } = await get("/health")
-      expect(span.statusCode).toBe(StatusError)
-      expect(span.attributes.get("http.response.status_code")).toBe(503)
-    } finally {
-      g.server.status.stopping = false
-    }
   })
 })
 

@@ -67,7 +67,7 @@ test("an event names its span when a trace exporter is on", async () => {
   await Effect.runPromise(
     Effect.logInfo("traced").pipe(
       Effect.annotateLogs({ event: "inference.completed" }),
-      Effect.withSpan("localbase.inference"),
+      Effect.withSpan("chat qwen"),
       Effect.provide(withLog(logs, true))
     )
   )
