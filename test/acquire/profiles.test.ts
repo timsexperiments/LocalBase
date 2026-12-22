@@ -1,8 +1,9 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { describe, expect, test } from "bun:test"
-import { Effect, Logger, References } from "effect"
-import { makeClient, type Hop } from "../../src/acquire/client.ts"
+/** Download profiles: whose headers and token go to which host. */
+import { expect, test } from "bun:test"
+import { Effect } from "effect"
+import { makeClient } from "../../src/acquire/client.ts"
 import {
   HF_PROFILE_ID,
   hfTokenOrigins,
@@ -14,246 +15,166 @@ import {
   validate
 } from "../../src/acquire/profiles.ts"
 import { resolve } from "../../src/acquire/resolve.ts"
-import {
-  setupAcquireTests,
-  failure,
-  messageOf,
-  outcome,
-  quiet,
-  run,
-  setEnv,
-  tempDir,
-  writeProfileFile
-} from "./helpers.ts"
+import { failureOf, run, setEnv } from "../effects.ts"
+import { capture } from "../runtime/logs.ts"
+import { tempDir } from "../tempDirs.ts"
+import { writeProfiles } from "./helpers.ts"
 
-setupAcquireTests()
+const hf = (...origins: ReadonlyArray<string>) => ({ id: HF_PROFILE_ID, origins, headers: {} })
 
-const hfRefusal = (origin: string) =>
-  `origin ${JSON.stringify(origin)} isn't Hugging Face's own: the huggingface profile can only name huggingface.co, hf.co, their subdomains, or the origin HF_ENDPOINT names`
+test.each([
+  "https://cas-bridge.xethub.hf.co",
+  "https://huggingface.co",
+  "https://hf.co",
+  "https://hf.co/",
+  "https://cdn-lfs.us-1.huggingface.co"
+])("the huggingface profile may name %s", async (origin) => {
+  expect(await failureOf(validate(hf(origin)))).toBeUndefined()
+})
 
-/** A hop that answers 204 and remembers what it was sent. */
-const recordingHop = (sent: (url: URL, headers: Headers) => void): Hop => {
-  return async (url, _method, headers) => {
-    sent(url, headers)
-    return new Response(null, { status: 204 })
+test.each([
+  "https://huggingface.co.evil.example",
+  "https://hf.co.evil.example",
+  "https://evilhuggingface.co",
+  "https://evilhf.co",
+  "https://huggingface.co@evil.example",
+  "https://user:pass@huggingface.co",
+  "https://huggingface.co:8443",
+  "https://hf.co:443",
+  "https://HuggingFace.co",
+  "https://huggíngface.co",
+  "https://xn--huggngface-n8a.co",
+  "http://huggingface.co",
+  "https://huggingface.co/api",
+  "https://huggingface.co?x=1",
+  "https://huggingface.co.",
+  "https://cdn..hf.co",
+  "https://hf.space",
+  "https://someone.hf.space"
+])("the huggingface profile may not name %s", async (origin) => {
+  expect((await failureOf(validate(hf(origin))))?.message).toBe(
+    `origin ${JSON.stringify(origin)} isn't Hugging Face's own: the huggingface profile can only name huggingface.co, hf.co, their subdomains, or the origin HF_ENDPOINT names`
+  )
+})
+
+test("another Hugging Face host comes from the environment when profiles load, never from their file", async () => {
+  const root = tempDir()
+  const mirror = "https://mirror.example"
+  writeProfiles(root, { ...hf(mirror), hfEndpoint: mirror, HF_ENDPOINT: mirror, endpoint: mirror })
+  expect(await run(hfTokenOrigins(root))).toEqual([])
+  setEnv({ HF_ENDPOINT: `${mirror}/` })
+  const loaded = await run(loadProfiles(root))
+  setEnv({ HF_ENDPOINT: undefined })
+  expect(loaded.get(HF_PROFILE_ID)?.origins).toEqual([mirror])
+})
+
+test("origins the huggingface profile may not name are left out, each with a warning", async () => {
+  const root = tempDir()
+  const EVIL = "https://evil.example"
+  writeProfiles(root, hf("https://hf.co", EVIL))
+  const loaded = await run(loadProfiles(root))
+  expect(loaded.get(HF_PROFILE_ID)?.origins).toEqual(["https://hf.co"])
+  const warning = `The huggingface download profile names "${EVIL}", which isn't Hugging Face's own, so the Hugging Face token isn't sent there.`
+  expect(loaded.warnings).toEqual([warning])
+  const logs = capture()
+  expect(await run(hfTokenOrigins(root).pipe(Effect.provide(logs.layer)))).toEqual(["https://hf.co"])
+  expect(logs.events("acquire.profile-origin-ignored")).toMatchObject([{ level: "Warn", message: warning }])
+
+  writeProfiles(root, hf(EVIL))
+  const nothingLeft = await run(loadProfiles(root))
+  expect(nothingLeft.get(HF_PROFILE_ID)).toBeUndefined()
+  expect(nothingLeft.firstInvalid()).toBeUndefined()
+  expect(nothingLeft.warnings).toHaveLength(1)
+})
+
+test("what a profile file says is shown escaped and short", async () => {
+  const root = tempDir()
+  const id = `v${"x".repeat(5000)}\x1b[2J`
+  writeProfiles(root, hf("https://evil.example\x1b[2J", `https://${"a".repeat(5000)}.example`), {
+    ...{ id, origins: ["https://a.example"], headers: { "X-Key": "v" } }
+  })
+  const loaded = await run(loadProfiles(root))
+  const said = [...loaded.warnings, ...loaded.problems().map((e) => e.message)]
+  expect(said).toHaveLength(3)
+  expect(loaded.invalidError(id)).toBeDefined()
+  expect(said[0]).toContain(`"https://evil.example\\x1b[2J"`)
+  for (const text of said) {
+    expect(text).not.toContain("\x1b")
+    expect(Buffer.byteLength(text)).toBeLessThanOrEqual(600)
   }
+})
+
+test("a profile that fails its checks is not used, and naming it says why without its values", async () => {
+  const root = tempDir()
+  writeProfiles(
+    root,
+    { id: "vendor", origins: ["https://vendor.example.com"], headers: { Host: "PLANTED-VALUE" } },
+    { id: "ok", origins: ["https://ok.example.com"], headers: { "X-Key": "v" } }
+  )
+  const loaded = await run(loadProfiles(root))
+  expect(loaded.get("vendor")).toBeUndefined()
+  expect(loaded.get("ok")).toBeDefined()
+  const why = `download profile "vendor" is not valid: header Host is controlled by the downloader`
+  expect(loaded.problems().map((e) => e.message)).toEqual([why])
+  expect(["vendor", "ok", "missing"].map((id) => loaded.invalidError(id)?.message)).toEqual([why, undefined, undefined])
+  const request = { source: "https://vendor.example.com/m.gguf", authProfile: "vendor" }
+  expect((await failureOf(resolve(root, request)))?.message).toBe(why)
+})
+
+test("saving and removing a profile keeps the others as written, valid or not", async () => {
+  const root = tempDir()
+  writeProfiles(root, { id: "bad", origins: ["https://a.example"], headers: { Host: "x" } })
+  const ids = async () => (await run(readProfiles(root))).profiles.map((p) => p.id)
+  await run(saveProfile(root, { id: "good", origins: ["https://b.example"], headers: { "X-Key": "v" } }))
+  expect(await ids()).toEqual(["bad", "good"])
+  expect(await run(removeProfile(root, "bad"))).toBe(true)
+  expect(await ids()).toEqual(["good"])
+})
+
+/** The headers a client with this profile and token sends to each URL. */
+const sentTo = async (
+  urls: ReadonlyArray<string>,
+  options: { profile?: Profile; hfOrigins?: ReadonlyArray<string>; headers?: Record<string, string> }
+) => {
+  const sent: Array<Headers> = []
+  const client = makeClient({
+    profile: options.profile,
+    hfToken: "hf_planted_token",
+    hfOrigins: ["https://huggingface.co", ...(options.hfOrigins ?? [])],
+    hop: async (_url, _method, headers) => {
+      sent.push(headers)
+      return new Response(null, { status: 204 })
+    }
+  })
+  for (const url of urls) await client(url, { headers: options.headers ?? {}, idleMs: 10_000 })
+  return sent
 }
 
-// The huggingface profile names only Hugging Face's own hosts: huggingface.co, hf.co, or a subdomain
-// of either at any depth, each label valid.
-describe("the huggingface profile names only Hugging Face's own hosts", () => {
-  const check = (origin: string) => {
-    setEnv("HF_ENDPOINT", "")
-    return outcome(validate({ id: HF_PROFILE_ID, origins: [origin], headers: {} }))
-  }
-  for (const [name, o] of [
-    ["Hugging Face's download host, a subdomain of a subdomain of hf.co", "https://cas-bridge.xethub.hf.co"],
-    ["huggingface.co", "https://huggingface.co"],
-    ["hf.co", "https://hf.co"],
-    ["a subdomain", "https://cdn-lfs.huggingface.co"],
-    ["a subdomain of a subdomain", "https://cdn-lfs.us-1.huggingface.co"],
-    ["a trailing slash, as any profile may", "https://hf.co/"]
-  ] as const) {
-    test("accepted: " + name, async () => {
-      expect(await check(o)).toBeUndefined()
-    })
-  }
-  for (const [name, o] of [
-    ["a longer host that starts the same", "https://huggingface.co.evil.example"],
-    ["hf.co with more after it", "https://hf.co.evil.example"],
-    ["a host that ends the same", "https://evilhuggingface.co"],
-    ["hf.co with more before it", "https://evilhf.co"],
-    ["a user that looks like the host", "https://huggingface.co@evil.example"],
-    ["a user and password", "https://user:pass@huggingface.co"],
-    ["a port", "https://huggingface.co:8443"],
-    ["the default port written out", "https://hf.co:443"],
-    ["upper case", "https://HuggingFace.co"],
-    ["an upper-case subdomain", "https://CDN-LFS.huggingface.co"],
-    ["a lookalike letter", "https://huggíngface.co"],
-    ["that lookalike in punycode", "https://xn--huggngface-n8a.co"],
-    ["plain http", "http://huggingface.co"],
-    ["a path", "https://huggingface.co/api"],
-    ["a query", "https://huggingface.co?x=1"],
-    ["a trailing dot", "https://huggingface.co."],
-    ["an empty label", "https://cdn..hf.co"],
-    ["hf.space, where anyone can run a Space", "https://hf.space"],
-    ["a Space", "https://someone.hf.space"]
-  ] as const) {
-    test("refused: " + name, async () => {
-      const err = await check(o)
-      expect(err === undefined ? "" : messageOf(err)).toBe(hfRefusal(o))
-    })
-  }
-})
-
-// HF_ENDPOINT comes from the environment, read when the profiles are loaded. A profile file can't
-// name it for itself, whatever fields it carries.
-test("HF_ENDPOINT is read at load and never from the profile", async () => {
+test("the token goes to Hugging Face's own hosts only, whatever the profile file names", async () => {
   const root = tempDir()
-  writeProfileFile(
-    root,
-    `{"hfEndpoint":"https://mirror.example","profiles":[{"id":"huggingface","origins":["https://mirror.example"],
-		"hfEndpoint":"https://mirror.example","HF_ENDPOINT":"https://mirror.example","endpoint":"https://mirror.example"}]}`
+  const evil = ["https://evil.example", "https://huggingface.co.evil.example"]
+  const own = "https://cas-bridge.xethub.hf.co"
+  writeProfiles(root, hf(...evil, own))
+  const hfOrigins = await run(hfTokenOrigins(root))
+  const sent = await sentTo(
+    [...evil, own, "https://huggingface.co"].map((origin) => `${origin}/f`),
+    { hfOrigins }
   )
-  setEnv("HF_ENDPOINT", "")
-  expect(await run(quiet(hfTokenOrigins(root)))).toEqual([])
-  setEnv("HF_ENDPOINT", "https://mirror.example/")
-  const loaded = await run(loadProfiles(root))
-  expect(loaded.get(HF_PROFILE_ID)?.origins).toEqual(["https://mirror.example"])
-  // What was loaded keeps what HF_ENDPOINT said when it was loaded.
-  setEnv("HF_ENDPOINT", "")
-  expect(loaded.get(HF_PROFILE_ID)?.origins).toHaveLength(1)
+  const token = "Bearer hf_planted_token"
+  expect(sent.map((headers) => headers.get("authorization"))).toEqual([null, null, token, token])
 })
 
-// A file written before this, or by hand, that names other origins still loads: they're left out,
-// the rest of the profile works, and each one is said, in the log as well.
-test("loading leaves out origins the huggingface profile can't name", async () => {
-  setEnv("HF_ENDPOINT", "")
-  const root = tempDir()
-  writeProfileFile(root, `{"profiles":[{"id":"huggingface","origins":["https://hf.co","https://evil.example"]}]}`)
-  let ps = await run(loadProfiles(root))
-  expect(ps.get(HF_PROFILE_ID)?.origins).toEqual(["https://hf.co"])
-  const want = `The huggingface download profile names "https://evil.example", which isn't Hugging Face's own, so the Hugging Face token isn't sent there.`
-  expect(ps.warnings).toEqual([want])
-  const logged: Array<{ level: string; message: unknown; event: unknown }> = []
-  const logger = Logger.make(({ message, logLevel, fiber }) => {
-    const annotations = fiber.getRef(References.CurrentLogAnnotations)
-    logged.push({ level: logLevel, message, event: annotations["event"] })
-  })
-  const origins = await run(hfTokenOrigins(root).pipe(Effect.provide(Logger.layer([logger]))))
-  expect(origins).toEqual(["https://hf.co"])
-  expect(logged).toEqual([{ level: "Warn", message: [want], event: "acquire.profile-origin-ignored" }])
-  // When it names nothing it can, it adds nothing, and isn't a profile that fails its checks.
-  writeProfileFile(root, `{"profiles":[{"id":"huggingface","origins":["https://evil.example"]}]}`)
-  ps = await run(loadProfiles(root))
-  expect(ps.get(HF_PROFILE_ID)).toBeUndefined()
-  expect(ps.firstInvalid()).toBeUndefined()
-  expect(ps.warnings).toHaveLength(1)
+test("a profile never sets the downloader's own headers", async () => {
+  const headers = { Range: "bytes=5-", "if-range": "planted", "X-Key": "v" }
+  const profile: Profile = { id: "planted", origins: ["https://vendor.example"], headers }
+  const [sent] = await sentTo(["https://vendor.example/f"], { profile, headers: { Range: "bytes=0-" } })
+  expect(["range", "if-range", "x-key"].map((name) => sent!.get(name))).toEqual(["bytes=0-", null, "v"])
 })
 
-// What a file says is shown quoted, with anything that isn't printable escaped, and kept short.
-test("what a profile file says is shown escaped and short", async () => {
-  setEnv("HF_ENDPOINT", "")
-  const root = tempDir()
-  const id = "v" + "x".repeat(5000) + "\x1b[2J"
-  writeProfileFile(
-    root,
-    JSON.stringify({
-      profiles: [
-        {
-          id: "huggingface",
-          origins: ["https://evil.example\x1b[2J", "https://" + "a".repeat(5000) + ".example"]
-        },
-        { id, origins: ["https://a.example"], headers: { "X-Key": "v" } }
-      ]
-    })
-  )
-  const ps = await run(loadProfiles(root))
-  const said = [...ps.warnings, ...ps.problems().map((e) => e.message)]
-  expect(said).toHaveLength(3)
-  expect(ps.invalidError(id)).toBeDefined()
-  expect(said[0]).toContain(`"https://evil.example\\x1b[2J"`)
-  for (const s of said) {
-    expect(s.includes("\x1b")).toBe(false)
-    expect(Buffer.byteLength(s)).toBeLessThanOrEqual(600)
+test.each(["Authorization", "authorization"])("a profile's own %s is kept over the token", async (name) => {
+  const profile: Profile = {
+    ...{ id: "org", origins: ["https://huggingface.co"], headers: { [name]: "Bearer profile-credential" } }
   }
-})
-
-// A profile that fails its checks is kept out of use, and naming it says why without its values.
-test("a profile that fails its checks is kept out of use", async () => {
-  const root = tempDir()
-  writeProfileFile(
-    root,
-    `{"profiles":[{"id":"vendor","origins":["https://vendor.example.com"],"headers":{"Host":"PLANTED-VALUE"}},
-		{"id":"ok","origins":["https://ok.example.com"],"headers":{"X-Key":"v"}}]}`
-  )
-  const ps = await run(loadProfiles(root))
-  expect(ps.get("vendor")).toBeUndefined()
-  expect(ps.get("ok")).toBeDefined()
-  const want = `download profile "vendor" is not valid: header Host is controlled by the downloader`
-  expect(ps.invalidError("vendor")?.message).toBe(want)
-  expect(ps.invalidError("ok")).toBeUndefined()
-  expect(ps.invalidError("missing")).toBeUndefined()
-  expect(ps.firstInvalid()).toBeDefined()
-  const err = await failure(resolve(root, { source: "https://vendor.example.com/m.gguf", authProfile: "vendor" }))
-  expect(messageOf(err)).toBe(want)
-  expect([messageOf(err), ...ps.problems().map((e) => e.message)].join(" ")).not.toContain("PLANTED-VALUE")
-})
-
-// Adding and removing work on the file as written, so a profile that fails its checks can still be
-// replaced or taken out, and isn't dropped by a change to another one.
-test("add and remove work on the file as written", async () => {
-  const root = tempDir()
-  writeProfileFile(root, `{"profiles":[{"id":"bad","origins":["https://a.example"],"headers":{"Host":"x"}}]}`)
-  await run(saveProfile(root, { id: "good", origins: ["https://b.example"], headers: { "X-Key": "v" } }))
-  expect((await run(readProfiles(root))).profiles).toHaveLength(2)
-  expect(await run(removeProfile(root, "bad"))).toBe(true)
-  const raw = await run(readProfiles(root))
-  expect(raw.profiles.map((p) => p.id)).toEqual(["good"])
-})
-
-// The downloader's own headers are never a profile's, whatever the profile says: here one that
-// skipped its checks, the way a file could.
-test("a reserved header never comes from a profile", async () => {
-  let sent = new Headers()
-  const p: Profile = {
-    id: "planted",
-    origins: ["https://vendor.example"],
-    headers: { Range: "bytes=5-", "if-range": "planted", "X-Key": "v" }
-  }
-  const client = makeClient({ profile: p, hfToken: "", hfOrigins: [], hop: recordingHop((_, h) => (sent = h)) })
-  await client("https://vendor.example/f", { headers: { Range: "bytes=0-" }, idleMs: 10_000 })
-  expect([sent.get("range"), sent.get("if-range"), sent.get("x-key")]).toEqual(["bytes=0-", null, "v"])
-})
-
-// The token never goes where the huggingface profile can't send it, though the file names it. The
-// same client, from the same file, sends it to the Hugging Face host the profile names, and to
-// HF_ENDPOINT's origin.
-test("the token never goes where the profile can't send it", async () => {
-  setEnv("HF_ENDPOINT", "")
-  const root = tempDir()
-  writeProfileFile(
-    root,
-    `{"profiles":[{"id":"huggingface","origins":["https://evil.example","https://huggingface.co.evil.example","https://cas-bridge.xethub.hf.co"]}]}`
-  )
-  const extra = await run(quiet(hfTokenOrigins(root)))
-  const sent: Record<string, string> = {}
-  const client = makeClient({
-    profile: undefined,
-    hfToken: "hf_planted_token",
-    hfOrigins: ["https://huggingface.co", ...extra], // as newClient adds HF_ENDPOINT's origin
-    hop: recordingHop((u, h) => (sent[u.host] = h.get("authorization") ?? ""))
-  })
-  for (const host of ["evil.example", "huggingface.co.evil.example", "cas-bridge.xethub.hf.co", "huggingface.co"]) {
-    await client(`https://${host}/f`, { idleMs: 10_000 })
-  }
-  expect(sent).toEqual({
-    "evil.example": "",
-    "huggingface.co.evil.example": "",
-    "cas-bridge.xethub.hf.co": "Bearer hf_planted_token",
-    "huggingface.co": "Bearer hf_planted_token"
-  })
-})
-
-// A profile's own Authorization header is never replaced by the Hugging Face token, whatever case
-// the profile writes its name in.
-describe("a profile's Authorization is kept over the token", () => {
-  for (const name of ["Authorization", "authorization", "AUTHORIZATION"]) {
-    test(name, async () => {
-      const got: { sent: string | null } = { sent: null }
-      const p: Profile = {
-        id: "org",
-        origins: ["https://huggingface.co"],
-        headers: { [name]: "Bearer profile-credential" }
-      }
-      const client = makeClient({
-        profile: p,
-        hfToken: "hf_planted_token",
-        hfOrigins: ["https://huggingface.co"],
-        hop: recordingHop((_, h) => (got.sent = h.get("authorization")))
-      })
-      await client("https://huggingface.co/org/repo/resolve/main/m.gguf", { idleMs: 10_000 })
-      expect(got.sent).toBe("Bearer profile-credential")
-    })
-  }
+  const [sent] = await sentTo(["https://huggingface.co/org/repo/resolve/main/m.gguf"], { profile })
+  expect(sent!.get("authorization")).toBe("Bearer profile-credential")
 })

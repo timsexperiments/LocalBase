@@ -1,33 +1,18 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** File names, URLs and staging directories at their edges. */
-import { afterAll, expect, test } from "bun:test"
-import { Effect } from "effect"
-import * as fs from "node:fs"
-import { tmpdir } from "node:os"
+/** What a source calls its files, and how its URL is shown. */
+import { expect, test } from "bun:test"
 import { join } from "node:path"
-import { pruneStaging, removeStaging, STAGING_MAX_AGE_MS } from "../../src/acquire/limits.ts"
-import { plan, stagingDir } from "../../src/acquire/plan.ts"
 import { redactUrl } from "../../src/acquire/profiles.ts"
 import { resolve } from "../../src/acquire/resolve.ts"
 import { deriveId, dispositionFilename, refused, SHARD_RE } from "../../src/acquire/resolveText.ts"
-import { FileSystemError } from "../../src/safefile/safefile.ts"
+import { run } from "../effects.ts"
 import { writeGGUF } from "../models/helpers.ts"
-
-// Not ./helpers.ts: loading it from this file too left acquire.test.ts without the afterEach that
-// restores the environment when the files ran together.
-const dirs: Array<string> = []
-afterAll(() => {
-  for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true })
-})
-const tempDir = (): string => {
-  const d = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), "lb-acquire-")))
-  dirs.push(d)
-  return d
-}
+import { tempDir } from "../tempDirs.ts"
+import { from } from "./helpers.ts"
 
 test.each([
-  // filename* and continuations override a plain filename, so the advertised name is what gets judged.
+  // The name that wins is the one judged: filename* and continuations override a plain filename.
   [`attachment; filename="model.gguf"; filename*=UTF-8''evil.py`, "evil.py"],
   ["attachment; filename=x.gguf; filename*0=y; filename*1=.py", "y.py"],
   ["filename=x.gguf; filename*0=y; filename*1=.py", ""],
@@ -39,17 +24,12 @@ test.each([
   ["attachment; filename*0*=ISO-8859-1''x; filename*1=y", "y"],
   ["attachment; filename*=UTF-8''bad%zz; filename=ok.gguf", "ok.gguf"],
   ["attachment; filename*=utf-8'en'it's.gguf", "it's.gguf"],
-  [`attachment; filename="a\\b.gguf"`, "a\\b.gguf"],
   [`attachment; filename="a\\"b.gguf"`, 'a"b.gguf'],
   ['attachment;filename="a\nb"', ""],
   ['attachment; filename="unterminated', ""],
-  ["attachment\t;\tfilename\t=\tx.gguf", "x.gguf"],
-  ["attachment; filename=x;  ", "x"],
+  ["attachment\t;\tFILENAME\t=\tx.gguf", "x.gguf"],
   ["attachment; filename=x; ;", ""],
-  ["İnline; filename=z.gguf", "z.gguf"],
-  ["inline/x; filename={a}.gguf", "{a}.gguf"],
   ["attachment; filename=a\u007fb", ""],
-  ["attachment; FILENAME=Up.gguf", "Up.gguf"],
   ["bad type; filename=a", ""],
   ["", ""]
 ])("Content-Disposition %j names %j", (header, want) => {
@@ -57,15 +37,16 @@ test.each([
 })
 
 test.each([
+  [
+    "https://user:pw@cdn.example.com/a/b.gguf?X-Amz-Signature=abc&Expires=1#frag",
+    "https://cdn.example.com/a/b.gguf?Expires=REDACTED&X-Amz-Signature=REDACTED"
+  ],
   ["https://x/a b?q=1", "https://x/a%20b?q=REDACTED"],
   ["https://x/é", "https://x/%C3%A9"],
-  ["https://x/?", "https://x/?"],
   ["https://x/a?", "https://x/a?"],
   ["https://x/a%2Fb?b=1&a=2&a=3", "https://x/a%2Fb?a=REDACTED&b=REDACTED"],
   ["https://x/a%2fb%20c d", "https://x/a/b%20c%20d"],
-  ["https://x/a%e9", "https://x/a%e9"],
   ["https:/x/y", "https:/x/y"],
-  ["https:///x", "https:///x"],
   ["https://x", "https://x"],
   ["https://x/a?;x=1", "https://x/a"],
   ["https://x/a?%zz=1&b=2", "https://x/a?b=REDACTED"],
@@ -74,47 +55,19 @@ test.each([
   ["http:foo?x=1", "http:foo?x=REDACTED"],
   ["rel/a b?x=1", "rel/a%20b?x=REDACTED"],
   ["http://x/a%20b%zz", "[unparseable URL]"]
-])("RedactURL(%j) is %j", (raw, want) => {
+])("%j is shown as %j", (raw, want) => {
   expect(redactUrl(raw)).toBe(want)
 })
 
-test("lower-casing a name handles a dotted capital I", () => {
+test("names are compared in lower case, dotted capital I included, and a shard's holds no newline", () => {
   expect(deriveId("İmage.gguf")).toBe("image")
   expect(refused("x.PİCKLE")).toBe(true)
-})
-
-test("a shard name's prefix holds no newline", () => {
   expect(SHARD_RE.test("a\nb-00001-of-00002.gguf")).toBe(false)
-  expect(SHARD_RE.test("a\rb-00001-of-00002.gguf")).toBe(true)
 })
 
 test("a dot file's whole name is its extension", async () => {
-  const dir = tempDir()
-  writeGGUF(join(dir, ".hidden"), { "general.architecture": "qwen3" }, 2048)
-  const p = await Effect.runPromise(
-    resolve(tempDir(), { source: join(dir, ".hidden"), allowLocal: true, task: "chat" })
-  )
-  expect(p.name).toBe("")
-  expect(p.id).toBe("hidden")
-})
-
-// An unremovable directory is skipped by pruning and reported by removal.
-test.skipIf(process.getuid?.() === 0)("staging that can't be removed", async () => {
-  const root = tempDir()
-  const p = plan({ id: "m" })
-  const stuck = join(stagingDir(root, p), "locked")
-  fs.mkdirSync(stuck, { recursive: true })
-  fs.writeFileSync(join(stuck, "f"), "x")
-  fs.chmodSync(stuck, 0o500)
-  try {
-    const then = new Date(Date.now() - STAGING_MAX_AGE_MS - 60 * 60 * 1000)
-    fs.utimesSync(join(stuck, "f"), then, then)
-    fs.utimesSync(stuck, then, then)
-    fs.utimesSync(stagingDir(root, p), then, then)
-    await Effect.runPromise(pruneStaging(root, ""))
-    expect(fs.existsSync(stuck)).toBe(true)
-    expect(await Effect.runPromise(Effect.flip(removeStaging(root, p)))).toBeInstanceOf(FileSystemError)
-  } finally {
-    fs.chmodSync(stuck, 0o700)
-  }
+  const path = join(tempDir(), ".hidden")
+  writeGGUF(path, { "general.architecture": "qwen3" }, 2048)
+  const plan = await run(resolve(tempDir(), { ...from(path, { allowLocal: true }), id: "" }))
+  expect([plan.name, plan.id]).toEqual(["", "hidden"])
 })

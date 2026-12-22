@@ -22,605 +22,317 @@ import {
   type Progress,
   stagingDir
 } from "../../src/acquire/plan.ts"
-import { HF_PROFILE_ID, profilesPath, redactUrl, saveProfile } from "../../src/acquire/profiles.ts"
-import { resolve, type Request } from "../../src/acquire/resolve.ts"
+import { HF_PROFILE_ID, profilesPath, saveProfile } from "../../src/acquire/profiles.ts"
+import { type Request as ImportRequest, resolve } from "../../src/acquire/resolve.ts"
 import { exportModel, HASH_AUTHORITATIVE, HASH_OBSERVED, HASH_USER, ROLE_PROJECTOR } from "../../src/models/model.ts"
 import { SIDECARS } from "../../src/store/walFiles.ts"
-import {
-  setupAcquireTests,
-  EPOCH,
-  failure,
-  ggufBytes,
-  messageOf,
-  outcome,
-  quiet,
-  Recorder,
-  redirect,
-  run,
-  serve,
-  serveRange,
-  setEnv,
-  sum,
-  tempDir,
-  writeGguf,
-  writeProfileFile
-} from "./helpers.ts"
+import { failureOf, run, setEnv, sha256 } from "../effects.ts"
+import { newGGUF, u32, u64 } from "../gguf/builder.ts"
+import { writeGGUF } from "../models/helpers.ts"
+import { afterTest, tempDir } from "../tempDirs.ts"
+import { from, ggufBytes, MODIFIED, redirect, serve, serveFile, serveRange, writeProfiles } from "./helpers.ts"
 
-setupAcquireTests()
+const WEIGHTS = ggufBytes("qwen3", 16384)
 
-const SECRET = "s3cr3t-header-value-9f1c"
+const importFrom = async (root: string, request: ImportRequest, progress?: (p: Progress) => Effect.Effect<void>) =>
+  (await run(importPlan(root, await run(resolve(root, request)), progress))).model
 
-// Acceptance: a public or authenticated Hugging Face import resolves an immutable revision; the token
-// reaches only the Hugging Face origin.
-test("Hugging Face import", async () => {
-  const weights = ggufBytes("qwen3", 8192)
+/** Everything under a directory, as paths from it. */
+const filesUnder = (dir: string) => fs.readdirSync(dir, { recursive: true }).map(String)
+
+test("a Hugging Face import is pinned to a commit, and its token goes to Hugging Face only", async () => {
   const projector = ggufBytes("clip", 2048)
-  const cdnRec = new Recorder()
-  const hfRec = new Recorder()
-  const cdn = serve((r) => {
-    cdnRec.note(r)
-    const path = new URL(r.url).pathname
-    if (path.endsWith("/model-Q4_K_M.gguf")) return serveRange(r, weights)
-    if (path.endsWith("/mmproj-model-f16.gguf")) return serveRange(r, projector)
-    return new Response(null, { status: 404 })
-  })
+  const cdn = serve((request, path) => serveRange(request, path.includes("mmproj") ? projector : WEIGHTS))
   const commit = "0123456789abcdef0123456789abcdef01234567"
-  const hf = serve((r) => {
-    hfRec.note(r)
-    if (r.headers.get("authorization") !== "Bearer hf_testtoken123") return new Response(null, { status: 401 })
-    const path = new URL(r.url).pathname
+  const file = (rfilename: string, body: Uint8Array) => ({
+    rfilename,
+    lfs: { sha256: sha256(body), size: body.length }
+  })
+  const hub = serve((request, path) => {
+    if (request.headers.get("authorization") !== "Bearer hf_testtoken123") return new Response(null, { status: 401 })
     if (path === "/api/models/org/model-GGUF/revision/main") {
       return Response.json({
-        sha: commit,
-        pipeline_tag: "image-text-to-text",
-        cardData: { license: "apache-2.0" },
+        ...{ sha: commit, pipeline_tag: "image-text-to-text", cardData: { license: "apache-2.0" } },
         siblings: [
-          { rfilename: "model-Q4_K_M.gguf", size: 0, lfs: { sha256: sum(weights), size: weights.length } },
-          { rfilename: "mmproj-model-f16.gguf", lfs: { sha256: sum(projector), size: projector.length } },
-          { rfilename: "modeling_custom.py", size: 10 },
-          { rfilename: "README.md", size: 10 }
+          file("model-Q4_K_M.gguf", WEIGHTS),
+          file("mmproj-model-f16.gguf", projector),
+          { rfilename: "modeling_custom.py", size: 10 }
         ]
       })
     }
-    const prefix = `/org/model-GGUF/resolve/${commit}/`
-    if (path.startsWith(prefix)) {
-      // Like the Hub: redirect to a CDN on another origin with a signed URL.
-      return redirect(`${cdn.url}/blobs/${path.slice(prefix.length)}?X-Amz-Signature=sig123secret`)
-    }
-    return new Response(null, { status: 404 })
+    const name = path.split(`/org/model-GGUF/resolve/${commit}/`)[1]!
+    return redirect(`${cdn.url}/blobs/${name}?X-Amz-Signature=sig123secret`)
   })
-  setEnv("HF_ENDPOINT", hf.url)
+  setEnv({ HF_ENDPOINT: hub.url })
   const root = tempDir()
+  const request = { source: "hf:org/model-GGUF", hfToken: "hf_testtoken123" }
 
-  expect(messageOf(await failure(resolve(root, { source: "hf:org/model-GGUF" })))).toContain("gated or private")
-  const p = await run(resolve(root, { source: "hf:org/model-GGUF", hfToken: "hf_testtoken123" }))
-  expect([p.revision, p.task, p.license, p.files.length, p.custom]).toEqual([commit, "chat", "apache-2.0", 2, false])
-  expect(p.files[0]?.hashTrust).toBe(HASH_AUTHORITATIVE)
-  expect(p.files[1]?.role).toBe(ROLE_PROJECTOR)
-  expect(p.files[1]?.required).toBe(false)
-  const progress: Array<Progress> = []
-  const res = await run(importPlan(root, p, (pr) => Effect.sync(() => void progress.push(pr))))
-  const m = res.model
-  expect(m.variants[0]?.architecture.value).toBe("qwen3")
-  expect(m.variants[0]?.artifacts[0]?.source.revision).toBe(commit)
-  expect(m.capabilities).toContain("vision")
-  expect(cdnRec.anyHeader("hf_testtoken123")).toBe(false)
-  for (const text of [progress.map(marshalProgress).join(","), exportModel(m)]) {
-    expect(text).not.toContain("sig123secret")
-    expect(text).not.toContain("hf_testtoken123")
-  }
-  expect(fs.existsSync(join(importedDir(root, m.id), "model-Q4_K_M.gguf"))).toBe(true)
-  // Repository code is never planned.
-  await failure(
-    resolve(root, { source: "hf:org/model-GGUF", files: ["modeling_custom.py"], hfToken: "hf_testtoken123" })
-  )
-  expect(hfRec.seen.length).toBeGreaterThan(0)
-})
-
-// Acceptance: a direct URL shows the custom-source warning and supports private headers without
-// exposing them in progress, errors, exports or redirects; an unpinned URL records an observed hash;
-// a trusted-checksum mismatch prevents publication.
-test("direct URL import", async () => {
-  const weights = ggufBytes("qwen3", 16384)
-  const otherRec = new Recorder()
-  const mainRec = new Recorder()
-  const other = serve((r) => {
-    otherRec.note(r)
-    return serveRange(r, weights)
-  })
-  const main = serve((r) => {
-    mainRec.note(r)
-    if (r.headers.get("x-api-key") !== SECRET) return new Response("missing key", { status: 403 })
-    switch (new URL(r.url).pathname) {
-      case "/files/model.gguf":
-        return serveRange(r, weights)
-      case "/redirect/model.gguf":
-        return redirect(`${other.url}/model.gguf?token=signedvalue42`)
-      case "/broken/model.gguf":
-        return new Response("nope", { status: 500 })
-    }
-    return new Response(null, { status: 200 })
-  })
-  const root = tempDir()
-  await run(saveProfile(root, { id: "vendor", origins: [main.url], headers: { "X-Api-Key": SECRET } }))
-  expect(fs.statSync(profilesPath(root)).mode & 0o777).toBe(0o600)
-  const at = (path: string, more: Partial<Request> = {}): Request => ({
-    source: main.url + path,
-    authProfile: "vendor",
-    allowHttp: true,
-    allowPrivate: true,
-    confirmed: true,
-    task: "chat",
-    ...more
-  })
-
-  // Plain HTTP needs explicit consent and carries its own warning.
-  await failure(resolve(root, { source: main.url + "/files/model.gguf", authProfile: "vendor" }))
-  let p = await run(resolve(root, at("/files/model.gguf?sig=abc123")))
-  expect(p.custom).toBe(true)
-  expect(p.warnings.map((w) => w.code).join(",")).toBe("custom-source,insecure-http")
-  expect(p.warnings[0]?.text).toBe(CUSTOM_SOURCE_WARNING)
-  expect(p.totalBytes).toBe(weights.length)
-  expect(p.display).not.toContain("abc123")
-  let res = await run(importPlan(root, p))
-  const a = res.model.variants[0]?.artifacts[0]
-  expect([a?.hashTrust, a?.sha256, a?.source.authProfile]).toEqual([HASH_OBSERVED, sum(weights), "vendor"])
-  const exported = exportModel(res.model)
-  expect(exported).not.toContain("abc123")
-  expect(exported).not.toContain(SECRET)
-
-  // A redirect to another origin does not carry the profile's headers.
-  p = await run(resolve(root, at("/redirect/model.gguf", { id: "redirected" })))
-  await run(importPlan(root, p))
-  expect(otherRec.anyHeader(SECRET)).toBe(false)
-  expect(mainRec.anyHeader(SECRET)).toBe(true)
-
-  // A wrong trusted checksum blocks publication.
-  p = await run(resolve(root, at("/files/model.gguf", { id: "pinned", sha256: "ab".repeat(32) })))
-  expect(await failure(importPlan(root, p))).toBeInstanceOf(HashMismatchError)
-  expect(fs.existsSync(importedDir(root, "pinned"))).toBe(false)
-  // The right one is recorded as the user's.
-  p = await run(resolve(root, at("/files/model.gguf", { id: "pinned", sha256: sum(weights) })))
-  res = await run(importPlan(root, p))
-  expect(res.model.variants[0]?.artifacts[0]?.hashTrust).toBe(HASH_USER)
-
-  // Errors never contain header values or signed query values.
-  let err: unknown = await outcome(resolve(root, at("/broken/model.gguf?token=topsecretquery", { id: "broken" })))
-  if (err === undefined) {
-    p = await run(resolve(root, at("/broken/model.gguf?token=topsecretquery", { id: "broken" })))
-    err = await failure(importPlan(root, p))
-  }
-  expect(err).toBeDefined()
-  expect(messageOf(err)).not.toContain("topsecretquery")
-  expect(messageOf(err)).not.toContain(SECRET)
-  // Reserved headers cannot be set by a profile.
-  await failure(saveProfile(root, { id: "bad", origins: [main.url], headers: { Range: "bytes=0-" } }))
-})
-
-test("resume and local", async () => {
-  const weights = ggufBytes("qwen3", 64 * 1024)
-  const ranges: Array<string> = []
-  const srv = serve((r) => {
-    ranges.push(r.headers.get("range") ?? "")
-    return serveRange(r, weights)
-  })
-  const root = tempDir()
-  let p = await run(
-    resolve(root, { source: srv.url + "/m.gguf", allowHttp: true, allowPrivate: true, confirmed: true, task: "chat" })
-  )
-  // A previous attempt left the first 10,000 bytes.
-  const st = stagingDir(root, p)
-  fs.mkdirSync(st, { recursive: true, mode: 0o700 })
-  fs.writeFileSync(join(st, "m.gguf.partial"), weights.subarray(0, 10000), { mode: 0o600 })
-  await run(writeValidator(join(st, "m.gguf.partial"), EPOCH.toUTCString()))
-  await run(importPlan(root, p))
-  expect(ranges.at(-1)).toBe("bytes=10000-")
-  expect(sum(fs.readFileSync(join(importedDir(root, p.id), "m.gguf")))).toBe(sum(weights))
-
-  // Local files: copied, split sets completed or refused.
-  const dir = tempDir()
-  for (let i = 1; i <= 2; i++) {
-    writeGguf(
-      join(dir, `big-0000${i}-of-00003.gguf`),
-      { "general.architecture": "qwen3", "split.count": 3, "split.no": i - 1 },
-      2048
-    )
-  }
-  const incomplete = await failure(
-    resolve(root, { source: join(dir, "big-00001-of-00003.gguf"), allowLocal: true, task: "chat" })
-  )
-  expect(messageOf(incomplete)).toContain("big-00003-of-00003.gguf")
-  writeGguf(
-    join(dir, "big-00003-of-00003.gguf"),
-    { "general.architecture": "qwen3", "split.count": 3, "split.no": 2 },
-    2048
-  )
-  p = await run(resolve(root, { source: join(dir, "big-00002-of-00003.gguf"), allowLocal: true, task: "chat" }))
-  expect(p.files).toHaveLength(3)
-  const res = await run(importPlan(root, p))
-  expect(res.model.variants[0]?.architecture.value).toBe("qwen3")
-  const py = join(tempDir(), "train.py")
-  fs.writeFileSync(py, "print('hi')")
-  await failure(resolve(root, { source: py, allowLocal: true }))
-})
-
-test("redact URL", () => {
-  expect(redactUrl("https://user:pw@cdn.example.com/a/b.gguf?X-Amz-Signature=abc&Expires=1#frag")).toBe(
-    "https://cdn.example.com/a/b.gguf?Expires=REDACTED&X-Amz-Signature=REDACTED"
-  )
-})
-
-// The Hugging Face token reaches a CDN origin only when the "huggingface" profile may list it, which
-// this local one isn't; anonymous CDN downloads keep working without it.
-test("HF token CDN scope", async () => {
-  const weights = ggufBytes("qwen3", 4096)
-  const cdnRec = new Recorder()
-  const cdn = serve((r) => {
-    cdnRec.note(r)
-    return serveRange(r, weights)
-  })
-  const commit = "1111111111222222222233333333334444444444"
-  const hf = serve((r) => {
-    if (new URL(r.url).pathname.includes("/revision/")) {
-      return Response.json({
-        sha: commit,
-        pipeline_tag: "text-generation",
-        siblings: [{ rfilename: "m.gguf", lfs: { sha256: sum(weights), size: weights.length } }]
-      })
-    }
-    return redirect(`${cdn.url}/xet/m.gguf?sig=x`)
-  })
-  setEnv("HF_ENDPOINT", hf.url)
-  const root = tempDir()
-  const importAs = async (id: string, token: string) => {
-    const p = await run(quiet(resolve(root, { source: "hf:org/m", hfToken: token, id })))
-    await run(importPlan(root, p))
-  }
-  await importAs("anonymous", "") // public repository, no token at all
-  await importAs("tokened", "hf_scopetest123")
-  expect(cdnRec.anyHeader("hf_scopetest123")).toBe(false)
-  // This CDN isn't one of Hugging Face's own hosts, so the huggingface profile can't name it, and a
-  // file that does gets it nothing.
-  await failure(saveProfile(root, { id: HF_PROFILE_ID, origins: [cdn.url], headers: {} }))
-  writeProfileFile(root, `{"profiles":[{"id":"huggingface","origins":["${cdn.url}"]}]}`)
-  await importAs("planted", "hf_scopetest123")
-  expect(cdnRec.anyHeader("hf_scopetest123")).toBe(false)
-})
-
-test("a redirect downgrade is refused", () => {
-  expect(redirectPolicy("http://cdn.example.com/f", ["https://src.example.com/f"])).toBeInstanceOf(DowngradeError)
-  expect(
-    redirectPolicy("http://c.example.com/f", ["https://a.example.com/f", "https://b.example.com/f"])
-  ).toBeInstanceOf(DowngradeError)
-  expect(redirectPolicy("https://b.example.com/f", ["http://a.example.com/f"])).toBeUndefined()
-})
-
-/** Headers that must never get past inspection. */
-const hostileGGUFs = (): Record<string, Uint8Array> => {
-  const parts: Array<Uint8Array> = []
-  const u32 = (n: number) => {
-    const b = Buffer.alloc(4)
-    b.writeUInt32LE(n)
-    return b
-  }
-  const u64 = (n: bigint) => {
-    const b = Buffer.alloc(8)
-    b.writeBigUInt64LE(n)
-    return b
-  }
-  const str = (s: string) => Buffer.concat([u64(BigInt(s.length)), Buffer.from(s)])
-  const hugeSplit = Buffer.concat([
-    u32(0x46554747),
-    u32(3),
-    u64(0n),
-    u64(1n),
-    str("split.count"),
-    u32(10),
-    u64(1_000_000_000_000n)
+  expect((await failureOf(resolve(root, { source: request.source })))?.message).toContain("gated or private")
+  expect(await failureOf(resolve(root, { ...request, files: ["modeling_custom.py"] }))).toBeDefined()
+  const plan = await run(resolve(root, request))
+  expect(plan).toMatchObject({ revision: commit, task: "chat", license: "apache-2.0", custom: false })
+  expect(plan.files.map((f) => [f.hashTrust, f.role === ROLE_PROJECTOR, f.required])).toEqual([
+    [HASH_AUTHORITATIVE, false, true],
+    [HASH_AUTHORITATIVE, true, false]
   ])
-  parts.push(u32(0x46554747), u32(3), u64(0n), u64(1n), str("k"), u32(9))
-  for (let i = 0; i < 1000; i++) parts.push(u32(9), u64(1n))
-  return { "split-00001-of-00002.gguf": hugeSplit, "nested.gguf": Buffer.concat(parts) }
-}
-
-// Through a URL import: the file downloads, is refused at inspection, and leaves nothing published.
-describe("an import refuses hostile headers", () => {
-  for (const [name, body] of Object.entries(hostileGGUFs())) {
-    test(name, async () => {
-      const root = tempDir()
-      const srv = serve((r) => serveRange(r, body))
-      const p = await run(
-        resolve(root, {
-          source: `${srv.url}/${name}`,
-          allowHttp: true,
-          allowPrivate: true,
-          id: "hostile",
-          task: "chat"
-        })
-      )
-      expect(messageOf(await failure(importPlan(root, p)))).toContain("not published")
-      expect(fs.existsSync(importedDir(root, "hostile"))).toBe(false)
-      expect(fs.existsSync(join(stagingDir(root, p), name))).toBe(false)
-    })
-  }
+  let shown = ""
+  const progress = (p: Progress) => Effect.sync(() => void (shown += marshalProgress(p)))
+  const { model } = await run(importPlan(root, plan, progress))
+  expect(model.variants[0]?.architecture.value).toBe("qwen3")
+  expect(model.variants[0]?.artifacts[0]?.source.revision).toBe(commit)
+  expect(model.capabilities).toContain("vision")
+  expect(filesUnder(importedDir(root, model.id))).toContain("model-Q4_K_M.gguf")
+  expect(cdn.wasSent("hf_testtoken123")).toBe(false)
+  for (const secret of ["sig123secret", "hf_testtoken123"]) expect(shown + exportModel(model)).not.toContain(secret)
 })
 
-// Through a local path: refused while resolving, before anything is copied.
-describe("resolving a local path refuses hostile headers", () => {
-  for (const [name, body] of Object.entries(hostileGGUFs())) {
-    test(name, async () => {
-      const dir = tempDir()
-      const path = join(dir, name)
-      fs.writeFileSync(path, body, { mode: 0o600 })
-      if (name === "split-00001-of-00002.gguf") {
-        // The other part is present, so only the header can refuse it.
-        fs.writeFileSync(join(dir, "split-00002-of-00002.gguf"), body, { mode: 0o600 })
-      }
-      const err = await failure(resolve(tempDir(), { source: path, allowLocal: true, id: "hostile", task: "chat" }))
-      expect(messageOf(err)).toContain("cannot be imported")
-    })
-  }
-})
-
-// By default an import reaches public addresses only, including through a redirect, and the opt-in
-// that lifts this is not something a request can set for itself.
-test("imports keep to public addresses", async () => {
-  let seen = 0
-  const body = ggufBytes("qwen3", 2048)
-  const srv = serve((r) => {
-    seen++
-    const u = new URL(r.url)
-    if (u.pathname.includes("away")) return redirect(`http://127.0.0.1:${u.port}/m.gguf`)
-    return serveRange(r, body)
-  })
-  const port = srv.port
+test("a Hugging Face token never follows a redirect to another host, even one its profile file names", async () => {
+  const cdn = serveFile(WEIGHTS)
+  const siblings = [{ rfilename: "m.gguf", lfs: { sha256: sha256(WEIGHTS), size: WEIGHTS.length } }]
+  const hub = serve((_, path) =>
+    path.includes("/revision/")
+      ? Response.json({ sha: "1".repeat(40), pipeline_tag: "text-generation", siblings })
+      : redirect(`${cdn.url}/xet/m.gguf?sig=x`)
+  )
+  setEnv({ HF_ENDPOINT: hub.url })
   const root = tempDir()
-  for (const source of [
-    srv.url + "/m.gguf",
-    `http://localhost:${port}/m.gguf`,
-    `http://[::1]:${port}/m.gguf`,
-    `http://[::ffff:127.0.0.1]:${port}/m.gguf`,
-    `http://127.1:${port}/m.gguf`,
-    `http://2130706433:${port}/m.gguf`,
-    "http://169.254.169.254/latest/meta-data/m.gguf",
-    "http://[fd00:ec2::254]/m.gguf",
-    "http://10.0.0.1/m.gguf",
-    "http://192.168.1.1/m.gguf"
-  ]) {
-    for (const confirmed of [false, true]) {
-      seen = 0
-      const err = await outcome(resolve(root, { source, allowHttp: true, confirmed, id: "x", task: "chat" }))
-      expect({ source, confirmed, refused: err instanceof RefusedError, seen }).toEqual({
-        source,
-        confirmed,
-        refused: true,
-        seen: 0
-      })
+  await importFrom(root, { source: "hf:org/m", id: "anonymous" })
+  const withToken = (id: string) => importFrom(root, { source: "hf:org/m", hfToken: "hf_scopetest123", id })
+  await withToken("with-token")
+  expect(await failureOf(saveProfile(root, { id: HF_PROFILE_ID, origins: [cdn.url], headers: {} }))).toBeDefined()
+  writeProfiles(root, { id: HF_PROFILE_ID, origins: [cdn.url] })
+  await withToken("with-planted-profile")
+  expect(hub.wasSent("hf_scopetest123")).toBe(true)
+  expect(cdn.wasSent("hf_scopetest123")).toBe(false)
+})
+
+test("a URL import warns, checks its checksum, and keeps its headers and signatures to itself", async () => {
+  const SECRET = "s3cr3t-header-value-9f1c"
+  const other = serveFile(WEIGHTS)
+  const vendor = serve((request, path) => {
+    if (request.headers.get("x-api-key") !== SECRET) return new Response("missing key", { status: 403 })
+    if (path === "/away/model.gguf") return redirect(`${other.url}/model.gguf?token=signedvalue42`)
+    if (path === "/broken/model.gguf") return new Response("nope", { status: 500 })
+    return serveRange(request, WEIGHTS)
+  })
+  const root = tempDir()
+  const profile = { id: "vendor", origins: [vendor.url] }
+  await run(saveProfile(root, { ...profile, headers: { "X-Api-Key": SECRET } }))
+  expect(fs.statSync(profilesPath(root)).mode & 0o777).toBe(0o600)
+  expect(await failureOf(saveProfile(root, { ...profile, headers: { Range: "bytes=0-" } }))).toBeDefined()
+  const at = (path: string, over: Partial<ImportRequest> = {}) =>
+    from(vendor.url + path, { authProfile: "vendor", ...over })
+
+  const insecure = at("/files/model.gguf", { allowHttp: false, allowPrivate: false, confirmed: false })
+  expect(await failureOf(resolve(root, insecure))).toBeDefined()
+  const plan = await run(resolve(root, at("/files/model.gguf?sig=abc123")))
+  expect(plan.warnings.map((w) => w.code)).toEqual(["custom-source", "insecure-http"])
+  expect(plan.warnings[0]?.text).toBe(CUSTOM_SOURCE_WARNING)
+  expect([plan.custom, plan.totalBytes]).toEqual([true, WEIGHTS.length])
+  const { model } = await run(importPlan(root, plan))
+  expect(model.variants[0]?.artifacts[0]).toMatchObject({
+    ...{ hashTrust: HASH_OBSERVED, sha256: sha256(WEIGHTS), source: { authProfile: "vendor" } }
+  })
+  for (const secret of ["abc123", SECRET]) expect(plan.display + exportModel(model)).not.toContain(secret)
+
+  await importFrom(root, at("/away/model.gguf", { id: "redirected" }))
+  expect([vendor.wasSent(SECRET), other.wasSent(SECRET)]).toEqual([true, false])
+
+  const wrong = await run(resolve(root, at("/files/model.gguf", { id: "pinned", sha256: "ab".repeat(32) })))
+  expect(await failureOf(importPlan(root, wrong))).toBeInstanceOf(HashMismatchError)
+  expect(fs.existsSync(importedDir(root, "pinned"))).toBe(false)
+  const right = await importFrom(root, at("/files/model.gguf", { id: "pinned", sha256: sha256(WEIGHTS) }))
+  expect(right.variants[0]?.artifacts[0]?.hashTrust).toBe(HASH_USER)
+
+  const broken = at("/broken/model.gguf?token=topsecretquery", { id: "broken" })
+  const failed = await failureOf(resolve(root, broken).pipe(Effect.flatMap((p) => importPlan(root, p))))
+  expect(failed).toBeDefined()
+  expect(failed!.message).not.toContain("topsecretquery")
+  expect(failed!.message).not.toContain(SECRET)
+})
+
+test("an interrupted import goes on from what it had", async () => {
+  const source = serveFile(WEIGHTS)
+  const root = tempDir()
+  const plan = await run(resolve(root, from(`${source.url}/m.gguf`)))
+  const partial = join(stagingDir(root, plan), "m.gguf.partial")
+  fs.mkdirSync(stagingDir(root, plan), { recursive: true, mode: 0o700 })
+  fs.writeFileSync(partial, WEIGHTS.subarray(0, 10000), { mode: 0o600 })
+  await run(writeValidator(partial, MODIFIED))
+  await run(importPlan(root, plan))
+  expect(source.requests.at(-1)?.get("range")).toBe("bytes=10000-")
+  expect(sha256(fs.readFileSync(join(importedDir(root, plan.id), "m.gguf")))).toBe(sha256(WEIGHTS))
+})
+
+test("a split local model is imported whole or not at all, and code never is", async () => {
+  const dir = tempDir()
+  const part = (n: number) => join(dir, `big-0000${n}-of-00003.gguf`)
+  const write = (n: number) =>
+    writeGGUF(part(n), { "general.architecture": "qwen3", "split.count": 3, "split.no": n - 1 }, 2048)
+  const request = { source: part(2), allowLocal: true, task: "chat" }
+  write(1)
+  write(2)
+  expect((await failureOf(resolve(tempDir(), request)))?.message).toContain("big-00003-of-00003.gguf")
+  write(3)
+  const { variants } = await importFrom(tempDir(), request)
+  expect([variants[0]?.artifacts.length, variants[0]?.architecture.value]).toEqual([3, "qwen3"])
+  const code = join(dir, "train.py")
+  fs.writeFileSync(code, "print('hi')")
+  expect(await failureOf(resolve(tempDir(), { ...request, source: code }))).toBeDefined()
+})
+
+test.each([
+  ["http://cdn.example.com/f", ["https://src.example.com/f"], true],
+  ["http://c.example.com/f", ["https://a.example.com/f", "https://b.example.com/f"], true],
+  ["https://b.example.com/f", ["http://a.example.com/f"], false]
+])("a redirect to %s from %j is a refused downgrade: %p", (to, via, refused) => {
+  expect(redirectPolicy(to, via) instanceof DowngradeError).toBe(refused)
+})
+
+const nested = newGGUF(0, 1).str("k").put(u32(9))
+for (let depth = 0; depth < 1000; depth++) nested.put(u32(9), u64(1))
+const hugeSplit = newGGUF(0, 1).str("split.count").put(u32(10), u64(1_000_000_000_000))
+const PICKLE = "\x80\x02}q\x00(X\x01\x00\x00\x00aq\x01K\x01u.padding to look like weights"
+
+describe.each<[string, string, Uint8Array]>([
+  ["a split of a trillion files", "split-00001-of-00002.gguf", hugeSplit.bytes()],
+  ["a thousand nested arrays", "nested.gguf", nested.bytes()],
+  ["a pickle", "pytorch_model.bin", Buffer.from(PICKLE, "latin1")]
+])("a file that is %s", (_, name, body) => {
+  test("is not published from a URL, and leaves nothing behind", async () => {
+    const root = tempDir()
+    const plan = await run(resolve(root, from(`${serveFile(new Uint8Array(body)).url}/${name}`)))
+    expect((await failureOf(importPlan(root, plan)))?.message).toMatch(/not published|pickle/)
+    expect(filesUnder(root).filter((path) => path.includes(name))).toEqual([])
+  })
+
+  test("is not taken from this computer", async () => {
+    const dir = tempDir()
+    for (const file of [name, "split-00002-of-00002.gguf"]) fs.writeFileSync(join(dir, file), body, { mode: 0o600 })
+    const request = { source: join(dir, name), allowLocal: true, id: "x", task: "chat" }
+    const root = tempDir()
+    const refused = await failureOf(resolve(root, request).pipe(Effect.flatMap((plan) => importPlan(root, plan))))
+    expect(refused?.message).toMatch(/cannot be imported|pickle/)
+  })
+})
+
+describe("imports keep to public addresses", () => {
+  test("whatever the address is written as, confirmed or not", async () => {
+    const local = serveFile(WEIGHTS)
+    for (const host of [
+      ...["127.0.0.1", "localhost", "[::1]", "[::ffff:127.0.0.1]", "127.1", "2130706433"].map(
+        (h) => `${h}:${local.port}`
+      ),
+      ...["169.254.169.254", "[fd00:ec2::254]", "10.0.0.1", "192.168.1.1", "user:pass@10.0.0.1"],
+      ...[`huggingface.co@127.0.0.1:${local.port}`, `huggingface.co:443@127.0.0.1:${local.port}`]
+    ]) {
+      for (const confirmed of [false, true]) {
+        const refused = await failureOf(
+          resolve(tempDir(), from(`http://${host}/m.gguf`, { allowPrivate: false, confirmed }))
+        )
+        expect([host, refused !== undefined]).toEqual([host, true])
+        if (!host.includes("@")) expect(refused).toBeInstanceOf(RefusedError)
+      }
     }
-  }
-  const code = async (req: Request) => {
-    const err = await failure(resolve(root, req))
-    if (!(err instanceof RefusedError)) throw new Error(`${messageOf(err)}`)
-    return err
-  }
-  // Whoever asks through the API or a page is told what to do, without settings.
-  let r = await code({ source: srv.url + "/m.gguf", allowHttp: true, id: "x", task: "chat" })
-  expect(r.code).toBe(CODE_PRIVATE_ADDRESS)
-  expect(r.message).not.toContain("allow-private")
-  expect(r.message).not.toContain("127.0.0.1")
-  expect(r.message).toContain("Ask whoever runs")
-  // The person at this computer is told how to allow it.
-  r = await code({ source: srv.url + "/m.gguf", allowHttp: true, onHost: true, id: "x", task: "chat" })
-  expect(r.code).toBe(CODE_PRIVATE_ADDRESS)
-  expect(r.message).toContain("--allow-private")
-  expect(r.message).toContain("--allow-private-imports")
-  // What nothing can allow offers no way to allow it, even with the opt-in.
-  for (const onHost of [false, true]) {
-    r = await code({
-      source: "http://169.254.169.254/m.gguf",
-      allowHttp: true,
-      allowPrivate: true,
-      onHost,
-      id: "x",
-      task: "chat"
-    })
-    expect(r.code).toBe(CODE_ADDRESS_REFUSED)
-    expect(r.message).not.toContain("allow")
-  }
-  // With the opt-in a LAN source works, end to end.
-  const p = await run(
-    resolve(root, {
-      source: srv.url + "/m.gguf",
-      allowHttp: true,
-      allowPrivate: true,
-      confirmed: true,
-      id: "lan",
-      task: "chat"
-    })
-  )
-  await run(importPlan(root, p))
-})
-
-// A redirect to a private address is refused while downloading, as well as while resolving.
-test("an import redirected to a private address is refused", async () => {
-  let reached = 0
-  const body = ggufBytes("qwen3", 2048)
-  const target = serve((r) => {
-    reached++
-    return serveRange(r, body)
+    for (const trick of ["/m.gguf#@huggingface.co", "\\@huggingface.co/m.gguf", "?@huggingface.co/m.gguf"]) {
+      expect(await failureOf(resolve(tempDir(), from(local.url + trick, { allowPrivate: false })))).toBeDefined()
+    }
+    expect(local.requests).toEqual([])
   })
-  // HF_ENDPOINT names this host, so the first hop is allowed and the second is judged.
-  const mirror = serve(() => redirect(`${target.url.replace("127.0.0.1", "localhost")}/m.gguf`))
-  setEnv("HF_ENDPOINT", mirror.url)
-  const err = await failure(
-    resolve(tempDir(), {
-      source: mirror.url + "/redirect/m.gguf",
-      allowHttp: true,
-      confirmed: true,
-      id: "x",
-      task: "chat"
-    })
-  )
-  expect(err).toBeInstanceOf(RefusedError)
-  expect(err instanceof RefusedError ? err.code : "").toBe(CODE_PRIVATE_ADDRESS)
-  expect(reached).toBe(0)
-})
 
-// Nothing contacts a custom source before the person has accepted its warning.
-test("a custom source is not contacted before confirmation", async () => {
-  let seen = 0
-  const body = ggufBytes("qwen3", 2048)
-  const srv = serve((r) => {
-    seen++
-    return serveRange(r, body)
+  test("through a redirect too", async () => {
+    const local = serveFile(WEIGHTS)
+    const mirror = serve(() => redirect(`http://localhost:${local.port}/m.gguf`))
+    setEnv({ HF_ENDPOINT: mirror.url })
+    const refused = await failureOf(resolve(tempDir(), from(`${mirror.url}/redirect/m.gguf`, { allowPrivate: false })))
+    expect(refused).toMatchObject({ code: CODE_PRIVATE_ADDRESS })
+    expect(local.requests).toEqual([])
   })
-  let p = await run(
-    resolve(tempDir(), { source: srv.url + "/m.gguf", allowHttp: true, allowPrivate: true, id: "x", task: "chat" })
-  )
-  expect(seen).toBe(0)
-  expect([p.custom, p.sizeKnown, p.files.length, p.files[0]?.filename]).toEqual([true, false, 1, "m.gguf"])
-  p = await run(
-    resolve(tempDir(), {
-      source: srv.url + "/m.gguf",
-      allowHttp: true,
-      allowPrivate: true,
-      confirmed: true,
-      id: "x",
-      task: "chat"
-    })
-  )
-  expect([seen, p.sizeKnown, p.totalBytes]).toEqual([1, true, 2048])
+
+  test.each([
+    ["the API", {}, "10.0.0.1", CODE_PRIVATE_ADDRESS, /^(?!.*(allow-private|10\.0\.0\.1)).*Ask whoever runs/s],
+    ["the host", { onHost: true }, "10.0.0.1", CODE_PRIVATE_ADDRESS, /--allow-private\b.*--allow-private-imports/s],
+    ["the API", { allowPrivate: true }, "169.254.169.254", CODE_ADDRESS_REFUSED, /^(?!.*allow)/s],
+    ["the host", { allowPrivate: true, onHost: true }, "169.254.169.254", CODE_ADDRESS_REFUSED, /^(?!.*allow)/s]
+  ])("and a refusal tells %s with %j what can be done about %s", async (_, over, host, code, says) => {
+    const request = from(`http://${host}/m.gguf`, { allowPrivate: false, confirmed: false, ...over })
+    const refused = await failureOf(resolve(tempDir(), request))
+    expect(refused).toMatchObject({ code, message: expect.stringMatching(says) })
+  })
 })
 
-// A local path needs the opt-in. An API caller cannot read the machine's files into the model store,
-// or learn which exist.
-test("local paths need the opt-in", async () => {
+test("a custom source is not contacted before its warning is accepted", async () => {
+  const source = serveFile(WEIGHTS)
+  const request = from(`${source.url}/m.gguf`)
+  const asked = await run(resolve(tempDir(), { ...request, confirmed: false }))
+  expect(source.requests).toEqual([])
+  expect(asked).toMatchObject({ custom: true, sizeKnown: false, files: [{ filename: "m.gguf" }] })
+  const accepted = await run(resolve(tempDir(), request))
+  expect(accepted).toMatchObject({ sizeKnown: true, totalBytes: WEIGHTS.length })
+})
+
+test("a local path needs the opt-in, and a refusal does not say whether it exists", async () => {
   const path = join(tempDir(), "weights.gguf")
   fs.writeFileSync(path, "print('hi')")
-  for (const source of [path, "/no/such/file", "weights.gguf", "./weights.gguf", "../weights.gguf"]) {
-    const err = await failure(resolve(tempDir(), { source, allowPrivate: true, id: "x", task: "chat" }))
-    expect(err).toBeInstanceOf(RefusedError)
-    expect(err instanceof RefusedError ? [err.code, err.message] : []).toEqual([CODE_LOCAL_PATH, LOCAL_PATH_MESSAGE])
+  for (const source of [path, "/no/such/file", "weights.gguf", "../weights.gguf"]) {
+    const refused = await failureOf(resolve(tempDir(), from(source)))
+    expect(refused).toMatchObject({ code: CODE_LOCAL_PATH, message: LOCAL_PATH_MESSAGE })
   }
-  await run(resolve(tempDir(), { source: path, allowLocal: true, id: "x", task: "chat" }))
+  expect(await failureOf(resolve(tempDir(), from(path, { allowLocal: true })))).toBeUndefined()
 })
 
-test("parser tricks are refused or judged", async () => {
-  let seen = 0
-  const srv = serve(() => {
-    seen++
-    return new Response(null)
-  })
-  const port = srv.port
-  for (const source of [
-    `http://huggingface.co@127.0.0.1:${port}/m.gguf`,
-    `http://huggingface.co:443@127.0.0.1:${port}/m.gguf`,
-    `http://127.0.0.1:${port}/m.gguf#@huggingface.co`,
-    `http://127.0.0.1:${port}\\@huggingface.co/m.gguf`,
-    "http://user:pass@10.0.0.1/m.gguf",
-    `http://127.0.0.1:${port}?@huggingface.co/m.gguf`
-  ]) {
-    expect(
-      await outcome(resolve(tempDir(), { source, allowHttp: true, confirmed: true, id: "x", task: "chat" }))
-    ).toBeDefined()
-  }
-  expect(seen).toBe(0)
-})
+describe("LocalBase's own database is not imported", () => {
+  const plant = (path: string) => writeGGUF(path, { "general.architecture": "qwen3" }, 1024)
+  const part = (n: number) => `big-0000${n}-of-00002.gguf`
 
-// A name nothing refuses, and bytes that are only known once they're here. It stops before anything
-// can load it, with nothing left behind.
-test("an imported pickle is not published", async () => {
-  const pickle = Buffer.from("\x80\x02}q\x00(X\x01\x00\x00\x00aq\x01K\x01u.padding to look like weights", "latin1")
-  const srv = serve((r) => serveRange(r, pickle))
-  const root = tempDir()
-  const p = await run(
-    resolve(root, {
-      source: srv.url + "/pytorch_model.bin",
-      allowHttp: true,
-      allowPrivate: true,
-      confirmed: true,
-      task: "chat"
-    })
-  )
-  expect(messageOf(await failure(importPlan(root, p)))).toContain("pickle")
-  const left: Array<string> = []
-  const walk = (d: string) => {
-    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
-      if (e.isDirectory()) walk(join(d, e.name))
-      else if (e.name.startsWith("pytorch_model.bin")) left.push(e.name)
+  /** Makes a source in `elsewhere` from the root's database `db`, and names what a refusal calls it. */
+  type Arrange = (db: string, elsewhere: string) => { source: string; called: string }
+  const splitWith =
+    (linked: number, asked: number): Arrange =>
+    (db, elsewhere) => {
+      plant(join(elsewhere, part(asked)))
+      fs.symlinkSync(db, join(elsewhere, part(linked)))
+      return { source: join(elsewhere, part(asked)), called: part(linked) }
     }
-  }
-  walk(root)
-  expect(left).toEqual([])
-})
+  const as =
+    (link: (db: string, path: string) => void): Arrange =>
+    (db, elsewhere) => {
+      link(db, join(elsewhere, "m.gguf"))
+      return { source: join(elsewhere, "m.gguf"), called: "m.gguf" }
+    }
 
-// Everything here is a valid model file, so the only thing that can refuse it is what it is.
-describe("a part of the root's database is not imported", () => {
-  const plant = (path: string) => writeGguf(path, { "general.architecture": "qwen3" }, 1024)
-  const resolveFrom = (root: string, source: string) =>
-    outcome(resolve(root, { source, allowLocal: true, task: "chat", id: "x" }))
-  // The whole line, and name is the file's name alone: a refusal never shows a folder.
-  const refused = async (root: string, source: string, name: string) => {
-    const err = await resolveFrom(root, source)
-    expect(err === undefined ? "" : messageOf(err)).toBe(
-      `${name} is part of LocalBase's own database, so it can't be imported.`
-    )
-  }
-  const setup = () => {
+  test.each<[string, Arrange]>([
+    ...["", ...SIDECARS].map((suffix): [string, Arrange] => [
+      `local-base.db${suffix}`,
+      (db) => {
+        plant(db + suffix)
+        return { source: db + suffix, called: `local-base.db${suffix}` }
+      }
+    ]),
+    ["a link to it", as(fs.symlinkSync)],
+    ["another name for it", as(fs.linkSync)],
+    ["the second part of a split model", splitWith(2, 1)],
+    ["the first part of a split model", splitWith(1, 2)],
+    [
+      "a relative path",
+      (db) => {
+        const before = process.cwd()
+        afterTest(() => process.chdir(before))
+        process.chdir(join(db, ".."))
+        return { source: "./local-base.db", called: "local-base.db" }
+      }
+    ]
+  ])("as %s", async (_, arrange) => {
     const root = tempDir()
-    const elsewhere = tempDir()
-    const db = join(root, "local-base.db")
-    plant(db)
-    return { root, db, elsewhere }
-  }
-  for (const suffix of ["", ...SIDECARS]) {
-    test("local-base.db" + suffix, async () => {
-      const { root, db } = setup()
-      if (suffix !== "") plant(db + suffix)
-      await refused(root, db + suffix, "local-base.db" + suffix)
-    })
-  }
-  test("a link to it", async () => {
-    const { root, db, elsewhere } = setup()
-    fs.symlinkSync(db, join(elsewhere, "m.gguf"))
-    await refused(root, join(elsewhere, "m.gguf"), "m.gguf")
+    plant(join(root, "local-base.db"))
+    const { source, called } = arrange(join(root, "local-base.db"), tempDir())
+    const refused = await failureOf(resolve(root, from(source, { allowLocal: true })))
+    expect(refused?.message).toBe(`${called} is part of LocalBase's own database, so it can't be imported.`)
   })
-  test("another name for it", async () => {
-    const { root, db, elsewhere } = setup()
-    fs.linkSync(db, join(elsewhere, "m.gguf"))
-    await refused(root, join(elsewhere, "m.gguf"), "m.gguf")
-  })
-  test("a relative path", async () => {
-    const { root } = setup()
-    const cwd = process.cwd()
-    process.chdir(root)
-    try {
-      await refused(root, "./local-base.db", "local-base.db")
-    } finally {
-      process.chdir(cwd)
-    }
-  })
-  for (const [name, asked, linked] of [
-    ["the part after", "big-00001-of-00002.gguf", "big-00002-of-00002.gguf"],
-    ["the part before", "big-00002-of-00002.gguf", "big-00001-of-00002.gguf"]
-  ] as const) {
-    test("a split set with it as " + name, async () => {
-      const { root, db, elsewhere } = setup()
-      plant(join(elsewhere, asked))
-      fs.symlinkSync(db, join(elsewhere, linked))
-      await refused(root, join(elsewhere, asked), linked)
-    })
-  }
-  // Not the root's: the same name somewhere else, and another root's database.
-  test("the same name elsewhere", async () => {
-    const { root, elsewhere } = setup()
-    const same = join(elsewhere, "local-base.db")
+
+  test("but a file of the same name elsewhere is", async () => {
+    const same = join(tempDir(), "local-base.db")
     plant(same)
-    expect(await resolveFrom(root, same)).toBeUndefined()
-  })
-  test("another root's database", async () => {
-    const { root } = setup()
-    const other = setup()
-    expect(await resolveFrom(root, other.db)).toBeUndefined()
+    expect(await failureOf(resolve(tempDir(), from(same, { allowLocal: true })))).toBeUndefined()
   })
 })

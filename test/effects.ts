@@ -2,14 +2,29 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** Running effects in tests, and what they run against: the environment, a local server, a store. */
 import { BunServices } from "@effect/platform-bun"
-import { Effect, Layer, Logger, Result } from "effect"
+import { ConfigProvider, Effect, Layer, Logger, Result } from "effect"
 import { createHash } from "node:crypto"
 import { join } from "node:path"
 import * as Store from "../src/store/store.ts"
 import { afterTest, tempDir } from "./tempDirs.ts"
 
-/** Bun's services, and no log output unless the effect captures it. */
-export const services = Layer.merge(BunServices.layer, Logger.layer([]))
+// Tests reach local servers only: never this computer's proxy, or another Hugging Face than they name.
+for (const name of ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "HF_ENDPOINT", "HF_TOKEN"]) {
+  delete process.env[name]
+  delete process.env[name.toLowerCase()]
+}
+
+const currentEnv = () =>
+  Object.fromEntries(
+    Object.entries(process.env).flatMap(([name, value]) => (value === undefined ? [] : [[name, value]]))
+  )
+
+/** Bun's services, the environment as it is now, and no log output unless the effect captures it. */
+export const services = Layer.mergeAll(
+  BunServices.layer,
+  Logger.layer([]),
+  Layer.unwrap(Effect.sync(() => ConfigProvider.layer(ConfigProvider.fromEnv({ env: currentEnv() }))))
+)
 type Services = Layer.Success<typeof services>
 
 export const run = <A, E>(effect: Effect.Effect<A, E, Services>): Promise<A> =>

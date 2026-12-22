@@ -2,13 +2,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Installing a runtime's program: the pinned download, unpacking it, and its support files.
 import { describe, expect, test } from "bun:test"
-import { ConfigProvider, Deferred, Effect, Fiber } from "effect"
+import { Deferred, Effect, Fiber } from "effect"
 import * as fs from "node:fs"
 import { join } from "node:path"
 import { extractTarGz } from "../../src/runtime/archive.ts"
 import { ensureBinary, executable, mergeMisaki, supportPath } from "../../src/runtime/binaries.ts"
 import { ARCH } from "../../src/runtime/target.ts"
-import { failureOf, run, serveLocal, sha256, sleep } from "../effects.ts"
+import { failureOf, run, serveLocal, setEnv, sha256, sleep } from "../effects.ts"
 import { tempDir } from "../tempDirs.ts"
 import { type TarEntry, tarGz } from "./archives.ts"
 
@@ -117,11 +117,8 @@ test("an install holds only its own runtime, and waiting for it can be ended", a
 test("a runtime download that stalls ends at the idle timeout", async () => {
   const stalled = () => new Response(new ReadableStream({ start: (c) => c.enqueue(Buffer.from("partial")) }))
   const options = installer(stalled, { crispasr: { expectedSizeBytes: 1 << 20 } })
-  const env = { ...process.env, LOCALBASE_DOWNLOAD_IDLE_TIMEOUT_MS: "150" }
-  const installing = ensureBinary(tempDir(), "crispasr", options).pipe(
-    Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env }))),
-    Effect.timeout(10_000)
-  )
+  setEnv({ LOCALBASE_DOWNLOAD_IDLE_TIMEOUT_MS: "150" })
+  const installing = ensureBinary(tempDir(), "crispasr", options).pipe(Effect.timeout(10_000))
   expect(String(await failureOf(installing))).toContain("the server sent nothing for 150ms")
 }, 20_000)
 
