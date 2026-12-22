@@ -212,8 +212,7 @@ export class UI {
         if (!Auth.authenticated(p)) return yield* u.askToSignIn(r, w)
         if (p.permissions.length === 0) return yield* u.noAccess(r, w, p)
         if (!Auth.can(p, permission)) {
-          w.writeHeader(403)
-          return yield* u.render(r, w, "forbidden", { Permission: permission })
+          return yield* u.refuse(r, w, 403, "forbidden", { Permission: permission })
         }
         r.principal = p
         yield* next(u, r, w)
@@ -274,6 +273,15 @@ export class UI {
    * targets.
    */
   render(r: Req, w: Res, page: string, data: Data, fragment?: string): Effect.Effect<void> {
+    return this.draw(r, w, 200, page, data, fragment)
+  }
+
+  /** Draws a page that says why the request was turned away. */
+  refuse(r: Req, w: Res, status: number, page: string, data: Data): Effect.Effect<void> {
+    return this.draw(r, w, status, page, data)
+  }
+
+  private draw(r: Req, w: Res, status: number, page: string, data: Data, fragment?: string): Effect.Effect<void> {
     const self = this
     return Effect.gen(function* () {
       const t = self.page(page)
@@ -294,7 +302,7 @@ export class UI {
       data.NoAuth = self.d.noAuth === true
       w.headers.set("Content-Type", "text/html; charset=utf-8")
       w.headers.set("Vary", "HX-Request, HX-Target")
-      self.execute(w, t, page, name, data)
+      self.execute(w, status, t, page, name, data)
     })
   }
 
@@ -303,18 +311,19 @@ export class UI {
     return Effect.sync(() => {
       w.headers.set("Content-Type", "text/html; charset=utf-8")
       w.headers.set("Cache-Control", "no-store")
-      this.execute(w, this.page(page), page, name, data)
+      this.execute(w, 200, this.page(page), page, name, data)
     })
   }
 
   /** Runs a template whole: a failure sends a 500 with none of the page, and is logged. */
-  private execute(w: Res, t: Templates | undefined, page: string, name: string, data: unknown): void {
+  private execute(w: Res, status: number, t: Templates | undefined, page: string, name: string, data: unknown): void {
     const res = t === undefined ? Result.fail({ message: "no such page" }) : t.render(name, data)
     if (Result.isFailure(res)) {
       this.log("error", "A page failed to render.", { page, template: name, error: res.failure.message })
       httpError(w, "render failed", 500)
       return
     }
+    w.writeHeader(status)
     w.write(res.success)
   }
 
@@ -416,9 +425,8 @@ export class UI {
 
   /** The page for someone signed in with no permissions. */
   noAccess(r: Req, w: Res, p: Auth.Principal): Effect.Effect<void> {
-    w.writeHeader(403)
     r.principal = p
-    return this.render(r, w, "noaccess", {})
+    return this.refuse(r, w, 403, "noaccess", {})
   }
 
   // ---- this computer

@@ -48,8 +48,7 @@ export const admin = Effect.fn("web.admin")(function* (u: UI, r: Req, w: Res) {
   if (p.permissions.length === 0) return yield* u.noAccess(r, w, p)
   const sections = adminSections(p)
   if (sections.length === 0) {
-    w.writeHeader(403)
-    return yield* u.render(r, w, "forbidden", { Permission: "access:read or keys:read" })
+    return yield* u.refuse(r, w, 403, "forbidden", { Permission: "access:read or keys:read" })
   }
   r.principal = p
   // The page can show a one-time secret: keep it out of caches and the back/forward cache.
