@@ -144,7 +144,7 @@ const labEnvironment = (dir: string, rootDir: string, bin: string): Record<strin
     LOCALBASE_ROOT: rootDir,
     LOCALBASE_LAB_HOST_FILE: join(dir, "host.json"),
     LOCALBASE_CATALOG_FEED_URL: "off",
-    FAKE_DELAY_MS: "0",
+    GGML_FAKE_DELAY_MS: "0",
     OTEL_SDK_DISABLED: "true"
   }
 }

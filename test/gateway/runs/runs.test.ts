@@ -30,7 +30,7 @@ const setEnv = (name: string, value: string) => {
 }
 const cancelLog = () => {
   const path = join(cleanup.dir("lb-cancel-"), "cancel.log")
-  setEnv("FAKE_CANCEL_LOG", path)
+  setEnv("GGML_FAKE_CANCEL_LOG", path)
   return () => waitFor(5000, () => fs.existsSync(path))
 }
 
@@ -72,7 +72,7 @@ describe("following a run", () => {
   })
 
   test("hears comments while it is quiet, on a stream no proxy holds back", async () => {
-    setEnv("FAKE_DELAY_MS", "800")
+    setEnv("GGML_FAKE_DELAY_MS", "800")
     const { runs, mgr } = await runGateway()
     mgr.policy.ping = 100
     const { comments, headers } = await runs.events(await runs.start("hi"))

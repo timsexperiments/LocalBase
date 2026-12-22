@@ -178,7 +178,7 @@ describe("a model", () => {
   }, 30_000)
 
   test("that fails to start brings the one before it back", async () => {
-    const g = await startGateway(undo, { selected, env: { FAKE_FAIL_MODEL: "Qwen3.8-27B" } })
+    const g = await startGateway(undo, { selected, env: { GGML_FAKE_FAIL_MODEL: "Qwen3.8-27B" } })
     expect((await g.chat("hi")).status).toBe(200)
     expect((await g.chat("hi", { body: { model: OTHER_MODEL } })).status).toBe(503)
     expect(g.output()).toContain("runtime.switch-rollback")

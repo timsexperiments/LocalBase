@@ -11,7 +11,7 @@ import * as Voices from "../voices/voices.ts"
 import { supportPath } from "./binaries.ts"
 import { failure, type RuntimeFailure } from "./errors.ts"
 import { fileExists } from "./files.ts"
-import * as ChildEnv from "../childenv/childenv.ts"
+import { BACKEND_KEY_VARIABLE, bearerKey } from "./access.ts"
 import { type CommandContext, installedBinary, type ServiceCommand } from "./command.ts"
 import type { Life } from "./life.ts"
 import { artifactPath, defaultVoice, gpuAccelerator, type Target } from "./target.ts"
@@ -109,7 +109,8 @@ export const ttsServerCommand = (
     ]
     const speakers = yield* speakerFiles(c.spec(t), t, c.store, c.rootDir)
     for (const n of Object.keys(speakers).sort()) args.push("--voice", `${n}=${speakers[n]}`)
-    return { name: "tts-server", bin, dir: "", args, env: undefined, health: "/health", startupMs: 0 }
+    const access = bearerKey(BACKEND_KEY_VARIABLE)
+    return { name: "tts-server", bin, dir: "", args, access, health: "/health", startupMs: 0 }
   })
 
 /**
@@ -171,15 +172,6 @@ export const crispasrCommand = (
     if (acc === "") args.push("--no-gpu")
     else args.push("--gpu-backend", acc)
     if (!(yield* speechMarking(c.store))) args.push(...MARKING_OPT_OUT)
-    const env = [
-      ...ChildEnv.inherited(),
-      "CRISPASR_KOKORO_G2P=builtin-only",
-      "HTTPS_PROXY=http://127.0.0.1:9",
-      "HTTP_PROXY=http://127.0.0.1:9",
-      "ALL_PROXY=http://127.0.0.1:9",
-      "NO_PROXY=127.0.0.1,localhost",
-      `XDG_CACHE_HOME=${cache}`
-    ]
     // Without the dictionary CrispASR's builtin G2P mispronounces common words, so a missing one is
     // an install fault, not a fallback.
     let dict = supportPath(c.runtimesDir, "crispasr", MISAKI_DICT)
@@ -189,6 +181,15 @@ export const crispasrCommand = (
         `${t.backend.name} needs the pinned Misaki dictionary (${MISAKI_DICT}), which is not installed`
       )
     }
-    env.push(`CRISPASR_MISAKI_DICT_PATH=${dict}`)
-    return { name: "crispasr", bin, dir: t.dir, args, env, health: "/health", startupMs: 0 }
+    const env = {
+      CRISPASR_KOKORO_G2P: "builtin-only",
+      CRISPASR_MISAKI_DICT_PATH: dict,
+      HTTPS_PROXY: "http://127.0.0.1:9",
+      HTTP_PROXY: "http://127.0.0.1:9",
+      ALL_PROXY: "http://127.0.0.1:9",
+      NO_PROXY: "127.0.0.1,localhost",
+      XDG_CACHE_HOME: cache
+    }
+    const access = bearerKey("CRISPASR_API_KEYS")
+    return { name: "crispasr", bin, dir: t.dir, args, env, access, health: "/health", startupMs: 0 }
   })

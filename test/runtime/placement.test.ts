@@ -54,8 +54,8 @@ test("experts that do not fit on the GPU go to the CPU, and a load keeps its pla
 }, 30_000)
 
 test.each([
-  ["layers on another device than planned", { FAKE_PLACEMENT_BUG: "cuda0" }, AUTO, "placement_mismatch"],
-  ["more compute memory than planned", { FAKE_COMPUTE_MIB: "900" }, AUTO, "placement_mismatch"],
+  ["layers on another device than planned", { GGML_FAKE_PLACEMENT_BUG: "cuda0" }, AUTO, "placement_mismatch"],
+  ["more compute memory than planned", { GGML_FAKE_COMPUTE_MIB: "900" }, AUTO, "placement_mismatch"],
   ["only the GPU, which cannot hold it", {}, GPU, "placement_does_not_fit"]
 ])(
   "a load is refused, never placed another way: %s",

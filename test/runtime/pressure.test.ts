@@ -133,7 +133,7 @@ test("constrained memory stops idle runtimes, critical memory stops all, and rec
 
   await pollAt(11)
   expect(stt.running()).toBe("")
-  expect(await chat(active.baseUrl)).toContain("Qwen_Qwen3.5-9B")
+  expect(await chat(active)).toContain("Qwen_Qwen3.5-9B")
   await pollAt(11)
   expect(llm.running().modelId).toBe(MODEL_A)
 

@@ -230,7 +230,8 @@ const generateSpeech = (h: Handler, lease: ServiceLease, req: SpeechRequest, t: 
       backendCall(
         h,
         t,
-        lease.baseUrl + path,
+        lease,
+        path,
         { headers: { "content-type": "application/json" }, body },
         signal,
         speechFetch

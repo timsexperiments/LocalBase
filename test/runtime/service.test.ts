@@ -24,7 +24,7 @@ test("the model a request switches to becomes the active one", async () => {
 }, 30_000)
 
 test("a load past its own time limit fails its request, however short the queue's is", async () => {
-  setEnv({ FAKE_STARTUP_MS: "30000" })
+  setEnv({ GGML_FAKE_STARTUP_MS: "30000" })
   const { s } = await newTestService(undefined, { queueTimeoutMs: 100, startupMs: 700 })
   const began = Date.now()
   expect(isStartupFailed(await use(s, "a"))).toBe(true)

@@ -16,8 +16,8 @@ const cleanup = cleanupStack()
 afterEach(cleanup.run)
 const cancelLog = () => {
   const path = join(cleanup.dir("lb-cancel-"), "cancel.log")
-  process.env["FAKE_CANCEL_LOG"] = path
-  cleanup.add(() => void delete process.env["FAKE_CANCEL_LOG"])
+  process.env["GGML_FAKE_CANCEL_LOG"] = path
+  cleanup.add(() => void delete process.env["GGML_FAKE_CANCEL_LOG"])
   return () => (fs.existsSync(path) ? fs.readFileSync(path, "utf8") : "")
 }
 

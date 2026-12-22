@@ -105,8 +105,8 @@ export const chat =
   (model: string): Handler =>
   async (request) => {
     const req = await body(request)
-    appendLine("FAKE_CHAT_LOG", stringify({ traceparent: request.headers.get("traceparent"), body: req }))
-    await Bun.sleep(Number(process.env["FAKE_DELAY_MS"] ?? 0))
+    appendLine("GGML_FAKE_CHAT_LOG", stringify({ traceparent: request.headers.get("traceparent"), body: req }))
+    await Bun.sleep(Number(process.env["GGML_FAKE_DELAY_MS"] ?? 0))
     const messages = (Array.isArray(req["messages"]) ? req["messages"] : []) as Array<Message | null>
     const mode = str(messages.findLast((m) => m?.role === "user")?.content)
     const failure = crash(mode) ?? batchOverflow(mode)

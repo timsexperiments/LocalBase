@@ -413,7 +413,7 @@ export const LLM = { make: makeLLM }
 
 /** Records what a healthy llama-server says it supports. A failure only costs the report. */
 const probe = (store: Store, resident: Resident<LlmDetails>, spec: Spec) =>
-  probeLlamaServer(store, resident.baseUrl, spec).pipe(
+  probeLlamaServer(store, resident, spec).pipe(
     Effect.matchEffect({
       onFailure: (e) =>
         Effect.logDebug("Runtime capability probe failed.").pipe(

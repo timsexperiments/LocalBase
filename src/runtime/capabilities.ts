@@ -20,9 +20,11 @@ import {
   type Unsupported
 } from "../catalog/spec.ts"
 import { type CapabilityHeader, readCapabilityHeaderSync } from "../gguf/gguf.ts"
+import { makeFetch } from "../localhttp/localhttp.ts"
 import { READ_CAPABILITIES, ReadError } from "../store/errors.ts"
 import type { Store } from "../store/handle.ts"
 import type { RuntimeCapabilities } from "../store/records.ts"
+import type { Endpoint } from "./access.ts"
 import { compareBytes } from "../shared/order.ts"
 
 /** A capability's opinion: true (supported) or false (ruled out); absent means the source can't tell. */
@@ -484,8 +486,10 @@ export const capabilitiesFor = Effect.fnUntraced(function* (
 
 const MAX_PROBE_BODY = 4 << 20
 
-const getJSON = (url: string, signal: AbortSignal): Promise<unknown> =>
-  fetch(url, { signal }).then(async (r) => {
+const probeFetch = makeFetch(5000)
+
+const getJSON = ({ baseUrl, headers }: Endpoint, path: string, signal: AbortSignal): Promise<unknown> =>
+  probeFetch(baseUrl + path, { headers, signal }).then(async (r) => {
     if (r.status !== 200) throw new Error(`status ${r.status}`)
     const text = await r.text()
     return JSON.parse(text.slice(0, MAX_PROBE_BODY)) as unknown
@@ -498,11 +502,11 @@ const obj = (v: unknown): Record<string, unknown> | undefined =>
  * Asks a healthy llama-server what it supports (/props, and /v1/models for decision models) and stores the
  * answer. undefined when the model has no file hash.
  */
-export const probeLlamaServer = Effect.fnUntraced(function* (st: Store, baseUrl: string, s: Spec) {
+export const probeLlamaServer = Effect.fnUntraced(function* (st: Store, endpoint: Endpoint, s: Spec) {
   const sha = primary(s)?.sha256 ?? ""
   if (sha === "") return undefined
   const props = yield* Effect.tryPromise({
-    try: (signal) => getJSON(`${baseUrl}/props`, AbortSignal.any([signal, AbortSignal.timeout(5000)])),
+    try: (signal) => getJSON(endpoint, "/props", signal),
     catch: (e) => (e instanceof Error ? e : new Error(String(e)))
   })
   const p = obj(props) ?? {}
@@ -523,11 +527,7 @@ export const probeLlamaServer = Effect.fnUntraced(function* (st: Store, baseUrl:
     if (modalities["audio"] === true) inputModalities.push("audio")
   }
   if (isDecision(s)) {
-    const models = yield* Effect.result(
-      Effect.tryPromise((signal) =>
-        getJSON(`${baseUrl}/v1/models`, AbortSignal.any([signal, AbortSignal.timeout(5000)]))
-      )
-    )
+    const models = yield* Effect.result(Effect.tryPromise((signal) => getJSON(endpoint, "/v1/models", signal)))
     if (Result.isSuccess(models)) {
       const outs: Array<string> = []
       const data = obj(models.success)?.["data"]

@@ -13,6 +13,7 @@ import { sizeText } from "../../memory/gib.ts"
 import { isObject } from "../../shared/guards.ts"
 import { compareBytes } from "../../shared/order.ts"
 import { inject } from "../../otlp/trace.ts"
+import type { Endpoint } from "../../runtime/access.ts"
 import { memoryEmergency } from "../../runtime/errors.ts"
 import { runtimeApiError } from "../../runtime/events.ts"
 import { outcome as schemaOutcome, type JsonObject } from "../../structuredoutput/schema.ts"
@@ -63,14 +64,15 @@ export class BackendCallFailed extends Data.TaggedError("BackendCallFailed")<{}>
 export const backendCall = (
   h: Handler,
   t: Inference,
-  url: string,
+  to: Endpoint,
+  path: string,
   init: { readonly method?: string; readonly headers: Record<string, string>; readonly body: string | FormData },
   signal: AbortSignal,
   fetchImpl: typeof globalThis.fetch = proxyFetch
 ): Effect.Effect<Response, BackendCallFailed, HttpServerRequest.HttpServerRequest> =>
   Effect.gen(function* () {
     const request = yield* HttpServerRequest.HttpServerRequest
-    const headers: Record<string, string> = { ...init.headers }
+    const headers: Record<string, string> = { ...init.headers, ...to.headers }
     // The local client sends bytes, so a form is encoded here to keep its boundary header.
     const encoded = typeof init.body === "string" ? undefined : new Response(init.body)
     const formType = encoded?.headers.get("content-type") // gone once the body is read
@@ -84,7 +86,7 @@ export const backendCall = (
       }
     }
     return yield* Effect.tryPromise({
-      try: () => fetchImpl(url, { method: init.method ?? "POST", headers, body, signal }),
+      try: () => fetchImpl(to.baseUrl + path, { method: init.method ?? "POST", headers, body, signal }),
       catch: () => {
         t.errorType = "backend_unreachable"
         return new BackendCallFailed()
@@ -118,14 +120,15 @@ const decoder = new TextDecoder()
 export const relay = (
   h: Handler,
   scope: Scope.Closeable,
-  url: string,
+  lease: Endpoint & { readonly modelId: string },
+  path: string,
   body: string | FormData,
-  modelId: string,
   o: InferOpts,
   t: Inference
 ): Effect.Effect<Reply, ApiError.ApiError, HttpServerRequest.HttpServerRequest> =>
   Effect.gen(function* () {
-    yield* t.begin(url)
+    const { modelId } = lease
+    yield* t.begin(lease.baseUrl)
     // However the request ends without an answer, the inference ends as cancelled.
     yield* Scope.addFinalizer(scope, t.finish("cancelled", 499, "request_aborted"))
     const ac = new AbortController()
@@ -147,7 +150,8 @@ export const relay = (
       backendCall(
         h,
         t,
-        url,
+        lease,
+        path,
         { headers: typeof body === "string" ? { "content-type": "application/json" } : {}, body },
         ac.signal
       )

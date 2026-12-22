@@ -185,7 +185,7 @@ export const transcription = (h: Handler) =>
         return cancelled()
       })
       const sent = yield* Effect.result(
-        backendCall(h, t, lease.baseUrl + "/inference", { headers: {}, body: upstream }, ac.signal, sttFetch)
+        backendCall(h, t, lease, "/inference", { headers: {}, body: upstream }, ac.signal, sttFetch)
       )
       if (sent._tag === "Failure") {
         if (yield* clientGone) return yield* gone

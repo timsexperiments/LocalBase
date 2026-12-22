@@ -120,9 +120,9 @@ describe("Metal's working-set limit", () => {
 
   test("is asked without the gateway's credentials", async () => {
     const dump = join(tempDir(), "env.txt")
-    setEnv({ ENV_DUMP: dump, HF_TOKEN: "planted-token" })
-    await run(probeGpuWorkingSet(await mac(), llamaServer(`/usr/bin/env > "$ENV_DUMP"`)))
-    expect(fs.readFileSync(dump, "utf8")).toContain("ENV_DUMP=")
+    setEnv({ HF_TOKEN: "planted-token" })
+    await run(probeGpuWorkingSet(await mac(), llamaServer(`/usr/bin/env > "${dump}"`)))
+    expect(fs.readFileSync(dump, "utf8")).toContain("PATH=")
     expect(fs.readFileSync(dump, "utf8")).not.toContain("planted-")
   })
 })

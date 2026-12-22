@@ -32,7 +32,7 @@ const avi = (frames: number) => {
 
 export const videoSubmit: Handler = async (request) => {
   const req = await body(request)
-  appendLine("FAKE_VIDEO_LOG", stringify(req))
+  appendLine("GGML_FAKE_VIDEO_LOG", stringify(req))
   const id = `job_${jobs.size + 1}`
   const frames = whole(req["video_frames"])
   jobs.set(id, { id, prompt: str(req["prompt"]), frames, fps: whole(req["fps"]), polls: 0 })

@@ -1,40 +1,26 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** What a backend gets of the gateway's environment: everything but credentials. */
+/** What a backend gets of the gateway's environment: what it needs, and nothing it isn't known to. */
 import { expect, test } from "bun:test"
-import { clean, cleanRecord } from "../../src/childenv/childenv.ts"
+import { inherited } from "../../src/childenv/childenv.ts"
 
-const CREDENTIALS = [
-  ...["LOCALBASE_API_KEY", "LOCALBASE_SERVICE_TOKEN", "LOCALBASE_SERVICE_ID", "localbase_api_key", "LOCALBASE_ROOT"],
-  ...["HF_TOKEN", "HUGGING_FACE_HUB_TOKEN", "GITHUB_TOKEN", "GH_TOKEN", "AWS_SESSION_TOKEN"],
-  ...["OTEL_EXPORTER_OTLP_HEADERS", "OTEL_EXPORTER_OTLP_TRACES_HEADERS"],
-  ...["AWS_SECRET_ACCESS_KEY", "AWS_ACCESS_KEY_ID", "OPENAI_API_KEY", "ANTHROPIC_APIKEY", "TLS_PRIVATE_KEY"],
-  ...["CLIENT_SECRET", "APP_SECRETS", "DB_PASSWORD", "SMB_PASSWD", "MYSQL_PWD", "SSH_AUTH_SOCK"],
-  ...["AZURE_CREDENTIAL", "GOOGLE_APPLICATION_CREDENTIALS"]
-]
-const NEEDED = [
-  ...["PATH", "HOME", "USER", "LANG", "LC_ALL", "TMPDIR", "TZ", "SHELL", "PWD", "OLDPWD", "EMPTY"],
-  ...[
-    "LD_LIBRARY_PATH",
-    "DYLD_LIBRARY_PATH",
-    "DYLD_FALLBACK_LIBRARY_PATH",
-    "CUDA_VISIBLE_DEVICES",
-    "CUDA_DEVICE_ORDER"
+test.each([
+  ["the basics", true, ["PATH", "HOME", "TMPDIR", "TZ", "LANG", "LC_ALL"]],
+  ["library paths", true, ["LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH", "DYLD_FALLBACK_LIBRARY_PATH"]],
+  ["GPU settings", true, ["CUDA_VISIBLE_DEVICES", "NVIDIA_VISIBLE_DEVICES", "HIP_VISIBLE_DEVICES", "VK_ICD_FILENAMES"]],
+  ["GGML settings", true, ["GGML_METAL_PRECOMPILED_DISABLE", "OMP_NUM_THREADS"]],
+  ["Windows's own, in its case", true, ["Path", "SystemRoot", "LocalAppData"]],
+  ["the gateway's settings", false, ["LOCALBASE_API_KEY", "LOCALBASE_SERVICE_TOKEN", "LOCALBASE_ROOT"]],
+  ["named credentials", false, ["HF_TOKEN", "AWS_SECRET_ACCESS_KEY", "SSH_AUTH_SOCK", "OTEL_EXPORTER_OTLP_HEADERS"]],
+  [
+    "credentials whose name doesn't say so",
+    false,
+    ["DATABASE_URL", "GITHUB_PAT", "SENTRY_DSN", "HTTPS_PROXY", "PGPASS"]
   ],
-  ...["HF_HOME", "HF_TOKENIZERS_CACHE", "TOKENIZERS_PARALLELISM", "LLAMA_MAX_TOKENS", "OMP_NUM_THREADS"],
-  ...["OTEL_SERVICE_NAME", "CRISPASR_MISAKI_DICT_PATH", "FAKE_CANCEL_LOG", "SECRETARY"]
-]
-
-test("only credentials stay behind, and the rest keeps its order", () => {
-  const entries = (names: Array<string>) => names.map((name) => (name === "EMPTY" ? "EMPTY=" : `${name}=x`))
-  expect(CREDENTIALS.filter((name) => clean([`${name}=x`]).length > 0)).toEqual([])
-  const needed = [...entries(NEEDED), "NOEQUALS", "PATH=second"]
-  expect(clean([...entries(CREDENTIALS), ...needed])).toEqual(needed)
-})
-
-test("an environment given as a record is cleaned the same way", () => {
-  expect(cleanRecord({ PATH: "/usr/bin", HF_TOKEN: "x", TOKENIZERS_PARALLELISM: "false", GONE: undefined })).toEqual({
-    PATH: "/usr/bin",
-    TOKENIZERS_PARALLELISM: "false"
-  })
+  ["a credential among GPU settings", false, ["NVIDIA_API_KEY"]],
+  ["code to load into every program", false, ["LD_PRELOAD", "DYLD_INSERT_LIBRARIES", "NODE_OPTIONS"]],
+  ["a backend's own settings", false, ["LLAMA_API_KEY", "LLAMA_ARG_HOST"]]
+])("%s: passed on is %p", (_, passed, names) => {
+  const env = Object.fromEntries(names.map((name) => [name, "x"]))
+  expect(inherited({ ...env, GGML_UNSET: undefined })).toEqual(passed ? env : {})
 })

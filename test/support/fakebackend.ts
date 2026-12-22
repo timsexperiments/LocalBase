@@ -4,19 +4,22 @@
  * A stand-in for llama-server, whisper-server, sd-server and tts-server, compiled by test/fixture.ts
  * into the executable the runtime spawns. It takes their flags and ignores those it does not need.
  *
- * Environment:
- * - FAKE_FAIL_MODEL=<substring> exits during startup when the model path contains it.
- * - FAKE_FAIL_FILE=<path> exits during startup while that file exists.
- * - FAKE_STARTUP_MS delays listening, like a slow model load.
- * - FAKE_DELAY_MS delays each chat completion.
- * - FAKE_IGNORE_TERM ignores SIGTERM and SIGINT.
- * - FAKE_CANCEL_LOG=<path> gets a "cancelled" line when a client leaves a slow or stalled answer.
- * - FAKE_CHAT_LOG=<path> gets each chat's body and traceparent header as one JSON line.
- * - FAKE_TOOL_CALLS makes every chat model one that calls tools.
- * - FAKE_VIDEO_LOG=<path> gets each submitted video job's body as one JSON line.
- * - FAKE_PLACEMENT_BUG=cuda0 reports the first expert tensor on CUDA0.
- * - FAKE_COMPUTE_MIB sets the reported CUDA0 compute buffer (100).
- * - FAKE_NO_GPU_LINES reports no devices and no offload, as a CPU-only build does.
+ * It answers only a request with its launch's secret: the bearer key it was given, or --request-path before
+ * the path. llama-server leaves /health open.
+ *
+ * Environment. The names start with GGML_ because a backend gets nothing it isn't known to need:
+ * - GGML_FAKE_FAIL_MODEL=<substring> exits during startup when the model path contains it.
+ * - GGML_FAKE_FAIL_FILE=<path> exits during startup while that file exists.
+ * - GGML_FAKE_STARTUP_MS delays listening, like a slow model load.
+ * - GGML_FAKE_DELAY_MS delays each chat completion.
+ * - GGML_FAKE_IGNORE_TERM ignores SIGTERM and SIGINT.
+ * - GGML_FAKE_CANCEL_LOG=<path> gets a "cancelled" line when a client leaves a slow or stalled answer.
+ * - GGML_FAKE_CHAT_LOG=<path> gets each chat's body and traceparent header as one JSON line.
+ * - GGML_FAKE_TOOL_CALLS makes every chat model one that calls tools.
+ * - GGML_FAKE_VIDEO_LOG=<path> gets each submitted video job's body as one JSON line.
+ * - GGML_FAKE_PLACEMENT_BUG=cuda0 reports the first expert tensor on CUDA0.
+ * - GGML_FAKE_COMPUTE_MIB sets the reported CUDA0 compute buffer (100).
+ * - GGML_FAKE_NO_GPU_LINES reports no devices and no offload, as a CPU-only build does.
  *
  * A request's text selects a failure. "fake:die" (chat message, embeddings input, decision state,
  * image prompt, speech input or transcription prompt) exits before answering, "fake:die-body" halfway
@@ -34,6 +37,7 @@ import { videoJob, videoSubmit } from "./fakebackend/video.ts"
 let host = "127.0.0.1"
 let port = "8080"
 let model = ""
+let requestPath = ""
 let gpuLayers = -1
 let cpuMoE = 0
 let verbosity = 3
@@ -48,6 +52,7 @@ for (let i = 0; i < args.length; i++) {
   if (flag === "--help") process.exit(0)
   if (flag === "--host" || flag === "--listen-ip") host = args[++i]!
   else if (flag === "--port" || flag === "--listen-port") port = args[++i]!
+  else if (flag === "--request-path") requestPath = args[++i]!
   else if (flag === "--diffusion-model" || flag === "-m") model = args[++i]!
   else if (flag === "-lv") verbosity = Number(args[++i])
   else if (flag === "-ngl") gpuLayers = Number(args[++i])
@@ -56,20 +61,20 @@ for (let i = 0; i < args.length; i++) {
 
 // llama-server prints the placement lines only from verbosity 4; its default is 3.
 if (verbosity >= 4) placementLines(model, gpuLayers, cpuMoE)
-if (process.env["FAKE_IGNORE_TERM"]) {
+if (process.env["GGML_FAKE_IGNORE_TERM"]) {
   process.on("SIGTERM", () => {})
   process.on("SIGINT", () => {})
 }
-const startupMs = Number(process.env["FAKE_STARTUP_MS"] ?? 0)
+const startupMs = Number(process.env["GGML_FAKE_STARTUP_MS"] ?? 0)
 if (startupMs > 0) await Bun.sleep(startupMs)
 
 const refuse = (...reason: Array<string>) => {
   say(`fake: ${reason.join(" ")}`)
   process.exit(3)
 }
-const failModel = process.env["FAKE_FAIL_MODEL"]
+const failModel = process.env["GGML_FAKE_FAIL_MODEL"]
 if (failModel && model.includes(failModel)) refuse("refusing to load", model)
-const failFile = process.env["FAKE_FAIL_FILE"]
+const failFile = process.env["GGML_FAKE_FAIL_FILE"]
 if (failFile && existsSync(failFile)) refuse("refusing to start while", failFile, "exists")
 
 const answer = (value: unknown) => text(stringify(value))
@@ -80,7 +85,7 @@ const props: Handler = () =>
     build_info: "fake",
     chat_template: "{% if tools %}{{ tools }}{% endif %}<think>",
     modalities: { vision: false },
-    chat_template_caps: { supports_tool_calls: name.includes("tools") || Boolean(process.env["FAKE_TOOL_CALLS"]) }
+    chat_template_caps: { supports_tool_calls: name.includes("tools") || Boolean(process.env["GGML_FAKE_TOOL_CALLS"]) }
   })
 
 const routes: Record<string, Handler> = {
@@ -97,6 +102,16 @@ const routes: Record<string, Handler> = {
   "POST /sdcpp/v1/vid_gen": videoSubmit
 }
 
+const llamaKey = process.env["LLAMA_API_KEY"]
+const key = llamaKey ?? process.env["LOCALBASE_BACKEND_KEY"] ?? process.env["CRISPASR_API_KEYS"]
+/** The path a request asks for, or undefined without the launch's secret. */
+const admitted = (request: Request): string | undefined => {
+  const { pathname } = new URL(request.url)
+  if (requestPath !== "") return pathname.startsWith(`${requestPath}/`) ? pathname.slice(requestPath.length) : undefined
+  const open = llamaKey !== undefined && pathname === "/health"
+  return open || (key && request.headers.get("authorization") === `Bearer ${key}`) ? pathname : undefined
+}
+
 try {
   Bun.serve({
     hostname: host,
@@ -104,7 +119,8 @@ try {
     // A stalled or slow answer stays open for as long as the client does.
     idleTimeout: 0,
     fetch: (request) => {
-      const { pathname } = new URL(request.url)
+      const pathname = admitted(request)
+      if (pathname === undefined) return text("the launch's secret is missing\n", 401)
       const method = request.method === "HEAD" ? "GET" : request.method
       const job = method === "GET" ? /^\/sdcpp\/v1\/jobs\/([^/]+)$/.exec(pathname)?.[1] : undefined
       const handler = job !== undefined ? videoJob(job) : routes[`${method} ${pathname}`]

@@ -26,8 +26,8 @@ beforeAll(async () => {
       .split("\n")
       .filter((line) => line !== "")
       .map((line) => JSON.parse(line))
-  Object.assign(process.env, { FAKE_CHAT_LOG: log, FAKE_TOOL_CALLS: "1" })
-  cleanup.add(() => ["FAKE_CHAT_LOG", "FAKE_TOOL_CALLS"].forEach((name) => delete process.env[name]))
+  Object.assign(process.env, { GGML_FAKE_CHAT_LOG: log, GGML_FAKE_TOOL_CALLS: "1" })
+  cleanup.add(() => ["GGML_FAKE_CHAT_LOG", "GGML_FAKE_TOOL_CALLS"].forEach((name) => delete process.env[name]))
   g = await newGateway({ fake: true, noAuth: true })
 })
 

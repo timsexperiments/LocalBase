@@ -73,7 +73,7 @@ export const startTraced = async (collectorUrl: string, env: Record<string, stri
     env: {
       OTEL_EXPORTER_OTLP_ENDPOINT: collectorUrl,
       OTEL_EXPORTER_OTLP_HEADERS: `x-token=${PRIVATE.collectorToken}`,
-      FAKE_STARTUP_MS: "300",
+      GGML_FAKE_STARTUP_MS: "300",
       ...env
     }
   })

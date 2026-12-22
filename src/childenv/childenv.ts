@@ -1,59 +1,37 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** What a program the gateway starts gets from its environment. */
-
 /**
- * Mark a name as holding a credential when one is a whole `_`-separated part of it: HF_TOKEN, and
- * not TOKENIZERS_PARALLELISM.
+ * What a program the gateway starts gets from its environment: only what is named here, so a
+ * credential the gateway was started with stays behind whatever it is called.
  */
-const SECRET_PARTS = new Set([
-  "TOKEN",
-  "SECRET",
-  "SECRETS",
-  "PASSWORD",
-  "PASSWD",
-  "CREDENTIAL",
-  "CREDENTIALS",
-  "APIKEY"
+
+const NAMES = new Set([
+  ...["PATH", "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "TMP", "TEMP", "TZ", "LANG", "LANGUAGE"],
+  ...["LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH", "DYLD_FALLBACK_LIBRARY_PATH", "DYLD_FRAMEWORK_PATH"],
+  // The Vulkan loader finds drivers, and drivers cache shaders, under these.
+  ...["XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_CONFIG_DIRS", "XDG_DATA_HOME", "XDG_DATA_DIRS", "XDG_RUNTIME_DIR"],
+  ...["DRI_PRIME", "GPU_DEVICE_ORDINAL"],
+  // Windows programs fail to start or to find their DLLs without these.
+  ...["SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "PATHEXT", "USERPROFILE", "APPDATA", "LOCALAPPDATA"],
+  ...["PROGRAMDATA", "PROGRAMFILES", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE"]
 ])
 
-/** The same across parts. */
-const SECRET_PHRASES = ["API_KEY", "ACCESS_KEY", "PRIVATE_KEY", "AUTH_SOCK"]
+const FAMILIES = [
+  ...["LC_", "OMP_", "GGML_", "MTL_", "METAL_", "VK_", "MESA_", "RADV_"],
+  ...["CUDA_", "NVIDIA_", "HIP_", "HSA_", "ROCR_", "ROCM_"]
+]
 
-/** Whether a variable of this name stays behind. */
-export const withheld = (name: string): boolean => {
-  const upper = name.toUpperCase()
-  // The gateway's own: its credentials, and how it talks to its service.
-  if (upper.startsWith("LOCALBASE_")) return true
-  // OTLP headers carry a collector's credentials, for all signals or for one.
-  if (upper.startsWith("OTEL_") && upper.endsWith("HEADERS")) return true
-  // MYSQL_PWD is a password, and PWD is the working directory.
-  if (upper.endsWith("_PWD")) return true
-  if (upper.split("_").some((part) => SECRET_PARTS.has(part))) return true
-  return SECRET_PHRASES.some((phrase) => upper.includes(phrase))
+/** NVIDIA_API_KEY is a credential for a hosted service, in a family of driver settings. */
+const CREDENTIAL = /(KEY|TOKEN|SECRET|PASSWORD|CREDENTIALS?)$/
+
+const allowed = (name: string): boolean => {
+  const upper = name.toUpperCase() // Windows ignores the case of a name
+  return NAMES.has(upper) || (FAMILIES.some((family) => upper.startsWith(family)) && !CREDENTIAL.test(upper))
 }
 
-/**
- * `NAME=value` entries without what a program the gateway starts shouldn't have, in their order. A
- * later entry for a name wins in a process's environment, so each entry is judged by itself.
- */
-export const clean = (env: ReadonlyArray<string>): Array<string> =>
-  env.filter((entry) => {
-    const eq = entry.indexOf("=")
-    return !withheld(eq < 0 ? entry : entry.slice(0, eq))
-  })
-
-/** This process's environment, as `NAME=value` entries. */
-export const inherited = (): Array<string> =>
-  Object.entries(process.env).flatMap(([name, value]) => (value === undefined ? [] : [`${name}=${value}`]))
-
-/** {@link clean} for an environment as a record, as a child process's `env` is: this process's unless given. */
-export const cleanRecord = (
-  env: Readonly<Record<string, string | undefined>> = process.env
-): Record<string, string> => {
+/** What a child gets of an environment: this process's unless given. */
+export const inherited = (env: Readonly<Record<string, string | undefined>> = process.env): Record<string, string> => {
   const out: Record<string, string> = {}
-  for (const [name, value] of Object.entries(env)) {
-    if (value !== undefined && !withheld(name)) out[name] = value
-  }
+  for (const [name, value] of Object.entries(env)) if (value !== undefined && allowed(name)) out[name] = value
   return out
 }

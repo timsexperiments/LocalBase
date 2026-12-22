@@ -55,6 +55,7 @@ import {
   STOP_SWITCH,
   STOP_UNLOAD
 } from "./events.ts"
+import type { Endpoint } from "./access.ts"
 import { type Fibers, scopedRuntime } from "./fibers.ts"
 import { Life } from "./life.ts"
 import type { IdlePeer, IdleRecovery } from "./recovery.ts"
@@ -181,21 +182,21 @@ export interface RuntimeKind<D extends LoadDetails> {
 }
 
 /** An admitted request: its model's details and a slot on the backend. Release it when the response body completes. */
-export type Lease<D extends LoadDetails> = D & {
-  readonly baseUrl: string
-  readonly modelId: string
-  /** How long the request waited, excluding its own model's activation. */
-  readonly waitedMs: number
-  /** The queue when the lease was granted. */
-  readonly active: number
-  readonly slots: number
-  readonly waiting: number
-  readonly release: () => void
-  /** Whether the lease's backend was stopped because memory turned critical. */
-  readonly interrupted: () => boolean
-  /** Stops the backend under a cancelled job; the next one starts it again. The lease stays held. */
-  readonly kill: () => Effect.Effect<void>
-}
+export type Lease<D extends LoadDetails> = D &
+  Endpoint & {
+    readonly modelId: string
+    /** How long the request waited, excluding its own model's activation. */
+    readonly waitedMs: number
+    /** The queue when the lease was granted. */
+    readonly active: number
+    readonly slots: number
+    readonly waiting: number
+    readonly release: () => void
+    /** Whether the lease's backend was stopped because memory turned critical. */
+    readonly interrupted: () => boolean
+    /** Stops the backend under a cancelled job; the next one starts it again. The lease stays held. */
+    readonly kill: () => Effect.Effect<void>
+  }
 
 /** The runtime's lifecycle state for health and metadata. */
 export interface Snapshot {
@@ -291,6 +292,7 @@ const supervise = <D extends LoadDetails>(deps: RuntimeDeps, kind: RuntimeKind<D
     return {
       ...resident.load.details,
       baseUrl: resident.baseUrl,
+      headers: resident.headers,
       modelId: resident.modelId,
       waitedMs: waiter.dispatched - waiter.arrived,
       active: state.active,

@@ -4,6 +4,7 @@
 import { Effect } from "effect"
 import type { Spec } from "../catalog/spec.ts"
 import { errorText } from "../shared/errors.ts"
+import type { Access } from "./access.ts"
 import { failure, type RuntimeFailure } from "./errors.ts"
 import type { Life } from "./life.ts"
 import type { Target } from "./target.ts"
@@ -14,8 +15,9 @@ export interface ServiceCommand {
   readonly bin: string
   readonly dir: string
   readonly args: ReadonlyArray<string>
-  /** `NAME=value` entries; undefined: the gateway's own. */
-  readonly env: ReadonlyArray<string> | undefined
+  /** Added to what the backend inherits. */
+  readonly env?: Readonly<Record<string, string>> | undefined
+  readonly access: Access
   readonly health: string
   /** 0: the service default. */
   readonly startupMs: number
