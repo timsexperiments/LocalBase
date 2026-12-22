@@ -58,7 +58,7 @@ const tryDownload = async (
   url: string,
   partial: string,
   expected: number,
-  rule: { readonly pinned: boolean; readonly onCannotResume?: () => void }
+  rule: { readonly pinned: boolean; readonly onCannotResume?: Effect.Effect<void> }
 ) =>
   outcome(download(await client(), { url, partial, expected, budget: new Budget(dirname(partial), expected), ...rule }))
 
@@ -154,7 +154,7 @@ describe("resume across a changed object", () => {
       const srv = await serveNode((r, w) => s.handle(r, w))
       const partial = join(tempDir(), "m.gguf.partial")
       let notices = 0
-      const rule = { pinned: false, onCannotResume: () => notices++ }
+      const rule = { pinned: false, onCannotResume: Effect.sync(() => void notices++) }
       expect(await tryDownload(srv.url, partial, 0, rule)).toBeDefined()
       s.body = changed
       s.etag = tags[1]
@@ -210,7 +210,7 @@ test("cannot resume is said once", async () => {
   let notices = 0
   for (let i = 0; i < 4; i++) {
     s.cut = size / 2
-    await tryDownload(srv.url, partial, 0, { pinned: false, onCannotResume: () => notices++ })
+    await tryDownload(srv.url, partial, 0, { pinned: false, onCannotResume: Effect.sync(() => void notices++) })
   }
   expect(notices).toBe(1)
 })
@@ -228,9 +228,10 @@ test("fetchPinned says when it fetches again", async () => {
   const final = join(dir, "m.gguf")
   fs.writeFileSync(final, wrong, { mode: 0o600 })
   let notes: Array<string> = []
-  const progress = (p: Progress) => {
-    if (p.note !== "") notes.push(p.note)
-  }
+  const progress = (p: Progress) =>
+    Effect.sync(() => {
+      if (p.note !== "") notes.push(p.note)
+    })
   const err = await failure(fetchPinned(dir, [art], "", progress))
   expect(err).toBeInstanceOf(HashMismatchError)
   expect(err instanceof HashMismatchError ? err.file : "").toBe("m.gguf")
@@ -375,7 +376,7 @@ test("fetch publishes nothing", async () => {
   const res = await run(f.publish)
   expect(fs.existsSync(join(res.dir, "m.gguf"))).toBe(true)
   // Something published under that id meanwhile is not replaced.
-  const f2 = new Fetched(tempDir(), res.dir, f.model, f.inspection, () => {})
+  const f2 = new Fetched(tempDir(), res.dir, f.model, f.inspection, () => Effect.void)
   expect(messageOf(await failure(f2.publish))).toContain("already imported")
 })
 

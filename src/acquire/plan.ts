@@ -173,6 +173,8 @@ export interface Progress {
   readonly note: string
 }
 
+export type ReportProgress = (p: Progress) => Effect.Effect<void>
+
 /** A Progress with empty values for what is not given. */
 export const progress = (p: Partial<Progress> & Pick<Progress, "phase">): Progress => ({
   file: "",

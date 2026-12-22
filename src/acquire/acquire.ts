@@ -46,6 +46,7 @@ export {
   type Plan,
   type PlannedFile,
   type Progress,
+  type ReportProgress,
   stagingDir,
   WARN_CUSTOM_SOURCE,
   WARN_INSECURE_HTTP,

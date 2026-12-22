@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { describe, expect, test } from "bun:test"
-import { Effect, Fiber } from "effect"
+import { Effect, Fiber, Tracer } from "effect"
 import { JWKS, JWKS_FETCH_LIMIT_MS, JWKS_RETRY_WAIT_MS } from "../../src/auth/jwt.ts"
 
 /** A key endpoint that fails until good is set, counting what it's asked. */
@@ -75,6 +75,23 @@ describe("JWKS outages", () => {
     expect(got._tag === "Success" ? got.success.length : got.failure.message).toBe(1)
     expect(e.asked).toBe(2)
     expect(JWKS_RETRY_WAIT_MS).toBe(30_000)
+  })
+
+  test("the fetch is in the caller's trace", async () => {
+    const e = keyEndpoint()
+    e.good = true
+    const spans: Array<Tracer.Span> = []
+    const tracer = Tracer.make({
+      span: (options) => {
+        const span = new Tracer.NativeSpan(options)
+        spans.push(span)
+        return span
+      }
+    })
+    const set = new JWKS("https://idp.example/keys", e.fetch)
+    await Effect.runPromise(set.candidates("the-key").pipe(Effect.withSpan("sign-in"), Effect.withTracer(tracer)))
+    expect(spans.map((s) => s.name)).toEqual(["sign-in", "auth.fetchJwks"])
+    expect(new Set(spans.map((s) => s.traceId)).size).toBe(1)
   })
 
   test("a caller leaving costs the others nothing", async () => {

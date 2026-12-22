@@ -11,8 +11,8 @@ import {
   fetchPinned,
   importedDir,
   type Plan,
-  type Progress,
   pruneStaging,
+  type ReportProgress,
   type Result as Imported
 } from "../acquire/acquire.ts"
 import {
@@ -364,7 +364,7 @@ export class Library {
         if (!e.imported && t.variant.id !== "default" && s.needsDownload.length > 0) {
           if (!install || !self.installMissing) return { target: t, missing: new NotInstalledError({ modelId }) }
           const fetched = yield* Effect.result(
-            fetchPinned(e.dir, t.variant.artifacts, self.hfToken(), yield* self.logNote(modelId))
+            fetchPinned(e.dir, t.variant.artifacts, self.hfToken(), self.logNote(modelId))
           )
           if (Result.isFailure(fetched)) return { target: t, missing: failure(errorText(fetched.failure)) }
         }
@@ -382,15 +382,13 @@ export class Library {
   }
 
   /** What a download has to tell a person goes in the log, since a launch has no page. */
-  logNote(modelId: string): Effect.Effect<(p: Progress) => void> {
-    return Effect.map(Effect.context<never>(), (ctx) => (p: Progress) => {
-      if (p.note === "") return
-      Effect.runSyncWith(ctx)(
-        Effect.logWarning(p.note).pipe(
-          Effect.annotateLogs({ event: "models.download-note", model_id: modelId, file: p.file })
-        )
-      )
-    })
+  logNote(modelId: string): ReportProgress {
+    return (p) =>
+      p.note === ""
+        ? Effect.void
+        : Effect.logWarning(p.note).pipe(
+            Effect.annotateLogs({ event: "models.download-note", model_id: modelId, file: p.file })
+          )
   }
 
   /**

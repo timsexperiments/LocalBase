@@ -3,7 +3,7 @@
 /** The `models import`, `backends` and `auth-profiles` commands. */
 import { Effect, Result } from "effect"
 import { readSync } from "node:fs"
-import { planValue, type Plan, type Progress } from "../acquire/plan.ts"
+import { planValue, type Plan, type ReportProgress } from "../acquire/plan.ts"
 import { loadProfiles, type Profile, publicProfile, removeProfile, saveProfile } from "../acquire/profiles.ts"
 import { resolve } from "../acquire/resolve.ts"
 import {
@@ -151,20 +151,22 @@ const dryRunStatus = (c: Ctx, plan: Plan): string => {
 }
 
 /** Phase and percentage on stderr, each line once. */
-const progressPrinter = (c: Ctx) => {
+const progressPrinter = (c: Ctx): ReportProgress => {
   let last = ""
-  return (p: Progress): void => {
-    if (c.global.json) return
-    if (p.note !== "") {
-      c.error`${p.note}`
-      return
-    }
-    const line = p.total > 0 ? `${p.phase} ${p.file} ${Math.floor((p.done * 100) / p.total)}%` : `${p.phase} ${p.file}`
-    if (line !== last) {
-      c.error`${line}`
-      last = line
-    }
-  }
+  return (p) =>
+    Effect.sync(() => {
+      if (c.global.json) return
+      if (p.note !== "") {
+        c.error`${p.note}`
+        return
+      }
+      const line =
+        p.total > 0 ? `${p.phase} ${p.file} ${Math.floor((p.done * 100) / p.total)}%` : `${p.phase} ${p.file}`
+      if (line !== last) {
+        c.error`${line}`
+        last = line
+      }
+    })
 }
 
 const runImport = (c: Ctx, e: Env, l: Library) =>

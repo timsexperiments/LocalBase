@@ -120,6 +120,8 @@ export const saveAs = Effect.fn("cmd.saveAs")(function* (
 
 /** Changes the saved configuration as it is once the root is leased. */
 export const changeConfig = <E>(e: Env, change: (saved: Store.Config) => Result.Result<void, E>) =>
-  updateConfig(e.root.dir, storeOf(e).sql, change, (saved) => {
-    e.config = saved
-  })
+  updateConfig(e.root.dir, storeOf(e).sql, change, (saved) =>
+    Effect.sync(() => {
+      e.config = saved
+    })
+  )

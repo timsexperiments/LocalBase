@@ -59,9 +59,9 @@ export interface Download {
   readonly redactor?: Redactor | undefined
   readonly budget?: Budget | undefined
   /** Said once, when a partial is discarded because nothing identifies what it began as. */
-  readonly onCannotResume?: (() => void) | undefined
+  readonly onCannotResume?: Effect.Effect<void> | undefined
   /** Bytes so far: at the start, with the first chunk, then at most every 250 ms, and at the end. */
-  readonly progress?: ((done: number) => void) | undefined
+  readonly progress?: ((done: number) => Effect.Effect<void>) | undefined
   readonly wrapWriter?: ((write: Writer) => Writer) | undefined
 }
 
@@ -227,7 +227,7 @@ const attempt = Effect.fnUntraced(function* (client: Client, d: Download, offset
   }
   const write = d.wrapWriter?.(raw) ?? raw
   let reported = 0
-  d.progress?.(done)
+  if (d.progress !== undefined) yield* d.progress(done)
   const reader = res.body?.getReader()
   yield* Effect.addFinalizer(() => Effect.promise(async () => reader?.cancel().catch(() => {})))
   while (reader !== undefined) {
@@ -250,13 +250,13 @@ const attempt = Effect.fnUntraced(function* (client: Client, d: Download, offset
     }
     if (Date.now() - reported >= PROGRESS_EVERY_MS) {
       reported = Date.now()
-      d.progress?.(done)
+      if (d.progress !== undefined) yield* d.progress(done)
     }
   }
   if (expected > 0 && done < expected) {
     return yield* new TruncatedError({ message: `download ended at ${done} bytes; expected ${expected}` })
   }
-  d.progress?.(done)
+  if (d.progress !== undefined) yield* d.progress(done)
   clearValidator(partial)
   return "done" as const
 }, Effect.scoped)
@@ -277,7 +277,7 @@ export const download = Effect.fn("download.file")(function* (client: Client, d:
     let validator = d.pinned ? "" : yield* readValidator(partial)
     if (offset > 0 && !d.pinned && !usable(validator)) {
       // Nothing says this is still the object the partial began as, and no hash will catch it.
-      if (validator !== VALIDATOR_NOTICED) d.onCannotResume?.()
+      if (validator !== VALIDATOR_NOTICED && d.onCannotResume !== undefined) yield* d.onCannotResume
       removeQuietly(partial)
       offset = 0
       validator = VALIDATOR_NOTICED

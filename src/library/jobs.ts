@@ -17,6 +17,7 @@ import {
   marshalPlan,
   type Plan,
   type Progress,
+  type ReportProgress,
   RefusedError,
   removeStaging,
   type Result as Imported
@@ -265,7 +266,7 @@ export class Jobs {
   private import(
     plan: Plan,
     backend: string,
-    progress: (p: Progress) => void,
+    progress: ReportProgress,
     finished: (result: Imported, selection: Selection) => void
   ) {
     const self = this
@@ -277,7 +278,7 @@ export class Jobs {
   }
 
   /** Runs an import in the caller's fiber, within the root's deadline. */
-  importNow(plan: Plan, backend: string, progress: (p: Progress) => void) {
+  importNow(plan: Plan, backend: string, progress: ReportProgress) {
     const self = this
     return Effect.gen(function* () {
       const deadline = yield* self.importLimits(plan)
@@ -325,20 +326,20 @@ export class Jobs {
       }
       self.byId.set(job.id, job)
       self.trim()
-      const ctx = yield* Effect.context<never>()
       let finished: { readonly model: Model; readonly selection: Selection } | undefined
       const work = self.import(
         plan,
         backend,
-        (p) => {
-          // a note is said once, and stays on the page
-          job.progress = p.note === "" ? { ...p, note: job.progress.note } : p
-        },
+        (p) =>
+          Effect.sync(() => {
+            // a note is said once, and stays on the page
+            job.progress = p.note === "" ? { ...p, note: job.progress.note } : p
+          }),
         (res, selection) => {
           finished = { model: res.model, selection }
         }
       )
-      const workFiber = Effect.runForkWith(ctx)(work)
+      const workFiber = yield* Effect.forkDetach(work)
       job.work = workFiber
       let timedOut = false
       const supervise = Effect.gen(function* () {
@@ -355,7 +356,7 @@ export class Jobs {
         const exit = yield* Fiber.await(workFiber)
         yield* self.settle(job, exit, finished, timedOut)
       })
-      job.done = Effect.runForkWith(ctx)(supervise)
+      job.done = yield* Effect.forkDetach(supervise)
       return job.id
     })
   }

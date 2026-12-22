@@ -90,13 +90,14 @@ const save = (o: HFOptions, token: string) =>
       saved.hfToken = token
       return Result.succeed(undefined)
     },
-    (saved) => {
-      if (o.llm === undefined) return
-      // Downloads read it from here. Only this changes: the rest may hold overrides.
-      const next = cloneConfig(o.llm.config())
-      next.hfToken = saved.hfToken
-      o.llm.setConfig(next)
-    }
+    (saved) =>
+      Effect.sync(() => {
+        if (o.llm === undefined) return
+        // Downloads read it from here. Only this changes: the rest may hold overrides.
+        const next = cloneConfig(o.llm.config())
+        next.hfToken = saved.hfToken
+        o.llm.setConfig(next)
+      })
   )
 
 const readRequestBody = bodyReader(

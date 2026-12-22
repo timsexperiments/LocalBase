@@ -244,9 +244,9 @@ describe("the gate", () => {
     logs.length = 0
     await run(
       Effect.gen(function* () {
-        const note = yield* l.logNote("the-model")
-        note(progress({ phase: "download", file: "m.gguf", done: 5 }))
-        note(progress({ phase: "download", file: "m.gguf", note: "It was fetched again." }))
+        const note = l.logNote("the-model")
+        yield* note(progress({ phase: "download", file: "m.gguf", done: 5 }))
+        yield* note(progress({ phase: "download", file: "m.gguf", note: "It was fetched again." }))
       })
     )
     const notes = logs.filter((x) => x.annotations["event"] === "models.download-note")

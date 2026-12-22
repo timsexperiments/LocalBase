@@ -46,7 +46,7 @@ export interface ManagementOptions {
    * Applies what only this process has (the environment, serve's flags) to a saved configuration;
    * undefined applies nothing.
    */
-  readonly overrides?: ((c: Config) => void) | undefined
+  readonly overrides?: ((c: Config) => Effect.Effect<void>) | undefined
   /**
    * What downloads a model (tests: a stand-in that reports progress, waits or fails); undefined is
    * install.model.
@@ -344,10 +344,13 @@ export class ModelManagement {
   }
 
   /** Hands a saved configuration to the runtimes, with this process's overrides, which are never saved. */
-  readonly publish = (saved: Config): void => {
+  readonly publish = (saved: Config): Effect.Effect<void> => {
     const next = cloneConfig(saved)
-    this.opts.overrides?.(next)
-    this.llm.setConfig(next)
+    const overridden = this.opts.overrides?.(next) ?? Effect.void
+    return Effect.andThen(
+      overridden,
+      Effect.sync(() => this.llm.setConfig(next))
+    )
   }
 
   /** Changes the saved configuration under the root lease and hands it to the runtimes. */

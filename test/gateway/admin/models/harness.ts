@@ -41,12 +41,11 @@ export interface Harness {
   caller: Principal
   /** Whether the next request is this machine's CLI. */
   localCli: boolean
-  readonly overrides: ((c: Config) => void) | undefined
 }
 
 /** newModelsHarness: a Handler on a scratch root, configured with the chat model active and selected. */
 export const newModelsHarness = async (
-  overrides?: (c: Config) => void,
+  overrides?: Options["overrides"],
   extra: Partial<Options> = {}
 ): Promise<Harness> => {
   const dir = tempDir("lb-admin-models-")
@@ -85,8 +84,7 @@ export const newModelsHarness = async (
     cat,
     llm,
     caller: ADMIN,
-    localCli: false,
-    overrides
+    localCli: false
   }
   harness.h = await Effect.runPromise(
     Handler.make({

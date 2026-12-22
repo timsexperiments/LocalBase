@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { describe, expect, test } from "bun:test"
+import { Effect } from "effect"
 import * as fs from "node:fs"
 import { join } from "node:path"
 import {
@@ -98,7 +99,7 @@ test("Hugging Face import", async () => {
   expect(p.files[1]?.role).toBe(ROLE_PROJECTOR)
   expect(p.files[1]?.required).toBe(false)
   const progress: Array<Progress> = []
-  const res = await run(importPlan(root, p, (pr) => progress.push(pr)))
+  const res = await run(importPlan(root, p, (pr) => Effect.sync(() => void progress.push(pr))))
   const m = res.model
   expect(m.variants[0]?.architecture.value).toBe("qwen3")
   expect(m.variants[0]?.artifacts[0]?.source.revision).toBe(commit)

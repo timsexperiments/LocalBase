@@ -277,9 +277,10 @@ test("a management change through the gateway keeps the overrides", async () => 
   const g = await newGateway({
     fake: true,
     noAuth: true,
-    overrides: (c) => {
-      c.hfToken = override
-    }
+    overrides: (c) =>
+      Effect.sync(() => {
+        c.hfToken = override
+      })
   })
   const got = await post(g, "/_localbase/model-management", `{"modelId":"${CHAT_MODEL}","action":"activate"}`)
   expect([got.status, got.body]).toEqual([200, got.body])

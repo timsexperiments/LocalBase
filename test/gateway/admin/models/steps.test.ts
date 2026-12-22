@@ -6,8 +6,13 @@ import { Effect, Result } from "effect"
 import * as fs from "node:fs"
 import { join } from "node:path"
 import { FAILED_DETAIL, PARTIAL_KEPT_DETAIL } from "../../../../src/library/management.ts"
-import { cloneConfig } from "../../../../src/store/config.ts"
+import { cloneConfig, type Config } from "../../../../src/store/config.ts"
 import { newModelsHarness } from "./harness.ts"
+
+const overrideHost = (c: Config) =>
+  Effect.sync(() => {
+    c.llmHost = "override.example"
+  })
 
 const savedHost = async (m: Awaited<ReturnType<typeof newModelsHarness>>) =>
   (await Effect.runPromise(m.store.loadConfig())).llmHost
@@ -15,11 +20,9 @@ const savedHost = async (m: Awaited<ReturnType<typeof newModelsHarness>>) =>
 // The finding: a management change published the saved configuration, so an override from the
 // environment or a serve flag disappeared from the running gateway after an unrelated change.
 test("a management change keeps the running overrides", async () => {
-  const m = await newModelsHarness((c) => {
-    c.llmHost = "override.example"
-  })
+  const m = await newModelsHarness(overrideHost)
   const over = cloneConfig(m.llm.config())
-  m.overrides!(over)
+  await Effect.runPromise(overrideHost(over))
   m.llm.setConfig(over)
   const before = await savedHost(m)
   await Effect.runPromise(
@@ -36,9 +39,7 @@ test("a management change keeps the running overrides", async () => {
 
 // What another process saved still arrives with a management change, as it did.
 test("a management change publishes what was saved elsewhere", async () => {
-  const m = await newModelsHarness((c) => {
-    c.llmHost = "override.example"
-  })
+  const m = await newModelsHarness(overrideHost)
   const saved = await Effect.runPromise(m.store.loadConfig())
   saved.hfToken = "saved-elsewhere"
   await Effect.runPromise(m.store.saveConfig(saved))

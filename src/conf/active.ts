@@ -29,7 +29,7 @@ export const updateConfig = Effect.fn("conf.update")(function* <E>(
   rootDir: string,
   sql: SqlClient.SqlClient,
   change: (saved: Config) => Result.Result<void, E>,
-  publish: (saved: Config) => void,
+  publish: (saved: Config) => Effect.Effect<void>,
   unsaved?: () => Config
 ) {
   yield* withOperation(
@@ -46,8 +46,7 @@ export const updateConfig = Effect.fn("conf.update")(function* <E>(
       if (Result.isFailure(changed)) return yield* Effect.fail(changed.failure)
       const issues = validateRow(saved)
       if (issues.length > 0) return yield* new InvalidError({ root: saved.root, issues })
-      yield* saveConfig(sql, saved)
-      publish(saved)
+      yield* Effect.uninterruptible(Effect.andThen(saveConfig(sql, saved), publish(saved)))
     })
   )
 })
@@ -71,12 +70,13 @@ export const recordActive = Effect.fn("conf.recordActive")(function* (
       saved.active[kind] = modelId
       return Result.succeed(undefined)
     },
-    (saved) => {
-      const next = cloneConfig(running.config())
-      next.active[kind] = modelId
-      next.hfToken = saved.hfToken
-      running.setConfig(next)
-    },
+    (saved) =>
+      Effect.sync(() => {
+        const next = cloneConfig(running.config())
+        next.active[kind] = modelId
+        next.hfToken = saved.hfToken
+        running.setConfig(next)
+      }),
     () => running.config()
   )
 })

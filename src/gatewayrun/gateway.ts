@@ -95,7 +95,6 @@ export const makeGateway = Effect.fn("gateway.makeGateway")(function* (input: Ga
   const { options, settings, opened, store, catalog, config, runtimes } = input
   const { root, noAuth } = opened
   const { llm, memory, library } = runtimes
-  const services = yield* Effect.context<never>()
   const browser = yield* makeBrowser(store, root.dir, noAuth)
   const envKey = Option.match(settings.environmentKey, { onNone: () => "", onSome: Redacted.value })
   const resolver = new Resolver(store.sql, envKey, settings.auth.mode)
@@ -158,7 +157,7 @@ export const makeGateway = Effect.fn("gateway.makeGateway")(function* (input: Ga
     updates,
     ui: ui.handle,
     loginPages: ui.ui,
-    overrides: (c) => Effect.runSyncWith(services)(runningOverrides(llmHost)(c)),
+    overrides: runningOverrides(llmHost),
     logOutages: input.logOutages,
     placement: storedPlacement(store, library.deviceId)
   })

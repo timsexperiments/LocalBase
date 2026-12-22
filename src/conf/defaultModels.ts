@@ -17,7 +17,7 @@ export interface DefaultModelsContext {
   readonly sql: SqlClient.SqlClient
   readonly catalog: Catalog
   /** Hands the saved configuration to the runtimes. */
-  readonly publish: (saved: Config) => void
+  readonly publish: (saved: Config) => Effect.Effect<void>
   readonly changes: ChangeLog
 }
 
