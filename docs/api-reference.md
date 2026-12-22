@@ -165,6 +165,8 @@ Answer predicate, choice and score questions.
 
 Requires inference:decision. Supply a string or a single user message with text, JSON or inline images. Use string choice values. The Jev format remains available at /v1/systemone.
 
+**Needs:** `inference:decision`.
+
 **Request:** `application/json`.
 
 | Field | Type | Required | About |
@@ -176,7 +178,17 @@ Requires inference:decision. Supply a string or a single user message with text,
 **Responses:**
 
 - `200`: Ordered answers and token usage
-- `400`: Unsupported question or input
+- `400`: The request is invalid (`validation_failed` and more specific codes).
+- `401`: The key is missing or not accepted (`invalid_api_key`). A request carrying `Origin` or `Sec-Fetch-Site` never authenticates with a key.
+- `403`: The key lacks the permission this route needs (`insufficient_permissions`).
+- `404`: No such thing (`model_not_found`, or the route's own code).
+- `405`: Wrong method (`method_not_allowed`); see the `Allow` header.
+- `409`: It cannot run as configured, and retrying will not help: `model_install_consent_required`, `backend_not_selected`, `backend_unavailable`, `model_assets_missing`.
+- `413`: The body is over this route's limit.
+- `422`: This model can never fit on this computer, even idle (`model_too_large`). Retrying will not help.
+- `429`: The queue is full or the wait timed out (`inference_queue_full`, `inference_queue_timeout`).
+- `502`: The backend failed or answered something unusable (`upstream_error`).
+- `503`: Try again: memory pressure (`insufficient_memory`), a restarting backend (`service_unavailable`), a model being unloaded (`model_unloading`), a failed start (`backend_startup_failed`), a backend that placed its work differently from the plan (`placement_mismatch`).
 
 ### `POST /v1/embeddings`
 
@@ -289,6 +301,8 @@ Generate a stateless text response or function call.
 
 Requires inference:chat. Supports text input, function calls and results, and streaming. Supply the complete history. Storage, hosted tools and previous_response_id are unsupported.
 
+**Needs:** `inference:chat`.
+
 **Request:** `application/json`.
 
 | Field | Type | Required | About |
@@ -313,9 +327,17 @@ Requires inference:chat. Supports text input, function calls and results, and st
 **Responses:**
 
 - `200`: Response object or named server-sent events
-- `400`: Invalid or unsupported input
-- `401`: Authentication required
-- `403`: Chat permission required
+- `400`: The request is invalid (`validation_failed` and more specific codes).
+- `401`: The key is missing or not accepted (`invalid_api_key`). A request carrying `Origin` or `Sec-Fetch-Site` never authenticates with a key.
+- `403`: The key lacks the permission this route needs (`insufficient_permissions`).
+- `404`: No such thing (`model_not_found`, or the route's own code).
+- `405`: Wrong method (`method_not_allowed`); see the `Allow` header.
+- `409`: It cannot run as configured, and retrying will not help: `model_install_consent_required`, `backend_not_selected`, `backend_unavailable`, `model_assets_missing`.
+- `413`: The body is over this route's limit.
+- `422`: This model can never fit on this computer, even idle (`model_too_large`). Retrying will not help.
+- `429`: The queue is full or the wait timed out (`inference_queue_full`, `inference_queue_timeout`).
+- `502`: The backend failed or answered something unusable (`upstream_error`).
+- `503`: Try again: memory pressure (`insufficient_memory`), a restarting backend (`service_unavailable`), a model being unloaded (`model_unloading`), a failed start (`backend_startup_failed`), a backend that placed its work differently from the plan (`placement_mismatch`).
 
 ### `POST /v1/systemone`
 

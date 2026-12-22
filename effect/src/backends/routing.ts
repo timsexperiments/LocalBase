@@ -12,7 +12,7 @@
 import * as J from "../models/json.ts"
 import type { Inspection } from "../models/inspect.ts"
 import { variantById, type Model, type Variant } from "../models/model.ts"
-import { automaticFor, type Registry } from "./definition.ts"
+import { automatic, type Registry } from "./definition.ts"
 import { assess, findingCodec, plausible, ratingRank, type Finding } from "./detect.ts"
 import { installOf, lookup, MISSING, type Host } from "./host.ts"
 
@@ -91,7 +91,7 @@ export const recommend = (r: Registry, m: Model, h: Host, inspections?: Inspecti
   for (const id of order) {
     const d = r.get(id)
     // Automatic selection only picks something that can run here and may be picked.
-    if (d === undefined || installOf(h, id) === MISSING || lookup(h.unpinned, id) === true || !automaticFor(d, m)) {
+    if (d === undefined || installOf(h, id) === MISSING || lookup(h.unpinned, id) === true || !automatic(d)) {
       continue
     }
     for (const v of m.variants) {

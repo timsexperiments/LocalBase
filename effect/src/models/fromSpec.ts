@@ -158,7 +158,7 @@ const qualifiedOn = (s: Spec): ReadonlyArray<string> => {
     case "stt":
       return ["whisper.cpp-metal", "whisper.cpp-vulkan"]
     case "tts":
-      return s.ttsRuntime?.kind === "kokoro-onnx" ? ["onnx-cpu"] : ["tts-server"]
+      return s.ttsRuntime?.kind === "kokoro-onnx" ? nil() : ["tts-server"]
     case "image":
       return ["stable-diffusion.cpp-metal", "stable-diffusion.cpp-vulkan"]
     case "video": {

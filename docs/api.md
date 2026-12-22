@@ -157,12 +157,11 @@ A secret is shown once. Without `--scopes`, a key can run every type of model an
 ```text
 inference:chat, inference:embeddings, inference:decision, inference:image,
 inference:video, inference:speech, inference:transcription, models:read,
-models:manage, configuration:read, configuration:manage, keys:read,
-keys:manage, access:read, access:manage, sessions:read, sessions:revoke,
-system:read, system:manage
+models:manage, keys:read, keys:manage, access:read, access:manage,
+sessions:read, sessions:revoke, system:read, system:manage
 ```
 
-No route checks `configuration:read` or `configuration:manage` yet. `models:manage` covers model settings, the computer's name and the Hugging Face token. A key can't be used from a web page: see [connect an app](connect.md#what-wont-work).
+`models:manage` covers model settings, the computer's name and the Hugging Face token. A key can't be used from a web page: see [connect an app](connect.md#what-wont-work).
 
 ## Scripting the CLI
 

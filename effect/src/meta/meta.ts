@@ -143,7 +143,6 @@ export const modelJson = (m: Model): Record<string, unknown> => {
 export const features = (s: Spec): Array<string> => {
   const tags = s.capabilities.map((c) => c.id)
   if (s.outputFormat !== "") tags.push(s.outputFormat + "-output")
-  if (s.kind === "tts") tags.push("cold-per-request")
   if (s.ttsRuntime?.kind === "llama-tts") tags.push("catalog-reference-voices")
   if (s.ttsRuntime?.kind === "kokoro-onnx") tags.push("bundled-native-voices")
   if (s.experimentalRuntime) tags.push("experimental")
@@ -173,7 +172,6 @@ export const kindCapabilities = (s: Spec, voices: ReadonlyArray<Voice>): Record<
     return {
       kind: "speech",
       outputFormats: ["wav"],
-      residency: "cold-per-request",
       voice: {
         custom: voices.map((v) => ({ name: v.name, requestValue: v.id })),
         defaultRequestValue: "default",
@@ -191,7 +189,6 @@ export const kindCapabilities = (s: Spec, voices: ReadonlyArray<Voice>): Record<
     return {
       kind: "speech",
       outputFormats: ["wav"],
-      residency: "cold-per-request",
       voice: {
         defaultRequestValue: tts.defaultVoice,
         requestValues: tts.voices.map((v) => v.name),

@@ -36,7 +36,7 @@ test("every built-in entry becomes a valid model with pinned facts only", () => 
     const m = fromSpec(s)
     expect([s.modelId, validate(m)]).toEqual([s.modelId, undefined])
     const v = m.variants[0]!
-    if (s.kind !== "video") expect([s.modelId, v.qualifiedOn.length > 0]).toEqual([s.modelId, true])
+    expect([s.modelId, m.variants.some((o) => o.qualifiedOn.length > 0)]).toEqual([s.modelId, true])
     // An LLM's architecture must come from the GGUF header, not the record.
     if (s.kind === "llm") expect([s.modelId, known(v.architecture)]).toEqual([s.modelId, false])
     for (const a of v.artifacts) if (a.sha256 !== "") expect(a.hashTrust).toBe(HASH_AUTHORITATIVE)

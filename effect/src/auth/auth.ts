@@ -30,8 +30,6 @@ export const PERMISSIONS = [
   "inference:transcription",
   "models:read",
   "models:manage",
-  "configuration:read",
-  "configuration:manage",
   "keys:read",
   "keys:manage",
   "access:read",
