@@ -10,11 +10,11 @@ import { withOperation } from "../lease/lease.ts"
 import * as Provision from "../library/provision.ts"
 import { planTask, TASKS, UnsuitableModelError } from "../library/taskPlan.ts"
 import { Manager } from "../service/manager.ts"
+import { probeModel } from "../instance/smoke.ts"
 import { verifiedOwnerState } from "../service/status.ts"
 import type { Cmd } from "./common.ts"
 import { type Env, openEnv, save, storeOf } from "./env.ts"
 import { readEnv } from "./readenv.ts"
-import { checkSelected } from "./smoke.ts"
 
 /** Prints download progress on a terminal. */
 const progressReporter = (c: Ctx): ((ev: InstallEvent) => void) => {
@@ -129,7 +129,7 @@ const startAndCheck = (e: Env, id: string, task: string, api: string | null) =>
       )
       yield* manager.waitReady(e.root, 30000)
     }
-    return yield* checkSelected(e, id, task, api)
+    return yield* probeModel({ ...e, store: storeOf(e) }, id, task, api)
   })
 
 const CHECKED_TASKS: ReadonlyArray<string> = ["chat", "coding", "embeddings", "decisions"]

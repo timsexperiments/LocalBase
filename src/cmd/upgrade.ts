@@ -1,36 +1,24 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** `upgrade`, `upgrade rollback` and `upgrade check-updates`. */
-import { Context, Effect, Result } from "effect"
+import { Effect, Result } from "effect"
 import { existsSync, realpathSync } from "node:fs"
 import { dirname } from "node:path"
 import { type Ctx, inputf } from "../cli/cli.ts"
 import { freeBytes } from "../install/install.ts"
-import { makeFetch } from "../localhttp/localhttp.ts"
-import { healthURL } from "../root/lock.ts"
-import { backendPorts, portListening } from "../runtime/ports.ts"
-import { Manager, waitStopped } from "../service/manager.ts"
-import { installedInvocation } from "../service/service.ts"
-import { verifiedOwnerState } from "../service/status.ts"
+import { errorText } from "../shared/errors.ts"
 import { quoted, printableASCII } from "../termsafe/termsafe.ts"
 import { Checker } from "../upgrade/check.ts"
-import {
-  applyOutcome,
-  checkReplaceable,
-  classifyGateway,
-  type GatewayFacts,
-  readActivity,
-  versionForAudit,
-  waitIdle
-} from "../upgrade/decide.ts"
+import { applyOutcome, checkReplaceable, versionForAudit } from "../upgrade/decide.ts"
+import { gatewayOps, provenGatewayURL, waitGatewayIdle } from "../upgrade/gateway.ts"
 import {
   apply,
+  ApplyError,
   compare,
   decideVersion,
   defaultSource,
   GateError,
   latest,
-  type Ops,
   PREVIOUS_SUFFIX,
   prepare,
   ready,
@@ -39,31 +27,19 @@ import {
   runVersion,
   SmokeFailed,
   thisPlatform,
-  trustedKeys,
-  UpgradeError
+  trustedKeys
 } from "../upgrade/upgrade.ts"
 import { releaseBuild, Version } from "../version/version.ts"
 import { type Cmd, withEnv } from "./common.ts"
-import { type Env, openEnv, storeOf } from "./env.ts"
+import { type Env, storeOf } from "./env.ts"
 import { commandError } from "./errors.ts"
-import { readLine, stdinIsTerminal } from "./prompt.ts"
 import { writeThroughGateway } from "./gateway.ts"
-import { errorText } from "../shared/errors.ts"
+import { confirm } from "./prompt.ts"
 
 /** The longest --wait, in seconds. */
-export const UPGRADE_MAX_WAIT = 600
+const MAX_WAIT = 600
 /** Room for an archive and its binary, beside the installed one. */
-export const UPGRADE_NEEDS_BYTES = 512 << 20
-/** How long a restarted gateway gets to answer ready. */
-export const UPGRADE_READY_WAIT_MS = 90_000
-
-/** A shorter wait for a restarted gateway, for tests; 0 is the default. */
-export const ReadyWait: Context.Reference<number> = Context.Reference<number>("localbase/cmd/ReadyWait", {
-  defaultValue: () => 0
-})
-
-/** UPGRADE_READY_WAIT_MS, or the shorter wait a test set. */
-export const readyWaitLimit: Effect.Effect<number> = Effect.map(ReadyWait, (w) => (w > 0 ? w : UPGRADE_READY_WAIT_MS))
+const NEEDED_BYTES = 512 << 20
 
 const runUpgradeCheck = (c: Ctx) =>
   Effect.gen(function* () {
@@ -91,177 +67,30 @@ const runUpgradeCheck = (c: Ctx) =>
   })
 
 /** The installed binary, symlinks resolved. */
-export const upgradeBinaryPath = Effect.try({
+const installedBinary = Effect.try({
   try: () => realpathSync(process.execPath),
-  catch: (e) => commandError(e instanceof Error ? e.message : String(e))
+  catch: (e) => commandError(errorText(e))
 })
 
-/**
- * Where the running gateway answers, proven to be this root's. The wait sends it a temporary key, so
- * an owner record that names something else (a reused PID, another listener on the port) gets
- * nothing. It is checked again here, though gatherGatewayFacts already proved it: time has passed,
- * and the owner may be gone or changed. The refusal is classifyGateway's.
- */
-export const idleWaitBase = (e: Env) =>
-  Effect.gen(function* () {
-    const { state, owner, detail } = yield* verifiedOwnerState(e.root)
-    if (state !== "active" || owner === undefined) {
-      const why = detail === "" ? "its lock could not be read" : detail
-      return yield* commandError(`Cannot tell whether a gateway is running on this root: ${why}. Nothing was changed.`)
-    }
-    return healthURL(owner).replace(/\/health$/, "")
-  })
-
-/** Asks the running gateway how busy it is, with the key it is given. */
-export const gatewayActivity = (base: string, raw: string) =>
-  Effect.tryPromise({
-    // The key goes to the gateway alone: no proxy, no redirect.
-    try: (signal) =>
-      makeFetch(5000)(base + "/_localbase/host", { headers: { Authorization: "Bearer " + raw }, signal }),
-    catch: (e) => commandError(errorText(e))
-  }).pipe(
-    Effect.flatMap((res) => Effect.promise(() => readActivity(res))),
-    Effect.flatMap((a) => (a instanceof UpgradeError ? Effect.fail(a) : Effect.succeed(a)))
-  )
-
-/**
- * Waits for the running gateway's work to finish (waitIdle), asking with one temporary key for the
- * whole wait: created once, and deleted once at the end, each audited.
- */
-export const waitGatewayIdle = (
-  c: Ctx,
-  e: Env,
-  base: string,
-  limitMs: number,
-  sleep: Effect.Effect<void> = Effect.sleep("1 second")
-) =>
-  Effect.gen(function* () {
-    const made = yield* Effect.result(
-      e.audit.temporaryKey(storeOf(e).sql, "local-base upgrade (temporary)", ["models:read"], "upgrade")
-    )
-    if (Result.isFailure(made)) {
-      return yield* commandError(
-        `Could not ask the gateway how busy it is: ${errorText(made.failure)}. Nothing was changed. --force goes ahead anyway.`
-      )
-    }
-    const { key: k, raw, end } = made.success
-    return yield* waitIdle(gatewayActivity(base, raw), limitMs, sleep).pipe(
-      Effect.ensuring(
-        Effect.flatMap(Effect.result(end), (r) =>
-          Effect.sync(() => {
-            if (Result.isFailure(r)) {
-              c.error`Could not delete the temporary key ${k.id}: ${r.failure}. It can only list models and it expires in a day. To remove it now: local-base keys revoke ${k.id}`
-            }
-          })
-        )
-      )
-    )
-  })
-
-/** Runs the installed binary, which after a swap is the new one. */
-export const runSelf = (binary: string, rootDir: string, ...args: Array<string>) =>
-  Effect.tryPromise({
-    try: async () => {
-      const p = Bun.spawn([binary, "--root", rootDir, ...args], { stdout: "pipe", stderr: "pipe", stdin: "ignore" })
-      const [out, err, code] = await Promise.all([
-        new Response(p.stdout).text(),
-        new Response(p.stderr).text(),
-        p.exited
-      ])
-      return { text: (out + err).trim(), code }
-    },
-    catch: (e) => commandError(`${args.join(" ")}: ${errorText(e)}: `)
-  }).pipe(
-    Effect.flatMap(({ text, code }) => {
-      if (code === 0) return Effect.void
-      const bytes = Buffer.from(text)
-      const tail = bytes.length > 800 ? bytes.subarray(bytes.length - 800).toString() : text
-      return Effect.fail(commandError(`${args.join(" ")}: exit status ${code}: ${tail}`))
-    })
-  )
-
-/** Stops and restarts through the service manager, confirming the backends' ports are free. */
-export const managedOps = (c: Ctx, e: Env, binary: string, args: ReadonlyArray<string>) =>
-  Effect.map(Manager.make, (svc): Ops => ({
-    stop: Effect.gen(function* () {
-      c.info`Stopping the gateway...`
-      const stopped = yield* Effect.result(svc.stop(e.root))
-      const err = Result.isFailure(stopped) ? stopped.failure : undefined
-      yield* e.audit.service("audit.service-stopped", err, ["purpose", "upgrade"], ["disabled", err === undefined])
-      if (err !== undefined) return yield* Effect.fail(err)
-      yield* waitStopped(e.root, backendPorts(e.config, args), portListening, 15_000)
-    }),
-    start: Effect.gen(function* () {
-      c.info`Restarting through the service manager...`
-      yield* runSelf(binary, e.root.dir, "restart")
-      // restart returns once the manager has taken it, which can be before the gateway listens.
-      // Smoke would then fail on a release that is fine, and a gateway that never comes up has to
-      // roll back.
-      const ready = yield* Effect.result(svc.waitReady(e.root, yield* readyWaitLimit))
-      if (Result.isFailure(ready)) {
-        return yield* commandError(`the gateway did not become ready: ${errorText(ready.failure)}`)
-      }
-    }),
-    smoke: Effect.gen(function* () {
-      c.info`Running smoke...`
-      yield* runSelf(binary, e.root.dir, "smoke")
-    })
-  }))
-
-export const rollbackLine = (binary: string): string =>
+const rollbackLine = (binary: string): string =>
   process.platform === "win32"
     ? "Stop LocalBase and restore the previous executable from " + binary + PREVIOUS_SUFFIX
     : "mv " + binary + PREVIOUS_SUFFIX + " " + binary + " && local-base restart"
 
-/** What runs on this root, proven, and the arguments its service runs with. */
-export const gatherGatewayFacts = (e: Env, binary: string) =>
-  Effect.gen(function* () {
-    // Proven, not only alive: whether the gateway is managed comes from its owner record, and the
-    // upgrade sends what it learns here a key (idleWaitBase).
-    const { state, owner, detail } = yield* verifiedOwnerState(e.root)
-    const facts: { -readonly [K in keyof GatewayFacts]: GatewayFacts[K] } = {
-      lockState: state,
-      lockDetail: detail,
-      binary,
-      ownerManaged: state === "active" && owner !== undefined && owner.serviceId !== ""
-    }
-    if (state !== "active") return { facts, args: [] as ReadonlyArray<string> }
-    const m = yield* Manager.make
-    const inn = yield* Effect.result(m.inspect(e.root, false))
-    if (Result.isSuccess(inn)) {
-      facts.definitionInstalled = inn.success.service.definitionInstalled
-      facts.reachable = inn.success.service.managerAvailable
-    }
-    const inv = installedInvocation(e.root.dir)
-    facts.serviceProgram = inv?.program ?? ""
-    return { facts, args: inv?.arguments ?? [] }
-  })
-
-const classify = (f: GatewayFacts) => {
-  const s = classifyGateway(f)
-  return s instanceof UpgradeError ? Effect.fail(s) : Effect.succeed(s)
-}
-
-const NEED_YES = "upgrade changes the installed binary. Re-run with --yes to confirm."
-
 const runUpgradeInstall = (c: Ctx, e: Env) =>
   Effect.gen(function* () {
-    const wait = yield* c
-      .int("wait")
-      .pipe(Effect.mapError(() => inputf(`wait: expected a number of seconds from 0 to ${UPGRADE_MAX_WAIT}`)))
-    if (wait !== undefined && (wait < 0 || wait > UPGRADE_MAX_WAIT)) {
-      return yield* inputf(`wait: expected a number of seconds from 0 to ${UPGRADE_MAX_WAIT}`)
-    }
+    const badWait = inputf(`wait: expected a number of seconds from 0 to ${MAX_WAIT}`)
+    const wait = yield* c.int("wait").pipe(Effect.mapError(() => badWait))
+    if (wait !== undefined && (wait < 0 || wait > MAX_WAIT)) return yield* badWait
     if (wait !== undefined && c.bool("force")) return yield* inputf("give --wait or --force, not both")
     if (!releaseBuild()) {
       return yield* commandError(
         `This is a development build (${Version}), not a release, so there is nothing to upgrade from. Nothing was changed.`
       )
     }
-    const binary = yield* upgradeBinaryPath
+    const binary = yield* installedBinary
     yield* checkReplaceable(binary)
-    const { facts, args } = yield* gatherGatewayFacts(e, binary)
-    const state = yield* classify(facts)
+    const ops = yield* gatewayOps(e, binary, (line) => c.info`${line}`)
 
     // Which release, before asking anything of the gateway.
     const src = yield* defaultSource
@@ -284,14 +113,14 @@ const runUpgradeInstall = (c: Ctx, e: Env) =>
     if (!proceed) return yield* commandError(`Cannot compare ${tag} with ${Version}. Nothing was changed.`)
     if (!ready(trustedKeys())) return yield* new GateError()
     const free = yield* Effect.result(freeBytes(dirname(binary)))
-    if (Result.isSuccess(free) && free.success !== undefined && free.success < UPGRADE_NEEDS_BYTES) {
+    if (Result.isSuccess(free) && free.success !== undefined && free.success < NEEDED_BYTES) {
       return yield* commandError(`There is not enough room beside ${binary} for the download. Nothing was changed.`)
     }
 
     // Busy, or not. --force skips asking.
-    if (state === "managed" && !c.bool("force")) {
-      const base = yield* idleWaitBase(e)
-      yield* waitGatewayIdle(c, e, base, (wait ?? 0) * 1000)
+    if (ops !== undefined && !c.bool("force")) {
+      const target = { store: storeOf(e), audit: e.audit }
+      yield* waitGatewayIdle(target, yield* provenGatewayURL(e.root), (wait ?? 0) * 1000, (line) => c.error`${line}`)
     }
 
     c.info`Downloading and verifying ${tag}...`
@@ -302,23 +131,14 @@ const runUpgradeInstall = (c: Ctx, e: Env) =>
         Effect.gen(function* () {
           data["signedBy"] = cand.keyId
           let plan = `This replaces ${binary} (${Version} to ${target}) and keeps the old one for rollback.`
-          if (state === "managed") {
+          if (ops !== undefined) {
             plan += " It stops the gateway, restarts it through the service manager, and runs smoke."
           }
           c.info`${plan}`
-          if (!c.bool("yes")) {
-            if (c.global.json || c.global.nonInteractive || !stdinIsTerminal()) return yield* inputf(NEED_YES)
-            c.stderr.write("Continue? [y/N] ")
-            const { line, eof } = yield* readLine
-            // /dev/null looks like a terminal, and answers nothing.
-            if (eof && line === "") return yield* inputf(NEED_YES)
-            const a = line.trim().toLowerCase()
-            if (a !== "y" && a !== "yes") return yield* commandError("Stopped. Nothing was changed.")
-          }
-          const ops = state === "managed" ? yield* managedOps(c, e, binary, args) : {}
-          const res = yield* Effect.result(apply(cand, binary, ops))
+          yield* confirm(c, "upgrade changes the installed binary. Re-run with --yes to confirm.")
+          const res = yield* Effect.result(apply(cand, binary, ops ?? {}))
           const err = Result.isFailure(res) ? res.failure : undefined
-          data["rolledBack"] = typeof err === "object" && err !== null && "rolledBack" in err && err.rolledBack === true
+          data["rolledBack"] = err instanceof ApplyError && err.rolledBack
           yield* e.audit.upgrade("audit.upgrade-applied", Version, target, cand.sha256, applyOutcome(err))
           if (err !== undefined) {
             if (err instanceof SmokeFailed) {
@@ -328,9 +148,8 @@ const runUpgradeInstall = (c: Ctx, e: Env) =>
             return yield* Effect.fail(err)
           }
           data["changed"] = true
-          e.audit.withResult(data)
           c.info`Now running ${target}.`
-          if (state !== "managed") c.info`No gateway was running here. To start one: local-base start`
+          if (ops === undefined) c.info`No gateway was running here. To start one: local-base start`
           c.info`To go back: local-base upgrade rollback`
           c.info`If that will not run: ${rollbackLine(binary)}`
           return data
@@ -366,17 +185,15 @@ const runCheckUpdates = (c: Ctx, e: Env) =>
 
 const runUpgradeRollback = (c: Ctx, e: Env) =>
   Effect.gen(function* () {
-    const binary = yield* upgradeBinaryPath
+    const binary = yield* installedBinary
     if (!existsSync(binary + PREVIOUS_SUFFIX)) {
       return yield* commandError("There is no previous version to go back to. Nothing was changed.")
     }
-    const { facts, args } = yield* gatherGatewayFacts(e, binary)
-    const state = yield* classify(facts)
-    const ops: Ops = state === "managed" ? yield* managedOps(c, e, binary, args) : {}
+    const ops = yield* gatewayOps(e, binary, (line) => c.info`${line}`)
     // What it goes back to, for the record, if the file will say.
     const v = yield* Effect.result(runVersion(binary + PREVIOUS_SUFFIX))
     const to = Result.isSuccess(v) ? versionForAudit(v.success) : "unknown"
-    const done = yield* Effect.result(rollback(binary, ops))
+    const done = yield* Effect.result(rollback(binary, ops ?? {}))
     if (Result.isFailure(done)) {
       yield* e.audit.upgrade("audit.upgrade-rolled-back", Version, to, "", "failed")
       return yield* Effect.fail(done.failure)
@@ -404,10 +221,7 @@ export const upgradeCommand = (): Cmd => ({
     "local-base upgrade rollback"
   ],
   // --check must not open or write anything.
-  run: (c) =>
-    c.bool("check")
-      ? runUpgradeCheck(c)
-      : Effect.scoped(Effect.flatMap(openEnv(c.global.root, c.stderr), (e) => runUpgradeInstall(c, e))),
+  run: (c) => (c.bool("check") ? runUpgradeCheck(c) : withEnv(runUpgradeInstall)(c)),
   sub: [
     { name: "rollback", summary: "Go back to the previous version", run: withEnv(runUpgradeRollback) },
     {

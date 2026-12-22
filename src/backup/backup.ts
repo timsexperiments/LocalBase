@@ -15,7 +15,7 @@ import * as backends from "../backends/backends.ts"
 import * as catalog from "../catalog/catalog.ts"
 import * as J from "../models/json.ts"
 import type { Root } from "../root/root.ts"
-import { writableByOthers } from "../root/secure.ts"
+import { shellQuote, writableByOthers } from "../root/secure.ts"
 import { readOwnedRegular } from "../safefile/safefile.ts"
 import * as Store from "../store/store.ts"
 import { isBusy, isUnfinishedWrite, retryBusy } from "./db.ts"
@@ -57,7 +57,6 @@ import {
   busyMessage,
   copyDatabase,
   ownedByMe,
-  quote,
   readableDatabase,
   readRoot,
   readSecrets,
@@ -369,10 +368,10 @@ export const create = (o: Options) =>
     Effect.catchIf(
       (e) => isBusy(e),
       (e) => {
-        let retry = "local-base --root " + quote(o.root.dir) + " backup"
+        let retry = "local-base --root " + shellQuote(o.root.dir) + " backup"
         if (o.dryRun === true) retry += " --dry-run"
         if (o.excludeSecrets === true) retry += " --exclude-secrets"
-        if ((o.output ?? "") !== "") retry += " --output " + quote(o.output ?? "")
+        if ((o.output ?? "") !== "") retry += " --output " + shellQuote(o.output ?? "")
         return Effect.fail(failure(busyMessage(o.root.dir, retry, e), e))
       }
     ),
@@ -514,7 +513,7 @@ const selfCheck = (archive: string, stage: string) =>
   }).pipe(Effect.scoped)
 
 export { BackupError, Refused } from "./errors.ts"
-export { stage, Staged } from "./restore.ts"
+export { cautionAboutPorts, stage, Staged } from "./restore.ts"
 export { type Done, undoRestore as undo } from "./journal.ts"
 export { unfinishedWrite } from "./secrets.ts"
 export {

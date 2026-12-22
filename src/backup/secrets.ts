@@ -224,9 +224,6 @@ export const readRoot = (dbPath: string, o: Options) =>
     return copied._tag === "Success" ? copied.success : r
   })
 
-/** quote makes a path safe to paste into a shell. */
-export const quote = (s: string): string => "'" + s.replaceAll("'", `'\\''`) + "'"
-
 /**
  * busyMessage is what a person reads when the database stayed busy, with the command to run again. It
  * names no command to stop anything: `local-base stop` also disables the service, which is far too much

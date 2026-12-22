@@ -16,31 +16,21 @@ import {
   type Line,
   type SignIn
 } from "../../src/backup/signin.ts"
-import { Ctx } from "../../src/cli/cli.ts"
 import {
-  backupArgument,
   bringBackFlag,
+  grantLines,
   MAX_GRANT_LINES,
+  nextLines,
+  ownSettingLines,
   printableReport,
-  printGrants,
-  printOwnSettings,
-  printRestoreNext,
-  printRestoreReport,
-  printSignIn,
-  shellQuoted
-} from "../../src/cmd/backup.ts"
-import { capture, configuredRoot, onStore, runApp, sandbox } from "./harness.ts"
+  reportLines,
+  signInLines
+} from "../../src/backup/reportText.ts"
+import { configuredRoot, onStore, runApp, sandbox } from "./harness.ts"
 
 const box = sandbox()
 
-/** What a print function writes, given these arguments. */
-const printed = (print: (c: Ctx) => void, args: Array<string> = []): string => {
-  const out = capture()
-  const c = new Ctx({ root: "", json: false, nonInteractive: true }, out, out)
-  c.args = args
-  print(c)
-  return out.text
-}
+const text = (lines: ReadonlyArray<string>): string => lines.map((line) => line + "\n").join("")
 
 const reportWith = (f: (r: Report) => void = () => {}, target = "/tmp/root"): Report => {
   const r = emptyReport(target, false, emptyManifest())
@@ -48,11 +38,8 @@ const reportWith = (f: (r: Report) => void = () => {}, target = "/tmp/root"): Re
   return r
 }
 
-const rendered = (rep: Report, args: Array<string> = []): string =>
-  printed((c) => {
-    printRestoreReport(c, rep)
-    printRestoreNext(c, rep, { beforeDir: "" })
-  }, args)
+const rendered = (rep: Report): string =>
+  text([...reportLines(rep), ...nextLines(rep, { beforeDir: "" }, "/b/backup.lbbackup")])
 
 /** A backup of root, at a new path. */
 const backupOf = async (root: string): Promise<string> => {
@@ -407,7 +394,7 @@ describe("the report as a person reads it", () => {
         { setting: "speech.provenance-marking", value: "off", thisRoot: "on", thisRootUnreadable: false }
       ]
     })
-    expect(printed((c) => printOwnSettings(c, rep))).toBe(
+    expect(text(ownSettingLines(rep))).toBe(
       "What this root does by itself:\n" +
         "  Checks GitHub once a day for a newer version: off\n" +
         "  Marks synthesized speech as made by AI: off (this root has it on)\n"
@@ -505,7 +492,7 @@ describe("key lines", () => {
 
   test("a path stays one word, and a relative backup is given in full", () => {
     const rep = reportWith((r) => (r.keysHeldBack = [{ id: "key_a", name: "admin", why: "" }]), "/a/it's josé")
-    const got = printed((c) => printRestoreNext(c, rep, { beforeDir: "/a/it's.before" }), ["/b/that's.lbbackup"])
+    const got = text(nextLines(rep, { beforeDir: "/a/it's.before" }, "/b/that's.lbbackup"))
     for (const want of [
       `Start it: local-base --root '/a/it'\\''s josé' start`,
       `restore --replace --bring-back-key key_a '/b/that'\\''s.lbbackup'`,
@@ -513,15 +500,14 @@ describe("key lines", () => {
     ]) {
       expect(got).toContain(want)
     }
-    printed((c) => expect(backupArgument(c)).toBe(shellQuoted(join(process.cwd(), "some.lbbackup"))), ["some.lbbackup"])
-    printed((c) => expect(backupArgument(c)).toBe("<this backup>"))
+    expect(text(nextLines(rep, { beforeDir: "" }, "some.lbbackup"))).toContain(
+      `'${join(process.cwd(), "some.lbbackup")}'`
+    )
   })
 
   test("several held back leave the choice to the person", () => {
     const rep = reportWith((r) => (r.keysHeldBack = keyList(2)))
-    expect(printed((c) => printRestoreNext(c, rep, { beforeDir: "" }))).toContain(
-      "restore --replace --bring-back-key <id> <this backup>"
-    )
+    expect(rendered(rep)).toContain("restore --replace --bring-back-key <id> '/b/backup.lbbackup'")
   })
 })
 
@@ -544,10 +530,8 @@ const signIn = (over: Partial<SignIn>): SignIn => ({
   ...over
 })
 
-const signInLines = (s: SignIn): string => printed((c) => printSignIn(c, s))
-
-const grantLines = (grants: ReadonlyArray<Grant>, gone: ReadonlyArray<Grant> = []): string =>
-  printed((c) => printGrants(c, grants, gone))
+const grantText = (grants: ReadonlyArray<Grant>, gone: ReadonlyArray<Grant> = []): string =>
+  text(grantLines(grants, gone))
 
 describe("who can sign in, and what each role gives", () => {
   // The words a person reads, for each case.
@@ -615,12 +599,12 @@ Everyone who signs in through a provider gets: nothing, unless a role gives it
 `
     ]
   ])("sign-in lines: %s", (_name, s, want) => {
-    expect(signInLines(s)).toBe(want)
+    expect(text(signInLines(s))).toBe(want)
   })
 
   // What would go, in the words a person reads, ahead of what stays.
   test("the lines for what goes read", () => {
-    const got = grantLines(
+    const got = grantText(
       [
         grant("owner", l("keys:manage"), [
           l("subject added at https://x.example", { against: AGAINST_NEW }),
@@ -653,12 +637,12 @@ Everyone who signs in through a provider gets: nothing, unless a role gives it
       l("last", { against: AGAINST_GONE })
     ]
     const more = "    and 3 more, 1 of them new, 2 of them losing this role. All of them: restore --dry-run --json\n"
-    expect(grantLines([grant("owner", l(""), who())]).endsWith(more)).toBe(true)
-    expect(grantLines([], [grant("owner", l(""), who())]).endsWith(more)).toBe(true)
+    expect(grantText([grant("owner", l(""), who())]).endsWith(more)).toBe(true)
+    expect(grantText([], [grant("owner", l(""), who())]).endsWith(more)).toBe(true)
   })
 
   test("role lines", () => {
-    const got = grantLines([
+    const got = grantText([
       grant("chat", l("inference:chat"), []),
       grant("empty", l(""), [l("subject 1234 at https://x.example")]),
       grant("member", l("models:read"), [], true),
@@ -681,7 +665,7 @@ Everyone who signs in through a provider gets: nothing, unless a role gives it
   shared: models:read (everyone who signs in through a provider has this)
     b@example.com, once a sign-in provider is chosen
 `)
-    expect(grantLines([])).toBe("")
+    expect(grantText([])).toBe("")
   })
 
   // A long list says how many it didn't print, and how many of those are new, and where to see them.
@@ -692,11 +676,11 @@ Everyone who signs in through a provider gets: nothing, unless a role gives it
       l("late", { against: AGAINST_NEW }),
       l("later", { against: AGAINST_NEW })
     ]
-    let got = grantLines([grant("owner", l("keys:manage"), who)])
+    let got = grantText([grant("owner", l("keys:manage"), who)])
     expect(got).toContain("    added (new to this root)\n")
     expect(got.endsWith("    and 12 more, 2 of them new. All of them: restore --dry-run --json\n")).toBe(true)
     expect(got.split("\n    ").length - 1).toBe(MAX_GRANT_LINES + 1)
-    got = grantLines([grant("owner", l(""), who.slice(1, MAX_GRANT_LINES + 2))])
+    got = grantText([grant("owner", l(""), who.slice(1, MAX_GRANT_LINES + 2))])
     expect(got.endsWith("    and 1 more. All of them: restore --dry-run --json\n")).toBe(true)
   })
 })

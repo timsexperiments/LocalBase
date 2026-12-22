@@ -12,9 +12,8 @@ import {
 } from "node:fs"
 import { join } from "node:path"
 import { starterPolicy } from "../../src/auth/policy.ts"
-import { Ctx } from "../../src/cli/cli.ts"
-import { openEnv } from "../../src/cmd/env.ts"
-import { waitGatewayIdle } from "../../src/cmd/upgrade.ts"
+import { openEnv, storeOf } from "../../src/cmd/env.ts"
+import { waitGatewayIdle } from "../../src/upgrade/gateway.ts"
 import { writeMoEGGUF } from "../placement/placementtest.ts"
 import type { Command } from "../../src/cli/cli.ts"
 import { app } from "../../src/cmd/app.ts"
@@ -736,12 +735,12 @@ describe("audit", () => {
     const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("", { status: 200 }) })
     try {
       const before = auditLines(root).length
-      const discard = { write: () => {} }
-      const c = new Ctx({ root, json: false, nonInteractive: true }, discard, discard)
       await run(
         Effect.scoped(
           Effect.flatMap(openEnv(root), (e) =>
-            Effect.ignore(waitGatewayIdle(c, e, `http://127.0.0.1:${server.port}`, 0, Effect.void))
+            Effect.ignore(
+              waitGatewayIdle({ store: storeOf(e), audit: e.audit }, `http://127.0.0.1:${server.port}`, 0, () => {})
+            )
           )
         )
       )

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import * as net from "node:net"
-import { openEnv } from "../../src/cmd/env.ts"
-import { checkSelected } from "../../src/cmd/smoke.ts"
+import { openEnv, storeOf } from "../../src/cmd/env.ts"
+import { probeModel } from "../../src/instance/smoke.ts"
 import { Effect } from "effect"
 import { run } from "./harness.ts"
 import { CHAT_SMALL, EMBEDDING, exerciseEveryModality, freeRun, start } from "./lab.ts"
@@ -35,8 +35,9 @@ describe("shutdown order", () => {
         Effect.scoped(
           Effect.gen(function* () {
             const e = yield* openEnv(g.root)
-            yield* checkSelected(e, CHAT_SMALL, "chat", "responses")
-            yield* checkSelected(e, EMBEDDING, "embeddings", null)
+            const target = { ...e, store: storeOf(e) }
+            yield* probeModel(target, CHAT_SMALL, "chat", "responses")
+            yield* probeModel(target, EMBEDDING, "embeddings", null)
           })
         )
       )

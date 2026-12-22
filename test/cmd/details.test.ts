@@ -4,7 +4,7 @@ import { appendFileSync, mkdirSync } from "node:fs"
 import { join } from "node:path"
 import { Writable } from "node:stream"
 import { compactJSON, StdoutWriteError, writeOut } from "../../src/cmd/logs.ts"
-import { errorReason } from "../../src/cmd/smoke.ts"
+import { errorReason } from "../../src/instance/smoke.ts"
 import { configuredRoot, roomyHost, runApp, sandbox } from "./harness.ts"
 
 const box = sandbox()

@@ -4,8 +4,9 @@
 import { Effect } from "effect"
 import * as fs from "node:fs"
 import { dirname, join } from "node:path"
+import { portListening } from "../runtime/ports.ts"
 import { canonical } from "../root/canonical.ts"
-import { writableByOthers } from "../root/secure.ts"
+import { shellQuote, writableByOthers } from "../root/secure.ts"
 import { openOwnedRegular, UnsafeFileError } from "../safefile/safefile.ts"
 import { InUseError } from "../store/errors.ts"
 import { type LiveFacts, readRootFacts } from "./commit.ts"
@@ -18,7 +19,7 @@ import type { Report } from "./report.ts"
 import { extract } from "./restoreUnpack.ts"
 import { checkTarget, existingAncestor } from "./restoreTarget.ts"
 import { validate } from "./restoreValidate.ts"
-import { busyMessage, quote, readableDatabase, readRoot, unfinishedWriteMessage } from "./secrets.ts"
+import { busyMessage, readableDatabase, readRoot, unfinishedWriteMessage } from "./secrets.ts"
 
 /** Staged is a backup read and checked, in a private directory beside its target. */
 export class Staged {
@@ -69,9 +70,9 @@ export const stage = (
     Effect.catchIf(
       (e) => isBusy(e),
       (e) => {
-        let retry = "local-base --root " + quote(targetDir) + " restore"
+        let retry = "local-base --root " + shellQuote(targetDir) + " restore"
         if (replace) retry += " --replace"
-        return refuse("%s", busyMessage(targetDir, retry + " " + quote(file), e))
+        return refuse("%s", busyMessage(targetDir, retry + " " + shellQuote(file), e))
       }
     ),
     Effect.withSpan("backup.stage")
@@ -174,3 +175,21 @@ const lstat = (p: string): fs.Stats | undefined => {
     return undefined
   }
 }
+
+/** Warns about ports the restored settings name that something already uses, or that nothing looked at. */
+export const cautionAboutPorts = (rep: Report, probe: boolean) =>
+  Effect.gen(function* () {
+    if (!probe) {
+      rep.cautions.push(
+        `Ports were not checked. These settings name [${rep.ports.join(" ")}], so make sure they are free before starting this root.`
+      )
+      return
+    }
+    for (const port of rep.ports) {
+      if (yield* portListening(port)) {
+        rep.cautions.push(
+          `Something already uses port ${port}, which these settings name. Choose free ports before starting this root: local-base --root ${shellQuote(rep.target)} config apply --file <file>`
+        )
+      }
+    }
+  })
