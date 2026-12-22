@@ -2,9 +2,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** What tests leave behind, removed for them: this file is preloaded by bunfig.toml. */
 import { afterAll, afterEach } from "bun:test"
+import { Config, Effect } from "effect"
 import { mkdtempSync, realpathSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+
+// Effect's default configuration is a copy of the environment from its first use, which must not be
+// in the middle of a test that changes the environment.
+Effect.runSync(Effect.exit(Config.String("PATH")))
 
 const made: Array<string> = []
 const undos: Array<() => unknown> = []

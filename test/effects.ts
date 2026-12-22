@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** Running effects in tests, and what they run against: the environment, a local server, a store. */
 import { BunServices } from "@effect/platform-bun"
-import { ConfigProvider, Effect, Layer, Logger, Result } from "effect"
+import { ConfigProvider, Effect, Layer, Result } from "effect"
 import { createHash } from "node:crypto"
 import { join } from "node:path"
 import * as Store from "../src/store/store.ts"
@@ -19,10 +19,12 @@ const currentEnv = () =>
     Object.entries(process.env).flatMap(([name, value]) => (value === undefined ? [] : [[name, value]]))
   )
 
-/** Bun's services, the environment as it is now, and no log output unless the effect captures it. */
+/**
+ * Bun's services and the environment as it is now. No logger: what a test makes with these would keep
+ * it, over the one a gateway gives.
+ */
 export const services = Layer.mergeAll(
   BunServices.layer,
-  Logger.layer([]),
   Layer.unwrap(Effect.sync(() => ConfigProvider.layer(ConfigProvider.fromEnv({ env: currentEnv() }))))
 )
 type Services = Layer.Success<typeof services>
