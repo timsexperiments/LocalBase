@@ -33,6 +33,8 @@ make run
 
 `make help` lists them all. To run one test file, use `bun test <path>`.
 
+**For changes to the installer, the service or upgrades on Linux,** run `bun test/platform/linux-check.ts`. It needs Docker, and takes the whole journey in throwaway Ubuntu, Debian and Fedora containers with systemd. Name one, such as `debian`, to run only that. `--arch x64` runs the x86-64 build, and with `--models` it downloads about 1 GB for each one and runs real models.
+
 ## Never touch a real install
 
 Tests and experiments must never use your real data directory, service or port.

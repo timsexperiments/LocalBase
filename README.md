@@ -47,7 +47,7 @@ You need git and the [Bun](https://bun.sh) version in [`package.json`](package.j
 
 ```sh
 git clone https://github.com/timsexperiments/LocalBase.git
-cd LocalBase/effect
+cd LocalBase
 bun install --frozen-lockfile
 bun run build
 ./dist/local-base --version
@@ -58,11 +58,11 @@ bun run build
 | Platform | Status |
 | --- | --- |
 | macOS, Apple Silicon | **First-class.** The development platform, and the only one where every type of model has a runtime |
-| Linux x86-64 | Not qualified for everyday use. Chat has a Vulkan and a CPU runtime. Images and transcription need Vulkan. Video isn't supported |
+| Linux x86-64 | Not qualified for everyday use. Chat has a Vulkan and a CPU runtime. Images and transcription need Vulkan. Video isn't supported. Install [what Linux needs](docs/install.md#what-linux-needs) first |
 | Windows x64 | **Preview**, unsigned. CPU chat, embeddings, transcription, images and Kokoro speech. NVIDIA and video are experimental |
 | macOS Intel, Linux ARM64 | The gateway runs, but no model runtime is packaged. You would have to supply your own, which nobody has tried |
 
-[What runs where](docs/platforms.md) says what has actually been run. Not yet checked: real NVIDIA hardware, Macs with 8 or 16 GB, `local-base start` on a real Linux host, and real phones and microphones.
+[What runs where](docs/platforms.md) says what has actually been run. Not yet checked: real NVIDIA hardware, Macs with 8 or 16 GB, the service on a real Linux computer, and real phones and microphones.
 
 **Memory** decides what you can run. The smallest chat model is planned at about 5 GB, and the larger ones at more than 20 GB. LocalBase also keeps at least 8 GiB free for the system, so even the smallest needs about 13 GiB free. `local-base doctor` reports what LocalBase sees, and `local-base models catalog --fits` lists what fits. See [the memory reserve](docs/memory-reserve-guide.md).
 

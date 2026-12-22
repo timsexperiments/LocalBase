@@ -23,6 +23,19 @@ sh install.sh
 
 Then follow the [quickstart](../README.md#quickstart).
 
+### What Linux needs
+
+The installer needs `curl`, `tar`, `gzip` and `awk`. The service needs systemd. The models need some libraries that small and server installs leave out:
+
+| For | Debian and Ubuntu | Fedora | Oldest system |
+| --- | --- | --- | --- |
+| Chat, embeddings and decisions | `libgomp1` | `libgomp` | glibc 2.34: Ubuntu 22.04, Debian 12 |
+| Transcription, images and Qwen3 speech | `libgomp1 libvulkan1` and a Vulkan driver | `libgomp vulkan-loader` and a Vulkan driver | glibc 2.38: Ubuntu 24.04, Debian 13, Fedora 39 |
+
+`mesa-vulkan-drivers` is the Vulkan driver for AMD and Intel GPUs. It also has a slow one that runs on the CPU. NVIDIA's driver brings its own. `local-base doctor` says when `libgomp` is missing, and `local-base models backend <id>` says why a model has nothing to run it.
+
+This is for x86-64. LocalBase has [no model runtimes for Linux on ARM64](platforms.md) yet.
+
 ### Install by hand
 
 Download the archive for your computer and `checksums.txt` from the [releases page](https://github.com/timsexperiments/LocalBase/releases).
@@ -96,13 +109,15 @@ Releases also carry `checksums.txt.sig`, the maintainer's signature. The [built-
 
 The hash comes from the data directory, so each data directory gets its own service.
 
-On Linux a user service stops when you log out, unless lingering is on:
+On Linux a user service starts when you sign in and stops when you sign out. To start it at boot and keep it running:
 
 ```sh
 loginctl enable-linger "$USER"
 ```
 
-Its output goes to the user journal (`journalctl --user -u 'local-base-gateway-*'`). `local-base start` hasn't been tried on a real Linux host. To run without a service manager, use `local-base serve`.
+If `start` says the user manager isn't running, you probably got to this account with `su` or `sudo`. Sign in to it directly, or turn lingering on for it with `sudo`.
+
+Its output goes to the user journal (`journalctl --user -u 'local-base-gateway-*'`). To run without a service manager, use `local-base serve`.
 
 ## Uninstall
 
@@ -115,7 +130,7 @@ rm -f ~/.local/bin/local-base ~/.local/bin/local-base.previous
 rm -rf ~/.local/share/doc/local-base
 ```
 
-Backups you made stay where they are, and chat history stays in your browser.
+If you turned lingering on only for LocalBase, turn it off with `loginctl disable-linger`. Backups you made stay where they are, and chat history stays in your browser.
 
 ## Signing setup for maintainers
 
