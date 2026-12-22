@@ -33,9 +33,9 @@ local-base connect opencode > opencode.json
 | curl | `curl` | Run |
 | OpenAI Python SDK | `python` | Run |
 | OpenAI JavaScript SDK | `javascript` | Run |
-| [Vercel AI SDK](../effect/AI-SDK.md) | `ai-sdk` | Run |
-| [Codex CLI](../effect/docs/coding-agents.md#codex-cli) | `codex` | Run |
-| [opencode](../effect/docs/coding-agents.md) | `opencode` | Not run |
+| [Vercel AI SDK](ai-sdk.md) | `ai-sdk` | Run |
+| [Codex CLI](coding-agents.md#codex-cli) | `codex` | Run |
+| [opencode](coding-agents.md) | `opencode` | Not run |
 | Continue | `continue` | Not run |
 | Cline | `cline` | Not run |
 | Aider | `aider` | Not run |
@@ -43,7 +43,7 @@ local-base connect opencode > opencode.json
 | goose | `goose` | Not run |
 | Open WebUI | `open-webui` | Not run |
 
-**Help check one.** If you use a client marked "not run", run `local-base connect <client> --create-key`, follow what it prints, and send a message. Then open an issue or a pull request with the client's version and what happened. If it works, the change is to set `run: true` for it in `effect/src/connect/clients.ts`.
+**Help check one.** If you use a client marked "not run", run `local-base connect <client> --create-key`, follow what it prints, and send a message. Then open an issue or a pull request with the client's version and what happened. If it works, the change is to set `run: true` for it in `src/connect/clients.ts`.
 
 ## What won't work
 

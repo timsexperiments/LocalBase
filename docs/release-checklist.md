@@ -5,10 +5,10 @@ For maintainers. The release stays a draft until someone has reviewed the actual
 ## Before tagging
 
 - [ ] The commit is on `main`, the checkout is clean, and the `checks` job and the repository guards pass. Review skipped tests.
-- [ ] `effect/package.json` has the version, and [the changelog](../CHANGELOG.md) has its release date. Read the notes with `scripts/release/build.sh notes`.
+- [ ] `package.json` has the version, and [the changelog](../CHANGELOG.md) has its release date. Read the notes with `scripts/release/build.sh notes`.
 - [ ] `LICENSE` and third-party notices are current. The history and archives hold no secrets or private material.
 - [ ] [Repository settings](repo-settings.md), protected tags and [Apple signing secrets](install.md#signing-setup-for-maintainers) are in place. Only trusted maintainers can publish or change signing workflows.
-- [ ] The private key matches [the public key in the build](../effect/assets/release-keys.json) and is backed up, as below.
+- [ ] The private key matches [the public key in the build](../assets/release-keys.json) and is backed up, as below.
 - [ ] From a clean checkout, `make bootstrap` and `make rehearse` pass.
 - [ ] For 0.2.0, the advisory for the [known issue in 0.1.0](../SECURITY.md#known-issue-in-010) is ready to publish.
 
@@ -78,7 +78,7 @@ spctl --assess -vv --type open --context context:primary-signature "$binary"
 This hashes every listed file, signs the checksum list and verifies the result against the pinned public key. It won't replace an existing signature.
 
 ```sh
-(cd effect && bun --no-env-file scripts/sign-checksums.ts "$draft" localbase-release-1 --keychain)
+bun --no-env-file scripts/sign-checksums.ts "$draft" localbase-release-1 --keychain
 ```
 
 To use a key file instead, set `LOCALBASE_RELEASE_PRIVATE_KEY_FILE` to its path and leave out `--keychain`.

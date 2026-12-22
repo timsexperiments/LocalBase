@@ -31,7 +31,7 @@ Out of scope: someone with the same account or write access to the data director
 
 ## The boundaries
 
-Tests are under `effect/test/`.
+Tests are under `test/`.
 
 | Boundary | How it holds | Tests |
 | --- | --- | --- |

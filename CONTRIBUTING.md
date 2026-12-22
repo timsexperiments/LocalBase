@@ -2,11 +2,11 @@
 
 Thanks for helping. Bug fixes and docs are welcome straight away. For a larger change, open an issue first so we can agree the approach before you spend time on it.
 
-LocalBase is the TypeScript application in [`effect/`](effect/), built with [Effect](https://effect.website) and [Bun](https://bun.sh). [The architecture](docs/architecture.md) explains how it fits together and where to add things.
+LocalBase is one TypeScript application, built with [Effect](https://effect.website) and [Bun](https://bun.sh). [The architecture](docs/architecture.md) explains how it fits together and where to add things.
 
 ## Set up
 
-You need git, `make` and the Bun version in [`effect/package.json`](effect/package.json). You don't need a GPU, a model or a runtime.
+You need git, `make` and the Bun version in [`package.json`](package.json). You don't need a GPU, a model or a runtime.
 
 ```sh
 git clone https://github.com/timsexperiments/LocalBase.git
@@ -31,7 +31,7 @@ make run
 | `make rehearse` | Rehearse a release. It publishes nothing |
 | `make hooks` | Run the fast checks before each commit |
 
-`make help` lists them all. To run one test file, use `bun test <path>` in `effect/`.
+`make help` lists them all. To run one test file, use `bun test <path>`.
 
 ## Never touch a real install
 
@@ -44,12 +44,10 @@ Tests and experiments must never use your real data directory, service or port.
 
 ## Code style
 
-LocalBase is the Effect and Bun application in [`effect/`](effect/). New work goes there.
-
 **Structure**
 
 - An operation lives in its domain directory and does its own validation, auditing and telemetry. The API, the UI and the CLI only read input, call it, and present the result.
-- A helper that two directories need goes in `effect/src/shared/`. Look there before writing one.
+- A helper that two directories need goes in `src/shared/`. Look there before writing one.
 - Failures are tagged errors in the Effect's error channel. Use `throw` only for a programming mistake.
 - Name operations with `Effect.fn("area.operation")`. That makes the trace span, so don't time or log the same thing by hand.
 - Provide dependencies as services and layers, not module-level state.
@@ -64,7 +62,7 @@ LocalBase is the Effect and Bun application in [`effect/`](effect/). New work go
 
 - Test behaviour a user or caller depends on. Don't pin source text or repeat a case another test covers.
 - Use `test.each` when cases differ only in data.
-- Take temporary roots, databases, servers and cleanup from the shared fixtures in `effect/test/`.
+- Take temporary roots, databases, servers and cleanup from the shared fixtures in `test/`.
 
 ## Pull requests
 
@@ -83,19 +81,19 @@ LocalBase is the Effect and Bun application in [`effect/`](effect/). New work go
 
 The built-in catalog is deliberately small: models tested on real hardware, with one chat model for each size of machine and one model for each job. Please [request a model](.github/ISSUE_TEMPLATE/model_request.yml) before doing the work, because a maintainer has to approve catalog changes. Anyone can already use other models through [imports or their own catalog entries](docs/user-catalog.md).
 
-1. Add a JSON file under `effect/assets/catalog/<kind>/` and list it in `effect/assets/catalog/order.txt`. The order breaks ties between recommendations.
+1. Add a JSON file under `assets/catalog/<kind>/` and list it in `assets/catalog/order.txt`. The order breaks ties between recommendations.
 2. State facts only: license, revision, sizes, checksums, context window and tasks. Leave out quality claims and benchmark rankings, and say whether a memory figure is measured or estimated. See [adding a measurement](docs/memory-calibration.md#adding-a-measurement).
-3. Run `bun effect/scripts/catalog-feed.ts` to regenerate the published feed, then `make check`.
+3. Run `bun scripts/catalog-feed.ts` to regenerate the published feed, then `make check`.
 
-To remove a model, move its file to `effect/assets/catalog/former/` and its line to `former/order.txt`, so the feed keeps describing it.
+To remove a model, move its file to `assets/catalog/former/` and its line to `former/order.txt`, so the feed keeps describing it.
 
 ## Generated files
 
 | File | Regenerate it with |
 | --- | --- |
-| `docs/api-reference.md` | `bun effect/scripts/openapi-docs.ts`, after changing `effect/assets/openapi.json` |
-| `catalog/feed-v2.json` | `bun effect/scripts/catalog-feed.ts`, after changing the catalog or the memory measurements |
-| `effect/assets/web/static/app.css` | `make css`, after changing templates or styles |
+| `docs/api-reference.md` | `bun scripts/openapi-docs.ts`, after changing `assets/openapi.json` |
+| `catalog/feed-v2.json` | `bun scripts/catalog-feed.ts`, after changing the catalog or the memory measurements |
+| `assets/web/static/app.css` | `make css`, after changing templates or styles |
 
 Add `--check` to the first two to see whether the file is current without writing it.
 

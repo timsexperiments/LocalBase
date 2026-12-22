@@ -43,7 +43,7 @@ Requests must name a model. The first one also downloads the model's runtime, so
 
 ### Build from source
 
-You need git and the [Bun](https://bun.sh) version in [`effect/package.json`](effect/package.json).
+You need git and the [Bun](https://bun.sh) version in [`package.json`](package.json).
 
 ```sh
 git clone https://github.com/timsexperiments/LocalBase.git
@@ -73,7 +73,7 @@ bun run build
 - **Studio.** Pages for Chat, Image, Speech, Transcribe, Video and Decisions. Generation carries on when you leave the page.
 - **Memory-safe loading.** A model that doesn't fit is refused, with the reason. When memory runs short, idle models are stopped first.
 - **Model management.** A small tested catalog, plus [imports](docs/user-catalog.md) from Hugging Face, links and local files. One model of each type runs at a time.
-- **Coding agents.** `local-base connect` writes settings for opencode, Codex CLI and others. See [coding agents](effect/docs/coding-agents.md).
+- **Coding agents.** `local-base connect` writes settings for opencode, Codex CLI and others. See [coding agents](docs/coding-agents.md).
 - **Operations.** Structured logs, a redacted diagnostics bundle, [backups](docs/backup.md), a [configuration file](docs/declarative-config.md), and optional [OpenTelemetry export and Prometheus metrics](docs/operations.md#telemetry).
 
 ## Security model
@@ -94,7 +94,7 @@ The gateway listens on `127.0.0.1` by default. To reach it from elsewhere, publi
 - **Get going:** [install and uninstall](docs/install.md), [first-run sign-in](docs/first-run-sign-in.md), [connect an app](docs/connect.md), [FAQ](docs/faq.md)
 - **Run it:** [configuration](docs/configuration.md), [configuration file](docs/declarative-config.md), [operations](docs/operations.md), [usage](docs/usage.md), [upgrades](docs/upgrade.md), [backup and restore](docs/backup.md)
 - **Models:** [find and install models](docs/user-catalog.md), [licenses](docs/model-licenses.md), [why a model was refused](docs/model-refusals.md), [install failures](docs/install-failures.md), [memory reserve](docs/memory-reserve-guide.md), [GPU memory limit](docs/gpu-memory-limit.md), [speech marking](docs/speech-marking.md)
-- **Build on it:** [API guide](docs/api.md), [API reference](docs/api-reference.md), [host and admission API](docs/host-api.md), [Vercel AI SDK](effect/AI-SDK.md), [coding agents](effect/docs/coding-agents.md)
+- **Build on it:** [API guide](docs/api.md), [API reference](docs/api-reference.md), [host and admission API](docs/host-api.md), [Vercel AI SDK](docs/ai-sdk.md), [coding agents](docs/coding-agents.md)
 - **Security and privacy:** [authentication](docs/authentication.md), [where secrets live](docs/secrets.md), [privacy](docs/privacy.md)
 - **When something goes wrong:** [troubleshooting](docs/troubleshooting.md), [getting help](SUPPORT.md)
 - **Project:** [changelog](CHANGELOG.md), [versioning](docs/versioning.md), [roadmap](ROADMAP.md), [architecture](docs/architecture.md)

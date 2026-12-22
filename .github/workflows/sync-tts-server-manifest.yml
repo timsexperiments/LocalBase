@@ -74,20 +74,20 @@ jobs:
       - name: Update and verify only tts-server manifest entries
         run: |
           bun run scripts/runtimes/tts-release.ts update-manifest \
-            --manifest effect/assets/runtime/managed-runtime-manifest.json \
+            --manifest assets/runtime/managed-runtime-manifest.json \
             --receipt "$RUNNER_TEMP/tts-server-release-receipt.json"
           bun run scripts/runtimes/tts-release.ts verify-manifest \
-            --manifest effect/assets/runtime/managed-runtime-manifest.json \
+            --manifest assets/runtime/managed-runtime-manifest.json \
             --receipt "$RUNNER_TEMP/tts-server-release-receipt.json"
       - name: Commit manifest update
         id: commit
         env:
           RUNTIME_TAG: ${{ steps.runtime.outputs.tag }}
         run: |
-          if git diff --quiet -- effect/assets/runtime/managed-runtime-manifest.json; then
+          if git diff --quiet -- assets/runtime/managed-runtime-manifest.json; then
             printf 'changed=false\n' >> "$GITHUB_OUTPUT"
           else
-            git add effect/assets/runtime/managed-runtime-manifest.json
+            git add assets/runtime/managed-runtime-manifest.json
             git commit -m "chore: pin $RUNTIME_TAG tts-server runtime archives"
             printf 'changed=true\n' >> "$GITHUB_OUTPUT"
           fi

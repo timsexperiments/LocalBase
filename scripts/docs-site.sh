@@ -54,7 +54,7 @@ root_page SECURITY.md security-policy.md
 # The quickstart is the README's section, so the two can't drift apart.
 {
   awk '/^## Quickstart/ { on = 1; print "# Quickstart"; next } on && /^### |^## / { exit } on { print }' "$repo/README.md"
-} | /usr/bin/env perl -pe 's{\]\(docs/}{](}g; s{\]\((effect|scripts)/}{]('"$blob"'/$1/}g' > "$source/quickstart.md"
+} | /usr/bin/env perl -pe 's{\]\(docs/}{](}g; s{\]\((src|test|scripts|package\.json)}{]('"$blob"'/$1}g' > "$source/quickstart.md"
 
 # Links that leave the site, and the pages that moved.
 for page in "$source"/*.md; do
@@ -62,9 +62,9 @@ for page in "$source"/*.md; do
     s{\]\(\.\./README\.md(#[^)]*)?\)}{]($ENV{BLOB}/README.md$1)}g;
     s{\]\(README\.md(#[^)]*)?\)}{]($ENV{BLOB}/README.md$1)}g;
     s{\]\(\.\./THIRD_PARTY_NOTICES\.md\)}{]($ENV{BLOB}/THIRD_PARTY_NOTICES.md)}g;
-    s{\]\(\.\./(effect|catalog|runtimes|packaging|scripts|\.github)/}{]($ENV{BLOB}/$1/}g;
+    s{\]\(\.\./(src|test|bench|assets|catalog|runtimes|packaging|scripts|package\.json|\.github)}{]($ENV{BLOB}/$1}g;
     s{\]\((?:\.\./)?(internals/)}{]($ENV{BLOB}/docs/$1}g;
-    s{\]\((effect|catalog|runtimes|packaging|scripts|\.github|LICENSE|REUSE\.toml)(/|\))}{]($ENV{BLOB}/$1$2}g;
+    s{\]\((src|test|bench|assets|catalog|runtimes|packaging|scripts|package\.json|\.github|LICENSE|REUSE\.toml)(/|\))}{]($ENV{BLOB}/$1$2}g;
     s{\]\((?:\.\./)?CONTRIBUTING\.md}{](contributing.md}g;
     s{\]\((?:\.\./)?ROADMAP\.md}{](roadmap.md}g;
     s{\]\((?:\.\./)?CHANGELOG\.md}{](changelog.md}g;

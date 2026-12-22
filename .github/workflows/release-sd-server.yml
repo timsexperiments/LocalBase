@@ -10,8 +10,8 @@ on:
       - scripts/runtimes/sd-release/**
       - scripts/runtimes/sd-patches/**
       - .github/workflows/sync-sd-server-manifest.yml
-      - effect/src/runtime/video.ts
-      - effect/test/runtime/video.test.ts
+      - src/runtime/video.ts
+      - test/runtime/video.test.ts
       - scripts/runtimes/sd-gpu-pci-contract.ts
   workflow_dispatch:
     inputs:
@@ -81,7 +81,6 @@ jobs:
           strings build-sd-server/sd-server | grep -Fxq 'WAV must contain PCM16 or IEEE float32 samples'
       - name: It accepts the gateway's video launch arguments
         # Setting the binary turns the test on, and Bun fails when no test has this name.
-        working-directory: effect
         env:
           LOCALBASE_SD_SERVER_BINARY: ${{ github.workspace }}/build-sd-server/sd-server
         run: |
@@ -142,7 +141,6 @@ jobs:
           strings build-sd-server/sd-server | grep -Fxq 'WAV must contain PCM16 or IEEE float32 samples'
       - name: It accepts the gateway's video launch arguments
         # Setting the binary turns the test on, and Bun fails when no test has this name.
-        working-directory: effect
         env:
           LOCALBASE_SD_SERVER_BINARY: ${{ github.workspace }}/build-sd-server/sd-server
         run: |

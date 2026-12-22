@@ -11,7 +11,7 @@ This is the reasoning behind [the memory reserve](../memory-reserve-guide.md), a
 
 ## How it works
 
-`reserve = max(minimum, percent of total)`, in `effect/src/memory/controller.ts`. The default is 15% and 8 GiB.
+`reserve = max(minimum, percent of total)`, in `src/memory/controller.ts`. The default is 15% and 8 GiB.
 
 | Check | Rule | Result |
 | --- | --- | --- |

@@ -54,7 +54,7 @@ check_archive local-base-linux-arm64.tar.gz local-base-linux-arm64 aarch64
 check_archive local-base-linux-x64.tar.gz local-base-linux-x64 x86-64
 check_archive local-base-windows-x64.zip local-base.exe x86-64
 tar -tzf "$dist/local-base-source.tar.gz" > "$work/source.txt"
-grep -Fxq LocalBase/effect/src/main.ts "$work/source.txt" || fail "the source archive has no effect/src/main.ts"
+grep -Fxq LocalBase/src/main.ts "$work/source.txt" || fail "the source archive has no src/main.ts"
 
 step "installer, checksums and Homebrew formula"
 scripts/release/build.sh finish "$output"

@@ -26,7 +26,6 @@ bun run build:local
 To rebuild LocalBase's compiled executable with this custom Bun, from the root of the matching LocalBase source archive run:
 
 ```sh
-cd effect
 bun install --frozen-lockfile
 /path/to/bun/build/debug-local/bun-debug build src/main.ts src/gateway/runs/storeWorker.ts --compile --minify --no-compile-autoload-dotenv --no-compile-autoload-bunfig --outfile=local-base
 ```

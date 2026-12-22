@@ -1,9 +1,9 @@
-import { createHash } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { createHash } from "node:crypto"
+import { mkdtemp, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 
-const bunCommit = "744846f844374847c902b5e7fd59b4342a51ef99";
+const bunCommit = "744846f844374847c902b5e7fd59b4342a51ef99"
 
 // Registry crates linked into Bun's bun_runtime staticlib at the pin. Union of
 // `cargo tree --locked -p bun_runtime -e normal,no-proc-macro --prefix none
@@ -28,23 +28,23 @@ selectors 0.33.0; servo_arc 0.4.3; sha3 0.10.9; siphasher 1.0.3;
 smallvec 1.15.1; stable_deref_trait 1.2.1; strum 0.26.3; subtle 2.6.1;
 thiserror 2.0.18; typed-arena 2.0.2; typenum 1.20.0; zeroize 1.8.2`
   .split(";")
-  .map((entry) => entry.trim().split(/\s+/) as [string, string]);
+  .map((entry) => entry.trim().split(/\s+/) as [string, string])
 
 // Crates whose published archive carries no license file. The note records
 // where the terms come from; the URL is fetched and reproduced verbatim.
 const upstreamLicenses: Record<string, { url: string; note: string }> = {
   "blake2b_simd@1.0.4": {
     url: "https://raw.githubusercontent.com/oconnor663/blake2_simd/6a94ae2e18985c7c35bada8a4d438bfe9ab0d0c0/LICENSE",
-    note: "Cargo.toml declares MIT; the archive has no license file. The repository LICENSE at the crate's .cargo_vcs_info.json commit follows.",
+    note: "Cargo.toml declares MIT; the archive has no license file. The repository LICENSE at the crate's .cargo_vcs_info.json commit follows."
   },
   "selectors@0.33.0": {
     url: "https://www.mozilla.org/media/MPL/2.0/index.txt",
-    note: "Cargo.toml declares MPL-2.0 and each source file carries the MPL-2.0 Exhibit A header; the archive has no license file. Source Code Form: https://github.com/servo/stylo/tree/f319793c6989dba83994fbd10d560b21ad4a0c85/selectors and https://static.crates.io/crates/selectors/selectors-0.33.0.crate. The MPL-2.0 text follows.",
-  },
-};
+    note: "Cargo.toml declares MPL-2.0 and each source file carries the MPL-2.0 Exhibit A header; the archive has no license file. Source Code Form: https://github.com/servo/stylo/tree/f319793c6989dba83994fbd10d560b21ad4a0c85/selectors and https://static.crates.io/crates/selectors/selectors-0.33.0.crate. The MPL-2.0 text follows."
+  }
+}
 
-const rustCommit = "9f36de775bc636c8e88c31a173c2bcb6995956a0"; // nightly-2026-07-20
-const rustRaw = `https://raw.githubusercontent.com/rust-lang/rust/${rustCommit}`;
+const rustCommit = "9f36de775bc636c8e88c31a173c2bcb6995956a0" // nightly-2026-07-20
+const rustRaw = `https://raw.githubusercontent.com/rust-lang/rust/${rustCommit}`
 
 // Registry crates statically linked through Rust std for the apple-darwin and
 // linux-gnu targets, from std's dependency list in library/Cargo.lock.
@@ -55,95 +55,76 @@ addr2line 0.27.0; adler2 2.0.1; cfg-if 1.0.4; gimli 0.34.0; hashbrown 0.17.1;
 libc 0.2.185; memchr 2.7.6; miniz_oxide 0.9.1; object 0.39.1;
 rustc-demangle 0.1.28`
   .split(";")
-  .map((entry) => entry.trim().split(/\s+/) as [string, string]);
+  .map((entry) => entry.trim().split(/\s+/) as [string, string])
 
 async function fetchText(url: string) {
-  const response = await fetch(url);
-  if (!response.ok)
-    throw new Error(`Could not fetch ${url}: ${response.status}.`);
-  return response.text();
+  const response = await fetch(url)
+  if (!response.ok) throw new Error(`Could not fetch ${url}: ${response.status}.`)
+  return response.text()
 }
 
-async function crateNotices(
-  lockUrl: string,
-  list: [string, string][],
-  directory: string,
-) {
-  const checksums = new Map<string, string>();
+async function crateNotices(lockUrl: string, list: [string, string][], directory: string) {
+  const checksums = new Map<string, string>()
   for (const block of (await fetchText(lockUrl)).split("[[package]]")) {
-    const name = /^name = "([^"]+)"/m.exec(block)?.[1];
-    const version = /^version = "([^"]+)"/m.exec(block)?.[1];
-    const checksum = /^checksum = "([0-9a-f]{64})"/m.exec(block)?.[1];
-    if (name && version && checksum)
-      checksums.set(`${name}@${version}`, checksum);
+    const name = /^name = "([^"]+)"/m.exec(block)?.[1]
+    const version = /^version = "([^"]+)"/m.exec(block)?.[1]
+    const checksum = /^checksum = "([0-9a-f]{64})"/m.exec(block)?.[1]
+    if (name && version && checksum) checksums.set(`${name}@${version}`, checksum)
   }
-  const sections: string[] = [];
+  const sections: string[] = []
   for (const [name, version] of list) {
-    const checksum = checksums.get(`${name}@${version}`);
-    if (!checksum)
-      throw new Error(`No Cargo.lock checksum for ${name}@${version}.`);
-    const response = await fetch(
-      `https://static.crates.io/crates/${name}/${name}-${version}.crate`,
-    );
-    if (!response.ok)
-      throw new Error(
-        `Failed to fetch ${name}@${version}: ${response.status}.`,
-      );
-    const bytes = new Uint8Array(await response.arrayBuffer());
+    const checksum = checksums.get(`${name}@${version}`)
+    if (!checksum) throw new Error(`No Cargo.lock checksum for ${name}@${version}.`)
+    const response = await fetch(`https://static.crates.io/crates/${name}/${name}-${version}.crate`)
+    if (!response.ok) throw new Error(`Failed to fetch ${name}@${version}: ${response.status}.`)
+    const bytes = new Uint8Array(await response.arrayBuffer())
     if (createHash("sha256").update(bytes).digest("hex") !== checksum)
-      throw new Error(`Checksum mismatch for ${name}@${version}.`);
-    const filename = join(directory, "crate.tgz");
-    await Bun.write(filename, bytes);
-    const listing = Bun.spawnSync(["tar", "-tzf", filename]);
-    if (listing.exitCode !== 0)
-      throw new Error(`Could not list ${name}@${version}.`);
-    const root = `${name}-${version}/`;
+      throw new Error(`Checksum mismatch for ${name}@${version}.`)
+    const filename = join(directory, "crate.tgz")
+    await Bun.write(filename, bytes)
+    const listing = Bun.spawnSync(["tar", "-tzf", filename])
+    if (listing.exitCode !== 0) throw new Error(`Could not list ${name}@${version}.`)
+    const root = `${name}-${version}/`
     const pattern = new RegExp(
       `^${root.replace(/[.+]/g, "\\$&")}(LICEN[CS]ES/[^/]+|(LICEN[CS]E|COPYING|COPYRIGHT|NOTICE|UNLICENSE)([-._][^/]*)?)$`,
-      "i",
-    );
+      "i"
+    )
     const licenseFiles = listing.stdout
       .toString()
       .split("\n")
       .filter((path) => pattern.test(path))
-      .sort();
-    let text = `\n\n===== ${name}@${version} (crates.io sha256 ${checksum}) =====\n`;
+      .sort()
+    let text = `\n\n===== ${name}@${version} (crates.io sha256 ${checksum}) =====\n`
     if (!licenseFiles.length) {
-      const upstream = upstreamLicenses[`${name}@${version}`];
-      if (!upstream) throw new Error(`No license file in ${name}@${version}.`);
-      text += `\n${upstream.note}\n\n--- ${upstream.url} ---\n${await fetchText(upstream.url)}`;
-      sections.push(text);
-      continue;
+      const upstream = upstreamLicenses[`${name}@${version}`]
+      if (!upstream) throw new Error(`No license file in ${name}@${version}.`)
+      text += `\n${upstream.note}\n\n--- ${upstream.url} ---\n${await fetchText(upstream.url)}`
+      sections.push(text)
+      continue
     }
     for (const path of licenseFiles) {
-      const extracted = Bun.spawnSync(["tar", "-xzOf", filename, path]);
-      if (extracted.exitCode !== 0)
-        throw new Error(`Could not extract ${path} from ${name}@${version}.`);
-      text += `\n--- ${path.slice(root.length)} ---\n${extracted.stdout.toString()}`;
+      const extracted = Bun.spawnSync(["tar", "-xzOf", filename, path])
+      if (extracted.exitCode !== 0) throw new Error(`Could not extract ${path} from ${name}@${version}.`)
+      text += `\n--- ${path.slice(root.length)} ---\n${extracted.stdout.toString()}`
     }
-    sections.push(text);
+    sections.push(text)
   }
-  return sections.join("");
+  return sections.join("")
 }
 
-const directory = await mkdtemp(join(tmpdir(), "bun-rust-crate-notices-"));
+const directory = await mkdtemp(join(tmpdir(), "bun-rust-crate-notices-"))
 try {
-  const bunLockUrl = `https://raw.githubusercontent.com/oven-sh/bun/${bunCommit}/Cargo.lock`;
+  const bunLockUrl = `https://raw.githubusercontent.com/oven-sh/bun/${bunCommit}/Cargo.lock`
   await Bun.write(
     "scripts/runtimes/release-notices/native/rust-crates-closure.txt",
-    `Generated from the crates.io packages pinned by ${bunLockUrl}. Each crate's license files are reproduced from its checksum-verified .crate archive.\n${await crateNotices(bunLockUrl, crates, directory)}`,
-  );
-  const stdLockUrl = `${rustRaw}/library/Cargo.lock`;
-  let std = `Rust standard library (core, alloc, std and their in-tree runtime crates) from rust-lang/rust ${rustCommit} (nightly-2026-07-20, pinned by Bun's rust-toolchain.toml), statically linked into Bun's Rust runtime.\n`;
-  for (const path of [
-    "COPYRIGHT",
-    "LICENSE-MIT",
-    "LICENSE-APACHE",
-    "library/compiler-builtins/LICENSE.txt",
-  ])
-    std += `\n--- ${rustRaw}/${path} ---\n${await fetchText(`${rustRaw}/${path}`)}`;
-  std += `\n\nRegistry crates linked through std, from ${stdLockUrl}:\n${await crateNotices(stdLockUrl, stdCrates, directory)}`;
-  await Bun.write("scripts/runtimes/release-notices/native/rust-std.txt", std);
+    `Generated from the crates.io packages pinned by ${bunLockUrl}. Each crate's license files are reproduced from its checksum-verified .crate archive.\n${await crateNotices(bunLockUrl, crates, directory)}`
+  )
+  const stdLockUrl = `${rustRaw}/library/Cargo.lock`
+  let std = `Rust standard library (core, alloc, std and their in-tree runtime crates) from rust-lang/rust ${rustCommit} (nightly-2026-07-20, pinned by Bun's rust-toolchain.toml), statically linked into Bun's Rust runtime.\n`
+  for (const path of ["COPYRIGHT", "LICENSE-MIT", "LICENSE-APACHE", "library/compiler-builtins/LICENSE.txt"])
+    std += `\n--- ${rustRaw}/${path} ---\n${await fetchText(`${rustRaw}/${path}`)}`
+  std += `\n\nRegistry crates linked through std, from ${stdLockUrl}:\n${await crateNotices(stdLockUrl, stdCrates, directory)}`
+  await Bun.write("scripts/runtimes/release-notices/native/rust-std.txt", std)
 } finally {
-  await rm(directory, { recursive: true, force: true });
+  await rm(directory, { recursive: true, force: true })
 }
