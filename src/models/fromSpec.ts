@@ -20,7 +20,6 @@ import {
   HASH_AUTHORITATIVE,
   type Model,
   model,
-  nil,
   of,
   ROLE_COMPANION,
   ROLE_CONFIG,
@@ -158,7 +157,7 @@ const qualifiedOn = (s: Spec): ReadonlyArray<string> => {
     case "stt":
       return ["whisper.cpp-metal", "whisper.cpp-vulkan"]
     case "tts":
-      return s.ttsRuntime?.kind === "kokoro-onnx" ? nil() : ["tts-server"]
+      return s.ttsRuntime?.kind === "kokoro-onnx" ? [] : ["tts-server"]
     case "image":
       return ["stable-diffusion.cpp-metal", "stable-diffusion.cpp-vulkan"]
     case "video": {
@@ -171,10 +170,10 @@ const qualifiedOn = (s: Spec): ReadonlyArray<string> => {
           if (!out.includes(id)) out.push(id)
         }
       }
-      return out.length === 0 ? nil() : out
+      return out
     }
   }
-  return nil()
+  return []
 }
 
 /**
@@ -206,7 +205,7 @@ export const fromSpec = (s: Spec): Model => {
     ...(s.contextWindowTokens !== undefined && s.contextWindowTokens > 0
       ? { contextLength: of(s.contextWindowTokens, SOURCE_PINNED) }
       : {}),
-    artifacts: artifacts.length === 0 ? nil() : artifacts,
+    artifacts,
     ...(usesReferenceMeasurements(s) ? { qualifiedOn: qualifiedOn(s) } : {})
   })
   const variants: Array<Variant> = [v]

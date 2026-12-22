@@ -4,15 +4,15 @@
  * The stable-diffusion.cpp video API. Requests go through node:http, because Bun's fetch would send
  * loopback traffic to an HTTP_PROXY. Redirects are refused.
  */
-import { Effect } from "effect"
+import { Effect, Schema, Result } from "effect"
 import { makeAgents, nodeRequest } from "../localhttp/nodeFetch.ts"
 import { marshalSorted } from "../shared/json.ts"
 import { quoted } from "../termsafe/termsafe.ts"
-import * as JsonCodec from "../models/json.ts"
 import { ClientError, invalidResponse, type VideoError, fromUnknown, videoError } from "./errors.ts"
 import type { BackendJob, Media } from "./jobs.ts"
 import { isObject } from "../shared/guards.ts"
 import { BodyTooLargeError, readBounded } from "../shared/body.ts"
+import { jsonReader, valueReader } from "../shared/schema.ts"
 
 export const DEFAULT_MAX_RESPONSE_BYTES = 32 << 20
 export const DEFAULT_MAX_MEDIA_BYTES = 23 << 20
@@ -31,31 +31,27 @@ const BASE = /^([A-Za-z][A-Za-z0-9+.-]*):\/\/(127\.0\.0\.1|\[::1\])(:[0-9]*)?\/?
 const urlErrorText = (method: string, url: string, err: string) =>
   `${method[0]}${method.slice(1).toLowerCase()} ${quoted(url)}: ${err}`
 
-/** Whether x is an integer that int64 holds. */
-const isInt64 = (x: number) => Number.isInteger(x) && x >= -(2 ** 63) && x < 2 ** 63
-
-interface Envelope {
-  readonly id: string
-  readonly kind: string
-  readonly status: string
-  readonly result: JsonCodec.JValue
-  readonly created: JsonCodec.JValue
-}
-
-const envelopeCodec = JsonCodec.struct<Envelope>("envelope", "video.envelope", {
-  id: JsonCodec.field(JsonCodec.string),
-  kind: JsonCodec.field(JsonCodec.string),
-  status: JsonCodec.field(JsonCodec.string),
-  result: JsonCodec.field(JsonCodec.anyValue),
-  created: JsonCodec.field(JsonCodec.anyValue)
+const EnvelopeSchema = Schema.Struct({
+  id: Schema.String.check(Schema.isPattern(JOB_ID)),
+  kind: Schema.Literal("vid_gen"),
+  status: Schema.Literals(["queued", "generating", "completed", "failed", "cancelled"]),
+  result: Schema.optionalKey(Schema.Unknown),
+  created: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 })
+type Envelope = typeof EnvelopeSchema.Type
+const readEnvelope = jsonReader(EnvelopeSchema)
 
-/** A finite JSON number; undefined for anything else. */
-const float = (v: JsonCodec.JValue | undefined): number | undefined => {
-  if (v === undefined || v.t !== "number") return undefined
-  const n = Number(v.text)
-  return Number.isFinite(n) ? n : undefined
-}
+const PositiveInt = Schema.Int.check(Schema.isGreaterThan(0))
+const readMedia = valueReader(
+  Schema.Struct({
+    fps: PositiveInt,
+    frame_count: PositiveInt,
+    b64_json: Schema.NonEmptyString,
+    output_format: Schema.String,
+    mime_type: Schema.String
+  }),
+  { unknownKeys: "refuse" }
+)
 
 const STD_BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/
 
@@ -229,28 +225,7 @@ export class Client {
         const raw = yield* readBounded(res, self.maxResponse).pipe(
           Effect.mapError((e) => (e instanceof BodyTooLargeError ? tooLarge : fromUnknown(e.cause)))
         )
-        const decoded = JsonCodec.unmarshal(raw, envelopeCodec)
-        const env = decoded.value
-        const created = float(env.created)
-        if (
-          decoded.err !== undefined ||
-          !JOB_ID.test(env.id) ||
-          env.kind !== "vid_gen" ||
-          created === undefined ||
-          created < 0 ||
-          !isInt64(created)
-        ) {
-          return yield* invalidResponse()
-        }
-        switch (env.status) {
-          case "queued":
-          case "generating":
-          case "completed":
-          case "failed":
-          case "cancelled":
-            return env
-        }
-        return yield* invalidResponse()
+        return yield* Effect.mapError(Effect.fromResult(readEnvelope(raw)), invalidResponse)
       }).pipe(
         Effect.ensuring(
           // a body the reader took is already cancelled
@@ -262,44 +237,13 @@ export class Client {
     })
   }
 
-  private media(raw: JsonCodec.JValue): Effect.Effect<Media, ClientError> {
+  private media(raw: unknown): Effect.Effect<Media, ClientError> {
     const self = this
     return Effect.gen(function* () {
-      if (raw.t !== "object") return yield* invalidResponse()
-      const r = new Map<string, JsonCodec.JValue>()
-      for (const [k, v] of raw.entries) {
-        // a number out of float64's range is Unmarshal's error
-        if (v.t === "number" && float(v) === undefined) return yield* invalidResponse()
-        r.set(k, v)
-      }
-      for (const k of r.keys()) {
-        if (!["fps", "frame_count", "b64_json", "output_format", "mime_type"].includes(k)) {
-          return yield* invalidResponse()
-        }
-      }
-      const str = (k: string) => {
-        const v = r.get(k)
-        return v !== undefined && v.t === "string" ? v.v : ""
-      }
-      const format = str("output_format")
-      const mime = str("mime_type")
-      const want = Object.hasOwn(MIME, format) ? MIME[format] : undefined
-      const fps = float(r.get("fps"))
-      const frames = float(r.get("frame_count"))
-      const b64 = str("b64_json")
-      if (
-        want === undefined ||
-        mime !== want ||
-        fps === undefined ||
-        fps <= 0 ||
-        !isInt64(fps) ||
-        frames === undefined ||
-        frames <= 0 ||
-        !isInt64(frames) ||
-        b64 === ""
-      ) {
-        return yield* invalidResponse()
-      }
+      const read = readMedia(raw)
+      if (Result.isFailure(read)) return yield* invalidResponse()
+      const { fps, frame_count: frames, b64_json: b64, output_format: format, mime_type: mime } = read.success
+      if (!Object.hasOwn(MIME, format) || MIME[format] !== mime) return yield* invalidResponse()
       const tooLarge = new ClientError({
         code: "backend_media_too_large",
         message: "Video backend media exceeds the configured limit.",

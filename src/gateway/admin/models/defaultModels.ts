@@ -4,7 +4,7 @@
  * /_localbase/default-chat-models: the ordered default chat model list. GET needs models:read;
  * POST {"models": [...]} needs models:manage.
  */
-import { Effect, Result } from "effect"
+import { Effect, Result, Schema } from "effect"
 import { HttpServerRequest, type HttpServerResponse } from "effect/http"
 import { authenticated, can } from "../../../auth/auth.ts"
 import { INVALID_DEFAULT_LIST, setDefaultChatModels } from "../../../conf/defaultModels.ts"
@@ -12,10 +12,13 @@ import { Refused } from "../../../shared/refusal.ts"
 import { defaultLlmList } from "../../../store/config.ts"
 import * as ApiError from "../../httpx/errors.ts"
 import { utf8Text } from "../../httpx/encode.ts"
-import { unmarshalFields } from "./decode.ts"
 import type { Handler } from "./handler.ts"
-import { Reply } from "./json.ts"
+import { Reply } from "./reply.ts"
 import { readUpTo } from "./management.ts"
+import { bodyReader } from "../../httpx/json.ts"
+import { texts } from "../../../shared/schema.ts"
+
+const readModels = bodyReader(Schema.Struct({ models: texts }), "ignore")
 
 export const defaultChatModelsAPI = (
   h: Handler
@@ -43,7 +46,7 @@ export const defaultChatModelsAPI = (
     }
     if (!can(p, "models:manage")) return reply.error(yield* ApiError.forbiddenHere)
     const body = yield* readUpTo(4096)
-    const models = body === undefined || body.length > 4096 ? undefined : modelsOf(utf8Text(body))
+    const models = body === undefined || body.length > 4096 ? undefined : readModels(utf8Text(body))?.models
     if (models === undefined) return reply.error(ApiError.badRequest(INVALID_DEFAULT_LIST))
     const context = {
       rootDir: h.opts.root.dir,
@@ -57,10 +60,3 @@ export const defaultChatModelsAPI = (
     const err = changed.failure
     return err instanceof Refused ? reply.refused(err) : reply.error(ApiError.serviceUnavailable(err.service))
   })
-
-const modelsOf = (text: string): ReadonlyArray<string> | undefined => {
-  const v = unmarshalFields(text, { models: "strings" })
-  if (v === undefined) return undefined
-  const m = v["models"]
-  return Array.isArray(m) ? m.filter((x): x is string => typeof x === "string") : []
-}

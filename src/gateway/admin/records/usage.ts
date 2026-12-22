@@ -4,7 +4,7 @@
  * /_localbase/usage: GET reports usage (a caller's own, or everyone's for those who may see it); POST
  * clears it or changes its settings.
  */
-import { Effect } from "effect"
+import { Effect, Schema } from "effect"
 import { HttpServerRequest } from "effect/http"
 import { authenticated, can, type Principal } from "../../../auth/auth.ts"
 import { queryGet, queryOf } from "../../../auth/web.ts"
@@ -12,11 +12,11 @@ import { canChange, canSeeAll, parseRange, parseRFC3339, type Query, reportJSON,
 import { type Actor, changeUsage, type UsageChange } from "../../../usage/change.ts"
 import * as ApiError from "../../httpx/errors.ts"
 import { utf8Text } from "../../httpx/encode.ts"
-import { readBounded } from "../../httpx/json.ts"
-import { strictDecode } from "../../httpx/management.ts"
+import { readBounded, bodyReader } from "../../httpx/json.ts"
 import { fail } from "../respond.ts"
 import type { Options, Request, Response } from "./options.ts"
 import { errorText } from "../../../shared/errors.ts"
+import { text, maybe } from "../../../shared/schema.ts"
 
 const NO_STORE = { "cache-control": "no-store" }
 
@@ -98,17 +98,22 @@ const read = (o: Options): Effect.Effect<Response, never, Request> =>
     return ApiError.json(200, reportJSON({ ...report.success, scope }), NO_STORE)
   })
 
+const readChange = bodyReader(
+  Schema.Struct({
+    action: text,
+    before: maybe(Schema.String),
+    days: maybe(Schema.Finite),
+    enabled: maybe(Schema.Boolean)
+  })
+)
+
 /** A request body as the change it asks for. */
 export const decodeUsageChange = (text: string): Effect.Effect<UsageChange, ApiError.ApiError> => {
   const bad = (message: string, param?: string) => Effect.fail(ApiError.badRequest(message, param))
-  const fields = strictDecode(text, { action: "string", before: "string", days: "any", enabled: "bool" })
-  const days = fields?.["days"] ?? undefined
-  if (fields === undefined || (days !== undefined && !(typeof days === "number" && Number.isFinite(days)))) {
-    return bad("Invalid usage request.")
-  }
-  const before = typeof fields["before"] === "string" ? fields["before"] : undefined
-  const enabled = typeof fields["enabled"] === "boolean" ? fields["enabled"] : undefined
-  switch (fields["action"]) {
+  const asked = readChange(text)
+  if (asked === undefined) return bad("Invalid usage request.")
+  const { before, days, enabled } = asked
+  switch (asked.action) {
     case "clear": {
       if (days !== undefined || enabled !== undefined) return bad("clear takes only before.")
       const at = before === undefined ? undefined : parseRFC3339(before)
@@ -116,7 +121,7 @@ export const decodeUsageChange = (text: string): Effect.Effect<UsageChange, ApiE
       return Effect.succeed({ action: "clear", before: at })
     }
     case "set-retention":
-      return typeof days !== "number" || before !== undefined || enabled !== undefined || !Number.isInteger(days)
+      return days === undefined || before !== undefined || enabled !== undefined || !Number.isInteger(days)
         ? bad("set-retention takes days, a whole number.", "days")
         : Effect.succeed({ action: "set-retention", days })
     case "set-recording":

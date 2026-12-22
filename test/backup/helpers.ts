@@ -3,14 +3,14 @@
 /** Shared by the backup tests: a planted root, backups of it, and crafted files. */
 import { Database } from "bun:sqlite"
 import { expect } from "bun:test"
-import { ConfigProvider, Effect } from "effect"
+import { ConfigProvider, Effect, Result } from "effect"
 import { createHash } from "node:crypto"
 import * as fs from "node:fs"
 import { dirname, join, relative, sep } from "node:path"
 import * as backup from "../../src/backup/backup.ts"
 import { type Done, stage } from "../../src/backup/backup.ts"
 import type { File, Manifest } from "../../src/backup/manifest.ts"
-import { decodeManifest, marshalManifestCompact } from "../../src/backup/manifest.ts"
+import { decodeManifest, marshalManifest } from "../../src/backup/manifest.ts"
 import type { Options } from "../../src/backup/options.ts"
 import { withReadOnly } from "../../src/backup/db.ts"
 import type { Report } from "../../src/backup/report.ts"
@@ -249,15 +249,13 @@ export const read = async (path: string): Promise<Array<Entry>> =>
 export const pack = (path: string, entries: ReadonlyArray<Entry>) => packTar(path, entries)
 
 export const manifestOf = (entries: ReadonlyArray<Entry>): Manifest => {
-  const d = decodeManifest(entries[0]?.body ?? new Uint8Array())
-  if (d.err !== undefined) throw d.err
-  return d.value
+  return Result.getOrThrow(decodeManifest(entries[0]?.body ?? new Uint8Array()))
 }
 
 export const setManifest = (entries: Array<Entry>, m: Manifest) => {
   const first = entries[0]
   if (first === undefined) throw new Error("no manifest")
-  first.body = new TextEncoder().encode(marshalManifestCompact(m))
+  first.body = new TextEncoder().encode(marshalManifest(m))
 }
 
 /** reseal makes a manifest match its entries again, as anyone crafting a file would. */

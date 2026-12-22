@@ -1,14 +1,16 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { describe, expect, test } from "bun:test"
-import { Effect } from "effect"
+import { Effect, Schema } from "effect"
 import { HttpServerRequest, HttpServerResponse } from "effect/http"
 import { markLookupFailed, withLookupState } from "../../../src/auth/lookup.ts"
 import type { Owner } from "../../../src/root/lock.ts"
 import * as ApiError from "../../../src/gateway/httpx/errors.ts"
+import { maybe } from "../../../src/shared/schema.ts"
 import { admit, finish, queue, withRunHooks } from "../../../src/gateway/httpx/hooks.ts"
 import { instanceTokenMatches } from "../../../src/gateway/httpx/instance.ts"
-import { decodeBody, MAX_REQUEST_BYTES, readJSON, typeName } from "../../../src/gateway/httpx/json.ts"
+import { bodyReader, decodeBody, MAX_REQUEST_BYTES, readJSON } from "../../../src/gateway/httpx/json.ts"
+import { typeName } from "../../../src/shared/guards.ts"
 import {
   BodyGuard,
   DeadlineExceeded,
@@ -23,7 +25,6 @@ import {
   managementFailureResponse,
   onlyFields,
   readManagement,
-  strictDecode,
   validJSON
 } from "../../../src/gateway/httpx/management.ts"
 import { BrowserPrincipal, principalFrom } from "../../../src/gateway/httpx/principal.ts"
@@ -271,19 +272,26 @@ describe("management", () => {
     ])
   })
 
-  test("strict decoding", () => {
-    const fields = { action: "string", keyId: "string", scopes: "strings" } as const
-    expect(strictDecode(`{"action":"a","keyId":"k"}`, fields)).toEqual({ action: "a", keyId: "k" })
-    expect(strictDecode(`{"action":"a","other":1}`, fields)).toBeUndefined()
-    expect(strictDecode(`{"action":1}`, fields)).toBeUndefined()
-    expect(strictDecode(`{"action":null}`, fields)).toEqual({})
-    expect(strictDecode(`null`, fields)).toEqual({})
-    expect(strictDecode(`{"action":"a"} trailing`, fields)).toBeUndefined()
-    expect(strictDecode(`[]`, fields)).toBeUndefined()
-    expect(strictDecode(`{`, fields)).toBeUndefined()
-    expect(strictDecode(nested(9999), { a: "any" })).toBeDefined()
-    expect(strictDecode(nested(10000), { a: "any" })).toBeUndefined()
-    expect([onlyFields(nested(9999), "a"), onlyFields(nested(10000), "a")]).toEqual([true, false])
+  describe("a body read against a schema", () => {
+    const fields = Schema.Struct({ action: maybe(Schema.String), a: Schema.optionalKey(Schema.Unknown) })
+    const read = bodyReader(fields)
+
+    test.each([
+      `{"action":"x","other":1}`,
+      `{"action":1}`,
+      `{"action":"x"} trailing`,
+      "null",
+      "[]",
+      "{",
+      nested(10000)
+    ])("refuses %.40s", (body) => expect(read(body)).toBeUndefined())
+
+    test("takes null for a field left out, and drops other fields only when told to", () => {
+      expect(read(`{"action":"x"}`)).toEqual({ action: "x" })
+      expect(read(`{"action":null}`)).toEqual({ action: undefined })
+      expect(read(nested(9999))).toBeDefined()
+      expect(bodyReader(fields, "ignore")(`{"action":"x","other":1}`)).toEqual({ action: "x" })
+    })
   })
 
   test("only fields", () => {
@@ -294,6 +302,7 @@ describe("management", () => {
     expect(onlyFields(`null`, "a")).toBe(false)
     expect(onlyFields(`[]`, "a")).toBe(false)
     expect(onlyFields(`{`, "a")).toBe(false)
+    expect([onlyFields(nested(9999), "a"), onlyFields(nested(10000), "a")]).toEqual([true, false])
   })
 })
 

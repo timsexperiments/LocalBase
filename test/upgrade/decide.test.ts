@@ -109,14 +109,21 @@ test("parse activity", () => {
     ],
     ["idle", 200, `{"host":{"activity":{"busy":false}}}`, false, idleDetail, ""],
     ["an empty object", 200, `{}`, false, idleDetail, ""],
-    ["null", 200, `null`, false, idleDetail, ""],
+    ["null", 200, `null`, false, "", "the gateway answered HTTP 200"],
     ["not a 200", 401, `{"host":{"activity":{"busy":false}}}`, false, "", "the gateway answered HTTP 401"],
     ["a redirect", 307, ``, false, "", "the gateway answered HTTP 307"],
     ["cut off", 200, `{"host":{"activity":`, false, "", "the gateway answered HTTP 200"],
     ["empty", 200, ``, false, "", "the gateway answered HTTP 200"],
     ["not JSON", 200, `<html>busy</html>`, false, "", "the gateway answered HTTP 200"],
     ["a wrong type", 200, `{"host":{"activity":{"busy":"yes"}}}`, false, "", "the gateway answered HTTP 200"],
-    ["trailing bytes after the answer", 200, `{"host":{"activity":{"busy":true}}} and more`, true, idleDetail, ""],
+    [
+      "trailing bytes after the answer",
+      200,
+      `{"host":{"activity":{"busy":true}}} and more`,
+      false,
+      "",
+      "the gateway answered HTTP 200"
+    ],
     ["a 2 MiB answer", 200, big, false, "", "the gateway answered HTTP 200"],
     ["an answer of exactly MaxAnswer", 200, full, true, idleDetail, ""],
     ["a small answer with more than MaxAnswer after it", 200, smallThenMore, false, "", "the gateway answered HTTP 200"]

@@ -5,34 +5,26 @@
  * optional default role. Policies are plain mutable records: normalizing and issuer binding change the one
  * they are given, and {@link clonePolicy} is the copy that keeps an original as it was.
  */
-import { Data } from "effect"
+import { Data, Schema, type Types } from "effect"
 import { createHash } from "node:crypto"
 import { marshal } from "../shared/json.ts"
 import { canonical, isPermission, PERMISSIONS } from "./auth.ts"
 import { validIssuer } from "./urls.ts"
 import { byteLen, toLower, parseIP } from "./web.ts"
 import { compareBytes } from "../shared/order.ts"
+import { maybe, mutableTexts, orEmpty, text, valueReader } from "../shared/schema.ts"
 
+const RoleSchema = Schema.Struct({ name: text, description: text, permissions: mutableTexts })
 /** A named permission set. */
-export interface Role {
-  name: string
-  description: string
-  permissions: Array<string>
-}
+export type Role = Types.Mutable<typeof RoleSchema.Type>
 
+const BindingSchema = Schema.Struct({ kind: text, role: text, issuer: text, subject: text, email: text, domain: text })
 /**
  * Grants a role to a subject, an email or an email domain. issuer is the sign-in provider it trusts:
  * a subject belongs to one, and an email or domain binding names the one that vouches for the address.
  * An email or domain binding without one ("") matches nobody.
  */
-export interface Binding {
-  kind: string
-  role: string
-  issuer: string
-  subject: string
-  email: string
-  domain: string
-}
+export type Binding = Types.Mutable<typeof BindingSchema.Type>
 
 /** A binding with only the fields given set; the rest "". */
 export const binding = (b: Partial<Binding> & { readonly kind: string; readonly role: string }): Binding => ({
@@ -43,12 +35,20 @@ export const binding = (b: Partial<Binding> & { readonly kind: string; readonly 
   ...b
 })
 
+export const PolicySchema = Schema.Struct({
+  roles: orEmpty(Schema.mutable(Schema.Array(RoleSchema)), []),
+  bindings: orEmpty(Schema.mutable(Schema.Array(BindingSchema)), []),
+  defaultRole: maybe(Schema.String)
+})
 /** The access control configuration. */
 export interface Policy {
   roles: Array<Role>
   bindings: Array<Binding>
   defaultRole: string | undefined
 }
+
+/** Reads a parsed policy; a field it doesn't name is refused. */
+export const readPolicy = valueReader(PolicySchema, { unknownKeys: "refuse" })
 
 /** A domain error with a code. */
 export class AccessError extends Data.TaggedError("AccessError")<{ readonly code: string; readonly message: string }> {}

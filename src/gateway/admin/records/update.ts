@@ -5,20 +5,20 @@
  * nobody. This route never installs anything: an upgrade restarts the gateway serving it, so it is done
  * on the computer.
  */
-import { Effect } from "effect"
+import { Effect, Schema } from "effect"
 import { HttpServerRequest } from "effect/http"
 import { authenticated, can } from "../../../auth/auth.ts"
 import type { State } from "../../../upgrade/check.ts"
 import { canChange } from "../../../usage/usage.ts"
 import * as ApiError from "../../httpx/errors.ts"
 import { utf8Text } from "../../httpx/encode.ts"
-import { readBounded } from "../../httpx/json.ts"
-import { strictDecode } from "../../httpx/management.ts"
+import { readBounded, bodyReader } from "../../httpx/json.ts"
 import { fail } from "../respond.ts"
 import type { Options, Request, Response } from "./options.ts"
 import type { Actor } from "../../../usage/change.ts"
 import { changeActor } from "./usage.ts"
 import { errorText } from "../../../shared/errors.ts"
+import { text, maybe } from "../../../shared/schema.ts"
 
 const NO_STORE = { "cache-control": "no-store" }
 
@@ -60,6 +60,8 @@ export const setUpdateCheck = Effect.fn("admin.setUpdateCheck")(function* (
   return yield* updates.read
 })
 
+const readChange = bodyReader(Schema.Struct({ action: text, enabled: maybe(Schema.Boolean) }))
+
 const change = (o: Options): Effect.Effect<Response, never, Request> =>
   Effect.gen(function* () {
     const actor = yield* changeActor(o, (p) => canChange((perm) => can(p, perm)))
@@ -69,12 +71,11 @@ const change = (o: Options): Effect.Effect<Response, never, Request> =>
     const body = yield* Effect.result(readBounded(4096))
     if (body._tag === "Failure") return fail(ApiError.badRequest("Invalid update request."), NO_STORE)
     if (body.success.length > 4096) return fail(ApiError.payloadTooLarge(), NO_STORE)
-    const fields = strictDecode(utf8Text(body.success), { action: "string", enabled: "bool" })
-    const enabled = fields?.["enabled"]
-    if (fields === undefined || fields["action"] !== "set-check" || typeof enabled !== "boolean") {
+    const asked = readChange(utf8Text(body.success))
+    if (asked?.action !== "set-check" || asked.enabled === undefined) {
       return fail(ApiError.badRequest(`Expected {"action":"set-check","enabled":true or false}.`), NO_STORE)
     }
-    return yield* setUpdateCheck(updates, enabled, actor).pipe(
+    return yield* setUpdateCheck(updates, asked.enabled, actor).pipe(
       Effect.map((state) => ApiError.json(200, stateValue(state), NO_STORE)),
       Effect.catchTag("ApiError", (e) => Effect.succeed(fail(e, NO_STORE)))
     )

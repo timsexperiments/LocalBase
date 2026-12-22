@@ -1,70 +1,73 @@
 {
   "decode": [
     {
-      "error": "invalid backend definition: EOF",
+      "error": "invalid backend definition: not valid JSON: JSON Parse error: Unexpected EOF",
       "input": ""
     },
     {
-      "error": "invalid backend definition: EOF",
+      "error": "invalid backend definition: not valid JSON: JSON Parse error: Unexpected EOF",
       "input": "   "
     },
     {
-      "error": "invalid backend definition: unexpected EOF",
+      "error": "invalid backend definition: not valid JSON: JSON Parse error: Expected '}'",
       "input": "{"
     },
     {
-      "error": "invalid backend definition: json: cannot unmarshal number into field Definition.schema of type string",
+      "error": "invalid backend definition: schema: Expected string",
       "input": "{\"schema\":1}"
     },
     {
-      "error": "invalid backend definition: json: unknown field \"bogus\"",
+      "error": "invalid backend definition: bogus: unknown field",
       "input": "{\"schema\":\"localbase.backend/v1\",\"bogus\":1}"
     },
     {
-      "error": "name is required (at most 80 characters)",
-      "input": "{\"Schema\":\"localbase.backend/v1\",\"ID\":\"x\"}",
-      "marshal": "{\"schema\":\"localbase.backend/v1\",\"id\":\"x\",\"name\":\"\",\"engine\":\"\",\"adapter\":\"\",\"tasks\":null,\"capabilities\":null,\"formats\":null,\"architectures\":{},\"platforms\":null}"
+      "error": "invalid backend definition: Schema: unknown field",
+      "input": "{\"Schema\":\"localbase.backend/v1\",\"ID\":\"x\"}"
     },
     {
-      "error": "invalid backend definition: json: cannot unmarshal number 1e999 into field Memory.launch.memory.weightsFactor of type float64",
+      "error": "invalid backend definition: launch.memory.weightsFactor: Expected a finite number",
       "input": "{\"schema\":\"localbase.backend/v1\",\"id\":\"x\",\"name\":\"X\",\"engine\":\"x\",\"adapter\":\"process-openai/v1\",\"tasks\":[\"chat\"],\"formats\":[\"gguf\"],\"platforms\":[{\"os\":\"linux\",\"arch\":\"x64\",\"accelerator\":\"cpu\"}],\"launch\":{\"command\":\"/bin/sh\",\"args\":[\"{port}\"],\"memory\":{\"weightsFactor\":1e999}}}"
     },
     {
+      "input": "{\"schema\":\"localbase.backend/v1\",\"id\":\"x\",\"name\":\"X\",\"engine\":\"x\",\"adapter\":\"process-openai/v1\",\"tasks\":[\"chat\"],\"formats\":[\"gguf\"],\"platforms\":[{\"os\":\"linux\",\"arch\":\"x64\",\"accelerator\":\"cpu\"}],\"launch\":{\"command\":\"/bin/sh\",\"args\":[\"{port}\"],\"memory\":{\"weightsFactor\":1.5,\"overheadGb\":0.25,\"assumption\":\"a\"}}}",
+      "marshal": "{\"schema\":\"localbase.backend/v1\",\"id\":\"x\",\"name\":\"X\",\"engine\":\"x\",\"adapter\":\"process-openai/v1\",\"tasks\":[\"chat\"],\"capabilities\":[],\"formats\":[\"gguf\"],\"architectures\":{},\"platforms\":[{\"os\":\"linux\",\"arch\":\"x64\",\"accelerator\":\"cpu\"}],\"launch\":{\"command\":\"/bin/sh\",\"args\":[\"{port}\"],\"memory\":{\"weightsFactor\":1.5,\"overheadGb\":0.25,\"assumption\":\"a\"}}}"
+    },
+    {
       "input": "{\"schema\":\"localbase.backend/v1\",\"id\":\"x\",\"name\":\"X\",\"engine\":\"x\",\"adapter\":\"process-openai/v1\",\"tasks\":[\"chat\"],\"formats\":[\"gguf\"],\"platforms\":[{\"os\":\"linux\",\"arch\":\"x64\",\"accelerator\":\"cpu\"}],\"launch\":{\"command\":\"/bin/sh\",\"args\":[\"{port}\"],\"memory\":{\"weightsFactor\":1.5,\"overheadGb\":0.25,\"assumption\":\"a\"}}} trailing",
-      "marshal": "{\"schema\":\"localbase.backend/v1\",\"id\":\"x\",\"name\":\"X\",\"engine\":\"x\",\"adapter\":\"process-openai/v1\",\"tasks\":[\"chat\"],\"capabilities\":null,\"formats\":[\"gguf\"],\"architectures\":{},\"platforms\":[{\"os\":\"linux\",\"arch\":\"x64\",\"accelerator\":\"cpu\"}],\"launch\":{\"command\":\"/bin/sh\",\"args\":[\"{port}\"],\"memory\":{\"weightsFactor\":1.5,\"overheadGb\":0.25,\"assumption\":\"a\"}}}"
+      "error": "invalid backend definition: not valid JSON: JSON Parse error: Unable to parse JSON string"
     },
     {
       "error": "unknown task \"fly\"",
       "input": "{\"schema\":\"localbase.backend/v1\",\"id\":\"x\",\"name\":\"X\",\"engine\":\"x\",\"adapter\":\"process-openai/v1\",\"tasks\":[\"chat\",\"fly\"],\"formats\":[\"gguf\"],\"platforms\":[{\"os\":\"linux\",\"arch\":\"x64\",\"accelerator\":\"cpu\"}]}",
-      "marshal": "{\"schema\":\"localbase.backend/v1\",\"id\":\"x\",\"name\":\"X\",\"engine\":\"x\",\"adapter\":\"process-openai/v1\",\"tasks\":[\"chat\",\"fly\"],\"capabilities\":null,\"formats\":[\"gguf\"],\"architectures\":{},\"platforms\":[{\"os\":\"linux\",\"arch\":\"x64\",\"accelerator\":\"cpu\"}]}"
+      "marshal": "{\"schema\":\"localbase.backend/v1\",\"id\":\"x\",\"name\":\"X\",\"engine\":\"x\",\"adapter\":\"process-openai/v1\",\"tasks\":[\"chat\",\"fly\"],\"capabilities\":[],\"formats\":[\"gguf\"],\"architectures\":{},\"platforms\":[{\"os\":\"linux\",\"arch\":\"x64\",\"accelerator\":\"cpu\"}]}"
     },
     {
-      "error": "invalid backend definition: json: unknown field \"extra\"",
+      "error": "invalid backend definition: launch.memory.extra: unknown field",
       "input": "{\"schema\":\"localbase.backend/v1\",\"id\":\"x\",\"name\":\"X\",\"engine\":\"x\",\"adapter\":\"process-openai/v1\",\"tasks\":[\"chat\"],\"formats\":[\"gguf\"],\"platforms\":[{\"os\":\"linux\",\"arch\":\"x64\",\"accelerator\":\"cpu\"}],\"launch\":{\"command\":\"/bin/sh\",\"args\":[\"{port}\"],\"memory\":{\"weightsFactor\":1,\"assumption\":\"a\",\"extra\":true}}}"
     },
     {
       "error": "each platform needs os, arch and accelerator",
       "input": "{\"schema\":\"localbase.backend/v1\",\"id\":\"x\",\"name\":\"X\",\"engine\":\"x\",\"adapter\":\"llama-server/v1\",\"tasks\":[\"chat\"],\"formats\":[\"gguf\"],\"platforms\":[{\"os\":\"linux\",\"arch\":\"x64\",\"accelerator\":\"\"}]}",
-      "marshal": "{\"schema\":\"localbase.backend/v1\",\"id\":\"x\",\"name\":\"X\",\"engine\":\"x\",\"adapter\":\"llama-server/v1\",\"tasks\":[\"chat\"],\"capabilities\":null,\"formats\":[\"gguf\"],\"architectures\":{},\"platforms\":[{\"os\":\"linux\",\"arch\":\"x64\",\"accelerator\":\"\"}]}"
+      "marshal": "{\"schema\":\"localbase.backend/v1\",\"id\":\"x\",\"name\":\"X\",\"engine\":\"x\",\"adapter\":\"llama-server/v1\",\"tasks\":[\"chat\"],\"capabilities\":[],\"formats\":[\"gguf\"],\"architectures\":{},\"platforms\":[{\"os\":\"linux\",\"arch\":\"x64\",\"accelerator\":\"\"}]}"
     },
     {
       "error": "name is required (at most 80 characters)",
       "input": "{\"schema\":\"localbase.backend/v1\",\"id\":\"x\",\"name\":\"\",\"engine\":\"x\"}",
-      "marshal": "{\"schema\":\"localbase.backend/v1\",\"id\":\"x\",\"name\":\"\",\"engine\":\"x\",\"adapter\":\"\",\"tasks\":null,\"capabilities\":null,\"formats\":null,\"architectures\":{},\"platforms\":null}"
+      "marshal": "{\"schema\":\"localbase.backend/v1\",\"id\":\"x\",\"name\":\"\",\"engine\":\"x\",\"adapter\":\"\",\"tasks\":[],\"capabilities\":[],\"formats\":[],\"architectures\":{},\"platforms\":[]}"
     },
     {
       "error": "id \"Bad Id\" must be lowercase letters, digits, '.', '_' or '-'",
       "input": "{\"schema\":\"localbase.backend/v1\",\"id\":\"Bad Id\"}",
-      "marshal": "{\"schema\":\"localbase.backend/v1\",\"id\":\"Bad Id\",\"name\":\"\",\"engine\":\"\",\"adapter\":\"\",\"tasks\":null,\"capabilities\":null,\"formats\":null,\"architectures\":{},\"platforms\":null}"
+      "marshal": "{\"schema\":\"localbase.backend/v1\",\"id\":\"Bad Id\",\"name\":\"\",\"engine\":\"\",\"adapter\":\"\",\"tasks\":[],\"capabilities\":[],\"formats\":[],\"architectures\":{},\"platforms\":[]}"
     },
     {
       "error": "adapter \"nope\" is not an interface this LocalBase implements (llama-server/v1, sd-server/v1, whisper-server/v1, tts-server/v1, crispasr/v1, process-openai/v1)",
       "input": "{\"schema\":\"localbase.backend/v1\",\"id\":\"x\",\"name\":\"X\",\"engine\":\"x\",\"adapter\":\"nope\"}",
-      "marshal": "{\"schema\":\"localbase.backend/v1\",\"id\":\"x\",\"name\":\"X\",\"engine\":\"x\",\"adapter\":\"nope\",\"tasks\":null,\"capabilities\":null,\"formats\":null,\"architectures\":{},\"platforms\":null}"
+      "marshal": "{\"schema\":\"localbase.backend/v1\",\"id\":\"x\",\"name\":\"X\",\"engine\":\"x\",\"adapter\":\"nope\",\"tasks\":[],\"capabilities\":[],\"formats\":[],\"architectures\":{},\"platforms\":[]}"
     },
     {
       "input": "{\"schema\":\"localbase.backend/v1\",\"id\":\"x\",\"name\":\"X\",\"engine\":\"x\",\"adapter\":\"process-openai/v1\",\"tasks\":[\"chat\"],\"formats\":[\"gguf\"],\"platforms\":[{\"os\":\"linux\",\"arch\":\"x64\",\"accelerator\":\"cpu\"}],\"automatic\":false,\"companions\":{\"vision\":[\"projector\"]},\"precisions\":[\"F16\"],\"launch\":{\"command\":\"/bin/sh\",\"args\":[\"{port}\"],\"healthPath\":\"/h\",\"memory\":{\"weightsFactor\":1,\"overheadGb\":0,\"assumption\":\"<&>\"}},\"notes\":\"n\"}",
-      "marshal": "{\"schema\":\"localbase.backend/v1\",\"id\":\"x\",\"name\":\"X\",\"engine\":\"x\",\"adapter\":\"process-openai/v1\",\"tasks\":[\"chat\"],\"capabilities\":null,\"formats\":[\"gguf\"],\"architectures\":{},\"precisions\":[\"F16\"],\"companions\":{\"vision\":[\"projector\"]},\"platforms\":[{\"os\":\"linux\",\"arch\":\"x64\",\"accelerator\":\"cpu\"}],\"launch\":{\"command\":\"/bin/sh\",\"args\":[\"{port}\"],\"healthPath\":\"/h\",\"memory\":{\"weightsFactor\":1,\"overheadGb\":0,\"assumption\":\"\\u003c\\u0026\\u003e\"}},\"automatic\":false,\"notes\":\"n\"}"
+      "marshal": "{\"schema\":\"localbase.backend/v1\",\"id\":\"x\",\"name\":\"X\",\"engine\":\"x\",\"adapter\":\"process-openai/v1\",\"tasks\":[\"chat\"],\"capabilities\":[],\"formats\":[\"gguf\"],\"architectures\":{},\"precisions\":[\"F16\"],\"companions\":{\"vision\":[\"projector\"]},\"platforms\":[{\"os\":\"linux\",\"arch\":\"x64\",\"accelerator\":\"cpu\"}],\"launch\":{\"command\":\"/bin/sh\",\"args\":[\"{port}\"],\"healthPath\":\"/h\",\"memory\":{\"weightsFactor\":1,\"overheadGb\":0,\"assumption\":\"\\u003c\\u0026\\u003e\"}},\"automatic\":false,\"notes\":\"n\"}"
     }
   ],
   "resolve": [

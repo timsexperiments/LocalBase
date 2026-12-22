@@ -6,7 +6,7 @@
  * (models:manage) change the stored choice, which applies on the next load. The runtime is never restarted
  * here, and a change is refused while the model is loading.
  */
-import { Effect, Result } from "effect"
+import { Effect, Result, Schema } from "effect"
 import { HttpServerRequest, type HttpServerResponse } from "effect/http"
 import type { ChildProcessSpawner } from "effect/process"
 import { can } from "../../../auth/auth.ts"
@@ -18,11 +18,12 @@ import type { Config } from "../../../store/config.ts"
 import * as ApiError from "../../httpx/errors.ts"
 import { utf8Text } from "../../httpx/encode.ts"
 import { instanceTokenMatches } from "../../httpx/instance.ts"
-import { unmarshalFields } from "./decode.ts"
 import type { Handler } from "./handler.ts"
-import { Reply, sorted, sortedDeep } from "./json.ts"
+import { Reply } from "./reply.ts"
 import { readUpTo } from "./management.ts"
 import { rfc3339Local } from "../../../shared/time.ts"
+import { bodyReader } from "../../httpx/json.ts"
+import { text, maybe } from "../../../shared/schema.ts"
 
 type Req = HttpServerRequest.HttpServerRequest
 type Response = HttpServerResponse.HttpServerResponse
@@ -30,10 +31,11 @@ type Response = HttpServerResponse.HttpServerResponse
 /** The plan's split, with when it was planned and the context size. */
 export const placementJSON = (plan: LLMPlan): Record<string, unknown> => {
   const p = plan.placement
-  const m = sortedDeep(p === undefined ? {} : JSON.parse(JSON.stringify(planJSON(p)))) as Record<string, unknown> // a decoded object
-  m["plannedAt"] = rfc3339Local(plan.placedAt)
-  m["contextSize"] = plan.ctxSize
-  return sorted(m)
+  return {
+    ...(p === undefined ? {} : planJSON(p)),
+    plannedAt: rfc3339Local(plan.placedAt),
+    contextSize: plan.ctxSize
+  }
 }
 
 const requestJson = (r: Request) => ({
@@ -63,14 +65,14 @@ const placementState = (h: Handler, reply: Reply, placement: Placement, id: stri
     const cfg = h.llm.config()
     const out: Record<string, unknown> = {
       model: id,
-      requested: sorted({
+      requested: {
         mode: req.mode,
         cpuMoeLayers: req.cpuMoeLayers ?? null,
         gpuLayers: req.gpuLayers ?? null,
         contextSize: cfg.ctxSize,
         contextMode: cfg.ctxMode,
         contextScope: "all models"
-      }),
+      },
       loaded: false,
       resolved: null,
       pendingNextLoad: false
@@ -89,24 +91,19 @@ const placementState = (h: Handler, reply: Reply, placement: Placement, id: stri
     } else if (Result.isFailure(next) && next.failure instanceof PlacementError) {
       out["nextError"] = { code: next.failure.code, message: next.failure.message }
     }
-    return reply.json(200, sorted(out))
+    return reply.json(200, out)
   })
 
 /** The PUT body; undefined when it doesn't decode. */
-const placementBody = (text: string) => {
-  const v = unmarshalFields(text, { mode: "string", cpuMoeLayers: "int", gpuLayers: "int", contextSize: "int" })
-  if (v === undefined) return undefined
-  const int = (k: string): number | undefined => {
-    const x = v[k]
-    return typeof x === "number" ? x : undefined
-  }
-  return {
-    mode: typeof v["mode"] === "string" ? v["mode"] : "",
-    cpuMoeLayers: int("cpuMoeLayers"),
-    gpuLayers: int("gpuLayers"),
-    contextSize: int("contextSize")
-  }
-}
+const placementBody = bodyReader(
+  Schema.Struct({
+    mode: text,
+    cpuMoeLayers: maybe(Schema.Int),
+    gpuLayers: maybe(Schema.Int),
+    contextSize: maybe(Schema.Int)
+  }),
+  "ignore"
+)
 
 /** placementAPI: /_localbase/models/{id}/placement. */
 export const placementAPI = (
@@ -167,5 +164,5 @@ export const placementRuntimeState = (h: Handler): Effect.Effect<Response, never
       const stored = h.opts.placement !== undefined ? yield* h.opts.placement.request(id) : { mode: AUTO }
       out["pendingNextLoad"] = pendingNextLoad(plan, stored, h.llm.config())
     }
-    return reply.json(200, sorted(out))
+    return reply.json(200, out)
   })

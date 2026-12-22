@@ -5,6 +5,8 @@
  * and U+2029, so the text is safe inside HTML, and write lone surrogates as U+FFFD.
  */
 import { Data, Result } from "effect"
+import { errorText } from "./errors.ts"
+import { isEmpty } from "./guards.ts"
 import { compareBytes } from "./order.ts"
 
 const LONE_SURROGATE = /\p{Surrogate}/gu
@@ -71,33 +73,55 @@ export const marshalSorted = (v: unknown): string => write(v, () => true)
 /** For command output: plain objects sorted, {@link struct}s and class instances in the order set. */
 export const stringifyOrdered = (v: unknown): string => write(v, (o) => isPlainObject(o) && !Object.hasOwn(o, STRUCT))
 
+/** For files people read: indented, keys in the order set. */
+export const marshalIndent = (v: unknown): string =>
+  escapeHtml(JSON.stringify(v, (_, x: unknown) => (typeof x === "string" ? wellFormedString(x) : x), 2))
+
+/** The object without those of the named fields that are empty. */
+export const omitEmpty = (fields: object, ...names: ReadonlyArray<string>): Record<string, unknown> =>
+  Object.fromEntries(Object.entries(fields).filter(([name, v]) => !(names.includes(name) && isEmpty(v))))
+
 export const MAX_PARSE_DEPTH = 1000
 
 export class JsonParseError extends Data.TaggedError("JsonParseError")<{ readonly message: string }> {}
 
+/** The index of the quote that closes a string, given its opening quote; -1 when nothing does. */
+const closingQuote = (text: string, opening: number): number => {
+  for (let end = text.indexOf('"', opening + 1); end >= 0; end = text.indexOf('"', end + 1)) {
+    let backslashes = 0
+    while (text.charCodeAt(end - 1 - backslashes) === 0x5c) backslashes++
+    if (backslashes % 2 === 0) return end
+  }
+  return -1
+}
+
 /** Whether JSON text nests arrays and objects deeper than `max`; brackets inside strings don't count. */
 export const nestsDeeperThan = (text: string, max: number): boolean => {
   let depth = 0
-  let inString = false
   for (let i = 0; i < text.length; i++) {
-    const c = text[i]
-    if (inString) {
-      if (c === "\\") i++
-      else if (c === '"') inString = false
-    } else if (c === '"') inString = true
-    else if (c === "[" || c === "{") {
+    const c = text.charCodeAt(i)
+    if (c === 0x22) {
+      i = closingQuote(text, i)
+      if (i < 0) return false
+    } else if (c === 0x5b || c === 0x7b) {
       if (++depth > max) return true
-    } else if (c === "]" || c === "}") depth--
+    } else if (c === 0x5d || c === 0x7d) depth--
   }
   return false
 }
 
-/** `JSON.parse` with a nesting limit, its failures in the result. */
-export const parse = (input: string | Uint8Array): Result.Result<unknown, JsonParseError> => {
+/**
+ * `JSON.parse` with a nesting limit, so that walking the value can't overflow the stack, and its failures
+ * in the result. The last of a repeated key wins, and `__proto__` is a key like any other.
+ */
+export const parse = (
+  input: string | Uint8Array,
+  maxDepth = MAX_PARSE_DEPTH
+): Result.Result<unknown, JsonParseError> => {
   const text = typeof input === "string" ? input : new TextDecoder().decode(input)
-  if (nestsDeeperThan(text, MAX_PARSE_DEPTH)) return Result.fail(new JsonParseError({ message: "nested too deeply" }))
+  if (nestsDeeperThan(text, maxDepth)) return Result.fail(new JsonParseError({ message: "nested too deeply" }))
   return Result.try({
     try: () => JSON.parse(text) as unknown,
-    catch: (e) => new JsonParseError({ message: e instanceof Error ? e.message : String(e) })
+    catch: (e) => new JsonParseError({ message: errorText(e) })
   })
 }

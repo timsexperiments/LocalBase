@@ -33,8 +33,8 @@ import {
 } from "../../../voices/voices.ts"
 import * as ApiError from "../../httpx/errors.ts"
 import { utf8Text } from "../../httpx/encode.ts"
-import { readBounded } from "../../httpx/json.ts"
-import { validJSON } from "../../httpx/management.ts"
+import { decodeBody, readBounded } from "../../httpx/json.ts"
+import { isObject, typeName } from "../../../shared/guards.ts"
 import { readMultipart } from "../../httpx/multipart.ts"
 import { error, fail } from "../respond.ts"
 import type { Options, Request, Response } from "./options.ts"
@@ -91,58 +91,6 @@ const logVoice = (action: string, v: Voice) =>
     })
   )
 
-/** A decoded JSON value's type, for the validation message. */
-const jsonKindOf = (v: unknown): string => {
-  if (v === null) return "null"
-  if (Array.isArray(v)) return "array"
-  switch (typeof v) {
-    case "string":
-      return "string"
-    case "boolean":
-      return "boolean"
-    case "number":
-      return "number"
-  }
-  return "object"
-}
-
-/** A JSON object's top-level keys in input order, once each. */
-export const objectKeys = (text: string): Array<string> => {
-  let v: unknown
-  try {
-    v = JSON.parse(text)
-  } catch {
-    return []
-  }
-  if (typeof v !== "object" || v === null || Array.isArray(v)) return []
-  // JSON.parse puts integer-like keys first, so the order is read from the text.
-  const keys: Array<string> = []
-  const seen = new Set<string>()
-  let depth = 0
-  let expectKey = false
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i]
-    if (c === '"') {
-      let j = i + 1
-      while (j < text.length && text[j] !== '"') j += text[j] === "\\" ? 2 : 1
-      if (depth === 1 && expectKey) {
-        const k = JSON.parse(text.slice(i, j + 1)) as string
-        if (!seen.has(k)) {
-          seen.add(k)
-          keys.push(k)
-        }
-        expectKey = false
-      }
-      i = j
-    } else if (c === "{" || c === "[") {
-      depth++
-      if (depth === 1 && c === "{") expectKey = true
-    } else if (c === "}" || c === "]") depth--
-    else if (c === "," && depth === 1) expectKey = true
-  }
-  return keys
-}
-
 /** The name of a rename, or its refusal. */
 const parseRename = (): Effect.Effect<Result.Result<string, Response>, never, Request> =>
   Effect.gen(function* () {
@@ -159,20 +107,19 @@ const parseRename = (): Effect.Effect<Result.Result<string, Response>, never, Re
       )
     }
     const text = body._tag === "Success" ? utf8Text(body.success) : ""
-    if (body._tag === "Failure" || !validJSON(text)) {
+    const decoded = decodeBody(text)
+    if (body._tag === "Failure" || decoded === undefined) {
       return Result.fail(fail(ApiError.badRequest("Send a JSON body with a name."), NO_STORE))
     }
     const invalid = (message: string) => Result.fail(error(400, "invalid_voice_name", message, "name", NO_STORE))
-    const input: unknown = JSON.parse(text)
-    if (typeof input !== "object" || input === null || Array.isArray(input)) {
-      return invalid("Invalid input: expected object, received " + jsonKindOf(input))
-    }
+    const input = decoded.value
+    if (!isObject(input)) return invalid("Invalid input: expected object, received " + typeName(input))
     if (!Object.hasOwn(input, "name")) return invalid("Invalid input: expected string, received undefined")
-    const raw: unknown = (input as Record<string, unknown>)["name"] // an object: checked above
-    if (typeof raw !== "string") return invalid("Invalid input: expected string, received " + jsonKindOf(raw))
+    const raw = input["name"]
+    if (typeof raw !== "string") return invalid("Invalid input: expected string, received " + typeName(raw))
     const parsed = parseName(raw)
     if (Result.isFailure(parsed)) return invalid(parsed.failure.message)
-    const extra = objectKeys(text)
+    const extra = Object.keys(input)
       .filter((k) => k !== "name")
       .map(quoted)
     if (extra.length === 0) return Result.succeed(raw)

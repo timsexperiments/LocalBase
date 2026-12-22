@@ -1,34 +1,35 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** Browser access configuration: `<root>/ui-access.json`. */
-import { Data, Effect } from "effect"
+import { Data, Effect, Schema, type Types, Result } from "effect"
 import * as fs from "node:fs"
 import { join } from "node:path"
-import { marshal } from "../shared/json.ts"
+import { marshal, marshalIndent } from "../shared/json.ts"
 import { writePrivateChecked } from "../safefile/safefile.ts"
 import { canonical, isPermission } from "./auth.ts"
-import { decodeFields, DecodeError, str } from "./decode.ts"
 import { validIssuer, validOrigin } from "./urls.ts"
 import { byteLen } from "./web.ts"
-import { isObject } from "../shared/guards.ts"
+import { text, sparseText, maybe, sparse, orEmpty, mutableTexts, jsonReader } from "../shared/schema.ts"
 
-/** The OIDC token endpoint authentication. */
-export interface ClientAuth {
+const ClientAuthSchema = Schema.Struct({
   /** none | client-secret-basic */
-  kind: string
-  clientSecret: string
-}
+  kind: text,
+  clientSecret: sparseText
+})
+/** The OIDC token endpoint authentication. */
+export type ClientAuth = Types.Mutable<typeof ClientAuthSchema.Type>
 
-/** One direct sign-in provider. */
-export interface Registration {
+export const RegistrationSchema = Schema.Struct({
   /** oidc | magic-link */
-  kind: string
-  id: string
-  name: string
-  issuer: string
-  clientId: string
-  clientAuthentication: ClientAuth | undefined
-}
+  kind: text,
+  id: text,
+  name: text,
+  issuer: sparseText,
+  clientId: sparseText,
+  clientAuthentication: maybe(ClientAuthSchema)
+})
+/** One direct sign-in provider. */
+export type Registration = Types.Mutable<typeof RegistrationSchema.Type>
 
 /** A registration with only the fields given set. */
 export const registration = (
@@ -41,21 +42,19 @@ export const registration = (
   ...r
 })
 
-/** Cloudflare Access or a set of direct registrations. */
-export interface Provider {
+export const ProviderSchema = Schema.Struct({
   /** cloudflare-access | direct */
-  kind: string
-  teamDomain: string
-  audience: string
-  registrations: Array<Registration>
-}
+  kind: text,
+  teamDomain: sparseText,
+  audience: sparseText,
+  registrations: sparse(Schema.mutable(Schema.Array(RegistrationSchema)), [])
+})
+/** Cloudflare Access or a set of direct registrations. */
+export type Provider = Types.Mutable<typeof ProviderSchema.Type>
 
+const AccessSchema = Schema.Struct({ provider: orEmpty(ProviderSchema, {}), origin: text, permissions: mutableTexts })
 /** ui-access.json. */
-export interface BrowserAccess {
-  provider: Provider
-  origin: string
-  permissions: Array<string>
-}
+export type BrowserAccess = Types.Mutable<typeof AccessSchema.Type>
 
 /**
  * What a provider added without saying gives everyone who signs in through it when no policy is
@@ -123,95 +122,14 @@ export const validateAccess = (b: BrowserAccess): string | undefined => {
 
 // --- JSON -----------------------------------------------------------------------------------
 
-/** A registration as it is written, empty fields left out. */
-export const registrationValue = (r: Registration): unknown => {
-  const out: Record<string, unknown> = { kind: r.kind, id: r.id, name: r.name }
-  if (r.issuer !== "") out["issuer"] = r.issuer
-  if (r.clientId !== "") out["clientId"] = r.clientId
-  if (r.clientAuthentication !== undefined) {
-    const ca: Record<string, unknown> = { kind: r.clientAuthentication.kind }
-    if (r.clientAuthentication.clientSecret !== "") ca["clientSecret"] = r.clientAuthentication.clientSecret
-    out["clientAuthentication"] = ca
-  }
-  return out
-}
+/** A configuration as it is written, empty fields left out. */
+export const accessValue = Schema.encodeSync(AccessSchema)
 
-/** A configuration as it is written. */
-export const accessValue = (a: BrowserAccess): unknown => {
-  const provider: Record<string, unknown> = { kind: a.provider.kind }
-  if (a.provider.teamDomain !== "") provider["teamDomain"] = a.provider.teamDomain
-  if (a.provider.audience !== "") provider["audience"] = a.provider.audience
-  if (a.provider.registrations.length > 0) provider["registrations"] = a.provider.registrations.map(registrationValue)
-  return { provider, origin: a.origin, permissions: a.permissions }
-}
-
-/** Reads one registration; throws DecodeError. */
-export const decodeRegistration = (v: unknown): Registration => {
-  const f = decodeFields(v, {
-    kind: "string",
-    id: "string",
-    name: "string",
-    issuer: "string",
-    clientId: "string",
-    clientAuthentication: "any"
-  })
-  let clientAuthentication: ClientAuth | undefined
-  if (f["clientAuthentication"] !== undefined) {
-    const ca = decodeFields(f["clientAuthentication"], { kind: "string", clientSecret: "string" })
-    clientAuthentication = { kind: str(ca, "kind"), clientSecret: str(ca, "clientSecret") }
-  }
-  return {
-    kind: str(f, "kind"),
-    id: str(f, "id"),
-    name: str(f, "name"),
-    issuer: str(f, "issuer"),
-    clientId: str(f, "clientId"),
-    clientAuthentication
-  }
-}
-
-/** Reads ui-access.json's value; throws DecodeError. */
-export const decodeAccess = (v: unknown): BrowserAccess => {
-  const f = decodeFields(v, { provider: "any", origin: "string", permissions: "strings" })
-  const p = decodeFields(f["provider"] ?? null, {
-    kind: "string",
-    teamDomain: "string",
-    audience: "string",
-    registrations: "any"
-  })
-  const regs = p["registrations"]
-  if (regs !== undefined && !Array.isArray(regs)) throw new DecodeError("registrations: not a list")
-  return {
-    provider: {
-      kind: str(p, "kind"),
-      teamDomain: str(p, "teamDomain"),
-      audience: str(p, "audience"),
-      registrations: (regs ?? []).map((r: unknown) => decodeRegistration(r))
-    },
-    origin: str(f, "origin"),
-    permissions: (f["permissions"] as Array<string> | undefined) ?? []
-  }
-}
+const readAccess = jsonReader(AccessSchema, { unknownKeys: "refuse" })
 
 /** Parses ui-access.json's text; undefined if it can't be read. */
-export const parseAccess = (text: string): BrowserAccess | undefined => {
-  try {
-    const v: unknown = JSON.parse(text)
-    if (!isObject(v) && v !== null) return undefined
-    return decodeAccess(v)
-  } catch {
-    return undefined
-  }
-}
+export const parseAccess = (text: string): BrowserAccess | undefined => Result.getOrUndefined(readAccess(text))
 
-/** Indented JSON with `<`, `>`, `&` and the line separators escaped. */
-export const marshalIndent = (v: unknown): string =>
-  (JSON.stringify(v, null, 2) ?? "null").replace(
-    /[<>&\u2028\u2029]/g,
-    (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`
-  )
-
-/** json.Marshal of the configuration. */
 export const accessJSON = (a: BrowserAccess): string => marshal(accessValue(a))
 
 // --- the file -------------------------------------------------------------------------------

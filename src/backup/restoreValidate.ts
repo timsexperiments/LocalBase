@@ -17,9 +17,8 @@ import * as backends from "../backends/backends.ts"
 import type { Catalog } from "../catalog/catalog.ts"
 import { loadRoot as loadCatalogRoot } from "../catalog/feed.ts"
 import { validateModels } from "../conf/conf.ts"
-import * as J from "../models/json.ts"
 import { compareBytes } from "../shared/order.ts"
-import { modelCodec, validate as validateModel } from "../models/model.ts"
+import { decodeModel, validate as validateModel } from "../models/model.ts"
 import { backendHost } from "../runtime/plan.ts"
 import * as Store from "../store/store.ts"
 import { path as voicePath } from "../voices/voices.ts"
@@ -301,10 +300,9 @@ const checkImported = (sql: SqlClient.SqlClient) =>
     )
     const out: Array<ModelSource> = []
     for (const row of rows_) {
-      const r = J.unmarshal(row.definition, modelCodec)
-      if (r.err !== undefined)
-        return yield* refuse("The imported model %q in this backup can't be read: %v", row.id, r.err)
-      const m = r.value
+      const r = decodeModel(row.definition)
+      if ("error" in r) return yield* refuse("The imported model %q in this backup can't be read: %v", row.id, r.error)
+      const m = r.model
       if (m.id !== row.id) {
         return yield* refuse("The imported model %q in this backup has a definition for %q.", row.id, m.id)
       }

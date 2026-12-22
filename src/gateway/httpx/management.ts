@@ -3,10 +3,9 @@
 /** The management routes' own error shape, `{"error":{"code","message"}}`, never stored. */
 import { Data, Effect } from "effect"
 import { HttpServerRequest, HttpServerResponse } from "effect/http"
-import { DecodeError, decodeFields, decodeFirst, type FieldKind } from "../../auth/decode.ts"
 import { json } from "./errors.ts"
-import { tooDeep, utf8Text } from "./encode.ts"
-import { readBounded } from "./json.ts"
+import { utf8Text } from "./encode.ts"
+import { decodeBody, readBounded } from "./json.ts"
 import { isObject } from "../../shared/guards.ts"
 
 export const MANAGEMENT_MESSAGES: Readonly<Record<string, string>> = {
@@ -49,15 +48,7 @@ export const managementError = (status: number, code: string) =>
 export const MAX_MANAGEMENT_BODY = 64 * 1024
 
 /** The text is exactly one JSON value, within the nesting limit. */
-export const validJSON = (text: string): boolean => {
-  if (tooDeep(text)) return false
-  try {
-    JSON.parse(text)
-    return true
-  } catch {
-    return false
-  }
-}
+export const validJSON = (text: string): boolean => decodeBody(text) !== undefined
 
 /** A management body that was refused: its status and code, answered by {@link managementFailureResponse}. */
 export class ManagementBodyError extends Data.TaggedError("ManagementBodyError")<{
@@ -87,35 +78,11 @@ export const readManagement: Effect.Effect<string, ManagementBodyError, HttpServ
     return text
   })
 
-/**
- * The body's first JSON value read into the named fields: an unknown field or a wrong type fails,
- * null leaves a field out. undefined when it fails.
- */
-export const strictDecode = (
-  text: string,
-  fields: Readonly<Record<string, FieldKind>>
-): Record<string, unknown> | undefined => {
-  if (tooDeep(text)) return undefined
-  try {
-    return decodeFields(decodeFirst(text), fields)
-  } catch (e) {
-    if (e instanceof DecodeError || e instanceof SyntaxError) return undefined
-    throw e
-  }
-}
-
 /** A JSON object whose members other than "action" are all in fields and none is null. */
 export const onlyFields = (text: string, ...fields: ReadonlyArray<string>): boolean => {
-  let m: unknown
-  if (tooDeep(text)) return false
-  try {
-    m = JSON.parse(text)
-  } catch {
-    return false
-  }
-  if (!isObject(m)) return false
-  for (const [k, v] of Object.entries(m)) {
-    if (k !== "action" && (!fields.includes(k) || v === null)) return false
-  }
-  return true
+  const body = decodeBody(text)?.value
+  return (
+    isObject(body) &&
+    Object.entries(body).every(([name, v]) => name === "action" || (fields.includes(name) && v !== null))
+  )
 }

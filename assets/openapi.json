@@ -665,7 +665,7 @@
                         "type": "object",
                         "properties": {
                           "id": {"type": "string"},
-                          "origins": {"type": ["array", "null"], "items": {"type": "string"}},
+                          "origins": {"type": "array", "items": {"type": "string"}},
                           "headerNames": {"type": "array", "items": {"type": "string"}}
                         },
                         "required": ["id", "origins", "headerNames"]
@@ -730,7 +730,7 @@
                       }
                     },
                     "skipped": {
-                      "type": ["array", "null"],
+                      "type": "array",
                       "items": {"type": "string"},
                       "description": "Custom definition files that failed to load."
                     },
@@ -4132,7 +4132,7 @@
           "variantId": {"type": "string"},
           "rating": {"type": "string"},
           "reasons": {
-            "type": ["array", "null"],
+            "type": "array",
             "items": {
               "type": "object",
               "properties": {"code": {"type": "string"}, "message": {"type": "string"}},
@@ -4140,7 +4140,7 @@
             }
           },
           "warnings": {
-            "type": ["array", "null"],
+            "type": "array",
             "items": {
               "type": "object",
               "properties": {"code": {"type": "string"}, "message": {"type": "string"}},
@@ -5527,7 +5527,7 @@
           "task": {"type": "string"},
           "license": {"type": "string"},
           "warnings": {
-            "type": ["array", "null"],
+            "type": "array",
             "items": {
               "type": "object",
               "properties": {"code": {"type": "string"}, "text": {"type": "string"}},
@@ -5535,7 +5535,7 @@
             }
           },
           "files": {
-            "type": ["array", "null"],
+            "type": "array",
             "items": {
               "type": "object",
               "properties": {
@@ -5841,7 +5841,7 @@
             "required": ["value", "source"]
           },
           "artifacts": {
-            "type": ["array", "null"],
+            "type": "array",
             "items": {
               "type": "object",
               "properties": {

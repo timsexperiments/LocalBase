@@ -5,12 +5,12 @@ import { resolve as absPath } from "node:path"
 import { HF_PROFILE_ID } from "../acquire/profiles.ts"
 import { bytesText } from "../memory/gib.ts"
 import { shellQuote } from "../root/root.ts"
-import { rawJSON, struct } from "../shared/json.ts"
+import { marshal, omitEmpty, rawJSON, struct } from "../shared/json.ts"
 import { isObject } from "../shared/guards.ts"
 import { printable, printableASCII } from "../termsafe/termsafe.ts"
 import type { Result } from "./backup.ts"
 import type { Grant } from "./grants.ts"
-import { type IssuerLine, type Manifest, marshalManifestCompact } from "./manifest.ts"
+import { type IssuerLine, type Manifest, manifestValue } from "./manifest.ts"
 import type { Done } from "./journal.ts"
 import { ownSettingText } from "./ownSettings.ts"
 import type { KeyChange, Report } from "./report.ts"
@@ -65,11 +65,11 @@ export const backupJSON = (res: Result) => {
   if (res.dryRun) out["dryRun"] = true
   out["warning"] = res.warning
   if (res.cautions.length > 0) out["cautions"] = res.cautions
-  out["manifest"] = rawJSON(marshalManifestCompact(res.manifest))
+  out["manifest"] = rawJSON(marshal(manifestValue(res.manifest)))
   return struct(out)
 }
 
-const OMITTED_WHEN_EMPTY = new Set([
+const OMITTED_WHEN_EMPTY = [
   "why",
   "secretsUnlisted",
   "putBack",
@@ -93,17 +93,10 @@ const OMITTED_WHEN_EMPTY = new Set([
   "wasSource",
   "wasRevision",
   "command"
-])
-
-const isEmpty = (v: unknown): boolean =>
-  v === undefined || v === "" || v === false || v === 0 || (Array.isArray(v) && v.length === 0)
+]
 
 const withoutEmptyFields = (fields: object) =>
-  Object.fromEntries(
-    Object.entries(fields)
-      .filter(([k, v]) => !(OMITTED_WHEN_EMPTY.has(k) && isEmpty(v)))
-      .map(([k, v]) => [k, withoutEmpty(v)])
-  )
+  Object.fromEntries(Object.entries(omitEmpty(fields, ...OMITTED_WHEN_EMPTY)).map(([k, v]) => [k, withoutEmpty(v)]))
 
 const withoutEmpty = (v: unknown): unknown => {
   if (Array.isArray(v)) return v.map(withoutEmpty)
@@ -112,7 +105,7 @@ const withoutEmpty = (v: unknown): unknown => {
 
 /** The report for --json, as it is: only what a terminal shows is made printable. */
 export const reportJSON = (rep: Report) =>
-  struct({ ...withoutEmptyFields(rep), manifest: rawJSON(marshalManifestCompact(rep.manifest)) })
+  struct({ ...withoutEmptyFields(rep), manifest: rawJSON(marshal(manifestValue(rep.manifest))) })
 
 function ascii<T>(value: T): T
 function ascii(value: unknown): unknown {

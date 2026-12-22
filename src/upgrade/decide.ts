@@ -5,14 +5,14 @@
  * upgraded under, whether it is busy, whether this binary can be replaced at all, and how the upgrade
  * ended, in words.
  */
-import { Effect } from "effect"
+import { Effect, Schema, Result } from "effect"
 import * as fs from "node:fs"
 import { randomBytes } from "node:crypto"
 import { dirname, join } from "node:path"
 import { MAX_ANSWER } from "../localhttp/localhttp.ts"
-import * as J from "../models/json.ts"
 import { ApplyError, assetArchive, compare, SmokeFailed, thisPlatform, UpgradeError } from "./upgrade.ts"
 import { errorText } from "../shared/errors.ts"
+import { orEmpty, whole, flag, jsonReader } from "../shared/schema.ts"
 
 /** What runs on this root, for an upgrade's purposes. */
 export type GatewayState = "none" | "managed"
@@ -63,28 +63,17 @@ export const classifyGateway = (f: GatewayFacts): GatewayState | UpgradeError =>
   return "managed"
 }
 
-const work = J.struct<{ readonly inFlight: number; readonly queued: number }>("", "struct {...}", {
-  inFlight: J.field(J.int("int")),
-  queued: J.field(J.int("int"))
+const work = orEmpty(Schema.Struct({ inFlight: whole, queued: whole }), {})
+const activity = Schema.Struct({
+  busy: flag,
+  runs: orEmpty(Schema.Struct({ active: whole }), {}),
+  llm: work,
+  stt: work,
+  tts: work,
+  image: work,
+  video: work
 })
-
-const answerCodec = J.struct("", "struct {...}", {
-  host: J.field(
-    J.struct("", "struct {...}", {
-      activity: J.field(
-        J.struct("", "struct {...}", {
-          busy: J.field(J.bool),
-          runs: J.field(J.struct("", "struct {...}", { active: J.field(J.int("int")) })),
-          LLM: J.field(work),
-          STT: J.field(work),
-          TTS: J.field(work),
-          Image: J.field(work),
-          Video: J.field(work)
-        })
-      )
-    })
-  )
-})
+const readAnswer = jsonReader(Schema.Struct({ host: orEmpty(Schema.Struct({ activity: orEmpty(activity, {}) }), {}) }))
 
 /** Whether the gateway is busy, and with what, in words. */
 export interface Activity {
@@ -94,17 +83,18 @@ export interface Activity {
 
 /**
  * Reads the gateway's answer to /_localbase/host. At most MAX_ANSWER bytes of body are read; anything
- * but a 200 whose body fits and whose first JSON value decodes is "the gateway answered HTTP <status>".
+ * but a 200 whose body fits and decodes is "the gateway answered HTTP <status>".
  */
 export const parseActivity = (status: number, body: Uint8Array | string): Activity | UpgradeError => {
   const b = typeof body === "string" ? new TextEncoder().encode(body) : body
   const refused = new UpgradeError({ message: `the gateway answered HTTP ${status}` })
   if (status !== 200 || b.length > MAX_ANSWER) return refused
-  const r = J.decode(b, answerCodec)
-  if (r.err !== undefined) return refused
-  const a = r.value.host.activity
-  const inFlight = a.LLM.inFlight + a.STT.inFlight + a.TTS.inFlight + a.Image.inFlight + a.Video.inFlight
-  const queued = a.LLM.queued + a.STT.queued + a.TTS.queued + a.Image.queued + a.Video.queued
+  const r = readAnswer(b)
+  if (Result.isFailure(r)) return refused
+  const a = r.success.host.activity
+  const work = [a.llm, a.stt, a.tts, a.image, a.video]
+  const inFlight = work.reduce((n, w) => n + w.inFlight, 0)
+  const queued = work.reduce((n, w) => n + w.queued, 0)
   return { busy: a.busy, detail: `${inFlight} in flight, ${queued} queued, ${a.runs.active} detached runs` }
 }
 

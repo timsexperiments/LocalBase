@@ -7,7 +7,6 @@ import type { SqlClient } from "effect/sql"
 import { loadAccess, type Registration } from "../auth/access.ts"
 import { canonical } from "../auth/auth.ts"
 import { loadEmail } from "../auth/email.ts"
-import * as J from "../models/json.ts"
 import { nullText, rows, text, withReadOnly } from "./db.ts"
 import type { Options } from "./options.ts"
 
@@ -105,11 +104,11 @@ const wayOf = (r: Registration): Line => {
 /** Whether there's an access policy, and what it gives anyone who signs in. */
 export const readEveryone = (sql: SqlClient.SqlClient) =>
   Effect.gen(function* () {
-    const none = { policy: false, everyone: J.nil<string>() }
+    const none = { policy: false, everyone: [] as ReadonlyArray<string> }
     const r = yield* rows(sql, `SELECT default_role_id FROM auth_settings WHERE id = 'default'`)
     if (r.length === 0) return none
     const defaultRole = nullText(r[0]?.[0])
-    if (defaultRole === undefined) return { policy: true, everyone: J.nil<string>() }
+    if (defaultRole === undefined) return { policy: true, everyone: [] as ReadonlyArray<string> }
     const perms = yield* rows(
       sql,
       `SELECT p.permission FROM auth_role_permissions p JOIN auth_roles r ON r.id = p.role_id WHERE r.id = ?`,
@@ -126,8 +125,8 @@ export const readSignIn = (dir: string, sql: SqlClient.SqlClient | undefined): E
   Effect.gen(function* () {
     const v: SignInValues = {
       ways: [],
-      everyone: J.NIL,
-      ifRemoved: J.NIL,
+      everyone: [],
+      ifRemoved: [],
       origin: "",
       mail: "",
       accessErr: undefined,
@@ -153,7 +152,7 @@ export const readSignIn = (dir: string, sql: SqlClient.SqlClient | undefined): E
     if (e._tag === "Failure") v.mailErr = e.failure
     else if (e.success !== undefined) v.mail = `${e.success.host}:${e.success.port}`
     let policy = false
-    let fromPolicy: ReadonlyArray<string> = J.NIL
+    let fromPolicy: ReadonlyArray<string> = []
     if (sql !== undefined) {
       const p = yield* Effect.result(readEveryone(sql))
       if (p._tag === "Failure") v.policyErr = p.failure

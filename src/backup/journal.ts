@@ -4,11 +4,10 @@
  * Changing the root: the commit of a staged backup, its undo, and the journal that says what a restore in
  * progress is doing.
  */
-import { Effect } from "effect"
+import { Effect, Schema, type Types, Result } from "effect"
 import * as fs from "node:fs"
 import { basename, dirname, join } from "node:path"
 import * as lease from "../lease/lease.ts"
-import * as J from "../models/json.ts"
 import { checkRootFiles } from "../obs/rootfiles.ts"
 import { RESTORE_JOURNAL_NAME } from "../root/files.ts"
 import { clearStale, lock, ownerState } from "../root/lock.ts"
@@ -22,26 +21,17 @@ import { checkTarget, REPLACEABLE } from "./restoreTarget.ts"
 import { holdRoot } from "./commit.ts"
 import { ownedByMe } from "./secrets.ts"
 import type { Staged } from "./restore.ts"
+import { whole, text, texts, flag, jsonReader } from "../shared/schema.ts"
+import { marshal } from "../shared/json.ts"
 
 /**
  * journal says what a restore in progress is doing. It is read back by --undo, as input: every path is
  * built from a constant list and these validated names.
  */
-export interface Journal {
-  version: number
-  before: string
-  staging: string
-  had: ReadonlyArray<string>
-  newRoot: boolean
-}
+const JournalSchema = Schema.Struct({ version: whole, before: text, staging: text, had: texts, newRoot: flag })
+export type Journal = Types.Mutable<typeof JournalSchema.Type>
 
-const journalCodec = J.struct<Journal>("journal", "backup.journal", {
-  version: J.field(J.int("int")),
-  before: J.field(J.string),
-  staging: J.field(J.string),
-  had: J.field(J.slice(J.string)),
-  newRoot: J.field(J.bool)
-})
+const parseJournal = jsonReader(JournalSchema, { unknownKeys: "refuse" })
 
 const BEFORE_RE = /^\.before-restore-[0-9]{8}-[0-9]{6}(-[0-9]+)?$/
 
@@ -78,9 +68,7 @@ const errnoOf = (e: unknown): string =>
   typeof e === "object" && e !== null && "code" in e && typeof e.code === "string" ? e.code : ""
 
 const writeJournal = (dir: string, j: Journal) =>
-  writePrivateAtomic(journalPath(dir), J.marshal(j, journalCodec)).pipe(
-    Effect.mapError((e) => failure(messageOf(e), e))
-  )
+  writePrivateAtomic(journalPath(dir), marshal(j)).pipe(Effect.mapError((e) => failure(messageOf(e), e)))
 
 /**
  * Commit makes the staged backup the root's. It holds the operation lease and the gateway lock throughout,
@@ -103,12 +91,11 @@ export const commitStaged = (s: Staged) =>
     yield* Effect.acquireRelease(lock(r, "", 0), (unlock) => unlock)
 
     const stamp = BEFORE_PREFIX + stampOf(new Date())
-    const j: Journal = { version: 1, before: stamp, staging: "", had: J.NIL, newRoot: state.newRoot }
+    const j: Journal = { version: 1, before: stamp, staging: "", had: [], newRoot: state.newRoot }
     if (dirname(s.dir) === dirname(r.dir)) j.staging = basename(s.dir)
     for (let n = 1; exists(join(r.dir, j.before)); n++) j.before = `${stamp}-${n}`
     const had = () => {
-      const out = REPLACEABLE.filter((name) => exists(join(r.dir, name)))
-      return out.length === 0 ? J.NIL : out
+      return REPLACEABLE.filter((name) => exists(join(r.dir, name)))
     }
     j.had = had()
     yield* writeJournal(r.dir, j)
@@ -214,7 +201,7 @@ const verify = (dir: string) =>
       return yield* cfg.failure
     }
     if (cfg.success.root !== dir) {
-      return yield* failure(`the restored settings name ${J.quote(cfg.success.root)} as their root`)
+      return yield* failure(`the restored settings name ${marshal(cfg.success.root)} as their root`)
     }
   }).pipe(
     Effect.scoped,
@@ -288,9 +275,9 @@ export const undo = (dir: string, j: Journal, release: () => void, o: Options) =
 export const readJournal = (dir: string) =>
   Effect.gen(function* () {
     const raw = yield* readOwnedRegular(journalPath(dir))
-    const d = J.decode(raw, journalCodec, { disallowUnknownFields: true })
-    if (d.err !== undefined) return yield* refuse("The restore journal can't be read: %v", d.err)
-    const j = { ...d.value }
+    const read = parseJournal(raw)
+    if (Result.isFailure(read)) return yield* refuse("The restore journal can't be read: %v", read.failure)
+    const j = { ...read.success }
     if (j.version !== 1 || !BEFORE_RE.test(j.before)) {
       return yield* refuse("The restore journal names something a restore doesn't make: %q.", j.before)
     }

@@ -22,9 +22,9 @@ import {
   type Result as Imported
 } from "../acquire/acquire.ts"
 import { progress as makeProgress } from "../acquire/plan.ts"
-import { type Selection, selectionCodec } from "../backends/routing.ts"
-import { marshal } from "../models/json.ts"
-import { type Model, modelCodec } from "../models/model.ts"
+import { type Selection, selectionValue } from "../backends/routing.ts"
+import { marshal } from "../shared/json.ts"
+import { marshalModel, type Model } from "../models/model.ts"
 import { boundedText } from "../obs/event.ts"
 import { OperationBusyError, withOperation } from "../lease/lease.ts"
 import { newId } from "../root/root.ts"
@@ -113,8 +113,8 @@ export const marshalJob = (j: Job): string => {
   if (j.error !== "") out += `,"error":${JSON.stringify(j.error)}`
   if (j.detail !== "") out += `,"detail":${JSON.stringify(j.detail)}`
   if (j.errorCode !== "") out += `,"errorCode":${JSON.stringify(j.errorCode)}`
-  if (j.model !== undefined) out += `,"model":${marshal(j.model, modelCodec)}`
-  if (j.selection !== undefined) out += `,"selection":${marshal(j.selection, selectionCodec)}`
+  if (j.model !== undefined) out += `,"model":${marshalModel(j.model)}`
+  if (j.selection !== undefined) out += `,"selection":${marshal(selectionValue(j.selection))}`
   return out + `,"started":${JSON.stringify(rfc3339(j.started))},"plan":${marshalPlan(j.plan)}}`
 }
 

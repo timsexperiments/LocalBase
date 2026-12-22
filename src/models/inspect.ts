@@ -4,11 +4,10 @@
  * What a model file's own bytes say. Inspection reads headers and small JSON sidecars only. It never
  * imports, evaluates or runs anything from a model repository.
  */
-import { Effect } from "effect"
+import { Effect, Schema, Result } from "effect"
 import { closeSync, fstatSync, openSync, readSync, statSync } from "node:fs"
 import { basename, dirname, join, posix } from "node:path"
 import { readHeaderSync, GgufError, type GgufValue } from "../gguf/gguf.ts"
-import * as J from "./json.ts"
 import {
   type Artifact,
   artifact,
@@ -25,6 +24,7 @@ import {
   type Variant
 } from "./model.ts"
 import { compareBytes } from "../shared/order.ts"
+import { jsonReader, valueReader } from "../shared/schema.ts"
 
 /** What one file's own bytes say. */
 export interface FileFacts {
@@ -447,46 +447,41 @@ const inspectGGUF = (path: string): FileFacts => {
 
 // ---- safetensors --------------------------------------------------------------------------------
 
-const tensorCodec = J.struct<{ readonly dtype: string; readonly shape: ReadonlyArray<bigint> }>("", "struct {...}", {
-  dtype: J.field(J.string),
-  shape: J.field(J.slice(J.bigint64))
-})
-
-const wrap64 = (n: bigint) => BigInt.asIntN(64, n)
+const readHeader = jsonReader(Schema.Record(Schema.String, Schema.Unknown))
+const readTensors = valueReader(
+  Schema.Record(Schema.String, Schema.Struct({ dtype: Schema.NonEmptyString, shape: Schema.Array(Schema.Int) }))
+)
 
 /**
  * Reads the JSON header: an 8-byte little-endian length, then the header. The precision is the
  * dtype holding the most parameters.
  */
 const inspectSafetensors = (path: string, size: number): FileFacts | undefined => {
-  const header = withFile<J.JValue | undefined>(path, undefined, (fd) => {
-    const lb = readAt(fd, 8, 0)
-    if (lb.length < 8) return undefined
-    const n = u64(lb)
-    if (n < 2n || n > BigInt(MAX_SAFETENSORS_HEADER) || n + 8n > BigInt(size)) return undefined
-    const hd = readAt(fd, Number(n), 8)
-    if (hd.length < Number(n) || hd[0] !== 0x7b) return undefined
-    const tree = J.parse(hd)
-    return tree instanceof J.JsonError ? undefined : tree
-  })
-  if (header === undefined || header.t !== "object") return undefined
-  // map[string]json.RawMessage: a later duplicate key wins.
-  const tensors = new Map<string, J.JValue>()
-  for (const [k, v] of header.entries) tensors.set(k, v)
-  const counts = new Map<string, bigint>()
-  for (const [name, raw] of tensors) {
-    if (name === "__metadata__") continue
-    const t = J.unmarshalTree(raw, tensorCodec)
-    if (t.err !== undefined || t.value.dtype === "") return undefined
-    let p = 1n
-    for (const d of t.value.shape) p = wrap64(p * d)
-    counts.set(t.value.dtype, wrap64((counts.get(t.value.dtype) ?? 0n) + p))
+  const header = withFile<Result.Result<Readonly<Record<string, unknown>>, unknown> | undefined>(
+    path,
+    undefined,
+    (fd) => {
+      const lb = readAt(fd, 8, 0)
+      if (lb.length < 8) return undefined
+      const n = u64(lb)
+      if (n < 2n || n > BigInt(MAX_SAFETENSORS_HEADER) || n + 8n > BigInt(size)) return undefined
+      const hd = readAt(fd, Number(n), 8)
+      return hd.length < Number(n) || hd[0] !== 0x7b ? undefined : readHeader(hd)
+    }
+  )
+  if (header === undefined || Result.isFailure(header)) return undefined
+  const { __metadata__: _, ...entries } = header.success
+  const tensors = readTensors(entries)
+  if (Result.isFailure(tensors)) return undefined
+  const counts = new Map<string, number>()
+  for (const { dtype, shape } of Object.values(tensors.success)) {
+    counts.set(dtype, (counts.get(dtype) ?? 0) + shape.reduce((product, dimension) => product * dimension, 1))
   }
   let ff = facts({ format: of("safetensors", SOURCE_INSPECT) })
   let best = ""
-  let bestN = -1n
+  let bestN = -1
   for (const k of [...counts.keys()].sort(compareBytes)) {
-    const c = counts.get(k) ?? 0n
+    const c = counts.get(k) ?? 0
     if (c > bestN) {
       best = k
       bestN = c
@@ -499,25 +494,16 @@ const inspectSafetensors = (path: string, size: number): FileFacts | undefined =
   return ff
 }
 
-const sidecarCodec = J.stringMap(J.anyValue)
-
 /** The architecture a sidecar config.json (model_type) or model_index.json (_class_name) names. */
 export const sidecarArchitecture = (dir: string): string => {
-  const read = (name: string): Readonly<Record<string, J.JValue>> | undefined =>
-    withFile(join(dir, name), undefined, (fd) => {
+  const read = (name: string, key: string): string =>
+    withFile(join(dir, name), "", (fd) => {
       const b = readAt(fd, MAX_SIDECAR_BYTES + 1, 0)
-      if (b.length > MAX_SIDECAR_BYTES) return undefined
-      const r = J.unmarshal(b, sidecarCodec)
-      if (r.err !== undefined || r.value === J.NIL_MAP) return undefined
-      return r.value
+      const config = b.length > MAX_SIDECAR_BYTES ? undefined : Result.getOrUndefined(readHeader(b))
+      const named = config?.[key]
+      return typeof named === "string" ? named : ""
     })
-  const stringAt = (m: Readonly<Record<string, J.JValue>> | undefined, key: string): string => {
-    const v = m?.[key]
-    return v !== undefined && v.t === "string" ? v.v : ""
-  }
-  const modelType = stringAt(read("config.json"), "model_type")
-  if (modelType !== "") return modelType
-  return stringAt(read("model_index.json"), "_class_name")
+  return read("config.json", "model_type") || read("model_index.json", "_class_name")
 }
 
 // ---- files and variants -------------------------------------------------------------------------

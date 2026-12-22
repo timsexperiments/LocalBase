@@ -45,7 +45,6 @@ export {
   marshalProgress,
   type Plan,
   type PlannedFile,
-  planJson,
   type Progress,
   stagingDir,
   WARN_CUSTOM_SOURCE,

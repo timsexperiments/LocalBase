@@ -12,13 +12,13 @@
  *
  * Responses never contain header values, tokens or signed URL queries.
  */
-import { Effect, Result } from "effect"
+import { Effect, Result, Schema } from "effect"
 import { HttpServerRequest, HttpServerResponse } from "effect/http"
 import { authenticated, can, type Principal } from "../../../auth/auth.ts"
-import { marshalPlan } from "../../../acquire/plan.ts"
+import { planValue } from "../../../acquire/plan.ts"
 import { loadProfiles, publicProfile } from "../../../acquire/profiles.ts"
-import { hostCodec } from "../../../backends/host.ts"
-import { recommendationCodec, type Selection, selectionCodec } from "../../../backends/routing.ts"
+import { hostValue } from "../../../backends/host.ts"
+import { recommendationValue, type Selection, selectionValue } from "../../../backends/routing.ts"
 import {
   cancelImport,
   chooseBackend,
@@ -29,17 +29,17 @@ import {
 } from "../../../library/imports.ts"
 import { marshalJob } from "../../../library/jobs.ts"
 import { type Library, NotFoundError } from "../../../library/library.ts"
-import * as J from "../../../models/json.ts"
 import { Refused, type Unavailable } from "../../../shared/refusal.ts"
 import * as ApiError from "../../httpx/errors.ts"
-import { managementFailureResponse, readManagement, onlyFields, strictDecode } from "../../httpx/management.ts"
+import { managementFailureResponse, onlyFields, readManagement } from "../../httpx/management.ts"
 import type { Handler } from "./handler.ts"
-import { raw, Reply, sorted } from "./json.ts"
+import { Reply } from "./reply.ts"
+import { rawJSON } from "../../../shared/json.ts"
+import { bodyReader } from "../../httpx/json.ts"
+import { text, texts, flag } from "../../../shared/schema.ts"
 
 type Req = HttpServerRequest.HttpServerRequest
 type Response = HttpServerResponse.HttpServerResponse
-
-const strings = J.slice(J.string)
 
 /** The caller, or the 401 or 403 to answer with. */
 const adminPrincipal = (h: Handler, reply: Reply, permission: string) =>
@@ -68,8 +68,10 @@ export const backendsAPI = (h: Handler): Effect.Effect<Response, never, Req> =>
     const l = libraryOr(h, reply)
     if (!isLibrary(l)) return l
     const { backends, host, skipped } = describeBackends(l)
-    return reply.noStore(200, { backends: backends.map(sorted), host: raw(J.marshal(host, hostCodec)), skipped })
+    return reply.noStore(200, { backends, host: hostValue(host), skipped })
   })
+
+const readBackendChange = bodyReader(Schema.Struct({ action: text, model: text, backendId: text, variantId: text }))
 
 export const modelBackendAPI = (h: Handler): Effect.Effect<Response, never, Req> =>
   Effect.gen(function* () {
@@ -81,7 +83,7 @@ export const modelBackendAPI = (h: Handler): Effect.Effect<Response, never, Req>
     if (!isLibrary(l)) return l
     const answer = (id: string, sel: Result.Result<Selection, unknown>) => {
       if (Result.isSuccess(sel)) {
-        return reply.noStore(200, { model: id, selection: raw(J.marshal(sel.success, selectionCodec)) })
+        return reply.noStore(200, { model: id, selection: selectionValue(sel.success) })
       }
       const err = sel.failure
       if (err instanceof NotFoundError) return reply.error(ApiError.modelNotFound(id))
@@ -94,44 +96,38 @@ export const modelBackendAPI = (h: Handler): Effect.Effect<Response, never, Req>
     }
     const body = yield* Effect.result(readManagement)
     if (Result.isFailure(body)) return managementFailureResponse(body.failure)
-    const in_ = strictDecode(body.success, {
-      action: "string",
-      model: "string",
-      backendId: "string",
-      variantId: "string"
-    })
-    const action = typeof in_?.["action"] === "string" ? in_["action"] : ""
-    const model = typeof in_?.["model"] === "string" ? in_["model"] : ""
-    const backendId = typeof in_?.["backendId"] === "string" ? in_["backendId"] : ""
-    const variantId = typeof in_?.["variantId"] === "string" ? in_["variantId"] : ""
+    const change = readBackendChange(body.success)
     if (
-      in_ === undefined ||
-      (action !== "set" && action !== "reset") ||
-      model === "" ||
-      (action === "set" && backendId === "")
+      change === undefined ||
+      (change.action !== "set" && change.action !== "reset") ||
+      change.model === "" ||
+      (change.action === "set" && change.backendId === "")
     ) {
       return reply.error(ApiError.badRequest("Expected {action: set|reset, model, backendId (for set), variantId?}."))
     }
+    const { action, model, backendId, variantId } = change
     const actor = yield* h.actor
     const choice = action === "set" ? { backendId, variantId } : undefined
     return answer(model, yield* Effect.result(chooseBackend(l, model, choice, actor)))
   })
 
-const IMPORT_FIELDS = {
-  action: "string",
-  job: "string",
-  source: "string",
-  files: "strings",
-  revision: "string",
-  sha256: "string",
-  authProfile: "string",
-  task: "string",
-  backend: "string",
-  id: "string",
-  name: "string",
-  allowHttp: "bool",
-  confirmCustomSource: "bool"
-} as const
+const readImport = bodyReader(
+  Schema.Struct({
+    action: text,
+    job: text,
+    source: text,
+    files: texts,
+    revision: text,
+    sha256: text,
+    authProfile: text,
+    task: text,
+    backend: text,
+    id: text,
+    name: text,
+    allowHttp: flag,
+    confirmCustomSource: flag
+  })
+)
 
 export const modelImportsAPI = (h: Handler): Effect.Effect<Response, never, Req> =>
   Effect.gen(function* () {
@@ -155,14 +151,11 @@ export const modelImportsAPI = (h: Handler): Effect.Effect<Response, never, Req>
     const body = yield* Effect.result(readManagement)
     if (Result.isFailure(body)) return managementFailureResponse(body.failure)
     const text = body.success
-    const in_ = strictDecode(text, IMPORT_FIELDS)
-    if (in_ === undefined) {
+    const asked = readImport(text)
+    if (asked === undefined) {
       return reply.error(ApiError.badRequest("Expected {action: resolve|start, source, ...} or {action: cancel, job}."))
     }
-    const s = (k: string): string => (typeof in_[k] === "string" ? (in_[k] as string) : "") // typed by strictDecode
-    const b = (k: string): boolean => in_[k] === true
-    const files = Array.isArray(in_["files"]) ? (in_["files"] as Array<string>) : [] // "strings" decodes to string[]
-    const action = s("action")
+    const { action, job: jobId, source, backend } = asked
     const actor = yield* h.actor
     const failed = (e: Refused | Unavailable) => {
       if (!(e instanceof Refused)) return reply.error(ApiError.serviceUnavailable(e.service))
@@ -170,40 +163,40 @@ export const modelImportsAPI = (h: Handler): Effect.Effect<Response, never, Req>
       return reply.refused(e)
     }
     if (action === "cancel") {
-      if (s("job") === "" || !onlyFields(text, "job")) {
+      if (jobId === "" || !onlyFields(text, "job")) {
         return reply.error(ApiError.badRequest("Expected {action: cancel, job}.", "job"))
       }
-      const cancelled = yield* Effect.result(cancelImport(l, s("job"), actor))
+      const cancelled = yield* Effect.result(cancelImport(l, jobId, actor))
       if (Result.isFailure(cancelled)) return failed(cancelled.failure)
-      const job = l.job(s("job"))
-      return reply.noStore(200, job === undefined ? null : raw(marshalJob(job)))
+      const job = l.job(jobId)
+      return reply.noStore(200, job === undefined ? null : rawJSON(marshalJob(job)))
     }
-    if ((action !== "resolve" && action !== "start") || s("source") === "") {
+    if ((action !== "resolve" && action !== "start") || source === "") {
       return reply.error(ApiError.badRequest("Expected {action: resolve|start, source, ...} or {action: cancel, job}."))
     }
     const request: ImportRequest = {
-      source: s("source"),
-      files,
-      revision: s("revision"),
-      sha256: s("sha256"),
-      authProfile: s("authProfile"),
-      allowHttp: b("allowHttp"),
-      id: s("id"),
-      name: s("name"),
-      task: s("task"),
-      confirmed: b("confirmCustomSource")
+      source,
+      files: asked.files,
+      revision: asked.revision,
+      sha256: asked.sha256,
+      authProfile: asked.authProfile,
+      allowHttp: asked.allowHttp,
+      id: asked.id,
+      name: asked.name,
+      task: asked.task,
+      confirmed: asked.confirmCustomSource
     }
     if (action === "resolve") {
-      const resolved = yield* Effect.result(resolveImport(l, request, s("backend")))
+      const resolved = yield* Effect.result(resolveImport(l, request, backend))
       if (Result.isFailure(resolved)) return failed(resolved.failure)
       return reply.noStore(200, {
-        plan: raw(marshalPlan(resolved.success)),
-        recommendation: raw(J.marshal(l.preview(resolved.success), recommendationCodec))
+        plan: planValue(resolved.success),
+        recommendation: recommendationValue(l.preview(resolved.success))
       })
     }
-    const started = yield* Effect.result(startImport(l, request, s("backend"), actor))
+    const started = yield* Effect.result(startImport(l, request, backend, actor))
     if (Result.isFailure(started)) return failed(started.failure)
-    return reply.noStore(202, { job: started.success.job, plan: raw(marshalPlan(started.success.plan)) })
+    return reply.noStore(202, { job: started.success.job, plan: planValue(started.success.plan) })
   })
 
 /** Auth profiles' ids, origins and header names. Header values never leave the credential file. */
@@ -217,7 +210,7 @@ export const authProfilesAPI = (h: Handler): Effect.Effect<Response, never, Req>
     return reply.noStore(200, {
       profiles: ps.success.profiles.map(publicProfile).map((x) => ({
         id: x.id,
-        origins: raw(J.marshal(x.origins, strings)),
+        origins: x.origins,
         headerNames: x.headerNames
       }))
     })

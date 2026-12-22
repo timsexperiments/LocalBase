@@ -3,20 +3,20 @@
 /** The `models import`, `backends` and `auth-profiles` commands. */
 import { Effect, Result } from "effect"
 import { readSync } from "node:fs"
-import { marshalPlan, type Plan, type Progress } from "../acquire/plan.ts"
+import { planValue, type Plan, type Progress } from "../acquire/plan.ts"
 import { loadProfiles, type Profile, publicProfile, removeProfile, saveProfile } from "../acquire/profiles.ts"
 import { resolve } from "../acquire/resolve.ts"
 import {
   add as addBackend,
   decodeDefinition,
+  definitionValue,
   marshalDefinition,
-  marshalDefinitionIndent,
   remove as removeBackend
 } from "../backends/definition.ts"
 import type { Registry } from "../backends/definition.ts"
-import { findingCodec } from "../backends/detect.ts"
-import { hostCodec, installLabel, installOf, probeAccelerators } from "../backends/host.ts"
-import { MODE_MANUAL, recommendationCodec, type Selection, selectionCodec } from "../backends/routing.ts"
+import { findingValue } from "../backends/detect.ts"
+import { hostValue, installLabel, installOf, probeAccelerators } from "../backends/host.ts"
+import { MODE_MANUAL, recommendationValue, type Selection, selectionValue } from "../backends/routing.ts"
 import { type Ctx, inputf } from "../cli/cli.ts"
 import { namedVariable } from "../conf/environment.ts"
 import { Lines } from "../cli/printable.ts"
@@ -36,9 +36,8 @@ import { ImportTimedOutError } from "../library/jobs.ts"
 import { type Library, NotFoundError, open as openLibraryAt } from "../library/library.ts"
 import { bytesText } from "../memory/gib.ts"
 import type { Inspection } from "../models/inspect.ts"
-import * as J from "../models/json.ts"
-import { exportModel, HASH_AUTHORITATIVE, HASH_USER, known, modelCodec, TASKS, variantCodec } from "../models/model.ts"
-import { rawJSON } from "../shared/json.ts"
+import { exportModel, HASH_AUTHORITATIVE, HASH_USER, known, modelValue, TASKS, variantValue } from "../models/model.ts"
+import { marshal, rawJSON } from "../shared/json.ts"
 import { quoted, printableASCII } from "../termsafe/termsafe.ts"
 import { type Cmd, withEnv } from "./common.ts"
 import { type Env, storeOf } from "./env.ts"
@@ -53,8 +52,8 @@ export const openLibrary = (e: Env) =>
 export const withLibrary = <A, E, R>(run: (c: Ctx, e: Env, l: Library) => Effect.Effect<A, E, R>) =>
   withEnv((c, e) => Effect.flatMap(openLibrary(e), (l) => run(c, e, l)))
 
-const strings = J.slice(J.string)
-const raw = <A>(a: A, codec: J.Codec<A>) => rawJSON(J.marshal(a, codec))
+/** A JSON value printed with its keys as they are, not sorted. */
+const raw = (v: unknown) => rawJSON(marshal(v))
 
 /** Explains which backend runs a model, with every option. */
 const printSelection = (c: Ctx, s: Selection, reg: Registry): void => {
@@ -185,12 +184,12 @@ const runImport = (c: Ctx, e: Env, l: Library) =>
         )
       }
       c.info`Choose one weight file with --file from ${plan.choices.join(", ")}`
-      return { plan: rawJSON(marshalPlan(plan)), status: "choose_file", recommendation: null }
+      return { plan: raw(planValue(plan)), status: "choose_file", recommendation: null }
     }
     printFiles(c, plan)
     const preview = l.preview(plan)
     printPreview(c, backend, preview.backendId)
-    const out = { plan: rawJSON(marshalPlan(plan)), recommendation: raw(preview, recommendationCodec) }
+    const out = { plan: raw(planValue(plan)), recommendation: raw(recommendationValue(preview)) }
     if (c.bool("dry-run")) {
       const status = dryRunStatus(c, plan)
       return { ...out, status, unchecked: ["file_contents", "runtime", "memory_admission", "inference"] }
@@ -217,7 +216,7 @@ const runImport = (c: Ctx, e: Env, l: Library) =>
     c.info`Imported ${result.model.id} into ${result.dir}.`
     c.info`Downloading a model does not prove it runs; the backend below starts it on first use.`
     printSelection(c, selection, l.registry)
-    return { ...out, model: raw(result.model, modelCodec), selection: raw(selection, selectionCodec) }
+    return { ...out, model: raw(modelValue(result.model)), selection: raw(selectionValue(selection)) }
   })
 
 export const modelsImportCommand = (): Cmd => ({
@@ -289,24 +288,18 @@ export const modelsBackendCommand = (): Cmd => ({
       )
       if (changing) yield* e.audit.backendChanged(choice === undefined ? "reset" : "set", id, backendId)
       printSelection(c, s, l.registry)
-      return { modelId: id, selection: raw(s, selectionCodec) }
+      return { modelId: id, selection: raw(selectionValue(s)) }
     })
   )
 })
 
-/** Inspections by model id, keys sorted. */
-const inspectionsJSON = (ins: ReadonlyMap<string, Inspection>) =>
-  rawJSON(
-    "{" +
-      [...ins.keys()]
-        .sort()
-        .map((k) => {
-          const i = ins.get(k)
-          if (i === undefined) return ""
-          return `${J.quote(k)}:{"Variant":${J.marshal(i.variant, variantCodec)},"Missing":${J.marshal(i.missing, strings)},"Problems":${J.marshal(i.problems, strings)}}`
-        })
-        .join(",") +
-      "}"
+/** Inspections by variant id. */
+const inspectionsJSON = (inspections: ReadonlyMap<string, Inspection>) =>
+  Object.fromEntries(
+    [...inspections].map(([id, i]) => [
+      id,
+      raw({ Variant: variantValue(i.variant), Missing: i.missing, Problems: i.problems })
+    ])
   )
 
 export const modelsInspectCommand = (): Cmd => ({
@@ -345,11 +338,11 @@ export const modelsInspectCommand = (): Cmd => ({
         }
       }
       return {
-        model: raw(en.model, modelCodec),
+        model: raw(modelValue(en.model)),
         inspections: inspectionsJSON(ins),
-        recommendation: raw(rec, recommendationCodec),
-        findings: raw(findings, J.slice(findingCodec)),
-        host: { os: host.os, arch: host.arch, accelerators: raw(host.accelerators, strings) }
+        recommendation: raw(recommendationValue(rec)),
+        findings: raw(findings.map(findingValue)),
+        host: { os: host.os, arch: host.arch, accelerators: host.accelerators }
       }
     })
   )
@@ -366,7 +359,7 @@ export const modelsExportCommand = (): Cmd => ({
       const id = c.args[0] ?? ""
       const en = yield* Effect.mapError(l.get(id), () => notInCatalog(id))
       if (!c.global.json) c.info`${new Lines(exportModel(en.model))}`
-      return { model: raw(en.model, modelCodec) }
+      return { model: raw(modelValue(en.model)) }
     })
   )
 })
@@ -384,7 +377,7 @@ export const modelsAddDefinitionCommand = (): Cmd => ({
       yield* e.audit.change("imports", "add-definition", "model", m.id)
       c.info`Added ${m.id}. Its files are not downloaded; backend selection on this device is automatic.`
       printSelection(c, selection, l.registry)
-      return { model: raw(m, modelCodec), selection: raw(selection, selectionCodec) }
+      return { model: raw(modelValue(m)), selection: raw(selectionValue(selection)) }
     })
   )
 })
@@ -420,7 +413,7 @@ const backendList = (): Cmd => ({
       }
       for (const d of described.skipped ?? []) c.info`Skipped: ${d}`
       c.info`Accelerators on this device: ${l.host().accelerators.join(", ")}`
-      return { ...described, host: raw(described.host, hostCodec) }
+      return { ...described, host: raw(hostValue(described.host)) }
     })
   )
 })
@@ -436,8 +429,8 @@ const backendShow = (): Cmd => ({
       const id = c.args[0] ?? ""
       const d = l.registry.get(id)
       if (d === undefined) return yield* inputf(`backend ${quoted(id)} is not registered`)
-      if (!c.global.json) c.info`${new Lines(marshalDefinitionIndent(d))}`
-      return { backend: rawJSON(marshalDefinition(d)), builtIn: d.builtIn, install: installOf(l.host(), d.id) }
+      if (!c.global.json) c.info`${new Lines(marshalDefinition(d))}`
+      return { backend: raw(definitionValue(d)), builtIn: d.builtIn, install: installOf(l.host(), d.id) }
     })
   )
 })
@@ -456,7 +449,7 @@ const backendAdd = (): Cmd => ({
       if (Result.isFailure(added)) return yield* inputf(added.failure.message)
       yield* e.audit.backendRegistered(d.id)
       c.info`Registered backend ${d.id}. LocalBase starts ${d.launch?.command ?? ""} only when a model you chose it for runs.`
-      return { backend: rawJSON(marshalDefinition(d)) }
+      return { backend: raw(definitionValue(d)) }
     })
   )
 })

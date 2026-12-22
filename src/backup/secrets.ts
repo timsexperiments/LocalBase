@@ -3,11 +3,10 @@
 /**
  * What a root holds that is secret, and the reads of a root's database a backup makes.
  */
-import { Effect } from "effect"
+import { Effect, Schema, type Types } from "effect"
 import type { SqlClient } from "effect/sql"
 import * as fs from "node:fs"
 import { basename, join } from "node:path"
-import * as J from "../models/json.ts"
 import { isObject } from "../shared/guards.ts"
 import { isNotExist, readOwnedRegular } from "../safefile/safefile.ts"
 import * as Store from "../store/store.ts"
@@ -24,38 +23,31 @@ import {
   putBackCommand,
   secretName
 } from "./putback.ts"
+import { text, sparseText, sparseTexts } from "../shared/schema.ts"
 
 /**
  * RemovedSecret names something --exclude-secrets took out, and how to put it back. It never holds a
  * value. A restore builds its command from the fields, checked, and never prints restore, which a file
  * can say anything in.
  */
-export interface RemovedSecret {
-  name: string
-  restore: string
-  kind: string
-  id: string
+export const RemovedSecretSchema = Schema.Struct({
+  name: text,
+  restore: text,
+  kind: sparseText,
+  id: sparseText,
   /** A sign-in provider's name, for --name. */
-  label: string
-  issuer: string
-  clientId: string
-  origins: ReadonlyArray<string>
+  label: sparseText,
+  issuer: sparseText,
+  clientId: sparseText,
+  origins: sparseTexts,
   /** Names only. */
-  headers: ReadonlyArray<string>
-}
-
-export const removedSecret = (r: Partial<RemovedSecret>): RemovedSecret => ({
-  name: "",
-  restore: "",
-  kind: "",
-  id: "",
-  label: "",
-  issuer: "",
-  clientId: "",
-  origins: J.NIL,
-  headers: J.NIL,
-  ...r
+  headers: sparseTexts
 })
+export type RemovedSecret = Types.Mutable<typeof RemovedSecretSchema.Type>
+
+const nothingRemoved = Schema.decodeSync(RemovedSecretSchema)({})
+
+export const removedSecret = (r: Partial<RemovedSecret>): RemovedSecret => ({ ...nothingRemoved, ...r })
 
 /**
  * secretSet is what a root holds that is secret. With --exclude-secrets, reduced holds the files that
@@ -152,8 +144,8 @@ const readProfiles = (s: SecretSet, rootDir: string, exclude: boolean) =>
         removedSecret({
           kind: KIND_DOWNLOAD,
           id: str(get(p, "id")),
-          origins: origins.length === 0 ? J.NIL : origins,
-          headers: headers.length === 0 ? J.NIL : headers
+          origins,
+          headers
         }),
         exclude
       )
@@ -287,9 +279,7 @@ export const selectedModels = (dbPath: string, o: Options) =>
       return out.sort() as ReadonlyArray<string>
     }),
     Effect.catch((err) =>
-      err instanceof Store.NotConfiguredError
-        ? Effect.succeed(J.nil<string>())
-        : Effect.fail(wrap("reading the models")(err))
+      err instanceof Store.NotConfiguredError ? Effect.succeed([]) : Effect.fail(wrap("reading the models")(err))
     )
   )
 

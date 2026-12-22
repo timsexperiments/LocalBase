@@ -13,7 +13,7 @@ import { BusyError } from "../../../runtime/errors.ts"
 import { Refused } from "../../../shared/refusal.ts"
 import * as ApiError from "../../httpx/errors.ts"
 import type { Handler } from "./handler.ts"
-import { Reply } from "./json.ts"
+import { Reply } from "./reply.ts"
 
 /** How long an unload waits for in-flight requests, unless Options.unloadWaitMs gives another bound. */
 export const UNLOAD_WAIT_MS = 30_000

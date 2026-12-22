@@ -13,7 +13,6 @@ import * as fs from "node:fs"
 import { basename, dirname, join, posix, resolve } from "node:path"
 import * as backends from "../backends/backends.ts"
 import * as catalog from "../catalog/catalog.ts"
-import * as J from "../models/json.ts"
 import type { Root } from "../root/root.ts"
 import { shellQuote, writableByOthers } from "../root/secure.ts"
 import { readOwnedRegular } from "../safefile/safefile.ts"
@@ -426,13 +425,13 @@ const createBackup = (o: Options) =>
         version: o.version ?? "",
         schema: Store.SCHEMA_VERSION,
         secrets: exclude ? "excluded" : "included",
-        secretNames: secrets.names.length === 0 ? J.NIL : secrets.names,
-        secretsRemoved: secrets.removed.length === 0 ? J.NIL : secrets.removed,
-        files: J.NIL,
-        notIncluded: notIncluded.length === 0 ? J.NIL : notIncluded,
+        secretNames: secrets.names,
+        secretsRemoved: secrets.removed,
+        files: [],
+        notIncluded,
         rowsLeftOut: ROWS_LEFT_OUT,
         modelsToInstall: facts.models,
-        issuers: J.NIL,
+        issuers: [],
         unbound: { Emails: 0, Domains: 0, Invitations: 0 },
         restoreRules: [SIGN_OUT_LINE, HELD_KEY_LINE, REVOKED_LINE, CHANGED_KEY_LINE]
       }
@@ -475,7 +474,7 @@ const createBackup = (o: Options) =>
         }
         described.push(f)
       }
-      m.files = described.length === 0 ? J.NIL : described
+      m.files = described
       if (m.files.length > MAX_ENTRIES) {
         return yield* failure(`the backup would hold ${m.files.length} files, more than a restore accepts`)
       }

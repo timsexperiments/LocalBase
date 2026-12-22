@@ -7,7 +7,6 @@
  * nothing against that limit. A failure is quiet and blocks nothing.
  */
 import { Duration, Effect, type Scope } from "effect"
-import * as J from "../models/json.ts"
 import { compare, latest, type Source } from "./upgrade.ts"
 import { errorText } from "../shared/errors.ts"
 import { rfc3339 } from "../shared/time.ts"
@@ -36,16 +35,6 @@ export interface State {
   readonly checkedAt: string | undefined
   readonly updateAvailable: boolean
 }
-
-export const stateCodec: J.Codec<State> = J.struct<State>("State", "upgrade.State", {
-  object: J.field(J.string),
-  enabled: J.field(J.bool),
-  current: J.field(J.string),
-  latest: J.field(J.ptr(J.string)),
-  url: J.field(J.ptr(J.string)),
-  checkedAt: J.field(J.ptr(J.string)),
-  updateAvailable: J.field(J.bool)
-})
 
 /** The daily check's state, for a running version. A development build (release false) never checks. */
 export class Checker {

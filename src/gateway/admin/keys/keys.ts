@@ -4,7 +4,7 @@
  * The admin routes for keys and access: /_localbase/api-keys, /_localbase/access-management and
  * /_localbase/hf-token. Each decodes the request, calls an operation and answers; none fails.
  */
-import { Effect, Semaphore } from "effect"
+import { Effect, Semaphore, Schema } from "effect"
 import { HttpServerRequest, HttpServerResponse } from "effect/http"
 import { authenticated, can, type Principal } from "../../../auth/auth.ts"
 import { POLICY_LOCKOUT_MESSAGE } from "../../../auth/policy.ts"
@@ -16,8 +16,7 @@ import {
   managementFailureResponse,
   noStore,
   onlyFields,
-  readManagement,
-  strictDecode
+  readManagement
 } from "../../httpx/management.ts"
 import { bare } from "../respond.ts"
 import {
@@ -35,6 +34,8 @@ import { trimWhitespace } from "../../../obs/otlpconfig.ts"
 import type { Refused, Unavailable } from "../../../shared/refusal.ts"
 import { hfToken, type HFOptions } from "./hf.ts"
 import { parseAccessRequest } from "./request.ts"
+import { bodyReader } from "../../httpx/json.ts"
+import { maybe } from "../../../shared/schema.ts"
 
 type Request = HttpServerRequest.HttpServerRequest
 type Response = HttpServerResponse.HttpServerResponse
@@ -60,38 +61,36 @@ const FIELDS = {
   "set-scopes": ["keyId", "scopes"]
 } as const
 
-const id = (v: unknown): string | undefined => (typeof v === "string" && v !== "" && byteLen(v) <= 128 ? v : undefined)
+const readCommand = bodyReader(
+  Schema.Struct({
+    action: Schema.Literals(["create", "rotate", "revoke", "set-scopes"]),
+    name: maybe(Schema.String),
+    expiresDays: maybe(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 3650 }))),
+    scopes: maybe(Schema.Array(Schema.String)),
+    keyId: maybe(Schema.String)
+  })
+)
+
+const id = (v: string | undefined): string | undefined =>
+  v !== undefined && v !== "" && byteLen(v) <= 128 ? v : undefined
 
 /** A request body as a command, or undefined when it is not one. */
 export const decodeKeyCommand = (body: string): KeyCommand | undefined => {
-  const fields = strictDecode(body, {
-    action: "string",
-    name: "string",
-    expiresDays: "any",
-    scopes: "strings",
-    keyId: "string"
-  })
-  if (fields === undefined) return undefined
-  const action = fields["action"]
-  if (typeof action !== "string" || !Object.hasOwn(FIELDS, action)) return undefined
-  if (!onlyFields(body, ...FIELDS[action as keyof typeof FIELDS])) return undefined
-  const asked = fields["scopes"]
-  const scopes = Array.isArray(asked) ? validScopes(asked as Array<string>) : undefined
-  const keyId = id(fields["keyId"])
+  const asked = readCommand(body)
+  if (asked === undefined || !onlyFields(body, ...FIELDS[asked.action])) return undefined
+  const { action } = asked
+  const scopes = asked.scopes === undefined ? undefined : validScopes(asked.scopes)
+  const keyId = id(asked.keyId)
   switch (action) {
     case "create": {
-      const name = id(fields["name"])
-      const days = fields["expiresDays"] ?? 0
-      const validDays =
-        fields["expiresDays"] === undefined ||
-        (typeof days === "number" && Number.isInteger(days) && days >= 1 && days <= 3650)
-      if (name === undefined || trimWhitespace(name) === "" || scopes === undefined || !validDays) return undefined
-      return { action, name, scopes, days: days as number }
+      const name = id(asked.name)
+      if (name === undefined || trimWhitespace(name) === "" || scopes === undefined) return undefined
+      return { action, name, scopes, days: asked.expiresDays ?? 0 }
     }
     case "set-scopes":
       return keyId === undefined || scopes === undefined ? undefined : { action, keyId, scopes }
     default:
-      return keyId === undefined ? undefined : { action: action as "rotate" | "revoke", keyId }
+      return keyId === undefined ? undefined : { action, keyId }
   }
 }
 

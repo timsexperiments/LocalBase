@@ -15,7 +15,6 @@ import { Handler } from "../../../../src/gateway/admin/models/handler.ts"
 import { INTERRUPTED_DETAIL } from "../../../../src/library/management.ts"
 import { storedPlacement } from "../../../../src/library/placementChange.ts"
 import { authProfilesAPI, backendsAPI, modelImportsAPI } from "../../../../src/gateway/admin/models/imports.ts"
-import { encode, raw, sorted } from "../../../../src/gateway/admin/models/json.ts"
 import { modelManagementAPI } from "../../../../src/gateway/admin/models/management.ts"
 import { modelMetadata, pathUnescape } from "../../../../src/gateway/admin/models/metadata.ts"
 import { pendingNextLoad, placementRuntimeState } from "../../../../src/gateway/admin/models/placement.ts"
@@ -393,7 +392,7 @@ describe("placement", () => {
       gpuLayers: null,
       mode: "auto"
     })
-    expect(get.text.startsWith(`{"loaded":false,"model":`)).toBe(true)
+    expect([at(get.json, "loaded"), at(get.json, "model")]).toEqual([false, CHAT_MODEL])
     expect((await call(route, "GET", "/_localbase/models/nope/placement")).status).toBe(404)
     const layers = await call(route, "PUT", path, `{"mode":"gpu","gpuLayers":3}`)
     expect(layers.status).toBe(400)
@@ -490,12 +489,5 @@ describe("imports", () => {
     expect(r.status).toBe(200)
     expect(r.text).toBe(`{"profiles":[]}`)
     expect(r.headers.get("cache-control")).toBe("no-store")
-  })
-})
-
-describe("json", () => {
-  test("structs keep their order, maps are sorted, raw text passes through", () => {
-    expect(encode({ b: 1, a: [raw(`{"z":1,"y":2}`), "<"], c: undefined })).toBe(`{"b":1,"a":[{"z":1,"y":2},"\\u003c"]}`)
-    expect(Object.keys(sorted({ b: 1, a: 2, B: 3 }))).toEqual(["B", "a", "b"])
   })
 })

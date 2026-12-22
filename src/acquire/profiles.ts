@@ -6,15 +6,16 @@
  * profile by id; header values never leave this file except as request headers to the profile's
  * origins. Also the redaction every message about a download goes through.
  */
-import { Data, Effect } from "effect"
+import { Data, Effect, Schema, Result } from "effect"
 import * as fs from "node:fs"
 import { dirname, join } from "node:path"
 import { hfEndpoint } from "../hub/settings.ts"
-import * as J from "../models/json.ts"
 import { parse as goParse, toStringWithoutUser } from "../obs/url.ts"
 import { isNotExist, readOwnedRegular, UnsafeFileError, writePrivateChecked } from "../safefile/safefile.ts"
 import { quoted } from "../termsafe/termsafe.ts"
 import { compareBytes } from "../shared/order.ts"
+import { text, texts, orEmpty, jsonReader } from "../shared/schema.ts"
+import { marshalIndent } from "../shared/json.ts"
 
 /** A message about a profile, a source or a download. */
 export class AcquireError extends Data.TaggedError("AcquireError")<{
@@ -25,13 +26,14 @@ export class AcquireError extends Data.TaggedError("AcquireError")<{
 const fail = (message: string) => new AcquireError({ message })
 
 /** A named set of request headers scoped to origins. */
-export interface Profile {
-  readonly id: string
+const ProfileSchema = Schema.Struct({
+  id: text,
   /** exact scheme://host[:port] */
-  readonly origins: ReadonlyArray<string>
+  origins: texts,
   /** name -> secret value */
-  readonly headers: Readonly<Record<string, string>>
-}
+  headers: orEmpty(Schema.Record(Schema.String, Schema.String), {})
+})
+export type Profile = typeof ProfileSchema.Type
 
 /** A profile without its secret values. */
 export interface PublicProfile {
@@ -180,19 +182,7 @@ export const profilesPath = (rootDir: string): string => join(rootDir, "credenti
 
 // ---- the file
 
-const profileCodec: J.Codec<Profile> = J.struct<Profile>("Profile", "acquire.Profile", {
-  id: J.field(J.string),
-  origins: J.field(J.slice(J.string)),
-  headers: J.field(J.stringMap(J.string))
-})
-
-interface ProfileFile {
-  profiles: ReadonlyArray<Profile>
-}
-
-const fileCodec: J.Codec<ProfileFile> = J.struct<ProfileFile>("Profiles", "acquire.Profiles", {
-  profiles: J.field(J.slice(profileCodec))
-})
+const readFile = jsonReader(Schema.Struct({ profiles: orEmpty(Schema.Array(ProfileSchema), []) }))
 
 /** A profile kept out of use, and why, in validate's words, which quote what they show. */
 interface InvalidProfile {
@@ -243,9 +233,9 @@ export const readProfiles = Effect.fn("acquire.readProfiles")(function* (rootDir
     if (read.failure instanceof UnsafeFileError) return yield* read.failure
     return yield* fail("unable to read the auth profiles")
   }
-  const { value, err } = J.unmarshal(read.success, fileCodec)
-  if (err !== undefined) return yield* fail("the auth profile file is not valid JSON")
-  return new Profiles([...value.profiles])
+  const file = readFile(read.success)
+  if (Result.isFailure(file)) return yield* fail("the auth profile file is not valid JSON")
+  return new Profiles([...file.success.profiles])
 })
 
 /**
@@ -292,7 +282,7 @@ const saveProfiles = Effect.fn("acquire.saveProfiles")(function* (rootDir: strin
     },
     catch: (e) => new AcquireError({ message: e instanceof Error ? e.message : String(e), cause: e })
   })
-  yield* writePrivateChecked(profilesPath(rootDir), J.marshalIndent({ profiles: ps.profiles }, fileCodec))
+  yield* writePrivateChecked(profilesPath(rootDir), marshalIndent({ profiles: ps.profiles }))
 })
 
 /** Adds or replaces a profile. */

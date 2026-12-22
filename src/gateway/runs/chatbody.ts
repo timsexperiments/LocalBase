@@ -3,7 +3,8 @@
 /** A chat run's body: the client's request, made to stream with usage so partial output always exists. */
 import { isObject } from "../../shared/guards.ts"
 import * as ApiError from "../httpx/errors.ts"
-import { decodeBody, typeName } from "../httpx/json.ts"
+import { decodeBody } from "../httpx/json.ts"
+import { typeName } from "../../shared/guards.ts"
 
 export const streamingChatBody = (text: string): string | ApiError.ApiError => {
   const decoded = decodeBody(text)

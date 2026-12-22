@@ -37,8 +37,7 @@ import {
 import { type EmailConfig, emailSummary, loadEmail, validateEmail } from "../auth/email.ts"
 import { EmailInUseError, requireEmail, sendTestEmail } from "../auth/emailPlans.ts"
 import { adoptBindingIssuer, openSignIn } from "../auth/issuers.ts"
-import { AccessError, normalizePolicy, type Policy, policyJSON } from "../auth/policy.ts"
-import { decodePolicy } from "../auth/policyDecode.ts"
+import { AccessError, normalizePolicy, type Policy, policyJSON, readPolicy } from "../auth/policy.ts"
 import { preparePolicy, ProviderNotConfiguredError, testPolicy } from "../auth/policyPlans.ts"
 import { clearPolicy, loadPolicy } from "../auth/policyStore.ts"
 import { validOrigin } from "../auth/urls.ts"
@@ -46,7 +45,6 @@ import { sendInvitation } from "../auth/userPlans.ts"
 import { listUsers, type User, userValue } from "../auth/users.ts"
 import { type Ctx, inputf } from "../cli/cli.ts"
 import { withOperation } from "../lease/lease.ts"
-import { errorText } from "../shared/errors.ts"
 import { struct, rawJSON } from "../shared/json.ts"
 import { printableASCII } from "../termsafe/termsafe.ts"
 import { type Cmd, withEnv } from "./common.ts"
@@ -461,10 +459,9 @@ const readPolicyFile = (file: string) =>
       try: (): unknown => JSON.parse(text),
       catch: () => inputf("Access policy must be valid JSON.")
     })
-    const policy = yield* Effect.try({
-      try: () => decodePolicy(json),
-      catch: (err) => inputf(`Invalid access policy: ${errorText(err)}`)
-    })
+    const policy = yield* Effect.mapError(Effect.fromResult(readPolicy(json)), (e) =>
+      inputf(`Invalid access policy: ${e.message}`)
+    )
     // Normalizes in place, so issuer binding and refusals see the policy as it will be stored.
     const invalid = normalizePolicy(policy)
     if (invalid !== undefined) return yield* inputf(`Invalid access policy: ${invalid.message}`)

@@ -7,7 +7,7 @@
  * response to the change that made them.
  */
 import { Data, Effect, Result } from "effect"
-import { marshalIndent } from "../auth/access.ts"
+import { marshalIndent } from "../shared/json.ts"
 import * as Auth from "../auth/auth.ts"
 import { type Policy, type Role, starterPolicy } from "../auth/policy.ts"
 import {

@@ -4,11 +4,10 @@
  * Reading a whole backup into a private directory. Every entry must be
  * one the manifest lists, of the size and hash it says, and within limits that are constants.
  */
-import { Effect } from "effect"
+import { Effect, Schema, Result } from "effect"
 import { createHash } from "node:crypto"
 import * as fs from "node:fs"
 import { dirname, join } from "node:path"
-import * as J from "../models/json.ts"
 import { type BackupError, failure, messageOf, type Refused, refuse } from "./errors.ts"
 import {
   FILES_PREFIX,
@@ -23,13 +22,12 @@ import {
 } from "./layout.ts"
 import { decodeManifest, type File, FORMAT, type Manifest } from "./manifest.ts"
 import { GzipReader, type TarReader, TarReader as Tar, TYPE_REG } from "./tar.ts"
+import { jsonReader, text } from "../shared/schema.ts"
 
 const SHA256_HEX = /^[0-9a-f]{64}$/
 const NEWER = /^localbase\.backup\/v[0-9]+$/
 
-const probeCodec = J.struct<{ format: string }>("", 'struct { Format string "json:\\"format\\"" }', {
-  format: J.field(J.string)
-})
+const readFormat = jsonReader(Schema.Struct({ format: text }))
 
 /**
  * Runs one call into the archive reader, which reports a damaged archive by rejecting. Each caller says what
@@ -68,9 +66,9 @@ const readManifest = (tr: TarReader) =>
     }
     if (size > MAX_MANIFEST_BYTES) return yield* refuse("The manifest is larger than a backup's can be.")
     const raw = new Uint8Array(Buffer.concat(parts))
-    const probe = J.unmarshal(raw, probeCodec)
-    if (probe.err !== undefined) return yield* refuse("This is not a LocalBase backup: its manifest can't be read.")
-    const format = probe.value.format
+    const probe = readFormat(raw)
+    if (Result.isFailure(probe)) return yield* refuse("This is not a LocalBase backup: its manifest can't be read.")
+    const { format } = probe.success
     if (format !== FORMAT) {
       if (NEWER.test(format)) {
         return yield* refuse(
@@ -82,8 +80,8 @@ const readManifest = (tr: TarReader) =>
       return yield* refuse("This is not a LocalBase backup: unknown format %q.", format)
     }
     const m = decodeManifest(raw)
-    if (m.err !== undefined) return yield* refuse("The manifest can't be read: %v", m.err)
-    return m.value
+    if (Result.isFailure(m)) return yield* refuse("The manifest can't be read: %v", m.failure)
+    return m.success
   })
 
 /** checkManifestFiles checks what a manifest lists, before anything is read: by path, with the total. */

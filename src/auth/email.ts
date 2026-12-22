@@ -4,35 +4,36 @@
  * Email delivery: `<root>/email-delivery.json`, and a plain-text message over SMTP (EHLO, STARTTLS or implicit
  * TLS, AUTH PLAIN, MAIL, RCPT, DATA, QUIT).
  */
-import { Data, Effect } from "effect"
+import { Data, Effect, Schema, type Types, Result } from "effect"
 import { randomBytes } from "node:crypto"
 import * as net from "node:net"
 import { join } from "node:path"
 import * as tls from "node:tls"
 import { marshal } from "../shared/json.ts"
 import { AccessLoadError, readConfigFile, removeFile, writePrivate } from "./access.ts"
-import { decodeFields, str } from "./decode.ts"
 import { validEmail } from "./policy.ts"
 import { byteLen } from "./web.ts"
-import { isObject } from "../shared/guards.ts"
+import { text, sparseText, whole, orEmpty, jsonReader } from "../shared/schema.ts"
 
-/** SMTP authentication. */
-export interface EmailAuth {
+const EmailAuthSchema = Schema.Struct({
   /** none | password */
-  kind: string
-  username: string
-  password: string
-}
+  kind: text,
+  username: sparseText,
+  password: sparseText
+})
+/** SMTP authentication. */
+export type EmailAuth = Types.Mutable<typeof EmailAuthSchema.Type>
 
-/** email-delivery.json. */
-export interface EmailConfig {
-  host: string
-  port: number
+export const EmailSchema = Schema.Struct({
+  host: text,
+  port: whole,
   /** tls | starttls */
-  security: string
-  authentication: EmailAuth
-  from: string
-}
+  security: text,
+  authentication: orEmpty(EmailAuthSchema, {}),
+  from: text
+})
+/** email-delivery.json. */
+export type EmailConfig = Types.Mutable<typeof EmailSchema.Type>
 
 /** Why a configuration is invalid, or undefined. */
 export const validateEmail = (c: EmailConfig): string | undefined => {
@@ -62,45 +63,15 @@ export const emailSummary = (c: EmailConfig): Record<string, unknown> => ({
   security: c.security
 })
 
-/** The configuration as json.Marshal writes the struct. */
-export const emailValue = (c: EmailConfig): unknown => {
-  const authentication: Record<string, unknown> = { kind: c.authentication.kind }
-  if (c.authentication.username !== "") authentication["username"] = c.authentication.username
-  if (c.authentication.password !== "") authentication["password"] = c.authentication.password
-  return { host: c.host, port: c.port, security: c.security, authentication, from: c.from }
-}
+/** A configuration as it is written, empty credentials left out. */
+export const emailValue = Schema.encodeSync(EmailSchema)
 
 export const emailJSON = (c: EmailConfig): string => marshal(emailValue(c))
 
-/** Parses email-delivery.json's text; undefined if it can't be read. */
-export const parseEmail = (text: string): EmailConfig | undefined => {
-  try {
-    const v: unknown = JSON.parse(text)
-    if (!isObject(v) && v !== null) return undefined
-    return decodeEmail(v)
-  } catch {
-    return undefined
-  }
-}
+const readEmail = jsonReader(EmailSchema, { unknownKeys: "refuse" })
 
-/** Reads a parsed configuration, unknown fields refused; throws DecodeError. */
-export const decodeEmail = (v: unknown): EmailConfig => {
-  const f = decodeFields(v, {
-    host: "string",
-    port: "int",
-    security: "string",
-    authentication: "any",
-    from: "string"
-  })
-  const a = decodeFields(f["authentication"] ?? null, { kind: "string", username: "string", password: "string" })
-  return {
-    host: str(f, "host"),
-    port: typeof f["port"] === "number" ? f["port"] : 0,
-    security: str(f, "security"),
-    authentication: { kind: str(a, "kind"), username: str(a, "username"), password: str(a, "password") },
-    from: str(f, "from")
-  }
-}
+/** Parses email-delivery.json's text; undefined if it can't be read. */
+export const parseEmail = (text: string): EmailConfig | undefined => Result.getOrUndefined(readEmail(text))
 
 export const emailPath = (rootDir: string): string => join(rootDir, "email-delivery.json")
 

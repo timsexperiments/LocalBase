@@ -4,7 +4,7 @@
  * POST /_localbase/model-discovery (models:manage): Hugging Face search, repository preview, add, and
  * install of a published recipe. Hub failures are 502s, bad input 400s; the token never appears in a response.
  */
-import { Effect, Result } from "effect"
+import { Effect, Result, Schema } from "effect"
 import { HttpServerRequest, type HttpServerResponse } from "effect/http"
 import { authenticated, can } from "../../../auth/auth.ts"
 import { name as specName } from "../../../catalog/spec.ts"
@@ -17,84 +17,33 @@ import { addModel, installRecipe } from "../../../library/hubModels.ts"
 import { Refused } from "../../../shared/refusal.ts"
 import * as ApiError from "../../httpx/errors.ts"
 import { utf8Text } from "../../httpx/encode.ts"
-import { validJSON } from "../../httpx/management.ts"
-import { utf16Length } from "../../httpx/timing.ts"
+import { bodyReader } from "../../httpx/json.ts"
 import type { Handler } from "./handler.ts"
-import { Reply } from "./json.ts"
+import { Reply } from "./reply.ts"
 import { contentLength, readUpTo } from "./management.ts"
 
-/** A discovery request. */
-export interface DiscoveryRequest {
-  readonly action: string
-  readonly query: string
-  readonly kind: string
-  readonly repo: string
-  readonly selector: string
-  readonly modelId: string
-  readonly install: boolean
-}
+const between = (min: number, max: number) => Schema.String.check(Schema.isMinLength(min), Schema.isMaxLength(max))
+const repo = between(3, 200)
 
-/** The request the body asks for, or undefined when it is not one. */
-export const parseDiscovery = (text: string): DiscoveryRequest | undefined => {
-  let raw: unknown
-  try {
-    raw = JSON.parse(text)
-  } catch {
-    return undefined
-  }
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return undefined
-  const m = raw as Record<string, unknown> // a decoded JSON object
-  const str = (k: string, min: number, max: number, required: boolean): string | undefined => {
-    if (!Object.hasOwn(m, k)) return required ? undefined : ""
-    const v = m[k]
-    if (typeof v !== "string") return undefined
-    const n = utf16Length(v)
-    return n >= min && n <= max ? v : undefined
-  }
-  const allowed = (...keys: ReadonlyArray<string>) => Object.keys(m).every((k) => keys.includes(k))
-  const action = typeof m["action"] === "string" ? m["action"] : ""
-  const r = { action, query: "", kind: "", repo: "", selector: "", modelId: "", install: false }
-  switch (action) {
-    case "search": {
-      if (!allowed("action", "query", "kind")) return undefined
-      const query = str("query", 0, 200, false)
-      if (query === undefined) return undefined
-      let kind = "llm"
-      if (Object.hasOwn(m, "kind")) {
-        const k = m["kind"]
-        if (typeof k !== "string" || !ADDABLE_KINDS.includes(k)) return undefined
-        kind = k
-      }
-      return { ...r, query, kind }
-    }
-    case "preview": {
-      if (!allowed("action", "repo")) return undefined
-      const repo = str("repo", 3, 200, true)
-      return repo === undefined ? undefined : { ...r, repo }
-    }
-    case "add": {
-      if (!allowed("action", "repo", "selector", "modelId", "install")) return undefined
-      const repo = str("repo", 3, 200, true)
-      const selector = str("selector", 1, 300, false)
-      const modelId = str("modelId", 1, 200, false)
-      if (repo === undefined || selector === undefined || modelId === undefined) return undefined
-      let install = false
-      if (Object.hasOwn(m, "install")) {
-        const v = m["install"]
-        if (typeof v !== "boolean") return undefined
-        install = v
-      }
-      return { ...r, repo, selector, modelId, install }
-    }
-    case "install-recipe": {
-      if (!allowed("action", "modelId")) return undefined
-      const modelId = str("modelId", 1, 200, true)
-      return modelId === undefined ? undefined : { ...r, modelId }
-    }
-    default:
-      return undefined
-  }
-}
+/** The request a discovery body asks for, or undefined when it is not one. */
+export const parseDiscovery = bodyReader(
+  Schema.Union([
+    Schema.Struct({
+      action: Schema.Literal("search"),
+      query: between(0, 200).pipe(Schema.withDecodingDefaultKey(Effect.succeed(""))),
+      kind: Schema.Literals(ADDABLE_KINDS).pipe(Schema.withDecodingDefaultKey(Effect.succeed("llm" as const)))
+    }),
+    Schema.Struct({ action: Schema.Literal("preview"), repo }),
+    Schema.Struct({
+      action: Schema.Literal("add"),
+      repo,
+      selector: Schema.optionalKey(between(1, 300)),
+      modelId: Schema.optionalKey(between(1, 200)),
+      install: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false)))
+    }),
+    Schema.Struct({ action: Schema.Literal("install-recipe"), modelId: between(1, 200) })
+  ])
+)
 
 const UPSTREAM_HUB_RE = /Could not reach|answered \d|not JSON|does not understand/
 
@@ -122,8 +71,7 @@ export const modelDiscoveryAPI = (
         "Model discovery body exceeds the 2048 byte limit."
       )
     }
-    const text = body === undefined ? undefined : utf8Text(body)
-    const req = text === undefined || !validJSON(text) ? undefined : parseDiscovery(text)
+    const req = body === undefined ? undefined : parseDiscovery(utf8Text(body))
     if (req === undefined) return reply.error(ApiError.badRequest("Invalid model discovery payload."))
     const token = yield* hfToken(h.llm.config().hfToken)
     const client = new Client({ root: h.opts.root.dir, token })
@@ -185,7 +133,9 @@ export const modelDiscoveryAPI = (
         })
       }
       default: {
-        const done = yield* Effect.result(addModel(h.management, client, req, yield* h.actor))
+        const done = yield* Effect.result(
+          addModel(h.management, client, { selector: "", modelId: "", ...req }, yield* h.actor)
+        )
         if (Result.isFailure(done)) return yield* fail(done.failure)
         const { added: a, operation } = done.success
         return reply.json(200, {

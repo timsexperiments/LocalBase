@@ -2,14 +2,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** Host memory: the pools admission reasons about and one provider per OS. */
 import { freemem, totalmem } from "node:os"
-import { Data, Effect } from "effect"
+import { Data, Effect, Schema, Result } from "effect"
 import { readFileSync } from "node:fs"
 import { environment, valueOf } from "../conf/environment.ts"
 import { cleanRecord } from "../childenv/childenv.ts"
-import * as JsonCodec from "../models/json.ts"
 import { GIB, MIB } from "./estimate.ts"
 import { output, type Spawner, spawner } from "./process.ts"
 import { sysctlInt } from "./specs.ts"
+import { jsonReader, whole, flag, text } from "../shared/schema.ts"
 
 /**
  * The memory pools admission reasons about: unified memory (Apple silicon) or a host-only pool
@@ -193,32 +193,25 @@ export const linuxHost = (capacity: number): HostProvider => ({
 
 export class LabHostError extends Data.TaggedError("LabHostError")<{ readonly message: string }> {}
 
-interface LabHostFile {
-  readonly capacityBytes: number
-  readonly unified: boolean
-  readonly gpuWorkingSetBytes: number
-  readonly availableBytes: number
-  readonly pressure: string
-}
-
-const labHostFile = JsonCodec.struct<LabHostFile>("labHostFile", "memory.labHostFile", {
-  capacityBytes: JsonCodec.field(JsonCodec.int("int64")),
-  unified: JsonCodec.field(JsonCodec.bool),
-  gpuWorkingSetBytes: JsonCodec.field(JsonCodec.int("int64")),
-  availableBytes: JsonCodec.field(JsonCodec.int("int64")),
-  pressure: JsonCodec.field(JsonCodec.string)
-})
+const parseLabHost = jsonReader(
+  Schema.Struct({
+    capacityBytes: whole,
+    unified: flag,
+    gpuWorkingSetBytes: whole,
+    availableBytes: whole,
+    pressure: text
+  })
+)
 
 /** Any syntax or type error makes the file unreadable. */
-const readLabHost = (path: string): LabHostFile | string => {
+const readLabHost = (path: string) => {
   let bytes: Uint8Array
   try {
     bytes = readFileSync(path)
   } catch (e) {
     return e instanceof Error ? e.message : String(e)
   }
-  const { value, err } = JsonCodec.unmarshal(bytes, labHostFile)
-  return err === undefined ? value : err.message
+  return Result.match(parseLabHost(bytes), { onSuccess: (file) => file, onFailure: (e) => e.message })
 }
 
 /**

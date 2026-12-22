@@ -45,6 +45,8 @@ For API clients:
 - A chat request with an empty `messages` list is refused.
 - A chat request that names a web address for an image or other media is refused with `remote_media_not_allowed`. Send a `data:` URL.
 - A model that can never fit answers 422 `model_too_large`, without `Retry-After`.
+- Field names in admin requests, and in imported model and backend definitions, must match exactly, including case.
+- A definition or policy file with anything after its JSON is refused.
 
 For everyone:
 

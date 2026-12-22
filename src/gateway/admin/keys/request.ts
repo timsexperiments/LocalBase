@@ -1,18 +1,18 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** The access management API's request body: exactly the chosen action's fields, each valid, and no others. */
-import type { AccessRequest } from "../../../auth/accessChange.ts"
-import { type BrowserAccess, decodeRegistration, type Provider, validateAccess } from "../../../auth/access.ts"
-import type { Identity } from "../../../auth/decision.ts"
-import { decodeEmail, validateEmail } from "../../../auth/email.ts"
-import { decodeFields, decodeFirst, decodeList, DecodeError, str, strings } from "../../../auth/decode.ts"
+import { type AccessRequest, AccessRequestSchema } from "../../../auth/accessChange.ts"
+import { type BrowserAccess, validateAccess } from "../../../auth/access.ts"
+import { validateEmail } from "../../../auth/email.ts"
 import { validScopes } from "../../../auth/keys.ts"
 import { normalizePolicy, PolicyLockoutError, validEmail } from "../../../auth/policy.ts"
-import { decodePolicy } from "../../../auth/policyDecode.ts"
 import { validOrigin } from "../../../auth/urls.ts"
 import { byteLen } from "../../../auth/web.ts"
-import { tooDeep } from "../../httpx/encode.ts"
+import { MAX_NESTING_DEPTH } from "../../httpx/encode.ts"
 import { isObject } from "../../../shared/guards.ts"
+import { valueReader } from "../../../shared/schema.ts"
+import { parse } from "../../../shared/json.ts"
+import { Result } from "effect"
 
 /** The outcome of parsing: a request, or a refusal that may be the policy lockout. */
 export type Parsed =
@@ -20,65 +20,7 @@ export type Parsed =
 
 const refused: Parsed = { ok: false, lockedOut: false }
 
-/** A provider, with no unknown fields. */
-const decodeProvider = (v: unknown): Provider => {
-  const p = decodeFields(v, { kind: "string", teamDomain: "string", audience: "string", registrations: "any" })
-  return {
-    kind: str(p, "kind"),
-    teamDomain: str(p, "teamDomain"),
-    audience: str(p, "audience"),
-    registrations: decodeList(p["registrations"], "registrations").map(decodeRegistration)
-  }
-}
-
-const decodeIdentity = (v: unknown): Identity => {
-  const i = decodeFields(v, { issuer: "string", subject: "string", verifiedEmail: "string" })
-  return { issuer: str(i, "issuer"), subject: str(i, "subject"), verifiedEmail: str(i, "verifiedEmail") }
-}
-
-/** The request's fields, or undefined when the body doesn't decode strictly. */
-const strictDecode = (text: string): AccessRequest | undefined => {
-  if (tooDeep(text)) return undefined
-  try {
-    const f = decodeFields(decodeFirst(text), {
-      action: "string",
-      provider: "any",
-      registration: "any",
-      origin: "string",
-      permissions: "strings",
-      registrationId: "string",
-      config: "any",
-      to: "string",
-      email: "string",
-      roles: "strings",
-      sendEmail: "bool",
-      issuer: "string",
-      policy: "any",
-      expectedPolicyRevision: "string",
-      identity: "any"
-    })
-    return {
-      action: str(f, "action"),
-      provider: f["provider"] === undefined ? undefined : decodeProvider(f["provider"]),
-      registration: f["registration"] === undefined ? undefined : decodeRegistration(f["registration"]),
-      origin: str(f, "origin"),
-      permissions: f["permissions"] === undefined ? undefined : strings(f["permissions"]),
-      registrationId: str(f, "registrationId"),
-      config: f["config"] === undefined ? undefined : decodeEmail(f["config"]),
-      to: str(f, "to"),
-      email: str(f, "email"),
-      roles: f["roles"] === undefined ? undefined : strings(f["roles"]),
-      sendEmail: f["sendEmail"] === true,
-      issuer: str(f, "issuer"),
-      policy: f["policy"] === undefined ? undefined : decodePolicy(f["policy"]),
-      expectedRevision: typeof f["expectedPolicyRevision"] === "string" ? f["expectedPolicyRevision"] : undefined,
-      identity: f["identity"] === undefined ? undefined : decodeIdentity(f["identity"])
-    }
-  } catch (e) {
-    if (e instanceof DecodeError || e instanceof SyntaxError) return undefined
-    throw e
-  }
-}
+const readRequest = valueReader(AccessRequestSchema, { unknownKeys: "refuse" })
 
 /** The fields each action takes, besides "action". */
 export const ACCESS_FIELDS: Readonly<Record<string, ReadonlyArray<string>>> = {
@@ -112,16 +54,12 @@ const REGISTRATION_KIND: Readonly<Record<string, string>> = {
  * only because nobody could manage access with it. The body has already been read as valid JSON.
  */
 export const parseAccessRequest = (text: string): Parsed => {
-  const req = strictDecode(text)
-  if (req === undefined) return refused
-  // The members as written; the last of a duplicate wins.
-  let raw: unknown
-  try {
-    raw = JSON.parse(text)
-  } catch {
-    return refused
-  }
-  const members: Record<string, unknown> = isObject(raw) ? raw : {}
+  const body = parse(text, MAX_NESTING_DEPTH)
+  if (Result.isFailure(body) || !isObject(body.success)) return refused
+  const members = body.success
+  const decoded = readRequest(members)
+  if (Result.isFailure(decoded)) return refused
+  const req = decoded.success
   const fields = Object.hasOwn(ACCESS_FIELDS, req.action) ? ACCESS_FIELDS[req.action] : undefined
   if (fields === undefined) return refused
   for (const [k, v] of Object.entries(members)) {
@@ -135,7 +73,8 @@ export const parseAccessRequest = (text: string): Parsed => {
   }
   const has = (k: string) => Object.hasOwn(members, k)
   const revisionOk = () =>
-    has("expectedPolicyRevision") && (req.expectedRevision === undefined || REVISION.test(req.expectedRevision))
+    has("expectedPolicyRevision") &&
+    (req.expectedPolicyRevision === undefined || REVISION.test(req.expectedPolicyRevision))
   switch (req.action) {
     case "configure-cloudflare":
     case "upsert-oidc":
