@@ -10,8 +10,9 @@ import { builtInCatalog, type Catalog, loadLayers } from "../../src/catalog/cata
 import { downloadUrl, installation, requiredBytes } from "../../src/catalog/download.ts"
 import * as S from "../../src/catalog/spec.ts"
 import { pipelineTemplate } from "../../src/catalog/templates.ts"
+import { writeUserEntry } from "../../src/catalog/user.ts"
 import { IMAGE_LORA_BASES, IMAGE_PIPELINES } from "../../src/hub/classify.ts"
-import { run } from "../effects.ts"
+import { failureOf, run } from "../effects.ts"
 import { REPO } from "../fixture.ts"
 import { tempDir } from "../tempDirs.ts"
 
@@ -34,6 +35,16 @@ test("the built-in entries are the data files, in order, and each decodes and en
   expect(builtIn.diagnostics).toEqual([])
   expect([S.isDecision(clef), S.qualified(clef), S.isEmbedding(builtIn.byId(EMBEDDING)!)]).toEqual([true, true, true])
 })
+
+test.each(["../escape", "/tmp/escape", "a..b", ".hidden", ""])(
+  "an entry is not written for the id %j, which names no file of its own",
+  async (modelId) => {
+    const root = tempDir()
+    const entry = { ...builtInEntries().find((e) => e["modelId"] === EMBEDDING)!, modelId }
+    expect(await failureOf(writeUserEntry(root, entry))).toBeDefined()
+    expect(fs.readdirSync(root)).toEqual([])
+  }
+)
 
 test("every pipeline template the Hub names is a catalog entry", () => {
   for (const { template } of [...Object.values(IMAGE_PIPELINES), ...Object.values(IMAGE_LORA_BASES)]) {

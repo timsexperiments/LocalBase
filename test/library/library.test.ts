@@ -2,13 +2,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** What is installed, which models can chat, imported definitions, and what a launch may download. */
 import { describe, expect, test } from "bun:test"
-import { Effect, Fiber } from "effect"
+import { Effect, Fiber, Result } from "effect"
 import * as fs from "node:fs"
-import { join } from "node:path"
+import { basename, join } from "node:path"
 import { importedDir } from "../../src/acquire/acquire.ts"
 import { progress } from "../../src/acquire/plan.ts"
 import { isDecision, isEmbedding } from "../../src/catalog/spec.ts"
 import { chatCandidates, installedBytes } from "../../src/library/chatCandidates.ts"
+import { safeFile } from "../../src/library/files.ts"
 import { installedModels, looseModelFile } from "../../src/library/installed.ts"
 import { decodeModel, marshalModel, model } from "../../src/models/model.ts"
 import { NotInstalledError } from "../../src/runtime/errors.ts"
@@ -50,6 +51,24 @@ test.each([
     ["zero.gguf", 0]
   ])
   expect(installedBytes(dir, spec)).toBe(bytes)
+})
+
+test("a file reached through a link, or outside the root, is not a model's", () => {
+  const outside = tempDir()
+  sparse(outside, [["model.gguf", 1]])
+  const root = tempDir()
+  sparse(join(root, "models"), [["model.gguf", 1]])
+  fs.symlinkSync(outside, join(root, "linked"))
+  fs.symlinkSync(join(root, "models", "model.gguf"), join(root, "models", "link.gguf"))
+  const found = (path: string) => {
+    const checked = safeFile(root, join(root, path))
+    return Result.isFailure(checked) ? "refused" : checked.success?.size
+  }
+  expect(found("models/model.gguf")).toBe(1)
+  expect(found("models/missing.gguf")).toBeUndefined()
+  for (const path of ["linked/model.gguf", "models/link.gguf", "models", "..", `../${basename(outside)}/model.gguf`]) {
+    expect(found(path), path).toBe("refused")
+  }
 })
 
 test("loose model files leave out hidden files, folders and other files", () => {
