@@ -28,6 +28,30 @@ test("models show says whether each model is enabled and the default", async () 
   }
 })
 
+test("models catalog filters and sorts as its flags ask", async () => {
+  const cli = box.noRoot(roomyHost())
+  const sizes = async (flags: string) =>
+    (await cli.json(`models catalog ${flags}`)).models.map((m: { storageGb: number }) => m.storageGb)
+  const smallestFirst = await sizes("--kind llm --capability tool-calling --fits --sort size")
+  expect(smallestFirst.length).toBeGreaterThan(1)
+  expect(smallestFirst).toEqual(smallestFirst.toSorted((a: number, b: number) => a - b))
+  expect(await sizes("--kind llm --capability tool-calling --fits --sort size --reverse")).toEqual(
+    smallestFirst.toReversed()
+  )
+  expect(await sizes("--installed")).toEqual([])
+  await cli.refused("sort: Invalid option", "models catalog --sort age")
+})
+
+test("an auth profile is listed by its headers' names, never their values", async () => {
+  const cli = await box.root()
+  box.env({ MIRROR_TOKEN: "planted-mirror-token" })
+  await cli.ok("auth-profiles add --id mirror --origin https://models.example --header-env X-Token=MIRROR_TOKEN")
+  const listed = await cli.ok("auth-profiles list")
+  expect(listed).toContain("mirror: X-Token -> https://models.example")
+  const { profiles } = await cli.json("auth-profiles list")
+  expect(profiles).toEqual([{ id: "mirror", origins: ["https://models.example"], headerNames: ["X-Token"] }])
+})
+
 test("models list names the loose files by kind and skips hidden ones", async () => {
   const cli = await box.root()
   for (const name of ["llm/zeta.gguf", "llm/alpha.safetensors", "llm/.hidden.gguf", "stt/voice.bin"]) {
