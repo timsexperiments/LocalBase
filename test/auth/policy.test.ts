@@ -15,7 +15,14 @@ import {
   magicIssuer,
   unboundTotal
 } from "../../src/auth/issuers.ts"
-import { AccessError, clonePolicy, normalizePolicy, policyJSON, starterPolicy } from "../../src/auth/policy.ts"
+import {
+  AccessError,
+  clonePolicy,
+  normalizePolicy,
+  policyJSON,
+  revision,
+  starterPolicy
+} from "../../src/auth/policy.ts"
 import { applyPolicy, clearPolicy, loadPolicy } from "../../src/auth/policyStore.ts"
 import { nameBindingIssuers } from "../../src/auth/start.ts"
 import {
@@ -298,6 +305,17 @@ describe("the policy store", () => {
     expect(await outcome(change(st))).not.toBe("ok")
     expect(await count(st, `SELECT COUNT(*) FROM auth_roles`)).toBe(2)
     expect(await count(st, `SELECT COUNT(*) FROM auth_settings`)).toBe(1)
+  })
+
+  test("is cleared only once no managed user is left", async () => {
+    const st = await storeWith(twoRoles())
+    await run(inviteUser(st, "friend@example.com", ["chat"], A))
+    expect(await attempt(clearPolicy(st))).toMatchObject({ ok: false, error: { code: "policy-conflict" } })
+    expect(revision(await run(loadPolicy(st.sql)))).toBeString()
+    await run(removeUser(st, "friend@example.com"))
+    expect([await run(clearPolicy(st)), await run(clearPolicy(st))]).toEqual([true, false])
+    expect(revision(await run(loadPolicy(st.sql)))).toBeUndefined()
+    expect(await count(st, `SELECT COUNT(*) FROM binding_issuers`)).toBe(0)
   })
 
   test("a policy it cannot read is an error, not an empty one", async () => {
