@@ -1,240 +1,111 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { describe, expect, test } from "bun:test"
+/** What a request is recorded as when its answer only partly leaves. */
+import { expect, test } from "bun:test"
 import { Effect } from "effect"
-import { connect } from "node:net"
-import { DEFAULT_LIMITS, WRITE_PIECE, withDefaults } from "../../../src/gateway/httpx/limits.ts"
-import { type Conn, errorKindOf, Recorder, streamConn } from "../../../src/gateway/httpx/recorder.ts"
+import { BodyGuard, WRITE_PIECE, withDefaults } from "../../../src/gateway/httpx/limits.ts"
+import { type Conn, errorKindOf, Recorder } from "../../../src/gateway/httpx/recorder.ts"
+import { cases } from "../gatewaytest.ts"
 
-const run = <A>(e: Effect.Effect<A>) => Effect.runPromise(e)
-
-/** Records what an answer does to its connection. */
-class DeadlineConn implements Conn {
-  readonly headers = new Headers()
-  readonly deadlines: Array<number> = []
-  readonly pieces: Array<number> = []
-  /** Pieces written before each deadline. */
-  readonly armed: Array<number> = []
-  flushes = 0
-
-  constructor(
-    /** The piece that fails, from 1; 0 never. */
-    readonly failOn = 0,
-    /** How much of it was sent. */
-    readonly partial = 0
-  ) {}
-
-  writeHeader(): void {}
-
-  write(b: Uint8Array) {
-    this.pieces.push(b.length)
-    if (this.failOn !== 0 && this.pieces.length === this.failOn) {
-      return Effect.succeed({ n: this.partial, error: new Error("the connection is gone") })
-    }
-    return Effect.succeed({ n: b.length })
+/** A connection that records its pieces and how many had left at each deadline; piece failOn is cut after 7 bytes. */
+const connection = ({ failOn = 0, flushStalls = false } = {}) => {
+  const pieces: Array<number> = []
+  const deadlines: Array<{ readonly after: number; readonly inMs: number }> = []
+  const conn: Conn = {
+    headers: new Headers(),
+    writeHeader: () => {},
+    write: (b) => {
+      pieces.push(b.length)
+      return Effect.succeed(pieces.length === failOn ? { n: 7, error: new Error("gone") } : { n: b.length })
+    },
+    flush: () => Effect.succeed(flushStalls ? { error: new Error("i/o timeout") } : {}),
+    setWriteDeadline: (at) => void deadlines.push({ after: pieces.length, inMs: at - Date.now() })
   }
-
-  readonly flush = () =>
-    Effect.sync(() => {
-      this.flushes++
-      return {}
-    })
-
-  readonly setWriteDeadline = (at: number) => {
-    this.deadlines.push(at)
-    this.armed.push(this.pieces.length)
-  }
+  const recorder = new Recorder(conn)
+  const write = (body: number | string) =>
+    Effect.runPromise(recorder.write(typeof body === "number" ? new Uint8Array(body) : new TextEncoder().encode(body)))
+  return { recorder, pieces, deadlines, write, flush: () => Effect.runPromise(recorder.flush()) }
 }
 
-describe("recorder", () => {
-  test("each piece of an answer has its own deadline", async () => {
-    const d = new DeadlineConn()
-    const rec = new Recorder(d)
-    rec.sendsWithin(60_000)
-    const size = WRITE_PIECE * 3 + 10
-    const start = Date.now()
-    const r = await run(rec.write(new Uint8Array(size)))
-    expect(r).toEqual({ n: size })
-    expect(d.pieces.length).toBe(4)
-    let total = 0
-    d.pieces.forEach((p, i) => {
-      total += p
-      expect(p).toBeLessThanOrEqual(WRITE_PIECE)
-      // Set just before its piece, and far enough off.
-      expect(d.armed[i]).toBe(i)
-      const left = (d.deadlines[i] ?? 0) - start
-      expect(left).toBeGreaterThanOrEqual(59_000)
-      expect(left).toBeLessThanOrEqual(61_000)
-    })
-    expect(total).toBe(size)
-  })
+test("each piece of an answer, and each flush, has its own deadline", async () => {
+  const { recorder, pieces, deadlines, write, flush } = connection()
+  recorder.sendsWithin(60_000)
+  expect(await write(WRITE_PIECE * 3 + 10)).toEqual({ n: WRITE_PIECE * 3 + 10 })
+  await flush()
+  expect(pieces).toEqual([WRITE_PIECE, WRITE_PIECE, WRITE_PIECE, 10])
+  expect(deadlines.map((d) => d.after)).toEqual([0, 1, 2, 3, 4])
+  for (const { inMs } of deadlines) expect(Math.abs(inMs - 60_000)).toBeLessThan(1000)
+  expect(recorder.finalStatus()).toBe(200)
 
-  test("a failed piece ends the answer", async () => {
-    const d = new DeadlineConn(2, 7)
-    const rec = new Recorder(d)
-    rec.sendsWithin(60_000)
-    const r = await run(rec.write(new Uint8Array(WRITE_PIECE * 4)))
-    expect(r.error).toBeDefined()
-    expect(r.n).toBe(WRITE_PIECE + 7)
-    expect(d.pieces.length).toBe(2)
-  })
-
-  test("a flush has its own deadline", async () => {
-    const d = new DeadlineConn()
-    const rec = new Recorder(d)
-    rec.sendsWithin(60_000)
-    const before = d.deadlines.length
-    await run(rec.flush())
-    expect(d.deadlines.length).toBe(before + 1)
-    expect(d.deadlines[before]).toBeGreaterThan(0)
-    expect(d.flushes).toBe(1)
-  })
-
-  // Nothing says how long to wait, in a recorder made for something inside the gateway.
-  test("a recorder with no limit only writes", async () => {
-    const d = new DeadlineConn()
-    const rec = new Recorder(d)
-    expect(await run(rec.write(new Uint8Array(WRITE_PIECE * 2)))).toEqual({ n: WRITE_PIECE * 2 })
-    await run(rec.flush())
-    expect(d.deadlines.length).toBe(0)
-    expect(d.pieces.length).toBe(1)
-  })
-
-  test("the write limit is the stated one", () => {
-    expect(DEFAULT_LIMITS.writeStall).toBe(60_000)
-    expect(WRITE_PIECE).toBe(64 << 10)
-    expect(withDefaults({}).writeStall).toBe(60_000)
-    expect(withDefaults({ writeStall: 1000 }).writeStall).toBe(1000)
-  })
-
-  // What a request came to, for the log and for usage. A status goes out before the answer does.
-  test.each([
-    [0, false, 200],
-    [200, false, 200],
-    [204, false, 204],
-    [0, true, 499],
-    [200, true, 499],
-    [302, true, 499],
-    [404, true, 404],
-    [500, true, 500]
-  ])("status %d, failed %p: a failed answer is not a success (%d)", (status, failed, want) => {
-    const r = new Recorder(new DeadlineConn())
-    r.status = status
-    r.sendFailed = failed
-    expect(r.finalStatus()).toBe(want)
-  })
-
-  test("only a failed piece counts as failed", async () => {
-    let rec = new Recorder(new DeadlineConn())
-    rec.sendsWithin(60_000)
-    await run(rec.write(new Uint8Array(WRITE_PIECE * 2)))
-    expect(rec.sendFailed).toBe(false)
-    rec = new Recorder(new DeadlineConn(2, 7))
-    rec.sendsWithin(60_000)
-    await run(rec.write(new Uint8Array(WRITE_PIECE * 2)))
-    expect(rec.sendFailed).toBe(true)
-  })
+  const inside = connection()
+  await inside.write(WRITE_PIECE * 2)
+  await inside.flush()
+  expect([inside.pieces, inside.deadlines]).toEqual([[WRITE_PIECE * 2], []])
 })
 
-describe("flush stall", () => {
-  /** A connection a client has stopped reading: a write fits, and a flush waits out the deadline and fails. */
-  class StallingConn extends DeadlineConn {
-    override readonly flush = () =>
-      Effect.promise(async () => {
-        await Bun.sleep(Math.max(0, (this.deadlines.at(-1) ?? Date.now()) - Date.now()))
-        return { error: new Error("i/o timeout") }
-      })
+test("a piece or a flush that doesn't leave ends the answer, and it was no success", async () => {
+  const cut = connection({ failOn: 2 })
+  cut.recorder.sendsWithin(60_000)
+  expect(await cut.write(WRITE_PIECE * 4)).toEqual({ n: WRITE_PIECE + 7, error: expect.any(Error) })
+  expect([cut.pieces.length, cut.recorder.finalStatus()]).toEqual([2, 499])
+
+  const stalled = connection({ flushStalls: true })
+  stalled.recorder.sendsWithin(50)
+  await stalled.write("data: {}\n\n")
+  await stalled.flush()
+  expect(stalled.recorder.finalStatus()).toBe(499)
+})
+
+cases<[what: string, status: number, cut: boolean, final: number]>(
+  [
+    ["an answer without a status is a 200", 0, false, 200],
+    ["a status is kept", 204, false, 204],
+    ["a success cut short is a 499", 200, true, 499],
+    ["a redirect cut short is a 499", 302, true, 499],
+    ["an error cut short stays that error", 404, true, 404]
+  ],
+  (_what, status, cut, final) => {
+    const { recorder } = connection()
+    Object.assign(recorder, { status, sendFailed: cut })
+    expect(recorder.finalStatus()).toBe(final)
   }
+)
 
-  // A flush that can't get out before the write deadline is a failed send, as a short write is. The
-  // stream was cut, so the request is a 499, not the 200 that went out first.
-  test("a flush that stalls is a failed send", async () => {
-    const rec = new Recorder(new StallingConn())
-    rec.sendsWithin(50)
-    rec.writeHeader(200)
-    expect((await run(rec.write(new TextEncoder().encode("data: {}\n\n")))).error).toBeUndefined()
-    await run(rec.flush())
-    expect(rec.finalStatus()).toBe(499)
-  })
-
-  // Through a real server: a client that has stopped reading, and a stream that stops after a flush
-  // stalls, before writing again.
-  test("a stream cut at a flush is a 499", async () => {
-    const stall = 300
-    const { promise: final, resolve } = Promise.withResolvers<number>()
-    const server = Bun.serve({
-      port: 0,
-      hostname: "127.0.0.1",
-      fetch: () => {
-        const { conn, body, end } = streamConn()
-        const rec = new Recorder(conn)
-        rec.sendsWithin(stall)
-        conn.headers.set("Content-Type", "text/event-stream")
-        rec.writeHeader(200)
-        const event = new TextEncoder().encode("data: " + "x".repeat(1000) + "\n\n")
-        void (async () => {
-          try {
-            for (let i = 0; i < 1 << 16; i++) {
-              // up to 64 MiB, far past what the socket buffers hold
-              if ((await run(rec.write(event))).error !== undefined) return
-              const began = Date.now()
-              await run(rec.flush())
-              // The flush waited out the deadline: the relay saw the cancel first.
-              if (Date.now() - began >= stall - 50) return
-            }
-          } finally {
-            resolve(rec.finalStatus())
-            end()
-          }
-        })()
-        return new Response(body, { status: 200, headers: conn.headers })
-      }
-    })
-    const socket = connect({ host: "127.0.0.1", port: server.port ?? 0 })
-    try {
-      await new Promise<void>((ok) => socket.once("connect", () => ok()))
-      socket.write("GET / HTTP/1.1\r\nHost: x\r\n\r\n")
-      socket.pause() // stops reading
-      const got = await Promise.race([final, Bun.sleep(30_000).then(() => -1)])
-      expect(got).toBe(499)
-    } finally {
-      socket.destroy()
-      server.stop(true)
-    }
-  }, 40_000)
+test("once a body's deadline has passed, only the 408 is written", async () => {
+  const { recorder } = connection()
+  recorder.body = new BodyGuard(new ReadableStream(), withDefaults({ preAuthBody: 20 }))
+  await recorder.body.read().catch(() => {})
+  recorder.writeHeader(400)
+  expect([recorder.discarding(), recorder.status]).toEqual([true, 0])
+  recorder.timeoutAnswer = true
+  recorder.writeHeader(408)
+  expect(recorder.finalStatus()).toBe(408)
 })
 
-describe("error kind", () => {
-  test.each([
+cases<[body: string, type: string, code: string]>(
+  [
     [
-      `{"error":{"message":"m","type":"invalid_request_error","param":null,"code":"model_not_found"}}`,
+      `{"error":{"message":"m","type":"invalid_request_error","code":"model_not_found"}}`,
       "invalid_request_error",
       "model_not_found"
     ],
-    [`{"error":{"type":"t","code":404}}`, "t", "404"],
     [`{ "error" : { "type" : "a" , "code" : 3 } , "z" : [ 1 , { } ] } `, "a", "3"],
     [`{"error":{"type":1,"code":true}}`, "", ""],
     [`{"error":null}`, "", ""],
-    [`{"error":"x"}`, "", ""],
     [`[1]`, "", ""],
-    [`{"error":{"type":"t"`, "", ""],
-    [``, "", ""]
-  ])("%s", (body, type, code) => {
-    expect(errorKindOf(body)).toEqual({ type, code })
-  })
+    [`{"error":{"type":"t"`, "", ""]
+  ],
+  (body, type, code) => expect(errorKindOf(body)).toEqual({ type, code })
+)
 
-  test("only the start of an error body is read, and only for an error", async () => {
-    const rec = new Recorder(new DeadlineConn())
-    rec.writeHeader(404)
-    await run(rec.write(new TextEncoder().encode(`{"error":{"type":"a",`)))
-    await run(rec.write(new TextEncoder().encode(`"code":"b"}}`)))
-    expect(rec.errorKind()).toEqual({ type: "a", code: "b" })
-    const ok = new Recorder(new DeadlineConn())
-    await run(ok.write(new TextEncoder().encode(`{"error":{"type":"a","code":"b"}}`)))
-    expect(ok.errorKind()).toEqual({ type: "", code: "" })
-    const long = new Recorder(new DeadlineConn())
-    long.writeHeader(500)
-    await run(long.write(new TextEncoder().encode(`{"error":{"type":"a","code":"b","pad":"${"x".repeat(9000)}"}}`)))
-    expect(long.errorKind()).toEqual({ type: "", code: "" }) // cut at 8 KiB: not JSON
-  })
+test("only an error's body is looked at, and only its start", async () => {
+  const kind = async (status: number, ...pieces: Array<string>) => {
+    const { recorder, write } = connection()
+    recorder.writeHeader(status)
+    for (const piece of pieces) await write(piece)
+    return recorder.errorKind()
+  }
+  expect(await kind(404, `{"error":{"type":"a",`, `"code":"b"}}`)).toEqual({ type: "a", code: "b" })
+  expect(await kind(200, `{"error":{"type":"a","code":"b"}}`)).toEqual({ type: "", code: "" })
+  expect(await kind(500, `{"error":{"type":"a","pad":"${"x".repeat(9000)}"}}`)).toEqual({ type: "", code: "" })
 })

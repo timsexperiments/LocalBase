@@ -186,7 +186,7 @@ export interface Gateway {
   /** The headers of a page signed in at SIGN_IN_ORIGIN (with signIn). */
   session(owner?: string): Promise<Record<string, string>>
   /** Posts a local sign-in link's token as the sign-in page does. */
-  redeem(token: string): Promise<Response>
+  redeem(token: string, headers?: Record<string, string>): Promise<Response>
   /** The headers of a page signed in with a new local link. */
   localSession(): Promise<Record<string, string>>
   /** The audit lines written so far. */
@@ -410,11 +410,16 @@ export const newGateway = async (o: Options = {}): Promise<Gateway> => {
       })
     )
   }
-  const redeem: Gateway["redeem"] = (token) =>
+  const redeem: Gateway["redeem"] = (token, headers) =>
     request(LOCAL_ONCE_PATH, {
       method: "POST",
       body: new URLSearchParams({ token }).toString(),
-      headers: { Origin: url, "Sec-Fetch-Site": "same-origin", "Content-Type": "application/x-www-form-urlencoded" }
+      headers: {
+        Origin: url,
+        "Sec-Fetch-Site": "same-origin",
+        "Content-Type": "application/x-www-form-urlencoded",
+        ...headers
+      }
     })
   return {
     server,
