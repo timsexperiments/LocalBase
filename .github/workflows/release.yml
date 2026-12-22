@@ -76,6 +76,7 @@ jobs:
     # Secret names are documented in docs/install.md.
     if: github.ref_type == 'tag'
     needs: build
+    environment: release
     runs-on: macos-15
     timeout-minutes: 60
     steps:

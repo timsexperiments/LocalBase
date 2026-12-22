@@ -18,8 +18,13 @@ permissions:
   contents: read
 
 jobs:
+  require-main:
+    uses: ./.github/workflows/require-main.yml
+
   synchronize:
     name: Synchronize managed Whisper release
+    needs: require-main
+    environment: release
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -52,9 +57,10 @@ jobs:
       - name: Verify published runtime release
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          RUNTIME_TAG: ${{ steps.runtime.outputs.tag }}
         run: >-
           bun run scripts/runtimes/whisper-release.ts verify-published-release
-          --repository "$GITHUB_REPOSITORY" --tag "${{ steps.runtime.outputs.tag }}"
+          --repository "$GITHUB_REPOSITORY" --tag "$RUNTIME_TAG"
           --output "$RUNNER_TEMP/whisper-release-receipt.json"
       - name: Read default branch manifest
         env:
@@ -106,12 +112,14 @@ jobs:
       - name: Commit manifest update
         id: commit
         if: steps.default-manifest.outputs.synchronized == 'false'
+        env:
+          RUNTIME_TAG: ${{ steps.runtime.outputs.tag }}
         run: |
           if git diff --quiet -- assets/runtime/managed-runtime-manifest.json; then
             printf 'changed=false\n' >> "$GITHUB_OUTPUT"
           else
             git add assets/runtime/managed-runtime-manifest.json
-            git commit -m "chore: pin ${{ steps.runtime.outputs.tag }} runtime archives"
+            git commit -m "chore: pin $RUNTIME_TAG runtime archives"
             printf 'changed=true\n' >> "$GITHUB_OUTPUT"
           fi
       - name: Push manifest branch

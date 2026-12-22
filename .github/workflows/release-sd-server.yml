@@ -27,7 +27,11 @@ env:
   RUNTIME_TAG: ${{ inputs.runtime_tag }}
 
 jobs:
+  require-main:
+    uses: ./.github/workflows/require-main.yml
+
   preflight:
+    needs: require-main
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -174,6 +178,7 @@ jobs:
     # Apple's tools on what the build left. scripts/check-signing-jobs.sh keeps it that way.
     needs: macos-arm64
     if: github.event_name == 'workflow_dispatch'
+    environment: release
     runs-on: macos-15
     timeout-minutes: 60
     steps:

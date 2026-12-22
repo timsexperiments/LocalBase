@@ -134,7 +134,7 @@ If you turned lingering on only for LocalBase, turn it off with `loginctl disabl
 
 ## Signing setup for maintainers
 
-On a version tag, `.github/workflows/release.yml` signs and notarizes the macOS executables and creates a draft release with build attestations. It needs these repository secrets:
+On a version tag, `.github/workflows/release.yml` signs and notarizes the macOS executables and creates a draft release with build attestations. It needs these secrets, which belong in the protected [`release` environment](repo-settings.md#the-release-environment), except the team ID:
 
 | Secret | What it holds |
 | --- | --- |

@@ -7,7 +7,7 @@ For maintainers. The release stays a draft until someone has reviewed the actual
 - [ ] The commit is on `main`, the checkout is clean, and the `checks` job and the repository guards pass. Review skipped tests.
 - [ ] `package.json` has the version, and [the changelog](../CHANGELOG.md) has its release date. Read the notes with `scripts/release/build.sh notes`.
 - [ ] `LICENSE` and third-party notices are current. The history and archives hold no secrets or private material.
-- [ ] [Repository settings](repo-settings.md), protected tags and [Apple signing secrets](install.md#signing-setup-for-maintainers) are in place. Only trusted maintainers can publish or change signing workflows.
+- [ ] [Repository settings](repo-settings.md), protected tags and [Apple signing secrets](install.md#signing-setup-for-maintainers) are in place, the secrets in the protected [`release` environment](repo-settings.md#the-release-environment) and not in the repository. Only trusted maintainers can publish or change signing workflows.
 - [ ] The private key matches [the public key in the build](../assets/release-keys.json) and is backed up, as below.
 - [ ] From a clean checkout, `make bootstrap` and `make rehearse` pass.
 - [ ] For 0.2.0, the advisory for the [known issue in 0.1.0](../SECURITY.md#known-issue-in-010) is ready to publish.
