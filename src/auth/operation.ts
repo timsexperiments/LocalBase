@@ -73,11 +73,7 @@ export interface AdminContext {
  * request and acting on it, and the change that wins that race may be the one taking this caller's
  * permissions away.
  */
-export const currentCaller = Effect.fn("admin.currentCaller")(function* (
-  ctx: AdminContext,
-  p: Principal,
-  service: string
-) {
+export const currentCaller = Effect.fnUntraced(function* (ctx: AdminContext, p: Principal, service: string) {
   const gone = () => refused(401, "invalid_api_key")
   if (p.kind === "api-key") {
     const key = yield* apiKeyById(ctx.store.sql, p.id).pipe(

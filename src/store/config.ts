@@ -170,7 +170,7 @@ const fromRow = (row: Row): Config => {
 }
 
 /** The config row, or NotConfiguredError without one. */
-export const loadConfig = Effect.fn("store.loadConfig")(function* (sql: Sql) {
+export const loadConfig = Effect.fnUntraced(function* (sql: Sql) {
   const rows = yield* sql.unsafe<Row>(`SELECT ${CONFIG_COLUMNS} FROM config WHERE id = 'default'`)
   const row = rows[0]
   if (row === undefined) return yield* new NotConfiguredError({ message: NOT_CONFIGURED_MESSAGE })
@@ -200,7 +200,7 @@ export const hasConfig = (sql: Sql) =>
 const b2i = (b: boolean) => (b ? 1 : 0)
 
 /** saveConfig's statements, inside a caller's transaction. */
-const writeConfig = Effect.fn("store.writeConfig")(function* (sql: Sql, c: Config) {
+const writeConfig = Effect.fnUntraced(function* (sql: Sql, c: Config) {
   const sel = KINDS.map((kind) => JSON.stringify(c.selected[kind] ?? []))
   yield* sql.unsafe(
     `INSERT INTO config (id, ${CONFIG_COLUMNS}) VALUES ('default',
@@ -254,7 +254,7 @@ const writeConfig = Effect.fn("store.writeConfig")(function* (sql: Sql, c: Confi
 })
 
 /** Writes the config row (insert or replace every column) and the default list, together. */
-export const saveConfig = (sql: Sql, c: Config) => transaction(sql, "store.saveConfig", writeConfig(sql, c))
+export const saveConfig = (sql: Sql, c: Config) => transaction(sql, writeConfig(sql, c))
 
 // The listener and the memory policy are read once at startup, so saving a change to them records the
 // new settings' fingerprint; a gateway that becomes ready with exactly those settings clears it.
@@ -275,7 +275,7 @@ export const staticFingerprint = (c: Config): string =>
     .digest("hex")
 
 /** The persisted config's fingerprint, or "" without a row. */
-const savedStatic = Effect.fn("store.savedStatic")(function* (sql: Sql) {
+const savedStatic = Effect.fnUntraced(function* (sql: Sql) {
   const rows = yield* sql<Row>`SELECT gateway_host, gateway_port, memory_system_reserve_percent,
     memory_system_reserve_minimum_gb, memory_accelerator_reserve_percent, memory_accelerator_reserve_minimum_gb
     FROM config WHERE id = 'default'`
@@ -310,7 +310,6 @@ const markPending = (sql: Sql, c: Config) =>
 export const saveConfigMarking = (sql: Sql, c: Config, settings: ReadonlyArray<SettingValue> = []) =>
   transaction(
     sql,
-    "store.saveConfigMarking",
     Effect.gen(function* () {
       const previous = yield* savedStatic(sql)
       yield* writeConfig(sql, c)
@@ -326,7 +325,6 @@ export const markRestartPending = (sql: Sql, c: Config) => markPending(sql, c)
 export const markRestartPendingUnlessChanged = (sql: Sql, c: Config) =>
   transaction(
     sql,
-    "store.markRestartPendingUnlessChanged",
     Effect.gen(function* () {
       if ((yield* savedStatic(sql)) === staticFingerprint(c)) yield* markPending(sql, c)
     })
@@ -340,7 +338,7 @@ export const restartPending = (sql: Sql) =>
  * Clears the pending restart when a gateway is ready with exactly the recorded settings, and they are
  * still the saved ones.
  */
-export const acknowledgeStatic = Effect.fn("store.acknowledgeStatic")(function* (sql: Sql, started: Config) {
+export const acknowledgeStatic = Effect.fnUntraced(function* (sql: Sql, started: Config) {
   const fp = staticFingerprint(started)
   const rows = yield* sql<{
     pending_static_config: string
@@ -348,7 +346,6 @@ export const acknowledgeStatic = Effect.fn("store.acknowledgeStatic")(function* 
   if (rows[0] === undefined || rows[0].pending_static_config !== fp) return
   yield* transaction(
     sql,
-    "store.acknowledgeStatic",
     Effect.gen(function* () {
       if ((yield* savedStatic(sql)) !== fp) return
       yield* sql`DELETE FROM config_activation WHERE id = 'default' AND pending_static_config = ${fp}`

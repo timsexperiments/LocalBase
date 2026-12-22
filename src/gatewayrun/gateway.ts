@@ -28,7 +28,7 @@ import type { Runtimes } from "./runtimes.ts"
 import { type OpenedRoot, runningOverrides } from "./startup.ts"
 
 /** Browser sign-in, with the sign-in pages linking the app's style sheet. */
-export const makeBrowser = Effect.fn("gateway.makeBrowser")(function* (store: Store, rootDir: string, noAuth: boolean) {
+export const makeBrowser = Effect.fnUntraced(function* (store: Store, rootDir: string, noAuth: boolean) {
   const access = yield* loadAccess(rootDir)
   if (!noAuth) yield* nameBindingIssuers(store, access)
   const browser = new Browser(store, rootDir, access)
@@ -49,7 +49,7 @@ export const makeBrowser = Effect.fn("gateway.makeBrowser")(function* (store: St
  * Usage totals, or undefined when their settings can't be read: usage never stops the gateway. The
  * recorder's last flush is a finalizer of the run's scope.
  */
-const startUsage = Effect.fn("gateway.startUsage")(function* (store: Store) {
+const startUsage = Effect.fnUntraced(function* (store: Store) {
   const usage = yield* UsageRecorder.make(store).pipe(
     Effect.tapError((err) =>
       Effect.logWarning("Usage totals are off: could not read their settings.").pipe(
@@ -91,7 +91,7 @@ export interface GatewayInput {
   readonly logOutages: () => ReadonlyArray<LogOutage>
 }
 
-export const makeGateway = Effect.fn("gateway.makeGateway")(function* (input: GatewayInput) {
+export const makeGateway = Effect.fnUntraced(function* (input: GatewayInput) {
   const { options, settings, opened, store, catalog, config, runtimes } = input
   const { root, noAuth } = opened
   const { llm, memory, library } = runtimes

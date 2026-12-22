@@ -48,7 +48,7 @@ const sizeOf = (path: string): number | undefined => {
 }
 
 /** The disk an install still needs, crediting complete files and partial downloads. */
-export const requiredBytes = Effect.fn("catalog.requiredBytes")(function* (s: SpecFields, dir: string) {
+export const requiredBytes = Effect.fnUntraced(function* (s: SpecFields, dir: string) {
   return yield* Effect.sync(() => {
     let total = 0
     for (const a of s.artifacts) {
@@ -66,7 +66,7 @@ export const requiredBytes = Effect.fn("catalog.requiredBytes")(function* (s: Sp
 })
 
 /** Whether every artifact is in dir at its expected size (no hashing), and the bytes found. */
-export const installation = Effect.fn("catalog.installation")(function* (s: SpecFields, dir: string) {
+export const installation = Effect.fnUntraced(function* (s: SpecFields, dir: string) {
   return yield* Effect.sync(() => {
     let complete = true
     let bytes = 0

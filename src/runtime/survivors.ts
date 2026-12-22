@@ -88,7 +88,7 @@ const quietKill = (target: number, signal: NodeJS.Signals) => {
  * Records the backend so a later gateway can stop it. The record goes when the process is done.
  * Without a root nothing is recorded.
  */
-export const recordBackend = Effect.fn("runtime.recordBackend")(function* (
+export const recordBackend = Effect.fnUntraced(function* (
   root: string,
   runtime: string,
   port: number,
@@ -131,7 +131,7 @@ const SWEEP_GRACE_MS = 5000
  * Stops the group of a recorded backend still running. A pid that now names another program is
  * left alone, and so is its group.
  */
-export const sweepOne = Effect.fn("runtime.sweepOne")(function* (rec: BackendRecord) {
+export const sweepOne = Effect.fnUntraced(function* (rec: BackendRecord) {
   let identity = processIdentity(rec.pid)
   if (identity !== undefined && (identity.start !== rec.startTime || identity.exe !== rec.exe)) return false
   if (identity === undefined && pidExists(rec.pid)) return false
@@ -162,7 +162,7 @@ const isRecord = (v: unknown): v is BackendRecord => {
 }
 
 /** Stops the backends an earlier gateway for this root left running; how many. */
-export const sweepBackends = Effect.fn("runtime.sweepBackends")(function* (root: string) {
+export const sweepBackends = Effect.fnUntraced(function* (root: string) {
   if (process.platform === "win32") return 0
   const dir = backendRecordsDir(root)
   let names: Array<string>
@@ -239,7 +239,7 @@ export interface Guard {
 }
 
 /** Starts the guard for the group `pgid`, or undefined (and a warning) when it couldn't start. */
-export const startGuard = Effect.fn("runtime.startGuard")(function* (pgid: number) {
+export const startGuard = Effect.fnUntraced(function* (pgid: number) {
   const started = yield* Effect.try(() => {
     const child = spawn("/bin/sh", ["-c", GUARD_SCRIPT, "guard", String(pgid)], {
       detached: true,

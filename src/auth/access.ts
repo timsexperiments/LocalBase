@@ -157,7 +157,7 @@ export const readConfigFile = (path: string, unreadable: string) =>
   })
 
 /** Reads ui-access.json; undefined when browser access is off. */
-export const loadAccess = Effect.fn("auth.loadAccess")(function* (rootDir: string) {
+export const loadAccess = Effect.fnUntraced(function* (rootDir: string) {
   const text = yield* readConfigFile(accessPath(rootDir), "Unable to read browser access configuration.")
   if (text === undefined) return undefined
   const a = parseAccess(text)
@@ -173,7 +173,7 @@ export const loadAccess = Effect.fn("auth.loadAccess")(function* (rootDir: strin
 /** Atomically writes a 0600 file of v, indented, with a newline. */
 export const writePrivate = (path: string, v: unknown) => writePrivateChecked(path, marshalIndent(v) + "\n")
 
-export const saveAccess = Effect.fn("auth.saveAccess")(function* (rootDir: string, a: BrowserAccess) {
+export const saveAccess = Effect.fnUntraced(function* (rootDir: string, a: BrowserAccess) {
   a.permissions = canonical(a.permissions)
   const invalid = validateAccess(a)
   if (invalid !== undefined) return yield* new InvalidAccessError({ message: invalid })

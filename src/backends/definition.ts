@@ -385,7 +385,7 @@ export class Registry {
   }
 
   reload(rootDir: string): Effect.Effect<void> {
-    return Effect.sync(() => this.reloadSync(rootDir)).pipe(Effect.withSpan("backends.reload"))
+    return Effect.sync(() => this.reloadSync(rootDir))
   }
 
   get(id: string): Definition | undefined {
@@ -430,7 +430,7 @@ export const readCustomSync = (path: string): Definition | BackendError => {
   return problem === undefined ? r.definition : fail(problem)
 }
 
-export const readCustom = Effect.fn("backends.readCustom")(function* (path: string) {
+export const readCustom = Effect.fnUntraced(function* (path: string) {
   const r = readCustomSync(path)
   if (r instanceof BackendError) return yield* r
   return r
@@ -461,7 +461,7 @@ export const loadSync = (rootDir: string): Registry => {
   return new Registry(defs, diagnostics, b.routing, d)
 }
 
-export const load = Effect.fn("backends.load")(function* (rootDir: string) {
+export const load = Effect.fnUntraced(function* (rootDir: string) {
   return loadSync(rootDir)
 })
 
@@ -479,7 +479,7 @@ const executableFile = (path: string): boolean => {
  * a backend joins; nothing a model download contains can register one. The definition registered
  * (builtIn false) is returned.
  */
-export const add = Effect.fn("backends.add")(function* (rootDir: string, d: Definition) {
+export const add = Effect.fnUntraced(function* (rootDir: string, d: Definition) {
   const custom: Definition = { ...d, builtIn: false }
   const problem = validate(custom)
   if (problem !== undefined) return yield* fail(problem)
@@ -523,7 +523,7 @@ const osRemove = (path: string): unknown => {
  * Unregisters a custom backend: whether a file was removed. Selections that name it keep the id and
  * report it as unavailable.
  */
-export const remove = Effect.fn("backends.remove")(function* (rootDir: string, id: string) {
+export const remove = Effect.fnUntraced(function* (rootDir: string, id: string) {
   if (!DEF_ID_RE.test(id)) return yield* fail(`invalid backend id ${quoted(id)}`)
   const path = join(dir(rootDir), id + ".json")
   return yield* Effect.try({

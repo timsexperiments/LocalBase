@@ -136,7 +136,7 @@ const importRow = (e: Entry, running: { readonly modelId: string; readonly activ
 
 const byName = (a: string, b: string): number => compareBytes(a.toLowerCase(), b.toLowerCase())
 
-const rows = Effect.fn("web.rows")(function* (u: UI) {
+const rows = Effect.fnUntraced(function* (u: UI) {
   let missing = false
   const cfg = u.d.llm?.config() ?? emptyConfig
   const running = u.d.llm?.running() ?? { modelId: "", plan: undefined, active: 0 }
@@ -216,7 +216,7 @@ export const MISSING_FIGURES_NOTICE =
 
 const MISSING_IMPORTS_NOTICE = "Imported models couldn't be read, so they're left out. Try again in a moment."
 
-export const library = Effect.fn("web.library")(function* (u: UI, r: Req, w: Res) {
+export const library = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   const filter = taskFilter(r)
   const q = r.queryGet("q").trim()
   const { rows: all, missing, importsMissing } = yield* rows(u)
@@ -261,7 +261,7 @@ export interface CatalogRow {
 }
 
 /** The qualified models this computer can install, by task, those that fit first. */
-export const catalogRows = Effect.fn("web.catalogRows")(function* (u: UI, filter: string) {
+export const catalogRows = Effect.fnUntraced(function* (u: UI, filter: string) {
   const out: Array<CatalogRow> = []
   const tasks: Array<string> = []
   let missing = false
@@ -369,13 +369,7 @@ const runningRows = (
 }
 
 /** Draws Running now; notice is the outcome of an unload. */
-const renderRunning = Effect.fn("web.renderRunning")(function* (
-  u: UI,
-  r: Req,
-  w: Res,
-  notice: string,
-  failed: boolean
-) {
+const renderRunning = Effect.fnUntraced(function* (u: UI, r: Req, w: Res, notice: string, failed: boolean) {
   const run = u.d.llm?.running() ?? { modelId: "", plan: undefined, active: 0 }
   const h = (yield* u.readHost(r)) ?? EMPTY_HOST
   const state = u.d.llm?.snapshot() ?? { state: "", waiting: 0 }
@@ -406,7 +400,7 @@ const renderRunning = Effect.fn("web.renderRunning")(function* (
 })
 
 /** Asks the gateway to unload a model, then redraws Running with the outcome. */
-export const unload = Effect.fn("web.unload")(function* (u: UI, r: Req, w: Res) {
+export const unload = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   const id = r.pathValue("id")
   const res = yield* u.call(r, "POST", `/_localbase/models/${encodeURIComponent(id)}/unload`, "", undefined)
   const answer = parseJSON(res.body)
@@ -472,7 +466,7 @@ export interface DetailsParts {
 
 export const detailsParts: { current: DetailsParts | undefined } = { current: undefined }
 
-export const details = Effect.fn("web.details")(function* (u: UI, r: Req, w: Res) {
+export const details = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   const id = r.pathValue("id")
   const s = u.d.catalog?.byId(id)
   let backend: unknown

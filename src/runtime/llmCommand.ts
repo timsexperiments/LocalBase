@@ -27,7 +27,7 @@ export interface LlmCommand {
 const asFailure = (e: unknown): RuntimeFailure =>
   typeof e === "object" && e !== null && "_tag" in e ? (e as RuntimeFailure) : failure(errorText(e))
 
-export const llmCommand = Effect.fn("llm.command")(function* (
+export const llmCommand = Effect.fnUntraced(function* (
   source: LlmCommandSource,
   life: Life,
   plan: LLMPlan,

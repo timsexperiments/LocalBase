@@ -45,7 +45,7 @@ export class UserValidationError extends Data.TaggedError("UserValidationError")
 const notFound = (email: string) =>
   new AccessError({ code: "managed-user-not-found", message: `Managed user ${email} was not found.` })
 
-export const userByEmail = Effect.fn("auth.userByEmail")(function* (sql: Sql, email: string) {
+export const userByEmail = Effect.fnUntraced(function* (sql: Sql, email: string) {
   const rows = yield* query(
     sql,
     `SELECT u.id AS id, e.email AS email, u.status AS status, COALESCE(i.issuer, '') AS issuer, u.created_at AS created_at,
@@ -78,7 +78,7 @@ export const userByEmail = Effect.fn("auth.userByEmail")(function* (sql: Sql, em
 })
 
 /** Managed users, by email; removed ones only when asked for. */
-export const listUsers = Effect.fn("auth.listUsers")(function* (db: Db, removed = false) {
+export const listUsers = Effect.fnUntraced(function* (db: Db, removed = false) {
   const rows = yield* query(
     db.sql,
     `SELECT e.email AS email FROM auth_user_emails e JOIN auth_users u ON e.user_id = u.id
@@ -131,7 +131,7 @@ const validRoles = (roles: ReadonlyArray<string>): boolean => {
  * Creates (or re-invites a removed) managed user as pending. Only a sign-in through issuer can claim
  * the record; with none, nothing can until one is named.
  */
-export const inviteUser = Effect.fn("auth.inviteUser")(function* (
+export const inviteUser = Effect.fnUntraced(function* (
   db: Db,
   rawEmail: string,
   roles: ReadonlyArray<string>,
@@ -142,7 +142,6 @@ export const inviteUser = Effect.fn("auth.inviteUser")(function* (
   const sql = db.sql
   return yield* transaction(
     sql,
-    "auth.InviteUser",
     Effect.gen(function* () {
       yield* requirePolicy(sql)
       const ids = yield* roleIds(sql, roles)
@@ -196,17 +195,12 @@ export const sameRoles = (a: ReadonlyArray<string>, b: ReadonlyArray<string>): b
  * Sets a managed user's roles. changed says whether they were another set, from the read before the
  * write; when they weren't, nothing is written.
  */
-export const replaceUserRoles = Effect.fn("auth.replaceUserRoles")(function* (
-  db: Db,
-  rawEmail: string,
-  roles: ReadonlyArray<string>
-) {
+export const replaceUserRoles = Effect.fnUntraced(function* (db: Db, rawEmail: string, roles: ReadonlyArray<string>) {
   const email = validEmail(rawEmail)
   if (email === "" || !validRoles(roles)) return yield* new UserValidationError()
   const sql = db.sql
   return yield* transaction(
     sql,
-    "auth.ReplaceUserRoles",
     Effect.gen(function* () {
       yield* requirePolicy(sql)
       const u = yield* userByEmail(sql, email)
@@ -227,13 +221,12 @@ export const replaceUserRoles = Effect.fn("auth.replaceUserRoles")(function* (
  * Enables (active) or disables a managed user. changed says whether its status was another; when it
  * wasn't, nothing is written (updatedAt stays).
  */
-export const setUserStatus = Effect.fn("auth.setUserStatus")(function* (db: Db, rawEmail: string, status: string) {
+export const setUserStatus = Effect.fnUntraced(function* (db: Db, rawEmail: string, status: string) {
   const email = validEmail(rawEmail)
   if (email === "") return yield* new UserValidationError()
   const sql = db.sql
   return yield* transaction(
     sql,
-    "auth.SetUserStatus",
     Effect.gen(function* () {
       const u = yield* userByEmail(sql, email)
       if (u.status === "removed") return yield* notFound(email)
@@ -245,13 +238,12 @@ export const setUserStatus = Effect.fn("auth.setUserStatus")(function* (db: Db, 
 })
 
 /** Marks a user removed and drops its roles and magic link. It returns the user as it was before. */
-export const removeUser = Effect.fn("auth.removeUser")(function* (db: Db, rawEmail: string) {
+export const removeUser = Effect.fnUntraced(function* (db: Db, rawEmail: string) {
   const email = validEmail(rawEmail)
   if (email === "") return yield* new UserValidationError()
   const sql = db.sql
   return yield* transaction(
     sql,
-    "auth.RemoveUser",
     Effect.gen(function* () {
       const u = yield* userByEmail(sql, email)
       if (u.status === "removed") return yield* notFound(email)
@@ -293,7 +285,7 @@ export const hashToken = (t: string): string => createHash("sha256").update(t).d
 export const randomToken = (n: number): string => randomBytes(n).toString("base64url")
 
 /** Stores a session and returns its cookie token. */
-export const createSession = Effect.fn("auth.createSession")(function* (db: Db, ownerId: string, id: Identity) {
+export const createSession = Effect.fnUntraced(function* (db: Db, ownerId: string, id: Identity) {
   const t = Date.now()
   // Tidying only: an expired row is refused when read, whether or not this removes it.
   yield* exec(
@@ -353,11 +345,7 @@ const checkSession = (sql: Sql, h: string, issuers: ReadonlySet<string>, t: numb
   })
 
 /** A live session for a cookie token, touching its idle expiry at most hourly; expired ones are deleted. */
-export const findSession = Effect.fn("auth.findSession")(function* (
-  db: Db,
-  token: string,
-  issuers: ReadonlySet<string>
-) {
+export const findSession = Effect.fnUntraced(function* (db: Db, token: string, issuers: ReadonlySet<string>) {
   const h = hashToken(token)
   const t = Date.now()
   const { session, verdict } = yield* checkSession(db.sql, h, issuers, t)
@@ -389,7 +377,7 @@ export interface SignIn {
 }
 
 /** Who has a live session, one line a person, the latest first. */
-export const signedIn = Effect.fn("auth.signedIn")(function* (db: Db) {
+export const signedIn = Effect.fnUntraced(function* (db: Db) {
   const t = Date.now()
   const rows = yield* query(
     db.sql,
@@ -422,14 +410,13 @@ export const MAGIC_TOKEN = /^[A-Za-z0-9_-]{43}$/
  * A one-time token for an invited or active user who can sign in through issuer, unless their last
  * link is still unused and unexpired; token "" when the address cannot sign in, or no new link is due.
  */
-export const issueMagicLink = Effect.fn("auth.issueMagicLink")(function* (db: Db, rawEmail: string, issuer: string) {
+export const issueMagicLink = Effect.fnUntraced(function* (db: Db, rawEmail: string, issuer: string) {
   const none = { token: "", address: "" }
   const email = validEmail(rawEmail)
   if (email === "") return none
   const sql = db.sql
   return yield* transaction(
     sql,
-    "auth.IssueMagicLink",
     Effect.gen(function* () {
       const r = (yield* query(
         sql,
@@ -474,13 +461,12 @@ export const revokeMagicLink = (db: Db, token: string) =>
     : Effect.void
 
 /** Redeems a token once; undefined when invalid or expired. */
-export const consumeMagicLink = Effect.fn("auth.consumeMagicLink")(function* (db: Db, token: string, issuer: string) {
+export const consumeMagicLink = Effect.fnUntraced(function* (db: Db, token: string, issuer: string) {
   if (!MAGIC_TOKEN.test(token)) return undefined
   const h = hashToken(token)
   const sql = db.sql
   const row = yield* transaction(
     sql,
-    "auth.ConsumeMagicLink",
     Effect.gen(function* () {
       const found = yield* query(
         sql,

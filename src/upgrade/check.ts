@@ -129,7 +129,7 @@ export class Checker {
         }
       }
       return true
-    }).pipe(Effect.withSpan("upgrade.checkIfDue"))
+    })
   }
 
   /**

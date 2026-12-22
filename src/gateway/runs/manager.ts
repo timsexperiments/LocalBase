@@ -94,7 +94,7 @@ export class Manager {
       const mine = self.retained.ownedBy(yield* self.options.owner).sort((a, b) => b.createdAt - a.createdAt)
       const data = mine.map((r) => r.listItem())
       return ApiError.json(200, { object: "list", data }, { "cache-control": "no-store" })
-    }).pipe(Effect.withSpan("runs.list"))
+    })
   }
 
   /**
@@ -130,7 +130,7 @@ export class Manager {
         default:
           return refusal(runNotFound())
       }
-    }).pipe(Effect.withSpan("runs.route"))
+    })
   }
 
   private cancel(r: Run): Effect.Effect<HttpServerResponse.HttpServerResponse> {

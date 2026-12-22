@@ -198,7 +198,7 @@ const readFeedData = (dir: string): Result.Result<{ models: Array<unknown>; spec
 const render = (v: unknown) => JSON.stringify(v, null, 2) + "\n"
 
 /** The feed document from the catalog data directory and the text of the memory measurements. */
-export const renderFeed = Effect.fn("catalog.renderFeed")(function* (measurementsJson: string, dataDir: string) {
+export const renderFeed = Effect.fnUntraced(function* (measurementsJson: string, dataDir: string) {
   const measured = yield* Effect.try({
     try: () => JSON.parse(measurementsJson) as unknown,
     catch: (e) => new FeedRenderError({ message: `measurements: ${String(e)}` })

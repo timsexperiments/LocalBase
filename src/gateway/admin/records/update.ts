@@ -35,11 +35,7 @@ export const stateValue = (s: State) => ({
 type Updates = NonNullable<Options["updates"]>
 
 /** Turns the daily update check on or off, and records who did. */
-export const setUpdateCheck = Effect.fn("admin.setUpdateCheck")(function* (
-  updates: Updates,
-  enabled: boolean,
-  actor: Actor
-) {
+export const setUpdateCheck = Effect.fnUntraced(function* (updates: Updates, enabled: boolean, actor: Actor) {
   yield* updates.setEnabled(enabled).pipe(
     Effect.tapError((e) =>
       Effect.logError("Could not change the update check.").pipe(

@@ -503,7 +503,7 @@ export const readUserLayer = (
  * The built-in catalog, the remote layer (undefined when the feed is off or not downloaded) and
  * the user layer under userDir ("" for none).
  */
-export const loadLayers = Effect.fn("catalog.loadLayers")(function* (userDir: string, remote?: RemoteLayer) {
+export const loadLayers = Effect.fnUntraced(function* (userDir: string, remote?: RemoteLayer) {
   const user = userDir === "" ? { files: [], diagnostics: [] } : readUserLayer(userDir)
   return yield* Effect.fromResult(composeLayers(user.files, user.diagnostics, remote))
 })

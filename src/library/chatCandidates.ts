@@ -44,7 +44,7 @@ export interface ChatCandidate {
  * catalog candidate's id is left out. A catalog model is ready when installedBytes says so, in llmDir; an
  * import when one of its variants has all its files. With no library there are no imports.
  */
-export const chatCandidates = Effect.fn("library.chatCandidates")(function* (
+export const chatCandidates = Effect.fnUntraced(function* (
   cfg: Config,
   cat: Catalog,
   llmDir: string,

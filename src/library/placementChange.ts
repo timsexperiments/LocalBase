@@ -58,7 +58,7 @@ const audit = (models: ModelManagement, action: string, id: string, actor: Actor
   models.opts.changes.changed("placement", actor, { action, targetKind: "model", targetId: id })
 
 /** Returns a model to automatic placement. */
-export const clearPlacement = Effect.fn("library.clearPlacement")(function* (
+export const clearPlacement = Effect.fnUntraced(function* (
   models: ModelManagement,
   placement: Placement,
   id: string,
@@ -93,7 +93,7 @@ export const placementRequest = ({ mode, cpuMoeLayers, gpuLayers }: PlacementCha
 })
 
 /** Stores a choice the device can run; an empty mode is auto. */
-export const setPlacement = Effect.fn("library.setPlacement")(function* (
+export const setPlacement = Effect.fnUntraced(function* (
   models: ModelManagement,
   placement: Placement,
   id: string,

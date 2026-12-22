@@ -125,7 +125,7 @@ const readText = (path: string): string | undefined => {
  * The host summary. On Linux an NVIDIA GPU is listed (nvidia-smi) but its VRAM is not used for
  * admission yet, so gpuVramGb stays 0.
  */
-export const detectSpecs = Effect.fn("memory.detectSpecs")(function* () {
+export const detectSpecs = Effect.fnUntraced(function* () {
   const sp = yield* spawner
   switch (process.platform) {
     case "win32": {

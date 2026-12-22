@@ -53,7 +53,7 @@ export const decisionModels = (u: UI): Array<LabModel> =>
   })
 
 /** Says whether a person may use a tool and whether it has a model, with the Get models filter. */
-export const toolAvailable = Effect.fn("web.toolAvailable")(function* (u: UI, r: Req, tool: string) {
+export const toolAvailable = Effect.fnUntraced(function* (u: UI, r: Req, tool: string) {
   const p = u.caller(r)
   const of = (perm: string, n: number, filter: string) => ({ allowed: Auth.can(p, perm), hasModel: n > 0, filter })
   switch (tool) {
@@ -82,7 +82,7 @@ const LINES: Readonly<Record<string, string>> = {
   search: "Your own text, searched by meaning."
 }
 
-export const studio = Effect.fn("web.studio")(function* (u: UI, r: Req, w: Res) {
+export const studio = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   // What was lost has nothing to show here.
   const { kept } = splitLost(yield* labRuns(u, r))
   const canGet = Auth.can(u.caller(r), "models:manage")
@@ -124,7 +124,7 @@ export const studio = Effect.fn("web.studio")(function* (u: UI, r: Req, w: Res) 
 })
 
 /** Re-draws one result on the landing while it is being made; a result gone answers with nothing. */
-export const studioTile = Effect.fn("web.studioTile")(function* (u: UI, r: Req, w: Res) {
+export const studioTile = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   for (const it of yield* labRuns(u, r)) {
     if (it.ID === r.pathValue("id")) return yield* u.fragment(w, "studio", "studio-tile", it)
   }

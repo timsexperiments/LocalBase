@@ -26,7 +26,7 @@ export type KeyCommand =
 
 const SERVICE = "Key management"
 
-export const listKeys = Effect.fn("admin.listKeys")(function* (ctx: AdminContext) {
+export const listKeys = Effect.fnUntraced(function* (ctx: AdminContext) {
   const keys = yield* listAPIKeys(ctx.store.sql).pipe(orUnavailable(SERVICE))
   return done({ keys: keys.map(publicKey) })
 })
@@ -40,11 +40,7 @@ const existingKey = (ctx: AdminContext, keyId: string) =>
   )
 
 /** Refuses a change past what the caller holds, or one that would leave nobody with access:manage. */
-const checkChange = Effect.fn("admin.checkKeyChange")(function* (
-  ctx: AdminContext,
-  caller: KeyCaller,
-  command: KeyCommand
-) {
+const checkChange = Effect.fnUntraced(function* (ctx: AdminContext, caller: KeyCaller, command: KeyCommand) {
   if (command.action === "create") {
     const past = caller.checkCreate(command.scopes, command.days)
     return past === undefined ? undefined : yield* refusedBy(past)
@@ -83,7 +79,7 @@ const write = (ctx: AdminContext, command: KeyCommand) => {
 }
 
 /** Makes one change for p. From the checks to the write, nothing else changes keys or access. */
-export const changeKey = Effect.fn("admin.changeKey")(function* (ctx: AdminContext, p: Principal, command: KeyCommand) {
+export const changeKey = Effect.fnUntraced(function* (ctx: AdminContext, p: Principal, command: KeyCommand) {
   return yield* ctx.lock.withPermits(1)(
     Effect.gen(function* () {
       const caller = yield* currentCaller(ctx, p, SERVICE)

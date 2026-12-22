@@ -18,7 +18,7 @@ import { installedOnly } from "./studio.ts"
  * imported models whose task is embeddings and whose files are all there. The API answers only for those, so
  * nothing else is offered.
  */
-export const searchModels = Effect.fn("web.searchModels")(function* (u: UI) {
+export const searchModels = Effect.fnUntraced(function* (u: UI) {
   const out: Array<LabModel> = installedOnly(u, labModels(u, "llm")).filter((m) => {
     const s = u.d.catalog?.byId(m.ID)
     return s !== undefined && CatalogSpec.isEmbedding(s)

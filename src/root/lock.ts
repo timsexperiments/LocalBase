@@ -99,7 +99,7 @@ const releaseIfOurs = (dir: string, ownerPath: string, token: string): Effect.Ef
  * {@link lock} for a managed service, recording its id and token (both or neither) so `status` can
  * tell the service from a foreground gateway. Succeeds with the release.
  */
-export const lockAs = Effect.fn("root.lock")(function* (
+export const lockAs = Effect.fnUntraced(function* (
   r: Root,
   host: string,
   port: number,

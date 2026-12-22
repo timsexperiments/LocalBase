@@ -29,10 +29,7 @@ export const userEntryPath = (rootDir: string, modelId: string): Result.Result<s
  * Writes a complete user entry atomically, as JSON with two-space indentation. Succeeds with its path
  * and the decoded spec.
  */
-export const writeUserEntry = Effect.fn("catalog.writeUserEntry")(function* (
-  rootDir: string,
-  spec: { readonly [k: string]: unknown }
-) {
+export const writeUserEntry = Effect.fnUntraced(function* (rootDir: string, spec: { readonly [k: string]: unknown }) {
   const decoded: Spec = yield* Effect.fromResult(decodeStrict(spec))
   const path = yield* Effect.fromResult(userEntryPath(rootDir, decoded.modelId))
   yield* Effect.try({
@@ -44,11 +41,7 @@ export const writeUserEntry = Effect.fn("catalog.writeUserEntry")(function* (
 })
 
 /** Deletes the user file that provides modelId; succeeds with its path ("" when no user file does). */
-export const removeUserEntry = Effect.fn("catalog.removeUserEntry")(function* (
-  rootDir: string,
-  cat: Catalog,
-  modelId: string
-) {
+export const removeUserEntry = Effect.fnUntraced(function* (rootDir: string, cat: Catalog, modelId: string) {
   const dir = join(rootDir, "catalog.d")
   let path = ""
   const s = cat.byId(modelId)

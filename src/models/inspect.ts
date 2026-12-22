@@ -610,10 +610,10 @@ export const inspectVariantSync = (v: Variant, dir: string): Inspection => {
   return { variant: out, missing, problems }
 }
 
-export const inspectFile = Effect.fn("models.inspectFile")(function* (path: string) {
+export const inspectFile = Effect.fnUntraced(function* (path: string) {
   return inspectFileSync(path)
 })
 
-export const inspectVariant = Effect.fn("models.inspectVariant")(function* (v: Variant, dir: string) {
+export const inspectVariant = Effect.fnUntraced(function* (v: Variant, dir: string) {
   return inspectVariantSync(v, dir)
 })

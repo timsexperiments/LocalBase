@@ -7,7 +7,7 @@ import { environment, readVariables } from "./environment.ts"
 const { gatewayHost, gatewayPort, llmHost, llmPort, sttHost, sttPort, ctxSize } = environment
 
 /** Applies the variables that override a saved setting to the configuration in memory. They are never saved. */
-export const applyEnv = Effect.fn("conf.applyEnv")(function* (cfg: Config) {
+export const applyEnv = Effect.fnUntraced(function* (cfg: Config) {
   const overrides: { readonly [K in keyof Config]?: Config[K] | undefined } = yield* readVariables({
     gatewayHost,
     gatewayPort,

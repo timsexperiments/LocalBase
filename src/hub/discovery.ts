@@ -254,7 +254,7 @@ export const discover = (
       { concurrency: PREVIEW_CONCURRENT }
     )
     return { hits: out, cached }
-  }).pipe(Effect.withSpan("hub.discover"))
+  })
 
 export const previewRepository = (
   c: Client,
@@ -292,7 +292,7 @@ export interface Resolved {
 }
 
 /** Pins one repository file as a user entry, refusing an id a built-in or remote entry owns. Nothing is written. */
-export const resolveHubEntry = Effect.fn("hub.resolveEntry")(function* (
+export const resolveHubEntry = Effect.fnUntraced(function* (
   c: Client,
   cat: Catalog,
   repo: string,
@@ -316,7 +316,7 @@ export const resolveHubEntry = Effect.fn("hub.resolveEntry")(function* (
 })
 
 /** Writes a resolved entry to the user catalog, replacing one with the same id. */
-export const addHubEntry = Effect.fn("hub.addEntry")(function* (rootDir: string, resolved: Resolved) {
+export const addHubEntry = Effect.fnUntraced(function* (rootDir: string, resolved: Resolved) {
   const written = yield* writeUserEntry(rootDir, resolved.spec)
   return { entry: resolved.entry, path: written.path, model: written.spec, replaced: resolved.replaced } satisfies Added
 })

@@ -375,7 +375,7 @@ export class Library {
           }
         }
         return { target: t }
-      }).pipe(Effect.withSpan("library.gate"))
+      })
   }
 
   /** What a download has to tell a person goes in the log, since a launch has no page. */
@@ -445,7 +445,7 @@ export class Library {
   }
 }
 
-export const open = Effect.fn("library.open")(function* (
+export const open = Effect.fnUntraced(function* (
   r: Root,
   st: Store,
   cat: Catalog,

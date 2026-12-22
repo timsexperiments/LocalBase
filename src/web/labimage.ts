@@ -158,7 +158,7 @@ const imageSizeOffered = (size: string): boolean =>
   Object.values(IMAGE_SHAPES).some((s) => s.standard === size || s.large === size)
 
 /** Says whether a picture model can start from a picture, by the same answer the API goes by. */
-export const imageEdits = Effect.fn("web.imageEdits")(function* (u: UI, id: string) {
+export const imageEdits = Effect.fnUntraced(function* (u: UI, id: string) {
   const s = u.d.catalog?.byId(id)
   if (s === undefined) return false
   const res = yield* Effect.result(capabilitiesFor(u.d.store, u.d.catalog, s, join(u.rootDir, "models", s.kind)))
@@ -194,7 +194,7 @@ const imageSize = (b: Uint8Array): { width: number; height: number } | undefined
   return undefined
 }
 
-const editRequest = Effect.fn("web.editRequest")(function* (u: UI, r: Req, q: ImageRequest) {
+const editRequest = Effect.fnUntraced(function* (u: UI, r: Req, q: ImageRequest) {
   const source = results(u).get(ownerOf(u, r), q.Source)
   if (source === undefined) {
     return { msg: "The picture to edit is no longer here. Pictures stay for 30 minutes." } as const
@@ -252,7 +252,7 @@ export const imageForm = (r: Req): { q: ImageRequest; msg: string } => {
 const MAX_SEED = 2 ** 31 - 1
 
 /** Starts one run for the batch and answers with its tray item; false: no runs here. */
-export const startImages = Effect.fn("web.startImages")(function* (u: UI, r: Req, w: Res, q: ImageRequest) {
+export const startImages = Effect.fnUntraced(function* (u: UI, r: Req, w: Res, q: ImageRequest) {
   if (!(yield* runsServed(u, r))) return false
   if (q.Seed < 0) q.Seed = randomSeed()
   let target = "/_localbase/runs/v1/images/generations"
@@ -293,7 +293,7 @@ export const startImages = Effect.fn("web.startImages")(function* (u: UI, r: Req
 })
 
 /** Repeats one picture of a result: Regenerate with its seed, Vary with a new one. */
-export const labImageAgain = Effect.fn("web.labImageAgain")(function* (u: UI, r: Req, w: Res) {
+export const labImageAgain = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   const note = notesOf(u).get(ownerOf(u, r), r.pathValue("id"))
   const d = note?.data
   if (d === undefined || d.image === undefined) {

@@ -274,7 +274,7 @@ export const agentsFor = (ca: ReadonlyArray<string> | undefined): Agents =>
     : { ...makeAgents(), https: new https.Agent({ keepAlive: true, keepAliveMsecs: KEEPALIVE_MS, ca: [...ca] }) }
 
 /** The download client for these credentials and this policy. */
-export const newClient = Effect.fn("acquire.newClient")(function* (
+export const newClient = Effect.fnUntraced(function* (
   profile: Profile | undefined,
   hfToken: string,
   hfExtra: ReadonlyArray<string>,

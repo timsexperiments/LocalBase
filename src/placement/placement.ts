@@ -528,7 +528,7 @@ export const loadModelSync = (path: string, layers: number): Model | GgufError =
   return { tensors, artifactBytes: size, layers }
 }
 
-export const loadModel = Effect.fn("placement.loadModel")(function* (path: string, layers: number) {
+export const loadModel = Effect.fnUntraced(function* (path: string, layers: number) {
   const m = loadModelSync(path, layers)
   if (m instanceof GgufError) return yield* m
   return m

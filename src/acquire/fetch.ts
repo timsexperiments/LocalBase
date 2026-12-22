@@ -113,12 +113,12 @@ export class Fetched {
       })
       yield* f.progress(progressOf({ phase: "done" }))
       return { model: f.model, dir: f.dest, inspection: f.inspection } satisfies Result
-    }).pipe(Effect.withSpan("acquire.publish"))
+    })
   }
 }
 
 /** Copies a local source into staging, within the budget. */
-const copyFile = Effect.fn("acquire.copyFile")(function* (
+const copyFile = Effect.fnUntraced(function* (
   src: string,
   dst: string,
   budget: Budget,
@@ -277,7 +277,7 @@ export const importPlan = Effect.fn("acquire.import")(function* (
  * each against its authoritative size and sha256, and moves it into place. A file already there is
  * kept when its sha256 matches, and otherwise fetched again, with a Progress.note saying so.
  */
-export const fetchPinned = Effect.fn("acquire.fetchPinned")(function* (
+export const fetchPinned = Effect.fnUntraced(function* (
   dir: string,
   arts: ReadonlyArray<Artifact>,
   savedToken: string,

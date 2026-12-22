@@ -49,7 +49,7 @@ const importOrigin = (m: Model): string => {
 }
 
 /** The complete catalog installs of a kind. */
-export const catalogInstalls = Effect.fn("library.catalogInstalls")(function* (r: Root, cat: Catalog, kind: string) {
+export const catalogInstalls = Effect.fnUntraced(function* (r: Root, cat: Catalog, kind: string) {
   const out: Array<string> = []
   for (const s of cat.all()) {
     if (s.kind === kind && (yield* installation(s, r.modelsDir(kind))).complete) out.push(s.modelId)
@@ -68,7 +68,7 @@ const looseFiles = (r: Root, cat: Catalog, kind: string): Array<string> => {
 }
 
 /** The root's catalog installs, imports and loose model files of the given kinds, by kind and id. */
-export const installedModels = Effect.fn("library.installedModels")(function* (
+export const installedModels = Effect.fnUntraced(function* (
   r: Root,
   cat: Catalog,
   store: Store,

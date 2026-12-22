@@ -30,7 +30,7 @@ const glob = (dir: string, prefix: string, suffix: string): Array<string> => {
 }
 
 /** Finds what would stop the gateway. It changes nothing, so doctor reports it without starting anything. */
-export const checkRootFiles = Effect.fn("obs.checkRootFiles")(function* (rootDir: string) {
+export const checkRootFiles = Effect.fnUntraced(function* (rootDir: string) {
   const out: Array<UnsafeFileError> = []
   const checkDir = (dir: string): boolean => {
     let info: fs.Stats
@@ -87,7 +87,7 @@ export interface StartRefusal {
 export const startRefusalPath = (rootDir: string): string => join(rootDir, "runtime", "start-refusal.json")
 
 /** The recorded refusal, or undefined. */
-export const startRefusal = Effect.fn("obs.startRefusal")(function* (rootDir: string) {
+export const startRefusal = Effect.fnUntraced(function* (rootDir: string) {
   const bytes = yield* readOwnedRegular(startRefusalPath(rootDir)).pipe(Effect.option)
   if (bytes._tag === "None") return undefined
   let v: unknown
@@ -111,11 +111,7 @@ const decodeStartRefusal = (v: unknown): StartRefusal | undefined => {
  * Notes a refusal and reports whether it is new: the first for this file and problem since the
  * gateway last started. If it can't be recorded it counts as new, so the cause is still reported.
  */
-export const recordStartRefusal = Effect.fn("obs.recordStartRefusal")(function* (
-  rootDir: string,
-  cause: UnsafeFileError,
-  now: Date
-) {
+export const recordStartRefusal = Effect.fnUntraced(function* (rootDir: string, cause: UnsafeFileError, now: Date) {
   const prior = yield* startRefusal(rootDir)
   if (prior !== undefined && prior.path === cause.path && prior.problem === cause.problem) return false
   const data = JSON.stringify({ path: cause.path, problem: cause.problem, since: rfc3339(now) })

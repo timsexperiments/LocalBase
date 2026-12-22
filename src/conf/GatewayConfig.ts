@@ -82,7 +82,7 @@ const pick = <A>(...candidates: ReadonlyArray<A | undefined>): A | undefined =>
  * The settings for one `serve` from the saved config, the LOCALBASE_* process overrides and the flags. The row
  * must belong to this root and its models must validate against the root's catalog.
  */
-export const resolveSettings = Effect.fn("GatewayConfig.resolve")(function* (flags: ServeFlags, paths: RootPaths) {
+export const resolveSettings = Effect.fnUntraced(function* (flags: ServeFlags, paths: RootPaths) {
   const sql = yield* SqlClient.SqlClient
   const cat = yield* loadRoot(paths.root)
   const cfg = yield* loadConfig(sql)

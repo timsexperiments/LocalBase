@@ -136,7 +136,7 @@ export const fitFor = (
  * A model's memory figure on this machine. Local facts (GGUF geometry, observed peaks) count only once every
  * artifact in dir is installed.
  */
-export const modelFit = Effect.fn("runtime.modelFit")(function* (
+export const modelFit = Effect.fnUntraced(function* (
   st: Store | undefined,
   cat: Catalog | undefined,
   spec: Spec,
@@ -172,7 +172,7 @@ export const modelFit = Effect.fn("runtime.modelFit")(function* (
  * fitFor with the peaks this machine has seen for the model's primary file. When the peaks can't be read, the
  * fit is made without them and the error is returned beside it.
  */
-export const observedFit = Effect.fn("runtime.observedFit")(function* (
+export const observedFit = Effect.fnUntraced(function* (
   st: Store | undefined,
   cat: Catalog,
   s: Spec,

@@ -35,7 +35,7 @@ const defaultChoiceJSON = (c: DefaultChoice | undefined) => {
 }
 
 /** The selected chat models, ready ones first and the default first among them. */
-export const chatModels = Effect.fn("web.chatModels")(function* (u: UI) {
+export const chatModels = Effect.fnUntraced(function* (u: UI) {
   const llm = u.d.llm
   const cat = u.d.catalog
   if (llm === undefined || cat === undefined) return [] as Array<ChatModel>
@@ -101,14 +101,14 @@ const dictationModel = (u: UI): string => {
 }
 
 /** The effective default chat model for a new conversation. */
-export const chatDefault = Effect.fn("web.chatDefault")(function* (u: UI, _r: Req, w: Res) {
+export const chatDefault = Effect.fnUntraced(function* (u: UI, _r: Req, w: Res) {
   const c = u.d.llm === undefined ? undefined : yield* u.d.llm.defaultModel(true)
   w.headers.set("Content-Type", "application/json")
   w.headers.set("Cache-Control", "no-store")
   w.write(JSON.stringify(defaultChoiceJSON(c)) + "\n")
 })
 
-export const chat = Effect.fn("web.chat")(function* (u: UI, r: Req, w: Res) {
+export const chat = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   const p = u.caller(r)
   const got = yield* Effect.result(chatModels(u))
   const models = Result.isSuccess(got) ? got.success : []

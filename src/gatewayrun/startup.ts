@@ -35,7 +35,7 @@ export const rootRefusal = (options: ServeOptions): BadInput | undefined => {
  * What comes before the event log opens: the root's own files (a planted link must not redirect a
  * log), and the bound on a service's captured stderr.
  */
-export const preflight = Effect.fn("gateway.preflight")(function* (rootDir: string) {
+export const preflight = Effect.fnUntraced(function* (rootDir: string) {
   const problems = yield* checkRootFiles(rootDir)
   const first = problems[0]
   if (first !== undefined) {
@@ -53,7 +53,7 @@ export const preflight = Effect.fn("gateway.preflight")(function* (rootDir: stri
   }
 })
 
-const privateFiles = Effect.fn("gateway.tightenPermissions")(function* (dir: string) {
+const privateFiles = Effect.fnUntraced(function* (dir: string) {
   const failed: Array<readonly [string, unknown]> = []
   const tightened = tightenPermissions(dir, (path, err) => failed.push([path, err]))
   for (const [path, err] of failed) {
@@ -72,7 +72,7 @@ const privateFiles = Effect.fn("gateway.tightenPermissions")(function* (dir: str
  * Takes the root for this process until the scope closes: the lock, then whatever an earlier gateway
  * left running is stopped before this one starts backends on the same ports.
  */
-export const openRoot = Effect.fn("gateway.openRoot")(function* (settings: GatewayConfig.GatewaySettings) {
+export const openRoot = Effect.fnUntraced(function* (settings: GatewayConfig.GatewaySettings) {
   const root = new Root(yield* canonicalOrSelf(settings.paths.root))
   const serviceId = yield* valueOf(environment.serviceId)
   const serviceToken = yield* secretOf(environment.serviceToken)
@@ -96,7 +96,7 @@ export const openRoot = Effect.fn("gateway.openRoot")(function* (settings: Gatew
 
 export type OpenedRoot = Effect.Success<ReturnType<typeof openRoot>>
 
-export const loadCatalog = Effect.fn("gateway.loadCatalog")(function* (rootDir: string) {
+export const loadCatalog = Effect.fnUntraced(function* (rootDir: string) {
   const catalog = yield* loadRoot(rootDir)
   for (const d of catalog.diagnostics) {
     yield* Effect.logWarning("Skipped a catalog file: " + d.message).pipe(
@@ -107,7 +107,7 @@ export const loadCatalog = Effect.fn("gateway.loadCatalog")(function* (rootDir: 
 })
 
 /** The saved configuration with the LOCALBASE_* overrides and --llm-host: what the runtimes run with. */
-export const startupConfig = Effect.fn("gateway.startupConfig")(function* (store: Store, llmHost: string) {
+export const startupConfig = Effect.fnUntraced(function* (store: Store, llmHost: string) {
   const config: StoreConfig = yield* loadConfig(store.sql)
   yield* applyEnv(config).pipe(Effect.mapError((e) => new BadInput({ message: e.message })))
   if (llmHost !== "") config.llmHost = llmHost

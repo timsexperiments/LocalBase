@@ -239,7 +239,7 @@ const makeService = Effect.fnUntraced(function* (d: ServiceDeps) {
   const running = (): string => lifecycle.resident()?.modelId ?? ""
 
   /** Maps a requested model ("" = the active one) to a configured or imported id of this modality. */
-  const resolve = Effect.fn("service.resolve")(function* (model: string): Effect.fn.Return<string, RuntimeFailure> {
+  const resolve = Effect.fnUntraced(function* (model: string): Effect.fn.Return<string, RuntimeFailure> {
     const id = model === "" ? activeModel() : model
     if (id === "") return yield* new NotConfiguredError()
     if (configuredIds(d.config(), d.kind).includes(id)) return id
@@ -257,7 +257,7 @@ const makeService = Effect.fnUntraced(function* (d: ServiceDeps) {
    * `missing` is the install a request would still need when memory admits it, or needs first (then
    * the preview is empty: memory was not asked).
    */
-  const previewAdmission = Effect.fn("service.previewAdmission")(function* (
+  const previewAdmission = Effect.fnUntraced(function* (
     id: string,
     assumeInstalled: boolean
   ): Effect.fn.Return<
@@ -289,9 +289,7 @@ const makeService = Effect.fnUntraced(function* (d: ServiceDeps) {
   })
 
   /** Refuses a catalog model whose files are incomplete when installing is not allowed. */
-  const installConsent = Effect.fn("service.installConsent")(function* (
-    modelId: string
-  ): Effect.fn.Return<void, NotInstalledError> {
+  const installConsent = Effect.fnUntraced(function* (modelId: string): Effect.fn.Return<void, NotInstalledError> {
     const spec = d.catalog.byId(modelId)
     if (spec === undefined || d.install !== undefined) return
     if (!(yield* installation(spec, d.modelsDir)).complete) return yield* new NotInstalledError({ modelId })

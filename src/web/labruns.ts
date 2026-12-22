@@ -216,7 +216,7 @@ export const decodeStarted = (res: APIResult): LabRun | undefined => {
  * Starts path as a run and answers with its tray item; false means runs are not served and the caller should
  * call path directly.
  */
-export const labStart = Effect.fn("web.labStart")(function* (
+export const labStart = Effect.fnUntraced(function* (
   u: UI,
   r: Req,
   w: Res,
@@ -355,7 +355,7 @@ export const agoText = (t: number, now: number): string => {
 const IN_PROGRESS: Readonly<Record<string, string>> = { image: "Making the image…", transcribe: "Transcribing…" }
 
 /** Describes a run for the tray, collecting its result the first time it is seen completed. */
-export const labItem = Effect.fn("web.labItem")(function* (u: UI, r: Req, run: LabRun) {
+export const labItem = Effect.fnUntraced(function* (u: UI, r: Req, run: LabRun) {
   const owner = ownerOf(u, r)
   const notes = notesOf(u)
   const tool = LAB_TARGETS[run.Target] ?? ""
@@ -453,7 +453,7 @@ export const labItem = Effect.fn("web.labItem")(function* (u: UI, r: Req, run: L
 })
 
 /** Reads a completed run's result into the result store. */
-const collect = Effect.fn("web.collect")(function* (u: UI, r: Req, run: LabRun, tool: string, note: LabNote) {
+const collect = Effect.fnUntraced(function* (u: UI, r: Req, run: LabRun, tool: string, note: LabNote) {
   const res = yield* u.call(r, "GET", "/_localbase/runs/" + run.ID + "/result", "", undefined)
   if (res.status !== 200) return
   const owner = ownerOf(u, r)
@@ -489,7 +489,7 @@ const collect = Effect.fn("web.collect")(function* (u: UI, r: Req, run: LabRun, 
   }
 })
 
-export const labRuns = Effect.fn("web.labRuns")(function* (u: UI, r: Req) {
+export const labRuns = Effect.fnUntraced(function* (u: UI, r: Req) {
   const res = yield* u.call(r, "GET", "/_localbase/runs", "", undefined)
   const out: Array<LabItemView> = []
   if (res.status === 200) {
@@ -516,7 +516,7 @@ export const splitLost = (items: ReadonlyArray<LabItemView>) => {
 }
 
 /** Dismisses one tool's lost runs. */
-export const labRunsClearLost = Effect.fn("web.labRunsClearLost")(function* (u: UI, r: Req, w: Res) {
+export const labRunsClearLost = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   const { lost } = splitLost(yield* labRuns(u, r))
   for (const it of lost) {
     if (it.Tool === r.postFormValue("tool")) yield* u.call(r, "DELETE", "/_localbase/runs/" + it.ID, "", undefined)
@@ -527,7 +527,7 @@ export const labRunsClearLost = Effect.fn("web.labRunsClearLost")(function* (u: 
 /** Re-renders one tray item (it polls while the run is active). */
 export const labRunGet = (u: UI, r: Req, w: Res) => labRunRender(u, r, w, r.pathValue("id"))
 
-const labRunRender = Effect.fn("web.labRunRender")(function* (u: UI, r: Req, w: Res, id: string) {
+const labRunRender = Effect.fnUntraced(function* (u: UI, r: Req, w: Res, id: string) {
   const res = yield* u.call(r, "GET", "/_localbase/runs/" + id, "", undefined)
   const run = res.status === 200 ? decodeRun(parseJSON(res.body)) : undefined
   if (run === undefined || (LAB_TARGETS[run.Target] ?? "") === "") {
@@ -539,14 +539,14 @@ const labRunRender = Effect.fn("web.labRunRender")(function* (u: UI, r: Req, w: 
 })
 
 /** Cancels the run on the gateway. */
-export const labRunStop = Effect.fn("web.labRunStop")(function* (u: UI, r: Req, w: Res) {
+export const labRunStop = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   const id = r.pathValue("id")
   yield* u.call(r, "POST", "/_localbase/runs/" + id + "/cancel", "", undefined)
   yield* labRunRender(u, r, w, id)
 })
 
 /** Dismisses a run and drops it from the tray; one picture of a batch goes on its own. */
-export const labRunRemove = Effect.fn("web.labRunRemove")(function* (u: UI, r: Req, w: Res) {
+export const labRunRemove = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   const id = r.pathValue("id")
   const note = notesOf(u).get(ownerOf(u, r), id)
   if (note !== undefined) {

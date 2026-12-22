@@ -41,7 +41,7 @@ export class EmailLoadError extends Data.TaggedError("EmailLoadError")<{ readonl
  * Email delivery for something that needs it: EmailNotConfiguredError when there is none, and
  * EmailLoadError when the file can't be read, so a broken file never reads as "not configured".
  */
-export const requireEmail = Effect.fn("auth.requireEmail")(function* (rootDir: string) {
+export const requireEmail = Effect.fnUntraced(function* (rootDir: string) {
   const c = yield* loadEmail(rootDir).pipe(Effect.mapError((e) => new EmailLoadError({ message: e.message })))
   if (c === undefined) return yield* new EmailNotConfiguredError()
   return c

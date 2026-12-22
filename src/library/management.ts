@@ -564,7 +564,7 @@ export class ModelManagement {
    * Cancels the running install of this model. The partial stays on disk, where it counts as used space until
    * the install is resumed. A cancel sent again, or as the install ended, answers with how it ended.
    */
-  readonly cancel = Effect.fn("library.cancel")(
+  readonly cancel = Effect.fnUntraced(
     { self: this },
     function* (modelId: string, actor: Actor) {
       const op = yield* this.stopInstall(modelId)

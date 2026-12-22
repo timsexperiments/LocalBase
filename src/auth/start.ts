@@ -15,10 +15,7 @@ import { joinHostPort, splitHostPort } from "../shared/address.ts"
  * what is left. It never stops a start: what names no provider grants nothing, and the host commands still
  * work.
  */
-export const nameBindingIssuers = Effect.fn("auth.nameBindingIssuers")(function* (
-  st: Store,
-  access: BrowserAccess | undefined
-) {
+export const nameBindingIssuers = Effect.fnUntraced(function* (st: Store, access: BrowserAccess | undefined) {
   const adopted = yield* Effect.result(adoptBindingIssuers(st, access))
   if (adopted._tag === "Failure") {
     yield* Effect.logError("Naming the sign-in provider on bindings failed; they grant nothing until it is done.").pipe(
@@ -71,7 +68,7 @@ export const localLinkBase = (hostport: string): string | NotLoopbackError => {
  * Issues a one-time local sign-in link and returns where it is redeemed, from the gateway's listen
  * address addr, with the link's id for the caller's audit line (never the token).
  */
-export const localLinkURL = Effect.fn("auth.localLinkURL")(function* (st: Store, addr: string) {
+export const localLinkURL = Effect.fnUntraced(function* (st: Store, addr: string) {
   const base = localLinkBase(addr)
   if (base instanceof NotLoopbackError) return yield* base
   const token = yield* issueLocalLink(st.sql)
@@ -83,7 +80,7 @@ export const localLinkURL = Effect.fn("auth.localLinkURL")(function* (st: Store,
  * it was shown: url "" when it was shown before. linkId is the issued link's id, for the caller's audit
  * line, whenever one was issued; when recording that it was shown then fails, the failure carries it.
  */
-export const firstRunLink = Effect.fn("auth.firstRunLink")(function* (st: Store, addr: string) {
+export const firstRunLink = Effect.fnUntraced(function* (st: Store, addr: string) {
   if ((yield* st.setting(FIRST_RUN_SHOWN_KEY)) !== undefined) return { url: "", linkId: "" }
   const link = yield* localLinkURL(st, addr)
   yield* st

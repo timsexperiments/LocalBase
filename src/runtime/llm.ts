@@ -248,7 +248,7 @@ const makeLLM = Effect.fnUntraced(function* (d: LLMDeps, initial: Config) {
   // ---- resolution and planning -------------------------------------------------------------
 
   /** Maps a requested model ("" = the default) to a configured id, with its catalog entry. */
-  const resolve = Effect.fn("llm.resolve")(function* (model: string) {
+  const resolve = Effect.fnUntraced(function* (model: string) {
     const id = model === "" ? (yield* defaultModel(true)).modelId : model
     if (!configuredIds(cfg, "llm").includes(id)) {
       // Imported models run without being configured.
@@ -263,7 +263,7 @@ const makeLLM = Effect.fnUntraced(function* (d: LLMDeps, initial: Config) {
     Effect.flatMap(targetInQuestion(modelId), ({ target }) => planner.plan(modelId, target))
 
   /** What the next load would do under req, without loading anything. */
-  const previewPlacement = Effect.fn("llm.previewPlacement")(function* (
+  const previewPlacement = Effect.fnUntraced(function* (
     modelId: string,
     req: PlacementRequest
   ): Effect.fn.Return<LLMPlan, RuntimeFailure> {
@@ -275,7 +275,7 @@ const makeLLM = Effect.fnUntraced(function* (d: LLMDeps, initial: Config) {
   })
 
   /** What the model's next load would count against this computer's memory; undefined when unknown. */
-  const nextLoadBytes = Effect.fn("llm.nextLoadBytes")(function* (modelId: string) {
+  const nextLoadBytes = Effect.fnUntraced(function* (modelId: string) {
     const { target } = yield* targetInQuestion(modelId)
     const planned = yield* Effect.result(planner.plan(modelId, target))
     if (Result.isFailure(planned)) return undefined
@@ -327,7 +327,7 @@ const makeLLM = Effect.fnUntraced(function* (d: LLMDeps, initial: Config) {
    * What a request for id would meet now: the demand a switch would use, crediting this runtime and
    * every idle one recovery could stop. assumeInstalled answers the memory question alone.
    */
-  const previewAdmission = Effect.fn("llm.previewAdmission")(function* (
+  const previewAdmission = Effect.fnUntraced(function* (
     id: string,
     assumeInstalled: boolean
   ): Effect.fn.Return<{ readonly preview: AdmissionPreview; readonly demand: Demand }, RuntimeFailure> {

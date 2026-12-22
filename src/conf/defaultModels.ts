@@ -38,7 +38,7 @@ const select = (catalog: Catalog, models: ReadonlyArray<string>) => (c: Config) 
   return Result.succeed(undefined)
 }
 
-export const setDefaultChatModels = Effect.fn("conf.setDefaultChatModels")(function* (
+export const setDefaultChatModels = Effect.fnUntraced(function* (
   ctx: DefaultModelsContext,
   models: ReadonlyArray<string>,
   actor: Actor

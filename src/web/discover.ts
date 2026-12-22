@@ -439,7 +439,7 @@ const card = (k: number, h: HitView, idents: ReadonlyArray<F.CatalogIdentity>, c
 
 // ---- the page and its posts
 
-export const getModels = Effect.fn("web.getModels")(function* (u: UI, r: Req, w: Res) {
+export const getModels = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   const canManage = Auth.can(u.caller(r), "models:manage")
   const q = r.queryGet("q").trim()
   let kind = r.queryGet("kind")
@@ -484,7 +484,7 @@ export const getModels = Effect.fn("web.getModels")(function* (u: UI, r: Req, w:
 })
 
 /** Reads a repository's files ("Show files"). */
-export const discoverPreview = Effect.fn("web.discoverPreview")(function* (u: UI, r: Req, w: Res) {
+export const discoverPreview = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   const repo = r.postFormValue("repo")
   const cardID = safeID(r.postFormValue("card"))
   const data: Data = { Card: cardID, Repo: repo }
@@ -508,7 +508,7 @@ const operationOf = (v: unknown) => {
 }
 
 /** Saves the chosen file to the catalog, and installs it on request. */
-export const discoverAdd = Effect.fn("web.discoverAdd")(function* (u: UI, r: Req, w: Res) {
+export const discoverAdd = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   const repo = r.postFormValue("repo")
   const selector = r.postFormValue("selector")
   const install = r.postFormValue("install") === "1"
@@ -541,7 +541,7 @@ export const discoverAdd = Effect.fn("web.discoverAdd")(function* (u: UI, r: Req
 })
 
 /** Installs a catalog-feed recipe. */
-export const discoverRecipe = Effect.fn("web.discoverRecipe")(function* (u: UI, r: Req, w: Res) {
+export const discoverRecipe = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   const data: Data = {}
   const res = yield* discovery(u, r, { action: "install-recipe", modelId: r.postFormValue("modelId") }, (v) => ({
     modelId: s(v, "modelId"),

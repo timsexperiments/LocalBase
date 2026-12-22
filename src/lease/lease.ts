@@ -331,7 +331,7 @@ export class Lease {
         yield* writeJSONAtomic(paths.owner, ownerJSON(handed))
         lease.handedOff = true
       })
-    ).pipe(Effect.withSpan("lease.handoff"))
+    )
   }
 
   /**
@@ -372,7 +372,7 @@ export class Lease {
           return Effect.asVoid(Effect.forkDetach(Effect.andThen(Effect.sleep(Duration.millis(this.retry)), retry)))
         })
       )
-    }).pipe(Effect.withSpan("lease.release"))
+    })
   }
 }
 
@@ -384,7 +384,7 @@ export const acquireOperation = (canonicalRoot: string, operation: string) =>
   acquireOperationWith(canonicalRoot, operation, {})
 
 /** {@link acquireOperation} with a test's options. */
-export const acquireOperationWith = Effect.fn("lease.acquireOperation")(function* (
+export const acquireOperationWith = Effect.fnUntraced(function* (
   canonicalRoot: string,
   operation: string,
   opts: Options
@@ -512,10 +512,7 @@ const claimHandoff = (p: OpPaths, canonicalRoot: string, serviceToken: string) =
  * The lease a starting gateway holds until it owns the gateway lock. A service-launched gateway
  * (serviceToken set) claims the lease its service start handed off.
  */
-export const serveInitialization = Effect.fn("lease.serveInitialization")(function* (
-  canonicalRoot: string,
-  serviceToken: string
-) {
+export const serveInitialization = Effect.fnUntraced(function* (canonicalRoot: string, serviceToken: string) {
   if (serviceToken === "") return yield* acquireOperation(canonicalRoot, "serve-initialize")
   const p = yield* operationPaths(canonicalRoot)
   const deadline = Date.now() + HANDOFF_TTL_MS

@@ -58,7 +58,7 @@ export const installer = (
   deps: Parameters<typeof byId>[0]
 ): ((id: string) => Effect.Effect<void, RuntimeFailure>) | undefined => {
   if (!allowed) return undefined
-  return Effect.fn("gateway.installMissing")(function* (id: string) {
+  return Effect.fnUntraced(function* (id: string) {
     yield* Effect.logInfo(`Installing selected model ${id}.`).pipe(
       Effect.annotateLogs({ event: "models.install-started", model_id: id })
     )
@@ -99,7 +99,7 @@ export interface RuntimeInput {
   readonly config: StoreConfig
 }
 
-export const makeRuntimes = Effect.fn("gateway.makeRuntimes")(function* (input: RuntimeInput) {
+export const makeRuntimes = Effect.fnUntraced(function* (input: RuntimeInput) {
   const { options, settings, root, store, catalog, config } = input
   const host = yield* makeHostProvider
   const memory = yield* Controller.make(

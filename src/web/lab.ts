@@ -144,7 +144,7 @@ export const labModels = (u: UI, kind: string): Array<LabModel> => {
 
 const SIZES = ["512x512", "768x512", "512x768", "256x256", "1024x1024"]
 
-export const lab = Effect.fn("web.lab")(function* (u: UI, r: Req, w: Res, tab: string) {
+export const lab = Effect.fnUntraced(function* (u: UI, r: Req, w: Res, tab: string) {
   const p = u.caller(r)
   const { allowed, hasModel } = yield* toolAvailable(u, r, tab)
   const data: Data = {
@@ -211,7 +211,7 @@ export const lab = Effect.fn("web.lab")(function* (u: UI, r: Req, w: Res, tab: s
   yield* u.render(r, w, "lab", data)
 })
 
-export const labVoiceOptions = Effect.fn("web.labVoiceOptions")(function* (u: UI, r: Req, w: Res) {
+export const labVoiceOptions = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   const model = r.queryGet("model")
   yield* u.render(r, w, "lab", {
     Voices: yield* voiceChoices(u, model, ""),
@@ -232,7 +232,7 @@ export const decodeBase64 = (s: string): Uint8Array | undefined => {
   return new Uint8Array(Buffer.from(s, "base64"))
 }
 
-export const labImage = Effect.fn("web.labImage")(function* (u: UI, r: Req, w: Res) {
+export const labImage = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   const { q, msg } = imageForm(r)
   if (msg !== "") return yield* labOutcome(u, r, w, { Error: msg })
   if (yield* startImages(u, r, w, q)) return
@@ -256,7 +256,7 @@ const firstB64 = (body: Uint8Array): string | undefined => {
 
 // ---- Transcribe
 
-export const labTranscribe = Effect.fn("web.labTranscribe")(function* (u: UI, r: Req, w: Res) {
+export const labTranscribe = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   const form = yield* r.multipartForm()
   if (form === undefined) {
     return yield* labOutcome(u, r, w, {

@@ -164,7 +164,7 @@ export const check = (p: Profile, endpoint: string): { readonly profile: Profile
 }
 
 /** Checks a profile, with HF_ENDPOINT as the environment says now: the profile, its origins normalized. */
-export const validate = Effect.fn("acquire.validateProfile")(function* (p: Profile) {
+export const validate = Effect.fnUntraced(function* (p: Profile) {
   const c = check(p, yield* hfEndpointOrigin)
   if ("why" in c) return yield* fail(c.why)
   return c.profile
@@ -222,7 +222,7 @@ export class Profiles {
  * Reads the file as written, for the commands that change it, so a profile that fails its checks
  * can still be replaced or removed. A missing file is empty.
  */
-export const readProfiles = Effect.fn("acquire.readProfiles")(function* (rootDir: string) {
+export const readProfiles = Effect.fnUntraced(function* (rootDir: string) {
   const read = yield* Effect.result(readOwnedRegular(profilesPath(rootDir)))
   if (read._tag === "Failure") {
     if (isNotExist(read.failure)) return new Profiles()
@@ -240,7 +240,7 @@ export const readProfiles = Effect.fn("acquire.readProfiles")(function* (rootDir
  * rest of that profile still works. Any other profile that fails is kept out of use, and naming it
  * is an error: see {@link Profiles.invalidError}. A missing file is empty.
  */
-export const loadProfiles = Effect.fn("acquire.loadProfiles")(function* (rootDir: string) {
+export const loadProfiles = Effect.fnUntraced(function* (rootDir: string) {
   const raw = yield* readProfiles(rootDir)
   const endpoint = yield* hfEndpointOrigin
   const out = new Profiles()
@@ -269,7 +269,7 @@ export const loadProfiles = Effect.fn("acquire.loadProfiles")(function* (rootDir
   return out
 })
 
-const saveProfiles = Effect.fn("acquire.saveProfiles")(function* (rootDir: string, ps: Profiles) {
+const saveProfiles = Effect.fnUntraced(function* (rootDir: string, ps: Profiles) {
   const dir = dirname(profilesPath(rootDir))
   yield* Effect.try({
     try: () => {
@@ -282,7 +282,7 @@ const saveProfiles = Effect.fn("acquire.saveProfiles")(function* (rootDir: strin
 })
 
 /** Adds or replaces a profile. */
-export const saveProfile = Effect.fn("acquire.saveProfile")(function* (rootDir: string, p: Profile) {
+export const saveProfile = Effect.fnUntraced(function* (rootDir: string, p: Profile) {
   const mine = yield* validate(p)
   const ps = yield* readProfiles(rootDir)
   const i = ps.profiles.findIndex((x) => x.id === mine.id)
@@ -292,7 +292,7 @@ export const saveProfile = Effect.fn("acquire.saveProfile")(function* (rootDir: 
 })
 
 /** Deletes a profile; false when it did not exist. */
-export const removeProfile = Effect.fn("acquire.removeProfile")(function* (rootDir: string, id: string) {
+export const removeProfile = Effect.fnUntraced(function* (rootDir: string, id: string) {
   const ps = yield* readProfiles(rootDir)
   const i = ps.profiles.findIndex((p) => p.id === id)
   if (i < 0) return false
@@ -305,7 +305,7 @@ export const removeProfile = Effect.fn("acquire.removeProfile")(function* (rootD
  * The origins the huggingface profile adds for the token, after its checks. What it names and can't
  * is logged as a warning (event acquire.profile-origin-ignored).
  */
-export const hfTokenOrigins = Effect.fn("acquire.hfTokenOrigins")(function* (rootDir: string) {
+export const hfTokenOrigins = Effect.fnUntraced(function* (rootDir: string) {
   if (rootDir === "") return []
   const loaded = yield* Effect.result(loadProfiles(rootDir))
   if (loaded._tag === "Failure") return []

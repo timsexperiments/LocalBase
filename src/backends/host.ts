@@ -131,7 +131,7 @@ const readFileDefault = (p: string): string | undefined => {
  * GPU, Vulkan when a loader and an ICD are installed. CPU is always present. nvidia-smi gets 3
  * seconds.
  */
-export const probeAccelerators = Effect.fn("backends.probeAccelerators")(function* (o: ProbeOptions = {}) {
+export const probeAccelerators = Effect.fnUntraced(function* (o: ProbeOptions = {}) {
   const run = o.run ?? runCommand(yield* spawner)
   const exists = o.exists ?? existsDefault
   const readDir = o.readDir ?? readDirDefault
@@ -210,7 +210,7 @@ export const newHost = (
  * /etc/machine-id), never the raw value, so a root copied to another machine starts in automatic
  * mode there. LOCALBASE_DEVICE_ID overrides it (tests, and machines without an id).
  */
-export const deviceId = Effect.fn("backends.deviceId")(function* (o: ProbeOptions = {}) {
+export const deviceId = Effect.fnUntraced(function* (o: ProbeOptions = {}) {
   const override = yield* valueOf(environment.deviceId)
   if (override !== "") return override
   const readFile = o.readFile ?? readFileDefault

@@ -79,7 +79,7 @@ export const emailPath = (rootDir: string): string => join(rootDir, "email-deliv
 export class InvalidEmailError extends Data.TaggedError("InvalidEmailError")<{ readonly message: string }> {}
 
 /** Reads email-delivery.json; undefined when not configured. */
-export const loadEmail = Effect.fn("auth.loadEmail")(function* (rootDir: string) {
+export const loadEmail = Effect.fnUntraced(function* (rootDir: string) {
   const text = yield* readConfigFile(emailPath(rootDir), "Unable to read email delivery configuration.")
   if (text === undefined) return undefined
   const c = parseEmail(text)
@@ -92,7 +92,7 @@ export const loadEmail = Effect.fn("auth.loadEmail")(function* (rootDir: string)
 })
 
 /** Writes email-delivery.json (0600). */
-export const saveEmail = Effect.fn("auth.saveEmail")(function* (rootDir: string, c: EmailConfig) {
+export const saveEmail = Effect.fnUntraced(function* (rootDir: string, c: EmailConfig) {
   const invalid = validateEmail(c)
   if (invalid !== undefined) return yield* new InvalidEmailError({ message: invalid })
   yield* writePrivate(emailPath(rootDir), emailValue(c))

@@ -23,7 +23,7 @@ import { type Db, exec, query, scanNullString, scanString, type Sql } from "./sq
 const localeLess = (a: string, b: string): number => compare(a, b)
 
 /** The stored policy, or undefined when none is configured. */
-export const loadPolicy = Effect.fn("auth.loadPolicy")(function* (sql: Sql) {
+export const loadPolicy = Effect.fnUntraced(function* (sql: Sql) {
   const settings = yield* query(sql, `SELECT default_role_id FROM auth_settings WHERE id = 'default'`)
   const setting = settings[0]
   if (setting === undefined) return undefined
@@ -113,13 +113,12 @@ const nameBindingIssuer = (sql: Sql, kind: string, roleId: string, value: string
       )
 
 /** Replaces the stored policy. Removing a role that a managed user holds is a policy-conflict. */
-export const applyPolicy = Effect.fn("auth.applyPolicy")(function* (db: Db, p: Policy) {
+export const applyPolicy = Effect.fnUntraced(function* (db: Db, p: Policy) {
   const invalid = normalizePolicy(p)
   if (invalid !== undefined) return yield* invalid
   const sql = db.sql
   yield* transaction(
     sql,
-    "auth.ApplyPolicy",
     Effect.gen(function* () {
       const ts = now()
       const existing = new Map<string, string>()
@@ -229,11 +228,10 @@ export const applyPolicy = Effect.fn("auth.applyPolicy")(function* (db: Db, p: P
 })
 
 /** Removes the policy; managed users block it. False when there was none. */
-export const clearPolicy = Effect.fn("auth.clearPolicy")(function* (db: Db) {
+export const clearPolicy = Effect.fnUntraced(function* (db: Db) {
   const sql = db.sql
   return yield* transaction(
     sql,
-    "auth.ClearPolicy",
     Effect.gen(function* () {
       if ((yield* query(sql, `SELECT id FROM auth_settings WHERE id = 'default'`)).length === 0) return false
       // Read as "nobody", every role and binding would go: a failed read stops it.

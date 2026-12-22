@@ -195,7 +195,7 @@ export class Auth extends Context.Service<
         return Effect.succeed({ kind: "host", id: "", name: "", permissions: PERMISSIONS })
       }
 
-      const require = Effect.fn("Auth.require")(function* (headers: HeaderMap, permission: Permission) {
+      const require = Effect.fnUntraced(function* (headers: HeaderMap, permission: Permission) {
         const principal = yield* config.auth.enabled ? resolve(headers) : noAuth(headers)
         yield* Effect.annotateCurrentSpan({
           "localbase.auth.kind": principal.kind

@@ -112,7 +112,7 @@ const closeQuietly = (db: Database) => {
  * mode is stored in the file, so this is the one place that sets it, whatever a file says when it
  * arrives.
  */
-const useWAL = Effect.fn("store.useWAL")(function* (sql: SqlClient.SqlClient) {
+const useWAL = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) {
   const rows = yield* sql
     .unsafe<{ journal_mode: string }>("PRAGMA journal_mode=WAL")
     .pipe(Effect.mapError(describe("could not set the database's journal mode: ")))
@@ -301,7 +301,7 @@ export class Store {
 export type OpenError = StoreError | InUseError | WALRefusedError
 
 /** Opens a read-only store, saying on notice when it reads a copy. */
-export const openReadOnlyWith = Effect.fn("store.openReadOnly")(function* (path: string, notice: Notice) {
+export const openReadOnlyWith = Effect.fnUntraced(function* (path: string, notice: Notice) {
   const refused = walBelongs(path)
   if (refused !== undefined) return yield* refused
   const { stage, read } = yield* readablePath(path, notice)
@@ -356,7 +356,7 @@ export const openReadOnlyQuiet = (path: string) => openReadOnlyWith(path, () => 
  * Opens (creating if needed) the database and applies pending migrations. A database LocalBase does
  * not know is refused before any statement changes it.
  */
-export const open = Effect.fn("store.open")(function* (path: string) {
+export const open = Effect.fnUntraced(function* (path: string) {
   makePrivate(path)
   const held = holdFile(path)
   const refused = walBelongs(path)
@@ -379,7 +379,7 @@ export const open = Effect.fn("store.open")(function* (path: string) {
         const { sql, lock } = yield* makeClientWithLock(db, false)
         yield* schemaVersion(sql)
         yield* useWAL(sql)
-        yield* transaction(sql, "store.migrate", migrate(sql)).pipe(
+        yield* transaction(sql, migrate(sql)).pipe(
           Effect.mapError((e) => (e instanceof StoreError ? e : describe("")(e)))
         )
         return new Store(sql, db, path, "", held, lock)

@@ -51,7 +51,7 @@ export const importedModelById = (sql: Sql, id: string) =>
   )
 
 /** Removes a definition and every device's choice for it; whether there was one. */
-export const deleteImportedModel = Effect.fn("store.deleteImportedModel")(function* (sql: Sql, id: string) {
+export const deleteImportedModel = Effect.fnUntraced(function* (sql: Sql, id: string) {
   const res = yield* sql`DELETE FROM imported_models WHERE id = ${id}`.raw
   yield* sql`DELETE FROM model_backend_selections WHERE model_id = ${id}`
   return changesOf(res) > 0

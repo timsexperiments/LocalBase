@@ -112,14 +112,14 @@ export const recentPictures = (u: UI, r: Req) =>
   })
 
 /** Refreshes the profile and picture input on a model change. */
-export const labVideoOptions = Effect.fn("web.labVideoOptions")(function* (u: UI, r: Req, w: Res) {
+export const labVideoOptions = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   yield* u.render(r, w, "lab", {
     VideoModel: videoModel(u, r.queryGet("model")),
     RecentPictures: yield* recentPictures(u, r)
   })
 })
 
-export const labVideo = Effect.fn("web.labVideo")(function* (u: UI, r: Req, w: Res) {
+export const labVideo = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   const form = yield* r.multipartForm()
   if (form === undefined) {
     return yield* labOutcome(u, r, w, { Error: "The picture is too large or could not be read." })
@@ -157,7 +157,7 @@ const decodeJob = (res: APIResult): VideoJobView | undefined => {
 
 const encodeBase64 = (b: Uint8Array): string => Buffer.from(b).toString("base64")
 
-const startVideo = Effect.fn("web.startVideo")(function* (
+const startVideo = Effect.fnUntraced(function* (
   u: UI,
   r: Req,
   w: Res,
@@ -202,7 +202,7 @@ const startVideo = Effect.fn("web.startVideo")(function* (
 })
 
 /** Makes a job's video again: same words, model and picture. */
-export const labVideoAgain = Effect.fn("web.labVideoAgain")(function* (u: UI, r: Req, w: Res) {
+export const labVideoAgain = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   const owner = ownerOf(u, r)
   const note = notesOf(u).get(owner, r.pathValue("id"))
   const q = note?.data.video
@@ -233,7 +233,7 @@ export const labVideoCancel = (u: UI, r: Req, w: Res) =>
   )
 
 /** Deletes a job and its file. One still running stops first. */
-export const labVideoRemove = Effect.fn("web.labVideoRemove")(function* (u: UI, r: Req, w: Res) {
+export const labVideoRemove = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   const id = r.pathValue("id")
   const owner = ownerOf(u, r)
   yield* u.call(r, "DELETE", "/v1/videos/" + encodeURIComponent(id), "", undefined)
@@ -243,7 +243,7 @@ export const labVideoRemove = Effect.fn("web.labVideoRemove")(function* (u: UI, 
 })
 
 /** Says how many of the person's video jobs and scripts are running, for other pages. */
-export const labActive = Effect.fn("web.labActive")(function* (u: UI, r: Req, w: Res) {
+export const labActive = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   const counts: Record<string, number> = { speech: 0, video: 0 }
   const items: Array<LabItemView> = Auth.can(u.caller(r), "inference:video") ? yield* videoItems(u, r) : []
   for (const it of [...items, ...speechItems(u, r)]) if (it.Active) counts[it.Tool] = (counts[it.Tool] ?? 0) + 1
@@ -257,7 +257,7 @@ export const labActive = Effect.fn("web.labActive")(function* (u: UI, r: Req, w:
  * store under this person and job, so the player's further range requests are served from memory; once
  * evicted, it is fetched again.
  */
-export const labVideoContent = Effect.fn("web.labVideoContent")(function* (u: UI, r: Req, w: Res) {
+export const labVideoContent = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   const owner = ownerOf(u, r)
   const key = "video:" + owner + ":" + r.pathValue("id")
   let kept = results(u).get(owner, key)
@@ -295,7 +295,7 @@ const videoRender = (u: UI, r: Req, w: Res, res: APIResult) => {
   return u.fragment(w, "lab", "lab-item", videoItem(u, job, notesOf(u).get(owner, job.ID)))
 }
 
-export const videoItems = Effect.fn("web.videoItems")(function* (u: UI, r: Req) {
+export const videoItems = Effect.fnUntraced(function* (u: UI, r: Req) {
   const owner = ownerOf(u, r)
   const out: Array<LabItemView> = []
   for (const id of notesOf(u).videos(owner)) {

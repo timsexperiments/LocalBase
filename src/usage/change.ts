@@ -24,11 +24,7 @@ export interface UsageSettings {
 }
 
 /** Clears usage or changes its settings, records who did, and returns the settings as they now are. */
-export const changeUsage = Effect.fn("usage.change")(function* (
-  usage: UsageSettings,
-  change: UsageChange,
-  actor: Actor
-) {
+export const changeUsage = Effect.fnUntraced(function* (usage: UsageSettings, change: UsageChange, actor: Actor) {
   const apply =
     change.action === "clear"
       ? usage.clear(change.before)

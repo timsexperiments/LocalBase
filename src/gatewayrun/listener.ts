@@ -35,7 +35,7 @@ export const connectionLimits = (
   })
 
 /** Serves the gateway behind the connection caps. Under --no-auth, only a loopback listener stays open. */
-export const openListener = Effect.fn("gateway.listen")(function* (
+export const openListener = Effect.fnUntraced(function* (
   server: Server,
   options: ServeOptions,
   address: { readonly host: string; readonly port: number },
@@ -61,11 +61,7 @@ export const firstRunLinkAllowed = (noAuth: boolean, browserEnabled: boolean, se
   !noAuth && !browserEnabled && serviceToken === ""
 
 /** The first-run sign-in link ("" when none could be shown). One that was issued is audited either way. */
-export const issueFirstRunLink = Effect.fn("gateway.firstRunLink")(function* (
-  store: Store,
-  root: Root,
-  address: string
-) {
+export const issueFirstRunLink = Effect.fnUntraced(function* (store: Store, root: Root, address: string) {
   const link = yield* Effect.result(firstRunLink(store, address))
   const linkId =
     link._tag === "Success"

@@ -265,7 +265,7 @@ const feedPeaks = (cat: Catalog | undefined, spec: Spec): ReadonlyArray<MemoryPe
  * Builds one model's metadata. A read it couldn't do comes back with the model, which leaves out only what
  * needed that read.
  */
-export const project = Effect.fn("meta.project")(function* (input: Input, spec: Spec) {
+export const project = Effect.fnUntraced(function* (input: Input, spec: Spec) {
   const dir = join(input.rootDir, "models", spec.kind)
   const { complete: installed } = yield* installation(spec, dir)
   const problems: Array<ReadError> = []

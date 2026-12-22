@@ -131,7 +131,7 @@ export class DarwinHost implements HostProvider {
 export const darwinHost = (topo: Topology, pinned: boolean) =>
   Effect.map(spawner, (sp) => new DarwinHost(topo, pinned, sp))
 
-const newDarwinHost = Effect.fn("memory.newDarwinHost")(function* (sp: Spawner) {
+const newDarwinHost = Effect.fnUntraced(function* (sp: Spawner) {
   const total = yield* sysctlInt(sp, "hw.memsize")
   const chosenGb = yield* valueOf(environment.gpuWorkingSetGb)
   const pinned = chosenGb !== undefined
@@ -143,7 +143,7 @@ const newDarwinHost = Effect.fn("memory.newDarwinHost")(function* (sp: Spawner) 
  * Resolution order: the environment override, this probe, then the heuristic. The program is asked
  * without the gateway's credentials.
  */
-export const probeGpuWorkingSet = Effect.fn("memory.probeGpuWorkingSet")(function* (h: HostProvider, binary: string) {
+export const probeGpuWorkingSet = Effect.fnUntraced(function* (h: HostProvider, binary: string) {
   if (!(h instanceof DarwinHost) || h.pinned) return undefined
   if (h.probed > 0) return h.probed // read once
   const out = yield* output(h.spawner, binary, ["--list-devices"], { env: cleanRecord(), combined: true })

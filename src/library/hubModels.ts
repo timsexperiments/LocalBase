@@ -65,7 +65,7 @@ export const removeFromCatalog = (rootDir: string, catalog: Catalog, config: Con
   })
 
 /** Adds a repository's model to this root's catalog, and installs it when asked to. */
-export const addModel = Effect.fn("library.addModel")(function* (
+export const addModel = Effect.fnUntraced(function* (
   models: ModelManagement,
   client: Client,
   request: { readonly repo: string; readonly selector: string; readonly modelId: string; readonly install: boolean },
@@ -80,11 +80,7 @@ export const addModel = Effect.fn("library.addModel")(function* (
 }, Effect.uninterruptible)
 
 /** Installs a model by the recipe the catalog feed publishes for it. */
-export const installRecipe = Effect.fn("library.installRecipe")(function* (
-  models: ModelManagement,
-  modelId: string,
-  actor: Actor
-) {
+export const installRecipe = Effect.fnUntraced(function* (models: ModelManagement, modelId: string, actor: Actor) {
   const catalog = models.opts.catalog
   const model = catalog.byId(modelId)
   if (model === undefined) {

@@ -862,24 +862,24 @@ export const capabilityHeaderFromValues = (values: Metadata): CapabilityHeader =
 
 // --- Effect API ------------------------------------------------------------------
 
-export const readHeader = Effect.fn("gguf.readHeader")(function* (path: string, keep: KeepKey) {
+export const readHeader = Effect.fnUntraced(function* (path: string, keep: KeepKey) {
   const r = readHeaderSync(path, keep)
   if (r instanceof GgufError) return yield* r
   return r
 })
 
-export const readTensorTable = Effect.fn("gguf.readTensorTable")(function* (path: string) {
+export const readTensorTable = Effect.fnUntraced(function* (path: string) {
   const r = readTensorTableSync(path)
   if (r instanceof GgufError) return yield* r
   return r
 })
 
 /** {@link readGeometrySync} as an Effect: undefined on any failure. */
-export const readGeometry = Effect.fn("gguf.readGeometry")(function* (path: string) {
+export const readGeometry = Effect.fnUntraced(function* (path: string) {
   return readGeometrySync(path)
 })
 
 /** {@link readCapabilityHeaderSync} as an Effect: undefined on any failure. */
-export const readCapabilityHeader = Effect.fn("gguf.readCapabilityHeader")(function* (path: string) {
+export const readCapabilityHeader = Effect.fnUntraced(function* (path: string) {
   return readCapabilityHeaderSync(path)
 })

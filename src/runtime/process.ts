@@ -376,7 +376,7 @@ const toRecord = (env: ReadonlyArray<string>): Record<string, string> => {
  * per line, under the runtime's name. The process lives until it exits or is stopped, whatever
  * scope the caller is in.
  */
-export const startProcess = Effect.fn("runtime.startProcess")(function* (
+export const startProcess = Effect.fnUntraced(function* (
   name: string,
   bin: string,
   args: ReadonlyArray<string>,

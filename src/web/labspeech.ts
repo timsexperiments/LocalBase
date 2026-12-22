@@ -289,7 +289,7 @@ export const labSpeechAgain = (u: UI, r: Req, w: Res) => {
   return startSpeech(u, r, w, note.prompt, note.speech.Model, note.speech.Voice)
 }
 
-const startSpeech = Effect.fn("web.startSpeech")(function* (
+const startSpeech = Effect.fnUntraced(function* (
   u: UI,
   r: Req,
   w: Res,
@@ -347,7 +347,7 @@ const startSpeech = Effect.fn("web.startSpeech")(function* (
 })
 
 /** Makes the parts one at a time and joins what it got. */
-const runSpeech = Effect.fn("web.runSpeech")(function* (u: UI, p: Principal, job: SpeechJob) {
+const runSpeech = Effect.fnUntraced(function* (u: UI, p: Principal, job: SpeechJob) {
   const call = u.d.call
   if (call === undefined) return
   const deadline = yield* Effect.forkDetach(
@@ -531,7 +531,7 @@ export interface LabVoice {
 }
 
 /** The voices a speech model accepts: its own, then custom voices for models that clone. */
-const labVoices = Effect.fn("web.labVoices")(function* (u: UI, modelID: string) {
+const labVoices = Effect.fnUntraced(function* (u: UI, modelID: string) {
   const s = u.d.catalog?.byId(modelID)
   const rt = s?.ttsRuntime
   if (rt === undefined) return [] as Array<LabVoice>
@@ -558,7 +558,7 @@ const labVoices = Effect.fn("web.labVoices")(function* (u: UI, modelID: string) 
 })
 
 /** Lists a person's own voices first and checks one: the one asked for, else the model's first. */
-export const voiceChoices = Effect.fn("web.voiceChoices")(function* (u: UI, model: string, checked: string) {
+export const voiceChoices = Effect.fnUntraced(function* (u: UI, model: string, checked: string) {
   const list = (yield* labVoices(u, model))
     .map((v, i) => [v, i] as const)
     .sort(([a, i], [b, j]) => (a.Mine === b.Mine ? i - j : a.Mine ? -1 : 1))
@@ -593,7 +593,7 @@ const voiceLabel = (nameIn: string): string => {
 }
 
 /** Speaks a short sentence in a voice, once per model and voice. */
-export const labVoicePreview = Effect.fn("web.labVoicePreview")(function* (u: UI, r: Req, w: Res) {
+export const labVoicePreview = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   // A preview can load a model, which can move another out of memory, so a page elsewhere can't
   // ask for one, not even under the same domain.
   const site = r.header("Sec-Fetch-Site")

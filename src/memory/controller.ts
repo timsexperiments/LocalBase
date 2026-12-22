@@ -202,7 +202,7 @@ export class Controller {
       }
       self.reservations.set(id, entry)
       return new Reservation(self, id, entry)
-    }).pipe(Effect.withSpan("memory.reserve"))
+    })
   }
 
   /** The resident runtimes' footprints, by id, for those `which` selects (unified hosts only). */
@@ -235,7 +235,7 @@ export class Controller {
       const snap = yield* self.host.snapshot
       const err = self.evaluate(d, snap, rel, measured, seen)
       if (err !== undefined) return yield* err
-    }).pipe(Effect.withSpan("memory.checkAdmission"))
+    })
   }
 
   /** The reservations as evaluate counts them. seen is the epoch of the sample they are judged against. */

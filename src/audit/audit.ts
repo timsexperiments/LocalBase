@@ -165,7 +165,7 @@ export class Log {
    * command, but it does say so. Attributes are ids only.
    */
   record(message: string, ...attrs: ReadonlyArray<Attr>): Effect.Effect<void> {
-    return Effect.sync(() => this.recordSync(message, attrs)).pipe(Effect.withSpan("audit.record"))
+    return Effect.sync(() => this.recordSync(message, attrs))
   }
 
   private write(e: Event): Effect.Effect<void> {
@@ -356,7 +356,7 @@ export class Log {
         yield* self.keyChange("delete", key, ["purpose", purpose])
       })
       return { key, raw, end }
-    }).pipe(Effect.withSpan("audit.temporaryKey"))
+    })
   }
 }
 

@@ -358,7 +358,7 @@ export class Guard {
 }
 
 /** Reads the current state. cfg is the browser access configuration, or undefined. */
-export const loadGuard = Effect.fn("auth.loadGuard")(function* (db: Db, cfg: BrowserAccess | undefined) {
+export const loadGuard = Effect.fnUntraced(function* (db: Db, cfg: BrowserAccess | undefined) {
   const policy = yield* loadPolicy(db.sql)
   const g = new Guard(policy, [], cfg?.permissions ?? [], issuersOf(cfg))
   for (const k of yield* listAPIKeys(db.sql)) {

@@ -152,7 +152,7 @@ export const hostAPI = (o: Options): Effect.Effect<Response> =>
 const CONTROL = /[\u0000-\u001f\u007f-\u009f]/
 
 /** Sets the owner's name for this computer; an empty one goes back to the machine's own. */
-export const setComputerName = Effect.fn("admin.setComputerName")(function* (o: Options, given: string) {
+export const setComputerName = Effect.fnUntraced(function* (o: Options, given: string) {
   const name = trimWhitespace(given)
   if ([...name].length > 64 || CONTROL.test(name)) {
     return yield* ApiError.badRequest("A computer name is at most 64 characters, with no control characters.")

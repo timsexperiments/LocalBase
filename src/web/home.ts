@@ -11,7 +11,7 @@ import { type Req, type Res, redirect } from "./http.ts"
 import { hasChatModel } from "./models.ts"
 
 /** The first-run hello for someone who can act on it, else Chat. */
-export const home = Effect.fn("web.home")(function* (u: UI, r: Req, w: Res) {
+export const home = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   const p = yield* u.principal(r)
   if (r.queryGet("signin") === "failed" && !Auth.authenticated(p)) {
     u.renderLocalSignIn(w, 200, { Mode: "failed" })
@@ -28,7 +28,7 @@ export const home = Effect.fn("web.home")(function* (u: UI, r: Req, w: Res) {
   redirect(w, "/app/chat", 302)
 })
 
-export const notFound = Effect.fn("web.notFound")(function* (u: UI, r: Req, w: Res) {
+export const notFound = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   const p = yield* u.principal(r)
   if (Auth.authenticated(p) && p.permissions.length === 0) {
     yield* u.noAccess(r, w, p)
@@ -39,7 +39,7 @@ export const notFound = Effect.fn("web.notFound")(function* (u: UI, r: Req, w: R
 })
 
 /** The strip's refresh: 204 when nothing a person can see has changed. */
-export const stripFragment = Effect.fn("web.stripFragment")(function* (u: UI, r: Req, w: Res) {
+export const stripFragment = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   const strip = (yield* u.memoryStrip(r)) ?? u.memory(EMPTY_HOST)
   if (r.header("X-Strip-Key") === strip.Key) {
     w.headers.set("Cache-Control", "no-store")

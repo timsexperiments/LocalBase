@@ -268,7 +268,7 @@ const failed = (cause: unknown) => new StoreError({ message: sqliteMessage(cause
  * other damage is left to the reads that meet it, so a damaged root can still be backed up and restored.
  * It only reads.
  */
-export const schemaVersion = Effect.fn("store.schemaVersion")(function* (sql: Sql) {
+export const schemaVersion = Effect.fnUntraced(function* (sql: Sql) {
   const tables = yield* sql<{ name: string; sql: string | null }>`SELECT name, sql FROM sqlite_master`.pipe(
     Effect.mapError(failed)
   )
@@ -290,7 +290,7 @@ export const schemaVersion = Effect.fn("store.schemaVersion")(function* (sql: Sq
 })
 
 /** Applies the pending migrations. Run it inside a write transaction. */
-export const migrate = Effect.fn("store.migrate")(function* (sql: Sql) {
+export const migrate = Effect.fnUntraced(function* (sql: Sql) {
   const version = yield* schemaVersion(sql)
   if (version === SCHEMA_VERSION) return
   for (const statement of MIGRATIONS.slice(version).flat()) {
@@ -352,7 +352,7 @@ const expectedDefinitions = (): ReadonlyMap<string, Definition> => {
  * How a database differs from the current schema, empty when it does not. It compares the statements
  * SQLite keeps and runs none of them, so it is safe on a database someone else made.
  */
-export const schemaDifferences = Effect.fn("store.schemaDifferences")(function* (sql: Sql) {
+export const schemaDifferences = Effect.fnUntraced(function* (sql: Sql) {
   const actual = byKey(yield* sql.unsafe<Definition>(DEFINITIONS))
   const expected = expectedDefinitions()
   const differences: Array<string> = []

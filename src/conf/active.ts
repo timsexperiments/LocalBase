@@ -25,7 +25,7 @@ export interface RunningConfig {
  * hands what was saved to `publish`. Reading under the lease keeps one writer from undoing another's
  * change. `unsaved` is what to start from on a root with no configuration yet.
  */
-export const updateConfig = Effect.fn("conf.update")(function* <E>(
+export const updateConfig = Effect.fnUntraced(function* <E>(
   rootDir: string,
   sql: SqlClient.SqlClient,
   change: (saved: Config) => Result.Result<void, E>,
@@ -55,7 +55,7 @@ export const updateConfig = Effect.fn("conf.update")(function* <E>(
  * Makes a model the active one of its kind. Only that value and the saved token reach the running
  * configuration: its overrides are not saved, and nothing else is replaced under it.
  */
-export const recordActive = Effect.fn("conf.recordActive")(function* (
+export const recordActive = Effect.fnUntraced(function* (
   rootDir: string,
   sql: SqlClient.SqlClient,
   running: RunningConfig,
@@ -85,7 +85,7 @@ export const recordActive = Effect.fn("conf.recordActive")(function* (
  * Writes a checked configuration and makes its model directories. Marking also records a pending restart
  * when the listener or memory policy changed, and writes `settings` in the same transaction.
  */
-export const writeConfig = Effect.fn("conf.write")(function* (
+export const writeConfig = Effect.fnUntraced(function* (
   root: Root,
   store: Store,
   config: Config,

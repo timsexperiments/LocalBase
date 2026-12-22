@@ -19,7 +19,7 @@ import { type CatalogRow, catalogRows, freeDisk, installedBytes } from "./models
 const ask = (u: UI, r: Req, path: string) =>
   u.api(r, "GET", path, undefined, record).pipe(Effect.orElseSucceed(() => undefined))
 
-export const welcome = Effect.fn("web.welcome")(function* (u: UI, r: Req, w: Res) {
+export const welcome = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   const p = u.caller(r)
   yield* u.render(r, w, "welcome", {
     Step: "hello",
@@ -41,13 +41,13 @@ export interface WelcomeChoice extends CatalogRow {
   Pick: boolean
 }
 
-export const welcomeChoices = Effect.fn("web.welcomeChoices")(function* (u: UI, r: Req) {
+export const welcomeChoices = Effect.fnUntraced(function* (u: UI, r: Req) {
   const { rows } = yield* catalogRows(u, "chat")
   return chooseFrom(yield* withForecast(u, r, rows), freeDisk(u.rootDir))
 })
 
 /** Asks the gateway whether each model that isn't installed would fit right now. */
-export const withForecast = Effect.fn("web.withForecast")(function* (u: UI, r: Req, rows: Array<CatalogRow>) {
+export const withForecast = Effect.fnUntraced(function* (u: UI, r: Req, rows: Array<CatalogRow>) {
   for (const row of rows) {
     if (row.Installed) continue
     const a = yield* ask(u, r, `/_localbase/models/${encodeURIComponent(row.ID)}/admission?assumeInstalled=1`)
@@ -111,7 +111,7 @@ export const chooseFrom = (rows: ReadonlyArray<CatalogRow>, disk: number): Array
   return out
 }
 
-export const welcomeChoose = Effect.fn("web.welcomeChoose")(function* (u: UI, r: Req, w: Res) {
+export const welcomeChoose = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   const id = yield* downloading(u, r)
   if (id !== "") {
     redirect(w, "/app/welcome/getting?model=" + encodeURIComponent(id), 302)
@@ -121,7 +121,7 @@ export const welcomeChoose = Effect.fn("web.welcomeChoose")(function* (u: UI, r:
 })
 
 /** The model being installed right now, or "". */
-export const downloading = Effect.fn("web.downloading")(function* (u: UI, r: Req) {
+export const downloading = Effect.fnUntraced(function* (u: UI, r: Req) {
   const answer = yield* ask(u, r, "/_localbase/model-management")
   const running = records(answer?.models).find((m) => {
     const op = record(m.operation)
@@ -131,13 +131,7 @@ export const downloading = Effect.fn("web.downloading")(function* (u: UI, r: Req
 })
 
 /** Draws choose, asking first about a model that may not fit. */
-const renderChooseAsking = Effect.fn("web.renderChooseAsking")(function* (
-  u: UI,
-  r: Req,
-  w: Res,
-  failure: string,
-  ask: string
-) {
+const renderChooseAsking = Effect.fnUntraced(function* (u: UI, r: Req, w: Res, failure: string, ask: string) {
   const choices = yield* welcomeChoices(u, r)
   if (ask !== "") for (const c of choices) c.Pick = c.ID === ask
   const picked = choices.findIndex((c) => c.Pick)
@@ -158,7 +152,7 @@ const renderChooseAsking = Effect.fn("web.renderChooseAsking")(function* (
 })
 
 /** Starts the download of the chosen model. */
-export const welcomeGet = Effect.fn("web.welcomeGet")(function* (u: UI, r: Req, w: Res) {
+export const welcomeGet = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   const id = r.postFormValue("modelId")
   const s = u.d.catalog?.byId(id)
   if (s !== undefined && installedBytes(u, s) > 0) {
@@ -197,7 +191,7 @@ const ownerOf = (u: UI, r: Req): string => {
 export const chose = (u: UI, r: Req, id: string) => chosenOf(u).set(ownerOf(u, r), id)
 
 /** Finishes id from a GET only if this person started it here. */
-const finishChosen = Effect.fn("web.finishChosen")(function* (u: UI, r: Req, id: string) {
+const finishChosen = Effect.fnUntraced(function* (u: UI, r: Req, id: string) {
   const chosen = chosenOf(u)
   const owner = ownerOf(u, r)
   if (chosen.get(owner) !== id) return "/app/models"
@@ -283,7 +277,7 @@ export const installWords = (detail: string): string => {
   return "Working on it."
 }
 
-const readInstall = Effect.fn("web.readInstall")(function* (u: UI, r: Req, id: string) {
+const readInstall = Effect.fnUntraced(function* (u: UI, r: Req, id: string) {
   const v: WelcomeInstall = {
     ID: id,
     Name: id,
@@ -329,7 +323,7 @@ const readInstall = Effect.fn("web.readInstall")(function* (u: UI, r: Req, id: s
 })
 
 /** Makes the finished model the one new chats use, and says where to go. */
-const finishInstall = Effect.fn("web.finishInstall")(function* (u: UI, r: Req, id: string) {
+const finishInstall = Effect.fnUntraced(function* (u: UI, r: Req, id: string) {
   const send = (action: string) => u.api(r, "POST", "/_localbase/model-management", { modelId: id, action })
   // A model that isn't enabled yet can't be activated.
   return yield* send("activate").pipe(
@@ -338,7 +332,7 @@ const finishInstall = Effect.fn("web.finishInstall")(function* (u: UI, r: Req, i
   )
 })
 
-export const welcomeGetting = Effect.fn("web.welcomeGetting")(function* (u: UI, r: Req, w: Res) {
+export const welcomeGetting = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   const id = r.queryGet("model")
   const { v, msg } = yield* readInstall(u, r, id)
   if (msg === "" && v.Installed) {
@@ -348,7 +342,7 @@ export const welcomeGetting = Effect.fn("web.welcomeGetting")(function* (u: UI, 
   yield* u.render(r, w, "welcome", { Step: "getting", Install: v, Failure: msg, Host: yield* nameOfHost(u, r) })
 })
 
-export const welcomeProgress = Effect.fn("web.welcomeProgress")(function* (u: UI, r: Req, w: Res) {
+export const welcomeProgress = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   const id = r.queryGet("model")
   const { v, msg } = yield* readInstall(u, r, id)
   if (msg === "" && v.Installed) {

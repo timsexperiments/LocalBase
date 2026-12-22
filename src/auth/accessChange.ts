@@ -69,7 +69,7 @@ const unavailable = () => new Unavailable({ service: SERVICE })
 const policyValue = (p: Policy): unknown => JSON.parse(policyJSON(p))
 
 /** The access settings, policy, people and who has signed in. */
-export const readAccess = Effect.fn("admin.readAccess")(function* (ctx: AdminContext) {
+export const readAccess = Effect.fnUntraced(function* (ctx: AdminContext) {
   const { store, rootDir } = ctx
   const { cfg, policy, users, email, who } = yield* Effect.all({
     cfg: loadAccess(rootDir),
@@ -341,7 +341,7 @@ const dispatch = (change: Change) => {
 }
 
 /** What a policy would give an identity, without changing anything. */
-export const testAccessPolicy = Effect.fn("admin.testAccessPolicy")(function* (ctx: AdminContext, identity: Identity) {
+export const testAccessPolicy = Effect.fnUntraced(function* (ctx: AdminContext, identity: Identity) {
   const current = yield* loadAccess(ctx.rootDir).pipe(orUnavailable(SERVICE))
   const { decision, policyConfigured } = yield* testPolicy(ctx.store, current, identity).pipe(
     Effect.mapError((e) => (e instanceof ProviderNotConfiguredError ? accessRefusal(e) : unavailable()))
@@ -349,18 +349,14 @@ export const testAccessPolicy = Effect.fn("admin.testAccessPolicy")(function* (c
   return done({ matchedRoles: decision.matchedRoles, permissions: decision.permissions, policyConfigured })
 })
 
-export const testEmailDelivery = Effect.fn("admin.testEmailDelivery")(function* (ctx: AdminContext, to: string) {
+export const testEmailDelivery = Effect.fnUntraced(function* (ctx: AdminContext, to: string) {
   const email = yield* requireEmail(ctx.rootDir).pipe(Effect.mapError(accessRefusal))
   yield* sendTestEmail(email, to).pipe(Effect.mapError(() => refused(502, "email_delivery_failed")))
   return done({ emailDelivered: true, to })
 })
 
 /** Makes one change for p, under the root's lease and the admin lock. */
-export const changeAccess = Effect.fn("admin.changeAccess")(function* (
-  ctx: AdminContext,
-  p: Principal,
-  req: AccessRequest
-) {
+export const changeAccess = Effect.fnUntraced(function* (ctx: AdminContext, p: Principal, req: AccessRequest) {
   const name = req.action === "invite-user" ? "invite browser user" : "update browser access"
   const locked = ctx.lock.withPermits(1)(
     Effect.gen(function* () {

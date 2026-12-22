@@ -41,10 +41,10 @@ export const hostIsLoopback = (host: string, lookup: Lookup = systemLookup): Eff
       const parsed = parseIP(a)
       return parsed !== undefined && isLoopback(parsed)
     })
-  }).pipe(Effect.withSpan("netguard.hostIsLoopback"))
+  })
 
 /** Refuses a --no-auth gateway that would bind beyond loopback. */
-export const noAuthHost = Effect.fn("netguard.noAuthHost")(function* (host: string, lookup?: Lookup) {
+export const noAuthHost = Effect.fnUntraced(function* (host: string, lookup?: Lookup) {
   if (yield* hostIsLoopback(host, lookup)) return
   return yield* new NoAuthRefusal({
     message: `Refusing --no-auth: the gateway would bind ${quoted(host)}, which is not a loopback address, and without authentication anyone who can reach it gets full access. Bind loopback (--host 127.0.0.1), or remove --no-auth and use an API key.`

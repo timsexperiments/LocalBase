@@ -137,7 +137,7 @@ const backendView = (u: UI, modelID: string, s: Selection): BackendView => {
 
 // ---- model settings: backend
 
-export const backendPanel = Effect.fn("web.backendPanel")(function* (u: UI, r: Req, w: Res) {
+export const backendPanel = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   const id = r.pathValue("id")
   if (r.header("HX-Request") !== "true") {
     redirect(w, "/app/models/m/" + encodeURIComponent(id), 303)
@@ -228,7 +228,7 @@ const profileNames = (u: UI) =>
     Result.isFailure(res) || res.success.profiles.length === 0 ? undefined : res.success.profiles.map((p) => p.id)
   )
 
-export const importPage = Effect.fn("web.importPage")(function* (u: UI, r: Req, w: Res) {
+export const importPage = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   yield* u.render(r, w, "import", { Tasks: TASKS, Profiles: yield* profileNames(u), Form: EMPTY_FORM })
 })
 
@@ -270,7 +270,7 @@ const planView = (p: Plan) => ({
   Choices: p.choices
 })
 
-export const importResolve = Effect.fn("web.importResolve")(function* (u: UI, r: Req, w: Res) {
+export const importResolve = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   const f = readImportForm(r)
   const data: Data = { Form: f, Tasks: TASKS }
   if (f.Source === "") {
@@ -298,7 +298,7 @@ export const importResolve = Effect.fn("web.importResolve")(function* (u: UI, r:
   yield* u.render(r, w, "import", data, "import-plan")
 })
 
-export const importStart = Effect.fn("web.importStart")(function* (u: UI, r: Req, w: Res) {
+export const importStart = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   const token = r.formValue("token")
   const remembered = recall(u, token)
   if (remembered === undefined) {
@@ -334,7 +334,7 @@ const importRefused = (l: Library, actor: Actor, action: string, job: string, e:
 export const importJob = (u: UI, r: Req, w: Res) => renderImportJob(u, r, w, r.pathValue("job"))
 
 /** Stops an import and shows its job again; the page keeps polling until it has stopped. */
-export const importCancel = Effect.fn("web.importCancel")(function* (u: UI, r: Req, w: Res) {
+export const importCancel = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   const id = r.postFormValue("job")
   const l = u.d.library
   if (l === undefined) {
@@ -421,7 +421,7 @@ const jobView = (j: Job | undefined) =>
         Model: j.model === undefined ? undefined : modelView(j.model)
       }
 
-const renderImportJob = Effect.fn("web.renderImportJob")(function* (u: UI, r: Req, w: Res, id: string) {
+const renderImportJob = Effect.fnUntraced(function* (u: UI, r: Req, w: Res, id: string) {
   const job = u.d.library?.job(id)
   if (job === undefined) {
     notFound(w)
@@ -450,7 +450,7 @@ const actorOf = (u: UI, r: Req): Effect.Effect<Actor> =>
     return { kind: "environment", id: "" }
   })
 
-export const backendsPage = Effect.fn("web.backendsPage")(function* (u: UI, r: Req, w: Res) {
+export const backendsPage = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   const l = u.d.library
   if (l === undefined) {
     notFound(w)
