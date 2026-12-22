@@ -102,10 +102,11 @@ export interface RuntimeInput {
 export const makeRuntimes = Effect.fnUntraced(function* (input: RuntimeInput) {
   const { options, settings, root, store, catalog, config } = input
   const host = yield* makeHostProvider
+  const bypassMemoryCheck = options.bypassMemoryCheck === true
   const memory = yield* Controller.make(
     host,
     { percent: config.systemReserve.percent, minimumGB: config.systemReserve.minimumGb },
-    options.bypassMemoryCheck === true
+    bypassMemoryCheck
   )
   const memoryGB = Math.floor(host.topology().systemCapacity / GIB + 0.5)
   const probeGPU = gpuProbe(host, root.runtimesDir)
@@ -128,7 +129,7 @@ export const makeRuntimes = Effect.fnUntraced(function* (input: RuntimeInput) {
   const selectionKey = (modelId: string) => library.selectionKey(modelId)
   const recovery = new IdleRecovery(memory)
   const placement = yield* hostPlacement({ store, deviceId: library.deviceId, memory })
-  const gpuPool = yield* GPUPool.make(RESERVE_BYTES)
+  const gpuPool = yield* GPUPool.make(RESERVE_BYTES, bypassMemoryCheck)
 
   let manager: LLM | undefined
   // A switch to another configured model makes it the active one.

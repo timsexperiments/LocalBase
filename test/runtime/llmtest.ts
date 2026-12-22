@@ -39,11 +39,11 @@ export class StepHost implements HostProvider {
 }
 
 /** A controller over host whose processes are never measured. */
-export const controller = (host: HostProvider, nvidia = false): Controller =>
+export const controller = (host: HostProvider, nvidia = false, bypass = false): Controller =>
   new Controller({
     host,
     system: { percent: 15, minimumGB: 8 },
-    bypass: false,
+    bypass,
     sampler: () => Effect.succeed(undefined),
     nvidia: () => nvidia
   })

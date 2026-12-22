@@ -75,7 +75,7 @@ export const serveCommand = (): Cmd => ({
       "Enable API key authentication (--no-auth disables it: local development only, on loopback, never tunneled)"
     ),
     opt("auth-mode", "<bearer|x-api-key|either>", "Authentication header mode"),
-    flag("bypass-memory-check", "Start despite model memory warnings"),
+    flag("bypass-memory-check", "Load models that don't fit in system or GPU memory too"),
     opt("log-level", "<debug|info|warn|error>", "Minimum event severity (default info)")
   ],
   run: serve

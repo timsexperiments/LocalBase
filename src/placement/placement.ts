@@ -61,6 +61,8 @@ export interface Device {
   readonly cpuMoe?: boolean
   /** The backend can offload layers (-ngl). */
   readonly gpuLayers?: boolean
+  /** Places a model that doesn't fit too (`--bypass-memory-check`). */
+  readonly ignoreMemory?: boolean
 }
 
 /** The stored choice. */
@@ -425,8 +427,8 @@ export const resolve = (m: Model, kv: number, d: Device, r: Request): Plan | Pla
   let sp: Split
   if (mode === AUTO && d.platform !== CPU_ONLY && !s.unknownType) {
     const found = autoSplit(s, m, kv, d, total)
-    if (found === undefined) return doesNotFit(evaluate(s, m, kv, 0, total), d)
-    sp = found
+    sp = found ?? evaluate(s, m, kv, 0, total)
+    if (found === undefined && d.ignoreMemory !== true) return doesNotFit(sp, d)
   } else if (mode === AUTO && d.platform !== CPU_ONLY) {
     // Sizes unknown: keep the full-GPU launch and let admission decide.
     sp = evaluate(s, m, kv, 0, total)
@@ -434,7 +436,7 @@ export const resolve = (m: Model, kv: number, d: Device, r: Request): Plan | Pla
   } else {
     const onCpu = mode === CPU || d.platform === CPU_ONLY
     sp = onCpu ? evaluate(s, m, kv, 0, 0) : evaluate(s, m, kv, mode === GPU ? 0 : nMoE, mode === GPU ? total : layers)
-    if (!fits(sp, d)) return doesNotFit(sp, d)
+    if (d.ignoreMemory !== true && !fits(sp, d)) return doesNotFit(sp, d)
   }
   p.gpuLayers = sp.gpuLayers
   p.cpuMoeLayers = sp.nMoE

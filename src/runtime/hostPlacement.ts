@@ -56,7 +56,8 @@ export const hostPlacement = (
             cpuMoe: true,
             hostAvailable: 2 ** 62
           }
-          if (o.memory !== undefined) {
+          if (o.memory?.bypass === true) d.ignoreMemory = true
+          else if (o.memory !== undefined) {
             const room = yield* o.memory.headroom(["llm"])
             if (room >= 0) {
               d.hostAvailable = room

@@ -51,6 +51,17 @@ test.each([
   expect(refusalOf(m, kv, device, { mode: GPU }).code).toBe("placement_does_not_fit")
 })
 
+test("a device whose memory check is bypassed is refused only what it can't do", () => {
+  const { model: m } = gptoss()
+  const device = { ...gpu(GIB), ignoreMemory: true }
+  expect(planOf(m, KV, device, { mode: GPU })).toMatchObject({ gpuLayers: m.layers + 1 })
+  expect(planOf(m, KV, { ...device, hostAvailable: 0, gpuLayers: false }, { mode: AUTO }).gpuLayers).toBe(m.layers + 1)
+  expect(refusalOf(m, KV, { ...device, gpuCount: 2 }, { mode: GPU }).code).toBe("placement_unsupported")
+  expect(refusalOf(m, KV, { ...device, cpuMoe: false }, { mode: CUSTOM, cpuMoeLayers: 1 }).code).toBe(
+    "placement_unsupported"
+  )
+})
+
 test("a chosen number of layers keeps exactly their experts on the CPU", () => {
   const { model: m } = gptoss()
   const all = experts(m.tensors)
