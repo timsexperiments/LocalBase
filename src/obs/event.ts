@@ -174,6 +174,15 @@ const PATH_START =
 const quotedPathRe = new RegExp(`(["'\`])${PATH_START}[^"'\`\\n]*\\1`, "g")
 /** Goes on past a space only when a separator follows, so the words after a path are kept. */
 const barePathRe = new RegExp(`(?<![\\w.:/\\\\-])${PATH_START}(?:[^\\s"'\`()<>,;]| (?=[^\\s"'\`/\\\\]+[/\\\\]))*`, "g")
+const urlPathRe = /(\bhttps?:\/\/[^\s/"'`<>?#]+)[/?#][^\s"'`<>]*/gi
+const FILE_EXTENSION =
+  "(?:gguf|ggml|safetensors|ckpt|pth?|bin|onnx|npz|zip|json|txt|pdf|wav|mp3|m4a|flac|ogg|opus|webm|mp4|mov|avi|png|jpe?g|webp|gif)"
+const quotedFileRe = new RegExp(`(["'\`])[^"'\`\\n]*\\.${FILE_EXTENSION}\\1`, "gi")
+/** A route such as /openapi.json is one segment, so it is kept. */
+const bareFileRe = new RegExp(
+  `(?<![^\\s"'\`()<>,;:])(?!/[^/\\s]+(?!\\S))[^\\s"'\`()<>,;:]+\\.${FILE_EXTENSION}\\b`,
+  "gi"
+)
 const addressRe = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/g
 
 /** Text for anything that leaves this computer: no home directory and no email address. */
@@ -182,7 +191,13 @@ export const withoutIdentity = (s: string): string =>
 
 /** {@link withoutIdentity} for text sent with nobody reading it first: no file's name or path either. */
 export const withoutPaths = (s: string): string =>
-  s.replace(quotedPathRe, "$1<path>$1").replace(barePathRe, "<path>").replace(addressRe, "<address>")
+  s
+    .replace(urlPathRe, "$1/<path>")
+    .replace(quotedPathRe, "$1<path>$1")
+    .replace(barePathRe, "<path>")
+    .replace(quotedFileRe, "$1<file>$1")
+    .replace(bareFileRe, "<file>")
+    .replace(addressRe, "<address>")
 
 /** Removes what {@link boundedText} removes before it looks for anything to redact. */
 export const stripAnsi = (s: string): string => s.replace(ansiRe, "")

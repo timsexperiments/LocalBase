@@ -114,6 +114,7 @@ interface Run {
 
 /** Installs every artifact of s into dir and returns the primary path. */
 export const model = Effect.fn("install.model")(function* (s: SpecFields, dir: string, o: Options = {}) {
+  yield* Effect.annotateCurrentSpan({ "localbase.model.id": s.modelId })
   let deadlinePassed = false
   const install = withModelLock(
     join(dir, s.modelId),

@@ -55,7 +55,7 @@ export class HashMismatchError extends Data.TaggedError("HashMismatchError")<{
   readonly trust: string
 }> {
   override get message() {
-    return `${this.file} does not match its ${this.trust} checksum (expected ${this.expected}, got ${this.actual}); it was not published`
+    return `${quoted(this.file)} does not match its ${this.trust} checksum (expected ${this.expected}, got ${this.actual}); it was not published`
   }
 }
 
@@ -176,7 +176,7 @@ const stagedArtifact = Effect.fnUntraced(function* (
   const size = yield* sys(final, () => fs.statSync(final).size)
   if (f.sizeBytes > 0 && size !== f.sizeBytes) {
     removeQuietly(final)
-    return yield* fail(`${f.filename} is ${size} bytes, expected ${f.sizeBytes}; it was not published`)
+    return yield* fail(`${quoted(f.filename)} is ${size} bytes, expected ${f.sizeBytes}; it was not published`)
   }
   yield* progress(progressOf({ phase: "verify", file: f.filename, done: size, total: size }))
   const sum = yield* sha256File(final)
@@ -203,7 +203,7 @@ const inspectStaged = Effect.fnUntraced(function* (arts: ReadonlyArray<Artifact>
     const found = inspectFileSync(join(staging, a.filename))
     if (found.refused) {
       removeQuietly(join(staging, a.filename))
-      return yield* fail(`${a.filename} was not published: ${found.problem}`)
+      return yield* fail(`${quoted(a.filename)} was not published: ${found.problem}`)
     }
     if (found.role === ROLE_PROJECTOR) out.push({ ...a, role: ROLE_PROJECTOR })
     else out.push(a.role === ROLE_PROJECTOR ? { ...a, role: ROLE_COMPANION } : a)
@@ -222,11 +222,12 @@ const inspectStaged = Effect.fnUntraced(function* (arts: ReadonlyArray<Artifact>
  * Downloads (or copies) the plan's files into staging, checks sizes and checksums, and inspects the
  * result. Nothing is a model until {@link Fetched.publish}.
  */
-export const fetchPlan = Effect.fn("acquire.fetch")(function* (
+export const fetchPlan = Effect.fn("import.fetch")(function* (
   rootDir: string,
   p: Plan,
   progress: ReportProgress = () => Effect.void
 ) {
+  yield* Effect.annotateCurrentSpan({ "localbase.model.id": p.id })
   if (p.files.length === 0) return yield* fail(`choose which file to import (${p.choices.join(", ")})`)
   if (p.task === "") {
     return yield* fail(`the source does not say what the model does; choose a task (${TASKS.join(", ")})`)
@@ -263,7 +264,7 @@ export const fetchPlan = Effect.fn("acquire.fetch")(function* (
 })
 
 /** Fetches and publishes in one step. */
-export const importPlan = Effect.fn("acquire.import")(function* (
+export const importPlan = Effect.fnUntraced(function* (
   rootDir: string,
   p: Plan,
   progress: ReportProgress = () => Effect.void
@@ -305,7 +306,7 @@ export const fetchPinned = Effect.fnUntraced(function* (
       yield* sys(final, () => fs.unlinkSync(final))
     }
     if (a.source.kind !== "huggingface" || a.source.repo === "" || a.source.revision === "" || a.sha256 === "") {
-      return yield* fail(`${a.filename} has no pinned source to download it from`)
+      return yield* fail(`${quoted(a.filename)} has no pinned source to download it from`)
     }
     const partial = join(staging, a.filename + ".partial")
     yield* download(client, {
