@@ -77,6 +77,19 @@ describe("the schema", () => {
     expect(contents(path)).toEqual(before)
   })
 
+  test("a database with this version's number and another build's columns is refused and not altered", async () => {
+    const path = newPath()
+    Store.createDatabase(path)
+    const db = new Database(path)
+    db.run("ALTER TABLE config RENAME COLUMN llm_host TO host")
+    db.close()
+    const before = contents(path)
+    for (const opened of [Store.open(path), Store.openReadOnly(path)]) {
+      expect((await runFailure(opened)).message).toContain("was not made by this version")
+    }
+    expect(contents(path)).toEqual(before)
+  })
+
   test("backend choices persist per device", async () => {
     const path = newPath()
     let st = await open(path)
@@ -159,7 +172,7 @@ describe("the config", () => {
     await run(st.saveConfig(cfg))
     await run(st.sql`DROP TABLE settings`)
     await runFailure(st.saveConfig({ ...cfg, llmPort: 18001 }))
-    expect(await run(st.sql`SELECT port FROM config`)).toEqual([{ port: 18000 }])
+    expect(await run(st.sql`SELECT llm_port FROM config`)).toEqual([{ llm_port: 18000 }])
     await close(st)
   })
 

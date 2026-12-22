@@ -91,7 +91,7 @@ export const emptyConfig = (): Config => ({
   acceleratorReserve: { percent: 0, minimumGb: 0 }
 })
 
-const CONFIG_COLUMNS = `root, gateway_host, gateway_port, host, port, ctx_size, ctx_mode, stt_host, stt_port,
+const CONFIG_COLUMNS = `root, gateway_host, gateway_port, llm_host, llm_port, ctx_size, ctx_mode, stt_host, stt_port,
 	selected_llm_models, selected_stt_models, selected_tts_models, selected_image_models, selected_video_models,
 	allow_experimental, active_llm_model, active_stt_model, active_tts_model, active_image_model, active_video_model,
 	hf_token, install_missing_models, parallel, otel_endpoint, otel_headers, otel_sample_ratio,
@@ -145,8 +145,8 @@ const fromRow = (row: Row): Config => {
     root: r.str("root"),
     gatewayHost: r.str("gateway_host"),
     gatewayPort: r.int("gateway_port"),
-    llmHost: r.str("host"),
-    llmPort: r.int("port"),
+    llmHost: r.str("llm_host"),
+    llmPort: r.int("llm_port"),
     ctxSize: r.int("ctx_size"),
     ctxMode: r.str("ctx_mode"),
     sttHost: r.str("stt_host"),
@@ -209,8 +209,8 @@ const writeConfig = Effect.fn("store.writeConfig")(function* (sql: Sql, c: Confi
     `INSERT INTO config (id, ${CONFIG_COLUMNS}) VALUES ('default',
 		?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (id) DO UPDATE SET root = excluded.root, gateway_host = excluded.gateway_host,
-		gateway_port = excluded.gateway_port, host = excluded.host, port = excluded.port, ctx_size = excluded.ctx_size,
-		ctx_mode = excluded.ctx_mode, stt_host = excluded.stt_host, stt_port = excluded.stt_port,
+		gateway_port = excluded.gateway_port, llm_host = excluded.llm_host, llm_port = excluded.llm_port,
+		ctx_size = excluded.ctx_size, ctx_mode = excluded.ctx_mode, stt_host = excluded.stt_host, stt_port = excluded.stt_port,
 		selected_llm_models = excluded.selected_llm_models, selected_stt_models = excluded.selected_stt_models,
 		selected_tts_models = excluded.selected_tts_models, selected_image_models = excluded.selected_image_models,
 		selected_video_models = excluded.selected_video_models, allow_experimental = excluded.allow_experimental,
