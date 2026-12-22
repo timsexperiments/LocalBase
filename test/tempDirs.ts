@@ -1,18 +1,9 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** What tests leave behind, removed for them: this file is preloaded by bunfig.toml. */
-import { afterAll, afterEach, beforeEach } from "bun:test"
-import { Config, Effect } from "effect"
+/** What tests leave behind, removed for them by preload.ts. The browser suite uses it outside `bun test`. */
 import { mkdtempSync, realpathSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-
-// Effect's default configuration is a copy of the environment from its first use, which must not be
-// in the middle of a test that changes the environment.
-Effect.runSync(Effect.exit(Config.String("PATH")))
-
-/** Many directories are removed at once, on a computer that may be busy. */
-const REMOVAL_LIMIT_MS = 60_000
 
 const perRun: Array<string> = []
 const perTest: Array<string> = []
@@ -31,16 +22,16 @@ export const removeDir = (dir: string) => rmSync(dir, { recursive: true, force: 
 /** Undoes something when the current test ends, the last added first. */
 export const afterTest = (undo: () => unknown) => void undos.push(undo)
 
-beforeEach(() => {
+export const startTest = () => {
   testRuns = true
-})
+}
 
-afterEach(async () => {
+export const endTest = async () => {
   testRuns = false
   for (const undo of undos.splice(0).reverse()) await undo()
   for (const dir of perTest.splice(0)) removeDir(dir)
-}, REMOVAL_LIMIT_MS)
+}
 
-afterAll(() => {
+export const endRun = () => {
   for (const dir of perRun.splice(0)) removeDir(dir)
-}, REMOVAL_LIMIT_MS)
+}
