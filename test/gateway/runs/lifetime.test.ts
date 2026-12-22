@@ -7,12 +7,10 @@ import * as fs from "node:fs"
 import { join } from "node:path"
 import { PERMISSIONS } from "../../../src/auth/auth.ts"
 import { GIB } from "../../../src/memory/estimate.ts"
-import { makeTracer, type RunSpan } from "../../../src/otlp/trace.ts"
+import { makeTracer, type RunSpan, StatusError } from "../../../src/otlp/trace.ts"
 import { cleanupStack } from "../../fixture.ts"
 import { CHAT_MODEL, chatBody, newGateway, waitFor } from "../gatewaytest.ts"
-import { content, RunClient, wordsOf } from "../runs/harness.ts"
-
-const RUN = "/_localbase/runs/v1/chat/completions"
+import { CHAT_RUN, content, runsOf, words, wordsOf } from "./harness.ts"
 
 const cleanup = cleanupStack()
 afterEach(cleanup.run)
@@ -26,11 +24,11 @@ const cancelLog = () => {
 test("a chat ends with its client, upstream included; a run outlives its readers", async () => {
   const cancelled = cancelLog()
   const g = await newGateway({ fake: true, noAuth: true })
-  const client = new RunClient(g.url)
+  const client = runsOf(g)
   const id = await client.start("fake:slow 30")
-  const read = await client.events(id, {}, "", (seen) => (seen?.filter((e) => e.name === "chunk").length ?? 0) >= 2)
+  const read = await client.events(id, { until: words(2) })
   expect(read.events.length).toBeGreaterThanOrEqual(2)
-  const done = await client.waitStatus(id, "completed")
+  const done = await client.ended(id, "completed")
   expect([content(done), done["resumable"], cancelled()]).toEqual([wordsOf(30), false, ""])
   expect(g.llm.snapshot()).toMatchObject({ active: 0, waiting: 0, modelId: CHAT_MODEL })
 
@@ -50,9 +48,9 @@ test("a chat ends with its client, upstream included; a run outlives its readers
 
 test("a page starts a run and resumes its events through /app/api", async () => {
   const g = await newGateway({ fake: true, noAuth: true })
-  const created = await g.post("/app/api" + RUN, chatBody("fake:slow 5"))
+  const created = await g.post("/app/api" + CHAT_RUN, chatBody("fake:slow 5"))
   expect(created.status).toBe(202)
-  await new RunClient(g.url).waitStatus(created.json.id, "completed")
+  await runsOf(g).ended(created.json.id, "completed")
   const rest = await g.send("GET", `/app/api/_localbase/runs/${created.json.id}/events?after=3`)
   expect([rest.body.includes("id: 3\n"), rest.body.includes("id: 4\n")]).toEqual([false, true])
 })
@@ -67,12 +65,12 @@ test("a run whose model can never fit, or whose body no run may hold, has failed
       footprint: () => Effect.succeed(undefined)
     }
   })
-  const client = new RunClient(tiny.url)
-  const failed = await client.waitStatus(await client.start("hi"), "failed")
+  const client = runsOf(tiny)
+  const failed = await client.ended(await client.start("hi"), "failed")
   expect(failed["error"]).toMatchObject({ code: "model_too_large" })
 
   const full = await newGateway({ fake: true, runsMemoryLimit: 1 })
-  const refused = await full.post(RUN, chatBody("hi"), await full.key(...PERMISSIONS))
+  const refused = await full.post(CHAT_RUN, chatBody("hi"), await full.key(...PERMISSIONS))
   expect([refused.status, refused.json]).toEqual([
     202,
     expect.objectContaining({
@@ -97,8 +95,8 @@ test("a run stays in the trace of the request that started it", async () => {
   })
   const traceId = "0af7651916cd43dd8448eb211c80319c"
   const headers = { traceparent: `00-${traceId}-b7ad6b7169203331-01` }
-  const { json } = await g.send("POST", RUN, { headers, body: chatBody("fake:slow 10") })
-  await new RunClient(g.url).waitStatus(json.id, "completed")
+  const { json } = await g.send("POST", CHAT_RUN, { headers, body: chatBody("fake:slow 10") })
+  await runsOf(g).ended(json.id, "completed")
   const span = (name: string) => ended.find((s) => s.traceId === traceId && s.name === name)
   const [creating, run, inner] = ["POST /_localbase/runs/{rest}", "localbase.run", "POST /v1/chat/completions"] as const
   expect(await waitFor(5000, () => [creating, run, inner, "llm.acquire"].every((n) => span(n) !== undefined))).toBe(
@@ -106,12 +104,27 @@ test("a run stays in the trace of the request that started it", async () => {
   )
   const parentOf = (name: string) => Option.getOrUndefined(span(name)!.parent)?.spanId
   expect([parentOf(run), parentOf(inner)]).toEqual([span(creating)!.spanId, span(run)!.spanId])
+  expect(Object.fromEntries(span(run)!.attributes)).toMatchObject({
+    "localbase.run.id": json.id,
+    "localbase.run.target": "/v1/chat/completions",
+    "localbase.run.status": "completed"
+  })
   const endOf = (name: string) => {
     const { status } = span(name)!
     return status._tag === "Ended" ? status.endTime : 0n
   }
   expect(endOf(creating)).toBeLessThan(endOf(run))
   expect([traceOfEvent.get("run.started"), traceOfEvent.get("run.completed")]).toEqual([traceId, traceId])
+})
+
+test("a failed run's span is an error", async () => {
+  const ended: Array<RunSpan> = []
+  const tracer = makeTracer({ sampler: "parentbased_always_on", sampleRatio: 1 }, (s) => ended.push(s))
+  const runs = runsOf(await newGateway({ fake: true, noAuth: true, tracer }))
+  await runs.ended(await runs.start(`fake:event {"error":{"message":"no"}}`), "failed")
+  const span = () => ended.find((s) => s.name === "localbase.run")
+  expect(await waitFor(5000, () => span() !== undefined)).toBe(true)
+  expect([span()!.attributes.get("localbase.run.status"), span()!.statusCode]).toEqual(["failed", StatusError])
 })
 
 test("stopping the runs and closing ends promptly, and may be done twice", async () => {

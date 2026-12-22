@@ -3,7 +3,7 @@
 /** Speech cut at the frame cap is passed on unchanged and says so, on every way /v1 is reached. */
 import { expect, test } from "bun:test"
 import { waitFor } from "../gatewaytest.ts"
-import { RunClient } from "../runs/harness.ts"
+import { runsOf } from "../runs/harness.ts"
 import { mediaGateway, SPEECH_MODEL } from "./media.ts"
 
 const SPEECH = "/v1/audio/speech"
@@ -42,10 +42,10 @@ test("an answer says it in a header, and the log without the text", async () => 
 
 test("a run says it in its result's notes and on its end event", async () => {
   const { g } = await mediaGateway("tts", SPEECH_MODEL)
-  const client = new RunClient(g.url)
+  const client = runsOf(g)
   const notesOf = async (input: string) => {
     const { json } = await g.post("/_localbase/runs" + SPEECH, speech(input))
-    const done = await client.waitStatus(json.id, "completed")
+    const done = await client.ended(json.id, "completed")
     const last = (await client.events(json.id)).events.at(-1)
     return [json.id, (done["result"] as { notes?: unknown }).notes, last?.name, JSON.parse(last!.data).result.notes]
   }

@@ -9,6 +9,7 @@
  * - "fake:reasoning" adds reasoning_content.
  * - "fake:truncated" ends a stream without [DONE].
  * - "fake:slow <n>" streams n words 50 ms apart; "fake:burst <n>" with no pause.
+ * - "fake:event <json>" streams one word and then this as the last event.
  * - "fake:stall" streams one word and then nothing until the client leaves.
  *
  * Embeddings are made from each input's words, so texts that share words point the same way and a
@@ -85,7 +86,8 @@ const stream = (
         if (pauseMs > 0) await Bun.sleep(pauseMs)
       }
       if (left) return
-      if (mode !== "fake:truncated") {
+      if (mode.startsWith("fake:event ")) send(mode.slice("fake:event ".length))
+      else if (mode !== "fake:truncated") {
         const choices = [{ index: 0, delta: {}, finish_reason: "stop" }]
         const last = { id: "c", object: "chat.completion.chunk", created: 1, model }
         send(JSON.stringify({ ...last, choices, timings: TIMINGS }))
@@ -122,6 +124,7 @@ export const chat =
     const maxTokens = typeof req["max_tokens"] === "number" ? Math.trunc(req["max_tokens"]) : 0
     let content = `hello from ${model} (max_tokens=${maxTokens})`
     let pauseMs = 10
+    if (mode.startsWith("fake:event ")) content = "part"
     if (mode.startsWith("fake:reply ")) content = mode.slice("fake:reply ".length)
     if (mode.startsWith("fake:slow ")) [content, pauseMs] = [numbered(count(mode.slice("fake:slow ".length))), 50]
     if (mode.startsWith("fake:burst ")) [content, pauseMs] = [numbered(count(mode.slice("fake:burst ".length))), 0]

@@ -9,8 +9,6 @@ import { GIB } from "../../../src/memory/estimate.ts"
 import type { HostProvider } from "../../../src/memory/host.ts"
 import { makeTracer, type RunSpan } from "../../../src/otlp/trace.ts"
 import type { RuntimeFailure } from "../../../src/runtime/errors.ts"
-import { PressureMonitor } from "../../../src/runtime/pressure.ts"
-import { IdleRecovery } from "../../../src/runtime/recovery.ts"
 import { cleanupStack } from "../../fixture.ts"
 import { run, StepHost } from "../../runtime/llmtest.ts"
 import {
@@ -23,6 +21,7 @@ import {
   newGateway,
   person,
   retryable,
+  runOutOfMemory,
   waitFor
 } from "../gatewaytest.ts"
 import { mediaGateway, MODALITIES, openModality, SPEECH_MODEL, TRANSCRIPTION_MODEL } from "./media.ts"
@@ -274,16 +273,7 @@ describe("an emergency stop", () => {
   const emergency = async () => {
     const host = new StepHost(50)
     const own = await newGateway({ fake: true, noAuth: true, host })
-    const recovery = new IdleRecovery(own.memory)
-    recovery.add(own.llm)
-    const monitor = new PressureMonitor(own.memory, recovery)
-    const critical = async () => {
-      expect(await waitFor(10_000, () => own.llm.running().modelId !== "")).toBe(true)
-      await Bun.sleep(200)
-      host.avail = 5 * GIB
-      await Effect.runPromise(monitor.poll.pipe(Effect.provide(own.logs.layer)))
-    }
-    return { own, critical }
+    return { own, critical: () => runOutOfMemory(own, host) }
   }
 
   test("answers a waiting request 503", async () => {

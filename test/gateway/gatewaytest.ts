@@ -30,6 +30,9 @@ import { createAPIKey } from "../../src/store/keys.ts"
 import * as Store from "../../src/store/store.ts"
 import type { Controller } from "../../src/memory/controller.ts"
 import type { HostProvider } from "../../src/memory/host.ts"
+import { GIB } from "../../src/memory/estimate.ts"
+import { PressureMonitor } from "../../src/runtime/pressure.ts"
+import { IdleRecovery } from "../../src/runtime/recovery.ts"
 import { open as openLibrary } from "../../src/library/library.ts"
 import { Recorder as UsageRecorder } from "../../src/usage/usage.ts"
 import { ensureFakeBackend, tempDir, removeDir } from "../fixture.ts"
@@ -458,6 +461,16 @@ export const newGateway = async (o: Options = {}): Promise<Gateway> => {
     audits: () => logs.records.filter((r) => String(r.ann["event"] ?? "").startsWith("audit.")),
     logged: () => JSON.stringify(logs.records)
   }
+}
+
+/** Once the LLM is running, leaves the machine almost no memory and has the gateway notice. */
+export const runOutOfMemory = async (g: Gateway, host: StepHost): Promise<void> => {
+  const recovery = new IdleRecovery(g.memory)
+  recovery.add(g.llm)
+  if (!(await waitFor(10_000, () => g.llm.running().modelId !== ""))) throw new Error("the model never ran")
+  await Bun.sleep(200)
+  host.avail = 5 * GIB
+  await Effect.runPromise(new PressureMonitor(g.memory, recovery).poll.pipe(Effect.provide(g.logs.layer)))
 }
 
 /** A response read off the socket as sent. */
