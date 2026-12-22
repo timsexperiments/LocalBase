@@ -1,25 +1,26 @@
 # Versioning and deprecation
 
-LocalBase follows [Semantic Versioning](https://semver.org/). Before 1.0, a breaking change bumps the minor version (0.2 to 0.3), and patch releases don't break anything.
+LocalBase follows [Semantic Versioning](https://semver.org/). Before 1.0, a breaking change raises the minor version (0.2 to 0.3), and patch releases break nothing.
 
 ## What's stable before 1.0
 
 | Stable | Promise |
 | --- | --- |
-| `/v1` HTTP API | Existing routes, fields and error codes keep working. New optional fields can appear |
-| CLI commands and flags | Existing names and `--json` shapes keep working. New ones can appear |
-| Data directory and database | A new version opens an older version's data. Any change that breaks **rollback by binary swap** is called out in the changelog |
+| `/v1` HTTP API | Existing routes, fields and error codes keep working within a minor version. New optional fields can appear |
+| CLI commands and flags | Existing names and `--json` shapes keep working within a minor version. New ones can appear |
+| Data directory | A patch release opens data from the same minor version. A minor release may need a new data directory, and the changelog says so |
+
+**0.2.0 needs a new data directory.** It refuses a database from an earlier version and leaves it unchanged. An older version also refuses a database that a newer one wrote.
 
 ## What isn't
 
 - `/_localbase/` admin routes, `/app/` routes and page layouts.
-- Log event names and diagnostics bundle contents.
-- The built-in catalog: models can be added or dropped. A dropped model keeps working like one you imported.
-- Pinned runtime versions, which change independently.
-- Anything marked experimental.
-- Platforms that aren't first-class. See [platforms and hardware](../README.md#platforms-and-hardware).
+- Log event names and the contents of diagnostics bundles.
+- The built-in catalog. Models can be added or dropped.
+- Runtime versions, which change independently.
+- Anything marked experimental or preview, and platforms that aren't [first-class](../README.md#platforms-and-hardware).
 
-`GET /openapi.json` on a running gateway marks which routes are stable: `/v1` is, and `/_localbase` isn't.
+`GET /openapi.json` on a running gateway marks which routes are stable.
 
 ## Deprecation
 
@@ -33,4 +34,4 @@ Security fixes can skip this if keeping the old behaviour would leave people exp
 
 ## Releases
 
-Only the latest release gets fixes. Tags are `vX.Y.Z`, built by `.github/workflows/release.yml`. Runtime packages have their own tags, such as `whisper-v0.0.2`, and their own versions.
+Only the latest release gets fixes. Tags are `vX.Y.Z`. Runtime packages have their own tags, such as `whisper-v0.0.2`, and their own versions.

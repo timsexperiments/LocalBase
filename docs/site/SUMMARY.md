@@ -13,13 +13,12 @@
 # Run it
 
 - [Configuration](configuration.md)
-- [Declarative configuration](declarative-config.md)
+- [Configuration file](declarative-config.md)
 - [Operating LocalBase](operations.md)
 - [Usage and activity](usage.md)
 - [Upgrade and rollback](upgrade.md)
-- [The upgrade command](upgrade-command.md)
 - [Backup and restore](backup.md)
-- [User catalog entries](user-catalog.md)
+- [Find and install models](user-catalog.md)
 - [Model licenses](model-licenses.md)
 - [Speech marking](speech-marking.md)
 
@@ -39,9 +38,8 @@
 
 # Reference
 
-- [API overview](api.md)
+- [API guide](api.md)
 - [API reference](api-reference.md)
-- [API details](api-details.md)
 - [Host and admission API](host-api.md)
 
 # Help
@@ -53,7 +51,12 @@
 # Project
 
 - [Contributor guide](contributing.md)
-- [Development overview](development.md)
+- [Architecture](architecture.md)
+- [Memory calibration](memory-calibration.md)
+- [Video qualification](video-qualification.md)
+- [Release checklist](release-checklist.md)
+- [Repository settings](repo-settings.md)
+- [Issue and PR labels](labels.md)
 - [Versioning and deprecation](versioning.md)
 - [Roadmap](roadmap.md)
 - [Changelog](changelog.md)

@@ -1,38 +1,43 @@
-# LocalBase 0.2.0 release checklist
+# Release checklist
 
-Keep the release in draft until a maintainer has reviewed the actual artifacts and completed the signing steps. Record the commit, workflow run, test results, limitations and approval with the release. Historical tests on a different commit do not establish readiness.
+For maintainers. The release stays a draft until someone has reviewed the actual files and signed them. Record the commit, workflow run, test results, known limits and approval with the release. Results from another commit don't count.
 
 ## Before tagging
 
-- [ ] Confirm the intended commit is on `main`, the checkout is clean, and CI, Go race tests, contract tests, Effect tests, repository guards and strict documentation checks pass on that commit. Review skipped tests and any architecture-specific failures.
-- [ ] Check the source version, set the release date in [the changelog](../CHANGELOG.md) and review the generated notes. Update any old references to the retired 0.1.0 TypeScript implementation. Confirm the [license](../LICENSE), third-party notices and corresponding source are included.
-- [ ] Resolve disclosure and mitigation for the [legacy browser permissions issue](internals/merge-readiness.md#4-migration-and-rollback). Review the public history, old PR references and author addresses before exposing the repository. Scan the release archives and history for secrets and private material.
-- [ ] Review [repository settings](repo-settings.md), protected tags, workflow permissions and [Apple signing secrets](install.md#signing-setup-for-maintainers). Confirm that only trusted maintainers can publish or change signing workflows.
-- [ ] Confirm both updaters use [the same public key](../internal/upgrade/release-keys.json). Back up the private key as described below.
-- [ ] On a clean checkout with the pinned Bun version, Go and release tools installed, run `make bootstrap` and `make rehearse`. Keep the unsigned rehearsal separate from the release draft. Check both installers, checksums, archive contents, CPU architectures and both SPDX inventories.
+- [ ] The commit is on `main`, the checkout is clean, and the `checks` job and the repository guards pass. Review skipped tests.
+- [ ] `effect/package.json` has the version, and [the changelog](../CHANGELOG.md) has its release date. Read the notes with `scripts/release/build.sh notes`.
+- [ ] `LICENSE` and third-party notices are current. The history and archives hold no secrets or private material.
+- [ ] [Repository settings](repo-settings.md), protected tags and [Apple signing secrets](install.md#signing-setup-for-maintainers) are in place. Only trusted maintainers can publish or change signing workflows.
+- [ ] The private key matches [the public key in the build](../effect/assets/release-keys.json) and is backed up, as below.
+- [ ] From a clean checkout, `make bootstrap` and `make rehearse` pass.
+- [ ] For 0.2.0, the advisory for the [known issue in 0.1.0](../SECURITY.md#known-issue-in-010) is ready to publish.
 
 ### Product checks
 
-- [ ] Test first install, sign-in from the printed link, first real chat, streaming, cancellation, restart and uninstall with disposable roots. Test the macOS and Linux services and Windows Task Scheduler. Check the Windows ZIP on a fresh machine with the documented prerequisites and normal Windows protections.
-- [ ] Rehearse update, rejected signature, corrupted archive, rollback and restore on an isolated copy of a representative long-lived root. Verify the existing data and check the handling of saved runs. See [rollback limitations](upgrade.md). A public signed-to-signed upgrade needs two compatible releases. Record it as pending until exercised.
-- [ ] Check low-memory behavior on an 8 or 16 GB machine. Confirm the advertised reserve defaults, transcription language behavior and speech marking. Review long speech output and Decisions wording.
-- [ ] On a real phone, check remote sign-in, backgrounding a stream, keyboard navigation, sharing, screen reader access and microphone recording in dictation and Transcribe. Exercise video through the UI and GPU placement on actual NVIDIA hardware before claiming support.
-- [ ] For any untested path, decide whether to hold the release or clearly limit the claim in the README and release notes. In particular, keep Windows CUDA and video experimental until measured, disclose missing Authenticode signing, and avoid promising a Homebrew tap until one is available and tested.
+Use disposable data directories.
 
-### Key custody
+- [ ] Install, sign in from the printed link, chat, stream, cancel, restart and uninstall. Test the macOS and Linux services and Windows Task Scheduler, and the Windows ZIP on a fresh computer.
+- [ ] For 0.2.0, point the build at a copy of a 0.1.0 data directory. It must refuse it and leave it unchanged.
+- [ ] Rehearse an upgrade, a bad signature, a corrupted archive, a rollback and a restore. A real signed upgrade needs two compatible releases, so record it as pending until then.
+- [ ] Try a computer with 8 or 16 GB of memory.
+- [ ] On a real phone: sign-in, a stream in the background, sharing, a screen reader and microphone recording.
+- [ ] Run video and GPU placement on real NVIDIA hardware before claiming support.
+- [ ] For anything untested, hold the release or limit the claim in the README and notes.
 
-The Ed25519 private key belongs in the maintainer's login Keychain under service `com.timsexperiments.localbase.releases`, account `localbase-release-1`. The repository contains its public half. This key is independent of the Apple Developer ID and notarization credentials.
+### Signing key
 
-- [ ] Keep an encrypted offline backup in a second location with restricted access. Store the recovery credential separately. Verify recovery in an isolated environment by checking that the restored key yields the pinned public key. Record the date and responsible maintainer. Never include private material in release assets, CI secrets, logs, chat or a tracked file.
-- [ ] If the key is missing, mismatched or compromised, stop publication. Plan a verified key rotation. When no trusted signing path remains, publish independently verifiable manual recovery instructions. Existing clients cannot learn revocation automatically.
+The Ed25519 private key is in the maintainer's login Keychain, service `com.timsexperiments.localbase.releases`, account `localbase-release-1`. It is separate from the Apple credentials.
+
+- [ ] Keep an encrypted offline backup in a second place, and its passphrase somewhere else. Restore it once and check that it gives the pinned public key. Never put private material in release files, CI secrets, logs, chat or a tracked file.
+- [ ] If the key is missing, doesn't match or may be compromised, stop. Installed copies can't learn that a key was revoked, so plan a rotation, or publish manual instructions.
 
 ## Create the draft
 
-After approval, push a signed or annotated version tag for the reviewed commit. A `v*` tag starts [the release workflow](../.github/workflows/release.yml). Confirm the run used the expected commit and all platform jobs passed. Check Apple's accepted notarization receipts for both macOS architectures and both implementations. The workflow creates a **draft**. Its checksum list still needs a maintainer signature.
+Push a signed or annotated `v*` tag for the reviewed commit. That starts [the release workflow](../.github/workflows/release.yml), which creates a **draft**. Check that it ran on that commit, every job passed, and Apple accepted both macOS archives.
 
-## Review the exact draft
+## Review the draft
 
-Use an authenticated GitHub CLI on the maintainer's Mac. Run these steps from the reviewed repository root in the same shell. Stop on any failed command.
+Run these from the reviewed checkout, in one shell. Stop at any failure.
 
 ```sh
 repo=timsexperiments/LocalBase
@@ -48,9 +53,19 @@ gh attestation verify "$draft/checksums.txt" --repo "$repo" \
 (cd "$draft" && shasum -a 256 -c checksums.txt)
 ```
 
-- [ ] Compare the full draft asset list with the manifest. Expect four Go archives, four macOS/Linux Effect archives, the Windows ZIP, matching source, two SPDX inventories, installer, formula and checksum list. Reject missing, extra, duplicated or unexpected files. Review the installer and formula before execution.
-- [ ] Verify archive provenance with the same repository, workflow and source digest checks used above. Inspect both SBOM attestations and confirm each names the correct build. Check the source archive corresponds to the tag.
-- [ ] Extract the macOS builds into **separate** directories because their executable names match. On a clean Mac, use a browser download with its original quarantine metadata. Verify the expected Developer ID, Gatekeeper decision, version and commit. Test a fresh root. For each extracted executable, set `binary` to its absolute path and run
+- [ ] The draft holds exactly these 10 files:
+
+  | File | Count |
+  | --- | --- |
+  | `local-base-macos-{arm64,x64}.zip` | 2 |
+  | `local-base-linux-{arm64,x64}.tar.gz` | 2 |
+  | `local-base-windows-x64.zip` | 1 |
+  | `local-base-source.tar.gz` | 1 |
+  | `local-base.spdx.json` | 1 |
+  | `install.sh`, `local-base.rb`, `checksums.txt` | 3 |
+
+- [ ] Run the same `gh attestation verify` on each archive. Check that the source archive matches the tag, and read the installer and formula.
+- [ ] On a clean Mac, download each macOS archive in a browser and extract it. Set `binary` to the extracted file's path and run:
 
 ```sh
 codesign --verify --strict --verbose=2 "$binary"
@@ -58,17 +73,17 @@ spctl --assess -vv --type open --context context:primary-signature "$binary"
 "$binary" --json --version
 ```
 
-## Sign locally and attach the signature
+## Sign
 
-Keep the draft directory limited to the downloaded release assets. Use the reviewed checkout's signing tool. The tool hashes every listed file, signs the exact checksum list and verifies the result against the pinned public key. It refuses to overwrite an existing signature. Reviewing the completeness and provenance of the asset list remains a maintainer responsibility.
+This hashes every listed file, signs the checksum list and verifies the result against the pinned public key. It won't replace an existing signature.
 
 ```sh
 (cd effect && bun --no-env-file scripts/sign-checksums.ts "$draft" localbase-release-1 --keychain)
 ```
 
-For a separately secured PEM, set `LOCALBASE_RELEASE_PRIVATE_KEY_FILE` to its private path and omit `--keychain`. Do not put the key itself in the environment. Use the same key ID and public-key check.
+To use a key file instead, set `LOCALBASE_RELEASE_PRIVATE_KEY_FILE` to its path and leave out `--keychain`.
 
-- [ ] Confirm the release is still a draft. Upload only the new signature, then download the complete draft again and compare it with the reviewed directory.
+Upload only the signature, then download everything again and compare:
 
 ```sh
 test "$(gh release view "$tag" --repo "$repo" --json isDraft -q .isDraft)" = true &&
@@ -79,10 +94,10 @@ diff -qr "$draft" "$review"
 (cd "$review" && shasum -a 256 -c checksums.txt)
 ```
 
-- [ ] If any file changed, stop. Investigate, rebuild or replace the draft as needed, and repeat review and signing on the final files. Leave the draft unpublished until the downloaded signature and assets match the reviewed copies.
+- [ ] If a file changed, stop, find out why, and review and sign again.
 
-## Publish and verify
+## Publish
 
-- [ ] A maintainer reviews the final draft and publishes it as the latest release in GitHub. Confirm `gh api repos/timsexperiments/LocalBase/releases/latest -q .tag_name` returns the intended tag. Recheck after separate runtime releases.
-- [ ] Download from the public GitHub URLs, verify checksums and provenance again, and confirm the website links point to the same tag. Check both installer variants and the Windows ZIP on clean accounts. Test signed updates from a compatible earlier build when available.
-- [ ] Update the README release status, publish any agreed security advisory and record support or rollback instructions. Publish the Homebrew formula only after testing it. Track any outstanding platform checks, contributor policy decisions, screenshots and starter issues separately.
+- [ ] Publish the draft as the latest release. `gh api repos/timsexperiments/LocalBase/releases/latest -q .tag_name` must print the tag. Check it again after any runtime release, because the installer uses it.
+- [ ] Download from the public addresses, verify again, and try the installer and the Windows ZIP on clean accounts.
+- [ ] Update the README's release status and publish any agreed advisory. Publish the Homebrew formula only once it has been tested.

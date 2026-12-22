@@ -1,31 +1,181 @@
-# API overview
+# API guide
 
-To point an existing tool at LocalBase, see [connect an app](connect.md).
+The gateway listens on `http://127.0.0.1:2273` by default. Create a key with `local-base keys create` and send it as `Authorization: Bearer <key>`. Every request that runs a model must name one, using an id from `GET /v1/models`.
 
-The gateway listens on `http://127.0.0.1:2273` by default. Send an API key from `local-base keys create` as `Authorization: Bearer <key>`. Errors use the OpenAI envelope: `{"error":{"message","type","param","code"}}`.
+To set up a particular tool, see [connect an app](connect.md). For every field and answer, see the [API reference](api-reference.md), or `GET /openapi.json` on a running gateway, which needs no key.
 
-## OpenAI-compatible
+## Routes
 
-| Route | Purpose | Scope |
+| Route | Purpose | Permission |
 | --- | --- | --- |
 | `GET /v1/models`, `GET /v1/models/{id}` | List models, or read one | `models:read` |
-| `POST /v1/chat/completions` | Chat, streaming, tools and structured outputs | `inference:chat` |
+| `POST /v1/chat/completions` | Chat, with streaming, tools and structured output | `inference:chat` |
+| `POST /v1/responses` | The Responses API, without stored state | `inference:chat` |
 | `POST /v1/embeddings` | Embeddings | `inference:embeddings` |
+| `POST /v1/decisions`, `POST /v1/systemone` | [Decisions](#decisions) | `inference:decision` |
 | `POST /v1/audio/transcriptions`, `POST /v1/audio/translations` | Speech to text | `inference:transcription` |
 | `POST /v1/audio/speech` | Text to speech | `inference:speech` |
 | `POST /v1/images/generations`, `POST /v1/images/edits` | Images | `inference:image` |
-| `POST /v1/videos`, `GET /v1/videos/{id}`, `.../content`, `.../cancel` | Video jobs | `inference:video` |
+| `POST /v1/videos`, `GET` and `DELETE /v1/videos/{id}`, `/content`, `/cancel` | Video jobs | `inference:video` |
+| `GET /health`, `GET /health/ready` | Is it running, and can it take a request | none |
+| `GET /metrics` | Prometheus metrics | `system:read` |
 
-## LocalBase additions
+`/_localbase/` routes manage models, keys, access, voices and usage. They aren't part of the [stable API](versioning.md). See the [reference](api-reference.md) and the [host and admission API](host-api.md).
 
-| Route | Purpose |
+## Errors
+
+Errors use the OpenAI form: `{"error": {"message", "type", "param", "code"}}`.
+
+| Status | Meaning |
 | --- | --- |
-| `POST /v1/systemone` | Decisions: structured answers about a state (`inference:decision`) |
-| `GET /health`, `GET /health/ready` | Liveness and readiness, without credentials |
-| `/_localbase/models` and below | Model details, install and unload |
-| `/_localbase/runs` and below | Detached runs |
-| `/_localbase/api-keys`, `/_localbase/access-management`, `/_localbase/voices`, `/_localbase/backends`, `/_localbase/model-imports` | Administration |
+| 400 | The request is wrong. `validation_failed` lists what to fix |
+| 401 | The key is missing, expired, revoked or unknown |
+| 403 `insufficient_permissions` | The key lacks the permission |
+| 404 `model_not_found`, `route_disabled` | No such model, or a route LocalBase doesn't serve |
+| 409 `model_install_consent_required` | The model isn't installed |
+| 422 `model_too_large` | The model can never fit on this computer. [Don't retry](model-refusals.md) |
+| 429 `inference_queue_full`, `inference_queue_timeout` | Too many requests are waiting. Retry after `Retry-After` |
+| 503 `insufficient_memory` | Not enough memory is free now. Retry after `Retry-After` |
 
-`/_localbase/` routes aren't part of the [stable `/v1` API](versioning.md) and can change between releases. A running gateway describes both at `GET /openapi.json`, with no credentials needed. See the [host and admission API](host-api.md).
+A request body can be up to 25 MiB.
 
-See [API details](api-details.md) for request and response contracts, and `docs/DESIGN.md` §21 for detached runs.
+## Models
+
+Each entry in `/v1/models` says what the model can do and what limits apply here:
+
+- `context_length` is the limit for one request. `context_budget` explains it: the ceiling you set, the recommended maximum, and the reason for every reduction.
+- `capabilities` lists what the model supports and how that is known: `declared` (the catalog), `detected` (its files) or `runtime` (the running engine).
+- `memory` is what it needs and whether it fits. It is optional: if a read behind it fails, the list still answers, with an `X-Localbase-Warning` header.
+
+`local-base models show <id>` prints the same for one model.
+
+## Chat
+
+- Without `max_tokens` or `max_completion_tokens`, a reply stops at 4096 tokens. `LOCALBASE_DEFAULT_MAX_TOKENS` changes that.
+- Tools work only on models with the `tool-calling` capability.
+- **A message carries its own media.** `image_url.url` must be a `data:` URL, and audio and files must hold base64, an id or a `data:` URL. A web address answers 400 `remote_media_not_allowed`, even in an earlier message.
+
+### Structured output
+
+Chat and Responses accept `json_schema` formats in OpenAI's strict form. The root must be an object, every property must be required, and `additionalProperties` must be `false`.
+
+- **Supported:** primitive and nullable types, objects, arrays with bounds, string maximum lengths, integer bounds, `enum`, `const`, `anyOf`, and references to `#/$defs/<name>` or `#/definitions/<name>`.
+- **Refused:** minimum string lengths, formats, remote references, and other keywords the runtime would ignore.
+- **Limits:** 10 levels deep, 5,000 properties in all, 1,000 in one object, 1,000 references, 256 KiB.
+
+A reply that isn't streamed is checked against the schema. One that doesn't match answers 502 `structured_output_validation_failed`. Check streamed output yourself.
+
+### Responses
+
+Responses is stateless. Send the full history each time and set `store: false`. It takes text, JSON Schema output and function tools that your code runs. Stored conversations, `previous_response_id`, hosted tools and images aren't supported.
+
+## Decisions
+
+A decision model answers questions about a state instead of writing text. Install one with `local-base models install clef-flash-q4_k_m`.
+
+```bash
+curl http://127.0.0.1:2273/v1/systemone \
+  -H "Authorization: Bearer $LOCALBASE_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "clef-flash-q4_k_m",
+    "state": { "invoice": "INV-104", "due": "2026-09-01", "paid": false },
+    "questions": {
+      "status": {
+        "type": "choice",
+        "instructions": "What is the invoice status?",
+        "criteria": { "overdue": "Past the due date and unpaid", "paid": null, "open": null }
+      },
+      "urgency": { "type": "score", "criteria": ["low", "medium", "high"] },
+      "escalate": { "type": "noul", "instructions": "Should a human follow up?" }
+    }
+  }'
+```
+
+- `state` is required, and can be a string, an object, an array or `null`.
+- `files` and `images` are optional lists of `data:` URLs, for models that take them.
+- A `choice` has 2 to 255 options, each with a description or `null`. It answers `choice`, `probabilities` and `confidence`.
+- A `score` has 2 to 10 levels, lowest first. It answers `score`, `legend`, `probabilities` and `confidence`.
+- A `noul` is a yes/no question, with optional `{"true": "…", "false": "…"}` descriptions. It answers the probability of yes.
+
+`POST /v1/decisions` answers the same questions in the form the [Vercel AI SDK](../effect/AI-SDK.md#decision-example) uses. A decision model refuses chat and embeddings, and other models refuse decisions.
+
+## Transcription
+
+**Without `language`, audio is treated as English,** even by a multilingual model, so other languages come back as confident, wrong English. Send `language=auto` to detect it, or a code such as `es`. With `response_format=verbose_json`, `detected_language` says what the model heard.
+
+## Speech
+
+- `voice` is `default`, another voice the model lists, or the id of a [custom voice](#custom-voices).
+- **The default format is WAV,** not MP3. `wav` and `pcm` are the only choices. PCM is 24 kHz, mono, 16-bit.
+- `stream_format` can be `audio` or `sse`. `speed` must be 1.
+- `input` can be up to 256 characters. Audio stops at 20.48 seconds. If it was cut, the response has the header `X-Localbase-Audio-Truncated: true`. Split long text into parts.
+
+### Custom voices
+
+A custom voice is a recording of 3 to 30 seconds that the Qwen3 TTS model imitates. Nothing is trained.
+
+```bash
+local-base voices add narrator.wav --name Narrator --consent
+local-base voices list
+```
+
+`--consent` states that the voice is yours, or that its speaker allowed it to be cloned. The recording must be a WAV file of at most 12 MiB. The web interface converts other formats. You can keep up to 32. Over the API, use `/_localbase/voices` with `models:manage`:
+
+```bash
+curl http://127.0.0.1:2273/_localbase/voices -H "Authorization: Bearer $ADMIN_KEY" \
+  -F name=Narrator -F consent=true -F audio=@narrator.wav
+```
+
+Then send the voice's id, such as `voice-0123456789ab`, as `voice`.
+
+**A custom voice is visible to everyone with a key.** Anyone with `models:read` can list them, anyone with `inference:speech` can speak in them, and anyone with `models:manage` can play back, rename or delete them.
+
+## Images
+
+- **Without a `seed`, the same prompt gives the same image.** Send your own seed for variety. With `n` above 1, the images use `seed`, `seed + 1` and so on.
+- Each item in `data` carries the `seed` it was made with, when it can be known.
+- `POST /v1/images/edits` takes a form with `prompt`, one to four `image` or `image[]` files, an optional `mask`, and `n`, `size`, `strength`, `response_format` and `output_format`. Sizes are `256x256`, `512x512` and `1024x1024`.
+- Inputs must be PNG or JPEG, at most 2048 pixels on a side, 4.2 megapixels and 8 MiB each, and 20 MiB in all. WebP isn't accepted.
+
+## Video
+
+`POST /v1/videos` starts a job. Read it until it finishes, then download `/content`. For a model that takes a first frame, send `input_reference` as a PNG file or a `data:image/png;base64,…` URL that matches the model's size. Video is experimental. See [video support](video-qualification.md).
+
+## API keys
+
+```bash
+local-base keys create --name chat-client --scopes inference:chat,models:read
+local-base keys list
+local-base keys scopes key_ID --scopes inference:chat,inference:embeddings,models:read
+local-base keys rotate key_ID
+local-base keys revoke key_ID
+```
+
+A secret is shown once. Without `--scopes`, a key can run every type of model and list models. `keys scopes` replaces the whole list. Changes apply to the next request. The permissions are:
+
+```text
+inference:chat, inference:embeddings, inference:decision, inference:image,
+inference:video, inference:speech, inference:transcription, models:read,
+models:manage, configuration:read, configuration:manage, keys:read,
+keys:manage, access:read, access:manage, sessions:read, sessions:revoke,
+system:read, system:manage
+```
+
+No route checks `configuration:read` or `configuration:manage` yet. `models:manage` covers model settings, the computer's name and the Hugging Face token. A key can't be used from a web page: see [connect an app](connect.md#what-wont-work).
+
+## Scripting the CLI
+
+Add `--json` to any command. It prints one document and never asks questions:
+
+```json
+{ "ok": true, "data": {} }
+```
+
+```json
+{ "ok": false, "error": { "code": "invalid_input", "message": "..." } }
+```
+
+The exit code is 0 for success, 1 for a failure and 2 for bad input. Progress and warnings go to stderr. Commands that delete need `--yes`. `serve --json` and `logs --follow --json` print one JSON object on each line instead.
+
+If `doctor` can't read the database, it still reports the rest with `ok: true`, sets `data.databaseProblem` and exits 1, so check the exit code too.

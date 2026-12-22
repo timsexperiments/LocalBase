@@ -22,16 +22,26 @@ LocalBase keeps a reserve of memory free for the system. By default it's **15% o
 | 64 | 9.6 | 12.0 | 12.0 | 13.6 | 17.6 | 48.0 |
 | 128 | 19.2 | 24.0 | 24.0 | 24.0 | 27.2 | 96.0 |
 
-These are computed by the real admission code on a simulated host, not measured on each machine. The last column uses the working-set heuristic, so a real Mac may allow more. A model's demand is its estimate, which can exceed its file size.
+These follow from the rules above. They aren't measurements. The last column uses the working-set heuristic, so a real Mac may allow more. A model's demand is its estimate, which can exceed its file size.
 
 - **8 GiB:** nothing can load with the default reserve.
 - **16 GiB:** an 8 GiB model needs all 16 GiB free, which can't happen on a running system. Running models stop as soon as free memory drops under 8 GiB.
 
-**The default may change.** Options and the analysis are in [`docs/internals/memory-reserve.md`](internals/memory-reserve.md). No default has changed, and a new one would only reach new data directories.
+## Changing it
+
+Set the percentage and the minimum in a [configuration file](declarative-config.md), then restart:
+
+```toml
+[memory.systemReserve]
+percent = 10
+minimumGb = 3
+```
+
+A smaller reserve lets more models load, and lets free memory fall further before running ones are stopped. If it falls too far, the whole computer can slow down. The default may change once it has been checked on small Macs. The options are in [the reserve analysis](internals/memory-reserve.md).
 
 ## Help by checking a real Mac
 
-Nobody has tested this on a real 8 or 16 GiB Mac, and any new default needs that first. From the repository's top:
+Nobody has tested this on a real 8 or 16 GiB Mac, and any new default needs that first. From a clone of the repository:
 
 ```sh
 scripts/reserve-check.sh sample 300     # read-only, during normal use with a browser and apps open

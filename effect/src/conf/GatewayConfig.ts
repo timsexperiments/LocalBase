@@ -40,7 +40,7 @@ export interface ServeFlags {
  * per-signal endpoints and headers.
  */
 export interface OtelSettings extends OtelConfig {
-  /** `<base>/v1/metrics` when a base endpoint is set (the Effect build also exports metrics), else "". */
+  /** `<base>/v1/metrics` when a base endpoint is set, else "". */
   readonly metricsEndpoint: string
 }
 

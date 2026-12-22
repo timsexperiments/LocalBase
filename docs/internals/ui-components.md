@@ -1,63 +1,59 @@
 # UI components
 
-The inventory for UI v2 (DESIGN §25). Styles are in `internal/web/css/input.css`, values in `internal/web/css/theme.css`, shared templates in `templates/layout.html` and `templates/parts.html`.
+Shared pieces of the web interface. Everything is under `effect/assets/web/`: styles in `css/input.css`, colors and sizes in `css/theme.css`, shared templates in `templates/layout.html` and `templates/parts.html`. Reuse one of these before you write another.
 
-"v2" says where a component stands: **done** uses Hearth by design, **tokens** has only picked up the theme so far, and its reworked page will change it further.
+After changing a style or a class, run `make css` and commit `static/app.css`. The oldest browser it must work in is Chrome 114.
 
 ## Identity
 
-| Component | Where | v2 |
-|---|---|---|
-| Mark (`mark`) | `layout.html`; files in `static/brand/` | done |
-| Memory strip (`memory-strip`, `.strip`) | Studio, Models, Get models; Chat and first-run next | done |
-| Memory gauge (`gauge`, `memory-legend`) | Strip, Running | done |
+| Component | Where |
+| --- | --- |
+| Mark (`mark`) | `layout.html`, with files in `static/brand/` |
+| Memory strip (`memory-strip`, `.strip`) | Studio, Models, Get models |
+| Memory gauge (`gauge`, `memory-legend`) | The strip, Running now |
 
-**Mark usage:** always this shape, in one color or with its lamp; never on a busy picture, and at 16 px or larger.
+The mark is always the same shape, in one color or with its lamp, at 16 px or larger and never on a busy picture.
 
 ## Shell
 
-| Component | Where | v2 |
-|---|---|---|
-| Sidebar, `.nav-item` | `layout.html`, 1024 px and up | tokens |
-| Tab bar, `.tabbar`, `.tab` | `layout.html`, under 1024 px | tokens |
-| More sheet | `layout.html` | tokens |
-| Run pill, `.run-pill` | `layout.html` | tokens |
-| Page title and lead, `.page-title`, `.page-lead` | Every page | done |
+| Component | Where |
+| --- | --- |
+| Sidebar, `.nav-item` | 1024 px and wider |
+| Tab bar, `.tabbar`, `.tab`, and the More sheet | Narrower than 1024 px |
+| Run pill, `.run-pill` | Every page, while something is generating |
+| Page title and lead, `.page-title`, `.page-lead` | Every page |
 
 ## Controls
 
-| Component | Where | v2 |
-|---|---|---|
-| Buttons, `.btn`, `.btn-primary`, `.btn-quiet`, `.icon-btn` | Everywhere | tokens |
-| Chips, `.chip`, `.lab-chip` | Docks, filters | tokens |
-| Inputs, `.input` | Forms | tokens |
-| Segmented, `.segmented`, `.decide-types` | Models, Admin, Decisions | tokens |
-| Sheets, `.sheet`, `sheet-head`, `confirm` | Everywhere | tokens |
-| Composer, `.composer-box`, `.lab-dock`, `lab-field` | Chat, Studio tools | tokens |
+| Component | Where |
+| --- | --- |
+| Buttons, `.btn`, `.btn-primary`, `.btn-quiet`, `.icon-btn` | Everywhere |
+| Chips, `.chip`, `.lab-chip` | Docks, filters |
+| Inputs, `.input` | Forms |
+| Segmented, `.segmented`, `.decide-types` | Models, Admin, Decisions |
+| Sheets, `.sheet`, `sheet-head`, `confirm` | Everywhere |
+| Composer, `.composer-box`, `.lab-dock`, `lab-field` | Chat, Studio |
 
 ## Lists and content
 
-| Component | Where | v2 |
-|---|---|---|
-| Grouped lists, `.list-group`, `.list-row`, `.list-label` | Settings, More, Models | tokens |
-| Model rows, `model-row`, `.model-avatar` | Models, Running | tokens |
-| Cards, `.card` | Details, Running | tokens |
-| Pills and badges, `.pill`, `.badge` | Models, Running | tokens |
-| Notices, `.notice` | Everywhere | tokens |
-| Empty states, `empty-state`, `.lab-empty` | Voices, Admin, Running, Studio tools | tokens |
-| Skeleton, `.skeleton` | Trays | tokens |
+| Component | Where |
+| --- | --- |
+| Grouped lists, `.list-group`, `.list-row`, `.list-label` | Settings, More, Models |
+| Model rows, `model-row`, `.model-avatar` | Models, Running now |
+| Cards, `.card` | Details, Running now |
+| Pills and badges, `.pill`, `.badge` | Models, Running now |
+| Notices, `.notice` | Everywhere |
+| Empty states, `empty-state`, `.lab-empty` | Voices, Admin, Running now, Studio |
+| Skeleton, `.skeleton` | Trays |
 
 ## Studio
 
-| Component | Where | v2 |
-|---|---|---|
-| Landing, `.studio-card`, `.studio-tile`, `tool-icon` | Studio | done |
-| Picture gallery and viewer, `.image-*`, `.viewer`; editing a picture, `.image-source` | Image | done |
-| Video item | Video | tokens |
-| Speech item, waveform, `.speech-*` | Speech | tokens |
-| Recording panel, transcript, `.transcribe-*`, `.transcript-*` | Transcribe | tokens |
-| Decision result, batch, `.decide-*` | Decisions | done |
+| Component | Where |
+| --- | --- |
+| Landing, `.studio-card`, `.studio-tile`, `tool-icon` | Studio |
+| Picture gallery, viewer and editing, `.image-*`, `.viewer`, `.image-source` | Image |
+| Waveform, `.speech-*` | Speech |
+| Recording panel and transcript, `.transcribe-*`, `.transcript-*` | Transcribe |
+| Results and batches, `.decide-*` | Decisions |
 
-## Not built yet
-
-First-run pages, sign-in landing, no-access, expired, 404 and error pages; the model chip and picker in Chat's header; the v2 icon set (`icon-*` in the templates are still v1 drawings).
+Text in the interface doesn't name particular models.

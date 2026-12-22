@@ -11,7 +11,7 @@ A failed install says why. `local-base models install` prints `Reason: …` afte
 | `gated_or_auth_required` | HTTP 401 or 403 | Accept the model's terms at its source and set a token: `HF_TOKEN`, or an auth profile for a private host |
 | `not_found` | HTTP 404 or 410 | The file moved. Update your catalog, or report it for a built-in model |
 | `interrupted` | Cancelled, or the gateway stopped | Install again |
-| `unknown` | Anything else, including other local file errors and failures from before reasons existed | Check `local-base logs --level error` |
+| `unknown` | Anything else, including other local file errors | Check `local-base logs --level error` |
 
 ## Stopping an install
 

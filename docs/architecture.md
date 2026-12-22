@@ -1,0 +1,105 @@
+# Architecture
+
+LocalBase is one executable, built from TypeScript with [Effect](https://effect.website) and Bun. It holds the HTTP gateway, the web interface and the CLI. Each model runs in a separate backend process, such as `llama-server`, and the gateway forwards requests to it on loopback.
+
+Everything lives in [`effect/`](../effect/). Paths below are relative to `effect/src/` unless they say otherwise.
+
+## Life of a request
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant G as Gateway
+    participant Q as Queue and memory
+    participant B as Backend process
+    C->>G: POST /v1/chat/completions
+    G->>G: Match the route, identify the caller, check the permission
+    G->>G: Read and validate the body
+    G->>Q: Ask for the model
+    Note over Q: Wait in line (429 if full or too slow)
+    Note over Q: Switch model if needed, check memory (503 or 422 if refused)
+    Q->>B: Start it and wait until it is ready, if it isn't running
+    Q-->>G: Lease
+    G->>B: Forward the request
+    B-->>C: Response, streamed as it arrives
+    G->>Q: Release the lease when the body ends
+```
+
+1. `gateway/server.ts` accepts connections, and `gateway/pipeline.ts` runs what every request goes through: the route table, sign-in, limits, logging and usage counts.
+2. `gateway/table.ts` lists every route with its methods, its permission and what the browser may call. `gateway/handlers.ts` binds each one to a handler.
+3. The handlers are in `gateway/infer/` (the OpenAI-compatible routes), `gateway/runs/` (generation that carries on after a page is closed), `gateway/admin/` (`/_localbase`) and `gateway/browser/` (sign-in).
+
+## Startup and shutdown
+
+`cmd/serve.ts` reads the options and calls `gatewayrun/`. That takes the lock on the data directory, checks that its files are private, stops backends an earlier gateway left behind, opens the store, builds the runtimes and starts listening. No model is loaded until a request needs it.
+
+A stop drains requests for up to 9 seconds, kills whatever is left at 12 and exits by 13.5, inside the 15 seconds a service manager allows. See `gatewayrun/shutdown.ts`.
+
+## Runtimes and queueing
+
+There is one active model for each type: chat (which includes embeddings and decisions), transcription, speech, image and video.
+
+- `runtime/llm.ts` runs llama-server, which can serve several requests at once. `runtime/service.ts` runs the others, one request at a time.
+- `runtime/waitqueue.ts` is the queue for each type. It is first in, first out, even when requests name different models, so a model switch waits for the requests ahead of it.
+- `runtime/llmPlan.ts` and `runtime/plan.ts` turn a model, a backend and the machine into a launch plan: arguments, context size, slots and memory demand.
+- `runtime/binaries.ts` downloads the pinned runtime packages. `runtime/process.ts` starts and watches a process, and `runtime/survivors.ts` finds ones left behind.
+- `backends/` holds the backend definitions, built in (`effect/assets/backends`) or added by the user, and picks one for each model.
+- `video/` keeps video jobs, which are accepted first and run later.
+
+## Memory admission
+
+Before a backend starts, `memory/controller.ts` reserves its demand against the memory that is free, less a reserve for the system. A model that can never fit is refused with 422, and one that doesn't fit now with 503.
+
+- `memory/host.ts` reads the machine. `memory/gpupool.ts` covers a discrete GPU, and `placement/` decides how to split a model between it and the CPU.
+- The demand is the peak seen on this machine, a checked-in measurement, one from the catalog feed, or an estimate (`memory/estimate.ts`), in that order. See [memory calibration](memory-calibration.md).
+- `runtime/recovery.ts` stops idle runtimes to make room. `runtime/pressure.ts` watches free memory every 2 seconds and stops runtimes when it runs short.
+
+See [the memory reserve](internals/memory-reserve.md) for the figures and the open question about the default.
+
+## Models and the catalog
+
+`catalog/` builds one catalog from three layers, each overriding the one before:
+
+1. built-in entries, from `effect/assets/catalog`;
+2. the published feed, [`catalog/feed-v2.json`](../catalog/feed-v2.json), downloaded about once a day;
+3. the user's files in `<root>/catalog.d/`.
+
+`hub/` searches Hugging Face and turns a repository into an entry. `acquire/` resolves and downloads files from any source, and `install/` installs a catalog entry with its checksums. Imported models are kept in the store rather than the catalog, in the form `models/` defines. `library/` holds the operations on all of them: install, import, select, place, unload and remove. See [imports and backend selection](internals/model-import-and-backend-selection.md).
+
+## Store and data directory
+
+`store/` is SQLite. The schema is in `store/schema.ts`, and a change appends to `MIGRATIONS`. A database another program or an unsupported version made is refused and left as it was.
+
+`root/` owns the data directory: its marker, lock, permissions and paths. `conf/` turns saved settings, environment variables and flags into the configuration in force, and reads and writes the [declarative file](declarative-config.md). `backup/` copies settings out and restores them.
+
+## Identity and permissions
+
+`auth/` covers API keys, browser sessions, OpenID Connect, Cloudflare Access, magic links, the local sign-in link and the policy that maps people to roles. Permissions are listed in `auth/auth.ts`. `audit/` records who changed what. The [threat model](internals/threat-model.md) says what this defends against.
+
+## Web interface
+
+The server renders the pages. `web/` holds a module for each page, and the templates, styles, scripts and fonts are in `effect/assets/web`. Pages use htmx and small JavaScript modules, with no bundler. A page calls the API through `/app/api`, which allows only what the route table marks for the browser and checks a CSRF token on every change. See [UI components](internals/ui-components.md).
+
+## Telemetry
+
+An operation named with `Effect.fn("area.operation")` becomes a trace span. `obs/` turns log calls into redacted events in `logs/events.jsonl`, keeps the metrics behind `GET /metrics`, and exports traces, logs and metrics when an OTLP endpoint is set. `usage/` keeps hourly counts in the store and never exports them.
+
+Prompts, replies, request bodies and credentials must not reach a log, a span or a metric. The handler redacts attributes whose names suggest them, but don't rely on that.
+
+## Service, upgrade and CLI
+
+`service/` writes and manages the launchd, systemd or Task Scheduler entry. `upgrade/` verifies and installs a signed release. `windows/` holds what only Windows needs. `cmd/` has one file for each group of commands, and `cli/` parses arguments and prints results.
+
+## Where to add things
+
+| To add | Do this |
+| --- | --- |
+| An API route | Add it to `gateway/table.ts` with its permission, bind it in `gateway/handlers.ts`, and describe it in `effect/assets/openapi.json`. Then run `bun effect/scripts/openapi-docs.ts` |
+| A command | Add it in `cmd/` and list it in `cmd/app.ts`. Put the work in its domain directory, so the API and the pages can share it |
+| A setting | Add it in `conf/`, and to `store/schema.ts` if it is saved |
+| A built-in model | See [add a model to the catalog](../CONTRIBUTING.md#add-a-model-to-the-catalog) |
+| A page | Add a module in `web/`, a template in `effect/assets/web/templates`, and register it in `web/ui.ts` |
+| A database change | Append a migration in `store/schema.ts`. Never edit one that has been released |
+| A helper two directories need | `shared/` |
+
+Tests mirror this layout in `effect/test/`. They use temporary data directories and a fake backend (`effect/test/support`), so they need no models. `effect/test/browser` drives a real browser.

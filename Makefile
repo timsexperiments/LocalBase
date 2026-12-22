@@ -27,10 +27,11 @@ run: install ## Run a gateway on a throwaway root in .scratch (PORT=26400, runti
 test: install ## Tests; needs no models or GPU
 	bun test --only-failures scripts && cd effect && bun test --only-failures
 
-check: install ## Formatting, types, repo guards and compiled CSS; quick, runs no tests
+check: install ## Formatting, types, repo guards and generated files; quick, runs no tests
 	bun run check && cd effect && bunx prettier --check src test bench scripts && bun run typecheck
 	scripts/check-repo-hygiene.sh
 	scripts/tailwind.sh --check
+	bun effect/scripts/openapi-docs.ts --check && bun effect/scripts/catalog-feed.ts --check
 
 format: install ## Format the TypeScript
 	bun run format && cd effect && bun run format

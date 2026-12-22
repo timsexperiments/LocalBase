@@ -8,67 +8,65 @@ See the [versioning policy](docs/versioning.md) for what is stable before 1.0.
 
 ## [0.2.0] - Unreleased
 
-LocalBase's default build is rewritten in Go; the Effect build is a preview and the only Windows build. The Go build is one static binary with the UI built in, and it takes over an existing 0.1 data directory in place. Rolling back to 0.1.0 is a binary swap; see [upgrade and rollback](docs/upgrade.md).
+**Start with a new data directory.** 0.2.0 doesn't read data from 0.1.0. It refuses an old database and leaves it unchanged. Move `~/.local/share/local-base` aside, then set up again. See [upgrading](docs/upgrade.md#from-010).
 
 ### Added
 
-- **Effect and Bun preview** with an unsigned native Windows x64 ZIP, per-user startup, CPU inference and experimental, unverified CUDA. Go remains the default; macOS and Linux users can select the alternative build with `LOCALBASE_VARIANT=effect`. See [installation](docs/install.md).
-- **First-run sign-in link:** `local-base access login-link`, for a browser on the same computer only. See [first-run sign-in](docs/first-run-sign-in.md).
-- **Failed installs say why:** `error.reason`. See [install failures](docs/install-failures.md).
-- **Host and admission API:** `GET /_localbase/host` and `GET /_localbase/models/{id}/admission`.
-
-- **Studio pages:** Image, Speech, Transcribe, Video and Decisions, in a redesigned web interface with Chat, Models, Running now, voices, Settings and Admin.
-- **Detached runs:** generation in the web interface carries on when you leave the page, and the page re-attaches when you return. Checkpoints in `<root>/runs/` hold model output in plaintext for up to 30 minutes after a run ends.
-- **Placement:** run each model automatically, GPU only, CPU only or with custom layers. NVIDIA support is tested with synthetic fixtures only.
-- **Model imports:** from Hugging Face, direct URLs and local files, with private download headers, automatic backend detection and a per-device override.
-- **Fit-aware default chat model:** an ordered list of defaults, from which LocalBase picks the first that fits.
-- **Explicit unload:** `POST /_localbase/models/{id}/unload`.
-- **Admin lockout protection** in the API: `409 would_lock_out_admins`.
-- **Speech:** CrispASR on macOS ARM64, with `local-base speech marking on|off`. See [speech marking](docs/speech-marking.md).
-- **Image API:** `data[i].seed` echoes each image's seed. Long speech that gets cut is flagged by `X-Localbase-Audio-Truncated`.
-- **Verified upgrades.** Go and Effect release builds trust the Ed25519 public key `localbase-release-1`. The updater verifies `checksums.txt.sig` before accepting an archive and preserves the previous executable for rollback. Older builds without the key require a manual update. See [the upgrade command](docs/upgrade-command.md).
-- **Release tooling.** The release workflow stages separate Go and Effect archives, software bills of materials, build attestations and matching source. A maintainer reviews and signs the final checksum list before publishing the draft.
-- **Effect gateway clients:** OpenAI-style decisions alongside Jev/SystemOne, base64 embeddings and structured Responses output. The [AI SDK guide](effect/AI-SDK.md) covers the supported clients, video adapter and task-specific settings.
-- **Configuration defaults:** both builds can preview hardware defaults with `config show --defaults`.
-- **Effect task planning and cleanup:** `models recommend --task`, `models provision` with a preview before `--apply`, weight cleanup, and `--dry-run` previews for reset and uninstall. See the [Effect guide](effect/README.md).
-- **Effect Hugging Face previews:** `models search --preview` shows file choices and fit estimates. `models add --dry-run` shows pinned files, capabilities and estimated memory fit without adding anything. `--expect-revision <commit>` stops if the Hub commit changed since the preview.
-- **Stateless Responses subset in the Effect gateway:** `POST /v1/responses` for text, JSON Schema output and client-executed function calls, with streaming. Stored conversations, previous response IDs, hosted tools and multimodal input are unsupported.
-- **Codex CLI preview:** `local-base connect codex` writes a configuration for a separate `CODEX_HOME`, tested only with Codex CLI 0.179.0 and local text and function tools. See the [coding agent checks](effect/docs/coding-agents.md).
+- **Windows x64 preview:** an unsigned ZIP with CPU inference, a background task that starts at sign-in, and experimental, unverified NVIDIA support. See [installation](docs/install.md#windows-x64-preview).
+- **A redesigned web interface:** Chat, Models, Running now, voices, Settings and Admin, and Studio pages for Image, Speech, Transcribe, Video and Decisions.
+- **Runs that survive leaving the page:** generation started in the web interface carries on, and the page picks it up when you return. Their output is kept in `<root>/runs/` in plain text for up to 30 minutes after they end.
+- **First-run sign-in link:** `local-base access login-link`, for a browser on the same computer. See [first-run sign-in](docs/first-run-sign-in.md).
+- **Stateless Responses API:** `POST /v1/responses` for text, JSON Schema output and function calls, with streaming.
+- **`POST /v1/decisions`,** beside `POST /v1/systemone`, for decision models.
+- **`local-base connect`** prints settings for other apps, including the [Vercel AI SDK](effect/AI-SDK.md), opencode and Codex CLI. See [connect an app](docs/connect.md).
+- **Model imports** from Hugging Face, direct links and local files, with private download headers, automatic backend detection and a choice of backend on each computer.
+- **Models by task:** `models recommend --task` and `models provision`. Previews with `models search --preview` and `models add --dry-run`. See [find and install models](docs/user-catalog.md).
+- **Placement:** run each model automatically, on the GPU only, on the CPU only or split between them.
+- **An ordered list of default chat models,** from which LocalBase picks the first that fits.
+- **Unload a model** from the web interface or with `POST /_localbase/models/{id}/unload`.
+- **Usage totals:** hourly counts by key, model and route, kept on this computer. See [usage](docs/usage.md).
+- **Backup and restore** of settings, keys and voices. See [backup](docs/backup.md).
+- **Signed upgrades:** `local-base upgrade` verifies a signed release and keeps the previous executable for `upgrade rollback`. See [upgrades](docs/upgrade.md).
+- **OpenTelemetry metrics** beside traces and logs, and Prometheus metrics at `GET /metrics`.
+- **Host and admission API:** `GET /_localbase/host` and `GET /_localbase/models/{id}/admission`. See [host and admission API](docs/host-api.md).
+- **CrispASR speech** on macOS and Windows, with `local-base speech marking on|off`. See [speech marking](docs/speech-marking.md).
+- **Failed installs say why.** See [install failures](docs/install-failures.md).
+- **`--dry-run`** for `reset` and `uninstall`, and `models remove-weights` to free disk space.
+- **Protection from locking yourself out:** an access change that would leave no administrator answers `409 would_lock_out_admins`.
+- **Each image's seed** in `data[i].seed`, and `X-Localbase-Audio-Truncated` on speech that was cut.
 
 ### Changed
 
-- **For contributors: the Go code is at the repository's top.** There's no more `cd go`: the module, `cmd/`, `internal/`, `test/`, `tools/` and `scripts/` sit at the root, and the module path is `github.com/timsexperiments/LocalBase`. `go install` needs a tag that contains the Go module, so `github.com/timsexperiments/LocalBase/cmd/localbase@latest` fails while v0.1.0 is the newest tag. A clone always builds with `go build ./cmd/localbase`. The developer docs moved with it: `go/docs/` is now `docs/internals/`, and `go/DESIGN.md` is `docs/DESIGN.md`. Old GitHub links into `go/…` no longer resolve.
+For API clients:
 
-These differ from 0.1.0 for API clients:
-
-- `serve --no-auth` refuses a non-loopback host, and answers 403 to foreign `Host` values, proxy headers and foreign origins.
-- The database is created 0600, and `serve` tightens older data directories.
-- An unparseable multipart body returns 400 `validation_failed`, not 500 `gateway_error`.
+- `serve --no-auth` refuses a host that isn't loopback, and answers 403 to foreign `Host` values, proxy headers and foreign origins.
+- A multipart body that can't be parsed returns 400 `validation_failed`, not 500 `gateway_error`.
 - The wrong method on a JSON inference route returns 405 with `Allow`, not 400.
 - A chat request with an empty `messages` list is refused.
-- Only a chat model becomes the active chat model; a decision or embedding model no longer does.
-- A request after a permanent model start failure, a request cut off by a memory emergency and an input over the backend's batch size each have revised responses. See [the design notes](docs/DESIGN.md), §13.6.
+- A chat request that names a web address for an image or other media is refused with `remote_media_not_allowed`. Send a `data:` URL.
+- A model that can never fit answers 422 `model_too_large`, without `Retry-After`.
+
+For everyone:
+
+- The database and the data directory are private to your account.
+- The smallest context size is 2,048 tokens.
+- Only a chat model can become the default chat model.
 
 ### Removed
 
-- New GitHub sign-in registrations. Use OIDC, Cloudflare Access or magic links. Existing GitHub registrations can only be listed and removed.
-
-### Fixed
-
-- **`scripts/build.sh` with an output in a directory that didn't exist** wrote the binary to `/local-base` instead of failing. It happened with DEVELOPMENT's `scripts/build.sh dist/local-base` on a fresh clone. It now creates the directory, and stops if it can't.
-- **Diagnostics bundle on Linux and Intel Macs:** each model's memory verdict and `systemMemoryGb` now use this computer's memory, as `models list` and `models show` do. They were `0` and "won't fit" for every model.
+- **GitHub sign-in.** Use OpenID Connect, Cloudflare Access or emailed links.
 
 ### Security
 
-- The legacy 0.1.0 browser interface could let signed-in users list models and run inference beyond their policy grants. Keep that interface private and restrict sign-in at your identity provider until you upgrade. Review the [rollback precautions](docs/upgrade.md#rolling-back-to-the-typescript-010-binary) before returning to 0.1.0.
+- In 0.1.0, people signed in through a browser may list models and run inference beyond the permissions you gave them. This is fixed. Until you upgrade, keep the 0.1.0 web interface private.
 
 ### Known limits
 
-- Not qualified on real NVIDIA hardware on Linux or Windows, and Linux isn't qualified as an end-user install.
-- Low-memory behavior and reserve defaults haven't been checked on an 8 or 16 GB Mac.
-- Not checked on real phones or with a real microphone, and video hasn't had a real run through the web page.
-- Windows x64 is an Effect preview. It has no Authenticode signature. Windows may warn or block execution even when the archive checksum is valid.
-- The first signed release establishes trust for future upgrades. Upgrades were rehearsed only with test keys; a production upgrade between two signed public releases still needs verification.
+- Real NVIDIA hardware is untested, and Linux isn't qualified for everyday use.
+- Memory defaults haven't been checked on a Mac with 8 or 16 GB. The smallest chat model may be refused on 16 GB.
+- Real phones and microphones are untested, and video hasn't had a real run through the web page.
+- The Windows executable has no publisher signature, so Windows may warn or block it.
+- Upgrades have been rehearsed only with test keys. An upgrade between two signed public releases needs a second release.
 
 ## [0.1.0] - 2026-10-12
 

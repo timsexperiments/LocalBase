@@ -19,7 +19,7 @@ local-base diagnostics   # a redacted ZIP to attach to a bug report
 
 See [why a model was refused](model-refusals.md) and [the memory reserve](memory-reserve-guide.md). `local-base models recommend` lists what fits. `--bypass-memory-check` on `serve` starts despite memory warnings, and can make the machine swap or kill processes, so use it only when you understand that risk.
 
-**A media model refused for more than it needs:** an image, video, speech or transcription model is sized from the highest memory peak seen for its file and backend, when that is above its estimate. A peak from an unusually large request, or one recorded before peaks were kept per backend, keeps counting. `local-base models show <modelId>` lists them, and `local-base models forget-peaks <modelId>` clears them. Its next load is then sized from its estimate.
+**A media model refused for more than it needs:** an image, video, speech or transcription model is sized from the highest memory peak seen for its file and backend, when that is above its estimate. A peak from an unusually large request keeps counting. `local-base models show <modelId>` lists them, and `local-base models forget-peaks <modelId>` clears them. Its next load is then sized from its estimate.
 
 **On hosts with an NVIDIA GPU:** memory admission and placement for NVIDIA aren't qualified on real hardware yet. Rejection logs say which pool refused.
 
@@ -31,7 +31,7 @@ A failed install prints a reason. See [install failures](install-failures.md).
 
 ## Chat requests
 
-`400 remote_media_not_allowed` means a content part named a web address. Send the content itself: `image_url.url` must be a `data:` URL, and audio and files must hold base64, an id or a `data:` URL. A client that replays its history has to replace an address in an earlier message too. See [API details](api-details.md#image-and-video-inputs).
+`400 remote_media_not_allowed` means a content part named a web address. Send the content itself: `image_url.url` must be a `data:` URL, and audio and files must hold base64, an id or a `data:` URL. A client that replays its history has to replace an address in an earlier message too. See the [API guide](api.md#chat).
 
 ## A busy database
 
@@ -43,8 +43,8 @@ A failed install prints a reason. See [install failures](install-failures.md).
 
 ## Ports
 
-- **The gateway won't start.** Something else may hold port 2273: `lsof -nP -iTCP:2273 -sTCP:LISTEN`. Change it with `local-base configure` or `--port`.
-- **A runtime won't start.** It may be a runtime port; see the [port table](configuration.md#default-ports).
+- **The gateway won't start.** Something else may hold port 2273: `lsof -nP -iTCP:2273 -sTCP:LISTEN`. Use another port with `local-base serve --port <port>`, or save one under `[gateway]` in a [configuration file](declarative-config.md).
+- **A runtime won't start.** It may be a runtime port; see the [port table](configuration.md#addresses-and-ports).
 - **`Refusing to serve as root`.** A gateway runs the backends it downloads and reads model files from anywhere, so run it as an ordinary user. In a container that holds nothing else, `local-base serve --allow-root` goes ahead.
 - **Another gateway is using the data directory.** Each root allows one gateway at a time. Use a different `--root` for a second one.
 
@@ -56,9 +56,13 @@ A failed install prints a reason. See [install failures](install-failures.md).
 - **Locked out.** The local CLI still works: use `local-base access` from the machine that holds the data directory.
 - **API key refused in the browser.** That's expected: the browser accepts only sign-in sessions.
 
+## The database was refused
+
+`This database was not made by this version of LocalBase, so it was left unchanged` means the data directory belongs to another version, such as 0.1.0. Move it aside and start a new one, as [upgrading from 0.1.0](upgrade.md#from-010) says. `A newer LocalBase wrote this database` means you need the newer version.
+
 ## Service
 
-- **macOS: the binary exits with code 137 right after an upgrade.** It was probably copied over in place. [Replace it by rename](upgrade.md).
+- **macOS: the binary exits with code 137 right after an upgrade.** It was probably copied over in place. [Replace it by rename](upgrade.md#manual-upgrade).
 - **Linux: the service stops when you log out.** Run `loginctl enable-linger "$USER"`. See [running as a service](install.md#running-as-a-service).
 - **Logs on Linux** are in the user journal, as well as `local-base logs`.
 

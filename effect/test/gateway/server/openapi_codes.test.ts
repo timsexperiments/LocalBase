@@ -104,16 +104,14 @@ const DOCUMENTED = /\b[45][0-9][0-9]`?(?: with| and)? `?([a-z][a-z0-9]*(?:_[a-z0
 
 const documentedErrorCodes = (): Map<string, string> => {
   const docs = join(REPO, "docs")
-  const design = join(docs, "DESIGN.md")
   const pages = fs
     .readdirSync(docs)
     .filter((n) => n.endsWith(".md"))
     .map((n) => join(docs, n))
-    .filter((p) => p !== design)
     .sort()
   expect(pages.length).toBeGreaterThan(0)
   const found = new Map<string, string>()
-  for (const p of [design, ...pages]) {
+  for (const p of pages) {
     fs.readFileSync(p, "utf8")
       .split("\n")
       .forEach((line, i) => {

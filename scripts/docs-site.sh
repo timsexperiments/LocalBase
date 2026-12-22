@@ -63,7 +63,7 @@ for page in "$source"/*.md; do
     s{\]\(README\.md(#[^)]*)?\)}{]($ENV{BLOB}/README.md$1)}g;
     s{\]\(\.\./THIRD_PARTY_NOTICES\.md\)}{]($ENV{BLOB}/THIRD_PARTY_NOTICES.md)}g;
     s{\]\(\.\./(effect|catalog|runtimes|packaging|scripts|\.github)/}{]($ENV{BLOB}/$1/}g;
-    s{\]\((?:\.\./)?(internals/|DESIGN\.md)}{]($ENV{BLOB}/docs/$1}g;
+    s{\]\((?:\.\./)?(internals/)}{]($ENV{BLOB}/docs/$1}g;
     s{\]\((effect|catalog|runtimes|packaging|scripts|\.github|LICENSE|REUSE\.toml)(/|\))}{]($ENV{BLOB}/$1$2}g;
     s{\]\((?:\.\./)?CONTRIBUTING\.md}{](contributing.md}g;
     s{\]\((?:\.\./)?ROADMAP\.md}{](roadmap.md}g;

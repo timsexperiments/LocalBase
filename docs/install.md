@@ -1,42 +1,12 @@
 # Installing LocalBase
 
-LocalBase is one binary with the UI built in. It downloads model runtimes and models when you ask for them, into its data directory (`~/.local/share/local-base` by default).
+LocalBase is one executable with the web interface built in. It downloads models and runtimes when you ask for them, into its data directory.
 
-## What the checks verify
+Check [what runs where](platforms.md) first. If you have 0.1.0, read [upgrading from 0.1.0](upgrade.md#from-010).
 
-For a first install, the script and manual steps below compare the archive with `checksums.txt`. To verify where the files came from, check the GitHub build attestations for the archive and checksum list. For example, on Windows use
+## macOS and Linux
 
-```powershell
-gh attestation verify .\checksums.txt --repo timsexperiments/LocalBase
-gh attestation verify .\local-base-windows-x64.zip --repo timsexperiments/LocalBase
-```
-
-The [built-in updater](upgrade-command.md) in Go and Effect release builds additionally verifies the maintainer's Ed25519 signature in `checksums.txt.sig` using the embedded public key `localbase-release-1`. First-install scripts do not perform this signature check. Older binaries without the key need a manual installation of a trusted release before they can verify future updates.
-
-## Windows x64 preview
-
-<!-- windows-download -->
-Open [GitHub Releases](https://github.com/timsexperiments/LocalBase/releases) and look under **Assets** for `local-base-windows-x64.zip`. Older releases may have no Windows build. Download `checksums.txt` from the same release. The corresponding source is in `local-base-effect-source.tar.gz`.
-
-The ZIP contains an unsigned executable. Windows may warn about the publisher or block the app. Keep security protections enabled. Install the [Visual C++ x64 Redistributable](https://aka.ms/vc14/vc_redist.x64.exe) for the CPU backends.
-
-In PowerShell, open the download folder and verify the archive before extracting it.
-
-```powershell
-$zip = "local-base-windows-x64.zip"
-$hash = (Get-FileHash $zip -Algorithm SHA256).Hash
-if ((Get-Content .\checksums.txt) -notcontains "$hash  $zip") { throw "Missing or mismatched checksum" }
-Expand-Archive $zip -DestinationPath .\LocalBase
-cd .\LocalBase
-.\local-base.exe init
-.\local-base.exe serve --host 127.0.0.1
-```
-
-Open the one-time sign-in link from the terminal. Press Ctrl+C to stop. For background startup and updates see the [Windows guide](../effect/README.md#windows-x64-preview).
-
-## Install script for macOS and Linux
-
-The script verifies the archive against the release's `checksums.txt`, never uses sudo and installs to `~/.local/bin`. Read it before you run it:
+The script checks the archive against the release's `checksums.txt`, never uses sudo and installs to `~/.local/bin`. Read it before you run it:
 
 ```sh
 curl -fsSLO https://github.com/timsexperiments/LocalBase/releases/latest/download/install.sh
@@ -46,67 +16,85 @@ sh install.sh
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `LOCALBASE_VARIANT` | `go` | Choose `go` or `effect` on macOS and Linux |
 | `LOCALBASE_VERSION` | `latest` | Release to install, such as `0.2.0` |
-| `LOCALBASE_INSTALL_DIR` | `~/.local/bin` | Where the binary goes |
+| `LOCALBASE_INSTALL_DIR` | `~/.local/bin` | Where the executable goes |
 | `LOCALBASE_LICENSE_DIR` | `~/.local/share/doc/local-base` | Where the license texts go |
 | `LOCALBASE_RELEASE_URL` | GitHub releases | Download from this base URL instead |
 
-## Effect preview on macOS and Linux
+Then follow the [quickstart](../README.md#quickstart).
 
-Choose a [release](https://github.com/timsexperiments/LocalBase/releases) that lists the Effect archive for your machine. Download its `install.sh` and review it. Older installers may ignore the variant setting. To try the preview without replacing your regular installation, run the following from the download directory.
+### Install by hand
 
-```sh
-LOCALBASE_VARIANT=effect \
-  LOCALBASE_INSTALL_DIR="$HOME/.local/opt/local-base-effect/bin" \
-  LOCALBASE_LICENSE_DIR="$HOME/.local/opt/local-base-effect/licenses" \
-  sh install.sh
-exe="$HOME/.local/opt/local-base-effect/bin/local-base"
-root="$HOME/.local/share/local-base-effect"
-"$exe" --root "$root" init
-"$exe" --root "$root" serve --host 127.0.0.1 --port 2274
-```
+Download the archive for your computer and `checksums.txt` from the [releases page](https://github.com/timsexperiments/LocalBase/releases).
 
-Repeat the same variant and directory settings for updates. The [Effect guide](../effect/README.md) covers telemetry, local builds and testing.
-
-## Manual install and verification
-
-Download an archive and `checksums.txt` from the [releases page](https://github.com/timsexperiments/LocalBase/releases).
-
-| Platform | Archive |
+| Computer | Archive |
 | --- | --- |
 | macOS, Apple Silicon | `local-base-macos-arm64.zip` |
 | macOS, Intel | `local-base-macos-x64.zip` |
 | Linux, x86-64 | `local-base-linux-x64.tar.gz` |
 | Linux, ARM64 | `local-base-linux-arm64.tar.gz` |
 
-See the [README](../README.md) for what each platform supports. Then verify and install:
-
 ```sh
 shasum -a 256 -c --ignore-missing checksums.txt   # or: sha256sum -c --ignore-missing checksums.txt
-gh attestation verify local-base-linux-x64.tar.gz --repo timsexperiments/LocalBase
 tar -xzf local-base-linux-x64.tar.gz              # macOS: unzip local-base-macos-arm64.zip
 mkdir -p ~/.local/bin
 mv local-base-linux-x64 ~/.local/bin/local-base
 ```
 
-For Effect, choose `local-base-effect-macos-arm64.zip`, `local-base-effect-macos-x64.zip`, `local-base-effect-linux-arm64.tar.gz` or `local-base-effect-linux-x64.tar.gz`. The executable inside has the same name as its Go counterpart. The release includes separate SPDX software bills of materials for Go (`local-base.spdx.json`) and Effect (`local-base-effect.spdx.json`).
+There is no Homebrew tap yet.
 
-## Homebrew
+## Windows x64 preview
 
-Releases include a formula, `local-base.rb`, generated from [`packaging/homebrew/local-base.rb.tmpl`](../packaging/homebrew/local-base.rb.tmpl). There is no published tap yet. A maintainer has to create one, such as `timsexperiments/homebrew-tap`, and commit that file to it. The formula has passed a Ruby syntax check only, not `brew audit` or a real install.
+<!-- windows-download -->
+Open [GitHub Releases](https://github.com/timsexperiments/LocalBase/releases) and download `local-base-windows-x64.zip` and `checksums.txt` from the same release. Older releases may have no Windows build.
+
+**The executable is unsigned.** Windows may warn about the publisher or block it, and company policy may too. Leave those protections on.
+
+1. Install the [Visual C++ x64 Redistributable](https://aka.ms/vc14/vc_redist.x64.exe). Without it, llama-server can exit with status 53.
+2. In PowerShell, open the download folder, verify the archive and extract it to a permanent, private folder:
+
+   ```powershell
+   $zip = "local-base-windows-x64.zip"
+   $hash = (Get-FileHash $zip -Algorithm SHA256).Hash
+   if ((Get-Content .\checksums.txt) -notcontains "$hash  $zip") { throw "Missing or mismatched checksum" }
+   Expand-Archive $zip -DestinationPath "$env:LOCALAPPDATA\Programs\LocalBase"
+   cd "$env:LOCALAPPDATA\Programs\LocalBase"
+   ```
+
+3. Start it, and open the sign-in link it prints:
+
+   ```powershell
+   .\local-base.exe serve
+   ```
+
+Press Ctrl+C to stop. To run in the background instead, use `.\local-base.exe start`, which also starts it whenever you sign in to Windows. `stop` turns that off. Keep the executable in the same folder.
+
+Data goes in `%LOCALAPPDATA%\LocalBase\data`. If you choose another place with `--root`, use a local NTFS drive that only your account, SYSTEM and Administrators can access.
+
+**What works:** chat, embeddings, transcription and image generation on the CPU, and Kokoro speech from imported weights with a matching voice. **NVIDIA is experimental** and unverified on real hardware. It needs driver 551.61 or later, and you choose it for each model with `models backend <id> --set llama.cpp-cuda` or `--set stable-diffusion.cpp-cuda`. Video needs NVIDIA and [experimental models](video-qualification.md) turned on.
+
+## Verify where a download came from
+
+The steps above compare the archive with `checksums.txt`, which came from the same place. To check that GitHub built both from this repository, use the [GitHub CLI](https://cli.github.com):
+
+```sh
+gh attestation verify checksums.txt --repo timsexperiments/LocalBase
+gh attestation verify local-base-macos-arm64.zip --repo timsexperiments/LocalBase
+```
+
+Releases also carry `checksums.txt.sig`, the maintainer's signature. The [built-in updater](upgrade.md) checks it for you. The install script doesn't.
 
 ## Running as a service
 
-`local-base start` installs, enables and starts a per-user service. It needs no root. `local-base stop`, `restart` and `status` manage it, and `local-base logs` reads its logs.
+`local-base start` installs, enables and starts a service for your user. It needs no root. `stop`, `restart` and `status` manage it, and `logs` reads its logs.
 
-| Platform | Manager | Where it lives |
+| Platform | Manager | Name |
 | --- | --- | --- |
-| macOS | launchd | a LaunchAgent named `com.localbase.gateway.<hash>` |
-| Windows x64 | Task Scheduler | Per-user task at sign-in, managed by the compiled executable |
-| Linux | systemd `--user` | `~/.config/systemd/user/local-base-gateway-<hash>.service` |
+| macOS | launchd | `com.localbase.gateway.<hash>`, a LaunchAgent |
+| Linux | systemd `--user` | `local-base-gateway-<hash>.service` |
+| Windows | Task Scheduler | A task for your user, at sign-in |
 
-The hash comes from the data directory, so separate roots get separate services.
+The hash comes from the data directory, so each data directory gets its own service.
 
 On Linux a user service stops when you log out, unless lingering is on:
 
@@ -114,26 +102,24 @@ On Linux a user service stops when you log out, unless lingering is on:
 loginctl enable-linger "$USER"
 ```
 
-Output goes to the user journal (`journalctl --user -u 'local-base-gateway-*'`). To run without a service manager, use `local-base serve`.
-
-**Linux status:** the install script, archives and `serve` pass in CI on Ubuntu x86-64 and ARM64. **`local-base start` and the service flow are untested on a real host.** They last passed on 2026-10-21 in a disposable Debian container (`test/platform/systemd-check.sh`).
+Its output goes to the user journal (`journalctl --user -u 'local-base-gateway-*'`). `local-base start` hasn't been tried on a real Linux host. To run without a service manager, use `local-base serve`.
 
 ## Uninstall
 
+**This deletes all LocalBase data, including downloaded models, API keys and custom voices.** To keep the data, run only `local-base stop` and delete the executable.
+
 ```sh
-local-base stop
+local-base uninstall --dry-run                 # what it would remove
 local-base uninstall --yes                     # removes the service and the data directory
 rm -f ~/.local/bin/local-base ~/.local/bin/local-base.previous
 rm -rf ~/.local/share/doc/local-base
 ```
 
-**`uninstall` deletes all LocalBase data, including downloaded models, API keys and custom voices.** To keep the data, run only `local-base stop` and remove the binary. Chat history lives in your browser and isn't affected.
-
-`uninstall` also removes this root's private read copies left by interrupted reads, from your cache and temp folders. It leaves copies a running command still holds, and other roots' copies.
+Backups you made stay where they are, and chat history stays in your browser.
 
 ## Signing setup for maintainers
 
-On version tags, `.github/workflows/release.yml` signs and notarizes the Go and Effect macOS executables. It creates a draft with build attestations. The Apple signing job needs these repository secrets.
+On a version tag, `.github/workflows/release.yml` signs and notarizes the macOS executables and creates a draft release with build attestations. It needs these repository secrets:
 
 | Secret | What it holds |
 | --- | --- |
@@ -143,4 +129,4 @@ On version tags, `.github/workflows/release.yml` signs and notarizes the Go and 
 | `APPLE_ID_PASSWORD` | App-specific password for that Apple ID |
 | `APPLE_TEAM_ID` | Apple developer team ID |
 
-Pull requests build unsigned artifacts and publish nothing. The Ed25519 release key stays with the maintainer. Follow the [release checklist](https://github.com/timsexperiments/LocalBase/blob/main/docs/release-checklist.md) to review the draft, sign its checksum list locally and attach the signature before publishing. Apple notarization and Windows Authenticode are separate from this step.
+Pull requests build unsigned artifacts and publish nothing. The Ed25519 release key stays with the maintainer, who signs the checksum list by hand. See the [release checklist](release-checklist.md).

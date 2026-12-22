@@ -7,7 +7,7 @@ Some speech runtimes mark what they generate. This note says what LocalBase does
 | CrispASR | An inaudible AI-content watermark in the audio. **No C2PA manifest** | No watermark |
 | tts-server | Not marked | Not marked |
 
-**Why no C2PA:** CrispASR can write a C2PA manifest into its own WAV files, but LocalBase keeps only the audio samples and writes its own WAV header, so the manifest isn't passed through. Whether to pass it through is an open project decision.
+**Why no C2PA:** CrispASR can write a C2PA manifest into its own WAV files, but LocalBase keeps only the audio samples and writes its own WAV header, so the manifest is lost.
 
 **Changing it:**
 

@@ -14,15 +14,15 @@
 | CSRF key | `runtime/ui-csrf.key` | Raw key |
 | Instance and service tokens | `runtime/gateway.lock/owner.json`. The service token is also in `service/manifest.json` and the launchd plist or systemd unit | Plain text |
 
-**Copies of the database hold all of its plain-text secrets.** That includes `local-base.db.bak-*` files and any backup you make, so protect them the same way.
+**Copies of the database hold all of its plain-text secrets.** That includes any [backup](backup.md) you make, so protect them the same way.
 
 ## What the permissions don't protect against
 
 - The same account, or root.
 - A backup of the disk.
 
-## Older data directories
+## If the permissions are loosened
 
-`serve` tightens an older data directory when it starts, except `models/` and `bin/`, which hold no secrets. A failure logs the warning `root.permissions-failed` and doesn't stop startup. Only `serve` does this, so a loose copy stays loose until the next start, and a symlinked database keeps its target's permissions.
+`serve` makes the files private again when it starts, except under `models/` and `bin/`, which hold no secrets. If it can't, it logs `root.permissions-failed`.
 
-**After a rollback to TypeScript 0.1.0:** it creates the database under your umask, usually 0644, and doesn't tighten anything. The 0700 data directory still keeps other users out.
+It won't start if another account could have changed something that decides who can sign in or what runs, such as the database or `ui-access.json`. The message gives the command that fixes it.
