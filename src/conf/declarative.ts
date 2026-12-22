@@ -6,13 +6,15 @@
  * memory settings; secrets, observability and process overrides are not part of it and are preserved
  * on apply.
  */
-import { Result } from "effect"
+import { Result, Schema, type SchemaAST, SchemaIssue } from "effect"
 import type { Catalog } from "../catalog/catalog.ts"
 import { isDecision, isEmbedding } from "../catalog/spec.ts"
 import { trimWhitespace } from "../obs/otlpconfig.ts"
 import { cloneConfig, type Config, emptyConfig, KINDS, type MemoryReserve } from "../store/config.ts"
 import { parseToml } from "./toml.ts"
 import { compatible, DocumentError, ineligible, type Issue, kindField, summary } from "./conf.ts"
+import { MAX_CONTEXT_TOKENS, MIN_CONTEXT_TOKENS } from "./environment.ts"
+import { typeName } from "../shared/guards.ts"
 import { compareBytes } from "../shared/order.ts"
 
 /** A value of the printed document. */
@@ -29,9 +31,15 @@ export const parseDocument = (text: string, cat: Catalog): Result.Result<Config,
   const doc = parseToml(text)
   // Parser diagnostics can name text from the file, including pasted secrets.
   if (Result.isFailure(doc)) return Result.fail(new DocumentError({ message: "Invalid TOML configuration." }))
-  const v = new Validator(cat)
-  const c = v.document(doc.success)
-  if (v.issues.length > 0) return Result.fail(new DocumentError({ message: summary(v.issues) }))
+  const read = Schema.decodeUnknownResult(documentSchema(cat), {
+    errors: "all",
+    onExcessProperty: "error",
+    reportInput: true
+  })(doc.success)
+  if (Result.isFailure(read)) {
+    return Result.fail(new DocumentError({ message: summary(issuesOf(read.failure.issue, [])) }))
+  }
+  const c = configOf(read.success)
   normalize(c)
   return Result.succeed(c)
 }
@@ -230,287 +238,214 @@ export const render = (c: Config): string => {
 
 // ---- validation
 
-type Table = Readonly<Record<string, unknown>>
-type Path = ReadonlyArray<string>
-
-const isTable = (x: unknown): x is Table => typeof x === "object" && x !== null && !Array.isArray(x)
-
-const has = (t: Table, k: string): boolean => Object.hasOwn(t, k)
-
-const received = (x: unknown, present: boolean): string => {
-  if (x === undefined || x === null) return present ? "null" : "undefined"
-  switch (typeof x) {
-    case "string":
-      return "string"
-    case "boolean":
-      return "boolean"
-    case "number":
-      return Number.isNaN(x) ? "NaN" : "number"
-  }
-  if (Array.isArray(x)) return "array"
-  if (typeof x === "object") return "object"
-  return "unknown"
+const TYPE_NAMES: Partial<Record<SchemaAST.AST["_tag"], string>> = {
+  Objects: "object",
+  Arrays: "array",
+  String: "string",
+  Number: "number",
+  Boolean: "boolean"
 }
 
-const MODEL_KEYS: ReadonlyArray<string> = [
-  "allowExperimental",
-  "selectedLlmModels",
-  "selectedSttModels",
-  "selectedTtsModels",
-  "selectedImageModels",
-  "selectedVideoModels",
-  "activeLlmModel",
-  "activeSttModel",
-  "activeTtsModel",
-  "activeImageModel",
-  "activeVideoModel",
-  "defaultLlmModels"
-]
+const formatLeaf = SchemaIssue.makeFormatterStandardSchemaV1()
 
-const at = (path: Path, ...k: Array<string>): Array<string> => [...path, ...k]
+const wrongType = (ast: SchemaAST.AST | undefined, received: string): string => {
+  const { message, expected } = ast?.annotations ?? {}
+  if (typeof message === "string") return message
+  const wanted = typeof expected === "string" ? expected : ((ast && TYPE_NAMES[ast._tag]) ?? "another value")
+  return `Invalid input: expected ${wanted}, received ${received}`
+}
 
-class Validator {
-  readonly issues: Array<Issue> = []
-  /** Issues that stop a parent refinement (zod's invalid type and unrecognized-key issues). */
-  private aborted = 0
-
-  constructor(private readonly cat: Catalog) {}
-
-  private add(path: Path, message: string): void {
-    const p = path.join(".")
-    this.issues.push({ path: p === "" ? "input" : p, message })
-  }
-
-  private abort(path: Path, message: string): void {
-    this.add(path, message)
-    this.aborted++
-  }
-
-  /** A strict object: fn reads the known keys, then extra keys are reported. */
-  private object(x: unknown, present: boolean, p: Path, known: ReadonlyArray<string>, fn: (o: Table, p: Path) => void) {
-    if (!isTable(x)) {
-      this.abort(p, `Invalid input: expected object, received ${received(x, present)}`)
-      return
-    }
-    fn(x, p)
-    const extra = Object.keys(x)
-      .filter((k) => !known.includes(k))
-      .map((k) => `"${k}"`)
-    if (extra.length === 1) this.abort(p, `Unrecognized key: ${extra[0]}`)
-    else if (extra.length > 1) this.abort(p, `Unrecognized keys: ${extra.join(", ")}`)
-  }
-
-  private field(m: Table, path: Path, key: string, known: ReadonlyArray<string>, fn: (o: Table, p: Path) => void) {
-    this.object(m[key], has(m, key), at(path, key), known, fn)
-  }
-
-  /** z.number() with .int() when integer, then min and max. */
-  private num(o: Table, path: Path, key: string, integer: boolean, lo: number, hi: number): number {
-    const p = at(path, key)
-    const x = o[key]
-    const f = typeof x === "number" ? x : undefined
-    if (f === undefined || Number.isNaN(f)) {
-      this.abort(p, `Invalid input: expected number, received ${received(x, has(o, key))}`)
-      return 0
-    }
-    if (integer && (!Number.isFinite(f) || f !== Math.trunc(f) || Math.abs(f) > Number.MAX_SAFE_INTEGER)) {
-      this.abort(p, "Invalid input: expected int, received number")
-      return 0
-    }
-    if (!Number.isFinite(f)) {
-      this.abort(p, "Invalid input: expected number, received number")
-      return 0
-    }
-    if (f < lo) this.add(p, `Too small: expected number to be >=${lo}`)
-    else if (hi !== Infinity && f > hi) this.add(p, `Too big: expected number to be <=${hi}`)
-    return f
-  }
-
-  private str(x: unknown, present: boolean, p: Path): string | undefined {
-    if (typeof x !== "string") {
-      this.abort(p, `Invalid input: expected string, received ${received(x, present)}`)
-      return undefined
-    }
-    return x
-  }
-
-  private host(o: Table, path: Path, key: string): string {
-    const p = at(path, key)
-    const s = this.str(o[key], has(o, key), p)
-    if (s === undefined) return ""
-    if (s.length < 1) this.add(p, "Too small: expected string to have >=1 characters")
-    else if (s.length > 253) this.add(p, "Too big: expected string to have <=253 characters")
-    if (s !== trimWhitespace(s) || /\s/.test(s)) this.add(p, "must not contain whitespace")
-    return s
-  }
-
-  private port(o: Table, path: Path, key: string): number {
-    return this.num(o, path, key, true, 1, 65535)
-  }
-
-  document(root: Table): Config {
-    const c = emptyConfig()
-    this.object(root, true, [], ["version", "gateway", "runtime", "models", "memory"], (o) => {
-      if (o["version"] !== 1) this.abort(["version"], "Invalid input: expected 1")
-      this.field(o, [], "gateway", ["host", "port"], (g, p) => {
-        c.gatewayHost = this.host(g, p, "host")
-        c.gatewayPort = this.port(g, p, "port")
-      })
-      this.field(
-        o,
-        [],
-        "runtime",
-        ["llmHost", "llmPort", "ctxSize", "ctxMode", "parallel", "sttHost", "sttPort"],
-        (r, p) => {
-          c.llmHost = this.host(r, p, "llmHost")
-          c.llmPort = this.port(r, p, "llmPort")
-          c.ctxSize = this.num(r, p, "ctxSize", true, 2048, 2_147_483_647)
-          const mode = r["ctxMode"]
-          if (mode === "auto" || mode === "explicit") c.ctxMode = mode
-          else this.abort(at(p, "ctxMode"), `Invalid option: expected one of "auto"|"explicit"`)
-          const x = r["parallel"]
-          if (typeof x === "string") {
-            if (x === "auto") c.parallel = x
-          } else {
-            if (typeof x === "number" && x >= 1 && x <= 4 && Number.isInteger(x)) c.parallel = String(x)
-          }
-          if (c.parallel === "") this.abort(at(p, "parallel"), "Invalid input")
-          c.sttHost = this.host(r, p, "sttHost")
-          c.sttPort = this.port(r, p, "sttPort")
+/** The schema's issues in document order; an object's unknown keys share one issue after its fields. */
+const issuesOf = (issue: SchemaIssue.Issue, path: ReadonlyArray<PropertyKey>): Array<Issue> => {
+  const say = (message: string): Array<Issue> => [{ path: path.map(String).join(".") || "input", message }]
+  switch (issue._tag) {
+    case "Pointer":
+      return issuesOf(issue.issue, [...path, ...issue.path])
+    case "Filter":
+    case "Encoding":
+      return issuesOf(issue.issue, path)
+    case "InvalidType":
+    case "AnyOf":
+      return say(wrongType(issue.ast, typeName(issue.input)))
+    case "Composite": {
+      const fields = issue.ast._tag === "Objects" ? issue.ast.propertySignatures : []
+      const unknown: Array<string> = []
+      const known = issue.issues.flatMap((inner) => {
+        if (inner._tag !== "Pointer") return issuesOf(inner, path)
+        const key = inner.path[0]
+        if (inner.issue._tag === "UnexpectedKey") {
+          unknown.push(`"${String(key)}"`)
+          return []
         }
-      )
-      this.field(o, [], "models", MODEL_KEYS, (m, p) => this.models(m, p, c))
-      this.field(o, [], "memory", ["systemReserve", "acceleratorReserve"], (m, p) => {
-        const reserve = (key: string, dst: MemoryReserve) =>
-          this.field(m, p, key, ["percent", "minimumGb"], (r, rp) => {
-            dst.percent = this.num(r, rp, "percent", false, 0, 100)
-            dst.minimumGb = this.num(r, rp, "minimumGb", false, 0, Infinity)
-          })
-        reserve("systemReserve", c.systemReserve)
-        reserve("acceleratorReserve", c.acceleratorReserve)
+        if (inner.issue._tag !== "MissingKey") return issuesOf(inner, path)
+        const message = wrongType(fields.find((f) => f.name === key)?.type, "undefined")
+        return [{ path: [...path, ...inner.path].map(String).join("."), message }]
       })
-    })
-    return c
+      if (unknown.length === 0) return known
+      return [...known, ...say(`Unrecognized key${unknown.length > 1 ? "s" : ""}: ${unknown.join(", ")}`)]
+    }
+    default:
+      return formatLeaf(issue).issues.flatMap(({ message }) => say(message))
   }
+}
 
-  /**
-   * Eligibility is checked for every kind but video; the selection rules run only when the object itself
-   * parsed.
-   */
-  private models(m: Table, p: Path, c: Config): void {
-    const start = this.aborted
-    if (has(m, "allowExperimental")) {
-      const x = m["allowExperimental"]
-      if (typeof x === "boolean") c.allowExperimental = x
-      else this.abort(at(p, "allowExperimental"), `Invalid input: expected boolean, received ${received(x, true)}`)
-    }
-    for (const k of KINDS) {
-      const field = `selected${kindField(k)}Models`
-      const x = m[field]
-      if (!Array.isArray(x)) {
-        this.abort(at(p, field), `Invalid input: expected array, received ${received(x, has(m, field))}`)
-        continue
-      }
-      const ids: Array<string> = []
-      x.forEach((e: unknown, i) => {
-        const ep = at(p, field, String(i))
-        const s = this.str(e, true, ep)
-        if (s === undefined) return
-        if (s === "") this.add(ep, "Too small: expected string to have >=1 characters")
-        ids.push(s)
-      })
-      c.selected[k] = ids
-    }
-    for (const k of KINDS) {
-      const field = `active${kindField(k)}Model`
-      const s = this.str(m[field], has(m, field), at(p, field))
-      if (s === undefined) continue
-      if (k === "llm" && s === "") this.add(at(p, field), "Too small: expected string to have >=1 characters")
-      c.active[k] = s
-    }
-    let defaults: Array<string> | undefined
-    if (has(m, "defaultLlmModels")) {
-      const x = m["defaultLlmModels"]
-      defaults = []
-      if (!Array.isArray(x) || x.length === 0) {
-        this.abort(
-          at(p, "defaultLlmModels"),
-          `Invalid input: expected a non-empty array, received ${received(x, true)}`
-        )
-      }
-      if (Array.isArray(x)) {
-        x.forEach((e: unknown, i) => {
-          const s = this.str(e, true, at(p, "defaultLlmModels", String(i)))
-          if (s !== undefined) defaults?.push(s)
-        })
-      }
-    }
-    // Unrecognized keys are reported by the caller after this returns, and they also stop the
-    // refinement: check for them here.
-    if (Object.keys(m).some((k) => !MODEL_KEYS.includes(k))) return
-    if (this.aborted > start) return
-    const allow = c.allowExperimental
-    for (const k of KINDS) {
-      const field = `selected${kindField(k)}Models`
-      const eligibility = k !== "video"
-      const ids = c.selected[k] ?? []
-      ids.forEach((id, i) => this.modelId(at(p, field, String(i)), id, k, allow, eligibility))
-      if (new Set(ids).size !== ids.length) this.add(at(p, field), "must not contain duplicates")
-      if (k === "llm" && ids.length === 0) this.add(at(p, field), "Too small: expected array to have >=1 items")
-      if (eligibility) {
-        ids.forEach((id, i) => {
-          const s = this.cat.byId(id)
-          if (s === undefined) return
-          const reason = ineligible(s, allow)
-          if (reason !== "") this.add(at(p, field, String(i)), reason)
-        })
-      }
-    }
-    for (const k of KINDS) {
-      const id = c.active[k] ?? ""
-      if (id !== "") this.modelId(at(p, `active${kindField(k)}Model`), id, k, allow, k !== "video")
-    }
-    for (const k of KINDS) {
-      const id = c.active[k] ?? ""
-      if (id !== "" && !(c.selected[k] ?? []).includes(id)) {
-        this.add(at(p, `active${kindField(k)}Model`), "must also be present in its selected model list")
-      }
-    }
-    this.defaultLlms(at(p, "defaultLlmModels"), defaults, c)
+type Selection = { readonly path: ReadonlyArray<string | number>; readonly issue: string }
+
+const NO_ITEMS = "Too small: expected array to have >=1 items"
+const NO_CHARACTERS = "Too small: expected string to have >=1 characters"
+
+const rule = <A>(holds: (value: A) => boolean, message: string, stop = false) =>
+  Schema.makeFilter<A>((value) => holds(value) || message, undefined, stop)
+
+const host = Schema.String.check(
+  rule((s) => s !== "", NO_CHARACTERS),
+  rule((s) => s.length <= 253, "Too big: expected string to have <=253 characters"),
+  rule((s) => !/\s/.test(s) && s === trimWhitespace(s), "must not contain whitespace")
+)
+
+const number = Schema.Number.check(
+  rule((n) => !Number.isNaN(n), "Invalid input: expected number, received NaN", true),
+  rule(Number.isFinite, "Invalid input: expected number, received number", true)
+)
+const integer = Schema.Number.check(
+  rule((n) => !Number.isNaN(n), "Invalid input: expected number, received NaN", true),
+  rule(Number.isSafeInteger, "Invalid input: expected int, received number", true)
+)
+const atLeast = (low: number) => rule<number>((n) => n >= low, `Too small: expected number to be >=${low}`)
+const atMost = (high: number) => rule<number>((n) => n <= high, `Too big: expected number to be <=${high}`)
+
+const port = integer.check(atLeast(1), atMost(65535))
+const reserve = Schema.Struct({
+  percent: number.check(atLeast(0), atMost(100)),
+  minimumGb: number.check(atLeast(0))
+})
+const ids = Schema.mutable(Schema.Array(Schema.String))
+
+const ModelsSchema = Schema.Struct({
+  allowExperimental: Schema.optionalKey(Schema.Boolean),
+  selectedLlmModels: ids,
+  selectedSttModels: ids,
+  selectedTtsModels: ids,
+  selectedImageModels: ids,
+  selectedVideoModels: ids,
+  activeLlmModel: Schema.String,
+  activeSttModel: Schema.String,
+  activeTtsModel: Schema.String,
+  activeImageModel: Schema.String,
+  activeVideoModel: Schema.String,
+  defaultLlmModels: Schema.optionalKey(
+    ids
+      .annotate({ expected: "a non-empty array" })
+      .check(rule((list) => list.length > 0, "Invalid input: expected a non-empty array, received array"))
+  )
+})
+type Models = typeof ModelsSchema.Type
+
+const byKind = (m: Models): Pick<Config, "selected" | "active"> => ({
+  selected: {
+    llm: m.selectedLlmModels,
+    stt: m.selectedSttModels,
+    tts: m.selectedTtsModels,
+    image: m.selectedImageModels,
+    video: m.selectedVideoModels
+  },
+  active: {
+    llm: m.activeLlmModel,
+    stt: m.activeSttModel,
+    tts: m.activeTtsModel,
+    image: m.activeImageModel,
+    video: m.activeVideoModel
   }
+})
 
-  /**
-   * The ordered default chat model list: selected chat models, no duplicates. One entry is the active LLM
-   * itself, so it is stored as no list.
-   */
-  private defaultLlms(p: Path, ids: ReadonlyArray<string> | undefined, c: Config): void {
-    if (ids === undefined) return
-    const seen = new Set<string>()
-    ids.forEach((id, i) => {
-      const ip = at(p, String(i))
-      const s = this.cat.byId(id)
-      if (!(c.selected["llm"] ?? []).includes(id)) this.add(ip, "must also be present in selectedLlmModels")
-      else if (s !== undefined && (isDecision(s) || isEmbedding(s))) this.add(ip, "must name a chat model")
-      if (seen.has(id)) this.add(p, "must not contain duplicates")
-      seen.add(id)
-    })
-    if (ids.length === 1) {
-      if (ids[0] !== c.active["llm"]) this.add(p, "a single default must equal activeLlmModel")
-      return
-    }
-    c.defaultLlms = [...ids]
+/** The selection rules that need the catalog. A video model's eligibility is left to the plan. */
+const selectionIssues = (m: Models, cat: Catalog): ReadonlyArray<Selection> => {
+  const issues: Array<Selection> = []
+  const add = (path: Selection["path"], issue: string) => issues.push({ path, issue })
+  const allow = m.allowExperimental ?? false
+  const { selected, active } = byKind(m)
+  const refusal = (id: string, kind: string): string => {
+    const s = cat.byId(id)
+    return kind === "video" || s === undefined ? "" : ineligible(s, allow)
   }
-
-  /** Non-empty, a catalog model of the kind, not catalog-only, and eligible. */
-  private modelId(p: Path, id: string, kind: string, allow: boolean, eligibility: boolean): void {
-    if (id === "") this.add(p, "Too small: expected string to have >=1 characters")
-    const s = this.cat.byId(id)
-    if (!compatible(s, kind)) this.add(p, `must name a catalog ${kind} model with compatible modalities`)
+  const checkId = (path: Selection["path"], id: string, kind: string) => {
+    const s = cat.byId(id)
+    if (!compatible(s, kind)) add(path, `must name a catalog ${kind} model with compatible modalities`)
     if (s?.videoCatalogOnly === true) {
-      this.add(p, "catalog-only models cannot be selected or active because LocalBase inference is unavailable")
+      add(path, "catalog-only models cannot be selected or active because LocalBase inference is unavailable")
     }
-    if (eligibility && s !== undefined && ineligible(s, allow) !== "") {
-      this.add(p, "model is experimental or unsupported on this platform")
-    }
+    if (refusal(id, kind) !== "") add(path, "model is experimental or unsupported on this platform")
+  }
+  if (m.activeLlmModel === "") add(["activeLlmModel"], NO_CHARACTERS)
+  for (const kind of KINDS) {
+    const field = `selected${kindField(kind)}Models`
+    const list = selected[kind] ?? []
+    list.forEach((id, i) => {
+      if (id === "") add([field, i], NO_CHARACTERS)
+      checkId([field, i], id, kind)
+    })
+    if (new Set(list).size !== list.length) add([field], "must not contain duplicates")
+    if (kind === "llm" && list.length === 0) add([field], NO_ITEMS)
+    list.forEach((id, i) => {
+      const reason = refusal(id, kind)
+      if (reason !== "") add([field, i], reason)
+    })
+  }
+  const chosen = KINDS.map((kind) => ({
+    kind,
+    path: [`active${kindField(kind)}Model`],
+    id: active[kind] ?? ""
+  })).filter(({ id }) => id !== "")
+  for (const { kind, path, id } of chosen) checkId(path, id, kind)
+  for (const { kind, path, id } of chosen) {
+    if (!(selected[kind] ?? []).includes(id)) add(path, "must also be present in its selected model list")
+  }
+  const defaults = m.defaultLlmModels ?? []
+  defaults.forEach((id, i) => {
+    const s = cat.byId(id)
+    const path = ["defaultLlmModels", i]
+    if (!m.selectedLlmModels.includes(id)) add(path, "must also be present in selectedLlmModels")
+    else if (s !== undefined && (isDecision(s) || isEmbedding(s))) add(path, "must name a chat model")
+    if (defaults.indexOf(id) !== i) add(["defaultLlmModels"], "must not contain duplicates")
+  })
+  if (defaults.length === 1 && defaults[0] !== m.activeLlmModel) {
+    add(["defaultLlmModels"], "a single default must equal activeLlmModel")
+  }
+  return issues
+}
+
+const documentSchema = (cat: Catalog) =>
+  Schema.Struct({
+    version: Schema.Literal(1).annotate({ message: "Invalid input: expected 1" }),
+    gateway: Schema.Struct({ host, port }),
+    runtime: Schema.Struct({
+      llmHost: host,
+      llmPort: port,
+      ctxSize: integer.check(atLeast(MIN_CONTEXT_TOKENS), atMost(MAX_CONTEXT_TOKENS)),
+      ctxMode: Schema.Literals(["auto", "explicit"]).annotate({
+        message: 'Invalid option: expected one of "auto"|"explicit"'
+      }),
+      parallel: Schema.Literals(["auto", 1, 2, 3, 4]).annotate({ message: "Invalid input" }),
+      sttHost: host,
+      sttPort: port
+    }),
+    models: ModelsSchema.check(Schema.makeFilter((m) => selectionIssues(m, cat))),
+    memory: Schema.Struct({ systemReserve: reserve, acceleratorReserve: reserve })
+  })
+
+const configOf = ({ gateway, runtime, models, memory }: ReturnType<typeof documentSchema>["Type"]): Config => {
+  const defaults = models.defaultLlmModels
+  return {
+    ...emptyConfig(),
+    ...runtime,
+    gatewayHost: gateway.host,
+    gatewayPort: gateway.port,
+    parallel: String(runtime.parallel),
+    allowExperimental: models.allowExperimental ?? false,
+    ...byKind(models),
+    // One default is the active model itself, so there is no list to keep.
+    defaultLlms: defaults === undefined || defaults.length === 1 ? undefined : defaults,
+    systemReserve: { ...memory.systemReserve },
+    acceleratorReserve: { ...memory.acceleratorReserve }
   }
 }
