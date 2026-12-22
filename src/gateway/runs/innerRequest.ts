@@ -4,6 +4,7 @@
 import { Effect, Option, Tracer } from "effect"
 import { HttpServerRequest, HttpServerResponse } from "effect/http"
 import type { Principal } from "../../auth/auth.ts"
+import { inject } from "../../otlp/trace.ts"
 import { type RunHooks, withRunHooks } from "../httpx/hooks.ts"
 import { BrowserPrincipal, CurrentPrincipal } from "../httpx/principal.ts"
 import { CurrentRecorder } from "../httpx/recorder.ts"
@@ -40,17 +41,19 @@ export interface InnerRequest {
 }
 
 /**
- * The /v1 request a run makes, acting as the caller so the /v1 guard checks their scope.
+ * The /v1 request a run makes, acting as the caller so the /v1 guard checks their scope. The gateway
+ * starts a new trace for a request that names no parent, so this one names the run's span.
  */
 export const innerRequest = (
   req: HttpServerRequest.HttpServerRequest,
   target: string,
   body: Uint8Array,
-  signal: AbortSignal
+  signal: AbortSignal,
+  runSpan: Tracer.Span
 ): Effect.Effect<InnerRequest> =>
   Effect.map(CurrentPrincipal, (principal) => {
     // The caller's Host is only a header, never part of where the request goes.
-    const headers: Record<string, string> = {}
+    const headers = inject(runSpan)
     for (const name of ["host", "content-type"]) {
       const value = req.headers[name]
       if (value !== undefined) headers[name] = value

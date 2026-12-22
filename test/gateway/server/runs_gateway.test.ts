@@ -2,12 +2,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** Detached runs through a whole gateway over the fake backend. */
 import { describe, expect, test } from "bun:test"
-import { Effect } from "effect"
+import { Context, Effect, Logger, Option, References, Tracer } from "effect"
 import * as fs from "node:fs"
 import { join } from "node:path"
 import { allowedUIRoute } from "../../../src/gateway/table.ts"
 import { GIB } from "../../../src/memory/estimate.ts"
 import type { HostProvider } from "../../../src/memory/host.ts"
+import { makeTracer, type RunSpan } from "../../../src/otlp/trace.ts"
 import { CHAT_MODEL, chatBody, type Gateway, newGateway, waitFor } from "../gatewaytest.ts"
 import { tempDir, removeDir } from "../../fixture.ts"
 
@@ -124,6 +125,46 @@ test("a run survives its readers", async () => {
     expect(m["requestId"]).not.toBe("")
     expect(m["resumable"]).toBe(false)
   })
+}, 30_000)
+
+// The run outlives the request that started it, and its spans and log lines stay in that request's trace.
+test("a run stays in the trace of the request that started it", async () => {
+  const ended: Array<RunSpan> = []
+  const traceOfEvent = new Map<unknown, string | undefined>()
+  const g = await newGateway({
+    fake: true,
+    noAuth: true,
+    tracer: makeTracer({ sampler: "parentbased_always_on", sampleRatio: 1 }, (s) => ended.push(s)),
+    logger: Logger.make(({ fiber }) => {
+      const span = Option.getOrUndefined(Context.getOption(fiber.context, Tracer.ParentSpan))
+      traceOfEvent.set(fiber.getRef(References.CurrentLogAnnotations)["event"], span?.traceId)
+    })
+  })
+  const traceId = "0af7651916cd43dd8448eb211c80319c"
+  const res = await g.fetch("/_localbase/runs/v1/chat/completions", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", traceparent: `00-${traceId}-b7ad6b7169203331-01` },
+    body: chatBody("fake:slow 10")
+  })
+  const { id } = (await res.json()) as { id: string }
+  await runClient(g).waitStatus(id, "completed")
+  const inTrace = (name: string) => ended.find((s) => s.traceId === traceId && s.name === name)
+  const creating = "POST /_localbase/runs/{rest}"
+  const inner = "POST /v1/chat/completions"
+  const spans = [creating, "localbase.run", inner, "infer.chat", "llm.acquire"]
+  await waitFor(5000, () => spans.every((name) => inTrace(name) !== undefined))
+  expect(spans.filter((name) => inTrace(name) === undefined)).toEqual([])
+
+  const lineage = (span: Tracer.AnySpan | undefined): Array<string> =>
+    span?._tag === "Span" ? [span.name, ...lineage(Option.getOrUndefined(span.parent))] : []
+  expect(lineage(inTrace("localbase.run"))).toEqual(["localbase.run", "runs.create", "runs.route", creating])
+  expect(Option.getOrUndefined(inTrace(inner)!.parent)?.spanId).toBe(inTrace("localbase.run")!.spanId)
+  const endOf = (name: string) => {
+    const status = inTrace(name)?.status
+    return status?._tag === "Ended" ? status.endTime : undefined
+  }
+  expect(endOf(creating)!).toBeLessThan(endOf("localbase.run")!)
+  expect([traceOfEvent.get("run.started"), traceOfEvent.get("run.completed")]).toEqual([traceId, traceId])
 }, 30_000)
 
 describe("run browser routes", () => {

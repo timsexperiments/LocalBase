@@ -216,7 +216,7 @@ export class RunLifecycle {
           Deferred.doneUnsafe(answerable, Exit.void)
         })
       )
-      const inner = yield* innerRequest(req, r.target, body, signal)
+      const inner = yield* innerRequest(req, r.target, body, signal, span)
       const timer = setTimeout(() => r.stop(RUN_INTERRUPTED, "max_duration"), policy.maxDuration)
       const finish = self.settle(r, answer).pipe(
         Effect.andThen(
