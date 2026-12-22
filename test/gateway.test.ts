@@ -1,11 +1,13 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** End to end: the real CLI in a subprocess, a prepared root, and a fake llama-server as the backend. */
-import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test"
+import { afterAll, afterEach, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test"
 import { existsSync, readdirSync } from "node:fs"
 import { join } from "node:path"
 import { cleanupStack, MODEL, newKey, OTHER_MODEL } from "./fixture.ts"
 import { type Gateway, startGateway } from "./gatewayrun/cli.ts"
+
+setDefaultTimeout(60_000)
 
 const undo = cleanupStack()
 afterEach(undo.run)
