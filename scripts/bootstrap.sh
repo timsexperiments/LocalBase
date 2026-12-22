@@ -86,6 +86,8 @@ while read -r tool version pin_platform want url; do
   [ "$pin_platform" = "$platform" ] || continue
   if [ $# -gt 0 ] && [ "${wanted#* "$tool" }" = "$wanted" ]; then continue; fi
   install_tool "$tool" "$version" "$want" "$url"
+  # Bun runs a package's command when it is called bunx; its archive holds only bun.
+  if [ "$tool" = bun ]; then ln -sf bun "$tools/bin/bunx"; fi
 done < "$pins"
 
 printf 'Tools are in %s. `make` finds them by itself.\n' "${tools#"$repo"/}/bin"
