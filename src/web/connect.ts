@@ -98,7 +98,6 @@ export const connectKey = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
       onFailure: (e) => ({ secret: "", failure: e.message })
     })
   )
-  w.headers.set("Cache-Control", "no-store")
   yield* u.render(r, w, "connect", yield* connectData(u, r, secret, failure), "connect-body")
 })
 

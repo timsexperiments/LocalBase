@@ -107,6 +107,16 @@ test.each([
   expect([answer.status, app.api.calls.length]).toEqual([status, status === 200 ? 1 : 0])
 })
 
+test.each([
+  ["/app/chat", "no-store"],
+  ["/app/settings", "no-store"],
+  ["/app/models", "no-store"],
+  ["/app/nowhere", "no-store"],
+  ["/app/assets/app.css", "no-cache"]
+])("%s is kept by a browser as %s", async (path, want) => {
+  expect((await openApp({ as: ["models:read"] }).get(path)).headers.get("Cache-Control")).toBe(want)
+})
+
 describe("sign-in pages", () => {
   const { ui } = openApp()
   const request = (host = "127.0.0.1") => ({ method: "GET", url: "/app/login", host, headers: new Headers() })

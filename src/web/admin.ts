@@ -51,8 +51,6 @@ export const admin = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
     return yield* u.refuse(r, w, 403, "forbidden", { Permission: "access:read or keys:read" })
   }
   r.principal = p
-  // The page can show a one-time secret: keep it out of caches and the back/forward cache.
-  w.headers.set("Cache-Control", "no-store")
   const asked = r.queryGet("section")
   const section = sections.includes(asked) ? asked : (sections[0] as string)
   yield* u.render(r, w, "admin", yield* adminData(u, r, section, {}))
@@ -109,7 +107,6 @@ const apply = (
   Effect.gen(function* () {
     const done = yield* Effect.result(change)
     const extra = Result.isSuccess(done) ? done.success : { Error: done.failure.message }
-    w.headers.set("Cache-Control", "no-store")
     yield* u.render(r, w, "admin", yield* adminData(u, r, section, extra), "admin-section")
   })
 

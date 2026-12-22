@@ -313,7 +313,6 @@ export class UI {
   fragment(w: Res, page: string, name: string, data: unknown): Effect.Effect<void> {
     return Effect.sync(() => {
       w.headers.set("Content-Type", "text/html; charset=utf-8")
-      w.headers.set("Cache-Control", "no-store")
       this.execute(w, 200, this.page(page), page, name, data)
     })
   }

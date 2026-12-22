@@ -42,7 +42,6 @@ export const notFound = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
 export const stripFragment = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   const strip = (yield* u.memoryStrip(r)) ?? u.memory(EMPTY_HOST)
   if (r.header("X-Strip-Key") === strip.Key) {
-    w.headers.set("Cache-Control", "no-store")
     w.writeHeader(204)
     return
   }
