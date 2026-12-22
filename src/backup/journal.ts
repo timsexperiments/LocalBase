@@ -12,7 +12,7 @@ import { checkRootFiles } from "../obs/rootfiles.ts"
 import { RESTORE_JOURNAL_NAME } from "../root/files.ts"
 import { clearStale, lock, ownerState } from "../root/lock.ts"
 import { init as initRoot, openForUndo } from "../root/root.ts"
-import { readOwnedRegular, writePrivateAtomic } from "../safefile/safefile.ts"
+import { readOwnedRegular, removeAbandonedWrites, writePrivateAtomic } from "../safefile/safefile.ts"
 import * as Store from "../store/store.ts"
 import { BackupError, failure, messageOf, Refused, refuse } from "./errors.ts"
 import { BEFORE_PREFIX, stampOf, TEMPORARY_RE } from "./layout.ts"
@@ -89,6 +89,7 @@ export const commitStaged = (s: Staged) =>
     const r = yield* initRoot(s.target)
     if (ownerState(r).state === "stale") yield* clearStale(r)
     yield* Effect.acquireRelease(lock(r, "", 0), (unlock) => unlock)
+    quietly(() => removeAbandonedWrites(journalPath(r.dir)))
 
     const stamp = BEFORE_PREFIX + stampOf(new Date())
     const j: Journal = { version: 1, before: stamp, staging: "", had: [], newRoot: state.newRoot }
@@ -348,5 +349,6 @@ export const undoRestore = (targetDir: string) =>
       default:
         return yield* refuse("The gateway lock on %s can't be read: %s", r.dir, detail)
     }
+    quietly(() => removeAbandonedWrites(journalPath(r.dir)))
     yield* undo(r.dir, j, () => {}, {})
   }).pipe(Effect.scoped, Effect.withSpan("backup.undo"))
