@@ -12,6 +12,7 @@ import { writeOut } from "../../src/cmd/logs.ts"
 import { printUsage } from "../../src/cmd/usage.ts"
 import { specs } from "../../src/memory/specs.ts"
 import type { Report } from "../../src/usage/usage.ts"
+import { REPO } from "../fixture.ts"
 import { capture, run, sandbox } from "./harness.ts"
 
 const box = sandbox()
@@ -116,11 +117,24 @@ test.each([
   await box.noRoot().fails(want, "config apply --file", box.write("desired.toml", content))
 })
 
+test.each(["--help", "status", "--json models catalog", "logs --follow", "--json logs --follow"])(
+  "%s ends quietly when its reader has gone",
+  async (command) => {
+    const cli = await box.root()
+    const main = join(REPO, "src/main.ts")
+    const line = `{ "$0" "$1" --root "$2" ${command}; echo "exit $?" >&2; } | true`
+    const shell = Bun.spawn(["sh", "-c", line, process.execPath, main, cli.dir], { stderr: "pipe", env: process.env })
+    const said = await new Response(shell.stderr).text()
+    expect(said).toEndWith("exit 0\n")
+    expect(said).not.toContain("EPIPE")
+  }
+)
+
 test("output nothing can take ends the command with an error", async () => {
   const refusing = new Writable({
-    write: (_chunk, _encoding, done) => done(Object.assign(new Error("EPIPE"), { code: "EPIPE" }))
+    write: (_chunk, _encoding, done) => done(new Error("no space left on device"))
   })
-  expect((await run(Effect.flip(writeOut(refusing, "x\n")))).message).toBe("write /dev/stdout: broken pipe")
+  expect((await run(Effect.flip(writeOut(refusing, "x\n")))).message).toBe("write /dev/stdout: no space left on device")
 
   // usage writes its table at the end.
   const stats = {

@@ -79,21 +79,13 @@ const rollbackLine = (binary: string): string =>
     ? "Stop LocalBase and restore the previous executable from " + binary + PREVIOUS_SUFFIX
     : "mv " + binary + PREVIOUS_SUFFIX + " " + binary + " && local-base restart"
 
-/** Goes on when the terminal closes, which sends SIGHUP and fails every later write to it. */
+/** Goes on when the terminal closes, which sends SIGHUP. */
 const ignoringHangup = <A, E, R>(effect: Effect.Effect<A, E, R>) => {
   const ignore = () => {}
-  const output = [process.stdout, process.stderr]
   return Effect.acquireUseRelease(
-    Effect.sync(() => {
-      process.on("SIGHUP", ignore)
-      for (const stream of output) stream.on("error", ignore)
-    }),
+    Effect.sync(() => process.on("SIGHUP", ignore)),
     () => effect,
-    () =>
-      Effect.sync(() => {
-        process.off("SIGHUP", ignore)
-        for (const stream of output) stream.off("error", ignore)
-      })
+    () => Effect.sync(() => process.off("SIGHUP", ignore))
   )
 }
 
