@@ -151,7 +151,7 @@ const validateOpen = (
           value: `${backendHost(cfg.llmHost)}:${cfg.llmPort}`
         },
         {
-          name: "speech backend, reachable from this computer only",
+          name: "transcription backend, reachable from this computer only",
           value: `${backendHost(cfg.sttHost)}:${cfg.sttPort}`
         }
       )
