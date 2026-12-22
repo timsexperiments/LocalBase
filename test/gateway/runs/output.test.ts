@@ -3,7 +3,7 @@
 import { describe, expect, test } from "bun:test"
 import { MAX_FORM_PARTS } from "../../../src/gateway/httpx/multipart.ts"
 import { CHAT_TARGET, RUN_MAX_TOOL_CALLS } from "../../../src/gateway/runs/runs.ts"
-import { Run } from "../../../src/gateway/runs/manager.ts"
+import { Run } from "../../../src/gateway/runs/run.ts"
 import { requestModel } from "../../../src/gateway/runs/model.ts"
 import { addChunk, emptyOutput } from "../../../src/gateway/runs/output.ts"
 

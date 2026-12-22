@@ -10,8 +10,8 @@
  */
 import * as fs from "node:fs"
 import { Worker } from "node:worker_threads"
-import { Cause, Deferred, Effect, Exit } from "effect"
-import { UnsafeFileError, writePrivateAtomic } from "../../safefile/safefile.ts"
+import { Deferred, Effect, Exit } from "effect"
+import { writePrivateAtomicSync } from "../../safefile/safefile.ts"
 
 /** What the writer's thread is sent: one checkpoint. */
 export interface WriteRequest {
@@ -19,10 +19,9 @@ export interface WriteRequest {
   readonly text: string
 }
 
-/** What it answers once that checkpoint is written, or failed: refused for a write safefile refused. */
+/** What it answers once that checkpoint is written, or failed. */
 export interface WriteDone {
   readonly path: string
-  readonly refused?: { readonly problem: string; readonly message: string }
 }
 
 type Next = { readonly kind: "write"; readonly text: string } | { readonly kind: "remove" }
@@ -50,6 +49,15 @@ const removeFile = (path: string): void => {
   }
 }
 
+/** Replaces path with text. A checkpoint that can't be written is lost, and its run goes on. */
+export const writeCheckpoint = ({ path, text }: WriteRequest): void => {
+  try {
+    writePrivateAtomicSync(path, text)
+  } catch {
+    // The run is still served from memory.
+  }
+}
+
 export class CheckpointStore {
   private worker: Worker | undefined
   /** No thread: it failed to start or stopped. Checkpoints are written in place. */
@@ -57,9 +65,6 @@ export class CheckpointStore {
   /** The files with a write in progress. */
   private readonly slots = new Map<string, Slot>()
   private idle: Deferred.Deferred<void> | undefined
-
-  /** refused is told of a write safefile refused. */
-  constructor(private readonly refused: (e: UnsafeFileError) => void) {}
 
   /** Replaces path with text, soon. */
   write(path: string, text: string): void {
@@ -69,7 +74,7 @@ export class CheckpointStore {
       return
     }
     const worker = this.thread()
-    if (worker === undefined) return this.writeInPlace(path, text)
+    if (worker === undefined) return writeCheckpoint({ path, text })
     this.slots.set(path, { writing: text, next: undefined })
     worker.postMessage({ path, text } satisfies WriteRequest)
   }
@@ -117,9 +122,6 @@ export class CheckpointStore {
   }
 
   private done(done: WriteDone): void {
-    if (done.refused !== undefined) {
-      this.refused(new UnsafeFileError({ path: done.path, ...done.refused }))
-    }
     const slot = this.slots.get(done.path)
     if (slot === undefined) return
     const next = slot.next
@@ -130,7 +132,7 @@ export class CheckpointStore {
       return
     }
     this.slots.delete(done.path)
-    if (next?.kind === "write") this.writeInPlace(done.path, next.text)
+    if (next?.kind === "write") writeCheckpoint({ path: done.path, text: next.text })
     else if (next?.kind === "remove") removeFile(done.path)
     this.settled()
   }
@@ -148,7 +150,7 @@ export class CheckpointStore {
     this.slots.clear()
     for (const [path, slot] of slots) {
       const next = slot.next ?? { kind: "write", text: slot.writing }
-      if (next.kind === "write") this.writeInPlace(path, next.text)
+      if (next.kind === "write") writeCheckpoint({ path, text: next.text })
       else removeFile(path)
     }
     this.settled()
@@ -158,13 +160,5 @@ export class CheckpointStore {
     if (this.slots.size > 0 || this.idle === undefined) return
     Deferred.doneUnsafe(this.idle, Exit.void)
     this.idle = undefined
-  }
-
-  private writeInPlace(path: string, text: string): void {
-    const exit = Effect.runSyncExit(writePrivateAtomic(path, text))
-    if (Exit.isFailure(exit)) {
-      const e = Cause.squash(exit.cause)
-      if (e instanceof UnsafeFileError) this.refused(e)
-    }
   }
 }

@@ -11,7 +11,7 @@ import * as ApiError from "./httpx/errors.ts"
 import { BrowserPrincipal } from "./httpx/principal.ts"
 import { Recorder } from "./httpx/recorder.ts"
 import { handleRequest, type Pipeline } from "./pipeline.ts"
-import type * as Runs from "./runs/manager.ts"
+import type { InnerHandler } from "./runs/innerRequest.ts"
 import { writeResponse } from "./write.ts"
 
 export interface CallResult {
@@ -63,18 +63,21 @@ export const callInProcess = (
   })
 
 /** The gateway as a detached run's inner handler: a whole request, its answer read as a stream. */
-export const runHandler = (pipeline: Pipeline): Runs.InnerHandler =>
+export const runHandler = (pipeline: Pipeline): InnerHandler =>
   Effect.gen(function* () {
     const req = yield* HttpServerRequest.HttpServerRequest
     const outer = yield* CurrentExchange
     const signal = req.source instanceof Request ? req.source.signal : undefined
     const ex = newExchange({ peer: outer?.peer, local: outer?.local, tls: outer?.tls ?? false, signal })
     const pc = pipeConn()
-    const context = yield* Effect.context<never>()
-    const fiber = Effect.runForkWith(context)(
-      handleRequest(pipeline, pc.conn, req, ex).pipe(Effect.ensuring(Effect.sync(() => pc.end())))
+    const serve = handleRequest(pipeline, pc.conn, req, ex).pipe(Effect.ensuring(Effect.sync(() => pc.end())))
+    const fiber = yield* Effect.uninterruptibleMask((restore) =>
+      Effect.gen(function* () {
+        const serving = yield* Effect.forkDetach(serve, { startImmediately: true })
+        yield* restore(pc.started).pipe(Effect.onInterrupt(() => Fiber.interrupt(serving)))
+        return serving
+      })
     )
-    yield* pc.started.pipe(Effect.onInterrupt(() => Fiber.interrupt(fiber)))
     const headers: Record<string, string> = {}
     pc.conn.headers.forEach((v, k) => {
       headers[k] = v
@@ -88,7 +91,7 @@ export const runHandler = (pipeline: Pipeline): Runs.InnerHandler =>
       },
       cancel: async (reason) => {
         await reader.cancel(reason)
-        Effect.runFork(Fiber.interrupt(fiber))
+        fiber.interruptUnsafe()
       }
     })
     return HttpServerResponse.raw(cancelling, { status: pc.status() === 0 ? 200 : pc.status(), headers })

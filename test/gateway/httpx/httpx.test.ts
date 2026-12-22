@@ -470,12 +470,9 @@ describe("request notes", () => {
   test("run hooks", async () => {
     const seen: Array<string> = []
     const steps = Effect.all([queue, admit, finish("done")])
+    const note = (step: string) => Effect.sync(() => void seen.push(step))
     await run(steps) // no hooks: nothing
-    await run(
-      steps.pipe(
-        withRunHooks({ queued: () => seen.push("q"), admitted: () => seen.push("a"), finished: (s) => seen.push(s) })
-      )
-    )
+    await run(steps.pipe(withRunHooks({ queued: note("q"), admitted: note("a"), finished: note })))
     expect(seen).toEqual(["q", "a", "done"])
   })
 

@@ -15,7 +15,7 @@ const run = <A>(e: Effect.Effect<A>) => Effect.runPromise(e)
 describe("checkpoint store", () => {
   test("the last write wins, and a removal after writes removes", async () => {
     const dir = tempDir()
-    const s = new CheckpointStore(() => {})
+    const s = new CheckpointStore()
     try {
       const a = join(dir, "a.json")
       const b = join(dir, "b.json")
@@ -38,7 +38,7 @@ describe("checkpoint store", () => {
 
   test("close writes what is still waiting", async () => {
     const dir = tempDir()
-    const s = new CheckpointStore(() => {})
+    const s = new CheckpointStore()
     const a = join(dir, "a.json")
     for (let i = 0; i < 20; i++) s.write(a, String(i))
     await run(s.close)
@@ -50,7 +50,7 @@ describe("checkpoint store", () => {
   })
 
   test("a failed write is not waited for forever", async () => {
-    const s = new CheckpointStore(() => {})
+    const s = new CheckpointStore()
     try {
       s.write(join(tempDir(), "missing", "a.json"), "x")
       await run(s.flush)

@@ -7,9 +7,9 @@
 import { Context, Effect } from "effect"
 
 export interface RunHooks {
-  readonly queued?: (() => void) | undefined
-  readonly admitted?: (() => void) | undefined
-  readonly finished?: ((source: string) => void) | undefined
+  readonly queued?: Effect.Effect<void> | undefined
+  readonly admitted?: Effect.Effect<void> | undefined
+  readonly finished?: ((source: string) => Effect.Effect<void>) | undefined
 }
 
 export const CurrentRunHooks: Context.Reference<RunHooks | undefined> = Context.Reference<RunHooks | undefined>(
@@ -23,8 +23,9 @@ export const withRunHooks =
   <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
     Effect.provideService(effect, CurrentRunHooks, hooks)
 
-export const queue: Effect.Effect<void> = Effect.map(CurrentRunHooks, (h) => h?.queued?.())
+export const queue: Effect.Effect<void> = Effect.flatMap(CurrentRunHooks, (h) => h?.queued ?? Effect.void)
 
-export const admit: Effect.Effect<void> = Effect.map(CurrentRunHooks, (h) => h?.admitted?.())
+export const admit: Effect.Effect<void> = Effect.flatMap(CurrentRunHooks, (h) => h?.admitted ?? Effect.void)
 
-export const finish = (source: string): Effect.Effect<void> => Effect.map(CurrentRunHooks, (h) => h?.finished?.(source))
+export const finish = (source: string): Effect.Effect<void> =>
+  Effect.flatMap(CurrentRunHooks, (h) => h?.finished?.(source) ?? Effect.void)

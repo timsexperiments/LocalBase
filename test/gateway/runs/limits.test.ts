@@ -5,7 +5,9 @@ import * as fs from "node:fs"
 import { Deferred, Effect, Exit } from "effect"
 import { HttpServerRequest } from "effect/http"
 import { DEFAULT_LIMITS } from "../../../src/gateway/httpx/limits.ts"
-import { newRunID, Run, RunWriter, type Manager } from "../../../src/gateway/runs/manager.ts"
+import { RunAnswer } from "../../../src/gateway/runs/answer.ts"
+import type { Manager } from "../../../src/gateway/runs/manager.ts"
+import { newRunID, Run } from "../../../src/gateway/runs/run.ts"
 import {
   afterTheStop,
   CHAT_TARGET,
@@ -48,8 +50,8 @@ const stuckRun = (m: Manager): Run => {
   r.queuedSeen = true
   r.held = 1000
   r.body = 500
-  m.held += 1500
-  m.runs.set(r.id, r)
+  m.retained.held += 1500
+  m.retained.runs.set(r.id, r)
   return r
 }
 
@@ -57,29 +59,29 @@ describe("memory limits", () => {
   // A chat run over what it may hold ends failed, with what it had, and the backend is told to stop.
   test("a run over its memory limit fails with what it had", async () => {
     const h = newRunHarness()
-    h.mgr.maxHeld = 3000
+    h.mgr.policy.maxHeld = 3000
     const m = await h.client.waitStatus(await h.client.start("fake:slow 200"), "failed")
     expect(m["reason"]).toBe("output_limit")
     expect(content(m)).not.toBe("")
-    expect(h.mgr.held).toBeLessThanOrEqual(3000)
+    expect(h.mgr.retained.held).toBeLessThanOrEqual(3000)
   })
 
   // All runs together have a limit too, with its own reason, and dropping a run gives its share back.
   test("runs over their total memory limit fail and give it back", async () => {
     const h = newRunHarness()
-    h.mgr.maxHeldTotal = 3000
+    h.mgr.policy.maxHeldTotal = 3000
     const id = await h.client.start("fake:slow 200")
     const m = await h.client.waitStatus(id, "failed")
     expect(m["reason"]).toBe("memory_limit")
     expect(content(m)).not.toBe("")
-    expect(h.mgr.held).toBeGreaterThan(0)
-    expect(h.mgr.held).toBeLessThanOrEqual(3000)
+    expect(h.mgr.retained.held).toBeGreaterThan(0)
+    expect(h.mgr.retained.held).toBeLessThanOrEqual(3000)
     const e = errorOf(m)
     expect(e["code"]).toBe(CODE_MEMORY_FULL)
     expect(String(e["message"])).toContain("wait for the running ones")
     const [code] = await h.client.do("DELETE", "/_localbase/runs/" + id)
     expect(code).toBe(200)
-    expect(h.mgr.held).toBe(0)
+    expect(h.mgr.retained.held).toBe(0)
   })
 
   // The other ways a run goes give it back too.
@@ -87,11 +89,11 @@ describe("memory limits", () => {
     const h = newRunHarness()
     const id = await h.client.start("hello")
     await h.client.waitStatus(id, "completed")
-    expect(h.mgr.held).toBeGreaterThan(0)
+    expect(h.mgr.retained.held).toBeGreaterThan(0)
     const later = Date.now() + 2 * RUN_RETENTION
-    h.mgr.now = () => later
-    h.mgr.sweepExpired()
-    expect(h.mgr.held).toBe(0)
+    h.mgr.policy.now = () => later
+    Effect.runSync(h.mgr.retained.sweepExpired)
+    expect(h.mgr.retained.held).toBe(0)
   })
 
   // A media result counts while it arrives and stays counted if kept; a failure gives it back.
@@ -102,32 +104,32 @@ describe("memory limits", () => {
         const r = new Run({ id: "run_test", target: "/v1/images/generations" })
         r.cancel = () => {}
         r.queuedSeen = true
-        return { r, w: new RunWriter(m, r) }
+        return { r, w: new RunAnswer(m, r) }
       }
       const kept = newRun()
       kept.w.writeHeader(200)
       kept.w.write(new Uint8Array(1000))
-      expect(m.held).toBe(1000)
-      m.finish(kept.r, kept.w)
-      expect(m.held).toBe(1000)
+      expect(m.retained.held).toBe(1000)
+      Effect.runSync(m.lifecycle.settle(kept.r, kept.w))
+      expect(m.retained.held).toBe(1000)
       expect(kept.r.result?.length).toBe(1000)
-      m.release(kept.r)
+      m.retained.release(kept.r)
 
       const refused = newRun()
       refused.w.writeHeader(500)
       refused.w.write(enc.encode(`{"error":{"message":"no"}}`))
-      m.finish(refused.r, refused.w)
-      expect(m.held).toBe(0)
+      Effect.runSync(m.lifecycle.settle(refused.r, refused.w))
+      expect(m.retained.held).toBe(0)
       expect(refused.r.error).toEqual({ message: "no" })
 
-      m.maxHeldTotal = 500
+      m.policy.maxHeldTotal = 500
       const over = newRun()
       over.w.writeHeader(200)
       over.w.write(new Uint8Array(1000))
       expect(over.r.stopStatus).toBe(RUN_FAILED)
       expect(over.r.stopReason).toBe("memory_limit")
       expect(over.w.bodyLength).toBe(0)
-      expect(m.held).toBe(0)
+      expect(m.retained.held).toBe(0)
     } finally {
       await close()
     }
@@ -139,8 +141,8 @@ describe("memory limits", () => {
     try {
       const r = new Run({ target: CHAT_TARGET })
       r.cancel = () => {}
-      const w = new RunWriter(m, r)
-      m.maxHeld = 10 * (2 * 2 + RUN_EVENT_HELD_FOR)
+      const w = new RunAnswer(m, r)
+      m.policy.maxHeld = 10 * (2 * 2 + RUN_EVENT_HELD_FOR)
       for (let i = 0; i < 11; i++) w.event("data: {}")
       expect(r.eventList.length).toBe(10)
       expect(r.stopReason).toBe("output_limit")
@@ -153,8 +155,8 @@ describe("memory limits", () => {
   test("the limits are the options", async () => {
     const a = newManager({ ...stubOptions(""), maxHeld: 5 * MIB, maxHeldTotal: 7 * MIB })
     const b = newManager(stubOptions(""))
-    expect([a.mgr.maxHeld, a.mgr.maxHeldTotal]).toEqual([5 * MIB, 7 * MIB])
-    expect([b.mgr.maxHeld, b.mgr.maxHeldTotal]).toEqual([RUN_MAX_HELD, RUNS_MAX_HELD])
+    expect([a.mgr.policy.maxHeld, a.mgr.policy.maxHeldTotal]).toEqual([5 * MIB, 7 * MIB])
+    expect([b.mgr.policy.maxHeld, b.mgr.policy.maxHeldTotal]).toEqual([RUN_MAX_HELD, RUNS_MAX_HELD])
     await a.close()
     await b.close()
   })
@@ -165,7 +167,7 @@ describe("memory limits", () => {
     const [code, m] = await h.client.do("POST", "/_localbase/runs/v1/chat/completions", `{"messages":[]}`)
     expect(code).toBe(400)
     expect(m["error"]).toBeDefined()
-    expect(h.mgr.held).toBe(0)
+    expect(h.mgr.retained.held).toBe(0)
     const [listed, list] = await h.client.do("GET", "/_localbase/runs")
     expect(listed).toBe(200)
     expect(list["data"]).toEqual([])
@@ -179,12 +181,12 @@ describe("memory limits", () => {
       for (let i = 0; i < RUN_RETAINED_PER_OWNER + 1; i++) {
         const r = new Run({ id: "run_" + i, owner: "me", status: RUN_COMPLETED, createdAt: now + i * 1000 })
         r.held = 100
-        m.held += 100
-        m.runs.set(r.id, r)
+        m.retained.held += 100
+        m.retained.runs.set(r.id, r)
       }
-      m.trim("me")
-      expect(m.held).toBe(RUN_RETAINED_PER_OWNER * 100)
-      expect(m.runs.has("run_0")).toBe(false)
+      Effect.runSync(m.retained.trim("me"))
+      expect(m.retained.held).toBe(RUN_RETAINED_PER_OWNER * 100)
+      expect(m.retained.runs.has("run_0")).toBe(false)
     } finally {
       await close()
     }
@@ -197,12 +199,12 @@ describe("memory limits", () => {
     const id = newRunID()
     const r = new Run({ id, owner: "me", target: CHAT_TARGET, status: RUN_COMPLETED, expiresAt: Date.now() + 3600_000 })
     r.output.content = "x".repeat(5000)
-    first.mgr.checkpoint(r)
+    first.mgr.checkpoints.save(r)
     await flushed(first.mgr)
     const second = newManager(stubOptions(dir))
     try {
-      expect(second.mgr.runs.has(id)).toBe(true)
-      expect(second.mgr.held).toBeGreaterThanOrEqual(5000)
+      expect(second.mgr.retained.runs.has(id)).toBe(true)
+      expect(second.mgr.retained.held).toBeGreaterThanOrEqual(5000)
     } finally {
       await first.close()
       await second.close()
@@ -216,7 +218,7 @@ describe("memory limits", () => {
     const first = await c.start("hello")
     await c.waitStatus(first, "completed")
     const done = await c.get(first)
-    h.mgr.maxHeldTotal = h.mgr.held + 1 // Full, with a finished run holding it.
+    h.mgr.policy.maxHeldTotal = h.mgr.retained.held + 1 // Full, with a finished run holding it.
     const m = await c.waitStatus(await c.start("fake:slow 200"), "failed")
     expect(m["reason"]).toBe("memory_limit")
     const e = errorOf(m)
@@ -248,14 +250,14 @@ describe("memory limits", () => {
       ;[later, soon, later].forEach((exp, i) => {
         const r = new Run({ id: "run_" + i, status: RUN_COMPLETED, expiresAt: exp })
         r.held = MIB
-        m.runs.set(r.id, r)
+        m.retained.runs.set(r.id, r)
       })
       const active = new Run({ id: "run_active", status: RUN_IN_PROGRESS })
       active.held = 5 * MIB
-      m.runs.set(active.id, active)
-      m.held = 8 * MIB
-      m.now = () => soon - 29 * 60_000 // stopped 29 minutes before
-      const e = m.memoryFullError()
+      m.retained.runs.set(active.id, active)
+      m.retained.held = 8 * MIB
+      m.policy.now = () => soon - 29 * 60_000 // stopped 29 minutes before
+      const e = m.retained.memoryFullError()
       const message = String(e["message"])
       for (const want of [
         "Results are holding 8 MiB",
@@ -296,10 +298,10 @@ describe("bounds", () => {
     const h = newRunHarness()
     let deleted: Promise<number> | undefined
     let r: Run | undefined
-    h.mgr.afterPublish = () =>
+    h.mgr.lifecycle.afterPublish = () =>
       Effect.promise(async () => {
-        h.mgr.afterPublish = undefined
-        r = [...h.mgr.runs.values()][0]
+        h.mgr.lifecycle.afterPublish = undefined
+        r = [...h.mgr.retained.runs.values()][0]
         const id = r?.id ?? ""
         deleted = fetch(h.base + "/_localbase/runs/" + id, { method: "DELETE" }).then(async (resp) => {
           await resp.text()
@@ -346,7 +348,7 @@ describe("bounds", () => {
         duplex: "half"
       })
       const res = await Effect.runPromise(
-        h.mgr
+        h.mgr.lifecycle
           .create("/v1/images/generations")
           .pipe(Effect.provideService(HttpServerRequest.HttpServerRequest, HttpServerRequest.fromWeb(web)))
       )
@@ -361,7 +363,7 @@ describe("bounds", () => {
   test("a run's body counts towards the runs' memory", async () => {
     const h = newRunHarness()
     const c = h.client
-    h.mgr.maxHeldTotal = 8000
+    h.mgr.policy.maxHeldTotal = 8000
     const big = chatBody(wordsOf(2000))
     let [code, m] = await c.do("POST", "/_localbase/runs/v1/chat/completions", big)
     expect(code).toBe(202)
@@ -374,45 +376,45 @@ describe("bounds", () => {
     expect(String(e["message"])).toContain("Results are holding")
     const got = await c.get(String(m["id"]))
     expect([got["status"], got["reason"]]).toEqual(["failed", "memory_limit"])
-    expect(h.mgr.held).toBe(0)
+    expect(h.mgr.retained.held).toBe(0)
 
     const small = chatBody("fake:slow 3")
     let atPublish = 0
-    h.mgr.afterPublish = () =>
+    h.mgr.lifecycle.afterPublish = () =>
       Effect.sync(() => {
-        atPublish = h.mgr.held
+        atPublish = h.mgr.retained.held
       })
     ;[code, m] = await c.do("POST", "/_localbase/runs/v1/chat/completions", small)
     expect(code).toBe(202)
     const id = String(m["id"])
     expect(atPublish).toBeGreaterThanOrEqual(small.length)
     expect(content(await c.waitStatus(id, "completed"))).toBe(wordsOf(3))
-    const r = h.mgr.runs.get(id)
-    expect(h.mgr.held).toBe(r?.held ?? -1)
+    const r = h.mgr.retained.runs.get(id)
+    expect(h.mgr.retained.held).toBe(r?.held ?? -1)
   })
 
   // A DELETE waits for a stopped run as long as a cancel does, then dismisses it anyway.
   test("a DELETE of a run that won't stop is bounded", async () => {
     const h = newRunHarness()
     const m = h.mgr
-    m.stopWait = 50
+    m.policy.stopWait = 50
     const r = stuckRun(m)
     const started = Date.now()
     const [code, body] = await h.client.do("DELETE", "/_localbase/runs/" + r.id)
     expect(code).toBe(200)
     expect(body["deleted"]).toBe(true)
     expect(Date.now() - started).toBeLessThan(2000)
-    expect(m.held).toBe(0)
+    expect(m.retained.held).toBe(0)
     // It took a little more before it ended.
     r.held += 300
-    m.held += 300
-    const w = new RunWriter(m, r)
+    m.retained.held += 300
+    const w = new RunAnswer(m, r)
     w.writeHeader(200)
     w.sse = true
-    m.finish(r, w)
-    expect(m.held).toBe(0)
+    Effect.runSync(m.lifecycle.settle(r, w))
+    expect(m.retained.held).toBe(0)
     await flushed(m)
-    expect(fs.existsSync(m.path(r.id))).toBe(false)
+    expect(fs.existsSync(m.checkpoints.path(r.id))).toBe(false)
     const [, list] = await h.client.do("GET", "/_localbase/runs")
     expect(list["data"]).toEqual([])
   })
@@ -421,7 +423,7 @@ describe("bounds", () => {
   test("a DELETE whose caller leaves stops waiting", async () => {
     const h = newRunHarness()
     const m = h.mgr
-    m.stopWait = 3600_000
+    m.policy.stopWait = 3600_000
     const r = stuckRun(m)
     const ac = new AbortController()
     const web = new Request("http://127.0.0.1/_localbase/runs/" + r.id, { method: "DELETE", signal: ac.signal })
@@ -434,7 +436,7 @@ describe("bounds", () => {
     ])
     if (res === undefined) Deferred.doneUnsafe(r.done, Exit.void)
     expect(res).toBeDefined()
-    expect(m.runs.has(r.id)).toBe(true)
+    expect(m.retained.runs.has(r.id)).toBe(true)
     expect(r.stopStatus).toBe(RUN_CANCELLED)
     expect(res?.body._tag).toBe("Empty")
   })
