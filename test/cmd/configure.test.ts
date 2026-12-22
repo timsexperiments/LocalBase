@@ -3,7 +3,7 @@
 import { Database } from "bun:sqlite"
 import { expect, test } from "bun:test"
 import { Effect } from "effect"
-import { chmodSync, mkdirSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync } from "node:fs"
 import { join } from "node:path"
 import { builtInCatalog } from "../../src/catalog/catalog.ts"
 import { recordActive } from "../../src/conf/active.ts"
@@ -11,6 +11,7 @@ import { canBeDefaultLlm, ineligible } from "../../src/conf/conf.ts"
 import { cloneConfig, type Config } from "../../src/store/config.ts"
 import { LOCAL_PATH_IMPORTS_KEY, MAX_CONNECTIONS_KEY, PRIVATE_IMPORTS_KEY } from "../../src/store/settings.ts"
 import { type Cli, sandbox } from "./harness.ts"
+import { tinyChat } from "./models.ts"
 
 const box = sandbox()
 
@@ -63,6 +64,19 @@ test.each([
   await cli.refused(want, `configure --no-create-key --port 12345 --allow-private-imports ${flags}`)
   expect(await saved(cli)).toEqual(before)
   expect(await setting(cli, PRIVATE_IMPORTS_KEY)).toBeUndefined()
+})
+
+test("a model from the root's own catalog can be selected", async () => {
+  const cli = await box.root()
+  await tinyChat(cli.dir, "tiny-chat")
+  await cli.ok(`configure --no-create-key --llm-models ${a},tiny-chat --active-llm tiny-chat`)
+  expect(await saved(cli)).toMatchObject({ selected: { llm: [a, "tiny-chat"] }, active: { llm: "tiny-chat" } })
+})
+
+test("an unknown model id doesn't make a root", async () => {
+  const cli = box.noRoot()
+  await cli.refused("Invalid llm model ids: no-such-model", "configure --llm-models no-such-model")
+  expect(existsSync(cli.dir)).toBe(false)
 })
 
 test("a configure that fails partway saves nothing", async () => {

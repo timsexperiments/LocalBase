@@ -268,12 +268,9 @@ export const mergeInput = (
   return { warnings }
 }
 
-/**
- * The ids among ids that the built-in catalog has no kind model for, in order. The command line's ids are
- * checked against the built-in catalog only, before a root's own catalog loads.
- */
-export const notBuiltIn = (builtIn: Catalog, kind: string, ids: ReadonlyArray<string>): Array<string> =>
-  ids.filter((id) => builtIn.byId(id)?.kind !== kind)
+/** The ids among ids that the catalog has no kind model for, in order. */
+export const notInCatalog = (cat: Catalog, kind: string, ids: ReadonlyArray<string>): Array<string> =>
+  ids.filter((id) => cat.byId(id)?.kind !== kind)
 
 /** Whether setting an on/off setting now at was to value changes it. Unset counts as off. */
 export const toggleChanged = (was: string, value: string): boolean => (was === "on") !== (value === "on")
