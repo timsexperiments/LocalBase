@@ -68,7 +68,7 @@ test("a refused provider says why and writes nothing", async () => {
   expect(saved()).toBeUndefined()
   await cli.ok("access email disable")
   expect(cli.file("email-delivery.json")).toBeUndefined()
-}, 60_000)
+})
 
 test("permissions are kept when a new provider omits them", async () => {
   const cli = await accessRoot(`${oidc("idp", A)} --permissions models:read`)
@@ -78,7 +78,7 @@ test("permissions are kept when a new provider omits them", async () => {
   await cli.ok(email())
   await cli.ok(magicLink("email"))
   expect(provider()).toMatchObject({ provider: { kind: "direct" }, permissions: ["models:read"] })
-}, 60_000)
+})
 
 test("an invitation gives the sign-in page, sends nothing unasked, and never shows the mail password", async () => {
   const cli = await accessRoot(oidc("a", A), starter)
@@ -94,7 +94,7 @@ test("an invitation gives the sign-in page, sends nothing unasked, and never sho
   const said = await cli.ok(`${invite("three@example.com")} --send-email`)
   expect(said).toContain("Invited three@example.com, but the email could not be sent. Sign in at ")
   expect(said).not.toContain(SECRET)
-}, 60_000)
+})
 
 test("a binding must name a configured provider, and a refused one stores nothing", async () => {
   const cli = await accessRoot()
@@ -114,7 +114,7 @@ test("a binding must name a configured provider, and a refused one stores nothin
   await cli.refused(unnamed, invite("friend@example.com"))
   await cli.refused(unknown, `${invite("friend@example.com")} --issuer ${C}`)
   await cli.refused(unknown, `access bindings adopt --issuer ${C}`)
-}, 60_000)
+})
 
 test("policy test says what an identity gets, and clear needs no provider", async () => {
   const cli = await accessRoot()
@@ -127,7 +127,7 @@ test("policy test says what an identity gets, and clear needs no provider", asyn
   await cli.ok("access disable")
   expect(await cli.json("access policy clear")).toMatchObject({ cleared: true })
   expect(await cli.json("access policy show")).toEqual({ policy: null })
-}, 60_000)
+})
 
 test("saving what is already saved writes no audit record", async () => {
   const cli = await accessRoot()
@@ -147,7 +147,7 @@ test("saving what is already saved writes no audit record", async () => {
       ...{ command, first: 1, again: 0 }
     })
   }
-}, 60_000)
+})
 
 test("a session is revoked by its id, which never looks like an option, or with all the others", async () => {
   const cli = await box.root()
@@ -168,7 +168,7 @@ test("a session is revoked by its id, which never looks like an option, or with 
   expect(await stillThere()).toBeDefined()
   await cli.ok("access sessions revoke --all")
   expect(await stillThere()).toBeUndefined()
-}, 60_000)
+})
 
 test.each([
   ["ui-access.json", cloudflare],

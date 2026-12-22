@@ -42,4 +42,4 @@ test("a gateway puts its runtimes on the ports asked for, and stops them before 
   const beforeStopped = names.slice(0, names.indexOf("gateway.stopped"))
   expect(MODALITIES.filter((m) => !beforeStopped.includes(m))).toEqual([])
   expect(names.slice(beforeStopped.length).filter((n) => MODALITIES.includes(String(n)))).toEqual([])
-}, 180_000)
+})

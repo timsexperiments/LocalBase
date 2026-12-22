@@ -35,7 +35,7 @@ test("without a gateway, connect gives the planned context and says it is a plan
   })
   for (const bad of [String(planned + 1), "2047", "0", "-1", "lots"])
     await cli.refused("context", "connect opencode --model ctx --context", bad)
-}, 60_000)
+})
 
 test("low latency is asked for by name, and refused where a client's configuration cannot carry it", async () => {
   const cli = await box.root()
@@ -56,7 +56,7 @@ test("low latency is asked for by name, and refused where a client's configurati
   expect(plain).not.toContain("chat_template_kwargs")
   expect(await cli.ok("connect opencode --preset default")).toBe(plain)
   expect(await cli.json("connect codex --preset low-latency")).toMatchObject({ preset: "low-latency" })
-}, 60_000)
+})
 
 test("connect lists the installed chat models, and defaults to the active one", async () => {
   const cli = await box.root(roomyHost())
@@ -77,4 +77,4 @@ test("connect lists the installed chat models, and defaults to the active one", 
     writeFileSync(join(importedDir(cli.dir, id), "w.gguf"), "GGUF", { mode: 0o600 })
   }
   expect(await cli.json("connect")).toMatchObject({ models: ["tiny-chat", "imp-ready"], model: "tiny-chat" })
-}, 60_000)
+})

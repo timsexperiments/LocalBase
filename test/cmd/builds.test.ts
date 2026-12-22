@@ -57,7 +57,7 @@ test("a release build is reproducible, says its version and has no test seams", 
 
   // The name is the same in both: on macOS the binary's ad-hoc signature carries it.
   expect(readFileSync(release).equals(readFileSync(build(RELEASE)))).toBe(true)
-}, 180_000)
+})
 
 test("a development build honours the test seams, and one with the test signing key says so", () => {
   const bin = build({ LOCALBASE_TEST_KEY: "" })
@@ -68,7 +68,7 @@ test("a development build honours the test seams, and one with the test signing 
   expect(ran.err).toContain("lab host:")
   // The debug listener doesn't hold a finished command open.
   expect(runBin(bin, "--version", { LOCALBASE_LAB_DEBUG_ADDR: "127.0.0.1:0" }).code).toBe(0)
-}, 180_000)
+})
 
 test("the debug listener serves the process's counts, on loopback only", async () => {
   const said: Array<string> = []

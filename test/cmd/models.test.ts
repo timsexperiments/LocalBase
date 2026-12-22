@@ -149,7 +149,7 @@ test("models search sends the saved token, and writes nothing to the database", 
   expect(await cli.ok("models search qwen")).not.toContain("Could not read")
   expect(tokens).toContain("Bearer hf_planted_search_token")
   expect(readFileSync(cli.db).equals(before)).toBe(true)
-}, 60_000)
+})
 
 test.each(["0", "101", "1.5", "0x10", "lots"])("models search refuses --limit %s", (limit) =>
   box.noRoot().refused("--limit", `models search qwen --limit ${limit}`)
@@ -187,7 +187,7 @@ test("an id that breaks the rule is refused before the Hub is asked", async () =
   expect(hub.asked).toEqual([])
   await cli.run(`models add hf:org/repo-GGUF --id ${"a".repeat(128)}`)
   expect(hub.asked.length).toBeGreaterThan(0)
-}, 60_000)
+})
 
 /**
  * A private copy of the root's database, as an interrupted read leaves it, or as a read still going has it

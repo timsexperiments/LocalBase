@@ -28,45 +28,41 @@ test.each([
   ["reversed text", "x\u202ey"],
   ["line separator", "x\u2028y"],
   ["nul", "a\x00b"]
-])(
-  "commands print hostile values safely: %s",
-  async (_name, hostile) => {
-    const cli = await box.root()
-    for (const [command, ...values] of [
-      ["keys create --name", hostile],
-      ["keys list"],
-      ["keys revoke", hostile],
-      ["keys rotate", hostile],
-      ["keys scopes", hostile],
-      ["configure --llm-models", hostile],
-      ["connect", hostile],
-      ["connect curl --create-key --name", hostile],
-      ["access users invite --roles member --email", hostile],
-      ["access show"],
-      ["access users list"],
-      ["access email show"],
-      ["voices list"],
-      ["usage"],
-      ["service status"],
-      ["logs"],
-      ["models list"],
-      ["models show", hostile],
-      ["models export", hostile],
-      ["models import", hostile],
-      ["models feed use", hostile],
-      ["backends show", hostile],
-      ["backends list"],
-      ["auth-profiles list"],
-      ["diagnostics --output", box.path("bundle.zip")],
-      ["", hostile]
-    ] as const) {
-      const { out } = await cli.run(command, ...values)
-      // Only the line it's in: some commands print a new key's secret.
-      expect({ command, unsafe: JSON.stringify(unsafeLine(out).slice(0, 200)) }).toEqual({ command, unsafe: `""` })
-    }
-  },
-  60_000
-)
+])("commands print hostile values safely: %s", async (_name, hostile) => {
+  const cli = await box.root()
+  for (const [command, ...values] of [
+    ["keys create --name", hostile],
+    ["keys list"],
+    ["keys revoke", hostile],
+    ["keys rotate", hostile],
+    ["keys scopes", hostile],
+    ["configure --llm-models", hostile],
+    ["connect", hostile],
+    ["connect curl --create-key --name", hostile],
+    ["access users invite --roles member --email", hostile],
+    ["access show"],
+    ["access users list"],
+    ["access email show"],
+    ["voices list"],
+    ["usage"],
+    ["service status"],
+    ["logs"],
+    ["models list"],
+    ["models show", hostile],
+    ["models export", hostile],
+    ["models import", hostile],
+    ["models feed use", hostile],
+    ["backends show", hostile],
+    ["backends list"],
+    ["auth-profiles list"],
+    ["diagnostics --output", box.path("bundle.zip")],
+    ["", hostile]
+  ] as const) {
+    const { out } = await cli.run(command, ...values)
+    // Only the line it's in: some commands print a new key's secret.
+    expect({ command, unsafe: JSON.stringify(unsafeLine(out).slice(0, 200)) }).toEqual({ command, unsafe: `""` })
+  }
+})
 
 test("ordinary text is left alone", async () => {
   const cli = await box.root()

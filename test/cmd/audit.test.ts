@@ -256,7 +256,7 @@ describe("every change is audited", () => {
       ["access oidc remove idp", "access-changed remove-registration registration idp"]
     ])
     expectNotLogged(cli, ...Object.values(secrets), email, invited)
-  }, 60_000)
+  })
 
   test("sessions and sign-in links", async () => {
     const cli = await box.root()
@@ -284,7 +284,7 @@ describe("every change is audited", () => {
     await session()
     await cli.ok("access sessions revoke --all")
     expect(last("sessions-revoked")).toMatchObject({ count: 2 })
-  }, 60_000)
+  })
 
   test("models, backends and profiles", async () => {
     const cli = await box.root()
@@ -347,7 +347,7 @@ describe("every change is audited", () => {
       }
     ])
     expectNotLogged(cli, "PLANTED_auth_profile_header_value_77c1")
-  }, 60_000)
+  })
 
   test("a new command is driven above or listed with a reason", () => {
     const all = (app().root.sub ?? []).flatMap((c) => leafCommands(c.name, c))

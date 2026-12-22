@@ -50,7 +50,7 @@ test("a dry run says what would change and run, with control characters escaped"
   const { report } = await target.json("restore --no-port-probe --dry-run", file)
   expect(report.programs[0].command.at(-1)).toBe("\x1b[1A\x1b[2Kplanted")
   expect(report.ownSettings).toContainEqual({ setting: "speech.provenance-marking", value: "off" })
-}, 60_000)
+})
 
 // By the values, and not by what the file calls them.
 test("the report says who can sign in, and holds no secrets", async () => {
@@ -86,7 +86,7 @@ test("the report says who can sign in, and holds no secrets", async () => {
   const json = await box.noRoot().ok("--json restore --dry-run --no-port-probe", file)
   expect(json).toContain(`"https://sign-in.example.com"`)
   for (const secret of [...secrets, "A friendly name"]) expect(text + json).not.toContain(secret)
-}, 60_000)
+})
 
 test("a key that can do more than make requests stays out until it is named", async () => {
   const cli = await box.root()
@@ -111,4 +111,4 @@ test("a key that can do more than make requests stays out until it is named", as
   const fresh = box.noRoot()
   expect(await fresh.ok(`${restore} ${named}`, file)).toContain(`\n  ${admin.key.id} (admin): can do keys:manage\n`)
   expect(await secretWorks(fresh, admin.raw)).toBe(true)
-}, 60_000)
+})

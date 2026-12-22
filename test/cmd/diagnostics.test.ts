@@ -42,7 +42,7 @@ test("a bundle counts voices without naming them, and leaves out what models wro
   const { manifest, expectWithout } = await bundleOf(cli)
   expect(manifest.voices.data).toEqual({ customVoices: 2 })
   expectWithout("Name a", "runOutputSecret55", "run_0123")
-}, 60_000)
+})
 
 test("a refused database still gives a bundle, and only the person running it sees why", async () => {
   const cli = await box.root()
@@ -55,7 +55,7 @@ test("a refused database still gives a bundle, and only the person running it se
   expect(ran.stdout).not.toContain(reason)
   expect(manifest.database).toMatchObject({ available: false, error: "database_unavailable" })
   expectWithout(reason, "-wal-owner", "Could not read this root", box.dir)
-}, 60_000)
+})
 
 test("a bundle says what it could not read", async () => {
   const cli = await box.root()
@@ -76,4 +76,4 @@ test("a bundle judges each model's fit on the command's computer", async () => {
     expect(models.length).toBeGreaterThan(0)
     for (const { memory } of models) expect([memory.systemMemoryGb, memory.verdict === "fits"]).toEqual([gib, fits])
   }
-}, 60_000)
+})

@@ -28,7 +28,7 @@ test("models placement saves what is asked, refuses what can't apply, and resets
   expect(await placement()).toMatchObject(sized)
   expect(await placement("--reset")).toMatchObject({ requested: { mode: "auto" } })
   expect(await cli.ok(`models show ${MODEL}`)).toContain("Placement")
-}, 60_000)
+})
 
 test("a placement is planned against the configured reserve", async () => {
   const cli = await box.root()

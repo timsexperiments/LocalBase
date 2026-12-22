@@ -14,7 +14,7 @@
  * away from the real ones for the whole file, so nothing reaches the user's root or service.
  */
 import { BunServices } from "@effect/platform-bun"
-import { afterAll, afterEach, beforeAll, expect } from "bun:test"
+import { afterAll, afterEach, beforeAll, expect, setDefaultTimeout } from "bun:test"
 import { ConfigProvider, Effect } from "effect"
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { createServer } from "node:net"
@@ -24,7 +24,7 @@ import { TestHost } from "../../src/cmd/env.ts"
 import { GIB } from "../../src/memory/estimate.ts"
 import * as Store from "../../src/store/store.ts"
 import type { HostProvider, Snapshot } from "../../src/memory/host.ts"
-import { cleanupStack, tempDir } from "../fixture.ts"
+import { cleanupStack, removeDir, tempDir } from "../fixture.ts"
 
 export interface Ran {
   readonly code: number
@@ -183,6 +183,7 @@ type Route = (req: Request) => unknown
 
 /** A test file's scratch directory, roots, servers and environment, all undone. */
 export const sandbox = () => {
+  setDefaultTimeout(60_000)
   const dir = tempDir("lb-cmd-")
   const cleanup = cleanupStack()
   const saved = { ...process.env }
@@ -203,7 +204,10 @@ export const sandbox = () => {
     await cleanup.run()
     restore({ ...saved, ...own })
   })
-  afterAll(() => restore(saved))
+  afterAll(() => {
+    restore(saved)
+    removeDir(dir)
+  }, 60_000)
   /** A new path under the scratch directory; its parent exists, it doesn't. */
   const path = (name = "root"): string => {
     const p = join(dir, `${n++}`, name)
