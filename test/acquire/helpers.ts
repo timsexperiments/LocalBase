@@ -8,7 +8,7 @@ import { dirname, join } from "node:path"
 import { profilesPath } from "../../src/acquire/profiles.ts"
 import type { Request as ImportRequest } from "../../src/acquire/resolve.ts"
 import { serveLocal } from "../effects.ts"
-import { writeGGUF } from "../models/helpers.ts"
+import { writeGGUF } from "../gguf/builder.ts"
 import { afterTest, tempDir } from "../tempDirs.ts"
 
 /** A confirmed chat import from a local source; `over` changes what a case is about. */

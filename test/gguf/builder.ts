@@ -1,43 +1,42 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * Writes GGUF headers, including ones no honest tool writes. Values are typed explicitly.
- */
-import {
-  bytesSource,
-  GGUF_TYPE_ARRAY,
-  MAX_CHAT_TEMPLATE_BYTES,
-  parseHeader,
-  type ByteSource
-} from "../../src/gguf/gguf.ts"
+/** Writes GGUF files, including ones no honest tool writes. */
+import * as fs from "node:fs"
+import { GGUF_TYPE_ARRAY, GGUF_TYPE_STRING } from "../../src/gguf/gguf.ts"
 
-export type Put =
-  { readonly u8: number } | { readonly u32: number } | { readonly u64: number | bigint } | { readonly f32: number }
+export type Put = { readonly u8: number } | { readonly u32: number } | { readonly u64: number | bigint }
 
 export const u32 = (v: number): Put => ({ u32: v })
 export const u64 = (v: number | bigint): Put => ({ u64: v })
+
+export type Scalar = string | boolean | number | { readonly u64: number | bigint }
+/** A value of a key; a number is a uint32, and an array holds values of one type. */
+export type KV = Scalar | ReadonlyArray<Scalar>
+
+const TYPE_U32 = 4
+const TYPE_BOOL = 7
+const TYPE_U64 = 10
+const typeOf = (v: Scalar) =>
+  typeof v === "string"
+    ? GGUF_TYPE_STRING
+    : typeof v === "boolean"
+      ? TYPE_BOOL
+      : typeof v === "number"
+        ? TYPE_U32
+        : TYPE_U64
 
 export const GGUF_MAGIC = 0x46554747
 
 export class GgufBuilder {
   private readonly parts: Array<Uint8Array> = []
 
-  put(...vs: ReadonlyArray<Put>): this {
-    for (const v of vs) {
-      if ("u8" in v) this.parts.push(Uint8Array.of(v.u8))
-      else if ("u32" in v) {
-        const b = new Uint8Array(4)
-        new DataView(b.buffer).setUint32(0, v.u32, true)
-        this.parts.push(b)
-      } else if ("u64" in v) {
-        const b = new Uint8Array(8)
-        new DataView(b.buffer).setBigUint64(0, BigInt(v.u64), true)
-        this.parts.push(b)
-      } else {
-        const b = new Uint8Array(4)
-        new DataView(b.buffer).setFloat32(0, v.f32, true)
-        this.parts.push(b)
-      }
+  put(...values: ReadonlyArray<Put>): this {
+    for (const v of values) {
+      const bytes = Buffer.alloc("u8" in v ? 1 : "u32" in v ? 4 : 8)
+      if ("u8" in v) bytes.writeUInt8(v.u8)
+      else if ("u32" in v) bytes.writeUInt32LE(v.u32)
+      else bytes.writeBigUInt64LE(BigInt(v.u64))
+      this.parts.push(bytes)
     }
     return this
   }
@@ -49,6 +48,23 @@ export class GgufBuilder {
     return this
   }
 
+  private scalar(v: Scalar): this {
+    if (typeof v === "string") return this.str(v)
+    return this.put(typeof v === "boolean" ? { u8: v ? 1 : 0 } : typeof v === "number" ? u32(v) : v)
+  }
+
+  kv(key: string, value: KV): this {
+    this.str(key)
+    if (typeof value !== "object" || "u64" in value) return this.put(u32(typeOf(value))).scalar(value)
+    this.put(u32(GGUF_TYPE_ARRAY), u32(typeOf(value[0] ?? 0)), u64(value.length))
+    for (const v of value) this.scalar(v)
+    return this
+  }
+
+  tensor(name: string, dims: ReadonlyArray<number>, type = 0, offset = 0): this {
+    return this.str(name).put(u32(dims.length), ...dims.map(u64), u32(type), u64(offset))
+  }
+
   bytes(): Uint8Array {
     return Buffer.concat(this.parts)
   }
@@ -58,18 +74,14 @@ export class GgufBuilder {
 export const newGGUF = (tensors: number | bigint, keys: number | bigint) =>
   new GgufBuilder().put(u32(GGUF_MAGIC), u32(3), u64(tensors), u64(keys))
 
-/** parseHeader keeping every key and the tensor table. */
-export const parseAll = (src: ByteSource | Uint8Array) =>
-  parseHeader(
-    src instanceof Uint8Array ? bytesSource(src) : src,
-    () => true,
-    () => MAX_CHAT_TEMPLATE_BYTES,
-    true
-  )
+/** A GGUF header of these keys and no tensors. */
+export const headerOf = (values: Readonly<Record<string, KV>>) => {
+  const entries = Object.entries(values)
+  return entries.reduce((g, [key, value]) => g.kv(key, value), newGGUF(0, entries.length)).bytes()
+}
 
-/** An array of arrays, depth levels deep. */
-export const nestedArrays = (depth: number) => {
-  const g = newGGUF(0, 1).str("k").put(u32(GGUF_TYPE_ARRAY))
-  for (let i = 0; i < depth; i++) g.put(u32(GGUF_TYPE_ARRAY), u64(1))
-  return g.bytes()
+/** Writes such a header, padded with zeros to size bytes. */
+export const writeGGUF = (path: string, values: Readonly<Record<string, KV>>, size = 0) => {
+  fs.writeFileSync(path, headerOf(values), { mode: 0o600 })
+  if (fs.statSync(path).size < size) fs.truncateSync(path, size)
 }

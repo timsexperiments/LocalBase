@@ -7,7 +7,7 @@ import { redactUrl } from "../../src/acquire/profiles.ts"
 import { resolve } from "../../src/acquire/resolve.ts"
 import { deriveId, dispositionFilename, refused, SHARD_RE } from "../../src/acquire/resolveText.ts"
 import { run } from "../effects.ts"
-import { writeGGUF } from "../models/helpers.ts"
+import { writeGGUF } from "../gguf/builder.ts"
 import { tempDir } from "../tempDirs.ts"
 import { from } from "./helpers.ts"
 

@@ -15,7 +15,7 @@ import { saveConfig } from "../../src/store/config.ts"
 import * as Store from "../../src/store/store.ts"
 import { loadWithFormer } from "../catalog/former.ts"
 import { ensureFakeBackend, freePort, REPO, wav } from "../fixture.ts"
-import { writeGGUF } from "../models/helpers.ts"
+import { writeGGUF } from "../gguf/builder.ts"
 import { run } from "./harness.ts"
 
 export const CHAT_SMALL = "qwen3.5-4b-q4_k_m"

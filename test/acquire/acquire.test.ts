@@ -28,7 +28,7 @@ import { exportModel, HASH_AUTHORITATIVE, HASH_OBSERVED, HASH_USER, ROLE_PROJECT
 import { SIDECARS } from "../../src/store/walFiles.ts"
 import { failureOf, run, setEnv, sha256 } from "../effects.ts"
 import { newGGUF, u32, u64 } from "../gguf/builder.ts"
-import { writeGGUF } from "../models/helpers.ts"
+import { writeGGUF } from "../gguf/builder.ts"
 import { afterTest, tempDir } from "../tempDirs.ts"
 import { from, ggufBytes, MODIFIED, redirect, serve, serveFile, serveRange, writeProfiles } from "./helpers.ts"
 
