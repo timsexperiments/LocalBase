@@ -3,7 +3,12 @@
 import { expect, test } from "bun:test"
 import { existsSync, readFileSync, truncateSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import { hostOf, roomyHost, sandbox } from "./harness.ts"
+import { Effect } from "effect"
+import { openEnv, storeOf } from "../../src/cmd/env.ts"
+import { withOperation } from "../../src/lease/lease.ts"
+import { provisionModel } from "../../src/library/provision.ts"
+import { sleep } from "../effects.ts"
+import { hostOf, roomyHost, run, sandbox } from "./harness.ts"
 import { catalogFile, tinyChat } from "./models.ts"
 
 const box = sandbox()
@@ -96,6 +101,45 @@ test.each(["reset", "uninstall"])("%s says what it would delete, and needs --yes
   await cli.refused("--dry-run or --yes", `${action} --dry-run --yes`)
   await cli.refused("Re-run with --yes", action)
   await cli.ok("config show")
+})
+
+test("usage is cleared only with --yes", async () => {
+  const cli = await box.root()
+  await cli.refused("Re-run with --yes", "usage clear")
+  await cli.ok("usage clear --yes")
+})
+
+test.each(["reset --yes", "uninstall --yes", "models remove-weights qwen3-embedding-4b-q4_k_m --yes"])(
+  "%s waits for the operation that has the root",
+  async (command) => {
+    const cli = await box.root()
+    let done = false
+    const { running, waited } = await run(
+      withOperation(
+        cli.dir,
+        "another operation",
+        Effect.promise(async () => {
+          const running = cli.ok(command).finally(() => (done = true))
+          await sleep(1000)
+          return { running, waited: !done }
+        })
+      )
+    )
+    await running
+    expect(waited).toBe(true)
+  }
+)
+
+test("a default that changed while a model was installed is not replaced", async () => {
+  const cli = await box.root(roomyHost())
+  await tinyChat(cli.dir, "tiny-chat")
+  const plan = { modelId: "tiny-chat", kind: "llm", replacesDefault: "a-former-default", startsService: false } as const
+  const selecting = Effect.gen(function* () {
+    const e = yield* openEnv(cli.dir)
+    const { selected } = yield* provisionModel({ ...e, store: storeOf(e) }, { ...plan, weightBudget: 0 }, () => {})
+    return yield* selected
+  })
+  expect((await run(Effect.flip(Effect.scoped(selecting)))).message).toContain("Default changed during installation")
 })
 
 test("remove-weights previews an unselected model's files, and protects a selected one's", async () => {

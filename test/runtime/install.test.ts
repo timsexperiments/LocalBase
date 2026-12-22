@@ -5,12 +5,12 @@ import { describe, expect, test } from "bun:test"
 import { Deferred, Effect, Fiber } from "effect"
 import * as fs from "node:fs"
 import { join } from "node:path"
-import { extractTarGz } from "../../src/runtime/archive.ts"
+import { extractTarGz, extractZip } from "../../src/runtime/archive.ts"
 import { ensureBinary, executable, mergeMisaki, supportPath } from "../../src/runtime/binaries.ts"
 import { ARCH } from "../../src/runtime/target.ts"
 import { failureOf, run, serveLocal, setEnv, sha256, sleep } from "../effects.ts"
 import { tempDir } from "../tempDirs.ts"
-import { type TarEntry, tarGz } from "./archives.ts"
+import { type Entry, tarGz, zip } from "./archives.ts"
 
 type Answer = (request: Request) => Response | Promise<Response>
 
@@ -130,16 +130,46 @@ test("the misaki files are merged gold first, numeric keys in order, escapes kep
   )
 })
 
-/** Unpacks entries into a package directory that has a directory called outside beside it. */
-const extracting = (entries: ReadonlyArray<TarEntry>) => {
+/** An archive, and a package directory for it that has a directory called outside beside it. */
+const unpacking = (content: Uint8Array) => {
   const parent = tempDir()
-  const [dir, outside, archive] = [join(parent, "pkg"), join(parent, "outside"), join(parent, "a.tar.gz")]
+  const [dir, outside, archive] = [join(parent, "pkg"), join(parent, "outside"), join(parent, "archive")]
   fs.mkdirSync(dir)
   fs.mkdirSync(outside)
-  fs.writeFileSync(archive, tarGz(entries))
-  const error = extractTarGz(archive, dir, 0)
-  return { dir, archive, error, escaped: fs.readdirSync(outside) }
+  fs.writeFileSync(archive, content)
+  return { dir, archive, escaped: () => fs.readdirSync(outside) }
 }
+
+const extracting = (entries: ReadonlyArray<Entry>) => {
+  const { dir, archive, escaped } = unpacking(tarGz(entries))
+  const error = extractTarGz(archive, dir, 0)
+  return { dir, archive, error, escaped: escaped() }
+}
+
+const unzipping = async (entries: Parameters<typeof zip>[0]) => {
+  const { dir, archive, escaped } = unpacking(zip(entries))
+  const error = await extractZip(archive, dir, 0).then(
+    () => undefined,
+    (e: Error) => e.message
+  )
+  return { dir, error, escaped: escaped() }
+}
+
+test.each(["../outside/planted", "a/../../outside/planted", "..\\outside\\planted"])(
+  "an archive's file %s is not written outside its package",
+  async (name) => {
+    expect(extracting([{ name, body: "written outside" }]).escaped).toEqual([])
+    expect((await unzipping([{ name, body: "written outside" }])).escaped).toEqual([])
+  }
+)
+
+test("a zip gives its files, and none that is a link or not what it says", async () => {
+  const good = await unzipping([{ name: "bin/tool", body: "the tool" }])
+  expect(good.error).toBeUndefined()
+  expect(fs.readFileSync(join(good.dir, "bin/tool"), "utf8")).toBe("the tool")
+  expect((await unzipping([{ name: "lib", link: "../outside" }])).error).toContain("is a link")
+  expect((await unzipping([{ name: "tool", body: "altered", crc: 1 }])).error).toContain("checksum error")
+})
 
 describe("links in an archive", () => {
   test("a package may hold its own", () => {
@@ -155,14 +185,14 @@ describe("links in an archive", () => {
     for (const name of ["lib", "bin/tool"]) expect(fs.readFileSync(join(dir, name), "utf8")).toBe("the library")
   })
 
-  const linkUp: ReadonlyArray<TarEntry> = [
+  const linkUp: ReadonlyArray<Entry> = [
     { name: "top/", dir: true },
     { name: "x/y/", dir: true },
     { name: "x/y/up", link: "../../top" }
   ]
   const outOfUp = { name: "x/y/up/q", link: "../../outside" }
 
-  test.each<[string, ReadonlyArray<TarEntry>]>([
+  test.each<[string, ReadonlyArray<Entry>]>([
     ["a file through two links", [outOfUp, { name: "x/y/up/q/planted", body: "written outside" }]],
     ["a link made through a link", [outOfUp]],
     ["a directory made through a link", [{ name: "x/y/up/new/", dir: true }]],

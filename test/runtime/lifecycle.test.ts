@@ -90,6 +90,19 @@ describe.each(KINDS.map((kind) => [kind.name, kind] as const))("%s runtime", (_,
     expect(f.processes.size).toBe(1)
   }, 30_000)
 
+  test("a model whose backend was chosen anew is started again with it", async () => {
+    let chosen = "one"
+    const f = await kind.make({ selectionKey: () => Effect.sync(() => chosen) })
+    const pidOf = async () => {
+      expect(await use(f.runtime, f.first)).toBeUndefined()
+      return [...f.processes].map((p) => p.pid)
+    }
+    const before = await pidOf()
+    expect(await pidOf()).toEqual(before)
+    chosen = "another"
+    expect(await pidOf()).not.toEqual(before)
+  }, 30_000)
+
   test("a full queue refuses, and a request waiting too long gives up", async () => {
     const f = await kind.make({ queueCapacity: 1, queueTimeoutMs: 300 })
     const held = await run(f.runtime.acquire(f.first))

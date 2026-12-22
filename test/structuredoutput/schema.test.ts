@@ -101,6 +101,30 @@ describe("a schema", () => {
     expect(performance.now() - began).toBeLessThan(10_000)
   })
 
+  const nestedLists = (levels: number) => {
+    let inner: unknown = STRING
+    for (let i = 0; i < levels; i++) inner = listOf(inner)
+    return inner
+  }
+  const properties = (count: number) =>
+    object(Object.fromEntries(Array.from({ length: count }, (_, i) => [`q${i}`, STRING])))
+  const objects = (count: number, each: number) => ({
+    ...schemaOf(STRING),
+    $defs: Object.fromEntries(Array.from({ length: count }, (_, i) => [`o${i}`, properties(each)]))
+  })
+
+  test.each<[string, unknown, boolean]>([
+    ["10 levels", schemaOf(nestedLists(8)), true],
+    ["11 levels", schemaOf(nestedLists(9)), false],
+    ["1000 properties in an object", objects(1, 1000), true],
+    ["1001 properties in an object", objects(1, 1001), false],
+    ["5000 properties", objects(5, 999), true],
+    ["5001 properties", objects(6, 834), false],
+    ["a reference to another document", schemaOf({ $ref: "https://example.com/schema" }), false]
+  ])("of %s is accepted only within the limit", (_, schema, accepted) => {
+    expect(Result.isSuccess(prepared(schema))).toBe(accepted)
+  })
+
   test("may take so many bytes, counted as they are sent", () => {
     const padded = (description: string) => schemaOf({ description })
     const room = Math.floor((MAX_SCHEMA_BYTES - Buffer.byteLength(JSON.stringify(padded("")))) / 2)

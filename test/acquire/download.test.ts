@@ -139,6 +139,19 @@ describe("resuming", () => {
     expect(f.served.ranged).toBe(1)
   })
 
+  test("at another place than was asked for is not taken: the whole is fetched again", async () => {
+    const whole = Buffer.from("0123456789")
+    const partial = join(tempDir(), "m.gguf.partial")
+    fs.writeFileSync(partial, whole.subarray(0, 4), { mode: 0o600 })
+    const { url } = serve((request) =>
+      request.headers.has("range")
+        ? new Response(whole.subarray(2), { status: 206, headers: { "Content-Range": "bytes 2-9/10" } })
+        : new Response(whole)
+    )
+    expect(await tryDownload(url, partial, whole.length, { pinned: true })).toBeUndefined()
+    expect(fs.readFileSync(partial, "utf8")).toBe("0123456789")
+  })
+
   test("that it cannot is said once, not at every try", async () => {
     const f = await changeable()
     for (let i = 0; i < 4; i++) {

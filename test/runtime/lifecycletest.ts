@@ -32,7 +32,7 @@ export interface RuntimeFixture {
   readonly stopsOf: (modelId: string) => Array<unknown>
 }
 
-type Options = Partial<Pick<RuntimeDeps, "gate" | "hooks" | "queueCapacity" | "queueTimeoutMs">>
+type Options = Partial<Pick<RuntimeDeps, "gate" | "hooks" | "selectionKey" | "queueCapacity" | "queueTimeoutMs">>
 
 interface Kind {
   readonly name: string
