@@ -166,7 +166,8 @@ test("probes, polls and database statements are not traced, and nothing else sta
   for (const path of UNTRACED) expect(others.map((s) => s.name)).not.toContain(`GET ${path}`)
   const names = new Set(others.map((s) => s.name))
   // The fixture chooses backends and signs in without a traceparent.
-  for (const name of ["GET /_localbase/model-backend", "POST /app/login/once"]) names.delete(name)
+  for (const name of ["GET /_localbase/model-backend", "POST /_localbase/model-backend", "POST /app/login/once"])
+    names.delete(name)
   expect([...names].sort()).toEqual(["catalog.refreshFeed", "gateway.stop"])
 })
 
