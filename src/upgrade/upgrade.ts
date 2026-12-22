@@ -6,19 +6,21 @@
  * written over the running binary: it is replaced by a rename, and the old file is kept for rollback.
  */
 import releaseKeys from "../../assets/release-keys.json" with { type: "json" }
-import { Data, Duration, Effect, Option, Stream, Schema, Result } from "effect"
+import { Data, Duration, Effect, Exit, Option, Stream, Schema, Result } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { createHash, createPublicKey, verify } from "node:crypto"
 import { environment, valueOf } from "../conf/environment.ts"
 import { replaceWindows } from "../windows/replace.ts"
 import * as fs from "node:fs"
 import { join } from "node:path"
+import { idleFetch, timeout as idleTimeout } from "../idle/idle.ts"
 import { makeAgents, nodeRequest } from "../localhttp/nodeFetch.ts"
 import { isLoopback, parseAddr } from "../netguard/addr.ts"
 import { proxyFor, UrlError } from "../netguard/netguard.ts"
 import { quoted } from "../termsafe/termsafe.ts"
 import { ArchiveError, extractTarGz, extractZip } from "./archive.ts"
 import { extraKeys } from "./testkey.ts"
+import { presence } from "../lease/lease.ts"
 import { readBounded } from "../shared/body.ts"
 import { errorText } from "../shared/errors.ts"
 import { rfc3339Local } from "../shared/time.ts"
@@ -347,14 +349,19 @@ const lastSegment = (raw: string): string => {
   return path.slice(path.lastIndexOf("/") + 1)
 }
 
-/** A successful response for the file at raw, its unread body cancelled when the scope closes. */
+/** A successful response for the file at raw, which fails when it stalls. Its unread body is cancelled when the scope closes. */
 const download = (s: Source, raw: string) =>
   Effect.gen(function* () {
     if (!allowedURL(raw)) return yield* fail(`refused to download from ${quoted(raw)}: it must be HTTPS`)
     const name = lastSegment(raw)
+    const headers = new Headers({ "User-Agent": "local-base" })
+    const get = idleFetch(
+      (_, init) => fetchOf(s)(raw, { headers, signal: init?.signal ?? new AbortController().signal }),
+      yield* idleTimeout
+    )
     const res = yield* Effect.acquireRelease(
       Effect.tryPromise({
-        try: (signal) => fetchOf(s)(raw, { headers: new Headers({ "User-Agent": "local-base" }), signal }),
+        try: (signal) => get(raw, { signal }),
         catch: (e) => fail(`could not download ${name}: ${requestError(raw, e)}`, e)
       }),
       (r) => Effect.promise(async () => r.body?.cancel().catch(() => {})),
@@ -386,10 +393,10 @@ const downloadTo = (s: Source, raw: string, limit: number, sink: (chunk: Uint8Ar
       const name = lastSegment(raw)
       let size = 0
       yield* Effect.tryPromise({
-        try: async () => {
+        try: async (signal) => {
           for await (const chunk of res.body ?? []) {
             size += chunk.length
-            if (size > limit) return
+            if (size > limit || signal.aborted) return
             sink(chunk)
           }
         },
@@ -506,7 +513,7 @@ export const runVersion = (path: string) =>
   ).pipe(
     Effect.timeoutOption(Duration.seconds(20)),
     Effect.flatMap((o) => (Option.isSome(o) ? Effect.succeed(o.value) : Effect.fail(fail("signal: killed")))),
-    Effect.mapError((e) => (e instanceof UpgradeError ? e : fail(errorText(e), e)))
+    Effect.mapError((e) => (e instanceof UpgradeError ? e : fail("this computer can't start it", e)))
   )
 
 /** sha256 of a file, as hex. */
@@ -524,6 +531,17 @@ export const fileSHA256 = (p: string): string => {
     fs.closeSync(fd)
   }
   return h.digest("hex")
+}
+
+const WORK_DIR_PREFIX = ".local-base-upgrade-"
+
+/** Removes the downloads of upgrades that were killed: each directory names the process that made it. */
+const removeAbandonedDownloads = (dir: string): void => {
+  for (const name of fs.readdirSync(dir)) {
+    if (!name.startsWith(WORK_DIR_PREFIX)) continue
+    const pid = /^(\d+)-/.exec(name.slice(WORK_DIR_PREFIX.length))?.[1]
+    if (pid !== undefined && presence(Number(pid)) === 0) removeQuietly(join(dir, name))
+  }
 }
 
 /**
@@ -551,7 +569,10 @@ export const prepare = <R>(s: Source, o: PrepareOptions<R>) =>
     if (wantSum instanceof UpgradeError) return yield* wantSum
 
     const dir = yield* Effect.try({
-      try: () => fs.mkdtempSync(join(o.dir, ".local-base-upgrade-")),
+      try: () => {
+        removeAbandonedDownloads(o.dir)
+        return fs.mkdtempSync(join(o.dir, `${WORK_DIR_PREFIX}${process.pid}-`))
+      },
       catch: (e) => fail(`could not write beside the binary: ${errorText(e)}`, e)
     })
     const work = Effect.gen(function* () {
@@ -619,6 +640,12 @@ const call = <R>(op: Effect.Effect<void, unknown, R> | undefined): Effect.Effect
         Effect.catch((e) => Effect.succeed(e ?? new Error("failed")))
       )
 
+/** {@link call}, which an interruption ends, as a failure of the op. */
+const callInterruptibly = <R>(op: Effect.Effect<void, unknown, R> | undefined): Effect.Effect<unknown, never, R> =>
+  Effect.map(Effect.exit(Effect.interruptible(call(op))), (exit) =>
+    Exit.isSuccess(exit) ? exit.value : new Error("it was interrupted")
+  )
+
 /** How an apply failed; rolledBack says the old version was put back automatically. */
 export class ApplyError extends Data.TaggedError("ApplyError")<{
   readonly message: string
@@ -659,13 +686,16 @@ const linkOrCopy = (from: string, to: string) => {
   }
 }
 
+/** One name for every step that keeps a binary, so the next one removes what a killed one left. */
+const TEMPORARY_SUFFIX = ".tmp"
+
 /**
  * Keeps the installed file as <binary>.previous: a hard link and a rename, so the old inode is never
  * touched. A copy if the filesystem has no links.
  */
 const keepPrevious = (binary: string) => {
   const previous = binary + PREVIOUS_SUFFIX
-  const tmp = previous + ".tmp"
+  const tmp = previous + TEMPORARY_SUFFIX
   unlinkQuietly(tmp)
   linkOrCopy(binary, tmp)
   try {
@@ -680,7 +710,7 @@ const keepPrevious = (binary: string) => {
 const swapBack = (binary: string) => {
   const previous = binary + PREVIOUS_SUFFIX
   if (process.platform === "win32") return replaceWindows(binary, previous, previous)
-  const tmp = binary + ".rollback.tmp"
+  const tmp = previous + TEMPORARY_SUFFIX
   unlinkQuietly(tmp)
   linkOrCopy(binary, tmp)
   try {
@@ -704,7 +734,8 @@ const attempt = (f: () => void): unknown => {
 /**
  * Replaces the installed binary. Anything before the swap that fails brings the old version back. A
  * new version that does not come up is rolled back automatically (ApplyError.rolledBack). A failed
- * smoke keeps the new version (SmokeFailed).
+ * smoke keeps the new version (SmokeFailed). Only smoke can be interrupted: before it, that would leave
+ * the gateway stopped.
  */
 export const apply = <R>(c: Candidate, binary: string, ops: Ops<R>) =>
   Effect.gen(function* () {
@@ -778,13 +809,17 @@ export const apply = <R>(c: Candidate, binary: string, ops: Ops<R>) =>
         cause: started
       })
     }
-    const smoked = yield* call(ops.smoke)
+    const smoked = yield* callInterruptibly(ops.smoke)
     if (smoked !== undefined) return yield* new SmokeFailed({ err: smoked })
-  }).pipe(Effect.ensuring(Effect.sync(() => removeCandidate(c))), Effect.withSpan("upgrade.apply"))
+  }).pipe(
+    Effect.uninterruptible,
+    Effect.ensuring(Effect.sync(() => removeCandidate(c))),
+    Effect.withSpan("upgrade.apply")
+  )
 
 /**
  * Swaps <binary>.previous back. It can be undone the same way. If the older version will not come up
- * (a database newer than it knows, say), the newer one goes back.
+ * (a database newer than it knows, say), the newer one goes back. Only smoke can be interrupted.
  */
 export const rollback = <R>(binary: string, ops: Ops<R>) =>
   Effect.gen(function* () {
@@ -820,6 +855,6 @@ export const rollback = <R>(binary: string, ops: Ops<R>) =>
       }
       return yield* fail(`the previous version did not start, so this version is back: ${errorText(started)}`, started)
     }
-    const smoked = yield* call(ops.smoke)
+    const smoked = yield* callInterruptibly(ops.smoke)
     if (smoked !== undefined) return yield* fail(errorText(smoked), smoked)
-  }).pipe(Effect.withSpan("upgrade.rollback"))
+  }).pipe(Effect.uninterruptible, Effect.withSpan("upgrade.rollback"))

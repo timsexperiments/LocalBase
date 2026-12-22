@@ -93,7 +93,13 @@ export const waitGatewayIdle = (
 const runSelf = (binary: string, root: Root, command: string) =>
   Effect.tryPromise({
     try: async () => {
-      const p = Bun.spawn([binary, "--root", root.dir, command], { stdout: "pipe", stderr: "pipe", stdin: "ignore" })
+      const p = Bun.spawn([binary, "--root", root.dir, command], {
+        stdout: "pipe",
+        stderr: "pipe",
+        stdin: "ignore",
+        // Ctrl-C goes to the whole process group, and must not stop a restart half way.
+        detached: true
+      })
       const [out, err, code] = await Promise.all([
         new Response(p.stdout).text(),
         new Response(p.stderr).text(),
@@ -106,7 +112,11 @@ const runSelf = (binary: string, root: Root, command: string) =>
     Effect.flatMap(({ output, code }) =>
       code === 0
         ? Effect.void
-        : Effect.fail(failed(`${command}: exit status ${code}: ${Buffer.from(output).subarray(-800).toString()}`))
+        : Effect.fail(
+            failed(
+              `${command}: exit status ${code}: ${Buffer.from(output.replaceAll("\n", "; ")).subarray(-800).toString()}`
+            )
+          )
     )
   )
 
@@ -115,7 +125,7 @@ export const managedOps = ({ root, config, audit }: Target, binary: string, args
   Effect.map(Manager.make, (manager): Ops => ({
     stop: Effect.gen(function* () {
       say("Stopping the gateway...")
-      yield* audit.serviceChange("stopped", manager.stop(root), ["purpose", "upgrade"])
+      yield* audit.serviceChange("stopped", manager.pause(root), ["purpose", "upgrade"], ["disabled", false])
       yield* waitStopped(root, backendPorts(config, args), portListening, 15_000)
     }),
     start: Effect.gen(function* () {
@@ -146,15 +156,16 @@ export const gatewayFacts = (root: Root, binary: string) =>
       binary,
       ownerManaged: state === "active" && owner !== undefined && owner.serviceId !== ""
     }
-    if (state !== "active") return { facts, args: [] }
+    const invocation = installedInvocation(root.dir)
+    if (state !== "active" && invocation === undefined) return { facts, args: [] }
     const manager = yield* Manager.make
     const inspected = yield* Effect.option(manager.inspect(root, false))
     const service = inspected._tag === "Some" ? inspected.value.service : undefined
-    const invocation = installedInvocation(root.dir)
     return {
       facts: {
         ...facts,
         definitionInstalled: service?.definitionInstalled === true,
+        enabled: service?.enabled === true,
         reachable: service?.managerAvailable === true,
         serviceProgram: invocation?.program ?? ""
       },
@@ -162,11 +173,14 @@ export const gatewayFacts = (root: Root, binary: string) =>
     }
   })
 
-/** The steps that restart this root's gateway around a swap, or undefined when none runs. Fails when it can't be restarted safely. */
+/**
+ * What runs on this root, and the steps that restart it around a swap, or none when there is nothing to
+ * restart. Fails when it can't be restarted safely.
+ */
 export const gatewayOps = (target: Target, binary: string, say: Say) =>
   Effect.gen(function* () {
     const { facts, args } = yield* gatewayFacts(target.root, binary)
     const state = classifyGateway(facts)
     if (state instanceof UpgradeError) return yield* state
-    return state === "managed" ? yield* managedOps(target, binary, args, say) : undefined
+    return { state, ops: state === "none" ? undefined : yield* managedOps(target, binary, args, say) }
   })

@@ -14,8 +14,8 @@ import { ApplyError, assetArchive, compare, SmokeFailed, thisPlatform, UpgradeEr
 import { errorText } from "../shared/errors.ts"
 import { orEmpty, whole, flag, jsonReader } from "../shared/schema.ts"
 
-/** What runs on this root, for an upgrade's purposes. */
-export type GatewayState = "none" | "managed"
+/** What runs on this root, for an upgrade's purposes. "down": its service is on, but nothing runs. */
+export type GatewayState = "none" | "managed" | "down"
 
 /** The facts the classification decides from, so each refusal can be tested on its own. */
 export interface GatewayFacts {
@@ -23,6 +23,7 @@ export interface GatewayFacts {
   readonly lockDetail?: string
   readonly ownerManaged?: boolean
   readonly definitionInstalled?: boolean
+  readonly enabled?: boolean
   readonly reachable?: boolean
   readonly serviceProgram?: string
   readonly binary?: string
@@ -33,7 +34,7 @@ export const classifyGateway = (f: GatewayFacts): GatewayState | UpgradeError =>
   switch (f.lockState) {
     case "missing":
     case "stale":
-      return "none"
+      return f.enabled === true && f.serviceProgram === f.binary ? "down" : "none"
     case "active":
       break
     default: {

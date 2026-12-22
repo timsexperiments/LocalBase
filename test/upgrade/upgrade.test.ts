@@ -1,9 +1,9 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { describe, expect, test } from "bun:test"
-import { Effect } from "effect"
+import { Effect, Fiber } from "effect"
 import * as fs from "node:fs"
-import { dirname, join } from "node:path"
+import { basename, dirname, join } from "node:path"
 import { builtWithTestKey, extraKeys, extraKeysOf } from "../../src/upgrade/testkey.ts"
 import * as U from "../../src/upgrade/upgrade.ts"
 import {
@@ -123,6 +123,16 @@ test("prepare", async () => {
   expect(fs.statSync(c.path).mode & 0o777).toBe(0o755)
   expect(fs.statSync(dirname(c.path)).mode & 0o777).toBe(0o700)
   expect(fs.readdirSync(c.dir)).toEqual(["local-base.new"])
+})
+
+test("prepare removes the downloads of killed upgrades, and only those", async () => {
+  const k = newKey("k1")
+  const { url } = serve("v1.2.3", newRelease(k, "1.2.3"))
+  const dir = tempDir()
+  const killed = Bun.spawnSync([process.execPath, "--version"]).pid
+  for (const pid of [killed, process.pid]) fs.mkdirSync(join(dir, `.local-base-upgrade-${pid}-abc`))
+  const c = await run(prepare(url, [k.listed], "v1.2.3", dir))
+  expect(fs.readdirSync(dir).sort()).toEqual([basename(c.dir), `.local-base-upgrade-${process.pid}-abc`].sort())
 })
 
 describe("prepare refuses", () => {
@@ -407,6 +417,21 @@ test("apply swap order", async () => {
   expect(fs.statSync(binary).ino).not.toBe(before.ino)
   expect(fs.statSync(binary + U.PREVIOUS_SUFFIX).ino).toBe(before.ino)
   expect(fs.existsSync(c.dir)).toBe(false)
+})
+
+test("apply: an interruption waits for the gateway to be back", async () => {
+  const binary = installed("old")
+  const s = new Script()
+  const ops = s.ops()
+  const swapping = Effect.runFork(
+    U.apply(candidateFor(binary, "new"), binary, {
+      ...ops,
+      stop: Effect.andThen(Effect.sleep(20), ops.stop ?? Effect.void)
+    })
+  )
+  await Effect.runPromise(Fiber.interrupt(swapping))
+  expect(s.calls.slice(0, 2)).toEqual(["stop", "start"])
+  expect(read(binary)).toBe("new")
 })
 
 test("apply: a failed stop", async () => {

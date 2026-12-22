@@ -21,6 +21,10 @@ test("classify gateway", () => {
   }
   expect(D.classifyGateway(ok)).toBe("managed")
   for (const lock of ["missing", "stale"]) expect(D.classifyGateway({ lockState: lock })).toBe("none")
+  const stopped: D.GatewayFacts = { ...ok, lockState: "missing", enabled: true }
+  expect(D.classifyGateway(stopped)).toBe("down")
+  expect(D.classifyGateway({ ...stopped, enabled: false })).toBe("none")
+  expect(D.classifyGateway({ ...stopped, serviceProgram: "/other/local-base" })).toBe("none")
   const cases: Record<string, [D.GatewayFacts, string]> = {
     foreground: [{ ...ok, ownerManaged: false }, "foreground"],
     "manager unreachable": [{ ...ok, reachable: false }, "cannot be reached"],

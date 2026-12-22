@@ -458,7 +458,7 @@ export class Manager {
         yield* g.enable(m)
         return yield* g.inspect(r, false)
       }
-      if (obs.loaded || obs.active || obs.stopping || managedOwner) yield* g.stopManaged(r, m, true)
+      if (obs.loaded || obs.active || obs.stopping || managedOwner) yield* g.stopManaged(r, m, false)
       yield* writeDefinition(d, r.dir)
       yield* g.startManager(d)
       yield* l.handoff(token)
@@ -471,13 +471,21 @@ export class Manager {
     return lease.withOperation(r.dir, "stop", this.stopWithin(r)).pipe(Effect.withSpan("service.stop"))
   }
 
+  /**
+   * Stops the service for a caller that starts it again. It stays enabled, so if that caller is killed the
+   * service still starts at the next login.
+   */
+  pause(r: Root) {
+    return lease.withOperation(r.dir, "stop", this.stopWithin(r, false)).pipe(Effect.withSpan("service.pause"))
+  }
+
   /** {@link stop} for a caller that holds the operation lease. */
-  stopWithin(r: Root) {
+  stopWithin(r: Root, alsoDisable = true) {
     const g = this
     return Effect.gen(function* () {
       yield* refuseDefaultRootInTest(r.dir)
       const m = yield* metadataFor(r.dir)
-      yield* g.stopManaged(r, m, true)
+      yield* g.stopManaged(r, m, alsoDisable)
       return yield* g.inspect(r, false)
     })
   }
