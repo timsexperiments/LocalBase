@@ -5,7 +5,7 @@ import { afterEach, expect, test } from "bun:test"
 import { ConfigProvider, Effect } from "effect"
 import * as http from "node:http"
 import type { AddressInfo } from "node:net"
-import { idleFetch, IdleTimeoutError, isStall, timeout } from "../../src/idle/idle.ts"
+import { idleFetch, IdleTimeoutError, timeout } from "../../src/idle/idle.ts"
 import { cleanupStack } from "../fixture.ts"
 
 const undo = cleanupStack()
@@ -42,7 +42,7 @@ test.each<[string, http.RequestListener, string]>([
 ])("a server that falls silent %s is given up on", async (_, handler, arrived) => {
   const { got, err } = await download(handler)
   expect(got).toBe(arrived)
-  expect([err instanceof IdleTimeoutError, isStall(err)]).toEqual([true, true])
+  expect(err).toBeInstanceOf(IdleTimeoutError)
   expect((err as Error).message).toBe("the server sent nothing for 100ms")
 })
 
@@ -63,7 +63,7 @@ test("time spent on what arrived isn't silence", async () => {
 
 test("a cancel stays a cancel", async () => {
   const { err } = await download((_, res) => res.flushHeaders(), { limit: 60_000, signal: AbortSignal.timeout(50) })
-  expect([(err as Error).name, isStall(err)]).toEqual(["TimeoutError", false])
+  expect((err as Error).name).toBe("TimeoutError")
 })
 
 test.each<[Record<string, string>, number]>([

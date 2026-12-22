@@ -45,7 +45,7 @@ const attributes = (f: Fields, n: number): Record<string, unknown> =>
 const records = (body: Uint8Array) =>
   messages(parse(body), 1).flatMap((resource) => messages(resource, 2).flatMap((scope) => messages(scope, 2)))
 
-export const decodeSpans = (body: Uint8Array) =>
+const decodeSpans = (body: Uint8Array) =>
   records(body).map((s) => {
     const status = messages(s, 15)[0] ?? new Map()
     return {
@@ -62,7 +62,7 @@ export const decodeSpans = (body: Uint8Array) =>
     }
   })
 
-export const decodeLogs = (body: Uint8Array) =>
+const decodeLogs = (body: Uint8Array) =>
   records(body).map((r) => ({
     severity: text(r, 3),
     body: value(messages(r, 5)[0] ?? new Map()),

@@ -20,7 +20,7 @@ export const cleanUpAfterAll = () =>
   })
 
 /** A fresh directory (not resolved: on macOS it is under /var, a link). */
-export const tempDirRaw = (): string => {
+const tempDirRaw = (): string => {
   const d = fs.mkdtempSync(join(tmpdir(), "lb-root-"))
   dirs.push(d)
   return d
