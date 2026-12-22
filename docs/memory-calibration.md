@@ -7,9 +7,9 @@ LocalBase loads a model only when the memory it is expected to need is free. Thi
 The most trusted source available wins:
 
 1. **Observed:** the peak this computer saw while running the same file with the same launch settings. Only macOS can measure this in full. `local-base models forget-peaks <id>` clears it.
-2. **Measured:** a record in [`effect/assets/memory-measurements.json`](../effect/assets/memory-measurements.json).
+2. **Measured:** a record in [`assets/memory-measurements.json`](../assets/memory-measurements.json).
 3. **Feed:** a peak published in the [catalog feed](user-catalog.md#the-catalog-feed) for exactly this file and revision.
-4. **Estimate:** a formula over the file sizes and the model's shape, in `effect/src/memory/`. Before a model is installed, its shape comes from the catalog, or a guess from its size, so the estimate can change once the file is here.
+4. **Estimate:** a formula over the file sizes and the model's shape, in `src/memory/`. Before a model is installed, its shape comes from the catalog, or a guess from its size, so the estimate can change once the file is here.
 
 An image, video, speech or transcription model is different: its peak depends on the request, so an observed peak only ever raises its figure.
 
@@ -36,5 +36,5 @@ Each record holds:
 
 1. Run the model in a scratch LocalBase, with the launch settings above. Use the managed runtime, not one you built.
 2. Send it real work, and record its buffer reports from its log and its peak memory. For video, sample the system's free memory as well.
-3. Add a record to `effect/assets/memory-measurements.json` with the model, its variant, the launch, the bytes, the date, the hardware and the method.
-4. Run `bun effect/scripts/catalog-feed.ts`, because the feed publishes these peaks, then `make check`.
+3. Add a record to `assets/memory-measurements.json` with the model, its variant, the launch, the bytes, the date, the hardware and the method.
+4. Run `bun scripts/catalog-feed.ts`, because the feed publishes these peaks, then `make check`.

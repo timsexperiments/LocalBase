@@ -1,6 +1,6 @@
 # UI components
 
-Shared pieces of the web interface. Everything is under `effect/assets/web/`: styles in `css/input.css`, colors and sizes in `css/theme.css`, shared templates in `templates/layout.html` and `templates/parts.html`. Reuse one of these before you write another.
+Shared pieces of the web interface. Everything is under `assets/web/`: styles in `css/input.css`, colors and sizes in `css/theme.css`, shared templates in `templates/layout.html` and `templates/parts.html`. Reuse one of these before you write another.
 
 After changing a style or a class, run `make css` and commit `static/app.css`. The oldest browser it must work in is Chrome 114.
 

@@ -24,7 +24,7 @@ local-base models provision --task embeddings --model qwen3-embedding-0.6b-q8_0 
 
 `--select-only` keeps your current default. `--start-and-check` also starts the service and sends a test request to a chat, coding, embedding or decision model.
 
-A tool-calling label means a model can call tools, not that it does so well. Try your own examples, or the [coding benchmark](../effect/docs/agent-benchmark.md), before you rely on it.
+A tool-calling label means a model can call tools, not that it does so well. Try your own examples, or the [coding benchmark](agent-benchmark.md), before you rely on it.
 
 ### The built-in catalog
 
@@ -130,7 +130,7 @@ local-base models delete my-chat                      # an import, with its file
 
 ## Your own catalog entries
 
-Entries you add are JSON files in `<root>/catalog.d/`, one for each model, in the same form as [the built-in ones](../effect/assets/catalog/). You can write them by hand. LocalBase builds its catalog from three layers, and a later one wins:
+Entries you add are JSON files in `<root>/catalog.d/`, one for each model, in the same form as [the built-in ones](../assets/catalog/). You can write them by hand. LocalBase builds its catalog from three layers, and a later one wins:
 
 | Layer | Source | Shown as |
 | --- | --- | --- |

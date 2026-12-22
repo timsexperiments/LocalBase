@@ -41,6 +41,8 @@
 - [API guide](api.md)
 - [API reference](api-reference.md)
 - [Host and admission API](host-api.md)
+- [Vercel AI SDK](ai-sdk.md)
+- [Coding agents](coding-agents.md)
 
 # Help
 
@@ -53,6 +55,7 @@
 - [Contributor guide](contributing.md)
 - [Architecture](architecture.md)
 - [Memory calibration](memory-calibration.md)
+- [Coding agent benchmark](agent-benchmark.md)
 - [Video qualification](video-qualification.md)
 - [Release checklist](release-checklist.md)
 - [Repository settings](repo-settings.md)

@@ -18,7 +18,7 @@ See the [versioning policy](docs/versioning.md) for what is stable before 1.0.
 - **First-run sign-in link:** `local-base access login-link`, for a browser on the same computer. See [first-run sign-in](docs/first-run-sign-in.md).
 - **Stateless Responses API:** `POST /v1/responses` for text, JSON Schema output and function calls, with streaming.
 - **`POST /v1/decisions`,** beside `POST /v1/systemone`, for decision models.
-- **`local-base connect`** prints settings for other apps, including the [Vercel AI SDK](effect/AI-SDK.md), opencode and Codex CLI. See [connect an app](docs/connect.md).
+- **`local-base connect`** prints settings for other apps, including the [Vercel AI SDK](docs/ai-sdk.md), opencode and Codex CLI. See [connect an app](docs/connect.md).
 - **Model imports** from Hugging Face, direct links and local files, with private download headers, automatic backend detection and a choice of backend on each computer.
 - **Models by task:** `models recommend --task` and `models provision`. Previews with `models search --preview` and `models add --dry-run`. See [find and install models](docs/user-catalog.md).
 - **Placement:** run each model automatically, on the GPU only, on the CPU only or split between them.

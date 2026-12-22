@@ -2,7 +2,7 @@
 
 LocalBase is one executable, built from TypeScript with [Effect](https://effect.website) and Bun. It holds the HTTP gateway, the web interface and the CLI. Each model runs in a separate backend process, such as `llama-server`, and the gateway forwards requests to it on loopback.
 
-Everything lives in [`effect/`](../effect/). Paths below are relative to `effect/src/` unless they say otherwise.
+The code is in [`src/`](../src/), and paths below are relative to it unless they say otherwise. What the executable carries, such as the catalog and the web templates, is in `assets/`.
 
 ## Life of a request
 
@@ -43,7 +43,7 @@ There is one active model for each type: chat (which includes embeddings and dec
 - `runtime/waitqueue.ts` is the queue for each type. It is first in, first out, even when requests name different models, so a model switch waits for the requests ahead of it.
 - `runtime/llmPlan.ts` and `runtime/plan.ts` turn a model, a backend and the machine into a launch plan: arguments, context size, slots and memory demand.
 - `runtime/binaries.ts` downloads the pinned runtime packages. `runtime/process.ts` starts and watches a process, and `runtime/survivors.ts` finds ones left behind.
-- `backends/` holds the backend definitions, built in (`effect/assets/backends`) or added by the user, and picks one for each model.
+- `backends/` holds the backend definitions, built in (`assets/backends`) or added by the user, and picks one for each model.
 - `video/` keeps video jobs, which are accepted first and run later.
 
 ## Memory admission
@@ -60,7 +60,7 @@ See [the memory reserve](internals/memory-reserve.md) for the figures and the op
 
 `catalog/` builds one catalog from three layers, each overriding the one before:
 
-1. built-in entries, from `effect/assets/catalog`;
+1. built-in entries, from `assets/catalog`;
 2. the published feed, [`catalog/feed-v2.json`](../catalog/feed-v2.json), downloaded about once a day;
 3. the user's files in `<root>/catalog.d/`.
 
@@ -78,7 +78,7 @@ See [the memory reserve](internals/memory-reserve.md) for the figures and the op
 
 ## Web interface
 
-The server renders the pages. `web/` holds a module for each page, and the templates, styles, scripts and fonts are in `effect/assets/web`. Pages use htmx and small JavaScript modules, with no bundler. A page calls the API through `/app/api`, which allows only what the route table marks for the browser and checks a CSRF token on every change. See [UI components](internals/ui-components.md).
+The server renders the pages. `web/` holds a module for each page, and the templates, styles, scripts and fonts are in `assets/web`. Pages use htmx and small JavaScript modules, with no bundler. A page calls the API through `/app/api`, which allows only what the route table marks for the browser and checks a CSRF token on every change. See [UI components](internals/ui-components.md).
 
 ## Telemetry
 
@@ -94,12 +94,12 @@ Prompts, replies, request bodies and credentials must not reach a log, a span or
 
 | To add | Do this |
 | --- | --- |
-| An API route | Add it to `gateway/table.ts` with its permission, bind it in `gateway/handlers.ts`, and describe it in `effect/assets/openapi.json`. Then run `bun effect/scripts/openapi-docs.ts` |
+| An API route | Add it to `gateway/table.ts` with its permission, bind it in `gateway/handlers.ts`, and describe it in `assets/openapi.json`. Then run `bun scripts/openapi-docs.ts` |
 | A command | Add it in `cmd/` and list it in `cmd/app.ts`. Put the work in its domain directory, so the API and the pages can share it |
 | A setting | Add it in `conf/`, and to `store/schema.ts` if it is saved |
 | A built-in model | See [add a model to the catalog](../CONTRIBUTING.md#add-a-model-to-the-catalog) |
-| A page | Add a module in `web/`, a template in `effect/assets/web/templates`, and register it in `web/ui.ts` |
+| A page | Add a module in `web/`, a template in `assets/web/templates`, and register it in `web/ui.ts` |
 | A database change | Append a migration in `store/schema.ts`. Never edit one that has been released |
 | A helper two directories need | `shared/` |
 
-Tests mirror this layout in `effect/test/`. They use temporary data directories and a fake backend (`effect/test/support`), so they need no models. `effect/test/browser` drives a real browser.
+Tests mirror this layout in `test/`. They use temporary data directories and a fake backend (`test/support`), so they need no models. `test/browser` drives a real browser.

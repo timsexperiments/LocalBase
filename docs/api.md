@@ -98,7 +98,7 @@ curl http://127.0.0.1:2273/v1/systemone \
 - A `score` has 2 to 10 levels, lowest first. It answers `score`, `legend`, `probabilities` and `confidence`.
 - A `noul` is a yes/no question, with optional `{"true": "…", "false": "…"}` descriptions. It answers the probability of yes.
 
-`POST /v1/decisions` answers the same questions in the form the [Vercel AI SDK](../effect/AI-SDK.md#decision-example) uses. A decision model refuses chat and embeddings, and other models refuse decisions.
+`POST /v1/decisions` answers the same questions in the form the [Vercel AI SDK](ai-sdk.md#decision-example) uses. A decision model refuses chat and embeddings, and other models refuse decisions.
 
 ## Transcription
 

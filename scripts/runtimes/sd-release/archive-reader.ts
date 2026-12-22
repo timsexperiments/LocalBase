@@ -1,61 +1,58 @@
-import { Readable } from "node:stream";
-import { gunzipSync, unzipSync } from "fflate";
-import { extract as createTarExtractor } from "tar-stream";
-import { asError, chunkBytes } from "../lib/stream-bytes";
-import type { SdPublicationTarget } from "./contracts";
+import { Readable } from "node:stream"
+import { gunzipSync, unzipSync } from "fflate"
+import { extract as createTarExtractor } from "tar-stream"
+import { asError, chunkBytes } from "../lib/stream-bytes"
+import type { SdPublicationTarget } from "./contracts"
 
 export type ArchiveEntry = {
-  name: string;
-  type?: string;
-  bytes: Uint8Array;
-};
+  name: string
+  type?: string
+  bytes: Uint8Array
+}
 
 async function readTar(bytes: Uint8Array): Promise<ArchiveEntry[]> {
-  const extractor = createTarExtractor();
-  const entries: ArchiveEntry[] = [];
+  const extractor = createTarExtractor()
+  const entries: ArchiveEntry[] = []
   const completed = new Promise<void>((resolve, reject) => {
-    extractor.once("finish", resolve);
-    extractor.once("error", reject);
+    extractor.once("finish", resolve)
+    extractor.once("error", reject)
     extractor.on("entry", (header, stream, next) => {
       void (async () => {
         try {
-          const chunks: Uint8Array[] = [];
-          for await (const chunk of stream) chunks.push(chunkBytes(chunk));
-          const length = chunks.reduce((sum, chunk) => sum + chunk.length, 0);
-          const entry = new Uint8Array(length);
-          let offset = 0;
+          const chunks: Uint8Array[] = []
+          for await (const chunk of stream) chunks.push(chunkBytes(chunk))
+          const length = chunks.reduce((sum, chunk) => sum + chunk.length, 0)
+          const entry = new Uint8Array(length)
+          let offset = 0
           for (const chunk of chunks) {
-            entry.set(chunk, offset);
-            offset += chunk.length;
+            entry.set(chunk, offset)
+            offset += chunk.length
           }
           entries.push({
             name: header.name,
             type: header.type ?? undefined,
-            bytes: entry,
-          });
-          next();
+            bytes: entry
+          })
+          next()
         } catch (error) {
-          next(asError(error));
+          next(asError(error))
         }
-      })();
-    });
-  });
-  Readable.from([gunzipSync(bytes)]).pipe(extractor);
-  await completed;
-  return entries;
+      })()
+    })
+  })
+  Readable.from([gunzipSync(bytes)]).pipe(extractor)
+  await completed
+  return entries
 }
 
-export async function readSdArchiveEntries(
-  target: SdPublicationTarget,
-  bytes: Uint8Array,
-): Promise<ArchiveEntry[]> {
-  if (target === "linux-x64") return readTar(bytes);
+export async function readSdArchiveEntries(target: SdPublicationTarget, bytes: Uint8Array): Promise<ArchiveEntry[]> {
+  if (target === "linux-x64") return readTar(bytes)
   try {
     return Object.entries(unzipSync(bytes)).map(([name, entry]) => ({
       name,
-      bytes: entry,
-    }));
+      bytes: entry
+    }))
   } catch (error) {
-    throw new Error("Invalid macOS runtime ZIP archive.", { cause: error });
+    throw new Error("Invalid macOS runtime ZIP archive.", { cause: error })
   }
 }

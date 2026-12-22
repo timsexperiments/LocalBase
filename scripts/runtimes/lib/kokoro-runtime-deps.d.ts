@@ -3,7 +3,7 @@
 // checks runtimes/kokoro against their real types. The root typecheck reaches runtimes/kokoro/cli.ts
 // through the Kokoro release test, without those packages, so it sees them untyped. The Kokoro
 // tsconfig doesn't include this file.
-declare module "@huggingface/transformers";
-declare module "kokoro-js";
-declare module "onnxruntime-node";
-declare module "phonemizer";
+declare module "@huggingface/transformers"
+declare module "kokoro-js"
+declare module "onnxruntime-node"
+declare module "phonemizer"

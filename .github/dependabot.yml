@@ -9,7 +9,7 @@ updates:
       actions:
         patterns: ["*"]
   - package-ecosystem: bun
-    directories: [/, /effect, /runtimes/kokoro]
+    directories: [/, /runtimes/kokoro]
     schedule:
       interval: weekly
     open-pull-requests-limit: 3
@@ -23,7 +23,7 @@ updates:
       # the Bun version the Kokoro runtime records in runtimes/kokoro/sources.json.
       - dependency-name: "@types/bun"
   - package-ecosystem: docker
-    directory: /effect/test/platform/systemd-check
+    directory: /test/platform/systemd-check
     schedule:
       interval: weekly
     open-pull-requests-limit: 3

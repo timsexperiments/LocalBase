@@ -14,7 +14,7 @@ set -euo pipefail
 repo="$(cd "$(dirname "$0")/../.." && pwd)"
 
 source_version() {
-  jq -er .version "$repo/effect/package.json"
+  jq -er .version "$repo/package.json"
 }
 
 sha256() {
@@ -51,7 +51,7 @@ sbom() {
 
 archives() {
   local dist=$1 built
-  cd "$repo/effect"
+  cd "$repo"
   bun install --frozen-lockfile
   built="$(bun run package | tail -1)"
   (cd "$built" && sha256 -c checksums.txt)

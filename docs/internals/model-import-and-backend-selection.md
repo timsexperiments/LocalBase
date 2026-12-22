@@ -8,9 +8,9 @@ How LocalBase imports a model from outside the catalog and decides what runs it.
 
 | Record | What it says | Code |
 | --- | --- | --- |
-| **Backend definition** | The engine, the architectures, formats and tasks it supports, the platforms it runs on and how to start it | `effect/src/backends/`, built in under `effect/assets/backends/` |
-| **Model** | One model with its variants. Each variant has an architecture, a format, files and the assets it needs | `effect/src/models/` |
-| **Source** | Where the files come from, their revision, sizes and checksums, and which auth profile to use | `effect/src/acquire/` |
+| **Backend definition** | The engine, the architectures, formats and tasks it supports, the platforms it runs on and how to start it | `src/backends/`, built in under `assets/backends/` |
+| **Model** | One model with its variants. Each variant has an architecture, a format, files and the assets it needs | `src/models/` |
+| **Source** | Where the files come from, their revision, sizes and checksums, and which auth profile to use | `src/acquire/` |
 
 A fact about a model keeps its evidence: pinned metadata, the file itself, what the author declared, or what the runtime showed. Missing or conflicting facts stay unknown. A `.gguf` extension says nothing about the architecture inside.
 
@@ -22,11 +22,11 @@ A fact about a model keeps its evidence: pinned metadata, the file itself, what 
 4. **Publish** the files and record the model in the store.
 5. **Rate** every registered backend and pick one.
 
-`effect/src/library/imports.ts` runs the job, and `effect/src/library/jobs.ts` tracks it. An interrupted import resumes if the source has a checksum, an ETag or a Last-Modified date. Otherwise it starts again, because joining two versions of a file wouldn't show.
+`src/library/imports.ts` runs the job, and `src/library/jobs.ts` tracks it. An interrupted import resumes if the source has a checksum, an ETag or a Last-Modified date. Otherwise it starts again, because joining two versions of a file wouldn't show.
 
 ## Choosing a backend
 
-Each backend is rated `supported`, `likely`, `unknown` or `incompatible`, with the reason. Missing metadata means unknown, not incompatible. `effect/assets/backends/routing.json` orders the plausible ones for each platform. If none is plausible, the choice stays blank.
+Each backend is rated `supported`, `likely`, `unknown` or `incompatible`, with the reason. Missing metadata means unknown, not incompatible. `assets/backends/routing.json` orders the plausible ones for each platform. If none is plausible, the choice stays blank.
 
 - **Automatic** recomputes the choice for this computer.
 - **Manual** keeps what the person chose, even if detection disagrees. The runtime then reports real errors, such as a missing file or an unsupported operator. A manual choice skips no integrity or memory check.

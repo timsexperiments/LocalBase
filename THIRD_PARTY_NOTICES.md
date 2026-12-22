@@ -1,6 +1,6 @@
 # Third-party notices
 
-LocalBase is licensed under AGPL-3.0-or-later. Release archives carry this file as `THIRD_PARTY_NOTICES.txt`, followed by the license texts of htmx, the fonts, the Bun runtime and the JavaScript packages in the binary, which `effect/scripts/package.ts` adds.
+LocalBase is licensed under AGPL-3.0-or-later. Release archives carry this file as `THIRD_PARTY_NOTICES.txt`, followed by the license texts of htmx, the fonts, the Bun runtime and the JavaScript packages in the binary, which `scripts/package.ts` adds.
 
 ## Inside the LocalBase binary
 
@@ -8,8 +8,8 @@ LocalBase is licensed under AGPL-3.0-or-later. Release archives carry this file 
 | --- | --- | --- | --- |
 | htmx | 2.0.10 | 0BSD | <https://github.com/bigskysoftware/htmx> |
 | Tailwind CSS (compiled output) | 4.3.3 | MIT | <https://github.com/tailwindlabs/tailwindcss> |
-| Figtree font | Variable, Latin subset | OFL-1.1 | <https://github.com/erikdkennedy/figtree> and `effect/assets/web/static/fonts/` |
-| Newsreader font | Variable, Latin subset | OFL-1.1 | <https://github.com/productiontype/Newsreader> and `effect/assets/web/static/fonts/` |
+| Figtree font | Variable, Latin subset | OFL-1.1 | <https://github.com/erikdkennedy/figtree> and `assets/web/static/fonts/` |
+| Newsreader font | Variable, Latin subset | OFL-1.1 | <https://github.com/productiontype/Newsreader> and `assets/web/static/fonts/` |
 | Bun runtime | With its license text | MIT, with components under other licenses | <https://github.com/oven-sh/bun> |
 | Effect and its Bun and SQLite packages | With its license text | MIT | <https://github.com/Effect-TS/effect> |
 | ws | With its license text | MIT | <https://github.com/websockets/ws> |

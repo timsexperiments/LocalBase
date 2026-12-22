@@ -1,13 +1,13 @@
 name: Browser suite
 
-# Real browser, fake backends (effect/test/browser/e2e.ts). result.md in the artifact says what was found.
+# Real browser, fake backends (test/browser/e2e.ts). result.md in the artifact says what was found.
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
-      - "effect/assets/web/**"
-      - "effect/src/web/**"
-      - "effect/test/browser/**"
+      - "assets/web/**"
+      - "src/web/**"
+      - "test/browser/**"
       - ".github/scripts/e2e-artifacts.sh"
       - ".github/workflows/e2e.yml"
   schedule:
@@ -38,21 +38,20 @@ jobs:
       - name: Set up Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
-          bun-version-file: effect/package.json
+          bun-version-file: package.json
       - name: Install dependencies
-        working-directory: effect
         run: bun install --frozen-lockfile
       - name: Restore Chrome and axe-core
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .e2e-cache
-          key: e2e-v4-${{ runner.os }}-${{ hashFiles('effect/test/browser/pins.json') }}
+          key: e2e-v4-${{ runner.os }}-${{ hashFiles('test/browser/pins.json') }}
       - name: Let Chrome's sandbox run
         # Ubuntu's AppArmor stops unprivileged user namespaces, which the sandbox needs.
         # This relaxes it on this disposable runner, so the sandbox can stay on.
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Run the suite
-        run: effect/test/browser/e2e.sh --out "$RUNNER_TEMP/e2e"
+        run: test/browser/e2e.sh --out "$RUNNER_TEMP/e2e"
       - name: Check what may be published
         id: stage
         if: always()

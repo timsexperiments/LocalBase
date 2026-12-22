@@ -2,8 +2,8 @@
 # Add a path only with a reason in the commit message.
 #
 # The web interface's self-hosted fonts and app icons.
-effect/assets/web/static/brand/app-icon-180.png
-effect/assets/web/static/brand/app-icon-192.png
-effect/assets/web/static/brand/app-icon-512.png
-effect/assets/web/static/fonts/figtree-latin-wght-v1.woff2
-effect/assets/web/static/fonts/newsreader-latin-wght-v1.woff2
+assets/web/static/brand/app-icon-180.png
+assets/web/static/brand/app-icon-192.png
+assets/web/static/brand/app-icon-512.png
+assets/web/static/fonts/figtree-latin-wght-v1.woff2
+assets/web/static/fonts/newsreader-latin-wght-v1.woff2
