@@ -4,16 +4,19 @@
 import { Effect, Result } from "effect"
 import { existsSync } from "node:fs"
 import { join } from "node:path"
-import type { Catalog } from "../catalog/catalog.ts"
 import { loadRoot } from "../catalog/feed.ts"
 import { decodeStrict, type Spec, totalArtifactBytes } from "../catalog/spec.ts"
 import { type Env, hostFor, memoryGB, openEnv } from "./env.ts"
 import { readEnv } from "./readenv.ts"
-import { removeUserEntry, writeUserEntry, userEntryPath } from "../catalog/user.ts"
-import { type Ctx, inputf, InputError } from "../cli/cli.ts"
-import { ADDABLE_KINDS, Client, generateEntry, parseReference, fitOf, SHA_RE, discover } from "../hub/hub.ts"
+import { userEntryPath } from "../catalog/user.ts"
+import { type Ctx, inputf } from "../cli/cli.ts"
+import { tableLines } from "../cli/table.ts"
+import { ConflictError, type Resolved, resolveHubEntry } from "../hub/discovery.ts"
+import type { Entry } from "../hub/entry.ts"
+import { ADDABLE_KINDS, Client, parseReference, fitOf, SHA_RE, discover } from "../hub/hub.ts"
 import type { Reference } from "../hub/reference.ts"
 import { hfToken } from "../hub/settings.ts"
+import { addToCatalog, EntryNotRemovableError, removeFromCatalog } from "../library/hubModels.ts"
 import { capabilityLabel, formatFileSize, thousands } from "../meta/labels.ts"
 import { validId } from "../models/model.ts"
 import * as root from "../root/root.ts"
@@ -21,7 +24,7 @@ import * as Store from "../store/store.ts"
 import { quoted, printable } from "../termsafe/termsafe.ts"
 import { type Cmd, withEnv } from "./common.ts"
 import { intOpt } from "./options.ts"
-import { installModel, progressReporter } from "./models.ts"
+import { installModel } from "./provision.ts"
 
 /** A download count in short form: 1.2M, 3.4k, 999. */
 const compactCount = (v: number): string => {
@@ -86,11 +89,7 @@ const printHits = (c: Ctx, kind: string, { hits, cached, details }: Found): void
         h.likely.label
       ])
     }
-    const widths = (rows[0] ?? []).map((_, i) => Math.max(...rows.map((r) => (r[i] ?? "").length)))
-    for (const row of rows) {
-      const line = row.map((cell, i) => (i < row.length - 1 ? cell.padEnd(widths[i] ?? 0) : cell)).join("  ")
-      c.info`${line}`
-    }
+    for (const line of tableLines(rows)) c.info`${line}`
     c.info``
     if (details) printPreviews(c, details.hits)
     c.info`Add one with: local-base models add hf:<org>/<repo>[:<file-or-quant>]`
@@ -172,36 +171,23 @@ const modelsSearch = (): Cmd => ({
     })
 })
 
-/** Refuses ids a built-in or remote entry owns; true when a user entry already has the id. */
-const userOwned = (cat: Catalog, modelId: string): boolean | InputError => {
-  const s = cat.byId(modelId)
-  if (s === undefined) return false
-  if (s.origin !== "user") {
-    return inputf(
-      `${quoted(modelId)} is already a ${s.origin} catalog model. Choose another id with --id, or patch the existing entry by hand in catalog.d (see docs/user-catalog.md).`
-    )
-  }
-  return true
-}
-
-const owned = (cat: Catalog, id: string) => {
-  const r = userOwned(cat, id)
-  return r instanceof InputError ? Effect.fail(r) : Effect.succeed(r)
-}
-
 /** What a Hub reference would add to the user catalog; nothing is written. */
-const resolveEntry = (e: Env, reference: Reference, id: string, expected: string) =>
+const resolveEntry = (e: Env, { repo, selector }: Reference, id: string, expectedRevision: string) =>
   Effect.gen(function* () {
-    if (id !== "") yield* owned(e.catalog, id)
     const client = new Client({ root: e.root.dir, token: yield* hfToken(e.config.hfToken) })
-    const info = yield* client.modelInfo(reference.repo)
-    if (expected && info.sha.toLowerCase() !== expected.toLowerCase())
+    const resolved = yield* resolveHubEntry(client, e.catalog, repo, selector, id).pipe(
+      Effect.mapError((err) =>
+        err instanceof ConflictError
+          ? inputf(
+              `${quoted(err.modelId)} is already a ${err.owner} catalog model. Choose another id with --id, or patch the existing entry by hand in catalog.d (see docs/user-catalog.md).`
+            )
+          : err
+      )
+    )
+    if (expectedRevision !== "" && resolved.entry.revision.toLowerCase() !== expectedRevision.toLowerCase())
       return yield* inputf("Hub revision changed. Preview the model again before adding it.")
-    const entry = yield* Effect.fromResult(generateEntry(e.catalog, info, reference, id))
-    return { entry, replaced: yield* owned(e.catalog, entry.modelId) }
+    return resolved
   })
-
-type Entry = Effect.Success<ReturnType<typeof resolveEntry>>["entry"]
 
 const printEntry = (c: Ctx, entry: Entry, model: Spec, verb: string, path: string): void => {
   c.info`${verb} ${model.modelId} (${model.displayName})`
@@ -240,11 +226,11 @@ const entryResult = (entry: Entry, model: Spec, path: string, replaced: boolean,
   installedPath
 })
 
-const previewEntry = (c: Ctx, e: Env, entry: Entry, replaced: boolean) =>
+const previewEntry = (c: Ctx, e: Env, { entry, spec, replaced }: Resolved) =>
   Effect.gen(function* () {
     const path = yield* Effect.fromResult(userEntryPath(e.root.dir, entry.modelId))
-    const model = yield* Effect.fromResult(decodeStrict(entry.spec))
-    const fit = fitOf(e.catalog, entry.spec, memoryGB(e))
+    const model = yield* Effect.fromResult(decodeStrict(spec))
+    const fit = fitOf(e.catalog, spec, memoryGB(e))
     printEntry(c, entry, model, replaced ? "Would update" : "Would add", path)
     c.info`  Total files:   ${formatFileSize(totalArtifactBytes(model))} including companions`
     c.info`  Memory:        ${fit?.message ?? "unknown"}`
@@ -259,16 +245,14 @@ const previewEntry = (c: Ctx, e: Env, entry: Entry, replaced: boolean) =>
     }
   })
 
-const addEntry = (c: Ctx, e: Env, entry: Entry, replaced: boolean) =>
+const addEntry = (c: Ctx, e: Env, resolved: Resolved) =>
   Effect.gen(function* () {
-    const { path, spec: model } = yield* writeUserEntry(e.root.dir, entry.spec)
+    const { entry, model, path, replaced } = yield* addToCatalog(e.root.dir, e.catalog, resolved)
     yield* e.audit.change("discovery", "add", "model", model.modelId)
     printEntry(c, entry, model, replaced ? "Updated" : "Added", path)
     let installed: string | null = null
     if (c.optBool("install") === true) {
-      const next = yield* Effect.result(loadRoot(e.root.dir))
-      if (Result.isSuccess(next)) e.catalog.replace(next.success)
-      installed = yield* installModel(e, model.modelId, progressReporter(c)())
+      installed = yield* installModel(c, e, model.modelId)
       c.info`Installed: ${installed}`
     } else {
       c.info`Install it with: local-base models install ${model.modelId}`
@@ -313,8 +297,8 @@ const modelsAdd = (): Cmd => ({
         if (c.has("id") && !validId(id)) return yield* inputf("id: use lowercase letters, digits, '.', '_' and '-'")
         const ref = yield* Effect.fromResult(parseReference(c.args[0] ?? ""))
         const e = preview ? yield* readEnv(c.global.root, false) : yield* openEnv(c.global.root, c.stderr)
-        const { entry, replaced } = yield* resolveEntry(e, ref, id, expected)
-        return preview ? yield* previewEntry(c, e, entry, replaced) : yield* addEntry(c, e, entry, replaced)
+        const resolved = yield* resolveEntry(e, ref, id, expected)
+        return preview ? yield* previewEntry(c, e, resolved) : yield* addEntry(c, e, resolved)
       })
     )
 })
@@ -329,33 +313,16 @@ const modelsRemoveEntry = (): Cmd => ({
   run: withEnv((c, e) =>
     Effect.gen(function* () {
       const id = c.args[0] ?? ""
-      const s = e.catalog.byId(id)
-      const selected = Object.values(e.config.selected).some((ids) => ids.includes(id))
-      // Removing the only entry for a selected model would leave a configuration naming a model the
-      // catalog no longer has.
-      if (selected && s !== undefined && s.origin === "user") {
-        return yield* inputf(
-          `${quoted(id)} is selected. Deselect it first with \`local-base configure\`, then remove the entry.`
-        )
-      }
-      const path = yield* removeUserEntry(e.root.dir, e.catalog, id)
-      if (path === "") {
-        if (s !== undefined) {
-          return yield* inputf(
-            `${quoted(id)} is a ${s.origin} catalog model with no user file; there is nothing to remove.`
-          )
-        }
-        return yield* inputf(`No user catalog entry named ${quoted(id)}.`)
-      }
+      const removed = yield* removeFromCatalog(e.root.dir, e.catalog, e.config, id).pipe(
+        Effect.mapError((err) => (err instanceof EntryNotRemovableError ? inputf(err.message) : err))
+      )
       yield* e.audit.change("discovery", "remove-entry", "model", id)
-      c.info`Removed ${path}`
-      const next = yield* loadRoot(e.root.dir)
-      const r = next.byId(id)
-      if (r !== undefined) c.info`${id} now uses the ${r.tier} catalog entry again.`
+      c.info`Removed ${removed.path}`
+      if (removed.restoredTier !== null) c.info`${id} now uses the ${removed.restoredTier} catalog entry again.`
       else {
         c.info`Downloaded model files were left in place in the models directory; delete them by hand to free the space.`
       }
-      return { modelId: id, path, restoredTier: r?.tier ?? null, selected }
+      return { modelId: id, ...removed }
     })
   )
 })

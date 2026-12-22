@@ -1,20 +1,24 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { Effect } from "effect"
+/** Which catalog models could do a task on this computer now, and why the others can't. It changes nothing. */
+import { Data, Effect } from "effect"
 import { statfsSync } from "node:fs"
 import { dirname, join } from "node:path"
+import type { Catalog } from "../catalog/catalog.ts"
 import { installation } from "../catalog/download.ts"
 import { hasCapability, isDecision, isEmbedding, totalArtifactBytes, type Spec } from "../catalog/spec.ts"
-import { inputf, type Ctx } from "../cli/cli.ts"
 import { ineligible } from "../conf/conf.ts"
 import { reserveBytes } from "../memory/controller.ts"
 import { GIB } from "../memory/estimate.ts"
+import type { HostProvider } from "../memory/host.ts"
+import type { Root } from "../root/root.ts"
 import { observedFit } from "../runtime/fit.ts"
-import { failedRead } from "./busy.ts"
-import { readEnv } from "./readenv.ts"
+import type { Config } from "../store/config.ts"
+import { ReadError } from "../store/errors.ts"
+import type { Store } from "../store/handle.ts"
 
 const chat = (s: Spec) => s.kind === "llm" && s.llmRuntime === undefined
-const tasks: Record<string, (s: Spec) => boolean> = {
+export const TASKS: Readonly<Record<string, (s: Spec) => boolean>> = {
   chat,
   coding: (s) => chat(s) && hasCapability(s, "tool-calling"),
   embeddings: isEmbedding,
@@ -26,12 +30,25 @@ const tasks: Record<string, (s: Spec) => boolean> = {
   video: (s) => s.kind === "video"
 }
 
-export const taskOptions = [
-  { name: "task", value: "<task>", help: "Read-only plan for " + Object.keys(tasks).join(", ") },
-  { name: "model", value: "<id>", help: "Check a specific catalog model for --task" },
-  { name: "api", value: "<chat-completions|responses|responses-stateful>", help: "Required API for chat or coding" },
-  { name: "max-weights-mb", value: "<MB>", help: "Limit additional model files, excluding runtime downloads" }
-]
+/** The named model can't do the task. */
+export class UnsuitableModelError extends Data.TaggedError("UnsuitableModelError")<{ readonly message: string }> {}
+
+export interface TaskRequest {
+  readonly task: string
+  readonly api: string
+  /** One catalog model to check; "" for all of them. */
+  readonly modelId: string
+  readonly vramGb: number | undefined
+  readonly maxWeightsMb: number | undefined
+}
+
+export interface TaskRoot {
+  readonly root: Root
+  readonly store: Store | undefined
+  readonly catalog: Catalog
+  readonly config: Config
+  readonly host: HostProvider
+}
 
 // The root need not exist yet. Do not create it just to measure free space.
 const freeBytes = (path: string): number | null => {
@@ -47,35 +64,15 @@ const freeBytes = (path: string): number | null => {
   }
 }
 
-export const taskPlan = (c: Ctx) =>
+export const planTask = (e: TaskRoot, request: TaskRequest) =>
   Effect.gen(function* () {
-    const task = c.string("task")
-    if (!Object.hasOwn(tasks, task)) return yield* inputf("Choose --task " + Object.keys(tasks).join(", "))
-    if (c.has("kind")) return yield* inputf("Choose either --task or --kind.")
-    const api = c.string("api")
-    if (
-      c.has("api") &&
-      (!["chat", "coding"].includes(task) || !["chat-completions", "responses", "responses-stateful"].includes(api))
-    )
-      return yield* inputf("--api requires chat or coding and chat-completions, responses or responses-stateful.")
-    const max = yield* c.int("max-weights-mb")
-    if (max !== undefined && (max < 0 || !Number.isSafeInteger(max * 1_000_000)))
-      return yield* inputf("Use a nonnegative whole number of MB.")
-    const limit = yield* c.int("vram")
-    if (limit !== undefined && limit <= 0) return yield* inputf("vram: must be a positive integer")
-    const id = c.string("model")
-    if (c.has("model") && !id) return yield* inputf("Provide a model ID.")
-    if (api === "responses-stateful") {
-      c.info`This gateway supports only stateless Responses. Send full text and function history.`
-      return { task, api, status: "unsupported_api", recommendedModelId: null, models: [] }
-    }
-
-    if (api === "responses") c.info`Stateless text and function calls only. Client compatibility is unverified.`
-    const e = yield* readEnv(c.global.root, true)
+    const { task, api, modelId: id, vramGb: limit, maxWeightsMb: max } = request
+    const suits = TASKS[task]!
     if (id && !e.catalog.byId(id))
-      return yield* inputf(
-        "Unknown catalog model ID. Check models catalog. For a library import, use its exact ID in your client."
-      )
+      return yield* new UnsuitableModelError({
+        message:
+          "Unknown catalog model ID. Check models catalog. For a library import, use its exact ID in your client."
+      })
     const topology = e.host.topology()
     const { available, pressure } = yield* e.host.snapshot
     const policy = e.config.systemReserve
@@ -88,16 +85,17 @@ export const taskPlan = (c: Ctx) =>
     const models = []
     for (const s of e.catalog.all()) {
       if (id && s.modelId !== id) continue
-      if (!tasks[task]!(s)) {
+      if (!suits(s)) {
         if (id && task === "coding" && chat(s))
-          return yield* inputf(
-            "This entry does not declare tool calling. Use --task chat and verify tool calls before using it for coding."
-          )
-        if (id) return yield* inputf("This model does not support the requested task.")
+          return yield* new UnsuitableModelError({
+            message:
+              "This entry does not declare tool calling. Use --task chat and verify tool calls before using it for coding."
+          })
+        if (id) return yield* new UnsuitableModelError({ message: "This model does not support the requested task." })
         continue
       }
       const { fit, err } = yield* observedFit(e.store, e.catalog, s, Math.floor(topology.systemCapacity / GIB))
-      if (err !== undefined) return yield* Effect.fail(failedRead("reading memory peaks", err))
+      if (err !== undefined) return yield* new ReadError({ step: "reading memory peaks", cause: err, kind: "" })
       const files = yield* installation(s, join(e.root.dir, "models", s.kind))
       const present = files.complete && s.artifacts.length > 0
       const bytes = present
@@ -144,15 +142,6 @@ export const taskPlan = (c: Ctx) =>
         a.modelId.localeCompare(b.modelId)
     )
     const pick = models.find((m) => m.reasons.length === 0)
-    if (pick) {
-      c.info`First candidate for ${task}: ${pick.modelId}`
-      c.info`Additional model files: ${pick.missingWeightBytes === null ? "unknown" : Math.ceil(pick.missingWeightBytes / 1_000_000) + " MB"}. Runtime downloads are separate.`
-      c.info`Planning minimum: ${pick.planningMinimumGiB} GiB (${pick.memorySource}). Review the backend and license with models show before installing.`
-      c.info`Not checked: ${unchecked.join(", ")}.`
-    } else {
-      c.info`No candidate for ${task}. Review the limits, available memory and catalog.`
-    }
-    for (const m of models) if (m.reasons.length) c.info`${m.modelId}: ${m.reasons.join(", ")} ${m.restriction}`
     return {
       task,
       api: api || null,

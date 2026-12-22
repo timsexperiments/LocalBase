@@ -4,7 +4,6 @@
 import { Effect } from "effect"
 import { loadAccess } from "../auth/access.ts"
 import type { Ctx } from "../cli/cli.ts"
-import * as instance from "../instance/instance.ts"
 import * as lease from "../lease/lease.ts"
 import { struct } from "../shared/json.ts"
 import { describeOutage, type LogOutage } from "../obs/sink.ts"
@@ -13,6 +12,7 @@ import type { Inspection } from "../service/status.ts"
 import { type Cmd, sayIfInstalled } from "./common.ts"
 import { type Env, openEnv, save } from "./env.ts"
 import { openSignIn, unboundBindings } from "./doctor.ts"
+import { askGateway, type GatewayDefault, gatewayDefaultModel } from "./gateway.ts"
 import { firstRunLoginLink, printLoginLink } from "./shared.ts"
 import { cloneConfig } from "../store/config.ts"
 import { commandError } from "./errors.ts"
@@ -97,55 +97,13 @@ const asOutage = (v: unknown): LogOutage | undefined => {
  */
 export const reportLogOutages = (c: Ctx, e: Env): Effect.Effect<Array<LogOutage>> =>
   Effect.gen(function* () {
-    const d = yield* Effect.result(instance.dial(e.root))
-    if (d._tag === "Failure" || d.success.client === undefined) return []
-    const a = yield* Effect.result(d.success.client.get("/_localbase/instance", undefined, { timeoutMs: 2000 }))
-    if (a._tag === "Failure" || a.success.status !== 200) return []
-    let body: unknown
-    try {
-      body = a.success.decode()
-    } catch {
-      return []
-    }
-    if (!isObject(body)) return []
+    const body = yield* askGateway(e, "/_localbase/instance")
+    if (body === undefined) return []
     const list = body["logOutages"]
     if (list !== undefined && list !== null && !Array.isArray(list)) return []
     const outages = (Array.isArray(list) ? list : []).map(asOutage).filter((o): o is LogOutage => o !== undefined)
     for (const out of outages) c.info`Log problem: ${describeOutage(out, new Date())}`
     return outages.map(outageJSON)
-  })
-
-/** The running gateway's default chat model, with its instance token. */
-export interface GatewayDefault {
-  readonly modelId: string
-  readonly preferredModelId: string
-  readonly reason?: string
-  readonly defaults: ReadonlyArray<string> | null
-}
-
-export const gatewayDefaultModel = (e: Env): Effect.Effect<GatewayDefault | undefined> =>
-  Effect.gen(function* () {
-    const d = yield* Effect.result(instance.dial(e.root))
-    if (d._tag === "Failure" || d.success.client === undefined) return undefined
-    const a = yield* Effect.result(d.success.client.get("/_localbase/default-model", undefined, { timeoutMs: 2000 }))
-    if (a._tag === "Failure" || a.success.status !== 200) return undefined
-    let body: unknown
-    try {
-      body = a.success.decode()
-    } catch {
-      return undefined
-    }
-    if (!isObject(body) || typeof body["modelId"] !== "string" || body["modelId"] === "") return undefined
-    const reason = typeof body["reason"] === "string" ? body["reason"] : ""
-    const defaults = Array.isArray(body["defaults"])
-      ? body["defaults"].filter((x): x is string => typeof x === "string")
-      : null
-    return struct({
-      modelId: body["modelId"],
-      preferredModelId: typeof body["preferredModelId"] === "string" ? body["preferredModelId"] : "",
-      ...(reason !== "" ? { reason } : {}),
-      defaults
-    })
   })
 
 /** The status output plus the effective default chat model and the log outages, when there are any. */

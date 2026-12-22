@@ -8,6 +8,7 @@
  * What a call means, and what to tell the user when it fails, stays with the caller.
  */
 import { Data, Duration, Effect } from "effect"
+import { isObject } from "../shared/guards.ts"
 import { marshal } from "../shared/json.ts"
 import { quoted } from "../termsafe/termsafe.ts"
 import * as localhttp from "../localhttp/localhttp.ts"
@@ -45,6 +46,16 @@ export class Answer {
   /** The answer's JSON body. */
   decode(): unknown {
     return JSON.parse(new TextDecoder().decode(this.body))
+  }
+
+  /** The answer's JSON object, undefined when its body is anything else. */
+  object(): Record<string, unknown> | undefined {
+    try {
+      const body = this.decode()
+      return isObject(body) ? body : undefined
+    } catch {
+      return undefined
+    }
   }
 }
 

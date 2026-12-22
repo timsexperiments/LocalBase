@@ -4,20 +4,25 @@
  * Changing what runs a model, and importing one: the backend chosen for a model on this device, and
  * resolving, starting and cancelling an import. Each change is recorded with who made it, ids only.
  */
-import { Effect, Result } from "effect"
+import { Data, Effect, Option, Result } from "effect"
 import { RefusedError } from "../acquire/client.ts"
 import { checkSpace } from "../acquire/limits.ts"
 import { CUSTOM_SOURCE_WARNING, type Plan } from "../acquire/plan.ts"
 import { type Request, resolve } from "../acquire/resolve.ts"
 import { backendChangedEvent } from "../audit/audit.ts"
+import { assess } from "../backends/detect.ts"
+import { installLabel, installOf } from "../backends/host.ts"
+import { recommend } from "../backends/routing.ts"
 import { hfToken } from "../hub/settings.ts"
 import { withOperation } from "../lease/lease.ts"
-import { TASKS } from "../models/model.ts"
+import type { Inspection } from "../models/inspect.ts"
+import { parseDefinition, TASKS, validate as validateModel } from "../models/model.ts"
 import { boundedText } from "../obs/event.ts"
 import type { Actor } from "../shared/changeLog.ts"
 import { invalid, refused, Unavailable } from "../shared/refusal.ts"
+import { quoted } from "../termsafe/termsafe.ts"
 import { ImportRunningError, ImportsBusyError } from "./jobs.ts"
-import type { Library } from "./library.ts"
+import type { Entry, Library } from "./library.ts"
 
 const recordBackend = (actor: Actor, action: string, model: string, backend: string) => {
   const e = backendChangedEvent(actor, action, model, backend)
@@ -26,31 +31,28 @@ const recordBackend = (actor: Actor, action: string, model: string, backend: str
 
 const chosen = (backend: string): boolean => backend !== "" && backend !== "auto"
 
-/** Stores a manual choice of backend (and variant) for a model. */
+/** A manual choice of backend and variant ("" for any); undefined for automatic selection. */
+export type BackendChoice = { readonly backendId: string; readonly variantId: string } | undefined
+
+/** Stores the choice of what runs a model on this device, and returns the selection it makes. */
+export const changeBackend = (library: Library, model: string, choice: BackendChoice) =>
+  withOperation(
+    library.root.dir,
+    "update runtime configuration",
+    Effect.suspend(() =>
+      choice === undefined ? library.resetBackend(model) : library.setBackend(model, choice.backendId, choice.variantId)
+    )
+  )
+
+/** changeBackend for the admin API, recorded with who asked. */
 export const chooseBackend = Effect.fn("library.chooseBackend")(function* (
   library: Library,
   model: string,
-  backendId: string,
-  variantId: string,
+  choice: BackendChoice,
   actor: Actor
 ) {
-  const selection = yield* withOperation(
-    library.root.dir,
-    "update runtime configuration",
-    library.setBackend(model, backendId, variantId)
-  )
-  yield* recordBackend(actor, "set", model, backendId)
-  return selection
-}, Effect.uninterruptible)
-
-/** Returns a model to automatic selection. */
-export const resetBackendChoice = Effect.fn("library.resetBackendChoice")(function* (
-  library: Library,
-  model: string,
-  actor: Actor
-) {
-  const selection = yield* withOperation(library.root.dir, "update runtime configuration", library.resetBackend(model))
-  yield* recordBackend(actor, "reset", model, "")
+  const selection = yield* changeBackend(library, model, choice)
+  yield* recordBackend(actor, choice === undefined ? "reset" : "set", model, choice?.backendId ?? "")
   return selection
 }, Effect.uninterruptible)
 
@@ -128,3 +130,84 @@ export const cancelImport = Effect.fn("library.cancelImport")(function* (library
   if (!library.cancelImport(job)) return yield* refused(404, "import_not_found", "No import with that id.", "job")
   yield* library.changes.changed("imports", actor, { action: "cancel", targetKind: "import-job", targetId: job })
 }, Effect.uninterruptible)
+
+/** A definition that can't be added, or a model that isn't an import. */
+export class ImportedModelError extends Data.TaggedError("ImportedModelError")<{ readonly message: string }> {}
+
+/**
+ * Adds a model definition exported elsewhere. Only the definition travels: its files are downloaded
+ * separately, and its backend is chosen automatically on this device.
+ */
+export const addExportedDefinition = (library: Library, definition: Uint8Array) =>
+  Effect.gen(function* () {
+    const parsed = parseDefinition(definition)
+    if ("error" in parsed) {
+      return yield* new ImportedModelError({ message: `not a model definition: ${parsed.error}` })
+    }
+    const problem = validateModel(parsed.model)
+    if (problem !== undefined) {
+      return yield* new ImportedModelError({ message: `invalid model definition: ${problem}` })
+    }
+    const { id } = parsed.model
+    if (Result.isSuccess(yield* Effect.result(library.get(id)))) {
+      return yield* new ImportedModelError({ message: `a model with id ${id} already exists here` })
+    }
+    const model = yield* library.addDefinition(parsed.model)
+    return { model, selection: yield* library.selection(yield* library.get(id)) }
+  })
+
+/** The imported model with this id. */
+export const importedModel = (library: Library, id: string) =>
+  library.get(id).pipe(
+    Effect.option,
+    Effect.flatMap((found) =>
+      Option.isSome(found) && found.value.imported
+        ? Effect.succeed(found.value)
+        : Effect.fail(
+            new ImportedModelError({
+              message: `${quoted(id)} is not an imported model (catalog models are removed with their files from the models directory)`
+            })
+          )
+    )
+  )
+
+/** Deletes an imported model, the choices made for it, and its files. */
+export const deleteImport = (library: Library, model: Entry) =>
+  withOperation(library.root.dir, "uninstall model", library.deleteImported(model))
+
+/** A model's files as read, and every variant rated against every backend on this device. */
+export const rateBackends = (library: Library, { model }: Entry, inspections: ReadonlyMap<string, Inspection>) => {
+  const host = library.host()
+  return {
+    host,
+    recommendation: recommend(library.registry, model, host, inspections),
+    findings: model.variants.flatMap((v) => {
+      const read = inspections.get(v.id)
+      return read === undefined
+        ? []
+        : library.registry.all().map((d) => assess(model, read.variant, d, host, read.missing))
+    })
+  }
+}
+
+/** The registered backends and their state on this device, as the API and the command line list them. */
+export const describeBackends = (library: Library) => {
+  const host = library.host()
+  const skipped = library.registry.skipped()
+  return {
+    backends: library.registry.all().map((d) => ({
+      id: d.id,
+      name: d.name,
+      engine: d.engine,
+      builtIn: d.builtIn,
+      install: installOf(host, d.id),
+      installLabel: installLabel(host, d.id),
+      automatic: d.automatic === undefined || d.automatic,
+      tasks: d.tasks,
+      adapter: d.adapter,
+      notes: d.notes
+    })),
+    skipped: skipped.length === 0 ? null : skipped,
+    host
+  }
+}

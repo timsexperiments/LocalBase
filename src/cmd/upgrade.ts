@@ -47,7 +47,7 @@ import { type Cmd, withEnv } from "./common.ts"
 import { type Env, openEnv, storeOf } from "./env.ts"
 import { commandError } from "./errors.ts"
 import { readLine, stdinIsTerminal } from "./prompt.ts"
-import { writeThroughGateway } from "./usage.ts"
+import { writeThroughGateway } from "./gateway.ts"
 import { errorText } from "../shared/errors.ts"
 
 /** The longest --wait, in seconds. */

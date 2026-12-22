@@ -11,6 +11,7 @@ import * as audit from "../audit/audit.ts"
 import type { Catalog } from "../catalog/catalog.ts"
 import { loadRoot } from "../catalog/feed.ts"
 import { inputf, type Writer } from "../cli/cli.ts"
+import { updateConfig } from "../conf/active.ts"
 import { check, defaultConfig, InvalidError, validateModels } from "../conf/conf.ts"
 import { GIB } from "../memory/estimate.ts"
 import { type HostProvider, LAB_HOST_ENV, type LabHostError, makeHostProvider } from "../memory/host.ts"
@@ -136,3 +137,9 @@ export const saveAs = Effect.fn("cmd.saveAs")(function* (
   else yield* st.saveConfig(cfg)
   e.config = cfg
 })
+
+/** Changes the saved configuration as it is once the root is leased. */
+export const changeConfig = <E>(e: Env, change: (saved: Store.Config) => Result.Result<void, E>) =>
+  updateConfig(e.root.dir, storeOf(e).sql, change, (saved) => {
+    e.config = saved
+  })

@@ -7,7 +7,6 @@ import { publicKey } from "../auth/keys.ts"
 import { type Ctx, inputf } from "../cli/cli.ts"
 import { Lines } from "../cli/printable.ts"
 import * as connect from "../connect/Connect.ts"
-import * as instance from "../instance/instance.ts"
 import { chatCandidates } from "../library/chatCandidates.ts"
 import { open as openLibraryAt } from "../library/library.ts"
 import { struct } from "../shared/json.ts"
@@ -17,7 +16,7 @@ import { type Env, storeOf } from "./env.ts"
 import { openLibrary } from "./imports.ts"
 import { createKey } from "./keys.ts"
 import { placementLLM } from "./placement.ts"
-import { gatewayDefaultModel } from "./service.ts"
+import { askGateway, gatewayDefaultModel } from "./gateway.ts"
 import { gatewayListen } from "./shared.ts"
 import { joinHostPort } from "../shared/address.ts"
 
@@ -80,21 +79,8 @@ export const connectDefaultModel = (e: Env, models: ReadonlyArray<string>): Effe
 export const connectContext = (e: Env, model: string) =>
   Effect.gen(function* () {
     if (model === "") return { tokens: 0, planned: false }
-    const { client } = yield* instance.dial(e.root)
-    if (client !== undefined) {
-      const a = yield* Effect.result(client.get("/_localbase/model-context", { model: [model] }, { timeoutMs: 2000 }))
-      if (Result.isSuccess(a) && a.success.status === 200) {
-        try {
-          const v: unknown = a.success.decode()
-          if (typeof v === "object" && v !== null && "contextLength" in v) {
-            const n = v.contextLength
-            if (typeof n === "number" && Number.isInteger(n) && n > 0) return { tokens: n, planned: false }
-          }
-        } catch {
-          // not JSON: planned below
-        }
-      }
-    }
+    const n = (yield* askGateway(e, "/_localbase/model-context", { model: [model] }))?.["contextLength"]
+    if (typeof n === "number" && Number.isInteger(n) && n > 0) return { tokens: n, planned: false }
     const tokens = yield* plannedContext(e, model)
     return { tokens, planned: tokens > 0 }
   }).pipe(Effect.catchCause(() => Effect.succeed({ tokens: 0, planned: false })))

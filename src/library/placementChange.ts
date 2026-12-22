@@ -70,7 +70,8 @@ export const clearPlacement = Effect.fn("library.clearPlacement")(function* (
   yield* audit(models, "clear", id, actor)
 }, Effect.uninterruptible)
 
-const validate = (change: PlacementChange): Refused | undefined => {
+/** Why a choice can't be stored on any device, if it can't. */
+export const invalidPlacement = (change: PlacementChange): Refused | undefined => {
   if (change.mode !== CUSTOM && (change.cpuMoeLayers !== undefined || change.gpuLayers !== undefined)) {
     return refused(400, "placement_unsupported", "CPU expert layers and GPU layers apply to custom placement only.")
   }
@@ -86,6 +87,12 @@ const validate = (change: PlacementChange): Refused | undefined => {
   return undefined
 }
 
+export const placementRequest = ({ mode, cpuMoeLayers, gpuLayers }: PlacementChange): PlacementRequest => ({
+  mode,
+  ...(cpuMoeLayers !== undefined ? { cpuMoeLayers } : {}),
+  ...(gpuLayers !== undefined ? { gpuLayers } : {})
+})
+
 /** Stores a choice the device can run; an empty mode is auto. */
 export const setPlacement = Effect.fn("library.setPlacement")(function* (
   models: ModelManagement,
@@ -96,16 +103,11 @@ export const setPlacement = Effect.fn("library.setPlacement")(function* (
 ) {
   yield* refuseWhileLoading(models, id)
   const change = { ...body, mode: body.mode === "" ? AUTO : body.mode }
-  const invalid = validate(change)
+  const invalid = invalidPlacement(change)
   if (invalid !== undefined) return yield* invalid
   const { contextSize, cpuMoeLayers, gpuLayers, mode } = change
-  const request: PlacementRequest = {
-    mode,
-    ...(cpuMoeLayers !== undefined ? { cpuMoeLayers } : {}),
-    ...(gpuLayers !== undefined ? { gpuLayers } : {})
-  }
   // Checked against this device before storing: unsupported is 400, cannot fit is 409, with the numbers.
-  const preview = yield* Effect.result(models.llm.previewPlacement(id, request))
+  const preview = yield* Effect.result(models.llm.previewPlacement(id, placementRequest(change)))
   if (Result.isFailure(preview) && preview.failure instanceof PlacementError) {
     const { code, message } = preview.failure
     const status = code === "placement_does_not_fit" || code === "model_too_large" ? 409 : 400

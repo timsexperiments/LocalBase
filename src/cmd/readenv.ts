@@ -9,6 +9,7 @@ import { existsSync } from "node:fs"
 import * as audit from "../audit/audit.ts"
 import { unfinishedWrite } from "../backup/secrets.ts"
 import { loadRoot } from "../catalog/feed.ts"
+import type { Ctx } from "../cli/cli.ts"
 import { defaultConfig } from "../conf/conf.ts"
 import * as root from "../root/root.ts"
 import * as Store from "../store/store.ts"
@@ -87,3 +88,9 @@ export const withoutProblems = (e: Env): Effect.Effect<Env, unknown> =>
 /** The environment of listing commands: readEnvKeepingProblems, failing on a database it can't read. */
 export const readEnv = (globalRoot: string, persisted: boolean) =>
   Effect.flatMap(readEnvKeepingProblems(globalRoot, { persisted }), withoutProblems)
+
+/** A command that only reads: runs on the environment readEnv gives, closed when it ends. */
+export const withReadEnv =
+  <A, E, R>(persisted: boolean, run: (c: Ctx, e: Env) => Effect.Effect<A, E, R>) =>
+  (c: Ctx) =>
+    Effect.scoped(Effect.flatMap(readEnv(c.global.root, persisted), (e) => run(c, e)))

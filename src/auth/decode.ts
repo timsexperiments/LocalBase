@@ -41,7 +41,7 @@ export const decodeFields = (
   for (const [key, value] of Object.entries(v)) {
     const kind = Object.hasOwn(fields, key) ? fields[key] : undefined
     if (kind === undefined) {
-      if (!unknown) fail(`json: unknown field "${key}"`)
+      if (!unknown) fail(`unknown field "${key}"`)
       continue
     }
     if (value === null) continue
