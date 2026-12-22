@@ -74,6 +74,8 @@ describe("what changed since the report stops a restore, and names it:", () => {
   test.each([
     ["a key revoked", REVOKE_ALL_KEYS, "API keys"],
     ["a key rotated", `UPDATE api_keys SET key_hash = 'another', last_rotated_at = 'now'`, "API keys"],
+    ["a key given an expiry", `UPDATE api_keys SET expires_at = '2099-01-01T00:00:00.000Z'`, "API keys"],
+    ["a key given another permission", `UPDATE api_keys SET scopes = '["keys:manage"]'`, "API keys"],
     ["a key removed", `DELETE FROM api_keys`, "API keys"],
     ["a key added", ADD_KEY, "API keys"],
     ["a user disabled", `UPDATE auth_users SET status = 'disabled'`, "users"],
