@@ -17,6 +17,9 @@ export type HeaderSource = Headers | Readonly<Record<string, string | undefined>
 export const header = (h: HeaderSource, name: string): string =>
   h instanceof Headers ? (h.get(name) ?? "") : (h[name.toLowerCase()] ?? "")
 
+export const headerNames = (h: HeaderSource): ReadonlyArray<string> =>
+  h instanceof Headers ? [...h.keys()] : Object.keys(h).filter((name) => h[name] !== undefined)
+
 /** A request as the browser layer reads it. */
 export interface AuthRequest {
   readonly method: string
