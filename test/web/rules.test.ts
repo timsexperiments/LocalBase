@@ -1,0 +1,198 @@
+// SPDX-FileCopyrightText: TimsExperiments
+// SPDX-License-Identifier: AGPL-3.0-or-later
+/** What the pages work out for themselves: which download to suggest, what fits, how memory is drawn. */
+import { describe, expect, test } from "bun:test"
+import * as F from "../../src/web/funcs.ts"
+import { Req } from "../../src/web/http.ts"
+import { decodeRun } from "../../src/web/labruns.ts"
+import type { CatalogRow } from "../../src/web/models.ts"
+import { chooseFrom, installFailure, paceLeft, withForecast } from "../../src/web/welcome.ts"
+import { run } from "../runtime/llmtest.ts"
+import { openApp, person } from "./harness.ts"
+
+const row = (ID: string, rest: Partial<CatalogRow> = {}): CatalogRow => ({
+  ID,
+  Name: ID,
+  Initial: "",
+  Task: "Chat",
+  DownloadBytes: 0,
+  UsesBytes: 0,
+  FreeFirstBytes: 0,
+  Fit: "",
+  Forecast: false,
+  MayNotFit: "",
+  Installed: false,
+  EditsPictures: false,
+  ...rest
+})
+
+describe("the suggested download", () => {
+  const file = (quant: string, verdict = "fits", path = `m-${quant}.gguf`): F.DownloadChoice => ({
+    path,
+    sizeBytes: Number(/\d+/.exec(quant)?.[0] ?? 16),
+    quant: quant === "" ? undefined : quant,
+    verdict
+  })
+
+  test.each<[string, Array<F.DownloadChoice>, string | undefined]>([
+    ["Q4_K_M first", [file("Q2_K"), file("Q4_0"), file("Q4_K_M"), file("Q8_0")], "m-Q4_K_M.gguf"],
+    ["UD-Q4_K_XL next", [file("Q5_K_M"), file("UD-Q4_K_XL"), file("Q4_K_M", "")], "m-UD-Q4_K_XL.gguf"],
+    ["a file that fits before a tight Q4", [file("Q4_K_M", "tight"), file("Q8_0")], "m-Q8_0.gguf"],
+    ["the only file, even if a rough figure says no", [file("Q4_K_M", "wont-fit")], "m-Q4_K_M.gguf"],
+    ["no very low-bit file", [file("IQ2_XS"), file("Q2_K"), file("TQ1_0"), file("UD-IQ2_M")], undefined],
+    ["no projector", [file("F16", "fits", "mmproj-F16.gguf"), file("Q8_0", "tight")], "m-Q8_0.gguf"],
+    ["nothing of unknown quantization", [file("")], undefined]
+  ])("is %s", (_, choices, want) => {
+    expect(choices[F.recommendedChoice(choices)]?.path).toBe(want)
+  })
+
+  test("leads the list, and the rest go by size", () => {
+    const choices = [file("Q8_0"), file("Q2_K"), file("Q4_K_M")]
+    expect(F.orderedChoices(choices)).toEqual([2, 1, 0])
+  })
+
+  const model = (rest: Partial<F.CatalogIdentity>): F.CatalogIdentity => ({
+    ID: "small",
+    Name: "Qwen3.5",
+    DisplayName: "Qwen3.5 4B",
+    Source: "https://huggingface.co/bartowski/Qwen_Qwen3.5-4B-GGUF",
+    QualificationState: "qualified",
+    Trust: "",
+    ...rest
+  })
+  test.each([
+    ["its source", "bartowski/Qwen_Qwen3.5-4B-GGUF", {}, true],
+    ["its name, whoever packed it", "someone/Qwen3.5-4B-Q4_K_M", {}, true],
+    ["another size", "someone/Qwen3.5-14B-GGUF", {}, false],
+    ["a variant", "someone/Qwen3.5-4B-abliterated-GGUF", {}, false],
+    ["an unqualified model", "bartowski/Qwen_Qwen3.5-4B-GGUF", { QualificationState: "community" }, false],
+    ["an untrusted model", "bartowski/Qwen_Qwen3.5-4B-GGUF", { Trust: "community" }, false]
+  ])("a repository is the catalog's by %s: %s", (_, repo, rest, want) => {
+    expect(F.qualifiedCatalogMatch(repo, [model(rest)])).toBe(want ? 0 : -1)
+  })
+})
+
+describe("first run", () => {
+  const big = row("big", { DownloadBytes: 20e9, Fit: "fits" })
+  const huge = row("huge", { DownloadBytes: 1e9, Fit: "wont-fit" })
+  const small = row("small", { DownloadBytes: 3e9, Fit: "tight" })
+  const rough = row("rough", { DownloadBytes: 1e9, Fit: "wont-fit", MayNotFit: "May not fit" })
+  const here = row("here", { DownloadBytes: 4e9, Fit: "fits", Installed: true })
+
+  test.each<[string, Array<CatalogRow>, number, string | undefined]>([
+    ["the smallest that fits", [big, huge, small], 100e9, "small"],
+    ["one already here", [big, small, here], 100e9, "here"],
+    ["one a rough figure doubts, only when nothing fits", [huge, rough], 100e9, "rough"],
+    ["one that fits over a doubted one", [rough, small], 100e9, "small"],
+    ["nothing without the disk space", [big, small], 9e8, undefined]
+  ])("picks %s", (_, rows, disk, want) => {
+    expect(chooseFrom(rows, disk).find((c) => c.Pick)?.ID).toBe(want)
+  })
+
+  test("estimates time left from the measured speed, once there is enough of it", () => {
+    const marks = new Map<string, { at: number; bytes: number }>()
+    const left = (seconds: number, bytes: number) => paceLeft(marks, "m", seconds * 1000, bytes, 3e9)
+    const unknown = "How long this takes depends on your connection."
+    expect([left(0, 0), left(10, 2e8), left(20, 4e8)]).toEqual([unknown, unknown, "About 3 minutes left."])
+  })
+
+  test.each([
+    ["Installation failed.", 1e9, "enough disk space"],
+    ["Installation failed.", 9e9, "usually the connection"],
+    ["Interrupted when the gateway stopped.", 9e9, "pick up"]
+  ])("a download that stopped with %p and %d bytes free", (detail, free, want) => {
+    expect(installFailure(detail, 3e9, free)).toContain(want)
+  })
+})
+
+describe("forecasts", () => {
+  const request = () => new Req({ method: "GET", url: "/", host: "127.0.0.1", headers: new Headers() })
+  const refused = (demandSource: string, permanent: boolean) => ({
+    admitted: false,
+    requestedBytes: 80 * F.GIB,
+    demandSource,
+    refusal: { code: permanent ? "model_too_large" : "insufficient_memory", permanent }
+  })
+  const host = { host: { memory: { total: { bytes: 64 * F.GIB }, available: { bytes: 30 * F.GIB } } } }
+
+  test.each<[string, object, Partial<CatalogRow>, Partial<CatalogRow>]>([
+    ["admitted", { admitted: true, requestedBytes: 4e9 }, { Fit: "tight" }, { Fit: "fits", Forecast: true }],
+    ["refused for now", refused("derived", false), { Fit: "fits" }, { Fit: "close-others", Forecast: true }],
+    ["refused for good", refused("derived", true), { Fit: "fits" }, { Fit: "wont-fit", MayNotFit: "", Forecast: true }],
+    ["not answered", [500, ""], { Fit: "tight" }, { Fit: "tight", Forecast: false }],
+    ["already here", refused("derived", true), { Fit: "fits", Installed: true }, { Fit: "fits", Forecast: false }],
+    [
+      "refused on a guess",
+      refused("estimated", false),
+      { Fit: "fits" },
+      { Fit: "fits", Forecast: false, UsesBytes: 0 }
+    ],
+    [
+      "refused for good on a guess",
+      refused("estimated", true),
+      { Fit: "wont-fit", UsesBytes: 80 * F.GIB },
+      { MayNotFit: "May not fit: about 80.0 GiB needed, this computer has 30.0 GiB free" }
+    ]
+  ])("a model %s", async (_, admission, before, after) => {
+    const { ui } = openApp({ api: { "/_localbase/models/m/admission": admission, "/_localbase/host": host } })
+    const [got] = await run(withForecast(ui, request(), [row("m", before)]))
+    expect(got).toMatchObject(after)
+  })
+})
+
+describe("memory", () => {
+  const kinds = (other: number, models: number, total = 64) =>
+    F.gaugeSegments(other * F.GIB, models * F.GIB, total * F.GIB).reduce<Record<string, number>>(
+      (n, { Kind }) => ({ ...n, [Kind]: (n[Kind] ?? 0) + 1 }),
+      {}
+    )
+
+  test.each([
+    ["in proportion", 37, 3, 64, { other: 28, models: 2, free: 18 }],
+    ["with a sliver for a model too small to fill one", 0, 0.2, 64, { sliver: 1, free: 47 }],
+    ["full", 64, 0, 64, { other: 48 }],
+    ["as unknown without a reading", -1, 0, 64, { unknown: 48 }],
+    ["as unknown without a total", 0, 0, 0, { unknown: 48 }]
+  ])("the gauge draws it %s", (_, other, models, total, want) => {
+    expect(kinds(other, models, total)).toEqual(want)
+  })
+
+  test.each([
+    [64, 30, 4.5],
+    [64, 60, 12],
+    [64, 0, 0],
+    [16, 4, 80]
+  ])("of %d GiB with %d free and %d in models adds up", (total, available, models) => {
+    const parts = F.memoryRows(total * F.GIB, available * F.GIB, models * F.GIB)
+    expect(Math.min(...parts)).toBeGreaterThanOrEqual(0)
+    expect(parts.reduce((a, b) => a + b)).toBe(total * F.GIB)
+  })
+
+  test.each([
+    ["idle", "healthy", false, false, "Ready"],
+    ["running", "constrained", false, true, "Busy"],
+    ["running", "constrained", false, false, "Memory is tight"],
+    ["starting", "critical", true, true, "Getting the model ready"],
+    ["running", "critical", false, true, "Not enough memory"],
+    ["", "critical", true, false, "Memory just freed, ready in a few seconds"]
+  ])("a %s model under %s pressure, just freed %p, busy %p: %s", (state, pressure, freed, busy, word) => {
+    expect(F.stripWord(state, pressure, freed, busy)[0]).toBe(word)
+  })
+})
+
+test("a person's storage key tells people apart without saying who they are", () => {
+  const key = (id: string) => F.personKey({ ...person([]), id })
+  expect(key("alice@example.com")).toBe(key("alice@example.com"))
+  expect(key("alice@example.com")).not.toBe(key("bob@example.com"))
+  expect(key("alice@example.com")).not.toContain("alice")
+})
+
+test.each([
+  ["model_unloading", "model_unloading"],
+  [400, "400"],
+  [true, ""],
+  [{ a: 1 }, ""],
+  [null, ""]
+])("a run's error code %p is read as %p", (code, want) => {
+  expect(decodeRun({ id: "r", error: { code, message: "m" } })?.Error).toMatchObject({ Code: want, Message: "m" })
+})

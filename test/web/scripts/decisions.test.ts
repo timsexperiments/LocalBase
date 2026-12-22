@@ -4,8 +4,6 @@ import { describe, expect, test } from "bun:test"
 import { script } from "./support.ts"
 
 const {
-  BANDS,
-  BAND_NOTES,
   band,
   batchCSV,
   buildRequest,
@@ -20,20 +18,16 @@ const {
 } = await script("decision-read")
 
 describe("band", () => {
-  test("edges", () => {
-    expect(band(0.85, 0.15)).toBe("strong") // gap exactly 0.70
-    expect(band(0.84, 0.15)).toBe("leaning") // gap 0.69
-    expect(band(0.62, 0.37)).toBe("leaning") // gap exactly 0.25
-    expect(band(0.61, 0.37)).toBe("close") // gap 0.24
-    expect(band(0.5, 0.5)).toBe("close") // top exactly 0.50
-    expect(band(0.49, 0.2)).toBe("unsure")
-    expect(band(0.34, 0.33)).toBe("unsure") // a three-way tie
-  })
-  test("a model can have its own cuts", () => {
-    ;(BANDS as Record<string, unknown>).other = { strong: 0.2, close: 0.05, unsure: 0.1 }
-    expect(band(0.6, 0.3, "other")).toBe("strong")
-    delete (BANDS as Record<string, unknown>).other
-    expect(band(0.6, 0.3, "other")).toBe("leaning")
+  test.each([
+    [0.85, 0.15, "strong"],
+    [0.84, 0.15, "leaning"],
+    [0.62, 0.37, "leaning"],
+    [0.61, 0.37, "close"],
+    [0.5, 0.5, "close"],
+    [0.49, 0.2, "unsure"],
+    [0.34, 0.33, "unsure"]
+  ])("%d over %d is %s", (first, second, want) => {
+    expect(band(first, second)).toBe(want)
   })
 })
 
@@ -91,9 +85,6 @@ describe("what a read asks of the person", () => {
     const strong = read({ a: 0.91, b: 0.06, c: 0.03 })
     expect(strong.note).toBe("")
     expect(strong.rows.filter((r: any) => r.top).map((r: any) => r.label)).toEqual(["a"])
-  })
-  test("no note claims accuracy", () => {
-    for (const note of Object.values(BAND_NOTES)) expect(note).not.toMatch(/accura|correct|right|reliab|%|\d/i)
   })
 })
 

@@ -1,0 +1,455 @@
+// SPDX-FileCopyrightText: TimsExperiments
+// SPDX-License-Identifier: AGPL-3.0-or-later
+/** What each form asks of the API, and what the page then says: one row a form. */
+import { describe, expect, test } from "bun:test"
+import { DEFAULT_KEY_SCOPES } from "../../src/auth/auth.ts"
+import { CONNECT_PRESETS } from "../../src/web/connect.ts"
+import { type AppOptions, CHAT_MODEL, chatComputer, computer, expectText, installedRoot, openApp } from "./harness.ts"
+
+interface Case {
+  readonly app?: AppOptions
+  readonly post: string
+  readonly form: Record<string, string | ReadonlyArray<string>>
+  /** The API call it makes; undefined for none. */
+  readonly sends?: readonly [call: string, body: object]
+  readonly status?: number
+  readonly says?: ReadonlyArray<string>
+}
+
+const sendForms = (cases: Record<string, Case>) =>
+  test.each(Object.entries(cases))("%s", async (_, { app: options, post, form, sends, status = 200, says = [] }) => {
+    const app = openApp(options)
+    const answer = await app.post(post, form)
+    const [call] = app.api.changes
+    expect(answer.status).toBe(status)
+    expectText(answer.body, says)
+    if (sends === undefined) return expect(app.api.changes).toEqual([])
+    expect(`${call?.method} ${call?.path}`).toBe(sends[0])
+    expect(call?.json).toMatchObject(sends[1])
+  })
+
+const idle = await computer()
+const managed = await chatComputer(CHAT_MODEL)
+
+const refusal = (message: string, code = "") => ({ error: { message, code } })
+
+describe("people and access", () => {
+  const roles = [{ name: "chat", description: "", permissions: ["inference:chat"] }]
+  const policy = { roles, bindings: [], defaultRole: "chat" }
+  const policyRevision = "abc123"
+  const access = { config: null, policy, policyRevision, roles, users: [] }
+  const url = "/_localbase/access-management"
+  const app = (reply: object = {}): AppOptions => ({
+    as: ["access:read", "access:manage"],
+    api: { [`GET ${url}`]: access, [`POST ${url}`]: reply }
+  })
+  const post = "/app/admin/access"
+  const sends = (body: object) => [`POST ${url}`, body] as const
+  const oidc = {
+    section: "access",
+    action: "save-provider",
+    provider: "oidc",
+    origin: "https://lb.example.com",
+    registrationId: "google",
+    registrationName: "Google",
+    issuer: "https://accounts.google.com",
+    clientId: "cid",
+    publicClient: "1",
+    permissions: ["models:read", "inference:chat"]
+  }
+  sendForms({
+    "inviting without mail delivery asks for none, and shows the link": {
+      app: app({ signInUrl: "https://lb.example.com/app/login", emailDelivered: false, user: {} }),
+      post,
+      form: { section: "people", action: "invite-user", email: "new@example.com", roles: "chat", sendEmail: "1" },
+      sends: sends({ action: "invite-user", email: "new@example.com", sendEmail: false }),
+      says: ["User invited. Copy the sign-in link.", "https://lb.example.com/app/login</code>"]
+    },
+    "unticking every role sends none": {
+      app: app(),
+      post,
+      form: { section: "people", action: "replace-user-roles", email: "friend@example.com" },
+      sends: sends({ action: "replace-user-roles", roles: [] })
+    },
+    "a new role keeps only real permissions, and the revision it was made from": {
+      app: app(),
+      post,
+      form: { section: "people", action: "create-role", name: "viewer", permissions: ["models:read", "bogus"] },
+      sends: sends({
+        action: "apply-policy",
+        expectedPolicyRevision: policyRevision,
+        policy: { roles: [{ name: "chat" }, { name: "viewer", permissions: ["models:read"] }] }
+      })
+    },
+    "no default role is null": {
+      app: app(),
+      post,
+      form: { section: "people", action: "default-role", name: "" },
+      sends: sends({ policy: { defaultRole: null } })
+    },
+    "saving a role that is gone says so": {
+      app: app(),
+      post,
+      form: { section: "people", action: "save-role", name: "ghost", description: "x" },
+      says: ["No role named ghost."]
+    },
+    "a public client": {
+      app: app(),
+      post,
+      form: oidc,
+      sends: sends({
+        action: "upsert-oidc",
+        registration: { id: "google", clientId: "cid", clientAuthentication: { kind: "none" } },
+        permissions: ["inference:chat", "models:read"]
+      })
+    },
+    "a policy that is not JSON": {
+      app: app(),
+      post,
+      form: { section: "access", action: "apply-policy", policy: "{nope" },
+      says: ["The policy is not valid JSON."]
+    },
+    "clearing the policy": {
+      app: app(),
+      post,
+      form: { section: "access", action: "clear-policy", revision: policyRevision },
+      sends: sends({ action: "clear-policy", expectedPolicyRevision: policyRevision })
+    },
+    "the API's refusal is shown, escaped": {
+      app: app([409, refusal("That would <lock> you out.")]),
+      post,
+      form: { section: "people", action: "disable-user", email: "owner@example.com" },
+      sends: sends({ action: "disable-user" }),
+      says: [`role="alert">That would &lt;lock&gt; you out.`]
+    }
+  })
+
+  test("the starter policy makes only the person asking an admin, and has no default role", async () => {
+    const owner = {
+      kind: "browser-session" as const,
+      id: "o",
+      name: "",
+      permissions: ["access:read", "access:manage"],
+      identity: { issuer: "https://accounts.example.org", subject: "o", verifiedEmail: "owner@example.org" }
+    }
+    const { api, post: send } = openApp({ ...app(), as: owner })
+    await send(post, { action: "starter-policy" })
+    const policy = api.sent[0]?.policy as { bindings: Array<object>; defaultRole: unknown }
+    expect(policy.defaultRole).toBeNull()
+    expect(policy.bindings).toHaveLength(1)
+    expect(policy.bindings[0]).toMatchObject({ email: "owner@example.org", role: "admin" })
+  })
+})
+
+describe("keys", () => {
+  const create = "POST /_localbase/api-keys"
+  const app: AppOptions = {
+    ...managed,
+    as: ["models:read", "keys:read", "keys:manage"],
+    api: { [create]: { key: { id: "key_1" }, secret: "lb_x" } }
+  }
+  sendForms({
+    "a key that expires": {
+      app,
+      post: "/app/admin/keys",
+      form: { action: "create", name: "ci", expiresDays: "30", scopes: "models:read" },
+      sends: [create, { action: "create", name: "ci", expiresDays: 30, scopes: ["models:read"] }]
+    },
+    "a key for part of a day": {
+      app,
+      post: "/app/admin/keys",
+      form: { action: "create", name: "x", expiresDays: "1.5" },
+      says: ["whole number of days"]
+    },
+    ...Object.fromEntries(
+      CONNECT_PRESETS.map((preset) => [
+        `an app's key for ${preset.ID}`,
+        {
+          app,
+          post: "/app/connect/key",
+          form: { preset: preset.ID, name: "My editor" },
+          sends: [create, { action: "create", name: "My editor", scopes: [...preset.Scopes] }]
+        } satisfies Case
+      ])
+    ),
+    "an app's key for a preset there isn't": {
+      app,
+      post: "/app/connect/key",
+      form: { preset: "everything" },
+      status: 400
+    },
+    "an app's key the API refuses": {
+      app: { ...app, api: { [create]: [400, refusal("The name is too long.")] } },
+      post: "/app/connect/key",
+      form: { preset: "chat" },
+      sends: [create, {}],
+      says: ["The name is too long."]
+    }
+  })
+
+  test("no preset asks for more than a key may have", () => {
+    for (const { Scopes } of CONNECT_PRESETS) expect(DEFAULT_KEY_SCOPES).toEqual(expect.arrayContaining([...Scopes]))
+  })
+})
+
+describe("settings", () => {
+  const TOKEN = "POST /_localbase/hf-token"
+  const post = "/app/settings/hf-token"
+  const change = "POST /_localbase/usage"
+  const usage = "/app/usage/change"
+  sendForms({
+    "a token, trimmed": {
+      app: {
+        api: {
+          [TOKEN]: { configured: true, source: "saved", check: { state: "valid", name: "someone", role: "read" } }
+        }
+      },
+      post,
+      form: { action: "save", token: "  hf_abcdefgh " },
+      sends: [TOKEN, { action: "save", token: "hf_abcdefgh" }],
+      says: ["Hugging Face accepted the token for someone (read access)."]
+    },
+    "an empty token": { post, form: { action: "save", token: " " }, says: ["Enter a token to save."] },
+    "a token Hugging Face refuses": {
+      app: { api: { [TOKEN]: [400, refusal("Not saved.")] } },
+      post,
+      form: { action: "save", token: "hf_x" },
+      sends: [TOKEN, {}],
+      says: [`role="alert">Not saved.`]
+    },
+    "an unknown token action": { post, form: { action: "drop" }, status: 400 },
+    "the update check": {
+      post: "/app/settings/update-check",
+      form: { enabled: "on" },
+      sends: ["POST /_localbase/update", { action: "set-check", enabled: true }]
+    },
+    "the computer's name, trimmed": {
+      app: { api: { "PUT ": { name: "Attic Mac", nameSource: "setting" } } },
+      post: "/app/settings/computer-name",
+      form: { name: " Attic Mac ", action: "save" },
+      sends: ["PUT /_localbase/computer-name", { name: "Attic Mac" }],
+      says: ["Saved."]
+    },
+    "the computer's own name again": {
+      post: "/app/settings/computer-name",
+      form: { name: "Attic Mac", action: "reset" },
+      sends: ["PUT /_localbase/computer-name", { name: "" }]
+    },
+    "clearing usage": { post: usage, form: { action: "clear" }, sends: [change, { action: "clear" }] },
+    "keeping usage for a week": {
+      post: usage,
+      form: { action: "retention", days: "7" },
+      sends: [change, { action: "set-retention", days: 7 }]
+    },
+    "keeping usage for no number of days": {
+      post: usage,
+      form: { action: "retention", days: "soon" },
+      says: ["whole number"]
+    },
+    "turning usage off": {
+      post: usage,
+      form: { action: "recording", enabled: "off" },
+      sends: [change, { action: "set-recording", enabled: false }]
+    },
+    "an unknown usage action": { post: usage, form: { action: "nope" }, status: 400 },
+    "a usage change the API refuses": {
+      app: { api: { [change]: [403, refusal("Not yours.")] } },
+      post: usage,
+      form: { action: "clear" },
+      sends: [change, {}],
+      says: ["Not yours."]
+    }
+  })
+})
+
+describe("models", () => {
+  const UNLOAD = `POST /_localbase/models/${CHAT_MODEL}/unload`
+  const unloading = (reply: object, says: string): Case => ({
+    app: { ...idle, api: { [UNLOAD]: reply } },
+    post: `/app/models/unload/${CHAT_MODEL}`,
+    form: {},
+    sends: [UNLOAD, {}],
+    says: [says]
+  })
+  const DISCOVERY = "POST /_localbase/model-discovery"
+  const discovering = (
+    reply: object,
+    post: string,
+    form: Record<string, string>,
+    sends: object,
+    ...says: Array<string>
+  ) => ({
+    app: { ...idle, api: { [DISCOVERY]: reply } },
+    post: `/app/models/get/${post}`,
+    form,
+    sends: [DISCOVERY, sends] as const,
+    says
+  })
+  const only = {
+    path: "only.gguf",
+    sizeBytes: 5,
+    partCount: 1,
+    quant: null,
+    modelId: "only",
+    existing: null,
+    fit: null
+  }
+  const preview = { preview: { kind: "llm", defaultPath: null, choices: [only] } }
+  const added = (state: string, detail?: string) => ({
+    modelId: "good-q4",
+    displayName: "Good Model",
+    replaced: false,
+    operation: { state, detail }
+  })
+  const file = { repo: "org/Good", selector: "q4.gguf", install: "1" }
+  const installed = { modelId: "rec", displayName: "Recipe Model", operation: { state: "running" } }
+  const placement = `/_localbase/models/${CHAT_MODEL}/placement`
+  const place = (form: Record<string, string>, sends: Case["sends"]): Case => ({
+    app: idle,
+    post: `/app/models/placement/${CHAT_MODEL}`,
+    form,
+    ...(sends === undefined ? {} : { sends })
+  })
+  sendForms({
+    "unloading frees memory": unloading(
+      { unloaded: true, memoryFreedBytes: 4_200_000_000 },
+      "Freed 4.2 GB. Its files stay installed."
+    ),
+    "unloading a busy model": unloading(
+      [409, { error: { code: "model_busy", in_flight: 2, message: "busy" } }],
+      "It’s busy with 2 requests. Try again when they finish."
+    ),
+    "unloading a model that isn't loaded": unloading(
+      [404, refusal("x", "model_not_loaded")],
+      "It was already out of memory."
+    ),
+    "unloading without the permission": unloading([403, refusal("Missing models:manage.", "forbidden")], "Missing"),
+    "previewing a repository": discovering(
+      preview,
+      "preview",
+      { repo: "org/Other", card: "hit-4" },
+      { action: "preview", repo: "org/Other" },
+      `id="hit-4-files"`,
+      "Memory fit is unknown.",
+      `value="only.gguf" data-choice="hit-4-f0" data-fit="" data-fit-hint="" checked`
+    ),
+    "previewing into a card with a hostile id": discovering(
+      preview,
+      "preview",
+      { repo: "org/Other", card: `x" onclick="` },
+      {},
+      `id="card-files"`
+    ),
+    "adding and installing a file": discovering(
+      added("running"),
+      "add",
+      file,
+      { action: "add", repo: "org/Good", selector: "q4.gguf", install: true },
+      "Added Good Model (good-q4); installing now."
+    ),
+    "adding a file whose install fails": discovering(
+      added("failed", "disk full"),
+      "add",
+      file,
+      {},
+      "Added, but the install did not start: disk full"
+    ),
+    "adding no file": {
+      app: idle,
+      post: "/app/models/get/add",
+      form: { repo: "org/x" },
+      says: ["Choose a file to add."]
+    },
+    "installing from the catalog": discovering(
+      installed,
+      "recipe",
+      { modelId: "rec" },
+      { action: "install-recipe", modelId: "rec" },
+      "Installing Recipe Model (rec)."
+    ),
+    "a placement, with its context size when that changed": place(
+      {
+        action: "save",
+        mode: "custom",
+        gpu_layers: "10",
+        cpu_moe_layers: "",
+        context_size: "32768",
+        context_size_was: "16384"
+      },
+      [`PUT ${placement}`, { mode: "custom", gpuLayers: 10, contextSize: 32768 }]
+    ),
+    "the automatic placement again": place({ action: "reset" }, [`DELETE ${placement}`, {}])
+  })
+
+  test("a placement leaves out what wasn't changed", async () => {
+    const app = openApp(idle)
+    const form = { action: "save", mode: "auto", cpu_moe_layers: "", context_size: "16384", context_size_was: "16384" }
+    await app.post(`/app/models/placement/${CHAT_MODEL}`, form)
+    expect(Object.keys(app.api.sent[0]!)).toEqual(["mode"])
+  })
+})
+
+describe("voices", () => {
+  const voice = "voice-0123456789ab"
+  sendForms({
+    "a new name": {
+      post: `/app/voices/${voice}/rename`,
+      form: { name: "Narrator" },
+      sends: [`PATCH /_localbase/voices/${voice}`, { name: "Narrator" }]
+    },
+    "deleting one": {
+      post: `/app/voices/${voice}/delete`,
+      form: {},
+      sends: [`DELETE /_localbase/voices/${voice}`, {}]
+    }
+  })
+})
+
+describe("first run", () => {
+  const get = "/app/welcome/get"
+
+  test("an installed model is turned on, on any gateway", async () => {
+    const rootDir = installedRoot(idle.catalog, CHAT_MODEL)
+    for (const enabled of [true, false]) {
+      let on = enabled
+      const app = openApp({
+        ...idle,
+        rootDir,
+        api: {
+          "POST ": ({ json }) => {
+            if (json.action === "enable") on = true
+            return on ? { state: "complete" } : [409, refusal("Enable the model before activating it.", "conflict")]
+          }
+        }
+      })
+      const answer = await app.post(get, { modelId: CHAT_MODEL })
+      expect(app.api.sent.map((s) => s.action)).toEqual(enabled ? ["activate"] : ["activate", "enable", "activate"])
+      expect(answer.headers.get("HX-Redirect")).toBe("/app/chat?ready=1")
+    }
+  })
+
+  test("going ahead past a warning applies only to the model the warning named", async () => {
+    const app = openApp({ catalog: idle.catalog })
+    const warning = await app.post(get, { modelId: CHAT_MODEL, anyway: "another-model" })
+    expectText(warning.body, [`name="anyway" value="${CHAT_MODEL}"`])
+    expect(app.api.changes).toEqual([])
+    const accepted = await app.post(get, { modelId: CHAT_MODEL, anyway: CHAT_MODEL })
+    expect(app.api.changes).toHaveLength(1)
+    expect(accepted.headers.get("HX-Redirect")).toContain("/app/welcome/getting")
+  })
+
+  test("another site's link never finishes an install; the person's own poll does", async () => {
+    const state = { state: "complete", models: [{ id: CHAT_MODEL, installed: true }] }
+    const app = openApp({ catalog: idle.catalog, api: { "/_localbase/model-management": state } })
+    const poll = (page: string, headers = {}) =>
+      app.get(`/app/welcome/${page}?model=${CHAT_MODEL}`, { "HX-Request": "true", ...headers })
+    for (const page of ["getting", "progress"]) {
+      const answer = await poll(page, { "Sec-Fetch-Site": "cross-site" })
+      expect(answer.headers.get(page === "getting" ? "Location" : "HX-Redirect")).toBe("/app/models")
+    }
+    expect(app.api.changes).toEqual([])
+    await app.post(get, { modelId: CHAT_MODEL, anyway: CHAT_MODEL })
+    expect((await poll("progress")).headers.get("HX-Redirect")).toBe("/app/chat?ready=1")
+    expect(app.api.sent.map((s) => s.action)).toEqual(["install", "activate"])
+  })
+})
