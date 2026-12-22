@@ -5,17 +5,10 @@ import type { AccessRequest } from "../../../auth/accessChange.ts"
 import { type BrowserAccess, decodeRegistration, type Provider, validateAccess } from "../../../auth/access.ts"
 import type { Identity } from "../../../auth/decision.ts"
 import { decodeEmail, validateEmail } from "../../../auth/email.ts"
-import { decodeFields, decodeFirst, DecodeError, str } from "../../../auth/decode.ts"
+import { decodeFields, decodeFirst, decodeList, DecodeError, str, strings } from "../../../auth/decode.ts"
 import { validScopes } from "../../../auth/keys.ts"
-import {
-  binding,
-  type Binding,
-  normalizePolicy,
-  type Policy,
-  PolicyLockoutError,
-  type Role,
-  validEmail
-} from "../../../auth/policy.ts"
+import { normalizePolicy, PolicyLockoutError, validEmail } from "../../../auth/policy.ts"
+import { decodePolicy } from "../../../auth/policyDecode.ts"
 import { validOrigin } from "../../../auth/urls.ts"
 import { byteLen } from "../../../auth/web.ts"
 import { tooDeep } from "../../httpx/encode.ts"
@@ -27,14 +20,6 @@ export type Parsed =
 
 const refused: Parsed = { ok: false, lockedOut: false }
 
-const list = (v: unknown, name: string): Array<unknown> => {
-  if (v === undefined) return []
-  if (!Array.isArray(v)) throw new DecodeError(`${name}: not a list`)
-  return v
-}
-
-const strings = (v: unknown): Array<string> => (Array.isArray(v) ? v.map((x) => (typeof x === "string" ? x : "")) : [])
-
 /** A provider, with no unknown fields. */
 const decodeProvider = (v: unknown): Provider => {
   const p = decodeFields(v, { kind: "string", teamDomain: "string", audience: "string", registrations: "any" })
@@ -42,41 +27,7 @@ const decodeProvider = (v: unknown): Provider => {
     kind: str(p, "kind"),
     teamDomain: str(p, "teamDomain"),
     audience: str(p, "audience"),
-    registrations: list(p["registrations"], "registrations").map(decodeRegistration)
-  }
-}
-
-const decodeRole = (v: unknown): Role => {
-  const r = decodeFields(v, { name: "string", description: "string", permissions: "strings" })
-  return { name: str(r, "name"), description: str(r, "description"), permissions: strings(r["permissions"]) }
-}
-
-const decodeBinding = (v: unknown): Binding => {
-  const b = decodeFields(v, {
-    kind: "string",
-    role: "string",
-    issuer: "string",
-    subject: "string",
-    email: "string",
-    domain: "string"
-  })
-  return binding({
-    kind: str(b, "kind"),
-    role: str(b, "role"),
-    issuer: str(b, "issuer"),
-    subject: str(b, "subject"),
-    email: str(b, "email"),
-    domain: str(b, "domain")
-  })
-}
-
-/** A policy, with no unknown fields. */
-export const decodePolicy = (v: unknown): Policy => {
-  const p = decodeFields(v, { roles: "any", bindings: "any", defaultRole: "string" })
-  return {
-    roles: list(p["roles"], "roles").map(decodeRole),
-    bindings: list(p["bindings"], "bindings").map(decodeBinding),
-    defaultRole: typeof p["defaultRole"] === "string" ? p["defaultRole"] : undefined
+    registrations: decodeList(p["registrations"], "registrations").map(decodeRegistration)
   }
 }
 

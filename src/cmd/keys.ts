@@ -2,12 +2,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** `init` and `keys`. */
 import { Effect } from "effect"
-import { DEFAULT_KEY_SCOPES, PERMISSIONS } from "../auth/auth.ts"
-import { publicKey, validScopes } from "../auth/keys.ts"
-import { inputf, InputError } from "../cli/cli.ts"
+import { DEFAULT_KEY_SCOPES } from "../auth/auth.ts"
+import { publicKey } from "../auth/keys.ts"
+import { type Ctx, inputf } from "../cli/cli.ts"
 import { defaultConfig, publicConfig } from "../conf/conf.ts"
 import { type Cmd, withEnv } from "./common.ts"
-import { memoryGB, save, storeOf } from "./env.ts"
+import { type Env, memoryGB, save, storeOf } from "./env.ts"
+import { permissionsOption, required } from "./options.ts"
 import { noManagerWarning } from "./shared.ts"
 
 export const initCommand = (): Cmd => ({
@@ -25,20 +26,22 @@ export const initCommand = (): Cmd => ({
   )
 })
 
-/** A comma-separated permission list, in canonical order; empty grants none. */
-export const parseScopes = (v: string): Array<string> | InputError => {
-  if (v.trim() === "") return []
-  const scopes = validScopes(v.split(",").map((s) => s.trim()))
-  if (scopes === undefined) {
-    return inputf(`scopes: Invalid option: expected one of "${PERMISSIONS.join(`"|"`)}"`)
-  }
-  return scopes
-}
-
-const scopesOrFail = (v: string) => {
-  const s = parseScopes(v)
-  return s instanceof InputError ? Effect.fail(s) : Effect.succeed(s)
-}
+/** Creates and audits the key --name, --scopes and --expires-days ask for. */
+export const createKey = (
+  c: Ctx,
+  e: Env,
+  defaults: { readonly name: string; readonly scopes: ReadonlyArray<string> }
+) =>
+  Effect.gen(function* () {
+    const name = c.has("name") ? c.string("name") : defaults.name
+    if (name === "") return yield* inputf("name: Too small: expected string to have >=1 characters")
+    const scopes = (yield* permissionsOption(c, "scopes")) ?? defaults.scopes
+    const days = yield* Effect.orElseSucceed(c.int("expires-days"), () => 0)
+    if (days !== undefined && days <= 0) return yield* inputf("expiresDays: must be a positive integer")
+    const made = yield* storeOf(e).createAPIKeyExpiring(name, scopes, days ?? 0)
+    yield* e.audit.keyChange("create", made.key)
+    return made
+  })
 
 export const keysCommand = (): Cmd => ({
   name: "keys",
@@ -77,18 +80,7 @@ export const keysCommand = (): Cmd => ({
       ],
       run: withEnv((c, e) =>
         Effect.gen(function* () {
-          let name = "manual"
-          if (c.has("name")) {
-            name = c.string("name")
-            if (name === "") return yield* inputf("name: Too small: expected string to have >=1 characters")
-          }
-          const scopes = c.has("scopes") ? yield* scopesOrFail(c.string("scopes")) : [...DEFAULT_KEY_SCOPES]
-          const days = yield* c
-            .int("expires-days")
-            .pipe(Effect.mapError(() => inputf("expiresDays: must be a positive integer")))
-          if (days !== undefined && days <= 0) return yield* inputf("expiresDays: must be a positive integer")
-          const { key: k, raw } = yield* storeOf(e).createAPIKeyExpiring(name, scopes, days ?? 0)
-          yield* e.audit.keyChange("create", k)
+          const { key: k, raw } = yield* createKey(c, e, { name: "manual", scopes: DEFAULT_KEY_SCOPES })
           c.info`Created key id=${k.id} name=${k.name} prefix=${k.prefix}`
           if (!c.global.json) {
             c.info`secret=${raw}`
@@ -149,8 +141,8 @@ export const keysCommand = (): Cmd => ({
       ],
       run: withEnv((c, e) =>
         Effect.gen(function* () {
-          if (!c.has("scopes")) return yield* inputf("scopes: Invalid input: expected string, received undefined")
-          const scopes = yield* scopesOrFail(c.string("scopes"))
+          yield* required(c, "scopes", "scopes")
+          const scopes = (yield* permissionsOption(c, "scopes")) ?? []
           const k = yield* storeOf(e).setAPIKeyScopes(c.args[0] ?? "", scopes)
           yield* e.audit.keyChange("set-scopes", k)
           c.info`Updated scopes for key ${k.id}: ${k.scopes.join(",")}`

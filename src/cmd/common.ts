@@ -25,14 +25,6 @@ export const KIND_LABEL: Readonly<Record<string, string>> = {
   video: "Video"
 }
 
-/** An integer option, checked against [lo, hi] when given; undefined when absent. */
-export const intOpt = (c: Ctx, name: string, lo: number, hi: number): Effect.Effect<number | undefined, InputError> =>
-  Effect.flatMap(c.int(name), (n) =>
-    n !== undefined && (n < lo || n > hi)
-      ? Effect.fail(inputf(`--${name} must be from ${lo} to ${hi}`))
-      : Effect.succeed(n)
-  )
-
 /** A document the person gave that isn't valid is bad input, in its own words. */
 export const inputError = (err: unknown): unknown => {
   const de = findError(err, (x): x is DocumentError => x instanceof DocumentError)
@@ -71,10 +63,6 @@ export const sayIfInstalled = (c: Ctx, dir: string, what: string): Effect.Effect
   Effect.map(root.isDefault(dir), (yes) => {
     if (yes) c.error`${what}`
   })
-
-/** The route's word for what userCommand does, by the status it sets. */
-export const userAction = (status: string): string =>
-  status === "" ? "remove-user" : status === "active" ? "enable-user" : "disable-user"
 
 /** A path as a person reads it and pastes it: nothing in it acts on the terminal. */
 export const shownPath = (path: string): string => root.shellQuote(printable(path))

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** The `models import`, `backends` and `auth-profiles` commands. */
 import { Effect, Option, Result } from "effect"
-import { readFileSync, readSync } from "node:fs"
+import { readSync } from "node:fs"
 import type { Result as Imported } from "../acquire/acquire.ts"
 import { fetchPlan } from "../acquire/fetch.ts"
 import { marshalPlan, type Plan, type Progress } from "../acquire/plan.ts"
@@ -19,7 +19,7 @@ import { assess, type Finding, findingCodec } from "../backends/detect.ts"
 import { hostCodec, installLabel, installOf, probeAccelerators } from "../backends/host.ts"
 import { MODE_MANUAL, recommend, recommendationCodec, type Selection, selectionCodec } from "../backends/routing.ts"
 import type { Registry } from "../backends/definition.ts"
-import { type Ctx, inputf, InputError } from "../cli/cli.ts"
+import { type Ctx, inputf } from "../cli/cli.ts"
 import { Lines } from "../cli/printable.ts"
 import { hfToken } from "../hub/settings.ts"
 import { withOperation } from "../lease/lease.ts"
@@ -44,6 +44,7 @@ import { quoted, printableASCII } from "../termsafe/termsafe.ts"
 import { type Cmd, withEnv } from "./common.ts"
 import { type Env, storeOf } from "./env.ts"
 import { commandError } from "./errors.ts"
+import { readInputFile, required } from "./options.ts"
 
 /** The root's library: its models joined with this device's backends. */
 export const openLibrary = (e: Env) =>
@@ -52,12 +53,6 @@ export const openLibrary = (e: Env) =>
 /** A command that runs with the root's library. */
 export const withLibrary = <A, E, R>(run: (c: Ctx, e: Env, l: Library) => Effect.Effect<A, E, R>) =>
   withEnv((c, e) => Effect.flatMap(openLibrary(e), (l) => run(c, e, l)))
-
-/** A required option. */
-export const required = (c: Ctx, option: string, field: string): Effect.Effect<string, InputError> =>
-  c.has(option)
-    ? Effect.succeed(c.string(option))
-    : Effect.fail(inputf(`${field}: Invalid input: expected string, received undefined`))
 
 /** Left-justified in n characters. */
 export const padRight = (s: string, n: number): string => s + " ".repeat(Math.max(0, n - [...s].length))
@@ -414,14 +409,7 @@ export const modelsAddDefinitionCommand = (): Cmd => ({
   maxArgs: 1,
   run: withLibrary((c, e, l) =>
     Effect.gen(function* () {
-      const file = c.args[0] ?? ""
-      let b: Uint8Array
-      try {
-        b = readFileSync(file)
-      } catch {
-        return yield* inputf(`unable to read ${file}`)
-      }
-      const parsed = parseDefinition(b)
+      const parsed = parseDefinition(yield* readInputFile(c.args[0] ?? ""))
       if ("error" in parsed) return yield* inputf(`not a model definition: ${parsed.error}`)
       const problem = validateModel(parsed.model)
       if (problem !== undefined) return yield* inputf(`invalid model definition: ${problem}`)
@@ -522,13 +510,7 @@ const backendAdd = (): Cmd => ({
   run: withEnv((c, e) =>
     Effect.gen(function* () {
       const path = yield* required(c, "file", "file")
-      let b: Uint8Array
-      try {
-        b = readFileSync(path)
-      } catch {
-        return yield* inputf(`unable to read ${path}`)
-      }
-      const decoded = decodeDefinition(b)
+      const decoded = decodeDefinition(yield* readInputFile(path))
       if ("error" in decoded) return yield* inputf(`invalid backend definition: ${decoded.error}`)
       const d = decoded.definition
       const added = yield* Effect.result(withOperation(e.root.dir, "register backend", addBackend(e.root.dir, d)))

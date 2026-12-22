@@ -19,7 +19,8 @@ import { validId } from "../models/model.ts"
 import * as root from "../root/root.ts"
 import * as Store from "../store/store.ts"
 import { quoted, printable } from "../termsafe/termsafe.ts"
-import { type Cmd, intOpt, withEnv } from "./common.ts"
+import { type Cmd, withEnv } from "./common.ts"
+import { intOpt } from "./options.ts"
 import { installModel, progressReporter } from "./models.ts"
 
 /** A download count in short form: 1.2M, 3.4k, 999. */
