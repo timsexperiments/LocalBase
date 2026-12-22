@@ -208,7 +208,7 @@ describe("pickles", () => {
     ["a checkpoint, as PyTorch writes one", zipOf("archive/data.pkl", "archive/data/0", "archive/version")],
     ["a pickle at the top of a zip", zipOf("data.pkl")],
     ["a pickle named in capitals", zipOf("archive/DATA.PKL")],
-    // strings.EqualFold folds U+212A KELVIN SIGN to k.
+    // Case folding takes U+212A KELVIN SIGN for k.
     ["a pickle named with a Kelvin sign", zipOf("archive/data.p\u212Al")],
     // The listing is from the end record's base: the header at the bare offset has no zip64 extra
     // for its 0xFFFFFFFF size, so it is not taken.

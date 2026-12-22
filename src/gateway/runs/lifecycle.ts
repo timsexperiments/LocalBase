@@ -68,11 +68,10 @@ const makeRunSpan = (r: Run): Effect.Effect<Tracer.Span> =>
 
 const endRunSpan = (span: Tracer.Span, r: Run): void => {
   if (r.terminal()) span.attribute("localbase.run.status", r.status)
-  if (r.status === RUN_FAILED && span instanceof RunSpan) span.setError("")
+  if (r.status === RUN_FAILED && span instanceof RunSpan) span.setError(r.source || RUN_FAILED)
   span.end(nowNanos(), Exit.void)
 }
 
-/** Waits for the signal to abort. */
 export const aborted = (signal: AbortSignal): Effect.Effect<void> =>
   Effect.callback<void>((resume) => {
     if (signal.aborted) return resume(Effect.void)
@@ -107,7 +106,7 @@ export class RunLifecycle {
    * Starts a run of target for owner with the request's body. A request the /v1 handler refuses before
    * queueing (validation, scope, unknown model) is answered here as /v1 would, and no run exists.
    */
-  readonly create = Effect.fn("runs.create")({ self: this }, function* (this: RunLifecycle, target: string) {
+  readonly create = Effect.fnUntraced({ self: this }, function* (this: RunLifecycle, target: string) {
     const { policy, retained } = this.o
     const label = labelOf(target)
     if (label === undefined) return refusal(ApiError.routeDisabled())
@@ -216,7 +215,7 @@ export class RunLifecycle {
           Deferred.doneUnsafe(answerable, Exit.void)
         })
       )
-      const inner = yield* innerRequest(req, r.target, body, signal, span)
+      const inner = yield* innerRequest(req, r.target, body, signal)
       const timer = setTimeout(() => r.stop(RUN_INTERRUPTED, "max_duration"), policy.maxDuration)
       const finish = self.settle(r, answer).pipe(
         Effect.andThen(
@@ -244,7 +243,7 @@ export class RunLifecycle {
     })
   }
 
-  /** Refused before the queue: answer as /v1 did and forget the run. */
+  /** Refused before the queue: answer as /v1 answered and forget the run. */
   private refused(r: Run, answer: RunAnswer): HttpServerResponse.HttpServerResponse {
     this.o.retained.forget(r)
     const status = answer.status === 0 || answer.status < 400 ? 502 : answer.status

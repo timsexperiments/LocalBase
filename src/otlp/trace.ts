@@ -4,8 +4,9 @@
  * Every Effect span, redacted and sampled before an exporter sees it, and W3C trace context in and
  * out of the gateway. Nothing reaches the exporter's span except through {@link RunSpan}.
  */
-import { Cause, Context, Exit, Option, Tracer } from "effect"
-import { boundedText, MAX_EVENT_NAME, MAX_MESSAGE, REDACTED, sensitiveKey, withoutIdentity } from "../obs/event.ts"
+import { Cause, Context, Effect, Exit, Option, Tracer } from "effect"
+import { boundedText, MAX_EVENT_NAME, MAX_MESSAGE, REDACTED, sensitiveKey, withoutPaths } from "../obs/event.ts"
+import { isObject } from "../shared/guards.ts"
 
 /** OTLP status codes. */
 export const StatusUnset = 0
@@ -17,7 +18,7 @@ const MAX_STACK = 4096
 const DROPPED_KEY = /^(?:url\.query$|http\.(?:request|response)\.header\.)/
 const CONTENT_KEY = /(?:^|\.)(?:prompt|messages?|content|input|output|completion|body)$/i
 
-const exportedText = (text: string, max: number): string => withoutIdentity(boundedText(text, max))
+const exportedText = (text: string, max: number): string => withoutPaths(boundedText(text, max))
 
 const cleanValue = (key: string, value: unknown): unknown => {
   if (typeof value === "string") {
@@ -35,18 +36,36 @@ const cleanAttributes = (attributes: Readonly<Record<string, unknown>>): Record<
       .map(([key, value]) => [key, cleanValue(key, value)])
   )
 
+/** What precedes a stack frame's path in the source tree: where this copy is installed. */
+const INSTALL_DIR = /(?:file:\/\/)?(?:[A-Za-z]:)?[\\/][^()\n]*?[\\/](?=(?:src|test|node_modules)[\\/])/g
+
 const redactedError = (name: string, message: string, stack?: string): Error => {
   const error = new Error(exportedText(message, MAX_MESSAGE))
   error.name = exportedText(name, MAX_EVENT_NAME)
-  error.stack = exportedText(stack ?? `${error.name}: ${error.message}`, MAX_STACK)
+  error.stack = exportedText(stack?.replace(INSTALL_DIR, "") ?? `${error.name}: ${error.message}`, MAX_STACK)
   return error
+}
+
+/** The code of an error written to answer a client. Its text can quote the request, so it is not exported. */
+const answerCode = (reason: Cause.Reason<unknown>): string | undefined => {
+  const error = reason._tag === "Fail" ? reason.error : undefined
+  return isObject(error) && typeof error["status"] === "number" && typeof error["code"] === "string"
+    ? error["code"]
+    : undefined
 }
 
 const redactedCause = (cause: Cause.Cause<unknown>): Cause.Cause<Error> =>
   Cause.fromReasons(
-    Cause.prettyErrors(cause, { includeCauseInStack: true }).map((e) =>
-      Cause.makeFailReason(redactedError(e.name, e.message, e.stack))
-    )
+    cause.reasons.flatMap((reason) => {
+      const code = answerCode(reason)
+      const errors =
+        code !== undefined
+          ? [redactedError(code, code)]
+          : Cause.prettyErrors(Cause.fromReasons([reason]), { includeCauseInStack: true }).map((e) =>
+              redactedError(e.name, e.message, e.stack)
+            )
+      return errors.map((e) => Cause.makeFailReason(e))
+    })
   )
 
 export interface SamplerConfig {
@@ -107,8 +126,20 @@ export const inject = (span: Tracer.AnySpan | undefined): Record<string, string>
 /** The ids a log line records: only those of a span that is exported. */
 export const correlation = (
   span: Tracer.AnySpan | undefined
-): { readonly traceId: string; readonly spanId: string } | undefined =>
-  span?._tag === "Span" && span.sampled ? { traceId: span.traceId, spanId: span.spanId } : undefined
+): { readonly traceId: string; readonly spanId: string } | undefined => {
+  let named = span
+  while (named?._tag === "Span" && Context.get(named.annotations, Tracer.DisablePropagation)) {
+    named = Option.getOrUndefined(named.parent)
+  }
+  return named?._tag === "Span" && named.sampled ? { traceId: named.traceId, spanId: named.spanId } : undefined
+}
+
+/** Runs work that outlives whatever starts it outside every trace. */
+export const detached = <A, E, R>(self: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
+  Effect.updateContext(
+    self,
+    (context: Context.Context<R>) => Context.omit(Tracer.ParentSpan)(context) as typeof context
+  )
 
 type SpanOptions = Parameters<Tracer.Tracer["span"]>[0]
 
@@ -122,7 +153,7 @@ export class RunSpan implements Tracer.Span {
   readonly attributes = new Map<string, unknown>()
   status: Tracer.SpanStatus
   statusCode = StatusUnset
-  private failure: { type: string; message: string } | undefined
+  private failure: string | undefined
 
   constructor(
     private readonly inner: Tracer.Span,
@@ -179,14 +210,11 @@ export class RunSpan implements Tracer.Span {
     Object.assign(this.inner, { name: this.name })
   }
 
-  /** Marks the span failed although its Effect may succeed (a 5xx answer). */
-  setError(message: string): void {
+  /** Marks the span failed although its Effect may succeed (a 5xx answer). type is a word from the code. */
+  setError(type: string): void {
     this.statusCode = StatusError
-    if (message !== "") this.failure ??= { type: "Error", message }
-  }
-
-  recordException(type: string, message: string): void {
-    this.failure = { type, message }
+    this.failure = type
+    this.attribute("error.type", type)
   }
 
   end(endTime: bigint, exit: Exit.Exit<unknown, unknown>): void {
@@ -200,13 +228,22 @@ export class RunSpan implements Tracer.Span {
   }
 
   private exported(exit: Exit.Exit<unknown, unknown>, failed: boolean): Exit.Exit<unknown, unknown> {
-    if (this.failure !== undefined) return Exit.fail(redactedError(this.failure.type, this.failure.message))
-    if (exit._tag === "Failure" && failed) return Exit.failCause(redactedCause(exit.cause))
-    return this.statusCode === StatusError ? Exit.fail(redactedError("Error", "")) : exit
+    if (this.failure !== undefined) return Exit.fail(redactedError(this.failure, this.failure))
+    return exit._tag === "Failure" && failed ? Exit.failCause(redactedCause(exit.cause)) : exit
   }
 }
 
 const nativeTracer = Tracer.make({ span: (options) => new Tracer.NativeSpan(options) })
+
+/** The spans Effect's SQL client makes for every statement and transaction. They hold the SQL. */
+const SQL_CLIENT_SPAN = /^(?:sqlite|sql\..+|(?:BEGIN|COMMIT|ROLLBACK|SAVEPOINT|RELEASE)\b.*)$/
+
+/** A span that is not exported, and whose children have its parent as theirs. */
+const passThrough = (options: SpanOptions): Tracer.Span =>
+  new Tracer.NativeSpan({
+    ...options,
+    annotations: Context.add(options.annotations, Tracer.DisablePropagation, true)
+  })
 
 /** `inner` with every span sampled and redacted; `onEnd` receives each exported span. */
 export const makeTracer = (
@@ -216,10 +253,21 @@ export const makeTracer = (
 ): Tracer.Tracer =>
   Tracer.make({
     span: (options) =>
-      new RunSpan(
-        inner.span({ ...options, name: exportedText(options.name, MAX_EVENT_NAME), sampled: true }),
-        options,
-        cfg,
-        onEnd
-      )
+      SQL_CLIENT_SPAN.test(options.name)
+        ? passThrough(options)
+        : new RunSpan(
+            inner.span({ ...options, name: exportedText(options.name, MAX_EVENT_NAME), sampled: true }),
+            options,
+            cfg,
+            onEnd
+          )
+  })
+
+/** Names the request's span by the route it reached, once that is known. */
+export const nameRoute = (method: string, route: string): Effect.Effect<void> =>
+  Effect.map(Effect.option(Effect.currentSpan), (current) => {
+    const span = Option.getOrUndefined(current)
+    if (!(span instanceof RunSpan)) return
+    span.setName(`${method} ${route}`)
+    span.attribute("http.route", route)
   })

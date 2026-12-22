@@ -77,12 +77,12 @@ const clientView = (c: Connect.Client, open: boolean) => ({
   Open: open
 })
 
-export const connectPage = Effect.fn("web.connectPage")(function* (u: UI, r: Req, w: Res) {
+export const connectPage = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   yield* u.render(r, w, "connect", yield* connectData(u, r, "", ""))
 })
 
-/** connectKey creates a key with a preset's scopes, and shows the page with it filled in. */
-export const connectKey = Effect.fn("web.connectKey")(function* (u: UI, r: Req, w: Res) {
+/** Creates a key with a preset's scopes, and shows the page with it filled in. */
+export const connectKey = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   const id = r.postFormValue("preset")
   const preset = CONNECT_PRESETS.find((p) => p.ID === id)
   if (preset === undefined) {
@@ -102,7 +102,7 @@ export const connectKey = Effect.fn("web.connectKey")(function* (u: UI, r: Req, 
   yield* u.render(r, w, "connect", yield* connectData(u, r, secret, failure), "connect-body")
 })
 
-const connectData = Effect.fn("web.connectData")(function* (u: UI, r: Req, secret: string, failure: string) {
+const connectData = Effect.fnUntraced(function* (u: UI, r: Req, secret: string, failure: string) {
   const { bases, chosen: chosenBase } = yield* connectBases(u, r)
   const models = yield* connectModels(u)
   let target: Connect.Target = { baseURL: chosenBase, key: secret }
@@ -145,7 +145,7 @@ const connectData = Effect.fn("web.connectData")(function* (u: UI, r: Req, secre
  * Every address an app could use, and the one to start with: the address this page is open at,
  * when it is one of them.
  */
-export const connectBases = Effect.fn("web.connectBases")(function* (u: UI, r: Req) {
+export const connectBases = Effect.fnUntraced(function* (u: UI, r: Req) {
   const listen = u.d.listenAddr?.() ?? ""
   let origin = ""
   let edge = false
@@ -181,7 +181,7 @@ const pageBaseURL = (r: Req): string => {
 }
 
 /** The installed chat models, the default first, each with the context it runs with here. */
-export const connectModels = Effect.fn("web.connectModels")(function* (u: UI) {
+export const connectModels = Effect.fnUntraced(function* (u: UI) {
   const out: Array<ConnectModel> = []
   const got = yield* Effect.result(chatModels(u))
   if (got._tag === "Failure") return out

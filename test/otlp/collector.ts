@@ -29,6 +29,7 @@ const messages = (f: Fields, n: number) => (f.get(n) ?? []).map((v) => parse(v a
 const text = (f: Fields, n: number) => new TextDecoder().decode((f.get(n)?.[0] as Uint8Array | undefined) ?? undefined)
 const hex = (f: Fields, n: number) => Buffer.from((f.get(n)?.[0] as Uint8Array | undefined) ?? []).toString("hex")
 const int = (f: Fields, n: number) => Number(f.get(n)?.[0] ?? 0n)
+const nanos = (f: Fields, n: number) => Buffer.from(f.get(n)?.[0] as Uint8Array).readBigUInt64LE()
 
 const value = (v: Fields): unknown => {
   if (v.has(1)) return text(v, 1)
@@ -53,6 +54,8 @@ export const decodeSpans = (body: Uint8Array) =>
       parentSpanId: hex(s, 4),
       name: text(s, 5),
       kind: int(s, 6),
+      start: nanos(s, 7),
+      end: nanos(s, 8),
       attributes: attributes(s, 9),
       events: messages(s, 11).map((e) => ({ name: text(e, 2), attributes: attributes(e, 3) })),
       status: { code: int(status, 3), message: text(status, 2) }

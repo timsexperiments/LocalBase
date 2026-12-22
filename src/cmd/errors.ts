@@ -12,7 +12,6 @@ export class CommandError extends Data.TaggedError("CommandError")<{ readonly ms
   }
 }
 
-/** A CommandError with these words. */
 export const commandError = (msg: string): CommandError => new CommandError({ msg })
 
 /** Runs a synchronous filesystem call on `path`. */

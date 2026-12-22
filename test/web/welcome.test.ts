@@ -35,7 +35,7 @@ const request = (url = "/") => new Req({ method: "GET", url, host: "127.0.0.1:22
 
 const sameSite = (h: Headers) => h.set("Sec-Fetch-Site", "same-origin")
 
-/** shellUI: a scratch store, the built-in catalog, an idle LLM view and a memory controller, answering call. */
+/** A scratch store, the built-in catalog, an idle LLM view and a memory controller, answering call. */
 const shellUI = async (call: APICall): Promise<WebUI> => {
   const dir = tempDir()
   return makeUI({

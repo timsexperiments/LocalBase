@@ -41,7 +41,7 @@ const noSpace = (need: number, usable: number) =>
   })
 
 /** The space available to an unprivileged user at the deepest existing ancestor of dir. */
-export const freeBytes = Effect.fn("acquire.freeBytes")(function* (dir: string) {
+export const freeBytes = Effect.fnUntraced(function* (dir: string) {
   let d = dir
   while (!fs.existsSync(d) && dirname(d) !== d) d = dirname(d)
   const st = yield* Effect.try({ try: () => fs.statfsSync(d), catch: (e) => FileSystemError.from(d, e) })
@@ -60,7 +60,7 @@ const size = (path: string): number | undefined => {
  * Refuses a plan whose files do not fit, by what the source says their sizes are and what is
  * already staged. A size is a claim, so a running download looks again as it goes.
  */
-export const checkSpace = Effect.fn("acquire.checkSpace")(function* (rootDir: string, p: Plan) {
+export const checkSpace = Effect.fnUntraced(function* (rootDir: string, p: Plan) {
   const free = yield* Effect.result((p.available ?? freeBytes)(join(rootDir, "models")))
   if (free._tag === "Failure") return // no way to tell here; a running download looks again
   const staging = stagingDir(rootDir, p)
@@ -130,7 +130,7 @@ export const budgetFor = (p: Plan, dir: string, expected: number): Budget => {
 }
 
 /** Discards what a plan has downloaded; a directory that can't be removed is a FileSystemError. */
-export const removeStaging = Effect.fn("acquire.removeStaging")(function* (rootDir: string, p: Plan) {
+export const removeStaging = Effect.fnUntraced(function* (rootDir: string, p: Plan) {
   const dir = stagingDir(rootDir, p)
   yield* Effect.try({
     try: () => fs.rmSync(dir, { recursive: true, force: true }),
@@ -150,7 +150,7 @@ const mtimeMs = (path: string): number | undefined => {
  * Removes downloads nothing has touched for a while, except keep. A failed download is kept so it
  * can resume, but not for ever.
  */
-export const pruneStaging = Effect.fn("acquire.pruneStaging")(function* (rootDir: string, keep: string) {
+export const pruneStaging = Effect.fnUntraced(function* (rootDir: string, keep: string) {
   yield* Effect.sync(() => {
     const base = join(rootDir, "models", ".staging")
     let entries: Array<fs.Dirent>

@@ -16,7 +16,7 @@ const usageReply = `{"object":"localbase.usage","scope":"self","range":{"from":"
    "latencyMs":{"p50":1,"p95":1,"p99":1,"approximate":true},"queueWaitMsAvg":0}],
  "series":[]}`
 
-/** fakeUsageAPI answers /_localbase/usage and records what the page asked. */
+/** Answers /_localbase/usage and records what the page asked. */
 class FakeUsageAPI {
   reads: Array<string> = []
   sent: Array<Record<string, unknown>> = []

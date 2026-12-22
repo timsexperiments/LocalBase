@@ -59,7 +59,7 @@ export interface Annotation {
   readonly recipe?: Recipe
 }
 
-/** An annotation as json.Marshal writes it (omitempty fields left out). */
+/** Leaves out empty fields. */
 export const annotationJson = (a: Annotation): Record<string, unknown> => {
   const out: Record<string, unknown> = { repo: a.repo, revision: a.revision }
   if (a.file !== "") out["file"] = a.file
@@ -72,7 +72,6 @@ export const annotationJson = (a: Annotation): Record<string, unknown> => {
   return out
 }
 
-/** The catalog capability ids. */
 export const CAPABILITY_IDS: ReadonlyArray<string> = [
   "text-generation",
   "tool-calling",
@@ -96,7 +95,6 @@ export const CAPABILITY_IDS: ReadonlyArray<string> = [
   "mixture-of-experts"
 ]
 
-/** Each capability's name. */
 export const CAPABILITY_LABELS: { readonly [id: string]: string } = {
   "text-generation": "Text generation",
   "tool-calling": "Tool calling",

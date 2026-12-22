@@ -42,7 +42,6 @@ import {
 /** A JSON object whose key order is its insertion order. */
 export type JsonObject = Record<string, unknown>
 
-/** A JSON object (not an array or null). */
 export const isJsonObject = (v: unknown): v is JsonObject => typeof v === "object" && v !== null && !Array.isArray(v)
 
 /** A generated user catalog entry; its JSON is {@link entryJson}. */
@@ -60,7 +59,6 @@ export interface Entry {
   contextLength: number | undefined
 }
 
-/** An entry as the API shows it. */
 export const entryJson = (e: Entry): Record<string, unknown> => ({
   spec: e.spec,
   modelId: e.modelId,
@@ -79,7 +77,6 @@ const storageGB = (bytes: number): number => Math.max(0.01, Math.round((bytes / 
 
 const strOrNull = (s: string): string | null => (s === "" ? null : s)
 
-/** The artifact as it is written to JSON. */
 const artifactJson = (a: Artifact): JsonObject => {
   const out = specJson({ ...EMPTY_FIELDS, artifacts: [a] })["artifacts"]
   const first: unknown = Array.isArray(out) ? out[0] : undefined
@@ -355,8 +352,8 @@ const imageQuant = (p: string, stem: string): string => {
 }
 
 /**
- * VPrediction: why a single-file checkpoint needs --prediction v ("" for an ordinary epsilon
- * model). Names and tags win over the scheduler config.
+ * Why a single-file checkpoint needs --prediction v ("" for an ordinary epsilon model). Names and tags win
+ * over the scheduler config.
  */
 export const vPrediction = (info: ModelInfo, stem: string): string => {
   if (V_PRED_RE.test(info.id) || V_PRED_RE.test(stem)) return "the name marks a v-prediction checkpoint"

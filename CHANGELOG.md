@@ -28,6 +28,7 @@ See the [versioning policy](docs/versioning.md) for what is stable before 1.0.
 - **Backup and restore** of settings, keys and voices. See [backup](docs/backup.md).
 - **Signed upgrades:** `local-base upgrade` verifies a signed release and keeps the previous executable for `upgrade rollback`. See [upgrades](docs/upgrade.md).
 - **OpenTelemetry metrics** beside traces and logs, and Prometheus metrics at `GET /metrics`.
+- **One readable trace for each request,** from the queue and model load to the tokens, with no file names, paths or addresses in it. See [telemetry](docs/operations.md#telemetry).
 - **Host and admission API:** `GET /_localbase/host` and `GET /_localbase/models/{id}/admission`. See [host and admission API](docs/host-api.md).
 - **CrispASR speech** on macOS and Windows, with `local-base speech marking on|off`. See [speech marking](docs/speech-marking.md).
 - **Failed installs say why.** See [install failures](docs/install-failures.md).
@@ -45,12 +46,15 @@ For API clients:
 - A chat request with an empty `messages` list is refused.
 - A chat request that names a web address for an image or other media is refused with `remote_media_not_allowed`. Send a `data:` URL.
 - A model that can never fit answers 422 `model_too_large`, without `Retry-After`.
+- Field names in admin requests, and in imported model and backend definitions, must match exactly, including case.
+- A definition or policy file with anything after its JSON is refused.
 
 For everyone:
 
 - **`LOCALBASE_HOST`, `LOCALBASE_PORT` and `configure --host` and `--port` set the gateway's address.** They used to set the chat runtime's, which is now `LOCALBASE_LLM_HOST`, `LOCALBASE_LLM_PORT`, `configure --llm-host` and `--llm-port`. **Remove `LOCALBASE_HOST=0.0.0.0` from your environment unless you want other computers to reach the gateway.**
 - In a `config apply` file, the chat runtime's address is `runtime.llmHost` and `runtime.llmPort`. In a `configure --config` file it is `llmHost` and `llmPort`, and the gateway's is `gatewayHost` and `gatewayPort`. The old names are refused.
 - In `--json` output, `configuration.host` and `port` are the gateway's, and `llmHost` and `llmPort` the chat runtime's.
+- `models list` includes imported models and says where each model came from. In `--json` output each one is an object with `id`, `kind`, `source` and `complete`, not a string.
 - An environment variable that isn't valid stops the command with an error that names it. Some were ignored before. See [environment variables](docs/configuration.md#environment-variables).
 - The database and the data directory are private to your account.
 - The smallest context size is 2,048 tokens.

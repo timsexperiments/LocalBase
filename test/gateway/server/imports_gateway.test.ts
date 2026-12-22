@@ -15,7 +15,7 @@ afterEach(() => {
   else process.env["HF_ENDPOINT"] = HF
 })
 
-/** importAPIGateway: the library, no model configured, and a models:manage key. */
+/** The library, no model configured, and a models:manage key. */
 const importAPIGateway = async () => {
   const g = await newGateway({ fake: true, withLibrary: true })
   return { g, key: await g.key("models:manage") }

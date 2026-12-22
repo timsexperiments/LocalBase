@@ -77,7 +77,7 @@ export const normalizeTranscriptionJSON = (d: Obj, format: string): Obj => {
 }
 
 /** POST /v1/audio/transcriptions and /v1/audio/translations. */
-export const transcription = Effect.fn("infer.transcription")((h: Handler) =>
+export const transcription = (h: Handler) =>
   leased((scope) =>
     Effect.gen(function* () {
       const started = Date.now()
@@ -159,7 +159,7 @@ export const transcription = Effect.fn("infer.transcription")((h: Handler) =>
         slots: 1,
         waiting: 0
       })
-      yield* t.begin(request.method)
+      yield* t.begin(lease.baseUrl)
       yield* Scope.addFinalizer(scope, t.finish("cancelled", 499, "request_aborted"))
 
       // whisper-server has one /inference endpoint, and translation is a flag.
@@ -235,4 +235,3 @@ export const transcription = Effect.fn("infer.transcription")((h: Handler) =>
       return answer
     })
   )
-)

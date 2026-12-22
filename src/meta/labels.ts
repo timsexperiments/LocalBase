@@ -70,10 +70,10 @@ export const capabilityLabel = (id: string): string => CAPABILITY_LABELS[id] ?? 
 
 const GIB = 2 ** 30
 
-/** FormatGB: bytes as GB with one decimal. */
+/** Bytes as GB with one decimal. */
 export const formatGB = (b: number): string => `${fixed1(b / GIB)} GB`
 
-/** FormatFileSize scales small files so they do not show as 0.0 GB. */
+/** Scales small files so they do not show as 0.0 GB. */
 export const formatFileSize = (b: number | null | undefined): string => {
   if (b === null || b === undefined) return "Unknown size"
   if (b < 1 << 20) return `${Math.max(1, goRound(b / 1024))} KB`
@@ -81,10 +81,10 @@ export const formatFileSize = (b: number | null | undefined): string => {
   return formatGB(b)
 }
 
-/** math.Round: half away from zero. */
+/** Half away from zero. */
 const goRound = (x: number): number => Math.sign(x) * Math.round(Math.abs(x))
 
-/** Thousands formats n with comma separators, as toLocaleString("en-US"). */
+/** Formats n with comma separators, as toLocaleString("en-US"). */
 export const thousands = (n: number): string => {
   const s = String(Math.abs(Math.trunc(n)))
   const grouped = s.replace(/\B(?=(\d{3})+(?!\d))/g, ",")
@@ -93,7 +93,7 @@ export const thousands = (n: number): string => {
 
 export const formatTokens = (n: number): string => thousands(n) + " tokens"
 
-/** DescribeLaunchShape puts a launch-shape key in words; unknown keys are returned unchanged. */
+/** Puts a launch-shape key in words; unknown keys are returned unchanged. */
 export const describeLaunchShape = (shape: string): string => {
   if (shape === "default") return "standard settings"
   if (shape.startsWith("backend=")) return "the " + shape.slice("backend=".length) + " backend"
@@ -122,7 +122,7 @@ const atoi = (s: string): number | undefined => {
 
 const round1 = (v: number): string => String(goRound(v * 10) / 10)
 
-/** DescribeFit is the fit with the memory left over, or how far short it falls. */
+/** The fit with the memory left over, or how far short it falls. */
 export const describeFit = (verdict: string, systemGb: number, headroom: number): string => {
   const spare = headroom < 0 ? round1(-headroom) + " GB short" : round1(headroom) + " GB to spare"
   return `${label(FIT_LABELS, verdict)}, ${spare} of ${round1(systemGb)} GB`
@@ -130,7 +130,7 @@ export const describeFit = (verdict: string, systemGb: number, headroom: number)
 
 const SENTENCE_END = /[.!?]$/
 
-/** DescribeMismatch explains disagreeing capability sources. */
+/** Explains disagreeing capability sources. */
 export const describeMismatch = (m: Mismatch): string => {
   const facts = [m.declared ? "the catalog lists it" : "the catalog doesn't list it"]
   if (m.detected !== undefined) {
@@ -167,7 +167,7 @@ export const describeMismatch = (m: Mismatch): string => {
   return `${lbl}: ${joined}. Treated as ${m.effective ? "available" : "unavailable"}, going by ${decider}.`
 }
 
-/** DetailLines are the lines `models show` prints. */
+/** The lines `models show` prints. */
 export const detailLines = (
   m: Model,
   installed: boolean,
@@ -246,7 +246,7 @@ const describeFeedShape = (shape: string): string => {
   return d !== shape ? d : shape.split(";").join(", ")
 }
 
-/** FeedAnnotationLines: the "From the catalog feed" section of models show. */
+/** The "From the catalog feed" section of models show. */
 export const feedAnnotationLines = (a: AnnotationSummary): Array<string> => {
   const status = a.status !== null ? label(FEED_STATUS_LABELS, a.status) : "Not qualified or verified"
   const file = a.file !== null ? " · " + a.file : ""
@@ -282,11 +282,10 @@ export { MEASUREMENT_HARDWARE }
 /** Names the computed minimum (minVramGb in JSON): a planning figure at one launch shape, never "VRAM needed". */
 export const PLANNING_MINIMUM_LABEL = "Planning minimum"
 
-/** Explains the planning minimum. */
 export const PLANNING_MINIMUM_NOTE =
   "LocalBase's planning minimum is the estimated or measured accelerator demand at the stated launch settings plus a margin of 512 MiB or 10%, whichever is larger. It is not a hardware requirement, and other settings or machines need different amounts."
 
-/** DescribeMemoryBasis says how a reference figure was obtained, such as "measured on Apple M-series 64 GiB, macOS 26". */
+/** Says how a reference figure was obtained, such as "measured on Apple M-series 64 GiB, macOS 26". */
 export const describeMemoryBasis = (source: string, hardware: string): string => {
   if (source === "estimate") return "formula estimate, not measured"
   if (source === "observed") return "peak recorded on this machine"

@@ -777,5 +777,5 @@ describe("voices", () => {
   })
 })
 
-// Keeps the Controller type in use for the fixture's memory slice.
+// Keeps the Controller type in use for the fixture's memory service.
 export type MemorySlice = Pick<Controller, "topology">

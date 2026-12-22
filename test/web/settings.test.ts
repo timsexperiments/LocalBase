@@ -5,7 +5,7 @@ import { Effect } from "effect"
 import * as Auth from "../../src/auth/auth.ts"
 import { type APICall, answer, bodyJSON, connectUI, get, person, plainUI, post } from "./harness.ts"
 
-/** fakeTokenAPI answers /_localbase/hf-token like the gateway and records what the page sent. */
+/** Answers /_localbase/hf-token like the gateway and records what the page sent. */
 class FakeTokenAPI {
   source = ""
   sent: Array<Record<string, unknown>> = []

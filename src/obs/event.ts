@@ -166,11 +166,20 @@ export const boundedText = (input: string, max: number): string => {
 }
 
 const homeDirRe = /(\/Users|\/home|\b[A-Za-z]:\\Users)([/\\])[^/\\\t\n\f\r "':]+/g
+const PATH_START =
+  "(?:~[\\\\/]|/(?:Users|home|root|Volumes|private|var|tmp|mnt|media|srv|opt|data|run)/|\\b[A-Za-z]:[\\\\/](?!/))"
+const quotedPathRe = new RegExp(`(["'\`])${PATH_START}[^"'\`\\n]*\\1`, "g")
+/** Goes on past a space only when a separator follows, so the words after a path are kept. */
+const barePathRe = new RegExp(`(?<![\\w.:/\\\\-])${PATH_START}(?:[^\\s"'\`()<>,;]| (?=[^\\s"'\`/\\\\]+[/\\\\]))*`, "g")
 const addressRe = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/g
 
 /** Text for anything that leaves this computer: no home directory and no email address. */
 export const withoutIdentity = (s: string): string =>
   s.replace(homeDirRe, "$1$2<someone>").replace(addressRe, "<address>")
+
+/** {@link withoutIdentity} for text sent with nobody reading it first: no file's name or path either. */
+export const withoutPaths = (s: string): string =>
+  s.replace(quotedPathRe, "$1<path>$1").replace(barePathRe, "<path>").replace(addressRe, "<address>")
 
 /** Removes what {@link boundedText} removes before it looks for anything to redact. */
 export const stripAnsi = (s: string): string => s.replace(ansiRe, "")

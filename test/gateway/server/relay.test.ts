@@ -36,7 +36,7 @@ const post = async (g: Gateway, path: string, body: string): Promise<Answer> => 
   return { status: res.status, retry: res.headers.get("retry-after"), body: text, error }
 }
 
-/** streamChat: a streamed chat, read to its end within 30 s. */
+/** A streamed chat, read to its end within 30 s. */
 const streamChat = async (g: Gateway, content: string) => {
   const res = await g.fetch("/v1/chat/completions", {
     method: "POST",
@@ -158,14 +158,14 @@ test("a busy speech backend is waited out for a bounded time", async () => {
   expect([ok.status, ok.body.length > 0]).toEqual([200, true])
 })
 
-test("disconnect before upstream headers closes the backend and inference spans", async () => {
+test("disconnect before upstream headers ends the inference span as cancelled, not failed", async () => {
   process.env["FAKE_DELAY_MS"] = "10000"
   const ended: RunSpan[] = []
   const tracing = makeTracer({ sampler: "parentbased_always_on", sampleRatio: 1 }, (s) => ended.push(s))
   let waiting = false
   const tracer = Tracer.make({
     span(options) {
-      if (options.name === "localbase.backend.inference") waiting = true
+      if (options.kind === "client") waiting = true
       return tracing.span(options)
     }
   })
@@ -187,8 +187,7 @@ test("disconnect before upstream headers closes the backend and inference spans"
   }
   expect(await waitFor(3000, () => ended.some((s) => s.kind === "server"))).toBe(true)
   expect(g.llm.snapshot().active).toBe(0)
-  expect(ended.map((s) => s.name).filter((name) => name.startsWith("localbase."))).toEqual([
-    "localbase.backend.inference",
-    "localbase.inference"
-  ])
+  const inference = ended.filter((s) => s.kind === "client")
+  expect(inference.map((s) => s.attributes.get("localbase.outcome"))).toEqual(["cancelled"])
+  expect(inference.some((s) => s.attributes.has("error.type"))).toBe(false)
 }, 15_000)

@@ -1585,7 +1585,7 @@
     {
       "name": "emptyid",
       "doc": "# Secrets and process overrides are omitted and preserved on apply.\nversion = 1\n\n[gateway]\nhost = \"127.0.0.1\"\nport = 2273\n\n[runtime]\nllmHost = \"127.0.0.1\"\nllmPort = 18000\nctxSize = 131072\nctxMode = \"auto\"\nparallel = \"auto\"\nsttHost = \"127.0.0.1\"\nsttPort = 18080\n\n[models]\nallowExperimental = false\nselectedLlmModels = [\"qwen3.5-4b-q4_k_m\"]\nselectedSttModels = [\"whisper-base-q8_0\"]\nselectedTtsModels = [\"\"]\nselectedImageModels = [\"dreamshaper-8-lcm\"]\nselectedVideoModels = []\nactiveLlmModel = \"qwen3.5-4b-q4_k_m\"\nactiveSttModel = \"whisper-base-q8_0\"\nactiveTtsModel = \"\"\nactiveImageModel = \"dreamshaper-8-lcm\"\nactiveVideoModel = \"\"\n\n[memory]\n\n[memory.systemReserve]\npercent = 15\nminimumGb = 8\n\n[memory.acceleratorReserve]\npercent = 10\nminimumGb = 2\n",
-      "error": "models.selectedTtsModels.0: Too small: expected string to have >=1 characters; models.selectedTtsModels.0: Too small: expected string to have >=1 characters; models.selectedTtsModels.0: must name a catalog tts model with compatible modalities"
+      "error": "models.selectedTtsModels.0: Too small: expected string to have >=1 characters; models.selectedTtsModels.0: must name a catalog tts model with compatible modalities"
     },
     {
       "name": "listtype",

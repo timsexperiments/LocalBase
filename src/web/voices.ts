@@ -23,7 +23,6 @@ export interface VoiceView {
   readonly CreatedAt: string
 }
 
-/** The voice list. */
 export interface VoiceList {
   readonly Data: ReadonlyArray<VoiceView> | undefined
   readonly CanManage: boolean
@@ -69,7 +68,7 @@ const decodeVoiceList = (body: Uint8Array): VoiceList | undefined => {
   }
 }
 
-export const voiceData = Effect.fn("web.voiceData")(function* (u: UI, r: Req, extra: Data | undefined) {
+export const voiceData = Effect.fnUntraced(function* (u: UI, r: Req, extra: Data | undefined) {
   const data: Data = {}
   const res = yield* u.call(r, "GET", "/_localbase/voices", "", undefined)
   let list = EMPTY_LIST
@@ -91,7 +90,7 @@ const voicesFragment = (u: UI, r: Req, w: Res, extra: Data) => {
   return Effect.flatMap(voiceData(u, r, extra), (data) => u.render(r, w, "voices", data, "voice-list"))
 }
 
-export const voiceCreate = Effect.fn("web.voiceCreate")(function* (u: UI, r: Req, w: Res) {
+export const voiceCreate = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   const body = yield* r.body(r.bodyLimit)
   if (body === undefined) {
     return yield* voicesFragment(u, r, w, { Notice: "The recording is too large.", Failed: true })
@@ -122,7 +121,7 @@ export const voiceCreate = Effect.fn("web.voiceCreate")(function* (u: UI, r: Req
   yield* voicesFragment(u, r, w, { Notice: "Added " + v.Name + "." })
 })
 
-export const voiceRename = Effect.fn("web.voiceRename")(function* (u: UI, r: Req, w: Res) {
+export const voiceRename = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   const body = encodeJSON({ name: r.postFormValue("name") })
   const res = yield* u.call(
     r,
@@ -136,15 +135,15 @@ export const voiceRename = Effect.fn("web.voiceRename")(function* (u: UI, r: Req
   yield* voicesFragment(u, r, w, { Notice: "Renamed." })
 })
 
-export const voiceDelete = Effect.fn("web.voiceDelete")(function* (u: UI, r: Req, w: Res) {
+export const voiceDelete = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   const res = yield* u.call(r, "DELETE", "/_localbase/voices/" + encodeURIComponent(r.pathValue("id")), "", undefined)
   const msg = apiErrorMessage(res)
   if (msg !== "") return yield* voicesFragment(u, r, w, { Notice: msg, Failed: true })
   yield* voicesFragment(u, r, w, { Notice: "Deleted the voice and its recording." })
 })
 
-/** voiceAudio replays a stored reference (managers only, as the API rules). */
-export const voiceAudio = Effect.fn("web.voiceAudio")(function* (u: UI, r: Req, w: Res) {
+/** Replays a stored reference (managers only, as the API rules). */
+export const voiceAudio = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   const res = yield* u.call(
     r,
     "GET",

@@ -9,7 +9,7 @@ import { HttpClientError } from "effect/http"
 import { OtlpExporter, OtlpMetrics, OtlpResource, OtlpSerialization, OtlpTracer } from "effect/observability"
 import * as localhttp from "../localhttp/localhttp.ts"
 import { type Handler, LevelWarn, LOCAL_ONLY } from "../obs/handler.ts"
-import { withoutIdentity } from "../obs/event.ts"
+import { withoutPaths } from "../obs/event.ts"
 import type { OtelConfig } from "../obs/otelresolve.ts"
 import { isObject } from "../shared/guards.ts"
 import { Version } from "../version/version.ts"
@@ -59,7 +59,15 @@ const failureLogger = (handler: Handler) =>
 
 const SEVERITY_NUMBERS: Record<string, number> = { debug: 5, info: 9, warn: 13, error: 17 }
 
-const exportedValue = (v: unknown): unknown => (typeof v === "string" ? withoutIdentity(v) : v)
+const exportedValue = (v: unknown): unknown => (typeof v === "string" ? withoutPaths(v) : v)
+
+/** What the local log says about a person, a sign-in or a file here. */
+const KEPT_LOCAL = new Set(["session_id", "link_id", "auth_principal_name", "root", "path", "file"])
+
+const exportedAttributes = (event: Readonly<Record<string, unknown>>): Record<string, unknown> =>
+  Object.fromEntries(
+    Object.entries(isObject(event["attributes"]) ? event["attributes"] : {}).filter(([key]) => !KEPT_LOCAL.has(key))
+  )
 
 /** The OTLP log record for a written event, which already holds no credential or content. */
 const logRecord = (event: Readonly<Record<string, unknown>>) => {
@@ -80,7 +88,7 @@ const logRecord = (event: Readonly<Record<string, unknown>>) => {
     "error.type": error["type"],
     "error.message": error["message"],
     "error.code": error["code"],
-    ...(isObject(event["attributes"]) ? event["attributes"] : {})
+    ...exportedAttributes(event)
   }
   const severity = String(event["severity"])
   const trace = isObject(event["trace"]) ? event["trace"] : undefined
@@ -90,7 +98,7 @@ const logRecord = (event: Readonly<Record<string, unknown>>) => {
     observedTimeUnixNano: time,
     severityNumber: SEVERITY_NUMBERS[severity],
     severityText: severity.toUpperCase(),
-    body: { stringValue: withoutIdentity(String(event["message"])) },
+    body: { stringValue: withoutPaths(String(event["message"])) },
     attributes: OtlpResource.entriesToAttributes(
       Object.entries(attributes).flatMap(([k, v]) => (v === undefined ? [] : [[k, exportedValue(v)]]))
     ),
@@ -120,7 +128,7 @@ const logExporter = Effect.fnUntraced(function* (url: string, headers: Record<st
  * Starts exporting what the configuration enables, until the scope closes: the returned tracer's
  * spans, the handler's events and Effect's metrics. Undefined when nothing is enabled.
  */
-export const startWith = Effect.fn("otlp.start")(function* (
+export const startWith = Effect.fnUntraced(function* (
   cfg: OtelConfig & { readonly metricsEndpoint?: string },
   handler: Handler
 ) {

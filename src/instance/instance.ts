@@ -26,7 +26,6 @@ export const DEFAULT_TIMEOUT_MS = 10_000
 /** The most of an answer a call reads: localhttp's, the one bound on what is read from a local gateway. */
 export const MAX_ANSWER = localhttp.MAX_ANSWER
 
-/** An answer larger than {@link MAX_ANSWER}. */
 export class AnswerTooLargeError extends Data.TaggedError("AnswerTooLargeError")<{}> {
   override get message() {
     return "instance: the gateway's answer is larger than the most a call reads"
@@ -79,7 +78,6 @@ const READING = "instance: reading the gateway's answer: "
 
 const local = localhttp.makeFetch(0)
 
-/** A client of one proven gateway. */
 export class Client {
   constructor(
     /** Scheme, host and port, with no trailing slash. */

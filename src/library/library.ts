@@ -11,8 +11,8 @@ import {
   fetchPinned,
   importedDir,
   type Plan,
-  type Progress,
   pruneStaging,
+  type ReportProgress,
   type Result as Imported
 } from "../acquire/acquire.ts"
 import {
@@ -36,7 +36,7 @@ import { MODE_MANUAL, type Recommendation, recommend, resolve } from "../backend
 import type { Catalog } from "../catalog/catalog.ts"
 import { ChangeLog } from "../shared/changeLog.ts"
 import type { Spec } from "../catalog/spec.ts"
-import { inspectVariantSync, type Inspection } from "../models/inspect.ts"
+import { complete, inspectVariantSync, type Inspection } from "../models/inspect.ts"
 import { fromSpec } from "../models/fromSpec.ts"
 import {
   decodeModel,
@@ -63,15 +63,15 @@ import type { Store } from "../store/handle.ts"
 import { quoted } from "../termsafe/termsafe.ts"
 import { Jobs } from "./jobs.ts"
 import { errorText } from "../shared/errors.ts"
+import { compareBytes } from "../shared/order.ts"
 
-/** ErrNotFound: an unknown model id. */
+/** An unknown model id. */
 export class NotFoundError extends Data.TaggedError("NotFoundError")<{}> {
   override get message(): string {
     return "model not found"
   }
 }
 
-/** A refused request. */
 export class LibraryError extends Data.TaggedError("LibraryError")<{ readonly message: string }> {}
 
 /** A model with where its files live. spec is undefined for imports. */
@@ -82,12 +82,31 @@ export interface Entry {
   readonly spec: Spec | undefined
 }
 
+const importedEntry = (rootDir: string, definitionText: string): Entry | undefined => {
+  const d = decodeModel(definitionText)
+  if ("error" in d) return undefined
+  return { model: d.model, dir: importedDir(rootDir, d.model.id), imported: true, spec: undefined }
+}
+
+/** A root's imported models, by id; a definition that doesn't decode is left out. */
+export const importedEntries = (rootDir: string, store: Store) =>
+  Effect.map(store.importedModels(), (rows) =>
+    rows.flatMap((r) => importedEntry(rootDir, r.definition) ?? []).sort((a, b) => compareBytes(a.model.id, b.model.id))
+  )
+
+/** The state of each variant's files. */
+export const inspectEntry = (e: Entry): Map<string, Inspection> =>
+  new Map(e.model.variants.map((v) => [v.id, inspectVariantSync(v, e.dir)]))
+
+/** Whether one of the model's variants has all its files. */
+export const hasFiles = (e: Entry): boolean => [...inspectEntry(e).values()].some(complete)
+
 const runsOnThisPlatform = (d: Definition): boolean =>
   d.platforms.some((p) => (p.os === goos() || p.os === "*") && (p.arch === goArch() || p.arch === "*"))
 
 const cpuOnly = (d: Definition): boolean => d.platforms.every((p) => p.accelerator === "cpu")
 
-/** InstallState reports a backend's install state from the managed runtime layout (and a custom backend's own executable). */
+/** Reports a backend's install state from the managed runtime layout (and a custom backend's own executable). */
 export const installState =
   (runtimesDir: string) =>
   (d: Definition): string => {
@@ -102,7 +121,7 @@ export const installState =
     return MISSING
   }
 
-/** Packaged reports a managed package for a built-in backend on this platform. */
+/** Reports a managed package for a built-in backend on this platform. */
 export const packaged = (d: Definition): boolean =>
   d.runtime !== undefined &&
   runsOnThisPlatform(d) &&
@@ -170,25 +189,11 @@ export class Library {
     return { model: fromSpec(s), dir: this.root.modelsDir(s.kind), imported: false, spec: s }
   }
 
-  private importedEntry(definitionText: string): Entry | undefined {
-    const d = decodeModel(definitionText)
-    if ("error" in d) return undefined
-    return { model: d.model, dir: importedDir(this.root.dir, d.model.id), imported: true, spec: undefined }
-  }
-
-  /** The imported models, by id; a definition that doesn't decode is left out. */
   imported() {
-    return Effect.map(this.store.importedModels(), (rows) =>
-      rows
-        .flatMap((r) => {
-          const e = this.importedEntry(r.definition)
-          return e === undefined ? [] : [e]
-        })
-        .sort((a, b) => (a.model.id < b.model.id ? -1 : a.model.id > b.model.id ? 1 : 0))
-    )
+    return importedEntries(this.root.dir, this.store)
   }
 
-  /** Entries lists catalog models, then imports. */
+  /** Lists catalog models, then imports. */
   entries() {
     // Refreshed each time the effect runs, not when it is built.
     return Effect.suspend(() => {
@@ -201,11 +206,10 @@ export class Library {
   /** One imported model, reading only its row, or undefined when id isn't one. */
   importedById(id: string) {
     return Effect.map(this.store.importedModelById(id), (row) =>
-      row === undefined ? undefined : this.importedEntry(row.definition)
+      row === undefined ? undefined : importedEntry(this.root.dir, row.definition)
     )
   }
 
-  /** Get returns one model. */
   get(id: string) {
     const self = this
     return Effect.gen(function* () {
@@ -217,12 +221,11 @@ export class Library {
     })
   }
 
-  /** Inspect reads each variant's files. */
   inspect(e: Entry): Map<string, Inspection> {
-    return new Map(e.model.variants.map((v) => [v.id, inspectVariantSync(v, e.dir)]))
+    return inspectEntry(e)
   }
 
-  /** Selection resolves the backend that runs a model on this device. */
+  /** Resolves the backend that runs a model on this device. */
   selection(e: Entry) {
     const self = this
     return Effect.gen(function* () {
@@ -233,7 +236,7 @@ export class Library {
     })
   }
 
-  /** SetBackend stores a manual choice. Any registered backend is accepted, whatever detection says. */
+  /** Stores a manual choice. Any registered backend is accepted, whatever detection says. */
   setBackend(id: string, backendId: string, variantId: string) {
     const self = this
     return Effect.gen(function* () {
@@ -250,7 +253,7 @@ export class Library {
     })
   }
 
-  /** ResetBackend returns a model to automatic selection on this device. */
+  /** Returns a model to automatic selection on this device. */
   resetBackend(id: string) {
     const self = this
     return Effect.gen(function* () {
@@ -260,7 +263,7 @@ export class Library {
     })
   }
 
-  /** SaveImport stores an imported model and, when the person chose a backend at import time, that manual choice. */
+  /** Stores an imported model and, when the person chose a backend at import time, that manual choice. */
   saveImport(res: Imported, backendId: string) {
     const self = this
     return Effect.gen(function* () {
@@ -280,7 +283,7 @@ export class Library {
     return Effect.as(this.store.saveImportedModel(stored.id, marshalModel(stored)), stored)
   }
 
-  /** DeleteImported removes an imported model's definition, every device's choice for it, and its files. */
+  /** Removes an imported model's definition, every device's choice for it, and its files. */
   deleteImported(e: Entry) {
     const self = this
     return Effect.gen(function* () {
@@ -292,15 +295,14 @@ export class Library {
     })
   }
 
-  /** Gate resolves a model for the LLM runtime through the selection. */
+  /** Resolves a model for the LLM runtime through the selection. */
   gate(): Gate {
     return this.gateFor(...LLM_TASKS)
   }
 
   /**
-   * GateFor resolves models of the given tasks through the selection, under the caller's fiber: a
-   * download a launch starts stops when the launch does. Only a launch (install) downloads, and only
-   * with installMissing.
+   * Resolves models of the given tasks through the selection, under the caller's fiber: a download a launch
+   * starts stops when the launch does. Only a launch (install) downloads, and only with installMissing.
    */
   gateFor(...tasks: ReadonlyArray<string>): Gate {
     const self = this
@@ -359,7 +361,7 @@ export class Library {
         if (!e.imported && t.variant.id !== "default" && s.needsDownload.length > 0) {
           if (!install || !self.installMissing) return { target: t, missing: new NotInstalledError({ modelId }) }
           const fetched = yield* Effect.result(
-            fetchPinned(e.dir, t.variant.artifacts, self.hfToken(), yield* self.logNote(modelId))
+            fetchPinned(e.dir, t.variant.artifacts, self.hfToken(), self.logNote(modelId))
           )
           if (Result.isFailure(fetched)) return { target: t, missing: failure(errorText(fetched.failure)) }
         }
@@ -373,24 +375,22 @@ export class Library {
           }
         }
         return { target: t }
-      }).pipe(Effect.withSpan("library.gate"))
+      })
   }
 
   /** What a download has to tell a person goes in the log, since a launch has no page. */
-  logNote(modelId: string): Effect.Effect<(p: Progress) => void> {
-    return Effect.map(Effect.context<never>(), (ctx) => (p: Progress) => {
-      if (p.note === "") return
-      Effect.runSyncWith(ctx)(
-        Effect.logWarning(p.note).pipe(
-          Effect.annotateLogs({ event: "models.download-note", model_id: modelId, file: p.file })
-        )
-      )
-    })
+  logNote(modelId: string): ReportProgress {
+    return (p) =>
+      p.note === ""
+        ? Effect.void
+        : Effect.logWarning(p.note).pipe(
+            Effect.annotateLogs({ event: "models.download-note", model_id: modelId, file: p.file })
+          )
   }
 
   /**
-   * Preview rates a resolved import before downloading, from the facts the source publishes. The
-   * recommendation is checked again against the downloaded files.
+   * Rates a resolved import before downloading, from the facts the source publishes. The recommendation is
+   * checked again against the downloaded files.
    */
   preview(p: Plan): Recommendation {
     this.refresh()
@@ -406,8 +406,8 @@ export class Library {
   }
 
   /**
-   * SelectionKey identifies a model's current selection: the stored manual choice (or automatic
-   * mode) and the registry state. One primary-key read, cheap enough for every request.
+   * Identifies a model's current selection: the stored manual choice (or automatic mode) and the registry
+   * state. One primary-key read, cheap enough for every request.
    */
   selectionKey(modelId: string): Effect.Effect<string> {
     // Refreshed each time the effect runs, not when it is built.
@@ -445,8 +445,7 @@ export class Library {
   }
 }
 
-/** Open builds a library for a root. */
-export const open = Effect.fn("library.open")(function* (
+export const open = Effect.fnUntraced(function* (
   r: Root,
   st: Store,
   cat: Catalog,

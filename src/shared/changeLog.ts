@@ -35,7 +35,6 @@ export interface AuditedChange {
   readonly targetId: string
 }
 
-/** What a summary says. */
 export interface HeldChanges {
   readonly count: number
   readonly others: number

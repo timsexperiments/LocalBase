@@ -120,7 +120,6 @@ const unsupportedJson = (u: Unsupported) => ({
   reason: u.reason
 })
 
-/** A model as it is written to JSON. */
 export const modelJson = (m: Model): Record<string, unknown> => {
   const c = m.catalog
   return {
@@ -224,7 +223,7 @@ export const kindCapabilities = (s: Spec, voices: ReadonlyArray<Voice>): Record<
   return null
 }
 
-/** Tier: the highest catalog tier that contributed to the entry. */
+/** The highest catalog tier that contributed to the entry. */
 export const tier = (s: Pick<Spec, "tier" | "trust">): string =>
   s.tier !== "" ? s.tier : s.trust === "qualified" ? "built-in" : "user"
 
@@ -248,7 +247,7 @@ export interface Input {
   readonly snapshot?: Snapshot | undefined
   /** Supplies the feed annotations in force (undefined: none). */
   readonly catalog?: Catalog | undefined
-  /** CLI uses observed peaks without the installation rule or geometry. */
+  /** For the CLI: uses observed peaks without the installation rule or geometry. */
   readonly cli?: boolean
 }
 
@@ -263,10 +262,10 @@ const feedPeaks = (cat: Catalog | undefined, spec: Spec): ReadonlyArray<MemoryPe
   cat?.plannableFeedPeaks(spec) ?? []
 
 /**
- * Project builds one model's metadata. A read it couldn't do comes back with the model, which leaves
- * out only what needed that read.
+ * Builds one model's metadata. A read it couldn't do comes back with the model, which leaves out only what
+ * needed that read.
  */
-export const project = Effect.fn("meta.project")(function* (input: Input, spec: Spec) {
+export const project = Effect.fnUntraced(function* (input: Input, spec: Spec) {
   const dir = join(input.rootDir, "models", spec.kind)
   const { complete: installed } = yield* installation(spec, dir)
   const problems: Array<ReadError> = []
@@ -411,17 +410,17 @@ const listParam = (values: ReadonlyArray<string>, allowed: (v: string) => boolea
       .filter((p) => p !== "" && allowed(p))
   )
 
-/** rankOfFit sorts a model whose figure couldn't be read after the ones that have one. */
+/** Sorts a model whose figure couldn't be read after the ones that have one. */
 const rankOfFit = (verdict: string): number => FIT_RANK[verdict] ?? UNKNOWN_FIT_RANK
 
 /**
- * Query filters and sorts by the optional q, kind, capability, fit, installed, license, sort and
- * reverse parameters; unknown values are dropped, and without a sort the catalog order is kept.
+ * Filters and sorts by the optional q, kind, capability, fit, installed, license, sort and reverse
+ * parameters; unknown values are dropped, and without a sort the catalog order is kept.
  */
 export const query = (data: ReadonlyArray<Model>, q: URLSearchParams): Array<Model> =>
   queryWithText(data, q, (m) => [m.catalog.name, m.catalog.quantization, m.catalog.summary])
 
-/** QueryWithText: Query with the free text search matches besides the id and display name. */
+/** Query with the free text search matches besides the id and display name. */
 export const queryWithText = (
   data: ReadonlyArray<Model>,
   q: URLSearchParams,
@@ -486,9 +485,9 @@ export const queryWithText = (
 }
 
 /**
- * Recommend: `models recommend`'s picks: at most six of kind's catalog models whose planning minimum
- * fits in vramGB. LLMs come largest first and leave out those with their own runtime; other kinds
- * come smallest on disk first. Video has none.
+ * `models recommend`'s picks: at most six of kind's catalog models whose planning minimum fits in vramGB.
+ * LLMs come largest first and leave out those with their own runtime; other kinds come smallest on disk
+ * first. Video has none.
  */
 export const recommend = (cat: Catalog, kind: string, vramGb: number): Array<Spec> => {
   const minGb = (s: Spec) => fitFor(s, 0, undefined, [], cat.plannableFeedPeaks(s)).minVramGb

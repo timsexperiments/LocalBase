@@ -3,11 +3,10 @@
 /**
  * What a root holds that is secret, and the reads of a root's database a backup makes.
  */
-import { Effect } from "effect"
+import { Effect, Schema, type Types } from "effect"
 import type { SqlClient } from "effect/sql"
 import * as fs from "node:fs"
 import { basename, join } from "node:path"
-import * as J from "../models/json.ts"
 import { isObject } from "../shared/guards.ts"
 import { isNotExist, readOwnedRegular } from "../safefile/safefile.ts"
 import * as Store from "../store/store.ts"
@@ -24,43 +23,36 @@ import {
   putBackCommand,
   secretName
 } from "./putback.ts"
+import { text, sparseText, sparseTexts } from "../shared/schema.ts"
 
 /**
- * RemovedSecret names something --exclude-secrets took out, and how to put it back. It never holds a
+ * Names something --exclude-secrets took out, and how to put it back. It never holds a
  * value. A restore builds its command from the fields, checked, and never prints restore, which a file
  * can say anything in.
  */
-export interface RemovedSecret {
-  name: string
-  restore: string
-  kind: string
-  id: string
+export const RemovedSecretSchema = Schema.Struct({
+  name: text,
+  restore: text,
+  kind: sparseText,
+  id: sparseText,
   /** A sign-in provider's name, for --name. */
-  label: string
-  issuer: string
-  clientId: string
-  origins: ReadonlyArray<string>
+  label: sparseText,
+  issuer: sparseText,
+  clientId: sparseText,
+  origins: sparseTexts,
   /** Names only. */
-  headers: ReadonlyArray<string>
-}
-
-export const removedSecret = (r: Partial<RemovedSecret>): RemovedSecret => ({
-  name: "",
-  restore: "",
-  kind: "",
-  id: "",
-  label: "",
-  issuer: "",
-  clientId: "",
-  origins: J.NIL,
-  headers: J.NIL,
-  ...r
+  headers: sparseTexts
 })
+export type RemovedSecret = Types.Mutable<typeof RemovedSecretSchema.Type>
+
+const nothingRemoved = Schema.decodeSync(RemovedSecretSchema)({})
+
+export const removedSecret = (r: Partial<RemovedSecret>): RemovedSecret => ({ ...nothingRemoved, ...r })
 
 /**
- * secretSet is what a root holds that is secret. With --exclude-secrets, reduced holds the files that
- * keep what still validates, and dropped the ones left out altogether: a blank client secret would stop
- * the gateway, since a refused file stops serve.
+ * What a root holds that is secret. With --exclude-secrets, reduced holds the files that keep what still
+ * validates, and dropped the ones left out altogether: a blank client secret would stop the gateway, since a
+ * refused file stops serve.
  */
 export interface SecretSet {
   names: Array<string>
@@ -152,8 +144,8 @@ const readProfiles = (s: SecretSet, rootDir: string, exclude: boolean) =>
         removedSecret({
           kind: KIND_DOWNLOAD,
           id: str(get(p, "id")),
-          origins: origins.length === 0 ? J.NIL : origins,
-          headers: headers.length === 0 ? J.NIL : headers
+          origins,
+          headers
         }),
         exclude
       )
@@ -186,8 +178,8 @@ export const readableDatabase = (path: string, o: Options) =>
   )
 
 /**
- * UnfinishedWrite says what to do about a root whose database a process left mid-write, or "" when
- * there is none. It changes nothing.
+ * Says what to do about a root whose database a process left mid-write, or "" when there is none. It changes
+ * nothing.
  */
 export const unfinishedWrite = (rootDir: string): Effect.Effect<string> =>
   Effect.gen(function* () {
@@ -208,10 +200,10 @@ export interface Readable {
 }
 
 /**
- * readRoot says which file to read a root's database through, for all of one command's reads. Reading it
- * directly would leave a -shm and a -wal behind on a stopped root, and fail on one that can't be
- * written. done removes any private copy. A read that fails for a reason of its own comes back here as no
- * error, so that the step that needs the data can say what happened.
+ * Says which file to read a root's database through, for all of one command's reads. Reading it directly
+ * would leave a -shm and a -wal behind on a stopped root, and fail on one that can't be written. done removes
+ * any private copy. A read that fails for a reason of its own comes back here as no error, so that the step
+ * that needs the data can say what happened.
  */
 export const readRoot = (dbPath: string, o: Options) =>
   Effect.gen(function* () {
@@ -225,10 +217,9 @@ export const readRoot = (dbPath: string, o: Options) =>
   })
 
 /**
- * busyMessage is what a person reads when the database stayed busy, with the command to run again. It
- * names no command to stop anything: `local-base stop` also disables the service, which is far too much
- * for a lock that will pass. Its last words name the step, so that a report says where, and no raw
- * SQLite error reaches them.
+ * What a person reads when the database stayed busy, with the command to run again. It names no command to
+ * stop anything: `local-base stop` also disables the service, which is far too much for a lock that will
+ * pass. Its last words name the step, so that a report says where, and no raw SQLite error reaches them.
  */
 export const busyMessage = (rootDir: string, retry: string, err: unknown): string => {
   const step = messageOf(err).split(":")[0] ?? ""
@@ -249,7 +240,7 @@ export const configSecrets = (dbPath: string, o: Options) =>
     })
   )
 
-/** rowsLeftOut are rows that are not settings. They are dropped when a backup is written and again on restore. */
+/** Rows that are not settings. They are dropped when a backup is written and again on restore. */
 export const ROWS_LEFT_OUT: ReadonlyArray<string> = [
   "auth_browser_sessions",
   "local_sessions",
@@ -261,10 +252,10 @@ export const ROWS_LEFT_OUT: ReadonlyArray<string> = [
 ]
 
 /**
- * updateCache is what the last check for a newer version found. It isn't a setting: a file could use it
- * to show a version and a link of its own as available, keep that answer with a matching tag, or stop the
- * daily check with a time that never comes due. So a backup leaves it out, a restore deletes it, and a
- * restored root with the check on asks again.
+ * What the last check for a newer version found. It isn't a setting: a file could use it to show a version
+ * and a link of its own as available, keep that answer with a matching tag, or stop the daily check with a
+ * time that never comes due. So a backup leaves it out, a restore deletes it, and a restored root with the
+ * check on asks again.
  */
 export const UPDATE_CACHE: ReadonlyArray<string> = ["update.latest", "update.url", "update.etag", "update.checked-at"]
 
@@ -287,13 +278,11 @@ export const selectedModels = (dbPath: string, o: Options) =>
       return out.sort() as ReadonlyArray<string>
     }),
     Effect.catch((err) =>
-      err instanceof Store.NotConfiguredError
-        ? Effect.succeed(J.nil<string>())
-        : Effect.fail(wrap("reading the models")(err))
+      err instanceof Store.NotConfiguredError ? Effect.succeed([]) : Effect.fail(wrap("reading the models")(err))
     )
   )
 
-/** dropRows removes what a backup and a restored root must never hold. */
+/** Removes what a backup and a restored root must never hold. */
 export const dropRows = (sql: SqlClient.SqlClient) =>
   Effect.gen(function* () {
     for (const t of ROWS_LEFT_OUT) yield* exec(sql, `DELETE FROM ${t}`).pipe(Effect.mapError(wrap(t)))
@@ -325,9 +314,8 @@ const removeIfThere = (path: string) =>
   })
 
 /**
- * copyDatabase makes the database's copy for a backup. VACUUM INTO is a consistent copy that blocks no
- * reader, and a second one leaves out the pages of what was just removed, so a removed secret is not left
- * in free pages.
+ * Makes the database's copy for a backup. VACUUM INTO is a consistent copy that blocks no reader, and a
+ * second one leaves out the pages of what was just removed, so a removed secret is not left in free pages.
  */
 export const copyDatabase = (from: string, to: string, stage: string, exclude: boolean, o: Options) =>
   Effect.gen(function* () {

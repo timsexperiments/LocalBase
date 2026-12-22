@@ -19,7 +19,6 @@ import * as ApiError from "../httpx/errors.ts"
 import { CurrentPrincipal } from "../httpx/principal.ts"
 import type { Handler } from "./handler.ts"
 
-/** One /v1/models entry. */
 export interface Model {
   id: string
   object: "model"
@@ -181,14 +180,14 @@ export const servedModels = (h: Handler, p: Principal | undefined, only: string)
 const principalForListing = (h: Handler) => Effect.map(CurrentPrincipal, (p) => (h.opts.noAuth ? undefined : p))
 
 /** GET /v1/models. A client's list stays a list: what was missing is in a header and the log, not an outage. */
-export const listModels = Effect.fn("infer.listModels")(function* (h: Handler) {
+export const listModels = Effect.fnUntraced(function* (h: Handler) {
   const { data, problems } = yield* servedModels(h, yield* principalForListing(h), "")
   const headers = yield* h.opts.reportReads(problems)
   return ApiError.json(200, { data, object: "list" }, headers)
 })
 
 /** GET /v1/models/{model}: the rest of the path is the id, percent-decoded; ids the key cannot list are 404. */
-export const retrieveModel = Effect.fn("infer.retrieveModel")(function* (h: Handler) {
+export const retrieveModel = Effect.fnUntraced(function* (h: Handler) {
   const request = yield* HttpServerRequest.HttpServerRequest
   const path = request.url.split("?")[0] ?? ""
   const raw = path.startsWith("/v1/models/") ? path.slice("/v1/models/".length) : path

@@ -18,7 +18,7 @@ import type { BodyGuard, Limits } from "./httpx/limits.ts"
 import { type Conn, CurrentRecorder, Recorder } from "./httpx/recorder.ts"
 import { forbiddenAnswer } from "./identity.ts"
 import { CurrentRequestId } from "./infer/handler.ts"
-import { routeLabel, UI_POLL_PATH } from "./labels.ts"
+import { isPoll, routeLabel } from "./labels.ts"
 import { type Match, Mux, redirectAnswer } from "./mux.ts"
 import { noAuthRefusal } from "./noauth.ts"
 import type { RequestLog } from "./requestLog.ts"
@@ -78,7 +78,6 @@ const refuseEarly = (
     return undefined
   })
 
-/** Completes when the signal aborts. */
 const aborted = (signal: AbortSignal): Effect.Effect<void> =>
   Effect.callback<void>((resume) => {
     if (signal.aborted) return resume(Effect.void)
@@ -148,11 +147,23 @@ const stages = (
     return { abort }
   })
 
-/** The server span's parent: an incoming traceparent, else a new trace. */
-const spanParent = (req: HttpServerRequest.HttpServerRequest) => {
-  const parent = extract(req.headers as Readonly<Record<string, string | undefined>>)
-  return parent === undefined ? { root: true as const } : { parent }
-}
+/**
+ * Runs a request in its span: part of the trace its client names, else of the page or run that makes
+ * it inside the gateway, else a trace of its own.
+ */
+const inRequestSpan = <A, E, R>(
+  work: Effect.Effect<A, E, R>,
+  req: HttpServerRequest.HttpServerRequest,
+  route: string
+) =>
+  Effect.flatMap(Effect.option(Effect.currentParentSpan), (caller) => {
+    const parent = extract(req.headers as Readonly<Record<string, string | undefined>>)
+    return Effect.withSpan(work, `${req.method} ${route}`, {
+      kind: parent === undefined && Option.isSome(caller) ? "internal" : "server",
+      ...(parent === undefined ? {} : { parent }),
+      attributes: { "http.request.method": req.method, "http.route": route }
+    })
+  })
 
 /**
  * Answers one request on conn. guard is the body's guard on a client's connection (undefined in
@@ -183,14 +194,9 @@ export const handleRequest = (
     const path = pathOf(req.url)
     const name = routeLabel(patternOf(probe), path)
     const work = stages(pipeline, { rec, req, ex, probe, start, id, name })
-    const traced =
-      path === UI_POLL_PATH
-        ? Effect.withTracerEnabled(work, false) // else what it does would start traces of its own
-        : Effect.withSpan(work, `${req.method} ${name.label}`, {
-            kind: "server",
-            ...spanParent(req),
-            attributes: { "http.request.method": req.method, "http.route": name.label }
-          })
+    const traced = isPoll(req.method, name.label, path, req.headers["hx-request"] === "true")
+      ? Effect.withTracerEnabled(work, false) // else what it does would start traces of its own
+      : inRequestSpan(work, req, name.label)
     return traced.pipe(
       Effect.provideService(CurrentRecorder, rec),
       Effect.provideService(CurrentExchange, ex),

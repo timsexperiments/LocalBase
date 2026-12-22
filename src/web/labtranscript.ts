@@ -75,8 +75,8 @@ export const languageName = (codeIn: string): string => {
 const ENGLISH_ONLY_RE = /(^|[-_.])en($|[-_.])/i
 
 /**
- * englishOnly says a transcription model hears English only. The catalog marks the models that take
- * other languages; anything else goes by the model's name, as the Hub listing does.
+ * Says a transcription model hears English only. The catalog marks the models that take other languages;
+ * anything else goes by the model's name, as the Hub listing does.
  */
 export const englishOnly = (u: UI, id: string): boolean => {
   const s = u.d.catalog?.byId(id)
@@ -90,11 +90,11 @@ export const sttModels = (u: UI): Array<LabModel> => {
   return models
 }
 
-/** transcriptCaption is the tray's name for it: a file's name, or that it was recorded. */
+/** The tray's name for a transcript: a file's name, or that it was recorded. */
 export const transcriptCaption = (file: string): string =>
   file === "" || file.startsWith("recording") ? "Recording" : file
 
-/** subtitleTime formats seconds for SRT (a comma) or VTT (a dot). */
+/** Formats seconds for SRT (a comma) or VTT (a dot). */
 export const subtitleTime = (seconds: number, mark: string): string => {
   const ms = Math.round(Math.max(seconds, 0) * 1000)
   const clock = [ms / 3600000, (ms / 60000) % 60, (ms / 1000) % 60].map((n) => two(Math.trunc(n))).join(":")
@@ -110,7 +110,7 @@ export const transcriptVTT = (segments: ReadonlyArray<LabSegment>): string =>
   "WEBVTT\n\n" +
   segments.map((s) => `${subtitleTime(s.Start, ".")} --> ${subtitleTime(s.End, ".")}\n${s.Text}\n\n`).join("")
 
-/** labTranscriptExport downloads a transcript as text or subtitles. */
+/** Downloads a transcript as text or subtitles. */
 export const labTranscriptExport = (u: UI, r: Req, w: Res) => {
   const note = notesOf(u).get(ownerOf(u, r), r.pathValue("id"))
   if (note === undefined || note.data.text === "") {

@@ -2,8 +2,19 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** How a request is named in logs and spans, without raw path segments. */
 
-/** What every visible page polls every few seconds, so it is not traced at all. */
-export const UI_POLL_PATH = "/app/strip"
+/** What every visible page polls every few seconds. */
+const UI_POLL_PATH = "/app/strip"
+
+const UNTRACED_LABELS = ["/health", "/health/ready", "/metrics", "/_localbase/instance"]
+
+/** What a page or a client asks again and again while a job runs, or a page loads with. */
+const POLLS =
+  /^\/(?:app\/(?:strip|assets\/.+|welcome\/progress|studio\/tile\/[^/]+|models\/import\/jobs\/[^/]+|lab\/(?:runs|speech|video)\/[^/]+)|_localbase\/runs\/[^/]+)$/
+
+/** Whether a request is a probe, a poll or a file of a page, which would bury the traces of real work. */
+export const isPoll = (method: string, label: string, path: string, fromPage: boolean): boolean =>
+  (method === "GET" || method === "HEAD") &&
+  (UNTRACED_LABELS.includes(label) || POLLS.test(path) || (fromPage && path === "/app/models/running"))
 
 /** Successful probes and page polls are not request-logged. */
 export const quietRoute = (label: string, path: string): boolean =>

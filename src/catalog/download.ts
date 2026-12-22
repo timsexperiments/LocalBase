@@ -9,7 +9,7 @@ import { type Artifact, artifactSource, type SpecFields } from "./spec.ts"
 
 const PATH_SEGMENT_SAFE = /^[A-Za-z0-9\-_.~$&+:=@]$/
 
-/** url.PathEscape: a path segment with everything but unreserved characters and `$&+:=@` escaped. */
+/** A path segment with everything but unreserved characters and `$&+:=@` escaped. */
 export const escapeSegment = (s: string): string => {
   let out = ""
   for (const ch of s) {
@@ -22,7 +22,6 @@ export const escapeSegment = (s: string): string => {
   return out
 }
 
-/** Where an artifact downloads from. */
 export const downloadUrl = (s: SpecFields, a: Artifact): string => {
   let repo = s.source
   let rev = s.repositoryRevision
@@ -49,7 +48,7 @@ const sizeOf = (path: string): number | undefined => {
 }
 
 /** The disk an install still needs, crediting complete files and partial downloads. */
-export const requiredBytes = Effect.fn("catalog.requiredBytes")(function* (s: SpecFields, dir: string) {
+export const requiredBytes = Effect.fnUntraced(function* (s: SpecFields, dir: string) {
   return yield* Effect.sync(() => {
     let total = 0
     for (const a of s.artifacts) {
@@ -67,7 +66,7 @@ export const requiredBytes = Effect.fn("catalog.requiredBytes")(function* (s: Sp
 })
 
 /** Whether every artifact is in dir at its expected size (no hashing), and the bytes found. */
-export const installation = Effect.fn("catalog.installation")(function* (s: SpecFields, dir: string) {
+export const installation = Effect.fnUntraced(function* (s: SpecFields, dir: string) {
   return yield* Effect.sync(() => {
     let complete = true
     let bytes = 0

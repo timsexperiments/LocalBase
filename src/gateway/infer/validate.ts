@@ -5,8 +5,7 @@
  * "Validation failed: path: message".
  */
 import * as ApiError from "../httpx/errors.ts"
-import { typeName } from "../httpx/json.ts"
-import { isObject } from "../../shared/guards.ts"
+import { isObject, typeName } from "../../shared/guards.ts"
 import { compareBytes } from "../../shared/order.ts"
 
 // Stated API behaviour: an answer past it ends with ", and more".

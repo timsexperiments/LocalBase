@@ -43,7 +43,7 @@ const enc = new TextEncoder()
 
 const errorOf = (m: Json): Json => (m["error"] ?? {}) as Json
 
-/** stuckRun: a run whose inner request has not ended and won't obey a stop, holding output and a body. */
+/** A run whose inner request has not ended and won't obey a stop, holding output and a body. */
 const stuckRun = (m: Manager): Run => {
   const r = new Run({ id: newRunID(), owner: "local", target: CHAT_TARGET, status: RUN_IN_PROGRESS })
   r.cancel = () => {}

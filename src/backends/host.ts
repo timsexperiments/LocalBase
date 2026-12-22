@@ -11,7 +11,7 @@ import * as fs from "node:fs"
 import { environment, valueOf } from "../conf/environment.ts"
 import { nvidiaProgram } from "../windows/system32.ts"
 import { hostname } from "node:os"
-import * as J from "../models/json.ts"
+import { omitEmpty } from "../shared/json.ts"
 import { output, spawner } from "../memory/process.ts"
 import { trimWhitespace } from "../obs/otlpconfig.ts"
 import type { Definition, Registry } from "./definition.ts"
@@ -39,30 +39,20 @@ export interface Host {
   readonly unpinned: Readonly<Record<string, boolean>>
 }
 
-const NO_FLAGS: Readonly<Record<string, boolean>> = J.NIL_MAP
-
 /** A host with empty values for every field not given. */
 export const host = (h: Partial<Host> = {}): Host => ({
   os: "",
   arch: "",
-  accelerators: J.NIL,
-  install: J.NIL_MAP,
-  unpackaged: NO_FLAGS,
-  unpinned: NO_FLAGS,
+  accelerators: [],
+  install: {},
+  unpackaged: {},
+  unpinned: {},
   ...h
 })
 
-/** A Host as JSON. */
-export const hostCodec: J.Codec<Host> = J.struct<Host>("Host", "backends.Host", {
-  os: J.field(J.string),
-  arch: J.field(J.string),
-  accelerators: J.field(J.slice(J.string)),
-  install: J.field(J.stringMap(J.string)),
-  unpackaged: J.field(J.stringMap(J.bool), true),
-  unpinned: J.field(J.stringMap(J.bool), true)
-})
+/** A Host as a JSON value. */
+export const hostValue = (h: Host) => omitEmpty(h, "unpackaged", "unpinned")
 
-/** Whether the host has an accelerator. */
 export const has = (h: Host, acc: string): boolean => h.accelerators.includes(acc)
 
 /** A record lookup that sees own keys only. */
@@ -141,7 +131,7 @@ const readFileDefault = (p: string): string | undefined => {
  * GPU, Vulkan when a loader and an ICD are installed. CPU is always present. nvidia-smi gets 3
  * seconds.
  */
-export const probeAccelerators = Effect.fn("backends.probeAccelerators")(function* (o: ProbeOptions = {}) {
+export const probeAccelerators = Effect.fnUntraced(function* (o: ProbeOptions = {}) {
   const run = o.run ?? runCommand(yield* spawner)
   const exists = o.exists ?? existsDefault
   const readDir = o.readDir ?? readDirDefault
@@ -220,7 +210,7 @@ export const newHost = (
  * /etc/machine-id), never the raw value, so a root copied to another machine starts in automatic
  * mode there. LOCALBASE_DEVICE_ID overrides it (tests, and machines without an id).
  */
-export const deviceId = Effect.fn("backends.deviceId")(function* (o: ProbeOptions = {}) {
+export const deviceId = Effect.fnUntraced(function* (o: ProbeOptions = {}) {
   const override = yield* valueOf(environment.deviceId)
   if (override !== "") return override
   const readFile = o.readFile ?? readFileDefault
@@ -254,5 +244,4 @@ export const deviceId = Effect.fn("backends.deviceId")(function* (o: ProbeOption
     .toString("hex")
 })
 
-/** strings.Trim(s, `"`). */
 const trimQuotes = (s: string): string => s.replace(/^"+/, "").replace(/"+$/, "")

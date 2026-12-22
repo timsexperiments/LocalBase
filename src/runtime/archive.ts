@@ -112,7 +112,7 @@ const tarEntries = (data: Uint8Array): Array<TarEntry> => {
   }
 }
 
-/** safeTarget: an entry's path under dir after stripping, or undefined for one that escapes. */
+/** An entry's path under dir after stripping, or undefined for one that escapes. */
 export const safeTarget = (dir: string, name: string, strip: number): string | undefined => {
   const cleaned = posix.normalize(name.replace(/\\/g, "/").replace(/^\.\//, ""))
   const clean = cleaned.length > 1 ? cleaned.replace(/\/$/, "") : cleaned
@@ -168,7 +168,7 @@ const linksStayInside = (dir: string, links: ReadonlyArray<string>): RuntimeErro
   return undefined
 }
 
-/** writeEntry: a file that keeps its mode, never written through a link. */
+/** A file that keeps its mode, never written through a link. */
 const writeEntry = (target: string, body: Uint8Array, mode: number) => {
   fs.mkdirSync(dirname(target), { recursive: true, mode: 0o700 })
   const fd = fs.openSync(
@@ -185,7 +185,6 @@ const writeEntry = (target: string, body: Uint8Array, mode: number) => {
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
-/** extractTarGz: unpacks a .tar.gz into dir. */
 export const extractTarGz = (archive: string, dir: string, strip: number): RuntimeError | undefined => {
   let entries: Array<TarEntry>
   try {

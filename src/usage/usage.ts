@@ -156,7 +156,6 @@ const bucketMs = (b: number): number => (b <= 0 ? 1 : Math.pow(BUCKET_FACTOR, b 
 const hourOf = (ms: number): number => Math.floor(ms / HOUR_MS) * 3600
 const unix = (ms: number): number => Math.floor(ms / 1000)
 
-/** A retention outside what is allowed. */
 export class InvalidRetention extends Data.TaggedError("InvalidRetention")<{ readonly days: number }> {
   override get message(): string {
     return `retention must be from ${MIN_RETENTION_DAYS} to ${MAX_RETENTION_DAYS} days`
@@ -292,7 +291,6 @@ const statsJSON = (s: Stats) => ({
   queueWaitMsAvg: s.queueWaitMsAvg
 })
 
-/** A range that can't be read. */
 export class InvalidRange extends Data.TaggedError("InvalidRange")<{ readonly message: string }> {}
 
 const DAYS_IN_MONTH = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
@@ -548,7 +546,7 @@ export class Recorder {
   ) {}
 
   /** Reads the settings. Recording is on and retention is 30 days unless changed. */
-  static make = Effect.fn("usage.make")(function* (st: Store.Store) {
+  static make = Effect.fnUntraced(function* (st: Store.Store) {
     const on = yield* st.setting(RECORDING_KEY)
     const days = yield* st.setting(RETENTION_KEY)
     let retention = DEFAULT_RETENTION_DAYS
@@ -607,7 +605,7 @@ export class Recorder {
    * Writes what is in memory in one transaction. A failure keeps the counts, logs usage.flush-failed,
    * and never reaches a request.
    */
-  readonly flush = Effect.fn("usage.flush")({ self: this }, function* () {
+  readonly flush = Effect.fnUntraced({ self: this }, function* () {
     return yield* this.exclusive(
       Effect.suspend(() => {
         const taken = this.pending
@@ -635,7 +633,6 @@ export class Recorder {
     const sql = this.store.sql
     return transaction(
       sql,
-      "usage.write",
       Effect.gen(function* () {
         for (const { key: k, totals: t } of rows.values()) {
           const merged = emptyTotals()
@@ -663,14 +660,14 @@ export class Recorder {
   }
 
   /** Removes what is past retention. */
-  readonly prune = Effect.fn("usage.prune")({ self: this }, function* () {
+  readonly prune = Effect.fnUntraced({ self: this }, function* () {
     yield* this.exclusive(
       Effect.suspend(() => this.store.sql`DELETE FROM usage_hourly WHERE hour < ${unix(this.floor())}`)
     )
   })
 
   /** Removes every total, or only those before a time, here and in memory. */
-  readonly clear = Effect.fn("usage.clear")({ self: this }, function* (before?: Date) {
+  readonly clear = Effect.fnUntraced({ self: this }, function* (before?: Date) {
     yield* this.exclusive(
       Effect.suspend(() => {
         const cut = before === undefined ? undefined : unix(before.getTime())
@@ -690,7 +687,7 @@ export class Recorder {
   }
 
   /** Keeps totals for this many days. */
-  readonly setRetention = Effect.fn("usage.setRetention")({ self: this }, function* (days: number) {
+  readonly setRetention = Effect.fnUntraced({ self: this }, function* (days: number) {
     if (!Number.isInteger(days) || days < MIN_RETENTION_DAYS || days > MAX_RETENTION_DAYS) {
       return yield* new InvalidRetention({ days })
     }
@@ -699,7 +696,7 @@ export class Recorder {
   })
 
   /** Turns counting on or off. What exists stays until it is cleared or ages out. */
-  readonly setRecording = Effect.fn("usage.setRecording")({ self: this }, function* (on: boolean) {
+  readonly setRecording = Effect.fnUntraced({ self: this }, function* (on: boolean) {
     yield* this.store.setSetting(RECORDING_KEY, on ? "on" : "off")
     this.recording = on
   })
@@ -800,7 +797,7 @@ export class Recorder {
   }
 
   /** Answers a query from the database and what is still in memory. */
-  readonly report = Effect.fn("usage.Report")(
+  readonly report = Effect.fnUntraced(
     { self: this },
     function* (q: Query) {
       let from = q.from.getTime()

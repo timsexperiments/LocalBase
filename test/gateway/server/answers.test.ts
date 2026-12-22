@@ -144,8 +144,8 @@ test("no-auth principals hold every permission", async () => {
 
 const REQUEST_ID = /^lbreq_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 
-// Every answer carries X-Localbase-Request-Id: a normal answer, the refusals made before any route
-// runs (OPTIONS, and --no-auth's), and a panic's 503.
+// Every answer carries X-Localbase-Request-Id: a normal answer, the refusals made before any route runs
+// (OPTIONS, and --no-auth's), and the 503 of a defect.
 test("every answer carries its request id", async () => {
   const g = await newGateway({ noAuth: true })
   g.server.mux.handle("/test/panic-for-id", Effect.die(new Error("boom")))
@@ -277,9 +277,10 @@ test("a management change through the gateway keeps the overrides", async () => 
   const g = await newGateway({
     fake: true,
     noAuth: true,
-    overrides: (c) => {
-      c.hfToken = override
-    }
+    overrides: (c) =>
+      Effect.sync(() => {
+        c.hfToken = override
+      })
   })
   const got = await post(g, "/_localbase/model-management", `{"modelId":"${CHAT_MODEL}","action":"activate"}`)
   expect([got.status, got.body]).toEqual([200, got.body])
@@ -289,8 +290,8 @@ test("a management change through the gateway keeps the overrides", async () => 
 })
 
 /**
- * emergencyGateway: a gateway whose host turns critical on demand, which stops the LLM runtime
- * mid-request through the pressure monitor.
+ * A gateway whose host turns critical on demand, which stops the LLM runtime mid-request through the pressure
+ * monitor.
  */
 const emergencyGateway = async () => {
   const host = new StepHost(50)

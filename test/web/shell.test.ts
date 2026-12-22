@@ -13,7 +13,7 @@ import { makeUI, type WebUI } from "../../src/web/ui.ts"
 import { StepHost, catalog, controller, tempDir } from "../runtime/llmtest.ts"
 import { type APICall, answer, get, llmView, mainOf, post, wrap } from "./harness.ts"
 
-/** shellUI renders every page: a scratch store, the built-in catalog, an idle LLM view, a memory controller. */
+/** Renders every page: a scratch store, the built-in catalog, an idle LLM view, a memory controller. */
 const shellUI = async (p: (() => Principal) | undefined, logoutURL: string, call?: APICall): Promise<WebUI> => {
   const dir = tempDir()
   const st = await Effect.runPromise(Store.open(join(dir, "local-base.db")))

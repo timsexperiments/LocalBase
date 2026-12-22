@@ -13,7 +13,7 @@ import { refuse } from "./errors.ts"
 import type { Options } from "./options.ts"
 
 /**
- * ownSettings are read in this order. value is what each does, from the raw value or its absence, by the
+ * Read in this order. value is what each does, from the raw value or its absence, by the
  * same rule as its reader: the upgrade checker's enabled, and the speech marking.
  */
 export const OWN_SETTINGS: ReadonlyArray<{

@@ -47,7 +47,7 @@ export const run = <A, E>(e: Effect.Effect<A, E, ChildProcessSpawner.ChildProces
 
 export { freePort }
 
-/** A unified 64 GiB host whose available memory a test sets; snapshot may be held (gatedHost). */
+/** A unified 64 GiB host whose available memory a test sets; snapshot may be held. */
 export class StepHost implements HostProvider {
   avail: number
   gate: Effect.Effect<void> = Effect.void

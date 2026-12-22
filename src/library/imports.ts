@@ -45,7 +45,7 @@ export const changeBackend = (library: Library, model: string, choice: BackendCh
   )
 
 /** changeBackend for the admin API, recorded with who asked. */
-export const chooseBackend = Effect.fn("library.chooseBackend")(function* (
+export const chooseBackend = Effect.fnUntraced(function* (
   library: Library,
   model: string,
   choice: BackendChoice,
@@ -62,11 +62,7 @@ export type ImportRequest = Omit<Request, "hfToken" | "allowPrivate" | "allowLoc
 const unavailable = () => new Unavailable({ service: "Model management" })
 
 /** Looks the source up without downloading it. */
-export const resolveImport = Effect.fn("library.resolveImport")(function* (
-  library: Library,
-  request: ImportRequest,
-  backend: string
-) {
+export const resolveImport = Effect.fnUntraced(function* (library: Library, request: ImportRequest, backend: string) {
   const task = request.task ?? ""
   if (task !== "" && !TASKS.includes(task)) return yield* invalid("Unknown task.")
   if (chosen(backend) && library.registry.get(backend) === undefined) {
@@ -106,7 +102,7 @@ const admit = (library: Library, plan: Plan, confirmed: boolean) =>
   })
 
 /** Resolves the source again and starts downloading it in the background. */
-export const startImport = Effect.fn("library.startImport")(function* (
+export const startImport = Effect.fnUntraced(function* (
   library: Library,
   request: ImportRequest,
   backend: string,
@@ -126,7 +122,7 @@ export const startImport = Effect.fn("library.startImport")(function* (
 }, Effect.uninterruptible)
 
 /** Stops a running import; its job says when it has. */
-export const cancelImport = Effect.fn("library.cancelImport")(function* (library: Library, job: string, actor: Actor) {
+export const cancelImport = Effect.fnUntraced(function* (library: Library, job: string, actor: Actor) {
   if (!library.cancelImport(job)) return yield* refused(404, "import_not_found", "No import with that id.", "job")
   yield* library.changes.changed("imports", actor, { action: "cancel", targetKind: "import-job", targetId: job })
 }, Effect.uninterruptible)
@@ -156,7 +152,6 @@ export const addExportedDefinition = (library: Library, definition: Uint8Array) 
     return { model, selection: yield* library.selection(yield* library.get(id)) }
   })
 
-/** The imported model with this id. */
 export const importedModel = (library: Library, id: string) =>
   library.get(id).pipe(
     Effect.option,

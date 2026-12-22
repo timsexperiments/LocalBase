@@ -21,8 +21,8 @@ export const MANIFEST_ENTRY = "manifest.json"
 export const FILES_PREFIX = "files/"
 export const BEFORE_PREFIX = ".before-restore-"
 /**
- * temporaryPrefix names a working directory, so one a killed run leaves is obvious. It holds what a
- * backup holds, secrets included, for as long as it exists.
+ * Names a working directory, so one a killed run leaves is obvious. It holds what a backup holds, secrets
+ * included, for as long as it exists.
  */
 export const TEMPORARY_PREFIX = ".local-base-temporary-"
 
@@ -113,7 +113,7 @@ export const sizeOf = (p: string): number => {
   return total
 }
 
-/** maxBytesOf is the most a file in a backup can be, by what it is. */
+/** The most a file in a backup can be, by what it is. */
 export const maxBytesOf = (rel: string): number => {
   if (rel === "local-base.db") return MAX_FILE_BYTES
   if (rel.startsWith("voices/")) return VOICE_MAX_BYTES
@@ -123,16 +123,16 @@ export const maxBytesOf = (rel: string): number => {
 /** Whether a file counts toward what a restore reads into memory. */
 export const isSettingsFile = (rel: string): boolean => rel !== "local-base.db" && !rel.startsWith("voices/")
 
-/** path.Clean, for a slash-separated relative path. */
+/** Normalizes a slash-separated relative path: no empty or "." parts, and ".." resolved. */
 const cleanSlash = (p: string): string => {
   const out = posix.normalize(p)
   return out.length > 1 && out.endsWith("/") ? out.slice(0, -1) : out
 }
 
 /**
- * holdable is every path a backup may hold, for writing one and for reading one. They must not disagree:
- * a file one writes and the other refuses makes a backup that can never be restored. Each directory
- * holds only what its reader reads. Anything else there is listed as unknown.
+ * Every path a backup may hold, for writing one and for reading one. They must not disagree: a file one
+ * writes and the other refuses makes a backup that can never be restored. Each directory holds only what its
+ * reader reads. Anything else there is listed as unknown.
  */
 export const holdable = (rel: string): boolean => {
   if (
@@ -159,7 +159,7 @@ export const holdable = (rel: string): boolean => {
 }
 
 /**
- * backendProblem is why a custom backend's file is not usable, or the definition. The gateway skips such
+ * Why a custom backend's file is not usable, or the definition. The gateway skips such
  * a file, and a restore refuses it.
  */
 export const backendProblem = (file: string, builtin: backends.Registry): backends.Definition | BackupError => {
@@ -170,7 +170,6 @@ export const backendProblem = (file: string, builtin: backends.Registry): backen
   return d
 }
 
-/** The JSON files of a directory, sorted. */
 export const jsonFilesIn = (dir: string): Array<string> => {
   try {
     return fs
@@ -189,7 +188,7 @@ export const sys = <A>(path: string, f: () => A): Effect.Effect<A, FileSystemErr
 /** survey sorts every entry of a root into what a backup holds and what it leaves out. */
 export const TEMPORARY_RE = /^\.local-base-temporary-(backup|restore)-([0-9]+)-[0-9]+$/
 
-/** newTemporary makes a private working directory, named for what made it and its process. */
+/** Makes a private working directory, named for what made it and its process. */
 export const newTemporary = (dir: string, kind: string) =>
   sys(dir, () => {
     for (;;) {
@@ -244,13 +243,13 @@ export const abandonedIn = (dir: string): Array<string> => {
   return out
 }
 
-/** Abandoned lists what killed runs left around a root, for doctor. It removes nothing. */
+/** Lists what killed runs left around a root, for doctor. It removes nothing. */
 export const abandoned = (rootDir: string): Array<string> => [
   ...abandonedIn(dirname(rootDir)),
   ...abandonedIn(defaultDir(rootDir))
 ]
 
-/** sweep removes what killed runs left in these places, and says so. */
+/** Removes what killed runs left in these places, and says so. */
 export const sweep = (...places: ReadonlyArray<string>): Array<string> => {
   const said: Array<string> = []
   for (const place of new Set(places)) {
@@ -280,7 +279,6 @@ export const isDir = (p: string): boolean => {
   }
 }
 
-/** Whether p is dir or inside it. */
 export const inside = (p: string, dir: string): boolean => {
   const rel = relative(dir, p)
   return !isAbsolute(rel) && rel !== ".." && !rel.startsWith("../")
@@ -292,7 +290,7 @@ export const stampOf = (d: Date): string => {
   return `${p(d.getUTCFullYear(), 4)}${p(d.getUTCMonth() + 1)}${p(d.getUTCDate())}-${p(d.getUTCHours())}${p(d.getUTCMinutes())}${p(d.getUTCSeconds())}`
 }
 
-/** describe reads a file's size and SHA-256. */
+/** Reads a file's size and SHA-256. */
 export const describe = (path: string, rel: string) =>
   sys(path, (): File => {
     const fd = fs.openSync(path, fs.constants.O_RDONLY)

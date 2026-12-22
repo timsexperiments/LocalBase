@@ -1,10 +1,10 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * One admitted request's content-free outcome: the `localbase.inference` span, the
+ * One admitted request's content-free outcome: the GenAI inference span, the
  * `inference.completed` event, the usage note, the run hooks and the inference metrics.
  */
-import { Effect, Exit, Metric, type Tracer } from "effect"
+import { Clock, Effect, Exit, Metric, type Tracer } from "effect"
 import { artifactSource, primary, type Spec } from "../../catalog/spec.ts"
 import { AdmissionError } from "../../memory/admission.ts"
 import * as Metrics from "../../obs/Metrics.ts"
@@ -17,6 +17,15 @@ import * as hooks from "../httpx/hooks.ts"
 import { CurrentRecorder } from "../httpx/recorder.ts"
 import { milliseconds, round2 } from "../httpx/timing.ts"
 import type { Obj } from "./validate.ts"
+
+/** What the request asks of the model, as `gen_ai.operation.name`. */
+const OPERATIONS: Readonly<Record<string, string>> = {
+  llm: "chat",
+  stt: "transcription",
+  tts: "speech",
+  image: "image_generation",
+  video: "video_generation"
+}
 
 export const RUNTIME_NAMES: Readonly<Record<string, string>> = {
   llm: "llama-server",
@@ -33,6 +42,8 @@ const finiteNonNeg = (v: unknown): number | undefined =>
 
 export interface InferenceInit {
   readonly modality: string
+  /** Default: the modality's own. */
+  readonly operation?: string | undefined
   readonly modelId: string
   readonly spec: Spec | undefined
   readonly requestId: string
@@ -47,6 +58,7 @@ export interface InferenceInit {
 
 export class Inference {
   readonly modality: string
+  readonly operation: string
   readonly modelId: string
   readonly spec: Spec | undefined
   readonly requestId: string
@@ -60,6 +72,8 @@ export class Inference {
   schemaValidation = ""
   schemaSkipReasons = ""
   upstreamStatus = 0
+  /** Why it failed, when the outcome's source and status don't say. */
+  errorType = ""
   promptTokens: number | undefined
   completionTokens: number | undefined
   totalTokens: number | undefined
@@ -69,11 +83,14 @@ export class Inference {
   finished = false
   /** When the first streamed content or reasoning arrived. */
   firstTokenAt: number | undefined
-  /** The localbase.inference span, once begun. */
+  /** When the backend was called. */
+  private calledAt = 0
+  /** The inference span, once begun. */
   span: Tracer.Span | undefined
 
   constructor(i: InferenceInit) {
     this.modality = i.modality
+    this.operation = i.operation ?? OPERATIONS[i.modality] ?? i.modality
     this.modelId = i.modelId
     this.spec = i.spec
     this.requestId = i.requestId
@@ -112,6 +129,10 @@ export class Inference {
     if (isObject(tm)) {
       this.promptMs = finiteNonNeg(tm["prompt_ms"]) ?? this.promptMs
       this.predictedMs = finiteNonNeg(tm["predicted_ms"]) ?? this.predictedMs
+      // A stream has usage only when the client asks for it, but always these.
+      const evaluated = finiteNonNeg(tm["prompt_n"])
+      if (evaluated !== undefined) this.promptTokens ??= evaluated + (finiteNonNeg(tm["cache_n"]) ?? 0)
+      this.completionTokens ??= finiteNonNeg(tm["predicted_n"])
     }
   }
 
@@ -124,32 +145,37 @@ export class Inference {
     return rev !== "" ? rev : spec.repositoryRevision
   }
 
-  /** Starts the inference span under the request's server span, with the admission facts. */
-  begin(method: string): Effect.Effect<void> {
+  private genAi(): Record<string, string> {
+    return {
+      "gen_ai.operation.name": this.operation,
+      "gen_ai.provider.name": RUNTIME_NAMES[this.modality] ?? this.modality,
+      "gen_ai.request.model": this.modelId
+    }
+  }
+
+  /** Starts the span of the call to the backend at url, which lasts until the answer's last byte. */
+  begin(url: string): Effect.Effect<void> {
     if (this.span !== undefined) return Effect.void
-    return Effect.flatMap(
-      Effect.makeSpan("localbase.inference", { kind: "internal", attributes: { "http.request.method": method } }),
-      (sp) =>
-        Effect.sync(() => {
-          this.span = sp
-          sp.attribute("localbase.inference.model_id", this.modelId)
-          sp.attribute("localbase.inference.runtime.name", RUNTIME_NAMES[this.modality] ?? "")
-          if (this.spec !== undefined) {
-            sp.attribute("localbase.inference.artifact.revision", this.revision())
-            sp.attribute("localbase.inference.model.quantization", this.spec.quant)
-          }
-          sp.attribute("localbase.inference.admission.active", this.active)
-          sp.attribute("localbase.inference.admission.slots", this.slots)
-          sp.attribute("localbase.inference.admission.waiting", this.waiting)
-          sp.attribute("localbase.request_id", this.requestId)
-          sp.attribute("localbase.inference.queue.duration_ms", milliseconds(this.queueWaitMs))
-          if (this.prepareMs !== undefined) {
-            sp.attribute("localbase.inference.json_schema.requested", true)
-            sp.attribute("localbase.inference.json_schema.native_mode", "requested")
-            sp.attribute("localbase.inference.json_schema.preparation.duration_ms", this.prepareMs)
-          }
-        })
-    )
+    const { hostname, port } = new URL(url)
+    const attributes: Record<string, unknown> = {
+      ...this.genAi(),
+      "gen_ai.request.stream": this.streaming,
+      "server.address": hostname,
+      "server.port": Number(port),
+      "localbase.inference.active": this.active,
+      "localbase.inference.slots": this.slots,
+      "localbase.inference.waiting": this.waiting,
+      "localbase.inference.queue.duration_ms": milliseconds(this.queueWaitMs)
+    }
+    if (this.spec !== undefined) {
+      attributes["localbase.model.revision"] = this.revision()
+      attributes["localbase.model.quantization"] = this.spec.quant
+    }
+    if (this.prepareMs !== undefined) attributes["localbase.json_schema.preparation.duration_ms"] = this.prepareMs
+    return Effect.map(Effect.makeSpan(`${this.operation} ${this.modelId}`, { kind: "client", attributes }), (span) => {
+      this.span = span
+      this.calledAt = Date.now()
+    })
   }
 
   /** The Server-Timing header for non-streaming responses ("" for a stream). */
@@ -209,9 +235,9 @@ export class Inference {
         }
         const reasons = self.finishReasons === undefined ? [] : [...self.finishReasons].sort(compareBytes)
         if (reasons.length > 0) attrs.push(["finish_reasons", reasons.join(",")])
-        self.finishSpan(outcome, status, source, totalMs, reasons)
+        self.finishSpan(outcome, status, source, reasons)
         yield* self.metrics(outcome, totalMs)
-        const log = outcome === "error" ? Effect.logError : outcome === "cancelled" ? Effect.logWarning : Effect.logInfo
+        const log = outcome === "error" ? Effect.logError : Effect.logInfo
         let event = log("Inference response settled.").pipe(
           Effect.annotateLogs({
             event: "inference.completed",
@@ -224,7 +250,7 @@ export class Inference {
         )
         if (self.span !== undefined) event = Effect.withParentSpan(event, self.span)
         yield* event
-        self.span?.end(BigInt(Date.now()) * 1_000_000n, Exit.void)
+        self.span?.end(yield* Clock.currentTimeNanos, Exit.void)
       })
     })
   }
@@ -247,61 +273,45 @@ export class Inference {
     })
   }
 
-  private finishSpan(outcome: string, status: number, source: string, totalMs: number, reasons: Array<string>): void {
+  private finishSpan(outcome: string, status: number, source: string, reasons: Array<string>): void {
     const sp = this.span
     if (sp === undefined) return
-    sp.attribute("localbase.inference.total.duration_ms", milliseconds(totalMs))
-    sp.attribute("localbase.inference.outcome", outcome)
-    sp.attribute("http.response.status_code", status)
-    if (this.upstreamStatus !== 0) sp.attribute("localbase.inference.upstream.status_code", this.upstreamStatus)
-    if (source !== "") sp.attribute("localbase.inference.terminal.source", source)
+    const firstChunkMs = this.firstTokenAt === undefined ? undefined : this.firstTokenAt - this.calledAt
+    const facts: Record<string, unknown> = {
+      "localbase.outcome": outcome,
+      "http.response.status_code": this.upstreamStatus === 0 ? undefined : this.upstreamStatus,
+      "localbase.inference.ended_by": source === "" ? undefined : source,
+      "gen_ai.response.finish_reasons": reasons.length === 0 ? undefined : reasons,
+      "gen_ai.response.time_to_first_chunk": firstChunkMs === undefined ? undefined : firstChunkMs / 1000,
+      "gen_ai.usage.input_tokens": this.promptTokens,
+      "gen_ai.usage.output_tokens": this.completionTokens,
+      "localbase.inference.prompt.duration_ms": this.promptMs,
+      "localbase.inference.generation.duration_ms": this.predictedMs
+    }
     if (this.prepareMs !== undefined && this.schemaValidation !== "") {
-      sp.attribute("localbase.inference.json_schema.validation", this.schemaValidation)
-      if (this.schemaSkipReasons !== "")
-        sp.attribute("localbase.inference.json_schema.skip_reasons", this.schemaSkipReasons)
+      facts["localbase.json_schema.validation"] = this.schemaValidation
+      if (this.schemaSkipReasons !== "") facts["localbase.json_schema.skip_reasons"] = this.schemaSkipReasons
     }
-    for (const [k, v] of [
-      ["gen_ai.usage.input_tokens", this.promptTokens],
-      ["gen_ai.usage.output_tokens", this.completionTokens],
-      ["localbase.inference.usage.total_tokens", this.totalTokens],
-      ["localbase.inference.backend.prompt.duration_ms", this.promptMs],
-      ["localbase.inference.backend.predicted.duration_ms", this.predictedMs]
-    ] as const) {
-      if (v !== undefined) sp.attribute(k, v)
-    }
-    if (reasons.length > 0) sp.attribute("localbase.inference.finish_reasons", reasons.join(","))
-    if (outcome !== "completed" && sp instanceof RunSpan) sp.setError("")
+    for (const [key, value] of Object.entries(facts)) if (value !== undefined) sp.attribute(key, value)
+    if (outcome === "error" && sp instanceof RunSpan) sp.setError(this.errorType || source || String(status))
   }
 
   private metrics(outcome: string, totalMs: number): Effect.Effect<void> {
-    const model = this.modelId
-    const labels = { model, outcome, streaming: String(this.streaming) }
+    const model = this.genAi()
+    const labels = { ...model, outcome, streaming: String(this.streaming) }
     const updates: Array<Effect.Effect<void>> = [
       Metric.update(Metric.withAttributes(Metrics.inferenceRequests, labels), 1),
       Metric.update(Metric.withAttributes(Metrics.inferenceDuration, labels), totalMs / 1000)
     ]
     if (this.promptTokens !== undefined) {
-      updates.push(
-        Metric.update(
-          Metric.withAttributes(Metrics.tokenUsage, { model, "gen_ai.token.type": "input" }),
-          this.promptTokens
-        )
-      )
+      updates.push(Metric.update(Metric.withAttributes(Metrics.inputTokens, model), this.promptTokens))
     }
     if (this.completionTokens !== undefined) {
-      updates.push(
-        Metric.update(
-          Metric.withAttributes(Metrics.tokenUsage, { model, "gen_ai.token.type": "output" }),
-          this.completionTokens
-        )
-      )
+      updates.push(Metric.update(Metric.withAttributes(Metrics.outputTokens, model), this.completionTokens))
     }
     if (this.firstTokenAt !== undefined) {
       updates.push(
-        Metric.update(
-          Metric.withAttributes(Metrics.timeToFirstToken, { model }),
-          (this.firstTokenAt - this.started) / 1000
-        )
+        Metric.update(Metric.withAttributes(Metrics.timeToFirstToken, model), (this.firstTokenAt - this.started) / 1000)
       )
     }
     return Effect.all(updates, { discard: true })
@@ -342,12 +352,6 @@ export const logAdmissionRejection = (
       })
     )
   } else return Effect.void
-  const metric = Metric.update(
-    Metric.withAttributes(Metrics.admissionRejected, {
-      reason: source === "capacity" ? "queue_full" : source === "timeout" ? "queue_timeout" : "closed"
-    }),
-    1
-  )
   return Effect.logWarning("Inference admission was rejected.").pipe(
     Effect.annotateLogs({
       ...base,
@@ -357,7 +361,6 @@ export const logAdmissionRejection = (
         ["source", source],
         ["http_status", status]
       ])
-    }),
-    Effect.andThen(metric)
+    })
   )
 }

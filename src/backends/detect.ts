@@ -5,7 +5,7 @@
  * every reason. A rating of likely or better only ever comes from facts with evidence, never from a
  * file name.
  */
-import * as J from "../models/json.ts"
+import { omitEmpty } from "../shared/json.ts"
 import {
   known,
   required,
@@ -59,24 +59,9 @@ export interface Finding {
   readonly missing: ReadonlyArray<string>
 }
 
-export const reasonCodec: J.Codec<Reason> = J.struct<Reason>("Reason", "backends.Reason", {
-  code: J.field(J.string),
-  message: J.field(J.string)
-})
+/** A Finding as a JSON value. */
+export const findingValue = (f: Finding) => omitEmpty(f, "drops", "missing")
 
-/** A Finding as JSON. */
-export const findingCodec: J.Codec<Finding> = J.struct<Finding>("Finding", "backends.Finding", {
-  backendId: J.field(J.string),
-  variantId: J.field(J.string),
-  rating: J.field(J.string),
-  reasons: J.field(J.slice(reasonCodec)),
-  warnings: J.field(J.slice(reasonCodec)),
-  drops: J.field(J.slice(J.string), true),
-  install: J.field(J.string),
-  missing: J.field(J.slice(J.string), true)
-})
-
-/** Reason codes. */
 export const CODE_QUALIFIED_CATALOG = "qualified-by-catalog"
 export const CODE_ARCH_QUALIFIED = "architecture-qualified"
 export const CODE_ARCH_DOCUMENTED = "architecture-documented-upstream"
@@ -110,13 +95,7 @@ const reason = (code: string, message: string): Reason => ({ code, message })
  * Rates variant v of model m against backend d on host h. missing lists the variant's required files
  * that are not present; downloading is a separate concern, so missing files only add a warning.
  */
-export const assess = (
-  m: Model,
-  v: Variant,
-  d: Definition,
-  h: Host,
-  missing: ReadonlyArray<string> = J.NIL
-): Finding => {
+export const assess = (m: Model, v: Variant, d: Definition, h: Host, missing: ReadonlyArray<string> = []): Finding => {
   const install = installOf(h, d.id)
   const warnings: Array<Reason> = []
   const incompatible: Array<Reason> = []
@@ -232,7 +211,7 @@ export const assess = (
   if (incompatible.length > 0) [rating, reasons] = [INCOMPATIBLE, incompatible]
   else if (unknown.length > 0 && supportedBy === undefined) [rating, reasons] = [UNKNOWN, unknown]
   else if (supportedBy !== undefined) [rating, reasons] = [SUPPORTED, [supportedBy, ...likely]]
-  else [rating, reasons] = [LIKELY, likely.length > 0 ? likely : J.NIL]
+  else [rating, reasons] = [LIKELY, likely]
 
   switch (install) {
     case INSTALLABLE:
@@ -259,7 +238,7 @@ export const assess = (
     rating,
     reasons,
     warnings,
-    drops: drops.length > 0 ? drops : J.NIL,
+    drops,
     install,
     missing
   }

@@ -97,7 +97,6 @@ export const LAB_HOST_FILE = (() => {
   return path
 })()
 
-/** What the fake backend is compiled from. */
 const fakeBackendSources = () => {
   const dir = join(import.meta.dir, "support")
   const parts = readdirSync(join(dir, "fakebackend")).map((f) => join(dir, "fakebackend", f))
@@ -167,8 +166,8 @@ const insertConfig = (db: Database, root: string, options: RootOptions) => {
     root,
     gateway_host: "127.0.0.1",
     gateway_port: 2273,
-    host: "127.0.0.1",
-    port: 18000,
+    llm_host: "127.0.0.1",
+    llm_port: 18000,
     ctx_size: options.ctxSize ?? 16384,
     ctx_mode: "explicit",
     parallel: options.parallel ?? "2",

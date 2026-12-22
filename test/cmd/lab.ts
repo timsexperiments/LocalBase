@@ -61,7 +61,7 @@ const linkFakes = (dir: string): string => {
   return dir
 }
 
-/** writeLabBackends: the fake backends for this platform, out of automatic selection. */
+/** The fake backends for this platform, out of automatic selection. */
 const writeLabBackends = (rootDir: string, bin: string) => {
   const dir = join(rootDir, "backends.d")
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
@@ -91,7 +91,7 @@ const writeLabBackends = (rootDir: string, bin: string) => {
   }
 }
 
-/** writeFixture: the configuration, the models, catalog patches and the keys. */
+/** The configuration, the models, catalog patches and the keys. */
 const writeFixture = (dir: string, edit = false) =>
   run(
     Effect.scoped(
@@ -181,7 +181,7 @@ export interface Gateway {
   readonly events: () => ReadonlyArray<Record<string, unknown>>
 }
 
-/** Workspace.Start: a fixture root in dir and a gateway on it, once it answers /health. */
+/** A fixture root in dir and a gateway on it, once it answers /health. */
 export const start = async (dir: string, o: LabOptions = {}): Promise<Gateway> => {
   fs.mkdirSync(join(dir, "home"), { recursive: true, mode: 0o700 })
   fs.mkdirSync(join(dir, "run"), { recursive: true, mode: 0o700 })
@@ -302,7 +302,7 @@ export const start = async (dir: string, o: LabOptions = {}): Promise<Gateway> =
   return g
 }
 
-/** chooseBackends: the lab backend for each fixture model automatic selection found none for. */
+/** The lab backend for each fixture model automatic selection found none for. */
 const chooseBackends = async (g: Gateway, edit = false) => {
   const auth = { authorization: `Bearer ${g.keys.admin}` }
   for (const id of edit ? [...FIXTURE_MODELS, EDIT] : FIXTURE_MODELS) {

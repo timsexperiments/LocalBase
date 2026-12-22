@@ -17,7 +17,7 @@ export interface DefaultModelsContext {
   readonly sql: SqlClient.SqlClient
   readonly catalog: Catalog
   /** Hands the saved configuration to the runtimes. */
-  readonly publish: (saved: Config) => void
+  readonly publish: (saved: Config) => Effect.Effect<void>
   readonly changes: ChangeLog
 }
 
@@ -38,7 +38,7 @@ const select = (catalog: Catalog, models: ReadonlyArray<string>) => (c: Config) 
   return Result.succeed(undefined)
 }
 
-export const setDefaultChatModels = Effect.fn("conf.setDefaultChatModels")(function* (
+export const setDefaultChatModels = Effect.fnUntraced(function* (
   ctx: DefaultModelsContext,
   models: ReadonlyArray<string>,
   actor: Actor

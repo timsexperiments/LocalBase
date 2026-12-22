@@ -5,7 +5,7 @@
  * the machine is doing. An unknown figure is null, never 0. Reads share one sample a second, so polling
  * never spawns a process per call.
  */
-import { Effect } from "effect"
+import { Effect, Schema } from "effect"
 import { HttpServerRequest } from "effect/http"
 import { hostname } from "node:os"
 import { authenticated, can } from "../../../auth/auth.ts"
@@ -19,9 +19,8 @@ import { setSetting, setting } from "../../../store/settings.ts"
 import { failureError } from "../../../video/failure.ts"
 import * as ApiError from "../../httpx/errors.ts"
 import { utf8Text } from "../../httpx/encode.ts"
-import { readBounded } from "../../httpx/json.ts"
+import { readBounded, bodyReader } from "../../httpx/json.ts"
 import { trimWhitespace } from "../../../obs/otlpconfig.ts"
-import { isObject } from "../../../shared/guards.ts"
 import type { Options, Request, Response, ServiceRuntime, Spawner } from "./options.ts"
 
 /** Holds the owner's name for this computer. It stays out of logs and diagnostics. */
@@ -136,7 +135,7 @@ const hostActivity = (o: Options): Record<string, unknown> => {
   return { busy: busy || runs > 0, image, llm, runs: { active: runs }, stt, tts, video }
 }
 
-/** hostAPI serves GET /_localbase/host (models:read; the route table checks it). */
+/** Serves GET /_localbase/host (models:read; the route table checks it). */
 export const hostAPI = (o: Options): Effect.Effect<Response> =>
   Effect.gen(function* () {
     const { name, source } = yield* computerName(o)
@@ -153,7 +152,7 @@ export const hostAPI = (o: Options): Effect.Effect<Response> =>
 const CONTROL = /[\u0000-\u001f\u007f-\u009f]/
 
 /** Sets the owner's name for this computer; an empty one goes back to the machine's own. */
-export const setComputerName = Effect.fn("admin.setComputerName")(function* (o: Options, given: string) {
+export const setComputerName = Effect.fnUntraced(function* (o: Options, given: string) {
   const name = trimWhitespace(given)
   if ([...name].length > 64 || CONTROL.test(name)) {
     return yield* ApiError.badRequest("A computer name is at most 64 characters, with no control characters.")
@@ -164,16 +163,9 @@ export const setComputerName = Effect.fn("admin.setComputerName")(function* (o: 
   return yield* computerName(o)
 })
 
-const nameOf = (text: string): string | undefined => {
-  try {
-    const v: unknown = JSON.parse(text)
-    return isObject(v) && typeof v["name"] === "string" ? v["name"] : undefined
-  } catch {
-    return undefined
-  }
-}
+const readName = bodyReader(Schema.Struct({ name: Schema.String }), "ignore")
 
-/** computerNameAPI serves PUT /_localbase/computer-name (models:manage). */
+/** Serves PUT /_localbase/computer-name (models:manage). */
 export const computerNameAPI = (o: Options): Effect.Effect<Response, never, Request> =>
   Effect.gen(function* () {
     const p = yield* o.caller
@@ -185,7 +177,8 @@ export const computerNameAPI = (o: Options): Effect.Effect<Response, never, Requ
     }
     if (!can(p, "models:manage")) return ApiError.toResponse(yield* ApiError.forbiddenHere)
     const body = yield* Effect.result(readBounded(1024))
-    const given = body._tag === "Failure" || body.success.length > 1024 ? undefined : nameOf(utf8Text(body.success))
+    const given =
+      body._tag === "Failure" || body.success.length > 1024 ? undefined : readName(utf8Text(body.success))?.name
     if (given === undefined) return ApiError.toResponse(ApiError.badRequest("Provide a name."))
     return yield* setComputerName(o, given).pipe(
       Effect.map((got) => ApiError.json(200, { name: got.name, nameSource: got.source })),
@@ -226,9 +219,9 @@ const EMPTY_PREVIEW: AdmissionPreview = {
 }
 
 /**
- * admissionAPI serves GET /_localbase/models/{id}/admission: what a request for this model would meet
- * now. It runs the real admission's evaluate and maps the outcome through the real refusal, and
- * starts, stops and installs nothing.
+ * Serves GET /_localbase/models/{id}/admission: what a request for this model would meet now. It runs the
+ * real admission's evaluate and maps the outcome through the real refusal, and starts, stops and installs
+ * nothing.
  */
 export const admissionAPI = (o: Options, id: string): Effect.Effect<Response, never, Request | Spawner> =>
   Effect.gen(function* () {

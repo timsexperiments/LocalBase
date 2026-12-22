@@ -111,7 +111,7 @@ export const beyondRequests = (k: ComparedKey): Array<string> =>
 export const permissions = (scopes: ReadonlyArray<string>): string =>
   scopes.length === 0 ? "no permissions" : scopes.join(", ")
 
-/** holdBack keeps a key that can do more than make requests out of a restore, unless it's named. */
+/** Keeps a key that can do more than make requests out of a restore, unless it's named. */
 const holdBack = (
   staged: SqlClient.SqlClient,
   id: string,
@@ -131,10 +131,7 @@ const holdBack = (
     rep.keysHeldBack.push({ id, name: k.name, why: permissions(beyond) })
   })
 
-/**
- * checkKeyNames refuses a name that did nothing. It may be a mistyped id, with the real key left on its
- * current secret.
- */
+/** Refuses a name that did nothing. It may be a mistyped id, with the real key left on its current secret. */
 const checkKeyNames = (bringBack: ReadonlyArray<string>, used: ReadonlySet<string>) =>
   Effect.gen(function* () {
     for (const id of bringBack) {
@@ -148,7 +145,7 @@ const checkKeyNames = (bringBack: ReadonlyArray<string>, used: ReadonlySet<strin
   })
 
 /**
- * holdBackKeys is for a restore with no keys of a root's to set a backup's against: a new root, a root with
+ * For a restore with no keys of a root's to set a backup's against: a new root, a root with
  * no keys, or one that can't be read. An ordinary key comes, since getting its clients back is what a
  * backup is for. A key that can do more doesn't, since this is just where a file would bring in an
  * administrator's key unnoticed.
@@ -166,7 +163,7 @@ export const holdBackKeys = (staged: SqlClient.SqlClient, rep: Report, bringBack
     yield* checkKeyNames(bringBack, used)
   })
 
-/** activeKeys lists every key that would work, with what it may do, by the gateway's own reading. */
+/** Lists every key that would work, with what it may do, by the gateway's own reading. */
 export const activeKeys = (sql: SqlClient.SqlClient) =>
   Effect.gen(function* () {
     const keys = yield* Store.listAPIKeys(sql).pipe(
@@ -196,10 +193,10 @@ export const readComparedUsers = (sql: SqlClient.SqlClient) =>
   })
 
 /**
- * compareWithTarget keeps the keys of the root being replaced as they are, and says so. Restoring must not
- * revive a key someone revoked or rotated because it leaked, and a file mustn't add one to a root that has
- * its own. Keys named in bringBack take the backup's version, and the report names them. It says whether
- * every key could be compared.
+ * Keeps the keys of the root being replaced as they are, and says so. Restoring must not revive a key someone
+ * revoked or rotated because it leaked, and a file mustn't add one to a root that has its own. Keys named in
+ * bringBack take the backup's version, and the report names them. It says whether every key could be
+ * compared.
  */
 export const compareWithTarget = (
   staged: SqlClient.SqlClient,

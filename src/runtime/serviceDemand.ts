@@ -52,7 +52,7 @@ export const estimatedDemand = (catalog: Catalog, t: Target): Demand => {
 }
 
 /** The estimate, or what the backend was seen to need if that is more. */
-export const serviceDemand = Effect.fn("service.demand")(function* (
+export const serviceDemand = Effect.fnUntraced(function* (
   catalog: Catalog,
   store: Store | undefined,
   t: Target

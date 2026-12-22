@@ -28,9 +28,7 @@ export class FakeIdP {
   claims: Record<string, unknown> = {}
   /** Replaces the signed token (a forged or corrupted one). */
   tamper: ((token: string, claims: Record<string, unknown>) => string) | undefined = undefined
-  /** Replaces the discovery document. */
   discovery: (() => Response) | undefined = undefined
-  /** What each path was asked. */
   readonly asked = new Map<string, number>()
 
   sign(claims: Record<string, unknown>): string {
@@ -120,7 +118,6 @@ export const browserFor = (
   ...regs: ReadonlyArray<Registration>
 ): Browser => new Browser(st, tempDir(), directConfig(...regs), fetch)
 
-/** A cookie as a request carries it. */
 export interface Cookie {
   readonly name: string
   readonly value: string

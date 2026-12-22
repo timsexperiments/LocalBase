@@ -11,7 +11,7 @@ import * as Hooks from "../../../src/gateway/httpx/hooks.ts"
 import type { InnerHandler } from "../../../src/gateway/runs/innerRequest.ts"
 import { make, type Manager, type Options } from "../../../src/gateway/runs/manager.ts"
 
-/** gatewaytest.ChatModel: the chat model of the test catalog. */
+/** The chat model of the test catalog. */
 export const CHAT_MODEL = "qwen3.5-9b-q4_k_m"
 
 /** The request id the stub's chat answers carry, as the gateway's middleware sets one. */
@@ -37,9 +37,8 @@ const jsonAnswer = (status: number, text: string) =>
   HttpServerResponse.text(text, { status, contentType: "application/json" })
 
 /**
- * asGateway: what the gateway's request middleware does around a route: a server span carrying the
- * request id (set before the route runs), and the id on the
- * answer's X-Localbase-Request-Id.
+ * What the gateway's request middleware does around a route: a server span carrying the request id (set
+ * before the route runs), and the id on the answer's X-Localbase-Request-Id.
  */
 const asGateway = (route: InnerHandler): InnerHandler =>
   Effect.gen(function* () {
@@ -49,7 +48,7 @@ const asGateway = (route: InnerHandler): InnerHandler =>
   }).pipe(Effect.withSpan("POST /v1", { kind: "server" }))
 
 /**
- * stubInner: answers a run's inner request the way the gateway's /v1 routes do, for what the runs tests
+ * Answers a run's inner request the way the gateway's /v1 routes do, for what the runs tests
  * send:
  *   - a chat: the last message's content says what comes back. "fake:slow <n>" streams n words 50 ms
  *     apart, "fake:burst <n>" streams n words at once, "fake:reply <text>" streams the text,
@@ -176,7 +175,7 @@ export interface LogLine {
 
 export const tempDir = (): string => mkdtempSync(join(tmpdir(), "lb-runs-"))
 
-/** stubOptions: a Manager's options with stubInner behind it, for one caller, "local", keeping its runs in dir. */
+/** A Manager's options with stubInner behind it, for one caller, "local", keeping its runs in dir. */
 export const stubOptions = (dir: string, stub: StubOptions = {}): Options => ({
   handler: stubInner(stub),
   owner: Effect.succeed("local"),
@@ -191,7 +190,7 @@ export interface Made {
   readonly close: () => Promise<void>
 }
 
-/** NewManager: a manager open until close, with its log lines kept. */
+/** A manager open until close, with its log lines kept. */
 export const newManager = (options: Options): Made => {
   const logs: Array<LogLine> = []
   const logger = Logger.make(({ message, logLevel, fiber }) => {
@@ -216,7 +215,7 @@ export const closeAll = async (): Promise<void> => {
   for (const close of open.splice(0)) await close()
 }
 
-/** newRunHarness: serves a Manager's routes, as the gateway does for one caller, "local". */
+/** Serves a Manager's routes, as the gateway does for one caller, "local". */
 export const newRunHarness = (
   stub: StubOptions = {},
   options: Partial<Options> = {},
@@ -247,7 +246,7 @@ export const newRunHarness = (
 
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
-/** WaitFor: polls cond for up to ms. */
+/** Polls cond for up to ms. */
 export const waitFor = async (ms: number, cond: () => boolean | Promise<boolean>): Promise<boolean> => {
   const deadline = Date.now() + ms
   while (Date.now() < deadline) {
@@ -257,7 +256,7 @@ export const waitFor = async (ms: number, cond: () => boolean | Promise<boolean>
   return cond()
 }
 
-/** ChatBody: a chat request for CHAT_MODEL with one user message, content. */
+/** A chat request for CHAT_MODEL with one user message, content. */
 export const chatBody = (content: string): string =>
   `{"model":"${CHAT_MODEL}","messages":[{"role":"user","content":"${content}"}]}`
 
@@ -266,7 +265,7 @@ export const wordsOf = (n: number): string => words(String(n)).join("")
 
 export type Json = Record<string, unknown>
 
-/** Content: the text of a run's output. */
+/** The text of a run's output. */
 export const content = (m: Json): string => {
   const out = m["output"]
   if (typeof out !== "object" || out === null) return ""
@@ -282,7 +281,7 @@ export interface RunEventSeen {
 
 const TERMINAL = new Set(["completed", "failed", "cancelled", "interrupted"])
 
-/** RunClient: talks to one gateway as one caller. */
+/** Talks to one gateway as one caller. */
 export class RunClient {
   constructor(readonly base: string) {}
 
@@ -303,7 +302,7 @@ export class RunClient {
     return [r.status, m]
   }
 
-  /** Start: creates a chat run and returns its id. */
+  /** Creates a chat run and returns its id. */
   async start(text: string): Promise<string> {
     const [code, m] = await this.do("POST", "/_localbase/runs/v1/chat/completions", chatBody(text))
     if (code !== 202 || m["object"] !== "localbase.run") throw new Error(`create: ${code} ${JSON.stringify(m)}`)
@@ -316,7 +315,7 @@ export class RunClient {
     return m
   }
 
-  /** WaitStatus: polls until the run reaches one of the statuses; a run that ended otherwise fails. */
+  /** Polls until the run reaches one of the statuses; a run that ended otherwise fails. */
   async waitStatus(id: string, ...statuses: Array<string>): Promise<Json> {
     let m: Json = {}
     const ok = await waitFor(10_000, async () => {
@@ -330,8 +329,8 @@ export class RunClient {
   }
 
   /**
-   * Events: reads a run's event stream until stop returns true or the stream ends; the events, the
-   * comments seen, and the response headers.
+   * Reads a run's event stream until stop returns true or the stream ends; the events, the comments seen, and
+   * the response headers.
    */
   async events(
     id: string,
@@ -382,8 +381,8 @@ export class RunClient {
   }
 }
 
-/** streamErr: the chat content that makes the stub send payload as a stream event (its quotes escaped for the JSON). */
+/** The chat content that makes the stub send payload as a stream event (its quotes escaped for the JSON). */
 export const streamErr = (payload: string): string => "fake:streamerr " + payload.replaceAll('"', '\\"')
 
-/** flushed: once the checkpoints mgr was asked for are on disk (they are written on another thread). */
+/** Resolves once the checkpoints mgr was asked for are on disk (they are written on another thread). */
 export const flushed = (mgr: Manager): Promise<void> => Effect.runPromise(mgr.checkpoints.flush)

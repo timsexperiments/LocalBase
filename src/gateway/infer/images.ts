@@ -156,7 +156,7 @@ const imageTelemetry = (h: Handler, lease: ServiceLease, started: number) =>
   )
 
 /** POST /v1/images/generations. */
-export const imageGeneration = Effect.fn("infer.imageGeneration")((h: Handler) =>
+export const imageGeneration = (h: Handler) =>
   leased((scope) =>
     Effect.gen(function* () {
       const started = Date.now()
@@ -192,7 +192,6 @@ export const imageGeneration = Effect.fn("infer.imageGeneration")((h: Handler) =
       )
     })
   )
-)
 
 interface EditFile {
   readonly data: Uint8Array
@@ -201,7 +200,7 @@ interface EditFile {
 }
 
 /** POST /v1/images/edits. */
-export const imageEdit = Effect.fn("infer.imageEdit")((h: Handler) =>
+export const imageEdit = (h: Handler) =>
   leased((scope) =>
     Effect.gen(function* () {
       const started = Date.now()
@@ -346,4 +345,3 @@ export const imageEdit = Effect.fn("infer.imageEdit")((h: Handler) =>
       )
     })
   )
-)

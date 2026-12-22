@@ -15,7 +15,7 @@ const hostileValues: Record<string, string> = {
   nul: "a\x00b"
 }
 
-/** unsafeOnATerminal: what in printed text could still move the cursor, reorder it or fake a line. */
+/** What in printed text could still move the cursor, reorder it or fake a line. */
 const unsafeOnATerminal = (out: string): string => {
   for (const r of ["\x1b", "\x07", "\u009b", "‮", " ", "\x00"]) if (out.includes(r)) return JSON.stringify(r)
   for (const line of out.split("\n")) if (line.trim().startsWith("FAKE-LINE")) return "a value started its own line"

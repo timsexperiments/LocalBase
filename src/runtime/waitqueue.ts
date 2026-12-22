@@ -4,7 +4,7 @@
  * A runtime's FIFO of waiting requests. Every change to it happens in synchronous code, so the
  * bookkeeping needs no lock.
  */
-import { Deferred, Effect, Exit, type Tracer } from "effect"
+import { Clock, Deferred, Effect, Exit, type Tracer } from "effect"
 import { QueueTimeoutError } from "./errors.ts"
 
 export interface Queued<L, E> {
@@ -14,6 +14,8 @@ export interface Queued<L, E> {
   readonly arrived: number
   /** The span of the request, which a switch it triggers belongs to. */
   readonly requester: Tracer.AnySpan | undefined
+  /** Ends the timing of its wait, if it had to wait. */
+  stopWaiting: () => void
   /** Completed once: with nothing (the lease is in `lease`) or with the runtime's error. */
   readonly ready: Deferred.Deferred<void, E>
   lease: L | undefined
@@ -34,6 +36,7 @@ export const newQueued = <L, E>(
   key,
   arrived,
   requester,
+  stopWaiting: () => {},
   ready: Deferred.makeUnsafe<void, E>(),
   lease: undefined,
   done: false,
@@ -44,7 +47,22 @@ export const newQueued = <L, E>(
 export const removeQueued = <L, E>(q: Array<Queued<L, E>>, w: Queued<L, E>): void => {
   const i = q.indexOf(w)
   if (i >= 0) q.splice(i, 1)
+  w.stopWaiting()
 }
+
+/** Times w's wait with a span, until it leaves the queue or its own switch begins. */
+export const timeWait = <L, E>(w: Queued<L, E>, makeSpan: Effect.Effect<Tracer.Span>): Effect.Effect<void> =>
+  Effect.suspend(() => {
+    if (w.done || w.dispatching) return Effect.void
+    return Effect.flatMap(makeSpan, (span) =>
+      Clock.clockWith((clock) =>
+        Effect.sync(() => {
+          w.stopWaiting = () => span.end(clock.currentTimeNanosUnsafe(), Exit.void)
+          if (w.done || w.dispatching) w.stopWaiting()
+        })
+      )
+    )
+  })
 
 /** Wakes w's waiter. A lease, if any, must be set first. */
 export const answer = <L, E>(w: Queued<L, E>, err: E | undefined): void => {
@@ -54,16 +72,19 @@ export const answer = <L, E>(w: Queued<L, E>, err: E | undefined): void => {
 
 /**
  * Waits for w's lease, a runtime error or the queue deadline. An interrupted request gives back a
- * lease it was already granted. `pump` runs after w leaves the queue, so the next request can go.
+ * lease it was already granted. `pump` runs after w leaves the queue, so the next request can go, and
+ * `begin` as the wait begins.
  */
 export const waitQueued = <L, E>(
   q: Array<Queued<L, E>>,
   w: Queued<L, E>,
   timeoutMs: number,
   pump: () => void,
-  release: (lease: L) => Effect.Effect<void>
+  release: (lease: L) => Effect.Effect<void>,
+  begin: Effect.Effect<void> = Effect.void
 ): Effect.Effect<L, E | QueueTimeoutError> =>
   Effect.gen(function* () {
+    yield* begin
     const deadline = Date.now() + timeoutMs
     while (true) {
       const left = deadline - Date.now()

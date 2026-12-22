@@ -4,35 +4,36 @@
  * Email delivery: `<root>/email-delivery.json`, and a plain-text message over SMTP (EHLO, STARTTLS or implicit
  * TLS, AUTH PLAIN, MAIL, RCPT, DATA, QUIT).
  */
-import { Data, Effect } from "effect"
+import { Data, Effect, Schema, type Types, Result } from "effect"
 import { randomBytes } from "node:crypto"
 import * as net from "node:net"
 import { join } from "node:path"
 import * as tls from "node:tls"
 import { marshal } from "../shared/json.ts"
 import { AccessLoadError, readConfigFile, removeFile, writePrivate } from "./access.ts"
-import { decodeFields, str } from "./decode.ts"
 import { validEmail } from "./policy.ts"
 import { byteLen } from "./web.ts"
-import { isObject } from "../shared/guards.ts"
+import { text, sparseText, whole, orEmpty, jsonReader } from "../shared/schema.ts"
 
-/** SMTP authentication. */
-export interface EmailAuth {
+const EmailAuthSchema = Schema.Struct({
   /** none | password */
-  kind: string
-  username: string
-  password: string
-}
+  kind: text,
+  username: sparseText,
+  password: sparseText
+})
+/** SMTP authentication. */
+export type EmailAuth = Types.Mutable<typeof EmailAuthSchema.Type>
 
-/** email-delivery.json. */
-export interface EmailConfig {
-  host: string
-  port: number
+export const EmailSchema = Schema.Struct({
+  host: text,
+  port: whole,
   /** tls | starttls */
-  security: string
-  authentication: EmailAuth
-  from: string
-}
+  security: text,
+  authentication: orEmpty(EmailAuthSchema, {}),
+  from: text
+})
+/** email-delivery.json. */
+export type EmailConfig = Types.Mutable<typeof EmailSchema.Type>
 
 /** Why a configuration is invalid, or undefined. */
 export const validateEmail = (c: EmailConfig): string | undefined => {
@@ -62,53 +63,23 @@ export const emailSummary = (c: EmailConfig): Record<string, unknown> => ({
   security: c.security
 })
 
-/** The configuration as json.Marshal writes the struct. */
-export const emailValue = (c: EmailConfig): unknown => {
-  const authentication: Record<string, unknown> = { kind: c.authentication.kind }
-  if (c.authentication.username !== "") authentication["username"] = c.authentication.username
-  if (c.authentication.password !== "") authentication["password"] = c.authentication.password
-  return { host: c.host, port: c.port, security: c.security, authentication, from: c.from }
-}
+/** A configuration as it is written, empty credentials left out. */
+export const emailValue = Schema.encodeSync(EmailSchema)
 
 export const emailJSON = (c: EmailConfig): string => marshal(emailValue(c))
 
-/** Parses email-delivery.json's text; undefined if it can't be read. */
-export const parseEmail = (text: string): EmailConfig | undefined => {
-  try {
-    const v: unknown = JSON.parse(text)
-    if (!isObject(v) && v !== null) return undefined
-    return decodeEmail(v)
-  } catch {
-    return undefined
-  }
-}
+const readEmail = jsonReader(EmailSchema, { unknownKeys: "refuse" })
 
-/** Reads a parsed configuration, unknown fields refused; throws DecodeError. */
-export const decodeEmail = (v: unknown): EmailConfig => {
-  const f = decodeFields(v, {
-    host: "string",
-    port: "int",
-    security: "string",
-    authentication: "any",
-    from: "string"
-  })
-  const a = decodeFields(f["authentication"] ?? null, { kind: "string", username: "string", password: "string" })
-  return {
-    host: str(f, "host"),
-    port: typeof f["port"] === "number" ? f["port"] : 0,
-    security: str(f, "security"),
-    authentication: { kind: str(a, "kind"), username: str(a, "username"), password: str(a, "password") },
-    from: str(f, "from")
-  }
-}
+/** Parses email-delivery.json's text; undefined if it can't be read. */
+export const parseEmail = (text: string): EmailConfig | undefined => Result.getOrUndefined(readEmail(text))
 
 export const emailPath = (rootDir: string): string => join(rootDir, "email-delivery.json")
 
-/** A configuration Validate refused. */
+/** A configuration {@link validateEmail} refused. */
 export class InvalidEmailError extends Data.TaggedError("InvalidEmailError")<{ readonly message: string }> {}
 
 /** Reads email-delivery.json; undefined when not configured. */
-export const loadEmail = Effect.fn("auth.loadEmail")(function* (rootDir: string) {
+export const loadEmail = Effect.fnUntraced(function* (rootDir: string) {
   const text = yield* readConfigFile(emailPath(rootDir), "Unable to read email delivery configuration.")
   if (text === undefined) return undefined
   const c = parseEmail(text)
@@ -121,7 +92,7 @@ export const loadEmail = Effect.fn("auth.loadEmail")(function* (rootDir: string)
 })
 
 /** Writes email-delivery.json (0600). */
-export const saveEmail = Effect.fn("auth.saveEmail")(function* (rootDir: string, c: EmailConfig) {
+export const saveEmail = Effect.fnUntraced(function* (rootDir: string, c: EmailConfig) {
   const invalid = validateEmail(c)
   if (invalid !== undefined) return yield* new InvalidEmailError({ message: invalid })
   yield* writePrivate(emailPath(rootDir), emailValue(c))
@@ -184,7 +155,7 @@ export const categorize = (err: unknown): DeliveryError => {
 
 const HEX = "0123456789ABCDEF"
 
-/** mime/quotedprintable's Writer in text mode, over the whole text. */
+/** Quoted-printable for text: line breaks stay line breaks. */
 export const quotedPrintable = (text: string): string => {
   const out: Array<string> = []
   let line = ""
@@ -238,7 +209,7 @@ export const quotedPrintable = (text: string): string => {
   return out.join("")
 }
 
-/** mime.QEncoding.Encode("utf-8", s). */
+/** A header value as an RFC 2047 Q-encoded UTF-8 word. */
 export const qEncode = (s: string): string => {
   if (!/[^\x20-\x7e\t]/.test(s)) return s
   const max = 75 - "=?utf-8?q?".length - "?=".length
@@ -264,7 +235,7 @@ export const qEncode = (s: string): string => {
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 
-/** time.Now().Format(time.RFC1123Z), in local time. */
+/** An RFC 1123 date with a numeric zone, in local time. */
 export const rfc1123z = (d: Date = new Date()): string => {
   const p = (n: number) => String(n).padStart(2, "0")
   const off = -d.getTimezoneOffset()

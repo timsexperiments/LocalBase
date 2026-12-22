@@ -21,7 +21,7 @@ interface Node<H> {
   multi?: Node<H>
   pattern?: string
   handler?: H
-  /** How many segments its pattern has (exactMatch). */
+  /** How many segments its pattern has. */
   segments: number
   /** The pattern ends in a multi wildcard (or a trailing slash). */
   isMulti: boolean

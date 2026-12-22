@@ -14,6 +14,7 @@ import { EnvironmentError } from "../conf/environment.ts"
 import * as GatewayConfig from "../conf/GatewayConfig.ts"
 import type { Listening } from "../gateway/listener.ts"
 import * as Telemetry from "../obs/Telemetry.ts"
+import { detached } from "../otlp/trace.ts"
 import { canonicalOrSelf } from "../root/canonical.ts"
 import { PressureMonitor } from "../runtime/pressure.ts"
 import { errorText } from "../shared/errors.ts"
@@ -50,7 +51,7 @@ export interface StopHooks {
 }
 
 /** The catalog feed check and the memory pressure monitor. A check in flight is not cut short. */
-const startMonitors = Effect.fn("gateway.startMonitors")(function* (
+const startMonitors = Effect.fnUntraced(function* (
   rootDir: string,
   catalog: Parameters<typeof makeFeedCheck>[1],
   runtimes: Runtimes
@@ -58,8 +59,7 @@ const startMonitors = Effect.fn("gateway.startMonitors")(function* (
   const feed = yield* Effect.forkScoped(
     Effect.uninterruptible(makeFeedCheck(rootDir, catalog)).pipe(
       Effect.repeat(Schedule.spaced(Duration.millis(FEED_CHECK_INTERVAL))),
-      Effect.asVoid,
-      Effect.withSpan("catalog.feedScheduler")
+      Effect.asVoid
     )
   )
   // Memory pressure: constrained stops idle runtimes; critical stops them all.
@@ -71,7 +71,7 @@ const startMonitors = Effect.fn("gateway.startMonitors")(function* (
 })
 
 /** Completes with a failure once the listener has failed for good, after logging it. */
-const watchListener = Effect.fn("gateway.watchListener")(function* (listening: Listening) {
+const watchListener = Effect.fnUntraced(function* (listening: Listening) {
   const failed = yield* Deferred.make<never, ListenerFailed>()
   yield* Effect.forkScoped(
     listening.failed.pipe(
@@ -240,7 +240,7 @@ export const run = (options: ServeOptions): Effect.Effect<void, RunError> => {
       const served = yield* badDocument(Effect.uninterruptible(Layer.build(layer(options, hooks))))
       return yield* Context.get(served, Serving).failed
     })
-  )
+  ).pipe(detached)
 }
 
 /** What a run fails with: bad input, or what kept it from starting or serving. */

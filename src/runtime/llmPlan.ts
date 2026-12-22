@@ -62,7 +62,7 @@ export class LlmPlanner {
     return t?.imported === true ? undefined : this.deps.catalog.byId(modelId)
   }
 
-  readonly plan = Effect.fn("llm.plan")(
+  readonly plan = Effect.fnUntraced(
     { self: this },
     function* (modelId: string, t: Target | undefined): Effect.fn.Return<LLMPlan, RuntimeFailure> {
       const s = this.deps
@@ -125,7 +125,6 @@ export class LlmPlanner {
     }
   })
 
-  /** The demand this launch is admitted with. */
   demandFor(modelId: string, plan: LLMPlan, t: Target | undefined): Effect.Effect<Demand> {
     if (t !== undefined && t.backend.adapter === "process-openai/v1") {
       return Effect.succeed(declaredDemand(plan.artifactBytes, t.backend))
@@ -138,7 +137,7 @@ export class LlmPlanner {
    * exactly this file and launch shape, then the estimate. Evidence applies only when the launch
    * loads the catalog's primary file.
    */
-  readonly admissionDemand = Effect.fn("llm.admissionDemand")(
+  readonly admissionDemand = Effect.fnUntraced(
     { self: this },
     function* (spec: Spec | undefined, plan: LLMPlan): Effect.fn.Return<Demand> {
       const p = spec === undefined ? undefined : primary(spec)

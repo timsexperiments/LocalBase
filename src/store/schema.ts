@@ -21,8 +21,8 @@ const INITIAL: ReadonlyArray<string> = [
     root TEXT NOT NULL,
     gateway_host TEXT NOT NULL DEFAULT '127.0.0.1',
     gateway_port INTEGER NOT NULL DEFAULT 2273,
-    host TEXT NOT NULL,
-    port INTEGER NOT NULL,
+    llm_host TEXT NOT NULL,
+    llm_port INTEGER NOT NULL,
     ctx_size INTEGER NOT NULL,
     ctx_mode TEXT NOT NULL DEFAULT 'auto',
     stt_host TEXT NOT NULL,
@@ -264,10 +264,14 @@ const failed = (cause: unknown) => new StoreError({ message: sqliteMessage(cause
 
 /**
  * The database's schema version, or 0 when it holds nothing. Fails for a database LocalBase did not
- * make or that a newer version wrote. It only reads.
+ * make or that a newer version wrote. A config table of another shape means another build made it; any
+ * other damage is left to the reads that meet it, so a damaged root can still be backed up and restored.
+ * It only reads.
  */
-export const schemaVersion = Effect.fn("store.schemaVersion")(function* (sql: Sql) {
-  const tables = yield* sql<{ name: string }>`SELECT name FROM sqlite_master`.pipe(Effect.mapError(failed))
+export const schemaVersion = Effect.fnUntraced(function* (sql: Sql) {
+  const tables = yield* sql<{ name: string; sql: string | null }>`SELECT name, sql FROM sqlite_master`.pipe(
+    Effect.mapError(failed)
+  )
   if (tables.length === 0) return 0
   if (!tables.some((t) => t.name === "schema_version")) return yield* unrecognised()
   const rows = yield* sql<Record<string, unknown>>`SELECT * FROM schema_version`.pipe(Effect.mapError(failed))
@@ -278,11 +282,15 @@ export const schemaVersion = Effect.fn("store.schemaVersion")(function* (sql: Sq
       message: `A newer LocalBase wrote this database (schema ${version}; this version reads ${SCHEMA_VERSION}). Upgrade LocalBase.`
     })
   }
+  const config = tables.find((t) => t.name === "config")?.sql
+  if (version === SCHEMA_VERSION && config && collapse(config) !== expectedDefinitions().get("table config")?.sql) {
+    return yield* unrecognised()
+  }
   return version
 })
 
 /** Applies the pending migrations. Run it inside a write transaction. */
-export const migrate = Effect.fn("store.migrate")(function* (sql: Sql) {
+export const migrate = Effect.fnUntraced(function* (sql: Sql) {
   const version = yield* schemaVersion(sql)
   if (version === SCHEMA_VERSION) return
   for (const statement of MIGRATIONS.slice(version).flat()) {
@@ -344,7 +352,7 @@ const expectedDefinitions = (): ReadonlyMap<string, Definition> => {
  * How a database differs from the current schema, empty when it does not. It compares the statements
  * SQLite keeps and runs none of them, so it is safe on a database someone else made.
  */
-export const schemaDifferences = Effect.fn("store.schemaDifferences")(function* (sql: Sql) {
+export const schemaDifferences = Effect.fnUntraced(function* (sql: Sql) {
   const actual = byKey(yield* sql.unsafe<Definition>(DEFINITIONS))
   const expected = expectedDefinitions()
   const differences: Array<string> = []

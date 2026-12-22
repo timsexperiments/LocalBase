@@ -6,14 +6,13 @@
  * written over the running binary: it is replaced by a rename, and the old file is kept for rollback.
  */
 import releaseKeys from "../../assets/release-keys.json" with { type: "json" }
-import { Data, Duration, Effect, Option, Stream } from "effect"
+import { Data, Duration, Effect, Option, Stream, Schema, Result } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { createHash, createPublicKey, verify } from "node:crypto"
 import { environment, valueOf } from "../conf/environment.ts"
 import { replaceWindows } from "../windows/replace.ts"
 import * as fs from "node:fs"
 import { join } from "node:path"
-import * as J from "../models/json.ts"
 import { makeAgents, nodeRequest } from "../localhttp/nodeFetch.ts"
 import { isLoopback, parseAddr } from "../netguard/addr.ts"
 import { proxyFor, UrlError } from "../netguard/netguard.ts"
@@ -23,6 +22,7 @@ import { extraKeys } from "./testkey.ts"
 import { readBounded } from "../shared/body.ts"
 import { errorText } from "../shared/errors.ts"
 import { rfc3339Local } from "../shared/time.ts"
+import { jsonReader, text } from "../shared/schema.ts"
 
 /** The one request the check makes. */
 export const DEFAULT_API = "https://api.github.com/repos/timsexperiments/LocalBase/releases/latest"
@@ -296,10 +296,7 @@ export class RateLimited extends Data.TaggedError("RateLimited")<{ readonly rese
   }
 }
 
-const releaseCodec = J.struct<{ readonly tag_name: string; readonly html_url: string }>("", "struct {...}", {
-  tag_name: J.field(J.string),
-  html_url: J.field(J.string)
-})
+const readRelease = jsonReader(Schema.Struct({ tag_name: text, html_url: text }))
 
 const MAX_RELEASE_BYTES = 4 << 20
 
@@ -327,11 +324,11 @@ export const latest = Effect.fn("upgrade.latest")(function* (s: Source, etag: st
     const bytes = yield* readBounded(res, MAX_RELEASE_BYTES).pipe(
       Effect.mapError((e) => fail("GitHub's answer could not be read", e))
     )
-    const body = J.decode(bytes, releaseCodec)
-    if (body.err !== undefined) return yield* fail("GitHub's answer could not be read")
+    const body = readRelease(bytes)
+    if (Result.isFailure(body)) return yield* fail("GitHub's answer could not be read")
     return {
-      tag: body.value.tag_name,
-      url: body.value.html_url,
+      tag: body.success.tag_name,
+      url: body.success.html_url,
       etag: res.headers.get("ETag") ?? "",
       notModified: false
     } satisfies Latest

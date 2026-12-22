@@ -36,7 +36,7 @@ export const READ_BUSY_MILLIS_LIMIT = 5000
 /** How long a step keeps trying a busy database, in ms. */
 export const BUSY_WAIT_LIMIT_MS = 60_000
 
-/** leaveWALPragma takes a database out of write-ahead logging. */
+/** Takes a database out of write-ahead logging. */
 export const LEAVE_WAL_PRAGMA = "PRAGMA journal_mode=DELETE"
 
 export const leaveWALStatement = (o: Options): string =>

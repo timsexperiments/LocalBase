@@ -9,7 +9,6 @@ import { struct } from "../shared/json.ts"
 import { GIB } from "./estimate.ts"
 import { output, type Spawner, spawner } from "./process.ts"
 
-/** One GPU as nvidia-smi reports it. */
 export interface NvidiaGPU {
   readonly name: string
   readonly memoryMiB: number
@@ -90,7 +89,6 @@ export const detectNvidiaWith = (sp: Spawner): Effect.Effect<ReadonlyArray<Nvidi
     ? Effect.succeed([])
     : smi(sp, "name,memory.total").pipe(Effect.map((out) => (out === undefined ? [] : parseNvidiaSMI(out))))
 
-/** {@link detectNvidiaWith} with the spawner in context. */
 export const detectNvidia = Effect.flatMap(spawner, detectNvidiaWith)
 
 /** Whether an NVIDIA GPU is present, asked once per process. */
@@ -104,7 +102,6 @@ export const nvidiaPresentWith = (sp: Spawner): Effect.Effect<boolean> =>
         })
       )
 
-/** {@link nvidiaPresentWith} with the spawner in context. */
 export const nvidiaPresent = Effect.flatMap(spawner, nvidiaPresentWith)
 
 const APPLE_CHIP_RE = /\bApple\s+M\d+(?:\s+(?:Pro|Max|Ultra))?\b/i
@@ -128,7 +125,7 @@ const readText = (path: string): string | undefined => {
  * The host summary. On Linux an NVIDIA GPU is listed (nvidia-smi) but its VRAM is not used for
  * admission yet, so gpuVramGb stays 0.
  */
-export const detectSpecs = Effect.fn("memory.detectSpecs")(function* () {
+export const detectSpecs = Effect.fnUntraced(function* () {
   const sp = yield* spawner
   switch (process.platform) {
     case "win32": {
@@ -230,5 +227,4 @@ export const gpuMemoryNowWith = (sp: Spawner): Effect.Effect<ReadonlyArray<GPUMe
         Effect.map((out) => (out === undefined ? [] : parseGPUMemory(out)))
       )
 
-/** {@link gpuMemoryNowWith} with the spawner in context. */
 export const gpuMemoryNow = Effect.flatMap(spawner, gpuMemoryNowWith)

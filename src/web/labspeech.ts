@@ -41,7 +41,7 @@ const isSpace = (c: string): boolean => /\s/.test(c)
 const isDigit = (c: string): boolean => /\p{Nd}/u.test(c)
 const sentenceEnd = (c: string): boolean => ".!?…。！？\n".includes(c)
 
-/** partFrames estimates the frames a part takes to say. */
+/** Estimates the frames a part takes to say. */
 export const partFrames = (s: string): number => {
   let tenths = 0
   for (const c of s) tenths += isDigit(c) || c === "," ? 27 : 7
@@ -51,9 +51,8 @@ export const partFrames = (s: string): number => {
 const fits = (s: string, limit: number): boolean => [...s].length <= limit && partFrames(s) <= SPEECH_PART_FRAMES
 
 /**
- * splitScript cuts text into parts of at most limit runes and SPEECH_PART_FRAMES: at sentence ends
- * where it can, then at a comma or semicolon, then at a space, and only for a run with no space at
- * all, in the middle.
+ * Cuts text into parts of at most limit runes and SPEECH_PART_FRAMES: at sentence ends where it can, then at
+ * a comma or semicolon, then at a space, and only for a run with no space at all, in the middle.
  */
 export const splitScript = (text: string, limit: number): Array<string> => {
   const sentences: Array<string> = []
@@ -94,7 +93,7 @@ export const splitScript = (text: string, limit: number): Array<string> => {
   return parts
 }
 
-/** cutLong takes up to limit runes from a sentence too long for one part. */
+/** Takes up to limit runes from a sentence too long for one part. */
 const cutLong = (r: Array<string>, limitIn: number): [string, string] => {
   let limit = limitIn
   while (limit > 1 && !fits(r.slice(0, Math.min(limit, r.length)).join(""), limit)) limit--
@@ -119,7 +118,7 @@ export interface WavFormat {
 
 const ascii = (b: Uint8Array, from: number, to: number) => String.fromCharCode(...b.slice(from, to))
 
-/** parseWAV finds a PCM WAV's format and samples. */
+/** Finds a PCM WAV's format and samples. */
 export const parseWAV = (b: Uint8Array): { format: WavFormat; samples: Uint8Array } | { error: string } => {
   const view = new DataView(b.buffer, b.byteOffset, b.byteLength)
   let f: WavFormat = { Channels: 0, Bits: 0, Rate: 0 }
@@ -154,7 +153,7 @@ const concat = (parts: ReadonlyArray<Uint8Array>): Uint8Array => {
   return out
 }
 
-/** joinWAV joins parts of one format, with a short pause between them. */
+/** Joins parts of one format, with a short pause between them. */
 export const joinWAV = (
   parts: ReadonlyArray<Uint8Array>
 ): { audio: Uint8Array; format: WavFormat; pcm: Uint8Array } | { error: string } => {
@@ -192,9 +191,8 @@ export const joinWAV = (
 }
 
 /**
- * shapeEdges prepares a part's joined edges: its own silence is trimmed, so every gap is the same
- * length, and the last moment fades, so an edge the model cut does not click. Only 16-bit audio is
- * touched, on a copy.
+ * Prepares a part's joined edges: its own silence is trimmed, so every gap is the same length, and the last
+ * moment fades, so an edge the model cut does not click. Only 16-bit audio is touched, on a copy.
  */
 export const shapeEdges = (samples: Uint8Array, f: WavFormat, head: boolean, tail: boolean): Uint8Array => {
   if (f.Bits !== 16 || f.Channels === 0 || f.Rate === 0) return samples
@@ -228,14 +226,13 @@ export const shapeEdges = (samples: Uint8Array, f: WavFormat, head: boolean, tai
   return out
 }
 
-/** One bar of a drawn waveform. */
 export interface WaveBar {
   readonly X: number
   readonly Y: number
   readonly H: number
 }
 
-/** wavePeaks draws 16-bit samples as bars, each the loudest sample of its share, scaled to the loudest. */
+/** Draws 16-bit samples as bars, each the loudest sample of its share, scaled to the loudest. */
 export const wavePeaks = (pcm: Uint8Array): Array<WaveBar> | undefined => {
   const samples = Math.trunc(pcm.length / 2)
   if (samples === 0) return undefined
@@ -281,7 +278,6 @@ export interface SpeechJob {
   readonly cancelled: Deferred.Deferred<void>
 }
 
-/** labSpeech starts a script. */
 export const labSpeech = (u: UI, r: Req, w: Res) =>
   startSpeech(u, r, w, r.postFormValue("input"), r.postFormValue("model"), r.postFormValue("voice"))
 
@@ -293,7 +289,7 @@ export const labSpeechAgain = (u: UI, r: Req, w: Res) => {
   return startSpeech(u, r, w, note.prompt, note.speech.Model, note.speech.Voice)
 }
 
-const startSpeech = Effect.fn("web.startSpeech")(function* (
+const startSpeech = Effect.fnUntraced(function* (
   u: UI,
   r: Req,
   w: Res,
@@ -350,8 +346,8 @@ const startSpeech = Effect.fn("web.startSpeech")(function* (
   yield* u.fragment(w, "lab", "lab-item", speechItem(u, id, note))
 })
 
-/** runSpeech makes the parts one at a time and joins what it got. */
-const runSpeech = Effect.fn("web.runSpeech")(function* (u: UI, p: Principal, job: SpeechJob) {
+/** Makes the parts one at a time and joins what it got. */
+const runSpeech = Effect.fnUntraced(function* (u: UI, p: Principal, job: SpeechJob) {
   const call = u.d.call
   if (call === undefined) return
   const deadline = yield* Effect.forkDetach(
@@ -402,7 +398,7 @@ const runSpeech = Effect.fn("web.runSpeech")(function* (u: UI, p: Principal, job
   job.cancel()
 })
 
-/** speechResult is the file for the parts made so far. One part stays as it came. */
+/** The file for the parts made so far. One part stays as it came. */
 const speechResult = (
   made: ReadonlyArray<Uint8Array>
 ): { audio: Uint8Array | undefined; length: string; bars: Array<WaveBar> | undefined; error?: string } => {
@@ -432,7 +428,7 @@ const speechRender = (u: UI, r: Req, w: Res) => {
   return u.fragment(w, "lab", "lab-item", speechItem(u, id, note))
 }
 
-/** labSpeechStop stops after the part in hand; what was made stays. */
+/** Stops after the part in hand; what was made stays. */
 export const labSpeechStop = (u: UI, r: Req, w: Res) => {
   const note = notesOf(u).get(ownerOf(u, r), r.pathValue("id"))
   if (note?.speech !== undefined) {
@@ -451,7 +447,7 @@ export const labSpeechRemove = (u: UI, r: Req, w: Res) => {
   return Effect.void
 }
 
-/** speechItems are the person's scripts for the tray. */
+/** The person's scripts for the tray. */
 export const speechItems = (u: UI, r: Req): Array<LabItemView> => {
   const owner = ownerOf(u, r)
   const out: Array<LabItemView> = []
@@ -467,7 +463,7 @@ export const speechItems = (u: UI, r: Req): Array<LabItemView> => {
   return out
 }
 
-/** speechItem describes a script for the tray. */
+/** Describes a script for the tray. */
 const speechItem = (u: UI, id: string, note: LabNote): LabItemView => {
   const job = note.speech as SpeechJob
   const total = job.Parts.length
@@ -534,8 +530,8 @@ export interface LabVoice {
   Checked: boolean
 }
 
-/** labVoices are the voices a speech model accepts: its own, then custom voices for models that clone. */
-const labVoices = Effect.fn("web.labVoices")(function* (u: UI, modelID: string) {
+/** The voices a speech model accepts: its own, then custom voices for models that clone. */
+const labVoices = Effect.fnUntraced(function* (u: UI, modelID: string) {
   const s = u.d.catalog?.byId(modelID)
   const rt = s?.ttsRuntime
   if (rt === undefined) return [] as Array<LabVoice>
@@ -561,8 +557,8 @@ const labVoices = Effect.fn("web.labVoices")(function* (u: UI, modelID: string) 
   return out
 })
 
-/** voiceChoices lists a person's own voices first and checks one: the one asked for, else the model's first. */
-export const voiceChoices = Effect.fn("web.voiceChoices")(function* (u: UI, model: string, checked: string) {
+/** Lists a person's own voices first and checks one: the one asked for, else the model's first. */
+export const voiceChoices = Effect.fnUntraced(function* (u: UI, model: string, checked: string) {
   const list = (yield* labVoices(u, model))
     .map((v, i) => [v, i] as const)
     .sort(([a, i], [b, j]) => (a.Mine === b.Mine ? i - j : a.Mine ? -1 : 1))
@@ -585,7 +581,7 @@ export const voiceChoices = Effect.fn("web.voiceChoices")(function* (u: UI, mode
   return list
 })
 
-/** voiceClones says whether a model can speak in a recorded voice. */
+/** Says whether a model can speak in a recorded voice. */
 export const voiceClones = (u: UI, model: string): boolean => u.d.catalog?.byId(model)?.ttsRuntime?.kind === "llama-tts"
 
 const voiceLabel = (nameIn: string): string => {
@@ -596,8 +592,8 @@ const voiceLabel = (nameIn: string): string => {
   return name.slice(0, 1).toUpperCase() + name.slice(1)
 }
 
-/** labVoicePreview speaks a short sentence in a voice, once per model and voice. */
-export const labVoicePreview = Effect.fn("web.labVoicePreview")(function* (u: UI, r: Req, w: Res) {
+/** Speaks a short sentence in a voice, once per model and voice. */
+export const labVoicePreview = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   // A preview can load a model, which can move another out of memory, so a page elsewhere can't
   // ask for one, not even under the same domain.
   const site = r.header("Sec-Fetch-Site")
@@ -627,6 +623,6 @@ export const labVoicePreview = Effect.fn("web.labVoicePreview")(function* (u: UI
   serveContent(r, w, audio)
 })
 
-/** previewURL plays a sample of a voice. */
+/** Plays a sample of a voice. */
 const previewURL = (model: string, voice: string): string =>
   "/app/lab/voices/preview?model=" + encodeURIComponent(model) + "&voice=" + encodeURIComponent(voice)

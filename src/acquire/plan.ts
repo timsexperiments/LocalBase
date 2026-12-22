@@ -4,8 +4,8 @@
 import type { Effect } from "effect"
 import { createHash } from "node:crypto"
 import { join } from "node:path"
-import * as J from "../models/json.ts"
-import { type Source, sourceCodec, type Variant, variant, variantCodec } from "../models/model.ts"
+import { type Source, source, sourceValue, type Variant, variant, variantValue } from "../models/model.ts"
+import { marshal, omitEmpty } from "../shared/json.ts"
 import type { Profile } from "./profiles.ts"
 
 /** Warning codes shown before a download. */
@@ -14,22 +14,19 @@ export const WARN_INSECURE_HTTP = "insecure-http"
 export const WARN_LOCAL_FILE = "local-file"
 export const WARN_UNKNOWN_SIZE = "unknown-size"
 
-/** The spec's text for unverified sources. */
+/** What a person confirms before an unverified source is contacted. */
 export const CUSTOM_SOURCE_WARNING =
   "This file comes from a custom source that LocalBase has not verified. Only download files you trust. " +
   "A successful download does not guarantee the model is safe or compatible."
 
-/** Shown for plain HTTP. */
 export const INSECURE_HTTP_WARNING =
   "This address uses plain HTTP. The file and any headers you send can be read or changed in transit."
 
-/** Shown to the person importing. */
 export interface Warning {
   readonly code: string
   readonly text: string
 }
 
-/** One file to fetch. */
 export interface PlannedFile {
   filename: string
   role: string
@@ -80,7 +77,7 @@ export interface Plan {
   hfOrigins: ReadonlyArray<string>
   allowPrivate: boolean
   onHost: boolean
-  /** Stand in for install.freeBytes and the free-space interval (tests). */
+  /** Tests: stand in for freeBytes and FREE_SPACE_EVERY. */
   available: Available | undefined
   checkEvery: number
 }
@@ -121,77 +118,45 @@ export const plannedFile = (f: Partial<PlannedFile> = {}): PlannedFile => ({
   sizeBytes: 0,
   sha256: "",
   hashTrust: "",
-  source: sourceCodec.zero(),
+  source: source(),
   fetchUrl: "",
   local: "",
   ...f
 })
 
-const warningCodec: J.Codec<Warning> = J.struct<Warning>("Warning", "acquire.Warning", {
-  code: J.field(J.string),
-  text: J.field(J.string)
-})
+/** The plan as a JSON value: what is shown, never a credential or the URL to fetch. */
+export const planValue = (p: Plan) =>
+  omitEmpty(
+    {
+      id: p.id,
+      name: p.name,
+      kind: p.kind,
+      origin: p.origin,
+      display: p.display,
+      revision: p.revision,
+      custom: p.custom,
+      task: p.task,
+      license: p.license,
+      warnings: p.warnings,
+      files: p.files.map(({ filename, role, required, sizeBytes, sha256, hashTrust, source }) =>
+        omitEmpty(
+          { filename, role, required, sizeBytes, sha256, hashTrust, source: sourceValue(source) },
+          "sha256",
+          "hashTrust"
+        )
+      ),
+      totalBytes: p.totalBytes,
+      sizeKnown: p.sizeKnown,
+      choices: p.choices,
+      preview: variantValue(p.preview)
+    },
+    "revision",
+    "task",
+    "license",
+    "choices"
+  )
 
-type ShownFile = Pick<PlannedFile, "filename" | "role" | "required" | "sizeBytes" | "sha256" | "hashTrust" | "source">
-
-const plannedFileCodec: J.Codec<ShownFile> = J.struct<ShownFile>("PlannedFile", "acquire.PlannedFile", {
-  filename: J.field(J.string),
-  role: J.field(J.string),
-  required: J.field(J.bool),
-  sizeBytes: J.field(J.int("int64")),
-  sha256: J.field(J.string, true),
-  hashTrust: J.field(J.string, true),
-  source: J.field(sourceCodec)
-})
-
-/** A list that is null when empty. */
-const nilWhenEmpty = <A>(c: J.Codec<ReadonlyArray<A>>): J.Codec<ReadonlyArray<A>> => ({
-  ...c,
-  encode: (a) => (a.length === 0 ? { t: "null" } : c.encode(a))
-})
-
-type ShownPlan = Omit<
-  Plan,
-  | "warnings"
-  | "files"
-  | "choices"
-  | "profile"
-  | "hfToken"
-  | "hfOrigins"
-  | "allowPrivate"
-  | "onHost"
-  | "available"
-  | "checkEvery"
-  | "maxUnknownBytes"
-> & {
-  readonly warnings: ReadonlyArray<Warning>
-  readonly files: ReadonlyArray<ShownFile>
-  readonly choices: ReadonlyArray<string>
-}
-
-const planCodec: J.Codec<ShownPlan> = J.struct<ShownPlan>("Plan", "acquire.Plan", {
-  id: J.field(J.string),
-  name: J.field(J.string),
-  kind: J.field(J.string),
-  origin: J.field(J.string),
-  display: J.field(J.string),
-  revision: J.field(J.string, true),
-  custom: J.field(J.bool),
-  task: J.field(J.string, true),
-  license: J.field(J.string, true),
-  warnings: J.field(J.slice(warningCodec)),
-  files: J.field(nilWhenEmpty(J.slice(plannedFileCodec))),
-  totalBytes: J.field(J.int("int64")),
-  sizeKnown: J.field(J.bool),
-  choices: J.field(J.slice(J.string), true),
-  preview: J.field(variantCodec)
-})
-
-/** The plan as json.Marshal writes it: what is shown, never a credential or the URL to fetch. */
-export const planJson = (p: Plan): J.JValue => planCodec.encode(p)
-
-/** {@link planJson} as text. */
-export const marshalPlan = (p: Plan): string => J.marshal(p, planCodec)
+export const marshalPlan = (p: Plan): string => marshal(planValue(p))
 
 /** Reports a transfer. It names files only, never URLs or headers. */
 export interface Progress {
@@ -205,6 +170,8 @@ export interface Progress {
   readonly note: string
 }
 
+export type ReportProgress = (p: Progress) => Effect.Effect<void>
+
 /** A Progress with empty values for what is not given. */
 export const progress = (p: Partial<Progress> & Pick<Progress, "phase">): Progress => ({
   file: "",
@@ -214,16 +181,7 @@ export const progress = (p: Partial<Progress> & Pick<Progress, "phase">): Progre
   ...p
 })
 
-const progressCodec: J.Codec<Progress> = J.struct<Progress>("Progress", "acquire.Progress", {
-  phase: J.field(J.string),
-  file: J.field(J.string, true),
-  done: J.field(J.int("int64")),
-  total: J.field(J.int("int64")),
-  note: J.field(J.string, true)
-})
-
-/** A Progress as json.Marshal writes it. */
-export const marshalProgress = (p: Progress): string => J.marshal(p, progressCodec)
+export const marshalProgress = (p: Progress): string => marshal(omitEmpty(p, "file", "note"))
 
 /** Where an imported model's files live. */
 export const importedDir = (rootDir: string, id: string): string => join(rootDir, "models", "imported", id)

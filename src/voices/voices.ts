@@ -23,7 +23,6 @@ export const CONSENT_STATEMENT =
 /** The voice names catalog runtimes provide; never usable as custom names. */
 export const BUILT_IN: ReadonlyArray<string> = ["default", "harbor", "willow", "af_heart", "af_bella"]
 
-/** Matches custom voice ids. */
 export const ID_PATTERN = /^voice-[0-9a-f]{12}$/
 
 const notFound = (): VoiceError => voiceError("voice_not_found", "Voice not found.")
@@ -151,7 +150,6 @@ const removeQuietly = (p: string) => {
   }
 }
 
-/** The voice store of one root. */
 export class VoiceStore {
   private readonly sql: SqlClient.SqlClient
   /** Serializes the name and limit checks with their insert. */
@@ -165,14 +163,13 @@ export class VoiceStore {
   }
 
   /** Every profile, oldest first. */
-  readonly list = Effect.fn("voices.list")({ self: this }, function* () {
+  readonly list = Effect.fnUntraced({ self: this }, function* () {
     const rows = yield* this.sql<Row>`SELECT id, name, duration_ms, size_bytes, sha256, created_at, created_by,
       consent_attested_at FROM tts_custom_voices ORDER BY created_at, id`
     return rows.map(fromRow)
   })
 
-  /** A profile, or undefined. */
-  readonly get = Effect.fn("voices.get")({ self: this }, function* (id: string) {
+  readonly get = Effect.fnUntraced({ self: this }, function* (id: string) {
     if (!ID_PATTERN.test(id)) return undefined
     const rows = yield* this.sql<Row>`SELECT id, name, duration_ms, size_bytes, sha256, created_at, created_by,
       consent_attested_at FROM tts_custom_voices WHERE id = ${id}`
@@ -190,13 +187,13 @@ export class VoiceStore {
   }
 
   /** The reference path of a stored voice whose file still matches its checksum ("" otherwise). */
-  readonly resolve = Effect.fn("voices.resolve")({ self: this }, function* (id: string) {
+  readonly resolve = Effect.fnUntraced({ self: this }, function* (id: string) {
     const v = yield* this.get(id)
     return v === undefined ? "" : this.fileMatches(v)
   })
 
   /** Every stored voice whose file matches, by id, to its path. */
-  readonly referenceFiles = Effect.fn("voices.referenceFiles")({ self: this }, function* () {
+  readonly referenceFiles = Effect.fnUntraced({ self: this }, function* () {
     const list = yield* this.list()
     const out: Record<string, string> = {}
     for (const v of list) {
@@ -214,7 +211,7 @@ export class VoiceStore {
   }
 
   /** Validates and stores a profile. consent must be true: the creator attests they may use this voice. */
-  readonly create = Effect.fn("voices.create")(
+  readonly create = Effect.fnUntraced(
     { self: this },
     function* (name: string, consent: boolean, audio: Uint8Array, createdBy: string) {
       if (!consent) {
@@ -282,7 +279,7 @@ export class VoiceStore {
   )
 
   /** Changes a profile's display name. */
-  readonly rename = Effect.fn("voices.rename")({ self: this }, function* (id: string, name: string) {
+  readonly rename = Effect.fnUntraced({ self: this }, function* (id: string, name: string) {
     const self = this
     return yield* this.lock.withPermits(1)(
       Effect.gen(function* () {
@@ -299,7 +296,7 @@ export class VoiceStore {
   })
 
   /** Deletes a profile and its recording. The row goes first, so a request racing the delete fails cleanly. */
-  readonly remove = Effect.fn("voices.remove")({ self: this }, function* (id: string) {
+  readonly remove = Effect.fnUntraced({ self: this }, function* (id: string) {
     const self = this
     return yield* this.lock.withPermits(1)(
       Effect.gen(function* () {
@@ -314,7 +311,6 @@ export class VoiceStore {
   })
 }
 
-/** The voice store of one root. */
 export const make = (st: Store.Store, rootDir: string): VoiceStore => new VoiceStore(st, rootDir)
 
 /**

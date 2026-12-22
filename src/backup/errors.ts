@@ -39,7 +39,6 @@ export const wrap =
   (cause: unknown): BackupError =>
     new BackupError({ text: prefix + ": " + messageOf(cause), cause })
 
-/** An error with this text, keeping any cause. */
 export const failure = (text: string, cause?: unknown): BackupError =>
   cause === undefined ? new BackupError({ text }) : new BackupError({ text, cause })
 
@@ -57,7 +56,7 @@ export const sprintf = (format: string, ...args: ReadonlyArray<unknown>): string
   })
 }
 
-/** refuse says why. A refusal can quote what's in the file, so what it quotes can't act on a terminal. */
+/** Says why. A refusal can quote what's in the file, so what it quotes can't act on a terminal. */
 export const refuse = (format: string, ...args: ReadonlyArray<unknown>): Refused =>
   new Refused({
     why: sprintf(

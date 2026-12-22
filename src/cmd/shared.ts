@@ -57,9 +57,7 @@ export const hasManager = (e: Env): Effect.Effect<boolean> =>
     return g._tag === "Success" && g.success.hasManager()
   })
 
-/**
- * Remembers whether anyone could manage access; the effect it returns warns when nobody can any more.
- */
+/** Remembers whether anyone could manage access; the effect it returns warns when that change left nobody who can. */
 export const noManagerWarning = (c: Ctx, e: Env): Effect.Effect<Effect.Effect<void>> =>
   Effect.map(hasManager(e), (before) =>
     Effect.gen(function* () {

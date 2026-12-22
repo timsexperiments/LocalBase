@@ -20,7 +20,6 @@ export const DEFAULT_MAX_TERMINAL_JOBS = 20
 export const DEFAULT_TERMINAL_TTL_MS = 15 * 60_000
 export const DEFAULT_POLL_INTERVAL_MS = 1_000
 
-/** A job's lifecycle state. */
 export type State = "queued" | "in_progress" | "completed" | "failed" | "cancelled"
 
 /** A completed job's retained file. */
@@ -33,7 +32,6 @@ export interface Artifact {
   readonly frames: number
 }
 
-/** A snapshot of a job. */
 export interface Job {
   readonly id: string
   readonly state: State
@@ -170,7 +168,6 @@ class JobEntry {
     Deferred.doneUnsafe(this.ctx, Exit.void)
   }
 
-  /** Ends with the context. */
   get done(): Effect.Effect<void> {
     return Deferred.await(this.ctx)
   }
@@ -195,7 +192,7 @@ const removeAll = (path: string) => {
   try {
     fs.rmSync(path, { recursive: true, force: true })
   } catch {
-    // os.RemoveAll's error is ignored too
+    // Best effort.
   }
 }
 
@@ -223,7 +220,7 @@ export class Manager {
     this.root = join(o.tempDir, "video-jobs")
   }
 
-  /** Removes leftovers from an earlier run and returns a manager (NewManager). */
+  /** Removes leftovers from an earlier run first. */
   static make(o: Options): Effect.Effect<Manager, VideoError> {
     return Effect.try({
       try: () => {
@@ -274,7 +271,6 @@ export class Manager {
     return Effect.uninterruptible(begin)
   }
 
-  /** The owner's job. */
   get(owner: string, id: string): Effect.Effect<Job | undefined> {
     return Effect.sync(() => {
       this.prune()
@@ -362,7 +358,7 @@ export class Manager {
     try {
       fs.chmodSync(this.root, 0o700)
     } catch {
-      // os.Chmod's error is ignored too
+      // Best effort.
     }
     const dir = join(this.root, id)
     fs.mkdirSync(dir, { mode: 0o700 })
@@ -546,7 +542,7 @@ export class Manager {
         try {
           fs.chmodSync(path, 0o600)
         } catch {
-          // os.Chmod's error is ignored too
+          // Best effort.
         }
       })
       return {

@@ -12,7 +12,7 @@ import { makeFetch } from "../../localhttp/localhttp.ts"
 import { sizeText } from "../../memory/gib.ts"
 import { isObject } from "../../shared/guards.ts"
 import { compareBytes } from "../../shared/order.ts"
-import { inject, RunSpan } from "../../otlp/trace.ts"
+import { inject } from "../../otlp/trace.ts"
 import { memoryEmergency } from "../../runtime/errors.ts"
 import { runtimeApiError } from "../../runtime/events.ts"
 import { outcome as schemaOutcome, type JsonObject } from "../../structuredoutput/schema.ts"
@@ -56,8 +56,8 @@ export interface InferOpts {
 export class BackendCallFailed extends Data.TaggedError("BackendCallFailed")<{}> {}
 
 /**
- * Sends the backend request inside a `localbase.backend.inference` client span,
- * carrying its trace context. Without an exporter the caller's own trace context is passed through.
+ * Sends the backend request, carrying the inference span's trace context. Without an exporter the
+ * caller's own trace context is passed through.
  * The response is returned once its headers are in; abort ends the call.
  */
 export const backendCall = (
@@ -76,48 +76,20 @@ export const backendCall = (
     const formType = encoded?.headers.get("content-type") // gone once the body is read
     if (formType) headers["content-type"] = formType
     const body = encoded === undefined ? init.body : yield* Effect.promise(() => encoded.bytes())
-    const call = (h2: Record<string, string>) =>
-      Effect.tryPromise({
-        try: () =>
-          fetchImpl(url, {
-            method: init.method ?? "POST",
-            headers: h2,
-            body,
-            signal
-          }),
-        catch: () => new BackendCallFailed()
-      })
-    if (!h.opts.otel) {
+    if (h.opts.otel) Object.assign(headers, inject(t.span))
+    else {
       for (const name of ["traceparent", "tracestate"]) {
         const v = request.headers[name]
         if (v !== undefined && v !== "") headers[name] = v
       }
-      return yield* call(headers)
     }
-    const parent = t.span
-    return yield* Effect.useSpan(
-      "localbase.backend.inference",
-      {
-        kind: "client",
-        attributes: { "server.address": new URL(url).hostname, "http.request.method": request.method },
-        ...(parent !== undefined ? { parent } : {})
-      },
-      (span) =>
-        Effect.gen(function* () {
-          Object.assign(headers, inject(span))
-          const r = yield* Effect.result(call(headers))
-          if (r._tag === "Failure") {
-            if (span instanceof RunSpan) {
-              span.recordException("Error", "The upstream service could not be reached.")
-              span.setError("The upstream service could not be reached.")
-            }
-            return yield* r.failure
-          }
-          span.attribute("http.response.status_code", r.success.status)
-          if (r.success.status >= 500 && span instanceof RunSpan) span.setError("Upstream returned a server error.")
-          return r.success
-        })
-    )
+    return yield* Effect.tryPromise({
+      try: () => fetchImpl(url, { method: init.method ?? "POST", headers, body, signal }),
+      catch: () => {
+        t.errorType = "backend_unreachable"
+        return new BackendCallFailed()
+      }
+    })
   })
 
 /** The answer to a request whose runtime was stopped because memory turned critical: 503 with Retry-After. */
@@ -153,8 +125,7 @@ export const relay = (
   t: Inference
 ): Effect.Effect<Reply, ApiError.ApiError, HttpServerRequest.HttpServerRequest> =>
   Effect.gen(function* () {
-    const request = yield* HttpServerRequest.HttpServerRequest
-    yield* t.begin(request.method)
+    yield* t.begin(url)
     // However the request ends without an answer, the inference ends as cancelled.
     yield* Scope.addFinalizer(scope, t.finish("cancelled", 499, "request_aborted"))
     const ac = new AbortController()

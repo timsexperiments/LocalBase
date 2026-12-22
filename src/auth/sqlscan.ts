@@ -15,13 +15,11 @@ export type Sql = SqlClient.SqlClient
 
 export type Row = Readonly<Record<string, unknown>>
 
-/** A row that couldn't be read. */
 export class ScanError extends Data.TaggedError("ScanError")<{ readonly message: string }> {}
 
 const scanFailed = (index: number, name: string, why: string) =>
   new ScanError({ message: `sql: Scan error on column index ${index}, name "${name}": ${why}` })
 
-/** A column read as a string. */
 export const scanString = (row: Row, name: string, index = 0): Effect.Effect<string, ScanError> => {
   const v = row[name]
   if (typeof v === "string") return Effect.succeed(v)
@@ -30,7 +28,6 @@ export const scanString = (row: Row, name: string, index = 0): Effect.Effect<str
   return Effect.fail(scanFailed(index, name, "converting NULL to string is unsupported"))
 }
 
-/** A column read as an integer. */
 export const scanInt = (row: Row, name: string, index = 0): Effect.Effect<number, ScanError> => {
   const v = row[name]
   if (typeof v === "number" && Number.isInteger(v)) return Effect.succeed(v)
@@ -42,7 +39,7 @@ export const scanInt = (row: Row, name: string, index = 0): Effect.Effect<number
   return Effect.fail(scanFailed(index, name, `converting driver.Value type to a int64: invalid syntax`))
 }
 
-/** A column scanned into a sql.NullString: undefined for NULL. */
+/** Undefined for NULL. */
 export const scanNullString = (row: Row, name: string): string | undefined => {
   const v = row[name]
   if (v === null || v === undefined) return undefined

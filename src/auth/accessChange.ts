@@ -4,7 +4,7 @@
  * Browser access: reading its state, testing it and changing it. A change is refused when it reaches
  * past what the caller holds, or would lock the caller or everyone out of access management.
  */
-import { Effect } from "effect"
+import { Effect, Schema, type Types } from "effect"
 import { acquireOperation } from "../lease/lease.ts"
 import { invalid, orUnavailable, Refused, refused, Unavailable } from "../shared/refusal.ts"
 import { unchanged } from "../shared/unchanged.ts"
@@ -14,8 +14,8 @@ import {
   type BrowserAccess,
   disableAccess,
   loadAccess,
-  type Provider,
-  type Registration
+  ProviderSchema,
+  RegistrationSchema
 } from "./access.ts"
 import { EmailNotConfiguredError, type Planned, RegistrationNotFoundError } from "./accessPlans.ts"
 import {
@@ -31,37 +31,37 @@ import {
 } from "./accessWrites.ts"
 import type { Principal } from "./auth.ts"
 import type { Identity } from "./decision.ts"
-import { type EmailConfig, emailSummary, loadEmail } from "./email.ts"
+import { type EmailConfig, emailSummary, loadEmail, EmailSchema } from "./email.ts"
 import { EmailInUseError, EmailLoadError, requireEmail, sendTestEmail } from "./emailPlans.ts"
 import { ERR_SELF_RECORD, type Guard, loadGuard } from "./guard.ts"
 import { countUnbound, inviteIssuer, issuersOf, openSignIn, unboundTotal } from "./issuers.ts"
 import { type AdminContext, asRefusal, currentCaller, done, refusedBy } from "./operation.ts"
-import { AccessError, clonePolicy, normalizePolicy, type Policy, policyJSON, revision } from "./policy.ts"
+import { AccessError, clonePolicy, normalizePolicy, type Policy, policyJSON, revision, PolicySchema } from "./policy.ts"
 import { preparePolicy, ProviderNotConfiguredError, testPolicy } from "./policyPlans.ts"
 import { clearPolicy, loadPolicy } from "./policyStore.ts"
 import { sendInvitation } from "./userPlans.ts"
 import { listUsers, signedIn, userValue } from "./users.ts"
+import { text, maybe, flag } from "../shared/schema.ts"
 
 /** An access management request. */
-export interface AccessRequest {
-  action: string
-  provider: Provider | undefined
-  registration: Registration | undefined
-  origin: string
-  /** undefined: absent or null. */
-  permissions: Array<string> | undefined
-  registrationId: string
-  config: EmailConfig | undefined
-  to: string
-  email: string
-  /** undefined: absent or null. */
-  roles: Array<string> | undefined
-  sendEmail: boolean
-  issuer: string
-  policy: Policy | undefined
-  expectedRevision: string | undefined
-  identity: Identity | undefined
-}
+export const AccessRequestSchema = Schema.Struct({
+  action: text,
+  provider: maybe(ProviderSchema),
+  registration: maybe(RegistrationSchema),
+  origin: text,
+  permissions: maybe(Schema.mutable(Schema.Array(Schema.String))),
+  registrationId: text,
+  config: maybe(EmailSchema),
+  to: text,
+  email: text,
+  roles: maybe(Schema.mutable(Schema.Array(Schema.String))),
+  sendEmail: flag,
+  issuer: text,
+  policy: maybe(PolicySchema),
+  expectedPolicyRevision: maybe(Schema.String),
+  identity: maybe(Schema.Struct({ issuer: text, subject: text, verifiedEmail: text }))
+})
+export type AccessRequest = Types.Mutable<typeof AccessRequestSchema.Type>
 
 const SERVICE = "Access management"
 const unavailable = () => new Unavailable({ service: SERVICE })
@@ -69,7 +69,7 @@ const unavailable = () => new Unavailable({ service: SERVICE })
 const policyValue = (p: Policy): unknown => JSON.parse(policyJSON(p))
 
 /** The access settings, policy, people and who has signed in. */
-export const readAccess = Effect.fn("admin.readAccess")(function* (ctx: AdminContext) {
+export const readAccess = Effect.fnUntraced(function* (ctx: AdminContext) {
   const { store, rootDir } = ctx
   const { cfg, policy, users, email, who } = yield* Effect.all({
     cfg: loadAccess(rootDir),
@@ -287,7 +287,7 @@ const changePolicy = (change: Change) =>
     const clearing = req.action === "clear-policy"
     if (!clearing && current === undefined) return yield* new ProviderNotConfiguredError()
     const existing = yield* loadPolicy(ctx.store.sql).pipe(orUnavailable(SERVICE))
-    if (revision(existing) !== req.expectedRevision) return yield* refused(409, "policy_revision_conflict")
+    if (revision(existing) !== req.expectedPolicyRevision) return yield* refused(409, "policy_revision_conflict")
     yield* checkLockout(change, "", false, (next) => {
       if (clearing) {
         // Managed users block clearing; clearPolicy gives that refusal.
@@ -341,7 +341,7 @@ const dispatch = (change: Change) => {
 }
 
 /** What a policy would give an identity, without changing anything. */
-export const testAccessPolicy = Effect.fn("admin.testAccessPolicy")(function* (ctx: AdminContext, identity: Identity) {
+export const testAccessPolicy = Effect.fnUntraced(function* (ctx: AdminContext, identity: Identity) {
   const current = yield* loadAccess(ctx.rootDir).pipe(orUnavailable(SERVICE))
   const { decision, policyConfigured } = yield* testPolicy(ctx.store, current, identity).pipe(
     Effect.mapError((e) => (e instanceof ProviderNotConfiguredError ? accessRefusal(e) : unavailable()))
@@ -349,18 +349,14 @@ export const testAccessPolicy = Effect.fn("admin.testAccessPolicy")(function* (c
   return done({ matchedRoles: decision.matchedRoles, permissions: decision.permissions, policyConfigured })
 })
 
-export const testEmailDelivery = Effect.fn("admin.testEmailDelivery")(function* (ctx: AdminContext, to: string) {
+export const testEmailDelivery = Effect.fnUntraced(function* (ctx: AdminContext, to: string) {
   const email = yield* requireEmail(ctx.rootDir).pipe(Effect.mapError(accessRefusal))
   yield* sendTestEmail(email, to).pipe(Effect.mapError(() => refused(502, "email_delivery_failed")))
   return done({ emailDelivered: true, to })
 })
 
 /** Makes one change for p, under the root's lease and the admin lock. */
-export const changeAccess = Effect.fn("admin.changeAccess")(function* (
-  ctx: AdminContext,
-  p: Principal,
-  req: AccessRequest
-) {
+export const changeAccess = Effect.fnUntraced(function* (ctx: AdminContext, p: Principal, req: AccessRequest) {
   const name = req.action === "invite-user" ? "invite browser user" : "update browser access"
   const locked = ctx.lock.withPermits(1)(
     Effect.gen(function* () {

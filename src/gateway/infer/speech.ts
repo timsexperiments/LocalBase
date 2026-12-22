@@ -16,7 +16,8 @@ import * as ApiError from "../httpx/errors.ts"
 import * as hooks from "../httpx/hooks.ts"
 import { utf8Text } from "../httpx/encode.ts"
 import { isObject } from "../../shared/guards.ts"
-import { decodeBody, MAX_REQUEST_BYTES, readBounded, typeName } from "../httpx/json.ts"
+import { decodeBody, MAX_REQUEST_BYTES, readBounded } from "../httpx/json.ts"
+import { typeName } from "../../shared/guards.ts"
 import { HttpServerRequest } from "effect/http"
 import { CurrentRequestId, clientGone, type Handler, leased, type ServiceLease } from "./handler.ts"
 import { backendCall, backendGone, cancelled, memoryInterrupted, runtimeError } from "./relay.ts"
@@ -297,7 +298,7 @@ const generateSpeech = (h: Handler, lease: ServiceLease, req: SpeechRequest, t: 
   })
 
 /** POST /v1/audio/speech. */
-export const speech = Effect.fn("infer.speech")((h: Handler) =>
+export const speech = (h: Handler) =>
   leased((scope) =>
     Effect.gen(function* () {
       const started = Date.now()
@@ -359,7 +360,7 @@ export const speech = Effect.fn("infer.speech")((h: Handler) =>
         slots: 1,
         waiting: 0
       })
-      yield* t.begin(request.method)
+      yield* t.begin(lease.baseUrl)
       yield* Scope.addFinalizer(scope, t.finish("cancelled", 499, "request_aborted"))
       const ac = new AbortController()
       yield* Scope.addFinalizer(
@@ -417,4 +418,3 @@ export const speech = Effect.fn("infer.speech")((h: Handler) =>
       return answer
     })
   )
-)

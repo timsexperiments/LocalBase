@@ -62,7 +62,7 @@ export const defaultConfig = (root: string, memoryGB: number, cat: Catalog): Con
   const fitting = cat
     .all()
     .filter((s) => s.kind === "stt" && fitFor(s, 0, undefined, [], cat.plannableFeedPeaks(s)).minVramGb <= memoryGB)
-  // Array.prototype.sort is stable, as sort.SliceStable is.
+  // Array.prototype.sort is stable.
   fitting.sort((a, b) => a.storageGb - b.storageGb)
   const pick = fitting.length > 2 ? fitting[2] : fitting[0]
   if (pick !== undefined) stt = pick.modelId
@@ -137,7 +137,6 @@ const FIELD_NAMES: Readonly<Record<string, string>> = {
 /** A kind as it appears inside a configuration field's name: "llm" is the Llm of selectedLlmModels. */
 export const kindField = (kind: string): string => FIELD_NAMES[kind] ?? ""
 
-/** One validation failure. */
 export interface Issue {
   readonly path: string
   readonly message: string
@@ -280,7 +279,7 @@ export const publicConfig = (c: Config, eff?: OtelConfig): Record<string, unknow
   if (!enabled) source = "disabled"
   const ids = (k: string) => c.selected[k] ?? null
   const active = (k: string) => c.active[k] ?? ""
-  // store.MemoryReserve is a struct: percent, then minimumGb.
+  // Key order is percent, then minimumGb.
   const reserve = (r: Config["systemReserve"]) => struct({ percent: r.percent, minimumGb: r.minimumGb })
   return {
     activeImageModel: active("image"),

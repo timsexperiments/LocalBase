@@ -19,7 +19,7 @@ import { stopsCleanlyOnSignal } from "./signals.ts"
 const opt = (name: string, value: string, help: string): Option => ({ name, value, help })
 const flag = (name: string, help: string): Option => ({ name, bool: true, help })
 
-/** The runtimes of the port block, in its order (runtime.PortOrder). */
+/** The runtimes of the port block, in its order. */
 const PORT_ORDER = ["llm", "stt", "tts", "image", "video"] as const
 
 export const serveCommand = (): Cmd => ({

@@ -9,7 +9,7 @@ import { snapshot } from "../obs/read.ts"
  * expires. It reads the event log, because the failure was a database write, and counts what the log
  * still holds. A log that can't be read counts nothing.
  */
-export const unendedSessions = Effect.fn("audit.unendedSessions")(function* (rootDir: string) {
+export const unendedSessions = Effect.fnUntraced(function* (rootDir: string) {
   const events = yield* snapshot(rootDir, {}, 5000).pipe(Effect.orElseSucceed(() => []))
   let last = ""
   for (const ev of events) {

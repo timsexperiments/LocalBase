@@ -6,5 +6,5 @@ import { Data } from "effect"
 /** A service-manager failure: operational, exit 1. */
 export class ServiceError extends Data.TaggedError("ServiceError")<{ readonly message: string }> {}
 
-/** WaitStopped giving up, saying what is left. */
+/** The wait gave up; says what is left. */
 export class StillRunningError extends Data.TaggedError("StillRunningError")<{ readonly message: string }> {}

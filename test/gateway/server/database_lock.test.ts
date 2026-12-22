@@ -28,7 +28,7 @@ const scratch = () => {
   return d
 }
 
-/** newLockAsker: the other process, asking about path whenever told to. */
+/** The other process, asking about path whenever told to. */
 const newLockAsker = (path: string) => {
   const proc = Bun.spawn(["bun", join(import.meta.dir, "lockasker.ts"), path], {
     stdin: "pipe",

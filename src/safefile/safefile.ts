@@ -51,7 +51,6 @@ export class FileSystemError extends Data.TaggedError("FileSystemError")<{
   }
 }
 
-/** Whether an error is a missing file. */
 export const isNotExist = (e: unknown): boolean => e instanceof FileSystemError && e.code === "ENOENT"
 
 /**
@@ -107,14 +106,14 @@ const ensureOwnedRegular = (path: string, info: fs.BigIntStats, o: Options): voi
 const sameFile = (a: fs.BigIntStats, b: fs.BigIntStats) => a.dev === b.dev && a.ino === b.ino
 
 /** Reports an unsafe file at path; a missing one is fine. */
-export const checkOwnedRegular = Effect.fn("safefile.checkOwnedRegular")(function* (path: string) {
+export const checkOwnedRegular = Effect.fnUntraced(function* (path: string) {
   yield* sys(path, () => {
     const info = lstatOrMissing(path)
     if (info !== undefined) ensureOwnedRegular(path, info, {})
   })
 })
 
-/** {@link openOwnedRegular} as a plain call that throws: for a writer that must not yield between its checks (obs.Sink). */
+/** For a writer that must not yield between its checks, such as the log sink. */
 export const openOwnedRegularSync = (path: string, flags: number, o: Options = {}): number => {
   const before = lstatOrMissing(path)
   if (before !== undefined) ensureOwnedRegular(path, before, o)
@@ -157,15 +156,14 @@ export const openOwnedRegularWith = (path: string, flags: number, o: Options) =>
  * it opened. The file ends up 0600. A missing file fails with ENOENT unless flags create it. Returns
  * a file descriptor the caller closes; keep using it rather than the path.
  */
-export const openOwnedRegular = (path: string, flags: number) =>
-  openOwnedRegularWith(path, flags, {}).pipe(Effect.withSpan("safefile.openOwnedRegular"))
+export const openOwnedRegular = (path: string, flags: number) => openOwnedRegularWith(path, flags, {})
 
 /** {@link openOwnedRegular}, closed when the scope closes. */
 export const openOwnedRegularScoped = (path: string, flags: number) =>
   Effect.acquireRelease(openOwnedRegular(path, flags), (fd) => Effect.sync(() => fs.closeSync(fd)))
 
 /** fs.readFileSync through {@link openOwnedRegular}. */
-export const readOwnedRegular = Effect.fn("safefile.readOwnedRegular")(function* (path: string) {
+export const readOwnedRegular = Effect.fnUntraced(function* (path: string) {
   const fd = yield* openOwnedRegularScoped(path, fs.constants.O_RDONLY)
   return yield* sys(path, () => new Uint8Array(fs.readFileSync(fd)))
 }, Effect.scoped)
@@ -249,18 +247,14 @@ export const writePrivateAtomicWith = (path: string, data: Uint8Array | string, 
  * Replaces path with a new private file. The temporary name is fresh and exclusive, so nothing
  * planted can redirect the write, and the rename replaces a link at path rather than following it.
  */
-export const writePrivateAtomic = (path: string, data: Uint8Array | string) =>
-  writePrivateAtomicWith(path, data, {}).pipe(Effect.withSpan("safefile.writePrivateAtomic"))
+export const writePrivateAtomic = (path: string, data: Uint8Array | string) => writePrivateAtomicWith(path, data, {})
 
 /**
  * {@link writePrivateAtomic} for settings and caches: a planted link or other unsafe file at path
  * fails the write with a clear error instead of being quietly replaced, and whatever it points at
  * stays untouched.
  */
-export const writePrivateChecked = Effect.fn("safefile.writePrivateChecked")(function* (
-  path: string,
-  data: Uint8Array | string
-) {
+export const writePrivateChecked = Effect.fnUntraced(function* (path: string, data: Uint8Array | string) {
   yield* checkOwnedRegular(path)
   yield* writePrivateAtomicWith(path, data, {})
 })
@@ -299,7 +293,7 @@ const darwinAliases = ["/var", "/tmp", "/etc"]
  * Checks that every component of the absolute directory dir is a real directory, not a symlink, and
  * returns it, with macOS's /var, /tmp and /etc read as their /private targets.
  */
-export const realDir = Effect.fn("safefile.realDir")(function* (dir: string) {
+export const realDir = Effect.fnUntraced(function* (dir: string) {
   if (!isAbsolute(dir)) return yield* new NotAbsoluteError({ dir })
   let d = dir
   if (process.platform === "darwin") {
@@ -350,7 +344,7 @@ const step =
  * is written and synced, then hard-linked to name, and dir is synced. The temporary file is always
  * removed.
  */
-export const publishNew = Effect.fn("safefile.publishNew")(function* (
+export const publishNew = Effect.fnUntraced(function* (
   dir: string,
   name: string,
   tmpPrefix: string,

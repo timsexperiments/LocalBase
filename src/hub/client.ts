@@ -22,7 +22,6 @@ const CACHE_TTL_MS = 10 * 60 * 1000
 const REQUEST_TIMEOUT_MS = 15_000
 const MAX_BODY = 64 << 20
 
-/** What a Client is built with. */
 export interface ClientOptions {
   readonly root: string
   /** Sent only to the Hub endpoint, for gated repositories. */
@@ -78,7 +77,6 @@ const reasonOf = (e: unknown): string => {
   return e instanceof Error ? e.message : String(e)
 }
 
-/** The Hub client for one root. */
 export class Client {
   constructor(readonly options: ClientOptions) {}
 

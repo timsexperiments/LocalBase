@@ -7,12 +7,13 @@ import { ConfigProvider, Effect, Layer, Logger, References } from "effect"
 import * as fs from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { type Plan, resolve } from "../../src/acquire/acquire.ts"
+import { importedDir, type Plan, resolve } from "../../src/acquire/acquire.ts"
 import { loadWithFormer } from "../catalog/former.ts"
 import type { Job } from "../../src/library/jobs.ts"
 import { type Library, open as openLibrary } from "../../src/library/library.ts"
 import { init, open as openRoot } from "../../src/root/root.ts"
 import { open as openStore } from "../../src/store/handle.ts"
+import { artifact, model, type Source, source, variant } from "../../src/models/model.ts"
 import { writeGGUF } from "../models/helpers.ts"
 
 const dirs: Array<string> = []
@@ -45,20 +46,20 @@ afterAll(() => {
 for (const n of ["HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy", "HF_ENDPOINT"])
   delete process.env[n]
 
-/** A fresh directory, as t.TempDir gives. */
+/** Removed after the test. */
 export const tempDir = (): string => {
   const d = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), "lb-library-")))
   dirs.push(d)
   return d
 }
 
-/** t.Setenv: set for this test, restored after it. */
+/** Set for this test, restored after it. */
 export const setEnv = (name: string, value: string) => {
   if (!saved.has(name)) saved.set(name, process.env[name])
   process.env[name] = value
 }
 
-/** Runs after this test (t.Cleanup). */
+/** Runs after this test. */
 export const cleanup = (f: () => Promise<void>) => cleanups.push(f)
 
 /** A logged line: level, message and annotations. */
@@ -92,13 +93,12 @@ export const run = <A, E>(e: Effect.Effect<A, E, BunServices.BunServices>): Prom
     )
   )
 
-/** The failure of an effect, or undefined. */
 export const failure = async <A, E>(e: Effect.Effect<A, E, BunServices.BunServices>): Promise<E | undefined> => {
   const r = await run(Effect.result(e))
   return r._tag === "Success" ? undefined : r.failure
 }
 
-/** A library over a fresh root (catalog with former entries), its imports stopped after the test. */
+/** A library over a fresh root (a catalog that keeps withdrawn entries), its imports stopped after the test. */
 export const newTestLibrary = async (): Promise<Library> => {
   const dir = tempDir()
   setEnv("XDG_RUNTIME_DIR", dir)
@@ -117,6 +117,17 @@ export const openTestLibrary = async (dir: string): Promise<Library> => {
     await run(Effect.ignore(st.close))
   })
   return l
+}
+
+/** Adds an import of one empty file from `from`, with the file here or missing. */
+export const addImport = async (l: Library, id: string, task: string, from: Partial<Source>, here: boolean) => {
+  const variants = [
+    variant({ id: "q4", artifacts: [artifact({ filename: "w.gguf", required: true, source: source(from) })] })
+  ]
+  await run(l.addDefinition(model({ id, name: `My ${id}`, tasks: [task], variants })))
+  if (!here) return
+  fs.mkdirSync(importedDir(l.root.dir, id), { recursive: true })
+  fs.writeFileSync(join(importedDir(l.root.dir, id), "w.gguf"), "x")
 }
 
 /** A server on a free loopback port, stopped after the test. */

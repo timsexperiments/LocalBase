@@ -8,12 +8,13 @@ import { Req } from "../../src/web/http.ts"
 import { matchesTask, presentTasks, task, taskFilter } from "../../src/web/models.ts"
 import { REPO } from "../fixture.ts"
 import { catalog } from "../runtime/llmtest.ts"
-import { answer, connectUI, get } from "./harness.ts"
+import { addImport, newTestLibrary } from "../library/helpers.ts"
+import { answer, connectUI, get, plainUI, signedIn } from "./harness.ts"
 
 const mainOf = (body: string) => /<main id="main"[\s\S]*?<\/main>/.exec(body)?.[0] ?? ""
 const shellUI = () => connectUI(undefined, () => answer(200, "{}"), "127.0.0.1:2273")
 
-/** installSparse puts a qualified chat model's files in root at their expected sizes, and returns its id. */
+/** Puts a qualified chat model's files in root at their expected sizes, and returns its id. */
 const installSparse = async (root: string): Promise<string> => {
   for (const s of (await catalog()).all()) {
     const [t, chat] = task(s)
@@ -45,6 +46,20 @@ describe("models", () => {
       new RegExp(`<a href="/app/models/m/${escapeRe(id)}" class="model-row">[\\s\\S]*?<span class="pill">Off</span>`)
     )
     expect(main).toContain("1 installed · ")
+  })
+
+  test("lists imports with where they came from, and counts one as something to chat with", async () => {
+    const library = await newTestLibrary()
+    const u = plainUI({ ...signedIn(undefined), catalog: library.catalog, library, rootDir: library.root.dir })
+    await addImport(library, "talker", "chat", { kind: "url", url: "https://secret.example/m.gguf" }, false)
+    expect((await get(u, "/app")).headers.get("location")).toBe("/app/welcome")
+    await addImport(library, "hub", "chat", { kind: "huggingface", repo: "org/repo", revision: "abc" }, true)
+    expect((await get(u, "/app")).headers.get("location")).toBe("/app/chat")
+    const main = mainOf((await get(u, "/app/models")).body)
+    expect(main).toMatch(/My hub[\s\S]*?imported from Hugging Face org\/repo<[\s\S]*?<span class="pill">Ready</)
+    expect(main).toMatch(/My talker[\s\S]*?imported from a link<[\s\S]*?Files missing</)
+    expect(main).toContain("1 installed · ")
+    expect(main).not.toContain("secret.example")
   })
 
   test("points to Get models when none are installed", async () => {

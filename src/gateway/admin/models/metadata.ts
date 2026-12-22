@@ -10,12 +10,14 @@ import { HttpServerRequest, type HttpServerResponse } from "effect/http"
 import type { ChildProcessSpawner } from "effect/process"
 import { type Input, type Model, modelJson, project, query } from "../../../meta/meta.ts"
 import { marshal } from "../../../shared/json.ts"
-import type { ReadError } from "../../../store/errors.ts"
+import { type Entry, hasFiles } from "../../../library/library.ts"
+import { modelKind, modelSource } from "../../../models/model.ts"
+import { READ_LIBRARY, ReadError } from "../../../store/errors.ts"
 import type { Voice } from "../../../store/records.ts"
 import * as ApiError from "../../httpx/errors.ts"
 import { readProblemsJSON } from "../../httpx/readproblems.ts"
 import { type Handler, reportReads } from "./handler.ts"
-import { raw, Reply, sorted, sortedDeep } from "./json.ts"
+import { Reply } from "./reply.ts"
 import { placementAPI, placementJSON } from "./placement.ts"
 import { unloadAPI } from "./unload.ts"
 
@@ -42,7 +44,6 @@ export const pathUnescape = (s: string): string | undefined => {
   return Buffer.from(bytes).toString("utf8")
 }
 
-/** The escaped path of a request target. */
 const escapedPathOf = (url: string): string => {
   const q = url.search(/[?#]/)
   const target = q < 0 ? url : url.slice(0, q)
@@ -56,6 +57,19 @@ const below = (escaped: string, suffix: string): string | undefined => {
   if (!rest.endsWith(suffix)) return undefined
   const raw = rest.slice(0, rest.length - suffix.length)
   return raw === "" ? undefined : pathUnescape(raw)
+}
+
+/** An imported model. Its source leaves out a link or a local path, which models:read doesn't cover. */
+const importedJSON = (e: Entry) => {
+  const { kind, repo, revision } = modelSource(e.model)
+  return {
+    id: e.model.id,
+    installed: hasFiles(e),
+    kind: modelKind(e.model),
+    name: e.model.name,
+    source: kind === "huggingface" ? { kind, repo, revision } : { kind },
+    tasks: e.model.tasks
+  }
 }
 
 const voicesOf = (h: Handler) =>
@@ -102,13 +116,13 @@ export const modelMetadata = (
       for (const [k, v] of Object.entries(yield* report(problems))) reply.set(k, v)
       const placement = h.opts.placement
       if (problems.length === 0 && (spec.kind !== "llm" || placement === undefined)) {
-        return reply.json(200, raw(marshal(modelJson(model))))
+        return reply.json(200, modelJson(model))
       }
       // device.placement is the split the loaded model runs with, or the next load's when it is not loaded.
-      const out = sortedDeep(JSON.parse(marshal(modelJson(model)))) as Record<string, unknown> // a decoded object
+      const out = JSON.parse(marshal(modelJson(model))) as Record<string, unknown> // a decoded object
       if (problems.length > 0) {
         out["degraded"] = true
-        out["readProblems"] = readProblemsJSON(problems).map((p) => sorted(p))
+        out["readProblems"] = readProblemsJSON(problems)
       }
       const dev = out["device"]
       if (typeof dev === "object" && dev !== null && spec.kind === "llm" && placement !== undefined) {
@@ -122,12 +136,11 @@ export const modelMetadata = (
             const pj = placementJSON(next.success)
             delete pj["plannedAt"]
             pj["preview"] = true
-            device["placement"] = sorted(pj)
+            device["placement"] = pj
           }
         }
-        out["device"] = sorted(device)
       }
-      return reply.json(200, sorted(out))
+      return reply.json(200, out)
     }
     let data: Array<Model> = []
     const problems: Array<ReadError> = []
@@ -147,11 +160,16 @@ export const modelMetadata = (
         .map((m) => m.id)
     }
     data = query(data, params)
+    const library = h.opts.library
+    const imports = library === undefined ? Result.succeed([]) : yield* Effect.result(library.imported())
+    if (Result.isFailure(imports)) {
+      problems.push(new ReadError({ step: "reading the imported models", cause: imports.failure, kind: READ_LIBRARY }))
+    }
     const mem = h.opts.memory
     const topo = mem?.topology()
     const snap = mem === undefined ? undefined : yield* mem.snapshot()
     const out: Record<string, unknown> = {
-      data: data.map((m) => raw(marshal(modelJson(m)))),
+      data: data.map(modelJson),
       host: {
         memory: {
           accelerators: [],
@@ -162,13 +180,14 @@ export const modelMetadata = (
           }
         }
       },
+      imported: Result.isSuccess(imports) ? imports.success.map(importedJSON) : [],
       object: "list"
     }
     if (problems.length > 0) {
       for (const [k, v] of Object.entries(yield* report(problems))) reply.set(k, v)
       out["degraded"] = true
-      out["readProblems"] = readProblemsJSON(problems).map((p) => sorted(p))
+      out["readProblems"] = readProblemsJSON(problems)
       out["unknown"] = unknown
     }
-    return reply.json(200, sorted(out))
+    return reply.json(200, out)
   })

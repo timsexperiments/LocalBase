@@ -46,6 +46,5 @@ export const client = (timeoutMs: number): Effect.Effect<HttpClient.HttpClient> 
   }).pipe(Effect.provide(FetchHttpClient.layer))
 }
 
-/** {@link client} as the HttpClient layer. */
 export const layer = (timeoutMs: number): Layer.Layer<HttpClient.HttpClient> =>
   Layer.effect(HttpClient.HttpClient, client(timeoutMs))

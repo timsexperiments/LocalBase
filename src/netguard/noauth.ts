@@ -18,7 +18,7 @@ export type Lookup = (host: string) => Promise<ReadonlyArray<string>>
 
 const systemLookup: Lookup = async (host) => (await dns.promises.lookup(host, { all: true })).map((a) => a.address)
 
-/** net.ParseIP, which reads IPv4-mapped forms and no zone. */
+/** Reads IPv4-mapped forms and no zone. */
 const parseIP = (s: string) => (s.includes("%") ? undefined : parseAddr(s))
 
 /**
@@ -41,10 +41,10 @@ export const hostIsLoopback = (host: string, lookup: Lookup = systemLookup): Eff
       const parsed = parseIP(a)
       return parsed !== undefined && isLoopback(parsed)
     })
-  }).pipe(Effect.withSpan("netguard.hostIsLoopback"))
+  })
 
 /** Refuses a --no-auth gateway that would bind beyond loopback. */
-export const noAuthHost = Effect.fn("netguard.noAuthHost")(function* (host: string, lookup?: Lookup) {
+export const noAuthHost = Effect.fnUntraced(function* (host: string, lookup?: Lookup) {
   if (yield* hostIsLoopback(host, lookup)) return
   return yield* new NoAuthRefusal({
     message: `Refusing --no-auth: the gateway would bind ${quoted(host)}, which is not a loopback address, and without authentication anyone who can reach it gets full access. Bind loopback (--host 127.0.0.1), or remove --no-auth and use an API key.`
@@ -54,7 +54,7 @@ export const noAuthHost = Effect.fn("netguard.noAuthHost")(function* (host: stri
 /** The address a listener really bound: a TCP address and port, or a socket path. */
 export type ListenAddress = { readonly address: string; readonly port: number } | string
 
-/** net.Addr.String: host:port, with IPv6 in brackets. */
+/** host:port, with IPv6 in brackets. */
 export const formatAddress = (addr: ListenAddress): string =>
   typeof addr === "string"
     ? addr

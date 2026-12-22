@@ -158,12 +158,12 @@ export const feedSettings = (rootDir: string, fromEnv: string): FeedSettings => 
 }
 
 /** The feed URL for a root, reading LOCALBASE_CATALOG_FEED_URL. */
-export const readFeedSettings = Effect.fn("catalog.readFeedSettings")(function* (rootDir: string) {
+export const readFeedSettings = Effect.fnUntraced(function* (rootDir: string) {
   return feedSettings(rootDir, yield* valueOf(environment.catalogFeedUrl))
 })
 
 /** Saves a URL, "" to turn the feed off, or "default". */
-export const writeFeedSettings = Effect.fn("catalog.writeFeedSettings")(function* (rootDir: string, url: string) {
+export const writeFeedSettings = Effect.fnUntraced(function* (rootDir: string, url: string) {
   const path = feedSettingsPath(rootDir)
   if (url === "default") {
     yield* Effect.try({
@@ -256,12 +256,12 @@ export const remoteLayerFor = (rootDir: string, settings: FeedSettings): RemoteL
 }
 
 /** The remote layer from the last good download. It never uses the network. */
-export const readRemoteLayer = Effect.fn("catalog.readRemoteLayer")(function* (rootDir: string) {
+export const readRemoteLayer = Effect.fnUntraced(function* (rootDir: string) {
   return remoteLayerFor(rootDir, yield* readFeedSettings(rootDir))
 })
 
 /** The effective catalog of a root: built-in, the cached remote feed and catalog.d. */
-export const loadRoot = Effect.fn("catalog.loadRoot")(function* (rootDir: string) {
+export const loadRoot = Effect.fnUntraced(function* (rootDir: string) {
   const remote = yield* readRemoteLayer(rootDir)
   return yield* loadLayers(join(rootDir, "catalog.d"), remote)
 })
@@ -288,7 +288,6 @@ const REDIRECT_STATUSES = [301, 302, 303, 307, 308]
 
 class Refused extends Data.TaggedError("Refused")<{ readonly message: string }> {}
 
-/** The reason of a failed request. */
 const reasonOf = (e: unknown): string => {
   if (e instanceof netguard.UrlError) return e.cause.message
   if (e instanceof Error && (e.name === "TimeoutError" || e.name === "AbortError")) return "the request timed out"
@@ -461,11 +460,7 @@ export interface FeedStatus {
 }
 
 /** The feed's status; cat is the effective catalog for the root. now is in ms. */
-export const status = Effect.fn("catalog.feedStatus")(function* (
-  rootDir: string,
-  cat: Catalog | undefined,
-  now: number
-) {
+export const status = Effect.fnUntraced(function* (rootDir: string, cat: Catalog | undefined, now: number) {
   const s = yield* readFeedSettings(rootDir)
   const base: FeedStatus = {
     enabled: false,

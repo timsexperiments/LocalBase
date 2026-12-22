@@ -51,7 +51,7 @@ export class DefaultChooser {
    * The choice from a preference list of two or more. `decision` marks a decision point (a new
    * conversation, or a request that names no model); otherwise the last choice is reported.
    */
-  readonly choose = Effect.fn("llm.defaultModel")(
+  readonly choose = Effect.fnUntraced(
     { self: this },
     function* (list: ReadonlyArray<string>, decision: boolean): Effect.fn.Return<DefaultChoice> {
       if (this.list.length !== list.length || this.list.some((x, i) => x !== list[i])) {

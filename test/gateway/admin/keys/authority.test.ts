@@ -45,7 +45,6 @@ const person = (id: string, permissions: ReadonlyArray<string>, identity?: Princ
   identity
 })
 
-/** keyFixture */
 const keyFixture = async (o: HarnessOptions = {}) => {
   const k = await newHarness(o)
   harnesses.push(k)
@@ -450,7 +449,7 @@ const OWNER_BOUND = `{"kind":"email","role":"owner","email":"owner@example.test"
 const OIDC = `{"kind":"oidc","id":"other","name":"Other","issuer":"https://idp.example.test","clientId":"x","clientAuthentication":{"kind":"none"}}`
 const MAIL_CONFIG = `{"host":"smtp.example.test","port":587,"security":"starttls","authentication":{"kind":"none"},"from":"x@example.test"}`
 
-/** accessFixture: a bare key fixture with an owner key holding everything. */
+/** A bare key fixture with an owner key holding everything. */
 const bareAccessFixture = async () => {
   const f = await keyFixture()
   const { secret: owner } = await f.key("owner", 0, ...PERMISSIONS)
@@ -470,7 +469,7 @@ const bareAccessFixture = async () => {
   return { ...f, owner, state, stateOf, revision }
 }
 
-/** newAccessFixture: a provider, a policy, and managed people, set up by the owner key. */
+/** A provider, a policy, and managed people, set up by the owner key. */
 const accessFixture = async () => {
   const f = await bareAccessFixture()
   await f.access(f.owner, CONFIGURE_CLOUDFLARE, 200, "")

@@ -20,7 +20,7 @@ export interface Conn {
   readonly db: Database
 }
 
-/** SQLITE_READONLY_ROLLBACK: a journal left by a process that stopped mid-write. */
+/** A journal left by a process that stopped mid-write. */
 export const SQLITE_READONLY_ROLLBACK = 8 | (3 << 8)
 
 /** SQLite's extended result code somewhere in err's chain of causes. */
@@ -40,9 +40,9 @@ export const sqliteErrno = (err: unknown): number | undefined => {
 export const isBusy = (err: unknown): boolean => err !== undefined && storeIsBusy(err)
 
 /**
- * isUnfinishedWrite is a database whose journal was left by a process that stopped mid-write. Its file
- * can't be trusted until SQLite plays that journal back, which takes opening it for writing. A process
- * still writing holds a lock, so its journal doesn't count.
+ * A database whose journal was left by a process that stopped mid-write. Its file can't be trusted until
+ * SQLite plays that journal back, which takes opening it for writing. A process still writing holds a lock,
+ * so its journal doesn't count.
  */
 export const isUnfinishedWrite = (err: unknown): boolean => sqliteErrno(err) === SQLITE_READONLY_ROLLBACK
 
@@ -93,7 +93,6 @@ export const withConn = <A, E, R>(
   f: (c: Conn) => Effect.Effect<A, E, R>
 ): Effect.Effect<A, E | SqlError.SqlError, R> => Effect.acquireUseRelease(open, f, closeConn)
 
-/** Runs f on a read-only connection to path. */
 export const withReadOnly = <A, E, R>(path: string, o: Options, f: (c: Conn) => Effect.Effect<A, E, R>) =>
   withConn(openReadOnly(path, o), f)
 
@@ -133,9 +132,8 @@ export const nullText = (v: unknown): string | undefined => (v === null || v ===
 const BUSY_RETRY_PAUSE_MS = 100
 
 /**
- * retryBusy runs a read until the database lets it, for up to the busy wait or a test's shorter one.
- * The read must be safe to run again. It succeeds with the read's success, or fails with its last
- * failure.
+ * Runs a read until the database lets it, for up to the busy wait or a test's shorter one. The read must be
+ * safe to run again. It succeeds with the read's success, or fails with its last failure.
  */
 export const retryBusy = <A, E, R>(read: Effect.Effect<A, E, R>, o: Options): Effect.Effect<A, E, R> =>
   Effect.suspend(() => {
@@ -148,5 +146,4 @@ export const retryBusy = <A, E, R>(read: Effect.Effect<A, E, R>, o: Options): Ef
     return attempt
   })
 
-/** quoteName quotes an identifier for SQLite. */
 export const quoteName = (name: string): string => `"${name.replaceAll(`"`, `""`)}"`

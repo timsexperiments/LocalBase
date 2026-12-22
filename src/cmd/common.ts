@@ -16,7 +16,6 @@ import { type Env, openEnv } from "./env.ts"
 /** The model kinds, in the order commands list them. */
 export const KINDS: ReadonlyArray<string> = ["llm", "stt", "tts", "image", "video"]
 
-/** How commands name each kind. */
 export const KIND_LABEL: Readonly<Record<string, string>> = {
   llm: "LLM",
   stt: "STT",
@@ -31,7 +30,6 @@ export const inputError = (err: unknown): unknown => {
   return de !== undefined ? inputf(de.message) : err
 }
 
-/** Whether a value is a plain record. */
 const isRecord = (v: unknown): v is Record<string, unknown> => {
   if (typeof v !== "object" || v === null || Array.isArray(v)) return false
   const proto: unknown = Object.getPrototypeOf(v)

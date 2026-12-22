@@ -427,7 +427,7 @@ describe("publishing", () => {
     expect(inside).toBe(1)
   })
 
-  // reclaim returns os.RemoveAll's error: a typed failure that says what went wrong, not a defect.
+  // A failure to remove is a typed failure that says what went wrong, not a defect.
   test("a leftover that cannot be removed is a typed failure", async () => {
     if (process.getuid?.() === 0) return
     const l = await newTestLibrary()

@@ -53,17 +53,14 @@ export interface MergeResult {
   readonly error?: DocumentError | undefined
 }
 
-/** strconv.Atoi: an optional sign and decimal digits within int64. */
+/** An optional sign and decimal digits within int64. */
 const atoi = (s: string): number | undefined => {
   if (!/^[+-]?\d+$/.test(s)) return undefined
   const n = BigInt(s)
   return n < -(2n ** 63n) || n > 2n ** 63n - 1n ? undefined : Number(n)
 }
 
-/**
- * An integer option as given (undefined when not), checked against its range, as cli's Int and
- * intFlag read one from the command line.
- */
+/** An integer option as given (undefined when not), checked against its range. */
 const intInput = (
   name: string,
   given: string | undefined,

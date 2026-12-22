@@ -6,9 +6,9 @@
     <span aria-hidden="true" class="model-avatar">{{.Initial}}</span>
     <span class="min-w-0 flex-1">
       <span class="block font-semibold leading-snug wrap-anywhere">{{.Name}}</span>
-      <span class="block text-sm text-muted">{{.Task}}{{if .Default}} · default{{end}} · {{size .DiskBytes}}{{if eq .Trust "user" "modified"}} · your entry{{end}}</span>
+      <span class="block text-sm text-muted">{{.Task}}{{if .Default}} · default{{end}} · {{size .DiskBytes}}{{if eq .Trust "user" "modified"}} · your entry{{end}}{{if .From}} · imported from {{.From}}{{end}}</span>
     </span>
-    {{if .Busy}}<span class="pill pill-warn">Busy</span>{{else if .Loaded}}<span class="pill pill-ok"><span aria-hidden="true" class="size-1.5 rounded-full bg-current"></span>Loaded</span>{{else if not .Enabled}}<span class="pill">Off</span>{{else}}<span class="pill">Ready</span>{{end}}
+    {{if .Busy}}<span class="pill pill-warn">Busy</span>{{else if .Loaded}}<span class="pill pill-ok"><span aria-hidden="true" class="size-1.5 rounded-full bg-current"></span>Loaded</span>{{else if .FilesMissing}}<span class="pill pill-warn">Files missing</span>{{else if not .Enabled}}<span class="pill">Off</span>{{else}}<span class="pill">Ready</span>{{end}}
     {{template "icon-chevron"}}
   </a>
 </li>

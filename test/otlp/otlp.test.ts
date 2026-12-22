@@ -1,9 +1,10 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { afterAll, afterEach, describe, expect, test } from "bun:test"
-import { ConfigProvider, Effect, Exit, Logger, Option, Tracer } from "effect"
+import { ConfigProvider, Effect, Logger, Option, Tracer } from "effect"
 import { HttpClient } from "effect/http"
 import { join } from "node:path"
+import * as ApiError from "../../src/gateway/httpx/errors.ts"
 import * as localhttp from "../../src/localhttp/localhttp.ts"
 import { Handler, LevelInfo } from "../../src/obs/handler.ts"
 import { resolveOtelWithEnvironment, type OtelConfig } from "../../src/obs/otelresolve.ts"
@@ -110,7 +111,10 @@ test("no prompt, key or token leaves the process in a span or a log record", asy
     "SECRET-header",
     "SECRET-password",
     "SECRET-signature",
-    "SECRET-person"
+    "SECRET-person",
+    "SECRET disk",
+    "SECRET dir",
+    "SECRET-model"
   ]
   const boom = Effect.fn("boom.typed")(function* () {
     const cause = new Error("inner Authorization: Bearer SECRET-bearer")
@@ -126,6 +130,10 @@ test("no prompt, key or token leaves the process in a span or a log record", asy
     Effect.fail(
       new Error("SECRET-person@example.com at /Users/SECRET-person/models and C:\\Users\\SECRET-person\\models")
     ).pipe(Effect.withSpan("boom.identity")),
+    Effect.fail(new Error("ENOENT: open '/Volumes/SECRET disk/a b.gguf'; moved to /private/var/SECRET dir/x")).pipe(
+      Effect.withSpan("boom.path")
+    ),
+    Effect.fail(ApiError.modelNotFound("SECRET-model")).pipe(Effect.withSpan("boom.answer")),
     Effect.fail({ token: "SECRET-json-token" }).pipe(Effect.withSpan("boom.object")),
     Effect.fail('bad body {"prompt": "SECRET-prompt"}').pipe(Effect.withSpan("boom.content"))
   ]
@@ -146,7 +154,11 @@ test("no prompt, key or token leaves the process in a span or a log record", asy
   })
   await exporting(config(c.url), () => leaky.pipe(Effect.withSpan("leaky hf_SECRETsecret123")))
   const spans = c.spans()
-  expect(spans.length).toBe(7)
+  expect(spans.length).toBe(9)
+  expect(c.raw()).not.toContain(join(import.meta.dir, ".."))
+  const messages = Object.fromEntries(spans.map((s) => [s.name, s.status.message]))
+  expect(messages["boom.path"]).toBe("ENOENT: open '<path>'; moved to <path>")
+  expect(messages["boom.answer"]).toBe("model_not_found")
   for (const secret of secrets) expect([secret, c.raw().includes(secret)]).toEqual([secret, false])
   const typed = spans.find((s) => s.name === "boom.typed")
   expect(typed?.status).toEqual({ code: 2, message: "refused [REDACTED]" })
@@ -233,22 +245,19 @@ test("a span can be renamed and marked failed although its Effect succeeds", asy
       const span = yield* Effect.currentSpan
       if (!(span instanceof RunSpan)) throw new Error("not traced")
       span.setName("POST /v1/responses")
-      span.recordException("Error", "upstream token=abcdef")
-      span.setError("upstream token=abcdef")
-      yield* Effect.void.pipe(
-        Effect.withSpan("failed.quietly"),
-        Effect.tap(() => Effect.void)
-      )
-      const quiet = yield* Effect.makeSpan("failed.status")
-      if (quiet instanceof RunSpan) quiet.setError("")
-      quiet.end(1n, Exit.void)
+      span.setError("service_unavailable")
+      yield* Effect.void.pipe(Effect.withSpan("succeeded"))
+      yield* Effect.exit(Effect.interrupt.pipe(Effect.withSpan("interrupted")))
     }).pipe(Effect.withSpan("POST /app/api/"))
   )
   const spans = new Map(c.spans().map((s) => [s.name, s]))
-  expect(spans.get("POST /v1/responses")?.status).toEqual({ code: 2, message: "upstream token=[REDACTED]" })
-  expect(spans.get("POST /v1/responses")?.events.length).toBe(1)
-  expect(spans.get("failed.status")?.status.code).toBe(2)
-  expect(spans.get("failed.quietly")?.status.code).not.toBe(2)
+  expect(spans.get("POST /v1/responses")).toMatchObject({
+    status: { code: 2, message: "service_unavailable" },
+    attributes: { "error.type": "service_unavailable" }
+  })
+  for (const name of ["succeeded", "interrupted"]) {
+    expect(spans.get(name)).toMatchObject({ status: { code: 0 }, events: [] })
+  }
 })
 
 test("each signal gets its own endpoint and headers", async () => {

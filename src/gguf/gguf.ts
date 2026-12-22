@@ -132,7 +132,6 @@ export class GgufError extends Data.TaggedError("GgufError")<{
   readonly nestedArray: boolean
 }> {}
 
-/** The message for an array of arrays. */
 export const NESTED_ARRAY_MESSAGE = "GGUF arrays of arrays are not allowed"
 
 const fail = (message: string): never => {
@@ -177,7 +176,6 @@ export const metadataPath = (path: string): string => {
 
 // --- byte sources ----------------------------------------------------------------
 
-/** Where header bytes come from. */
 export interface ByteSource {
   /** Reads up to `buf.length` bytes into `buf`; 0 at the end. */
   readonly read: (buf: Uint8Array) => number
@@ -185,7 +183,6 @@ export interface ByteSource {
   readonly skip?: (n: number) => number
 }
 
-/** A source over bytes in memory. */
 export const bytesSource = (data: Uint8Array): ByteSource => {
   let pos = 0
   return {
@@ -241,7 +238,7 @@ class Reader {
     return got
   }
 
-  /** io.ReadFull: EOF when nothing arrived, unexpected EOF when part did. */
+  /** Fails with "EOF" when nothing arrived, "unexpected EOF" when only part did. */
   full(n: number): Uint8Array {
     const out = new Uint8Array(n)
     const got = this.readInto(out)
@@ -630,7 +627,7 @@ const layerValues = (v: unknown, blocks: number): Array<number> | null | undefin
 
 const decisionTypeRe = /^[a-z0-9_-]{1,32}$/
 
-/** kvGeometryFromMetadata: undefined when unknown or malformed. */
+/** Undefined when unknown or malformed. */
 export const geometryFromMetadata = (values: Metadata): Geometry | undefined => {
   const archValue = values.get("general.architecture")
   const arch = typeof archValue === "string" ? archValue : ""
@@ -779,7 +776,7 @@ export const geometryFromMetadata = (values: Metadata): Geometry | undefined => 
 
 const padCells = (n: number) => Math.trunc((n + KV_CELL_PADDING - 1) / KV_CELL_PADDING) * KV_CELL_PADDING
 
-/** kvCacheBytes: total context split across slots, padded. */
+/** Total context split across slots, padded. */
 export const kvCacheBytes = (g: Geometry, ctxTokens: number, slots: number, typeK: string, typeV: string): number => {
   const bk = BYTES_PER_ELEMENT[typeK] ?? 0
   const bv = BYTES_PER_ELEMENT[typeV] ?? 0
@@ -865,26 +862,24 @@ export const capabilityHeaderFromValues = (values: Metadata): CapabilityHeader =
 
 // --- Effect API ------------------------------------------------------------------
 
-/** {@link readHeaderSync} as an Effect. */
-export const readHeader = Effect.fn("gguf.readHeader")(function* (path: string, keep: KeepKey) {
+export const readHeader = Effect.fnUntraced(function* (path: string, keep: KeepKey) {
   const r = readHeaderSync(path, keep)
   if (r instanceof GgufError) return yield* r
   return r
 })
 
-/** {@link readTensorTableSync} as an Effect. */
-export const readTensorTable = Effect.fn("gguf.readTensorTable")(function* (path: string) {
+export const readTensorTable = Effect.fnUntraced(function* (path: string) {
   const r = readTensorTableSync(path)
   if (r instanceof GgufError) return yield* r
   return r
 })
 
 /** {@link readGeometrySync} as an Effect: undefined on any failure. */
-export const readGeometry = Effect.fn("gguf.readGeometry")(function* (path: string) {
+export const readGeometry = Effect.fnUntraced(function* (path: string) {
   return readGeometrySync(path)
 })
 
 /** {@link readCapabilityHeaderSync} as an Effect: undefined on any failure. */
-export const readCapabilityHeader = Effect.fn("gguf.readCapabilityHeader")(function* (path: string) {
+export const readCapabilityHeader = Effect.fnUntraced(function* (path: string) {
   return readCapabilityHeaderSync(path)
 })

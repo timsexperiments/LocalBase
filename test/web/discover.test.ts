@@ -26,7 +26,7 @@ const searchReply = `{"cached":true,"hits":[
   "preview":null,"reason":"Hugging Face requires a token for this repository.","reasonCode":"hub_auth_required","catalog":[]},
  {"repo":"bartowski/Qwen_Qwen3.5-4B-GGUF","url":"https://huggingface.co/bartowski/Qwen_Qwen3.5-4B-GGUF","downloads":9,"license":null,"pipelineTag":null,"gated":false,"likely":{"kind":"llm","label":"llm"},"preview":null,"reason":null,"catalog":[]}]}`
 
-/** fakeDiscovery answers /_localbase/model-discovery like the gateway. */
+/** Answers /_localbase/model-discovery like the gateway. */
 class FakeDiscovery {
   sent: Array<Record<string, unknown>> = []
   reply: Record<string, string> = { search: searchReply }

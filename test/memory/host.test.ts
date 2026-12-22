@@ -237,14 +237,14 @@ test("the lab host file is read leniently and rejects wrong types", async () => 
     pressure: "normal"
   })
   expect(await sample('{"availableBytes":null}')).toEqual({ available: 0, pressure: "" })
-  expect(await sample("null")).toEqual({ available: 0, pressure: "" })
   // A value of the wrong type, or not an object at all, is an unreadable file.
   for (const text of [
-    '{"availableBytes":1.5e10,"pressure":"normal"}',
+    '{"availableBytes":1.5,"pressure":"normal"}',
     '{"availableBytes":"5","pressure":"normal"}',
     '{"availableBytes":5,"pressure":1}',
     '{"availableBytes":5,"unified":"yes"}',
     "[]",
+    "null",
     "5",
     "{"
   ])

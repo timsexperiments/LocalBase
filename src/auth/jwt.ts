@@ -7,6 +7,7 @@
  */
 import { Data, Effect, Semaphore } from "effect"
 import { readBounded } from "../shared/body.ts"
+import { errorText } from "../shared/errors.ts"
 import { constants, createPublicKey, type KeyObject, verify } from "node:crypto"
 
 /** How long after a failed fetch the next one waits: every caller waits behind a fetch. */
@@ -16,6 +17,8 @@ export const JWKS_FETCH_LIMIT_MS = 5_000
 
 /** A token that doesn't verify, or a key set that can't be fetched. */
 export class JwtError extends Data.TaggedError("JwtError")<{ readonly message: string }> {}
+
+const jwtError = (cause: unknown) => new JwtError({ message: errorText(cause) })
 
 export interface Jwk {
   readonly kty: string
@@ -171,6 +174,18 @@ export const readJwk = (v: unknown): Jwk | undefined => {
   }
 }
 
+/** The keys of a JWKS document. Throws when it isn't one. */
+const readJwkSet = (text: string): Array<Jwk> => {
+  const set: unknown = JSON.parse(text)
+  if (typeof set !== "object" || Array.isArray(set)) throw new Error("JWKS: not an object")
+  const entry = set === null ? undefined : (set as { readonly keys?: unknown }).keys
+  if (entry !== undefined && entry !== null && !Array.isArray(entry)) throw new Error("JWKS: keys is not a list")
+  return ((entry ?? []) as Array<unknown>).flatMap((v) => {
+    if (v !== null && (typeof v !== "object" || Array.isArray(v))) throw new Error("JWKS: a key is not an object")
+    return readJwk(v) ?? []
+  })
+}
+
 /** The claim checks. now is milliseconds since the epoch; undefined is the clock. */
 export interface VerifyOptions {
   readonly algorithms: ReadonlyArray<string>
@@ -185,9 +200,8 @@ export type Fetch = (input: string, init?: RequestInit) => Promise<Response>
 const MAX_JWKS = 1 << 20
 
 /**
- * A cached remote key set (cooldown 30 s between refetches, cache 10 min), like jose's
- * createRemoteJWKSet. One fetch at a time: callers wait behind it, and after a failure nobody fetches
- * again for JWKS_RETRY_WAIT_MS.
+ * A cached remote key set (cooldown 30 s between refetches, cache 10 min). One fetch at a time: callers wait
+ * behind it, and after a failure nobody fetches again for JWKS_RETRY_WAIT_MS.
  */
 export class JWKS {
   keys: Map<string, Array<ParsedKey>> | undefined = undefined
@@ -224,29 +238,25 @@ export class JWKS {
     return out
   }
 
-  private async fetchKeys(): Promise<void> {
-    const resp = await this.fetch(this.url, {
-      headers: { Accept: "application/json" },
-      redirect: "error",
-      signal: AbortSignal.timeout(this.fetchLimitMs)
+  private readonly fetchKeys = Effect.fn("auth.fetchJwks")(function* (this: JWKS) {
+    const resp = yield* Effect.tryPromise({
+      try: () =>
+        this.fetch(this.url, {
+          headers: { Accept: "application/json" },
+          redirect: "error",
+          signal: AbortSignal.timeout(this.fetchLimitMs)
+        }),
+      catch: jwtError
     })
     if (resp.status !== 200) {
-      await resp.body?.cancel().catch(() => {})
-      throw new Error(`JWKS fetch failed: ${resp.status}`)
+      yield* Effect.promise(async () => resp.body?.cancel().catch(() => {}))
+      return yield* new JwtError({ message: `JWKS fetch failed: ${resp.status}` })
     }
-    const set: unknown = JSON.parse(new TextDecoder().decode(await Effect.runPromise(readBounded(resp, MAX_JWKS))))
-    if (typeof set !== "object" || Array.isArray(set)) throw new Error("JWKS: not an object")
-    const entry = set === null ? undefined : (set as { readonly keys?: unknown }).keys
-    if (entry !== undefined && entry !== null && !Array.isArray(entry)) throw new Error("JWKS: keys is not a list")
-    const keys: Array<Jwk> = []
-    for (const v of (entry ?? []) as Array<unknown>) {
-      if (v !== null && (typeof v !== "object" || Array.isArray(v))) throw new Error("JWKS: a key is not an object")
-      const k = readJwk(v)
-      if (k !== undefined) keys.push(k)
-    }
+    const body = yield* readBounded(resp, MAX_JWKS).pipe(Effect.mapError(jwtError))
+    const keys = yield* Effect.try({ try: () => readJwkSet(new TextDecoder().decode(body)), catch: jwtError })
     this.keys = this.index(keys)
     this.fetched = Date.now()
-  }
+  })
 
   /** The keys a token naming kid could be signed with ("" for all of them). */
   candidates(kid: string): Effect.Effect<Array<ParsedKey>, JwtError> {
@@ -259,11 +269,10 @@ export class JWKS {
         if ((stale || (!known && t - self.fetched > 30_000)) && t - self.failed >= JWKS_RETRY_WAIT_MS) {
           // Not interruptible by the caller: others are waiting on this, and one who hangs up
           // shouldn't make it a failure they then have to wait out.
-          const r = yield* Effect.uninterruptible(Effect.result(Effect.tryPromise(() => self.fetchKeys())))
+          const r = yield* Effect.uninterruptible(Effect.result(self.fetchKeys()))
           if (r._tag === "Failure") {
             self.failed = Date.now()
-            const cause = r.failure.cause
-            self.err = new JwtError({ message: cause instanceof Error ? cause.message : String(cause) })
+            self.err = r.failure
           }
         }
         if (self.keys === undefined) return yield* self.err ?? new JwtError({ message: "no keys" })

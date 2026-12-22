@@ -26,7 +26,7 @@ import { get, post } from "./harness.ts"
 const adminPost = (u: WebUI, path: string, form: Record<string, string>) =>
   post(u, path, form, { edit: (h) => h.set("Sec-Fetch-Site", "same-origin") })
 
-/** inputValue finds a hidden field's value in a page. */
+/** Finds a hidden field's value in a page. */
 const inputValue = (page: string, name: string): string => {
   const at = page.indexOf(`name="${name}"`)
   if (at < 0) return ""

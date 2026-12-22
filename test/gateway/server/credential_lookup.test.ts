@@ -174,7 +174,7 @@ test("a session lookup failure on a fragment", async () => {
   expect(r.headers.get("hx-redirect")).toBeUndefined()
 })
 
-// With the database working, a session that doesn't exist is sent to sign in, as before.
+// With the database working, a session that doesn't exist is sent to sign in.
 test("a session that does not exist is still signed out", async () => {
   const m = await newMatrix(directAccess())
   const cookie = `${SESSION_COOKIE}=${"b".repeat(43)}`
@@ -232,7 +232,7 @@ test("a sign-out that failed does not say signed out", async () => {
   expect(r.headers.get("set-cookie")).toBeUndefined()
 })
 
-/** gatewaytest.Pages: local sign-in's pages as a word each, for tests to tell them apart. */
+/** Local sign-in's pages as a word each, for tests to tell them apart. */
 const word = (status: number, body: string) => new Response(body, { status })
 const pages: LoginPages = {
   loginHelp: (r, status) => word(status, localRequest(r) ? "help local" : "help remote"),
@@ -244,10 +244,10 @@ const pages: LoginPages = {
   loginTooMany: () => word(429, "too many page")
 }
 
-/** newLocalGateway: authentication on, local sign-in with the word pages. */
+/** Authentication on, local sign-in with the word pages. */
 const newLocalGateway = () => newGateway({ loginPages: pages })
 
-/** LocalClient.Redeem: posts a local sign-in link's token as the sign-in page does. */
+/** Posts a local sign-in link's token as the sign-in page does. */
 const redeem = (g: Gateway, token: string) =>
   g.fetch(LOCAL_ONCE_PATH, {
     method: "POST",
@@ -255,7 +255,7 @@ const redeem = (g: Gateway, token: string) =>
     headers: { Origin: g.url, "Sec-Fetch-Site": "same-origin", "Content-Type": "application/x-www-form-urlencoded" }
   })
 
-/** SessionCookie: signs in with a new local link and returns the session cookie. */
+/** Signs in with a new local link and returns the session cookie. */
 const localCookie = async (g: Gateway): Promise<string> => {
   const token = await Effect.runPromise(issueLocalLink(g.store.sql))
   const resp = await redeem(g, token)
@@ -265,7 +265,7 @@ const localCookie = async (g: Gateway): Promise<string> => {
   return `${c.name}=${c.value}`
 }
 
-/** LocalUI: the headers the UI sends with a local session's cookie. */
+/** The headers the UI sends with a local session's cookie. */
 const localUI = (cookie: string, origin: string): Record<string, string> => ({
   Cookie: cookie,
   "X-Localbase-Ui": "1",

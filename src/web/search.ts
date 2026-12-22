@@ -7,18 +7,18 @@
  */
 import { Effect, Result } from "effect"
 import * as CatalogSpec from "../catalog/spec.ts"
-import { complete } from "../models/inspect.ts"
+import { hasFiles } from "../library/library.ts"
 import { hasTask } from "../models/model.ts"
 import type { UI } from "./core.ts"
 import { type LabModel, labModels } from "./lab.ts"
 import { installedOnly } from "./studio.ts"
 
 /**
- * searchModels are what Search can read text with: selected catalog models that make
- * embeddings and are installed, then imported models whose task is embeddings and whose files are
- * all there. The API answers only for those, so nothing else is offered.
+ * What Search can read text with: selected catalog models that make embeddings and are installed, then
+ * imported models whose task is embeddings and whose files are all there. The API answers only for those, so
+ * nothing else is offered.
  */
-export const searchModels = Effect.fn("web.searchModels")(function* (u: UI) {
+export const searchModels = Effect.fnUntraced(function* (u: UI) {
   const out: Array<LabModel> = installedOnly(u, labModels(u, "llm")).filter((m) => {
     const s = u.d.catalog?.byId(m.ID)
     return s !== undefined && CatalogSpec.isEmbedding(s)
@@ -29,7 +29,7 @@ export const searchModels = Effect.fn("web.searchModels")(function* (u: UI) {
   if (Result.isFailure(entries)) return out
   for (const e of entries.success) {
     if (!e.imported || !hasTask(e.model, "embeddings")) continue
-    if (![...l.inspect(e).values()].some(complete)) continue
+    if (!hasFiles(e)) continue
     out.push({
       ID: e.model.id,
       Name: e.model.name !== "" ? e.model.name : e.model.id,

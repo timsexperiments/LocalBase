@@ -39,7 +39,7 @@ import {
   TruncatedError
 } from "./download.ts"
 import { Budget, budgetFor, checkSpace, pruneStaging } from "./limits.ts"
-import { importedDir, type Plan, type Progress, progress as progressOf, stagingDir } from "./plan.ts"
+import { importedDir, type Plan, progress as progressOf, type ReportProgress, stagingDir } from "./plan.ts"
 import { AcquireError, redactorFor } from "./profiles.ts"
 import { escapePath } from "./resolveText.ts"
 
@@ -80,7 +80,6 @@ const importError = <E>(e: E) => {
   return e
 }
 
-/** A published import. */
 export interface Result {
   readonly model: Model
   readonly dir: string
@@ -94,7 +93,7 @@ export class Fetched {
     readonly dest: string,
     readonly model: Model,
     readonly inspection: Inspection,
-    readonly progress: (p: Progress) => void
+    readonly progress: ReportProgress
   ) {}
 
   /**
@@ -104,7 +103,7 @@ export class Fetched {
   get publish(): Effect.Effect<Result, AcquireError | FileSystemError> {
     const f = this
     return Effect.gen(function* () {
-      f.progress(progressOf({ phase: "publish" }))
+      yield* f.progress(progressOf({ phase: "publish" }))
       const taken = fail(`a model with id ${f.model.id} is already imported; choose another id`)
       if (fs.existsSync(f.dest)) return yield* taken
       yield* sys(dirname(f.dest), () => fs.mkdirSync(dirname(f.dest), { recursive: true, mode: 0o700 }))
@@ -112,18 +111,18 @@ export class Fetched {
         try: () => fs.renameSync(f.staging, f.dest),
         catch: (e) => fail(`publishing the files failed: ${FileSystemError.from(f.dest, e).message}`)
       })
-      f.progress(progressOf({ phase: "done" }))
+      yield* f.progress(progressOf({ phase: "done" }))
       return { model: f.model, dir: f.dest, inspection: f.inspection } satisfies Result
-    }).pipe(Effect.withSpan("acquire.publish"))
+    })
   }
 }
 
 /** Copies a local source into staging, within the budget. */
-const copyFile = Effect.fn("acquire.copyFile")(function* (
+const copyFile = Effect.fnUntraced(function* (
   src: string,
   dst: string,
   budget: Budget,
-  progress: (n: number) => void
+  progress: (n: number) => Effect.Effect<void>
 ) {
   const input = yield* Effect.acquireRelease(
     sys(src, () => fs.openSync(src, "r")),
@@ -140,7 +139,7 @@ const copyFile = Effect.fn("acquire.copyFile")(function* (
     })
     done += n
     yield* budget.check(done).pipe(Effect.tapError(() => Effect.sync(() => removeQuietly(dst))))
-    progress(done)
+    yield* progress(done)
   }
 }, Effect.scoped)
 
@@ -150,7 +149,7 @@ const stagedArtifact = Effect.fnUntraced(function* (
   staging: string,
   client: Parameters<typeof download>[0],
   redactor: ReturnType<typeof redactorFor>,
-  progress: (p: Progress) => void
+  progress: ReportProgress
 ) {
   const final = join(staging, f.filename)
   if (!fs.existsSync(final)) {
@@ -168,7 +167,7 @@ const stagedArtifact = Effect.fnUntraced(function* (
         pinned: f.sha256 !== "",
         redactor,
         budget,
-        onCannotResume: () => progress(progressOf({ phase: "download", file: f.filename, note: NOTE_CANNOT_RESUME })),
+        onCannotResume: progress(progressOf({ phase: "download", file: f.filename, note: NOTE_CANNOT_RESUME })),
         progress: report
       }).pipe(Effect.mapError((e) => refusal(importError(e), p.onHost)))
     }
@@ -179,7 +178,7 @@ const stagedArtifact = Effect.fnUntraced(function* (
     removeQuietly(final)
     return yield* fail(`${f.filename} is ${size} bytes, expected ${f.sizeBytes}; it was not published`)
   }
-  progress(progressOf({ phase: "verify", file: f.filename, done: size, total: size }))
+  yield* progress(progressOf({ phase: "verify", file: f.filename, done: size, total: size }))
   const sum = yield* sha256File(final)
   if (f.sha256 !== "" && f.sha256 !== sum) {
     removeQuietly(final)
@@ -226,7 +225,7 @@ const inspectStaged = Effect.fnUntraced(function* (arts: ReadonlyArray<Artifact>
 export const fetchPlan = Effect.fn("acquire.fetch")(function* (
   rootDir: string,
   p: Plan,
-  progress: (p: Progress) => void = () => {}
+  progress: ReportProgress = () => Effect.void
 ) {
   if (p.files.length === 0) return yield* fail(`choose which file to import (${p.choices.join(", ")})`)
   if (p.task === "") {
@@ -244,7 +243,7 @@ export const fetchPlan = Effect.fn("acquire.fetch")(function* (
   const client = yield* newClient(p.profile, p.hfToken, p.hfOrigins, p.allowPrivate, yield* hfEndpoint)
   const arts: Array<Artifact> = []
   for (const f of p.files) arts.push(yield* stagedArtifact(p, f, staging, client, redactor, progress))
-  progress(progressOf({ phase: "inspect" }))
+  yield* progress(progressOf({ phase: "inspect" }))
   const inspection = yield* inspectStaged(arts, staging)
   const vision = p.task === "chat" && inspection.variant.artifacts.some((a) => a.role === ROLE_PROJECTOR)
   const m = model({
@@ -267,7 +266,7 @@ export const fetchPlan = Effect.fn("acquire.fetch")(function* (
 export const importPlan = Effect.fn("acquire.import")(function* (
   rootDir: string,
   p: Plan,
-  progress: (p: Progress) => void = () => {}
+  progress: ReportProgress = () => Effect.void
 ) {
   const f = yield* fetchPlan(rootDir, p, progress)
   return yield* f.publish
@@ -278,11 +277,11 @@ export const importPlan = Effect.fn("acquire.import")(function* (
  * each against its authoritative size and sha256, and moves it into place. A file already there is
  * kept when its sha256 matches, and otherwise fetched again, with a Progress.note saying so.
  */
-export const fetchPinned = Effect.fn("acquire.fetchPinned")(function* (
+export const fetchPinned = Effect.fnUntraced(function* (
   dir: string,
   arts: ReadonlyArray<Artifact>,
   savedToken: string,
-  progress: (p: Progress) => void = () => {}
+  progress: ReportProgress = () => Effect.void
 ) {
   yield* sys(dir, () => fs.mkdirSync(dir, { recursive: true, mode: 0o700 }))
   const staging = join(dir, ".staging")
@@ -297,12 +296,12 @@ export const fetchPinned = Effect.fn("acquire.fetchPinned")(function* (
     const have = sizeOf(final)
     if (have !== undefined && (a.sizeBytes === 0 || have === a.sizeBytes)) {
       if (a.sha256 === "") continue
-      progress(progressOf({ phase: "verify", file: a.filename, done: have, total: have }))
+      yield* progress(progressOf({ phase: "verify", file: a.filename, done: have, total: have }))
       const sum = yield* sha256File(final)
       if (sum === a.sha256.toLowerCase()) continue
       // The right size isn't the right file. The source is pinned, so what comes back is checked
       // below, and a second mismatch is an error naming the file.
-      progress(progressOf({ phase: "download", file: a.filename, note: NOTE_FETCHED_AGAIN }))
+      yield* progress(progressOf({ phase: "download", file: a.filename, note: NOTE_FETCHED_AGAIN }))
       yield* sys(final, () => fs.unlinkSync(final))
     }
     if (a.source.kind !== "huggingface" || a.source.repo === "" || a.source.revision === "" || a.sha256 === "") {

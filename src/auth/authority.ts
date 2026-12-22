@@ -84,7 +84,6 @@ export class KeyCaller {
     readonly key: APIKey | undefined = undefined
   ) {}
 
-  /** The calling key's id, or "". */
   keyId(): string {
     return this.key?.id ?? ""
   }

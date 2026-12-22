@@ -451,7 +451,7 @@ export class Sink {
 }
 
 /** Opens `<dir>/events.jsonl`, making dir (0700) if needed. */
-export const openSink = Effect.fn("obs.openSink")(function* (dir: string) {
+export const openSink = Effect.fnUntraced(function* (dir: string) {
   return yield* Effect.try({
     try: () => Sink.openSync(dir),
     catch: (e) => (e instanceof UnsafeFileError ? e : FileSystemError.from(dir, e))

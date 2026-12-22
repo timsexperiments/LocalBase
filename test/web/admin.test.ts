@@ -17,7 +17,7 @@ const ADMIN_ACCESS = `{"config":{"origin":"https://lb.example.com","permissions"
 const ADMIN_KEYS = `{"keys":[{"id":"key_1","name":"laptop","prefix":"AbCd1234","scopes":["inference:chat"],"createdAt":"2026-10-01T00:00:00.000Z","lastRotatedAt":"2026-10-01T00:00:00.000Z"},
  {"id":"key_2","name":"old","prefix":"ZzZz9999","scopes":["models:read"],"createdAt":"2026-01-01T00:00:00.000Z","lastRotatedAt":"2026-01-01T00:00:00.000Z","revokedAt":"2026-02-01T00:00:00.000Z"}]}`
 
-/** fakeAdmin answers the two admin APIs like the gateway, enforcing read and manage. */
+/** Answers the two admin APIs like the gateway, enforcing read and manage. */
 class FakeAdmin {
   access = ADMIN_ACCESS
   keys = ADMIN_KEYS

@@ -123,7 +123,7 @@ export const logPaths = (rootDir: string, name: string): Array<string> => {
 const decoder = new TextDecoder()
 
 /** Up to limit matching events, oldest first, from the newest end of the log. */
-export const snapshot = Effect.fn("obs.snapshot")(function* (rootDir: string, f: Filters, limit: number) {
+export const snapshot = Effect.fnUntraced(function* (rootDir: string, f: Filters, limit: number) {
   const files = logPaths(rootDir, f.audit === true ? "audit" : "events")
   const out: Array<Event> = []
   for (let i = files.length - 1; i >= 0 && out.length < limit; i--) {
@@ -263,7 +263,7 @@ export const follow = <E, R>(rootDir: string, f: Filters, emit: (e: Event) => Ef
       Effect.sync(() => {
         for (const st of states.values()) closeQuietly(st.fd)
       })
-  ).pipe(Effect.withSpan("obs.follow"))
+  )
 
 /** One decimal with ties to even, never in exponent form. */
 export const fixed1 = (x: number): string => {

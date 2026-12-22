@@ -5,14 +5,12 @@ import { Data } from "effect"
 import type { AdmissionError } from "../memory/admission.ts"
 import type { PlacementError } from "../placement/placement.ts"
 
-/** ErrQueueFull. */
 export class QueueFullError extends Data.TaggedError("QueueFullError")<{}> {
   override get message(): string {
     return "inference queue is full"
   }
 }
 
-/** ErrQueueTimeout. */
 export class QueueTimeoutError extends Data.TaggedError("QueueTimeoutError")<{}> {
   override get message(): string {
     return "inference request exceeded its queue wait deadline"
@@ -29,14 +27,13 @@ export class UnavailableError extends Data.TaggedError("UnavailableError")<{ rea
 export const unavailable = (): UnavailableError => new UnavailableError({ emergency: false })
 export const memoryEmergency = (): UnavailableError => new UnavailableError({ emergency: true })
 
-/** ErrModelNotFound. */
 export class ModelNotFoundError extends Data.TaggedError("ModelNotFoundError")<{}> {
   override get message(): string {
     return "model not found"
   }
 }
 
-/** ErrNotConfigured: the modality has no active model. */
+/** The modality has no active model. */
 export class NotConfiguredError extends Data.TaggedError("NotConfiguredError")<{}> {
   override get message(): string {
     return "modality not configured"
@@ -50,8 +47,8 @@ export class StartupFailedError extends Data.TaggedError("StartupFailedError")<{
 }
 
 /**
- * A startup failure of a backend the person chose or an imported model; its cause is reported
- * instead of a generic outage. errors.Is(err, ErrStartupFailed) holds for it.
+ * A startup failure of a backend the person chose or an imported model; its cause is reported instead of a
+ * generic outage. {@link isStartupFailed} holds for it.
  */
 export class BackendStartError extends Data.TaggedError("BackendStartError")<{
   readonly backendId: string
@@ -76,14 +73,14 @@ export class NotInstalledError extends Data.TaggedError("NotInstalledError")<{ r
   }
 }
 
-/** ErrNotLoaded: the model is not the one running on this runtime. */
+/** The model is not the one running on this runtime. */
 export class NotLoadedError extends Data.TaggedError("NotLoadedError")<{}> {
   override get message(): string {
     return "model not loaded"
   }
 }
 
-/** ErrUnloading: the model is draining for an explicit unload. */
+/** The model is draining for an explicit unload. */
 export class UnloadingError extends Data.TaggedError("UnloadingError")<{}> {
   override get message(): string {
     return "model unloading"
@@ -97,7 +94,6 @@ export class BusyError extends Data.TaggedError("BusyError")<{ readonly modelId:
   }
 }
 
-/** Any other failure. */
 export class RuntimeError extends Data.TaggedError("RuntimeError")<{ readonly message: string }> {}
 
 export const failure = (message: string): RuntimeError => new RuntimeError({ message })
@@ -120,9 +116,9 @@ export type RuntimeFailure =
   | AdmissionError
   | PlacementError
 
-/** errors.Is(err, ErrStartupFailed). */
+/** A startup failure, or an error that wraps one. */
 export const isStartupFailed = (e: unknown): e is StartupFailedError | BackendStartError =>
   e instanceof StartupFailedError || e instanceof BackendStartError
 
-/** errors.Is(err, ErrUnavailable). */
+/** An unavailable backend, or an error that wraps that. */
 export const isUnavailable = (e: unknown): e is UnavailableError => e instanceof UnavailableError

@@ -173,7 +173,7 @@ describe("instance writes", () => {
   const describeWrite = async (req: Request) =>
     `${req.method} ${new URL(req.url).pathname} token=${req.headers.get("x-localbase-instance-token") ?? ""} type=${req.headers.get("content-type") ?? ""} ${(await req.text()).trim()}`
 
-  /** writeSitesEnv: a configured root whose owner names a gateway served by handler, proven first. */
+  /** A configured root whose owner names a gateway served by handler, proven first. */
   const writeSitesRoot = async (handler: (req: Request) => Response | Promise<Response>) => {
     const dir = await configuredRoot(box.path())
     const gw = serve((req) => {

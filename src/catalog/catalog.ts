@@ -81,8 +81,8 @@ export const primaryKey = (
 }
 
 /**
- * The effective catalog. A gateway replaces its contents in place when the remote feed updates
- * ({@link Catalog.replace}), so every holder sees the new one.
+ * The effective catalog. A gateway swaps its contents in place when the remote feed updates ({@link
+ * Catalog.replace}), so every holder sees the new one.
  */
 export class Catalog {
   #models: ReadonlyArray<Spec>
@@ -104,15 +104,12 @@ export class Catalog {
     this.#byRepo = byRepo
   }
 
-  /** The models, in catalog order. */
   get models(): ReadonlyArray<Spec> {
     return this.#models
   }
-  /** Every skipped entry. */
   get diagnostics(): ReadonlyArray<Diagnostic> {
     return this.#diagnostics
   }
-  /** The feed annotations in force. */
   get annotations(): ReadonlyArray<Annotation> {
     return this.#annotations
   }
@@ -126,7 +123,6 @@ export class Catalog {
     return this.#models
   }
 
-  /** Swaps in a reloaded catalog. */
   replace(next: Catalog): void {
     this.#models = next.#models
     this.#diagnostics = next.#diagnostics
@@ -507,7 +503,7 @@ export const readUserLayer = (
  * The built-in catalog, the remote layer (undefined when the feed is off or not downloaded) and
  * the user layer under userDir ("" for none).
  */
-export const loadLayers = Effect.fn("catalog.loadLayers")(function* (userDir: string, remote?: RemoteLayer) {
+export const loadLayers = Effect.fnUntraced(function* (userDir: string, remote?: RemoteLayer) {
   const user = userDir === "" ? { files: [], diagnostics: [] } : readUserLayer(userDir)
   return yield* Effect.fromResult(composeLayers(user.files, user.diagnostics, remote))
 })

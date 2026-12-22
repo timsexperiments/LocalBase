@@ -24,7 +24,6 @@ import { Group } from "../obs/handler.ts"
 import { fixed1 } from "../obs/read.ts"
 import { errorText } from "../shared/errors.ts"
 
-/** Each modality's component name in events. */
 export const MODALITY_COMPONENTS: Readonly<Record<string, string>> = {
   llm: "llama-server",
   stt: "whisper-server",

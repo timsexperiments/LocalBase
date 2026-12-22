@@ -13,14 +13,13 @@ export class ArtifactLimitError extends Data.TaggedError("ArtifactLimitError")<{
   }
 }
 
-/** The backend reported the job failed. */
 export class BackendFailedError extends Data.TaggedError("BackendFailedError")<{}> {
   override get message(): string {
     return "Video backend job failed."
   }
 }
 
-/** ErrBusy: a job is already running, or the manager is stopping. */
+/** A job is already running, or the manager is stopping. */
 export class VideoBusyError extends Data.TaggedError("VideoBusyError")<{}> {
   override get message(): string {
     return "A local video job is already in progress."
@@ -36,7 +35,7 @@ export type ClientErrorCode =
   | "backend_response_invalid"
   | "backend_request_failed"
 
-/** ClientError: a failed backend exchange. */
+/** A failed backend exchange. */
 export class ClientError extends Data.TaggedError("ClientError")<{
   readonly code: ClientErrorCode
   readonly message: string

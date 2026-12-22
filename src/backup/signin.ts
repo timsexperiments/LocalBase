@@ -7,7 +7,6 @@ import type { SqlClient } from "effect/sql"
 import { loadAccess, type Registration } from "../auth/access.ts"
 import { canonical } from "../auth/auth.ts"
 import { loadEmail } from "../auth/email.ts"
-import * as J from "../models/json.ts"
 import { nullText, rows, text, withReadOnly } from "./db.ts"
 import type { Options } from "./options.ts"
 
@@ -23,8 +22,8 @@ export const AGAINST_UNREADABLE = "unreadable"
 export const AGAINST_GONE = "gone"
 
 /**
- * Line is one thing a restore would decide, and what the root being replaced has instead. value comes
- * first because it's the fact. named is what the backup calls it, which is only the file's word.
+ * One thing a restore would decide, and what the root being replaced has instead. value comes first because
+ * it's the fact. named is what the backup calls it, which is only the file's word.
  */
 export interface Line {
   value: string
@@ -105,11 +104,11 @@ const wayOf = (r: Registration): Line => {
 /** Whether there's an access policy, and what it gives anyone who signs in. */
 export const readEveryone = (sql: SqlClient.SqlClient) =>
   Effect.gen(function* () {
-    const none = { policy: false, everyone: J.nil<string>() }
+    const none = { policy: false, everyone: [] as ReadonlyArray<string> }
     const r = yield* rows(sql, `SELECT default_role_id FROM auth_settings WHERE id = 'default'`)
     if (r.length === 0) return none
     const defaultRole = nullText(r[0]?.[0])
-    if (defaultRole === undefined) return { policy: true, everyone: J.nil<string>() }
+    if (defaultRole === undefined) return { policy: true, everyone: [] as ReadonlyArray<string> }
     const perms = yield* rows(
       sql,
       `SELECT p.permission FROM auth_role_permissions p JOIN auth_roles r ON r.id = p.role_id WHERE r.id = ?`,
@@ -119,15 +118,15 @@ export const readEveryone = (sql: SqlClient.SqlClient) =>
   })
 
 /**
- * readSignIn reads what decides who can sign in. Each read fails on its own. With no database, the caller
- * has its own reason why and sets policyErr.
+ * Reads what decides who can sign in. Each read fails on its own. With no database, the caller has its own
+ * reason why and sets policyErr.
  */
 export const readSignIn = (dir: string, sql: SqlClient.SqlClient | undefined): Effect.Effect<SignInValues> =>
   Effect.gen(function* () {
     const v: SignInValues = {
       ways: [],
-      everyone: J.NIL,
-      ifRemoved: J.NIL,
+      everyone: [],
+      ifRemoved: [],
       origin: "",
       mail: "",
       accessErr: undefined,
@@ -153,7 +152,7 @@ export const readSignIn = (dir: string, sql: SqlClient.SqlClient | undefined): E
     if (e._tag === "Failure") v.mailErr = e.failure
     else if (e.success !== undefined) v.mail = `${e.success.host}:${e.success.port}`
     let policy = false
-    let fromPolicy: ReadonlyArray<string> = J.NIL
+    let fromPolicy: ReadonlyArray<string> = []
     if (sql !== undefined) {
       const p = yield* Effect.result(readEveryone(sql))
       if (p._tag === "Failure") v.policyErr = p.failure
@@ -171,8 +170,8 @@ export const readSignIn = (dir: string, sql: SqlClient.SqlClient | undefined): E
 export const joined = (perms: ReadonlyArray<string>): string => [...new Set(perms)].sort(compareBytes).join(", ")
 
 /**
- * signInReport is what the backup says, set against what the root being replaced says. With no root to
- * compare, there's nothing to set it against, and live is undefined.
+ * What the backup says, set against what the root being replaced says. With no root to compare, there's
+ * nothing to set it against, and live is undefined.
  */
 export const signInReport = (
   backed: SignInValues,
@@ -230,8 +229,8 @@ export const signInReport = (
 }
 
 /**
- * liveSignIn reads the root being replaced. It only reads: that root may well be replaced because
- * something in it is broken, and that has to show as unread, not as having none.
+ * Reads the root being replaced. It only reads: that root may well be replaced because something in it is
+ * broken, and that has to show as unread, not as having none.
  */
 export const liveSignIn = (target: string, liveDB: string, liveErr: unknown, o: Options): Effect.Effect<SignInValues> =>
   Effect.gen(function* () {

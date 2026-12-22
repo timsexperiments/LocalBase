@@ -1,12 +1,14 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** Bounded request bodies and JSON objects. */
-import { Data, Effect, Stream } from "effect"
+import { Data, Effect, Stream, Result, Schema } from "effect"
 import { HttpServerRequest } from "effect/http"
-import { isObject } from "../../shared/guards.ts"
+import { isObject, typeName } from "../../shared/guards.ts"
 import * as ApiError from "./errors.ts"
-import { tooDeep, utf8Text } from "./encode.ts"
+import { MAX_NESTING_DEPTH, utf8Text } from "./encode.ts"
 import { CurrentRecorder } from "./recorder.ts"
+import { parse } from "../../shared/json.ts"
+import { jsonReader } from "../../shared/schema.ts"
 
 /** The most a request body may hold: 25 MiB. */
 export const MAX_REQUEST_BYTES = 25 << 20
@@ -61,25 +63,17 @@ export const readBounded = (
 const clientGone = (request: HttpServerRequest.HttpServerRequest): boolean =>
   request.source instanceof Request && request.source.signal.aborted
 
-/** What a JSON value is, as validation messages name it. */
-export const typeName = (v: unknown): string => {
-  if (v === null) return "null"
-  if (typeof v === "string") return "string"
-  if (typeof v === "number") return "number"
-  if (typeof v === "boolean") return "boolean"
-  if (Array.isArray(v)) return "array"
-  if (typeof v === "object") return "object"
-  return "unknown"
-}
-
 /** The body's JSON value, or undefined when it isn't one or nests too deeply. */
-export const decodeBody = (text: string): { readonly value: unknown } | undefined => {
-  if (tooDeep(text)) return undefined
-  try {
-    return { value: JSON.parse(text) }
-  } catch {
-    return undefined
-  }
+export const decodeBody = (text: string): { readonly value: unknown } | undefined =>
+  Result.match(parse(text, MAX_NESTING_DEPTH), { onSuccess: (value) => ({ value }), onFailure: () => undefined })
+
+/**
+ * Reads a management body: undefined when it isn't JSON or isn't what the schema says. A field the
+ * schema doesn't name is refused unless `unknownKeys` says otherwise.
+ */
+export const bodyReader = <A, I>(schema: Schema.Codec<A, I>, unknownKeys: "refuse" | "ignore" = "refuse") => {
+  const read = jsonReader(schema, { unknownKeys, maxDepth: MAX_NESTING_DEPTH })
+  return (text: string): A | undefined => Result.getOrUndefined(read(text))
 }
 
 /**

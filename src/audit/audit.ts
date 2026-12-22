@@ -16,7 +16,6 @@ import { metadataFor } from "../service/service.ts"
 import { type APIKey, createAPIKey, deleteAPIKey } from "../store/keys.ts"
 import { printable } from "../termsafe/termsafe.ts"
 
-/** One attribute of a record: key and value. */
 export type Attr = readonly [string, unknown]
 
 const errnoOf = (err: unknown): string | undefined => {
@@ -166,7 +165,7 @@ export class Log {
    * command, but it does say so. Attributes are ids only.
    */
   record(message: string, ...attrs: ReadonlyArray<Attr>): Effect.Effect<void> {
-    return Effect.sync(() => this.recordSync(message, attrs)).pipe(Effect.withSpan("audit.record"))
+    return Effect.sync(() => this.recordSync(message, attrs))
   }
 
   private write(e: Event): Effect.Effect<void> {
@@ -290,17 +289,14 @@ export class Log {
     )
   }
 
-  /** A model's backend being set, reset or chosen at import. */
   backendChanged(action: string, modelId: string, backend: string) {
     return this.write(backendChangedEvent(cliActor(), action, modelId, backend))
   }
 
-  /** A backend definition being added. */
   backendRegistered(id: string) {
     return this.backend("audit.backend-registered", "add", id)
   }
 
-  /** A backend definition being removed. */
   backendRemoved(id: string) {
     return this.backend("audit.backend-removed", "remove", id)
   }
@@ -360,7 +356,7 @@ export class Log {
         yield* self.keyChange("delete", key, ["purpose", purpose])
       })
       return { key, raw, end }
-    }).pipe(Effect.withSpan("audit.temporaryKey"))
+    })
   }
 }
 

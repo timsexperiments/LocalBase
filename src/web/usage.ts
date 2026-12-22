@@ -78,7 +78,7 @@ const groupDigits = (n: number): string => {
 /** A percentile marked as what it is: within about 12%. */
 const approxMs = (v: number): string => (v >= 1000 ? `~${(v / 1000).toFixed(1)} s` : `~${v.toFixed(0)} ms`)
 
-export const usagePage = Effect.fn("web.usagePage")(function* (u: UI, r: Req, w: Res) {
+export const usagePage = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   yield* u.render(r, w, "usage", yield* usageData(u, r, "", ""))
 })
 
@@ -112,7 +112,7 @@ const statsOf = (o: Record<string, unknown>): Usage.Stats => {
   }
 }
 
-const usageData = Effect.fn("web.usageData")(function* (u: UI, r: Req, notice: string, failure: string) {
+const usageData = Effect.fnUntraced(function* (u: UI, r: Req, notice: string, failure: string) {
   const p = u.caller(r)
   const can = (perm: string) => Auth.can(p, perm)
   const canSeeAll = u.d.noAuth === true || Usage.canSeeAll(can)
@@ -208,8 +208,8 @@ const usageWho = (p: Usage.Principal): string => {
   return p.id
 }
 
-/** usageChange sends a change to the API, which applies its own permission check. */
-export const usageChange = Effect.fn("web.usageChange")(function* (u: UI, r: Req, w: Res) {
+/** Sends a change to the API, which applies its own permission check. */
+export const usageChange = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   const f = (k: string) => r.postFormValue(k)
   let body: Data
   let notice: string

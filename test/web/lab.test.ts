@@ -36,7 +36,7 @@ const count = (s: string, sub: string) => s.split(sub).length - 1
 const noAuthUI = (call: APICall, extra: Parameters<typeof plainUI>[0] = {}) =>
   plainUI({ noAuth: true, call: wrap(call), ...extra })
 
-/** waitSpeech follows a script's tray item until it ends. */
+/** Follows a script's tray item until it ends. */
 const waitSpeech = async (web: ReturnType<typeof plainUI>, started: string): Promise<string> => {
   const m = /id="run-(sp[0-9a-f]+)"/.exec(started)
   if (m === null) throw new Error("no tray item: " + started)
@@ -48,7 +48,7 @@ const waitSpeech = async (web: ReturnType<typeof plainUI>, started: string): Pro
   throw new Error("the script never ended")
 }
 
-/** fakeRuns answers the runs API the way the gateway does. */
+/** Answers the runs API the way the gateway does. */
 class FakeRuns {
   calls: Array<string> = []
   constructor(
@@ -81,7 +81,7 @@ class FakeRuns {
   }
 }
 
-/** imageCalls records what the Image studio asks the runs API for. */
+/** Records what the Image studio asks the runs API for. */
 class ImageCalls extends FakeRuns {
   bodies: Array<Record<string, unknown>> = []
   seeds: Array<number> = []

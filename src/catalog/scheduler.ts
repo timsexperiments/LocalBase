@@ -4,18 +4,17 @@
  * Keeps the remote catalog feed current: one check at start, then every hour; each check downloads
  * only when the cached copy is older than a day. An update reloads the catalog in place.
  */
-import { Duration, Effect, Result, Schedule } from "effect"
+import { Effect, Result } from "effect"
 import { boundedText } from "../obs/event.ts"
 import { Group } from "../obs/handler.ts"
 import { parseUrl } from "./annotations.ts"
 import type { Catalog } from "./catalog.ts"
-import { FEED_CHECK_INTERVAL, loadRoot, refreshFeed, type RefreshOptions } from "./feed.ts"
+import { loadRoot, refreshFeed, type RefreshOptions } from "./feed.ts"
 
 const pct = (b: number) => "%" + b.toString(16).toUpperCase().padStart(2, "0")
 const PATH_KEEP = /^[A-Za-z0-9\-_.~$&+,/:;=@]$/
 const ENCODED_PATH_KEEP = /^[A-Za-z0-9\-_.~$&+,/:;=@!'()*\[\]%]$/
 
-/** Percent-encodes a path. */
 const escapePath = (s: string): string => {
   let out = ""
   for (const b of new TextEncoder().encode(s)) {
@@ -104,14 +103,3 @@ export const makeFeedCheck = (rootDir: string, cat: Catalog, options: RefreshOpt
     }
   })
 }
-
-/**
- * The scheduler: a check now, then one every {@link FEED_CHECK_INTERVAL}, until interrupted. Fork
- * it in the gateway's scope (`Effect.forkScoped`).
- */
-export const feedScheduler = (rootDir: string, cat: Catalog, options: RefreshOptions = {}) =>
-  makeFeedCheck(rootDir, cat, options).pipe(
-    Effect.repeat(Schedule.spaced(Duration.millis(FEED_CHECK_INTERVAL))),
-    Effect.asVoid,
-    Effect.withSpan("catalog.feedScheduler")
-  )

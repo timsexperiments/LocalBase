@@ -83,7 +83,6 @@ export const classify = (ip: Addr | string | undefined): Class => {
   return Public
 }
 
-/** A refused destination. */
 export class BlockedError extends Data.TaggedError("BlockedError")<{ readonly host: string; readonly class: Class }> {
   override get message() {
     return this.class === Never
@@ -195,7 +194,7 @@ const localName = (host: string) => {
   return LOCAL_SUFFIXES.some((s) => h === s || h.endsWith("." + s))
 }
 
-/** url.URL.Hostname: the host without brackets or port. */
+/** The host without brackets or port. */
 const hostname = (u: URL) => u.hostname.replace(/^\[|\]$/g, "")
 
 /**
@@ -259,10 +258,7 @@ const parseIP = (s: string): Addr | undefined => {
   return a === undefined ? undefined : unmap(a)
 }
 
-/**
- * net.ParseCIDR as IPNet.Contains uses it: an IPv4-mapped prefix judges IPv4 addresses by the bits
- * past the first 96.
- */
+/** An IPv4-mapped prefix judges IPv4 addresses by the bits past the first 96. */
 const parseCIDR = (s: string): Prefix | undefined => {
   const slash = s.indexOf("/")
   if (slash < 0) return undefined
@@ -278,9 +274,9 @@ const parseCIDR = (s: string): Prefix | undefined => {
 }
 
 /**
- * Whether NO_PROXY sends this host direct, as httpproxy's useProxy decides: "*" for everything; a
- * CIDR or an address (optionally with a port) for an address host; a name for itself and every name
- * below it; ".name" or "*.name" only for the names below it. A name entry never matches an address.
+ * Whether NO_PROXY sends this host direct: "*" for everything; a CIDR or an address (optionally with a port)
+ * for an address host; a name for itself and every name below it; ".name" or "*.name" only for the names
+ * below it. A name entry never matches an address.
  */
 const noProxy = (host: string, port: string): boolean => {
   const list = env("NO_PROXY", "no_proxy")
@@ -400,10 +396,10 @@ export class UrlError extends Data.TaggedError("UrlError")<{
   }
 }
 
-/** urlErrorOp: "GET" reads "Get". */
+/** "GET" reads "Get". */
 const urlErrorOp = (method: string) => method.slice(0, 1) + method.slice(1).toLowerCase()
 
-/** url.URL.String with the password masked, as the client's errors show a URL. */
+/** The URL with its password masked, for errors. */
 const stripPassword = (u: URL) => {
   if (u.password === "") return u.href
   const masked = new URL(u.href)
@@ -483,5 +479,4 @@ export const client = (p: Policy): Effect.Effect<HttpClient.HttpClient> => {
   }).pipe(Effect.provide(FetchHttpClient.layer))
 }
 
-/** {@link client} as the HttpClient layer. */
 export const layer = (p: Policy): Layer.Layer<HttpClient.HttpClient> => Layer.effect(HttpClient.HttpClient, client(p))

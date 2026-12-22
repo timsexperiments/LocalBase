@@ -7,7 +7,7 @@
  * response to the change that made them.
  */
 import { Data, Effect, Result } from "effect"
-import { marshalIndent } from "../auth/access.ts"
+import { marshalIndent } from "../shared/json.ts"
 import * as Auth from "../auth/auth.ts"
 import { type Policy, type Role, starterPolicy } from "../auth/policy.ts"
 import {
@@ -41,7 +41,7 @@ const adminSections = (p: Auth.Principal): Array<string> => [
   ...(Auth.can(p, "keys:read") ? ["keys"] : [])
 ]
 
-export const admin = Effect.fn("web.admin")(function* (u: UI, r: Req, w: Res) {
+export const admin = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   const p = yield* u.principal(r)
   // Either of two permissions opens the page, so the guard runs only to turn someone away.
   if (!Auth.authenticated(p)) return yield* u.need("access:read", () => Effect.void)(u, r, w)
@@ -60,7 +60,7 @@ export const admin = Effect.fn("web.admin")(function* (u: UI, r: Req, w: Res) {
 
 const getAccess = (u: UI, r: Req) => u.api(r, "GET", ACCESS, undefined, accessStateOf)
 
-const accessData = Effect.fn("web.accessData")(function* (u: UI, r: Req, data: PageData) {
+const accessData = Effect.fnUntraced(function* (u: UI, r: Req, data: PageData) {
   const st = yield* getAccess(u, r)
   data.State = st
   data.DefaultRole = st.policy?.defaultRole ?? ""
@@ -73,14 +73,14 @@ const accessData = Effect.fn("web.accessData")(function* (u: UI, r: Req, data: P
   data.Edit = editRegistration(st, r.queryGet("edit"), r.postFormValue("registrationId"))
 })
 
-const keyData = Effect.fn("web.keyData")(function* (u: UI, r: Req, data: PageData) {
+const keyData = Effect.fnUntraced(function* (u: UI, r: Req, data: PageData) {
   const keys = yield* u.api(r, "GET", KEYS, undefined, (v) => records(record(v).keys).map(keyOf))
   data.Keys = keys.map((k) => ({ Key: k, Status: keyStatus(k), Picker: pickerGroups(k.Scopes) }))
   data.NewKeyPerms = pickerGroups(DEFAULT_PERMISSIONS)
 })
 
 /** What a section shows. */
-const adminData = Effect.fn("web.adminData")(function* (u: UI, r: Req, section: string, data: PageData) {
+const adminData = Effect.fnUntraced(function* (u: UI, r: Req, section: string, data: PageData) {
   const p = u.caller(r)
   data.Section = section
   data.Sections = adminSections(p)
@@ -283,7 +283,7 @@ const ACCESS_CHANGES: Readonly<Record<string, (form: Form) => Change>> = {
 }
 
 /** A people, roles or browser-access change. */
-export const adminAccess = Effect.fn("web.adminAccess")(function* (u: UI, r: Req, w: Res) {
+export const adminAccess = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   const f = (name: string) => r.postFormValue(name)
   const change = Object.hasOwn(ACCESS_CHANGES, f("action")) ? ACCESS_CHANGES[f("action")] : undefined
   if (change === undefined) return httpError(w, "Bad Request", 400)
@@ -314,7 +314,7 @@ const keyChange = ({ r, f }: Form): Effect.Effect<PageData, Refused> => {
 }
 
 /** Creates, rotates, revokes or rescopes an API key. */
-export const adminKeys = Effect.fn("web.adminKeys")(function* (u: UI, r: Req, w: Res) {
+export const adminKeys = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   const f = (name: string) => r.postFormValue(name)
   if (!Object.hasOwn(KEY_NOTICES, f("action"))) return httpError(w, "Bad Request", 400)
   const change = Effect.gen(function* () {

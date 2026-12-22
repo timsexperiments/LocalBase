@@ -50,7 +50,7 @@ const videoJobNotFound = () =>
 export type VideoAction = "status" | "content" | "cancel"
 
 /** /v1/videos/{job_id}[/content|/cancel], after the job id matched and the guard passed. */
-export const videoJob = Effect.fn("infer.videoJob")(function* (h: Handler, action: VideoAction, id: string) {
+export const videoJob = Effect.fnUntraced(function* (h: Handler, action: VideoAction, id: string) {
   const request = yield* HttpServerRequest.HttpServerRequest
   const owner = yield* videoOwner(h)
   const jobs = h.opts.videoJobs
@@ -100,7 +100,7 @@ export const videoJob = Effect.fn("infer.videoJob")(function* (h: Handler, actio
 const leaseAdmission = (l: ServiceLease): Admission => ({ ready: Effect.void, release: () => l.release() })
 
 /** POST /v1/videos: starts a job. */
-export const videoCreate = Effect.fn("infer.videoCreate")(function* (h: Handler) {
+export const videoCreate = Effect.fnUntraced(function* (h: Handler) {
   if (yield* clientGone) return yield* ApiError.clientClosed()
   const rt = h.opts.runtimes.video
   const jobs = h.opts.videoJobs

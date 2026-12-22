@@ -79,7 +79,6 @@ import {
 } from "./resolveText.ts"
 import { compareBytes } from "../shared/order.ts"
 
-/** An import request. */
 export interface Request {
   /** hf:org/repo, https://huggingface.co/org/repo[/blob/rev/file], https://..., http://..., or a local path */
   readonly source: string
@@ -182,12 +181,7 @@ const decodeInfo = (bytes: Uint8Array): HfInfo | undefined => {
 const isGguf = (n: string) => lowerCase(n).endsWith(".gguf")
 const isProjector = (n: string) => isGguf(n) && lowerCase(base(n)).includes("mmproj")
 
-const resolveHf = Effect.fn("acquire.resolveHf")(function* (
-  repo: string,
-  file: string,
-  req: Req,
-  profile: Profile | undefined
-) {
+const resolveHf = Effect.fnUntraced(function* (repo: string, file: string, req: Req, profile: Profile | undefined) {
   if (!HF_REPO_RE.test(repo)) return yield* fail(`${quoted(repo)} is not a Hugging Face repository (owner/name)`)
   const rev = req.revision === "" ? "main" : req.revision
   const client = yield* newClient(profile, req.hfToken, req.hfOrigins, req.allowPrivate, req.endpoint)
@@ -339,7 +333,7 @@ const send = (
 
 // ---- direct URLs
 
-const resolveUrl = Effect.fn("acquire.resolveUrl")(function* (raw: string, req: Req, profile: Profile | undefined) {
+const resolveUrl = Effect.fnUntraced(function* (raw: string, req: Req, profile: Profile | undefined) {
   const u = goParse(raw)
   if (u === undefined || u.host === "") return yield* fail("that is not a valid URL")
   if (u.hasUser) return yield* fail("put credentials in an auth profile, not in the URL")
@@ -443,7 +437,7 @@ const statOrUndefined = (p: string): fs.BigIntStats | undefined => {
   }
 }
 
-const resolveLocal = Effect.fn("acquire.resolveLocal")(function* (rootDir: string, src: string, req: Req) {
+const resolveLocal = Effect.fnUntraced(function* (rootDir: string, src: string, req: Req) {
   const abs = absolute(src)
   const info = statOrUndefined(abs)
   if (info === undefined || !info.isFile()) {
@@ -517,7 +511,7 @@ const resolveLocal = Effect.fn("acquire.resolveLocal")(function* (rootDir: strin
 // ---- the request
 
 /** Turns a request into a plan without downloading weights. */
-export const resolve = Effect.fn("acquire.resolve")(function* (rootDir: string, request: Request) {
+export const resolve = Effect.fnUntraced(function* (rootDir: string, request: Request) {
   let profile: Profile | undefined
   const authProfile = request.authProfile ?? ""
   if (authProfile !== "") {

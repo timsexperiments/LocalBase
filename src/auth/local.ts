@@ -53,7 +53,10 @@ const localOrigin = (r: AuthRequest): boolean => {
   return (site === "" || site === "same-origin") && (origin === "" || origin === "http://" + r.host)
 }
 
-/** The CSRF rule for a local session's UI calls: SameOrigin's, with this request's own loopback origin. */
+/**
+ * The CSRF rule for a local session's UI calls: {@link Browser.sameOrigin}'s, with this request's own
+ * loopback origin.
+ */
 export const localSameOrigin = (r: AuthRequest): boolean =>
   header(r.headers, "X-Localbase-Ui") === "1" &&
   localOrigin(r) &&
@@ -73,12 +76,11 @@ export const readLocalToken = (r: AuthRequest): Effect.Effect<string | undefined
 export const localLinkId = (token: string): string => hashToken(token).slice(0, 8)
 
 /** Creates a link and returns its token, replacing any unused one. Only the token's hash is stored. */
-export const issueLocalLink = Effect.fn("auth.issueLocalLink")(function* (sql: Sql) {
+export const issueLocalLink = Effect.fnUntraced(function* (sql: Sql) {
   const token = randomToken(32)
   const t = Date.now()
   yield* transaction(
     sql,
-    "auth.IssueLocalLink",
     Effect.gen(function* () {
       yield* exec(sql, `DELETE FROM local_login_links`)
       yield* exec(
@@ -98,7 +100,7 @@ export const issueLocalLink = Effect.fn("auth.issueLocalLink")(function* (sql: S
  * the comparison is in constant time against it, and the delete is what makes a double submit win only
  * once.
  */
-export const consumeLocalLink = Effect.fn("auth.consumeLocalLink")(function* (sql: Sql, token: string) {
+export const consumeLocalLink = Effect.fnUntraced(function* (sql: Sql, token: string) {
   const row = (yield* query(sql, `SELECT token_hash FROM local_login_links LIMIT 1`))[0]
   if (row === undefined) return false
   const stored = yield* scanString(row, "token_hash")
@@ -123,7 +125,7 @@ export interface LocalSession {
 }
 
 /** Stores a session and returns its cookie token and id, ending the least recently used beyond MAX_LOCAL_SESSIONS. */
-export const createLocalSession = Effect.fn("auth.createLocalSession")(function* (db: Db) {
+export const createLocalSession = Effect.fnUntraced(function* (db: Db) {
   const t = Date.now()
   // The prefix keeps a leading '-' out of an id someone will type or paste.
   const token = randomToken(32)
@@ -156,7 +158,7 @@ export const createLocalSession = Effect.fn("auth.createLocalSession")(function*
  * The live session for a cookie token, moving its idle expiry at most every SESSION_TOUCH_EVERY_MS;
  * never past its absolute expiry.
  */
-export const findLocalSession = Effect.fn("auth.findLocalSession")(function* (db: Db, token: string) {
+export const findLocalSession = Effect.fnUntraced(function* (db: Db, token: string) {
   const h = hashToken(token)
   const t = Date.now()
   const row = (yield* query(
@@ -199,7 +201,7 @@ export const deleteLocalSession = (sql: Sql, token: string) =>
   Effect.asVoid(exec(sql, `DELETE FROM local_sessions WHERE token_hash = ?`, hashToken(token)))
 
 /** Live sessions, most recently used first. */
-export const listLocalSessions = Effect.fn("auth.listLocalSessions")(function* (sql: Sql) {
+export const listLocalSessions = Effect.fnUntraced(function* (sql: Sql) {
   const t = Date.now()
   const rows = yield* query(
     sql,
@@ -224,13 +226,13 @@ export const revokeLocalSession = (sql: Sql, id: string) =>
   Effect.map(exec(sql, `DELETE FROM local_sessions WHERE id = ?`, id), (n) => n > 0)
 
 /** Ends every local session and unused link: how many sessions. */
-export const revokeAllLocal = Effect.fn("auth.revokeAllLocal")(function* (sql: Sql) {
+export const revokeAllLocal = Effect.fnUntraced(function* (sql: Sql) {
   yield* exec(sql, `DELETE FROM local_login_links`)
   return yield* exec(sql, `DELETE FROM local_sessions`)
 })
 
 /** Ends every browser session, local or through a provider, and every unused local link: how many sessions. */
-export const revokeAllSessions = Effect.fn("auth.revokeAllSessions")(function* (sql: Sql) {
+export const revokeAllSessions = Effect.fnUntraced(function* (sql: Sql) {
   const browser = yield* exec(sql, `DELETE FROM auth_browser_sessions`)
   return browser + (yield* revokeAllLocal(sql))
 })

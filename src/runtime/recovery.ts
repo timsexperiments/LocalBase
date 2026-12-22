@@ -15,7 +15,6 @@ import type { Life } from "./life.ts"
 
 /** A runtime that recovery may stop while it is idle (the LLM manager and each Service). */
 export interface IdlePeer {
-  /** The runtime's memory reservation id. */
   runtimeId(): string
   /** Stops a running, idle runtime from taking work and reports whether it did. */
   claimIdle(): boolean

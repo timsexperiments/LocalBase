@@ -10,13 +10,13 @@ import { configuredRoot, run, sandbox } from "./harness.ts"
 
 const box = sandbox()
 
-/** heldConfig: a gateway's running copy. */
+/** A gateway's running copy. */
 const held = (c: Config): RunningConfig => {
   let cfg = c
   return { config: () => cfg, setConfig: (next) => void (cfg = next) }
 }
 
-/** activationRoot: a root with a saved configuration, and a gateway's running copy of it. */
+/** A root with a saved configuration, and a gateway's running copy of it. */
 const activationRoot = async () => {
   const dir = await configuredRoot(box.path())
   const r = await run(root.init(dir))

@@ -17,7 +17,6 @@ export const CurrentRunHooks: Context.Reference<RunHooks | undefined> = Context.
   { defaultValue: () => undefined }
 )
 
-/** Runs effect with hooks as its run's. */
 export const withRunHooks =
   (hooks: RunHooks) =>
   <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>

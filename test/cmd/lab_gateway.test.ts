@@ -25,9 +25,9 @@ const dial = (port: number): Promise<boolean> =>
   })
 
 describe("shutdown order", () => {
-  // A real gateway with a backend up for every modality, stopped: "LocalBase stopped." must be the last
-  // word about them. The media runtimes used to stop after it, so a reader of the log, or a service
-  // manager waiting on it, saw a stopped gateway with backends running.
+  // A real gateway with a backend up for every modality, stopped: "LocalBase stopped." must be the last word
+  // about them, or a reader of the log, or a service manager waiting on it, sees a stopped gateway with
+  // backends running.
   test("runtimes stop before gateway stopped", async () => {
     const g = await start(box.path("lab"), { ctxSize: 8192 })
     try {

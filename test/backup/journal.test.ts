@@ -33,9 +33,9 @@ import {
 cleanUpAfterAll()
 
 /**
- * crashMidWrite leaves a database as a version before write-ahead logging would, killed during a large write:
- * pages changed on disk, and a journal that undoes them. It writes to a copy and takes that copy's files while
- * the transaction is open, because a test can't kill itself.
+ * Leaves a database as a version before write-ahead logging would, killed during a large write: pages changed
+ * on disk, and a journal that undoes them. It writes to a copy and takes that copy's files while the
+ * transaction is open, because a test can't kill itself.
  */
 const crashMidWrite = (dbPath: string) => {
   inRollbackMode(dbPath)

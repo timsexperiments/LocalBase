@@ -5,14 +5,15 @@
  * or registered by a person under <root>/backends.d. Detection informs; it never hides a backend or
  * overrides a person's choice. A definition with an unknown field is refused.
  */
-import { Data, Effect } from "effect"
+import { Data, Effect, Result, Schema } from "effect"
 import * as fs from "node:fs"
 import { basename, isAbsolute, join } from "node:path"
 import { pathError } from "../gguf/gguf.ts"
-import * as J from "../models/json.ts"
 import { TASKS } from "../models/model.ts"
 import { trimWhitespace } from "../obs/otlpconfig.ts"
 import * as safefile from "../safefile/safefile.ts"
+import { marshalIndent } from "../shared/json.ts"
+import { flag, jsonReader, maybe, orEmpty, sparse, sparseText, sparseTexts, text, texts } from "../shared/schema.ts"
 import { quoted } from "../termsafe/termsafe.ts"
 import crispasrCpu from "../../assets/backends/builtin/crispasr-cpu.json" with { type: "text" }
 import crispasrMetal from "../../assets/backends/builtin/crispasr-metal.json" with { type: "text" }
@@ -46,178 +47,115 @@ export const ADAPTERS: ReadonlyArray<string> = [
 
 // ---- records ------------------------------------------------------------------------------------
 
-/** One os/arch/accelerator a backend build runs on. */
-export interface Platform {
-  readonly os: string
-  readonly arch: string
+const PlatformSchema = Schema.Struct({
+  os: text,
+  arch: text,
   /** metal | cuda | vulkan | cpu | ... */
-  readonly accelerator: string
-}
+  accelerator: text
+})
+/** One os/arch/accelerator a backend build runs on. */
+export type Platform = typeof PlatformSchema.Type
 
-/** How a backend rates model architectures. */
-export interface Architectures {
+const ArchitecturesSchema = Schema.Struct({
   /** loaded and qualified with this backend */
-  readonly supported: ReadonlyArray<string>
+  supported: sparseTexts,
   /** documented to work, not qualified here */
-  readonly likely: ReadonlyArray<string>
+  likely: sparseTexts,
   /** known not to work */
-  readonly unsupported: ReadonlyArray<string>
-}
+  unsupported: sparseTexts
+})
+/** How a backend rates model architectures. */
+export type Architectures = typeof ArchitecturesSchema.Type
 
-/** Where a built-in backend's executable comes from. */
-export interface Runtime {
+const RuntimeSchema = Schema.Struct({
   /** managed runtime package */
-  readonly family: string
+  family: text,
   /** file inside it */
-  readonly executable: string
+  executable: text,
   /** a pinned package exists for this platform */
-  readonly managed: boolean
-}
+  managed: flag
+})
+/** Where a built-in backend's executable comes from. */
+export type Runtime = typeof RuntimeSchema.Type
 
+const MemorySchema = Schema.Struct({
+  weightsFactor: orEmpty(Schema.Finite, 0),
+  overheadGb: orEmpty(Schema.Finite, 0),
+  assumption: text
+})
 /**
  * A declared admission estimate for a custom backend: demand = weights × weightsFactor + overheadGb.
  * assumption says, in words, what the numbers cover; it is shown with every estimate.
  */
-export interface Memory {
-  readonly weightsFactor: number
-  readonly overheadGb: number
-  readonly assumption: string
-}
+export type Memory = typeof MemorySchema.Type
 
-/** How a custom backend starts (process-openai/v1, or a built-in adapter with its own executable). */
-export interface Launch {
+const LaunchSchema = Schema.Struct({
   /** absolute path to an existing executable */
-  readonly command: string
+  command: text,
   /** templates: {model} {model_dir} {projector} {host} {port} {ctx} */
-  readonly args: ReadonlyArray<string>
-  readonly healthPath: string
-  readonly memory: Memory | undefined
-}
+  args: texts,
+  healthPath: sparseText,
+  memory: maybe(MemorySchema)
+})
+/** How a custom backend starts (process-openai/v1, or a built-in adapter with its own executable). */
+export type Launch = typeof LaunchSchema.Type
 
-/** A definition's JSON fields, in the order they are written. */
-export interface DefinitionFields {
-  readonly schema: string
-  readonly id: string
-  readonly name: string
-  readonly engine: string
-  readonly version: string
-  readonly adapter: string
-  readonly tasks: ReadonlyArray<string>
-  readonly capabilities: ReadonlyArray<string>
-  readonly formats: ReadonlyArray<string>
-  readonly architectures: Architectures
+const DefinitionSchema = Schema.Struct({
+  schema: text,
+  id: text,
+  name: text,
+  engine: text,
+  version: sparseText,
+  adapter: text,
+  tasks: texts,
+  capabilities: texts,
+  formats: texts,
+  architectures: orEmpty(ArchitecturesSchema, {}),
   /** empty: no restriction declared */
-  readonly precisions: ReadonlyArray<string>
+  precisions: sparseTexts,
   /** task or capability -> required artifact roles */
-  readonly companions: Readonly<Record<string, ReadonlyArray<string>>>
-  readonly platforms: ReadonlyArray<Platform>
-  readonly runtime: Runtime | undefined
-  readonly launch: Launch | undefined
-  /**
-   * false keeps a backend out of automatic selection; it stays selectable. undefined means
-   * automatic.
-   */
-  readonly automatic: boolean | undefined
-  /**
-   * When set, automatic selection only for models whose tasks are all listed: a backend can be
-   * qualified for one task and not another (CrispASR synthesis, not its recognition).
-   */
-  readonly notes: string
-}
+  companions: sparse(Schema.Record(Schema.String, Schema.Array(Schema.String)), {}),
+  platforms: orEmpty(Schema.Array(PlatformSchema), []),
+  runtime: maybe(RuntimeSchema),
+  launch: maybe(LaunchSchema),
+  /** false keeps a backend out of automatic selection; it stays selectable. undefined means automatic. */
+  automatic: maybe(Schema.Boolean),
+  notes: sparseText
+})
 
 /** A backend. builtIn is not part of its JSON. */
-export interface Definition extends DefinitionFields {
-  readonly builtIn: boolean
-}
+export type Definition = typeof DefinitionSchema.Type & { readonly builtIn: boolean }
 
-const strings = J.slice(J.string)
-
-export const platformCodec: J.Codec<Platform> = J.struct<Platform>("Platform", "backends.Platform", {
-  os: J.field(J.string),
-  arch: J.field(J.string),
-  accelerator: J.field(J.string)
-})
-
-const architecturesCodec = J.struct<Architectures>("Architectures", "backends.Architectures", {
-  supported: J.field(strings, true),
-  likely: J.field(strings, true),
-  unsupported: J.field(strings, true)
-})
-
-const runtimeCodec = J.struct<Runtime>("Runtime", "backends.Runtime", {
-  family: J.field(J.string),
-  executable: J.field(J.string),
-  managed: J.field(J.bool)
-})
-
-const memoryCodec = J.struct<Memory>("Memory", "backends.Memory", {
-  weightsFactor: J.field(J.float64),
-  overheadGb: J.field(J.float64),
-  assumption: J.field(J.string)
-})
-
-const launchCodec = J.struct<Launch>("Launch", "backends.Launch", {
-  command: J.field(J.string),
-  args: J.field(strings),
-  healthPath: J.field(J.string, true),
-  memory: J.field(J.ptr(memoryCodec), true)
-})
-
-/** A Definition as JSON (BuiltIn is not written). */
-export const definitionCodec: J.Codec<DefinitionFields> = J.struct<DefinitionFields>(
-  "Definition",
-  "backends.Definition",
-  {
-    schema: J.field(J.string),
-    id: J.field(J.string),
-    name: J.field(J.string),
-    engine: J.field(J.string),
-    version: J.field(J.string, true),
-    adapter: J.field(J.string),
-    tasks: J.field(strings),
-    capabilities: J.field(strings),
-    formats: J.field(strings),
-    architectures: J.field(architecturesCodec),
-    precisions: J.field(strings, true),
-    companions: J.field(J.stringMap(strings), true),
-    platforms: J.field(J.slice(platformCodec)),
-    runtime: J.field(J.ptr(runtimeCodec), true),
-    launch: J.field(J.ptr(launchCodec), true),
-    automatic: J.field(J.ptr(J.bool), true),
-    notes: J.field(J.string, true)
-  }
-)
+const emptyDefinition = Schema.decodeSync(DefinitionSchema)({})
+const emptyLaunch = Schema.decodeSync(LaunchSchema)({})
 
 /** A definition with empty values for every field not given. */
 export const definition = (d: Partial<Definition> = {}): Definition => ({
-  ...definitionCodec.zero(),
+  ...emptyDefinition,
   builtIn: false,
   ...d
 })
 
 /** A launch with empty values for every field not given. */
-export const launch = (l: Partial<Launch> = {}): Launch => ({
-  command: "",
-  args: J.NIL,
-  healthPath: "",
-  memory: undefined,
-  ...l
-})
+export const launch = (l: Partial<Launch> = {}): Launch => ({ ...emptyLaunch, ...l })
 
-/** json.Marshal of a definition. */
-export const marshalDefinition = (d: DefinitionFields): string => J.marshal(d, definitionCodec)
+/** A definition as a JSON value, its empty optional fields left out. */
+export const definitionValue = Schema.encodeSync(DefinitionSchema)
 
-/** json.MarshalIndent(d, "", "  "), as Add writes the file. */
-export const marshalDefinitionIndent = (d: DefinitionFields): string => J.marshalIndent(d, definitionCodec)
+/** A definition as its file holds it. */
+export const marshalDefinition = (d: Definition): string => marshalIndent(definitionValue(d))
+
+const readDefinition = jsonReader(DefinitionSchema, { unknownKeys: "refuse" })
 
 /** Decodes one definition, or says what is wrong (unknown fields, wrong types, syntax). */
 export const decodeDefinition = (
   b: string | Uint8Array,
   builtIn = false
-): { readonly definition: Definition } | { readonly error: string } => {
-  const r = J.decode(b, definitionCodec, { disallowUnknownFields: true })
-  return r.err === undefined ? { definition: { ...r.value, builtIn } } : { error: r.err.message }
-}
+): { readonly definition: Definition } | { readonly error: string } =>
+  Result.match(readDefinition(b), {
+    onSuccess: (d) => ({ definition: { ...d, builtIn } }),
+    onFailure: (e) => ({ error: e.message })
+  })
 
 // ---- validation ---------------------------------------------------------------------------------
 
@@ -267,7 +205,6 @@ export const validate = (d: Definition): string | undefined => {
  */
 export const automatic = (d: Definition): boolean => d.builtIn && (d.automatic === undefined || d.automatic)
 
-/** Task or capability support. */
 export const supports = (d: Definition, taskOrCapability: string): boolean =>
   d.tasks.includes(taskOrCapability) || d.capabilities.includes(taskOrCapability)
 
@@ -302,31 +239,17 @@ const BUILTIN_FILES: ReadonlyArray<readonly [string, unknown]> = [
 /** The names of the built-in definition files this build embeds. */
 export const BUILTIN_FILE_NAMES: ReadonlyArray<string> = BUILTIN_FILES.map(([name]) => name)
 
-/** One routing rule: on os/arch, the order automatic selection tries backends. */
-export interface RoutingRule {
-  readonly os: string
-  readonly arch: string
-  readonly prefer: ReadonlyArray<string>
-}
-
-/** The versioned rule table (routing.json). */
-export interface Routing {
-  readonly schema: string
-  readonly rules: ReadonlyArray<RoutingRule>
-}
-
-const routingCodec = J.struct<Routing>("routing", "backends.routing", {
-  schema: J.field(J.string),
-  rules: J.field(
-    J.slice(
-      J.struct<RoutingRule>("", "backends.rule", {
-        os: J.field(J.string),
-        arch: J.field(J.string),
-        prefer: J.field(strings)
-      })
-    )
+const RoutingSchema = Schema.Struct({
+  schema: Schema.Literal("localbase.routing/v1"),
+  rules: Schema.Array(
+    /** On os/arch, the order automatic selection tries backends. */
+    Schema.Struct({ os: Schema.String, arch: Schema.String, prefer: Schema.Array(Schema.String) })
   )
 })
+/** The versioned rule table (routing.json). */
+export type Routing = typeof RoutingSchema.Type
+
+const readRouting = jsonReader(RoutingSchema, { unknownKeys: "refuse" })
 
 interface Builtins {
   readonly defs: ReadonlyMap<string, Definition>
@@ -390,16 +313,16 @@ export const builtinsFor = (platform: string): Builtins => {
       defs.set(id, def)
     }
   }
-  const routing = J.decode(asText(routingText), routingCodec, { disallowUnknownFields: true })
-  if (routing.err !== undefined || routing.value.schema !== "localbase.routing/v1") {
-    throw new Error(`routing table: ${routing.err?.message ?? "<nil>"}`)
-  }
+  const routing = Result.getOrThrowWith(
+    readRouting(asText(routingText)),
+    (e) => new Error(`routing table: ${e.message}`)
+  )
   return {
     defs,
     routing:
       platform === "win32"
         ? {
-            ...routing.value,
+            ...routing,
             rules: [
               {
                 os: "win32",
@@ -413,10 +336,10 @@ export const builtinsFor = (platform: string): Builtins => {
                   "llama.cpp-cpu"
                 ]
               },
-              ...routing.value.rules
+              ...routing.rules
             ]
           }
-        : routing.value
+        : routing
   }
 }
 
@@ -443,7 +366,6 @@ export class Registry {
     return [...this.diagnostics]
   }
 
-  /** The routing table. */
   routing(): Routing {
     return this.routingTable
   }
@@ -462,12 +384,10 @@ export class Registry {
     this.dirPath = fresh.dirPath
   }
 
-  /** {@link reloadSync} as an Effect. */
   reload(rootDir: string): Effect.Effect<void> {
-    return Effect.sync(() => this.reloadSync(rootDir)).pipe(Effect.withSpan("backends.reload"))
+    return Effect.sync(() => this.reloadSync(rootDir))
   }
 
-  /** A definition, or undefined. */
   get(id: string): Definition | undefined {
     return this.defs.get(id)
   }
@@ -500,7 +420,7 @@ export const readCustomSync = (path: string): Definition | BackendError => {
   try {
     b = fs.readFileSync(path)
   } catch (e) {
-    // os.ReadFile names a directory at read, everything else at open.
+    // Opening a directory succeeds and reading it fails; everything else fails at open.
     const op = typeof e === "object" && e !== null && "code" in e && e.code === "EISDIR" ? "read" : "open"
     return fail(pathError(op, path, e).message)
   }
@@ -510,8 +430,7 @@ export const readCustomSync = (path: string): Definition | BackendError => {
   return problem === undefined ? r.definition : fail(problem)
 }
 
-/** {@link readCustomSync} as an Effect. */
-export const readCustom = Effect.fn("backends.readCustom")(function* (path: string) {
+export const readCustom = Effect.fnUntraced(function* (path: string) {
   const r = readCustomSync(path)
   if (r instanceof BackendError) return yield* r
   return r
@@ -542,8 +461,7 @@ export const loadSync = (rootDir: string): Registry => {
   return new Registry(defs, diagnostics, b.routing, d)
 }
 
-/** {@link loadSync} as an Effect. */
-export const load = Effect.fn("backends.load")(function* (rootDir: string) {
+export const load = Effect.fnUntraced(function* (rootDir: string) {
   return loadSync(rootDir)
 })
 
@@ -561,7 +479,7 @@ const executableFile = (path: string): boolean => {
  * a backend joins; nothing a model download contains can register one. The definition registered
  * (builtIn false) is returned.
  */
-export const add = Effect.fn("backends.add")(function* (rootDir: string, d: Definition) {
+export const add = Effect.fnUntraced(function* (rootDir: string, d: Definition) {
   const custom: Definition = { ...d, builtIn: false }
   const problem = validate(custom)
   if (problem !== undefined) return yield* fail(problem)
@@ -574,7 +492,7 @@ export const add = Effect.fn("backends.add")(function* (rootDir: string, d: Defi
     catch: (e) => fail(pathError("mkdir", d2, e).message)
   })
   yield* safefile
-    .writePrivateChecked(join(d2, custom.id + ".json"), marshalDefinitionIndent(custom) + "\n")
+    .writePrivateChecked(join(d2, custom.id + ".json"), marshalDefinition(custom) + "\n")
     .pipe(Effect.mapError((e) => fail(e.message)))
   return custom
 })
@@ -605,7 +523,7 @@ const osRemove = (path: string): unknown => {
  * Unregisters a custom backend: whether a file was removed. Selections that name it keep the id and
  * report it as unavailable.
  */
-export const remove = Effect.fn("backends.remove")(function* (rootDir: string, id: string) {
+export const remove = Effect.fnUntraced(function* (rootDir: string, id: string) {
   if (!DEF_ID_RE.test(id)) return yield* fail(`invalid backend id ${quoted(id)}`)
   const path = join(dir(rootDir), id + ".json")
   return yield* Effect.try({

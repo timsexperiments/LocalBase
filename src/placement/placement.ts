@@ -6,13 +6,11 @@ import { statSync } from "node:fs"
 import { GgufError, pathError, readTensorTableSync } from "../gguf/gguf.ts"
 import { quoted } from "../termsafe/termsafe.ts"
 
-/** Modes. */
 export const AUTO = "auto"
 export const GPU = "gpu"
 export const CPU = "cpu"
 export const CUSTOM = "custom"
 
-/** Platforms. */
 export const UNIFIED = "unified" // Apple Silicon: GPU and CPU share memory
 export const DISCRETE = "discrete-nvidia" // a discrete NVIDIA GPU (Linux)
 export const CPU_ONLY = "cpu" // no GPU, or a CPU-only backend
@@ -530,8 +528,7 @@ export const loadModelSync = (path: string, layers: number): Model | GgufError =
   return { tensors, artifactBytes: size, layers }
 }
 
-/** {@link loadModelSync} as an Effect. */
-export const loadModel = Effect.fn("placement.loadModel")(function* (path: string, layers: number) {
+export const loadModel = Effect.fnUntraced(function* (path: string, layers: number) {
   const m = loadModelSync(path, layers)
   if (m instanceof GgufError) return yield* m
   return m

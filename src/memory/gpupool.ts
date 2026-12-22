@@ -15,7 +15,6 @@ export class GPUReservation {
     this.pool.pending.delete(this)
   }
 
-  /** Drops the reservation. */
   release(): void {
     this.resident()
   }

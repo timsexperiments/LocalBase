@@ -9,7 +9,6 @@ import * as fs from "node:fs"
 import { Readable } from "node:stream"
 import * as zlib from "node:zlib"
 
-/** A failure reading the archive. */
 export class ArchiveError extends Error {
   override readonly name = "ArchiveError"
 }
@@ -64,7 +63,6 @@ const checksum = (b: Uint8Array): { readonly unsigned: number; readonly signed: 
   return { unsigned, signed }
 }
 
-/** One ustar block for these values. */
 const ustarBlock = (name: string, typeflag: string, mode: number, size: number, mtime: number, linkname: string) => {
   const b = new Uint8Array(BLOCK)
   putString(b, 0, 100, name)

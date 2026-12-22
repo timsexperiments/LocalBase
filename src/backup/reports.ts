@@ -12,8 +12,8 @@ import { refuse } from "./errors.ts"
 import { bounded } from "./putback.ts"
 
 /**
- * CatalogEntry is an entry of a backup's catalog.d. A root's catalog trusts those as the person's own, so a
- * restore says what each adds or changes, and where it downloads from, before anything is changed.
+ * An entry of a backup's catalog.d. A root's catalog trusts those as the person's own, so a restore says what
+ * each adds or changes, and where it downloads from, before anything is changed.
  */
 export interface CatalogEntry {
   readonly model: string
@@ -40,9 +40,9 @@ export interface FileSource {
 const DOWNLOAD_FIELDS = ["source", "repositoryRevision", "artifacts"]
 
 /**
- * catalogEntries lists what a staged catalog.d adds or changes: those that change where something downloads
- * from first, by id, then the rest, by id. A patch that changes nothing is left out. A file's address is the
- * installer's own, so the report can't say one place while it fetches from another.
+ * Lists what a staged catalog.d adds or changes: those that change where something downloads from first, by
+ * id, then the rest, by id. A patch that changes nothing is left out. A file's address is the installer's
+ * own, so the report can't say one place while it fetches from another.
  */
 export const catalogEntries = (cat: Catalog): Array<CatalogEntry> => {
   const builtIn = builtInCatalog()

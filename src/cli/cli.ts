@@ -18,7 +18,6 @@ import { findError, shown, shownMessage } from "./printable.ts"
 /** Invalid command input (exit 2, code invalid_input). */
 export class InputError extends Data.TaggedError("InputError")<{ readonly message: string }> {}
 
-/** An InputError with this message. */
 export const inputf = (message: string): InputError => new InputError({ message })
 
 /**
@@ -39,7 +38,6 @@ export interface Writer {
   write(chunk: string): unknown
 }
 
-/** One flag. */
 export interface Option {
   readonly name: string
   /** A single letter, used as -x. */
@@ -52,7 +50,7 @@ export interface Option {
   readonly default?: string
 }
 
-/** Global options every command accepts. */
+/** Options every command accepts. */
 export interface Global {
   root: string
   json: boolean
@@ -84,7 +82,6 @@ const inputExit = (c: Command<unknown>) =>
 
 const find = <R>(c: Command<R>, name: string): Command<R> | undefined => c.sub?.find((s) => s.name === name)
 
-/** A command invocation. */
 export class Ctx {
   args: Array<string> = []
   values = new Map<string, Array<string>>()
@@ -169,7 +166,6 @@ const GLOBAL_OPTIONS: ReadonlyArray<Option> = [
   { name: "json", bool: true, help: "Emit machine-readable JSON" }
 ]
 
-/** The envelope's error detail. */
 const detail = (code: string, message: string, reason: string) =>
   reason === "" ? { code, message } : { code, message, reason }
 
@@ -186,7 +182,6 @@ interface Failure<R> {
 
 const redacted = (err: unknown): string => boundedText(errorText(err), 2048)
 
-/** A CLI program. */
 export class App<R = never> {
   name: string
   version: string

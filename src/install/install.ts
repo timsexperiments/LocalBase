@@ -285,14 +285,16 @@ const downloadArtifact = Effect.fnUntraced(function* (run: Run, a: Artifact, ind
     budget,
     wrapWriter: run.options.wrapWriter,
     progress: (n) =>
-      run.report(
-        event({
-          ...fields,
-          kind: "download-progress",
-          downloaded: n,
-          total: a.expectedSizeBytes,
-          percent: Math.floor((n * 100) / a.expectedSizeBytes)
-        })
+      Effect.sync(() =>
+        run.report(
+          event({
+            ...fields,
+            kind: "download-progress",
+            downloaded: n,
+            total: a.expectedSizeBytes,
+            percent: Math.floor((n * 100) / a.expectedSizeBytes)
+          })
+        )
       )
   }).pipe(Effect.mapError((err) => downloadError(url, run.token, err)))
 })

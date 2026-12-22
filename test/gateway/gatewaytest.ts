@@ -37,11 +37,10 @@ export const STT_MODEL = "whisper-base-en-q8_0"
 export const EMBEDDING_MODEL = "qwen3-embedding-0.6b-q8_0"
 export const DECISION_MODEL = "clef-flash-q4_k_m"
 
-/** A chat body for the chat model (gatewaytest.ChatBody). */
 export const chatBody = (content: string): string =>
   JSON.stringify({ model: CHAT_MODEL, messages: [{ role: "user", content }] })
 
-/** Polls until ok() is true or ms pass (gatewaytest.WaitFor). */
+/** Polls until ok() is true or ms pass. */
 export const waitFor = async (ms: number, ok: () => boolean | Promise<boolean>): Promise<boolean> => {
   const end = Date.now() + ms
   for (;;) {
@@ -69,7 +68,6 @@ export interface Gateway {
   readonly llm: LLM
   /** The memory controller over the host. */
   readonly memory: Controller
-  /** What the gateway logged. */
   readonly logs: ReturnType<typeof capture>
   /** A new API key with these scopes: its raw token. */
   key(...scopes: Array<string>): Promise<string>
@@ -286,8 +284,8 @@ export interface RawResponse {
 }
 
 /**
- * Sends a request byte for byte, so a method or target that fetch refuses to send still reaches the
- * gateway (route_matrix_test's raw), and reads the answer to the end of the connection.
+ * Sends a request byte for byte, so a method or target that fetch refuses to send still reaches the gateway,
+ * and reads the answer to the end of the connection.
  */
 export const raw = async (
   port: number,

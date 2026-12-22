@@ -39,7 +39,7 @@ export class Identity {
     else p = r.success
     yield* setAuth(p)
     return p
-  })
+  }).pipe(Effect.withSpan("auth.authenticate"))
 
   /** A forwarded browser identity, --no-auth, or an API credential. */
   readonly principal: Effect.Effect<Principal, never, Request> = Effect.gen({ self: this }, function* () {

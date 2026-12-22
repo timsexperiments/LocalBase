@@ -16,7 +16,8 @@ import {
   type ChangeLog
 } from "../shared/changeLog.ts"
 import { utf8Text } from "./httpx/encode.ts"
-import { validJSON } from "./httpx/management.ts"
+import { decodeBody } from "./httpx/json.ts"
+import { isObject } from "../shared/guards.ts"
 import { MAX_MANAGEMENT_BODY } from "./httpx/management.ts"
 import { withChangeNote } from "../shared/unchanged.ts"
 import { pathOf } from "./browser/paths.ts"
@@ -42,31 +43,20 @@ export type ChangeDescriber = (r: RequestLine, body: Uint8Array, response: Uint8
 
 type FieldSpec = { readonly [name: string]: "string" | "strings" | FieldSpec }
 
-/**
- * The named fields of a JSON object, as far as they can be read: text that isn't one JSON value fills
- * nothing; keys match exactly or case-insensitively; a field of the wrong type is skipped.
- */
-export const namedFields = (input: Uint8Array | string, spec: FieldSpec): Record<string, unknown> => {
-  const text = typeof input === "string" ? input : utf8Text(input)
-  if (!validJSON(text)) return {}
-  return fill(JSON.parse(text), spec)
-}
+/** The named fields of a JSON object that are there and of the right type; none when the text isn't an object. */
+export const namedFields = (input: Uint8Array, spec: FieldSpec): Record<string, unknown> =>
+  fill(decodeBody(utf8Text(input))?.value, spec)
 
-const fill = (v: unknown, spec: FieldSpec): Record<string, unknown> => {
+const fill = (value: unknown, spec: FieldSpec): Record<string, unknown> => {
   const out: Record<string, unknown> = {}
-  if (typeof v !== "object" || v === null || Array.isArray(v)) return out
-  const names = Object.keys(spec)
-  for (const [key, value] of Object.entries(v)) {
-    const name = names.find((n) => n === key) ?? names.find((n) => n.toLowerCase() === key.toLowerCase())
-    if (name === undefined || value === null) continue
-    const kind = spec[name]
+  if (!isObject(value)) return out
+  for (const [name, kind] of Object.entries(spec)) {
+    const v = Object.hasOwn(value, name) ? value[name] : undefined
     if (kind === "string") {
-      if (typeof value === "string") out[name] = value
+      if (typeof v === "string") out[name] = v
     } else if (kind === "strings") {
-      if (Array.isArray(value) && value.every((s) => typeof s === "string")) out[name] = value
-    } else if (kind !== undefined) {
-      if (typeof value === "object" && !Array.isArray(value)) out[name] = fill(value, kind)
-    }
+      if (Array.isArray(v) && v.every((s) => typeof s === "string")) out[name] = v
+    } else if (isObject(v)) out[name] = fill(v, kind)
   }
   return out
 }
@@ -81,9 +71,8 @@ export const auditReason = (response: Uint8Array): string => {
 
 /** The permissions a key has after a change, from this gateway's own (already validated) response. */
 export const auditScopes = (response: Uint8Array): string | undefined => {
-  const text = utf8Text(response)
-  if (!validJSON(text)) return undefined
-  const key = namedFields(text, { key: { scopes: "strings" } })["key"]
+  if (decodeBody(utf8Text(response)) === undefined) return undefined
+  const key = namedFields(response, { key: { scopes: "strings" } })["key"]
   if (typeof key !== "object" || key === null) return undefined
   const scopes = (key as Record<string, unknown>)["scopes"]
   return Array.isArray(scopes) ? scopes.join(",") : ""
@@ -330,7 +319,6 @@ export const modelIdFromPath = (escapedPath: string, suffix: string): string => 
   return pathUnescape(raw) ?? ""
 }
 
-/** The escaped path of a request's URL. */
 export const escapedPathOf = (url: string): string => {
   const q = url.indexOf("?")
   return q < 0 ? url : url.slice(0, q)

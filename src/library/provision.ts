@@ -61,11 +61,7 @@ export interface Provision {
 }
 
 /** Installs a planned model and returns its path, with `select` to save the selection it was planned for. */
-export const provisionModel = Effect.fn("library.provisionModel")(function* (
-  m: ModelRoot,
-  plan: Provision,
-  report: (e: Event) => void
-) {
+export const provisionModel = Effect.fnUntraced(function* (m: ModelRoot, plan: Provision, report: (e: Event) => void) {
   const spec = m.catalog.byId(plan.modelId)
   if (!spec || spec.kind !== plan.kind || !spec.artifacts.length) {
     return yield* new PlanChangedError({ message: "Catalog changed or missing artifacts. Preview again." })

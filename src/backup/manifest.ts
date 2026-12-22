@@ -1,133 +1,65 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** A backup's manifest, as JSON. A field the decoder doesn't know is refused. */
-import * as J from "../models/json.ts"
-import type { RemovedSecret } from "./secrets.ts"
+import { Schema, type Types } from "effect"
+import { marshalIndent } from "../shared/json.ts"
+import { flag, jsonReader, orEmpty, sparse, text, texts, whole } from "../shared/schema.ts"
+import { RemovedSecretSchema } from "./secrets.ts"
 
-/** Format is what this version writes and reads. */
+/** What this version writes and reads. */
 export const FORMAT = "localbase.backup/v2"
-/** A backup's file extension. */
 export const EXTENSION = ".lbbackup"
 
+const FileSchema = Schema.Struct({ path: text, size: whole, sha256: text })
 /** One file in a backup, by its path in a root. */
-export interface File {
-  readonly path: string
-  readonly size: number
-  readonly sha256: string
-}
+export type File = typeof FileSchema.Type
 
+const NotIncludedSchema = Schema.Struct({ what: text, why: text, bytes: whole, unknown: sparse(Schema.Boolean, false) })
 /** Something a root holds that a backup leaves out, and why. */
-export interface NotIncluded {
-  readonly what: string
-  readonly why: string
-  readonly bytes: number
-  readonly unknown: boolean
-}
+export type NotIncluded = typeof NotIncludedSchema.Type
 
-/** What one sign-in provider's bindings and invitations cover. */
-export interface IssuerLine {
-  readonly issuer: string
-  readonly bindings: number
-  readonly invitations: number
+const IssuerLineSchema = Schema.Struct({
+  issuer: text,
+  bindings: whole,
+  invitations: whole,
   /** The provider is configured. Otherwise these grant nothing until it is added back. */
-  readonly active: boolean
-}
+  active: flag
+})
+/** What one sign-in provider's bindings and invitations cover. */
+export type IssuerLine = typeof IssuerLineSchema.Type
 
-/** The counts of unbound bindings and invitations, under the names the manifest stores. */
-export interface Unbound {
-  readonly Emails: number
-  readonly Domains: number
-  readonly Invitations: number
-}
+const UnboundSchema = Schema.Struct({ Emails: whole, Domains: whole, Invitations: whole })
+/** The counts of unbound bindings and invitations. */
+export type Unbound = typeof UnboundSchema.Type
 
-/** The first entry of a backup. Restore checks every file against it and believes nothing else it says. */
-export interface Manifest {
-  format: string
-  createdAt: string
-  version: string
+const ManifestSchema = Schema.Struct({
+  format: text,
+  createdAt: text,
+  version: text,
   /** The database's schema version. */
-  schema: number
+  schema: whole,
   /** included | excluded */
-  secrets: string
-  secretNames: ReadonlyArray<string>
-  secretsRemoved: ReadonlyArray<RemovedSecret>
-  files: ReadonlyArray<File>
-  notIncluded: ReadonlyArray<NotIncluded>
-  rowsLeftOut: ReadonlyArray<string>
-  modelsToInstall: ReadonlyArray<string>
-  issuers: ReadonlyArray<IssuerLine>
-  unbound: Unbound
-  restoreRules: ReadonlyArray<string>
-}
-
-const int = J.int("int")
-const int64 = J.int("int64")
-const strings = J.slice(J.string)
-
-export const removedSecretCodec = J.struct<RemovedSecret>("RemovedSecret", "backup.RemovedSecret", {
-  name: J.field(J.string),
-  restore: J.field(J.string),
-  kind: J.field(J.string, true),
-  id: J.field(J.string, true),
-  label: J.field(J.string, true),
-  issuer: J.field(J.string, true),
-  clientId: J.field(J.string, true),
-  origins: J.field(strings, true),
-  headers: J.field(strings, true)
+  secrets: text,
+  secretNames: texts,
+  secretsRemoved: orEmpty(Schema.Array(RemovedSecretSchema), []),
+  files: orEmpty(Schema.Array(FileSchema), []),
+  notIncluded: orEmpty(Schema.Array(NotIncludedSchema), []),
+  rowsLeftOut: texts,
+  modelsToInstall: texts,
+  issuers: orEmpty(Schema.Array(IssuerLineSchema), []),
+  unbound: orEmpty(UnboundSchema, {}),
+  restoreRules: texts
 })
-
-export const fileCodec = J.struct<File>("File", "backup.File", {
-  path: J.field(J.string),
-  size: J.field(int64),
-  sha256: J.field(J.string)
-})
-
-export const notIncludedCodec = J.struct<NotIncluded>("NotIncluded", "backup.NotIncluded", {
-  what: J.field(J.string),
-  why: J.field(J.string),
-  bytes: J.field(int64),
-  unknown: J.field(J.bool, true)
-})
-
-export const issuerLineCodec = J.struct<IssuerLine>("IssuerLine", "backup.IssuerLine", {
-  issuer: J.field(J.string),
-  bindings: J.field(int),
-  invitations: J.field(int),
-  active: J.field(J.bool)
-})
-
-const unboundCodec = J.struct<Unbound>("UnboundCount", "auth.UnboundCount", {
-  Emails: J.field(int),
-  Domains: J.field(int),
-  Invitations: J.field(int)
-})
-
-export const manifestCodec = J.struct<Manifest>("Manifest", "backup.Manifest", {
-  format: J.field(J.string),
-  createdAt: J.field(J.string),
-  version: J.field(J.string),
-  schema: J.field(int),
-  secrets: J.field(J.string),
-  secretNames: J.field(strings),
-  secretsRemoved: J.field(J.slice(removedSecretCodec)),
-  files: J.field(J.slice(fileCodec)),
-  notIncluded: J.field(J.slice(notIncludedCodec)),
-  rowsLeftOut: J.field(strings),
-  modelsToInstall: J.field(strings),
-  issuers: J.field(J.slice(issuerLineCodec)),
-  unbound: J.field(unboundCodec),
-  restoreRules: J.field(strings)
-})
+/** The first entry of a backup. Restore checks every file against it and believes nothing else it says. */
+export type Manifest = Types.Mutable<typeof ManifestSchema.Type>
 
 /** A manifest with nothing in it. */
-export const emptyManifest = (): Manifest => manifestCodec.zero()
+export const emptyManifest = (): Manifest => ({ ...Schema.decodeSync(ManifestSchema)({}) })
 
-/** json.MarshalIndent(m, "", "  "). */
-export const marshalManifest = (m: Manifest): string => J.marshalIndent(m, manifestCodec)
+/** A manifest as a JSON value, its empty optional fields left out. */
+export const manifestValue = Schema.encodeSync(ManifestSchema)
 
-/** json.Marshal(m), as a test that edits a manifest writes it back. */
-export const marshalManifestCompact = (m: Manifest): string => J.marshal(m, manifestCodec)
+export const marshalManifest = (m: Manifest): string => marshalIndent(manifestValue(m))
 
-/** json.NewDecoder with DisallowUnknownFields, as restore reads a manifest. */
-export const decodeManifest = (raw: Uint8Array | string) =>
-  J.decode(raw, manifestCodec, { disallowUnknownFields: true })
+/** Reads a manifest, or says what is wrong with it. */
+export const decodeManifest = jsonReader(ManifestSchema, { unknownKeys: "refuse" })

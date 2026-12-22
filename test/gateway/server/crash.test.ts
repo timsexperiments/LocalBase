@@ -80,7 +80,7 @@ test("a speech crash answers 503", async () => {
   }
 })
 
-/** testWAV: a short mono 16 kHz silence. */
+/** A short mono 16 kHz silence. */
 const testWAV = () => pcm16WAV(16000, new Uint8Array(16000))
 
 test("a transcription crash answers 503", async () => {

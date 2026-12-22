@@ -191,7 +191,6 @@ export interface APIKey {
   RevokedAt: string | undefined
 }
 
-/** A key's state. */
 export const keyStatus = (k: APIKey, now: number = Date.now()): string => {
   if (k.RevokedAt !== undefined) return "Revoked"
   if (k.ExpiresAt === undefined) return "Active"

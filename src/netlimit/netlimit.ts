@@ -145,7 +145,7 @@ export const handle = <C extends Conn>(
  * are logged as `gateway.connections-refused`, at most once a minute. Returns the limiter, or
  * undefined with no caps.
  */
-export const limitConnections = Effect.fn("netlimit.limitConnections")(function* (
+export const limitConnections = Effect.fnUntraced(function* (
   listener: net.Server,
   limits: ConnLimits,
   accept: (socket: net.Socket) => void

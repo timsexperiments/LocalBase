@@ -12,7 +12,7 @@ export class HubError extends Data.TaggedError("HubError")<{ readonly message: s
   }
 }
 
-/** ErrInvalidRepo: the name is not <org>/<repo>. */
+/** The name isn't <org>/<repo>. */
 export class InvalidRepoError extends Data.TaggedError("InvalidRepoError")<{}> {
   override get message(): string {
     return "expected <org>/<repo>"
@@ -33,21 +33,17 @@ const REPO_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9][A-Za-z0-9._-]*$/
 export const SHA_RE = /^[a-fA-F0-9]{40}$/
 export const SHA256_RE = /^[a-fA-F0-9]{64}$/
 
-/** ValidRepoID reports an <org>/<repo> name. */
+/** Whether id is <org>/<repo>. */
 export const validRepoId = (id: string): boolean =>
   REPO_ID_RE.test(id) && id.split("/").every((p) => p !== "." && p !== "..")
 
 const REFERENCE_RE = /^hf:([^:]+)(?::(.+))?$/
 
-/**
- * strings.TrimSpace: white space as unicode.IsSpace has it, at both ends. Spelled out, since
- * JavaScript's \s also takes U+FEFF and leaves U+0085.
- */
+/** White space at both ends. Spelled out, since JavaScript's \s also takes U+FEFF and leaves U+0085. */
 const TRIM_RE =
   /^[\t\n\v\f\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+|[\t\n\v\f\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+$/gu
 export const trimWhitespace = (s: string): string => s.replace(TRIM_RE, "")
 
-/** ParseReference parses an hf: reference. */
 export const parseReference = (value: string): Result.Result<Reference, HubError> => {
   const m = REFERENCE_RE.exec(trimWhitespace(value))
   if (m === null) return Result.fail(HubError.of(`Expected hf:<org>/<repo>[:<file-or-quant>], got ${quoted(value)}.`))
@@ -75,7 +71,6 @@ export const PREFERRED_QUANTS: ReadonlyArray<string> = ["Q4_K_M", "Q4_K_S", "Q5_
 export const IMAGE_QUANTS: ReadonlyArray<string> = ["Q8_0", "Q5_0", "Q5_1", "Q4_K", "Q4_0"]
 export const PIPELINE_QUANTS: ReadonlyArray<string> = ["Q4_0", "Q4_K", "Q4_K_S", "Q5_0", "Q8_0"]
 
-/** One file of a repository. */
 export interface Sibling {
   readonly rfilename: string
   readonly lfs?: { readonly sha256: string; readonly size: number } | undefined
@@ -87,7 +82,7 @@ export const lfsFiles = (siblings: ReadonlyArray<Sibling>): Array<File> =>
     s.lfs === undefined ? [] : [{ path: s.rfilename, size: s.lfs.size, sha256: s.lfs.sha256.toLowerCase() }]
   )
 
-/** QuantOf: the quantization a weights file name declares ("" if none). */
+/** The quantization a weights file name declares ("" if none). */
 export const quantOf = (p: string): string => {
   const m = QUANT_RE.exec(base(p).replace(WEIGHT_EXT_RE, ""))
   return m === null ? "" : (m[1] ?? "").toUpperCase()
@@ -107,7 +102,7 @@ export const ENGLISH_RE = /(^|[-_.])en($|[-_.])/i
 
 export const slug = (v: string): string => v.toLowerCase().replace(SLUG_INVALID_RE, "-").replace(SLUG_TRIM_RE, "")
 
-/** ModelIDFor: the catalog id derived from a weights file name. */
+/** The catalog id derived from a weights file name. */
 export const modelIdFor = (p: string, kind: string): string => {
   const stem = base(p).replace(SHARD_RE, "").replace(WEIGHT_EXT_RE, "")
   if (kind === "stt") {

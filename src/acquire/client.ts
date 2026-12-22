@@ -60,7 +60,7 @@ export const refusal = <E>(err: E, onHost: boolean): E | RefusedError => {
   return new RefusedError({ code: CODE_PRIVATE_ADDRESS, message: PRIVATE_ADDRESS_MESSAGE })
 }
 
-/** url.URL.Hostname: the host without brackets or port, "" when raw doesn't parse. */
+/** The host without brackets or port, "" when raw doesn't parse. */
 export const hostnameOf = (raw: string): string => {
   const host = parseURL(raw)?.host ?? ""
   if (host.startsWith("[")) {
@@ -90,7 +90,6 @@ export class DowngradeError extends Data.TaggedError("DowngradeError")<{}> {
   }
 }
 
-/** Too many redirects for one request. */
 export class RedirectLimitError extends Data.TaggedError("RedirectLimitError")<{}> {
   override get message() {
     return "too many redirects"
@@ -275,7 +274,7 @@ export const agentsFor = (ca: ReadonlyArray<string> | undefined): Agents =>
     : { ...makeAgents(), https: new https.Agent({ keepAlive: true, keepAliveMsecs: KEEPALIVE_MS, ca: [...ca] }) }
 
 /** The download client for these credentials and this policy. */
-export const newClient = Effect.fn("acquire.newClient")(function* (
+export const newClient = Effect.fnUntraced(function* (
   profile: Profile | undefined,
   hfToken: string,
   hfExtra: ReadonlyArray<string>,

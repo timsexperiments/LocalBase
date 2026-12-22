@@ -51,7 +51,7 @@ export const importedModelById = (sql: Sql, id: string) =>
   )
 
 /** Removes a definition and every device's choice for it; whether there was one. */
-export const deleteImportedModel = Effect.fn("store.deleteImportedModel")(function* (sql: Sql, id: string) {
+export const deleteImportedModel = Effect.fnUntraced(function* (sql: Sql, id: string) {
   const res = yield* sql`DELETE FROM imported_models WHERE id = ${id}`.raw
   yield* sql`DELETE FROM model_backend_selections WHERE model_id = ${id}`
   return changesOf(res) > 0
@@ -101,7 +101,6 @@ export interface Placement {
   readonly updatedAt?: string | undefined
 }
 
-/** A model's placement on a device (undefined: auto). */
 export const placement = (sql: Sql, modelId: string, deviceId: string) =>
   Effect.map(
     sql<{
@@ -122,7 +121,6 @@ export const placement = (sql: Sql, modelId: string, deviceId: string) =>
     }
   )
 
-/** Stores a placement choice. */
 export const setPlacement = (sql: Sql, modelId: string, deviceId: string, p: Placement) =>
   sql`INSERT INTO model_placements (model_id, device_id, mode, gpu_layers, cpu_moe_layers, updated_at)
 		VALUES (${modelId}, ${deviceId}, ${p.mode}, ${p.gpuLayers ?? null}, ${p.cpuMoeLayers ?? null}, ${now()}) ON CONFLICT (model_id, device_id) DO UPDATE SET mode = excluded.mode,

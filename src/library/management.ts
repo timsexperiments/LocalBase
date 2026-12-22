@@ -46,7 +46,7 @@ export interface ManagementOptions {
    * Applies what only this process has (the environment, serve's flags) to a saved configuration;
    * undefined applies nothing.
    */
-  readonly overrides?: ((c: Config) => void) | undefined
+  readonly overrides?: ((c: Config) => Effect.Effect<void>) | undefined
   /**
    * What downloads a model (tests: a stand-in that reports progress, waits or fails); undefined is
    * install.model.
@@ -54,7 +54,6 @@ export interface ManagementOptions {
   readonly installModel?: ((spec: Spec, dir: string, o: Install.Options) => Effect.Effect<unknown, unknown>) | undefined
 }
 
-/** One model's operation. */
 export interface Operation {
   readonly action: string
   /** running | complete | failed | cancelled */
@@ -162,7 +161,6 @@ const savedOperation = (v: unknown): Operation | undefined => {
   }
 }
 
-/** Model management for one gateway. */
 export class ModelManagement {
   private constructor(
     readonly opts: ManagementOptions,
@@ -216,7 +214,7 @@ export class ModelManagement {
     return [r.stt, r.tts, r.image]
   }
 
-  /** The model being installed, or "". */
+  /** "" when none is. */
   get installing(): string {
     return this.progress.installing
   }
@@ -330,12 +328,12 @@ export class ModelManagement {
     return "This is the only LLM installed, and one must stay the default. Install another LLM and activate it, then disable this one."
   }
 
-  /** failedInstallDetail: a failed install's sentence. */
+  /** A failed install's sentence. */
   failedInstallDetail(spec: Spec): string {
     return this.partialKept(spec) ? `${FAILED_DETAIL} ${PARTIAL_KEPT_DETAIL}` : FAILED_DETAIL
   }
 
-  /** partialKept: whether a failed install left a part of any of a model's files. */
+  /** Whether a failed install left a part of any of a model's files. */
   partialKept(spec: Spec): boolean {
     return spec.artifacts.some((a) => {
       const info = safeFile(this.opts.root.dir, join(this.opts.root.modelsDir(spec.kind), a.filename) + ".partial")
@@ -344,10 +342,13 @@ export class ModelManagement {
   }
 
   /** Hands a saved configuration to the runtimes, with this process's overrides, which are never saved. */
-  readonly publish = (saved: Config): void => {
+  readonly publish = (saved: Config): Effect.Effect<void> => {
     const next = cloneConfig(saved)
-    this.opts.overrides?.(next)
-    this.llm.setConfig(next)
+    const overridden = this.opts.overrides?.(next) ?? Effect.void
+    return Effect.andThen(
+      overridden,
+      Effect.sync(() => this.llm.setConfig(next))
+    )
   }
 
   /** Changes the saved configuration under the root lease and hands it to the runtimes. */
@@ -495,7 +496,6 @@ export class ModelManagement {
     return this.change("activate", modelId, actor)
   }
 
-  /** Enables, activates or disables spec in c. */
   private select(c: Config, spec: Spec, action: "enable" | "disable" | "activate"): Checked<void> {
     const { kind, modelId } = spec
     const selected = c.selected[kind] ?? []
@@ -564,7 +564,7 @@ export class ModelManagement {
    * Cancels the running install of this model. The partial stays on disk, where it counts as used space until
    * the install is resumed. A cancel sent again, or as the install ended, answers with how it ended.
    */
-  readonly cancel = Effect.fn("library.cancel")(
+  readonly cancel = Effect.fnUntraced(
     { self: this },
     function* (modelId: string, actor: Actor) {
       const op = yield* this.stopInstall(modelId)

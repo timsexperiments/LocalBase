@@ -51,7 +51,6 @@ export interface AdmissionFields {
 
 const gib = (b: number) => fixed1(b / GIB)
 
-/** A rejected reservation. */
 export class AdmissionError extends Data.TaggedError("AdmissionError")<AdmissionFields> {
   override get message(): string {
     if (this.permanent) {

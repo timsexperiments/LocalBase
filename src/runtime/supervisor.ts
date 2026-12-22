@@ -8,7 +8,7 @@
  * State changes are synchronous code, so each is atomic without a lock. Work that outlives a request
  * runs in fibers that close waits for.
  */
-import { Effect, Option, Result } from "effect"
+import { Context, Effect, Metric, Option, Result } from "effect"
 import type { ChildProcessSpawner } from "effect/process"
 import { existsSync } from "node:fs"
 import { join } from "node:path"
@@ -17,6 +17,8 @@ import { installation } from "../catalog/download.ts"
 import { AdmissionError } from "../memory/admission.ts"
 import type { Controller } from "../memory/controller.ts"
 import type { Demand } from "../memory/estimate.ts"
+import * as Metrics from "../obs/Metrics.ts"
+import { RunSpan } from "../otlp/trace.ts"
 import { errorText } from "../shared/errors.ts"
 import type { Store } from "../store/handle.ts"
 import {
@@ -36,7 +38,9 @@ import {
   NotInstalledError,
   NotLoadedError,
   QueueFullError,
+  QueueTimeoutError,
   type RuntimeFailure,
+  UnavailableError,
   unavailable,
   UnloadingError
 } from "./errors.ts"
@@ -55,7 +59,7 @@ import { type Fibers, scopedRuntime } from "./fibers.ts"
 import { Life } from "./life.ts"
 import type { IdlePeer, IdleRecovery } from "./recovery.ts"
 import type { Gate, Target } from "./target.ts"
-import { answer, newQueued, type Queued, removeQueued, waitQueued } from "./waitqueue.ts"
+import { answer, newQueued, type Queued, removeQueued, timeWait, waitQueued } from "./waitqueue.ts"
 
 type Spawner = ChildProcessSpawner.ChildProcessSpawner
 
@@ -63,7 +67,6 @@ const DEFAULT_QUEUE_CAPACITY = 16
 const DEFAULT_QUEUE_TIMEOUT_MS = 60_000
 const UNLOAD_POLL_MS = 20
 
-/** What every runtime is built from. */
 export interface RuntimeDeps {
   catalog: Catalog
   store: Store | undefined
@@ -245,11 +248,19 @@ interface State<D extends LoadDetails> {
 
 type Work = Readonly<Record<"switches" | "watches" | "readyWork" | "reloads", Fibers>>
 
+const refusalReason = (failed: RuntimeFailure): string | undefined => {
+  if (failed instanceof QueueFullError) return "queue_full"
+  if (failed instanceof QueueTimeoutError) return "queue_timeout"
+  return failed instanceof UnavailableError ? "closed" : undefined
+}
+
 const supervise = <D extends LoadDetails>(deps: RuntimeDeps, kind: RuntimeKind<D>, work: Work) => {
   type Waiter = Queued<Lease<D>, RuntimeFailure>
   const { runtime, spanArea, restore } = kind
   const { memory, hooks } = deps
-  const spans = { attributes: { runtime } }
+  const spans = { attributes: { "localbase.runtime": runtime } }
+  const activeRequests = Metric.withAttributes(Metrics.activeRequests, { runtime })
+  const waitingRequests = Metric.withAttributes(Metrics.waitingRequests, { runtime })
   const queue: Array<Waiter> = []
   /** Ends the background reload of a restored model. */
   const life = new Life()
@@ -301,11 +312,16 @@ const supervise = <D extends LoadDetails>(deps: RuntimeDeps, kind: RuntimeKind<D
     state.active++
     if (waiter.dispatched === 0) waiter.dispatched = Date.now()
     waiter.lease = leaseOf(waiter, resident)
+    Metric.withAttributes(Metrics.queueWait, { runtime, "gen_ai.request.model": waiter.model }).updateUnsafe(
+      waiter.lease.waitedMs / 1000,
+      Context.empty()
+    )
     answer(waiter, undefined)
   }
 
   const beginSwitch = (waiter: Waiter) => {
     waiter.dispatching = true
+    waiter.stopWaiting()
     waiter.dispatched = Date.now()
     const switchLife = new Life()
     state.loading = { modelId: waiter.model, life: switchLife }
@@ -313,8 +329,15 @@ const supervise = <D extends LoadDetails>(deps: RuntimeDeps, kind: RuntimeKind<D
     work.switches.fork(waiter.requester === undefined ? switching : Effect.withParentSpan(switching, waiter.requester))
   }
 
-  /** Dispatches from the head of the queue. Later requests never bypass a switch the head waits for. */
+  /** Dispatches what can go, after every change to the queue or the backend. */
   const pump = (): void => {
+    dispatch()
+    activeRequests.updateUnsafe(state.active, Context.empty())
+    waitingRequests.updateUnsafe(queue.length, Context.empty())
+  }
+
+  /** Dispatches from the head of the queue. Later requests never bypass a switch the head waits for. */
+  const dispatch = (): void => {
     while (
       queue.length > 0 &&
       state.loading === undefined &&
@@ -336,15 +359,22 @@ const supervise = <D extends LoadDetails>(deps: RuntimeDeps, kind: RuntimeKind<D
     }
   }
 
+  const countRefusal = (refused: RuntimeFailure): Effect.Effect<void> => {
+    const reason = refusalReason(refused)
+    return reason === undefined
+      ? Effect.void
+      : Metric.update(Metric.withAttributes(Metrics.admissionRejected, { runtime, reason }), 1)
+  }
+
   /**
    * Waits in the queue until the model is running and a slot is free. The queue deadline covers
    * waiting and model transitions, not the backend start this request itself triggers.
    */
-  const acquire = Effect.fn(
-    `${spanArea}.acquire`,
-    spans
-  )(function* (modelId: string): Effect.fn.Return<Lease<D>, RuntimeFailure> {
+  const acquire = Effect.fn(`${spanArea}.acquire`, spans)(function* (
+    modelId: string
+  ): Effect.fn.Return<Lease<D>, RuntimeFailure> {
     const arrived = Date.now()
+    yield* Effect.annotateCurrentSpan({ "gen_ai.request.model": modelId })
     const requester = Option.getOrUndefined(yield* Effect.option(Effect.currentSpan))
     const key = yield* kind.selectionKey(modelId)
     if (state.closed) return yield* unavailable()
@@ -353,8 +383,9 @@ const supervise = <D extends LoadDetails>(deps: RuntimeDeps, kind: RuntimeKind<D
     const waiter = newQueued<Lease<D>, RuntimeFailure>(modelId, key, arrived, requester)
     queue.push(waiter)
     pump()
-    return yield* waitQueued(queue, waiter, deps.queueTimeoutMs, pump, (lease) => Effect.sync(lease.release))
-  })
+    const timed = timeWait(waiter, Effect.makeSpan(`${spanArea}.queue`, spans))
+    return yield* waitQueued(queue, waiter, deps.queueTimeoutMs, pump, (lease) => Effect.sync(lease.release), timed)
+  }, Effect.tapError(countRefusal))
 
   // ---- switching ---------------------------------------------------------------------------
 
@@ -370,11 +401,16 @@ const supervise = <D extends LoadDetails>(deps: RuntimeDeps, kind: RuntimeKind<D
       // An eviction is not a failed start.
       state.failed = refused !== undefined && state.current === undefined && !switchLife.done
       if (refused !== undefined) {
-        yield* Effect.annotateCurrentSpan({ "error.type": refused._tag })
+        const span = yield* Effect.currentSpan.pipe(Effect.option)
+        if (Option.isSome(span) && span.value instanceof RunSpan) span.value.setError(refused._tag)
         while (queue[0]?.model === modelId && queue[0].key === key) refuse(queue[0], refused)
       }
       pump()
-    }).pipe(Effect.withSpan(`${spanArea}.switch`, { attributes: { runtime, model_id: modelId } }))
+    }).pipe(
+      Effect.withSpan(`${spanArea}.switch`, {
+        attributes: { "localbase.runtime": runtime, "gen_ai.request.model": modelId }
+      })
+    )
 
   /** One try at a switch: the demand it was sized at and why it failed, if it did. */
   const attemptSwitch = (switchLife: Life, modelId: string, key: string) =>
@@ -578,10 +614,7 @@ const supervise = <D extends LoadDetails>(deps: RuntimeDeps, kind: RuntimeKind<D
   }
 
   /** Rejects queued work and stops the backend, after a switch in flight has finished. */
-  const close = Effect.fn(
-    `${spanArea}.close`,
-    spans
-  )(function* () {
+  const close = Effect.fnUntraced(function* () {
     state.closed = true
     refuseAll(unavailable())
     state.loading?.life.cancel(unavailable())

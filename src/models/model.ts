@@ -6,12 +6,22 @@
  * came from; a fact nobody established stays unknown. Records here describe models only: which
  * backend runs a model is decided per device by the backends.
  */
-import { Effect, Result, Schema } from "effect"
-import { errorText } from "../shared/errors.ts"
+import { Result, Schema } from "effect"
 import { isObject } from "../shared/guards.ts"
-import { describeSchemaError } from "../shared/schema.ts"
+import { marshal, marshalIndent } from "../shared/json.ts"
+import {
+  flag,
+  jsonReader,
+  orEmpty,
+  sparse,
+  sparseText,
+  sparseTexts,
+  text,
+  texts,
+  valueReader,
+  whole
+} from "../shared/schema.ts"
 import { quoted } from "../termsafe/termsafe.ts"
-import * as J from "./json.ts"
 
 // ---- facts --------------------------------------------------------------------------------------
 
@@ -40,15 +50,11 @@ export interface Fact<T extends string | number> {
 export type StringFact = Fact<string>
 export type IntFact = Fact<number>
 
-/** The unknown string fact. */
 export const unknownString: StringFact = { value: "", source: "", conflict: "" }
-/** The unknown int fact. */
 export const unknownInt: IntFact = { value: 0, source: "", conflict: "" }
 
-/** Whether the fact has a value. */
 export const known = <T extends string | number>(f: Fact<T>): boolean => f.source !== "" && f.conflict === ""
 
-/** A known fact. */
 export function of(value: string, source: string): StringFact
 export function of(value: number, source: string): IntFact
 export function of(value: string | number, source: string): StringFact | IntFact {
@@ -74,7 +80,6 @@ export const merge = <T extends string | number>(a: Fact<T>, b: Fact<T>): Fact<T
 
 // ---- records ------------------------------------------------------------------------------------
 
-/** Artifact roles. */
 export const ROLE_WEIGHTS = "weights"
 export const ROLE_PROJECTOR = "projector" // vision/audio encoder for a chat model
 export const ROLE_TOKENIZER = "tokenizer"
@@ -89,138 +94,92 @@ export const HASH_AUTHORITATIVE = "authoritative" // from the publisher's pinned
 export const HASH_USER = "user" // typed by the person importing; identity against their value
 export const HASH_OBSERVED = "observed" // computed after download; identity only, not publisher verification
 
-/** Where an artifact is acquired. */
-export interface Source {
+const StringFactSchema = Schema.Struct({ value: text, source: text, conflict: sparseText })
+const IntFactSchema = Schema.Struct({ value: whole, source: text, conflict: sparseText })
+
+const SourceSchema = Schema.Struct({
   /** huggingface | url | local */
-  readonly kind: string
-  readonly repo: string
+  kind: text,
+  repo: sparseText,
   /** HF: immutable commit */
-  readonly revision: string
+  revision: sparseText,
   /** HF file path, local path */
-  readonly path: string
+  path: sparseText,
   /** direct URL; never contains credentials */
-  readonly url: string
-  readonly authProfile: string
-}
+  url: sparseText,
+  authProfile: sparseText
+})
+/** Where an artifact is acquired. */
+export type Source = typeof SourceSchema.Type
 
-/** One file of a variant. */
-export interface Artifact {
-  readonly filename: string
-  readonly role: string
-  readonly required: boolean
+const ArtifactSchema = Schema.Struct({
+  filename: text,
+  role: text,
+  required: flag,
   /** expected, 0 = unknown */
-  readonly sizeBytes: number
-  readonly sha256: string
-  readonly hashTrust: string
-  readonly source: Source
-}
+  sizeBytes: sparse(Schema.Int, 0),
+  sha256: sparseText,
+  hashTrust: sparseText,
+  source: orEmpty(SourceSchema, {})
+})
+/** One file of a variant. */
+export type Artifact = typeof ArtifactSchema.Type
 
-/** One executable form of a model. */
-export interface Variant {
-  readonly id: string
+export const VariantSchema = Schema.Struct({
+  id: text,
   /** gguf | safetensors | onnx | ggml | mlx */
-  readonly format: StringFact
+  format: orEmpty(StringFactSchema, {}),
   /** e.g. qwen3, llama, whisper, flux */
-  readonly architecture: StringFact
+  architecture: orEmpty(StringFactSchema, {}),
   /** e.g. Q4_K_M, F16, BF16 */
-  readonly precision: StringFact
-  readonly contextLength: IntFact
-  readonly dimensions: IntFact
-  readonly artifacts: ReadonlyArray<Artifact>
+  precision: orEmpty(StringFactSchema, {}),
+  contextLength: orEmpty(IntFactSchema, {}),
+  dimensions: orEmpty(IntFactSchema, {}),
+  artifacts: orEmpty(Schema.Array(ArtifactSchema), []),
   /** Backends the publisher of this record qualified the variant on. */
-  readonly qualifiedOn: ReadonlyArray<string>
+  qualifiedOn: sparseTexts,
   /** A backend id -> minimum version this variant needs. */
-  readonly minBackendVersion: Readonly<Record<string, string>>
-}
+  minBackendVersion: sparse(Schema.Record(Schema.String, Schema.String), {})
+})
+/** One executable form of a model. */
+export type Variant = typeof VariantSchema.Type
 
-/** A logical model. */
-export interface Model {
-  readonly id: string
-  readonly name: string
+const ModelSchema = Schema.Struct({
+  id: text,
+  name: text,
   /** Tasks the model is for: chat, embeddings, decision, image, video, speech (TTS), transcription (ASR). */
-  readonly tasks: ReadonlyArray<string>
+  tasks: texts,
   /** Capabilities beyond the task, which a backend must keep: vision, audio-input, tools, long-context, ... */
-  readonly capabilities: ReadonlyArray<string>
-  readonly variants: ReadonlyArray<Variant>
+  capabilities: texts,
+  variants: orEmpty(Schema.Array(VariantSchema), []),
   /** catalog | user-catalog | import */
-  readonly origin: string
-  readonly license: string
-  readonly sourceUrl: string
-  readonly createdAt: string
-}
-
-/** A list that marshals as null rather than []. */
-export const nil = J.nil
+  origin: text,
+  license: sparseText,
+  sourceUrl: sparseText,
+  createdAt: sparseText
+})
+/** A logical model. */
+export type Model = typeof ModelSchema.Type
 
 /** Whether a source is a direct URL, which never gains curated status. */
 export const custom = (s: Source): boolean => s.kind === "url"
 
-// ---- codecs ---------------------------------------------
-
-const factCodec = <T extends string | number>(name: string, value: J.Codec<T>): J.Codec<Fact<T>> =>
-  J.struct<Fact<T>>(name, "models." + name, {
-    value: J.field(value),
-    source: J.field(J.string),
-    conflict: J.field(J.string, true)
-  })
-
-export const sourceCodec: J.Codec<Source> = J.struct<Source>("Source", "models.Source", {
-  kind: J.field(J.string),
-  repo: J.field(J.string, true),
-  revision: J.field(J.string, true),
-  path: J.field(J.string, true),
-  url: J.field(J.string, true),
-  authProfile: J.field(J.string, true)
-})
-
-export const artifactCodec: J.Codec<Artifact> = J.struct<Artifact>("Artifact", "models.Artifact", {
-  filename: J.field(J.string),
-  role: J.field(J.string),
-  required: J.field(J.bool),
-  sizeBytes: J.field(J.int("int64"), true),
-  sha256: J.field(J.string, true),
-  hashTrust: J.field(J.string, true),
-  source: J.field(sourceCodec)
-})
-
-const stringFact = factCodec("Fact[string]", J.string)
-const intFact = factCodec("Fact[int]", J.int("int"))
-
-export const variantCodec: J.Codec<Variant> = J.struct<Variant>("Variant", "models.Variant", {
-  id: J.field(J.string),
-  format: J.field(stringFact),
-  architecture: J.field(stringFact),
-  precision: J.field(stringFact),
-  contextLength: J.field(intFact),
-  dimensions: J.field(intFact),
-  artifacts: J.field(J.slice(artifactCodec)),
-  qualifiedOn: J.field(J.slice(J.string), true),
-  minBackendVersion: J.field(J.stringMap(J.string), true)
-})
-
-export const modelCodec: J.Codec<Model> = J.struct<Model>("Model", "models.Model", {
-  id: J.field(J.string),
-  name: J.field(J.string),
-  tasks: J.field(J.slice(J.string)),
-  capabilities: J.field(J.slice(J.string)),
-  variants: J.field(J.slice(variantCodec)),
-  origin: J.field(J.string),
-  license: J.field(J.string, true),
-  sourceUrl: J.field(J.string, true),
-  createdAt: J.field(J.string, true)
-})
+const emptySource = Schema.decodeSync(SourceSchema)({})
+const emptyArtifact = Schema.decodeSync(ArtifactSchema)({})
+const emptyVariant = Schema.decodeSync(VariantSchema)({})
+const emptyModel = Schema.decodeSync(ModelSchema)({})
 
 /** A Source with empty values for what is not given. */
-export const source = (s: Partial<Source> = {}): Source => ({ ...sourceCodec.zero(), ...s })
+export const source = (s: Partial<Source> = {}): Source => ({ ...emptySource, ...s })
 
 /** An Artifact with empty values for what is not given. */
-export const artifact = (a: Partial<Artifact> = {}): Artifact => ({ ...artifactCodec.zero(), ...a })
+export const artifact = (a: Partial<Artifact> = {}): Artifact => ({ ...emptyArtifact, ...a })
 
 /** A Variant with empty values for what is not given. */
-export const variant = (v: Partial<Variant> = {}): Variant => ({ ...variantCodec.zero(), ...v })
+export const variant = (v: Partial<Variant> = {}): Variant => ({ ...emptyVariant, ...v })
 
 /** A Model with empty values for what is not given. */
-export const model = (m: Partial<Model> = {}): Model => ({ ...modelCodec.zero(), ...m })
+export const model = (m: Partial<Model> = {}): Model => ({ ...emptyModel, ...m })
 
 // ---- rules --------------------------------------------------------------------------------------
 
@@ -271,10 +230,8 @@ export const validate = (m: Model): string | undefined => {
   return undefined
 }
 
-/** A variant by id. */
 export const variantById = (m: Model, id: string): Variant | undefined => m.variants.find((v) => v.id === id)
 
-/** Whether the model is for task t. */
 export const hasTask = (m: Model, t: string): boolean => m.tasks.includes(t)
 
 /** The capabilities a backend must keep: tasks plus capabilities. */
@@ -291,91 +248,61 @@ export const totalBytes = (v: Variant): { readonly total: number; readonly unkno
   return { total, unknown }
 }
 
+const TASK_KINDS: Readonly<Record<string, string>> = {
+  chat: "llm",
+  embeddings: "llm",
+  decision: "llm",
+  image: "image",
+  video: "video",
+  speech: "tts",
+  transcription: "stt"
+}
+
+export const modelKind = (m: Model): string => TASK_KINDS[m.tasks[0] ?? ""] ?? "llm"
+
+/** Where a model was acquired: the source of its first file. */
+export const modelSource = (m: Model): Source => m.variants[0]?.artifacts[0]?.source ?? source()
+
 /** The LLM task an imported model serves, chat, embeddings or decision, or "" for none. */
 export const importTask = (m: Model): string => ["chat", "embeddings", "decision"].find((t) => hasTask(m, t)) ?? ""
 
 // ---- JSON ---------------------------------------------------------------------------------------
 
-export const marshalModel = (m: Model): string => J.marshal(m, modelCodec)
+// A fact read from a file may be past what a definition may say, and still has to be shown.
+const written = { disableChecks: true } as const
+
+/** The records as JSON values, their empty optional fields left out. */
+export const sourceValue = Schema.encodeSync(SourceSchema, written)
+export const variantValue = Schema.encodeSync(VariantSchema, written)
+export const modelValue = Schema.encodeSync(ModelSchema, written)
+
+export const marshalModel = (m: Model): string => marshal(modelValue(m))
 
 /** The model record for sharing: device-local state never lives in a Model. */
-export const exportModel = (m: Model): string => J.marshalIndent(m, modelCodec)
-
-const text = Schema.String.pipe(Schema.withDecodingDefaultKey(Effect.succeed("")))
-const texts = Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([])))
-const count = Schema.Int.pipe(Schema.withDecodingDefaultKey(Effect.succeed(0)))
-const emptyFact = Effect.succeed({})
-const StringFactSchema = Schema.Struct({ value: text, source: text, conflict: text }).pipe(
-  Schema.withDecodingDefaultKey(emptyFact)
-)
-const IntFactSchema = Schema.Struct({ value: count, source: text, conflict: text }).pipe(
-  Schema.withDecodingDefaultKey(emptyFact)
-)
-const SourceSchema = Schema.Struct({
-  kind: text,
-  repo: text,
-  revision: text,
-  path: text,
-  url: text,
-  authProfile: text
-}).pipe(Schema.withDecodingDefaultKey(emptyFact))
-const ArtifactSchema = Schema.Struct({
-  filename: text,
-  role: text,
-  required: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
-  sizeBytes: count,
-  sha256: text,
-  hashTrust: text,
-  source: SourceSchema
-})
-export const VariantSchema = Schema.Struct({
-  id: text,
-  format: StringFactSchema,
-  architecture: StringFactSchema,
-  precision: StringFactSchema,
-  contextLength: IntFactSchema,
-  dimensions: IntFactSchema,
-  artifacts: Schema.Array(ArtifactSchema).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
-  qualifiedOn: texts,
-  minBackendVersion: Schema.Record(Schema.String, Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed({})))
-})
-const ModelSchema = Schema.Struct({
-  id: text,
-  name: text,
-  tasks: texts,
-  capabilities: texts,
-  variants: Schema.Array(VariantSchema).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
-  origin: text,
-  license: text,
-  sourceUrl: text,
-  createdAt: text
-})
-const decodeRecord = Schema.decodeUnknownResult(ModelSchema)
+export const exportModel = (m: Model): string => marshalIndent(modelValue(m))
 
 type Parsed = { readonly model: Model } | { readonly error: string }
 
-const parseWith = (input: string | Uint8Array, unwrap: (value: unknown) => unknown): Parsed => {
-  let value: unknown
-  try {
-    // A null field reads as an absent one.
-    value = JSON.parse(typeof input === "string" ? input : new TextDecoder().decode(input), (_, v) => v ?? undefined)
-  } catch (error) {
-    return { error: `not valid JSON: ${errorText(error)}` }
-  }
-  const decoded = decodeRecord(unwrap(value))
-  return Result.isSuccess(decoded) ? { model: decoded.success } : { error: describeSchemaError(decoded.failure) }
-}
+const parsed = Result.match({
+  onSuccess: (m: Model): Parsed => ({ model: m }),
+  onFailure: (e: { readonly message: string }): Parsed => ({ error: e.message })
+})
+
+const readJSON = jsonReader(Schema.Unknown)
+const readModel = valueReader(ModelSchema)
 
 /** A stored model record, or what is wrong with it. */
-export const decodeModel = (input: string | Uint8Array): Parsed => parseWith(input, (value) => value)
+export const decodeModel = (input: string | Uint8Array): Parsed => parsed(Result.flatMap(readJSON(input), readModel))
 
 /**
  * Reads a model definition as `models export` writes it: the model on its own, or wrapped in
  * {"model": …} or in the command line's {"data": {"model": …}}.
  */
-export const parseDefinition = (input: string | Uint8Array): Parsed =>
-  parseWith(input, (value) => {
+export const parseDefinition = (input: string | Uint8Array): Parsed => {
+  const unwrap = (value: unknown): unknown => {
     if (!isObject(value)) return value
     const data = isObject(value.data) ? value.data.model : undefined
     return data ?? value.model ?? value
-  })
+  }
+  return parsed(Result.flatMap(readJSON(input), (value) => readModel(unwrap(value))))
+}

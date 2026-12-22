@@ -17,7 +17,6 @@ export interface MemoryReserve {
   minimumGb: number
 }
 
-/** The config row. */
 export interface Config {
   root: string
   gatewayHost: string
@@ -67,7 +66,6 @@ export const cloneConfig = (c: Config): Config => ({
   defaultLlms: c.defaultLlms === undefined ? undefined : [...c.defaultLlms]
 })
 
-/** A config with every field empty. */
 export const emptyConfig = (): Config => ({
   root: "",
   gatewayHost: "",
@@ -91,7 +89,7 @@ export const emptyConfig = (): Config => ({
   acceleratorReserve: { percent: 0, minimumGb: 0 }
 })
 
-const CONFIG_COLUMNS = `root, gateway_host, gateway_port, host, port, ctx_size, ctx_mode, stt_host, stt_port,
+const CONFIG_COLUMNS = `root, gateway_host, gateway_port, llm_host, llm_port, ctx_size, ctx_mode, stt_host, stt_port,
 	selected_llm_models, selected_stt_models, selected_tts_models, selected_image_models, selected_video_models,
 	allow_experimental, active_llm_model, active_stt_model, active_tts_model, active_image_model, active_video_model,
 	hf_token, install_missing_models, parallel, otel_endpoint, otel_headers, otel_sample_ratio,
@@ -145,8 +143,8 @@ const fromRow = (row: Row): Config => {
     root: r.str("root"),
     gatewayHost: r.str("gateway_host"),
     gatewayPort: r.int("gateway_port"),
-    llmHost: r.str("host"),
-    llmPort: r.int("port"),
+    llmHost: r.str("llm_host"),
+    llmPort: r.int("llm_port"),
     ctxSize: r.int("ctx_size"),
     ctxMode: r.str("ctx_mode"),
     sttHost: r.str("stt_host"),
@@ -172,7 +170,7 @@ const fromRow = (row: Row): Config => {
 }
 
 /** The config row, or NotConfiguredError without one. */
-export const loadConfig = Effect.fn("store.loadConfig")(function* (sql: Sql) {
+export const loadConfig = Effect.fnUntraced(function* (sql: Sql) {
   const rows = yield* sql.unsafe<Row>(`SELECT ${CONFIG_COLUMNS} FROM config WHERE id = 'default'`)
   const row = rows[0]
   if (row === undefined) return yield* new NotConfiguredError({ message: NOT_CONFIGURED_MESSAGE })
@@ -193,7 +191,6 @@ export const loadConfig = Effect.fn("store.loadConfig")(function* (sql: Sql) {
   return c
 })
 
-/** Whether the config row exists. */
 export const hasConfig = (sql: Sql) =>
   Effect.map(
     sql<{ n: number }>`SELECT count(*) AS n FROM config WHERE id = 'default'`,
@@ -203,14 +200,14 @@ export const hasConfig = (sql: Sql) =>
 const b2i = (b: boolean) => (b ? 1 : 0)
 
 /** saveConfig's statements, inside a caller's transaction. */
-const writeConfig = Effect.fn("store.writeConfig")(function* (sql: Sql, c: Config) {
+const writeConfig = Effect.fnUntraced(function* (sql: Sql, c: Config) {
   const sel = KINDS.map((kind) => JSON.stringify(c.selected[kind] ?? []))
   yield* sql.unsafe(
     `INSERT INTO config (id, ${CONFIG_COLUMNS}) VALUES ('default',
 		?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (id) DO UPDATE SET root = excluded.root, gateway_host = excluded.gateway_host,
-		gateway_port = excluded.gateway_port, host = excluded.host, port = excluded.port, ctx_size = excluded.ctx_size,
-		ctx_mode = excluded.ctx_mode, stt_host = excluded.stt_host, stt_port = excluded.stt_port,
+		gateway_port = excluded.gateway_port, llm_host = excluded.llm_host, llm_port = excluded.llm_port,
+		ctx_size = excluded.ctx_size, ctx_mode = excluded.ctx_mode, stt_host = excluded.stt_host, stt_port = excluded.stt_port,
 		selected_llm_models = excluded.selected_llm_models, selected_stt_models = excluded.selected_stt_models,
 		selected_tts_models = excluded.selected_tts_models, selected_image_models = excluded.selected_image_models,
 		selected_video_models = excluded.selected_video_models, allow_experimental = excluded.allow_experimental,
@@ -257,7 +254,7 @@ const writeConfig = Effect.fn("store.writeConfig")(function* (sql: Sql, c: Confi
 })
 
 /** Writes the config row (insert or replace every column) and the default list, together. */
-export const saveConfig = (sql: Sql, c: Config) => transaction(sql, "store.saveConfig", writeConfig(sql, c))
+export const saveConfig = (sql: Sql, c: Config) => transaction(sql, writeConfig(sql, c))
 
 // The listener and the memory policy are read once at startup, so saving a change to them records the
 // new settings' fingerprint; a gateway that becomes ready with exactly those settings clears it.
@@ -278,7 +275,7 @@ export const staticFingerprint = (c: Config): string =>
     .digest("hex")
 
 /** The persisted config's fingerprint, or "" without a row. */
-const savedStatic = Effect.fn("store.savedStatic")(function* (sql: Sql) {
+const savedStatic = Effect.fnUntraced(function* (sql: Sql) {
   const rows = yield* sql<Row>`SELECT gateway_host, gateway_port, memory_system_reserve_percent,
     memory_system_reserve_minimum_gb, memory_accelerator_reserve_percent, memory_accelerator_reserve_minimum_gb
     FROM config WHERE id = 'default'`
@@ -313,7 +310,6 @@ const markPending = (sql: Sql, c: Config) =>
 export const saveConfigMarking = (sql: Sql, c: Config, settings: ReadonlyArray<SettingValue> = []) =>
   transaction(
     sql,
-    "store.saveConfigMarking",
     Effect.gen(function* () {
       const previous = yield* savedStatic(sql)
       yield* writeConfig(sql, c)
@@ -329,7 +325,6 @@ export const markRestartPending = (sql: Sql, c: Config) => markPending(sql, c)
 export const markRestartPendingUnlessChanged = (sql: Sql, c: Config) =>
   transaction(
     sql,
-    "store.markRestartPendingUnlessChanged",
     Effect.gen(function* () {
       if ((yield* savedStatic(sql)) === staticFingerprint(c)) yield* markPending(sql, c)
     })
@@ -343,7 +338,7 @@ export const restartPending = (sql: Sql) =>
  * Clears the pending restart when a gateway is ready with exactly the recorded settings, and they are
  * still the saved ones.
  */
-export const acknowledgeStatic = Effect.fn("store.acknowledgeStatic")(function* (sql: Sql, started: Config) {
+export const acknowledgeStatic = Effect.fnUntraced(function* (sql: Sql, started: Config) {
   const fp = staticFingerprint(started)
   const rows = yield* sql<{
     pending_static_config: string
@@ -351,7 +346,6 @@ export const acknowledgeStatic = Effect.fn("store.acknowledgeStatic")(function* 
   if (rows[0] === undefined || rows[0].pending_static_config !== fp) return
   yield* transaction(
     sql,
-    "store.acknowledgeStatic",
     Effect.gen(function* () {
       if ((yield* savedStatic(sql)) !== fp) return
       yield* sql`DELETE FROM config_activation WHERE id = 'default' AND pending_static_config = ${fp}`

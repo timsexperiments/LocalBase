@@ -73,7 +73,7 @@ const sys = <A>(path: string, f: () => A): Effect.Effect<A, FileSystemError> =>
   Effect.try({ try: f, catch: (e) => FileSystemError.from(path, e) })
 
 /** {@link openForUndo} with a test's options. */
-export const openForUndoWith = Effect.fn("root.openForUndo")(function* (dir: string, o: Options) {
+export const openForUndoWith = Effect.fnUntraced(function* (dir: string, o: Options) {
   const c = yield* canonical(dir)
   yield* checkBeforeReading(c, o)
   let raw: string
@@ -101,7 +101,7 @@ export const openForUndoWith = Effect.fn("root.openForUndo")(function* (dir: str
 })
 
 /** {@link open} with a test's options. */
-export const openWith = Effect.fn("root.open")(function* (dir: string, o: Options) {
+export const openWith = Effect.fnUntraced(function* (dir: string, o: Options) {
   const r = yield* openForUndoWith(dir, o)
   yield* unfinishedRestore(r.dir)
   return r
@@ -121,7 +121,7 @@ const onlyLicenses = (entries: ReadonlyArray<fs.Dirent>): boolean =>
   entries.length === 1 && entries[0]?.name === "licenses" && entries[0].isDirectory()
 
 /** {@link init} with a test's options. */
-export const initWith = Effect.fn("root.init")(function* (dir: string, o: Options) {
+export const initWith = Effect.fnUntraced(function* (dir: string, o: Options) {
   const c = yield* canonical(dir)
   const h = yield* home
   if (c === "/" || (h !== "" && c === (yield* canonicalOrSelf(h)))) {
@@ -153,7 +153,6 @@ export const initWith = Effect.fn("root.init")(function* (dir: string, o: Option
  */
 export const init = (dir: string) => initWith(dir, {})
 
-/** A random UUID (v4). */
 export const newId = (): string => randomUUID()
 export {
   clearStale,

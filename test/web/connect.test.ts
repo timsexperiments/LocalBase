@@ -19,7 +19,7 @@ import {
   post
 } from "./harness.ts"
 
-/** fakeKeysAPI answers /_localbase/api-keys as the gateway does. */
+/** Answers /_localbase/api-keys as the gateway does. */
 class FakeKeysAPI {
   sent: Array<Record<string, unknown>> = []
   constructor(

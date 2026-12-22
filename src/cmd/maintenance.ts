@@ -1,6 +1,5 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** `reset` and `uninstall`. */
 import { Effect } from "effect"
 import { readdirSync, rmSync } from "node:fs"
 import { defaultDir } from "../backup/layout.ts"

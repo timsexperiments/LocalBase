@@ -215,7 +215,7 @@ export const unboundNotice = (c: UnboundCount): string =>
  * Counts what names no provider. People linked through a provider already sign in, and are named at
  * the next start without anyone choosing, so they don't count.
  */
-export const countUnbound = Effect.fn("auth.countUnbound")(function* (sql: Sql) {
+export const countUnbound = Effect.fnUntraced(function* (sql: Sql) {
   const u = yield* loadUnbound(sql)
   const c: UnboundCount = {
     emails: u.bindings.filter((b) => b[0] === "email").length,
@@ -231,16 +231,12 @@ export const countUnbound = Effect.fn("auth.countUnbound")(function* (sql: Sql) 
  * until someone chooses (adoptBindingIssuer). People already linked through one provider need no choice
  * either way.
  */
-export const adoptBindingIssuers = Effect.fn("auth.adoptBindingIssuers")(function* (
-  db: Db,
-  cfg: BrowserAccess | undefined
-) {
+export const adoptBindingIssuers = Effect.fnUntraced(function* (db: Db, cfg: BrowserAccess | undefined) {
   const issuers = issuersOf(cfg)
   if (issuers.length === 0) return 0
   const sql = db.sql
   return yield* transaction(
     sql,
-    "auth.AdoptBindingIssuers",
     Effect.gen(function* () {
       const u = yield* loadUnbound(sql)
       if (issuers.length > 1) {
@@ -253,17 +249,12 @@ export const adoptBindingIssuers = Effect.fn("auth.adoptBindingIssuers")(functio
 })
 
 /** Names one configured provider on everything that has none: the answer when several are configured. */
-export const adoptBindingIssuer = Effect.fn("auth.adoptBindingIssuer")(function* (
-  db: Db,
-  cfg: BrowserAccess | undefined,
-  issuer: string
-) {
+export const adoptBindingIssuer = Effect.fnUntraced(function* (db: Db, cfg: BrowserAccess | undefined, issuer: string) {
   const issuers = issuersOf(cfg)
   if (!issuers.includes(issuer)) return yield* issuerUnknown(issuer, issuers)
   const sql = db.sql
   return yield* transaction(
     sql,
-    "auth.AdoptBindingIssuer",
     Effect.flatMap(loadUnbound(sql), (u) => writeUnbound(sql, u, issuer))
   )
 })

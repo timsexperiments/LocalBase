@@ -222,7 +222,6 @@ const TRUSTED_LISTINGS = ["backends.d", "catalog.d"]
 const sys = <A>(path: string, f: () => A): Effect.Effect<A, FileSystemError> =>
   Effect.try({ try: f, catch: (e) => FileSystemError.from(path, e) })
 
-/** lstat, or undefined for a missing path. */
 const lstatOrMissing = (path: string): Effect.Effect<fs.Stats | undefined, FileSystemError> =>
   Effect.suspend(() => {
     try {

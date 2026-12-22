@@ -13,7 +13,6 @@ import * as fs from "node:fs"
 import { basename, dirname, join, posix, resolve } from "node:path"
 import * as backends from "../backends/backends.ts"
 import * as catalog from "../catalog/catalog.ts"
-import * as J from "../models/json.ts"
 import type { Root } from "../root/root.ts"
 import { shellQuote, writableByOthers } from "../root/secure.ts"
 import { readOwnedRegular } from "../safefile/safefile.ts"
@@ -71,7 +70,6 @@ import { rfc3339 } from "../shared/time.ts"
 export * from "./layout.ts"
 export { EXTENSION, FORMAT } from "./manifest.ts"
 
-/** What backup writes and how. */
 export interface Options {
   readonly root: Root
   /** "" is the default place */
@@ -105,8 +103,8 @@ export const warning = (m: Manifest): string =>
       "users' email addresses, API key hashes, voice recordings and usage totals."
 
 /**
- * ignoredByTheGateway is what the gateway reads past, by path, with why. A real root can hold a broken
- * entry for years, since the gateway only reports it. A backup leaves it out and says so.
+ * What the gateway reads past, by path, with why. A real root can hold a broken entry for years, since the
+ * gateway only reports it. A backup leaves it out and says so.
  */
 const ignoredByTheGateway = (rootDir: string) =>
   Effect.gen(function* () {
@@ -181,7 +179,7 @@ export const survey = (rootDir: string) =>
     return { files, left }
   })
 
-/** destination says where a backup goes, and refuses what would make it less than private. */
+/** Says where a backup goes, and refuses what would make it less than private. */
 const destination = (o: Options, now: Date) =>
   Effect.gen(function* () {
     const name = "local-base-" + stampOf(now) + EXTENSION
@@ -295,8 +293,8 @@ const writeEntries = (fd: number, content: string, m: Manifest, manifest: Uint8A
   )
 
 /**
- * placeFile puts a finished backup at its name, and never over another file. A link fails if the name is
- * taken; a filesystem without links gets an exclusive copy instead.
+ * Puts a finished backup at its name, and never over another file. A link fails if the name is taken; a
+ * filesystem without links gets an exclusive copy instead.
  */
 export const placeFile = (archive: string, out: string, o: TestOptions): Effect.Effect<void, BackupError> =>
   Effect.suspend(() => {
@@ -351,8 +349,8 @@ export const placeFile = (archive: string, out: string, o: TestOptions): Effect.
   })
 
 /**
- * syncPlaced makes a placed backup's name last through a power cut before the command says it was written.
- * If that fails, it isn't reported as written, so it isn't left at the name either.
+ * Makes a placed backup's name last through a power cut before the command says it was written. If that
+ * fails, it isn't reported as written, so it isn't left at the name either.
  */
 const syncPlaced = (out: string, o: TestOptions): Effect.Effect<void, BackupError> =>
   Effect.suspend(() => {
@@ -362,7 +360,7 @@ const syncPlaced = (out: string, o: TestOptions): Effect.Effect<void, BackupErro
     return Effect.fail(err)
   })
 
-/** Create writes a backup, or with dryRun says what it would hold. */
+/** Writes a backup, or with dryRun says what it would hold. */
 export const create = (o: Options) =>
   createBackup(o).pipe(
     Effect.catchIf(
@@ -426,13 +424,13 @@ const createBackup = (o: Options) =>
         version: o.version ?? "",
         schema: Store.SCHEMA_VERSION,
         secrets: exclude ? "excluded" : "included",
-        secretNames: secrets.names.length === 0 ? J.NIL : secrets.names,
-        secretsRemoved: secrets.removed.length === 0 ? J.NIL : secrets.removed,
-        files: J.NIL,
-        notIncluded: notIncluded.length === 0 ? J.NIL : notIncluded,
+        secretNames: secrets.names,
+        secretsRemoved: secrets.removed,
+        files: [],
+        notIncluded,
         rowsLeftOut: ROWS_LEFT_OUT,
         modelsToInstall: facts.models,
-        issuers: J.NIL,
+        issuers: [],
         unbound: { Emails: 0, Domains: 0, Invitations: 0 },
         restoreRules: [SIGN_OUT_LINE, HELD_KEY_LINE, REVOKED_LINE, CHANGED_KEY_LINE]
       }
@@ -475,7 +473,7 @@ const createBackup = (o: Options) =>
         }
         described.push(f)
       }
-      m.files = described.length === 0 ? J.NIL : described
+      m.files = described
       if (m.files.length > MAX_ENTRIES) {
         return yield* failure(`the backup would hold ${m.files.length} files, more than a restore accepts`)
       }
@@ -497,8 +495,8 @@ const createBackup = (o: Options) =>
   )
 
 /**
- * selfCheck reads a finished backup the way a restore does, into a directory that goes with the stage,
- * with every check a restore makes before it changes anything.
+ * Reads a finished backup the way a restore does, into a directory that goes with the stage, with every check
+ * a restore makes before it changes anything.
  */
 const selfCheck = (archive: string, stage: string) =>
   Effect.gen(function* () {

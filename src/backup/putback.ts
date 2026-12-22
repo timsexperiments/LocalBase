@@ -16,7 +16,7 @@ export const KIND_DOWNLOAD = "download"
 const REGISTRATION_ID = /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/
 const PROFILE_ID = /^[a-z0-9][a-z0-9._-]{0,63}$/
 const HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,128}$/
-/** shellPlain needs no quoting in a POSIX shell. */
+/** Needs no quoting in a POSIX shell. */
 const SHELL_PLAIN = /^[A-Za-z0-9._:/@%+=,-]+$/
 
 /** What a removed secret is called, made here from its kind and id, not taken from a file. */
@@ -37,7 +37,7 @@ export const secretName = (r: Pick<RemovedSecret, "kind" | "id" | "name">): stri
 }
 
 /**
- * plainText is printable ASCII with no control characters, at most max bytes: what a command can carry
+ * Printable ASCII with no control characters, at most max bytes: what a command can carry
  * once quoted, and what reads the same on any terminal.
  */
 export const plainText = (s: string, max: number): boolean => {
@@ -49,11 +49,11 @@ export const plainText = (s: string, max: number): boolean => {
   return true
 }
 
-/** shellArg quotes a value for a POSIX shell, when it needs it. */
+/** Quotes a value for a POSIX shell, when it needs it. */
 export const shellArg = (s: string): string => (SHELL_PLAIN.test(s) ? s : "'" + s.replaceAll("'", `'\\''`) + "'")
 
 /**
- * option is --name=value, with the value quoted for a POSIX shell. Joined with =, a value that starts
+ * Gives --name=value, with the value quoted for a POSIX shell. Joined with =, a value that starts
  * with - can't be taken for an option, and the word starts with --, so zsh doesn't expand a value that
  * starts with =. The CLI splits at the first =.
  */
@@ -112,15 +112,15 @@ export const putBackCommand = (
 }
 
 /**
- * PutBack is a secret a file says --exclude-secrets left out, and the command this version built for it,
- * if it could check every part.
+ * A secret a file says --exclude-secrets left out, and the command this version built for it, if it could
+ * check every part.
  */
 export interface PutBack {
   readonly name: string
   readonly command: string
 }
 
-/** bounded keeps at most max runes of s. */
+/** Keeps at most max runes of s. */
 export const bounded = (s: string, max: number): string => {
   const runes = [...s]
   return runes.length <= max ? s : runes.slice(0, max).join("") + "..."

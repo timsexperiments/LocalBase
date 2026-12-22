@@ -23,7 +23,6 @@ export const withChangeNote = <A, E, R>(
   return Effect.map(Effect.provideService(effect, ChangeNote, note), (value) => ({ value, unchanged: note.unchanged }))
 }
 
-/** Marks the request's change as having changed nothing. Without a note (a route that isn't audited) it does nothing. */
 export const unchanged: Effect.Effect<void> = Effect.map(ChangeNote, (n) => {
   if (n !== undefined) n.unchanged = true
 })

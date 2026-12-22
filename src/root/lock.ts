@@ -15,7 +15,6 @@ import { FileSystemError } from "../safefile/safefile.ts"
 import { canonicalOrSelf, hash } from "./canonical.ts"
 import type { Root } from "./root.ts"
 
-/** Why the gateway lock was not taken. */
 export class GatewayLockError extends Data.TaggedError("GatewayLockError")<{ readonly message: string }> {}
 
 /** The recorded gateway owner of a root. serviceId and serviceToken are "" for a foreground gateway. */
@@ -100,7 +99,7 @@ const releaseIfOurs = (dir: string, ownerPath: string, token: string): Effect.Ef
  * {@link lock} for a managed service, recording its id and token (both or neither) so `status` can
  * tell the service from a foreground gateway. Succeeds with the release.
  */
-export const lockAs = Effect.fn("root.lock")(function* (
+export const lockAs = Effect.fnUntraced(function* (
   r: Root,
   host: string,
   port: number,

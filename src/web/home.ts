@@ -10,8 +10,8 @@ import { EMPTY_HOST } from "./host.ts"
 import { type Req, type Res, redirect } from "./http.ts"
 import { hasChatModel } from "./models.ts"
 
-/** home: the first-run hello for someone who can act on it, else Chat. */
-export const home = Effect.fn("web.home")(function* (u: UI, r: Req, w: Res) {
+/** The first-run hello for someone who can act on it, else Chat. */
+export const home = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   const p = yield* u.principal(r)
   if (r.queryGet("signin") === "failed" && !Auth.authenticated(p)) {
     u.renderLocalSignIn(w, 200, { Mode: "failed" })
@@ -21,14 +21,14 @@ export const home = Effect.fn("web.home")(function* (u: UI, r: Req, w: Res) {
     u.renderLocalSignIn(w, 200, { Mode: "signed-out", Provider: u.d.signInEnabled === true })
     return
   }
-  if (Auth.authenticated(p) && Auth.can(p, "models:manage") && !hasChatModel(u)) {
+  if (Auth.authenticated(p) && Auth.can(p, "models:manage") && !(yield* hasChatModel(u))) {
     redirect(w, "/app/welcome", 302)
     return
   }
   redirect(w, "/app/chat", 302)
 })
 
-export const notFound = Effect.fn("web.notFound")(function* (u: UI, r: Req, w: Res) {
+export const notFound = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   const p = yield* u.principal(r)
   if (Auth.authenticated(p) && p.permissions.length === 0) {
     yield* u.noAccess(r, w, p)
@@ -38,8 +38,8 @@ export const notFound = Effect.fn("web.notFound")(function* (u: UI, r: Req, w: R
   yield* u.refuse(r, w, 404, "notfound", {})
 })
 
-/** stripFragment is the strip's refresh: 204 when nothing a person can see has changed. */
-export const stripFragment = Effect.fn("web.stripFragment")(function* (u: UI, r: Req, w: Res) {
+/** The strip's refresh: 204 when nothing a person can see has changed. */
+export const stripFragment = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   const strip = (yield* u.memoryStrip(r)) ?? u.memory(EMPTY_HOST)
   if (r.header("X-Strip-Key") === strip.Key) {
     w.headers.set("Cache-Control", "no-store")

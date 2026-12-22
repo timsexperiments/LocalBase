@@ -23,7 +23,7 @@ const dir = mkdtempSync(join(tmpdir(), "lb-gguf-"))
 afterAll(() => rmSync(dir, { recursive: true, force: true }))
 
 describe("tensor table", () => {
-  // ReadTensorTable reads names, shapes and types after the key block.
+  // Names, shapes and types are read after the key block.
   test("reads the tensor table", async () => {
     const g = newGGUF(2, 1).str("general.architecture").put(u32(8)).str("gpt-oss")
     for (const x of [

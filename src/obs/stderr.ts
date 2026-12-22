@@ -22,7 +22,7 @@ const sys = <A>(path: string, f: () => A) => Effect.try({ try: f, catch: (e) => 
  * Moves the newest 1 MiB of an oversized capture to the .1 archive and truncates the active file
  * in place (launchd holds it open and appends from zero).
  */
-export const boundServiceStderr = Effect.fn("obs.boundServiceStderr")(function* (rootDir: string) {
+export const boundServiceStderr = Effect.fnUntraced(function* (rootDir: string) {
   const [active, archive] = stderrPaths(rootDir)
   const opened = yield* openOwnedRegularScoped(active, fs.constants.O_RDWR).pipe(
     Effect.map((fd) => fd as number | undefined),

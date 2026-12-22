@@ -13,7 +13,7 @@ import { isLoopback, parseAddr, type Addr } from "../netguard/addr.ts"
 /** Headers as web `Headers`, or a record with lowercase names as Effect's HttpServerRequest gives them. */
 export type HeaderSource = Headers | Readonly<Record<string, string | undefined>>
 
-/** Header.Get: the value, or "". */
+/** "" for a missing header. */
 export const header = (h: HeaderSource, name: string): string =>
   h instanceof Headers ? (h.get(name) ?? "") : (h[name.toLowerCase()] ?? "")
 
@@ -22,17 +22,16 @@ export interface AuthRequest {
   readonly method: string
   /** The request target: path and query ("/app/login?provider=x"). */
   readonly url: string
-  /** The Host the request names (r.Host). */
+  /** The Host the request names. */
   readonly host: string
   readonly headers: HeaderSource
-  /** The peer, "ip:port" (r.RemoteAddr). */
+  /** The peer, "ip:port". */
   readonly remoteAddr?: string | undefined
-  /** The listener the request arrived on (http.LocalAddrContextKey). */
+  /** The listener the request arrived on. */
   readonly localAddr?: { readonly address: string; readonly port: number } | undefined
   readonly body?: string | Uint8Array | ReadableStream<Uint8Array> | undefined
 }
 
-/** The query of a request target. */
 export const queryOf = (target: string): Map<string, Array<string>> => {
   const q = target.indexOf("?")
   if (q < 0) return new Map()
@@ -40,12 +39,12 @@ export const queryOf = (target: string): Map<string, Array<string>> => {
   return parseQuery(hash < 0 ? target.slice(q + 1) : target.slice(q + 1, hash)).values
 }
 
-/** Values.Get: the first value, or "". */
+/** The first value, or "". */
 export const queryGet = (q: Map<string, Array<string>>, key: string): string => q.get(key)?.[0] ?? ""
 
 const isHex = (c: number) => (c >= 48 && c <= 57) || (c >= 65 && c <= 70) || (c >= 97 && c <= 102)
 
-/** url.QueryUnescape: undefined for a bad escape. */
+/** Undefined for a bad escape. */
 export const queryUnescape = (s: string): string | undefined => {
   const bytes = new TextEncoder().encode(s)
   const out: Array<number> = []
@@ -66,7 +65,7 @@ export const queryUnescape = (s: string): string | undefined => {
   return new TextDecoder().decode(Uint8Array.from(out))
 }
 
-/** url.ParseQuery: the values, and whether anything was refused. */
+/** The values, and whether anything was refused. */
 export const parseQuery = (query: string): { readonly values: Map<string, Array<string>>; readonly ok: boolean } => {
   const values = new Map<string, Array<string>>()
   let ok = true
@@ -90,7 +89,6 @@ export const parseQuery = (query: string): { readonly values: Map<string, Array<
   return { values, ok }
 }
 
-/** url.QueryEscape. */
 export const queryEscape = (s: string): string => {
   let out = ""
   for (const b of new TextEncoder().encode(s)) {
@@ -102,18 +100,16 @@ export const queryEscape = (s: string): string => {
   return out
 }
 
-/** Values.Encode: sorted by key. */
+/** Sorted by key. */
 export const encodeQuery = (values: ReadonlyMap<string, ReadonlyArray<string>>): string =>
   [...values.keys()]
     .sort()
     .flatMap((k) => (values.get(k) ?? []).map((v) => `${queryEscape(k)}=${queryEscape(v)}`))
     .join("&")
 
-/** html.EscapeString. */
 export const htmlEscape = (s: string): string =>
   s.replace(/[&'<>"]/g, (c) => ({ "&": "&amp;", "'": "&#39;", "<": "&lt;", ">": "&gt;", '"': "&#34;" })[c] ?? c)
 
-/** The length of s in bytes. */
 export const byteLen = (s: string): number => Buffer.byteLength(s, "utf8")
 
 // --- cookies ----------------------------------------------------------------------------
@@ -130,7 +126,6 @@ const cookieValue = (raw: string): string | undefined => {
   return v
 }
 
-/** Request.Cookies, as name and value. */
 export const cookies = (r: AuthRequest): Array<{ readonly name: string; readonly value: string }> => {
   const out: Array<{ name: string; value: string }> = []
   const line = header(r.headers, "Cookie")
@@ -159,7 +154,6 @@ export interface SetCookie {
   readonly sameSite: "Lax" | "Strict" | undefined
 }
 
-/** Cookie.String. */
 export const formatCookie = (c: SetCookie): string => {
   const value = /[ ,]/.test(c.value) ? `"${c.value}"` : c.value
   let s = `${c.name}=${value}`
@@ -195,16 +189,15 @@ export const responseCookies = (
 
 // --- addresses ---------------------------------------------------------------------------
 
-/** net.ParseIP: no zone. */
+/** Refuses a zone. */
 export const parseIP = (s: string): Addr | undefined => (s.includes("%") ? undefined : parseAddr(s))
 
-/** net.IP.IsLoopback for a textual address; false for anything that isn't one. */
+/** False for anything that isn't an address. */
 export const ipIsLoopback = (s: string): boolean => {
   const ip = parseIP(s)
   return ip !== undefined && isLoopback(ip)
 }
 
-/** net.IP.IsUnspecified. */
 export const ipIsUnspecified = (ip: Addr): boolean => {
   if (ip.every((b) => b === 0)) return true
   return (
@@ -261,8 +254,8 @@ export const toLower = (s: string): string => {
 }
 
 /**
- * strings.EqualFold: equal under simple case folding, code point by code point. Folding keeps U+0130
- * apart from "i", so it gets no special case here.
+ * Equal under simple case folding, code point by code point. Folding keeps U+0130 apart from "i", so it gets
+ * no special case here.
  */
 export const equalFold = (a: string, b: string): boolean => {
   const x = [...a]

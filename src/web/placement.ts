@@ -12,7 +12,6 @@ import { type Req, type Res } from "./http.ts"
 import { encodeJSON, field, num, parseInteger, parseJSON, record, str } from "./json.ts"
 import { isObject } from "../shared/guards.ts"
 
-/** One split, and its details in words. */
 export interface PlacementSplit {
   readonly Mode: string
   readonly Platform: string
@@ -88,13 +87,7 @@ export interface PlacementView {
   readonly ReqInt: (name: string) => string
 }
 
-export const placementData = Effect.fn("web.placementData")(function* (
-  u: UI,
-  r: Req,
-  id: string,
-  notice: string,
-  failure: string
-) {
+export const placementData = Effect.fnUntraced(function* (u: UI, r: Req, id: string, notice: string, failure: string) {
   const v: PlacementView = {
     ID: id,
     CanManage: Auth.can(u.caller(r), "models:manage"),
@@ -128,8 +121,8 @@ export const placementData = Effect.fn("web.placementData")(function* (
   return v
 })
 
-/** placementPost saves the card's form through the API. */
-export const placementPost = Effect.fn("web.placementPost")(function* (u: UI, r: Req, w: Res) {
+/** Saves the card's form through the API. */
+export const placementPost = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   const id = r.pathValue("id")
   const fragment = (notice: string, failure: string) =>
     Effect.gen(function* () {

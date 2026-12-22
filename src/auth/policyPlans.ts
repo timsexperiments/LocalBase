@@ -51,11 +51,7 @@ export const preparePolicy = (
  * policy, the provider-wide permissions. policyConfigured says whether a policy is stored. It changes
  * nothing (resolvePolicy without claiming).
  */
-export const testPolicy = Effect.fn("auth.testPolicy")(function* (
-  db: Db,
-  cfg: BrowserAccess | undefined,
-  id: Identity
-) {
+export const testPolicy = Effect.fnUntraced(function* (db: Db, cfg: BrowserAccess | undefined, id: Identity) {
   if (cfg === undefined) return yield* new ProviderNotConfiguredError()
   const d: Decision = (yield* resolvePolicy(db, id, false)) ?? { matchedRoles: [], permissions: cfg.permissions }
   const policy = yield* loadPolicy(db.sql)

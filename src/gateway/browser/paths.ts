@@ -30,7 +30,6 @@ export const pathOf = (target: string): string => {
 export const escapePath = (p: string): string =>
   p.replace(/[%?#]/g, (c) => "%" + c.charCodeAt(0).toString(16).toUpperCase())
 
-/** The raw query of a request target. */
 export const rawQueryOf = (target: string): string => {
   const q = target.indexOf("?")
   if (q < 0) return ""

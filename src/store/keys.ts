@@ -79,7 +79,7 @@ const scanAPIKey = (r: KeyRow): Effect.Effect<APIKey, StoreError> =>
   })
 
 /** Every key, oldest first. */
-export const listAPIKeys = Effect.fn("store.listAPIKeys")(function* (sql: Sql) {
+export const listAPIKeys = Effect.fnUntraced(function* (sql: Sql) {
   const rows = yield* sql.unsafe<KeyRow>(`SELECT ${KEY_ROW_COLUMNS} FROM api_keys ORDER BY created_at, id`)
   const out: Array<APIKey> = []
   for (const r of rows) out.push(yield* scanAPIKey(r))
@@ -91,7 +91,7 @@ export const listAPIKeys = Effect.fn("store.listAPIKeys")(function* (sql: Sql) {
  * can't be read doesn't stop it working. The raw key is random, so finding it by its hash tells a
  * caller nothing a guess could use.
  */
-export const resolveAPIKey = Effect.fn("store.resolveAPIKey")(function* (sql: Sql, presented: string) {
+export const resolveAPIKey = Effect.fnUntraced(function* (sql: Sql, presented: string) {
   if (presented === "") return undefined
   const rows = yield* sql.unsafe<KeyRow>(KEY_LOOKUP, [hashKey(presented)])
   const t = Date.now()
@@ -105,7 +105,7 @@ export const resolveAPIKey = Effect.fn("store.resolveAPIKey")(function* (sql: Sq
 const DAY_MS = 24 * 60 * 60 * 1000
 
 /** Inserts a key expiring in expiresDays (0 = never). The raw secret is returned once. */
-export const createAPIKey = Effect.fn("store.createAPIKey")(function* (
+export const createAPIKey = Effect.fnUntraced(function* (
   sql: Sql,
   name: string,
   scopes: ReadonlyArray<string>,
@@ -134,14 +134,14 @@ export const createAPIKey = Effect.fn("store.createAPIKey")(function* (
 })
 
 /** A key by id, or KeyNotFoundError. */
-export const apiKeyById = Effect.fn("store.apiKeyById")(function* (sql: Sql, id: string) {
+export const apiKeyById = Effect.fnUntraced(function* (sql: Sql, id: string) {
   const keys = yield* listAPIKeys(sql)
   const k = keys.find((x) => x.id === id)
   if (k === undefined) return yield* new KeyNotFoundError({ id })
   return k
 })
 
-export const revokeAPIKey = Effect.fn("store.revokeAPIKey")(function* (sql: Sql, id: string) {
+export const revokeAPIKey = Effect.fnUntraced(function* (sql: Sql, id: string) {
   const k = yield* apiKeyById(sql, id)
   const t = now()
   yield* sql`UPDATE api_keys SET revoked_at = ${t} WHERE id = ${id}`
@@ -150,7 +150,7 @@ export const revokeAPIKey = Effect.fn("store.revokeAPIKey")(function* (sql: Sql,
 })
 
 /** Replaces the secret: the record and the new raw key. */
-export const rotateAPIKey = Effect.fn("store.rotateAPIKey")(function* (sql: Sql, id: string) {
+export const rotateAPIKey = Effect.fnUntraced(function* (sql: Sql, id: string) {
   const k = yield* apiKeyById(sql, id)
   const { raw, prefix } = newRawKey()
   k.prefix = prefix
@@ -161,11 +161,7 @@ export const rotateAPIKey = Effect.fn("store.rotateAPIKey")(function* (sql: Sql,
 })
 
 /** Replaces a key's scopes (already canonical). */
-export const setAPIKeyScopes = Effect.fn("store.setAPIKeyScopes")(function* (
-  sql: Sql,
-  id: string,
-  scopes: ReadonlyArray<string>
-) {
+export const setAPIKeyScopes = Effect.fnUntraced(function* (sql: Sql, id: string, scopes: ReadonlyArray<string>) {
   const k = yield* apiKeyById(sql, id)
   yield* sql`UPDATE api_keys SET scopes = ${JSON.stringify(scopes)} WHERE id = ${id}`
   k.scopes = [...scopes]

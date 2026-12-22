@@ -63,7 +63,7 @@ export interface Config {
   /** How long a detached run may take (ms); 0 is the default. */
   readonly runMaxDurationMs?: number | undefined
   /** Applies what only this process has to a saved configuration before it is published. */
-  readonly overrides?: ((c: StoreConfig) => void) | undefined
+  readonly overrides?: ((c: StoreConfig) => Effect.Effect<void>) | undefined
   /** Logs that can't rotate or be written, for doctor and status. */
   readonly logOutages?: (() => ReadonlyArray<LogOutage>) | undefined
   /** CPU/GPU placement of models (undefined: no API). */

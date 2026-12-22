@@ -44,7 +44,7 @@ export interface Inspection {
   readonly gateway: Gateway
 }
 
-/** root.ownerState with the gateway's identity proven or not. */
+/** An owner's state, with the gateway's identity proven or not. */
 export interface VerifiedOwner {
   readonly state: OwnerStateName
   readonly owner: Owner | undefined
@@ -78,7 +78,7 @@ const ask = (url: string, headers: Record<string, string> = {}) =>
   )
 
 /**
- * root.ownerState with the gateway's identity proven: "active" only when the process at the recorded
+ * {@link ownerState} with the gateway's identity proven: "active" only when the process at the recorded
  * address answers with this root's instance id and root hash. A live PID alone can be a reused one,
  * and something else can listen on the port. Anything that sends the instance token or writes
  * through the gateway asks this first.

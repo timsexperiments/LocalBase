@@ -344,11 +344,9 @@ test("latest answers", async () => {
   expect(boom).toBeInstanceOf(U.UpgradeError)
   expect(boom.message).toBe("GitHub answered HTTP 500")
   status = 200
-  body = "not json"
-  expect((await failure(U.latest(s, ""))).message).toBe("GitHub's answer could not be read")
-  // Only the first value is read.
-  body = `{"tag_name":"v2.0.0"} trailing`
-  expect((await run(U.latest(s, ""))).tag).toBe("v2.0.0")
+  for (body of ["not json", `{"tag_name":"v2.0.0"} trailing`]) {
+    expect((await failure(U.latest(s, ""))).message).toBe("GitHub's answer could not be read")
+  }
   // Nothing but HTTPS or this computer.
   expect((await failure(U.latest({ api: "http://example.com/x", files: "" }, ""))).message).toContain("must be HTTPS")
 })

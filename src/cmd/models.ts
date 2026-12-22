@@ -7,7 +7,7 @@ import { specJson, VIDEO_MODEL_REFUSAL, videoRunsAnywhere } from "../catalog/spe
 import { type Ctx, inputf, type Option } from "../cli/cli.ts"
 import { padLeft, padRight } from "../cli/table.ts"
 import { activateFirstInstall } from "../conf/conf.ts"
-import { installed as libraryInstalled } from "../library/installed.ts"
+import { catalogInstalls, type InstalledModel, installedModels } from "../library/installed.ts"
 import { GIB } from "../memory/estimate.ts"
 import { detailLines, PLANNING_MINIMUM_NOTE } from "../meta/labels.ts"
 import { features, MEASUREMENT_HARDWARE, modelJson, project, queryWithText, recommend, tier } from "../meta/meta.ts"
@@ -84,7 +84,6 @@ export const videoCatalogLine = (s: Spec): string =>
 /** Two decimals, as the catalog states sizes. */
 const fixed2 = (v: number) => v.toFixed(2)
 
-/** The models subcommands. */
 export const modelsCommand = (): Cmd => ({
   name: "models",
   summary: "Browse and install models",
@@ -321,20 +320,26 @@ const modelsRecommend = (): Cmd => ({
 
 const modelsList = (): Cmd => ({
   name: "list",
-  summary: "List installed models",
+  summary: "List installed and imported models, and where each came from",
   options: [KIND_OPTION],
   run: (c) => Effect.flatMap(kindArg(c), (kind) => listInstalled(kind)(c))
 })
 
+const installedLine = (m: InstalledModel): string => {
+  if (m.source === "catalog") return "catalog"
+  if (m.source === "file") return "model file"
+  return `imported from ${m.from}${m.complete ? "" : ", files missing"}`
+}
+
 const listInstalled = (kind: string) =>
   withEnv((c, e) =>
     Effect.gen(function* () {
-      const found = yield* libraryInstalled(e.root, e.catalog, KINDS, kind)
+      const found = yield* installedModels(e.root, e.catalog, storeOf(e), kind === "" ? KINDS : [kind])
       if (found.length === 0) {
         if (kind !== "") c.info`No installed ${kind.toUpperCase()} models found.`
         else c.info`No installed models found.`
       }
-      for (const f of found) c.info`${f}`
+      for (const m of found) c.info`${kind === "" ? `${m.kind}:${m.id}` : m.id} (${installedLine(m)})`
       return { models: found }
     })
   )
@@ -392,7 +397,7 @@ const modelsInstall = (): Cmd => ({
  */
 const activateInstalled = (c: Ctx, e: Env, ids: ReadonlyArray<string>) =>
   Effect.gen(function* () {
-    const present = yield* libraryInstalled(e.root, e.catalog, KINDS, "llm")
+    const present = yield* catalogInstalls(e.root, e.catalog, "llm")
     const isInstalled = (s: Spec) => present.includes(s.modelId)
     const id = ids.find((id) => {
       const s = e.catalog.byId(id)

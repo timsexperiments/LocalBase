@@ -9,7 +9,7 @@ export type Addr = Uint8Array
 
 const DEC_OCTET = /^(0|[1-9][0-9]{0,2})$/
 
-/** Dotted decimal IPv4, no leading zeros (netip.ParseAddr). */
+/** Dotted decimal IPv4, no leading zeros. */
 export const parseIPv4 = (s: string): Addr | undefined => {
   const parts = s.split(".")
   if (parts.length !== 4) return undefined
@@ -68,7 +68,7 @@ const parseIPv6 = (s: string): Addr | undefined => {
   return out
 }
 
-/** netip.ParseAddr: an IPv4 or IPv6 address; an IPv6 one may carry a %zone, which is dropped. */
+/** An IPv4 or IPv6 address; an IPv6 one may carry a %zone, which is dropped. */
 export const parseAddr = (s: string): Addr | undefined => {
   if (s.includes(":")) {
     const pct = s.indexOf("%")
@@ -78,7 +78,7 @@ export const parseAddr = (s: string): Addr | undefined => {
   return parseIPv4(s)
 }
 
-/** An IPv4-mapped IPv6 address as the IPv4 address it carries (netip.Addr.Unmap). */
+/** An IPv4-mapped IPv6 address as the IPv4 address it carries. */
 export const unmap = (a: Addr): Addr => {
   if (a.length === 16 && a.subarray(0, 10).every((b) => b === 0) && a[10] === 0xff && a[11] === 0xff) {
     return a.slice(12)
@@ -111,14 +111,14 @@ export const contains = (p: Prefix, a: Addr): boolean => {
   return true
 }
 
-/** net.IP.IsLoopback: 127.0.0.0/8, ::1, and either as IPv4-mapped. */
+/** 127.0.0.0/8, ::1, and either as IPv4-mapped. */
 export const isLoopback = (a: Addr): boolean => {
   const u = unmap(a)
   if (u.length === 4) return u[0] === 127
   return u.subarray(0, 15).every((b) => b === 0) && u[15] === 1
 }
 
-/** The form net.IP.String writes: dotted IPv4, or the shortest IPv6. */
+/** Dotted IPv4, or the shortest IPv6. */
 export const format = (a: Addr): string => {
   if (a.length === 4) return Array.from(a).join(".")
   const groups: Array<number> = []

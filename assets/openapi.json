@@ -665,7 +665,7 @@
                         "type": "object",
                         "properties": {
                           "id": {"type": "string"},
-                          "origins": {"type": ["array", "null"], "items": {"type": "string"}},
+                          "origins": {"type": "array", "items": {"type": "string"}},
                           "headerNames": {"type": "array", "items": {"type": "string"}}
                         },
                         "required": ["id", "origins", "headerNames"]
@@ -730,7 +730,7 @@
                       }
                     },
                     "skipped": {
-                      "type": ["array", "null"],
+                      "type": "array",
                       "items": {"type": "string"},
                       "description": "Custom definition files that failed to load."
                     },
@@ -1774,7 +1774,7 @@
     "/_localbase/models": {
       "get": {
         "operationId": "listCatalogModels",
-        "summary": "The catalog, with this device's state",
+        "summary": "The catalog, with this device's state, and the imported models",
         "tags": ["Model management"],
         "description": "Unknown filter values are dropped.",
         "x-localbase-permission": "models:read",
@@ -1875,9 +1875,33 @@
                       },
                       "required": ["memory"]
                     },
-                    "data": {"type": "array", "items": {"$ref": "#/components/schemas/CatalogModel"}}
+                    "data": {"type": "array", "items": {"$ref": "#/components/schemas/CatalogModel"}},
+                    "imported": {
+                      "type": "array",
+                      "description": "Every imported model. The filters don't apply to these.",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {"type": "string"},
+                          "name": {"type": "string"},
+                          "kind": {"type": "string", "enum": ["llm", "stt", "tts", "image", "video"]},
+                          "tasks": {"type": "array", "items": {"type": "string"}},
+                          "installed": {"type": "boolean", "description": "Whether all the files are here."},
+                          "source": {
+                            "type": "object",
+                            "properties": {
+                              "kind": {"type": "string", "description": "`huggingface`, `url` or `local`."},
+                              "repo": {"type": "string", "description": "Hugging Face only."},
+                              "revision": {"type": "string", "description": "Hugging Face only."}
+                            },
+                            "required": ["kind"]
+                          }
+                        },
+                        "required": ["id", "name", "kind", "tasks", "installed", "source"]
+                      }
+                    }
                   },
-                  "required": ["object", "host", "data"]
+                  "required": ["object", "host", "data", "imported"]
                 }
               }
             }
@@ -4132,7 +4156,7 @@
           "variantId": {"type": "string"},
           "rating": {"type": "string"},
           "reasons": {
-            "type": ["array", "null"],
+            "type": "array",
             "items": {
               "type": "object",
               "properties": {"code": {"type": "string"}, "message": {"type": "string"}},
@@ -4140,7 +4164,7 @@
             }
           },
           "warnings": {
-            "type": ["array", "null"],
+            "type": "array",
             "items": {
               "type": "object",
               "properties": {"code": {"type": "string"}, "message": {"type": "string"}},
@@ -5527,7 +5551,7 @@
           "task": {"type": "string"},
           "license": {"type": "string"},
           "warnings": {
-            "type": ["array", "null"],
+            "type": "array",
             "items": {
               "type": "object",
               "properties": {"code": {"type": "string"}, "text": {"type": "string"}},
@@ -5535,7 +5559,7 @@
             }
           },
           "files": {
-            "type": ["array", "null"],
+            "type": "array",
             "items": {
               "type": "object",
               "properties": {
@@ -5841,7 +5865,7 @@
             "required": ["value", "source"]
           },
           "artifacts": {
-            "type": ["array", "null"],
+            "type": "array",
             "items": {
               "type": "object",
               "properties": {

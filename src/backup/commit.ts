@@ -75,8 +75,8 @@ const sameMap = <A>(a: ReadonlyMap<string, A>, b: ReadonlyMap<string, A>, eq: (x
 const sameJSON = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b)
 
 /**
- * changedFrom says in words what differs. A difference of any kind means the report someone answered no
- * longer holds, so this says what kind, and leaves the detail to the report they'll see next.
+ * Says in words what differs. A difference of any kind means the report someone answered no longer holds, so
+ * this says what kind, and leaves the detail to the report they'll see next.
  */
 export const changedFrom = (f: LiveFacts, now: LiveFacts): Array<string> => {
   const changed: Array<string> = []
@@ -88,8 +88,8 @@ export const changedFrom = (f: LiveFacts, now: LiveFacts): Array<string> => {
 }
 
 /**
- * readRootFacts reads the root being replaced, for a report. A database that's only busy says so, and a
- * failure of any other kind comes back as it is, for the caller: such a root has nothing to hold it to.
+ * Reads the root being replaced, for a report. A database that's only busy says so, and a failure of any
+ * other kind comes back as it is, for the caller: such a root has nothing to hold it to.
  */
 export const readRootFacts = (dbPath: string, rootDir: string, o: Options) =>
   retryBusy(
@@ -105,20 +105,20 @@ const CANT_READ_NOW =
   "This root's database can't be read now, so what the report said can't be checked. Nothing was changed: %v"
 
 /**
- * holdRoot takes the root's database for this process and compares it with what the report said. A
- * transaction can't span the move, which is a rename of a separate file, so the lock is what does: from the
- * comparison until the database has moved, a command already past root.open can't write. Its write waits,
- * and then fails, because SQLite sees the file has moved, so nothing is lost without anyone being told.
- * Commands that start now are stopped earlier, by the journal. The caller has written that, and calls
- * release once the database has moved.
+ * Takes the root's database for this process and compares it with what the report said. A transaction can't
+ * span the move, which is a rename of a separate file, so the lock is what does: from the comparison until
+ * the database has moved, a command already past root.open can't write. Its write waits, and then fails,
+ * because SQLite sees the file has moved, so nothing is lost without anyone being told. Commands that start
+ * now are stopped earlier, by the journal. The caller has written that, and calls release once the database
+ * has moved.
  *
- * It runs in both journal modes. locking_mode=EXCLUSIVE keeps the file as it is, for a clean root that
- * stops here. journal_mode=DELETE then takes it out of write-ahead logging for the move, and does nothing to
- * a file already out of it: without that, a process that had opened the file but not read it would wait out
- * the lock and then write a -wal beside the restored database.
+ * It runs in both journal modes. locking_mode=EXCLUSIVE keeps the file as it is, for a clean root that stops
+ * here. journal_mode=DELETE then takes it out of write-ahead logging for the move, and does nothing to a file
+ * already out of it: without that, a process that had opened the file but not read it would wait out the lock
+ * and then write a -wal beside the restored database.
  *
- * With nothing to compare, as on a new root, or one that couldn't be read for the report, there's nothing
- * to hold, and that file is never opened for writing.
+ * With nothing to compare, as on a new root, or one that couldn't be read for the report, there's nothing to
+ * hold, and that file is never opened for writing.
  */
 export const holdRoot = (
   live: LiveFacts | undefined,

@@ -6,15 +6,16 @@
  * profile by id; header values never leave this file except as request headers to the profile's
  * origins. Also the redaction every message about a download goes through.
  */
-import { Data, Effect } from "effect"
+import { Data, Effect, Schema, Result } from "effect"
 import * as fs from "node:fs"
 import { dirname, join } from "node:path"
 import { hfEndpoint } from "../hub/settings.ts"
-import * as J from "../models/json.ts"
 import { parse as goParse, toStringWithoutUser } from "../obs/url.ts"
 import { isNotExist, readOwnedRegular, UnsafeFileError, writePrivateChecked } from "../safefile/safefile.ts"
 import { quoted } from "../termsafe/termsafe.ts"
 import { compareBytes } from "../shared/order.ts"
+import { text, texts, orEmpty, jsonReader } from "../shared/schema.ts"
+import { marshalIndent } from "../shared/json.ts"
 
 /** A message about a profile, a source or a download. */
 export class AcquireError extends Data.TaggedError("AcquireError")<{
@@ -25,13 +26,14 @@ export class AcquireError extends Data.TaggedError("AcquireError")<{
 const fail = (message: string) => new AcquireError({ message })
 
 /** A named set of request headers scoped to origins. */
-export interface Profile {
-  readonly id: string
+const ProfileSchema = Schema.Struct({
+  id: text,
   /** exact scheme://host[:port] */
-  readonly origins: ReadonlyArray<string>
+  origins: texts,
   /** name -> secret value */
-  readonly headers: Readonly<Record<string, string>>
-}
+  headers: orEmpty(Schema.Record(Schema.String, Schema.String), {})
+})
+export type Profile = typeof ProfileSchema.Type
 
 /** A profile without its secret values. */
 export interface PublicProfile {
@@ -40,7 +42,6 @@ export interface PublicProfile {
   readonly headerNames: ReadonlyArray<string>
 }
 
-/** Strips the values. */
 export const publicProfile = (p: Profile): PublicProfile => ({
   id: p.id,
   origins: p.origins,
@@ -66,7 +67,7 @@ const RESERVED = new Set([
 
 const TOKEN_RE = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/
 
-/** http.CanonicalHeaderKey: each word capitalized; a name that isn't a token is returned as it is. */
+/** A header name with each word capitalized; one that isn't a token is returned as it is. */
 export const canonicalHeaderKey = (name: string): string => {
   if (!TOKEN_RE.test(name)) return name
   let upper = true
@@ -163,13 +164,12 @@ export const check = (p: Profile, endpoint: string): { readonly profile: Profile
 }
 
 /** Checks a profile, with HF_ENDPOINT as the environment says now: the profile, its origins normalized. */
-export const validate = Effect.fn("acquire.validateProfile")(function* (p: Profile) {
+export const validate = Effect.fnUntraced(function* (p: Profile) {
   const c = check(p, yield* hfEndpointOrigin)
   if ("why" in c) return yield* fail(c.why)
   return c.profile
 })
 
-/** Whether the profile may be sent to origin. */
 export const allows = (p: Profile, o: string): boolean => p.origins.includes(o)
 
 /** Whether the profile gives a header a value, whatever case it writes the name in. */
@@ -180,19 +180,7 @@ export const profilesPath = (rootDir: string): string => join(rootDir, "credenti
 
 // ---- the file
 
-const profileCodec: J.Codec<Profile> = J.struct<Profile>("Profile", "acquire.Profile", {
-  id: J.field(J.string),
-  origins: J.field(J.slice(J.string)),
-  headers: J.field(J.stringMap(J.string))
-})
-
-interface ProfileFile {
-  profiles: ReadonlyArray<Profile>
-}
-
-const fileCodec: J.Codec<ProfileFile> = J.struct<ProfileFile>("Profiles", "acquire.Profiles", {
-  profiles: J.field(J.slice(profileCodec))
-})
+const readFile = jsonReader(Schema.Struct({ profiles: orEmpty(Schema.Array(ProfileSchema), []) }))
 
 /** A profile kept out of use, and why, in validate's words, which quote what they show. */
 interface InvalidProfile {
@@ -209,7 +197,6 @@ export class Profiles {
 
   constructor(readonly profiles: Array<Profile> = []) {}
 
-  /** A profile, or undefined. */
   get(id: string): Profile | undefined {
     return this.profiles.find((p) => p.id === id)
   }
@@ -220,7 +207,6 @@ export class Profiles {
     return p === undefined ? undefined : fail(`download profile ${quoted(shown(p.id, 64))} is not valid: ${p.why}`)
   }
 
-  /** Every profile kept out of use, as {@link invalidError} says them. */
   problems(): Array<AcquireError> {
     return this.invalid.flatMap((p) => this.invalidError(p.id) ?? [])
   }
@@ -236,16 +222,16 @@ export class Profiles {
  * Reads the file as written, for the commands that change it, so a profile that fails its checks
  * can still be replaced or removed. A missing file is empty.
  */
-export const readProfiles = Effect.fn("acquire.readProfiles")(function* (rootDir: string) {
+export const readProfiles = Effect.fnUntraced(function* (rootDir: string) {
   const read = yield* Effect.result(readOwnedRegular(profilesPath(rootDir)))
   if (read._tag === "Failure") {
     if (isNotExist(read.failure)) return new Profiles()
     if (read.failure instanceof UnsafeFileError) return yield* read.failure
     return yield* fail("unable to read the auth profiles")
   }
-  const { value, err } = J.unmarshal(read.success, fileCodec)
-  if (err !== undefined) return yield* fail("the auth profile file is not valid JSON")
-  return new Profiles([...value.profiles])
+  const file = readFile(read.success)
+  if (Result.isFailure(file)) return yield* fail("the auth profile file is not valid JSON")
+  return new Profiles([...file.success.profiles])
 })
 
 /**
@@ -254,7 +240,7 @@ export const readProfiles = Effect.fn("acquire.readProfiles")(function* (rootDir
  * rest of that profile still works. Any other profile that fails is kept out of use, and naming it
  * is an error: see {@link Profiles.invalidError}. A missing file is empty.
  */
-export const loadProfiles = Effect.fn("acquire.loadProfiles")(function* (rootDir: string) {
+export const loadProfiles = Effect.fnUntraced(function* (rootDir: string) {
   const raw = yield* readProfiles(rootDir)
   const endpoint = yield* hfEndpointOrigin
   const out = new Profiles()
@@ -283,7 +269,7 @@ export const loadProfiles = Effect.fn("acquire.loadProfiles")(function* (rootDir
   return out
 })
 
-const saveProfiles = Effect.fn("acquire.saveProfiles")(function* (rootDir: string, ps: Profiles) {
+const saveProfiles = Effect.fnUntraced(function* (rootDir: string, ps: Profiles) {
   const dir = dirname(profilesPath(rootDir))
   yield* Effect.try({
     try: () => {
@@ -292,11 +278,11 @@ const saveProfiles = Effect.fn("acquire.saveProfiles")(function* (rootDir: strin
     },
     catch: (e) => new AcquireError({ message: e instanceof Error ? e.message : String(e), cause: e })
   })
-  yield* writePrivateChecked(profilesPath(rootDir), J.marshalIndent({ profiles: ps.profiles }, fileCodec))
+  yield* writePrivateChecked(profilesPath(rootDir), marshalIndent({ profiles: ps.profiles }))
 })
 
 /** Adds or replaces a profile. */
-export const saveProfile = Effect.fn("acquire.saveProfile")(function* (rootDir: string, p: Profile) {
+export const saveProfile = Effect.fnUntraced(function* (rootDir: string, p: Profile) {
   const mine = yield* validate(p)
   const ps = yield* readProfiles(rootDir)
   const i = ps.profiles.findIndex((x) => x.id === mine.id)
@@ -306,7 +292,7 @@ export const saveProfile = Effect.fn("acquire.saveProfile")(function* (rootDir: 
 })
 
 /** Deletes a profile; false when it did not exist. */
-export const removeProfile = Effect.fn("acquire.removeProfile")(function* (rootDir: string, id: string) {
+export const removeProfile = Effect.fnUntraced(function* (rootDir: string, id: string) {
   const ps = yield* readProfiles(rootDir)
   const i = ps.profiles.findIndex((p) => p.id === id)
   if (i < 0) return false
@@ -319,7 +305,7 @@ export const removeProfile = Effect.fn("acquire.removeProfile")(function* (rootD
  * The origins the huggingface profile adds for the token, after its checks. What it names and can't
  * is logged as a warning (event acquire.profile-origin-ignored).
  */
-export const hfTokenOrigins = Effect.fn("acquire.hfTokenOrigins")(function* (rootDir: string) {
+export const hfTokenOrigins = Effect.fnUntraced(function* (rootDir: string) {
   if (rootDir === "") return []
   const loaded = yield* Effect.result(loadProfiles(rootDir))
   if (loaded._tag === "Failure") return []
@@ -332,7 +318,7 @@ export const hfTokenOrigins = Effect.fn("acquire.hfTokenOrigins")(function* (roo
 
 // ---- redaction
 
-/** url.QueryEscape. */
+/** Escapes a query value, a space as +. */
 const queryEscape = (s: string): string => {
   let out = ""
   for (const b of new TextEncoder().encode(s)) {
@@ -344,7 +330,7 @@ const queryEscape = (s: string): string => {
   return out
 }
 
-/** url.QueryUnescape, or undefined for a bad escape. */
+/** A query value unescaped, or undefined for a bad escape. */
 const queryUnescape = (s: string): string | undefined => {
   if (/%(?![0-9A-Fa-f]{2})/.test(s)) return undefined
   const bytes: Array<number> = []
@@ -396,7 +382,6 @@ export class Redactor {
     this.secrets.sort((a, b) => b.length - a.length)
   }
 
-  /** s with every secret replaced. */
   text(s: string): string {
     let out = s
     for (const v of this.secrets) out = out.replaceAll(v, "[REDACTED]")

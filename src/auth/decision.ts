@@ -39,7 +39,7 @@ interface StoredIdentity {
 }
 
 /**
- * ResolvePolicy in one pass. readOnly runs it as plain reads, outside any transaction, and stops with
+ * Evaluates the policy in one pass. readOnly runs it as plain reads, outside any transaction, and stops with
  * PolicyWritesError at anything it would have to write; otherwise it runs in a writing transaction.
  */
 export const evaluatePolicy = (db: Db, id: Identity, claim: boolean, readOnly: boolean) => {
@@ -159,7 +159,7 @@ export const evaluatePolicy = (db: Db, id: Identity, claim: boolean, readOnly: b
     const d: Decision = { matchedRoles, permissions: canonical(perms) }
     return d
   })
-  return readOnly ? body : transaction(sql, "auth.evaluatePolicy", body)
+  return readOnly ? body : transaction(sql, body)
 }
 
 /**
@@ -169,7 +169,7 @@ export const evaluatePolicy = (db: Db, id: Identity, claim: boolean, readOnly: b
  * It runs on every request from a signed-in person, and nearly always only reads, so it looks first
  * without the write lock. Only a sign-in that has something to claim goes round again with it.
  */
-export const resolvePolicy = Effect.fn("auth.resolvePolicy")(function* (db: Db, id: Identity, claim: boolean) {
+export const resolvePolicy = Effect.fnUntraced(function* (db: Db, id: Identity, claim: boolean) {
   return yield* evaluatePolicy(db, id, claim, true).pipe(
     Effect.catchTag("PolicyWritesError", () => evaluatePolicy(db, id, claim, false))
   )

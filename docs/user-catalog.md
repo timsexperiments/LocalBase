@@ -104,7 +104,7 @@ With `--json`, a dry run's `data.status` says what is still needed:
 - **A private download** needs headers. Save them with `local-base auth-profiles add` and name them with `--auth-profile`. Don't put a password in a link.
 - **An interrupted import** picks up where it stopped if the source allows it.
 
-An import isn't a catalog entry, so name it yourself in requests. `local-base models inspect <id>` shows what was found in its files, and `local-base models delete <id>` removes it with its files.
+An import isn't a catalog entry, so name it yourself in requests. `local-base models list` shows it with where it came from. `local-base models inspect <id>` shows what was found in its files, and `local-base models delete <id>` removes it with its files.
 
 ### Choose a backend
 

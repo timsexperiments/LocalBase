@@ -4,9 +4,8 @@
  * What a local session or local sign-in owns among the browser paths: redeeming a one-time link, signing
  * out, the session probe and /app/api for a local session, and the local sessions API.
  */
-import { Effect } from "effect"
+import { Effect, Schema } from "effect"
 import { authenticated, can, PERMISSIONS, type Principal } from "../../auth/auth.ts"
-import { decodeFields } from "../../auth/decode.ts"
 import {
   clearLocalSessionCookie,
   consumeLocalLink,
@@ -35,6 +34,8 @@ import { utf8Text } from "../httpx/encode.ts"
 import { setAuth } from "../httpx/recorder.ts"
 import type { Access } from "./browser.ts"
 import { isRunEvents, pathOf } from "./paths.ts"
+import { bodyReader } from "../httpx/json.ts"
+import { text } from "../../shared/schema.ts"
 
 /** Local sign-in's browser pages. The UI provides them; the status is already chosen here. */
 export interface LoginPages {
@@ -70,6 +71,8 @@ export class LocalLimit {
     this.count++
   }
 }
+
+const readRevocation = bodyReader(Schema.Struct({ action: text, id: text }), "ignore")
 
 /** JSON with its keys sorted. */
 export const mapResponse = (
@@ -243,16 +246,9 @@ export const localSessionsAPI = (a: Access, r: AuthRequest): Effect.Effect<Respo
         if (!can(p, "sessions:revoke")) return answer(yield* ApiError.forbiddenHere)
         const body = yield* readBody(r, 1024)
         if (body === undefined || body.length > 1024) return answer(badPayload())
-        let fields: Record<string, unknown>
-        try {
-          // Fields other than action and id are ignored.
-          fields = decodeFields(JSON.parse(utf8Text(body)), { action: "string", id: "string" }, true)
-        } catch {
-          // Only JSON.parse's SyntaxError and decodeFields' DecodeError are thrown here.
-          return answer(badPayload())
-        }
-        const action = typeof fields["action"] === "string" ? fields["action"] : ""
-        const id = typeof fields["id"] === "string" ? fields["id"] : ""
+        const asked = readRevocation(utf8Text(body))
+        if (asked === undefined) return answer(badPayload())
+        const { action, id } = asked
         let revoked: Effect.Effect<number, { readonly message: string }>
         if (action === "revoke-all" && id === "") revoked = revokeAllLocal(a.opts.store.sql)
         else if (action === "revoke" && id !== "") {

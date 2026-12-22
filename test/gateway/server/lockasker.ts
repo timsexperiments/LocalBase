@@ -3,7 +3,7 @@
 /** The other process of database_lock.test.ts: for each line on stdin, asks for what a restore asks for. */
 import { Database } from "bun:sqlite"
 
-/** askForTheLock: an exclusive lock on the database, or why not. */
+/** An exclusive lock on the database, or why not. */
 export const askForTheLock = (path: string): string => {
   let db: Database | undefined
   try {

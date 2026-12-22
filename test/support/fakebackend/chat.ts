@@ -32,7 +32,18 @@ interface Message {
   readonly content?: unknown
 }
 
-const stream = (request: Request, model: string, mode: string, content: string, pauseMs: number) => {
+/** The counts a real llama-server puts in the last chunk of every stream, and in every answer. */
+const TIMINGS = { cache_n: 1, prompt_n: 2, prompt_ms: 4, predicted_n: 5, predicted_ms: 20 }
+const USAGE = { prompt_tokens: 3, completion_tokens: 5, total_tokens: 8 }
+
+const stream = (
+  request: Request,
+  model: string,
+  mode: string,
+  content: string,
+  pauseMs: number,
+  includeUsage: boolean
+) => {
   let left = false
   const leave = () => {
     if (left) return
@@ -64,7 +75,9 @@ const stream = (request: Request, model: string, mode: string, content: string, 
       if (left) return
       if (mode !== "fake:truncated") {
         const choices = [{ index: 0, delta: {}, finish_reason: "stop" }]
-        send(JSON.stringify({ id: "c", object: "chat.completion.chunk", created: 1, model, choices }))
+        const last = { id: "c", object: "chat.completion.chunk", created: 1, model }
+        send(JSON.stringify({ ...last, choices, timings: TIMINGS }))
+        if (includeUsage) send(JSON.stringify({ ...last, choices: [], usage: USAGE }))
         send("[DONE]")
       }
       controller.close()
@@ -99,7 +112,11 @@ export const chat =
     if (mode.startsWith("fake:reply ")) content = mode.slice("fake:reply ".length)
     if (mode.startsWith("fake:slow ")) [content, pauseMs] = [numbered(count(mode.slice("fake:slow ".length))), 50]
     if (mode.startsWith("fake:burst ")) [content, pauseMs] = [numbered(count(mode.slice("fake:burst ".length))), 0]
-    if (req["stream"] === true) return stream(request, model, mode, content, pauseMs)
+    if (req["stream"] === true) {
+      const options = req["stream_options"]
+      const includeUsage = typeof options === "object" && options !== null && "include_usage" in options
+      return stream(request, model, mode, content, pauseMs, includeUsage && options.include_usage === true)
+    }
     const message = {
       role: "assistant",
       content,
@@ -111,7 +128,8 @@ export const chat =
       created: 1,
       model,
       choices: [{ index: 0, finish_reason: "stop", message }],
-      usage: { prompt_tokens: 3, completion_tokens: 5, total_tokens: 8 }
+      usage: USAGE,
+      timings: TIMINGS
     })
   }
 

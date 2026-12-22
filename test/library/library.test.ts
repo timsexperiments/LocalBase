@@ -9,7 +9,7 @@ import { progress } from "../../src/acquire/plan.ts"
 import { loadRoot } from "../../src/catalog/feed.ts"
 import type { Artifact } from "../../src/catalog/spec.ts"
 import { chatCandidates, installedBytes } from "../../src/library/chatCandidates.ts"
-import { installed, looseModelFile } from "../../src/library/installed.ts"
+import { installedModels, looseModelFile } from "../../src/library/installed.ts"
 import { marshalModel, model, variant, artifact, decodeModel } from "../../src/models/model.ts"
 import { NotInstalledError } from "../../src/runtime/errors.ts"
 import { emptyConfig } from "../../src/store/config.ts"
@@ -18,7 +18,7 @@ import { GIB } from "../../src/memory/estimate.ts"
 import type { HostProvider } from "../../src/memory/host.ts"
 import { Service, serviceDeps } from "../../src/runtime/service.ts"
 import { isDecision, isEmbedding } from "../../src/catalog/spec.ts"
-import { logs, newTestLibrary, run, serve, setEnv, sleep, tempDir } from "./helpers.ts"
+import { addImport, logs, newTestLibrary, run, serve, setEnv, sleep, tempDir } from "./helpers.ts"
 
 const art = (filename: string, expectedSizeBytes = 0): Artifact => ({
   sourcePath: "",
@@ -61,7 +61,7 @@ describe("installed", () => {
     for (const n of fs.readdirSync(dir)) expect(looseModelFile(dir, n), n).toBe(want.has(n))
   })
 
-  test("complete installs and loose files, by kind", async () => {
+  test("complete installs, imports and loose files, by kind", async () => {
     const l = await newTestLibrary()
     const s = l.catalog.all().find((x) => x.kind === "stt")
     if (s === undefined) throw new Error("no stt model")
@@ -73,10 +73,22 @@ describe("installed", () => {
       fs.closeSync(fd)
     }
     fs.writeFileSync(join(dir, "mine.bin"), "x")
-    const kinds = ["llm", "stt"]
-    expect(await run(installed(l.root, l.catalog, kinds, "stt"))).toEqual([s.modelId, "mine.bin"].sort())
-    expect(await run(installed(l.root, l.catalog, kinds, ""))).toEqual([`stt:${s.modelId}`, "stt:mine.bin"].sort())
-    expect(await run(installed(l.root, l.catalog, kinds, "llm"))).toEqual([])
+    await addImport(l, "hub", "embeddings", { kind: "huggingface", repo: "org/repo", revision: "abc" }, true)
+    await addImport(l, "link", "chat", { kind: "url", url: "https://example.com/m.gguf?token=secret" }, false)
+    await addImport(l, "local", "decision", { kind: "local", path: "/models/m.gguf" }, false)
+    const list = (...kinds: Array<string>) => run(installedModels(l.root, l.catalog, l.store, kinds))
+    const stt = [
+      { id: s.modelId, kind: "stt", source: "catalog", complete: true },
+      { id: "mine.bin", kind: "stt", source: "file", complete: true }
+    ].sort((a, b) => (a.id < b.id ? -1 : 1))
+    const imports = [
+      { id: "hub", kind: "llm", source: "import", from: "hf:org/repo@abc", complete: true },
+      { id: "link", kind: "llm", source: "import", from: "https://example.com/m.gguf?token=REDACTED", complete: false },
+      { id: "local", kind: "llm", source: "import", from: "/models/m.gguf", complete: false }
+    ]
+    expect(await list("stt")).toEqual(stt as never)
+    expect(await list("stt", "llm")).toEqual([...imports, ...stt] as never)
+    expect(await list("tts")).toEqual([])
   })
 })
 
@@ -232,9 +244,9 @@ describe("the gate", () => {
     logs.length = 0
     await run(
       Effect.gen(function* () {
-        const note = yield* l.logNote("the-model")
-        note(progress({ phase: "download", file: "m.gguf", done: 5 }))
-        note(progress({ phase: "download", file: "m.gguf", note: "It was fetched again." }))
+        const note = l.logNote("the-model")
+        yield* note(progress({ phase: "download", file: "m.gguf", done: 5 }))
+        yield* note(progress({ phase: "download", file: "m.gguf", note: "It was fetched again." }))
       })
     )
     const notes = logs.filter((x) => x.annotations["event"] === "models.download-note")

@@ -9,12 +9,12 @@
  * "engine:<name>" for any backend of that engine. Backends no rule names are never chosen
  * automatically, only by hand.
  */
-import * as J from "../models/json.ts"
 import type { Inspection } from "../models/inspect.ts"
 import { variantById, type Model, type Variant } from "../models/model.ts"
 import { automatic, type Registry } from "./definition.ts"
-import { assess, findingCodec, plausible, ratingRank, type Finding } from "./detect.ts"
+import { assess, findingValue, plausible, ratingRank, type Finding } from "./detect.ts"
 import { installOf, lookup, MISSING, type Host } from "./host.ts"
+import { omitEmpty } from "../shared/json.ts"
 
 /** Variant id -> its file inspection. */
 export type Inspections = ReadonlyMap<string, Inspection>
@@ -52,16 +52,8 @@ export interface Recommendation {
   readonly options: ReadonlyArray<Finding>
 }
 
-/** A Recommendation as JSON. */
-export const recommendationCodec: J.Codec<Recommendation> = J.struct<Recommendation>(
-  "Recommendation",
-  "backends.Recommendation",
-  {
-    backendId: J.field(J.string),
-    variantId: J.field(J.string),
-    options: J.field(J.slice(findingCodec))
-  }
-)
+/** A Recommendation as a JSON value. */
+export const recommendationValue = (r: Recommendation) => ({ ...r, options: r.options.map(findingValue) })
 
 const better = (a: Finding, b: Finding): boolean => {
   const ra = ratingRank(a.rating)
@@ -130,7 +122,6 @@ export const recommend = (r: Registry, m: Model, h: Host, inspections?: Inspecti
 
 // ---- selection ----------------------------------------------------------------------------------
 
-/** Modes of a selection. */
 export const MODE_AUTO = "auto"
 export const MODE_MANUAL = "manual"
 
@@ -144,23 +135,13 @@ export interface Choice {
   readonly variantId: string
 }
 
-/** A Choice as JSON. */
-export const choiceCodec: J.Codec<Choice> = J.struct<Choice>("Choice", "backends.Choice", {
-  mode: J.field(J.string),
-  backendId: J.field(J.string),
-  variantId: J.field(J.string, true)
-})
-
 /** What runs a model on this device right now. */
 export interface Selection {
   readonly mode: string
   /** empty: no backend selected */
   readonly backendId: string
   readonly variantId: string
-  /**
-   * A manual choice names a backend that is no longer registered. Nothing is substituted; the person
-   * picks a replacement.
-   */
+  /** A manual choice names a backend that isn't registered. Nothing is substituted; the person picks a replacement. */
   readonly unavailable: boolean
   /** Rates the selected backend and variant (undefined when none). */
   readonly finding: Finding | undefined
@@ -174,17 +155,17 @@ export interface Selection {
   readonly recommendation: Recommendation
 }
 
-/** A Selection as JSON. */
-export const selectionCodec: J.Codec<Selection> = J.struct<Selection>("Selection", "backends.Selection", {
-  mode: J.field(J.string),
-  backendId: J.field(J.string),
-  variantId: J.field(J.string),
-  unavailable: J.field(J.bool),
-  finding: J.field(J.ptr(findingCodec)),
-  needsDownload: J.field(J.slice(J.string), true),
-  downloadBytes: J.field(J.int("int64"), true),
-  recommendation: J.field(recommendationCodec)
-})
+/** A Selection as a JSON value. */
+export const selectionValue = (s: Selection) =>
+  omitEmpty(
+    {
+      ...s,
+      finding: s.finding === undefined ? null : findingValue(s.finding),
+      recommendation: recommendationValue(s.recommendation)
+    },
+    "needsDownload",
+    "downloadBytes"
+  )
 
 /** Combines the stored choice with fresh detection. */
 export const resolve = (
@@ -201,7 +182,7 @@ export const resolve = (
     variantId: "",
     unavailable: false,
     finding: undefined,
-    needsDownload: J.NIL,
+    needsDownload: [],
     downloadBytes: 0,
     recommendation
   }
@@ -221,7 +202,7 @@ export const resolve = (
   if (v === undefined) return s
   const inspection = inspections?.get(v.id)
   const rated = inspection?.variant ?? v
-  const missing = inspection?.missing ?? J.NIL
+  const missing = inspection?.missing ?? []
   s = { ...s, finding: assess(m, rated, d, h, missing) }
   if (missing.length > 0) {
     let bytes = 0

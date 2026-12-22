@@ -113,7 +113,7 @@ describe("connect", () => {
       fixed.push(c.presetNote, ...allText(c))
     for (const l of UNUSABLE) fixed.push(l.name, l.why)
     const text = fixed.join("\n").toLowerCase()
-    // Every catalog entry, built in and former (catalog.LoadWithFormer).
+    // Every catalog entry, built in and former.
     const entries = readdirSync(join(REPO, "assets/catalog"), { recursive: true, encoding: "utf8" })
       .filter((f) => f.endsWith(".json"))
       .map((f) => JSON.parse(readFileSync(join(REPO, "assets/catalog", f), "utf8")) as Record<string, unknown>)

@@ -12,6 +12,9 @@ import * as CatalogSpec from "../catalog/spec.ts"
 import type { Spec } from "../catalog/spec.ts"
 import { readGeometrySync } from "../gguf/gguf.ts"
 import { installedBytes as libraryInstalledBytes } from "../library/chatCandidates.ts"
+import { type Entry, hasFiles, inspectEntry } from "../library/library.ts"
+import { complete } from "../models/inspect.ts"
+import { hasTask, modelSource, totalBytes } from "../models/model.ts"
 import { fitFor, modelFit } from "../runtime/fit.ts"
 import type { ObservedPeak } from "../store/records.ts"
 import type { Data, UI } from "./core.ts"
@@ -23,7 +26,7 @@ import { compareBytes } from "../shared/order.ts"
 
 export const GIB = F.GIB
 
-/** task: what a model does, for people, and whether it chats. */
+/** What a model does, for people, and whether it chats. */
 export const task = (s: Spec): readonly [string, boolean] => {
   switch (s.kind) {
     case "llm":
@@ -40,21 +43,25 @@ export const task = (s: Spec): readonly [string, boolean] => {
   return ["Video", false]
 }
 
-/** installedBytes: what of s is on disk in its models directory (0 until all of it is). */
+/** What of s is on disk in its models directory (0 until all of it is). */
 export const installedBytes = (u: UI, s: Spec): number => libraryInstalledBytes(join(u.rootDir, "models", s.kind), s)
 
-/** hasChatModel reports whether any chat model is fully installed. */
-export const hasChatModel = (u: UI): boolean => {
+const importsOf = (u: UI) => u.d.library?.imported() ?? Effect.succeed<ReadonlyArray<Entry>>([])
+
+/** Whether any chat model has all its files. */
+export const hasChatModel = Effect.fnUntraced(function* (u: UI) {
   const cat = u.d.catalog
   if (cat === undefined) return true
-  return cat.all().some((s) => task(s)[0] === "Chat" && installedBytes(u, s) > 0)
-}
+  if (cat.all().some((s) => task(s)[0] === "Chat" && installedBytes(u, s) > 0)) return true
+  const imports = yield* Effect.orElseSucceed(importsOf(u), () => [])
+  return imports.some((e) => hasTask(e.model, "chat") && hasFiles(e))
+})
 
 /** The machine's memory in whole GiB, rounded. */
 export const memoryGB = (u: UI): number =>
   u.d.memory === undefined ? 0 : Math.trunc(u.d.memory.topology().systemCapacity / GIB + 0.5)
 
-/** freeDisk: bytes free for an unprivileged user under dir, or -1. */
+/** Bytes free for an unprivileged user under dir, or -1. */
 export const freeDisk = (dir: string): number => {
   try {
     const st = statfsSync(dir === "" ? "." : dir)
@@ -66,7 +73,6 @@ export const freeDisk = (dir: string): number => {
 
 const emptyConfig = { selected: {} as Record<string, Array<string>>, active: {} as Record<string, string> }
 
-/** One model in the library. */
 export interface Row {
   readonly ID: string
   readonly Name: string
@@ -82,11 +88,55 @@ export interface Row {
   readonly Loaded: boolean
   readonly Busy: boolean
   readonly Trust: string
+  /** Where an import came from; "" for a catalog model. */
+  readonly From: string
+  readonly FilesMissing: boolean
+}
+
+const IMPORT_TASKS: Readonly<Record<string, string>> = {
+  chat: "Chat",
+  embeddings: "Embeddings",
+  decision: "Decisions",
+  image: "Images",
+  video: "Video",
+  speech: "Speech",
+  transcription: "Transcription"
+}
+
+/** Where an import came from, without the link or the path: not everyone who can see the page may. */
+const importedFrom = (e: Entry): string => {
+  const s = modelSource(e.model)
+  if (s.kind === "huggingface") return `Hugging Face ${s.repo}`
+  return s.kind === "url" ? "a link" : "a file"
+}
+
+const importRow = (e: Entry, running: { readonly modelId: string; readonly active: number }): Row => {
+  const name = e.model.name === "" ? e.model.id : e.model.name
+  const loaded = running.modelId === e.model.id
+  const bytes = [...inspectEntry(e).values()].filter(complete).map((i) => totalBytes(i.variant).total)
+  return {
+    ID: e.model.id,
+    Name: name,
+    Initial: F.initial(name),
+    Task: IMPORT_TASKS[e.model.tasks[0] ?? ""] ?? "",
+    Provider: importedFrom(e),
+    IsChat: hasTask(e.model, "chat"),
+    DiskBytes: bytes.reduce((n, b) => n + b, 0),
+    Trust: "",
+    Enabled: true,
+    Default: false,
+    Loaded: loaded,
+    Busy: loaded && running.active > 0,
+    MemoryGB: 0,
+    MemorySource: "",
+    From: importedFrom(e),
+    FilesMissing: bytes.length === 0
+  }
 }
 
 const byName = (a: string, b: string): number => compareBytes(a.toLowerCase(), b.toLowerCase())
 
-const rows = Effect.fn("web.rows")(function* (u: UI) {
+const rows = Effect.fnUntraced(function* (u: UI) {
   let missing = false
   const cfg = u.d.llm?.config() ?? emptyConfig
   const running = u.d.llm?.running() ?? { modelId: "", plan: undefined, active: 0 }
@@ -110,7 +160,9 @@ const rows = Effect.fn("web.rows")(function* (u: UI) {
       Loaded: loaded,
       Busy: loaded && running.active > 0,
       MemoryGB: 0,
-      MemorySource: ""
+      MemorySource: "",
+      From: "",
+      FilesMissing: false
     }
     const f = yield* Effect.result(modelFit(u.d.store, u.d.catalog, s, join(u.rootDir, "models", s.kind), memoryGB(u)))
     if (Result.isFailure(f)) missing = true
@@ -120,6 +172,8 @@ const rows = Effect.fn("web.rows")(function* (u: UI) {
     }
     out.push(row)
   }
+  const imports = yield* Effect.result(importsOf(u))
+  if (Result.isSuccess(imports)) out.push(...imports.success.map((e) => importRow(e, running)))
   const order: Record<string, number> = {
     Chat: 0,
     Decisions: 1,
@@ -135,13 +189,13 @@ const rows = Effect.fn("web.rows")(function* (u: UI) {
     for (let i = 0; i < 3; i++) if (ka[i] !== kb[i]) return (ka[i] as number) - (kb[i] as number)
     return byName(a.Name, b.Name)
   })
-  return { rows: out, missing }
+  return { rows: out, missing, importsMissing: Result.isFailure(imports) }
 })
 
 /** The tasks the Library and Get models show, in order. */
 const TASK_ORDER = ["Chat", "Images", "Speech", "Transcription", "Video", "Embeddings", "Decisions"]
 
-/** taskFilter reads ?filter: "all", a task in lower case, or "other" (all but chat). */
+/** Reads ?filter: "all", a task in lower case, or "other" (all but chat). */
 export const taskFilter = (r: Req): string => {
   const f = r.queryGet("filter")
   if (f === "other" || TASK_ORDER.some((t) => t.toLowerCase() === f)) return f
@@ -151,7 +205,7 @@ export const taskFilter = (r: Req): string => {
 export const matchesTask = (filter: string, t: string): boolean =>
   filter === "all" || (filter === "other" && t !== "Chat") || t.toLowerCase() === filter
 
-/** presentTasks are the filter chips: the tasks that have at least one model. */
+/** The filter chips: the tasks that have at least one model. */
 export const presentTasks = (tasks: ReadonlyArray<string>): Array<string> => {
   const out = TASK_ORDER.filter((t) => tasks.includes(t))
   return out
@@ -160,10 +214,12 @@ export const presentTasks = (tasks: ReadonlyArray<string>): Array<string> => {
 export const MISSING_FIGURES_NOTICE =
   "Some memory figures couldn't be read, so they're left out. Try again in a moment."
 
-export const library = Effect.fn("web.library")(function* (u: UI, r: Req, w: Res) {
+const MISSING_IMPORTS_NOTICE = "Imported models couldn't be read, so they're left out. Try again in a moment."
+
+export const library = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   const filter = taskFilter(r)
   const q = r.queryGet("q").trim()
-  const { rows: all, missing } = yield* rows(u)
+  const { rows: all, missing, importsMissing } = yield* rows(u)
   const shown: Array<Row> = []
   let disk = 0
   const tasks: Array<string> = []
@@ -176,9 +232,10 @@ export const library = Effect.fn("web.library")(function* (u: UI, r: Req, w: Res
     shown.push(row)
   }
   yield* u.render(r, w, "library", {
-    ReadNotice: missing ? MISSING_FIGURES_NOTICE : "",
+    ReadNotice: importsMissing ? MISSING_IMPORTS_NOTICE : missing ? MISSING_FIGURES_NOTICE : "",
     Rows: shown,
-    Installed: all.length,
+    Listed: all.length,
+    Installed: all.filter((row) => !row.FilesMissing).length,
     Filter: filter,
     Query: q,
     DiskBytes: disk,
@@ -203,8 +260,8 @@ export interface CatalogRow {
   EditsPictures: boolean
 }
 
-/** catalogRows: the qualified models this computer can install, by task, those that fit first. */
-export const catalogRows = Effect.fn("web.catalogRows")(function* (u: UI, filter: string) {
+/** The qualified models this computer can install, by task, those that fit first. */
+export const catalogRows = Effect.fnUntraced(function* (u: UI, filter: string) {
   const out: Array<CatalogRow> = []
   const tasks: Array<string> = []
   let missing = false
@@ -263,7 +320,7 @@ interface RunningRow {
 
 export const running = (u: UI, r: Req, w: Res) => renderRunning(u, r, w, "", false)
 
-/** runningRows: one row for every runtime in the host reading; the text model too if it's missing. */
+/** One row for every runtime in the host reading; the text model too if it's missing. */
 const runningRows = (
   u: UI,
   h: HostReading,
@@ -311,14 +368,8 @@ const runningRows = (
   return out
 }
 
-/** renderRunning draws Running now; notice is the outcome of an unload. */
-const renderRunning = Effect.fn("web.renderRunning")(function* (
-  u: UI,
-  r: Req,
-  w: Res,
-  notice: string,
-  failed: boolean
-) {
+/** Draws Running now; notice is the outcome of an unload. */
+const renderRunning = Effect.fnUntraced(function* (u: UI, r: Req, w: Res, notice: string, failed: boolean) {
   const run = u.d.llm?.running() ?? { modelId: "", plan: undefined, active: 0 }
   const h = (yield* u.readHost(r)) ?? EMPTY_HOST
   const state = u.d.llm?.snapshot() ?? { state: "", waiting: 0 }
@@ -348,8 +399,8 @@ const renderRunning = Effect.fn("web.renderRunning")(function* (
   yield* u.render(r, w, "running", data)
 })
 
-/** unload asks the gateway to unload a model, then redraws Running with the outcome. */
-export const unload = Effect.fn("web.unload")(function* (u: UI, r: Req, w: Res) {
+/** Asks the gateway to unload a model, then redraws Running with the outcome. */
+export const unload = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   const id = r.pathValue("id")
   const res = yield* u.call(r, "POST", `/_localbase/models/${encodeURIComponent(id)}/unload`, "", undefined)
   const answer = parseJSON(res.body)
@@ -415,7 +466,7 @@ export interface DetailsParts {
 
 export const detailsParts: { current: DetailsParts | undefined } = { current: undefined }
 
-export const details = Effect.fn("web.details")(function* (u: UI, r: Req, w: Res) {
+export const details = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   const id = r.pathValue("id")
   const s = u.d.catalog?.byId(id)
   let backend: unknown

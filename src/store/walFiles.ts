@@ -179,7 +179,6 @@ export const claimWAL = (sql: SqlClient.SqlClient, path: string): Effect.Effect<
     writeOwner(path, { token, wal: walID })
   })
 
-/** The refusal of a -wal that may not be this database's. */
 export const walRefusal = (path: string): WALRefusedError => {
   const wal = path + "-wal"
   const owner = path + OWNER_SUFFIX

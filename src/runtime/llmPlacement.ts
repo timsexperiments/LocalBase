@@ -38,7 +38,7 @@ export interface Placing {
  * Sets plan.placement. A model without readable geometry, or an embedding model, launches without
  * one.
  */
-export const applyPlacement = Effect.fn("llm.placement")(function* (o: Placing) {
+export const applyPlacement = Effect.fnUntraced(function* (o: Placing) {
   const { modelId, plan, request: req, spec } = o
   const layers = plan.geometry?.blockCount ?? 0
   if (plan.embedding || layers === 0) return

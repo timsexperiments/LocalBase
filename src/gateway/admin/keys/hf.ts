@@ -4,10 +4,9 @@
  * /_localbase/hf-token: where the Hugging Face token comes from, saving and clearing it, and asking the
  * Hub whose it is.
  */
-import { Effect, Result } from "effect"
+import { Effect, Result, Schema } from "effect"
 import { HttpServerRequest, HttpServerResponse } from "effect/http"
 import { authenticated, can, type Principal } from "../../../auth/auth.ts"
-import { decodeFields, decodeFirst } from "../../../auth/decode.ts"
 import { updateConfig } from "../../../conf/active.ts"
 import { hfEndpoint, hfToken as hubToken } from "../../../hub/settings.ts"
 import { trimWhitespace } from "../../../obs/otlpconfig.ts"
@@ -15,11 +14,11 @@ import { type Config as StoreConfig, cloneConfig } from "../../../store/config.t
 import type { Store } from "../../../store/handle.ts"
 import * as ApiError from "../../httpx/errors.ts"
 import { utf8Text } from "../../httpx/encode.ts"
-import { readBounded as readRequest } from "../../httpx/json.ts"
-import { strictDecode, validJSON } from "../../httpx/management.ts"
+import { readBounded as readRequest, bodyReader } from "../../httpx/json.ts"
+import { validJSON } from "../../httpx/management.ts"
 import { error, fail } from "../respond.ts"
 import { readBounded } from "../../../shared/body.ts"
-import { isObject } from "../../../shared/guards.ts"
+import { maybe, jsonReader, text } from "../../../shared/schema.ts"
 
 type Request = HttpServerRequest.HttpServerRequest
 type Response = HttpServerResponse.HttpServerResponse
@@ -39,24 +38,11 @@ const HF_TOKEN = /^[\x21-\x7e]{8,256}$/
 const CHECK_TIMEOUT_MS = 15_000
 const MAX_ANSWER = 1 << 20
 
-/** The name and role in the Hub's whoami answer, or undefined when it can't be read. */
-const readWho = (text: string): { readonly name: unknown; readonly role: unknown } | undefined => {
-  try {
-    const who = decodeFields(decodeFirst(text), { name: "any", auth: "any" }, true)
-    const name = who["name"]
-    if (name !== undefined && typeof name !== "string") return undefined
-    const auth = who["auth"]
-    if (auth !== undefined && !isObject(auth)) return undefined
-    const access = auth === undefined ? {} : decodeFields(auth, { accessToken: "any" }, true)
-    const token = access["accessToken"]
-    if (token !== undefined && !isObject(token)) return undefined
-    const role = token === undefined ? undefined : decodeFields(token, { role: "any" }, true)["role"]
-    if (role !== undefined && typeof role !== "string") return undefined
-    return { name: name ?? null, role: role ?? null }
-  } catch {
-    return undefined
-  }
-}
+const Holder = Schema.Struct({
+  name: maybe(Schema.String),
+  auth: maybe(Schema.Struct({ accessToken: maybe(Schema.Struct({ role: maybe(Schema.String) })) }))
+})
+const readHolder = jsonReader(Holder)
 
 const unreachable = (message: string) => ({ message, state: "unreachable" })
 
@@ -66,9 +52,9 @@ const verdict = (r: globalThis.Response) =>
     if (r.status === 401 || r.status === 403) return { state: "invalid" }
     if (!r.ok) return unreachable(`Hugging Face answered ${r.status} while checking the token.`)
     const body = yield* Effect.option(readBounded(r, MAX_ANSWER))
-    const who = body._tag === "Some" ? readWho(utf8Text(body.value)) : undefined
+    const who = body._tag === "Some" ? Result.getOrUndefined(readHolder(body.value)) : undefined
     if (who === undefined) return unreachable("Hugging Face sent an unexpected answer while checking the token.")
-    return { name: who.name, role: who.role, state: "valid" }
+    return { name: who.name ?? null, role: who.auth?.accessToken?.role ?? null, state: "valid" }
   }).pipe(Effect.ensuring(Effect.promise(async () => r.body?.cancel().catch(() => {}))))
 
 /** Asks the Hub who a token belongs to. */
@@ -104,28 +90,22 @@ const save = (o: HFOptions, token: string) =>
       saved.hfToken = token
       return Result.succeed(undefined)
     },
-    (saved) => {
-      if (o.llm === undefined) return
-      // Downloads read it from here. Only this changes: the rest may hold overrides.
-      const next = cloneConfig(o.llm.config())
-      next.hfToken = saved.hfToken
-      o.llm.setConfig(next)
-    }
+    (saved) =>
+      Effect.sync(() => {
+        if (o.llm === undefined) return
+        // Downloads read it from here. Only this changes: the rest may hold overrides.
+        const next = cloneConfig(o.llm.config())
+        next.hfToken = saved.hfToken
+        o.llm.setConfig(next)
+      })
   )
 
-/** A JSON object member that is present and null. */
-const nullField = (text: string, name: string): boolean => {
-  try {
-    const v: unknown = JSON.parse(text)
-    return isObject(v) && Object.hasOwn(v, name) && v[name] === null
-  } catch {
-    return false
-  }
-}
+const readRequestBody = bodyReader(
+  Schema.Struct({ action: text, token: maybe(Schema.String), validate: Schema.optionalKey(Schema.Boolean) })
+)
 
 const NO_STORE = { "cache-control": "no-store" }
 
-/** The route. */
 export const hfToken = (o: HFOptions): Effect.Effect<Response, never, Request> =>
   Effect.gen(function* () {
     const p = yield* o.caller
@@ -148,15 +128,15 @@ export const hfToken = (o: HFOptions): Effect.Effect<Response, never, Request> =
     const text = utf8Text(read.success)
     const badRequest = (message: string) => fail(ApiError.badRequest(message), NO_STORE)
     if (!validJSON(text)) return badRequest("Invalid Hugging Face token payload.")
-    const fields = strictDecode(text, { action: "string", token: "string", validate: "bool" })
-    let ok = fields !== undefined
-    const action = typeof fields?.["action"] === "string" ? fields["action"] : ""
-    const given = typeof fields?.["token"] === "string" ? fields["token"] : undefined
-    const validate = typeof fields?.["validate"] === "boolean" ? fields["validate"] : undefined
+    const asked = readRequestBody(text)
+    let ok = asked !== undefined
+    const action = asked?.action
+    const given = asked?.token
+    const validate = asked?.validate
     const token = given === undefined ? "" : trimWhitespace(given)
     switch (action) {
       case "save":
-        ok = ok && given !== undefined && HF_TOKEN.test(token) && !nullField(text, "validate")
+        ok = ok && given !== undefined && HF_TOKEN.test(token)
         break
       case "clear":
       case "validate":
