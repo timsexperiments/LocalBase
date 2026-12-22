@@ -72,6 +72,11 @@ For everyone:
 
 - In 0.1.0, people signed in through a browser may list models and run inference beyond the permissions you gave them. This is fixed. Until you upgrade, keep the 0.1.0 web interface private.
 
+- Starting a run checks the key's permission and the limits on runs before it reads the request.
+- Inviting back someone who was removed takes holding every permission they would get back.
+- A web page can't block the local sign-in link, and requests without a credential can't fill the log.
+- Pages of the web interface are never stored by the browser or a proxy.
+
 ### Known limits
 
 - Real NVIDIA hardware is untested, and Linux isn't qualified for everyday use. Its transcription, image and Qwen3 speech runtimes need glibc 2.38, so they don't run on Debian 12 or Ubuntu 22.04.
