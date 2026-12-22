@@ -75,9 +75,11 @@ export class RequestLog {
       if (span._tag === "Some") {
         const sp = span.value
         sp.attribute("http.response.status_code", status)
-        sp.attribute("localbase.outcome", clientGone ? "cancelled" : status >= 400 ? "error" : "completed")
-        const errorType = kind.code || kind.type || String(status)
-        if (status >= 500 && sp instanceof RunSpan) sp.setError(errorType)
+        const brokeOff = !clientGone && status < 400 && rec.usage.outcome === "error"
+        const failed = status >= 400 || brokeOff
+        sp.attribute("localbase.outcome", clientGone ? "cancelled" : failed ? "error" : "completed")
+        const errorType = kind.code || kind.type || (brokeOff && rec.usage.source) || String(status)
+        if ((status >= 500 || brokeOff) && sp instanceof RunSpan) sp.setError(errorType)
         else if (status >= 400 && !clientGone) sp.attribute("error.type", errorType)
         for (const [k, v] of auth) {
           if (k !== "auth_principal_name") sp.attribute("localbase.auth." + k.replace(/^auth_/, ""), v)

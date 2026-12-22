@@ -175,7 +175,6 @@ const makeService = Effect.fnUntraced(function* (d: ServiceDeps) {
 
   const kind: RuntimeKind<MediaDetails> = {
     runtime: modality,
-    spanArea: "service",
     rootDir: d.rootDir,
     selectionKey: Effect.fnUntraced(function* (modelId) {
       const key = yield* d.selectionKey?.(modelId) ?? Effect.succeed("")

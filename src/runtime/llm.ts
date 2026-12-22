@@ -210,7 +210,6 @@ const makeLLM = Effect.fnUntraced(function* (d: LLMDeps, initial: Config) {
 
   const kind: RuntimeKind<LlmDetails> = {
     runtime: "llm",
-    spanArea: "llm",
     rootDir: d.root,
     selectionKey: (modelId) => d.selectionKey?.(modelId) ?? Effect.succeed(""),
     slots: ({ plan }) => plan.parallel.slots,

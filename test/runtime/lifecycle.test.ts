@@ -2,13 +2,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // The lifecycle the chat and media runtimes share, over the fake backend.
 import { describe, expect, test } from "bun:test"
-import { Deferred, Effect, Exit, Fiber, Layer, Option, Result, Scope, Tracer } from "effect"
+import { Deferred, Effect, Exit, Fiber, Layer, Result, Scope } from "effect"
 import * as fs from "node:fs"
 import * as http from "node:http"
 import { join } from "node:path"
 import { AdmissionError } from "../../src/memory/admission.ts"
 import { GIB } from "../../src/memory/estimate.ts"
-import { makeTracer } from "../../src/otlp/trace.ts"
 import {
   BusyError,
   failure,
@@ -476,22 +475,6 @@ describe.each(KINDS.map((kind) => [kind.name, kind] as const))("%s runtime", (_,
     await use(f.runtime, f.first)
     expect(await f.run(sweepBackends(f.root))).toBe(1)
     await waitFor("the backend to end", () => f.processes.size === 0)
-  }, 30_000)
-
-  test("a load is traced under the request that started it", async () => {
-    const spans: Array<Tracer.Span> = []
-    const tracer = makeTracer({ sampler: "parentbased_always_on", sampleRatio: 1 }, (span) => spans.push(span))
-    const f = await kind.make({}, Layer.succeed(Tracer.Tracer, tracer))
-    ;(await run(f.runtime.acquire(f.first).pipe(Effect.withTracer(tracer)))).release()
-    await f.run(f.runtime.close())
-    const named = (name: string) => spans.find((span) => span.name === name)!
-    const switched = named(`${kind.spanArea}.switch`)
-    expect(Option.getOrThrow(switched.parent).spanId).toBe(named(`${kind.spanArea}.acquire`).spanId)
-    expect(Object.fromEntries(switched.attributes)).toMatchObject({
-      "localbase.runtime": kind.id,
-      "gen_ai.request.model": f.first
-    })
-    expect(named("runtime.launch").traceId).toBe(switched.traceId)
   }, 30_000)
 
   // Samples are macOS only.

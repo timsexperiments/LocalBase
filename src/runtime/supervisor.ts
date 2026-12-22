@@ -158,10 +158,8 @@ export type Restore =
 
 /** What makes a runtime chat or media. */
 export interface RuntimeKind<D extends LoadDetails> {
-  /** llm | stt | tts | image | video; also its memory reservation. */
+  /** llm | stt | tts | image | video; also its memory reservation and the area of its spans. */
   readonly runtime: string
-  /** The area its spans are named after. */
-  readonly spanArea: string
   /** Where its processes are recorded. */
   readonly rootDir: string
   readonly selectionKey: (modelId: string) => Effect.Effect<string>
@@ -257,7 +255,7 @@ const refusalReason = (failed: RuntimeFailure): string | undefined => {
 
 const supervise = <D extends LoadDetails>(deps: RuntimeDeps, kind: RuntimeKind<D>, work: Work) => {
   type Waiter = Queued<Lease<D>, RuntimeFailure>
-  const { runtime, spanArea, restore } = kind
+  const { runtime, restore } = kind
   const { memory, hooks } = deps
   const spans = { attributes: { "localbase.runtime": runtime } }
   const activeRequests = Metric.withAttributes(Metrics.activeRequests, { runtime })
@@ -372,7 +370,7 @@ const supervise = <D extends LoadDetails>(deps: RuntimeDeps, kind: RuntimeKind<D
    * Waits in the queue until the model is running and a slot is free. The queue deadline covers
    * waiting and model transitions, not the backend start this request itself triggers.
    */
-  const acquire = Effect.fn(`${spanArea}.acquire`, spans)(function* (
+  const acquire = Effect.fn(`${runtime}.acquire`, spans)(function* (
     modelId: string
   ): Effect.fn.Return<Lease<D>, RuntimeFailure> {
     const arrived = Date.now()
@@ -385,7 +383,7 @@ const supervise = <D extends LoadDetails>(deps: RuntimeDeps, kind: RuntimeKind<D
     const waiter = newQueued<Lease<D>, RuntimeFailure>(modelId, key, arrived, requester)
     queue.push(waiter)
     pump()
-    const timed = timeWait(waiter, Effect.makeSpan(`${spanArea}.queue`, spans))
+    const timed = timeWait(waiter, Effect.makeSpan(`${runtime}.queue`, spans))
     return yield* waitQueued(queue, waiter, deps.queueTimeoutMs, pump, (lease) => Effect.sync(lease.release), timed)
   }, Effect.tapError(countRefusal))
 
@@ -404,12 +402,12 @@ const supervise = <D extends LoadDetails>(deps: RuntimeDeps, kind: RuntimeKind<D
       state.failed = refused !== undefined && state.current === undefined && !switchLife.done
       if (refused !== undefined) {
         const span = yield* Effect.currentSpan.pipe(Effect.option)
-        if (Option.isSome(span) && span.value instanceof RunSpan) span.value.setError(refused._tag)
+        if (Option.isSome(span) && span.value instanceof RunSpan) span.value.setError(refused._tag, refused.message)
         while (queue[0]?.model === modelId && queue[0].key === key) refuse(queue[0], refused)
       }
       pump()
     }).pipe(
-      Effect.withSpan(`${spanArea}.switch`, {
+      Effect.withSpan(`${runtime}.load`, {
         attributes: { "localbase.runtime": runtime, "gen_ai.request.model": modelId }
       })
     )
@@ -494,7 +492,7 @@ const supervise = <D extends LoadDetails>(deps: RuntimeDeps, kind: RuntimeKind<D
 
   /** Loads a restored model once memory admits it, unless something else started meanwhile. */
   const reloadWhenAdmitted = Effect.fn(
-    `${spanArea}.reloadRestored`,
+    `${runtime}.reload`,
     spans
   )(function* (policy: Extract<Restore, { when: "memory-returns" }>, modelId: string) {
     const reload = Effect.gen(function* () {
@@ -594,7 +592,7 @@ const supervise = <D extends LoadDetails>(deps: RuntimeDeps, kind: RuntimeKind<D
 
   /** Rejects queued work with reason and stops the backend, busy or not (memory critical). */
   const emergencyStop = Effect.fn(
-    `${spanArea}.emergencyStop`,
+    `${runtime}.emergencyStop`,
     spans
   )(function* (reason: RuntimeFailure) {
     const { current } = state
@@ -635,7 +633,7 @@ const supervise = <D extends LoadDetails>(deps: RuntimeDeps, kind: RuntimeKind<D
    * reserved bytes it freed.
    */
   const unload = Effect.fn(
-    `${spanArea}.unload`,
+    `${runtime}.unload`,
     spans
   )(function* (modelId: string, waitMs: number): Effect.fn.Return<number, RuntimeFailure> {
     const resident = state.current

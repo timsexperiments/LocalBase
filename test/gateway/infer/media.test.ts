@@ -67,5 +67,5 @@ describe("an image's seed", () => {
 })
 
 test.each([`{"error":"x"}`, `[]`, `not json`])("a backend's error of %s becomes a 502", (body) => {
-  expect(relayUpstreamError(500, body, "chat").status).toBe(502)
+  expect(relayUpstreamError(500, body, "chat").answer.status).toBe(502)
 })

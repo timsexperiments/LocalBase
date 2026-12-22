@@ -206,7 +206,7 @@ export const transcription = (h: Handler) =>
         return yield* Effect.flip(backendGone(t, "STT"))
       }
       if (!okStatus) {
-        yield* t.finish("error", 502, "")
+        yield* t.finish("error", 502, "backend_error")
         return yield* ApiError.upstreamFailure(`The upstream service failed with HTTP ${resp.status}.`)
       }
       const raw = decoder.decode(read.success)

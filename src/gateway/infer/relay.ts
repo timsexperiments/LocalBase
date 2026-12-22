@@ -87,10 +87,7 @@ export const backendCall = (
     }
     return yield* Effect.tryPromise({
       try: () => fetchImpl(to.baseUrl + path, { method: init.method ?? "POST", headers, body, signal }),
-      catch: () => {
-        t.errorType = "backend_unreachable"
-        return new BackendCallFailed()
-      }
+      catch: () => new BackendCallFailed()
     })
   })
 
@@ -104,7 +101,7 @@ export const memoryInterrupted = (t: Inference): Effect.Effect<ApiError.ApiError
  * Retry-After, not a 502.
  */
 export const backendGone = (t: Inference, service: string): Effect.Effect<ApiError.ApiError> =>
-  Effect.as(t.finish("error", 503, ""), ApiError.serviceUnavailable(service))
+  Effect.as(t.finish("error", 503, "backend_unreachable"), ApiError.serviceUnavailable(service))
 
 /** Names the runtime behind a relayed request in its 503. */
 const relayService = (kind: InferKind) => (kind === "image" ? "Image" : "LLM")
@@ -213,9 +210,9 @@ export const relay = (
     }
     const text = decoder.decode(read.success)
     if (!ok) {
-      const answer = relayUpstreamError(resp.status, text, o.kind)
-      yield* t.finish("error", answer.status, "")
-      return answer
+      const refusal = relayUpstreamError(resp.status, text, o.kind)
+      yield* t.finish("error", refusal.answer.status, refusal.source)
+      return refusal.answer
     }
     const obj = parseObject(text)
     if (obj === undefined) {
@@ -391,24 +388,33 @@ export const relayUpstreamError = (
   status: number,
   raw: string,
   kind: string
-): HttpServerResponse.HttpServerResponse => {
+): { readonly answer: HttpServerResponse.HttpServerResponse; readonly source: string } => {
+  const backendError = (answer: HttpServerResponse.HttpServerResponse) => ({ answer, source: "backend_error" })
+  const tooLong = (tokens: string, field: string) => {
+    const error = ApiError.contextLengthExceeded(tokens, field)
+    return { answer: ApiError.toResponse(error), source: error.code }
+  }
   const body = decodeBody(raw)?.value
   const { message, type, param, code } = isObject(body) && isObject(body["error"]) ? body["error"] : {}
   if (status < 400 || !isString(message) || message === "" || !isString(type) || type === "") {
-    return ApiError.toResponse(ApiError.upstreamFailure("The upstream service returned an invalid error response."))
+    return backendError(
+      ApiError.toResponse(ApiError.upstreamFailure("The upstream service returned an invalid error response."))
+    )
   }
   if (type === "exceed_context_size_error") {
-    return ApiError.toResponse(ApiError.contextLengthExceeded(message, "messages"))
+    return tooLong(message, "messages")
   }
   if (type === "server_error" && BATCH_OVERFLOW.test(message)) {
-    return ApiError.toResponse(ApiError.contextLengthExceeded(batchOverflowMessage(message, kind), inputParam(kind)))
+    return tooLong(batchOverflowMessage(message, kind), inputParam(kind))
   }
-  return ApiError.json(status, {
-    error: {
-      message,
-      type,
-      param: isString(param) ? param : null,
-      code: isString(code) || number(code) !== undefined ? code : null
-    }
-  })
+  return backendError(
+    ApiError.json(status, {
+      error: {
+        message,
+        type,
+        param: isString(param) ? param : null,
+        code: isString(code) || number(code) !== undefined ? code : null
+      }
+    })
+  )
 }
