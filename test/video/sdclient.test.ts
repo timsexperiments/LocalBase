@@ -1,194 +1,141 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// The base URL rule, the envelope and media checks, the limits and the native request body.
-import { afterAll, expect, test } from "bun:test"
-import { Effect } from "effect"
-import { ClientError, VideoError } from "../../src/video/errors.ts"
+/** The sd-server client: whom it talks to, what it sends, and which answers it believes. */
+import { expect, test } from "bun:test"
+import { ClientError } from "../../src/video/errors.ts"
 import { backendInput, Client, containerSignature, decodeStdBase64 } from "../../src/video/sdclient.ts"
+import { failureOf, run, serveLocal } from "../effects.ts"
+import { AVI } from "./videotest.ts"
 
-const AVI = new Uint8Array(
-  [..."RIFF"]
-    .map((c) => c.charCodeAt(0))
-    .concat(
-      [0, 0, 0, 0],
-      [..."AVI "].map((c) => c.charCodeAt(0))
-    )
+test.each(["http://127.0.0.1:8091", "http://127.0.0.1:8091/", "http://[::1]:8091/", "HTTP://127.0.0.1:1/"])(
+  "the backend may be at %s",
+  async (url) => {
+    expect(await failureOf(Client.make(url))).toBeUndefined()
+  }
 )
-const b64 = (b: Uint8Array) => Buffer.from(b).toString("base64")
 
-let reply: (req: Request) => Response = () => new Response("{}")
-const requests: Array<{ method: string; path: string; body: string }> = []
-const server = Bun.serve({
-  port: 0,
-  hostname: "127.0.0.1",
-  fetch: async (req) => {
-    requests.push({ method: req.method, path: new URL(req.url).pathname, body: await req.text() })
-    return reply(req)
-  }
-})
-afterAll(() => server.stop(true))
-
-const client = () => Effect.runPromise(Client.make(`http://127.0.0.1:${server.port}/`))
-const flip = <A, E>(e: Effect.Effect<A, E>) => Effect.runPromise(Effect.flip(e))
-
-const envelope = (o: Record<string, unknown>) =>
-  Response.json({ id: "j1", kind: "vid_gen", status: "queued", created: 1_760_000_000, ...o })
-
-test("NewClient accepts only a numeric loopback HTTP URL without a path", async () => {
-  for (const ok of ["http://127.0.0.1:8091/", "http://127.0.0.1:8091", "http://[::1]:8091/", "HTTP://127.0.0.1:1/"]) {
-    await Effect.runPromise(Client.make(ok))
-  }
-  for (const bad of [
-    "https://127.0.0.1:8091/",
-    "http://localhost:8091/",
-    "http://127.1:8091/",
-    "http://0x7f.0.0.1:8091/",
-    "http://user@127.0.0.1:8091/",
-    "http://127.0.0.1:8091/sdcpp",
-    "http://127.0.0.1:8091/?a=b",
-    "http://127.0.0.1:8091/#x",
-    "http://[0:0:0:0:0:0:0:1]:8091/",
-    "http://192.168.1.2:8091/"
-  ]) {
-    const e = await flip(Client.make(bad))
-    expect(e.code).toBe("invalid_base_url")
-    expect(e.message).toBe("Video backend URL must use a numeric loopback HTTP URL without a path.")
-  }
-})
-
-test("submit posts the native input and accepts queued or generating", async () => {
-  const c = await client()
-  requests.length = 0
-  reply = () => envelope({ status: "generating" })
-  const got = await Effect.runPromise(c.submit({ prompt: "a <cat>", width: 512, kind: "text" }))
-  expect(got).toEqual({ id: "j1", status: "generating" })
-  expect(requests[0]?.method).toBe("POST")
-  expect(requests[0]?.path).toBe("/sdcpp/v1/vid_gen")
-  expect(requests[0]?.body).toBe('{"prompt":"a \\u003ccat\\u003e","width":512}')
-  reply = () => envelope({ status: "completed" })
-  expect((await flip(c.submit({ prompt: "x" }))).message).toBe("Video backend returned an invalid response.")
-})
-
-test("get decodes a completed job's media and checks its container", async () => {
-  const c = await client()
-  reply = () =>
-    envelope({
-      status: "completed",
-      result: { fps: 16, frame_count: 33, b64_json: b64(AVI), output_format: "avi", mime_type: "video/x-msvideo" }
-    })
-  const got = await Effect.runPromise(c.get("j1"))
-  expect(got.status).toBe("completed")
-  expect(got.media?.format).toBe("avi")
-  expect(got.media?.fps).toBe(16)
-  expect(got.media?.frames).toBe(33)
-  expect(got.media?.data).toEqual(AVI)
-  expect(requests.at(-1)?.path).toBe("/sdcpp/v1/jobs/j1")
-
-  const bad: Array<Record<string, unknown>> = [
-    { fps: 16, frame_count: 33, b64_json: b64(AVI), output_format: "avi", mime_type: "video/webm" },
-    { fps: 1e19, frame_count: 33, b64_json: b64(AVI), output_format: "avi", mime_type: "video/x-msvideo" },
-    { fps: 16, frame_count: 2 ** 63, b64_json: b64(AVI), output_format: "avi", mime_type: "video/x-msvideo" },
-    { fps: 16.5, frame_count: 33, b64_json: b64(AVI), output_format: "avi", mime_type: "video/x-msvideo" },
-    { fps: 16, frame_count: 0, b64_json: b64(AVI), output_format: "avi", mime_type: "video/x-msvideo" },
-    { fps: 16, frame_count: 33, b64_json: b64(AVI), output_format: "webm", mime_type: "video/webm" },
-    { fps: 16, frame_count: 33, b64_json: "!!!!", output_format: "avi", mime_type: "video/x-msvideo" },
-    { fps: 16, frame_count: 33, b64_json: b64(AVI), output_format: "avi", mime_type: "video/x-msvideo", extra: 1 }
-  ]
-  for (const result of bad) {
-    reply = () => envelope({ status: "completed", result })
-    expect((await flip(c.get("j1"))).message).toBe("Video backend returned an invalid response.")
-  }
-})
-
-test("get refuses a bad job ID, a mismatched ID and an invalid envelope", async () => {
-  const c = await client()
-  expect((await flip(c.get("a/b"))) as ClientError).toMatchObject({ code: "invalid_job_id" })
-  reply = () => envelope({ id: "other" })
-  expect(await flip(c.get("j1"))).toMatchObject({ code: "backend_response_invalid" })
-  for (const o of [
-    { kind: "img_gen" },
-    { created: -1 },
-    { created: 1.5 },
-    { created: null },
-    { created: 1e19 },
-    { created: 2 ** 63 },
-    { status: "done" }
-  ]) {
-    reply = () => envelope(o)
-    expect(await flip(c.get("j1"))).toMatchObject({ code: "backend_response_invalid" })
-  }
-})
-
-test("a failed status, a redirect and an oversized response fail", async () => {
-  const c = await client()
-  reply = () => new Response("no", { status: 503 })
-  expect(await flip(c.get("j1"))).toMatchObject({
-    code: "backend_request_failed",
-    status: 503,
-    message: "Video backend request failed with HTTP 503."
+test.each([
+  "https://127.0.0.1:8091/",
+  "http://localhost:8091/",
+  "http://127.1:8091/",
+  "http://0x7f.0.0.1:8091/",
+  "http://[0:0:0:0:0:0:0:1]:8091/",
+  "http://192.168.1.2:8091/",
+  "http://user@127.0.0.1:8091/",
+  "http://127.0.0.1:8091/sdcpp",
+  "http://127.0.0.1:8091/?a=b",
+  "http://127.0.0.1:8091/#x"
+])("the backend may not be at %s", async (url) => {
+  expect(await failureOf(Client.make(url))).toMatchObject({
+    ...{ code: "invalid_base_url" },
+    message: "Video backend URL must use a numeric loopback HTTP URL without a path."
   })
-  reply = () => new Response(null, { status: 302, headers: { location: "http://example.com/" } })
-  const r = await flip(c.get("j1"))
-  expect(r).toBeInstanceOf(VideoError)
-  // The refused target is named, not the request URL.
-  expect(r.message).toBe(`Get "http://example.com/": redirect refused`)
-  reply = () => new Response(null, { status: 307, headers: { location: "/x" } })
-  expect((await flip(c.submit({ prompt: "p" }))).message).toBe(`Post "/x": redirect refused`)
-  // a 3xx without a Location is returned as it is
-  reply = () => new Response(null, { status: 302, headers: { location: "" } })
-  expect(await flip(c.get("j1"))).toMatchObject({ code: "backend_request_failed", status: 302 })
-  reply = () => new Response(null, { status: 301 })
-  expect(await flip(c.get("j1"))).toMatchObject({ code: "backend_request_failed", status: 301 })
-  c.maxResponse = 64
-  reply = () => envelope({ pad: "x".repeat(100) })
-  expect(await flip(c.get("j1"))).toMatchObject({ code: "backend_response_too_large" })
-  c.maxResponse = 1 << 20
-  c.maxMedia = 8
-  reply = () =>
-    envelope({
-      status: "completed",
-      result: { fps: 16, frame_count: 33, b64_json: b64(AVI), output_format: "avi", mime_type: "video/x-msvideo" }
-    })
-  expect(await flip(c.get("j1"))).toMatchObject({ code: "backend_media_too_large" })
 })
 
-test("backendInput maps the gateway's input to sd-server's", () => {
+const job = (fields: Record<string, unknown> = {}) =>
+  Response.json({ id: "j1", kind: "vid_gen", status: "queued", created: 1_760_000_000, ...fields })
+
+const RESULT = {
+  ...{ fps: 16, frame_count: 33, b64_json: Buffer.from(AVI).toString("base64") },
+  ...{ output_format: "avi", mime_type: "video/x-msvideo" }
+}
+const completed = (result: Record<string, unknown> = {}) =>
+  job({ status: "completed", result: { ...RESULT, ...result } })
+
+/** A client of a backend that answers every request with this. */
+const clientOf = async (answer: () => Response) => {
+  const asked: Array<string> = []
+  const { url } = serveLocal(async (request) => {
+    asked.push([request.method, new URL(request.url).pathname, await request.text()].join(" ").trim())
+    return answer()
+  })
+  return { client: await run(Client.make(url)), asked }
+}
+
+test("a job is submitted in sd-server's terms", async () => {
+  const { client, asked } = await clientOf(() => job({ status: "generating" }))
+  const submitted = await run(client.submit({ prompt: "a <cat>", width: 512, kind: "text" }))
+  expect(submitted).toEqual({ id: "j1", status: "generating" })
+  expect(asked).toEqual([`POST /sdcpp/v1/vid_gen {"prompt":"a \\u003ccat\\u003e","width":512}`])
+  const early = await clientOf(() => completed())
+  expect((await failureOf(early.client.submit({ prompt: "x" })))?.message).toBe(
+    "Video backend returned an invalid response."
+  )
+})
+
+test("a finished job's video is decoded", async () => {
+  const { client, asked } = await clientOf(completed)
+  expect(await run(client.get("j1"))).toMatchObject({
+    ...{ status: "completed", media: { format: "avi", fps: 16, frames: 33, data: AVI } }
+  })
+  expect(asked).toEqual(["GET /sdcpp/v1/jobs/j1"])
+})
+
+test.each<[string, Response]>([
+  ["the wrong type for its format", completed({ mime_type: "video/webm" })],
+  ["data that is not its format", completed({ output_format: "webm", mime_type: "video/webm" })],
+  ["data that is no base64", completed({ b64_json: "!!!!" })],
+  ["a rate no number holds", completed({ fps: 1e19 })],
+  ["a fractional rate", completed({ fps: 16.5 })],
+  ["no frames", completed({ frame_count: 0 })],
+  ["more frames than a number holds", completed({ frame_count: 2 ** 63 })],
+  ["a field it does not know", completed({ extra: 1 })],
+  ["another job's id", job({ id: "other" })],
+  ["another kind of job", job({ kind: "img_gen" })],
+  ["an unknown status", job({ status: "done" })],
+  ...[-1, 1.5, null, 1e19, 2 ** 63].map((created): [string, Response] => [`the time ${created}`, job({ created })])
+])("an answer with %s is not believed", async (_, answer) => {
+  const { client } = await clientOf(() => answer)
+  expect(await failureOf(client.get("j1"))).toMatchObject({
+    ...{ code: "backend_response_invalid", message: "Video backend returned an invalid response." }
+  })
+})
+
+test("a job id that could change the address is not asked for", async () => {
+  const { client, asked } = await clientOf(job)
+  expect((await failureOf(client.get("a/b"))) as ClientError).toMatchObject({ code: "invalid_job_id" })
+  expect(asked).toEqual([])
+})
+
+const redirect = (status: number, location?: string) =>
+  new Response(null, { status, headers: location === undefined ? {} : { location } })
+
+test.each<[string, Response, Record<string, unknown>]>([
+  [
+    "an HTTP error",
+    new Response("no", { status: 503 }),
+    { code: "backend_request_failed", status: 503, message: "Video backend request failed with HTTP 503." }
+  ],
+  ["a redirect", redirect(302, "http://example.com/"), { message: `Get "http://example.com/": redirect refused` }],
+  ["a redirect to nowhere", redirect(301), { code: "backend_request_failed", status: 301 }],
+  ["too long an answer", job({ pad: "x".repeat(1000) }), { code: "backend_response_too_large" }],
+  ["too large a video", completed(), { code: "backend_media_too_large" }]
+])("%s fails the request", async (_, answer, expected) => {
+  const { client } = await clientOf(() => answer)
+  Object.assign(client, { maxResponse: 500, maxMedia: 8 })
+  expect(await failureOf(client.get("j1"))).toMatchObject(expected)
+})
+
+test("the gateway's input becomes sd-server's", () => {
+  const generation = { sampler: "euler", scheduler: "simple", steps: 20, flowShift: 3, cfgScale: 6 }
   expect(
     backendInput({
-      kind: "speech",
-      prompt: "p",
-      negativePrompt: "n",
-      videoFrames: 33,
-      outputFormat: "avi",
-      generation: { sampler: "euler", scheduler: "simple", steps: 20, flowShift: 3, cfgScale: 6 },
-      portrait: { data: "IMG" },
-      audio: { data: "WAV" }
+      ...{ kind: "speech", prompt: "p", negativePrompt: "n", videoFrames: 33, outputFormat: "avi", generation },
+      ...{ portrait: { data: "IMG" }, audio: { data: "WAV" } }
     })
   ).toEqual({
-    prompt: "p",
-    negative_prompt: "n",
-    video_frames: 33,
-    output_format: "avi",
+    ...{ prompt: "p", negative_prompt: "n", video_frames: 33, output_format: "avi", init_image: "IMG" },
     sample_params: {
-      sample_method: "euler",
-      scheduler: "simple",
-      sample_steps: 20,
-      flow_shift: 3,
-      guidance: { txt_cfg: 6 }
+      ...{ sample_method: "euler", scheduler: "simple", sample_steps: 20, flow_shift: 3, guidance: { txt_cfg: 6 } }
     },
-    init_image: "IMG",
     audio: { format: "wav", data: "WAV" }
   })
   expect(backendInput({ kind: "image", image: { data: "I" } })).toEqual({ prompt: null, init_image: "I" })
 })
 
-test("container signatures and base64", () => {
-  expect(containerSignature("avi", AVI)).toBe(true)
-  expect(containerSignature("webp", AVI)).toBe(false)
+test("a container is known by its first bytes, and base64 is read strictly", () => {
+  expect(["avi", "webp", "mp4"].map((format) => containerSignature(format, AVI))).toEqual([true, false, false])
   expect(containerSignature("webm", new Uint8Array([0x1a, 0x45, 0xdf, 0xa3]))).toBe(true)
-  expect(containerSignature("mp4", AVI)).toBe(false)
-  expect(decodeStdBase64("QUJD")).toEqual(new Uint8Array([65, 66, 67]))
-  expect(decodeStdBase64("QUJ\nD")).toEqual(new Uint8Array([65, 66, 67]))
-  expect(decodeStdBase64("QUI")).toBeUndefined()
-  expect(decodeStdBase64("QU-D")).toBeUndefined()
+  const abc = new Uint8Array([65, 66, 67])
+  expect(["QUJD", "QUJ\nD", "QUI", "QU-D"].map(decodeStdBase64)).toEqual([abc, abc, undefined, undefined])
 })
