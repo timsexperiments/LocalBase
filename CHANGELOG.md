@@ -28,6 +28,7 @@ See the [versioning policy](docs/versioning.md) for what is stable before 1.0.
 - **Backup and restore** of settings, keys and voices. See [backup](docs/backup.md).
 - **Signed upgrades:** `local-base upgrade` verifies a signed release and keeps the previous executable for `upgrade rollback`. See [upgrades](docs/upgrade.md).
 - **OpenTelemetry metrics** beside traces and logs, and Prometheus metrics at `GET /metrics`.
+- **One readable trace for each request,** from the queue and model load to the tokens, with no file names, paths or addresses in it. See [telemetry](docs/operations.md#telemetry).
 - **Host and admission API:** `GET /_localbase/host` and `GET /_localbase/models/{id}/admission`. See [host and admission API](docs/host-api.md).
 - **CrispASR speech** on macOS and Windows, with `local-base speech marking on|off`. See [speech marking](docs/speech-marking.md).
 - **Failed installs say why.** See [install failures](docs/install-failures.md).

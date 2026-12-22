@@ -82,7 +82,7 @@ The server renders the pages. `web/` holds a module for each page, and the templ
 
 ## Telemetry
 
-An operation named with `Effect.fn("area.operation")` becomes a trace span. `obs/` turns log calls into redacted events in `logs/events.jsonl`, keeps the metrics behind `GET /metrics`, and exports traces, logs and metrics when an OTLP endpoint is set. `usage/` keeps hourly counts in the store and never exports them.
+An operation named with `Effect.fn("area.operation")` becomes a trace span, so name only the work an operator looks for in a trace, and use `Effect.fnUntraced` for the rest. `obs/` turns log calls into redacted events in `logs/events.jsonl`, keeps the metrics behind `GET /metrics`, and exports traces, logs and metrics when an OTLP endpoint is set. `usage/` keeps hourly counts in the store and never exports them.
 
 Prompts, replies, request bodies and credentials must not reach a log, a span or a metric. The handler redacts attributes whose names suggest them, but don't rely on that.
 

@@ -68,9 +68,33 @@ To scrape metrics with Prometheus instead, use `GET /metrics` with a key that ha
 local-base keys create --name prometheus --scopes system:read
 ```
 
-Metrics cover request times, tokens, queue waits, time to first token, refusals, and how often runtimes start and stop. LocalBase continues an incoming W3C `traceparent`, and logs carry the matching trace id. A response that isn't streamed also has a `Server-Timing` header.
+Metrics cover request times, tokens, queue waits, time to first token, refusals, and how often runtimes start and stop. A response that isn't streamed also has a `Server-Timing` header.
 
-**Never exported:** prompts, output, request and response bodies, file contents, keys, tokens, passwords, cookies, HTTP headers and query strings. A collector that is down can lose telemetry, but doesn't slow requests.
+### Read a trace
+
+Each request is one trace. This chat had to switch models first, which took most of its time:
+
+```text
+POST /v1/chat/completions        774 ms   http.response.status_code=200 localbase.outcome=completed
+├─ auth.authenticate             0.1 ms
+├─ llm.acquire                   745 ms
+│  └─ llm.switch                 745 ms   gen_ai.request.model=qwen3.8-27b-q4_k_m
+│     ├─ runtime.stopBackend       7 ms
+│     └─ runtime.launch          697 ms
+└─ chat qwen3.8-27b-q4_k_m        25 ms   gen_ai.usage.output_tokens=5 gen_ai.response.time_to_first_chunk=0.02
+```
+
+- A request that waits its turn has an `llm.queue` span. Speech, transcription, image and video models have the same spans under `service.`.
+- `localbase.outcome` is `completed`, `cancelled` or `error`. Only an error marks the span as failed, with its code in `error.type`.
+- A request with a W3C `traceparent` header continues the caller's trace. A run started in the background stays in the trace of the request that started it, and a call a page makes to the API stays in the page's trace.
+- Logs carry the trace and span ids.
+- Health checks, status polls, page assets and database statements aren't traced.
+
+Names follow the OpenTelemetry conventions for HTTP and generative AI where they exist. The generative AI ones are still in development and may change.
+
+**Never exported:** prompts, output, request and response bodies, file names and contents, paths on this computer, email addresses, session ids, keys and their names, tokens, passwords, cookies, HTTP headers and query strings. Model ids are exported, and an imported model's id is taken from its file name unless you choose one.
+
+A collector that is slow, down or refusing can lose telemetry, but doesn't slow or fail a request. Stopping LocalBase waits at most five seconds for what is left to send.
 
 ## Stopping
 
