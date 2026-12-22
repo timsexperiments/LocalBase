@@ -245,7 +245,7 @@ export const loadAccess = Effect.fn("auth.loadAccess")(function* (rootDir: strin
   const a = parseAccess(text)
   if (a === undefined || validateAccess(a) !== undefined) {
     return yield* new AccessLoadError({
-      message: "Invalid ui-access.json. Configure browser access again with the LocalBase CLI."
+      message: "Invalid ui-access.json. Run `local-base access disable`, then configure browser access again."
     })
   }
   a.permissions = canonical(a.permissions)

@@ -6,7 +6,7 @@ import type { SqlClient } from "effect/sql"
 import type { Catalog } from "../catalog/catalog.ts"
 import { isDecision, isEmbedding } from "../catalog/spec.ts"
 import type { Actor, ChangeLog } from "../shared/changeLog.ts"
-import { invalid, Refused, Unavailable } from "../shared/refusal.ts"
+import { invalid, Refused, refused, Unavailable } from "../shared/refusal.ts"
 import type { Config } from "../store/config.ts"
 import { updateConfig } from "./active.ts"
 
@@ -21,7 +21,7 @@ export interface DefaultModelsContext {
   readonly changes: ChangeLog
 }
 
-const refuse = (message: string) => Result.fail(invalid(message))
+const refuse = (message: string) => Result.fail(refused(400, "invalid_request", message))
 
 const select = (catalog: Catalog, models: ReadonlyArray<string>) => (c: Config) => {
   const seen = new Set<string>()

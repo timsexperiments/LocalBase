@@ -10,8 +10,7 @@ import { Data, Effect, Result } from "effect"
 import * as fs from "node:fs"
 import { join } from "node:path"
 import { quoted } from "../termsafe/termsafe.ts"
-import { parse as parseJson } from "../shared/json.ts"
-import { marshalSorted } from "../shared/json.ts"
+import { marshalSorted, parse as parseJson } from "../shared/json.ts"
 import {
   type Annotation,
   type AnnotationSummary,
@@ -227,6 +226,32 @@ const sameJson = (a: unknown, b: unknown): boolean => {
   return marshalSorted(a) === marshalSorted(b)
 }
 
+const PIN_FIELDS = ["sourcePath", "filename", "expectedSizeBytes", "sha256", "source"]
+
+/** What an entry downloads: its repository, revision and pinned files. */
+const downloadIdentity = (m: JsonObject): string => {
+  const source = m["source"]
+  const artifacts = Array.isArray(m["artifacts"]) ? m["artifacts"].filter(isObject) : []
+  const pins = artifacts.map((a) => {
+    const pin = Object.fromEntries(PIN_FIELDS.filter((k) => Object.hasOwn(a, k)).map((k) => [k, a[k]]))
+    if (typeof pin["sha256"] === "string") pin["sha256"] = pin["sha256"].toLowerCase()
+    return marshalSorted(pin)
+  })
+  return marshalSorted([
+    typeof source === "string" ? source.replace(/\/+$/, "") : (source ?? null),
+    m["repositoryRevision"] ?? null,
+    m["kind"] ?? null,
+    pins.sort(compareBytes)
+  ])
+}
+
+/**
+ * Whether a complete user entry downloads exactly what the built-in one does: a model added before
+ * it joined the catalog. The built-in entry then applies as shipped.
+ */
+const supersededByBuiltIn = (builtIn: JsonObject, user: JsonObject): boolean =>
+  Result.isSuccess(decodeStrict(user)) && downloadIdentity(builtIn) === downloadIdentity(user)
+
 const modelIdOf = (m: JsonObject): string | undefined => {
   const id = m["modelId"]
   return typeof id === "string" ? id : undefined
@@ -336,6 +361,10 @@ export const composeLayers = (
       continue
     }
     const base = entries.get(id)
+    if (base?.tier === "built-in" && supersededByBuiltIn(base.raw, m)) {
+      seen.set(id, path)
+      continue
+    }
     const merged: Record<string, unknown> = base !== undefined ? { ...base.raw } : {}
     let changedLaunch = false
     const changed = new Set<string>()

@@ -55,7 +55,6 @@ export interface ManagementOptions {
 }
 
 /** One model's operation. */
-/** One model's operation. */
 export interface Operation {
   readonly action: string
   /** running | complete | failed | cancelled */
@@ -228,7 +227,6 @@ export class ModelManagement {
     return this.progress.installing
   }
 
-  /** The operation recorded for a model (a copy), if any. */
   /** The operation recorded for a model (a copy), if any. */
   operation(modelId: string): Operation | undefined {
     return this.progress.operations.get(modelId)

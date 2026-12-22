@@ -139,7 +139,7 @@ export const modelJson = (m: Model): Record<string, unknown> => {
   }
 }
 
-/** Features: the legacy `features` tag list. */
+/** The `features` tags: capability ids and how the model runs. */
 export const features = (s: Spec): Array<string> => {
   const tags = s.capabilities.map((c) => c.id)
   if (s.outputFormat !== "") tags.push(s.outputFormat + "-output")

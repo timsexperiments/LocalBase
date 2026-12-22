@@ -15,7 +15,7 @@ describe("lab debug listener", () => {
     try {
       const stats = (await (await fetch(`http://127.0.0.1:${d.port}/debug/stats`)).json()) as Record<string, number> // the JSON labStats wrote
       expect(Object.keys(stats)).toEqual([
-        "goroutines",
+        "fibers",
         "fds",
         "threads",
         "heapInuse",
@@ -66,20 +66,19 @@ describe("lab debug listener", () => {
     expect(p.exitCode).toBe(0)
   })
 
-  // The lab's goroutines: test/lab checks there are some, and test/chaos that a held request holds one.
-  test("goroutines are the fibers the supervised program has running", async () => {
-    const before = labStats()["goroutines"] ?? 0
+  test("counts the fibers the supervised program has running", async () => {
+    const before = labStats()["fibers"] ?? 0
     const during = await Effect.runPromise(
       Effect.gen(function* () {
         const gate = yield* Deferred.make<void>()
         const held = yield* Effect.forEach([1, 2, 3], () => Effect.forkChild(Deferred.await(gate)))
-        const n = labStats()["goroutines"] ?? 0
+        const n = labStats()["fibers"] ?? 0
         yield* Deferred.succeed(gate, undefined)
         yield* Fiber.joinAll(held)
         return n
       }).pipe(Effect.withSupervisor(liveFibers))
     )
     expect(during - before).toBe(4) // the region's own fiber and the three it forked
-    expect(labStats()["goroutines"]).toBe(before)
+    expect(labStats()["fibers"]).toBe(before)
   })
 })

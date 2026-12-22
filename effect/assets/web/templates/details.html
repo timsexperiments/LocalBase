@@ -125,7 +125,7 @@
     </div>
     <div class="grid gap-1">
       <label for="placement-ctx" class="text-base font-semibold">Context size (tokens, shared by all models)</label>
-      <input autocomplete="off" id="placement-ctx" name="context_size" type="number" min="256" inputmode="numeric" class="input min-h-11" value="{{.ReqInt "contextSize"}}">
+      <input autocomplete="off" id="placement-ctx" name="context_size" type="number" min="2048" inputmode="numeric" class="input min-h-11" value="{{.ReqInt "contextSize"}}">
       <input type="hidden" name="context_size_was" value="{{.ReqInt "contextSize"}}">
     </div>
     <div class="flex flex-wrap gap-2">

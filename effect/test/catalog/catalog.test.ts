@@ -36,6 +36,20 @@ describe("built-in catalog", () => {
     expect(c.diagnostics).toEqual([])
   })
 
+  test.each([
+    ["the same files", {}, "qualified", "built-in"],
+    ["another revision", { repositoryRevision: "0".repeat(40) }, "modified", "user"]
+  ])("a complete user entry for a built-in id with %s", (_name, change, trust, tier) => {
+    const dir = tempDir()
+    const id = "qwen3-embedding-0.6b-q8_0"
+    const builtIn = builtInEntries().find((e) => e["modelId"] === id)!
+    const added = { ...builtIn, notes: "mine", contextWindowTokens: 4096, ...change }
+    fs.writeFileSync(join(dir, "added.json"), JSON.stringify(added), { mode: 0o600 })
+    const c = Effect.runSync(load(dir))
+    expect(c.diagnostics).toEqual([])
+    expect(c.byId(id)).toMatchObject({ trust, tier })
+  })
+
   test("user patches set trust, and bad files are reported", () => {
     const dir = tempDir()
     const write = (name: string, body: string) => fs.writeFileSync(join(dir, name), body, { mode: 0o600 })

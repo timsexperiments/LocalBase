@@ -17,7 +17,7 @@ const openFiles = (): number => {
 
 let fibers = 0
 
-/** Counts the fibers it sees from their start to their end: the lab's goroutines. */
+/** Counts the fibers it sees from their start to their end. */
 export const liveFibers: Supervisor.Supervisor = {
   onStart: () => {
     fibers++
@@ -33,7 +33,7 @@ export const liveFibers: Supervisor.Supervisor = {
 export const labStats = (): Record<string, number> => {
   const heap = heapStats()
   return {
-    goroutines: fibers,
+    fibers,
     fds: openFiles(),
     threads: 0,
     heapInuse: heap.heapCapacity,

@@ -5,7 +5,7 @@
  */
 import { Config, Effect, Option } from "effect"
 import type { Config as StoreConfig } from "../store/config.ts"
-import { DocumentError } from "./conf.ts"
+import { DocumentError, MIN_CONTEXT_TOKENS } from "./conf.ts"
 
 /** The variables applyEnv reads. */
 export const ENV_NAMES = [
@@ -52,7 +52,7 @@ export const applyEnvFrom = (
   return (
     num("LOCALBASE_PORT", (n) => (cfg.port = n), 1, 65535) ??
     num("LOCALBASE_STT_PORT", (n) => (cfg.sttPort = n), 1, 65535) ??
-    num("LOCALBASE_CTX_SIZE", (n) => (cfg.ctxSize = n), 2048, 2_147_483_647)
+    num("LOCALBASE_CTX_SIZE", (n) => (cfg.ctxSize = n), MIN_CONTEXT_TOKENS, 2_147_483_647)
   )
 }
 

@@ -165,12 +165,12 @@ export const boundedText = (input: string, max: number): string => {
   return s
 }
 
-const homeDirRe = /(\/Users|\/home)\/[^/\t\n\f\r "':]+/g
+const homeDirRe = /(\/Users|\/home|\b[A-Za-z]:\\Users)([/\\])[^/\\\t\n\f\r "':]+/g
 const addressRe = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/g
 
 /** Text for anything that leaves this computer: no home directory and no email address. */
 export const withoutIdentity = (s: string): string =>
-  s.replace(homeDirRe, "$1/<someone>").replace(addressRe, "<address>")
+  s.replace(homeDirRe, "$1$2<someone>").replace(addressRe, "<address>")
 
 /** Removes what {@link boundedText} removes before it looks for anything to redact. */
 export const stripAnsi = (s: string): string => s.replace(ansiRe, "")

@@ -5,6 +5,7 @@
  * is never restarted here, and a change is refused while the model is loading.
  */
 import { Effect, Result } from "effect"
+import { MIN_CONTEXT_TOKENS } from "../conf/conf.ts"
 import { AUTO, CUSTOM, PlacementError, type Request as PlacementRequest } from "../placement/placement.ts"
 import type { Actor } from "../shared/changeLog.ts"
 import { Refused, refused, Unavailable } from "../shared/refusal.ts"
@@ -74,8 +75,13 @@ const validate = (change: PlacementChange): Refused | undefined => {
     return refused(400, "placement_unsupported", "CPU expert layers and GPU layers apply to custom placement only.")
   }
   const ctx = change.contextSize
-  if (ctx !== undefined && (ctx < 256 || ctx > 2_147_483_647)) {
-    return refused(400, "placement_unsupported", "The context size must be at least 256 tokens.", "contextSize")
+  if (ctx !== undefined && (ctx < MIN_CONTEXT_TOKENS || ctx > 2_147_483_647)) {
+    return refused(
+      400,
+      "placement_unsupported",
+      `The context size must be at least ${MIN_CONTEXT_TOKENS} tokens.`,
+      "contextSize"
+    )
   }
   return undefined
 }

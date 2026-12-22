@@ -126,8 +126,7 @@ export class ChangeLog {
     return Effect.suspend(() => {
       const now = Date.now()
       if (!this.limiter.allow(now, area, auditActorLabel(actor.kind, actor.id))) return Effect.void
-      return changeSummary(this.limiter.flush(now)).pipe(
-        Effect.andThen(Effect.logInfo("Administration change.")),
+      const line = Effect.logInfo("Administration change.").pipe(
         Effect.annotateLogs({
           event: `audit.${area}-changed`,
           action: AUDIT_ACTION_RE.test(change.action) ? change.action : "",
@@ -137,6 +136,7 @@ export class ChangeLog {
           target_id: AUDIT_TARGET_RE.test(change.targetId) ? change.targetId : ""
         })
       )
+      return Effect.andThen(changeSummary(this.limiter.flush(now)), line)
     })
   }
 

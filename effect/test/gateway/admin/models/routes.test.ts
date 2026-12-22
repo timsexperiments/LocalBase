@@ -63,6 +63,8 @@ describe("default chat models", () => {
     ]) {
       expect((await call(route, "POST", "/_localbase/default-chat-models", bad)).status).toBe(400)
     }
+    const unknown = await call(route, "POST", "/_localbase/default-chat-models", `{"models":["nope"]}`)
+    expect(at(unknown.json, "error.code")).toBe("invalid_request")
     // Two chat models: a list. The first becomes the preferred model.
     const two = await call(route, "POST", "/", `{"models":["${OTHER_CHAT_MODEL}","${CHAT_MODEL}"]}`)
     expect(two.status).toBe(200)
@@ -396,7 +398,7 @@ describe("placement", () => {
     const layers = await call(route, "PUT", path, `{"mode":"gpu","gpuLayers":3}`)
     expect(layers.status).toBe(400)
     expect(at(layers.json, "error.code")).toBe("placement_unsupported")
-    const small = await call(route, "PUT", path, `{"contextSize":100}`)
+    const small = await call(route, "PUT", path, `{"contextSize":2047}`)
     expect(at(small.json, "error.param")).toBe("contextSize")
     expect((await call(route, "PUT", path, `{"mode":7}`)).status).toBe(400)
     for (const huge of ["10000000000000000", "9223372036854775808"]) {

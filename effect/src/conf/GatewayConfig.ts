@@ -14,7 +14,7 @@ import { loadConfig } from "../store/config.ts"
 import { NotConfiguredError } from "../store/errors.ts"
 import * as Store from "../store/store.ts"
 import { loadRoot } from "../catalog/feed.ts"
-import { DocumentError, InvalidError, validateModels } from "./conf.ts"
+import { DocumentError, InvalidError, MIN_CONTEXT_TOKENS, validateModels } from "./conf.ts"
 import { applyEnv } from "./env.ts"
 
 export type AuthMode = "bearer" | "x-api-key" | "either"
@@ -152,7 +152,7 @@ export const resolveSettings = Effect.fn("GatewayConfig.resolve")(function* (fla
   const invalid = [
     range("--port", settings.port, 1, 65535),
     range("--llm-port", settings.llmPort, 1, 65535),
-    range("--ctx-size", settings.ctxSize, 2048, Number.MAX_SAFE_INTEGER),
+    range("--ctx-size", settings.ctxSize, MIN_CONTEXT_TOKENS, Number.MAX_SAFE_INTEGER),
     range("--inference-queue-capacity", settings.queue.capacity, 1, 10_000),
     range("--inference-queue-timeout-ms", settings.queue.timeoutMs, 1, 3_600_000)
   ].filter((m) => m !== undefined)

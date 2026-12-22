@@ -193,6 +193,9 @@ export const validateModels = (c: Config, cat: Catalog, eligibility: boolean): A
   return issues
 }
 
+/** The smallest context the gateway serves with. */
+export const MIN_CONTEXT_TOKENS = 2048
+
 /** Checks the non-model fields. */
 export const validateRow = (c: Config): Array<Issue> => {
   const issues: Array<Issue> = []
@@ -211,7 +214,8 @@ export const validateRow = (c: Config): Array<Issue> => {
   port("port", c.port)
   host("sttHost", c.sttHost)
   port("sttPort", c.sttPort)
-  if (c.ctxSize < 2048 || c.ctxSize > 2_147_483_647) issues.push({ path: "ctxSize", message: "must be at least 2048" })
+  if (c.ctxSize < MIN_CONTEXT_TOKENS || c.ctxSize > 2_147_483_647)
+    issues.push({ path: "ctxSize", message: `must be at least ${MIN_CONTEXT_TOKENS}` })
   if (c.ctxMode !== "auto" && c.ctxMode !== "explicit") {
     issues.push({ path: "ctxMode", message: `must be "auto" or "explicit"` })
   }

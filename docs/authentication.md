@@ -2,13 +2,11 @@
 
 > For a browser on the same computer, you don't need any of this: see the [first-run sign-in link](first-run-sign-in.md). `--no-auth` is [for local development only](no-auth.md).
 
-> GitHub sign-in applies to the older TypeScript version. The Go version offers OIDC, Cloudflare Access and magic links; existing GitHub registrations can only be listed and removed.
-
 LocalBase separates browser users from machine clients.
 
 | Caller              | Credential                                             | Configuration           |
 | ------------------- | ------------------------------------------------------ | ----------------------- |
-| Browser user        | Cloudflare Access, OIDC, GitHub, or magic-link session | `local-base access ...` |
+| Browser user        | Cloudflare Access, OIDC, or magic-link session         | `local-base access ...` |
 | Machine client      | Scoped LocalBase API key                               | `local-base keys ...`   |
 | Local administrator | Read and write access to the LocalBase data directory  | Local CLI               |
 
@@ -55,7 +53,7 @@ the CLI, management endpoint, or browser UI. Use `--public-client` only for a
 provider registration that explicitly permits public clients.
 
 `--permissions` applies to everyone the provider accepts, and for a public issuer
-such as Google or GitHub that may be anyone with an account. Without it, signing in
+such as Google that may be anyone with an account. Without it, signing in
 gives nothing until a policy or an invitation says otherwise.
 
 Never give everyone a provider accepts `models:manage`, `access:manage`,
@@ -82,27 +80,6 @@ Removing the last registration disables browser access.
 OIDC discovery keeps this integration provider-neutral. Google, Microsoft
 Entra, Okta, Auth0, Keycloak, and other standards-compliant OIDC providers use
 the same command and callback.
-
-GitHub uses its OAuth web flow rather than OIDC. Create a GitHub OAuth app with
-`${LOCALBASE_PUBLIC_ORIGIN}/github/callback` as its callback URL, then configure
-it without putting the secret in process arguments:
-
-```bash
-: "${LOCALBASE_GITHUB_CLIENT_ID:?required}"
-: "${LOCALBASE_GITHUB_CLIENT_SECRET:?required}"
-
-local-base --non-interactive --json access github add \
-  --id github \
-  --name GitHub \
-  --client-id "$LOCALBASE_GITHUB_CLIENT_ID" \
-  --client-secret-env LOCALBASE_GITHUB_CLIENT_SECRET \
-  --origin "$LOCALBASE_PUBLIC_ORIGIN"
-```
-
-GitHub and OIDC registrations share the provider picker. LocalBase uses the
-immutable numeric GitHub account ID as the subject and accepts only the
-verified primary email for email-based policy bindings. Use `access github
-list` and `access github remove ID` for automation.
 
 LocalBase does not consume SAML assertions directly. Put a SAML provider behind
 Cloudflare Access or an identity broker that exposes OpenID Connect to
@@ -374,7 +351,7 @@ the management endpoints:
 - `GET` and `POST /_localbase/access-management`
 - `GET` and `POST /_localbase/api-keys`
 
-Direct provider management uses `upsert-oidc`, `upsert-github`, and
+Direct provider management uses `upsert-oidc` and
 `remove-registration`. Reads return every registration with client secrets
 redacted, along with managed users and the configured role summaries. Managed
 user mutations use `invite-user`, `replace-user-roles`, `enable-user`,

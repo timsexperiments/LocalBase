@@ -63,7 +63,7 @@ export const memoryJSON = (f: Fit): Record<string, unknown> => ({
   systemMemoryGb: f.systemMemoryGb
 })
 
-/** A catalog spec plus the legacy features list, as a map. */
+/** A catalog spec with its `features` tags. */
 export const specJSON = (s: Spec, extra: Record<string, unknown> = {}): Record<string, unknown> => ({
   ...specJson(s),
   features: features(s),

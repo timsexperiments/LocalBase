@@ -120,9 +120,9 @@ test("no prompt, key or token leaves the process in a span or a log record", asy
     Effect.fail(new Error("Download failed.", { cause: new Error(`GET ${signed}`) })).pipe(
       Effect.withSpan("boom.signed")
     ),
-    Effect.fail(new Error("SECRET-person@example.com at /Users/SECRET-person/models")).pipe(
-      Effect.withSpan("boom.identity")
-    ),
+    Effect.fail(
+      new Error("SECRET-person@example.com at /Users/SECRET-person/models and C:\\Users\\SECRET-person\\models")
+    ).pipe(Effect.withSpan("boom.identity")),
     Effect.fail({ token: "SECRET-json-token" }).pipe(Effect.withSpan("boom.object")),
     Effect.fail('bad body {"prompt": "SECRET-prompt"}').pipe(Effect.withSpan("boom.content"))
   ]

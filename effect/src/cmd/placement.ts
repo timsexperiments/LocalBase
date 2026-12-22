@@ -8,6 +8,7 @@
  */
 import { Effect, References, Result } from "effect"
 import type { ChildProcessSpawner } from "effect/process"
+import { MIN_CONTEXT_TOKENS } from "../conf/conf.ts"
 import { installation } from "../catalog/download.ts"
 import { type Ctx, inputf } from "../cli/cli.ts"
 import * as instance from "../instance/instance.ts"
@@ -238,7 +239,8 @@ const changePlacement = (c: Ctx, e: Env, llm: LLM, id: string, deviceId: string)
     let sized: typeof e.config | undefined
     if (c.has("context-size")) {
       const n = wholeNumber(c.string("context-size"))
-      if (n === undefined || n < 256) return yield* inputf("--context-size must be at least 256 tokens")
+      if (n === undefined || n < MIN_CONTEXT_TOKENS)
+        return yield* inputf(`--context-size must be at least ${MIN_CONTEXT_TOKENS} tokens`)
       sized = cloneConfig(e.config)
       sized.ctxSize = n
       sized.ctxMode = "explicit"

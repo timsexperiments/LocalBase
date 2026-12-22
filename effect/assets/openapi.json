@@ -1992,7 +1992,7 @@
                   "gpuLayers": {"type": "integer", "description": "`custom` only."},
                   "contextSize": {
                     "type": "integer",
-                    "minimum": 256,
+                    "minimum": 2048,
                     "maximum": 2147483647,
                     "description": "Sets the shared context size for all models."
                   }
