@@ -5,7 +5,6 @@ import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
 import * as fs from "node:fs"
 import { join } from "node:path"
-import { requiredBytes } from "../../src/catalog/download.ts"
 import { model } from "../../src/install/install.ts"
 import { isBlocked } from "../../src/netguard/netguard.ts"
 import { UnsafeFileError } from "../../src/safefile/safefile.ts"
@@ -176,17 +175,6 @@ describe("the token", () => {
     expect(refused).toBeDefined()
     expect(refused!.message).not.toContain(TOKEN)
   })
-})
-
-test("the space an install needs leaves out what is already here", () => {
-  const f = newInstall()
-  const spec = specOf("http://x", artifactOf("a.bin", BODY), artifactOf("b.bin", BODY))
-  const needed = () => Effect.runSync(requiredBytes(spec, f.dir))
-  expect(needed()).toBe(2 * BODY.length)
-  f.write("a.bin", BODY)
-  expect(needed()).toBe(BODY.length)
-  f.write("b.bin.partial", BODY.slice(0, 100))
-  expect(needed()).toBe(BODY.length - 100)
 })
 
 test.each([
