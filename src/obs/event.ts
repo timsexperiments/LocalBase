@@ -222,9 +222,9 @@ export const attribute = (key: string, v: unknown): readonly [string, unknown] |
     if (f !== undefined && f >= 0 && Number.isFinite(f)) return [k, typeof v === "bigint" ? f : v]
     return [k, REDACTED]
   }
+  if (typeof v === "boolean") return [k, v]
   if (sensitiveKey.test(key) || contentKey.test(key)) return [k, REDACTED]
   if (typeof v === "string") return [k, boundedText(v, MAX_ATTRIBUTE_VALUE)]
-  if (typeof v === "boolean") return [k, v]
   const f = toFloat(v)
   if (f !== undefined) return Number.isFinite(f) ? [k, f] : undefined
   return undefined

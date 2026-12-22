@@ -30,7 +30,7 @@ const auditing = (openSink?: (dir: string) => Sink) => {
     log: new Log(root, warn, openSink),
     records: (): Array<Record<string, unknown>> =>
       fs
-        .readFileSync(join(root.logsDir, "events.jsonl"), "utf8")
+        .readFileSync(join(root.logsDir, "audit.jsonl"), "utf8")
         .trim()
         .split("\n")
         .map((line) => {
@@ -89,16 +89,17 @@ test.each<[string, (l: Log) => Effect.Effect<void>, Record<string, unknown>]>([
     { message: CHANGE.message, actor_kind: "cli", action: "remove", ...target("backend", "b.1"), backend_id: "b.1" }
   ],
   [
-    "backup.created",
+    "audit.backup-created",
     (l) => l.backupCreated(true, 12345),
-    { message: "backup.created", secretsincluded: expect.anything(), bytes: 12345 }
+    { message: "Backup created.", ...CLI, secretsincluded: true, bytes: 12345 }
   ],
   [
-    "backup.restored",
+    "audit.backup-restored",
     (l) => l.backupRestored(restored),
     {
-      message: "backup.restored",
-      secretsincluded: expect.anything(),
+      message: "Backup restored.",
+      ...CLI,
+      secretsincluded: false,
       revocationskept: 2,
       keyskept: 3,
       keysleftout: 1,
