@@ -1,5 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
+import { isObject } from "../shared/guards.ts"
+import { compareBytes } from "../shared/order.ts"
 /**
  * The few places where structured output depends on how Go's encoding/json
  * reads and writes JSON, rather than on JSON.parse/JSON.stringify:
@@ -13,8 +15,6 @@
  */
 
 export type JsonObject = { readonly [key: string]: unknown }
-
-export const isObject = (v: unknown): v is JsonObject => typeof v === "object" && v !== null && !Array.isArray(v)
 
 /** An own property, never one inherited from Object.prototype. */
 export const get = (o: JsonObject | undefined, key: string): unknown =>
@@ -59,22 +59,6 @@ export const wellFormed = (v: unknown): unknown => {
     return out
   }
   return v
-}
-
-/** Compares strings by their UTF-8 bytes (Go's sort.Strings), which is code point order. */
-export const compareBytes = (a: string, b: string): number => {
-  const n = Math.min(a.length, b.length)
-  for (let i = 0; i < n; i++) {
-    const x = a.charCodeAt(i)
-    const y = b.charCodeAt(i)
-    if (x === y) continue
-    // A surrogate stands for a code point above U+FFFF, so it sorts after any other unit.
-    const sx = x >= 0xd800 && x <= 0xdfff
-    const sy = y >= 0xd800 && y <= 0xdfff
-    if (sx !== sy) return sx ? 1 : -1
-    return x - y
-  }
-  return a.length - b.length
 }
 
 export const sortedKeys = (o: JsonObject): Array<string> => Object.keys(o).sort(compareBytes)

@@ -5,7 +5,7 @@ import { Effect } from "effect"
 import { readFileSync, statSync } from "node:fs"
 import { inputf } from "../cli/cli.ts"
 import { findError } from "../cli/printable.ts"
-import { goStruct } from "../obs/json.ts"
+import { struct } from "../obs/json.ts"
 import * as voices from "../voices/voices.ts"
 import { type Cmd, withEnv } from "./common.ts"
 import { storeOf } from "./env.ts"
@@ -18,14 +18,14 @@ export const describeVoice = (v: voices.Voice): string =>
 
 /** A voice as Go's struct marshals it. */
 export const voiceJSON = (v: voices.Voice): voices.Voice =>
-  goStruct({
+  struct({
     id: v.id,
     name: v.name,
     durationMs: v.durationMs,
     sizeBytes: v.sizeBytes,
     sha256: v.sha256,
     createdAt: v.createdAt,
-    consent: goStruct({ statement: v.consent.statement, attestedAt: v.consent.attestedAt }),
+    consent: struct({ statement: v.consent.statement, attestedAt: v.consent.attestedAt }),
     ...(v.createdBy !== undefined && v.createdBy !== "" ? { createdBy: v.createdBy } : {})
   })
 

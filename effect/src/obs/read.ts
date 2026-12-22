@@ -318,7 +318,7 @@ export const follow = <E, R>(rootDir: string, f: Filters, emit: (e: Event) => Ef
  * fmt's `%.1f`: the exact binary value rounded half to even, written in full (never in exponent
  * form). toFixed rounds a tie up and switches to exponent form at 1e21.
  */
-export const goFixed1 = (x: number): string => {
+export const fixed1 = (x: number): string => {
   if (Number.isNaN(x)) return "NaN"
   if (!Number.isFinite(x)) return x > 0 ? "+Inf" : "-Inf"
   const sign = x < 0 || Object.is(x, -0) ? "-" : ""
@@ -338,6 +338,6 @@ export const goFixed1 = (x: number): string => {
 export const human = (e: Event): string => {
   const trace = e.trace === undefined ? "" : ` trace=${e.trace.traceId}/${e.trace.spanId}`
   const req =
-    e.http === undefined ? "" : ` ${e.http.method} ${e.http.path} ${e.http.status} ${goFixed1(e.http.durationMs)}ms`
+    e.http === undefined ? "" : ` ${e.http.method} ${e.http.path} ${e.http.status} ${fixed1(e.http.durationMs)}ms`
   return `${e.timestamp} ${e.severity.toUpperCase()} ${e.component} ${e.message}${trace}${req}`
 }

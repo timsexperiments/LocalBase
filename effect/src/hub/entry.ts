@@ -9,7 +9,7 @@ import { type Artifact, type Spec, specJson } from "../catalog/spec.ts"
 import { toFixed1 } from "../jsjson/jsjson.ts"
 import { validId } from "../models/model.ts"
 import { analyzeChatTemplate } from "../runtime/capabilities.ts"
-import { goQuote } from "../termsafe/termsafe.ts"
+import { quoted } from "../termsafe/termsafe.ts"
 import { selectFile, selectProjector, shardsOf, takenFilenames, entryChoices } from "./choices.ts"
 import {
   commercialStatus,
@@ -32,7 +32,7 @@ import {
   modelIdFor,
   quantOf,
   type Reference,
-  goTrimSpace,
+  trimWhitespace,
   SHARD_RE,
   sizeOf,
   slug,
@@ -157,7 +157,7 @@ export const generateEntry = (
   if (!validId(modelId)) {
     return Result.fail(
       HubError.of(
-        `${goQuote(modelId)} is not a usable model id; choose one with --id (lowercase letters, digits, ".", "_" and "-").`
+        `${quoted(modelId)} is not a usable model id; choose one with --id (lowercase letters, digits, ".", "_" and "-").`
       )
     )
   }
@@ -424,7 +424,7 @@ const loraEntry = (
   let trigger = ""
   const v = info.cardData?.["instance_prompt"]
   if (typeof v === "string") {
-    const tr = goTrimSpace(v)
+    const tr = trimWhitespace(v)
     if (tr !== "" && [...tr].length <= 200) trigger = tr
   }
   const spec = e.spec
@@ -450,7 +450,7 @@ const loraEntry = (
   spec["commercialStatus"] = stricterStatus(commonStatus, t.commercialStatus)
   spec["catch"] = `${String(commonCatch)} Base model ${t.modelId}: ${t.catch}`
   let notes = `${String(commonNotes)} LoRA for ${profile.label}: sd-server applies ${filename} to the weights, VAE and encoders pinned by the ${t.modelId} entry.`
-  if (trigger !== "") notes += ` The model card's trigger phrase is ${goQuote(trigger)}.`
+  if (trigger !== "") notes += ` The model card's trigger phrase is ${quoted(trigger)}.`
   spec["notes"] = notes
   return undefined
 }

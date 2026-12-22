@@ -5,6 +5,7 @@
  * read as Go reads them: a field a record leaves out is zero.
  */
 import measurementsText from "../../../internal/memory/measurements.json" with { type: "text" }
+import { isObject } from "../shared/guards.ts"
 
 /** One checked-in calibration record. */
 export interface Measurement {
@@ -32,7 +33,6 @@ export interface Measurement {
 const RAW: unknown = measurementsText
 
 type Json = { readonly [k: string]: unknown }
-const isObject = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v)
 const str = (o: Json, k: string): string => (typeof o[k] === "string" ? (o[k] as string) : "")
 const num = (o: Json, k: string): number => (typeof o[k] === "number" ? (o[k] as number) : 0)
 const flag = (o: Json, k: string): boolean => o[k] === true

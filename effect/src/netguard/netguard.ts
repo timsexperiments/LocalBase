@@ -15,8 +15,9 @@ import { FetchHttpClient, HttpClient } from "effect/http"
 import * as dns from "node:dns"
 import type { LookupAddress, LookupAllOptions, LookupOneOptions } from "node:dns"
 import { makeAgents, nodeRequest, requestParts } from "../localhttp/nodeFetch.ts"
-import { goQuote } from "../termsafe/termsafe.ts"
+import { quoted } from "../termsafe/termsafe.ts"
 import { contains, isLoopback, parseAddr, parsePrefix, unmap, type Addr, type Prefix } from "./addr.ts"
+import { splitHostPort } from "../shared/address.ts"
 
 /** What an address is to a download. */
 export type Class = "public" | "private" | "never"
@@ -250,23 +251,6 @@ export const proxyHosts = (): Array<string> =>
     .filter((u): u is URL => u !== undefined && hostname(u) !== "")
     .map(hostname)
 
-/** net.SplitHostPort: the host (without brackets) and port, or undefined when s has no port. */
-const splitHostPort = (s: string): { host: string; port: string } | undefined => {
-  const i = s.lastIndexOf(":")
-  if (i < 0) return undefined
-  let host: string
-  if (s.startsWith("[")) {
-    const end = s.indexOf("]")
-    if (end < 0 || end + 1 !== i) return undefined
-    host = s.slice(1, end)
-  } else {
-    host = s.slice(0, i)
-    if (host.includes(":")) return undefined
-  }
-  if (host.includes("[") || host.includes("]") || s.slice(i + 1).includes("]")) return undefined
-  return { host, port: s.slice(i + 1) }
-}
-
 /** net.ParseIP, unmapped so that comparing two is Go's IP.Equal. */
 const parseIP = (s: string): Addr | undefined => {
   const a = s.includes("%") ? undefined : parseAddr(s)
@@ -410,7 +394,7 @@ export class UrlError extends Data.TaggedError("UrlError")<{
   readonly cause: Error
 }> {
   override get message() {
-    return `${this.op} ${goQuote(this.url)}: ${this.cause.message}`
+    return `${this.op} ${quoted(this.url)}: ${this.cause.message}`
   }
 }
 

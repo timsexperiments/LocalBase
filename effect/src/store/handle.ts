@@ -13,7 +13,7 @@ import type { SqlClient } from "effect/sql"
 import * as fs from "node:fs"
 import * as config from "./config.ts"
 import { InUseError, StoreError, WALRefusedError } from "./errors.ts"
-import * as goschema from "./goschema.ts"
+import * as localSchema from "./localSchema.ts"
 import { type HeldFile, holdFile, letGo } from "./heldFile.ts"
 import * as keys from "./keys.ts"
 import { loadMigrations, DRIZZLE_TABLE, statements } from "./migrations.ts"
@@ -160,7 +160,7 @@ const migrate = (sql: SqlClient.SqlClient) =>
         }
         yield* sql`INSERT INTO "__drizzle_migrations" ("hash", "created_at") VALUES (${m.hash}, ${m.createdAt})`
       }
-      yield* goschema.applyGoSchema(sql)
+      yield* localSchema.applyLocalSchema(sql)
     })
   ).pipe(Effect.mapError((e) => (e instanceof StoreError ? e : describe("")(e))))
 
@@ -228,7 +228,7 @@ export class Store {
   saveConfig(c: config.Config) {
     return config.saveConfig(this.sql, c)
   }
-  saveConfigMarking(c: config.Config, ...settings: ReadonlyArray<goschema.SettingValue>) {
+  saveConfigMarking(c: config.Config, ...settings: ReadonlyArray<localSchema.SettingValue>) {
     return config.saveConfigMarking(this.sql, c, settings)
   }
   markRestartPending(c: config.Config) {
@@ -296,51 +296,51 @@ export class Store {
     return records.countVoices(this.sql)
   }
 
-  // goschema.go
+  // localSchema.go
   saveImportedModel(id: string, definition: string) {
-    return goschema.saveImportedModel(this.sql, id, definition)
+    return localSchema.saveImportedModel(this.sql, id, definition)
   }
   importedModels() {
-    return goschema.importedModels(this.sql)
+    return localSchema.importedModels(this.sql)
   }
   importedModelById(id: string) {
-    return goschema.importedModelById(this.sql, id)
+    return localSchema.importedModelById(this.sql, id)
   }
   deleteImportedModel(id: string) {
-    return goschema.deleteImportedModel(this.sql, id)
+    return localSchema.deleteImportedModel(this.sql, id)
   }
   backendChoice(modelId: string, deviceId: string) {
-    return goschema.backendChoice(this.sql, modelId, deviceId)
+    return localSchema.backendChoice(this.sql, modelId, deviceId)
   }
   setBackendChoice(modelId: string, deviceId: string, backendId: string, variantId: string) {
-    return goschema.setBackendChoice(this.sql, modelId, deviceId, backendId, variantId)
+    return localSchema.setBackendChoice(this.sql, modelId, deviceId, backendId, variantId)
   }
   resetBackendChoice(modelId: string, deviceId: string) {
-    return goschema.resetBackendChoice(this.sql, modelId, deviceId)
+    return localSchema.resetBackendChoice(this.sql, modelId, deviceId)
   }
   setting(key: string) {
-    return goschema.setting(this.sql, key)
+    return localSchema.setting(this.sql, key)
   }
   setSetting(key: string, value: string) {
-    return goschema.setSetting(this.sql, key, value)
+    return localSchema.setSetting(this.sql, key, value)
   }
   settingInt(key: string) {
-    return goschema.settingInt(this.sql, key)
+    return localSchema.settingInt(this.sql, key)
   }
   privateImportsAllowed() {
-    return goschema.privateImportsAllowed(this.sql)
+    return localSchema.privateImportsAllowed(this.sql)
   }
   localPathImportsAllowed() {
-    return goschema.localPathImportsAllowed(this.sql)
+    return localSchema.localPathImportsAllowed(this.sql)
   }
   placement(modelId: string, deviceId: string) {
-    return goschema.placement(this.sql, modelId, deviceId)
+    return localSchema.placement(this.sql, modelId, deviceId)
   }
-  setPlacement(modelId: string, deviceId: string, p: goschema.Placement) {
-    return goschema.setPlacement(this.sql, modelId, deviceId, p)
+  setPlacement(modelId: string, deviceId: string, p: localSchema.Placement) {
+    return localSchema.setPlacement(this.sql, modelId, deviceId, p)
   }
   resetPlacement(modelId: string, deviceId: string) {
-    return goschema.resetPlacement(this.sql, modelId, deviceId)
+    return localSchema.resetPlacement(this.sql, modelId, deviceId)
   }
 }
 

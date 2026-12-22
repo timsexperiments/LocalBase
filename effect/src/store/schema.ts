@@ -10,7 +10,7 @@ import { Database } from "bun:sqlite"
 import { Effect } from "effect"
 import type { SqlClient } from "effect/sql"
 import { StoreError } from "./errors.ts"
-import { GO_SCHEMA } from "./goschema.ts"
+import { LOCAL_SCHEMA } from "./localSchema.ts"
 import { DRIZZLE_TABLE, DRIZZLE_TABLE_NAME, loadMigrations, statements } from "./migrations.ts"
 import { makeClient } from "./sqlite.ts"
 
@@ -191,7 +191,7 @@ export const createSchemaAt = Effect.fn("store.createSchemaAt")(function* (sql: 
     }
     yield* sql`INSERT INTO "__drizzle_migrations" (hash, created_at) VALUES (${m.hash}, ${m.createdAt})`
   }
-  for (const stmt of GO_SCHEMA) yield* sql.unsafe(stmt)
+  for (const stmt of LOCAL_SCHEMA) yield* sql.unsafe(stmt)
 })
 
 /** ExpectedShape: what this build creates at a migration level, Go tables included. */
@@ -212,7 +212,7 @@ const GO_TABLE = /CREATE TABLE IF NOT EXISTS ([a-z_]+)/
 
 /** GoTables: the tables this build adds on open, rather than through a migration. */
 export const goTables = (): ReadonlyArray<string> =>
-  GO_SCHEMA.flatMap((stmt) => {
+  LOCAL_SCHEMA.flatMap((stmt) => {
     const m = GO_TABLE.exec(stmt)
     return m?.[1] === undefined ? [] : [m[1]]
   })

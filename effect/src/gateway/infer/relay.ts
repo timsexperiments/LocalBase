@@ -9,7 +9,7 @@ import { Data, Effect, Queue, Scope, Stream } from "effect"
 import { HttpServerRequest, HttpServerResponse } from "effect/http"
 import { makeFetch } from "../../localhttp/localhttp.ts"
 import { sizeText } from "../../memory/gib.ts"
-import * as GoJson from "../../models/gojson.ts"
+import * as JsonCodec from "../../models/json.ts"
 import { marshalSorted } from "../../obs/json.ts"
 import { inject, RunSpan } from "../../otlp/trace.ts"
 import { memoryEmergency } from "../../runtime/errors.ts"
@@ -428,12 +428,12 @@ export const batchOverflowMessage = (msg: string, kind: string): string => {
 export const inputParam = (kind: string): string =>
   kind === "decision" ? "state" : kind === "embeddings" ? "input" : "messages"
 
-const anyField = GoJson.field(GoJson.anyValue)
+const anyField = JsonCodec.field(JsonCodec.anyValue)
 /** relayUpstreamError's struct: {Error *struct{Message, Type, Param, Code any}}. */
-const UPSTREAM_ERROR = GoJson.struct("", "struct { Error *struct {...} }", {
-  error: GoJson.field(
-    GoJson.ptr(
-      GoJson.struct("", "struct { Message interface {}; ... }", {
+const UPSTREAM_ERROR = JsonCodec.struct("", "struct { Error *struct {...} }", {
+  error: JsonCodec.field(
+    JsonCodec.ptr(
+      JsonCodec.struct("", "struct { Message interface {}; ... }", {
         message: anyField,
         type: anyField,
         param: anyField,
@@ -444,7 +444,7 @@ const UPSTREAM_ERROR = GoJson.struct("", "struct { Error *struct {...} }", {
 })
 
 /** Whether every number in v fits a float64, as Unmarshal into interface{} requires. */
-const finiteNumbers = (v: GoJson.JValue): boolean => {
+const finiteNumbers = (v: JsonCodec.JValue): boolean => {
   switch (v.t) {
     case "number":
       return Number.isFinite(Number(v.text))
@@ -469,9 +469,9 @@ export const relayUpstreamError = (
 ): HttpServerResponse.HttpServerResponse => {
   // json.Unmarshal into Go's struct: keys matched case-insensitively, a repeated "error" merged
   // into the same struct, and any value of the wrong shape (or a number past float64) a failure.
-  const { value: body, err } = GoJson.unmarshal(raw, UPSTREAM_ERROR)
+  const { value: body, err } = JsonCodec.unmarshal(raw, UPSTREAM_ERROR)
   const e = body.error
-  const str = (v: GoJson.JValue | undefined) => (v !== undefined && v.t === "string" ? v.v : undefined)
+  const str = (v: JsonCodec.JValue | undefined) => (v !== undefined && v.t === "string" ? v.v : undefined)
   const message = str(e?.message)
   const type = str(e?.type)
   const fields = e === undefined ? [] : [e.message, e.type, e.param, e.code]

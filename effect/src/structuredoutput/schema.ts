@@ -10,21 +10,12 @@
  * invalid_json_schema; subset violations are unsupported_json_schema.
  */
 import { Data, Result } from "effect"
-import {
-  compareBytes,
-  decodeAnswer,
-  get,
-  has,
-  isObject,
-  type JsonObject,
-  marshalledLength,
-  number,
-  sortedKeys,
-  wellFormed
-} from "./gojson.ts"
+import { decodeAnswer, get, has, type JsonObject, marshalledLength, number, sortedKeys, wellFormed } from "./json.ts"
 import { goRegexpCompiles } from "./re2syntax.ts"
+import { compareBytes } from "../shared/order.ts"
+import { isObject } from "../shared/guards.ts"
 
-export type { JsonObject } from "./gojson.ts"
+export type { JsonObject } from "./json.ts"
 
 export const MAX_SCHEMA_DEPTH = 10
 export const MAX_SCHEMA_PROPERTIES = 5000

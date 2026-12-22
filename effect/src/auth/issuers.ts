@@ -12,9 +12,10 @@ import { transaction } from "../store/transactions.ts"
 import type { BrowserAccess } from "./access.ts"
 import { canonical } from "./auth.ts"
 import type { Identity } from "./decision.ts"
-import { AccessError, byteOrder, joinComma, type Policy } from "./policy.ts"
+import { AccessError, joinComma, type Policy } from "./policy.ts"
 import { type Db, exec, query, scanInt, scanNullString, scanString, type Sql } from "./sqlscan.ts"
-import { goEqualFold } from "./web.ts"
+import { equalFold } from "./web.ts"
+import { compareBytes } from "../shared/order.ts"
 
 /** The identity issuer of magic-link sign-ins. */
 export const magicIssuer = (origin: string): string => origin + "/magic-link"
@@ -33,7 +34,7 @@ export const issuersOf = (b: BrowserAccess | undefined): Array<string> => {
         else if (r.kind === "magic-link") out.push(magicIssuer(b.origin))
       }
   }
-  return [...new Set(out)].sort(byteOrder)
+  return [...new Set(out)].sort(compareBytes)
 }
 
 /** The providers people can sign in through, by the names they are shown. */
@@ -87,7 +88,7 @@ const chooseIssuer = (
   if (
     caller !== undefined &&
     email !== "" &&
-    goEqualFold(caller.verifiedEmail, email) &&
+    equalFold(caller.verifiedEmail, email) &&
     issuers.includes(caller.issuer)
   ) {
     return caller.issuer

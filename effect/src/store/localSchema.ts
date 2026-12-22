@@ -10,14 +10,15 @@ import { Effect } from "effect"
 import type { SqlClient } from "effect/sql"
 import { changesOf } from "./sqlite.ts"
 import { StoreError } from "./errors.ts"
+import { errorText } from "../shared/errors.ts"
 
 /**
  * The Go schema version this build writes and accepts. It stays 1 while tables are only added: a
  * deployed binary refuses a newer version, so raising it breaks rollback to it (DESIGN §20.8).
  */
-export const GO_SCHEMA_VERSION = 1
+export const LOCAL_SCHEMA_VERSION = 1
 
-export const GO_SCHEMA: ReadonlyArray<string> = [
+export const LOCAL_SCHEMA: ReadonlyArray<string> = [
   `CREATE TABLE IF NOT EXISTS go_schema (id INTEGER PRIMARY KEY CHECK (id = 1), version INTEGER NOT NULL)`,
   // Imported logical models (models.Model JSON). Device-local choices are
   // never stored here.
@@ -38,7 +39,7 @@ export const GO_SCHEMA: ReadonlyArray<string> = [
 		PRIMARY KEY (model_id, device_id)
 	)`,
   // One-time local sign-in (DESIGN §28): hashes only. Added without raising
-  // goSchemaVersion, like model_placements below.
+  // LOCAL_SCHEMA_VERSION, like model_placements below.
   `CREATE TABLE IF NOT EXISTS local_login_links (
 		token_hash TEXT PRIMARY KEY,
 		created_at INTEGER NOT NULL,
@@ -53,7 +54,7 @@ export const GO_SCHEMA: ReadonlyArray<string> = [
 		absolute_expires_at INTEGER NOT NULL
 	)`,
   // Usage (DESIGN §32): hourly totals, never content, and no per-request rows. Added
-  // without raising goSchemaVersion, like model_placements below.
+  // without raising LOCAL_SCHEMA_VERSION, like model_placements below.
   `CREATE TABLE IF NOT EXISTS usage_hourly (
 		hour INTEGER NOT NULL,
 		principal_kind TEXT NOT NULL,
@@ -77,7 +78,7 @@ export const GO_SCHEMA: ReadonlyArray<string> = [
 		updated_at TEXT NOT NULL
 	)`,
   // CPU/GPU placement per model and device (DESIGN §20). Added without
-  // raising goSchemaVersion: the deployed Go binary refuses a newer
+  // raising LOCAL_SCHEMA_VERSION: the deployed Go binary refuses a newer
   // version, and an unknown table is harmless to it and to TS (§20.8).
   `CREATE TABLE IF NOT EXISTS model_placements (
 		model_id TEXT NOT NULL,
@@ -107,27 +108,25 @@ export const GO_SCHEMA: ReadonlyArray<string> = [
 
 type Sql = SqlClient.SqlClient
 
-/** applyGoSchema: creates the Go tables and records or checks the version, inside migrate's transaction. */
-export const applyGoSchema = Effect.fn("store.applyGoSchema")(function* (sql: Sql) {
-  for (const stmt of GO_SCHEMA) {
+/** applyLocalSchema: creates the Go tables and records or checks the version, inside migrate's transaction. */
+export const applyLocalSchema = Effect.fn("store.applyLocalSchema")(function* (sql: Sql) {
+  for (const stmt of LOCAL_SCHEMA) {
     yield* sql
       .unsafe(stmt)
-      .pipe(Effect.mapError((cause) => new StoreError({ message: `go schema: ${messageOf(cause)}`, cause })))
+      .pipe(Effect.mapError((cause) => new StoreError({ message: `go schema: ${errorText(cause)}`, cause })))
   }
   const rows = yield* sql<{ version: number }>`SELECT version FROM go_schema WHERE id = 1`
   const row = rows[0]
   if (row === undefined) {
-    yield* sql`INSERT INTO go_schema (id, version) VALUES (1, ${GO_SCHEMA_VERSION})`
+    yield* sql`INSERT INTO go_schema (id, version) VALUES (1, ${LOCAL_SCHEMA_VERSION})`
     return
   }
-  if (Number(row.version) > GO_SCHEMA_VERSION) {
+  if (Number(row.version) > LOCAL_SCHEMA_VERSION) {
     return yield* new StoreError({
-      message: `database extension schema ${row.version} is newer than this build (${GO_SCHEMA_VERSION})`
+      message: `database extension schema ${row.version} is newer than this build (${LOCAL_SCHEMA_VERSION})`
     })
   }
 })
-
-const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 
 /** The ISO-8601 UTC timestamp TS stores (Date.toISOString), as Go's store.Now. */
 export const now = (): string => new Date().toISOString()

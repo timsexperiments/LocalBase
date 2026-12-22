@@ -3,13 +3,13 @@
 /** `version` (cmd/localbase/version.go): exactly which build this is. Bare --version stays the number alone. */
 import { Effect } from "effect"
 import type { Cmd } from "./common.ts"
-import { goStruct } from "../obs/json.ts"
+import { struct } from "../obs/json.ts"
 import { builtWithTestKey } from "../upgrade/testkey.ts"
 import { type Build, format, get } from "../version/version.ts"
 
 /** A build as Go's version.Build marshals: its fields in order, modified only when set. */
 export const buildJSON = (b: Build): Build =>
-  goStruct({
+  struct({
     version: b.version,
     commit: b.commit,
     date: b.date,

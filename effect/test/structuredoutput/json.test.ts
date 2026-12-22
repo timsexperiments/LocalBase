@@ -7,9 +7,10 @@
  */
 import { describe, expect, test } from "bun:test"
 import { Result } from "effect"
-import { compareBytes, decodeAnswer, marshalledLength } from "../../src/structuredoutput/gojson.ts"
+import { decodeAnswer, marshalledLength } from "../../src/structuredoutput/json.ts"
 import { goRegexpCompiles } from "../../src/structuredoutput/re2syntax.ts"
 import { MAX_SCHEMA_BYTES, outcome, prepare } from "../../src/structuredoutput/schema.ts"
+import { compareBytes } from "../../src/shared/order.ts"
 
 const anySchema = { type: "object", properties: { p: {} }, required: ["p"], additionalProperties: false }
 const check = (schema: unknown, content: string): string => {

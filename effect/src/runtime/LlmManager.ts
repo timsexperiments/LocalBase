@@ -25,7 +25,7 @@ import { canonicalOrSelf } from "../root/canonical.ts"
 import { lockScoped, ownerStateOf } from "../root/lock.ts"
 import { Root } from "../root/root.ts"
 import { loadConfig } from "../store/config.ts"
-import * as goschema from "../store/goschema.ts"
+import * as localSchema from "../store/localSchema.ts"
 import * as records from "../store/records.ts"
 import { releaseBuild } from "../version/version.ts"
 import { resolveBinary } from "./binaries.ts"
@@ -102,7 +102,7 @@ export class LlmManager extends Context.Service<LlmManager, LLM>()("localbase/ru
       // observed peaks raise admission and the stored placement choice applies, as in Go.
       const reads: StoreReads = {
         observedPeaks: (modelId, sha) => records.observedPeaks(sql, modelId, sha),
-        placement: (modelId, device) => goschema.placement(sql, modelId, device)
+        placement: (modelId, device) => localSchema.placement(sql, modelId, device)
       }
       // CPU/GPU placement per model on this device (DESIGN §20).
       const placement = yield* hostPlacement({ store: reads, deviceId: yield* deviceId(), memory })

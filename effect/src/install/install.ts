@@ -15,7 +15,6 @@ import { downloadUrl, requiredBytes } from "../catalog/download.ts"
 import { type Artifact, primary, type SpecFields } from "../catalog/spec.ts"
 import * as idle from "../idle/idle.ts"
 import * as netguard from "../netguard/netguard.ts"
-import { compareBytes } from "../structuredoutput/gojson.ts"
 import {
   checkOwnedRegular,
   FileSystemError,
@@ -23,7 +22,7 @@ import {
   UnsafeFileError,
   writePrivateChecked
 } from "../safefile/safefile.ts"
-import { goQuote, printable, printableASCII } from "../termsafe/termsafe.ts"
+import { quoted, printable, printableASCII } from "../termsafe/termsafe.ts"
 import {
   BodyReadError,
   DiskSpaceError,
@@ -35,6 +34,8 @@ import {
   RequestError,
   TruncatedError
 } from "./reason.ts"
+import { isObject } from "../shared/guards.ts"
+import { compareBytes } from "../shared/order.ts"
 
 export type Fetch = (input: string | URL | Request, init?: RequestInit) => Promise<Response>
 
@@ -110,7 +111,7 @@ const GIB = 1 << 30
  * fmt's `%.2f` for a non-negative finite x: the exact binary value rounded half to even. toFixed
  * rounds a tie up; the only ties at two decimals are odd eighths (x.125, x.375, x.625, x.875).
  */
-export const goFixed2 = (x: number): string => {
+export const fixed2 = (x: number): string => {
   const eighths = x * 8 // exact: a power of two
   if (Number.isInteger(eighths) && eighths % 2 === 1 && x < 2 ** 50) {
     const below = Math.floor(x * 100) // exact: x * 100 is a whole number and a half
@@ -222,7 +223,7 @@ const installModel = (s: SpecFields, dir: string, o: Options, deadline: { readon
       const need = yield* requiredBytes(s, dir)
       if (free.success < need) {
         return yield* new DiskSpaceError({
-          message: `Insufficient disk space to install ${goQuote(s.modelId)}: requires ${goFixed2(need / GIB)} GiB, ${goFixed2(free.success / GIB)} GiB available at ${dir}.`
+          message: `Insufficient disk space to install ${quoted(s.modelId)}: requires ${fixed2(need / GIB)} GiB, ${fixed2(free.success / GIB)} GiB available at ${dir}.`
         })
       }
     }
@@ -418,7 +419,7 @@ export const checkFraming = (
   const h = headers.get("content-length")
   if (h !== null && h !== "") {
     const v = parseInt64(h)
-    if (v === undefined || v < 0) return new InstallError({ message: `Invalid Content-Length header ${goQuote(h)}` })
+    if (v === undefined || v < 0) return new InstallError({ message: `Invalid Content-Length header ${quoted(h)}` })
     length = v
   }
   const cr = headers.get("content-range") ?? ""
@@ -439,7 +440,7 @@ export const checkFraming = (
     })
   }
   const m = CONTENT_RANGE.exec(cr)
-  if (m === null) return new InstallError({ message: `Invalid Content-Range header ${goQuote(cr)}` })
+  if (m === null) return new InstallError({ message: `Invalid Content-Range header ${quoted(cr)}` })
   const start = parseInt64(m[1] ?? "") ?? 0
   const end = parseInt64(m[2] ?? "") ?? 0
   const total = parseInt64(m[3] ?? "") ?? 0
@@ -617,8 +618,6 @@ const sameIdentity = (a: Identity, b: Identity) =>
 const CACHE_NAME = ".checksums.json"
 
 const emptyCache = (): CacheFile => ({ version: 1, entries: new Map() })
-
-const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v)
 
 /** encoding/json's field match: the exact key, else one equal under case folding. */
 const field = (o: Record<string, unknown>, name: string): unknown => {

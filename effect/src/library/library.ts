@@ -50,7 +50,6 @@ import type { Root } from "../root/root.ts"
 import { FileSystemError } from "../safefile/safefile.ts"
 import { executable, hasPinnedRuntime, resolveBinary } from "../runtime/binaries.ts"
 import {
-  errorText,
   failure,
   LaunchError,
   ModelNotFoundError,
@@ -60,8 +59,9 @@ import {
 } from "../runtime/errors.ts"
 import type { Gate, GateAnswer, Target } from "../runtime/target.ts"
 import type { Store } from "../store/handle.ts"
-import { goQuote } from "../termsafe/termsafe.ts"
+import { quoted } from "../termsafe/termsafe.ts"
 import { Jobs } from "./jobs.ts"
+import { errorText } from "../shared/errors.ts"
 
 /** ErrNotFound: an unknown model id. */
 export class NotFoundError extends Data.TaggedError("NotFoundError")<{}> {
@@ -237,10 +237,10 @@ export class Library {
       self.refresh()
       const e = yield* self.get(id)
       if (self.registry.get(backendId) === undefined) {
-        return yield* new LibraryError({ message: `backend ${goQuote(backendId)} is not registered` })
+        return yield* new LibraryError({ message: `backend ${quoted(backendId)} is not registered` })
       }
       if (variantId !== "" && variantById(e.model, variantId) === undefined) {
-        return yield* new LibraryError({ message: `model ${id} has no variant ${goQuote(variantId)}` })
+        return yield* new LibraryError({ message: `model ${id} has no variant ${quoted(variantId)}` })
       }
       yield* self.store.setBackendChoice(id, self.deviceId, backendId, variantId)
       return yield* self.selection(e)

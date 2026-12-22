@@ -16,7 +16,7 @@
 import { Data, Effect } from "effect"
 import { boundedText } from "../obs/event.ts"
 import { marshalGo } from "../obs/json.ts"
-import { goTrimSpace } from "../obs/otlpconfig.ts"
+import { trimWhitespace } from "../obs/otlpconfig.ts"
 import { printable } from "../termsafe/termsafe.ts"
 import { errorText, findError, shown, shownMessage } from "./printable.ts"
 
@@ -139,7 +139,7 @@ export class Ctx {
    */
   int(name: string): Effect.Effect<number | undefined, InputError> {
     if (!this.has(name)) return Effect.succeed(undefined)
-    const s = goTrimSpace(this.string(name))
+    const s = trimWhitespace(this.string(name))
     const ok = /^[+-]?\d+$/.test(s) && BigInt(s) >= MIN_INT64 && BigInt(s) <= MAX_INT64
     return ok ? Effect.succeed(Number(s) + 0) : Effect.fail(inputf(`--${name} must be an integer`)) // + 0: no -0
   }
@@ -169,7 +169,7 @@ export class Ctx {
 
   /**
    * One JSON value as a line on stdout (streaming commands), as json.Marshal writes it: a plain
-   * object is a map (keys sorted), a goStruct or class instance a struct (keys in order).
+   * object is a map (keys sorted), a struct or class instance a struct (keys in order).
    */
   line(v: unknown): void {
     this.stdout.write(marshalGo(v) + "\n")

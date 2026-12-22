@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
+import { isObject } from "../shared/guards.ts"
 /**
  * Reading parsed JSON into a record as Go's encoding/json reads it into a struct with
  * DisallowUnknownFields: field names match exactly or else case-insensitively, an unknown one is an
@@ -14,9 +15,6 @@ export class DecodeError extends Error {}
 const fail = (message: string): never => {
   throw new DecodeError(message)
 }
-
-export const isObject = (v: unknown): v is Record<string, unknown> =>
-  typeof v === "object" && v !== null && !Array.isArray(v)
 
 /** The field a JSON key names: an exact match, else a case-insensitive one. */
 const fieldFor = (names: ReadonlyArray<string>, key: string): string | undefined =>

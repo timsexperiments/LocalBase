@@ -23,15 +23,15 @@ import {
 } from "../acquire/acquire.ts"
 import { progress as makeProgress } from "../acquire/plan.ts"
 import { type Selection, selectionCodec } from "../backends/routing.ts"
-import { marshal } from "../models/gojson.ts"
+import { marshal } from "../models/json.ts"
 import { type Model, modelCodec } from "../models/model.ts"
 import { boundedText } from "../obs/event.ts"
 import { OperationBusyError, withOperation } from "../lease/lease.ts"
 import { newId } from "../root/root.ts"
 import { FileSystemError } from "../safefile/safefile.ts"
-import { errorText } from "../runtime/errors.ts"
-import { IMPORT_DEADLINE_KEY, IMPORT_MAX_UNKNOWN_KEY } from "../store/goschema.ts"
+import { IMPORT_DEADLINE_KEY, IMPORT_MAX_UNKNOWN_KEY } from "../store/localSchema.ts"
 import type { Library } from "./library.ts"
+import { errorText } from "../shared/errors.ts"
 
 /** Bounds downloads running at once. */
 export const MAX_ACTIVE_IMPORTS = 4

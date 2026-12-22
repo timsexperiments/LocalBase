@@ -19,7 +19,7 @@ import { AccessError, type Binding, bindingKey, clonePolicy, type Policy } from 
 import { loadPolicy } from "./policyStore.ts"
 import { type Db, query, scanString } from "./sqlscan.ts"
 import { listUsers } from "./users.ts"
-import { goEqualFold, goToLower } from "./web.ts"
+import { equalFold, toLower } from "./web.ts"
 import { parseRFC3339 } from "../lease/record.ts"
 
 /** A managed user with the identities linked to it. */
@@ -115,7 +115,7 @@ export class Guard {
 
   /** The managed user with an email (case-insensitive), or undefined. */
   user(email: string): GuardUser | undefined {
-    const e = goToLower(email)
+    const e = toLower(email)
     return this.users.find((u) => u.email === e)
   }
 
@@ -155,7 +155,7 @@ export class Guard {
     const u = this.linked(id)
     if (u !== undefined && refusedStatus(u.status)) return false
     if (this.policy.defaultRole !== undefined && this.roleManages(this.policy.defaultRole)) return true
-    const email = goToLower(id.verifiedEmail)
+    const email = toLower(id.verifiedEmail)
     for (const b of this.policy.bindings) {
       if (!this.roleManages(b.role)) continue
       switch (b.kind) {
@@ -226,7 +226,7 @@ export class Guard {
     if (u === undefined) return false
     const l = this.linked(caller)
     if (l !== undefined && l.id === u.id) return true
-    return caller.verifiedEmail !== "" && goEqualFold(caller.verifiedEmail, email)
+    return caller.verifiedEmail !== "" && equalFold(caller.verifiedEmail, email)
   }
 
   /**
@@ -368,7 +368,7 @@ export const loadGuard = Effect.fn("auth.loadGuard")(function* (db: Db, cfg: Bro
   for (const u of yield* listUsers(db, true)) {
     const gu = guardUser({
       id: u.id,
-      email: goToLower(u.email),
+      email: toLower(u.email),
       status: u.status,
       roles: [...u.roles],
       issuer: u.issuer

@@ -5,8 +5,9 @@
  * match a field exactly or case-insensitively, other keys are ignored, a value of the wrong type
  * fails, and null leaves a field out.
  */
-import { DecodeError, decodeFields, isObject, type FieldKind } from "../../../auth/godecode.ts"
+import { DecodeError, decodeFields, type FieldKind } from "../../../auth/decode.ts"
 import { validJSON } from "../../httpx/management.ts"
+import { isObject } from "../../../shared/guards.ts"
 
 const INT64_MIN = -(2n ** 63n)
 const INT64_MAX = 2n ** 63n - 1n

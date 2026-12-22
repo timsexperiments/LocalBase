@@ -12,9 +12,10 @@ import { join } from "node:path"
 import * as tls from "node:tls"
 import { marshal } from "../lease/record.ts"
 import { AccessLoadError, readConfigFile, removeFile, writePrivate } from "./access.ts"
-import { decodeFields, decodeFirst, isObject, str } from "./godecode.ts"
+import { decodeFields, decodeFirst, str } from "./decode.ts"
 import { validEmail } from "./policy.ts"
 import { byteLen } from "./web.ts"
+import { isObject } from "../shared/guards.ts"
 
 /** SMTP authentication. */
 export interface EmailAuth {

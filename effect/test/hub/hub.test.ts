@@ -17,7 +17,14 @@ import { commercialStatus, likelyKind } from "../../src/hub/classify.ts"
 import { cachePath, Client, type ModelInfo, readLimited } from "../../src/hub/client.ts"
 import { catalogNotes, discover, previewRepository } from "../../src/hub/discovery.ts"
 import { entryJson, generateEntry, vPrediction } from "../../src/hub/entry.ts"
-import { goTrimSpace, HubError, modelIdFor, parseReference, quantOf, referenceJson } from "../../src/hub/reference.ts"
+import {
+  trimWhitespace,
+  HubError,
+  modelIdFor,
+  parseReference,
+  quantOf,
+  referenceJson
+} from "../../src/hub/reference.ts"
 import { REPO } from "../fixture.ts"
 import { fixtureHub, HUB_TESTDATA, outcome, plain, run, serve, tempDir, value } from "./helpers.ts"
 
@@ -355,8 +362,8 @@ describe("reading a response", () => {
   })
 
   // strings.TrimSpace takes U+0085 and leaves U+FEFF.
-  test("goTrimSpace trims what Go trims", () => {
-    expect(goTrimSpace("\u0085 a b\u3000\n")).toBe("a b")
-    expect(goTrimSpace("\ufeffa\ufeff")).toBe("\ufeffa\ufeff")
+  test("trimWhitespace trims what Go trims", () => {
+    expect(trimWhitespace("\u0085 a b\u3000\n")).toBe("a b")
+    expect(trimWhitespace("\ufeffa\ufeff")).toBe("\ufeffa\ufeff")
   })
 })

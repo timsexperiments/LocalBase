@@ -8,7 +8,7 @@ import { Effect } from "effect"
 import type { SqlClient } from "effect/sql"
 import { marshal } from "../lease/record.ts"
 import { changesOf } from "./sqlite.ts"
-import { now } from "./goschema.ts"
+import { now } from "./localSchema.ts"
 
 type Sql = SqlClient.SqlClient
 

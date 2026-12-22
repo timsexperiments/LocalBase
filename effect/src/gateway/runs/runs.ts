@@ -6,6 +6,7 @@
  * refusal. The manager that runs them is in `manager.ts`.
  */
 import { boundedText } from "../../obs/event.ts"
+import { rfc3339 } from "../../shared/time.ts"
 
 /** chatTarget: the one target whose output streams and is checkpointed. */
 export const CHAT_TARGET = "/v1/chat/completions"
@@ -134,9 +135,6 @@ export const clock = (ms: number): string => {
   const d = new Date(ms)
   return `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`
 }
-
-/** t.UTC().Format(time.RFC3339): whole seconds. */
-export const rfc3339 = (ms: number): string => new Date(ms).toISOString().replace(/\.\d+Z$/, "Z")
 
 /** t.UTC().Format(time.RFC3339Nano): the fraction without trailing zeros, none when it is zero. */
 export const rfc3339Nano = (ms: number): string =>

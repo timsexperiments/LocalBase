@@ -9,7 +9,7 @@
  * "engine:<name>" for any backend of that engine. Backends no rule names are never chosen
  * automatically, only by hand.
  */
-import * as J from "../models/gojson.ts"
+import * as J from "../models/json.ts"
 import type { Inspection } from "../models/inspect.ts"
 import { variantById, type Model, type Variant } from "../models/model.ts"
 import { automaticFor, type Registry } from "./definition.ts"

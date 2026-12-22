@@ -9,10 +9,11 @@
 import { Config, Data, Effect } from "effect"
 import * as fs from "node:fs"
 import { dirname, join } from "node:path"
-import * as J from "../models/gojson.ts"
-import { parse as goParse, toStringWithoutUser } from "../obs/goUrl.ts"
+import * as J from "../models/json.ts"
+import { parse as goParse, toStringWithoutUser } from "../obs/url.ts"
 import { isNotExist, readOwnedRegular, UnsafeFileError, writePrivateChecked } from "../safefile/safefile.ts"
-import { goQuote } from "../termsafe/termsafe.ts"
+import { quoted } from "../termsafe/termsafe.ts"
+import { compareBytes } from "../shared/order.ts"
 
 /** A message about a profile, a source or a download: Go's plain errors. */
 export class AcquireError extends Data.TaggedError("AcquireError")<{
@@ -38,14 +39,11 @@ export interface PublicProfile {
   readonly headerNames: ReadonlyArray<string>
 }
 
-/** Go's sort.Strings order. */
-export const byteOrder = (a: string, b: string): number => Buffer.compare(Buffer.from(a), Buffer.from(b))
-
 /** Strips the values. */
 export const publicProfile = (p: Profile): PublicProfile => ({
   id: p.id,
   origins: p.origins,
-  headerNames: Object.keys(p.headers).sort(byteOrder)
+  headerNames: Object.keys(p.headers).sort(compareBytes)
 })
 
 /** Reserved headers belong to the downloader: they frame the transfer and cannot be set by a profile. */
@@ -145,19 +143,19 @@ const shown = (s: string, max: number): string => {
 export const check = (p: Profile, endpoint: string): { readonly profile: Profile } | { readonly why: string } => {
   const why = (s: string) => ({ why: s })
   if (!PROFILE_ID_RE.test(p.id))
-    return why(`profile id ${goQuote(p.id)} must be lowercase letters, digits, '.', '_' or '-'`)
+    return why(`profile id ${quoted(p.id)} must be lowercase letters, digits, '.', '_' or '-'`)
   if (p.origins.length === 0) return why("a profile needs at least one origin it may be sent to")
   const origins: Array<string> = []
   for (const o of p.origins) {
     if (p.id === HF_PROFILE_ID && !hfOwnOrigin(o, endpoint)) {
       return why(
-        `origin ${goQuote(o)} isn't Hugging Face's own: the huggingface profile can only name huggingface.co, hf.co, their subdomains, or the origin HF_ENDPOINT names`
+        `origin ${quoted(o)} isn't Hugging Face's own: the huggingface profile can only name huggingface.co, hf.co, their subdomains, or the origin HF_ENDPOINT names`
       )
     }
     const norm = origin(o)
     const lower = o.toLowerCase()
     if (norm === undefined || (lower.endsWith("/") ? lower.slice(0, -1) : lower) !== norm) {
-      return why(`origin ${goQuote(o)} must be exactly scheme://host[:port]`)
+      return why(`origin ${quoted(o)} must be exactly scheme://host[:port]`)
     }
     origins.push(norm)
   }
@@ -166,7 +164,7 @@ export const check = (p: Profile, endpoint: string): { readonly profile: Profile
   for (const name of names) {
     const value = p.headers[name] ?? ""
     const canon = canonicalHeaderKey(name)
-    if (!HEADER_NAME_RE.test(name)) return why(`header name ${goQuote(name)} is not a valid HTTP header name`)
+    if (!HEADER_NAME_RE.test(name)) return why(`header name ${quoted(name)} is not a valid HTTP header name`)
     if (RESERVED.has(canon)) return why(`header ${canon} is controlled by the downloader`)
     if (value === "" || /[\r\n\0]/.test(value) || Buffer.byteLength(value) > 16384) {
       return why(`header ${canon} needs a single-line value (at most 16 KiB)`)
@@ -230,7 +228,7 @@ export class Profiles {
   /** Why the profile with this id is kept out of use, or undefined if it isn't. */
   invalidError(id: string): AcquireError | undefined {
     const p = this.invalid.find((x) => x.id === id)
-    return p === undefined ? undefined : fail(`download profile ${goQuote(shown(p.id, 64))} is not valid: ${p.why}`)
+    return p === undefined ? undefined : fail(`download profile ${quoted(shown(p.id, 64))} is not valid: ${p.why}`)
   }
 
   /** Every profile kept out of use, as {@link invalidError} says them. */
@@ -280,7 +278,7 @@ export const loadProfiles = Effect.fn("acquire.loadProfiles")(function* (rootDir
           continue
         }
         out.warnings.push(
-          `The huggingface download profile names ${goQuote(shown(o, 200))}, which isn't Hugging Face's own, so the Hugging Face token isn't sent there.`
+          `The huggingface download profile names ${quoted(shown(o, 200))}, which isn't Hugging Face's own, so the Hugging Face token isn't sent there.`
         )
       }
       if (kept.length === 0) continue // nothing left to add: the token goes to HF_ENDPOINT's origin alone
@@ -393,7 +391,7 @@ export const redactUrl = (raw: string): string => {
   return toStringWithoutUser(
     u,
     [...keys]
-      .sort(byteOrder)
+      .sort(compareBytes)
       .map((k) => queryEscape(k) + "=REDACTED")
       .join("&")
   )

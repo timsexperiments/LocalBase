@@ -15,13 +15,13 @@ import { voiceFile } from "../../runtime/target.ts"
 import { AUDIO_TRUNCATED_HEADER } from "../httpx/audio.ts"
 import * as ApiError from "../httpx/errors.ts"
 import * as hooks from "../httpx/hooks.ts"
-import { utf8Text } from "../httpx/gojson.ts"
+import { utf8Text } from "../httpx/encode.ts"
 import { MAX_REQUEST_BYTES, readBounded } from "../httpx/json.ts"
 import { HttpServerRequest } from "effect/http"
 import { CurrentRequestId, clientGone, type Handler, leased, type ServiceLease } from "./handler.ts"
 import { backendCall, backendGone, cancelled, memoryInterrupted, readLimited, runtimeError } from "./relay.ts"
 import { Inference } from "./telemetry.ts"
-import { goTrimSpace, MAX_LISTED_KEYS, shortKey } from "./validate.ts"
+import { trimWhitespace, MAX_LISTED_KEYS, shortKey } from "./validate.ts"
 
 export const SPEECH_MAX_INPUT_CHARS = 256
 export const SPEECH_MAX_PCM_BYTES = SPEECH_MAX_FRAMES * 1920 * 2
@@ -109,7 +109,7 @@ export const validateSpeech = (
   const req: SpeechRequest = { model: "", input: "", voice: "", responseFormat: "wav", streamFormat: "" }
   const m = str("model")
   if (m === undefined) issues.push("model: Invalid input: expected string, received undefined")
-  else if (goTrimSpace(m) === "") issues.push("model: model must not be empty")
+  else if (trimWhitespace(m) === "") issues.push("model: model must not be empty")
   else req.model = m
   const input = str("input")
   if (input === undefined) issues.push("input: Invalid input: expected string, received undefined")

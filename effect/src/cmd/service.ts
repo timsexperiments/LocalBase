@@ -6,23 +6,25 @@ import { loadAccess } from "../auth/access.ts"
 import type { Ctx } from "../cli/cli.ts"
 import * as instance from "../instance/instance.ts"
 import * as lease from "../lease/lease.ts"
-import { goStruct } from "../obs/json.ts"
+import { struct } from "../obs/json.ts"
 import { describeOutage, type LogOutage } from "../obs/sink.ts"
 import { Manager } from "../service/manager.ts"
 import type { Inspection } from "../service/status.ts"
 import { type Cmd, sayIfInstalled } from "./common.ts"
 import { type Env, openEnv, save } from "./env.ts"
 import { openSignIn, unboundBindings } from "./doctor.ts"
-import { firstRunLoginLink, joinHostPort, printLoginLink } from "./shared.ts"
+import { firstRunLoginLink, printLoginLink } from "./shared.ts"
 import { cloneConfig } from "../store/config.ts"
 import { commandError } from "./errors.ts"
+import { isObject } from "../shared/guards.ts"
+import { joinHostPort } from "../shared/address.ts"
 
 /** An inspection as Go marshals it: its structs' fields in order, empty optional ones left out. */
 export const inspectionJSON = (inn: Inspection): Record<string, unknown> => {
   const s = inn.service
   const g = inn.gateway
-  return goStruct({
-    service: goStruct({
+  return struct({
+    service: struct({
       manager: s.manager,
       serviceId: s.serviceId,
       root: s.root,
@@ -37,7 +39,7 @@ export const inspectionJSON = (inn: Inspection): Record<string, unknown> => {
       restartCount: s.restartCount,
       ...(s.baseUrl !== undefined && s.baseUrl !== "" ? { baseUrl: s.baseUrl } : {})
     }),
-    gateway: goStruct({
+    gateway: struct({
       state: g.state,
       ...(g.url !== undefined && g.url !== "" ? { url: g.url } : {}),
       ...(g.detail !== undefined && g.detail !== "" ? { detail: g.detail } : {}),
@@ -63,11 +65,9 @@ export const printStatus = (c: Ctx, inn: Inspection): void => {
   c.info`Gateway: ${g.state !== "ready" ? `${g.state} (${g.detail ?? ""})` : g.state}`
 }
 
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v)
-
 /** A LogOutage as Go's struct marshals it. */
 const outageJSON = (o: LogOutage): LogOutage =>
-  goStruct({
+  struct({
     log: o.log,
     path: o.path,
     sizeBytes: o.sizeBytes,
@@ -78,7 +78,7 @@ const outageJSON = (o: LogOutage): LogOutage =>
   })
 
 const asOutage = (v: unknown): LogOutage | undefined => {
-  if (!isRecord(v)) return undefined
+  if (!isObject(v)) return undefined
   const str = (k: string) => (typeof v[k] === "string" ? v[k] : "")
   const num = (k: string) => (typeof v[k] === "number" ? v[k] : 0)
   return {
@@ -108,7 +108,7 @@ export const reportLogOutages = (c: Ctx, e: Env): Effect.Effect<Array<LogOutage>
     } catch {
       return []
     }
-    if (!isRecord(body)) return []
+    if (!isObject(body)) return []
     const list = body["logOutages"]
     if (list !== undefined && list !== null && !Array.isArray(list)) return []
     const outages = (Array.isArray(list) ? list : []).map(asOutage).filter((o): o is LogOutage => o !== undefined)
@@ -136,12 +136,12 @@ export const gatewayDefaultModel = (e: Env): Effect.Effect<GatewayDefault | unde
     } catch {
       return undefined
     }
-    if (!isRecord(body) || typeof body["modelId"] !== "string" || body["modelId"] === "") return undefined
+    if (!isObject(body) || typeof body["modelId"] !== "string" || body["modelId"] === "") return undefined
     const reason = typeof body["reason"] === "string" ? body["reason"] : ""
     const defaults = Array.isArray(body["defaults"])
       ? body["defaults"].filter((x): x is string => typeof x === "string")
       : null
-    return goStruct({
+    return struct({
       modelId: body["modelId"],
       preferredModelId: typeof body["preferredModelId"] === "string" ? body["preferredModelId"] : "",
       ...(reason !== "" ? { reason } : {}),
@@ -157,7 +157,7 @@ const withDefault = (
 ): Record<string, unknown> => {
   const base = inspectionJSON(inn)
   if (def === undefined && outages.length === 0) return base
-  return goStruct({
+  return struct({
     ...base,
     ...(def !== undefined ? { defaultChatModel: def } : {}),
     ...(outages.length > 0 ? { logOutages: outages } : {})

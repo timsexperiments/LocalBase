@@ -33,7 +33,7 @@ import {
 } from "../../src/gatewayrun/run.ts"
 import { emptyConfig } from "../../src/store/config.ts"
 import { releaseBuild } from "../../src/version/version.ts"
-import { MAX_CONNECTIONS_KEY, MAX_CONNECTIONS_PER_IP_KEY } from "../../src/store/goschema.ts"
+import { MAX_CONNECTIONS_KEY, MAX_CONNECTIONS_PER_IP_KEY } from "../../src/store/localSchema.ts"
 
 const scratch = () => fs.realpathSync(fs.mkdtempSync(join(tmpdir(), "lb-serve-")))
 

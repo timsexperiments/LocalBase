@@ -50,11 +50,11 @@ export const checkDatabase = (dbPath: string, o: Options) =>
           const scanned = r.length === 0 ? { value: 0 } : scanInt(r[0]?.[0], "version")
           if ("err" in scanned) return yield* refuse("The database can't be read: %v", scanned.err)
           const v = scanned.value
-          if (v > Store.GO_SCHEMA_VERSION) {
+          if (v > Store.LOCAL_SCHEMA_VERSION) {
             return yield* refuse(
               "A newer LocalBase wrote this backup: its database schema is %d, and this version knows %d. Upgrade LocalBase to restore it.",
               v,
-              Store.GO_SCHEMA_VERSION
+              Store.LOCAL_SCHEMA_VERSION
             )
           }
         }

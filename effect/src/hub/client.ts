@@ -13,6 +13,7 @@ import * as netguard from "../netguard/netguard.ts"
 import { warnRefusedWrite, writePrivateChecked } from "../safefile/safefile.ts"
 import { license, type Likely, likelyKind, PUBLIC_ENDPOINT } from "./classify.ts"
 import { HubError, InvalidRepoError, SHA256_RE, SHA_RE, type Sibling, validRepoId } from "./reference.ts"
+import { isObject } from "../shared/guards.ts"
 
 const CACHE_TTL_MS = 10 * 60 * 1000
 const REQUEST_TIMEOUT_MS = 15_000
@@ -61,8 +62,6 @@ interface Fetched {
   readonly body: unknown
   readonly cached: boolean
 }
-
-const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v)
 
 /** scheme://host of a URL as written, the way Go compares Scheme+"://"+Host. */
 const schemeHost = (u: string): string => {

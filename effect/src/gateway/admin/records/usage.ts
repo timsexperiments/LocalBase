@@ -19,16 +19,14 @@ import {
   ROUTES
 } from "../../../usage/usage.ts"
 import * as ApiError from "../../httpx/errors.ts"
-import { utf8Text } from "../../httpx/gojson.ts"
+import { utf8Text } from "../../httpx/encode.ts"
 import { readBounded } from "../../httpx/json.ts"
 import { strictDecode } from "../../httpx/management.ts"
 import { fail, jsonMap } from "../respond.ts"
 import type { Options, Request, Response } from "./options.ts"
+import { errorText } from "../../../shared/errors.ts"
 
 const NO_STORE = { "cache-control": "no-store" }
-
-const errorText = (e: unknown): string =>
-  typeof e === "object" && e !== null && "message" in e && typeof e.message === "string" ? e.message : String(e)
 
 /** The caller of a change: the CLI by its instance token, or an authenticated principal who may change usage. */
 export const changeActor = (

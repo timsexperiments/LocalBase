@@ -9,7 +9,7 @@
  */
 import { Data, Duration, Effect } from "effect"
 import { marshal } from "../obs/json.ts"
-import { goQuote } from "../termsafe/termsafe.ts"
+import { quoted } from "../termsafe/termsafe.ts"
 import * as localhttp from "../localhttp/localhttp.ts"
 import { healthURL, type Owner, type OwnerStateName } from "../root/lock.ts"
 import type { Root } from "../root/root.ts"
@@ -77,7 +77,7 @@ export interface CallOptions {
 
 /** Go's *url.Error text: the method as Go names it, the quoted URL, then the cause. */
 const urlError = (method: string, target: string, text: string): string =>
-  `${method.charAt(0) + method.slice(1).toLowerCase()} ${goQuote(target)}: ${text}`
+  `${method.charAt(0) + method.slice(1).toLowerCase()} ${quoted(target)}: ${text}`
 
 const DEADLINE = "context deadline exceeded"
 const READING = "instance: reading the gateway's answer: "

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** A refused reservation and the figures behind it (internal/memory/controller.go AdmissionError). */
 import { Data } from "effect"
-import { goFixed1 } from "../obs/read.ts"
+import { fixed1 } from "../obs/read.ts"
 import { GIB } from "./estimate.ts"
 
 /**
@@ -52,7 +52,7 @@ export interface AdmissionFields {
   readonly nvidiaPresent: boolean
 }
 
-const gib = (b: number) => goFixed1(b / GIB)
+const gib = (b: number) => fixed1(b / GIB)
 
 /** A rejected reservation. */
 export class AdmissionError extends Data.TaggedError("AdmissionError")<AdmissionFields> {

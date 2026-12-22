@@ -10,7 +10,7 @@ import * as fs from "node:fs"
 import { join } from "node:path"
 import { decode, marshal } from "../lease/record.ts"
 import { FileSystemError, fullSync } from "../safefile/safefile.ts"
-import { goQuote } from "../termsafe/termsafe.ts"
+import { quoted } from "../termsafe/termsafe.ts"
 import { canonical, canonicalOrSelf, hash, home, RootError } from "./canonical.ts"
 import { MARKER_NAME, type Options } from "./files.ts"
 import type { Owner } from "./lock.ts"
@@ -90,7 +90,7 @@ export const openForUndoWith = Effect.fn("root.openForUndo")(function* (dir: str
   if (!m.ok) return yield* new RootError({ message: `invalid root marker in ${c}: ${m.problem}` })
   if (m.value.version !== 1 || m.value.root !== c || m.value.rootHash !== hash(c)) {
     return yield* new RootError({
-      message: `root marker in ${c} belongs to ${goQuote(m.value.root)}; refusing to use a copied or moved root`
+      message: `root marker in ${c} belongs to ${quoted(m.value.root)}; refusing to use a copied or moved root`
     })
   }
   yield* secure(c, o)

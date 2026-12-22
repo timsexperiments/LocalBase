@@ -123,7 +123,7 @@ export const sprint = (args: ReadonlyArray<unknown>): string => {
 /** fmt.Sprintln: always spaces, and a newline. */
 export const sprintln = (args: ReadonlyArray<unknown>): string => args.map(formatV).join(" ") + "\n"
 
-const goQuote = (s: string): string => {
+const quoted = (s: string): string => {
   let out = '"'
   for (const ch of s) {
     const c = ch.codePointAt(0) as number
@@ -181,7 +181,7 @@ export const sprintf = (format: string, args: ReadonlyArray<unknown>): string =>
         if (prec !== undefined) s = [...s].slice(0, prec).join("")
         break
       case "q":
-        s = goQuote(formatV(arg))
+        s = quoted(formatV(arg))
         break
       case "d":
         if (n === undefined) {

@@ -21,6 +21,7 @@ import {
   MAX_MESSAGE,
   REDACTED
 } from "./event.ts"
+import { isObject } from "../shared/guards.ts"
 
 const IDENTIFYING_ATTRIBUTES = ["root", "auth_principal_id", "auth_principal_name", "actor_id", "target_id"]
 
@@ -31,8 +32,6 @@ const addressRe = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/g
 const withoutIdentity = (s: string): string => s.replace(homeDirRe, "$1/<someone>").replace(addressRe, "<address>")
 
 type Obj = Record<string, unknown>
-
-const isObject = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v)
 
 /** An own property, or null where Go's jsjson.Object has none. */
 const get = (o: Obj, k: string): unknown => (Object.hasOwn(o, k) ? o[k] : null)

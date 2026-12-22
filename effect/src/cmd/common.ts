@@ -10,7 +10,7 @@ import { Effect, Scope } from "effect"
 import { type Command, type Ctx, InputError, inputf, type Option } from "../cli/cli.ts"
 import { findError } from "../cli/printable.ts"
 import { DocumentError } from "../conf/conf.ts"
-import { goStruct } from "../obs/json.ts"
+import { struct } from "../obs/json.ts"
 import * as root from "../root/root.ts"
 import { printable } from "../termsafe/termsafe.ts"
 import { type Env, openEnv } from "./env.ts"
@@ -92,14 +92,14 @@ export const isInputError = (err: unknown): boolean =>
 export type Cmd = Command<BunServices.BunServices>
 
 /**
- * Marks every plain object in v as a Go struct (goStruct), for a value built in Go's field order,
+ * Marks every plain object in v as a Go struct (struct), for a value built in Go's field order,
  * such as one a ported package gives in its JSON shape. Returns v.
  */
 export const structDeep = <A>(v: A): A => {
   if (Array.isArray(v)) {
     for (const x of v) structDeep(x)
   } else if (isRecord(v)) {
-    goStruct(v)
+    struct(v)
     for (const x of Object.values(v)) structDeep(x)
   }
   return v

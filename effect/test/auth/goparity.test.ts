@@ -9,10 +9,10 @@ import { expect, test } from "bun:test"
 import { Effect } from "effect"
 import { parseAccess } from "../../src/auth/access.ts"
 import { parseEmail } from "../../src/auth/email.ts"
-import { decodeFirst } from "../../src/auth/godecode.ts"
+import { decodeFirst } from "../../src/auth/decode.ts"
 import { JWKS } from "../../src/auth/jwt.ts"
 import { validEmail } from "../../src/auth/policy.ts"
-import { goEqualFold, goToLower } from "../../src/auth/web.ts"
+import { equalFold, toLower } from "../../src/auth/web.ts"
 
 test.each([
   ["a@[foo]", ""],
@@ -31,18 +31,18 @@ test.each([
   expect(validEmail(s)).toBe(want)
 })
 
-test("goToLower maps code points one to one", () => {
-  expect(goToLower("ABC")).toBe("abc")
-  expect(goToLower("İSTANBUL")).toBe("istanbul")
-  expect(goToLower("ΟΣ")).toBe("οσ")
+test("toLower maps code points one to one", () => {
+  expect(toLower("ABC")).toBe("abc")
+  expect(toLower("İSTANBUL")).toBe("istanbul")
+  expect(toLower("ΟΣ")).toBe("οσ")
 })
 
-test("goEqualFold folds as strings.EqualFold", () => {
-  expect(goEqualFold("Bob@X.com", "bob@x.com")).toBe(true)
-  expect(goEqualFold("ſ", "S")).toBe(true)
-  expect(goEqualFold("K", "k")).toBe(true)
-  expect(goEqualFold("İ", "i")).toBe(false)
-  expect(goEqualFold("a", "ab")).toBe(false)
+test("equalFold folds as strings.EqualFold", () => {
+  expect(equalFold("Bob@X.com", "bob@x.com")).toBe(true)
+  expect(equalFold("ſ", "S")).toBe(true)
+  expect(equalFold("K", "k")).toBe(true)
+  expect(equalFold("İ", "i")).toBe(false)
+  expect(equalFold("a", "ab")).toBe(false)
 })
 
 test.each([

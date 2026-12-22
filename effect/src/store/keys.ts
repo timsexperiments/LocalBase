@@ -9,7 +9,7 @@ import type { SqlClient } from "effect/sql"
 import { createHash, randomBytes, randomUUID } from "node:crypto"
 import { marshal, parseRFC3339 } from "../lease/record.ts"
 import { KeyNotFoundError, StoreError } from "./errors.ts"
-import { now } from "./goschema.ts"
+import { now } from "./localSchema.ts"
 import { KEY_LOOKUP, KEY_ROW_COLUMNS } from "./keyQuery.ts"
 
 type Sql = SqlClient.SqlClient

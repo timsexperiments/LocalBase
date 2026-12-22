@@ -12,11 +12,11 @@ import { Data, Effect } from "effect"
 import * as fs from "node:fs"
 import { basename, isAbsolute, join } from "node:path"
 import { pathError } from "../gguf/gguf.ts"
-import * as J from "../models/gojson.ts"
+import * as J from "../models/json.ts"
 import { TASKS, type Model } from "../models/model.ts"
-import { goTrimSpace } from "../obs/otlpconfig.ts"
+import { trimWhitespace } from "../obs/otlpconfig.ts"
 import * as safefile from "../safefile/safefile.ts"
-import { goQuote } from "../termsafe/termsafe.ts"
+import { quoted } from "../termsafe/termsafe.ts"
 import crispasrCpu from "../../../internal/backends/builtin/crispasr-cpu.json" with { type: "text" }
 import crispasrMetal from "../../../internal/backends/builtin/crispasr-metal.json" with { type: "text" }
 import crispasrVulkan from "../../../internal/backends/builtin/crispasr-vulkan.json" with { type: "text" }
@@ -243,19 +243,19 @@ const byteLength = (s: string): number => Buffer.byteLength(s, "utf8")
 
 /** Checks a definition: Go's error text, or undefined when it is valid. */
 export const validate = (d: Definition): string | undefined => {
-  if (d.schema !== SCHEMA) return `schema must be ${goQuote(SCHEMA)}`
-  if (!DEF_ID_RE.test(d.id)) return `id ${goQuote(d.id)} must be lowercase letters, digits, '.', '_' or '-'`
-  if (goTrimSpace(d.name) === "" || byteLength(d.name) > 80) return "name is required (at most 80 characters)"
+  if (d.schema !== SCHEMA) return `schema must be ${quoted(SCHEMA)}`
+  if (!DEF_ID_RE.test(d.id)) return `id ${quoted(d.id)} must be lowercase letters, digits, '.', '_' or '-'`
+  if (trimWhitespace(d.name) === "" || byteLength(d.name) > 80) return "name is required (at most 80 characters)"
   if (!DEF_ID_RE.test(d.engine)) return "engine must be a lowercase identifier"
   if (!ADAPTERS.includes(d.adapter)) {
-    return `adapter ${goQuote(d.adapter)} is not an interface this LocalBase implements (${ADAPTERS.join(", ")})`
+    return `adapter ${quoted(d.adapter)} is not an interface this LocalBase implements (${ADAPTERS.join(", ")})`
   }
   if (d.tasks.length === 0) return "tasks must list at least one task"
   if (d.formats.length === 0) return "formats must list at least one format"
   if (d.platforms.length === 0) return "platforms must list at least one platform"
-  for (const t of d.tasks) if (!TASKS.includes(t)) return `unknown task ${goQuote(t)}`
+  for (const t of d.tasks) if (!TASKS.includes(t)) return `unknown task ${quoted(t)}`
   for (const t of d.automaticTasks) {
-    if (!d.tasks.includes(t)) return `automaticTasks lists ${goQuote(t)}, which is not one of the backend's tasks`
+    if (!d.tasks.includes(t)) return `automaticTasks lists ${quoted(t)}, which is not one of the backend's tasks`
   }
   for (const p of d.platforms) {
     if (p.os === "" || p.arch === "" || p.accelerator === "") return "each platform needs os, arch and accelerator"
@@ -268,7 +268,7 @@ export const validate = (d: Definition): string | undefined => {
     if (!isAbsolute(l.command)) return "launch.command must be an absolute path"
     if (d.adapter === "process-openai/v1") {
       const m = l.memory
-      if (m === undefined || m.weightsFactor < 1 || m.overheadGb < 0 || goTrimSpace(m.assumption) === "") {
+      if (m === undefined || m.weightsFactor < 1 || m.overheadGb < 0 || trimWhitespace(m.assumption) === "") {
         return "launch.memory needs weightsFactor >= 1, overheadGb >= 0 and an assumption saying what they cover"
       }
       if (!l.args.some((a) => a.includes("{port}"))) {
@@ -561,7 +561,7 @@ export const loadSync = (rootDir: string): Registry => {
   for (const f of jsonFiles(d)) {
     let r = readCustomSync(f)
     if (!(r instanceof BackendError) && defs.get(r.id)?.builtIn === true) {
-      r = fail(`id ${goQuote(r.id)} is a built-in backend`)
+      r = fail(`id ${quoted(r.id)} is a built-in backend`)
     }
     if (!(r instanceof BackendError) && basename(f) !== r.id + ".json") r = fail(`file name must be ${r.id}.json`)
     if (r instanceof BackendError) {
@@ -596,7 +596,7 @@ export const add = Effect.fn("backends.add")(function* (rootDir: string, d: Defi
   const custom: Definition = { ...d, builtIn: false }
   const problem = validate(custom)
   if (problem !== undefined) return yield* fail(problem)
-  if (loadBuiltins().defs.has(custom.id)) return yield* fail(`id ${goQuote(custom.id)} is a built-in backend`)
+  if (loadBuiltins().defs.has(custom.id)) return yield* fail(`id ${quoted(custom.id)} is a built-in backend`)
   const command = custom.launch?.command ?? ""
   if (!executableFile(command)) return yield* fail(`launch.command ${command} is not an executable file`)
   const d2 = dir(rootDir)
@@ -637,7 +637,7 @@ const osRemove = (path: string): unknown => {
  * report it as unavailable.
  */
 export const remove = Effect.fn("backends.remove")(function* (rootDir: string, id: string) {
-  if (!DEF_ID_RE.test(id)) return yield* fail(`invalid backend id ${goQuote(id)}`)
+  if (!DEF_ID_RE.test(id)) return yield* fail(`invalid backend id ${quoted(id)}`)
   const path = join(dir(rootDir), id + ".json")
   return yield* Effect.try({
     try: () => {

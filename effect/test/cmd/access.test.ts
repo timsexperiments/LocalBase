@@ -19,7 +19,7 @@ import { accessCommand } from "../../src/cmd/access.ts"
 import * as root from "../../src/root/root.ts"
 import { UnsafeFileError } from "../../src/safefile/safefile.ts"
 import * as Store from "../../src/store/store.ts"
-import { goQuote } from "../../src/termsafe/termsafe.ts"
+import { quoted } from "../../src/termsafe/termsafe.ts"
 import { configuredRoot, run, runApp, sandbox } from "./harness.ts"
 
 const box = sandbox()
@@ -64,14 +64,14 @@ const accessTree = async (): Promise<string> => {
   let b = ""
   const walk = async (path: Array<string>, c: Command<unknown>) => {
     const subs = (c.sub ?? []).map((s) => s.name)
-    b += `== ${path.join(" ")}\nsummary ${goQuote(c.summary ?? "")}\nusage ${goQuote(c.usage ?? "")}\n`
+    b += `== ${path.join(" ")}\nsummary ${quoted(c.summary ?? "")}\nusage ${quoted(c.usage ?? "")}\n`
     b += `args ${c.minArgs ?? 0}-${c.maxArgs ?? 0} id=${c.idArg === true}\n`
     b += `run=${c.run !== undefined} exitCodeFor=${c.exitCodeFor !== undefined} inputExit=${c.inputExitCode ?? 0}\n`
     b += `subs [${subs.join(" ")}]\n`
     for (const o of c.options ?? []) {
       b += `option {Name:${o.name} Alias:${o.alias ?? ""} Bool:${o.bool === true} Repeatable:${o.repeatable === true} Value:${o.value ?? ""} Help:${o.help ?? ""} Default:${o.default ?? ""}}\n`
     }
-    for (const e of c.examples ?? []) b += `example ${goQuote(e)}\n`
+    for (const e of c.examples ?? []) b += `example ${quoted(e)}\n`
     const r = await runApp([...path, "--help"])
     b += `help exit ${r.code}:\n${r.out}\n`
     for (const s of c.sub ?? []) await walk([...path, s.name], s)

@@ -11,12 +11,13 @@ import { authenticated, can } from "../../../auth/auth.ts"
 import type { State } from "../../../upgrade/check.ts"
 import { canChange } from "../../../usage/usage.ts"
 import * as ApiError from "../../httpx/errors.ts"
-import { utf8Text } from "../../httpx/gojson.ts"
+import { utf8Text } from "../../httpx/encode.ts"
 import { readBounded } from "../../httpx/json.ts"
 import { strictDecode } from "../../httpx/management.ts"
 import { fail } from "../respond.ts"
 import type { Options, Request, Response } from "./options.ts"
 import { changeActor } from "./usage.ts"
+import { errorText } from "../../../shared/errors.ts"
 
 const NO_STORE = { "cache-control": "no-store" }
 
@@ -30,9 +31,6 @@ export const stateValue = (s: State) => ({
   checkedAt: s.checkedAt ?? null,
   updateAvailable: s.updateAvailable
 })
-
-const errorText = (e: unknown): string =>
-  typeof e === "object" && e !== null && "message" in e && typeof e.message === "string" ? e.message : String(e)
 
 const change = (o: Options): Effect.Effect<Response, never, Request> =>
   Effect.gen(function* () {

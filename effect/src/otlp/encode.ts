@@ -8,6 +8,7 @@
  */
 import { Buf } from "./wire.ts"
 import { idBytes, type RunSpan, type SpanEvent, validIds } from "./trace.ts"
+import { isObject } from "../shared/guards.ts"
 
 /** An attribute: key and value, in the order it was set. */
 export type Attr = readonly [string, unknown]
@@ -147,8 +148,6 @@ export interface LogRecordData {
 }
 
 const SEVERITY_NUMBERS: Record<string, number> = { debug: 5, info: 9, warn: 13, error: 17 }
-
-const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v)
 
 const str = (o: Record<string, unknown>, k: string): string => {
   const v = o[k]

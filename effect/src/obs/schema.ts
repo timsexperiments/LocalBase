@@ -19,6 +19,7 @@ import {
   RUNTIMES,
   UI_ROUTES
 } from "./event.ts"
+import { isObject } from "../shared/guards.ts"
 
 const uuidRe =
   /^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$/
@@ -39,8 +40,6 @@ const GATEWAY_PATHS: ReadonlyArray<string> = [
 ]
 
 type Obj = Record<string, unknown>
-
-const isObject = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v)
 
 /** An object with no keys outside allowed. */
 const strict = (v: unknown, ...allowed: Array<string>): Obj | undefined => {

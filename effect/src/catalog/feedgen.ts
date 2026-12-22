@@ -18,13 +18,12 @@ import { type Annotation, annotationJson, type MemoryPeak, type Recipe } from ".
 import { primaryKey } from "./catalog.ts"
 import { FEED_FORMAT, FEED_LEGACY_VERSION, FEED_SCHEMA_VERSION, feedChecksum } from "./feed.ts"
 import { artifactSource, decodeStrict, type Spec } from "./spec.ts"
+import { isObject } from "../shared/guards.ts"
 
 /** A data file or the measurements that would not read. */
 export class FeedRenderError extends Data.TaggedError("FeedRenderError")<{ readonly message: string }> {}
 
 type JsonObject = { readonly [k: string]: unknown }
-const isObject = (v: unknown): v is JsonObject => typeof v === "object" && v !== null && !Array.isArray(v)
-
 /** One checked-in memory measurement record (internal/memory/measurements.json), as Go reads it. */
 interface FeedMeasurement {
   readonly kind: string

@@ -7,8 +7,8 @@
  */
 import { HttpServerResponse } from "effect/http"
 import { marshal } from "../../../obs/json.ts"
-import { compareBytes } from "../../../structuredoutput/gojson.ts"
 import * as ApiError from "../../httpx/errors.ts"
+import { compareBytes } from "../../../shared/order.ts"
 
 /** JSON text written by another package's codec, written as it is. */
 export class Raw {

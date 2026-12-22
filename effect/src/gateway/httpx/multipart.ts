@@ -6,7 +6,7 @@
  * the same part headers (textproto's rules), the same end of a part's body, quoted-printable parts
  * decoded as NextPart decodes them, and the same errors for a form that is cut short or malformed.
  */
-import { utf8Text } from "./gojson.ts"
+import { utf8Text } from "./encode.ts"
 import { fileTypeOf, parseMediaType } from "./mediatype.ts"
 
 /**

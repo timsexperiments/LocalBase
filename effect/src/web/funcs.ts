@@ -8,6 +8,7 @@ import { createHash } from "node:crypto"
 import { hostname } from "node:os"
 import type { Principal } from "../auth/auth.ts"
 import { sprintf, toFixed } from "./template/values.ts"
+import { compareBytes } from "../shared/order.ts"
 
 export const GIB = 2 ** 30
 
@@ -263,18 +264,11 @@ export const recommendedChoice = (choices: ReadonlyArray<DownloadChoice>): numbe
   return best
 }
 
-/** Go's strings.Compare on UTF-8 bytes (code point order). */
-export const compareStrings = (a: string, b: string): number => {
-  const x = Buffer.from(a)
-  const y = Buffer.from(b)
-  return Buffer.compare(x, y)
-}
-
 /** localeCompare approximates String.prototype.localeCompare for file paths. */
 export const localeCompare = (a: string, b: string): number => {
-  const c = compareStrings(a.toLowerCase(), b.toLowerCase())
+  const c = compareBytes(a.toLowerCase(), b.toLowerCase())
   if (c !== 0) return c
-  return -compareStrings(a, b)
+  return -compareBytes(a, b)
 }
 
 /** orderedChoices: the recommendation first, then by size, then by path. */

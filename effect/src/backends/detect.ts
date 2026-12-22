@@ -5,7 +5,7 @@
  * host, with a stable code and a sentence for every reason. A rating of likely or better only ever
  * comes from facts with evidence, never from a file name.
  */
-import * as J from "../models/gojson.ts"
+import * as J from "../models/json.ts"
 import {
   known,
   required,

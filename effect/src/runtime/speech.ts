@@ -12,11 +12,12 @@ import { known, ROLE_PROJECTOR } from "../models/model.ts"
 import type { Store } from "../store/handle.ts"
 import * as Voices from "../voices/voices.ts"
 import { supportPath } from "./binaries.ts"
-import { errorText, failure, type RuntimeFailure } from "./errors.ts"
+import { failure, type RuntimeFailure } from "./errors.ts"
 import { fileExists } from "./files.ts"
 import { type CommandContext, environ, type ServiceCommand } from "./image.ts"
 import type { Life } from "./life.ts"
 import { artifactPath, defaultVoice, gpuAccelerator, type Target } from "./target.ts"
+import { errorText } from "../shared/errors.ts"
 
 /** Bounds of the Qwen TTS talker (TS SPEECH_CONTEXT_TOKENS, SPEECH_MAX_FRAMES). */
 export const SPEECH_CONTEXT_TOKENS = 2048

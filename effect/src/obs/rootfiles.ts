@@ -13,8 +13,9 @@ import { dirname, join } from "node:path"
 import { checkOwnedRegular, readOwnedRegular, UnsafeFileError, writePrivateAtomic } from "../safefile/safefile.ts"
 import { Handler, LevelError, LevelInfo } from "./handler.ts"
 import { marshal } from "./json.ts"
-import { rfc3339, Sink } from "./sink.ts"
+import { Sink } from "./sink.ts"
 import { stderrPaths } from "./stderr.ts"
+import { rfc3339 } from "../shared/time.ts"
 
 /** filepath.Glob(dir/prefix*suffix): sorted, nothing for a missing directory. */
 const glob = (dir: string, prefix: string, suffix: string): Array<string> => {

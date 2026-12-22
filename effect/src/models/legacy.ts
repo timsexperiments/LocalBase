@@ -8,7 +8,7 @@
 import overlay from "../../../internal/models/catalog-variants.json" with { type: "json" }
 import { usesReferenceMeasurements } from "../catalog/former.ts"
 import { type Artifact as SpecArtifact, name, projector, type Spec } from "../catalog/spec.ts"
-import * as J from "./gojson.ts"
+import * as J from "./json.ts"
 import {
   artifact,
   type Artifact,

@@ -12,7 +12,7 @@ import * as fs from "node:fs"
 import { basename, dirname, join, posix, resolve } from "node:path"
 import * as backends from "../backends/backends.ts"
 import * as catalog from "../catalog/catalog.ts"
-import * as J from "../models/gojson.ts"
+import * as J from "../models/json.ts"
 import type { Root } from "../root/root.ts"
 import { writableByOthers } from "../root/secure.ts"
 import { readOwnedRegular } from "../safefile/safefile.ts"
@@ -43,7 +43,6 @@ import {
   newTemporary,
   NOT_INCLUDED_TOP,
   REVOKED_LINE,
-  rfc3339,
   SIGN_OUT_LINE,
   sizeOf,
   stampOf,
@@ -69,6 +68,7 @@ import {
   writePrivate
 } from "./secrets.ts"
 import { END, entryPadding, GzipWriter, headerBlocks, TYPE_REG } from "./tar.ts"
+import { rfc3339 } from "../shared/time.ts"
 
 export * from "./layout.ts"
 export { EXTENSION, FORMAT } from "./manifest.ts"
@@ -425,7 +425,7 @@ const createBackup = (o: Options) =>
         format: FORMAT,
         createdAt: rfc3339(now),
         version: o.version ?? "",
-        goSchema: Store.GO_SCHEMA_VERSION,
+        goSchema: Store.LOCAL_SCHEMA_VERSION,
         migrations: facts.migrations,
         secrets: exclude ? "excluded" : "included",
         secretNames: secrets.names.length === 0 ? J.NIL : secrets.names,

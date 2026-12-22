@@ -7,7 +7,7 @@
  * the Go build judges it.
  */
 
-export interface GoUrl {
+export interface ParsedUrl {
   readonly scheme: string
   readonly opaque: string
   readonly hasUser: boolean
@@ -111,7 +111,7 @@ const parseHost = (host: string): string | undefined => {
 const validUserinfo = (s: string) => /^[A-Za-z0-9\-._:~!$&'()*+,;=%@]*$/.test(s)
 
 /** url.Parse, or undefined where Go returns an error. */
-export const parse = (raw: string): GoUrl | undefined => {
+export const parse = (raw: string): ParsedUrl | undefined => {
   const hash = raw.indexOf("#")
   const u = hash < 0 ? raw : raw.slice(0, hash)
   const fragRaw = hash < 0 ? "" : raw.slice(hash + 1)
@@ -185,7 +185,7 @@ export const parse = (raw: string): GoUrl | undefined => {
 }
 
 /** URL.Port: what follows the host's last colon, when that is digits. */
-export const port = (u: GoUrl): string => {
+export const port = (u: ParsedUrl): string => {
   const i = u.host.lastIndexOf(":")
   if (i < 0 || u.host.indexOf("]", i) >= 0) return ""
   const p = u.host.slice(i + 1)
@@ -202,7 +202,7 @@ const escapePath = (s: string): string => {
 }
 
 /** The host as a WHATWG URL serializes it: lowercase, without the scheme's default port. */
-export const whatwgHost = (u: GoUrl): string => {
+export const whatwgHost = (u: ParsedUrl): string => {
   let host = u.host.toLowerCase()
   const p = port(u)
   if ((u.scheme === "http" && p === "80") || (u.scheme === "https" && p === "443")) {
@@ -215,7 +215,7 @@ export const whatwgHost = (u: GoUrl): string => {
  * URL.String for a URL with no user, query or fragment, given its host and path. An opaque URL
  * (`http:foo`) is written as its opaque part, whatever the path: Go ignores the path then.
  */
-export const toStringWithHost = (u: GoUrl, host: string, path: string): string => {
+export const toStringWithHost = (u: ParsedUrl, host: string, path: string): string => {
   if (u.opaque !== "") return u.scheme + ":" + u.opaque
   let out = u.scheme + "://" + host
   const p = escapePath(path)
@@ -243,7 +243,7 @@ const validEncodedPath = (s: string): boolean => {
 }
 
 /** URL.EscapedPath: the path as written when that is a valid encoding of it, else Go's escaping. */
-const escapedPath = (u: GoUrl): string => {
+const escapedPath = (u: ParsedUrl): string => {
   if (u.rawPath !== "" && validEncodedPath(u.rawPath)) return u.rawPath
   if (u.path === "*") return "*"
   return escapeBytes(pathUnescapeBytes(u.rawPath) ?? new TextEncoder().encode(u.path), "path")
@@ -253,7 +253,7 @@ const escapedPath = (u: GoUrl): string => {
  * URL.String for a parsed URL whose user info and fragment are dropped and whose query is
  * rawQuery (with ForceQuery's lone `?` kept).
  */
-export const toStringWithoutUser = (u: GoUrl, rawQuery: string): string => {
+export const toStringWithoutUser = (u: ParsedUrl, rawQuery: string): string => {
   let out = ""
   if (u.scheme !== "") out += u.scheme + ":"
   if (u.opaque !== "") {

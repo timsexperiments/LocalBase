@@ -7,7 +7,7 @@
  */
 import { Effect } from "effect"
 import { authenticated, can, PERMISSIONS, type Principal } from "../../auth/auth.ts"
-import { decodeFields } from "../../auth/godecode.ts"
+import { decodeFields } from "../../auth/decode.ts"
 import {
   clearLocalSessionCookie,
   consumeLocalLink,
@@ -32,7 +32,7 @@ import { deny, redirect } from "../../auth/respond.ts"
 import { type AuthRequest, formatCookie, header, readBody } from "../../auth/web.ts"
 import { localSessionsRevokedEvent } from "../../audit/audit.ts"
 import * as ApiError from "../httpx/errors.ts"
-import { utf8Text } from "../httpx/gojson.ts"
+import { utf8Text } from "../httpx/encode.ts"
 import { setAuth } from "../httpx/recorder.ts"
 import type { Access } from "./browser.ts"
 import { isRunEvents, pathOf } from "./paths.ts"

@@ -134,7 +134,3 @@ export const isStartupFailed = (e: unknown): e is StartupFailedError | BackendSt
 
 /** errors.Is(err, ErrUnavailable). */
 export const isUnavailable = (e: unknown): e is UnavailableError => e instanceof UnavailableError
-
-/** An error's text, as Go's err.Error(). */
-export const errorText = (e: unknown): string =>
-  e instanceof Error ? e.message : typeof e === "string" ? e : String(e)

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** The model a run's body names, for the indicator (internal/gateway/runs/http.go's requestModel). */
-import { utf8Text } from "../httpx/gojson.ts"
+import { utf8Text } from "../httpx/encode.ts"
 import { parseMediaType } from "../httpx/mediatype.ts"
 import { MAX_FORM_PARTS, MultipartError, Reader } from "../httpx/multipart.ts"
 

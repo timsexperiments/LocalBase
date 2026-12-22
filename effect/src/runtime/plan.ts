@@ -23,7 +23,7 @@ import {
 import type { Plan as Placement, Request as PlacementRequest } from "../placement/placement.ts"
 import type { Config } from "../store/config.ts"
 import type { ObservedPeak } from "../store/records.ts"
-import { goQuote } from "../termsafe/termsafe.ts"
+import { quoted } from "../termsafe/termsafe.ts"
 import { failure, type RuntimeError } from "./errors.ts"
 import { atoi, fileExists, fileSize } from "./files.ts"
 
@@ -58,7 +58,7 @@ export const allocateParallel = (
   if (ctx < MIN_CONTEXT_PER_SLOT) return failure(`context size must be at least ${MIN_CONTEXT_PER_SLOT} tokens`)
   if (setting !== "auto") {
     const n = atoi(setting)
-    if (n === undefined || n < 1 || n > MAX_PARALLEL_SLOTS) return failure(`invalid parallel slots ${goQuote(setting)}`)
+    if (n === undefined || n < 1 || n > MAX_PARALLEL_SLOTS) return failure(`invalid parallel slots ${quoted(setting)}`)
     if (ctx < n * MIN_CONTEXT_PER_SLOT) {
       return failure(`parallel slots ${n} require at least ${n * MIN_CONTEXT_PER_SLOT} total context tokens`)
     }

@@ -6,7 +6,7 @@
  * Go's encoder writes it with HTML escaping off.
  */
 import { randomBytes } from "node:crypto"
-import { wellFormed } from "../../structuredoutput/gojson.ts"
+import { wellFormed } from "../../structuredoutput/json.ts"
 
 const encoder = new TextEncoder()
 
@@ -61,7 +61,7 @@ export class MultipartWriter {
 const escapeQuotes = (s: string): string => s.replaceAll("\\", "\\\\").replaceAll('"', '\\"')
 
 /** fmt's %q of a string, for ASCII printable text (Go escapes the rest). */
-export const goQuote = (s: string): string => {
+export const quoted = (s: string): string => {
   let out = '"'
   for (const ch of s) {
     const c = ch.codePointAt(0) ?? 0

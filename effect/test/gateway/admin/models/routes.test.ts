@@ -17,7 +17,7 @@ import { authProfilesAPI, backendsAPI, modelImportsAPI } from "../../../../src/g
 import { encode, raw, sorted } from "../../../../src/gateway/admin/models/json.ts"
 import { modelManagementAPI } from "../../../../src/gateway/admin/models/management.ts"
 import { modelMetadata, pathUnescape } from "../../../../src/gateway/admin/models/metadata.ts"
-import { pendingNextLoad, placementRuntimeState, rfc3339 } from "../../../../src/gateway/admin/models/placement.ts"
+import { pendingNextLoad, placementRuntimeState } from "../../../../src/gateway/admin/models/placement.ts"
 import { Result } from "effect"
 import {
   ADMIN,
@@ -30,6 +30,7 @@ import {
   OTHER_CHAT_MODEL,
   READER
 } from "./harness.ts"
+import { rfc3339Local } from "../../../../src/shared/time.ts"
 
 const DECISION_MODEL = "qwen3-reranker-0.6b-q8_0"
 
@@ -444,7 +445,7 @@ describe("placement", () => {
   })
 
   test("plannedAt is RFC 3339 in seconds", () => {
-    expect(rfc3339(Date.UTC(2026, 0, 2, 3, 4, 5, 678))).toMatch(/^2026-01-0[12]T\d\d:04:05(Z|[+-]\d\d:\d\d)$/)
+    expect(rfc3339Local(Date.UTC(2026, 0, 2, 3, 4, 5, 678))).toMatch(/^2026-01-0[12]T\d\d:04:05(Z|[+-]\d\d:\d\d)$/)
   })
 })
 

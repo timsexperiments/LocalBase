@@ -9,7 +9,7 @@ import { join } from "node:path"
 import { Ctx } from "../../src/cli/cli.ts"
 import { printUsage, stopGatewayAdvice } from "../../src/cmd/usage.ts"
 import type { Owner } from "../../src/root/lock.ts"
-import { LOCAL_PATH_IMPORTS_KEY, MAX_CONNECTIONS_KEY, PRIVATE_IMPORTS_KEY } from "../../src/store/goschema.ts"
+import { LOCAL_PATH_IMPORTS_KEY, MAX_CONNECTIONS_KEY, PRIVATE_IMPORTS_KEY } from "../../src/store/localSchema.ts"
 import type { Report, Stats } from "../../src/usage/usage.ts"
 import { configuredRoot, roomyHost, run, runApp, sandbox } from "./harness.ts"
 

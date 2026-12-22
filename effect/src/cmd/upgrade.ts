@@ -13,7 +13,7 @@ import { Manager, waitStopped } from "../service/manager.ts"
 import { installedInvocation } from "../service/service.ts"
 import { verifiedOwnerState } from "../service/status.ts"
 import { forgetWALOwner } from "../store/walFiles.ts"
-import { goQuote, printableASCII } from "../termsafe/termsafe.ts"
+import { quoted, printableASCII } from "../termsafe/termsafe.ts"
 import { Checker } from "../upgrade/check.ts"
 import {
   applyOutcome,
@@ -50,6 +50,7 @@ import { type Env, openEnv, storeOf } from "./env.ts"
 import { commandError } from "./errors.ts"
 import { readLine, stdinIsTerminal } from "./prompt.ts"
 import { writeThroughGateway } from "./usage.ts"
+import { errorText } from "../shared/errors.ts"
 
 /** The longest --wait, in seconds. */
 export const UPGRADE_MAX_WAIT = 600
@@ -80,7 +81,7 @@ const runUpgradeCheck = (c: Ctx) =>
     data["newer"] = cmp.newer
     data["known"] = cmp.known
     if (!cmp.known) {
-      c.info`Current version: ${Version}. GitHub's answer (${goQuote(l.tag)}) is not a LocalBase release, so there is nothing to compare.`
+      c.info`Current version: ${Version}. GitHub's answer (${quoted(l.tag)}) is not a LocalBase release, so there is nothing to compare.`
     } else if (cmp.newer) {
       c.info`A newer version is available: ${l.tag} (this is ${Version}).`
       c.info`Release notes: ${printableASCII(l.url)}`
@@ -113,15 +114,13 @@ export const idleWaitBase = (e: Env) =>
     return healthURL(owner).replace(/\/health$/, "")
   })
 
-const errText = (e: unknown) => (e instanceof Error ? e.message : String(e))
-
 /** Asks the running gateway how busy it is, with the key it is given. */
 export const gatewayActivity = (base: string, raw: string) =>
   Effect.tryPromise({
     // The key goes to the gateway alone: no proxy, no redirect.
     try: (signal) =>
       makeFetch(5000)(base + "/_localbase/host", { headers: { Authorization: "Bearer " + raw }, signal }),
-    catch: (e) => commandError(errText(e))
+    catch: (e) => commandError(errorText(e))
   }).pipe(
     Effect.flatMap((res) => Effect.promise(() => readActivity(res))),
     Effect.flatMap((a) => (a instanceof UpgradeError ? Effect.fail(a) : Effect.succeed(a)))
@@ -144,7 +143,7 @@ export const waitGatewayIdle = (
     )
     if (Result.isFailure(made)) {
       return yield* commandError(
-        `Could not ask the gateway how busy it is: ${errText(made.failure)}. Nothing was changed. --force goes ahead anyway.`
+        `Could not ask the gateway how busy it is: ${errorText(made.failure)}. Nothing was changed. --force goes ahead anyway.`
       )
     }
     const { key: k, raw, end } = made.success
@@ -173,7 +172,7 @@ export const runSelf = (binary: string, rootDir: string, ...args: Array<string>)
       ])
       return { text: (out + err).trim(), code }
     },
-    catch: (e) => commandError(`${args.join(" ")}: ${errText(e)}: `)
+    catch: (e) => commandError(`${args.join(" ")}: ${errorText(e)}: `)
   }).pipe(
     Effect.flatMap(({ text, code }) => {
       if (code === 0) return Effect.void
@@ -205,7 +204,7 @@ export const managedOps = (c: Ctx, e: Env, binary: string, args: ReadonlyArray<s
       // roll back.
       const ready = yield* Effect.result(svc.waitReady(e.root, yield* readyWaitLimit))
       if (Result.isFailure(ready)) {
-        return yield* commandError(`the gateway did not become ready: ${errText(ready.failure)}`)
+        return yield* commandError(`the gateway did not become ready: ${errorText(ready.failure)}`)
       }
     }),
     smoke: Effect.gen(function* () {
@@ -273,7 +272,7 @@ const runUpgradeInstall = (c: Ctx, e: Env) =>
     const src = yield* defaultSource
     let tag = c.string("version")
     if (tag === "") tag = (yield* latest(src, "")).tag
-    if (!compare("0.0.0", tag).known) return yield* inputf(`version: ${goQuote(tag)} is not a release, such as v1.2.3`)
+    if (!compare("0.0.0", tag).known) return yield* inputf(`version: ${quoted(tag)} is not a release, such as v1.2.3`)
     const target = tag.replace(/^v/, "")
     const data: Record<string, unknown> = { current: Version, target }
     const { proceed, kind } = decideVersion(Version, target, c.bool("allow-downgrade"))

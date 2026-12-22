@@ -11,7 +11,8 @@ import { createHash } from "node:crypto"
 import { marshal } from "../lease/record.ts"
 import { canonical, isPermission, PERMISSIONS } from "./auth.ts"
 import { validIssuer } from "./urls.ts"
-import { byteLen, goToLower, parseIP } from "./web.ts"
+import { byteLen, toLower, parseIP } from "./web.ts"
+import { compareBytes } from "../shared/order.ts"
 
 /** A named permission set. */
 export interface Role {
@@ -143,7 +144,7 @@ export const validEmail = (s: string): string => {
   if (m === null) return ""
   // consumeDomainLiteral: a domain literal must be an IP address (net.ParseIP).
   if (m[1] !== undefined && parseIP(m[1]) === undefined) return ""
-  return goToLower(s)
+  return toLower(s)
 }
 
 const validBoundIssuer = (issuer: string): boolean => issuer === "" || (byteLen(issuer) <= 2048 && validIssuer(issuer))
@@ -194,7 +195,7 @@ export const normalizePolicy = (p: Policy): PolicyError | PolicyLockoutError | u
         }
         break
       case "email-domain":
-        b.domain = goToLower(b.domain)
+        b.domain = toLower(b.domain)
         if (!DOMAIN.test(b.domain) || byteLen(b.domain) > 253 || b.email !== "" || !validBoundIssuer(b.issuer)) {
           return new PolicyError({ message: `bindings.${i}: invalid domain binding` })
         }
@@ -215,16 +216,13 @@ export const normalizePolicy = (p: Policy): PolicyError | PolicyLockoutError | u
 
 const sha256Hex = (s: string): string => createHash("sha256").update(s).digest("hex")
 
-/** Go's sort.Strings order: bytewise. */
-export const byteOrder = (a: string, b: string): number => Buffer.compare(Buffer.from(a), Buffer.from(b))
-
 /** The sha256 of the canonical policy (accessControlRevision); undefined for no policy. */
 export const revision = (p: Policy | undefined): string | undefined => {
   if (p === undefined) return undefined
   const roles = [...p.roles]
-    .sort((a, b) => byteOrder(a.name, b.name))
-    .map((r) => ({ ...r, permissions: [...r.permissions].sort(byteOrder) }))
-  const bindings = [...p.bindings].sort((a, b) => byteOrder(bindingJSON(a), bindingJSON(b)))
+    .sort((a, b) => compareBytes(a.name, b.name))
+    .map((r) => ({ ...r, permissions: [...r.permissions].sort(compareBytes) }))
+  const bindings = [...p.bindings].sort((a, b) => compareBytes(bindingJSON(a), bindingJSON(b)))
   return sha256Hex(policyJSON({ roles, bindings, defaultRole: p.defaultRole }))
 }
 

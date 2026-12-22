@@ -8,8 +8,7 @@ import { Effect } from "effect"
 import { closeSync, fstatSync, openSync, readSync, statSync } from "node:fs"
 import { basename, dirname, join, posix } from "node:path"
 import { readHeaderSync, GgufError, type GgufValue } from "../gguf/gguf.ts"
-import { compareBytes } from "../structuredoutput/gojson.ts"
-import * as J from "./gojson.ts"
+import * as J from "./json.ts"
 import {
   type Artifact,
   artifact,
@@ -25,6 +24,7 @@ import {
   unknownString,
   type Variant
 } from "./model.ts"
+import { compareBytes } from "../shared/order.ts"
 
 /** What one file's own bytes say. */
 export interface FileFacts {
@@ -472,7 +472,7 @@ const inspectSafetensors = (path: string, size: number): FileFacts | undefined =
     const hd = readAt(fd, Number(n), 8)
     if (hd.length < Number(n) || hd[0] !== 0x7b) return undefined
     const tree = J.parse(hd)
-    return tree instanceof J.GoJsonError ? undefined : tree
+    return tree instanceof J.JsonError ? undefined : tree
   })
   if (header === undefined || header.t !== "object") return undefined
   // map[string]json.RawMessage: a later duplicate key wins.

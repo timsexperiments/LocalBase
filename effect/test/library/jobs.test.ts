@@ -16,7 +16,7 @@ import type { Library } from "../../src/library/library.ts"
 import { plan, progress } from "../../src/acquire/plan.ts"
 import { LeaseError, OperationBusyError, withOperation } from "../../src/lease/lease.ts"
 import { FileSystemError } from "../../src/safefile/safefile.ts"
-import { IMPORT_DEADLINE_KEY, IMPORT_MAX_UNKNOWN_KEY } from "../../src/store/goschema.ts"
+import { IMPORT_DEADLINE_KEY, IMPORT_MAX_UNKNOWN_KEY } from "../../src/store/localSchema.ts"
 import { open as openStore } from "../../src/store/handle.ts"
 import {
   downloading,

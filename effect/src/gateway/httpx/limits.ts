@@ -10,7 +10,7 @@
  * body when it passes.
  */
 import { Effect } from "effect"
-import { goEqualFold, type HeaderSource, header } from "../../auth/web.ts"
+import { equalFold, type HeaderSource, header } from "../../auth/web.ts"
 
 /** Durations are in milliseconds. Zero (or absent) values take the defaults. */
 export interface Limits {
@@ -320,7 +320,7 @@ export const drainRefused = (
       return { close: !(await drainStream(body, DEFAULT_LIMITS.refusedDrainBytes)) }
     }
     if (guard.done) return { close: false }
-    if (goEqualFold(header(headers, "Expect"), "100-continue") && !guard.touched) {
+    if (equalFold(header(headers, "Expect"), "100-continue") && !guard.touched) {
       // The client is waiting to be told to send: nothing to read.
       return { close: true }
     }

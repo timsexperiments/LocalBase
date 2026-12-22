@@ -7,10 +7,10 @@
  */
 import { Data, Result } from "effect"
 import { byteLength } from "./event.ts"
-import { parse } from "./goUrl.ts"
+import { parse } from "./url.ts"
 import {
   CREDENTIALS_PROBLEM,
-  goTrimSpace,
+  trimWhitespace,
   parseHeaders,
   sanitizedEndpoint,
   signalEndpoint,
@@ -90,7 +90,7 @@ const MAX_INT64 = 2n ** 63n - 1n
  * reads it: anything else (and a decimal out of float64's range) is NaN.
  */
 export const jsNumber = (s: string): number => {
-  const t = goTrimSpace(s)
+  const t = trimWhitespace(s)
   if (t === "") return 0
   if (t === "Infinity" || t === "+Infinity") return Infinity
   if (t === "-Infinity") return -Infinity

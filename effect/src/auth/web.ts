@@ -197,30 +197,6 @@ export const responseCookies = (
 
 // --- addresses ---------------------------------------------------------------------------
 
-/** net.SplitHostPort, or undefined where Go errors. */
-export const splitHostPort = (hostport: string): { readonly host: string; readonly port: string } | undefined => {
-  const i = hostport.lastIndexOf(":")
-  if (i < 0) return undefined
-  if (hostport.startsWith("[")) {
-    const end = hostport.indexOf("]")
-    if (end < 0) return undefined
-    if (end + 1 === hostport.length || end + 1 !== i) return undefined
-    const host = hostport.slice(1, end)
-    if (host.includes("[") || host.includes("]")) return undefined
-    const port = hostport.slice(i + 1)
-    return port.includes("[") || port.includes("]") ? undefined : { host, port }
-  }
-  const host = hostport.slice(0, i)
-  if (host.includes(":") || host.includes("[") || host.includes("]")) return undefined
-  const port = hostport.slice(i + 1)
-  if (port.includes("[") || port.includes("]")) return undefined
-  return { host, port }
-}
-
-/** net.JoinHostPort. */
-export const joinHostPort = (host: string, port: string): string =>
-  host.includes(":") ? `[${host}]:${port}` : `${host}:${port}`
-
 /** net.ParseIP: no zone. */
 export const parseIP = (s: string): Addr | undefined => (s.includes("%") ? undefined : parseAddr(s))
 
@@ -278,7 +254,7 @@ const single = (ch: string, lower: boolean): string => {
  * strings.ToLower: each code point by its simple lowercase mapping. JS toLowerCase uses the full
  * mapping (U+0130 becomes two code points) and lowers a final capital sigma to U+03C2; Go does neither.
  */
-export const goToLower = (s: string): string => {
+export const toLower = (s: string): string => {
   if (/^[\x00-\x7f]*$/.test(s)) return s.toLowerCase()
   let out = ""
   // U+0130's simple lowercase is "i".
@@ -290,7 +266,7 @@ export const goToLower = (s: string): string => {
  * strings.EqualFold: equal under simple case folding, code point by code point. Folding keeps U+0130
  * apart from "i", so it gets no special case here.
  */
-export const goEqualFold = (a: string, b: string): boolean => {
+export const equalFold = (a: string, b: string): boolean => {
   const x = [...a]
   const y = [...b]
   if (x.length !== y.length) return false

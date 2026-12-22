@@ -8,7 +8,7 @@ import { Effect } from "effect"
 import * as fs from "node:fs"
 import { basename, dirname, join, resolve as absolute } from "node:path"
 import { inspectFileSync } from "../models/inspect.ts"
-import * as J from "../models/gojson.ts"
+import * as J from "../models/json.ts"
 import {
   artifact,
   HASH_AUTHORITATIVE,
@@ -21,8 +21,8 @@ import {
   validId,
   variant
 } from "../models/model.ts"
-import { parse as goParse } from "../obs/goUrl.ts"
-import { goQuote } from "../termsafe/termsafe.ts"
+import { parse as goParse } from "../obs/url.ts"
+import { quoted } from "../termsafe/termsafe.ts"
 import { SIDECARS } from "../store/walFiles.ts"
 import * as netguard from "../netguard/netguard.ts"
 import {
@@ -51,7 +51,6 @@ import {
 import {
   AcquireError,
   allows,
-  byteOrder,
   hfEndpoint,
   hfTokenOrigins,
   loadProfiles,
@@ -66,7 +65,7 @@ import {
   deriveId,
   dispositionFilename,
   escapePath,
-  goLower,
+  lowerCase,
   HF_REPO_RE,
   joinRepoPath,
   parseHfUrl,
@@ -78,6 +77,7 @@ import {
   shardName,
   stem
 } from "./resolveText.ts"
+import { compareBytes } from "../shared/order.ts"
 
 /** An import request. */
 export interface Request {
@@ -261,8 +261,8 @@ const topLevelEnd = (text: string): number => {
   return 0
 }
 
-const isGguf = (n: string) => goLower(n).endsWith(".gguf")
-const isProjector = (n: string) => isGguf(n) && goLower(base(n)).includes("mmproj")
+const isGguf = (n: string) => lowerCase(n).endsWith(".gguf")
+const isProjector = (n: string) => isGguf(n) && lowerCase(base(n)).includes("mmproj")
 
 const resolveHf = Effect.fn("acquire.resolveHf")(function* (
   repo: string,
@@ -270,7 +270,7 @@ const resolveHf = Effect.fn("acquire.resolveHf")(function* (
   req: Req,
   profile: Profile | undefined
 ) {
-  if (!HF_REPO_RE.test(repo)) return yield* fail(`${goQuote(repo)} is not a Hugging Face repository (owner/name)`)
+  if (!HF_REPO_RE.test(repo)) return yield* fail(`${quoted(repo)} is not a Hugging Face repository (owner/name)`)
   const rev = req.revision === "" ? "main" : req.revision
   const client = yield* newClient(profile, req.hfToken, req.hfOrigins, req.allowPrivate, req.endpoint)
   const api = `${req.endpoint}/api/models/${repo}/revision/${pathEscape(rev)}?blobs=true`
@@ -327,7 +327,7 @@ const resolveHf = Effect.fn("acquire.resolveHf")(function* (
       .map((s) => s.name)
     if (sets.length === 1) files = sets
     else if (sets.length > 1) {
-      p.choices = sets.sort(byteOrder)
+      p.choices = sets.sort(compareBytes)
       p.id = deriveId(base(repo))
       p.name = base(repo)
       return p
@@ -335,7 +335,7 @@ const resolveHf = Effect.fn("acquire.resolveHf")(function* (
       // A non-GGUF repository: its data files (weights, configs, tokenizers), never code or pickles.
       files = sibs
         .map((s) => s.name)
-        .filter((n) => !refused(n) && !base(n).startsWith(".") && goLower(base(n)) !== "readme.md")
+        .filter((n) => !refused(n) && !base(n).startsWith(".") && lowerCase(base(n)) !== "readme.md")
       if (files.length === 0) return yield* fail(`${repo} has no model files LocalBase can download`)
     }
   }
@@ -577,7 +577,7 @@ const resolveLocal = Effect.fn("acquire.resolveLocal")(function* (rootDir: strin
         })
       )
     }
-    p.files.sort((a, b) => byteOrder(a.filename, b.filename))
+    p.files.sort((a, b) => compareBytes(a.filename, b.filename))
   } else {
     p.files = [pf]
   }
@@ -607,7 +607,7 @@ export const resolve = Effect.fn("acquire.resolve")(function* (rootDir: string, 
     if (profile === undefined) {
       const invalid = ps.invalidError(authProfile)
       if (invalid !== undefined) return yield* invalid
-      return yield* fail(`auth profile ${goQuote(authProfile)} does not exist`)
+      return yield* fail(`auth profile ${quoted(authProfile)} does not exist`)
     }
   }
   let sha256 = request.sha256 ?? ""
@@ -656,7 +656,7 @@ export const resolve = Effect.fn("acquire.resolve")(function* (rootDir: string, 
   if (req.id !== "") p.id = req.id
   if (!validId(p.id)) {
     return yield* fail(
-      `model id ${goQuote(p.id)} must be lowercase letters, digits, '.', '_' or '-' (set one with --id)`
+      `model id ${quoted(p.id)} must be lowercase letters, digits, '.', '_' or '-' (set one with --id)`
     )
   }
   if (req.task !== "") p.task = req.task

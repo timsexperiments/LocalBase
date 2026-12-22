@@ -13,7 +13,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
   checkPortFree,
-  goDuration,
+  durationText,
   killAllBackends,
   LineSplitter,
   OUTPUT_LINE_BUFFER,
@@ -229,7 +229,7 @@ test("waitHealthy's budget names the time in Go's words", async () => {
   } finally {
     await Effect.runPromise(p.stop(1000))
   }
-  expect([goDuration(60_000), goDuration(180_000), goDuration(5_000), goDuration(1_500)]).toEqual([
+  expect([durationText(60_000), durationText(180_000), durationText(5_000), durationText(1_500)]).toEqual([
     "1m0s",
     "3m0s",
     "5s",

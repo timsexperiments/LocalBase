@@ -14,7 +14,7 @@ import * as instance from "../instance/instance.ts"
 import type { Library } from "../library/library.ts"
 import { Controller } from "../memory/controller.ts"
 import { formatGB } from "../meta/labels.ts"
-import { goStruct } from "../obs/json.ts"
+import { struct } from "../obs/json.ts"
 import { CUSTOM, DISCRETE, GPU, CPU, PlacementError, planJSON, RESERVE_BYTES } from "../placement/placement.ts"
 import type { Request } from "../placement/placement.ts"
 import { hostPlacement } from "../runtime/hostPlacement.ts"
@@ -24,6 +24,7 @@ import type { Store } from "../store/handle.ts"
 import { type Cmd } from "./common.ts"
 import { type Env, memoryGB, openEnv, save, storeOf } from "./env.ts"
 import { openLibrary } from "./imports.ts"
+import { isObject } from "../shared/guards.ts"
 
 /** The stored choice for this device as Go's HostPlacement.Request reads it: unset layers stay unset. */
 export const storedRequest = (st: Store | undefined, id: string, deviceId: string): Effect.Effect<Request> =>
@@ -79,8 +80,6 @@ interface LivePlacement {
   readonly resolved: Record<string, unknown> | null
   readonly pendingNextLoad: boolean
 }
-
-const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v)
 
 /** Asks a running gateway, with its instance token (Go's gatewayPlacement); undefined on any problem. */
 export const gatewayPlacement = (e: Env, id: string): Effect.Effect<LivePlacement | undefined> =>
@@ -158,7 +157,7 @@ export const placementStatus = (
 
 /** A PlacementState as Go's encoding/json writes the struct: the embedded outcome first. */
 const stateJSON = (st: PlacementState) =>
-  goStruct({
+  struct({
     ...(st.auditWritten !== undefined ? { auditWritten: st.auditWritten } : {}),
     ...(st.auditError !== undefined ? { auditError: st.auditError } : {}),
     model: st.model,

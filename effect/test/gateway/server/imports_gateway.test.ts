@@ -10,7 +10,7 @@ import { Effect } from "effect"
 import * as fs from "node:fs"
 import { join } from "node:path"
 import { clients, find, type Target } from "../../../src/connect/Connect.ts"
-import { PRIVATE_IMPORTS_KEY } from "../../../src/store/goschema.ts"
+import { PRIVATE_IMPORTS_KEY } from "../../../src/store/localSchema.ts"
 import { CHAT_MODEL, chatBody, type Gateway, newGateway, waitFor } from "../gatewaytest.ts"
 
 const HF = process.env["HF_ENDPOINT"]

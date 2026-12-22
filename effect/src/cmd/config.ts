@@ -24,7 +24,7 @@ import {
 import { compose, document, parseDocument, type Plan, planChanges, render } from "../conf/declarative.ts"
 import { restartDecision } from "../conf/restart.ts"
 import * as lease from "../lease/lease.ts"
-import { goStruct } from "../obs/json.ts"
+import { struct } from "../obs/json.ts"
 import * as root from "../root/root.ts"
 import { Manager } from "../service/manager.ts"
 import * as Store from "../store/store.ts"
@@ -156,12 +156,12 @@ const printPlan = (c: Ctx, p: Plan): void => {
 
 /** A plan as Go's struct marshals it. */
 const planJSON = (p: Plan) =>
-  goStruct({
+  struct({
     changed: p.changed,
     restartRequired: p.restartRequired,
     pendingRestart: p.pendingRestart,
     changes: p.changes.map((ch) =>
-      goStruct({ path: ch.path, before: structDeep(ch.before), after: structDeep(ch.after), activation: ch.activation })
+      struct({ path: ch.path, before: structDeep(ch.before), after: structDeep(ch.after), activation: ch.activation })
     )
   })
 
@@ -317,7 +317,7 @@ const runConfigApply = (c: Ctx) =>
       const outcome = audited?.outcome() ?? {}
       printPlan(c, plan)
       c.info`Activation: ${activation}. Readiness: ${readiness}.`
-      return goStruct({ ...planJSON(plan), ...outcome, activation, readiness })
+      return struct({ ...planJSON(plan), ...outcome, activation, readiness })
     })
   )
 

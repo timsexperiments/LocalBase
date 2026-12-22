@@ -7,6 +7,7 @@
  */
 import { Result } from "effect"
 import { fields, type WireError } from "./wire.ts"
+import { isObject } from "../shared/guards.ts"
 
 type Kind = "str" | "bytes" | "uint" | "int" | "fixed64" | "fixed32" | "double" | "bool" | `msg:${string}`
 
@@ -108,8 +109,6 @@ export class OtlpNumber {
 
 const hex = (b: Uint8Array): string => Buffer.from(b).toString("hex")
 const textDecoder = new TextDecoder()
-
-const isObject = (v: unknown): v is Decoded => typeof v === "object" && v !== null && !Array.isArray(v)
 
 /**
  * An AnyValue's value: a string, boolean, {@link OtlpNumber}, array, or (for a kvlist) a key → value

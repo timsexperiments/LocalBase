@@ -9,8 +9,8 @@ import { freemem, totalmem } from "node:os"
 import { Config, Data, Effect, Option } from "effect"
 import { readFileSync } from "node:fs"
 import { cleanRecord } from "../childenv/childenv.ts"
-import * as GoJson from "../models/gojson.ts"
-import { goTrimSpace } from "../obs/otlpconfig.ts"
+import * as JsonCodec from "../models/json.ts"
+import { trimWhitespace } from "../obs/otlpconfig.ts"
 import { GIB, MIB } from "./estimate.ts"
 import { output, type Spawner, spawner } from "./process.ts"
 import { sysctlInt } from "./specs.ts"
@@ -256,7 +256,7 @@ const goInt64 = (f: number): number => {
 
 const newDarwinHost = Effect.fn("memory.newDarwinHost")(function* (sp: Spawner) {
   const total = yield* sysctlInt(sp, "hw.memsize")
-  const raw = goTrimSpace(
+  const raw = trimWhitespace(
     (yield* Config.option(Config.String(GPU_WORKING_SET_ENV)).pipe(
       Effect.orElseSucceed(() => Option.none<string>())
     )).pipe(Option.getOrElse(() => ""))
@@ -342,12 +342,12 @@ interface LabHostFile {
   readonly pressure: string
 }
 
-const labHostFile = GoJson.struct<LabHostFile>("labHostFile", "memory.labHostFile", {
-  capacityBytes: GoJson.field(GoJson.int("int64")),
-  unified: GoJson.field(GoJson.bool),
-  gpuWorkingSetBytes: GoJson.field(GoJson.int("int64")),
-  availableBytes: GoJson.field(GoJson.int("int64")),
-  pressure: GoJson.field(GoJson.string)
+const labHostFile = JsonCodec.struct<LabHostFile>("labHostFile", "memory.labHostFile", {
+  capacityBytes: JsonCodec.field(JsonCodec.int("int64")),
+  unified: JsonCodec.field(JsonCodec.bool),
+  gpuWorkingSetBytes: JsonCodec.field(JsonCodec.int("int64")),
+  availableBytes: JsonCodec.field(JsonCodec.int("int64")),
+  pressure: JsonCodec.field(JsonCodec.string)
 })
 
 /** Go's readLabHost: json.Unmarshal into labHostFile, so any syntax or type error is unreadable. */
@@ -358,7 +358,7 @@ const readLabHost = (path: string): LabHostFile | string => {
   } catch (e) {
     return e instanceof Error ? e.message : String(e)
   }
-  const { value, err } = GoJson.unmarshal(bytes, labHostFile)
+  const { value, err } = JsonCodec.unmarshal(bytes, labHostFile)
   return err === undefined ? value : err.message
 }
 

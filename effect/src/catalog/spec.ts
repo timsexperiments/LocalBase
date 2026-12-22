@@ -10,7 +10,9 @@
  */
 import { Data, Result } from "effect"
 import { marshal, marshalSorted } from "../obs/json.ts"
-import { goQuote } from "../termsafe/termsafe.ts"
+import { quoted } from "../termsafe/termsafe.ts"
+import { isObject } from "../shared/guards.ts"
+import { compareBytes } from "../shared/order.ts"
 
 // ---- the shapes
 
@@ -440,8 +442,6 @@ export class SpecDecodeError extends Data.TaggedError("SpecDecodeError")<{
 }
 
 type JsonObject = { readonly [k: string]: unknown }
-const isObject = (v: unknown): v is JsonObject => typeof v === "object" && v !== null && !Array.isArray(v)
-
 const jsonKind = (v: unknown): string =>
   v === null
     ? "null"
@@ -601,7 +601,7 @@ const decodeStruct = (
   for (const key of keys) {
     const field = t.fields.find((x) => x.name === key) ?? t.fields.find((x) => fold(x.name) === fold(key))
     if (field === undefined) {
-      fail(ctx, `json: unknown field ${goQuote(key)}`)
+      fail(ctx, `json: unknown field ${quoted(key)}`)
       continue
     }
     const saved = ctx.struct
@@ -633,13 +633,6 @@ const decodeCapability = (v: unknown, ctx: Ctx): Capability => {
   return { id: String(out["id"] ?? ""), source: String(out["source"] ?? "") }
 }
 
-/** Go's string compare (bytes), for the sorted keys json.Marshal gives a map. */
-const compareBytes = (a: string, b: string): number => {
-  const x = Buffer.from(a)
-  const y = Buffer.from(b)
-  return Buffer.compare(x, y)
-}
-
 const isUnsafeFilename = (name: string) =>
   name === "" || name.includes("/") || name.includes("\\") || name === "." || name === ".."
 
@@ -648,13 +641,13 @@ const KINDS = new Set(["llm", "stt", "tts", "image", "video"])
 /** Spec.validate: the checks a decoded spec must pass. qualificationState defaults to "qualified". */
 const validate = (s: Record<string, unknown> & SpecFields): string | undefined => {
   if (s.modelId === "") return "modelId is required"
-  if (!KINDS.has(s.kind)) return `kind ${goQuote(s.kind)} is invalid`
+  if (!KINDS.has(s.kind)) return `kind ${quoted(s.kind)} is invalid`
   if (s.artifacts.length === 0) return "artifacts must not be empty"
   if (s.inputModalities.length === 0 || s.outputModalities.length === 0) return "modalities must not be empty"
   let primaries = 0
   const names = new Set<string>()
   for (const a of s.artifacts) {
-    if (isUnsafeFilename(a.filename)) return `artifact filename ${goQuote(a.filename)} is unsafe`
+    if (isUnsafeFilename(a.filename)) return `artifact filename ${quoted(a.filename)} is unsafe`
     if (names.has(a.filename)) return "artifact filenames must be unique"
     names.add(a.filename)
     if (a.role === "primary") primaries++

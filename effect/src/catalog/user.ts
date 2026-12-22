@@ -5,14 +5,14 @@ import { Data, Effect, Result } from "effect"
 import * as fs from "node:fs"
 import { dirname, join, sep } from "node:path"
 import { FileSystemError, writePrivateChecked } from "../safefile/safefile.ts"
-import { goQuote } from "../termsafe/termsafe.ts"
+import { quoted } from "../termsafe/termsafe.ts"
 import type { Catalog } from "./catalog.ts"
 import { decodeStrict, type Spec } from "./spec.ts"
 
 /** A model id that cannot name a file under catalog.d. */
 export class UnsafeEntryNameError extends Data.TaggedError("UnsafeEntryNameError")<{ readonly name: string }> {
   override get message() {
-    return `${goQuote(this.name)} is not a safe catalog file name`
+    return `${quoted(this.name)} is not a safe catalog file name`
   }
 }
 

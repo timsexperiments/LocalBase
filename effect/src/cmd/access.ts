@@ -56,8 +56,8 @@ import {
 } from "../auth/users.ts"
 import { type Ctx, inputf, InputError } from "../cli/cli.ts"
 import { withOperation } from "../lease/lease.ts"
-import * as J from "../models/gojson.ts"
-import { goStruct, rawJSON } from "../obs/json.ts"
+import * as J from "../models/json.ts"
+import { struct, rawJSON } from "../obs/json.ts"
 import { printableASCII } from "../termsafe/termsafe.ts"
 import { type Cmd, userAction, withEnv } from "./common.ts"
 import { type Env, storeOf } from "./env.ts"
@@ -87,7 +87,7 @@ const accessError = <A, E, R>(eff: Effect.Effect<A, E, R>) =>
 /** An issuer refusal (an AccessError) as bad input, in its own words; others pass through. */
 const issuerInput = <E>(err: E): E | InputError => (err instanceof AccessError ? inputf(err.message) : err)
 
-const userJSON = (u: User) => goStruct(userValue(u))
+const userJSON = (u: User) => struct(userValue(u))
 
 /** Puts a group's subcommands in the TS help order. */
 const ordered = (c: Cmd, ...names: ReadonlyArray<string>): Cmd => ({
@@ -603,7 +603,7 @@ export const strictPolicy = (b: Uint8Array): Policy | string => {
 const policyValue = (p: Policy) => rawJSON(policyJSON(p))
 
 /** Go's json.Valid: one JSON value, nothing but space after it. */
-const validJSON = (b: Uint8Array): boolean => !(J.parse(b) instanceof J.GoJsonError)
+const validJSON = (b: Uint8Array): boolean => !(J.parse(b) instanceof J.JsonError)
 
 const accessPolicyCommands = (): Array<Cmd> => [
   {

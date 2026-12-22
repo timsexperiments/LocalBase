@@ -18,7 +18,7 @@ import { CurrentRequestId, clientGone, type Handler, leased } from "./handler.ts
 import { MultipartWriter } from "./form.ts"
 import { backendCall, backendGone, cancelled, goJSON, memoryInterrupted, readLimited, runtimeError } from "./relay.ts"
 import { Inference } from "./telemetry.ts"
-import { goTrimSpace, isObj, type Obj } from "./validate.ts"
+import { trimWhitespace, isObj, type Obj } from "./validate.ts"
 
 const TRANSCRIPTION_FORMATS = ["json", "text", "srt", "verbose_json", "vtt"]
 
@@ -28,7 +28,7 @@ const sttFetch = makeFetch(10 * 60_000)
 const decoder = new TextDecoder()
 
 /** normalizeTranscriptText collapses white space runs (Go's \s: ASCII space, \t, \n, \f, \r) and trims. */
-export const normalizeTranscriptText = (s: string): string => goTrimSpace(s.replace(/[\t\n\f\r ]+/g, " "))
+export const normalizeTranscriptText = (s: string): string => trimWhitespace(s.replace(/[\t\n\f\r ]+/g, " "))
 
 /** A JSON answer with an error member, where text was asked for. */
 const looksLikeBackendError = (contentType: string, body: string): boolean => {
@@ -107,7 +107,7 @@ export const transcription = (h: Handler) =>
       const file = form.get("file") ?? []
       if (file.length !== 1 || !file[0]!.isFile) issues.push("file: file must be a valid File or Blob object")
       const model = single("model")
-      if (model !== undefined && goTrimSpace(model) === "") issues.push("model: model must not be empty")
+      if (model !== undefined && trimWhitespace(model) === "") issues.push("model: model must not be empty")
       single("language")
       single("prompt")
       let format = "json"
@@ -119,8 +119,8 @@ export const transcription = (h: Handler) =>
         } else format = rf
       }
       const temp = single("temperature")
-      if (temp !== undefined && goTrimSpace(temp) !== "") {
-        const t = goParseFloat(goTrimSpace(temp))
+      if (temp !== undefined && trimWhitespace(temp) !== "") {
+        const t = goParseFloat(trimWhitespace(temp))
         if (t === undefined) issues.push("temperature: Invalid input: expected number, received NaN")
         else if (t < 0) issues.push("temperature: Too small: expected number to be >=0")
         else if (t > 1) issues.push("temperature: Too big: expected number to be <=1")

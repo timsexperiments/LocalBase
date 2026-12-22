@@ -14,7 +14,7 @@ import {
 } from "../../../auth/access.ts"
 import type { Identity } from "../../../auth/decision.ts"
 import { decodeEmail, type EmailConfig, validateEmail } from "../../../auth/email.ts"
-import { decodeFields, decodeFirst, DecodeError, isObject, str } from "../../../auth/godecode.ts"
+import { decodeFields, decodeFirst, DecodeError, str } from "../../../auth/decode.ts"
 import { validScopes } from "../../../auth/keys.ts"
 import {
   binding,
@@ -27,7 +27,8 @@ import {
 } from "../../../auth/policy.ts"
 import { validOrigin } from "../../../auth/urls.ts"
 import { byteLen } from "../../../auth/web.ts"
-import { tooDeep } from "../../httpx/gojson.ts"
+import { tooDeep } from "../../httpx/encode.ts"
+import { isObject } from "../../../shared/guards.ts"
 
 /** An access management request, as Go's accessRequest holds it. */
 export interface AccessRequest {

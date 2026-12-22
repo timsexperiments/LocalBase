@@ -8,7 +8,7 @@
  * isn't clean, and a subtree root asked for without its slash, are redirected with 301, as Go's
  * mux redirects them.
  */
-import { pathUnescapeBytes } from "../obs/goUrl.ts"
+import { pathUnescapeBytes } from "../obs/url.ts"
 import { cleanPath as pathClean } from "../web/http.ts"
 
 /** What the mux made of a request: the pattern it matched ("" for none), or a redirect. */

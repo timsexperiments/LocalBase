@@ -4,7 +4,7 @@
 import type { Effect } from "effect"
 import { createHash } from "node:crypto"
 import { join } from "node:path"
-import * as J from "../models/gojson.ts"
+import * as J from "../models/json.ts"
 import { type Source, sourceCodec, type Variant, variant, variantCodec } from "../models/model.ts"
 import type { Profile } from "./profiles.ts"
 

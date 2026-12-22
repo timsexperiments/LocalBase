@@ -12,10 +12,7 @@ import { firstRunLink, FirstRunRecordError } from "../auth/start.ts"
 import type { Ctx } from "../cli/cli.ts"
 import { verifiedOwnerState } from "../service/status.ts"
 import { type Env, storeOf } from "./env.ts"
-
-/** host:port as Go's net.JoinHostPort writes it. */
-export const joinHostPort = (host: string, port: number): string =>
-  host.includes(":") ? `[${host}]:${port}` : `${host}:${port}`
+import { joinHostPort } from "../shared/address.ts"
 
 /** The running gateway's address, else the configured one (Go's gatewayListen). */
 export const gatewayListen = (e: Env): Effect.Effect<{ readonly addr: string; readonly running: boolean }> =>

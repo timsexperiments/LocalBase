@@ -7,7 +7,7 @@
  */
 import { Data, Effect, Semaphore } from "effect"
 import { constants, createPublicKey, type KeyObject, verify } from "node:crypto"
-import { decodeFirst } from "./godecode.ts"
+import { decodeFirst } from "./decode.ts"
 
 /** How long after a failed fetch the next one waits: every caller waits behind a fetch. */
 export const JWKS_RETRY_WAIT_MS = 30_000

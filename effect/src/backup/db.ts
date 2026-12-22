@@ -13,7 +13,7 @@ import { dsn } from "../store/handle.ts"
 import { connect, makeClient } from "../store/sqlite.ts"
 import { isBusy as storeIsBusy } from "../store/errors.ts"
 import { inWAL } from "../store/walFiles.ts"
-import { goQuote } from "../termsafe/termsafe.ts"
+import { quoted } from "../termsafe/termsafe.ts"
 import { busyWaitFor, type Options, readBusyMillisFor } from "./options.ts"
 
 /** A connection of this unit's own: the SQL client, and the connection under it. */
@@ -194,11 +194,11 @@ const INT64_MAX = 2n ** 63n - 1n
  * fraction, or a number outside an int64 is an error, in Go's words.
  */
 export const scanInt = (v: unknown, column: string): { readonly value: number } | { readonly err: string } => {
-  const prefix = `sql: Scan error on column index 0, name ${goQuote(column)}: `
+  const prefix = `sql: Scan error on column index 0, name ${quoted(column)}: `
   if (v === null || v === undefined) return { err: prefix + "converting NULL to int is unsupported" }
   const { type, s } = goScanText(v)
   const bad = (why: string) => ({
-    err: prefix + `converting driver.Value type ${type} (${goQuote(s)}) to a int: ${why}`
+    err: prefix + `converting driver.Value type ${type} (${quoted(s)}) to a int: ${why}`
   })
   if (!/^[+-]?[0-9]+$/.test(s)) return bad("invalid syntax")
   const n = BigInt(s)

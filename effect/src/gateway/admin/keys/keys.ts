@@ -44,7 +44,7 @@ import {
 } from "../../../auth/users.ts"
 import { byteLen } from "../../../auth/web.ts"
 import { acquireOperation } from "../../../lease/lease.ts"
-import { goTrimSpace } from "../../../obs/otlpconfig.ts"
+import { trimWhitespace } from "../../../obs/otlpconfig.ts"
 import type { Config } from "../../../store/config.ts"
 import type { Store } from "../../../store/handle.ts"
 import {
@@ -230,7 +230,7 @@ export class Handler {
       case "create":
         valid =
           name !== undefined &&
-          goTrimSpace(name) !== "" &&
+          trimWhitespace(name) !== "" &&
           byteLen(name) <= 128 &&
           rawScopes !== undefined &&
           !hasKeyId &&

@@ -14,6 +14,7 @@ import { parseRFC3339 } from "../usage/usage.ts"
 import { type Data, type UI, parseJSON } from "./core.ts"
 import { type Req, type Res, httpError } from "./http.ts"
 import { atoi } from "./usage.ts"
+import { isObject } from "../shared/guards.ts"
 
 /** The permission picker's groups, in order. */
 export const PERMISSION_GROUPS: ReadonlyArray<{ readonly Label: string; readonly Prefix: string }> = [
@@ -52,7 +53,6 @@ export const formPermissions = (r: Req, name: string): Array<string> => {
 
 // ---- the API's answers, decoded as encoding/json would into admin.go's structs
 
-const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v)
 const str = (v: unknown): string => (typeof v === "string" ? v : "")
 const strs = (v: unknown): Array<string> | undefined =>
   Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : undefined

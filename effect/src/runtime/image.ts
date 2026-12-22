@@ -9,10 +9,11 @@ import { spawnSync } from "node:child_process"
 import { delimiter, dirname, join, resolve } from "node:path"
 import type { Generation, Spec } from "../catalog/spec.ts"
 import * as ChildEnv from "../childenv/childenv.ts"
-import { errorText, failure, type RuntimeFailure } from "./errors.ts"
+import { failure, type RuntimeFailure } from "./errors.ts"
 import { fileExists } from "./files.ts"
 import type { Life } from "./life.ts"
 import type { Target } from "./target.ts"
+import { errorText } from "../shared/errors.ts"
 
 export const IMAGE_DEFAULT_STARTUP_MS = 30_000
 export const IMAGE_LARGE_STARTUP_MS = 180_000

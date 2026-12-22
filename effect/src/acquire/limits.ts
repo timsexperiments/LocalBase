@@ -6,7 +6,7 @@ import * as fs from "node:fs"
 import { join } from "node:path"
 import { freeBytes } from "../install/install.ts"
 import { FileSystemError } from "../safefile/safefile.ts"
-import { goFixed1 } from "../obs/read.ts"
+import { fixed1 } from "../obs/read.ts"
 import { RefusedError } from "./client.ts"
 import { type Available, type Plan, stagingDir } from "./plan.ts"
 
@@ -35,7 +35,7 @@ export const CODE_CANCELLED = "import_cancelled"
 export const CODE_TIMED_OUT = "import_timed_out"
 
 /** fmt's "%.1f GiB". */
-const gib = (n: number): string => `${goFixed1(n / 2 ** 30)} GiB`
+const gib = (n: number): string => `${fixed1(n / 2 ** 30)} GiB`
 
 const noSpace = (need: number, usable: number) =>
   new RefusedError({

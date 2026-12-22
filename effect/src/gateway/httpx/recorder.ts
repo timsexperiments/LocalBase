@@ -15,9 +15,10 @@
  */
 import { Context, Effect } from "effect"
 import type { Principal } from "../../auth/auth.ts"
-import { tooDeep, utf8Text } from "./gojson.ts"
+import { tooDeep, utf8Text } from "./encode.ts"
 import { WRITE_PIECE } from "./limits.ts"
 import type { BodyGuard } from "./limits.ts"
+import { isObject } from "../../shared/guards.ts"
 
 /** What a write did: how much got out, and the error that stopped it, if any. */
 export interface WriteResult {
@@ -143,8 +144,6 @@ const overflows = (v: unknown): boolean => {
   if (typeof v === "object" && v !== null) return Object.values(v).some(overflows)
   return false
 }
-
-const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v)
 
 /**
  * An error body's envelope type and code ("" when it is not one), as Go's json.Unmarshal into

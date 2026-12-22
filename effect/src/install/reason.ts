@@ -8,6 +8,7 @@
 import { Cause, Data } from "effect"
 import { TextError } from "../cli/printable.ts"
 import { FileSystemError } from "../safefile/safefile.ts"
+import { errorText } from "../shared/errors.ts"
 
 export const REASON_NETWORK = "network"
 export const REASON_TIMEOUT = "timeout"
@@ -66,14 +67,14 @@ export class InstallError extends Data.TaggedError("InstallError")<{
 /** The request failed before an answer came: refused, reset, unreachable, blocked (Go's *url.Error). */
 export class RequestError extends Data.TaggedError("RequestError")<{ readonly cause: unknown }> {
   override get message() {
-    return messageOf(this.cause)
+    return errorText(this.cause)
   }
 }
 
 /** Reading the answer's body failed part way. */
 export class BodyReadError extends Data.TaggedError("BodyReadError")<{ readonly cause: unknown }> {
   override get message() {
-    return messageOf(this.cause)
+    return errorText(this.cause)
   }
 }
 
@@ -83,8 +84,6 @@ export class InterruptedError extends Data.TaggedError("InterruptedError")<{}> {
     return "context canceled"
   }
 }
-
-const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 
 /** Every error in e's tree: itself, then what it wraps through `cause`, `err` and `error`. */
 const chain = (e: unknown): Array<unknown> => {

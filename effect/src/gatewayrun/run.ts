@@ -62,7 +62,7 @@ import { killAllBackends } from "../runtime/process.ts"
 import { sweepBackends } from "../runtime/survivors.ts"
 import { UnsafeFileError } from "../safefile/safefile.ts"
 import { acknowledgeStatic, type Config as StoreConfig, KINDS, loadConfig } from "../store/config.ts"
-import { MAX_CONNECTIONS_KEY, MAX_CONNECTIONS_PER_IP_KEY } from "../store/goschema.ts"
+import { MAX_CONNECTIONS_KEY, MAX_CONNECTIONS_PER_IP_KEY } from "../store/localSchema.ts"
 import * as Store from "../store/store.ts"
 import { Checker } from "../upgrade/check.ts"
 import { defaultSource } from "../upgrade/upgrade.ts"
@@ -72,6 +72,7 @@ import { make as makeVoices, stamp as voiceStamp } from "../voices/voices.ts"
 import { stylesheetURL } from "../web/core.ts"
 import { makeUI } from "../web/ui.ts"
 import { newVideoJobs } from "./video.ts"
+import { errorText } from "../shared/errors.ts"
 
 export interface ServeOptions extends GatewayConfig.ServeFlags {
   /** The least severe event logged, as an slog level (`--log-level`). */
@@ -178,9 +179,6 @@ const badNoAuth = <A, E, R>(e: Effect.Effect<A, E, R>) =>
 export const STOP_DRAIN_FOR_MS = 9_000
 export const STOP_KILL_AT_MS = 12_000
 export const STOP_EXIT_AT_MS = 13_500
-
-/** An error's text as Go's err.Error() gives it: a tagged error's message, without the tag String() adds. */
-const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err))
 
 const env = (name: string) => Config.String(name).pipe(Config.withDefault(""))
 

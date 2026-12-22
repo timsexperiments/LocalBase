@@ -11,7 +11,7 @@
  */
 import { Data, Effect } from "effect"
 import { marshal, marshalParsed } from "../../obs/json.ts"
-import { MAX_NESTING_DEPTH } from "../httpx/gojson.ts"
+import { MAX_NESTING_DEPTH } from "../httpx/encode.ts"
 import { isObj, type Obj } from "./validate.ts"
 
 /** The most one line or event of an upstream stream may hold in memory: 16 MiB. */
@@ -64,11 +64,11 @@ export const MEMORY_EMERGENCY_EVENT = `data: {"error":{"message":"Inference serv
 export const idleText = (ms: number): string => {
   if (ms === 60_000) return "1 minute"
   if (ms > 0 && ms % 60_000 === 0) return `${ms / 60_000} minutes`
-  return goDuration(ms)
+  return durationText(ms)
 }
 
 /** time.Duration.String for a whole number of milliseconds or more. */
-export const goDuration = (ms: number): string => {
+export const durationText = (ms: number): string => {
   if (ms === 0) return "0s"
   const neg = ms < 0
   let rest = Math.abs(ms)

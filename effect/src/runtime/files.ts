@@ -27,6 +27,3 @@ export const atoi = (s: string): number | undefined => {
   const n = Number(s)
   return Number.isSafeInteger(n) ? n : undefined
 }
-
-/** Go's sort.Strings order: UTF-8 bytes, which for these strings is UTF-16 code unit order. */
-export const byteOrder = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0)

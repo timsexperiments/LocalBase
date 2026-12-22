@@ -14,27 +14,16 @@ import { AUTO, CUSTOM, PlacementError, planJSON, type Request } from "../../../p
 import type { LLMPlan } from "../../../runtime/plan.ts"
 import type { Config } from "../../../store/config.ts"
 import * as ApiError from "../../httpx/errors.ts"
-import { utf8Text } from "../../httpx/gojson.ts"
+import { utf8Text } from "../../httpx/encode.ts"
 import { instanceTokenMatches } from "../../httpx/instance.ts"
 import { unmarshalFields } from "./decode.ts"
 import type { Handler, Placement } from "./handler.ts"
 import { Reply, sorted, sortedDeep } from "./json.ts"
 import { readUpTo } from "./management.ts"
+import { rfc3339Local } from "../../../shared/time.ts"
 
 type Req = HttpServerRequest.HttpServerRequest
 type Response = HttpServerResponse.HttpServerResponse
-
-/** time.Time.Format(time.RFC3339): seconds, and the local offset (Z at UTC). */
-export const rfc3339 = (ms: number): string => {
-  const d = new Date(ms)
-  const off = -d.getTimezoneOffset()
-  const pad = (n: number) => String(Math.trunc(Math.abs(n))).padStart(2, "0")
-  const zone = off === 0 ? "Z" : `${off < 0 ? "-" : "+"}${pad(off / 60)}:${pad(off % 60)}`
-  return (
-    `${String(d.getFullYear()).padStart(4, "0")}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T` +
-    `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}${zone}`
-  )
-}
 
 /**
  * placementJSON: the plan's split as a Go map (placement.Plan through json.Unmarshal into a map),
@@ -43,7 +32,7 @@ export const rfc3339 = (ms: number): string => {
 export const placementJSON = (plan: LLMPlan): Record<string, unknown> => {
   const p = plan.placement
   const m = sortedDeep(p === undefined ? {} : JSON.parse(JSON.stringify(planJSON(p)))) as Record<string, unknown> // a decoded object
-  m["plannedAt"] = rfc3339(plan.placedAt)
+  m["plannedAt"] = rfc3339Local(plan.placedAt)
   m["contextSize"] = plan.ctxSize
   return sorted(m)
 }

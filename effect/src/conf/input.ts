@@ -6,7 +6,7 @@
 import { Result } from "effect"
 import type { Catalog } from "../catalog/catalog.ts"
 import { isDecision, isEmbedding } from "../catalog/spec.ts"
-import { goTrimSpace, parseHeaders, validateEndpoint } from "../obs/otlpconfig.ts"
+import { trimWhitespace, parseHeaders, validateEndpoint } from "../obs/otlpconfig.ts"
 import { cloneConfig, type Config, KINDS } from "../store/config.ts"
 import { DocumentError, issueString, kindField, summary, validateModels } from "./conf.ts"
 import { emptyOverrides, type Overrides } from "./overrides.ts"
@@ -68,7 +68,7 @@ const intInput = (
   hi: number
 ): Result.Result<number | undefined, DocumentError> => {
   if (given === undefined) return Result.succeed(undefined)
-  const n = atoi(goTrimSpace(given))
+  const n = atoi(trimWhitespace(given))
   if (n === undefined) return Result.fail(new DocumentError({ message: `--${name} must be an integer` }))
   if (n < lo || n > hi) return Result.fail(new DocumentError({ message: `${name}: must be from ${lo} to ${hi}` }))
   return Result.succeed(n)
@@ -218,7 +218,7 @@ export const mergeInput = (
   warnings.push(...secretOptionWarnings(input))
   const parallel = input.parallel ?? overrides.parallel ?? ""
   if (parallel !== "") {
-    const p = goTrimSpace(parallel).toLowerCase()
+    const p = trimWhitespace(parallel).toLowerCase()
     if (p !== "auto" && !["1", "2", "3", "4"].includes(p)) {
       return refuse(`Invalid parallel value: ${parallel}. Use 'auto' or an integer from 1 to 4.`)
     }

@@ -9,8 +9,8 @@
  * The records keep Go's zero values ("" and 0, not absent fields) and Go's nil slices
  * ({@link nil}), so a record marshals to the bytes Go writes.
  */
-import { goQuote } from "../termsafe/termsafe.ts"
-import * as J from "./gojson.ts"
+import { quoted } from "../termsafe/termsafe.ts"
+import * as J from "./json.ts"
 
 // ---- facts --------------------------------------------------------------------------------------
 
@@ -241,13 +241,13 @@ export const validId = (s: string): boolean => ID_RE.test(s)
 
 /** Checks the structure, not the facts: the error's text, or undefined when the model is valid. */
 export const validate = (m: Model): string | undefined => {
-  if (!validId(m.id)) return `model id ${goQuote(m.id)} must be lowercase letters, digits, '.', '_' or '-'`
+  if (!validId(m.id)) return `model id ${quoted(m.id)} must be lowercase letters, digits, '.', '_' or '-'`
   if (m.tasks.length === 0) return "a model needs at least one task"
-  for (const t of m.tasks) if (!TASKS.includes(t)) return `unknown task ${goQuote(t)}`
+  for (const t of m.tasks) if (!TASKS.includes(t)) return `unknown task ${quoted(t)}`
   if (m.variants.length === 0) return "a model needs at least one variant"
   const seen = new Set<string>()
   for (const v of m.variants) {
-    if (!validId(v.id) || seen.has(v.id)) return `variant id ${goQuote(v.id)} is invalid or repeated`
+    if (!validId(v.id) || seen.has(v.id)) return `variant id ${quoted(v.id)} is invalid or repeated`
     seen.add(v.id)
     if (v.artifacts.length === 0) return `variant ${v.id} has no artifacts`
     const names = new Set<string>()
@@ -259,7 +259,7 @@ export const validate = (m: Model): string | undefined => {
         a.filename === ".." ||
         names.has(a.filename)
       ) {
-        return `variant ${v.id}: artifact filename ${goQuote(a.filename)} is invalid or repeated`
+        return `variant ${v.id}: artifact filename ${quoted(a.filename)} is invalid or repeated`
       }
       names.add(a.filename)
       if (a.source.url !== "" && a.source.url.includes("@")) {
@@ -325,7 +325,7 @@ const wrappedCodec = J.struct<{
  */
 export const parseDefinition = (b: string | Uint8Array): { readonly model: Model } | { readonly error: string } => {
   const tree = J.parse(b)
-  if (tree instanceof J.GoJsonError) return { error: tree.message }
+  if (tree instanceof J.JsonError) return { error: tree.message }
   const wrapped = J.unmarshalTree(tree, wrappedCodec)
   if (wrapped.err === undefined && wrapped.value.data?.model !== undefined) return { model: wrapped.value.data.model }
   if (wrapped.value.model !== undefined) return { model: wrapped.value.model }

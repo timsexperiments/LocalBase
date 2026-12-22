@@ -7,7 +7,7 @@
 import { describe, expect, test } from "bun:test"
 import * as fs from "node:fs"
 import { join } from "node:path"
-import { goFixed1 } from "../../src/obs/read.ts"
+import { fixed1 } from "../../src/obs/read.ts"
 import { printable } from "../../src/termsafe/termsafe.ts"
 import { AdmissionError, admissionError } from "../../src/memory/admission.ts"
 import { type Reserve, reserveBytes, WARNING_RESERVE_MULTIPLIER } from "../../src/memory/controller.ts"
@@ -187,7 +187,7 @@ const POLICIES: ReadonlyArray<readonly [string, (total: number) => number]> = [
   ["Option C: 10%, at least 3 GiB, no cap", (t) => clampReserve(t, 10, 3, 0)]
 ]
 
-const gibs = (b: number) => goFixed1(b / GIB)
+const gibs = (b: number) => fixed1(b / GIB)
 
 /** An exact byte reserve in the settings' terms. */
 const reserveAsPolicy = (b: number): Reserve => ({ percent: 0, minimumGB: b / GIB })

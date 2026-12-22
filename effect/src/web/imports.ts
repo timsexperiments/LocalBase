@@ -28,6 +28,7 @@ import { type Data, type UI } from "./core.ts"
 import { type Req, type Res, notFound, pathEscape, redirect } from "./http.ts"
 import { type DetailsParts, detailsParts } from "./models.ts"
 import { placementData } from "./placement.ts"
+import { errorText } from "../shared/errors.ts"
 
 export const RATING_LABELS: Readonly<Record<string, string>> = {
   [SUPPORTED]: "Supported",
@@ -137,10 +138,6 @@ export const backendView = (u: UI, modelID: string, s: Selection): BackendView =
     Error: ""
   }
 }
-
-/** An error's words, as Go's err.Error(). */
-const errorText = (e: unknown): string =>
-  typeof e === "object" && e !== null && "message" in e && typeof e.message === "string" ? e.message : String(e)
 
 // ---- model settings: backend
 

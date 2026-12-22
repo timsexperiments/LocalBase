@@ -9,7 +9,7 @@ import type { SqlClient } from "effect/sql"
 import { createHash } from "node:crypto"
 import { marshal } from "../lease/record.ts"
 import { NOT_CONFIGURED_MESSAGE, NotConfiguredError, StoreError } from "./errors.ts"
-import { now, type SettingValue, setSetting, setting } from "./goschema.ts"
+import { now, type SettingValue, setSetting, setting } from "./localSchema.ts"
 import { transaction } from "./transactions.ts"
 
 type Sql = SqlClient.SqlClient

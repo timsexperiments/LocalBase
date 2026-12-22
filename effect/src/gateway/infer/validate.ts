@@ -7,10 +7,10 @@
  */
 import * as ApiError from "../httpx/errors.ts"
 import { typeName } from "../httpx/json.ts"
-import { goTrimSpace } from "../../obs/otlpconfig.ts"
+import { trimWhitespace } from "../../obs/otlpconfig.ts"
 
 /** Go's strings.TrimSpace (Unicode White_Space: U+0085 yes, U+FEFF no, unlike String.prototype.trim). */
-export { goTrimSpace }
+export { trimWhitespace }
 
 /**
  * How many problems one answer lists. It is part of the API's stated behaviour: an answer past it
@@ -213,7 +213,7 @@ export class Checker {
       this.fail("model", expected("string", v, has(obj, "model")))
       return ""
     }
-    if (goTrimSpace(v) === "") this.fail("model", "model must not be empty")
+    if (trimWhitespace(v) === "") this.fail("model", "model must not be empty")
     return v
   }
 

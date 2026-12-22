@@ -10,9 +10,9 @@ import { createHash } from "node:crypto"
 import * as fs from "node:fs"
 import { nvidiaProgram } from "../windows/nvidia.ts"
 import { hostname } from "node:os"
-import * as J from "../models/gojson.ts"
+import * as J from "../models/json.ts"
 import { output, spawner } from "../memory/process.ts"
-import { goTrimSpace } from "../obs/otlpconfig.ts"
+import { trimWhitespace } from "../obs/otlpconfig.ts"
 import type { Definition, Registry } from "./definition.ts"
 
 /** Install states of a backend on this device. */
@@ -231,15 +231,15 @@ export const deviceId = Effect.fn("backends.deviceId")(function* (o: ProbeOption
       for (const line of out.split("\n")) {
         if (!line.includes('"IOPlatformUUID"')) continue
         const i = line.lastIndexOf("=")
-        if (i >= 0) raw = trimQuotes(goTrimSpace(line.slice(i + 1)))
+        if (i >= 0) raw = trimQuotes(trimWhitespace(line.slice(i + 1)))
       }
       break
     }
     case "linux":
       for (const p of ["/etc/machine-id", "/var/lib/dbus/machine-id"]) {
         const b = readFile(p)
-        if (b !== undefined && goTrimSpace(b) !== "") {
-          raw = goTrimSpace(b)
+        if (b !== undefined && trimWhitespace(b) !== "") {
+          raw = trimWhitespace(b)
           break
         }
       }

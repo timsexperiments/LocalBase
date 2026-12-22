@@ -11,9 +11,10 @@ import { parseRFC3339 } from "../lease/record.ts"
 import { uuid } from "../store/keys.ts"
 import { transaction } from "../store/transactions.ts"
 import type { Identity } from "./decision.ts"
-import { AccessError, byteOrder, joinComma, now, validEmail, validRoleName } from "./policy.ts"
+import { AccessError, joinComma, now, validEmail, validRoleName } from "./policy.ts"
 import { type Db, exec, query, scanInt, scanNullString, scanString, type Sql } from "./sqlscan.ts"
 import { byteLen } from "./web.ts"
+import { compareBytes } from "../shared/order.ts"
 
 /** A managed user. issuer is the sign-in provider that can claim the record, or "". */
 export interface User {
@@ -64,7 +65,7 @@ export const userByEmail = Effect.fn("auth.userByEmail")(function* (sql: Sql, em
   )) {
     roles.push(yield* scanString(row, "name", 0))
   }
-  roles.sort(byteOrder)
+  roles.sort(compareBytes)
   const u: User = {
     id,
     email: yield* scanString(r, "email", 1),
@@ -187,8 +188,8 @@ export const inviteUser = Effect.fn("auth.inviteUser")(function* (
 
 /** Whether two role lists name the same roles, in any order. */
 export const sameRoles = (a: ReadonlyArray<string>, b: ReadonlyArray<string>): boolean => {
-  const x = [...new Set(a)].sort(byteOrder)
-  const y = [...new Set(b)].sort(byteOrder)
+  const x = [...new Set(a)].sort(compareBytes)
+  const y = [...new Set(b)].sort(compareBytes)
   return x.length === y.length && x.every((v, i) => v === y[i])
 }
 

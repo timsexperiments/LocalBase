@@ -16,12 +16,12 @@ import type { AdmissionPreview } from "../../../memory/controller.ts"
 import type { Demand } from "../../../memory/estimate.ts"
 import { ModelNotFoundError } from "../../../runtime/errors.ts"
 import { runtimeApiError } from "../../../runtime/events.ts"
-import { setSetting, setting } from "../../../store/goschema.ts"
+import { setSetting, setting } from "../../../store/localSchema.ts"
 import { failureError } from "../../../video/failure.ts"
 import * as ApiError from "../../httpx/errors.ts"
-import { utf8Text } from "../../httpx/gojson.ts"
+import { utf8Text } from "../../httpx/encode.ts"
 import { readBounded } from "../../httpx/json.ts"
-import { goTrimSpace } from "../../../obs/otlpconfig.ts"
+import { trimWhitespace } from "../../../obs/otlpconfig.ts"
 import { goMap, jsonMap } from "../respond.ts"
 import type { Options, Request, Response, ServiceRuntime, Spawner } from "./options.ts"
 
@@ -232,7 +232,7 @@ export const computerNameAPI = (o: Options): Effect.Effect<Response, never, Requ
     const body = yield* Effect.result(readBounded(1024))
     const given = body._tag === "Failure" || body.success.length > 1024 ? undefined : nameField(utf8Text(body.success))
     if (given === undefined) return ApiError.toResponse(ApiError.badRequest("Provide a name."))
-    const name = goTrimSpace(given)
+    const name = trimWhitespace(given)
     if ([...name].length > 64 || CONTROL.test(name)) {
       return ApiError.toResponse(
         ApiError.badRequest("A computer name is at most 64 characters, with no control characters.")

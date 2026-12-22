@@ -10,6 +10,8 @@ import { Data, Effect, Fiber, Result, Semaphore } from "effect"
 import type { Scope } from "effect"
 import type * as Store from "../store/store.ts"
 import { transaction } from "../store/transactions.ts"
+import { errorText } from "../shared/errors.ts"
+import { compareBytes } from "../shared/order.ts"
 
 /** How long totals are kept unless changed. */
 export const DEFAULT_RETENTION_DAYS = 30
@@ -408,9 +410,6 @@ const percentile = (hist: ReadonlyMap<number, number>, total: number, p: number)
   }
   return null
 }
-
-/** Go's sort.Strings: byte order of the UTF-8. */
-const compareBytes = (a: string, b: string): number => Buffer.compare(Buffer.from(a), Buffer.from(b))
 
 /** Far more readers than can ever run at once; a writer takes them all (Go's sync.RWMutex). */
 const READERS = 1 << 16
@@ -812,5 +811,3 @@ export class Recorder {
     )
   }
 }
-
-const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err))

@@ -8,8 +8,9 @@
  *
  * A model definition is something a person writes, so what they see when it is wrong is Go's text.
  */
-import { compareBytes, wellFormedString } from "../structuredoutput/gojson.ts"
-import { goQuote } from "../termsafe/termsafe.ts"
+import { wellFormedString } from "../structuredoutput/json.ts"
+import { quoted } from "../termsafe/termsafe.ts"
+import { compareBytes } from "../shared/order.ts"
 
 // ---- the tree ----------------------------------------------------------------------------------
 
@@ -23,8 +24,8 @@ export type JValue =
   | { readonly t: "null" }
 
 /** A Go *json.SyntaxError or *json.UnmarshalTypeError: its Error() text. */
-export class GoJsonError extends Error {
-  override readonly name = "GoJsonError"
+export class JsonError extends Error {
+  override readonly name = "JsonError"
 }
 
 const MAX_NESTING = 10000
@@ -33,7 +34,7 @@ const MAX_NESTING = 10000
 const quoteChar = (c: number): string => {
   if (c === 0x27) return "'\\''"
   if (c === 0x22) return "'\"'"
-  return "'" + goQuoteRune(c) + "'"
+  return "'" + quotedRune(c) + "'"
 }
 
 const NAMED: Readonly<Record<number, string>> = {
@@ -48,7 +49,7 @@ const NAMED: Readonly<Record<number, string>> = {
 }
 
 /** strconv.Quote of one rune below U+0100, without the quotes. */
-const goQuoteRune = (r: number): string => {
+const quotedRune = (r: number): string => {
   const named = NAMED[r]
   if (named !== undefined) return named
   if (r < 0x20 || r === 0x7f) return "\\x" + r.toString(16).padStart(2, "0")
@@ -65,7 +66,7 @@ class Parser {
   constructor(readonly b: Uint8Array) {}
 
   fail(msg: string): never {
-    throw new GoJsonError(msg)
+    throw new JsonError(msg)
   }
   eof(): never {
     return this.fail("unexpected end of JSON input")
@@ -306,11 +307,11 @@ const parseOrThrow = (input: string | Uint8Array): JValue => {
 }
 
 /** Parses JSON as Go does: the tree, or Go's syntax error. */
-export const parse = (input: string | Uint8Array): JValue | GoJsonError => {
+export const parse = (input: string | Uint8Array): JValue | JsonError => {
   try {
     return parseOrThrow(input)
   } catch (e) {
-    if (e instanceof GoJsonError) return e
+    if (e instanceof JsonError) return e
     throw e
   }
 }
@@ -319,15 +320,15 @@ export const parse = (input: string | Uint8Array): JValue | GoJsonError => {
  * Parses the first JSON value as json.Decoder.Decode reads it: whatever follows the value is never
  * read; nothing but whitespace is "EOF", and a value cut short is "unexpected EOF".
  */
-export const parseFirst = (input: string | Uint8Array): JValue | GoJsonError => {
+export const parseFirst = (input: string | Uint8Array): JValue | JsonError => {
   const p = new Parser(typeof input === "string" ? encoder.encode(input) : input)
   p.ws()
-  if (p.i >= p.b.length) return new GoJsonError("EOF")
+  if (p.i >= p.b.length) return new JsonError("EOF")
   try {
     return p.value(0)
   } catch (e) {
-    if (e instanceof GoJsonError)
-      return e.message === "unexpected end of JSON input" ? new GoJsonError("unexpected EOF") : e
+    if (e instanceof JsonError)
+      return e.message === "unexpected end of JSON input" ? new JsonError("unexpected EOF") : e
     throw e
   }
 }
@@ -352,7 +353,7 @@ export const NIL: ReadonlyArray<never> = Object.freeze([])
 export const nil = <A>(): ReadonlyArray<A> => NIL
 
 interface Ctx {
-  err: GoJsonError | undefined
+  err: JsonError | undefined
   /** Decoder.DisallowUnknownFields: a key no struct field takes is an error. */
   strict?: boolean
   struct: string | undefined
@@ -365,10 +366,10 @@ const typeError = (ctx: Ctx, value: string, go: string) => {
   if (ctx.err !== undefined) return
   ctx.err =
     ctx.struct !== undefined || ctx.fields.length > 0
-      ? new GoJsonError(
+      ? new JsonError(
           `json: cannot unmarshal ${value} into Go struct field ${ctx.struct ?? ""}.${ctx.fields.join(".")} of type ${go}`
         )
-      : new GoJsonError(`json: cannot unmarshal ${value} into Go value of type ${go}`)
+      : new JsonError(`json: cannot unmarshal ${value} into Go value of type ${go}`)
 }
 
 /** How one Go type decodes and encodes. */
@@ -575,7 +576,7 @@ export const struct = <A extends object>(name: string, go: string, fields: Field
         }
         if (k === undefined) {
           if (ctx.strict === true && ctx.err === undefined)
-            ctx.err = new GoJsonError(`json: unknown field ${goQuote(key)}`)
+            ctx.err = new JsonError(`json: unknown field ${quoted(key)}`)
           continue
         }
         const savedStruct = ctx.struct
@@ -615,7 +616,7 @@ export const unmarshalTree = <A>(
   v: JValue,
   codec: Codec<A>,
   options: { readonly disallowUnknownFields?: boolean } = {}
-): { readonly value: A; readonly err?: GoJsonError } => {
+): { readonly value: A; readonly err?: JsonError } => {
   const ctx: Ctx = { err: undefined, struct: undefined, fields: [], strict: options.disallowUnknownFields === true }
   const value = codec.decode(v, codec.zero(), ctx)
   return ctx.err === undefined ? { value } : { value, err: ctx.err }
@@ -625,9 +626,9 @@ export const unmarshalTree = <A>(
 export const unmarshal = <A>(
   input: string | Uint8Array,
   codec: Codec<A>
-): { readonly value: A; readonly err?: GoJsonError } => {
+): { readonly value: A; readonly err?: JsonError } => {
   const tree = parse(input)
-  if (tree instanceof GoJsonError) return { value: codec.zero(), err: tree }
+  if (tree instanceof JsonError) return { value: codec.zero(), err: tree }
   return unmarshalTree(tree, codec)
 }
 
@@ -639,9 +640,9 @@ export const decode = <A>(
   input: string | Uint8Array,
   codec: Codec<A>,
   options: { readonly disallowUnknownFields?: boolean } = {}
-): { readonly value: A; readonly err?: GoJsonError } => {
+): { readonly value: A; readonly err?: JsonError } => {
   const tree = parseFirst(input)
-  if (tree instanceof GoJsonError) return { value: codec.zero(), err: tree }
+  if (tree instanceof JsonError) return { value: codec.zero(), err: tree }
   return unmarshalTree(tree, codec, options)
 }
 

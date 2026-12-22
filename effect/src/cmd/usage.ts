@@ -5,7 +5,7 @@ import { Effect, Result } from "effect"
 import { type Ctx, inputf, type Writer } from "../cli/cli.ts"
 import { errorText } from "../cli/printable.ts"
 import * as instance from "../instance/instance.ts"
-import { goFixed1 } from "../obs/read.ts"
+import { fixed1 } from "../obs/read.ts"
 import * as root from "../root/root.ts"
 import type { Owner } from "../root/lock.ts"
 import { printable } from "../termsafe/termsafe.ts"
@@ -121,7 +121,7 @@ export const printUsage = (c: Ctx, r: usage.Report): Error | undefined => {
   if (r.totals.requests === 0) c.info`No requests in this period.`
   else {
     const t = r.totals
-    c.info`${count(t.requests)} requests, ${count(t.failed + t.refused)} errors (${goFixed1(t.errorRate * 100)}%), ${count(t.cancelled)} cancelled`
+    c.info`${count(t.requests)} requests, ${count(t.failed + t.refused)} errors (${fixed1(t.errorRate * 100)}%), ${count(t.cancelled)} cancelled`
     c.info`Tokens: ${count(t.inputTokens)} in, ${count(t.outputTokens)} out, from the ${count(t.requestsWithTokens)} requests that reported them`
     if (t.latencyMs.p50 !== null) {
       c.info`Latency, approximately: ${ms(t.latencyMs.p50)} p50, ${ms(t.latencyMs.p95 ?? 0)} p95, ${ms(t.latencyMs.p99 ?? 0)} p99`
@@ -189,7 +189,7 @@ const fixed0 = (v: number): string => {
 }
 
 /** A latency in ms, or in seconds from 1000 ms. */
-export const ms = (v: number): string => (v >= 1000 ? `${goFixed1(v / 1000)} s` : `${fixed0(v)} ms`)
+export const ms = (v: number): string => (v >= 1000 ? `${fixed1(v / 1000)} s` : `${fixed0(v)} ms`)
 
 const runUsageClear = (c: Ctx, e: Env) =>
   Effect.gen(function* () {

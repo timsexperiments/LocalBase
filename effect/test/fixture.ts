@@ -12,7 +12,7 @@ import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { Effect } from "effect"
 import { init } from "../src/root/root.ts"
-import { GO_SCHEMA } from "../src/store/goschema.ts"
+import { LOCAL_SCHEMA } from "../src/store/localSchema.ts"
 import { loadMigrations } from "../src/store/migrations.ts"
 
 export const REPO = resolve(import.meta.dir, "../..")
@@ -143,7 +143,7 @@ export const makeRoot = (options: RootOptions = {}) => {
   // A CPU-only CI host has no automatic GPU backend. Pin the test process
   // explicitly so these HTTP tests do not depend on hardware discovery.
   if (process.platform === "linux") {
-    for (const stmt of GO_SCHEMA) db.run(stmt)
+    for (const stmt of LOCAL_SCHEMA) db.run(stmt)
     for (const id of selected) {
       db.query(
         "INSERT INTO model_backend_selections(model_id, device_id, backend_id, updated_at) VALUES (?, ?, ?, ?)"

@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** Where a request comes from (internal/auth/loopback.go). */
-import { type AuthRequest, header, ipIsLoopback, splitHostPort } from "./web.ts"
+import { type AuthRequest, header, ipIsLoopback } from "./web.ts"
+import { splitHostPort } from "../shared/address.ts"
 
 /**
  * Headers that mark a request that came through a proxy or tunnel. Such a request also arrives from a

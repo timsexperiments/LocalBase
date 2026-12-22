@@ -6,9 +6,9 @@
  */
 import { Data, Effect } from "effect"
 import { HttpServerRequest, HttpServerResponse } from "effect/http"
-import { DecodeError, decodeFields, decodeFirst, type FieldKind } from "../../auth/godecode.ts"
+import { DecodeError, decodeFields, decodeFirst, type FieldKind } from "../../auth/decode.ts"
 import { jsonText } from "./errors.ts"
-import { tooDeep, utf8Text } from "./gojson.ts"
+import { tooDeep, utf8Text } from "./encode.ts"
 import { readBounded } from "./json.ts"
 
 export const MANAGEMENT_MESSAGES: Readonly<Record<string, string>> = {

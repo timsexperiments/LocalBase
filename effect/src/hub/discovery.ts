@@ -12,7 +12,7 @@ import { decodeSpec, type Spec, type Unsupported } from "../catalog/spec.ts"
 import { writeUserEntry } from "../catalog/user.ts"
 import { toFixed1 } from "../jsjson/jsjson.ts"
 import { fitFor } from "../runtime/fit.ts"
-import { goQuote } from "../termsafe/termsafe.ts"
+import { quoted } from "../termsafe/termsafe.ts"
 import { entryChoices } from "./choices.ts"
 import { type Client, type Hit, type ModelInfo, repoUrl } from "./client.ts"
 import { type Entry, generateEntry, isJsonObject, type JsonObject } from "./entry.ts"
@@ -294,7 +294,7 @@ export const addFromHub = Effect.fn("hub.addFromHub")(function* (
     const owner = catalogOwner(cat, id)
     if (owner !== "" && owner !== "user") {
       return Effect.fail(
-        new ConflictError({ message: `${goQuote(id)} is already a ${owner} catalog model. Choose another id.` })
+        new ConflictError({ message: `${quoted(id)} is already a ${owner} catalog model. Choose another id.` })
       )
     }
     return Effect.succeed(owner === "user")

@@ -6,7 +6,7 @@
  */
 import { Data, Result } from "effect"
 import { base } from "../acquire/resolveText.ts"
-import { goQuote } from "../termsafe/termsafe.ts"
+import { quoted } from "../termsafe/termsafe.ts"
 
 /**
  * A Hub failure explained in plain words (Go's *hub.Error). code is hub_auth_required or
@@ -51,15 +51,15 @@ const REFERENCE_RE = /^hf:([^:]+)(?::(.+))?$/
  */
 const GO_TRIM_RE =
   /^[\t\n\v\f\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+|[\t\n\v\f\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+$/gu
-export const goTrimSpace = (s: string): string => s.replace(GO_TRIM_RE, "")
+export const trimWhitespace = (s: string): string => s.replace(GO_TRIM_RE, "")
 
 /** ParseReference parses an hf: reference. */
 export const parseReference = (value: string): Result.Result<Reference, HubError> => {
-  const m = REFERENCE_RE.exec(goTrimSpace(value))
-  if (m === null) return Result.fail(HubError.of(`Expected hf:<org>/<repo>[:<file-or-quant>], got ${goQuote(value)}.`))
+  const m = REFERENCE_RE.exec(trimWhitespace(value))
+  if (m === null) return Result.fail(HubError.of(`Expected hf:<org>/<repo>[:<file-or-quant>], got ${quoted(value)}.`))
   const repo = m[1] ?? ""
   if (!validRepoId(repo)) {
-    return Result.fail(HubError.of(`${goQuote(repo)} is not a Hugging Face repository name (expected <org>/<repo>).`))
+    return Result.fail(HubError.of(`${quoted(repo)} is not a Hugging Face repository name (expected <org>/<repo>).`))
   }
   return Result.succeed({ repo, selector: m[2] ?? "" })
 }

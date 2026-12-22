@@ -7,7 +7,8 @@ import type { BrowserAccess } from "./access.ts"
 import { adoptBindingIssuers, countUnbound, issuersOf } from "./issuers.ts"
 import { issueLocalLink, LOCAL_ONCE_PATH, localLinkId } from "./local.ts"
 import { loopbackHost } from "./loopback.ts"
-import { ipIsUnspecified, joinHostPort, parseIP, splitHostPort } from "./web.ts"
+import { ipIsUnspecified, parseIP } from "./web.ts"
+import { joinHostPort, splitHostPort } from "../shared/address.ts"
 
 /**
  * Gives older email bindings and invitations their sign-in provider when only one could be meant

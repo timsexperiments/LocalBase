@@ -13,7 +13,7 @@ import { type OpenError, openScoped, type Store } from "./handle.ts"
 
 export * from "./config.ts"
 export * from "./errors.ts"
-export * from "./goschema.ts"
+export * from "./localSchema.ts"
 export {
   BUSY_TIMEOUT_MS,
   dsn,

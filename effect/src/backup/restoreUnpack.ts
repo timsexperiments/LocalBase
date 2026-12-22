@@ -8,7 +8,7 @@ import { Effect } from "effect"
 import { createHash } from "node:crypto"
 import * as fs from "node:fs"
 import { dirname, join } from "node:path"
-import * as J from "../models/gojson.ts"
+import * as J from "../models/json.ts"
 import { type BackupError, failure, messageOf, type Refused, refuse } from "./errors.ts"
 import {
   FILES_PREFIX,

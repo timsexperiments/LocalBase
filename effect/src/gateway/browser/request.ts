@@ -6,7 +6,7 @@
  * rule reads.
  */
 import type { AuthRequest } from "../../auth/web.ts"
-import { joinHostPort } from "../../auth/web.ts"
+import { joinHostPort } from "../../shared/address.ts"
 
 export interface SocketAddress {
   readonly address: string

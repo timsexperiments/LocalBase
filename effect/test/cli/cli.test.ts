@@ -5,7 +5,7 @@ import { describe, expect, test } from "bun:test"
 import { Context, Effect } from "effect"
 import { App, type Command, Ctx, inputf, ReasonedError } from "../../src/cli/cli.ts"
 import { Lines, TextError } from "../../src/cli/printable.ts"
-import { goStruct } from "../../src/obs/json.ts"
+import { struct } from "../../src/obs/json.ts"
 
 class Buffer {
   text = ""
@@ -375,7 +375,7 @@ describe("review: Go's json.Marshal and strconv.Atoi", () => {
     return { app: new App({ name: "local-base", root, stdout: out, stderr: err }), out, err }
   }
 
-  test("a plain object is a map (keys sorted), a goStruct keeps its order", () => {
+  test("a plain object is a map (keys sorted), a struct keeps its order", () => {
     const { app, out } = intApp((c) => {
       c.streaming()
       c.line({ z: 1, a: { "9": 1, "10": 2, b: "<" } })
@@ -383,7 +383,7 @@ describe("review: Go's json.Marshal and strconv.Atoi", () => {
     })
     expect(run(app, ["list"])).toBe(0)
     expect(out.text).toBe(`{"a":{"10":2,"9":1,"b":"\\u003c"},"z":1}\n`)
-    const s = intApp(() => Effect.succeed({ list: [goStruct({ name: "x", id: 1 })], b: true }))
+    const s = intApp(() => Effect.succeed({ list: [struct({ name: "x", id: 1 })], b: true }))
     expect(run(s.app, ["list", "--json"])).toBe(0)
     expect(s.out.text).toBe(`{"data":{"b":true,"list":[{"name":"x","id":1}]},"ok":true}\n`)
   })

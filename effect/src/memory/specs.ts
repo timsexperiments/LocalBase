@@ -5,7 +5,7 @@ import { nvidiaProgram } from "../windows/nvidia.ts"
 import { cpus, totalmem } from "node:os"
 import { Effect } from "effect"
 import { readFileSync } from "node:fs"
-import { goStruct } from "../obs/json.ts"
+import { struct } from "../obs/json.ts"
 import { GIB } from "./estimate.ts"
 import { output, type Spawner, spawner } from "./process.ts"
 
@@ -43,7 +43,7 @@ export const specs = (s: Partial<Specs> = {}): Specs => ({
 
 /** Specs as Go's json.Marshal writes them: a struct, in field order (nvidiaGpus omitted when empty). */
 export const specsJson = (s: Specs): Record<string, unknown> =>
-  goStruct({
+  struct({
     osName: s.osName,
     ramGb: s.ramGb,
     cpuModel: s.cpuModel,
@@ -52,7 +52,7 @@ export const specsJson = (s: Specs): Record<string, unknown> =>
     isMac: s.isMac,
     isAppleSilicon: s.isAppleSilicon,
     ...(s.nvidiaGpus.length > 0
-      ? { nvidiaGpus: s.nvidiaGpus.map((g) => goStruct({ name: g.name, memoryMiB: g.memoryMiB })) }
+      ? { nvidiaGpus: s.nvidiaGpus.map((g) => struct({ name: g.name, memoryMiB: g.memoryMiB })) }
       : {})
   })
 

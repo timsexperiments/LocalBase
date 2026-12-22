@@ -13,11 +13,12 @@ import { videoRefusal, windowsVideoPreview } from "../catalog/spec.ts"
 import { verify as installVerify } from "../install/install.ts"
 import { GIB } from "../memory/estimate.ts"
 import type { Topology } from "../memory/host.ts"
-import { errorText, failure, LaunchError, type RuntimeFailure } from "./errors.ts"
+import { failure, LaunchError, type RuntimeFailure } from "./errors.ts"
 import { fileExists } from "./files.ts"
 import { type CommandContext, environ, jsNumber, requireSdGPUContract, type ServiceCommand } from "./image.ts"
 import type { Life } from "./life.ts"
 import type { Target } from "./target.ts"
+import { errorText } from "../shared/errors.ts"
 
 /** TS VIDEO_STARTUP_TIMEOUT_MS. */
 export const VIDEO_STARTUP_MS = 180_000

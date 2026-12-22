@@ -8,8 +8,9 @@
  * blocks nothing.
  */
 import { Duration, Effect, type Scope } from "effect"
-import * as J from "../models/gojson.ts"
+import * as J from "../models/json.ts"
 import { compare, latest, type Source } from "./upgrade.ts"
+import { errorText } from "../shared/errors.ts"
 
 export const CHECK_KEY = "update.check"
 export const LATEST_KEY = "update.latest"
@@ -83,8 +84,6 @@ export const parseRFC3339 = (s: string): number | undefined => {
     zone === "Z" ? 0 : (zone[0] === "-" ? -1 : 1) * (Number(zone.slice(1, 3)) * 60 + Number(zone.slice(4, 6)))
   return Date.UTC(y, mo - 1, d, h, mi, se, frac) - offset * 60_000
 }
-
-const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 
 /** The daily check's state, for a running version. A development build (release false) never checks. */
 export class Checker {

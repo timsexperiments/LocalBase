@@ -11,9 +11,10 @@ import { join } from "node:path"
 import { marshal } from "../lease/record.ts"
 import { writePrivateChecked } from "../safefile/safefile.ts"
 import { canonical, isPermission } from "./auth.ts"
-import { decodeFields, decodeFirst, DecodeError, isObject, str } from "./godecode.ts"
+import { decodeFields, decodeFirst, DecodeError, str } from "./decode.ts"
 import { validIssuer, validOrigin } from "./urls.ts"
 import { byteLen } from "./web.ts"
+import { isObject } from "../shared/guards.ts"
 
 /** The OIDC token endpoint authentication. */
 export interface ClientAuth {

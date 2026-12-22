@@ -55,6 +55,30 @@ Tests and experiments must never use your real data directory, service or port.
 - **Don't run `local-base start`, `stop`, `restart` or `uninstall` casually.** They manage a user service, and `uninstall` deletes data.
 - **Mind your memory.** A scratch gateway loading a model can make a real gateway on the same machine evict its own.
 
+## Code style
+
+LocalBase is the Effect and Bun application in [`effect/`](effect/). New work goes there.
+
+**Structure**
+
+- An operation lives in its domain directory and does its own validation, auditing and telemetry. The API, the UI and the CLI only read input, call it, and present the result.
+- A helper that two directories need goes in `effect/src/shared/`. Look there before writing one.
+- Failures are tagged errors in the Effect's error channel. Use `throw` only for a programming mistake.
+- Name operations with `Effect.fn("area.operation")`. That makes the trace span, so don't time or log the same thing by hand.
+- Provide dependencies as services and layers, not module-level state.
+
+**Comments**
+
+- Prefer a clearer name or a smaller function to a comment. If a comment runs long, simplify the code.
+- Write one only for what the code can't show: a constraint, a security rule, a surprising platform behaviour.
+- Describe the code as it is now. Leave out history, authorship, ticket numbers and comparisons with other implementations.
+
+**Tests**
+
+- Test behaviour a user or caller depends on. Don't pin source text or repeat a case another test covers.
+- Use `test.each` when cases differ only in data.
+- Take temporary roots, databases, servers and cleanup from the shared fixtures in `effect/test/`.
+
 ## Pull requests
 
 - Keep each PR to one change, and say what it changes and why.

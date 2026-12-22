@@ -8,7 +8,7 @@
 import { Effect } from "effect"
 import type { Principal } from "../auth/auth.ts"
 import { type AuthRequest, readBody } from "../auth/web.ts"
-import { utf8Text } from "../gateway/httpx/gojson.ts"
+import { utf8Text } from "../gateway/httpx/encode.ts"
 import { parseMediaType } from "../gateway/httpx/mediatype.ts"
 import { type Form, readMultipart } from "../gateway/httpx/multipart.ts"
 

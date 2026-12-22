@@ -9,10 +9,11 @@
 import { Result } from "effect"
 import type { Catalog } from "../catalog/catalog.ts"
 import { isDecision, isEmbedding } from "../catalog/spec.ts"
-import { goTrimSpace } from "../obs/otlpconfig.ts"
+import { trimWhitespace } from "../obs/otlpconfig.ts"
 import { cloneConfig, type Config, emptyConfig, KINDS, type MemoryReserve } from "../store/config.ts"
-import { compareBytes, parseDocument as parseToml, TomlError, type TomlDocument, type TomlTable } from "../toml/Toml.ts"
+import { parseDocument as parseToml, TomlError, type TomlDocument, type TomlTable } from "../toml/Toml.ts"
 import { compatible, DocumentError, ineligible, type Issue, kindField, summary } from "./conf.ts"
+import { compareBytes } from "../shared/order.ts"
 
 /** A document value: what JSON.stringify writes as the TS build does. */
 export type DocValue = string | number | boolean | null | ReadonlyArray<DocValue> | DocObject
@@ -355,7 +356,7 @@ class Validator {
     if (s === undefined) return ""
     if (s.length < 1) this.add(p, "Too small: expected string to have >=1 characters")
     else if (s.length > 253) this.add(p, "Too big: expected string to have <=253 characters")
-    if (s !== goTrimSpace(s) || /\s/.test(s)) this.add(p, "must not contain whitespace")
+    if (s !== trimWhitespace(s) || /\s/.test(s)) this.add(p, "must not contain whitespace")
     return s
   }
 

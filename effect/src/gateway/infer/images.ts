@@ -16,7 +16,7 @@ import * as hooks from "../httpx/hooks.ts"
 import { readBounded, readJSON } from "../httpx/json.ts"
 import { type FormPart, readMultipart } from "../httpx/multipart.ts"
 import { CurrentRequestId, type Handler, leased, type ServiceLease } from "./handler.ts"
-import { goQuote, jsNumber, marshalNoEscape, MultipartWriter } from "./form.ts"
+import { quoted, jsNumber, marshalNoEscape, MultipartWriter } from "./form.ts"
 import { sdSeed } from "./imageseed.ts"
 import { relay, runtimeError } from "./relay.ts"
 import { Inference, logAdmissionRejection } from "./telemetry.ts"
@@ -329,7 +329,7 @@ export const imageEdit = (h: Handler) =>
           [
             [
               "Content-Disposition",
-              `form-data; name=${goQuote(field)}; filename=${goQuote(f.name !== "" ? f.name : fallback)}`
+              `form-data; name=${quoted(field)}; filename=${quoted(f.name !== "" ? f.name : fallback)}`
             ],
             ["Content-Type", f.ctype !== "" ? f.ctype : "application/octet-stream"]
           ],

@@ -144,7 +144,7 @@ describe("migrations", () => {
   })
 
   test("the Go schema version stays 1, for rollback", async () => {
-    expect(Store.GO_SCHEMA_VERSION).toBe(1)
+    expect(Store.LOCAL_SCHEMA_VERSION).toBe(1)
     const st = await open(newPath())
     expect(await run(st.sql`SELECT version FROM go_schema WHERE id = 1`)).toEqual([{ version: 1 }])
     await close(st)

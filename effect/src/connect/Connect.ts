@@ -8,6 +8,7 @@
 import { Data } from "effect"
 import { isIPv6 } from "node:net"
 import { clientTemplates, type ClientTemplate, type FieldTemplate, type Preset } from "./clients.ts"
+import { joinHostPort } from "../shared/address.ts"
 
 export {
   CHECKED,
@@ -149,10 +150,6 @@ export const splitHostPort = (hostport: string): readonly [string, string] | und
   if (hostport.indexOf("[", j) >= 0 || hostport.indexOf("]", k) >= 0) return undefined
   return [host, hostport.slice(i + 1)]
 }
-
-/** Go's net.JoinHostPort. */
-export const joinHostPort = (host: string, port: string) =>
-  host.includes(":") ? `[${host}]:${port}` : `${host}:${port}`
 
 /** Go's net.ParseIP(host).IsUnspecified(): 0.0.0.0, ::, or either spelled another way. */
 const isUnspecifiedIP = (host: string): boolean => {

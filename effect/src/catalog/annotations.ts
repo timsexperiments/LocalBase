@@ -7,8 +7,9 @@
  * annotation is skipped and counted, a bad field inside a good one is dropped.
  */
 import { isIPv6 } from "node:net"
-import { type GoUrl, parse as parseGoUrl } from "../obs/goUrl.ts"
+import { type ParsedUrl, parse as splitUrl } from "../obs/url.ts"
 import type { Unsupported } from "./spec.ts"
+import { isObject } from "../shared/guards.ts"
 
 export const MAX_FEED_ANNOTATIONS = 5_000
 
@@ -120,8 +121,6 @@ export const CAPABILITY_LABELS: { readonly [id: string]: string } = {
 }
 
 type JsonObject = { readonly [k: string]: unknown }
-const isObject = (v: unknown): v is JsonObject => typeof v === "object" && v !== null && !Array.isArray(v)
-
 const str = (o: JsonObject, k: string): string | undefined => {
   const v = o[k]
   return typeof v === "string" ? v : undefined
@@ -221,8 +220,8 @@ const SPECIAL_SCHEMES = ["http", "https", "ftp", "ws", "wss"]
  * `[` only at the start, a bracketed host must be an IPv6 address, and an http(s) host may hold
  * only one colon (urlstrictcolons).
  */
-export const parseUrl = (raw: string): GoUrl | undefined => {
-  const u = parseGoUrl(raw)
+export const parseUrl = (raw: string): ParsedUrl | undefined => {
+  const u = splitUrl(raw)
   if (u === undefined || u.opaque !== "") return u
   const hash = raw.indexOf("#")
   const noFrag = hash === -1 ? raw : raw.slice(0, hash)
@@ -250,7 +249,7 @@ export const parseUrl = (raw: string): GoUrl | undefined => {
 }
 
 /** Go's URL.Hostname: the host without its port and IPv6 brackets. */
-export const goHostname = (u: GoUrl): string => {
+export const goHostname = (u: ParsedUrl): string => {
   let host = u.host
   const colon = host.lastIndexOf(":")
   if (colon !== -1 && /^:\d*$/.test(host.slice(colon))) host = host.slice(0, colon)

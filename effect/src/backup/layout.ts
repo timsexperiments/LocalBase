@@ -298,9 +298,6 @@ export const stampOf = (d: Date): string => {
   return `${p(d.getUTCFullYear(), 4)}${p(d.getUTCMonth() + 1)}${p(d.getUTCDate())}-${p(d.getUTCHours())}${p(d.getUTCMinutes())}${p(d.getUTCSeconds())}`
 }
 
-/** RFC 3339 in UTC, to the second, as Go's time.RFC3339 writes it. */
-export const rfc3339 = (d: Date): string => d.toISOString().replace(/\.\d{3}Z$/, "Z")
-
 /** describe reads a file's size and SHA-256. */
 export const describe = (path: string, rel: string) =>
   sys(path, (): File => {

@@ -5,9 +5,10 @@ import { Data, Effect } from "effect"
 import { transaction } from "../store/transactions.ts"
 import { uuid } from "../store/keys.ts"
 import { canonical } from "./auth.ts"
-import { byteOrder, now } from "./policy.ts"
+import { now } from "./policy.ts"
 import { type Db, exec, query, scanNullString, scanString } from "./sqlscan.ts"
-import { goToLower } from "./web.ts"
+import { toLower } from "./web.ts"
+import { compareBytes } from "../shared/order.ts"
 
 /** A verified browser identity. verifiedEmail is "" when the provider vouched for none. */
 export interface Identity {
@@ -48,7 +49,7 @@ export const evaluatePolicy = (db: Db, id: Identity, claim: boolean, readOnly: b
     const setting = settings[0]
     if (setting === undefined) return undefined
     const defaultId = scanNullString(setting, "default_role_id")
-    const email = goToLower(id.verifiedEmail)
+    const email = toLower(id.verifiedEmail)
     const lookup = Effect.gen(function* () {
       const rows = yield* query(
         sql,
@@ -154,7 +155,7 @@ export const evaluatePolicy = (db: Db, id: Identity, claim: boolean, readOnly: b
         perms.push(yield* scanString(p, "permission", 0))
       }
     }
-    matchedRoles.sort(byteOrder)
+    matchedRoles.sort(compareBytes)
     const d: Decision = { matchedRoles, permissions: canonical(perms) }
     return d
   })

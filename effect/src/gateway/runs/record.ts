@@ -6,9 +6,10 @@
  * json.Unmarshal reads it (a field of the wrong kind fails the whole file).
  */
 import { parseRFC3339 } from "../../lease/record.ts"
-import { goStruct, marshalGo } from "../../obs/json.ts"
+import { struct, marshalGo } from "../../obs/json.ts"
 import { outputFrom, type RunOutput, snapshot } from "./output.ts"
 import { type RunError, rfc3339Nano } from "./runs.ts"
+import { isObject } from "../../shared/guards.ts"
 
 /** runRecord. Times are ms since the epoch. */
 export interface RunRecord {
@@ -52,10 +53,8 @@ export const encodeRecord = (rec: RunRecord, output: RunOutput): string => {
   out["expiresAt"] = time(rec.expiresAt)
   out["output"] = snapshot(output)
   if (rec.events !== 0) out["events"] = rec.events
-  return marshalGo(goStruct(out))
+  return marshalGo(struct(out))
 }
-
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v)
 
 /** A checkpoint read back, or undefined when Go's json.Unmarshal would fail on it. */
 export const decodeRecord = (text: string): { readonly record: RunRecord; readonly output: RunOutput } | undefined => {
@@ -65,7 +64,7 @@ export const decodeRecord = (text: string): { readonly record: RunRecord; readon
   } catch {
     return undefined
   }
-  if (!isRecord(v)) return undefined
+  if (!isObject(v)) return undefined
   let bad = false
   const str = (k: string): string => {
     const x = v[k]
@@ -81,7 +80,7 @@ export const decodeRecord = (text: string): { readonly record: RunRecord; readon
     return t
   }
   const error = v["error"]
-  if (error !== undefined && error !== null && !isRecord(error)) bad = true
+  if (error !== undefined && error !== null && !isObject(error)) bad = true
   const events = v["events"]
   if (events !== undefined && events !== null && !(typeof events === "number" && Number.isInteger(events))) bad = true
   const record: RunRecord = {
@@ -93,7 +92,7 @@ export const decodeRecord = (text: string): { readonly record: RunRecord; readon
     model: str("model"),
     status: str("status"),
     reason: str("reason"),
-    error: isRecord(error) ? error : undefined,
+    error: isObject(error) ? error : undefined,
     requestId: str("requestId"),
     createdAt: at("createdAt") ?? ZERO_TIME,
     startedAt: at("startedAt"),

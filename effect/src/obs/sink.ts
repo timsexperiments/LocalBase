@@ -15,6 +15,7 @@ import { Effect } from "effect"
 import * as fs from "node:fs"
 import { join } from "node:path"
 import { FileSystemError, openOwnedRegularSync, UnsafeFileError } from "../safefile/safefile.ts"
+import { rfc3339 } from "../shared/time.ts"
 
 export const ROTATE_BYTES = 10 * 1024 * 1024
 export const ARCHIVES = 5
@@ -91,9 +92,6 @@ const goSeconds = (totalSeconds: number): string => {
   if (m > 0) return `${sign}${m}m${s}s`
   return `${sign}${s}s`
 }
-
-/** Go's time.RFC3339 in UTC: no fraction. */
-export const rfc3339 = (d: Date): string => d.toISOString().replace(/\.\d{3}Z$/, "Z")
 
 /** The outage as one line for a person. */
 export const describeOutage = (o: LogOutage, now: Date): string => {

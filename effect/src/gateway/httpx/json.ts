@@ -6,7 +6,7 @@
 import { Data, Effect, Stream } from "effect"
 import { HttpServerRequest } from "effect/http"
 import * as ApiError from "./errors.ts"
-import { tooDeep, utf8Text } from "./gojson.ts"
+import { tooDeep, utf8Text } from "./encode.ts"
 import { CurrentRecorder } from "./recorder.ts"
 
 /** The most a request body may hold: 25 MiB. */

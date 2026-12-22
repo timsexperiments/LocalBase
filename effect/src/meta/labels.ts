@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** Plain-language wording shared by `models show` and the browser UI (internal/meta/labels.go; model-details.ts, capabilities.ts). */
 import type { AnnotationSummary } from "../catalog/annotations.ts"
-import { goFixed1 } from "../obs/read.ts"
+import { fixed1 } from "../obs/read.ts"
 import type { Mismatch } from "../runtime/capabilities.ts"
 import { MEASUREMENT_HARDWARE, type Model } from "./meta.ts"
 
@@ -71,13 +71,13 @@ export const capabilityLabel = (id: string): string => CAPABILITY_LABELS[id] ?? 
 const GIB = 2 ** 30
 
 /** FormatGB: bytes as GB with one decimal. */
-export const formatGB = (b: number): string => `${goFixed1(b / GIB)} GB`
+export const formatGB = (b: number): string => `${fixed1(b / GIB)} GB`
 
 /** FormatFileSize scales small files so they do not show as 0.0 GB. */
 export const formatFileSize = (b: number | null | undefined): string => {
   if (b === null || b === undefined) return "Unknown size"
   if (b < 1 << 20) return `${Math.max(1, goRound(b / 1024))} KB`
-  if (b < GIB) return `${goFixed1(b / (1 << 20))} MB`
+  if (b < GIB) return `${fixed1(b / (1 << 20))} MB`
   return formatGB(b)
 }
 

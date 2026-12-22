@@ -12,7 +12,7 @@ import { isDecision, isEmbedding, type Spec } from "../../catalog/spec.ts"
 import { contextPerSequence } from "../../memory/estimate.ts"
 import { marshalSorted } from "../../obs/json.ts"
 import { prepare } from "../../structuredoutput/schema.ts"
-import type { JsonObject } from "../../structuredoutput/gojson.ts"
+import type { JsonObject } from "../../structuredoutput/json.ts"
 import * as ApiError from "../httpx/errors.ts"
 import * as hooks from "../httpx/hooks.ts"
 import { readJSON } from "../httpx/json.ts"
@@ -21,7 +21,7 @@ import { type InferKind, relay, runtimeError } from "./relay.ts"
 import { Inference, logAdmissionRejection } from "./telemetry.ts"
 import {
   get,
-  goTrimSpace,
+  trimWhitespace,
   has,
   isObj,
   number,
@@ -382,7 +382,7 @@ export const systemone = (h: Handler, decisions = false) =>
     for (const [id, q] of Object.entries(req["questions"] as Obj)) {
       const qm = q as Obj // validated: objects
       const ins = get(qm, "instructions")
-      if (!has(qm, "instructions") || (typeof ins === "string" && goTrimSpace(ins) === "")) qm["instructions"] = id
+      if (!has(qm, "instructions") || (typeof ins === "string" && trimWhitespace(ins) === "")) qm["instructions"] = id
     }
     return yield* inferLLM(h, model, req, { path: "/v1/systemone", kind: "decision", project: translated?.project })
   })

@@ -58,7 +58,7 @@ export interface ProcessOptions {
 }
 
 /** Go's Duration.String for a whole number of milliseconds. */
-export const goDuration = (ms: number): string => {
+export const durationText = (ms: number): string => {
   if (ms === 0) return "0s"
   if (ms < 1000) return `${ms}ms`
   const h = Math.floor(ms / 3_600_000)
@@ -295,7 +295,7 @@ export class Process {
           return
         }
         const left = deadline - Date.now()
-        if (left <= 0) return yield* failure(`${self.name} did not become healthy within ${goDuration(budgetMs)}`)
+        if (left <= 0) return yield* failure(`${self.name} did not become healthy within ${durationText(budgetMs)}`)
         const exited = yield* Deferred.await(self.done).pipe(
           Effect.as(true),
           Effect.timeoutOrElse({ duration: Math.min(250, left), orElse: () => Effect.succeed(false) })

@@ -19,9 +19,10 @@ import { idleFetch, timeout as idleTimeout } from "../idle/idle.ts"
 import * as jsjson from "../jsjson/jsjson.ts"
 import { openOwnedRegularSync } from "../safefile/safefile.ts"
 import { extractTarGz, extractZip } from "./archive.ts"
-import { errorText, failure, type RuntimeError } from "./errors.ts"
+import { failure, type RuntimeError } from "./errors.ts"
 import { fileExists } from "./files.ts"
 import { ARCH } from "./target.ts"
+import { errorText } from "../shared/errors.ts"
 
 /** A pinned release of a runtime package. */
 export interface ManifestArtifact {

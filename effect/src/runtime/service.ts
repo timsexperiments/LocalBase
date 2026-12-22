@@ -29,7 +29,6 @@ import { ensureBinary } from "./binaries.ts"
 import {
   BackendStartError,
   BusyError,
-  errorText,
   failure,
   LaunchError,
   ModelNotFoundError,
@@ -87,6 +86,8 @@ import {
 import { defaultVerify, sdVideoCommand, type Verify, type VideoContext } from "./video.ts"
 import { answer, newQueued, type Queued, removeQueued, waitQueued } from "./waitqueue.ts"
 import { hasTask } from "../models/model.ts"
+import { errorText } from "../shared/errors.ts"
+import { joinHostPort } from "../shared/address.ts"
 
 type Spawner = ChildProcessSpawner.ChildProcessSpawner
 
@@ -237,8 +238,6 @@ export const catalogServiceDemand = (cat: Catalog, spec: Spec, localBytes: numbe
   }
   return d
 }
-
-const joinHostPort = (host: string, port: number) => (host.includes(":") ? `[${host}]:${port}` : `${host}:${port}`)
 
 const ZERO: Demand = { unifiedBytes: 0, hostBytes: 0, acceleratorBytes: 0, confidence: "" }
 

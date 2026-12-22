@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // internal/termsafe/termsafe_test.go
 import { expect, test } from "bun:test"
-import { goQuote, printable, printableASCII } from "../../src/termsafe/termsafe.ts"
+import { quoted, printable, printableASCII } from "../../src/termsafe/termsafe.ts"
 
 test.each([
   ["", ""],
@@ -66,6 +66,6 @@ test.each([
   ["\u0085\u00a0\u2028\u200b", '"\\u0085\\u00a0\\u2028\\u200b"'],
   ["\u{e0001}", '"\\U000e0001"'],
   ["héllo 世界 😀", '"héllo 世界 😀"']
-])("goQuote(%j)", (input, want) => {
-  expect(goQuote(input)).toBe(want)
+])("quoted(%j)", (input, want) => {
+  expect(quoted(input)).toBe(want)
 })

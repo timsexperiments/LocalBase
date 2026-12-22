@@ -28,7 +28,7 @@ import { Lines } from "../cli/printable.ts"
 import { withOperation } from "../lease/lease.ts"
 import { type Library, NotFoundError, open as openLibraryAt } from "../library/library.ts"
 import { bytesText } from "../memory/gib.ts"
-import * as J from "../models/gojson.ts"
+import * as J from "../models/json.ts"
 import type { Inspection } from "../models/inspect.ts"
 import {
   exportModel,
@@ -43,7 +43,7 @@ import {
   variantCodec
 } from "../models/model.ts"
 import { rawJSON } from "../obs/json.ts"
-import { goQuote, printableASCII } from "../termsafe/termsafe.ts"
+import { quoted, printableASCII } from "../termsafe/termsafe.ts"
 import { type Cmd, withEnv } from "./common.ts"
 import { type Env, storeOf } from "./env.ts"
 import { commandError } from "./errors.ts"
@@ -93,7 +93,7 @@ export const printSelection = (c: Ctx, s: Selection, reg: Registry): void => {
   }
 }
 
-const notInCatalog = (id: string) => inputf(`model ${goQuote(id)} is not in the catalog or imported`)
+const notInCatalog = (id: string) => inputf(`model ${quoted(id)} is not in the catalog or imported`)
 
 /** The library's NotFoundError as bad input. */
 const orNotFound = <A, E, R>(id: string, eff: Effect.Effect<A, E, R>) =>
@@ -148,7 +148,7 @@ export const modelsImportCommand = (): Cmd => ({
     Effect.gen(function* () {
       const backend = c.string("backend")
       if (backend !== "" && backend !== "auto" && l.registry.get(backend) === undefined) {
-        return yield* inputf(`backend ${goQuote(backend)} is not registered (see local-base backends list)`)
+        return yield* inputf(`backend ${quoted(backend)} is not registered (see local-base backends list)`)
       }
       const task = c.string("task")
       if (task !== "" && !TASKS.includes(task)) return yield* inputf(`task must be one of ${TASKS.join(", ")}`)
@@ -437,7 +437,7 @@ export const modelsDeleteCommand = (): Cmd => ({
       const got = yield* Effect.result(l.get(id))
       if (Result.isFailure(got) || !got.success.imported) {
         return yield* inputf(
-          `${goQuote(id)} is not an imported model (catalog models are removed with their files from the models directory)`
+          `${quoted(id)} is not an imported model (catalog models are removed with their files from the models directory)`
         )
       }
       const en = got.success
@@ -496,7 +496,7 @@ export const backendsCommand = (): Cmd => ({
         Effect.gen(function* () {
           const id = c.args[0] ?? ""
           const d = l.registry.get(id)
-          if (d === undefined) return yield* inputf(`backend ${goQuote(id)} is not registered`)
+          if (d === undefined) return yield* inputf(`backend ${quoted(id)} is not registered`)
           if (!c.global.json) c.info`${new Lines(marshalDefinitionIndent(d))}`
           return { backend: rawJSON(marshalDefinition(d)), builtIn: d.builtIn, install: installOf(l.host(), d.id) }
         })

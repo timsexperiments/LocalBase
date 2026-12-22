@@ -17,7 +17,7 @@ import { capabilityLabel, formatFileSize, thousands } from "../meta/labels.ts"
 import { validId } from "../models/model.ts"
 import * as root from "../root/root.ts"
 import * as Store from "../store/store.ts"
-import { goQuote, printable } from "../termsafe/termsafe.ts"
+import { quoted, printable } from "../termsafe/termsafe.ts"
 import { type Cmd, withEnv } from "./common.ts"
 import { installModel, progressReporter } from "./models.ts"
 
@@ -208,7 +208,7 @@ export const userOwned = (cat: Catalog, modelId: string): boolean | InputError =
   if (s === undefined) return false
   if (s.origin !== "user") {
     return inputf(
-      `${goQuote(modelId)} is already a ${s.origin} catalog model. Choose another id with --id, or patch the existing entry by hand in catalog.d (see docs/user-catalog.md).`
+      `${quoted(modelId)} is already a ${s.origin} catalog model. Choose another id with --id, or patch the existing entry by hand in catalog.d (see docs/user-catalog.md).`
     )
   }
   return true
@@ -348,17 +348,17 @@ const modelsRemoveEntry = (): Cmd => ({
       // catalog no longer has.
       if (selected && s !== undefined && s.origin === "user") {
         return yield* inputf(
-          `${goQuote(id)} is selected. Deselect it first with \`local-base configure\`, then remove the entry.`
+          `${quoted(id)} is selected. Deselect it first with \`local-base configure\`, then remove the entry.`
         )
       }
       const path = yield* removeUserEntry(e.root.dir, e.catalog, id)
       if (path === "") {
         if (s !== undefined) {
           return yield* inputf(
-            `${goQuote(id)} is a ${s.origin} catalog model with no user file; there is nothing to remove.`
+            `${quoted(id)} is a ${s.origin} catalog model with no user file; there is nothing to remove.`
           )
         }
-        return yield* inputf(`No user catalog entry named ${goQuote(id)}.`)
+        return yield* inputf(`No user catalog entry named ${quoted(id)}.`)
       }
       yield* e.audit.change("discovery", "remove-entry", "model", id)
       c.info`Removed ${path}`

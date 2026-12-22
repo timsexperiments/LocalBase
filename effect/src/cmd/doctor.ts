@@ -19,7 +19,7 @@ import { publicConfig } from "../conf/conf.ts"
 import { type GPUMemory, detectSpecs, gpuMemoryNow, type Specs, specsJson } from "../memory/specs.ts"
 import { hardwareStatus } from "../memory/status.ts"
 import { formatGB } from "../meta/labels.ts"
-import { goStruct } from "../obs/json.ts"
+import { struct } from "../obs/json.ts"
 import { resolveOtel } from "../obs/otelresolve.ts"
 import { checkRootFiles, startRefusal } from "../obs/rootfiles.ts"
 import { inspectServiceStderr } from "../obs/stderr.ts"
@@ -165,7 +165,7 @@ export const doctorCommand = (): Cmd => ({
         if (st !== undefined) {
           const archive = st.archiveBytes > 0 ? `; ${st.archiveBytes} bytes in the .1 archive` : ""
           c.info`Service stderr: ${st.bytes} bytes captured at ${st.path} (last written ${st.modifiedAt}${archive}). It holds unredacted gateway crash output; review it before sharing.`
-          data["serviceStderr"] = goStruct({
+          data["serviceStderr"] = struct({
             path: st.path,
             bytes: st.bytes,
             modifiedAt: st.modifiedAt,
@@ -182,7 +182,7 @@ export const doctorCommand = (): Cmd => ({
             data["startRefusedSince"] = since.since
           }
           c.info`${line}`
-          data["unsafeFiles"] = problems.map((p) => goStruct({ path: p.path, problem: p.problem }))
+          data["unsafeFiles"] = problems.map((p) => struct({ path: p.path, problem: p.problem }))
         }
         const leftFiles = abandoned(e.root.dir)
         if (leftFiles.length > 0) {
@@ -198,7 +198,7 @@ export const doctorCommand = (): Cmd => ({
             const shown = shownPath(copied.path)
             c.info`An interrupted read left a private copy of this root's database at ${shown} (${copied.bytes} bytes). It may hold secrets. To delete it: rm -rf ${shown}`
           }
-          data["leftoverReadCopies"] = copies.left.map((r) => goStruct({ path: r.path, bytes: r.bytes }))
+          data["leftoverReadCopies"] = copies.left.map((r) => struct({ path: r.path, bytes: r.bytes }))
         }
         const n = yield* unendedSessions(e.root.dir)
         if (n > 0) {

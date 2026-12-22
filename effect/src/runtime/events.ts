@@ -24,7 +24,7 @@ import { type Demand, GIB } from "../memory/estimate.ts"
 import { refusalText } from "../memory/refusal.ts"
 import { redactUrl } from "../acquire/profiles.ts"
 import { Group } from "../obs/handler.ts"
-import { goFixed1 } from "../obs/read.ts"
+import { fixed1 } from "../obs/read.ts"
 
 /** Each modality's component in reconciler events (TS modalityComponents). */
 export const MODALITY_COMPONENTS: Readonly<Record<string, string>> = {
@@ -63,7 +63,7 @@ export const logAdmissionRejected = (
   )
 }
 
-const gib = (b: number) => `${goFixed1(b / GIB)} GiB`
+const gib = (b: number) => `${fixed1(b / GIB)} GiB`
 
 /**
  * The answer to a refused start: 422 model_too_large when it can never fit (no Retry-After), else
@@ -83,10 +83,10 @@ export const admissionApiError = (ae: AdmissionError): ApiError.ApiError => {
   }
   let message = refusalText(ae, "this model")
   if (ae.poolId === "gpu:0") {
-    message = `Not enough free GPU memory to load this model with its placement right now: it needs ${goFixed1(ae.requestedBytes / GIB)} GiB on the GPU, ${goFixed1(ae.availableBytes / GIB)} GiB is free and ${goFixed1(ae.reserveBytes / GIB)} GiB is kept free. Retry shortly, or choose a placement that keeps more in system memory.`
+    message = `Not enough free GPU memory to load this model with its placement right now: it needs ${fixed1(ae.requestedBytes / GIB)} GiB on the GPU, ${fixed1(ae.availableBytes / GIB)} GiB is free and ${fixed1(ae.reserveBytes / GIB)} GiB is kept free. Retry shortly, or choose a placement that keeps more in system memory.`
   }
   if (ae.poolId === "gpu-working-set") {
-    message = `This model needs more GPU memory than the ${goFixed1(ae.availableBytes / GIB)} GiB working-set limit leaves beside the models already loaded. Retry once another model is idle, or free memory from one.`
+    message = `This model needs more GPU memory than the ${fixed1(ae.availableBytes / GIB)} GiB working-set limit leaves beside the models already loaded. Retry once another model is idle, or free memory from one.`
   }
   return new ApiError.ApiError({
     status: 503,

@@ -10,7 +10,7 @@ import * as fs from "node:fs"
 import { basename, isAbsolute, join, normalize, parse, sep } from "node:path"
 import * as lease from "../lease/lease.ts"
 import { FileSystemError } from "../safefile/safefile.ts"
-import { goQuote } from "../termsafe/termsafe.ts"
+import { quoted } from "../termsafe/termsafe.ts"
 
 /** A root that can't be used, for a reason other than trust ({@link UnsafeRootError}); the message is Go's. */
 export class RootError extends Data.TaggedError("RootError")<{ readonly message: string }> {}
@@ -132,7 +132,7 @@ const resolveExistingAncestor = (p: string): Effect.Effect<string, FileSystemErr
 export const canonical = (dir: string): Effect.Effect<string, RootError | FileSystemError> => {
   if (process.platform === "win32" && !/^[A-Za-z]:[\\/]/.test(dir))
     return Effect.fail(new RootError({ message: "Use an absolute local drive path for the Windows data directory" }))
-  if (!isAbsolute(dir)) return Effect.fail(new RootError({ message: `root ${goQuote(dir)} must be an absolute path` }))
+  if (!isAbsolute(dir)) return Effect.fail(new RootError({ message: `root ${quoted(dir)} must be an absolute path` }))
   if (/[\0\r\n]/.test(dir)) return Effect.fail(new RootError({ message: "root must not contain NUL or line breaks" }))
   return resolveExistingAncestor(clean(dir))
 }

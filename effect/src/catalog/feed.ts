@@ -17,7 +17,7 @@ import { join } from "node:path"
 import { parse as parseJson } from "../jsjson/jsjson.ts"
 import { parseRFC3339 } from "../lease/record.ts"
 import * as netguard from "../netguard/netguard.ts"
-import { goQuote } from "../termsafe/termsafe.ts"
+import { quoted } from "../termsafe/termsafe.ts"
 import { marshal } from "../obs/json.ts"
 import { MARKER_NAME } from "../root/files.ts"
 import { writePrivateChecked } from "../safefile/safefile.ts"
@@ -25,6 +25,7 @@ import { goHostname, MAX_FEED_ANNOTATIONS, parseUrl, parseAnnotations, whatwgUrl
 import { builtInEntries } from "./builtin.ts"
 import { type Catalog, loadLayers, type RemoteLayer } from "./catalog.ts"
 import { adoptFormerEntries, formerIds } from "./former.ts"
+import { isObject } from "../shared/guards.ts"
 
 export const FEED_FORMAT = "localbase-catalog-feed"
 export const FEED_SCHEMA_VERSION = 2
@@ -42,8 +43,6 @@ const FEED_REQUEST_TIMEOUT = 20_000
 const FEED_SHA_RE = /^[0-9a-f]{64}$/
 
 type JsonObject = { readonly [k: string]: unknown }
-const isObject = (v: unknown): v is JsonObject => typeof v === "object" && v !== null && !Array.isArray(v)
-
 /**
  * Why a feed URL is unacceptable ("" when fine): feeds are HTTPS; plain HTTP only on the loopback
  * interface.
@@ -509,7 +508,7 @@ export const refreshFeed = Effect.fn("catalog.refreshFeed")(function* (rootDir: 
         // Go resolves the Location against the request URL and judges the result as written
         // (r.URL.String()), so a host like 127.1 or 0x7f000001 is not taken for 127.0.0.1.
         const ref = parseUrl(location)
-        if (ref === undefined) throw new Error(`failed to parse Location header ${goQuote(location)}`)
+        if (ref === undefined) throw new Error(`failed to parse Location header ${quoted(location)}`)
         const written =
           ref.scheme !== ""
             ? location

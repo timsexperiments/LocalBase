@@ -13,7 +13,7 @@ import { marshal } from "../lease/record.ts"
 import type { BrowserAccess, Registration } from "./access.ts"
 import type { Decision, Identity } from "./decision.ts"
 import { resolvePolicy } from "./decision.ts"
-import { decodeFields, str } from "./godecode.ts"
+import { decodeFields, str } from "./decode.ts"
 import { issuersOf, magicIssuer } from "./issuers.ts"
 import { type Fetch, JWKS, readLimited } from "./jwt.ts"
 import { validEmail } from "./policy.ts"
@@ -46,7 +46,7 @@ import {
   type AuthRequest,
   encodeQuery,
   formatCookie,
-  goToLower,
+  toLower,
   header,
   htmlEscape,
   parseQuery,
@@ -331,7 +331,7 @@ export class Browser {
       if (
         !ASCII_SUB.test(sub) ||
         validEmail(email) === "" ||
-        goToLower(email).startsWith("non_identity@") ||
+        toLower(email).startsWith("non_identity@") ||
         typ !== "app" ||
         Object.hasOwn(claims, "common_name") ||
         Object.hasOwn(claims, "service_token_id") ||

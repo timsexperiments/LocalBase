@@ -180,7 +180,7 @@ export const boundedText = (input: string, max: number): string => {
 export const stripAnsi = (s: string): string => s.replace(ansiRe, "")
 
 /** Go's unicode.ToLower, one code point to one code point. */
-const goLower = (s: string): string => {
+const lowerCase = (s: string): string => {
   let out = ""
   for (const ch of s) {
     const lower = ch.toLowerCase()
@@ -198,7 +198,7 @@ const trimChars = (s: string, chars: string, left: boolean, right: boolean): str
 }
 
 const normalize = (input: string, allowed: RegExp, max: number, fallback: string): string => {
-  let s = goLower(input.replace(ansiRe, "").trim())
+  let s = lowerCase(input.replace(ansiRe, "").trim())
   s = s.replace(allowed, "-")
   s = trimChars(s, "._-", true, true)
   if (s.length > max) s = trimChars(s.slice(0, max), "._-", false, true)

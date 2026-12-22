@@ -12,10 +12,11 @@
 import { Effect } from "effect"
 import { makeAgents, nodeRequest } from "../localhttp/nodeFetch.ts"
 import { marshalSorted } from "../obs/json.ts"
-import { goQuote } from "../termsafe/termsafe.ts"
-import * as GoJson from "../models/gojson.ts"
+import { quoted } from "../termsafe/termsafe.ts"
+import * as JsonCodec from "../models/json.ts"
 import { ClientError, invalidResponse, type VideoError, fromUnknown, videoError } from "./errors.ts"
 import type { BackendJob, Media } from "./jobs.ts"
+import { isObject } from "../shared/guards.ts"
 
 export const DEFAULT_MAX_RESPONSE_BYTES = 32 << 20
 export const DEFAULT_MAX_MEDIA_BYTES = 23 << 20
@@ -36,7 +37,7 @@ const BASE = /^([A-Za-z][A-Za-z0-9+.-]*):\/\/(127\.0\.0\.1|\[::1\])(:[0-9]*)?\/?
 
 /** Go's url.Error text for a failed request: `Post "http://…": <err>`. */
 const urlErrorText = (method: string, url: string, err: string) =>
-  `${method[0]}${method.slice(1).toLowerCase()} ${goQuote(url)}: ${err}`
+  `${method[0]}${method.slice(1).toLowerCase()} ${quoted(url)}: ${err}`
 
 /**
  * Go's x == float64(int64(x)) (and float64(int(x)) on 64-bit): an integer that int64 holds. At 2^63
@@ -76,20 +77,20 @@ interface Envelope {
   readonly id: string
   readonly kind: string
   readonly status: string
-  readonly result: GoJson.JValue
-  readonly created: GoJson.JValue
+  readonly result: JsonCodec.JValue
+  readonly created: JsonCodec.JValue
 }
 
-const envelopeCodec = GoJson.struct<Envelope>("envelope", "video.envelope", {
-  id: GoJson.field(GoJson.string),
-  kind: GoJson.field(GoJson.string),
-  status: GoJson.field(GoJson.string),
-  result: GoJson.field(GoJson.anyValue),
-  created: GoJson.field(GoJson.anyValue)
+const envelopeCodec = JsonCodec.struct<Envelope>("envelope", "video.envelope", {
+  id: JsonCodec.field(JsonCodec.string),
+  kind: JsonCodec.field(JsonCodec.string),
+  status: JsonCodec.field(JsonCodec.string),
+  result: JsonCodec.field(JsonCodec.anyValue),
+  created: JsonCodec.field(JsonCodec.anyValue)
 })
 
 /** A JSON number as Go's float64 holds it; undefined for anything else (or out of range). */
-const float = (v: GoJson.JValue | undefined): number | undefined => {
+const float = (v: JsonCodec.JValue | undefined): number | undefined => {
   if (v === undefined || v.t !== "number") return undefined
   const n = Number(v.text)
   return Number.isFinite(n) ? n : undefined
@@ -125,8 +126,6 @@ export const containerSignature = (format: string, b: Uint8Array): boolean => {
 
 const MIME: Record<string, string> = { webm: "video/webm", webp: "image/webp", avi: "video/x-msvideo" }
 
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v)
-
 /** The sd-server request body (TS toBackendVideoInput). */
 export const backendInput = (input: Readonly<Record<string, unknown>>): Record<string, unknown> => {
   const out: Record<string, unknown> = { prompt: input["prompt"] ?? null }
@@ -141,7 +140,7 @@ export const backendInput = (input: Readonly<Record<string, unknown>>): Record<s
   ]
   for (const [from, to] of names) if (Object.hasOwn(input, from)) out[to] = input[from] ?? null
   const g = input["generation"]
-  if (isRecord(g)) {
+  if (isObject(g)) {
     out["sample_params"] = {
       sample_method: g["sampler"] ?? null,
       scheduler: g["scheduler"] ?? null,
@@ -154,13 +153,13 @@ export const backendInput = (input: Readonly<Record<string, unknown>>): Record<s
     case "speech": {
       const portrait = input["portrait"]
       const audio = input["audio"]
-      out["init_image"] = (isRecord(portrait) ? portrait["data"] : undefined) ?? null
-      out["audio"] = { format: "wav", data: (isRecord(audio) ? audio["data"] : undefined) ?? null }
+      out["init_image"] = (isObject(portrait) ? portrait["data"] : undefined) ?? null
+      out["audio"] = { format: "wav", data: (isObject(audio) ? audio["data"] : undefined) ?? null }
       break
     }
     case "image": {
       const image = input["image"]
-      out["init_image"] = (isRecord(image) ? image["data"] : undefined) ?? null
+      out["init_image"] = (isObject(image) ? image["data"] : undefined) ?? null
       break
     }
   }
@@ -274,7 +273,7 @@ export class Client {
         })
         consumed.done = true
         if (raw.length > self.maxResponse) return yield* tooLarge
-        const decoded = GoJson.unmarshal(raw, envelopeCodec)
+        const decoded = JsonCodec.unmarshal(raw, envelopeCodec)
         const env = decoded.value
         const created = float(env.created)
         if (
@@ -306,11 +305,11 @@ export class Client {
     })
   }
 
-  private media(raw: GoJson.JValue): Effect.Effect<Media, ClientError> {
+  private media(raw: JsonCodec.JValue): Effect.Effect<Media, ClientError> {
     const self = this
     return Effect.gen(function* () {
       if (raw.t !== "object") return yield* invalidResponse()
-      const r = new Map<string, GoJson.JValue>()
+      const r = new Map<string, JsonCodec.JValue>()
       for (const [k, v] of raw.entries) {
         // a number out of float64's range is Unmarshal's error
         if (v.t === "number" && float(v) === undefined) return yield* invalidResponse()

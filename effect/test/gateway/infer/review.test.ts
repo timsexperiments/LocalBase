@@ -8,7 +8,7 @@ import { goParseFloat, normalizeTranscriptText } from "../../../src/gateway/infe
 import { relayUpstreamError } from "../../../src/gateway/infer/relay.ts"
 import { validateSpeech } from "../../../src/gateway/infer/speech.ts"
 import { relaySSE } from "../../../src/gateway/infer/sse.ts"
-import { goTrimSpace, validateChat } from "../../../src/gateway/infer/validate.ts"
+import { trimWhitespace, validateChat } from "../../../src/gateway/infer/validate.ts"
 
 describe("goParseFloat (strconv.ParseFloat)", () => {
   // Expected values from Go 1.x strconv.ParseFloat(s, 64); undefined is an error.
@@ -59,8 +59,8 @@ describe("strings.TrimSpace", () => {
   const NEL = String.fromCharCode(0x85)
   const IDEOGRAPHIC_SPACE = String.fromCharCode(0x3000)
   test("trims U+0085 and keeps U+FEFF", () => {
-    expect(goTrimSpace(NEL + " a " + IDEOGRAPHIC_SPACE)).toBe("a")
-    expect(goTrimSpace(BOM)).toBe(BOM)
+    expect(trimWhitespace(NEL + " a " + IDEOGRAPHIC_SPACE)).toBe("a")
+    expect(trimWhitespace(BOM)).toBe(BOM)
   })
   test("a model of U+FEFF is not empty; one of U+0085 is", () => {
     const messages = [{ role: "user", content: "hi" }]

@@ -5,7 +5,8 @@
  * would: `<`, `>`, `&`, U+2028 and U+2029 escaped, lone surrogates as U+FFFD, and (with
  * {@link marshalSorted}) the keys of every object sorted, as Go sorts a map's.
  */
-import { compareBytes, wellFormed, wellFormedString } from "../structuredoutput/gojson.ts"
+import { wellFormed, wellFormedString } from "../structuredoutput/json.ts"
+import { compareBytes } from "../shared/order.ts"
 
 const LS = String.fromCharCode(0x2028)
 const PS = String.fromCharCode(0x2029)
@@ -44,13 +45,13 @@ const sortDeep = (v: unknown): unknown => {
 /** json.Marshal of a value whose objects are all maps: every object's keys sorted by bytes. */
 export const marshalSorted = (v: unknown): string => escapeHtml(JSON.stringify(sortDeep(v)) ?? "null")
 
-const STRUCT: unique symbol = Symbol.for("localbase/obs/goStruct")
+const STRUCT: unique symbol = Symbol.for("localbase/obs/struct")
 
 /**
  * Marks an object as a Go struct for {@link marshalGo}: its keys are written in the order they were
  * set, as json.Marshal writes a struct's fields. Returns the same object.
  */
-export const goStruct = <T extends object>(fields: T): T => {
+export const struct = <T extends object>(fields: T): T => {
   Object.defineProperty(fields, STRUCT, { value: true, enumerable: false })
   return fields
 }
@@ -94,7 +95,7 @@ const goJson = (v: unknown): string | undefined => {
 
 /**
  * json.Marshal of a value as a ported command builds it: a plain object is a Go map (keys sorted
- * by bytes), an object marked with {@link goStruct} or a class instance is a Go struct (keys in
+ * by bytes), an object marked with {@link struct} or a class instance is a Go struct (keys in
  * the order they were set).
  */
 export const marshalGo = (v: unknown): string => escapeHtml(goJson(v) ?? "null")

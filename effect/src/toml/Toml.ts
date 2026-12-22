@@ -11,6 +11,7 @@
  * such as `__proto__` is an ordinary key.
  */
 import { Data } from "effect"
+import { compareBytes } from "../shared/order.ts"
 
 export type TomlValue = string | bigint | number | boolean | TomlArray | TomlTable
 export interface TomlArray extends Array<TomlValue> {}
@@ -520,13 +521,3 @@ export const value = (v: unknown): string => {
 
 /** A table's keys in byte order (Go's sort.Strings). */
 export const sortedKeys = (t: object): Array<string> => Object.keys(t).sort(compareBytes)
-
-const encoder = new TextEncoder()
-/** Compares as Go compares strings: by UTF-8 bytes. */
-export const compareBytes = (a: string, b: string): number => {
-  const x = encoder.encode(a)
-  const y = encoder.encode(b)
-  const n = Math.min(x.length, y.length)
-  for (let i = 0; i < n; i++) if (x[i] !== y[i]) return x[i]! - y[i]!
-  return x.length - y.length
-}

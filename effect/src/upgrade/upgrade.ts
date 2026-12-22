@@ -13,13 +13,14 @@ import { createHash, createPublicKey, verify } from "node:crypto"
 import { replaceWindows } from "../windows/replace.ts"
 import * as fs from "node:fs"
 import { join } from "node:path"
-import * as J from "../models/gojson.ts"
+import * as J from "../models/json.ts"
 import { makeAgents, nodeRequest } from "../localhttp/nodeFetch.ts"
 import { isLoopback, parseAddr } from "../netguard/addr.ts"
 import { proxyFor, UrlError } from "../netguard/netguard.ts"
-import { goQuote } from "../termsafe/termsafe.ts"
+import { quoted } from "../termsafe/termsafe.ts"
 import { ArchiveError, extractTarGz, extractZip } from "./archive.ts"
 import { extraKeys } from "./testkey.ts"
+import { errorText } from "../shared/errors.ts"
 
 /** The one request the check makes. */
 export const DEFAULT_API = "https://api.github.com/repos/timsexperiments/LocalBase/releases/latest"
@@ -53,7 +54,6 @@ export class GateError extends Data.TaggedError("GateError")<{}> {
   }
 }
 
-const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 const fail = (message: string, cause?: unknown) =>
   new UpgradeError(cause === undefined ? { message } : { message, cause })
 
@@ -297,7 +297,7 @@ const fetchOf = (s: Source): Fetch => s.fetch ?? makeFetch()
 
 /** A request's failure as Go's client words it: `Get "<url>": <reason>`. */
 const requestError = (url: string, e: unknown): string =>
-  e instanceof UrlError ? e.message : `Get ${goQuote(url)}: ${errorText(e)}`
+  e instanceof UrlError ? e.message : `Get ${quoted(url)}: ${errorText(e)}`
 
 /** What the check found. notModified: the stored answer still stands. */
 export interface Latest {
@@ -357,7 +357,7 @@ const readLimited = async (res: Response, limit: number, sink?: (chunk: Uint8Arr
  * one: no version, query, cookie or token. Ten seconds at most.
  */
 export const latest = Effect.fn("upgrade.latest")(function* (s: Source, etag: string) {
-  if (!allowedURL(s.api)) return yield* fail(`refused to check ${goQuote(s.api)}: it must be HTTPS`)
+  if (!allowedURL(s.api)) return yield* fail(`refused to check ${quoted(s.api)}: it must be HTTPS`)
   const f = fetchOf(s)
   const answer = Effect.tryPromise({
     try: async (signal): Promise<Latest | RateLimited | UpgradeError> => {
@@ -414,7 +414,7 @@ const lastSegment = (raw: string): string => {
 /** Downloads raw into sink, refusing more than limit bytes (Go's Source.fetch). */
 const fetchInto = (s: Source, raw: string, limit: number, sink: (chunk: Uint8Array) => void) =>
   Effect.gen(function* () {
-    if (!allowedURL(raw)) return yield* fail(`refused to download from ${goQuote(raw)}: it must be HTTPS`)
+    if (!allowedURL(raw)) return yield* fail(`refused to download from ${quoted(raw)}: it must be HTTPS`)
     const f = fetchOf(s)
     const name = lastSegment(raw)
     const r = yield* Effect.tryPromise({
@@ -584,7 +584,7 @@ export const prepare = <R>(s: Source, o: PrepareOptions<R>) =>
     const binary = assetBinary(o.goos, o.goarch)
     if (archive === "") return yield* fail(`there is no release for ${o.goos}/${o.goarch}`)
     const want = parts(TAG_RE, o.tag)
-    if (want === undefined) return yield* fail(`${goQuote(o.tag)} is not a release version`)
+    if (want === undefined) return yield* fail(`${quoted(o.tag)} is not a release version`)
     const base = `${s.files}/${o.tag}/`
 
     const checksums = yield* fetchBytes(s, base + "checksums.txt", MAX_CHECKSUM_BYTES)
@@ -634,7 +634,7 @@ export const prepare = <R>(s: Source, o: PrepareOptions<R>) =>
         .pipe(Effect.mapError((e) => fail(`the downloaded binary did not run: ${errorText(e)}`, e)))
       const got = parts(VERSION_RE, reported.trim())
       if (got === undefined || !same(got, want)) {
-        return yield* fail(`the downloaded binary reports ${goQuote(reported)}, not ${o.tag}`)
+        return yield* fail(`the downloaded binary reports ${quoted(reported)}, not ${o.tag}`)
       }
       attempt(() => fs.rmSync(archivePath, { force: true }))
       return { path: out, dir, version: o.tag.replace(/^v/, ""), sha256: sum, keyId } satisfies Candidate

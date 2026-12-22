@@ -24,7 +24,7 @@ import { type CapabilityHeader, readCapabilityHeaderSync } from "../gguf/gguf.ts
 import { READ_CAPABILITIES, ReadError } from "../store/errors.ts"
 import type { Store } from "../store/handle.ts"
 import type { RuntimeCapabilities } from "../store/records.ts"
-import { byteOrder } from "./files.ts"
+import { compareBytes } from "../shared/order.ts"
 
 /** A capability's opinion: true (supported) or false (ruled out); absent means the source can't tell. */
 export type Opinions = Map<string, boolean>
@@ -368,7 +368,7 @@ export const resolveCapabilitiesWith = (
   for (const u of marks) add(u.id)
   if (det !== undefined) for (const id of det.capabilities.keys()) add(id)
   // Runtime rows are written in this order by both implementations.
-  for (const id of ["tool-calling", "reasoning", "decision", ...[...runtimeOp.keys()].sort(byteOrder)]) {
+  for (const id of ["tool-calling", "reasoning", "decision", ...[...runtimeOp.keys()].sort(compareBytes)]) {
     if (runtimeOp.has(id)) add(id)
   }
   const capabilities: Array<Capability> = []

@@ -8,7 +8,7 @@ import { Effect } from "effect"
 import type { SqlClient } from "effect/sql"
 import * as fs from "node:fs"
 import { basename, join } from "node:path"
-import * as J from "../models/gojson.ts"
+import * as J from "../models/json.ts"
 import { isNotExist, readOwnedRegular } from "../safefile/safefile.ts"
 import * as Store from "../store/store.ts"
 import { dsn } from "../store/handle.ts"
@@ -120,7 +120,7 @@ const readJSON = (path: string) =>
   Effect.gen(function* () {
     const raw = yield* readOwnedRegular(path)
     const tree = J.parseFirst(raw)
-    if (tree instanceof J.GoJsonError || (tree.t !== "object" && tree.t !== "null")) {
+    if (tree instanceof J.JsonError || (tree.t !== "object" && tree.t !== "null")) {
       return yield* failure(`${basename(path)} is not valid JSON`)
     }
     return asGoMap(tree)

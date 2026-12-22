@@ -11,8 +11,9 @@ import * as fs from "node:fs"
 import { randomBytes } from "node:crypto"
 import { dirname, join } from "node:path"
 import { MAX_ANSWER } from "../localhttp/localhttp.ts"
-import * as J from "../models/gojson.ts"
+import * as J from "../models/json.ts"
 import { ApplyError, assetArchive, compare, SmokeFailed, thisPlatform, UpgradeError } from "./upgrade.ts"
+import { errorText } from "../shared/errors.ts"
 
 /** What runs on this root, for an upgrade's purposes. */
 export type GatewayState = "none" | "managed"
@@ -131,8 +132,6 @@ export const readActivity = async (res: Response): Promise<Activity | UpgradeErr
   }
   return parseActivity(res.status, new Uint8Array(Buffer.concat(chunks)))
 }
-
-const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 
 /**
  * Waits for a gateway's work to finish (limitMs, 0 for not at all), and cuts nothing if it does not.

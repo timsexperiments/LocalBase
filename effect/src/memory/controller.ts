@@ -10,7 +10,7 @@
  * between steps, as Go samples outside its lock.
  */
 import { Data, Effect, Semaphore } from "effect"
-import { goQuote } from "../termsafe/termsafe.ts"
+import { quoted } from "../termsafe/termsafe.ts"
 import { AdmissionError, admissionError, type AdmissionDiagnostics, type AdmissionFields } from "./admission.ts"
 import type { Demand } from "./estimate.ts"
 import { footprintWith, type HostProvider, type Snapshot, type Topology } from "./host.ts"
@@ -34,7 +34,7 @@ export const RECOVERY_SAMPLES = 3
 /** A second reservation for the same runtime. */
 export class ReservationExistsError extends Data.TaggedError("ReservationExistsError")<{ readonly runtime: string }> {
   override get message(): string {
-    return `runtime ${goQuote(this.runtime)} already has a memory reservation`
+    return `runtime ${quoted(this.runtime)} already has a memory reservation`
   }
 }
 

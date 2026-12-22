@@ -5,8 +5,8 @@
  * json.Marshal sorts a map's), and httpx.Error with the headers the handler set before it.
  */
 import { HttpServerResponse } from "effect/http"
-import { compareBytes } from "../../structuredoutput/gojson.ts"
 import * as ApiError from "../httpx/errors.ts"
+import { compareBytes } from "../../shared/order.ts"
 
 /** The headers a handler set before its answer, which Go's ResponseWriter keeps. */
 export type Headers = Readonly<Record<string, string>>

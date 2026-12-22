@@ -6,7 +6,7 @@ import type { SqlClient } from "effect/sql"
 import { loadAccess, type Registration } from "../auth/access.ts"
 import { canonical } from "../auth/auth.ts"
 import { loadEmail } from "../auth/email.ts"
-import * as J from "../models/gojson.ts"
+import * as J from "../models/json.ts"
 import { nullText, rows, tablesExist, text, withReadOnly } from "./db.ts"
 import type { Options } from "./options.ts"
 

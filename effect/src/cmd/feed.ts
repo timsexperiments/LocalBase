@@ -19,7 +19,7 @@ import {
   writeFeedSettings
 } from "../catalog/feed.ts"
 import { inputf } from "../cli/cli.ts"
-import { goStruct } from "../obs/json.ts"
+import { struct } from "../obs/json.ts"
 import * as root from "../root/root.ts"
 import type { Cmd } from "./common.ts"
 import { isRecord } from "./common.ts"
@@ -65,7 +65,7 @@ const currentFeedStatus = (dir: string) =>
   Effect.gen(function* () {
     const cat = yield* Effect.option(loadRoot(dir))
     const st = yield* status(dir, cat._tag === "Some" ? cat.value : undefined, Date.now())
-    return goStruct({ ...st })
+    return struct({ ...st })
   })
 
 export const feedCommand = (): Cmd => ({

@@ -109,7 +109,7 @@ const QUOTE_ESCAPES: Record<string, string> = {
  * double-quoted string in which anything unicode.IsPrint refuses is escaped (`\x01`, ` `,
  * `\U000e0001`). A lone surrogate, which Go cannot have, shows as `\uXXXX`.
  */
-export const goQuote = (s: string): string => {
+export const quoted = (s: string): string => {
   let out = '"'
   for (const ch of s) {
     const known = QUOTE_ESCAPES[ch]

@@ -18,7 +18,7 @@ import { HttpServerRequest, HttpServerResponse } from "effect/http"
 import * as fs from "node:fs"
 import { authenticated, can, ownerId } from "../../../auth/auth.ts"
 import { pathOf } from "../../browser/paths.ts"
-import { goQuote } from "../../../termsafe/termsafe.ts"
+import { quoted } from "../../../termsafe/termsafe.ts"
 import {
   CONSENT_STATEMENT,
   ID_PATTERN,
@@ -32,12 +32,13 @@ import {
   VoiceError
 } from "../../../voices/voices.ts"
 import * as ApiError from "../../httpx/errors.ts"
-import { utf8Text } from "../../httpx/gojson.ts"
+import { utf8Text } from "../../httpx/encode.ts"
 import { readBounded } from "../../httpx/json.ts"
 import { validJSON } from "../../httpx/management.ts"
 import { readMultipart } from "../../httpx/multipart.ts"
 import { error, fail, jsonMap } from "../respond.ts"
 import type { Options, Request, Response } from "./options.ts"
+import { errorText } from "../../../shared/errors.ts"
 
 /**
  * What a voice upload's form may add to the audio's own limit (MAX_UPLOAD_BYTES): the body is refused
@@ -76,9 +77,6 @@ export const voiceErrorResponse = (err: unknown): Response | undefined => {
 }
 
 const notFound = () => error(404, "voice_not_found", "Voice not found.", undefined, NO_STORE)
-
-const errorText = (e: unknown): string =>
-  typeof e === "object" && e !== null && "message" in e && typeof e.message === "string" ? e.message : String(e)
 
 /** A change, by id only: display names can be personal names, and audio never leaves the store. */
 const logVoice = (action: string, v: Voice) =>
@@ -177,7 +175,7 @@ const parseRename = (): Effect.Effect<Result.Result<string, Response>, never, Re
     if (Result.isFailure(parsed)) return invalid(parsed.failure.message)
     const extra = objectKeys(text)
       .filter((k) => k !== "name")
-      .map(goQuote)
+      .map(quoted)
     if (extra.length === 0) return Result.succeed(raw)
     if (extra.length === 1) return invalid("Unrecognized key: " + (extra[0] ?? ""))
     return invalid("Unrecognized keys: " + extra.join(", "))

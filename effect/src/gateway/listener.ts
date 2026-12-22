@@ -11,11 +11,11 @@ import * as http from "node:http"
 import * as net from "node:net"
 import { Readable } from "node:stream"
 import type * as Scope from "effect/Scope"
-import { joinHostPort } from "../auth/web.ts"
 import { type ConnLimits, limitConnections } from "../netlimit/netlimit.ts"
 import { nodeConn } from "./conn.ts"
 import { BodyGuard, discardUnread } from "./httpx/limits.ts"
 import { INNER_ORIGIN, newExchange, type Server } from "./server.ts"
+import { joinHostPort } from "../shared/address.ts"
 
 export class ListenError extends Data.TaggedError("ListenError")<{
   readonly address: string

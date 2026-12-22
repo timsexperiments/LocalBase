@@ -18,6 +18,7 @@ import { type Data, type HostReading, type UI, EMPTY_HOST, busyWith, objectField
 import * as F from "./funcs.ts"
 import { type Req, type Res, notFound, pathEscape } from "./http.ts"
 import { sprintf } from "./template/values.ts"
+import { compareBytes } from "../shared/order.ts"
 
 export const GIB = F.GIB
 
@@ -83,7 +84,7 @@ export interface Row {
 }
 
 /** Go's strings.Compare of lower-cased names. */
-const byName = (a: string, b: string): number => F.compareStrings(a.toLowerCase(), b.toLowerCase())
+const byName = (a: string, b: string): number => compareBytes(a.toLowerCase(), b.toLowerCase())
 
 const rows = (u: UI) =>
   Effect.gen(function* () {

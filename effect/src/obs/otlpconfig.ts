@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** OTLP endpoint and header settings, validated as otel-config.ts does (internal/obs/otlpconfig.go). */
 import { Data, Result } from "effect"
-import { goQuote } from "../termsafe/termsafe.ts"
+import { quoted } from "../termsafe/termsafe.ts"
 import { byteLength } from "./event.ts"
-import { parse, pathUnescapeBytes, toStringWithHost, whatwgHost } from "./goUrl.ts"
+import { parse, pathUnescapeBytes, toStringWithHost, whatwgHost } from "./url.ts"
 
 export const CREDENTIALS_PROBLEM =
   "must not contain credentials, query parameters, or a fragment; use OTLP headers for authentication"
@@ -59,7 +59,7 @@ const GO_SPACE = "[\\t\\n\\v\\f\\r \\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\
 const leadingSpace = new RegExp(`^${GO_SPACE}+`)
 const trailingSpace = new RegExp(`${GO_SPACE}+$`)
 
-export const goTrimSpace = (s: string): string => s.replace(leadingSpace, "").replace(trailingSpace, "")
+export const trimWhitespace = (s: string): string => s.replace(leadingSpace, "").replace(trailingSpace, "")
 
 /** A header list that doesn't parse; the message is the one TS prints. */
 export class HeaderError extends Data.TaggedError("HeaderError")<{ readonly message: string }> {}
@@ -72,19 +72,19 @@ const fail = (message: string) => new HeaderError({ message })
  */
 const parseHeadersOrThrow = (v: string): Record<string, string> => {
   const out: Record<string, string> = {}
-  if (goTrimSpace(v) === "") return out
+  if (trimWhitespace(v) === "") return out
   if (byteLength(v) > 8192) throw fail("OTLP headers are too long.")
   for (const entry of v.split(",")) {
     const sep = entry.indexOf("=")
     if (sep < 1) throw fail("OTLP headers must use key=value.")
-    let name = goTrimSpace(entry.slice(0, sep))
+    let name = trimWhitespace(entry.slice(0, sep))
     if (byteLength(name) > 128 || !headerNameRe.test(name)) {
-      throw fail(`OTLP header name ${goQuote(name)} is invalid.`)
+      throw fail(`OTLP header name ${quoted(name)} is invalid.`)
     }
     name = name.toLowerCase()
     if (Object.hasOwn(out, name)) throw fail(`OTLP header ${name} is duplicated.`)
     if (TRANSPORT_OWNED.has(name)) throw fail(`OTLP header ${name} is managed by the transport.`)
-    const bytes = pathUnescapeBytes(goTrimSpace(entry.slice(sep + 1)))
+    const bytes = pathUnescapeBytes(trimWhitespace(entry.slice(sep + 1)))
     if (bytes === undefined) throw fail(`OTLP header ${name} is not valid percent-encoding.`)
     const decoded = new TextDecoder().decode(bytes)
     if (bytes.length === 0 || bytes.length > 4096 || headerCtrlRe.test(decoded)) {

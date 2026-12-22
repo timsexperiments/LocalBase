@@ -12,9 +12,9 @@ import * as https from "node:https"
 import * as tls from "node:tls"
 import { idleFetch } from "../idle/idle.ts"
 import { type Agents, KEEPALIVE_MS, makeAgents, nodeRequest } from "../localhttp/nodeFetch.ts"
-import { parse as goParse } from "../obs/goUrl.ts"
+import { parse as goParse } from "../obs/url.ts"
 import * as netguard from "../netguard/netguard.ts"
-import { goQuote } from "../termsafe/termsafe.ts"
+import { quoted } from "../termsafe/termsafe.ts"
 import { AcquireError, allows, origin, type Profile, type Redactor, redactUrl, reserved, sets } from "./profiles.ts"
 
 /** Stable codes for a source the policy refuses (DESIGN §31.2). */
@@ -115,7 +115,7 @@ export class RequestError extends Data.TaggedError("RequestError")<{
   readonly cause: unknown
 }> {
   override get message() {
-    return `${this.op} ${goQuote(this.url)}: ${reasonOf(this.cause)}`
+    return `${this.op} ${quoted(this.url)}: ${reasonOf(this.cause)}`
   }
 }
 

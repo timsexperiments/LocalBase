@@ -11,7 +11,6 @@ import { Effect, Result } from "effect"
 import * as fs from "node:fs"
 import { dirname, join } from "node:path"
 import { warnRefusedWrite, writePrivateChecked } from "../safefile/safefile.ts"
-import { compareBytes } from "../structuredoutput/gojson.ts"
 import { formerEntriesRaw } from "./builtin.ts"
 import {
   decodeStrict,
@@ -23,10 +22,10 @@ import {
   type SpecFields
 } from "./spec.ts"
 import { userEntryPath } from "./user.ts"
+import { isObject } from "../shared/guards.ts"
+import { compareBytes } from "../shared/order.ts"
 
 type JsonObject = { readonly [k: string]: unknown }
-const isObject = (v: unknown): v is JsonObject => typeof v === "object" && v !== null && !Array.isArray(v)
-
 interface FormerEntry {
   /** The shipped data, unchanged. */
   readonly data: JsonObject

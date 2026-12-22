@@ -6,7 +6,7 @@
  */
 import { Data } from "effect"
 import { sqliteMessage } from "../store/sqlite.ts"
-import { goQuote, printable } from "../termsafe/termsafe.ts"
+import { quoted, printable } from "../termsafe/termsafe.ts"
 
 /** A backup or a target that restore will not use. Nothing has changed. */
 export class Refused extends Data.TaggedError("Refused")<{ readonly why: string }> {
@@ -67,7 +67,7 @@ export const sprintf = (format: string, ...args: ReadonlyArray<unknown>): string
     const a = args[i++]
     const text =
       typeof a === "string" ? a : a instanceof Error || (typeof a === "object" && a !== null) ? messageOf(a) : String(a)
-    return verb === "q" ? goQuote(text) : text
+    return verb === "q" ? quoted(text) : text
   })
 }
 

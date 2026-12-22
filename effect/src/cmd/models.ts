@@ -23,11 +23,11 @@ import { installed as libraryInstalled } from "../library/installed.ts"
 import { GIB } from "../memory/estimate.ts"
 import { detailLines, PLANNING_MINIMUM_NOTE } from "../meta/labels.ts"
 import { features, MEASUREMENT_HARDWARE, modelJson, project, queryWithText, recommend, tier } from "../meta/meta.ts"
-import { goFixed1 } from "../obs/read.ts"
+import { fixed1 } from "../obs/read.ts"
 import type { Fit } from "../runtime/fit.ts"
 import { observedFit } from "../runtime/fit.ts"
 import type { Voice } from "../store/store.ts"
-import { goQuote } from "../termsafe/termsafe.ts"
+import { quoted } from "../termsafe/termsafe.ts"
 import { failedRead } from "./busy.ts"
 import { type Cmd, KINDS, structDeep, withEnv } from "./common.ts"
 import { type Env, memoryGB, openEnv, save, storeOf } from "./env.ts"
@@ -323,7 +323,7 @@ const modelsCatalog = (): Cmd => ({
           c.info`${line}`
           for (const u of s.unsupportedCapabilities) c.info`      unsupported: ${u.id} (verified: ${u.reason})`
           if (f.source === "observed") {
-            c.info`      memory: ${f.minVramGb} GB (observed peak ${goFixed1(f.demandBytes / GIB)} GB at ${f.launchShape}; ${f.referenceSource} ${goFixed1(f.referenceBytes / GIB)} GB)`
+            c.info`      memory: ${f.minVramGb} GB (observed peak ${fixed1(f.demandBytes / GIB)} GB at ${f.launchShape}; ${f.referenceSource} ${fixed1(f.referenceBytes / GIB)} GB)`
           }
           const video = videoCatalogLine(s)
           if (video !== "") c.info`      ${video}`
@@ -449,12 +449,12 @@ const modelsInstall = (): Cmd => ({
           c.info`Installing all ${ids.length} selected models...`
           for (const id of ids) {
             if (e.catalog.byId(id) === undefined) {
-              c.info`Skipping ${goQuote(id)}: Model does not exist in the catalog.`
+              c.info`Skipping ${quoted(id)}: Model does not exist in the catalog.`
               continue
             }
             const done = yield* Effect.result(installModel(e, id, progress()))
             if (done._tag === "Failure") {
-              c.error`Failed to install ${goQuote(id)}: ${done.failure}`
+              c.error`Failed to install ${quoted(id)}: ${done.failure}`
               return yield* Effect.fail(done.failure)
             }
             yield* e.audit.change("models", "install", "model", id)

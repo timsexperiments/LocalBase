@@ -10,7 +10,7 @@ import { expect, test } from "bun:test"
 import * as fs from "node:fs"
 import { join } from "node:path"
 import * as B from "../../src/backends/backends.ts"
-import * as J from "../../src/models/gojson.ts"
+import * as J from "../../src/models/json.ts"
 import { modelCodec, variantById } from "../../src/models/model.ts"
 import golden from "./backends.golden.json" with { type: "json" }
 import { tempDir } from "../models/helpers.ts"

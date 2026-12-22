@@ -25,7 +25,6 @@ import {
   validate,
   variant
 } from "../models/model.ts"
-import { rfc3339 } from "../obs/sink.ts"
 import {
   FileSystemError,
   openOwnedRegularScoped,
@@ -33,12 +32,13 @@ import {
   UnsafeFileError,
   writePrivateAtomic
 } from "../safefile/safefile.ts"
-import { goQuote } from "../termsafe/termsafe.ts"
+import { quoted } from "../termsafe/termsafe.ts"
 import { type Client, newClient, redactErr, RefusedError, refusal } from "./client.ts"
 import { Budget, budgetFor, checkSpace, pruneStaging } from "./limits.ts"
 import { importedDir, type Plan, type Progress, progress as progressOf, stagingDir } from "./plan.ts"
 import { AcquireError, hfEndpoint, type Redactor, redactorFor, redactUrl } from "./profiles.ts"
 import { escapePath } from "./resolveText.ts"
+import { rfc3339 } from "../shared/time.ts"
 
 /** What a person is told, in Progress.note. */
 export const NOTE_CANNOT_RESUME = "This source can't be resumed, so the download started again."
@@ -396,7 +396,7 @@ export const fetchPlan = Effect.fn("acquire.fetch")(function* (
   if (p.task === "") {
     return yield* fail(`the source does not say what the model does; choose a task (${TASKS.join(", ")})`)
   }
-  if (!TASKS.includes(p.task)) return yield* fail(`unknown task ${goQuote(p.task)}`)
+  if (!TASKS.includes(p.task)) return yield* fail(`unknown task ${quoted(p.task)}`)
   const dest = importedDir(rootDir, p.id)
   if (exists(dest)) return yield* fail(`a model with id ${p.id} is already imported; choose another id`)
   const staging = stagingDir(rootDir, p)

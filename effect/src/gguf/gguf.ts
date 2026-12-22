@@ -12,6 +12,7 @@
 import { Data, Effect } from "effect"
 import { closeSync, fstatSync, openSync, readSync } from "node:fs"
 import { basename, dirname, join } from "node:path"
+import { compareBytes } from "../shared/order.ts"
 
 const GGUF_MAGIC = 0x46554747
 const MAX_KV_COUNT = 1_000_000
@@ -862,17 +863,6 @@ export const capabilityHeaderFromValues = (values: Metadata): CapabilityHeader =
     hasVisionEncoder: values.get("clip.has_vision_encoder") === 1,
     hasAudioEncoder: values.get("clip.has_audio_encoder") === 1
   }
-}
-
-/** Go's sort.Strings: byte order, which for UTF-8 is code point order. */
-const compareBytes = (a: string, b: string): number => {
-  const x = [...a]
-  const y = [...b]
-  for (let i = 0; i < Math.min(x.length, y.length); i++) {
-    const d = x[i]!.codePointAt(0)! - y[i]!.codePointAt(0)!
-    if (d !== 0) return d
-  }
-  return x.length - y.length
 }
 
 // --- Effect API ------------------------------------------------------------------

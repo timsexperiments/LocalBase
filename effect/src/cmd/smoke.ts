@@ -10,7 +10,7 @@ import { isDecision } from "../catalog/spec.ts"
 import { type Ctx, inputf } from "../cli/cli.ts"
 import { errorText, findError } from "../cli/printable.ts"
 import { makeFetch } from "../localhttp/localhttp.ts"
-import { goStruct } from "../obs/json.ts"
+import { struct } from "../obs/json.ts"
 import { healthURL } from "../root/lock.ts"
 import { verifiedOwnerState } from "../service/status.ts"
 import { Version } from "../version/version.ts"
@@ -294,7 +294,7 @@ function runSmoke(c: Ctx) {
           const label = model !== "" ? `${name} ${model}` : name
           const dur = Date.now() - start
           const ok = r._tag === "Success"
-          steps.push(goStruct({ name, model: model !== "" ? model : null, ok, durationMs: dur, detail }))
+          steps.push(struct({ name, model: model !== "" ? model : null, ok, durationMs: dur, detail }))
           if (ok) {
             c.info`PASS ${label}: ${detail} (${dur} ms)`
             return

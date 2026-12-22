@@ -32,7 +32,7 @@ import { marshalManifestCompact } from "../backup/manifest.ts"
 import { inputf, type Ctx } from "../cli/cli.ts"
 import * as lease from "../lease/lease.ts"
 import { bytesText } from "../memory/gib.ts"
-import { goStruct, rawJSON } from "../obs/json.ts"
+import { struct, rawJSON } from "../obs/json.ts"
 import * as root from "../root/root.ts"
 import { portListening } from "../runtime/ports.ts"
 import { printable as termPrintable, printableASCII } from "../termsafe/termsafe.ts"
@@ -154,7 +154,7 @@ const resultJSON = (res: Result) => {
   out["warning"] = res.warning
   if (res.cautions.length > 0) out["cautions"] = res.cautions
   out["manifest"] = rawJSON(marshalManifestCompact(res.manifest))
-  return goStruct(out)
+  return struct(out)
 }
 
 export const printManifest = (c: Ctx, m: Manifest): void => {
@@ -353,14 +353,14 @@ const asStruct = (v: unknown): unknown => {
     if (k === "command" && x === "") continue
     out[k] = asStruct(x)
   }
-  return goStruct(out)
+  return struct(out)
 }
 
 /** The report for --json, as it is: only what a terminal shows is made printable. */
 export const reportJSON = (rep: Report): unknown => {
   const out = asStruct({ ...rep, manifest: undefined })
   if (typeof out !== "object" || out === null) return out
-  return goStruct(
+  return struct(
     Object.fromEntries(
       Object.entries(out).map(([k, v]) => [k, k === "manifest" ? rawJSON(marshalManifestCompact(rep.manifest)) : v])
     )

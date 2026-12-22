@@ -9,7 +9,7 @@ import { diagnosticsEvent } from "../../src/obs/diagnostics.ts"
 import { attribute, boundedText, canonicalRoute, REDACTED } from "../../src/obs/event.ts"
 import { buildEvent, Group, LevelError, LevelInfo } from "../../src/obs/handler.ts"
 import { marshalSorted } from "../../src/obs/json.ts"
-import { goFixed1, human, matches, parseEvent } from "../../src/obs/read.ts"
+import { fixed1, human, matches, parseEvent } from "../../src/obs/read.ts"
 import { REPO } from "../fixture.ts"
 
 const diagnostics = (raw: string): string => {
@@ -225,6 +225,6 @@ test.each([
   [2251799813685247.25, "2251799813685247.2"],
   [1e21, "1000000000000000000000.0"],
   [1.2345678901234568e23, "123456789012345685803008.0"]
-])("goFixed1(%p) is fmt's %%.1f", (x, want) => {
-  expect(goFixed1(x)).toBe(want)
+])("fixed1(%p) is fmt's %%.1f", (x, want) => {
+  expect(fixed1(x)).toBe(want)
 })

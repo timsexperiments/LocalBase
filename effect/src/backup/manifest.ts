@@ -5,7 +5,7 @@
  * NotIncluded, RemovedSecret and IssuerLine): its field names, nil lists as null, omitempty, and a
  * decoder that refuses a field it doesn't know.
  */
-import * as J from "../models/gojson.ts"
+import * as J from "../models/json.ts"
 import type { RemovedSecret } from "./secrets.ts"
 
 /** Format is what this version writes and reads. */

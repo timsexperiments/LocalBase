@@ -10,15 +10,16 @@ import * as connect from "../connect/Connect.ts"
 import * as instance from "../instance/instance.ts"
 import { chatCandidates } from "../library/chatCandidates.ts"
 import { open as openLibraryAt } from "../library/library.ts"
-import { goStruct } from "../obs/json.ts"
-import { goQuote, printableASCII } from "../termsafe/termsafe.ts"
+import { struct } from "../obs/json.ts"
+import { quoted, printableASCII } from "../termsafe/termsafe.ts"
 import { type Cmd, withEnv } from "./common.ts"
 import { type Env, storeOf } from "./env.ts"
 import { openLibrary } from "./imports.ts"
 import { parseScopes } from "./keys.ts"
 import { placementLLM } from "./placement.ts"
 import { gatewayDefaultModel } from "./service.ts"
-import { gatewayListen, joinHostPort } from "./shared.ts"
+import { gatewayListen } from "./shared.ts"
+import { joinHostPort } from "../shared/address.ts"
 
 /**
  * What --create-key grants by default: enough for an editor or an agent, and no more. The same one
@@ -115,7 +116,7 @@ const runConnect = (c: Ctx, e: Env) =>
     if (c.args.length === 1) {
       client = c.args[0] ?? ""
       if (!connect.ids().includes(client)) {
-        return yield* inputf(`Unknown client ${goQuote(client)}. Expected one of: ${connect.ids().join(", ")}`)
+        return yield* inputf(`Unknown client ${quoted(client)}. Expected one of: ${connect.ids().join(", ")}`)
       }
     }
     let preset: connect.Preset = "default"
@@ -123,9 +124,7 @@ const runConnect = (c: Ctx, e: Env) =>
       const asked = c.string("preset")
       const known = connect.PRESETS.find((p) => p === asked)
       if (known === undefined) {
-        return yield* inputf(
-          `preset: ${goQuote(asked)} is not a preset. Expected one of: ${connect.PRESETS.join(", ")}`
-        )
+        return yield* inputf(`preset: ${quoted(asked)} is not a preset. Expected one of: ${connect.PRESETS.join(", ")}`)
       }
       preset = known
     }
@@ -159,7 +158,7 @@ const runConnect = (c: Ctx, e: Env) =>
           return yield* inputf("model: no chat model is installed yet. Run: local-base models install <id>")
         }
         return yield* inputf(
-          `model: ${goQuote(model)} is not an installed chat model. Expected one of: ${models.join(", ")}`
+          `model: ${quoted(model)} is not an installed chat model. Expected one of: ${models.join(", ")}`
         )
       }
     }
@@ -216,13 +215,13 @@ const runConnect = (c: Ctx, e: Env) =>
       list = one === undefined ? [] : [one]
     }
     const data: Record<string, unknown> = {
-      baseUrls: bases.map((b) => goStruct(connect.baseJSON(b))),
+      baseUrls: bases.map((b) => struct(connect.baseJSON(b))),
       baseUrl: baseURL,
       model,
       models: models.length === 0 ? null : models,
       gateway: { running },
       clients: list.map((cl) => structClient(cl)),
-      unusable: connect.UNUSABLE.map((l) => goStruct({ name: l.name, why: l.why, docs: l.docs }))
+      unusable: connect.UNUSABLE.map((l) => struct({ name: l.name, why: l.why, docs: l.docs }))
     }
     if (contextTokens > 0) {
       data["context"] = asked
@@ -251,12 +250,12 @@ const runConnect = (c: Ctx, e: Env) =>
 
 const structClient = (cl: connect.Client) => {
   const j = connect.clientJSON(cl)
-  return goStruct({
+  return struct({
     ...j,
     snippets: j.snippets.map((s) =>
-      goStruct({
+      struct({
         ...s,
-        ...("fields" in s && s.fields !== undefined ? { fields: s.fields.map((f) => goStruct(f)) } : {})
+        ...("fields" in s && s.fields !== undefined ? { fields: s.fields.map((f) => struct(f)) } : {})
       })
     )
   })

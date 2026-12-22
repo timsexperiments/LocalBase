@@ -4,8 +4,9 @@
  * A chat run's result so far, accumulated from its chunks (internal/gateway/runs/writer.go's
  * runOutput, add and snapshot).
  */
-import { goStruct } from "../../obs/json.ts"
+import { struct } from "../../obs/json.ts"
 import { RUN_MAX_TOOL_CALLS } from "./runs.ts"
+import { isObject } from "../../shared/guards.ts"
 
 export interface ToolCall {
   [key: string]: unknown
@@ -28,14 +29,12 @@ export const emptyOutput = (): RunOutput => ({
   usage: undefined
 })
 
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v)
-
-const recordOr = (v: unknown): Record<string, unknown> => (isRecord(v) ? v : {})
+const recordOr = (v: unknown): Record<string, unknown> => (isObject(v) ? v : {})
 
 /** add: folds one chat.completion.chunk into the output. */
 export const addChunk = (o: RunOutput, chunk: Record<string, unknown>): void => {
   const usage = chunk["usage"]
-  if (isRecord(usage)) o.usage = usage
+  if (isObject(usage)) o.usage = usage
   const choices = Array.isArray(chunk["choices"]) ? chunk["choices"] : []
   for (const c of choices) {
     const ch = recordOr(c)
@@ -80,13 +79,13 @@ export const snapshot = (o: RunOutput): Record<string, unknown> => {
   if (o.toolCalls.length > 0) out["toolCalls"] = o.toolCalls.map((c) => ({ ...c, function: { ...c.function } }))
   if (o.finishReason !== "") out["finishReason"] = o.finishReason
   if (o.usage !== undefined && Object.keys(o.usage).length > 0) out["usage"] = o.usage
-  return goStruct(out)
+  return struct(out)
 }
 
 /** The output a checkpoint holds, read back; undefined when it isn't one. */
 export const outputFrom = (v: unknown): RunOutput | undefined => {
   if (v === null || v === undefined) return emptyOutput()
-  if (!isRecord(v)) return undefined
+  if (!isObject(v)) return undefined
   const o = emptyOutput()
   const str = (k: string): string | undefined => {
     const x = v[k]
@@ -101,7 +100,7 @@ export const outputFrom = (v: unknown): RunOutput | undefined => {
   o.reasoning = reasoning
   o.finishReason = finishReason
   const usage = v["usage"]
-  if (isRecord(usage)) o.usage = usage
+  if (isObject(usage)) o.usage = usage
   else if (usage !== undefined && usage !== null) return undefined
   const calls = v["toolCalls"]
   if (Array.isArray(calls)) {
@@ -110,7 +109,7 @@ export const outputFrom = (v: unknown): RunOutput | undefined => {
         o.toolCalls.push({ type: "function", function: { name: "", arguments: "" } })
         continue
       }
-      if (!isRecord(c)) return undefined
+      if (!isObject(c)) return undefined
       const fn = recordOr(c["function"])
       o.toolCalls.push({
         ...c,

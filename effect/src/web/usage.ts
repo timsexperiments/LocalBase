@@ -10,6 +10,7 @@ import * as Usage from "../usage/usage.ts"
 import { type Data, type UI, apiError, parseJSON } from "./core.ts"
 import { type Req, type Res, httpError, queryEscape } from "./http.ts"
 import { sprintf } from "./template/values.ts"
+import { isObject } from "../shared/guards.ts"
 
 /** What this is, on every state of the page. */
 export const USAGE_NOTE_LINE =
@@ -112,8 +113,6 @@ const statsOf = (o: Record<string, unknown>): Usage.Stats => {
     queueWaitMsAvg: num(o.queueWaitMsAvg)
   }
 }
-
-const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v)
 
 export const usageData = (u: UI, r: Req, notice: string, failure: string) =>
   Effect.gen(function* () {

@@ -7,16 +7,17 @@
 import { Config, Effect } from "effect"
 import { HttpServerRequest, HttpServerResponse } from "effect/http"
 import { authenticated, can, type Principal } from "../../../auth/auth.ts"
-import { decodeFields, decodeFirst, isObject } from "../../../auth/godecode.ts"
+import { decodeFields, decodeFirst } from "../../../auth/decode.ts"
 import { withOperation } from "../../../lease/lease.ts"
-import { goTrimSpace } from "../../../obs/otlpconfig.ts"
+import { trimWhitespace } from "../../../obs/otlpconfig.ts"
 import { type Config as StoreConfig, cloneConfig } from "../../../store/config.ts"
 import type { Store } from "../../../store/handle.ts"
 import * as ApiError from "../../httpx/errors.ts"
-import { utf8Text } from "../../httpx/gojson.ts"
+import { utf8Text } from "../../httpx/encode.ts"
 import { readBounded } from "../../httpx/json.ts"
 import { strictDecode, validJSON } from "../../httpx/management.ts"
 import { error, fail, goMap, jsonMap } from "../respond.ts"
+import { isObject } from "../../../shared/guards.ts"
 
 type Request = HttpServerRequest.HttpServerRequest
 type Response = HttpServerResponse.HttpServerResponse
@@ -176,7 +177,7 @@ export const hfToken = (o: HFOptions): Effect.Effect<Response, never, Request> =
     const action = typeof fields?.["action"] === "string" ? fields["action"] : ""
     const given = typeof fields?.["token"] === "string" ? fields["token"] : undefined
     const validate = typeof fields?.["validate"] === "boolean" ? fields["validate"] : undefined
-    const token = given === undefined ? "" : goTrimSpace(given)
+    const token = given === undefined ? "" : trimWhitespace(given)
     switch (action) {
       case "save":
         ok = ok && given !== undefined && HF_TOKEN.test(token) && !nullField(text, "validate")

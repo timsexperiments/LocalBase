@@ -38,6 +38,7 @@ import {
   type Storage,
   storageAt
 } from "./files.ts"
+import { isObject } from "../../../shared/guards.ts"
 
 /** The runtimes model management reads and unloads (runtime.Set). */
 export interface Runtimes {
@@ -235,14 +236,12 @@ const opText = (op: Operation): string => {
   return "{" + parts.join(",") + "}"
 }
 
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v)
-
 const num = (v: unknown): number | undefined => (typeof v === "number" ? v : undefined)
 const str = (v: unknown): string => (typeof v === "string" ? v : "")
 
 /** A saved operation, as json.Unmarshal reads mgmtOperation; undefined for null. */
 const savedOperation = (v: unknown): Operation | undefined => {
-  if (!isRecord(v)) return undefined
+  if (!isObject(v)) return undefined
   const e = v["error"]
   return {
     action: str(v["action"]),
@@ -250,7 +249,7 @@ const savedOperation = (v: unknown): Operation | undefined => {
     detail: str(v["detail"]),
     downloadedBytes: num(v["downloadedBytes"]),
     totalBytes: num(v["totalBytes"]),
-    error: isRecord(e) ? { reason: str(e["reason"]) } : undefined
+    error: isObject(e) ? { reason: str(e["reason"]) } : undefined
   }
 }
 
@@ -280,9 +279,9 @@ export class Handler {
             saved = undefined
           }
         }
-        if (isRecord(saved) && saved["version"] === 1) {
+        if (isObject(saved) && saved["version"] === 1) {
           const ops = saved["operations"]
-          for (const [id, v] of Object.entries(isRecord(ops) ? ops : {})) {
+          for (const [id, v] of Object.entries(isObject(ops) ? ops : {})) {
             let op = savedOperation(v)
             if (op === undefined) continue
             if (op.state === "running") {

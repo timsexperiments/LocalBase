@@ -45,7 +45,6 @@ import { probeLlamaServer } from "./capabilities.ts"
 import {
   BackendStartError,
   BusyError,
-  errorText,
   failure,
   ModelNotFoundError,
   NotInstalledError,
@@ -96,6 +95,8 @@ import {
   weights
 } from "./target.ts"
 import { answer, newQueued, type Queued, removeQueued, waitQueued } from "./waitqueue.ts"
+import { errorText } from "../shared/errors.ts"
+import { joinHostPort } from "../shared/address.ts"
 
 export const LARGE_STARTUP_WEIGHTS = 10 * GIB
 /** How often a running model's memory is sampled. */
@@ -287,8 +288,6 @@ export const customDemand = (t: Target, plan: LLMPlan): Demand => {
 }
 
 const NOT_INSTALLED = "not installed" as const
-
-const joinHostPort = (host: string, port: number) => (host.includes(":") ? `[${host}]:${port}` : `${host}:${port}`)
 
 interface TargetAnswer {
   readonly target: Target | undefined

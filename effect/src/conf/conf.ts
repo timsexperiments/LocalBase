@@ -10,7 +10,7 @@ import type { Catalog } from "../catalog/catalog.ts"
 import { loadRoot } from "../catalog/feed.ts"
 import { adoptFormerEntries, missingFormerIds } from "../catalog/former.ts"
 import { isDecision, isEmbedding, type Spec, videoRefusal, windowsVideoPreview } from "../catalog/spec.ts"
-import { goStruct } from "../obs/json.ts"
+import { struct } from "../obs/json.ts"
 import type { OtelConfig } from "../obs/otelresolve.ts"
 import { parseHeaders, sanitizedEndpoint, validateEndpoint } from "../obs/otlpconfig.ts"
 import { fitFor } from "../runtime/fit.ts"
@@ -283,7 +283,7 @@ export const publicConfig = (c: Config, eff?: OtelConfig): Record<string, unknow
   const ids = (k: string) => c.selected[k] ?? null
   const active = (k: string) => c.active[k] ?? ""
   // store.MemoryReserve is a struct: percent, then minimumGb.
-  const reserve = (r: Config["systemReserve"]) => goStruct({ percent: r.percent, minimumGb: r.minimumGb })
+  const reserve = (r: Config["systemReserve"]) => struct({ percent: r.percent, minimumGb: r.minimumGb })
   return {
     activeImageModel: active("image"),
     activeLlmModel: active("llm"),

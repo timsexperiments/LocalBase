@@ -9,8 +9,7 @@
 import { Data, Effect, Result } from "effect"
 import * as fs from "node:fs"
 import { join } from "node:path"
-import { compareBytes } from "../structuredoutput/gojson.ts"
-import { goQuote } from "../termsafe/termsafe.ts"
+import { quoted } from "../termsafe/termsafe.ts"
 import { parse as parseJson } from "../jsjson/jsjson.ts"
 import { marshalSorted } from "../obs/json.ts"
 import {
@@ -34,10 +33,10 @@ import {
   type Unsupported,
   userControlled
 } from "./spec.ts"
+import { isObject } from "../shared/guards.ts"
+import { compareBytes } from "../shared/order.ts"
 
 type JsonObject = { readonly [k: string]: unknown }
-const isObject = (v: unknown): v is JsonObject => typeof v === "object" && v !== null && !Array.isArray(v)
-
 /** A skipped catalog file or feed entry; it never stops startup. */
 export interface Diagnostic {
   /** remote | user */
@@ -298,7 +297,7 @@ const dropFeedEntriesTakingFiles = (models: ReadonlyArray<Spec>, diagnostics: Ar
             tier: "remote",
             path: s.layerPath,
             modelId: s.modelId,
-            message: `Skipped: its file ${goQuote(a.filename)} would replace the one ${o.modelId} uses.`
+            message: `Skipped: its file ${quoted(a.filename)} would replace the one ${o.modelId} uses.`
           })
           continue next
         }
@@ -342,7 +341,7 @@ export const composeLayers = (
       const unknown = unknownKeys(data)
       if (unknown.length > 0) return report(id, `Unknown field(s): ${unknown.join(", ")}.`)
       const earlier = seen.get(id)
-      if (earlier !== undefined) return report(id, `Duplicate entry for ${goQuote(id)}; ${earlier} wins.`)
+      if (earlier !== undefined) return report(id, `Duplicate entry for ${quoted(id)}; ${earlier} wins.`)
       const decoded = decodeStrict(data)
       if (Result.isFailure(decoded)) return report(id, "The entry is invalid: " + decoded.failure.message)
       seen.set(id, path)
@@ -373,7 +372,7 @@ export const composeLayers = (
     }
     const earlier = seen.get(id)
     if (earlier !== undefined) {
-      report(id, `Duplicate entry for ${goQuote(id)}; ${earlier} wins.`)
+      report(id, `Duplicate entry for ${quoted(id)}; ${earlier} wins.`)
       continue
     }
     const base = entries.get(id)
