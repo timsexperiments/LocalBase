@@ -106,12 +106,15 @@ async function main() {
     }
   }
 
-  const patches = ["inline-wav-audio.patch", "require-gpu-pci.patch", "precompiled-metal-library.patch"].map(
-    (name) => ({
-      name,
-      path: join(workspace, "scripts/runtimes/sd-patches", name)
-    })
-  )
+  const patches = [
+    "inline-wav-audio.patch",
+    "require-gpu-pci.patch",
+    "precompiled-metal-library.patch",
+    "require-key.patch"
+  ].map((name) => ({
+    name,
+    path: join(workspace, "scripts/runtimes/sd-patches", name)
+  }))
   await $`git -C ${sourcePath} init --quiet`
   for (const patch of patches) {
     await $`git -C ${sourcePath} apply --check ${patch.path}`
@@ -127,6 +130,11 @@ async function main() {
   const gpuPciTestBinary = join(root, "require-gpu-pci-test")
   await $`c++ -std=c++17 -Wall -Wextra -Werror -I${join(sourcePath, "include")} -I${join(sourcePath, "examples/common")} -I${join(sourcePath, "ggml/include")} ${gpuPciTest} -o ${gpuPciTestBinary}`
   await $`${gpuPciTestBinary}`
+
+  const keyTest = join(workspace, "scripts/runtimes/sd-patches/require-key.test.cpp")
+  const keyTestBinary = join(root, "require-key-test")
+  await $`c++ -std=c++17 -Wall -Wextra -Werror -pthread -I${join(sourcePath, "examples/server")} -isystem ${join(sourcePath, "thirdparty")} ${keyTest} -o ${keyTestBinary}`
+  await $`${keyTestBinary}`
 
   const platformFlags =
     process.platform === "linux"

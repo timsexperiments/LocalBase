@@ -62,6 +62,10 @@ const sourceProvenanceSchema = z
       z.object({
         name: z.literal("precompiled-metal-library.patch"),
         sha256: z.string().regex(/^[a-f0-9]{64}$/)
+      }),
+      z.object({
+        name: z.literal("require-key.patch"),
+        sha256: z.string().regex(/^[a-f0-9]{64}$/)
       })
     ]),
     runtimeRequirements: z
