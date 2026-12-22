@@ -26,22 +26,13 @@ import { sweepBackends } from "../../src/runtime/survivors.ts"
 import type { LoadDetails, Supervisor } from "../../src/runtime/supervisor.ts"
 import type { Gate } from "../../src/runtime/target.ts"
 import { holdSample, KINDS, type RuntimeFixture } from "./lifecycletest.ts"
-import { acquireLater, run, sleep, tempDir, tryAcquire, waitFor, withEnv } from "./llmtest.ts"
+import { acquireLater, run, sleep, tempDir, use, waitFor, withEnv } from "./llmtest.ts"
 import { checkRejected } from "./logs.ts"
 
 const darwin = process.platform === "darwin"
 const critical = failure("critical")
 /** Admits either kind's second model while the first is credited, and refuses it once the first has stopped. */
 const FITS_ONLY_WITH_CREDIT = 11.5 * GIB
-
-const use = async (f: RuntimeFixture, id: string) => (await run(f.runtime.acquire(id))).release()
-
-const failureOf = async (runtime: Supervisor<LoadDetails>, id: string) => {
-  const r = await tryAcquire(runtime, id)
-  if (Result.isFailure(r)) return r.failure
-  r.success.release()
-  return undefined
-}
 
 const starting = (f: RuntimeFixture, id: string) =>
   waitFor("the backend process", () => f.runtime.loading(id) && f.processes.size > 0)
@@ -104,7 +95,7 @@ describe.each(KINDS.map((kind) => [kind.name, kind] as const))("%s runtime", (_,
     const held = await run(f.runtime.acquire(f.first))
     const waiting = acquireLater(f.runtime, f.first)
     await sleep(50)
-    expect(await failureOf(f.runtime, f.first)).toBeInstanceOf(QueueFullError)
+    expect(await use(f.runtime, f.first)).toBeInstanceOf(QueueFullError)
     expect(await waiting.released).toBeInstanceOf(QueueTimeoutError)
     held.release()
   }, 30_000)
@@ -115,7 +106,7 @@ describe.each(KINDS.map((kind) => [kind.name, kind] as const))("%s runtime", (_,
       const first = acquireLater(f.runtime, f.first)
       await starting(f, f.first)
       const began = Date.now()
-      expect(await failureOf(f.runtime, f.first)).toBeInstanceOf(QueueTimeoutError)
+      expect(await use(f.runtime, f.first)).toBeInstanceOf(QueueTimeoutError)
       expect(Date.now() - began).toBeLessThan(1000)
       expect(await first.released).toBeUndefined()
     })
@@ -159,18 +150,18 @@ describe.each(KINDS.map((kind) => [kind.name, kind] as const))("%s runtime", (_,
       } else {
         fs.writeFileSync(failing, "x")
         await withEnv({ FAKE_STARTUP_MS: "300", FAKE_FAIL_FILE: failing }, async () => {
-          expect(isStartupFailed(await failureOf(f.runtime, f.first))).toBe(true)
+          expect(isStartupFailed(await use(f.runtime, f.first))).toBe(true)
         })
       }
       expect([f.processes.size, f.memory.reserved().size]).toEqual([0, 0])
-      await use(f, f.first)
+      await use(f.runtime, f.first)
     },
     30_000
   )
 
   test("what runs after a switch to a model that does not start", async () => {
     const f = await kind.make()
-    await use(f, f.first)
+    await use(f.runtime, f.first)
     const failing = join(tempDir(), "fail")
     fs.writeFileSync(failing, "x")
     // The failing model fails only once: the one it replaced may then start again.
@@ -178,23 +169,23 @@ describe.each(KINDS.map((kind) => [kind.name, kind] as const))("%s runtime", (_,
       if (r.ann["event"] === "backend.start-failed") fs.rmSync(failing, { force: true })
     }
     await withEnv({ FAKE_FAIL_FILE: failing }, async () => {
-      expect(isStartupFailed(await failureOf(f.runtime, f.second))).toBe(true)
+      expect(isStartupFailed(await use(f.runtime, f.second))).toBe(true)
     })
     expect(f.runningModel()).toBe(kind.afterFailedSwitch === "first" ? f.first : undefined)
   }, 30_000)
 
   test("every stop is logged once with its reason, and the next request starts the model again", async () => {
     const f = await kind.make()
-    await use(f, f.first)
-    await use(f, f.second)
+    await use(f.runtime, f.first)
+    await use(f.runtime, f.second)
     const pid = f.runtime.runningPid()
     process.kill(pid, "SIGKILL")
     await waitFor("the crash", () => f.stopsOf(f.second).length > 0)
     expect(f.runningModel()).toBeUndefined()
-    await use(f, f.second)
+    await use(f.runtime, f.second)
     expect(f.runtime.runningPid()).not.toBe(pid)
     await f.run(f.runtime.emergencyStop(critical))
-    await use(f, f.first)
+    await use(f.runtime, f.first)
     await f.run(f.runtime.close())
     const stops = f.logs.events("runtime.stopped", "runtime.evicted").map((e) => {
       expect(e.ann["runtime"]).toBe(kind.id)
@@ -211,31 +202,36 @@ describe.each(KINDS.map((kind) => [kind.name, kind] as const))("%s runtime", (_,
     expect(f.processes.size).toBe(0)
   }, 60_000)
 
-  test("a switch that cannot fit keeps the current model", async () => {
-    const f = await kind.make()
-    await use(f, f.first)
-    f.host.avail = 2 * GIB
-    expect(await failureOf(f.runtime, f.second)).toBeInstanceOf(AdmissionError)
-    expect(f.runningModel()).toBe(f.first)
-    const [rejected, ...others] = f.logs.events("runtime.memory-admission-rejected")
-    expect(others).toEqual([])
-    expect([rejected!.ann["component"], rejected!.ann["runtime"]]).toEqual([kind.component, kind.id])
-    checkRejected(rejected!, String(rejected!.attrs["reason"]), {
-      stage: "switch-preflight",
-      from_model: f.first,
-      to_model: f.second
-    })
-  }, 30_000)
+  test.each(["start", "switch"])(
+    "a %s that cannot fit is refused and logged, and keeps what runs",
+    async (what) => {
+      const f = await kind.make()
+      if (what === "switch") await use(f.runtime, f.first)
+      f.host.avail = 2 * GIB
+      expect(await use(f.runtime, what === "switch" ? f.second : f.first)).toBeInstanceOf(AdmissionError)
+      expect(f.runningModel()).toBe(what === "switch" ? f.first : undefined)
+      const [rejected, ...others] = f.logs.events("runtime.memory-admission-rejected")
+      expect(others).toEqual([])
+      expect([rejected!.ann["component"], rejected!.ann["runtime"]]).toEqual([kind.component, kind.id])
+      const context = { stage: "switch-preflight", from_model: f.first, to_model: f.second }
+      checkRejected(rejected!, String(rejected!.attrs["reason"]), what === "switch" ? context : {})
+    },
+    30_000
+  )
 
-  test("a switch whose memory never comes free is undone", async () => {
+  test("a switch whose memory never comes free is undone, and closing ends the reload", async () => {
     const f = await kind.make({ hooks: { settleMs: 300, settleStepMs: 20 } })
-    await use(f, f.first)
+    await use(f.runtime, f.first)
     f.host.avail = FITS_ONLY_WITH_CREDIT
-    expect(await failureOf(f.runtime, f.second)).toBeInstanceOf(AdmissionError)
+    expect(await use(f.runtime, f.second)).toBeInstanceOf(AdmissionError)
     const [rejected, undone] = f.logs.events("runtime.memory-admission-rejected", "model.switch-rolled-back")
     checkRejected(rejected!, "memory-pressure", { stage: "post-stop", from_model: f.first, to_model: f.second })
     expect(undone!.ann["component"]).toBe(kind.component)
     expect(undone!.attrs).toEqual({ from_model: f.first, to_model: f.second, reload: true })
+    await f.run(f.runtime.close())
+    f.logs.clear()
+    await sleep(700)
+    expect(f.logs.records).toEqual([])
   }, 30_000)
 
   // A starting model has not shown up in the host's free memory yet, so its demand must still count.
@@ -255,14 +251,14 @@ describe.each(KINDS.map((kind) => [kind.name, kind] as const))("%s runtime", (_,
 
   test("an occupied port refuses the load", async () => {
     const f = await kind.make()
-    await use(f, f.first)
+    await use(f.runtime, f.first)
     const port = Number(new URL(f.runtime.resident()!.baseUrl).port)
     await f.run(f.runtime.emergencyStop(critical))
     f.logs.clear()
     const other = http.createServer((_req, res) => res.end(`{"status":"ok"}`))
     await new Promise<void>((listening) => other.listen(port, "127.0.0.1", listening))
     try {
-      expect((await failureOf(f.runtime, f.first))?.message).toContain(String(port))
+      expect((await use(f.runtime, f.first))?.message).toContain(String(port))
       expect(f.logs.events("runtime.ready")).toEqual([])
       expect(f.runningModel()).toBeUndefined()
     } finally {
@@ -275,8 +271,8 @@ describe.each(KINDS.map((kind) => [kind.name, kind] as const))("%s runtime", (_,
       await waitFor("the backend to end", () => f.processes.size === 0 && f.memory.reserved().size === 0, 3000)
       expect(f.runningModel()).toBeUndefined()
       expect(f.runtime.snapshot().state).not.toBe("failed")
-      if (how === "emergencyStop") await use(f, f.first)
-      else expect(await failureOf(f.runtime, f.first)).toBeInstanceOf(UnavailableError)
+      if (how === "emergencyStop") await use(f.runtime, f.first)
+      else expect(await use(f.runtime, f.first)).toBeInstanceOf(UnavailableError)
     }
 
     test("ends the gate's work", async () => {
@@ -309,7 +305,7 @@ describe.each(KINDS.map((kind) => [kind.name, kind] as const))("%s runtime", (_,
       f.logs.onRecord = (r) => {
         if (r.ann["event"] === "runtime.ready") ended ??= f.run(end(f.runtime))
       }
-      expect(await failureOf(f.runtime, f.first)).toEqual(answer)
+      expect(await use(f.runtime, f.first)).toEqual(answer)
       await ended
       await waitFor("the stop", () => f.stopsOf(f.first).length > 0)
       expect(f.stopsOf(f.first)).toEqual([how === "close" ? "shutdown" : "memory"])
@@ -318,7 +314,7 @@ describe.each(KINDS.map((kind) => [kind.name, kind] as const))("%s runtime", (_,
 
     test("does not wait out memory settling", async () => {
       const f = await kind.make({ hooks: { settleMs: 20_000, settleStepMs: 20 } })
-      await use(f, f.first)
+      await use(f.runtime, f.first)
       f.host.avail = FITS_ONLY_WITH_CREDIT
       const request = acquireLater(f.runtime, f.second)
       await waitFor("the first model to stop", () => f.stopsOf(f.first).length > 0)
@@ -331,7 +327,7 @@ describe.each(KINDS.map((kind) => [kind.name, kind] as const))("%s runtime", (_,
 
   test("a switch and an emergency stop end the same backend once", async () => {
     const f = await kind.make()
-    await use(f, f.first)
+    await use(f.runtime, f.first)
     const sample = heldStep()
     f.host.gate = sample.wait
     const switching = acquireLater(f.runtime, f.second)
@@ -397,12 +393,12 @@ describe.each(KINDS.map((kind) => [kind.name, kind] as const))("%s runtime", (_,
     await waitFor("the queue", () => f.runtime.activity().queued === 1)
     const unloading = unload(5000)
     expect(await queued.released).toBeInstanceOf(UnloadingError)
-    expect(await failureOf(f.runtime, f.first)).toBeInstanceOf(UnloadingError)
+    expect(await use(f.runtime, f.first)).toBeInstanceOf(UnloadingError)
     held.release()
     expect(Result.getOrThrow(await unloading)).toBeGreaterThan(0)
     expect(f.stopsOf(f.first)).toEqual(["unload"])
     expect(await unload(0)).toEqual(Result.fail(new NotLoadedError()))
-    await use(f, f.first)
+    await use(f.runtime, f.first)
   }, 30_000)
 
   test.each([
@@ -419,10 +415,10 @@ describe.each(KINDS.map((kind) => [kind.name, kind] as const))("%s runtime", (_,
     "an %s abandoned while the backend stops leaves the runtime usable",
     async (_how, stop) => {
       const f = await kind.make({ queueTimeoutMs: 2000 })
-      await use(f, f.first)
+      await use(f.runtime, f.first)
       const stopping = Effect.runFork(stop(f))
       await run(Fiber.interrupt(stopping))
-      await use(f, f.first)
+      await use(f.runtime, f.first)
       expect(f.runningModel()).toBe(f.first)
     },
     30_000
@@ -432,14 +428,14 @@ describe.each(KINDS.map((kind) => [kind.name, kind] as const))("%s runtime", (_,
     let dies = true
     const gate: Gate = () => (dies ? Effect.die(new Error("the gate broke")) : Effect.fail(new ModelNotFoundError()))
     const f = await kind.make({ gate, queueTimeoutMs: 2000 })
-    expect(await failureOf(f.runtime, f.first)).toMatchObject({ message: "the gate broke" })
+    expect(await use(f.runtime, f.first)).toMatchObject({ message: "the gate broke" })
     dies = false
-    expect(await failureOf(f.runtime, f.first)).toBeInstanceOf(ModelNotFoundError)
+    expect(await use(f.runtime, f.first)).toBeInstanceOf(ModelNotFoundError)
   }, 30_000)
 
   test("a later gateway can find and stop the backend", async () => {
     const f = await kind.make()
-    await use(f, f.first)
+    await use(f.runtime, f.first)
     expect(await f.run(sweepBackends(f.root))).toBe(1)
     await waitFor("the backend to end", () => f.processes.size === 0)
   }, 30_000)

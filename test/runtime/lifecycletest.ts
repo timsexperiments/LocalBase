@@ -11,7 +11,7 @@ import type { LoadDetails, RuntimeDeps, Supervisor } from "../../src/runtime/sup
 import type { Store } from "../../src/store/store.ts"
 import { capture } from "./logs.ts"
 import { controller, MODEL_A, MODEL_B, newTestLLM, run, services, StepHost } from "./llmtest.ts"
-import { newLoggedService } from "./servicetest.ts"
+import { newTestService } from "./servicetest.ts"
 
 export interface RuntimeFixture {
   readonly runtime: Supervisor<LoadDetails>
@@ -106,7 +106,7 @@ export const KINDS: ReadonlyArray<Kind> = [
     make: async (options = {}, extra = Layer.empty) => {
       const parts = instrument(extra)
       const host = new StepHost(50)
-      const { s, store, dir } = await newLoggedService(host, options, parts.layer)
+      const { s, store, dir } = await newTestService(controller(host), options, parts.layer)
       return fixtureOf(s, { ...parts, host, memory: s.d.memory, store, root: dir, first: "a", second: "b" })
     },
     makeSampled: async (hooks) => {
@@ -118,7 +118,7 @@ export const KINDS: ReadonlyArray<Kind> = [
 
 /** Starts the media fixture serving "a" under a catalog speech model's id, so its memory is sampled. */
 export const startSampledService = async (hooks: Hooks, logs?: ReturnType<typeof capture>) => {
-  const f = await newLoggedService(new StepHost(50), { hooks }, logs?.layer)
+  const f = await newTestService(undefined, { hooks }, logs?.layer)
   const spec = f.s.d.catalog.all().find((c) => c.kind === "stt" && (primary(c)?.sha256 ?? "") !== "")
   if (spec === undefined) throw new Error("no catalog speech model with a checksum")
   const gate = f.s.d.gate!

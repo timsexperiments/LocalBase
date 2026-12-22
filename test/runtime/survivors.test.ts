@@ -1,11 +1,10 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// The backend records, the sweep and the guard.
-import { afterAll, afterEach, expect, test } from "bun:test"
-import { Deferred, Effect, Logger, References } from "effect"
+// The records of running backends, the sweep that stops a dead gateway's, and the guard beside each.
+import { expect, test } from "bun:test"
+import { Deferred, Effect } from "effect"
 import { spawn } from "node:child_process"
 import * as fs from "node:fs"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
   type BackendRecord,
@@ -15,251 +14,152 @@ import {
   pidExists,
   processIdentity,
   recordBackend,
-  startGuard,
   ssListenerPIDs,
-  sweepBackends,
-  sweepOne
+  startGuard,
+  sweepBackends
 } from "../../src/runtime/survivors.ts"
+import { sleep, waitFor } from "../effects.ts"
+import { afterTest, tempDir } from "../tempDirs.ts"
+import { capture } from "./logs.ts"
 
-const dirs: Array<string> = []
-const tempDir = () => {
-  const d = fs.mkdtempSync(join(tmpdir(), "lb-survivors-"))
-  dirs.push(d)
-  return d
-}
-afterAll(() => dirs.forEach((d) => fs.rmSync(d, { recursive: true, force: true })))
+const alive = (pid: number) => processIdentity(pid) !== undefined
+const gone = (pid: number, ms = 3000) => waitFor(`process ${pid} to end`, () => !alive(pid), ms)
 
-const groups: Array<number> = []
-afterEach(() => {
-  for (const g of groups.splice(0)) {
-    try {
-      process.kill(-g, "SIGKILL")
-    } catch {
-      // gone
-    }
+const killGroup = (pid: number) => {
+  try {
+    process.kill(-pid, "SIGKILL")
+  } catch {
+    // It has ended.
   }
-})
-
-const pidAlive = (pid: number) => processIdentity(pid) !== undefined
+}
 
 /** A group leader on its own, as a dead gateway's backend looks to its successor. */
-const orphanLike = (script: string): number => {
+const orphan = async (script = "exec sleep 60") => {
   const child = spawn("/bin/sh", ["-c", script], { detached: true, stdio: "ignore" })
   child.unref()
-  const pid = child.pid ?? 0
-  groups.push(pid)
+  const pid = child.pid!
+  afterTest(() => killGroup(pid))
+  await sleep(50) // past the exec
   return pid
 }
 
-const writeRecord = (root: string, rec: Omit<BackendRecord, "root">): string => {
-  const dir = backendRecordsDir(root)
-  fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
-  const id = identifyRoot(root)
-  if (id === undefined) throw new Error("no root identity")
-  const path = join(dir, `llm-${rec.pid}.json`)
-  fs.writeFileSync(path, JSON.stringify({ ...rec, root: id }), { mode: 0o600 })
-  return path
+const recordPath = (root: string, pid: number) => join(backendRecordsDir(root), `llm-${pid}.json`)
+
+const writeRecord = (root: string, pid: number, startTime: string, exe: string) => {
+  fs.mkdirSync(backendRecordsDir(root), { recursive: true, mode: 0o700 })
+  const record: BackendRecord = { runtime: "llm", pid, startTime, exe, port: 0, root: identifyRoot(root)! }
+  fs.writeFileSync(recordPath(root, pid), JSON.stringify(record), { mode: 0o600 })
 }
 
-const waitGone = async (pid: number, ms: number) => {
-  for (const deadline = Date.now() + ms; Date.now() < deadline; await Bun.sleep(20)) {
-    if (!pidAlive(pid)) return true
-  }
-  return false
-}
+const sweep = (root: string, logs = capture()) =>
+  Effect.runPromise(sweepBackends(root).pipe(Effect.provide(logs.layer)))
 
-const sweep = (root: string, logs: Array<string> = []) => {
-  const lines: Array<string> = []
-  return Effect.runPromise(
-    sweepBackends(root).pipe(
-      Effect.provide(
-        Logger.layer([
-          Logger.make((o) => {
-            lines.push(`${String(o.message)} ${JSON.stringify(o.fiber.getRef(References.CurrentLogAnnotations))}`)
-          })
-        ])
-      ),
-      Effect.ensuring(Effect.sync(() => logs.push(...lines)))
-    )
-  )
-}
-
-test("sweep stops a recorded survivor", async () => {
+test("a sweep stops the backend its record names, and drops the record", async () => {
   const root = tempDir()
-  const pid = orphanLike("exec sleep 60")
-  await Bun.sleep(50) // past the exec, so the identity is sleep's
-  const id = processIdentity(pid)
-  expect(id).toBeDefined()
-  const path = writeRecord(root, { runtime: "llm", pid, startTime: id!.start, exe: id!.exe, port: 0 })
-  expect(await sweep(root)).toBe(1)
-  expect(await waitGone(pid, 2000)).toBe(true)
-  expect(fs.existsSync(path)).toBe(false)
-})
-
-test("sweep spares a reused pid", async () => {
-  const pid = orphanLike("exec sleep 60")
-  await Bun.sleep(50)
+  const pid = await orphan()
   const id = processIdentity(pid)!
-  for (const rec of [
-    { pid, startTime: "Thu Jan  1 00:00:00 1970", exe: id.exe },
-    { pid, startTime: id.start, exe: "/somewhere/else" }
-  ]) {
-    const root = tempDir()
-    const path = writeRecord(root, { runtime: "llm", port: 0, ...rec })
-    expect(await sweep(root)).toBe(0)
-    expect(pidAlive(pid)).toBe(true)
-    expect(fs.existsSync(path)).toBe(false)
-  }
+  writeRecord(root, pid, id.start, id.exe)
+  expect(await sweep(root)).toBe(1)
+  await gone(pid)
+  expect(fs.existsSync(recordPath(root, pid))).toBe(false)
 })
 
-test("sweep stops group whose leader is gone", async () => {
+test.each([
+  ["start time", (id: { exe: string }) => ["Thu Jan  1 00:00:00 1970", id.exe]],
+  ["program", (id: { start: string }) => [id.start, "/somewhere/else"]]
+])("a sweep spares a reused pid: another %s", async (_, recorded) => {
+  const root = tempDir()
+  const pid = await orphan()
+  const [start, exe] = recorded(processIdentity(pid)!)
+  writeRecord(root, pid, start!, exe!)
+  expect(await sweep(root)).toBe(0)
+  await sleep(300)
+  expect(alive(pid)).toBe(true)
+  expect(fs.existsSync(recordPath(root, pid))).toBe(false)
+})
+
+test("a sweep stops a group whose leader is gone, even one that ignores TERM", async () => {
   const root = tempDir()
   const out = join(tempDir(), "child")
-  // The member ignores TERM, so only the group's KILL can end it.
-  const leader = orphanLike(`sh -c "trap '' TERM; exec sleep 60" & echo $! > ${out}; exit 0`)
-  let child = 0
-  for (const deadline = Date.now() + 3000; child === 0 && Date.now() < deadline; await Bun.sleep(10)) {
-    child = Number.parseInt(fs.existsSync(out) ? fs.readFileSync(out, "utf8").trim() : "0", 10) || 0
-  }
-  expect(await waitGone(leader, 3000)).toBe(true)
-  expect(child).toBeGreaterThan(0)
-  await Bun.sleep(50) // the member is past its trap
-  writeRecord(root, { runtime: "llm", pid: leader, startTime: "any", exe: "any", port: 0 })
+  const leader = await orphan(`sh -c "trap '' TERM; exec sleep 60" & echo $! > ${out}; exit 0`)
+  await waitFor("the member's pid", () => fs.existsSync(out) && Number(fs.readFileSync(out, "utf8")) > 0)
+  const member = Number(fs.readFileSync(out, "utf8"))
+  await gone(leader)
+  writeRecord(root, leader, "any", "any")
   expect(await sweep(root)).toBe(1)
-  expect(await waitGone(child, 2000)).toBe(true)
+  await gone(member)
 })
 
-test("sweep ignores what is already gone", async () => {
+test("a sweep ignores what has ended, and pid 1", async () => {
   const root = tempDir()
-  const pid = orphanLike("exit 0")
-  expect(await waitGone(pid, 3000)).toBe(true)
-  await Bun.sleep(50)
-  writeRecord(root, { runtime: "llm", pid, startTime: "x", exe: "y", port: 0 })
-  writeRecord(root, { runtime: "llm", pid: 1, startTime: "x", exe: "y", port: 0 })
+  const pid = await orphan("exit 0")
+  await gone(pid)
+  for (const p of [pid, 1]) writeRecord(root, p, "x", "y")
   expect(await sweep(root)).toBe(0)
-  if (process.getuid?.() !== 0) {
-    expect(
-      await Effect.runPromise(
-        sweepOne({ root: { path: "", dev: 0, inode: 0 }, runtime: "", pid: 1, startTime: "x", exe: "y", port: 0 })
-      )
-    ).toBe(false)
-  }
 })
 
-test("backend dies with its gateway", async () => {
-  // A successor's backend is another group: nothing here may touch it.
-  const successor = orphanLike("exec sleep 60")
-  const helper = Bun.spawn([process.execPath, join(import.meta.dir, "guardHelper.ts")], { stdout: "pipe" })
-  let pid = 0
-  try {
-    const reader = helper.stdout.getReader()
-    let text = ""
-    while (pid === 0) {
-      const { value, done } = await reader.read()
-      if (done) break
-      text += new TextDecoder().decode(value)
-      const m = /pid=(\d+)/.exec(text)
-      if (m !== null) pid = Number(m[1])
-    }
-    expect(pid).toBeGreaterThan(0)
-    groups.push(pid)
-    expect(pidAlive(pid)).toBe(true)
-    helper.kill("SIGKILL")
-    expect(await waitGone(pid, 3000)).toBe(true)
-    for (const deadline = Date.now() + 7000; groupAlive(pid) && Date.now() < deadline;) await Bun.sleep(50)
-    expect(groupAlive(pid)).toBe(false)
-    expect(pidAlive(successor)).toBe(true)
-  } finally {
-    helper.kill("SIGKILL")
-  }
-}, 15_000)
-
-test("a guard ends with its backend and a backend survives its guard being killed", async () => {
-  const pid = orphanLike("exec sleep 30")
-  const guard = await Effect.runPromise(startGuard(pid))
-  expect(guard).toBeDefined()
-  expect(pidAlive(guard!.pid)).toBe(true)
-  guard!.end()
-  for (const deadline = Date.now() + 2000; pidExists(guard!.pid) && Date.now() < deadline;) await Bun.sleep(20)
-  expect(pidExists(guard!.pid)).toBe(false)
-  await Bun.sleep(100)
-  // A guard killed outright changes nothing for its backend.
-  expect(pidAlive(pid)).toBe(true)
+test.each([
+  ["copied", (root: string, other: string) => fs.cpSync(root, other, { recursive: true })],
+  ["renamed", (root: string, other: string) => fs.renameSync(root, other)]
+])("a sweep leaves the records of a root that was %s alone", async (_, relocate) => {
+  const parent = tempDir()
+  const [root, other] = [join(parent, "root"), join(parent, "other")]
+  fs.mkdirSync(root)
+  const pid = await orphan()
+  await Effect.runPromise(recordBackend(root, "llm", 1234, pid, Effect.never))
+  relocate(root, other)
+  const logs = capture()
+  expect(await sweep(other, logs)).toBe(0)
+  expect(JSON.stringify(logs.events("runtime.record-ignored"))).toContain(`llm-${pid}.json`)
+  await sleep(300)
+  expect(alive(pid)).toBe(true)
+  expect(fs.existsSync(recordPath(other, pid))).toBe(true)
 })
 
-test("a sweep never signals a successor's backend", async () => {
-  const root = tempDir()
-  const pid = orphanLike("exec sleep 30")
-  await Bun.sleep(50)
-  writeRecord(root, { runtime: "llm", pid, startTime: "an earlier start", exe: "/bin/sleep", port: 0 })
-  expect(await sweep(root)).toBe(0)
-  await Bun.sleep(300)
-  expect(pidAlive(pid)).toBe(true)
-})
-
-test("backend record follows the process", async () => {
-  const root = tempDir()
-  const pid = orphanLike("exec sleep 30")
-  await Bun.sleep(50)
-  const done = Deferred.makeUnsafe<void>()
-  await Effect.runPromise(recordBackend(root, "llm", 1234, pid, Deferred.await(done)))
-  const path = join(backendRecordsDir(root), `llm-${pid}.json`)
-  const rec = JSON.parse(fs.readFileSync(path, "utf8")) as BackendRecord
-  expect(rec.pid).toBe(pid)
-  expect(rec.port).toBe(1234)
-  expect(rec.root).toEqual(identifyRoot(root)!)
-  expect(fs.statSync(path).mode & 0o777).toBe(0o600)
-  Deferred.doneUnsafe(done, Effect.void)
-  for (const deadline = Date.now() + 2000; fs.existsSync(path) && Date.now() < deadline;) await Bun.sleep(10)
-  expect(fs.existsSync(path)).toBe(false)
-})
-
-test("sweep ignores a record from another root", async () => {
-  const source = tempDir()
-  const copied = tempDir()
-  const pid = orphanLike("exec sleep 30")
-  await Bun.sleep(50)
-  await Effect.runPromise(recordBackend(source, "llm", 1234, pid, Effect.never))
-  const name = `llm-${pid}.json`
-  fs.mkdirSync(backendRecordsDir(copied), { recursive: true })
-  fs.copyFileSync(join(backendRecordsDir(source), name), join(backendRecordsDir(copied), name))
-  const logs: Array<string> = []
-  expect(await sweep(copied, logs)).toBe(0)
-  expect(logs.some((l) => l.includes("runtime.record-ignored") && l.includes(name))).toBe(true)
-  await Bun.sleep(300)
-  expect(pidAlive(pid)).toBe(true)
-  expect(fs.existsSync(join(backendRecordsDir(copied), name))).toBe(true)
-  expect(fs.existsSync(join(backendRecordsDir(source), name))).toBe(true)
-  expect(await sweep(source)).toBe(1)
-})
-
-test("root identity differs for a copy at the same path", () => {
+test("a new root at an old one's path is another root", () => {
   const root = join(tempDir(), "root")
   fs.mkdirSync(root)
   const before = identifyRoot(root)!
-  fs.renameSync(root, root + ".moved")
+  fs.renameSync(root, `${root}.moved`)
   fs.mkdirSync(root)
   const after = identifyRoot(root)!
   expect(after).not.toEqual(before)
   expect(after.path).toBe(before.path)
 })
 
-test("sweep leaves a renamed roots records alone", async () => {
-  const root = join(tempDir(), "root")
-  fs.mkdirSync(root)
-  const pid = orphanLike("exec sleep 30")
-  await Bun.sleep(50)
-  await Effect.runPromise(recordBackend(root, "llm", 1234, pid, Effect.never))
-  const renamed = root + ".renamed"
-  fs.renameSync(root, renamed)
-  const name = `llm-${pid}.json`
-  const logs: Array<string> = []
-  expect(await sweep(renamed, logs)).toBe(0)
-  expect(logs.filter((l) => l.includes("runtime.record-ignored")).length).toBe(1)
-  expect(logs.some((l) => l.includes(name))).toBe(true)
-  await Bun.sleep(300)
-  expect(pidAlive(pid)).toBe(true)
-  expect(fs.existsSync(join(backendRecordsDir(renamed), name))).toBe(true)
+test("a backend's record is private and lasts as long as its process", async () => {
+  const root = tempDir()
+  const pid = await orphan()
+  const done = Deferred.makeUnsafe<void>()
+  await Effect.runPromise(recordBackend(root, "llm", 1234, pid, Deferred.await(done)))
+  const path = recordPath(root, pid)
+  expect(JSON.parse(fs.readFileSync(path, "utf8"))).toMatchObject({ pid, port: 1234, root: identifyRoot(root)! })
+  expect(fs.statSync(path).mode & 0o777).toBe(0o600)
+  Deferred.doneUnsafe(done, Effect.void)
+  await waitFor("the record to go", () => !fs.existsSync(path), 2000)
+})
+
+test("a backend dies with its gateway, and another gateway's does not", async () => {
+  const another = await orphan()
+  const gateway = Bun.spawn([process.execPath, join(import.meta.dir, "guardHelper.ts")], { stdout: "pipe" })
+  afterTest(() => gateway.kill("SIGKILL"))
+  const { value } = await gateway.stdout.getReader().read()
+  const pid = Number(/pid=(\d+)/.exec(new TextDecoder().decode(value))![1])
+  afterTest(() => killGroup(pid))
+  expect(alive(pid)).toBe(true)
+  gateway.kill("SIGKILL")
+  await waitFor("the whole group to end", () => !groupAlive(pid))
+  expect(alive(another)).toBe(true)
+}, 15_000)
+
+test("a guard ends with its backend, and its own end changes nothing for the backend", async () => {
+  const pid = await orphan()
+  const guard = (await Effect.runPromise(startGuard(pid)))!
+  expect(alive(guard.pid)).toBe(true)
+  guard.end()
+  await waitFor("the guard to end", () => !pidExists(guard.pid), 2000)
+  await sleep(100)
+  expect(alive(pid)).toBe(true)
 })
 
 test("ss reports listening processes once, ignoring sockets without owner details", () => {

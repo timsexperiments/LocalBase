@@ -1,0 +1,76 @@
+// SPDX-FileCopyrightText: TimsExperiments
+// SPDX-License-Identifier: AGPL-3.0-or-later
+/** Running effects in tests, and what they run against: the environment, a local server, a store. */
+import { BunServices } from "@effect/platform-bun"
+import { Effect, Layer, Logger, Result } from "effect"
+import { createHash } from "node:crypto"
+import { join } from "node:path"
+import * as Store from "../src/store/store.ts"
+import { afterTest, tempDir } from "./tempDirs.ts"
+
+/** Bun's services, and no log output unless the effect captures it. */
+export const services = Layer.merge(BunServices.layer, Logger.layer([]))
+type Services = Layer.Success<typeof services>
+
+export const run = <A, E>(effect: Effect.Effect<A, E, Services>): Promise<A> =>
+  Effect.runPromise(effect.pipe(Effect.provide(services)))
+
+/** The effect's failure, or undefined when it succeeds. */
+export const failureOf = async <A, E>(effect: Effect.Effect<A, E, Services>): Promise<E | undefined> => {
+  const result = await run(Effect.result(effect))
+  return Result.isFailure(result) ? result.failure : undefined
+}
+
+export const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms))
+
+export const waitFor = async (what: string, met: () => boolean | Promise<boolean>, ms = 10_000) => {
+  for (const deadline = Date.now() + ms; !(await met()); await sleep(5)) {
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`)
+  }
+}
+
+export type Env = Readonly<Record<string, string | undefined>>
+
+const assignEnv = (env: Env) => {
+  for (const [name, value] of Object.entries(env)) {
+    if (value === undefined) delete process.env[name]
+    else process.env[name] = value
+  }
+}
+
+const envNow = (names: ReadonlyArray<string>): Env => Object.fromEntries(names.map((name) => [name, process.env[name]]))
+
+/** Sets environment variables (undefined unsets) until the test ends. */
+export const setEnv = (env: Env) => {
+  const before = envNow(Object.keys(env))
+  assignEnv(env)
+  afterTest(() => assignEnv(before))
+}
+
+/** Sets environment variables for the duration of fn. */
+export const withEnv = async <A>(env: Env, fn: () => Promise<A>): Promise<A> => {
+  const before = envNow(Object.keys(env))
+  assignEnv(env)
+  try {
+    return await fn()
+  } finally {
+    assignEnv(before)
+  }
+}
+
+/** A loopback server that stops when the test ends. Requests to it never go through a proxy. */
+export const serveLocal = (fetch: (request: Request) => Response | Promise<Response>) => {
+  setEnv({ NO_PROXY: "127.0.0.1,localhost" })
+  const server = Bun.serve({ port: 0, hostname: "127.0.0.1", idleTimeout: 0, fetch })
+  afterTest(() => server.stop(true))
+  return { port: server.port!, url: `http://127.0.0.1:${server.port}` }
+}
+
+/** A new database that closes when the test ends. */
+export const openStore = async (dir = tempDir()) => {
+  const store = await Effect.runPromise(Store.open(join(dir, "local-base.db")))
+  afterTest(() => Effect.runPromise(Effect.ignore(store.close)))
+  return store
+}
+
+export const sha256 = (bytes: Uint8Array | string) => createHash("sha256").update(bytes).digest("hex")

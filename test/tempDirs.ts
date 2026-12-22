@@ -1,14 +1,15 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** Temporary directories, all removed when the test run ends (this file is preloaded by bunfig.toml). */
-import { afterAll } from "bun:test"
+/** What tests leave behind, removed for them: this file is preloaded by bunfig.toml. */
+import { afterAll, afterEach } from "bun:test"
 import { mkdtempSync, realpathSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 const made: Array<string> = []
+const undos: Array<() => unknown> = []
 
-/** A new canonical directory under the system's temporary one. */
+/** A new canonical directory under the system's temporary one, removed when the test run ends. */
 export const tempDir = (prefix = "lb-test-"): string => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), prefix)))
   made.push(dir)
@@ -16,6 +17,13 @@ export const tempDir = (prefix = "lb-test-"): string => {
 }
 
 export const removeDir = (dir: string) => rmSync(dir, { recursive: true, force: true })
+
+/** Undoes something when the current test ends, the last added first. */
+export const afterTest = (undo: () => unknown) => void undos.push(undo)
+
+afterEach(async () => {
+  for (const undo of undos.splice(0).reverse()) await undo()
+})
 
 afterAll(() => {
   for (const dir of made.splice(0)) removeDir(dir)
