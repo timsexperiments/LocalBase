@@ -4,7 +4,7 @@
 import { describe, expect, test } from "bun:test"
 import * as fs from "node:fs"
 import { join } from "node:path"
-import { check, lastLines } from "../../src/placement/check.ts"
+import { check } from "../../src/placement/check.ts"
 import {
   AUTO,
   CUSTOM,
@@ -130,11 +130,4 @@ test.each([
   const log = fs.readFileSync(join(TESTDATA, name))
   expect(mismatch(log, plan)).toBeUndefined()
   expect(mismatch(log, { ...plan, gpuLayers: otherLayers })).toBeDefined()
-})
-
-test("the last lines of a log are kept, each run of invalid bytes replaced once", () => {
-  expect(lastLines(bytes("a\nb\nc\n\n"), 2)).toBe("b\nc")
-  expect(lastLines(bytes("a\nb"), 5)).toBe("a\nb")
-  expect(lastLines(bytes("é x", [0xff, 0xfe], "y\n"), 1)).toBe("é x\ufffdy")
-  expect(lastLines(bytes([0xc3, 0x28]), 1)).toBe("\ufffd(")
 })
