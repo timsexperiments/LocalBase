@@ -63,11 +63,11 @@ want="${LOCALBASE_EXPECT_VERSION:-$version}"
 
 if [ "${LOCALBASE_VARIANT:-go}" = effect ]; then
   build="$("$bin" --json --version)"
-  printf '%s\n' "$build" | grep -q '"goVersion":"bun' || fail "Effect installer did not select the Bun build"
+  printf '%s\n' "$build" | grep -q '"runtime":"bun' || fail "Effect installer did not select the Bun build"
   if [ -n "${LOCALBASE_EXPECT_COMMIT:-}" ]; then
     printf '%s\n' "$build" | grep -Fq "\"commit\":\"$LOCALBASE_EXPECT_COMMIT\"" || fail "wrong Effect commit"
   fi
-elif "$bin" --json --version | grep -q '"goVersion":"bun'; then
+elif "$bin" --json --version | grep -q '"runtime":"bun'; then
   fail "Go installer selected the Effect build"
 fi
 if LOCALBASE_VARIANT=invalid installer "$dist" > "$work/out.log" 2>&1; then fail "unknown build was accepted"; fi

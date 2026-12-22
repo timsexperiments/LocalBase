@@ -11,6 +11,7 @@ on:
       - "effect/scripts/**"
       - "effect/package.json"
       - "effect/bun.lock"
+      - "effect/assets/release-keys.json"
       - "internal/upgrade/release-keys.json"
       - "packaging/**"
       - "scripts/install.sh"
@@ -305,7 +306,7 @@ jobs:
           (cd dist && sha256sum -c checksums.txt)
           pwsh -NoProfile -NonInteractive -Command 'Expand-Archive -LiteralPath dist/local-base-windows-x64.zip -DestinationPath windows -ErrorAction Stop'
           ./windows/local-base.exe --json --version | jq -e --arg version "$EXPECT_VERSION" --arg commit "$GITHUB_SHA" \
-            '.data | .version == $version and .commit == $commit and (.modified != true) and (.goVersion | startswith("bun"))'
+            '.data | .version == $version and .commit == $commit and (.modified != true) and (.runtime | startswith("bun"))'
           bun effect/scripts/windows-smoke.ts windows/local-base.exe
 
   publish:
