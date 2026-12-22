@@ -26,13 +26,19 @@ updates:
       actions:
         patterns: ["*"]
   - package-ecosystem: bun
-    directories: [/, /runtimes/kokoro]
+    directories: [/, /effect, /runtimes/kokoro]
     schedule:
       interval: weekly
     open-pull-requests-limit: 3
     groups:
       bun:
         patterns: ["*"]
+    ignore:
+      # These types describe the Bun runtime, and each package.json pins that runtime in
+      # packageManager. Dependabot does not move that pin, so on its own it would put the types
+      # ahead of the Bun the scripts and the Effect build run on. Bump both by hand, together with
+      # the Bun version the Kokoro runtime records in runtimes/kokoro/sources.json.
+      - dependency-name: "@types/bun"
   - package-ecosystem: docker
     directories: [/, /test/platform/systemd-check]
     schedule:
