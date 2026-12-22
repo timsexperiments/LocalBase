@@ -16,10 +16,9 @@ import { hasFiles, importedEntries } from "./library.ts"
 const MODEL_EXTENSIONS = [".gguf", ".bin", ".onnx", ".safetensors", ".pth"]
 
 /**
- * LooseModelFile reports whether a models directory entry is a model file someone placed there: a
- * regular file (or a link to one) with a model extension. Dot-prefixed entries are staging
- * (benchmark parts, partial downloads, checksum caches) and directories are never models, even when
- * their name ends in .gguf.
+ * Whether a models directory entry is a model file someone placed there: a regular file (or a link to one)
+ * with a model extension. Dot-prefixed entries are staging (benchmark parts, partial downloads, checksum
+ * caches) and directories are never models, even when their name ends in .gguf.
  */
 export const looseModelFile = (dir: string, name: string): boolean => {
   if (name.startsWith(".")) return false
@@ -31,7 +30,6 @@ export const looseModelFile = (dir: string, name: string): boolean => {
   }
 }
 
-/** A model a root has. */
 export interface InstalledModel {
   readonly id: string
   readonly kind: string

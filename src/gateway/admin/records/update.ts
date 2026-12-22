@@ -81,7 +81,6 @@ const change = (o: Options): Effect.Effect<Response, never, Request> =>
     )
   })
 
-/** updateAPI serves /_localbase/update. */
 export const updateAPI = (o: Options): Effect.Effect<Response, never, Request> =>
   Effect.gen(function* () {
     const request = yield* HttpServerRequest.HttpServerRequest

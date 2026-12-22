@@ -17,8 +17,8 @@ const overrideHost = (c: Config) =>
 const savedHost = async (m: Awaited<ReturnType<typeof newModelsHarness>>) =>
   (await Effect.runPromise(m.store.loadConfig())).llmHost
 
-// The finding: a management change published the saved configuration, so an override from the
-// environment or a serve flag disappeared from the running gateway after an unrelated change.
+// An override from the environment or a serve flag stays in the running gateway after an unrelated management
+// change.
 test("a management change keeps the running overrides", async () => {
   const m = await newModelsHarness(overrideHost)
   const over = cloneConfig(m.llm.config())
@@ -37,7 +37,7 @@ test("a management change keeps the running overrides", async () => {
   expect(await savedHost(m)).toBe(before)
 })
 
-// What another process saved still arrives with a management change, as it did.
+// What another process saved arrives with a management change.
 test("a management change publishes what was saved elsewhere", async () => {
   const m = await newModelsHarness(overrideHost)
   const saved = await Effect.runPromise(m.store.loadConfig())

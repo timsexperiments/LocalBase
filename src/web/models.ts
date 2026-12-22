@@ -26,7 +26,7 @@ import { compareBytes } from "../shared/order.ts"
 
 export const GIB = F.GIB
 
-/** task: what a model does, for people, and whether it chats. */
+/** What a model does, for people, and whether it chats. */
 export const task = (s: Spec): readonly [string, boolean] => {
   switch (s.kind) {
     case "llm":
@@ -43,7 +43,7 @@ export const task = (s: Spec): readonly [string, boolean] => {
   return ["Video", false]
 }
 
-/** installedBytes: what of s is on disk in its models directory (0 until all of it is). */
+/** What of s is on disk in its models directory (0 until all of it is). */
 export const installedBytes = (u: UI, s: Spec): number => libraryInstalledBytes(join(u.rootDir, "models", s.kind), s)
 
 const importsOf = (u: UI) => u.d.library?.imported() ?? Effect.succeed<ReadonlyArray<Entry>>([])
@@ -61,7 +61,7 @@ export const hasChatModel = Effect.fn("web.hasChatModel")(function* (u: UI) {
 export const memoryGB = (u: UI): number =>
   u.d.memory === undefined ? 0 : Math.trunc(u.d.memory.topology().systemCapacity / GIB + 0.5)
 
-/** freeDisk: bytes free for an unprivileged user under dir, or -1. */
+/** Bytes free for an unprivileged user under dir, or -1. */
 export const freeDisk = (dir: string): number => {
   try {
     const st = statfsSync(dir === "" ? "." : dir)
@@ -73,7 +73,6 @@ export const freeDisk = (dir: string): number => {
 
 const emptyConfig = { selected: {} as Record<string, Array<string>>, active: {} as Record<string, string> }
 
-/** One model in the library. */
 export interface Row {
   readonly ID: string
   readonly Name: string
@@ -196,7 +195,7 @@ const rows = Effect.fn("web.rows")(function* (u: UI) {
 /** The tasks the Library and Get models show, in order. */
 const TASK_ORDER = ["Chat", "Images", "Speech", "Transcription", "Video", "Embeddings", "Decisions"]
 
-/** taskFilter reads ?filter: "all", a task in lower case, or "other" (all but chat). */
+/** Reads ?filter: "all", a task in lower case, or "other" (all but chat). */
 export const taskFilter = (r: Req): string => {
   const f = r.queryGet("filter")
   if (f === "other" || TASK_ORDER.some((t) => t.toLowerCase() === f)) return f
@@ -206,7 +205,7 @@ export const taskFilter = (r: Req): string => {
 export const matchesTask = (filter: string, t: string): boolean =>
   filter === "all" || (filter === "other" && t !== "Chat") || t.toLowerCase() === filter
 
-/** presentTasks are the filter chips: the tasks that have at least one model. */
+/** The filter chips: the tasks that have at least one model. */
 export const presentTasks = (tasks: ReadonlyArray<string>): Array<string> => {
   const out = TASK_ORDER.filter((t) => tasks.includes(t))
   return out
@@ -261,7 +260,7 @@ export interface CatalogRow {
   EditsPictures: boolean
 }
 
-/** catalogRows: the qualified models this computer can install, by task, those that fit first. */
+/** The qualified models this computer can install, by task, those that fit first. */
 export const catalogRows = Effect.fn("web.catalogRows")(function* (u: UI, filter: string) {
   const out: Array<CatalogRow> = []
   const tasks: Array<string> = []
@@ -321,7 +320,7 @@ interface RunningRow {
 
 export const running = (u: UI, r: Req, w: Res) => renderRunning(u, r, w, "", false)
 
-/** runningRows: one row for every runtime in the host reading; the text model too if it's missing. */
+/** One row for every runtime in the host reading; the text model too if it's missing. */
 const runningRows = (
   u: UI,
   h: HostReading,
@@ -369,7 +368,7 @@ const runningRows = (
   return out
 }
 
-/** renderRunning draws Running now; notice is the outcome of an unload. */
+/** Draws Running now; notice is the outcome of an unload. */
 const renderRunning = Effect.fn("web.renderRunning")(function* (
   u: UI,
   r: Req,
@@ -406,7 +405,7 @@ const renderRunning = Effect.fn("web.renderRunning")(function* (
   yield* u.render(r, w, "running", data)
 })
 
-/** unload asks the gateway to unload a model, then redraws Running with the outcome. */
+/** Asks the gateway to unload a model, then redraws Running with the outcome. */
 export const unload = Effect.fn("web.unload")(function* (u: UI, r: Req, w: Res) {
   const id = r.pathValue("id")
   const res = yield* u.call(r, "POST", `/_localbase/models/${encodeURIComponent(id)}/unload`, "", undefined)

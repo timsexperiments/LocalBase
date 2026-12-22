@@ -106,7 +106,7 @@ export const options = (reg: Registry, h: Host, rec: Recommendation, selected: s
     Reason: o.reasons[0]?.message ?? ""
   }))
 
-/** customChoice: a custom (not built-in) backend rated supported or likely is among the choices. */
+/** A custom (not built-in) backend rated supported or likely is among the choices. */
 export const customChoice = (reg: Registry, rec: Recommendation): boolean =>
   rec.options.some((o) => (o.rating === SUPPORTED || o.rating === LIKELY) && reg.get(o.backendId)?.builtIn === false)
 
@@ -247,7 +247,6 @@ const importRequest = (f: ImportForm): ImportRequest => ({
   ...(f.File !== "" ? { files: [f.File] } : {})
 })
 
-/** An operation's failure in the words of the page. */
 const inPageWords = (e: Refused | Unavailable): string => {
   if (!(e instanceof Refused)) return `${e.service} is unavailable.`
   if (e.code === "import_choose_file") return "Choose one of the repository's files."
@@ -334,7 +333,7 @@ const importRefused = (l: Library, actor: Actor, action: string, job: string, e:
 
 export const importJob = (u: UI, r: Req, w: Res) => renderImportJob(u, r, w, r.pathValue("job"))
 
-/** importCancel stops an import and shows its job again; the page keeps polling until it has stopped. */
+/** Stops an import and shows its job again; the page keeps polling until it has stopped. */
 export const importCancel = Effect.fn("web.importCancel")(function* (u: UI, r: Req, w: Res) {
   const id = r.postFormValue("job")
   const l = u.d.library

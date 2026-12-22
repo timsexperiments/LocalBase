@@ -162,7 +162,6 @@ export const aboutGib = (b: number): string => (b < GIB_FLOOR ? "less than 0.1 G
 
 export const usesText = (b: number): string => "Uses " + aboutGib(b) + " while running."
 
-/** A download's size. */
 export const sizeText = (b: number): string => (b < 1e9 ? `${(b / 1e6).toFixed(0)} MB` : `${(b / 1e9).toFixed(1)} GB`)
 
 export const gb = (b: number): string => `${(b / 1e9).toFixed(1)} GB`

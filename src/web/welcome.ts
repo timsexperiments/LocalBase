@@ -46,7 +46,7 @@ export const welcomeChoices = Effect.fn("web.welcomeChoices")(function* (u: UI, 
   return chooseFrom(yield* withForecast(u, r, rows), freeDisk(u.rootDir))
 })
 
-/** withForecast asks the gateway whether each model that isn't installed would fit right now. */
+/** Asks the gateway whether each model that isn't installed would fit right now. */
 export const withForecast = Effect.fn("web.withForecast")(function* (u: UI, r: Req, rows: Array<CatalogRow>) {
   for (const row of rows) {
     if (row.Installed) continue
@@ -83,7 +83,7 @@ export const withForecast = Effect.fn("web.withForecast")(function* (u: UI, r: R
   return rows
 })
 
-/** chooseFrom picks the smallest that fits both memory and disk, so the first download is small. */
+/** Picks the smallest that fits both memory and disk, so the first download is small. */
 export const chooseFrom = (rows: ReadonlyArray<CatalogRow>, disk: number): Array<WelcomeChoice> => {
   const out: Array<WelcomeChoice> = []
   let pick = -1
@@ -120,7 +120,7 @@ export const welcomeChoose = Effect.fn("web.welcomeChoose")(function* (u: UI, r:
   yield* renderChooseAsking(u, r, w, "", "")
 })
 
-/** downloading names a model being installed right now, or "". */
+/** The model being installed right now, or "". */
 export const downloading = Effect.fn("web.downloading")(function* (u: UI, r: Req) {
   const answer = yield* ask(u, r, "/_localbase/model-management")
   const running = records(answer?.models).find((m) => {
@@ -130,7 +130,7 @@ export const downloading = Effect.fn("web.downloading")(function* (u: UI, r: Req
   return str(running?.id)
 })
 
-/** renderChooseAsking draws choose, asking first about a model that may not fit. */
+/** Draws choose, asking first about a model that may not fit. */
 const renderChooseAsking = Effect.fn("web.renderChooseAsking")(function* (
   u: UI,
   r: Req,
@@ -157,7 +157,7 @@ const renderChooseAsking = Effect.fn("web.renderChooseAsking")(function* (
   yield* u.render(r, w, "welcome", data)
 })
 
-/** welcomeGet starts the download of the chosen model. */
+/** Starts the download of the chosen model. */
 export const welcomeGet = Effect.fn("web.welcomeGet")(function* (u: UI, r: Req, w: Res) {
   const id = r.postFormValue("modelId")
   const s = u.d.catalog?.byId(id)
@@ -193,10 +193,10 @@ const ownerOf = (u: UI, r: Req): string => {
   return Auth.authenticated(p) ? Auth.ownerId(p) : ""
 }
 
-/** chose records that this person started installing id from first run. */
+/** Records that this person started installing id from first run. */
 export const chose = (u: UI, r: Req, id: string) => chosenOf(u).set(ownerOf(u, r), id)
 
-/** finishChosen finishes id from a GET only if this person started it here. */
+/** Finishes id from a GET only if this person started it here. */
 const finishChosen = Effect.fn("web.finishChosen")(function* (u: UI, r: Req, id: string) {
   const chosen = chosenOf(u)
   const owner = ownerOf(u, r)
@@ -205,7 +205,7 @@ const finishChosen = Effect.fn("web.finishChosen")(function* (u: UI, r: Req, id:
   return yield* finishInstall(u, r, id)
 })
 
-/** loadPage sends htmx to a real page load. */
+/** Sends htmx to a real page load. */
 const loadPage = (w: Res, r: Req, path: string): void => {
   if (r.header("HX-Request") === "true") {
     w.headers.set("HX-Redirect", path)
@@ -257,7 +257,7 @@ export const paceLeft = (
   return `About ${minutes} minutes left.`
 }
 
-/** installFailure says why a download stopped, in plain words. */
+/** Says why a download stopped, in plain words. */
 export const installFailure = (detail: string, total: number, free: number): string => {
   if (free >= 0 && total > free) {
     return `There isn’t enough disk space. This needs ${F.sizeText(total)}, and ${F.sizeText(free)} is free.`
@@ -267,7 +267,7 @@ export const installFailure = (detail: string, total: number, free: number): str
   return "The download stopped. This is usually the connection."
 }
 
-/** installWords says what a download is doing, from the installer's own events. */
+/** Says what a download is doing, from the installer's own events. */
 export const installWords = (detail: string): string => {
   switch (detail) {
     case "download-progress":
@@ -328,7 +328,7 @@ const readInstall = Effect.fn("web.readInstall")(function* (u: UI, r: Req, id: s
   return { v, msg: "" }
 })
 
-/** finishInstall makes the finished model the one new chats use, and says where to go. */
+/** Makes the finished model the one new chats use, and says where to go. */
 const finishInstall = Effect.fn("web.finishInstall")(function* (u: UI, r: Req, id: string) {
   const send = (action: string) => u.api(r, "POST", "/_localbase/model-management", { modelId: id, action })
   // A model that isn't enabled yet can't be activated.

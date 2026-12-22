@@ -22,8 +22,8 @@ export const AGAINST_UNREADABLE = "unreadable"
 export const AGAINST_GONE = "gone"
 
 /**
- * Line is one thing a restore would decide, and what the root being replaced has instead. value comes
- * first because it's the fact. named is what the backup calls it, which is only the file's word.
+ * One thing a restore would decide, and what the root being replaced has instead. value comes first because
+ * it's the fact. named is what the backup calls it, which is only the file's word.
  */
 export interface Line {
   value: string
@@ -118,8 +118,8 @@ export const readEveryone = (sql: SqlClient.SqlClient) =>
   })
 
 /**
- * readSignIn reads what decides who can sign in. Each read fails on its own. With no database, the caller
- * has its own reason why and sets policyErr.
+ * Reads what decides who can sign in. Each read fails on its own. With no database, the caller has its own
+ * reason why and sets policyErr.
  */
 export const readSignIn = (dir: string, sql: SqlClient.SqlClient | undefined): Effect.Effect<SignInValues> =>
   Effect.gen(function* () {
@@ -170,8 +170,8 @@ export const readSignIn = (dir: string, sql: SqlClient.SqlClient | undefined): E
 export const joined = (perms: ReadonlyArray<string>): string => [...new Set(perms)].sort(compareBytes).join(", ")
 
 /**
- * signInReport is what the backup says, set against what the root being replaced says. With no root to
- * compare, there's nothing to set it against, and live is undefined.
+ * What the backup says, set against what the root being replaced says. With no root to compare, there's
+ * nothing to set it against, and live is undefined.
  */
 export const signInReport = (
   backed: SignInValues,
@@ -229,8 +229,8 @@ export const signInReport = (
 }
 
 /**
- * liveSignIn reads the root being replaced. It only reads: that root may well be replaced because
- * something in it is broken, and that has to show as unread, not as having none.
+ * Reads the root being replaced. It only reads: that root may well be replaced because something in it is
+ * broken, and that has to show as unread, not as having none.
  */
 export const liveSignIn = (target: string, liveDB: string, liveErr: unknown, o: Options): Effect.Effect<SignInValues> =>
   Effect.gen(function* () {

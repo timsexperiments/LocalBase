@@ -67,7 +67,7 @@ describe("no-auth", () => {
   })
 
   test("the host an absolute-form target names is the request's host", async () => {
-    // net/http takes r.Host from the target's URL, and the Host header only when that has none.
+    // The host comes from the target's URL, and from the Host header only when that has none.
     const g = await newGateway({ noAuth: true })
     const port = g.listening.port
     const foreign = await raw(port, "GET", "http://evil.example/health", {}, "", `localhost:${port}`)

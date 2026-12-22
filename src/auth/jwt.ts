@@ -200,9 +200,8 @@ export type Fetch = (input: string, init?: RequestInit) => Promise<Response>
 const MAX_JWKS = 1 << 20
 
 /**
- * A cached remote key set (cooldown 30 s between refetches, cache 10 min), like jose's
- * createRemoteJWKSet. One fetch at a time: callers wait behind it, and after a failure nobody fetches
- * again for JWKS_RETRY_WAIT_MS.
+ * A cached remote key set (cooldown 30 s between refetches, cache 10 min). One fetch at a time: callers wait
+ * behind it, and after a failure nobody fetches again for JWKS_RETRY_WAIT_MS.
  */
 export class JWKS {
   keys: Map<string, Array<ParsedKey>> | undefined = undefined

@@ -43,7 +43,6 @@ export {
   SIDECARS
 } from "./walFiles.ts"
 
-/** The open store, as a service. */
 export class Service extends Context.Service<Service, Store>()("localbase/store/Store") {}
 
 /** Opens the database at path for the layer's lifetime: the store, and its SqlClient. */

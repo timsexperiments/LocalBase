@@ -109,7 +109,7 @@ export const mediaGateway = async (
   return { g, svc: svc! }
 }
 
-/** pcm16WAV: a mono 16-bit PCM WAV at rate holding data. */
+/** A mono 16-bit PCM WAV at rate holding data. */
 export const pcm16WAV = (rate: number, data: Uint8Array): Uint8Array => {
   const b = Buffer.alloc(44 + data.length)
   b.write("RIFF", 0, "latin1")

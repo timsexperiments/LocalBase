@@ -33,17 +33,14 @@ export class Handler {
     return admissionAPI(this.opts, id)
   }
 
-  /** /_localbase/usage */
   get usageAPI(): Effect.Effect<Response, never, Request> {
     return usageAPI(this.opts)
   }
 
-  /** /_localbase/update */
   get updateAPI(): Effect.Effect<Response, never, Request> {
     return updateAPI(this.opts)
   }
 
-  /** /_localbase/voices and below. */
   get voicesAPI(): Effect.Effect<Response, never, Request> {
     return voicesAPI(this.opts)
   }

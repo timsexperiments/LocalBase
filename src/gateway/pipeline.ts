@@ -78,7 +78,6 @@ const refuseEarly = (
     return undefined
   })
 
-/** Completes when the signal aborts. */
 const aborted = (signal: AbortSignal): Effect.Effect<void> =>
   Effect.callback<void>((resume) => {
     if (signal.aborted) return resume(Effect.void)

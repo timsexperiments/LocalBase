@@ -29,7 +29,6 @@ export interface Snapshot {
   readonly pressure: string
 }
 
-/** The unavailable reading. */
 export const UNAVAILABLE: Snapshot = { available: -1, pressure: "unknown" }
 
 /** Reads host memory. Tests use a fake. */
@@ -291,5 +290,4 @@ export const footprintWith =
           Effect.map((out) => (out === undefined ? undefined : parseFootprint(out)))
         )
 
-/** {@link footprintWith} with the spawner in context. */
 export const footprint = (pid: number) => Effect.flatMap(spawner, (sp) => footprintWith(sp)(pid))

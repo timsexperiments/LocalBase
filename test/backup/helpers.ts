@@ -181,7 +181,6 @@ export const plantRoot = async (parent: string): Promise<{ r: Root; secret: stri
 
 export const NOW = new Date(1_800_000_000_000)
 
-/** create, with a test's options. */
 export const create = (r: Root, exclude: boolean, o: Options = {}) =>
   ok(
     backup.create({
@@ -258,7 +257,7 @@ export const setManifest = (entries: Array<Entry>, m: Manifest) => {
   first.body = new TextEncoder().encode(marshalManifest(m))
 }
 
-/** reseal makes a manifest match its entries again, as anyone crafting a file would. */
+/** Makes a manifest match its entries again, as anyone crafting a file would. */
 export const reseal = (entries: Array<Entry>) => {
   const m = manifestOf(entries)
   const files: Array<File> = []
@@ -273,7 +272,7 @@ export const reseal = (entries: Array<Entry>) => {
   setManifest(entries, { ...m, files })
 }
 
-/** editDB runs statements on the backup's database, and reseals it. */
+/** Runs statements on the backup's database, and reseals it. */
 export const editDB = (entries: Array<Entry>, ...statements: ReadonlyArray<string>) => {
   const p = join(tempDir(), "db")
   for (const e of entries) {
@@ -287,7 +286,7 @@ export const editDB = (entries: Array<Entry>, ...statements: ReadonlyArray<strin
   throw new Error("no database in the backup")
 }
 
-/** tree describes every path under a directory, by mode and content. A refusal must leave it the same. */
+/** Describes every path under a directory, by mode and content. A refusal must leave it the same. */
 export const tree = (base: string, ...skip: ReadonlyArray<string>): string => {
   const lines: Array<string> = []
   const walk = (p: string) => {
@@ -311,7 +310,7 @@ export const tree = (base: string, ...skip: ReadonlyArray<string>): string => {
 export const leftovers = (parent: string): Array<string> =>
   fs.readdirSync(parent).filter((n) => n.startsWith(backup.TEMPORARY_PREFIX))
 
-/** restore stages and commits, as a person who says yes does. */
+/** Stages and commits, as a person who says yes does. */
 export const restore = async (
   file: string,
   target: string,
@@ -403,9 +402,9 @@ const headerBytesTheSwitchChanges = (at: number) =>
   at === 18 || at === 19 || (at >= 24 && at <= 27) || (at >= 92 && at <= 99)
 
 /**
- * isPutBack checks everything but the database byte for byte, and the database down to those header bytes.
- * All a killed process may leave beside it is what holds nothing: an empty -wal, or a journal SQLite has
- * finished with, which it ignores.
+ * Checks everything but the database byte for byte, and the database down to those header bytes. All a killed
+ * process may leave beside it is what holds nothing: an empty -wal, or a journal SQLite has finished with,
+ * which it ignores.
  */
 export const isPutBack = (was: ReturnType<typeof rootAsItIs>, rootDir: string, ...skip: ReadonlyArray<string>) => {
   expect(tree(rootDir, ...skip, ...DATABASE_FILES)).toBe(was.rest)
@@ -436,13 +435,13 @@ export const isPutBack = (was: ReturnType<typeof rootAsItIs>, rootDir: string, .
 const readOnlyQuery = (path: string, query: string) =>
   ok(withReadOnly(path, {}, ({ sql }) => Effect.map(sql.unsafe(query).values, (r) => r[0]?.[0])))
 
-/** wholeDatabase: SQLite finds it sound, and it holds the root's key. */
+/** SQLite finds it sound, and it holds the root's key. */
 export const wholeDatabase = async (path: string) => {
   expect(await readOnlyQuery(path, "PRAGMA integrity_check")).toBe("ok")
   expect(Number(await readOnlyQuery(path, "SELECT COUNT(*) FROM api_keys"))).toBeGreaterThan(0)
 }
 
-/** takesAWrite opens a database as a command does, writes to it, and checks it's in write-ahead logging. */
+/** Opens a database as a command does, writes to it, and checks it's in write-ahead logging. */
 export const takesAWrite = async (dbPath: string) => {
   await onRootDB(dbPath, `UPDATE api_keys SET name = name`)
   expect(Store.inWAL(dbPath)).toBe(true)
@@ -509,7 +508,7 @@ export const holdLockNow = (dbPath: string): (() => void) => {
   return release
 }
 
-/** inRollbackMode puts a database back as a version before write-ahead logging left it, with no store involved. */
+/** Puts a database back as a version before write-ahead logging left it, with no store involved. */
 export const inRollbackMode = (dbPath: string) => {
   const db = new Database(dbPath)
   try {
@@ -519,7 +518,7 @@ export const inRollbackMode = (dbPath: string) => {
   }
 }
 
-/** stoppedCleanly leaves a root as a clean stop does, with only the main database file. */
+/** Leaves a root as a clean stop does, with only the main database file. */
 export const stoppedCleanly = async (dbPath: string) => {
   await onRootDB(dbPath)
   for (const suffix of ["-wal", "-shm"]) expect([suffix, fs.existsSync(dbPath + suffix)]).toEqual([suffix, false])
@@ -547,7 +546,7 @@ export const inAnotherProcess = (...args: ReadonlyArray<string>) => {
 export const REVOKE_ALL_KEYS = `UPDATE api_keys SET revoked_at = '2026-11-02T00:00:00.000Z' WHERE revoked_at IS NULL`
 
 /**
- * crashWhileWriting has a real process commit these statements, optionally start a large write and not
+ * Has a real process commit these statements, optionally start a large write and not
  * finish it, and be killed. What it committed is then only in the -wal.
  */
 export const crashWhileWriting = (dbPath: string, unfinished: boolean, ...committed: ReadonlyArray<string>) => {
@@ -558,7 +557,7 @@ export const crashWhileWriting = (dbPath: string, unfinished: boolean, ...commit
   }
 }
 
-/** triesForTheLock asks another process for the lock a restore takes, without waiting: what it was told. */
+/** Asks another process for the lock a restore takes, without waiting: what it was told. */
 export const triesForTheLock = (dbPath: string): string => {
   const r = inAnotherProcess("try-lock", dbPath)
   const line = r.out.split("\n").find((l) => l.startsWith("result: "))

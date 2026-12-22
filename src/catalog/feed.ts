@@ -288,7 +288,6 @@ const REDIRECT_STATUSES = [301, 302, 303, 307, 308]
 
 class Refused extends Data.TaggedError("Refused")<{ readonly message: string }> {}
 
-/** The reason of a failed request. */
 const reasonOf = (e: unknown): string => {
   if (e instanceof netguard.UrlError) return e.cause.message
   if (e instanceof Error && (e.name === "TimeoutError" || e.name === "AbortError")) return "the request timed out"

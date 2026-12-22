@@ -13,7 +13,7 @@ import type { Options } from "./options.ts"
 import { ownedByMe } from "./secrets.ts"
 
 /**
- * REPLACEABLE is all a restore moves, here and on undo. It never changes, so a journal can't name anything
+ * All a restore moves, here and on undo. It never changes, so a journal can't name anything
  * else. The database is first, and goes in last. Whatever belongs with a database moves with it, because a
  * -wal left beside another database is replayed into it, and nothing notices.
  */
@@ -136,7 +136,7 @@ export const checkTarget = (target: string, replace: boolean) =>
     return s
   })
 
-/** existingAncestor is the nearest directory that exists, for a target that doesn't yet. */
+/** The nearest directory that exists, for a target that doesn't yet. */
 export const existingAncestor = (p: string): string => {
   for (;;) {
     try {

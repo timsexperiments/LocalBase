@@ -12,7 +12,7 @@ import { Deferred, Effect, Exit } from "effect"
 import type * as http from "node:http"
 import { type Conn, streamConn, type WriteResult } from "./httpx/recorder.ts"
 
-/** A write that passed its deadline. */
+/** A write passed its deadline. */
 export class WriteTimeout extends Error {
   constructor() {
     super("i/o timeout")
@@ -20,7 +20,7 @@ export class WriteTimeout extends Error {
   }
 }
 
-/** The client's connection is gone. */
+/** The client is gone. */
 export class ConnectionClosed extends Error {
   constructor() {
     super("write: broken pipe")

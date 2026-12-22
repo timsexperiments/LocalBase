@@ -117,7 +117,6 @@ export interface LLMLaunch {
   readonly decision: boolean
 }
 
-/** A launch with zero for what is not given. */
 export const llmLaunch = (l: Partial<LLMLaunch>): LLMLaunch => ({
   ctxTokens: 0,
   slots: 0,
@@ -149,7 +148,7 @@ export const llmTerms = (
   return { kv, compute, slotState }
 }
 
-/** estimateLlmMemory (flash attention on). */
+/** With flash attention on. */
 export const estimateLLM = (weights: number, shape: LLMShape, l: LLMLaunch): Demand => {
   const { kv, compute, slotState } = llmTerms(shape, l)
   return {
@@ -188,7 +187,6 @@ export const measuredDemandWith = (
   }
 }
 
-/** measuredDemand for LLM records. */
 export const measuredDemand = (r: Measurement, artifactBytes: number, promptCache: number): Demand =>
   measuredDemandWith(r, artifactBytes, promptCache, ACCELERATOR_OVERHEAD, 0)
 

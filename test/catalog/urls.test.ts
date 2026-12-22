@@ -1,6 +1,9 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** Each row: [url, FeedURLProblem, whatwgURL, HuggingFaceRepoOf, FeedURLForDiagnostics]. */
+/**
+ * Each row: url, the feed URL's problem, the normalized URL, the Hugging Face repository, and the URL shown
+ * in diagnostics.
+ */
 import { expect, test } from "bun:test"
 import { feedUrlProblem, huggingFaceRepoOf, whatwgUrl } from "../../src/catalog/annotations.ts"
 import { feedUrlForDiagnostics } from "../../src/catalog/scheduler.ts"

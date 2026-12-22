@@ -19,7 +19,6 @@ export const extraKeysOf = (testKey: string | undefined): Array<Key> => {
   return i < 0 ? [] : [{ id: testKey.slice(0, i), public: testKey.slice(i + 1) }]
 }
 
-/** {@link extraKeysOf} for this build. */
 export const extraKeys = (): Array<Key> => extraKeysOf(defined())
 
 /** Whether this build is defined to trust a test signing key. A release never is. */

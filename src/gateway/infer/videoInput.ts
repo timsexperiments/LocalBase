@@ -79,7 +79,6 @@ const validVideoGeneration = (v: unknown): boolean => {
   )
 }
 
-/** Whether the native input is valid. */
 export const validVideoInput = (input: Obj): boolean => {
   const kind = typeof input["kind"] === "string" ? input["kind"] : ""
   let keys: Array<string>

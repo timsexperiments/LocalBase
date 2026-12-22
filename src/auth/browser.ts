@@ -647,7 +647,6 @@ export class Browser {
     })
   }
 
-  /** The OIDC callback. */
   completeLogin(r: AuthRequest): Effect.Effect<Response> {
     const self = this
     return Effect.gen(function* () {
@@ -855,7 +854,7 @@ export class Browser {
 const optionValue = <A>(o: { readonly _tag: "Some"; readonly value: A } | { readonly _tag: "None" }): A | undefined =>
   o._tag === "Some" ? o.value : undefined
 
-/** subtle.ConstantTimeCompare == 1. */
+/** Compares in constant time. */
 const sameString = (a: string, b: string): boolean => {
   const x = Buffer.from(a)
   const y = Buffer.from(b)

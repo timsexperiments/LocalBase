@@ -27,7 +27,7 @@ const COMPRESSOR_ALLOWANCE = 1.01
 const gzipSize = (b: Uint8Array | string): number =>
   Bun.gzipSync(typeof b === "string" ? b : new Uint8Array(b), { level: 9 }).length
 
-/** pageAssets follows a page's stylesheet and scripts, and what those scripts import. */
+/** Follows a page's stylesheet and scripts, and what those scripts import. */
 const pageAssets = (html: string): Set<string> => {
   const seen = new Set<string>()
   const imports = /^\s*(?:import|export)[^;"']*from\s+["'](\.\/[^"']+)["']|^\s*import\s+["'](\.\/[^"']+)["']/gm

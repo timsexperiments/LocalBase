@@ -208,7 +208,7 @@ const usageWho = (p: Usage.Principal): string => {
   return p.id
 }
 
-/** usageChange sends a change to the API, which applies its own permission check. */
+/** Sends a change to the API, which applies its own permission check. */
 export const usageChange = Effect.fn("web.usageChange")(function* (u: UI, r: Req, w: Res) {
   const f = (k: string) => r.postFormValue(k)
   let body: Data

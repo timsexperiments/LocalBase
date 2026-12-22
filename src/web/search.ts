@@ -14,9 +14,9 @@ import { type LabModel, labModels } from "./lab.ts"
 import { installedOnly } from "./studio.ts"
 
 /**
- * searchModels are what Search can read text with: selected catalog models that make
- * embeddings and are installed, then imported models whose task is embeddings and whose files are
- * all there. The API answers only for those, so nothing else is offered.
+ * What Search can read text with: selected catalog models that make embeddings and are installed, then
+ * imported models whose task is embeddings and whose files are all there. The API answers only for those, so
+ * nothing else is offered.
  */
 export const searchModels = Effect.fn("web.searchModels")(function* (u: UI) {
   const out: Array<LabModel> = installedOnly(u, labModels(u, "llm")).filter((m) => {

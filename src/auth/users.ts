@@ -27,7 +27,6 @@ export interface User {
   readonly updatedAt: string
 }
 
-/** A user as printed. */
 export const userValue = (u: User): Record<string, unknown> => {
   const out: Record<string, unknown> = { id: u.id, email: u.email, status: u.status, roles: u.roles }
   if (u.issuer !== "") out["issuer"] = u.issuer

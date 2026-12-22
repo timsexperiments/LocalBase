@@ -17,7 +17,7 @@ import * as Store from "../../../../src/store/store.ts"
 import { catalog, controller, StepHost, run } from "../../../runtime/llmtest.ts"
 import { tempDir, removeDir } from "../../../fixture.ts"
 
-/** gatewaytest.ChatModel. */
+/** A chat model the catalog has. */
 export const CHAT_MODEL = "qwen3.5-9b-q4_k_m"
 export const OTHER_CHAT_MODEL = "qwen3.5-4b-q4_k_m"
 
@@ -43,7 +43,7 @@ export interface Harness {
   localCli: boolean
 }
 
-/** newModelsHarness: a Handler on a scratch root, configured with the chat model active and selected. */
+/** A Handler on a scratch root, configured with the chat model active and selected. */
 export const newModelsHarness = async (
   overrides?: Options["overrides"],
   extra: Partial<Options> = {}

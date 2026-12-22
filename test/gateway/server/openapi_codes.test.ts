@@ -22,7 +22,7 @@ const ENUM = document.components.schemas.ErrorCode.enum
 
 const FIX = "Fix: the list is components.schemas.ErrorCode in assets/openapi.json."
 
-/** Directories that hold no code a request can get back (notErrorCodePackages). */
+/** Directories that hold no code a request can get back. */
 const NOT_ERROR_CODE_DIRS: Record<string, string> = {
   cli: "Its codes describe a command's result",
   diagnostics: "Its codes mark the parts of a bundle the command couldn't fill",
@@ -49,7 +49,7 @@ const NOT_ERROR_CODES: Record<string, string> = {
   string: "The type of an error's code in a decoding shape (namedFields)"
 }
 
-/** Codes beside a status in the notes that aren't this gateway's (notDocumentedCodes). */
+/** Codes beside a status in the notes that aren't this gateway's. */
 const NOT_DOCUMENTED_CODES: Record<string, string> = {
   gateway_error: "Only named in a note comparing codes",
   in_flight: "A field of a 409's body",

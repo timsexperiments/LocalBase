@@ -22,7 +22,7 @@ const fixedHost = (topology: ReturnType<HostProvider["topology"]>, available: nu
 
 const words = (n: number) => Array.from({ length: n }, (_, i) => `w${i + 1} `).join("")
 
-/** gatewaytest.RunClient over a no-auth gateway. */
+/** A client over a no-auth gateway. */
 const runClient = (g: Gateway) => {
   const doJSON = async (method: string, path: string, body?: string): Promise<readonly [number, Json]> => {
     const res = await g.fetch(path, {

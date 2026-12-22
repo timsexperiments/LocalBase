@@ -56,8 +56,8 @@ export class ResultStore {
   }
 
   /**
-   * putAs keeps body under id. Expired results go first; then, oldest first, the person's own until
-   * they are within their share, then anyone's while the whole store is over its count or bytes.
+   * Keeps body under id. Expired results go first; then, oldest first, the person's own until they are within
+   * their share, then anyone's while the whole store is over its count or bytes.
    */
   putAs(id: string, owner: string, ctype: string, body: Uint8Array): void {
     this.drop(id)

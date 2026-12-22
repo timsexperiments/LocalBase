@@ -50,7 +50,6 @@ export interface PlacementSource {
   device(t: Target | undefined): Effect.Effect<Device>
 }
 
-/** The store reads admission and placement need. */
 export type StoreReads = Pick<Store, "observedPeaks" | "placement">
 
 /** Without a gate every model runs on the managed llama-server. */

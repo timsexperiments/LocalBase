@@ -39,8 +39,8 @@ import { liveSignIn, readSignIn, signInReport, type SignInValues } from "./signi
 import { emptyReport, manifestToShow, type ModelSource, type Program, type Report, type Setting } from "./report.ts"
 
 /**
- * validate checks everything else, with the validators the gateway uses, and writes the staged database's
- * fixes. It is the staged copy, and nothing else is touched.
+ * Checks everything else, with the validators the gateway uses, and writes the staged database's fixes. It is
+ * the staged copy, and nothing else is touched.
  */
 export const validate = (
   dir: string,
@@ -245,8 +245,8 @@ const checkBackends = (dir: string) =>
   })
 
 /**
- * checkCatalog is what opening the root will do, so a root that would refuse every command is caught here.
- * It returns the catalog it loaded, for the report.
+ * What opening the root will do, so a root that would refuse every command is caught here. It returns the
+ * catalog it loaded, for the report.
  */
 const checkCatalog = (dir: string, cfg: Store.Config | undefined) =>
   Effect.gen(function* () {
@@ -290,8 +290,8 @@ const isLocal = (name: string): boolean =>
   name !== "" && !name.startsWith("/") && posix.normalize(name) !== ".." && !posix.normalize(name).startsWith("../")
 
 /**
- * checkImported validates rows that the file validators don't reach: a definition is JSON that names files
- * and where they come from.
+ * Validates rows that the file validators don't reach: a definition is JSON that names files and where they
+ * come from.
  */
 const checkImported = (sql: SqlClient.SqlClient) =>
   Effect.gen(function* () {
@@ -338,13 +338,13 @@ const fillCounts = (sql: SqlClient.SqlClient, rep: Report) =>
     rep.users = yield* count(sql, `SELECT COUNT(*) FROM auth_users`)
   })
 
-/** reach says plainly who could reach an address, for the report. */
+/** Says plainly who could reach an address, for the report. */
 export const reach = (host: string): string => {
   const bare = host.trim().replace(/^\[/, "").replace(/\]$/, "")
   return backendHost(host) === bare ? "this computer only" : "other computers too"
 }
 
-/** exposureSettings are stored settings that change who can reach this root, or where it reaches. */
+/** Stored settings that change who can reach this root, or where it reaches. */
 const exposureSettings = (sql: SqlClient.SqlClient) =>
   Effect.gen(function* () {
     const r = yield* rows(

@@ -43,8 +43,7 @@ test("a complete partial is hashed once", async () => {
   expect(counter.n).toBe(0)
 })
 
-// The check stays as strict: a rewrite in place that keeps the size, inode and mtime is still
-// caught, because ctime is still in the identity.
+// A rewrite in place that keeps the size, inode and mtime is caught, because ctime is in the identity.
 test("a rewrite that keeps size, inode and mtime is still caught", async () => {
   const srv = artifactServer({ "m.bin": modelBytes })
   const dir = tempDir()

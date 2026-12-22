@@ -140,7 +140,7 @@ export interface Choices {
   readonly lora: string
 }
 
-/** EntryChoices: the files an entry could pin, after the kind check. */
+/** The files an entry could pin, after the kind check. */
 export const entryChoices = (info: ModelInfo): Result.Result<Choices, HubError> => {
   const likely = likelyKind(info.pipelineTag, info.tags, info.id, info.library)
   if (likely.kind === null) {

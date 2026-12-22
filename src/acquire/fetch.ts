@@ -80,7 +80,6 @@ const importError = <E>(e: E) => {
   return e
 }
 
-/** A published import. */
 export interface Result {
   readonly model: Model
   readonly dir: string

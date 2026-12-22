@@ -19,7 +19,6 @@ import * as ApiError from "../httpx/errors.ts"
 import { CurrentPrincipal } from "../httpx/principal.ts"
 import type { Handler } from "./handler.ts"
 
-/** One /v1/models entry. */
 export interface Model {
   id: string
   object: "model"

@@ -26,7 +26,7 @@ export interface Limits {
   readonly uploadStall: number
   /** Bounds an authenticated upload however well it progresses. */
   readonly uploadTotal: number
-  /** refusedDrain and refusedDrainBytes bound what is read of a refused request's body before answering. */
+  /** With refusedDrainBytes, bounds what is read of a refused request's body before answering. */
   readonly refusedDrain: number
   readonly refusedDrainBytes: number
   /**
@@ -115,7 +115,6 @@ export class BodyGuard {
   received = 0
   /** Sees each piece a handler reads (the audit's bounded copy of the body); not the drain's. */
   onRead: ((chunk: Uint8Array) => void) | undefined = undefined
-  /** The body has ended. */
   done = false
   /** Its deadline passed while a handler was reading it. */
   expired = false

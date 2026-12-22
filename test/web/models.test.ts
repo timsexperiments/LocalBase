@@ -14,7 +14,7 @@ import { answer, connectUI, get, plainUI, signedIn } from "./harness.ts"
 const mainOf = (body: string) => /<main id="main"[\s\S]*?<\/main>/.exec(body)?.[0] ?? ""
 const shellUI = () => connectUI(undefined, () => answer(200, "{}"), "127.0.0.1:2273")
 
-/** installSparse puts a qualified chat model's files in root at their expected sizes, and returns its id. */
+/** Puts a qualified chat model's files in root at their expected sizes, and returns its id. */
 const installSparse = async (root: string): Promise<string> => {
   for (const s of (await catalog()).all()) {
     const [t, chat] = task(s)

@@ -19,7 +19,6 @@ export class Life {
     Deferred.doneUnsafe(this.ended, Exit.void)
   }
 
-  /** Whether this life has ended. */
   get done(): boolean {
     return this.cause !== undefined
   }

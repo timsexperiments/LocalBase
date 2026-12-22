@@ -10,7 +10,7 @@ import { EMPTY_HOST } from "./host.ts"
 import { type Req, type Res, redirect } from "./http.ts"
 import { hasChatModel } from "./models.ts"
 
-/** home: the first-run hello for someone who can act on it, else Chat. */
+/** The first-run hello for someone who can act on it, else Chat. */
 export const home = Effect.fn("web.home")(function* (u: UI, r: Req, w: Res) {
   const p = yield* u.principal(r)
   if (r.queryGet("signin") === "failed" && !Auth.authenticated(p)) {
@@ -38,7 +38,7 @@ export const notFound = Effect.fn("web.notFound")(function* (u: UI, r: Req, w: R
   yield* u.refuse(r, w, 404, "notfound", {})
 })
 
-/** stripFragment is the strip's refresh: 204 when nothing a person can see has changed. */
+/** The strip's refresh: 204 when nothing a person can see has changed. */
 export const stripFragment = Effect.fn("web.stripFragment")(function* (u: UI, r: Req, w: Res) {
   const strip = (yield* u.memoryStrip(r)) ?? u.memory(EMPTY_HOST)
   if (r.header("X-Strip-Key") === strip.Key) {

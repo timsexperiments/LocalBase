@@ -319,8 +319,8 @@ const detectFromFiles = (cache: DetectionCache, s: Spec, dir: string): Detected 
 }
 
 /**
- * DetectCapabilities: engine facts intersected with installed-file evidence. Incomplete installs
- * get engine facts only. Engine "true" fills gaps, file evidence overrides it, engine "false" wins.
+ * Engine facts intersected with installed-file evidence. Incomplete installs get engine facts only. Engine
+ * "true" fills gaps, file evidence overrides it, engine "false" wins.
  */
 export const detectCapabilities = Effect.fn("runtime.detectCapabilities")(function* (s: Spec, dir: string) {
   const engine = engineCapabilities(s)
@@ -341,7 +341,7 @@ export const detectCapabilities = Effect.fn("runtime.detectCapabilities")(functi
   return out
 })
 
-/** ResolveCapabilities with the spec's own unsupported marks. */
+/** With the spec's own unsupported marks. */
 export const resolveCapabilities = (
   s: Spec,
   det: Detected | undefined,
@@ -455,10 +455,7 @@ export const mismatchJson = (m: Mismatch): Record<string, unknown> => {
   return out
 }
 
-/**
- * CapabilitiesFor: one model from its files and the stored runtime report. It never downloads,
- * hashes or launches anything.
- */
+/** One model from its files and the stored runtime report. It never downloads, hashes or launches anything. */
 export const capabilitiesFor = Effect.fn("runtime.capabilitiesFor")(function* (
   st: Store | undefined,
   cat: Catalog | undefined,
@@ -498,8 +495,8 @@ const obj = (v: unknown): Record<string, unknown> | undefined =>
   v !== null && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined
 
 /**
- * ProbeLlamaServer: asks a healthy llama-server what it supports (/props, and /v1/models for
- * decision models) and stores the answer. undefined when the model has no file hash.
+ * Asks a healthy llama-server what it supports (/props, and /v1/models for decision models) and stores the
+ * answer. undefined when the model has no file hash.
  */
 export const probeLlamaServer = Effect.fn("runtime.probeLlamaServer")(function* (st: Store, baseUrl: string, s: Spec) {
   const sha = primary(s)?.sha256 ?? ""

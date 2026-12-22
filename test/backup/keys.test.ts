@@ -85,7 +85,7 @@ const noKeys = (rep: Report, ...except: ReadonlyArray<string>) => {
 
 const ADMIN_SECRET = "lb_a-secret-for-the-key-a-file-planted"
 
-/** addAdminKey puts a key in a backup that the root has never had, one that can run the root. */
+/** Puts a key in a backup that the root has never had, one that can run the root. */
 const addAdminKey = (file: string, scopes: string) =>
   editedBackup(
     file,

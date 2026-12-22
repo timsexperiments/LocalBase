@@ -43,7 +43,7 @@ export interface Parts {
   readonly withSpawner: (route: Effect.Effect<HttpServerResponse.HttpServerResponse, never, any>) => Route
 }
 
-/** methodGate answers 405, with Allow, to a method the route doesn't take. */
+/** Answers 405, with Allow, to a method the route doesn't take. */
 export const methodGate = (methods: ReadonlyArray<string>, h: Route): Route => {
   const allow = methods.join(", ")
   return Effect.flatMap(HttpServerRequest.HttpServerRequest, (req) =>

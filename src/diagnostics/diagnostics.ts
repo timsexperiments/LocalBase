@@ -70,7 +70,6 @@ export class ReadProblems {
   }
 }
 
-/** One file in the archive. */
 export interface Entry {
   readonly name: string
   readonly data: Uint8Array

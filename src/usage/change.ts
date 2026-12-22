@@ -16,7 +16,6 @@ export type UsageChange =
   | { readonly action: "set-retention"; readonly days: number }
   | { readonly action: "set-recording"; readonly enabled: boolean }
 
-/** What a change writes to. */
 export interface UsageSettings {
   clear(before: Date | undefined): Effect.Effect<unknown, unknown>
   setRetention(days: number): Effect.Effect<unknown, unknown>

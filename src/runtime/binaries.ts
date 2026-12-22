@@ -144,8 +144,8 @@ export const executable = (path: string): boolean => {
 }
 
 /**
- * ResolveBinary: a managed executable at `<runtimes>/<family>/<pinned sha256>/<name>`. On a platform
- * with no pin, a user-managed executable on PATH (outside `<root>/bin`) is used instead.
+ * A managed executable at `<runtimes>/<family>/<pinned sha256>/<name>`. On a platform with no pin, a
+ * user-managed executable on PATH (outside `<root>/bin`) is used instead.
  */
 export const resolveBinary = (runtimesDir: string, name: string, o: InstallOptions = {}): string | RuntimeError => {
   const r = release(name, o)
@@ -211,7 +211,7 @@ const unpackZip = (path: string, dir: string, pin: ManifestArtifact) =>
     Effect.mapError((e) => failure("extracting " + pin.assetName + ": " + e.message))
   )
 
-/** fetchVerified: downloads url to dest, checking its size and sha256. */
+/** Downloads url to dest, checking its size and sha256. */
 const fetchVerified = (url: string, dest: string, size: number, want: string, o: InstallOptions) =>
   Effect.gen(function* () {
     const idle = yield* idleTimeout
@@ -252,9 +252,8 @@ const fetchVerified = (url: string, dest: string, size: number, want: string, o:
   })
 
 /**
- * MergeMisaki: CrispASR's Kokoro G2P dictionary from the pinned us_gold.json and us_silver.json:
- * every gold entry, then silver entries gold lacks, as compact JSON with a trailing newline
- * (JavaScript object semantics: `{ ...gold }` plus missing silver keys, JSON.stringify).
+ * CrispASR's Kokoro G2P dictionary from the pinned us_gold.json and us_silver.json: every gold entry, then
+ * silver entries gold lacks, as compact JSON with a trailing newline (keys in the order gold, then silver).
  */
 export const mergeMisaki = (goldPath: string, silverPath: string): string | RuntimeError => {
   const read = (p: string): Record<string, unknown> | RuntimeError => {
@@ -279,7 +278,7 @@ export const mergeMisaki = (goldPath: string, silverPath: string): string | Runt
   return `${JSON.stringify(merged)}\n`
 }
 
-/** buildSupport: downloads a support file's pinned sources and derives it. */
+/** Downloads a support file's pinned sources and derives it. */
 const buildSupport = (work: string, staging: string, f: SupportFile, o: InstallOptions) =>
   Effect.gen(function* () {
     const inputs: Array<string> = []
@@ -325,8 +324,8 @@ const fileIdentity = (p: string): Record<string, number> | null => {
 }
 
 /**
- * EnsureBinary: a managed executable, installing its pinned release the first time. An install
- * holds its family's lock; a wait for it ends when the caller is interrupted.
+ * A managed executable, installing its pinned release the first time. An install holds its family's lock; a
+ * wait for it ends when the caller is interrupted.
  */
 export const ensureBinary = (runtimesDir: string, name: string, o: InstallOptions = {}) =>
   Effect.gen(function* () {

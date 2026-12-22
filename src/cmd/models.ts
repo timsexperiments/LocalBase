@@ -84,7 +84,6 @@ export const videoCatalogLine = (s: Spec): string =>
 /** Two decimals, as the catalog states sizes. */
 const fixed2 = (v: number) => v.toFixed(2)
 
-/** The models subcommands. */
 export const modelsCommand = (): Cmd => ({
   name: "models",
   summary: "Browse and install models",

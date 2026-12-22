@@ -156,7 +156,6 @@ export const addExportedDefinition = (library: Library, definition: Uint8Array) 
     return { model, selection: yield* library.selection(yield* library.get(id)) }
   })
 
-/** The imported model with this id. */
 export const importedModel = (library: Library, id: string) =>
   library.get(id).pipe(
     Effect.option,

@@ -42,7 +42,6 @@ export interface PublicProfile {
   readonly headerNames: ReadonlyArray<string>
 }
 
-/** Strips the values. */
 export const publicProfile = (p: Profile): PublicProfile => ({
   id: p.id,
   origins: p.origins,
@@ -68,7 +67,7 @@ const RESERVED = new Set([
 
 const TOKEN_RE = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/
 
-/** http.CanonicalHeaderKey: each word capitalized; a name that isn't a token is returned as it is. */
+/** A header name with each word capitalized; one that isn't a token is returned as it is. */
 export const canonicalHeaderKey = (name: string): string => {
   if (!TOKEN_RE.test(name)) return name
   let upper = true
@@ -171,7 +170,6 @@ export const validate = Effect.fn("acquire.validateProfile")(function* (p: Profi
   return c.profile
 })
 
-/** Whether the profile may be sent to origin. */
 export const allows = (p: Profile, o: string): boolean => p.origins.includes(o)
 
 /** Whether the profile gives a header a value, whatever case it writes the name in. */
@@ -199,7 +197,6 @@ export class Profiles {
 
   constructor(readonly profiles: Array<Profile> = []) {}
 
-  /** A profile, or undefined. */
   get(id: string): Profile | undefined {
     return this.profiles.find((p) => p.id === id)
   }
@@ -210,7 +207,6 @@ export class Profiles {
     return p === undefined ? undefined : fail(`download profile ${quoted(shown(p.id, 64))} is not valid: ${p.why}`)
   }
 
-  /** Every profile kept out of use, as {@link invalidError} says them. */
   problems(): Array<AcquireError> {
     return this.invalid.flatMap((p) => this.invalidError(p.id) ?? [])
   }
@@ -322,7 +318,7 @@ export const hfTokenOrigins = Effect.fn("acquire.hfTokenOrigins")(function* (roo
 
 // ---- redaction
 
-/** url.QueryEscape. */
+/** Escapes a query value, a space as +. */
 const queryEscape = (s: string): string => {
   let out = ""
   for (const b of new TextEncoder().encode(s)) {
@@ -334,7 +330,7 @@ const queryEscape = (s: string): string => {
   return out
 }
 
-/** url.QueryUnescape, or undefined for a bad escape. */
+/** A query value unescaped, or undefined for a bad escape. */
 const queryUnescape = (s: string): string | undefined => {
   if (/%(?![0-9A-Fa-f]{2})/.test(s)) return undefined
   const bytes: Array<number> = []
@@ -386,7 +382,6 @@ export class Redactor {
     this.secrets.sort((a, b) => b.length - a.length)
   }
 
-  /** s with every secret replaced. */
   text(s: string): string {
     let out = s
     for (const v of this.secrets) out = out.replaceAll(v, "[REDACTED]")

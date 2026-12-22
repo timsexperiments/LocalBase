@@ -68,9 +68,9 @@ describe("read copies", () => {
   })
 
   /**
-   * readCopyFixture: a copy in the cache folder. held keeps a lock on it, as a live reader does (flock is
-   * per open file, so the command's own attempt on the same file fails in this process too). The pid is a
-   * live one, so only the lock says whether its reader has gone.
+   * A copy in the cache folder. held keeps a lock on it, as a live reader does (flock is per open file, so
+   * the command's own attempt on the same file fails in this process too). The pid is a live one, so only the
+   * lock says whether its reader has gone.
    */
   const readCopy = async (rootDir: string, name: string, hold: boolean) => {
     const tag = await run(Effect.flatMap(canonical(rootDir), stageTag))

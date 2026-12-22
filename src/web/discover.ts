@@ -184,7 +184,7 @@ const hitView = (v: unknown): HitView => {
   }
 }
 
-/** discovery asks the discovery API; out reads its answer. */
+/** Asks the discovery API; out reads its answer. */
 const discovery = <A>(u: UI, r: Req, body: Record<string, unknown>, out: (v: unknown) => A | undefined) =>
   Effect.gen(function* () {
     const res = yield* u.call(r, "POST", "/_localbase/model-discovery", "application/json", encodeJSON(body))
@@ -239,7 +239,6 @@ interface RecipeView {
   readonly Installable: boolean
 }
 
-/** One search result. */
 interface CardView {
   readonly Hit: HitView
   readonly ID: string
@@ -258,7 +257,7 @@ interface CardView {
   readonly CanManage: boolean
 }
 
-/** compactCount: 1.2M, 3.4k, 56. */
+/** Such as 1.2M, 3.4k or 56. */
 export const compactCount = (v: number): string => {
   if (v >= 1e6) return `${(v / 1e6).toFixed(1)}M`
   if (v >= 1e3) return `${(v / 1e3).toFixed(1)}k`
@@ -484,7 +483,7 @@ export const getModels = Effect.fn("web.getModels")(function* (u: UI, r: Req, w:
   yield* u.render(r, w, "get", data)
 })
 
-/** discoverPreview reads a repository's files ("Show files"). */
+/** Reads a repository's files ("Show files"). */
 export const discoverPreview = Effect.fn("web.discoverPreview")(function* (u: UI, r: Req, w: Res) {
   const repo = r.postFormValue("repo")
   const cardID = safeID(r.postFormValue("card"))
@@ -508,7 +507,7 @@ const operationOf = (v: unknown) => {
   return op === undefined ? undefined : { State: s(op, "state"), Detail: s(op, "detail") }
 }
 
-/** discoverAdd saves the chosen file to the catalog, and installs it on request. */
+/** Saves the chosen file to the catalog, and installs it on request. */
 export const discoverAdd = Effect.fn("web.discoverAdd")(function* (u: UI, r: Req, w: Res) {
   const repo = r.postFormValue("repo")
   const selector = r.postFormValue("selector")
@@ -541,7 +540,7 @@ export const discoverAdd = Effect.fn("web.discoverAdd")(function* (u: UI, r: Req
   yield* u.fragment(w, "get", "discover-result", data)
 })
 
-/** discoverRecipe installs a catalog-feed recipe. */
+/** Installs a catalog-feed recipe. */
 export const discoverRecipe = Effect.fn("web.discoverRecipe")(function* (u: UI, r: Req, w: Res) {
   const data: Data = {}
   const res = yield* discovery(u, r, { action: "install-recipe", modelId: r.postFormValue("modelId") }, (v) => ({
@@ -562,7 +561,7 @@ export const discoverRecipe = Effect.fn("web.discoverRecipe")(function* (u: UI, 
   yield* u.fragment(w, "get", "discover-result", data)
 })
 
-/** safeID keeps an element id the page made (letters, digits, '-'). */
+/** Keeps an element id the page made (letters, digits, '-'). */
 const safeID = (id: string): string => {
   if (!/^[-a-z0-9]*$/.test(id) || id === "" || id.length > 40) return "card"
   return id

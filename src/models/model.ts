@@ -50,15 +50,11 @@ export interface Fact<T extends string | number> {
 export type StringFact = Fact<string>
 export type IntFact = Fact<number>
 
-/** The unknown string fact. */
 export const unknownString: StringFact = { value: "", source: "", conflict: "" }
-/** The unknown int fact. */
 export const unknownInt: IntFact = { value: 0, source: "", conflict: "" }
 
-/** Whether the fact has a value. */
 export const known = <T extends string | number>(f: Fact<T>): boolean => f.source !== "" && f.conflict === ""
 
-/** A known fact. */
 export function of(value: string, source: string): StringFact
 export function of(value: number, source: string): IntFact
 export function of(value: string | number, source: string): StringFact | IntFact {
@@ -84,7 +80,6 @@ export const merge = <T extends string | number>(a: Fact<T>, b: Fact<T>): Fact<T
 
 // ---- records ------------------------------------------------------------------------------------
 
-/** Artifact roles. */
 export const ROLE_WEIGHTS = "weights"
 export const ROLE_PROJECTOR = "projector" // vision/audio encoder for a chat model
 export const ROLE_TOKENIZER = "tokenizer"
@@ -235,10 +230,8 @@ export const validate = (m: Model): string | undefined => {
   return undefined
 }
 
-/** A variant by id. */
 export const variantById = (m: Model, id: string): Variant | undefined => m.variants.find((v) => v.id === id)
 
-/** Whether the model is for task t. */
 export const hasTask = (m: Model, t: string): boolean => m.tasks.includes(t)
 
 /** The capabilities a backend must keep: tasks plus capabilities. */
@@ -265,7 +258,6 @@ const TASK_KINDS: Readonly<Record<string, string>> = {
   transcription: "stt"
 }
 
-/** The catalog kind of a model's first task. */
 export const modelKind = (m: Model): string => TASK_KINDS[m.tasks[0] ?? ""] ?? "llm"
 
 /** Where a model was acquired: the source of its first file. */

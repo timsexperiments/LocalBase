@@ -245,7 +245,6 @@ interface BudgetInput {
   readonly par: Parallel
 }
 
-/** Why the launch context is what it is. */
 const contextBudget = (input: BudgetInput): ContextBudget => {
   const { cfg, spec, geometry, decision, ctxOverride, recommended, preWindow, window, ctxSize, par } = input
   const b: ContextBudget = {
@@ -428,7 +427,7 @@ export const planArgs = (p: LLMPlan, darwinArm64: boolean): Array<string> => {
 /** This process runs on Apple Silicon. */
 export const darwinArm64 = (): boolean => process.platform === "darwin" && process.arch === "arm64"
 
-/** BackendHost: keeps unauthenticated backends on loopback (wildcards included). */
+/** Keeps unauthenticated backends on loopback (wildcards included). */
 export const backendHost = (host: string): string => {
   let h = host.trim()
   if (h.replace(/\.$/, "").toLowerCase() === "localhost") return h
@@ -447,8 +446,8 @@ export const backendHost = (host: string): string => {
 }
 
 /**
- * ApplyObserved: an observed macOS footprint peak at the exact sha and shape wins outright
- * (observed > measured > feed > estimate).
+ * An observed macOS footprint peak at the exact sha and shape wins outright (observed > measured > feed >
+ * estimate).
  */
 export const applyObserved = (d: Demand, peaks: ReadonlyArray<ObservedPeak>, shape: string): Demand => {
   for (const pk of peaks) {
@@ -467,8 +466,8 @@ export const applyObserved = (d: Demand, peaks: ReadonlyArray<ObservedPeak>, sha
 export const mediaShape = (backendId: string): string => `backend=${backendId}`
 
 /**
- * RaiseToObserved: what a media backend has been seen to need. It only ever raises the estimate:
- * the highest footprint seen, plus the observed margin.
+ * What a media backend has been seen to need. It only ever raises the estimate: the highest footprint seen,
+ * plus the observed margin.
  */
 export const raiseToObserved = (d: Demand, peaks: ReadonlyArray<ObservedPeak>, shape: string): Demand => {
   let high = 0

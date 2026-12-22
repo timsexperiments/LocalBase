@@ -84,7 +84,7 @@ const readManifest = (tr: TarReader) =>
     return m.success
   })
 
-/** checkManifestFiles checks what a manifest lists, before anything is read: by path, with the total. */
+/** Checks what a manifest lists, before anything is read: by path, with the total. */
 export const checkManifestFiles = (
   m: Manifest
 ): Effect.Effect<{ readonly byPath: Map<string, File>; readonly total: number }, Refused> =>
@@ -121,7 +121,7 @@ const checkRoom = (dir: string, need: number) =>
     if (free < need) return yield* refuse("This needs %d bytes of disk, and %d are free.", need, free)
   })
 
-/** mkdirPrivate makes directories that are 0700 from their first moment, whatever the umask. */
+/** Makes directories that are 0700 from their first moment, whatever the umask. */
 export const mkdirPrivate = (dir: string): void => {
   try {
     if (fs.statSync(dir).isDirectory()) return
@@ -208,8 +208,8 @@ const unpack = (gz: GzipReader, dir: string) =>
   })
 
 /**
- * extract reads a whole backup from fd into dir. Every entry must be one the manifest lists, of the size
- * and hash it says, and within limits that are constants.
+ * Reads a whole backup from fd into dir. Every entry must be one the manifest lists, of the size and hash it
+ * says, and within limits that are constants.
  */
 export const extract = (fd: number, dir: string): Effect.Effect<Manifest, Refused | BackupError> =>
   Effect.acquireUseRelease(

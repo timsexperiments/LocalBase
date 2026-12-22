@@ -45,7 +45,7 @@ const usageOf = (g: Gateway, principal: string): Promise<Report> => {
 
 const totals = async (g: Gateway, principal: string): Promise<Stats> => (await usageOf(g, principal)).totals
 
-/** waitUsage: a request's count lands as the handler returns, a moment after the client saw the end. */
+/** A request's count lands as the handler returns, a moment after the client saw the end. */
 const waitUsage = async (g: Gateway, principal: string, want: number): Promise<Report> => {
   let rep: Report | undefined
   const ok = await waitFor(5000, async () => {
@@ -85,10 +85,10 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 const usageGateway = () => newGateway({ fake: true, countUsage: true })
 
-/** minimalWAV: 0.1 s of silence, 24 kHz, mono, 16-bit. */
+/** 0.1 s of silence, 24 kHz, mono, 16-bit. */
 const minimalWAV = () => pcm16WAV(24000, new Uint8Array(4800))
 
-/** The usage gateway with openAPIGateway's speech-to-text service over the fake whisper-server. */
+/** The usage gateway with a speech-to-text service over the fake whisper-server. */
 const usageGatewayWithSTT = async () => {
   const { g, svc } = await mediaGateway("stt", TRANSCRIPTION_MODEL, { noAuth: false, fake: true, countUsage: true })
   return { g, stt: svc }
@@ -597,8 +597,8 @@ test("usage stays out of OTLP", async () => {
   }
 })
 
-// A browser's call through /app/api counts once, as the person, under the route it
-// reached: the forwarded request, not /app/api/, is what the end of ServeHTTP must see.
+// A browser's call through /app/api counts once, as the person, under the route it reached: the forwarded
+// request, not /app/api/, is what must be counted.
 test("usage counts a UI call through /app/api once", async () => {
   const g = await newGateway({ fake: true, countUsage: true, whole: true })
   const token = await Effect.runPromise(issueLocalLink(g.store.sql))

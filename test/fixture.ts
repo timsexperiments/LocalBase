@@ -97,7 +97,6 @@ export const LAB_HOST_FILE = (() => {
   return path
 })()
 
-/** What the fake backend is compiled from. */
 const fakeBackendSources = () => {
   const dir = join(import.meta.dir, "support")
   const parts = readdirSync(join(dir, "fakebackend")).map((f) => join(dir, "fakebackend", f))

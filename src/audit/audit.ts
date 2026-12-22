@@ -16,7 +16,6 @@ import { metadataFor } from "../service/service.ts"
 import { type APIKey, createAPIKey, deleteAPIKey } from "../store/keys.ts"
 import { printable } from "../termsafe/termsafe.ts"
 
-/** One attribute of a record: key and value. */
 export type Attr = readonly [string, unknown]
 
 const errnoOf = (err: unknown): string | undefined => {
@@ -290,17 +289,14 @@ export class Log {
     )
   }
 
-  /** A model's backend being set, reset or chosen at import. */
   backendChanged(action: string, modelId: string, backend: string) {
     return this.write(backendChangedEvent(cliActor(), action, modelId, backend))
   }
 
-  /** A backend definition being added. */
   backendRegistered(id: string) {
     return this.backend("audit.backend-registered", "add", id)
   }
 
-  /** A backend definition being removed. */
   backendRemoved(id: string) {
     return this.backend("audit.backend-removed", "remove", id)
   }

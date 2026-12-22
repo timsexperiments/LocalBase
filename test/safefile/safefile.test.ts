@@ -346,7 +346,7 @@ describe("publish", () => {
   })
 })
 
-// (*os.File).Sync is F_FULLFSYNC on macOS; fullSync is too, and plain fsync elsewhere.
+// fullSync uses F_FULLFSYNC on macOS and plain fsync elsewhere.
 test("fullSync syncs a file and a directory, and refuses a closed descriptor", () => {
   const dir = fs.mkdtempSync(join(tmpdir(), "fullsync-"))
   try {

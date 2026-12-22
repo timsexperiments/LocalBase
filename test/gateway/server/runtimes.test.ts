@@ -11,7 +11,7 @@ import { run } from "../../runtime/llmtest.ts"
 import { chatBody, DECISION_MODEL, EMBEDDING_MODEL, type Gateway, newGateway, waitFor } from "../gatewaytest.ts"
 import { IMAGE_MODEL, mediaGateway, SPEECH_MODEL, TRANSCRIPTION_MODEL } from "./media.ts"
 
-/** tinyHost: plenty of free memory, but a GPU working set too small for any model. */
+/** Plenty of free memory, but a GPU working set too small for any model. */
 const tinyHost: HostProvider = {
   topology: () => ({ unified: true, systemCapacity: 64 * GIB, gpuWorkingSetBytes: 1 << 20 }),
   snapshot: Effect.succeed({ available: 60 * GIB, pressure: "normal" }),

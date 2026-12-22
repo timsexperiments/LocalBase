@@ -65,14 +65,13 @@ import { Jobs } from "./jobs.ts"
 import { errorText } from "../shared/errors.ts"
 import { compareBytes } from "../shared/order.ts"
 
-/** ErrNotFound: an unknown model id. */
+/** An unknown model id. */
 export class NotFoundError extends Data.TaggedError("NotFoundError")<{}> {
   override get message(): string {
     return "model not found"
   }
 }
 
-/** A refused request. */
 export class LibraryError extends Data.TaggedError("LibraryError")<{ readonly message: string }> {}
 
 /** A model with where its files live. spec is undefined for imports. */
@@ -107,7 +106,7 @@ const runsOnThisPlatform = (d: Definition): boolean =>
 
 const cpuOnly = (d: Definition): boolean => d.platforms.every((p) => p.accelerator === "cpu")
 
-/** InstallState reports a backend's install state from the managed runtime layout (and a custom backend's own executable). */
+/** Reports a backend's install state from the managed runtime layout (and a custom backend's own executable). */
 export const installState =
   (runtimesDir: string) =>
   (d: Definition): string => {
@@ -122,7 +121,7 @@ export const installState =
     return MISSING
   }
 
-/** Packaged reports a managed package for a built-in backend on this platform. */
+/** Reports a managed package for a built-in backend on this platform. */
 export const packaged = (d: Definition): boolean =>
   d.runtime !== undefined &&
   runsOnThisPlatform(d) &&
@@ -194,7 +193,7 @@ export class Library {
     return importedEntries(this.root.dir, this.store)
   }
 
-  /** Entries lists catalog models, then imports. */
+  /** Lists catalog models, then imports. */
   entries() {
     // Refreshed each time the effect runs, not when it is built.
     return Effect.suspend(() => {
@@ -211,7 +210,6 @@ export class Library {
     )
   }
 
-  /** Get returns one model. */
   get(id: string) {
     const self = this
     return Effect.gen(function* () {
@@ -227,7 +225,7 @@ export class Library {
     return inspectEntry(e)
   }
 
-  /** Selection resolves the backend that runs a model on this device. */
+  /** Resolves the backend that runs a model on this device. */
   selection(e: Entry) {
     const self = this
     return Effect.gen(function* () {
@@ -238,7 +236,7 @@ export class Library {
     })
   }
 
-  /** SetBackend stores a manual choice. Any registered backend is accepted, whatever detection says. */
+  /** Stores a manual choice. Any registered backend is accepted, whatever detection says. */
   setBackend(id: string, backendId: string, variantId: string) {
     const self = this
     return Effect.gen(function* () {
@@ -255,7 +253,7 @@ export class Library {
     })
   }
 
-  /** ResetBackend returns a model to automatic selection on this device. */
+  /** Returns a model to automatic selection on this device. */
   resetBackend(id: string) {
     const self = this
     return Effect.gen(function* () {
@@ -265,7 +263,7 @@ export class Library {
     })
   }
 
-  /** SaveImport stores an imported model and, when the person chose a backend at import time, that manual choice. */
+  /** Stores an imported model and, when the person chose a backend at import time, that manual choice. */
   saveImport(res: Imported, backendId: string) {
     const self = this
     return Effect.gen(function* () {
@@ -285,7 +283,7 @@ export class Library {
     return Effect.as(this.store.saveImportedModel(stored.id, marshalModel(stored)), stored)
   }
 
-  /** DeleteImported removes an imported model's definition, every device's choice for it, and its files. */
+  /** Removes an imported model's definition, every device's choice for it, and its files. */
   deleteImported(e: Entry) {
     const self = this
     return Effect.gen(function* () {
@@ -297,15 +295,14 @@ export class Library {
     })
   }
 
-  /** Gate resolves a model for the LLM runtime through the selection. */
+  /** Resolves a model for the LLM runtime through the selection. */
   gate(): Gate {
     return this.gateFor(...LLM_TASKS)
   }
 
   /**
-   * GateFor resolves models of the given tasks through the selection, under the caller's fiber: a
-   * download a launch starts stops when the launch does. Only a launch (install) downloads, and only
-   * with installMissing.
+   * Resolves models of the given tasks through the selection, under the caller's fiber: a download a launch
+   * starts stops when the launch does. Only a launch (install) downloads, and only with installMissing.
    */
   gateFor(...tasks: ReadonlyArray<string>): Gate {
     const self = this
@@ -392,8 +389,8 @@ export class Library {
   }
 
   /**
-   * Preview rates a resolved import before downloading, from the facts the source publishes. The
-   * recommendation is checked again against the downloaded files.
+   * Rates a resolved import before downloading, from the facts the source publishes. The recommendation is
+   * checked again against the downloaded files.
    */
   preview(p: Plan): Recommendation {
     this.refresh()
@@ -409,8 +406,8 @@ export class Library {
   }
 
   /**
-   * SelectionKey identifies a model's current selection: the stored manual choice (or automatic
-   * mode) and the registry state. One primary-key read, cheap enough for every request.
+   * Identifies a model's current selection: the stored manual choice (or automatic mode) and the registry
+   * state. One primary-key read, cheap enough for every request.
    */
   selectionKey(modelId: string): Effect.Effect<string> {
     // Refreshed each time the effect runs, not when it is built.
@@ -448,7 +445,6 @@ export class Library {
   }
 }
 
-/** Open builds a library for a root. */
 export const open = Effect.fn("library.open")(function* (
   r: Root,
   st: Store,

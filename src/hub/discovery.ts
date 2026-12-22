@@ -21,7 +21,7 @@ const MAX_CHOICES = 40
 const PREVIEW_CONCURRENT = 4
 const MAX_CATALOG_NOTES = 3
 
-/** CatalogOwner: the tier that provides modelId ("" when none). */
+/** The tier that provides modelId ("" when none). */
 export const catalogOwner = (cat: Catalog, modelId: string): string => cat.byId(modelId)?.origin ?? ""
 
 /** A discovery choice's memory verdict. */
@@ -82,7 +82,7 @@ const choiceAnnotation = (cat: Catalog, info: ModelInfo, path: string): Annotati
   return summarizeAnnotation(found.annotation, found.match, applied)
 }
 
-/** CatalogNotes: the feed annotations shown beside a search result, recipes first. */
+/** The feed annotations shown beside a search result, recipes first. */
 export const catalogNotes = (cat: Catalog, repo: string, sha: string): Array<CatalogNote> => {
   const rank = (a: Annotation) => (a.recipe !== undefined ? 0 : 2) + (a.status === "" ? 1 : 0)
   const anns = [...cat.annotationsForRepo(repo)].sort((a, b) => rank(a) - rank(b)).slice(0, MAX_CATALOG_NOTES)
@@ -96,7 +96,6 @@ export const catalogNotes = (cat: Catalog, repo: string, sha: string): Array<Cat
   })
 }
 
-/** Unsupported as it is written to JSON. */
 const unsupportedJson = (m: Unsupported): JsonObject => ({
   id: m.id,
   supported: m.supported,
@@ -106,8 +105,8 @@ const unsupportedJson = (m: Unsupported): JsonObject => ({
 })
 
 /**
- * WithFeedMarks writes the feed's verified-unsupported marks into a generated entry, removing the
- * marked ids from its capabilities.
+ * Writes the feed's verified-unsupported marks into a generated entry, removing the marked ids from its
+ * capabilities.
  */
 export const withFeedMarks = (spec: JsonObject, marks: ReadonlyArray<Unsupported>): JsonObject => {
   if (marks.length === 0) return spec
@@ -202,7 +201,7 @@ export interface DiscoveryHit extends Hit {
   readonly catalog: ReadonlyArray<CatalogNote>
 }
 
-/** Discover searches the Hub and previews the most downloaded addable results (at most previewLimit). */
+/** Searches the Hub and previews the most downloaded addable results (at most previewLimit). */
 export const discover = (
   c: Client,
   cat: Catalog,
@@ -257,7 +256,6 @@ export const discover = (
     return { hits: out, cached }
   }).pipe(Effect.withSpan("hub.discover"))
 
-/** PreviewRepository previews one repository. */
 export const previewRepository = (
   c: Client,
   cat: Catalog,

@@ -67,7 +67,6 @@ const conditioning = (c: Checker, obj: Obj) => {
   }
 }
 
-/** Checks a create request. */
 export const validateVideoCreate = (v: unknown): Checker => {
   const c = new Checker()
   if (!isObject(v)) {
@@ -153,7 +152,6 @@ export const qualifiedVideoInput = (req: Obj, spec: Spec | undefined): Obj | und
   return validVideoInput(candidate) ? candidate : undefined
 }
 
-/** Names the accepted profile. */
 export const videoProfileMismatchMessage = (req: Obj, spec: Spec | undefined): string => {
   if (spec === undefined || spec.kind !== "video" || spec.videoRuntime === undefined) {
     return "This model does not support video generation."
@@ -184,7 +182,6 @@ export const videoProfileMismatchMessage = (req: Obj, spec: Spec | undefined): s
   return msg
 }
 
-/** The public job object. */
 export const projectVideoJob = (j: Job): Obj => {
   const out: Obj = {
     object: "localbase.video.job",

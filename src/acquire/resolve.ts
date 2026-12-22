@@ -79,7 +79,6 @@ import {
 } from "./resolveText.ts"
 import { compareBytes } from "../shared/order.ts"
 
-/** An import request. */
 export interface Request {
   /** hf:org/repo, https://huggingface.co/org/repo[/blob/rev/file], https://..., http://..., or a local path */
   readonly source: string

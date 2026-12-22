@@ -35,7 +35,6 @@ export const addToCatalog = (rootDir: string, catalog: Catalog, resolved: Resolv
     return added
   })
 
-/** The entry can't be removed. */
 export class EntryNotRemovableError extends Data.TaggedError("EntryNotRemovableError")<{ readonly message: string }> {}
 
 /**

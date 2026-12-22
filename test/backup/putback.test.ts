@@ -28,7 +28,7 @@ import {
 
 cleanUpAfterAll()
 
-/** stageFile stages a file over a new root and says what the report would. */
+/** Stages a file over a new root and says what the report would. */
 const stageFile = async (file: string) => {
   const s = await ok(stage(file, join(tempDir(), "new"), false))
   s.discard()

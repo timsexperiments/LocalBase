@@ -6,9 +6,8 @@ import { marshalIndent } from "../shared/json.ts"
 import { flag, jsonReader, orEmpty, sparse, text, texts, whole } from "../shared/schema.ts"
 import { RemovedSecretSchema } from "./secrets.ts"
 
-/** Format is what this version writes and reads. */
+/** What this version writes and reads. */
 export const FORMAT = "localbase.backup/v2"
-/** A backup's file extension. */
 export const EXTENSION = ".lbbackup"
 
 const FileSchema = Schema.Struct({ path: text, size: whole, sha256: text })

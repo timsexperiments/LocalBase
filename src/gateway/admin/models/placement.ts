@@ -58,7 +58,7 @@ const sameRequest = (a: Request, b: Request): boolean => {
 export const pendingNextLoad = (plan: LLMPlan, req: Request, cfg: Config): boolean =>
   !sameRequest(plan.placementRequest ?? { mode: "" }, req) || plan.budget.configured_ceiling !== cfg.ctxSize
 
-/** placementState: the stored choice, the loaded split and the next load's split. */
+/** The stored choice, the loaded split and the next load's split. */
 const placementState = (h: Handler, reply: Reply, placement: Placement, id: string) =>
   Effect.gen(function* () {
     const req = yield* placement.request(id)
@@ -105,7 +105,7 @@ const placementBody = bodyReader(
   "ignore"
 )
 
-/** placementAPI: /_localbase/models/{id}/placement. */
+/** /_localbase/models/{id}/placement. */
 export const placementAPI = (
   h: Handler,
   id: string
@@ -145,8 +145,8 @@ export const placementAPI = (
   })
 
 /**
- * placementRuntimeState: tells the local CLI, behind the instance token, whether a model is loading,
- * the split it was loaded with, and whether its next load would differ.
+ * Tells the local CLI, behind the instance token, whether a model is loading, the split it was loaded with,
+ * and whether its next load would differ.
  */
 export const placementRuntimeState = (h: Handler): Effect.Effect<Response, never, Req> =>
   Effect.gen(function* () {

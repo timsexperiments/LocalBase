@@ -92,7 +92,6 @@ const takes = (route: Route, method: string): boolean =>
 export interface WebUI {
   /** The pages, including the sign-in pages the gateway asks for. */
   readonly ui: UI
-  /** Every route's pattern. */
   readonly patterns: ReadonlyArray<string>
   /** Serves a request under / or /app/. */
   readonly handle: (r: AuthRequest, tls?: boolean) => Effect.Effect<Response>

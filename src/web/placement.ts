@@ -12,7 +12,6 @@ import { type Req, type Res } from "./http.ts"
 import { encodeJSON, field, num, parseInteger, parseJSON, record, str } from "./json.ts"
 import { isObject } from "../shared/guards.ts"
 
-/** One split, and its details in words. */
 export interface PlacementSplit {
   readonly Mode: string
   readonly Platform: string
@@ -128,7 +127,7 @@ export const placementData = Effect.fn("web.placementData")(function* (
   return v
 })
 
-/** placementPost saves the card's form through the API. */
+/** Saves the card's form through the API. */
 export const placementPost = Effect.fn("web.placementPost")(function* (u: UI, r: Req, w: Res) {
   const id = r.pathValue("id")
   const fragment = (notice: string, failure: string) =>

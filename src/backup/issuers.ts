@@ -17,9 +17,8 @@ import type { IssuerLine, Unbound } from "./manifest.ts"
 import type { Options } from "./options.ts"
 
 /**
- * checkBindingRows refuses what the gateway's own loader doesn't look at. loadPolicy ignores a row with
- * nothing to attach to, so a crafted one would sit unseen, and bind when a matching binding was added
- * later.
+ * Refuses what the gateway's own loader doesn't look at. loadPolicy ignores a row with nothing to attach to,
+ * so a crafted one would sit unseen, and bind when a matching binding was added later.
  */
 export const checkBindingRows = (sql: SqlClient.SqlClient) =>
   Effect.gen(function* () {
@@ -67,7 +66,7 @@ export const checkBindingRows = (sql: SqlClient.SqlClient) =>
     }
   })
 
-/** bindingsOf counts, per issuer, what a database's bindings and invitations cover. */
+/** Counts, per issuer, what a database's bindings and invitations cover. */
 export const bindingsOf = (sql: SqlClient.SqlClient, access: BrowserAccess | undefined) =>
   Effect.gen(function* () {
     const active = issuersOf(access)
@@ -98,7 +97,7 @@ export const bindingsOf = (sql: SqlClient.SqlClient, access: BrowserAccess | und
     return { issuers: issuers as ReadonlyArray<IssuerLine>, unbound }
   })
 
-/** describeBindings is bindingsOf for what a backup is about to hold, for its manifest. */
+/** {@link bindingsOf} for what a backup is about to hold, for its manifest. */
 export const describeBindings = (content: string, o: Options) =>
   withReadOnly(join(content, "local-base.db"), o, ({ sql }) =>
     Effect.gen(function* () {
@@ -110,7 +109,8 @@ export const describeBindings = (content: string, o: Options) =>
 export const unboundTotal = (u: Unbound): number => u.Emails + u.Domains + u.Invitations
 
 /**
- * unboundNote says what will happen to rows that name no provider. What becomes of them depends on how many providers there are at the next start.
+ * Says what will happen to rows that name no provider. What becomes of them depends on how many providers
+ * there are at the next start.
  */
 export const unboundNote = (u: Unbound, access: BrowserAccess | undefined): string => {
   const n = unboundTotal(u)
@@ -126,8 +126,8 @@ export const unboundNote = (u: Unbound, access: BrowserAccess | undefined): stri
 }
 
 /**
- * bindingKeys lists a database's role bindings by role name, since a role's id doesn't survive a policy
- * being applied, along with the issuer each trusts.
+ * Lists a database's role bindings by role name, since a role's id doesn't survive a policy being applied,
+ * along with the issuer each trusts.
  */
 export const bindingKeys = (sql: SqlClient.SqlClient) =>
   Effect.gen(function* () {
@@ -158,8 +158,8 @@ export const bindingKeys = (sql: SqlClient.SqlClient) =>
   })
 
 /**
- * returningBindings counts, per issuer, the bindings a backup holds and the target no longer does. Nothing
- * records that a binding was withdrawn, so it can only be reported, not kept withdrawn.
+ * Counts, per issuer, the bindings a backup holds and the target no longer does. Nothing records that a
+ * binding was withdrawn, so it can only be reported, not kept withdrawn.
  */
 export const returningBindings = (staged: SqlClient.SqlClient, target: SqlClient.SqlClient) =>
   Effect.gen(function* () {

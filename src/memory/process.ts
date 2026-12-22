@@ -37,7 +37,6 @@ export const output = (
     })
   ).pipe(Effect.orElseSucceed(() => undefined))
 
-/** The spawner in context. */
 export const spawner: Effect.Effect<Spawner, never, ChildProcessSpawner.ChildProcessSpawner> = Effect.gen(function* () {
   return yield* ChildProcessSpawner.ChildProcessSpawner
 })

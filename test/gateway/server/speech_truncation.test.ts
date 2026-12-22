@@ -16,7 +16,7 @@ afterAll(() => {
   for (const d of dirs.splice(0)) removeDir(d)
 })
 
-/** newSpeechGateway: the fake tts-server behind a no-auth gateway, logging through the production pipeline. */
+/** The fake tts-server behind a no-auth gateway, logging through the production pipeline. */
 const newSpeechGateway = async () => {
   const dir = tempDir("lb-speech-logs-")
   dirs.push(dir)
@@ -29,7 +29,7 @@ const newSpeechGateway = async () => {
   return { g, logs }
 }
 
-/** numberList: "1, 2, 3, ..." to 256 characters, the input that exposed the cut on the real runtime. */
+/** "1, 2, 3, ..." to 256 characters, the input that exposed the cut on the real runtime. */
 const numberList = (): string => {
   let s = ""
   for (let i = 1; s.length < 256; i++) s += `${i}, `
@@ -47,7 +47,7 @@ const SPEECH_CAP_BYTES = 256 * 1920 * 2
 
 type Json = Record<string, unknown>
 
-/** loggedEvent: the first event of a name in the pipeline's JSONL. */
+/** The first event of a name in the pipeline's JSONL. */
 const loggedEvent = (jsonl: string, name: string): Json => {
   for (const line of jsonl.split("\n")) {
     try {

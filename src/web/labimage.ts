@@ -157,7 +157,7 @@ const editBody = (q: ImageRequest, picture: Uint8Array, ctype: string) => {
 const imageSizeOffered = (size: string): boolean =>
   Object.values(IMAGE_SHAPES).some((s) => s.standard === size || s.large === size)
 
-/** imageEdits says whether a picture model can start from a picture, by the same answer the API goes by. */
+/** Says whether a picture model can start from a picture, by the same answer the API goes by. */
 export const imageEdits = Effect.fn("web.imageEdits")(function* (u: UI, id: string) {
   const s = u.d.catalog?.byId(id)
   if (s === undefined) return false
@@ -165,7 +165,7 @@ export const imageEdits = Effect.fn("web.imageEdits")(function* (u: UI, id: stri
   return Result.isSuccess(res) && has(res.success, "image-to-image")
 })
 
-/** imageSize reads a PNG's or a JPEG's size, or undefined. */
+/** Reads a PNG's or a JPEG's size, or undefined. */
 const imageSize = (b: Uint8Array): { width: number; height: number } | undefined => {
   const view = new DataView(b.buffer, b.byteOffset, b.byteLength)
   if (b.length >= 24 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) {
@@ -207,7 +207,7 @@ const editRequest = Effect.fn("web.editRequest")(function* (u: UI, r: Req, q: Im
   return { msg: "", ...editBody(q, source.body, source.ctype) } as const
 })
 
-/** randomSeed leaves room for a batch: the API takes seeds up to 2^31-1. */
+/** Leaves room for a batch: the API takes seeds up to 2^31-1. */
 export const randomSeed = (): number => randomInt(0, 2147483647 - 10)
 
 export const imageForm = (r: Req): { q: ImageRequest; msg: string } => {
@@ -251,7 +251,7 @@ export const imageForm = (r: Req): { q: ImageRequest; msg: string } => {
 
 const MAX_SEED = 2 ** 31 - 1
 
-/** startImages starts one run for the batch and answers with its tray item; false: no runs here. */
+/** Starts one run for the batch and answers with its tray item; false: no runs here. */
 export const startImages = Effect.fn("web.startImages")(function* (u: UI, r: Req, w: Res, q: ImageRequest) {
   if (!(yield* runsServed(u, r))) return false
   if (q.Seed < 0) q.Seed = randomSeed()
@@ -292,7 +292,7 @@ export const startImages = Effect.fn("web.startImages")(function* (u: UI, r: Req
   return true
 })
 
-/** labImageAgain repeats one picture of a result: Regenerate with its seed, Vary with a new one. */
+/** Repeats one picture of a result: Regenerate with its seed, Vary with a new one. */
 export const labImageAgain = Effect.fn("web.labImageAgain")(function* (u: UI, r: Req, w: Res) {
   const note = notesOf(u).get(ownerOf(u, r), r.pathValue("id"))
   const d = note?.data

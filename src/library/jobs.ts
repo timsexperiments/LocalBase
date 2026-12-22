@@ -39,14 +39,12 @@ export const MAX_ACTIVE_IMPORTS = 4
 /** How many finished jobs stay readable. */
 export const KEPT_FINISHED_IMPORTS = 64
 
-/** ErrImportsBusy. */
 export class ImportsBusyError extends Data.TaggedError("ImportsBusyError")<{}> {
   override get message(): string {
     return "Too many imports are running. Wait for one to finish, or cancel one."
   }
 }
 
-/** ErrImportRunning. */
 export class ImportRunningError extends Data.TaggedError("ImportRunningError")<{}> {
   override get message(): string {
     return "This model is already being imported."
@@ -95,7 +93,7 @@ interface Running extends Job {
   done: Fiber.Fiber<void, never> | undefined
 }
 
-/** time.Time's JSON: RFC 3339 with the local offset (milliseconds, trailing zeros dropped). */
+/** RFC 3339 with the local offset (milliseconds, trailing zeros dropped). */
 const rfc3339 = (ms: number): string => {
   const d = new Date(ms)
   const off = -d.getTimezoneOffset()
@@ -108,7 +106,6 @@ const rfc3339 = (ms: number): string => {
   )
 }
 
-/** A job as it is written to JSON. */
 export const marshalJob = (j: Job): string => {
   let out = `{"id":${JSON.stringify(j.id)},"state":${JSON.stringify(j.state)},"progress":${marshalProgress(j.progress)}`
   if (j.error !== "") out += `,"error":${JSON.stringify(j.error)}`
@@ -137,7 +134,6 @@ export interface Hooks {
 const TIMED_OUT =
   "The import took too long and was stopped. Try again to resume it. Whoever runs this LocalBase can allow longer."
 
-/** The imports of one library. */
 export class Jobs {
   hooks: Hooks = {}
   private readonly byId = new Map<string, Running>()
@@ -185,7 +181,7 @@ export class Jobs {
       const recorded = yield* l.store.importedModels()
       // a real model: fetch and publish refuse to replace it
       if (recorded.some((m) => m.id === id)) return
-      // os.RemoveAll's error is the import's
+      // A failure to remove is the import's
       yield* Effect.try({
         try: () => fs.rmSync(dest, { recursive: true, force: true }),
         catch: (e) => FileSystemError.from(dest, e)
@@ -193,16 +189,16 @@ export class Jobs {
     })
   }
 
-  /** PrepareImport clears what an earlier crash left of this import. Call it before fetching. */
+  /** Clears what an earlier crash left of this import. Call it before fetching. */
   prepareImport(plan: Plan) {
     if (!fs.existsSync(importedDir(this.l.root.dir, plan.id))) return Effect.void
     return this.underLease(this.reclaim(plan.id))
   }
 
   /**
-   * PublishImport moves a fetched import into place and records it, holding the root across both,
-   * so a model is listed only once its files are all there. Once the files are in place it
-   * finishes: an interruption from then on would leave them. done hears of the finished import.
+   * Moves a fetched import into place and records it, holding the root across both, so a model is listed only
+   * once its files are all there. Once the files are in place it finishes: an interruption from then on would
+   * leave them. done hears of the finished import.
    */
   publishImport(
     fetched: Fetched,
@@ -226,8 +222,8 @@ export class Jobs {
   }
 
   /**
-   * ImportLimits gives a plan the limits this root sets, and says how long (ms) the import may run.
-   * A value that can't be read counts as unset, so the defaults hold.
+   * Gives a plan the limits this root sets, and says how long (ms) the import may run. A value that can't be
+   * read counts as unset, so the defaults hold.
    */
   importLimits(plan: Plan): Effect.Effect<number> {
     const self = this
@@ -295,8 +291,8 @@ export class Jobs {
   }
 
   /**
-   * StartImport runs an import in the background, in the services of the caller. It fails with
-   * ImportRunningError when the model is being imported already, ImportsBusyError past the cap.
+   * Runs an import in the background, in the services of the caller. Fails with ImportRunningError when the
+   * model is being imported already, ImportsBusyError past the cap.
    */
   start(plan: Plan, backend: string): Effect.Effect<string, ImportsBusyError | ImportRunningError> {
     const self = this
@@ -425,8 +421,8 @@ export class Jobs {
   }
 
   /**
-   * CancelImport stops a running import and discards what it downloaded. It reports whether the job
-   * exists; a finished job stays as it ended.
+   * Stops a running import and discards what it downloaded. Whether the job exists; a finished job stays as
+   * it ended.
    */
   cancel(id: string): boolean {
     const job = this.byId.get(id)
@@ -438,7 +434,7 @@ export class Jobs {
     return true
   }
 
-  /** StopImports ends running imports for a shutdown, within grace. What they downloaded stays, to resume after a restart. */
+  /** Ends running imports for a shutdown, within grace (ms). What they downloaded stays, to resume after a restart. */
   stop(graceMs: number): Effect.Effect<void> {
     const pending: Array<Fiber.Fiber<void, never>> = []
     for (const job of this.byId.values()) {
@@ -448,7 +444,6 @@ export class Jobs {
     return Fiber.awaitAll(pending).pipe(Effect.timeoutOption(Duration.millis(graceMs)), Effect.asVoid)
   }
 
-  /** A snapshot of a job, or undefined. */
   job(id: string): Job | undefined {
     const j = this.byId.get(id)
     if (j === undefined) return undefined

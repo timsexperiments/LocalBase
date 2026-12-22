@@ -97,7 +97,6 @@ export const systemRunner =
     )
   }
 
-/** The executable that manages m's service. */
 export const executable = (m: Pick<Metadata, "manager">): string =>
   m.manager === TASK_MANAGER ? powershell() : m.manager === "launchd" ? "/bin/launchctl" : "/usr/bin/systemctl"
 
@@ -191,8 +190,8 @@ export const hasEvidence = (r: Root): Effect.Effect<boolean> =>
   })
 
 /**
- * Removes path, fine if it's already gone: os.Remove, which also removes an empty directory. A failure
- * gives its cause alone, since the message it goes in names the path.
+ * Removes a file or an empty directory; fine if it's already gone. A failure gives its cause alone, since the
+ * message it goes in names the path.
  */
 const removeIfThere = (path: string): string | undefined => {
   try {
@@ -204,7 +203,7 @@ const removeIfThere = (path: string): string | undefined => {
       fs.rmdirSync(path)
       return undefined
     } catch (e1) {
-      // Both failed: os.Remove reports rmdir's error unless the path isn't a directory.
+      // Both failed: report rmdir's error unless the path isn't a directory.
       const err = errnoOf(e1) === "ENOTDIR" ? e : e1
       return errnoOf(err) === "ENOENT" ? undefined : errnoReason(err)
     }
@@ -213,7 +212,6 @@ const removeIfThere = (path: string): string | undefined => {
 
 const errnoOf = (e: unknown): string => (typeof e === "object" && e !== null && "code" in e ? String(e.code) : "")
 
-/** A root's service manager. */
 export class Manager {
   /** runner runs one manager command (tests: a fake that records what it was asked). */
   constructor(readonly runner: Runner) {}

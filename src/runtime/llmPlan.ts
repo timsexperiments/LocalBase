@@ -125,7 +125,6 @@ export class LlmPlanner {
     }
   })
 
-  /** The demand this launch is admitted with. */
   demandFor(modelId: string, plan: LLMPlan, t: Target | undefined): Effect.Effect<Demand> {
     if (t !== undefined && t.backend.adapter === "process-openai/v1") {
       return Effect.succeed(declaredDemand(plan.artifactBytes, t.backend))

@@ -1,6 +1,5 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** `init` and `keys`. */
 import { Effect } from "effect"
 import { DEFAULT_KEY_SCOPES } from "../auth/auth.ts"
 import { publicKey } from "../auth/keys.ts"

@@ -100,7 +100,7 @@ export const killAllBackends = (): number => {
   return everyProcess.size
 }
 
-/** Splits output into lines, keeping at most OUTPUT_LINE_BUFFER bytes of each (bufio.ReadLine). */
+/** Splits output into lines, keeping at most OUTPUT_LINE_BUFFER bytes of each. */
 export class LineSplitter {
   private parts: Array<Uint8Array> = []
   private kept = 0
@@ -122,7 +122,7 @@ export class LineSplitter {
           this.kept += take
         }
         if (this.kept >= OUTPUT_LINE_BUFFER && (nl < 0 || end - start > take)) {
-          // A full buffer: ReadLine returns it as a line, and the rest of the line is dropped.
+          // A full buffer counts as a line, and the rest of the line is dropped.
           this.flush()
           this.skipping = true
         }
@@ -195,7 +195,7 @@ export class Process {
     return out
   }
 
-  /** cmd.Wait's error text, once the process has exited. */
+  /** Only meaningful once the process has exited. */
   exitErr(): string {
     return exitText(this.status)
   }

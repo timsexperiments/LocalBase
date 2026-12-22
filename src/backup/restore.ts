@@ -21,7 +21,7 @@ import { checkTarget, existingAncestor } from "./restoreTarget.ts"
 import { validate } from "./restoreValidate.ts"
 import { busyMessage, readableDatabase, readRoot, unfinishedWriteMessage } from "./secrets.ts"
 
-/** Staged is a backup read and checked, in a private directory beside its target. */
+/** A backup read and checked, in a private directory beside its target. */
 export class Staged {
   constructor(
     readonly report: Report,
@@ -55,9 +55,9 @@ export class Staged {
 }
 
 /**
- * stage reads a backup into a private directory and checks all of it. It changes nothing else, so a dry
- * run is stage and discard. bringBack names keys to take the backup's version of, where the root being
- * replaced has its own.
+ * Reads a backup into a private directory and checks all of it. It changes nothing else, so a dry run is
+ * stage and discard. bringBack names keys to take the backup's version of, where the root being replaced has
+ * its own.
  */
 export const stage = (
   file: string,

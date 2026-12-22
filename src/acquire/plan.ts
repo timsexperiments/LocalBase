@@ -14,22 +14,19 @@ export const WARN_INSECURE_HTTP = "insecure-http"
 export const WARN_LOCAL_FILE = "local-file"
 export const WARN_UNKNOWN_SIZE = "unknown-size"
 
-/** The spec's text for unverified sources. */
+/** What a person confirms before an unverified source is contacted. */
 export const CUSTOM_SOURCE_WARNING =
   "This file comes from a custom source that LocalBase has not verified. Only download files you trust. " +
   "A successful download does not guarantee the model is safe or compatible."
 
-/** Shown for plain HTTP. */
 export const INSECURE_HTTP_WARNING =
   "This address uses plain HTTP. The file and any headers you send can be read or changed in transit."
 
-/** Shown to the person importing. */
 export interface Warning {
   readonly code: string
   readonly text: string
 }
 
-/** One file to fetch. */
 export interface PlannedFile {
   filename: string
   role: string
@@ -80,7 +77,7 @@ export interface Plan {
   hfOrigins: ReadonlyArray<string>
   allowPrivate: boolean
   onHost: boolean
-  /** Stand in for install.freeBytes and the free-space interval (tests). */
+  /** Tests: stand in for freeBytes and FREE_SPACE_EVERY. */
   available: Available | undefined
   checkEvery: number
 }

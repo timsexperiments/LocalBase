@@ -24,7 +24,7 @@ import { setup, testStore } from "../../auth/helpers.ts"
 
 setup()
 
-/** gatewaytest.Pages: local sign-in's pages as a word each, for tests to tell them apart. */
+/** Local sign-in's pages as a word each, for tests to tell them apart. */
 const word = (status: number, body: string) => new Response(body, { status })
 const pages: LoginPages = {
   loginHelp: (r, status) => word(status, localRequest(r) ? "help local" : "help remote"),
@@ -50,9 +50,9 @@ afterAll(() => {
 })
 
 /**
- * newAccessHarness: an Access served over a real socket, which is what the loopback rule reads, with
- * local sign-in's pages, no browser sign-in and a scratch store. The API behind it answers 200 to what
- * it is allowed (GET /_localbase/models), with its path and the names of the headers it got.
+ * An Access served over a real socket, which is what the loopback rule reads, with local sign-in's pages, no
+ * browser sign-in and a scratch store. The API behind it answers 200 to what it is allowed (GET
+ * /_localbase/models), with its path and the names of the headers it got.
  */
 const harness = async (options: { readonly noAuth?: boolean; readonly caller?: Principal } = {}): Promise<Harness> => {
   const store = await testStore()
@@ -86,7 +86,7 @@ const harness = async (options: { readonly noAuth?: boolean; readonly caller?: P
   return { base: `http://127.0.0.1:${server.port}`, access, store, seen }
 }
 
-/** LocalClient.Send: a request with the headers in set (Host sets the request's host), not following redirects. */
+/** Sends a request with the headers in set (Host sets the request's host), not following redirects. */
 const send = async (
   h: Harness,
   method: string,
@@ -103,7 +103,7 @@ const send = async (
   return { resp, body: await resp.text() }
 }
 
-/** LocalClient.Redeem: posts a local sign-in link's token as the sign-in page does, with any extra headers. */
+/** Posts a local sign-in link's token as the sign-in page does, with any extra headers. */
 const redeem = (h: Harness, token: string, extra: Readonly<Record<string, string>> = {}) =>
   send(h, "POST", LOCAL_ONCE_PATH, encodeQuery(new Map([["token", [token]]])), {
     Origin: h.base,
@@ -112,7 +112,7 @@ const redeem = (h: Harness, token: string, extra: Readonly<Record<string, string
     ...extra
   })
 
-/** SessionCookie: signs in with a new local link and returns the session cookie, checking how it is set. */
+/** Signs in with a new local link and returns the session cookie, checking how it is set. */
 const sessionCookie = async (h: Harness): Promise<string> => {
   const token = await run(issueLocalLink(h.store.sql))
   const { resp, body } = await redeem(h, token)
@@ -127,7 +127,7 @@ const sessionCookie = async (h: Harness): Promise<string> => {
   return `${c.name}=${c.value}`
 }
 
-/** LocalUI: the headers the UI sends with a local session's cookie, from origin. */
+/** The headers the UI sends with a local session's cookie, from origin. */
 const localUI = (cookie: string, origin: string): Record<string, string> => ({
   Cookie: cookie,
   "X-Localbase-Ui": "1",
@@ -178,7 +178,7 @@ describe("local sessions through Access", () => {
         label,
         status: 200
       })
-      // MustLocalRequest: a request made but not sent has no peer, so it is never local.
+      // A request made but not sent has no peer, so it is never local.
       const unsent: AuthRequest = {
         method: "GET",
         url: "/app",

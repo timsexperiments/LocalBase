@@ -66,7 +66,7 @@ const statusOf = (text: string): number => {
   return line === "" ? 0 : Number(line.split(" ")[1] ?? 0)
 }
 
-/** served: how a connection ended up within ms: the status it was answered with (0 for none) and whether it was closed. */
+/** How a connection ended up within ms: the status it was answered with (0 for none) and whether it was closed. */
 const served = async (c: Conn, ms: number) => {
   await waitFor(ms, () => c.closed())
   return { status: statusOf(c.text()), closed: c.closed() }
@@ -89,13 +89,13 @@ const firstResponse = async (c: Conn, ms: number) => {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
-/** paddedChat: a valid request padded with whitespace to size bytes. */
+/** A valid request padded with whitespace to size bytes. */
 const paddedChat = (content: string, size: number): string => {
   const b = JSON.stringify({ model: CHAT_MODEL, messages: [{ role: "user", content }] })
   return b.length < size ? b + " ".repeat(size - b.length) : b
 }
 
-/** throttled: a body sent in pieces, a gap apart, like a phone on a slow link. */
+/** A body sent in pieces, a gap apart, like a phone on a slow link. */
 const throttled = (body: string, pieces: number, gapMs: number): ReadableStream<Uint8Array> => {
   const bytes = new TextEncoder().encode(body)
   const size = Math.floor(bytes.length / pieces) + 1
@@ -362,7 +362,7 @@ test("a drain is not extended by trickling", async () => {
   expect(elapsed).toBeLessThanOrEqual(1000)
 })
 
-/** uploadSession: a browser session's cookie for the "owner" account. */
+/** A browser session's cookie for the "owner" account. */
 const uploadSession = async (l: LimitsGateway): Promise<string> => {
   const token = await Effect.runPromise(
     createSession(l.g.store, "owner", { issuer: "https://idp.example", subject: "s", verifiedEmail: "" })
@@ -370,7 +370,7 @@ const uploadSession = async (l: LimitsGateway): Promise<string> => {
   return `${SESSION_COOKIE}=${token}`
 }
 
-/** limitsAccess: browser sign-in at https://lb.example, through one OIDC provider, granting perms. */
+/** Browser sign-in at https://lb.example, through one OIDC provider, granting perms. */
 const limitsAccess = (...perms: Array<string>): BrowserAccess => ({
   origin: "https://lb.example",
   permissions: perms,

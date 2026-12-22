@@ -23,11 +23,9 @@ export const CHAT_ROLE = `{"name":"chat","description":"","permissions":["infere
 export const ADMIN_ROLE = `{"name":"admin","description":"","permissions":["access:read","access:manage"]}`
 export const CONFIGURE_CLOUDFLARE = `{"action":"configure-cloudflare","provider":{"kind":"cloudflare-access","teamDomain":"team.cloudflareaccess.com","audience":"aud"},"origin":"https://lb.example.test","permissions":["inference:chat"]}`
 
-/** gatewaytest.PolicyRequest */
 export const policyRequest = (revision: string, roles: string, bindings: string, defaultRole: string) =>
   `{"action":"apply-policy","expectedPolicyRevision":${revision},"policy":{"roles":[${roles}],"bindings":[${bindings}],"defaultRole":${defaultRole}}}`
 
-/** gatewaytest.KeyAction */
 export const keyAction = (action: string, id: string, ...scopes: Array<string>) =>
   scopes.length === 0
     ? `{"action":"${action}","keyId":"${id}"}`
@@ -65,7 +63,6 @@ export interface HarnessOptions {
   readonly fetch?: typeof fetch
 }
 
-/** newKeysHarness */
 export const newHarness = async (o: HarnessOptions = {}): Promise<Harness> => {
   const root = tempDir()
   const st = await open(join(root, "local-base.db"))

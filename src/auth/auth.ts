@@ -44,7 +44,6 @@ export type Permission = (typeof PERMISSIONS)[number]
 
 const KNOWN: ReadonlySet<string> = new Set(PERMISSIONS)
 
-/** Whether s is a permission. */
 export const isPermission = (s: string): s is Permission => KNOWN.has(s)
 
 /** Granted to new keys unless scopes are given. */
@@ -112,7 +111,7 @@ export const token = (headers: HeaderSource, mode: string): string => {
 export const isBrowser = (headers: HeaderSource): boolean =>
   header(headers, "Origin") !== "" || header(headers, "Sec-Fetch-Site") !== ""
 
-/** subtle.ConstantTimeCompare on the strings' bytes. */
+/** Compares the strings' bytes in constant time. */
 export const constantTimeEqual = (a: string, b: string): boolean => {
   const x = Buffer.from(a)
   const y = Buffer.from(b)
@@ -143,7 +142,6 @@ export class Resolver {
     return this.resolveKey(raw)
   }
 
-  /** Resolves a raw API key, or ANONYMOUS. */
   resolveKey(raw: string) {
     return Effect.map(resolveAPIKey(this.sql, raw), (k): Principal =>
       k === undefined ? ANONYMOUS : { kind: "api-key", id: k.id, name: k.name, permissions: canonical(k.scopes) }

@@ -18,7 +18,7 @@ afterAll(() => {
   for (const d of dirs) fs.rmSync(d, { recursive: true, force: true })
 })
 
-/** Runs an effect with XDG_RUNTIME_DIR set, as t.Setenv does; nothing reaches the real runtime directory. */
+/** Runs an effect with XDG_RUNTIME_DIR set; nothing reaches the real runtime directory. */
 const inRuntime =
   (runtime: string) =>
   <A, E>(e: Effect.Effect<A, E>): Promise<A> =>

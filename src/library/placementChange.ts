@@ -19,7 +19,6 @@ export interface Placement {
   request(modelId: string): Effect.Effect<PlacementRequest>
 }
 
-/** The stored placement of deviceId in store. */
 export const storedPlacement = (store: Pick<Store, "placement">, deviceId: string): Placement => ({
   deviceId,
   request: (modelId) =>

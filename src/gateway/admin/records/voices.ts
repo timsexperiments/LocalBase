@@ -48,7 +48,7 @@ export const VOICE_MULTIPART_OVERHEAD = 16 * 1024
 
 const NO_STORE = { "cache-control": "no-store" }
 
-/** The answer for a voices.Error, with its status and param; undefined for any other failure. */
+/** The answer for a voices error, with its status and param; undefined for any other failure. */
 export const voiceErrorResponse = (err: unknown): Response | undefined => {
   if (!(err instanceof VoiceError)) return undefined
   let status = 400
@@ -178,7 +178,7 @@ const parseCreate = (): Effect.Effect<
     return Result.succeed({ name: n.value, consent: c !== undefined && !c.isFile && c.value === "true", audio: a.file })
   })
 
-/** voicesAPI serves /_localbase/voices and the paths below it. */
+/** Serves /_localbase/voices and the paths below it. */
 export const voicesAPI = (o: Options): Effect.Effect<Response, never, Request> =>
   Effect.gen(function* () {
     const request = yield* HttpServerRequest.HttpServerRequest

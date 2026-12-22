@@ -62,7 +62,6 @@ export interface Finding {
 /** A Finding as a JSON value. */
 export const findingValue = (f: Finding) => omitEmpty(f, "drops", "missing")
 
-/** Reason codes. */
 export const CODE_QUALIFIED_CATALOG = "qualified-by-catalog"
 export const CODE_ARCH_QUALIFIED = "architecture-qualified"
 export const CODE_ARCH_DOCUMENTED = "architecture-documented-upstream"

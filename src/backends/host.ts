@@ -53,7 +53,6 @@ export const host = (h: Partial<Host> = {}): Host => ({
 /** A Host as a JSON value. */
 export const hostValue = (h: Host) => omitEmpty(h, "unpackaged", "unpinned")
 
-/** Whether the host has an accelerator. */
 export const has = (h: Host, acc: string): boolean => h.accelerators.includes(acc)
 
 /** A record lookup that sees own keys only. */
@@ -245,5 +244,4 @@ export const deviceId = Effect.fn("backends.deviceId")(function* (o: ProbeOption
     .toString("hex")
 })
 
-/** strings.Trim(s, `"`). */
 const trimQuotes = (s: string): string => s.replace(/^"+/, "").replace(/"+$/, "")

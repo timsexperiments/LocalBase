@@ -124,7 +124,6 @@ const useWAL = Effect.fn("store.useWAL")(function* (sql: SqlClient.SqlClient) {
   }
 })
 
-/** An open store. */
 export class Store {
   private closed = false
 
@@ -398,5 +397,4 @@ export const open = Effect.fn("store.open")(function* (path: string) {
   return opened.success
 })
 
-/** open, closed with the scope. */
 export const openScoped = (path: string) => Effect.acquireRelease(open(path), (s) => Effect.ignore(s.close))

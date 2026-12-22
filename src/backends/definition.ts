@@ -205,7 +205,6 @@ export const validate = (d: Definition): string | undefined => {
  */
 export const automatic = (d: Definition): boolean => d.builtIn && (d.automatic === undefined || d.automatic)
 
-/** Task or capability support. */
 export const supports = (d: Definition, taskOrCapability: string): boolean =>
   d.tasks.includes(taskOrCapability) || d.capabilities.includes(taskOrCapability)
 
@@ -367,7 +366,6 @@ export class Registry {
     return [...this.diagnostics]
   }
 
-  /** The routing table. */
   routing(): Routing {
     return this.routingTable
   }
@@ -386,12 +384,10 @@ export class Registry {
     this.dirPath = fresh.dirPath
   }
 
-  /** {@link reloadSync} as an Effect. */
   reload(rootDir: string): Effect.Effect<void> {
     return Effect.sync(() => this.reloadSync(rootDir)).pipe(Effect.withSpan("backends.reload"))
   }
 
-  /** A definition, or undefined. */
   get(id: string): Definition | undefined {
     return this.defs.get(id)
   }
@@ -424,7 +420,7 @@ export const readCustomSync = (path: string): Definition | BackendError => {
   try {
     b = fs.readFileSync(path)
   } catch (e) {
-    // os.ReadFile names a directory at read, everything else at open.
+    // Opening a directory succeeds and reading it fails; everything else fails at open.
     const op = typeof e === "object" && e !== null && "code" in e && e.code === "EISDIR" ? "read" : "open"
     return fail(pathError(op, path, e).message)
   }
@@ -434,7 +430,6 @@ export const readCustomSync = (path: string): Definition | BackendError => {
   return problem === undefined ? r.definition : fail(problem)
 }
 
-/** {@link readCustomSync} as an Effect. */
 export const readCustom = Effect.fn("backends.readCustom")(function* (path: string) {
   const r = readCustomSync(path)
   if (r instanceof BackendError) return yield* r
@@ -466,7 +461,6 @@ export const loadSync = (rootDir: string): Registry => {
   return new Registry(defs, diagnostics, b.routing, d)
 }
 
-/** {@link loadSync} as an Effect. */
 export const load = Effect.fn("backends.load")(function* (rootDir: string) {
   return loadSync(rootDir)
 })

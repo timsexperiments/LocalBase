@@ -41,14 +41,14 @@ export const setupAcquireTests = () => {
 const currentEnv = (): Record<string, string> =>
   Object.fromEntries(Object.entries(process.env).filter((e): e is [string, string] => e[1] !== undefined))
 
-/** A fresh directory, as t.TempDir gives. */
+/** Removed after the test. */
 export const tempDir = (): string => {
   const d = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), "lb-acquire-")))
   dirs.push(d)
   return d
 }
 
-/** t.Setenv: set for this test, restored after it. */
+/** Set for this test, restored after it. */
 export const setEnv = (name: string, value: string) => {
   if (!saved.has(name)) saved.set(name, process.env[name])
   process.env[name] = value
@@ -58,7 +58,6 @@ export const setEnv = (name: string, value: string) => {
 export const withEnv = <A, E>(e: Effect.Effect<A, E>): Effect.Effect<A, E> =>
   Effect.provide(e, ConfigProvider.layer(ConfigProvider.fromEnv({ env: currentEnv() })))
 
-/** Runs with no logger. */
 export const quiet = <A, E>(e: Effect.Effect<A, E>): Effect.Effect<A, E> => Effect.provide(e, Logger.layer([]))
 
 export const run = <A, E>(e: Effect.Effect<A, E>): Promise<A> => Effect.runPromise(withEnv(e))
@@ -82,7 +81,6 @@ export const messageOf = (err: unknown): string => (err instanceof Error ? err.m
 
 export const sum = (b: Uint8Array): string => createHash("sha256").update(b).digest("hex")
 
-/** A GGUF of size bytes for arch. */
 export const ggufBytes = (arch: string, size: number): Uint8Array => {
   const p = join(tempDir(), "w.gguf")
   writeGGUF(p, { "general.architecture": arch, "general.file_type": 15, [`${arch}.context_length`]: 8192 }, size)
@@ -91,11 +89,11 @@ export const ggufBytes = (arch: string, size: number): Uint8Array => {
 
 export const writeGguf = (path: string, kv: Readonly<Record<string, KV>>, size: number) => writeGGUF(path, kv, size)
 
-/** testutil.Epoch: a fixed modification time for served test files. */
+/** A fixed modification time for served test files. */
 export const EPOCH = new Date(1_700_000_000 * 1000)
 const EPOCH_HTTP = EPOCH.toUTCString()
 
-/** http.ServeContent of body with modification time EPOCH: Range, If-Range and Last-Modified. */
+/** Serves body with modification time EPOCH: Range, If-Range and Last-Modified. */
 export const serveRange = (req: Request, body: Uint8Array): Response => {
   const headers = new Headers({ "Last-Modified": EPOCH_HTTP, "Accept-Ranges": "bytes" })
   const range = req.headers.get("range")

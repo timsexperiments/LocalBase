@@ -54,7 +54,6 @@ export interface ManagementOptions {
   readonly installModel?: ((spec: Spec, dir: string, o: Install.Options) => Effect.Effect<unknown, unknown>) | undefined
 }
 
-/** One model's operation. */
 export interface Operation {
   readonly action: string
   /** running | complete | failed | cancelled */
@@ -162,7 +161,6 @@ const savedOperation = (v: unknown): Operation | undefined => {
   }
 }
 
-/** Model management for one gateway. */
 export class ModelManagement {
   private constructor(
     readonly opts: ManagementOptions,
@@ -216,7 +214,7 @@ export class ModelManagement {
     return [r.stt, r.tts, r.image]
   }
 
-  /** The model being installed, or "". */
+  /** "" when none is. */
   get installing(): string {
     return this.progress.installing
   }
@@ -330,12 +328,12 @@ export class ModelManagement {
     return "This is the only LLM installed, and one must stay the default. Install another LLM and activate it, then disable this one."
   }
 
-  /** failedInstallDetail: a failed install's sentence. */
+  /** A failed install's sentence. */
   failedInstallDetail(spec: Spec): string {
     return this.partialKept(spec) ? `${FAILED_DETAIL} ${PARTIAL_KEPT_DETAIL}` : FAILED_DETAIL
   }
 
-  /** partialKept: whether a failed install left a part of any of a model's files. */
+  /** Whether a failed install left a part of any of a model's files. */
   partialKept(spec: Spec): boolean {
     return spec.artifacts.some((a) => {
       const info = safeFile(this.opts.root.dir, join(this.opts.root.modelsDir(spec.kind), a.filename) + ".partial")
@@ -498,7 +496,6 @@ export class ModelManagement {
     return this.change("activate", modelId, actor)
   }
 
-  /** Enables, activates or disables spec in c. */
   private select(c: Config, spec: Spec, action: "enable" | "disable" | "activate"): Checked<void> {
     const { kind, modelId } = spec
     const selected = c.selected[kind] ?? []

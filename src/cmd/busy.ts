@@ -25,7 +25,6 @@ export const explainError = (err: unknown): unknown => {
   return new ReasonedError({ err: busy, reason: "database_busy" })
 }
 
-/** store.ReadError, under the name this package uses. */
 export const failedRead = (step: string, cause: unknown): Store.ReadError =>
   new Store.ReadError({ step, cause, kind: "" })
 

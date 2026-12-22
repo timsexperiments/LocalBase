@@ -121,7 +121,6 @@ export const ARCH: string = ({ x64: "x64", arm64: "arm64" } as Record<string, st
 export const runsHere = (d: Definition): boolean =>
   d.platforms.some((p) => (p.os === process.platform || p.os === "*") && (p.arch === ARCH || p.arch === "*"))
 
-/** Whether every platform of the backend is a CPU build. */
 export const cpuOnlyBackend = (d: Definition): boolean => {
   const accelerators = new Set(d.platforms.map((p) => p.accelerator))
   return accelerators.size === 1 && accelerators.has("cpu")

@@ -10,7 +10,7 @@ import { CHAT_MODEL, type Gateway, newGateway, raw, type RawResponse, STT_MODEL 
 
 const PARAM = /\{([a-z_]+)(\.\.\.)?\}/g
 
-/** patternPath: a concrete path for a pattern, without its method. */
+/** A concrete path for a pattern, without its method. */
 export const patternPath = (pattern: string): string => {
   const sp = pattern.indexOf(" ")
   let p = sp >= 0 ? pattern.slice(sp + 1) : pattern
@@ -75,7 +75,7 @@ export const gatewayPatterns = (): Array<string> =>
     .map((r) => r.pattern)
     .filter((p) => p !== LOCAL_ONCE_PATH)
 
-/** matrixPaths: each path to try, with the pattern it is for. */
+/** Each path to try, with the pattern it is for. */
 export const matrixPaths = (patterns: ReadonlyArray<string>): Map<string, string> => {
   const paths = new Map<string, string>()
   for (const p of patterns) {
@@ -89,7 +89,7 @@ export const matrixPaths = (patterns: ReadonlyArray<string>): Map<string, string
   return paths
 }
 
-/** envelopeKind: the error envelope's type and code, in either shape, or none. */
+/** The error envelope's type and code, in either shape, or none. */
 export const envelopeKind = (body: string): readonly [string, string] => {
   let v: unknown
   try {
@@ -107,7 +107,7 @@ export const envelopeKind = (body: string): readonly [string, string] => {
 
 export const dash = (s: string | undefined): string => (s === undefined || s === "" ? "-" : s)
 
-/** What a route class is for (route_matrix_test's publicRoutes, signInRoutes and tokenRoutes). */
+/** What a route class is for. */
 export const PUBLIC_ROUTES: ReadonlyArray<string> = [
   "/health",
   "/health/ready",
@@ -153,7 +153,7 @@ export const isPublicPath = (path: string): boolean =>
   path === "/openapi.json" ||
   path.startsWith("/app/assets/")
 
-/** pageHasMethod: whether a UI pattern for path takes method (GET also serves HEAD). */
+/** Whether a UI pattern for path takes method (GET also serves HEAD). */
 export const pageHasMethod = (patterns: ReadonlyArray<string>, path: string, method: string): boolean =>
   patterns.some((p) => {
     const sp = p.indexOf(" ")
@@ -162,7 +162,7 @@ export const pageHasMethod = (patterns: ReadonlyArray<string>, path: string, met
     return patternPath(p) === path && (m === method || (m === "GET" && method === "HEAD"))
   })
 
-/** matrixBody: a well-formed form that every handler that reads a body would read. */
+/** A well-formed form that every handler that reads a body would read. */
 export const matrixBody = (): readonly [string, string] => {
   const boundary = "matrixboundary0123456789"
   const body =
@@ -181,7 +181,7 @@ export interface Matrix {
   raw(method: string, target: string, host: string, headers: Record<string, string>, body: string): Promise<RawResponse>
 }
 
-/** newMatrixGateway: a whole gateway, a key with no permissions, and raw requests. */
+/** A whole gateway, a key with no permissions, and raw requests. */
 export const newMatrix = async (access?: BrowserAccess): Promise<Matrix> => {
   const m: { bodyRead: number } = { bodyRead: 0 }
   const g = await newGateway({

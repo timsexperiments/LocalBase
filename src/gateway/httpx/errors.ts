@@ -17,7 +17,6 @@ export class ApiError extends Data.TaggedError("ApiError")<{
   readonly headers?: Readonly<Record<string, string>> | undefined
 }> {}
 
-/** The error envelope's JSON text. */
 export const envelope = (error: ApiError): string =>
   JSON.stringify({
     error: { message: error.message, type: error.type, param: error.param ?? null, code: error.code }
@@ -30,7 +29,6 @@ export const json = (
 ): HttpServerResponse.HttpServerResponse =>
   HttpServerResponse.text(JSON.stringify(v), { status, headers, contentType: "application/json" })
 
-/** {@link json} as a web Response. */
 export const jsonResponse = (status: number, v: unknown, headers: Readonly<Record<string, string>> = {}): Response =>
   new Response(JSON.stringify(v), { status, headers: { ...headers, "Content-Type": "application/json" } })
 
@@ -47,7 +45,6 @@ export const toResponse = (error: ApiError): HttpServerResponse.HttpServerRespon
         contentType: "application/json"
       })
 
-/** {@link toResponse} as a web Response. */
 export const toWebResponse = (error: ApiError): Response =>
   bodiless(error)
     ? new Response(null, { status: error.status, headers: { ...error.headers } })

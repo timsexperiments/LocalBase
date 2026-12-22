@@ -112,9 +112,9 @@ export const modeAfterSettling = (answer: string): ModeStayedError | undefined =
 }
 
 /**
- * settleJournalMode leaves the staged database as one file. How a database is journaled is the store's to
- * decide, so a file doesn't get to choose it for the root by what its header claims, and nothing beside the
- * database has to move with it. It's the last thing done to the staged database.
+ * Leaves the staged database as one file. How a database is journaled is the store's to decide, so a file
+ * doesn't get to choose it for the root by what its header claims, and nothing beside the database has to
+ * move with it. It's the last thing done to the staged database.
  */
 export const settleJournalMode = (sql: SqlClient.SqlClient) =>
   Effect.gen(function* () {

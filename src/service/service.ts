@@ -38,7 +38,6 @@ export {
 const sys = <A>(path: string, f: () => A): Effect.Effect<A, FileSystemError> =>
   Effect.try({ try: f, catch: (e) => FileSystemError.from(path, e) })
 
-/** The service identity of a canonical root. */
 export const metadataFor = Effect.fn("service.metadataFor")(function* (rootDir: string) {
   const platform = process.platform
   if (platform === "win32") {

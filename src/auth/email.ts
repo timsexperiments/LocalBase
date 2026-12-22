@@ -75,7 +75,7 @@ export const parseEmail = (text: string): EmailConfig | undefined => Result.getO
 
 export const emailPath = (rootDir: string): string => join(rootDir, "email-delivery.json")
 
-/** A configuration Validate refused. */
+/** A configuration {@link validateEmail} refused. */
 export class InvalidEmailError extends Data.TaggedError("InvalidEmailError")<{ readonly message: string }> {}
 
 /** Reads email-delivery.json; undefined when not configured. */
@@ -155,7 +155,7 @@ export const categorize = (err: unknown): DeliveryError => {
 
 const HEX = "0123456789ABCDEF"
 
-/** mime/quotedprintable's Writer in text mode, over the whole text. */
+/** Quoted-printable for text: line breaks stay line breaks. */
 export const quotedPrintable = (text: string): string => {
   const out: Array<string> = []
   let line = ""
@@ -209,7 +209,7 @@ export const quotedPrintable = (text: string): string => {
   return out.join("")
 }
 
-/** mime.QEncoding.Encode("utf-8", s). */
+/** A header value as an RFC 2047 Q-encoded UTF-8 word. */
 export const qEncode = (s: string): string => {
   if (!/[^\x20-\x7e\t]/.test(s)) return s
   const max = 75 - "=?utf-8?q?".length - "?=".length
@@ -235,7 +235,7 @@ export const qEncode = (s: string): string => {
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 
-/** time.Now().Format(time.RFC1123Z), in local time. */
+/** An RFC 1123 date with a numeric zone, in local time. */
 export const rfc1123z = (d: Date = new Date()): string => {
   const p = (n: number) => String(n).padStart(2, "0")
   const off = -d.getTimezoneOffset()

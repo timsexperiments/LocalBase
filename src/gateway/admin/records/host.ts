@@ -135,7 +135,7 @@ const hostActivity = (o: Options): Record<string, unknown> => {
   return { busy: busy || runs > 0, image, llm, runs: { active: runs }, stt, tts, video }
 }
 
-/** hostAPI serves GET /_localbase/host (models:read; the route table checks it). */
+/** Serves GET /_localbase/host (models:read; the route table checks it). */
 export const hostAPI = (o: Options): Effect.Effect<Response> =>
   Effect.gen(function* () {
     const { name, source } = yield* computerName(o)
@@ -165,7 +165,7 @@ export const setComputerName = Effect.fn("admin.setComputerName")(function* (o: 
 
 const readName = bodyReader(Schema.Struct({ name: Schema.String }), "ignore")
 
-/** computerNameAPI serves PUT /_localbase/computer-name (models:manage). */
+/** Serves PUT /_localbase/computer-name (models:manage). */
 export const computerNameAPI = (o: Options): Effect.Effect<Response, never, Request> =>
   Effect.gen(function* () {
     const p = yield* o.caller
@@ -219,9 +219,9 @@ const EMPTY_PREVIEW: AdmissionPreview = {
 }
 
 /**
- * admissionAPI serves GET /_localbase/models/{id}/admission: what a request for this model would meet
- * now. It runs the real admission's evaluate and maps the outcome through the real refusal, and
- * starts, stops and installs nothing.
+ * Serves GET /_localbase/models/{id}/admission: what a request for this model would meet now. It runs the
+ * real admission's evaluate and maps the outcome through the real refusal, and starts, stops and installs
+ * nothing.
  */
 export const admissionAPI = (o: Options, id: string): Effect.Effect<Response, never, Request | Spawner> =>
   Effect.gen(function* () {

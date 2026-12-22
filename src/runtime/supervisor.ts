@@ -63,7 +63,6 @@ const DEFAULT_QUEUE_CAPACITY = 16
 const DEFAULT_QUEUE_TIMEOUT_MS = 60_000
 const UNLOAD_POLL_MS = 20
 
-/** What every runtime is built from. */
 export interface RuntimeDeps {
   catalog: Catalog
   store: Store | undefined

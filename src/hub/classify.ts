@@ -14,7 +14,7 @@ export const PUBLIC_ENDPOINT = DEFAULT_HF_ENDPOINT
 /** The kinds `models add` can write an entry for. */
 export const ADDABLE_KINDS: ReadonlyArray<string> = ["llm", "stt", "image"]
 
-/** License: the card license or `license:` tag, lowercased ("" if none). */
+/** The card license or `license:` tag, lowercased ("" if none). */
 export const license = (tags: ReadonlyArray<string>, card: unknown): string => {
   let l = ""
   if (typeof card === "string") l = card
@@ -53,7 +53,7 @@ const OPEN_LICENSES = new Set([
 
 const NON_COMMERCIAL_RE = /(^|-)nc($|-)|non-?commercial|research/
 
-/** CommercialStatus: open, conditional or prohibited for a license. */
+/** Open, conditional or prohibited for a license. */
 export const commercialStatus = (l: string): string => {
   if (l === "") return "conditional"
   if (NON_COMMERCIAL_RE.test(l)) return "prohibited"
@@ -222,7 +222,7 @@ const imageLoraBaseFor = (repo: string, tags: ReadonlyArray<string>): Match | un
 const isLoraRepository = (library: string, tags: ReadonlyArray<string>): boolean =>
   library === "peft" || tags.includes("lora") || tags.some((t) => t.startsWith("base_model:adapter:"))
 
-/** IsDecisionRepository: Hub tags or GGUF metadata mark a decision model. */
+/** Hub tags or GGUF metadata mark a decision model. */
 export const isDecisionRepository = (tags: ReadonlyArray<string>, ggufArchitecture: string): boolean =>
   tags.some((t) => {
     const l = t.toLowerCase()
@@ -242,7 +242,7 @@ const WHISPER_RE = /whisper/i
 const cannot = (label: string): Likely => ({ kind: null, label })
 const runs = (kind: string, label: string): Likely => ({ kind, label })
 
-/** LikelyKind classifies a repository from its pipeline tag, tags and library. */
+/** Classifies a repository from its pipeline tag, tags and library. */
 export const likelyKind = (pipelineTag: string, tags: ReadonlyArray<string>, repo: string, lib: string): Likely => {
   const library = lib.toLowerCase()
   if (

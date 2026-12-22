@@ -153,7 +153,6 @@ export const initWith = Effect.fn("root.init")(function* (dir: string, o: Option
  */
 export const init = (dir: string) => initWith(dir, {})
 
-/** A random UUID (v4). */
 export const newId = (): string => randomUUID()
 export {
   clearStale,

@@ -19,7 +19,7 @@ import {
 } from "./policy.ts"
 import { type Db, exec, query, scanNullString, scanString, type Sql } from "./sqlscan.ts"
 
-/** String.localeCompare for ASCII names, as collate orders them. */
+/** Orders ASCII names as collate does. */
 const localeLess = (a: string, b: string): number => compare(a, b)
 
 /** The stored policy, or undefined when none is configured. */

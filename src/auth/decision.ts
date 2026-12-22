@@ -39,7 +39,7 @@ interface StoredIdentity {
 }
 
 /**
- * ResolvePolicy in one pass. readOnly runs it as plain reads, outside any transaction, and stops with
+ * Evaluates the policy in one pass. readOnly runs it as plain reads, outside any transaction, and stops with
  * PolicyWritesError at anything it would have to write; otherwise it runs in a writing transaction.
  */
 export const evaluatePolicy = (db: Db, id: Identity, claim: boolean, readOnly: boolean) => {

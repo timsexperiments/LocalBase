@@ -18,7 +18,7 @@ export type Lookup = (host: string) => Promise<ReadonlyArray<string>>
 
 const systemLookup: Lookup = async (host) => (await dns.promises.lookup(host, { all: true })).map((a) => a.address)
 
-/** net.ParseIP, which reads IPv4-mapped forms and no zone. */
+/** Reads IPv4-mapped forms and no zone. */
 const parseIP = (s: string) => (s.includes("%") ? undefined : parseAddr(s))
 
 /**
@@ -54,7 +54,7 @@ export const noAuthHost = Effect.fn("netguard.noAuthHost")(function* (host: stri
 /** The address a listener really bound: a TCP address and port, or a socket path. */
 export type ListenAddress = { readonly address: string; readonly port: number } | string
 
-/** net.Addr.String: host:port, with IPv6 in brackets. */
+/** host:port, with IPv6 in brackets. */
 export const formatAddress = (addr: ListenAddress): string =>
   typeof addr === "string"
     ? addr

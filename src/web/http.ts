@@ -52,7 +52,7 @@ export class Req {
     return new URLSearchParams(this.rawQuery).get(name) ?? ""
   }
 
-  /** A header's value, or "". */
+  /** "" for a missing header. */
   header(name: string): string {
     return this.headers.get(name) ?? ""
   }
@@ -87,7 +87,6 @@ export class Req {
     })
   }
 
-  /** A posted field, or "". */
   postFormValue(name: string): string {
     return this.postForm?.get(name) ?? ""
   }

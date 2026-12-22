@@ -101,7 +101,6 @@ export interface Placement {
   readonly updatedAt?: string | undefined
 }
 
-/** A model's placement on a device (undefined: auto). */
 export const placement = (sql: Sql, modelId: string, deviceId: string) =>
   Effect.map(
     sql<{
@@ -122,7 +121,6 @@ export const placement = (sql: Sql, modelId: string, deviceId: string) =>
     }
   )
 
-/** Stores a placement choice. */
 export const setPlacement = (sql: Sql, modelId: string, deviceId: string, p: Placement) =>
   sql`INSERT INTO model_placements (model_id, device_id, mode, gpu_layers, cpu_moe_layers, updated_at)
 		VALUES (${modelId}, ${deviceId}, ${p.mode}, ${p.gpuLayers ?? null}, ${p.cpuMoeLayers ?? null}, ${now()}) ON CONFLICT (model_id, device_id) DO UPDATE SET mode = excluded.mode,

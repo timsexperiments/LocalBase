@@ -137,7 +137,7 @@ export const accessJSON = (a: BrowserAccess): string => marshal(accessValue(a))
 /** ui-access.json, or email-delivery.json, could not be used: the message says what to do. */
 export class AccessLoadError extends Data.TaggedError("AccessLoadError")<{ readonly message: string }> {}
 
-/** A configuration Validate refused. */
+/** A configuration {@link validateAccess} refused. */
 export class InvalidAccessError extends Data.TaggedError("InvalidAccessError")<{ readonly message: string }> {}
 
 export const accessPath = (rootDir: string): string => join(rootDir, "ui-access.json")
@@ -173,7 +173,6 @@ export const loadAccess = Effect.fn("auth.loadAccess")(function* (rootDir: strin
 /** Atomically writes a 0600 file of v, indented, with a newline. */
 export const writePrivate = (path: string, v: unknown) => writePrivateChecked(path, marshalIndent(v) + "\n")
 
-/** Validates and writes ui-access.json. */
 export const saveAccess = Effect.fn("auth.saveAccess")(function* (rootDir: string, a: BrowserAccess) {
   a.permissions = canonical(a.permissions)
   const invalid = validateAccess(a)

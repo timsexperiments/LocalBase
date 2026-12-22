@@ -74,7 +74,6 @@ const signalOK = (target: number, signal: NodeJS.Signals | 0): boolean => {
 /** Some process has the pid (EPERM counts). */
 export const pidExists = (pid: number): boolean => signalOK(pid, 0)
 
-/** Some process is in the group. */
 export const groupAlive = (pgid: number): boolean => signalOK(-pgid, 0)
 
 const quietKill = (target: number, signal: NodeJS.Signals) => {
@@ -162,7 +161,7 @@ const isRecord = (v: unknown): v is BackendRecord => {
   )
 }
 
-/** SweepBackends: stops the backends an earlier gateway for this root left running; how many. */
+/** Stops the backends an earlier gateway for this root left running; how many. */
 export const sweepBackends = Effect.fn("runtime.sweepBackends")(function* (root: string) {
   if (process.platform === "win32") return 0
   const dir = backendRecordsDir(root)

@@ -3,7 +3,6 @@
 /** Lines over a descriptor, read synchronously, for the tests' second process and its parent. */
 import * as fs from "node:fs"
 
-/** One line from a descriptor; undefined at its end. */
 export const readLine = (fd: number): string | undefined => {
   const bytes: Array<number> = []
   const one = new Uint8Array(1)

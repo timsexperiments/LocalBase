@@ -115,7 +115,6 @@ export const snippetJSON = (s: Snippet) => ({
   ...(s.status !== "" ? { status: s.status } : {})
 })
 
-/** A client as JSON. */
 export const clientJSON = (c: Client) => ({
   id: c.id,
   name: c.name,
@@ -271,7 +270,6 @@ const render = (c: ClientTemplate, t: Target): Client => {
 /** Every client rendered for a target, in display order. */
 export const clients = (t: Target): Array<Client> => clientTemplates.map((c) => render(c, t))
 
-/** One client rendered, or undefined. */
 export const find = (id: string, t: Target): Client | undefined => {
   const c = clientTemplates.find((x) => x.id === id)
   return c === undefined ? undefined : render(c, t)
@@ -281,5 +279,4 @@ export const find = (id: string, t: Target): Client | undefined => {
 export const idsWith = (preset: Preset): Array<string> =>
   clientTemplates.filter((c) => presetsOf(c).includes(preset)).map((c) => c.id)
 
-/** The client ids in display order. */
 export const ids = (): Array<string> => clientTemplates.map((c) => c.id)

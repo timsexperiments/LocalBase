@@ -314,7 +314,7 @@ const strictCompile = (root: JsonObject): boolean => {
   for (let cur = pending.pop(); cur !== undefined; cur = pending.pop()) {
     const [s, ctx] = cur
     for (const [k, v] of Object.entries(s)) if (!keywordValid(root, s, k, v)) return false
-    // strictTypes: declared types must fit the context, and type-specific keywords need an applicable type.
+    // Declared types must fit the context, and type-specific keywords need an applicable type.
     const types = schemaTypesOf(s)
     if (types.length > 0 && ctx.length > 0) {
       for (const t of types) if (!applicable(ctx, t) && !(t === "integer" && ctx.includes("number"))) return false

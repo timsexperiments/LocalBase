@@ -24,7 +24,6 @@ export const LOCAL_PATH_IMPORTS_KEY = "imports.allow-local-paths"
 export const IMPORT_DEADLINE_KEY = "imports.deadline-hours"
 export const IMPORT_MAX_UNKNOWN_KEY = "imports.max-unknown-gib"
 
-/** A setting to write with the config. */
 export interface SettingValue {
   readonly key: string
   readonly value: string

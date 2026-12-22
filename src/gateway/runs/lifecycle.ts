@@ -72,7 +72,6 @@ const endRunSpan = (span: Tracer.Span, r: Run): void => {
   span.end(nowNanos(), Exit.void)
 }
 
-/** Waits for the signal to abort. */
 export const aborted = (signal: AbortSignal): Effect.Effect<void> =>
   Effect.callback<void>((resume) => {
     if (signal.aborted) return resume(Effect.void)
@@ -244,7 +243,7 @@ export class RunLifecycle {
     })
   }
 
-  /** Refused before the queue: answer as /v1 did and forget the run. */
+  /** Refused before the queue: answer as /v1 answered and forget the run. */
   private refused(r: Run, answer: RunAnswer): HttpServerResponse.HttpServerResponse {
     this.o.retained.forget(r)
     const status = answer.status === 0 || answer.status < 400 ? 502 : answer.status

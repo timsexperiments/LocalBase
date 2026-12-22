@@ -41,7 +41,7 @@ cleanUpAfterAll()
 
 const stageOver = async (r: Root) => ok(stage((await create(r, false)).output, r.dir, true))
 
-/** holdLock takes a database for itself, as a restore does while it compares and moves. */
+/** Takes a database for itself, as a restore does while it compares and moves. */
 const holdLock = (dbPath: string) => {
   const db = new Database(dbPath)
   const mode = db.query("PRAGMA locking_mode=EXCLUSIVE").values()[0]?.[0]

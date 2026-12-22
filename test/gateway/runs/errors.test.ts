@@ -16,7 +16,7 @@ afterEach(closeAll)
 const runes = (s: string) => Array.from(s).length
 const bytes = (s: string) => Buffer.byteLength(s, "utf8")
 
-/** errorEvent: the data of the run's one error event, read from its event stream once the run ends. */
+/** The data of the run's one error event, read from its event stream once the run ends. */
 const errorEvent = async (c: RunClient, id: string): Promise<Json> => {
   const { events } = await c.events(id)
   const found = events.filter((e) => e.name === "error").map((e) => JSON.parse(e.data) as Json)
@@ -24,7 +24,6 @@ const errorEvent = async (c: RunClient, id: string): Promise<Json> => {
   return found[0] ?? {}
 }
 
-/** listEntry: the run with this id in the run list. */
 const listEntry = async (c: RunClient, id: string): Promise<Json> => {
   const [code, body] = await c.do("GET", "/_localbase/runs")
   expect(code).toBe(200)
@@ -228,7 +227,7 @@ describe("the run list's errors", () => {
 })
 
 describe("bounding a backend's long error", () => {
-  // obs.BoundedText's URL credential rule, as RE2 runs it: linear, and the same matches as the pattern.
+  // The URL credential rule is linear, and matches what the plain pattern would.
   test("URL credentials are redacted in linear time, as the pattern matches them", () => {
     const re = /([a-z][a-z0-9+.-]*:\/\/)[^@\t\n\f\r /]+@/giu
     const alphabet = ["a", "B", "1", "+", ".", "-", ":", "/", "@", " ", "\n", "x", "://", "ſ", "K", "é", "😀"]

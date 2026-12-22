@@ -25,8 +25,8 @@ import { whole, text, texts, flag, jsonReader } from "../shared/schema.ts"
 import { marshal } from "../shared/json.ts"
 
 /**
- * journal says what a restore in progress is doing. It is read back by --undo, as input: every path is
- * built from a constant list and these validated names.
+ * Says what a restore in progress is doing. It is read back by --undo, as input: every path is built from a
+ * constant list and these validated names.
  */
 const JournalSchema = Schema.Struct({ version: whole, before: text, staging: text, had: texts, newRoot: flag })
 export type Journal = Types.Mutable<typeof JournalSchema.Type>
@@ -133,8 +133,8 @@ export const commitStaged = (s: Staged) =>
   }).pipe(Effect.scoped, Effect.withSpan("backup.commit"))
 
 /**
- * stopped ends a restore that hasn't moved anything. A refusal says why, in its own words, and anything
- * else is a failure like any other.
+ * Ends a restore that hasn't moved anything. A refusal says why, in its own words, and anything else is a
+ * failure like any other.
  */
 const stopped = (s: Staged, dir: string, j: Journal, cause: unknown) =>
   Effect.gen(function* () {
@@ -188,7 +188,7 @@ const apply = (s: Staged, dir: string, j: Journal) =>
     yield* syncDir(s.opts, dir)
   })
 
-/** verify gives the restored root the checks a gateway gets. */
+/** Gives the restored root the checks a gateway gets. */
 const verify = (dir: string) =>
   Effect.gen(function* () {
     yield* openForUndo(dir)
@@ -211,8 +211,8 @@ const verify = (dir: string) =>
 const removeAll = (p: string) => sys(() => fs.rmSync(p, { recursive: true, force: true }))
 
 /**
- * undo puts a root back. It only ever moves names on the constant list, and is safe to run again. release
- * lets go of the root's database, for a restore that still holds it.
+ * Puts a root back. It only ever moves names on the constant list, and is safe to run again. release lets go
+ * of the root's database, for a restore that still holds it.
  */
 export const undo = (dir: string, j: Journal, release: () => void, o: Options) =>
   Effect.gen(function* () {
@@ -271,7 +271,7 @@ export const undo = (dir: string, j: Journal, release: () => void, o: Options) =
     }
   })
 
-/** readJournal treats the journal as input: it may have been left by a crash, or by someone else. */
+/** Treats the journal as input: it may have been left by a crash, or by someone else. */
 export const readJournal = (dir: string) =>
   Effect.gen(function* () {
     const raw = yield* readOwnedRegular(journalPath(dir))

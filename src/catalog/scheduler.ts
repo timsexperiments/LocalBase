@@ -15,7 +15,6 @@ const pct = (b: number) => "%" + b.toString(16).toUpperCase().padStart(2, "0")
 const PATH_KEEP = /^[A-Za-z0-9\-_.~$&+,/:;=@]$/
 const ENCODED_PATH_KEEP = /^[A-Za-z0-9\-_.~$&+,/:;=@!'()*\[\]%]$/
 
-/** Percent-encodes a path. */
 const escapePath = (s: string): string => {
   let out = ""
   for (const b of new TextEncoder().encode(s)) {

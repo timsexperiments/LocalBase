@@ -81,7 +81,7 @@ export const connectPage = Effect.fn("web.connectPage")(function* (u: UI, r: Req
   yield* u.render(r, w, "connect", yield* connectData(u, r, "", ""))
 })
 
-/** connectKey creates a key with a preset's scopes, and shows the page with it filled in. */
+/** Creates a key with a preset's scopes, and shows the page with it filled in. */
 export const connectKey = Effect.fn("web.connectKey")(function* (u: UI, r: Req, w: Res) {
   const id = r.postFormValue("preset")
   const preset = CONNECT_PRESETS.find((p) => p.ID === id)

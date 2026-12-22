@@ -43,7 +43,6 @@ export interface Options {
   readonly lookupFailed: (r: AuthRequest, err: unknown) => Effect.Effect<void>
 }
 
-/** Every header of a request, by name. */
 const headerEntries = (r: AuthRequest): Array<readonly [string, string]> => {
   const h = r.headers
   if (h instanceof Headers) return [...h.entries()]

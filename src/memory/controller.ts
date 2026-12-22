@@ -26,7 +26,6 @@ export const reserveBytes = (r: Reserve, capacity: number): number =>
 export const WARNING_RESERVE_MULTIPLIER = 1.25
 export const RECOVERY_SAMPLES = 3
 
-/** A second reservation for the same runtime. */
 export class ReservationExistsError extends Data.TaggedError("ReservationExistsError")<{ readonly runtime: string }> {
   override get message(): string {
     return `runtime ${quoted(this.runtime)} already has a memory reservation`
@@ -142,7 +141,6 @@ export class Controller {
     this.nvidia = options.nvidia
   }
 
-  /** A controller of this host's memory. */
   static make(host: HostProvider, system: Reserve, bypass: boolean) {
     return Effect.gen(function* () {
       const sp = yield* spawner

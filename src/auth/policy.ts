@@ -89,7 +89,6 @@ export const bindingJSON = (b: Binding): string => {
 export const bindingKey = (b: Binding): string =>
   JSON.stringify([b.kind, b.role, b.issuer, b.subject, b.email, b.domain])
 
-/** A policy as json.Marshal writes it. */
 export const policyJSON = (p: Policy): string =>
   `{"roles":[${p.roles
     .map(
@@ -125,20 +124,17 @@ const DOMAIN = /^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/
 
 export const validRoleName = (name: string): boolean => ROLE_NAME.test(name)
 
-// RFC 5322 atext, as net/mail reads it: printable ASCII but the specials, and any non-ASCII.
+// RFC 5322 atext: printable ASCII but the specials, and any non-ASCII.
 const ATEXT = "[!#$%&'*+\\-/=?^_`{|}~A-Za-z0-9\\u0080-\\u{10FFFF}]"
 const DOT_ATOM = `${ATEXT}+(?:\\.${ATEXT}+)*`
 const ADDR_SPEC = new RegExp(`^${DOT_ATOM}@(?:${DOT_ATOM}|\\[([!-Z^-~\\u0080-\\u{10FFFF}]*)\\])$`, "u")
 
-/**
- * A lowercased address, or "": what mail.ParseAddress reads back as the same text, an addr-spec with no
- * display name, comment or quoting.
- */
+/** A lowercased address, or "": an addr-spec with no display name, comment or quoting. */
 export const validEmail = (s: string): string => {
   if (byteLen(s) > 320) return ""
   const m = ADDR_SPEC.exec(s)
   if (m === null) return ""
-  // consumeDomainLiteral: a domain literal must be an IP address (net.ParseIP).
+  // A domain literal must be an IP address.
   if (m[1] !== undefined && parseIP(m[1]) === undefined) return ""
   return toLower(s)
 }
@@ -212,7 +208,7 @@ export const normalizePolicy = (p: Policy): PolicyError | PolicyLockoutError | u
 
 const sha256Hex = (s: string): string => createHash("sha256").update(s).digest("hex")
 
-/** The sha256 of the canonical policy (accessControlRevision); undefined for no policy. */
+/** The sha256 of the canonical policy; undefined for no policy. */
 export const revision = (p: Policy | undefined): string | undefined => {
   if (p === undefined) return undefined
   const roles = [...p.roles]
@@ -225,8 +221,7 @@ export const revision = (p: Policy | undefined): string | undefined => {
 /** A binding row's id: the sha256 of its parts as a JSON list. */
 export const bindingId = (...parts: ReadonlyArray<string>): string => sha256Hex(marshal(parts))
 
-/** time.Now().UTC().Format("2006-01-02T15:04:05.000Z"). */
+/** The time in RFC 3339, UTC, with milliseconds. */
 export const now = (): string => new Date().toISOString()
 
-/** Names joined with ", ". */
 export const joinComma = (s: ReadonlyArray<string>): string => s.join(", ")

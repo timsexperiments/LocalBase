@@ -51,7 +51,6 @@ export class FileSystemError extends Data.TaggedError("FileSystemError")<{
   }
 }
 
-/** Whether an error is a missing file. */
 export const isNotExist = (e: unknown): boolean => e instanceof FileSystemError && e.code === "ENOENT"
 
 /**
@@ -114,7 +113,7 @@ export const checkOwnedRegular = Effect.fn("safefile.checkOwnedRegular")(functio
   })
 })
 
-/** {@link openOwnedRegular} as a plain call that throws: for a writer that must not yield between its checks (obs.Sink). */
+/** For a writer that must not yield between its checks, such as the log sink. */
 export const openOwnedRegularSync = (path: string, flags: number, o: Options = {}): number => {
   const before = lstatOrMissing(path)
   if (before !== undefined) ensureOwnedRegular(path, before, o)

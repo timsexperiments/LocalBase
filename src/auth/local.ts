@@ -53,7 +53,10 @@ const localOrigin = (r: AuthRequest): boolean => {
   return (site === "" || site === "same-origin") && (origin === "" || origin === "http://" + r.host)
 }
 
-/** The CSRF rule for a local session's UI calls: SameOrigin's, with this request's own loopback origin. */
+/**
+ * The CSRF rule for a local session's UI calls: {@link Browser.sameOrigin}'s, with this request's own
+ * loopback origin.
+ */
 export const localSameOrigin = (r: AuthRequest): boolean =>
   header(r.headers, "X-Localbase-Ui") === "1" &&
   localOrigin(r) &&

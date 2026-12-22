@@ -24,7 +24,6 @@ const STUDIO_TOOLS = ["image", "video", "speech", "transcribe", "decisions", "se
 /** How many results the landing's strip holds; the strip scrolls within itself. */
 const STUDIO_RECENT_MAX = 6
 
-/** One tool on the landing. */
 interface StudioCard {
   readonly Tool: string
   readonly Name: string
@@ -37,8 +36,8 @@ interface StudioCard {
 }
 
 /**
- * installedOnly keeps the models a tool can really run. A fresh install selects default models
- * before any of them has been downloaded, and selected isn't usable.
+ * Keeps the models a tool can really run. A fresh install selects default models before any of them has been
+ * downloaded, and selected isn't usable.
  */
 export const installedOnly = <M extends LabModel>(u: UI, models: ReadonlyArray<M>): Array<M> =>
   models.filter((m) => {
@@ -46,14 +45,14 @@ export const installedOnly = <M extends LabModel>(u: UI, models: ReadonlyArray<M
     return s !== undefined && installedBytes(u, s) > 0
   })
 
-/** decisionModels are the selected models that answer typed questions. */
+/** The selected models that answer typed questions. */
 export const decisionModels = (u: UI): Array<LabModel> =>
   labModels(u, "llm").filter((m) => {
     const s = u.d.catalog?.byId(m.ID)
     return s !== undefined && CatalogSpec.isDecision(s)
   })
 
-/** toolAvailable says whether a person may use a tool and whether it has a model, with the Get models filter. */
+/** Says whether a person may use a tool and whether it has a model, with the Get models filter. */
 export const toolAvailable = Effect.fn("web.toolAvailable")(function* (u: UI, r: Req, tool: string) {
   const p = u.caller(r)
   const of = (perm: string, n: number, filter: string) => ({ allowed: Auth.can(p, perm), hasModel: n > 0, filter })
@@ -124,7 +123,7 @@ export const studio = Effect.fn("web.studio")(function* (u: UI, r: Req, w: Res) 
   })
 })
 
-/** studioTile re-draws one result on the landing while it is being made; a result gone answers with nothing. */
+/** Re-draws one result on the landing while it is being made; a result gone answers with nothing. */
 export const studioTile = Effect.fn("web.studioTile")(function* (u: UI, r: Req, w: Res) {
   for (const it of yield* labRuns(u, r)) {
     if (it.ID === r.pathValue("id")) return yield* u.fragment(w, "studio", "studio-tile", it)
@@ -132,7 +131,6 @@ export const studioTile = Effect.fn("web.studioTile")(function* (u: UI, r: Req, 
   w.headers.set("Content-Type", "text/html; charset=utf-8")
 })
 
-/** studioTool is one tool's page. */
 export const studioTool = (u: UI, r: Req, w: Res) => {
   const tool = r.pathValue("tool")
   if (!STUDIO_TOOLS.includes(tool)) {

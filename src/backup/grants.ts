@@ -9,8 +9,8 @@ import type { Options } from "./options.ts"
 import { AGAINST_DIFFERS, AGAINST_GONE, AGAINST_NEW, AGAINST_UNREADABLE, joined, type Line, line } from "./signin.ts"
 
 /**
- * Grant is one role: what it gives, and who has it. A count of bindings wouldn't show a file adding
- * someone to a strong role, so this names them.
+ * One role: what it gives, and who has it. A count of bindings wouldn't show a file adding someone to a
+ * strong role, so this names them.
  */
 export interface Grant {
   role: string
@@ -28,9 +28,9 @@ export const GRANTS_CHANGED_CAUTION = `This changes who has a role on this root.
 export const GRANTS_UNKNOWN_CAUTION = `This may change who has a role on this root, since its roles can't be read. See "What each role gives" above.`
 
 /**
- * readGrants reads every role and who has it, from any database. A person counts only while they're
- * active or invited, since a role does nothing for anyone else. The text of each line is what's compared,
- * so the same person reached two ways shows as two lines, and the same way twice as one.
+ * Reads every role and who has it, from any database. A person counts only while they're active or invited,
+ * since a role does nothing for anyone else. The text of each line is what's compared, so the same person
+ * reached two ways shows as two lines, and the same way twice as one.
  */
 export const readGrants = (sql: SqlClient.SqlClient) =>
   Effect.gen(function* () {
@@ -95,14 +95,14 @@ export const readGrants = (sql: SqlClient.SqlClient) =>
     return out.sort((a, b) => compareBytes(a.role, b.role))
   })
 
-/** liveGrants reads the root being replaced, and only reads. */
+/** Reads the root being replaced, and only reads. */
 export const liveGrants = (liveDB: string, liveErr: unknown, o: Options) =>
   liveErr !== undefined ? Effect.fail(liveErr) : withReadOnly(liveDB, o, ({ sql }) => readGrants(sql))
 
 /**
- * compareGrants sets grants against what the root being replaced has. It returns the roles that root has
- * and they don't, and says whether anything differs. Whoever is new to a role or losing it goes first in
- * its list, so that nothing can bury them. grants are changed in place.
+ * Sets grants against what the root being replaced has. It returns the roles that root has and they don't,
+ * and says whether anything differs. Whoever is new to a role or losing it goes first in its list, so that
+ * nothing can bury them. grants are changed in place.
  */
 export const compareGrants = (
   grants: Array<Grant>,

@@ -23,7 +23,6 @@ export const CONSENT_STATEMENT =
 /** The voice names catalog runtimes provide; never usable as custom names. */
 export const BUILT_IN: ReadonlyArray<string> = ["default", "harbor", "willow", "af_heart", "af_bella"]
 
-/** Matches custom voice ids. */
 export const ID_PATTERN = /^voice-[0-9a-f]{12}$/
 
 const notFound = (): VoiceError => voiceError("voice_not_found", "Voice not found.")
@@ -151,7 +150,6 @@ const removeQuietly = (p: string) => {
   }
 }
 
-/** The voice store of one root. */
 export class VoiceStore {
   private readonly sql: SqlClient.SqlClient
   /** Serializes the name and limit checks with their insert. */
@@ -171,7 +169,6 @@ export class VoiceStore {
     return rows.map(fromRow)
   })
 
-  /** A profile, or undefined. */
   readonly get = Effect.fn("voices.get")({ self: this }, function* (id: string) {
     if (!ID_PATTERN.test(id)) return undefined
     const rows = yield* this.sql<Row>`SELECT id, name, duration_ms, size_bytes, sha256, created_at, created_by,
@@ -314,7 +311,6 @@ export class VoiceStore {
   })
 }
 
-/** The voice store of one root. */
 export const make = (st: Store.Store, rootDir: string): VoiceStore => new VoiceStore(st, rootDir)
 
 /**

@@ -153,7 +153,6 @@ const change = (o: Options): Effect.Effect<Response, never, Request> =>
     )
   })
 
-/** usageAPI serves /_localbase/usage. */
 export const usageAPI = (o: Options): Effect.Effect<Response, never, Request> =>
   Effect.gen(function* () {
     const request = yield* HttpServerRequest.HttpServerRequest

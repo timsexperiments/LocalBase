@@ -15,7 +15,6 @@ import { FileSystemError } from "../safefile/safefile.ts"
 import { canonicalOrSelf, hash } from "./canonical.ts"
 import type { Root } from "./root.ts"
 
-/** Why the gateway lock was not taken. */
 export class GatewayLockError extends Data.TaggedError("GatewayLockError")<{ readonly message: string }> {}
 
 /** The recorded gateway owner of a root. serviceId and serviceToken are "" for a foreground gateway. */

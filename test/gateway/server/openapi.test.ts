@@ -121,6 +121,6 @@ test("the OpenAPI document is served", async () => {
   expect(post.status).toBe(405)
   expect(((await post.json()) as { error: { code: string } }).error.code).toBe("method_not_allowed")
   expect(post.headers.get("allow")).toContain("GET")
-  // An unknown path still answers as it did, so nothing else became public.
+  // An unknown path stays closed, so nothing else became public.
   expect((await g.fetch("/openapi.yaml")).status).toBe(401)
 })

@@ -16,7 +16,7 @@ import {
 } from "../../src/gguf/gguf.ts"
 import { GgufBuilder, GGUF_MAGIC, nestedArrays, newGGUF, parseAll, u32, u64 } from "./builder.ts"
 
-/** Sources read one after another, like io.MultiReader; skip steps over what each can. */
+/** Sources read one after another; skip steps over what each can. */
 const multiSource = (parts: ReadonlyArray<ByteSource>): ByteSource => {
   let i = 0
   return {

@@ -28,7 +28,7 @@ const REFUSED_EXT = [
   ".ipynb"
 ]
 
-/** path.Ext: the suffix from the final dot of the last element, or "". */
+/** The suffix from the final dot of the last element, or "". */
 export const ext = (name: string): string => {
   for (let i = name.length - 1; i >= 0 && name[i] !== "/"; i--) if (name[i] === ".") return name.slice(i)
   return ""
@@ -41,8 +41,8 @@ export const refused = (name: string): boolean => REFUSED_EXT.includes(lowerCase
 export const cleanFilename = (s: string, by: string): string => s.replace(FILENAME_CLEAN, by)
 
 /**
- * strings.ToLower: each code point by its simple lowercase mapping. JavaScript's toLowerCase uses the
- * full mapping, which turns U+0130 (İ) into two code points; one at a time, sigma stays σ.
+ * Each code point in its simple lowercase mapping. JavaScript's toLowerCase uses the full mapping, which
+ * turns U+0130 (İ) into two code points; one at a time, sigma stays σ.
  */
 export const lowerCase = (s: string): string => {
   let out = ""
@@ -61,7 +61,6 @@ export const deriveId = (raw: string): string => {
   return s.length > 100 ? s.slice(0, 100) : s
 }
 
-/** path.Base. */
 export const base = (p: string): string => {
   if (p === "") return "."
   const trimmed = p.replace(/\/+$/, "")
@@ -69,7 +68,6 @@ export const base = (p: string): string => {
   return trimmed.slice(trimmed.lastIndexOf("/") + 1)
 }
 
-/** A name without its extension, as strings.TrimSuffix(name, path.Ext(name)). */
 export const stem = (name: string): string => {
   const e = ext(name)
   return e === "" ? name : name.slice(0, -e.length)
@@ -100,7 +98,7 @@ export const parseHfUrl = (raw: string): { readonly repo: string; readonly file:
   return { repo, file: "", rev: "" }
 }
 
-/** url.PathEscape: everything but unreserved characters and `$&+,:;=@` is escaped. */
+/** Escapes everything but unreserved characters and `$&+,:;=@`. */
 export const pathEscape = (s: string): string => {
   let out = ""
   for (const b of new TextEncoder().encode(s)) {
@@ -114,7 +112,7 @@ export const pathEscape = (s: string): string => {
 /** A repository path with each segment escaped. */
 export const escapePath = (p: string): string => p.split("/").map(pathEscape).join("/")
 
-/** path.Join of a directory and a name, without a leading "./". */
+/** Joins a directory and a name, without a leading "./". */
 export const joinRepoPath = (dir: string, name: string): string => {
   const joined = posix.join(dir, name)
   return joined.startsWith("./") ? joined.slice(2) : joined
@@ -124,7 +122,7 @@ export const joinRepoPath = (dir: string, name: string): string => {
 export const shardName = (prefix: string, i: number, n: number): string =>
   `${prefix}-${String(i).padStart(5, "0")}-of-${String(n).padStart(5, "0")}.gguf`
 
-/** unicode.IsSpace: JavaScript's \s with U+0085 and without U+FEFF. */
+/** White space: JavaScript's \s with U+0085 and without U+FEFF. */
 const LEADING_SPACE = /^(?:(?!﻿)[\s\u0085])+/
 const TRAILING_SPACE = /(?:(?!﻿)[\s\u0085])+$/
 const trimLeft = (s: string): string => s.replace(LEADING_SPACE, "")
@@ -138,7 +136,7 @@ const consumeToken = (v: string): [string, string] => {
   return m === null ? ["", v] : [m[0], v.slice(m[0].length)]
 }
 
-/** consumeValue: a token or a quoted string (a backslash escapes only a tspecial, as MSIE needs). */
+/** A token or a quoted string (a backslash escapes only a tspecial, as MSIE needs). */
 const consumeValue = (v: string): [string, string] => {
   if (v === "") return ["", v]
   if (v[0] !== '"') return consumeToken(v)
@@ -157,7 +155,7 @@ const consumeValue = (v: string): [string, string] => {
   return ["", v]
 }
 
-/** consumeMediaParam: a lowercased key and its value, or an empty key when none parses. */
+/** A lowercased key and its value, or an empty key when none parses. */
 const consumeMediaParam = (v: string): [string, string, string] => {
   let rest = trimLeft(v)
   if (!rest.startsWith(";")) return ["", "", v]
@@ -174,7 +172,7 @@ const consumeMediaParam = (v: string): [string, string, string] => {
   return [param, value, rest2]
 }
 
-/** percentHexUnescape: the bytes, or undefined for a bad escape. */
+/** The bytes, or undefined for a bad escape. */
 const percentHexUnescape = (s: string): string | undefined => {
   if (/%(?![0-9A-Fa-f]{2})/.test(s)) return undefined
   const bytes: Array<number> = []
@@ -189,7 +187,7 @@ const percentHexUnescape = (s: string): string | undefined => {
   return new TextDecoder().decode(new Uint8Array(bytes))
 }
 
-/** decode2231Enc: charset'language'percent-encoded, us-ascii or utf-8 only. */
+/** Decodes charset'language'percent-encoded text, us-ascii or utf-8 only. */
 const decode2231Enc = (v: string): string | undefined => {
   const first = v.indexOf("'")
   const second = first < 0 ? -1 : v.indexOf("'", first + 1)

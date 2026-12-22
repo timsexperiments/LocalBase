@@ -44,7 +44,6 @@ export const pathUnescape = (s: string): string | undefined => {
   return Buffer.from(bytes).toString("utf8")
 }
 
-/** The escaped path of a request target. */
 const escapedPathOf = (url: string): string => {
   const q = url.search(/[?#]/)
   const target = q < 0 ? url : url.slice(0, q)
@@ -63,14 +62,14 @@ const below = (escaped: string, suffix: string): string | undefined => {
 /** An imported model. Its source leaves out a link or a local path, which models:read doesn't cover. */
 const importedJSON = (e: Entry) => {
   const { kind, repo, revision } = modelSource(e.model)
-  return sorted({
+  return {
     id: e.model.id,
     installed: hasFiles(e),
     kind: modelKind(e.model),
     name: e.model.name,
-    source: sorted(kind === "huggingface" ? { kind, repo, revision } : { kind }),
+    source: kind === "huggingface" ? { kind, repo, revision } : { kind },
     tasks: e.model.tasks
-  })
+  }
 }
 
 const voicesOf = (h: Handler) =>

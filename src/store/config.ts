@@ -17,7 +17,6 @@ export interface MemoryReserve {
   minimumGb: number
 }
 
-/** The config row. */
 export interface Config {
   root: string
   gatewayHost: string
@@ -67,7 +66,6 @@ export const cloneConfig = (c: Config): Config => ({
   defaultLlms: c.defaultLlms === undefined ? undefined : [...c.defaultLlms]
 })
 
-/** A config with every field empty. */
 export const emptyConfig = (): Config => ({
   root: "",
   gatewayHost: "",
@@ -193,7 +191,6 @@ export const loadConfig = Effect.fn("store.loadConfig")(function* (sql: Sql) {
   return c
 })
 
-/** Whether the config row exists. */
 export const hasConfig = (sql: Sql) =>
   Effect.map(
     sql<{ n: number }>`SELECT count(*) AS n FROM config WHERE id = 'default'`,

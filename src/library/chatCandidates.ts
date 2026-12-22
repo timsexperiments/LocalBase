@@ -11,8 +11,8 @@ import type { Config } from "../store/config.ts"
 import { type Entry, hasFiles, type Library } from "./library.ts"
 
 /**
- * InstalledBytes: the bytes on disk of s's files in modelsDir when every artifact is present at its
- * expected size, else 0. It never hashes files.
+ * The bytes on disk of s's files in modelsDir when every artifact is present at its expected size, else 0. It
+ * never hashes files.
  */
 export const installedBytes = (modelsDir: string, s: Pick<Spec, "artifacts">): number => {
   let total = 0
@@ -39,11 +39,10 @@ export interface ChatCandidate {
 }
 
 /**
- * ChatCandidates: the configuration's selected LLMs and then its active one if not selected,
- * leaving out embedding and decision models, then the imported models with the chat task. Each id
- * is listed once: an import with a catalog candidate's id is left out. A catalog model is ready when
- * installedBytes says so, in llmDir; an import when one of its variants has all its files. With no
- * library there are no imports.
+ * The configuration's selected LLMs and then its active one if not selected, leaving out embedding and
+ * decision models, then the imported models with the chat task. Each id is listed once: an import with a
+ * catalog candidate's id is left out. A catalog model is ready when installedBytes says so, in llmDir; an
+ * import when one of its variants has all its files. With no library there are no imports.
  */
 export const chatCandidates = Effect.fn("library.chatCandidates")(function* (
   cfg: Config,

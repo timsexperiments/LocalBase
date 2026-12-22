@@ -106,7 +106,6 @@ const readRequestBody = bodyReader(
 
 const NO_STORE = { "cache-control": "no-store" }
 
-/** The route. */
 export const hfToken = (o: HFOptions): Effect.Effect<Response, never, Request> =>
   Effect.gen(function* () {
     const p = yield* o.caller

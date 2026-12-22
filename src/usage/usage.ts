@@ -156,7 +156,6 @@ const bucketMs = (b: number): number => (b <= 0 ? 1 : Math.pow(BUCKET_FACTOR, b 
 const hourOf = (ms: number): number => Math.floor(ms / HOUR_MS) * 3600
 const unix = (ms: number): number => Math.floor(ms / 1000)
 
-/** A retention outside what is allowed. */
 export class InvalidRetention extends Data.TaggedError("InvalidRetention")<{ readonly days: number }> {
   override get message(): string {
     return `retention must be from ${MIN_RETENTION_DAYS} to ${MAX_RETENTION_DAYS} days`
@@ -292,7 +291,6 @@ const statsJSON = (s: Stats) => ({
   queueWaitMsAvg: s.queueWaitMsAvg
 })
 
-/** A range that can't be read. */
 export class InvalidRange extends Data.TaggedError("InvalidRange")<{ readonly message: string }> {}
 
 const DAYS_IN_MONTH = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]

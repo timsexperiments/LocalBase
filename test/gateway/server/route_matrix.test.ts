@@ -29,7 +29,7 @@ import {
 
 const allPaths = () => matrixPaths([...gatewayPatterns(), ...uiPatterns()])
 
-/** checkAnonymous: what a request with no credential may get; "" when it is allowed. */
+/** What a request with no credential may get; "" when it is allowed. */
 const checkAnonymous = (method: string, path: string, r: RawResponse, browser: boolean): string => {
   const isUIPage = path.startsWith("/app/") && !isSignInPath(path) && !isPublicPath(path)
   const bad = (want: string) => `${method} ${path}: ${r.status} ${r.body.slice(0, 120)}, want ${want}`

@@ -98,8 +98,7 @@ describe("runs", () => {
     expect(r.eventsAfter(1).pending.map((e) => e.id)).toEqual([2])
   })
 
-  // An event stream from a target other than chat is that target's result: it used to be parsed as
-  // chat chunks, leaving a completed run with no result.
+  // An event stream from a target other than chat is that target's result, not chat chunks.
   test("a media event stream is its result", async () => {
     const { mgr, close } = newManager(stubOptions(""))
     try {

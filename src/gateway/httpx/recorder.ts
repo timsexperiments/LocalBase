@@ -188,7 +188,6 @@ export class Recorder {
     })
   }
 
-  /** The error envelope's type and code ("" when the response is not one). */
   errorKind(): { readonly type: string; readonly code: string } {
     return errorKindOf(this.errBody)
   }
@@ -226,7 +225,6 @@ export const streamConn = (): {
   readonly body: ReadableStream<Uint8Array>
   /** The status the handler wrote (0 before it wrote one). */
   readonly status: () => number
-  /** Ends the answer. */
   readonly end: () => void
 } => {
   let status = 0

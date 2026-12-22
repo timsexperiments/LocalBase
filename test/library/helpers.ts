@@ -46,20 +46,20 @@ afterAll(() => {
 for (const n of ["HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy", "HF_ENDPOINT"])
   delete process.env[n]
 
-/** A fresh directory, as t.TempDir gives. */
+/** Removed after the test. */
 export const tempDir = (): string => {
   const d = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), "lb-library-")))
   dirs.push(d)
   return d
 }
 
-/** t.Setenv: set for this test, restored after it. */
+/** Set for this test, restored after it. */
 export const setEnv = (name: string, value: string) => {
   if (!saved.has(name)) saved.set(name, process.env[name])
   process.env[name] = value
 }
 
-/** Runs after this test (t.Cleanup). */
+/** Runs after this test. */
 export const cleanup = (f: () => Promise<void>) => cleanups.push(f)
 
 /** A logged line: level, message and annotations. */
@@ -93,13 +93,12 @@ export const run = <A, E>(e: Effect.Effect<A, E, BunServices.BunServices>): Prom
     )
   )
 
-/** The failure of an effect, or undefined. */
 export const failure = async <A, E>(e: Effect.Effect<A, E, BunServices.BunServices>): Promise<E | undefined> => {
   const r = await run(Effect.result(e))
   return r._tag === "Success" ? undefined : r.failure
 }
 
-/** A library over a fresh root (catalog with former entries), its imports stopped after the test. */
+/** A library over a fresh root (a catalog that keeps withdrawn entries), its imports stopped after the test. */
 export const newTestLibrary = async (): Promise<Library> => {
   const dir = tempDir()
   setEnv("XDG_RUNTIME_DIR", dir)

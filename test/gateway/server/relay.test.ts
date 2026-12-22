@@ -36,7 +36,7 @@ const post = async (g: Gateway, path: string, body: string): Promise<Answer> => 
   return { status: res.status, retry: res.headers.get("retry-after"), body: text, error }
 }
 
-/** streamChat: a streamed chat, read to its end within 30 s. */
+/** A streamed chat, read to its end within 30 s. */
 const streamChat = async (g: Gateway, content: string) => {
   const res = await g.fetch("/v1/chat/completions", {
     method: "POST",

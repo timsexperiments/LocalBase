@@ -16,7 +16,6 @@ import type { Req, Res } from "./http.ts"
 import { installedBytes } from "./models.ts"
 import { downloading } from "./welcome.ts"
 
-/** One chat model the picker offers. */
 interface ChatModel {
   readonly id: string
   readonly name: string
@@ -31,12 +30,11 @@ interface ChatModel {
 /** A model for the page's JSON; an unknown context is left out. */
 const chatModelJSON = (m: ChatModel) => ({ ...m, context: m.context === 0 ? undefined : m.context })
 
-/** The default choice for the page's JSON. */
 const defaultChoiceJSON = (c: DefaultChoice | undefined) => {
   return { modelId: c?.modelId ?? "", preferredModelId: c?.preferred ?? "", reason: c?.reason || undefined }
 }
 
-/** chatModels: the selected chat models, ready ones first and the default first among them. */
+/** The selected chat models, ready ones first and the default first among them. */
 export const chatModels = Effect.fn("web.chatModels")(function* (u: UI) {
   const llm = u.d.llm
   const cat = u.d.catalog
@@ -66,7 +64,7 @@ export const chatModels = Effect.fn("web.chatModels")(function* (u: UI) {
   return out.sort((a, b) => rank(a) - rank(b))
 })
 
-/** importedChatModels: the imported models among cands; ready when a variant has all its files. */
+/** The imported models among cands; ready when a variant has all its files. */
 export const importedChatModels = (cands: ReadonlyArray<ChatCandidate>): Array<ChatModel> => {
   const out: Array<ChatModel> = []
   for (const c of cands) {
@@ -87,7 +85,7 @@ export const importedChatModels = (cands: ReadonlyArray<ChatCandidate>): Array<C
   return out
 }
 
-/** dictationModel: the installed, selected transcription model dictation uses. */
+/** The installed, selected transcription model dictation uses. */
 const dictationModel = (u: UI): string => {
   const llm = u.d.llm
   if (llm === undefined) return ""
@@ -102,7 +100,7 @@ const dictationModel = (u: UI): string => {
   return ""
 }
 
-/** chatDefault is the effective default chat model for a new conversation. */
+/** The effective default chat model for a new conversation. */
 export const chatDefault = Effect.fn("web.chatDefault")(function* (u: UI, _r: Req, w: Res) {
   const c = u.d.llm === undefined ? undefined : yield* u.d.llm.defaultModel(true)
   w.headers.set("Content-Type", "application/json")

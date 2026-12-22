@@ -12,7 +12,6 @@ import { CheckpointStore } from "./store.ts"
 
 export interface RestoredRun {
   readonly run: Run
-  /** The size of its checkpoint. */
   readonly bytes: number
 }
 

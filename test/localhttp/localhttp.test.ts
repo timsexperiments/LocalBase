@@ -99,7 +99,7 @@ const rawServer = async (raw: string | undefined) => {
   }
 }
 
-// net/http takes any three-digit status; so does this client.
+// Any three-digit status is accepted.
 test("a status outside 200-599 comes back as sent", async () => {
   const srv = await rawServer("HTTP/1.1 600 Odd\r\nContent-Length: 2\r\nConnection: close\r\n\r\nhi")
   try {

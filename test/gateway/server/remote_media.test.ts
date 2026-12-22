@@ -34,7 +34,7 @@ interface Refusal {
 let g: Gateway
 let routes: Array<Route>
 
-/** newMediaGateway: an API key and a signed-in browser, each holding only inference:chat. */
+/** An API key and a signed-in browser, each holding only inference:chat. */
 beforeAll(async () => {
   const issuer = "https://accounts.example.test"
   const access: BrowserAccess = {

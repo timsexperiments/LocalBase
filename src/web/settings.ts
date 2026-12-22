@@ -88,7 +88,7 @@ export const settings = Effect.fn("web.settings")(function* (u: UI, r: Req, w: R
   yield* u.render(r, w, "settings", data)
 })
 
-/** tokenData reads the status (unless given) for the token card. */
+/** Reads the status (unless given) for the token card. */
 const tokenData = Effect.fn("web.tokenData")(function* (
   u: UI,
   r: Req,
@@ -107,7 +107,7 @@ const tokenData = Effect.fn("web.tokenData")(function* (
   return { Status: s, Source: s.Source ?? "", Notice: notice, Error: failure }
 })
 
-/** hfToken saves, checks or clears the token. */
+/** Saves, checks or clears the token. */
 export const hfToken = Effect.fn("web.hfToken")(function* (u: UI, r: Req, w: Res) {
   const action = r.postFormValue("action")
   const body: Record<string, unknown> = { action }
@@ -155,7 +155,7 @@ const tokenFragment = (u: UI, r: Req, w: Res, token: Data) => {
   return u.render(r, w, "settings", token, "hf-token")
 }
 
-/** computerNameData: the name the owner gave this computer, if any, and its name without one. */
+/** The name the owner gave this computer, if any, and its name without one. */
 const computerNameData = Effect.fn("web.computerNameData")(function* (u: UI, r: Req, notice: string, failure: string) {
   const answer = yield* u.api(r, "GET", "/_localbase/host", undefined, record).pipe(Effect.orElseSucceed(() => ({})))
   const host = record(field(answer, "host"))
@@ -166,7 +166,6 @@ const computerNameData = Effect.fn("web.computerNameData")(function* (u: UI, r: 
   return { Name: name, Fallback: fallback, Notice: notice, Failure: failure }
 })
 
-/** computerNameSave saves or resets the name shown for this computer. */
 export const computerNameSave = Effect.fn("web.computerNameSave")(function* (u: UI, r: Req, w: Res) {
   let name = r.postFormValue("name").trim()
   if (r.postFormValue("action") === "reset") name = ""
@@ -221,7 +220,7 @@ const defaultsData = Effect.fn("web.defaultsData")(function* (u: UI, r: Req, not
   }
 })
 
-/** defaultModels saves the ordered list from the card's selects. */
+/** Saves the ordered list from the card's selects. */
 export const defaultModels = Effect.fn("web.defaultModels")(function* (u: UI, r: Req, w: Res) {
   const ids: Array<string> = []
   for (let i = 0; i < DEFAULT_SLOTS; i++) {

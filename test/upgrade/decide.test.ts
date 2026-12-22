@@ -90,7 +90,7 @@ test("version for audit", () => {
   for (const [input, want] of Object.entries(cases)) expect(D.versionForAudit(input)).toBe(want)
 })
 
-// ParseActivity reads what /_localbase/host answers, whatever that is, odd corners included.
+// Reads what /_localbase/host answers, whatever that is, odd corners included.
 test("parse activity", () => {
   const big = `{"pad":"${"x".repeat(2 << 20)}","host":{"activity":{"busy":true}}}`
   const head = `{"host":{"activity":{"busy":true}},"pad":"`

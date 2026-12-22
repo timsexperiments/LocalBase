@@ -23,7 +23,6 @@ export interface VoiceView {
   readonly CreatedAt: string
 }
 
-/** The voice list. */
 export interface VoiceList {
   readonly Data: ReadonlyArray<VoiceView> | undefined
   readonly CanManage: boolean
@@ -143,7 +142,7 @@ export const voiceDelete = Effect.fn("web.voiceDelete")(function* (u: UI, r: Req
   yield* voicesFragment(u, r, w, { Notice: "Deleted the voice and its recording." })
 })
 
-/** voiceAudio replays a stored reference (managers only, as the API rules). */
+/** Replays a stored reference (managers only, as the API rules). */
 export const voiceAudio = Effect.fn("web.voiceAudio")(function* (u: UI, r: Req, w: Res) {
   const res = yield* u.call(
     r,

@@ -319,7 +319,6 @@ export const modelIdFromPath = (escapedPath: string, suffix: string): string => 
   return pathUnescape(raw) ?? ""
 }
 
-/** The escaped path of a request's URL. */
 export const escapedPathOf = (url: string): string => {
   const q = url.indexOf("?")
   return q < 0 ? url : url.slice(0, q)

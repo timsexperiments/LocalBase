@@ -55,7 +55,7 @@ const readMedia = valueReader(
 
 const STD_BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/
 
-/** base64.StdEncoding.DecodeString: padded, newlines ignored, anything else refused. */
+/** Padded, newlines ignored, anything else refused. */
 export const decodeStdBase64 = (s: string): Uint8Array | undefined => {
   const t = s.replace(/[\r\n]/g, "")
   if (!STD_BASE64.test(t)) return undefined
@@ -123,7 +123,6 @@ export const backendInput = (input: Readonly<Record<string, unknown>>): Record<s
   return out
 }
 
-/** Talks to one backend. */
 export class Client {
   maxResponse = DEFAULT_MAX_RESPONSE_BYTES
   maxMedia = DEFAULT_MAX_MEDIA_BYTES
@@ -157,7 +156,7 @@ export class Client {
     return this.origin + path
   }
 
-  /** Posts the native input (toBackendVideoInput). */
+  /** Posts the native input. */
   submit(input: Readonly<Record<string, unknown>>): Effect.Effect<BackendJob, ClientFailure> {
     const self = this
     return Effect.gen(function* () {

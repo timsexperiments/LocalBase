@@ -7,7 +7,6 @@ import { emptyOutput, type RunOutput, snapshot } from "./output.ts"
 import type { RunRecord } from "./record.ts"
 import { CHAT_TARGET, isTerminal, listError, RUN_INTERRUPTED, type RunError, stamp } from "./runs.ts"
 
-/** One event of a run's stream. */
 export interface RunEvent {
   readonly id: number
   readonly name: string

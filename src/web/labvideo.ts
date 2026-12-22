@@ -61,7 +61,7 @@ const videoLabModel = (
   }
 })
 
-/** elapsedText is how long a job has been going, in words. It promises nothing about what is left. */
+/** How long a job has been going, in words. It promises nothing about what is left. */
 const elapsedText = (ms: number): string => {
   const minutes = Math.trunc(ms / 60_000)
   if (minutes < 1) return "Under a minute so far"
@@ -76,7 +76,7 @@ export interface VideoRequest {
   readonly Picture: string
 }
 
-/** videoModels are the selected text- or image-to-video models (speech to video is not offered). */
+/** The selected text- or image-to-video models (speech to video is not offered). */
 const videoModels = (u: UI): Array<VideoLabModel> => {
   const out: Array<VideoLabModel> = []
   for (const m of labModels(u, "video")) {
@@ -97,13 +97,13 @@ const videoModels = (u: UI): Array<VideoLabModel> => {
   return out
 }
 
-/** readyVideoModels are the ones on disk, so the page and the landing agree. */
+/** The video models on disk, so the page and the landing agree. */
 export const readyVideoModels = (u: UI): Array<VideoLabModel> =>
   videoModels(u).filter((m) => installedOnly(u, [m]).length > 0)
 
 const videoModel = (u: UI, id: string): VideoLabModel | undefined => videoModels(u).find((m) => m.ID === id)
 
-/** recentPictures are the person's latest generated pictures, to start a video from. */
+/** The person's latest generated pictures, to start a video from. */
 export const recentPictures = (u: UI, r: Req) =>
   Effect.map(labRuns(u, r), (items) => {
     const out: Array<LabPicture> = []
@@ -111,7 +111,7 @@ export const recentPictures = (u: UI, r: Req) =>
     return out
   })
 
-/** labVideoOptions refreshes the profile and picture input on a model change. */
+/** Refreshes the profile and picture input on a model change. */
 export const labVideoOptions = Effect.fn("web.labVideoOptions")(function* (u: UI, r: Req, w: Res) {
   yield* u.render(r, w, "lab", {
     VideoModel: videoModel(u, r.queryGet("model")),
@@ -133,7 +133,6 @@ export const labVideo = Effect.fn("web.labVideo")(function* (u: UI, r: Req, w: R
   yield* startVideo(u, r, w, value("prompt"), q, picture)
 })
 
-/** A job as the tray reads it. */
 export interface VideoJobView {
   readonly ID: string
   readonly Status: string
@@ -202,7 +201,7 @@ const startVideo = Effect.fn("web.startVideo")(function* (
   yield* u.fragment(w, "lab", "lab-item", v)
 })
 
-/** labVideoAgain makes a job's video again: same words, model and picture. */
+/** Makes a job's video again: same words, model and picture. */
 export const labVideoAgain = Effect.fn("web.labVideoAgain")(function* (u: UI, r: Req, w: Res) {
   const owner = ownerOf(u, r)
   const note = notesOf(u).get(owner, r.pathValue("id"))
@@ -221,7 +220,7 @@ export const labVideoAgain = Effect.fn("web.labVideoAgain")(function* (u: UI, r:
   yield* startVideo(u, r, w, note.prompt, q, picture)
 })
 
-/** labVideoStatus is the tray item while a job runs. */
+/** The tray item while a job runs. */
 export const labVideoStatus = (u: UI, r: Req, w: Res) =>
   Effect.flatMap(u.call(r, "GET", "/v1/videos/" + encodeURIComponent(r.pathValue("id")), "", undefined), (res) =>
     videoRender(u, r, w, res)
@@ -233,7 +232,7 @@ export const labVideoCancel = (u: UI, r: Req, w: Res) =>
     (res) => videoRender(u, r, w, res)
   )
 
-/** labVideoRemove deletes a job and its file. One still running stops first. */
+/** Deletes a job and its file. One still running stops first. */
 export const labVideoRemove = Effect.fn("web.labVideoRemove")(function* (u: UI, r: Req, w: Res) {
   const id = r.pathValue("id")
   const owner = ownerOf(u, r)
@@ -243,7 +242,7 @@ export const labVideoRemove = Effect.fn("web.labVideoRemove")(function* (u: UI, 
   w.headers.set("Content-Type", "text/html; charset=utf-8")
 })
 
-/** labActive says how many of the person's video jobs and scripts are running, for other pages. */
+/** Says how many of the person's video jobs and scripts are running, for other pages. */
 export const labActive = Effect.fn("web.labActive")(function* (u: UI, r: Req, w: Res) {
   const counts: Record<string, number> = { speech: 0, video: 0 }
   const items: Array<LabItemView> = Auth.can(u.caller(r), "inference:video") ? yield* videoItems(u, r) : []
@@ -254,9 +253,9 @@ export const labActive = Effect.fn("web.labActive")(function* (u: UI, r: Req, w:
 })
 
 /**
- * labVideoContent plays the result, with byte ranges, which Safari needs. The first request keeps
- * the video in the result store under this person and job, so the player's further range
- * requests are served from memory; once evicted, it is fetched again.
+ * Plays the result, with byte ranges, which Safari needs. The first request keeps the video in the result
+ * store under this person and job, so the player's further range requests are served from memory; once
+ * evicted, it is fetched again.
  */
 export const labVideoContent = Effect.fn("web.labVideoContent")(function* (u: UI, r: Req, w: Res) {
   const owner = ownerOf(u, r)
@@ -284,7 +283,7 @@ export const labVideoContent = Effect.fn("web.labVideoContent")(function* (u: UI
   serveContent(r, w, kept.body)
 })
 
-/** videoRender answers with a job's tray item; a job the API has forgotten leaves the tray. */
+/** Answers with a job's tray item; a job the API has forgotten leaves the tray. */
 const videoRender = (u: UI, r: Req, w: Res, res: APIResult) => {
   const owner = ownerOf(u, r)
   const job = res.status === 404 ? undefined : decodeJob(res)
@@ -311,7 +310,7 @@ export const videoItems = Effect.fn("web.videoItems")(function* (u: UI, r: Req) 
   return out
 })
 
-/** videoFailure says why a job failed, in words and with what to do next. */
+/** Says why a job failed, in words and with what to do next. */
 const videoFailure = (code: string, message: string): string => {
   switch (code) {
     case "insufficient_memory":

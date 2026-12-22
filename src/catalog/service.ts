@@ -11,7 +11,7 @@ import { loadRoot } from "./feed.ts"
 import { feedScheduler } from "./scheduler.ts"
 
 export class CatalogService extends Context.Service<CatalogService, Catalog>()("localbase/catalog/Catalog") {
-  /** The built-in catalog alone (no root): what the chat slice serves until the gateway loads a root. */
+  /** The built-in catalog alone (no root). */
   static readonly layer = Layer.sync(CatalogService, builtInCatalog)
 
   /** A catalog of these models only (tests). */

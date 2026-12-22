@@ -55,7 +55,7 @@ export const deny = (status: number, extra: Readonly<Record<string, string>> = {
     headers: { "Content-Type": "application/json", "Cache-Control": "no-store", ...extra }
   })
 
-/** http.Error: plain text, with a newline. */
+/** Plain text, with a newline. */
 export const httpError = (message: string, status: number, extra: Readonly<Record<string, string>> = {}): Response =>
   new Response(message + "\n", {
     status,
@@ -71,7 +71,6 @@ export const pageOpen = (stylesheet: string): string =>
     stylesheet === "" ? DEFAULT_STYLESHEET : stylesheet
   )}"><main class="welcome signin"><span aria-hidden="true" class="welcome-mark"><svg viewBox="0 0 24 24" class="mark"><path fill="currentColor" d="M3 22V11a9 9 0 0 1 18 0v11Z"/><path class="mark-light" d="M6.6 22V11a5.4 5.4 0 0 1 10.8 0v11Z"/></svg></span>`
 
-/** A sign-in page. */
 export const pageAt = (
   stylesheet: string,
   status: number,

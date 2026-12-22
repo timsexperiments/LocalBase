@@ -183,7 +183,7 @@ const readMagic = (path: string): { readonly magic: number; readonly size: numbe
   }
 }
 
-/** filepath.Ext: the suffix from the last dot of the last element (".onnx" for "/m/.onnx"). */
+/** The suffix from the last dot of the last element (".onnx" for "/m/.onnx"). */
 const extensionOf = (path: string): string => {
   for (let i = path.length - 1; i >= 0 && path[i] !== "/"; i--) if (path[i] === ".") return path.slice(i)
   return ""
@@ -311,9 +311,9 @@ const findSignatureInBlock = (b: Uint8Array): number => {
 }
 
 /**
- * strings.EqualFold(filepath.Ext(name), ".pkl") on a raw name: the bytes after the last dot of the
- * last element are ".", p, k, l in any case, where Unicode folding also takes U+212A KELVIN SIGN
- * (E2 84 AA) for k. Other bytes, valid UTF-8 or not, fold to none of these.
+ * Whether a raw name ends in .pkl: the bytes after the last dot of the last element are ".", p, k, l in any
+ * case, where Unicode folding also takes U+212A KELVIN SIGN (E2 84 AA) for k. Other bytes, valid UTF-8 or
+ * not, fold to none of these.
  */
 const isPklName = (name: Uint8Array): boolean => {
   let dot = -1
@@ -349,7 +349,7 @@ const isPickled = (path: string, magic: number): boolean => {
 
 // ---- GGUF ---------------------------------------------------------------------------------------
 
-/** fmt's %v of a float64 (strconv 'g', shortest): exponent form below 1e-4 and from 1e+06. */
+/** The shortest digits that read back; exponent form below 1e-4 and from 1e+06. */
 const showValue = (v: GgufValue): string => {
   if (typeof v === "string") return v
   if (typeof v !== "number") return "[" + v.map((x) => showValue(x)).join(" ") + "]"
@@ -610,12 +610,10 @@ export const inspectVariantSync = (v: Variant, dir: string): Inspection => {
   return { variant: out, missing, problems }
 }
 
-/** {@link inspectFileSync} as an Effect. */
 export const inspectFile = Effect.fn("models.inspectFile")(function* (path: string) {
   return inspectFileSync(path)
 })
 
-/** {@link inspectVariantSync} as an Effect. */
 export const inspectVariant = Effect.fn("models.inspectVariant")(function* (v: Variant, dir: string) {
   return inspectVariantSync(v, dir)
 })

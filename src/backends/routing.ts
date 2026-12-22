@@ -122,7 +122,6 @@ export const recommend = (r: Registry, m: Model, h: Host, inspections?: Inspecti
 
 // ---- selection ----------------------------------------------------------------------------------
 
-/** Modes of a selection. */
 export const MODE_AUTO = "auto"
 export const MODE_MANUAL = "manual"
 
@@ -142,10 +141,7 @@ export interface Selection {
   /** empty: no backend selected */
   readonly backendId: string
   readonly variantId: string
-  /**
-   * A manual choice names a backend that is no longer registered. Nothing is substituted; the person
-   * picks a replacement.
-   */
+  /** A manual choice names a backend that isn't registered. Nothing is substituted; the person picks a replacement. */
   readonly unavailable: boolean
   /** Rates the selected backend and variant (undefined when none). */
   readonly finding: Finding | undefined
