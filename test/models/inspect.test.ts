@@ -22,6 +22,7 @@ import {
   variant
 } from "../../src/models/model.ts"
 import { type KV, newGGUF, u32, u64, writeGGUF } from "../gguf/builder.ts"
+import { MAX_SAFETENSORS_HEADER } from "../../src/models/safetensors.ts"
 import { tempDir } from "../tempDirs.ts"
 
 const weights = (filename: string, from: Partial<Source> = {}) =>
@@ -133,22 +134,51 @@ const inspectBytes = (name: string, body: Uint8Array | string) => {
   return inspectFileSync(path)
 }
 
+const safetensorsOf = (header: string, dataBytes: number) =>
+  Buffer.concat([
+    new Uint8Array(new BigUint64Array([BigInt(header.length)]).buffer),
+    bytes(header),
+    Buffer.alloc(dataBytes)
+  ])
+
+const tensorsAt = (...offsets: ReadonlyArray<readonly [number, number]>) =>
+  JSON.stringify(Object.fromEntries(offsets.map((at, i) => [i, { dtype: "U8", shape: [1], data_offsets: at }])))
+
+test.each([
+  ["larger than any real model's", `{${" ".repeat(MAX_SAFETENSORS_HEADER)}}`],
+  ["over each other", tensorsAt([4, 8], [0, 5])],
+  ["over each other", tensorsAt([0, 8], [2, 3])],
+  ["outside the file", tensorsAt([0, 9])],
+  ["outside the file", tensorsAt([-1, 4])],
+  ["outside the file", tensorsAt([4, 0])]
+])("a safetensors header that is or lists tensors %s is refused", (problem, header) => {
+  const file = inspectBytes("model.safetensors", safetensorsOf(header, 8))
+  expect(file).toMatchObject({ refused: true, problem: expect.stringContaining(problem) })
+})
+
 describe("pickles", () => {
   const u16 = (...values: ReadonlyArray<number>) => new Uint8Array(new Uint16Array(values).buffer)
   const u32s = (...values: ReadonlyArray<number>) => new Uint8Array(new Uint32Array(values).buffer)
 
-  /** A ZIP of stored entries, each holding "bytes". */
-  const zipOf = (...names: ReadonlyArray<string>): Uint8Array => {
+  /** A ZIP of stored entries, each holding "bytes". `claim` changes what the directory says of them. */
+  const zipOf = (...names: ReadonlyArray<string>): Uint8Array => zipClaiming(names, {})
+  const zipClaiming = (
+    names: ReadonlyArray<string>,
+    claim: { readonly packedBytes?: number; readonly offset?: number; readonly commentBytes?: number }
+  ): Uint8Array => {
     const body = bytes("bytes")
+    const comment = new Uint8Array(claim.commentBytes ?? 0)
     const locals: Array<Uint8Array> = []
     const directory: Array<Uint8Array> = []
     let offset = 0
     for (const name of names) {
       const encoded = new TextEncoder().encode(name)
-      const sizes = Buffer.concat([u32s(Bun.hash.crc32(body), body.length, body.length), u16(encoded.length, 0)])
-      const local = Buffer.concat([u32s(0x04034b50), u16(20, 0x800, 0, 0, 0), sizes, encoded, body])
+      const sizes = (packed: number) =>
+        Buffer.concat([u32s(Bun.hash.crc32(body), packed, body.length), u16(encoded.length, 0)])
+      const local = Buffer.concat([u32s(0x04034b50), u16(20, 0x800, 0, 0, 0), sizes(body.length), encoded, body])
       directory.push(
-        Buffer.concat([u32s(0x02014b50), u16(20, 20, 0x800, 0, 0, 0), sizes, u16(0, 0, 0), u32s(0, offset), encoded])
+        ...[u32s(0x02014b50), u16(20, 20, 0x800, 0, 0, 0), sizes(claim.packedBytes ?? body.length)],
+        ...[u16(comment.length, 0, 0), u32s(0, claim.offset ?? offset), encoded, comment]
       )
       locals.push(local)
       offset += local.length
@@ -192,6 +222,16 @@ describe("pickles", () => {
     expect(inspectBytes("pytorch_model.bin", body)).toMatchObject({
       ...{ refused: true, problem: "it is a pickle, which runs code when something loads it" }
     })
+  })
+
+  test.each([
+    ["more entries than any real model", zipOf(...Array.from({ length: 65_537 }, (_, i) => `${i}`))],
+    ["a directory larger than any real model's", zipClaiming(Array(300).fill("a"), { commentBytes: 0xffff })],
+    ["entries over each other", zipClaiming(["a", "b"], { offset: 0 })],
+    ["entries over each other", zipClaiming(["a", "b"], { packedBytes: 41 })],
+    ["an entry outside its data", zipClaiming(["a"], { packedBytes: 6 })]
+  ])("a zip with %s is refused", (what, body) => {
+    expect(inspectBytes("model.bin", body)).toMatchObject({ refused: true, problem: `it is a ZIP with ${what}` })
   })
 
   test.each([

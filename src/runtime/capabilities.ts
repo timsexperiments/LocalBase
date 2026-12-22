@@ -21,6 +21,7 @@ import {
 } from "../catalog/spec.ts"
 import { type CapabilityHeader, readCapabilityHeaderSync } from "../gguf/gguf.ts"
 import { makeFetch } from "../localhttp/localhttp.ts"
+import { readSafetensorsSync, SafetensorsError } from "../models/safetensors.ts"
 import { READ_CAPABILITIES, ReadError } from "../store/errors.ts"
 import type { Store } from "../store/handle.ts"
 import type { RuntimeCapabilities } from "../store/records.ts"
@@ -145,7 +146,6 @@ const ggufCapabilities = (s: Spec, h: CapabilityHeader): Detected => {
 
 const WHISPER_MAGIC = 0x67676d6c
 const WHISPER_ENGLISH_VOCAB = 51864
-const MAX_SAFETENSORS_HEADER = 32 << 20
 /** Bounds a JSON file read from a model's directory. */
 const MAX_SIDECAR_BYTES = 4 << 20
 
@@ -191,22 +191,6 @@ export const whisperDetect = (path: string): Detected | undefined => {
       ["translation", multi && !turbo]
     ]
   )
-}
-
-const safetensorsNames = (path: string): Array<string> | undefined => {
-  const p = readPrefix(path, 8)
-  if (p === undefined) return undefined
-  const n = p.readBigUInt64LE(0)
-  if (n === 0n || n > BigInt(MAX_SAFETENSORS_HEADER)) return undefined
-  const b = readPrefix(path, Number(n), 8)
-  if (b === undefined) return undefined
-  try {
-    const hdr: unknown = JSON.parse(b.toString("utf8"))
-    if (hdr === null || typeof hdr !== "object" || Array.isArray(hdr)) return undefined
-    return Object.keys(hdr).filter((k) => k !== "__metadata__")
-  } catch {
-    return undefined
-  }
 }
 
 const checkpointDetect = (names: ReadonlyArray<string>): Detected | undefined => {
@@ -312,8 +296,10 @@ const detectFromFiles = (cache: DetectionCache, s: Spec, dir: string): Detected 
       }
       if (s.imageRuntime !== undefined || !primaryPath.endsWith(".safetensors")) return undefined
       return cachedFile(cache, primaryPath, () => {
-        const names = safetensorsNames(primaryPath)
-        return names === undefined ? undefined : checkpointDetect(names)
+        const tensors = readSafetensorsSync(primaryPath)
+        return tensors === undefined || tensors instanceof SafetensorsError
+          ? undefined
+          : checkpointDetect(Object.keys(tensors))
       })
     }
   }

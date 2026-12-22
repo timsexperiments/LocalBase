@@ -5,7 +5,7 @@
  * imports, evaluates or runs anything from a model repository.
  */
 import { Effect, Schema, Result } from "effect"
-import { closeSync, fstatSync, openSync, readSync, statSync } from "node:fs"
+import { closeSync, openSync, statSync } from "node:fs"
 import { basename, dirname, join, posix } from "node:path"
 import { readHeaderSync, GgufError, type GgufValue } from "../gguf/gguf.ts"
 import {
@@ -24,7 +24,10 @@ import {
   type Variant
 } from "./model.ts"
 import { compareBytes } from "../shared/order.ts"
-import { jsonReader, valueReader } from "../shared/schema.ts"
+import { readAt, withFile } from "../shared/readAt.ts"
+import { jsonReader } from "../shared/schema.ts"
+import { readSafetensorsSync, SafetensorsError } from "./safetensors.ts"
+import { ZipError, zipNames } from "./zip.ts"
 
 /** What one file's own bytes say. */
 export interface FileFacts {
@@ -101,7 +104,6 @@ const SHARD_NAME_RE = /^(.*)-(\d{5})-of-(\d{5})\.gguf$/
 const GGUF_MAGIC = 0x46554747 // "GGUF"
 const GGML_MAGIC = 0x67676d6c // whisper.cpp "ggml"
 const ZIP_MAGIC = 0x04034b50 // "PK\x03\x04"
-const MAX_SAFETENSORS_HEADER = 100 * 2 ** 20
 const MAX_SIDECAR_BYTES = 4 * 2 ** 20
 /**
  * Far beyond any real split set. A shard count comes from a file's own bytes, so it is checked
@@ -113,37 +115,7 @@ export const MAX_VARIANT_ARTIFACTS = 16384
 
 // ---- files --------------------------------------------------------------------------------------
 
-/** Reads up to n bytes at pos; fewer at the end of the file. */
-const readAt = (fd: number, n: number, pos: number): Uint8Array => {
-  const buf = new Uint8Array(n)
-  let got = 0
-  while (got < n) {
-    const k = readSync(fd, buf, got, n - got, pos + got)
-    if (k === 0) break
-    got += k
-  }
-  return buf.subarray(0, got)
-}
-
-const withFile = <A>(path: string, orElse: A, f: (fd: number) => A): A => {
-  let fd: number
-  try {
-    fd = openSync(path, "r")
-  } catch {
-    return orElse
-  }
-  try {
-    return f(fd)
-  } catch {
-    return orElse
-  } finally {
-    closeSync(fd)
-  }
-}
-
 const u32 = (b: Uint8Array, at = 0) => new DataView(b.buffer, b.byteOffset, b.byteLength).getUint32(at, true)
-const u16 = (b: Uint8Array, at = 0) => new DataView(b.buffer, b.byteOffset, b.byteLength).getUint16(at, true)
-const u64 = (b: Uint8Array, at = 0) => new DataView(b.buffer, b.byteOffset, b.byteLength).getBigUint64(at, true)
 
 /** The reason for the common errnos when a file cannot be opened. */
 const openProblem = (path: string, e: unknown): string => {
@@ -158,8 +130,8 @@ const openProblem = (path: string, e: unknown): string => {
   return `open ${path}: ${reason[code] ?? (e instanceof Error ? e.message : String(e))}`
 }
 
-/** The file's first four bytes (little-endian) and its size, or why they could not be read. */
-const readMagic = (path: string): { readonly magic: number; readonly size: number } | { readonly problem: string } => {
+/** The file's first four bytes (little-endian), or why they could not be read. */
+const readMagic = (path: string): { readonly magic: number } | { readonly problem: string } => {
   let fd: number
   try {
     fd = openSync(path, "r")
@@ -167,7 +139,6 @@ const readMagic = (path: string): { readonly magic: number; readonly size: numbe
     return { problem: openProblem(path, e) }
   }
   try {
-    const size = fstatSync(fd).size
     let b: Uint8Array
     try {
       b = readAt(fd, 4, 0)
@@ -175,7 +146,7 @@ const readMagic = (path: string): { readonly magic: number; readonly size: numbe
       b = new Uint8Array(0)
     }
     if (b.length < 4) return { problem: "file is shorter than any model header" }
-    return { magic: u32(b), size }
+    return { magic: u32(b) }
   } catch (e) {
     return { problem: e instanceof Error ? e.message : String(e) }
   } finally {
@@ -190,125 +161,6 @@ const extensionOf = (path: string): string => {
 }
 
 // ---- pickles ------------------------------------------------------------------------------------
-
-const EOCD64_LOCATOR_SIG = 0x07064b50
-const EOCD64_SIG = 0x06064b50
-const CENTRAL_SIG = 0x02014b50
-const CENTRAL_LEN = 46
-const ZIP64_EXTRA_ID = 0x0001
-
-/**
- * One ZIP directory header from pos: the entry's raw name and where the next header starts, or the
- * error: "EOF" when nothing was left to read, "unexpected EOF" when some was, and a format error for
- * anything else, including a size or offset of 0xFFFFFFFF that no zip64 extra field supplies.
- */
-const readDirectoryHeader = (
-  fd: number,
-  pos: number
-): { readonly name: Uint8Array; readonly next: number } | "eof" | "unexpected-eof" | "format" => {
-  const h = readAt(fd, CENTRAL_LEN, pos)
-  if (h.length === 0) return "eof"
-  if (h.length < CENTRAL_LEN) return "unexpected-eof"
-  if (u32(h) !== CENTRAL_SIG) return "format"
-  const nameLen = u16(h, 28)
-  const extraLen = u16(h, 30)
-  const total = nameLen + extraLen + u16(h, 32)
-  const d = readAt(fd, total, pos + CENTRAL_LEN)
-  if (total > 0 && d.length === 0) return "eof"
-  if (d.length < total) return "unexpected-eof"
-  let needUSize = u32(h, 24) === 0xffffffff
-  let needCSize = u32(h, 20) === 0xffffffff
-  let needHeaderOffset = u32(h, 42) === 0xffffffff
-  let extra = d.subarray(nameLen, nameLen + extraLen)
-  while (extra.length >= 4) {
-    const tag = u16(extra)
-    const fieldSize = u16(extra, 2)
-    extra = extra.subarray(4)
-    if (extra.length < fieldSize) break
-    let field = extra.subarray(0, fieldSize)
-    extra = extra.subarray(fieldSize)
-    if (tag !== ZIP64_EXTRA_ID) continue
-    // Each value that is maxed out takes the next 8 bytes, in this order.
-    for (const need of [needUSize, needCSize, needHeaderOffset]) {
-      if (!need) continue
-      if (field.length < 8) return "format"
-      field = field.subarray(8)
-    }
-    needUSize = needCSize = needHeaderOffset = false
-  }
-  // An uncompressed size of 0xFFFFFFFF alone is accepted (42.zip).
-  if (needCSize || needHeaderOffset) return "format"
-  return { name: d.slice(0, nameLen), next: pos + CENTRAL_LEN + total }
-}
-
-/** The raw names in a ZIP's central directory, or undefined when the archive is not one to open. */
-const zipNames = (fd: number, size: number): Array<Uint8Array> | undefined => {
-  let block: Uint8Array = new Uint8Array(0)
-  let endOffset = -1
-  for (const len of [1024, 65 * 1024]) {
-    const n = Math.min(len, size)
-    block = readAt(fd, n, size - n)
-    const p = findSignatureInBlock(block)
-    if (p >= 0) {
-      block = block.subarray(p)
-      endOffset = size - n + p
-      break
-    }
-    if (n === size) break
-  }
-  if (endOffset < 0) return undefined
-  let records = BigInt(u16(block, 10))
-  let dirSize = BigInt(u32(block, 12))
-  let dirOffset = BigInt(u32(block, 16))
-  const maxInt64 = 2n ** 63n - 1n
-  if (records === 0xffffn || dirSize === 0xffffn || dirOffset === 0xffffffffn) {
-    // zip64: a locator right before the end record names the zip64 end record.
-    if (endOffset >= 20) {
-      const loc = readAt(fd, 20, endOffset - 20)
-      if (loc.length === 20 && u32(loc) === EOCD64_LOCATOR_SIG && u32(loc, 4) === 0 && u32(loc, 16) === 1) {
-        const p = u64(loc, 8)
-        // Past int64 the offset is unusable, and the 32-bit record stands.
-        if (p <= maxInt64) {
-          if (p > BigInt(size)) return undefined
-          const rec = readAt(fd, 56, Number(p))
-          if (rec.length < 56 || u32(rec) !== EOCD64_SIG) return undefined
-          endOffset = Number(p)
-          records = u64(rec, 32)
-          dirSize = u64(rec, 40)
-          dirOffset = u64(rec, 48)
-        }
-      }
-    }
-  }
-  if (dirSize > maxInt64 || dirOffset > maxInt64) return undefined
-  let base = BigInt(endOffset) - dirSize - dirOffset
-  const start = base + dirOffset
-  if (start < 0n || start >= BigInt(size)) return undefined
-  // An archive whose end record names the wrong base: a header at the directory's own offset wins.
-  if (base > 0n && dirOffset < BigInt(size) && typeof readDirectoryHeader(fd, Number(dirOffset)) === "object") base = 0n
-  // Headers are read until one is not a header; the count must agree modulo 65536. Running out of
-  // file exactly at a header ends the list whatever the count.
-  const names: Array<Uint8Array> = []
-  let pos = Number(base + dirOffset)
-  for (;;) {
-    const h = readDirectoryHeader(fd, pos)
-    if (h === "format" || h === "unexpected-eof") break
-    if (h === "eof") return undefined
-    names.push(h.name)
-    pos = h.next
-  }
-  return BigInt(names.length) % 65536n === records % 65536n ? names : undefined
-}
-
-const findSignatureInBlock = (b: Uint8Array): number => {
-  for (let i = b.length - 22; i >= 0; i--) {
-    if (b[i] === 0x50 && b[i + 1] === 0x4b && b[i + 2] === 0x05 && b[i + 3] === 0x06) {
-      const n = u16(b, i + 20)
-      return n + 22 + i > b.length ? -1 : i // a truncated comment: not an end record
-    }
-  }
-  return -1
-}
 
 /**
  * Whether a raw name ends in .pkl: the bytes after the last dot of the last element are ".", p, k, l in any
@@ -334,17 +186,19 @@ const isPklName = (name: Uint8Array): boolean => {
 }
 
 /**
- * Whether a file is a pickle, or a checkpoint holding one. Names are checked before a download,
- * but weights in this form usually arrive as pytorch_model.bin. The header of a pickle from
+ * Why a file is refused as a pickle, a checkpoint holding one, or a ZIP that can't be searched for one.
+ * Names are checked before a download, but weights in this form usually arrive as pytorch_model.bin. The header of a pickle from
  * protocol 2 on is 0x80 and its version, and a PyTorch checkpoint is a ZIP with one inside. Older
  * protocols have no header, and PyTorch doesn't write them.
  */
-const isPickled = (path: string, magic: number): boolean => {
+const refusedAsPickle = (path: string, magic: number): string | undefined => {
+  const isPickle = "it is a pickle, which runs code when something loads it"
   const version = (magic >>> 8) & 0xff
-  if ((magic & 0xff) === 0x80 && version >= 2 && version <= 5) return true
-  if (magic !== ZIP_MAGIC) return false
-  const names = withFile(path, undefined, (fd) => zipNames(fd, fstatSync(fd).size))
-  return names?.some(isPklName) ?? false
+  if ((magic & 0xff) === 0x80 && version >= 2 && version <= 5) return isPickle
+  if (magic !== ZIP_MAGIC) return undefined
+  const names = withFile(path, undefined, zipNames)
+  if (names instanceof ZipError) return names.message
+  return names?.some(isPklName) === true ? isPickle : undefined
 }
 
 // ---- GGUF ---------------------------------------------------------------------------------------
@@ -448,36 +302,17 @@ const inspectGGUF = (path: string): FileFacts => {
 // ---- safetensors --------------------------------------------------------------------------------
 
 const readHeader = jsonReader(Schema.Record(Schema.String, Schema.Unknown))
-const readTensors = valueReader(
-  Schema.Record(Schema.String, Schema.Struct({ dtype: Schema.NonEmptyString, shape: Schema.Array(Schema.Int) }))
-)
 
-/**
- * Reads the JSON header: an 8-byte little-endian length, then the header. The precision is the
- * dtype holding the most parameters.
- */
-const inspectSafetensors = (path: string, size: number): FileFacts | undefined => {
-  const header = withFile<Result.Result<Readonly<Record<string, unknown>>, unknown> | undefined>(
-    path,
-    undefined,
-    (fd) => {
-      const lb = readAt(fd, 8, 0)
-      if (lb.length < 8) return undefined
-      const n = u64(lb)
-      if (n < 2n || n > BigInt(MAX_SAFETENSORS_HEADER) || n + 8n > BigInt(size)) return undefined
-      const hd = readAt(fd, Number(n), 8)
-      return hd.length < Number(n) || hd[0] !== 0x7b ? undefined : readHeader(hd)
-    }
-  )
-  if (header === undefined || Result.isFailure(header)) return undefined
-  const { __metadata__: _, ...entries } = header.success
-  const tensors = readTensors(entries)
-  if (Result.isFailure(tensors)) return undefined
+/** The precision is the dtype holding the most parameters. */
+const inspectSafetensors = (path: string): FileFacts | undefined => {
+  const tensors = readSafetensorsSync(path)
+  if (tensors === undefined) return undefined
+  let ff = facts({ format: of("safetensors", SOURCE_INSPECT) })
+  if (tensors instanceof SafetensorsError) return refuse(ff, tensors.message)
   const counts = new Map<string, number>()
-  for (const { dtype, shape } of Object.values(tensors.success)) {
+  for (const { dtype, shape } of Object.values(tensors)) {
     counts.set(dtype, (counts.get(dtype) ?? 0) + shape.reduce((product, dimension) => product * dimension, 1))
   }
-  let ff = facts({ format: of("safetensors", SOURCE_INSPECT) })
   let best = ""
   let bestN = -1
   for (const k of [...counts.keys()].sort(compareBytes)) {
@@ -516,10 +351,9 @@ export const inspectFileSync = (path: string): FileFacts => {
   if (r.magic === GGML_MAGIC) {
     return facts({ format: of("ggml", SOURCE_INSPECT), architecture: of("whisper", SOURCE_INSPECT) })
   }
-  if (isPickled(path, r.magic)) {
-    return facts({ refused: true, problem: "it is a pickle, which runs code when something loads it" })
-  }
-  const st = inspectSafetensors(path, r.size)
+  const pickled = refusedAsPickle(path, r.magic)
+  if (pickled !== undefined) return refuse(facts({}), pickled)
+  const st = inspectSafetensors(path)
   if (st !== undefined) return st
   if (extensionOf(path).toLowerCase() === ".onnx") {
     // ONNX is protobuf without a magic number: field 1 (ir_version, varint) normally comes first.
