@@ -12,7 +12,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { randomUUID } from "node:crypto"
 import * as fs from "node:fs"
 import { basename } from "node:path"
-import { platformVariable } from "../conf/environment.ts"
+import { linuxRuntimeDir } from "../conf/environment.ts"
 import * as lease from "../lease/lease.ts"
 import { reason as errnoReason } from "../obs/sink.ts"
 import { parseRFC3339 } from "../shared/time.ts"
@@ -71,15 +71,13 @@ export const systemRunner =
   (spawner: ChildProcessSpawner.ChildProcessSpawner["Service"]): Runner =>
   (argv) => {
     const [cmd = "", ...args] = argv
-
     const cannotStart = new ServiceError({
       message: `Could not start ${cmd}. Use foreground "local-base serve" if the user service manager is unavailable.`
     })
     return Effect.scoped(
       Effect.gen(function* () {
-        // su and cron leave it unset, and systemctl --user can't find the manager without it.
-        const runtimeDir = (yield* platformVariable("XDG_RUNTIME_DIR")) || `/run/user/${process.getuid?.()}`
-        const options = basename(cmd) === "systemctl" ? { env: { XDG_RUNTIME_DIR: runtimeDir }, extendEnv: true } : {}
+        const runtimeDir = basename(cmd) === "systemctl" ? yield* linuxRuntimeDir : ""
+        const options = runtimeDir === "" ? {} : { env: { XDG_RUNTIME_DIR: runtimeDir }, extendEnv: true }
         const handle = yield* spawner
           .spawn(ChildProcess.make(cmd, args, options))
           .pipe(Effect.mapError(() => cannotStart))

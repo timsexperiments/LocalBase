@@ -140,6 +140,10 @@ const serviceJourney = async (c: Container) => {
   )
   c.succeeds("restart", "local-base restart", /Gateway: ready/)
   check("the change applies", health(c, PORT + 1).ok)
+  check(
+    "a shell without XDG_RUNTIME_DIR shares the service's operation lock",
+    c.user("test ! -e ~/.local/state/local-base/runtime").ok
+  )
   c.succeeds(
     "change back",
     `local-base configure --non-interactive --port ${PORT} && local-base restart`,
