@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** `reset` and `uninstall`. */
 import { Effect } from "effect"
-import { readdirSync, rmSync, unlinkSync } from "node:fs"
+import { readdirSync, rmSync } from "node:fs"
 import { defaultDir } from "../backup/layout.ts"
 import * as audit from "../audit/audit.ts"
 import { loadRoot } from "../catalog/feed.ts"
@@ -14,9 +14,9 @@ import * as root from "../root/root.ts"
 import { hasEvidence, Manager } from "../service/manager.ts"
 import * as Store from "../store/store.ts"
 import { printable } from "../termsafe/termsafe.ts"
-import { type Cmd, sayIfInstalled, shownPath, withHelp } from "./common.ts"
+import { type Cmd, sayIfInstalled, shownPath } from "./common.ts"
 import { machineHost, memoryGB, scopedStore } from "./env.ts"
-import { fsTry } from "./errors.ts"
+import { onFile, removeFile } from "./errors.ts"
 
 /** Replaces the database with the default configuration, stopping the service first. */
 const resetRoot = (c: Ctx) =>
@@ -26,22 +26,9 @@ const resetRoot = (c: Ctx) =>
     if (yield* hasEvidence(r)) {
       yield* sayIfInstalled(c, r.dir, "This stops the installed LocalBase service.")
       const m = yield* Manager.make
-      const stopped = yield* Effect.result(m.stopWithin(r))
-      const err = stopped._tag === "Failure" ? stopped.failure : undefined
-      yield* audit
-        .make(r, c.stderr)
-        .service("audit.service-stopped", err, ["purpose", "reset"], ["disabled", err === undefined])
-      if (stopped._tag === "Failure") return yield* Effect.fail(stopped.failure)
+      yield* audit.make(r, c.stderr).serviceChange("stopped", m.stopWithin(r), ["purpose", "reset"])
     }
-    for (const suffix of ["", ...Store.SIDECARS]) {
-      yield* fsTry(() => {
-        try {
-          unlinkSync(r.db + suffix)
-        } catch (e) {
-          if (!(typeof e === "object" && e !== null && "code" in e && e.code === "ENOENT")) throw e
-        }
-      })
-    }
+    for (const suffix of ["", ...Store.SIDECARS]) yield* removeFile(r.db + suffix)
     const st = yield* scopedStore(Store.open(r.db))
     const cat = yield* loadRoot(r.dir)
     // A test's host never applies here.
@@ -62,20 +49,17 @@ const uninstallRoot = (c: Ctx) =>
   Effect.gen(function* () {
     const r = yield* root.open(yield* root.resolve(c.global.root))
     yield* lease.operationScoped(r.dir, "uninstall")
-    let removed = false
     // The last record, and it goes with the logs, so it's on the screen as well.
     const audited = audit.make(r, c.stderr)
     yield* sayIfInstalled(c, r.dir, "This stops and removes the installed LocalBase service.")
     const evidence = yield* hasEvidence(r)
     yield* audited.change("root", "uninstall", "root", "", ["root", r.dir], ["service_evidence", evidence])
     c.error`Uninstalling LocalBase at ${r.dir}. Its audit log goes with it.`
-    if (yield* hasEvidence(r)) {
+    if (evidence) {
       const m = yield* Manager.make
       const inn = yield* m.remove(r)
       c.info`Removed LocalBase ${inn.service.manager} service definition.`
-      removed = true
-    }
-    if (!removed) c.info`No managed user service was installed.`
+    } else c.info`No managed user service was installed.`
     // Found while the root's name still resolves, and gone before the root is.
     const copies = yield* Store.readCopies(r.dir)
     let copiesRemoved = 0
@@ -91,7 +75,7 @@ const uninstallRoot = (c: Ctx) =>
       }
       copiesRemoved++
     }
-    yield* fsTry(() => rmSync(r.dir, { recursive: true, force: true }))
+    yield* onFile(r.dir, () => rmSync(r.dir, { recursive: true, force: true }))
     c.info`Removed all local-base managed data at ${r.dir}`
     const out: Record<string, unknown> = { removed: true, root: r.dir, readCopiesRemoved: copiesRemoved }
     if (copiesRemoved === 1) {
@@ -111,42 +95,32 @@ const uninstallRoot = (c: Ctx) =>
     return out
   })
 
-export const maintenanceCommands = (): Array<Cmd> => {
-  const yes: Option = { name: "yes", alias: "y", bool: true }
-  return [
-    {
-      name: "reset",
-      summary: "Reset the LocalBase configuration database",
-      options: [dryRun, withHelp(yes, "Confirm reset")],
-      run: (c) =>
-        Effect.scoped(
-          Effect.gen(function* () {
-            if (c.bool("dry-run")) return yield* preview(c, "reset")
-            if (!c.bool("yes")) return yield* inputf("reset is destructive. Re-run with --yes to confirm.")
-            return yield* resetRoot(c)
-          })
-        )
-    },
-    {
-      name: "uninstall",
-      summary: "Remove all LocalBase-managed data",
-      options: [dryRun, withHelp(yes, "Confirm uninstall")],
-      run: (c) =>
-        Effect.scoped(
-          Effect.gen(function* () {
-            if (c.bool("dry-run")) return yield* preview(c, "uninstall")
-            if (!c.bool("yes")) {
-              return yield* inputf("uninstall removes all managed data. Re-run with --yes to confirm.")
-            }
-            return yield* uninstallRoot(c)
-          })
-        )
-    }
-  ]
-}
+const destructive = (
+  name: "reset" | "uninstall",
+  summary: string,
+  needYes: string,
+  apply: typeof resetRoot | typeof uninstallRoot
+): Cmd => ({
+  name,
+  summary,
+  options: [dryRun, { name: "yes", alias: "y", bool: true, help: `Confirm ${name}` }],
+  run: (c) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        if (c.bool("dry-run")) return yield* preview(c, name)
+        if (!c.bool("yes")) return yield* inputf(`${needYes} Re-run with --yes to confirm.`)
+        return yield* apply(c)
+      })
+    )
+})
+
+export const maintenanceCommands = (): Array<Cmd> => [
+  destructive("reset", "Reset the LocalBase configuration database", "reset is destructive.", resetRoot),
+  destructive("uninstall", "Remove all LocalBase-managed data", "uninstall removes all managed data.", uninstallRoot)
+]
 
 /** The default backup directory of a root when it holds anything, else "". */
-export const backupsLeftBehind = (rootDir: string): string => {
+const backupsLeftBehind = (rootDir: string): string => {
   const dir = defaultDir(rootDir)
   try {
     return readdirSync(dir).length === 0 ? "" : dir

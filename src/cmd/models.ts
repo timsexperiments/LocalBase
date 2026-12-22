@@ -46,7 +46,7 @@ const kindArg = (c: Ctx) => {
 }
 
 /** The additive memory fields of CLI model listings. */
-export const memoryJSON = (f: Fit): Record<string, unknown> => ({
+const memoryJSON = (f: Fit): Record<string, unknown> => ({
   minVramGb: f.minVramGb,
   minimumVramEstimateGb: f.minVramGb,
   memorySource: f.source,
@@ -57,7 +57,7 @@ export const memoryJSON = (f: Fit): Record<string, unknown> => ({
 })
 
 /** A catalog spec with its `features` tags. */
-export const specJSON = (s: Spec, extra: Record<string, unknown> = {}): Record<string, unknown> => ({
+const specJSON = (s: Spec, extra: Record<string, unknown> = {}): Record<string, unknown> => ({
   ...specJson(s),
   features: features(s),
   ...extra

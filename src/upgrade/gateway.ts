@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** The gateway an upgrade works under: whether it can be restarted, how busy it is, and its stop, start and smoke. */
-import { Context, Effect, Result } from "effect"
+import { Context, Effect } from "effect"
 import type { Log } from "../audit/audit.ts"
 import { dial } from "../instance/instance.ts"
 import { makeFetch } from "../localhttp/localhttp.ts"
@@ -115,10 +115,7 @@ export const managedOps = ({ root, config, audit }: Target, binary: string, args
   Effect.map(Manager.make, (manager): Ops => ({
     stop: Effect.gen(function* () {
       say("Stopping the gateway...")
-      const stopped = yield* Effect.result(manager.stop(root))
-      const err = Result.isFailure(stopped) ? stopped.failure : undefined
-      yield* audit.service("audit.service-stopped", err, ["purpose", "upgrade"], ["disabled", err === undefined])
-      if (err !== undefined) return yield* Effect.fail(err)
+      yield* audit.serviceChange("stopped", manager.stop(root), ["purpose", "upgrade"])
       yield* waitStopped(root, backendPorts(config, args), portListening, 15_000)
     }),
     start: Effect.gen(function* () {

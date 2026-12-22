@@ -1,10 +1,9 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * The expected failures of commands that are only their words, and filesystem calls that failed, in the system's words.
- */
+/** Commands' expected failures: those that are only their words, and filesystem calls. */
 import { Data, Effect } from "effect"
-import { errorText } from "../shared/errors.ts"
+import { unlinkSync } from "node:fs"
+import { FileSystemError, isNotExist } from "../safefile/safefile.ts"
 
 /** A command's failure, said in full by its message. */
 export class CommandError extends Data.TaggedError("CommandError")<{ readonly msg: string }> {
@@ -16,13 +15,10 @@ export class CommandError extends Data.TaggedError("CommandError")<{ readonly ms
 /** A CommandError with these words. */
 export const commandError = (msg: string): CommandError => new CommandError({ msg })
 
-/** A filesystem call that failed: its message is the system's, and its cause the error itself. */
-export class FsError extends Data.TaggedError("FsError")<{ readonly cause: unknown }> {
-  override get message(): string {
-    return errorText(this.cause)
-  }
-}
+/** Runs a synchronous filesystem call on `path`. */
+export const onFile = <A>(path: string, call: () => A): Effect.Effect<A, FileSystemError> =>
+  Effect.try({ try: call, catch: (cause) => FileSystemError.from(path, cause) })
 
-/** Runs a synchronous filesystem call, failing with an FsError. */
-export const fsTry = <A>(f: () => A): Effect.Effect<A, FsError> =>
-  Effect.try({ try: f, catch: (cause) => new FsError({ cause }) })
+/** Deletes a file, if it is there. */
+export const removeFile = (path: string) =>
+  onFile(path, () => unlinkSync(path)).pipe(Effect.catchIf(isNotExist, () => Effect.void))

@@ -28,8 +28,8 @@ describe("serve flags", () => {
       expect(r.code).toBe(2)
       expect(r.out).toContain(`log-level: Invalid option: expected one of "debug"|"info"|"warn"|"error"`)
     }
-    // What worked before still does: these get past the level to the port.
-    for (const level of ["INFO", "warn", "debug", "error"]) {
+    // These get past the level to the port.
+    for (const level of ["INFO", "warn", "debug", "error", "warn+2"]) {
       const r = await runApp(["--root", root, "serve", "--log-level", level, "--port", "0"])
       expect(r.code).toBe(2)
       expect(r.out).toContain("--port must be")

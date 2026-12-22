@@ -60,7 +60,7 @@ export const connectModels = (e: Env) =>
   }).pipe(Effect.catchCause(() => Effect.succeed<Array<string>>([])))
 
 /** The running gateway's effective default, else the active model, else the first installed one. */
-export const connectDefaultModel = (e: Env, models: ReadonlyArray<string>): Effect.Effect<string> =>
+const connectDefaultModel = (e: Env, models: ReadonlyArray<string>): Effect.Effect<string> =>
   Effect.gen(function* () {
     const d = yield* gatewayDefaultModel(e)
     if (d !== undefined && models.includes(d.modelId)) return d.modelId

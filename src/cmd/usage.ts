@@ -14,7 +14,7 @@ import { commandError } from "./errors.ts"
 import { writeThroughGateway } from "./gateway.ts"
 
 /** The one line that says what this is, here and on the page. */
-export const USAGE_NOTE = "Counts only, stored on this computer, never prompts or replies; turn off or clear any time"
+const USAGE_NOTE = "Counts only, stored on this computer, never prompts or replies; turn off or clear any time"
 
 export const usageCommand = (): Cmd => ({
   name: "usage",
@@ -140,7 +140,7 @@ export const printUsage = (c: Ctx, r: usage.Report): Error | undefined => {
  * A key's name and id, or an opaque id: there is no name for a browser identity, because none was
  * stored.
  */
-export const principalLabel = (p: usage.Principal): string => {
+const principalLabel = (p: usage.Principal): string => {
   if (p.name !== undefined && p.name !== "") return `${p.name} (${p.id})`
   // Ids are ASCII.
   if (p.id.length > 20) return p.id.slice(0, 20) + "…"
@@ -155,7 +155,7 @@ export const count = (n: number): string => {
   return (neg ? "-" : "") + s
 }
 
-/** fmt's %.0f: rounded half to even. */
+/** A whole number, halves rounded to even. */
 const fixed0 = (v: number): string => {
   const f = Math.floor(v)
   const d = v - f

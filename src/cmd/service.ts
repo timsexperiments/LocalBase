@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** `start`, `stop`, `restart` and `status`. */
-import { Effect } from "effect"
+import { Effect, Result } from "effect"
 import { loadAccess } from "../auth/access.ts"
 import type { Ctx } from "../cli/cli.ts"
 import * as lease from "../lease/lease.ts"
@@ -9,46 +9,16 @@ import { struct } from "../shared/json.ts"
 import { describeOutage, type LogOutage } from "../obs/sink.ts"
 import { Manager } from "../service/manager.ts"
 import type { Inspection } from "../service/status.ts"
-import { type Cmd, sayIfInstalled } from "./common.ts"
-import { type Env, openEnv, save } from "./env.ts"
-import { openSignIn, unboundBindings } from "./doctor.ts"
-import { askGateway, type GatewayDefault, gatewayDefaultModel } from "./gateway.ts"
+import { type Cmd, sayIfInstalled, withEnv } from "./common.ts"
+import { changeConfig, type Env } from "./env.ts"
+import { reportBrowserAccess } from "./doctor.ts"
+import { askGateway, gatewayDefaultModel } from "./gateway.ts"
 import { firstRunLoginLink, printLoginLink } from "./shared.ts"
-import { cloneConfig } from "../store/config.ts"
 import { commandError } from "./errors.ts"
 import { isObject } from "../shared/guards.ts"
 import { joinHostPort } from "../shared/address.ts"
 
-/** An inspection's JSON: empty optional fields are left out. */
-export const inspectionJSON = (inn: Inspection): Record<string, unknown> => {
-  const s = inn.service
-  const g = inn.gateway
-  return struct({
-    service: struct({
-      manager: s.manager,
-      serviceId: s.serviceId,
-      root: s.root,
-      definitionPath: s.definitionPath,
-      definitionInstalled: s.definitionInstalled,
-      enabled: s.enabled,
-      state: s.state,
-      managerAvailable: s.managerAvailable,
-      managerState: s.managerState,
-      pid: s.pid,
-      uptimeSeconds: s.uptimeSeconds,
-      restartCount: s.restartCount,
-      ...(s.baseUrl !== undefined && s.baseUrl !== "" ? { baseUrl: s.baseUrl } : {})
-    }),
-    gateway: struct({
-      state: g.state,
-      ...(g.url !== undefined && g.url !== "" ? { url: g.url } : {}),
-      ...(g.detail !== undefined && g.detail !== "" ? { detail: g.detail } : {}),
-      ...(g.health !== undefined && g.health !== null ? { health: g.health } : {})
-    })
-  })
-}
-
-export const printStatus = (c: Ctx, inn: Inspection): void => {
+const printStatus = (c: Ctx, inn: Inspection): void => {
   const s = inn.service
   const g = inn.gateway
   c.info`Service: ${s.state} (${s.manager})`
@@ -65,30 +35,19 @@ export const printStatus = (c: Ctx, inn: Inspection): void => {
   c.info`Gateway: ${g.state !== "ready" ? `${g.state} (${g.detail ?? ""})` : g.state}`
 }
 
-const outageJSON = (o: LogOutage): LogOutage =>
-  struct({
-    log: o.log,
-    path: o.path,
-    sizeBytes: o.sizeBytes,
-    reason: o.reason,
-    since: o.since,
-    dropped: o.dropped,
-    ...(o.onStderr !== undefined && o.onStderr !== 0 ? { onStderr: o.onStderr } : {})
-  })
-
 const asOutage = (v: unknown): LogOutage | undefined => {
   if (!isObject(v)) return undefined
   const str = (k: string) => (typeof v[k] === "string" ? v[k] : "")
   const num = (k: string) => (typeof v[k] === "number" ? v[k] : 0)
-  return {
+  return struct({
     log: str("log"),
     path: str("path"),
     sizeBytes: num("sizeBytes"),
     reason: str("reason"),
     since: str("since"),
     dropped: num("dropped"),
-    onStderr: num("onStderr")
-  }
+    ...(num("onStderr") !== 0 ? { onStderr: num("onStderr") } : {})
+  })
 }
 
 /**
@@ -103,78 +62,67 @@ export const reportLogOutages = (c: Ctx, e: Env): Effect.Effect<Array<LogOutage>
     if (list !== undefined && list !== null && !Array.isArray(list)) return []
     const outages = (Array.isArray(list) ? list : []).map(asOutage).filter((o): o is LogOutage => o !== undefined)
     for (const out of outages) c.info`Log problem: ${describeOutage(out, new Date())}`
-    return outages.map(outageJSON)
+    return outages
   })
-
-/** The status output plus the effective default chat model and the log outages, when there are any. */
-const withDefault = (
-  inn: Inspection,
-  def: GatewayDefault | undefined,
-  outages: ReadonlyArray<LogOutage>
-): Record<string, unknown> => {
-  const base = inspectionJSON(inn)
-  if (def === undefined && outages.length === 0) return base
-  return struct({
-    ...base,
-    ...(def !== undefined ? { defaultChatModel: def } : {}),
-    ...(outages.length > 0 ? { logOutages: outages } : {})
-  })
-}
 
 /** The fit-aware default, when a list is configured and the gateway is ready. */
-const defaultLine = (c: Ctx, e: Env, inn: Inspection) =>
+const reportDefaultModel = (c: Ctx, e: Env, inn: Inspection) =>
   Effect.gen(function* () {
     if ((e.config.defaultLlms?.length ?? 0) < 2 || inn.gateway.state !== "ready") return undefined
     const def = yield* gatewayDefaultModel(e)
     if (def !== undefined) {
-      let line = "Default chat model: " + def.modelId
-      if (def.reason !== undefined && def.reason !== "") line += " (" + def.reason + ")"
-      c.info`${line}`
+      c.info`Default chat model: ${def.modelId}${def.reason === undefined ? "" : ` (${def.reason})`}`
     }
     return def
   })
 
+/** The status output, with the log outages and the effective default chat model when there are any. */
+const statusJSON = (c: Ctx, e: Env, inn: Inspection) =>
+  Effect.gen(function* () {
+    const logOutages = yield* reportLogOutages(c, e)
+    const defaultChatModel = yield* reportDefaultModel(c, e, inn)
+    return struct({
+      ...inspectionJSON(inn),
+      ...(defaultChatModel === undefined ? {} : { defaultChatModel }),
+      ...(logOutages.length === 0 ? {} : { logOutages })
+    })
+  })
+
+const inspectionJSON = ({ service, gateway }: Inspection) =>
+  struct({ service: struct({ ...service }), gateway: struct({ ...gateway }) })
+
 const INSTALL_MISSING = { name: "install-missing", bool: true, help: "Allow the service to download selected models" }
 
-const managed = (restart: boolean) => (c: Ctx) =>
-  Effect.scoped(
+const managed = (restart: boolean) =>
+  withEnv((c, e) =>
     Effect.gen(function* () {
-      const e = yield* openEnv(c.global.root, c.stderr)
-      if (c.bool("install-missing") && !e.config.installMissingModels) {
-        const cfg = cloneConfig(e.config)
-        cfg.installMissingModels = true
-        yield* save(e, cfg)
+      const installMissing = c.bool("install-missing")
+      if (installMissing && !e.config.installMissingModels) {
+        yield* changeConfig(e, (saved) => {
+          saved.installMissingModels = true
+          return Result.succeed(undefined)
+        })
       }
-      let action = "start"
-      let verb = "Started"
-      let event = "audit.service-started"
-      if (restart) {
-        action = "restart"
-        verb = "Restarted"
-        event = "audit.service-restarted"
-        yield* sayIfInstalled(c, e.root.dir, "This restarts the installed LocalBase service.")
-      }
-      const m = yield* Manager.make
-      const started = yield* Effect.result(m.start(e.root, restart, c.bool("install-missing")))
-      yield* e.audit.service(event, started._tag === "Failure" ? started.failure : undefined)
-      if (started._tag === "Failure") return yield* Effect.fail(started.failure)
-      const inn = started.success
+      if (restart) yield* sayIfInstalled(c, e.root.dir, "This restarts the installed LocalBase service.")
+      const manager = yield* Manager.make
+      const inn = yield* e.audit.serviceChange(
+        restart ? "restarted" : "started",
+        manager.start(e.root, restart, installMissing)
+      )
       if (inn.service.state !== "running" && inn.service.state !== "starting") {
-        return yield* Effect.fail(
-          commandError(`LocalBase service manager reported ${inn.service.state} after ${action}.`)
+        return yield* commandError(
+          `LocalBase service manager reported ${inn.service.state} after ${restart ? "restart" : "start"}.`
         )
       }
-      c.info`${verb} LocalBase service with ${inn.service.manager}.`
+      c.info`${restart ? "Restarted" : "Started"} LocalBase service with ${inn.service.manager}.`
       printStatus(c, inn)
       if (inn.gateway.state === "ready" && !c.global.json) {
         const access = yield* Effect.result(loadAccess(e.root.dir))
-        if (access._tag === "Success" && access.success === undefined) {
+        if (Result.isSuccess(access) && access.success === undefined) {
           printLoginLink(c, yield* firstRunLoginLink(e, joinHostPort(e.config.gatewayHost, e.config.gatewayPort)))
         }
       }
-      const outages = yield* reportLogOutages(c, e)
-      const def = yield* defaultLine(c, e, inn)
-      return withDefault(inn, def, outages)
+      return yield* statusJSON(c, e, inn)
     })
   )
 
@@ -188,20 +136,15 @@ export const serviceCommands = (): Array<Cmd> => [
   {
     name: "stop",
     summary: "Stop and disable the LocalBase user service",
-    run: (c) =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const e = yield* openEnv(c.global.root, c.stderr)
-          yield* sayIfInstalled(c, e.root.dir, "This stops the installed LocalBase service.")
-          const m = yield* Manager.make
-          const stopped = yield* Effect.result(m.stop(e.root))
-          const err = stopped._tag === "Failure" ? stopped.failure : undefined
-          yield* e.audit.service("audit.service-stopped", err, ["disabled", err === undefined])
-          if (stopped._tag === "Failure") return yield* Effect.fail(stopped.failure)
-          c.info`Stopped and disabled LocalBase service managed by ${stopped.success.service.manager}.`
-          return inspectionJSON(stopped.success)
-        })
-      )
+    run: withEnv((c, e) =>
+      Effect.gen(function* () {
+        yield* sayIfInstalled(c, e.root.dir, "This stops the installed LocalBase service.")
+        const manager = yield* Manager.make
+        const stopped = yield* e.audit.serviceChange("stopped", manager.stop(e.root))
+        c.info`Stopped and disabled LocalBase service managed by ${stopped.service.manager}.`
+        return inspectionJSON(stopped)
+      })
+    )
   },
   {
     name: "restart",
@@ -212,21 +155,14 @@ export const serviceCommands = (): Array<Cmd> => [
   {
     name: "status",
     summary: "Show LocalBase service and gateway readiness",
-    run: (c) =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const e = yield* openEnv(c.global.root, c.stderr)
-          const m = yield* Manager.make
-          const inn = yield* lease.withOperation(e.root.dir, "status", m.inspect(e.root, false))
-          printStatus(c, inn)
-          const left = yield* unboundBindings(e)
-          if (left !== undefined && left.total() > 0) c.info`Browser access: ${left.notice()}`
-          const open = yield* openSignIn(e)
-          if (open !== "") c.info`Browser access: ${open}`
-          const outages = yield* reportLogOutages(c, e)
-          const def = yield* defaultLine(c, e, inn)
-          return withDefault(inn, def, outages)
-        })
-      )
+    run: withEnv((c, e) =>
+      Effect.gen(function* () {
+        const manager = yield* Manager.make
+        const inn = yield* lease.withOperation(e.root.dir, "status", manager.inspect(e.root, false))
+        printStatus(c, inn)
+        yield* reportBrowserAccess(c, e)
+        return yield* statusJSON(c, e, inn)
+      })
+    )
   }
 ]

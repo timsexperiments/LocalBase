@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** `configure`. It is flags-only and never prompts. */
-import { Effect, Result } from "effect"
+import { Effect } from "effect"
 import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { DEFAULT_KEY_SCOPES } from "../auth/auth.ts"
@@ -15,11 +15,12 @@ import { type Overrides, parseOverrides } from "../conf/overrides.ts"
 import * as lease from "../lease/lease.ts"
 import { resolveOtel } from "../obs/otelresolve.ts"
 import * as root from "../root/root.ts"
+import { isNotExist } from "../safefile/safefile.ts"
 import * as Store from "../store/store.ts"
-import { type Cmd, inputError, KIND_LABEL, KINDS } from "./common.ts"
+import { type Cmd, inputError, KIND_LABEL, KINDS, withEnv } from "./common.ts"
 import { intOpt } from "./options.ts"
-import { type Env, memoryGB, openEnv, saveAs, storeOf } from "./env.ts"
-import { commandError, FsError } from "./errors.ts"
+import { type Env, memoryGB, saveAs, storeOf } from "./env.ts"
+import { commandError, onFile } from "./errors.ts"
 
 const opt = (name: string, value: string, help: string): Option => ({ name, value, help })
 
@@ -91,7 +92,10 @@ export const configureCommand = (): Cmd => ({
     opt("hf-token", "<token>", "Hugging Face token for gated downloads"),
     { name: "create-key", bool: true, help: "Create an initial API key (--no-create-key: do not)" }
   ],
-  run: runConfigure
+  run: (c) =>
+    Effect.flatMap(prepare(c), ({ overrides, existingRoot }) =>
+      withEnv((c, e) => configure(c, e, overrides, existingRoot))(c)
+    )
 })
 
 interface Setting {
@@ -126,93 +130,92 @@ const settingsOf = (c: Ctx) =>
     return settings
   })
 
-function runConfigure(c: Ctx) {
-  return Effect.scoped(
-    Effect.gen(function* () {
-      let overrides: Overrides | undefined
-      if (c.has("config")) overrides = yield* loadOverrides(c.string("config"))
-      if (overrides?.root !== undefined && c.global.root === "" && (process.env["LOCALBASE_ROOT"] ?? "") === "") {
-        c.global.root = overrides.root
-      }
-      // Checked before the root's own catalog sources load: only built-in ids pass.
-      const builtIn = builtInCatalog()
-      for (const k of ["llm", "stt", "tts", "image"]) {
-        if (!c.has(`${k}-models`)) continue
-        const invalid = notBuiltIn(builtIn, k, splitList(c.string(`${k}-models`)))
-        if (invalid.length > 0) return yield* inputf(`Invalid ${k} model ids: ${invalid.join(", ")}`)
-      }
-      const hasConfig = existsSync(yield* rootDBPath(c))
-      const e = yield* openEnv(c.global.root, c.stderr)
-      const cfg = Store.cloneConfig(e.config)
-      const merged = mergeInput(cfg, configureInputOf(c, hasConfig, memoryGB(e)), overrides, e.catalog)
-      for (const w of merged.warnings) c.error`${w}`
-      if (merged.error !== undefined) return yield* Effect.fail(inputError(merged.error))
-      // All checked before anything is written; saved with the configuration in one transaction.
-      const settings = yield* settingsOf(c)
-      // The toggles whose value this command changes; unset counts as off.
-      const changed: Array<Setting> = []
-      const saved = yield* Effect.result(
-        lease.withOperation(
-          e.root.dir,
-          "configure",
-          Effect.gen(function* () {
-            for (const s of settings) {
-              if (!s.toggle) continue
-              const was = yield* storeOf(e).setting(s.key)
-              if (toggleChanged(was ?? "", s.value)) changed.push(s)
-            }
-            yield* saveAs(
-              e,
-              cfg,
-              true,
-              settings.map((s) => ({ key: s.key, value: s.value }))
-            )
-          })
-        )
-      )
-      if (saved._tag === "Failure") {
-        const inv = findError(saved.failure, (x): x is InvalidError => x instanceof InvalidError)
-        if (inv !== undefined) return yield* inputf(summary(inv.issues))
-        return yield* Effect.fail(saved.failure)
-      }
-      yield* e.audit.change("config", "configure", "configuration", "")
-      for (const s of changed) {
-        yield* e.audit.change("config", "set-setting", "setting", s.key, ["setting", s.key], ["value", s.value])
-      }
-      c.info`Saved configuration to ${cfg.root}/local-base.db`
-      for (const k of KINDS) {
-        const ids = cfg.selected[k] ?? []
-        if (ids.length > 0) c.info`Selected ${KIND_LABEL[k] ?? k} models: ${ids.join(", ")}`
-      }
-      const eff = resolveOtel(cfg.otelEndpoint, cfg.otelHeaders, cfg.otelSampleRatio, (n) => process.env[n])
-      if (Result.isFailure(eff)) return yield* Effect.fail(eff.failure)
-      const data: Record<string, unknown> = { configuration: publicConfig(cfg, eff.success) }
-      return yield* createInitialKey(c, e, data)
-    })
-  )
-}
+/** What to do before the root is opened: its overrides can name it, and a bad model id must not create it. */
+const prepare = (c: Ctx) =>
+  Effect.gen(function* () {
+    const overrides = c.has("config") ? yield* loadOverrides(c.string("config")) : undefined
+    if (overrides?.root !== undefined && c.global.root === "" && (process.env["LOCALBASE_ROOT"] ?? "") === "") {
+      c.global.root = overrides.root
+    }
+    const builtIn = builtInCatalog()
+    for (const k of ["llm", "stt", "tts", "image"]) {
+      if (!c.has(`${k}-models`)) continue
+      const invalid = notBuiltIn(builtIn, k, splitList(c.string(`${k}-models`)))
+      if (invalid.length > 0) return yield* inputf(`Invalid ${k} model ids: ${invalid.join(", ")}`)
+    }
+    return { overrides, existingRoot: existsSync(yield* rootDBPath(c)) }
+  })
 
-const createInitialKey = (c: Ctx, e: Env, data: Record<string, unknown>) =>
+/** Saves the configuration with its settings, and returns the toggles whose value that changes; unset counts as off. */
+const saveConfigured = (e: Env, cfg: Store.Config, settings: ReadonlyArray<Setting>) =>
+  lease
+    .withOperation(
+      e.root.dir,
+      "configure",
+      Effect.gen(function* () {
+        const changed: Array<Setting> = []
+        for (const s of settings) {
+          if (s.toggle && toggleChanged((yield* storeOf(e).setting(s.key)) ?? "", s.value)) changed.push(s)
+        }
+        yield* saveAs(
+          e,
+          cfg,
+          true,
+          settings.map(({ key, value }) => ({ key, value }))
+        )
+        return changed
+      })
+    )
+    .pipe(
+      Effect.mapError((err) => {
+        const invalid = findError(err, (x): x is InvalidError => x instanceof InvalidError)
+        return invalid === undefined ? err : inputf(summary(invalid.issues))
+      })
+    )
+
+const configure = (c: Ctx, e: Env, overrides: Overrides | undefined, existingRoot: boolean) =>
+  Effect.gen(function* () {
+    const cfg = Store.cloneConfig(e.config)
+    const merged = mergeInput(cfg, configureInputOf(c, existingRoot, memoryGB(e)), overrides, e.catalog)
+    for (const w of merged.warnings) c.error`${w}`
+    if (merged.error !== undefined) return yield* Effect.fail(inputError(merged.error))
+    const changed = yield* saveConfigured(e, cfg, yield* settingsOf(c))
+    yield* e.audit.change("config", "configure", "configuration", "")
+    for (const s of changed) {
+      yield* e.audit.change("config", "set-setting", "setting", s.key, ["setting", s.key], ["value", s.value])
+    }
+    c.info`Saved configuration to ${cfg.root}/local-base.db`
+    for (const k of KINDS) {
+      const ids = cfg.selected[k] ?? []
+      if (ids.length > 0) c.info`Selected ${KIND_LABEL[k] ?? k} models: ${ids.join(", ")}`
+    }
+    const telemetry = yield* Effect.fromResult(
+      resolveOtel(cfg.otelEndpoint, cfg.otelHeaders, cfg.otelSampleRatio, (n) => process.env[n])
+    )
+    const createdKey = yield* createInitialKey(c, e)
+    return { configuration: publicConfig(cfg, telemetry), ...(createdKey === undefined ? {} : { createdKey }) }
+  })
+
+/** Creates the root's first API key, unless it has one or the command says not to. */
+const createInitialKey = (c: Ctx, e: Env) =>
   Effect.gen(function* () {
     const keys = yield* storeOf(e).listAPIKeys()
     const active = keys.some((k) => k.revokedAt === undefined)
     const create = c.optBool("create-key") ?? !c.global.json
-    if (!active && create) {
-      const { key: k, raw } = yield* storeOf(e).createAPIKey("default", [...DEFAULT_KEY_SCOPES])
-      yield* e.audit.keyChange("create", k, ["purpose", "initial"])
-      c.info`\nCreated initial API key:`
-      c.info`id=${k.id} name=${k.name} prefix=${k.prefix}`
-      if (!c.global.json) {
-        c.info`secret=${raw}`
-        c.info`Store this secret now. It is not shown again.`
-      }
-      data["createdKey"] = { ...publicKey(k), secret: raw }
+    if (active || !create) return undefined
+    const { key: k, raw } = yield* storeOf(e).createAPIKey("default", [...DEFAULT_KEY_SCOPES])
+    yield* e.audit.keyChange("create", k, ["purpose", "initial"])
+    c.info`\nCreated initial API key:`
+    c.info`id=${k.id} name=${k.name} prefix=${k.prefix}`
+    if (!c.global.json) {
+      c.info`secret=${raw}`
+      c.info`Store this secret now. It is not shown again.`
     }
-    return e.audit.withResult(data)
+    return { ...publicKey(k), secret: raw }
   })
 
 /** What configure was given on the command line. */
-export const configureInputOf = (c: Ctx, existingRoot: boolean, memGB: number): Input => {
+const configureInputOf = (c: Ctx, existingRoot: boolean, memGB: number): Input => {
   const given = (name: string): string | undefined => (c.has(name) ? c.string(name) : undefined)
   const models: Record<string, ReadonlyArray<string>> = {}
   const active: Record<string, string | undefined> = {}
@@ -254,18 +257,10 @@ const rootDBPath = (c: Ctx) =>
  * Reads a configure TOML file. A file that isn't valid is bad input (exit 2),
  * with parseOverrides's message.
  */
-export const loadOverrides = (path: string) =>
+const loadOverrides = (path: string) =>
   Effect.gen(function* () {
-    let text: string
-    try {
-      text = readFileSync(path, "utf8")
-    } catch (e) {
-      if (typeof e === "object" && e !== null && "code" in e && e.code === "ENOENT") {
-        return yield* Effect.fail(commandError(`Config file not found: ${path}`))
-      }
-      return yield* Effect.fail(new FsError({ cause: e }))
-    }
-    const o = parseOverrides(text)
-    if (Result.isFailure(o)) return yield* Effect.fail(inputError(o.failure))
-    return o.success
+    const text = yield* onFile(path, () => readFileSync(path, "utf8")).pipe(
+      Effect.mapError((e) => (isNotExist(e) ? commandError(`Config file not found: ${path}`) : e))
+    )
+    return yield* Effect.fromResult(parseOverrides(text)).pipe(Effect.mapError(inputError))
   })

@@ -4,8 +4,8 @@ import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
 import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import { UnreadableSettings } from "../../src/cmd/busy.ts"
-import { activationFailed, readConfigIfPresent } from "../../src/cmd/config.ts"
+import { ActivationError } from "../../src/conf/apply.ts"
+import { readSavedConfig, UnreadableSettings } from "../../src/conf/saved.ts"
 import { gpuLines } from "../../src/cmd/doctor.ts"
 import { hostFor, TestHost } from "../../src/cmd/env.ts"
 import { detectSpecs, specs } from "../../src/memory/specs.ts"
@@ -80,7 +80,7 @@ describe("config unreadable", () => {
     writeFileSync(join(dir, "local-base.db"), "x", { mode: 0o600 })
     chmodSync(dir, 0o600) // no search permission: stat fails with EACCES
     try {
-      const got = await run(Effect.result(readConfigIfPresent(dir, undefined)))
+      const got = await run(Effect.result(readSavedConfig(dir, undefined)))
       expect(got._tag).toBe("Failure")
       if (got._tag === "Failure") {
         expect(got.failure).toBeInstanceOf(UnreadableSettings)
@@ -93,18 +93,18 @@ describe("config unreadable", () => {
     }
     const nothing = join(box.path(), "nothing")
     expect(existsSync(join(nothing, "local-base.db"))).toBe(false)
-    const missing = await run(readConfigIfPresent(nothing, undefined))
-    expect(missing.cfg).toBeUndefined()
+    const missing = await run(readSavedConfig(nothing, undefined))
+    expect(missing.config).toBeUndefined()
   })
 })
 
 describe("activation failed", () => {
   test("activation failed says a restart is owed if it could not record that", () => {
-    let got = activationFailed(new Error("no answer"), undefined).message
+    let got = new ActivationError({ cause: new Error("no answer") }).message
     expect(got).toContain("no answer")
     expect(got).toContain("Retry local-base restart")
     expect(got).not.toContain("couldn't be recorded")
-    got = activationFailed(new Error("no answer"), new Error("database is locked")).message
+    got = new ActivationError({ cause: new Error("no answer"), unrecorded: new Error("database is locked") }).message
     for (const want of ["no answer", "couldn't be recorded", "database is locked", "Run local-base restart"]) {
       expect(got).toContain(want)
     }

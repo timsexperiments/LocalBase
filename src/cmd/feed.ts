@@ -22,7 +22,7 @@ import { inputf } from "../cli/cli.ts"
 import { struct } from "../shared/json.ts"
 import * as root from "../root/root.ts"
 import type { Cmd } from "./common.ts"
-import { isRecord } from "./common.ts"
+import { isObject } from "../shared/guards.ts"
 
 const SOURCE_LABELS: Readonly<Record<string, string>> = {
   default: "the published LocalBase feed",
@@ -31,7 +31,7 @@ const SOURCE_LABELS: Readonly<Record<string, string>> = {
 }
 
 /** The human lines for a feed's status. */
-export const feedStatusLines = (s: FeedStatus): Array<string> => {
+const feedStatusLines = (s: FeedStatus): Array<string> => {
   const lines = [`Feed:      ${s.url ?? "Off"} (${SOURCE_LABELS[s.source] ?? ""})`]
   if (s.problem !== null) lines.push("Warning:   " + s.problem)
   if (!s.enabled) return lines
@@ -105,7 +105,7 @@ export const feedCommand = (): Cmd => ({
           for (const l of feedStatusLines(st)) c.info`${l}`
           return { outcome: res.outcome, error: res.error === "" ? null : res.error, feed: st }
         }),
-      exitCodeFor: (data) => (isRecord(data) && data["outcome"] === "failed" ? 1 : 0)
+      exitCodeFor: (data) => (isObject(data) && data["outcome"] === "failed" ? 1 : 0)
     },
     {
       name: "status",

@@ -27,7 +27,7 @@ export const askGateway = (
   }).pipe(Effect.option, Effect.map(Option.getOrUndefined))
 
 /** The running gateway's client, undefined when none runs; fails when that can't be told. */
-export const runningGateway = (e: Env) =>
+const runningGateway = (e: Env) =>
   Effect.gen(function* () {
     const { client, state, detail } = yield* instance.dial(e.root)
     if (client !== undefined || state === "missing" || state === "stale") return client
@@ -112,7 +112,7 @@ export const cancelGatewayInstall = (e: Env, modelId: string) =>
   })
 
 /** The running gateway's default chat model. */
-export interface GatewayDefault {
+interface GatewayDefault {
   readonly modelId: string
   readonly preferredModelId: string
   readonly reason?: string

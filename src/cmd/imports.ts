@@ -56,7 +56,7 @@ const strings = J.slice(J.string)
 const raw = <A>(a: A, codec: J.Codec<A>) => rawJSON(J.marshal(a, codec))
 
 /** Explains which backend runs a model, with every option. */
-export const printSelection = (c: Ctx, s: Selection, reg: Registry): void => {
+const printSelection = (c: Ctx, s: Selection, reg: Registry): void => {
   if (s.unavailable) c.info`Backend: ${s.backendId} (manual, no longer registered; choose a replacement)`
   else if (s.backendId === "") {
     c.info`Backend: none selected. Select a backend to run this model: local-base models backend <id> --set <backend>`

@@ -20,7 +20,7 @@ import { gatewayListen, printLoginLink } from "./shared.ts"
 import { rfc3339Local } from "../shared/time.ts"
 
 /** Issues a one-time local sign-in link for addr, and records it. */
-export const issueLoginLink = (e: Env, addr: string, forced: boolean) =>
+const issueLoginLink = (e: Env, addr: string, forced: boolean) =>
   Effect.gen(function* () {
     const { url, linkId } = yield* localLinkURL(storeOf(e), addr)
     yield* e.audit.localLinkIssued(linkId, forced)

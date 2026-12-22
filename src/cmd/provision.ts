@@ -123,10 +123,7 @@ const startAndCheck = (e: Env, id: string, task: string, api: string | null) =>
   Effect.gen(function* () {
     if ((yield* verifiedOwnerState(e.root)).state !== "active") {
       const manager = yield* Manager.make
-      yield* manager.start(e.root, false, false).pipe(
-        Effect.tapError((err) => e.audit.service("audit.service-started", err)),
-        Effect.tap(() => e.audit.service("audit.service-started", undefined))
-      )
+      yield* e.audit.serviceChange("started", manager.start(e.root, false, false))
       yield* manager.waitReady(e.root, 30000)
     }
     return yield* probeModel({ ...e, store: storeOf(e) }, id, task, api)

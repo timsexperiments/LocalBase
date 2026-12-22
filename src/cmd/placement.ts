@@ -81,7 +81,7 @@ const gatewayPlacement = (e: Env, id: string): Effect.Effect<LivePlacement | und
   )
 
 /** The JSON `models placement` returns, in its field order. */
-export interface PlacementState {
+interface PlacementState {
   model: string
   requested: Record<string, unknown>
   loaded: boolean
@@ -91,7 +91,7 @@ export interface PlacementState {
   pendingNextLoad: boolean
 }
 
-export const placementStatus = (
+const placementStatus = (
   e: Env,
   llm: LLM,
   req: Request,
@@ -141,11 +141,11 @@ const stateJSON = (st: PlacementState) =>
 
 const num = (v: unknown): number => (typeof v === "number" ? Math.trunc(v) : 0)
 
-export const modeLabel = (m: string): string =>
+const modeLabel = (m: string): string =>
   m === GPU ? "GPU only" : m === CPU ? "CPU only" : m === CUSTOM ? "Custom" : "Auto"
 
 /** The human lines: capacity and CPU use only. */
-export const placementTextLines = (st: PlacementState): Array<string> => {
+const placementTextLines = (st: PlacementState): Array<string> => {
   const mode = typeof st.requested["mode"] === "string" ? st.requested["mode"] : ""
   const lines = ["Placement", "  Mode:           " + modeLabel(mode)]
   if (st.pendingNextLoad) lines[1] += " (applies on next load)"

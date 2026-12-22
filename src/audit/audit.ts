@@ -188,24 +188,36 @@ export class Log {
     )
   }
 
-  /** The service being started, stopped or restarted: who, which root, which service, whether it worked. */
-  service(event: string, err: unknown, ...attrs: ReadonlyArray<Attr>): Effect.Effect<void> {
+  /**
+   * Records how starting, stopping or restarting the service ended: who, which root, which service, whether
+   * it worked. The change ends as it did.
+   */
+  serviceChange<A, E, R>(
+    change: "started" | "stopped" | "restarted",
+    effect: Effect.Effect<A, E, R>,
+    ...attrs: ReadonlyArray<Attr>
+  ): Effect.Effect<A, E, R> {
     const self = this
-    return Effect.gen(function* () {
-      const meta = yield* Effect.option(metadataFor(self.root.dir))
-      const serviceId = meta._tag === "Some" ? meta.value.serviceId : ""
-      yield* self.record(
-        "Administration change.",
-        ["event", event],
-        ["action", event.startsWith("audit.service-") ? event.slice("audit.service-".length) : event],
-        ["actor_kind", "cli"],
-        ["actor_id", ""],
-        ["root", self.root.dir],
-        ["service_id", serviceId],
-        ["result", err === undefined || err === null ? "ok" : "failed"],
-        ...attrs
-      )
-    })
+    const record = (ok: boolean) =>
+      Effect.gen(function* () {
+        const meta = yield* Effect.option(metadataFor(self.root.dir))
+        yield* self.record(
+          "Administration change.",
+          ["event", "audit.service-" + change],
+          ["action", change],
+          ["actor_kind", "cli"],
+          ["actor_id", ""],
+          ["root", self.root.dir],
+          ["service_id", meta._tag === "Some" ? meta.value.serviceId : ""],
+          ["result", ok ? "ok" : "failed"],
+          ...attrs,
+          ...(change === "stopped" ? [["disabled", ok] as const] : [])
+        )
+      })
+    return effect.pipe(
+      Effect.tapError(() => record(false)),
+      Effect.tap(() => record(true))
+    )
   }
 
   /**

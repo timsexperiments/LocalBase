@@ -81,19 +81,13 @@ export const serveCommand = (): Cmd => ({
   run: serve
 })
 
-const SLOG_LEVELS: Readonly<Record<string, number>> = { DEBUG: -4, INFO: 0, WARN: 4, ERROR: 8 }
+const LOG_LEVELS: Readonly<Record<string, number>> = { DEBUG: -4, INFO: 0, WARN: 4, ERROR: 8 }
 
-/**
- * slog.Level's UnmarshalText: a level's name in any case, optionally with a signed offset
- * ("warn+2"); undefined for anything else.
- */
-export const parseSlogLevel = (s: string): number | undefined => {
-  const m = /^([A-Za-z]+)(?:([+-])(\d+))?$/.exec(s)
-  if (m === null) return undefined
-  const base = SLOG_LEVELS[(m[1] ?? "").toUpperCase()]
-  if (base === undefined) return undefined
-  const off = m[3] === undefined ? 0 : Number(m[3])
-  return m[2] === "-" ? base - off : base + off
+/** A level's name in any case, optionally with a signed offset ("warn+2"); undefined for anything else. */
+const parseLogLevel = (s: string): number | undefined => {
+  const m = /^([A-Za-z]+)([+-]\d+)?$/.exec(s)
+  const base = LOG_LEVELS[(m?.[1] ?? "").toUpperCase()]
+  return base === undefined ? undefined : base + Number(m?.[2] ?? 0)
 }
 
 const AUTH_MODES = ["bearer", "x-api-key", "either"] as const
@@ -102,10 +96,9 @@ const isAuthMode = (s: string): s is (typeof AUTH_MODES)[number] => (AUTH_MODES 
 /** serve's flags, checked before anything starts. */
 export const serveOptions = Effect.fn("cmd.serveOptions")(function* (c: Ctx) {
   let logLevel: number | undefined
-  // What slog reads is accepted as before (any case); the rest would quietly have been info.
   const level = c.string("log-level")
   if (level !== "") {
-    logLevel = parseSlogLevel(level)
+    logLevel = parseLogLevel(level)
     if (logLevel === undefined) {
       return yield* inputf(`log-level: Invalid option: expected one of "debug"|"info"|"warn"|"error"`)
     }
@@ -124,7 +117,7 @@ export const serveOptions = Effect.fn("cmd.serveOptions")(function* (c: Ctx) {
   }
   const authOn = c.optBool("auth")
   const noAuth = authOn === false
-  // A media runtime that is off takes no host or port, as before.
+  // A media runtime that is off takes no host or port.
   const media: Record<string, Server.MediaOptions> = {}
   for (const name of ["stt", "tts", "image", "video"]) {
     if (c.optBool(name) === false) {

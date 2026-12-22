@@ -3,22 +3,17 @@
 /** `doctor`: a system health check and the configuration. */
 import { Effect, Result } from "effect"
 import { loadAccess } from "../auth/access.ts"
-import {
-  countUnbound,
-  issuersOf,
-  openSignIn as openSignInOf,
-  type UnboundCount,
-  unboundNotice,
-  unboundTotal
-} from "../auth/issuers.ts"
+import { countUnbound, issuersOf, openSignIn, unboundNotice, unboundTotal } from "../auth/issuers.ts"
 import { loadPolicy } from "../auth/policyStore.ts"
 import { unendedSessions } from "../audit/sessions.ts"
 import { abandoned } from "../backup/layout.ts"
+import type { Ctx } from "../cli/cli.ts"
 import { applyEnv } from "../conf/env.ts"
 import { publicConfig } from "../conf/conf.ts"
 import { type GPUMemory, detectSpecs, gpuMemoryNow, type Specs, specsJson } from "../memory/specs.ts"
 import { hardwareStatus } from "../memory/status.ts"
 import { formatGB } from "../meta/labels.ts"
+import { isObject } from "../shared/guards.ts"
 import { struct } from "../shared/json.ts"
 import { resolveOtel } from "../obs/otelresolve.ts"
 import { checkRootFiles, startRefusal } from "../obs/rootfiles.ts"
@@ -28,43 +23,36 @@ import * as Store from "../store/store.ts"
 import { printableASCII } from "../termsafe/termsafe.ts"
 import { format as formatBuild, get as buildInfo } from "../version/version.ts"
 import { explainError } from "./busy.ts"
-import { type Cmd, inputError, isRecord, shownPath } from "./common.ts"
+import { type Cmd, inputError, shownPath } from "./common.ts"
 import type { Env } from "./env.ts"
 import { readEnvKeepingProblems } from "./readenv.ts"
 import { reportLogOutages } from "./service.ts"
 import { errorText } from "../shared/errors.ts"
 
-/** What names no sign-in provider, when there is a provider to choose (undefined: nothing to report). */
-export interface Unbound {
-  total(): number
-  notice(): string
-}
-
 /**
- * Before a root's first start on this version the table may not exist yet: nothing to report then,
- * because that start names what it can.
+ * Says what about browser sign-in needs a person: bindings that grant nothing, and what anyone who can sign
+ * in gets without being named. What it can't read is for the commands that use it to report. Before a
+ * root's first start on this version the bindings table may not exist yet, and that start names what it can.
  */
-export const unboundBindings = (e: Env): Effect.Effect<Unbound | undefined> =>
+export const reportBrowserAccess = (c: Ctx, e: Env) =>
   Effect.gen(function* () {
-    const cfg = yield* Effect.result(loadAccess(e.root.dir))
-    if (cfg._tag === "Failure" || e.store === undefined || issuersOf(cfg.success).length === 0) return undefined
-    const left = yield* Effect.result(countUnbound(e.store.sql))
-    if (left._tag === "Failure") return undefined
-    const c: UnboundCount = left.success
-    return { total: () => unboundTotal(c), notice: () => unboundNotice(c) }
-  })
-
-/**
- * What anyone who can sign in gets without being named, or "". Anything it can't read is for the
- * commands that use it to report.
- */
-export const openSignIn = (e: Env): Effect.Effect<string> =>
-  Effect.gen(function* () {
-    const cfg = yield* Effect.result(loadAccess(e.root.dir))
-    if (cfg._tag === "Failure" || e.store === undefined) return ""
+    const found: { unboundBindings?: number; openSignIn?: string } = {}
+    const access = yield* Effect.result(loadAccess(e.root.dir))
+    if (Result.isFailure(access) || e.store === undefined) return found
+    if (issuersOf(access.success).length > 0) {
+      const unbound = Result.getOrUndefined(yield* Effect.result(countUnbound(e.store.sql)))
+      if (unbound !== undefined && unboundTotal(unbound) > 0) {
+        c.info`Browser access: ${unboundNotice(unbound)}`
+        found.unboundBindings = unboundTotal(unbound)
+      }
+    }
     const policy = yield* Effect.result(loadPolicy(e.store.sql))
-    if (policy._tag === "Failure") return ""
-    return openSignInOf(cfg.success, policy.success)
+    const open = Result.isSuccess(policy) ? openSignIn(access.success, policy.success) : ""
+    if (open !== "") {
+      c.info`Browser access: ${open}`
+      found.openSignIn = open
+    }
+    return found
   })
 
 /**
@@ -110,11 +98,11 @@ export const doctorCommand = (): Cmd => ({
   name: "doctor",
   summary: "Run a system health check and print configuration details",
   // A database it can't read is reported, with everything else it can say, and fails the command.
-  exitCodeFor: (data) => (isRecord(data) && data["databaseProblem"] !== undefined ? 1 : 0),
+  exitCodeFor: (data) => (isObject(data) && data["databaseProblem"] !== undefined ? 1 : 0),
   run: (c) =>
     Effect.scoped(
       Effect.gen(function* () {
-        const e = yield* readEnvKeepingProblems(c.global.root, { persisted: true })
+        const e = yield* readEnvKeepingProblems(c.global.root, true)
         yield* applyEnv(e.config).pipe(Effect.mapError(inputError))
         let problem = ""
         if (e.databaseProblem !== undefined) {
@@ -128,37 +116,24 @@ export const doctorCommand = (): Cmd => ({
         c.info`RAM: ${s.ramGb} GB`
         for (const l of gpuLines(s, yield* gpuMemoryNow)) c.info`${l}`
         if (problem === "") c.info`Parallel Slots: ${e.config.parallel}`
-        const eff = resolveOtel(
-          e.config.otelEndpoint,
-          e.config.otelHeaders,
-          e.config.otelSampleRatio,
-          (n) => process.env[n]
+        const telemetry = yield* Effect.fromResult(
+          resolveOtel(e.config.otelEndpoint, e.config.otelHeaders, e.config.otelSampleRatio, (n) => process.env[n])
         )
-        if (Result.isFailure(eff)) return yield* Effect.fail(eff.failure)
-        if (eff.success.enabled) {
-          c.info`OpenTelemetry: enabled via ${eff.success.source} (${printableASCII(eff.success.displayEndpoint)})`
+        if (telemetry.enabled) {
+          c.info`OpenTelemetry: enabled via ${telemetry.source} (${printableASCII(telemetry.displayEndpoint)})`
         } else {
           c.info`OpenTelemetry: disabled`
         }
         c.info`Status: ${hardwareStatus(s)}`
         const data: Record<string, unknown> = { hardware: specsJson(s) }
         if (problem === "") {
-          data["configuration"] = publicConfig(e.config, eff.success)
+          data["configuration"] = publicConfig(e.config, telemetry)
         } else {
           const reason = Store.isBusy(e.databaseProblem) ? "database_busy" : "database_unreadable"
           // The defaults aren't this root's settings, so they aren't given.
           data["databaseProblem"] = { message: problem, reason }
         }
-        const left = yield* unboundBindings(e)
-        if (left !== undefined && left.total() > 0) {
-          c.info`Browser access: ${left.notice()}`
-          data["unboundBindings"] = left.total()
-        }
-        const open = yield* openSignIn(e)
-        if (open !== "") {
-          c.info`Browser access: ${open}`
-          data["openSignIn"] = open
-        }
+        Object.assign(data, yield* reportBrowserAccess(c, e))
         const outages = yield* reportLogOutages(c, e)
         if (outages.length > 0) data["logOutages"] = outages
         const st = inspectServiceStderr(e.root.dir)

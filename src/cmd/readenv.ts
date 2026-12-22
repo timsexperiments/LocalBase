@@ -11,25 +11,18 @@ import { unfinishedWrite } from "../backup/secrets.ts"
 import { loadRoot } from "../catalog/feed.ts"
 import type { Ctx } from "../cli/cli.ts"
 import { defaultConfig } from "../conf/conf.ts"
+import { UnreadableSettings } from "../conf/saved.ts"
 import * as root from "../root/root.ts"
 import * as Store from "../store/store.ts"
-import { failedRead, persistedConfig, UnreadableSettings } from "./busy.ts"
+import { failedRead, persistedConfig } from "./busy.ts"
 import { checkOtelEnvironment, type Env, hostFor, memoryGB } from "./env.ts"
 import { commandError } from "./errors.ts"
-
-/** How readEnvKeepingProblems reads the root. */
-export interface ReadOptions {
-  /** Reads the stored settings, not the defaults. */
-  readonly persisted: boolean
-  /** (tests) Runs just after the database opened, so a writer can arrive then. */
-  readonly afterOpen?: Effect.Effect<void> | undefined
-}
 
 /**
  * readEnv for doctor, which still has things to say about a database it can't read: the problem is
  * in databaseProblem, with no store and default settings. A store it opens is closed with the scope.
  */
-export const readEnvKeepingProblems = Effect.fn("cmd.readEnv")(function* (globalRoot: string, o: ReadOptions) {
+export const readEnvKeepingProblems = Effect.fn("cmd.readEnv")(function* (globalRoot: string, persisted: boolean) {
   yield* checkOtelEnvironment
   const dir = yield* root.resolve(globalRoot)
   let r = new root.Root(dir)
@@ -66,8 +59,7 @@ export const readEnvKeepingProblems = Effect.fn("cmd.readEnv")(function* (global
       })
     } else {
       e.store = st.success
-      if (o.persisted) {
-        if (o.afterOpen !== undefined) yield* o.afterOpen
+      if (persisted) {
         const read = yield* Effect.result(persistedConfig(st.success))
         if (read._tag === "Failure") {
           yield* Effect.ignore(st.success.close) // read-only
@@ -81,13 +73,11 @@ export const readEnvKeepingProblems = Effect.fn("cmd.readEnv")(function* (global
   return e
 })
 
-/** An env whose database could not be read, as that failure. */
-export const withoutProblems = (e: Env): Effect.Effect<Env, unknown> =>
-  e.databaseProblem !== undefined ? Effect.fail(e.databaseProblem) : Effect.succeed(e)
-
 /** The environment of listing commands: readEnvKeepingProblems, failing on a database it can't read. */
 export const readEnv = (globalRoot: string, persisted: boolean) =>
-  Effect.flatMap(readEnvKeepingProblems(globalRoot, { persisted }), withoutProblems)
+  Effect.flatMap(readEnvKeepingProblems(globalRoot, persisted), (e) =>
+    e.databaseProblem !== undefined ? Effect.fail(e.databaseProblem) : Effect.succeed(e)
+  )
 
 /** A command that only reads: runs on the environment readEnv gives, closed when it ends. */
 export const withReadEnv =

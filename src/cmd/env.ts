@@ -6,12 +6,11 @@
  */
 import { Context, Effect, Result, Scope } from "effect"
 import type { ChildProcessSpawner } from "effect/process"
-import { mkdirSync } from "node:fs"
 import * as audit from "../audit/audit.ts"
 import type { Catalog } from "../catalog/catalog.ts"
 import { loadRoot } from "../catalog/feed.ts"
 import { inputf, type Writer } from "../cli/cli.ts"
-import { updateConfig } from "../conf/active.ts"
+import { updateConfig, writeConfig } from "../conf/active.ts"
 import { check, defaultConfig, InvalidError, validateModels } from "../conf/conf.ts"
 import { GIB } from "../memory/estimate.ts"
 import { type HostProvider, LAB_HOST_ENV, type LabHostError, makeHostProvider } from "../memory/host.ts"
@@ -114,9 +113,7 @@ export const openEnv = Effect.fn("cmd.openEnv")(function* (globalRoot: string, s
 /** Validates and writes the config, creating the model directories. */
 export const save = (e: Env, cfg: Store.Config) => saveAs(e, cfg, false)
 
-/**
- * save; marking also records a pending restart when the listener or memory policy changed, and writes settings in the same transaction.
- */
+/** {@link save}, or with `marking` also recording a pending restart and writing `settings` with it. */
 export const saveAs = Effect.fn("cmd.saveAs")(function* (
   e: Env,
   cfg: Store.Config,
@@ -125,16 +122,7 @@ export const saveAs = Effect.fn("cmd.saveAs")(function* (
 ) {
   const invalid = check(cfg, e.catalog)
   if (invalid !== undefined) return yield* invalid
-  for (const k of Store.KINDS) {
-    yield* Effect.try({
-      try: () => mkdirSync(e.root.modelsDir(k), { recursive: true, mode: 0o700 }),
-      catch: (err) => err
-    })
-  }
-  const st = storeOf(e)
-  if (marking) yield* st.saveConfigMarking(cfg, ...settings)
-  else if (settings.length > 0) return yield* Effect.die(new Error("saveAs: settings are written only with marking"))
-  else yield* st.saveConfig(cfg)
+  yield* writeConfig(e.root, storeOf(e), cfg, marking, settings)
   e.config = cfg
 })
 

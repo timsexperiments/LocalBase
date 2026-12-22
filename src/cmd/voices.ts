@@ -11,12 +11,12 @@ import { type Cmd, withEnv } from "./common.ts"
 import { storeOf } from "./env.ts"
 
 /** Voices created from the CLI are attributed to the local operator. */
-export const CLI_CREATOR = "cli"
+const CLI_CREATOR = "cli"
 
-export const describeVoice = (v: voices.Voice): string =>
+const describeVoice = (v: voices.Voice): string =>
   `${v.id} | ${v.name} | ${voices.toFixed1(v.durationMs / 1000)} s | created=${v.createdAt} | by=${v.createdBy === undefined || v.createdBy === "" ? "unknown" : v.createdBy}`
 
-export const voiceJSON = (v: voices.Voice): voices.Voice =>
+const voiceJSON = (v: voices.Voice): voices.Voice =>
   struct({
     id: v.id,
     name: v.name,
@@ -29,7 +29,7 @@ export const voiceJSON = (v: voices.Voice): voices.Voice =>
   })
 
 /** A rejected voice operation is bad input. */
-export const voiceCLIError = (err: unknown): unknown => {
+const voiceCLIError = (err: unknown): unknown => {
   const ve = findError(err, (x): x is voices.VoiceError => x instanceof voices.VoiceError)
   return ve !== undefined ? inputf(ve.message) : err
 }

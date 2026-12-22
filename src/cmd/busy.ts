@@ -30,19 +30,6 @@ export const failedRead = (step: string, cause: unknown): Store.ReadError =>
   new Store.ReadError({ step, cause, kind: "" })
 
 /**
- * A database whose settings couldn't be read, in the words the operator approved: "Could not read the
- * settings of <root>: <reason>". Its cause is what failed, so a busy database is still told apart.
- */
-export class UnreadableSettings extends Data.TaggedError("UnreadableSettings")<{
-  readonly root: string
-  readonly cause: unknown
-}> {
-  override get message(): string {
-    return `Could not read the settings of ${this.root}: ${errorText(this.cause)}`
-  }
-}
-
-/**
  * Reads the stored settings for a listing command. A database with none yet leaves the defaults to
  * stand in (undefined). Any other failure means there are settings it couldn't read, and defaults
  * reported as if they were those would be wrong, and exit 0.

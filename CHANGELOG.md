@@ -51,6 +51,7 @@ For everyone:
 - The database and the data directory are private to your account.
 - The smallest context size is 2,048 tokens.
 - Only a chat model can become the default chat model.
+- The command line and the admin API make the same checks and changes, and neither can undo a setting the other is saving.
 
 ### Removed
 

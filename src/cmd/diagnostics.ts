@@ -5,6 +5,7 @@ import { Effect } from "effect"
 import { type Ctx, inputf } from "../cli/cli.ts"
 import { collect, outputPath, writeArchive } from "../diagnostics/diagnostics.ts"
 import { capabilityLabel } from "../meta/labels.ts"
+import { isObject } from "../shared/guards.ts"
 import * as root from "../root/root.ts"
 import { Manager } from "../service/manager.ts"
 import { printable, printableASCII } from "../termsafe/termsafe.ts"
@@ -13,8 +14,7 @@ import { hostFor } from "./env.ts"
 
 type Obj = Record<string, unknown>
 
-const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v)
-const obj = (v: unknown): Obj => (isObj(v) ? v : {})
+const obj = (v: unknown): Obj => (isObject(v) ? v : {})
 const list = (v: unknown): ReadonlyArray<unknown> => (Array.isArray(v) ? v : [])
 
 /** A decoded JSON value as one line of text. */
@@ -26,7 +26,7 @@ const v = (x: unknown): string => {
 }
 
 /** A capability mismatch in one line. */
-export const formatMismatch = (m: Obj): string => {
+const formatMismatch = (m: Obj): string => {
   if ("unsupportedReason" in m) {
     return `${v(m["id"])} (verified unsupported: ${v(m["unsupportedReason"])}; using ${v(m["effective"])})`
   }
@@ -42,7 +42,7 @@ export const formatMismatch = (m: Obj): string => {
 }
 
 /** The models summary printed beside the bundle. */
-export const printDiagnosticModels = (c: Ctx, data: Obj): void => {
+const printDiagnosticModels = (c: Ctx, data: Obj): void => {
   const feed = obj(data["catalogFeed"])
   if (feed["enabled"] === true) {
     const added = list(feed["added"])
