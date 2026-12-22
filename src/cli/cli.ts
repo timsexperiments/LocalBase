@@ -9,7 +9,7 @@
  * - Exit codes: 0 success, 1 operational failure, 2 invalid input.
  */
 import { Data, Effect } from "effect"
-import { boundedText } from "../obs/event.ts"
+import { boundedText, withoutCredentials } from "../obs/event.ts"
 import { stringifyOrdered } from "../shared/json.ts"
 import { errorText } from "../shared/errors.ts"
 import { printable } from "../termsafe/termsafe.ts"
@@ -180,7 +180,9 @@ interface Failure<R> {
   readonly help?: { readonly command: Command<R>; readonly path: ReadonlyArray<string> }
 }
 
-const redacted = (err: unknown): string => boundedText(errorText(err), 2048)
+/** An InputError is this program's own words about the command line or a settings file, never a request's content. */
+const redacted = (err: unknown): string =>
+  (err instanceof InputError ? withoutCredentials : boundedText)(errorText(err), 2048)
 
 export class App<R = never> {
   name: string

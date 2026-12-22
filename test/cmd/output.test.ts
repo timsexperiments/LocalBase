@@ -108,6 +108,14 @@ test("logs --json writes a stored line without the spaces between its values", a
   expect((await cli.run("--json logs")).stdout).toContain(JSON.stringify(event))
 })
 
+test.each([
+  ["version = 1", "gateway: Invalid input: expected object, received undefined"],
+  ["extra = true", 'input: Unrecognized key: "extra"'],
+  ['"token=hunter2" = 1', 'input: Unrecognized key: "token=[REDACTED]"']
+])("config apply says what is wrong with %j", async (content, want) => {
+  await box.noRoot().fails(want, "config apply --file", box.write("desired.toml", content))
+})
+
 test("output nothing can take ends the command with an error", async () => {
   const refusing = new Writable({
     write: (_chunk, _encoding, done) => done(Object.assign(new Error("EPIPE"), { code: "EPIPE" }))

@@ -185,6 +185,7 @@ test.each<[string, unknown, string]>([
   ["a bare escape", new Error("at /a\x1bb"), "at /a\\x1bb"],
   ["a C1 control", new Error("at /a\x9b1Ab"), "at /a\\x9b1Ab"],
   ["a secret", new Error("x\x1b[2Ky token=abcdef"), "xy token=[REDACTED]"],
+  ["a request", new Error('refused {"input": "a private question"}'), "[REDACTED REQUEST OR MODEL CONTENT]"],
   ["lines the program wrote", new TextError({ text: "one\n  two" }), "one\n  two"],
   [
     "them around such lines",

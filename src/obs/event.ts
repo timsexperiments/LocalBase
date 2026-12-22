@@ -150,10 +150,9 @@ export const requestIdRe = /^[A-Za-z0-9._:-]+$/
 /** The UTF-8 length. */
 export const byteLength = (s: string): number => Buffer.byteLength(s, "utf8")
 
-/** Redacts credentials and request content and bounds the length (in code points). */
-export const boundedText = (input: string, max: number): string => {
+/** Redacts credentials and bounds the length (in code points), for text that can't hold request content. */
+export const withoutCredentials = (input: string, max: number): string => {
   let s = input.replace(ansiRe, "")
-  if (embeddedContent.test(s)) return "[REDACTED REQUEST OR MODEL CONTENT]"
   s = s.replace(bearerRe, "Bearer [REDACTED]")
   s = s.replace(labeledSecretRe, "$1=[REDACTED]")
   s = s.replace(cookieRe, "cookie: [REDACTED]")
@@ -164,6 +163,10 @@ export const boundedText = (input: string, max: number): string => {
   if (runes.length > max) return runes.slice(0, max - 1).join("") + "…"
   return s
 }
+
+/** Redacts credentials and request content and bounds the length (in code points). */
+export const boundedText = (input: string, max: number): string =>
+  embeddedContent.test(stripAnsi(input)) ? "[REDACTED REQUEST OR MODEL CONTENT]" : withoutCredentials(input, max)
 
 const homeDirRe = /(\/Users|\/home|\b[A-Za-z]:\\Users)([/\\])[^/\\\t\n\f\r "':]+/g
 const PATH_START =
