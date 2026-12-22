@@ -5,7 +5,8 @@ import * as fs from "node:fs"
 import { join } from "node:path"
 import { Effect } from "effect"
 import { ACTIVE_PER_OWNER, RUN_COMPLETED, RUN_IN_PROGRESS } from "../../../src/gateway/runs/runs.ts"
-import { Run, RunWriter } from "../../../src/gateway/runs/manager.ts"
+import { RunAnswer } from "../../../src/gateway/runs/answer.ts"
+import { Run } from "../../../src/gateway/runs/run.ts"
 import {
   chatBody,
   closeAll,
@@ -28,12 +29,12 @@ describe("runs", () => {
     const id = await c.start("fake:reply done")
     await c.waitStatus(id, "completed")
     await flushed(h.mgr)
-    const dir = h.mgr.dir
+    const dir = h.mgr.checkpoints.dir
     const fi = fs.statSync(join(dir, id + ".json"))
     const di = fs.statSync(dir)
     expect(fi.mode & 0o777).toBe(0o600)
     expect(di.mode & 0o777).toBe(0o700)
-    h.mgr.now = () => Date.now() + 31 * 60_000
+    h.mgr.policy.now = () => Date.now() + 31 * 60_000
     const [, list] = await c.do("GET", "/_localbase/runs")
     expect(list["data"]).toEqual([])
     const [code] = await c.do("GET", "/_localbase/runs/" + id)
@@ -65,7 +66,7 @@ describe("runs", () => {
     expect((m["error"] as Record<string, unknown>)["code"]).toBe("too_many_runs")
     for (const id of ids) await c.do("POST", "/_localbase/runs/" + id + "/cancel")
     cancelled = 0
-    h.mgr.maxOutput = 2000
+    h.mgr.policy.maxOutput = 2000
     const id = await c.start("fake:slow 200")
     const failed = await c.waitStatus(id, "failed")
     expect(failed["reason"]).toBe("output_limit")
@@ -77,7 +78,7 @@ describe("runs", () => {
   // A quiet run keeps its stream alive with comments, and the stream headers suit Cloudflare and Safari.
   test("keep-alive", async () => {
     const h = newRunHarness({ delayMs: 1500 }) // nothing to say for 1.5 s
-    h.mgr.ping = 100
+    h.mgr.policy.ping = 100
     const id = await h.client.start("fake:reply quiet")
     const { comments, headers } = await h.client.events(id)
     expect(comments).toBeGreaterThanOrEqual(5)
@@ -105,11 +106,11 @@ describe("runs", () => {
       const sse = 'data: {"type":"speech.audio.delta","audio":"AAAA"}\n\ndata: {"type":"speech.audio.done"}\n\n'
       const r = new Run({ id: "run_t", target: "/v1/audio/speech", status: RUN_IN_PROGRESS, owner: "local" })
       r.queuedSeen = true
-      const rw = new RunWriter(mgr, r)
+      const rw = new RunAnswer(mgr, r)
       rw.headers.set("content-type", "text/event-stream")
       rw.writeHeader(200)
       rw.write(new TextEncoder().encode(sse))
-      mgr.finish(r, rw)
+      Effect.runSync(mgr.lifecycle.settle(r, rw))
       expect(r.status).toBe(RUN_COMPLETED)
       expect(new TextDecoder().decode(r.result)).toBe(sse)
       expect(r.resultType).toBe("text/event-stream")
@@ -125,7 +126,7 @@ describe("shutdown", () => {
   test("a run created during shutdown is stopped", async () => {
     const h = newRunHarness()
     let shutdown = false
-    h.mgr.afterPublish = () =>
+    h.mgr.lifecycle.afterPublish = () =>
       Effect.suspend(() => {
         shutdown = true
         return h.mgr.shutdown(50)
@@ -143,7 +144,7 @@ describe("shutdown", () => {
     let finished = false
     let early = false
     let done: Promise<void> = Promise.resolve()
-    h.mgr.afterPublish = () =>
+    h.mgr.lifecycle.afterPublish = () =>
       Effect.promise(async () => {
         done = Effect.runPromise(h.mgr.shutdown(30_000)).then(() => {
           finished = true

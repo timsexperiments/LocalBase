@@ -6,7 +6,8 @@ import { mkdirSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { builtInCatalog } from "../../src/catalog/catalog.ts"
 import { Ctx } from "../../src/cli/cli.ts"
-import { printUsage, stopGatewayAdvice } from "../../src/cmd/usage.ts"
+import { stopGatewayAdvice } from "../../src/cmd/gateway.ts"
+import { printUsage } from "../../src/cmd/usage.ts"
 import { canBeDefaultLlm, ineligible } from "../../src/conf/conf.ts"
 import type { Owner } from "../../src/root/lock.ts"
 import { LOCAL_PATH_IMPORTS_KEY, MAX_CONNECTIONS_KEY, PRIVATE_IMPORTS_KEY } from "../../src/store/settings.ts"
@@ -38,18 +39,33 @@ const [a, b] = builtInCatalog()
 describe("configure", () => {
   test("every setting flag reaches the saved configuration, over the --config file", async () => {
     const root = await configuredRoot(box.path())
-    const file = overrides('host = "127.0.0.3"\nport = 18009\n[memory.systemReserve]\npercent = 30\nminimumGb = 4\n')
+    const file = overrides(
+      'gatewayHost = "127.0.0.3"\ngatewayPort = 18009\nllmHost = "127.0.0.5"\nllmPort = 18010\n[memory.systemReserve]\npercent = 30\nminimumGb = 4\n'
+    )
     const r = await configure(
       root,
-      ...["--config", file, "--host", "127.0.0.2", "--stt-host", "127.0.0.4", "--stt-port", "18003"],
+      ...[
+        "--config",
+        file,
+        "--host",
+        "127.0.0.2",
+        "--llm-host",
+        "127.0.0.6",
+        "--stt-host",
+        "127.0.0.4",
+        "--stt-port",
+        "18003"
+      ],
       ...["--ctx-mode", "explicit", "--ctx-size", "4096", "--parallel", "2", "--hf-token", "hf_flag"],
       ...["--otel-endpoint", "http://127.0.0.1:4318", "--otel-headers", "x-a=1", "--otel-sample-ratio", "25"],
       ...["--llm-models", `${a},${b}`, "--active-llm", a, "--default-llm-models", `${b},${a}`]
     )
     expect({ code: r.code, out: r.code === 0 ? "" : r.out }).toEqual({ code: 0, out: "" })
     expect(await saved(root)).toMatchObject({
-      host: "127.0.0.2",
-      port: 18009,
+      gatewayHost: "127.0.0.2",
+      gatewayPort: 18009,
+      llmHost: "127.0.0.6",
+      llmPort: 18010,
       sttHost: "127.0.0.4",
       sttPort: 18003,
       ctxMode: "explicit",

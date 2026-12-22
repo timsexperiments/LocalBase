@@ -94,7 +94,7 @@ describe("run routes", () => {
     expect(await waitFor(5000, () => cancelled > 0)).toBe(true)
     expect((await c.get(id))["status"]).toBe("cancelled")
     await flushed(h.mgr)
-    const file = join(h.mgr.dir, id + ".json")
+    const file = join(h.mgr.checkpoints.dir, id + ".json")
     expect(fs.existsSync(file)).toBe(true)
     expect((await c.do("DELETE", "/_localbase/runs/" + id))[0]).toBe(200)
     await flushed(h.mgr)

@@ -4,7 +4,6 @@ import { expect, test } from "bun:test"
 import { Effect } from "effect"
 import { join } from "node:path"
 import { Catalog } from "../../src/catalog/catalog.ts"
-import { FEED_URL_ENV } from "../../src/catalog/feed.ts"
 import { feedUrlForDiagnostics, makeFeedCheck } from "../../src/catalog/scheduler.ts"
 import { Group } from "../../src/obs/handler.ts"
 import { run, tempDir } from "./helpers.ts"
@@ -23,7 +22,7 @@ test.each([
 test("start feed scheduler says a failed check", async () => {
   const root = join(tempDir(), "root")
   const check = makeFeedCheck(root, new Catalog())
-  const env = { [FEED_URL_ENV]: "https://127.0.0.1:1/feed.json?token=x" } // unreachable; a query to scrub
+  const env = { LOCALBASE_CATALOG_FEED_URL: "https://127.0.0.1:1/feed.json?token=x" } // unreachable; a query to scrub
   const { logs } = await run(Effect.andThen(check, check), env)
   expect(logs.length).toBe(1)
   const [line] = logs

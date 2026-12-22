@@ -10,8 +10,9 @@
  * guards happen back to back.
  */
 import { homedir } from "node:os"
+import { platformVariable } from "../conf/environment.ts"
 import { privatePath } from "../windows/access.ts"
-import { Config, Data, Duration, Effect, Result, Schema } from "effect"
+import { Data, Duration, Effect, Result, Schema } from "effect"
 import { createHash, randomUUID } from "node:crypto"
 import * as fs from "node:fs"
 import { basename, isAbsolute, join } from "node:path"
@@ -97,16 +98,15 @@ export const waitLimit = (o: Options): number => (o.wait !== undefined && o.wait
 /** sha256 of the canonical path: names a root's operation lease, and its service unit. */
 export const hash = (dir: string): string => createHash("sha256").update(dir).digest("hex")
 
-const env = (name: string): Effect.Effect<string> => Config.String(name).pipe(Effect.orElseSucceed(() => ""))
-
 /**
  * Where operation leases live: `$XDG_RUNTIME_DIR/local-base`, else a per-user runtime directory.
  */
 export const coordinationDir: Effect.Effect<string> = Effect.gen(function* () {
-  if (process.platform === "win32") return join(process.env.LOCALAPPDATA || homedir(), "LocalBase", "runtime")
-  const xdg = yield* env("XDG_RUNTIME_DIR")
+  if (process.platform === "win32")
+    return join((yield* platformVariable("LOCALAPPDATA")) || homedir(), "LocalBase", "runtime")
+  const xdg = yield* platformVariable("XDG_RUNTIME_DIR")
   if (xdg !== "" && isAbsolute(xdg)) return join(xdg, "local-base")
-  const home = yield* env("HOME")
+  const home = yield* platformVariable("HOME")
   return process.platform === "darwin"
     ? join(home, "Library", "Application Support", "LocalBase", "runtime")
     : join(home, ".local", "state", "local-base", "runtime")

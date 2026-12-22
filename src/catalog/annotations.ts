@@ -267,6 +267,27 @@ export const whatwgUrl = (s: string): boolean => {
   return true
 }
 
+/**
+ * Why a feed URL is unacceptable ("" when fine): feeds are HTTPS; plain HTTP only on the loopback
+ * interface.
+ */
+export const feedUrlProblem = (raw: string): string => {
+  const u = parseUrl(raw)
+  if (u === undefined || u.scheme === "" || !whatwgUrl(raw)) return "is not a URL"
+  if (u.hasUser) {
+    // Both are empty only for `@` and `:@`.
+    const authority = raw.slice(raw.indexOf("//") + 2).split(/[/?#]/)[0] ?? ""
+    const userinfo = authority.slice(0, authority.lastIndexOf("@"))
+    if (userinfo !== "" && userinfo !== ":") return "must not contain credentials"
+  }
+  if (u.scheme === "https") return ""
+  if (u.scheme === "http") {
+    const host = hostnameOf(u).toLowerCase()
+    if (host === "localhost" || host === "127.0.0.1" || (host === "::1" && u.host.startsWith("["))) return ""
+  }
+  return "must use https:// (plain http:// is allowed only for localhost)"
+}
+
 const RECIPE_FILE_KEYS = ["repositoryUrl", "revision", "path", "sizeBytes", "sha256", "role"]
 
 const parseRecipeFile = (item: unknown): RecipeFile | undefined => {

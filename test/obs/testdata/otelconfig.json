@@ -357,7 +357,7 @@
     "env": {
       "OTEL_EXPORTER_OTLP_HEADERS": "a=1,A=2"
     },
-    "error": "OTEL_EXPORTER_OTLP_HEADERS: OTLP header a is duplicated."
+    "error": "OTEL_EXPORTER_OTLP_HEADERS: OTLP header 2 repeats an earlier name."
   },
   {
     "config": {
@@ -368,7 +368,7 @@
     "env": {
       "OTEL_EXPORTER_OTLP_HEADERS": "a=%zz"
     },
-    "error": "OTEL_EXPORTER_OTLP_HEADERS: OTLP header a is not valid percent-encoding."
+    "error": "OTEL_EXPORTER_OTLP_HEADERS: OTLP header 1 is not valid percent-encoding."
   },
   {
     "config": {
@@ -426,18 +426,7 @@
       "OTEL_TRACES_SAMPLER": "traceidratio",
       "OTEL_TRACES_SAMPLER_ARG": " "
     },
-    "result": {
-      "enabled": false,
-      "tracesEndpoint": null,
-      "logsEndpoint": null,
-      "headers": {},
-      "tracesHeaders": {},
-      "logsHeaders": {},
-      "sampleRatio": 0,
-      "sampler": "traceidratio",
-      "source": "environment",
-      "displayEndpoint": ""
-    }
+    "error": "OTEL_TRACES_SAMPLER_ARG: must be a number from 0 to 1"
   },
   {
     "config": {
@@ -461,7 +450,7 @@
       "OTEL_TRACES_SAMPLER": "bogus",
       "OTEL_TRACES_SAMPLER_ARG": "0.5"
     },
-    "error": "OTEL_TRACES_SAMPLER: must be one of always_on, always_off, traceidratio, parentbased_always_on, parentbased_always_off, parentbased_traceidratio; OTEL_TRACES_SAMPLER_ARG: is only valid with traceidratio or parentbased_traceidratio"
+    "error": "OTEL_TRACES_SAMPLER: must be one of always_on, always_off, traceidratio, parentbased_always_on, parentbased_always_off, parentbased_traceidratio"
   },
   {
     "config": {
@@ -875,7 +864,7 @@
     "env": {
       "OTEL_EXPORTER_OTLP_HEADERS": "a=1,A=2"
     },
-    "error": "OTEL_EXPORTER_OTLP_HEADERS: OTLP header a is duplicated."
+    "error": "OTEL_EXPORTER_OTLP_HEADERS: OTLP header 2 repeats an earlier name."
   },
   {
     "config": {
@@ -886,7 +875,7 @@
     "env": {
       "OTEL_EXPORTER_OTLP_HEADERS": "a=%zz"
     },
-    "error": "OTEL_EXPORTER_OTLP_HEADERS: OTLP header a is not valid percent-encoding."
+    "error": "OTEL_EXPORTER_OTLP_HEADERS: OTLP header 1 is not valid percent-encoding."
   },
   {
     "config": {
@@ -946,20 +935,7 @@
       "OTEL_TRACES_SAMPLER": "traceidratio",
       "OTEL_TRACES_SAMPLER_ARG": " "
     },
-    "result": {
-      "enabled": true,
-      "tracesEndpoint": "http://collector:4318/v1/traces",
-      "logsEndpoint": "http://collector:4318/v1/logs",
-      "headers": {
-        "x-token": "abc"
-      },
-      "tracesHeaders": {},
-      "logsHeaders": {},
-      "sampleRatio": 0,
-      "sampler": "traceidratio",
-      "source": "environment",
-      "displayEndpoint": "http://collector:4318/"
-    }
+    "error": "OTEL_TRACES_SAMPLER_ARG: must be a number from 0 to 1"
   },
   {
     "config": {
@@ -983,7 +959,7 @@
       "OTEL_TRACES_SAMPLER": "bogus",
       "OTEL_TRACES_SAMPLER_ARG": "0.5"
     },
-    "error": "OTEL_TRACES_SAMPLER: must be one of always_on, always_off, traceidratio, parentbased_always_on, parentbased_always_off, parentbased_traceidratio; OTEL_TRACES_SAMPLER_ARG: is only valid with traceidratio or parentbased_traceidratio"
+    "error": "OTEL_TRACES_SAMPLER: must be one of always_on, always_off, traceidratio, parentbased_always_on, parentbased_always_off, parentbased_traceidratio"
   },
   {
     "config": {
@@ -1409,7 +1385,7 @@
     "env": {
       "OTEL_EXPORTER_OTLP_HEADERS": "a=1,A=2"
     },
-    "error": "OTEL_EXPORTER_OTLP_HEADERS: OTLP header a is duplicated."
+    "error": "OTEL_EXPORTER_OTLP_HEADERS: OTLP header 2 repeats an earlier name."
   },
   {
     "config": {
@@ -1420,7 +1396,7 @@
     "env": {
       "OTEL_EXPORTER_OTLP_HEADERS": "a=%zz"
     },
-    "error": "OTEL_EXPORTER_OTLP_HEADERS: OTLP header a is not valid percent-encoding."
+    "error": "OTEL_EXPORTER_OTLP_HEADERS: OTLP header 1 is not valid percent-encoding."
   },
   {
     "config": {
@@ -1481,21 +1457,7 @@
       "OTEL_TRACES_SAMPLER": "traceidratio",
       "OTEL_TRACES_SAMPLER_ARG": " "
     },
-    "result": {
-      "enabled": true,
-      "tracesEndpoint": "https://otel.example.com/base/v1/traces",
-      "logsEndpoint": "https://otel.example.com/base/v1/logs",
-      "headers": {
-        "a": "1",
-        "b": "two words"
-      },
-      "tracesHeaders": {},
-      "logsHeaders": {},
-      "sampleRatio": 0,
-      "sampler": "traceidratio",
-      "source": "environment",
-      "displayEndpoint": "https://otel.example.com/base/"
-    }
+    "error": "OTEL_TRACES_SAMPLER_ARG: must be a number from 0 to 1"
   },
   {
     "config": {
@@ -1519,7 +1481,7 @@
       "OTEL_TRACES_SAMPLER": "bogus",
       "OTEL_TRACES_SAMPLER_ARG": "0.5"
     },
-    "error": "OTEL_TRACES_SAMPLER: must be one of always_on, always_off, traceidratio, parentbased_always_on, parentbased_always_off, parentbased_traceidratio; OTEL_TRACES_SAMPLER_ARG: is only valid with traceidratio or parentbased_traceidratio"
+    "error": "OTEL_TRACES_SAMPLER: must be one of always_on, always_off, traceidratio, parentbased_always_on, parentbased_always_off, parentbased_traceidratio"
   },
   {
     "config": {

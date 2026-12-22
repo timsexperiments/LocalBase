@@ -556,7 +556,7 @@ test("usage stays out of OTLP", async () => {
   const dir = tempDir("lb-usage-otlp-")
   const scope = await Effect.runPromise(Scope.make())
   try {
-    const cfg = resolveOtel(`http://127.0.0.1:${collector.port}`, "", 100, () => undefined)
+    const cfg = resolveOtel(`http://127.0.0.1:${collector.port}`, "", 100)
     if (Result.isFailure(cfg)) throw new Error(cfg.failure.message)
     const handler = new Handler(Sink.openSync(join(dir, "logs")), LevelInfo)
     const rt = await Effect.runPromise(startWith(cfg.success, handler).pipe(Scope.provide(scope)))

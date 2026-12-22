@@ -5,7 +5,8 @@
  * launchctl or systemctl. Every command one operation runs goes through the Manager it was asked of,
  * so a test's Manager sees them all.
  */
-import { TASK_MANAGER, observeTask, taskOperation, powershell } from "../windows/task.ts"
+import { powershell } from "../windows/system32.ts"
+import { TASK_MANAGER, observeTask, taskOperation } from "../windows/task.ts"
 import { Duration, Effect, Stream } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { randomUUID } from "node:crypto"

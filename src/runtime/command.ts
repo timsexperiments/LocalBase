@@ -35,7 +35,3 @@ export const installedBinary = (c: CommandContext, life: Life, name: string, t: 
   c
     .binary(life, name, t)
     .pipe(Effect.mapError((e) => failure(`${t.backend.name} is not installed on this device: ${errorText(e)}`)))
-
-/** The environment a process inherits, as `NAME=value` entries. */
-export const environ = (): Array<string> =>
-  Object.entries(process.env).flatMap(([k, v]) => (v === undefined ? [] : [`${k}=${v}`]))

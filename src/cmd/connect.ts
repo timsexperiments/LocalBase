@@ -4,10 +4,9 @@
 import { Effect, References, Result } from "effect"
 import { loadAccess } from "../auth/access.ts"
 import { publicKey } from "../auth/keys.ts"
-import { type Ctx, inputf, InputError } from "../cli/cli.ts"
+import { type Ctx, inputf } from "../cli/cli.ts"
 import { Lines } from "../cli/printable.ts"
 import * as connect from "../connect/Connect.ts"
-import * as instance from "../instance/instance.ts"
 import { chatCandidates } from "../library/chatCandidates.ts"
 import { open as openLibraryAt } from "../library/library.ts"
 import { struct } from "../shared/json.ts"
@@ -15,9 +14,9 @@ import { quoted, printableASCII } from "../termsafe/termsafe.ts"
 import { type Cmd, withEnv } from "./common.ts"
 import { type Env, storeOf } from "./env.ts"
 import { openLibrary } from "./imports.ts"
-import { parseScopes } from "./keys.ts"
+import { createKey } from "./keys.ts"
 import { placementLLM } from "./placement.ts"
-import { gatewayDefaultModel } from "./service.ts"
+import { askGateway, gatewayDefaultModel } from "./gateway.ts"
 import { gatewayListen } from "./shared.ts"
 import { joinHostPort } from "../shared/address.ts"
 
@@ -61,7 +60,7 @@ export const connectModels = (e: Env) =>
   }).pipe(Effect.catchCause(() => Effect.succeed<Array<string>>([])))
 
 /** The running gateway's effective default, else the active model, else the first installed one. */
-export const connectDefaultModel = (e: Env, models: ReadonlyArray<string>): Effect.Effect<string> =>
+const connectDefaultModel = (e: Env, models: ReadonlyArray<string>): Effect.Effect<string> =>
   Effect.gen(function* () {
     const d = yield* gatewayDefaultModel(e)
     if (d !== undefined && models.includes(d.modelId)) return d.modelId
@@ -80,21 +79,8 @@ export const connectDefaultModel = (e: Env, models: ReadonlyArray<string>): Effe
 export const connectContext = (e: Env, model: string) =>
   Effect.gen(function* () {
     if (model === "") return { tokens: 0, planned: false }
-    const { client } = yield* instance.dial(e.root)
-    if (client !== undefined) {
-      const a = yield* Effect.result(client.get("/_localbase/model-context", { model: [model] }, { timeoutMs: 2000 }))
-      if (Result.isSuccess(a) && a.success.status === 200) {
-        try {
-          const v: unknown = a.success.decode()
-          if (typeof v === "object" && v !== null && "contextLength" in v) {
-            const n = v.contextLength
-            if (typeof n === "number" && Number.isInteger(n) && n > 0) return { tokens: n, planned: false }
-          }
-        } catch {
-          // not JSON: planned below
-        }
-      }
-    }
+    const n = (yield* askGateway(e, "/_localbase/model-context", { model: [model] }))?.["contextLength"]
+    if (typeof n === "number" && Number.isInteger(n) && n > 0) return { tokens: n, planned: false }
     const tokens = yield* plannedContext(e, model)
     return { tokens, planned: tokens > 0 }
   }).pipe(Effect.catchCause(() => Effect.succeed({ tokens: 0, planned: false })))
@@ -181,26 +167,6 @@ const contextOption = (c: Ctx, available: number) =>
     return n
   })
 
-/** The key --create-key asks for, made and audited. */
-const createClientKey = (c: Ctx, e: Env, client: string) =>
-  Effect.gen(function* () {
-    let name = c.string("name")
-    if (!c.has("name")) name = client === "" ? "connect" : "connect-" + client
-    let scopes: ReadonlyArray<string> = CONNECT_SCOPES
-    if (c.has("scopes")) {
-      const parsed = parseScopes(c.string("scopes"))
-      if (parsed instanceof InputError) return yield* parsed
-      scopes = parsed
-    }
-    const days = yield* c
-      .int("expires-days")
-      .pipe(Effect.mapError(() => inputf("expiresDays: must be a positive integer")))
-    if (days !== undefined && days <= 0) return yield* inputf("expiresDays: must be a positive integer")
-    const made = yield* storeOf(e).createAPIKeyExpiring(name, scopes, days ?? 0)
-    yield* e.audit.keyChange("create", made.key)
-    return made
-  })
-
 const runConnect = (c: Ctx, e: Env) =>
   Effect.gen(function* () {
     const { client, preset } = yield* clientAndPreset(c)
@@ -215,7 +181,10 @@ const runConnect = (c: Ctx, e: Env) =>
     const target = { baseURL, model, context, key: "", preset }
     let key: unknown
     if (c.has("create-key")) {
-      const made = yield* createClientKey(c, e, client)
+      const made = yield* createKey(c, e, {
+        name: client === "" ? "connect" : "connect-" + client,
+        scopes: CONNECT_SCOPES
+      })
       target.key = made.raw
       key = publicKey(made.key)
       // The secret goes out once: in the snippets, or in the envelope.

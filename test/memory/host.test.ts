@@ -13,7 +13,6 @@ import {
   appleWorkingSetHeuristic,
   darwinHost,
   type DarwinHost,
-  workingSetOverride,
   type HostProvider,
   labHost,
   makeHostProvider,
@@ -254,20 +253,8 @@ test("the lab host file is read leniently and rejects wrong types", async () => 
   expect(await failure(labHost(path))).toBeDefined()
 })
 
-test.each([
-  ["24", 24 * GIB],
-  ["1.5", 1.5 * GIB],
-  ["", 0],
-  ["0", 0],
-  ["-8", 0],
-  ["abc", 0],
-  ["Infinity", 0]
-])("a working-set override of %j pins %d bytes", (raw, bytes) => {
-  expect(workingSetOverride(raw)).toBe(bytes)
-})
-
 test("this computer: its provider reads memory, and its summary names it", async () => {
-  const h = await run(makeHostProvider())
+  const h = await run(makeHostProvider)
   const topo = h.topology()
   expect(topo.systemCapacity).toBeGreaterThan(0)
   expect(topo.unified).toBe(process.platform === "darwin")

@@ -22,9 +22,8 @@ export interface Config {
   root: string
   gatewayHost: string
   gatewayPort: number
-  /** LLM backend host and port. */
-  host: string
-  port: number
+  llmHost: string
+  llmPort: number
   ctxSize: number
   /** "auto" | "explicit" */
   ctxMode: string
@@ -73,8 +72,8 @@ export const emptyConfig = (): Config => ({
   root: "",
   gatewayHost: "",
   gatewayPort: 0,
-  host: "",
-  port: 0,
+  llmHost: "",
+  llmPort: 0,
   ctxSize: 0,
   ctxMode: "",
   sttHost: "",
@@ -146,8 +145,8 @@ const fromRow = (row: Row): Config => {
     root: r.str("root"),
     gatewayHost: r.str("gateway_host"),
     gatewayPort: r.int("gateway_port"),
-    host: r.str("host"),
-    port: r.int("port"),
+    llmHost: r.str("host"),
+    llmPort: r.int("port"),
     ctxSize: r.int("ctx_size"),
     ctxMode: r.str("ctx_mode"),
     sttHost: r.str("stt_host"),
@@ -229,8 +228,8 @@ const writeConfig = Effect.fn("store.writeConfig")(function* (sql: Sql, c: Confi
       c.root,
       c.gatewayHost,
       c.gatewayPort,
-      c.host,
-      c.port,
+      c.llmHost,
+      c.llmPort,
       c.ctxSize,
       c.ctxMode,
       c.sttHost,

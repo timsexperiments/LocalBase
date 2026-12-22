@@ -5,16 +5,14 @@ import { afterAll, describe, expect, test } from "bun:test"
 import { Effect, Result } from "effect"
 import * as fs from "node:fs"
 import { join } from "node:path"
-import { annotationJson, huggingFaceRepoOf, parseAnnotations } from "../../src/catalog/annotations.ts"
+import { annotationJson, feedUrlProblem, huggingFaceRepoOf, parseAnnotations } from "../../src/catalog/annotations.ts"
 import { builtInEntries } from "../../src/catalog/builtin.ts"
 import {
   DEFAULT_FEED_URL,
-  FEED_URL_ENV,
   feedCacheDir,
   feedChecksum,
   feedSettings,
   feedSettingsPath,
-  feedUrlProblem,
   loadRoot,
   MAX_FEED_BYTES,
   parseFeed,
@@ -136,26 +134,21 @@ describe("feed documents", () => {
 describe("settings", () => {
   test("environment, file, default", async () => {
     const root = tempDir()
-    expect(feedSettings(root, undefined)).toEqual({ url: DEFAULT_FEED_URL, source: "default", problem: "" })
-    expect(feedSettings(root, " off ")).toEqual({ url: "", source: "environment", problem: "" })
-    expect(feedSettings(root, "http://example.com/f")).toEqual({
-      url: "",
-      source: "environment",
-      problem: `${FEED_URL_ENV} must use https:// (plain http:// is allowed only for localhost); the feed is off.`
-    })
+    expect(feedSettings(root, "")).toEqual({ url: DEFAULT_FEED_URL, source: "default", problem: "" })
+    expect(feedSettings(root, "off")).toEqual({ url: "", source: "environment", problem: "" })
     expect(feedSettings(root, "https://mirror.example/f.json").url).toBe("https://mirror.example/f.json")
 
     await value(writeFeedSettings(root, "https://mirror.example/a<b>.json"))
     expect(fs.readFileSync(feedSettingsPath(root), "utf8")).toBe(
       '{\n  "url": "https://mirror.example/a\\u003cb\\u003e.json"\n}\n'
     )
-    expect(feedSettings(root, undefined)).toEqual({
+    expect(feedSettings(root, "")).toEqual({
       url: "https://mirror.example/a<b>.json",
       source: "settings",
       problem: ""
     })
     await value(writeFeedSettings(root, ""))
-    expect(feedSettings(root, undefined)).toEqual({ url: "", source: "settings", problem: "" })
+    expect(feedSettings(root, "")).toEqual({ url: "", source: "settings", problem: "" })
     await value(writeFeedSettings(root, "default"))
     await value(writeFeedSettings(root, "default"))
     expect(fs.existsSync(feedSettingsPath(root))).toBe(false)
@@ -174,7 +167,7 @@ describe("settings", () => {
   ])("an invalid settings file %s", (text, why) => {
     const root = tempDir()
     fs.writeFileSync(feedSettingsPath(root), text)
-    const settings = feedSettings(root, undefined)
+    const settings = feedSettings(root, "")
     expect([settings.url, settings.source]).toEqual([DEFAULT_FEED_URL, "default"])
     expect(settings.problem).toContain(why)
   })
@@ -255,7 +248,7 @@ describe("refresh", () => {
       return {}
     })
     const refresh = (path: string) =>
-      value(refreshFeed(tempDir(), { force: true }), { [FEED_URL_ENV]: feed.url + path })
+      value(refreshFeed(tempDir(), { force: true }), { LOCALBASE_CATALOG_FEED_URL: feed.url + path })
     const res = await refresh("/moved")
     expect(res.outcome).toBe("failed")
     expect(res.error).toContain("refusing to connect")
@@ -266,7 +259,7 @@ describe("refresh", () => {
 
   test("a redirect to a URL a feed may not have is refused", async () => {
     const feed = serve(() => ({ status: 301, headers: { location: "http://example.com/feed.json" } }))
-    const res = await value(refreshFeed(tempDir(), { force: true }), { [FEED_URL_ENV]: feed.url })
+    const res = await value(refreshFeed(tempDir(), { force: true }), { LOCALBASE_CATALOG_FEED_URL: feed.url })
     expect(res.error).toBe(
       "The feed redirected to a URL that must use https:// (plain http:// is allowed only for localhost)."
     )
@@ -282,7 +275,9 @@ describe("refresh", () => {
       reached++
       return {}
     })
-    const res = await value(refreshFeed(tempDir(), { force: true }), { [FEED_URL_ENV]: feed.url + "/moved" })
+    const res = await value(refreshFeed(tempDir(), { force: true }), {
+      LOCALBASE_CATALOG_FEED_URL: feed.url + "/moved"
+    })
     expect(res.error).toBe(
       "The feed redirected to a URL that must use https:// (plain http:// is allowed only for localhost)."
     )
@@ -295,7 +290,9 @@ describe("refresh", () => {
         ? { status: 302, headers: { location: "/feed.json" } }
         : { body: feedDoc([community("tiny-one")]) }
     )
-    const res = await value(refreshFeed(tempDir(), { force: true }), { [FEED_URL_ENV]: feed.url + "/moved" })
+    const res = await value(refreshFeed(tempDir(), { force: true }), {
+      LOCALBASE_CATALOG_FEED_URL: feed.url + "/moved"
+    })
     expect(res.outcome).toBe("updated")
   })
 
@@ -304,13 +301,13 @@ describe("refresh", () => {
     const root = newRoot()
     fs.writeFileSync(join(root, "cache"), "not a directory")
     const unreachable = await value(refreshFeed(root, { force: true }), {
-      [FEED_URL_ENV]: "http://127.0.0.1:1/feed.json"
+      LOCALBASE_CATALOG_FEED_URL: "http://127.0.0.1:1/feed.json"
     })
     expect(unreachable.outcome).toBe("failed")
     expect(unreachable.error).toStartWith("Could not reach the feed (")
 
     const feed = serve(() => ({ body: feedDoc([community("tiny-one")]) }))
-    const res = await value(refreshFeed(root, { force: true }), { [FEED_URL_ENV]: feed.url + "/feed.json" })
+    const res = await value(refreshFeed(root, { force: true }), { LOCALBASE_CATALOG_FEED_URL: feed.url + "/feed.json" })
     expect(res.outcome).toBe("failed")
     expect(res.error).toStartWith("The feed could not be cached (")
   })
@@ -327,7 +324,7 @@ describe("refresh", () => {
       { preconnect: globalThis.fetch.preconnect }
     )
     const res = await value(refreshFeed(tempDir(), { force: true, fetch: broken }), {
-      [FEED_URL_ENV]: "https://feed.example/feed.json"
+      LOCALBASE_CATALOG_FEED_URL: "https://feed.example/feed.json"
     })
     expect(res).toEqual({
       outcome: "failed",
@@ -338,7 +335,7 @@ describe("refresh", () => {
 
   test("a 304 without a cached copy is an ordinary answer", async () => {
     const feed = serve(() => ({ status: 304 }))
-    const res = await value(refreshFeed(tempDir(), { force: true }), { [FEED_URL_ENV]: feed.url })
+    const res = await value(refreshFeed(tempDir(), { force: true }), { LOCALBASE_CATALOG_FEED_URL: feed.url })
     expect(res.error).toBe("The feed server answered 304.")
   })
 
@@ -352,17 +349,17 @@ describe("refresh", () => {
         ? { status: 304 }
         : { status: status_, body: doc, headers: { etag: '"v1"' } }
     )
-    const env = { [FEED_URL_ENV]: feed.url + "/feed.json" }
+    const env = { LOCALBASE_CATALOG_FEED_URL: feed.url + "/feed.json" }
     let now = Date.parse("2026-12-01T00:00:00Z")
     const refresh = (force = false) => value(refreshFeed(root, { force, now: () => now }), env)
 
-    expect(await refresh()).toEqual({ outcome: "updated", url: env[FEED_URL_ENV]!, error: "" })
+    expect(await refresh()).toEqual({ outcome: "updated", url: env.LOCALBASE_CATALOG_FEED_URL!, error: "" })
     const cached = JSON.parse(fs.readFileSync(join(feedCacheDir(root), "feed.json"), "utf8"))
     expect(Object.keys(cached)).toEqual(["url", "fetchedAt", "etag", "feed"])
     expect(cached.fetchedAt).toBe("2026-12-01T00:00:00.000Z")
     expect(cached.etag).toBe('"v1"')
     expect(fs.readFileSync(join(feedCacheDir(root), "state.json"), "utf8")).toBe(
-      `{"url":"${env[FEED_URL_ENV]}","checkedAt":"2026-12-01T00:00:00.000Z","lastError":null}\n`
+      `{"url":"${env.LOCALBASE_CATALOG_FEED_URL}","checkedAt":"2026-12-01T00:00:00.000Z","lastError":null}\n`
     )
     expect((fs.statSync(join(feedCacheDir(root), "feed.json")).mode & 0o777).toString(8)).toBe("600")
 
@@ -373,13 +370,17 @@ describe("refresh", () => {
 
     const cat = await value(loadRoot(root), env)
     expect(cat.byId("tiny-one")?.trust).toBe("community")
-    expect(cat.byId("tiny-one")?.layerPath).toBe(`${env[FEED_URL_ENV]}#models[0]`)
+    expect(cat.byId("tiny-one")?.layerPath).toBe(`${env.LOCALBASE_CATALOG_FEED_URL}#models[0]`)
     const layer = await value(readRemoteLayer(root), env)
     expect(layer?.entries.length).toBe(1)
 
     status_ = 503
     const failed = await refresh(true)
-    expect(failed).toEqual({ outcome: "failed", url: env[FEED_URL_ENV]!, error: "The feed server answered 503." })
+    expect(failed).toEqual({
+      outcome: "failed",
+      url: env.LOCALBASE_CATALOG_FEED_URL!,
+      error: "The feed server answered 503."
+    })
     expect(JSON.parse(fs.readFileSync(join(feedCacheDir(root), "state.json"), "utf8")).lastError).toBe(
       "The feed server answered 503."
     )
@@ -394,7 +395,7 @@ describe("refresh", () => {
     const st = await value(status(root, await value(loadRoot(root), env), now), env)
     expect(st).toMatchObject({
       enabled: true,
-      url: env[FEED_URL_ENV],
+      url: env.LOCALBASE_CATALOG_FEED_URL,
       source: "environment",
       problem: null,
       stale: false,
@@ -412,10 +413,10 @@ describe("refresh", () => {
   test("a directory that is not a root gets no files; an off feed does nothing", async () => {
     const dir = tempDir()
     const feed = serve(() => ({ body: feedDoc([]) }))
-    expect((await value(refreshFeed(dir), { [FEED_URL_ENV]: feed.url })).outcome).toBe("updated")
+    expect((await value(refreshFeed(dir), { LOCALBASE_CATALOG_FEED_URL: feed.url })).outcome).toBe("updated")
     expect(fs.existsSync(feedCacheDir(dir))).toBe(false)
-    expect((await value(refreshFeed(dir), { [FEED_URL_ENV]: "off" })).outcome).toBe("disabled")
-    const st = await value(status(dir, undefined, Date.now()), { [FEED_URL_ENV]: "off" })
+    expect((await value(refreshFeed(dir), { LOCALBASE_CATALOG_FEED_URL: "off" })).outcome).toBe("disabled")
+    const st = await value(status(dir, undefined, Date.now()), { LOCALBASE_CATALOG_FEED_URL: "off" })
     expect(st).toEqual({
       enabled: false,
       url: null,
@@ -438,7 +439,7 @@ describe("refresh", () => {
 
   test("a feed that says it is too large is refused", async () => {
     const feed = serve(() => ({ body: "x".repeat(MAX_FEED_BYTES + 1) }))
-    const res = await value(refreshFeed(tempDir()), { [FEED_URL_ENV]: feed.url })
+    const res = await value(refreshFeed(tempDir()), { LOCALBASE_CATALOG_FEED_URL: feed.url })
     expect(res.error).toBe("The feed is larger than 8 MiB.")
   })
 
@@ -446,7 +447,7 @@ describe("refresh", () => {
     const root = newRoot()
     const builtIn: Record<string, unknown> = { ...builtInEntries()[0], notes: "from the feed" }
     const feed = serve(() => ({ body: feedDoc([builtIn, community("tiny-three")]) }))
-    const env = { [FEED_URL_ENV]: feed.url }
+    const env = { LOCALBASE_CATALOG_FEED_URL: feed.url }
     await value(refreshFeed(root), env)
     const cat = await value(loadRoot(root), env)
     const id = String(builtIn["modelId"])

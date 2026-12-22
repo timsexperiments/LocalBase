@@ -15,8 +15,8 @@ const config = (): Store.Config => ({
   root: "/r",
   gatewayHost: "127.0.0.1",
   gatewayPort: 2273,
-  host: "127.0.0.1",
-  port: 18000,
+  llmHost: "127.0.0.1",
+  llmPort: 18000,
   ctxSize: 8192,
   ctxMode: "auto",
   sttHost: "127.0.0.1",
@@ -158,7 +158,7 @@ describe("the config", () => {
     const cfg = config()
     await run(st.saveConfig(cfg))
     await run(st.sql`DROP TABLE settings`)
-    await runFailure(st.saveConfig({ ...cfg, port: 18001 }))
+    await runFailure(st.saveConfig({ ...cfg, llmPort: 18001 }))
     expect(await run(st.sql`SELECT port FROM config`)).toEqual([{ port: 18000 }])
     await close(st)
   })

@@ -86,10 +86,11 @@ describe("models status (placement)", () => {
       field(got.data, "requested", "contextSize"),
       field(got.data, "requested", "contextMode")
     ]).toEqual([0, 16384, "explicit"])
-    // Not applicable on this test machine (unified memory or no GPU).
-    got = await placement("--mode", "custom", "--cpu-moe-layers", "1")
+    // CPU expert layers don't apply on the test machines (unified memory or no GPU): refused, with nothing saved.
+    got = await placement("--mode", "custom", "--cpu-moe-layers", "1", "--context-size", "4096")
     expect(got.code).not.toBe(0)
     expect(got.message).not.toBe("")
+    expect(field((await placement()).data, "requested", "contextSize")).toBe(16384)
     got = await placement("--reset")
     expect([got.code, field(got.data, "requested", "mode")]).toEqual([0, "auto"])
     got = await placement("--mode", "fastest")
@@ -101,41 +102,6 @@ describe("models status (placement)", () => {
     expect(text.out).toContain("shared by all models")
     const js = await runApp(["--root", dir, "--json", "models", "show", MODEL], host)
     expect(js.out).not.toContain("placement")
-  }, 60_000)
-})
-
-describe("placement refused", () => {
-  test("a refused placement saves no context size", async () => {
-    const { dir, host } = await rootWithWeights()
-    const contextSize = async () =>
-      field(
-        firstLine((await runApp(["--root", dir, "--json", "models", "placement", MODEL], host)).out).data,
-        "requested",
-        "contextSize"
-      )
-    const before = await contextSize()
-    // CPU expert layers don't apply on the test machines (unified memory or no GPU), so this is refused.
-    const r = await runApp(
-      [
-        "--root",
-        dir,
-        "--json",
-        "models",
-        "placement",
-        MODEL,
-        "--mode",
-        "custom",
-        "--cpu-moe-layers",
-        "1",
-        "--context-size",
-        "4096"
-      ],
-      host
-    )
-    expect(r.code).not.toBe(0)
-    const after = await contextSize()
-    expect(after).toEqual(before)
-    expect(after).not.toBe(4096)
   }, 60_000)
 })
 

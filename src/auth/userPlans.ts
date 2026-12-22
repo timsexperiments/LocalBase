@@ -4,8 +4,10 @@
  * The user rules both callers apply: what an invitation says. Changing
  * roles, enabling, disabling and removing someone live in users.ts.
  */
+import { Effect } from "effect"
 import type { BrowserAccess } from "./access.ts"
 import { type EmailConfig, sendEmail } from "./email.ts"
+import type { User } from "./users.ts"
 
 /** Where an invited person signs in: the browser origin's sign-in page. */
 export const invitationSignIn = (cfg: BrowserAccess): string => cfg.origin + "/app/login"
@@ -16,11 +18,19 @@ export const invitation = (signIn: string): readonly [string, string] => [
   "You were invited to LocalBase. Sign in here:\n\n" + signIn
 ]
 
-/**
- * Emails an invitation to sign in at signIn. A caller sends it after the person is invited, and
- * reports whether it went (emailDelivered) without the server's words.
- */
-export const sendInvitation = (delivery: EmailConfig, to: string, signIn: string) => {
-  const [subject, body] = invitation(signIn)
-  return sendEmail(delivery, to, subject, body)
+export interface Invited {
+  readonly user: User
+  readonly signInUrl: string
+  /** undefined when no email was asked for. */
+  readonly delivery: EmailConfig | undefined
+}
+
+/** Emails an invitation if one was asked for, and says whether it went, without the mail server's words. */
+export const sendInvitation = ({ user, signInUrl, delivery }: Invited): Effect.Effect<boolean> => {
+  if (delivery === undefined) return Effect.succeed(false)
+  const [subject, body] = invitation(signInUrl)
+  return sendEmail(delivery, user.email, subject, body).pipe(
+    Effect.as(true),
+    Effect.orElseSucceed(() => false)
+  )
 }

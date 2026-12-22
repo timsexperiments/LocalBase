@@ -6,10 +6,9 @@
  */
 import { BunServices } from "@effect/platform-bun"
 import { afterAll } from "bun:test"
-import { Effect, Layer, Logger } from "effect"
+import { Effect, Exit, Fiber, Layer, Logger, Result } from "effect"
 import type { ChildProcessSpawner } from "effect/process"
 import * as fs from "node:fs"
-import * as net from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { type Catalog } from "../../src/catalog/catalog.ts"
@@ -18,10 +17,12 @@ import type { Spec } from "../../src/catalog/spec.ts"
 import { Controller } from "../../src/memory/controller.ts"
 import { GIB } from "../../src/memory/estimate.ts"
 import type { HostProvider, Snapshot, Topology } from "../../src/memory/host.ts"
+import { failure, type RuntimeFailure } from "../../src/runtime/errors.ts"
+import type { LoadDetails, Supervisor } from "../../src/runtime/supervisor.ts"
 import { emptyConfig } from "../../src/store/config.ts"
 import * as Store from "../../src/store/store.ts"
 import { LLM, llmDeps, type LLMDeps } from "../../src/runtime/llm.ts"
-import { ensureFakeBackend } from "../fixture.ts"
+import { ensureFakeBackend, freePort } from "../fixture.ts"
 
 export const MODEL_A = "qwen3.5-9b-q4_k_m"
 export const MODEL_B = "qwen3.5-4b-q4_k_m"
@@ -44,15 +45,7 @@ export const services: Layer.Layer<ChildProcessSpawner.ChildProcessSpawner> = Bu
 export const run = <A, E>(e: Effect.Effect<A, E, ChildProcessSpawner.ChildProcessSpawner>): Promise<A> =>
   Effect.runPromise(e.pipe(Effect.provide(services)))
 
-/** A free port, found by binding port 0 (never a fixed one). */
-export const freePort = (): Promise<number> =>
-  new Promise((resolve) => {
-    const s = net.createServer()
-    s.listen(0, "127.0.0.1", () => {
-      const port = (s.address() as net.AddressInfo).port
-      s.close(() => resolve(port))
-    })
-  })
+export { freePort }
 
 /** A unified 64 GiB host whose available memory a test sets; snapshot may be held (gatedHost). */
 export class StepHost implements HostProvider {
@@ -111,8 +104,8 @@ export const newTestLLM = async (
   const store = await Effect.runPromise(Store.open(join(dir, "local-base.db")))
   const cfg = {
     ...emptyConfig(),
-    host: "127.0.0.1",
-    port: await freePort(),
+    llmHost: "127.0.0.1",
+    llmPort: await freePort(),
     ctxSize: 8192,
     ctxMode: "auto",
     parallel: "1",
@@ -154,6 +147,34 @@ export const chat = async (baseUrl: string): Promise<string> => {
 }
 
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+export const waitFor = async (what: string, met: () => boolean | Promise<boolean>, ms = 10_000) => {
+  for (const deadline = Date.now() + ms; !(await met()); await sleep(5)) {
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`)
+  }
+}
+
+type Acquirer<D extends LoadDetails> = Pick<Supervisor<D>, "acquire">
+
+export const tryAcquire = <D extends LoadDetails>(runtime: Acquirer<D>, id: string) =>
+  run(Effect.result(runtime.acquire(id)))
+
+/** Starts an acquire in the background; `released` resolves with its error, or undefined after a release. */
+export const acquireLater = <D extends LoadDetails>(runtime: Acquirer<D>, id: string) => {
+  const fiber = Effect.runFork(Effect.result(runtime.acquire(id)))
+  const result = Effect.runPromise(Fiber.await(fiber)).then((e) =>
+    Exit.isSuccess(e) ? e.value : Result.fail<RuntimeFailure>(failure("interrupted"))
+  )
+  return {
+    fiber,
+    result,
+    released: result.then((r) => {
+      if (Result.isFailure(r)) return r.failure
+      r.success.release()
+      return undefined
+    })
+  }
+}
 
 /** Sets environment variables the fake backend reads, for the duration of fn. */
 export const withEnv = async <A>(env: Record<string, string>, fn: () => Promise<A>): Promise<A> => {

@@ -33,7 +33,7 @@ export const backendPorts = (cfg: Config, args: ReadonlyArray<string>): Array<nu
     return undefined
   }
   const base = flag("runtime-port-base") ?? 0
-  const defaults: Record<string, number> = { llm: cfg.port, stt: cfg.sttPort, ...MEDIA_DEFAULT_PORTS }
+  const defaults: Record<string, number> = { llm: cfg.llmPort, stt: cfg.sttPort, ...MEDIA_DEFAULT_PORTS }
   const out: Array<number> = []
   for (const kind of PORT_ORDER) {
     const p = flag(`${kind}-port`) ?? portInBlock(base, kind, defaults[kind] ?? 0)

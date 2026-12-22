@@ -24,3 +24,7 @@ export const splitHostPort = (hostport: string): { readonly host: string; readon
 /** host:port, with an IPv6 host in brackets. */
 export const joinHostPort = (host: string, port: string | number): string =>
   host.includes(":") ? `[${host}]:${port}` : `${host}:${port}`
+
+/** Whether a listener can be given this as its host: a name or address, without whitespace. */
+export const isHostName = (host: string): boolean =>
+  host !== "" && Buffer.byteLength(host) <= 253 && !/[ \t\r\n]/.test(host)

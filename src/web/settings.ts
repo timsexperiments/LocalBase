@@ -162,10 +162,7 @@ const computerNameData = Effect.fn("web.computerNameData")(function* (u: UI, r: 
   const hostName = optionalString(host.name)
   const source = str(host.nameSource)
   const name = hostName !== undefined && source === "setting" ? hostName : ""
-  let fallback = computerName()
-  if (hostName !== undefined && source === "system" && (process.env.LOCALBASE_COMPUTER_NAME ?? "").trim() === "") {
-    fallback = hostName
-  }
+  const fallback = u.d.computerName || (source === "system" && hostName) || computerName()
   return { Name: name, Fallback: fallback, Notice: notice, Failure: failure }
 })
 

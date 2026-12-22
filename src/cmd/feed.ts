@@ -7,31 +7,24 @@
 import { Effect } from "effect"
 import { existsSync } from "node:fs"
 import { join } from "node:path"
+import { environment } from "../conf/environment.ts"
 import * as audit from "../audit/audit.ts"
-import {
-  FEED_URL_ENV,
-  type FeedStatus,
-  feedUrlProblem,
-  loadRoot,
-  readFeedSettings,
-  refreshFeed,
-  status,
-  writeFeedSettings
-} from "../catalog/feed.ts"
+import { type FeedStatus, loadRoot, readFeedSettings, refreshFeed, status, writeFeedSettings } from "../catalog/feed.ts"
+import { feedUrlProblem } from "../catalog/annotations.ts"
 import { inputf } from "../cli/cli.ts"
 import { struct } from "../shared/json.ts"
 import * as root from "../root/root.ts"
 import type { Cmd } from "./common.ts"
-import { isRecord } from "./common.ts"
+import { isObject } from "../shared/guards.ts"
 
 const SOURCE_LABELS: Readonly<Record<string, string>> = {
   default: "the published LocalBase feed",
   settings: "set with `local-base models feed use`",
-  environment: "set by " + FEED_URL_ENV
+  environment: "set by " + environment.catalogFeedUrl.name
 }
 
 /** The human lines for a feed's status. */
-export const feedStatusLines = (s: FeedStatus): Array<string> => {
+const feedStatusLines = (s: FeedStatus): Array<string> => {
   const lines = [`Feed:      ${s.url ?? "Off"} (${SOURCE_LABELS[s.source] ?? ""})`]
   if (s.problem !== null) lines.push("Warning:   " + s.problem)
   if (!s.enabled) return lines
@@ -105,7 +98,7 @@ export const feedCommand = (): Cmd => ({
           for (const l of feedStatusLines(st)) c.info`${l}`
           return { outcome: res.outcome, error: res.error === "" ? null : res.error, feed: st }
         }),
-      exitCodeFor: (data) => (isRecord(data) && data["outcome"] === "failed" ? 1 : 0)
+      exitCodeFor: (data) => (isObject(data) && data["outcome"] === "failed" ? 1 : 0)
     },
     {
       name: "status",
@@ -149,7 +142,8 @@ export const feedCommand = (): Cmd => ({
           // The URL isn't named: it can carry a credential.
           if (audited !== undefined) yield* audited.change("feed", "use", "feed", "")
           const s = yield* readFeedSettings(dir)
-          if (s.source === "environment") c.error`Saved, but ${FEED_URL_ENV} is set and takes precedence while it is.`
+          if (s.source === "environment")
+            c.error`Saved, but ${environment.catalogFeedUrl.name} is set and takes precedence while it is.`
           if (feed === "off") c.info`The remote catalog feed is off. Only the built-in and user catalogs load.`
           else if (feed === "default") c.info`Using the published LocalBase feed.`
           else c.info`Using the feed at ${feed}.`

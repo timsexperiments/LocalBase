@@ -52,10 +52,8 @@ export const gaugeSegments = (other: number, models: number, capacity: number): 
   })
 }
 
-/** The name shown for this computer: LOCALBASE_COMPUTER_NAME, else the hostname without ".local". */
+/** The hostname without ".local". */
 export const computerName = (): string => {
-  const configured = (process.env.LOCALBASE_COMPUTER_NAME ?? "").trim()
-  if (configured !== "") return configured
   const host = hostname().replace(/\.local$/, "")
   return host === "" ? "This computer" : host
 }

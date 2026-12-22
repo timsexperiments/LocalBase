@@ -4,16 +4,11 @@
  * Ends HTTP downloads that stop sending. TCP keepalive does not catch a peer that stays connected
  * and sends nothing, and a download has no overall limit that fits a large file.
  */
-import { Config, Data, Effect } from "effect"
+import { Data, Effect } from "effect"
+import { environment, valueOf } from "../conf/environment.ts"
 
 /** How long a download may go without a byte. */
-export const DEFAULT_TIMEOUT_MS = 60_000
-
-/** The limit in force: LOCALBASE_DOWNLOAD_IDLE_TIMEOUT_MS when it is a positive whole number, or the default. */
-export const timeout: Effect.Effect<number> = Config.Int("LOCALBASE_DOWNLOAD_IDLE_TIMEOUT_MS").pipe(
-  Effect.map((ms) => (ms > 0 ? ms : DEFAULT_TIMEOUT_MS)),
-  Effect.orElseSucceed(() => DEFAULT_TIMEOUT_MS)
-)
+export const timeout: Effect.Effect<number> = valueOf(environment.downloadIdleTimeoutMs)
 
 /** A server stopped sending. */
 export class IdleTimeoutError extends Data.TaggedError("IdleTimeoutError")<{ readonly afterMs: number }> {

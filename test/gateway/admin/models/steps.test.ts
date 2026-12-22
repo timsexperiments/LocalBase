@@ -10,13 +10,13 @@ import { cloneConfig } from "../../../../src/store/config.ts"
 import { newModelsHarness } from "./harness.ts"
 
 const savedHost = async (m: Awaited<ReturnType<typeof newModelsHarness>>) =>
-  (await Effect.runPromise(m.store.loadConfig())).host
+  (await Effect.runPromise(m.store.loadConfig())).llmHost
 
 // The finding: a management change published the saved configuration, so an override from the
 // environment or a serve flag disappeared from the running gateway after an unrelated change.
 test("a management change keeps the running overrides", async () => {
   const m = await newModelsHarness((c) => {
-    c.host = "override.example"
+    c.llmHost = "override.example"
   })
   const over = cloneConfig(m.llm.config())
   m.overrides!(over)
@@ -29,7 +29,7 @@ test("a management change keeps the running overrides", async () => {
     })
   )
   const got = m.llm.config()
-  expect(got.host).toBe("override.example")
+  expect(got.llmHost).toBe("override.example")
   expect(got.parallel).toBe("2")
   expect(await savedHost(m)).toBe(before)
 })
@@ -37,7 +37,7 @@ test("a management change keeps the running overrides", async () => {
 // What another process saved still arrives with a management change, as it did.
 test("a management change publishes what was saved elsewhere", async () => {
   const m = await newModelsHarness((c) => {
-    c.host = "override.example"
+    c.llmHost = "override.example"
   })
   const saved = await Effect.runPromise(m.store.loadConfig())
   saved.hfToken = "saved-elsewhere"
@@ -45,7 +45,7 @@ test("a management change publishes what was saved elsewhere", async () => {
   await Effect.runPromise(m.h.management.updateConfig(() => Result.succeed(undefined)))
   const got = m.llm.config()
   expect(got.hfToken).toBe("saved-elsewhere")
-  expect(got.host).toBe("override.example")
+  expect(got.llmHost).toBe("override.example")
 })
 
 // With no overrides it is the saved configuration.

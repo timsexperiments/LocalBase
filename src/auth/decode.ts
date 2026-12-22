@@ -41,7 +41,7 @@ export const decodeFields = (
   for (const [key, value] of Object.entries(v)) {
     const kind = Object.hasOwn(fields, key) ? fields[key] : undefined
     if (kind === undefined) {
-      if (!unknown) fail(`json: unknown field "${key}"`)
+      if (!unknown) fail(`unknown field "${key}"`)
       continue
     }
     if (value === null) continue
@@ -55,6 +55,17 @@ export const str = (fields: Record<string, unknown>, name: string): string => {
   const v = fields[name]
   return typeof v === "string" ? v : ""
 }
+
+/** A list, empty when the field was absent. */
+export const decodeList = (v: unknown, name: string): Array<unknown> => {
+  if (v === undefined) return []
+  if (!Array.isArray(v)) return fail(`${name}: not a list`)
+  return v
+}
+
+/** The strings of a field decodeFields read as "strings". */
+export const strings = (v: unknown): Array<string> =>
+  Array.isArray(v) ? v.map((x) => (typeof x === "string" ? x : "")) : []
 
 /** The JSON value in text. Throws a SyntaxError for anything else. */
 export const decodeFirst = (text: string): unknown => JSON.parse(text)

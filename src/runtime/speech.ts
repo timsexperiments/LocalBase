@@ -11,7 +11,8 @@ import * as Voices from "../voices/voices.ts"
 import { supportPath } from "./binaries.ts"
 import { failure, type RuntimeFailure } from "./errors.ts"
 import { fileExists } from "./files.ts"
-import { type CommandContext, environ, installedBinary, type ServiceCommand } from "./command.ts"
+import * as ChildEnv from "../childenv/childenv.ts"
+import { type CommandContext, installedBinary, type ServiceCommand } from "./command.ts"
 import type { Life } from "./life.ts"
 import { artifactPath, defaultVoice, gpuAccelerator, type Target } from "./target.ts"
 import { errorText } from "../shared/errors.ts"
@@ -171,7 +172,7 @@ export const crispasrCommand = (
     else args.push("--gpu-backend", acc)
     if (!(yield* speechMarking(c.store))) args.push(...MARKING_OPT_OUT)
     const env = [
-      ...environ(),
+      ...ChildEnv.inherited(),
       "CRISPASR_KOKORO_G2P=builtin-only",
       "HTTPS_PROXY=http://127.0.0.1:9",
       "HTTP_PROXY=http://127.0.0.1:9",

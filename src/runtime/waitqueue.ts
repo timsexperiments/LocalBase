@@ -4,12 +4,16 @@
  * A runtime's FIFO of waiting requests. Every change to it happens in synchronous code, so the
  * bookkeeping needs no lock.
  */
-import { Deferred, Effect, Exit } from "effect"
+import { Deferred, Effect, Exit, type Tracer } from "effect"
 import { QueueTimeoutError } from "./errors.ts"
 
 export interface Queued<L, E> {
   readonly model: string
   readonly key: string
+  /** When the request came (epoch ms). */
+  readonly arrived: number
+  /** The span of the request, which a switch it triggers belongs to. */
+  readonly requester: Tracer.AnySpan | undefined
   /** Completed once: with nothing (the lease is in `lease`) or with the runtime's error. */
   readonly ready: Deferred.Deferred<void, E>
   lease: L | undefined
@@ -20,9 +24,16 @@ export interface Queued<L, E> {
   dispatched: number
 }
 
-export const newQueued = <L, E>(model: string, key: string): Queued<L, E> => ({
+export const newQueued = <L, E>(
+  model: string,
+  key: string,
+  arrived = Date.now(),
+  requester?: Tracer.AnySpan
+): Queued<L, E> => ({
   model,
   key,
+  arrived,
+  requester,
   ready: Deferred.makeUnsafe<void, E>(),
   lease: undefined,
   done: false,

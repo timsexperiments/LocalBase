@@ -4,7 +4,8 @@
 #
 # Fails when the git index holds a build output, a binary file or a large file
 # that is not allowlisted, or when a workflow lacks least-privilege permissions
-# or uses an action that is not pinned by commit SHA.
+# or uses an action that is not pinned by commit SHA, or when the application
+# reads process.env instead of its environment definitions.
 set -euo pipefail
 
 cd "$(git rev-parse --show-toplevel)"
@@ -65,6 +66,14 @@ for workflow in .github/workflows/*.yml .github/actions/*/action.yml; do
     esac
   done < <(sed -nE 's/^[[:space:]-]*uses:[[:space:]]*["'\'']?([^[:space:]"'\'']+).*/\1/p' "$workflow")
 done
+
+# Code shown to a user, as in src/connect/clients.ts, names its variable @ENV@.
+while IFS= read -r path; do
+  case "$path" in
+    src/childenv/childenv.ts | src/netguard/netguard.ts | src/windows/*) ;;
+    *) fail "$path reads process.env; define the variable in src/conf/environment.ts" ;;
+  esac
+done < <(git grep -hlE 'process\.env($|[^.]|\.[^@])' -- 'src/*.ts')
 
 if [ "$failed" -ne 0 ]; then
   exit 1

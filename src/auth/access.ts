@@ -313,6 +313,19 @@ export const removeRegistration = (
   return { state: "configured", next: { ...current, provider: { ...current.provider, registrations: regs } } }
 }
 
+/** A registration without its secret. */
+export const registrationSummary = (r: Registration): Record<string, unknown> =>
+  r.kind === "oidc"
+    ? {
+        clientAuthentication: r.clientAuthentication?.kind ?? "",
+        clientId: r.clientId,
+        id: r.id,
+        issuer: r.issuer,
+        kind: r.kind,
+        name: r.name
+      }
+    : { id: r.id, kind: r.kind, name: r.name }
+
 /** The configuration without secrets. */
 export const accessSummary = (b: BrowserAccess): Record<string, unknown> => {
   let provider: Record<string, unknown>
@@ -321,18 +334,7 @@ export const accessSummary = (b: BrowserAccess): Record<string, unknown> => {
   } else {
     provider = {
       kind: b.provider.kind,
-      registrations: b.provider.registrations.map((r) =>
-        r.kind === "oidc"
-          ? {
-              clientAuthentication: r.clientAuthentication?.kind ?? "",
-              clientId: r.clientId,
-              id: r.id,
-              issuer: r.issuer,
-              kind: r.kind,
-              name: r.name
-            }
-          : { id: r.id, kind: r.kind, name: r.name }
-      )
+      registrations: b.provider.registrations.map(registrationSummary)
     }
   }
   return { origin: b.origin, permissions: b.permissions, provider }

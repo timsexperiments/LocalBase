@@ -10,8 +10,8 @@ import { type RuntimeFailure, UnavailableError } from "../../src/runtime/errors.
 import { PressureMonitor, type PressureTarget } from "../../src/runtime/pressure.ts"
 import { IdleRecovery } from "../../src/runtime/recovery.ts"
 import { capture } from "./logs.ts"
-import { chat, controller, MODEL_A, newTestLLM, run, services, sleep, StepHost } from "./llmtest.ts"
-import { newTestService, tryAcquire } from "./servicetest.ts"
+import { chat, controller, MODEL_A, newTestLLM, run, services, sleep, StepHost, tryAcquire } from "./llmtest.ts"
+import { newTestService } from "./servicetest.ts"
 
 /** [available GiB (null: unmeasured), state, normal samples, actions, transition logged] */
 type PressureStep = [

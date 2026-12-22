@@ -369,7 +369,7 @@ export const planLLM = (input: PlanInput): LLMPlan | RuntimeError => {
     modelId: input.modelId,
     modelPath,
     projectorPath,
-    host: backendHost(cfg.host),
+    host: backendHost(cfg.llmHost),
     port: input.port,
     ctxSize,
     parallel: par,

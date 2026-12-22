@@ -20,9 +20,13 @@ export const capture = () => {
     const group = ann["attributes"]
     const attrs = group instanceof Group ? Object.fromEntries(group.attrs) : {}
     const text = Array.isArray(message) ? message.map(String).join(" ") : String(message)
-    records.push({ level: logLevel, message: text, ann, attrs })
+    const record = { level: logLevel, message: text, ann, attrs }
+    records.push(record)
+    captured.onRecord?.(record)
   })
-  return {
+  const captured = {
+    /** Called with each record as it is written. */
+    onRecord: undefined as ((record: Captured) => void) | undefined,
     records,
     logger,
     layer: Logger.layer([logger]),
@@ -30,6 +34,7 @@ export const capture = () => {
       records.filter((r) => names.length === 0 || names.includes(String(r.ann["event"]))),
     clear: () => records.splice(0)
   }
+  return captured
 }
 
 /** The keys of a memory-admission rejection. */

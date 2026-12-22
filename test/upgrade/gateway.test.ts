@@ -4,53 +4,45 @@ import { describe, expect, test } from "bun:test"
 import { Effect, Result } from "effect"
 import { mkdirSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
-import { Ctx } from "../../src/cli/cli.ts"
-import { type Env, openEnv } from "../../src/cmd/env.ts"
-import { readEnv } from "../../src/cmd/readenv.ts"
-import {
-  gatewayActivity,
-  gatherGatewayFacts,
-  idleWaitBase,
-  managedOps,
-  ReadyWait,
-  waitGatewayIdle
-} from "../../src/cmd/upgrade.ts"
+import { openEnv, storeOf } from "../../src/cmd/env.ts"
+import * as audit from "../../src/audit/audit.ts"
 import * as root from "../../src/root/root.ts"
 import { backendPorts } from "../../src/runtime/ports.ts"
+import { errorText } from "../../src/shared/errors.ts"
 import { emptyConfig } from "../../src/store/config.ts"
 import * as Store from "../../src/store/store.ts"
 import { classifyGateway } from "../../src/upgrade/decide.ts"
-import { configuredRoot, run, sandbox, capture, serve, writeOwner } from "./harness.ts"
+import {
+  gatewayActivity,
+  gatewayFacts,
+  managedOps,
+  provenGatewayURL,
+  ReadyWait,
+  waitGatewayIdle
+} from "../../src/upgrade/gateway.ts"
+import { configuredRoot, run, sandbox, serve, writeOwner } from "../cmd/harness.ts"
 
 const box = sandbox()
-
-/** A Ctx whose output goes to text. */
-const captureCtx = () => {
-  const out = capture()
-  return { c: new Ctx({ root: "", json: false, nonInteractive: true }, out, out), out }
-}
-
-const errText = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 
 describe("upgrade", () => {
   const uses = (...kinds: Array<string>) => Object.fromEntries(kinds.map((k) => [k, ["some-" + k + "-model"]]))
   const every = { llm: "m", stt: "m", tts: "m", image: "m", video: "m" }
-  const active = { ...emptyConfig(), port: 18000, sttPort: 18001, active: every }
+  const active = { ...emptyConfig(), llmPort: 18000, sttPort: 18001, active: every }
   test.each([
     [
       "selected kinds and serve's flags",
-      { ...emptyConfig(), port: 18000, sttPort: 18080, selected: uses("llm", "stt", "tts", "image", "video") },
+      { ...emptyConfig(), llmPort: 18000, sttPort: 18080, selected: uses("llm", "stt", "tts", "image", "video") },
       ["--root", "/r", "serve", "--tts-port", "28003", "--image-port", "28004"],
       [8091, 18000, 18080, 28003, 28004]
     ],
     // Another root's media backend must not read as a survivor of this one.
     [
       "no media model, no media ports",
-      { ...emptyConfig(), port: 29501, sttPort: 29502, selected: uses("llm") },
+      { ...emptyConfig(), llmPort: 29501, sttPort: 29502, selected: uses("llm") },
       ["serve"],
       [29501]
     ],
-    ["active without selected", { ...emptyConfig(), port: 18000, active: { tts: "voice" } }, [], [8092]],
+    ["active without selected", { ...emptyConfig(), llmPort: 18000, active: { tts: "voice" } }, [], [8092]],
     ["the defaults", active, ["serve"], [8090, 8091, 8092, 18000, 18001]],
     [
       "--x-port in either form",
@@ -86,21 +78,19 @@ describe("upgrade", () => {
       writeFileSync(p, "#!/bin/sh\n" + body + "\n", { mode: 0o755 })
       return p
     }
-    const c = new Ctx({ root: dir, json: false, nonInteractive: true }, capture(), capture())
-    const e: Env = await run(
-      Effect.scoped(Effect.map(readEnv(dir, false), (x) => ({ ...x, root: r, config: emptyConfig() })))
-    )
+    const target = { root: r, config: emptyConfig(), audit: audit.make(r) }
     const wait = 300
     const start = async (binary: string) => {
       const t = Date.now()
       const res = await run(
         Effect.result(
-          Effect.flatMap(managedOps(c, e, binary, []), (ops) => ops.start ?? Effect.void).pipe(
-            Effect.provideService(ReadyWait, wait)
-          )
+          Effect.flatMap(
+            managedOps(target, binary, [], () => {}),
+            (ops) => ops.start ?? Effect.void
+          ).pipe(Effect.provideService(ReadyWait, wait))
         )
       )
-      return { err: Result.isFailure(res) ? errText(res.failure) : "", took: Date.now() - t }
+      return { err: Result.isFailure(res) ? errorText(res.failure) : "", took: Date.now() - t }
     }
 
     // The manager accepted it, and nothing ever answers: that is a failed start, so it rolls back.
@@ -116,10 +106,13 @@ describe("upgrade", () => {
   }, 30_000)
 })
 
-/** A scratch root's env with a store of its own. */
-const activityEnv = async (st: Store.Store): Promise<Env> => {
-  const dir = await configuredRoot(box.path())
-  return run(Effect.scoped(Effect.map(openEnv(dir), (e) => ({ ...e, store: st }))))
+/** Waits on the gateway at `base`, giving what the wait warned about. */
+const waitIdle = async (st: Store.Store, base: string, limitMs: number): Promise<Array<string>> => {
+  const warnings: Array<string> = []
+  const r = await run(root.init(box.path()))
+  const target = { store: st, audit: audit.make(r) }
+  await run(waitGatewayIdle(target, base, limitMs, (line) => warnings.push(line), Effect.void))
+  return warnings
 }
 
 const freshStore = async (): Promise<Store.Store> => {
@@ -133,10 +126,8 @@ describe("upgrade activity", () => {
     const st = await freshStore()
     const srv = serve(() => new Response(`{"host":{"activity":{"busy":false}}}`))
     try {
-      const { c, out } = captureCtx()
-      await run(waitGatewayIdle(c, await activityEnv(st), srv.url, 0, Effect.void))
+      expect(await waitIdle(st, srv.url, 0)).toEqual([])
       expect(await run(st.listAPIKeys())).toEqual([])
-      expect(out.text).toBe("")
     } finally {
       srv.stop()
       await run(Effect.ignore(st.close))
@@ -151,10 +142,7 @@ describe("upgrade activity", () => {
       return new Response(`{"host":{"activity":{"busy":false}}}`)
     })
     try {
-      const { c, out } = captureCtx()
-      await run(waitGatewayIdle(c, await activityEnv(st), srv.url, 0, Effect.void))
-      expect(out.text).toContain("temporary key")
-      expect(out.text).toContain("local-base keys revoke ")
+      expect(await waitIdle(st, srv.url, 0)).toEqual([expect.stringMatching(/temporary key .*local-base keys revoke /)])
     } finally {
       srv.stop()
     }
@@ -171,7 +159,7 @@ describe("upgrade activity", () => {
       return new Response(`{"host":{"activity":{"busy":${polls <= 3}}}}`)
     })
     try {
-      await run(waitGatewayIdle(captureCtx().c, await activityEnv(st), srv.url, 60_000, Effect.void))
+      await waitIdle(st, srv.url, 60_000)
       expect({ polls, keys: keys.size }).toEqual({ polls: 4, keys: 1 })
       expect(await run(st.listAPIKeys())).toEqual([])
     } finally {
@@ -208,17 +196,19 @@ describe("upgrade owner", () => {
       await run(
         Effect.scoped(
           Effect.gen(function* () {
-            const e = yield* readEnv(dir, true)
-            const { facts } = yield* gatherGatewayFacts(e, "/nowhere/local-base")
+            const e = yield* openEnv(dir)
+            const { facts } = yield* gatewayFacts(e.root, "/nowhere/local-base")
             expect(facts.lockState).not.toBe("active")
             expect(facts.ownerManaged === true).toBe(false)
             const classified = classifyGateway(facts)
-            expect(errText(classified)).toContain(CANNOT_TELL)
+            expect(errorText(classified)).toContain(CANNOT_TELL)
             // The wait, as the install runs it: a base only from a proven gateway, then the key.
-            const base = yield* Effect.result(idleWaitBase(e))
+            const base = yield* Effect.result(provenGatewayURL(e.root))
             if (Result.isSuccess(base))
-              yield* Effect.ignore(waitGatewayIdle(captureCtx().c, e, base.success, 50, Effect.void))
-            expect(Result.isFailure(base) ? errText(base.failure) : "").toContain(CANNOT_TELL)
+              yield* Effect.ignore(
+                waitGatewayIdle({ store: storeOf(e), audit: e.audit }, base.success, 50, () => {}, Effect.void)
+              )
+            expect(Result.isFailure(base) ? errorText(base.failure) : "").toContain(CANNOT_TELL)
           })
         )
       )
@@ -231,7 +221,7 @@ describe("upgrade owner", () => {
   // With no owner record at all, the wait is refused rather than reading a missing owner.
   test("upgrade waits for no gateway that is not there", async () => {
     const dir = await configuredRoot(box.path())
-    const base = await run(Effect.scoped(Effect.flatMap(readEnv(dir, true), (e) => Effect.result(idleWaitBase(e)))))
+    const base = await run(Effect.result(provenGatewayURL(new root.Root(dir))))
     expect(Result.isFailure(base)).toBe(true)
   }, 30_000)
 })
@@ -250,7 +240,7 @@ describe("key sites (upgrade)", () => {
     })
     try {
       const got = await run(Effect.result(gatewayActivity(gw.url, "the-key")))
-      expect(Result.isFailure(got) ? errText(got.failure) : "succeeded").toContain("HTTP 307")
+      expect(Result.isFailure(got) ? errorText(got.failure) : "succeeded").toContain("HTTP 307")
       expect(elsewhere).toEqual([])
     } finally {
       gw.stop()

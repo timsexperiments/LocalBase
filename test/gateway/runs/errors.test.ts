@@ -59,16 +59,6 @@ describe("error events", () => {
     expect(ev).toEqual(read)
   })
 
-  // A streamed error with nothing LocalBase keeps says why in the event too.
-  test("a run's error event with nothing to keep says why", async () => {
-    const h = newRunHarness()
-    const id = await h.client.start(streamErr(`{"error":{"detail":"x"}}`))
-    await h.client.waitStatus(id, "failed")
-    const ev = (await errorEvent(h.client, id))["error"] as Json
-    expect(ev["code"]).toBe("upstream_error")
-    expect(ev["message"]).toBe("The run ended without a result.")
-  })
-
   // An oversized backend error event adds only the bounded envelope to what the run holds.
   test("an oversized error event holds only the bounded envelope", async () => {
     const h = newRunHarness()
@@ -77,7 +67,7 @@ describe("error events", () => {
       streamErr(`{"error":{"code":400,"type":"exceed_context_size_error","message":"${huge}","detail":"${huge}"}}`)
     )
     await h.client.waitStatus(id, "failed")
-    const r = h.mgr.runs.get(id)
+    const r = h.mgr.retained.runs.get(id)
     if (r === undefined) throw new Error("no run")
     const events = r.eventList.filter((e) => e.name === "error").reduce((n, e) => n + bytes(e.data), 0)
     const envelope = JSON.stringify({ error: r.error })
@@ -85,7 +75,7 @@ describe("error events", () => {
     // What a run holds besides its error is its output: here only the stream's first chunk.
     expect(r.held).toBe(bytes(envelope) + 2 * r.bytes + RUN_EVENT_HELD_FOR)
     expect(r.held).toBeLessThanOrEqual(4 << 10)
-    expect(h.mgr.held).toBeLessThanOrEqual(4 << 10)
+    expect(h.mgr.retained.held).toBeLessThanOrEqual(4 << 10)
     expect(runes(String(r.error?.["message"]))).toBeLessThanOrEqual(MAX_LIST_ERROR_TEXT)
     expect(r.error?.["detail"]).toBeUndefined()
   })
@@ -98,7 +88,7 @@ describe("the run list's errors", () => {
     const c = h.client
     const done = await c.start("hello")
     await c.waitStatus(done, "completed")
-    h.mgr.maxHeldTotal = h.mgr.held + 1 // Full, with a finished run holding it.
+    h.mgr.policy.maxHeldTotal = h.mgr.retained.held + 1 // Full, with a finished run holding it.
     const stopped = await c.start("fake:slow 200")
     const own = await c.waitStatus(stopped, "failed")
     const want = own["error"] as Json
@@ -137,7 +127,7 @@ describe("the run list's errors", () => {
     const c = h.client
     const id = await c.start("hello")
     await c.waitStatus(id, "completed")
-    const r = h.mgr.runs.get(id)
+    const r = h.mgr.retained.runs.get(id)
     if (r === undefined) throw new Error("no run")
     r.status = RUN_FAILED
     r.error = { type: "server_error", code: "upstream_error", message: LONG, detail: { prompt: "y".repeat(5000) } }
@@ -223,13 +213,14 @@ describe("the run list's errors", () => {
     expect((await listEntry(c, id))["error"]).toEqual(want)
   })
 
-  // A streamed error with nothing LocalBase keeps still says why the run failed, in the list and the read.
+  // A streamed error with nothing LocalBase keeps still says why the run failed, in the list, the read and the event.
   test("a streamed error with nothing to keep says why", async () => {
     const h = newRunHarness()
     const c = h.client
     const id = await c.start(streamErr(`{"error":{"detail":"x"}}`))
     const own = await c.waitStatus(id, "failed")
-    for (const got of [own["error"], (await listEntry(c, id))["error"]] as Array<Json>) {
+    const event = (await errorEvent(c, id))["error"]
+    for (const got of [own["error"], (await listEntry(c, id))["error"], event] as Array<Json>) {
       expect(got["code"]).toBe("upstream_error")
       expect(got["message"]).toBe("The run ended without a result.")
     }

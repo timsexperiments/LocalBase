@@ -229,7 +229,9 @@ export const isBlocked = (err: unknown): boolean => {
 
 // ---- proxies
 
-const env = (...names: Array<string>) => names.map((n) => process.env[n]).find((v) => v !== undefined && v !== "")
+/** Read at each use, as Bun's fetch reads the proxy it applies. */
+const proxyVariable = (name: string) => process.env[name] || undefined
+const env = (...names: Array<string>) => names.map(proxyVariable).find((v) => v !== undefined)
 
 const proxyUrl = (raw: string): URL | undefined => {
   try {
@@ -245,8 +247,8 @@ const proxyUrl = (raw: string): URL | undefined => {
  */
 export const proxyHosts = (): Array<string> =>
   ["HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"]
-    .map((n) => process.env[n])
-    .filter((v): v is string => v !== undefined && v !== "")
+    .map(proxyVariable)
+    .filter((v) => v !== undefined)
     .map(proxyUrl)
     .filter((u): u is URL => u !== undefined && hostname(u) !== "")
     .map(hostname)

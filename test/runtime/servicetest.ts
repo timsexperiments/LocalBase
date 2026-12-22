@@ -4,22 +4,22 @@
  * An stt Service over two imported-like models served by the fake backend (as whisper-server), and an
  *  * image Service whose catalog model's files are missing.
  */
-import { Effect, Exit, Fiber, Layer, Logger, Result } from "effect"
+import { Effect, Layer, Logger } from "effect"
 import * as fs from "node:fs"
 import { join } from "node:path"
 import { loadSync } from "../../src/backends/definition.ts"
 import type { Controller } from "../../src/memory/controller.ts"
-import { type Demand, GIB } from "../../src/memory/estimate.ts"
+import type { Demand } from "../../src/memory/estimate.ts"
 import { artifact, model, ROLE_WEIGHTS, variant } from "../../src/models/model.ts"
 import { type Config, emptyConfig } from "../../src/store/config.ts"
 import * as Store from "../../src/store/store.ts"
-import { failure, ModelNotFoundError, type RuntimeFailure } from "../../src/runtime/errors.ts"
+import { ModelNotFoundError, type RuntimeFailure } from "../../src/runtime/errors.ts"
 import type { IdlePeer } from "../../src/runtime/recovery.ts"
 import { IdleRecovery } from "../../src/runtime/recovery.ts"
-import { Service, serviceDeps, type ServiceDeps, type ServiceLease } from "../../src/runtime/service.ts"
+import { Service, serviceDeps, type ServiceDeps } from "../../src/runtime/service.ts"
 import type { Gate, Target } from "../../src/runtime/target.ts"
 import { ensureFakeBackend } from "../fixture.ts"
-import { catalog, controller, freePort, run, services, StepHost, tempDir } from "./llmtest.ts"
+import { catalog, controller, freePort, run, StepHost, tempDir } from "./llmtest.ts"
 import { afterAll } from "bun:test"
 
 const cleanups: Array<() => Promise<void>> = []
@@ -79,6 +79,7 @@ export const newTestService = async (
         config: () => cfg,
         gate,
         modelsDir,
+        rootDir: dir,
         host: "127.0.0.1",
         port: await freePort(),
         binaries: { "whisper-server": ensureFakeBackend() },
@@ -95,7 +96,7 @@ export const newTestService = async (
 }
 
 /** Activation updates the configuration as the gateway's does. */
-export const newLoggedService = (host: StepHost, deps: Partial<ServiceDeps>, logs: Layer.Layer<never>) => {
+export const newLoggedService = (host: StepHost, deps: Partial<ServiceDeps>, logs?: Layer.Layer<never>) => {
   const holder: { cfg?: Config } = {}
   return newTestService(
     controller(host),
@@ -262,26 +263,3 @@ export class FakePeer implements IdlePeer {
     })
   }
 }
-
-export const tryAcquire = (s: Service, id: string) => run(Effect.result(s.acquire(id)))
-
-/** Starts an acquire in the background; released resolves with its error (or undefined) after a release. */
-export const acquireLater = (s: Service, id: string) => {
-  const fiber = Effect.runFork(Effect.result(s.acquire(id)).pipe(Effect.provide(services)))
-  const result = Effect.runPromise(Fiber.await(fiber)).then((e): Result.Result<ServiceLease, RuntimeFailure> =>
-    Exit.isSuccess(e) ? e.value : Result.fail(failure("interrupted"))
-  )
-  return {
-    fiber,
-    result,
-    released: result.then((r) => {
-      if (Result.isSuccess(r)) {
-        r.success.release()
-        return undefined
-      }
-      return r.failure
-    })
-  }
-}
-
-export { GIB }

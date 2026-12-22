@@ -8,11 +8,10 @@
  */
 import { Effect, References, Result } from "effect"
 import type { ChildProcessSpawner } from "effect/process"
-import { MIN_CONTEXT_TOKENS } from "../conf/conf.ts"
 import { installation } from "../catalog/download.ts"
 import { type Ctx, inputf } from "../cli/cli.ts"
-import * as instance from "../instance/instance.ts"
 import type { Library } from "../library/library.ts"
+import { invalidPlacement, type Placement, placementRequest, storedPlacement } from "../library/placementChange.ts"
 import { Controller } from "../memory/controller.ts"
 import { formatGB } from "../meta/labels.ts"
 import { struct } from "../shared/json.ts"
@@ -20,26 +19,12 @@ import { CUSTOM, DISCRETE, GPU, CPU, PlacementError, planJSON, RESERVE_BYTES } f
 import type { Request } from "../placement/placement.ts"
 import { hostPlacement } from "../runtime/hostPlacement.ts"
 import { LLM, llmDeps } from "../runtime/llm.ts"
-import { cloneConfig } from "../store/config.ts"
-import type { Store } from "../store/handle.ts"
-import { type Cmd } from "./common.ts"
-import { type Env, memoryGB, openEnv, save, storeOf } from "./env.ts"
+import { cloneConfig, type Config } from "../store/config.ts"
+import { type Cmd, withEnv } from "./common.ts"
+import { changeConfig, type Env, memoryGB, storeOf } from "./env.ts"
+import { askGateway } from "./gateway.ts"
 import { openLibrary } from "./imports.ts"
 import { isObject } from "../shared/guards.ts"
-
-/** The stored choice for this device: unset layers stay unset. */
-export const storedRequest = (st: Store | undefined, id: string, deviceId: string): Effect.Effect<Request> =>
-  st === undefined
-    ? Effect.succeed({ mode: "auto" })
-    : Effect.map(Effect.result(st.placement(id, deviceId)), (r) => {
-        const p = Result.isSuccess(r) ? r.success : undefined
-        if (p === undefined) return { mode: "auto" }
-        return {
-          mode: p.mode,
-          ...(p.cpuMoeLayers !== undefined ? { cpuMoeLayers: p.cpuMoeLayers } : {}),
-          ...(p.gpuLayers !== undefined ? { gpuLayers: p.gpuLayers } : {})
-        }
-      })
 
 /**
  * An LLM manager over this root that loads nothing, for the placement commands to plan with: this
@@ -82,34 +67,21 @@ interface LivePlacement {
   readonly pendingNextLoad: boolean
 }
 
-/** Asks a running gateway, with its instance token; undefined on any problem. */
-export const gatewayPlacement = (e: Env, id: string): Effect.Effect<LivePlacement | undefined> =>
-  Effect.gen(function* () {
-    const { client } = yield* instance.dial(e.root)
-    if (client === undefined) return undefined
-    // The id is a query value, which the client encodes: an id with &, a space or a control byte can't
-    // break the URL.
-    const a = yield* Effect.result(client.get("/_localbase/placement-state", { model: [id] }, { timeoutMs: 2000 }))
-    if (Result.isFailure(a) || a.success.status !== 200) return undefined
-    let v: unknown
-    try {
-      v = a.success.decode()
-    } catch {
-      return undefined
-    }
-    if (!isObject(v)) return undefined
-    return {
-      loading: v["loading"] === true,
-      loaded: v["loaded"] === true,
-      resolved: isObject(v["resolved"]) ? v["resolved"] : null,
-      pendingNextLoad: v["pendingNextLoad"] === true
-    }
-  }).pipe(Effect.catchCause(() => Effect.succeed(undefined)))
+/** What the running gateway says; undefined when none runs, or it doesn't say. */
+const gatewayPlacement = (e: Env, id: string): Effect.Effect<LivePlacement | undefined> =>
+  Effect.map(askGateway(e, "/_localbase/placement-state", { model: [id] }), (v) =>
+    v === undefined
+      ? undefined
+      : {
+          loading: v["loading"] === true,
+          loaded: v["loaded"] === true,
+          resolved: isObject(v["resolved"]) ? v["resolved"] : null,
+          pendingNextLoad: v["pendingNextLoad"] === true
+        }
+  )
 
 /** The JSON `models placement` returns, in its field order. */
-export interface PlacementState {
-  auditWritten?: boolean
-  auditError?: string
+interface PlacementState {
   model: string
   requested: Record<string, unknown>
   loaded: boolean
@@ -119,7 +91,7 @@ export interface PlacementState {
   pendingNextLoad: boolean
 }
 
-export const placementStatus = (
+const placementStatus = (
   e: Env,
   llm: LLM,
   req: Request,
@@ -156,11 +128,8 @@ export const placementStatus = (
     return st
   }).pipe(Effect.provideService(References.MinimumLogLevel, "None"))
 
-/** A PlacementState's JSON: the embedded outcome first. */
 const stateJSON = (st: PlacementState) =>
   struct({
-    ...(st.auditWritten !== undefined ? { auditWritten: st.auditWritten } : {}),
-    ...(st.auditError !== undefined ? { auditError: st.auditError } : {}),
     model: st.model,
     requested: st.requested,
     loaded: st.loaded,
@@ -172,11 +141,11 @@ const stateJSON = (st: PlacementState) =>
 
 const num = (v: unknown): number => (typeof v === "number" ? Math.trunc(v) : 0)
 
-export const modeLabel = (m: string): string =>
+const modeLabel = (m: string): string =>
   m === GPU ? "GPU only" : m === CPU ? "CPU only" : m === CUSTOM ? "Custom" : "Auto"
 
 /** The human lines: capacity and CPU use only. */
-export const placementTextLines = (st: PlacementState): Array<string> => {
+const placementTextLines = (st: PlacementState): Array<string> => {
   const mode = typeof st.requested["mode"] === "string" ? st.requested["mode"] : ""
   const lines = ["Placement", "  Mode:           " + modeLabel(mode)]
   if (st.pendingNextLoad) lines[1] += " (applies on next load)"
@@ -208,87 +177,72 @@ export const placementTextLines = (st: PlacementState): Array<string> => {
 const wholeNumber = (s: string): number | undefined =>
   /^[+-]?\d+$/.test(s) && Number.isSafeInteger(Number(s)) ? Number(s) : undefined
 
+const wholeNumberOption = (c: Ctx, name: string) => {
+  if (!c.has(name)) return Effect.succeed(undefined)
+  const n = wholeNumber(c.string(name))
+  return n === undefined ? Effect.fail(inputf(`--${name} must be a whole number`)) : Effect.succeed(n)
+}
+
 /** Saves the placement, and the context size when given, after checking the model can take them. */
-const changePlacement = (c: Ctx, e: Env, llm: LLM, id: string, deviceId: string) =>
+const changePlacement = (c: Ctx, e: Env, llm: LLM, id: string, placement: Placement) =>
   Effect.gen(function* () {
-    const st = storeOf(e)
     if (c.bool("reset")) {
-      yield* st.resetPlacement(id, deviceId)
+      yield* storeOf(e).resetPlacement(id, placement.deviceId)
       yield* e.audit.change("placement", "clear", "model", id)
       return
     }
-    const cur = yield* storedRequest(e.store, id, deviceId)
-    let mode = c.has("mode") ? c.string("mode") : cur.mode
-    const flag = (name: string) => {
-      if (!c.has(name)) return Effect.succeed(undefined)
-      const n = wholeNumber(c.string(name))
-      return n === undefined ? Effect.fail(inputf(`--${name} must be a whole number`)) : Effect.succeed(n)
+    const cpuMoeLayers = yield* wholeNumberOption(c, "cpu-moe-layers")
+    const gpuLayers = yield* wholeNumberOption(c, "gpu-layers")
+    const contextSize = yield* wholeNumberOption(c, "context-size")
+    const layered = cpuMoeLayers !== undefined || gpuLayers !== undefined
+    const stored = (yield* placement.request(id)).mode
+    const mode = c.has("mode") ? c.string("mode") : layered ? CUSTOM : stored
+    const change = { mode, cpuMoeLayers, gpuLayers, contextSize }
+    const invalid = invalidPlacement(change)
+    if (invalid !== undefined) return yield* inputf(invalid.message)
+    const setContext = (cfg: Config) => {
+      if (contextSize === undefined) return
+      cfg.ctxSize = contextSize
+      cfg.ctxMode = "explicit"
     }
-    const cpuMoeLayers = yield* flag("cpu-moe-layers")
-    const gpuLayers = yield* flag("gpu-layers")
-    if ((cpuMoeLayers !== undefined || gpuLayers !== undefined) && mode !== CUSTOM) {
-      if (c.has("mode")) return yield* inputf("--cpu-moe-layers and --gpu-layers apply to --mode custom only.")
-      mode = CUSTOM
-    }
-    const req: Request = {
-      mode,
-      ...(cpuMoeLayers !== undefined ? { cpuMoeLayers } : {}),
-      ...(gpuLayers !== undefined ? { gpuLayers } : {})
-    }
-    // Checked first, then saved: a refused placement saves its context size no more than its mode.
-    let sized: typeof e.config | undefined
-    if (c.has("context-size")) {
-      const n = wholeNumber(c.string("context-size"))
-      if (n === undefined || n < MIN_CONTEXT_TOKENS)
-        return yield* inputf(`--context-size must be at least ${MIN_CONTEXT_TOKENS} tokens`)
-      sized = cloneConfig(e.config)
-      sized.ctxSize = n
-      sized.ctxMode = "explicit"
-      llm.setConfig(sized) // the preview sizes the placement at the new context
-    }
-    const placing = c.has("mode") || cpuMoeLayers !== undefined || gpuLayers !== undefined
+    // The preview sizes the placement at the new context, and nothing is saved if it's refused.
+    const sized = cloneConfig(e.config)
+    setContext(sized)
+    llm.setConfig(sized)
+    const placing = c.has("mode") || layered
     if (placing) {
-      const previewed = yield* Effect.result(
-        llm.previewPlacement(id, req).pipe(Effect.provideService(References.MinimumLogLevel, "None"))
+      yield* llm.previewPlacement(id, placementRequest(change)).pipe(
+        Effect.provideService(References.MinimumLogLevel, "None"),
+        Effect.mapError((err) => (err instanceof PlacementError ? inputf(err.message) : err))
       )
-      if (Result.isFailure(previewed)) {
-        if (sized !== undefined) llm.setConfig(e.config)
-        if (previewed.failure instanceof PlacementError) return yield* inputf(previewed.failure.message)
-        return yield* Effect.fail(previewed.failure)
-      }
     }
-    if (sized !== undefined) {
-      yield* save(e, sized).pipe(Effect.tapError(() => Effect.sync(() => llm.setConfig(e.config))))
-    }
-    if (placing) yield* st.setPlacement(id, deviceId, { mode: req.mode, gpuLayers, cpuMoeLayers })
+    if (contextSize !== undefined) yield* changeConfig(e, (saved) => Result.succeed(setContext(saved)))
+    if (placing) yield* storeOf(e).setPlacement(id, placement.deviceId, { mode, gpuLayers, cpuMoeLayers })
     yield* e.audit.change("placement", "set", "model", id)
   })
 
-const runModelsPlacement = (c: Ctx) =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const e = yield* openEnv(c.global.root, c.stderr)
-      const id = c.args[0] ?? ""
-      const s = e.catalog.byId(id)
-      if (s === undefined) return yield* inputf(`Unknown model id: ${id}`)
-      if (s.kind !== "llm") return yield* inputf(`Placement applies to language models; ${id} is a ${s.kind} model.`)
-      const lib = yield* openLibrary(e)
-      const { llm } = yield* placementLLM(e, lib)
-      const live = yield* gatewayPlacement(e, id)
-      const changing =
-        c.has("mode") || c.has("cpu-moe-layers") || c.has("gpu-layers") || c.has("context-size") || c.bool("reset")
-      if (changing && live !== undefined && live.loading) {
-        return yield* inputf(
-          "The model is loading. Change its placement once it has loaded; the change then applies on the next load."
-        )
-      }
-      if (changing) yield* changePlacement(c, e, llm, id, lib.deviceId)
-      const state = yield* placementStatus(e, llm, yield* storedRequest(e.store, id, lib.deviceId), id, live)
-      Object.assign(state, e.audit.outcome())
-      for (const l of placementTextLines(state)) c.info`${l}`
-      return stateJSON(state)
-    })
-  )
+const runModelsPlacement = (c: Ctx, e: Env) =>
+  Effect.gen(function* () {
+    const id = c.args[0] ?? ""
+    const s = e.catalog.byId(id)
+    if (s === undefined) return yield* inputf(`Unknown model id: ${id}`)
+    if (s.kind !== "llm") return yield* inputf(`Placement applies to language models; ${id} is a ${s.kind} model.`)
+    const lib = yield* openLibrary(e)
+    const { llm } = yield* placementLLM(e, lib)
+    const placement = storedPlacement(storeOf(e), lib.deviceId)
+    const live = yield* gatewayPlacement(e, id)
+    const changing =
+      c.has("mode") || c.has("cpu-moe-layers") || c.has("gpu-layers") || c.has("context-size") || c.bool("reset")
+    if (changing && live !== undefined && live.loading) {
+      return yield* inputf(
+        "The model is loading. Change its placement once it has loaded; the change then applies on the next load."
+      )
+    }
+    if (changing) yield* changePlacement(c, e, llm, id, placement)
+    const state = yield* placementStatus(e, llm, yield* placement.request(id), id, live)
+    for (const l of placementTextLines(state)) c.info`${l}`
+    return stateJSON(state)
+  })
 
 export const modelsPlacementCommand = (): Cmd => ({
   name: "placement",
@@ -316,7 +270,7 @@ export const modelsPlacementCommand = (): Cmd => ({
     { name: "context-size", value: "<tokens>", help: "the shared context size for all models (saved as explicit)" },
     { name: "reset", bool: true, help: "Back to auto" }
   ],
-  run: runModelsPlacement
+  run: withEnv(runModelsPlacement)
 })
 
 /** The Placement block of `models show` (none on any problem: the block is informational). */
@@ -329,7 +283,7 @@ export const showPlacementLines = (
       if (e.store === undefined) return []
       const lib = yield* openLibrary(e)
       const { llm } = yield* placementLLM(e, lib)
-      const req = yield* storedRequest(e.store, id, lib.deviceId)
+      const req = yield* storedPlacement(e.store, lib.deviceId).request(id)
       const st = yield* placementStatus(e, llm, req, id, yield* gatewayPlacement(e, id))
       return ["", ...placementTextLines(st)]
     })

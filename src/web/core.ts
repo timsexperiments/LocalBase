@@ -14,7 +14,8 @@ import type { Catalog } from "../catalog/catalog.ts"
 import { CAPABILITY_LABELS } from "../catalog/annotations.ts"
 import type { Library } from "../library/library.ts"
 import type { Controller } from "../memory/controller.ts"
-import type { DefaultChoice, Snapshot } from "../runtime/llm.ts"
+import type { DefaultChoice } from "../runtime/llm.ts"
+import type { Snapshot } from "../runtime/supervisor.ts"
 import type { LLMPlan } from "../runtime/plan.ts"
 import type { Config } from "../store/config.ts"
 import type { Store } from "../store/store.ts"
@@ -65,6 +66,8 @@ export interface Deps {
     | undefined
   /** Lists stored custom voices. */
   readonly voices?: (() => Effect.Effect<ReadonlyArray<Voice>, unknown>) | undefined
+  /** LOCALBASE_COMPUTER_NAME, which wins over the saved name. */
+  readonly computerName?: string | undefined
   /** Where the gateway listens, for Connect's address. */
   readonly listenAddr?: (() => string) | undefined
   /** Receives audit events and what an import warns of. */
@@ -437,7 +440,7 @@ export class UI {
   }
 
   memory(h: HostReading) {
-    return memoryView(h, this.d.llm?.snapshot().state ?? "")
+    return memoryView(h, this.d.llm?.snapshot().state ?? "", this.d.computerName ?? "")
   }
 
   /** The host-and-memory strip; undefined for someone who can't read it. */

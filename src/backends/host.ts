@@ -4,11 +4,12 @@
  * The device detection rates against: its platform, accelerators, and each backend's install state;
  * and the per-device id manual choices are kept under.
  */
-import { Config, Duration, Effect, Option } from "effect"
+import { Duration, Effect, Option } from "effect"
 import type { ChildProcessSpawner } from "effect/process"
 import { createHash } from "node:crypto"
 import * as fs from "node:fs"
-import { nvidiaProgram } from "../windows/nvidia.ts"
+import { environment, valueOf } from "../conf/environment.ts"
+import { nvidiaProgram } from "../windows/system32.ts"
 import { hostname } from "node:os"
 import * as J from "../models/json.ts"
 import { output, spawner } from "../memory/process.ts"
@@ -220,7 +221,7 @@ export const newHost = (
  * mode there. LOCALBASE_DEVICE_ID overrides it (tests, and machines without an id).
  */
 export const deviceId = Effect.fn("backends.deviceId")(function* (o: ProbeOptions = {}) {
-  const override = yield* Config.String("LOCALBASE_DEVICE_ID").pipe(Config.withDefault(""))
+  const override = yield* valueOf(environment.deviceId)
   if (override !== "") return override
   const readFile = o.readFile ?? readFileDefault
   let raw = ""

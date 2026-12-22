@@ -4,12 +4,16 @@
  * Adding a model found on the Hugging Face hub to the catalog, and installing one the catalog feed has a
  * recipe for.
  */
-import { Effect, Result } from "effect"
+import { Data, Effect, Result } from "effect"
+import type { Catalog } from "../catalog/catalog.ts"
 import { loadRoot } from "../catalog/feed.ts"
+import { removeUserEntry } from "../catalog/user.ts"
 import type { Client } from "../hub/client.ts"
-import { addFromHub } from "../hub/discovery.ts"
+import { addHubEntry, resolveHubEntry, type Resolved } from "../hub/discovery.ts"
 import type { Actor } from "../shared/changeLog.ts"
 import { refused } from "../shared/refusal.ts"
+import type { Config } from "../store/config.ts"
+import { quoted } from "../termsafe/termsafe.ts"
 import { type ModelManagement, operationJson } from "./management.ts"
 
 /** Starts an install and reports its operation, or a failed one with the reason. */
@@ -22,6 +26,45 @@ const tryInstall = (models: ModelManagement, modelId: string) =>
 const audit = (models: ModelManagement, action: string, modelId: string, actor: Actor) =>
   models.opts.changes.changed("discovery", actor, { action, targetKind: "model", targetId: modelId })
 
+/** Writes a resolved entry, which the catalog has from then on. */
+export const addToCatalog = (rootDir: string, catalog: Catalog, resolved: Resolved) =>
+  Effect.gen(function* () {
+    const added = yield* addHubEntry(rootDir, resolved)
+    const next = yield* Effect.result(loadRoot(rootDir))
+    if (Result.isSuccess(next)) catalog.replace(next.success)
+    return added
+  })
+
+/** The entry can't be removed. */
+export class EntryNotRemovableError extends Data.TaggedError("EntryNotRemovableError")<{ readonly message: string }> {}
+
+/**
+ * Removes a model's user entry; its files stay. restoredTier is the tier of the entry the catalog falls
+ * back to, null when it has none.
+ */
+export const removeFromCatalog = (rootDir: string, catalog: Catalog, config: Config, id: string) =>
+  Effect.gen(function* () {
+    const refuse = (message: string) => new EntryNotRemovableError({ message })
+    const spec = catalog.byId(id)
+    const selected = Object.values(config.selected).some((ids) => ids.includes(id))
+    // The configuration would name a model the catalog no longer has.
+    if (selected && spec?.origin === "user") {
+      return yield* refuse(
+        `${quoted(id)} is selected. Deselect it first with \`local-base configure\`, then remove the entry.`
+      )
+    }
+    const path = yield* removeUserEntry(rootDir, catalog, id)
+    if (path === "") {
+      return yield* refuse(
+        spec === undefined
+          ? `No user catalog entry named ${quoted(id)}.`
+          : `${quoted(id)} is a ${spec.origin} catalog model with no user file; there is nothing to remove.`
+      )
+    }
+    const next = yield* loadRoot(rootDir)
+    return { path, restoredTier: next.byId(id)?.tier ?? null, selected }
+  })
+
 /** Adds a repository's model to this root's catalog, and installs it when asked to. */
 export const addModel = Effect.fn("library.addModel")(function* (
   models: ModelManagement,
@@ -29,11 +72,9 @@ export const addModel = Effect.fn("library.addModel")(function* (
   request: { readonly repo: string; readonly selector: string; readonly modelId: string; readonly install: boolean },
   actor: Actor
 ) {
-  const catalog = models.opts.catalog
-  const added = yield* addFromHub(client, catalog, request.repo, request.selector, request.modelId)
-  // The runtimes see the new entry: the catalog is reloaded in place.
-  const next = yield* Effect.result(loadRoot(models.opts.root.dir))
-  if (Result.isSuccess(next)) catalog.replace(next.success)
+  const { catalog, root } = models.opts
+  const resolved = yield* resolveHubEntry(client, catalog, request.repo, request.selector, request.modelId)
+  const added = yield* addToCatalog(root.dir, catalog, resolved)
   const operation = request.install ? yield* tryInstall(models, added.model.modelId) : null
   yield* audit(models, "add", added.model.modelId, actor)
   return { added, operation }

@@ -74,7 +74,7 @@ export class LlmPlanner {
         modelId,
         memoryGB: s.memoryGB,
         ctxOverride: s.ctxOverride,
-        port: s.portOverride > 0 ? s.portOverride : config.port
+        port: s.portOverride > 0 ? s.portOverride : config.llmPort
       }
       const plan =
         t?.imported === true

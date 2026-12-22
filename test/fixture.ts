@@ -19,6 +19,7 @@ import {
   truncateSync,
   writeFileSync
 } from "node:fs"
+import { createServer } from "node:net"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { Effect } from "effect"
@@ -33,6 +34,26 @@ export const FAKE_BACKEND = join(BIN_DIR, "fakebackend")
 export const tempDir = (prefix = "lb-test-") => realpathSync(mkdtempSync(join(tmpdir(), prefix)))
 
 export const removeDir = (dir: string) => rmSync(dir, { recursive: true, force: true })
+
+const portFree = (port: number): Promise<boolean> =>
+  new Promise((done) => {
+    const server = createServer()
+    server.once("error", () => done(false))
+    server.listen(port, "127.0.0.1", () => server.close(() => done(true)))
+  })
+
+/**
+ * The first of count free loopback ports in a row. They lie below the ranges Linux and macOS use for outgoing
+ * connections, so nothing takes one before the test listens on it, and off LocalBase's own defaults.
+ */
+export const freePort = async (count = 1): Promise<number> => {
+  for (let attempt = 0; attempt < 200; attempt++) {
+    const first = 11_000 + Math.floor(Math.random() * (7_000 - count))
+    const free = await Promise.all(Array.from({ length: count }, (_, i) => portFree(first + i)))
+    if (free.every(Boolean)) return first
+  }
+  throw new Error(`no ${count} free ports in a row`)
+}
 
 /**
  * What a test file has to undo: `afterEach(cleanup.run)` or `afterAll(cleanup.run)`. The last added

@@ -1,10 +1,8 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** The `models import`, `backends` and `auth-profiles` commands. */
-import { Effect, Option, Result } from "effect"
-import { readFileSync, readSync } from "node:fs"
-import type { Result as Imported } from "../acquire/acquire.ts"
-import { fetchPlan } from "../acquire/fetch.ts"
+import { Effect, Result } from "effect"
+import { readSync } from "node:fs"
 import { marshalPlan, type Plan, type Progress } from "../acquire/plan.ts"
 import { loadProfiles, type Profile, publicProfile, removeProfile, saveProfile } from "../acquire/profiles.ts"
 import { resolve } from "../acquire/resolve.ts"
@@ -15,35 +13,37 @@ import {
   marshalDefinitionIndent,
   remove as removeBackend
 } from "../backends/definition.ts"
-import { assess, type Finding, findingCodec } from "../backends/detect.ts"
-import { hostCodec, installLabel, installOf, probeAccelerators } from "../backends/host.ts"
-import { MODE_MANUAL, recommend, recommendationCodec, type Selection, selectionCodec } from "../backends/routing.ts"
 import type { Registry } from "../backends/definition.ts"
-import { type Ctx, inputf, InputError } from "../cli/cli.ts"
+import { findingCodec } from "../backends/detect.ts"
+import { hostCodec, installLabel, installOf, probeAccelerators } from "../backends/host.ts"
+import { MODE_MANUAL, recommendationCodec, type Selection, selectionCodec } from "../backends/routing.ts"
+import { type Ctx, inputf } from "../cli/cli.ts"
+import { namedVariable } from "../conf/environment.ts"
 import { Lines } from "../cli/printable.ts"
+import { padRight } from "../cli/table.ts"
 import { hfToken } from "../hub/settings.ts"
 import { withOperation } from "../lease/lease.ts"
+import {
+  addExportedDefinition,
+  changeBackend,
+  deleteImport,
+  describeBackends,
+  ImportedModelError,
+  importedModel,
+  rateBackends
+} from "../library/imports.ts"
+import { ImportTimedOutError } from "../library/jobs.ts"
 import { type Library, NotFoundError, open as openLibraryAt } from "../library/library.ts"
 import { bytesText } from "../memory/gib.ts"
-import * as J from "../models/json.ts"
 import type { Inspection } from "../models/inspect.ts"
-import {
-  exportModel,
-  HASH_AUTHORITATIVE,
-  HASH_USER,
-  known,
-  type Model,
-  modelCodec,
-  parseDefinition,
-  TASKS,
-  validate as validateModel,
-  variantCodec
-} from "../models/model.ts"
+import * as J from "../models/json.ts"
+import { exportModel, HASH_AUTHORITATIVE, HASH_USER, known, modelCodec, TASKS, variantCodec } from "../models/model.ts"
 import { rawJSON } from "../shared/json.ts"
 import { quoted, printableASCII } from "../termsafe/termsafe.ts"
 import { type Cmd, withEnv } from "./common.ts"
 import { type Env, storeOf } from "./env.ts"
 import { commandError } from "./errors.ts"
+import { readInputFile, required } from "./options.ts"
 
 /** The root's library: its models joined with this device's backends. */
 export const openLibrary = (e: Env) =>
@@ -53,20 +53,11 @@ export const openLibrary = (e: Env) =>
 export const withLibrary = <A, E, R>(run: (c: Ctx, e: Env, l: Library) => Effect.Effect<A, E, R>) =>
   withEnv((c, e) => Effect.flatMap(openLibrary(e), (l) => run(c, e, l)))
 
-/** A required option. */
-export const required = (c: Ctx, option: string, field: string): Effect.Effect<string, InputError> =>
-  c.has(option)
-    ? Effect.succeed(c.string(option))
-    : Effect.fail(inputf(`${field}: Invalid input: expected string, received undefined`))
-
-/** Left-justified in n characters. */
-export const padRight = (s: string, n: number): string => s + " ".repeat(Math.max(0, n - [...s].length))
-
 const strings = J.slice(J.string)
 const raw = <A>(a: A, codec: J.Codec<A>) => rawJSON(J.marshal(a, codec))
 
 /** Explains which backend runs a model, with every option. */
-export const printSelection = (c: Ctx, s: Selection, reg: Registry): void => {
+const printSelection = (c: Ctx, s: Selection, reg: Registry): void => {
   if (s.unavailable) c.info`Backend: ${s.backendId} (manual, no longer registered; choose a replacement)`
   else if (s.backendId === "") {
     c.info`Backend: none selected. Select a backend to run this model: local-base models backend <id> --set <backend>`
@@ -99,8 +90,9 @@ const orNotFound = <A, E, R>(id: string, eff: Effect.Effect<A, E, R>) =>
     () => Effect.fail(notInCatalog(id))
   )
 
-const TIMED_OUT =
-  "The import took too long and was stopped. Run it again to resume it. To allow longer, run: local-base configure --import-deadline-hours <hours>"
+/** An operation's refusal as bad input. */
+const asInput = <A, E, R>(eff: Effect.Effect<A, E, R>) =>
+  Effect.mapError(eff, (err) => (err instanceof ImportedModelError ? inputf(err.message) : err))
 
 const resolvePlan = (c: Ctx, e: Env) =>
   Effect.gen(function* () {
@@ -176,31 +168,6 @@ const progressPrinter = (c: Ctx) => {
   }
 }
 
-/** Downloads and publishes a plan under the one deadline that prepare, fetch and publish share. */
-const importPlan = (e: Env, l: Library, plan: Plan, backend: string, progress: (p: Progress) => void) =>
-  Effect.gen(function* () {
-    const ends = Date.now() + (yield* l.importLimits(plan))
-    const left = () => Math.max(0, ends - Date.now())
-    const deadlineExceeded = commandError("context deadline exceeded")
-    if (Option.isNone(yield* Effect.timeoutOption(l.prepareImport(plan), left()))) return yield* deadlineExceeded
-    // Only publishing holds the root: a download can take hours.
-    const fetched = yield* Effect.timeoutOption(fetchPlan(e.root.dir, plan, progress), left())
-    if (Option.isNone(fetched)) return yield* commandError(TIMED_OUT)
-    // Publishing finishes once it has the root, and a deadline passing meanwhile must not hide that.
-    let finished: { result: Imported; selection: Selection } | undefined
-    const published = yield* Effect.timeoutOption(
-      l.jobs.publishImport(fetched.value, plan, backend, (result, selection) => {
-        finished = { result, selection }
-      }),
-      left()
-    )
-    const done = Option.isSome(published) ? published.value : finished
-    if (done === undefined) return yield* deadlineExceeded
-    if (backend !== "" && backend !== "auto") yield* e.audit.backendChanged("import", done.result.model.id, backend)
-    yield* e.audit.change("imports", "import", "model", done.result.model.id)
-    return done
-  })
-
 const runImport = (c: Ctx, e: Env, l: Library) =>
   Effect.gen(function* () {
     const backend = c.string("backend")
@@ -234,7 +201,19 @@ const runImport = (c: Ctx, e: Env, l: Library) =>
     if (plan.task === "") {
       return yield* inputf(`the source does not say what the model does; choose --task (${TASKS.join(", ")})`)
     }
-    const { result, selection } = yield* importPlan(e, l, plan, backend, progressPrinter(c))
+    const { result, selection } = yield* l.jobs
+      .importNow(plan, backend, progressPrinter(c))
+      .pipe(
+        Effect.mapError((err) =>
+          err instanceof ImportTimedOutError
+            ? commandError(
+                `${err.message} Run it again to resume it. To allow longer, run: local-base configure --import-deadline-hours <hours>`
+              )
+            : err
+        )
+      )
+    if (backend !== "" && backend !== "auto") yield* e.audit.backendChanged("import", result.model.id, backend)
+    yield* e.audit.change("imports", "import", "model", result.model.id)
     c.info`Imported ${result.model.id} into ${result.dir}.`
     c.info`Downloading a model does not prove it runs; the backend below starts it on first use.`
     printSelection(c, selection, l.registry)
@@ -301,16 +280,14 @@ export const modelsBackendCommand = (): Cmd => ({
     Effect.gen(function* () {
       const id = c.args[0] ?? ""
       if (c.has("set") && c.bool("auto")) return yield* inputf("use either --set or --auto")
+      const backendId = c.string("set")
+      const changing = c.has("set") || c.bool("auto")
+      const choice = c.has("set") ? { backendId, variantId: c.string("variant") } : undefined
       const s = yield* orNotFound(
         id,
-        c.has("set")
-          ? l.setBackend(id, c.string("set"), c.string("variant"))
-          : c.bool("auto")
-            ? l.resetBackend(id)
-            : Effect.flatMap(l.get(id), (en) => l.selection(en))
+        changing ? changeBackend(l, id, choice) : Effect.flatMap(l.get(id), (en) => l.selection(en))
       )
-      if (c.has("set")) yield* e.audit.backendChanged("set", id, c.string("set"))
-      else if (c.bool("auto")) yield* e.audit.backendChanged("reset", id, "")
+      if (changing) yield* e.audit.backendChanged(choice === undefined ? "reset" : "set", id, backendId)
       printSelection(c, s, l.registry)
       return { modelId: id, selection: raw(s, selectionCodec) }
     })
@@ -359,19 +336,12 @@ export const modelsInspectCommand = (): Cmd => ({
         if (inn.missing.length > 0) c.info`  missing files: ${inn.missing.join(", ")}`
         for (const p of inn.problems) c.info`  problem: ${p}`
       }
-      const host = l.host()
-      const rec = recommend(l.registry, en.model, host, ins)
+      const { host, recommendation: rec, findings } = rateBackends(l, en, ins)
       c.info`Automatic choice: ${rec.backendId === "" ? "none" : rec.backendId + " (" + rec.variantId + ")"}`
-      // Every variant against every backend, for review.
-      const findings: Array<Finding> = []
       for (const v of en.model.variants) {
-        const inn = ins.get(v.id)
         c.info`Variant ${v.id}:`
-        if (inn === undefined) continue
-        for (const d of l.registry.all()) {
-          const f = assess(en.model, inn.variant, d, host, inn.missing)
-          findings.push(f)
-          c.info`  ${padRight(d.id, 30)} ${padRight(f.rating, 12)} ${f.reasons.map((r) => r.code).join(",")}`
+        for (const f of findings.filter((f) => f.variantId === v.id)) {
+          c.info`  ${padRight(f.backendId, 30)} ${padRight(f.rating, 12)} ${f.reasons.map((r) => r.code).join(",")}`
         }
       }
       return {
@@ -401,11 +371,6 @@ export const modelsExportCommand = (): Cmd => ({
   )
 })
 
-/**
- * Adds a model definition exported elsewhere (models export). Only the definition travels: its
- * files are downloaded separately, and backend choices are never part of it, so the model starts in
- * automatic mode on this device.
- */
 export const modelsAddDefinitionCommand = (): Cmd => ({
   name: "add-definition",
   summary: "Add a model definition exported by models export",
@@ -414,28 +379,12 @@ export const modelsAddDefinitionCommand = (): Cmd => ({
   maxArgs: 1,
   run: withLibrary((c, e, l) =>
     Effect.gen(function* () {
-      const file = c.args[0] ?? ""
-      let b: Uint8Array
-      try {
-        b = readFileSync(file)
-      } catch {
-        return yield* inputf(`unable to read ${file}`)
-      }
-      const parsed = parseDefinition(b)
-      if ("error" in parsed) return yield* inputf(`not a model definition: ${parsed.error}`)
-      const problem = validateModel(parsed.model)
-      if (problem !== undefined) return yield* inputf(`invalid model definition: ${problem}`)
-      if (Result.isSuccess(yield* Effect.result(l.get(parsed.model.id)))) {
-        return yield* inputf(`a model with id ${parsed.model.id} already exists here`)
-      }
-      // The model as stored has the origin "import".
-      const m: Model = yield* l.addDefinition(parsed.model)
-      const en = yield* l.get(m.id)
-      const sel = yield* l.selection(en)
+      const definition = yield* readInputFile(c.args[0] ?? "")
+      const { model: m, selection } = yield* asInput(addExportedDefinition(l, definition))
       yield* e.audit.change("imports", "add-definition", "model", m.id)
       c.info`Added ${m.id}. Its files are not downloaded; backend selection on this device is automatic.`
-      printSelection(c, sel, l.registry)
-      return { model: raw(m, modelCodec), selection: raw(sel, selectionCodec) }
+      printSelection(c, selection, l.registry)
+      return { model: raw(m, modelCodec), selection: raw(selection, selectionCodec) }
     })
   )
 })
@@ -450,15 +399,9 @@ export const modelsDeleteCommand = (): Cmd => ({
   run: withLibrary((c, e, l) =>
     Effect.gen(function* () {
       const id = c.args[0] ?? ""
-      const got = yield* Effect.result(l.get(id))
-      if (Result.isFailure(got) || !got.success.imported) {
-        return yield* inputf(
-          `${quoted(id)} is not an imported model (catalog models are removed with their files from the models directory)`
-        )
-      }
-      const en = got.success
+      const en = yield* asInput(importedModel(l, id))
       if (!c.bool("yes")) return yield* inputf(`this deletes ${en.dir}; re-run with --yes`)
-      yield* withOperation(e.root.dir, "uninstall model", l.deleteImported(en))
+      yield* deleteImport(l, en)
       yield* e.audit.change("imports", "delete", "model", id)
       c.info`Deleted ${id}.`
       return { deleted: id }
@@ -471,29 +414,13 @@ const backendList = (): Cmd => ({
   summary: "List registered backends and their state on this device",
   run: withLibrary((c, _e, l) =>
     Effect.sync(() => {
-      const out = l.registry.all().map((d) => {
-        const h = l.host()
-        c.info`${padRight(d.id, 30)} ${padRight(d.builtIn ? "built-in" : "custom", 10)} ${padRight(installLabel(h, d.id), 40)} ${d.tasks.join(",")}`
-        return {
-          id: d.id,
-          name: d.name,
-          engine: d.engine,
-          builtIn: d.builtIn,
-          install: installOf(h, d.id),
-          installLabel: installLabel(h, d.id),
-          automatic: d.automatic === undefined || d.automatic,
-          tasks: raw(d.tasks, strings),
-          adapter: d.adapter
-        }
-      })
-      const skipped = l.registry.skipped()
-      for (const d of skipped) c.info`Skipped: ${d}`
-      c.info`Accelerators on this device: ${l.host().accelerators.join(", ")}`
-      return {
-        backends: out,
-        skipped: skipped.length === 0 ? null : skipped,
-        host: raw(l.host(), hostCodec)
+      const described = describeBackends(l)
+      for (const d of l.registry.all()) {
+        c.info`${padRight(d.id, 30)} ${padRight(d.builtIn ? "built-in" : "custom", 10)} ${padRight(installLabel(l.host(), d.id), 40)} ${d.tasks.join(",")}`
       }
+      for (const d of described.skipped ?? []) c.info`Skipped: ${d}`
+      c.info`Accelerators on this device: ${l.host().accelerators.join(", ")}`
+      return { ...described, host: raw(described.host, hostCodec) }
     })
   )
 })
@@ -522,13 +449,7 @@ const backendAdd = (): Cmd => ({
   run: withEnv((c, e) =>
     Effect.gen(function* () {
       const path = yield* required(c, "file", "file")
-      let b: Uint8Array
-      try {
-        b = readFileSync(path)
-      } catch {
-        return yield* inputf(`unable to read ${path}`)
-      }
-      const decoded = decodeDefinition(b)
+      const decoded = decodeDefinition(yield* readInputFile(path))
       if ("error" in decoded) return yield* inputf(`invalid backend definition: ${decoded.error}`)
       const d = decoded.definition
       const added = yield* Effect.result(withOperation(e.root.dir, "register backend", addBackend(e.root.dir, d)))
@@ -639,7 +560,7 @@ export const authProfilesCommand = (): Cmd => ({
             const name = eq < 0 ? "" : spec.slice(0, eq)
             const env = eq < 0 ? "" : spec.slice(eq + 1)
             if (eq < 0 || name === "" || env === "") return yield* inputf("--header-env takes Name=ENV_VAR")
-            const v = process.env[env] ?? ""
+            const v = yield* namedVariable(env)
             if (v === "") return yield* inputf(`environment variable ${env} is empty or unset`)
             headers[name] = v
           }

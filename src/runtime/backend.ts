@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * The life of one resident backend, shared by the LLM manager and the media services: admission,
- * launch, readiness, memory sampling, crash detection and a stop that happens exactly once.
+ * The life of one resident backend process: admission, launch, readiness, memory sampling, crash
+ * detection and a stop that happens exactly once.
  */
 import { Deferred, Effect, Exit, Result, type Scope } from "effect"
 import type { ChildProcessSpawner } from "effect/process"
@@ -41,8 +41,6 @@ export interface Hooks {
 
 export interface Backend {
   readonly modelId: string
-  /** The backend selection it was started with; a different one restarts it. */
-  key: string
   readonly proc: Process
   readonly res: { bytes(): number; release(): void; materialize(pid: number): void }
   readonly baseUrl: string
@@ -84,9 +82,8 @@ export const startFailed =
     )
   }
 
-export interface Launch {
-  readonly runtime: string
-  readonly modelId: string
+/** How a model's backend is started and recognised as ready. */
+export interface LaunchCommand {
   readonly name: string
   readonly bin: string
   readonly args: ReadonlyArray<string>
@@ -96,20 +93,25 @@ export interface Launch {
   readonly port: number
   readonly health: string
   readonly budgetMs: number
+  readonly annotations: Readonly<Record<string, unknown>>
+  /** A further reservation, held only while the backend loads. */
+  readonly admit?: Effect.Effect<void, RuntimeFailure, Scope.Scope> | undefined
+  /** Refuses a healthy backend that did not start as planned. */
+  readonly verify?: ((proc: Process) => Effect.Effect<RuntimeFailure | undefined>) | undefined
+}
+
+export interface Launch extends LaunchCommand {
+  readonly runtime: string
+  readonly modelId: string
   readonly demand: Demand
   readonly memory: Controller
   /** Where the process is recorded so a later gateway can stop it. */
   readonly root: string
   /** The launch may serve its port from outside its process group (a container). */
   readonly foreignListenerOK: boolean
-  readonly annotations: Readonly<Record<string, unknown>>
   /** Ending it abandons the load. */
   readonly life: Life
   readonly failed: (cause: unknown) => Effect.Effect<never, RuntimeFailure>
-  /** A further reservation, held only while the backend loads. */
-  readonly admit?: Effect.Effect<void, RuntimeFailure, Scope.Scope> | undefined
-  /** Refuses a healthy backend that did not start as planned. */
-  readonly verify?: ((proc: Process) => Effect.Effect<RuntimeFailure | undefined>) | undefined
 }
 
 const reserve = Effect.fnUntraced(function* (o: Launch) {
@@ -191,7 +193,6 @@ const start = (o: Launch, res: Backend["res"], spawned: (child: Process) => void
     )
     const backend: Backend = {
       modelId: o.modelId,
-      key: "",
       proc: child,
       res,
       baseUrl: base,
@@ -239,13 +240,12 @@ export interface Watch {
   readonly backend: Backend
   readonly hooks: Hooks
   /** Where observed memory peaks are recorded; undefined records none. */
-  readonly record:
-    { readonly store: Store; readonly artifactSha256: string; readonly launchShape: () => string } | undefined
+  readonly record: { readonly store: Store; readonly artifactSha256: string; readonly launchShape: string } | undefined
   /** Clears the runtime's slot if this backend still holds it, and says whether it did. */
   readonly vacate: () => boolean
   readonly exited: Effect.Effect<void>
   /** Runs once the crashed backend's memory is released. */
-  readonly after?: (() => void) | undefined
+  readonly after: () => void
 }
 
 /**
@@ -271,7 +271,7 @@ export const watchBackend = (o: Watch): Effect.Effect<void, never, ChildProcessS
       record.store.recordObservedPeak({
         modelId: b.modelId,
         artifactSha256: record.artifactSha256,
-        launchShape: record.launchShape(),
+        launchShape: record.launchShape,
         peakBytes: bytes,
         method: "footprint"
       })
@@ -286,7 +286,7 @@ export const watchBackend = (o: Watch): Effect.Effect<void, never, ChildProcessS
       Effect.andThen(
         Effect.suspend(() => (b.stopped !== undefined ? Effect.void : released(o.runtime, b, STOP_CRASH, claimEnd(b))))
       ),
-      Effect.andThen(Effect.sync(() => o.after?.())),
+      Effect.andThen(Effect.sync(o.after)),
       Effect.uninterruptible
     )
   })

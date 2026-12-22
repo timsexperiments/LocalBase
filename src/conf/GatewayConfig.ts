@@ -4,17 +4,19 @@
  * The resolved settings for one `serve`: command-line flags win over environment variables, which win over the
  * `config` row in `<root>/local-base.db`.
  */
-import { Config, Context, Effect, Layer, Option, Redacted, Result } from "effect"
+import { Context, Effect, Layer, Option, Redacted } from "effect"
 import { SqlClient } from "effect/sql"
 import { existsSync } from "node:fs"
-import { OTEL_ENVIRONMENT_NAMES, type OtelConfig, OtelConfigError, resolveOtel } from "../obs/otelresolve.ts"
+import { type OtelConfig, readOtelEnvironment, resolveOtel } from "../obs/otelresolve.ts"
 import { signalEndpoint } from "../obs/otlpconfig.ts"
-import { type RootPaths, resolveRoot } from "../root/paths.ts"
+import { resolve } from "../root/canonical.ts"
+import { type RootPaths, rootPaths } from "../root/paths.ts"
 import { loadConfig } from "../store/config.ts"
 import { NotConfiguredError } from "../store/errors.ts"
 import * as Store from "../store/store.ts"
 import { loadRoot } from "../catalog/feed.ts"
-import { DocumentError, InvalidError, MIN_CONTEXT_TOKENS, validateModels } from "./conf.ts"
+import { DocumentError, InvalidError, validateModels } from "./conf.ts"
+import { environment, MIN_CONTEXT_TOKENS, readVariable } from "./environment.ts"
 import { applyEnv } from "./env.ts"
 
 export type AuthMode = "bearer" | "x-api-key" | "either"
@@ -59,8 +61,8 @@ export interface GatewaySettings {
   readonly auth: { readonly enabled: boolean; readonly mode: AuthMode }
   readonly environmentKey: Option.Option<Redacted.Redacted<string>>
   readonly queue: { readonly capacity: number; readonly timeoutMs: number }
-  readonly llamaServer: string | undefined
-  readonly defaultMaxTokens: number
+  /** "" for the managed one. */
+  readonly llamaServer: string
   readonly otel: OtelSettings
 }
 
@@ -73,25 +75,6 @@ export { NotConfiguredError }
 const LOOPBACK = new Set(["127.0.0.1", "::1", "localhost"])
 export const isLoopback = (host: string) => LOOPBACK.has(host) || host.startsWith("127.")
 
-/** The OTLP settings for the saved config and the OTEL_* environment; an invalid variable fails. */
-export const resolveOtelSettings = (
-  endpoint: string,
-  headers: string,
-  samplePercent: number,
-  getenv: (name: string) => string | undefined
-): Result.Result<OtelSettings, OtelConfigError> =>
-  Result.map(resolveOtel(endpoint, headers, samplePercent, getenv), (cfg) => {
-    const base = getenv("OTEL_EXPORTER_OTLP_ENDPOINT") || endpoint
-    return { ...cfg, metricsEndpoint: base === "" ? "" : signalEndpoint(base, "metrics") }
-  })
-
-const Env = Config.all({
-  apiKey: Config.option(Config.Redacted("LOCALBASE_API_KEY")),
-  llamaServer: Config.option(Config.String("LOCALBASE_LLAMA_SERVER")),
-  defaultMaxTokens: Config.option(Config.Int("LOCALBASE_DEFAULT_MAX_TOKENS")),
-  otel: Config.all(Object.fromEntries(OTEL_ENVIRONMENT_NAMES.map((name) => [name, Config.option(Config.String(name))])))
-})
-
 const pick = <A>(...candidates: ReadonlyArray<A | undefined>): A | undefined =>
   candidates.find((c): c is A => c !== undefined)
 
@@ -100,7 +83,6 @@ const pick = <A>(...candidates: ReadonlyArray<A | undefined>): A | undefined =>
  * must belong to this root and its models must validate against the root's catalog.
  */
 export const resolveSettings = Effect.fn("GatewayConfig.resolve")(function* (flags: ServeFlags, paths: RootPaths) {
-  const env = yield* Env
   const sql = yield* SqlClient.SqlClient
   const cat = yield* loadRoot(paths.root)
   const cfg = yield* loadConfig(sql)
@@ -114,16 +96,16 @@ export const resolveSettings = Effect.fn("GatewayConfig.resolve")(function* (fla
   if (issues.length > 0) return yield* new InvalidError({ root: paths.root, issues })
   yield* applyEnv(cfg)
 
-  const llmPort = pick(flags.llmPort, flags.runtimePortBase) ?? cfg.port
-  const llmHostRaw = pick(flags.llmHost) ?? cfg.host
+  const llmPort = pick(flags.llmPort, flags.runtimePortBase) ?? cfg.llmPort
+  const llmHostRaw = pick(flags.llmHost) ?? cfg.llmHost
   const llmHost = isLoopback(llmHostRaw) ? llmHostRaw : "127.0.0.1"
 
-  const otelEnv = env.otel
-  const otel = resolveOtelSettings(cfg.otelEndpoint, cfg.otelHeaders, cfg.otelSampleRatio, (name) => {
-    const v = otelEnv[name]
-    return v === undefined ? undefined : Option.getOrUndefined(v)
-  })
-  if (Result.isFailure(otel)) return yield* otel.failure
+  const otelEnvironment = yield* readOtelEnvironment
+  const otel = yield* Effect.fromResult(
+    resolveOtel(cfg.otelEndpoint, cfg.otelHeaders, cfg.otelSampleRatio, otelEnvironment)
+  )
+  const collector = otelEnvironment.endpoint || cfg.otelEndpoint
+  const apiKey = yield* readVariable(environment.apiKey)
 
   const settings: GatewaySettings = {
     paths,
@@ -138,14 +120,13 @@ export const resolveSettings = Effect.fn("GatewayConfig.resolve")(function* (fla
     selectedLlms: cfg.selected["llm"] ?? [],
     llmModelFile: flags.llmModelFile,
     auth: { enabled: flags.auth ?? true, mode: flags.authMode ?? "either" },
-    environmentKey: env.apiKey,
+    environmentKey: Option.fromUndefinedOr(apiKey),
     queue: {
       capacity: flags.queueCapacity ?? 16,
       timeoutMs: flags.queueTimeoutMs ?? 60_000
     },
-    llamaServer: Option.getOrUndefined(env.llamaServer),
-    defaultMaxTokens: Option.getOrUndefined(env.defaultMaxTokens) ?? 4096,
-    otel: otel.success
+    llamaServer: yield* readVariable(environment.llamaServer),
+    otel: { ...otel, metricsEndpoint: collector === "" ? "" : signalEndpoint(collector, "metrics") }
   }
   const range = (name: string, v: number, lo: number, hi: number) =>
     Number.isInteger(v) && v >= lo && v <= hi ? undefined : `${name} must be an integer from ${lo} to ${hi}`
@@ -178,7 +159,10 @@ export const databaseLayer = (paths: RootPaths) =>
   )
 
 /** GatewayConfig plus the store and SqlClient it was read from (the auth store reuses them). */
-export const layer = (flags: ServeFlags) => {
-  const paths = resolveRoot(flags.root)
-  return Layer.effect(GatewayConfig, resolveSettings(flags, paths)).pipe(Layer.provideMerge(databaseLayer(paths)))
-}
+export const layer = (flags: ServeFlags) =>
+  Layer.unwrap(
+    Effect.gen(function* () {
+      const paths = rootPaths(yield* resolve(flags.root ?? ""))
+      return Layer.effect(GatewayConfig, resolveSettings(flags, paths)).pipe(Layer.provideMerge(databaseLayer(paths)))
+    })
+  )

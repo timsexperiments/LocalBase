@@ -4,44 +4,9 @@
  * The exporter configuration: the saved endpoint, headers and sample percentage, overridden by the
  * OTEL_* environment. An invalid variable is an error.
  */
-import { Data, Result } from "effect"
+import { Data, Effect, Redacted, Result } from "effect"
+import { environment, readVariables } from "../conf/environment.ts"
 import { parseHeaders, sanitizedEndpoint, signalEndpoint, validateEndpoint } from "./otlpconfig.ts"
-
-/** The OTEL_* variables LocalBase reads; a service definition carries them. */
-export const OTEL_ENVIRONMENT_NAMES: ReadonlyArray<string> = [
-  "OTEL_EXPORTER_OTLP_ENDPOINT",
-  "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
-  "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT",
-  "OTEL_EXPORTER_OTLP_HEADERS",
-  "OTEL_EXPORTER_OTLP_TRACES_HEADERS",
-  "OTEL_EXPORTER_OTLP_LOGS_HEADERS",
-  "OTEL_EXPORTER_OTLP_PROTOCOL",
-  "OTEL_EXPORTER_OTLP_TRACES_PROTOCOL",
-  "OTEL_EXPORTER_OTLP_LOGS_PROTOCOL",
-  "OTEL_TRACES_SAMPLER",
-  "OTEL_TRACES_SAMPLER_ARG"
-]
-
-const SAMPLERS = [
-  "always_on",
-  "always_off",
-  "traceidratio",
-  "parentbased_always_on",
-  "parentbased_always_off",
-  "parentbased_traceidratio"
-]
-
-const ENDPOINTS = [
-  "OTEL_EXPORTER_OTLP_ENDPOINT",
-  "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
-  "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT"
-]
-const HEADERS = ["OTEL_EXPORTER_OTLP_HEADERS", "OTEL_EXPORTER_OTLP_TRACES_HEADERS", "OTEL_EXPORTER_OTLP_LOGS_HEADERS"]
-const PROTOCOLS = [
-  "OTEL_EXPORTER_OTLP_PROTOCOL",
-  "OTEL_EXPORTER_OTLP_TRACES_PROTOCOL",
-  "OTEL_EXPORTER_OTLP_LOGS_PROTOCOL"
-]
 
 /** The resolved exporter configuration; "" is an endpoint that isn't set. */
 export interface OtelConfig {
@@ -60,68 +25,62 @@ export interface OtelConfig {
 
 export class OtelConfigError extends Data.TaggedError("OtelConfigError")<{ readonly message: string }> {}
 
-/** Resolves the saved settings against the OTEL_* environment. */
+/** The OTEL_* variables; every invalid one is named in the failure. */
+export const readOtelEnvironment = readVariables({
+  endpoint: environment.otelEndpoint,
+  tracesEndpoint: environment.otelTracesEndpoint,
+  logsEndpoint: environment.otelLogsEndpoint,
+  headers: environment.otelHeaders,
+  tracesHeaders: environment.otelTracesHeaders,
+  logsHeaders: environment.otelLogsHeaders,
+  protocol: environment.otelProtocol,
+  tracesProtocol: environment.otelTracesProtocol,
+  logsProtocol: environment.otelLogsProtocol,
+  sampler: environment.otelTracesSampler,
+  samplerArg: environment.otelTracesSamplerArg
+}).pipe(Effect.mapError((e) => new OtelConfigError({ message: e.message })))
+
+export type OtelEnvironment = Effect.Success<typeof readOtelEnvironment>
+
+const headersOf = (raw: Redacted.Redacted<string> | undefined, saved = "") =>
+  Result.mapError(
+    parseHeaders(raw === undefined ? saved : Redacted.value(raw)),
+    (e) => new OtelConfigError({ message: e.message })
+  )
+
+/** Resolves the saved settings against the environment, which wins. */
 export const resolveOtel = (
   endpoint: string,
   headers: string,
   samplePercent: number,
-  getenv: (name: string) => string | undefined
-): Result.Result<OtelConfig, OtelConfigError> => {
-  const env = new Map<string, string>()
-  for (const name of OTEL_ENVIRONMENT_NAMES) {
-    const v = getenv(name)
-    if (v !== undefined && v !== "") env.set(name, v)
-  }
-  const fail = (message: string) => Result.fail(new OtelConfigError({ message }))
-  const issues: Array<string> = []
-  for (const name of ENDPOINTS) {
-    const v = env.get(name)
-    const problem = v === undefined ? "" : validateEndpoint(v)
-    if (problem !== "") issues.push(`${name}: ${problem}`)
-  }
-  for (const name of HEADERS) {
-    const parsed = parseHeaders(env.get(name) ?? "")
-    if (Result.isFailure(parsed)) issues.push(`${name}: ${parsed.failure.message}`)
-  }
-  for (const name of PROTOCOLS) {
-    const v = env.get(name)
-    if (v !== undefined && v !== "http/protobuf") issues.push(`${name}: must be http/protobuf`)
-  }
-  const sampler = env.get("OTEL_TRACES_SAMPLER")
-  if (sampler !== undefined && !SAMPLERS.includes(sampler)) {
-    issues.push(`OTEL_TRACES_SAMPLER: must be one of ${SAMPLERS.join(", ")}`)
-  }
-  let ratio = sampler === undefined ? samplePercent / 100 : 1
-  const arg = env.get("OTEL_TRACES_SAMPLER_ARG")
-  if (arg !== undefined) {
-    ratio = Number(arg)
-    if (!(ratio >= 0 && ratio <= 1)) issues.push("OTEL_TRACES_SAMPLER_ARG: must be a number from 0 to 1")
-    else if (!sampler?.endsWith("traceidratio")) {
-      issues.push("OTEL_TRACES_SAMPLER_ARG: is only valid with traceidratio or parentbased_traceidratio")
+  env: Partial<OtelEnvironment> = {}
+): Result.Result<OtelConfig, OtelConfigError> =>
+  Result.gen(function* () {
+    const fail = (message: string) => Result.fail(new OtelConfigError({ message }))
+    const { sampler = "", samplerArg } = env
+    if (samplerArg !== undefined && !sampler.endsWith("traceidratio")) {
+      return yield* fail(
+        `${environment.otelTracesSamplerArg.name}: is only valid with traceidratio or parentbased_traceidratio`
+      )
     }
-  }
-  if (issues.length > 0) return fail(issues.join("; "))
-  const invalid = endpoint === "" ? "" : validateEndpoint(endpoint)
-  if (invalid !== "") return fail(invalid)
-  const parsedHeaders = parseHeaders(env.get("OTEL_EXPORTER_OTLP_HEADERS") ?? headers)
-  if (Result.isFailure(parsedHeaders)) return fail(parsedHeaders.failure.message)
-  const base = env.get("OTEL_EXPORTER_OTLP_ENDPOINT") ?? endpoint
-  const signal = (variable: string, name: string) =>
-    env.get(variable) ?? (base === "" ? "" : signalEndpoint(base, name))
-  const tracesEndpoint = signal("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "traces")
-  const logsEndpoint = signal("OTEL_EXPORTER_OTLP_LOGS_ENDPOINT", "logs")
-  const signalHeaders = (name: string) => Result.getOrElse(parseHeaders(env.get(name) ?? ""), () => ({}))
-  const display = ENDPOINTS.map((name) => env.get(name)).find((v) => v !== undefined) ?? endpoint
-  return Result.succeed({
-    enabled: tracesEndpoint !== "" || logsEndpoint !== "",
-    tracesEndpoint,
-    logsEndpoint,
-    headers: parsedHeaders.success,
-    tracesHeaders: signalHeaders("OTEL_EXPORTER_OTLP_TRACES_HEADERS"),
-    logsHeaders: signalHeaders("OTEL_EXPORTER_OTLP_LOGS_HEADERS"),
-    sampleRatio: ratio,
-    sampler: sampler ?? "parentbased_traceidratio",
-    source: env.size > 0 ? "environment" : "persistent",
-    displayEndpoint: sanitizedEndpoint(display)
+    const invalid = endpoint === "" ? "" : validateEndpoint(endpoint)
+    if (invalid !== "") return yield* fail(invalid)
+    const base = env.endpoint || endpoint
+    const tracesEndpoint = env.tracesEndpoint || (base === "" ? "" : signalEndpoint(base, "traces"))
+    const logsEndpoint = env.logsEndpoint || (base === "" ? "" : signalEndpoint(base, "logs"))
+    return {
+      enabled: tracesEndpoint !== "" || logsEndpoint !== "",
+      tracesEndpoint,
+      logsEndpoint,
+      headers: yield* headersOf(env.headers, headers),
+      tracesHeaders: yield* headersOf(env.tracesHeaders),
+      logsHeaders: yield* headersOf(env.logsHeaders),
+      sampleRatio: samplerArg ?? (sampler === "" ? samplePercent / 100 : 1),
+      sampler: sampler || "parentbased_traceidratio",
+      source: Object.values(env).some((v) => v !== undefined && v !== "") ? "environment" : "persistent",
+      displayEndpoint: sanitizedEndpoint(env.endpoint || env.tracesEndpoint || env.logsEndpoint || endpoint)
+    }
   })
-}
+
+export const resolveOtelWithEnvironment = (endpoint: string, headers: string, samplePercent: number) =>
+  Effect.flatMap(readOtelEnvironment, (env) => Effect.fromResult(resolveOtel(endpoint, headers, samplePercent, env)))

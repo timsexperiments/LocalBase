@@ -385,7 +385,7 @@ export const startProcess = Effect.fn("runtime.startProcess")(function* (
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
   const minimum = yield* References.MinimumLogLevel
   const debug = LogLevel.isGreaterThanOrEqualTo("Debug", minimum)
-  const env = options.env === undefined ? ChildEnv.cleanRecord(process.env) : toRecord(ChildEnv.clean(options.env))
+  const env = options.env === undefined ? ChildEnv.cleanRecord() : toRecord(ChildEnv.clean(options.env))
   const scope = yield* Scope.make("sequential")
   const handle = yield* spawner
     .spawn(

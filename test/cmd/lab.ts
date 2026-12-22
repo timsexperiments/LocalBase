@@ -7,7 +7,6 @@
  */
 import { Effect } from "effect"
 import * as fs from "node:fs"
-import * as net from "node:net"
 import { join, resolve } from "node:path"
 import { PERMISSIONS } from "../../src/auth/auth.ts"
 import { loadWithFormer } from "../catalog/former.ts"
@@ -15,7 +14,7 @@ import { defaultConfig } from "../../src/conf/conf.ts"
 import * as root from "../../src/root/root.ts"
 import { saveConfig } from "../../src/store/config.ts"
 import * as Store from "../../src/store/store.ts"
-import { ensureFakeBackend } from "../fixture.ts"
+import { ensureFakeBackend, freePort } from "../fixture.ts"
 import { writeGGUF } from "../models/helpers.ts"
 import { run } from "./harness.ts"
 
@@ -44,35 +43,6 @@ const LAB_BACKEND_FOR: Record<string, string> = {
 
 const MAIN = resolve(import.meta.dir, "../../src/main.ts")
 const GIB = 2 ** 30
-
-/** Whether port is free on loopback now. */
-const portFree = (port: number): Promise<boolean> =>
-  new Promise((done) => {
-    const s = net.createServer()
-    s.once("error", () => done(false))
-    s.listen(port, "127.0.0.1", () => s.close(() => done(true)))
-  })
-
-/** A port the system says is free. */
-const freePort = (): Promise<number> =>
-  new Promise((done) => {
-    const s = net.createServer()
-    s.listen(0, "127.0.0.1", () => {
-      const port = (s.address() as net.AddressInfo).port // listening on TCP: an AddressInfo
-      s.close(() => done(port))
-    })
-  })
-
-/** testutil.FreeRun: n free ports in a row, or undefined. */
-export const freeRun = async (n: number): Promise<number | undefined> => {
-  for (let attempt = 0; attempt < 50; attempt++) {
-    const base = 30000 + Math.floor(Math.random() * 25000)
-    let all = true
-    for (let i = 0; i < n && all; i++) all = await portFree(base + i)
-    if (all) return base
-  }
-  return undefined
-}
 
 /** The fake backend under each runtime's executable name, in dir. */
 const linkFakes = (dir: string): string => {

@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { afterEach, describe, expect, test } from "bun:test"
+import { describe, expect, test } from "bun:test"
 import { Effect, Result } from "effect"
 import { join } from "node:path"
 import type { Principal } from "../../src/auth/auth.ts"
@@ -15,12 +15,6 @@ import { chooseFrom, withForecast } from "../../src/web/welcome.ts"
 import { makeUI, type WebUI } from "../../src/web/ui.ts"
 import { StepHost, catalog, controller, tempDir } from "../runtime/llmtest.ts"
 import { type APICall, answer, bodyJSON, get, installedRoot, llmView, plainUI, post, wrap } from "./harness.ts"
-
-const savedName = process.env.LOCALBASE_COMPUTER_NAME
-afterEach(() => {
-  if (savedName === undefined) delete process.env.LOCALBASE_COMPUTER_NAME
-  else process.env.LOCALBASE_COMPUTER_NAME = savedName
-})
 
 const row = (r: Partial<CatalogRow> & { ID: string }): CatalogRow => ({
   Name: r.ID,
@@ -113,7 +107,6 @@ describe("welcome over the API", () => {
   })
 
   test("reads the memory strip from the host", async () => {
-    process.env.LOCALBASE_COMPUTER_NAME = ""
     const cat = await catalog()
     let reply = `{"host":{"name":"Attic Mac","nameSource":"setting","memory":{"total":{"bytes":68719476736,"source":"system"},"available":{"bytes":32212254720,"source":"system"},"pressure":"healthy","other":{"bytes":21474836480,"source":"derived"},"localBase":{"bytes":15032385536,"source":"mixed","runtimes":[]}},"activity":{"busy":true,"runs":{"active":1}}}}`
     const p: Principal = { kind: "browser-session", id: "u", name: "", permissions: ["models:read"] }

@@ -37,9 +37,4 @@ export class Life {
   sleep(ms: number): Effect.Effect<void> {
     return Effect.raceFirst(Effect.sleep(ms), Deferred.await(this.ended))
   }
-
-  /** A life that never ends (context.Background). */
-  static background(): Life {
-    return new Life()
-  }
 }

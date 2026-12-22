@@ -17,13 +17,13 @@ import { HttpServerRequest, HttpServerResponse } from "effect/http"
 import { authenticated, can, type Principal } from "../../../auth/auth.ts"
 import { marshalPlan } from "../../../acquire/plan.ts"
 import { loadProfiles, publicProfile } from "../../../acquire/profiles.ts"
-import { hostCodec, installLabel, installOf } from "../../../backends/host.ts"
+import { hostCodec } from "../../../backends/host.ts"
 import { recommendationCodec, type Selection, selectionCodec } from "../../../backends/routing.ts"
 import {
   cancelImport,
   chooseBackend,
+  describeBackends,
   type ImportRequest,
-  resetBackendChoice,
   resolveImport,
   startImport
 } from "../../../library/imports.ts"
@@ -34,15 +34,12 @@ import { Refused, type Unavailable } from "../../../shared/refusal.ts"
 import * as ApiError from "../../httpx/errors.ts"
 import { managementFailureResponse, readManagement, onlyFields, strictDecode } from "../../httpx/management.ts"
 import type { Handler } from "./handler.ts"
-import { raw, Reply } from "./json.ts"
+import { raw, Reply, sorted } from "./json.ts"
 
 type Req = HttpServerRequest.HttpServerRequest
 type Response = HttpServerResponse.HttpServerResponse
 
 const strings = J.slice(J.string)
-
-/** A list, or null when it is empty. */
-const appended = (xs: ReadonlyArray<string>) => (xs.length === 0 ? null : raw(J.marshal(xs, strings)))
 
 /** The caller, or the 401 or 403 to answer with. */
 const adminPrincipal = (h: Handler, reply: Reply, permission: string) =>
@@ -70,24 +67,8 @@ export const backendsAPI = (h: Handler): Effect.Effect<Response, never, Req> =>
     if (!isPrincipal(p)) return p
     const l = libraryOr(h, reply)
     if (!isLibrary(l)) return l
-    const host = l.host()
-    const backends = l.registry.all().map((d) => ({
-      adapter: d.adapter,
-      automatic: d.automatic === undefined || d.automatic,
-      builtIn: d.builtIn,
-      engine: d.engine,
-      id: d.id,
-      install: installOf(host, d.id),
-      installLabel: installLabel(host, d.id),
-      name: d.name,
-      notes: d.notes,
-      tasks: raw(J.marshal(d.tasks, strings))
-    }))
-    return reply.noStore(200, {
-      backends,
-      host: raw(J.marshal(host, hostCodec)),
-      skipped: appended(l.registry.skipped())
-    })
+    const { backends, host, skipped } = describeBackends(l)
+    return reply.noStore(200, { backends: backends.map(sorted), host: raw(J.marshal(host, hostCodec)), skipped })
   })
 
 export const modelBackendAPI = (h: Handler): Effect.Effect<Response, never, Req> =>
@@ -132,9 +113,8 @@ export const modelBackendAPI = (h: Handler): Effect.Effect<Response, never, Req>
       return reply.error(ApiError.badRequest("Expected {action: set|reset, model, backendId (for set), variantId?}."))
     }
     const actor = yield* h.actor
-    const change =
-      action === "set" ? chooseBackend(l, model, backendId, variantId, actor) : resetBackendChoice(l, model, actor)
-    return answer(model, yield* Effect.result(change))
+    const choice = action === "set" ? { backendId, variantId } : undefined
+    return answer(model, yield* Effect.result(chooseBackend(l, model, choice, actor)))
   })
 
 const IMPORT_FIELDS = {

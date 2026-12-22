@@ -4,7 +4,7 @@
  * Imports running in the gateway: the download holds nothing a configuration change or another
  * import needs; only publishing takes the root's operation lease.
  */
-import { Cause, Data, Duration, Effect, Exit, Fiber } from "effect"
+import { Cause, Data, Duration, Effect, Exit, Fiber, Option } from "effect"
 import * as fs from "node:fs"
 import {
   CODE_CANCELLED,
@@ -49,6 +49,13 @@ export class ImportsBusyError extends Data.TaggedError("ImportsBusyError")<{}> {
 export class ImportRunningError extends Data.TaggedError("ImportRunningError")<{}> {
   override get message(): string {
     return "This model is already being imported."
+  }
+}
+
+/** An import took longer than the root allows. What it downloaded stays, to resume. */
+export class ImportTimedOutError extends Data.TaggedError("ImportTimedOutError")<{}> {
+  override get message(): string {
+    return "The import took too long and was stopped."
   }
 }
 
@@ -254,6 +261,38 @@ export class Jobs {
     return [...this.byId.keys()]
   }
 
+  /** Downloads, publishes and records an import; finished hears of it as soon as it is recorded. */
+  private import(
+    plan: Plan,
+    backend: string,
+    progress: (p: Progress) => void,
+    finished: (result: Imported, selection: Selection) => void
+  ) {
+    const self = this
+    return Effect.gen(function* () {
+      yield* self.prepareImport(plan)
+      const fetched = yield* fetchPlan(self.l.root.dir, plan, progress)
+      return yield* self.publishImport(fetched, plan, backend, finished)
+    })
+  }
+
+  /** Runs an import in the caller's fiber, within the root's deadline. */
+  importNow(plan: Plan, backend: string, progress: (p: Progress) => void) {
+    const self = this
+    return Effect.gen(function* () {
+      const deadline = yield* self.importLimits(plan)
+      // The deadline can pass while a finished import is on its way back.
+      let done: { result: Imported; selection: Selection } | undefined
+      const ran = yield* self
+        .import(plan, backend, progress, (result, selection) => {
+          done = { result, selection }
+        })
+        .pipe(Effect.timeoutOption(Duration.millis(deadline)))
+      const imported = Option.getOrElse(ran, () => done)
+      return imported === undefined ? yield* new ImportTimedOutError() : imported
+    })
+  }
+
   /**
    * StartImport runs an import in the background, in the services of the caller. It fails with
    * ImportRunningError when the model is being imported already, ImportsBusyError past the cap.
@@ -288,16 +327,17 @@ export class Jobs {
       self.trim()
       const ctx = yield* Effect.context<never>()
       let finished: { readonly model: Model; readonly selection: Selection } | undefined
-      const work = Effect.gen(function* () {
-        yield* self.prepareImport(plan)
-        const fetched = yield* fetchPlan(self.l.root.dir, plan, (p) => {
+      const work = self.import(
+        plan,
+        backend,
+        (p) => {
           // a note is said once, and stays on the page
           job.progress = p.note === "" ? { ...p, note: job.progress.note } : p
-        })
-        yield* self.publishImport(fetched, plan, backend, (res, selection) => {
+        },
+        (res, selection) => {
           finished = { model: res.model, selection }
-        })
-      })
+        }
+      )
       const workFiber = Effect.runForkWith(ctx)(work)
       job.work = workFiber
       let timedOut = false

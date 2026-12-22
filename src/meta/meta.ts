@@ -23,7 +23,7 @@ import {
 import { compare, fold } from "../collate/collate.ts"
 import { capabilitiesFor, type Mismatch, mismatchJson } from "../runtime/capabilities.ts"
 import { type Fit, fitFor, modelFit } from "../runtime/fit.ts"
-import type { Snapshot } from "../runtime/llm.ts"
+import type { Snapshot } from "../runtime/supervisor.ts"
 import { type Config, KINDS } from "../store/config.ts"
 import { READ_PEAKS, ReadError } from "../store/errors.ts"
 import type { Store } from "../store/handle.ts"

@@ -5,9 +5,10 @@
  * the private copies a read-only open reads when the root's own files can't be read as they are.
  */
 import { tmpdir } from "node:os"
+import { platformVariable } from "../conf/environment.ts"
 import { privatePath } from "../windows/access.ts"
 import { dlopen } from "bun:ffi"
-import { Config, Effect } from "effect"
+import { Effect } from "effect"
 import type { SqlClient } from "effect/sql"
 import { randomBytes } from "node:crypto"
 import * as fs from "node:fs"
@@ -251,22 +252,20 @@ export const STAGE_MAX_AGE_MS = 60 * 60 * 1000
 /** A file in a copy's folder, locked for as long as its process holds the copy. */
 export const STAGE_LOCK_NAME = ".owner"
 
-const env = (name: string): Effect.Effect<string> => Config.String(name).pipe(Effect.orElseSucceed(() => ""))
-
 /** The user's cache folder, or undefined where there is none. */
 const userCacheDir: Effect.Effect<string | undefined> = Effect.gen(function* () {
-  if (process.platform === "win32") return process.env.LOCALAPPDATA || undefined
+  if (process.platform === "win32") return (yield* platformVariable("LOCALAPPDATA")) || undefined
   if (process.platform === "darwin") {
-    const home = yield* env("HOME")
+    const home = yield* platformVariable("HOME")
     return home === "" ? undefined : join(home, "Library", "Caches")
   }
-  const xdg = yield* env("XDG_CACHE_HOME")
+  const xdg = yield* platformVariable("XDG_CACHE_HOME")
   if (xdg !== "") return isAbsolute(xdg) ? xdg : undefined
-  const home = yield* env("HOME")
+  const home = yield* platformVariable("HOME")
   return home === "" ? undefined : join(home, ".cache")
 })
 
-const tempDir: Effect.Effect<string> = Effect.map(env("TMPDIR"), (t) =>
+const tempDir: Effect.Effect<string> = Effect.map(platformVariable("TMPDIR"), (t) =>
   process.platform === "win32" ? tmpdir() : t === "" ? "/tmp" : t
 )
 

@@ -8,8 +8,8 @@ import { errorText } from "../../src/shared/errors.ts"
 import { app } from "../../src/cmd/app.ts"
 import type { Env } from "../../src/cmd/env.ts"
 import { readEnv } from "../../src/cmd/readenv.ts"
-import { gatewayDefaultModel, reportLogOutages } from "../../src/cmd/service.ts"
-import { writeThroughGateway } from "../../src/cmd/usage.ts"
+import { gatewayDefaultModel, writeThroughGateway } from "../../src/cmd/gateway.ts"
+import { reportLogOutages } from "../../src/cmd/service.ts"
 import { configuredRoot, run, runApp, sandbox, capture, serve, writeOwner } from "./harness.ts"
 
 const box = sandbox()
@@ -233,9 +233,8 @@ describe("instance writes", () => {
         )
       )
       expect(wrote).toBe(false)
-      expect(out["via"]).toBe("gateway")
-      expect(out["recording"]).toBe(false)
-      expect(out["object"]).toBeUndefined()
+      expect(out).toMatchObject({ via: "gateway", recording: false })
+      expect(out).not.toHaveProperty("object")
       expect(got).toEqual([`POST /_localbase/usage token=the-token type=application/json {"action":"pause"}`])
     } finally {
       stop()

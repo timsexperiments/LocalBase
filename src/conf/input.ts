@@ -24,7 +24,10 @@ export interface Input {
   readonly active?: Readonly<Record<string, string | undefined>> | undefined
   /** --default-llm-models */
   readonly defaultLlms?: ReadonlyArray<string> | undefined
-  readonly host?: string | undefined
+  /** --host and --port */
+  readonly gatewayHost?: string | undefined
+  readonly gatewayPort?: string | undefined
+  readonly llmHost?: string | undefined
   readonly sttHost?: string | undefined
   readonly ctxMode?: string | undefined
   readonly otelEndpoint?: string | undefined
@@ -32,7 +35,7 @@ export interface Input {
   readonly parallel?: string | undefined
   readonly hfToken?: string | undefined
   /** Integer options, parsed by the merge. */
-  readonly port?: string | undefined
+  readonly llmPort?: string | undefined
   readonly sttPort?: string | undefined
   readonly ctxSize?: string | undefined
   readonly otelSampleRatio?: string | undefined
@@ -159,7 +162,8 @@ export const mergeInput = (
       cfg.defaultLlms = [...ids]
     }
   }
-  cfg.host = input.host ?? overrides.host ?? cfg.host
+  cfg.gatewayHost = input.gatewayHost ?? overrides.gatewayHost ?? cfg.gatewayHost
+  cfg.llmHost = input.llmHost ?? overrides.llmHost ?? cfg.llmHost
   cfg.sttHost = input.sttHost ?? overrides.sttHost ?? cfg.sttHost
   cfg.ctxMode = input.ctxMode ?? overrides.ctxMode ?? cfg.ctxMode
   cfg.otelEndpoint = input.otelEndpoint ?? overrides.otelEndpoint ?? cfg.otelEndpoint
@@ -172,7 +176,22 @@ export const mergeInput = (
     readonly lo: number
     readonly hi: number
   }> = [
-    { flag: "port", given: input.port, toml: overrides.port, set: (n) => (cfg.port = n), lo: 1, hi: 65535 },
+    {
+      flag: "port",
+      given: input.gatewayPort,
+      toml: overrides.gatewayPort,
+      set: (n) => (cfg.gatewayPort = n),
+      lo: 1,
+      hi: 65535
+    },
+    {
+      flag: "llm-port",
+      given: input.llmPort,
+      toml: overrides.llmPort,
+      set: (n) => (cfg.llmPort = n),
+      lo: 1,
+      hi: 65535
+    },
     {
       flag: "stt-port",
       given: input.sttPort,

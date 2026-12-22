@@ -4,20 +4,19 @@
  * What a command runs on: the root, its store and its configuration. Opening a root without a
  * configuration initializes the defaults.
  */
-import { Context, Effect, Result, Scope } from "effect"
+import { Context, Effect, Scope, Result } from "effect"
 import type { ChildProcessSpawner } from "effect/process"
-import { mkdirSync } from "node:fs"
 import * as audit from "../audit/audit.ts"
 import type { Catalog } from "../catalog/catalog.ts"
 import { loadRoot } from "../catalog/feed.ts"
 import { inputf, type Writer } from "../cli/cli.ts"
+import { updateConfig, writeConfig } from "../conf/active.ts"
 import { check, defaultConfig, InvalidError, validateModels } from "../conf/conf.ts"
 import { GIB } from "../memory/estimate.ts"
-import { type HostProvider, LAB_HOST_ENV, type LabHostError, makeHostProvider } from "../memory/host.ts"
-import { resolveOtel } from "../obs/otelresolve.ts"
+import { type HostProvider, type LabHostError, makeHostProvider } from "../memory/host.ts"
+import { resolveOtelWithEnvironment } from "../obs/otelresolve.ts"
 import * as root from "../root/root.ts"
 import * as Store from "../store/store.ts"
-import { releaseBuild } from "../version/version.ts"
 
 /**
  * The memory provider that stands in for this computer's in a test, so what a test checks doesn't depend on what else the machine is running. main sets none.
@@ -27,16 +26,12 @@ export const TestHost: Context.Reference<HostProvider | undefined> = Context.Ref
   { defaultValue: () => undefined }
 )
 
-/** A lab host file is honoured in a development build only. A test's host never applies. */
-export const machineHost: Effect.Effect<HostProvider, LabHostError, ChildProcessSpawner.ChildProcessSpawner> =
-  Effect.suspend(() => makeHostProvider(releaseBuild() ? undefined : process.env[LAB_HOST_ENV]))
-
 /** This computer's memory, or the host a test provided. */
 export const hostFor: Effect.Effect<HostProvider, LabHostError, ChildProcessSpawner.ChildProcessSpawner> = Effect.gen(
   function* () {
     const h = yield* TestHost
     if (h !== undefined) return h
-    return yield* machineHost
+    return yield* makeHostProvider
   }
 )
 
@@ -68,10 +63,7 @@ export const scopedStore = <E, R>(
 ): Effect.Effect<Store.Store, E, R | Scope.Scope> => Effect.acquireRelease(open, (s) => Effect.ignore(s.close))
 
 /** Rejects invalid OTEL_* variables before a command does anything. */
-export const checkOtelEnvironment = Effect.suspend(() => {
-  const r = resolveOtel("", "", 100, (n) => process.env[n])
-  return Result.isFailure(r) ? Effect.fail(inputf(r.failure.message)) : Effect.void
-})
+export const checkOtelEnvironment = Effect.mapError(resolveOtelWithEnvironment("", "", 100), (e) => inputf(e.message))
 
 /** initializes the root, opens (and migrates) its store, and writes the defaults on a fresh one. */
 export const openEnv = Effect.fn("cmd.openEnv")(function* (globalRoot: string, stderr?: Writer) {
@@ -113,9 +105,7 @@ export const openEnv = Effect.fn("cmd.openEnv")(function* (globalRoot: string, s
 /** Validates and writes the config, creating the model directories. */
 export const save = (e: Env, cfg: Store.Config) => saveAs(e, cfg, false)
 
-/**
- * save; marking also records a pending restart when the listener or memory policy changed, and writes settings in the same transaction.
- */
+/** {@link save}, or with `marking` also recording a pending restart and writing `settings` with it. */
 export const saveAs = Effect.fn("cmd.saveAs")(function* (
   e: Env,
   cfg: Store.Config,
@@ -124,15 +114,12 @@ export const saveAs = Effect.fn("cmd.saveAs")(function* (
 ) {
   const invalid = check(cfg, e.catalog)
   if (invalid !== undefined) return yield* invalid
-  for (const k of Store.KINDS) {
-    yield* Effect.try({
-      try: () => mkdirSync(e.root.modelsDir(k), { recursive: true, mode: 0o700 }),
-      catch: (err) => err
-    })
-  }
-  const st = storeOf(e)
-  if (marking) yield* st.saveConfigMarking(cfg, ...settings)
-  else if (settings.length > 0) return yield* Effect.die(new Error("saveAs: settings are written only with marking"))
-  else yield* st.saveConfig(cfg)
+  yield* writeConfig(e.root, storeOf(e), cfg, marking, settings)
   e.config = cfg
 })
+
+/** Changes the saved configuration as it is once the root is leased. */
+export const changeConfig = <E>(e: Env, change: (saved: Store.Config) => Result.Result<void, E>) =>
+  updateConfig(e.root.dir, storeOf(e).sql, change, (saved) => {
+    e.config = saved
+  })

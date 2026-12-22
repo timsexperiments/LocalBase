@@ -8,11 +8,10 @@ import type { Observation, Runner } from "../service/manager.ts"
 import type { Metadata } from "../service/render.ts"
 import { hash } from "../root/canonical.ts"
 import { privatePath } from "./access.ts"
+import { powershell } from "./system32.ts"
 
 export const TASK_MANAGER = "windows-task"
 export const taskFile = (root: string) => join(root, "service", "windows-task.json")
-export const powershell = () =>
-  join(process.env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
 
 // Paths are data. Never interpolate them into PowerShell syntax or expose OTLP headers in task XML.
 export const taskCommand = (

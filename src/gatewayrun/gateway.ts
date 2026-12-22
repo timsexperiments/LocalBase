@@ -8,6 +8,7 @@ import { Browser } from "../auth/browser.ts"
 import { nameBindingIssuers } from "../auth/start.ts"
 import { clearMagicLinks } from "../auth/users.ts"
 import type { Catalog } from "../catalog/catalog.ts"
+import { environment, valueOf } from "../conf/environment.ts"
 import type * as GatewayConfig from "../conf/GatewayConfig.ts"
 import { storedPlacement } from "../library/placementChange.ts"
 import { Server } from "../gateway/server.ts"
@@ -121,7 +122,8 @@ export const makeGateway = Effect.fn("gateway.makeGateway")(function* (input: Ga
         ? Effect.succeed({ status: 503, headers: new Headers(), body: new Uint8Array() })
         : server.call(p, method, path, contentType, body),
     voices: () => voices.list(),
-    listenAddr: () => listenAddress
+    listenAddr: () => listenAddress,
+    computerName: yield* valueOf(environment.computerName)
   })
 
   const usage = yield* startUsage(store)

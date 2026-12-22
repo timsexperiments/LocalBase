@@ -16,7 +16,7 @@ import type { Target } from "../../src/runtime/target.ts"
 import type { ObservedPeak } from "../../src/store/records.ts"
 import type { Store } from "../../src/store/handle.ts"
 import { capture, checkRejected } from "./logs.ts"
-import { catalog, controller, run, sleep, StepHost } from "./llmtest.ts"
+import { catalog, controller, run, sleep, StepHost, tryAcquire, waitFor } from "./llmtest.ts"
 import {
   FakePeer,
   MISSING_IMAGE,
@@ -24,8 +24,7 @@ import {
   missingImageBoundary,
   newLoggedService,
   newMissingImageService,
-  SD_BACKEND,
-  tryAcquire
+  SD_BACKEND
 } from "./servicetest.ts"
 
 const host = (bytes: number) => {
@@ -314,14 +313,16 @@ test("a rejection after the stop rolls back", async () => {
   const logs = capture()
   const { s, cfg } = await newLoggedService(h, { hooks: { settleMs: 300, settleStepMs: 20 } }, logs.layer)
   ;(await run(s.acquire("a"))).release()
+  const installs: Array<boolean> = []
+  const gate = s.d.gate!
+  s.d.gate = (id, install) => (installs.push(install), gate(id, install))
   // Passes the preflight only with a's credit; the host never shows it.
   h.avail = 11 * GIB + GIB / 2
   expect(isAdmission(await tryAcquire(s, "b"))).toBe(true)
   expect(cfg.active["stt"]).toBe("a")
   h.avail = 30 * GIB // memory returns: the restored model reloads
-  for (const deadline = Date.now() + 5000; s.running() !== "a"; await sleep(20)) {
-    if (Date.now() > deadline) throw new Error(`restored model not reloaded (running ${s.running()})`)
-  }
+  await waitFor("the restored model", () => s.running() === "a")
+  expect(installs).not.toContain(false)
   const got = logs.events("runtime.memory-admission-rejected", "model.switch-rolled-back")
   expect(got.map((e) => e.ann["event"])).toEqual(["runtime.memory-admission-rejected", "model.switch-rolled-back"])
   checkRejected(got[0]!, "memory-pressure", { stage: "post-stop", from_model: "a", to_model: "b" })

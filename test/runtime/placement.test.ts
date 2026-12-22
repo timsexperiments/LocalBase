@@ -201,7 +201,14 @@ test("CPU plan on a small computer is too large", async () => {
 test("CPU only scaling reaches the plan", async () => {
   const m = await cpuLLM(cpuHost(15))
   m.d.memoryGB = 16
-  m.setConfig({ ...emptyConfig(), host: "127.0.0.1", port: 1, ctxSize: 131072, ctxMode: "auto", parallel: "auto" })
+  m.setConfig({
+    ...emptyConfig(),
+    llmHost: "127.0.0.1",
+    llmPort: 1,
+    ctxSize: 131072,
+    ctxMode: "auto",
+    parallel: "auto"
+  })
   const plan = await run(m.plan(MODEL_B))
   expect(plan.ctxSize).toBeLessThanOrEqual(16384)
   expect(plan.parallel.slots).toBe(1)

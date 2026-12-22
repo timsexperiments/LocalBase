@@ -9,23 +9,20 @@
 import { Effect, Fiber } from "effect"
 import type { Server } from "../gateway/server.ts"
 import type { Listening } from "../gateway/listener.ts"
+import { environment, valueOf } from "../conf/environment.ts"
 import type { Library } from "../library/library.ts"
 import type { LLM } from "../runtime/llm.ts"
 import { killAllBackends } from "../runtime/process.ts"
 import type { Service } from "../runtime/service.ts"
-import { releaseBuild } from "../version/version.ts"
 import type { Manager as VideoManager } from "../video/jobs.ts"
 
 export const STOP_DRAIN_FOR_MS = 9_000
 export const STOP_KILL_AT_MS = 12_000
 export const STOP_EXIT_AT_MS = 13_500
 
-/** The variable that makes a stop never return, in a development build. */
-export const LAB_STOP_STUCK_ENV = "LOCALBASE_LAB_STOP_STUCK"
-
 /** A stop that never returns when LOCALBASE_LAB_STOP_STUCK is set, to test the deadline. */
-export const labStopStuck: Effect.Effect<void> = Effect.suspend(() =>
-  !releaseBuild() && (process.env[LAB_STOP_STUCK_ENV] ?? "") !== "" ? Effect.never : Effect.void
+export const labStopStuck: Effect.Effect<void> = Effect.flatMap(valueOf(environment.labStopStuck), (set) =>
+  set === "" ? Effect.void : Effect.never
 )
 
 /**

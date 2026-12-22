@@ -12,14 +12,7 @@ import type { Registry } from "../backends/definition.ts"
 import { INCOMPATIBLE, LIKELY, SUPPORTED, UNKNOWN, messages } from "../backends/detect.ts"
 import { INSTALLABLE, INSTALLED, MISSING, type Host, installLabel } from "../backends/host.ts"
 import type { Recommendation, Selection } from "../backends/routing.ts"
-import {
-  cancelImport,
-  chooseBackend,
-  type ImportRequest,
-  resetBackendChoice,
-  resolveImport,
-  startImport
-} from "../library/imports.ts"
+import { cancelImport, chooseBackend, type ImportRequest, resolveImport, startImport } from "../library/imports.ts"
 import type { Job } from "../library/jobs.ts"
 import { type Entry, type Library, NotFoundError } from "../library/library.ts"
 import type { Inspection } from "../models/inspect.ts"
@@ -162,12 +155,12 @@ export const backendPanel = Effect.fn("web.backendPanel")(function* (u: UI, r: R
     const backend = r.formValue("backend")
     const actor = yield* actorOf(u, r)
     if (action === "reset") {
-      res = yield* Effect.result(resetBackendChoice(l, id, actor))
+      res = yield* Effect.result(chooseBackend(l, id, undefined, actor))
       msg = "Reset to automatic selection."
     } else if (backend === "") {
       res = Result.fail(new Error("choose a backend"))
     } else {
-      res = yield* Effect.result(chooseBackend(l, id, backend, "", actor))
+      res = yield* Effect.result(chooseBackend(l, id, { backendId: backend, variantId: "" }, actor))
       msg = "Saved for this device. Detection will not change it."
     }
     if (Result.isFailure(res)) {

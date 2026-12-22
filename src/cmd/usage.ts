@@ -4,18 +4,17 @@
 import { Effect, Result } from "effect"
 import { type Ctx, inputf, type Writer } from "../cli/cli.ts"
 import { errorText } from "../shared/errors.ts"
-import * as instance from "../instance/instance.ts"
+import { tableLines } from "../cli/table.ts"
 import { fixed1 } from "../obs/read.ts"
-import * as root from "../root/root.ts"
-import type { Owner } from "../root/lock.ts"
 import { printable } from "../termsafe/termsafe.ts"
 import * as usage from "../usage/usage.ts"
 import { type Cmd, structDeep, withEnv } from "./common.ts"
 import { type Env, storeOf } from "./env.ts"
 import { commandError } from "./errors.ts"
+import { writeThroughGateway } from "./gateway.ts"
 
 /** The one line that says what this is, here and on the page. */
-export const USAGE_NOTE = "Counts only, stored on this computer, never prompts or replies; turn off or clear any time"
+const USAGE_NOTE = "Counts only, stored on this computer, never prompts or replies; turn off or clear any time"
 
 export const usageCommand = (): Cmd => ({
   name: "usage",
@@ -92,30 +91,6 @@ function runUsage(c: Ctx, e: Env) {
   })
 }
 
-/** A string's width as text/tabwriter counts it: in runes. */
-const runes = (s: string): number => [...s].length
-
-/**
- * text/tabwriter with minwidth 0, padding 2 and spaces, for a table whose rows all have the same
- * cells: every cell but the last in a row is padded to its column's widest cell plus 2.
- */
-export const tabulate = (rows: ReadonlyArray<ReadonlyArray<string>>): string => {
-  const widths: Array<number> = []
-  for (const row of rows) {
-    row.slice(0, -1).forEach((cell, i) => {
-      widths[i] = Math.max(widths[i] ?? 0, runes(cell))
-    })
-  }
-  return rows
-    .map(
-      (row) =>
-        row
-          .map((cell, i) => (i < row.length - 1 ? cell + " ".repeat((widths[i] ?? 0) + 2 - runes(cell)) : cell))
-          .join("") + "\n"
-    )
-    .join("")
-}
-
 /** The report for a person; an Error when the table could not be written. */
 export const printUsage = (c: Ctx, r: usage.Report): Error | undefined => {
   if (r.totals.requests === 0) c.info`No requests in this period.`
@@ -150,7 +125,7 @@ export const printUsage = (c: Ctx, r: usage.Report): Error | undefined => {
       ])
     }
     try {
-      w.write(tabulate(rows))
+      w.write(tableLines(rows).join("\n") + "\n")
     } catch (err) {
       return commandError(`could not write the usage table: ${errorText(err)}`)
     }
@@ -165,7 +140,7 @@ export const printUsage = (c: Ctx, r: usage.Report): Error | undefined => {
  * A key's name and id, or an opaque id: there is no name for a browser identity, because none was
  * stored.
  */
-export const principalLabel = (p: usage.Principal): string => {
+const principalLabel = (p: usage.Principal): string => {
   if (p.name !== undefined && p.name !== "") return `${p.name} (${p.id})`
   // Ids are ASCII.
   if (p.id.length > 20) return p.id.slice(0, 20) + "…"
@@ -180,7 +155,7 @@ export const count = (n: number): string => {
   return (neg ? "-" : "") + s
 }
 
-/** fmt's %.0f: rounded half to even. */
+/** A whole number, halves rounded to even. */
 const fixed0 = (v: number): string => {
   const f = Math.floor(v)
   const d = v - f
@@ -247,77 +222,3 @@ const usageWrite = <E>(e: Env, body: Record<string, unknown>, direct: (r: usage.
       return out
     })
   )
-
-/**
- * Makes a change without going behind a running gateway's back: with one running, the
- * change goes through it, and otherwise this refuses. It writes the database only when no gateway has
- * the root.
- */
-export const writeThroughGateway = <E, R>(
-  e: Env,
-  route: string,
-  body: Record<string, unknown>,
-  direct: Effect.Effect<Record<string, unknown>, E, R>
-) =>
-  Effect.gen(function* () {
-    // A write goes only to a proven gateway.
-    const { client, state, detail } = yield* instance.dial(e.root)
-    if (state === "active" && client !== undefined) return yield* throughGateway(e.root.dir, client, route, body)
-    if (state === "missing" || state === "stale") {
-      const out = yield* direct
-      out["via"] = "database"
-      return out
-    }
-    return yield* Effect.fail(
-      commandError(
-        `Cannot tell whether a gateway is running on this root: ${detail === "" ? "its lock could not be read" : detail}. Nothing changed.`
-      )
-    )
-  })
-
-/**
- * For a change that needs the gateway stopped, since with none running it writes to the database
- * directly. Stopping the service also disables it, so this says how to get it back. A gateway started
- * with serve isn't the service, and `stop` refuses it, so this doesn't name that for one.
- */
-export const stopGatewayAdvice = (rootDir: string, owner: Owner | undefined): Effect.Effect<string> =>
-  Effect.map(root.defaultRootNote(rootDir), (note) => {
-    const start = " Nothing changed." + note
-    if (owner !== undefined && owner.serviceId === "") {
-      return (
-        start +
-        " Try again, or stop the gateway where it is running, with Ctrl-C or by ending that process. The service commands don't control it."
-      )
-    }
-    const q = root.shellQuote(rootDir)
-    return `${start} Try again, or stop the gateway first: local-base --root ${q} stop. That also disables the service, until you run: local-base --root ${q} start`
-  })
-
-const throughGateway = (rootDir: string, gw: instance.Client, route: string, body: Record<string, unknown>) =>
-  Effect.gen(function* () {
-    const stopIt = yield* stopGatewayAdvice(rootDir, gw.owner)
-    const a = yield* Effect.result(gw.post(route, body, { timeoutMs: 10_000 }))
-    if (a._tag === "Failure") {
-      return yield* Effect.fail(commandError("A gateway is running on this root, but it did not answer." + stopIt))
-    }
-    let out: unknown
-    let decoded = a.success.status === 200
-    if (decoded) {
-      try {
-        out = a.success.decode()
-      } catch {
-        decoded = false
-      }
-    }
-    if (!decoded || typeof out !== "object" || out === null || Array.isArray(out)) {
-      return yield* Effect.fail(
-        commandError(
-          `The gateway running on this root did not accept the change (HTTP ${a.success.status}). It may be an older build, or not reachable from this computer's loopback address.${stopIt}`
-        )
-      )
-    }
-    const m = { ...(out as Record<string, unknown>) } // a JSON object, checked above
-    delete m["object"]
-    m["via"] = "gateway"
-    return m
-  })

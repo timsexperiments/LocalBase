@@ -93,25 +93,18 @@ describe("chat", () => {
 
 describe("strip", () => {
   test("refreshes without a memory reading, logging no error", async () => {
-    const before = process.env.LOCALBASE_COMPUTER_NAME
-    process.env.LOCALBASE_COMPUTER_NAME = "Mac Studio"
     const logs: Array<string> = []
-    try {
-      const who = someone("models:read")
-      const u = plainUI({
-        signInEnabled: true,
-        principal: () => Effect.succeed(who.p),
-        call: () => Effect.succeed(answer(503, `{"error":{"message":"not now"}}`)),
-        log: (level) => logs.push(level)
-      })
-      const w = await get(u, "/app/strip")
-      expect(w.status).toBe(200)
-      for (const want of [`id="memory-strip"`, "Memory reading unavailable", "Mac Studio"])
-        expect(w.body).toContain(want)
-      expect(logs).not.toContain("error")
-    } finally {
-      if (before === undefined) delete process.env.LOCALBASE_COMPUTER_NAME
-      else process.env.LOCALBASE_COMPUTER_NAME = before
-    }
+    const who = someone("models:read")
+    const u = plainUI({
+      signInEnabled: true,
+      computerName: "Mac Studio",
+      principal: () => Effect.succeed(who.p),
+      call: () => Effect.succeed(answer(503, `{"error":{"message":"not now"}}`)),
+      log: (level) => logs.push(level)
+    })
+    const w = await get(u, "/app/strip")
+    expect(w.status).toBe(200)
+    for (const want of [`id="memory-strip"`, "Memory reading unavailable", "Mac Studio"]) expect(w.body).toContain(want)
+    expect(logs).not.toContain("error")
   })
 })

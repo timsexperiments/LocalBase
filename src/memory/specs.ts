@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** The hardware summary and NVIDIA GPUs. */
-import { nvidiaProgram } from "../windows/nvidia.ts"
+import { nvidiaProgram } from "../windows/system32.ts"
 import { cpus, totalmem } from "node:os"
 import { Effect } from "effect"
 import { readFileSync } from "node:fs"

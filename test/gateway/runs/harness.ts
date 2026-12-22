@@ -4,12 +4,12 @@
 import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { Effect, Exit, Logger, Queue, References, Scope, Stream, Tracer } from "effect"
+import { Effect, Exit, type Layer, Logger, Queue, References, Scope, Stream, Tracer } from "effect"
 import { HttpEffect, HttpServerRequest, HttpServerResponse } from "effect/http"
 import { pathOf } from "../../../src/gateway/browser/paths.ts"
-import { CurrentRunHooks } from "../../../src/gateway/httpx/hooks.ts"
 import * as Hooks from "../../../src/gateway/httpx/hooks.ts"
-import { type InnerHandler, make, type Manager, type Options } from "../../../src/gateway/runs/manager.ts"
+import type { InnerHandler } from "../../../src/gateway/runs/innerRequest.ts"
+import { make, type Manager, type Options } from "../../../src/gateway/runs/manager.ts"
 
 /** gatewaytest.ChatModel: the chat model of the test catalog. */
 export const CHAT_MODEL = "qwen3.5-9b-q4_k_m"
@@ -99,11 +99,10 @@ export const stubInner = (o: StubOptions = {}): InnerHandler =>
       }
       yield* Hooks.queue
       yield* Hooks.admit
-      const hooks = yield* CurrentRunHooks
       const last = messages[messages.length - 1]?.content
       const mode = typeof last === "string" ? last : ""
       if (mode === "fake:context") {
-        hooks?.finished?.("")
+        yield* Hooks.finish("")
         return jsonAnswer(
           400,
           `{"error":{"type":"invalid_request_error","code":"context_length_exceeded","message":"The request exceeds the context size."}}`
@@ -133,14 +132,14 @@ export const stubInner = (o: StubOptions = {}): InnerHandler =>
           yield* Queue.offer(queue, chunk({ role: "assistant" }, null))
           if (mode.startsWith("fake:streamerr ")) {
             yield* Queue.offer(queue, enc.encode(`data: ${mode.slice("fake:streamerr ".length)}\n\n`))
-            hooks?.finished?.("")
+            yield* Hooks.finish("")
             yield* Queue.end(queue)
             return
           }
           if (mode === "fake:emergency") {
             // A memory emergency stops the backend mid-stream: the relay ends and says so.
             for (const word of words("3")) yield* Queue.offer(queue, chunk({ content: word }, null))
-            hooks?.finished?.("memory_emergency")
+            yield* Hooks.finish("memory_emergency")
             yield* Queue.end(queue)
             return
           }
@@ -150,14 +149,14 @@ export const stubInner = (o: StubOptions = {}): InnerHandler =>
           }
           yield* Queue.offer(queue, chunk({}, "stop"))
           yield* Queue.offer(queue, enc.encode("data: [DONE]\n\n"))
-          hooks?.finished?.("finish_reason")
+          yield* Hooks.finish("finish_reason")
           yield* Queue.end(queue)
         }).pipe(
           Effect.onInterrupt(() =>
-            Effect.sync(() => {
-              hooks?.finished?.("request_aborted")
-              o.onCancel?.()
-            })
+            Effect.andThen(
+              Hooks.finish("request_aborted"),
+              Effect.sync(() => o.onCancel?.())
+            )
           )
         )
       )
@@ -187,6 +186,8 @@ export const stubOptions = (dir: string, stub: StubOptions = {}): Options => ({
 export interface Made {
   readonly mgr: Manager
   readonly logs: Array<LogLine>
+  /** What fills logs, for the requests the manager serves. */
+  readonly loggers: Layer.Layer<never>
   readonly close: () => Promise<void>
 }
 
@@ -197,9 +198,10 @@ export const newManager = (options: Options): Made => {
     const text = Array.isArray(message) ? message.map(String).join(" ") : String(message)
     logs.push({ message: text, level: logLevel, annotations: { ...fiber.getRef(References.CurrentLogAnnotations) } })
   })
+  const loggers = Logger.layer([logger])
   const scope = Scope.makeUnsafe()
-  const mgr = Effect.runSync(make(options).pipe(Scope.provide(scope), Effect.provide(Logger.layer([logger]))))
-  return { mgr, logs, close: () => Effect.runPromise(Scope.close(scope, Exit.void)) }
+  const mgr = Effect.runSync(make(options).pipe(Scope.provide(scope), Effect.provide(loggers)))
+  return { mgr, logs, loggers, close: () => Effect.runPromise(Scope.close(scope, Exit.void)) }
 }
 
 export interface Harness extends Made {
@@ -229,7 +231,7 @@ export const newRunHarness = (
     if (p === "/_localbase/runs") return yield* mgr.list
     if (p.startsWith("/_localbase/runs/")) return yield* mgr.route
     return HttpServerResponse.empty({ status: 404 })
-  })
+  }).pipe(Effect.provide(made.loggers))
   const handler = HttpEffect.toWebHandler(
     tracer === undefined ? app : Effect.provideService(app, Tracer.Tracer, tracer)
   )
@@ -384,4 +386,4 @@ export class RunClient {
 export const streamErr = (payload: string): string => "fake:streamerr " + payload.replaceAll('"', '\\"')
 
 /** flushed: once the checkpoints mgr was asked for are on disk (they are written on another thread). */
-export const flushed = (mgr: Manager): Promise<void> => Effect.runPromise(mgr.store.flush)
+export const flushed = (mgr: Manager): Promise<void> => Effect.runPromise(mgr.checkpoints.flush)

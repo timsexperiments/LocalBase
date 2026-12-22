@@ -266,8 +266,15 @@ export const previewRepository = (
 ): Effect.Effect<Preview, HubError | InvalidRepoError> =>
   c.modelInfo(repo).pipe(Effect.flatMap((info) => Effect.fromResult(previewFor(cat, info, systemGB))))
 
-/** ConflictError: a built-in or remote entry already owns the id. */
-export class ConflictError extends Data.TaggedError("ConflictError")<{ readonly message: string }> {}
+/** A built-in or remote entry already owns the id. */
+export class ConflictError extends Data.TaggedError("ConflictError")<{
+  readonly modelId: string
+  readonly owner: string
+}> {
+  override get message(): string {
+    return `${quoted(this.modelId)} is already a ${this.owner} catalog model. Choose another id.`
+  }
+}
 
 /** A pinned repository file written to the user catalog. */
 export interface Added {
@@ -277,37 +284,41 @@ export interface Added {
   readonly replaced: boolean
 }
 
-/**
- * AddFromHub pins one repository file as a user catalog entry, with the feed's marks when its
- * annotation matches the revision. It refuses ids a built-in or remote entry owns and replaces a
- * user entry with the same id.
- */
-export const addFromHub = Effect.fn("hub.addFromHub")(function* (
+/** What a repository file would add to the user catalog. */
+export interface Resolved {
+  readonly entry: Entry
+  /** entry.spec, with the feed's marks when its annotation is for this revision. */
+  readonly spec: JsonObject
+  /** The user catalog already has the id. */
+  readonly replaced: boolean
+}
+
+/** Pins one repository file as a user entry, refusing an id a built-in or remote entry owns. Nothing is written. */
+export const resolveHubEntry = Effect.fn("hub.resolveEntry")(function* (
   c: Client,
   cat: Catalog,
   repo: string,
   selector: string,
   modelId: string
 ) {
-  const conflict = (id: string) => {
+  const checkOwner = (id: string) => {
     const owner = catalogOwner(cat, id)
-    if (owner !== "" && owner !== "user") {
-      return Effect.fail(
-        new ConflictError({ message: `${quoted(id)} is already a ${owner} catalog model. Choose another id.` })
-      )
-    }
-    return Effect.succeed(owner === "user")
+    return owner === "" || owner === "user"
+      ? Effect.succeed(owner === "user")
+      : Effect.fail(new ConflictError({ modelId: id, owner }))
   }
-  if (modelId !== "") yield* conflict(modelId)
+  if (modelId !== "") yield* checkOwner(modelId)
   const info = yield* c.modelInfo(repo)
-  const e = yield* Effect.fromResult(generateEntry(cat, info, { repo, selector }, modelId))
-  const replaced = yield* conflict(e.modelId)
-  let spec = e.spec
-  const first = e.weights[0]
-  if (first !== undefined) {
-    const found = annotationForFile(cat, info.id, info.sha, first.path)
-    if (found !== undefined && found.match) spec = withFeedMarks(spec, found.annotation.unsupportedCapabilities)
-  }
-  const written = yield* writeUserEntry(c.root, spec)
-  return { entry: e, path: written.path, model: written.spec, replaced } satisfies Added
+  const entry = yield* Effect.fromResult(generateEntry(cat, info, { repo, selector }, modelId))
+  const replaced = yield* checkOwner(entry.modelId)
+  const first = entry.weights[0]
+  const found = first === undefined ? undefined : annotationForFile(cat, info.id, info.sha, first.path)
+  const spec = found?.match === true ? withFeedMarks(entry.spec, found.annotation.unsupportedCapabilities) : entry.spec
+  return { entry, spec, replaced } satisfies Resolved
+})
+
+/** Writes a resolved entry to the user catalog, replacing one with the same id. */
+export const addHubEntry = Effect.fn("hub.addEntry")(function* (rootDir: string, resolved: Resolved) {
+  const written = yield* writeUserEntry(rootDir, resolved.spec)
+  return { entry: resolved.entry, path: written.path, model: written.spec, replaced: resolved.replaced } satisfies Added
 })

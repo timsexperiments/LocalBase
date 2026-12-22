@@ -13,14 +13,16 @@ import { parseToml } from "./toml.ts"
 /** The configure settings a TOML file may carry; undefined is a key the file doesn't set. */
 export interface Overrides {
   root?: string | undefined
-  host?: string | undefined
+  gatewayHost?: string | undefined
+  llmHost?: string | undefined
   sttHost?: string | undefined
   ctxMode?: string | undefined
   otelEndpoint?: string | undefined
   otelHeaders?: string | undefined
   hfToken?: string | undefined
   parallel?: string | undefined
-  port?: number | undefined
+  gatewayPort?: number | undefined
+  llmPort?: number | undefined
   sttPort?: number | undefined
   ctxSize?: number | undefined
   otelSampleRatio?: number | undefined
@@ -71,7 +73,16 @@ export const parseOverrides = (text: string): Result.Result<Overrides, DocumentE
         o.root = str(k, v)
         break
       case "host":
-        o.host = str(k, v)
+      case "port": {
+        const name = k === "host" ? "Host" : "Port"
+        bad(k, `Ambiguous key: use gateway${name} for the gateway, or llm${name} for the chat runtime`)
+        break
+      }
+      case "gatewayHost":
+        o.gatewayHost = str(k, v)
+        break
+      case "llmHost":
+        o.llmHost = str(k, v)
         break
       case "sttHost":
         o.sttHost = str(k, v)
@@ -110,8 +121,11 @@ export const parseOverrides = (text: string): Result.Result<Overrides, DocumentE
           bad(k, `must be "auto" or 1-4`)
         }
         break
-      case "port":
-        o.port = num(k, v, 1, 65535)
+      case "gatewayPort":
+        o.gatewayPort = num(k, v, 1, 65535)
+        break
+      case "llmPort":
+        o.llmPort = num(k, v, 1, 65535)
         break
       case "sttPort":
         o.sttPort = num(k, v, 1, 65535)

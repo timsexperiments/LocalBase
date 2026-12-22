@@ -6,11 +6,11 @@ import * as fs from "node:fs"
 import { dirname, join, sep } from "node:path"
 import { defaultRootNote, home } from "../root/canonical.ts"
 import { ownerState } from "../root/lock.ts"
-import { open as openRoot, UnsafeRootError } from "../root/root.ts"
+import { open as openRoot, shellQuote, UnsafeRootError } from "../root/root.ts"
 import * as Store from "../store/store.ts"
 import { failure, messageOf, Refused, refuse } from "./errors.ts"
 import type { Options } from "./options.ts"
-import { ownedByMe, quote } from "./secrets.ts"
+import { ownedByMe } from "./secrets.ts"
 
 /**
  * REPLACEABLE is all a restore moves, here and on undo. It never changes, so a journal can't name anything
@@ -115,8 +115,8 @@ export const checkTarget = (target: string, replace: boolean) =>
           pid,
           target,
           note,
-          quote(target),
-          quote(target)
+          shellQuote(target),
+          shellQuote(target)
         )
       }
       case "missing":

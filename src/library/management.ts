@@ -5,7 +5,7 @@
  * install runs at a time in the background, and its progress is kept under the root. "active" means the
  * persisted default, not a resident runtime.
  */
-import { Cause, Context, Deferred, Duration, Effect, Exit, Fiber, Result } from "effect"
+import { Cause, Deferred, Duration, Effect, Exit, Fiber, Queue, Result } from "effect"
 import * as fs from "node:fs"
 import { dirname, join } from "node:path"
 import type { Catalog } from "../catalog/catalog.ts"
@@ -18,7 +18,7 @@ import { withOperation } from "../lease/lease.ts"
 import type { Root } from "../root/root.ts"
 import type { LLM } from "../runtime/llm.ts"
 import type { Service } from "../runtime/service.ts"
-import { readOwnedRegular, warnRefusedWrite, writePrivateAtomic } from "../safefile/safefile.ts"
+import { readOwnedRegular, writePrivateAtomic } from "../safefile/safefile.ts"
 import type { Actor, ChangeLog } from "../shared/changeLog.ts"
 import { isObject } from "../shared/guards.ts"
 import { compareBytes } from "../shared/order.ts"
@@ -138,15 +138,10 @@ class Progress {
     this.saved = Date.now()
     const path = this.path
     const text = this.text()
-    return Effect.gen(function* () {
-      try {
-        fs.mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
-      } catch {
-        return
-      }
-      const r = yield* Effect.result(writePrivateAtomic(path, text))
-      if (Result.isFailure(r)) yield* warnRefusedWrite(r.failure)
-    })
+    return Effect.try(() => fs.mkdirSync(dirname(path), { recursive: true, mode: 0o700 })).pipe(
+      Effect.andThen(writePrivateAtomic(path, text)),
+      Effect.ignore
+    )
   }
 }
 
@@ -171,8 +166,7 @@ const savedOperation = (v: unknown): Operation | undefined => {
 export class ModelManagement {
   private constructor(
     readonly opts: ManagementOptions,
-    private readonly progress: Progress,
-    private readonly context: Context.Context<never>
+    private readonly progress: Progress
   ) {}
 
   /**
@@ -209,7 +203,7 @@ export class ModelManagement {
           yield* m.persist(true)
         }
       }
-      return new ModelManagement(o, m, yield* Effect.context<never>())
+      return new ModelManagement(o, m)
     })
   }
 
@@ -604,11 +598,15 @@ export class ModelManagement {
     })
   }
 
-  /** Runs effect in the background, in the handler's context, counted until it ends. */
-  private background(effect: Effect.Effect<unknown>): void {
-    const fiber = Effect.runForkWith(this.context)(effect)
-    this.progress.inFlight.add(fiber)
-    fiber.addObserver(() => this.progress.inFlight.delete(fiber))
+  /** Runs effect in the background, in the trace of the request that asked for it, counted until it ends. */
+  private background(effect: Effect.Effect<void>): Effect.Effect<void> {
+    const { inFlight } = this.progress
+    const counted = Effect.withFiber((fiber) => {
+      inFlight.add(fiber)
+      fiber.addObserver(() => inFlight.delete(fiber))
+      return effect
+    })
+    return Effect.asVoid(Effect.forkDetach(counted, { startImmediately: true }))
   }
 
   /** What must hold before a download starts, read under the root lease. */
@@ -644,6 +642,12 @@ export class ModelManagement {
     return Effect.gen(function* () {
       const allowPrivate = yield* self.opts.store.privateImportsAllowed()
       const progress = new Map<string, number>()
+      const changed = yield* Queue.sliding<void>(1)
+      yield* Queue.take(changed).pipe(
+        Effect.andThen(Effect.suspend(() => self.progress.persist(false))),
+        Effect.forever,
+        Effect.forkScoped
+      )
       yield* (self.opts.installModel ?? Install.model)(spec, dir, {
         hfToken: cfg.hfToken,
         allowPrivate,
@@ -656,10 +660,10 @@ export class ModelManagement {
           let sum = 0
           for (const v of progress.values()) sum += v
           self.progress.operations.set(spec.modelId, { ...running, detail: ev.kind, downloadedBytes: sum })
-          Effect.runForkWith(self.context)(self.progress.persist(false))
+          Queue.offerUnsafe(changed, undefined)
         }
       })
-    })
+    }).pipe(Effect.scoped)
   }
 
   /** How an accepted install ended, as its operation reports it. */
@@ -704,7 +708,7 @@ export class ModelManagement {
         done,
         cancel: () => {
           cancelled = true
-          if (work !== undefined) Effect.runFork(Fiber.interrupt(work))
+          work?.interruptUnsafe()
         }
       }
       m.installing = spec.modelId
@@ -754,7 +758,7 @@ export class ModelManagement {
           yield* Deferred.fail(admitted, asFailure(failure !== undefined ? failure.error : "install refused"))
         }
       })
-      self.background(
+      yield* self.background(
         job.pipe(
           Effect.ensuring(
             Effect.andThen(
