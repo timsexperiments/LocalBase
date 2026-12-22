@@ -17,7 +17,8 @@ import {
 } from "ai"
 import OpenAI from "openai"
 import { z } from "zod"
-import { start, CHAT_SMALL, EMBEDDING, STT, TTS, IMAGE, DECISION, EDIT, wav } from "./lab.ts"
+import { start, CHAT_SMALL, EMBEDDING, STT, TTS, IMAGE, DECISION, EDIT } from "./lab.ts"
+import { wav } from "../fixture.ts"
 import { clients } from "../../src/connect/Connect.ts"
 import { sandbox } from "./harness.ts"
 

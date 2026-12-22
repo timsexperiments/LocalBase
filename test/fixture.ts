@@ -7,53 +7,19 @@
  */
 import { Database } from "bun:sqlite"
 import { createHash, randomBytes } from "node:crypto"
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  realpathSync,
-  renameSync,
-  rmSync,
-  truncateSync,
-  writeFileSync
-} from "node:fs"
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, truncateSync, writeFileSync } from "node:fs"
 import { createServer } from "node:net"
-import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { Effect } from "effect"
 import { init } from "../src/root/root.ts"
 import { createDatabase } from "../src/store/schema.ts"
+import { removeDir, tempDir } from "./tempDirs.ts"
 
 export const REPO = resolve(import.meta.dir, "..")
 const BIN_DIR = join(REPO, ".scratch/bin")
 export const FAKE_BACKEND = join(BIN_DIR, "fakebackend")
 
-/** A new canonical directory under the system's temporary one. */
-export const tempDir = (prefix = "lb-test-") => realpathSync(mkdtempSync(join(tmpdir(), prefix)))
-
-export const removeDir = (dir: string) => rmSync(dir, { recursive: true, force: true })
-
-const portFree = (port: number): Promise<boolean> =>
-  new Promise((done) => {
-    const server = createServer()
-    server.once("error", () => done(false))
-    server.listen(port, "127.0.0.1", () => server.close(() => done(true)))
-  })
-
-/**
- * The first of count free loopback ports in a row. They lie below the ranges Linux and macOS use for outgoing
- * connections, so nothing takes one before the test listens on it, and off LocalBase's own defaults.
- */
-export const freePort = async (count = 1): Promise<number> => {
-  for (let attempt = 0; attempt < 200; attempt++) {
-    const first = 11_000 + Math.floor(Math.random() * (7_000 - count))
-    const free = await Promise.all(Array.from({ length: count }, (_, i) => portFree(first + i)))
-    if (free.every(Boolean)) return first
-  }
-  throw new Error(`no ${count} free ports in a row`)
-}
+export { removeDir, tempDir }
 
 /**
  * What a test file has to undo: `afterEach(cleanup.run)` or `afterAll(cleanup.run)`. The last added
@@ -242,9 +208,49 @@ export const makeRoot = (options: RootOptions = {}) => {
   return { root, cleanup: () => removeDir(root) }
 }
 
+/** Whether port is free on loopback now. */
+export const portFree = (port: number): Promise<boolean> =>
+  new Promise((done) => {
+    const s = createServer()
+    s.once("error", () => done(false))
+    s.listen(port, "127.0.0.1", () => s.close(() => done(true)))
+  })
+
+/**
+ * The first of count free loopback ports in a row. They lie below the ranges Linux and macOS use for outgoing
+ * connections, so nothing takes one before the test listens on it, and off LocalBase's own defaults.
+ */
+export const freePort = async (count = 1): Promise<number> => {
+  for (let attempt = 0; attempt < 200; attempt++) {
+    const first = 11_000 + Math.floor(Math.random() * (7_000 - count))
+    const free = await Promise.all(Array.from({ length: count }, (_, i) => portFree(first + i)))
+    if (free.every(Boolean)) return first
+  }
+  throw new Error(`no ${count} free ports in a row`)
+}
+
 let nextPort = 23000 + Math.floor(Math.random() * 2000) * 2
 /** Two free-ish ports: gateway and llama-server. */
 export const ports = () => {
   nextPort += 2
   return { gateway: nextPort, llm: nextPort + 1 }
+}
+
+/** A mono 16-bit WAV of n samples: silence, unless sample gives each one. */
+export const wav = (samples: number, rate = 16_000, sample?: (i: number) => number): Uint8Array => {
+  const header = Buffer.alloc(44)
+  header.write("RIFF", 0)
+  header.writeUInt32LE(36 + samples * 2, 4)
+  header.write("WAVEfmt ", 8)
+  header.writeUInt32LE(16, 16)
+  header.writeUInt16LE(1, 20)
+  header.writeUInt16LE(1, 22)
+  header.writeUInt32LE(rate, 24)
+  header.writeUInt32LE(rate * 2, 28)
+  header.writeUInt16LE(2, 32)
+  header.writeUInt16LE(16, 34)
+  header.write("data", 36)
+  header.writeUInt32LE(samples * 2, 40)
+  const data = Int16Array.from({ length: samples }, (_, i) => sample?.(i) ?? 0)
+  return Buffer.concat([header, new Uint8Array(data.buffer)])
 }
