@@ -77,6 +77,38 @@ test("a proven gateway answers the reads and makes the changes, with the instanc
   expect(await recording(cli)).toBe(true)
 })
 
+test("a running gateway is told when a command changes the models or settings it holds", async () => {
+  const cli = await box.root()
+  await tinyChat(cli.dir, "tiny")
+  const document = box.write("settings.toml", (await cli.json("config show")).document)
+  let status = 200
+  const told: Array<string> = []
+  box.gateway(cli, {
+    "/_localbase/model-management": async (req) => {
+      told.push(`${credentials(req)} ${await req.text()}`)
+      return Response.json({}, { status })
+    }
+  })
+  const REFRESH = `the-token {"action":"refresh"}`
+  const WARNING = "The running gateway did not take up this change"
+  const changes = [
+    "models install tiny",
+    "configure --llm-models tiny --no-create-key",
+    `config apply --restart never --file ${document}`,
+    `models placement ${MODEL} --context-size 16384`,
+    "models remove-entry tiny",
+    "models feed use off"
+  ]
+  for (const command of changes) {
+    expect([command, await cli.ok(command)]).toEqual([command, expect.not.stringContaining(WARNING)])
+    expect([command, told.splice(0)]).toEqual([command, [REFRESH]])
+  }
+  status = 503
+  expect(await cli.ok("models feed use default")).toContain(WARNING)
+  for (const command of ["models list", "config show"]) await cli.ok(command)
+  expect(told).toEqual([REFRESH])
+})
+
 test("a refusal the gateway explains is said in its words", async () => {
   const cli = await box.root()
   const refusal = { error: { message: "Nothing is installing that model." } }

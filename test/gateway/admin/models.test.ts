@@ -12,6 +12,7 @@ import { acquireOperation } from "../../../src/lease/lease.ts"
 import type { Request } from "../../../src/placement/placement.ts"
 import type { LLMPlan } from "../../../src/runtime/plan.ts"
 import { cloneConfig, type Config, emptyConfig } from "../../../src/store/config.ts"
+import { tinyChat } from "../../cmd/models.ts"
 import { addImport, newTestLibrary } from "../../library/helpers.ts"
 import { installSparse } from "../../runtime/llmtest.ts"
 import { CHAT_MODEL, DECISION_MODEL, EMBEDDING_MODEL, type Gateway, newGateway, waitFor } from "../gatewaytest.ts"
@@ -77,6 +78,24 @@ describe("management", () => {
       [act("disable"), "409 conflict", "This is the only LLM installed"]
     )
     expect([CHAT_MODEL, OTHER].map((id) => fs.existsSync(file(g, id)))).toEqual([false, true])
+  })
+
+  test("takes up what the command line changed under the root", async () => {
+    const g = await withInstalled(OTHER)
+    await manage(g, [act("activate"), "200"])
+    await tinyChat(g.root.dir, "added")
+    const chosen = await savedConfig(g)
+    chosen.selected["llm"] = ["added"]
+    chosen.active["llm"] = "added"
+    await Effect.runPromise(g.store.saveConfig(chosen))
+    expect(await entry(g, "added")).toBeUndefined()
+    const refresh = (headers: Record<string, string>) =>
+      g.send("POST", MANAGEMENT, { headers, body: { action: "refresh" } })
+    expect((await refresh({})).status).toBe(401)
+    expect(outcome(await refresh(await g.instanceToken()))).toBe("200")
+    expect(await entry(g, "added")).toMatchObject({ installed: true, enabled: true, active: true })
+    expect(await entry(g)).toMatchObject({ enabled: false, active: false })
+    await manage(g, [{ action: "refresh", modelId: OTHER }, "400 validation_failed"])
   })
 
   test("removes nothing through a link", async () => {

@@ -1724,9 +1724,9 @@
       },
       "post": {
         "operationId": "changeModelManagement",
-        "summary": "Install, uninstall, enable, disable or activate a model, or cancel its install",
+        "summary": "Install, uninstall, enable, disable or activate a model, cancel its install, or take up saved changes",
         "tags": ["Model management"],
-        "description": "One install runs at a time, in the background. `GET` reports its progress. `models:manage`, or the instance token, cancel only: this machine's CLI can use the token from the root's lock file, on a request from loopback, for `action: cancel` and nothing else.",
+        "description": "One install runs at a time, in the background. `GET` reports its progress. `models:manage`, or the instance token, cancel and refresh only: this machine's CLI can use the token from the root's lock file, on a request from loopback, for `action: cancel` and `action: refresh` and nothing else. `refresh` has the gateway read the catalog and settings saved under its root again, which the CLI asks for after it changes them.",
         "x-localbase-permission": "models:manage",
         "x-localbase-stability": "unstable",
         "requestBody": {
@@ -1736,10 +1736,10 @@
               "schema": {
                 "type": "object",
                 "properties": {
-                  "modelId": {"type": "string", "minLength": 1, "maxLength": 200},
-                  "action": {"type": "string", "enum": ["install", "uninstall", "enable", "disable", "activate", "cancel"]}
+                  "modelId": {"type": "string", "minLength": 1, "maxLength": 200, "description": "Required for every action but `refresh`, which takes none."},
+                  "action": {"type": "string", "enum": ["install", "uninstall", "enable", "disable", "activate", "cancel", "refresh"]}
                 },
-                "required": ["modelId", "action"],
+                "required": ["action"],
                 "additionalProperties": false
               }
             }

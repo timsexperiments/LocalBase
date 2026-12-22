@@ -17,7 +17,7 @@ import { responseCookies } from "../../src/auth/web.ts"
 import { Service, serviceDeps } from "../../src/runtime/service.ts"
 import { make as makeVoices } from "../../src/voices/voices.ts"
 import { makeUI } from "../../src/web/ui.ts"
-import type { Catalog } from "../../src/catalog/catalog.ts"
+import { Catalog } from "../../src/catalog/catalog.ts"
 import { storedPlacement } from "../../src/library/placementChange.ts"
 import { type Listening, listen } from "../../src/gateway/listener.ts"
 import type { ConnLimits } from "../../src/netlimit/netlimit.ts"
@@ -237,7 +237,7 @@ export const newGateway = async (o: Options = {}): Promise<Gateway> => {
   const dir = tempDir("lb-gateway-")
   const root = await Effect.runPromise(R.init(dir))
   const store = await Effect.runPromise(Store.open(root.db))
-  const cat = await catalog()
+  const cat = new Catalog(await catalog())
   const fake = o.fake === true
   const fakeModels = [CHAT_MODEL, EMBEDDING_MODEL, DECISION_MODEL]
   if (fake) {

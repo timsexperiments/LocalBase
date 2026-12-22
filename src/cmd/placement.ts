@@ -22,7 +22,7 @@ import { LLM, llmDeps } from "../runtime/llm.ts"
 import { cloneConfig, type Config } from "../store/config.ts"
 import { type Cmd, withEnv } from "./common.ts"
 import { changeConfig, type Env, memoryGB, storeOf } from "./env.ts"
-import { askGateway } from "./gateway.ts"
+import { askGateway, refreshGateway } from "./gateway.ts"
 import { openLibrary } from "./imports.ts"
 import { isObject } from "../shared/guards.ts"
 
@@ -219,6 +219,7 @@ const changePlacement = (c: Ctx, e: Env, llm: LLM, id: string, placement: Placem
     if (contextSize !== undefined) yield* changeConfig(e, (saved) => Result.succeed(setContext(saved)))
     if (placing) yield* storeOf(e).setPlacement(id, placement.deviceId, { mode, gpuLayers, cpuMoeLayers })
     yield* e.audit.change("placement", "set", "model", id)
+    if (contextSize !== undefined) yield* refreshGateway(c, e.root)
   })
 
 const runModelsPlacement = (c: Ctx, e: Env) =>

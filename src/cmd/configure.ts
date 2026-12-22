@@ -20,6 +20,7 @@ import * as root from "../root/root.ts"
 import { isNotExist } from "../safefile/safefile.ts"
 import * as Store from "../store/store.ts"
 import { type Cmd, inputError, KIND_LABEL, KINDS, withEnv } from "./common.ts"
+import { refreshGateway } from "./gateway.ts"
 import { intOpt } from "./options.ts"
 import { type Env, memoryGB, saveAs, storeOf } from "./env.ts"
 import { commandError, onFile } from "./errors.ts"
@@ -199,6 +200,7 @@ const configure = (c: Ctx, e: Env, overrides: Overrides | undefined, existingRoo
       const ids = cfg.selected[k] ?? []
       if (ids.length > 0) c.info`Selected ${KIND_LABEL[k] ?? k} models: ${ids.join(", ")}`
     }
+    yield* refreshGateway(c, e.root)
     const telemetry = yield* resolveOtelWithEnvironment(cfg.otelEndpoint, cfg.otelHeaders, cfg.otelSampleRatio)
     const createdKey = yield* createInitialKey(c, e)
     return { configuration: publicConfig(cfg, telemetry), ...(createdKey === undefined ? {} : { createdKey }) }

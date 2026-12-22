@@ -21,7 +21,7 @@ import { failedRead } from "./busy.ts"
 import { type Cmd, KINDS, structDeep, withEnv } from "./common.ts"
 import { changeConfig, type Env, memoryGB, storeOf } from "./env.ts"
 import { feedCommand } from "./feed.ts"
-import { cancelGatewayInstall } from "./gateway.ts"
+import { cancelGatewayInstall, refreshGateway } from "./gateway.ts"
 import { modelsAdd, modelsRemoveEntry, modelsSearch } from "./hubcmd.ts"
 import {
   modelsAddDefinitionCommand,
@@ -376,6 +376,7 @@ const modelsInstall = (): Cmd => ({
           installed.push({ modelId: id, path: done.success })
         }
         yield* activateInstalled(c, e, ids)
+        yield* refreshGateway(c, e.root)
         c.info`\nAll selected models installed successfully.`
         return { installed }
       }
@@ -386,6 +387,7 @@ const modelsInstall = (): Cmd => ({
       yield* e.audit.change("models", "install", "model", id)
       c.info`Installed: ${path}`
       yield* activateInstalled(c, e, [id])
+      yield* refreshGateway(c, e.root)
       return { installed: [{ modelId: id, path }] }
     })
   )

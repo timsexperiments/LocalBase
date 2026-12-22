@@ -23,6 +23,7 @@ import * as root from "../root/root.ts"
 import * as Store from "../store/store.ts"
 import { quoted, printable } from "../termsafe/termsafe.ts"
 import { type Cmd, withEnv } from "./common.ts"
+import { refreshGateway } from "./gateway.ts"
 import { intOpt } from "./options.ts"
 import { installModel } from "./provision.ts"
 
@@ -257,6 +258,7 @@ const addEntry = (c: Ctx, e: Env, resolved: Resolved) =>
     } else {
       c.info`Install it with: local-base models install ${model.modelId}`
     }
+    yield* refreshGateway(c, e.root)
     const result = entryResult(entry, model, path, replaced, installed)
     e.audit.withResult(result)
     return result
@@ -322,6 +324,7 @@ const modelsRemoveEntry = (): Cmd => ({
       else {
         c.info`Downloaded model files were left in place in the models directory; delete them by hand to free the space.`
       }
+      yield* refreshGateway(c, e.root)
       return { modelId: id, ...removed }
     })
   )

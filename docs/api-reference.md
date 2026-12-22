@@ -841,9 +841,9 @@ Install state of each catalog model.
 
 ### `POST /_localbase/model-management`
 
-Install, uninstall, enable, disable or activate a model, or cancel its install.
+Install, uninstall, enable, disable or activate a model, cancel its install, or take up saved changes.
 
-One install runs at a time, in the background. `GET` reports its progress. `models:manage`, or the instance token, cancel only: this machine's CLI can use the token from the root's lock file, on a request from loopback, for `action: cancel` and nothing else.
+One install runs at a time, in the background. `GET` reports its progress. `models:manage`, or the instance token, cancel and refresh only: this machine's CLI can use the token from the root's lock file, on a request from loopback, for `action: cancel` and `action: refresh` and nothing else. `refresh` has the gateway read the catalog and settings saved under its root again, which the CLI asks for after it changes them.
 
 **Needs:** `models:manage`.
 
@@ -851,8 +851,8 @@ One install runs at a time, in the background. `GET` reports its progress. `mode
 
 | Field | Type | Required | About |
 |---|---|---|---|
-| `action` | `install`, `uninstall`, `enable`, `disable`, `activate`, `cancel` | yes |  |
-| `modelId` | string | yes |  |
+| `action` | `install`, `uninstall`, `enable`, `disable`, `activate`, `cancel`, `refresh` | yes |  |
+| `modelId` | string |  | Required for every action but `refresh`, which takes none. |
 
 **Responses:**
 

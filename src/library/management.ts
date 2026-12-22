@@ -9,6 +9,7 @@ import { Cause, Deferred, Duration, Effect, Exit, Fiber, Queue, Result } from "e
 import * as fs from "node:fs"
 import { dirname, join } from "node:path"
 import type { Catalog } from "../catalog/catalog.ts"
+import { loadRoot } from "../catalog/feed.ts"
 import type { Spec } from "../catalog/spec.ts"
 import { updateConfig } from "../conf/active.ts"
 import { activateFirstInstall, canBeDefaultLlm, ineligible } from "../conf/conf.ts"
@@ -64,6 +65,14 @@ export interface Operation {
   /** Why a failed install failed (an install reason); detail stays the sentence it was. */
   readonly error?: { readonly reason: string } | undefined
 }
+
+const completed = (action: string): Operation => ({
+  action,
+  state: "complete",
+  detail: "Complete",
+  downloadedBytes: undefined,
+  totalBytes: undefined
+})
 
 export const operationJson = (op: Operation) => ({
   action: op.action,
@@ -364,6 +373,18 @@ export class ModelManagement {
     )
   }
 
+  /** Takes up the catalog and configuration another process saved under this root. */
+  readonly refresh = Effect.fn("library.refresh")(
+    { self: this },
+    function* () {
+      const catalog = yield* loadRoot(this.opts.root.dir).pipe(Effect.mapError(asFailure))
+      this.opts.catalog.replace(catalog)
+      yield* this.updateConfig(() => Result.succeed(undefined))
+      return completed("refresh")
+    },
+    Effect.uninterruptible
+  )
+
   /** A freshly installed chat model becomes the default when the current one can't run. */
   activateFirstInstall(spec: Spec): Effect.Effect<void, ManagementFailure> {
     return this.updateConfig((c) => {
@@ -465,13 +486,7 @@ export class ModelManagement {
       const spec = found.success
       if (action === "uninstall") yield* self.removeFiles(spec)
       else yield* self.updateConfig((c) => self.select(c, spec, action))
-      const done: Operation = {
-        action,
-        state: "complete",
-        detail: "Complete",
-        downloadedBytes: undefined,
-        totalBytes: undefined
-      }
+      const done = completed(action)
       self.progress.operations.set(modelId, done)
       yield* self.progress.persist(true)
       yield* self.audit(action, modelId, actor)
