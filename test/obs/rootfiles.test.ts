@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** What a gateway checks in its root before it starts, what it keeps of its stderr, and why it refused to start. */
-import { afterAll, describe, expect, test } from "bun:test"
+import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
 import * as fs from "node:fs"
 import { dirname, join } from "node:path"
@@ -14,9 +14,7 @@ import {
 } from "../../src/obs/rootfiles.ts"
 import { boundServiceStderr, inspectServiceStderr, MAX_SERVICE_STDERR, stderrPaths } from "../../src/obs/stderr.ts"
 import { UnsafeFileError } from "../../src/safefile/safefile.ts"
-import { cleanup, outcome, outsider, perm, read, size, tempDir } from "./helpers.ts"
-
-afterAll(cleanup)
+import { outcome, outsider, perm, read, size, tempDir } from "./helpers.ts"
 
 describe("the service's captured stderr", () => {
   const captured = (text?: string) => {

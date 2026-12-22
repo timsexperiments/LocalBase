@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** An Effect log becomes a stored event, and `logs --follow` reads new events across a rotation. */
-import { afterAll, expect, test } from "bun:test"
+import { expect, test } from "bun:test"
 import { Effect, Fiber, Layer } from "effect"
 import * as fs from "node:fs"
 import { join } from "node:path"
@@ -9,9 +9,7 @@ import { LevelDebug, LevelWarn } from "../../src/obs/handler.ts"
 import { follow, parseEvent, snapshot } from "../../src/obs/read.ts"
 import { ROTATE_BYTES } from "../../src/obs/sink.ts"
 import { effectLevel, EventLog, eventLoggerLayer, gatewayLogLayer } from "../../src/obs/Telemetry.ts"
-import { cleanup, info, openLog, read, tempDir } from "./helpers.ts"
-
-afterAll(cleanup)
+import { info, openLog, read, tempDir } from "./helpers.ts"
 
 /** The events a program leaves in a new root's log. */
 const logged = async <A, E>(program: Effect.Effect<A, E>, layer: (logs: string) => Layer.Layer<EventLog, unknown>) => {

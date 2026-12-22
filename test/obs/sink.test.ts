@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** The event log and the audit log on disk: rotation, links, outages, and a second process on the same files. */
-import { afterAll, describe, expect, test } from "bun:test"
+import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
 import * as fs from "node:fs"
 import { join } from "node:path"
@@ -10,7 +10,6 @@ import { snapshot } from "../../src/obs/read.ts"
 import { ARCHIVES, AUDIT_OVERRUN, describeOutage, ROTATE_BYTES, Sink } from "../../src/obs/sink.ts"
 import {
   Captured,
-  cleanup,
   count,
   info,
   isRoot,
@@ -23,8 +22,6 @@ import {
   stick,
   tempDir
 } from "./helpers.ts"
-
-afterAll(cleanup)
 
 const LONG = "over the limit\n"
 

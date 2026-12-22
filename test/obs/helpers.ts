@@ -7,13 +7,9 @@ import * as fs from "node:fs"
 import { join } from "node:path"
 import { Handler, LevelInfo } from "../../src/obs/handler.ts"
 import { ROTATE_BYTES, Sink } from "../../src/obs/sink.ts"
-import { cleanupStack } from "../fixture.ts"
+import { afterTest, tempDir as newDir } from "../tempDirs.ts"
 
-const undo = cleanupStack()
-/** Each test file runs this afterAll. */
-export const cleanup = undo.run
-
-export const tempDir = (): string => undo.dir("lb-obs-")
+export const tempDir = (): string => newDir("lb-obs-")
 
 /** What was written to stderr, or its mirror. */
 export class Captured {
@@ -28,7 +24,7 @@ export const openLog = (dir = join(tempDir(), "logs")) => {
   const s = Sink.openSync(dir)
   const complaints = new Captured()
   s.complaints = complaints
-  undo.add(() => s.close())
+  afterTest(() => s.close())
   return { s, dir, complaints }
 }
 
@@ -42,7 +38,7 @@ export const leaveRoom = (log: { path(): string; size: number }, room: number): 
 export const stick = (s: Sink): { readonly free: () => void } => {
   const free = () => fs.chmodSync(s.dir, 0o700)
   fs.chmodSync(s.dir, 0o500)
-  undo.add(free)
+  afterTest(free)
   return { free }
 }
 

@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { afterAll, afterEach, describe, expect, test } from "bun:test"
+import { afterEach, describe, expect, test } from "bun:test"
 import { ConfigProvider, Effect, Logger } from "effect"
 import { HttpClient } from "effect/http"
 import { join } from "node:path"
@@ -12,7 +12,7 @@ import { Sink } from "../../src/obs/sink.ts"
 import { eventLogger } from "../../src/obs/Telemetry.ts"
 import { startWith, type Runtime } from "../../src/otlp/runtime.ts"
 import { correlation, extract, inject, makeTracer, RunSpan } from "../../src/otlp/trace.ts"
-import { cleanup, read, tempDir } from "../obs/helpers.ts"
+import { read, tempDir } from "../obs/helpers.ts"
 import { collector } from "./collector.ts"
 
 const TRACE = "0af7651916cd43dd8448eb211c80319c"
@@ -28,8 +28,6 @@ const listen = (respond?: Parameters<typeof collector>[0]) => {
 afterEach(() => {
   for (const c of collectors.splice(0)) c.stop()
 })
-afterAll(cleanup)
-
 const config = (endpoint: string, env: Record<string, string> = {}, headers = ""): OtelConfig =>
   resolveOtelWithEnvironment(endpoint, headers, 100).pipe(
     Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env }))),
