@@ -11,7 +11,7 @@ import { type AuthRequest, responseCookies } from "../../../src/auth/web.ts"
 import { Access } from "../../../src/gateway/browser/browser.ts"
 import { LOCAL_REDEEM_FAILURES, localPrincipal } from "../../../src/gateway/browser/local.ts"
 import { BrowserPrincipal } from "../../../src/gateway/httpx/principal.ts"
-import { cases, type Gateway, newGateway, person } from "../gatewaytest.ts"
+import { cases, type Gateway, newGateway, person, SIGN_IN_HOST } from "../gatewaytest.ts"
 
 const link = (g: Gateway) => Effect.runPromise(issueLocalLink(g.store.sql))
 const PROXIED = { "X-Forwarded-For": "203.0.113.9" }
@@ -90,7 +90,6 @@ test("a session reaches what the browser may call, from the UI's own requests, u
   const { Cookie } = ui
   for (const [method, path, headers, status] of [
     ["GET", "/app/api/_localbase/models", ui, 200],
-    ["GET", "/app/api/_localbase/keys", ui, 404],
     ["GET", "/app/api/_localbase/models", { Cookie }, 403],
     ["POST", "/app/session", ui, 405],
     ["GET", "/app/logout", ui, 403],
@@ -108,6 +107,22 @@ test("a session reaches what the browser may call, from the UI's own requests, u
       status
     ])
   }
+})
+
+test("a session reaches nothing the UI has no use for, though a key may", async () => {
+  const g = await newGateway({ signIn: PERMISSIONS })
+  const signedIn = { ...(await g.session()), Host: SIGN_IN_HOST }
+  for (const headers of [signedIn, await g.localSession()]) {
+    for (const [method, path] of [
+      ["GET", "/v1/models"],
+      ["POST", "/v1/responses"],
+      ["GET", "/metrics"],
+      ["GET", "/_localbase/instance"]
+    ] as const)
+      expect([path, (await g.send(method, "/app/api" + path, { headers })).status]).toEqual([path, 404])
+    expect((await g.send("GET", "/app/api/_localbase/models", { headers })).status).toBe(200)
+  }
+  expect((await g.send("GET", "/v1/models", { token: await g.key("models:read") })).status).toBe(200)
 })
 
 test("without browser sign-in, pages people open explain it and the API paths just refuse", async () => {

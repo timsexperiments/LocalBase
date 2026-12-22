@@ -105,6 +105,12 @@ test("each change to the models writes one line, and so does each refusal", asyn
       200,
       "placement-changed set"
     ],
+    [
+      "placing no model",
+      () => g.send("PUT", `/_localbase/models/${planted}/placement`, { token: raw, body: { mode: "auto" } }),
+      404,
+      "placement-refused set"
+    ],
     ["unplacing", () => g.send("DELETE", MODEL + "/placement", { token: raw }), 200, "placement-changed clear"],
     ["unloading nothing", post(MODEL + "/unload", ""), 404, "unload-refused unload"],
     ["a chat", post("/v1/chat/completions", chatBody("hi")), 200, ""],

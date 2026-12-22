@@ -68,9 +68,10 @@ describe("a body that isn't what a route reads", () => {
       c.head(`POST ${path}`, `Authorization: Bearer ${admin}`, `Content-Length: ${max + 1}`)
       const { status, head } = await c.answer()
       expect([path, status, head.includes("connection: close")]).toEqual([path, 413, true])
-      const sent = new Blob([`"${"x".repeat(max)}"`]).stream()
-      const headers = { Authorization: `Bearer ${admin}` }
-      expect((await g.fetch(path, { method: "POST", body: sent, headers })).status).toBe(413)
+      const undeclared = await dial(g)
+      undeclared.head(`POST ${path}`, `Authorization: Bearer ${admin}`, "Transfer-Encoding: chunked")
+      undeclared.write(`${(max + 2).toString(16)}\r\n"${"x".repeat(max)}"\r\n0\r\n\r\n`)
+      expect((await undeclared.answer()).status).toBe(413)
     }
   })
 
