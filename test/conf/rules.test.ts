@@ -50,6 +50,7 @@ test.each([
   ["always", false, false, "foreground", true, false, "Cannot safely restart"],
   ["always", false, false, "stopped", false, false, "Cannot safely restart"],
   ["auto", false, true, "stopped", false, false, "Cannot safely restart"],
+  ["auto", false, true, "not_installed", false, false, ""], // with no service manager, it only saves
   ["never", true, true, "running", true, false, "--wait requires"], // wait rejects deferred restart changes
   ["auto", true, false, "stopped", true, false, "--wait requires"],
   ["auto", true, false, "not_installed", true, false, "--wait requires"],
