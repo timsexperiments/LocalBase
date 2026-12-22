@@ -42,8 +42,22 @@ Tests are under `test/`.
 | Request to network | Downloads connect only to public addresses unless this computer allows more, checked when the connection is made. A chat message carries its media, not an address to fetch | `netguard/`, `gateway/server/remote_media` |
 | Request to host | Only the command line registers a backend, and a custom backend runs only for a model someone set it on | `backends/` |
 | Request to CPU and disk | Imports, GGUF headers and structured output schemas have limits | `acquire/`, `gguf/`, `structuredoutput/` |
-| Gateway to backend | A gateway accepts only a backend it started | `runtime/` |
+| Gateway to backend | A gateway accepts only a backend it started, and gives it only the environment variables it needs | `runtime/`, `childenv/` |
+| Web page to backend | Each launch has a new secret that every request to the backend must carry. See [backend ports](#backend-ports) | `runtime/lifecycle` |
 | Data directory | See below | `root/secure` |
+
+## Backend ports
+
+Backends listen on loopback, which any web page in a browser on this computer can reach. `runtime/access.ts` makes a secret for each launch. It is never logged or saved.
+
+| Backend | What stops a web page |
+| --- | --- |
+| llama-server, CrispASR | A key, passed in the environment. Only their health checks answer without it |
+| whisper-server | It has no key, so its routes are under a path nobody can guess. The path is on its command line, where other accounts on this computer can read it |
+| sd-server on Windows | It refuses other origins and host names itself |
+| sd-server on macOS and Linux | **Nothing in `sd-server-v0.0.2`:** a page can use it and read the answers. Later builds require the key |
+| tts-server | **Nothing in `tts-server-v0.0.1`:** a page can make it generate speech, but not read it unless the page rebinds its name to `127.0.0.1`. Later builds require the key |
+| A custom `process-openai/v1` backend | A key, if [the backend checks it](../user-catalog.md#use-your-own-backend) |
 
 ## The data directory
 
@@ -68,7 +82,7 @@ Voices belong to the gateway, not to a key or a person. Anyone with `models:read
 - **A flood through a tunnel can fill the connection limit,** since it all arrives from one address. Rate limit at the edge.
 - **Secrets at rest are plain text,** and backups hold the same ones. File modes are the only protection.
 - **A writable parent directory can swap the whole data directory.** The checks above can't see that.
-- **Backends have no credentials,** so any process on this computer can use their loopback ports.
+- **Some backends can be used without the gateway,** by a web page or another account on this computer. See [backend ports](#backend-ports).
 - **Telemetry, sign-in providers, email and runtime downloads bypass the download guard.** They are set on this computer or need powerful permissions, and a collector or provider on the local network is normal.
 - **A configured proxy resolves names,** so a public name that points at a private address gets through it.
 - **With `--allow-private-imports` on,** a `models:manage` holder can tell open ports from closed ones.

@@ -116,7 +116,19 @@ local-base models backend my-chat --set llama.cpp-cpu
 local-base models backend my-chat --auto                # back to automatic
 ```
 
+### Use your own backend
+
 `local-base backends add --file <definition.json>` registers your own program. It runs as you, so add only what you trust.
+
+**Environment:** your program gets the basics, such as `PATH`, `HOME`, the locale and library paths, and GPU settings such as `CUDA_*`, `NVIDIA_*`, `HIP_*`, `ROCR_*`, `GGML_*` and `VK_*`. It gets nothing else from the gateway's environment. If it needs more, such as `HF_HOME`, make `launch.command` a script that sets it and then runs the program with `exec`.
+
+**Key:** any web page in your browser can reach your program's port. For a `process-openai/v1` backend, LocalBase puts a new key in `LOCALBASE_BACKEND_KEY` at each start and sends it as `Authorization: Bearer <key>` with every request, including the health check. Make your program require it. For a server that reads its key from another variable:
+
+```sh
+#!/bin/sh
+export VLLM_API_KEY="$LOCALBASE_BACKEND_KEY"
+exec vllm serve "$@"
+```
 
 ## Remove a model
 
