@@ -1,0 +1,377 @@
+// SPDX-FileCopyrightText: TimsExperiments
+// SPDX-License-Identifier: AGPL-3.0-or-later
+/** Managing the models: installing, enabling, removing, placing and listing them. */
+import { describe, expect, test } from "bun:test"
+import { Deferred, Effect } from "effect"
+import * as fs from "node:fs"
+import { join } from "node:path"
+import { pendingNextLoad } from "../../../src/gateway/admin/models/placement.ts"
+import type { ManagementOptions } from "../../../src/library/management.ts"
+import { HTTPStatusError } from "../../../src/install/reason.ts"
+import { acquireOperation } from "../../../src/lease/lease.ts"
+import type { Request } from "../../../src/placement/placement.ts"
+import type { LLMPlan } from "../../../src/runtime/plan.ts"
+import { cloneConfig, type Config, emptyConfig } from "../../../src/store/config.ts"
+import { addImport, newTestLibrary } from "../../library/helpers.ts"
+import { installSparse } from "../../runtime/llmtest.ts"
+import { CHAT_MODEL, DECISION_MODEL, EMBEDDING_MODEL, type Gateway, newGateway, waitFor } from "../gatewaytest.ts"
+import { ask, type Body, HOST, keyPrincipal, outcome, post } from "./admin.ts"
+
+const MANAGEMENT = "/_localbase/model-management"
+const DEFAULTS = "/_localbase/default-chat-models"
+const DISCOVERY = "/_localbase/model-discovery"
+const MODELS = "/_localbase/models"
+const OTHER = "qwen3.5-4b-q4_k_m"
+const READER = keyPrincipal("reader", "models:read")
+
+const act = (action: string, modelId = OTHER) => ({ action, modelId })
+const manage = (g: Gateway, ...steps: ReadonlyArray<readonly [Body, string, ...ReadonlyArray<string>]>) =>
+  post(g, MANAGEMENT, ...steps.map(([body, ...want]) => [HOST, body, ...want] as const))
+
+const file = (g: Gateway, id: string) => join(g.root.modelsDir("llm"), g.cat.byId(id)!.artifacts[0]!.filename)
+const withInstalled = async (...ids: ReadonlyArray<string>) => {
+  const g = await newGateway()
+  fs.mkdirSync(g.root.modelsDir("llm"), { recursive: true, mode: 0o700 })
+  for (const id of ids) installSparse(g.root.modelsDir("llm"), g.cat.byId(id)!)
+  return g
+}
+const entry = async (g: Gateway, id = OTHER) =>
+  (await ask(g, HOST, "GET", MANAGEMENT)).json.models.find((m: { id: string }) => m.id === id)
+const savedConfig = (g: Gateway) => Effect.runPromise(g.store.loadConfig())
+const recorded = (g: Gateway) =>
+  JSON.parse(fs.readFileSync(join(g.root.dir, "runtime", "model-operations.json"), "utf8")).operations
+
+describe("management", () => {
+  test("lists the catalog with what is installed", async () => {
+    const g = await withInstalled(CHAT_MODEL)
+    expect(await entry(g, CHAT_MODEL)).toMatchObject({
+      installed: true,
+      active: true,
+      enabled: true,
+      installUnavailableReason: "Disable this model and wait for the runtime to release it before installing."
+    })
+    expect(await entry(g)).toMatchObject({ installed: false, active: false, enabled: false })
+    expect((await ask(g, HOST, "GET", MANAGEMENT)).json.canManage).toBe(true)
+    expect((await ask(g, READER, "GET", MANAGEMENT)).json.canManage).toBe(false)
+  })
+
+  test("enables, activates, disables and removes, always keeping a default", async () => {
+    const g = await withInstalled(CHAT_MODEL, OTHER)
+    await manage(
+      g,
+      [act("enable"), "200", `"state":"complete"`],
+      [act("disable", CHAT_MODEL), "409 conflict", "Activate another LLM before disabling the default."],
+      [act("uninstall", CHAT_MODEL), "409 conflict", "Disable the model"],
+      [act("install", CHAT_MODEL), "409 conflict", "Disable this model"],
+      [act("activate"), "200"],
+      [act("disable", CHAT_MODEL), "200"]
+    )
+    expect(g.llm.config().active["llm"]).toBe(OTHER)
+    expect(g.llm.config().selected["llm"]).toEqual([OTHER])
+    expect((await savedConfig(g)).active["llm"]).toBe(OTHER)
+    expect(recorded(g)[CHAT_MODEL].action).toBe("disable")
+    await manage(
+      g,
+      [act("uninstall", CHAT_MODEL), "200"],
+      [act("disable"), "409 conflict", "This is the only LLM installed"]
+    )
+    expect([CHAT_MODEL, OTHER].map((id) => fs.existsSync(file(g, id)))).toEqual([false, true])
+  })
+
+  test("removes nothing through a link", async () => {
+    const g = await withInstalled(CHAT_MODEL)
+    const kept = join(g.root.dir, "kept")
+    fs.writeFileSync(kept, "x")
+    fs.symlinkSync(kept, file(g, OTHER))
+    await manage(g, [act("uninstall"), "409 unsafe_path", "symlink"])
+    expect(fs.existsSync(kept)).toBe(true)
+  })
+
+  test("refuses what it can't do", async () => {
+    const g = await newGateway()
+    const invalid = "Invalid model management payload."
+    await manage(
+      g,
+      [act("install", "nope"), "400 invalid_request", "Unknown catalog model."],
+      [act("enable"), "409 conflict", "Install the model first."],
+      [act("cancel"), "409 conflict", "No installation of this model is running."],
+      ["", "400 validation_failed", invalid],
+      [[], "400 validation_failed", invalid],
+      [{ modelId: "x" }, "400 validation_failed", invalid],
+      [act("install", ""), "400 validation_failed", invalid],
+      [act("explode", "x"), "400 validation_failed", invalid],
+      [{ ...act("install", "x"), extra: 1 }, "400 validation_failed", invalid],
+      [act("install", "x".repeat(201)), "400 validation_failed", invalid],
+      [act("install", "x".repeat(1100)), "413 validation_failed"]
+    )
+    const cli = { headers: await g.instanceToken() }
+    const asCli = async (action: string) => outcome(await g.send("POST", MANAGEMENT, { ...cli, body: act(action) }))
+    expect([await asCli("cancel"), await asCli("enable")]).toEqual(["409 conflict", "403 insufficient_permissions"])
+  })
+
+  test("keeps the running overrides, never saves them, and takes what was saved elsewhere", async () => {
+    const override = (c: Config) => Effect.sync(() => void (c.llmHost = "override.example"))
+    const g = await newGateway({ overrides: override })
+    fs.mkdirSync(g.root.modelsDir("llm"), { recursive: true, mode: 0o700 })
+    installSparse(g.root.modelsDir("llm"), g.cat.byId(OTHER)!)
+    const running = cloneConfig(g.llm.config())
+    await Effect.runPromise(override(running))
+    g.llm.setConfig(running)
+    await Effect.runPromise(g.store.saveConfig({ ...(await savedConfig(g)), hfToken: "saved-elsewhere" }))
+    await manage(g, [act("enable"), "200"])
+    expect(g.llm.config()).toMatchObject({ llmHost: "override.example", hfToken: "saved-elsewhere" })
+    expect((await savedConfig(g)).llmHost).toBe("127.0.0.1")
+  })
+})
+
+type Download = NonNullable<ManagementOptions["installModel"]>
+
+/** A gateway whose downloads are this. */
+const downloading = async (installModel: Download, configure = async (_: { root: { dir: string } }) => {}) => {
+  const g = await newGateway({ configure: async (env) => (await configure(env), {}) })
+  const { management } = g.server["models"]
+  Object.assign(management.opts, { installModel })
+  return { g, idle: () => Effect.runPromise(management.idle()), installing: () => management.installing }
+}
+
+/** Reports some progress, then writes the model's files once it is let go. */
+const held = () => {
+  const release = Deferred.makeUnsafe<void>()
+  const download: Download = (spec, dir, o) =>
+    Effect.gen(function* () {
+      const { filename, expectedSizeBytes: total } = spec.artifacts[0]!
+      o.report?.({
+        kind: "download-progress",
+        modelId: spec.modelId,
+        artifactCount: 1,
+        filename,
+        index: 0,
+        downloaded: 7,
+        total,
+        percent: 0,
+        verification: "",
+        phase: "downloading",
+        err: undefined
+      })
+      yield* Deferred.await(release)
+      fs.mkdirSync(dir, { recursive: true })
+      installSparse(dir, spec)
+    })
+  return { download, release: () => Deferred.doneUnsafe(release, Effect.void) }
+}
+
+describe("an install", () => {
+  test("reports progress, runs alone, and becomes the default when nothing else can be", async () => {
+    const { download, release } = held()
+    const { g, idle } = await downloading(download)
+    await manage(g, [act("install"), "202", `"state":"running"`, "Preparing installation"])
+    expect(await waitFor(5000, async () => (await entry(g)).operation.downloadedBytes === 7)).toBe(true)
+    await manage(g, [act("enable", CHAT_MODEL), "409 conflict", "Wait for the current installation to finish."])
+    release()
+    await idle()
+    const { operation } = await entry(g)
+    expect(operation).toMatchObject({ state: "complete", downloadedBytes: operation.totalBytes })
+    expect(g.llm.config().active["llm"]).toBe(OTHER)
+    expect(g.llm.config().selected["llm"]).toContain(OTHER)
+  })
+
+  test("can be cancelled, and says so when asked again", async () => {
+    const { g } = await downloading(held().download)
+    const cancelled = `"state":"cancelled"`
+    await manage(g, [act("install"), "202"], [act("cancel"), "200", cancelled], [act("cancel"), "200", cancelled])
+    expect((await entry(g)).operation.error).toBeUndefined()
+    expect(g.llm.config().active["llm"]).toBe(CHAT_MODEL)
+  })
+
+  test("can be cancelled while it waits for another operation", async () => {
+    const { g, idle, installing } = await downloading(held().download)
+    const other = await Effect.runPromise(acquireOperation(g.root.dir, "test"))
+    const install = manage(g, [act("install"), "202", `"state":"running"`])
+    expect(await waitFor(5000, () => installing() === OTHER)).toBe(true)
+    const cancel = manage(g, [act("cancel"), "200", `"state":"cancelled"`])
+    await Bun.sleep(100)
+    await Effect.runPromise(other.release)
+    await Promise.all([install, cancel])
+    await idle()
+    expect(recorded(g)[OTHER].state).toBe("cancelled")
+  })
+
+  test("that fails says why, and whether a part is kept to go on from", async () => {
+    let left = ""
+    const { g, idle } = await downloading((spec, dir) => {
+      fs.mkdirSync(dir, { recursive: true })
+      fs.writeFileSync(join(dir, spec.artifacts[0]!.filename) + ".partial", left)
+      return Effect.fail(new HTTPStatusError({ code: 401, status: "401 Unauthorized" }))
+    })
+    for (const [part, continues] of [
+      ["", false],
+      ["some", true]
+    ] as const) {
+      left = part
+      await manage(g, [act("install"), "202"])
+      await idle()
+      const { operation } = await entry(g)
+      expect(operation).toMatchObject({ state: "failed", error: { reason: "gated_or_auth_required" } })
+      expect(operation.detail.includes("The downloaded part is kept")).toBe(continues)
+    }
+    expect(recorded(g)[OTHER].error.reason).toBe("gated_or_auth_required")
+  })
+
+  test("is interrupted by a shutdown, whether or not the gateway had time to say so", async () => {
+    const interrupted = { state: "failed", error: { reason: "interrupted" } }
+    const { g } = await downloading(held().download)
+    await manage(g, [act("install"), "202"])
+    await Effect.runPromise(g.server.stopManagement(20))
+    expect((await entry(g)).operation).toMatchObject(interrupted)
+    const running = { action: "install", state: "running", detail: "x", downloadedBytes: 5, totalBytes: 9 }
+    const { g: next } = await downloading(held().download, async ({ root }) => {
+      fs.mkdirSync(join(root.dir, "runtime"), { recursive: true, mode: 0o700 })
+      const old = { ...running, state: "failed" }
+      const operations = { [OTHER]: running, [CHAT_MODEL]: old, gone: null }
+      const path = join(root.dir, "runtime", "model-operations.json")
+      fs.writeFileSync(path, JSON.stringify({ version: 1, operations }), { mode: 0o600 })
+    })
+    expect((await entry(next)).operation).toMatchObject({ ...interrupted, downloadedBytes: 5, totalBytes: 9 })
+    expect((await entry(next, CHAT_MODEL)).operation.error).toEqual({ reason: "unknown" })
+    expect(recorded(next)[OTHER]).toMatchObject(interrupted)
+    await manage(next, [act("cancel"), "200", `"state":"failed"`])
+  })
+})
+
+test("the default chat models are an order of the enabled ones", async () => {
+  const g = await withInstalled(CHAT_MODEL, OTHER)
+  await manage(g, [act("enable"), "200"])
+  const set = (models: unknown, want: string, ...says: ReadonlyArray<string>) =>
+    post(g, DEFAULTS, [HOST, { models }, want, ...says])
+  for (const bad of [[DECISION_MODEL], [EMBEDDING_MODEL], ["nope"], [CHAT_MODEL, CHAT_MODEL]])
+    await set(bad, "400 invalid_request")
+  for (const bad of [undefined, []]) await set(bad, "400 validation_failed")
+  await set([OTHER, CHAT_MODEL], "200", `"preferredModelId":"${OTHER}"`)
+  expect(g.llm.config()).toMatchObject({ defaultLlms: [OTHER, CHAT_MODEL], active: { llm: CHAT_MODEL } })
+  expect((await ask(g, READER, "GET", DEFAULTS)).json.models).toEqual([OTHER, CHAT_MODEL])
+  await set([CHAT_MODEL], "200")
+  expect(g.llm.config().defaultLlms).toBeUndefined()
+  expect(g.llm.config().active["llm"]).toBe(CHAT_MODEL)
+})
+
+test("discovery refuses what it doesn't know", async () => {
+  const g = await newGateway()
+  const refuse = (body: Body, want: string, ...says: ReadonlyArray<string>) =>
+    post(g, DISCOVERY, [HOST, body, want, ...says])
+  await refuse({ action: "install-recipe", modelId: "nope" }, "404 model_not_found", "is not in this catalog")
+  await refuse({ action: "install-recipe", modelId: CHAT_MODEL }, "400 no_recipe")
+  await refuse({ action: "search", query: "q".repeat(3000) }, "413 validation_failed", "2048 byte limit")
+  for (const body of [
+    [],
+    { action: "nothing" },
+    { action: "search", kind: "tts" },
+    { action: "search", other: 1 },
+    { action: "preview" },
+    { action: "preview", repo: "ab" },
+    { action: "add", repo: "a/b", install: "yes" },
+    { action: "add", repo: "a/b", selector: "" },
+    { action: "install-recipe" }
+  ])
+    await refuse(body, "400 validation_failed")
+})
+
+test("only a loaded model can be unloaded", async () => {
+  const g = await newGateway()
+  const unload = async (id: string, query = "") => {
+    const a = await ask(g, HOST, "POST", `${MODELS}/${id}/unload${query}`)
+    return [outcome(a), a.error.param ?? null]
+  }
+  expect(await unload(CHAT_MODEL)).toEqual(["404 model_not_loaded", "model"])
+  expect(await unload("nope")).toEqual(["404 model_not_found", "model"])
+  expect(await unload(CHAT_MODEL, "?wait=maybe")).toEqual(["400 validation_failed", "wait"])
+})
+
+describe("placement", () => {
+  const PLACEMENT = `${MODELS}/${CHAT_MODEL}/placement`
+
+  test("is a stored choice for the model and a context size for all", async () => {
+    const g = await newGateway({ whole: true })
+    const put = (body: Body) => ask(g, HOST, "PUT", PLACEMENT, body)
+    const automatic = {
+      contextMode: "auto",
+      contextScope: "all models",
+      contextSize: 8192,
+      cpuMoeLayers: null,
+      gpuLayers: null,
+      mode: "auto"
+    }
+    expect((await ask(g, HOST, "GET", PLACEMENT)).json).toMatchObject({
+      requested: automatic,
+      loaded: false,
+      model: CHAT_MODEL
+    })
+    expect(outcome(await ask(g, HOST, "GET", `${MODELS}/nope/placement`))).toBe("404 model_not_found")
+    for (const [body, param] of [
+      [{ contextSize: 2047 }, "contextSize"],
+      [`{"contextSize":10000000000000000}`, null],
+      [`{"contextSize":9223372036854775808}`, null],
+      [{ mode: 7 }, null],
+      [{ mode: "gpu", gpuLayers: 3 }, null]
+    ] satisfies ReadonlyArray<[Body, string | null]>) {
+      const refused = await put(body)
+      expect([body, refused.status, refused.error.param ?? null]).toEqual([body, 400, param])
+    }
+    expect((await put({ other: { contextSize: 1.5 }, contextSize: 4096 })).status).toBe(200)
+    expect((await put({ mode: "custom", gpuLayers: 3, contextSize: 4096 })).json.requested).toEqual({
+      ...automatic,
+      mode: "custom",
+      gpuLayers: 3,
+      contextSize: 4096,
+      contextMode: "explicit"
+    })
+    expect((await savedConfig(g)).ctxSize).toBe(4096)
+    expect((await ask(g, HOST, "DELETE", PLACEMENT)).json.requested.mode).toBe("auto")
+  })
+
+  test.each<[string, Request, number, boolean]>([
+    ["the same", { mode: "auto" }, 8192, false],
+    ["another mode", { mode: "cpu" }, 8192, true],
+    ["layers named", { mode: "auto", gpuLayers: 0 }, 8192, true],
+    ["another context size", { mode: "auto" }, 4096, true]
+  ])("of a loaded model, asked for %s", (_, request, ctxSize, waits) => {
+    const loaded = { placementRequest: { mode: "" }, budget: { configured_ceiling: 8192 } } as unknown as LLMPlan
+    expect(pendingNextLoad(loaded, request, { ...emptyConfig(), ctxSize })).toBe(waits)
+  })
+
+  test("is off without somewhere to keep it", async () => {
+    expect(outcome(await ask(await newGateway(), HOST, "GET", PLACEMENT))).toBe("404 route_disabled")
+  })
+})
+
+describe("the list", () => {
+  test("has the catalog, one model at a time too", async () => {
+    const g = await newGateway()
+    const list = (await ask(g, READER, "GET", MODELS)).json
+    expect(list.host.memory.kind).toBe("unified")
+    expect(list.data.map((m: { id: string }) => m.id)).toEqual(expect.arrayContaining([CHAT_MODEL, DECISION_MODEL]))
+    expect((await ask(g, READER, "GET", `${MODELS}/${CHAT_MODEL}`)).json.id).toBe(CHAT_MODEL)
+    const missing = await ask(g, READER, "GET", `${MODELS}/nope`)
+    expect([outcome(missing), missing.error.message]).toEqual([
+      "404 model_not_found",
+      "The model 'nope' does not exist."
+    ])
+  })
+
+  test("has every import, without its link or path", async () => {
+    const library = await newTestLibrary()
+    await addImport(library, "hub", "speech", { kind: "huggingface", repo: "org/repo", revision: "abc" }, true)
+    await addImport(library, "local", "chat", { kind: "local", path: "/private/m.gguf" }, false)
+    const g = await newGateway({ library })
+    expect((await ask(g, READER, "GET", MODELS)).json.imported).toEqual([
+      {
+        id: "hub",
+        installed: true,
+        kind: "tts",
+        name: "My hub",
+        source: { kind: "huggingface", repo: "org/repo", revision: "abc" },
+        tasks: ["speech"]
+      },
+      { id: "local", installed: false, kind: "llm", name: "My local", source: { kind: "local" }, tasks: ["chat"] }
+    ])
+  })
+})

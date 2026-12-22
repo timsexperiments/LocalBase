@@ -18,11 +18,24 @@ import {
 import { LOCAL_PATH_IMPORTS_KEY } from "../../../src/store/settings.ts"
 import { removeDir, tempDir } from "../../fixture.ts"
 import { writeMoEGGUF } from "../../placement/placementtest.ts"
-import { ADMIN_ROLE, CHAT_ROLE, CONFIGURE_CLOUDFLARE, keyAction, policyRequest } from "../admin/keys/harness.ts"
+import {
+  access,
+  ACCESS,
+  ADMIN_ROLE,
+  applyPolicy,
+  bindDomain,
+  bindEmail,
+  CHAT_ROLE,
+  cloudflare,
+  emailDelivery,
+  KEYS,
+  oidc,
+  revokeKey,
+  rotateKey,
+  setScopes
+} from "../admin/admin.ts"
 import { type Answer, CHAT_MODEL, chatBody, type Gateway, newGateway, person, waitFor } from "../gatewaytest.ts"
 
-const KEYS = "/_localbase/api-keys"
-const ACCESS = "/_localbase/access-management"
 const MODELS = "/_localbase/model-management"
 const BACKEND = "/_localbase/model-backend"
 const IMPORTS = "/_localbase/model-imports"
@@ -152,11 +165,11 @@ describe("keys", () => {
     const planted = "lb_plantedSecretValueQ7"
     const post = (body: string | object, token = narrow.raw) => g.post(KEYS, body, token)
     const created = await post({ action: "create", name: "made", scopes: ["keys:read"] })
-    const rotated = await post(keyAction("rotate", small.id))
+    const rotated = await post(rotateKey(small.id))
     const made: string = created.json.key.id
-    await post(keyAction("set-scopes", small.id, "keys:read"))
-    await post(keyAction("revoke", small.id))
-    await post(keyAction("rotate", wide.id))
+    await post(setScopes(small.id, "keys:read"))
+    await post(revokeKey(small.id))
+    await post(rotateKey(wide.id))
     await post({ action: "create", name: "more", scopes: ["access:manage"] })
     await post({ action: planted })
     await post({ action: "rotate", keyId: planted })
@@ -187,7 +200,7 @@ describe("keys", () => {
     const g = await newGateway()
     const who = person("browser:person-hash", ["keys:manage", "keys:read"], "person@example.com")
     const wide = await g.apiKey(["access:manage"])
-    expect((await g.as(who, "POST", KEYS, keyAction("rotate", wide.id))).status).toBe(403)
+    expect((await g.as(who, "POST", KEYS, JSON.stringify(rotateKey(wide.id)))).status).toBe(403)
     expect((await g.as(who, "POST", KEYS, `{"action":"create","name":"mine","scopes":["keys:read"]}`)).status).toBe(201)
     expect(g.audits().map(({ ann }) => [ann["event"], ann["actor_kind"], ann["actor_id"]])).toEqual([
       ["audit.api-key-refused", "browser-session", who.id],
@@ -201,30 +214,14 @@ test("access: a real change writes a line, saving what is already so doesn't, an
   const g = await newGateway()
   const token = await g.key(...PERMISSIONS)
   const post = (body: string | object) => () => g.post(ACCESS, body, token)
-  const oidc = (name: string, ...permissions: Array<string>) =>
-    post({
-      action: "upsert-oidc",
-      registration: {
-        kind: "oidc",
-        id: "a",
-        name,
-        issuer: "https://a.example.test",
-        clientId: "x",
-        clientAuthentication: { kind: "none" }
-      },
-      origin: "https://lb.example.test",
-      permissions
-    })
-  const email = (host: string) =>
-    post({
-      action: "configure-email-delivery",
-      config: { host, port: 587, security: "starttls", authentication: { kind: "none" }, from: "sender@example.test" }
-    })
-  const owner = `{"kind":"email","role":"admin","email":"owner@example.test"}`
-  const chat = `{"kind":"email-domain","role":"chat","domain":"example.test"}`
-  const policy = (roles: string, bindings: string) => async () => {
-    const revision = (await g.send("GET", ACCESS, { token })).json.policyRevision
-    return g.post(ACCESS, policyRequest(JSON.stringify(revision ?? null), roles, bindings, "null"), token)
+  const provider = (name: string, ...permissions: Array<string>) =>
+    post(oidc("a", "https://a.example.test", permissions, name))
+  const email = (host: string) => post(emailDelivery(host))
+  const owner = bindEmail("admin", "owner@example.test")
+  const chat = bindDomain("chat", "example.test")
+  const policy = (roles: Array<object>, bindings: Array<object>) => async () => {
+    const expectedPolicyRevision = (await access(g)).policyRevision
+    return g.post(ACCESS, { ...applyPolicy(roles, bindings), expectedPolicyRevision }, token)
   }
   const clearPolicy = (expectedPolicyRevision: string | null) =>
     post({ action: "clear-policy", expectedPolicyRevision })
@@ -235,16 +232,16 @@ test("access: a real change writes a line, saving what is already so doesn't, an
     ["no email delivery when none", post({ action: "disable-email-delivery" }), 200, ""],
     ["no policy when none", clearPolicy(null), 200, ""],
     ["a policy that isn't there", clearPolicy("0".repeat(64)), 409, "access-refused clear-policy"],
-    ["a provider", oidc("A", "inference:chat", "models:read"), 200, changed("upsert-oidc")],
-    ["the same provider", oidc("A", "inference:chat", "models:read"), 200, ""],
-    ["its permissions in another order", oidc("A", "models:read", "inference:chat"), 200, ""],
-    ["its new name", oidc("Renamed", "inference:chat", "models:read"), 200, changed("upsert-oidc")],
+    ["a provider", provider("A", "inference:chat", "models:read"), 200, changed("upsert-oidc")],
+    ["the same provider", provider("A", "inference:chat", "models:read"), 200, ""],
+    ["its permissions in another order", provider("A", "models:read", "inference:chat"), 200, ""],
+    ["its new name", provider("Renamed", "inference:chat", "models:read"), 200, changed("upsert-oidc")],
     ["email delivery", email("smtp.example.test"), 200, changed("configure-email-delivery")],
     ["the same delivery", email("smtp.example.test"), 200, ""],
     ["another host", email("mail.example.test"), 200, changed("configure-email-delivery")],
-    ["a policy", policy(`${CHAT_ROLE},${ADMIN_ROLE}`, `${owner},${chat}`), 200, changed("apply-policy")],
-    ["the same policy reordered", policy(`${ADMIN_ROLE},${CHAT_ROLE}`, `${chat},${owner}`), 200, ""],
-    ["a binding fewer", policy(`${CHAT_ROLE},${ADMIN_ROLE}`, owner), 200, changed("apply-policy")],
+    ["a policy", policy([CHAT_ROLE, ADMIN_ROLE], [owner, chat]), 200, changed("apply-policy")],
+    ["the same policy reordered", policy([ADMIN_ROLE, CHAT_ROLE], [chat, owner]), 200, ""],
+    ["a binding fewer", policy([CHAT_ROLE, ADMIN_ROLE], [owner]), 200, changed("apply-policy")],
     ["clearing it unread", clearPolicy(null), 409, "access-refused clear-policy"],
     ["an invitation", user("invite-user", ["chat"]), 201, changed("invite-user")],
     ["new roles", user("replace-user-roles", ["chat", "admin"]), 200, changed("replace-user-roles")],
@@ -254,8 +251,8 @@ test("access: a real change writes a line, saving what is already so doesn't, an
     ["enabling", user("enable-user"), 200, changed("enable-user")],
     ["enabling again", user("enable-user"), 200, ""],
     ["removing", user("remove-user"), 200, changed("remove-user")],
-    ["a provider replaced", post(CONFIGURE_CLOUDFLARE), 200, changed("configure-cloudflare")],
-    ["the same again", post(CONFIGURE_CLOUDFLARE), 200, ""],
+    ["a provider replaced", post(cloudflare("inference:chat")), 200, changed("configure-cloudflare")],
+    ["the same again", post(cloudflare("inference:chat")), 200, ""],
     [
       "no such provider",
       post({ action: "remove-registration", registrationId: "nobody" }),
@@ -298,7 +295,7 @@ describe("a flood of changes", () => {
     const { id, raw } = await g.apiKey(PERMISSIONS)
     for (let i = 0; i < 40; i++) await g.send("PUT", "/_localbase/computer-name", { token: raw, body: { name: "x" } })
     await g.post(KEYS, { action: "create", name: "later", scopes: [] }, raw)
-    await g.post(ACCESS, CONFIGURE_CLOUDFLARE, raw)
+    await g.post(ACCESS, cloudflare("inference:chat"), raw)
     await Effect.runPromise(Effect.provide(g.server.logHeldBack(), g.logs.layer))
     const count = (event: string) => g.logs.events(`audit.${event}`).length
     expect([count("computer-name-changed"), count("api-key-changed"), count("access-changed")]).toEqual([

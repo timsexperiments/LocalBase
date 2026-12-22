@@ -5,7 +5,7 @@
  * LLM manager that is never started, served on 127.0.0.1 at a port the system picks.
  */
 import { afterAll, test } from "bun:test"
-import { Effect, Exit, Logger, Scope, Tracer } from "effect"
+import { ConfigProvider, Effect, Exit, Layer, Logger, Scope, Tracer } from "effect"
 import * as fs from "node:fs"
 import { connect as netConnect } from "node:net"
 import { DEFAULT_KEY_SCOPES, PERMISSIONS, type Principal, Resolver } from "../../src/auth/auth.ts"
@@ -192,11 +192,13 @@ export interface Gateway {
   logged(): string
 }
 
-export interface Options extends Partial<Omit<GatewayConfig, "store" | "catalog" | "resolver" | "llm" | "memory">> {
+export interface Options extends Partial<Omit<GatewayConfig, "store" | "catalog" | "resolver" | "llm">> {
   /** LOCALBASE_API_KEY. */
   readonly envKey?: string
   /** Leave the LLM unconfigured. */
   readonly noModel?: boolean
+  /** Environment variables its requests see. Unless one says otherwise, the Hub is out of reach. */
+  readonly env?: Record<string, string>
   /** The tracer requests run with. */
   readonly tracer?: Tracer.Tracer
   /** Another logger requests log to, besides the captured one. */
@@ -267,8 +269,8 @@ export const newGateway = async (o: Options = {}): Promise<Gateway> => {
     sttPort: 25497
   }
   await Effect.runPromise(store.saveConfig(cfg))
-  if (fake) cfg.llmPort = freePort()
-  const memory = controller(o.host ?? new StepHost(50))
+  if (fake) cfg.llmPort = await freePort()
+  const memory = o.memory ?? controller(o.host ?? new StepHost(50))
   const llm = await run(
     LLM.make(
       llmDeps({
@@ -288,6 +290,7 @@ export const newGateway = async (o: Options = {}): Promise<Gateway> => {
   const {
     envKey,
     noModel: _noModel,
+    env,
     tracer,
     logger,
     connLimits,
@@ -351,6 +354,11 @@ export const newGateway = async (o: Options = {}): Promise<Gateway> => {
   }
   const logs = capture()
   const loggers = logger === undefined ? logs.layer : Logger.layer([logs.logger, logger])
+  const variables = { ...process.env, HF_ENDPOINT: "http://127.0.0.1:1", HF_TOKEN: "", ...env }
+  const surroundings = Layer.merge(
+    loggers,
+    ConfigProvider.layer(ConfigProvider.fromEnv({ env: variables as Record<string, string> }))
+  )
   const made = Server.make({
     store,
     catalog: cat,
@@ -370,7 +378,7 @@ export const newGateway = async (o: Options = {}): Promise<Gateway> => {
   gw = server
   const listened = listen(server, { host: "127.0.0.1", port: 0, connLimits, onBodyRead }).pipe(Scope.provide(scope))
   const traced = tracer === undefined ? listened : Effect.provideService(listened, Tracer.Tracer, tracer)
-  const listening = await run(Effect.provide(traced, loggers))
+  const listening = await run(Effect.provide(traced, surroundings))
   cleanups.push(async () => {
     await Effect.runPromise(Scope.close(scope, Exit.void))
     await Effect.runPromise(Effect.provide(llm.close(), loggers))
@@ -427,7 +435,7 @@ export const newGateway = async (o: Options = {}): Promise<Gateway> => {
       const got = await Effect.runPromise(
         server
           .call(who, method, path, body === undefined ? "" : "application/json", bytes)
-          .pipe(Effect.provide(loggers))
+          .pipe(Effect.provide(surroundings))
       )
       return answer(new Response(new Uint8Array(got.body), { status: got.status, headers: got.headers }))
     },

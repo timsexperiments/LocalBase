@@ -40,16 +40,13 @@ test("the lock is granted with nothing attached", async () => {
 
 test("every route and page leaves the lock as it was", async () => {
   const hub = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("{}", { status: 404 }) })
-  const before = { ...process.env }
-  Object.assign(process.env, { HF_ENDPOINT: `http://127.0.0.1:${hub.port}`, HF_TOKEN: "" })
-  cleanup.add(() => {
-    for (const name of ["HF_ENDPOINT", "HF_TOKEN"]) {
-      if (before[name] === undefined) delete process.env[name]
-      else process.env[name] = before[name]
-    }
-    return hub.stop(true)
+  cleanup.add(() => hub.stop(true))
+  const g = await newGateway({
+    fake: true,
+    whole: true,
+    withLibrary: true,
+    env: { HF_ENDPOINT: hub.url.origin }
   })
-  const g = await newGateway({ fake: true, whole: true, withLibrary: true })
   const key = { Authorization: "Bearer " + (await g.key(...PERMISSIONS)) }
   const page = await g.localSession()
   const asked = lockAsker(g.root.db)
