@@ -18,6 +18,7 @@ import {
   verifyRegistryPackage,
 } from "./kokoro-release";
 import { repositoryManifestPath } from "./lib/paths";
+import { chunkBytes } from "./lib/stream-bytes";
 import sources from "../../runtimes/kokoro/sources.json";
 import { validateSpeechWav } from "./lib/speech-wav";
 import { parseArguments } from "../../runtimes/kokoro/cli";
@@ -261,7 +262,7 @@ test("actual installed prebuilts must match SRI-authenticated registry content a
   const tar = pack();
   const chunks: Uint8Array[] = [];
   const complete = new Promise<Uint8Array>((resolve, reject) => {
-    tar.on("data", (chunk: Uint8Array) => chunks.push(chunk));
+    tar.on("data", (chunk) => chunks.push(chunkBytes(chunk)));
     tar.once("error", reject);
     tar.once("end", () => resolve(gzipSync(Buffer.concat(chunks))));
   });
