@@ -1,25 +1,32 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// An Effect log becomes a stored event, and `logs --follow` reads new events across a rotation.
+/** An Effect log becomes a stored event, and `logs --follow` reads new events across a rotation. */
 import { afterAll, expect, test } from "bun:test"
 import { Effect, Fiber, Layer } from "effect"
 import * as fs from "node:fs"
 import { join } from "node:path"
-import { follow, type Event, parseEvent, snapshot } from "../../src/obs/read.ts"
-import { ROTATE_BYTES, Sink } from "../../src/obs/sink.ts"
-import { effectLevel, EventLog, eventLoggerLayer, gatewayLogLayer } from "../../src/obs/Telemetry.ts"
 import { LevelDebug, LevelWarn } from "../../src/obs/handler.ts"
-import { cleanup, read, tempDir } from "./helpers.ts"
+import { follow, parseEvent, snapshot } from "../../src/obs/read.ts"
+import { ROTATE_BYTES } from "../../src/obs/sink.ts"
+import { effectLevel, EventLog, eventLoggerLayer, gatewayLogLayer } from "../../src/obs/Telemetry.ts"
+import { cleanup, info, openLog, read, tempDir } from "./helpers.ts"
 
 afterAll(cleanup)
 
-const withLog = (logs: string, correlate = false) =>
-  eventLoggerLayer({ correlate }).pipe(Layer.provideMerge(EventLog.layer(logs)))
-
-test("an Effect log is written as a schema-2 event", async () => {
+/** The events a program leaves in a new root's log. */
+const logged = async <A, E>(program: Effect.Effect<A, E>, layer: (logs: string) => Layer.Layer<EventLog, unknown>) => {
   const root = tempDir()
   const logs = join(root, "logs")
-  await Effect.runPromise(
+  await Effect.runPromise(program.pipe(Effect.provide(layer(logs))))
+  const events = read(join(logs, "events.jsonl")).split("\n").filter(Boolean).map(parseEvent)
+  return { root, events: events.map((e) => ({ ...e, ...(JSON.parse(e?.raw ?? "null") as object) })) }
+}
+
+const plain = (correlate: boolean) => (logs: string) =>
+  eventLoggerLayer({ correlate }).pipe(Layer.provideMerge(EventLog.layer(logs)))
+
+test("an Effect log is written as an event, and secrets in it are not", async () => {
+  const { root, events } = await logged(
     Effect.gen(function* () {
       yield* Effect.logWarning("Request failed.").pipe(
         Effect.annotateLogs({
@@ -35,101 +42,53 @@ test("an Effect log is written as a schema-2 event", async () => {
       )
       yield* Effect.logInfo("runtime.ready").pipe(Effect.annotateLogs({ port: 8080 }))
       yield* Effect.logDebug("not at the default level")
-      yield* Effect.logInfo("A change.").pipe(Effect.annotateLogs({ event: "audit.api-key-changed", action: "create" }))
+      yield* Effect.logInfo("A change.").pipe(Effect.annotateLogs({ event: "audit.api-key-changed" }))
       yield* Effect.logError("It broke.", new Error("boom")).pipe(Effect.annotateLogs({ event: "runtime.exited" }))
-    }).pipe(Effect.provide(withLog(logs)))
+    }),
+    plain(false)
   )
-  const lines = read(join(logs, "events.jsonl")).trim().split("\n")
-  expect(lines.length).toBe(4)
-  const events = lines.map((l) => {
-    const e = parseEvent(l)
-    if (e === undefined) throw new Error(`not a valid event: ${l}`)
-    return JSON.parse(e.raw) as Record<string, unknown>
-  })
-  expect(events[0]).toMatchObject({
-    eventName: "http.request",
-    category: "http",
-    severity: "warn",
-    requestId: "abc-1",
-    http: { method: "POST", path: "/v1/chat/completions", status: 502, durationMs: 12.5 },
-    attributes: { model_id: "qwen", authorization: "[REDACTED]" }
-  })
-  expect(Object.keys(events[0] ?? {})).toEqual(Object.keys(events[0] ?? {}).sort())
-  expect(events[1]).toMatchObject({ eventName: "runtime.ready", category: "runtime", attributes: { port: 8080 } })
-  expect(events[3]).toMatchObject({ eventName: "runtime.exited", error: { type: "Error", message: "boom" } })
-  expect(read(join(logs, "audit.jsonl"))).toContain("audit.api-key-changed")
-  const back = await Effect.runPromise(snapshot(root, { level: "warn" }, 10))
-  expect(back.map((e) => e.message)).toEqual(["Request failed."])
+  expect(events).toMatchObject([
+    {
+      eventName: "http.request",
+      category: "http",
+      severity: "warn",
+      requestId: "abc-1",
+      http: { method: "POST", path: "/v1/chat/completions", status: 502, durationMs: 12.5 },
+      attributes: { model_id: "qwen", authorization: "[REDACTED]" }
+    },
+    { eventName: "runtime.ready", category: "runtime", attributes: { port: 8080 } },
+    { eventName: "audit.api-key-changed" },
+    { eventName: "runtime.exited", error: { type: "Error", message: "boom" } }
+  ])
+  expect(read(join(root, "logs", "audit.jsonl"))).toContain("audit.api-key-changed")
+  const warnings = await Effect.runPromise(snapshot(root, { level: "warn" }, 10))
+  expect(warnings.map((e) => e.message)).toEqual(["Request failed."])
 })
 
 test("an event names its span when a trace exporter is on", async () => {
-  const logs = join(tempDir(), "logs")
-  await Effect.runPromise(
-    Effect.logInfo("traced").pipe(
-      Effect.annotateLogs({ event: "inference.completed" }),
-      Effect.withSpan("chat qwen"),
-      Effect.provide(withLog(logs, true))
-    )
-  )
-  const e = parseEvent(read(join(logs, "events.jsonl")).trim())
-  expect(e?.trace?.traceId).toMatch(/^[0-9a-f]{32}$/)
-  expect(e?.trace?.spanId).toMatch(/^[0-9a-f]{16}$/)
+  const { events } = await logged(Effect.logInfo("traced").pipe(Effect.withSpan("chat qwen")), plain(true))
+  expect(events).toMatchObject([
+    { trace: { traceId: expect.stringMatching(/^[0-9a-f]{32}$/), spanId: expect.stringMatching(/^[0-9a-f]{16}$/) } }
+  ])
 })
 
-const line = (message: string) =>
-  JSON.stringify({
-    schemaVersion: 2,
-    id: crypto.randomUUID(),
-    timestamp: new Date().toISOString(),
-    severity: "info",
-    eventName: "gateway.test",
-    category: "gateway",
-    component: "gateway",
-    runtime: "gateway",
-    message
-  }) + "\n"
-
-test("follow emits new events, across a rotation", async () => {
-  const root = tempDir()
-  const s = Sink.openSync(join(root, "logs"))
-  s.writeLine(line("old"))
-  const seen: Array<string> = []
-  const fiber = Effect.runFork(follow(root, {}, (e: Event) => Effect.sync(() => void seen.push(e.message))))
-  try {
-    for (let i = 0; i < 50 && seen.length < 1; i++) await Bun.sleep(20)
-    s.writeLine(line("before the rotation"))
-    s.size = ROTATE_BYTES
-    s.writeLine(line("after the rotation"))
-    for (let i = 0; i < 100 && seen.length < 3; i++) await Bun.sleep(20)
-    expect(seen).toEqual(["old", "before the rotation", "after the rotation"])
-    expect(fs.existsSync(join(root, "logs", "events.1.jsonl"))).toBe(true)
-  } finally {
-    await Effect.runPromise(Fiber.interrupt(fiber))
-    s.close()
-  }
-})
-
-test("a gateway's log level reaches Debug events, and --json keeps stderr quiet", async () => {
-  const logAll = Effect.gen(function* () {
-    yield* Effect.logDebug("Probe.").pipe(Effect.annotateLogs({ event: "runtime.probe" }))
-    yield* Effect.logInfo("Ready.").pipe(Effect.annotateLogs({ event: "runtime.ready" }))
-    yield* Effect.logWarning("Slow.").pipe(Effect.annotateLogs({ event: "runtime.slow" }))
+test.each([
+  [LevelDebug, ["Probe.", "Ready.", "Slow."]],
+  [LevelWarn, ["Slow."]]
+])("a gateway logs from its level up, and with --json mirrors nothing to stderr: %d", async (level, want) => {
+  const program = Effect.gen(function* () {
+    yield* Effect.logDebug("Probe.")
+    yield* Effect.logInfo("Ready.")
+    yield* Effect.logWarning("Slow.")
+    expect((yield* EventLog).sink.mirror).toBeUndefined()
   })
-  const names = (logs: string) =>
-    read(join(logs, "events.jsonl"))
-      .trim()
-      .split("\n")
-      .map((l) => parseEvent(l)?.message)
-  const debug = join(tempDir(), "logs")
-  await Effect.runPromise(
-    logAll.pipe(Effect.provide(gatewayLogLayer(debug, { level: LevelDebug, eventsToStderr: false, correlate: false })))
+  const { events } = await logged(program as Effect.Effect<void>, (logs) =>
+    gatewayLogLayer(logs, { level, eventsToStderr: false, correlate: false })
   )
-  expect(names(debug)).toEqual(["Probe.", "Ready.", "Slow."])
-  const warn = join(tempDir(), "logs")
-  await Effect.runPromise(
-    logAll.pipe(Effect.provide(gatewayLogLayer(warn, { level: LevelWarn, eventsToStderr: false, correlate: false })))
-  )
-  expect(names(warn)).toEqual(["Slow."])
+  expect(events.map((e) => e.message)).toEqual(want)
+})
+
+test("a log level between Effect's own maps to the nearest", () => {
   expect([LevelDebug, 0, LevelWarn, 8, -8, 13].map(effectLevel)).toEqual([
     "Debug",
     "Info",
@@ -138,12 +97,25 @@ test("a gateway's log level reaches Debug events, and --json keeps stderr quiet"
     "Trace",
     "None"
   ])
-  // eventsToStderr false (serve --json): nothing mirrored, whatever the service token says.
-  const quiet = await Effect.runPromise(
-    Effect.gen(function* () {
-      const { sink } = yield* EventLog
-      return sink.mirror
-    }).pipe(Effect.provide(gatewayLogLayer(join(tempDir(), "logs"), { eventsToStderr: false, correlate: false })))
-  )
-  expect(quiet).toBeUndefined()
+})
+
+test("following a log shows new events, across a rotation", async () => {
+  const { s, dir } = openLog()
+  info(s, "old")
+  const seen: Array<string> = []
+  const fiber = Effect.runFork(follow(join(dir, ".."), {}, (e) => Effect.sync(() => void seen.push(e.message))))
+  const shown = async (n: number) => {
+    for (let i = 0; i < 200 && seen.length < n; i++) await Bun.sleep(20)
+  }
+  try {
+    await shown(1)
+    info(s, "before the rotation")
+    s.size = ROTATE_BYTES
+    info(s, "after the rotation")
+    await shown(3)
+    expect(seen).toEqual(["old", "before the rotation", "after the rotation"])
+    expect(fs.existsSync(s.archive(1))).toBe(true)
+  } finally {
+    await Effect.runPromise(Fiber.interrupt(fiber))
+  }
 })

@@ -1,115 +1,168 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { expect, test } from "bun:test"
+/** A stored event: which lines the reader keeps, what is redacted as one is made, and what a shared bundle holds. */
+import { describe, expect, test } from "bun:test"
 import { Result } from "effect"
-import * as fs from "node:fs"
-import { join } from "node:path"
 import { diagnosticsEvent } from "../../src/obs/diagnostics.ts"
 import { attribute, boundedText, canonicalRoute, REDACTED } from "../../src/obs/event.ts"
 import { buildEvent, Group, LevelError, LevelInfo } from "../../src/obs/handler.ts"
-import { marshalSorted } from "../../src/shared/json.ts"
 import { fixed1, human, matches, parseEvent } from "../../src/obs/read.ts"
+import { marshalSorted } from "../../src/shared/json.ts"
 
-const diagnostics = (raw: string): string => {
-  const r = diagnosticsEvent(raw)
-  if (Result.isFailure(r)) throw new Error(r.failure.message)
-  return JSON.stringify(r.success)
+const EVENT = {
+  schemaVersion: 2,
+  id: "0b7c4a62-0f3b-4f6f-9d0e-6a8a1d2c3e4f",
+  timestamp: "2026-10-20T10:00:00.000Z",
+  severity: "info",
+  eventName: "gateway.request",
+  category: "http",
+  component: "gateway",
+  runtime: "gateway",
+  message: "Request served."
 }
+const TRACE = { traceId: "ab".repeat(16), spanId: "cd".repeat(8) }
+const HTTP = { method: "POST", path: "/v1/chat/completions", status: 200, durationMs: 12.5 }
 
-// The reader keeps exactly these lines, and a diagnostics bundle holds exactly this redaction of each.
-test("stored lines are accepted or refused and redacted for diagnostics as recorded", () => {
-  const cases: Array<{ line: string; accepted: boolean; diagnostics: string }> = JSON.parse(
-    fs.readFileSync(join(import.meta.dir, "testdata/events.json"), "utf8")
-  )
-  expect(cases.length).toBeGreaterThanOrEqual(40)
-  for (const c of cases) {
-    const e = parseEvent(c.line)
-    expect({ line: c.line, accepted: e !== undefined }).toEqual({ line: c.line, accepted: c.accepted })
-    if (e === undefined) continue
-    expect(diagnostics(e.raw)).toBe(c.diagnostics)
-  }
+const numbered = (n: number) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`k${i}`, i]))
+const stored = (changes: object) => JSON.stringify({ ...EVENT, ...changes })
+
+describe("the reader keeps an event", () => {
+  test.each<[object]>([
+    [{}],
+    [{ message: "x".repeat(2048) }],
+    [{ id: "00000000-0000-0000-0000-000000000000" }],
+    [{ timestamp: "2026-10-20T10:00:00+02:00" }],
+    [{ timestamp: "2026-10-20T10:00Z" }],
+    [{ requestId: "req-1:a.b_c" }],
+    [{ trace: TRACE }],
+    [{ http: HTTP }],
+    [{ http: { ...HTTP, path: "/app/api/v1/models" } }],
+    [{ error: { type: "Error", message: "failed", code: "E1" } }],
+    [{ attributes: numbered(32) }]
+  ])("with %p", (changes) => {
+    expect(parseEvent(stored(changes))?.raw).toBe(stored(changes))
+  })
 })
 
-// Counts are metrics even when their names look like content; only a non-negative number gets
-// through, so text under those names stays redacted.
-test("token and size counts pass only as non-negative numbers", () => {
-  for (const key of ["input_chars", "output_bytes", "prompt_tokens"]) {
-    expect(attribute(key, 256)).toEqual([key, 256])
-    expect(attribute(key, "the secret text")?.[1]).toBe(REDACTED)
-    expect(attribute(key, -1)?.[1]).toBe(REDACTED)
-  }
-  for (const key of ["input", "input_text", "output", "output_text", "prompt"]) {
-    expect(attribute(key, 256)?.[1]).toBe(REDACTED)
-  }
-})
-
-const base = (extra: Record<string, unknown>) =>
-  JSON.stringify({
-    schemaVersion: 2,
-    id: "x",
-    timestamp: "t",
-    severity: "info",
-    eventName: "e",
-    category: "c",
-    component: "g",
-    runtime: "r",
-    message: "m",
-    ...extra
+describe("the reader drops a line", () => {
+  test.each<[object]>([
+    [{ schemaVersion: 1 }],
+    [{ message: undefined }],
+    [{ message: "" }],
+    [{ message: "x".repeat(2049) }],
+    [{ eventName: "Bad.Name" }],
+    [{ component: "Gateway" }],
+    [{ severity: "fatal" }],
+    [{ category: "other" }],
+    [{ runtime: "kokoro" }],
+    [{ id: "not-a-uuid" }],
+    [{ timestamp: "2026-10-20 10:00:00" }],
+    [{ timestamp: "2026-13-20T10:00:00Z" }],
+    [{ requestId: "bad id" }],
+    [{ trace: { ...TRACE, traceId: "0".repeat(32) } }],
+    [{ trace: { ...TRACE, traceId: TRACE.traceId.toUpperCase() } }],
+    [{ http: { ...HTTP, path: "/v1/other" } }],
+    [{ http: { ...HTTP, method: "TRACE" } }],
+    [{ http: { ...HTTP, status: 200.5 } }],
+    [{ http: { ...HTTP, durationMs: 3_600_001 } }],
+    [{ http: { ...HTTP, extra: 1 } }],
+    [{ error: { type: "", message: "failed" } }],
+    [{ error: { type: "Error", message: "failed", code: "" } }],
+    [{ attributes: { Model: "x" } }],
+    [{ attributes: { model: { nested: true } } }],
+    [{ attributes: { model: "y".repeat(513) } }],
+    [{ attributes: numbered(33) }],
+    [{ extra: true }]
+  ])("with %p", (changes) => {
+    expect(parseEvent(stored(changes))).toBeUndefined()
   })
 
-// A bundle exists to be shared, so it doesn't say who it came from.
-test("a diagnostics bundle says nothing of who it came from", () => {
-  const name = "planted-person"
-  const address = "planted@example.com"
-  const home = "/Users/" + name + "/.local/share/local-base"
-  const cases: Array<[string, Record<string, unknown>]> = [
-    ["the root", { attributes: { root: home } }],
-    ["a key's name, in capitals", { attributes: { AUTH_PRINCIPAL_NAME: name } }],
-    ["a key's name", { attributes: { auth_principal_name: name } }],
-    ["a key's id", { attributes: { auth_principal_id: name } }],
-    ["who acted", { attributes: { actor_id: name } }],
-    ["what they acted on", { attributes: { target_id: name } }],
-    ["an address", { attributes: { email: address } }],
-    ["a path in the message", { message: "Could not open " + home + "/gateway.db: no such file." }],
-    ["a path in the error", { error: { message: "open " + home + ": denied" } }],
-    ["a path in an attribute", { attributes: { detail: "stat " + home } }],
-    ["a Linux home", { message: "open /home/" + name + "/x: denied" }],
-    ["an address in the message", { message: "The mail server refused " + address + "." }],
-    ["an address in the error", { error: { message: "550 no such user " + address } }],
-    ["an address in an attribute", { attributes: { detail: "to " + address } }]
-  ]
-  for (const [what, extra] of cases) {
-    const got = diagnostics(base(extra))
-    expect({ what, leaks: got.includes(name) || got.includes(address) }).toEqual({ what, leaks: false })
+  test.each(["{", "[]", '"text"'])("that is no event: %p", (line) => {
+    expect(parseEvent(line)).toBeUndefined()
+  })
+})
+
+/** The event a diagnostics bundle holds for a stored one. */
+const bundled = (changes: object) => {
+  const r = diagnosticsEvent(stored(changes))
+  if (Result.isFailure(r)) throw new Error(r.failure.message)
+  return r.success
+}
+
+describe("a diagnostics bundle", () => {
+  const PERSON = "planted-person"
+  const ADDRESS = "planted@example.com"
+  const HOME = `/Users/${PERSON}/.local/share/local-base`
+  test.each<[string, object]>([
+    ["the root", { attributes: { root: HOME } }],
+    ["a key's name, in capitals", { attributes: { AUTH_PRINCIPAL_NAME: PERSON } }],
+    ["a key's name", { attributes: { auth_principal_name: PERSON } }],
+    ["a key's id", { attributes: { auth_principal_id: PERSON } }],
+    ["who acted", { attributes: { actor_id: PERSON } }],
+    ["what they acted on", { attributes: { target_id: PERSON } }],
+    ["an address", { attributes: { email: ADDRESS } }],
+    ["a path in the message", { message: `Could not open ${HOME}/gateway.db: no such file.` }],
+    ["a path in the error", { error: { message: `open ${HOME}: denied` } }],
+    ["a path in an attribute", { attributes: { detail: `stat ${HOME}` } }],
+    ["a Linux home", { message: `open /home/${PERSON}/x: denied` }],
+    ["an address in the message", { message: `The mail server refused ${ADDRESS}.` }],
+    ["an address in the error", { error: { message: `550 no such user ${ADDRESS}` } }],
+    ["an address in an attribute", { attributes: { detail: `to ${ADDRESS}` } }]
+  ])("doesn't say who it came from: %s", (_, changes) => {
+    expect(JSON.stringify(bundled(changes))).not.toMatch(/planted/)
+  })
+
+  test.each<[object, object]>([
+    [
+      { message: "Authorization: Bearer abcdefghijklmnop token=hf_abcdefghijklmnop" },
+      { message: "Authorization=[REDACTED] [REDACTED] token=[REDACTED]" }
+    ],
+    [{ message: 'payload {"prompt": "hello"}' }, { message: "[REDACTED REQUEST OR MODEL CONTENT]" }],
+    [
+      { message: "see https://user:pass@example.com/x?api_key=secret&ok=1" },
+      { message: "see https://[REDACTED]@example.com/x?api_key=[REDACTED]" }
+    ],
+    [{ message: "cookie: session=abc; other=1" }, { message: "cookie: [REDACTED]" }],
+    [{ component: "auth-token-abcdefghijklmnop" }, { component: "diagnostics" }],
+    [
+      { error: { type: "Error", message: "spawn failed: password=hunter2" } },
+      { error: { message: "spawn failed: password=[REDACTED]" } }
+    ],
+    [
+      { attributes: { api_key: "lb_abcdefghijklmnop", completion_tokens: -1, note: "Bearer abcdefghijkl" } },
+      { attributes: { api_key: REDACTED, completion_tokens: REDACTED, note: "Bearer [REDACTED]" } }
+    ]
+  ])("redacts again what the log let through: %p", (changes, want) => {
+    expect(bundled(changes)).toEqual({ ...EVENT, ...want })
+  })
+
+  test("leaves out the request, its trace and its HTTP details, and keeps what helps", () => {
+    const useful = {
+      severity: "error",
+      eventName: "runtime.exited",
+      attributes: { model_id: "qwen", status: 503, auth_source: "stored_key", ok: true, detail: "/opt/local-base/x" }
+    }
+    const message = "\u001b[31mCould not open\u001b[0m /Users/someone/.local/share/local-base/gateway.db: no such file."
+    expect(bundled({ ...useful, message, requestId: "req-1", trace: TRACE, http: HTTP })).toEqual({
+      ...EVENT,
+      ...useful,
+      message: expect.stringMatching(/^Could not open .*gateway\.db: no such file\.$/)
+    })
+  })
+})
+
+test("a size or token count is kept only as a number, and anything else under such a name is redacted", () => {
+  for (const key of ["input_chars", "output_bytes", "prompt_tokens"]) {
+    expect([256, "the secret text", -1].map((v) => attribute(key, v)?.[1])).toEqual([256, REDACTED, REDACTED])
+  }
+  for (const key of ["input", "input_text", "output", "output_text", "prompt"]) {
+    expect([key, attribute(key, 256)?.[1]]).toEqual([key, REDACTED])
   }
 })
 
-// What makes a bundle useful stays: the event, the model, the status, and which file it was.
-test("a diagnostics bundle keeps what helps", () => {
-  const raw = `{"schemaVersion":2,"id":"x","timestamp":"t","severity":"error","eventName":"runtime.exited","category":"c","component":"g","runtime":"r",
-		"message":"Could not open /Users/someone/.local/share/local-base/gateway.db: no such file.",
-		"error":{"message":"exit status 1"},
-		"attributes":{"model_id":"qwen","status":503,"auth_outcome":"authenticated","auth_source":"stored_key","detail":"/opt/local-base/x"}}`
-  const got = diagnostics(raw)
-  for (const want of [
-    "runtime.exited",
-    "qwen",
-    "503",
-    "authenticated",
-    "stored_key",
-    "gateway.db: no such file",
-    "exit status 1",
-    "/opt/local-base/x"
-  ]) {
-    expect(got).toContain(want)
-  }
-})
-
-// Keys sorted, HTML escaped, and it reads back as a valid event.
-test("an event is written with sorted keys and escaped HTML", () => {
-  const time = new Date("2026-10-20T10:00:00.5Z")
+test("an event is written with sorted keys, escaped HTML and redacted secrets", () => {
   const { event } = buildEvent({
-    time,
+    time: new Date("2026-10-20T10:00:00.5Z"),
     level: LevelError,
     message: "Backend <exited> & gone",
     attrs: [
@@ -120,23 +173,22 @@ test("an event is written with sorted keys and escaped HTML", () => {
       ["error_type", "ExitError"],
       ["model_id", "qwen"],
       ["api_key", "lb_abcdefghijklmnop"],
-      ["prompt_tokens", 12],
       ["nested", new Group([["inner", true]])],
       ["http", { method: "GET", path: "/app/settings", status: 200, durationMs: 1.5 }]
     ]
   })
-  const line = marshalSorted({ ...event, id: "0b7c4a62-0f3b-4f6f-9d0e-6a8a1d2c3e4f" })
+  const line = marshalSorted({ ...event, id: EVENT.id })
   expect(line).toBe(
-    `{"attributes":{"api_key":"[REDACTED]","inner":true,"model_id":"qwen","prompt_tokens":12,"ui_route":"/app/settings"},` +
+    `{"attributes":{"api_key":"[REDACTED]","inner":true,"model_id":"qwen","ui_route":"/app/settings"},` +
       `"category":"runtime","component":"llama-server","error":{"message":"exit status 1","type":"ExitError"},` +
       `"eventName":"runtime.exited","http":{"durationMs":1.5,"method":"GET","path":"/app","status":200},` +
-      `"id":"0b7c4a62-0f3b-4f6f-9d0e-6a8a1d2c3e4f","message":"Backend \\u003cexited\\u003e \\u0026 gone",` +
+      `"id":"${EVENT.id}","message":"Backend \\u003cexited\\u003e \\u0026 gone",` +
       `"requestId":"req-1","runtime":"gateway","schemaVersion":2,"severity":"error","timestamp":"2026-10-20T10:00:00.500Z"}`
   )
   expect(parseEvent(line)).toBeDefined()
 })
 
-test("an empty message and unknown fields fall back to defaults", () => {
+test("an event given nothing usable falls back to defaults", () => {
   const { event } = buildEvent({
     time: new Date(0),
     level: LevelInfo - 4,
@@ -147,40 +199,31 @@ test("an empty message and unknown fields fall back to defaults", () => {
       ["request_id", "has a space"]
     ]
   })
-  expect(event["message"]).toBe("Unknown error")
-  expect(event["severity"]).toBe("debug")
-  expect(event["category"]).toBe("gateway")
-  expect(event["runtime"]).toBe("gateway")
-  expect(event["eventName"]).toBe("localbase.event")
+  expect(event).toMatchObject({
+    message: "Unknown error",
+    severity: "debug",
+    category: "gateway",
+    runtime: "gateway",
+    eventName: "localbase.event"
+  })
   expect(event["requestId"]).toBeUndefined()
 })
 
-test("routes are canonical and text is redacted and bounded", () => {
-  expect(canonicalRoute("/_localbase/backends")).toEqual({
-    route: "/_localbase/model-management",
-    uiPage: "/_localbase/backends"
-  })
-  expect(canonicalRoute("/app/static/x.css")).toEqual({ route: "/app/assets/{asset}", uiPage: "" })
-  expect(canonicalRoute("/nope")).toEqual({ route: "unmatched-route", uiPage: "" })
-  expect(boundedText("Authorization: Bearer abcdefghijklmnop", 2048)).toBe("Authorization=[REDACTED] [REDACTED]")
+test.each([
+  ["/_localbase/backends", "/_localbase/model-management", "/_localbase/backends"],
+  ["/app/static/x.css", "/app/assets/{asset}", ""],
+  ["/nope", "unmatched-route", ""]
+])("the route logged for %s is %s", (path, route, uiPage) => {
+  expect(canonicalRoute(path)).toEqual({ route, uiPage })
+})
+
+test("long text ends in an ellipsis", () => {
   expect(boundedText("x".repeat(10), 5)).toBe("xxxx…")
 })
 
-test("a line prints for a person and filters by time", () => {
-  const e = parseEvent(
-    JSON.stringify({
-      schemaVersion: 2,
-      id: "0b7c4a62-0f3b-4f6f-9d0e-6a8a1d2c3e4f",
-      timestamp: "2024-02-29T23:00:00-05:00",
-      severity: "info",
-      eventName: "http.request",
-      category: "http",
-      component: "gateway",
-      runtime: "gateway",
-      message: "ok",
-      http: { method: "GET", path: "/v1/models", status: 200, durationMs: 12.25 }
-    })
-  )
+test("an event prints for a person, and is filtered by its time in any zone", () => {
+  const http = { method: "GET", path: "/v1/models", status: 200, durationMs: 12.25 }
+  const e = parseEvent(stored({ timestamp: "2024-02-29T23:00:00-05:00", message: "ok", http }))
   if (e === undefined) throw new Error("not an event")
   expect(human(e)).toBe("2024-02-29T23:00:00-05:00 INFO gateway ok GET /v1/models 200 12.2ms")
   expect(matches({ since: new Date("2024-03-01T03:00:00Z") }, e)).toBe(true)

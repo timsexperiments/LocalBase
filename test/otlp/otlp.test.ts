@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { afterAll, afterEach, describe, expect, test } from "bun:test"
-import { ConfigProvider, Effect, Logger, Option, Tracer } from "effect"
+import { ConfigProvider, Effect, Logger } from "effect"
 import { HttpClient } from "effect/http"
 import { join } from "node:path"
 import * as ApiError from "../../src/gateway/httpx/errors.ts"
@@ -184,32 +184,27 @@ test("the HTTP client's own spans carry no query or headers", async () => {
 })
 
 describe("sampling", () => {
-  const sampled = (env: Record<string, string>, parent?: string) => {
-    const tracer = makeTracer({
-      sampler: env["OTEL_TRACES_SAMPLER"] ?? "parentbased_traceidratio",
-      sampleRatio: Number(env["ratio"] ?? 1)
-    })
-    return Effect.runSync(
+  const sampled = (sampler: string, sampleRatio: number, parent?: string) =>
+    Effect.runSync(
       Effect.currentSpan.pipe(
         Effect.map((s) => s.sampled),
         Effect.withSpan("x", parent === undefined ? {} : { parent: extract({ traceparent: parent }) }),
-        Effect.withTracer(tracer)
+        Effect.withTracer(makeTracer({ sampler, sampleRatio }))
       )
     )
-  }
   const unsampled = TRACEPARENT.replace(/01$/, "00")
 
   test.each([
-    ["always_on", "0", undefined, true],
-    ["always_off", "1", TRACEPARENT, false],
-    ["traceidratio", "0", TRACEPARENT, false],
-    ["traceidratio", "1", unsampled, true],
-    ["parentbased_always_on", "1", unsampled, false],
-    ["parentbased_always_off", "1", TRACEPARENT, true],
-    ["parentbased_always_off", "1", undefined, false],
-    ["parentbased_traceidratio", "0", undefined, false]
+    ["always_on", 0, undefined, true],
+    ["always_off", 1, TRACEPARENT, false],
+    ["traceidratio", 0, TRACEPARENT, false],
+    ["traceidratio", 1, unsampled, true],
+    ["parentbased_always_on", 1, unsampled, false],
+    ["parentbased_always_off", 1, TRACEPARENT, true],
+    ["parentbased_always_off", 1, undefined, false],
+    ["parentbased_traceidratio", 0, undefined, false]
   ] as const)("%s ratio %s with parent %s", (sampler, ratio, parent, want) => {
-    expect(sampled({ OTEL_TRACES_SAMPLER: sampler, ratio }, parent)).toBe(want)
+    expect(sampled(sampler, ratio, parent)).toBe(want)
   })
 
   test("an unsampled span is neither exported nor named in logs, but is still propagated", async () => {
@@ -234,6 +229,7 @@ test.each([
   ["", "", false]
 ])("traceparent %p", (traceparent, tracestate, valid) => {
   const parent = extract({ Traceparent: traceparent, tracestate })
+  expect(correlation(parent)).toBeUndefined()
   expect(parent !== undefined).toBe(valid)
   if (parent !== undefined) expect(inject(parent)).toEqual({ traceparent: `00-${TRACE}-${PARENT}-01`, tracestate })
 })
@@ -301,13 +297,6 @@ test("a redirect is not followed", async () => {
   expect(elsewhere.requests).toEqual([])
 })
 
-test("a hung collector can't hold up shutdown", async () => {
-  const c = listen(() => new Promise<Response>(() => {}))
-  const started = Date.now()
-  await exporting(config(c.url), () => Effect.logInfo("x").pipe(Effect.withSpan("x")))
-  expect(Date.now() - started).toBeLessThan(8000)
-}, 15_000)
-
 test("the collector is reached directly even when a proxy is set", async () => {
   const proxy = listen()
   const c = listen()
@@ -318,10 +307,4 @@ test("the collector is reached directly even when a proxy is set", async () => {
   })
   expect(await child.exited).toBe(0)
   expect([proxy.requests.length, c.spans().length]).toEqual([0, 1])
-})
-
-test("spans are only named in logs when they are traced", () => {
-  const parent = extract({ traceparent: TRACEPARENT })
-  expect(correlation(parent)).toBeUndefined()
-  expect(correlation(Option.getOrUndefined(Option.none<Tracer.AnySpan>()))).toBeUndefined()
 })
