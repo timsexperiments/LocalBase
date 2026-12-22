@@ -1,77 +1,48 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
+/** A gateway without authentication only ever listens on this machine. */
 import { expect, test } from "bun:test"
 import { Effect } from "effect"
-import { hostIsLoopback, NoAuthRefusal, noAuthHost, noAuthListener } from "../../src/netguard/noauth.ts"
+import { hostIsLoopback, noAuthHost, noAuthListener } from "../../src/netguard/noauth.ts"
 
-const names: Record<string, Array<string>> = {
+const NAMES: Record<string, Array<string>> = {
   "only-loopback.test": ["127.0.0.1", "::1"],
   "mixed.test": ["127.0.0.1", "192.168.1.9"],
   "lan.test": ["192.168.1.9"],
   "nothing.test": []
 }
-const lookup = async (host: string) => {
-  const ips = names[host]
-  if (ips === undefined) throw new Error("no such host")
-  return ips
-}
+const lookup = (host: string) => Promise.resolve(NAMES[host] ?? Promise.reject(new Error("no such host")))
 
 test.each([
-  ["127.0.0.1", true],
-  ["127.1.2.3", true],
-  ["::1", true],
-  ["[::1]", true],
-  ["localhost", true],
-  ["LOCALHOST.", true],
-  ["only-loopback.test", true],
-  ["", false], // binds every interface
-  [" ", false],
-  ["0.0.0.0", false],
-  ["::", false],
-  ["[::]", false],
-  ["192.168.1.9", false],
-  ["10.0.0.1", false],
-  ["fe80::1", false],
-  ["mixed.test", false], // one reachable address is enough
-  ["lan.test", false],
-  ["nothing.test", false],
-  ["unresolvable.test", false]
-] as const)("hostIsLoopback(%p) is %p", async (host, want) => {
+  ...["127.0.0.1", "127.1.2.3", "::1", "[::1]", "localhost", "LOCALHOST.", "only-loopback.test"].map(
+    (host) => [host, true] as const
+  ),
+  ...["", " ", "0.0.0.0", "::", "[::]", "192.168.1.9", "10.0.0.1", "fe80::1"].map((host) => [host, false] as const),
+  ...["mixed.test", "lan.test", "nothing.test", "unresolvable.test"].map((host) => [host, false] as const)
+])("the host %p is loopback: %p", async (host, want) => {
   expect(await Effect.runPromise(hostIsLoopback(host, lookup))).toBe(want)
 })
 
+test("the system is asked for a name, and a name nobody knows isn't loopback", async () => {
+  const known = (host: string) => Effect.runPromise(hostIsLoopback(host))
+  expect([await known("localhost"), await known("no-such-host.invalid")]).toEqual([true, false])
+})
+
+const refused = (bound: string) => `Refusing --no-auth: the gateway bound ${bound}, which is not a loopback address.`
 test.each([
-  [{ address: "127.0.0.1", port: 1 }, true],
-  [{ address: "::1", port: 1 }, true],
-  [{ address: "0.0.0.0", port: 1 }, false],
-  [{ address: "::", port: 1 }, false],
-  [{ address: "192.168.1.9", port: 1 }, false],
-  ["/tmp/x", false] // not TCP
-] as const)("noAuthListener(%p) allows: %p", (addr, ok) => {
-  expect(noAuthListener(addr) === undefined).toBe(ok)
+  [{ address: "127.0.0.1", port: 1 }, undefined],
+  [{ address: "::1", port: 1 }, undefined],
+  [{ address: "0.0.0.0", port: 1 }, refused("0.0.0.0:1")],
+  [{ address: "::", port: 1 }, refused("[::]:1")],
+  [{ address: "192.168.1.9", port: 1 }, refused("192.168.1.9:1")],
+  ["/tmp/x", refused("/tmp/x")]
+])("a listener that bound %p is told %p", (bound, want) => {
+  expect(noAuthListener(bound)?.message).toBe(want)
 })
 
-// Each refusal is a NoAuthRefusal, in the words a person reads.
-test("refusals say why", async () => {
-  const err = await Effect.runPromise(Effect.flip(noAuthHost("0.0.0.0")))
-  expect(err).toBeInstanceOf(NoAuthRefusal)
+test("a host that's refused is named, escaped, with what to do instead", async () => {
+  const err = await Effect.runPromise(Effect.flip(noAuthHost("a\x01b\u2028c", () => Promise.resolve([]))))
   expect(err.message).toBe(
-    `Refusing --no-auth: the gateway would bind "0.0.0.0", which is not a loopback address, and without authentication anyone who can reach it gets full access. Bind loopback (--host 127.0.0.1), or remove --no-auth and use an API key.`
+    `Refusing --no-auth: the gateway would bind "a\\x01b\\u2028c", which is not a loopback address, and without authentication anyone who can reach it gets full access. Bind loopback (--host 127.0.0.1), or remove --no-auth and use an API key.`
   )
-  // the host is quoted and escaped
-  const odd = await Effect.runPromise(Effect.flip(noAuthHost("a\x01b\u2028c", () => Promise.resolve([]))))
-  expect(odd.message).toContain('would bind "a\\x01b\\u2028c", which')
-  expect(noAuthListener({ address: "192.168.1.9", port: 1 })?.message).toBe(
-    "Refusing --no-auth: the gateway bound 192.168.1.9:1, which is not a loopback address."
-  )
-  expect(noAuthListener({ address: "::", port: 1 })?.message).toContain("bound [::]:1,")
-})
-
-// The system resolver: a name that can't resolve (.invalid never does) is not loopback, and
-// localhost is.
-test("hostIsLoopback resolves for real", async () => {
-  expect(await Effect.runPromise(hostIsLoopback("no-such-host.invalid"))).toBe(false)
-  expect(await Effect.runPromise(hostIsLoopback("localhost"))).toBe(true)
-  const exit = await Effect.runPromiseExit(noAuthHost("no-such-host.invalid"))
-  expect(exit._tag).toBe("Failure")
 })

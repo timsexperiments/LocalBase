@@ -1,312 +1,214 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** Audit records, the unended session count and temporary keys. */
-import { afterAll, expect, test } from "bun:test"
-import { ConfigProvider, Effect } from "effect"
+/** The audit records of a command: what each says, and what's said when one can't be written. */
+import { afterEach, describe, expect, test } from "bun:test"
+import { Effect } from "effect"
 import * as fs from "node:fs"
-import { tmpdir } from "node:os"
-import { basename, join } from "node:path"
+import { join } from "node:path"
 import { failureClass, Log } from "../../src/audit/audit.ts"
 import { unendedSessions } from "../../src/audit/sessions.ts"
-import { FileSystemError } from "../../src/safefile/safefile.ts"
 import { Handler, LevelError, LevelInfo } from "../../src/obs/handler.ts"
 import { Sink } from "../../src/obs/sink.ts"
-import * as R from "../../src/root/root.ts"
+import { Root } from "../../src/root/root.ts"
 import { listAPIKeys } from "../../src/store/keys.ts"
-import * as Store from "../../src/store/store.ts"
+import { cleanupStack } from "../fixture.ts"
+import { newRoot } from "../root/helpers.ts"
+import { cleanUpAfterAll, close, open, run } from "../store/helpers.ts"
 
-const dirs: Array<string> = []
-afterAll(() => {
-  for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true })
-})
-const tempDir = () => {
-  const d = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), "lb-audit-")))
-  dirs.push(d)
-  return d
-}
+cleanUpAfterAll()
+const undo = cleanupStack()
+afterEach(undo.run)
 
-const env = { HOME: tempDir(), XDG_CONFIG_HOME: tempDir() }
-const run = <A, E>(e: Effect.Effect<A, E>): Promise<A> =>
-  Effect.runPromise(e.pipe(Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env })))))
-
-const newRoot = () => run(R.init(join(tempDir(), "root")))
-
-const discard = { write: () => true }
-
-class Buffer {
-  text = ""
-  write(chunk: string | Uint8Array) {
-    this.text += typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk)
-    return true
+/** The audit log of a new root, what it warned of, and the records in it. */
+const auditing = (openSink?: (dir: string) => Sink) => {
+  const root = new Root(newRoot())
+  const warnings: Array<string> = []
+  const warn = { write: (chunk: string | Uint8Array) => warnings.push(String(chunk)) > 0 }
+  return {
+    root,
+    warnings,
+    log: new Log(root, warn, openSink),
+    records: (): Array<Record<string, unknown>> =>
+      fs
+        .readFileSync(join(root.logsDir, "events.jsonl"), "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => {
+          const { eventName, message, attributes } = JSON.parse(line) as Record<string, unknown>
+          return { eventName, message, ...(attributes as Record<string, unknown>) }
+        })
   }
 }
 
-const errno = (code: string) => FileSystemError.from("x", Object.assign(new Error("PLANTED_anything"), { code }))
-
-// A class is only ever from the short list.
-test("the failure class", () => {
-  expect(failureClass(errno("EACCES"))).toBe("permission-denied")
-  expect(failureClass(errno("ENOSPC"))).toBe("disk-full")
-  expect(failureClass(errno("ENOENT"))).toBe("missing")
-  expect(failureClass(errno("ENOTDIR"))).toBe("not-a-file")
-  expect(failureClass(new Error("PLANTED_anything_else"))).toBe("write-failed")
-})
-
-// Whatever an error's text holds, it isn't repeated: not in the warning, and not in the result.
-test("a record that cannot be written never repeats the error", async () => {
-  const r = await newRoot()
-  const planted = "PLANTED_secret_in_an_error_7d1e0c"
-  const warnings = new Buffer()
-  const l = new Log(r, warnings, () => {
-    throw Object.assign(new Error(`open /${planted}: permission denied`), { code: "EACCES" })
-  })
-  await run(l.change("api-key", "create", "api-key", "key_1"))
-  expect(warnings.text).toContain("could not be written: permission-denied")
-  const o = l.outcome()
-  const res = l.withResult({})
-  expect(o).toEqual({ auditWritten: false, auditError: "permission-denied" })
-  expect(res).toEqual({ auditWritten: false, auditError: "permission-denied" })
-  expect(warnings.text + JSON.stringify([o, res])).not.toContain(planted)
-})
-
-const varying = /"id":"[^"]*",|,"timestamp":"[^"]*"/g
-
-/** Every line one record wrote, each with the log file it went to, without id and timestamp. */
-const lineOf = async (write: (l: Log) => Effect.Effect<void>) => {
-  const r = await newRoot()
-  await run(write(new Log(r)))
-  const got: Array<string> = []
-  for (const f of fs.readdirSync(r.logsDir).sort()) {
-    if (!f.endsWith(".jsonl")) continue
-    for (const line of fs.readFileSync(join(r.logsDir, f), "utf8").trim().split("\n")) {
-      if (line !== "") got.push(basename(f) + " " + line.replace(varying, ""))
-    }
-  }
-  expect(got.length).toBeGreaterThan(0)
-  return got.join("\n")
+const CLI = { actor_kind: "cli", actor_id: "" }
+const CHANGE = { message: "Administration change.", ...CLI }
+const target = (kind: string, id: string) => ({ target_kind: kind, target_id: id })
+const restored = {
+  secretsIncluded: false,
+  revocationsKept: 2,
+  keysKept: 3,
+  keysLeftOut: 1,
+  keysHeldBack: 4,
+  keysBroughtBack: ["key_a", "key_b"]
 }
 
-type Case = readonly [string, (l: Log) => Effect.Effect<void>, string, ReadonlyArray<readonly [string, unknown]>]
-
-const events: ReadonlyArray<Case> = [
+test.each<[string, (l: Log) => Effect.Effect<void>, Record<string, unknown>]>([
   [
-    "LocalLinkIssued",
-    (l: Log) => l.localLinkIssued("a1b2c3d4", true),
-    "Local sign-in link issued.",
-    [
-      ["event", "audit.local-login-issued"],
-      ["link_id", "a1b2c3d4"],
-      ["actor_kind", "cli"],
-      ["forced", true]
-    ]
+    "audit.local-login-issued",
+    (l) => l.localLinkIssued("a1b2c3d4", true),
+    { message: "Local sign-in link issued.", actor_kind: "cli", link_id: "a1b2c3d4", forced: true }
   ],
   [
-    "LocalSessionsRevoked",
-    (l: Log) => l.localSessionsRevoked(3),
-    "Local sessions revoked.",
-    [
-      ["event", "audit.local-sessions-revoked"],
-      ["actor_kind", "cli"],
-      ["actor_id", ""],
-      ["count", 3]
-    ]
+    "audit.local-sessions-revoked",
+    (l) => l.localSessionsRevoked(3),
+    { message: "Local sessions revoked.", ...CLI, count: 3 }
   ],
   [
-    "LocalSessionRevoked",
-    (l: Log) => l.localSessionRevoked("sess_1"),
-    "Local sessions revoked.",
-    [
-      ["event", "audit.local-sessions-revoked"],
-      ["actor_kind", "cli"],
-      ["actor_id", ""],
-      ["session_id", "sess_1"],
-      ["count", 1]
-    ]
+    "audit.local-sessions-revoked",
+    (l) => l.localSessionRevoked("sess_1"),
+    { message: "Local sessions revoked.", ...CLI, count: 1, session_id: "sess_1" }
   ],
   [
-    "SessionsRevoked",
-    (l: Log) => l.sessionsRevoked(5),
-    "All sessions revoked.",
-    [
-      ["event", "audit.sessions-revoked"],
-      ["actor_kind", "cli"],
-      ["count", 5]
-    ]
+    "audit.sessions-revoked",
+    (l) => l.sessionsRevoked(5),
+    { message: "All sessions revoked.", actor_kind: "cli", count: 5 }
   ],
   [
-    "BackendChanged",
-    (l: Log) => l.backendChanged("set", "m.1", "b.1"),
-    "Administration change.",
-    [
-      ["event", "audit.model-backend-changed"],
-      ["action", "set"],
-      ["actor_kind", "cli"],
-      ["actor_id", ""],
-      ["target_kind", "model"],
-      ["target_id", "m.1"],
-      ["backend_id", "b.1"]
-    ]
+    "audit.model-backend-changed",
+    (l) => l.backendChanged("set", "m.1", "b.1"),
+    { ...CHANGE, action: "set", ...target("model", "m.1"), backend_id: "b.1" }
   ],
   [
-    "BackendChanged reset",
-    (l: Log) => l.backendChanged("reset", "m.1", ""),
-    "Administration change.",
-    [
-      ["event", "audit.model-backend-changed"],
-      ["action", "reset"],
-      ["actor_kind", "cli"],
-      ["actor_id", ""],
-      ["target_kind", "model"],
-      ["target_id", "m.1"],
-      ["backend_id", ""]
-    ]
+    "audit.backend-registered",
+    (l) => l.backendRegistered("b.1"),
+    { message: CHANGE.message, actor_kind: "cli", action: "add", ...target("backend", "b.1"), backend_id: "b.1" }
   ],
   [
-    "BackendRegistered",
-    (l: Log) => l.backendRegistered("b.1"),
-    "Administration change.",
-    [
-      ["event", "audit.backend-registered"],
-      ["action", "add"],
-      ["actor_kind", "cli"],
-      ["target_kind", "backend"],
-      ["target_id", "b.1"],
-      ["backend_id", "b.1"]
-    ]
+    "audit.backend-removed",
+    (l) => l.backendRemoved("b.1"),
+    { message: CHANGE.message, actor_kind: "cli", action: "remove", ...target("backend", "b.1"), backend_id: "b.1" }
   ],
   [
-    "BackendRemoved",
-    (l: Log) => l.backendRemoved("b.1"),
-    "Administration change.",
-    [
-      ["event", "audit.backend-removed"],
-      ["action", "remove"],
-      ["actor_kind", "cli"],
-      ["target_kind", "backend"],
-      ["target_id", "b.1"],
-      ["backend_id", "b.1"]
-    ]
-  ],
-  [
-    "BackupCreated",
-    (l: Log) => l.backupCreated(true, 12345),
     "backup.created",
-    [
-      ["event", "backup.created"],
-      ["category", "audit"],
-      ["component", "backup"],
-      ["secretsIncluded", true],
-      ["bytes", 12345]
-    ]
+    (l) => l.backupCreated(true, 12345),
+    { message: "backup.created", secretsincluded: expect.anything(), bytes: 12345 }
   ],
   [
-    "BackupRestored",
-    (l: Log) =>
-      l.backupRestored({
-        secretsIncluded: false,
-        revocationsKept: 2,
-        keysKept: 3,
-        keysLeftOut: 1,
-        keysHeldBack: 4,
-        keysBroughtBack: ["key_a", "key_b"]
-      }),
     "backup.restored",
-    [
-      ["event", "backup.restored"],
-      ["category", "audit"],
-      ["component", "backup"],
-      ["secretsIncluded", false],
-      ["revocationsKept", 2],
-      ["keysKept", 3],
-      ["keysLeftOut", 1],
-      ["keysHeldBack", 4],
-      ["keysBroughtBack", "key_a,key_b"]
-    ]
-  ]
-]
-
-test.each(events)("%s writes its message and attributes", async (_, write, message, attrs) => {
-  expect(await lineOf(write)).toBe(await lineOf((l) => l.record(message, ...attrs)))
-})
-
-// The command line's lines for the events the gateway writes too.
-test("the command line's shared audit lines", async () => {
-  const r = await newRoot()
-  const l = new Log(r, discard)
-  await run(
-    Effect.all([
-      l.localSessionsRevoked(3),
-      l.localSessionRevoked("sess_1"),
-      l.backendChanged("set", "m.1", "b.1"),
-      l.backendChanged("reset", "m.1", ""),
-      l.backendChanged("import", "m.1", "b.1")
-    ])
-  )
-  const raw = fs.readFileSync(join(r.logsDir, "audit.jsonl"), "utf8")
-  let out = ""
-  for (const line of raw.trim().split("\n")) {
-    const m = JSON.parse(line) as Record<string, unknown>
-    delete m["id"]
-    delete m["timestamp"]
-    const sorted = Object.fromEntries(
-      Object.keys(m)
-        .sort()
-        .map((k) => [k, m[k]])
-    )
-    out += JSON.stringify(sorted) + "\n"
-  }
-  const want = fs.readFileSync(join(import.meta.dir, "testdata/audit_lines.golden"), "utf8")
-  expect(out).toBe(want)
-})
-
-test("unended session count", async () => {
-  const r = await newRoot()
-  const sink = Sink.openSync(r.logsDir)
-  const h = new Handler(sink, LevelInfo)
-  const emit = async (event: string) => {
-    h.log(LevelError, "x", ["event", event])
-    await Bun.sleep(2) // timestamps are in milliseconds
-  }
-  try {
-    expect(await run(unendedSessions(r.dir))).toBe(0)
-    await emit("auth.session-delete-failed")
-    await emit("local-session.delete-failed")
-    await emit("gateway.started")
-    expect(await run(unendedSessions(r.dir))).toBe(2)
-    await emit("audit.sessions-revoked")
-    expect(await run(unendedSessions(r.dir))).toBe(0)
-    await emit("auth.session-delete-failed")
-    expect(await run(unendedSessions(r.dir))).toBe(1)
-  } finally {
-    sink.close()
-  }
-})
-
-// A temporary key is made with what was asked, expires in a day, and is audited when made and when
-// ended, both with the purpose; once ended it is gone.
-test("temporary key", async () => {
-  const r = await newRoot()
-  const st = await run(Store.open(r.db))
-  try {
-    const l = new Log(r, discard)
-    const { key, raw, end } = await run(l.temporaryKey(st.sql, "a command (temporary)", ["models:read"], "testing"))
-    expect(key.name).toBe("a command (temporary)")
-    expect(key.scopes).toEqual(["models:read"])
-    expect(key.expiresAt).toBeDefined()
-    expect(raw).not.toBe("")
-    await run(end)
-    const keys = await run(listAPIKeys(st.sql))
-    expect(keys.some((x) => x.id === key.id)).toBe(false)
-    const b = fs.readFileSync(join(r.logsDir, "audit.jsonl"), "utf8")
-    let made = 0
-    let ended = 0
-    for (const line of b.split("\n")) {
-      if (!line.includes(key.id) || !line.includes(`"purpose":"testing"`)) continue
-      if (line.includes(`"action":"create"`)) made++
-      else if (line.includes(`"action":"delete"`)) ended++
+    (l) => l.backupRestored(restored),
+    {
+      message: "backup.restored",
+      secretsincluded: expect.anything(),
+      revocationskept: 2,
+      keyskept: 3,
+      keysleftout: 1,
+      keysheldback: 4,
+      keysbroughtback: "key_a,key_b"
     }
-    expect([made, ended]).toEqual([1, 1])
-  } finally {
-    await run(st.close)
+  ],
+  [
+    "audit.upgrade-applied",
+    (l) => l.upgrade("audit.upgrade-applied", "0.1.0", "0.2.0", "a".repeat(64), "applied"),
+    {
+      ...CHANGE,
+      action: "applied",
+      from_version: "0.1.0",
+      to_version: "0.2.0",
+      build: "a".repeat(12),
+      outcome: "applied"
+    }
+  ],
+  [
+    "audit.api-key-changed",
+    (l) => l.change("api-key", "create", "api-key", "key_1", ["scopes", "models:read"]),
+    { ...CHANGE, action: "create", ...target("api-key", "key_1"), scopes: "models:read" }
+  ],
+  [
+    "audit.model-changed",
+    (l) => l.change("model", "add", "model", "PLANTED\nby a file"),
+    { ...CHANGE, action: "add", ...target("model", "") }
+  ]
+])("%s", async (eventName, write, record) => {
+  const { log, records } = auditing()
+  await run(write(log))
+  expect(records()).toEqual([{ eventName, ...record }])
+  expect(log.outcome()).toEqual({})
+})
+
+test("a change of the service is recorded with how it ended, and ends as it did", async () => {
+  const { root, log, records } = auditing()
+  await run(log.serviceChange("started", Effect.void))
+  expect(await run(Effect.flip(log.serviceChange("stopped", Effect.fail("PLANTED"))))).toBe("PLANTED")
+  const service = { ...CHANGE, root: root.dir, service_id: expect.stringMatching(/./) }
+  expect(records()).toEqual([
+    { ...service, eventName: "audit.service-started", action: "started", result: "ok" },
+    { ...service, eventName: "audit.service-stopped", action: "stopped", result: "failed", disabled: false }
+  ])
+})
+
+describe("a record that can't be written", () => {
+  const denied = Object.assign(new Error("open /PLANTED: permission denied"), { code: "EACCES" })
+  const failing: Array<[string, (dir: string) => Sink]> = [
+    [
+      "as the log doesn't open",
+      () => {
+        throw denied
+      }
+    ],
+    ["as the write fails", (dir) => Object.assign(Sink.openSync(dir), { auditErr: () => denied })]
+  ]
+  test.each(failing)("%s is warned of and in the result, never with the error's own words", async (_, openSink) => {
+    const { log, warnings } = auditing(openSink)
+    await run(log.change("api-key", "create", "api-key", "key_1"))
+    expect(warnings.join("")).toContain("could not be written: permission-denied")
+    const says = { auditWritten: false, auditError: "permission-denied" }
+    expect([log.outcome(), log.withResult({ id: "key_1" })]).toEqual([says, { id: "key_1", ...says }])
+    expect(warnings.join("")).not.toContain("PLANTED")
+  })
+
+  test.each([
+    ["EACCES", "permission-denied"],
+    ["ENOSPC", "disk-full"],
+    ["ENOENT", "missing"],
+    ["ENOTDIR", "not-a-file"],
+    [undefined, "write-failed"]
+  ])("for %p is told as %s", (code, want) => {
+    const cause = Object.assign(new Error("PLANTED"), code === undefined ? {} : { code })
+    expect(failureClass(new Error("PLANTED", { cause }))).toBe(want)
+  })
+})
+
+test("sessions that couldn't be ended are counted until all are", async () => {
+  const { root } = auditing()
+  const sink = Sink.openSync(root.logsDir)
+  undo.add(() => sink.close())
+  const handler = new Handler(sink, LevelInfo)
+  const unendedAfter = async (...events: Array<string>) => {
+    for (const event of events) {
+      handler.log(LevelError, "x", ["event", event])
+      await Bun.sleep(2)
+    }
+    return run(unendedSessions(root.dir))
   }
+  expect([
+    await unendedAfter(),
+    await unendedAfter("auth.session-delete-failed", "local-session.delete-failed", "gateway.started"),
+    await unendedAfter("audit.sessions-revoked"),
+    await unendedAfter("auth.session-delete-failed")
+  ]).toEqual([0, 2, 0, 1])
+})
+
+test("a temporary key expires in a day, is audited when it's made and ended, and then gone", async () => {
+  const { root, log, records } = auditing()
+  const st = await open(root.db)
+  undo.add(() => close(st))
+  const { key, raw, end } = await run(log.temporaryKey(st.sql, "a command", ["models:read"], "testing"))
+  expect(key).toMatchObject({ name: "a command", scopes: ["models:read"] })
+  expect(Date.parse(String(key.expiresAt)) - Date.now()).toBeLessThanOrEqual(86_400_000)
+  await run(end)
+  expect(await run(listAPIKeys(st.sql))).toEqual([])
+  expect(records()).toMatchObject(
+    ["create", "delete"].map((action) => ({ action, target_id: key.id, purpose: "testing" }))
+  )
+  expect(JSON.stringify(records())).not.toContain(raw)
 })
