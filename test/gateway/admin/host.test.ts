@@ -167,6 +167,9 @@ describe("asking whether a model would be admitted", () => {
     expect(await refusal("")).toEqual(missing)
     expect(await refusal("?assumeInstalled=true")).toEqual(missing)
     expect(await refusal("?assumeInstalled=1")).toEqual([true, undefined, undefined])
+    expect(outcome(await ask(g, READER, "POST", `/_localbase/models/${CHAT_MODEL}/admission`))).toBe(
+      "405 method_not_allowed"
+    )
     expect(outcome(await preview(g, "nope"))).toBe("404 model_not_found")
     expect(outcome(await preview(g, SPEECH_MODEL))).toBe("501 route_disabled")
   })

@@ -83,11 +83,6 @@ export class Handler {
     return this.opts.runtimes.llm
   }
 
-  /** Waits for an accepted install to settle. Call it after the server stopped admitting requests. */
-  waitManagementIdle(): Effect.Effect<void> {
-    return this.management.idle()
-  }
-
   stopManagement(graceMs: number): Effect.Effect<void> {
     return this.management.stop(graceMs)
   }

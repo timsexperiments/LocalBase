@@ -36,6 +36,7 @@ const refusal = (message: string, code = "") => ({ error: { message, code } })
 describe("people and access", () => {
   const roles = [{ name: "chat", description: "", permissions: ["inference:chat"] }]
   const policy = { roles, bindings: [], defaultRole: "chat" }
+  const friend = { kind: "email", role: "chat", issuer: "https://idp.example", email: "friend@example.com" }
   const policyRevision = "abc123"
   const access = { config: null, policy, policyRevision, roles, users: [] }
   const url = "/_localbase/access-management"
@@ -80,6 +81,21 @@ describe("people and access", () => {
         expectedPolicyRevision: policyRevision,
         policy: { roles: [{ name: "chat" }, { name: "viewer", permissions: ["models:read"] }] }
       })
+    },
+    "saving a role changes that role alone": {
+      app: { ...app(), api: { [`GET ${url}`]: { ...access, policy: { ...policy, bindings: [friend] } } } },
+      post,
+      form: { section: "people", action: "save-role", name: "chat", permissions: ["models:read"] },
+      sends: sends({
+        expectedPolicyRevision: policyRevision,
+        policy: { roles: [{ name: "chat", permissions: ["models:read"] }], bindings: [friend], defaultRole: "chat" }
+      })
+    },
+    "a policy written by hand": {
+      app: app(),
+      post,
+      form: { section: "access", action: "apply-policy", policy: JSON.stringify(policy), revision: policyRevision },
+      sends: sends({ action: "apply-policy", expectedPolicyRevision: policyRevision, policy })
     },
     "no default role is null": {
       app: app(),

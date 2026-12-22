@@ -9,7 +9,7 @@ import { join } from "node:path"
 import { z } from "zod"
 import { asChat, ResponseOutput, type ToolNames } from "../../../src/gateway/infer/responses.ts"
 import { cleanupStack } from "../../fixture.ts"
-import { CHAT_MODEL, type Gateway, newGateway } from "../gatewaytest.ts"
+import { CHAT_MODEL, chatBody, type Gateway, newGateway } from "../gatewaytest.ts"
 
 const RESPONSES = "/v1/responses"
 const cleanup = cleanupStack()
@@ -72,6 +72,13 @@ test("text, tool history and limits reach the model, and its answer and usage co
       ]
     }
   })
+})
+
+test("a chat that names one of its tools must call it, and is offered no other", async () => {
+  const tools = ["f", "g"].map((name) => ({ type: "function", function: { name, parameters: { type: "object" } } }))
+  const tool_choice = { type: "function", function: { name: "g" } }
+  expect((await g.post("/v1/chat/completions", chatBody("hi", { tools, tool_choice }))).status).toBe(200)
+  expect(sent().at(-1)?.body).toMatchObject({ tools: [{ function: { name: "g" } }], tool_choice: "required" })
 })
 
 test("a stream is numbered, typed events ending in the whole response", async () => {

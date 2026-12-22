@@ -65,7 +65,7 @@ export const chatModels = Effect.fnUntraced(function* (u: UI) {
 })
 
 /** The imported models among cands; ready when a variant has all its files. */
-export const importedChatModels = (cands: ReadonlyArray<ChatCandidate>): Array<ChatModel> => {
+const importedChatModels = (cands: ReadonlyArray<ChatCandidate>): Array<ChatModel> => {
   const out: Array<ChatModel> = []
   for (const c of cands) {
     const e = c.entry

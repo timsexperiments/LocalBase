@@ -202,11 +202,11 @@ export const taskFilter = (r: Req): string => {
   return "all"
 }
 
-export const matchesTask = (filter: string, t: string): boolean =>
+const matchesTask = (filter: string, t: string): boolean =>
   filter === "all" || (filter === "other" && t !== "Chat") || t.toLowerCase() === filter
 
 /** The filter chips: the tasks that have at least one model. */
-export const presentTasks = (tasks: ReadonlyArray<string>): Array<string> => {
+const presentTasks = (tasks: ReadonlyArray<string>): Array<string> => {
   const out = TASK_ORDER.filter((t) => tasks.includes(t))
   return out
 }

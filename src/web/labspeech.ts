@@ -33,7 +33,7 @@ export const SPEECH_EDGE_KEEP = 40
 const SPEECH_EDGE_FADE = 10
 export const SPEECH_PEAKS = 64
 /** The waveform's height. */
-export const SPEECH_BAR_MAX = 24
+const SPEECH_BAR_MAX = 24
 const PREVIEW_CACHE_SIZE = 32
 const PREVIEW_SENTENCE = "Hello. This is how this voice sounds."
 

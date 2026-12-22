@@ -78,7 +78,7 @@ const ENGLISH_ONLY_RE = /(^|[-_.])en($|[-_.])/i
  * Says a transcription model hears English only. The catalog marks the models that take other languages;
  * anything else goes by the model's name, as the Hub listing does.
  */
-export const englishOnly = (u: UI, id: string): boolean => {
+const englishOnly = (u: UI, id: string): boolean => {
   const s = u.d.catalog?.byId(id)
   if (s !== undefined && s.capabilities.some((c) => c.id === "multilingual")) return false
   return ENGLISH_ONLY_RE.test(id)
@@ -95,7 +95,7 @@ export const transcriptCaption = (file: string): string =>
   file === "" || file.startsWith("recording") ? "Recording" : file
 
 /** Formats seconds for SRT (a comma) or VTT (a dot). */
-export const subtitleTime = (seconds: number, mark: string): string => {
+const subtitleTime = (seconds: number, mark: string): string => {
   const ms = Math.round(Math.max(seconds, 0) * 1000)
   const clock = [ms / 3600000, (ms / 60000) % 60, (ms / 1000) % 60].map((n) => two(Math.trunc(n))).join(":")
   return clock + mark + String(ms % 1000).padStart(3, "0")

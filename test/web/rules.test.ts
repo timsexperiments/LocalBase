@@ -5,6 +5,7 @@ import { describe, expect, test } from "bun:test"
 import * as F from "../../src/web/funcs.ts"
 import { Req } from "../../src/web/http.ts"
 import { decodeRun } from "../../src/web/labruns.ts"
+import { languageName, segment as transcriptSegment } from "../../src/web/labtranscript.ts"
 import type { CatalogRow } from "../../src/web/models.ts"
 import { chooseFrom, installFailure, paceLeft, withForecast } from "../../src/web/welcome.ts"
 import { run } from "../runtime/llmtest.ts"
@@ -179,6 +180,22 @@ describe("memory", () => {
     expect(F.stripWord(state, pressure, freed, busy)[0]).toBe(word)
   })
 })
+
+test.each([
+  [5, "0:05", "5 seconds"],
+  [61.9, "1:01", "1 minute 1 second"],
+  [3725, "1:02:05", "62 minutes 5 seconds"]
+])("%d seconds into a recording is shown as %s and read out as %s", (at, stamp, spoken) => {
+  const segment = transcriptSegment(at, at, "")
+  expect([segment.Stamp(), segment.Spoken()]).toEqual([stamp, spoken])
+})
+
+test.each([
+  ["EN", "English"],
+  ["german", "German"],
+  ["welsh", "Welsh"],
+  [" ", ""]
+])("the language %p is called %p", (code, name) => expect(languageName(code)).toBe(name))
 
 test("a person's storage key tells people apart without saying who they are", () => {
   const key = (id: string) => F.personKey({ ...person([]), id })

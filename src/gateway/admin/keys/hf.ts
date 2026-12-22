@@ -58,7 +58,7 @@ const verdict = (r: globalThis.Response) =>
   }).pipe(Effect.ensuring(Effect.promise(async () => r.body?.cancel().catch(() => {}))))
 
 /** Asks the Hub who a token belongs to. */
-export const checkHFToken = (token: string, fetcher: typeof fetch = fetch): Effect.Effect<Record<string, unknown>> =>
+const checkHFToken = (token: string, fetcher: typeof fetch = fetch): Effect.Effect<Record<string, unknown>> =>
   Effect.gen(function* () {
     const base = yield* hfEndpoint
     const answered = yield* Effect.option(

@@ -58,7 +58,7 @@ export const UPSTREAM_INVALID_STREAM = upstreamErrorEvent("The upstream service 
 export const MEMORY_EMERGENCY_EVENT = errorEvent(ApiError.serviceUnavailable("Inference"))
 
 /** How long a stream was quiet, in words. */
-export const idleText = (ms: number): string => {
+const idleText = (ms: number): string => {
   if (ms === 60_000) return "1 minute"
   if (ms % 60_000 === 0) return `${ms / 60_000} minutes`
   return ms < 1000 ? `${ms}ms` : `${ms / 1000}s`

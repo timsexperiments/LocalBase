@@ -65,7 +65,7 @@ export const isTerminal = (status: string): boolean =>
   status === RUN_COMPLETED || status === RUN_FAILED || status === RUN_CANCELLED || status === RUN_INTERRUPTED
 
 /** The error code of a run stopped by the total limit. The pages show its message. */
-export const CODE_MEMORY_FULL = "runs_memory_full"
+const CODE_MEMORY_FULL = "runs_memory_full"
 
 /** Bounds each text in a run's error, as other error messages are bounded. */
 export const MAX_LIST_ERROR_TEXT = 1024

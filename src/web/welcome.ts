@@ -262,7 +262,7 @@ export const installFailure = (detail: string, total: number, free: number): str
 }
 
 /** Says what a download is doing, from the installer's own events. */
-export const installWords = (detail: string): string => {
+const installWords = (detail: string): string => {
   switch (detail) {
     case "download-progress":
     case "download-started":

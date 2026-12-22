@@ -9,9 +9,9 @@ import { isObject, typeName } from "../../shared/guards.ts"
 import { compareBytes } from "../../shared/order.ts"
 
 // Stated API behaviour: an answer past it ends with ", and more".
-export const MAX_VALIDATION_ISSUES = 100
+const MAX_VALIDATION_ISSUES = 100
 /** How many bytes of a caller's own key go into an answer. */
-export const MAX_PATH_KEY = 64
+const MAX_PATH_KEY = 64
 /** How many unrecognized keys one issue names. */
 export const MAX_LISTED_KEYS = 20
 

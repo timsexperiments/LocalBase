@@ -199,9 +199,6 @@ export const CurrentRecorder: Context.Reference<Recorder | undefined> = Context.
   { defaultValue: () => undefined }
 )
 
-/** The request's usage note, or undefined outside a recorded request. */
-export const noteFrom: Effect.Effect<UsageNote | undefined> = Effect.map(CurrentRecorder, (r) => r?.usage)
-
 /** Records who the request acts as; an authenticated caller gets the longer upload budget. */
 export const setAuth = (p: Principal): Effect.Effect<void> =>
   Effect.map(CurrentRecorder, (rec) => {

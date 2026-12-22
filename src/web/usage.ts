@@ -14,8 +14,7 @@ import { num, parseInteger, parseJSON } from "./json.ts"
 import { isObject } from "../shared/guards.ts"
 
 /** What this is, on every state of the page. */
-export const USAGE_NOTE_LINE =
-  "Counts only, stored on this computer, never prompts or replies; turn off or clear any time"
+const USAGE_NOTE_LINE = "Counts only, stored on this computer, never prompts or replies; turn off or clear any time"
 
 export interface UsageChoice {
   Value: string

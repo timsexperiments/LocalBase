@@ -20,6 +20,7 @@ import { ask, type Body, HOST, keyPrincipal, outcome, post } from "./admin.ts"
 const MANAGEMENT = "/_localbase/model-management"
 const DEFAULTS = "/_localbase/default-chat-models"
 const DISCOVERY = "/_localbase/model-discovery"
+const IMPORTS = "/_localbase/model-imports"
 const MODELS = "/_localbase/models"
 const OTHER = "qwen3.5-4b-q4_k_m"
 const READER = keyPrincipal("reader", "models:read")
@@ -275,6 +276,14 @@ test("discovery refuses what it doesn't know", async () => {
     await refuse(body, "400 validation_failed")
 })
 
+test("an import is cancelled by its job, and only an import that exists", async () => {
+  const g = await newGateway({ library: await newTestLibrary() })
+  const cancel = async (body: object) => outcome(await ask(g, HOST, "POST", IMPORTS, { action: "cancel", ...body }))
+  expect(await cancel({ job: "nope" })).toBe("404 import_not_found")
+  expect(await cancel({})).toBe("400 validation_failed")
+  expect(await cancel({ job: "nope", source: "x" })).toBe("400 validation_failed")
+})
+
 test("only a loaded model can be unloaded", async () => {
   const g = await newGateway()
   const unload = async (id: string, query = "") => {
@@ -355,6 +364,24 @@ describe("the list", () => {
       "404 model_not_found",
       "The model 'nope' does not exist."
     ])
+  })
+
+  test("reads an id escaped in the path, and nothing from a bad escape", async () => {
+    const g = await newGateway()
+    expect((await ask(g, READER, "GET", `${MODELS}/${CHAT_MODEL.replace("-", "%2D")}`)).json.id).toBe(CHAT_MODEL)
+    expect(outcome(await ask(g, READER, "GET", `${MODELS}/%zz`))).toBe("404 route_disabled")
+  })
+
+  test("says what it couldn't read, and lists the rest", async () => {
+    const g = await withInstalled(CHAT_MODEL)
+    await Effect.runPromise(g.store.sql`DROP TABLE model_observed_memory`)
+    for (const path of [MODELS, `${MODELS}/${CHAT_MODEL}`]) {
+      const { status, headers, json } = await ask(g, READER, "GET", path)
+      expect([path, status, headers.get("x-localbase-warning")]).toEqual([path, 200, "peak-read-failed"])
+      const step = `reading the memory peaks seen for ${CHAT_MODEL}`
+      expect(json).toMatchObject({ degraded: true, readProblems: [{ step, reason: "the read failed" }] })
+    }
+    expect(g.logs.events("models.read-failed").length).toBe(2)
   })
 
   test("has every import, without its link or path", async () => {

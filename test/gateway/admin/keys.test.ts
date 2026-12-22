@@ -195,7 +195,9 @@ test("a key's secret is shown once, and the list has no hash", async () => {
   expect(Object.keys(made.json)).toEqual(["key", "secret"])
   expect(made.json.key.expiresAt).toBeString()
   const list = await ask(g, reader, "GET", KEYS)
-  expect(list.json.keys.map((k: object) => Object.keys(k))).toEqual([
+  expect(
+    list.json.keys.map((k: object) => Object.keys(k)).sort((a: object[], b: object[]) => a.length - b.length)
+  ).toEqual([
     ["createdAt", "id", "lastRotatedAt", "name", "prefix", "scopes"],
     ["createdAt", "expiresAt", "id", "lastRotatedAt", "name", "prefix", "scopes"]
   ])
