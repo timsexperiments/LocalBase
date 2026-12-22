@@ -24,20 +24,30 @@ To go back, stop 0.2.0, move both directories back to where they were, and reins
 ## What an upgrade does
 
 1. **It checks first, and changes nothing if it refuses:** a build from source, a Homebrew install, a directory it can't write, a gateway running in the foreground (stop it first), or a service that uses a different executable.
-2. **If the gateway is busy, it stops and tells you.** `--wait <seconds>` waits for the work to finish, up to 600 seconds. `--force` goes ahead and cuts it.
+2. **If the gateway is busy, it stops and tells you.** `--wait <seconds>` waits for the work to finish, up to 600 seconds. `--force` goes ahead and cuts it. It looks again after the download, just before it stops the gateway.
 3. **It refuses an older release** unless you pass `--allow-downgrade`.
 4. **It verifies the download:** the release's signature over `checksums.txt`, then the archive against that list, then the executable again just before using it. Nothing skips this.
 5. **It stops the old gateway** and confirms that it and its backends are gone.
 6. **It keeps the old executable** beside the new one, as `local-base.previous` (`local-base.exe.previous.exe` on Windows).
 7. **It restarts the service and runs `local-base smoke`,** which sends one real request.
 
-If the new version doesn't start, the old one comes back by itself. If it starts but the smoke test fails, it stays, because that can fail for its own reasons, such as having no model installed. It prints what failed and how to go back.
+If the new version doesn't start, the old one comes back by itself. That can take 90 seconds, which is how long a restarted gateway gets to answer. The version that failed becomes the previous one, so don't run `rollback` after that. If it starts but the smoke test fails, it stays, because that can fail for its own reasons, such as having no model installed. It prints what failed and how to go back.
 
 Without a gateway, it only replaces the executable. For use in a script, add `--yes`.
 
-You need 512 MiB free beside the executable. A restarted gateway gets 90 seconds to answer.
+You need 512 MiB free beside the executable.
 
-**Upgrades have been rehearsed only with test keys.** An upgrade between two signed public releases hasn't happened yet.
+## If it is interrupted
+
+- **During the download,** Ctrl-C ends it and nothing changes. A download that receives nothing for 60 seconds ends by itself. `LOCALBASE_DOWNLOAD_IDLE_TIMEOUT_MS` changes that.
+- **While it replaces the executable and restarts the gateway,** Ctrl-C or a closed terminal doesn't stop it. It finishes first, so the gateway isn't left stopped.
+- **If the process is killed,** the executable is either the old version or the new one, and works. The gateway may be stopped. Run `local-base upgrade` again, which finishes the upgrade or starts the gateway if it is already up to date. `local-base start` works too.
+
+## What has been tested
+
+`make rehearse` upgrades between compiled builds signed with a test key. It covers bad releases and going back. On a Mac it also uses a real launchd service, and covers a killed upgrade and a version that can't start.
+
+**Not tested:** an upgrade between two signed public releases, which hasn't happened yet, one interrupted by a power cut or a restart of the computer, and one with a real Linux or Windows service.
 
 ## Going back
 
@@ -87,6 +97,7 @@ If an expected signature is missing or wrong, stop and [report it](../SECURITY.m
 | `Cannot write in <directory>…` | Run it as the user who owns the executable |
 | `There is not enough room beside <binary>…` | Free up 512 MiB there |
 | `The gateway is busy: …` | Try `--wait <seconds>`, or `--force` to cut that work |
+| `the server sent nothing for …` | The download stalled. Nothing was changed. Try again |
 | `could not reach GitHub` or `GitHub answered HTTP 403` | Check your connection. GitHub limits requests, so it may work later |
 | A missing or invalid signature, or a checksum mismatch | Stop and report it. Don't work around it |
 

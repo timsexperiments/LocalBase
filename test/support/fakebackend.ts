@@ -43,6 +43,7 @@ for (let i = 0; i < args.length; i++) {
     console.log("localbase-sd-gpu-pci-v1")
     process.exit(0)
   }
+  if (flag === "--help") process.exit(0)
   if (flag === "--host" || flag === "--listen-ip") host = args[++i]!
   else if (flag === "--port" || flag === "--listen-port") port = args[++i]!
   else if (flag === "--diffusion-model" || flag === "-m") model = args[++i]!

@@ -75,7 +75,7 @@ For everyone:
 - Memory defaults haven't been checked on a Mac with 8 or 16 GB. The smallest chat model may be refused on 16 GB.
 - Real phones and microphones are untested, and video hasn't had a real run through the web page.
 - The Windows executable has no publisher signature, so Windows may warn or block it.
-- Upgrades have been rehearsed only with test keys. An upgrade between two signed public releases needs a second release.
+- Upgrades have been rehearsed only with test keys, and not with a real Linux or Windows service. An upgrade between two signed public releases needs a second release.
 
 ## [0.1.0] - 2026-10-12
 
