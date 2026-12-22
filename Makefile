@@ -32,7 +32,7 @@ check: install ## Formatting, types, repo guards and generated files; quick, run
 	$(BUN) run check
 	scripts/check-repo-hygiene.sh
 	scripts/tailwind.sh --check
-	$(BUN) scripts/openapi-docs.ts --check && $(BUN) scripts/catalog-feed.ts --check
+	$(BUN) scripts/openapi-docs.ts --check && $(BUN) scripts/environment-docs.ts --check && $(BUN) scripts/catalog-feed.ts --check
 
 format: install ## Format the TypeScript
 	$(BUN) run format

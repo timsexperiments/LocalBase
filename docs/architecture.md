@@ -97,6 +97,7 @@ Prompts, replies, request bodies and credentials must not reach a log, a span or
 | An API route | Add it to `gateway/table.ts` with its permission, bind it in `gateway/handlers.ts`, and describe it in `assets/openapi.json`. Then run `bun scripts/openapi-docs.ts` |
 | A command | Add it in `cmd/` and list it in `cmd/app.ts`. Put the work in its domain directory, so the API and the pages can share it |
 | A setting | Add it in `conf/`, and to `store/schema.ts` if it is saved |
+| An environment variable | Define it in `conf/environment.ts`, then run `bun scripts/environment-docs.ts`. Nothing else reads `process.env` |
 | A built-in model | See [add a model to the catalog](../CONTRIBUTING.md#add-a-model-to-the-catalog) |
 | A page | Add a module in `web/`, a template in `assets/web/templates`, and register it in `web/ui.ts` |
 | A database change | Append a migration in `store/schema.ts`. Never edit one that has been released |
