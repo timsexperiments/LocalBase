@@ -6,6 +6,7 @@
  * checks. Signatures are checked with node:crypto.
  */
 import { Data, Effect, Semaphore } from "effect"
+import { readBounded } from "../shared/body.ts"
 import { constants, createPublicKey, type KeyObject, verify } from "node:crypto"
 
 /** How long after a failed fetch the next one waits: every caller waits behind a fetch. */
@@ -183,25 +184,6 @@ export type Fetch = (input: string, init?: RequestInit) => Promise<Response>
 
 const MAX_JWKS = 1 << 20
 
-/** Reads at most limit bytes of a body, then stops. */
-export const readLimited = async (resp: Response, limit: number): Promise<Uint8Array> => {
-  if (resp.body === null) return new Uint8Array()
-  const reader = resp.body.getReader()
-  const chunks: Array<Uint8Array> = []
-  let size = 0
-  try {
-    while (size <= limit) {
-      const { value, done } = await reader.read()
-      if (done) break
-      chunks.push(value)
-      size += value.length
-    }
-  } finally {
-    await reader.cancel().catch(() => {})
-  }
-  return new Uint8Array(Buffer.concat(chunks).subarray(0, limit + 1))
-}
-
 /**
  * A cached remote key set (cooldown 30 s between refetches, cache 10 min), like jose's
  * createRemoteJWKSet. One fetch at a time: callers wait behind it, and after a failure nobody fetches
@@ -252,7 +234,7 @@ export class JWKS {
       await resp.body?.cancel().catch(() => {})
       throw new Error(`JWKS fetch failed: ${resp.status}`)
     }
-    const set: unknown = JSON.parse(new TextDecoder().decode(await readLimited(resp, MAX_JWKS - 1)))
+    const set: unknown = JSON.parse(new TextDecoder().decode(await Effect.runPromise(readBounded(resp, MAX_JWKS))))
     if (typeof set !== "object" || Array.isArray(set)) throw new Error("JWKS: not an object")
     const entry = set === null ? undefined : (set as { readonly keys?: unknown }).keys
     if (entry !== undefined && entry !== null && !Array.isArray(entry)) throw new Error("JWKS: keys is not a list")

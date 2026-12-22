@@ -137,7 +137,7 @@ test("provision verifies local artifacts, persists a new default and can be repe
   const host = roomyHost()
   const root = await configuredRoot(box.path(), host)
   const base = JSON.parse(
-    readFileSync(join(import.meta.dir, "../../../internal/catalog/data/llm/qwen3.5-4b-q4_k_m.json"), "utf8")
+    readFileSync(join(import.meta.dir, "../../assets/catalog/llm/qwen3.5-4b-q4_k_m.json"), "utf8")
   )
   const id = "tiny-chat"
   const filename = id + ".gguf"
@@ -183,9 +183,8 @@ test("weight cleanup previews unselected files and protects selected models", as
   const root = await configuredRoot(box.path())
   const cli = (...args: string[]) => runApp(["--root", root, "--json", "models", "remove-weights", ...args])
   const id = "qwen3-embedding-4b-q4_k_m"
-  const a = JSON.parse(
-    readFileSync(join(import.meta.dir, "../../../internal/catalog/data/llm/" + id + ".json"), "utf8")
-  ).artifacts[0]
+  const a = JSON.parse(readFileSync(join(import.meta.dir, "../../assets/catalog/llm/" + id + ".json"), "utf8"))
+    .artifacts[0]
   const file = join(root, "models", "llm", a.filename)
   writeFileSync(file, "")
   truncateSync(file, a.expectedSizeBytes)

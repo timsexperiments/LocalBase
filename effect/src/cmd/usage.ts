@@ -14,7 +14,7 @@ import { type Cmd, structDeep, withEnv } from "./common.ts"
 import { type Env, storeOf } from "./env.ts"
 import { commandError } from "./errors.ts"
 
-/** The one line that says what this is, here and on the page (DESIGN §32.1). */
+/** The one line that says what this is, here and on the page. */
 export const USAGE_NOTE = "Counts only, stored on this computer, never prompts or replies; turn off or clear any time"
 
 export const usageCommand = (): Cmd => ({
@@ -249,7 +249,7 @@ const usageWrite = <E>(e: Env, body: Record<string, unknown>, direct: (r: usage.
   )
 
 /**
- * Makes a change without going behind a running gateway's back (DESIGN §32.4): with one running, the
+ * Makes a change without going behind a running gateway's back: with one running, the
  * change goes through it, and otherwise this refuses. It writes the database only when no gateway has
  * the root.
  */

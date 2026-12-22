@@ -1,6 +1,5 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// `bun run build` does, stamped with --define (src/version/version.ts, src/upgrade/testkey.ts).
 import { describe, expect, test } from "bun:test"
 import { mkdirSync, readFileSync } from "node:fs"
 import { join, resolve } from "node:path"
@@ -72,7 +71,7 @@ describe("version", () => {
   }, 120_000)
 
   // A build with the test signing key says so in `local-base version`; a build without it, as every
-  // release is, never does (DESIGN §33.5). A Bun build stands in for the tag with LOCALBASE_TEST_KEY.
+  // release is, never does. A Bun build stands in for the tag with LOCALBASE_TEST_KEY.
   test("only a test key build says so in version", () => {
     const line = "Built with the test signing key: not for release."
     const dir = box.path()

@@ -6,7 +6,7 @@
  * is inspected: a file name is never evidence.
  */
 import { Schema } from "effect"
-import overlay from "../../../internal/models/catalog-variants.json" with { type: "json" }
+import overlay from "../../assets/models/catalog-variants.json" with { type: "json" }
 import {
   type Artifact as SpecArtifact,
   name,

@@ -8,30 +8,17 @@ import { Effect } from "effect"
 import { HttpServerRequest } from "effect/http"
 import { authenticated, can, type Principal } from "../../../auth/auth.ts"
 import { queryGet, queryOf } from "../../../auth/web.ts"
-import {
-  canChange,
-  canSeeAll,
-  InvalidRetention,
-  parseRange,
-  parseRFC3339,
-  type Query,
-  reportJSON,
-  ROUTES
-} from "../../../usage/usage.ts"
+import { canChange, canSeeAll, parseRange, parseRFC3339, type Query, reportJSON, ROUTES } from "../../../usage/usage.ts"
+import { type Actor, changeUsage, type UsageChange } from "../../../usage/change.ts"
 import * as ApiError from "../../httpx/errors.ts"
 import { utf8Text } from "../../httpx/encode.ts"
 import { readBounded } from "../../httpx/json.ts"
 import { strictDecode } from "../../httpx/management.ts"
-import { fail, jsonMap } from "../respond.ts"
+import { fail } from "../respond.ts"
 import type { Options, Request, Response } from "./options.ts"
 import { errorText } from "../../../shared/errors.ts"
 
 const NO_STORE = { "cache-control": "no-store" }
-
-export interface Actor {
-  readonly kind: string
-  readonly id: string
-}
 
 /** The caller of a change: the CLI by its instance token, or an authenticated principal who may change usage. */
 export const changeActor = (
@@ -111,11 +98,6 @@ const read = (o: Options): Effect.Effect<Response, never, Request> =>
     return ApiError.json(200, reportJSON({ ...report.success, scope }), NO_STORE)
   })
 
-export type UsageChange =
-  | { readonly action: "clear"; readonly before: Date | undefined }
-  | { readonly action: "set-retention"; readonly days: number }
-  | { readonly action: "set-recording"; readonly enabled: boolean }
-
 /** A request body as the change it asks for. */
 export const decodeUsageChange = (text: string): Effect.Effect<UsageChange, ApiError.ApiError> => {
   const bad = (message: string, param?: string) => Effect.fail(ApiError.badRequest(message, param))
@@ -146,43 +128,6 @@ export const decodeUsageChange = (text: string): Effect.Effect<UsageChange, ApiE
   }
 }
 
-type Usage = NonNullable<Options["usage"]>
-
-/** Clears usage or changes its settings, records who did, and returns the settings as they now are. */
-export const changeUsage = Effect.fn("admin.changeUsage")(function* (usage: Usage, change: UsageChange, actor: Actor) {
-  const apply: Effect.Effect<void, unknown> =
-    change.action === "clear"
-      ? usage.clear(change.before)
-      : change.action === "set-retention"
-        ? usage.setRetention(change.days)
-        : usage.setRecording(change.enabled)
-  yield* apply.pipe(
-    Effect.catch((e) =>
-      e instanceof InvalidRetention
-        ? Effect.fail(ApiError.badRequest(e.message + ".", "days"))
-        : Effect.logError("Could not change usage.").pipe(
-            Effect.annotateLogs({ event: "usage.change-failed", error: errorText(e) }),
-            Effect.andThen(Effect.fail(ApiError.serviceUnavailable("Usage")))
-          )
-    )
-  )
-  yield* Effect.logInfo("Administration change.").pipe(
-    Effect.annotateLogs({
-      event: "audit.usage-changed",
-      action: change.action,
-      actor_kind: actor.kind,
-      actor_id: actor.id
-    })
-  )
-  const s = usage.settings()
-  return {
-    object: "localbase.usage.settings",
-    recording: s.recording,
-    retentionDays: s.retentionDays,
-    cleared: change.action === "clear"
-  }
-})
-
 const change = (o: Options): Effect.Effect<Response, never, Request> =>
   Effect.gen(function* () {
     const actor = yield* changeActor(o, (p) => canChange((perm) => can(p, perm)))
@@ -194,8 +139,12 @@ const change = (o: Options): Effect.Effect<Response, never, Request> =>
     if (body.success.length > 4096) return fail(ApiError.payloadTooLarge(), NO_STORE)
     return yield* decodeUsageChange(utf8Text(body.success)).pipe(
       Effect.flatMap((asked) => changeUsage(usage, asked, actor)),
-      Effect.map((settings) => jsonMap(200, settings, NO_STORE)),
-      Effect.catchTag("ApiError", (e) => Effect.succeed(fail(e, NO_STORE)))
+      Effect.map((settings) => ApiError.json(200, settings, NO_STORE)),
+      Effect.catchTags({
+        ApiError: (e) => Effect.succeed(fail(e, NO_STORE)),
+        Refused: (r) => Effect.succeed(fail(ApiError.badRequest(r.message, r.param), NO_STORE)),
+        Unavailable: (u) => Effect.succeed(fail(ApiError.serviceUnavailable(u.service), NO_STORE))
+      })
     )
   })
 

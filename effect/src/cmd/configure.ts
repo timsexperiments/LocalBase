@@ -100,6 +100,31 @@ interface Setting {
   readonly toggle: boolean
 }
 
+/** The stored settings the flags ask to change, in the order they are written. */
+const settingsOf = (c: Ctx) =>
+  Effect.gen(function* () {
+    const settings: Array<Setting> = []
+    for (const o of [
+      { flag: "max-connections", key: Store.MAX_CONNECTIONS_KEY, low: 0 },
+      { flag: "max-connections-per-ip", key: Store.MAX_CONNECTIONS_PER_IP_KEY, low: 0 },
+      { flag: "import-deadline-hours", key: Store.IMPORT_DEADLINE_KEY, low: 1 },
+      { flag: "import-max-unknown-gib", key: Store.IMPORT_MAX_UNKNOWN_KEY, low: 1 }
+    ]) {
+      if (c.has(o.flag)) {
+        const n = yield* intOpt(c, o.flag, o.low, 10_000_000)
+        settings.push({ key: o.key, value: String(n ?? 0), toggle: false })
+      }
+    }
+    for (const o of [
+      { flag: "allow-private-imports", key: Store.PRIVATE_IMPORTS_KEY },
+      { flag: "allow-local-path-imports", key: Store.LOCAL_PATH_IMPORTS_KEY }
+    ]) {
+      const v = c.optBool(o.flag)
+      if (v !== undefined) settings.push({ key: o.key, value: v ? "on" : "off", toggle: true })
+    }
+    return settings
+  })
+
 function runConfigure(c: Ctx) {
   return Effect.scoped(
     Effect.gen(function* () {
@@ -121,28 +146,8 @@ function runConfigure(c: Ctx) {
       const merged = mergeInput(cfg, configureInputOf(c, hasConfig, memoryGB(e)), overrides, e.catalog)
       for (const w of merged.warnings) c.error`${w}`
       if (merged.error !== undefined) return yield* Effect.fail(inputError(merged.error))
-      // Every setting option is checked before anything is written, then the configuration and the
-      // settings go in together, in this order and in one transaction: a refused command writes
-      // nothing, and neither does one whose write fails partway.
-      const settings: Array<Setting> = []
-      for (const o of [
-        { flag: "max-connections", key: Store.MAX_CONNECTIONS_KEY, low: 0 },
-        { flag: "max-connections-per-ip", key: Store.MAX_CONNECTIONS_PER_IP_KEY, low: 0 },
-        { flag: "import-deadline-hours", key: Store.IMPORT_DEADLINE_KEY, low: 1 },
-        { flag: "import-max-unknown-gib", key: Store.IMPORT_MAX_UNKNOWN_KEY, low: 1 }
-      ]) {
-        if (c.has(o.flag)) {
-          const n = yield* intOpt(c, o.flag, o.low, 10_000_000)
-          settings.push({ key: o.key, value: String(n ?? 0), toggle: false })
-        }
-      }
-      for (const o of [
-        { flag: "allow-private-imports", key: Store.PRIVATE_IMPORTS_KEY },
-        { flag: "allow-local-path-imports", key: Store.LOCAL_PATH_IMPORTS_KEY }
-      ]) {
-        const v = c.optBool(o.flag)
-        if (v !== undefined) settings.push({ key: o.key, value: v ? "on" : "off", toggle: true })
-      }
+      // All checked before anything is written; saved with the configuration in one transaction.
+      const settings = yield* settingsOf(c)
       // The toggles whose value this command changes; unset counts as off.
       const changed: Array<Setting> = []
       const saved = yield* Effect.result(

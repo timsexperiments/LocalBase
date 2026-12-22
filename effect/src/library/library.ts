@@ -34,6 +34,7 @@ import {
 } from "../backends/host.ts"
 import { MODE_MANUAL, type Recommendation, recommend, resolve } from "../backends/routing.ts"
 import type { Catalog } from "../catalog/catalog.ts"
+import { ChangeLog } from "../shared/changeLog.ts"
 import type { Spec } from "../catalog/spec.ts"
 import { inspectVariantSync, type Inspection } from "../models/inspect.ts"
 import { fromSpec } from "../models/fromSpec.ts"
@@ -117,6 +118,8 @@ export class Library {
   /** The saved Hugging Face token. */
   hfToken: () => string = () => ""
   readonly jobs: Jobs
+  /** Where changes made through this library are recorded; the gateway and its pages share it. */
+  readonly changes = new ChangeLog()
   private stamp = "unset"
   private currentHost: Host
 

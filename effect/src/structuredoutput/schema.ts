@@ -8,10 +8,18 @@
  * unsupported_json_schema.
  */
 import { Data, Result } from "effect"
-import { get, has, type JsonObject, number } from "./json.ts"
 import { isObject } from "../shared/guards.ts"
 
-export type { JsonObject } from "./json.ts"
+export type JsonObject = { readonly [key: string]: unknown }
+
+/** An own property, never one inherited from Object.prototype. */
+const get = (o: JsonObject | undefined, key: string): unknown =>
+  o !== undefined && Object.hasOwn(o, key) ? o[key] : undefined
+
+const has = (o: JsonObject | undefined, key: string): boolean => o !== undefined && Object.hasOwn(o, key)
+
+/** A finite number: an out-of-range literal such as 1e400 is not one. */
+const number = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) ? v : undefined)
 
 export const MAX_SCHEMA_DEPTH = 10
 export const MAX_SCHEMA_PROPERTIES = 5000

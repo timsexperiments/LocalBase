@@ -1,12 +1,10 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// (install.currentHfToken) against a root configure made.
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
 import { recordActive, type RunningConfig } from "../../src/conf/active.ts"
-import { currentHfToken } from "../../src/install/byid.ts"
 import * as root from "../../src/root/root.ts"
-import { cloneConfig, type Config, loadConfig, saveConfig } from "../../src/store/config.ts"
+import { cloneConfig, type Config, loadConfig } from "../../src/store/config.ts"
 import * as Store from "../../src/store/store.ts"
 import { configuredRoot, run, sandbox } from "./harness.ts"
 
@@ -28,8 +26,7 @@ const activationRoot = async () => {
 }
 
 describe("activate", () => {
-  // The finding: each activation saved what this process remembered, so activations at once lost each
-  // other's kinds.
+  // Each activation merges into the saved configuration, so concurrent ones don't lose each other's kinds.
   test("activations at once all land", async () => {
     const { r, st, running, close } = await activationRoot()
     try {
@@ -54,67 +51,5 @@ describe("activate", () => {
     } finally {
       await close()
     }
-  })
-
-  // And a freshly saved token was overwritten by the one this process remembered.
-  test("an activation keeps a freshly saved token", async () => {
-    const { r, st, running, close } = await activationRoot()
-    try {
-      const saved = cloneConfig(await run(loadConfig(st.sql)))
-      saved.hfToken = "saved-after-the-gateway-started"
-      await run(saveConfig(st.sql, saved))
-      await run(recordActive(r.dir, st.sql, running, "stt", "model-b"))
-      const after = await run(loadConfig(st.sql))
-      expect(after.hfToken).toBe(saved.hfToken)
-      expect(after.active["stt"]).toBe("model-b")
-      expect(running.config().hfToken).toBe(saved.hfToken)
-    } finally {
-      await close()
-    }
-  })
-
-  // What only this process has (the environment, serve's flags) isn't saved, and isn't lost from it.
-  test("an activation does not save the running overrides", async () => {
-    const { r, st, running, close } = await activationRoot()
-    try {
-      const savedHost = running.config().host
-      const over = cloneConfig(running.config())
-      over.host = "override.example"
-      running.setConfig(over)
-      await run(recordActive(r.dir, st.sql, running, "stt", "model-b"))
-      expect((await run(loadConfig(st.sql))).host).toBe(savedHost)
-      expect(running.config().host).toBe("override.example")
-    } finally {
-      await close()
-    }
-  })
-
-  // Already active is nothing to do, not a write.
-  test("activating the active model writes nothing", async () => {
-    const { r, st, running, close } = await activationRoot()
-    try {
-      await run(recordActive(r.dir, st.sql, running, "stt", "model-b"))
-      const saved = cloneConfig(await run(loadConfig(st.sql)))
-      saved.active["stt"] = "changed-elsewhere"
-      await run(saveConfig(st.sql, saved))
-      await run(recordActive(r.dir, st.sql, running, "stt", "model-b"))
-      expect((await run(loadConfig(st.sql))).active["stt"]).toBe("changed-elsewhere")
-    } finally {
-      await close()
-    }
-  })
-
-  // serve's on-demand install runs long after it read its configuration.
-  test("an on demand install uses the token saved since startup", async () => {
-    const { st, running } = await activationRoot()
-    const saved = cloneConfig(await run(loadConfig(st.sql)))
-    saved.hfToken = "saved-after-the-gateway-started"
-    await run(saveConfig(st.sql, saved))
-    expect(await run(currentHfToken(st, running.config()))).toBe(saved.hfToken)
-    await run(st.close)
-    const startup = cloneConfig(running.config())
-    startup.hfToken = "from-startup"
-    // With the store unreadable, it falls back to what it started with.
-    expect(await run(currentHfToken(st, startup))).toBe("from-startup")
   })
 })

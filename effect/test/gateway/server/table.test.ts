@@ -47,8 +47,7 @@ test("every route has a telemetry name", () => {
     path = path.replaceAll("...}", "}").replace(/\{\$\}$/, "")
     if (canonicalRoute(path).route === "unmatched-route") unnamed.push(pattern)
   }
-  // A scrape is logged as an unmatched route: the telemetry names list has no entry for it.
-  expect(unnamed).toEqual(["/metrics"])
+  expect(unnamed).toEqual([])
 })
 
 test("a named route is logged by name", async () => {

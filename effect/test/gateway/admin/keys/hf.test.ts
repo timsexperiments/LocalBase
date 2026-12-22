@@ -30,7 +30,23 @@ const configured = async (fetcher?: typeof fetch) => {
   const llm = { config: () => llmConfig, setConfig: (c: Config) => void (llmConfig = c) }
   const k = await newHarness({ llm, ...(fetcher === undefined ? {} : { fetch: fetcher }) })
   harnesses.push(k)
-  await run(saveConfig(k.st.sql, { ...emptyConfig(), selected: { llm: ["m"] }, active: { llm: "m" } }))
+  // A configured root: a save checks the row it writes.
+  const saved: Config = {
+    ...emptyConfig(),
+    root: "/srv/localbase",
+    host: "127.0.0.1",
+    port: 25499,
+    ctxSize: 8192,
+    ctxMode: "auto",
+    parallel: "1",
+    gatewayHost: "127.0.0.1",
+    gatewayPort: 25498,
+    sttHost: "127.0.0.1",
+    sttPort: 25497,
+    selected: { llm: ["m"] },
+    active: { llm: "m" }
+  }
+  await run(saveConfig(k.st.sql, saved))
   return { k, llm }
 }
 

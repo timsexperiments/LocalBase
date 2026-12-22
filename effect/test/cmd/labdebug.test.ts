@@ -1,6 +1,5 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// reads /debug/stats).
 import { describe, expect, test } from "bun:test"
 import { resolve } from "node:path"
 import { Deferred, Effect, Fiber } from "effect"

@@ -5,7 +5,7 @@
  * apart from empty ones) and encoding with fixed field order, omitted empty fields and escaped
  * HTML characters.
  */
-import { wellFormedString } from "../structuredoutput/json.ts"
+import { wellFormedString } from "../shared/json.ts"
 import { quoted } from "../termsafe/termsafe.ts"
 import { compareBytes } from "../shared/order.ts"
 

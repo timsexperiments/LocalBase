@@ -265,10 +265,7 @@ export const follow = <E, R>(rootDir: string, f: Filters, emit: (e: Event) => Ef
       })
   ).pipe(Effect.withSpan("obs.follow"))
 
-/**
- * One decimal, rounding the exact binary value half to even and never using exponent form (toFixed
- * rounds ties up and switches to exponents at 1e21).
- */
+/** One decimal with ties to even, never in exponent form. */
 export const fixed1 = (x: number): string => {
   if (Number.isNaN(x)) return "NaN"
   if (!Number.isFinite(x)) return x > 0 ? "+Inf" : "-Inf"

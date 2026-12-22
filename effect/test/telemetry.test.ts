@@ -105,3 +105,38 @@ test("a bad OTEL_* variable refuses to start", async () => {
     gateway.cleanup()
   }
 }, 30_000)
+
+test("a chat completion is one trace from the request through the model load to the backend", async () => {
+  const c = collector()
+  const gateway = serve({ OTEL_EXPORTER_OTLP_ENDPOINT: c.url })
+  try {
+    await gateway.ready()
+    const r = await fetch(`${gateway.url}/v1/chat/completions`, {
+      method: "POST",
+      headers: gateway.headers,
+      body: JSON.stringify({ model: MODEL, messages: [{ role: "user", content: "hi" }] })
+    })
+    expect(r.status).toBe(200)
+    await r.text()
+    // What the pages poll is not traced, nor is anything it does.
+    await (await fetch(`${gateway.url}/app/strip`)).text()
+    await gateway.stop()
+
+    const spans = c.spans()
+    const request = spans.find((s) => s.name === "POST /v1/chat/completions")
+    const trace = spans.filter((s) => s.traceId === request?.traceId)
+    const byId = new Map(trace.map((s) => [s.spanId, s]))
+    const ancestors = (name: string): Array<string> => {
+      const out: Array<string> = []
+      for (let s = trace.find((x) => x.name === name); s !== undefined; s = byId.get(s.parentSpanId)) out.push(s.name)
+      return out
+    }
+    for (const name of ["llm.acquire", "localbase.inference", "localbase.backend.inference"]) {
+      expect(ancestors(name).slice(-2)).toEqual(["infer.chat", "POST /v1/chat/completions"])
+    }
+    expect(spans.filter((s) => s.name.startsWith("GET /app/strip"))).toEqual([])
+  } finally {
+    c.stop()
+    gateway.cleanup()
+  }
+}, 30_000)

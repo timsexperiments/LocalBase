@@ -114,9 +114,9 @@ describe("connect", () => {
     for (const l of UNUSABLE) fixed.push(l.name, l.why)
     const text = fixed.join("\n").toLowerCase()
     // Every catalog entry, built in and former (catalog.LoadWithFormer).
-    const entries = readdirSync(join(REPO, "internal/catalog/data"), { recursive: true, encoding: "utf8" })
+    const entries = readdirSync(join(REPO, "effect/assets/catalog"), { recursive: true, encoding: "utf8" })
       .filter((f) => f.endsWith(".json"))
-      .map((f) => JSON.parse(readFileSync(join(REPO, "internal/catalog/data", f), "utf8")) as Record<string, unknown>)
+      .map((f) => JSON.parse(readFileSync(join(REPO, "effect/assets/catalog", f), "utf8")) as Record<string, unknown>)
     expect(entries.length).toBeGreaterThan(0)
     for (const e of entries) {
       if (typeof e["modelId"] === "string") expect(text, e["modelId"]).not.toContain(e["modelId"].toLowerCase())

@@ -285,13 +285,11 @@ describe("who can sign in", () => {
   // Each way of signing in that has no issuer is said in words, and Cloudflare by both of its values.
   test("ways with no issuer are said in words", async () => {
     const access = `{"provider":{"kind":"direct","registrations":[
-		{"kind":"github-oauth","id":"gh","name":"GitHub","clientId":"cid","clientSecret":"secret"},
 		{"kind":"magic-link","id":"email","name":"Email"}
 	]},"origin":"https://localbase.example.com","permissions":[]}`
     let c = await crafted("ui-access.json", () => access)
     let s = signInOf(await stageReport(c.file, join(tempDir(), "target"), false))
     expect(s.who.map((l) => lineText(l, "has"))).toEqual([
-      "GitHub accounts (this file names it github-oauth:gh)",
       "Invited people, with a link sent by email (this file names it magic-link:email)"
     ])
     const cloudflare = `{"provider":{"kind":"cloudflare-access","teamDomain":"team.cloudflareaccess.com","audience":"the-audience"},"origin":"https://localbase.example.com","permissions":[]}`

@@ -20,7 +20,7 @@ import { loadPolicy } from "./policyStore.ts"
 import { type Db, query, scanString } from "./sqlscan.ts"
 import { listUsers } from "./users.ts"
 import { equalFold, toLower } from "./web.ts"
-import { parseRFC3339 } from "../lease/record.ts"
+import { parseRFC3339 } from "../shared/time.ts"
 
 /** A managed user with the identities linked to it. */
 export interface GuardUser {

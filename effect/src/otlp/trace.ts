@@ -5,7 +5,7 @@
  * out of the gateway. Nothing reaches the exporter's span except through {@link RunSpan}.
  */
 import { Cause, Context, Exit, Option, Tracer } from "effect"
-import { boundedText, MAX_EVENT_NAME, MAX_MESSAGE, REDACTED, sensitiveKey } from "../obs/event.ts"
+import { boundedText, MAX_EVENT_NAME, MAX_MESSAGE, REDACTED, sensitiveKey, withoutIdentity } from "../obs/event.ts"
 
 /** OTLP status codes. */
 export const StatusUnset = 0
@@ -17,10 +17,12 @@ const MAX_STACK = 4096
 const DROPPED_KEY = /^(?:url\.query$|http\.(?:request|response)\.header\.)/
 const CONTENT_KEY = /(?:^|\.)(?:prompt|messages?|content|input|output|completion|body)$/i
 
+const exportedText = (text: string, max: number): string => withoutIdentity(boundedText(text, max))
+
 const cleanValue = (key: string, value: unknown): unknown => {
   if (typeof value === "string") {
     if (sensitiveKey.test(key) || CONTENT_KEY.test(key)) return REDACTED
-    return boundedText(key === "url.full" ? value.replace(/[?#].*$/s, "") : value, MAX_MESSAGE)
+    return exportedText(key === "url.full" ? value.replace(/[?#].*$/s, "") : value, MAX_MESSAGE)
   }
   if (typeof value === "number" || typeof value === "boolean" || typeof value === "bigint") return value
   return Array.isArray(value) ? value.map((v) => cleanValue(key, v)) : undefined
@@ -34,9 +36,9 @@ const cleanAttributes = (attributes: Readonly<Record<string, unknown>>): Record<
   )
 
 const redactedError = (name: string, message: string, stack?: string): Error => {
-  const error = new Error(boundedText(message, MAX_MESSAGE))
-  error.name = boundedText(name, MAX_EVENT_NAME)
-  error.stack = boundedText(stack ?? `${error.name}: ${error.message}`, MAX_STACK)
+  const error = new Error(exportedText(message, MAX_MESSAGE))
+  error.name = exportedText(name, MAX_EVENT_NAME)
+  error.stack = exportedText(stack ?? `${error.name}: ${error.message}`, MAX_STACK)
   return error
 }
 
@@ -164,7 +166,7 @@ export class RunSpan implements Tracer.Span {
 
   event(name: string, startTime: bigint, attributes?: Record<string, unknown>): void {
     if (this.sampled)
-      this.inner.event(boundedText(name, MAX_MESSAGE), startTime, attributes && cleanAttributes(attributes))
+      this.inner.event(exportedText(name, MAX_MESSAGE), startTime, attributes && cleanAttributes(attributes))
   }
 
   addLinks(links: ReadonlyArray<Tracer.SpanLink>): void {
@@ -173,7 +175,7 @@ export class RunSpan implements Tracer.Span {
 
   /** For a span named before its route was known. */
   setName(name: string): void {
-    this.name = boundedText(name, MAX_EVENT_NAME)
+    this.name = exportedText(name, MAX_EVENT_NAME)
     Object.assign(this.inner, { name: this.name })
   }
 
@@ -215,7 +217,7 @@ export const makeTracer = (
   Tracer.make({
     span: (options) =>
       new RunSpan(
-        inner.span({ ...options, name: boundedText(options.name, MAX_EVENT_NAME), sampled: true }),
+        inner.span({ ...options, name: exportedText(options.name, MAX_EVENT_NAME), sampled: true }),
         options,
         cfg,
         onEnd

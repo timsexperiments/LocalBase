@@ -170,7 +170,7 @@ export const backendProblem = (file: string, builtin: backends.Registry): backen
   return d
 }
 
-/** The JSON files of a directory, as filepath.Glob(dir/*.json) finds them, sorted. */
+/** The JSON files of a directory, sorted. */
 export const jsonFilesIn = (dir: string): Array<string> => {
   try {
     return fs

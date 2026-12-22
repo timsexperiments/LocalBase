@@ -147,7 +147,7 @@ export const bindRoutes = (parts: Parts) => {
     if (rt.handler === "modelRoute") return auditedModelRoute(parts.audit)(h)
     if (rt.audit === undefined) return h
     return rt.describe === undefined
-      ? audited(parts.audit, rt.audit)(h)
-      : auditedRoute(parts.audit, rt.audit, rt.describe)(h)
+      ? audited(parts.audit, rt.audit, rt.byOperation)(h)
+      : auditedRoute(parts.audit, rt.audit, rt.describe, rt.byOperation)(h)
   }
 }

@@ -30,7 +30,7 @@ import { BrowserPrincipal, principalFrom } from "../../../src/gateway/httpx/prin
 import { readProblemsJSON } from "../../../src/gateway/httpx/readproblems.ts"
 import { CurrentRecorder, markAuthenticated, noteFrom, Recorder, setAuth } from "../../../src/gateway/httpx/recorder.ts"
 import { milliseconds, round2, utf16Length } from "../../../src/gateway/httpx/timing.ts"
-import { unchanged, withChangeNote } from "../../../src/gateway/httpx/unchanged.ts"
+import { unchanged, withChangeNote } from "../../../src/shared/unchanged.ts"
 import { ReadError } from "../../../src/store/errors.ts"
 
 const run = <A, E>(e: Effect.Effect<A, E>) => Effect.runPromise(e)

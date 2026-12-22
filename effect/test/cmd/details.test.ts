@@ -1,31 +1,13 @@
-// Output formatting details.
 import { describe, expect, test } from "bun:test"
 import { Effect, Exit } from "effect"
 import { appendFileSync, mkdirSync } from "node:fs"
 import { join } from "node:path"
 import { Writable } from "node:stream"
 import { compactJSON, StdoutWriteError, writeOut } from "../../src/cmd/logs.ts"
-import { errorReason, goG } from "../../src/cmd/smoke.ts"
+import { errorReason } from "../../src/cmd/smoke.ts"
 import { configuredRoot, roomyHost, runApp, sandbox } from "./harness.ts"
 
 const box = sandbox()
-
-describe("goG (%g)", () => {
-  test.each([
-    [30, "30"],
-    [0.5, "0.5"],
-    [100000, "100000"],
-    [123456.7, "123456.7"],
-    [1000000, "1e+06"],
-    [1234567.5, "1.2345675e+06"],
-    [1e21, "1e+21"],
-    [0.0001, "0.0001"],
-    [0.00001, "1e-05"],
-    [0, "0"]
-  ])("%p is %p", (n, want) => {
-    expect(goG(n)).toBe(want)
-  })
-})
 
 describe("errorReason", () => {
   test("a body is cut at 300 bytes, not 300 characters", () => {

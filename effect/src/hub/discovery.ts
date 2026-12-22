@@ -9,7 +9,6 @@ import { type AnnotationSummary, summarizeAnnotation, type Annotation } from "..
 import type { Catalog } from "../catalog/catalog.ts"
 import { decodeSpec, type Spec, type Unsupported } from "../catalog/spec.ts"
 import { writeUserEntry } from "../catalog/user.ts"
-import { toFixed1 } from "../jsjson/jsjson.ts"
 import { fitFor } from "../runtime/fit.ts"
 import { quoted } from "../termsafe/termsafe.ts"
 import { entryChoices } from "./choices.ts"
@@ -144,7 +143,7 @@ export const fitOf = (cat: Catalog, spec: JsonObject, systemGB: number): Fit | n
     message:
       f.fit === "wont-fit"
         ? `Requires ${f.minVramGb}GB (${f.source}), you have ${systemGB}GB`
-        : `Leaves ${toFixed1(systemGB - f.minVramGb)}GB headroom (${f.source})`
+        : `Leaves ${(systemGB - f.minVramGb).toFixed(1)}GB headroom (${f.source})`
   }
 }
 

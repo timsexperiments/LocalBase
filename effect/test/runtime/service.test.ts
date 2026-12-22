@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // A media Service over the fake backend.
 import { expect, test } from "bun:test"
-import { Deferred, Effect, Result } from "effect"
+import { Deferred, Effect, Exit, Fiber, Layer, Logger, Result, Scope } from "effect"
 import * as fs from "node:fs"
 import * as http from "node:http"
 import { join } from "node:path"
@@ -15,6 +15,8 @@ import {
   UnavailableError
 } from "../../src/runtime/errors.ts"
 import { Life } from "../../src/runtime/life.ts"
+import { ProcessRegistry, type Process } from "../../src/runtime/process.ts"
+import { IdleRecovery } from "../../src/runtime/recovery.ts"
 import type { Hooks } from "../../src/runtime/llm.ts"
 import { sweepBackends } from "../../src/runtime/survivors.ts"
 import type { Gate } from "../../src/runtime/target.ts"
@@ -22,7 +24,7 @@ import { primary } from "../../src/catalog/spec.ts"
 import { GIB, observedMargin } from "../../src/memory/estimate.ts"
 import { mediaShape } from "../../src/runtime/plan.ts"
 import { capture } from "./logs.ts"
-import { run, sleep, tempDir, withEnv } from "./llmtest.ts"
+import { run, sleep, tempDir, withEnv, services } from "./llmtest.ts"
 import { acquireLater, newTestService, tryAcquire } from "./servicetest.ts"
 
 const waitFor = async (cond: () => boolean, ms = 5000) => {
@@ -379,3 +381,50 @@ test.skipIf(!darwin)(
   },
   30_000
 )
+
+test("an eviction interrupted while the backend stops still lets the next request run", async () => {
+  const { s } = await newTestService(undefined, { queueTimeoutMs: 2000 })
+  const first = await run(s.acquire("a"))
+  first.release()
+  const recovery = new IdleRecovery(undefined)
+  recovery.add(s)
+  const eviction = Effect.runFork(recovery.evictIdle())
+  await run(Fiber.interrupt(eviction))
+  const next = await run(s.acquire("a"))
+  next.release()
+}, 30_000)
+
+test.each([
+  ["a running backend", false],
+  ["a backend still starting", true]
+])(
+  "closing the owning scope stops %s",
+  async (_, whileStarting) => {
+    const scope = Scope.makeUnsafe()
+    const running = new Set<Process>()
+    const { s } = await newTestService(
+      undefined,
+      {},
+      Layer.mergeAll(Layer.succeed(Scope.Scope, scope), Logger.layer([]))
+    )
+    const acquired = Effect.runFork(
+      s.acquire("a").pipe(Effect.provideService(ProcessRegistry, running), Effect.provide(services))
+    )
+    if (whileStarting) await waitFor(() => s.snapshot().state === "starting")
+    else (await run(Fiber.join(acquired))).release()
+    await run(Scope.close(scope, Exit.void))
+    expect(s.running()).toBe("")
+    expect(s.snapshot().state).toBe("stopping")
+    expect(running.size).toBe(0)
+  },
+  30_000
+)
+
+test("a switch that dies fails its request and leaves the queue working", async () => {
+  let dies = true
+  const gate: Gate = () => (dies ? Effect.die(new Error("the gate broke")) : Effect.fail(new ModelNotFoundError()))
+  const { s } = await newTestService(undefined, { gate, queueTimeoutMs: 2000 })
+  expect(await run(Effect.flip(s.acquire("a")))).toMatchObject({ message: "the gate broke" })
+  dies = false
+  expect(await run(Effect.flip(s.acquire("a")))).toBeInstanceOf(ModelNotFoundError)
+})

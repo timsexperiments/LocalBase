@@ -23,7 +23,7 @@ import {
   status,
   writeFeedSettings
 } from "../../src/catalog/feed.ts"
-import { renderFeeds } from "../../src/catalog/feedgen.ts"
+import { renderFeed } from "../../src/catalog/feedgen.ts"
 import { MARKER_NAME } from "../../src/root/files.ts"
 import { REPO } from "../fixture.ts"
 import { layers, tempDir, value } from "./helpers.ts"
@@ -81,10 +81,9 @@ describe("feed documents", () => {
     }
   })
 
-  test("the published feeds are current", async () => {
-    const measurements = fs.readFileSync(join(REPO, "internal/memory/measurements.json"), "utf8")
-    const { v1, v2 } = await Effect.runPromise(renderFeeds(measurements, join(REPO, "internal/catalog/data")))
-    expect(v1).toBe(fs.readFileSync(join(REPO, "catalog/feed.json"), "utf8"))
+  test("the published feed is current", async () => {
+    const measurements = fs.readFileSync(join(REPO, "effect/assets/memory-measurements.json"), "utf8")
+    const v2 = await Effect.runPromise(renderFeed(measurements, join(REPO, "effect/assets/catalog")))
     expect(v2).toBe(fs.readFileSync(join(REPO, "catalog/feed-v2.json"), "utf8"))
   })
 

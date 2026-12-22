@@ -6,7 +6,7 @@ import { loadAccess } from "../auth/access.ts"
 import type { Ctx } from "../cli/cli.ts"
 import * as instance from "../instance/instance.ts"
 import * as lease from "../lease/lease.ts"
-import { struct } from "../obs/json.ts"
+import { struct } from "../shared/json.ts"
 import { describeOutage, type LogOutage } from "../obs/sink.ts"
 import { Manager } from "../service/manager.ts"
 import type { Inspection } from "../service/status.ts"
@@ -163,7 +163,7 @@ const withDefault = (
   })
 }
 
-/** The fit-aware default (DESIGN §18), when a list is configured and the gateway is ready. */
+/** The fit-aware default, when a list is configured and the gateway is ready. */
 const defaultLine = (c: Ctx, e: Env, inn: Inspection) =>
   Effect.gen(function* () {
     if ((e.config.defaultLlms?.length ?? 0) < 2 || inn.gateway.state !== "ready") return undefined

@@ -19,10 +19,10 @@ import {
   RUNTIMES,
   safeRequestId
 } from "./event.ts"
-import { marshalSorted } from "./json.ts"
+import { marshalSorted } from "../shared/json.ts"
 import { Sink } from "./sink.ts"
 
-/** slog's levels. */
+/** Event levels. */
 export const LevelDebug = -4
 export const LevelInfo = 0
 export const LevelWarn = 4
@@ -37,7 +37,7 @@ export const LOCAL_ONLY = "localbase.local_only"
 export const severity = (level: number): string =>
   level >= LevelError ? "error" : level >= LevelWarn ? "warn" : level >= LevelInfo ? "info" : "debug"
 
-/** A value made of attributes, as slog.Group: its attributes are read as if given one by one. */
+/** A value made of attributes: its attributes are read as if given one by one. */
 export class Group {
   constructor(readonly attrs: ReadonlyArray<readonly [string, unknown]>) {}
 }
@@ -187,7 +187,7 @@ export class Handler {
     if (!localOnly) this.hooks.export?.(event)
   }
 
-  /** slog's Logger.Info and friends, for code that logs outside an Effect (the command line). */
+  /** Logs from code outside an Effect (the command line). */
   log(level: number, message: string, ...attrs: ReadonlyArray<readonly [string, unknown]>): void {
     if (!this.enabled(level)) return
     this.handle({ time: new Date(), level, message, attrs })

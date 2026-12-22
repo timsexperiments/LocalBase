@@ -129,9 +129,22 @@ const reserve = Effect.fnUntraced(function* (o: Launch) {
 export const launch = Effect.fn("runtime.launch")(function* (o: Launch) {
   const free = yield* Effect.result(checkPortFree(o.host, o.port))
   if (Result.isFailure(free)) return yield* o.failed(free.failure)
-  const res = yield* reserve(o)
   let proc: Process | undefined
-  return yield* Effect.gen(function* () {
+  // Acquired uninterruptibly, so no interrupt can land between the reservation and its release.
+  return yield* Effect.acquireUseRelease(
+    reserve(o),
+    (res) => start(o, res, (child) => (proc = child)).pipe(Effect.scoped),
+    (res, exit) =>
+      Exit.isSuccess(exit)
+        ? Effect.void
+        : Effect.suspend(() => (proc === undefined ? Effect.void : proc.stop(LOAD_STOP_GRACE_MS))).pipe(
+            Effect.andThen(Effect.sync(() => res.release()))
+          )
+  )
+})
+
+const start = (o: Launch, res: Backend["res"], spawned: (child: Process) => void) =>
+  Effect.gen(function* () {
     if (o.admit !== undefined) yield* o.admit
     yield* Effect.logInfo(`Starting ${o.name} for ${o.modelId}.`).pipe(
       Effect.annotateLogs({
@@ -145,13 +158,15 @@ export const launch = Effect.fn("runtime.launch")(function* (o: Launch) {
     )
     const span = { attributes: { "localbase.backend": o.name } }
     const started = yield* Effect.result(
+      // Uninterruptible: a child spawned but not yet handed over would have no owner.
       startProcess(o.name, o.bin, o.args, { cwd: o.cwd, env: o.env }).pipe(
+        Effect.tap((child) => Effect.sync(() => spawned(child))),
+        Effect.uninterruptible,
         Effect.withSpan("localbase.backend.start", span)
       )
     )
     if (Result.isFailure(started)) return yield* o.failed(started.failure)
     const child = started.success
-    proc = child
     yield* recordBackend(o.root, o.runtime, o.port, child.pid, Deferred.await(child.done))
     child.foreignListenerOK = o.foreignListenerOK
     const base = `http://${joinHostPort(o.host, o.port)}`
@@ -186,15 +201,7 @@ export const launch = Effect.fn("runtime.launch")(function* (o: Launch) {
       emergency: false
     }
     return backend
-  }).pipe(
-    Effect.scoped,
-    Effect.onError(() =>
-      Effect.suspend(() => (proc === undefined ? Effect.void : proc.stop(LOAD_STOP_GRACE_MS))).pipe(
-        Effect.andThen(Effect.sync(() => res.release()))
-      )
-    )
-  )
-})
+  })
 
 /** Logs the stop, releases the reservation and wakes whoever else waits for this backend's end. */
 const released = (runtime: string, b: Backend, reason: string, done: Deferred.Deferred<void>) =>
@@ -279,7 +286,8 @@ export const watchBackend = (o: Watch): Effect.Effect<void, never, ChildProcessS
       Effect.andThen(
         Effect.suspend(() => (b.stopped !== undefined ? Effect.void : released(o.runtime, b, STOP_CRASH, claimEnd(b))))
       ),
-      Effect.andThen(Effect.sync(() => o.after?.()))
+      Effect.andThen(Effect.sync(() => o.after?.())),
+      Effect.uninterruptible
     )
   })
   return Effect.gen(function* () {

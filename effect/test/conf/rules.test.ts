@@ -3,7 +3,8 @@
 /** Configure rules, restart decisions, the environment and the first install. */
 import { describe, expect, test } from "bun:test"
 import { ConfigProvider, Effect, Result } from "effect"
-import { builtInCatalog, type Catalog, loadWithFormer } from "../../src/catalog/catalog.ts"
+import { builtInCatalog, type Catalog } from "../../src/catalog/catalog.ts"
+import { loadWithFormer } from "../catalog/former.ts"
 import { isDecision, isEmbedding, type Spec } from "../../src/catalog/spec.ts"
 import { activateFirstInstall, DocumentError } from "../../src/conf/conf.ts"
 import { applyEnv, applyEnvFrom } from "../../src/conf/env.ts"

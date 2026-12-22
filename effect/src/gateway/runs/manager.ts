@@ -1001,7 +1001,7 @@ export class Manager {
         return item
       })
       return ApiError.json(200, { object: "list", data }, { "cache-control": "no-store" })
-    })
+    }).pipe(Effect.withSpan("runs.list"))
   }
 
   /**
@@ -1069,7 +1069,7 @@ export class Manager {
         default:
           return answer(runNotFound())
       }
-    })
+    }).pipe(Effect.withSpan("runs.route"))
   }
 
   /**

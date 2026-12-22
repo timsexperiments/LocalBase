@@ -6,14 +6,13 @@ import * as fs from "node:fs"
 import { join } from "node:path"
 import * as backup from "../../src/backup/backup.ts"
 import { Refused } from "../../src/backup/backup.ts"
-import { SOMEONE_ELSE_HOLDS_IT } from "../../src/backup/commit.ts"
 import { isBusy, openReadOnly, closeConn } from "../../src/backup/db.ts"
 import { bindingKeys, returningBindings } from "../../src/backup/issuers.ts"
-import { BUSY_WAIT_LIMIT_MS, busyWaitFor, READ_BUSY_MILLIS_LIMIT, readBusyMillisFor } from "../../src/backup/options.ts"
 import { stage } from "../../src/backup/restore.ts"
 import { readComparedKeys, readComparedUsers } from "../../src/backup/restoreCompare.ts"
 import { configSecrets, copyDatabase, selectedModels } from "../../src/backup/secrets.ts"
 import {
+  backedUpRoot,
   cleanUpAfterAll,
   create,
   databaseIn,
@@ -35,16 +34,17 @@ import {
 cleanUpAfterAll()
 afterEach(releaseHeld)
 
-const stageOver = async (file: string, target: string) => ok(stage(file, target, true))
+const WAIT = 200
+
+/** Runs f, which must give up at the wait a test sets and not at the step's 60 s or a read's 5 s. */
+const givesUp = async <A>(f: () => Promise<A>): Promise<A> => {
+  const start = performance.now()
+  const a = await f()
+  expect(performance.now() - start).toBeLessThan(10 * WAIT)
+  return a
+}
 
 describe("a busy database", () => {
-  test("the waits are five and sixty seconds", () => {
-    expect([readBusyMillisFor({}), busyWaitFor({})]).toEqual([5000, 60_000])
-    expect([READ_BUSY_MILLIS_LIMIT, BUSY_WAIT_LIMIT_MS]).toEqual([5000, 60_000])
-    const o = { busyWait: 1000, readBusyMillis: 7 }
-    expect([busyWaitFor(o), readBusyMillisFor(o)]).toEqual([1000, 7])
-  })
-
   // A read that couldn't happen must say so, and never answer as if it had read an empty database.
   test("is never read as empty", async () => {
     const { r } = await newRoot(tempDir())
@@ -88,7 +88,7 @@ describe("a busy database", () => {
     const { r } = await newRoot(tempDir())
     const want = (await create(r, false)).manifest
     const release = holdLock(r.db)
-    setTimeout(release, 300)
+    setTimeout(release, 50)
     const res = await create(r, false, shortBusyWaits(30_000))
     await wholeDatabase(await databaseIn(res.output))
     const got = res.manifest
@@ -107,8 +107,9 @@ describe("a busy database", () => {
     const before = tree(r.dir, "runtime")
     for (const dryRun of [true, false]) {
       const output = join(tempDir(), "x" + backup.EXTENSION)
+      const opts = shortBusyWaits(WAIT)
       const said = text(
-        await fail(backup.create({ root: r, output, dryRun, excludeSecrets: true, opts: shortBusyWaits(100) }))
+        await givesUp(() => fail(backup.create({ root: r, output, dryRun, excludeSecrets: true, opts })))
       )
       expect(fs.existsSync(output)).toBe(false)
       let retry = `local-base --root '${r.dir}' backup`
@@ -129,11 +130,10 @@ describe("a busy database", () => {
   // A busy root isn't an unreadable one. Reading it as unreadable would skip the comparison, and a revoked
   // key would come back, with only a caution to say so.
   test("a restore over it refuses", async () => {
-    const { r } = await newRoot(tempDir())
-    const res = await create(r, false)
+    const { r, res } = await backedUpRoot()
     holdLock(r.db)
     const before = tree(r.dir, "runtime")
-    const err = await fail(stage(res.output, r.dir, true, [], shortBusyWaits(100)))
+    const err = await givesUp(() => fail(stage(res.output, r.dir, true, [], shortBusyWaits(WAIT))))
     expect(err).toBeInstanceOf(Refused)
     expect(text(err)).toContain("is busy")
     expect(text(err)).toContain("Try again")
@@ -143,144 +143,40 @@ describe("a busy database", () => {
   })
 
   test("a restore waits it out", async () => {
-    const { r } = await newRoot(tempDir())
-    const res = await create(r, false)
+    const { r, res } = await backedUpRoot()
     const release = holdLock(r.db)
-    setTimeout(release, 300)
+    setTimeout(release, 50)
     const s = await ok(stage(res.output, r.dir, true, [], shortBusyWaits(30_000)))
     s.discard()
     expect(s.report.cautions.filter((c) => c.includes("can't be read"))).toEqual([])
-  })
-
-  // The reads can all pass and a writer still arrive just before the copy, so the copy has its own test.
-  test("a copy waits it out", async () => {
-    const { r } = await newRoot(tempDir())
-    const release = holdLock(r.db)
-    setTimeout(release, 300)
-    const to = join(tempDir(), "copy.db")
-    await ok(copyDatabase(r.db, to, tempDir(), false, shortBusyWaits(30_000)))
-    await wholeDatabase(to)
   })
 
   test("a copy of a database that stays busy says where", async () => {
     const { r } = await newRoot(tempDir())
     holdLock(r.db)
     const to = join(tempDir(), "copy.db")
-    const err = await fail(copyDatabase(r.db, to, tempDir(), false, shortBusyWaits(100)))
+    const err = await givesUp(() => fail(copyDatabase(r.db, to, tempDir(), false, shortBusyWaits(WAIT))))
     expect(isBusy(err)).toBe(true)
     expect(text(err)).toStartWith("copying the database:")
     expect(fs.existsSync(to)).toBe(false)
   })
 
-  // The first read can pass and a writer arrive just after it. Reading the root's keys or users then must
-  // not look like finding none.
-  test("a restore that turns busy partway refuses", async () => {
-    const { r } = await newRoot(tempDir())
-    const res = await create(r, false)
+  // A path can hold a quote, and the command to run again still has to work when pasted.
+  test("a root that turns busy between the report's reads stops a restore", async () => {
+    const { r, res } = await backedUpRoot()
     // A -shm is there, so this reads the root's own file. A private copy can't turn busy.
     prepareLiveRead(r.db)
-    const err = await fail(
-      stage(res.output, r.dir, true, [], { ...shortBusyWaits(100), targetRead: () => void holdLockNow(r.db) })
-    )
+    const o = { ...shortBusyWaits(WAIT), targetRead: () => void holdLockNow(r.db) }
+    const err = await givesUp(() => fail(stage(res.output, r.dir, true, [], o)))
     expect(err).toBeInstanceOf(Refused)
     expect(text(err)).toContain("is busy")
   })
 
-  // A path can hold a quote, and the command to run again still has to work when pasted.
+  // The path can hold a quote, and the command to run again still has to work when pasted.
   test("the command to run again survives a quote in the path", async () => {
     const { r } = await newRoot(join(tempDir(), "it's"))
     holdLock(r.db)
     const said = text(await fail(backup.create({ root: r, dryRun: true, opts: shortBusyWaits(100) })))
     expect(said).toContain(`it'\\''s`)
-  })
-
-  // Stopping the service disables it. A message may only name that command if the person must run it, and then
-  // it has to say so, and how to get the service back. This reads the unit's source lines that aren't
-  // comments.
-  test("messages that name stop say what it does", () => {
-    const dir = join(import.meta.dir, "../../src/backup")
-    const names = /local-base[^"`]* stop\b/
-    let found = 0
-    for (const file of fs.readdirSync(dir).filter((f) => f.endsWith(".ts"))) {
-      for (const line of fs.readFileSync(join(dir, file), "utf8").split("\n")) {
-        // Only what the code says: comments may name the command to explain why a message doesn't.
-        if (!names.test(line) || /^\s*(\*|\/\/)/.test(line)) continue
-        found++
-        expect([file, line.includes("disables the service") && line.includes(" start")]).toEqual([file, true])
-      }
-    }
-    expect(found).toBeGreaterThan(0)
-  })
-})
-
-// A database that stays busy is given up on at the waits a test sets, on each path that reads one, and not
-// at the 60 s a step waits for itself or the 5 s of one read: within ten times the test's wait.
-describe("a busy database is given up on at its wait", () => {
-  const WAIT = 200
-  const within = (took: number) => expect(took).toBeLessThan(Math.min(10 * WAIT, 60_000 / 4))
-  const timed = async <A>(f: () => Promise<A>): Promise<[A, number]> => {
-    const start = performance.now()
-    const a = await f()
-    return [a, performance.now() - start]
-  }
-
-  test("a backup", async () => {
-    const { r } = await newRoot(tempDir())
-    holdLock(r.db)
-    const [err, took] = await timed(() =>
-      fail(
-        backup.create({
-          root: r,
-          output: join(tempDir(), "x" + backup.EXTENSION),
-          dryRun: true,
-          opts: shortBusyWaits(WAIT)
-        })
-      )
-    )
-    expect(text(err)).toContain("is busy")
-    within(took)
-  })
-
-  test("a restore's stage", async () => {
-    const { r } = await newRoot(tempDir())
-    const res = await create(r, false)
-    holdLock(r.db)
-    const [err, took] = await timed(() => fail(stage(res.output, r.dir, true, [], shortBusyWaits(WAIT))))
-    expect(err).toBeInstanceOf(Refused)
-    expect(text(err)).toContain("is busy")
-    within(took)
-  })
-
-  test("a restore's comparison", async () => {
-    const { r } = await newRoot(tempDir())
-    const res = await create(r, false)
-    // A -shm is there, so the comparison reads the root's own file. A private copy can't turn busy.
-    prepareLiveRead(r.db)
-    const o = { ...shortBusyWaits(WAIT), targetRead: () => void holdLockNow(r.db) }
-    const [err, took] = await timed(() => fail(stage(res.output, r.dir, true, [], o)))
-    expect(err).toBeInstanceOf(Refused)
-    expect(text(err)).toContain("is busy")
-    within(took)
-  })
-
-  test("a restore's hold", async () => {
-    const { r } = await newRoot(tempDir())
-    const s = await stageOver((await create(r, false)).output, r.dir)
-    s.opts = shortBusyWaits(WAIT)
-    holdLock(r.db)
-    const [err, took] = await timed(() => fail(s.commit()))
-    expect(err).toBeInstanceOf(Refused)
-    expect(text(err)).toBe(SOMEONE_ELSE_HOLDS_IT)
-    within(took)
-  })
-
-  test("a copy", async () => {
-    const { r } = await newRoot(tempDir())
-    holdLock(r.db)
-    const [err, took] = await timed(() =>
-      fail(copyDatabase(r.db, join(tempDir(), "copy.db"), tempDir(), false, shortBusyWaits(WAIT)))
-    )
-    expect(isBusy(err)).toBe(true)
-    within(took)
   })
 })

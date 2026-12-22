@@ -3,19 +3,14 @@
 /** LOCALBASE_TEST_MODELS_ROOT adds capability detection from real model files. */
 import { afterAll, expect, test } from "bun:test"
 import { Effect } from "effect"
-import { closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, ftruncateSync } from "node:fs"
+import { closeSync, mkdirSync, mkdtempSync, openSync, rmSync, ftruncateSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { builtInCatalog } from "../../src/catalog/catalog.ts"
 import { primary } from "../../src/catalog/spec.ts"
 import { ReadError } from "../../src/store/errors.ts"
 import * as Store from "../../src/store/store.ts"
-import {
-  analyzeChatTemplate,
-  detectCapabilities,
-  mismatchJson,
-  resolveCapabilities
-} from "../../src/runtime/capabilities.ts"
+import { analyzeChatTemplate, mismatchJson, resolveCapabilities } from "../../src/runtime/capabilities.ts"
 import { fitFor, modelFit, observedFit } from "../../src/runtime/fit.ts"
 import { run } from "../store/helpers.ts"
 
@@ -27,20 +22,24 @@ const tempDir = () => {
   return d
 }
 
-test("catalog fit figures match the recorded ones (fit)", async () => {
-  const cases = JSON.parse(
-    readFileSync(join(import.meta.dir, "../memory/testdata/catalog-memory.json"), "utf8")
-  ) as Array<{
-    modelId: string
-    minVramGb: number
-    source: string
-    launchShape: string
-  }>
-  const cat = builtInCatalog()
-  for (const c of cases) {
-    const f = fitFor(cat.byId(c.modelId)!, 64, undefined, [], [])
-    expect([c.modelId, f.minVramGb, f.source, f.launchShape]).toEqual([c.modelId, c.minVramGb, c.source, c.launchShape])
-  }
+test.each([
+  ["qwen3.5-4b-q4_k_m", 5, "measured", "ctx=8192;slots=1;kv=q8_0/q8_0"],
+  ["qwen3.6-35b-a3b-iq4_nl_xl", 24, "estimate", "ctx=8192;slots=1;kv=q8_0/q8_0"],
+  ["qwen3-embedding-0.6b-q8_0", 3, "estimate", "ctx=8192;slots=1;kv=f16/f16"],
+  ["clef-flash-q4_k_m", 10, "measured", "ctx=8192;slots=1;kv=q8_0/q8_0"],
+  ["clef-q4_k_m", 25, "estimate", "ctx=8192;slots=1;kv=q8_0/q8_0"],
+  ["whisper-base-q8_0", 1, "estimate", "default"],
+  ["whisper-large-v3-turbo", 3, "measured", "default"],
+  ["qwen3-tts-1.7b-base-q4_k_m", 5, "measured", "default"],
+  ["kokoro-82m-v1.0-q8", 1, "measured", "default"],
+  ["z-image-turbo-q4_0", 15, "measured", "default"],
+  ["dreamshaper-8-lcm", 5, "measured", "default"],
+  ["juggernaut-xl-v9", 16, "measured", "default"],
+  ["fastwan2.2-ti2v-5b-q6_k", 8, "measured", "default"],
+  ["wan2.2-s2v-14b-fp8", 21, "estimate", "default"]
+])("%s fits with %d GB from its %s", (modelId, minVramGb, source, launchShape) => {
+  const f = fitFor(builtInCatalog().byId(modelId as string)!, 64, undefined, [], [])
+  expect([f.minVramGb, f.source, f.launchShape]).toEqual([minVramGb as number, source as string, launchShape as string])
 })
 
 test("model fit reports a failed peak read", async () => {
@@ -96,81 +95,177 @@ test("observed fit", async () => {
   expect(r.fit.source).not.toBe("observed")
 })
 
-interface CapCase {
-  readonly modelId: string
-  readonly detected: {
-    readonly capabilities: ReadonlyArray<[string, boolean]>
-    readonly inputModalities: Array<string> | null
-    readonly evidence: Array<string> | null
-  } | null
-  readonly runtime: { readonly capabilities: Record<string, boolean>; readonly inputModalities: Array<string> } | null
-  readonly capabilities: ReadonlyArray<unknown> | null
-  readonly inputModalities: { readonly values: ReadonlyArray<string>; readonly source: string }
-  readonly mismatches: ReadonlyArray<unknown> | null
-}
+/** [model, detected [marks, inputs], probed [marks, inputs], resolved, [source, ...inputs], mismatches] */
+type CapRow = [
+  string,
+  [Array<[string, boolean]>, Array<string> | null] | null,
+  [Record<string, boolean>, Array<string>] | null,
+  Array<string>,
+  Array<string>,
+  Array<string>
+]
 
-const capCases = (): ReadonlyArray<CapCase> =>
-  (
-    JSON.parse(readFileSync(join(import.meta.dir, "testdata/capabilities.json"), "utf8")) as {
-      cases: ReadonlyArray<CapCase>
-    }
-  ).cases
+const RESOLVED: ReadonlyArray<CapRow> = [
+  [
+    "qwen3.5-4b-q4_k_m",
+    [[], ["text"]],
+    [{ "tool-calling": false, reasoning: true }, ["text", "image"]],
+    ["text-generation:declared", "reasoning:runtime"],
+    ["runtime", "text", "image"],
+    ["tool-calling", "reasoning"]
+  ],
+  [
+    "qwen3.5-4b-q4_k_m",
+    [[], ["text"]],
+    [{ "tool-calling": true, decision: false }, ["text"]],
+    ["text-generation:declared", "tool-calling:runtime"],
+    ["runtime", "text"],
+    []
+  ],
+  [
+    "qwen3.6-35b-a3b-iq4_nl_xl",
+    [
+      [
+        ["long-context", true],
+        ["mixture-of-experts", true],
+        ["tool-calling", true],
+        ["reasoning", true]
+      ],
+      ["text", "image"]
+    ],
+    [{ "tool-calling": false, reasoning: true }, ["text", "image"]],
+    ["reasoning:runtime", "long-context:detected", "mixture-of-experts:detected"],
+    ["runtime", "text", "image"],
+    ["tool-calling"]
+  ],
+  [
+    "qwen3-embedding-0.6b-q8_0",
+    [
+      [
+        ["long-context", false],
+        ["mixture-of-experts", false],
+        ["embeddings", true]
+      ],
+      ["text"]
+    ],
+    null,
+    ["embeddings:detected", "multilingual:declared", "code-retrieval:declared"],
+    ["detected", "text"],
+    []
+  ],
+  [
+    "qwen3-embedding-0.6b-q8_0",
+    [
+      [
+        ["long-context", false],
+        ["mixture-of-experts", false],
+        ["embeddings", true]
+      ],
+      ["text"]
+    ],
+    [{ "tool-calling": true, decision: false }, ["text"]],
+    ["embeddings:detected", "multilingual:declared", "code-retrieval:declared", "tool-calling:runtime"],
+    ["runtime", "text"],
+    ["tool-calling"]
+  ],
+  [
+    "clef-flash-q4_k_m",
+    [
+      [
+        ["long-context", true],
+        ["mixture-of-experts", false],
+        ["decision", true]
+      ],
+      ["text", "image"]
+    ],
+    null,
+    ["decision:detected", "long-context:detected"],
+    ["detected", "text", "image"],
+    []
+  ],
+  [
+    "clef-flash-q4_k_m",
+    [
+      [
+        ["long-context", true],
+        ["mixture-of-experts", false],
+        ["decision", true]
+      ],
+      ["text", "image"]
+    ],
+    [{ "tool-calling": true, decision: false }, ["text"]],
+    ["long-context:detected", "tool-calling:runtime"],
+    ["runtime", "text"],
+    ["decision", "tool-calling"]
+  ],
+  ["clef-q4_k_m", null, null, ["decision:declared", "long-context:declared"], ["declared", "text", "image"], []],
+  [
+    "clef-q4_k_m",
+    null,
+    [{ "tool-calling": true, decision: false }, ["text"]],
+    ["long-context:declared", "tool-calling:runtime"],
+    ["runtime", "text"],
+    ["decision", "tool-calling"]
+  ],
+  [
+    "z-image-turbo-q4_0",
+    [
+      [
+        ["text-to-image", true],
+        ["image-to-image", false]
+      ],
+      null
+    ],
+    null,
+    ["text-to-image:detected"],
+    ["declared", "text"],
+    []
+  ],
+  [
+    "fastwan2.2-ti2v-5b-q6_k",
+    [
+      [
+        ["text-to-video", true],
+        ["image-to-video", true],
+        ["speech-to-video", false]
+      ],
+      null
+    ],
+    null,
+    ["text-to-video:detected", "image-to-video:detected"],
+    ["declared", "text", "image"],
+    []
+  ],
+  [
+    "wan2.2-s2v-14b-fp8",
+    [
+      [
+        ["speech-to-video", true],
+        ["text-to-video", false],
+        ["image-to-video", false]
+      ],
+      null
+    ],
+    null,
+    ["speech-to-video:detected"],
+    ["declared", "text", "image", "audio"],
+    []
+  ]
+]
 
-test("resolved capabilities match the recorded ones", () => {
-  const cases = capCases()
-  const cat = builtInCatalog()
-  for (const c of cases) {
-    const spec = cat.byId(c.modelId)
-    expect(spec).toBeDefined()
-    const det =
-      c.detected === null
-        ? undefined
-        : {
-            capabilities: new Map(c.detected.capabilities),
-            inputModalities: c.detected.inputModalities ?? undefined,
-            evidence: c.detected.evidence ?? []
-          }
-    const rt =
-      c.runtime === null
-        ? undefined
-        : {
-            modelId: "",
-            artifactSha256: "",
-            capabilities: c.runtime.capabilities,
-            inputModalities: c.runtime.inputModalities,
-            buildInfo: ""
-          }
-    const got = resolveCapabilities(spec!, det, rt)
-    expect<unknown>([c.modelId, got.capabilities]).toEqual([c.modelId, [...(c.capabilities ?? [])]])
-    expect([c.modelId, got.inputModalities, got.inputSource]).toEqual([
-      c.modelId,
-      c.inputModalities.values,
-      c.inputModalities.source
-    ])
-    expect<unknown>([c.modelId, got.mismatches.map(mismatchJson)]).toEqual([c.modelId, [...(c.mismatches ?? [])]])
-  }
-})
-
-// Re-reads the files the recorded capabilities were built from (LOCALBASE_TEST_MODELS_ROOT: the
-// // models/ directory, read only).
-const modelsRoot = process.env.LOCALBASE_TEST_MODELS_ROOT ?? ""
-test.skipIf(modelsRoot === "")("capabilities detected from model files match the recorded ones", async () => {
-  const cat = builtInCatalog()
-  for (const c of capCases()) {
-    if (c.runtime !== null) continue
-    const spec = cat.byId(c.modelId)!
-    const got = await Effect.runPromise(detectCapabilities(spec, join(modelsRoot, spec.kind)))
-    const want = c.detected
-    expect([c.modelId, got === undefined]).toEqual([c.modelId, want === null])
-    if (got === undefined || want === null) continue
-    // The Map keeps insertion order, so the entries check both the order and the capabilities.
-    expect<unknown>([c.modelId, [...got.capabilities], got.inputModalities ?? null, got.evidence]).toEqual([
-      c.modelId,
-      want.capabilities,
-      want.inputModalities,
-      want.evidence ?? []
-    ])
-  }
+test.each(RESOLVED)("%s resolves %j probed as %j", (modelId, detected, probed, capabilities, inputs, mismatched) => {
+  const det =
+    detected === null
+      ? undefined
+      : { capabilities: new Map(detected[0]), inputModalities: detected[1] ?? undefined, evidence: [] }
+  const rt =
+    probed === null
+      ? undefined
+      : { modelId: "", artifactSha256: "", capabilities: probed[0], inputModalities: probed[1], buildInfo: "" }
+  const got = resolveCapabilities(builtInCatalog().byId(modelId)!, det, rt)
+  expect(got.capabilities.map((c) => `${c.id}:${c.source}`)).toEqual(capabilities)
+  expect([got.inputSource, ...got.inputModalities]).toEqual(inputs)
+  expect(got.mismatches.map((m) => mismatchJson(m)["id"])).toEqual(mismatched)
 })
 
 test("analyze chat template", () => {

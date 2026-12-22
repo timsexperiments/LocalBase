@@ -19,7 +19,7 @@ import {
   writeFeedSettings
 } from "../catalog/feed.ts"
 import { inputf } from "../cli/cli.ts"
-import { struct } from "../obs/json.ts"
+import { struct } from "../shared/json.ts"
 import * as root from "../root/root.ts"
 import type { Cmd } from "./common.ts"
 import { isRecord } from "./common.ts"

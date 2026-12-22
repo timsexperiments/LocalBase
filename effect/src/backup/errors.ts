@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * The backup unit's errors, and a small fmt.Sprintf for the refusals, which quote what a file says.
+ * Backup and restore errors, and the formatter for refusals, which quote what a file says.
  */
 import { Data } from "effect"
 import { sqliteMessage } from "../store/sqlite.ts"
@@ -33,19 +33,18 @@ export const messageOf = (e: unknown): string => {
   return String(e)
 }
 
-/** fmt.Errorf("prefix: %w", cause). */
+/** An error reading "prefix: <cause>", keeping the cause. */
 export const wrap =
   (prefix: string) =>
   (cause: unknown): BackupError =>
     new BackupError({ text: prefix + ": " + messageOf(cause), cause })
 
-/** errors.New(text), or fmt.Errorf with a cause kept. */
+/** An error with this text, keeping any cause. */
 export const failure = (text: string, cause?: unknown): BackupError =>
   cause === undefined ? new BackupError({ text }) : new BackupError({ text, cause })
 
 /**
- * fmt.Sprintf for the verbs this unit uses: %s and %v (an error by its message), %q (strconv.Quote),
- * %d, and %%.
+ * Fills %s and %v (an error by its message), %q (quoted), %d and %%.
  */
 export const sprintf = (format: string, ...args: ReadonlyArray<unknown>): string => {
   let i = 0

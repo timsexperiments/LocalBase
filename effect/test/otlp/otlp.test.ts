@@ -105,15 +105,24 @@ test("no prompt, key or token leaves the process in a span or a log record", asy
     "SECRET-prompt",
     "SECRET-query",
     "SECRET-header",
-    "SECRET-password"
+    "SECRET-password",
+    "SECRET-signature",
+    "SECRET-person"
   ]
   const boom = Effect.fn("boom.typed")(function* () {
     const cause = new Error("inner Authorization: Bearer SECRET-bearer")
     yield* Effect.fail(new Error("refused hf_SECRETsecret123", { cause }))
   })
+  const signed = "https://cdn.example.com/f?X-Amz-Expires=60&X-Amz-Signature=SECRET-signature"
   const failures: Array<Effect.Effect<unknown, unknown>> = [
     boom(),
     Effect.die(new Error("defect lb_SECRETsecret456")).pipe(Effect.withSpan("boom.defect")),
+    Effect.fail(new Error("Download failed.", { cause: new Error(`GET ${signed}`) })).pipe(
+      Effect.withSpan("boom.signed")
+    ),
+    Effect.fail(new Error("SECRET-person@example.com at /Users/SECRET-person/models")).pipe(
+      Effect.withSpan("boom.identity")
+    ),
     Effect.fail({ token: "SECRET-json-token" }).pipe(Effect.withSpan("boom.object")),
     Effect.fail('bad body {"prompt": "SECRET-prompt"}').pipe(Effect.withSpan("boom.content"))
   ]
@@ -129,12 +138,12 @@ test("no prompt, key or token leaves the process in a span or a log record", asy
     })
     const span = yield* Effect.currentSpan
     span.event("password=SECRET-password", 0n, { api_key: "SECRET-header" })
-    yield* Effect.logError("Failed.", new Error("hf_SECRETsecret123"))
+    yield* Effect.logError("Failed.", new Error("hf_SECRETsecret123 SECRET-person@example.com"))
     for (const failure of failures) yield* Effect.exit(failure)
   })
   await exporting(config(c.url), () => leaky.pipe(Effect.withSpan("leaky hf_SECRETsecret123")))
   const spans = c.spans()
-  expect(spans.length).toBe(5)
+  expect(spans.length).toBe(7)
   for (const secret of secrets) expect([secret, c.raw().includes(secret)]).toEqual([secret, false])
   const typed = spans.find((s) => s.name === "boom.typed")
   expect(typed?.status).toEqual({ code: 2, message: "refused [REDACTED]" })

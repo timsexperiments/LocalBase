@@ -4,7 +4,7 @@
 import { Data, Effect } from "effect"
 import { Writable } from "node:stream"
 import { inputf, type Writer } from "../cli/cli.ts"
-import { rawJSON } from "../obs/json.ts"
+import { rawJSON } from "../shared/json.ts"
 import { type Filters, follow, human, snapshot } from "../obs/read.ts"
 import * as root from "../root/root.ts"
 import { parseRFC3339 } from "../usage/usage.ts"

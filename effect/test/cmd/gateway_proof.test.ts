@@ -3,8 +3,6 @@
 import { BunServices } from "@effect/platform-bun"
 import { describe, expect, test } from "bun:test"
 import { ConfigProvider, Effect } from "effect"
-import { mkdirSync, writeFileSync } from "node:fs"
-import { join } from "node:path"
 import { Ctx, type Command } from "../../src/cli/cli.ts"
 import { errorText } from "../../src/shared/errors.ts"
 import { app } from "../../src/cmd/app.ts"
@@ -12,36 +10,9 @@ import type { Env } from "../../src/cmd/env.ts"
 import { readEnv } from "../../src/cmd/readenv.ts"
 import { gatewayDefaultModel, reportLogOutages } from "../../src/cmd/service.ts"
 import { writeThroughGateway } from "../../src/cmd/usage.ts"
-import { configuredRoot, run, runApp, sandbox, capture } from "./harness.ts"
+import { configuredRoot, run, runApp, sandbox, capture, serve, writeOwner } from "./harness.ts"
 
 const box = sandbox()
-
-/** writeOwner: a gateway owner for the root, alive (this process) at host:port. */
-const writeOwner = (rootDir: string, host: string, port: number, instanceId: string, rootHash: string) => {
-  const lock = join(rootDir, "runtime", "gateway.lock")
-  mkdirSync(lock, { recursive: true, mode: 0o700 })
-  writeFileSync(
-    join(lock, "owner.json"),
-    JSON.stringify({
-      version: 2,
-      instanceId,
-      root: rootDir,
-      rootHash,
-      pid: process.pid,
-      startedAt: "2026-11-06T00:00:00Z",
-      host,
-      port,
-      instanceToken: "the-token"
-    }),
-    { mode: 0o600 }
-  )
-}
-
-/** A server on a free loopback port, recording what reached it beyond the identity check. */
-const serve = (handler: (req: Request) => Response | Promise<Response>) => {
-  const s = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: handler })
-  return { port: s.port ?? 0, url: `http://127.0.0.1:${s.port}`, stop: () => void s.stop(true) }
-}
 
 /** readEnv for dir, run with f; the env's store is closed after. */
 const withEnv = <A>(dir: string, f: (e: Env) => Effect.Effect<A, unknown>) =>
@@ -63,7 +34,7 @@ describe("owner proof", () => {
       return Response.json({ modelId: "x", defaults: ["x"] })
     })
     try {
-      writeOwner(dir, "127.0.0.1", impostor.port, "the-real-one", "this-root")
+      writeOwner(dir, impostor.port, { instanceId: "the-real-one", rootHash: "this-root" })
       let wrote = false
       await withEnv(dir, (e) =>
         Effect.gen(function* () {
@@ -99,7 +70,7 @@ describe("owner proof", () => {
   // escaping is checked through gatewayPlacement, the placement unit's.)
   test("requests to the gateway are built safely", async () => {
     const dir = await configuredRoot(box.path())
-    writeOwner(dir, "127.0.0.1\x7f", 1, "id", "hash") // not a host
+    writeOwner(dir, 1, { host: "127.0.0.1\x7f" }) // not a host
     await withEnv(dir, (e) =>
       Effect.gen(function* () {
         expect(yield* gatewayDefaultModel(e)).toBeUndefined()
@@ -136,7 +107,7 @@ describe("instance reads", () => {
       return new Response(null, { status: 404 })
     })
     try {
-      writeOwner(dir, "127.0.0.1", gw.port, "id", "hash")
+      writeOwner(dir, gw.port)
       await withEnv(dir, (e) =>
         Effect.gen(function* () {
           expect((yield* gatewayDefaultModel(e))?.modelId).toBe("the-default")
@@ -181,7 +152,7 @@ describe("instance reads", () => {
       return Response.redirect(other.url + u.pathname + u.search, 307)
     })
     try {
-      writeOwner(dir, "127.0.0.1", gw.port, "id", "hash")
+      writeOwner(dir, gw.port)
       await withEnv(dir, (e) =>
         Effect.gen(function* () {
           expect(yield* gatewayDefaultModel(e)).toBeUndefined()
@@ -211,7 +182,7 @@ describe("instance writes", () => {
       }
       return handler(req)
     })
-    writeOwner(dir, "127.0.0.1", gw.port, "id", "hash")
+    writeOwner(dir, gw.port)
     return { dir, stop: gw.stop }
   }
 
@@ -325,7 +296,7 @@ describe("key sites", () => {
       return Response.redirect(other.url + u.pathname + u.search, 307)
     })
     try {
-      writeOwner(dir, "127.0.0.1", gw.port, "id", "hash")
+      writeOwner(dir, gw.port)
       const r = await runApp(["--root", dir, "--json", "smoke", "--timeout", "5"])
       expect(r.out).toContain("Smoke check failed")
       expect(r.out).toContain("HTTP 307")

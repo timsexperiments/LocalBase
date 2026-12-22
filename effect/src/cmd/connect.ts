@@ -10,7 +10,7 @@ import * as connect from "../connect/Connect.ts"
 import * as instance from "../instance/instance.ts"
 import { chatCandidates } from "../library/chatCandidates.ts"
 import { open as openLibraryAt } from "../library/library.ts"
-import { struct } from "../obs/json.ts"
+import { struct } from "../shared/json.ts"
 import { quoted, printableASCII } from "../termsafe/termsafe.ts"
 import { type Cmd, withEnv } from "./common.ts"
 import { type Env, storeOf } from "./env.ts"
@@ -23,7 +23,7 @@ import { joinHostPort } from "../shared/address.ts"
 
 /**
  * What --create-key grants by default: enough for an editor or an agent, and no more. The same one
- * tap as the page (DESIGN §30.5).
+ * tap as the page.
  */
 export const CONNECT_SCOPES: ReadonlyArray<string> = ["inference:chat", "models:read"]
 
@@ -110,14 +110,12 @@ const plannedContext = (e: Env, model: string) =>
     })
   ).pipe(Effect.catchCause(() => Effect.succeed(0)))
 
-const runConnect = (c: Ctx, e: Env) =>
+/** The client and preset asked for, refused when they don't go together. */
+const clientAndPreset = (c: Ctx) =>
   Effect.gen(function* () {
-    let client = ""
-    if (c.args.length === 1) {
-      client = c.args[0] ?? ""
-      if (!connect.ids().includes(client)) {
-        return yield* inputf(`Unknown client ${quoted(client)}. Expected one of: ${connect.ids().join(", ")}`)
-      }
+    const client = c.args[0] ?? ""
+    if (client !== "" && !connect.ids().includes(client)) {
+      return yield* inputf(`Unknown client ${quoted(client)}. Expected one of: ${connect.ids().join(", ")}`)
     }
     let preset: connect.Preset = "default"
     if (c.has("preset")) {
@@ -141,73 +139,87 @@ const runConnect = (c: Ctx, e: Env) =>
         if (c.has(name)) return yield* inputf(`--${name} only applies with --create-key`)
       }
     }
+    return { client, preset }
+  })
+
+const baseURLOption = (c: Ctx, fallback: string) =>
+  Effect.gen(function* () {
+    if (!c.has("base-url")) return fallback
+    const u = connect.normalizeBaseURL(c.string("base-url"))
+    if (typeof u !== "string") return yield* inputf(`base-url: ${u.message}`)
+    return u
+  })
+
+const modelOption = (c: Ctx, models: ReadonlyArray<string>, fallback: string) =>
+  Effect.gen(function* () {
+    if (!c.has("model")) return fallback
+    const model = c.string("model")
+    if (models.includes(model)) return model
+    if (models.length === 0) {
+      return yield* inputf("model: no chat model is installed yet. Run: local-base models install <id>")
+    }
+    return yield* inputf(
+      `model: ${quoted(model)} is not an installed chat model. Expected one of: ${models.join(", ")}`
+    )
+  })
+
+/** A smaller context than the model's, never a larger one, which the gateway would refuse. */
+const contextOption = (c: Ctx, available: number) =>
+  Effect.gen(function* () {
+    if (!c.has("context")) return available
+    const n = yield* c.int("context").pipe(Effect.mapError(() => inputf("context: must be a whole number of tokens")))
+    if (available <= 0) {
+      return yield* inputf(
+        "context: the model's context here is not known, so a smaller one cannot be checked. Start the gateway, or leave --context out"
+      )
+    }
+    if (n === undefined || n < connect.MIN_CONTEXT || n > available) {
+      return yield* inputf(
+        `context: must be from ${connect.MIN_CONTEXT} to ${available} tokens, the model's context here`
+      )
+    }
+    return n
+  })
+
+/** The key --create-key asks for, made and audited. */
+const createClientKey = (c: Ctx, e: Env, client: string) =>
+  Effect.gen(function* () {
+    let name = c.string("name")
+    if (!c.has("name")) name = client === "" ? "connect" : "connect-" + client
+    let scopes: ReadonlyArray<string> = CONNECT_SCOPES
+    if (c.has("scopes")) {
+      const parsed = parseScopes(c.string("scopes"))
+      if (parsed instanceof InputError) return yield* parsed
+      scopes = parsed
+    }
+    const days = yield* c
+      .int("expires-days")
+      .pipe(Effect.mapError(() => inputf("expiresDays: must be a positive integer")))
+    if (days !== undefined && days <= 0) return yield* inputf("expiresDays: must be a positive integer")
+    const made = yield* storeOf(e).createAPIKeyExpiring(name, scopes, days ?? 0)
+    yield* e.audit.keyChange("create", made.key)
+    return made
+  })
+
+const runConnect = (c: Ctx, e: Env) =>
+  Effect.gen(function* () {
+    const { client, preset } = yield* clientAndPreset(c)
     const { addr, running } = yield* gatewayListen(e)
     const bases = yield* connectBases(e, addr)
-    let baseURL = bases[0]?.url ?? ""
-    if (c.has("base-url")) {
-      const u = connect.normalizeBaseURL(c.string("base-url"))
-      if (typeof u !== "string") return yield* inputf(`base-url: ${u.message}`)
-      baseURL = u
-    }
+    const baseURL = yield* baseURLOption(c, bases[0]?.url ?? "")
     const models = yield* connectModels(e)
-    let model = yield* connectDefaultModel(e, models)
-    if (c.has("model")) {
-      model = c.string("model")
-      if (!models.includes(model)) {
-        if (models.length === 0) {
-          return yield* inputf("model: no chat model is installed yet. Run: local-base models install <id>")
-        }
-        return yield* inputf(
-          `model: ${quoted(model)} is not an installed chat model. Expected one of: ${models.join(", ")}`
-        )
-      }
-    }
+    const model = yield* modelOption(c, models, yield* connectDefaultModel(e, models))
     const { tokens: contextTokens, planned } = yield* connectContext(e, model)
-    // A smaller context than the model's, never a larger one: a client told more than the gateway
-    // serves sends prompts the gateway must refuse.
-    let context = contextTokens
-    if (c.has("context")) {
-      const n = yield* c.int("context").pipe(Effect.mapError(() => inputf("context: must be a whole number of tokens")))
-      if (contextTokens <= 0) {
-        return yield* inputf(
-          "context: the model's context here is not known, so a smaller one cannot be checked. Start the gateway, or leave --context out"
-        )
-      }
-      if (n === undefined || n < connect.MIN_CONTEXT || n > contextTokens) {
-        return yield* inputf(
-          `context: must be from ${connect.MIN_CONTEXT} to ${contextTokens} tokens, the model's context here`
-        )
-      }
-      context = n
-    }
+    const context = yield* contextOption(c, contextTokens)
     const asked = c.has("context")
-    const target: { baseURL: string; model: string; context: number; key: string; preset: connect.Preset } = {
-      baseURL,
-      model,
-      context,
-      key: "",
-      preset
-    }
+    const target = { baseURL, model, context, key: "", preset }
     let key: unknown
     if (c.has("create-key")) {
-      let name = c.string("name")
-      if (!c.has("name")) name = client === "" ? "connect" : "connect-" + client
-      let scopes: ReadonlyArray<string> = CONNECT_SCOPES
-      if (c.has("scopes")) {
-        const parsed = parseScopes(c.string("scopes"))
-        if (parsed instanceof InputError) return yield* parsed
-        scopes = parsed
-      }
-      const days = yield* c
-        .int("expires-days")
-        .pipe(Effect.mapError(() => inputf("expiresDays: must be a positive integer")))
-      if (days !== undefined && days <= 0) return yield* inputf("expiresDays: must be a positive integer")
-      const { key: k, raw } = yield* storeOf(e).createAPIKeyExpiring(name, scopes, days ?? 0)
-      yield* e.audit.keyChange("create", k) // the line keys create writes: with actor_id and the key's scopes
-      target.key = raw
-      key = publicKey(k)
+      const made = yield* createClientKey(c, e, client)
+      target.key = made.raw
+      key = publicKey(made.key)
       // The secret goes out once: in the snippets, or in the envelope.
-      c.error`Created key ${k.id} (${k.name}). The secret below is not shown again.`
+      c.error`Created key ${made.key.id} (${made.key.name}). The secret below is not shown again.`
     }
     let list = connect.clients(target)
     if (client !== "") {

@@ -8,7 +8,7 @@
  * What a call means, and what to tell the user when it fails, stays with the caller.
  */
 import { Data, Duration, Effect } from "effect"
-import { marshal } from "../obs/json.ts"
+import { marshal } from "../shared/json.ts"
 import { quoted } from "../termsafe/termsafe.ts"
 import * as localhttp from "../localhttp/localhttp.ts"
 import { healthURL, type Owner, type OwnerStateName } from "../root/lock.ts"

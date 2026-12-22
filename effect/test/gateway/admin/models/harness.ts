@@ -66,7 +66,9 @@ export const newModelsHarness = async (
     selected: { llm: [CHAT_MODEL] },
     root: root.dir,
     gatewayHost: "127.0.0.1",
-    sttHost: "127.0.0.1"
+    gatewayPort: 25498,
+    sttHost: "127.0.0.1",
+    sttPort: 25497
   }
   await Effect.runPromise(store.saveConfig(cfg))
   const memory = controller(new StepHost(50))

@@ -192,10 +192,9 @@ export const fmtInt = (n: number): string => {
   return s
 }
 
-export const planLLM = (input: PlanInput): LLMPlan | RuntimeError => {
+/** What the plan takes from the catalog entry, or for an uncatalogued file from the input. */
+const modelFacts = (input: PlanInput) => {
   const spec = input.spec
-  const cfg = input.config
-  const ctxOverride = input.ctxOverride ?? 0
   let modelFile = `${input.modelId}.gguf`
   if (spec === undefined && fileExists(join(input.modelsDir, `${input.modelId}.bin`))) {
     modelFile = `${input.modelId}.bin`
@@ -228,57 +227,26 @@ export const planLLM = (input: PlanInput): LLMPlan | RuntimeError => {
   }
   const modelPath = join(input.modelsDir, modelFile)
   if (artifactBytes === 0) artifactBytes = fileSize(modelPath)
-  const geometry = input.geometry ?? (input.readHeader === true ? readGeometrySync(modelPath) : undefined)
+  return { modelPath, artifactBytes, embedding, decision, pooling, projectorPath }
+}
 
-  // Context: override > explicit ceiling > min(recommended, ceiling).
-  let recommended = recommendedContext(spec, input.memoryGB)
-  const scaled = input.cpuOnly === true && !embedding && !decision
-  if (scaled) recommended = Math.min(recommended, cpuContextCeiling(input.memoryGB))
-  let ctx = Math.min(recommended, cfg.ctxSize)
-  if (cfg.ctxMode === "explicit") ctx = cfg.ctxSize
-  if (ctxOverride > 0) ctx = ctxOverride
-  const preWindow = ctx
-  let window = ctx
-  if (spec?.contextWindowTokens !== undefined) window = Math.min(ctx, spec.contextWindowTokens)
+interface BudgetInput {
+  readonly cfg: Config
+  readonly spec: Spec | undefined
+  readonly geometry: Geometry | undefined
+  readonly decision: boolean
+  readonly ctxOverride: number
+  readonly recommended: number
+  /** The context asked for, before and after the model's advertised window. */
+  readonly preWindow: number
+  readonly window: number
+  readonly ctxSize: number
+  readonly par: Parallel
+}
 
-  const kvType = embedding || geometry === undefined || !geometry.q8Compatible ? "f16" : DEFAULT_KV_CACHE_TYPE
-  const promptCacheMiB = !embedding && !decision ? PROMPT_CACHE_RAM_MIB : 0
-  let kvGB: ((s: number) => number) | undefined
-  if (decision) kvGB = () => 0
-  else if (geometry !== undefined) kvGB = (s) => kvCacheBytes(geometry, window, s, kvType, kvType) / GIB
-  const allocated = allocateParallel(cfg.parallel, input.memoryGB, artifactBytes / GIB, window, kvGB)
-  if (allocated instanceof Error) return allocated
-  const par = allocated
-  if (scaled && par.isAuto) {
-    par.slots = Math.min(par.slots, cpuSlots(input.memoryGB))
-    par.contextPerSlot = Math.trunc(window / par.slots)
-  }
-  let ctxSize = window
-  if (decision) {
-    ctxSize = Math.min(window, DECISION_CONTEXT_TOKENS * par.slots)
-    par.contextPerSlot = Math.min(par.contextPerSlot, DECISION_CONTEXT_TOKENS)
-  }
-  const launch: LLMLaunch = {
-    ctxTokens: ctxSize,
-    slots: par.slots,
-    cacheTypeK: kvType,
-    cacheTypeV: kvType,
-    promptCacheBytes: promptCacheMiB * MIB,
-    decision
-  }
-
-  // Estimate, replaced by a measurement at the exact shape for qualified entries.
-  let demand = estimateLLM(
-    artifactBytes,
-    resolveShape(spec?.size ?? "", spec?.quant ?? "", artifactBytes, geometry),
-    launch
-  )
-  if (spec !== undefined && spec.kind === "llm" && usesReferenceMeasurements(spec)) {
-    const d = measuredLLMDemand(spec.modelId, launch, artifactBytes)
-    if (d !== undefined) demand = d
-  }
-
-  // Budget explanation.
+/** Why the launch context is what it is. */
+const contextBudget = (input: BudgetInput): ContextBudget => {
+  const { cfg, spec, geometry, decision, ctxOverride, recommended, preWindow, window, ctxSize, par } = input
   const b: ContextBudget = {
     mode: cfg.ctxMode,
     configured_ceiling: cfg.ctxSize,
@@ -333,6 +301,65 @@ export const planLLM = (input: PlanInput): LLMPlan | RuntimeError => {
       b.effective_context = t
     }
   }
+  return b
+}
+
+export const planLLM = (input: PlanInput): LLMPlan | RuntimeError => {
+  const spec = input.spec
+  const cfg = input.config
+  const ctxOverride = input.ctxOverride ?? 0
+  const { modelPath, artifactBytes, embedding, decision, pooling, projectorPath } = modelFacts(input)
+  const geometry = input.geometry ?? (input.readHeader === true ? readGeometrySync(modelPath) : undefined)
+
+  // Context: override > explicit ceiling > min(recommended, ceiling).
+  let recommended = recommendedContext(spec, input.memoryGB)
+  const scaled = input.cpuOnly === true && !embedding && !decision
+  if (scaled) recommended = Math.min(recommended, cpuContextCeiling(input.memoryGB))
+  let ctx = Math.min(recommended, cfg.ctxSize)
+  if (cfg.ctxMode === "explicit") ctx = cfg.ctxSize
+  if (ctxOverride > 0) ctx = ctxOverride
+  const preWindow = ctx
+  let window = ctx
+  if (spec?.contextWindowTokens !== undefined) window = Math.min(ctx, spec.contextWindowTokens)
+
+  const kvType = embedding || geometry === undefined || !geometry.q8Compatible ? "f16" : DEFAULT_KV_CACHE_TYPE
+  const promptCacheMiB = !embedding && !decision ? PROMPT_CACHE_RAM_MIB : 0
+  let kvGB: ((s: number) => number) | undefined
+  if (decision) kvGB = () => 0
+  else if (geometry !== undefined) kvGB = (s) => kvCacheBytes(geometry, window, s, kvType, kvType) / GIB
+  const allocated = allocateParallel(cfg.parallel, input.memoryGB, artifactBytes / GIB, window, kvGB)
+  if (allocated instanceof Error) return allocated
+  const par = allocated
+  if (scaled && par.isAuto) {
+    par.slots = Math.min(par.slots, cpuSlots(input.memoryGB))
+    par.contextPerSlot = Math.trunc(window / par.slots)
+  }
+  let ctxSize = window
+  if (decision) {
+    ctxSize = Math.min(window, DECISION_CONTEXT_TOKENS * par.slots)
+    par.contextPerSlot = Math.min(par.contextPerSlot, DECISION_CONTEXT_TOKENS)
+  }
+  const launch: LLMLaunch = {
+    ctxTokens: ctxSize,
+    slots: par.slots,
+    cacheTypeK: kvType,
+    cacheTypeV: kvType,
+    promptCacheBytes: promptCacheMiB * MIB,
+    decision
+  }
+
+  // Estimate, replaced by a measurement at the exact shape for qualified entries.
+  let demand = estimateLLM(
+    artifactBytes,
+    resolveShape(spec?.size ?? "", spec?.quant ?? "", artifactBytes, geometry),
+    launch
+  )
+  if (spec !== undefined && spec.kind === "llm" && usesReferenceMeasurements(spec)) {
+    const d = measuredLLMDemand(spec.modelId, launch, artifactBytes)
+    if (d !== undefined) demand = d
+  }
+
+  const b = contextBudget({ cfg, spec, geometry, decision, ctxOverride, recommended, preWindow, window, ctxSize, par })
   return {
     modelId: input.modelId,
     modelPath,

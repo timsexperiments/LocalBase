@@ -96,8 +96,6 @@ const wayOf = (r: Registration): Line => {
   switch (r.kind) {
     case "oidc":
       return line({ value: r.issuer, named })
-    case "github-oauth":
-      return line({ value: "GitHub accounts", named })
     case "magic-link":
       return line({ value: "Invited people, with a link sent by email", named })
   }

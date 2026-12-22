@@ -18,9 +18,9 @@ import type { Checker } from "../upgrade/check.ts"
 import type { Recorder as UsageRecorder } from "../usage/usage.ts"
 import type { Manager as VideoManager } from "../video/jobs.ts"
 import type { VoiceStore } from "../voices/voices.ts"
-import type * as Models from "./admin/models/models.ts"
 import type { LoginPages } from "./browser/local.ts"
 import type { Limits } from "./httpx/limits.ts"
+import type { Placement } from "../library/placementChange.ts"
 
 export interface Config {
   readonly store: Store
@@ -67,7 +67,7 @@ export interface Config {
   /** Logs that can't rotate or be written, for doctor and status. */
   readonly logOutages?: (() => ReadonlyArray<LogOutage>) | undefined
   /** CPU/GPU placement of models (undefined: no API). */
-  readonly placement?: Models.Placement | undefined
+  readonly placement?: Placement | undefined
   /** Where runs keep their checkpoints ("" in memory only; default <root>/runs). */
   readonly runsDir?: string | undefined
   // Test seams; each undefined or 0 is the default.

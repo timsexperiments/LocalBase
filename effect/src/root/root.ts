@@ -1,11 +1,12 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** A LocalBase data directory and the paths inside it. */
-import { Effect } from "effect"
+import { Effect, Result, Schema } from "effect"
 import { randomUUID } from "node:crypto"
 import * as fs from "node:fs"
 import { join } from "node:path"
-import { decode, marshal } from "../lease/record.ts"
+import { integer, recordDecoder, text } from "../lease/record.ts"
+import { marshal } from "../shared/json.ts"
 import { FileSystemError, writePrivateAtomicWith } from "../safefile/safefile.ts"
 import { quoted } from "../termsafe/termsafe.ts"
 import { canonical, canonicalOrSelf, hash, home, RootError } from "./canonical.ts"
@@ -64,7 +65,9 @@ export class Root {
   }
 }
 
-const MARKER = { version: "int", root: "string", rootHash: "string", identity: "string" } as const
+const decodeMarker = recordDecoder(Schema.Struct({ version: integer, root: text, rootHash: text, identity: text }), {
+  onExcessProperty: "error"
+})
 
 const sys = <A>(path: string, f: () => A): Effect.Effect<A, FileSystemError> =>
   Effect.try({ try: f, catch: (e) => FileSystemError.from(path, e) })
@@ -83,11 +86,14 @@ export const openForUndoWith = Effect.fn("root.openForUndo")(function* (dir: str
     }
     return yield* err
   }
-  const m = decode(raw, MARKER, "root.marker", true)
-  if (!m.ok) return yield* new RootError({ message: `invalid root marker in ${c}: ${m.problem}` })
-  if (m.value.version !== 1 || m.value.root !== c || m.value.rootHash !== hash(c)) {
+  const decoded = decodeMarker(raw)
+  if (Result.isFailure(decoded)) {
+    return yield* new RootError({ message: `invalid root marker in ${c}: ${decoded.failure}` })
+  }
+  const marker = decoded.success
+  if (marker.version !== 1 || marker.root !== c || marker.rootHash !== hash(c)) {
     return yield* new RootError({
-      message: `root marker in ${c} belongs to ${quoted(m.value.root)}; refusing to use a copied or moved root`
+      message: `root marker in ${c} belongs to ${quoted(marker.root)}; refusing to use a copied or moved root`
     })
   }
   yield* secure(c, o)

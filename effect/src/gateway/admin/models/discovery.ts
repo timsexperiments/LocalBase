@@ -4,20 +4,22 @@
  * POST /_localbase/model-discovery (models:manage): Hugging Face search, repository preview, add, and
  * install of a published recipe. Hub failures are 502s, bad input 400s; the token never appears in a response.
  */
-import { Config, Effect, Result } from "effect"
+import { Effect, Result } from "effect"
 import { HttpServerRequest, type HttpServerResponse } from "effect/http"
 import { authenticated, can } from "../../../auth/auth.ts"
-import { loadRoot } from "../../../catalog/feed.ts"
 import { name as specName } from "../../../catalog/spec.ts"
 import { ADDABLE_KINDS } from "../../../hub/classify.ts"
 import { Client, repoUrl } from "../../../hub/client.ts"
-import { addFromHub, ConflictError, discover, previewRepository } from "../../../hub/discovery.ts"
+import { ConflictError, discover, previewRepository } from "../../../hub/discovery.ts"
 import { HubError, InvalidRepoError } from "../../../hub/reference.ts"
+import { hfToken } from "../../../hub/settings.ts"
+import { addModel, installRecipe } from "../../../library/hubModels.ts"
+import { Refused } from "../../../shared/refusal.ts"
 import * as ApiError from "../../httpx/errors.ts"
 import { utf8Text } from "../../httpx/encode.ts"
 import { validJSON } from "../../httpx/management.ts"
 import { utf16Length } from "../../httpx/timing.ts"
-import { type Handler, operationJson } from "./handler.ts"
+import type { Handler } from "./handler.ts"
 import { Reply } from "./json.ts"
 import { contentLength, readUpTo } from "./management.ts"
 
@@ -96,20 +98,6 @@ export const parseDiscovery = (text: string): DiscoveryRequest | undefined => {
 
 const UPSTREAM_HUB_RE = /Could not reach|answered \d|not JSON|does not understand/
 
-/** The saved token, else HF_TOKEN. */
-export const hubTokenOr = (saved: string): Effect.Effect<string> =>
-  saved !== "" ? Effect.succeed(saved) : Config.String("HF_TOKEN").pipe(Effect.orElseSucceed(() => ""))
-
-/** Starts an install and reports its operation, or a failed one with the reason. */
-export const discoveryInstall = (h: Handler, modelId: string) =>
-  h.runManagement(modelId, "install").pipe(
-    Effect.map(operationJson),
-    Effect.catch((e) =>
-      // Keys are written sorted.
-      Effect.succeed({ action: "install", detail: e.message, state: "failed" })
-    )
-  )
-
 export const modelDiscoveryAPI = (
   h: Handler
 ): Effect.Effect<HttpServerResponse.HttpServerResponse, never, HttpServerRequest.HttpServerRequest> =>
@@ -137,7 +125,7 @@ export const modelDiscoveryAPI = (
     const text = body === undefined ? undefined : utf8Text(body)
     const req = text === undefined || !validJSON(text) ? undefined : parseDiscovery(text)
     if (req === undefined) return reply.error(ApiError.badRequest("Invalid model discovery payload."))
-    const token = yield* hubTokenOr(h.llm.config().hfToken)
+    const token = yield* hfToken(h.llm.config().hfToken)
     const client = new Client({ root: h.opts.root.dir, token })
     const failure = (status: number, code: string, message: string) =>
       reply.fail(status, "invalid_request_error", code, message)
@@ -146,6 +134,7 @@ export const modelDiscoveryAPI = (
         if (err instanceof InvalidRepoError) {
           return failure(400, "validation_failed", "Expected a Hugging Face repository as <org>/<repo>.")
         }
+        if (err instanceof Refused) return reply.refused(err)
         if (err instanceof ConflictError) return failure(409, "catalog_conflict", err.message)
         if (err instanceof HubError) {
           const upstream = UPSTREAM_HUB_RE.test(err.message)
@@ -184,33 +173,21 @@ export const modelDiscoveryAPI = (
         return reply.json(200, { preview: preview.success, repo: req.repo, url: repoUrl(req.repo) })
       }
       case "install-recipe": {
-        const model = cat.byId(req.modelId)
-        if (model === undefined) {
-          return failure(
-            404,
-            "model_not_found",
-            `"${req.modelId}" is not in this catalog. Update LocalBase or the catalog feed.`
-          )
-        }
-        if (cat.recipeAnnotation(req.modelId) === undefined) {
-          return failure(400, "no_recipe", `The catalog feed has no install recipe for "${req.modelId}".`)
-        }
+        const done = yield* Effect.result(installRecipe(h.management, req.modelId, yield* h.actor))
+        if (Result.isFailure(done)) return yield* fail(done.failure)
+        const { model, operation } = done.success
         return reply.json(200, {
           displayName: specName(model),
           kind: model.kind,
           modelId: model.modelId,
-          operation: yield* discoveryInstall(h, model.modelId),
+          operation,
           replaced: false
         })
       }
       default: {
-        const added = yield* Effect.result(addFromHub(client, cat, req.repo, req.selector, req.modelId))
-        if (Result.isFailure(added)) return yield* fail(added.failure)
-        const a = added.success
-        // The runtimes see the new entry: the catalog is reloaded in place.
-        const next = yield* Effect.result(loadRoot(h.opts.root.dir))
-        if (Result.isSuccess(next)) cat.replace(next.success)
-        const operation = req.install ? yield* discoveryInstall(h, a.model.modelId) : null
+        const done = yield* Effect.result(addModel(h.management, client, req, yield* h.actor))
+        if (Result.isFailure(done)) return yield* fail(done.failure)
+        const { added: a, operation } = done.success
         return reply.json(200, {
           displayName: specName(a.model),
           files: a.entry.weights.map((f) => ({ path: f.path, sha256: f.sha256, sizeBytes: f.size })),

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** The checked-in calibration records. A field a record leaves out is zero. */
-import measurementsText from "../../../internal/memory/measurements.json" with { type: "text" }
+import measurementsText from "../../assets/memory-measurements.json" with { type: "text" }
 import { isObject } from "../shared/guards.ts"
 
 /** One checked-in calibration record. */

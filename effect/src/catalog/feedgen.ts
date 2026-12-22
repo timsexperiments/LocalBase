@@ -1,17 +1,13 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * The published feeds, built from the catalog data files:
+ * The published feed, catalog/feed-v2.json, built from the catalog data files: models plus
+ * annotations (status, capability marks, measured memory peaks, multi-file recipes).
  *
- * - catalog/feed-v2.json: models plus annotations (status, capability marks, measured memory peaks,
- *   multi-file recipes);
- * - catalog/feed.json: the models-only version 1 document.
- *
- * Models are the data files as written, in order.txt order. Those no longer offered stay in both
- * feeds, annotated verified rather than qualified.
+ * Models are the data files as written, in order.txt order. Those no longer offered stay in the feed,
+ * annotated verified rather than qualified.
  */
 import { Data, Effect, Result } from "effect"
-import { createHash } from "node:crypto"
 import * as fs from "node:fs"
 import { join } from "node:path"
 import { type Annotation, annotationJson, type MemoryPeak, type Recipe } from "./annotations.ts"
@@ -201,8 +197,8 @@ const readFeedData = (dir: string): Result.Result<{ models: Array<unknown>; spec
 
 const render = (v: unknown) => JSON.stringify(v, null, 2) + "\n"
 
-/** Both feed documents from the catalog data directory and the text of the memory measurements. */
-export const renderFeeds = Effect.fn("catalog.renderFeeds")(function* (measurementsJson: string, dataDir: string) {
+/** The feed document from the catalog data directory and the text of the memory measurements. */
+export const renderFeed = Effect.fn("catalog.renderFeed")(function* (measurementsJson: string, dataDir: string) {
   const measured = yield* Effect.try({
     try: () => JSON.parse(measurementsJson) as unknown,
     catch: (e) => new FeedRenderError({ message: `measurements: ${String(e)}` })
@@ -217,12 +213,6 @@ export const renderFeeds = Effect.fn("catalog.renderFeeds")(function* (measureme
     ...feedAnnotations(former.specs, measurements, "verified")
   ].map(annotationJson)
 
-  const legacy = {
-    format: FEED_FORMAT,
-    schemaVersion: 1,
-    sha256: createHash("sha256").update(JSON.stringify(models), "utf8").digest("hex"),
-    models
-  }
   const body = { models, annotations }
   const v2 = {
     format: FEED_FORMAT,
@@ -231,5 +221,5 @@ export const renderFeeds = Effect.fn("catalog.renderFeeds")(function* (measureme
     sha256: feedChecksum(body),
     ...body
   }
-  return { v1: render(legacy), v2: render(v2) }
+  return render(v2)
 })

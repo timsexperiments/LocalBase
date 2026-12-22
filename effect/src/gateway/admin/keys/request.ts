@@ -1,15 +1,10 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** The access management API's request body: exactly the chosen action's fields, each valid, and no others. */
-import {
-  type BrowserAccess,
-  decodeRegistration,
-  type Provider,
-  type Registration,
-  validateAccess
-} from "../../../auth/access.ts"
+import type { AccessRequest } from "../../../auth/accessChange.ts"
+import { type BrowserAccess, decodeRegistration, type Provider, validateAccess } from "../../../auth/access.ts"
 import type { Identity } from "../../../auth/decision.ts"
-import { decodeEmail, type EmailConfig, validateEmail } from "../../../auth/email.ts"
+import { decodeEmail, validateEmail } from "../../../auth/email.ts"
 import { decodeFields, decodeFirst, DecodeError, str } from "../../../auth/decode.ts"
 import { validScopes } from "../../../auth/keys.ts"
 import {
@@ -25,27 +20,6 @@ import { validOrigin } from "../../../auth/urls.ts"
 import { byteLen } from "../../../auth/web.ts"
 import { tooDeep } from "../../httpx/encode.ts"
 import { isObject } from "../../../shared/guards.ts"
-
-/** An access management request. */
-export interface AccessRequest {
-  action: string
-  provider: Provider | undefined
-  registration: Registration | undefined
-  origin: string
-  /** undefined: absent or null. */
-  permissions: Array<string> | undefined
-  registrationId: string
-  config: EmailConfig | undefined
-  to: string
-  email: string
-  /** undefined: absent or null. */
-  roles: Array<string> | undefined
-  sendEmail: boolean
-  issuer: string
-  policy: Policy | undefined
-  expectedRevision: string | undefined
-  identity: Identity | undefined
-}
 
 /** The outcome of parsing: a request, or a refusal that may be the policy lockout. */
 export type Parsed =
@@ -159,7 +133,6 @@ const strictDecode = (text: string): AccessRequest | undefined => {
 export const ACCESS_FIELDS: Readonly<Record<string, ReadonlyArray<string>>> = {
   "configure-cloudflare": ["provider", "origin", "permissions"],
   "upsert-oidc": ["registration", "origin", "permissions"],
-  "upsert-github": ["registration", "origin", "permissions"],
   "upsert-magic-link": ["registration", "origin", "permissions"],
   "remove-registration": ["registrationId"],
   disable: [],
@@ -180,7 +153,6 @@ const REVISION = /^[a-f0-9]{64}$/
 
 const REGISTRATION_KIND: Readonly<Record<string, string>> = {
   "upsert-oidc": "oidc",
-  "upsert-github": "github-oauth",
   "upsert-magic-link": "magic-link"
 }
 
@@ -216,7 +188,6 @@ export const parseAccessRequest = (text: string): Parsed => {
   switch (req.action) {
     case "configure-cloudflare":
     case "upsert-oidc":
-    case "upsert-github":
     case "upsert-magic-link": {
       if (!validOrigin(req.origin) || !has("permissions")) return refused
       if (validScopes(req.permissions ?? []) === undefined) return refused

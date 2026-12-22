@@ -8,7 +8,7 @@ import { join } from "node:path"
 import { videoRefusal, videoRunsAnywhere } from "../../src/catalog/spec.ts"
 import { GIB } from "../../src/memory/estimate.ts"
 import { LaunchError } from "../../src/runtime/errors.ts"
-import { hasFlag } from "../../src/runtime/hostPlacement.ts"
+import { helpText } from "../../src/runtime/hostPlacement.ts"
 import { requireSdGPUContract } from "../../src/runtime/image.ts"
 import { type SdVideoPlan, sdVideoArgs, videoEligible } from "../../src/runtime/video.ts"
 import { catalog, tempDir, withEnv } from "./llmtest.ts"
@@ -134,6 +134,6 @@ test("asking a backend program keeps credentials back: the image contract", asyn
 
 test("asking a backend program keeps credentials back: a flag in the help", async () => {
   const { bin, out, env } = envDumper()
-  await withEnv(env, async () => void hasFlag(bin, "--anything"))
+  await withEnv(env, async () => void helpText(bin))
   checkEnvDump(out)
 })

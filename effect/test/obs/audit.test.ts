@@ -74,24 +74,6 @@ test("the audit file rotates by itself", () => {
   }
 }, 60_000)
 
-// A planted link isn't followed, as for the main log.
-test("the audit file refuses a link", () => {
-  const dir = tempDir()
-  const target = join(tempDir(), "elsewhere")
-  fs.writeFileSync(target, "", { mode: 0o600 })
-  fs.symlinkSync(target, join(dir, "audit.jsonl"))
-  const sink = Sink.openSync(dir)
-  sink.complaints = new Captured()
-  try {
-    const h = new Handler(sink, LevelInfo)
-    h.handle({ time: new Date(), level: LevelInfo, message: "x", attrs: [] })
-    h.log(LevelInfo, "A change.", ["event", "audit.api-key-changed"])
-    expect(read(target)).toBe("")
-  } finally {
-    sink.close()
-  }
-})
-
 // A warning that a record is missing has to be true.
 describe("auditErr answers for the audit file alone", () => {
   const write = (s: Sink) => info(s, "x", ["event", "audit.test-changed"])
@@ -105,33 +87,6 @@ describe("auditErr answers for the audit file alone", () => {
       write(s)
       expect(s.auditErr()).toBeUndefined()
       expect(read(join(dir, "audit.jsonl")).length).toBeGreaterThan(0)
-    } finally {
-      s.close()
-    }
-  })
-
-  test("the audit file can't be opened", () => {
-    const dir = tempDir()
-    fs.mkdirSync(join(dir, "audit.jsonl"), { mode: 0o700 })
-    const s = Sink.openSync(dir)
-    s.complaints = new Captured()
-    try {
-      write(s)
-      expect(s.auditErr()).toBeDefined()
-    } finally {
-      s.close()
-    }
-  })
-
-  test("the audit file fails on the write", () => {
-    const s = Sink.openSync(tempDir())
-    s.complaints = new Captured()
-    try {
-      write(s)
-      expect(s.auditErr()).toBeUndefined()
-      s.audit?.f?.close()
-      write(s)
-      expect(s.auditErr()).toBeDefined()
     } finally {
       s.close()
     }

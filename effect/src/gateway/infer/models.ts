@@ -17,7 +17,7 @@ import { KINDS } from "../../store/config.ts"
 import { READ_LIBRARY, ReadError } from "../../store/errors.ts"
 import * as ApiError from "../httpx/errors.ts"
 import { CurrentPrincipal } from "../httpx/principal.ts"
-import type { Handled, Handler } from "./handler.ts"
+import type { Handler } from "./handler.ts"
 
 /** One /v1/models entry. */
 export interface Model {
@@ -181,42 +181,40 @@ export const servedModels = (h: Handler, p: Principal | undefined, only: string)
 const principalForListing = (h: Handler) => Effect.map(CurrentPrincipal, (p) => (h.opts.noAuth ? undefined : p))
 
 /** GET /v1/models. A client's list stays a list: what was missing is in a header and the log, not an outage. */
-export const listModels = (h: Handler): Handled<never> =>
-  Effect.gen(function* () {
-    const { data, problems } = yield* servedModels(h, yield* principalForListing(h), "")
-    const headers = yield* h.opts.reportReads(problems)
-    return ApiError.json(200, { data, object: "list" }, headers)
-  })
+export const listModels = Effect.fn("infer.listModels")(function* (h: Handler) {
+  const { data, problems } = yield* servedModels(h, yield* principalForListing(h), "")
+  const headers = yield* h.opts.reportReads(problems)
+  return ApiError.json(200, { data, object: "list" }, headers)
+})
 
 /** GET /v1/models/{model}: the rest of the path is the id, percent-decoded; ids the key cannot list are 404. */
-export const retrieveModel = (h: Handler): Handled<HttpServerRequest.HttpServerRequest> =>
-  Effect.gen(function* () {
-    const request = yield* HttpServerRequest.HttpServerRequest
-    const path = request.url.split("?")[0] ?? ""
-    const raw = path.startsWith("/v1/models/") ? path.slice("/v1/models/".length) : path
-    const id = pathUnescape(raw)
-    if (raw === "" || id === undefined) return yield* ApiError.routeDisabled()
-    // Checked here, not by the route table's gate: an id that can't be read is answered 404 first.
-    if (request.method !== "GET") return yield* ApiError.methodNotAllowed("GET")
-    const { data, problems } = yield* servedModels(h, yield* principalForListing(h), id)
-    const headers = yield* h.opts.reportReads(problems)
-    const first = data[0]
-    if (first === undefined) {
-      // It might be one of the models that couldn't be read, so "not found" would be a guess.
-      const p = problems.find((p) => p.kind === READ_LIBRARY)
-      if (p !== undefined) {
-        return yield* new ApiError.ApiError({
-          status: 503,
-          type: "api_error",
-          code: "service_unavailable",
-          message: `Could not finish ${p.step}, so this model may exist. Try again shortly.`,
-          headers: { ...headers, "retry-after": "5" }
-        })
-      }
-      return yield* ApiError.modelNotFound(id).pipe(Effect.mapError((e) => withHeaders(e, headers)))
+export const retrieveModel = Effect.fn("infer.retrieveModel")(function* (h: Handler) {
+  const request = yield* HttpServerRequest.HttpServerRequest
+  const path = request.url.split("?")[0] ?? ""
+  const raw = path.startsWith("/v1/models/") ? path.slice("/v1/models/".length) : path
+  const id = pathUnescape(raw)
+  if (raw === "" || id === undefined) return yield* ApiError.routeDisabled()
+  // Checked here, not by the route table's gate: an id that can't be read is answered 404 first.
+  if (request.method !== "GET") return yield* ApiError.methodNotAllowed("GET")
+  const { data, problems } = yield* servedModels(h, yield* principalForListing(h), id)
+  const headers = yield* h.opts.reportReads(problems)
+  const first = data[0]
+  if (first === undefined) {
+    // It might be one of the models that couldn't be read, so "not found" would be a guess.
+    const p = problems.find((p) => p.kind === READ_LIBRARY)
+    if (p !== undefined) {
+      return yield* new ApiError.ApiError({
+        status: 503,
+        type: "api_error",
+        code: "service_unavailable",
+        message: `Could not finish ${p.step}, so this model may exist. Try again shortly.`,
+        headers: { ...headers, "retry-after": "5" }
+      })
     }
-    return ApiError.json(200, first, headers)
-  })
+    return yield* ApiError.modelNotFound(id).pipe(Effect.mapError((e) => withHeaders(e, headers)))
+  }
+  return ApiError.json(200, first, headers)
+})
 
 const withHeaders = (e: ApiError.ApiError, headers: Readonly<Record<string, string>>) =>
   Object.keys(headers).length === 0

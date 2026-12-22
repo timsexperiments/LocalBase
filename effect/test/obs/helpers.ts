@@ -81,7 +81,7 @@ export const read = (path: string): string => {
 
 export const count = (s: string, sub: string): number => s.split(sub).length - 1
 
-/** One event through a handler, as slog's Logger.Info. */
+/** One event through a handler. */
 export const info = (s: Sink, message: string, ...attrs: Array<readonly [string, unknown]>): void =>
   new Handler(s, LevelInfo).log(LevelInfo, message, ...attrs)
 

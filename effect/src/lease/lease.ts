@@ -11,12 +11,14 @@
  */
 import { homedir } from "node:os"
 import { privatePath } from "../windows/access.ts"
-import { Config, Data, Duration, Effect } from "effect"
+import { Config, Data, Duration, Effect, Result, Schema } from "effect"
 import { createHash, randomUUID } from "node:crypto"
 import * as fs from "node:fs"
 import { basename, isAbsolute, join } from "node:path"
 import { FileSystemError, writePrivateAtomicWith } from "../safefile/safefile.ts"
-import { decode, isoMillis, marshal, parseRFC3339 } from "./record.ts"
+import { marshal } from "../shared/json.ts"
+import { parseRFC3339 } from "../shared/time.ts"
+import { integer, recordDecoder, text } from "./record.ts"
 
 /** How long a handed-off lease waits for the gateway to claim it. */
 export const HANDOFF_TTL_MS = 10_000
@@ -24,17 +26,19 @@ export const HANDOFF_TTL_MS = 10_000
 /** How long a lease waits for another operation. */
 export const OPERATION_WAIT_LIMIT_MS = 10_000
 
-const OPERATION_OWNER = {
-  version: "int",
-  operationId: "string",
-  operation: "string",
-  root: "string",
-  rootHash: "string",
-  pid: "int",
-  startedAt: "string",
-  handoffToken: "string",
-  handoffExpiresAt: "string"
-} as const
+const decodeOperationOwner = recordDecoder(
+  Schema.Struct({
+    version: integer,
+    operationId: text,
+    operation: text,
+    root: text,
+    rootHash: text,
+    pid: integer,
+    startedAt: text,
+    handoffToken: text,
+    handoffExpiresAt: text
+  })
+)
 
 interface OperationOwner {
   readonly version: number
@@ -71,7 +75,7 @@ const valid = (o: OperationOwner): boolean =>
   o.startedAt !== "" &&
   (o.handoffToken === "") === (o.handoffExpiresAt === "")
 
-const MUTATION_OWNER = { version: "int", token: "string", pid: "int" } as const
+const decodeMutationOwner = recordDecoder(Schema.Struct({ version: integer, token: text, pid: integer }))
 
 /** A lease failure other than {@link OperationBusyError}. */
 export class LeaseError extends Data.TaggedError("LeaseError")<{ readonly message: string }> {}
@@ -139,7 +143,7 @@ export const presence = (pid: number): 1 | 0 | -1 => {
   }
 }
 
-/** os.Stat(path) fails with ENOENT: other failures (ENOTDIR, EACCES) are not a lease mid-creation. */
+/** Whether nothing is at path. Other failures (ENOTDIR, EACCES) are not a lease mid-creation. */
 const ownerMissing = (path: string): boolean => {
   try {
     fs.statSync(path)
@@ -149,20 +153,18 @@ const ownerMissing = (path: string): boolean => {
   }
 }
 
-const readRecord = <F extends Record<string, "string" | "int">>(path: string, fields: F, recordName: string) => {
+const readRecord = <A>(path: string, decode: (raw: string) => Result.Result<A, string>): A | undefined => {
   let raw: string
   try {
     raw = fs.readFileSync(path, "utf8")
   } catch {
     return undefined
   }
-  const r = decode(raw, fields, recordName)
-  return r.ok ? r.value : undefined
+  return Result.getOrUndefined(decode(raw))
 }
 
 /** The owner record of a lease, if it can be read (valid or not). */
-const readOwner = (path: string): OperationOwner | undefined =>
-  readRecord(path, OPERATION_OWNER, "lease.operationOwner")
+const readOwner = (path: string): OperationOwner | undefined => readRecord(path, decodeOperationOwner)
 
 export const isDir = (p: string): boolean => {
   try {
@@ -205,7 +207,7 @@ const ensurePrivateDir = (p: string): Effect.Effect<void, FileSystemError | Leas
     if (process.platform !== "win32" && (info.mode & 0o077) !== 0) yield* sys(p, () => fs.chmodSync(p, 0o700))
   })
 
-const nowISO = () => isoMillis(Date.now())
+const nowISO = () => new Date().toISOString()
 
 /** Runs fn holding the owner-record mutation lock. */
 const withMutation = <A, E, R>(
@@ -231,7 +233,7 @@ const withMutation = <A, E, R>(
         return yield* fn.pipe(
           Effect.ensuring(
             Effect.sync(() => {
-              if (readRecord(join(p.mutation, "owner.json"), MUTATION_OWNER, "lease.mutationOwner")?.token === token)
+              if (readRecord(join(p.mutation, "owner.json"), decodeMutationOwner)?.token === token)
                 removeQuietly(p.mutation)
             })
           )
@@ -240,7 +242,7 @@ const withMutation = <A, E, R>(
       const code = errno(renameError)
       removeQuietly(candidate)
       if (code !== "EEXIST" && code !== "ENOTEMPTY") return yield* FileSystemError.from(p.mutation, renameError)
-      const o = readRecord(join(p.mutation, "owner.json"), MUTATION_OWNER, "lease.mutationOwner")
+      const o = readRecord(join(p.mutation, "owner.json"), decodeMutationOwner)
       if (o !== undefined && o.version === 1 && o.pid > 0 && presence(o.pid) === 0) {
         const abandoned = `${p.mutation}.${o.token}.abandoned`
         let moved = false
@@ -250,10 +252,7 @@ const withMutation = <A, E, R>(
         } catch {
           // someone else got there first
         }
-        if (
-          moved &&
-          readRecord(join(abandoned, "owner.json"), MUTATION_OWNER, "lease.mutationOwner")?.token === o.token
-        ) {
+        if (moved && readRecord(join(abandoned, "owner.json"), decodeMutationOwner)?.token === o.token) {
           removeQuietly(abandoned)
           continue
         }
@@ -327,7 +326,7 @@ export class Lease {
           ...o,
           operation: "service-start-handoff",
           handoffToken: serviceToken,
-          handoffExpiresAt: isoMillis(Date.now() + HANDOFF_TTL_MS)
+          handoffExpiresAt: new Date(Date.now() + HANDOFF_TTL_MS).toISOString()
         }
         yield* writeJSONAtomic(paths.owner, ownerJSON(handed))
         lease.handedOff = true

@@ -12,7 +12,7 @@ import {
 } from "../auth/local.ts"
 import { localLinkURL } from "../auth/start.ts"
 import { inputf } from "../cli/cli.ts"
-import { struct } from "../obs/json.ts"
+import { struct } from "../shared/json.ts"
 import { type Cmd, withEnv } from "./common.ts"
 import { type Env, storeOf } from "./env.ts"
 import { commandError } from "./errors.ts"

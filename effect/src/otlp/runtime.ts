@@ -9,6 +9,7 @@ import { HttpClientError } from "effect/http"
 import { OtlpExporter, OtlpMetrics, OtlpResource, OtlpSerialization, OtlpTracer } from "effect/observability"
 import * as localhttp from "../localhttp/localhttp.ts"
 import { type Handler, LevelWarn, LOCAL_ONLY } from "../obs/handler.ts"
+import { withoutIdentity } from "../obs/event.ts"
 import type { OtelConfig } from "../obs/otelresolve.ts"
 import { isObject } from "../shared/guards.ts"
 import { Version } from "../version/version.ts"
@@ -58,7 +59,9 @@ const failureLogger = (handler: Handler) =>
 
 const SEVERITY_NUMBERS: Record<string, number> = { debug: 5, info: 9, warn: 13, error: 17 }
 
-/** The OTLP log record for a written event, which is already redacted. */
+const exportedValue = (v: unknown): unknown => (typeof v === "string" ? withoutIdentity(v) : v)
+
+/** The OTLP log record for a written event, which already holds no credential or content. */
 const logRecord = (event: Readonly<Record<string, unknown>>) => {
   const http = isObject(event["http"]) ? event["http"] : {}
   const error = isObject(event["error"]) ? event["error"] : {}
@@ -87,8 +90,10 @@ const logRecord = (event: Readonly<Record<string, unknown>>) => {
     observedTimeUnixNano: time,
     severityNumber: SEVERITY_NUMBERS[severity],
     severityText: severity.toUpperCase(),
-    body: { stringValue: String(event["message"]) },
-    attributes: OtlpResource.entriesToAttributes(Object.entries(attributes).filter(([, v]) => v !== undefined)),
+    body: { stringValue: withoutIdentity(String(event["message"])) },
+    attributes: OtlpResource.entriesToAttributes(
+      Object.entries(attributes).flatMap(([k, v]) => (v === undefined ? [] : [[k, exportedValue(v)]]))
+    ),
     droppedAttributesCount: 0,
     ...(trace === undefined ? {} : { traceId: String(trace["traceId"]), spanId: String(trace["spanId"]), flags: 1 })
   }

@@ -36,24 +36,27 @@ export class UnloadGate {
       if (o.switching() || (this.model !== "" && this.model !== modelId) || (o.waitMs <= 0 && o.inFlight() > 0)) {
         return Effect.fail(busy())
       }
-      this.model = modelId
-      this.holders++
-      o.refuseQueued()
       const deadline = Date.now() + o.waitMs
-      return Effect.gen(function* () {
+      const stopWhenDrained = Effect.gen(function* () {
         while (true) {
           if (o.resident() !== b) return 0 // stopped meanwhile: memory pressure or a crash
           if (o.inFlight() === 0 && !o.switching() && !o.claimed()) return yield* o.stop(b)
           if (Date.now() > deadline) return yield* busy()
           yield* Effect.sleep(UNLOAD_POLL_MS)
         }
-      }).pipe(
-        Effect.ensuring(
+      })
+      return Effect.acquireUseRelease(
+        Effect.sync(() => {
+          this.model = modelId
+          this.holders++
+          o.refuseQueued()
+        }),
+        () => stopWhenDrained,
+        () =>
           Effect.sync(() => {
             if (--this.holders === 0) this.model = ""
             this.pump()
           })
-        )
       )
     })
   }

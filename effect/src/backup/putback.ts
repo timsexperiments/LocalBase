@@ -8,7 +8,6 @@ import type { RemovedSecret } from "./secrets.ts"
 export const KIND_HF_TOKEN = "hf-token"
 export const KIND_OTLP_HEADERS = "otel-headers"
 export const KIND_OIDC = "oidc"
-export const KIND_GITHUB = "github"
 export const KIND_SMTP = "smtp"
 export const KIND_DOWNLOAD = "download"
 
@@ -29,8 +28,6 @@ export const secretName = (r: Pick<RemovedSecret, "kind" | "id" | "name">): stri
       return "OTLP headers"
     case KIND_OIDC:
       return "OIDC client secret (" + r.id + ")"
-    case KIND_GITHUB:
-      return "GitHub client secret (" + r.id + ")"
     case KIND_SMTP:
       return "SMTP password"
     case KIND_DOWNLOAD:
@@ -80,9 +77,6 @@ export const putBackCommand = (
       return { command: "local-base configure --otel-headers <key=value,...>", ok: true }
     case KIND_SMTP:
       return { command: "local-base access email configure", ok: true }
-    case KIND_GITHUB:
-      if (!ok(REGISTRATION_ID.test(r.id))) return no
-      return { command: "local-base access github-oauth add " + option("id", r.id), ok: true }
     case KIND_OIDC:
       if (
         !ok(

@@ -9,12 +9,12 @@
 import { Effect, References, Result } from "effect"
 import type { ChildProcessSpawner } from "effect/process"
 import { installation } from "../catalog/download.ts"
-import { inputf } from "../cli/cli.ts"
+import { type Ctx, inputf } from "../cli/cli.ts"
 import * as instance from "../instance/instance.ts"
 import type { Library } from "../library/library.ts"
 import { Controller } from "../memory/controller.ts"
 import { formatGB } from "../meta/labels.ts"
-import { struct } from "../obs/json.ts"
+import { struct } from "../shared/json.ts"
 import { CUSTOM, DISCRETE, GPU, CPU, PlacementError, planJSON, RESERVE_BYTES } from "../placement/placement.ts"
 import type { Request } from "../placement/placement.ts"
 import { hostPlacement } from "../runtime/hostPlacement.ts"
@@ -204,11 +204,65 @@ export const placementTextLines = (st: PlacementState): Array<string> => {
   return lines
 }
 
-/** strconv.Atoi: an optional sign and decimal digits, in int64. */
-const atoi = (s: string): number | undefined =>
-  /^[+-]?\d+$/.test(s) && BigInt(s) >= -(2n ** 63n) && BigInt(s) <= 2n ** 63n - 1n ? Number(s) + 0 : undefined
+const wholeNumber = (s: string): number | undefined =>
+  /^[+-]?\d+$/.test(s) && Number.isSafeInteger(Number(s)) ? Number(s) : undefined
 
-const runModelsPlacement = (c: Parameters<NonNullable<Cmd["run"]>>[0]) =>
+/** Saves the placement, and the context size when given, after checking the model can take them. */
+const changePlacement = (c: Ctx, e: Env, llm: LLM, id: string, deviceId: string) =>
+  Effect.gen(function* () {
+    const st = storeOf(e)
+    if (c.bool("reset")) {
+      yield* st.resetPlacement(id, deviceId)
+      yield* e.audit.change("placement", "clear", "model", id)
+      return
+    }
+    const cur = yield* storedRequest(e.store, id, deviceId)
+    let mode = c.has("mode") ? c.string("mode") : cur.mode
+    const flag = (name: string) => {
+      if (!c.has(name)) return Effect.succeed(undefined)
+      const n = wholeNumber(c.string(name))
+      return n === undefined ? Effect.fail(inputf(`--${name} must be a whole number`)) : Effect.succeed(n)
+    }
+    const cpuMoeLayers = yield* flag("cpu-moe-layers")
+    const gpuLayers = yield* flag("gpu-layers")
+    if ((cpuMoeLayers !== undefined || gpuLayers !== undefined) && mode !== CUSTOM) {
+      if (c.has("mode")) return yield* inputf("--cpu-moe-layers and --gpu-layers apply to --mode custom only.")
+      mode = CUSTOM
+    }
+    const req: Request = {
+      mode,
+      ...(cpuMoeLayers !== undefined ? { cpuMoeLayers } : {}),
+      ...(gpuLayers !== undefined ? { gpuLayers } : {})
+    }
+    // Checked first, then saved: a refused placement saves its context size no more than its mode.
+    let sized: typeof e.config | undefined
+    if (c.has("context-size")) {
+      const n = wholeNumber(c.string("context-size"))
+      if (n === undefined || n < 256) return yield* inputf("--context-size must be at least 256 tokens")
+      sized = cloneConfig(e.config)
+      sized.ctxSize = n
+      sized.ctxMode = "explicit"
+      llm.setConfig(sized) // the preview sizes the placement at the new context
+    }
+    const placing = c.has("mode") || cpuMoeLayers !== undefined || gpuLayers !== undefined
+    if (placing) {
+      const previewed = yield* Effect.result(
+        llm.previewPlacement(id, req).pipe(Effect.provideService(References.MinimumLogLevel, "None"))
+      )
+      if (Result.isFailure(previewed)) {
+        if (sized !== undefined) llm.setConfig(e.config)
+        if (previewed.failure instanceof PlacementError) return yield* inputf(previewed.failure.message)
+        return yield* Effect.fail(previewed.failure)
+      }
+    }
+    if (sized !== undefined) {
+      yield* save(e, sized).pipe(Effect.tapError(() => Effect.sync(() => llm.setConfig(e.config))))
+    }
+    if (placing) yield* st.setPlacement(id, deviceId, { mode: req.mode, gpuLayers, cpuMoeLayers })
+    yield* e.audit.change("placement", "set", "model", id)
+  })
+
+const runModelsPlacement = (c: Ctx) =>
   Effect.scoped(
     Effect.gen(function* () {
       const e = yield* openEnv(c.global.root, c.stderr)
@@ -226,60 +280,7 @@ const runModelsPlacement = (c: Parameters<NonNullable<Cmd["run"]>>[0]) =>
           "The model is loading. Change its placement once it has loaded; the change then applies on the next load."
         )
       }
-      const st = storeOf(e)
-      if (c.bool("reset")) {
-        yield* st.resetPlacement(id, lib.deviceId)
-        yield* e.audit.change("placement", "clear", "model", id)
-      } else if (changing) {
-        const cur = yield* storedRequest(e.store, id, lib.deviceId)
-        let mode = c.has("mode") ? c.string("mode") : cur.mode
-        const intOpt = (name: string) => {
-          if (!c.has(name)) return Effect.succeed(undefined)
-          const n = atoi(c.string(name))
-          return n === undefined ? Effect.fail(inputf(`--${name} must be a whole number`)) : Effect.succeed(n)
-        }
-        const cpuMoeLayers = yield* intOpt("cpu-moe-layers")
-        const gpuLayers = yield* intOpt("gpu-layers")
-        if ((cpuMoeLayers !== undefined || gpuLayers !== undefined) && mode !== CUSTOM) {
-          if (c.has("mode")) return yield* inputf("--cpu-moe-layers and --gpu-layers apply to --mode custom only.")
-          mode = CUSTOM
-        }
-        const req: Request = {
-          mode,
-          ...(cpuMoeLayers !== undefined ? { cpuMoeLayers } : {}),
-          ...(gpuLayers !== undefined ? { gpuLayers } : {})
-        }
-        // Checked first, then saved: a refused placement saves its context size no more than its mode.
-        let sized: typeof e.config | undefined
-        if (c.has("context-size")) {
-          const n = atoi(c.string("context-size"))
-          if (n === undefined || n < 256) return yield* inputf("--context-size must be at least 256 tokens")
-          sized = cloneConfig(e.config)
-          sized.ctxSize = n
-          sized.ctxMode = "explicit"
-          llm.setConfig(sized) // the preview sizes the placement at the new context
-        }
-        const placing = c.has("mode") || cpuMoeLayers !== undefined || gpuLayers !== undefined
-        if (placing) {
-          const previewed = yield* Effect.result(
-            llm.previewPlacement(id, req).pipe(Effect.provideService(References.MinimumLogLevel, "None"))
-          )
-          if (Result.isFailure(previewed)) {
-            if (sized !== undefined) llm.setConfig(e.config)
-            if (previewed.failure instanceof PlacementError) return yield* inputf(previewed.failure.message)
-            return yield* Effect.fail(previewed.failure)
-          }
-        }
-        if (sized !== undefined) {
-          const saved = yield* Effect.result(save(e, sized))
-          if (Result.isFailure(saved)) {
-            llm.setConfig(e.config)
-            return yield* Effect.fail(saved.failure)
-          }
-        }
-        if (placing) yield* st.setPlacement(id, lib.deviceId, { mode: req.mode, gpuLayers, cpuMoeLayers })
-        yield* e.audit.change("placement", "set", "model", id)
-      }
+      if (changing) yield* changePlacement(c, e, llm, id, lib.deviceId)
       const state = yield* placementStatus(e, llm, yield* storedRequest(e.store, id, lib.deviceId), id, live)
       Object.assign(state, e.audit.outcome())
       for (const l of placementTextLines(state)) c.info`${l}`

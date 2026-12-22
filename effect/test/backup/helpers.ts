@@ -17,7 +17,8 @@ import type { Report } from "../../src/backup/report.ts"
 import { pack as packTar, readAll, type TarHeader, TYPE_REG } from "../../src/backup/tar.ts"
 import { loadRoot } from "../../src/catalog/feed.ts"
 import { defaultConfig } from "../../src/conf/conf.ts"
-import { init, type Root } from "../../src/root/root.ts"
+import { init, open as openRoot, type Root } from "../../src/root/root.ts"
+import { MARKER_NAME } from "../../src/root/files.ts"
 import * as Store from "../../src/store/store.ts"
 import * as voices from "../../src/voices/voices.ts"
 import { resetEnv, tempDir, testEnv } from "../root/helpers.ts"
@@ -86,10 +87,10 @@ export const withStore = <A, E>(path: string, f: (st: Store.Store) => Effect.Eff
   ok(Effect.acquireUseRelease(Store.open(path), f, (st) => Effect.ignore(st.close)))
 
 /**
- * newRoot makes a root the way a person would have one: settings, a key, a backend, a catalog entry, a
- * voice, sign-in, email, credentials, and things that must never travel.
+ * A root the way a person would have one: settings, a key, a backend, a catalog entry, a voice, sign-in,
+ * email, credentials, and things that must never travel.
  */
-export const newRoot = async (parent: string): Promise<{ r: Root; secret: string }> => {
+export const plantRoot = async (parent: string): Promise<{ r: Root; secret: string }> => {
   const r = await ok(init(join(parent, "root")))
   const cat = await ok(loadRoot(r.dir))
   const secret = await withStore(r.db, (st) =>
@@ -193,17 +194,49 @@ export const create = (r: Root, exclude: boolean, o: Options = {}) =>
     })
   )
 
-let fixture: string | undefined
+export type Created = Awaited<ReturnType<typeof create>>
 
-/** One backup of a full root, with its secrets, shared by the tests that only read it. */
-export const goodBackup = async (): Promise<string> => {
-  // Each test file removes its temporary directories when it ends.
-  if (fixture === undefined || !fs.existsSync(fixture)) {
-    const { r } = await newRoot(tempDir())
-    fixture = (await create(r, false)).output
+interface Fixture {
+  readonly dir: string
+  readonly secret: string
+  res?: Created
+}
+
+let fixture: Fixture | undefined
+
+// Each test file removes its temporary directories when it ends, so the fixture is planted again after that.
+const planted = async (): Promise<Fixture> => {
+  if (fixture === undefined || !fs.existsSync(fixture.dir)) {
+    const { r, secret } = await plantRoot(tempDir())
+    fixture = { dir: r.dir, secret }
   }
   return fixture
 }
+
+/** A copy of the fixture root under parent, with its key's secret. */
+export const newRoot = async (parent: string): Promise<{ r: Root; secret: string }> => {
+  const t = await planted()
+  const { dir } = await ok(init(join(parent, "root")))
+  // The marker names its own directory, so the copy keeps the one init wrote.
+  fs.cpSync(t.dir, dir, { recursive: true, filter: (from) => from !== join(t.dir, MARKER_NAME) })
+  await withStore(join(dir, "local-base.db"), (st) => st.sql.unsafe("UPDATE config SET root = ?", [dir]))
+  return { r: await ok(openRoot(dir)), secret: t.secret }
+}
+
+/** One backup of the fixture root with its secrets, shared by the tests that only read it. */
+const goodBackupResult = async (): Promise<Created> => {
+  const t = await planted()
+  if (t.res === undefined) t.res = await create((await newRoot(tempDir())).r, false)
+  return t.res
+}
+
+export const goodBackup = async (): Promise<string> => (await goodBackupResult()).output
+
+/** A copy of the fixture root, and the shared backup, which holds exactly what the copy does. */
+export const backedUpRoot = async (parent: string = tempDir()) => ({
+  ...(await newRoot(parent)),
+  res: await goodBackupResult()
+})
 
 export interface Entry {
   header: TarHeader
@@ -401,7 +434,7 @@ export const isPutBack = (was: ReturnType<typeof rootAsItIs>, rootDir: string, .
   }
 }
 
-/** Runs one query on a database opened read-only, the way the unit reads one. */
+/** Runs one query on a database opened read-only, as a backup reads one. */
 const readOnlyQuery = (path: string, query: string) =>
   ok(withReadOnly(path, {}, ({ sql }) => Effect.map(sql.unsafe(query).values, (r) => r[0]?.[0])))
 

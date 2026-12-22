@@ -7,7 +7,7 @@
 import { BunServices } from "@effect/platform-bun"
 import { ConfigProvider, Effect, Layer } from "effect"
 import { resolve } from "../../../src/acquire/acquire.ts"
-import { loadWithFormer } from "../../../src/catalog/catalog.ts"
+import { loadWithFormer } from "../../catalog/former.ts"
 import { open as openLibrary } from "../../../src/library/library.ts"
 import { open as openRoot } from "../../../src/root/root.ts"
 import { open as openStore } from "../../../src/store/handle.ts"

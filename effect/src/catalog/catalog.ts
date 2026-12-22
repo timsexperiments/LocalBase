@@ -10,8 +10,8 @@ import { Data, Effect, Result } from "effect"
 import * as fs from "node:fs"
 import { join } from "node:path"
 import { quoted } from "../termsafe/termsafe.ts"
-import { parse as parseJson } from "../jsjson/jsjson.ts"
-import { marshalSorted } from "../obs/json.ts"
+import { parse as parseJson } from "../shared/json.ts"
+import { marshalSorted } from "../shared/json.ts"
 import {
   type Annotation,
   type AnnotationSummary,
@@ -19,7 +19,7 @@ import {
   type MemoryPeak,
   summarizeAnnotation
 } from "./annotations.ts"
-import { builtInEntries, formerEntriesRaw } from "./builtin.ts"
+import { builtInEntries } from "./builtin.ts"
 import {
   artifactSource,
   decodeStrict,
@@ -227,42 +227,6 @@ const sameJson = (a: unknown, b: unknown): boolean => {
   return marshalSorted(a) === marshalSorted(b)
 }
 
-/** The fields that pin each artifact's download, canonical and sorted. */
-const pinnedFiles = (raw: unknown): ReadonlyArray<string> | undefined => {
-  if (!Array.isArray(raw) || !raw.every(isObject)) return undefined
-  return raw
-    .map((a: JsonObject) => {
-      const pin: Record<string, unknown> = {}
-      for (const k of ["sourcePath", "filename", "expectedSizeBytes", "sha256", "source"]) {
-        if (Object.hasOwn(a, k)) {
-          const v = a[k]
-          pin[k] = k === "sha256" && typeof v === "string" ? v.toLowerCase() : v
-        }
-      }
-      return marshalSorted(pin)
-    })
-    .sort(compareBytes)
-}
-
-/**
- * A complete user spec for a built-in id that pins the built-in's repository, revision and files
- * exactly. It is set aside so the built-in entry applies as shipped.
- */
-const supersededByBuiltIn = (builtIn: JsonObject, user: JsonObject): boolean => {
-  if (Result.isFailure(decodeStrict(user))) return false
-  const field = (m: JsonObject, k: string): string => {
-    const v = m[k]
-    return JSON.stringify(k === "source" && typeof v === "string" ? v.replace(/\/+$/, "") : (v ?? null))
-  }
-  for (const k of ["source", "repositoryRevision", "kind"]) {
-    if (field(builtIn, k) !== field(user, k)) return false
-  }
-  const a = pinnedFiles(builtIn["artifacts"])
-  const b = pinnedFiles(user["artifacts"])
-  if (a === undefined || b === undefined) return a === b
-  return a.length === b.length && a.every((x, i) => x === b[i])
-}
-
 const modelIdOf = (m: JsonObject): string | undefined => {
   const id = m["modelId"]
   return typeof id === "string" ? id : undefined
@@ -372,11 +336,6 @@ export const composeLayers = (
       continue
     }
     const base = entries.get(id)
-    if (base !== undefined && base.tier === "built-in" && supersededByBuiltIn(base.raw, m)) {
-      // Added before it joined the built-in catalog: the built-in entry describes the same files.
-      seen.set(id, path)
-      continue
-    }
     const merged: Record<string, unknown> = base !== undefined ? { ...base.raw } : {}
     let changedLaunch = false
     const changed = new Set<string>()
@@ -526,19 +485,6 @@ export const loadLayers = Effect.fn("catalog.loadLayers")(function* (userDir: st
 
 /** The built-in catalog and the user layer under userDir ("" for none). */
 export const load = (userDir: string) => loadLayers(userDir)
-
-/** A shipped entry that is no longer offered, for use as a pipeline template. */
-export const retiredSpec = (modelId: string): Spec | undefined => {
-  const raw = formerEntriesRaw().find((e) => e["modelId"] === modelId)
-  if (raw === undefined) return undefined
-  return Result.getOrUndefined(decodeStrict(raw))
-}
-
-/** The built-in catalog plus the entries no longer offered, as user entries (test fixtures). */
-export const loadWithFormer = Effect.fn("catalog.loadWithFormer")(function* () {
-  const files = formerEntriesRaw().map((data, i) => ({ path: `/former/${i}.json`, data }))
-  return yield* Effect.fromResult(composeLayers(files, [], undefined))
-})
 
 /** The built-in catalog alone, synchronously: for the gateway's default layer and tests. */
 export const builtInCatalog = (): Catalog => {

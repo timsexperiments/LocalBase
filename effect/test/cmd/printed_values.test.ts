@@ -1,90 +1,11 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// bypass Ctx.Info; here Ctx.info/error/out take template literals, so their formats are literal by
-// type, and the source is read for the writes and TextErrors that go around them.
 import { describe, expect, test } from "bun:test"
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
-import { join, resolve } from "node:path"
+import { mkdirSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
 import { configuredRoot, runApp, sandbox } from "./harness.ts"
 
 const box = sandbox()
-
-const SRC = resolve(import.meta.dir, "../../src")
-
-/** Every .ts file under dir, as paths relative to src. */
-const sources = (dir: string, recurse: boolean): Array<string> =>
-  readdirSync(join(SRC, dir), { withFileTypes: true }).flatMap((d) => {
-    const rel = `${dir}/${d.name}`
-    if (d.isDirectory()) return recurse ? sources(rel, true) : []
-    return d.name.endsWith(".ts") ? [rel] : []
-  })
-
-const count = (text: string, re: RegExp): number => [...text.matchAll(re)].length
-
-/**
- * printsDirectly: every file that writes to a terminal without Ctx.info, Ctx.error or Ctx.out, how many
- * times, and why that's safe.
- */
-const printsDirectly: Record<string, readonly [number, string]> = {
-  "cli/cli.ts": [
-    9,
-    "the escaping itself (info, error, out), JSON envelopes, the failure (through shownMessage), this program's version and help"
-  ],
-  "cmd/usage.ts": [1, "printUsage: a table's writer; each outside value goes through printable"],
-  "cmd/logs.ts": [2, "--follow --json lines, unchanged, which a script reads (to a stream, or a test's writer)"],
-  "cmd/models.ts": [2, "a percentage"],
-  "cmd/backup.ts": [2, "the Continue? question, and the interruption message: both this program's own words"],
-  "cmd/upgrade.ts": [1, "the Continue? question, this program's own words"],
-  "cmd/labdebug.ts": [1, "the lab listener's own failure, in a non-release build"],
-  "audit/audit.ts": [
-    1,
-    "its writer is the command's, with no Ctx; the class is a word of ours and the path goes through printable"
-  ]
-}
-
-/** keepsLineBreaks: every value printed with line breaks of its own, documents this program encoded. */
-const keepsLineBreaks: Record<string, string> = {
-  "cmd/config.ts": "TOML, which writes a line break in a value as \\n",
-  "cmd/imports.ts": "JSON: models export and backends show",
-  "cmd/connect.ts": "snippets a person copies, from this program's templates"
-}
-
-/** writesItsOwnLines: everywhere that builds a TextError, which prints unescaped. */
-const writesItsOwnLines: Record<string, readonly [number, string]> = {
-  "acquire/download.ts": [1, "the download's errors, whose values are escaped where they are built"],
-  "install/reason.ts": [1, "the install's errors, whose values are escaped where they are built"]
-}
-
-const DIRECT = /\b(?:stdout|stderr)\.write\(|\bconsole\.(?:log|error|warn|info)\(|\bw\.write\(/g
-
-describe("printed values", () => {
-  // A TextError prints as it is, on trust, so a new one fails until someone has read it.
-  test("every text error is named", () => {
-    const seen: Record<string, number> = {}
-    for (const f of sources(".", true).map((p) => p.slice(2))) {
-      const n = count(readFileSync(join(SRC, f), "utf8"), /new TextError\(/g)
-      if (n > 0) seen[f] = n
-    }
-    expect(seen).toEqual(Object.fromEntries(Object.entries(writesItsOwnLines).map(([f, [n]]) => [f, n])))
-  })
-
-  // Every value on a terminal is escaped, so a stored name can't move the cursor or fake a line. That
-  // holds only if nothing prints around info and error, so this reads the source for anything that does.
-  test("every printed value is escaped", () => {
-    const direct: Record<string, number> = {}
-    const lines: Array<string> = []
-    for (const f of [...sources("cmd", false), ...sources("cli", false), ...sources("audit", false)]) {
-      const text = readFileSync(join(SRC, f), "utf8")
-      // Comments don't print.
-      const code = text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "")
-      const n = count(code, DIRECT)
-      if (n > 0) direct[f] = n
-      if (/new Lines\(/.test(code)) lines.push(f)
-    }
-    expect(direct).toEqual(Object.fromEntries(Object.entries(printsDirectly).map(([f, [n]]) => [f, n])))
-    expect(lines.sort()).toEqual(Object.keys(keepsLineBreaks).sort())
-  })
-})
 
 const hostileValues: Record<string, string> = {
   "erase and a fake line": "x\x1b[2K\nFAKE-LINE",

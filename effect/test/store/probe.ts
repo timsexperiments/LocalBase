@@ -7,7 +7,7 @@
  * bun probe.ts <action> <path>
  *
  * exclusive            what a restore asks for: RESULT granted, or RESULT refused: …
- * open and close       Store.open and close: RESULT close: <nil>
+ * open and close       Store.open and close: RESULT close: ok
  * read only and close  Store.openReadOnly and close
  * read the setting     Store.open and read the setting "after"
  * older                a plain SQLite write, with no owner record, then wait to be killed
@@ -42,7 +42,7 @@ const main = async () => {
       )
       if (r._tag === "Failure") return result("open: " + show(r.failure))
       const c = await Effect.runPromise(Effect.result(r.success.close))
-      return result("close: " + (c._tag === "Success" ? "<nil>" : show(c.failure)))
+      return result("close: " + (c._tag === "Success" ? "ok" : show(c.failure)))
     }
     case "read the setting": {
       const r = await Effect.runPromise(Effect.result(Store.open(path)))
@@ -50,7 +50,7 @@ const main = async () => {
       const v = await Effect.runPromise(Effect.result(r.success.setting("after")))
       await Effect.runPromise(Effect.ignore(r.success.close))
       if (v._tag === "Failure") return result("setting: " + show(v.failure))
-      return result(`setting: ${v.success ?? ""} ${v.success !== undefined} <nil>`)
+      return result(`setting: ${v.success ?? ""} ${v.success !== undefined} ok`)
     }
     case "older": {
       try {

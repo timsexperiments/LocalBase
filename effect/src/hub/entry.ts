@@ -4,9 +4,8 @@
 import { Result } from "effect"
 import { base } from "../acquire/resolveText.ts"
 import type { Catalog } from "../catalog/catalog.ts"
-import { retiredSpec } from "../catalog/catalog.ts"
+import { pipelineTemplate } from "../catalog/templates.ts"
 import { type Artifact, type Spec, specJson } from "../catalog/spec.ts"
-import { toFixed1 } from "../jsjson/jsjson.ts"
 import { validId } from "../models/model.ts"
 import { analyzeChatTemplate } from "../runtime/capabilities.ts"
 import { quoted } from "../termsafe/termsafe.ts"
@@ -250,7 +249,7 @@ export const generateEntry = (
       displayName: display,
       kind: "image",
       family: repoName,
-      size: toFixed1(first.size / 1e9) + "GB",
+      size: (first.size / 1e9).toFixed(1) + "GB",
       quant: imageQuant(first.path, stem),
       storageGb: storageGB(first.size),
       artifacts: [primary],
@@ -501,11 +500,3 @@ const pipelineEntry = (
     `${String(notes)} ${profile.label} pipeline: the VAE and text encoders are the ones pinned by the ${t.modelId} profile.`
   return undefined
 }
-
-/**
- * The pinned entry a pipeline or LoRA profile borrows its encoders, VAE and runtime profile from. A
- * template that left the built-in catalog is its retired entry, so discovering those repositories
- * keeps working.
- */
-export const pipelineTemplate = (cat: Catalog, modelId: string): Spec | undefined =>
-  cat.byId(modelId) ?? retiredSpec(modelId)

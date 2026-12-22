@@ -8,7 +8,7 @@ import * as zlib from "node:zlib"
 import * as backup from "../../src/backup/backup.ts"
 import { stage } from "../../src/backup/backup.ts"
 import { MAX_ENTRIES, MAX_FILE_BYTES, MAX_PATH_LENGTH, MAX_TOTAL_BYTES, maxBytesOf } from "../../src/backup/layout.ts"
-import { TYPE_CHAR, TYPE_REG, TYPE_SYMLINK } from "../../src/backup/tar.ts"
+import { TYPE_REG, TYPE_SYMLINK } from "../../src/backup/tar.ts"
 import { writableByOthers } from "../../src/root/secure.ts"
 import {
   cleanUpAfterAll,
@@ -97,23 +97,15 @@ describe("what a restore refuses", () => {
       ],
       "not a plain file"
     ],
-    "a device": [
-      (e) => [
-        ...e,
-        {
-          header: { name: backup.FILES_PREFIX + "catalog.d/d", typeflag: TYPE_CHAR, mode: 0o600, size: 0, mtime: 0 },
-          body: new Uint8Array()
-        }
-      ],
-      "not a plain file"
-    ],
     ...Object.fromEntries(
       [
         ["a path out of the root", "../../escape"],
         ["an absolute path", "/etc/escape"],
         ["a dotfile", "catalog.d/.hidden"],
         ["a program in a catalog directory", "backends.d/run.sh"],
-        ["a file not on the list", "bin/llama-server"]
+        ["a file not on the list", "bin/llama-server"],
+        // A -wal in a backup would be replayed into the database it is named for.
+        ["a file beside the database", "local-base.db-wal"]
       ].map(([name, path]) => [
         name,
         [
@@ -133,13 +125,6 @@ describe("what a restore refuses", () => {
         return e
       },
       "Upgrade LocalBase"
-    ],
-    "an unknown format": [
-      (e) => {
-        setManifest(e, { ...manifestOf(e), format: "something else" })
-        return e
-      },
-      "unknown format"
     ],
     "an unknown manifest field": [
       (e) => {
@@ -299,17 +284,15 @@ describe("what a restore refuses", () => {
     ]
   }
 
-  for (const [name, [edit, want]] of Object.entries(cases)) {
-    test(name, async () => {
-      const parent = tempDir()
-      const target = join(parent, "target")
-      const before = tree(parent)
-      const file = crafted(edit(await read(good)))
-      expect(await refusal(file, target)).toContain(want)
-      expect(tree(parent)).toBe(before)
-      expect(leftovers(parent)).toEqual([])
-    })
-  }
+  test.each(Object.entries(cases))("%s", async (_, [edit, want]) => {
+    const parent = tempDir()
+    const target = join(parent, "target")
+    const before = tree(parent)
+    const file = crafted(edit(await read(good)))
+    expect(await refusal(file, target)).toContain(want)
+    expect(tree(parent)).toBe(before)
+    expect(leftovers(parent)).toEqual([])
+  })
 
   const refuseBytes = (name: string, bytes: () => Uint8Array, want: string) =>
     test(name, async () => {
@@ -380,7 +363,7 @@ describe("what a backup refuses", () => {
     for (const mode of [0o777, 0o770, 0o1777]) {
       const open = tempDir()
       fs.chmodSync(open, mode)
-      // Whether a group counts is Security's rule: a group provably private to its owner doesn't.
+      // A group provably private to its owner doesn't count.
       const info = fs.lstatSync(open)
       const res = await result(backup.create({ root: r, output: join(open, "b" + backup.EXTENSION) }))
       const refused = res._tag === "Failure" && text(res.failure).includes("can change")

@@ -16,7 +16,8 @@ import { readBounded } from "../../httpx/json.ts"
 import { strictDecode } from "../../httpx/management.ts"
 import { fail } from "../respond.ts"
 import type { Options, Request, Response } from "./options.ts"
-import { type Actor, changeActor } from "./usage.ts"
+import type { Actor } from "../../../usage/change.ts"
+import { changeActor } from "./usage.ts"
 import { errorText } from "../../../shared/errors.ts"
 
 const NO_STORE = { "cache-control": "no-store" }

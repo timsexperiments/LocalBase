@@ -4,7 +4,7 @@
  * Capability detection and resolution. Precedence per capability: verified > runtime > detected >
  * declared, and a catalog "unsupported" mark yields only to a verified round trip.
  */
-import { Effect, Result } from "effect"
+import { Context, Effect, Result } from "effect"
 import { closeSync, openSync, readSync, statSync } from "node:fs"
 import { join } from "node:path"
 import type { Catalog } from "../catalog/catalog.ts"
@@ -253,10 +253,14 @@ const diffusersDetect = (path: string): Detected | undefined => {
   )
 }
 
-/** Detection per path while size and mtime are unchanged; GGUF headers are re-read. */
-const fileCache = new Map<string, { readonly sig: string; readonly d: Detected }>()
+type DetectionCache = Map<string, { readonly sig: string; readonly d: Detected }>
 
-const cachedFile = (path: string, detect: () => Detected | undefined): Detected | undefined => {
+/** Detection per path while size and mtime are unchanged; GGUF headers are re-read. */
+const DetectionCache = Context.Reference<DetectionCache>("localbase/runtime/DetectionCache", {
+  defaultValue: () => new Map()
+})
+
+const cachedFile = (cache: DetectionCache, path: string, detect: () => Detected | undefined): Detected | undefined => {
   let sig: string
   try {
     const st = statSync(path)
@@ -264,14 +268,14 @@ const cachedFile = (path: string, detect: () => Detected | undefined): Detected 
   } catch {
     return undefined
   }
-  const c = fileCache.get(path)
+  const c = cache.get(path)
   if (c !== undefined && c.sig === sig) return c.d
   const d = detect()
-  if (d !== undefined) fileCache.set(path, { sig, d })
+  if (d !== undefined) cache.set(path, { sig, d })
   return d
 }
 
-const detectFromFiles = (s: Spec, dir: string): Detected | undefined => {
+const detectFromFiles = (cache: DetectionCache, s: Spec, dir: string): Detected | undefined => {
   const primaryPath = join(dir, primary(s)?.filename ?? "")
   switch (s.kind) {
     case "llm": {
@@ -296,16 +300,16 @@ const detectFromFiles = (s: Spec, dir: string): Detected | undefined => {
       return d
     }
     case "stt":
-      return cachedFile(primaryPath, () => whisperDetect(primaryPath))
+      return cachedFile(cache, primaryPath, () => whisperDetect(primaryPath))
     case "image": {
       for (const a of s.artifacts) {
         if (a.filename.endsWith("model_index.json")) {
           const p = join(dir, a.filename)
-          return cachedFile(p, () => diffusersDetect(p))
+          return cachedFile(cache, p, () => diffusersDetect(p))
         }
       }
       if (s.imageRuntime !== undefined || !primaryPath.endsWith(".safetensors")) return undefined
-      return cachedFile(primaryPath, () => {
+      return cachedFile(cache, primaryPath, () => {
         const names = safetensorsNames(primaryPath)
         return names === undefined ? undefined : checkpointDetect(names)
       })
@@ -321,7 +325,8 @@ const detectFromFiles = (s: Spec, dir: string): Detected | undefined => {
 export const detectCapabilities = Effect.fn("runtime.detectCapabilities")(function* (s: Spec, dir: string) {
   const engine = engineCapabilities(s)
   const { complete } = yield* installation(s, dir)
-  const files = complete ? detectFromFiles(s, dir) : undefined
+  const cache = yield* DetectionCache
+  const files = complete ? detectFromFiles(cache, s, dir) : undefined
   const out = detected()
   for (const [k, v] of engine.capabilities) if (v) out.capabilities.set(k, true)
   if (files !== undefined) {

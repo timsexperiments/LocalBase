@@ -7,7 +7,7 @@
  */
 import { Data, Effect } from "effect"
 import { createHash, randomBytes } from "node:crypto"
-import { parseRFC3339 } from "../lease/record.ts"
+import { parseRFC3339 } from "../shared/time.ts"
 import { uuid } from "../store/keys.ts"
 import { transaction } from "../store/transactions.ts"
 import type { Identity } from "./decision.ts"

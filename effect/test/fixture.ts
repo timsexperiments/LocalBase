@@ -7,7 +7,18 @@
  */
 import { Database } from "bun:sqlite"
 import { createHash, randomBytes } from "node:crypto"
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, truncateSync, writeFileSync } from "node:fs"
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  truncateSync,
+  writeFileSync
+} from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { Effect } from "effect"
@@ -65,12 +76,34 @@ export const LAB_HOST_FILE = (() => {
   return path
 })()
 
-/** Builds the fake backend if it is missing. */
+/** What the fake backend is compiled from. */
+const fakeBackendSources = () => {
+  const dir = join(import.meta.dir, "support")
+  const parts = readdirSync(join(dir, "fakebackend")).map((f) => join(dir, "fakebackend", f))
+  return [join(dir, "fakebackend.ts"), ...parts.sort(), join(REPO, "effect/src/gguf/gguf.ts")]
+}
+
+let fakeBackendBuilt = false
+
+/** The fake backend's executable, compiled when it is missing or its source has changed. */
 export const ensureFakeBackend = () => {
-  if (existsSync(FAKE_BACKEND)) return FAKE_BACKEND
-  mkdirSync(BIN_DIR, { recursive: true })
-  const r = Bun.spawnSync(["go", "build", "-o", FAKE_BACKEND, "./internal/runtime/fakebackend"], { cwd: REPO })
-  if (r.exitCode !== 0) throw new Error(`building the fake backend failed: ${r.stderr.toString()}`)
+  if (fakeBackendBuilt) return FAKE_BACKEND
+  const sources = fakeBackendSources()
+  const hash = createHash("sha256")
+  for (const source of sources) hash.update(readFileSync(source))
+  const sum = hash.digest("hex")
+  const stamp = `${FAKE_BACKEND}.sha256`
+  if (!existsSync(FAKE_BACKEND) || !existsSync(stamp) || readFileSync(stamp, "utf8") !== sum) {
+    mkdirSync(BIN_DIR, { recursive: true })
+    // Built aside and renamed: other test processes may be spawning the old one.
+    const next = `${FAKE_BACKEND}.${process.pid}`
+    const flags = ["--compile", "--no-compile-autoload-dotenv", "--no-compile-autoload-bunfig"]
+    const r = Bun.spawnSync([process.execPath, "build", ...flags, sources[0]!, "--outfile", next], { cwd: BIN_DIR })
+    if (r.exitCode !== 0) throw new Error(`building the fake backend failed: ${r.stderr.toString()}`)
+    renameSync(next, FAKE_BACKEND)
+    writeFileSync(stamp, sum)
+  }
+  fakeBackendBuilt = true
   return FAKE_BACKEND
 }
 

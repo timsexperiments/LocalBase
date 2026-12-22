@@ -3,7 +3,7 @@ SPDX-FileCopyrightText: TimsExperiments
 SPDX-License-Identifier: AGPL-3.0-or-later
 -->
 
-# Use the Effect gateway with the Vercel AI SDK
+# Use LocalBase with the Vercel AI SDK
 
 Run `local-base connect ai-sdk` to print a server-side example using this installation's address and selected chat model. Use a model from `GET /v1/models`. Keep the API key on the server. A default Connect key grants chat and model discovery. Use `local-base keys scopes` to select the minimum permissions needed for additional tasks.
 
@@ -32,19 +32,19 @@ console.log(reply.text)
 
 All paths below are relative to the gateway's `/v1` base URL. The [AI SDK OpenAI provider](https://ai-sdk.dev/providers/ai-sdk-providers/openai) and OpenAI JavaScript client use the same server address.
 
-| Task | Client call | Path | Permission |
-| --- | --- | --- | --- |
-| Model discovery | OpenAI client `models.list()`, `models.retrieve(id)` | `/models`, `/models/{id}` | `models:read` plus permission for the model |
-| Stateless text, tools, JSON | `generateText` or `streamText` with `local(id)` | `/responses` | `inference:chat` |
-| Chat Completions | `local.chat(id)` or the OpenAI-compatible provider | `/chat/completions` | `inference:chat` |
-| Embeddings | `embed` or `embedMany` with `local.embedding(id)` | `/embeddings` | `inference:embeddings` |
-| Decisions | `experimental_decide` with `local.decisionModel(id)` | `/decisions` | `inference:decision` |
-| Jev decisions | JSON with `model`, `state`, keyed `questions` | `/systemone` | `inference:decision` |
-| Images and edits | `generateImage` with `local.image(id)` and a text or image prompt | `/images/generations`, `/images/edits` | `inference:image` |
-| Speech | `generateSpeech` with `local.speech(id)`, `voice: "default"`, `outputFormat: "wav"` | `/audio/speech` | `inference:speech` |
-| Transcription | `transcribe` with `local.transcription(id)` and audio bytes | `/audio/transcriptions` | `inference:transcription` |
-| Audio translation | OpenAI client `audio.translations.create({ model, file })` | `/audio/translations` | `inference:transcription` |
-| Video | `experimental_generateVideo` with the adapter below | `/videos` and job subroutes | `models:read`, `inference:video` |
+| Task                        | Client call                                                                         | Path                                   | Permission                                  |
+| --------------------------- | ----------------------------------------------------------------------------------- | -------------------------------------- | ------------------------------------------- |
+| Model discovery             | OpenAI client `models.list()`, `models.retrieve(id)`                                | `/models`, `/models/{id}`              | `models:read` plus permission for the model |
+| Stateless text, tools, JSON | `generateText` or `streamText` with `local(id)`                                     | `/responses`                           | `inference:chat`                            |
+| Chat Completions            | `local.chat(id)` or the OpenAI-compatible provider                                  | `/chat/completions`                    | `inference:chat`                            |
+| Embeddings                  | `embed` or `embedMany` with `local.embedding(id)`                                   | `/embeddings`                          | `inference:embeddings`                      |
+| Decisions                   | `experimental_decide` with `local.decisionModel(id)`                                | `/decisions`                           | `inference:decision`                        |
+| Jev decisions               | JSON with `model`, `state`, keyed `questions`                                       | `/systemone`                           | `inference:decision`                        |
+| Images and edits            | `generateImage` with `local.image(id)` and a text or image prompt                   | `/images/generations`, `/images/edits` | `inference:image`                           |
+| Speech                      | `generateSpeech` with `local.speech(id)`, `voice: "default"`, `outputFormat: "wav"` | `/audio/speech`                        | `inference:speech`                          |
+| Transcription               | `transcribe` with `local.transcription(id)` and audio bytes                         | `/audio/transcriptions`                | `inference:transcription`                   |
+| Audio translation           | OpenAI client `audio.translations.create({ model, file })`                          | `/audio/translations`                  | `inference:transcription`                   |
+| Video                       | `experimental_generateVideo` with the adapter below                                 | `/videos` and job subroutes            | `models:read`, `inference:video`            |
 
 Send full message history for Responses. Set `store: false` for tool loops so clients send actual items. The gateway supports function tools, text results and the same JSON Schema subset as Chat Completions. Clients execute functions. Stored responses, hosted tools and multimodal Responses input are unsupported. Streaming clients should validate the final structured output. Embeddings accept float arrays and little-endian float32 base64. Use explicit model IDs, supported image sizes and the model's available voices. Speech supports WAV and PCM.
 
@@ -85,4 +85,4 @@ console.log(video.mediaType, video.uint8Array.length)
 
 ## Verify interoperability
 
-From the Effect directory run `bun install --frozen-lockfile` and `bun run test:sdk`. The tests use real clients and isolated gateways with simulated model backends. Video integration tests run on supported hosts. These checks cover wire compatibility, permissions and client parsing. Model quality and accelerator behavior need separate hardware tests.
+From `effect/` run `bun install --frozen-lockfile` and `bun run test:sdk`. The tests use real clients and isolated gateways with simulated model backends. Video integration tests run on supported hosts. These checks cover wire compatibility, permissions and client parsing. Model quality and accelerator behavior need separate hardware tests.

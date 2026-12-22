@@ -20,10 +20,10 @@ import { REPO } from "../fixture.ts"
 import { catalog, tempDir } from "../runtime/llmtest.ts"
 import { type APICall, answer, bodyJSON, get, plainUI, post, signedIn, wrap } from "./harness.ts"
 
-const WEB = join(REPO, "internal/web")
+const WEB = join(REPO, "effect/assets/web")
 
 describe("assets", () => {
-  test("every file under internal/web/static is embedded, byte for byte", () => {
+  test("every file under assets/web/static is embedded, byte for byte", () => {
     const want: Array<string> = []
     const walk = (dir: string, rel: string) => {
       for (const e of fs.readdirSync(dir, { withFileTypes: true })) {

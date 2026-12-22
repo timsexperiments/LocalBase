@@ -7,7 +7,7 @@
  * this: having the machine is the authority behind everything here. The access-management checks are
  * Guard's (guard.ts).
  */
-import { parseRFC3339 } from "../lease/record.ts"
+import { parseRFC3339 } from "../shared/time.ts"
 import type { APIKey } from "../store/keys.ts"
 import { canonical } from "./auth.ts"
 import { AccessError, joinComma } from "./policy.ts"

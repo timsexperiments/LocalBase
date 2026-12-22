@@ -283,7 +283,7 @@ const checkVoices = (dir: string, sql: SqlClient.SqlClient) =>
     }
   })
 
-/** filepath.IsLocal, for a name with no separators in it. */
+/** Whether a name stays inside its directory, for a name with no separators in it. */
 const isLocal = (name: string): boolean =>
   name !== "" && !name.startsWith("/") && posix.normalize(name) !== ".." && !posix.normalize(name).startsWith("../")
 

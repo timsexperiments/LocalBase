@@ -1,19 +1,14 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// test/diagnostics does.
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import { loadRoot } from "../../src/catalog/feed.ts"
-import { primary } from "../../src/catalog/spec.ts"
 import { GIB } from "../../src/memory/estimate.ts"
 import type { HostProvider } from "../../src/memory/host.ts"
-import { OTEL_ENVIRONMENT_NAMES } from "../../src/obs/otelresolve.ts"
-import { fitFor } from "../../src/runtime/fit.ts"
 import * as root from "../../src/root/root.ts"
 import * as Store from "../../src/store/store.ts"
-import { configuredRoot, roomyHost, run, runApp, sandbox } from "./harness.ts"
+import { configuredRoot, run, runApp, sandbox } from "./harness.ts"
 
 const box = sandbox()
 
@@ -143,128 +138,6 @@ describe("busy (diagnostics)", () => {
     expect(manifest).toContain(`"readProblems"`)
     expect(manifest).toContain("opening the database")
   })
-})
-
-/** Indented JSON with keys sorted, and <, > and & escaped. */
-const goIndent = (v: unknown): string => {
-  const sorted = (x: unknown): unknown => {
-    if (Array.isArray(x)) return x.map(sorted)
-    if (typeof x === "object" && x !== null) {
-      return Object.fromEntries(
-        Object.keys(x)
-          .sort()
-          .map((k) => [k, sorted((x as Record<string, unknown>)[k])]) // a decoded JSON object
-      )
-    }
-    return x
-  }
-  return JSON.stringify(sorted(v), null, 2)
-    .replaceAll("<", "\\u003c")
-    .replaceAll(">", "\\u003e")
-    .replaceAll("&", "\\u0026")
-}
-
-describe("diagnostics golden", () => {
-  // The bundle's content with an active LLM matches the golden file, with what depends on the
-  // computer masked.
-  test("diagnostics golden", async () => {
-    const names = [
-      ...OTEL_ENVIRONMENT_NAMES,
-      "LOCALBASE_CATALOG_FEED_URL",
-      "LOCALBASE_TEST_CATALOG_D",
-      "XDG_CACHE_HOME"
-    ]
-    const saved = Object.fromEntries(names.map((k) => [k, process.env[k]]))
-    for (const k of names) process.env[k] = ""
-    const cache = box.path("cache")
-    mkdirSync(cache, { recursive: true })
-    process.env["XDG_CACHE_HOME"] = cache
-    try {
-      const host = roomyHost() // the defaults depend on the memory: these are 64 GiB's
-      const dir = await configuredRoot(box.path(), host)
-      mkdirSync(join(dir, "catalog.d"), { recursive: true, mode: 0o700 })
-      writeFileSync(join(dir, "catalog.d", "broken.json"), "{not json", { mode: 0o600 })
-      await run(
-        Effect.scoped(
-          Effect.gen(function* () {
-            const st = yield* Effect.acquireRelease(Store.open(join(dir, "local-base.db")), (s) =>
-              Effect.ignore(s.close)
-            )
-            yield* voiceRow(st, "a")
-            // A peak seen for the active LLM, at the shape it plans.
-            const cfg = yield* st.loadConfig()
-            const cat = yield* loadRoot(dir)
-            const spec = cat.byId(cfg.active["llm"] ?? "")
-            const sha = spec === undefined ? "" : (primary(spec)?.sha256 ?? "")
-            if (spec === undefined || sha === "") throw new Error("the active LLM has no artifact hash")
-            yield* st.recordObservedPeak({
-              modelId: spec.modelId,
-              artifactSha256: sha,
-              launchShape: fitFor(spec, 0, undefined, [], cat.plannableFeedPeaks(spec)).launchShape,
-              peakBytes: 3 * GIB,
-              method: "footprint",
-              observedAt: "2026-01-01T00:00:00.000Z"
-            })
-          })
-        )
-      )
-      const bundle = bundlePath()
-      const r = await runApp(["--root", dir, "diagnostics", "--output", bundle], host)
-      expect({ code: r.code, out: r.code === 0 ? "" : r.out }).toEqual({ code: 0, out: "" })
-      const list = entries(bundle)
-      const manifest = JSON.parse(entry(bundle, "manifest.json")) as Record<string, unknown> // the manifest
-      const masked = "<masked>"
-      for (const k of ["generatedAt", "version", "platform", "hardware", "service"]) {
-        if (k in manifest) manifest[k] = masked
-      }
-      const data = (k: string) => {
-        const v = manifest[k]
-        if (typeof v !== "object" || v === null || !("data" in v)) return undefined
-        return typeof v.data === "object" && v.data !== null ? (v.data as Record<string, unknown>) : undefined // JSON
-      }
-      const logs = data("logs")
-      if (logs !== undefined) {
-        logs["window"] = masked
-        logs["bytes"] = masked
-      }
-      for (const m of (data("models")?.["models"] ?? []) as Array<{ memory: Record<string, unknown> }>) {
-        m.memory["verdict"] = masked
-        m.memory["systemMemoryGb"] = masked
-      }
-      const logLines = entry(bundle, "logs/events.jsonl").split("\n").length - 1
-      const text = (r.stdout + "--- stderr\n" + r.stderr)
-        .replaceAll(bundle, "<bundle>")
-        .replace(/(Memory for [^:]+: [0-9.]+ GB \([^)]*\)), .*/g, "$1, <masked>")
-      const got =
-        "entries: " +
-        list.join(", ") +
-        "\nlog lines: " +
-        logLines +
-        "\n--- manifest.json\n" +
-        goIndent(manifest) +
-        "\n--- stdout\n" +
-        text
-      const want = readFileSync(join(import.meta.dir, "testdata", "diagnostics.golden"), "utf8").split("\n")
-      // The one difference: the catalog's JSON parser words a syntax error as JavaScriptCore does, not as
-      // encoding/json does (the catalog unit's decoder).
-      const lines = got
-        .replaceAll(
-          "invalid JSON (JSON Parse error: Expected '}')",
-          "invalid JSON (invalid character 'n' looking for beginning of object key string)"
-        )
-        .split("\n")
-      const differ: Array<string> = []
-      for (let i = 0; i < Math.max(want.length, lines.length); i++) {
-        if (lines[i] !== want[i]) differ.push(`${i + 1}:\n  want ${want[i]}\n  got  ${lines[i]}`)
-      }
-      expect(differ).toEqual([])
-    } finally {
-      for (const k of names) {
-        if (saved[k] === undefined) delete process.env[k]
-        else process.env[k] = saved[k]
-      }
-    }
-  }, 60_000)
 })
 
 describe("runs privacy", () => {

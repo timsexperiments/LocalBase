@@ -89,7 +89,7 @@ const main = async () => {
                 st.sql.unsafe("INSERT INTO written VALUES (?)", [value]).raw
               )
         )
-        say("wrote: " + (wrote._tag === "Success" ? "<nil>" : show(wrote.failure)))
+        say("wrote: " + (wrote._tag === "Success" ? "ok" : show(wrote.failure)))
       }
       await run(st.close)
       fs.closeSync(output)
@@ -102,7 +102,7 @@ const main = async () => {
         db.run("PRAGMA busy_timeout = 0")
         db.query("PRAGMA locking_mode=EXCLUSIVE").values()
         db.run("BEGIN EXCLUSIVE")
-        console.log("result: <nil>")
+        console.log("result: ok")
       } catch (e) {
         console.log("result: " + show(e))
       }
@@ -154,7 +154,7 @@ const main = async () => {
       fs.writeFileSync(trying, "")
       try {
         db.run("UPDATE api_keys SET name = 'written during the move'")
-        console.log("wrote: <nil>")
+        console.log("wrote: ok")
       } catch (e) {
         console.log("wrote: " + show(e))
       }

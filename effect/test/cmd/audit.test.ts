@@ -1,7 +1,5 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// TestAServiceCommandOnTheDefaultRootIsRefusedInATest, TestScratchRootsGetNoInstalledNotice,
-// TestReadEnvHasTheRootsAuditLog).
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
 import { readFileSync } from "node:fs"
@@ -16,7 +14,7 @@ const box = sandbox()
 const attr = (record: { attributes: Record<string, unknown> } | undefined, key: string): unknown =>
   record?.attributes[key]
 
-describe("audit rest", () => {
+describe("audit targets and test guards", () => {
   // A target from a file someone else wrote is only logged in the shape of an id.
   test("an odd target is not logged", async () => {
     const r = await run(root.init(box.path()))

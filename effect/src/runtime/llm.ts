@@ -8,7 +8,7 @@
  * State changes are synchronous code, so each is atomic without a lock. Work that outlives a request
  * (switch, watch, probe) runs in fibers that close waits for.
  */
-import { Context, Effect, Result, type Scope } from "effect"
+import { Effect, Result, type Scope } from "effect"
 import type { ChildProcessSpawner } from "effect/process"
 import { existsSync } from "node:fs"
 import { basename, join } from "node:path"
@@ -37,7 +37,7 @@ import {
   UnloadingError
 } from "./errors.ts"
 import { logAdmissionRejected, logRolledBack, STOP_MEMORY, STOP_SHUTDOWN, STOP_SWITCH, STOP_UNLOAD } from "./events.ts"
-import { Fibers } from "./fibers.ts"
+import { type Fibers, scopedRuntime } from "./fibers.ts"
 import { Life } from "./life.ts"
 import { llmCommand } from "./llmCommand.ts"
 import { applyPlacement, verifyPlacement } from "./llmPlacement.ts"
@@ -201,9 +201,6 @@ export class LLM implements IdlePeer {
   private failed = false
   private claimed = false
   private readonly unloads = new UnloadGate(() => this.pump())
-  private readonly switches: Fibers
-  private readonly watches: Fibers
-  private readonly probes: Fibers
   private readonly planner: LlmPlanner
   private readonly chooser = new DefaultChooser({
     fits: (id, margin) => this.fitsNow(id, margin),
@@ -217,13 +214,10 @@ export class LLM implements IdlePeer {
   private constructor(
     readonly d: LLMDeps,
     private cfg: Config,
-    context: Context.Context<Spawner>
+    private readonly fibers: Readonly<Record<"switches" | "watches" | "probes", Fibers>>
   ) {
     if (d.queueCapacity <= 0) d.queueCapacity = DEFAULT_QUEUE_CAPACITY
     if (d.queueTimeoutMs <= 0) d.queueTimeoutMs = DEFAULT_QUEUE_TIMEOUT_MS
-    this.switches = new Fibers(context)
-    this.watches = new Fibers(context)
-    this.probes = new Fibers(context)
     this.planner = new LlmPlanner(d, {
       config: () => this.cfg,
       device: (t) => (d.placement === undefined ? Effect.undefined : d.placement.device(t))
@@ -231,7 +225,7 @@ export class LLM implements IdlePeer {
   }
 
   static make(d: LLMDeps, cfg: Config): Effect.Effect<LLM, never, Spawner> {
-    return Effect.map(Effect.context<Spawner>(), (context) => new LLM(d, cfg, context))
+    return scopedRuntime(["switches", "watches", "probes"], (fibers) => new LLM(d, cfg, fibers))
   }
 
   config(): Config {
@@ -414,7 +408,7 @@ export class LLM implements IdlePeer {
       head.dispatched = Date.now()
       const life = new Life()
       this.cancelSwitch = life
-      this.switches.fork(this.switchTo(life, head.model, head.key))
+      this.fibers.switches.fork(this.switchTo(life, head.model, head.key))
       return
     }
   }
@@ -425,10 +419,11 @@ export class LLM implements IdlePeer {
     { self: this },
     function* (life: Life, modelId: string, key: string) {
       const attempt = this.attemptSwitch(life, modelId, key)
-      const err =
+      const err: RuntimeFailure | undefined = yield* (
         this.d.recovery === undefined
-          ? (yield* attempt)[1]
-          : yield* this.d.recovery.retryAfterRecovery(life, "llm", attempt)
+          ? Effect.map(attempt, ([, e]) => e)
+          : this.d.recovery.retryAfterRecovery(life, "llm", attempt)
+      ).pipe(Effect.catchDefect((defect) => Effect.succeed(failure(errorText(defect)))))
       this.starting = false
       this.cancelSwitch = undefined
       this.failed = err !== undefined && this.cur === undefined && !life.done // an eviction is not a failed start
@@ -562,10 +557,10 @@ export class LLM implements IdlePeer {
         return yield* Effect.fail(life.cause!)
       }
       this.cur = b
-      this.watches.fork(this.watch(b))
+      this.fibers.watches.fork(this.watch(b))
       const llama = b.target === undefined || b.target.backend.adapter === "llama-server/v1"
       if (b.spec !== undefined && this.d.store !== undefined && llama) {
-        this.probes.fork(probe(this.d.store, b, b.spec))
+        this.fibers.probes.fork(probe(this.d.store, b, b.spec))
       }
     }
   )
@@ -710,7 +705,7 @@ export class LLM implements IdlePeer {
     while (this.queue.length > 0) this.fail(this.queue[0]!, reason)
     this.cancelSwitch?.cancel(reason)
     if (b !== undefined) yield* this.stopBackend(b, STOP_MEMORY)
-    yield* this.probes.await
+    yield* this.fibers.probes.await
   })
 
   /**
@@ -730,10 +725,10 @@ export class LLM implements IdlePeer {
     this.cancelSwitch?.cancel(unavailable())
     // A switch in flight finishes (and sees closed) before the backend stops, and probes finish
     // before the store they write to is closed.
-    yield* this.switches.await
+    yield* this.fibers.switches.await
     if (this.cur !== undefined) yield* this.stopBackend(this.cur, STOP_SHUTDOWN)
-    yield* this.watches.await
-    yield* this.probes.await
+    yield* this.fibers.watches.await
+    yield* this.fibers.probes.await
   })
 
   // ---- unload ------------------------------------------------------------------------------
@@ -756,14 +751,15 @@ export class LLM implements IdlePeer {
           if (w.model === modelId && !w.dispatching) this.fail(w, new UnloadingError())
         }
       },
-      stop: (b) => {
-        this.claimed = true
-        const freed = b.res.bytes()
-        return this.stopBackend(b, STOP_UNLOAD).pipe(
-          Effect.as(freed),
-          Effect.ensuring(Effect.sync(() => (this.claimed = false)))
+      stop: (b) =>
+        Effect.acquireUseRelease(
+          Effect.sync(() => {
+            this.claimed = true
+            return b.res.bytes()
+          }),
+          (freed) => Effect.as(this.stopBackend(b, STOP_UNLOAD), freed),
+          () => Effect.sync(() => (this.claimed = false))
         )
-      }
     })
   })
 

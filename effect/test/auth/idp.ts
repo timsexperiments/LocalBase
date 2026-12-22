@@ -102,8 +102,7 @@ export class FakeIdP {
       name: "IdP",
       issuer: this.url,
       clientId: "cid",
-      clientAuthentication: { kind: "client-secret-basic", clientSecret: "shh" },
-      clientSecret: ""
+      clientAuthentication: { kind: "client-secret-basic", clientSecret: "shh" }
     }
   }
 }

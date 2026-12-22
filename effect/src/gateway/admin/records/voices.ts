@@ -36,7 +36,7 @@ import { utf8Text } from "../../httpx/encode.ts"
 import { readBounded } from "../../httpx/json.ts"
 import { validJSON } from "../../httpx/management.ts"
 import { readMultipart } from "../../httpx/multipart.ts"
-import { error, fail, jsonMap } from "../respond.ts"
+import { error, fail } from "../respond.ts"
 import type { Options, Request, Response } from "./options.ts"
 import { errorText } from "../../../shared/errors.ts"
 
@@ -272,19 +272,19 @@ export const voicesAPI = (o: Options): Effect.Effect<Response, never, Request> =
         if (!canRead) return yield* forbidden
         const list = yield* Effect.result(store.list())
         if (list._tag === "Failure") return yield* failed(list.failure)
-        return jsonMap(
+        return ApiError.json(
           200,
           {
-            object: "list",
-            data: list.success.map(shown),
             canManage,
+            consentStatement: CONSENT_STATEMENT,
+            data: list.success.map(shown),
             limits: {
               maxSeconds: MAX_SECONDS,
               maxUploadBytes: MAX_UPLOAD_BYTES,
               maxVoices: LIMIT,
               minSeconds: MIN_SECONDS
             },
-            consentStatement: CONSENT_STATEMENT
+            object: "list"
           },
           NO_STORE
         )
@@ -345,7 +345,7 @@ export const voicesAPI = (o: Options): Effect.Effect<Response, never, Request> =
         const v = yield* Effect.result(store.remove(id))
         if (v._tag === "Failure") return yield* failed(v.failure)
         yield* logVoice("deleted", v.success)
-        return jsonMap(200, { id: v.success.id, object: "localbase.voice", deleted: true }, NO_STORE)
+        return ApiError.json(200, { deleted: true, id: v.success.id, object: "localbase.voice" }, NO_STORE)
       }
     }
     // Checked here, not by the route table's gate: the method allowed depends on the path below the route.

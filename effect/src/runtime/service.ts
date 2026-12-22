@@ -8,7 +8,7 @@
  * State changes are synchronous code, so each is atomic without a lock. Work that outlives a request
  * runs in fibers that close waits for.
  */
-import { Context, Effect, Result } from "effect"
+import { Effect, Result } from "effect"
 import type { ChildProcessSpawner } from "effect/process"
 import type { Catalog } from "../catalog/catalog.ts"
 import { installation } from "../catalog/download.ts"
@@ -47,7 +47,7 @@ import {
   STOP_SWITCH,
   STOP_UNLOAD
 } from "./events.ts"
-import { Fibers } from "./fibers.ts"
+import { type Fibers, scopedRuntime } from "./fibers.ts"
 import { Life } from "./life.ts"
 import { configuredIds, type Snapshot } from "./llm.ts"
 import { backendHost, mediaShape } from "./plan.ts"
@@ -194,24 +194,17 @@ export class Service implements IdlePeer {
   private stopping = false
   /** Ended by close, with any rolled-back model reloading in the background. */
   private readonly life = new Life()
-  private readonly switches: Fibers
-  private readonly watches: Fibers
-  private readonly reloads: Fibers
-
   private constructor(
     readonly d: ServiceDeps,
-    context: Context.Context<Spawner>
+    private readonly fibers: Readonly<Record<"switches" | "watches" | "reloads", Fibers>>
   ) {
     if (d.queueCapacity <= 0) d.queueCapacity = DEFAULT_QUEUE_CAPACITY
     if (d.queueTimeoutMs <= 0) d.queueTimeoutMs = DEFAULT_QUEUE_TIMEOUT_MS
     if (d.startupMs <= 0) d.startupMs = DEFAULT_STARTUP_MS
-    this.switches = new Fibers(context)
-    this.watches = new Fibers(context)
-    this.reloads = new Fibers(context)
   }
 
   static make(d: ServiceDeps): Effect.Effect<Service, never, Spawner> {
-    return Effect.map(Effect.context<Spawner>(), (context) => new Service(d, context))
+    return scopedRuntime(["switches", "watches", "reloads"], (fibers) => new Service(d, fibers))
   }
 
   config(): Config {
@@ -301,7 +294,7 @@ export class Service implements IdlePeer {
       this.switching = true
       const life = new Life()
       this.cancelSwitch = life
-      this.switches.fork(this.switchTo(life, head.model, head.key))
+      this.fibers.switches.fork(this.switchTo(life, head.model, head.key))
       return
     }
   }
@@ -312,10 +305,11 @@ export class Service implements IdlePeer {
     { self: this },
     function* (life: Life, modelId: string, key: string) {
       const attempt = this.attemptSwitch(life, modelId, key)
-      const err =
+      const err: RuntimeFailure | undefined = yield* (
         this.d.recovery === undefined
-          ? (yield* attempt)[1]
-          : yield* this.d.recovery.retryAfterRecovery(life, this.d.modality, attempt)
+          ? Effect.map(attempt, ([, e]) => e)
+          : this.d.recovery.retryAfterRecovery(life, this.d.modality, attempt)
+      ).pipe(Effect.catchDefect((defect) => Effect.succeed(failure(errorText(defect)))))
       this.busy = false
       this.switching = false
       this.cancelSwitch = undefined
@@ -401,7 +395,7 @@ export class Service implements IdlePeer {
         return yield* Effect.fail(life.cause!)
       }
       this.cur = b
-      this.watches.fork(this.watch(b))
+      this.fibers.watches.fork(this.watch(b))
     }
   )
 
@@ -466,7 +460,7 @@ export class Service implements IdlePeer {
       }
       yield* d.activate(d.kind, previous)
       yield* logRolledBack(d.modality, previous, requested, true, err)
-      if (!this.closed) this.reloads.fork(this.reloadRestored(this.life, previous))
+      if (!this.closed) this.fibers.reloads.fork(this.reloadRestored(this.life, previous))
       return true
     }
   )
@@ -486,7 +480,7 @@ export class Service implements IdlePeer {
           !this.closed &&
           this.queue.length === 0 &&
           d.config().active[d.kind] === modelId
-        if (idle) (yield* life.bound(this.acquire(modelId))).release()
+        if (idle) yield* life.bound(Effect.map(this.acquire(modelId), (lease) => lease.release()))
       })
       yield* reload.pipe(
         // A failure after close ended the reload is nothing to report.
@@ -762,10 +756,10 @@ export class Service implements IdlePeer {
     for (const w of this.queue.splice(0)) answer(w, unavailable())
     this.cancelSwitch?.cancel(unavailable())
     this.life.cancel(unavailable())
-    yield* this.reloads.await
-    yield* this.switches.await
+    yield* this.fibers.reloads.await
+    yield* this.fibers.switches.await
     if (this.cur !== undefined) yield* this.stopBackend(this.cur, STOP_SHUTDOWN)
-    yield* this.watches.await
+    yield* this.fibers.watches.await
   })
 
   // ---- unload ------------------------------------------------------------------------------
@@ -782,14 +776,15 @@ export class Service implements IdlePeer {
       refuseQueued: () => {
         for (const w of [...this.queue]) if (w.model === modelId && !w.done) this.fail(w, new UnloadingError())
       },
-      stop: (b) => {
-        this.claimed = true
-        const freed = b.res.bytes()
-        return this.stopBackend(b, STOP_UNLOAD).pipe(
-          Effect.as(freed),
-          Effect.ensuring(Effect.sync(() => (this.claimed = false)))
+      stop: (b) =>
+        Effect.acquireUseRelease(
+          Effect.sync(() => {
+            this.claimed = true
+            return b.res.bytes()
+          }),
+          (freed) => Effect.as(this.stopBackend(b, STOP_UNLOAD), freed),
+          () => Effect.sync(() => (this.claimed = false))
         )
-      }
     })
   })
 

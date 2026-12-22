@@ -30,7 +30,7 @@ const chatCandidatesRoot = async () => {
   const r = await run(init(join(tempDir(), "root")))
   const st = await run(openStore(r.db))
   cleanup(() => run(Effect.ignore(st.close)))
-  const base = fs.readFileSync(join(REPO, "internal/catalog/data/llm/qwen3.5-4b-q4_k_m.json"), "utf8")
+  const base = fs.readFileSync(join(REPO, "effect/assets/catalog/llm/qwen3.5-4b-q4_k_m.json"), "utf8")
   for (const [id, size] of [
     ["tiny-chat", 4],
     ["zero-chat", 0]

@@ -5,19 +5,19 @@ import { describe, expect, test } from "bun:test"
 import { Effect, Result } from "effect"
 import * as fs from "node:fs"
 import { join } from "node:path"
-import { BUILT_IN_FILES, FORMER_FILES, builtInEntries, formerEntriesRaw } from "../../src/catalog/builtin.ts"
+import { BUILT_IN_FILES, builtInEntries } from "../../src/catalog/builtin.ts"
 import { load } from "../../src/catalog/catalog.ts"
 import { downloadUrl, installation, requiredBytes } from "../../src/catalog/download.ts"
 import * as S from "../../src/catalog/spec.ts"
 import { REPO } from "../fixture.ts"
 import { layers, tempDir } from "./helpers.ts"
 
-const DATA = join(REPO, "internal/catalog/data")
+const DATA = join(REPO, "effect/assets/catalog")
 
 describe("built-in catalog", () => {
   test("the embedded entries are the data files, in order", () => {
-    const files = [...BUILT_IN_FILES, ...FORMER_FILES.map((f) => `former/${f}`)]
-    const embedded = [...builtInEntries(), ...formerEntriesRaw()]
+    const files = BUILT_IN_FILES
+    const embedded = builtInEntries()
     expect(embedded.length).toBe(files.length)
     files.forEach((rel, i) => {
       expect(JSON.stringify(embedded[i])).toBe(JSON.stringify(JSON.parse(fs.readFileSync(join(DATA, rel), "utf8"))))
@@ -179,7 +179,7 @@ describe("decoding", () => {
   })
 
   test("every shipped data file round-trips through specJson", () => {
-    for (const raw of [...builtInEntries(), ...formerEntriesRaw()]) {
+    for (const raw of builtInEntries()) {
       const r = S.decodeStrict(raw)
       if (!Result.isSuccess(r)) throw new Error(r.failure.message)
       const again = S.decodeStrict(S.specJson(r.success))

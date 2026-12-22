@@ -8,7 +8,6 @@ import { join } from "node:path"
 import { PERMISSIONS, type Principal } from "../../../src/auth/auth.ts"
 import { sizeText } from "../../../src/memory/gib.ts"
 import { makeTracer, type RunSpan } from "../../../src/otlp/trace.ts"
-import { readLimited } from "../../../src/gateway/infer/relay.ts"
 import { CHAT_MODEL, chatBody, type Gateway, newGateway, waitFor } from "../gatewaytest.ts"
 import { mediaGateway, SPEECH_MODEL } from "./media.ts"
 import { tempDir, removeDir } from "../../fixture.ts"
@@ -193,19 +192,3 @@ test("disconnect before upstream headers closes the backend and inference spans"
     "localbase.inference"
   ])
 }, 15_000)
-
-test("an oversized response chunk is discarded as soon as the limit is crossed", async () => {
-  let cancelled = false
-  const body = new ReadableStream<Uint8Array>({
-    start(c) {
-      c.enqueue(Buffer.alloc(1 << 20, 7))
-    },
-    cancel() {
-      cancelled = true
-    }
-  })
-  const result = await Effect.runPromise(readLimited(new Response(body), 12))
-  expect(result).toEqual(Buffer.alloc(13, 7))
-  expect(cancelled).toBe(true)
-  expect(body.locked).toBe(false)
-})

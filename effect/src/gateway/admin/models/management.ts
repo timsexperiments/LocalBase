@@ -13,11 +13,15 @@ import { utf8Text } from "../../httpx/encode.ts"
 import { readBounded } from "../../httpx/json.ts"
 import { validJSON } from "../../httpx/management.ts"
 import { utf16Length } from "../../httpx/timing.ts"
-import { MgmtError, storageJson } from "./files.ts"
-import { type Handler, type Operation, operationJson } from "./handler.ts"
+import { storageJson } from "../../../library/files.ts"
+import { operationJson } from "../../../library/management.ts"
+import { Refused } from "../../../shared/refusal.ts"
+import type { Handler } from "./handler.ts"
 import { Reply } from "./json.ts"
 
-const ACTIONS = ["install", "uninstall", "enable", "disable", "activate", "cancel"]
+const ACTIONS = ["install", "uninstall", "enable", "disable", "activate", "cancel"] as const
+type Action = (typeof ACTIONS)[number]
+const isAction = (v: string): v is Action => (ACTIONS as ReadonlyArray<string>).includes(v)
 
 /** The body's declared length, or -1. */
 export const contentLength = (r: HttpServerRequest.HttpServerRequest): number => {
@@ -45,7 +49,7 @@ export const modelManagementAPI = (
     reply.set("Cache-Control", "no-store")
     if (r.method === "GET") {
       if (!can(p, "models:read")) return reply.error(yield* ApiError.forbiddenHere)
-      const { storage, entries } = h.readManagement()
+      const { storage, entries } = h.management.readManagement()
       return reply.json(200, { storage: storageJson(storage), models: entries, canManage: can(p, "models:manage") })
     }
     if (r.method !== "POST") {
@@ -72,24 +76,20 @@ export const modelManagementAPI = (
     const fields = raw as Record<string, unknown> // a decoded JSON object
     const modelId = typeof fields["modelId"] === "string" ? fields["modelId"] : ""
     const action = typeof fields["action"] === "string" ? fields["action"] : ""
-    const valid =
-      Object.keys(fields).length === 2 &&
-      [...modelId].length >= 1 &&
-      utf16Length(modelId) <= 200 &&
-      ACTIONS.includes(action)
-    if (!valid) return invalid()
+    const valid = Object.keys(fields).length === 2 && [...modelId].length >= 1 && utf16Length(modelId) <= 200
+    if (!valid || !isAction(action)) return invalid()
     if (action !== "cancel" && !can(p, "models:manage")) return reply.error(yield* ApiError.forbiddenHere)
-    const result = yield* Effect.result(action === "cancel" ? h.stopInstall(modelId) : h.runManagement(modelId, action))
+    const result = yield* Effect.result(h.management[action](modelId, yield* h.actor))
     if (result._tag === "Failure") {
       const e = result.failure
-      if (!(e instanceof MgmtError)) {
+      if (!(e instanceof Refused)) {
         yield* Effect.logError("Model management failed.").pipe(
           Effect.annotateLogs({ event: "models.management-failed", error: e.message })
         )
         return reply.error(ApiError.serviceUnavailable("Model management"))
       }
-      return reply.fail(e.code === "invalid_request" ? 400 : 409, "invalid_request_error", e.code, e.message)
+      return reply.refused(e)
     }
-    const op: Operation = result.success
+    const op = result.success
     return reply.json(op.state === "running" ? 202 : 200, operationJson(op))
   })

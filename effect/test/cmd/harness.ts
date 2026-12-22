@@ -9,7 +9,7 @@
 import { BunServices } from "@effect/platform-bun"
 import { afterAll, beforeAll } from "bun:test"
 import { ConfigProvider, Effect } from "effect"
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { createServer, type Server } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -147,6 +147,31 @@ export const auditLog = (rootDir: string): Array<AuditRecord> => {
       const record = JSON.parse(line) as AuditRecord
       return { ...record, attributes: record.attributes ?? {} }
     })
+}
+
+/** A server on a free loopback port. */
+export const serve = (handler: (req: Request) => Response | Promise<Response>) => {
+  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: handler })
+  return { port: server.port ?? 0, url: `http://127.0.0.1:${server.port}`, stop: () => void server.stop(true) }
+}
+
+/** Records a gateway, alive (this process), as the root's owner. */
+export const writeOwner = (rootDir: string, port: number, over: Record<string, unknown> = {}) => {
+  const lock = join(rootDir, "runtime", "gateway.lock")
+  mkdirSync(lock, { recursive: true, mode: 0o700 })
+  const owner = {
+    version: 2,
+    instanceId: "id",
+    root: rootDir,
+    rootHash: "hash",
+    pid: process.pid,
+    startedAt: "2026-01-01T00:00:00Z",
+    host: "127.0.0.1",
+    port,
+    instanceToken: "the-token",
+    ...over
+  }
+  writeFileSync(join(lock, "owner.json"), JSON.stringify(owner), { mode: 0o600 })
 }
 
 /** Commands run on one root. */

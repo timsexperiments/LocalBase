@@ -8,21 +8,27 @@ import { Effect, Result } from "effect"
 import { WARN_INSECURE_HTTP } from "../acquire/plan.ts"
 import type { Plan } from "../acquire/plan.ts"
 import { loadProfiles } from "../acquire/profiles.ts"
-import { checkSpace } from "../acquire/limits.ts"
-import { type Request as AcquireRequest, resolve as acquireResolve } from "../acquire/resolve.ts"
-import { backendChangedEvent } from "../audit/audit.ts"
 import type { Registry } from "../backends/definition.ts"
 import { INCOMPATIBLE, LIKELY, SUPPORTED, UNKNOWN, messages } from "../backends/detect.ts"
 import { INSTALLABLE, INSTALLED, MISSING, type Host, installLabel } from "../backends/host.ts"
 import type { Recommendation, Selection } from "../backends/routing.ts"
-import { withOperation } from "../lease/lease.ts"
+import {
+  cancelImport,
+  chooseBackend,
+  type ImportRequest,
+  resetBackendChoice,
+  resolveImport,
+  startImport
+} from "../library/imports.ts"
 import type { Job } from "../library/jobs.ts"
-import { type Entry, NotFoundError } from "../library/library.ts"
+import { type Entry, type Library, NotFoundError } from "../library/library.ts"
 import type { Inspection } from "../models/inspect.ts"
 import { type Fact, type Model, TASKS, known } from "../models/model.ts"
 import { boundedText } from "../obs/event.ts"
 import { newId } from "../root/root.ts"
 import * as Auth from "../auth/auth.ts"
+import type { Actor } from "../shared/changeLog.ts"
+import { Refused, type Unavailable } from "../shared/refusal.ts"
 import { type Data, type UI } from "./core.ts"
 import { type Req, type Res, notFound, redirect } from "./http.ts"
 import { type DetailsParts, detailsParts } from "./models.ts"
@@ -151,17 +157,24 @@ export const backendPanel = Effect.fn("web.backendPanel")(function* (u: UI, r: R
   }
   let res: Result.Result<Selection, unknown>
   let msg = ""
-  if (r.method === "POST" && r.formValue("reset") !== "") {
-    res = yield* Effect.result(withOperation(u.rootDir, "update runtime configuration", l.resetBackend(id)))
-    msg = "Reset to automatic selection."
-    if (Result.isSuccess(res)) yield* auditBackendChoice(u, r, "reset", id, "")
-  } else if (r.method === "POST") {
-    const b = r.formValue("backend")
-    if (b === "") res = Result.fail(new Error("choose a backend"))
-    else {
-      res = yield* Effect.result(withOperation(u.rootDir, "update runtime configuration", l.setBackend(id, b, "")))
+  if (r.method === "POST") {
+    const action = r.formValue("reset") !== "" ? "reset" : "set"
+    const backend = r.formValue("backend")
+    const actor = yield* actorOf(u, r)
+    if (action === "reset") {
+      res = yield* Effect.result(resetBackendChoice(l, id, actor))
+      msg = "Reset to automatic selection."
+    } else if (backend === "") {
+      res = Result.fail(new Error("choose a backend"))
+    } else {
+      res = yield* Effect.result(chooseBackend(l, id, backend, "", actor))
       msg = "Saved for this device. Detection will not change it."
-      if (Result.isSuccess(res)) yield* auditBackendChoice(u, r, "set", id, b)
+    }
+    if (Result.isFailure(res)) {
+      const missing = res.failure instanceof NotFoundError
+      const change = { action, targetKind: "model", targetId: missing ? "" : id }
+      const reason = missing ? "model_not_found" : "validation_failed"
+      yield* l.changes.refused("model-backend", actor, change, missing ? 404 : 400, reason)
     }
   } else {
     res = yield* Effect.result(Effect.flatMap(l.get(id), (e) => l.selection(e)))
@@ -226,32 +239,28 @@ export const importPage = Effect.fn("web.importPage")(function* (u: UI, r: Req, 
   yield* u.render(r, w, "import", { Tasks: TASKS, Profiles: yield* profileNames(u), Form: EMPTY_FORM })
 })
 
-export const resolvePlan = Effect.fn("web.resolvePlan")(function* (u: UI, f: ImportForm) {
-  const st = u.d.store
-  const allowPrivate = st === undefined ? false : yield* Effect.orElseSucceed(st.privateImportsAllowed(), () => false)
-  const allowLocal = st === undefined ? false : yield* Effect.orElseSucceed(st.localPathImportsAllowed(), () => false)
-  let hfToken = ""
-  if (st !== undefined) {
-    const cfg = yield* Effect.result(st.loadConfig())
-    if (Result.isSuccess(cfg)) hfToken = cfg.success.hfToken
-  }
-  if (hfToken === "") hfToken = process.env.HF_TOKEN ?? ""
-  const req: AcquireRequest = {
-    source: f.Source,
-    revision: "",
-    sha256: f.SHA256,
-    authProfile: f.AuthProfile,
-    allowHttp: f.AllowHTTP,
-    id: f.ID,
-    task: f.Task,
-    allowPrivate,
-    allowLocal,
-    confirmed: f.Confirm,
-    hfToken,
-    ...(f.File !== "" ? { files: [f.File] } : {})
-  }
-  return yield* Effect.result(acquireResolve(u.rootDir, req))
+const CANT_IMPORT = "This LocalBase can’t import models."
+
+/** The form's source as an import is asked for. */
+const importRequest = (f: ImportForm): ImportRequest => ({
+  source: f.Source,
+  revision: "",
+  sha256: f.SHA256,
+  authProfile: f.AuthProfile,
+  allowHttp: f.AllowHTTP,
+  id: f.ID,
+  task: f.Task,
+  confirmed: f.Confirm,
+  ...(f.File !== "" ? { files: [f.File] } : {})
 })
+
+/** An operation's failure in the words of the page. */
+const inPageWords = (e: Refused | Unavailable): string => {
+  if (!(e instanceof Refused)) return `${e.service} is unavailable.`
+  if (e.code === "import_choose_file") return "Choose one of the repository's files."
+  if (e.code === "custom_source_unconfirmed") return "Confirm that you trust this custom source to download it."
+  return boundedText(e.message, 512)
+}
 
 /** A plan as import.html reads it. */
 const planView = (p: Plan) => ({
@@ -276,22 +285,24 @@ export const importResolve = Effect.fn("web.importResolve")(function* (u: UI, r:
     data.Error = "Enter a Hugging Face repository, a URL or a file path."
     return yield* u.render(r, w, "import", data, "import-plan")
   }
-  const res = yield* resolvePlan(u, f)
+  const l = u.d.library
+  if (l === undefined) {
+    data.Error = CANT_IMPORT
+    return yield* u.render(r, w, "import", data, "import-plan")
+  }
+  const res = yield* Effect.result(resolveImport(l, importRequest(f), ""))
   if (Result.isFailure(res)) {
-    data.Error = boundedText(errorText(res.failure), 512)
+    data.Error = inPageWords(res.failure)
     return yield* u.render(r, w, "import", data, "import-plan")
   }
   const plan = res.success
-  const l = u.d.library
   data.Plan = planView(plan)
   data.Token = remember(u, f)
   data.Form = EMPTY_FORM // never echo the source or checksum back
   data.Insecure = plan.warnings.some((x) => x.code === WARN_INSECURE_HTTP)
-  if (l !== undefined) {
-    const rec = l.preview(plan)
-    data.Options = options(l.registry, l.host(), rec, "")
-    data.Recommended = rec.backendId === "" ? "" : (l.registry.get(rec.backendId)?.name ?? rec.backendId)
-  }
+  const rec = l.preview(plan)
+  data.Options = options(l.registry, l.host(), rec, "")
+  data.Recommended = rec.backendId === "" ? "" : (l.registry.get(rec.backendId)?.name ?? rec.backendId)
   yield* u.render(r, w, "import", data, "import-plan")
 })
 
@@ -311,40 +322,42 @@ export const importStart = Effect.fn("web.importStart")(function* (u: UI, r: Req
     data.Error = msg
     return u.render(r, w, "import", data, "import-plan")
   }
-  const res = yield* resolvePlan(u, f)
-  if (Result.isFailure(res)) return yield* fail(boundedText(errorText(res.failure), 512))
-  const plan = res.success
-  if (plan.choices.length > 0) return yield* fail("Choose one of the repository's files.")
-  if (plan.custom && !f.Confirm) return yield* fail("Confirm that you trust this custom source to download it.")
-  if (plan.task === "") return yield* fail("Choose what the model does.")
   const l = u.d.library
-  if (l === undefined) return yield* fail("This LocalBase can’t import models.")
-  if (Result.isSuccess(yield* Effect.result(l.get(plan.id)))) {
-    return yield* fail("A model with id " + plan.id + " already exists. Check the source again with another model id.")
+  if (l === undefined) return yield* fail(CANT_IMPORT)
+  const actor = yield* actorOf(u, r)
+  const started = yield* Effect.result(startImport(l, importRequest(f), f.Backend, actor))
+  if (Result.isFailure(started)) {
+    yield* importRefused(l, actor, "start", "", started.failure)
+    return yield* fail(inPageWords(started.failure))
   }
-  if (f.Backend !== "" && f.Backend !== "auto" && l.registry.get(f.Backend) === undefined) {
-    return yield* fail("That backend is not registered.")
-  }
-  const space = yield* Effect.result(checkSpace(u.rootDir, plan))
-  if (Result.isFailure(space)) return yield* fail(boundedText(errorText(space.failure), 512))
-  const started = yield* Effect.result(l.startImport(plan, f.Backend))
-  if (Result.isFailure(started)) return yield* fail(errorText(started.failure))
-  if (f.Backend !== "" && f.Backend !== "auto") yield* auditBackendChoice(u, r, "import", plan.id, f.Backend)
   forget(u, token)
-  yield* u.render(r, w, "import", { Job: jobView(l.job(started.success)) }, "import-job")
+  yield* u.render(r, w, "import", { Job: jobView(l.job(started.success.job)) }, "import-job")
 })
+
+const importRefused = (l: Library, actor: Actor, action: string, job: string, e: Refused | Unavailable) => {
+  const [status, reason] = e instanceof Refused ? [e.status, e.code] : [503, "service_unavailable"]
+  return l.changes.refused("imports", actor, { action, targetKind: "import-job", targetId: job }, status, reason)
+}
 
 export const importJob = (u: UI, r: Req, w: Res) => renderImportJob(u, r, w, r.pathValue("job"))
 
 /** importCancel stops an import and shows its job again; the page keeps polling until it has stopped. */
-export const importCancel = (u: UI, r: Req, w: Res) => {
+export const importCancel = Effect.fn("web.importCancel")(function* (u: UI, r: Req, w: Res) {
   const id = r.postFormValue("job")
-  if (u.d.library === undefined || !u.d.library.cancelImport(id)) {
+  const l = u.d.library
+  if (l === undefined) {
     notFound(w)
-    return Effect.void
+    return
   }
-  return renderImportJob(u, r, w, id)
-}
+  const actor = yield* actorOf(u, r)
+  const cancelled = yield* Effect.result(cancelImport(l, id, actor))
+  if (Result.isFailure(cancelled)) {
+    yield* importRefused(l, actor, "cancel", "", cancelled.failure)
+    notFound(w)
+    return
+  }
+  yield* renderImportJob(u, r, w, id)
+})
 
 /** A model as the job card and the imported model's page read it. */
 const modelView = (m: Model) => ({
@@ -430,24 +443,19 @@ const renderImportJob = Effect.fn("web.renderImportJob")(function* (u: UI, r: Re
 // ---- backends
 
 /**
- * Records who chose what runs a model, ids only. The actor is whoever
- * the gateway's own browser resolver names (`d.principal`), not the guard's principal: under
- * --no-auth that is a signed-in session if there is one, else "environment" with no id, never the
- * synthetic no-auth principal.
+ * Who the change log names for a page's change: whoever the gateway's browser resolver names
+ * (`d.principal`), not the guard's principal. Under --no-auth that is a signed-in session if there is
+ * one, else "environment" with no id, never the synthetic no-auth principal.
  */
-const auditBackendChoice = (u: UI, r: Req, action: string, model: string, backend: string): Effect.Effect<void> =>
+const actorOf = (u: UI, r: Req): Effect.Effect<Actor> =>
   Effect.gen(function* () {
-    const log = u.d.log
-    if (log === undefined) return
-    let actor = { kind: "environment", id: "" }
     const resolve = u.d.principal
     if (resolve !== undefined) {
       // Outside --no-auth the guard has just resolved it; reuse that answer.
       const p = u.d.noAuth === true ? yield* resolve(r.auth) : r.principal
-      if (p !== undefined && (u.d.noAuth === true || Auth.authenticated(p))) actor = { kind: p.kind, id: p.id }
+      if (p !== undefined && (u.d.noAuth === true || Auth.authenticated(p))) return { kind: p.kind, id: p.id }
     }
-    const e = backendChangedEvent(actor, action, model, backend)
-    log("info", e.message, Object.fromEntries(e.attrs))
+    return { kind: "environment", id: "" }
   })
 
 export const backendsPage = Effect.fn("web.backendsPage")(function* (u: UI, r: Req, w: Res) {

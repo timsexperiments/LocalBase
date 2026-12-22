@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** Judging a backup's database before anything runs against it, and leaving the staged one as one file. */
-import { Effect } from "effect"
+import { Data, Effect } from "effect"
 import type { SqlClient } from "effect/sql"
 import { compareBytes } from "../shared/order.ts"
 import * as Store from "../store/store.ts"
@@ -98,23 +98,17 @@ const checkDatabaseSize = (sql: SqlClient.SqlClient) =>
 /** SQLite's own words for a journal mode, the only ones a refusal shows. */
 export const JOURNAL_MODES: ReadonlyArray<string> = ["delete", "truncate", "persist", "memory", "wal", "off"]
 
-/** A journal mode that didn't change. Its mode is always one of JOURNAL_MODES. */
-export class ModeStayedError extends Error {
-  override readonly name = "ModeStayedError"
-  constructor(readonly mode: string) {
-    super("its journal mode stayed " + mode)
+/** A journal mode that didn't change: the one it stayed in, or "" when SQLite answered with no mode of its own. */
+export class ModeStayedError extends Data.TaggedError("ModeStayedError")<{ readonly mode: string }> {
+  override get message(): string {
+    return this.mode === "" ? "its journal mode didn't change" : "its journal mode stayed " + this.mode
   }
 }
 
-/**
- * modeAfterSettling says what SQLite's answer means. An answer that isn't one of its own words, which
- * SQLite doesn't give, is said without it.
- */
-export const modeAfterSettling = (mode: string): Error | undefined => {
-  const m = mode.toLowerCase()
-  if (m === "delete") return undefined
-  if (JOURNAL_MODES.includes(m)) return new ModeStayedError(m)
-  return new Error("its journal mode didn't change")
+export const modeAfterSettling = (answer: string): ModeStayedError | undefined => {
+  const mode = answer.toLowerCase()
+  if (mode === "delete") return undefined
+  return new ModeStayedError({ mode: JOURNAL_MODES.includes(mode) ? mode : "" })
 }
 
 /**

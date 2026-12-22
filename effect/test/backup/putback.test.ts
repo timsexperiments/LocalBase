@@ -8,10 +8,11 @@ import * as backup from "../../src/backup/backup.ts"
 import { stage } from "../../src/backup/backup.ts"
 import { refuse } from "../../src/backup/errors.ts"
 import type { Options } from "../../src/backup/options.ts"
-import { KIND_DOWNLOAD, KIND_GITHUB, KIND_OIDC, option, putBack, shellArg } from "../../src/backup/putback.ts"
+import { KIND_DOWNLOAD, KIND_OIDC, option, putBack } from "../../src/backup/putback.ts"
 import { removedSecret } from "../../src/backup/secrets.ts"
 import { fullSync } from "../../src/safefile/safefile.ts"
 import {
+  backedUpRoot,
   cleanUpAfterAll,
   create,
   fail,
@@ -37,8 +38,7 @@ const stageFile = async (file: string) => {
 describe("what goes back", () => {
   // A file's own list of its secrets is what it says, not what it holds. The report reads what it holds.
   test("the report says what secrets the file holds", async () => {
-    const { r } = await newRoot(tempDir())
-    const full = await create(r, false)
+    const { res: full } = await backedUpRoot()
     expect(full.manifest.secretNames.length).toBeGreaterThan(0)
     const entries = await read(full.output)
     setManifest(entries, { ...manifestOf(entries), secretNames: [] })
@@ -90,8 +90,8 @@ describe("what goes back", () => {
       clientId: "abc.apps.example.com"
     })
     for (const [name, r] of Object.entries({
-      "a space in an id": removedSecret({ kind: KIND_GITHUB, id: "git hub" }),
-      "a line break in an id": removedSecret({ kind: KIND_GITHUB, id: "a\nb" }),
+      "a space in an id": { ...good, id: "a b" },
+      "a line break in an id": { ...good, id: "a\nb" },
       "an escape in a name": { ...good, label: "x\x1b[2Jy" },
       "an issuer over http": { ...good, issuer: "http://localhost:8080" },
       "an issuer with credentials": { ...good, issuer: "https://a:b@accounts.google.com" },
@@ -125,20 +125,6 @@ describe("what goes back", () => {
     const p = putBack(good)
     expect(p.command).not.toBe("")
     expect(p.name).toBe("OIDC client secret (google)")
-  })
-
-  // What can be quoted for a shell is, and a value the command takes as it is stays readable.
-  test("a value is quoted for a shell only when it needs it", () => {
-    for (const [input, want] of Object.entries({
-      google: "google",
-      "https://accounts.google.com": "https://accounts.google.com",
-      "Acme SSO": "'Acme SSO'",
-      "it's": `'it'\\''s'`,
-      "$(rm -rf ~)": "'$(rm -rf ~)'",
-      "": "''"
-    })) {
-      expect([input, shellArg(input)]).toEqual([input, want])
-    }
   })
 
   test("a name from a file is bounded", () => {

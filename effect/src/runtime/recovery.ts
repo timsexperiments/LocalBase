@@ -110,10 +110,17 @@ export class IdleRecovery {
     return Effect.gen(function* () {
       let n = 0
       for (const p of [...self.peers]) {
-        if (!p.claimIdle()) continue
-        yield* p.stopClaimed()
-        p.unclaim()
-        n++
+        yield* Effect.acquireUseRelease(
+          Effect.sync(() => p.claimIdle()),
+          (claimed) =>
+            claimed
+              ? Effect.andThen(
+                  p.stopClaimed(),
+                  Effect.sync(() => n++)
+                )
+              : Effect.void,
+          (claimed) => Effect.sync(() => (claimed ? p.unclaim() : undefined))
+        )
       }
       if (n > 0) self.markEvicted()
       return n

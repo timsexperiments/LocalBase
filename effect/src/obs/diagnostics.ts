@@ -9,7 +9,7 @@
  * go. A home directory or an address anywhere in the text is replaced.
  */
 import { Data, Result } from "effect"
-import { parse, type JsonParseError } from "../jsjson/jsjson.ts"
+import { parse, type JsonParseError } from "../shared/json.ts"
 import {
   attribute,
   boundedText,
@@ -17,17 +17,12 @@ import {
   MAX_COMPONENT,
   MAX_EVENT_NAME,
   MAX_MESSAGE,
-  REDACTED
+  REDACTED,
+  withoutIdentity
 } from "./event.ts"
 import { isObject } from "../shared/guards.ts"
 
 const IDENTIFYING_ATTRIBUTES = ["root", "auth_principal_id", "auth_principal_name", "actor_id", "target_id"]
-
-const homeDirRe = /(\/Users|\/home)\/[^/\t\n\f\r "':]+/g
-const addressRe = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/g
-
-/** Takes a person's home directory and any address out of text. */
-const withoutIdentity = (s: string): string => s.replace(homeDirRe, "$1/<someone>").replace(addressRe, "<address>")
 
 type Obj = Record<string, unknown>
 

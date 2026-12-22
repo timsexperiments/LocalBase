@@ -7,7 +7,7 @@
  */
 import { Data } from "effect"
 import { createHash } from "node:crypto"
-import { marshal } from "../lease/record.ts"
+import { marshal } from "../shared/json.ts"
 import { canonical, isPermission, PERMISSIONS } from "./auth.ts"
 import { validIssuer } from "./urls.ts"
 import { byteLen, toLower, parseIP } from "./web.ts"

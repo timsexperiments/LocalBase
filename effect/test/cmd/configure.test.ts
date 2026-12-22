@@ -2,184 +2,122 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { Database } from "bun:sqlite"
 import { describe, expect, test } from "bun:test"
-import { join } from "node:path"
+import { mkdirSync, writeFileSync } from "node:fs"
+import { dirname, join } from "node:path"
+import { builtInCatalog } from "../../src/catalog/catalog.ts"
 import { Ctx } from "../../src/cli/cli.ts"
 import { printUsage, stopGatewayAdvice } from "../../src/cmd/usage.ts"
+import { canBeDefaultLlm, ineligible } from "../../src/conf/conf.ts"
 import type { Owner } from "../../src/root/lock.ts"
 import { LOCAL_PATH_IMPORTS_KEY, MAX_CONNECTIONS_KEY, PRIVATE_IMPORTS_KEY } from "../../src/store/settings.ts"
+import type { Config } from "../../src/store/store.ts"
 import type { Report, Stats } from "../../src/usage/usage.ts"
-import { configuredRoot, roomyHost, run, runApp, sandbox, auditLog, capture } from "./harness.ts"
+import { auditLog, capture, configuredRoot, onStore, run, runApp, sandbox } from "./harness.ts"
 
 const box = sandbox()
 
-interface AuditLine {
-  readonly event: string
-  readonly action: string
-  readonly actorKind: string
-  readonly targetKind: string
-  readonly targetId: string
-  readonly setting: string
-  readonly value: string
+const saved = (root: string): Promise<Config> => onStore(join(root, "local-base.db"), (st) => st.loadConfig())
+
+const setting = (root: string, key: string) => onStore(join(root, "local-base.db"), (st) => st.setting(key))
+
+const configure = (root: string, ...flags: Array<string>) =>
+  runApp(["--root", root, "configure", "--no-create-key", ...flags])
+
+const overrides = (toml: string): string => {
+  const p = box.path("configure.toml")
+  mkdirSync(dirname(p), { recursive: true })
+  writeFileSync(p, toml, { mode: 0o600 })
+  return p
 }
 
-const AUDIT_ATTRIBUTES = [
-  "action",
-  "actor_kind",
-  "actor_id",
-  "target_kind",
-  "target_id",
-  "backend_id",
-  "scopes",
-  "count",
-  "purpose",
-  "setting",
-  "value"
-]
+const [a, b] = builtInCatalog()
+  .all()
+  .filter((s) => s.kind === "llm" && canBeDefaultLlm(s) && ineligible(s, false) === "")
+  .map((s) => s.modelId) as [string, string]
 
-/** the root's audit log as a person reads it, checking it holds ids and names only. */
-const auditLines = (root: string): Array<AuditLine> => {
-  return auditLog(root).map((ev) => {
-    const a = ev.attributes
-    for (const k of Object.keys(a)) expect(AUDIT_ATTRIBUTES).toContain(k)
-    const s = (k: string) => (typeof a[k] === "string" ? String(a[k]) : "")
-    return {
-      event: String(ev.eventName),
-      action: s("action"),
-      actorKind: s("actor_kind"),
-      targetKind: s("target_kind"),
-      targetId: s("target_id"),
-      setting: s("setting"),
-      value: s("value")
-    }
-  })
-}
-
-const settingOf = (root: string, key: string): string | undefined => {
-  const db = new Database(join(root, "local-base.db"))
-  try {
-    const row = db.query("SELECT value FROM settings WHERE key = ?").get(key) as { value: string } | null
-    return row?.value
-  } finally {
-    db.close()
-  }
-}
-
-const configOf = (root: string): { port: number; ctx_size: number } => {
-  const db = new Database(join(root, "local-base.db"))
-  try {
-    return db.query("SELECT port, ctx_size FROM config").get() as { port: number; ctx_size: number }
-  } finally {
-    db.close()
-  }
-}
-
-describe("configure refused", () => {
-  // A configure refused for one bad option writes nothing.
-  test("a refused configure writes nothing", async () => {
-    const host = roomyHost()
-    const root = await configuredRoot(box.path(), host)
-    const read = () => [configOf(root).port, settingOf(root, PRIVATE_IMPORTS_KEY)] as const
-    const before = read()
-    for (const bad of [
-      ["--import-deadline-hours", "0"],
-      ["--max-connections", "abc"],
-      ["--import-max-unknown-gib", "0"]
-    ]) {
-      const r = await runApp(
-        ["--root", root, "configure", "--no-create-key", "--port", "12345", "--allow-private-imports", ...bad],
-        host
-      )
-      expect({ bad, accepted: r.code === 0 }).toEqual({ bad, accepted: false })
-      expect(read()).toEqual(before)
-    }
-    const r = await runApp(
-      ["--root", root, "configure", "--no-create-key", "--port", "12345", "--allow-private-imports"],
-      host
+describe("configure", () => {
+  test("every setting flag reaches the saved configuration, over the --config file", async () => {
+    const root = await configuredRoot(box.path())
+    const file = overrides('host = "127.0.0.3"\nport = 18009\n[memory.systemReserve]\npercent = 30\nminimumGb = 4\n')
+    const r = await configure(
+      root,
+      ...["--config", file, "--host", "127.0.0.2", "--stt-host", "127.0.0.4", "--stt-port", "18003"],
+      ...["--ctx-mode", "explicit", "--ctx-size", "4096", "--parallel", "2", "--hf-token", "hf_flag"],
+      ...["--otel-endpoint", "http://127.0.0.1:4318", "--otel-headers", "x-a=1", "--otel-sample-ratio", "25"],
+      ...["--llm-models", `${a},${b}`, "--active-llm", a, "--default-llm-models", `${b},${a}`]
     )
-    expect(r.code).toBe(0)
-    expect(read()).toEqual([12345, "on"])
+    expect({ code: r.code, out: r.code === 0 ? "" : r.out }).toEqual({ code: 0, out: "" })
+    expect(await saved(root)).toMatchObject({
+      host: "127.0.0.2",
+      port: 18009,
+      sttHost: "127.0.0.4",
+      sttPort: 18003,
+      ctxMode: "explicit",
+      ctxSize: 4096,
+      parallel: "2",
+      hfToken: "hf_flag",
+      otelEndpoint: "http://127.0.0.1:4318",
+      otelHeaders: "x-a=1",
+      otelSampleRatio: 25,
+      systemReserve: { percent: 30, minimumGb: 4 },
+      active: { llm: a },
+      defaultLlms: [b, a]
+    })
   })
-})
 
-describe("configure tx", () => {
-  // configure saves the configuration and its settings in one transaction.
+  test.each([
+    ["an unknown model", ["--llm-models", "no-such-model"], "Invalid llm model ids: no-such-model"],
+    ["a flag the rules refuse", ["--parallel", "9"], "Invalid parallel value: 9"],
+    ["a file that isn't TOML", ["--config", "port = "], "Invalid TOML configuration: "],
+    ["an unknown key in the file", ["--config", 'colour = "red"'], "colour: Unrecognized key"],
+    ["a bad setting", ["--max-connections", "abc"], "max-connections"],
+    ["a setting below its floor", ["--import-deadline-hours", "0"], "--import-deadline-hours must be from 1"]
+  ])("%s is bad input and writes nothing", async (_name, flags, want) => {
+    const root = await configuredRoot(box.path())
+    const before = await saved(root)
+    const args = flags[0] === "--config" ? ["--config", overrides(flags[1] ?? "")] : flags
+    const r = await configure(root, "--port", "12345", "--allow-private-imports", ...args)
+    expect(r.code).toBe(2)
+    expect(r.out).toContain(want)
+    expect(await saved(root)).toEqual(before)
+    expect(await setting(root, PRIVATE_IMPORTS_KEY)).toBeUndefined()
+  })
+
   test("a configure that fails partway saves nothing", async () => {
     const root = await configuredRoot(box.path())
-    const before = configOf(root)
+    const before = await saved(root)
     const db = new Database(join(root, "local-base.db"))
     db.run(
       `CREATE TRIGGER refuse_private BEFORE INSERT ON settings WHEN NEW.key = '${PRIVATE_IMPORTS_KEY}' BEGIN SELECT RAISE(ABORT, 'refused by the test'); END`
     )
     db.close()
-    const audited = auditLines(root).length
-    const ctx = Math.floor(before.ctx_size / 2) + 1024
-    const r = await runApp([
-      "--root",
-      root,
-      "configure",
-      "--no-create-key",
-      "--ctx-size",
-      String(ctx),
-      "--max-connections",
-      "7",
-      "--allow-private-imports"
-    ])
+    const audited = auditLog(root).length
+    const r = await configure(root, "--ctx-size", "4096", "--max-connections", "7", "--allow-private-imports")
     expect(r.code).not.toBe(0)
-    expect(configOf(root).ctx_size).toBe(before.ctx_size)
-    expect(settingOf(root, MAX_CONNECTIONS_KEY)).toBeUndefined()
-    expect(auditLines(root).slice(audited)).toEqual([])
+    expect(await saved(root)).toEqual(before)
+    expect(await setting(root, MAX_CONNECTIONS_KEY)).toBeUndefined()
+    expect(auditLog(root).length).toBe(audited)
   })
-})
 
-describe("configure toggles audit", () => {
-  for (const toggle of [
-    { flag: "allow-private-imports", key: PRIVATE_IMPORTS_KEY },
-    { flag: "allow-local-path-imports", key: LOCAL_PATH_IMPORTS_KEY }
-  ]) {
-    test(`configure audits a changed import toggle/${toggle.flag}`, async () => {
-      const root = await configuredRoot(box.path())
-      const toggles = async (...args: Array<string>) => {
-        const before = auditLines(root).length
-        const r = await runApp(["--root", root, "configure", "--no-create-key", ...args])
-        expect(r.code).toBe(0)
-        const lines = auditLines(root).slice(before)
-        expect(lines[0]?.action).toBe("configure")
-        return lines.slice(1)
-      }
-      const want = (got: Array<AuditLine>, value: string) => {
-        expect(got).toEqual([
-          {
-            event: "audit.config-changed",
-            action: "set-setting",
-            actorKind: "cli",
-            targetKind: "setting",
-            targetId: toggle.key,
-            setting: toggle.key,
-            value
-          }
-        ])
-      }
-      // Unset is off, so turning it off changes nothing.
-      expect(await toggles(`--no-${toggle.flag}`)).toEqual([])
-      want(await toggles(`--${toggle.flag}`), "on")
-      expect(await toggles(`--${toggle.flag}`)).toEqual([])
-      expect(await toggles()).toEqual([])
-      // A refused command writes nothing, so it audits nothing.
-      const before = auditLines(root).length
-      const r = await runApp([
-        "--root",
-        root,
-        "configure",
-        "--no-create-key",
-        `--no-${toggle.flag}`,
-        "--max-connections",
-        "abc"
-      ])
-      expect(r.code).not.toBe(0)
-      expect(auditLines(root).slice(before)).toEqual([])
-      want(await toggles(`--no-${toggle.flag}`), "off")
-    })
-  }
+  test.each([
+    ["allow-private-imports", PRIVATE_IMPORTS_KEY],
+    ["allow-local-path-imports", LOCAL_PATH_IMPORTS_KEY]
+  ])("a changed %s is audited", async (flag, key) => {
+    const root = await configuredRoot(box.path())
+    const toggled = async (...args: Array<string>) => {
+      const before = auditLog(root).length
+      expect((await configure(root, ...args)).code).toBe(0)
+      return auditLog(root)
+        .slice(before + 1)
+        .map((r) => [r.attributes["action"], r.attributes["setting"], r.attributes["value"]])
+    }
+    // Unset is off, so turning it off changes nothing.
+    expect(await toggled(`--no-${flag}`)).toEqual([])
+    expect(await toggled(`--${flag}`)).toEqual([["set-setting", key, "on"]])
+    expect(await toggled(`--${flag}`)).toEqual([])
+    expect(await toggled()).toEqual([])
+    expect(await toggled(`--no-${flag}`)).toEqual([["set-setting", key, "off"]])
+  })
 })
 
 describe("usage", () => {

@@ -7,6 +7,7 @@
 import { ResponseOutput, type ToolNames } from "./responses.ts"
 import { Data, Effect, Queue, Scope, Stream } from "effect"
 import { HttpServerRequest, HttpServerResponse } from "effect/http"
+import { BodyTooLargeError, readBounded } from "../../shared/body.ts"
 import { makeFetch } from "../../localhttp/localhttp.ts"
 import { sizeText } from "../../memory/gib.ts"
 import { isObject } from "../../shared/guards.ts"
@@ -119,32 +120,6 @@ export const backendCall = (
     )
   })
 
-/** Up to limit+1 bytes of a response body, enough to tell that it is longer. */
-export const readLimited = (resp: Response, limit: number): Effect.Effect<Uint8Array, BackendCallFailed> =>
-  Effect.tryPromise({
-    try: async () => {
-      const body = resp.body
-      if (body === null) return new Uint8Array(0)
-      const reader = body.getReader()
-      const chunks: Array<Uint8Array> = []
-      let size = 0
-      try {
-        while (size <= limit) {
-          const { done, value } = await reader.read()
-          if (done) break
-          const part = value.subarray(0, limit + 1 - size)
-          chunks.push(part)
-          size += part.length
-        }
-      } finally {
-        if (size > limit) void reader.cancel().catch(() => {})
-        reader.releaseLock()
-      }
-      return Buffer.concat(chunks, size)
-    },
-    catch: () => new BackendCallFailed()
-  })
-
 /** The answer to a request whose runtime was stopped because memory turned critical: 503 with Retry-After. */
 export const memoryInterrupted = (t: Inference): Effect.Effect<ApiError.ApiError> =>
   Effect.as(t.finish("error", 503, "memory_emergency"), runtimeApiError(memoryEmergency(), "", "Inference"))
@@ -252,16 +227,16 @@ export const relay = (
       return new Streamed(stream, resp.status, headers)
     }
     const limit = h.bodyLimit()
-    const read = yield* Effect.result(readLimited(resp, limit))
-    if (read._tag === "Failure") return yield* failedCall
-    const raw = read.success
+    const read = yield* Effect.result(readBounded(resp, limit))
+    const tooLarge = read._tag === "Failure" && read.failure instanceof BodyTooLargeError
+    if (read._tag === "Failure" && !tooLarge) return yield* failedCall
     if (!ok && o.interrupted?.() === true) return yield* Effect.flip(memoryInterrupted(t))
-    if (raw.length > limit) {
+    if (read._tag === "Failure") {
       // said as it is, not as the malformed JSON a cut answer would be
       yield* t.finish("error", 502, "response_size_limit")
       return yield* ApiError.upstreamFailure(`The upstream service returned a response larger than ${sizeText(limit)}.`)
     }
-    const text = decoder.decode(raw)
+    const text = decoder.decode(read.success)
     if (!ok) {
       const answer = relayUpstreamError(resp.status, text, o.kind)
       yield* t.finish("error", answer.status, "")

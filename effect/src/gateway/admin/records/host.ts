@@ -22,7 +22,6 @@ import { utf8Text } from "../../httpx/encode.ts"
 import { readBounded } from "../../httpx/json.ts"
 import { trimWhitespace } from "../../../obs/otlpconfig.ts"
 import { isObject } from "../../../shared/guards.ts"
-import { sortedKeys, jsonMap } from "../respond.ts"
 import type { Options, Request, Response, ServiceRuntime, Spawner } from "./options.ts"
 
 /** Holds the owner's name for this computer. It stays out of logs and diagnostics. */
@@ -103,58 +102,52 @@ const hostMemory = (o: Options): Effect.Effect<Record<string, unknown>> =>
       total >= 0 && available >= 0
         ? { bytes: Math.max(0, total - available - sum), source: "derived" }
         : { bytes: null, source: "unavailable" }
-    const out: Record<string, unknown> = {
-      total: memoryFigure(total),
+    return {
       available: memoryFigure(available),
-      pressure: available >= 0 ? o.memory.pressureState() : null,
       localBase: { bytes: sum, runtimes, source },
-      other
+      other,
+      pressure: available >= 0 ? o.memory.pressureState() : null,
+      // Absent unless it is.
+      ...(available >= 0 && o.memory.settling() ? { settling: true } : {}),
+      total: memoryFigure(total)
     }
-    // Absent otherwise.
-    if (available >= 0 && o.memory.settling()) out["settling"] = true
-    return sortedKeys(out)
   })
 
 const hostActivity = (o: Options): Record<string, unknown> => {
-  const out: Record<string, unknown> = {}
   let busy = false
-  const add = (name: string, configured: boolean, inFlight: number, queued: number) => {
-    out[name] = { configured, inFlight, queued }
+  const activity = (configured: boolean, inFlight: number, queued: number) => {
     busy = busy || inFlight > 0 || queued > 0
+    return { configured, inFlight, queued }
   }
-  const llm = o.runtimes.llm
-  if (llm !== undefined) {
-    const a = llm.activity()
-    add("llm", true, a.inFlight, a.queued)
-  } else add("llm", false, 0, 0)
-  for (const name of ["stt", "tts", "image", "video"]) {
+  const media = (name: "stt" | "tts" | "image" | "video") => {
     const svc = service(o, name)
-    if (svc === undefined) {
-      add(name, false, 0, 0)
-      continue
-    }
-    const a = svc.activity()
-    let inFlight = a.inFlight
-    if (name === "video" && o.videoJobs !== undefined) inFlight = Math.max(inFlight, o.videoJobs.activeJobs)
-    add(name, true, inFlight, a.queued)
+    if (svc === undefined) return activity(false, 0, 0)
+    const { inFlight, queued } = svc.activity()
+    const jobs = name === "video" ? (o.videoJobs?.activeJobs ?? 0) : 0
+    return activity(true, Math.max(inFlight, jobs), queued)
   }
+  const image = media("image")
+  const a = o.runtimes.llm?.activity()
+  const llm = a === undefined ? activity(false, 0, 0) : activity(true, a.inFlight, a.queued)
+  const stt = media("stt")
+  const tts = media("tts")
+  const video = media("video")
   const runs = o.activeRuns?.() ?? 0
-  out["runs"] = { active: runs }
-  out["busy"] = busy || runs > 0
-  return sortedKeys(out)
+  return { busy: busy || runs > 0, image, llm, runs: { active: runs }, stt, tts, video }
 }
 
 /** hostAPI serves GET /_localbase/host (models:read; the route table checks it). */
 export const hostAPI = (o: Options): Effect.Effect<Response> =>
   Effect.gen(function* () {
     const { name, source } = yield* computerName(o)
-    const host = sortedKeys({
+    const memory = yield* hostMemory(o)
+    const host = {
+      activity: hostActivity(o),
+      memory,
       name: name === "" ? null : name,
-      nameSource: source,
-      memory: yield* hostMemory(o),
-      activity: hostActivity(o)
-    })
-    return jsonMap(200, { host, capturedAt: Date.now() }, NO_STORE)
+      nameSource: source
+    }
+    return ApiError.json(200, { capturedAt: Date.now(), host }, NO_STORE)
   })
 
 const CONTROL = /[\u0000-\u001f\u007f-\u009f]/
@@ -195,7 +188,7 @@ export const computerNameAPI = (o: Options): Effect.Effect<Response, never, Requ
     const given = body._tag === "Failure" || body.success.length > 1024 ? undefined : nameOf(utf8Text(body.success))
     if (given === undefined) return ApiError.toResponse(ApiError.badRequest("Provide a name."))
     return yield* setComputerName(o, given).pipe(
-      Effect.map((got) => jsonMap(200, { name: got.name, nameSource: got.source })),
+      Effect.map((got) => ApiError.json(200, { name: got.name, nameSource: got.source })),
       Effect.catchTag("ApiError", (e) => Effect.succeed(ApiError.toResponse(e)))
     )
   })
@@ -206,27 +199,20 @@ const refusalFor = (err: unknown, id: string, service: string): Record<string, u
   if (service === "video") {
     // A video request is accepted and its job then fails with this code.
     const f = failureError(err)
-    return sortedKeys({
-      status: null,
-      jobFailure: true,
-      code: f.code,
-      message: f.message ?? null,
-      permanent,
-      retryAfter: null
-    })
+    return { code: f.code, jobFailure: true, message: f.message ?? null, permanent, retryAfter: null, status: null }
   }
   const e = runtimeApiError(err, id, service)
   const retry = Object.entries(e.headers ?? {}).find(([k]) => k.toLowerCase() === "retry-after")?.[1]
   // A bodiless answer (499) has no message to show.
   const bodiless = e.status === 499 && e.code === "client_closed_request"
-  return sortedKeys({
-    status: e.status,
-    jobFailure: false,
+  return {
     code: bodiless ? null : e.code,
+    jobFailure: false,
     message: bodiless ? "" : e.message,
     permanent,
-    retryAfter: retry === undefined || retry === "" ? null : retry
-  })
+    retryAfter: retry === undefined || retry === "" ? null : retry,
+    status: e.status
+  }
 }
 
 const SERVICE_NAMES: Readonly<Record<string, string>> = { stt: "STT", tts: "TTS", image: "Image", video: "video" }
@@ -283,26 +269,19 @@ export const admissionAPI = (o: Options, id: string): Effect.Effect<Response, ne
     if (outcome.err instanceof ModelNotFoundError) return ApiError.toResponse(ApiError.modelNotFound(id))
     const { preview } = outcome
     const err = outcome.err ?? preview.err
-    const body: Record<string, unknown> = {
-      modelId: id,
-      runtime: name,
+    // A refusal with no demand still says what was asked for, when the runtime knows.
+    const asked = preview.requestedBytes > 0 || preview.reserveBytes > 0
+    const figures = asked ? preview : err instanceof AdmissionError ? err : undefined
+    const body = {
       admitted: err === undefined,
+      availableBytes: asked ? known(preview.availableBytes) : null,
       demandSource: outcome.demand?.confidence ?? "",
-      refusal: null,
-      requestedBytes: null,
-      reserveBytes: null,
-      availableBytes: null,
-      pool: null
+      modelId: id,
+      pool: asked ? preview.poolId : null,
+      refusal: err === undefined ? null : refusalFor(err, id, serviceName),
+      requestedBytes: figures?.requestedBytes ?? null,
+      reserveBytes: figures?.reserveBytes ?? null,
+      runtime: name
     }
-    if (preview.requestedBytes > 0 || preview.reserveBytes > 0) {
-      body["requestedBytes"] = preview.requestedBytes
-      body["reserveBytes"] = preview.reserveBytes
-      body["availableBytes"] = known(preview.availableBytes)
-      body["pool"] = preview.poolId
-    } else if (err instanceof AdmissionError) {
-      body["requestedBytes"] = err.requestedBytes
-      body["reserveBytes"] = err.reserveBytes
-    }
-    if (err !== undefined) body["refusal"] = refusalFor(err, id, serviceName)
-    return jsonMap(200, body, NO_STORE)
+    return ApiError.json(200, body, NO_STORE)
   })

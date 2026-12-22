@@ -8,14 +8,14 @@ import { expect, test } from "bun:test"
 import { Effect } from "effect"
 import { HttpServerResponse } from "effect/http"
 import { PERMISSIONS } from "../../../src/auth/auth.ts"
+import { auditedRoute } from "../../../src/gateway/audit.ts"
 import {
   auditActorLabel,
-  auditedRoute,
   CHANGE_AUDIT_ACTORS,
   CHANGE_AUDIT_BURST,
   CHANGE_AUDIT_EVERY_MS,
   ChangeLimiter
-} from "../../../src/gateway/audit.ts"
+} from "../../../src/shared/changeLog.ts"
 import { listAPIKeys } from "../../../src/store/keys.ts"
 import { type Gateway, newGateway } from "../gatewaytest.ts"
 import { gatewayPatterns, isSignInPath } from "./matrix.ts"

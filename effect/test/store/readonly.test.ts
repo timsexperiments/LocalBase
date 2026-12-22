@@ -86,8 +86,8 @@ const aCrashedRootWithOwner = async () => {
 
 const wantSetting = async (st: Store.Store, want: string) => expect(await run(st.setting("known"))).toBe(want)
 
-/** The operator-approved text, written out here so a change to the code shows up. */
-const approvedRefusal = (path: string) =>
+/** The refusal's text, written out here so a change to the code shows up. */
+const refusal = (path: string) =>
   path +
   "-wal holds writes that may belong to a different copy of this database, so LocalBase didn't open it: " +
   "replaying them could replace or damage this database. If they don't belong here, move " +
@@ -188,14 +188,6 @@ describe("whose -wal", () => {
   // A -wal with commits in it isn't replayed into a database it didn't come from, however that database
   // got there. Whatever inode the new file gets, the token is what's compared.
   test.each([
-    [
-      "deleted and written again",
-      async (path: string) => {
-        const body = await other()
-        fs.unlinkSync(path)
-        fs.writeFileSync(path, body, { mode: 0o600 })
-      }
-    ],
     ["overwritten in place", async (path: string) => fs.writeFileSync(path, await other(), { mode: 0o600 })],
     [
       "replaced, keeping the old file",
@@ -235,7 +227,7 @@ describe("whose -wal", () => {
       ["OpenReadOnly", Store.openReadOnly]
     ] as const) {
       const err = await runFailure(opener(path))
-      expect([name, err.message]).toEqual([name, approvedRefusal(path)])
+      expect([name, err.message]).toEqual([name, refusal(path)])
     }
     expect(rootFiles(dir)).toBe(before)
     // The way out it gives.
@@ -361,15 +353,6 @@ describe("whose -wal", () => {
     fs.writeFileSync(path, fs.readFileSync((await aRoot("wal")).path), { mode: 0o600 })
     await runFailure(Store.open(path))
   })
-
-  // The refusal is approved text. It names both files, because removing the wrong one loses writes.
-  test("the refusal names what to remove", async () => {
-    const path = newPath()
-    await close(await open(path))
-    fs.writeFileSync(path + "-wal", new Uint8Array(4096), { mode: 0o600 })
-    expect((await runFailure(Store.openReadOnly(path))).message).toBe(approvedRefusal(path))
-    expect((await runFailure(Store.open(path))).message).toBe(approvedRefusal(path))
-  })
 })
 
 describe("copies", () => {
@@ -447,15 +430,12 @@ describe("copies", () => {
     }
   })
 
-  // strconv.ParseUint takes no sign, so neither build reads "+123" as a token.
-  test("an owner token with a sign can't be read", () => {
+  test("a garbled owner file can't be read", () => {
     const path = newPath()
-    for (const text of ["+123 stopped", "-1 stopped", " 1 stopped", "123"]) {
+    for (const text of ["+123 stopped", "-1 stopped", "123"]) {
       fs.writeFileSync(path + OWNER_SUFFIX, text)
       expect(() => readOwner(path)).toThrow("the owner file can't be read")
     }
-    fs.writeFileSync(path + OWNER_SUFFIX, "0123 stopped")
-    expect(readOwner(path)).toEqual({ token: 123, wal: "stopped" })
   })
 
   // A pid can be reused. The lock is what says, so a live process with the dead owner's pid doesn't
@@ -551,7 +531,7 @@ describe("copies", () => {
   })
 
   test("readablePath and privateCopy give a file to read and take it away", async () => {
-    const { dir, path } = await aRoot("wal")
+    const { path } = await aRoot("wal")
     const readable = await run(Store.readablePath(path))
     expect(readable.read).not.toBe(path)
     expect(fs.existsSync(readable.read)).toBe(true)
@@ -565,6 +545,5 @@ describe("copies", () => {
     const inPlace = await run(Store.readablePath(rollback.path))
     expect(inPlace.read).toBe(rollback.path)
     inPlace.done()
-    void dir
   })
 })

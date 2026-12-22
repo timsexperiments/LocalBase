@@ -4,7 +4,7 @@ import { describe, expect, test } from "bun:test"
 import { Context, Effect } from "effect"
 import { App, type Command, Ctx, inputf, ReasonedError } from "../../src/cli/cli.ts"
 import { Lines, TextError } from "../../src/cli/printable.ts"
-import { struct } from "../../src/obs/json.ts"
+import { struct } from "../../src/shared/json.ts"
 
 class Buffer {
   text = ""

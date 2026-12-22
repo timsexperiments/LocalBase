@@ -19,7 +19,7 @@ import { publicConfig } from "../conf/conf.ts"
 import { type GPUMemory, detectSpecs, gpuMemoryNow, type Specs, specsJson } from "../memory/specs.ts"
 import { hardwareStatus } from "../memory/status.ts"
 import { formatGB } from "../meta/labels.ts"
-import { struct } from "../obs/json.ts"
+import { struct } from "../shared/json.ts"
 import { resolveOtel } from "../obs/otelresolve.ts"
 import { checkRootFiles, startRefusal } from "../obs/rootfiles.ts"
 import { inspectServiceStderr } from "../obs/stderr.ts"
@@ -68,7 +68,7 @@ export const openSignIn = (e: Env): Effect.Effect<string> =>
   })
 
 /**
- * doctor's GPU lines, with where CPU/GPU placement applies (DESIGN §20): planned against an NVIDIA
+ * doctor's GPU lines, with where CPU/GPU placement applies: planned against an NVIDIA
  * GPU's free memory, not applicable on unified memory.
  */
 export const gpuLines = (s: Specs, gpus: ReadonlyArray<GPUMemory>): Array<string> => {

@@ -1,9 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** Every built-in model's estimate and measured demand. The fit figure is runtime's. */
 import { expect, test } from "bun:test"
-import * as fs from "node:fs"
-import { join } from "node:path"
 import { builtInCatalog } from "../../src/catalog/catalog.ts"
 import {
   estimateCatalog,
@@ -34,33 +31,33 @@ interface Bytes {
   readonly acceleratorBytes: number
 }
 
-const recorded = JSON.parse(
-  fs.readFileSync(join(import.meta.dir, "testdata/catalog-memory.json"), "utf8")
-) as ReadonlyArray<{
-  readonly modelId: string
-  readonly estimate: Bytes
-  readonly measured: Bytes | null
-}>
+const bytes = (d: Bytes) => [d.unifiedBytes, d.hostBytes, d.acceleratorBytes]
 
-const bytes = (d: Bytes): Bytes => ({
-  unifiedBytes: d.unifiedBytes,
-  hostBytes: d.hostBytes,
-  acceleratorBytes: d.acceleratorBytes
-})
+/** [model, estimate, measurement], each [unified, host, accelerator] bytes. */
+type DemandRow = [string, Array<number>, Array<number> | null]
 
-test("every built-in model's estimate and measurement match the recorded ones", async () => {
-  const cat = builtInCatalog()
-  expect(recorded.length).toBeGreaterThan(0)
-  for (const c of recorded) {
-    const s = cat.byId(c.modelId)
-    if (s === undefined) throw new Error(`${c.modelId} is not in the catalog`)
-    expect([c.modelId, bytes(estimateCatalog(s, undefined))]).toEqual([c.modelId, bytes(c.estimate)])
-    const m = measuredCatalog(s, undefined)
-    expect([c.modelId, m === undefined ? null : bytes(m)]).toEqual([
-      c.modelId,
-      c.measured === null ? null : bytes(c.measured)
-    ])
-  }
+const DEMANDS: ReadonlyArray<DemandRow> = [
+  ["qwen3.5-4b-q4_k_m", [4407920608, 4068231136, 4388710368], [4664066048, 3320250368, 4124049408]],
+  ["qwen3.6-35b-a3b-iq4_nl_xl", [22515676864, 22150198976, 22496466624], null],
+  ["qwen3-embedding-0.6b-q8_0", [1991903744, 1664993792, 1972693504], null],
+  ["clef-flash-q4_k_m", [9965762048, 7666759168, 9946551808], [10527703040, 8551874560, 9256828928]],
+  ["clef-q4_k_m", [23628287520, 20417547808, 23609077280], null],
+  ["whisper-base-q8_0", [767316617, 618639497, 364663433], null],
+  ["whisper-large-v3-turbo", [2494821387, 2161426187, 2092168203], [2076017728, 1900625920, 2076017728]],
+  ["qwen3-tts-1.7b-base-q4_k_m", [4041382072, 4041382072, 4041382072], [4415553536, 4160536576, 4415553536]],
+  ["kokoro-82m-v1.0-q8", [1166106594, 1166106594, 0], [1027719168, 1027719168, 0]],
+  ["z-image-turbo-q4_0", [14032149220, 7052827364, 14032149220], [13859679109, 7087439872, 13859679109]],
+  ["dreamshaper-8-lcm", [4415506368, 2670675904, 4415506368], [4415616451, 3006021632, 4415616451]],
+  ["juggernaut-xl-v9", [15695282780, 7642219100, 15695282780], [15536079503, 7788806144, 15536079503]],
+  ["fastwan2.2-ti2v-5b-q6_k", [16947204016, 10813034416, 6979321856], [17156810998, 13746454528, 6979321856]],
+  ["wan2.2-s2v-14b-fp8", [34712345882, 23859584282, 19595788288], null]
+]
+
+test.each(DEMANDS)("%s is estimated and measured", (modelId, estimate, measurement) => {
+  const s = builtInCatalog().byId(modelId)!
+  expect(bytes(estimateCatalog(s, undefined))).toEqual(estimate)
+  const m = measuredCatalog(s, undefined)
+  expect(m === undefined ? null : bytes(m)).toEqual(measurement!)
 })
 
 test("margins, contexts and shapes", () => {

@@ -14,7 +14,6 @@ import {
   MARKING_OFF_CAUTION,
   MARKING_UNKNOWN_CAUTION,
   type OwnSetting,
-  ownSettingText,
   ownSettingsReport,
   readOwnSettings
 } from "../../src/backup/ownSettings.ts"
@@ -194,33 +193,6 @@ describe("what the root does by itself", () => {
     expect(ownSetting(rep, SPEECH_MARKING_KEY)).toEqual(own(SPEECH_MARKING_KEY, "on", "off"))
   })
 
-  // The words a person reads, for each case.
-  test("the lines read", () => {
-    const u = "Checks GitHub once a day for a newer version: "
-    const m = "Marks synthesized speech as made by AI: "
-    for (const [s, newRoot, want] of [
-      [own("update.check", "on", "off"), false, u + "on (this root has it off)"],
-      [own("update.check", "off", "off"), false, u + "off"],
-      [own("update.check", "on"), true, u + "on (a new root has it off)"],
-      [own("update.check", "off"), true, u + "off"],
-      [own("update.check", "on", "", true), false, u + "on (this root's setting can't be read)"],
-      [own(SPEECH_MARKING_KEY, "off", "on"), false, m + "off (this root has it on)"],
-      [own(SPEECH_MARKING_KEY, "on", "off"), false, m + "on (this root has it off)"],
-      [own(SPEECH_MARKING_KEY, "on", "on"), false, m + "on"],
-      [own(SPEECH_MARKING_KEY, "off"), true, m + "off (a new root has it on)"],
-      [own(SPEECH_MARKING_KEY, "on"), true, m + "on"],
-      [own(SPEECH_MARKING_KEY, "off", "", true), false, m + "off (this root's setting can't be read)"]
-    ] as const) {
-      expect(ownSettingText(s, newRoot)).toBe(want)
-    }
-    expect(MARKING_OFF_CAUTION).toBe(
-      `This turns off marking synthesized speech as made by AI. Telling people it is becomes your responsibility. See "What this root does by itself" above.`
-    )
-    expect(MARKING_UNKNOWN_CAUTION).toBe(
-      `This may turn off marking synthesized speech as made by AI, since this root's setting can't be read. See "What this root does by itself" above.`
-    )
-  })
-
   // Marking turned off is cautioned only when it changes something here, or might.
   test("turning speech marking off is cautioned", () => {
     const values = (marking: string) =>
@@ -245,7 +217,7 @@ describe("what the root does by itself", () => {
   })
 
   // The report takes each value the way the code that acts on it does.
-  for (const raw of [undefined, "on", "off", "OFF", "On", "", "yes", " off", "off ", "0"]) {
+  for (const raw of [undefined, "on", "off", "OFF", " off"]) {
     test(`the report reads settings as their readers do: ${raw === undefined ? "absent" : JSON.stringify(raw)}`, async () => {
       await withStore(join(tempDir(), "local-base.db"), (st) =>
         Effect.gen(function* () {

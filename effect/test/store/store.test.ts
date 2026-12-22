@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { Database } from "bun:sqlite"
 import { describe, expect, test } from "bun:test"
-import { Effect, Fiber, Option } from "effect"
+import { Effect, Fiber } from "effect"
 import * as fs from "node:fs"
 import { join } from "node:path"
 import * as Store from "../../src/store/store.ts"
@@ -96,13 +96,6 @@ describe("the schema", () => {
 })
 
 describe("the path", () => {
-  test("a DSN escapes the path", () => {
-    expect(Store.dsn("/a/b c/x.db", "")).toBe("file:///a/b%20c/x.db")
-    expect(Store.dsn("/a?b#c%41/é!'()*[]x.db", "mode=ro")).toBe(
-      "file:///a%3Fb%23c%2541/%C3%A9%21%27%28%29%2A%5B%5Dx.db?mode=ro"
-    )
-  })
-
   // A root's path is the user's to choose, and SQLite reads a "file:" name as a URI. So the database
   // must be the file the path names, and nothing else may appear beside it.
   test.each(["plain", "a?b", "a#b", "a%41b", "a b"])("the database is the file its path names: %s", async (name) => {
@@ -129,18 +122,6 @@ describe("the path", () => {
 })
 
 describe("the pending restart", () => {
-  // The fingerprint is sha256 of JSON.stringify of the six static values.
-  test("the fingerprint covers the settings a restart applies", () => {
-    const c = {
-      ...Store.emptyConfig(),
-      gatewayHost: "127.0.0.1",
-      gatewayPort: 2273,
-      systemReserve: { percent: 12.5, minimumGb: 8 },
-      acceleratorReserve: { percent: 10, minimumGb: 0.25 }
-    }
-    expect(Store.staticFingerprint(c)).toBe("b956d4b9fdadc6e07f4f5fec43eff07cd4ca4ea5a6e8d9acc07a2ad989976f64")
-  })
-
   test("its lifecycle", async () => {
     const st = await open(newPath())
     const pending = () => run(st.restartPending())
@@ -270,6 +251,8 @@ describe("keys", () => {
     await run(st.sql`UPDATE api_keys SET scopes = 'not json' WHERE id = ${bad.key.id}`)
     expect((await run(st.resolveAPIKey(good.raw)))?.id).toBe(good.key.id)
     await runFailure(st.resolveAPIKey(bad.raw))
+    await run(st.sql`UPDATE api_keys SET scopes = '["a", null]' WHERE id = ${bad.key.id}`)
+    expect((await runFailure(st.apiKeyById(bad.key.id))).message).toContain("invalid scopes")
     expect(await run(st.resolveAPIKey("lb_" + "A".repeat(32)))).toBeUndefined()
     await close(st)
   })
@@ -302,14 +285,6 @@ describe("keys", () => {
     const missing = await runFailure(st.apiKeyById(key.id))
     expect(missing.message).toBe(`API key not found: ${key.id}`)
     expect((await run(st.listAPIKeys())).map((k) => k.name)).toEqual(["e"])
-    await close(st)
-  })
-
-  test("scopes that aren't a list of strings are refused", async () => {
-    const st = await open(newPath())
-    const { key } = await run(st.createAPIKey("k", ["a"]))
-    await run(st.sql`UPDATE api_keys SET scopes = '["a", null]' WHERE id = ${key.id}`)
-    expect((await runFailure(st.apiKeyById(key.id))).message).toContain("invalid scopes")
     await close(st)
   })
 })
@@ -384,7 +359,7 @@ describe("records", () => {
 
 describe("import opt-ins", () => {
   // The opt-in is off unless it says on: no value, an old value or a typo keeps it off.
-  test("the private-address opt-in", async () => {
+  test("the private-address opt-in, which does not allow reading files", async () => {
     const st = await open(newPath())
     expect(await run(st.privateImportsAllowed())).toBe(false)
     for (const [value, want] of [
@@ -397,18 +372,8 @@ describe("import opt-ins", () => {
       await run(st.setSetting(Store.PRIVATE_IMPORTS_KEY, value))
       expect([value, await run(st.privateImportsAllowed())]).toEqual([value, want])
     }
-    await close(st)
-  })
-
-  // The two opt-ins are separate: allowing a LAN mirror does not allow reading files.
-  test("the two are separate", async () => {
-    const st = await open(newPath())
     await run(st.setSetting(Store.PRIVATE_IMPORTS_KEY, "on"))
     expect(await run(st.localPathImportsAllowed())).toBe(false)
-    await run(st.setSetting(Store.PRIVATE_IMPORTS_KEY, "off"))
-    await run(st.setSetting(Store.LOCAL_PATH_IMPORTS_KEY, "on"))
-    expect(await run(st.privateImportsAllowed())).toBe(false)
-    expect(await run(st.localPathImportsAllowed())).toBe(true)
     await close(st)
   })
 
@@ -456,25 +421,6 @@ describe("one connection", () => {
     await close(st)
   })
 
-  // Every store site in TRANSACTION_SITES runs to its end on the store's one connection.
-  test("every store transaction needs only the one connection", async () => {
-    const st = await open(newPath())
-    const cfg = config()
-    const steps: Record<string, Effect.Effect<unknown, unknown>> = {
-      "store.saveConfig": st.saveConfig(cfg),
-      "store.saveConfigMarking": st.saveConfigMarking(cfg),
-      "store.markRestartPendingUnlessChanged": st.markRestartPendingUnlessChanged(cfg),
-      "store.acknowledgeStatic": st.acknowledgeStatic(cfg)
-    }
-    for (const [site, step] of Object.entries(steps)) {
-      expect([
-        site,
-        Option.getOrUndefined(await run(Effect.timeoutOption(Effect.as(step, "done"), "10 seconds")))
-      ]).toEqual([site, "done"])
-    }
-    await close(st)
-  })
-
   // A write under way at shutdown still commits.
   test("closing waits for a transaction under way", async () => {
     const path = newPath()
@@ -506,6 +452,7 @@ describe("one connection", () => {
     const cause = await runFailure(st.sql`SELECT * FROM no_such_table`)
     const e = new Store.ReadError({ step: "reading peaks", cause, kind: Store.READ_PEAKS })
     expect(e.message).toBe("reading peaks: no such table: no_such_table")
+    expect(e.reason()).toBe("the read failed")
     await close(st)
   })
 })

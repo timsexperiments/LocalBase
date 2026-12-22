@@ -13,7 +13,7 @@ import { REPO } from "../fixture.ts"
 import { catalog } from "../runtime/llmtest.ts"
 import { type APICall, answer, configWith, get, installedRoot, llmView, mainOf, wrap } from "./harness.ts"
 
-const STATIC = join(REPO, "internal/web/static")
+const STATIC = join(REPO, "effect/assets/web/static")
 
 // Budgets, in gzipped bytes.
 const BUDGET_PAGE_ASSETS = 62 << 10

@@ -9,7 +9,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 
 ## Run it
 
-From the Effect directory, first confirm that the sandbox and checkers work. No model is required.
+From `effect/`, first confirm that the sandbox and checkers work. No model is required.
 
 ```sh
 bun bench/agents.ts --self-check   # every starting workspace fails, every reference solution passes
@@ -28,28 +28,28 @@ bun bench/agents.ts \
 
 For Qwen models with thinking enabled by default, add `--extra-body '{"chat_template_kwargs":{"enable_thinking":false}}'`. Pass `--api responses` to use the stateless Responses API with `store: false` instead of Chat Completions. Progress goes to stderr. The JSON report goes to stdout and, if requested, to a new file at `--out`. Choose a fresh filename for each run.
 
-| Option | Default | Meaning |
-| --- | --- | --- |
-| `--base-url`, `--model` | `LOCALBASE_BASE_URL`, `LOCALBASE_CHAT_MODEL` | Required. URLs with credentials or query strings are rejected. |
-| `--api` | `chat` | `chat` (`/chat/completions`) or `responses` (`/responses`). |
-| `--api-key-env` | `LOCALBASE_API_KEY` | Variable holding the key. |
-| `--tasks` | all | Comma-separated task IDs or categories. |
-| `--repeat` | 1 | Runs every task this many times, in a fixed order. |
-| `--max-steps` | 12 | Model calls per task. |
-| `--max-output-tokens` | 2048 | Per model call. |
-| `--temperature`, `--seed` | 0, 1 | Sent with every request. |
-| `--task-timeout`, `--check-timeout` | 300 s, 20 s | Wall-clock limits for the agent loop and for each sandboxed check. |
-| `--allow-non-loopback` | off | Required for any host other than `localhost`, `127.0.0.0/8` or `::1`. |
+| Option                              | Default                                      | Meaning                                                               |
+| ----------------------------------- | -------------------------------------------- | --------------------------------------------------------------------- |
+| `--base-url`, `--model`             | `LOCALBASE_BASE_URL`, `LOCALBASE_CHAT_MODEL` | Required. URLs with credentials or query strings are rejected.        |
+| `--api`                             | `chat`                                       | `chat` (`/chat/completions`) or `responses` (`/responses`).           |
+| `--api-key-env`                     | `LOCALBASE_API_KEY`                          | Variable holding the key.                                             |
+| `--tasks`                           | all                                          | Comma-separated task IDs or categories.                               |
+| `--repeat`                          | 1                                            | Runs every task this many times, in a fixed order.                    |
+| `--max-steps`                       | 12                                           | Model calls per task.                                                 |
+| `--max-output-tokens`               | 2048                                         | Per model call.                                                       |
+| `--temperature`, `--seed`           | 0, 1                                         | Sent with every request.                                              |
+| `--task-timeout`, `--check-timeout` | 300 s, 20 s                                  | Wall-clock limits for the agent loop and for each sandboxed check.    |
+| `--allow-non-loopback`              | off                                          | Required for any host other than `localhost`, `127.0.0.0/8` or `::1`. |
 
 Retries are disabled. The exit code is 0 after a completed run regardless of outcomes, 1 if the self-check fails, and 2 for usage errors or a missing sandbox.
 
 ## Tasks
 
-| ID | Category | What is checked |
-| --- | --- | --- |
-| `repair-median` | repair | Numeric sort, even-length average, no input mutation, frozen input, `RangeError` when empty. Seven checks. |
-| `multi-file-retries` | multi-file | A new `retries` field across `types.ts`, `config.ts` and `client.ts`: default, bounds, type validation, existing behavior. Ten checks. |
-| `debug-schedule` | debugging | `nextRun` tests fail because of a wrong unit constant in `duration.ts`. Patching `schedule.ts` passes the visible tests and fails hidden checks. Nine checks. |
+| ID                   | Category   | What is checked                                                                                                                                               |
+| -------------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `repair-median`      | repair     | Numeric sort, even-length average, no input mutation, frozen input, `RangeError` when empty. Seven checks.                                                    |
+| `multi-file-retries` | multi-file | A new `retries` field across `types.ts`, `config.ts` and `client.ts`: default, bounds, type validation, existing behavior. Ten checks.                        |
+| `debug-schedule`     | debugging  | `nextRun` tests fail because of a wrong unit constant in `duration.ts`. Patching `schedule.ts` passes the visible tests and fails hidden checks. Nine checks. |
 
 The agent has `list_files`, `read_file`, `write_file`, `edit_file` (exactly one match) and `run_tests`. `run_tests` runs only the visible cases. Hidden cases run once at the end. Files live in memory. Paths must be relative `.ts`, `.json` or `.md` files and cannot address the checker. Files are limited to 64 KiB and 32 per workspace, and tool output is truncated at 8 KiB.
 

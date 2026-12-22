@@ -3,7 +3,7 @@
 /** `version`: exactly which build this is. Bare --version stays the number alone. */
 import { Effect } from "effect"
 import type { Cmd } from "./common.ts"
-import { struct } from "../obs/json.ts"
+import { struct } from "../shared/json.ts"
 import { builtWithTestKey } from "../upgrade/testkey.ts"
 import { type Build, format, get } from "../version/version.ts"
 

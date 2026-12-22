@@ -11,7 +11,7 @@ import { REPO } from "../../fixture.ts"
 
 const SRC = join(import.meta.dir, "../../../src")
 
-const document = JSON.parse(fs.readFileSync(join(REPO, "internal/gateway/openapi.json"), "utf8")) as {
+const document = JSON.parse(fs.readFileSync(join(REPO, "effect/assets/openapi.json"), "utf8")) as {
   readonly paths: unknown
   readonly components: {
     readonly schemas: { readonly ErrorCode: { readonly enum: Array<string> } }
@@ -20,7 +20,7 @@ const document = JSON.parse(fs.readFileSync(join(REPO, "internal/gateway/openapi
 }
 const ENUM = document.components.schemas.ErrorCode.enum
 
-const FIX = "Fix: the list is components.schemas.ErrorCode in internal/gateway/openapi.json."
+const FIX = "Fix: the list is components.schemas.ErrorCode in effect/assets/openapi.json."
 
 /** Directories that hold no code a request can get back (notErrorCodePackages). */
 const NOT_ERROR_CODE_DIRS: Record<string, string> = {
@@ -69,16 +69,17 @@ const sources = (dir: string): Array<string> =>
 
 /**
  * The codes the source hands over, and where: `code: "x"` (an error's fields, a table's rows), a
- * body written out by hand (`"code":"x"`), and a comparison with a code (`e.code === "x"`).
+ * body written out by hand (`"code":"x"`), a comparison with a code (`e.code === "x"`) and a
+ * refusal (`refused(status, "x")`).
  */
 const sourceErrorCodes = (): Map<string, string> => {
   const handed =
-    /\b(?:code|errorCode)\??: *"([a-z][a-z0-9_]*)"|"code": *"([a-z][a-z0-9_]*)"|(?<!typeof [\w.]*)\b[\w.]*[cC]ode [!=]== *"([a-z][a-z0-9_]*)"/g
+    /\b(?:code|errorCode)\??: *"([a-z][a-z0-9_]*)"|"code": *"([a-z][a-z0-9_]*)"|(?<!typeof [\w.]*)\b[\w.]*[cC]ode [!=]== *"([a-z][a-z0-9_]*)"|\brefused\(\s*[\w.]+,\s*"([a-z][a-z0-9_]*)"/g
   const found = new Map<string, string>()
   for (const file of sources(SRC)) {
     const text = fs.readFileSync(file, "utf8")
     for (const m of text.matchAll(handed)) {
-      const code = m[1] ?? m[2] ?? m[3] ?? ""
+      const code = m[1] ?? m[2] ?? m[3] ?? m[4] ?? ""
       if (SHAPE.test(code) && !found.has(code)) {
         found.set(code, `${relative(SRC, file)}:${text.slice(0, m.index).split("\n").length}`)
       }

@@ -17,7 +17,6 @@ import type { Store } from "../../store/handle.ts"
 import type { Manager as VideoManager } from "../../video/jobs.ts"
 import type { VoiceStore } from "../../voices/voices.ts"
 import type { Principal } from "../../auth/auth.ts"
-import type * as ApiError from "../httpx/errors.ts"
 
 /** The request's `X-Localbase-Request-Id`. */
 export const CurrentRequestId: Context.Reference<string> = Context.Reference<string>(
@@ -178,6 +177,3 @@ export const clientGone: Effect.Effect<boolean, never, HttpServerRequest.HttpSer
   HttpServerRequest.HttpServerRequest,
   (r) => r.source instanceof Request && r.source.signal.aborted
 )
-
-/** A handler's answer, its errors answered. */
-export type Handled<R> = Effect.Effect<HttpServerResponse.HttpServerResponse, ApiError.ApiError, R>

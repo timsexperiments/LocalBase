@@ -185,7 +185,7 @@ export const handleRequest = (
     const work = stages(pipeline, { rec, req, ex, probe, start, id, name })
     const traced =
       path === UI_POLL_PATH
-        ? work
+        ? Effect.withTracerEnabled(work, false) // else what it does would start traces of its own
         : Effect.withSpan(work, `${req.method} ${name.label}`, {
             kind: "server",
             ...spanParent(req),

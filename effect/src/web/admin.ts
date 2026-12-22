@@ -159,10 +159,6 @@ const providerChange = ({ r, f }: Form): PageData | undefined => {
       const oidc = { ...registration, clientAuthentication, clientId: f("clientId"), issuer: f("issuer") }
       return { ...base, action: "upsert-oidc", registration: oidc }
     }
-    case "github-oauth": {
-      const github = { ...registration, clientId: f("clientId"), clientSecret: f("clientSecret") }
-      return { ...base, action: "upsert-github", registration: github }
-    }
     case "magic-link":
       return { ...base, action: "upsert-magic-link", registration }
   }

@@ -247,7 +247,7 @@ export class Manager {
     acquire: Acquire,
     stop: Effect.Effect<void, Error>
   ): Effect.Effect<Started, VideoBusyError | VideoError> {
-    return Effect.suspend((): Effect.Effect<Started, VideoBusyError | VideoError> => {
+    const begin = Effect.suspend((): Effect.Effect<Started, VideoBusyError | VideoError> => {
       this.prune()
       if (this.stopping || this.active !== undefined) return Effect.fail(new VideoBusyError())
       let j: JobEntry
@@ -269,8 +269,9 @@ export class Manager {
         j.deadline = yield* Effect.forkDetach(deadline)
         yield* Effect.forkDetach(run)
         return { job, terminal: Deferred.await(j.terminal) }
-      }).pipe(Effect.uninterruptible)
+      })
     })
+    return Effect.uninterruptible(begin)
   }
 
   /** The owner's job. */
@@ -429,10 +430,14 @@ export class Manager {
           j.state = "in_progress"
           const done = Deferred.makeUnsafe<void>()
           j.completing = done
-          const persisted = yield* Effect.exit(self.persist(j, update.media))
-          j.completing = undefined
-          Deferred.doneUnsafe(done, Exit.void)
-          const a = yield* persisted
+          const a = yield* self.persist(j, update.media).pipe(
+            Effect.ensuring(
+              Effect.sync(() => {
+                j.completing = undefined
+                Deferred.doneUnsafe(done, Exit.void)
+              })
+            )
+          )
           if (!j.stopped) {
             j.artifact = a
             j.state = "completed"
@@ -467,11 +472,11 @@ export class Manager {
    */
   private terminate(j: JobEntry, reason: string, failure: Error | undefined): Effect.Effect<void, Error> {
     const self = this
-    return Effect.suspend(() => {
+    const attempt = (restore: <A, E>(e: Effect.Effect<A, E>) => Effect.Effect<A, E>): Effect.Effect<void, Error> => {
       if (j.terminalAt !== undefined) return Effect.void
       const current = j.terminating
       if (current !== undefined) {
-        return Deferred.await(current.done).pipe(
+        return restore(Deferred.await(current.done)).pipe(
           Effect.andThen(Effect.suspend(() => (current.err !== undefined ? Effect.fail(current.err) : Effect.void)))
         )
       }
@@ -509,8 +514,9 @@ export class Manager {
           j.state = "cancelled"
         }
         self.finish(j)
-      }).pipe(Effect.ensuring(Effect.sync(() => Deferred.doneUnsafe(t.done, Exit.void))), Effect.uninterruptible)
-    })
+      }).pipe(Effect.ensuring(Effect.sync(() => Deferred.doneUnsafe(t.done, Exit.void))))
+    }
+    return Effect.uninterruptibleMask((restore) => Effect.suspend(() => attempt(restore)))
   }
 
   private report(j: JobEntry, source: string, err: Error): Effect.Effect<void> {

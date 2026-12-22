@@ -2,8 +2,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { expect, test } from "bun:test"
 import { Effect, Result } from "effect"
-import * as fs from "node:fs"
-import { join } from "node:path"
 import { AdmissionError } from "../../src/memory/admission.ts"
 import { Controller } from "../../src/memory/controller.ts"
 import { GIB } from "../../src/memory/estimate.ts"
@@ -15,36 +13,96 @@ import { capture } from "./logs.ts"
 import { chat, controller, MODEL_A, newTestLLM, run, services, sleep, StepHost } from "./llmtest.ts"
 import { newTestService, tryAcquire } from "./servicetest.ts"
 
-interface Step {
-  readonly availableGiB?: number | null
-  readonly pressure?: string
-  readonly idle?: number
-  readonly grace?: boolean
-}
-interface Want {
-  readonly step: Step
-  readonly state: string
-  readonly normalSamples: number
-  readonly action: string
-  readonly actions: ReadonlyArray<string>
-  readonly events: ReadonlyArray<{ severity: string; event: string; attributes: Record<string, string> }>
+/** [available GiB (null: unmeasured), state, normal samples, actions, transition logged] */
+type PressureStep = [
+  number | null,
+  string,
+  number,
+  string,
+  string,
+  { idle?: number; grace?: boolean; unknown?: boolean }?
+]
+
+const SEQUENCES: Readonly<Record<string, ReadonlyArray<PressureStep>>> = {
+  "drain to critical and recover": [
+    [30, "healthy", 0, "", ""],
+    [20, "healthy", 0, "", ""],
+    [13, "healthy", 0, "", ""],
+    [11.5, "constrained", 0, "evict-idle", "warn healthy>constrained", { idle: 1 }],
+    [10.5, "constrained", 0, "evict-idle fail-video", "", { idle: 0 }],
+    [9, "critical", 0, "fail-video evict-all", "error constrained>critical"],
+    [8, "critical", 0, "", ""],
+    [11, "critical", 0, "", ""],
+    [14, "critical", 1, "", ""],
+    [14, "critical", 2, "", ""],
+    [14, "healthy", 0, "", "info critical>healthy"],
+    [14, "healthy", 0, "", ""]
+  ],
+  "constrained recovery resets": [
+    [11, "constrained", 0, "evict-idle", "warn healthy>constrained", { idle: 1 }],
+    [13, "constrained", 1, "evict-idle", "", { idle: 0 }],
+    [13, "constrained", 2, "evict-idle", "", { idle: 0 }],
+    [11, "constrained", 0, "evict-idle fail-video", "", { idle: 0 }],
+    [13, "constrained", 1, "evict-idle", "", { idle: 0 }],
+    [13, "constrained", 2, "evict-idle", "", { idle: 0 }],
+    [13, "healthy", 0, "", "info constrained>healthy"],
+    [13, "healthy", 0, "", ""]
+  ],
+  "constrained nothing idle": [
+    [11.9, "constrained", 0, "evict-idle fail-video", "warn healthy>constrained", { idle: 0 }],
+    [11.9, "constrained", 0, "evict-idle", "", { idle: 0, grace: true }],
+    [11.9, "constrained", 0, "evict-idle fail-video", "", { idle: 0 }],
+    [12.5, "constrained", 1, "evict-idle", "", { idle: 0 }]
+  ],
+  "unknown samples hold state": [
+    [9, "critical", 0, "fail-video evict-all", "error healthy>critical"],
+    [null, "critical", 0, "", ""],
+    [14, "critical", 1, "", ""],
+    [14, "critical", 2, "", ""],
+    [14, "critical", 0, "", "", { unknown: true }],
+    [14, "critical", 1, "", ""],
+    [14, "critical", 2, "", ""],
+    [14, "healthy", 0, "", "info critical>healthy"],
+    [9, "critical", 0, "fail-video evict-all", "error healthy>critical"]
+  ],
+  "critical flaps": [
+    [9, "critical", 0, "fail-video evict-all", "error healthy>critical"],
+    [9.7, "critical", 0, "", ""],
+    [9.5, "critical", 0, "", ""],
+    [12.2, "critical", 1, "", ""],
+    [9.59, "critical", 0, "", ""],
+    [9.61, "critical", 0, "", ""],
+    [20, "critical", 1, "", ""],
+    [20, "critical", 2, "", ""],
+    [20, "healthy", 0, "", "info critical>healthy"]
+  ],
+  thresholds: [
+    [12, "healthy", 0, "", ""],
+    [11.9990234375, "constrained", 0, "evict-idle fail-video", "warn healthy>constrained", { idle: 0 }],
+    [9.6, "constrained", 0, "evict-idle fail-video", ""],
+    [9.5990234375, "critical", 0, "fail-video evict-all", "error constrained>critical"],
+    [9.6, "critical", 0, "", ""],
+    [12, "critical", 1, "", ""],
+    [12, "critical", 2, "", ""],
+    [12, "healthy", 0, "", "info critical>healthy"],
+    [12, "healthy", 0, "", ""]
+  ]
 }
 
-const recorded = JSON.parse(fs.readFileSync(join(import.meta.dir, "testdata/memory-pressure.json"), "utf8")) as {
-  sequences: Record<string, ReadonlyArray<Want>>
-}
+const ACTION: Record<string, string> = { healthy: "allow", constrained: "constrain", critical: "emergency-stop" }
 
 const LEVEL: Record<string, string> = { Info: "info", Warn: "warn", Error: "error", Debug: "debug" }
 
-for (const [name, steps] of Object.entries(recorded.sequences)) {
+for (const [name, steps] of Object.entries(SEQUENCES)) {
   test(`memory pressure: ${name}`, async () => {
-    let step: Step = {}
+    let available: number | null = null
+    let extra: { idle?: number; grace?: boolean; unknown?: boolean } = {}
     const host: HostProvider = {
       topology: () => ({ unified: true, systemCapacity: 64 * GIB, gpuWorkingSetBytes: 48 * GIB }),
       snapshot: Effect.sync(() =>
-        step.availableGiB === undefined || step.availableGiB === null
+        available === null || extra.unknown === true
           ? { available: -1, pressure: "unknown" }
-          : { available: Math.round(step.availableGiB * GIB), pressure: step.pressure || "normal" }
+          : { available: Math.round(available * GIB), pressure: "normal" }
       ),
       footprint: () => Effect.succeed(undefined)
     }
@@ -58,28 +116,27 @@ for (const [name, steps] of Object.entries(recorded.sequences)) {
     let actions: Array<string> = []
     let reason: RuntimeFailure | undefined
     const target: PressureTarget = {
-      evictIdle: () => Effect.sync(() => (actions.push("evict-idle"), step.idle ?? 0)),
+      evictIdle: () => Effect.sync(() => (actions.push("evict-idle"), extra.idle ?? 0)),
       evictAll: (r) => Effect.sync(() => (actions.push("evict-all"), (reason = r))),
-      withinReclaimGrace: () => step.grace ?? false
+      withinReclaimGrace: () => extra.grace ?? false
     }
     const m = new PressureMonitor(mem, target)
     m.failVideo = Effect.sync(() => actions.push("fail-video"))
     const logs = capture()
-    for (const [i, want] of steps.entries()) {
-      step = want.step
+    for (const [i, [gib, state, normalSamples, expected, logged, options]] of steps.entries()) {
+      available = gib
+      extra = options ?? {}
       actions = []
       logs.clear()
       await Effect.runPromise(m.poll.pipe(Effect.provide(logs.layer)))
       const tr = m.lastTransition!
-      expect([i, tr.state, tr.normalSamples, tr.action]).toEqual([i, want.state, want.normalSamples, want.action])
-      expect([i, actions]).toEqual([i, [...want.actions]])
-      const events = logs.records.map((r) => ({
-        severity: LEVEL[r.level] ?? r.level,
-        event: String(r.ann["event"]),
-        attributes: r.attrs
-      }))
-      expect([i, events]).toEqual([i, [...want.events]])
-      if (want.state === "critical" && actions.length > 0) {
+      expect([i, tr.state, tr.normalSamples, tr.action]).toEqual([i, state, normalSamples, ACTION[state]!])
+      expect([i, actions.join(" ")]).toEqual([i, expected])
+      const events = logs.records.map(
+        (r) => `${LEVEL[r.level] ?? r.level} ${String(r.attrs["previous_state"])}>${String(r.attrs["current_state"])}`
+      )
+      expect([i, events.join()]).toEqual([i, logged])
+      if (state === "critical" && actions.length > 0) {
         expect(reason instanceof UnavailableError && reason.emergency).toBe(true)
       }
     }

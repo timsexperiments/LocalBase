@@ -1,23 +1,24 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { describe, expect, test } from "bun:test"
-import { Effect, Result } from "effect"
+import { Effect, Result, Logger, References } from "effect"
 import * as fs from "node:fs"
 import { join } from "node:path"
 import { CODE_CANCELLED } from "../../src/acquire/limits.ts"
-import { CODE_LOCAL_PATH, CODE_PRIVATE_ADDRESS, RefusedError } from "../../src/acquire/client.ts"
+import { CODE_LOCAL_PATH, CODE_PRIVATE_ADDRESS } from "../../src/acquire/client.ts"
 import { resolve as acquireResolve } from "../../src/acquire/acquire.ts"
 import type { Principal } from "../../src/auth/auth.ts"
 import { dir as backendsDir, load as loadBackends } from "../../src/backends/definition.ts"
 import { INCOMPATIBLE, LIKELY, SUPPORTED, type Finding } from "../../src/backends/detect.ts"
 import type { Recommendation } from "../../src/backends/routing.ts"
-import { loadWithFormer } from "../../src/catalog/catalog.ts"
+import { loadWithFormer } from "../catalog/former.ts"
 import { type Library, open as openLibrary } from "../../src/library/library.ts"
 import { init } from "../../src/root/root.ts"
 import { LOCAL_PATH_IMPORTS_KEY, PRIVATE_IMPORTS_KEY } from "../../src/store/settings.ts"
 import { type Store, open as openStore } from "../../src/store/handle.ts"
 import type { Deps } from "../../src/web/core.ts"
-import { type BackendView, customChoice, type ImportForm, type OptionView, resolvePlan } from "../../src/web/imports.ts"
+import { type BackendView, customChoice, type OptionView } from "../../src/web/imports.ts"
+import { type ImportRequest, resolveImport } from "../../src/library/imports.ts"
 import { makeUI, type WebUI } from "../../src/web/ui.ts"
 import { cleanup, run, serve, setEnv, slowSource, tempDir } from "../library/helpers.ts"
 import { get, post } from "./harness.ts"
@@ -55,6 +56,14 @@ interface BackendPages {
   readonly uiWith: (d: Partial<Deps>, ...perms: Array<string>) => WebUI
 }
 
+/** The same UI, keeping what its requests log. */
+const logging = (web: WebUI, logs: Array<Logged>): WebUI => {
+  const logger = Logger.make(({ message, fiber }) => {
+    logs.push({ message: String(message), attrs: fiber.getRef(References.CurrentLogAnnotations) })
+  })
+  return { ...web, handle: (r, tls) => web.handle(r, tls).pipe(Effect.provide(Logger.layer([logger]))) }
+}
+
 const newBackendPages = async (): Promise<BackendPages> => {
   const dir = tempDir()
   setEnv("XDG_RUNTIME_DIR", dir)
@@ -85,7 +94,7 @@ const newBackendPages = async (): Promise<BackendPages> => {
     lib,
     logs,
     uiWith,
-    ui: (...perms) => uiWith({ log: (_level, message, attrs) => logs.push({ message, attrs }) }, ...perms)
+    ui: (...perms) => logging(uiWith({}, ...perms), logs)
   }
 }
 
@@ -256,7 +265,7 @@ describe("backends", () => {
     expect(w.status).toBe(200)
   })
 
-  test("records a backend chosen while importing", async () => {
+  test("records an import, and a backend chosen with it", async () => {
     const p = await newBackendPages()
     await run(p.st.setSetting(PRIVATE_IMPORTS_KEY, "on"))
     const src = slowSource()
@@ -277,6 +286,14 @@ describe("backends", () => {
     await start("chose", "llama.cpp-cpu")
     await start("auto", "auto")
     await start("none", "")
+    const started = events(p.logs, "audit.imports-changed")
+    expect(started.map((e) => [e.action, e.actor_id, e.target_kind])).toEqual(
+      Array(3).fill(["start", "browser:someone", "import-job"])
+    )
+    await adminPost(manager, "/app/models/import/cancel", { job: "imp_none" })
+    expect(events(p.logs, "audit.imports-refused").map((e) => [e.action, e.status, e.reason])).toEqual([
+      ["cancel", 404, "import_not_found"]
+    ])
     const got = events(p.logs, BACKEND_CHANGED)
     expect(got.length).toBe(1)
     const e = got[0] ?? {}
@@ -290,34 +307,26 @@ describe("backends", () => {
 })
 
 describe("imports", () => {
-  test("refuses private addresses on the import page", async () => {
+  test("refuses private addresses and local paths until they are allowed", async () => {
     // A configured mirror explicitly allows its host, even when it is on loopback.
     setEnv("HF_ENDPOINT", "")
-    const dir = tempDir()
-    const st = await run(openStore(join(dir, "local-base.db")))
-    cleanup(() => run(Effect.ignore(st.close)))
+    const { lib, st } = await newBackendPages()
     let reached = 0
     const srv = serve(() => {
       reached++
       return new Response("")
     })
-    const u = makeUI({ store: st, rootDir: tempDir() }).ui
-    const form = (o: Partial<ImportForm>): ImportForm => ({
-      Source: "",
-      File: "",
-      Task: "chat",
-      AuthProfile: "",
-      SHA256: "",
-      ID: "x",
-      Backend: "",
-      AllowHTTP: false,
-      Confirm: false,
+    const form = (o: Partial<ImportRequest>): ImportRequest => ({
+      source: "",
+      task: "chat",
+      id: "x",
+      confirmed: false,
       ...o
     })
-    const source = form({ Source: srv + "/m.gguf", AllowHTTP: true, Confirm: true })
-    const code = async (f: ImportForm): Promise<string> => {
-      const res = await run(resolvePlan(u, f))
-      if (Result.isSuccess(res) || !(res.failure instanceof RefusedError)) return ""
+    const source = form({ source: srv + "/m.gguf", allowHttp: true, confirmed: true })
+    const code = async (f: ImportRequest): Promise<string> => {
+      const res = await run(Effect.result(resolveImport(lib, f, "")))
+      if (Result.isSuccess(res)) return ""
       // The page shows this text to whoever is signed in, perhaps on a phone.
       expect(res.failure.message).not.toContain("configure")
       expect(res.failure.message).not.toContain("allow-")
@@ -325,14 +334,15 @@ describe("imports", () => {
     }
     expect(await code(source)).toBe(CODE_PRIVATE_ADDRESS)
     expect(reached).toBe(0)
-    const path = form({ Source: join(tempDir(), "file.gguf") })
+    const path = form({ source: join(tempDir(), "file.gguf") })
     expect(await code(path)).toBe(CODE_LOCAL_PATH)
     await run(st.setSetting(PRIVATE_IMPORTS_KEY, "on"))
-    await run(resolvePlan(u, source))
+    await run(Effect.result(resolveImport(lib, source, "")))
     expect(reached).toBe(1)
     expect(await code(path)).toBe(CODE_LOCAL_PATH)
     await run(st.setSetting(LOCAL_PATH_IMPORTS_KEY, "on"))
-    expect(await code(path)).toBe("")
+    // Allowed now, so it gets as far as not finding the file.
+    expect(await code(path)).toBe("import_unresolved")
   })
 
   test("describes findings and sizes plainly", async () => {

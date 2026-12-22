@@ -305,7 +305,7 @@ test("built-ins load", () => {
   expect(B.compareVersions("v1.2.10", "v1.2.9")).toBeGreaterThan(0)
   // Every definition file is embedded too.
   const files = fs
-    .readdirSync(join(REPO, "internal/backends/builtin"))
+    .readdirSync(join(REPO, "effect/assets/backends/builtin"))
     .filter((n) => n.endsWith(".json"))
     .sort()
   expect([...B.BUILTIN_FILE_NAMES]).toEqual(files)

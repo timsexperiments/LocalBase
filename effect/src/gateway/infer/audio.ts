@@ -11,10 +11,13 @@ import { MAX_REQUEST_BYTES, readBounded } from "../httpx/json.ts"
 import { readMultipart } from "../httpx/multipart.ts"
 import { pathOf } from "../browser/paths.ts"
 import { CurrentRequestId, clientGone, type Handler, leased } from "./handler.ts"
-import { backendCall, backendGone, cancelled, memoryInterrupted, readLimited, runtimeError } from "./relay.ts"
+import { backendCall, backendGone, cancelled, memoryInterrupted, runtimeError } from "./relay.ts"
+import { BodyTooLargeError, readBounded as readResponse } from "../../shared/body.ts"
 import { Inference } from "./telemetry.ts"
 import type { Obj } from "./validate.ts"
 import { isObject } from "../../shared/guards.ts"
+
+const MAX_TRANSCRIPTION_ANSWER = 64 << 20
 
 const TRANSCRIPTION_FORMATS = ["json", "text", "srt", "verbose_json", "vtt"]
 
@@ -74,7 +77,7 @@ export const normalizeTranscriptionJSON = (d: Obj, format: string): Obj => {
 }
 
 /** POST /v1/audio/transcriptions and /v1/audio/translations. */
-export const transcription = (h: Handler) =>
+export const transcription = Effect.fn("infer.transcription")((h: Handler) =>
   leased((scope) =>
     Effect.gen(function* () {
       const started = Date.now()
@@ -191,9 +194,13 @@ export const transcription = (h: Handler) =>
       }
       const resp = sent.success
       t.upstreamStatus = resp.status
-      const read = yield* Effect.result(readLimited(resp, (64 << 20) - 1))
+      const read = yield* Effect.result(readResponse(resp, MAX_TRANSCRIPTION_ANSWER))
       const okStatus = resp.status >= 200 && resp.status <= 299
       if ((read._tag === "Failure" || !okStatus) && lease.interrupted()) return yield* Effect.flip(memoryInterrupted(t))
+      if (read._tag === "Failure" && read.failure instanceof BodyTooLargeError) {
+        yield* t.finish("error", 502, "response_size_limit")
+        return yield* ApiError.upstreamFailure("The upstream service returned a response that is too large.")
+      }
       if (read._tag === "Failure") {
         if (yield* clientGone) return yield* gone
         return yield* Effect.flip(backendGone(t, "STT"))
@@ -228,3 +235,4 @@ export const transcription = (h: Handler) =>
       return answer
     })
   )
+)

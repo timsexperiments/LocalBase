@@ -15,20 +15,22 @@
 import { Effect, Result } from "effect"
 import { HttpServerRequest, HttpServerResponse } from "effect/http"
 import { authenticated, can, type Principal } from "../../../auth/auth.ts"
-import { checkSpace } from "../../../acquire/limits.ts"
-import { CUSTOM_SOURCE_WARNING, marshalPlan, type Plan } from "../../../acquire/plan.ts"
-import { RefusedError } from "../../../acquire/client.ts"
+import { marshalPlan } from "../../../acquire/plan.ts"
 import { loadProfiles, publicProfile } from "../../../acquire/profiles.ts"
-import { resolve } from "../../../acquire/resolve.ts"
-import { backendChangedEvent } from "../../../audit/audit.ts"
 import { hostCodec, installLabel, installOf } from "../../../backends/host.ts"
 import { recommendationCodec, type Selection, selectionCodec } from "../../../backends/routing.ts"
-import { ImportRunningError, ImportsBusyError, marshalJob } from "../../../library/jobs.ts"
+import {
+  cancelImport,
+  chooseBackend,
+  type ImportRequest,
+  resetBackendChoice,
+  resolveImport,
+  startImport
+} from "../../../library/imports.ts"
+import { marshalJob } from "../../../library/jobs.ts"
 import { type Library, NotFoundError } from "../../../library/library.ts"
 import * as J from "../../../models/json.ts"
-import { TASKS } from "../../../models/model.ts"
-import { boundedText } from "../../../obs/event.ts"
-import { withOperation } from "../../../lease/lease.ts"
+import { Refused, type Unavailable } from "../../../shared/refusal.ts"
 import * as ApiError from "../../httpx/errors.ts"
 import { managementFailureResponse, readManagement, onlyFields, strictDecode } from "../../httpx/management.ts"
 import type { Handler } from "./handler.ts"
@@ -130,14 +132,10 @@ export const modelBackendAPI = (h: Handler): Effect.Effect<Response, never, Req>
     ) {
       return reply.error(ApiError.badRequest("Expected {action: set|reset, model, backendId (for set), variantId?}."))
     }
-    const sel = yield* Effect.result(
-      withOperation(
-        h.opts.root.dir,
-        "update runtime configuration",
-        action === "set" ? l.setBackend(model, backendId, variantId) : l.resetBackend(model)
-      )
-    )
-    return answer(model, sel)
+    const actor = yield* h.actor
+    const change =
+      action === "set" ? chooseBackend(l, model, backendId, variantId, actor) : resetBackendChoice(l, model, actor)
+    return answer(model, yield* Effect.result(change))
   })
 
 const IMPORT_FIELDS = {
@@ -185,92 +183,48 @@ export const modelImportsAPI = (h: Handler): Effect.Effect<Response, never, Req>
     const s = (k: string): string => (typeof in_[k] === "string" ? (in_[k] as string) : "") // typed by strictDecode
     const b = (k: string): boolean => in_[k] === true
     const files = Array.isArray(in_["files"]) ? (in_["files"] as Array<string>) : [] // "strings" decodes to string[]
-    if (s("action") === "cancel") {
+    const action = s("action")
+    const actor = yield* h.actor
+    const failed = (e: Refused | Unavailable) => {
+      if (!(e instanceof Refused)) return reply.error(ApiError.serviceUnavailable(e.service))
+      if (e.status === 429) reply.set("Retry-After", "5")
+      return reply.refused(e)
+    }
+    if (action === "cancel") {
       if (s("job") === "" || !onlyFields(text, "job")) {
         return reply.error(ApiError.badRequest("Expected {action: cancel, job}.", "job"))
       }
-      if (!l.cancelImport(s("job"))) {
-        return reply.fail(404, "invalid_request_error", "import_not_found", "No import with that id.", "job")
-      }
+      const cancelled = yield* Effect.result(cancelImport(l, s("job"), actor))
+      if (Result.isFailure(cancelled)) return failed(cancelled.failure)
       const job = l.job(s("job"))
       return reply.noStore(200, job === undefined ? null : raw(marshalJob(job)))
     }
-    if ((s("action") !== "resolve" && s("action") !== "start") || s("source") === "") {
+    if ((action !== "resolve" && action !== "start") || s("source") === "") {
       return reply.error(ApiError.badRequest("Expected {action: resolve|start, source, ...} or {action: cancel, job}."))
     }
-    if (s("task") !== "" && !TASKS.includes(s("task"))) return reply.error(ApiError.badRequest("Unknown task."))
-    const backend = s("backend")
-    if (backend !== "" && backend !== "auto" && l.registry.get(backend) === undefined) {
-      return reply.error(ApiError.badRequest("That backend is not registered."))
+    const request: ImportRequest = {
+      source: s("source"),
+      files,
+      revision: s("revision"),
+      sha256: s("sha256"),
+      authProfile: s("authProfile"),
+      allowHttp: b("allowHttp"),
+      id: s("id"),
+      name: s("name"),
+      task: s("task"),
+      confirmed: b("confirmCustomSource")
     }
-    const cfg = yield* Effect.result(h.opts.store.loadConfig())
-    const token = Result.isSuccess(cfg) ? cfg.success.hfToken : ""
-    const allowPrivate = yield* h.opts.store.privateImportsAllowed()
-    const allowLocal = yield* h.opts.store.localPathImportsAllowed()
-    const resolved = yield* Effect.result(
-      resolve(h.opts.root.dir, {
-        source: s("source"),
-        files,
-        revision: s("revision"),
-        sha256: s("sha256"),
-        authProfile: s("authProfile"),
-        allowHttp: b("allowHttp"),
-        id: s("id"),
-        name: s("name"),
-        task: s("task"),
-        hfToken: token,
-        allowPrivate,
-        allowLocal,
-        confirmed: b("confirmCustomSource")
-      })
-    )
-    if (Result.isFailure(resolved)) {
-      const err = resolved.failure
-      if (err instanceof RefusedError) return reply.fail(403, "invalid_request_error", err.code, err.message, "source")
-      return reply.fail(400, "invalid_request_error", "import_unresolved", boundedText(err.message, 1024))
-    }
-    const plan: Plan = resolved.success
-    if (s("action") === "resolve") {
+    if (action === "resolve") {
+      const resolved = yield* Effect.result(resolveImport(l, request, s("backend")))
+      if (Result.isFailure(resolved)) return failed(resolved.failure)
       return reply.noStore(200, {
-        plan: raw(marshalPlan(plan)),
-        recommendation: raw(J.marshal(l.preview(plan), recommendationCodec))
+        plan: raw(marshalPlan(resolved.success)),
+        recommendation: raw(J.marshal(l.preview(resolved.success), recommendationCodec))
       })
     }
-    if (plan.choices.length > 0) {
-      return reply.fail(
-        400,
-        "invalid_request_error",
-        "import_choose_file",
-        "The repository has several weight files; choose one."
-      )
-    }
-    if (plan.custom && !b("confirmCustomSource")) {
-      return reply.fail(400, "invalid_request_error", "custom_source_unconfirmed", CUSTOM_SOURCE_WARNING)
-    }
-    if (plan.task === "") {
-      return reply.fail(400, "invalid_request_error", "import_task_required", "Choose what the model does.")
-    }
-    const space = yield* Effect.result(checkSpace(h.opts.root.dir, plan))
-    if (Result.isFailure(space) && space.failure instanceof RefusedError) {
-      return reply.fail(507, "invalid_request_error", space.failure.code, space.failure.message)
-    }
-    const started = yield* Effect.result(l.startImport(plan, backend))
-    if (Result.isFailure(started)) {
-      const err = started.failure
-      if (err instanceof ImportsBusyError) {
-        reply.set("Retry-After", "5")
-        return reply.fail(429, "rate_limit_error", "import_busy", err.message)
-      }
-      if (err instanceof ImportRunningError)
-        return reply.fail(409, "invalid_request_error", "import_running", err.message)
-      return reply.error(ApiError.serviceUnavailable("Model management"))
-    }
-    if (backend !== "" && backend !== "auto") {
-      const actor = h.opts.auditActor !== undefined ? yield* h.opts.auditActor : { kind: p.kind, id: p.id }
-      const e = backendChangedEvent(actor, "import", plan.id, backend)
-      yield* Effect.logInfo(e.message).pipe(Effect.annotateLogs(Object.fromEntries(e.attrs)))
-    }
-    return reply.noStore(202, { job: started.success, plan: raw(marshalPlan(plan)) })
+    const started = yield* Effect.result(startImport(l, request, s("backend"), actor))
+    if (Result.isFailure(started)) return failed(started.failure)
+    return reply.noStore(202, { job: started.success.job, plan: raw(marshalPlan(started.success.plan)) })
   })
 
 /** Auth profiles' ids, origins and header names. Header values never leave the credential file. */

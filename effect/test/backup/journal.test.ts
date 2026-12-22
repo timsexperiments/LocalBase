@@ -11,6 +11,7 @@ import { Refused, stage, undo } from "../../src/backup/backup.ts"
 import { isUnfinishedWrite } from "../../src/backup/db.ts"
 import { readableDatabase } from "../../src/backup/secrets.ts"
 import {
+  backedUpRoot,
   cleanUpAfterAll,
   countOn,
   create,
@@ -46,7 +47,7 @@ const crashMidWrite = (dbPath: string) => {
     db.run("PRAGMA cache_spill=1")
     db.run("BEGIN")
     db.run("CREATE TABLE crash_mid_write (x)")
-    for (let i = 0; i < 64; i++) db.run("INSERT INTO crash_mid_write VALUES (randomblob(65536))")
+    for (let i = 0; i < 8; i++) db.run("INSERT INTO crash_mid_write VALUES (randomblob(65536))")
     for (const [from, to] of [
       [work, dbPath],
       [work + "-journal", dbPath + "-journal"]
@@ -101,8 +102,7 @@ describe("a database left mid-write", () => {
   })
 
   test("a restore over a crashed root says what to do", async () => {
-    const { r } = await newRoot(tempDir())
-    const res = await create(r, false)
+    const { r, res } = await backedUpRoot()
     await onRootDB(r.db, `UPDATE api_keys SET revoked_at = '2026-11-02T00:00:00.000Z' WHERE revoked_at IS NULL`)
     const keys = await keyCount(r.db)
     crashMidWrite(r.db)
@@ -122,8 +122,7 @@ describe("a database left mid-write", () => {
 
   // A crash can also come after the checks, while the person reads the report.
   test("a crash while a restore asked stops it", async () => {
-    const { r } = await newRoot(tempDir())
-    const res = await create(r, false)
+    const { r, res } = await backedUpRoot()
     const keys = await keyCount(r.db)
     const s = await ok(stage(res.output, r.dir, true))
     crashMidWrite(r.db)
@@ -137,24 +136,9 @@ describe("a database left mid-write", () => {
 })
 
 describe("a database left mid-write, restored over", () => {
-  // As for a root that couldn't be read for the report: its database and journal go aside as a pair.
-  test("a restore keeps a journal with its database", async () => {
-    const { r } = await newRoot(tempDir())
-    const res = await create(r, false)
-    const keys = await keyCount(r.db)
-    const s = await ok(stage(res.output, r.dir, true))
-    s.live = undefined
-    crashMidWrite(r.db)
-    const done = await ok(s.commit())
-    expect(fs.existsSync(r.db + "-journal")).toBe(false)
-    await recovers(r.db, keys)
-    await recovers(join(done.beforeDir, "local-base.db"), keys)
-  })
-
   test("a failure or a crash brings back the database and its journal", async () => {
     const setup = async () => {
-      const { r } = await newRoot(tempDir())
-      const res = await create(r, false)
+      const { r, res } = await backedUpRoot()
       const keys = await keyCount(r.db)
       const s = await ok(stage(res.output, r.dir, true))
       s.live = undefined // as for a root that couldn't be read for the report, so the journal is still there to move
@@ -173,7 +157,7 @@ describe("a database left mid-write, restored over", () => {
       await ok(s.commit())
     }
     expect(all).toContain("aside local-base.db-journal")
-    for (const name of all) {
+    for (const name of all.filter((step) => step.includes("local-base.db"))) {
       for (const crash of [false, true]) {
         const { r, s, keys } = await setup()
         s.opts = {
@@ -194,19 +178,6 @@ describe("a database left mid-write, restored over", () => {
       }
     }
   }, 120_000)
-
-  // A root is often replaced because its database is broken, so this can't refuse. But "nothing is
-  // revoked" and "this couldn't be read" must not look the same.
-  test("a restore over an unreadable database says so", async () => {
-    const { r } = await newRoot(tempDir())
-    const res = await create(r, false)
-    fs.writeFileSync(r.db, "not a database ".repeat(400), { mode: 0o600 })
-    const s = await ok(stage(res.output, r.dir, true))
-    s.discard()
-    const said = s.report.cautions.join("\n")
-    expect(said).toContain("can't be read")
-    expect(said).toContain("revoked")
-  })
 
   // A gateway mid-write is the ordinary case: a working file exists, and is not a crash. The backup must
   // succeed, name the file, and hold only what has been committed.

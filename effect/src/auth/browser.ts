@@ -8,12 +8,13 @@ import { Data, Effect, Fiber, Semaphore, Schema } from "effect"
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto"
 import { Sampler } from "../obs/sampler.ts"
 import type { Store } from "../store/handle.ts"
-import { marshal } from "../lease/record.ts"
+import { marshal } from "../shared/json.ts"
 import type { BrowserAccess, Registration } from "./access.ts"
 import type { Decision, Identity } from "./decision.ts"
 import { resolvePolicy } from "./decision.ts"
 import { issuersOf, magicIssuer } from "./issuers.ts"
-import { type Fetch, JWKS, readLimited } from "./jwt.ts"
+import { type Fetch, JWKS } from "./jwt.ts"
+import { BodyTooLargeError, readBounded } from "../shared/body.ts"
 import { validEmail } from "./policy.ts"
 import { loadPolicy } from "./policyStore.ts"
 import {
@@ -445,11 +446,10 @@ export class Browser {
       )
     }
     const asFailure = (e: unknown) => new IdPError({ message: e instanceof Error ? e.message : String(e) })
-    return Effect.tryPromise({ try: () => readLimited(resp, MAX_IDP_RESPONSE), catch: asFailure }).pipe(
+    return readBounded(resp, MAX_IDP_RESPONSE).pipe(
+      Effect.mapError((e) => (e instanceof BodyTooLargeError ? tooBig : asFailure(e))),
       Effect.flatMap((body) =>
-        body.length > MAX_IDP_RESPONSE
-          ? Effect.fail(tooBig)
-          : Effect.try({ try: (): unknown => JSON.parse(new TextDecoder().decode(body)), catch: asFailure })
+        Effect.try({ try: (): unknown => JSON.parse(new TextDecoder().decode(body)), catch: asFailure })
       )
     )
   }
@@ -580,7 +580,7 @@ export class Browser {
       const cfg = self.config
       if (cfg === undefined) return deny(404)
       if (cfg.provider.kind !== "direct") return redirect(cfg.origin + "/app")
-      const regs = cfg.provider.registrations.filter((reg) => reg.kind !== "github-oauth")
+      const regs = cfg.provider.registrations
       const q = queryOf(r.url)
       const id = queryGet(q, "provider")
       const given = q.has("provider")

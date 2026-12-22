@@ -1,13 +1,10 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * Browser access configuration: `<root>/ui-access.json`. A GitHub OAuth registration can be stored but offers
- * no sign-in.
- */
+/** Browser access configuration: `<root>/ui-access.json`. */
 import { Data, Effect } from "effect"
 import * as fs from "node:fs"
 import { join } from "node:path"
-import { marshal } from "../lease/record.ts"
+import { marshal } from "../shared/json.ts"
 import { writePrivateChecked } from "../safefile/safefile.ts"
 import { canonical, isPermission } from "./auth.ts"
 import { decodeFields, DecodeError, str } from "./decode.ts"
@@ -24,17 +21,13 @@ export interface ClientAuth {
 
 /** One direct sign-in provider. */
 export interface Registration {
-  /** oidc | magic-link | github-oauth */
+  /** oidc | magic-link */
   kind: string
   id: string
   name: string
   issuer: string
   clientId: string
   clientAuthentication: ClientAuth | undefined
-  /** github-oauth only. */
-  clientSecret: string
-  /** github-oauth: the registration as written, kept as it was. */
-  raw?: unknown
 }
 
 /** A registration with only the fields given set. */
@@ -45,7 +38,6 @@ export const registration = (
   issuer: "",
   clientId: "",
   clientAuthentication: undefined,
-  clientSecret: "",
   ...r
 })
 
@@ -118,8 +110,6 @@ export const validateAccess = (b: BrowserAccess): string | undefined => {
           case "magic-link":
             magic++
             break
-          case "github-oauth":
-            break
           default:
             return `unknown registration kind ${r.kind}`
         }
@@ -133,9 +123,8 @@ export const validateAccess = (b: BrowserAccess): string | undefined => {
 
 // --- JSON -----------------------------------------------------------------------------------
 
-/** A registration as json.Marshal writes it: the original for a GitHub one. */
+/** A registration as it is written, empty fields left out. */
 export const registrationValue = (r: Registration): unknown => {
-  if (r.raw !== undefined) return r.raw
   const out: Record<string, unknown> = { kind: r.kind, id: r.id, name: r.name }
   if (r.issuer !== "") out["issuer"] = r.issuer
   if (r.clientId !== "") out["clientId"] = r.clientId
@@ -144,11 +133,10 @@ export const registrationValue = (r: Registration): unknown => {
     if (r.clientAuthentication.clientSecret !== "") ca["clientSecret"] = r.clientAuthentication.clientSecret
     out["clientAuthentication"] = ca
   }
-  if (r.clientSecret !== "") out["clientSecret"] = r.clientSecret
   return out
 }
 
-/** A configuration as json.Marshal writes the struct, in its field order. */
+/** A configuration as it is written. */
 export const accessValue = (a: BrowserAccess): unknown => {
   const provider: Record<string, unknown> = { kind: a.provider.kind }
   if (a.provider.teamDomain !== "") provider["teamDomain"] = a.provider.teamDomain
@@ -165,25 +153,21 @@ export const decodeRegistration = (v: unknown): Registration => {
     name: "string",
     issuer: "string",
     clientId: "string",
-    clientAuthentication: "any",
-    clientSecret: "string"
+    clientAuthentication: "any"
   })
   let clientAuthentication: ClientAuth | undefined
   if (f["clientAuthentication"] !== undefined) {
     const ca = decodeFields(f["clientAuthentication"], { kind: "string", clientSecret: "string" })
     clientAuthentication = { kind: str(ca, "kind"), clientSecret: str(ca, "clientSecret") }
   }
-  const r: Registration = {
+  return {
     kind: str(f, "kind"),
     id: str(f, "id"),
     name: str(f, "name"),
     issuer: str(f, "issuer"),
     clientId: str(f, "clientId"),
-    clientAuthentication,
-    clientSecret: str(f, "clientSecret")
+    clientAuthentication
   }
-  if (r.kind === "github-oauth") r.raw = v
-  return r
 }
 
 /** Reads ui-access.json's value; throws DecodeError. */
@@ -337,10 +321,9 @@ export const accessSummary = (b: BrowserAccess): Record<string, unknown> => {
   } else {
     provider = {
       kind: b.provider.kind,
-      registrations: b.provider.registrations.map((r) => {
-        switch (r.kind) {
-          case "oidc":
-            return {
+      registrations: b.provider.registrations.map((r) =>
+        r.kind === "oidc"
+          ? {
               clientAuthentication: r.clientAuthentication?.kind ?? "",
               clientId: r.clientId,
               id: r.id,
@@ -348,11 +331,8 @@ export const accessSummary = (b: BrowserAccess): Record<string, unknown> => {
               kind: r.kind,
               name: r.name
             }
-          case "github-oauth":
-            return { clientAuthentication: "client-secret", clientId: r.clientId, id: r.id, kind: r.kind, name: r.name }
-        }
-        return { id: r.id, kind: r.kind, name: r.name }
-      })
+          : { id: r.id, kind: r.kind, name: r.name }
+      )
     }
   }
   return { origin: b.origin, permissions: b.permissions, provider }

@@ -93,6 +93,8 @@ export interface RouteSpec {
   /** The area a change through this route is audited under; describe says what changed. */
   readonly audit?: string
   readonly describe?: ChangeDescriber
+  /** The operation behind the route logs its changes; only refusals are logged here. */
+  readonly byOperation?: true
 }
 
 /** What the browser may call under /_localbase/voices/. */
@@ -276,7 +278,8 @@ export const API_ROUTES: ReadonlyArray<RouteSpec> = [
     access: { checks: { GET: read, POST: manage } },
     handler: "modelBackend",
     ui: GET_POST,
-    audit: "model-backend"
+    audit: "model-backend",
+    byOperation: true
   },
   {
     pattern: "/_localbase/model-management",
@@ -284,6 +287,7 @@ export const API_ROUTES: ReadonlyArray<RouteSpec> = [
     handler: "modelManagement",
     ui: GET_POST,
     audit: "models",
+    byOperation: true,
     describe: modelsChange
   },
   {
@@ -291,6 +295,7 @@ export const API_ROUTES: ReadonlyArray<RouteSpec> = [
     access: { checks: { GET: read, POST: manage } },
     handler: "defaultChatModels",
     audit: "default-models",
+    byOperation: true,
     describe: defaultModelsChange
   },
   {
@@ -299,6 +304,7 @@ export const API_ROUTES: ReadonlyArray<RouteSpec> = [
     handler: "modelDiscovery",
     ui: POST,
     audit: "discovery",
+    byOperation: true,
     describe: discoveryChange
   },
   {
@@ -308,6 +314,7 @@ export const API_ROUTES: ReadonlyArray<RouteSpec> = [
     handler: "modelImports",
     ui: GET_POST,
     audit: "imports",
+    byOperation: true,
     describe: importsChange
   },
   {

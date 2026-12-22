@@ -19,7 +19,8 @@ import { isObject } from "../../shared/guards.ts"
 import { decodeBody, MAX_REQUEST_BYTES, readBounded, typeName } from "../httpx/json.ts"
 import { HttpServerRequest } from "effect/http"
 import { CurrentRequestId, clientGone, type Handler, leased, type ServiceLease } from "./handler.ts"
-import { backendCall, backendGone, cancelled, memoryInterrupted, readLimited, runtimeError } from "./relay.ts"
+import { backendCall, backendGone, cancelled, memoryInterrupted, runtimeError } from "./relay.ts"
+import { BodyTooLargeError, readBounded as readResponse } from "../../shared/body.ts"
 import { Inference } from "./telemetry.ts"
 import { MAX_LISTED_KEYS, shortKey } from "./validate.ts"
 
@@ -213,6 +214,13 @@ class SpeechFailure extends Data.TaggedError("SpeechFailure")<{
 const gone = () => new SpeechFailure({ kind: "gone", message: "the speech backend went away" })
 const upstream = (message: string) => new SpeechFailure({ kind: "upstream", message })
 
+const audioBody = (resp: Response, limit: number) =>
+  readResponse(resp, limit).pipe(
+    Effect.mapError((e) =>
+      e instanceof BodyTooLargeError ? upstream("Speech output exceeds the native frame limit.") : gone()
+    )
+  )
+
 /** PCM16 mono 24 kHz samples. */
 const generateSpeech = (h: Handler, lease: ServiceLease, req: SpeechRequest, t: Inference, signal: AbortSignal) =>
   Effect.gen(function* () {
@@ -245,9 +253,9 @@ const generateSpeech = (h: Handler, lease: ServiceLease, req: SpeechRequest, t: 
           payload["voice"] = file
         }
         const resp = yield* call("/v1/audio/speech", JSON.stringify(payload))
-        const wav = yield* readLimited(resp, SPEECH_MAX_PCM_BYTES * 4 + (1 << 20)).pipe(Effect.mapError(gone))
+        const wav = yield* audioBody(resp, SPEECH_MAX_PCM_BYTES * 4 + (1 << 20))
         if (resp.status !== 200) return yield* upstream(`Speech runtime rejected the request (HTTP ${resp.status}).`)
-        const pcm = wavSamples(wav.subarray(0, SPEECH_MAX_PCM_BYTES * 4 + (1 << 20)))
+        const pcm = wavSamples(wav)
         if (pcm === undefined || pcm.length === 0 || pcm.length % 2 !== 0) {
           return yield* upstream("Speech runtime returned an unexpected audio format.")
         }
@@ -277,8 +285,7 @@ const generateSpeech = (h: Handler, lease: ServiceLease, req: SpeechRequest, t: 
           ) {
             return yield* upstream("Speech runtime returned an unexpected audio format.")
           }
-          const pcm = yield* readLimited(resp, SPEECH_MAX_PCM_BYTES).pipe(Effect.mapError(gone))
-          if (pcm.length > SPEECH_MAX_PCM_BYTES) return yield* upstream("Speech output exceeds the native frame limit.")
+          const pcm = yield* audioBody(resp, SPEECH_MAX_PCM_BYTES)
           if (pcm.length === 0 || pcm.length % (1920 * 2) !== 0) {
             return yield* upstream("Speech runtime returned audio that is not a whole number of frames.")
           }
@@ -290,7 +297,7 @@ const generateSpeech = (h: Handler, lease: ServiceLease, req: SpeechRequest, t: 
   })
 
 /** POST /v1/audio/speech. */
-export const speech = (h: Handler) =>
+export const speech = Effect.fn("infer.speech")((h: Handler) =>
   leased((scope) =>
     Effect.gen(function* () {
       const started = Date.now()
@@ -410,3 +417,4 @@ export const speech = (h: Handler) =>
       return answer
     })
   )
+)

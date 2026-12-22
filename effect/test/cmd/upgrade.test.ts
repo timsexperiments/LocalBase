@@ -13,7 +13,6 @@ import {
   idleWaitBase,
   managedOps,
   ReadyWait,
-  readyWaitLimit,
   waitGatewayIdle
 } from "../../src/cmd/upgrade.ts"
 import * as root from "../../src/root/root.ts"
@@ -21,7 +20,7 @@ import { backendPorts } from "../../src/runtime/ports.ts"
 import { emptyConfig } from "../../src/store/config.ts"
 import * as Store from "../../src/store/store.ts"
 import { classifyGateway } from "../../src/upgrade/decide.ts"
-import { configuredRoot, run, sandbox, capture } from "./harness.ts"
+import { configuredRoot, run, sandbox, capture, serve, writeOwner } from "./harness.ts"
 
 const box = sandbox()
 
@@ -31,44 +30,50 @@ const captureCtx = () => {
   return { c: new Ctx({ root: "", json: false, nonInteractive: true }, out, out), out }
 }
 
-/** A server on a free loopback port. */
-const serve = (handler: (req: Request) => Response | Promise<Response>) => {
-  const s = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: handler })
-  return { port: s.port ?? 0, url: `http://127.0.0.1:${s.port}`, stop: () => void s.stop(true) }
-}
-
 const errText = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 
-describe("test seams", () => {
-  test("ready wait limit", async () => {
-    expect(await Effect.runPromise(readyWaitLimit)).toBe(90_000)
-    expect(await Effect.runPromise(readyWaitLimit.pipe(Effect.provideService(ReadyWait, 1000)))).toBe(1000)
-  })
-})
-
 describe("upgrade", () => {
-  test("backend ports", () => {
-    const uses = (...kinds: Array<string>) => Object.fromEntries(kinds.map((k) => [k, ["some-" + k + "-model"]]))
-    let has = new Set(
-      backendPorts(
-        { ...emptyConfig(), port: 18000, sttPort: 18080, selected: uses("llm", "stt", "tts", "image", "video") },
-        ["--root", "/r", "serve", "--tts-port", "28003", "--image-port", "28004"]
-      )
-    )
-    for (const want of [18000, 18080, 28003, 28004, 8091])
-      expect({ want, has: has.has(want) }).toEqual({ want, has: true })
-    expect(has.has(8092) || has.has(8090)).toBe(false)
-
-    // A root with no media model never started a media backend, so another root's on that port must not
-    // read as a survivor of this one.
-    has = new Set(
-      backendPorts({ ...emptyConfig(), port: 29501, sttPort: 29502, selected: uses("llm") }, ["--root", "/r", "serve"])
-    )
-    expect([...has]).toEqual([29501])
-
-    // Active without selected still counts.
-    has = new Set(backendPorts({ ...emptyConfig(), port: 18000, active: { tts: "voice" } }, []))
-    expect([...has]).toEqual([8092])
+  const uses = (...kinds: Array<string>) => Object.fromEntries(kinds.map((k) => [k, ["some-" + k + "-model"]]))
+  const every = { llm: "m", stt: "m", tts: "m", image: "m", video: "m" }
+  const active = { ...emptyConfig(), port: 18000, sttPort: 18001, active: every }
+  test.each([
+    [
+      "selected kinds and serve's flags",
+      { ...emptyConfig(), port: 18000, sttPort: 18080, selected: uses("llm", "stt", "tts", "image", "video") },
+      ["--root", "/r", "serve", "--tts-port", "28003", "--image-port", "28004"],
+      [8091, 18000, 18080, 28003, 28004]
+    ],
+    // Another root's media backend must not read as a survivor of this one.
+    [
+      "no media model, no media ports",
+      { ...emptyConfig(), port: 29501, sttPort: 29502, selected: uses("llm") },
+      ["serve"],
+      [29501]
+    ],
+    ["active without selected", { ...emptyConfig(), port: 18000, active: { tts: "voice" } }, [], [8092]],
+    ["the defaults", active, ["serve"], [8090, 8091, 8092, 18000, 18001]],
+    [
+      "--x-port in either form",
+      active,
+      ["serve", "--image-port=9001", "--tts-port", "9002"],
+      [8091, 9001, 9002, 18000, 18001]
+    ],
+    ["a port block", active, ["serve", "--runtime-port-base", "30000"], [30000, 30001, 30002, 30003, 30004]],
+    [
+      "a block and a flag",
+      active,
+      ["serve", "--runtime-port-base=30000", "--video-port=9005"],
+      [9005, 30000, 30001, 30002, 30003]
+    ],
+    [
+      "a flag before the block",
+      active,
+      ["serve", "--llm-port", "9010", "--runtime-port-base", "30000"],
+      [9010, 30001, 30002, 30003, 30004]
+    ]
+  ])("upgrade checks the backend ports serve uses: %s", (_name, cfg, args, want) => {
+    const got = [...backendPorts(cfg, args)].sort((a, b) => a - b)
+    expect(got).toEqual(want)
   })
 
   // A real service manager returns from restart before the gateway listens.
@@ -109,36 +114,6 @@ describe("upgrade", () => {
     expect(got.err).not.toContain("did not become ready")
     expect(got.took).toBeLessThan(wait)
   }, 30_000)
-})
-
-describe("upgrade ports", () => {
-  // upgrade's survivor check looks for backends where serve put them: --x-port in either form, and
-  // --runtime-port-base's block, as serve resolves them.
-  test("upgrade checks the backend ports serve uses", () => {
-    const all = { llm: "m", stt: "m", tts: "m", image: "m", video: "m" }
-    const cfg = { ...emptyConfig(), port: 18000, sttPort: 18001, active: all }
-    for (const [args, want] of [
-      [["serve"], [8090, 8091, 8092, 18000, 18001]],
-      [
-        ["serve", "--image-port=9001", "--tts-port", "9002"],
-        [8091, 9001, 9002, 18000, 18001]
-      ],
-      [
-        ["serve", "--runtime-port-base", "30000"],
-        [30000, 30001, 30002, 30003, 30004]
-      ],
-      [
-        ["serve", "--runtime-port-base=30000", "--video-port=9005"],
-        [9005, 30000, 30001, 30002, 30003]
-      ],
-      [
-        ["serve", "--llm-port", "9010", "--runtime-port-base", "30000"],
-        [9010, 30001, 30002, 30003, 30004]
-      ]
-    ] as const) {
-      expect({ args, got: [...backendPorts(cfg, args)].sort((a, b) => a - b) }).toEqual({ args, got: [...want] })
-    }
-  })
 })
 
 /** A scratch root's env with a store of its own. */
@@ -225,24 +200,11 @@ describe("upgrade owner", () => {
       return new Response(`{"busy":false}`)
     })
     try {
-      const lock = join(dir, "runtime", "gateway.lock")
-      mkdirSync(lock, { recursive: true, mode: 0o700 })
-      writeFileSync(
-        join(lock, "owner.json"),
-        JSON.stringify({
-          version: 2,
-          instanceId: "the-real-one",
-          root: dir,
-          rootHash: "this-root",
-          pid: process.pid,
-          startedAt: "2026-11-10T00:00:00Z",
-          host: "127.0.0.1",
-          port: impostor.port,
-          instanceToken: "the-token",
-          serviceId: "com.localbase.gateway.test"
-        }),
-        { mode: 0o600 }
-      )
+      writeOwner(dir, impostor.port, {
+        instanceId: "the-real-one",
+        rootHash: "this-root",
+        serviceId: "com.localbase.gateway.test"
+      })
       await run(
         Effect.scoped(
           Effect.gen(function* () {

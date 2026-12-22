@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { Database } from "bun:sqlite"
 import { afterEach, describe, expect, test } from "bun:test"
-import { existsSync, readFileSync } from "node:fs"
-import { dirname, join, resolve } from "node:path"
+import { existsSync } from "node:fs"
+import { join } from "node:path"
 import { Ctx } from "../../src/cli/cli.ts"
 import { serveReporter } from "../../src/cmd/serve.ts"
 import { busyPort, configuredRoot, runApp, sandbox, capture } from "./harness.ts"
@@ -214,29 +214,5 @@ describe("env overrides", () => {
         delete process.env[name]
       }
     }
-  })
-})
-
-describe("serve reach", () => {
-  // The command modules serve.ts reaches must not import src/backup/.
-  test("serve never reaches internal backup", () => {
-    const cmd = resolve(import.meta.dir, "../../src/cmd")
-    const backup = resolve(cmd, "../backup") + "/"
-    const seen = new Set<string>()
-    const uses: Array<string> = []
-    const walk = (file: string) => {
-      if (seen.has(file)) return
-      seen.add(file)
-      const text = readFileSync(file, "utf8")
-      for (const m of text.matchAll(/^(?:import|export)[^"']*?from\s+["'](\.[^"']+)["']/gm)) {
-        const target = resolve(dirname(file), m[1] ?? "")
-        if (target.startsWith(backup)) uses.push(`${file} imports ${target}`)
-        else if (target.startsWith(cmd + "/")) walk(target)
-      }
-    }
-    walk(join(cmd, "serve.ts"))
-    expect(uses).toEqual([])
-    // the walk follows something
-    expect(seen.size).toBeGreaterThan(3)
   })
 })

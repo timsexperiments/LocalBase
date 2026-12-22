@@ -5,7 +5,7 @@
  * computer. A release is only installed if a compiled-in key signed its checksums, and nothing is
  * written over the running binary: it is replaced by a rename, and the old file is kept for rollback.
  */
-import releaseKeys from "../../../internal/upgrade/release-keys.json" with { type: "json" }
+import releaseKeys from "../../assets/release-keys.json" with { type: "json" }
 import { Config, Data, Duration, Effect, Option, Stream } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { createHash, createPublicKey, verify } from "node:crypto"
@@ -19,6 +19,7 @@ import { proxyFor, UrlError } from "../netguard/netguard.ts"
 import { quoted } from "../termsafe/termsafe.ts"
 import { ArchiveError, extractTarGz, extractZip } from "./archive.ts"
 import { extraKeys } from "./testkey.ts"
+import { readBounded } from "../shared/body.ts"
 import { errorText } from "../shared/errors.ts"
 import { rfc3339Local } from "../shared/time.ts"
 
@@ -300,25 +301,7 @@ const releaseCodec = J.struct<{ readonly tag_name: string; readonly html_url: st
   html_url: J.field(J.string)
 })
 
-/** Reads a body, refusing more than limit bytes: the bytes, or undefined when over. */
-const readLimited = async (res: Response, limit: number, sink?: (chunk: Uint8Array) => void): Promise<number> => {
-  let n = 0
-  const reader = res.body?.getReader()
-  if (reader === undefined) return 0
-  try {
-    for (;;) {
-      const r = await reader.read()
-      if (r.done) return n
-      const room = limit + 1 - n
-      const chunk = r.value.length > room ? r.value.subarray(0, room) : r.value
-      n += chunk.length
-      sink?.(chunk)
-      if (n > limit) return n
-    }
-  } finally {
-    await reader.cancel().catch(() => {})
-  }
-}
+const MAX_RELEASE_BYTES = 4 << 20
 
 /**
  * The one request the check makes. It sends Accept and User-Agent, and the stored ETag when there is
@@ -326,51 +309,40 @@ const readLimited = async (res: Response, limit: number, sink?: (chunk: Uint8Arr
  */
 export const latest = Effect.fn("upgrade.latest")(function* (s: Source, etag: string) {
   if (!allowedURL(s.api)) return yield* fail(`refused to check ${quoted(s.api)}: it must be HTTPS`)
-  const f = fetchOf(s)
-  const answer = Effect.tryPromise({
-    try: async (signal): Promise<Latest | RateLimited | UpgradeError> => {
-      const headers = new Headers({ Accept: "application/vnd.github+json", "User-Agent": "local-base" })
-      if (etag !== "") headers.set("If-None-Match", etag)
-      let res: Response
-      try {
-        res = await f(s.api, { headers, signal })
-      } catch (e) {
-        return fail(`could not reach GitHub: ${requestError(s.api, e)}`, e)
-      }
-      try {
-        if (res.status === 304) return { tag: "", url: "", etag, notModified: true }
-        if (res.status === 429 || (res.status === 403 && res.headers.get("X-RateLimit-Remaining") === "0")) {
-          const reset = /^[+-]?\d+$/.test(res.headers.get("X-RateLimit-Reset") ?? "")
-            ? new Date(Number(res.headers.get("X-RateLimit-Reset")) * 1000)
-            : undefined
-          return new RateLimited({ reset })
-        }
-        if (res.status !== 200) return fail(`GitHub answered HTTP ${res.status}`)
-        const chunks: Array<Uint8Array> = []
-        await readLimited(res, 4 << 20, (c) => chunks.push(c))
-        const body = J.decode(Buffer.concat(chunks), releaseCodec)
-        if (body.err !== undefined) return fail("GitHub's answer could not be read")
-        return {
-          tag: body.value.tag_name,
-          url: body.value.html_url,
-          etag: res.headers.get("ETag") ?? "",
-          notModified: false
-        }
-      } finally {
-        await res.body?.cancel().catch(() => {})
-      }
-    },
-    catch: (e) => fail(`could not reach GitHub: ${requestError(s.api, e)}`, e)
-  }).pipe(
+  const unreachable = (e: unknown) => fail(`could not reach GitHub: ${requestError(s.api, e)}`, e)
+  const headers = new Headers({ Accept: "application/vnd.github+json", "User-Agent": "local-base" })
+  if (etag !== "") headers.set("If-None-Match", etag)
+  const ask = Effect.gen(function* () {
+    const res = yield* Effect.acquireRelease(
+      Effect.tryPromise({ try: (signal) => fetchOf(s)(s.api, { headers, signal }), catch: unreachable }),
+      (r) => Effect.promise(async () => r.body?.cancel().catch(() => {})),
+      { interruptible: true }
+    )
+    if (res.status === 304) return { tag: "", url: "", etag, notModified: true } satisfies Latest
+    if (res.status === 429 || (res.status === 403 && res.headers.get("X-RateLimit-Remaining") === "0")) {
+      const at = res.headers.get("X-RateLimit-Reset") ?? ""
+      return yield* new RateLimited({ reset: /^\d+$/.test(at) ? new Date(Number(at) * 1000) : undefined })
+    }
+    if (res.status !== 200) return yield* fail(`GitHub answered HTTP ${res.status}`)
+    const bytes = yield* readBounded(res, MAX_RELEASE_BYTES).pipe(
+      Effect.mapError((e) => fail("GitHub's answer could not be read", e))
+    )
+    const body = J.decode(bytes, releaseCodec)
+    if (body.err !== undefined) return yield* fail("GitHub's answer could not be read")
+    return {
+      tag: body.value.tag_name,
+      url: body.value.html_url,
+      etag: res.headers.get("ETag") ?? "",
+      notModified: false
+    } satisfies Latest
+  })
+  return yield* ask.pipe(
+    Effect.scoped,
     Effect.timeoutOrElse({
       duration: CHECK_TIMEOUT,
-      orElse: () =>
-        Effect.succeed(fail(`could not reach GitHub: ${requestError(s.api, new Error("it took too long"))}`))
+      orElse: () => Effect.fail(unreachable(new Error("it took too long")))
     })
   )
-  const r = yield* answer
-  if (r instanceof UpgradeError || r instanceof RateLimited) return yield* r
-  return r
 })
 
 const lastSegment = (raw: string): string => {
@@ -378,39 +350,57 @@ const lastSegment = (raw: string): string => {
   return path.slice(path.lastIndexOf("/") + 1)
 }
 
-/** Downloads raw into sink, refusing more than limit bytes. */
-const fetchInto = (s: Source, raw: string, limit: number, sink: (chunk: Uint8Array) => void) =>
+/** A successful response for the file at raw, its unread body cancelled when the scope closes. */
+const download = (s: Source, raw: string) =>
   Effect.gen(function* () {
     if (!allowedURL(raw)) return yield* fail(`refused to download from ${quoted(raw)}: it must be HTTPS`)
-    const f = fetchOf(s)
     const name = lastSegment(raw)
-    const r = yield* Effect.tryPromise({
-      try: async (signal): Promise<UpgradeError | undefined> => {
-        let res: Response
-        try {
-          res = await f(raw, { headers: new Headers({ "User-Agent": "local-base" }), signal })
-        } catch (e) {
-          return fail(`could not download ${name}: ${requestError(raw, e)}`, e)
-        }
-        if (res.status !== 200) {
-          await res.body?.cancel().catch(() => {})
-          return fail(`could not download ${name}: HTTP ${res.status}`)
-        }
-        const n = await readLimited(res, limit, sink)
-        return n > limit ? fail(`${name} is over the size limit`) : undefined
-      },
-      catch: (e) => fail(`could not download ${name}: ${errorText(e)}`, e)
-    })
-    if (r !== undefined) return yield* r
+    const res = yield* Effect.acquireRelease(
+      Effect.tryPromise({
+        try: (signal) => fetchOf(s)(raw, { headers: new Headers({ "User-Agent": "local-base" }), signal }),
+        catch: (e) => fail(`could not download ${name}: ${requestError(raw, e)}`, e)
+      }),
+      (r) => Effect.promise(async () => r.body?.cancel().catch(() => {})),
+      { interruptible: true }
+    )
+    if (res.status !== 200) return yield* fail(`could not download ${name}: HTTP ${res.status}`)
+    return res
   })
 
 /** Downloads raw whole, refusing more than limit bytes. */
 export const fetchBytes = (s: Source, raw: string, limit: number) =>
-  Effect.gen(function* () {
-    const chunks: Array<Uint8Array> = []
-    yield* fetchInto(s, raw, limit, (c) => chunks.push(c))
-    return new Uint8Array(Buffer.concat(chunks))
-  })
+  Effect.scoped(
+    Effect.flatMap(download(s, raw), (res) =>
+      readBounded(res, limit).pipe(
+        Effect.mapError((e) =>
+          e._tag === "BodyTooLargeError"
+            ? fail(`${lastSegment(raw)} is over the size limit`, e)
+            : fail(`could not download ${lastSegment(raw)}: ${errorText(e.cause)}`, e)
+        )
+      )
+    )
+  )
+
+/** Streams raw into sink, refusing more than limit bytes: an archive is too large to hold. */
+const downloadTo = (s: Source, raw: string, limit: number, sink: (chunk: Uint8Array) => void) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const res = yield* download(s, raw)
+      const name = lastSegment(raw)
+      let size = 0
+      yield* Effect.tryPromise({
+        try: async () => {
+          for await (const chunk of res.body ?? []) {
+            size += chunk.length
+            if (size > limit) return
+            sink(chunk)
+          }
+        },
+        catch: (e) => fail(`could not download ${name}: ${errorText(e)}`, e)
+      })
+      if (size > limit) return yield* fail(`${name} is over the size limit`)
+    })
+  )
 
 // ---- comparing versions -------------------------------------------------------------------------
 
@@ -577,7 +567,7 @@ export const prepare = <R>(s: Source, o: PrepareOptions<R>) =>
       const h = createHash("sha256")
       // A close error counts only when the download itself went well.
       let closeErr: unknown
-      yield* fetchInto(s, base + archive, MAX_ARCHIVE_BYTES, (c) => {
+      yield* downloadTo(s, base + archive, MAX_ARCHIVE_BYTES, (c) => {
         h.update(c)
         for (let off = 0; off < c.length;) off += fs.writeSync(fd, c, off)
       }).pipe(

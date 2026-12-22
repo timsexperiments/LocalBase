@@ -10,8 +10,10 @@ import * as fs from "node:fs"
 import { join } from "node:path"
 import { defaultChatModelsAPI } from "../../../../src/gateway/admin/models/defaultModels.ts"
 import { parseDiscovery, modelDiscoveryAPI } from "../../../../src/gateway/admin/models/discovery.ts"
-import { safeFile } from "../../../../src/gateway/admin/models/files.ts"
-import { Handler, INTERRUPTED_DETAIL, storedPlacement } from "../../../../src/gateway/admin/models/handler.ts"
+import { safeFile } from "../../../../src/library/files.ts"
+import { Handler } from "../../../../src/gateway/admin/models/handler.ts"
+import { INTERRUPTED_DETAIL } from "../../../../src/library/management.ts"
+import { storedPlacement } from "../../../../src/library/placementChange.ts"
 import { authProfilesAPI, backendsAPI, modelImportsAPI } from "../../../../src/gateway/admin/models/imports.ts"
 import { encode, raw, sorted } from "../../../../src/gateway/admin/models/json.ts"
 import { modelManagementAPI } from "../../../../src/gateway/admin/models/management.ts"
@@ -38,7 +40,7 @@ describe("default chat models", () => {
     const m = await newModelsHarness()
     // Both chat models enabled, as the gateway's test configures them.
     await Effect.runPromise(
-      m.h.updateConfig((c) => {
+      m.h.management.updateConfig((c) => {
         c.selected["llm"] = [CHAT_MODEL, OTHER_CHAT_MODEL]
         return Result.succeed(undefined)
       })
@@ -266,7 +268,7 @@ describe("model management", () => {
       { mode: 0o600 }
     )
     const h = await Effect.runPromise(Handler.make(m.h.opts))
-    expect(h.operation(OTHER_CHAT_MODEL)).toEqual({
+    expect(h.management.operation(OTHER_CHAT_MODEL)).toEqual({
       action: "install",
       state: "failed",
       detail: INTERRUPTED_DETAIL,
@@ -274,7 +276,7 @@ describe("model management", () => {
       totalBytes: 9,
       error: { reason: "interrupted" }
     })
-    expect(h.operation("old")?.error).toEqual({ reason: "unknown" })
+    expect(h.management.operation("old")?.error).toEqual({ reason: "unknown" })
     expect(fs.readFileSync(path, "utf8")).toBe(
       `{"operations":{"old":{"action":"install","state":"failed","detail":"y","downloadedBytes":null,"totalBytes":null,"error":{"reason":"unknown"}},` +
         `"${OTHER_CHAT_MODEL}":{"action":"install","state":"failed","detail":"${INTERRUPTED_DETAIL}","downloadedBytes":5,"totalBytes":9,"error":{"reason":"interrupted"}}},"version":1}`

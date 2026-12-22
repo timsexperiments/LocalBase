@@ -11,7 +11,7 @@ import { type Ctx, inputf } from "../cli/cli.ts"
 import { findError } from "../cli/printable.ts"
 import { errorText } from "../shared/errors.ts"
 import { makeFetch } from "../localhttp/localhttp.ts"
-import { struct } from "../obs/json.ts"
+import { struct } from "../shared/json.ts"
 import { healthURL } from "../root/lock.ts"
 import { verifiedOwnerState } from "../service/status.ts"
 import { Version } from "../version/version.ts"
@@ -26,17 +26,6 @@ export class SmokeFailure extends Data.TaggedError("SmokeFailure")<{ readonly ms
 }
 
 const failf = (msg: string) => Effect.fail(new SmokeFailure({ msg }))
-
-/** A number of seconds in its shortest form. */
-export const goG = (n: number): string => {
-  if (Number.isNaN(n)) return "NaN"
-  if (!Number.isFinite(n)) return n > 0 ? "+Inf" : "-Inf"
-  if (n === 0) return Object.is(n, -0) ? "-0" : "0"
-  const [mantissa = "", exp = "0"] = n.toExponential().split("e")
-  const e = Number(exp)
-  if (e < -4 || e >= 6) return `${mantissa}e${e < 0 ? "-" : "+"}${String(Math.abs(e)).padStart(2, "0")}`
-  return String(n)
-}
 
 interface Step {
   readonly name: string
@@ -112,7 +101,7 @@ class Smoker {
       if (r._tag === "Failure") {
         const e = r.failure
         if (e instanceof Error && (e.name === "TimeoutError" || e.name === "AbortError")) {
-          return yield* failf(`no response within ${goG(timeoutMs / 1000)}s`)
+          return yield* failf(`no response within ${timeoutMs / 1000}s`)
         }
         return yield* failf(`request failed: ${errorText(e)}`)
       }
@@ -258,6 +247,62 @@ export const smokeCommand = (): Cmd => ({
   run: runSmoke
 })
 
+type Report = <E>(name: string, model: string, work: Effect.Effect<string, E>) => Effect.Effect<undefined, E>
+
+/** Health, one inference on the resident model, and optionally a switch there and back. */
+const smokeSteps = (e: Env, s: Smoker, target: string, step: Report, seen: { url: string | null }) =>
+  Effect.gen(function* () {
+    yield* step(
+      "health",
+      "",
+      Effect.gen(function* () {
+        // smoke sends its key there: proven first
+        const v = yield* verifiedOwnerState(e.root)
+        if (v.state !== "active" || v.owner === undefined) {
+          const detail =
+            v.state === "missing"
+              ? "no gateway is running"
+              : v.state === "stale"
+                ? "the recorded gateway process is no longer running"
+                : v.detail
+          return yield* failf(`${detail} for ${e.root.dir}`)
+        }
+        s.base = healthURL(v.owner).replace(/\/health$/, "")
+        seen.url = s.base
+        const h = yield* s.health()
+        return `${h} at ${s.base}`
+      })
+    )
+    const tmp = yield* e.audit.temporaryKey(
+      storeOf(e).sql,
+      "local-base smoke (temporary)",
+      ["inference:chat", "inference:decision", "models:read"],
+      "smoke"
+    )
+    // A key it fails to delete expires in a day.
+    yield* Effect.addFinalizer(() => Effect.ignore(tmp.end))
+    s.key = tmp.raw
+    const view = yield* Effect.result(s.llms())
+    const v = view._tag === "Success" ? view.success : undefined
+    const isDecisionModel = (id: string) => {
+      if (v?.decision.has(id) === true) return true
+      const spec = e.catalog.byId(id)
+      return spec !== undefined && isDecision(spec)
+    }
+    const model = v !== undefined && v.resident !== "" ? v.resident : (e.config.active["llm"] ?? "")
+    const kind = isDecisionModel(model) ? "decision" : "chat"
+    yield* step(kind, model, s.infer(model, isDecisionModel))
+    if (target === "") return
+    yield* step(
+      "switch",
+      target,
+      target === model
+        ? failf(`${target} is already the resident model`)
+        : s.switchModel(model, target, isDecisionModel)
+    )
+    yield* step("switch-back", model, s.switchModel(target, model, isDecisionModel))
+  })
+
 function runSmoke(c: Ctx) {
   return Effect.scoped(
     Effect.gen(function* () {
@@ -277,8 +322,7 @@ function runSmoke(c: Ctx) {
       // answer (a failure) and nothing else sees the key (localhttp).
       const s = new Smoker(timeout * 1000)
       const steps: Array<Step> = []
-      let gatewayURL: string | null = null
-      let failure: string | null = null
+      const seen: { url: string | null; failure: string | null } = { url: null, failure: null }
       const step = <E>(name: string, model: string, work: Effect.Effect<string, E>) =>
         Effect.gen(function* () {
           const start = Date.now()
@@ -298,60 +342,10 @@ function runSmoke(c: Ctx) {
             return
           }
           c.error`FAIL ${label}: ${detail}`
-          failure = `${label}: ${detail}`
+          seen.failure = `${label}: ${detail}`
           return yield* Effect.fail(r.failure)
         })
-      const run = Effect.gen(function* () {
-        yield* step(
-          "health",
-          "",
-          Effect.gen(function* () {
-            // smoke sends its key there: proven first
-            const v = yield* verifiedOwnerState(e.root)
-            if (v.state !== "active" || v.owner === undefined) {
-              const detail =
-                v.state === "missing"
-                  ? "no gateway is running"
-                  : v.state === "stale"
-                    ? "the recorded gateway process is no longer running"
-                    : v.detail
-              return yield* failf(`${detail} for ${e.root.dir}`)
-            }
-            s.base = healthURL(v.owner).replace(/\/health$/, "")
-            gatewayURL = s.base
-            const h = yield* s.health()
-            return `${h} at ${s.base}`
-          })
-        )
-        const tmp = yield* e.audit.temporaryKey(
-          storeOf(e).sql,
-          "local-base smoke (temporary)",
-          ["inference:chat", "inference:decision", "models:read"],
-          "smoke"
-        )
-        // As before, a key it fails to delete is left to expire in a day.
-        yield* Effect.addFinalizer(() => Effect.ignore(tmp.end))
-        s.key = tmp.raw
-        const view = yield* Effect.result(s.llms())
-        const v = view._tag === "Success" ? view.success : undefined
-        const isDecisionModel = (id: string) => {
-          if (v?.decision.has(id) === true) return true
-          const spec = e.catalog.byId(id)
-          return spec !== undefined && isDecision(spec)
-        }
-        const model = v !== undefined && v.resident !== "" ? v.resident : (e.config.active["llm"] ?? "")
-        const kind = isDecisionModel(model) ? "decision" : "chat"
-        yield* step(kind, model, s.infer(model, isDecisionModel))
-        if (target === "") return
-        yield* step(
-          "switch",
-          target,
-          target === model
-            ? failf(`${target} is already the resident model`)
-            : s.switchModel(model, target, isDecisionModel)
-        )
-        yield* step("switch-back", model, s.switchModel(target, model, isDecisionModel))
-      })
+      const run = smokeSteps(e, s, target, step, seen)
       const ran = yield* Effect.result(Effect.scoped(run))
       if (
         ran._tag === "Failure" &&
@@ -359,9 +353,9 @@ function runSmoke(c: Ctx) {
       ) {
         return yield* Effect.fail(ran.failure)
       }
-      if (failure === null) c.info`Smoke check passed.`
-      else c.error`Smoke check failed: ${failure}`
-      return { passed: failure === null, gatewayUrl: gatewayURL, steps, failure }
+      if (seen.failure === null) c.info`Smoke check passed.`
+      else c.error`Smoke check failed: ${seen.failure}`
+      return { passed: seen.failure === null, gatewayUrl: seen.url, steps, failure: seen.failure }
     })
   )
 }

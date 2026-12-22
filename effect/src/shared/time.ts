@@ -14,3 +14,14 @@ export const rfc3339Local = (ms: number): string => {
   const date = `${pad(d.getFullYear(), 4)}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
   return `${date}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}${zone}`
 }
+
+const RFC3339 = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(\.\d+)?(Z|[+-]\d{2}:\d{2})$/
+
+/** An RFC 3339 time as milliseconds, or undefined when it doesn't parse. */
+export const parseRFC3339 = (s: string): number | undefined => {
+  const m = RFC3339.exec(s)
+  if (m === null) return undefined
+  const fraction = m[2] === undefined ? "" : m[2].slice(0, 4)
+  const t = Date.parse(`${m[1]}${fraction}${m[3]}`)
+  return Number.isNaN(t) ? undefined : t
+}

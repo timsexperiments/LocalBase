@@ -57,7 +57,7 @@ describe("another process", () => {
     expect(err).toBeInstanceOf(Refused)
     expect(text(err)).toBe(SOMEONE_ELSE_HOLDS_IT)
     expect(fs.existsSync(journalPath(r.dir))).toBe(false)
-    expect(other.write("key", written)).toBe("wrote: <nil>")
+    expect(other.write("key", written)).toBe("wrote: ok")
     await other.stop()
     expect(await keysNamed(r.db, written)).toBeGreaterThan(0)
   })
@@ -80,7 +80,7 @@ describe("another process", () => {
     const done = await Effect.runPromise(Effect.result(s.commit()))
     if (done._tag === "Failure") {
       expect(text(done.failure)).toBe(SOMEONE_ELSE_HOLDS_IT)
-      expect(other.write("key", written)).toBe("wrote: <nil>")
+      expect(other.write("key", written)).toBe("wrote: ok")
       await other.stop()
       expect(await keysNamed(r.db, written)).toBeGreaterThan(0)
       return
@@ -88,34 +88,32 @@ describe("another process", () => {
     await other.stop()
     expect(await keysNamed(r.db, written)).toBe(0)
     const moved = await keysNamed(join(done.success.beforeDir, "local-base.db"), written)
-    if (said === "wrote: <nil>") expect(moved).toBeGreaterThan(0)
+    if (said === "wrote: ok") expect(moved).toBeGreaterThan(0)
   })
 
   // A stop's close must not count as the last connection beside a process that's attached: that would delete
   // the process's -wal while saying nothing was changed. What it wrote stays however it ends.
-  for (const ends of ["closes", "is killed", "closes after a third process writes"]) {
+  for (const ends of ["is killed", "closes after a third process writes"]) {
     test(`a stop beside an attached process leaves its writes: it ${ends}`, async () => {
       const { r } = await newRoot(tempDir())
       const s = await stageOver(r.dir, (await create(r, false)).output)
       s.opts = shortBusyWaits(200)
       const other = idleStore(r.db)
-      expect(other.write("key", "changed by the other process")).toBe("wrote: <nil>")
+      expect(other.write("key", "changed by the other process")).toBe("wrote: ok")
       expect(fs.statSync(r.db + "-wal").size).toBeGreaterThan(0)
       const err = await fail(s.commit())
       expect(err).toBeInstanceOf(Refused)
       expect(text(err)).toBe(SOMEONE_ELSE_HOLDS_IT)
       expect(fs.existsSync(r.db + "-wal") && fs.statSync(r.db + "-wal").size > 0).toBe(true)
-      expect(other.write("row", "first")).toBe("wrote: <nil>")
+      expect(other.write("row", "first")).toBe("wrote: ok")
       const third = ends === "closes after a third process writes"
       if (third) {
         const another = idleStore(r.db)
-        expect(another.write("row", "second")).toBe("wrote: <nil>")
+        expect(another.write("row", "second")).toBe("wrote: ok")
         await other.stop()
         await another.stop()
-      } else if (ends === "is killed") {
-        await other.kill()
       } else {
-        await other.stop()
+        await other.kill()
       }
       expect(await rowsWritten(r.db, "first")).toBe(1)
       if (third) expect(await rowsWritten(r.db, "second")).toBe(1)

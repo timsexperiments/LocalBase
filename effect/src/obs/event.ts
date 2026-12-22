@@ -33,6 +33,7 @@ export const API_ROUTES: ReadonlyArray<string> = [
   "/openapi.json",
   "/health",
   "/health/ready",
+  "/metrics",
   "/_localbase/instance",
   "/_localbase/access-management",
   "/_localbase/api-keys",
@@ -71,7 +72,6 @@ export const UI_ROUTES: ReadonlyArray<string> = [
   "/app/logout",
   "/app/session",
   "/oidc/callback",
-  "/github/callback",
   "/magic-link/callback"
 ]
 
@@ -137,10 +137,8 @@ export const redactUrlCredentials = (s: string): string => {
   }
   return out + s.slice(cursor)
 }
-const urlQuerySecretRe = new RegExp(
-  `([?&](?:access_token|api[-_]?key|authorization|token|secret|password)=)[^&#${NOT_S}]*`,
-  "giu"
-)
+/** Every query value: a signed URL's signature can be under any name. */
+const urlQueryValueRe = new RegExp(`([?&][^=?&#${NOT_S}]+=)[^&#${NOT_S}]*`, "gu")
 const embeddedContent = new RegExp(
   `["']?(?:content|prompt|messages?|input|body|response|completion|output)["']?${S}*[:=]`,
   "iu"
@@ -160,12 +158,19 @@ export const boundedText = (input: string, max: number): string => {
   s = s.replace(labeledSecretRe, "$1=[REDACTED]")
   s = s.replace(cookieRe, "cookie: [REDACTED]")
   s = redactUrlCredentials(s)
-  s = s.replace(urlQuerySecretRe, "$1[REDACTED]")
+  s = s.replace(urlQueryValueRe, "$1[REDACTED]")
   s = s.replace(knownTokenRe, REDACTED)
   const runes = Array.from(s)
   if (runes.length > max) return runes.slice(0, max - 1).join("") + "…"
   return s
 }
+
+const homeDirRe = /(\/Users|\/home)\/[^/\t\n\f\r "':]+/g
+const addressRe = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/g
+
+/** Text for anything that leaves this computer: no home directory and no email address. */
+export const withoutIdentity = (s: string): string =>
+  s.replace(homeDirRe, "$1/<someone>").replace(addressRe, "<address>")
 
 /** Removes what {@link boundedText} removes before it looks for anything to redact. */
 export const stripAnsi = (s: string): string => s.replace(ansiRe, "")

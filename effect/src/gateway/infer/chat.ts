@@ -11,7 +11,7 @@ import { isDecision, isEmbedding, type Spec } from "../../catalog/spec.ts"
 import { contextPerSequence } from "../../memory/estimate.ts"
 import { isObject } from "../../shared/guards.ts"
 import { prepare } from "../../structuredoutput/schema.ts"
-import type { JsonObject } from "../../structuredoutput/json.ts"
+import type { JsonObject } from "../../structuredoutput/schema.ts"
 import * as ApiError from "../httpx/errors.ts"
 import * as hooks from "../httpx/hooks.ts"
 import { readJSON } from "../httpx/json.ts"
@@ -224,151 +224,148 @@ const importedTask = (h: Handler, model: string) =>
   h.opts.importedTask(model).pipe(Effect.mapError(() => ApiError.serviceUnavailable("LLM")))
 
 /** POST /v1/chat/completions. */
-export const chat = (h: Handler, responses = false) =>
-  Effect.gen(function* () {
-    const body = yield* readJSON
-    const names: ToolNames | undefined = responses ? new Map() : undefined
-    const req = names ? asChat(body, names) : body
-    if (typeof req === "string") return yield* ApiError.badRequest(req)
-    const c = validateChat(req)
-    if (!c.ok()) return yield* c.error()
-    const model = req["model"] as string // validated
-    const spec = h.opts.catalog.byId(model)
-    const p = toolParam(req)
-    if (p !== "" && spec !== undefined && !(yield* h.hasCapability(spec, "tool-calling"))) {
-      return yield* ApiError.toolCallingUnsupported(spec.modelId, p)
+export const chat = Effect.fn("infer.chat")(function* (h: Handler, responses = false) {
+  const body = yield* readJSON
+  const names: ToolNames | undefined = responses ? new Map() : undefined
+  const req = names ? asChat(body, names) : body
+  if (typeof req === "string") return yield* ApiError.badRequest(req)
+  const c = validateChat(req)
+  if (!c.ok()) return yield* c.error()
+  const model = req["model"] as string // validated
+  const spec = h.opts.catalog.byId(model)
+  const p = toolParam(req)
+  if (p !== "" && spec !== undefined && !(yield* h.hasCapability(spec, "tool-calling"))) {
+    return yield* ApiError.toolCallingUnsupported(spec.modelId, p)
+  }
+  if (spec === undefined) {
+    const t = yield* importedTask(h, model)
+    if (t === "embeddings" || t === "decision") {
+      return yield* ApiError.badRequest(`Model '${model}' is imported for ${t}, not chat.`)
     }
-    if (spec === undefined) {
-      const t = yield* importedTask(h, model)
-      if (t === "embeddings" || t === "decision") {
-        return yield* ApiError.badRequest(`Model '${model}' is imported for ${t}, not chat.`)
-      }
-    }
-    if (spec?.llmRuntime !== undefined) {
-      const msg = isDecision(spec)
-        ? `Model '${spec.modelId}' is a decision model. Send typed questions to POST /v1/systemone instead.`
-        : `Model '${spec.modelId}' supports embeddings only.`
-      return yield* ApiError.badRequest(msg)
-    }
-    prepareChat(req)
-    const prepStart = performance.now()
-    const prepared = prepare(get(req, "response_format"))
-    const prepMs = Math.trunc((performance.now() - prepStart) * 1000) / 1000
-    if (Result.isFailure(prepared)) {
-      const r = prepared.failure
-      return yield* new ApiError.ApiError({
-        status: 400,
-        type: "invalid_request_error",
-        code: r.code,
-        message: r.message,
-        param: "response_format.json_schema.schema"
+  }
+  if (spec?.llmRuntime !== undefined) {
+    const msg = isDecision(spec)
+      ? `Model '${spec.modelId}' is a decision model. Send typed questions to POST /v1/systemone instead.`
+      : `Model '${spec.modelId}' supports embeddings only.`
+    return yield* ApiError.badRequest(msg)
+  }
+  prepareChat(req)
+  const prepStart = performance.now()
+  const prepared = prepare(get(req, "response_format"))
+  const prepMs = Math.trunc((performance.now() - prepStart) * 1000) / 1000
+  if (Result.isFailure(prepared)) {
+    const r = prepared.failure
+    return yield* new ApiError.ApiError({
+      status: 400,
+      type: "invalid_request_error",
+      code: r.code,
+      message: r.message,
+      param: "response_format.json_schema.schema"
+    })
+  }
+  const schema = prepared.success
+  const streaming = req["stream"] === true
+  const explicit = has(req, "max_tokens") || has(req, "max_completion_tokens")
+  return yield* inferLLM(
+    h,
+    model,
+    req,
+    {
+      path: "/v1/chat/completions",
+      kind: "chat",
+      responses: names,
+      streaming,
+      schema,
+      prepareMs: schema !== undefined ? prepMs : undefined
+    },
+    (l) =>
+      Effect.gen(function* () {
+        if (explicit) return
+        // No template-aware tokenizer here: keep the default within the resolved per-slot context.
+        let limit = contextPerSequence(l.ctxSize, l.slots)
+        if (l.spec?.contextWindowTokens !== undefined) limit = Math.min(limit, l.spec.contextWindowTokens)
+        req["max_tokens"] = Math.min(yield* defaultMaxTokens, limit, h.opts.runtimes.llm.config().ctxSize)
       })
-    }
-    const schema = prepared.success
-    const streaming = req["stream"] === true
-    const explicit = has(req, "max_tokens") || has(req, "max_completion_tokens")
-    return yield* inferLLM(
-      h,
-      model,
-      req,
-      {
-        path: "/v1/chat/completions",
-        kind: "chat",
-        responses: names,
-        streaming,
-        schema,
-        prepareMs: schema !== undefined ? prepMs : undefined
-      },
-      (l) =>
-        Effect.gen(function* () {
-          if (explicit) return
-          // No template-aware tokenizer here: keep the default within the resolved per-slot context.
-          let limit = contextPerSequence(l.ctxSize, l.slots)
-          if (l.spec?.contextWindowTokens !== undefined) limit = Math.min(limit, l.spec.contextWindowTokens)
-          req["max_tokens"] = Math.min(yield* defaultMaxTokens, limit, h.opts.runtimes.llm.config().ctxSize)
-        })
-    )
-  })
+  )
+})
 
 /** POST /v1/embeddings. */
-export const embeddings = (h: Handler) =>
-  Effect.gen(function* () {
-    const req = yield* readJSON
-    const c = validateEmbeddings(req)
-    if (!c.ok()) return yield* c.error()
-    const model = req["model"] as string // validated
-    const spec = h.opts.catalog.byId(model)
-    if (spec !== undefined && isDecision(spec)) {
-      return yield* ApiError.badRequest(
-        `Model '${spec.modelId}' is a decision model. Send typed questions to POST /v1/systemone instead.`
-      )
+export const embeddings = Effect.fn("infer.embeddings")(function* (h: Handler) {
+  const req = yield* readJSON
+  const c = validateEmbeddings(req)
+  if (!c.ok()) return yield* c.error()
+  const model = req["model"] as string // validated
+  const spec = h.opts.catalog.byId(model)
+  if (spec !== undefined && isDecision(spec)) {
+    return yield* ApiError.badRequest(
+      `Model '${spec.modelId}' is a decision model. Send typed questions to POST /v1/systemone instead.`
+    )
+  }
+  if (spec === undefined) {
+    const t = yield* importedTask(h, model)
+    if (t !== "" && t !== "embeddings") {
+      return yield* ApiError.badRequest(`Model '${model}' is imported for ${t}, not embeddings.`)
     }
-    if (spec === undefined) {
-      const t = yield* importedTask(h, model)
-      if (t !== "" && t !== "embeddings") {
-        return yield* ApiError.badRequest(`Model '${model}' is imported for ${t}, not embeddings.`)
-      }
+  }
+  // What the backend says here names its own flags and pooling types, and it would start the model first.
+  if (spec !== undefined && spec.kind === "llm" && !isEmbedding(spec)) {
+    return yield* unsupported(
+      `Model '${model}' is a chat model and cannot produce embeddings. Choose an embedding model from GET /v1/models.`,
+      "model"
+    )
+  }
+  const dims = spec !== undefined && isEmbedding(spec) ? spec.llmRuntime?.dimensions : undefined
+  if (dims !== undefined && dims !== null && has(req, "dimensions")) {
+    const d = isObject(dims) ? dims : {}
+    const bound = (name: string) => {
+      const x = d[name]
+      return typeof x === "number" ? x : 0
     }
-    // What the backend says here names its own flags and pooling types, and it would start the model first.
-    if (spec !== undefined && spec.kind === "llm" && !isEmbedding(spec)) {
-      return yield* unsupported(
-        `Model '${model}' is a chat model and cannot produce embeddings. Choose an embedding model from GET /v1/models.`,
-        "model"
-      )
+    const min = bound("minimum")
+    const max = bound("maximum")
+    const n = number(req["dimensions"]) ?? 0
+    if (n < min || n > max) {
+      const msg =
+        min === max
+          ? `Model '${model}' supports ${min} dimensions.`
+          : `Model '${model}' supports dimensions from ${min} through ${max}.`
+      return yield* ApiError.badRequest(msg)
     }
-    const dims = spec !== undefined && isEmbedding(spec) ? spec.llmRuntime?.dimensions : undefined
-    if (dims !== undefined && dims !== null && has(req, "dimensions")) {
-      const d = isObject(dims) ? dims : {}
-      const bound = (name: string) => {
-        const x = d[name]
-        return typeof x === "number" ? x : 0
-      }
-      const min = bound("minimum")
-      const max = bound("maximum")
-      const n = number(req["dimensions"]) ?? 0
-      if (n < min || n > max) {
-        const msg =
-          min === max
-            ? `Model '${model}' supports ${min} dimensions.`
-            : `Model '${model}' supports dimensions from ${min} through ${max}.`
-        return yield* ApiError.badRequest(msg)
-      }
-    }
-    const base64 = req.encoding_format === "base64"
-    if (base64) req.encoding_format = "float"
-    return yield* inferLLM(h, model, req, {
-      path: "/v1/embeddings",
-      kind: "embeddings",
-      project: base64 ? base64Embeddings : undefined
-    })
+  }
+  const base64 = req.encoding_format === "base64"
+  if (base64) req.encoding_format = "float"
+  return yield* inferLLM(h, model, req, {
+    path: "/v1/embeddings",
+    kind: "embeddings",
+    project: base64 ? base64Embeddings : undefined
   })
+})
 
 /** POST /v1/systemone. */
-export const systemone = (h: Handler, decisions = false) =>
-  Effect.gen(function* () {
-    const body = yield* readJSON
-    const translated = decisions ? translateDecisions(body) : undefined
-    if (typeof translated === "string") return yield* ApiError.badRequest(translated)
-    const req = translated?.request ?? body
-    const c = validateDecision(req)
-    if (!c.ok()) return yield* c.error()
-    const model = req["model"] as string // validated
-    const spec = h.opts.catalog.byId(model)
-    if (spec === undefined) {
-      const t = yield* importedTask(h, model)
-      if (t !== "" && t !== "decision") return yield* unsupported(`Model '${model}' is not a decision model.`, "model")
-    }
-    if (spec !== undefined && !isDecision(spec)) {
-      return yield* unsupported(
-        `Model '${spec.modelId}' is not a decision model. Choose a model whose architecture.output_modalities include "decisions" from GET /v1/models.`,
-        "model"
-      )
-    }
-    // A missing or blank instructions defaults to the question id.
-    for (const [id, q] of Object.entries(req["questions"] as Obj)) {
-      const qm = q as Obj // validated: objects
-      const ins = get(qm, "instructions")
-      if (!has(qm, "instructions") || (typeof ins === "string" && ins.trim() === "")) qm["instructions"] = id
-    }
-    return yield* inferLLM(h, model, req, { path: "/v1/systemone", kind: "decision", project: translated?.project })
-  })
+export const systemone = Effect.fn("infer.systemone")(function* (h: Handler, decisions = false) {
+  const body = yield* readJSON
+  const translated = decisions ? translateDecisions(body) : undefined
+  if (typeof translated === "string") return yield* ApiError.badRequest(translated)
+  const req = translated?.request ?? body
+  const c = validateDecision(req)
+  if (!c.ok()) return yield* c.error()
+  const model = req["model"] as string // validated
+  const spec = h.opts.catalog.byId(model)
+  if (spec === undefined) {
+    const t = yield* importedTask(h, model)
+    if (t !== "" && t !== "decision") return yield* unsupported(`Model '${model}' is not a decision model.`, "model")
+  }
+  if (spec !== undefined && !isDecision(spec)) {
+    return yield* unsupported(
+      `Model '${spec.modelId}' is not a decision model. Choose a model whose architecture.output_modalities include "decisions" from GET /v1/models.`,
+      "model"
+    )
+  }
+  // A missing or blank instructions defaults to the question id.
+  for (const [id, q] of Object.entries(req["questions"] as Obj)) {
+    const qm = q as Obj // validated: objects
+    const ins = get(qm, "instructions")
+    if (!has(qm, "instructions") || (typeof ins === "string" && ins.trim() === "")) qm["instructions"] = id
+  }
+  return yield* inferLLM(h, model, req, { path: "/v1/systemone", kind: "decision", project: translated?.project })
+})

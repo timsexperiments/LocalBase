@@ -3,23 +3,9 @@
 /** What the admin handlers answer with. */
 import { HttpServerResponse } from "effect/http"
 import * as ApiError from "../httpx/errors.ts"
-import { compareBytes } from "../../shared/order.ts"
 
 /** The headers a handler set before its answer, kept on an error answer too. */
 export type Headers = Readonly<Record<string, string>>
-
-/** The object with its top-level keys in byte order. */
-export const sortedKeys = (o: Readonly<Record<string, unknown>>): Record<string, unknown> => {
-  const out: Record<string, unknown> = {}
-  for (const k of Object.keys(o).sort(compareBytes)) {
-    Object.defineProperty(out, k, { value: o[k], enumerable: true, writable: true, configurable: true })
-  }
-  return out
-}
-
-/** JSON with its top-level keys sorted. */
-export const jsonMap = (status: number, o: Readonly<Record<string, unknown>>, headers: Headers = {}) =>
-  ApiError.json(status, sortedKeys(o), headers)
 
 /** An ApiError answered after the handler set headers of its own (the error's headers win). */
 export const fail = (e: ApiError.ApiError, headers: Headers = {}): HttpServerResponse.HttpServerResponse =>

@@ -18,7 +18,6 @@ import { BackupError, failure, messageOf, wrap } from "./errors.ts"
 import { type Options } from "./options.ts"
 import {
   KIND_DOWNLOAD,
-  KIND_GITHUB,
   KIND_HF_TOKEN,
   KIND_OIDC,
   KIND_OTLP_HEADERS,
@@ -113,14 +112,14 @@ const readAccess = (s: SecretSet, rootDir: string, exclude: boolean) =>
         kept.push(item)
         continue
       }
-      const oidc = {
+      const oidc = removedSecret({
         kind: KIND_OIDC,
         id,
         label: str(get(item, "name")),
         issuer: str(get(item, "issuer")),
         clientId: str(get(item, "clientId"))
-      }
-      found(s, removedSecret(get(item, "kind") === "oidc" ? oidc : { kind: KIND_GITHUB, id }), exclude)
+      })
+      found(s, oidc, exclude)
     }
     if (!exclude || kept.length === regs.length) return
     if (kept.length === 0) {

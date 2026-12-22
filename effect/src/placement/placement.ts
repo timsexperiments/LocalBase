@@ -283,6 +283,81 @@ const fits = (sp: Split, d: Device) => {
 
 // --- resolve ---------------------------------------------------------------------
 
+/** The split a custom request asks for, checked against what the model and device allow. */
+const customSplit = (
+  r: Request,
+  d: Device,
+  total: number,
+  expertLayers: number
+): { readonly nMoE: number; readonly layers: number } | PlacementError => {
+  let nMoE = 0
+  let layers = total
+  if (r.cpuMoeLayers !== undefined) {
+    nMoE = r.cpuMoeLayers
+    if (nMoE < 0) return unsupported("CPU expert layers must be 0 or more.")
+    if (nMoE > 0 && d.platform === UNIFIED) {
+      return unsupported(
+        "On unified memory, keeping experts in CPU memory frees no memory; this setting applies to discrete GPUs."
+      )
+    }
+    if (nMoE > 0 && d.platform === CPU_ONLY) {
+      return unsupported(
+        "This model runs on the CPU here, so all of it is already in system memory; CPU expert layers apply to discrete GPUs."
+      )
+    }
+    if (nMoE > 0 && expertLayers === 0) {
+      return unsupported(
+        "This model has no expert layers, so CPU expert layers do not apply. Use GPU layers for a partial offload instead."
+      )
+    }
+    if (nMoE > 0 && d.cpuMoe !== true) {
+      return unsupported(
+        "This backend cannot keep expert layers in CPU memory (no --n-cpu-moe). Use GPU layers, or choose a backend that supports it."
+      )
+    }
+    if (nMoE > expertLayers) {
+      return unsupported(
+        `This model has ${expertLayers} expert layers; CPU expert layers must be from 0 to ${expertLayers}.`
+      )
+    }
+  }
+  if (r.gpuLayers !== undefined) {
+    layers = r.gpuLayers
+    if (layers < 0 || layers > total) return unsupported(`GPU layers must be from 0 to ${total} for this model.`)
+    if (layers > 0 && d.platform === CPU_ONLY) {
+      return unsupported(
+        "This backend runs on the CPU only, so GPU layers must be 0. Choose a GPU backend to offload layers."
+      )
+    }
+    if (layers < total && d.gpuLayers !== true && d.platform !== CPU_ONLY) {
+      return unsupported("This backend cannot offload part of the model (-ngl).")
+    }
+  }
+  return { nMoE, layers }
+}
+
+/** The largest split that fits: experts move to system memory first, then whole layers. */
+const autoSplit = (
+  s: ReturnType<typeof measure>,
+  m: Model,
+  kv: number,
+  d: Device,
+  total: number
+): Split | undefined => {
+  const expertLayers = s.experts.byLayer.size
+  const nMax = d.cpuMoe === true ? expertLayers : 0
+  let chosen: Split | undefined
+  const attempt = (n: number, l: number) => {
+    const sp = evaluate(s, m, kv, n, l)
+    if (fits(sp, d)) chosen = sp
+    return chosen !== undefined
+  }
+  let found = attempt(0, total)
+  for (let n = 1; !found && n <= nMax; n++) found = attempt(n, total)
+  for (let l = total - 1; !found && l >= 0 && d.gpuLayers === true; l--) found = attempt(nMax, l)
+  return chosen
+}
+
 /** Turns a request into a plan for this device, or a PlacementError. */
 export const resolve = (m: Model, kv: number, d: Device, r: Request): Plan | PlacementError => {
   const mode = r.mode === "" ? AUTO : r.mode
@@ -321,51 +396,14 @@ export const resolve = (m: Model, kv: number, d: Device, r: Request): Plan | Pla
     p.freeVramBytes = d.freeVram ?? 0
   }
   const expertLayers = s.experts.byLayer.size
-  let nMoE = 0
-  let layers = total
+  let split = { nMoE: 0, layers: total }
   if (mode === CUSTOM) {
-    if (r.cpuMoeLayers !== undefined) {
-      nMoE = r.cpuMoeLayers
-      if (nMoE < 0) return unsupported("CPU expert layers must be 0 or more.")
-      if (nMoE > 0 && d.platform === UNIFIED) {
-        return unsupported(
-          "On unified memory, keeping experts in CPU memory frees no memory; this setting applies to discrete GPUs."
-        )
-      }
-      if (nMoE > 0 && d.platform === CPU_ONLY) {
-        return unsupported(
-          "This model runs on the CPU here, so all of it is already in system memory; CPU expert layers apply to discrete GPUs."
-        )
-      }
-      if (nMoE > 0 && expertLayers === 0) {
-        return unsupported(
-          "This model has no expert layers, so CPU expert layers do not apply. Use GPU layers for a partial offload instead."
-        )
-      }
-      if (nMoE > 0 && d.cpuMoe !== true) {
-        return unsupported(
-          "This backend cannot keep expert layers in CPU memory (no --n-cpu-moe). Use GPU layers, or choose a backend that supports it."
-        )
-      }
-      if (nMoE > expertLayers) {
-        return unsupported(
-          `This model has ${expertLayers} expert layers; CPU expert layers must be from 0 to ${expertLayers}.`
-        )
-      }
-    }
-    if (r.gpuLayers !== undefined) {
-      layers = r.gpuLayers
-      if (layers < 0 || layers > total) return unsupported(`GPU layers must be from 0 to ${total} for this model.`)
-      if (layers > 0 && d.platform === CPU_ONLY) {
-        return unsupported(
-          "This backend runs on the CPU only, so GPU layers must be 0. Choose a GPU backend to offload layers."
-        )
-      }
-      if (layers < total && d.gpuLayers !== true && d.platform !== CPU_ONLY) {
-        return unsupported("This backend cannot offload part of the model (-ngl).")
-      }
-    }
+    const asked = customSplit(r, d, total, expertLayers)
+    if (asked instanceof PlacementError) return asked
+    split = asked
   }
+  const { nMoE } = split
+  let { layers } = split
   if (mode === GPU && d.platform === CPU_ONLY) {
     return unsupported(
       "This backend runs on the CPU only. Choose a GPU backend for GPU-only placement, or use auto or CPU-only."
@@ -386,36 +424,20 @@ export const resolve = (m: Model, kv: number, d: Device, r: Request): Plan | Pla
   }
   if (d.platform === CPU_ONLY) layers = 0
 
-  let chosen: Split | undefined
-  if (mode === CPU || d.platform === CPU_ONLY) {
-    const sp = evaluate(s, m, kv, 0, 0)
-    if (!fits(sp, d)) return doesNotFit(sp, d)
-    chosen = sp
-  } else if (mode === GPU) {
-    const sp = evaluate(s, m, kv, 0, total)
-    if (!fits(sp, d)) return doesNotFit(sp, d)
-    chosen = sp
-  } else if (mode === CUSTOM) {
-    const sp = evaluate(s, m, kv, nMoE, layers)
-    if (!fits(sp, d)) return doesNotFit(sp, d)
-    chosen = sp
-  } else if (s.unknownType) {
-    // Sizes unknown: keep today's full-GPU launch and let admission decide.
-    chosen = evaluate(s, m, kv, 0, total)
+  let sp: Split
+  if (mode === AUTO && d.platform !== CPU_ONLY && !s.unknownType) {
+    const found = autoSplit(s, m, kv, d, total)
+    if (found === undefined) return doesNotFit(evaluate(s, m, kv, 0, total), d)
+    sp = found
+  } else if (mode === AUTO && d.platform !== CPU_ONLY) {
+    // Sizes unknown: keep the full-GPU launch and let admission decide.
+    sp = evaluate(s, m, kv, 0, total)
     p.note = "Some tensor types in this file are not sized by the planner, so it stays fully on the GPU."
   } else {
-    const attempt = (n: number, l: number) => {
-      const sp = evaluate(s, m, kv, n, l)
-      if (fits(sp, d)) chosen = sp
-      return chosen !== undefined
-    }
-    let found = attempt(0, total)
-    for (let n = 1; !found && n <= expertLayers && d.cpuMoe === true; n++) found = attempt(n, total)
-    const nMax = d.cpuMoe === true ? expertLayers : 0
-    for (let l = total - 1; !found && l >= 0 && d.gpuLayers === true; l--) found = attempt(nMax, l)
-    if (!found) return doesNotFit(evaluate(s, m, kv, 0, total), d)
+    const onCpu = mode === CPU || d.platform === CPU_ONLY
+    sp = onCpu ? evaluate(s, m, kv, 0, 0) : evaluate(s, m, kv, mode === GPU ? 0 : nMoE, mode === GPU ? total : layers)
+    if (!fits(sp, d)) return doesNotFit(sp, d)
   }
-  const sp = chosen!
   p.gpuLayers = sp.gpuLayers
   p.cpuMoeLayers = sp.nMoE
   p.gpuBytes = sp.gpu

@@ -12,7 +12,7 @@ import { Config, Effect } from "effect"
 import { createHash } from "node:crypto"
 import * as fs from "node:fs"
 import { dirname, join } from "node:path"
-import { marshal } from "../obs/json.ts"
+import { marshal } from "../shared/json.ts"
 import { evalSymlinks, hash } from "../root/canonical.ts"
 import { FileSystemError, openOwnedRegular, UnsafeFileError, writePrivateChecked } from "../safefile/safefile.ts"
 import { ServiceError } from "./errors.ts"
@@ -113,8 +113,8 @@ const INVOCATION_FIELDS = ["program", "arguments", "serviceToken"] as const
 class Bad extends Error {}
 
 /**
- * The keys of a JSON object matched to a struct's fields as encoding/json matches them (exactly, else
- * case-insensitively); with DisallowUnknownFields any other key is refused.
+ * A JSON object's keys matched to the expected fields, exactly or else ignoring case; any other key is
+ * refused.
  */
 const fields = <K extends string>(v: unknown, names: ReadonlyArray<K>): Partial<Record<K, unknown>> => {
   if (v === null) return {}

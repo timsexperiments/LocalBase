@@ -5,7 +5,8 @@
  * ({@link sorted}), and already-encoded values ({@link Raw}) passed through.
  */
 import { HttpServerResponse } from "effect/http"
-import { marshal } from "../../../obs/json.ts"
+import { marshal } from "../../../shared/json.ts"
+import type { Refused } from "../../../shared/refusal.ts"
 import * as ApiError from "../../httpx/errors.ts"
 import { compareBytes } from "../../../shared/order.ts"
 
@@ -91,6 +92,12 @@ export class Reply {
   /** httpx.Error: an envelope with the given status, type, code and message. */
   fail(status: number, type: string, code: string, message: string, param?: string) {
     return this.error(new ApiError.ApiError({ status, type, code, message, param }))
+  }
+
+  /** An operation's refusal. */
+  refused(e: Refused) {
+    const type = e.status === 429 ? "rate_limit_error" : "invalid_request_error"
+    return this.fail(e.status, type, e.code, e.message, e.param)
   }
 
   empty(status: number): HttpServerResponse.HttpServerResponse {

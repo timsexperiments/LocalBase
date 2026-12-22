@@ -83,10 +83,7 @@ describe("issuers", () => {
       })
     ).toEqual(["https://team.cloudflareaccess.com"])
     const mixed = direct(issuerB, issuerA, issuerA)
-    mixed.provider.registrations.push(
-      registration({ kind: "magic-link", id: "email", name: "Email" }),
-      registration({ kind: "github-oauth", id: "gh", name: "GitHub" })
-    )
+    mixed.provider.registrations.push(registration({ kind: "magic-link", id: "email", name: "Email" }))
     expect(issuersOf(mixed)).toEqual([issuerA, issuerB, magicIssuer(TEST_ORIGIN)])
   })
 
@@ -379,17 +376,6 @@ describe("naming the provider on rows that have none", () => {
     await oldRows(st)
     expect(await run(adoptBindingIssuers(st, undefined))).toBe(0)
     expect(unboundTotal(await run(countUnbound(st.sql)))).toBe(3)
-    const onlyOld: BrowserAccess = {
-      origin: TEST_ORIGIN,
-      permissions: [],
-      provider: {
-        kind: "direct",
-        teamDomain: "",
-        audience: "",
-        registrations: [registration({ kind: "github-oauth", id: "gh", name: "GitHub" })]
-      }
-    }
-    expect(await run(adoptBindingIssuers(st, onlyOld))).toBe(0)
   })
 
   test("people keep their provider", async () => {

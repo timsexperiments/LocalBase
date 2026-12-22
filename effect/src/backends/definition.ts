@@ -14,20 +14,20 @@ import { TASKS, type Model } from "../models/model.ts"
 import { trimWhitespace } from "../obs/otlpconfig.ts"
 import * as safefile from "../safefile/safefile.ts"
 import { quoted } from "../termsafe/termsafe.ts"
-import crispasrCpu from "../../../internal/backends/builtin/crispasr-cpu.json" with { type: "text" }
-import crispasrMetal from "../../../internal/backends/builtin/crispasr-metal.json" with { type: "text" }
-import crispasrVulkan from "../../../internal/backends/builtin/crispasr-vulkan.json" with { type: "text" }
-import llamaCpu from "../../../internal/backends/builtin/llama.cpp-cpu.json" with { type: "text" }
-import llamaCuda from "../../../internal/backends/builtin/llama.cpp-cuda.json" with { type: "text" }
-import llamaMetal from "../../../internal/backends/builtin/llama.cpp-metal.json" with { type: "text" }
-import llamaVulkan from "../../../internal/backends/builtin/llama.cpp-vulkan.json" with { type: "text" }
-import onnxCpu from "../../../internal/backends/builtin/onnx-cpu.json" with { type: "text" }
-import sdMetal from "../../../internal/backends/builtin/stable-diffusion.cpp-metal.json" with { type: "text" }
-import sdVulkan from "../../../internal/backends/builtin/stable-diffusion.cpp-vulkan.json" with { type: "text" }
-import ttsServer from "../../../internal/backends/builtin/tts-server.json" with { type: "text" }
-import whisperMetal from "../../../internal/backends/builtin/whisper.cpp-metal.json" with { type: "text" }
-import whisperVulkan from "../../../internal/backends/builtin/whisper.cpp-vulkan.json" with { type: "text" }
-import routingText from "../../../internal/backends/routing.json" with { type: "text" }
+import crispasrCpu from "../../assets/backends/builtin/crispasr-cpu.json" with { type: "text" }
+import crispasrMetal from "../../assets/backends/builtin/crispasr-metal.json" with { type: "text" }
+import crispasrVulkan from "../../assets/backends/builtin/crispasr-vulkan.json" with { type: "text" }
+import llamaCpu from "../../assets/backends/builtin/llama.cpp-cpu.json" with { type: "text" }
+import llamaCuda from "../../assets/backends/builtin/llama.cpp-cuda.json" with { type: "text" }
+import llamaMetal from "../../assets/backends/builtin/llama.cpp-metal.json" with { type: "text" }
+import llamaVulkan from "../../assets/backends/builtin/llama.cpp-vulkan.json" with { type: "text" }
+import onnxCpu from "../../assets/backends/builtin/onnx-cpu.json" with { type: "text" }
+import sdMetal from "../../assets/backends/builtin/stable-diffusion.cpp-metal.json" with { type: "text" }
+import sdVulkan from "../../assets/backends/builtin/stable-diffusion.cpp-vulkan.json" with { type: "text" }
+import ttsServer from "../../assets/backends/builtin/tts-server.json" with { type: "text" }
+import whisperMetal from "../../assets/backends/builtin/whisper.cpp-metal.json" with { type: "text" }
+import whisperVulkan from "../../assets/backends/builtin/whisper.cpp-vulkan.json" with { type: "text" }
+import routingText from "../../assets/backends/routing.json" with { type: "text" }
 
 /** The definition format version this build reads. */
 export const SCHEMA = "localbase.backend/v1"

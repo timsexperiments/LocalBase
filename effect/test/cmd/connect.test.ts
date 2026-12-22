@@ -183,16 +183,15 @@ describe("connect presets", () => {
   }, 60_000)
 })
 
-describe("connect candidates golden", () => {
-  // connect's installed chat models and its default, on the same root as web's candidates golden: two
-  // user catalog LLMs (tiny-chat with its file, zero-chat with its one file at 0 bytes and no expected
-  // size), a built-in one not installed, and three imports (one with its file, one without, one with
-  // tiny-chat's id). No gateway runs, so the default is the active model.
-  test("connect candidates golden", async () => {
+describe("connect models", () => {
+  // Two user catalog LLMs (tiny-chat with its file, zero-chat with its one file at 0 bytes and no
+  // expected size), a built-in one not installed, and three imports (one with its file, one without, one
+  // with tiny-chat's id). No gateway runs, so the default is the active model.
+  test("connect lists the installed chat models and its default", async () => {
     const host = roomyHost()
     const dir = await configuredRoot(box.path(), host)
     const builtIn = JSON.parse(
-      readFileSync(join(import.meta.dir, "../../../internal/catalog/data/llm/qwen3.5-4b-q4_k_m.json"), "utf8")
+      readFileSync(join(import.meta.dir, "../../assets/catalog/llm/qwen3.5-4b-q4_k_m.json"), "utf8")
     ) as Record<string, unknown> // a catalog entry
     for (const [id, size] of [
       ["tiny-chat", 4],
@@ -248,8 +247,8 @@ describe("connect candidates golden", () => {
     const listed = (d["models"] ?? []) as Array<string> // connect's JSON
     // A model whose files are all 0 bytes, with no expected size, isn't installed.
     expect(listed).not.toContain("zero-chat")
-    const got = "models: " + listed.join(", ") + "\ndefault: " + String(d["model"]) + "\n"
-    expect(got).toBe(readFileSync(join(import.meta.dir, "testdata", "connect_candidates.golden"), "utf8"))
+    expect(listed).toEqual(["tiny-chat", "imp-ready"])
+    expect(d["model"]).toBe("tiny-chat")
   }, 60_000)
 })
 

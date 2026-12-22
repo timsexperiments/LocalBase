@@ -12,6 +12,7 @@ import { open as openRoot } from "../../src/root/root.ts"
 import * as voices from "../../src/voices/voices.ts"
 import { abandoned, newTemporary, TEMPORARY_PREFIX, TEMPORARY_RE } from "../../src/backup/layout.ts"
 import {
+  backedUpRoot,
   ALL_SECRETS,
   cleanUpAfterAll,
   create,
@@ -36,8 +37,7 @@ const joined = (entries: ReadonlyArray<{ body: Uint8Array }>): string =>
 
 describe("what a backup holds", () => {
   test("it holds secrets or not", async () => {
-    const { r } = await newRoot(tempDir())
-    const full = await create(r, false)
+    const { r, res: full } = await backedUpRoot()
     let body = joined(await read(full.output))
     // This proves the scan can find them, so the next one means something.
     for (const s of ALL_SECRETS) expect([s, body.includes(s)]).toEqual([s, true])

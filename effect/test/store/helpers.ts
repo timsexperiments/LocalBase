@@ -1,31 +1,14 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** Shared by the store tests: temporary directories, a test's environment, and a second process. */
-import { afterAll } from "bun:test"
 import { ConfigProvider, Effect } from "effect"
 import { createHash } from "node:crypto"
 import * as fs from "node:fs"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 import * as Store from "../../src/store/store.ts"
+import { tempDir } from "../root/helpers.ts"
 
-const dirs: Array<string> = []
-
-/** Removes the directories a test file made once it is done; each test file calls it. */
-export const cleanUpAfterAll = () =>
-  afterAll(() => {
-    for (const d of dirs.splice(0)) {
-      Bun.spawnSync(["chmod", "-R", "u+rwx", d])
-      fs.rmSync(d, { recursive: true, force: true })
-    }
-  })
-
-/** A fresh directory, as t.TempDir gives. */
-export const tempDir = (): string => {
-  const d = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), "lb-store-")))
-  dirs.push(d)
-  return d
-}
+export { cleanUpAfterAll, tempDir } from "../root/helpers.ts"
 
 /**
  * The environment the store's effects read. HOME, XDG_CACHE_HOME, XDG_RUNTIME_DIR and TMPDIR are

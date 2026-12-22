@@ -2,8 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
  * `access`: browser sign-in providers, email delivery, the
- * authorization policy and managed users. GitHub OAuth is not offered (DESIGN §11); existing GitHub
- * registrations can still be listed and removed. Every change holds the root's operation lease.
+ * authorization policy and managed users.
  */
 import { Effect, Result } from "effect"
 import { readFileSync } from "node:fs"
@@ -56,7 +55,7 @@ import {
 import { type Ctx, inputf, InputError } from "../cli/cli.ts"
 import { withOperation } from "../lease/lease.ts"
 import * as J from "../models/json.ts"
-import { struct, rawJSON } from "../obs/json.ts"
+import { struct, rawJSON } from "../shared/json.ts"
 import { printableASCII } from "../termsafe/termsafe.ts"
 import { type Cmd, userAction, withEnv } from "./common.ts"
 import { type Env, storeOf } from "./env.ts"
@@ -103,7 +102,6 @@ export const accessCommand = (): Cmd =>
     },
     "show",
     "cloudflare",
-    "github",
     "magic-link",
     "email",
     "oidc",
@@ -153,10 +151,11 @@ const planError = <E>(err: E): E | InputError => {
   return err
 }
 
+// ---- provider operations
+
 /**
- * Upserts a registration after validating the result. A magic-link one is checked first: email
- * delivery configured (a file that can't be read counts as none) and no other magic-link
- * registration. It saves even when nothing changed; changed says whether it did.
+ * Upserts a registration after validating the result. A magic-link one also needs email delivery and
+ * no other magic-link registration. It saves even when nothing changed; changed says whether it did.
  */
 const saveRegistration = (e: Env, reg: Registration, origin: string, perms: ReadonlyArray<string> | undefined) =>
   withOp(
@@ -165,8 +164,7 @@ const saveRegistration = (e: Env, reg: Registration, origin: string, perms: Read
     Effect.gen(function* () {
       const current = yield* loadAccess(e.root.dir)
       if (reg.kind === "magic-link") {
-        // A file that can't be read is said as such, with exit 1: it's the machine's state, not bad
-        // input. None at all is checkMagicLink's input error (exit 2).
+        // A file that can't be read is the machine's state (exit 1); none at all is bad input (exit 2).
         const email = yield* Effect.result(requireEmail(e.root.dir))
         if (Result.isFailure(email) && email.failure instanceof EmailLoadError) return yield* email.failure
         const refused = checkMagicLink(current, Result.isSuccess(email) ? email.success : undefined, reg.id)
@@ -178,6 +176,54 @@ const saveRegistration = (e: Env, reg: Registration, origin: string, perms: Read
       return planned.success
     })
   )
+
+/** Saves Cloudflare Access as the provider, even when nothing changed; changed says whether it did. */
+const saveCloudflare = (
+  e: Env,
+  team: string,
+  audience: string,
+  origin: string,
+  perms: ReadonlyArray<string> | undefined
+) =>
+  withOp(
+    e,
+    "configure browser access",
+    Effect.gen(function* () {
+      const current = yield* loadAccess(e.root.dir)
+      const planned = planCloudflare(current, team, audience, origin, defaultPermissions(current, perms))
+      if (Result.isFailure(planned)) return yield* Effect.fail(planError(planned.failure))
+      yield* saveAccess(e.root.dir, planned.success.next)
+      return planned.success
+    })
+  )
+
+/** Removes a registration of one kind. Returns what is left, undefined when access is now disabled. */
+const dropRegistration = (e: Env, id: string, kind: string, label: string) =>
+  withOp(
+    e,
+    "configure browser access",
+    Effect.gen(function* () {
+      const notFound = inputf(`${label} ${id} not found.`)
+      const current = yield* loadAccess(e.root.dir)
+      const found =
+        current !== undefined &&
+        current.provider.kind === "direct" &&
+        current.provider.registrations.some((r) => r.id === id && r.kind === kind)
+      if (!found) return yield* notFound
+      const planned = planRemoveRegistration(current, id)
+      if (Result.isFailure(planned)) {
+        return yield* Effect.fail(planned.failure instanceof RegistrationNotFoundError ? notFound : planned.failure)
+      }
+      if (planned.success.disable || planned.success.next === undefined) {
+        yield* disableAccess(e.root.dir)
+        return undefined
+      }
+      yield* saveAccess(e.root.dir, planned.success.next)
+      return planned.success.next
+    })
+  )
+
+// ---- provider commands
 
 const configured = (cfg: BrowserAccess) => ({ config: accessSummary(cfg), restartRequired: true })
 
@@ -195,357 +241,341 @@ const registrationList = (e: Env, kind: string) =>
     return regs.filter((r) => r["kind"] === kind)
   })
 
-/** Removes a registration of one kind; label names it in messages ("OpenID Connect registration"). */
-const removeRegistrationOf = (c: Ctx, e: Env, kind: string, label: string) =>
+const listCommand = (summary: string, kind: string, noun: string): Cmd => ({
+  name: "list",
+  summary,
+  run: withEnv((c, e) =>
+    Effect.map(registrationList(e, kind), (regs) => {
+      c.info`${regs.length} ${noun} registrations.`
+      return { registrations: regs }
+    })
+  )
+})
+
+const removeCommand = (summary: string, kind: string, label: string): Cmd => ({
+  name: "remove",
+  summary,
+  usage: "<provider-id>",
+  minArgs: 1,
+  maxArgs: 1,
+  run: withEnv((c, e) =>
+    Effect.gen(function* () {
+      const id = c.args[0] ?? ""
+      const left = yield* dropRegistration(e, id, kind, label)
+      yield* e.audit.change("access", "remove-registration", "registration", id)
+      if (left === undefined) {
+        c.info`Removed ${id} and disabled browser access. Restart LocalBase to apply it.`
+        return { removed: true, config: null, restartRequired: true }
+      }
+      c.info`Removed ${label} ${id}. Restart LocalBase to apply it.`
+      return { removed: true, config: accessSummary(left), restartRequired: true }
+    })
+  )
+})
+
+const permissionsFlag = {
+  name: "permissions",
+  value: "<permission,...>",
+  help: "Browser permissions; preserves the current set when omitted"
+}
+const originFlag = { name: "origin", value: "<https://localbase.example.com>", help: "Exact public UI origin" }
+
+const showCommand = (): Cmd => ({
+  name: "show",
+  summary: "Show browser identity provider configuration",
+  run: withEnv((c, e) =>
+    Effect.map(loadAccess(e.root.dir), (cfg) => {
+      if (cfg === undefined) {
+        c.info`Browser access is not configured.`
+        return { config: null }
+      }
+      c.info`Browser access: ${cfg.provider.kind} for ${printableASCII(cfg.origin)}`
+      return { config: accessSummary(cfg) }
+    })
+  )
+})
+
+const cloudflareCommand = (): Cmd => ({
+  name: "cloudflare",
+  summary: "Configure Cloudflare Access browser authentication",
+  options: [
+    { name: "team-domain", value: "<team.cloudflareaccess.com>", help: "Cloudflare Access team domain" },
+    { name: "audience", value: "<AUD tag>", help: "Cloudflare Access application audience" },
+    originFlag,
+    permissionsFlag
+  ],
+  run: withEnv((c, e) =>
+    Effect.gen(function* () {
+      const team = yield* required(c, "team-domain", "teamDomain")
+      const audience = yield* required(c, "audience", "audience")
+      const origin = yield* originOption(c)
+      const planned = yield* saveCloudflare(e, team, audience, origin, yield* permissionsOption(c))
+      if (planned.changed) yield* e.audit.change("access", "configure-cloudflare", "provider", "browser-access")
+      c.info`Saved Cloudflare Access configuration. Restart LocalBase to apply it.`
+      return configured(planned.next)
+    })
+  )
+})
+
+const oidcClient = (c: Ctx) =>
   Effect.gen(function* () {
-    const id = c.args[0] ?? ""
-    const result = yield* withOp(
-      e,
-      "configure browser access",
-      Effect.gen(function* () {
-        const current = yield* loadAccess(e.root.dir)
-        const found =
-          current !== undefined &&
-          current.provider.kind === "direct" &&
-          current.provider.registrations.some((r) => r.id === id && r.kind === kind)
-        if (!found) return yield* inputf(`${label} ${id} not found.`)
-        const planned = planRemoveRegistration(current, id)
-        if (Result.isFailure(planned)) {
-          if (planned.failure instanceof RegistrationNotFoundError) return yield* inputf(`${label} ${id} not found.`)
-          return yield* Effect.fail(planned.failure)
-        }
-        if (planned.success.disable || planned.success.next === undefined) {
-          yield* disableAccess(e.root.dir)
-          return undefined
-        }
-        yield* saveAccess(e.root.dir, planned.success.next)
-        return planned.success.next
-      })
-    )
-    yield* e.audit.change("access", "remove-registration", "registration", id)
-    if (result === undefined) {
-      c.info`Removed ${id} and disabled browser access. Restart LocalBase to apply it.`
-      return { removed: true, config: null, restartRequired: true }
+    const secretEnv = c.string("client-secret-env")
+    if (c.has("client-secret-env") && !ENV_NAME_RE.test(secretEnv)) {
+      return yield* inputf("clientSecretEnv: Invalid string: must match pattern /^[A-Za-z_][A-Za-z0-9_]*$/")
     }
-    c.info`Removed ${label} ${id}. Restart LocalBase to apply it.`
-    return { removed: true, config: accessSummary(result), restartRequired: true }
+    if (c.bool("public-client") === c.has("client-secret-env")) {
+      return yield* inputf("input: Choose exactly one of --public-client or --client-secret-env.")
+    }
+    if (c.bool("public-client")) return { kind: "none", clientSecret: "" }
+    const secret = process.env[secretEnv] ?? ""
+    if (secret === "") {
+      return yield* inputf(`OpenID Connect client secret environment variable ${secretEnv} is empty or unavailable.`)
+    }
+    return { kind: "client-secret-basic", clientSecret: secret }
   })
 
-const accessProviderCommands = (): Array<Cmd> => {
-  const permissions = {
-    name: "permissions",
-    value: "<permission,...>",
-    help: "Browser permissions; preserves the current set when omitted"
-  }
-  const origin = { name: "origin", value: "<https://localbase.example.com>", help: "Exact public UI origin" }
-  const idPositional = (name: string, summary: string, kind: string, label: string): Cmd => ({
-    name,
-    summary,
-    usage: "<provider-id>",
-    minArgs: 1,
-    maxArgs: 1,
-    run: withEnv((c, e) => removeRegistrationOf(c, e, kind, label))
-  })
-  const list = (summary: string, kind: string, noun: string): Cmd => ({
-    name: "list",
-    summary,
-    run: withEnv((c, e) =>
-      Effect.map(registrationList(e, kind), (regs) => {
-        c.info`${regs.length} ${noun} registrations.`
-        return { registrations: regs }
-      })
-    )
-  })
-  return [
+const oidcAddCommand = (): Cmd => ({
+  name: "add",
+  summary: "Add or update an OpenID Connect registration",
+  options: [
+    { name: "id", value: "<provider-id>", help: "Stable lowercase registration ID" },
+    { name: "name", value: "<Provider name>", help: "Name shown on the sign-in page" },
+    { name: "issuer", value: "<https://identity.example.com>", help: "Exact OpenID Connect issuer" },
+    { name: "client-id", value: "<CLIENT_ID>", help: "OpenID Connect client ID" },
     {
-      name: "show",
-      summary: "Show browser identity provider configuration",
-      run: withEnv((c, e) =>
-        Effect.map(loadAccess(e.root.dir), (cfg) => {
-          if (cfg === undefined) {
-            c.info`Browser access is not configured.`
-            return { config: null }
-          }
-          c.info`Browser access: ${cfg.provider.kind} for ${printableASCII(cfg.origin)}`
-          return { config: accessSummary(cfg) }
-        })
-      )
+      name: "client-secret-env",
+      value: "<ENVIRONMENT_VARIABLE>",
+      help: "Environment variable containing the client secret"
     },
-    {
-      name: "cloudflare",
-      summary: "Configure Cloudflare Access browser authentication",
-      options: [
-        { name: "team-domain", value: "<team.cloudflareaccess.com>", help: "Cloudflare Access team domain" },
-        { name: "audience", value: "<AUD tag>", help: "Cloudflare Access application audience" },
-        origin,
-        permissions
-      ],
-      run: withEnv((c, e) =>
-        Effect.gen(function* () {
-          const team = yield* required(c, "team-domain", "teamDomain")
-          const audience = yield* required(c, "audience", "audience")
-          const o = yield* originOption(c)
-          const perms = yield* permissionsOption(c)
-          const planned = yield* withOp(
-            e,
-            "configure browser access",
-            Effect.gen(function* () {
-              const current = yield* loadAccess(e.root.dir)
-              // It saves even when nothing changed, and audits only a change.
-              const p = planCloudflare(current, team, audience, o, defaultPermissions(current, perms))
-              if (Result.isFailure(p)) return yield* Effect.fail(planError(p.failure))
-              yield* saveAccess(e.root.dir, p.success.next)
-              return p.success
-            })
-          )
-          if (planned.changed) yield* e.audit.change("access", "configure-cloudflare", "provider", "browser-access")
-          c.info`Saved Cloudflare Access configuration. Restart LocalBase to apply it.`
-          return configured(planned.next)
-        })
-      )
-    },
-    {
-      name: "oidc",
-      summary: "Manage OpenID Connect registrations",
-      sub: [
-        {
-          name: "add",
-          summary: "Add or update an OpenID Connect registration",
-          options: [
-            { name: "id", value: "<provider-id>", help: "Stable lowercase registration ID" },
-            { name: "name", value: "<Provider name>", help: "Name shown on the sign-in page" },
-            { name: "issuer", value: "<https://identity.example.com>", help: "Exact OpenID Connect issuer" },
-            { name: "client-id", value: "<CLIENT_ID>", help: "OpenID Connect client ID" },
-            {
-              name: "client-secret-env",
-              value: "<ENVIRONMENT_VARIABLE>",
-              help: "Environment variable containing the client secret"
-            },
-            { name: "public-client", bool: true, help: "Configure an OpenID Connect public client" },
-            origin,
-            permissions
-          ],
-          run: withEnv((c, e) =>
-            Effect.gen(function* () {
-              const id = yield* required(c, "id", "id")
-              const name = yield* required(c, "name", "name")
-              const issuer = yield* required(c, "issuer", "issuer")
-              const clientId = yield* required(c, "client-id", "clientId")
-              const o = yield* originOption(c)
-              const perms = yield* permissionsOption(c)
-              const secretEnv = c.string("client-secret-env")
-              if (c.has("client-secret-env") && !ENV_NAME_RE.test(secretEnv)) {
-                return yield* inputf("clientSecretEnv: Invalid string: must match pattern /^[A-Za-z_][A-Za-z0-9_]*$/")
-              }
-              if (c.bool("public-client") === c.has("client-secret-env")) {
-                return yield* inputf("input: Choose exactly one of --public-client or --client-secret-env.")
-              }
-              let clientAuthentication = { kind: "none", clientSecret: "" }
-              if (!c.bool("public-client")) {
-                const secret = process.env[secretEnv] ?? ""
-                if (secret === "") {
-                  return yield* inputf(
-                    `OpenID Connect client secret environment variable ${secretEnv} is empty or unavailable.`
-                  )
-                }
-                clientAuthentication = { kind: "client-secret-basic", clientSecret: secret }
-              }
-              const reg = registration({ kind: "oidc", id, name, issuer, clientId, clientAuthentication })
-              const saved = yield* saveRegistration(e, reg, o, perms)
-              if (saved.changed) yield* e.audit.change("access", "upsert-oidc", "registration", id)
-              c.info`Saved OpenID Connect registration ${id}. Restart LocalBase to apply it.`
-              return configured(saved.next)
-            })
-          )
-        },
-        list("List OpenID Connect registrations", "oidc", "OIDC"),
-        idPositional("remove", "Remove an OpenID Connect registration", "oidc", "OpenID Connect registration")
-      ]
-    },
-    {
-      name: "github",
-      summary: "Manage GitHub OAuth registrations",
-      sub: [
-        list("List GitHub OAuth registrations", "github-oauth", "GitHub OAuth"),
-        idPositional("remove", "Remove a GitHub OAuth registration", "github-oauth", "GitHub OAuth registration")
-      ]
-    },
-    {
-      name: "magic-link",
-      summary: "Manage native magic-link authentication",
-      sub: [
-        {
-          name: "add",
-          summary: "Add or update native magic-link authentication",
-          options: [
-            { name: "id", value: "<email>", help: "Stable lowercase registration ID" },
-            { name: "name", value: "<Email>", help: "Name shown on the sign-in page" },
-            origin,
-            permissions
-          ],
-          run: withEnv((c, e) =>
-            Effect.gen(function* () {
-              const id = yield* required(c, "id", "id")
-              const name = yield* required(c, "name", "name")
-              const o = yield* originOption(c)
-              const perms = yield* permissionsOption(c)
-              const saved = yield* saveRegistration(e, registration({ kind: "magic-link", id, name }), o, perms)
-              if (saved.changed) yield* e.audit.change("access", "upsert-magic-link", "registration", id)
-              c.info`Saved magic-link registration ${id}. Restart LocalBase to apply it.`
-              return configured(saved.next)
-            })
-          )
-        },
-        list("List magic-link registrations", "magic-link", "magic-link"),
-        idPositional("remove", "Remove native magic-link authentication", "magic-link", "Magic-link registration")
-      ]
-    },
-    {
-      name: "disable",
-      summary: "Disable browser authentication",
-      run: withEnv((c, e) =>
-        Effect.gen(function* () {
-          const disabled = yield* withOp(e, "configure browser access", disableAccess(e.root.dir))
-          if (disabled) {
-            yield* e.audit.change("access", "disable", "provider", "browser-access")
-            c.info`Disabled browser access. Restart LocalBase to apply it.`
-          } else {
-            c.info`Browser access was already disabled. Restart LocalBase to apply it.`
-          }
-          return { disabled, restartRequired: disabled }
-        })
-      )
-    }
-  ]
-}
+    { name: "public-client", bool: true, help: "Configure an OpenID Connect public client" },
+    originFlag,
+    permissionsFlag
+  ],
+  run: withEnv((c, e) =>
+    Effect.gen(function* () {
+      const id = yield* required(c, "id", "id")
+      const name = yield* required(c, "name", "name")
+      const issuer = yield* required(c, "issuer", "issuer")
+      const clientId = yield* required(c, "client-id", "clientId")
+      const origin = yield* originOption(c)
+      const perms = yield* permissionsOption(c)
+      const clientAuthentication = yield* oidcClient(c)
+      const reg = registration({ kind: "oidc", id, name, issuer, clientId, clientAuthentication })
+      const saved = yield* saveRegistration(e, reg, origin, perms)
+      if (saved.changed) yield* e.audit.change("access", "upsert-oidc", "registration", id)
+      c.info`Saved OpenID Connect registration ${id}. Restart LocalBase to apply it.`
+      return configured(saved.next)
+    })
+  )
+})
+
+const magicLinkAddCommand = (): Cmd => ({
+  name: "add",
+  summary: "Add or update native magic-link authentication",
+  options: [
+    { name: "id", value: "<email>", help: "Stable lowercase registration ID" },
+    { name: "name", value: "<Email>", help: "Name shown on the sign-in page" },
+    originFlag,
+    permissionsFlag
+  ],
+  run: withEnv((c, e) =>
+    Effect.gen(function* () {
+      const id = yield* required(c, "id", "id")
+      const name = yield* required(c, "name", "name")
+      const origin = yield* originOption(c)
+      const perms = yield* permissionsOption(c)
+      const saved = yield* saveRegistration(e, registration({ kind: "magic-link", id, name }), origin, perms)
+      if (saved.changed) yield* e.audit.change("access", "upsert-magic-link", "registration", id)
+      c.info`Saved magic-link registration ${id}. Restart LocalBase to apply it.`
+      return configured(saved.next)
+    })
+  )
+})
+
+const disableCommand = (): Cmd => ({
+  name: "disable",
+  summary: "Disable browser authentication",
+  run: withEnv((c, e) =>
+    Effect.gen(function* () {
+      const disabled = yield* withOp(e, "configure browser access", disableAccess(e.root.dir))
+      if (disabled) {
+        yield* e.audit.change("access", "disable", "provider", "browser-access")
+        c.info`Disabled browser access. Restart LocalBase to apply it.`
+      } else {
+        c.info`Browser access was already disabled. Restart LocalBase to apply it.`
+      }
+      return { disabled, restartRequired: disabled }
+    })
+  )
+})
+
+const accessProviderCommands = (): Array<Cmd> => [
+  showCommand(),
+  cloudflareCommand(),
+  {
+    name: "oidc",
+    summary: "Manage OpenID Connect registrations",
+    sub: [
+      oidcAddCommand(),
+      listCommand("List OpenID Connect registrations", "oidc", "OIDC"),
+      removeCommand("Remove an OpenID Connect registration", "oidc", "OpenID Connect registration")
+    ]
+  },
+  {
+    name: "magic-link",
+    summary: "Manage native magic-link authentication",
+    sub: [
+      magicLinkAddCommand(),
+      listCommand("List magic-link registrations", "magic-link", "magic-link"),
+      removeCommand("Remove native magic-link authentication", "magic-link", "Magic-link registration")
+    ]
+  },
+  disableCommand()
+]
 
 // ---- email delivery
+
+/** Saves the delivery settings; says whether they differ from before. */
+const saveEmailDelivery = (e: Env, cfg: EmailConfig) =>
+  withOp(
+    e,
+    "configure email delivery",
+    Effect.gen(function* () {
+      // A current file that can't be read counts as changed, and is replaced.
+      const previous = yield* Effect.result(loadEmail(e.root.dir))
+      const changed = Result.isSuccess(previous) ? emailChanged(previous.success, cfg) : true
+      yield* saveEmail(e.root.dir, cfg)
+      return changed
+    })
+  )
+
+const removeEmailDelivery = (e: Env) =>
+  withOp(
+    e,
+    "disable email delivery",
+    Effect.gen(function* () {
+      if (checkDisableEmail(yield* loadAccess(e.root.dir)) !== undefined) {
+        return yield* inputf("Remove the magic-link registration before disabling email delivery.")
+      }
+      return yield* disableEmail(e.root.dir)
+    })
+  )
+
+/** The delivery settings the flags describe, the password read from its environment variable. */
+const emailConfigOf = (c: Ctx) =>
+  Effect.gen(function* () {
+    const host = yield* required(c, "host", "host")
+    if (!c.has("port")) return yield* inputf("port: Invalid input: expected number, received NaN")
+    const port = yield* Effect.result(c.int("port"))
+    if (Result.isFailure(port) || port.success === undefined || port.success < 1 || port.success > 65535) {
+      return yield* inputf("port: Invalid port")
+    }
+    const security = yield* required(c, "security", "security")
+    if (security !== "tls" && security !== "starttls") {
+      return yield* inputf(`security: Invalid option: expected one of "tls"|"starttls"`)
+    }
+    const from = yield* emailOption(c, "from", "from")
+    const passwordEnv = c.string("password-env")
+    if (c.has("password-env") && !ENV_NAME_RE.test(passwordEnv)) {
+      return yield* inputf("passwordEnv: Invalid string: must match pattern /^[A-Za-z_][A-Za-z0-9_]*$/")
+    }
+    if ((c.string("username") !== "") !== (passwordEnv !== "")) {
+      return yield* inputf("input: Provide both --username and --password-env, or neither.")
+    }
+    let authentication = { kind: "none", username: "", password: "" }
+    if (passwordEnv !== "") {
+      const password = process.env[passwordEnv] ?? ""
+      if (password === "") {
+        return yield* inputf(`SMTP password environment variable ${passwordEnv} is empty or unavailable.`)
+      }
+      authentication = { kind: "password", username: c.string("username"), password }
+    }
+    const cfg: EmailConfig = { host, port: port.success, security, authentication, from }
+    const invalid = validateEmail(cfg)
+    if (invalid !== undefined) return yield* inputf(invalid)
+    return cfg
+  })
+
+const emailShowCommand = (): Cmd => ({
+  name: "show",
+  summary: "Show email delivery configuration",
+  run: withEnv((c, e) =>
+    Effect.map(loadEmail(e.root.dir), (cfg) => {
+      if (cfg === undefined) {
+        c.info`Email delivery is not configured.`
+        return { config: null }
+      }
+      c.info`Email delivery: ${printableASCII(cfg.host)}:${cfg.port} from ${printableASCII(cfg.from)}`
+      return { config: emailSummary(cfg) }
+    })
+  )
+})
+
+const emailConfigureCommand = (): Cmd => ({
+  name: "configure",
+  summary: "Configure SMTP email delivery",
+  options: [
+    { name: "host", value: "<smtp.example.com>", help: "SMTP server hostname" },
+    { name: "port", value: "<587>", help: "SMTP server port" },
+    { name: "security", value: "<tls|starttls>", help: "SMTP transport security" },
+    { name: "username", value: "<username>", help: "SMTP username" },
+    {
+      name: "password-env",
+      value: "<ENVIRONMENT_VARIABLE>",
+      help: "Environment variable containing the SMTP password"
+    },
+    { name: "from", value: "<localbase@example.com>", help: "Sender email address" }
+  ],
+  run: withEnv((c, e) =>
+    Effect.gen(function* () {
+      const cfg = yield* emailConfigOf(c)
+      if (yield* saveEmailDelivery(e, cfg)) {
+        yield* e.audit.change("access", "configure-email-delivery", "email-delivery", "smtp")
+      }
+      c.info`Saved email delivery configuration.`
+      return { config: emailSummary(cfg), restartRequired: false }
+    })
+  )
+})
+
+const emailTestCommand = (): Cmd => ({
+  name: "test",
+  summary: "Send a test email",
+  options: [{ name: "to", value: "<person@example.com>", help: "Test recipient" }],
+  run: withEnv((c, e) =>
+    Effect.gen(function* () {
+      const to = yield* emailOption(c, "to", "to")
+      const cfg = yield* loadEmail(e.root.dir)
+      if (cfg === undefined) return yield* inputf("Configure email delivery before testing it.")
+      yield* sendTestEmail(cfg, to)
+      c.info`Sent a test email to ${to}.`
+      return { delivered: true, to }
+    })
+  )
+})
+
+const emailDisableCommand = (): Cmd => ({
+  name: "disable",
+  summary: "Disable email delivery",
+  run: withEnv((c, e) =>
+    Effect.gen(function* () {
+      const disabled = yield* removeEmailDelivery(e)
+      if (disabled) {
+        yield* e.audit.change("access", "disable-email-delivery", "email-delivery", "smtp")
+        c.info`Disabled email delivery.`
+      } else {
+        c.info`Email delivery was already disabled.`
+      }
+      return { disabled, restartRequired: false }
+    })
+  )
+})
 
 const accessEmailCommands = (): Array<Cmd> => [
   {
     name: "email",
     summary: "Manage email delivery",
-    sub: [
-      {
-        name: "show",
-        summary: "Show email delivery configuration",
-        run: withEnv((c, e) =>
-          Effect.map(loadEmail(e.root.dir), (cfg) => {
-            if (cfg === undefined) {
-              c.info`Email delivery is not configured.`
-              return { config: null }
-            }
-            c.info`Email delivery: ${printableASCII(cfg.host)}:${cfg.port} from ${printableASCII(cfg.from)}`
-            return { config: emailSummary(cfg) }
-          })
-        )
-      },
-      {
-        name: "configure",
-        summary: "Configure SMTP email delivery",
-        options: [
-          { name: "host", value: "<smtp.example.com>", help: "SMTP server hostname" },
-          { name: "port", value: "<587>", help: "SMTP server port" },
-          { name: "security", value: "<tls|starttls>", help: "SMTP transport security" },
-          { name: "username", value: "<username>", help: "SMTP username" },
-          {
-            name: "password-env",
-            value: "<ENVIRONMENT_VARIABLE>",
-            help: "Environment variable containing the SMTP password"
-          },
-          { name: "from", value: "<localbase@example.com>", help: "Sender email address" }
-        ],
-        run: withEnv((c, e) =>
-          Effect.gen(function* () {
-            const host = yield* required(c, "host", "host")
-            if (!c.has("port")) return yield* inputf("port: Invalid input: expected number, received NaN")
-            const port = yield* Effect.result(c.int("port"))
-            if (Result.isFailure(port) || port.success === undefined || port.success < 1 || port.success > 65535) {
-              return yield* inputf("port: Invalid port")
-            }
-            const security = yield* required(c, "security", "security")
-            if (security !== "tls" && security !== "starttls") {
-              return yield* inputf(`security: Invalid option: expected one of "tls"|"starttls"`)
-            }
-            const from = yield* emailOption(c, "from", "from")
-            const passwordEnv = c.string("password-env")
-            if (c.has("password-env") && !ENV_NAME_RE.test(passwordEnv)) {
-              return yield* inputf("passwordEnv: Invalid string: must match pattern /^[A-Za-z_][A-Za-z0-9_]*$/")
-            }
-            if ((c.string("username") !== "") !== (passwordEnv !== "")) {
-              return yield* inputf("input: Provide both --username and --password-env, or neither.")
-            }
-            let authentication = { kind: "none", username: "", password: "" }
-            if (passwordEnv !== "") {
-              const password = process.env[passwordEnv] ?? ""
-              if (password === "") {
-                return yield* inputf(`SMTP password environment variable ${passwordEnv} is empty or unavailable.`)
-              }
-              authentication = { kind: "password", username: c.string("username"), password }
-            }
-            const cfg: EmailConfig = { host, port: port.success, security, authentication, from }
-            const invalid = validateEmail(cfg)
-            if (invalid !== undefined) return yield* inputf(invalid)
-            // The current configuration is read only to say whether this changes it: one that can't
-            // be read counts as changed, and is replaced.
-            const changed = yield* withOp(
-              e,
-              "configure email delivery",
-              Effect.gen(function* () {
-                const previous = yield* Effect.result(loadEmail(e.root.dir))
-                const changed = Result.isSuccess(previous) ? emailChanged(previous.success, cfg) : true
-                yield* saveEmail(e.root.dir, cfg)
-                return changed
-              })
-            )
-            if (changed) yield* e.audit.change("access", "configure-email-delivery", "email-delivery", "smtp")
-            c.info`Saved email delivery configuration.`
-            return { config: emailSummary(cfg), restartRequired: false }
-          })
-        )
-      },
-      {
-        name: "test",
-        summary: "Send a test email",
-        options: [{ name: "to", value: "<person@example.com>", help: "Test recipient" }],
-        run: withEnv((c, e) =>
-          Effect.gen(function* () {
-            const to = yield* emailOption(c, "to", "to")
-            const cfg = yield* loadEmail(e.root.dir)
-            if (cfg === undefined) return yield* inputf("Configure email delivery before testing it.")
-            yield* sendTestEmail(cfg, to)
-            c.info`Sent a test email to ${to}.`
-            return { delivered: true, to }
-          })
-        )
-      },
-      {
-        name: "disable",
-        summary: "Disable email delivery",
-        run: withEnv((c, e) =>
-          Effect.gen(function* () {
-            const disabled = yield* withOp(
-              e,
-              "disable email delivery",
-              Effect.gen(function* () {
-                const current = yield* loadAccess(e.root.dir)
-                if (checkDisableEmail(current) !== undefined) {
-                  return yield* inputf("Remove the magic-link registration before disabling email delivery.")
-                }
-                return yield* disableEmail(e.root.dir)
-              })
-            )
-            if (disabled) {
-              yield* e.audit.change("access", "disable-email-delivery", "email-delivery", "smtp")
-              c.info`Disabled email delivery.`
-            } else {
-              c.info`Email delivery was already disabled.`
-            }
-            return { disabled, restartRequired: false }
-          })
-        )
-      }
-    ]
+    sub: [emailShowCommand(), emailConfigureCommand(), emailTestCommand(), emailDisableCommand()]
   }
 ]
 
@@ -589,7 +619,7 @@ const policyCodec = J.struct<{
 })
 
 /** Decodes a policy file, rejecting unknown fields. */
-export const strictPolicy = (b: Uint8Array): Policy | string => {
+const strictPolicy = (b: Uint8Array): Policy | string => {
   const r = J.decode(b, policyCodec, { disallowUnknownFields: true })
   if (r.err !== undefined) return r.err.message.replace(/^json: /, "")
   return {
@@ -604,207 +634,217 @@ const policyValue = (p: Policy) => rawJSON(policyJSON(p))
 /** one JSON value, nothing but space after it. */
 const validJSON = (b: Uint8Array): boolean => !(J.parse(b) instanceof J.JsonError)
 
+// ---- policy operations
+
+const NO_PROVIDER = "Configure a browser identity provider first."
+
+/** Applies a normalized policy; open says who else can now sign in, "" for nobody. */
+const replacePolicy = (e: Env, policy: Policy) =>
+  accessError(
+    withOp(
+      e,
+      "configure browser access",
+      Effect.gen(function* () {
+        const cfg = yield* loadAccess(e.root.dir)
+        if (cfg === undefined) return yield* inputf(NO_PROVIDER)
+        const existing = yield* loadPolicy(storeOf(e).sql)
+        // Both issuer refusals are bad input: a binding that names no provider among several, and a
+        // new one that names a provider which isn't configured.
+        const refused = preparePolicy(policy, cfg, existing, undefined)
+        if (refused !== undefined) return yield* Effect.fail(issuerInput(refused))
+        const open = openSignIn(cfg, policy)
+        yield* applyPolicy(storeOf(e), policy)
+        // The revision is the policy's content, roles and bindings in any order.
+        const before = revision(existing)
+        return { open, changed: before === undefined || before !== revision(policy) }
+      })
+    )
+  )
+
+/** Applies the first policy: email has every permission and nobody else has any. */
+const startPolicy = (e: Env, email: string, asked: string) =>
+  accessError(
+    withOp(
+      e,
+      "configure browser access",
+      Effect.gen(function* () {
+        const cfg = yield* loadAccess(e.root.dir)
+        if (cfg === undefined) return yield* inputf(NO_PROVIDER)
+        if ((yield* loadPolicy(storeOf(e).sql)) !== undefined) {
+          return yield* inputf(
+            "A browser access policy already exists. Change it with local-base access policy apply, or invite someone with local-base access users invite."
+          )
+        }
+        const issuer = inviteIssuer(asked, email, issuersOf(cfg), undefined)
+        if (issuer instanceof AccessError) return yield* Effect.fail(issuerInput(issuer))
+        const policy = starterPolicy(email, issuer)
+        yield* applyPolicy(storeOf(e), policy)
+        return policy
+      })
+    )
+  )
+
+const adoptIssuer = (e: Env, issuer: string) =>
+  accessError(
+    withOp(
+      e,
+      "configure browser access",
+      Effect.gen(function* () {
+        const cfg = yield* loadAccess(e.root.dir)
+        return yield* Effect.mapError(adoptBindingIssuer(storeOf(e), cfg, issuer), issuerInput)
+      })
+    )
+  )
+
+/** The normalized policy in a file. */
+const readPolicyFile = (file: string) =>
+  Effect.gen(function* () {
+    if (file === "") return yield* inputf("file: Too small: expected string to have >=1 characters")
+    let bytes: Uint8Array
+    try {
+      bytes = readFileSync(file)
+    } catch {
+      return yield* inputf(`Unable to read access policy: ${file}`)
+    }
+    if (!validJSON(bytes)) return yield* inputf("Access policy must be valid JSON.")
+    const policy = strictPolicy(bytes)
+    if (typeof policy === "string") return yield* inputf(`Invalid access policy: ${policy}`)
+    // Normalizes in place, so issuer binding and refusals see the policy as it will be stored.
+    const invalid = normalizePolicy(policy)
+    if (invalid !== undefined) return yield* inputf(`Invalid access policy: ${invalid.message}`)
+    return policy
+  })
+
+// ---- policy commands
+
+const policyShowCommand = (): Cmd => ({
+  name: "show",
+  summary: "Show the browser authorization policy",
+  run: withEnv((c, e) =>
+    Effect.map(loadPolicy(storeOf(e).sql), (policy) => {
+      if (policy === undefined) {
+        c.info`Browser access policy is not configured.`
+        return { policy: null }
+      }
+      c.info`Browser access policy: ${policy.roles.length} roles, ${policy.bindings.length} bindings.`
+      return { policy: policyValue(policy) }
+    })
+  )
+})
+
+const policyApplyCommand = (): Cmd => ({
+  name: "apply",
+  summary: "Atomically apply a browser authorization policy",
+  options: [{ name: "file", value: "<policy.json>", help: "Complete policy JSON file" }],
+  run: withEnv((c, e) =>
+    Effect.gen(function* () {
+      const policy = yield* readPolicyFile(yield* required(c, "file", "file"))
+      const warn = yield* noManagerWarning(c, e)
+      const { open, changed } = yield* replacePolicy(e, policy)
+      if (changed) yield* e.audit.policyApplied(policy)
+      c.info`Saved browser access policy. Changes apply immediately.`
+      if (open !== "") c.info`${open}`
+      yield* warn
+      return { policy: policyValue(policy), restartRequired: false }
+    })
+  )
+})
+
+const policyStarterCommand = (): Cmd => ({
+  name: "starter",
+  summary: "Give one address every permission, and nobody else anything",
+  options: [
+    { name: "email", value: "<person@example.com>", help: "The verified address that gets every permission" },
+    {
+      name: "issuer",
+      value: "<https://identity.example.com>",
+      help: "The sign-in provider that address uses; needed when several are configured"
+    }
+  ],
+  run: withEnv((c, e) =>
+    Effect.gen(function* () {
+      const email = yield* emailOption(c, "email", "email")
+      const policy = yield* startPolicy(e, email, c.string("issuer"))
+      yield* e.audit.policyApplied(policy)
+      c.info`Saved browser access policy: ${email} has every permission, and nobody else has anything. Changes apply immediately.`
+      return { policy: policyValue(policy), restartRequired: false }
+    })
+  )
+})
+
+const policyTestCommand = (): Cmd => ({
+  name: "test",
+  summary: "Evaluate a browser identity against the local policy",
+  options: [
+    { name: "issuer", value: "<https://identity.example.com>", help: "Verified identity issuer" },
+    { name: "subject", value: "<subject>", help: "Exact verified subject" },
+    { name: "email", value: "<person@example.com>", help: "Verified email address" }
+  ],
+  run: withEnv((c, e) =>
+    Effect.gen(function* () {
+      const issuer = yield* required(c, "issuer", "issuer")
+      const subject = yield* required(c, "subject", "subject")
+      if (subject === "" || Buffer.byteLength(subject) > 512) return yield* inputf("subject: Invalid subject")
+      const verifiedEmail = c.has("email") ? yield* emailOption(c, "email", "email") : ""
+      const id: Identity = { issuer, subject, verifiedEmail }
+      const cfg = yield* loadAccess(e.root.dir)
+      const r = yield* testPolicy(storeOf(e), cfg, id).pipe(
+        Effect.mapError((err) => (err instanceof ProviderNotConfiguredError ? inputf(NO_PROVIDER) : err))
+      )
+      const d = r.decision
+      c.info`Matched ${d.matchedRoles.length} roles and ${d.permissions.length} permissions.`
+      return { policyConfigured: r.policyConfigured, matchedRoles: d.matchedRoles, permissions: d.permissions }
+    })
+  )
+})
+
+const policyClearCommand = (): Cmd => ({
+  name: "clear",
+  summary: "Clear the local policy and use provider-wide permissions",
+  run: withEnv((c, e) =>
+    Effect.gen(function* () {
+      const warn = yield* noManagerWarning(c, e)
+      // Needs no provider: it only ever falls back to the provider-wide permissions.
+      const cleared = yield* accessError(withOp(e, "configure browser access", clearPolicy(storeOf(e))))
+      if (cleared) {
+        yield* e.audit.change("access", "clear-policy", "policy", "")
+        c.info`Cleared browser access policy. Provider-wide permissions now apply.`
+        yield* warn
+      } else {
+        c.info`Browser access policy was already clear.`
+      }
+      return { cleared, restartRequired: false }
+    })
+  )
+})
+
+const bindingsAdoptCommand = (): Cmd => ({
+  name: "adopt",
+  summary: "Give every email binding and invitation that names no provider this one",
+  options: [
+    { name: "issuer", value: "<https://identity.example.com>", help: "A configured sign-in provider's issuer" }
+  ],
+  run: withEnv((c, e) =>
+    Effect.gen(function* () {
+      const issuer = yield* required(c, "issuer", "issuer")
+      const adopted = yield* adoptIssuer(e, issuer)
+      if (adopted > 0) yield* e.audit.change("access", "adopt-binding-issuer", "issuer", issuer, ["count", adopted])
+      c.info`${adopted} email bindings and invitations now trust ${printableASCII(issuer)}.`
+      return { adopted, issuer }
+    })
+  )
+})
+
 const accessPolicyCommands = (): Array<Cmd> => [
   {
     name: "policy",
     summary: "Manage browser authorization policy",
-    sub: [
-      {
-        name: "show",
-        summary: "Show the browser authorization policy",
-        run: withEnv((c, e) =>
-          Effect.map(loadPolicy(storeOf(e).sql), (policy) => {
-            if (policy === undefined) {
-              c.info`Browser access policy is not configured.`
-              return { policy: null }
-            }
-            c.info`Browser access policy: ${policy.roles.length} roles, ${policy.bindings.length} bindings.`
-            return { policy: policyValue(policy) }
-          })
-        )
-      },
-      {
-        name: "apply",
-        summary: "Atomically apply a browser authorization policy",
-        options: [{ name: "file", value: "<policy.json>", help: "Complete policy JSON file" }],
-        run: withEnv((c, e) =>
-          Effect.gen(function* () {
-            const file = yield* required(c, "file", "file")
-            if (file === "") return yield* inputf("file: Too small: expected string to have >=1 characters")
-            let b: Uint8Array
-            try {
-              b = readFileSync(file)
-            } catch {
-              return yield* inputf(`Unable to read access policy: ${file}`)
-            }
-            if (!validJSON(b)) return yield* inputf("Access policy must be valid JSON.")
-            const policy = strictPolicy(b)
-            if (typeof policy === "string") return yield* inputf(`Invalid access policy: ${policy}`)
-            // The policy itself is normalized, not a copy: binding its issuers, the words of a refusal
-            // and what is applied all see it as it will be stored.
-            const invalid = normalizePolicy(policy)
-            if (invalid !== undefined) return yield* inputf(`Invalid access policy: ${invalid.message}`)
-            const warn = yield* noManagerWarning(c, e)
-            const { open, changed } = yield* accessError(
-              withOp(
-                e,
-                "configure browser access",
-                Effect.gen(function* () {
-                  const cfg = yield* loadAccess(e.root.dir)
-                  if (cfg === undefined) return yield* inputf("Configure a browser identity provider first.")
-                  const existing = yield* loadPolicy(storeOf(e).sql)
-                  // Both issuer refusals are bad input (exit 2): a binding that names no provider among
-                  // several, and a new one that names a provider which isn't configured.
-                  const refused = preparePolicy(policy, cfg, existing, undefined)
-                  if (refused !== undefined) return yield* Effect.fail(issuerInput(refused))
-                  const open = openSignIn(cfg, policy)
-                  yield* applyPolicy(storeOf(e), policy)
-                  // The revision is the policy's content, roles and bindings in any order.
-                  const before = revision(existing)
-                  return { open, changed: before === undefined || before !== revision(policy) }
-                })
-              )
-            )
-            if (changed) yield* e.audit.policyApplied(policy)
-            c.info`Saved browser access policy. Changes apply immediately.`
-            if (open !== "") c.info`${open}`
-            yield* warn
-            return { policy: policyValue(policy), restartRequired: false }
-          })
-        )
-      },
-      {
-        name: "starter",
-        summary: "Give one address every permission, and nobody else anything",
-        options: [
-          { name: "email", value: "<person@example.com>", help: "The verified address that gets every permission" },
-          {
-            name: "issuer",
-            value: "<https://identity.example.com>",
-            help: "The sign-in provider that address uses; needed when several are configured"
-          }
-        ],
-        run: withEnv((c, e) =>
-          Effect.gen(function* () {
-            const email = yield* emailOption(c, "email", "email")
-            const policy = yield* accessError(
-              withOp(
-                e,
-                "configure browser access",
-                Effect.gen(function* () {
-                  const cfg = yield* loadAccess(e.root.dir)
-                  if (cfg === undefined) return yield* inputf("Configure a browser identity provider first.")
-                  const existing = yield* loadPolicy(storeOf(e).sql)
-                  if (existing !== undefined) {
-                    return yield* inputf(
-                      "A browser access policy already exists. Change it with local-base access policy apply, or invite someone with local-base access users invite."
-                    )
-                  }
-                  const issuer = inviteIssuer(c.string("issuer"), email, issuersOf(cfg), undefined)
-                  if (issuer instanceof AccessError) return yield* Effect.fail(issuerInput(issuer))
-                  const p = starterPolicy(email, issuer)
-                  yield* applyPolicy(storeOf(e), p)
-                  return p
-                })
-              )
-            )
-            yield* e.audit.policyApplied(policy)
-            c.info`Saved browser access policy: ${email} has every permission, and nobody else has anything. Changes apply immediately.`
-            return { policy: policyValue(policy), restartRequired: false }
-          })
-        )
-      },
-      {
-        name: "test",
-        summary: "Evaluate a browser identity against the local policy",
-        options: [
-          { name: "issuer", value: "<https://identity.example.com>", help: "Verified identity issuer" },
-          { name: "subject", value: "<subject>", help: "Exact verified subject" },
-          { name: "email", value: "<person@example.com>", help: "Verified email address" }
-        ],
-        run: withEnv((c, e) =>
-          Effect.gen(function* () {
-            const issuer = yield* required(c, "issuer", "issuer")
-            const subject = yield* required(c, "subject", "subject")
-            if (subject === "" || Buffer.byteLength(subject) > 512) return yield* inputf("subject: Invalid subject")
-            const verifiedEmail = c.has("email") ? yield* emailOption(c, "email", "email") : ""
-            const id: Identity = { issuer, subject, verifiedEmail }
-            const cfg = yield* loadAccess(e.root.dir)
-            const r = yield* Effect.result(testPolicy(storeOf(e), cfg, id))
-            if (Result.isFailure(r)) {
-              if (r.failure instanceof ProviderNotConfiguredError) {
-                return yield* inputf("Configure a browser identity provider first.")
-              }
-              return yield* Effect.fail(r.failure)
-            }
-            const d = r.success.decision
-            c.info`Matched ${d.matchedRoles.length} roles and ${d.permissions.length} permissions.`
-            return {
-              policyConfigured: r.success.policyConfigured,
-              matchedRoles: d.matchedRoles,
-              permissions: d.permissions
-            }
-          })
-        )
-      },
-      {
-        name: "clear",
-        summary: "Clear the local policy and use provider-wide permissions",
-        run: withEnv((c, e) =>
-          Effect.gen(function* () {
-            const warn = yield* noManagerWarning(c, e)
-            // Clearing needs no provider, as on the gateway: it only ever falls back to the
-            // provider-wide permissions, and with no policy it says so.
-            const cleared = yield* accessError(withOp(e, "configure browser access", clearPolicy(storeOf(e))))
-            if (cleared) {
-              yield* e.audit.change("access", "clear-policy", "policy", "")
-              c.info`Cleared browser access policy. Provider-wide permissions now apply.`
-              yield* warn
-            } else {
-              c.info`Browser access policy was already clear.`
-            }
-            return { cleared, restartRequired: false }
-          })
-        )
-      }
-    ]
+    sub: [policyShowCommand(), policyApplyCommand(), policyStarterCommand(), policyTestCommand(), policyClearCommand()]
   },
   {
     name: "bindings",
     summary: "Name the sign-in provider on older email bindings and invitations",
-    sub: [
-      {
-        name: "adopt",
-        summary: "Give every email binding and invitation that names no provider this one",
-        options: [
-          {
-            name: "issuer",
-            value: "<https://identity.example.com>",
-            help: "A configured sign-in provider's issuer"
-          }
-        ],
-        run: withEnv((c, e) =>
-          Effect.gen(function* () {
-            const issuer = yield* required(c, "issuer", "issuer")
-            const adopted = yield* accessError(
-              withOp(
-                e,
-                "configure browser access",
-                Effect.gen(function* () {
-                  const cfg = yield* loadAccess(e.root.dir)
-                  return yield* Effect.mapError(adoptBindingIssuer(storeOf(e), cfg, issuer), issuerInput)
-                })
-              )
-            )
-            if (adopted > 0) {
-              yield* e.audit.change("access", "adopt-binding-issuer", "issuer", issuer, ["count", adopted])
-            }
-            c.info`${adopted} email bindings and invitations now trust ${printableASCII(issuer)}.`
-            return { adopted, issuer }
-          })
-        )
-      }
-    ]
+    sub: [bindingsAdoptCommand()]
   }
 ]
 
@@ -818,6 +858,96 @@ const rolesOption = (c: Ctx, min: number) =>
       : Effect.succeed(roles)
   })
 
+/** Records a person who may sign in. email delivery is resolved before anything is written. */
+const inviteBrowserUser = (e: Env, email: string, roles: ReadonlyArray<string>, asked: string, send: boolean) =>
+  accessError(
+    withOp(
+      e,
+      "provision a browser user",
+      Effect.gen(function* () {
+        const cfg = yield* loadAccess(e.root.dir)
+        if (cfg === undefined) return yield* inputf(NO_PROVIDER)
+        let delivery: EmailConfig | undefined
+        if (send) {
+          delivery = yield* requireEmail(e.root.dir).pipe(
+            Effect.mapError((err) =>
+              err instanceof EmailNotConfiguredError
+                ? inputf("Configure email delivery before sending an invitation email.")
+                : err
+            )
+          )
+        }
+        const issuer = inviteIssuer(asked, email, issuersOf(cfg), undefined)
+        if (issuer instanceof AccessError) return yield* Effect.fail(issuerInput(issuer))
+        const user = yield* inviteUser(storeOf(e), email, roles, issuer)
+        return { user, signIn: invitationSignIn(cfg), delivery }
+      })
+    )
+  )
+
+const inviteCommand = (): Cmd => ({
+  name: "invite",
+  summary: "Provision a browser user by verified email",
+  options: [
+    { name: "email", value: "<person@example.com>", help: "Verified email address" },
+    { name: "roles", value: "<role,...>", help: "Named roles to grant after first sign-in" },
+    { name: "send-email", bool: true, help: "Send the invitation using configured email delivery" },
+    {
+      name: "issuer",
+      value: "<https://identity.example.com>",
+      help: "The sign-in provider this person will use; needed when several are configured"
+    }
+  ],
+  run: withEnv((c, e) =>
+    Effect.gen(function* () {
+      const email = yield* emailOption(c, "email", "email")
+      const roles = yield* rolesOption(c, 1)
+      const { user, signIn, delivery } = yield* inviteBrowserUser(
+        e,
+        email,
+        roles,
+        c.string("issuer"),
+        c.bool("send-email")
+      )
+      yield* e.audit.change("access", "invite-user", "user", user.id)
+      const delivered =
+        delivery !== undefined && Result.isSuccess(yield* Effect.result(sendInvitation(delivery, user.email, signIn)))
+      if (delivered) c.info`Invited ${user.email} and sent an email.`
+      else if (delivery !== undefined) {
+        // Without the mail server's words.
+        c.error`Invited ${printableASCII(user.email)}, but the email could not be sent. Sign in at ${printableASCII(signIn)}`
+      } else {
+        c.info`Invited ${printableASCII(user.email)}. Sign in at ${printableASCII(signIn)}`
+      }
+      return { user: userJSON(user), signInUrl: signIn, emailDelivered: delivered }
+    })
+  )
+})
+
+const rolesCommand = (): Cmd => ({
+  name: "roles",
+  summary: "Replace a browser user's named roles",
+  options: [
+    { name: "email", value: "<person@example.com>", help: "Managed user email address" },
+    { name: "roles", value: "<role,...>", help: "Complete named role set, or empty to grant none" }
+  ],
+  run: withEnv((c, e) =>
+    Effect.gen(function* () {
+      const email = yield* emailOption(c, "email", "email")
+      const roles = yield* rolesOption(c, 0)
+      const warn = yield* noManagerWarning(c, e)
+      const { user, changed } = yield* accessError(
+        withOp(e, "replace browser user roles", replaceUserRoles(storeOf(e), email, roles))
+      )
+      if (changed) yield* e.audit.change("access", "replace-user-roles", "user", user.id)
+      c.info`Replaced roles for ${user.email}.`
+      yield* warn
+      return { user: userJSON(user) }
+    })
+  )
+})
+
+/** enable, disable and remove: one change to one person, by email. An empty status removes. */
 const userCommand = (name: string, summary: string, operation: string, verb: string, status: string): Cmd => ({
   name,
   summary,
@@ -844,102 +974,25 @@ const userCommand = (name: string, summary: string, operation: string, verb: str
   )
 })
 
+const usersListCommand = (): Cmd => ({
+  name: "list",
+  summary: "List provisioned browser users",
+  run: withEnv((c, e) =>
+    Effect.map(listUsers(storeOf(e)), (users) => {
+      c.info`${users.length} managed users.`
+      return { users: users.map(userJSON) }
+    })
+  )
+})
+
 const accessUserCommands = (): Array<Cmd> => [
   {
     name: "users",
     summary: "Provision and manage browser users",
     sub: [
-      {
-        name: "list",
-        summary: "List provisioned browser users",
-        run: withEnv((c, e) =>
-          Effect.map(listUsers(storeOf(e)), (users) => {
-            c.info`${users.length} managed users.`
-            return { users: users.map(userJSON) }
-          })
-        )
-      },
-      {
-        name: "invite",
-        summary: "Provision a browser user by verified email",
-        options: [
-          { name: "email", value: "<person@example.com>", help: "Verified email address" },
-          { name: "roles", value: "<role,...>", help: "Named roles to grant after first sign-in" },
-          { name: "send-email", bool: true, help: "Send the invitation using configured email delivery" },
-          {
-            name: "issuer",
-            value: "<https://identity.example.com>",
-            help: "The sign-in provider this person will use; needed when several are configured"
-          }
-        ],
-        run: withEnv((c, e) =>
-          Effect.gen(function* () {
-            const email = yield* emailOption(c, "email", "email")
-            const roles = yield* rolesOption(c, 1)
-            const { user, signIn, delivery } = yield* accessError(
-              withOp(
-                e,
-                "provision a browser user",
-                Effect.gen(function* () {
-                  const cfg = yield* loadAccess(e.root.dir)
-                  if (cfg === undefined) return yield* inputf("Configure a browser identity provider first.")
-                  let delivery: EmailConfig | undefined
-                  if (c.bool("send-email")) {
-                    // None is bad input (exit 2); a file that can't be read is the machine's state,
-                    // said in loadEmail's words (exit 1).
-                    const d = yield* Effect.result(requireEmail(e.root.dir))
-                    if (Result.isFailure(d)) {
-                      if (d.failure instanceof EmailNotConfiguredError) {
-                        return yield* inputf("Configure email delivery before sending an invitation email.")
-                      }
-                      return yield* Effect.fail(d.failure)
-                    }
-                    delivery = d.success
-                  }
-                  const issuer = inviteIssuer(c.string("issuer"), email, issuersOf(cfg), undefined)
-                  if (issuer instanceof AccessError) return yield* Effect.fail(issuerInput(issuer))
-                  const user = yield* inviteUser(storeOf(e), email, roles, issuer)
-                  return { user, signIn: invitationSignIn(cfg), delivery }
-                })
-              )
-            )
-            yield* e.audit.change("access", "invite-user", "user", user.id)
-            const delivered =
-              delivery !== undefined &&
-              Result.isSuccess(yield* Effect.result(sendInvitation(delivery, user.email, signIn)))
-            if (delivered) c.info`Invited ${user.email} and sent an email.`
-            else if (delivery !== undefined) {
-              // Asked for, and not sent: say so, without the server's words.
-              c.error`Invited ${printableASCII(user.email)}, but the email could not be sent. Sign in at ${printableASCII(signIn)}`
-            } else {
-              c.info`Invited ${printableASCII(user.email)}. Sign in at ${printableASCII(signIn)}`
-            }
-            return { user: userJSON(user), signInUrl: signIn, emailDelivered: delivered }
-          })
-        )
-      },
-      {
-        name: "roles",
-        summary: "Replace a browser user's named roles",
-        options: [
-          { name: "email", value: "<person@example.com>", help: "Managed user email address" },
-          { name: "roles", value: "<role,...>", help: "Complete named role set, or empty to grant none" }
-        ],
-        run: withEnv((c, e) =>
-          Effect.gen(function* () {
-            const email = yield* emailOption(c, "email", "email")
-            const roles = yield* rolesOption(c, 0)
-            const warn = yield* noManagerWarning(c, e)
-            const { user, changed } = yield* accessError(
-              withOp(e, "replace browser user roles", replaceUserRoles(storeOf(e), email, roles))
-            )
-            if (changed) yield* e.audit.change("access", "replace-user-roles", "user", user.id)
-            c.info`Replaced roles for ${user.email}.`
-            yield* warn
-            return { user: userJSON(user) }
-          })
-        )
-      },
+      usersListCommand(),
+      inviteCommand(),
+      rolesCommand(),
       userCommand("enable", "Enable a browser user", "enable a browser user", "Enabled", "active"),
       userCommand(
         "disable",

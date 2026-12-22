@@ -80,7 +80,7 @@ describe("models", () => {
   })
 
   test("never ranks models in its copy", () => {
-    const web = join(REPO, "internal/web")
+    const web = join(REPO, "effect/assets/web")
     const files = fs
       .readdirSync(join(web, "templates"))
       .filter((f) => f.endsWith(".html"))

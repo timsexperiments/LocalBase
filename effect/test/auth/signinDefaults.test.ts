@@ -232,22 +232,6 @@ describe("sign-in defaults", () => {
         withDefault,
         [],
         "Anyone who can sign in through Cloudflare Access gets: inference:chat."
-      ],
-      [
-        "a provider that can't sign in",
-        {
-          provider: {
-            kind: "direct",
-            teamDomain: "",
-            audience: "",
-            registrations: [registration({ kind: "github-oauth", id: "gh", name: "GitHub" })]
-          },
-          origin: TEST_ORIGIN,
-          permissions: []
-        },
-        withDefault,
-        [],
-        ""
       ]
     ]
     for (const [name, cfg, policy, perms, want] of cases)

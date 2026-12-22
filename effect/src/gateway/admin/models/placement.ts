@@ -10,14 +10,16 @@ import { Effect, Result } from "effect"
 import { HttpServerRequest, type HttpServerResponse } from "effect/http"
 import type { ChildProcessSpawner } from "effect/process"
 import { can } from "../../../auth/auth.ts"
-import { AUTO, CUSTOM, PlacementError, planJSON, type Request } from "../../../placement/placement.ts"
+import { clearPlacement, type Placement, setPlacement } from "../../../library/placementChange.ts"
+import { AUTO, PlacementError, planJSON, type Request } from "../../../placement/placement.ts"
+import { Refused, type Unavailable } from "../../../shared/refusal.ts"
 import type { LLMPlan } from "../../../runtime/plan.ts"
 import type { Config } from "../../../store/config.ts"
 import * as ApiError from "../../httpx/errors.ts"
 import { utf8Text } from "../../httpx/encode.ts"
 import { instanceTokenMatches } from "../../httpx/instance.ts"
 import { unmarshalFields } from "./decode.ts"
-import type { Handler, Placement } from "./handler.ts"
+import type { Handler } from "./handler.ts"
 import { Reply, sorted, sortedDeep } from "./json.ts"
 import { readUpTo } from "./management.ts"
 import { rfc3339Local } from "../../../shared/time.ts"
@@ -124,81 +126,25 @@ export const placementAPI = (
       return reply.error(ApiError.methodNotAllowed("GET, PUT, DELETE"))
     }
     if (!can(yield* h.caller, "models:manage")) return reply.error(yield* ApiError.forbiddenHere)
-    if (h.llm.loading(id)) {
-      return reply.fail(
-        409,
-        "invalid_request_error",
-        "model_loading",
-        "The model is loading. Change its placement once it has loaded; the change then applies on the next load."
-      )
-    }
-    if (r.method === "DELETE") {
-      const reset = yield* Effect.result(h.opts.store.resetPlacement(id, placement.deviceId))
-      if (Result.isFailure(reset)) return reply.error(ApiError.serviceUnavailable("Model management"))
-      return yield* placementState(h, reply, placement, id)
-    }
-    const body = yield* readUpTo(4096)
-    const parsed = body === undefined || body.length > 4096 ? undefined : placementBody(utf8Text(body))
-    if (parsed === undefined) {
-      return reply.error(
-        ApiError.badRequest(
-          `Send {"mode": "auto"|"gpu"|"cpu"|"custom", "cpuMoeLayers"?, "gpuLayers"?, "contextSize"?}.`
+    const actor = yield* h.actor
+    let change: Effect.Effect<void, Refused | Unavailable, ChildProcessSpawner.ChildProcessSpawner>
+    if (r.method === "DELETE") change = clearPlacement(h.management, placement, id, actor)
+    else {
+      const body = yield* readUpTo(4096)
+      const parsed = body === undefined || body.length > 4096 ? undefined : placementBody(utf8Text(body))
+      if (parsed === undefined) {
+        return reply.error(
+          ApiError.badRequest(
+            `Send {"mode": "auto"|"gpu"|"cpu"|"custom", "cpuMoeLayers"?, "gpuLayers"?, "contextSize"?}.`
+          )
         )
-      )
+      }
+      change = setPlacement(h.management, placement, id, parsed, actor)
     }
-    const mode = parsed.mode === "" ? AUTO : parsed.mode
-    if (mode !== CUSTOM && (parsed.cpuMoeLayers !== undefined || parsed.gpuLayers !== undefined)) {
-      return reply.fail(
-        400,
-        "invalid_request_error",
-        "placement_unsupported",
-        "CPU expert layers and GPU layers apply to custom placement only."
-      )
-    }
-    const ctx = parsed.contextSize
-    if (ctx !== undefined && (ctx < 256 || ctx > 2_147_483_647)) {
-      return reply.fail(
-        400,
-        "invalid_request_error",
-        "placement_unsupported",
-        "The context size must be at least 256 tokens.",
-        "contextSize"
-      )
-    }
-    const req: Request = {
-      mode,
-      ...(parsed.cpuMoeLayers !== undefined ? { cpuMoeLayers: parsed.cpuMoeLayers } : {}),
-      ...(parsed.gpuLayers !== undefined ? { gpuLayers: parsed.gpuLayers } : {})
-    }
-    // Validate against this device before storing: unsupported is 400, cannot fit is 409, with the numbers.
-    const preview = yield* Effect.result(h.llm.previewPlacement(id, req))
-    if (Result.isFailure(preview) && preview.failure instanceof PlacementError) {
-      const pe = preview.failure
-      const status = pe.code === "placement_does_not_fit" || pe.code === "model_too_large" ? 409 : 400
-      return reply.fail(status, "invalid_request_error", pe.code, pe.message)
-    }
-    if (ctx !== undefined) {
-      const saved = yield* Effect.result(
-        h.updateConfig((c) => {
-          c.ctxSize = ctx
-          c.ctxMode = "explicit"
-          return Result.succeed(undefined)
-        })
-      )
-      if (Result.isFailure(saved)) return reply.error(ApiError.serviceUnavailable("Model management"))
-    }
-    const stored = yield* Effect.result(
-      h.opts.store.setPlacement(id, placement.deviceId, {
-        mode,
-        gpuLayers: parsed.gpuLayers,
-        cpuMoeLayers: parsed.cpuMoeLayers
-      })
-    )
-    if (Result.isFailure(stored)) return reply.error(ApiError.serviceUnavailable("Model management"))
-    yield* Effect.logInfo(`Placement changed for ${id}; it applies on the next load.`).pipe(
-      Effect.annotateLogs({ event: "models.placement-changed", model_id: id, mode })
-    )
-    return yield* placementState(h, reply, placement, id)
+    const changed = yield* Effect.result(change)
+    if (Result.isSuccess(changed)) return yield* placementState(h, reply, placement, id)
+    const err = changed.failure
+    return err instanceof Refused ? reply.refused(err) : reply.error(ApiError.serviceUnavailable(err.service))
   })
 
 /**

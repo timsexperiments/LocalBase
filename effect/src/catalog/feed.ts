@@ -13,17 +13,17 @@ import { Config, Data, Effect, Option, Result, Schema } from "effect"
 import { createHash } from "node:crypto"
 import * as fs from "node:fs"
 import { join } from "node:path"
-import { parse as parseJson } from "../jsjson/jsjson.ts"
-import { parseRFC3339 } from "../lease/record.ts"
+import { parse as parseJson } from "../shared/json.ts"
+import { parseRFC3339 } from "../shared/time.ts"
 import * as netguard from "../netguard/netguard.ts"
 import { BodyTooLargeError, readBounded } from "../shared/body.ts"
 import { describeSchemaError } from "../shared/schema.ts"
 import { quoted } from "../termsafe/termsafe.ts"
-import { marshal } from "../obs/json.ts"
+import { marshal } from "../shared/json.ts"
 import { MARKER_NAME } from "../root/files.ts"
 import { writePrivateChecked } from "../safefile/safefile.ts"
 import { hostnameOf, MAX_FEED_ANNOTATIONS, parseUrl, parseAnnotations, whatwgUrl } from "./annotations.ts"
-import { builtInEntries, formerEntriesRaw } from "./builtin.ts"
+import { reservedIds } from "./builtin.ts"
 import { type Catalog, loadLayers, type RemoteLayer } from "./catalog.ts"
 import { isObject } from "../shared/guards.ts"
 
@@ -271,20 +271,12 @@ const modelIdOf = (raw: unknown): string => {
   return typeof id === "string" ? id : ""
 }
 
-let builtInIdSet: ReadonlySet<string> | undefined
-
-/** The model ids this binary ships, offered or not; a feed never provides them. */
-export const builtInIds = (): ReadonlySet<string> => {
-  builtInIdSet ??= new Set([...builtInEntries(), ...formerEntriesRaw()].map(modelIdOf))
-  return builtInIdSet
-}
-
 /** The remote layer from the last good download, or undefined when the feed is off or nothing was downloaded. */
 export const remoteLayerFor = (rootDir: string, settings: FeedSettings): RemoteLayer | undefined => {
   if (settings.url === "") return undefined
   const found = readCached(rootDir, settings.url)
   if (found === undefined) return undefined
-  const ids = builtInIds()
+  const ids = reservedIds()
   const entries = found.feed.models.filter((m) => {
     const id = modelIdOf(m)
     return id === "" || !ids.has(id)
@@ -341,6 +333,56 @@ const exists = (path: string) => {
   }
 }
 
+/** Requests the feed, following only redirects a feed URL may name. */
+const fetchFeed = (url: string, etag: string | undefined, cached: boolean, fetch?: typeof globalThis.fetch) => {
+  // The feed may be on a private host the person named; its redirects may not.
+  const host = (() => {
+    try {
+      return new URL(url).hostname.replace(/^\[(.*)\]$/, "$1")
+    } catch {
+      return ""
+    }
+  })()
+  const doFetch = fetch ?? netguard.makeFetch({ allowHosts: [host] })
+  const headers: Record<string, string> = { Accept: "application/json" }
+  if (etag !== undefined) headers["If-None-Match"] = etag
+
+  return Effect.tryPromise({
+    try: async (signal) => {
+      const timeout = AbortSignal.any([signal, AbortSignal.timeout(FEED_REQUEST_TIMEOUT)])
+      let current = new URL(url)
+      let currentWritten = url
+      let currentScheme = parseUrl(url)?.scheme ?? ""
+      for (let hop = 0; ; hop++) {
+        const res = await doFetch(current, { headers, redirect: "manual", signal: timeout })
+        const location = res.headers.get("location")
+        if (location === null || !REDIRECT_STATUSES.includes(res.status)) {
+          if (res.status === 304 && cached) return { status: 304, body: undefined, etag: null }
+          if (res.status < 200 || res.status > 299) return { status: res.status, body: undefined, etag: null }
+          return { status: res.status, body: res, etag: res.headers.get("etag") }
+        }
+        await res.body?.cancel()
+        if (hop + 1 >= MAX_REDIRECTS) throw new Error(`stopped after ${MAX_REDIRECTS} redirects`)
+        // Judged as written, so a host like 127.1 or 0x7f000001 is not taken for 127.0.0.1.
+        const ref = parseUrl(location)
+        if (ref === undefined) throw new Error(`failed to parse Location header ${quoted(location)}`)
+        const written =
+          ref.scheme !== ""
+            ? location
+            : ref.host !== "" || ref.hasUser
+              ? `${currentScheme}:${location}`
+              : currentWritten
+        const problem = feedUrlProblem(written)
+        if (problem !== "") throw new Refused({ message: problem })
+        if (ref.scheme !== "") currentScheme = ref.scheme
+        currentWritten = written
+        current = new URL(location, current)
+      }
+    },
+    catch: (e) => e
+  })
+}
+
 /**
  * Downloads the feed when the cached copy is older than the TTL (or always with force), validates
  * it and replaces the cache. On failure the last good copy stays and the error is recorded. Never
@@ -379,52 +421,7 @@ export const refreshFeed = Effect.fn("catalog.refreshFeed")(function* (rootDir: 
   const fail = (msg: string) =>
     record(msg).pipe(Effect.as({ outcome: "failed", url, error: msg } satisfies RefreshResult))
 
-  // The feed may be on a private host the person named; its redirects may not.
-  const host = (() => {
-    try {
-      return new URL(url).hostname.replace(/^\[(.*)\]$/, "$1")
-    } catch {
-      return ""
-    }
-  })()
-  const doFetch = o.fetch ?? netguard.makeFetch({ allowHosts: [host] })
-  const headers: Record<string, string> = { Accept: "application/json" }
-  if (found?.cached.etag != null) headers["If-None-Match"] = found.cached.etag
-
-  const download = Effect.tryPromise({
-    try: async (signal) => {
-      const timeout = AbortSignal.any([signal, AbortSignal.timeout(FEED_REQUEST_TIMEOUT)])
-      let current = new URL(url)
-      let currentWritten = url
-      let currentScheme = parseUrl(url)?.scheme ?? ""
-      for (let hop = 0; ; hop++) {
-        const res = await doFetch(current, { headers, redirect: "manual", signal: timeout })
-        const location = res.headers.get("location")
-        if (location === null || !REDIRECT_STATUSES.includes(res.status)) {
-          if (res.status === 304 && found !== undefined) return { status: 304, body: undefined, etag: null }
-          if (res.status < 200 || res.status > 299) return { status: res.status, body: undefined, etag: null }
-          return { status: res.status, body: res, etag: res.headers.get("etag") }
-        }
-        await res.body?.cancel()
-        if (hop + 1 >= MAX_REDIRECTS) throw new Error(`stopped after ${MAX_REDIRECTS} redirects`)
-        // Judged as written, so a host like 127.1 or 0x7f000001 is not taken for 127.0.0.1.
-        const ref = parseUrl(location)
-        if (ref === undefined) throw new Error(`failed to parse Location header ${quoted(location)}`)
-        const written =
-          ref.scheme !== ""
-            ? location
-            : ref.host !== "" || ref.hasUser
-              ? `${currentScheme}:${location}`
-              : currentWritten
-        const problem = feedUrlProblem(written)
-        if (problem !== "") throw new Refused({ message: problem })
-        if (ref.scheme !== "") currentScheme = ref.scheme
-        currentWritten = written
-        current = new URL(location, current)
-      }
-    },
-    catch: (e) => e
-  })
+  const download = fetchFeed(url, found?.cached.etag ?? undefined, found !== undefined, o.fetch)
   const answer = yield* Effect.result(download)
   if (Result.isFailure(answer)) {
     const e = answer.failure
@@ -521,7 +518,7 @@ export const status = Effect.fn("catalog.feedStatus")(function* (
   const found = readCached(rootDir, s.url)
   const state = readState(rootDir, s.url)
   const checked = state?.checkedAt ?? found?.cached.fetchedAt ?? ""
-  const ids = builtInIds()
+  const ids = reservedIds()
   const annotations = found === undefined ? undefined : parseAnnotations(found.feed.annotationItems)
   const checkedMs = parseRFC3339(checked)
   return {

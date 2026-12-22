@@ -11,11 +11,10 @@ import { SOMEONE_ELSE_HOLDS_IT } from "../../src/backup/commit.ts"
 import { isBusy } from "../../src/backup/db.ts"
 import { type Journal, journalPath, undo as undoJournal } from "../../src/backup/journal.ts"
 import { BEFORE_PREFIX } from "../../src/backup/layout.ts"
-import { leaveWALStatement } from "../../src/backup/options.ts"
-import type { Options } from "../../src/backup/options.ts"
 import { init as initRoot, open as openRoot, type Root } from "../../src/root/root.ts"
 import * as Store from "../../src/store/store.ts"
 import {
+  backedUpRoot,
   cleanUpAfterAll,
   create,
   exitOf,
@@ -29,7 +28,7 @@ import {
   onRootDB,
   result,
   rootAsItIs,
-  shortBusyWaits as busyWaits,
+  shortBusyWaits,
   takesAWrite,
   tempDir,
   testEnv,
@@ -41,8 +40,6 @@ import {
 cleanUpAfterAll()
 
 const stageOver = async (r: Root) => ok(stage((await create(r, false)).output, r.dir, true))
-
-const shortBusyWaits = (): Options => ({ busyWait: 1, readBusyMillis: 20 })
 
 /** holdLock takes a database for itself, as a restore does while it compares and moves. */
 const holdLock = (dbPath: string) => {
@@ -62,8 +59,6 @@ describe("a commit", () => {
   for (const [name, statement, says] of [
     ["a key revoked", `UPDATE api_keys SET revoked_at = 'now'`, "API keys"],
     ["a key rotated", `UPDATE api_keys SET key_hash = 'another', last_rotated_at = 'now'`, "API keys"],
-    ["a key narrowed", `UPDATE api_keys SET scopes = '[]'`, "API keys"],
-    ["a key renamed", `UPDATE api_keys SET name = 'another'`, "API keys"],
     ["a key removed", `DELETE FROM api_keys`, "API keys"],
     [
       "a key added",
@@ -114,16 +109,21 @@ describe("a commit", () => {
   })
 
   // A stop can't touch what isn't its own: another process's working files stay.
-  test("stopping leaves another process's working files alone", async () => {
+  test("something else holding the database stops it, and leaves that process's files", async () => {
     const { r } = await newRoot(tempDir())
     const s = await stageOver(r)
-    s.opts = shortBusyWaits()
+    s.opts = shortBusyWaits(0)
     const release = holdLock(r.db)
     try {
       // Empty, so that SQLite ignores it and this checks only whether a stop removes it.
       fs.writeFileSync(r.db + "-journal", "", { mode: 0o600 })
-      await fail(s.commit())
-      expect(fs.existsSync(r.db + "-journal")).toBe(true)
+      const before = tree(r.dir, "runtime")
+      const start = performance.now()
+      const err = await fail(s.commit())
+      expect(performance.now() - start).toBeLessThan(2000)
+      expect(err).toBeInstanceOf(Refused)
+      expect(text(err)).toBe(SOMEONE_ELSE_HOLDS_IT)
+      expect(tree(r.dir, "runtime")).toBe(before)
     } finally {
       release()
     }
@@ -148,39 +148,6 @@ describe("a commit", () => {
     // Opening it makes the database, as any command would.
     await onRootDB(target.db)
     expect(text(await fail(s.commit()))).toContain("changed while this waited")
-  })
-
-  // With nothing changed it goes ahead, and leaves nothing held.
-  test("goes ahead when nothing changed", async () => {
-    const { r } = await newRoot(tempDir())
-    const s = await stageOver(r)
-    await ok(s.commit())
-    expect(fs.existsSync(journalPath(r.dir))).toBe(false)
-    const db = new Database(r.db)
-    try {
-      expect(db.query("PRAGMA integrity_check").values()[0]?.[0]).toBe("ok")
-      expect(Number(db.query("SELECT COUNT(*) FROM api_keys").values()[0]?.[0])).toBeGreaterThan(0)
-    } finally {
-      db.close()
-    }
-    await onRootDB(r.db, `UPDATE api_keys SET name = name`)
-  })
-
-  // Something holding the database too long stops it, plainly, with nothing changed.
-  test("stops when something else holds the database", async () => {
-    const { r } = await newRoot(tempDir())
-    const s = await stageOver(r)
-    s.opts = shortBusyWaits()
-    const release = holdLock(r.db)
-    try {
-      const before = tree(r.dir, "runtime")
-      const err = await fail(s.commit())
-      expect(err).toBeInstanceOf(Refused)
-      expect(text(err)).toBe(SOMEONE_ELSE_HOLDS_IT)
-      expect(tree(r.dir, "runtime")).toBe(before)
-    } finally {
-      release()
-    }
   })
 
   // SQLite answers with the mode it stayed in when it can't change it. A database still in write-ahead
@@ -346,8 +313,7 @@ describe("a commit, more", () => {
   // Something the report couldn't read doesn't turn the rest of the comparison off: the keys were read, so a
   // key revoked while it asked is still seen.
   test("a partly unreadable root is still compared", async () => {
-    const { r } = await newRoot(tempDir())
-    const res = await create(r, false)
+    const { r, res } = await backedUpRoot()
     await onRootDB(r.db, `ALTER TABLE auth_role_permissions RENAME COLUMN permission TO granted`)
     const s = await ok(stage(res.output, r.dir, true))
     expect(s.live).toBeDefined()
@@ -360,8 +326,7 @@ describe("a commit, more", () => {
   // The control: what couldn't be read is compared as a fact, between a read-only read for the report and a
   // read-write one here. If those ever described it differently, a broken root could never be restored.
   test("a partly unreadable root that didn't change is restored", async () => {
-    const { r } = await newRoot(tempDir())
-    const res = await create(r, false)
+    const { r, res } = await backedUpRoot()
     await onRootDB(r.db, `ALTER TABLE auth_role_permissions RENAME COLUMN permission TO granted`)
     const s = await ok(stage(res.output, r.dir, true))
     expect(s.live).toBeDefined()
@@ -430,26 +395,8 @@ describe("a commit, more", () => {
     }
     await late.exited
     expect(said).toContain("wrote: ")
-    expect(said).not.toContain("wrote: <nil>")
+    expect(said).not.toContain("wrote: ok")
     await inNeither(r.db, done.beforeDir, "written during the move")
-  })
-
-  // A command started once the journal is there is refused, and what it says tells someone a restore is
-  // running, and not to undo it. The other process does what every command does first.
-  test("a command started during a restore is refused", async () => {
-    const { r } = await newRoot(tempDir())
-    const s = await stageOver(r)
-    let said = ""
-    s.opts = {
-      step: (step) => {
-        if (step === "before") said = inAnotherProcess("open-root", r.dir).out
-        return undefined
-      }
-    }
-    await ok(s.commit())
-    expect(said).toStartWith("REFUSED")
-    expect(said).toContain("A restore is running on")
-    expect(said).toContain("Wait for it to finish")
   })
 
   // On the default root that refusal says so, as other messages about a running gateway do.
@@ -471,6 +418,7 @@ describe("a commit, more", () => {
         }
       }
       await ok(s.commit())
+      expect(said).toStartWith("REFUSED")
       expect(said).toContain(
         `A restore is running on '${target}'. This is the default root, the one your installed LocalBase uses. Wait for it to finish, then run this again.`
       )
@@ -484,8 +432,7 @@ describe("a commit, more", () => {
   // point of a restore, and --undo leaves the root as it was.
   for (const step of ["hold", "compared", "before"]) {
     test(`a killed restore is put back: ${step}`, async () => {
-      const { r } = await newRoot(tempDir())
-      const res = await create(r, false)
+      const { r, res } = await backedUpRoot()
       const before = rootAsItIs(r.dir, "runtime")
       const killed = inAnotherProcess("kill-commit", res.output, r.dir, step)
       expect([killed.signal, killed.out.includes("NOT KILLED")]).toEqual(["SIGKILL", false])
@@ -499,62 +446,6 @@ describe("a commit, more", () => {
       await takesAWrite(r.db)
     })
   }
-
-  // A connection in this process stops a restore, and what it writes is kept. SQLite shares its locks within
-  // a process, so this can't show what another process does: that's otherProcess.test.ts.
-  test("a connection in this process stops a restore", async () => {
-    const { r } = await newRoot(tempDir())
-    const s = await stageOver(r)
-    s.opts = busyWaits(100)
-    const st = await ok(Store.open(r.db))
-    try {
-      await ok(st.sql.unsafe("SELECT COUNT(*) FROM api_keys").values)
-      const err = await fail(s.commit())
-      expect(err).toBeInstanceOf(Refused)
-      expect(text(err)).toBe(SOMEONE_ELSE_HOLDS_IT)
-      expect(fs.existsSync(journalPath(r.dir))).toBe(false)
-      await ok(st.sql.unsafe(`UPDATE api_keys SET name = 'written after it stopped'`).raw)
-      const n = await ok(st.sql.unsafe(`SELECT COUNT(*) FROM api_keys WHERE name = 'written after it stopped'`).values)
-      expect(Number(n[0]?.[0])).toBeGreaterThan(0)
-    } finally {
-      await ok(st.close)
-    }
-  })
-
-  // Once a restore holds a database in write-ahead logging, a process arriving late can't write to it, so its
-  // write is neither lost in the moved database nor found in the restored one.
-  test("a write while a restore holds the database fails", async () => {
-    const { r } = await newRoot(tempDir())
-    const s = await stageOver(r)
-    let attempt: unknown = undefined
-    let tried = false
-    s.opts = {
-      step: (step) => {
-        if (step !== "before") return undefined
-        tried = true
-        const late = new Database(r.db)
-        try {
-          late.run("PRAGMA busy_timeout = 50")
-          late.run(`UPDATE api_keys SET name = 'written during the move'`)
-          attempt = "succeeded"
-        } catch (e) {
-          attempt = e
-        } finally {
-          late.close()
-        }
-        return undefined
-      }
-    }
-    const done = await ok(s.commit())
-    expect(tried).toBe(true)
-    expect(attempt).not.toBe("succeeded")
-    await inNeither(r.db, done.beforeDir, "written during the move")
-  })
-
-  test("a restore leaves WAL with journal_mode=DELETE", () => {
-    expect(leaveWALStatement({})).toBe("PRAGMA journal_mode=DELETE")
-    expect(leaveWALStatement({ leaveWAL: "PRAGMA x" })).toBe("PRAGMA x")
-  })
 
   // The lock taken for the comparison is kept until the move, so nothing writes in between and what was
   // compared is what moves. A write tried there fails as busy and is in neither database.

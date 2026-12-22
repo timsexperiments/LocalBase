@@ -15,14 +15,26 @@ import {
   managementErrorMessage,
   managementFailureResponse,
   noStore,
-  readManagement
+  onlyFields,
+  readManagement,
+  strictDecode
 } from "../../httpx/management.ts"
 import { bare } from "../respond.ts"
-import { changeAccess, readAccess, testAccessPolicy, testEmailDelivery } from "./access.ts"
-import { changeKey, decodeKeyCommand, listKeys } from "./apiKeys.ts"
+import {
+  type AccessRequest,
+  changeAccess,
+  readAccess,
+  testAccessPolicy,
+  testEmailDelivery
+} from "../../../auth/accessChange.ts"
+import { changeKey, type KeyCommand, listKeys } from "../../../auth/apiKeys.ts"
+import { validScopes } from "../../../auth/keys.ts"
+import type { AdminContext, Done } from "../../../auth/operation.ts"
+import { byteLen } from "../../../auth/web.ts"
+import { trimWhitespace } from "../../../obs/otlpconfig.ts"
+import type { Refused, Unavailable } from "../../../shared/refusal.ts"
 import { hfToken, type HFOptions } from "./hf.ts"
-import type { AdminContext, Done, Refused, Unavailable } from "./operation.ts"
-import { type AccessRequest, parseAccessRequest } from "./request.ts"
+import { parseAccessRequest } from "./request.ts"
 
 type Request = HttpServerRequest.HttpServerRequest
 type Response = HttpServerResponse.HttpServerResponse
@@ -39,6 +51,48 @@ export interface Options extends HFOptions {
   readonly browser?: AdminContext["browser"]
   /** Who a request is from. */
   readonly caller: Effect.Effect<Principal, never, Request>
+}
+
+const FIELDS = {
+  create: ["name", "expiresDays", "scopes"],
+  rotate: ["keyId"],
+  revoke: ["keyId"],
+  "set-scopes": ["keyId", "scopes"]
+} as const
+
+const id = (v: unknown): string | undefined => (typeof v === "string" && v !== "" && byteLen(v) <= 128 ? v : undefined)
+
+/** A request body as a command, or undefined when it is not one. */
+export const decodeKeyCommand = (body: string): KeyCommand | undefined => {
+  const fields = strictDecode(body, {
+    action: "string",
+    name: "string",
+    expiresDays: "any",
+    scopes: "strings",
+    keyId: "string"
+  })
+  if (fields === undefined) return undefined
+  const action = fields["action"]
+  if (typeof action !== "string" || !Object.hasOwn(FIELDS, action)) return undefined
+  if (!onlyFields(body, ...FIELDS[action as keyof typeof FIELDS])) return undefined
+  const asked = fields["scopes"]
+  const scopes = Array.isArray(asked) ? validScopes(asked as Array<string>) : undefined
+  const keyId = id(fields["keyId"])
+  switch (action) {
+    case "create": {
+      const name = id(fields["name"])
+      const days = fields["expiresDays"] ?? 0
+      const validDays =
+        fields["expiresDays"] === undefined ||
+        (typeof days === "number" && Number.isInteger(days) && days >= 1 && days <= 3650)
+      if (name === undefined || trimWhitespace(name) === "" || scopes === undefined || !validDays) return undefined
+      return { action, name, scopes, days: days as number }
+    }
+    case "set-scopes":
+      return keyId === undefined || scopes === undefined ? undefined : { action, keyId, scopes }
+    default:
+      return keyId === undefined ? undefined : { action: action as "rotate" | "revoke", keyId }
+  }
 }
 
 /** The answer to an unauthenticated management call: the 503 of a failed lookup, or 401. */

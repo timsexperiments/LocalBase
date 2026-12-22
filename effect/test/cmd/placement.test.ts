@@ -2,14 +2,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { mkdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { openEnv, TestHost } from "../../src/cmd/env.ts"
 import { openLibrary } from "../../src/cmd/imports.ts"
 import { fitLine, placementLLM } from "../../src/cmd/placement.ts"
 import { Controller } from "../../src/memory/controller.ts"
 import { writeMoEGGUF } from "../placement/placementtest.ts"
-import { configuredRoot, roomyHost, run, runApp, sandbox } from "./harness.ts"
+import { configuredRoot, roomyHost, run, runApp, sandbox, writeOwner } from "./harness.ts"
 
 const box = sandbox()
 
@@ -17,9 +17,9 @@ const MODEL = "qwen3.5-4b-q4_k_m"
 
 /** The built-in entry's primary file: its name and expected size. */
 const primaryFile = (): { readonly filename: string; readonly expectedSizeBytes: number } => {
-  const spec = JSON.parse(
-    readFileSync(join(import.meta.dir, `../../../internal/catalog/data/llm/${MODEL}.json`), "utf8")
-  ) as { artifacts: Array<{ role: string; filename: string; expectedSizeBytes: number }> } // a catalog entry
+  const spec = JSON.parse(readFileSync(join(import.meta.dir, `../../assets/catalog/llm/${MODEL}.json`), "utf8")) as {
+    artifacts: Array<{ role: string; filename: string; expectedSizeBytes: number }>
+  } // a catalog entry
   const p = spec.artifacts.find((a) => a.role === "primary")
   if (p === undefined) throw new Error("no primary file")
   return p
@@ -163,23 +163,7 @@ describe("placement pending", () => {
         }
       })
       try {
-        const lock = join(dir, "runtime", "gateway.lock")
-        mkdirSync(lock, { recursive: true, mode: 0o700 })
-        writeFileSync(
-          join(lock, "owner.json"),
-          JSON.stringify({
-            version: 2,
-            instanceId: "id",
-            root: dir,
-            rootHash: "hash",
-            pid: process.pid,
-            startedAt: "2026-11-06T00:00:00Z",
-            host: "127.0.0.1",
-            port: gw.port,
-            instanceToken: "the-token"
-          }),
-          { mode: 0o600 }
-        )
+        writeOwner(dir, gw.port ?? 0)
         const r = await runApp(["--root", dir, "--json", "models", "placement", MODEL], host)
         expect({ pending, code: r.code, got: firstLine(r.out).data?.["pendingNextLoad"] }).toEqual({
           pending,

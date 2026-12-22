@@ -15,7 +15,7 @@ import { Service, serviceDeps } from "../../src/runtime/service.ts"
 import { make as makeVoices } from "../../src/voices/voices.ts"
 import { makeUI } from "../../src/web/ui.ts"
 import type { Catalog } from "../../src/catalog/catalog.ts"
-import { storedPlacement } from "../../src/gateway/admin/models/models.ts"
+import { storedPlacement } from "../../src/library/placementChange.ts"
 import { type Listening, listen } from "../../src/gateway/listener.ts"
 import type { ConnLimits } from "../../src/netlimit/netlimit.ts"
 import { type Config as GatewayConfig, Server } from "../../src/gateway/server.ts"
@@ -144,7 +144,9 @@ export const newGateway = async (o: Options = {}): Promise<Gateway> => {
           : { active: { llm: CHAT_MODEL }, selected: { llm: [CHAT_MODEL] } }),
     root: root.dir,
     gatewayHost: "127.0.0.1",
-    sttHost: "127.0.0.1"
+    gatewayPort: 25498,
+    sttHost: "127.0.0.1",
+    sttPort: 25497
   }
   await Effect.runPromise(store.saveConfig(cfg))
   if (fake) cfg.port = await freePort()

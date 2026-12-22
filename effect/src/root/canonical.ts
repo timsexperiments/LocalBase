@@ -39,7 +39,7 @@ export const resolve = (flagValue: string): Effect.Effect<string> =>
 /** sha256 of the canonical path; it names the service unit, and the root's operation lease. */
 export const hash = lease.hash
 
-/** filepath.Clean for an absolute path. */
+/** An absolute path normalized, without a trailing separator. */
 export const clean = (p: string): string => {
   const n = normalize(p)
   return n.length > parse(n).root.length && n.endsWith(sep) ? n.slice(0, -1) : n
@@ -88,7 +88,7 @@ export const evalSymlinks = (input: string): string => {
       if (!info.isDirectory() && end < path.length) throw enotdir(dest)
       continue
     }
-    if (++linksWalked > 255) throw new Error("EvalSymlinks: too many links")
+    if (++linksWalked > 255) throw new Error("too many levels of symbolic links")
     const link = fs.readlinkSync(dest)
     path = link + path.slice(end)
     if (link.startsWith("/")) {

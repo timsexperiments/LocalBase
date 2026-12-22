@@ -10,7 +10,7 @@
  */
 import { Data, Effect } from "effect"
 import { boundedText } from "../obs/event.ts"
-import { stringifyOrdered } from "../obs/json.ts"
+import { stringifyOrdered } from "../shared/json.ts"
 import { errorText } from "../shared/errors.ts"
 import { printable } from "../termsafe/termsafe.ts"
 import { findError, shown, shownMessage } from "./printable.ts"

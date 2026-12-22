@@ -4,7 +4,7 @@
 import { Effect } from "effect"
 import type { SqlClient } from "effect/sql"
 import { createHash, randomBytes, randomUUID } from "node:crypto"
-import { parseRFC3339 } from "../lease/record.ts"
+import { parseRFC3339 } from "../shared/time.ts"
 import { errorText } from "../shared/errors.ts"
 import { KeyNotFoundError, StoreError } from "./errors.ts"
 import { now } from "./settings.ts"

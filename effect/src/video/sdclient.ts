@@ -6,12 +6,13 @@
  */
 import { Effect } from "effect"
 import { makeAgents, nodeRequest } from "../localhttp/nodeFetch.ts"
-import { marshalSorted } from "../obs/json.ts"
+import { marshalSorted } from "../shared/json.ts"
 import { quoted } from "../termsafe/termsafe.ts"
 import * as JsonCodec from "../models/json.ts"
 import { ClientError, invalidResponse, type VideoError, fromUnknown, videoError } from "./errors.ts"
 import type { BackendJob, Media } from "./jobs.ts"
 import { isObject } from "../shared/guards.ts"
+import { BodyTooLargeError, readBounded } from "../shared/body.ts"
 
 export const DEFAULT_MAX_RESPONSE_BYTES = 32 << 20
 export const DEFAULT_MAX_MEDIA_BYTES = 23 << 20
@@ -32,34 +33,6 @@ const urlErrorText = (method: string, url: string, err: string) =>
 
 /** Whether x is an integer that int64 holds. */
 const isInt64 = (x: number) => Number.isInteger(x) && x >= -(2 ** 63) && x < 2 ** 63
-
-/** Reads at most limit + 1 bytes of a body, then stops reading it. */
-const readBounded = async (body: ReadableStream<Uint8Array> | null, limit: number): Promise<Uint8Array> => {
-  if (body === null) return new Uint8Array()
-  const reader = body.getReader()
-  const chunks: Array<Uint8Array> = []
-  let n = 0
-  try {
-    while (n <= limit) {
-      const { done, value } = await reader.read()
-      if (done) break
-      chunks.push(value)
-      n += value.length
-    }
-  } finally {
-    if (n > limit) await reader.cancel().catch(() => {})
-    reader.releaseLock()
-  }
-  const out = new Uint8Array(Math.min(n, limit + 1))
-  let at = 0
-  for (const c of chunks) {
-    if (at >= out.length) break
-    const part = c.subarray(0, out.length - at)
-    out.set(part, at)
-    at += part.length
-  }
-  return out
-}
 
 interface Envelope {
   readonly id: string
@@ -230,7 +203,6 @@ export class Client {
         try: (signal) => nodeRequest({ url: new URL(url), method, headers, body, signal, agents }),
         catch: (e) => fromUnknown(e)
       }).pipe(Effect.mapError((e) => videoError(urlErrorText(method, url, e.message), e.cause)))
-      const consumed = { done: false }
       return yield* Effect.gen(function* () {
         const status = res.status
         // A 3xx without a Location is returned as it is; any other redirect is refused.
@@ -254,12 +226,9 @@ export class Client {
         if (length !== null && /^[0-9]+$/.test(length.trim()) && Number(length.trim()) > self.maxResponse) {
           return yield* tooLarge
         }
-        const raw = yield* Effect.tryPromise({
-          try: () => readBounded(res.body, self.maxResponse),
-          catch: (e) => fromUnknown(e)
-        })
-        consumed.done = true
-        if (raw.length > self.maxResponse) return yield* tooLarge
+        const raw = yield* readBounded(res, self.maxResponse).pipe(
+          Effect.mapError((e) => (e instanceof BodyTooLargeError ? tooLarge : fromUnknown(e.cause)))
+        )
         const decoded = JsonCodec.unmarshal(raw, envelopeCodec)
         const env = decoded.value
         const created = float(env.created)
@@ -284,8 +253,9 @@ export class Client {
         return yield* invalidResponse()
       }).pipe(
         Effect.ensuring(
+          // a body the reader took is already cancelled
           Effect.promise(async () => {
-            if (!consumed.done && res.body !== null) await res.body.cancel().catch(() => {})
+            if (res.body?.locked === false) await res.body.cancel().catch(() => {})
           })
         )
       )

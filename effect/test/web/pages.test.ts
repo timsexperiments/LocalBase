@@ -18,7 +18,7 @@ import { REPO } from "../fixture.ts"
 import { newTestLibrary, run } from "../library/helpers.ts"
 import { FakeAPI, answer, connectUI, get, mainOf, send, wrap } from "./harness.ts"
 
-const WEB = join(REPO, "internal/web")
+const WEB = join(REPO, "effect/assets/web")
 const template = (name: string) => fs.readFileSync(join(WEB, "templates", name), "utf8")
 const templates = () =>
   fs

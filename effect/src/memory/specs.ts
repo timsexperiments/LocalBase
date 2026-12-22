@@ -5,7 +5,7 @@ import { nvidiaProgram } from "../windows/nvidia.ts"
 import { cpus, totalmem } from "node:os"
 import { Effect } from "effect"
 import { readFileSync } from "node:fs"
-import { struct } from "../obs/json.ts"
+import { struct } from "../shared/json.ts"
 import { GIB } from "./estimate.ts"
 import { output, type Spawner, spawner } from "./process.ts"
 

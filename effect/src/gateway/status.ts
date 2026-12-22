@@ -4,7 +4,7 @@
 import { Effect, Option } from "effect"
 import { HttpServerRequest, HttpServerResponse } from "effect/http"
 import type { ChildProcessSpawner } from "effect/process"
-import { marshalSorted } from "../obs/json.ts"
+import { marshalSorted } from "../shared/json.ts"
 import { defaultLlmList, KINDS } from "../store/config.ts"
 import { Version } from "../version/version.ts"
 import type { Route } from "./audit.ts"

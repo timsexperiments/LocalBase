@@ -11,11 +11,11 @@ import * as fs from "node:fs"
 import { dirname, join, resolve, sep } from "node:path"
 import { cudaComplete, cudaReceipt } from "../windows/cuda.ts"
 import pins from "../windows/runtimes.json" with { type: "json" }
-import buildPins from "../../../internal/runtime/go-runtime-manifest.json" with { type: "json" }
-import managedPins from "../../../internal/runtime/managed-runtime-manifest.json" with { type: "json" }
+import buildPins from "../../assets/runtime/bundled-runtime-manifest.json" with { type: "json" }
+import managedPins from "../../assets/runtime/managed-runtime-manifest.json" with { type: "json" }
 import { idleFetch, timeout as idleTimeout } from "../idle/idle.ts"
 import { sha256File } from "../install/install.ts"
-import * as jsjson from "../jsjson/jsjson.ts"
+import { parse } from "../shared/json.ts"
 import { openOwnedRegularSync } from "../safefile/safefile.ts"
 import { extractTarGz, extractZip } from "./archive.ts"
 import { failure, type RuntimeError } from "./errors.ts"
@@ -264,7 +264,7 @@ export const mergeMisaki = (goldPath: string, silverPath: string): string | Runt
     } catch (e) {
       return failure(errorText(e))
     }
-    const v = jsjson.parse(b)
+    const v = parse(b)
     if (Result.isFailure(v)) return failure(`${p}: ${v.failure.message}`)
     const o = v.success
     if (o === null || typeof o !== "object" || Array.isArray(o)) return failure("dictionary is not a JSON object")
@@ -276,7 +276,7 @@ export const mergeMisaki = (goldPath: string, silverPath: string): string | Runt
   if (silver instanceof Error) return silver
   const merged: Record<string, unknown> = { ...gold }
   for (const k of Object.keys(silver)) if (!Object.hasOwn(merged, k)) merged[k] = silver[k]
-  return `${jsjson.stringify(merged)}\n`
+  return `${JSON.stringify(merged)}\n`
 }
 
 /** buildSupport: downloads a support file's pinned sources and derives it. */

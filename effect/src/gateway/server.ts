@@ -10,12 +10,13 @@ import { HttpServerRequest } from "effect/http"
 import type { ChildProcessSpawner } from "effect/process"
 import type { Principal } from "../auth/auth.ts"
 import type { AuthRequest } from "../auth/web.ts"
-import { Sampler } from "../obs/sampler.ts"
+import type { Sampler } from "../obs/sampler.ts"
 import { Root } from "../root/root.ts"
 import * as Keys from "./admin/keys/keys.ts"
 import * as Models from "./admin/models/models.ts"
 import * as Records from "./admin/records/records.ts"
-import { type AuditHost, ChangeLimiter, changeSummary, logAt, type Route } from "./audit.ts"
+import { ChangeLog } from "../shared/changeLog.ts"
+import type { AuditHost, Route } from "./audit.ts"
 import { Access } from "./browser/browser.ts"
 import type { Config } from "./config.ts"
 import type { Conn, Recorder } from "./httpx/recorder.ts"
@@ -38,18 +39,13 @@ import { UsageCounter } from "./usage.ts"
 export type { Config } from "./config.ts"
 export { CurrentExchange, type Exchange, INNER_ORIGIN, newExchange } from "./exchange.ts"
 
-/** What refused changes may write to the log. */
-export const REFUSED_AUDIT_EVERY_MS = 60_000
-export const REFUSED_AUDIT_BURST = 20
-
 /** How long close gives a run that is still going to end. */
 export const CLOSE_RUNS_WAIT_MS = 1000
 
 /** The gateway. Build it with {@link Server.make}. */
 export class Server implements AuditHost {
   readonly limits: Limits
-  readonly refusedAudit = new Sampler(REFUSED_AUDIT_EVERY_MS, REFUSED_AUDIT_BURST)
-  readonly changeAudit = new ChangeLimiter()
+  readonly changes: ChangeLog
   readonly mux = new Mux<Route>()
   readonly identity: Identity
   readonly status: Status
@@ -63,6 +59,8 @@ export class Server implements AuditHost {
 
   private constructor(private readonly cfg: Config) {
     this.limits = withDefaults(cfg.limits ?? {})
+    // The pages change some things without a route, so the library carries the log they share.
+    this.changes = cfg.library?.changes ?? new ChangeLog()
     this.identity = new Identity(cfg)
     this.status = new Status(cfg)
     this.usage = new UsageCounter(cfg)
@@ -123,6 +121,7 @@ export class Server implements AuditHost {
         localCli: self.localCLI,
         auditActor: self.auditActor,
         importedTask: (id) => self.usage.importedTask(id),
+        changes: self.changes,
         reportReads,
         admissionApi: (id) => Effect.provideContext(records.admissionAPI(id), context),
         unloadWaitMs: cfg.unloadWaitMs
@@ -302,15 +301,7 @@ export class Server implements AuditHost {
     return Effect.gen(function* () {
       if (self.cfg.browser !== undefined) yield* self.cfg.browser.logHeldBack()
       yield* self.log.logHeldBack()
-      const now = Date.now()
-      yield* changeSummary(self.changeAudit.drain(now))
-      const refused = self.refusedAudit.drain(now)
-      if (refused > 0) {
-        yield* logAt("warn", "Refused changes were counted rather than logged.", {
-          event: "audit.refused-summary",
-          held_back: refused
-        })
-      }
+      yield* self.changes.drain()
     })
   }
 

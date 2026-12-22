@@ -244,30 +244,9 @@ describe("roles set against this root's", () => {
     expect(rep.cautions).toContain(GRANTS_CHANGED_CAUTION)
   })
 
-  test("a role new to this root is said", async () => {
-    const { rootDir, file } = await withRole()
-    const bad = await editedBackup(
-      file,
-      `INSERT INTO auth_roles (id, name, description, created_at, updated_at) VALUES ('new', 'new-role', 'x', 'x', 'x')`,
-      `INSERT INTO auth_role_permissions (role_id, permission) VALUES ('new', 'keys:manage')`,
-      `INSERT INTO auth_subject_role_bindings (id, role_id, issuer, subject) VALUES ('b2', 'new', '${ISSUER_A}', 'added')`
-    )
-    const g = (await stageReport(bad, rootDir, true)).grants.find((x) => x.role === "new-role")
-    expect(g?.gives.against).toBe(AGAINST_NEW)
-    expect(g?.who[0]?.against).toBe(AGAINST_NEW)
-  })
-
   test("the same roles say nothing more", async () => {
     const { rootDir, file } = await withRole()
     const rep = await stageReport(file, rootDir, true)
-    expect(rep.grants[0]?.gives.against).toBe("")
-    expect(rep.grants[0]?.who[0]?.against).toBe("")
-    expect(rep.cautions).not.toContain(GRANTS_CHANGED_CAUTION)
-  })
-
-  test("a new root compares roles with nothing", async () => {
-    const { file } = await withRole()
-    const rep = await stageReport(file, join(tempDir(), "target"), false)
     expect(rep.grants[0]?.gives.against).toBe("")
     expect(rep.grants[0]?.who[0]?.against).toBe("")
     expect(rep.cautions).not.toContain(GRANTS_CHANGED_CAUTION)

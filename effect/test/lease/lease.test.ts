@@ -78,7 +78,7 @@ describe("busy", () => {
 })
 
 describe("operation lease", () => {
-  // os.Stat failing with anything but ENOENT is not a lease mid-creation: the metadata is invalid.
+  // A stat failing with anything but ENOENT is not a lease mid-creation: the metadata is invalid.
   test("a lease path that is a plain file is invalid metadata, not busy", async () => {
     const dir = tempDir()
     const run = inRuntime(dir)

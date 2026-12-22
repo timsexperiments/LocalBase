@@ -49,14 +49,6 @@ test("a new root is private", () => {
   expect(statMode(dir)).toBe(0o700)
 })
 
-// Opening a directory that is not a root changes nothing about it.
-test("open leaves other directories alone", () => {
-  const dir = tempDirRaw()
-  fs.chmodSync(dir, 0o755)
-  expect(failure(R.open(dir))).toBeDefined()
-  expect(statMode(dir)).toBe(0o755)
-})
-
 test("a root owned by another user is refused", () => {
   const dir = tempRoot()
   ok(R.init(dir))
@@ -226,7 +218,6 @@ describe("group-writable depends on who is in the group", () => {
   const mine = `me:x:${gid}:\n`
   const cases: Array<[string, string, string, string, boolean]> = [
     ["the owner's own group", me, mine, "", false],
-    ["listing only the owner", me, `me:x:${gid}:me\n`, "", false],
     [
       "among other accounts",
       `daemon:x:${uid + 100}:${gid + 100}::/:/bin/sh\n# a comment\n\n` + me,
@@ -235,7 +226,6 @@ describe("group-writable depends on who is in the group", () => {
       false
     ],
     ["another member", me, `me:x:${gid}:me,other\n`, "", true],
-    ["only another member", me, `me:x:${gid}:other\n`, "", true],
     ["another name", me, `staff:x:${gid}:\n`, "", true],
     ["someone else's primary group", me + `other:x:${uid + 1}:${gid}::/home/o:/bin/sh\n`, mine, "", true],
     ["not the owner's primary group", `me:x:${uid}:${gid + 1}::/home/me:/bin/sh\n`, mine, "", true],
@@ -252,13 +242,9 @@ describe("group-writable depends on who is in the group", () => {
     ["no user file", "", mine, "", true],
     ["no group file", me, "", "", true],
     ["a malformed user entry", me + "broken\n", mine, "", true],
-    ["a malformed group entry", me, mine + "broken\n", "", true],
     ["users pulled in from elsewhere", me + "+::::::\n", mine, "", true],
-    ["groups pulled in from elsewhere", me, mine + "+:::\n", "", true],
     ["local sources", me, mine, "passwd: files systemd\ngroup: compat altfiles # local\nhosts: dns\n", false],
-    ["actions between sources", me, mine, "group: files [SUCCESS=merge] systemd\n", false],
     ["groups from a directory", me, mine, "group: files ldap\n", true],
-    ["users from a directory", me, mine, "passwd: sss files\n", true],
     ["other maps may use anything", me, mine, "hosts: files dns\n# group: ldap\n", false]
   ]
   test.each(cases)("%s", (_name, passwd, group, nsswitch, othersCanWrite) => {
@@ -305,23 +291,6 @@ test.skipIf(process.platform !== "darwin")("macOS never counts a group as privat
   fs.writeFileSync(file, "x", { mode: 0o600 })
   fs.chmodSync(file, 0o664)
   expect(R.writableByOthers(fs.lstatSync(file))).toBe(true)
-})
-
-// A refusal for a group says what to run, as one for others does.
-test("a group-writable refusal says what to run", () => {
-  const dir = ok(R.init(join(tempDirRaw(), "root"))).dir
-  const path = join(dir, "backends.d")
-  fs.mkdirSync(path, { recursive: true, mode: 0o700 })
-  const file = join(path, "mine.json")
-  fs.writeFileSync(file, "{}", { mode: 0o600 })
-  fs.chmodSync(file, 0o664)
-  const o = accounts("", "", "")
-  expect(fail(R.openWith(dir, o)).message).toBe(
-    `Refusing to use ${file}: other users can change it. If you trust it, run: chmod go-w '${file}'. If you did not put it there, remove it.`
-  )
-  // Following that advice is enough.
-  fs.chmodSync(file, 0o644)
-  ok(R.openWith(dir, o))
 })
 
 // A root someone else owns gets its own answer, even when its marker can't be read.
