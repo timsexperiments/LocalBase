@@ -121,6 +121,7 @@ const mainPid = (c: Container) => /pid (\d+)/.exec(c.user("local-base status").o
 
 const serviceJourney = async (c: Container) => {
   c.refuses("start without a user manager says what to do", "local-base start", /enable-linger.*local-base serve/s)
+  c.user("rm -r ~/.local/state/local-base/runtime")
   c.root(`loginctl enable-linger ${USER}`)
   await within(20, () => c.root("test -S /run/user/1000/bus").ok)
   c.root(`loginctl disable-linger ${USER} && systemctl start user@1000.service`)

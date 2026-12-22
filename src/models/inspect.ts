@@ -4,7 +4,7 @@
  * What a model file's own bytes say. Inspection reads headers and small JSON sidecars only. It never
  * imports, evaluates or runs anything from a model repository.
  */
-import { Effect, Schema, Result } from "effect"
+import { Result, Schema } from "effect"
 import { closeSync, openSync, statSync } from "node:fs"
 import { basename, dirname, join, posix } from "node:path"
 import { readHeaderSync, GgufError, type GgufValue } from "../gguf/gguf.ts"
@@ -443,11 +443,3 @@ export const inspectVariantSync = (v: Variant, dir: string): Inspection => {
   missing.sort(compareBytes)
   return { variant: out, missing, problems }
 }
-
-export const inspectFile = Effect.fnUntraced(function* (path: string) {
-  return inspectFileSync(path)
-})
-
-export const inspectVariant = Effect.fnUntraced(function* (v: Variant, dir: string) {
-  return inspectVariantSync(v, dir)
-})
