@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { afterAll, expect, test } from "bun:test"
+import { join } from "node:path"
 import { Effect } from "effect"
 import * as net from "node:net"
 import { client, makeFetch, MAX_ANSWER } from "../../src/localhttp/localhttp.ts"
@@ -28,17 +29,20 @@ afterAll(() => {
   gateway.stop(true)
 })
 
+// In a process of its own: Bun keeps a proxy it has once read, even after the variable is deleted.
 test("no proxy, even when one is configured", async () => {
-  const saved = process.env.HTTP_PROXY
-  process.env.HTTP_PROXY = `http://127.0.0.1:${proxy.port}`
-  try {
-    const res = await makeFetch(0)(`${base}/health`)
-    expect(await res.text()).toBe("gateway")
-    expect(proxied).toBe(0)
-  } finally {
-    if (saved === undefined) delete process.env.HTTP_PROXY
-    else process.env.HTTP_PROXY = saved
+  const url = `http://127.0.0.1:${proxy.port}`
+  const module = join(import.meta.dir, "../../src/localhttp/localhttp.ts")
+  const answers = async (request: string) => {
+    const child = Bun.spawn(
+      ["bun", "-e", `import { makeFetch } from "${module}"; console.log(await (await ${request}).text())`],
+      { env: { ...process.env, HTTP_PROXY: url, http_proxy: url, NO_PROXY: "", no_proxy: "" } }
+    )
+    return (await new Response(child.stdout).text()).trim()
   }
+  expect(await answers(`fetch("${base}/health")`)).toBe("proxy")
+  expect(await answers(`makeFetch(0)("${base}/health")`)).toBe("gateway")
+  expect(proxied).toBe(1)
 })
 
 test("no redirect: the 3xx comes back as it came", async () => {
