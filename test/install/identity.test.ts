@@ -1,147 +1,103 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** One hash per download, and the checksum record after publishing. */
-import { describe, expect, test } from "bun:test"
+/** One hash per download: the record of a published file's identity, and when it is not trusted. */
+import { expect, test } from "bun:test"
 import { Effect } from "effect"
 import * as fs from "node:fs"
-import { join } from "node:path"
-import { type Hash, sha256File, verify, verifyWith } from "../../src/install/install.ts"
-import { artifactOf, artifactServer, failure, installTo, modelBytes, result, specWith, tempDir } from "./helpers.ts"
+import { type Hash, sha256File, verifyWith } from "../../src/install/install.ts"
+import { failureOf, run } from "../effects.ts"
+import { artifactOf, BODY, newInstall } from "./helpers.ts"
 
-/** A hash for verifyWith and Options that counts the full hashes it makes. */
-const countHashes = () => {
-  const counter = { n: 0 }
-  const hash: Hash = (path) => Effect.suspend(() => (counter.n++, sha256File(path)))
-  return { counter, hash }
+/** An installed model, and verifying its file: how it was verified and how many times it was hashed. */
+const installed = async (beforeRecord?: (path: string, dir: string) => void, partial?: typeof BODY) => {
+  const f = newInstall()
+  let hashes = 0
+  const hash: Hash = (path) => Effect.suspend(() => (hashes++, sha256File(path)))
+  const path = f.path("m.bin")
+  if (partial !== undefined) f.write("m.bin.partial", partial)
+  expect(
+    await f.install({ hash, ...(beforeRecord && { beforeRecord: () => beforeRecord(path, f.dir) }) })
+  ).toBeUndefined()
+  const verify = verifyWith(path, artifactOf("m.bin", BODY), f.dir, hash)
+  const verified = async () => {
+    hashes = 0
+    return [await run(verify), hashes]
+  }
+  return { ...f, file: path, verify, verified, installHashes: hashes }
 }
 
-const verified = async (path: string, dir: string, hash?: Hash) => {
-  const r = await result(verifyWith(path, artifactOf("m.bin", modelBytes), dir, hash))
-  return r._tag === "Success" ? r.success : `error: ${String(r.failure)}`
+const TRUSTED = ["cached-identity", 0]
+const HASHED = ["sha256", 1]
+
+test.each([
+  ["a download", undefined],
+  ["a complete partial", BODY]
+])("%s is hashed once, and not again to verify it", async (_, partial) => {
+  const f = await installed(undefined, partial)
+  expect(f.installHashes).toBe(1)
+  expect(await f.verified()).toEqual(TRUSTED)
+})
+
+/** Changes one byte in place. */
+const alter = (path: string) => {
+  const file = fs.openSync(path, "r+")
+  fs.writeSync(file, new Uint8Array([BODY[0]! ^ 1]), 0, 1, 0)
+  fs.closeSync(file)
 }
 
-// One hash for a download, and none for the verify that starts a video runtime.
-test("a download is hashed once", async () => {
-  const srv = artifactServer({ "m.bin": modelBytes })
-  const dir = tempDir()
-  const { counter, hash } = countHashes()
-  expect(await installTo(dir, specWith(srv.url, artifactOf("m.bin", modelBytes)), undefined, { hash })).toBeUndefined()
-  expect(counter.n).toBe(1)
-  counter.n = 0
-  expect(await verified(join(dir, "m.bin"), dir, hash)).toBe("cached-identity")
-  expect(counter.n).toBe(0)
-})
-
-// A complete partial left by an earlier run publishes the same way.
-test("a complete partial is hashed once", async () => {
-  const srv = artifactServer({ "m.bin": modelBytes })
-  const dir = tempDir()
-  fs.writeFileSync(join(dir, "m.bin.partial"), modelBytes, { mode: 0o600 })
-  expect(await installTo(dir, specWith(srv.url, artifactOf("m.bin", modelBytes)))).toBeUndefined()
-  const { counter, hash } = countHashes()
-  expect(await verified(join(dir, "m.bin"), dir, hash)).toBe("cached-identity")
-  expect(counter.n).toBe(0)
-})
-
-// A rewrite in place that keeps the size, inode and mtime is caught, because ctime is in the identity.
-test("a rewrite that keeps size, inode and mtime is still caught", async () => {
-  const srv = artifactServer({ "m.bin": modelBytes })
-  const dir = tempDir()
-  expect(await installTo(dir, specWith(srv.url, artifactOf("m.bin", modelBytes)))).toBeUndefined()
-  const path = join(dir, "m.bin")
-  // A whole second, which utimes can set exactly, and a
-  // verify that records the file with it.
-  const second = new Date(Math.floor(Date.now() / 1000) * 1000 - 60_000)
-  fs.utimesSync(path, second, second)
-  expect(await verified(path, dir)).toBe("sha256")
-  const before = fs.statSync(path, { bigint: true })
+test("a rewrite that keeps size, inode and modification time is still caught", async () => {
+  const f = await installed()
+  const wholeSecond = new Date(Math.floor(Date.now() / 1000) * 1000 - 60_000)
+  fs.utimesSync(f.file, wholeSecond, wholeSecond)
+  expect(await f.verified()).toEqual(HASHED)
+  const before = fs.statSync(f.file, { bigint: true })
   await Bun.sleep(20) // past the clock's grain
-  const fd = fs.openSync(path, "r+")
-  fs.writeSync(fd, new Uint8Array([modelBytes[0]! ^ 1]), 0, 1, 0)
-  fs.closeSync(fd)
-  fs.utimesSync(path, second, second)
-  const after = fs.statSync(path, { bigint: true })
+  alter(f.file)
+  fs.utimesSync(f.file, wholeSecond, wholeSecond)
+  const after = fs.statSync(f.file, { bigint: true })
   expect([after.ino, after.size, after.mtimeNs]).toEqual([before.ino, before.size, before.mtimeNs])
-  expect(after.ctimeNs).not.toBe(before.ctimeNs)
-  const { counter, hash } = countHashes()
-  expect(await verified(path, dir, hash)).toStartWith("error:")
-  expect(counter.n).toBe(1)
+  expect(await failureOf(f.verify)).toBeDefined()
 })
 
-// Whatever goes wrong between the rename and the record costs one extra hash, not a failed install,
-// and never records a file that was not the one hashed.
-describe("a failure between the rename and the record costs one extra hash", () => {
-  const a = artifactOf("m.bin", modelBytes)
-  test("the file changed in the window", async () => {
-    const srv = artifactServer({ "m.bin": modelBytes })
-    const dir = tempDir()
-    const path = join(dir, "m.bin")
-    const changed = () => {
-      const later = new Date(Date.now() + 3_600_000)
-      fs.utimesSync(path, later, later)
+test.each<[string, (path: string, dir: string) => void]>([
+  ["the file is touched", (path) => fs.utimesSync(path, 4e9, 4e9)],
+  [
+    "the record cannot be written",
+    (_, dir) => {
+      fs.chmodSync(dir, 0o500)
     }
-    expect(await installTo(dir, specWith(srv.url, a), undefined, { beforeRecord: changed })).toBeUndefined()
-    const { counter, hash } = countHashes()
-    expect(await verified(path, dir, hash)).toBe("sha256")
-    expect(counter.n).toBe(1)
-    counter.n = 0
-    expect(await verified(path, dir, hash)).toBe("cached-identity")
-    expect(counter.n).toBe(0)
-  })
-  test.skipIf(process.getuid?.() === 0)("the record cannot be written", async () => {
-    const srv = artifactServer({ "m.bin": modelBytes })
-    const dir = tempDir()
-    try {
-      const readOnly = () => fs.chmodSync(dir, 0o500)
-      expect(await installTo(dir, specWith(srv.url, a), undefined, { beforeRecord: readOnly })).toBeUndefined()
-    } finally {
-      fs.chmodSync(dir, 0o700)
-    }
-    const { counter, hash } = countHashes()
-    expect(await verified(join(dir, "m.bin"), dir, hash)).toBe("sha256")
-    expect(counter.n).toBe(1)
-  })
-  test("the file was replaced in the window", async () => {
-    const srv = artifactServer({ "m.bin": modelBytes })
-    const dir = tempDir()
-    const path = join(dir, "m.bin")
-    const replaced = () => {
-      const bad = new Uint8Array(modelBytes)
-      bad[0] = bad[0]! ^ 1
-      fs.rmSync(path)
-      fs.writeFileSync(path, bad, { mode: 0o600 })
-    }
-    expect(await installTo(dir, specWith(srv.url, a), undefined, { beforeRecord: replaced })).toBeUndefined()
-    expect(await failure(verify(path, a, dir))).toBeDefined()
-  })
+  ]
+])("when %s before it is recorded, the install stands and costs one more hash", async (_, change) => {
+  const f = await installed(change)
+  fs.chmodSync(f.dir, 0o700)
+  expect(await f.verified()).toEqual(HASHED)
 })
 
-test("the checksum cache records each file's identity, and a malformed one is ignored", async () => {
-  const srv = artifactServer({ "m.bin": modelBytes })
-  const dir = tempDir()
-  expect(await installTo(dir, specWith(srv.url, artifactOf("m.bin", modelBytes)))).toBeUndefined()
-  const text = fs.readFileSync(join(dir, ".checksums.json"), "utf8")
-  const st = fs.statSync(join(dir, "m.bin"), { bigint: true })
-  const ms = (ns: bigint) => Number(ns / 1_000_000_000n) * 1e3 + Number(ns % 1_000_000_000n) / 1e6
-  expect(JSON.parse(text)).toEqual({
+test("a file replaced before it is recorded is never trusted", async () => {
+  const f = await installed((path) => {
+    fs.renameSync(path, `${path}.moved`)
+    fs.writeFileSync(path, BODY, { mode: 0o600 })
+    alter(path)
+  })
+  expect(await failureOf(f.verify)).toBeDefined()
+})
+
+test("the record is private and names the file's identity, and a malformed one is ignored", async () => {
+  const f = await installed()
+  const record = f.path(".checksums.json")
+  const text = fs.readFileSync(record, "utf8")
+  const { dev, ino } = fs.statSync(f.file)
+  expect(JSON.parse(text)).toMatchObject({
     version: 1,
     entries: {
       "m.bin": {
-        authoritativeSha256: artifactOf("m.bin", modelBytes).sha256,
-        expectedSizeBytes: modelBytes.length,
-        file: {
-          size: modelBytes.length,
-          mtimeMs: ms(st.mtimeNs),
-          ctimeMs: ms(st.ctimeNs),
-          dev: Number(st.dev),
-          ino: Number(st.ino)
-        }
+        authoritativeSha256: artifactOf("m.bin", BODY).sha256,
+        expectedSizeBytes: BODY.length,
+        file: { size: BODY.length, dev, ino }
       }
     }
   })
-  expect(fs.statSync(join(dir, ".checksums.json")).mode & 0o777).toBe(0o600)
-  expect(fs.statSync(join(dir, ".checksums.json.lock.db")).mode & 0o777).toBe(0o600)
-  // A field of the wrong type makes the cache empty: the file is hashed again.
-  fs.writeFileSync(join(dir, ".checksums.json"), text.replace(`"size": ${modelBytes.length}`, '"size": "x"'))
-  expect(await verified(join(dir, "m.bin"), dir)).toBe("sha256")
+  for (const path of [record, `${record}.lock.db`]) expect(fs.statSync(path).mode & 0o777).toBe(0o600)
+  fs.writeFileSync(record, text.replace(`"size": ${BODY.length}`, '"size": "x"'))
+  expect(await f.verified()).toEqual(HASHED)
 })

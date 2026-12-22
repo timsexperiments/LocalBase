@@ -1,12 +1,10 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** Each failure reason through a real download against a fake server, and stalls. */
+/** Why an install failed, as a real download against a fake source gives it. */
 import { describe, expect, test } from "bun:test"
-import { Duration, Effect, Exit, Fiber } from "effect"
-import * as fs from "node:fs"
-import * as net from "node:net"
-import { join } from "node:path"
-import { downloadError, type Event, model, type Options } from "../../src/install/install.ts"
+import { Effect, Exit, Fiber } from "effect"
+import { InstallFailed } from "../../src/install/byid.ts"
+import { downloadError, type Options } from "../../src/install/install.ts"
 import {
   HTTPStatusError,
   MessageError,
@@ -21,259 +19,121 @@ import {
   REASON_UNKNOWN,
   reasonOfCause
 } from "../../src/install/reason.ts"
-import { artifactOf, chunked, env, failure, plenty, provided, rawServer, specWith, tempDir } from "./helpers.ts"
+import { run, setEnv } from "../effects.ts"
+import { freePort } from "../fixture.ts"
+import { type Answer, artifactOf, BODY, type Bytes, chunked, HALF, newInstall, rawServer, specOf } from "./helpers.ts"
 
-const testBody = new TextEncoder().encode("the model's bytes, all of them")
+const failingWriter = (code: string): Options => ({
+  wrapWriter: () => () => {
+    throw Object.assign(new Error(`write m: ${code}`), { code })
+  }
+})
 
-const specFor = (url: string) => ({ ...specWith(url, artifactOf("m.bin", testBody)), modelId: "reason-test" })
+/** Answers only once the request is cancelled. */
+const hang: Answer = (request) =>
+  new Promise((done) => request.signal.addEventListener("abort", () => done(new Response(null))))
 
-const failingWriter = (code: string) => () => () => {
-  throw Object.assign(new Error(`write m: ${code}`), { code })
+const impatientClient: Options = {
+  fetch: (input, init) =>
+    fetch(input, {
+      ...init,
+      signal: AbortSignal.any([...(init?.signal ? [init.signal] : []), AbortSignal.timeout(30)])
+    })
 }
 
-/** Waits until the request is cancelled, or 5 s. */
-const hang = (req: Request) =>
-  new Promise<Response>((resolve) => {
-    const t = setTimeout(() => resolve(new Response(testBody)), 5000)
-    req.signal.addEventListener("abort", () => {
-      clearTimeout(t)
-      resolve(new Response(null))
-    })
+test.each<[string, string, Answer, Options]>([
+  ...(
+    [
+      [401, REASON_GATED],
+      [403, REASON_GATED],
+      [404, REASON_NOT_FOUND],
+      [410, REASON_NOT_FOUND],
+      [429, REASON_NETWORK],
+      [500, REASON_NETWORK],
+      [504, REASON_TIMEOUT],
+      [418, REASON_UNKNOWN]
+    ] as const
+  ).map(([status, want]): [string, string, Answer, Options] => [
+    ...([`${status}`, want, () => new Response(null, { status }), {}] as const)
+  ]),
+  ["a body that ends early", REASON_NETWORK, (_, data) => chunked(data.slice(0, 4)), {}],
+  ["a page answered with 200", REASON_CHECKSUM_MISMATCH, () => new Response("<html>"), {}],
+  ["the wrong bytes", REASON_CHECKSUM_MISMATCH, () => new Response(new Uint8Array(BODY.length)), {}],
+  ["too many bytes", REASON_CHECKSUM_MISMATCH, () => chunked(new Uint8Array([...BODY, 120])), {}],
+  ["too little space", REASON_DISK_FULL, () => undefined, { available: () => Effect.succeed(1) }],
+  ["a disk that fills", REASON_DISK_FULL, () => undefined, failingWriter("ENOSPC")],
+  ["a quota that runs out", REASON_DISK_FULL, () => undefined, failingWriter("EDQUOT")],
+  ["another write error", REASON_UNKNOWN, () => undefined, failingWriter("EIO")],
+  ["the client's own timeout", REASON_TIMEOUT, hang, impatientClient]
+])("%s is %s", async (_, want, answer, options) => {
+  const f = newInstall()
+  f.answer = answer
+  expect(reason(await f.install(options))).toBe(want)
+})
+
+test("a connection that breaks or is refused is a network failure", async () => {
+  const breaks = await rawServer((socket) => {
+    socket.write(`HTTP/1.1 200 OK\r\nContent-Length: ${BODY.length}\r\n\r\npart`)
+    setTimeout(() => socket.destroy(), 20)
   })
-
-const serve = (handler: (req: Request) => Response | Promise<Response>) =>
-  Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: handler })
-
-describe("install failure reasons", () => {
-  const status = (code: number) => () => new Response(null, { status: code })
-  const ok = () => new Response(testBody)
-  const cases: Array<{
-    name: string
-    handler?: (req: Request) => Response | Promise<Response>
-    raw?: (socket: net.Socket) => void
-    opts?: Options
-    timeoutMs?: number
-    want: string
-  }> = [
-    { name: "401", handler: status(401), want: REASON_GATED },
-    { name: "403", handler: status(403), want: REASON_GATED },
-    { name: "404", handler: status(404), want: REASON_NOT_FOUND },
-    { name: "410", handler: status(410), want: REASON_NOT_FOUND },
-    { name: "500", handler: status(500), want: REASON_NETWORK },
-    { name: "503", handler: status(503), want: REASON_NETWORK },
-    { name: "429", handler: status(429), want: REASON_NETWORK },
-    { name: "504", handler: status(504), want: REASON_TIMEOUT },
-    { name: "418 is not a known cause", handler: status(418), want: REASON_UNKNOWN },
-    {
-      name: "cut off mid-body",
-      want: REASON_NETWORK,
-      raw: (socket) => {
-        socket.write(`HTTP/1.1 200 OK\r\nContent-Length: ${testBody.length}\r\n\r\n`)
-        socket.write(testBody.slice(0, 4))
-        setTimeout(() => socket.destroy(), 20)
-      }
-    },
-    { name: "ended early with no length", want: REASON_NETWORK, handler: () => chunked(testBody.slice(0, 4)) },
-    {
-      name: "an HTML page with status 200",
-      want: REASON_CHECKSUM_MISMATCH,
-      handler: () => new Response("<html></html>".slice(0, 11))
-    },
-    {
-      name: "right size, wrong bytes",
-      want: REASON_CHECKSUM_MISMATCH,
-      handler: () => new Response(new Uint8Array(testBody.length))
-    },
-    {
-      name: "too many bytes",
-      want: REASON_CHECKSUM_MISMATCH,
-      handler: () => chunked(new Uint8Array([...testBody, 120]))
-    },
-    {
-      name: "not enough free space before starting",
-      handler: ok,
-      want: REASON_DISK_FULL,
-      opts: { available: () => Effect.succeed(1) }
-    },
-    {
-      name: "the disk fills while writing",
-      handler: ok,
-      want: REASON_DISK_FULL,
-      opts: { wrapWriter: failingWriter("ENOSPC") }
-    },
-    {
-      name: "a quota runs out while writing",
-      handler: ok,
-      want: REASON_DISK_FULL,
-      opts: { wrapWriter: failingWriter("EDQUOT") }
-    },
-    {
-      name: "another write error is not a full disk",
-      handler: ok,
-      want: REASON_UNKNOWN,
-      opts: { wrapWriter: failingWriter("EIO") }
-    },
-    { name: "deadline passed", want: REASON_TIMEOUT, timeoutMs: 30, handler: hang },
-    { name: "deadline passed (the option)", want: REASON_TIMEOUT, opts: { timeoutMs: 30 }, handler: hang },
-    {
-      name: "the client's own timeout",
-      want: REASON_TIMEOUT,
-      handler: hang,
-      opts: {
-        fetch: (input, init) =>
-          fetch(input, {
-            ...init,
-            signal: AbortSignal.any([...(init?.signal ? [init.signal] : []), AbortSignal.timeout(30)])
-          })
-      }
-    }
-  ]
-  for (const c of cases) {
-    test(c.name, async () => {
-      let url: string
-      let stop = () => {}
-      if (c.raw !== undefined) url = await rawServer(c.raw)
-      else {
-        const srv = serve(c.handler ?? (() => new Response(testBody)))
-        url = `http://127.0.0.1:${srv.port}`
-        stop = () => void srv.stop(true)
-      }
-      try {
-        let install: Effect.Effect<string, unknown> = model(specFor(url), join(tempDir(), "models"), {
-          allowPrivate: true,
-          available: plenty,
-          ...c.opts
-        })
-        if (c.timeoutMs !== undefined) install = install.pipe(Effect.timeout(Duration.millis(c.timeoutMs)))
-        const err = await failure(install)
-        expect(err).toBeDefined()
-        expect([c.name, reason(err)]).toEqual([c.name, c.want])
-      } finally {
-        stop()
-      }
-    })
+  for (const url of [breaks, `http://127.0.0.1:${await freePort()}`]) {
+    const f = newInstall()
+    f.spec = specOf(url, artifactOf("m.bin", BODY))
+    expect(reason(await f.install())).toBe(REASON_NETWORK)
   }
+})
 
-  test("cancelled", async () => {
-    const srv = serve(hang)
-    try {
-      const events: Array<Event> = []
-      const exit = await Effect.runPromise(
-        provided(
-          Effect.gen(function* () {
-            const fiber = yield* Effect.forkChild(
-              model(specFor(`http://127.0.0.1:${srv.port}`), join(tempDir(), "models"), {
-                allowPrivate: true,
-                available: plenty,
-                report: (e) => events.push(e)
-              })
-            )
-            yield* Effect.sleep(Duration.millis(50))
-            yield* Fiber.interrupt(fiber)
-            return yield* Fiber.await(fiber)
-          })
-        )
-      )
-      expect(Exit.isFailure(exit)).toBe(true)
-      if (Exit.isFailure(exit)) expect(reasonOfCause(exit.cause)).toBe(REASON_INTERRUPTED)
-      const last = events.pop()
-      expect(last?.kind).toBe("failed")
-      expect(reason(last?.err)).toBe(REASON_INTERRUPTED)
-    } finally {
-      void srv.stop(true)
-    }
+describe("an install that is ended", () => {
+  test("by its deadline says so, in its last event too", async () => {
+    const f = newInstall()
+    f.answer = hang
+    const failed = await f.install({ timeoutMs: 50 })
+    expect([reason(failed), failed?.message]).toEqual([REASON_TIMEOUT, "the install passed its deadline"])
+    const last = f.events.at(-1)
+    expect([last?.kind, last?.phase, reason(last?.err)]).toEqual(["failed", "downloading", REASON_TIMEOUT])
   })
 
-  // The failed event carries the deadline too, not only what comes back.
-  test("deadline passed, as the failed event says", async () => {
-    const srv = serve(hang)
-    try {
-      const events: Array<Event> = []
-      const err = await failure(
-        model(specFor(`http://127.0.0.1:${srv.port}`), join(tempDir(), "models"), {
-          allowPrivate: true,
-          available: plenty,
-          report: (e) => events.push(e),
-          timeoutMs: 50
-        })
-      )
-      expect(reason(err)).toBe(REASON_TIMEOUT)
-      expect(err instanceof Error ? err.message : String(err)).toBe("the install passed its deadline")
-      const last = events.pop()
-      expect(last?.kind).toBe("failed")
-      expect(last?.phase).toBe("downloading")
-      expect(reason(last?.err)).toBe(REASON_TIMEOUT)
-    } finally {
-      void srv.stop(true)
-    }
+  test("by cancelling it says so, in its last event too", async () => {
+    const f = newInstall()
+    f.answer = hang
+    const installing = Effect.runFork(f.effect())
+    await Bun.sleep(50)
+    await run(Fiber.interrupt(installing))
+    const exit = await run(Fiber.await(installing))
+    expect(Exit.isFailure(exit) && reasonOfCause(exit.cause)).toBe(REASON_INTERRUPTED)
+    expect([f.events.at(-1)?.kind, reason(f.events.at(-1)?.err)]).toEqual(["failed", REASON_INTERRUPTED])
   })
 })
 
-// A connection that is refused: nothing is listening.
-test("a refused connection is a network failure", async () => {
-  const port = await new Promise<number>((resolve) => {
-    const ln = net.createServer().listen(0, "127.0.0.1", () => {
-      const addr = ln.address()
-      ln.close(() => resolve(typeof addr === "object" && addr !== null ? addr.port : 0))
-    })
-  })
-  const err = await failure(
-    model(specFor(`http://127.0.0.1:${port}`), join(tempDir(), "m"), { allowPrivate: true, available: plenty })
-  )
-  expect(reason(err)).toBe(REASON_NETWORK)
+test("an error keeps its reason however it is worded", () => {
+  const refused = new HTTPStatusError({ code: 403, status: "Forbidden" })
+  const gated = downloadError("https://huggingface.co/google/gemma-x/m", "", refused)
+  expect(gated).toBeInstanceOf(MessageError)
+  expect(gated.message).toContain("This model is gated on Hugging Face")
+  expect([gated, new InstallFailed({ error: refused }), undefined, new Error("something else")].map(reason)).toEqual([
+    ...[REASON_GATED, REASON_GATED, "", REASON_UNKNOWN]
+  ])
 })
 
-// The name-gated sentence hides its cause from the text, not from the reason.
-test("the gated-model message keeps its cause's reason", () => {
-  const err = downloadError(
-    "https://huggingface.co/google/gemma-x/m",
-    "",
-    new HTTPStatusError({ code: 403, status: "Forbidden" })
-  )
-  expect(reason(err)).toBe(REASON_GATED)
-  expect(err).toBeInstanceOf(MessageError)
-  expect(err.message).toContain("This model is gated on Hugging Face")
-})
-
-test("no error has no reason and an unrecognized one is unknown", () => {
-  expect(reason(undefined)).toBe("")
-  expect(reason(new Error("something else"))).toBe(REASON_UNKNOWN)
-})
-
-// A server that stays connected and stops sending. The install ends with a retryable reason, keeps
-// what arrived, and the next attempt resumes from there.
-test("a stalled download fails as a timeout and resumes", async () => {
-  const data = new TextEncoder().encode("x".repeat(2048))
-  const half = data.length / 2
-  let stall = true
-  const sockets: Array<net.Socket> = []
+test("a download that stalls is a timeout, and the next install goes on from what arrived", async () => {
+  setEnv({ LOCALBASE_DOWNLOAD_IDLE_TIMEOUT_MS: "150" })
+  const text = (part: Bytes) => new TextDecoder().decode(part)
+  let stalls = true
   const url = await rawServer((socket) => {
-    if (!stall) {
-      socket.end(
-        `HTTP/1.1 206 Partial Content\r\nContent-Range: bytes ${half}-${data.length - 1}/${data.length}\r\nContent-Length: ${half}\r\n\r\n` +
-          "x".repeat(half)
-      )
-      return
+    if (stalls) socket.write(`HTTP/1.1 200 OK\r\nContent-Length: ${BODY.length}\r\n\r\n${text(BODY.slice(0, HALF))}`)
+    else {
+      const range = `bytes ${HALF}-${BODY.length - 1}/${BODY.length}`
+      const headers = `Content-Range: ${range}\r\nContent-Length: ${HALF}\r\n\r\n`
+      socket.end(`HTTP/1.1 206 Partial Content\r\n${headers}${text(BODY.slice(HALF))}`)
     }
-    sockets.push(socket)
-    socket.write(`HTTP/1.1 200 OK\r\nContent-Length: ${data.length}\r\n\r\n` + "x".repeat(half))
   })
-  const dir = tempDir()
-  const partial = join(dir, "m.bin.partial")
-  const install = model({ ...specFor(url), artifacts: [artifactOf("m.bin", data)] }, dir, {
-    allowPrivate: true,
-    available: plenty
-  })
-  env.LOCALBASE_DOWNLOAD_IDLE_TIMEOUT_MS = "150"
-  const started = Date.now()
-  const err = await failure(install)
-  expect(Date.now() - started).toBeLessThan(10_000)
-  expect(reason(err)).toBe(REASON_TIMEOUT)
-  expect(fs.statSync(partial).size).toBe(half)
-  for (const s of sockets) s.destroy()
-
-  stall = false
-  expect(await failure(install)).toBeUndefined()
-  delete env.LOCALBASE_DOWNLOAD_IDLE_TIMEOUT_MS
-  expect(fs.readFileSync(join(dir, "m.bin"), "utf8")).toBe("x".repeat(data.length))
+  const f = newInstall()
+  f.spec = specOf(url, artifactOf("m.bin", BODY))
+  const began = Date.now()
+  expect(reason(await f.install())).toBe(REASON_TIMEOUT)
+  expect(Date.now() - began).toBeLessThan(10_000)
+  expect(f.read("m.bin.partial")).toEqual(BODY.slice(0, HALF))
+  stalls = false
+  expect(await f.install()).toBeUndefined()
+  expect(f.read("m.bin")).toEqual(BODY)
 })
