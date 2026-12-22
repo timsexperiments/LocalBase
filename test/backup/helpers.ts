@@ -8,7 +8,7 @@ import { createHash } from "node:crypto"
 import * as fs from "node:fs"
 import { dirname, join, relative, sep } from "node:path"
 import * as backup from "../../src/backup/backup.ts"
-import { type Done, stage } from "../../src/backup/backup.ts"
+import { stage } from "../../src/backup/backup.ts"
 import type { File, Manifest } from "../../src/backup/manifest.ts"
 import { decodeManifest, marshalManifest } from "../../src/backup/manifest.ts"
 import type { Options } from "../../src/backup/options.ts"
@@ -30,10 +30,12 @@ export { cleanUpAfterAll, resetEnv, tempDir, testEnv } from "../root/helpers.ts"
 resetEnv({ XDG_CACHE_HOME: tempDir(), TMPDIR: tempDir() })
 
 export const SECRET_HF = "hf_PLANTED_TOKEN_0001"
-export const SECRET_OTLP = "x-planted=planted-otlp-0000"
+const SECRET_OTLP = "x-planted=planted-otlp-0000"
 export const SECRET_OIDC = "PLANTED_OIDC_0000"
-export const SECRET_SMTP = "PLANTED_SMTP_0004"
+const SECRET_SMTP = "PLANTED_SMTP_0004"
 export const SECRET_HEADER = "PLANTED_HEADER_0005"
+/** The id of the key every planted root has. */
+export const KEPT_KEY = "key_kept"
 export const VOICE_ID = "voice-0123456789ab"
 export const ALL_SECRETS = [SECRET_HF, "planted-otlp-0000", SECRET_OIDC, SECRET_SMTP, SECRET_HEADER]
 
@@ -64,7 +66,7 @@ export const write = (path: string, body: string | Uint8Array) => {
 }
 
 /** Runs statements on a database file directly. */
-export const execOn = (path: string, ...statements: ReadonlyArray<string>) => {
+const execOn = (path: string, ...statements: ReadonlyArray<string>) => {
   // macOS's SQLite, which Bun uses there, is built defensive: sqlite_master can't be written, and Bun can't
   // turn that off. The sqlite3 shell can, so a test that rewrites a definition goes through it.
   const shell = Bun.which("sqlite3")
@@ -106,11 +108,13 @@ export const plantRoot = async (parent: string): Promise<{ r: Root; secret: stri
       cfg.llmHost = "0.0.0.0"
       cfg.sttHost = "0.0.0.0"
       yield* st.saveConfig(cfg)
-      const { raw } = yield* st.createAPIKey("kept", ["inference:chat"])
+      const { key, raw } = yield* st.createAPIKey("kept", ["inference:chat"])
+      yield* st.sql.unsafe("UPDATE api_keys SET id = ? WHERE id = ?", [KEPT_KEY, key.id])
       for (const stmt of [
         `INSERT INTO auth_users (id, status, created_at, updated_at) VALUES ('user-1', 'active', 'x', 'x')`,
         `INSERT INTO local_sessions (id, token_hash, created_at, last_seen_at, idle_expires_at, absolute_expires_at) VALUES ('s', 'PLANTED_SESSION', 1, 1, 1, 1)`,
         `INSERT INTO local_login_links (token_hash, created_at, expires_at) VALUES ('PLANTED_LINK', 1, 1)`,
+        `INSERT INTO settings (key, value, updated_at) VALUES ('update.latest', 'PLANTED_UPDATE', 'x')`,
         `INSERT INTO model_observed_memory (model_id, artifact_sha256, launch_shape, peak_bytes, method, observed_at) VALUES ('m', 'PLANTED_MEASURE', 's', 1, 'm', 'x')`
       ]) {
         yield* Effect.ignore(st.sql.unsafe(stmt))
@@ -193,7 +197,7 @@ export const create = (r: Root, exclude: boolean, o: Options = {}) =>
     })
   )
 
-export type Created = Awaited<ReturnType<typeof create>>
+type Created = Awaited<ReturnType<typeof create>>
 
 interface Fixture {
   readonly dir: string
@@ -213,13 +217,19 @@ const planted = async (): Promise<Fixture> => {
 }
 
 /** A copy of the fixture root under parent, with its key's secret. */
-export const newRoot = async (parent: string): Promise<{ r: Root; secret: string }> => {
+export const newRoot = async (parent: string = tempDir()): Promise<{ r: Root; secret: string }> => {
   const t = await planted()
   const { dir } = await ok(init(join(parent, "root")))
   // The marker names its own directory, so the copy keeps the one init wrote.
   fs.cpSync(t.dir, dir, { recursive: true, filter: (from) => from !== join(t.dir, MARKER_NAME) })
   await withStore(join(dir, "local-base.db"), (st) => st.sql.unsafe("UPDATE config SET root = ?", [dir]))
   return { r: await ok(openRoot(dir)), secret: t.secret }
+}
+
+/** The fixture root itself, for a test that only needs a backup of it. */
+const plantedRoot = async (): Promise<{ r: Root; secret: string }> => {
+  const t = await planted()
+  return { r: await ok(openRoot(t.dir)), secret: t.secret }
 }
 
 /** One backup of the fixture root with its secrets, shared by the tests that only read it. */
@@ -245,7 +255,7 @@ export interface Entry {
 export const read = async (path: string): Promise<Array<Entry>> =>
   (await readAll(path)).map((e) => ({ header: { ...e.header }, body: e.body }))
 
-export const pack = (path: string, entries: ReadonlyArray<Entry>) => packTar(path, entries)
+const pack = (path: string, entries: ReadonlyArray<Entry>) => packTar(path, entries)
 
 export const manifestOf = (entries: ReadonlyArray<Entry>): Manifest => {
   return Result.getOrThrow(decodeManifest(entries[0]?.body ?? new Uint8Array()))
@@ -310,40 +320,10 @@ export const tree = (base: string, ...skip: ReadonlyArray<string>): string => {
 export const leftovers = (parent: string): Array<string> =>
   fs.readdirSync(parent).filter((n) => n.startsWith(backup.TEMPORARY_PREFIX))
 
-/** Stages and commits, as a person who says yes does. */
-export const restore = async (
-  file: string,
-  target: string,
-  replace: boolean
-): Promise<{ report: Report; done: Done }> => {
-  const s = await ok(stage(file, target, replace))
-  const done = await ok(s.commit())
-  return { report: s.report, done }
-}
-
-/** Every file in a directory tree, as text, for looking for planted secrets. */
-export const allText = (dir: string): string => {
-  let out = ""
-  const walk = (p: string) => {
-    const info = fs.lstatSync(p)
-    if (info.isDirectory()) for (const n of fs.readdirSync(p)) walk(join(p, n))
-    else if (info.isFile()) out += fs.readFileSync(p, "latin1") + "\n"
-  }
-  walk(dir)
-  return out
-}
-
-export const exists = (p: string): boolean => fs.existsSync(p)
-
 /** Runs an effect with the test's environment, for its exit: a crash is a defect. */
 export const exitOf = <A, E>(e: Effect.Effect<A, E>) => Effect.runPromiseExit(provided(e))
 
 export const ISSUER_A = "https://accounts.example.com"
-
-export const OWNER_ROLE = [
-  `INSERT INTO auth_roles (id, name, description, created_at, updated_at) VALUES ('owner', 'owner', 'x', 'x', 'x')`,
-  `INSERT INTO auth_role_permissions (role_id, permission) VALUES ('owner', 'keys:manage'), ('owner', 'access:manage')`
-]
 
 /** Runs statements through the store. */
 export const onRootDB = (path: string, ...statements: ReadonlyArray<string>) =>
@@ -353,36 +333,133 @@ export const onRootDB = (path: string, ...statements: ReadonlyArray<string>) =>
     })
   )
 
-/** A root with an owner role bound to one subject, and a backup of it. */
-export const withRole = async (...extra: ReadonlyArray<string>): Promise<{ rootDir: string; file: string }> => {
-  const { r } = await newRoot(tempDir())
-  await onRootDB(
-    r.db,
-    ...OWNER_ROLE,
-    `INSERT INTO auth_subject_role_bindings (id, role_id, issuer, subject) VALUES ('b1', 'owner', '${ISSUER_A}', 'the-owner')`,
-    `INSERT INTO auth_settings (id, default_role_id, updated_at) VALUES ('default', NULL, 'x')`,
-    ...extra
-  )
-  return { rootDir: r.dir, file: (await create(r, false)).output }
+/** One of a backup's own files. */
+export const entryOf = (entries: ReadonlyArray<Entry>, name: string): Entry => {
+  const e = entries.find((x) => x.header.name === backup.FILES_PREFIX + name)
+  if (e === undefined) throw new Error(`no ${name} in the backup`)
+  return e
 }
 
-/** A copy of a backup with statements run on its database. */
-export const editedBackup = async (file: string, ...statements: ReadonlyArray<string>): Promise<string> => {
-  const e = await read(file)
-  editDB(e, ...statements)
+/** Rewrites one of a backup's files as text, and makes its manifest match. */
+export const rewriteEntry = (name: string, change: (s: string) => string) => (entries: Array<Entry>) => {
+  const e = entryOf(entries, name)
+  const was = Buffer.from(e.body).toString()
+  const now = change(was)
+  if (now === was) throw new Error(`${name} did not change`)
+  e.body = new TextEncoder().encode(now)
+  reseal(entries)
+}
+
+/** A copy of a backup with its entries changed: in place, or by returning others. */
+export const crafted = async (
+  file: string,
+  edit: (entries: Array<Entry>) => ReadonlyArray<Entry> | void
+): Promise<string> => {
+  const entries = await read(file)
   const out = join(tempDir(), "crafted" + backup.EXTENSION)
-  pack(out, e)
+  pack(out, edit(entries) ?? entries)
   return out
 }
 
-/** The report a stage gives, with its staging directory removed. */
-export const stageReport = async (file: string, target: string, replace: boolean): Promise<Report> => {
-  const s = await ok(stage(file, target, replace))
+/** A database file that isn't one, as a broken disk leaves it. */
+const breakDatabase = (r: Root) => {
+  for (const suffix of ["-wal", "-shm"]) fs.rmSync(r.db + suffix, { force: true })
+  fs.writeFileSync(r.db, "not a database ".repeat(400), { mode: 0o600 })
+}
+
+/** Where a restore goes: over the root the backup came from, onto a new one, or over one that can't be read. */
+type Onto = "its root" | "a new root" | "a broken root"
+
+/** What happened between a backup and its restore. */
+export interface Scene {
+  /** Statements the root held already when it was backed up. */
+  readonly both?: ReadonlyArray<string>
+  /** Statements run on the root since the backup. */
+  readonly root?: ReadonlyArray<string>
+  /** Statements run on the backup's database, as someone crafting a file could. */
+  readonly file?: ReadonlyArray<string>
+  readonly entries?: (entries: Array<Entry>) => ReadonlyArray<Entry> | void
+  readonly onto?: Onto | undefined
+  readonly bringBack?: ReadonlyArray<string>
+  readonly opts?: Options
+}
+
+/** Sets a scene: one real root and its backup, each changed as asked, and where the restore goes. */
+export const setScene = async (scene: Scene = {}) => {
+  const onto = scene.onto ?? "its root"
+  const readOnly = onto === "a new root" && scene.both === undefined && scene.root === undefined
+  const { r, secret } = readOnly ? await plantedRoot() : await newRoot()
+  let file = (await goodBackupResult()).output
+  if (scene.both !== undefined) {
+    await onRootDB(r.db, ...scene.both)
+    file = (await create(r, false)).output
+  }
+  const { file: statements = [], entries } = scene
+  if (statements.length > 0 || entries !== undefined) {
+    file = await crafted(file, (e) => {
+      if (statements.length > 0) editDB(e, ...statements)
+      return entries?.(e)
+    })
+  }
+  if (scene.root !== undefined) await onRootDB(r.db, ...scene.root)
+  if (onto === "a broken root") breakDatabase(r)
+  const target = onto === "a new root" ? join(tempDir(), "target") : r.dir
+  const db = join(target, "local-base.db")
+  const stageAgain = (bringBack: ReadonlyArray<string> = scene.bringBack ?? []) =>
+    stage(file, target, onto !== "a new root" || fs.existsSync(target), bringBack, scene.opts)
+  return { r, secret, file, target, db, stageAgain }
+}
+
+/** Sets a scene and stages its restore. */
+export const staged = async (scene: Scene = {}) => {
+  const set = await setScene(scene)
+  return { ...set, s: await ok(set.stageAgain()) }
+}
+
+/** The report a scene's restore gives, with nothing restored. */
+export const reportOf = async (scene: Scene = {}): Promise<Report> => {
+  const { s } = await staged(scene)
   s.discard()
   return s.report
 }
 
-export const DATABASE_FILES = ["local-base.db", "local-base.db-wal", "local-base.db-shm", "local-base.db-journal"]
+/** Restores a scene, as a person who says yes does. */
+export const restored = async (scene: Scene = {}) => {
+  const set = await staged(scene)
+  return { ...set, report: set.s.report, done: await ok(set.s.commit()) }
+}
+
+/** Why a scene's restore is refused. It leaves nothing behind. */
+export const refusalOf = async (scene: Scene): Promise<string> => {
+  const { target, stageAgain } = await setScene(scene)
+  const before = tree(dirname(target), "root/runtime")
+  const err = await fail(stageAgain())
+  expect(err).toBeInstanceOf(backup.Refused)
+  expect(tree(dirname(target), "root/runtime")).toBe(before)
+  return text(err)
+}
+
+export const works = (dbPath: string, secret: string) =>
+  withStore(dbPath, (st) =>
+    Effect.map(
+      Effect.orElseSucceed(st.resolveAPIKey(secret), () => undefined),
+      (k) => k !== undefined && k !== null && k.revokedAt === undefined
+    )
+  )
+
+/** Runs f with some of the test's environment changed. */
+export const withEnv = async <A>(env: Record<string, string>, f: () => Promise<A>): Promise<A> => {
+  const was = { ...testEnv }
+  Object.assign(testEnv, env)
+  try {
+    return await f()
+  } finally {
+    for (const k of Object.keys(testEnv)) delete testEnv[k]
+    Object.assign(testEnv, was)
+  }
+}
+
+const DATABASE_FILES = ["local-base.db", "local-base.db-wal", "local-base.db-shm", "local-base.db-journal"]
 
 /**
  * What a root held, to see that it was put back. The database is checked apart, because a restore takes it out
@@ -450,8 +527,6 @@ export const takesAWrite = async (dbPath: string) => {
 /** How many rows a query on a database opened through the store counts. */
 export const countOn = (dbPath: string, query: string, params: ReadonlyArray<unknown> = []) =>
   withStore(dbPath, (st) => Effect.map(st.sql.unsafe(query, [...params]).values, (r) => Number(r[0]?.[0])))
-
-export const keyCount = (dbPath: string) => countOn(dbPath, "SELECT COUNT(*) FROM api_keys")
 
 export const keysNamed = (dbPath: string, name: string) =>
   countOn(dbPath, "SELECT COUNT(*) FROM api_keys WHERE name = ?", [name])
@@ -543,6 +618,25 @@ export const inAnotherProcess = (...args: ReadonlyArray<string>) => {
   return { out: r.stdout.toString() + r.stderr.toString(), signal: r.signalCode ?? "", code: r.exitCode }
 }
 
+/** Starts process.ts and leaves it running. `says` waits until it has printed something. */
+export const spawnProcess = (...args: ReadonlyArray<string>) => {
+  const proc = Bun.spawn([process.execPath, PROCESS, ...args], { env: processEnv(), stdout: "pipe", stderr: "inherit" })
+  const out = proc.stdout.getReader()
+  let said = ""
+  return {
+    exited: proc.exited,
+    kill: (signal: NodeJS.Signals) => proc.kill(signal),
+    says: async (expected: string) => {
+      while (!said.includes(expected)) {
+        const { value, done } = await out.read()
+        if (done) throw new Error(`the other process ended: ${said}`)
+        said += new TextDecoder().decode(value)
+      }
+      return said
+    }
+  }
+}
+
 export const REVOKE_ALL_KEYS = `UPDATE api_keys SET revoked_at = '2026-11-02T00:00:00.000Z' WHERE revoked_at IS NULL`
 
 /**
@@ -569,7 +663,7 @@ export const triesForTheLock = (dbPath: string): string => {
  * A process that has opened a database and is doing nothing until told to write. It's spoken to over two
  * FIFOs, synchronously, so that a commit's step hook can have it write.
  */
-export interface IdleProcess {
+interface IdleProcess {
   /** Has it write ("key" renames every key, "row" adds a row), and says what it was told. */
   readonly write: (kind: "key" | "row", value: string) => string
   /** Lets it close its store and exit. */
@@ -656,3 +750,65 @@ export const databaseIn = async (archive: string): Promise<string> => {
   }
   throw new Error("the backup holds no database")
 }
+
+/** Why a file is refused onto a new root, which leaves nothing behind. */
+export const fileRefusal = async (file: string): Promise<string> => {
+  const parent = tempDir()
+  const err = await fail(stage(file, join(parent, "target"), false))
+  expect(err).toBeInstanceOf(backup.Refused)
+  expect(fs.readdirSync(parent)).toEqual([])
+  return text(err)
+}
+
+/** The report a backup gives onto a new root, with its entries changed first if asked. */
+export const stageFile = async (
+  file: string,
+  edit?: (entries: Array<Entry>) => ReadonlyArray<Entry> | void
+): Promise<Report> => {
+  const s = await ok(stage(edit === undefined ? file : await crafted(file, edit), join(tempDir(), "new"), false))
+  s.discard()
+  return s.report
+}
+
+export const withUmask = async <A>(mask: number, f: () => Promise<A>): Promise<A> => {
+  const was = process.umask(mask)
+  try {
+    return await f()
+  } finally {
+    process.umask(was)
+  }
+}
+
+/** Commits a staged restore with a test's hooks: what came of it, and the root as it was. */
+export const committing = async <S extends Pick<Awaited<ReturnType<typeof staged>>, "r" | "s">>(
+  set: S,
+  opts: Options
+) => {
+  const before = rootAsItIs(set.r.dir, "runtime", ".before-restore")
+  set.s.opts = opts
+  const exit = await Effect.runPromiseExit(Effect.result(provided(set.s.commit())))
+  const came =
+    exit._tag === "Failure"
+      ? ("crashed" as const)
+      : exit.value._tag === "Failure"
+        ? exit.value.failure
+        : exit.value.success
+  return { ...set, before, came }
+}
+
+/** A hook that fails, or crashes, when a commit or its undo reaches a step. */
+export const stopAt = (step: string, how: "fail" | "crash"): Options => ({
+  step: (at) => {
+    if (at !== step) return undefined
+    if (how === "crash") throw new Error("crash")
+    return new Error(`injected at ${at}`)
+  }
+})
+
+/** A hook that runs f when a commit reaches a step. */
+export const during = (step: string, f: () => void): Options => ({
+  step: (at) => {
+    if (at === step) f()
+    return undefined
+  }
+})
