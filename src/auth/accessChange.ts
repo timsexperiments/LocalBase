@@ -124,7 +124,7 @@ export const prepareAccessChange = (
       const issuer = inviteIssuer(req.issuer, req.email, g.issuers, identity)
       if (issuer instanceof AccessError) return issuer
       req.issuer = issuer
-      return g.checkGrantRoles(holds, req.roles ?? [])
+      return g.checkRestore(holds, req.email) ?? g.checkGrantRoles(holds, req.roles ?? [])
     }
     case "replace-user-roles":
       return g.checkUser(holds, req.email) ?? g.checkGrantRoles(holds, req.roles ?? [])

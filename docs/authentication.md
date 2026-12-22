@@ -369,7 +369,8 @@ it is the way back if nobody is left who holds a permission.
 
 The same applies to access management. A holder of `access:manage` can assign
 only roles within what it holds, and can change only people, roles and bindings
-within it. Changing sign-in providers or email delivery needs every permission
+within it. Inviting back someone who was removed also needs every permission that
+bindings and the default role would return to them. Changing sign-in providers or email delivery needs every permission
 a sign-in can grant, because they decide who proves to be whom.
 
 Use `local-base access show --json` to inspect non-secret provider state. If a
