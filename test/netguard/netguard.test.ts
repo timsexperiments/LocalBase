@@ -245,6 +245,16 @@ describe("a proxy", () => {
     expect(proxy.reached.length).toBe(1)
   })
 
+  test.each(["file:///etc/hosts", "data:text/plain,secret", "blob:nodedata:1", "ftp://models.example.com/m.gguf"])(
+    "never leads anywhere but http and https: %s",
+    async (elsewhere) => {
+      setProxies({ HTTP_PROXY: serve(() => new Response(null, { status: 302, headers: { location: elsewhere } })).url })
+      const anywhere = { allowPrivate: true, allowHosts: ["", "models.example.com"] }
+      expect(await outcome(anywhere, elsewhere)).toBe("refused")
+      expect(await outcome(anywhere, "http://models.example.com/")).toBe("refused")
+    }
+  )
+
   test("is taken from the variable of the scheme, and never for this machine", () => {
     setProxies({ HTTPS_PROXY: "proxy.example:3128" })
     const proxyOf = (url: string) => N.proxyFor(new URL(url))?.href

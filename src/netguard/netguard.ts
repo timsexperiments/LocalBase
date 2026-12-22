@@ -83,8 +83,14 @@ export const classify = (ip: Addr | string | undefined): Class => {
   return Public
 }
 
-export class BlockedError extends Data.TaggedError("BlockedError")<{ readonly host: string; readonly class: Class }> {
+export class BlockedError extends Data.TaggedError("BlockedError")<{
+  readonly host: string
+  readonly class: Class
+  readonly scheme?: string
+}> {
   override get message() {
+    if (this.scheme !== undefined)
+      return `refusing to open a ${this.scheme}: address: downloads use only http and https`
     return this.class === Never
       ? `refusing to connect to ${this.host}: downloads never use link-local, metadata or reserved addresses`
       : `refusing to connect to ${this.host}: it is a private or local address`
@@ -194,12 +200,14 @@ const localName = (host: string) => {
   return LOCAL_SUFFIXES.some((s) => h === s || h.endsWith("." + s))
 }
 
+const DOWNLOAD_PROTOCOLS = ["http:", "https:"]
+
 /** The host without brackets or port. */
 const hostname = (u: URL) => u.hostname.replace(/^\[|\]$/g, "")
 
 /**
- * Refuses a destination that can be judged without connecting: an address in any form, or a name
- * that only exists locally. This is what protects a request going through a proxy, which resolves
+ * Refuses a destination that can be judged without connecting: a scheme other than http and https
+ * (Bun's fetch also reads files and data URLs), an address in any form, or a name that only exists locally. This is what protects a request going through a proxy, which resolves
  * the name itself. A URL that doesn't parse is refused: nothing can fetch it to judge.
  */
 export const checkUrl = (p: Policy, url: URL | string): BlockedError | undefined => {
@@ -210,6 +218,8 @@ export const checkUrl = (p: Policy, url: URL | string): BlockedError | undefined
     return new BlockedError({ host: String(url), class: Never })
   }
   const host = hostname(u)
+  if (!DOWNLOAD_PROTOCOLS.includes(u.protocol))
+    return new BlockedError({ host, class: Never, scheme: u.protocol.slice(0, -1) })
   if (allowsHost(p, host)) return undefined
   const ip = literal(host)
   if (ip !== undefined) return check(p, host, ip)

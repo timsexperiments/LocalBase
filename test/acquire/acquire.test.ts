@@ -249,6 +249,16 @@ describe("imports keep to public addresses", () => {
     expect(local.requests).toEqual([])
   })
 
+  test("and through a proxy, a redirect to a file of this computer imports nothing", async () => {
+    const path = join(tempDir(), "m.gguf")
+    fs.writeFileSync(path, WEIGHTS)
+    const proxy = serve(() => redirect(`file://${path}`))
+    setEnv({ HTTP_PROXY: proxy.url, http_proxy: undefined })
+    const refused = await failureOf(resolve(tempDir(), from("http://models.example.com/m.gguf")))
+    expect(proxy.requests.length).toBe(1)
+    expect(refused).toMatchObject({ code: CODE_ADDRESS_REFUSED })
+  })
+
   test.each([
     ["the API", {}, "10.0.0.1", CODE_PRIVATE_ADDRESS, /^(?!.*(allow-private|10\.0\.0\.1)).*Ask whoever runs/s],
     ["the host", { onHost: true }, "10.0.0.1", CODE_PRIVATE_ADDRESS, /--allow-private\b.*--allow-private-imports/s],
