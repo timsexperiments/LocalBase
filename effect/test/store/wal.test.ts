@@ -15,7 +15,6 @@ import {
   cleanUpAfterAll,
   close,
   exclusiveFromAnotherProcess,
-  holdInAnotherProcess,
   inAnotherProcess,
   newPath,
   open,
@@ -354,27 +353,4 @@ describe("held files", () => {
     await runFailure(Store.open(bad))
     expect(heldCount()).toBe(now)
   })
-})
-
-describe("rollback", () => {
-  // Another program opens the database as SQLite does, with no record of whose -wal is
-  // beside it. Killed with commits in its -wal, this version refuses that -wal until the record goes,
-  // and then opens with every write, including that one.
-  test("another program's crash opens once the record is gone", async () => {
-    const path = newPath()
-    let st = await open(path)
-    await run(st.setSetting("newer", "kept"))
-    await close(st)
-    const older = await holdInAnotherProcess("older", [path], "WROTE")
-    await older.kill()
-    expect(fs.statSync(path + "-wal").size).toBeGreaterThan(0)
-    const refused = await runFailure(Store.open(path))
-    expect(refused._tag).toBe("WALRefusedError")
-    await run(Store.forgetWALOwner(path))
-    await run(Store.forgetWALOwner(path)) // a second time, with nothing to remove
-    st = await open(path)
-    expect(await run(st.setting("newer"))).toBe("kept")
-    expect(await run(st.setting("older"))).toBe("kept")
-    await close(st)
-  }, 30_000)
 })

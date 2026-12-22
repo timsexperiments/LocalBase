@@ -37,22 +37,6 @@ const exists = (p: string): boolean => {
   }
 }
 
-/**
- * Removes the record of whose -wal sits beside the database at path. A rollback does this: the version
- * rolled back to may not keep the record, and the -wal it leaves in a crash would not match it.
- */
-export const forgetWALOwner = (path: string): Effect.Effect<void, StoreError> =>
-  Effect.try({
-    try: () => {
-      try {
-        fs.unlinkSync(path + OWNER_SUFFIX)
-      } catch (e) {
-        if (errnoOf(e) !== "ENOENT") throw e
-      }
-    },
-    catch: (cause) => new StoreError({ message: cause instanceof Error ? cause.message : String(cause), cause })
-  })
-
 /** Byte 18 of a database, its write version, when it is in write-ahead logging. */
 const WAL_HEADER_MODE = 2
 

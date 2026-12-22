@@ -13,14 +13,7 @@ import { loadRoot } from "../catalog/feed.ts"
 import { type Ctx, inputf, type Option } from "../cli/cli.ts"
 import { Lines } from "../cli/printable.ts"
 import { errorText } from "../shared/errors.ts"
-import {
-  defaultConfig,
-  InvalidError,
-  keepFormerSelections,
-  summary,
-  validateModels,
-  validateRow
-} from "../conf/conf.ts"
+import { defaultConfig, InvalidError, summary, validateModels, validateRow } from "../conf/conf.ts"
 import { compose, document, parseDocument, type Plan, planChanges, render } from "../conf/declarative.ts"
 import { restartDecision } from "../conf/restart.ts"
 import * as lease from "../lease/lease.ts"
@@ -137,7 +130,6 @@ export const readConfigIfPresent = (dir: string, cat: Catalog | undefined) =>
       }
       const cfg = loaded.success
       if (cat !== undefined) {
-        yield* keepFormerSelections(dir, cfg, cat)
         const issues = validateModels(cfg, cat, false)
         if (issues.length > 0) return yield* Effect.fail(invalidConfiguration(dir, summary(issues)))
       }

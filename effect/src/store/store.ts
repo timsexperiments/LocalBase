@@ -33,7 +33,6 @@ export { changesOf, connect, makeClient } from "./sqlite.ts"
 export * from "./settings.ts"
 export {
   checkWALBelongs,
-  forgetWALOwner,
   inWAL,
   NOTICE_COPY,
   privateCopyFor as privateCopy,

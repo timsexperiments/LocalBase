@@ -43,6 +43,7 @@ export const failureClass = (err: unknown): string => {
       return "missing"
     case "ENOTDIR":
     case "EISDIR":
+    case "EEXIST":
       return "not-a-file"
   }
   return "write-failed"

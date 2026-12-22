@@ -359,14 +359,3 @@ export const schemaDifferences = Effect.fn("store.schemaDifferences")(function* 
   }
   return differences.sort()
 })
-
-/** Kept for test/fixture.ts, which builds its database from these two. */
-export const loadMigrations = () => [
-  {
-    tag: "initial",
-    hash: "initial",
-    createdAt: 0,
-    sql: [...MIGRATIONS.flat(), RECORD_VERSION].join("\n--> statement-breakpoint\n")
-  }
-]
-export const LOCAL_SCHEMA: ReadonlyArray<string> = []

@@ -47,7 +47,7 @@ export const marshalSorted = (v: unknown): string => escapeHtml(JSON.stringify(s
 const STRUCT: unique symbol = Symbol.for("localbase/obs/struct")
 
 /**
- * Marks an object so {@link marshalGo} writes its keys in the order they were set. Returns the same
+ * Marks an object so {@link stringifyOrdered} writes its keys in the order they were set. Returns the same
  * object.
  */
 export const struct = <T extends object>(fields: T): T => {
@@ -57,12 +57,12 @@ export const struct = <T extends object>(fields: T): T => {
 
 const RAW: unique symbol = Symbol.for("localbase/obs/rawJSON")
 
-/** JSON text that {@link marshalGo} writes as it is. It must be valid, compact JSON. */
+/** JSON text that {@link stringifyOrdered} writes as it is. It must be valid, compact JSON. */
 export interface RawJSON {
   readonly [RAW]: string
 }
 
-/** Wraps JSON text so {@link marshalGo} writes it as it is. */
+/** Wraps JSON text so {@link stringifyOrdered} writes it as it is. */
 export const rawJSON = (text: string): RawJSON => ({ [RAW]: text })
 
 const isPlainObject = (v: object): boolean => {
@@ -96,7 +96,7 @@ const encode = (v: unknown): string | undefined => {
  * For command output: a plain object's keys are sorted by bytes; an object marked with
  * {@link struct}, or a class instance, keeps the order they were set.
  */
-export const marshalGo = (v: unknown): string => escapeHtml(encode(v) ?? "null")
+export const stringifyOrdered = (v: unknown): string => escapeHtml(encode(v) ?? "null")
 
 // A parsed event often arrives with its keys already in wire order. Avoid
 // copying and sorting it again. Only JSON data (no bigint or toJSON) qualifies.

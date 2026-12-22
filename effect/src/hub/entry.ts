@@ -286,10 +286,8 @@ export const generateEntry = (
     const op = analyzeChatTemplate(info.gguf.chatTemplate)
     for (const id of ["tool-calling", "reasoning"]) if (op.get(id) === true) e.detected.push(id)
   }
-  let ctxLen: number | null = null
   if (info.gguf.contextLength > 0) {
     e.contextLength = info.gguf.contextLength
-    ctxLen = info.gguf.contextLength
   }
   let total = totalWeight
   if (vision && projector !== undefined) total += projector.size
@@ -325,7 +323,7 @@ export const generateEntry = (
     artifacts,
     inputModalities: inputs,
     outputModalities: ["text"],
-    contextWindowTokens: ctxLen
+    ...(e.contextLength === undefined ? {} : { contextWindowTokens: e.contextLength })
   })
   if (decision) {
     spec["llmRuntime"] = { capability: "decision-only" }

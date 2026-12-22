@@ -10,7 +10,7 @@
  */
 import { Data, Effect } from "effect"
 import { boundedText } from "../obs/event.ts"
-import { marshalGo } from "../obs/json.ts"
+import { stringifyOrdered } from "../obs/json.ts"
 import { errorText } from "../shared/errors.ts"
 import { printable } from "../termsafe/termsafe.ts"
 import { findError, shown, shownMessage } from "./printable.ts"
@@ -159,7 +159,7 @@ export class Ctx {
 
   /** One JSON value as a line on stdout, for streaming commands. */
   line(v: unknown): void {
-    this.stdout.write(marshalGo(v) + "\n")
+    this.stdout.write(stringifyOrdered(v) + "\n")
   }
 }
 
@@ -224,7 +224,7 @@ export class App<R = never> {
   }
 
   private writeEnvelope(v: unknown): void {
-    this.stdout.write(marshalGo(v) + "\n")
+    this.stdout.write(stringifyOrdered(v) + "\n")
   }
 
   private fail(f: Failure<R>): number {

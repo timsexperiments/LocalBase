@@ -11,7 +11,7 @@ import * as audit from "../audit/audit.ts"
 import type { Catalog } from "../catalog/catalog.ts"
 import { loadRoot } from "../catalog/feed.ts"
 import { inputf, type Writer } from "../cli/cli.ts"
-import { check, defaultConfig, InvalidError, keepFormerSelections, validateModels } from "../conf/conf.ts"
+import { check, defaultConfig, InvalidError, validateModels } from "../conf/conf.ts"
 import { GIB } from "../memory/estimate.ts"
 import { type HostProvider, LAB_HOST_ENV, type LabHostError, makeHostProvider } from "../memory/host.ts"
 import { resolveOtel } from "../obs/otelresolve.ts"
@@ -104,7 +104,6 @@ export const openEnv = Effect.fn("cmd.openEnv")(function* (globalRoot: string, s
       issues: [{ path: "root", message: `root is "${cfg.root}" but this database was opened for "${r.dir}"` }]
     })
   }
-  yield* keepFormerSelections(r.dir, cfg, catalog)
   const issues = validateModels(cfg, catalog, false)
   if (issues.length > 0) return yield* new InvalidError({ root: r.dir, issues })
   e.config = cfg

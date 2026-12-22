@@ -4,7 +4,7 @@
  * Configuration rules that need the catalog: defaults, model-selection
  * validation, and the public JSON shape of the config.
  */
-import { Data, Effect, Result } from "effect"
+import { Data, Result } from "effect"
 import { isAbsolute, join } from "node:path"
 import type { Catalog } from "../catalog/catalog.ts"
 import { isDecision, isEmbedding, type Spec, videoRefusal, windowsVideoPreview } from "../catalog/spec.ts"
@@ -315,6 +315,3 @@ export const publicConfig = (c: Config, eff?: OtelConfig): Record<string, unknow
     videoModelsDir: dir("video")
   }
 }
-
-/** Does nothing; remove it with its calls in cmd. */
-export const keepFormerSelections = (_rootDir: string, _c: Config, _cat: Catalog): Effect.Effect<void> => Effect.void
