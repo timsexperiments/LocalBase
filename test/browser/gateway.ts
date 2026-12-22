@@ -282,7 +282,7 @@ export const startGateway = async (options: GatewayOptions): Promise<Gateway> =>
   const args = ["--root", root, "serve", "--host", "127.0.0.1", "--port", String(port), "--ctx-size", "8192"]
   for (const kind of Object.keys(MODELS)) args.push(`--${kind}-port`, String(await takePort()))
   const logPath = join(dir, "serve.log")
-  const child = processes.start(process.execPath, [MAIN, ...args], { env, logPath })
+  const child = await processes.start(process.execPath, [MAIN, ...args], { env, logPath })
   const base = `http://127.0.0.1:${port}`
   await waitUntilServing(`${base}/health`, child, logPath)
   await chooseMissingBackends(base, key)

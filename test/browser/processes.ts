@@ -28,8 +28,8 @@ done
 `
 
 export interface Processes {
-  /** Starts a command in a process group of its own, writing its output to logPath. */
-  readonly start: (command: string, args: ReadonlyArray<string>, options: StartOptions) => ChildProcess
+  /** Starts a command in a process group of its own, writing its output to logPath. Returns once the watcher knows of it. */
+  readonly start: (command: string, args: ReadonlyArray<string>, options: StartOptions) => Promise<ChildProcess>
   /** Stops every process and returns once they are gone. */
   readonly stop: () => Promise<void>
 }
@@ -41,23 +41,28 @@ export interface StartOptions {
 
 /** binDir holds the executables only this run uses. */
 export const watchedProcesses = (binDir: string): Processes => {
-  const watcher = spawn("/bin/sh", ["-c", WATCHER, "watcher", binDir], {
+  // A node:child_process pipe says a write is done before it is sent, and a killed run would lose it.
+  const watcher = Bun.spawn(["/bin/sh", "-c", WATCHER, "watcher", binDir], {
     detached: true,
-    stdio: ["pipe", "ignore", "ignore"]
+    stdin: "pipe",
+    stdout: "ignore",
+    stderr: "ignore"
   })
-  const watcherExit = new Promise((done) => watcher.once("exit", done))
   return {
-    start: (command, args, { logPath, env }) => {
+    start: async (command, args, { logPath, env }) => {
       const log = openSync(logPath, "a", 0o600)
       const child = spawn(command, [...args], { detached: true, stdio: ["ignore", log, log], ...(env ? { env } : {}) })
       closeSync(log)
       child.on("error", () => {})
-      if (child.pid !== undefined) watcher.stdin.write(`${child.pid}\n`)
+      if (child.pid !== undefined) {
+        watcher.stdin.write(`${child.pid}\n`)
+        await watcher.stdin.flush()
+      }
       return child
     },
     stop: async () => {
-      watcher.stdin.end()
-      await watcherExit
+      await watcher.stdin.end()
+      await watcher.exited
     }
   }
 }

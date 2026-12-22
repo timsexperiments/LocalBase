@@ -113,7 +113,7 @@ export const startChrome = async (
   mkdirSync(profile, { recursive: true, mode: 0o700 })
   const logPath = join(dir, "chrome.log")
   const args = [...chromeFlags(port, profile), ...moreFlags, "about:blank"]
-  const child = processes.start(chrome.executable, args, { logPath })
+  const child = await processes.start(chrome.executable, args, { logPath })
   const devTools = `http://127.0.0.1:${port}`
   await waitUntilServing(`${devTools}/json/version`, child, logPath)
   return devTools

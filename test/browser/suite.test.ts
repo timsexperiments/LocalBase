@@ -98,7 +98,7 @@ describe("the run's processes", () => {
     symlinkSync("/bin/sleep", join(bin, "backend"))
     const processes = watchedProcesses(bin)
     const logPath = join(dir, "processes.log")
-    const gateway = processes.start("/bin/sleep", ["300"], { logPath })
+    const gateway = await processes.start("/bin/sleep", ["300"], { logPath })
     const backend = Bun.spawn([join(bin, "backend"), "300"], { detached: true })
     await processes.stop()
     await until(() => !isRunning(gateway.pid!) && !isRunning(backend.pid))
@@ -108,7 +108,7 @@ describe("the run's processes", () => {
     const pidFile = join(dir, "pid")
     const run = `
       import { watchedProcesses } from ${JSON.stringify(join(import.meta.dir, "processes.ts"))}
-      const child = watchedProcesses("/nonexistent").start("/bin/sleep", ["300"], { logPath: "/dev/null" })
+      const child = await watchedProcesses("/nonexistent").start("/bin/sleep", ["300"], { logPath: "/dev/null" })
       await Bun.write(${JSON.stringify(pidFile)}, String(child.pid))
       setInterval(() => {}, 1000)`
     const owner = Bun.spawn([process.execPath, "-e", run])
