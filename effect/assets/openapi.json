@@ -713,7 +713,6 @@
                           "install": {"type": "string", "enum": ["installed", "installable", "missing"]},
                           "installLabel": {"type": "string"},
                           "automatic": {"type": "boolean", "description": "Automatic selection may pick it."},
-                          "automaticTasks": {"type": ["array", "null"], "items": {"type": "string"}},
                           "notes": {"type": "string"}
                         },
                         "required": [
@@ -726,7 +725,6 @@
                           "install",
                           "installLabel",
                           "automatic",
-                          "automaticTasks",
                           "notes"
                         ]
                       }
@@ -3520,7 +3518,7 @@
     },
     "/v1/systemone": {
       "post": {
-        "operationId": "createDecision",
+        "operationId": "createSystemOneDecision",
         "summary": "Structured answers about a state",
         "tags": ["Inference"],
         "description": "A LocalBase route for decision models: classification, scoring and yes/no in one forward pass. Chat models answer 400 `unsupported_model_capability`.",
@@ -3709,6 +3707,8 @@
         "operationId": "createDecision",
         "summary": "Answer predicate, choice and score questions",
         "description": "Requires inference:decision. Supply a string or a single user message with text, JSON or inline images. Use string choice values. The Jev format remains available at /v1/systemone.",
+        "x-localbase-permission": "inference:decision",
+        "x-localbase-stability": "stable",
         "requestBody": {
           "required": true,
           "content": {
@@ -3741,7 +3741,17 @@
         },
         "responses": {
           "200": {"description": "Ordered answers and token usage"},
-          "400": {"description": "Unsupported question or input"}
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "405": {"$ref": "#/components/responses/MethodNotAllowed"},
+          "409": {"$ref": "#/components/responses/Conflict"},
+          "413": {"$ref": "#/components/responses/TooLarge"},
+          "422": {"$ref": "#/components/responses/ModelTooLarge"},
+          "429": {"$ref": "#/components/responses/RateLimited"},
+          "502": {"$ref": "#/components/responses/BadGateway"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
         }
       }
     },
@@ -3751,6 +3761,8 @@
         "operationId": "createResponse",
         "summary": "Generate a stateless text response or function call",
         "description": "Requires inference:chat. Supports text input, function calls and results, and streaming. Supply the complete history. Storage, hosted tools and previous_response_id are unsupported.",
+        "x-localbase-permission": "inference:chat",
+        "x-localbase-stability": "stable",
         "requestBody": {
           "required": true,
           "content": {
@@ -3800,9 +3812,17 @@
               "text/event-stream": {"schema": {"type": "string"}}
             }
           },
-          "400": {"description": "Invalid or unsupported input"},
-          "401": {"description": "Authentication required"},
-          "403": {"description": "Chat permission required"}
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "405": {"$ref": "#/components/responses/MethodNotAllowed"},
+          "409": {"$ref": "#/components/responses/Conflict"},
+          "413": {"$ref": "#/components/responses/TooLarge"},
+          "422": {"$ref": "#/components/responses/ModelTooLarge"},
+          "429": {"$ref": "#/components/responses/RateLimited"},
+          "502": {"$ref": "#/components/responses/BadGateway"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
         }
       }
     }
@@ -4356,7 +4376,6 @@
                     "properties": {
                       "kind": {"const": "speech"},
                       "outputFormats": {"type": "array", "items": {"type": "string"}},
-                      "residency": {"type": "string"},
                       "voice": {
                         "type": "object",
                         "properties": {
@@ -4387,7 +4406,7 @@
                         "required": ["selection", "requestValues", "defaultRequestValue"]
                       }
                     },
-                    "required": ["kind", "outputFormats", "residency", "voice"]
+                    "required": ["kind", "outputFormats", "voice"]
                   },
                   {
                     "type": "object",
@@ -5348,47 +5367,42 @@
                   "llm": {
                     "type": "object",
                     "properties": {
-                      "configured": {"type": "boolean"},
                       "inFlight": {"type": "integer"},
                       "queued": {"type": "integer"}
                     },
-                    "required": ["configured", "inFlight", "queued"]
+                    "required": ["inFlight", "queued"]
                   },
                   "stt": {
                     "type": "object",
                     "properties": {
-                      "configured": {"type": "boolean"},
                       "inFlight": {"type": "integer"},
                       "queued": {"type": "integer"}
                     },
-                    "required": ["configured", "inFlight", "queued"]
+                    "required": ["inFlight", "queued"]
                   },
                   "tts": {
                     "type": "object",
                     "properties": {
-                      "configured": {"type": "boolean"},
                       "inFlight": {"type": "integer"},
                       "queued": {"type": "integer"}
                     },
-                    "required": ["configured", "inFlight", "queued"]
+                    "required": ["inFlight", "queued"]
                   },
                   "image": {
                     "type": "object",
                     "properties": {
-                      "configured": {"type": "boolean"},
                       "inFlight": {"type": "integer"},
                       "queued": {"type": "integer"}
                     },
-                    "required": ["configured", "inFlight", "queued"]
+                    "required": ["inFlight", "queued"]
                   },
                   "video": {
                     "type": "object",
                     "properties": {
-                      "configured": {"type": "boolean"},
                       "inFlight": {"type": "integer"},
                       "queued": {"type": "integer"}
                     },
-                    "required": ["configured", "inFlight", "queued"]
+                    "required": ["inFlight", "queued"]
                   },
                   "runs": {"type": "object", "properties": {"active": {"type": "integer"}}, "required": ["active"]},
                   "busy": {
@@ -5870,8 +5884,6 @@
           "inference:transcription",
           "models:read",
           "models:manage",
-          "configuration:read",
-          "configuration:manage",
           "keys:read",
           "keys:manage",
           "access:read",

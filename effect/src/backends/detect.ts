@@ -16,7 +16,7 @@ import {
   type Model,
   type Variant
 } from "../models/model.ts"
-import { automatic, automaticFor, startable, supports, type Definition } from "./definition.ts"
+import { automatic, supports, type Definition } from "./definition.ts"
 import { has, installOf, INSTALLABLE, lookup, MISSING, type Host } from "./host.ts"
 
 /** Ratings, best first. */
@@ -87,7 +87,6 @@ export const CODE_ARCH_UNSUPPORTED = "architecture-unsupported"
 export const CODE_ARCH_WEAK_EVIDENCE = "architecture-evidence-insufficient"
 export const CODE_TASK_UNKNOWN = "task-unknown"
 export const CODE_TASK_UNSUPPORTED = "task-unsupported"
-export const CODE_NO_RUNNER = "no-runner"
 export const CODE_CAPABILITY_MISSING = "capability-not-declared"
 export const CODE_NO_PLATFORM_BUILD = "no-build-for-platform"
 export const CODE_NO_ACCELERATOR = "accelerator-not-present"
@@ -119,18 +118,6 @@ export const assess = (
   missing: ReadonlyArray<string> = J.NIL
 ): Finding => {
   const install = installOf(h, d.id)
-  if (!startable(d.adapter)) {
-    return {
-      backendId: d.id,
-      variantId: v.id,
-      rating: INCOMPATIBLE,
-      reasons: [reason(CODE_NO_RUNNER, `This version of LocalBase cannot start ${d.name} yet.`)],
-      warnings: [],
-      drops: J.NIL,
-      install,
-      missing
-    }
-  }
   const warnings: Array<Reason> = []
   const incompatible: Array<Reason> = []
   const unknown: Array<Reason> = []
@@ -263,11 +250,6 @@ export const assess = (
     warn(
       CODE_MANUAL_ONLY,
       "LocalBase picks this backend automatically only where it installs a pinned package, and it has none for this device; you can still choose it."
-    )
-  } else if (!automaticFor(d, m)) {
-    warn(
-      CODE_MANUAL_ONLY,
-      `LocalBase picks this backend automatically only for ${d.automaticTasks.join(", ")}, which it has qualified; you can still choose it.`
     )
   }
   if (missing.length > 0) warn(CODE_FILES_MISSING, `These files are not downloaded yet: ${missing.join(", ")}.`)

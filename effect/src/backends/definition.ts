@@ -10,7 +10,7 @@ import * as fs from "node:fs"
 import { basename, isAbsolute, join } from "node:path"
 import { pathError } from "../gguf/gguf.ts"
 import * as J from "../models/json.ts"
-import { TASKS, type Model } from "../models/model.ts"
+import { TASKS } from "../models/model.ts"
 import { trimWhitespace } from "../obs/otlpconfig.ts"
 import * as safefile from "../safefile/safefile.ts"
 import { quoted } from "../termsafe/termsafe.ts"
@@ -21,7 +21,6 @@ import llamaCpu from "../../assets/backends/builtin/llama.cpp-cpu.json" with { t
 import llamaCuda from "../../assets/backends/builtin/llama.cpp-cuda.json" with { type: "text" }
 import llamaMetal from "../../assets/backends/builtin/llama.cpp-metal.json" with { type: "text" }
 import llamaVulkan from "../../assets/backends/builtin/llama.cpp-vulkan.json" with { type: "text" }
-import onnxCpu from "../../assets/backends/builtin/onnx-cpu.json" with { type: "text" }
 import sdMetal from "../../assets/backends/builtin/stable-diffusion.cpp-metal.json" with { type: "text" }
 import sdVulkan from "../../assets/backends/builtin/stable-diffusion.cpp-vulkan.json" with { type: "text" }
 import ttsServer from "../../assets/backends/builtin/tts-server.json" with { type: "text" }
@@ -41,16 +40,9 @@ export const ADAPTERS: ReadonlyArray<string> = [
   "sd-server/v1",
   "whisper-server/v1",
   "tts-server/v1",
-  "kokoro-onnx/v1",
   "crispasr/v1",
   "process-openai/v1"
 ]
-
-/**
- * Whether this build has code to start an adapter. A definition may name one it has none for, kept
- * for its metadata; a backend on such an adapter is never offered as able to run anything.
- */
-export const startable = (adapter: string): boolean => adapter !== "kokoro-onnx/v1" && ADAPTERS.includes(adapter)
 
 // ---- records ------------------------------------------------------------------------------------
 
@@ -130,7 +122,6 @@ export interface DefinitionFields {
    * When set, automatic selection only for models whose tasks are all listed: a backend can be
    * qualified for one task and not another (CrispASR synthesis, not its recognition).
    */
-  readonly automaticTasks: ReadonlyArray<string>
   readonly notes: string
 }
 
@@ -193,7 +184,6 @@ export const definitionCodec: J.Codec<DefinitionFields> = J.struct<DefinitionFie
     runtime: J.field(J.ptr(runtimeCodec), true),
     launch: J.field(J.ptr(launchCodec), true),
     automatic: J.field(J.ptr(J.bool), true),
-    automaticTasks: J.field(strings, true),
     notes: J.field(J.string, true)
   }
 )
@@ -248,9 +238,6 @@ export const validate = (d: Definition): string | undefined => {
   if (d.formats.length === 0) return "formats must list at least one format"
   if (d.platforms.length === 0) return "platforms must list at least one platform"
   for (const t of d.tasks) if (!TASKS.includes(t)) return `unknown task ${quoted(t)}`
-  for (const t of d.automaticTasks) {
-    if (!d.tasks.includes(t)) return `automaticTasks lists ${quoted(t)}, which is not one of the backend's tasks`
-  }
   for (const p of d.platforms) {
     if (p.os === "" || p.arch === "" || p.accelerator === "") return "each platform needs os, arch and accelerator"
   }
@@ -280,13 +267,6 @@ export const validate = (d: Definition): string | undefined => {
  */
 export const automatic = (d: Definition): boolean => d.builtIn && (d.automatic === undefined || d.automatic)
 
-/** Whether routing may pick this backend for a model. */
-export const automaticFor = (d: Definition, m: Model): boolean => {
-  if (!automatic(d)) return false
-  if (d.automaticTasks.length === 0) return true
-  return m.tasks.every((t) => d.automaticTasks.includes(t))
-}
-
 /** Task or capability support. */
 export const supports = (d: Definition, taskOrCapability: string): boolean =>
   d.tasks.includes(taskOrCapability) || d.capabilities.includes(taskOrCapability)
@@ -312,7 +292,6 @@ const BUILTIN_FILES: ReadonlyArray<readonly [string, unknown]> = [
   ["llama.cpp-cuda.json", llamaCuda],
   ["llama.cpp-metal.json", llamaMetal],
   ["llama.cpp-vulkan.json", llamaVulkan],
-  ["onnx-cpu.json", onnxCpu],
   ["stable-diffusion.cpp-metal.json", sdMetal],
   ["stable-diffusion.cpp-vulkan.json", sdVulkan],
   ["tts-server.json", ttsServer],

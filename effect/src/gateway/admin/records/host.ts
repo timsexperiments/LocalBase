@@ -115,20 +115,20 @@ const hostMemory = (o: Options): Effect.Effect<Record<string, unknown>> =>
 
 const hostActivity = (o: Options): Record<string, unknown> => {
   let busy = false
-  const activity = (configured: boolean, inFlight: number, queued: number) => {
+  const activity = (inFlight: number, queued: number) => {
     busy = busy || inFlight > 0 || queued > 0
-    return { configured, inFlight, queued }
+    return { inFlight, queued }
   }
   const media = (name: "stt" | "tts" | "image" | "video") => {
     const svc = service(o, name)
-    if (svc === undefined) return activity(false, 0, 0)
+    if (svc === undefined) return activity(0, 0)
     const { inFlight, queued } = svc.activity()
     const jobs = name === "video" ? (o.videoJobs?.activeJobs ?? 0) : 0
-    return activity(true, Math.max(inFlight, jobs), queued)
+    return activity(Math.max(inFlight, jobs), queued)
   }
   const image = media("image")
   const a = o.runtimes.llm?.activity()
-  const llm = a === undefined ? activity(false, 0, 0) : activity(true, a.inFlight, a.queued)
+  const llm = a === undefined ? activity(0, 0) : activity(a.inFlight, a.queued)
   const stt = media("stt")
   const tts = media("tts")
   const video = media("video")

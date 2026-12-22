@@ -364,7 +364,7 @@ test("CrispASR without a pin", () => {
     ...hostOf("darwin", "arm64", ["metal", "cpu"], reg, { "crispasr-metal": B.MISSING, "crispasr-cpu": B.MISSING }),
     unpackaged: { "crispasr-metal": true, "crispasr-cpu": true }
   }
-  let rec = B.recommend(reg, tts, h)
+  const rec = B.recommend(reg, tts, h)
   expect(rec.backendId.startsWith("crispasr")).toBe(false)
   for (const o of rec.options) {
     if (o.backendId === "crispasr-metal") expect(o.warnings.map((w) => w.code)).toContain(B.CODE_NO_MANAGED_PACKAGE)
@@ -375,34 +375,6 @@ test("CrispASR without a pin", () => {
     "crispasr-cpu": B.INSTALLABLE
   })
   expect(B.recommend(reg, tts, h).backendId).toBe("crispasr-metal")
-  // Recognition is not qualified: a GGUF whisper model goes to whisper.cpp even with CrispASR
-  // installed and first in the routing order, and the CrispASR option says why it was passed over.
-  const stt = model({
-    id: "w",
-    tasks: ["transcription"],
-    capabilities: [],
-    variants: [
-      variant({
-        id: "v",
-        format: of("gguf", SOURCE_INSPECT),
-        architecture: of("whisper", SOURCE_INSPECT),
-        artifacts: [artifact({ filename: "w.gguf", role: ROLE_WEIGHTS, required: true })]
-      })
-    ]
-  })
-  h = hostOf("darwin", "arm64", ["metal", "cpu"], reg, {
-    "crispasr-metal": B.INSTALLED,
-    "crispasr-cpu": B.INSTALLED,
-    "whisper.cpp-metal": B.INSTALLED
-  })
-  rec = B.recommend(reg, stt, h)
-  expect(rec.backendId.startsWith("crispasr")).toBe(false)
-  for (const o of rec.options) {
-    if (o.backendId === "crispasr-metal") expect(o.warnings.map((w) => w.code)).toContain(B.CODE_MANUAL_ONLY)
-  }
-  expect(B.recommend(reg, tts, h).backendId).toBe("crispasr-metal")
-  const bad = { ...reg.get("crispasr-metal")!, automaticTasks: ["image"] }
-  expect(B.validate(bad)).toContain("automaticTasks")
   // The Vulkan build is manual-only, even when installed.
   h = {
     ...hostOf("linux", "x64", ["vulkan", "cpu"], reg, { "crispasr-vulkan": B.INSTALLED, "crispasr-cpu": B.MISSING }),
@@ -430,21 +402,18 @@ test("an unpinned managed backend is manual only", () => {
   expect(B.recommend(reg, tts, h).backendId).toBe("crispasr-cpu")
 })
 
-// "supported" must mean it will start. This build has no code to start the ONNX adapter, so a model
-// with that backend chosen would pass here and fail at the first request.
-test("an adapter with no runner is incompatible", () => {
+test("CrispASR does not offer Qwen TTS, which needs a consent step it can't pass", () => {
   const reg = B.loadSync("")
-  const d = reg.get("onnx-cpu")!
   const v = variant({
-    id: "default",
-    format: { value: "onnx", source: "catalog", conflict: "" },
-    architecture: { value: "kokoro", source: "catalog", conflict: "" }
+    id: "v",
+    format: of("gguf", SOURCE_INSPECT),
+    architecture: of("qwen3-tts", SOURCE_INSPECT)
   })
-  const m = model({ id: "kokoro", tasks: ["speech"], variants: [v] })
-  const p = d.platforms[0]!
-  const f = B.assess(m, v, d, hostOf(p.os, p.arch, ["cpu"], reg))
-  expect(f.rating).toBe(B.INCOMPATIBLE)
-  expect(f.reasons[0]?.code).toBe(B.CODE_NO_RUNNER)
+  const m = model({ id: "q", tasks: ["speech"], variants: [v] })
+  for (const id of ["crispasr-metal", "crispasr-cpu"]) {
+    const f = B.assess(m, v, reg.get(id)!, hostOf("darwin", "arm64", ["metal", "cpu"], reg))
+    expect(f.rating).toBe(B.INCOMPATIBLE)
+  }
 })
 
 // An empty directory in a definition's place goes too.

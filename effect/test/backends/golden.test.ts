@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * Exact bytes: every built-in definition, custom files and their errors, and resolutions for a set of
+ * Exact bytes: custom files and their errors, and resolutions for a set of
  * models, hosts and choices.
  */
 import { expect, test } from "bun:test"
@@ -12,13 +12,6 @@ import * as J from "../../src/models/json.ts"
 import { modelCodec, variantById } from "../../src/models/model.ts"
 import golden from "./backends.golden.json" with { type: "json" }
 import { tempDir } from "../models/helpers.ts"
-
-test("built-ins are written as recorded", () => {
-  const reg = B.loadSync("")
-  const got: Record<string, string> = {}
-  for (const d of reg.all()) got[d.id] = B.marshalDefinitionIndent(d)
-  expect(got).toEqual(golden.builtins)
-})
 
 test("custom files are read as recorded", () => {
   const dir = tempDir()

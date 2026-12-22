@@ -74,7 +74,6 @@ export const backendsAPI = (h: Handler): Effect.Effect<Response, never, Req> =>
     const backends = l.registry.all().map((d) => ({
       adapter: d.adapter,
       automatic: d.automatic === undefined || d.automatic,
-      automaticTasks: raw(J.marshal(d.automaticTasks, strings)),
       builtIn: d.builtIn,
       engine: d.engine,
       id: d.id,

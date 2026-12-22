@@ -239,10 +239,10 @@ describe("host", () => {
     const f = await fixture({ runtimes: { llm, video }, videoJobs: { activeJobs: 2 }, activeRuns: () => runs })
     const activity = async () => obj(obj((await f.send(HOST, "GET", "/_localbase/host")).json()["host"])["activity"])
     let a = await activity()
-    expect(a["llm"]).toEqual({ configured: true, inFlight: 0, queued: 0 })
-    expect(a["image"]).toEqual({ configured: false, inFlight: 0, queued: 0 })
+    expect(a["llm"]).toEqual({ inFlight: 0, queued: 0 })
+    expect(a["image"]).toEqual({ inFlight: 0, queued: 0 })
     // A video job counts while the backend is between requests.
-    expect(a["video"]).toEqual({ configured: true, inFlight: 2, queued: 1 })
+    expect(a["video"]).toEqual({ inFlight: 2, queued: 1 })
     expect(a["busy"]).toBe(true)
     expect(a["runs"]).toEqual({ active: 0 })
     expect(Object.keys(a)).toEqual(["busy", "image", "llm", "runs", "stt", "tts", "video"])

@@ -12,7 +12,6 @@ import { num, optionalString, records, str, strings } from "./json.ts"
 const PERMISSION_GROUPS: ReadonlyArray<{ readonly Label: string; readonly Prefix: string }> = [
   { Label: "Inference", Prefix: "inference:" },
   { Label: "Models", Prefix: "models:" },
-  { Label: "Configuration", Prefix: "configuration:" },
   { Label: "API keys", Prefix: "keys:" },
   { Label: "Browser access", Prefix: "access:" },
   { Label: "Sessions", Prefix: "sessions:" },

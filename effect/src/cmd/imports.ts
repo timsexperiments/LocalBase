@@ -482,7 +482,6 @@ const backendList = (): Cmd => ({
           install: installOf(h, d.id),
           installLabel: installLabel(h, d.id),
           automatic: d.automatic === undefined || d.automatic,
-          automaticTasks: raw(d.automaticTasks, strings),
           tasks: raw(d.tasks, strings),
           adapter: d.adapter
         }
