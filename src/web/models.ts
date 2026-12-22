@@ -49,7 +49,7 @@ export const installedBytes = (u: UI, s: Spec): number => libraryInstalledBytes(
 const importsOf = (u: UI) => u.d.library?.imported() ?? Effect.succeed<ReadonlyArray<Entry>>([])
 
 /** Whether any chat model has all its files. */
-export const hasChatModel = Effect.fn("web.hasChatModel")(function* (u: UI) {
+export const hasChatModel = Effect.fnUntraced(function* (u: UI) {
   const cat = u.d.catalog
   if (cat === undefined) return true
   if (cat.all().some((s) => task(s)[0] === "Chat" && installedBytes(u, s) > 0)) return true
