@@ -90,7 +90,7 @@ const newVideoGateway = async (host: HostProvider = new StepHost(50)) => {
             modelsDir,
             rootDir: dir,
             host: "127.0.0.1",
-            port: await freePort(),
+            port: freePort(),
             binaries: { "sd-server": ensureFakeBackend() },
             verify: () => Effect.void
           })

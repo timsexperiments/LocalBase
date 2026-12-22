@@ -76,7 +76,7 @@ test("a connection that breaks or is refused is a network failure", async () => 
     socket.write(`HTTP/1.1 200 OK\r\nContent-Length: ${BODY.length}\r\n\r\npart`)
     setTimeout(() => socket.destroy(), 20)
   })
-  for (const url of [breaks, `http://127.0.0.1:${await freePort()}`]) {
+  for (const url of [breaks, `http://127.0.0.1:${freePort()}`]) {
     const f = newInstall()
     f.spec = specOf(url, artifactOf("m.bin", BODY))
     expect(reason(await f.install())).toBe(REASON_NETWORK)

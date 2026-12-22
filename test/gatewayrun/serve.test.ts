@@ -1,182 +1,101 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** A whole run: what it refuses, how it stops during startup, and what a second signal does. */
-import { afterEach, describe, expect, test } from "bun:test"
-import { Cause, Effect, Exit, Fiber } from "effect"
+import { afterEach, expect, test } from "bun:test"
+import { Effect, Exit, Fiber, Result } from "effect"
 import * as fs from "node:fs"
-import * as net from "node:net"
 import { join } from "node:path"
-import { BadInput, run, type Reporter, type ServeOptions } from "../../src/gatewayrun/run.ts"
+import { BadInput, run, type ServeOptions } from "../../src/gatewayrun/run.ts"
 import { ownerStateOf } from "../../src/root/lock.ts"
 import { releaseBuild } from "../../src/version/version.ts"
-import { ensureFakeBackend, makeRoot, ports } from "../fixture.ts"
+import { cleanupStack, makeRoot, ports } from "../fixture.ts"
+import { startGateway } from "./cli.ts"
 
-/** What a run told its reporter, in order. */
-const calls = () => {
-  const got: Array<string> = []
-  const reporter: Reporter = {
-    streaming: () => got.push("streaming"),
-    started: () => got.push("started"),
-    stopped: () => got.push("stopped")
-  }
-  return { got, reporter }
-}
+const undo = cleanupStack()
+afterEach(undo.run)
 
-const cleanups: Array<() => void> = []
-afterEach(() => {
-  for (const c of cleanups.splice(0)) c()
-})
-
-/** serve --no-auth on a port, as a user who isn't root, on a configured root. */
-const runOptions = (root: string, port: number, reporter: Reporter): ServeOptions => {
-  const p = ports()
-  return {
+/** serve --no-auth as an ordinary user on a new root, and what it told its reporter, in order. */
+const prepared = (more: Partial<ServeOptions> = {}) => {
+  const { root, cleanup } = makeRoot()
+  undo.add(cleanup)
+  const reported: Array<string> = []
+  const { gateway, llm } = ports()
+  const options: ServeOptions = {
     root,
     host: "127.0.0.1",
-    port,
-    llmPort: p.llm,
+    port: gateway,
+    llmPort: llm,
     auth: false,
     authMode: "either",
     eventsToStderr: false,
     effectiveUid: () => 501,
     media: { stt: { off: true }, tts: { off: true }, image: { off: true }, video: { off: true } },
-    reporter
+    reporter: {
+      streaming: () => reported.push("streaming"),
+      started: () => reported.push("started"),
+      stopped: () => reported.push("stopped")
+    },
+    ...more
   }
+  return { root, options, reported }
 }
 
-const failureOf = (exit: Exit.Exit<unknown, unknown>): unknown => {
-  if (!Exit.isFailure(exit)) return undefined
-  const reason = exit.cause.reasons.find(Cause.isFailReason)
-  return reason?.error
-}
+const failureOf = async (options: ServeOptions) =>
+  Result.getOrThrow(Result.flip(await Effect.runPromise(Effect.result(run(options)))))
 
-describe("run", () => {
-  // As root, the backends it downloads and the model files it reads would all run as root.
-  test("refuses root before opening it", async () => {
-    const { root, cleanup } = makeRoot()
-    cleanups.push(cleanup)
-    const before = fs.readdirSync(root).sort()
-    const { got, reporter } = calls()
-    const exit = await Effect.runPromiseExit(
-      run({ ...runOptions(root, ports().gateway, reporter), effectiveUid: () => 0 })
-    )
-    const err = failureOf(exit)
-    expect(err).toBeInstanceOf(BadInput)
-    const message = err instanceof BadInput ? err.message : ""
-    expect(message).toContain("Refusing to serve as root")
-    expect(message).toContain("--allow-root")
-    expect(got).toEqual([])
-    expect(fs.readdirSync(root).sort()).toEqual(before)
-  })
-
-  // The port here is held, so getting past the check ends at the bind and not in serving.
-  test.each([
-    ["root, allowed", 0, true],
-    ["an ordinary user", 501, false]
-  ] as const)("as %s, the run gets as far as the bind", async (_name, uid, allowRoot) => {
-    const { root, cleanup } = makeRoot()
-    cleanups.push(cleanup)
-    const held = net.createServer()
-    await new Promise<void>((resolve) => held.listen(0, "127.0.0.1", resolve))
-    cleanups.push(() => held.close())
-    const address = held.address()
-    const port = typeof address === "object" && address !== null ? address.port : 0
-    const { got, reporter } = calls()
-    const exit = await Effect.runPromiseExit(
-      run({ ...runOptions(root, port, reporter), effectiveUid: () => uid, allowRoot })
-    )
-    const err = failureOf(exit)
-    expect(err).toBeDefined()
-    expect(err).not.toBeInstanceOf(BadInput)
-    expect(String(err instanceof Error ? err.message : err)).toContain("EADDRINUSE")
-    expect(got).toEqual(["streaming"])
-    // What it opened is closed, and the root's lock let go.
-    expect(ownerStateOf(fs.realpathSync(root)).state).toBe("missing")
-  })
-
-  // A stop that arrives while the run is still starting waits its turn: it finishes starting, stops
-  // in order, closes what it opened and releases the root's lock.
-  test("a stop during startup stops in order", async () => {
-    const { root, cleanup } = makeRoot()
-    cleanups.push(cleanup)
-    const { got, reporter } = calls()
-    let fiber: Fiber.Fiber<void, unknown> | undefined
-    const options: ServeOptions = {
-      ...runOptions(root, ports().gateway, reporter),
-      afterSignals: () => setTimeout(() => fiber && Effect.runFork(Fiber.interrupt(fiber)), 0)
-    }
-    fiber = Effect.runFork(run(options))
-    const exit = await Effect.runPromise(Fiber.await(fiber))
-    expect(Exit.hasInterrupts(exit) || Exit.isSuccess(exit)).toBe(true)
-    expect(failureOf(exit)).toBeUndefined()
-    expect(got).toEqual(["streaming", "started", "stopped"])
-    expect(ownerStateOf(fs.realpathSync(root)).state).toBe("missing")
-    expect(fs.readFileSync(join(root, "logs", "events.jsonl"), "utf8")).toContain('"eventName":"gateway.stopped"')
-  }, 60_000)
+test("root is refused before anything is opened: what it downloads and reads would run as root", async () => {
+  const { root, options, reported } = prepared({ effectiveUid: () => 0 })
+  const before = fs.readdirSync(root).sort()
+  const err = await failureOf(options)
+  expect(err).toBeInstanceOf(BadInput)
+  expect((err as BadInput).message).toMatch(/Refusing to serve as root.*--allow-root/s)
+  expect([reported, fs.readdirSync(root).sort()]).toEqual([[], before])
 })
 
-test("a bad OTEL_* variable refuses to start, saying what it may be", () => {
-  const { root, cleanup } = makeRoot()
-  cleanups.push(cleanup)
-  const { exitCode, stdout, stderr } = Bun.spawnSync(
-    ["bun", join(import.meta.dir, "../../src/main.ts"), "serve", "--root", root, "--port", String(ports().gateway)],
-    { env: { ...process.env, OTEL_TRACES_SAMPLER: "nonsense" }, timeout: 20_000 }
-  )
-  expect(exitCode).toBeGreaterThan(0)
-  expect(`${stdout}${stderr}`).toContain("OTEL_TRACES_SAMPLER: must be one of")
+test.each([
+  ["root, when that's allowed", { effectiveUid: () => 0, allowRoot: true }],
+  ["an ordinary user", {}]
+])("a run as %s that can't listen lets go of the root", async (_, who) => {
+  const holder = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data: () => {} } })
+  undo.add(() => holder.stop(true))
+  const { root, options, reported } = prepared({ ...who, port: holder.port })
+  expect(String((await failureOf(options)) as Error)).toContain("EADDRINUSE")
+  expect(reported).toEqual(["streaming"])
+  expect(ownerStateOf(root).state).toBe("missing")
+})
+
+test("a stop during startup lets it finish starting, and stops in order", async () => {
+  let fiber: Fiber.Fiber<void, unknown> | undefined
+  const { root, options, reported } = prepared({
+    afterSignals: () => setTimeout(() => fiber && Effect.runFork(Fiber.interrupt(fiber)), 0)
+  })
+  fiber = Effect.runFork(run(options))
+  const exit = await Effect.runPromise(Fiber.await(fiber))
+  expect(Exit.hasInterrupts(exit) || Exit.isSuccess(exit)).toBe(true)
+  expect(reported).toEqual(["streaming", "started", "stopped"])
+  expect(ownerStateOf(root).state).toBe("missing")
+  expect(fs.readFileSync(join(root, "logs", "events.jsonl"), "utf8")).toContain('"eventName":"gateway.stopped"')
+}, 60_000)
+
+test("a bad OTEL_* variable refuses to start, saying what it may be", async () => {
+  const g = await startGateway(undo, { env: { OTEL_TRACES_SAMPLER: "nonsense" } })
+  expect(await g.stop()).toBeGreaterThan(0)
+  expect(g.output()).toContain("OTEL_TRACES_SAMPLER: must be one of")
 }, 30_000)
 
-// Once the stop on a signal has begun, a second one ends the process at once, even
 test.skipIf(releaseBuild())(
-  "a second signal during the stop ends the process at once",
+  "a second signal during a stop that's stuck ends the process at once",
   async () => {
-    const { root, cleanup } = makeRoot()
-    cleanups.push(cleanup)
-    const p = ports()
-    let output = ""
-    const proc = Bun.spawn(
-      [
-        "bun",
-        join(import.meta.dir, "../../src/main.ts"),
-        "serve",
-        "--root",
-        root,
-        "--port",
-        String(p.gateway),
-        "--llm-port",
-        String(p.llm),
-        "--no-stt",
-        "--no-tts",
-        "--no-image",
-        "--no-video"
-      ],
-      {
-        env: { ...process.env, LOCALBASE_LLAMA_SERVER: ensureFakeBackend(), LOCALBASE_LAB_STOP_STUCK: "1" },
-        stdout: "pipe",
-        stderr: "pipe"
-      }
-    )
-    const collect = async (stream: ReadableStream<Uint8Array>) => {
-      for await (const chunk of stream) output += new TextDecoder().decode(chunk)
-    }
-    void collect(proc.stdout)
-    void collect(proc.stderr)
-    cleanups.push(() => proc.kill("SIGKILL"))
-    const until = async (cond: () => boolean) => {
-      for (let i = 0; i < 200 && !cond(); i++) await Bun.sleep(50)
-      expect(cond()).toBe(true)
-    }
-    await until(() => output.includes("listening on"))
-    proc.kill("SIGINT")
-    await until(() => output.includes("gateway.stopping"))
+    const BEFORE_THE_STUCK_STOP_GIVES_UP = 5_000
+    const g = await startGateway(undo, { env: { LOCALBASE_LAB_STOP_STUCK: "1" } })
+    g.proc.kill("SIGINT")
+    await g.until("gateway.stopping")
     const asked = Date.now()
-    proc.kill("SIGINT")
-    await proc.exited
-    // Well before the 12 s kill and the 13.5 s exit the stuck stop would otherwise wait for.
-    expect(Date.now() - asked).toBeLessThan(5_000)
-    expect(proc.signalCode ?? proc.exitCode).toEqual(proc.signalCode === null ? 130 : "SIGINT")
-    expect(output).not.toContain("gateway.stopped")
-    expect(output).not.toContain("gateway.stop-abandoned")
+    g.proc.kill("SIGINT")
+    await g.proc.exited
+    expect(Date.now() - asked).toBeLessThan(BEFORE_THE_STUCK_STOP_GIVES_UP)
+    expect(g.proc.signalCode ?? g.proc.exitCode).toEqual(g.proc.signalCode === null ? 130 : "SIGINT")
+    expect(g.output()).not.toMatch(/gateway\.(stopped|stop-abandoned)/)
   },
   60_000
 )

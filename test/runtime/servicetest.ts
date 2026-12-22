@@ -41,7 +41,7 @@ const newMediaService = async (
   }
   const defaults: Parameters<typeof serviceDeps>[0] = {
     ...{ modality, catalog: await catalog(), store, memory: mem, modelsDir, rootDir: dir },
-    ...{ config: () => cfg, host: "127.0.0.1", port: await freePort() },
+    ...{ config: () => cfg, host: "127.0.0.1", port: freePort() },
     gate: (id) => {
       const target = targetOf(id, modelsDir)
       return target === undefined ? Effect.fail(new ModelNotFoundError()) : Effect.succeed({ target })

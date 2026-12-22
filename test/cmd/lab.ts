@@ -168,9 +168,9 @@ export const start = async (dir: string, o: { edit?: boolean; runtimePortBase?: 
   const images = o.edit === true ? [IMAGE, EDIT] : [IMAGE]
   const keys = await writeRoot(rootDir, images)
   writeLabBackends(rootDir, bin)
-  const port = await freePort()
+  const port = freePort()
   const base = `http://127.0.0.1:${port}`
-  const flags = `--host 127.0.0.1 --port ${port} --runtime-port-base ${o.runtimePortBase ?? (await freePort(5))} --ctx-size 8192`
+  const flags = `--host 127.0.0.1 --port ${port} --runtime-port-base ${o.runtimePortBase ?? freePort(5)} --ctx-size 8192`
   const log = fs.openSync(logPath, "a", 0o600)
   const proc = Bun.spawn(
     [process.execPath, join(REPO, "src/main.ts"), "--root", rootDir, "serve", ...flags.split(" ")],

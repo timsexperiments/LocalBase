@@ -147,7 +147,7 @@ export const newGateway = async (o: Options = {}): Promise<Gateway> => {
     sttPort: 25497
   }
   await Effect.runPromise(store.saveConfig(cfg))
-  if (fake) cfg.llmPort = await freePort()
+  if (fake) cfg.llmPort = freePort()
   const memory = controller(o.host ?? new StepHost(50))
   const llm = await run(
     LLM.make(

@@ -78,7 +78,7 @@ export const fakeService = async (
         modelsDir: dir,
         rootDir: env.root.dir,
         host: "127.0.0.1",
-        port: await freePort(),
+        port: freePort(),
         binaries: { [binary]: ensureFakeBackend() },
         verify: () => Effect.void
       })

@@ -74,7 +74,7 @@ export const newTestLLM = async (
   const cfg = {
     ...emptyConfig(),
     llmHost: "127.0.0.1",
-    llmPort: await freePort(),
+    llmPort: freePort(),
     ctxSize: 8192,
     ctxMode: "auto",
     parallel: "1",
