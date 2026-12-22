@@ -11,6 +11,8 @@
  * - FAKE_DELAY_MS delays each chat completion.
  * - FAKE_IGNORE_TERM ignores SIGTERM and SIGINT.
  * - FAKE_CANCEL_LOG=<path> gets a "cancelled" line when a client leaves a slow or stalled answer.
+ * - FAKE_CHAT_LOG=<path> gets each chat's body and traceparent header as one JSON line.
+ * - FAKE_TOOL_CALLS makes every chat model one that calls tools.
  * - FAKE_VIDEO_LOG=<path> gets each submitted video job's body as one JSON line.
  * - FAKE_PLACEMENT_BUG=cuda0 reports the first expert tensor on CUDA0.
  * - FAKE_COMPUTE_MIB sets the reported CUDA0 compute buffer (100).
@@ -78,7 +80,7 @@ const props: Handler = () =>
     build_info: "fake",
     chat_template: "{% if tools %}{{ tools }}{% endif %}<think>",
     modalities: { vision: false },
-    chat_template_caps: { supports_tool_calls: name.includes("tools") }
+    chat_template_caps: { supports_tool_calls: name.includes("tools") || Boolean(process.env["FAKE_TOOL_CALLS"]) }
   })
 
 const routes: Record<string, Handler> = {

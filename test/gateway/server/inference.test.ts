@@ -173,6 +173,31 @@ describe("answers", () => {
     expect((await g.chat("fake:truncated", { stream: true })).body).toContain("upstream_error")
   })
 
+  test("the models are those that can be asked for", async () => {
+    const { json } = await g.send("GET", "/v1/models")
+    expect(json.object).toBe("list")
+    expect(json.data.find((m: { id: string }) => m.id === CHAT_MODEL)).toMatchObject({
+      object: "model",
+      created: expect.any(Number),
+      owned_by: "local-base",
+      architecture: { input_modalities: ["text"], output_modalities: ["text"] }
+    })
+    expect((await g.send("GET", "/v1/models/" + CHAT_MODEL.replace("-", "%2D"))).json.id).toBe(CHAT_MODEL)
+    const missing = await g.send("GET", "/v1/models/other")
+    expect([missing.status, missing.error.code]).toEqual([404, "model_not_found"])
+  })
+
+  test("a kind of model with no runtime is 501", async () => {
+    for (const [path, body] of [
+      ["/v1/audio/speech", { model: "m", input: "hi", voice: "default" }],
+      ["/v1/images/generations", { prompt: "a cat" }],
+      ["/v1/videos", {}]
+    ] as const) {
+      const { status, error } = await g.post(path, body)
+      expect([path, status, error.code]).toEqual([path, 501, "route_disabled"])
+    }
+  })
+
   test("embeddings and decisions", async () => {
     const embedded = await g.post(EMBEDDINGS, { model: EMBEDDING_MODEL, input: ["a", "b"] })
     expect([embedded.status, embedded.json.model]).toEqual([200, EMBEDDING_MODEL])

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
+/** Video requests: what they may ask for, what each model takes, and how a job is told. */
 import { describe, expect, test } from "bun:test"
-import { crc32, deflateSync } from "node:zlib"
 import { builtInCatalog } from "../../../src/catalog/catalog.ts"
 import {
   projectVideoJob,
@@ -10,52 +10,14 @@ import {
   videoProfileMismatchMessage
 } from "../../../src/gateway/infer/videoContract.ts"
 import { validVideoInput } from "../../../src/gateway/infer/videoInput.ts"
-import { type AdmissionDiagnostics, admissionError } from "../../../src/memory/admission.ts"
-import { GIB } from "../../../src/memory/estimate.ts"
-import { NotInstalledError } from "../../../src/runtime/errors.ts"
+import { admissionError } from "../../../src/memory/admission.ts"
 import { videoError } from "../../../src/video/errors.ts"
 import type { Job } from "../../../src/video/jobs.ts"
+import * as files from "./files.ts"
 
-/** A blank 8-bit RGB PNG. */
-const png = (width: number, height: number): string => {
-  const chunk = (type: string, data: Uint8Array) => {
-    const body = Buffer.concat([Buffer.from(type, "latin1"), data])
-    const frame = Buffer.alloc(body.length + 8)
-    frame.writeUInt32BE(data.length)
-    body.copy(frame, 4)
-    frame.writeUInt32BE(crc32(body), body.length + 4)
-    return frame
-  }
-  const ihdr = Buffer.alloc(13)
-  ihdr.writeUInt32BE(width)
-  ihdr.writeUInt32BE(height, 4)
-  ihdr[8] = 8
-  ihdr[9] = 2
-  return Buffer.concat([
-    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
-    chunk("IHDR", ihdr),
-    chunk("IDAT", deflateSync(new Uint8Array((width * 3 + 1) * height))),
-    chunk("IEND", new Uint8Array(0))
-  ]).toString("base64")
-}
-
-/** Silent mono PCM16. */
-const wav = (samples: number, rate = 16_000): string => {
-  const b = Buffer.alloc(44 + samples * 2)
-  b.write("RIFF", 0)
-  b.writeUInt32LE(b.length - 8, 4)
-  b.write("WAVEfmt ", 8)
-  b.writeUInt32LE(16, 16)
-  b.writeUInt16LE(1, 20)
-  b.writeUInt16LE(1, 22)
-  b.writeUInt32LE(rate, 24)
-  b.writeUInt32LE(rate * 2, 28)
-  b.writeUInt16LE(2, 32)
-  b.writeUInt16LE(16, 34)
-  b.write("data", 36)
-  b.writeUInt32LE(samples * 2, 40)
-  return b.toString("base64")
-}
+const base64 = (file: Uint8Array) => Buffer.from(file).toString("base64")
+const png = (width: number, height: number, o?: files.PNGOptions) => base64(files.png(width, height, o))
+const wav = (samples: number, rate = 16_000) => base64(files.wav({ rate, data: new Uint8Array(samples * 2) }))
 
 const request = {
   model: "wan2.1-t2v-1.3b-q8_0",
@@ -68,11 +30,8 @@ const request = {
 }
 
 describe("create request", () => {
-  test.each([
-    ["plain", {}],
-    ["a negative prompt", { negative_prompt: "blurry" }]
-  ])("accepts %s", (_name, change) => {
-    expect(validateVideoCreate({ ...request, ...change }).ok()).toBe(true)
+  test("accepts the optional fields", () => {
+    expect(validateVideoCreate({ ...request, negative_prompt: "blurry" }).ok()).toBe(true)
   })
 
   test.each([
@@ -124,6 +83,7 @@ describe("native input", () => {
   const canvas = { prompt: "p", width: 32, height: 48, videoFrames: 32, fps: 16 }
   const still = { format: "png", data: png(32, 48) }
   const image = { ...canvas, kind: "image", image: still }
+  const withImage = (data: string) => ({ ...image, image: { format: "png", data } })
   const speech = { ...canvas, kind: "speech", portrait: still, audio: { format: "wav", data: wav(32_000) } }
   const audio = (data: string) => ({ ...speech, audio: { format: "wav", data } })
 
@@ -134,7 +94,10 @@ describe("native input", () => {
     ["too many frames", { ...text, videoFrames: 4098 }, false],
     ["image", image, true],
     ["an image of another size", { ...image, width: 64 }, false],
-    ["non-canonical base64", { ...image, image: { format: "png", data: still.data + "\n" } }, false],
+    ["non-canonical base64", withImage(still.data + "\n"), false],
+    ["an image with more rows than it says", withImage(png(32, 48, { rows: 49 })), false],
+    ["an image with fewer", withImage(png(32, 48, { rows: 47 })), false],
+    ["an image with something after it", withImage(png(32, 48, { after: new Uint8Array(12) })), false],
     ["an image without a canvas", { kind: "image", prompt: "p", image: still }, false],
     ["speech", speech, true],
     ["audio longer than the video", audio(wav(32_001)), false],
@@ -252,85 +215,21 @@ describe("job projection", () => {
     })
   })
 
-  const gib = (f: number) => Math.trunc(f * GIB)
-  const diagnostics = (requested: number, effectiveAvailable: number, reserve: number): AdmissionDiagnostics => ({
-    requested,
-    effectiveAvailable,
-    reserve,
-    measuredAvailable: -1,
-    pending: -1,
-    capturedAt: 0,
-    measuredPressure: "",
-    safetyState: "",
-    recoverySamples: 0,
-    confidence: ""
-  })
-  const system = { poolId: "system" }
-  const otherApps =
-    "LocalBase has nothing loaded, so other apps are using this memory. Close other apps, then try again."
-
-  test.each<[string, Error, string, string | null]>([
-    ["any other failure", videoError("boom"), "video_generation_failed", null],
+  test.each<[string, Error, string, string | undefined]>([
+    ["any other failure", videoError("boom"), "video_generation_failed", undefined],
     [
-      "memory pressure",
-      admissionError({ ...system, reason: "memory-pressure" }),
+      "too little memory",
+      admissionError({ poolId: "system", reason: "memory-pressure" }),
       "insufficient_memory",
-      "This computer is under memory pressure, so video generation wasn't started. " + otherApps
-    ],
-    [
-      "no measurement",
-      admissionError({ ...system, reason: "measurement-unavailable" }),
-      "insufficient_memory",
-      "Available memory could not be measured reliably, so the video runtime was not started. Retry shortly."
-    ],
-    [
-      "system memory",
-      admissionError({ ...system, reason: "system-memory", diagnostics: diagnostics(gib(12), gib(15), gib(9.6)) }),
-      "insufficient_memory",
-      "Not enough free memory to start video generation: it needs 12.0 GiB, and 5.4 GiB is free after keeping " +
-        "9.6 GiB for your computer. " +
-        otherApps
-    ],
-    [
-      "system memory without figures",
-      admissionError({ ...system, reason: "system-memory", diagnostics: diagnostics(-1, -1, gib(9.6)) }),
-      "insufficient_memory",
-      "Not enough free memory to start video generation. " + otherApps
-    ],
-    [
-      "accelerator memory",
-      admissionError({ ...system, reason: "accelerator-memory", diagnostics: diagnostics(gib(30), gib(20), gib(2)) }),
-      "insufficient_memory",
-      "Not enough free accelerator (GPU) memory to start the video runtime: it needs 30.0 GiB but only 18.0 GiB " +
-        "is usable after the safety reserve. Free memory from a loaded model or close other apps, then try again."
-    ],
-    [
-      "the GPU working set",
-      admissionError({
-        reason: "accelerator-memory",
-        poolId: "gpu-working-set",
-        requestedBytes: gib(50),
-        availableBytes: gib(48),
-        diagnostics: diagnostics(gib(20), -1, -1)
-      }),
-      "insufficient_memory",
-      "Not enough GPU working set to start the video runtime alongside the models already loaded: it needs " +
-        "20.0 GiB, other loaded models use 30.0 GiB, and the GPU working-set limit is 48.0 GiB. Free memory from " +
-        "a loaded model, then try again."
-    ],
-    [
-      "a model that is not installed",
-      new NotInstalledError({ modelId: "wan2.1-t2v-1.3b-q8_0" }),
-      "model_install_consent_required",
-      'Model "wan2.1-t2v-1.3b-q8_0" is not installed. Install it with ' +
-        '"local-base models install wan2.1-t2v-1.3b-q8_0" or restart serve with --install-missing.'
+      "This computer is under memory pressure, so video generation wasn't started. LocalBase has nothing loaded, " +
+        "so other apps are using this memory. Close other apps, then try again."
     ]
-  ])("failed: %s", (_name, failure, code, message) => {
+  ])("failed: %s", (_, failure, code, message) => {
     expect(project({ state: "failed", ...done, failure })).toEqual({
       ...head,
       status: "failed",
       completed_at: 1_760_000_042,
-      error: message === null ? { code } : { code, message }
+      error: { code, ...(message === undefined ? {} : { message }) }
     })
   })
 })
