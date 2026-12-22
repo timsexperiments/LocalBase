@@ -222,7 +222,7 @@
 {{if eq .Tab "search"}}<script src="{{asset "js/search.js"}}" type="module"></script>{{end}}
 {{end}}
 
-{{/* Decisions (DESIGN §22.17): decisions.js draws the options, the answer and
+{{/* Decisions: decisions.js draws the options, the answer and
      the batch from what it keeps in this browser. */}}
 {{define "decisions"}}
 <div data-decisions class="lab-results mt-4 lg:flex lg:flex-1 lg:flex-col">
@@ -313,7 +313,7 @@
 </div>
 {{end}}
 
-{{/* Search (DESIGN §35): search.js reads the text into passages, sends them to be turned into
+{{/* Search: search.js reads the text into passages, sends them to be turned into
      vectors and ranks them, all in this page. Nothing is kept: not on the server, not in this
      browser. */}}
 {{define "search"}}

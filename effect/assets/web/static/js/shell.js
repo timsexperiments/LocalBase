@@ -1,4 +1,4 @@
-// The app shell (DESIGN §22): bottom sheets, keyboard-safe layout and the
+// The app shell (layout.html): bottom sheets, keyboard-safe layout and the
 // "Generating…" pill. Everything is delegated from document because boosted
 // navigation swaps <body>.
 import * as runs from "./runs.js";
@@ -259,7 +259,7 @@ announceChanges();
 
 // --- "Generating…" --------------------------------------------------------------
 // The pill links to work running elsewhere. Video and speech have separate job
-// lists (DESIGN §22.18–19). Poll those at 10s while busy, 60s otherwise.
+// lists. Poll those at 10s while busy, 60s otherwise.
 // Fall back to the target's Studio page for runs started in another browser.
 const RUN_PAGES = { "/v1/images/generations": "/app/studio/image", "/v1/images/edits": "/app/studio/image", "/v1/audio/transcriptions": "/app/studio/transcribe", "/v1/audio/translations": "/app/studio/transcribe" };
 // The landing shows these itself, in Recent.

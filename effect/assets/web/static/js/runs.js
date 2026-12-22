@@ -1,11 +1,11 @@
-// Detached runs (DESIGN §21): generation that keeps going on the gateway
+// Detached runs: generation that keeps going on the gateway
 // while the person switches tab, page or app. Chat and the Lab create a run,
 // then follow its events; on load, or when the tab is shown again, a page
 // re-attaches and replays from the last event it rendered. Stop is the only
-// cancel. The client side and its fallback are DESIGN §22.4.
+// cancel.
 //
-// Until the gateway serves /_localbase/runs, supported() resolves false and
-// callers keep today's direct requests.
+// When the gateway serves no /_localbase/runs, supported() resolves false and
+// callers make direct requests.
 
 const ROOT = "/_localbase/runs";
 // run id -> { href, label, last }. A chat's label is its title, so each person has their own.
@@ -236,7 +236,7 @@ export async function response({ create: start, id, after, signal, onRun, onEnd 
 }
 
 // After a gateway restart the event buffer is gone and the snapshot carries
-// the output as of the last checkpoint (DESIGN §21.3: it replaces what was
+// the output as of the last checkpoint (it replaces what was
 // rendered). As a stream that only appends, it adds what this stream has
 // not delivered yet; when the stream is already ahead of the checkpoint
 // (or differs from it) it adds nothing.
@@ -249,7 +249,7 @@ export function snapshotChunk(run, sent = { content: "", reasoning: "" }) {
   return { choices: [{ index: 0, delta: { ...(content ? { content } : {}), ...(reasoning ? { reasoning } : {}) } }] };
 }
 
-// A request that reached a model while someone unloaded it (DESIGN §23).
+// A request that reached a model while someone unloaded it.
 export const unloadingMessage = "The model’s memory was being freed, so this didn’t run. Try again: it loads again when needed.";
 
 export function endMessage(run) {

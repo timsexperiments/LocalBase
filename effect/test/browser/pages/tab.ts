@@ -1,0 +1,241 @@
+// SPDX-FileCopyrightText: TimsExperiments
+// SPDX-License-Identifier: AGPL-3.0-or-later
+/** A browser tab, driven by what the page shows rather than by timers. */
+import { mkdirSync } from "node:fs"
+import { join } from "node:path"
+import { type Client, connect, evaluate, type Json } from "../cdp.ts"
+
+export const slug = (text: string) =>
+  text
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "")
+    .slice(0, 90)
+
+const KEY_CODES = { Tab: 9, Enter: 13, Escape: 27 }
+export type Key = keyof typeof KEY_CODES
+
+/** Chrome's words for an evaluate that was in flight when the page navigated. */
+const NAVIGATED = /navigated or closed|Execution context was destroyed/
+
+/** What a page gets for a request that was intercepted; undefined sends it on to the gateway. */
+export type Answer =
+  { readonly status: number; readonly headers?: Record<string, string>; readonly body: Json } | undefined
+
+export interface Browser {
+  readonly version: string
+  /** A tab in a new browser context, with no cookies of any other tab's. */
+  readonly openTab: () => Promise<Tab>
+}
+
+export const openBrowser = async (devTools: string, base: string, out: string): Promise<Browser> => {
+  const version = (await (await fetch(`${devTools}/json/version`)).json()) as {
+    readonly Browser: string
+    readonly webSocketDebuggerUrl: string
+  }
+  const client = await connect(version.webSocketDebuggerUrl)
+  mkdirSync(join(out, "captures"), { recursive: true })
+  return {
+    version: version.Browser,
+    openTab: async () => {
+      const { browserContextId } = await client.send("Target.createBrowserContext")
+      const { targetId } = await client.send("Target.createTarget", { url: "about:blank", browserContextId })
+      const { sessionId } = await client.send("Target.attachToTarget", { targetId, flatten: true })
+      const tab = new Tab(client, sessionId, browserContextId, base, out)
+      for (const domain of ["Page", "Runtime", "Log", "Network"]) await tab.send(`${domain}.enable`)
+      // `:focus` only matches in a focused page, and another tab may hold the focus.
+      await tab.send("Emulation.setFocusEmulationEnabled", { enabled: true })
+      return tab
+    }
+  }
+}
+
+export class Tab {
+  /** Errors since the last `problems.length = 0`: exceptions, console errors, failed loads and 5xx answers. */
+  readonly problems: Array<string> = []
+  /** Off while a self-test provokes failures that nobody needs a picture of. */
+  capturing = true
+
+  constructor(
+    private readonly client: Client,
+    private readonly sessionId: string,
+    private readonly contextId: string,
+    readonly base: string,
+    private readonly out: string
+  ) {
+    client.onEvent(({ method, params, sessionId: from }) => {
+      if (from === sessionId) this.noteProblem(method, params)
+    })
+  }
+
+  private noteProblem(method: string, params: Json) {
+    const note = (problem: string) => void this.problems.push(problem.slice(0, 300))
+    if (method === "Runtime.exceptionThrown") {
+      const { exception, text } = params.exceptionDetails
+      note(`exception: ${exception?.description ?? text}`)
+    } else if (method === "Log.entryAdded") {
+      const { level, text } = params.entry
+      if (level === "error" && !/status of (4\d\d)/.test(text)) note(`console: ${text}`)
+    } else if (method === "Network.responseReceived") {
+      const { status, url } = params.response
+      if (status >= 500) note(`HTTP ${status}: ${url.replace(this.base, "")}`)
+    } else if (method === "Network.loadingFailed") {
+      if (!params.canceled && params.type !== "Ping") note(`load failed (${params.errorText}): ${params.type}`)
+    }
+  }
+
+  send(method: string, params: object = {}) {
+    return this.client.send(method, params, this.sessionId)
+  }
+
+  evaluate(expression: string) {
+    return evaluate(this.client.send, expression, this.sessionId)
+  }
+
+  /** Polls until expression is truthy and returns its value. Fails with the address, console and a capture. */
+  async until(what: string, expression: string, timeoutMs = 15_000): Promise<Json> {
+    let last: Json
+    for (const deadline = Date.now() + timeoutMs; Date.now() < deadline; await Bun.sleep(40)) {
+      try {
+        last = await this.evaluate(expression)
+        if (last) return last
+      } catch (error) {
+        last = String(error)
+      }
+    }
+    const capture = await this.capture(`stuck-${what}`)
+    const url: string = await this.evaluate("location.href").catch(() => "?")
+    throw new Error(
+      `waited ${timeoutMs} ms for: ${what}\n  at ${url.replace(this.base, "")}; last value ${JSON.stringify(last)?.slice(0, 200)}\n  capture ${capture}\n  console: ${this.problems.slice(-3).join(" | ") || "clean"}`
+    )
+  }
+
+  async open(path: string) {
+    await this.send("Page.navigate", { url: path.startsWith("http") ? path : this.base + path })
+    await this.settle()
+  }
+
+  /** Waits for the page to load, its fonts, htmx and two drawn frames, over any navigation of its own. */
+  async settle() {
+    for (const deadline = Date.now() + 15_000; ;) {
+      try {
+        await this.until("the page to load", `document.readyState === "complete" && location.href !== "about:blank"`)
+        await this.evaluate(`document.fonts.ready.then(() => true)`)
+        await this.until("htmx to go quiet", `!document.querySelector(".htmx-request")`)
+        await this.evaluate(`new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))`)
+        return
+      } catch (error) {
+        if (!NAVIGATED.test(String(error)) || Date.now() > deadline) throw error
+      }
+    }
+  }
+
+  async setScreen(
+    width: number,
+    options: { readonly theme?: string; readonly reducedMotion?: boolean; readonly touch?: boolean } = {}
+  ) {
+    const { theme = "light", reducedMotion = false, touch = width < 1024 } = options
+    const height = width < 768 ? 800 : 900
+    const deviceScaleFactor = touch ? 2 : 1
+    await this.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor, mobile: touch })
+    await this.send("Emulation.setTouchEmulationEnabled", { enabled: touch })
+    await this.send("Emulation.setEmulatedMedia", {
+      features: [
+        { name: "prefers-color-scheme", value: theme },
+        { name: "prefers-reduced-motion", value: reducedMotion ? "reduce" : "no-preference" }
+      ]
+    })
+  }
+
+  /** Saves a picture of the page and returns its path within the results. */
+  async capture(name: string) {
+    if (!this.capturing) return "(not captured)"
+    const file = `captures/${slug(name)}.png`
+    try {
+      const { data } = await this.send("Page.captureScreenshot", { format: "png" })
+      await Bun.write(join(this.out, file), Buffer.from(data, "base64"))
+      return file
+    } catch (error) {
+      return `(no capture: ${error})`
+    }
+  }
+
+  async press(key: Key) {
+    const event = { key, code: key, windowsVirtualKeyCode: KEY_CODES[key] }
+    // Enter only activates a control as a keyDown that carries text.
+    const down = key === "Enter" ? { type: "keyDown", text: "\r", unmodifiedText: "\r" } : { type: "rawKeyDown" }
+    await this.send("Input.dispatchKeyEvent", { ...event, ...down })
+    await this.send("Input.dispatchKeyEvent", { ...event, type: "keyUp" })
+  }
+
+  async chooseFile(selector: string, path: string) {
+    const { root } = await this.send("DOM.getDocument")
+    const { nodeId } = await this.send("DOM.querySelector", { nodeId: root.nodeId, selector })
+    await this.send("DOM.setFileInputFiles", { nodeId, files: [path] })
+  }
+
+  /** Gives pages a function of that name, and calls report with what they pass to it. */
+  async onReport(name: string, report: (text: string) => void) {
+    this.client.onEvent(({ method, params, sessionId }) => {
+      if (method === "Runtime.bindingCalled" && sessionId === this.sessionId && params.name === name)
+        report(params.payload)
+    })
+    await this.send("Runtime.addBinding", { name })
+  }
+
+  /**
+   * Asks answer about each request that matches urlPattern, until the returned function is called.
+   * The page waits for as long as answer does.
+   */
+  async intercept(urlPattern: string, answer: (body: string) => Promise<Answer> | Answer) {
+    const stopListening = this.client.onEvent(async ({ method, params, sessionId }) => {
+      if (method !== "Fetch.requestPaused" || sessionId !== this.sessionId) return
+      const { requestId, request } = params
+      // Chrome splits a long body into entries and leaves postData out.
+      const entries = ((request.postDataEntries ?? []) as ReadonlyArray<{ readonly bytes?: string }>).map(({ bytes }) =>
+        Buffer.from(bytes ?? "", "base64")
+      )
+      const given = await answer(request.postData ?? Buffer.concat(entries).toString())
+      const reply =
+        given === undefined
+          ? this.send("Fetch.continueRequest", { requestId })
+          : this.send("Fetch.fulfillRequest", {
+              requestId,
+              responseCode: given.status,
+              responseHeaders: Object.entries({ "content-type": "application/json", ...given.headers }).map(
+                ([name, value]) => ({ name, value })
+              ),
+              body: Buffer.from(JSON.stringify(given.body)).toString("base64")
+            })
+      await reply.catch(() => {}) // the page may have cancelled it
+    })
+    await this.send("Fetch.enable", { patterns: [{ urlPattern }] })
+    return async () => {
+      stopListening()
+      await this.send("Fetch.disable")
+    }
+  }
+
+  async setOffline(offline: boolean) {
+    const unlimited = { latency: 0, downloadThroughput: -1, uploadThroughput: -1 }
+    await this.send("Network.emulateNetworkConditions", { offline, ...unlimited })
+  }
+
+  /** The name a screen reader gives the first element that matches. */
+  async accessibleName(selector: string): Promise<string> {
+    const { root } = await this.send("DOM.getDocument")
+    const { nodeId } = await this.send("DOM.querySelector", { nodeId: root.nodeId, selector })
+    const { nodes } = await this.send("Accessibility.getPartialAXTree", { nodeId, fetchRelatives: false })
+    return nodes[0]?.name?.value ?? ""
+  }
+
+  async hasSessionCookie() {
+    const { cookies } = await this.send("Network.getCookies", { urls: [this.base] })
+    return cookies.some((cookie: Json) => cookie.httpOnly)
+  }
+
+  /** Closes the tab with its cookies and storage. */
+  async close() {
+    await this.client.send("Target.disposeBrowserContext", { browserContextId: this.contextId })
+  }
+}

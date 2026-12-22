@@ -281,8 +281,8 @@
   }
 }
 
-/* App shell (DESIGN §22): phones get a bottom tab bar and a "More" sheet,
-   tablets and desktops (≥768px) a sidebar. Page titles replace the old header row. */
+/* App shell: phones get a bottom tab bar and a "More" sheet,
+   tablets and desktops (≥768px) a sidebar. */
 @layer components {
   .page-title {
     font-family: var(--lb-font-display);
@@ -685,7 +685,7 @@
   }
 }
 
-/* Lab (DESIGN §22.10): results first, the prompt docked at the bottom. */
+/* Studio tools: results first, the prompt docked at the bottom. */
 @layer components {
   .lab-items {
     @apply mt-3 grid grid-cols-1 gap-3 min-[1100px]:grid-cols-2;
@@ -802,7 +802,7 @@
   }
 }
 
-/* The memory gauge (DESIGN §22.22): this computer's memory, the one thing a hosted
+/* The memory gauge: this computer's memory, the one thing a hosted
    app cannot show. Geometry is in the SVG; a theme sets its look. */
 @layer components {
   .gauge {
@@ -1122,7 +1122,7 @@
   }
 }
 
-/* A press answers at once (DESIGN §22.21). The dimming stays with reduced motion. */
+/* A press answers at once. The dimming stays with reduced motion. */
 @layer components {
   .btn:active:not(:disabled),
   .chip:active,
@@ -1147,7 +1147,7 @@
   }
 }
 
-/* The Transcribe studio (DESIGN §22.20). */
+/* The Transcribe studio. */
 @layer components {
   .transcribe-start {
     @apply grid grid-cols-2 gap-2 px-1 pt-1;
@@ -1196,7 +1196,7 @@
   }
 }
 
-/* The Speech studio (DESIGN §22.19). */
+/* The Speech studio. */
 @layer components {
   .speech-count {
     @apply ml-auto flex shrink-0 items-center px-2 text-sm whitespace-nowrap text-muted;
@@ -1220,14 +1220,14 @@
   }
 }
 
-/* The Video studio (DESIGN §22.18): the job's place keeps the video's shape. */
+/* The Video studio: the job's place keeps the video's shape. */
 @layer components {
   .lab-item-video,
   .lab-item-speech,
   .lab-item-transcribe {
     @apply grid content-start gap-2 self-start;
   }
-  /* Written out: Tailwind's tabular-nums does nothing on the floor browser (§27.4). */
+  /* Written out: Tailwind's tabular-nums does nothing in Chrome 114, the oldest supported. */
   .record-time,
   .transcript-time {
     font-variant-numeric: tabular-nums;
@@ -1314,7 +1314,7 @@
   }
 }
 
-/* Decisions (DESIGN §22.17). */
+/* Decisions. */
 @layer components {
   /* The same three places in every state: the type never moves. */
   .decide-types {
@@ -1403,7 +1403,7 @@
     @apply min-w-0 wrap-anywhere;
   }
   /* Written out: Tailwind's tabular-nums is built from empty var() fallbacks, which older browsers
-     (Chrome 114 here) read as normal, so the figures silently stop lining up. */
+     (Chrome 114) read as normal, so the figures silently stop lining up. */
   .decide-bar-odds {
     @apply text-right;
     font-variant-numeric: tabular-nums;
@@ -1489,7 +1489,7 @@
   }
 }
 
-/* Settings (DESIGN §22.12): one setting per row in grouped lists. */
+/* Settings: one setting per row in grouped lists. */
 @layer components {
   /* A disclosure that is one row of a settings group, not a card of its own. */
   .setting-more > summary {
@@ -1515,7 +1515,7 @@
   }
 }
 
-/* Shared across pages (DESIGN §22.14): a titled group of fields, the
+/* Shared across pages: a titled group of fields, the
    outcome of an action, and destructive actions behind a confirmation. */
 @layer components {
   .group-card {
@@ -1540,7 +1540,7 @@
   }
 }
 
-/* Studio (DESIGN §22.15): the landing and what its tools share. */
+/* Studio: the landing and what its tools share. */
 @layer components {
   .studio-head {
     @apply -ml-2 flex items-center gap-1;
@@ -1694,7 +1694,7 @@
   }
 }
 
-/* Image studio (DESIGN §22.16): a gallery, then a full-screen viewer. */
+/* Image studio: a gallery, then a full-screen viewer. */
 @layer components {
   .image-run {
     @apply min-w-0;

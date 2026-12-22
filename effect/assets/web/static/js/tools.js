@@ -177,7 +177,7 @@ export function imageParameters(s, model) {
 }
 
 // The gateway's default seed is fixed, so without this a chat would repeat the
-// same image for the same prompt (DESIGN §24).
+// same image for the same prompt.
 export function randomImageSeed() {
   return Math.floor(Math.random() * 2147483648);
 }

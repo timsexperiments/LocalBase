@@ -1,5 +1,4 @@
-// Chat page (DESIGN §15 step 1, .design/research/chat/BRIEF.md). Replies
-// stream from /app/api/v1/chat/completions as the signed-in person.
+// Chat page. Replies stream from /app/api/v1/chat/completions as the signed-in person.
 // Conversations live in this browser only: in memory, and in localStorage
 // when "Save text history on this device" is on (the key and
 // shape are in chat-core.js). Pure logic is in chat-core.js and
@@ -40,7 +39,7 @@ const canChat = !input.disabled;
 
 const uuid = () => crypto.randomUUID();
 // The effective default chat model ({modelId, reason}); each new
-// conversation asks the server again (a decision point, DESIGN §18).
+// conversation asks the server again.
 let defaultChoice = JSON.parse($("#chat-default")?.textContent || "null");
 const defaultModelId = () => {
   const d = defaultChoice?.modelId;
@@ -67,7 +66,7 @@ let persistent = false;
 let historyError = "";
 // Without saved history this tab keeps its conversations in sessionStorage
 // (text only, gone when the tab closes), so leaving Chat and coming back,
-// or a phone reloading a backgrounded tab, loses nothing (DESIGN §22.4).
+// or a phone reloading a backgrounded tab, loses nothing.
 const session = (() => {
   try {
     sessionStorage.getItem("");
@@ -1304,7 +1303,7 @@ stopButton.addEventListener("click", () => {
 });
 
 // Enter sends where there is a keyboard; on touch screens it adds a line
-// and the button sends (an assumption for the phone review to confirm).
+// and the button sends.
 const preciseKeyboard = matchMedia("(pointer: fine)");
 input.addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing && preciseKeyboard.matches) {

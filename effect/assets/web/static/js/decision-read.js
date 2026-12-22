@@ -1,9 +1,8 @@
-// Decisions (DESIGN §22.17): the pure part. Reads an answer in words, builds
+// Decisions: the pure part. Reads an answer in words, builds
 // the request and its code, and writes the batch export. No page access.
 
-// The words come from how far the top answer is ahead. These cuts were measured
-// on one model and are provisional (docs/decision-calibration-2026-11-01.json):
-// another model gets its own row here once it has been measured.
+// The words come from how far the top answer is ahead. The cuts are measured on
+// Clef Flash, and stand in for a model with no row of its own.
 const CLEF_FLASH = { strong: 0.7, close: 0.25, unsure: 0.5 };
 export const BANDS = { "clef-flash-q4_k_m": CLEF_FLASH, default: CLEF_FLASH };
 

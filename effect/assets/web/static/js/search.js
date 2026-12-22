@@ -1,8 +1,8 @@
-// Search (DESIGN §35): give it some text, ask a question, and see the passages closest in meaning.
+// Search: give it some text, ask a question, and see the passages closest in meaning.
 // The text is split into passages here, sent to this LocalBase's /v1/embeddings to be turned into
 // vectors, and ranked here (search-core.js). The text and the vectors live in this module's memory
 // and nowhere else: not in localStorage, sessionStorage or IndexedDB, and the server keeps none of
-// it (§35.5). Leaving the page, by a link or by closing it, forgets them.
+// it. Leaving the page, by a link or by closing it, forgets them.
 import { LIMITS, capPassages, closest, marks, readFrom, splitText } from "./search-core.js";
 
 const NOT_TEXT = "Choose a UTF-8 text or code file. PDF, Office documents, and archives are not supported.";
@@ -47,7 +47,7 @@ function say(text) {
 class SessionEnded extends Error {}
 
 // embed turns inputs into vectors with one model, one request. What isn't vectors is thrown as
-// { status, code, retryAfter }, for readFrom to wait on, split or give up on (§35.3).
+// { status, code, retryAfter }, for readFrom to wait on, split or give up on.
 async function embed(modelID, inputs, signal) {
   let response;
   try {
@@ -85,7 +85,7 @@ async function embed(modelID, inputs, signal) {
   return data.map((d) => Float32Array.from(d.embedding));
 }
 
-// failure is what the page says about an error, and what it offers (§35.3).
+// failure is what the page says about an error, and what it offers.
 function failure(e, retry) {
   if (e instanceof SessionEnded) return { text: e.message, reload: true };
   if (e.busy) return { text: "Still busy. Try again in a minute.", retry };
@@ -280,7 +280,7 @@ function drawResults() {
   $("[data-more]").hidden = results.shown >= results.hits.length;
 }
 
-// One result: where it came from, how close it is next to the others of this search (§35.5: no number),
+// One result: where it came from, how close it is next to the others of this search (never a number),
 // its text, and Copy.
 function hitItem(hit) {
   const passage = doc.passages[hit.passage];
@@ -356,7 +356,7 @@ function onChange(event) {
     takeFile(t.files?.[0]);
     t.value = ""; // the same file chosen again is read again
   } else if (t.name === "model" && read && read.model !== model()) {
-    // Vectors from two models can't be compared (§35.1): the text is read again with the new one.
+    // Vectors from two models can't be compared: the text is read again with the new one.
     stop();
     read = null;
     results = null;

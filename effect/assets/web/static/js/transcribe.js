@@ -1,6 +1,6 @@
 import "./icon-names.js";
 
-// The Transcribe studio (DESIGN §22.20): recording with a level, and a transcript
+// The Transcribe studio: recording with a level, and a transcript
 // whose times move the player. Converting and sending is audio.js. The level is
 // reassurance that it can hear you, not a measurement.
 

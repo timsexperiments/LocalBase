@@ -1,15 +1,10 @@
 import XCTest
 
-// Checks LocalBase's web UI in real iOS Safari on the Simulator, against a
-// gateway on the Mac (LB_BASE_URL, default http://127.0.0.1:24795): no
-// zoom when the composer gets focus, the composer above the software
-// keyboard, Return adding a line on touch while Send submits, and Apple's
-// accessibility audit (the engine behind Accessibility Inspector) on chat,
-// the model picker, the history drawer, Admin and the Lab. Screenshots and
-// the audit report are attachments; test/platform/ios-check.sh exports them.
+// Drives the web UI in iOS Safari, against the gateway at LB_BASE_URL. Screenshots and the audit
+// reports are attachments, which test/platform/ios-check.sh exports.
 final class LBSafariUITests: XCTestCase {
     let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
-    var base: String { ProcessInfo.processInfo.environment["LB_BASE_URL"] ?? "http://127.0.0.1:24795" }
+    let base = ProcessInfo.processInfo.environment["LB_BASE_URL"]!
 
     override func setUp() {
         continueAfterFailure = true
@@ -41,6 +36,7 @@ final class LBSafariUITests: XCTestCase {
     func test1ComposerFocusKeyboardAndReturn() throws {
         open("/app/chat")
         let field = composer
+        let reply = safari.webViews.staticTexts.containing(NSPredicate(format: "label CONTAINS 'hello from'")).firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 15), "composer not found")
         shot("01-chat")
         let before = field.frame
@@ -64,12 +60,11 @@ final class LBSafariUITests: XCTestCase {
         let value = field.value as? String ?? ""
         note("textarea-value", value)
         XCTAssertTrue(value.contains("first line\nsecond line"), "Return did not add a line: \(value.debugDescription)")
-        XCTAssertFalse(safari.webViews.staticTexts["hello from Qwen_Qwen3.5-9B-Q4_K_M.gguf"].exists, "Return sent the message")
+        XCTAssertFalse(reply.exists, "Return sent the message")
         shot("03-two-lines")
 
         // Send submits.
         safari.webViews.buttons["Send"].tap()
-        let reply = safari.webViews.staticTexts.containing(NSPredicate(format: "label CONTAINS 'hello from'")).firstMatch
         XCTAssertTrue(reply.waitForExistence(timeout: 30), "Send did not submit (no reply)")
         shot("04-sent")
     }
@@ -117,7 +112,7 @@ final class LBSafariUITests: XCTestCase {
         open("/app/studio")
         audit("studio")
         open("/app/studio/image")
-        audit("lab")
+        audit("image")
         open("/app/studio/video")
         audit("video")
         open("/app/studio/speech")
@@ -126,30 +121,5 @@ final class LBSafariUITests: XCTestCase {
         audit("transcribe")
         open("/app/studio/decisions")
         audit("decisions")
-    }
-}
-
-final class LBTreeDump: XCTestCase {
-    let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
-    func testDumpTrees() throws {
-        let base = ProcessInfo.processInfo.environment["LB_BASE_URL"] ?? "http://127.0.0.1:24795"
-        for path in (ProcessInfo.processInfo.environment["LB_DUMP_PATHS"] ?? "/app/chat,/app/admin").split(separator: ",") {
-            XCUIDevice.shared.system.open(URL(string: base + path)!)
-            _ = safari.webViews.firstMatch.waitForExistence(timeout: 20)
-            sleep(3)
-            let a = XCTAttachment(string: safari.webViews.firstMatch.debugDescription)
-            a.name = "tree-" + path.replacingOccurrences(of: "/", with: "_")
-            a.lifetime = .keepAlways
-            add(a)
-            var lines: [String] = []
-            try? safari.performAccessibilityAudit { issue in
-                lines.append("\(issue.compactDescription) | \(issue.element?.elementType.rawValue ?? 0) '\(issue.element?.label ?? "")' \(issue.element?.frame ?? .zero)")
-                return true
-            }
-            let b = XCTAttachment(string: lines.joined(separator: "\n"))
-            b.name = "audit-" + path.replacingOccurrences(of: "/", with: "_")
-            b.lifetime = .keepAlways
-            add(b)
-        }
     }
 }
