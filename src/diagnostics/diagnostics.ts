@@ -310,7 +310,7 @@ const serviceSection = (dir: string, svc: ServiceManager | undefined) =>
     return service
   })
 
-const observabilitySection = Effect.fn("diagnostics.observabilitySection")(function* (cfg: Config | undefined) {
+const observabilitySection = Effect.fnUntraced(function* (cfg: Config | undefined) {
   if (cfg === undefined) return unavailable("otel_unavailable")
   return yield* resolveOtelWithEnvironment(cfg.otelEndpoint, cfg.otelHeaders, cfg.otelSampleRatio).pipe(
     Effect.match({

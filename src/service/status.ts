@@ -83,7 +83,7 @@ const ask = (url: string, headers: Record<string, string> = {}) =>
  * and something else can listen on the port. Anything that sends the instance token or writes
  * through the gateway asks this first.
  */
-export const verifiedOwnerState = Effect.fn("service.verifiedOwnerState")(function* (r: Root) {
+export const verifiedOwnerState = Effect.fnUntraced(function* (r: Root) {
   const st = ownerState(r)
   if (st.state !== "active" || st.owner === undefined) return st satisfies VerifiedOwner
   const o = st.owner

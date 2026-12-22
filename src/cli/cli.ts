@@ -292,9 +292,7 @@ export class App<R = never> {
       const ctx = new Ctx(g, self.stdout, self.stderr, path)
       const unparsed = parseOptions(ctx, command, rest)
       if (unparsed !== undefined) return invalid(unparsed)
-      const result = yield* Effect.result(
-        Effect.andThen(self.prepare, command.run(ctx)).pipe(Effect.withSpan(`cli.${path.join(".")}`))
-      )
+      const result = yield* Effect.result(Effect.andThen(self.prepare, command.run(ctx)))
       if (result._tag === "Failure") {
         let err: unknown = result.failure
         const input = findError(err, (x): x is InputError => x instanceof InputError)

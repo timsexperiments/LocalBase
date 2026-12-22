@@ -131,7 +131,7 @@ export const commitStaged = (s: Staged) =>
       // it holds the old files, or removing an empty one failed
       return { beforeDir: before } as Done
     }
-  }).pipe(Effect.scoped, Effect.withSpan("backup.commit"))
+  }).pipe(Effect.scoped)
 
 /**
  * Ends a restore that hasn't moved anything. A refusal says why, in its own words, and anything else is a
@@ -351,4 +351,4 @@ export const undoRestore = (targetDir: string) =>
     }
     quietly(() => removeAbandonedWrites(journalPath(r.dir)))
     yield* undo(r.dir, j, () => {}, {})
-  }).pipe(Effect.scoped, Effect.withSpan("backup.undo"))
+  }).pipe(Effect.scoped)

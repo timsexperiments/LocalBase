@@ -149,7 +149,7 @@ export const withCacheLock = <A, E, R>(dir: string, effect: Effect.Effect<A, E, 
         )
       }),
     (db) => Effect.sync(() => db.close())
-  ).pipe(Effect.withSpan("install.withCacheLock"))
+  )
 }
 
 /**

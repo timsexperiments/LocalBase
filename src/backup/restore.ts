@@ -74,8 +74,7 @@ export const stage = (
         if (replace) retry += " --replace"
         return refuse("%s", busyMessage(targetDir, retry + " " + shellQuote(file), e))
       }
-    ),
-    Effect.withSpan("backup.stage")
+    )
   )
 
 const stageRestore = (

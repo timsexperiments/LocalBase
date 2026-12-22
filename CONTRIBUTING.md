@@ -51,7 +51,7 @@ Tests and experiments must never use your real data directory, service or port.
 - An operation lives in its domain directory and does its own validation, auditing and telemetry. The API, the UI and the CLI only read input, call it, and present the result.
 - A helper that two directories need goes in `src/shared/`. Look there before writing one.
 - Failures are tagged errors in the Effect's error channel. Use `throw` only for a programming mistake.
-- Name an operation with `Effect.fn("area.operation")` when someone reading a trace would look for it, such as a load, a download or a wait. That makes the trace span, so don't time or log the same thing by hand. Use `Effect.fnUntraced` for everything else.
+- Name an operation with `Effect.fn("area.operation")` when someone reading a trace would look for it, such as a load, a download or a wait. That makes the trace span, so don't time or log the same thing by hand. Use `Effect.fnUntraced` for everything else, and for what only commands run, because only the gateway exports traces.
 - Provide dependencies as services and layers, not module-level state.
 
 **Comments**

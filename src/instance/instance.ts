@@ -133,8 +133,7 @@ export class Client {
       Effect.timeoutOrElse({
         duration: Duration.millis(limit),
         orElse: () => Effect.fail(failed(DEADLINE, undefined))
-      }),
-      Effect.withSpan("instance.call", { attributes: { method, route } })
+      })
     )
   }
 }
@@ -151,7 +150,7 @@ export interface Dialed {
  * verifiedOwnerState's: the client is undefined unless state is "active", so nothing is ever sent to
  * a gateway that hasn't proven it is r's.
  */
-export const dial = Effect.fn("instance.dial")(function* (r: Root) {
+export const dial = Effect.fnUntraced(function* (r: Root) {
   const { state, owner, detail } = yield* verifiedOwnerState(r)
   if (state !== "active" || owner === undefined) return { client: undefined, state, detail } satisfies Dialed
   const base = healthURL(owner).replace(/\/health$/, "")

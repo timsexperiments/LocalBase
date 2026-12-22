@@ -22,7 +22,7 @@ import { commandError } from "./errors.ts"
  * readEnv for doctor, which still has things to say about a database it can't read: the problem is
  * in databaseProblem, with no store and default settings. A store it opens is closed with the scope.
  */
-export const readEnvKeepingProblems = Effect.fn("cmd.readEnv")(function* (globalRoot: string, persisted: boolean) {
+export const readEnvKeepingProblems = Effect.fnUntraced(function* (globalRoot: string, persisted: boolean) {
   yield* checkOtelEnvironment
   const dir = yield* root.resolve(globalRoot)
   let r = new root.Root(dir)

@@ -615,7 +615,7 @@ export const prepare = <R>(s: Source, o: PrepareOptions<R>) =>
       return { path: out, dir, version: o.tag.replace(/^v/, ""), sha256: sum, keyId } satisfies Candidate
     })
     return yield* work.pipe(Effect.onError(() => Effect.sync(() => removeQuietly(dir))))
-  }).pipe(Effect.withSpan("upgrade.prepare"))
+  })
 
 // ---- applying -----------------------------------------------------------------------------------
 
@@ -811,11 +811,7 @@ export const apply = <R>(c: Candidate, binary: string, ops: Ops<R>) =>
     }
     const smoked = yield* callInterruptibly(ops.smoke)
     if (smoked !== undefined) return yield* new SmokeFailed({ err: smoked })
-  }).pipe(
-    Effect.uninterruptible,
-    Effect.ensuring(Effect.sync(() => removeCandidate(c))),
-    Effect.withSpan("upgrade.apply")
-  )
+  }).pipe(Effect.uninterruptible, Effect.ensuring(Effect.sync(() => removeCandidate(c))))
 
 /**
  * Swaps <binary>.previous back. It can be undone the same way. If the older version will not come up
@@ -857,4 +853,4 @@ export const rollback = <R>(binary: string, ops: Ops<R>) =>
     }
     const smoked = yield* callInterruptibly(ops.smoke)
     if (smoked !== undefined) return yield* fail(errorText(smoked), smoked)
-  }).pipe(Effect.uninterruptible, Effect.withSpan("upgrade.rollback"))
+  }).pipe(Effect.uninterruptible)

@@ -94,7 +94,7 @@ const AUTH_MODES = ["bearer", "x-api-key", "either"] as const
 const isAuthMode = (s: string): s is (typeof AUTH_MODES)[number] => (AUTH_MODES as ReadonlyArray<string>).includes(s)
 
 /** serve's flags, checked before anything starts. */
-export const serveOptions = Effect.fn("cmd.serveOptions")(function* (c: Ctx) {
+export const serveOptions = Effect.fnUntraced(function* (c: Ctx) {
   let logLevel: number | undefined
   const level = c.string("log-level")
   if (level !== "") {
