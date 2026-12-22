@@ -45,7 +45,7 @@ test.each([
     ["access email show"],
     ["voices list"],
     ["usage"],
-    ["service status"],
+    ["status"],
     ["logs"],
     ["models list"],
     ["models show", hostile],
