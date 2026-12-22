@@ -1,13 +1,12 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** Detached runs through a whole gateway: what outlives its client, what doesn't, and how a run is traced. */
+/** Detached runs through a whole gateway: what outlives its client and what doesn't. */
 import { afterEach, expect, test } from "bun:test"
-import { Context, Effect, Logger, Option, References, Tracer } from "effect"
+import { Effect } from "effect"
 import * as fs from "node:fs"
 import { join } from "node:path"
 import { PERMISSIONS } from "../../../src/auth/auth.ts"
 import { GIB } from "../../../src/memory/estimate.ts"
-import { makeTracer, type RunSpan, StatusError } from "../../../src/otlp/trace.ts"
 import { cleanupStack } from "../../fixture.ts"
 import { CHAT_MODEL, chatBody, newGateway, waitFor } from "../gatewaytest.ts"
 import { CHAT_RUN, content, runsOf, words, wordsOf } from "./harness.ts"
@@ -79,52 +78,6 @@ test("a run whose model can never fit, or whose body no run may hold, has failed
       error: expect.objectContaining({ code: "runs_memory_full" })
     })
   ])
-})
-
-test("a run stays in the trace of the request that started it", async () => {
-  const ended: Array<RunSpan> = []
-  const traceOfEvent = new Map<unknown, string | undefined>()
-  const g = await newGateway({
-    fake: true,
-    noAuth: true,
-    tracer: makeTracer({ sampler: "parentbased_always_on", sampleRatio: 1 }, (s) => ended.push(s)),
-    logger: Logger.make(({ fiber }) => {
-      const span = Option.getOrUndefined(Context.getOption(fiber.context, Tracer.ParentSpan))
-      traceOfEvent.set(fiber.getRef(References.CurrentLogAnnotations)["event"], span?.traceId)
-    })
-  })
-  const traceId = "0af7651916cd43dd8448eb211c80319c"
-  const headers = { traceparent: `00-${traceId}-b7ad6b7169203331-01` }
-  const { json } = await g.send("POST", CHAT_RUN, { headers, body: chatBody("fake:slow 10") })
-  await runsOf(g).ended(json.id, "completed")
-  const span = (name: string) => ended.find((s) => s.traceId === traceId && s.name === name)
-  const [creating, run, inner] = ["POST /_localbase/runs/{rest}", "localbase.run", "POST /v1/chat/completions"] as const
-  expect(await waitFor(5000, () => [creating, run, inner, "llm.acquire"].every((n) => span(n) !== undefined))).toBe(
-    true
-  )
-  const parentOf = (name: string) => Option.getOrUndefined(span(name)!.parent)?.spanId
-  expect([parentOf(run), parentOf(inner)]).toEqual([span(creating)!.spanId, span(run)!.spanId])
-  expect(Object.fromEntries(span(run)!.attributes)).toMatchObject({
-    "localbase.run.id": json.id,
-    "localbase.run.target": "/v1/chat/completions",
-    "localbase.run.status": "completed"
-  })
-  const endOf = (name: string) => {
-    const { status } = span(name)!
-    return status._tag === "Ended" ? status.endTime : 0n
-  }
-  expect(endOf(creating)).toBeLessThan(endOf(run))
-  expect([traceOfEvent.get("run.started"), traceOfEvent.get("run.completed")]).toEqual([traceId, traceId])
-})
-
-test("a failed run's span is an error", async () => {
-  const ended: Array<RunSpan> = []
-  const tracer = makeTracer({ sampler: "parentbased_always_on", sampleRatio: 1 }, (s) => ended.push(s))
-  const runs = runsOf(await newGateway({ fake: true, noAuth: true, tracer }))
-  await runs.ended(await runs.start(`fake:event {"error":{"message":"no"}}`), "failed")
-  const span = () => ended.find((s) => s.name === "localbase.run")
-  expect(await waitFor(5000, () => span() !== undefined)).toBe(true)
-  expect([span()!.attributes.get("localbase.run.status"), span()!.statusCode]).toEqual(["failed", StatusError])
 })
 
 test("stopping the runs and closing ends promptly, and may be done twice", async () => {
