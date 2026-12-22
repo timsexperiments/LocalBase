@@ -73,11 +73,12 @@ For everyone:
 - In 0.1.0, people signed in through a browser may list models and run inference beyond the permissions you gave them. This is fixed. Until you upgrade, keep the 0.1.0 web interface private.
 - Web pages open in your browser could call the model servers directly on their loopback ports. The chat, transcription and CrispASR servers now answer only the gateway. The image and video server on macOS and Linux, and the Qwen3 speech server, need new builds first. See [backend ports](docs/internals/threat-model.md#backend-ports).
 - Model servers get only the environment variables they need. A [custom backend](docs/user-catalog.md#use-your-own-backend) that needs others must set them itself.
-
 - Starting a run checks the key's permission and the limits on runs before it reads the request.
 - Inviting back someone who was removed takes holding every permission they would get back.
 - A web page can't block the local sign-in link, and requests without a credential can't fill the log.
 - Pages of the web interface are never stored by the browser or a proxy.
+- **The install script checks the release signature** where OpenSSL 3 or newer is installed, says so when it can't, and downloads only over HTTPS. See [the release signature](docs/install.md#the-release-signature).
+- An import refuses a redirect to anything but a web address, and a model file whose header is oversized or contradicts itself.
 
 ### Known limits
 

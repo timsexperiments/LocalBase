@@ -19,7 +19,7 @@ Make a [backup](backup.md) before an upgrade you can't afford to redo.
 3. Run the [install script](install.md#macos-and-linux). 0.1.0 has no `upgrade` command.
 4. Run `local-base start`, then install models, create API keys and set up sign-in again. GitHub sign-in is gone. Use [OpenID Connect, Cloudflare Access or emailed links](authentication.md).
 
-To go back, stop 0.2.0, move both directories back to where they were, and reinstall with `LOCALBASE_VERSION=0.1.0 sh install.sh`. Read the [known issue in 0.1.0](../SECURITY.md#known-issue-in-010) first.
+To go back, stop 0.2.0, move both directories back to where they were, and reinstall with `LOCALBASE_VERSION=0.1.0 LOCALBASE_SIGNATURE=skip sh install.sh`. Read the [known issue in 0.1.0](../SECURITY.md#known-issue-in-010) first.
 
 ## What an upgrade does
 

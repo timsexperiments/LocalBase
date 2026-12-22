@@ -6,10 +6,10 @@ Check [what runs where](platforms.md) first. If you have 0.1.0, read [upgrading 
 
 ## macOS and Linux
 
-The script checks the archive against the release's `checksums.txt`, never uses sudo and installs to `~/.local/bin`. Read it before you run it:
+The script checks the archive against the release's `checksums.txt`, and the maintainer's signature over that list [if your computer can](#the-release-signature). It never uses sudo and installs to `~/.local/bin`. Read it before you run it:
 
 ```sh
-curl -fsSLO https://github.com/timsexperiments/LocalBase/releases/latest/download/install.sh
+curl --proto '=https' --tlsv1.2 -fsSLO https://github.com/timsexperiments/LocalBase/releases/latest/download/install.sh
 less install.sh
 sh install.sh
 ```
@@ -19,7 +19,8 @@ sh install.sh
 | `LOCALBASE_VERSION` | `latest` | Release to install, such as `0.2.0` |
 | `LOCALBASE_INSTALL_DIR` | `~/.local/bin` | Where the executable goes |
 | `LOCALBASE_LICENSE_DIR` | `~/.local/share/doc/local-base` | Where the license texts go |
-| `LOCALBASE_RELEASE_URL` | GitHub releases | Download from this base URL instead |
+| `LOCALBASE_RELEASE_URL` | GitHub releases | Download from this base URL instead: `https://`, `file://`, or `http://` on this computer |
+| `LOCALBASE_SIGNATURE` | `check` | `require` or `skip` the [release signature](#the-release-signature) |
 
 Then follow the [quickstart](../README.md#quickstart).
 
@@ -95,7 +96,17 @@ gh attestation verify checksums.txt --repo timsexperiments/LocalBase
 gh attestation verify local-base-macos-arm64.zip --repo timsexperiments/LocalBase
 ```
 
-Releases also carry `checksums.txt.sig`, the maintainer's signature. The [built-in updater](upgrade.md) checks it for you. The install script doesn't.
+### The release signature
+
+Releases from 0.2.0 on also carry `checksums.txt.sig`, the maintainer's Ed25519 signature. The [built-in updater](upgrade.md) always checks it.
+
+The install script checks it when `openssl` is OpenSSL 3 or newer, and refuses a release whose signature is wrong or missing. **The `openssl` that comes with macOS can't check it.** The script then says that the signature was not verified, and relies on the checksum. To install nothing unverified, install OpenSSL (`brew install openssl`) and run:
+
+```sh
+LOCALBASE_SIGNATURE=require sh install.sh
+```
+
+0.1.0 has no signature. To install it, set `LOCALBASE_SIGNATURE=skip`.
 
 ## Running as a service
 

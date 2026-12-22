@@ -15,8 +15,8 @@ It is a single executable for macOS, Linux and Windows. Your prompts and outputs
 **macOS on Apple Silicon is the tested path.** Read [what runs where](docs/platforms.md) before using Linux. On Windows, follow the [Windows x64 preview](docs/install.md#windows-x64-preview) instead of the first step.
 
 ```sh
-# 1. Install. The script verifies checksums, never uses sudo and installs to ~/.local/bin.
-curl -fsSLO https://github.com/timsexperiments/LocalBase/releases/latest/download/install.sh
+# 1. Install. The script verifies what it downloads, never uses sudo and installs to ~/.local/bin.
+curl --proto '=https' --tlsv1.2 -fsSLO https://github.com/timsexperiments/LocalBase/releases/latest/download/install.sh
 less install.sh
 sh install.sh
 
