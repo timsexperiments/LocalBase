@@ -26,6 +26,7 @@ import sources from "../../runtimes/kokoro/sources.json";
 import { readSdArchiveEntries } from "./sd-release/archive-reader";
 import { parseChecksumFile } from "./lib/checksum";
 import { parseManagedRuntimeManifest } from "./lib/manifest";
+import { chunkBytes } from "./lib/stream-bytes";
 import {
   expectedDownloadUrl,
   repositorySchema,
@@ -308,8 +309,9 @@ export async function verifyRegistryPackage(
         const hash = createHash("sha256");
         let size = 0;
         for await (const chunk of stream) {
-          hash.update(chunk);
-          size += chunk.length;
+          const bytes = chunkBytes(chunk);
+          hash.update(bytes);
+          size += bytes.length;
         }
         const local = join(pkg.root, path);
         const info = await lstat(local);

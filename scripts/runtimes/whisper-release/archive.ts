@@ -2,8 +2,9 @@ import { mkdir } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import { Readable } from "node:stream";
 import { unzipSync } from "fflate";
-import { extract as createTarExtractor, type Headers } from "tar-stream";
+import { extract as createTarExtractor } from "tar-stream";
 import { z } from "zod";
+import { chunkBytes } from "../lib/stream-bytes";
 import {
   archiveSpecification,
   filePathSchema,
@@ -91,35 +92,32 @@ async function readTarGzRuntime(archivePath: string): Promise<Uint8Array> {
       else resolveExtraction();
     });
     extractor.once("error", rejectExtraction);
-    extractor.on(
-      "entry",
-      (header: Headers, entry: Readable, next: (error?: unknown) => void) => {
-        void (async () => {
-          try {
-            const chunks: Uint8Array[] = [];
-            for await (const chunk of entry) chunks.push(chunk);
-            const length = chunks.reduce(
-              (total, chunk) => total + chunk.length,
-              0,
-            );
-            const bytes = new Uint8Array(length);
-            let offset = 0;
-            for (const chunk of chunks) {
-              bytes.set(chunk, offset);
-              offset += chunk.length;
-            }
-            entries.push({
-              name: header.name,
-              type: header.type ?? undefined,
-              bytes,
-            });
-          } catch (error) {
-            entryError ??= error;
+    extractor.on("entry", (header, entry, next) => {
+      void (async () => {
+        try {
+          const chunks: Uint8Array[] = [];
+          for await (const chunk of entry) chunks.push(chunkBytes(chunk));
+          const length = chunks.reduce(
+            (total, chunk) => total + chunk.length,
+            0,
+          );
+          const bytes = new Uint8Array(length);
+          let offset = 0;
+          for (const chunk of chunks) {
+            bytes.set(chunk, offset);
+            offset += chunk.length;
           }
-          next();
-        })();
-      },
-    );
+          entries.push({
+            name: header.name,
+            type: header.type ?? undefined,
+            bytes,
+          });
+        } catch (error) {
+          entryError ??= error;
+        }
+        next();
+      })();
+    });
   });
 
   Readable.fromWeb(

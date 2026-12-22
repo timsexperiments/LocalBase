@@ -5,6 +5,7 @@ import { zipSync } from "fflate";
 import { pack } from "tar-stream";
 import { parseManagedRuntimeManifest } from "./lib/manifest";
 import { repositoryManifestPath } from "./lib/paths";
+import { chunkBytes } from "./lib/stream-bytes";
 import {
   qualifyWhisperArchive,
   runWhisperReleaseCli,
@@ -60,7 +61,7 @@ async function tarGz(entries: Record<string, Uint8Array>): Promise<Uint8Array> {
   const archive = pack();
   const chunks: Uint8Array[] = [];
   const complete = new Promise<void>((resolve, reject) => {
-    archive.on("data", (chunk: Uint8Array) => chunks.push(chunk));
+    archive.on("data", (chunk) => chunks.push(chunkBytes(chunk)));
     archive.once("end", resolve);
     archive.once("error", reject);
   });
