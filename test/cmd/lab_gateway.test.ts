@@ -17,7 +17,7 @@ test("a gateway puts its runtimes on the ports asked for, and stops them before 
   const g = await start(box.path("lab"), { runtimePortBase })
   box.cleanup(g.stop)
   await exerciseEveryModality(g)
-  const taken = await Promise.all(MODALITIES.map(async (_, i) => !portFree(runtimePortBase + i)))
+  const taken = MODALITIES.map((_, i) => !portFree(runtimePortBase + i))
   expect(taken).toEqual(MODALITIES.map(() => true))
 
   const cli = box.cliAt(g.root)

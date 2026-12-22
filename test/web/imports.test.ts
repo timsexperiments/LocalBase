@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { beforeEach, describe, expect, test } from "bun:test"
+import { describe, expect, test } from "bun:test"
 import * as fs from "node:fs"
 import { join } from "node:path"
 import { CODE_LOCAL_PATH, CODE_PRIVATE_ADDRESS } from "../../src/acquire/client.ts"
@@ -9,22 +9,18 @@ import { dir as backendsDir } from "../../src/backends/definition.ts"
 import { resolveImport } from "../../src/library/imports.ts"
 import type { Library } from "../../src/library/library.ts"
 import { LOCAL_PATH_IMPORTS_KEY, PRIVATE_IMPORTS_KEY } from "../../src/store/settings.ts"
-import {
-  addImport,
-  ended,
-  failure,
-  logs,
-  newTestLibrary,
-  planFor,
-  run,
-  serve,
-  setEnv,
-  slowSource,
-  tempDir,
-  waitJob
-} from "../library/helpers.ts"
+import { addImport, newTestLibrary, run, serve, setEnv, slowSource, startImport, tempDir } from "../library/helpers.ts"
 import { marshalModel, model } from "../../src/models/model.ts"
-import { CHAT_MODEL, OTHER_CHAT_MODEL, expectText, installModels, libraryComputer, openApp } from "./harness.ts"
+import { failureOf } from "../effects.ts"
+import {
+  type App,
+  CHAT_MODEL,
+  OTHER_CHAT_MODEL,
+  expectText,
+  installModels,
+  libraryComputer,
+  openApp
+} from "./harness.ts"
 
 const MODEL = "qwen3.6-35b-a3b-iq4_nl_xl"
 const MANAGER = ["models:manage", "models:read"]
@@ -36,10 +32,8 @@ const open = async (as: ReadonlyArray<string> = MANAGER) => {
   return { library, app: openApp({ as, library, catalog, store, rootDir: root.dir }) }
 }
 
-const audited = (event: string) => logs.filter((l) => l.annotations.event === event).map((l) => l.annotations)
+const audited = (app: App, event: string) => app.logged.events(event).map((record) => record.ann)
 const allow = (library: Library, key: string) => run(library.store.setSetting(key, "on"))
-
-beforeEach(() => void logs.splice(0))
 
 describe("a model's backend", () => {
   test("is chosen and reset by a manager, and each change audited", async () => {
@@ -50,12 +44,12 @@ describe("a model's backend", () => {
     app.allow(["models:read"])
     await app.post(BACKEND, { backend: "llama.cpp-cpu" })
     const change = { actor_kind: "browser-session", actor_id: "u", target_kind: "model", target_id: MODEL }
-    expect(audited("audit.model-backend-changed")).toMatchObject([
+    expect(audited(app, "audit.model-backend-changed")).toMatchObject([
       { ...change, action: "set", backend_id: "llama.cpp-cpu" },
       { ...change, action: "reset", backend_id: "" }
     ])
-    expect(audited("audit.model-backend-changed")).toHaveLength(2)
-    expect(JSON.stringify(logs)).not.toContain("planted-value")
+    expect(audited(app, "audit.model-backend-changed")).toHaveLength(2)
+    expect(JSON.stringify(app.logged.records)).not.toContain("planted-value")
   })
 
   test("that runs a command is registered from this computer only", async () => {
@@ -78,7 +72,7 @@ describe("an import", () => {
     })}/m.gguf`
     const resolve = async (source: string) => {
       const request = { source, task: "chat", id: "x", allowHttp: true, confirmed: true }
-      const refused = await failure(resolveImport(library, request, ""))
+      const refused = await failureOf(resolveImport(library, request, ""))
       expectText(refused?.message ?? "", [], ["configure", "allow-"])
       return refused?.code
     }
@@ -106,25 +100,25 @@ describe("an import", () => {
       expectText(started.body, [`id="import-job"`])
     }
     const start = { action: "start", actor_id: "u", target_kind: "import-job" }
-    expect(audited("audit.imports-changed")).toMatchObject([start, start])
-    expect(audited("audit.model-backend-changed")).toMatchObject([
+    expect(audited(app, "audit.imports-changed")).toMatchObject([start, start])
+    expect(audited(app, "audit.model-backend-changed")).toMatchObject([
       { action: "import", target_id: "chose", backend_id: "llama.cpp-cpu" }
     ])
   })
 
   test("is cancelled by a manager, and says so without calling it a failure", async () => {
     const { library, app } = await open()
-    const job = await run(library.startImport(await planFor(library, slowSource(), "stopme"), ""))
+    const { job, ended } = await startImport(library, slowSource(), "stopme")
     const page = `/app/models/import/jobs/${job}`
     const cancel = "/app/models/import/cancel"
     expectText((await app.get(page)).body, [`name="job" value="${job}"`, `hx-post="${cancel}"`])
     expect((await app.post(cancel, { job: "imp_none" })).status).toBe(404)
-    expect(audited("audit.imports-refused")).toMatchObject([
+    expect(audited(app, "audit.imports-refused")).toMatchObject([
       { action: "cancel", status: 404, reason: "import_not_found" }
     ])
     expect(library.job(job)?.state).toBe("running")
     expect((await app.post(cancel, { job })).status).toBe(200)
-    expect(await waitJob(library, job, ended)).toMatchObject({ state: "cancelled", errorCode: CODE_CANCELLED })
+    expect(await ended()).toMatchObject({ state: "cancelled", errorCode: CODE_CANCELLED })
     expectText((await app.get(page)).body, ["was cancelled"], ["Cancel import", "The import failed", `role="alert"`])
   })
 

@@ -22,6 +22,7 @@ import { CSRF_COOKIE, CSRF_HEADER } from "../../src/web/csrf.ts"
 import { makeUI } from "../../src/web/ui.ts"
 import { ensureFakeBackend } from "../fixture.ts"
 import { run } from "../library/helpers.ts"
+import { capture } from "../runtime/logs.ts"
 import { StepHost, catalog, controller, installSparse, tempDir } from "../runtime/llmtest.ts"
 
 export const CHAT_MODEL = "qwen3.5-4b-q4_k_m"
@@ -132,6 +133,7 @@ const SESSION = "test-session-0123456789abcdefghijklmnop"
 
 export const openApp = ({ as = "no-auth", api: replies, ...deps }: AppOptions = {}) => {
   const api = new FakeAPI(replies)
+  const logged = capture()
   const who = { principal: as === "no-auth" ? undefined : "kind" in as ? as : person(as) }
   const web = makeUI({
     rootDir: tempDir(),
@@ -150,7 +152,8 @@ export const openApp = ({ as = "no-auth", api: replies, ...deps }: AppOptions = 
     const { Host: host = HOST, ...rest } = headers
     const h = new Headers()
     for (const [name, value] of Object.entries(rest)) if (value !== undefined) h.set(name, value)
-    const res = await run(web.handle({ method, url, host, headers: h, ...(body === undefined ? {} : { body }) }))
+    const request = { method, url, host, headers: h, ...(body === undefined ? {} : { body }) }
+    const res = await run(web.handle(request).pipe(Effect.provide(logged.layer)))
     const raw = new Uint8Array(await res.arrayBuffer())
     const text = new TextDecoder().decode(raw)
     const main = /<main id="main"[\s\S]*?<\/main>/.exec(text)?.[0] ?? ""
@@ -166,6 +169,7 @@ export const openApp = ({ as = "no-auth", api: replies, ...deps }: AppOptions = 
   }
   return {
     api,
+    logged,
     ui: web.ui,
     patterns: web.patterns,
     send,

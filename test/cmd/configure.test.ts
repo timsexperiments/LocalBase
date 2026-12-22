@@ -3,6 +3,8 @@
 import { Database } from "bun:sqlite"
 import { expect, test } from "bun:test"
 import { Effect } from "effect"
+import { chmodSync, mkdirSync } from "node:fs"
+import { join } from "node:path"
 import { builtInCatalog } from "../../src/catalog/catalog.ts"
 import { recordActive } from "../../src/conf/active.ts"
 import { canBeDefaultLlm, ineligible } from "../../src/conf/conf.ts"
@@ -97,6 +99,14 @@ test.each([
   expect(await changes(`--${flag}`)).toEqual([])
   expect(await changes("")).toEqual([])
   expect(await changes(`--no-${flag}`)).toEqual(changed("off"))
+})
+
+test.skipIf(process.getuid?.() === 0)("a root this account can't make is refused with why", async () => {
+  const parent = box.path()
+  mkdirSync(parent, { mode: 0o500 })
+  box.cleanup(() => chmodSync(parent, 0o700))
+  const dir = join(parent, "root")
+  await box.cliAt(dir).fails(`This account isn't allowed to use ${dir}. Check who owns it`, "init")
 })
 
 test("models activated at once are all saved and in force", async () => {
