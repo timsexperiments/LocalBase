@@ -455,7 +455,7 @@ export const getModels = Effect.fn("web.getModels")(function* (u: UI, r: Req, w:
     data.AnyForecast = rows.some((x) => x.Forecast)
     data.Filter = filter
     // Nothing to chat with yet: the smallest that fits comes before anything to search.
-    if (canManage && (filter === "all" || filter === "chat") && !hasChatModel(u)) {
+    if (canManage && (filter === "all" || filter === "chat") && !(yield* hasChatModel(u))) {
       for (const c of yield* welcomeChoices(u, r)) {
         if (c.Pick) {
           const row: CatalogRow = { ...c }

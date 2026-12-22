@@ -36,7 +36,7 @@ import { MODE_MANUAL, type Recommendation, recommend, resolve } from "../backend
 import type { Catalog } from "../catalog/catalog.ts"
 import { ChangeLog } from "../shared/changeLog.ts"
 import type { Spec } from "../catalog/spec.ts"
-import { inspectVariantSync, type Inspection } from "../models/inspect.ts"
+import { complete, inspectVariantSync, type Inspection } from "../models/inspect.ts"
 import { fromSpec } from "../models/fromSpec.ts"
 import {
   decodeModel,
@@ -63,6 +63,7 @@ import type { Store } from "../store/handle.ts"
 import { quoted } from "../termsafe/termsafe.ts"
 import { Jobs } from "./jobs.ts"
 import { errorText } from "../shared/errors.ts"
+import { compareBytes } from "../shared/order.ts"
 
 /** ErrNotFound: an unknown model id. */
 export class NotFoundError extends Data.TaggedError("NotFoundError")<{}> {
@@ -81,6 +82,25 @@ export interface Entry {
   readonly imported: boolean
   readonly spec: Spec | undefined
 }
+
+const importedEntry = (rootDir: string, definitionText: string): Entry | undefined => {
+  const d = decodeModel(definitionText)
+  if ("error" in d) return undefined
+  return { model: d.model, dir: importedDir(rootDir, d.model.id), imported: true, spec: undefined }
+}
+
+/** A root's imported models, by id; a definition that doesn't decode is left out. */
+export const importedEntries = (rootDir: string, store: Store) =>
+  Effect.map(store.importedModels(), (rows) =>
+    rows.flatMap((r) => importedEntry(rootDir, r.definition) ?? []).sort((a, b) => compareBytes(a.model.id, b.model.id))
+  )
+
+/** The state of each variant's files. */
+export const inspectEntry = (e: Entry): Map<string, Inspection> =>
+  new Map(e.model.variants.map((v) => [v.id, inspectVariantSync(v, e.dir)]))
+
+/** Whether one of the model's variants has all its files. */
+export const hasFiles = (e: Entry): boolean => [...inspectEntry(e).values()].some(complete)
 
 const runsOnThisPlatform = (d: Definition): boolean =>
   d.platforms.some((p) => (p.os === goos() || p.os === "*") && (p.arch === goArch() || p.arch === "*"))
@@ -170,22 +190,8 @@ export class Library {
     return { model: fromSpec(s), dir: this.root.modelsDir(s.kind), imported: false, spec: s }
   }
 
-  private importedEntry(definitionText: string): Entry | undefined {
-    const d = decodeModel(definitionText)
-    if ("error" in d) return undefined
-    return { model: d.model, dir: importedDir(this.root.dir, d.model.id), imported: true, spec: undefined }
-  }
-
-  /** The imported models, by id; a definition that doesn't decode is left out. */
   imported() {
-    return Effect.map(this.store.importedModels(), (rows) =>
-      rows
-        .flatMap((r) => {
-          const e = this.importedEntry(r.definition)
-          return e === undefined ? [] : [e]
-        })
-        .sort((a, b) => (a.model.id < b.model.id ? -1 : a.model.id > b.model.id ? 1 : 0))
-    )
+    return importedEntries(this.root.dir, this.store)
   }
 
   /** Entries lists catalog models, then imports. */
@@ -201,7 +207,7 @@ export class Library {
   /** One imported model, reading only its row, or undefined when id isn't one. */
   importedById(id: string) {
     return Effect.map(this.store.importedModelById(id), (row) =>
-      row === undefined ? undefined : this.importedEntry(row.definition)
+      row === undefined ? undefined : importedEntry(this.root.dir, row.definition)
     )
   }
 
@@ -217,9 +223,8 @@ export class Library {
     })
   }
 
-  /** Inspect reads each variant's files. */
   inspect(e: Entry): Map<string, Inspection> {
-    return new Map(e.model.variants.map((v) => [v.id, inspectVariantSync(v, e.dir)]))
+    return inspectEntry(e)
   }
 
   /** Selection resolves the backend that runs a model on this device. */

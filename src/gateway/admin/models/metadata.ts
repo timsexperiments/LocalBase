@@ -10,7 +10,9 @@ import { HttpServerRequest, type HttpServerResponse } from "effect/http"
 import type { ChildProcessSpawner } from "effect/process"
 import { type Input, type Model, modelJson, project, query } from "../../../meta/meta.ts"
 import { marshal } from "../../../shared/json.ts"
-import type { ReadError } from "../../../store/errors.ts"
+import { type Entry, hasFiles } from "../../../library/library.ts"
+import { modelKind, modelSource } from "../../../models/model.ts"
+import { READ_LIBRARY, ReadError } from "../../../store/errors.ts"
 import type { Voice } from "../../../store/records.ts"
 import * as ApiError from "../../httpx/errors.ts"
 import { readProblemsJSON } from "../../httpx/readproblems.ts"
@@ -56,6 +58,19 @@ const below = (escaped: string, suffix: string): string | undefined => {
   if (!rest.endsWith(suffix)) return undefined
   const raw = rest.slice(0, rest.length - suffix.length)
   return raw === "" ? undefined : pathUnescape(raw)
+}
+
+/** An imported model. Its source leaves out a link or a local path, which models:read doesn't cover. */
+const importedJSON = (e: Entry) => {
+  const { kind, repo, revision } = modelSource(e.model)
+  return sorted({
+    id: e.model.id,
+    installed: hasFiles(e),
+    kind: modelKind(e.model),
+    name: e.model.name,
+    source: sorted(kind === "huggingface" ? { kind, repo, revision } : { kind }),
+    tasks: e.model.tasks
+  })
 }
 
 const voicesOf = (h: Handler) =>
@@ -146,6 +161,11 @@ export const modelMetadata = (
         .map((m) => m.id)
     }
     data = query(data, params)
+    const library = h.opts.library
+    const imports = library === undefined ? Result.succeed([]) : yield* Effect.result(library.imported())
+    if (Result.isFailure(imports)) {
+      problems.push(new ReadError({ step: "reading the imported models", cause: imports.failure, kind: READ_LIBRARY }))
+    }
     const mem = h.opts.memory
     const topo = mem?.topology()
     const snap = mem === undefined ? undefined : yield* mem.snapshot()
@@ -161,6 +181,7 @@ export const modelMetadata = (
           }
         }
       },
+      imported: Result.isSuccess(imports) ? imports.success.map(importedJSON) : [],
       object: "list"
     }
     if (problems.length > 0) {

@@ -6,10 +6,9 @@ import * as fs from "node:fs"
 import { join } from "node:path"
 import type { Catalog } from "../catalog/catalog.ts"
 import { isDecision, isEmbedding, type Spec } from "../catalog/spec.ts"
-import { complete } from "../models/inspect.ts"
 import { hasTask } from "../models/model.ts"
 import type { Config } from "../store/config.ts"
-import type { Entry, Library } from "./library.ts"
+import { type Entry, hasFiles, type Library } from "./library.ts"
 
 /**
  * InstalledBytes: the bytes on disk of s's files in modelsDir when every artifact is present at its
@@ -68,7 +67,7 @@ export const chatCandidates = Effect.fn("library.chatCandidates")(function* (
   if (Result.isFailure(entries)) return out
   for (const e of entries.success) {
     if (!e.imported || !hasTask(e.model, "chat") || listed.has(e.model.id)) continue
-    const ready = [...lib.inspect(e).values()].some(complete)
+    const ready = hasFiles(e)
     out.push({ id: e.model.id, spec: undefined, entry: e, ready })
     listed.add(e.model.id)
   }

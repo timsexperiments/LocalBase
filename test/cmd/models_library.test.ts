@@ -20,12 +20,15 @@ test("models list names the loose files by kind and skips hidden ones", async ()
     writeFileSync(join(root, "models", kind, name), "x", { mode: 0o600 })
   }
   const cli = cliOn(root)
+  const file = { source: "file", complete: true }
   expect((await cli.json("models", "list"))["models"]).toEqual([
-    "llm:alpha-loose.safetensors",
-    "llm:zeta-loose.gguf",
-    "stt:voice.bin"
+    { id: "alpha-loose.safetensors", kind: "llm", ...file },
+    { id: "zeta-loose.gguf", kind: "llm", ...file },
+    { id: "voice.bin", kind: "stt", ...file }
   ])
-  expect(await cli.ok("models", "list", "--kind", "llm")).toBe("alpha-loose.safetensors\nzeta-loose.gguf\n")
+  expect(await cli.ok("models", "list", "--kind", "llm")).toBe(
+    "alpha-loose.safetensors (model file)\nzeta-loose.gguf (model file)\n"
+  )
 })
 
 test("an exported definition can be deleted and added back", async () => {
@@ -35,6 +38,10 @@ test("an exported definition can be deleted and added back", async () => {
   mkdirSync(join(weights, ".."), { recursive: true })
   writeMoEGGUF(weights, 1 << 20)
   await cli.ok("models", "import", weights, "--task", "chat", "--id", "mine", "--name", "Mine")
+  expect(await cli.ok("models", "list")).toBe(`llm:mine (imported from ${weights})\n`)
+  expect((await cli.json("models", "list"))["models"]).toEqual([
+    { id: "mine", kind: "llm", source: "import", from: weights, complete: true }
+  ])
   const exported = await cli.ok("models", "export", "mine")
   const file = join(weights, "..", "mine.json")
   writeFileSync(file, exported.slice(exported.indexOf("{")))
@@ -53,6 +60,7 @@ test("an exported definition can be deleted and added back", async () => {
   writeFileSync(join(root, "not.json"), "{not json")
   await refused("not valid JSON", "add-definition", join(root, "not.json"))
   expect(await cli.ok("models", "add-definition", file)).toContain("Added mine")
+  expect(await cli.ok("models", "list")).toBe(`llm:mine (imported from ${weights}, files missing)\n`)
 })
 
 test("custom URL previews distinguish confirmation, missing task and planned download", async () => {

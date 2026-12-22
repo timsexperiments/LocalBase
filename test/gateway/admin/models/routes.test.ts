@@ -30,6 +30,7 @@ import {
   OTHER_CHAT_MODEL,
   READER
 } from "./harness.ts"
+import { addImport, newTestLibrary } from "../../../library/helpers.ts"
 import { rfc3339Local } from "../../../../src/shared/time.ts"
 
 const DECISION_MODEL = "qwen3-reranker-0.6b-q8_0"
@@ -461,6 +462,26 @@ describe("metadata", () => {
     expect(at(missing.json, "error.message")).toBe("The model 'nope' does not exist.")
     expect((await call(route, "GET", "/_localbase/models/")).status).toBe(404)
     expect((await call(route, "POST", "/_localbase/models")).status).toBe(405)
+  })
+
+  test("the list has every import, without its link or path", async () => {
+    const library = await newTestLibrary()
+    await addImport(library, "hub", "speech", { kind: "huggingface", repo: "org/repo", revision: "abc" }, true)
+    await addImport(library, "local", "chat", { kind: "local", path: "/private/m.gguf" }, false)
+    const m = await newModelsHarness(undefined, { library })
+    m.caller = READER
+    const list = await call(modelMetadata(m.h), "GET", "/_localbase/models")
+    expect(at(list.json, "imported")).toEqual([
+      {
+        id: "hub",
+        installed: true,
+        kind: "tts",
+        name: "My hub",
+        source: { kind: "huggingface", repo: "org/repo", revision: "abc" },
+        tasks: ["speech"]
+      },
+      { id: "local", installed: false, kind: "llm", name: "My local", source: { kind: "local" }, tasks: ["chat"] }
+    ])
   })
 
   test("pathUnescape", () => {

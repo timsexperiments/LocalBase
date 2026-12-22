@@ -7,12 +7,13 @@ import { ConfigProvider, Effect, Layer, Logger, References } from "effect"
 import * as fs from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { type Plan, resolve } from "../../src/acquire/acquire.ts"
+import { importedDir, type Plan, resolve } from "../../src/acquire/acquire.ts"
 import { loadWithFormer } from "../catalog/former.ts"
 import type { Job } from "../../src/library/jobs.ts"
 import { type Library, open as openLibrary } from "../../src/library/library.ts"
 import { init, open as openRoot } from "../../src/root/root.ts"
 import { open as openStore } from "../../src/store/handle.ts"
+import { artifact, model, type Source, source, variant } from "../../src/models/model.ts"
 import { writeGGUF } from "../models/helpers.ts"
 
 const dirs: Array<string> = []
@@ -117,6 +118,17 @@ export const openTestLibrary = async (dir: string): Promise<Library> => {
     await run(Effect.ignore(st.close))
   })
   return l
+}
+
+/** Adds an import of one empty file from `from`, with the file here or missing. */
+export const addImport = async (l: Library, id: string, task: string, from: Partial<Source>, here: boolean) => {
+  const variants = [
+    variant({ id: "q4", artifacts: [artifact({ filename: "w.gguf", required: true, source: source(from) })] })
+  ]
+  await run(l.addDefinition(model({ id, name: `My ${id}`, tasks: [task], variants })))
+  if (!here) return
+  fs.mkdirSync(importedDir(l.root.dir, id), { recursive: true })
+  fs.writeFileSync(join(importedDir(l.root.dir, id), "w.gguf"), "x")
 }
 
 /** A server on a free loopback port, stopped after the test. */

@@ -53,6 +53,7 @@ For everyone:
 - **`LOCALBASE_HOST`, `LOCALBASE_PORT` and `configure --host` and `--port` set the gateway's address.** They used to set the chat runtime's, which is now `LOCALBASE_LLM_HOST`, `LOCALBASE_LLM_PORT`, `configure --llm-host` and `--llm-port`. **Remove `LOCALBASE_HOST=0.0.0.0` from your environment unless you want other computers to reach the gateway.**
 - In a `config apply` file, the chat runtime's address is `runtime.llmHost` and `runtime.llmPort`. In a `configure --config` file it is `llmHost` and `llmPort`, and the gateway's is `gatewayHost` and `gatewayPort`. The old names are refused.
 - In `--json` output, `configuration.host` and `port` are the gateway's, and `llmHost` and `llmPort` the chat runtime's.
+- `models list` includes imported models and says where each model came from. In `--json` output each one is an object with `id`, `kind`, `source` and `complete`, not a string.
 - An environment variable that isn't valid stops the command with an error that names it. Some were ignored before. See [environment variables](docs/configuration.md#environment-variables).
 - The database and the data directory are private to your account.
 - The smallest context size is 2,048 tokens.

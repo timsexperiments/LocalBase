@@ -868,7 +868,7 @@ One install runs at a time, in the background. `GET` reports its progress. `mode
 
 ### `GET /_localbase/models`
 
-The catalog, with this device's state.
+The catalog, with this device's state, and the imported models.
 
 Unknown filter values are dropped.
 

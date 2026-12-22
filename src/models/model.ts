@@ -255,6 +255,22 @@ export const totalBytes = (v: Variant): { readonly total: number; readonly unkno
   return { total, unknown }
 }
 
+const TASK_KINDS: Readonly<Record<string, string>> = {
+  chat: "llm",
+  embeddings: "llm",
+  decision: "llm",
+  image: "image",
+  video: "video",
+  speech: "tts",
+  transcription: "stt"
+}
+
+/** The catalog kind of a model's first task. */
+export const modelKind = (m: Model): string => TASK_KINDS[m.tasks[0] ?? ""] ?? "llm"
+
+/** Where a model was acquired: the source of its first file. */
+export const modelSource = (m: Model): Source => m.variants[0]?.artifacts[0]?.source ?? source()
+
 /** The LLM task an imported model serves, chat, embeddings or decision, or "" for none. */
 export const importTask = (m: Model): string => ["chat", "embeddings", "decision"].find((t) => hasTask(m, t)) ?? ""
 

@@ -7,7 +7,7 @@
  */
 import { Effect, Result } from "effect"
 import * as CatalogSpec from "../catalog/spec.ts"
-import { complete } from "../models/inspect.ts"
+import { hasFiles } from "../library/library.ts"
 import { hasTask } from "../models/model.ts"
 import type { UI } from "./core.ts"
 import { type LabModel, labModels } from "./lab.ts"
@@ -29,7 +29,7 @@ export const searchModels = Effect.fn("web.searchModels")(function* (u: UI) {
   if (Result.isFailure(entries)) return out
   for (const e of entries.success) {
     if (!e.imported || !hasTask(e.model, "embeddings")) continue
-    if (![...l.inspect(e).values()].some(complete)) continue
+    if (!hasFiles(e)) continue
     out.push({
       ID: e.model.id,
       Name: e.model.name !== "" ? e.model.name : e.model.id,

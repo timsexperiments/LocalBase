@@ -21,7 +21,7 @@ export const home = Effect.fn("web.home")(function* (u: UI, r: Req, w: Res) {
     u.renderLocalSignIn(w, 200, { Mode: "signed-out", Provider: u.d.signInEnabled === true })
     return
   }
-  if (Auth.authenticated(p) && Auth.can(p, "models:manage") && !hasChatModel(u)) {
+  if (Auth.authenticated(p) && Auth.can(p, "models:manage") && !(yield* hasChatModel(u))) {
     redirect(w, "/app/welcome", 302)
     return
   }
