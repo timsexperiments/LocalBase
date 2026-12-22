@@ -43,7 +43,11 @@ export const clean = (env: ReadonlyArray<string>): Array<string> =>
     return !withheld(eq < 0 ? entry : entry.slice(0, eq))
   })
 
-/** {@link clean} for an environment as a record, as `process.env` and a child process's `env` are. */
+/** This process's environment, as `NAME=value` entries. */
+export const inherited = (): Array<string> =>
+  Object.entries(process.env).flatMap(([name, value]) => (value === undefined ? [] : [`${name}=${value}`]))
+
+/** {@link clean} for an environment as a record, as a child process's `env` is: this process's unless given. */
 export const cleanRecord = (
   env: Readonly<Record<string, string | undefined>> = process.env
 ): Record<string, string> => {

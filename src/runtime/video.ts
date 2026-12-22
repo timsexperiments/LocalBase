@@ -13,7 +13,8 @@ import { GIB } from "../memory/estimate.ts"
 import type { Topology } from "../memory/host.ts"
 import { failure, LaunchError, type RuntimeFailure } from "./errors.ts"
 import { fileExists } from "./files.ts"
-import { type CommandContext, environ, installedBinary, type ServiceCommand } from "./command.ts"
+import * as ChildEnv from "../childenv/childenv.ts"
+import { type CommandContext, installedBinary, type ServiceCommand } from "./command.ts"
 import { jsNumber, requireSdGPUContract } from "./image.ts"
 import type { Life } from "./life.ts"
 import type { Target } from "./target.ts"
@@ -167,7 +168,7 @@ export const sdVideoCommand = (
       bin,
       dir: dirname(bin),
       args,
-      env: environ(),
+      env: ChildEnv.inherited(),
       health: "/",
       startupMs: VIDEO_STARTUP_MS
     }

@@ -6,7 +6,7 @@ import { spawnSync } from "node:child_process"
 import { delimiter, dirname, join, resolve } from "node:path"
 import type { Generation, Spec } from "../catalog/spec.ts"
 import * as ChildEnv from "../childenv/childenv.ts"
-import { type CommandContext, environ, installedBinary, type ServiceCommand } from "./command.ts"
+import { type CommandContext, installedBinary, type ServiceCommand } from "./command.ts"
 import { failure, type RuntimeFailure } from "./errors.ts"
 import { fileExists } from "./files.ts"
 import type { Life } from "./life.ts"
@@ -84,12 +84,12 @@ export const sdServerCommand = (
       if (o.prediction !== "") args.push("--prediction", o.prediction)
     }
     args.push("--listen-ip", host, "--listen-port", String(port))
-    const env = environ()
+    const env = ChildEnv.inherited()
     if (process.platform === "linux") {
       const refused = requireSdGPUContract(bin)
       if (refused !== undefined) return yield* refused
       let ld = dirname(bin)
-      const v = process.env["LD_LIBRARY_PATH"] ?? ""
+      const v = ChildEnv.cleanRecord()["LD_LIBRARY_PATH"] ?? ""
       if (v !== "") ld += delimiter + v
       env.push(`LD_LIBRARY_PATH=${ld}`)
     }
@@ -106,7 +106,7 @@ export const sdServerCommand = (
 export const requireSdGPUContract = (bin: string): RuntimeFailure | undefined => {
   const r = spawnSync(bin, ["--localbase-capabilities"], {
     timeout: 5000,
-    env: ChildEnv.cleanRecord(process.env),
+    env: ChildEnv.cleanRecord(),
     encoding: "utf8"
   })
   if (r.error === undefined && r.status === 0 && (r.stdout ?? "").trim() === "localbase-sd-gpu-pci-v1") return undefined

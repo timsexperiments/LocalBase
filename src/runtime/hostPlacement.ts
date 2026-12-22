@@ -27,7 +27,7 @@ export interface HostPlacementOptions {
 
 /** What a program prints for --help. */
 export const helpText = (bin: string): string => {
-  const r = spawnSync(bin, ["--help"], { timeout: 5000, env: ChildEnv.cleanRecord(process.env), encoding: "utf8" })
+  const r = spawnSync(bin, ["--help"], { timeout: 5000, env: ChildEnv.cleanRecord(), encoding: "utf8" })
   return `${r.stdout ?? ""}${r.stderr ?? ""}`
 }
 
