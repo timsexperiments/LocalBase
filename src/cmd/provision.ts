@@ -94,7 +94,7 @@ export const taskPlan = (c: Ctx) =>
       c.info`First candidate for ${task}: ${pick.modelId}`
       c.info`Additional model files: ${pick.missingWeightBytes === null ? "unknown" : Math.ceil(pick.missingWeightBytes / 1_000_000) + " MB"}. Runtime downloads are separate.`
       const onGpu = pick.gpuMemoryGiB > 0 ? `, plus ${pick.gpuMemoryGiB} GiB on the GPU` : ""
-      c.info`Planning minimum: ${pick.planningMinimumGiB} GiB${onGpu} (${pick.memorySource}). Review the backend and license with models show before installing.`
+      c.info`Planning minimum: ${pick.planningMinimumGiB} GiB${onGpu} (${pick.memorySource}). Backend: ${pick.backendId ?? "known once downloaded"}. Review the license with models show before installing.`
       c.info`Not checked: ${plan.unchecked.join(", ")}.`
     } else {
       c.info`No candidate for ${task}. Review the limits, available memory and catalog.`

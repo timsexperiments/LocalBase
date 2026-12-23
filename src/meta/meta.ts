@@ -490,19 +490,25 @@ export const queryWithText = (
 }
 
 /**
- * `models recommend`'s picks: at most six of kind's catalog models that fit in this memory, or in gpuGb of
- * the GPU's when given.
+ * `models recommend`'s picks: at most six of these models of one kind that fit in this memory, or in gpuGb
+ * of the GPU's when given.
  * LLMs come largest first and leave out those with their own runtime; other kinds come smallest on disk
  * first. Video has none.
  */
-export const recommend = (cat: Catalog, kind: string, memory: MachineMemory, gpuGb?: number): Array<Spec> => {
+export const recommend = (
+  cat: Catalog,
+  models: ReadonlyArray<Spec>,
+  kind: string,
+  memory: MachineMemory,
+  gpuGb?: number
+): Array<Spec> => {
   const fit = (s: Spec) => fitFor(s, memory, undefined, [], cat.plannableFeedPeaks(s))
   const minGb = (s: Spec) => fit(s).minVramGb
   const fits = (s: Spec) =>
     gpuGb === undefined ? minGb(s) <= memory.totalGb : (fit(s).gpuMemoryGb || minGb(s)) <= gpuGb
-  const picks = cat
-    .all()
-    .filter((s) => s.kind === kind && kind !== "video" && fits(s) && !(kind === "llm" && s.llmRuntime !== undefined))
+  const picks = models.filter(
+    (s) => s.kind === kind && kind !== "video" && fits(s) && !(kind === "llm" && s.llmRuntime !== undefined)
+  )
   picks.sort((a, b) => (kind === "llm" ? minGb(b) - minGb(a) : a.storageGb - b.storageGb))
   return picks.slice(0, 6)
 }

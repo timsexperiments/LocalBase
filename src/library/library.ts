@@ -113,6 +113,29 @@ export const packaged = (d: Definition): boolean =>
   hasPinnedRuntime(d.runtime.executable) &&
   (d.runtime.managed || cpuOnly(d))
 
+export const catalogEntry = (root: Root, s: Spec): Entry => ({
+  model: fromSpec(s),
+  dir: root.modelsDir(s.kind),
+  imported: false,
+  spec: s
+})
+
+/** The backend that runs a model on a device: the one chosen for it there, else the recommended one. */
+export const selectionOf = Effect.fnUntraced(function* (
+  device: {
+    readonly registry: Registry
+    readonly host: Host
+    readonly deviceId: string
+    readonly store: Store | undefined
+  },
+  e: Entry,
+  inspections: ReadonlyMap<string, Inspection> = inspectEntry(e)
+) {
+  const c = device.store === undefined ? undefined : yield* device.store.backendChoice(e.model.id, device.deviceId)
+  const choice = c === undefined ? undefined : { mode: MODE_MANUAL, backendId: c.backendId, variantId: c.variantId }
+  return resolve(device.registry, e.model, device.host, inspections, choice)
+})
+
 const LLM_TASKS = ["chat", "embeddings", "decision"]
 
 /** The model view of one root on this device. */
@@ -167,10 +190,6 @@ export class Library {
     return this.currentHost
   }
 
-  private catalogEntry(s: Spec): Entry {
-    return { model: fromSpec(s), dir: this.root.modelsDir(s.kind), imported: false, spec: s }
-  }
-
   imported() {
     return importedEntries(this.root.dir, this.store)
   }
@@ -180,7 +199,7 @@ export class Library {
     // Refreshed each time the effect runs, not when it is built.
     return Effect.suspend(() => {
       this.refresh()
-      const catalog = this.catalog.all().map((s) => this.catalogEntry(s))
+      const catalog = this.catalog.all().map((s) => catalogEntry(this.root, s))
       return Effect.map(this.imported(), (imported) => [...catalog, ...imported])
     })
   }
@@ -196,7 +215,7 @@ export class Library {
     const self = this
     return Effect.gen(function* () {
       const s = self.catalog.byId(id)
-      if (s !== undefined) return self.catalogEntry(s)
+      if (s !== undefined) return catalogEntry(self.root, s)
       const found = (yield* self.imported()).find((e) => e.model.id === id)
       if (found === undefined) return yield* new NotFoundError()
       return found
@@ -209,12 +228,9 @@ export class Library {
 
   /** Resolves the backend that runs a model on this device. */
   selection(e: Entry) {
-    const self = this
-    return Effect.gen(function* () {
-      self.refresh()
-      const c = yield* self.store.backendChoice(e.model.id, self.deviceId)
-      const choice = c === undefined ? undefined : { mode: MODE_MANUAL, backendId: c.backendId, variantId: c.variantId }
-      return resolve(self.registry, e.model, self.host(), self.inspect(e), choice)
+    return Effect.suspend(() => {
+      const { registry, deviceId, store } = this
+      return selectionOf({ registry, deviceId, store, host: this.host() }, e)
     })
   }
 

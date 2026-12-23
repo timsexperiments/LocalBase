@@ -36,7 +36,7 @@ test.each(["llm", "stt", "tts", "image"])("at most six %s models are recommended
   const machine = (totalGb: number) => ({ totalGb, unified: true })
   const minimum = (s: Spec) => fitFor(s, machine(0), undefined, [], catalog.plannableFeedPeaks(s)).minVramGb
   for (const vram of [4, 8, 24, 1000]) {
-    const picks = recommend(catalog, kind, machine(vram))
+    const picks = recommend(catalog, catalog.all(), kind, machine(vram))
     expect(picks.length).toBeLessThanOrEqual(6)
     expect(picks.every((s) => s.kind === kind && minimum(s) <= vram)).toBe(true)
     const order = picks.map((s) => (kind === "llm" ? -minimum(s) : s.storageGb))
@@ -44,7 +44,7 @@ test.each(["llm", "stt", "tts", "image"])("at most six %s models are recommended
     if (kind === "llm") expect(picks.some((s) => s.llmRuntime !== undefined)).toBe(false)
   }
   const offered = catalog.all().filter((s) => s.kind === kind && s.llmRuntime === undefined)
-  expect(recommend(catalog, kind, machine(1000))).toHaveLength(Math.min(offered.length, 6))
+  expect(recommend(catalog, catalog.all(), kind, machine(1000))).toHaveLength(Math.min(offered.length, 6))
 })
 
 test("a model is projected onto this computer, and a failed read of its measurements is told", async () => {

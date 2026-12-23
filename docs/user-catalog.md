@@ -13,7 +13,7 @@ local-base models show qwen3.5-4b-q4_k_m
 local-base models install qwen3.5-4b-q4_k_m
 ```
 
-`recommend` changes nothing. The tasks are `chat`, `coding`, `embeddings`, `decisions`, `transcription`, `speech`, `image`, `image-edit` and `video`. `--max-weights-mb` limits the download, not counting runtimes.
+`recommend` changes nothing. It suggests only models that a backend on this computer can run. The tasks are `chat`, `coding`, `embeddings`, `decisions`, `transcription`, `speech`, `image`, `image-edit` and `video`. `--max-weights-mb` limits the download, not counting runtimes.
 
 `models provision` does it in one step: it shows a plan, and with `--apply` it downloads the model, verifies it and makes it the default.
 

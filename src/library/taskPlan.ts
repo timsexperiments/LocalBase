@@ -15,6 +15,7 @@ import { observedFit } from "../runtime/fit.ts"
 import type { Config } from "../store/config.ts"
 import { ReadError } from "../store/errors.ts"
 import type { Store } from "../store/handle.ts"
+import { deviceBackends } from "./deviceBackends.ts"
 
 const chat = (s: Spec) => s.kind === "llm" && s.llmRuntime === undefined
 export const TASKS: Readonly<Record<string, (s: Spec) => boolean>> = {
@@ -77,10 +78,11 @@ export const planTask = (e: TaskRoot, request: TaskRequest) =>
     const policy = e.config.systemReserve
     const reserve = reserveBytes({ percent: policy.percent, minimumGB: policy.minimumGb }, topology.systemCapacity)
     const disk = freeBytes(join(e.root.dir, "models"))
-    const unchecked = ["backend", "runtime_download", "inference"]
+    const unchecked = ["runtime_download", "inference"]
     if (api === "responses") unchecked.push("client_compatibility")
     if (!topology.unified || available < 0) unchecked.push("memory_admission")
     if (disk === null) unchecked.push("disk_space")
+    const backendFor = yield* deviceBackends(e.root, e.store)
     const models = []
     for (const s of e.catalog.all()) {
       if (id && s.modelId !== id) continue
@@ -107,6 +109,8 @@ export const planTask = (e: TaskRoot, request: TaskRequest) =>
         reasons.push("missing_integrity_metadata")
       const restriction = ineligible(s, e.config.allowExperimental)
       if (restriction) reasons.push("ineligible")
+      const { backendId, runs } = yield* backendFor(s)
+      if (runs === "no") reasons.push("no_backend")
       if (limit !== undefined && (fit.gpuMemoryGb || fit.minVramGb) > limit) reasons.push("over_vram_limit")
       if (bytes === null && max !== undefined) reasons.push("size_unknown")
       if (bytes !== null && max !== undefined && bytes > max * 1_000_000) reasons.push("over_weight_budget")
@@ -123,6 +127,7 @@ export const planTask = (e: TaskRoot, request: TaskRequest) =>
       models.push({
         modelId: s.modelId,
         kind: s.kind,
+        backendId: backendId || null,
         trust: s.trust,
         commercialStatus: s.commercialStatus,
         licenseNotes: s.catch,
@@ -143,6 +148,7 @@ export const planTask = (e: TaskRoot, request: TaskRequest) =>
         a.modelId.localeCompare(b.modelId)
     )
     const pick = models.find((m) => m.reasons.length === 0)
+    if (pick?.backendId === null) unchecked.push("backend")
     return {
       task,
       api: api || null,

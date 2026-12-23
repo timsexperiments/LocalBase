@@ -4,6 +4,7 @@ import { expect, test } from "bun:test"
 import { existsSync, readFileSync, truncateSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { Effect } from "effect"
+import { deviceId } from "../../src/backends/host.ts"
 import { openEnv, storeOf } from "../../src/cmd/env.ts"
 import { withOperation } from "../../src/lease/lease.ts"
 import { provisionModel } from "../../src/library/provision.ts"
@@ -50,6 +51,21 @@ test.each([
   expect(plan.models[0].reasons).toContain(reason)
 })
 
+test("a model that nothing on this computer can run is never recommended", async () => {
+  const cli = await box.root(roomyHost(true))
+  const plan = () => cli.json("models recommend --task speech")
+  const { recommendedModelId, models } = await plan()
+  expect(models).toContainEqual(expect.objectContaining({ modelId: recommendedModelId, backendId: "tts-server" }))
+  const device = await run(deviceId({}))
+  await cli.store((st) => st.setBackendChoice(recommendedModelId, device, "a-removed-backend", ""))
+  expect(await plan()).toMatchObject({
+    ...{ status: "no_match", recommendedModelId: null },
+    models: expect.arrayContaining([expect.objectContaining({ backendId: null, reasons: ["no_backend"] })])
+  })
+  const ofKind = await cli.json("models recommend --kind tts")
+  expect(ofKind.models.map((m: { id: string }) => m.id)).not.toContain(recommendedModelId)
+})
+
 test("a plan says what it could not check", async () => {
   const cli = box.noRoot(roomyHost(false))
   const split = await cli.json("models recommend --task embeddings --max-weights-mb 1000")
@@ -85,6 +101,8 @@ test("provision verifies the files it has, saves the default, and can be repeate
   await cli.refused("--task chat", "models provision --task coding --model tiny-chat")
   await cli.refused("library import", "models recommend --task chat --model outside-catalog")
   const provision = "models provision --task chat --model tiny-chat --max-weights-mb 0 --apply"
+  const plan = await cli.json("models recommend --task chat --model tiny-chat")
+  expect(plan.unchecked).toContain("backend")
   for (let i = 0; i < 2; i++) expect(await cli.json(provision)).toMatchObject({ verified: true })
   expect(await cli.ok("config show")).toContain('activeLlmModel = "tiny-chat"')
   writeFileSync(weights, "oops")

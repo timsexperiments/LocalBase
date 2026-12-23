@@ -7,6 +7,7 @@ import { specJson, VIDEO_MODEL_REFUSAL, videoRunsAnywhere } from "../catalog/spe
 import { type Ctx, inputf, type Option } from "../cli/cli.ts"
 import { padLeft, padRight } from "../cli/table.ts"
 import { enableInstalled } from "../conf/conf.ts"
+import { deviceBackends } from "../library/deviceBackends.ts"
 import { catalogInstalls, type InstalledModel, installedModels } from "../library/installed.ts"
 import { GIB } from "../memory/estimate.ts"
 import { detailLines, PLANNING_MINIMUM_NOTE } from "../meta/labels.ts"
@@ -305,7 +306,11 @@ const modelsRecommend = (): Cmd => ({
         const vram = yield* c.int("vram")
         if (vram !== undefined && vram <= 0) return yield* inputf("vram: must be a positive integer")
         const memory = machineOf(e)
-        const picks = recommend(e.catalog, kind, memory, vram)
+        const backendFor = yield* deviceBackends(e.root, e.store)
+        const runnable = yield* Effect.filter(e.catalog.all(), (s) =>
+          Effect.map(backendFor(s), ({ runs }) => runs !== "no")
+        )
+        const picks = recommend(e.catalog, runnable, kind, memory, vram)
         const limit = vram ?? memory.totalGb
         c.info`Recommended ${kind.toUpperCase()} models for ${limit} GB of ${vram === undefined ? "memory" : "GPU memory"}:`
         const out: Array<Record<string, unknown>> = []
