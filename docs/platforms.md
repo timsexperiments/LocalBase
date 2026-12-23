@@ -10,7 +10,7 @@ This page says what has actually been run, and on what. "Not run" doesn't mean i
 | **Windows x64** ([preview](install.md#windows-x64-preview)) | CPU, not run | CPU, not run | Kokoro, imported, not run | CPU, not run | Needs NVIDIA, not run |
 | **Linux ARM64, macOS Intel** | No runtime | No runtime | No runtime | No runtime | Not supported |
 
-"No runtime" means the gateway, the web interface and the CLI run, but LocalBase packages nothing to run a model with. Those requests answer `409 backend_not_selected`. You can set `LOCALBASE_LLAMA_SERVER` or add your own backend with `local-base backends add`. Nobody has tried that there.
+"No runtime" means the gateway, the web interface and the CLI run, but LocalBase packages nothing to run a model with. Those requests answer `409 backend_not_selected`. You can set `LOCALBASE_LLAMA_SERVER`, put `llama-server` on your `PATH`, or add your own backend with `local-base backends add`. Nobody has tried that there.
 
 **These results came from development builds of 0.2.0, some of them older than the current code,** on a Mac with an M4 Max and 64 GB, and on GitHub's Linux and Intel Mac machines. The released archives still have to be checked. See the [release checklist](release-checklist.md).
 

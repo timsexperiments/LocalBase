@@ -124,14 +124,6 @@ describe("a recommendation", () => {
     const notPinned: ReadonlyArray<[B.Host, string, string]> = [
       [{ ...linux, unpinned: { "crispasr-cpu": true } }, "crispasr-cpu", B.CODE_MANUAL_ONLY],
       [
-        {
-          ...mac({ "crispasr-metal": B.MISSING, "crispasr-cpu": B.MISSING }),
-          unpackaged: { "crispasr-metal": true, "crispasr-cpu": true }
-        },
-        "crispasr-metal",
-        B.CODE_NO_MANAGED_PACKAGE
-      ],
-      [
         { ...computer("linux", ["vulkan", "cpu"], vulkan), unpackaged: { "crispasr-cpu": true } },
         "crispasr-vulkan",
         B.CODE_MANUAL_ONLY
@@ -147,6 +139,25 @@ describe("a recommendation", () => {
 
 describe("a backend's rating", () => {
   const metal = builtIn.get("llama.cpp-metal")!
+
+  test.each<[string, string, string, Model]>([
+    ["linux", "arm64", "llama.cpp-cpu", chat(gguf("qwen3"))],
+    ["darwin", "x64", "llama.cpp-cpu", chat(gguf("qwen3"))],
+    ["linux", "x64", "crispasr-cpu", speech]
+  ])("on %s/%s refuses %s, which has no package there, until there is a program for it", (os, arch, id, m) => {
+    const on = (install: string) =>
+      B.newHost(
+        ["cpu"],
+        builtIn,
+        () => install,
+        () => false,
+        { os, arch }
+      )
+    const rate = (host: B.Host) => B.recommend(builtIn, m, host).options.find((o) => o.backendId === id)!
+    const { rating, reasons } = rate(on(B.MISSING))
+    expect([rating, reasons.map((r) => r.code)]).toEqual([B.INCOMPATIBLE, [B.CODE_NO_MANAGED_PACKAGE]])
+    expect(B.plausible(rate(on(B.INSTALLED)).rating)).toBe(true)
+  })
 
   test("is never likely on a file's name alone", () => {
     const named = {

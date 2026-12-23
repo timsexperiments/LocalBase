@@ -7,7 +7,6 @@ import { probeAccelerators } from "../backends/host.ts"
 import type { Catalog } from "../catalog/catalog.ts"
 import { recordActive } from "../conf/active.ts"
 import { ineligible } from "../conf/conf.ts"
-import { environment, valueOf } from "../conf/environment.ts"
 import type * as GatewayConfig from "../conf/GatewayConfig.ts"
 import { byId } from "../install/byid.ts"
 import { open as openLibrary } from "../library/library.ts"
@@ -19,7 +18,7 @@ import { type GPUMemory, gpuMemoryNowWith } from "../memory/specs.ts"
 import { type HostProvider, makeHostProvider, probeGpuWorkingSet } from "../memory/host.ts"
 import { RESERVE_BYTES } from "../placement/placement.ts"
 import type { Root } from "../root/root.ts"
-import { resolveBinary } from "../runtime/binaries.ts"
+import { ownPrograms, resolveBinary } from "../runtime/binaries.ts"
 import { failure, type RuntimeFailure } from "../runtime/errors.ts"
 import { hostPlacement } from "../runtime/hostPlacement.ts"
 import { LLM, llmDeps } from "../runtime/llm.ts"
@@ -84,13 +83,6 @@ export const installer = (
 }
 
 /** The configured external binaries of the media backends, by name ("" means the managed one). */
-const mediaBinaries: Effect.Effect<Record<string, string>> = Effect.all({
-  "whisper-server": valueOf(environment.whisperServer),
-  "tts-server": valueOf(environment.ttsServer),
-  crispasr: valueOf(environment.crispasr),
-  "sd-server": valueOf(environment.sdServer)
-})
-
 export interface RuntimeInput {
   readonly options: ServeOptions
   readonly settings: GatewayConfig.GatewaySettings
@@ -190,7 +182,7 @@ export const makeRuntimes = Effect.fnUntraced(function* (input: RuntimeInput) {
   library.hfToken = () => llm.config().hfToken
 
   // The media modalities: one supervised backend each.
-  const binaries = yield* mediaBinaries
+  const binaries = yield* ownPrograms
   const hostPort = (name: string, defaultHost: string, defaultPort: number): readonly [string, number] => {
     const asked = options.media?.[name]
     const h = asked?.host !== undefined && asked.host !== "" ? asked.host : defaultHost

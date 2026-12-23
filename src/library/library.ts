@@ -49,7 +49,7 @@ import {
 } from "../models/model.ts"
 import type { Root } from "../root/root.ts"
 import { FileSystemError } from "../safefile/safefile.ts"
-import { executable, hasPinnedRuntime, resolveBinary } from "../runtime/binaries.ts"
+import { executable, hasPinnedRuntime, ownPrograms, resolveBinary } from "../runtime/binaries.ts"
 import {
   failure,
   LaunchError,
@@ -106,19 +106,18 @@ const runsOnThisPlatform = (d: Definition): boolean =>
 
 const cpuOnly = (d: Definition): boolean => d.platforms.every((p) => p.accelerator === "cpu")
 
-/** Reports a backend's install state from the managed runtime layout (and a custom backend's own executable). */
+/** Reports a backend's install state from the managed runtime layout and the person's own programs. */
 export const installState =
-  (runtimesDir: string) =>
+  (runtimesDir: string, programs: Readonly<Record<string, string>>) =>
   (d: Definition): string => {
     if (!runsOnThisPlatform(d)) return MISSING
     if (d.launch !== undefined && d.launch.command !== "") return executable(d.launch.command) ? INSTALLED : MISSING
-    if (d.runtime === undefined) return MISSING
-    if (typeof resolveBinary(runtimesDir, d.runtime.executable) === "string") {
-      // a managed package for another build does not run this one
-      return d.runtime.managed || cpuOnly(d) ? INSTALLED : MISSING
-    }
-    if ((d.runtime.managed || cpuOnly(d)) && hasPinnedRuntime(d.runtime.executable)) return INSTALLABLE
-    return MISSING
+    // A program of the same name may be another build, which does not run this one.
+    if (d.runtime === undefined || !(d.runtime.managed || cpuOnly(d))) return MISSING
+    const own = programs[d.runtime.executable]
+    if (own) return executable(own) ? INSTALLED : MISSING
+    if (typeof resolveBinary(runtimesDir, d.runtime.executable) === "string") return INSTALLED
+    return hasPinnedRuntime(d.runtime.executable) ? INSTALLABLE : MISSING
   }
 
 /** Reports a managed package for a built-in backend on this platform. */
@@ -148,9 +147,10 @@ export class Library {
     readonly catalog: Catalog,
     readonly registry: Registry,
     readonly deviceId: string,
-    accelerators: ReadonlyArray<string>
+    accelerators: ReadonlyArray<string>,
+    private readonly programs: Readonly<Record<string, string>>
   ) {
-    this.currentHost = newHost(accelerators, registry, installState(root.runtimesDir), packaged)
+    this.currentHost = newHost(accelerators, registry, installState(root.runtimesDir, programs), packaged)
     this.jobs = new Jobs(this)
   }
 
@@ -174,7 +174,7 @@ export class Library {
     this.currentHost = newHost(
       this.currentHost.accelerators,
       this.registry,
-      installState(this.root.runtimesDir),
+      installState(this.root.runtimesDir, this.programs),
       packaged
     )
   }
@@ -453,7 +453,7 @@ export const open = Effect.fnUntraced(function* (
 ) {
   const reg = yield* loadBackends(r.dir)
   const id = yield* probeDeviceId({})
-  const l = new Library(r, st, cat, reg, id, accelerators)
+  const l = new Library(r, st, cat, reg, id, accelerators, yield* ownPrograms)
   l.refresh()
   yield* pruneStaging(r.dir, "")
   return l

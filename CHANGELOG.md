@@ -31,6 +31,7 @@ See the [versioning policy](docs/versioning.md) for what is stable before 1.0.
 - **OpenTelemetry metrics** beside traces and logs, and Prometheus metrics at `GET /metrics`.
 - **One readable trace for each request,** from the queue and model load to the tokens, with no file names, paths or addresses in it. See [telemetry](docs/operations.md#telemetry).
 - **Host and admission API:** `GET /_localbase/host` and `GET /_localbase/models/{id}/admission`. See [host and admission API](docs/host-api.md).
+- **A backend with nothing to run is not offered:** where LocalBase has no package for a built-in backend and you have no program for it, its rating says so.
 - **CrispASR speech** on macOS and Windows, with `local-base speech marking on|off`. See [speech marking](docs/speech-marking.md).
 - **Failed installs say why.** See [install failures](docs/install-failures.md).
 - **Linux says what it needs:** a missing library or a system too old for a runtime is named with what to install, `doctor` checks for it, and `start` says when the service would stop at sign-out. See [what Linux needs](docs/install.md#what-linux-needs).

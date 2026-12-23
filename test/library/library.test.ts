@@ -8,9 +8,11 @@ import { basename, join } from "node:path"
 import { importedDir } from "../../src/acquire/acquire.ts"
 import { progress } from "../../src/acquire/plan.ts"
 import { isDecision, isEmbedding } from "../../src/catalog/spec.ts"
+import { INSTALLED, loadSync, MISSING } from "../../src/backends/backends.ts"
 import { chatCandidates, installedBytes } from "../../src/library/chatCandidates.ts"
 import { safeFile } from "../../src/library/files.ts"
 import { installedModels, looseModelFile } from "../../src/library/installed.ts"
+import { installState } from "../../src/library/library.ts"
 import { decodeModel, marshalModel, model } from "../../src/models/model.ts"
 import { NotInstalledError } from "../../src/runtime/errors.ts"
 import { Service, serviceDeps } from "../../src/runtime/service.ts"
@@ -230,4 +232,11 @@ test("what a launch's download has to tell goes in the log, and only that", asyn
   expect(logs.records).toMatchObject([
     { level: "Warn", message: "It was fetched again.", ann: { model_id: "m", file: "m.gguf" } }
   ])
+})
+
+test("a backend is installed when the person has their own program for it, and only if it runs", () => {
+  const cpu = loadSync("").get("llama.cpp-cpu")!
+  const here = { ...cpu, platforms: [{ os: "*", arch: "*", accelerator: "cpu" }] }
+  const state = (path: string) => installState(tempDir(), { "llama-server": path })(here)
+  expect([state(process.execPath), state("/nonexistent")]).toEqual([INSTALLED, MISSING])
 })
