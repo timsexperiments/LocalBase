@@ -86,6 +86,22 @@ test("a Hugging Face import is pinned to a commit, and its token goes to Hugging
   for (const secret of ["sig123secret", "hf_testtoken123"]) expect(shown + exportModel(model)).not.toContain(secret)
 })
 
+test.each([
+  ["the smallest", ["mmproj-small-8b-f16.gguf:9", "mmproj-small-8b-Q8_0.gguf:5"], "mmproj-small-8b-Q8_0.gguf"],
+  ["not BF16", ["mmproj-BF16.gguf:9", "mmproj-F16.gguf:9", "mmproj-F32.gguf:18"], "mmproj-F16.gguf"],
+  ["its own", ["mmproj-large-70b-f16.gguf:5", "mmproj-small-8b-f16.gguf:9"], "mmproj-small-8b-f16.gguf"],
+  ["none for another model", ["mmproj-large-70b-f16.gguf:5", "mmproj-large-70b-Q8_0.gguf:4"], undefined]
+])("of several image encoders an import takes %s", async (_, projectors, chosen) => {
+  const siblings = ["Small-8B-Q4_K_M.gguf:20", ...projectors].map((entry) => {
+    const [rfilename, size] = entry.split(":")
+    return { rfilename, size: Number(size) }
+  })
+  const hub = serve(() => Response.json({ sha: "1".repeat(40), pipeline_tag: "image-text-to-text", siblings }))
+  setEnv({ HF_ENDPOINT: hub.url })
+  const plan = await run(resolve(tempDir(), { source: "hf:org/m" }))
+  expect(plan.files.find((f) => f.role === ROLE_PROJECTOR)?.filename).toBe(chosen)
+})
+
 test("a Hugging Face token never follows a redirect to another host, even one its profile file names", async () => {
   const cdn = serveFile(WEIGHTS)
   const siblings = [{ rfilename: "m.gguf", lfs: { sha256: sha256(WEIGHTS), size: WEIGHTS.length } }]

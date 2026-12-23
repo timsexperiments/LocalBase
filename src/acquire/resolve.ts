@@ -181,6 +181,23 @@ const decodeInfo = (bytes: Uint8Array): HfInfo | undefined => {
 const isGguf = (n: string) => lowerCase(n).endsWith(".gguf")
 const isProjector = (n: string) => isGguf(n) && lowerCase(base(n)).includes("mmproj")
 
+/** A GGUF's model name, without its quantization or `mmproj`. */
+const modelName = (n: string) =>
+  lowerCase(stem(base(n)))
+    .replace("mmproj", "")
+    .replace(/(^|[-_.])(ud-)?(i?q\d\w*|b?f16|f32)$/, "")
+    .replace(/^[-_.]+|[-_.]+$/g, "")
+
+/** The image or audio encoder for these weights: the smallest of the ones for this model, BF16 last. */
+const projectorFor = (weights: string, sibs: ReadonlyArray<{ readonly name: string; readonly size: number }>) => {
+  const projectors = sibs.filter((s) => isProjector(s.name))
+  if (projectors.length <= 1) return projectors[0]?.name
+  const bf16 = (n: string) => Number(lowerCase(n).includes("bf16"))
+  return projectors
+    .filter((s) => ["", "model", modelName(weights)].includes(modelName(s.name)))
+    .sort((a, b) => bf16(a.name) - bf16(b.name) || a.size - b.size)[0]?.name
+}
+
 const resolveHf = Effect.fnUntraced(function* (repo: string, file: string, req: Req, profile: Profile | undefined) {
   if (!HF_REPO_RE.test(repo)) return yield* fail(`${quoted(repo)} is not a Hugging Face repository (owner/name)`)
   const rev = req.revision === "" ? "main" : req.revision
@@ -286,13 +303,11 @@ const resolveHf = Effect.fnUntraced(function* (repo: string, file: string, req: 
       }
     }
   }
-  // A single projector next to GGUF weights is the vision/audio companion.
   const first = files[0] ?? ""
-  if (files.length > 0 && isGguf(first) && !isProjector(first)) {
-    const projectors = sibs.filter((s) => isProjector(s.name)).map((s) => s.name)
-    const only = projectors[0]
-    if (projectors.length === 1 && only !== undefined) {
-      const err = add(only, ROLE_PROJECTOR, false)
+  if (isGguf(first) && !files.some(isProjector)) {
+    const projector = projectorFor(first, sibs)
+    if (projector !== undefined) {
+      const err = add(projector, ROLE_PROJECTOR, false)
       if (err !== undefined) return yield* err
     }
   }
