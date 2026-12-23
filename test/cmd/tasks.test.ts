@@ -4,7 +4,7 @@ import { expect, test } from "bun:test"
 import { existsSync, readFileSync, truncateSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { Effect } from "effect"
-import { deviceId } from "../../src/backends/host.ts"
+import { deviceId, probeAccelerators } from "../../src/backends/host.ts"
 import { openEnv, storeOf } from "../../src/cmd/env.ts"
 import { withOperation } from "../../src/lease/lease.ts"
 import { provisionModel } from "../../src/library/provision.ts"
@@ -15,6 +15,10 @@ import { catalogFile, tinyChat } from "./models.ts"
 const box = sandbox()
 
 const CHAT = "qwen3.5-4b-q4_k_m"
+
+/** Only chat, embeddings and decisions have a backend that runs without a GPU. */
+const accelerators = await run(probeAccelerators())
+const hasGpu = accelerators.includes("metal") || accelerators.includes("vulkan")
 
 test("the defaults can be shown and validated without creating a root", async () => {
   const cli = box.noRoot(roomyHost())
@@ -28,17 +32,24 @@ test.each([
   ["coding", "qwen3.5-4b"],
   ["embeddings", "qwen3-embedding"],
   ["decisions", "clef"],
-  ["transcription", "whisper-base"],
-  ["speech", "qwen3-tts"],
-  ["image", "dreamshaper"],
-  ["image-edit", "juggernaut"]
-])("a fresh machine is recommended a small model for %s, and gets no root", async (task, model) => {
-  const cli = box.noRoot(roomyHost(true))
-  const plan = await cli.json(`models recommend --task ${task}`)
-  expect(plan).toMatchObject({ initialized: false, unchecked: expect.arrayContaining(["inference"]) })
-  expect(plan.recommendedModelId).toStartWith(model)
-  expect(existsSync(cli.dir)).toBe(false)
-})
+  ...(hasGpu
+    ? [
+        ["transcription", "whisper-base"],
+        ["speech", "qwen3-tts"],
+        ["image", "dreamshaper"],
+        ["image-edit", "juggernaut"]
+      ]
+    : [])
+] as Array<[string, string]>)(
+  "a fresh machine is recommended a small model for %s, and gets no root",
+  async (task, model) => {
+    const cli = box.noRoot(roomyHost(true))
+    const plan = await cli.json(`models recommend --task ${task}`)
+    expect(plan).toMatchObject({ initialized: false, unchecked: expect.arrayContaining(["inference"]) })
+    expect(plan.recommendedModelId).toStartWith(model)
+    expect(existsSync(cli.dir)).toBe(false)
+  }
+)
 
 test.each([
   ["--max-weights-mb 0", roomyHost(true), "over_weight_budget"],
@@ -51,7 +62,16 @@ test.each([
   expect(plan.models[0].reasons).toContain(reason)
 })
 
-test("a model that nothing on this computer can run is never recommended", async () => {
+test.skipIf(hasGpu).each(["transcription", "speech", "image", "image-edit"])(
+  "without a GPU, nothing is recommended for %s, and the plan says why",
+  async (task) => {
+    const plan = await box.noRoot(roomyHost()).json(`models recommend --task ${task}`)
+    expect(plan).toMatchObject({ status: "no_match", recommendedModelId: null })
+    for (const { reasons } of plan.models) expect(reasons).toContain("no_backend")
+  }
+)
+
+test.skipIf(!hasGpu)("a model whose chosen backend is gone is never recommended", async () => {
   const cli = await box.root(roomyHost(true))
   const plan = () => cli.json("models recommend --task speech")
   const { recommendedModelId, models } = await plan()
