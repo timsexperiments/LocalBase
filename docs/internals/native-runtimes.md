@@ -56,7 +56,7 @@ Each release workflow runs from `main`, takes the new tag as `runtime_tag`, and 
 
 ### Next: Linux on older systems, and transcription without a GPU
 
-1. Merge the change to `main`.
+1. Open the pull request. Its runs of the three release workflows build and test every platform, and publish nothing. Merge it once they pass.
 2. Run **Release Whisper Runtime** with `whisper-v0.0.3`, and merge its pull request.
 3. Run **Build sd-server Runtime** with `sd-server-v0.0.3`, and merge its pull request.
 4. Run **Build tts-server Runtime** with `tts-server-v0.0.2`, and merge its pull request.
