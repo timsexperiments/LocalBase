@@ -21,7 +21,7 @@ export const CONSENT_STATEMENT =
   "I have the right to use this voice: it is my own, or its speaker has given permission for it to be cloned here."
 
 /** The voice names catalog runtimes provide; never usable as custom names. */
-export const BUILT_IN: ReadonlyArray<string> = ["default", "harbor", "willow", "af_heart", "af_bella"]
+export const BUILT_IN: ReadonlyArray<string> = ["default", "harbor", "willow", "af_heart"]
 
 export const ID_PATTERN = /^voice-[0-9a-f]{12}$/
 

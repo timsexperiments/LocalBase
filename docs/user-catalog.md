@@ -49,7 +49,7 @@ A tool-calling label means a model can call tools, not that it does so well. Try
 | Image editing | `juggernaut-xl-v9` | Juggernaut XL v9 (SDXL) | 15 GB |
 | Video, experimental | `fastwan2.2-ti2v-5b-q6_k` | FastWan2.2, text and first frame | 16 GB |
 
-Experimental models need `allowExperimental = true` in a [configuration file](declarative-config.md). The catalog also lists `wan2.2-s2v-14b-fp8`, a speech-to-video model that can't run on any computer LocalBase supports yet.
+Experimental models need `allowExperimental = true` in a [configuration file](declarative-config.md).
 
 ## Add a model from Hugging Face
 

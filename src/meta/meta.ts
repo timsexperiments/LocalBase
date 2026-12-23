@@ -146,7 +146,7 @@ export const features = (s: Spec): Array<string> => {
   const tags = s.capabilities.map((c) => c.id)
   if (s.outputFormat !== "") tags.push(s.outputFormat + "-output")
   if (s.ttsRuntime?.kind === "llama-tts") tags.push("catalog-reference-voices")
-  if (s.ttsRuntime?.kind === "kokoro-onnx") tags.push("bundled-native-voices")
+  if (s.ttsRuntime?.kind === "kokoro") tags.push("bundled-native-voices")
   if (s.experimentalRuntime) tags.push("experimental")
   if (s.videoCatalogOnly) tags.push("catalog-only")
   if (s.diffusionWeightsOnly) tags.push("diffusion-weights-only")
@@ -187,7 +187,7 @@ export const kindCapabilities = (s: Spec, voices: ReadonlyArray<Voice>): Record<
       }
     }
   }
-  if (s.kind === "tts" && tts?.kind === "kokoro-onnx") {
+  if (s.kind === "tts" && tts?.kind === "kokoro") {
     return {
       kind: "speech",
       outputFormats: ["wav"],

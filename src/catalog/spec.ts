@@ -46,16 +46,12 @@ export type Unsupported = typeof Unsupported.Type
 const ReferenceVoice = Schema.Struct({ name: text, artifactFilename: text, license: text, provenanceUrl: text })
 export type ReferenceVoice = typeof ReferenceVoice.Type
 
-const KokoroFiles = Schema.Struct({ model: text, config: text, tokenizer: text, tokenizerConfig: text })
-export type KokoroFiles = typeof KokoroFiles.Type
-
 const TTSRuntime = Schema.Struct({
-  /** llama-tts | kokoro-onnx */
+  /** llama-tts | kokoro */
   kind: text,
   projectorArtifactFilename: text,
   referenceVoices: list(ReferenceVoice),
-  artifacts: Schema.optionalKey(KokoroFiles),
-  voices: list(Schema.Struct({ name: text })),
+  voices: list(Schema.Struct({ name: text, artifactFilename: text })),
   defaultVoice: text
 })
 export type TTSRuntime = typeof TTSRuntime.Type

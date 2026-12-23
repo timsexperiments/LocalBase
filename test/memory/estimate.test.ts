@@ -40,8 +40,7 @@ test.each<[string, Array<number>, Array<number> | null]>([
   ["whisper-large-v3-turbo", [2494821387, 2161426187, 2092168203], [2076017728, 1900625920, 2076017728]],
   ["kokoro-82m-v1.0-q8", [1237992704, 1237992704, 0], null],
   ["z-image-turbo-q4_0", [14032149220, 7052827364, 14032149220], [13859679109, 7087439872, 13859679109]],
-  ["fastwan2.2-ti2v-5b-q6_k", [16947204016, 10813034416, 6979321856], [17156810998, 13746454528, 6979321856]],
-  ["wan2.2-s2v-14b-fp8", [34712345882, 23859584282, 19595788288], null]
+  ["fastwan2.2-ti2v-5b-q6_k", [16947204016, 10813034416, 6979321856], [17156810998, 13746454528, 6979321856]]
 ])("%s is estimated and measured", (modelId, estimate, measurement) => {
   const spec = catalog.byId(modelId)!
   expect(bytes(estimateCatalog(spec, undefined))).toEqual(estimate)

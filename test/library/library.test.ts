@@ -159,7 +159,7 @@ test("an added definition is an import; deleting it takes its files too", async 
   expect(fs.existsSync(dir)).toBe(false)
 })
 
-describe("Kokoro, whose own files no backend runs,", () => {
+describe("Kokoro", () => {
   const MODEL = "kokoro-82m-v1.0-q8"
   const voice = async () => {
     const l = await newTestLibrary()
@@ -208,7 +208,7 @@ test("every built-in model installs files that a Mac's backends run", () => {
   for (const spec of builtInCatalog().all()) {
     const m = fromSpec(spec)
     const { backendId, variantId } = recommend(registry, m, mac)
-    expect([spec.modelId, backendId !== ""]).toEqual([spec.modelId, spec.modelId !== "wan2.2-s2v-14b-fp8"])
+    expect(backendId, spec.modelId).not.toBe("")
     const files = variantById(m, variantId || "default")!.artifacts.map((a) => a.filename)
     expect(files).toEqual(spec.artifacts.map((a) => a.filename))
   }

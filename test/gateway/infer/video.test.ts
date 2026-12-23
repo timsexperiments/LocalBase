@@ -111,12 +111,18 @@ describe("native input", () => {
 
 describe("qualification", () => {
   const fast = { model: "fastwan2.2-ti2v-5b-q6_k", width: 480, height: 832, frames: 81 }
-  const talking = { model: "wan2.2-s2v-14b-fp8", width: 480, height: 640, frames: 33 }
+  const fastSpec = builtInCatalog().byId(fast.model)!
+  const talkingSpec = {
+    ...fastSpec,
+    modelId: "speech-to-video",
+    videoRuntime: { ...fastSpec.videoRuntime!, mode: "s2v" }
+  }
+  const talking = { ...fast, model: talkingSpec.modelId }
   const common = { prompt: "a lighthouse", fps: 16, input: { kind: "text" } }
   const qualify = (change: object) => {
     const body = { ...common, ...change } as Record<string, unknown>
     expect(validateVideoCreate(body).ok()).toBe(true)
-    const spec = builtInCatalog().byId(String(body["model"]))
+    const spec = [fastSpec, talkingSpec].find((s) => s.modelId === body["model"])
     const input = qualifiedVideoInput(body, spec)
     return input === undefined ? videoProfileMismatchMessage(body, spec) : JSON.parse(JSON.stringify(input))
   }
@@ -158,18 +164,15 @@ describe("qualification", () => {
   })
 
   test("a speech model requires speech input", () => {
-    expect(qualify(talking)).toBe(
-      "This local video model accepts exactly 480x640 (width x height), 33 frames at 16 fps; " +
-        'got 480x640, 33 frames at 16 fps. It also requires input.kind "speech".'
-    )
-    const portrait = { format: "png", data: png(480, 640) }
+    expect(qualify(talking)).toBe(only + '480x832, 81 frames at 16 fps. It also requires input.kind "speech".')
+    const portrait = { format: "png", data: still }
     const audio = { format: "wav", data: wav(16_000) }
     expect(qualify({ ...talking, input: { kind: "speech", portrait, audio } })).toMatchObject({
       kind: "speech",
-      videoFrames: 33,
+      videoFrames: 81,
       portrait,
       audio,
-      generation: { sampler: "euler", scheduler: "discrete", steps: 20, cfgScale: 6, flowShift: 3 }
+      generation: native.generation
     })
   })
 })
