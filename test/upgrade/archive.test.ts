@@ -1,146 +1,110 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** The archive readers behind Prepare: the tar and zip corners archive/tar and archive/zip handle. */
+/** Taking the one binary out of a release's archive: what's read as it, and what's refused. */
 import { expect, test } from "bun:test"
 import * as fs from "node:fs"
 import { join } from "node:path"
 import * as zlib from "node:zlib"
 import { archiveName, extractTarGz, extractZip } from "../../src/upgrade/archive.ts"
-import { tempDir, targz, zipped } from "./helpers.ts"
+import { targz, tempDir, zipped } from "./helpers.ts"
 
-const enc = new TextEncoder()
+const bytes = (text: string) => new TextEncoder().encode(text)
 const NAME = "local-base-linux-x64"
+const LIMIT = 1024
 
-const extract = async (kind: "tar" | "zip", archive: Uint8Array, limit = 1 << 20) => {
-  const dir = tempDir()
-  const path = join(dir, kind === "tar" ? "a.tar.gz" : "a.zip")
+/** What comes out of an archive, or why nothing does. */
+const extracted = async (extract: typeof extractTarGz, archive: Uint8Array, out = join(tempDir(), "out")) => {
+  const path = join(tempDir(), "archive")
   fs.writeFileSync(path, archive)
-  const out = join(dir, "out")
   try {
-    await (kind === "tar" ? extractTarGz : extractZip)(path, NAME, out, limit)
-    return { body: fs.readFileSync(out, "utf8"), mode: fs.statSync(out).mode & 0o777 }
+    await extract(path, NAME, out, LIMIT)
   } catch (e) {
-    return { error: e instanceof Error ? e.message : String(e) }
+    return e instanceof Error ? e.message : String(e)
   }
+  expect(fs.statSync(out).mode & 0o777).toBe(0o755)
+  return { body: fs.readFileSync(out, "utf8") }
 }
 
-test("archive names", () => {
-  expect(archiveName("./x")).toBe("x")
-  expect(archiveName("x")).toBe("x")
-  for (const bad of ["", "./", "a/x", "../x", "a\\x", "/x"]) expect(archiveName(bad)).toBe("")
-})
-
-test("tar: PAX and GNU long names name the next entry", async () => {
-  const pax = enc.encode(`${("path=" + NAME).length + 4} path=${NAME}\n`)
-  expect(
-    await extract(
-      "tar",
-      targz({ name: "./PaxHeaders/x", type: "x", body: pax }, { name: "./other", body: enc.encode("pax") })
-    )
-  ).toEqual({
-    body: "pax",
-    mode: 0o755
-  })
-  expect(
-    await extract(
-      "tar",
-      targz({ name: "././@LongLink", type: "L", body: enc.encode(NAME + "\0") }, { name: "x", body: enc.encode("gnu") })
-    )
-  ).toEqual({
-    body: "gnu",
-    mode: 0o755
-  })
-  // An old-style regular file ('\0') is a regular file.
-  expect(await extract("tar", targz({ name: NAME, type: "\0", body: enc.encode("old") }))).toEqual({
-    body: "old",
-    mode: 0o755
-  })
-  expect(await extract("tar", targz({ name: NAME, type: "5" }))).toEqual({
-    error: `${NAME} in the archive is not a regular file`
-  })
-  expect(await extract("tar", targz({ name: NAME, body: enc.encode("12345") }), 4)).toEqual({
-    error: "the binary is over the size limit"
-  })
-  expect((await extract("tar", enc.encode("not gzip"))).error).toStartWith("the archive could not be read: ")
-})
-
-test("zip: links, directories, checksums", async () => {
-  expect(await extract("zip", zipped(NAME, enc.encode("zip")))).toEqual({ body: "zip", mode: 0o755 })
-  const withAttrs = (madeBy: number, external: number) => {
-    const z = zipped(NAME, enc.encode("zip"))
-    const central = z.length - 22 - 46 - NAME.length
-    const v = new DataView(z.buffer, z.byteOffset)
-    v.setUint16(central + 4, madeBy, true)
-    v.setUint32(central + 38, external, true)
-    return z
+test.each([["./x", "x"], ["x", "x"], ...["", "./", "a/x", "../x", "a\\x", "/x"].map((name) => [name, ""] as const)])(
+  "%p in an archive names %p",
+  (name, want) => {
+    expect(archiveName(name)).toBe(want)
   }
-  expect(await extract("zip", withAttrs(0x0314, (0o120755 << 16) >>> 0))).toEqual({
-    error: `${NAME} in the archive is not a regular file`
-  })
-  expect(await extract("zip", withAttrs(0x0314, (0o100755 << 16) >>> 0))).toEqual({ body: "zip", mode: 0o755 })
-  expect(await extract("zip", withAttrs(0x0014, 0x10))).toEqual({
-    error: `${NAME} in the archive is not a regular file`
-  })
-  const bad = zipped(NAME, enc.encode("zip"))
-  const central = bad.length - 22 - 46 - NAME.length
-  new DataView(bad.buffer, bad.byteOffset).setUint32(central + 16, 1, true)
-  expect(await extract("zip", bad)).toEqual({ error: "zip: checksum error" })
-  expect(await extract("zip", enc.encode("not a zip"))).toEqual({
-    error: "the archive could not be read: zip: not a valid zip file"
-  })
-  expect(await extract("zip", zipped("other", enc.encode("zip")))).toEqual({
-    error: `the archive does not hold ${NAME}`
-  })
+)
+
+const body = bytes("binary")
+const FOUND = { body: "binary" }
+const NOT_REGULAR = `${NAME} in the archive is not a regular file`
+const TOO_BIG = "the binary is over the size limit"
+const unreadable = (why: string) => `the archive could not be read: ${why}`
+
+const longTar = zlib.gunzipSync(targz({ name: NAME, body: new Uint8Array(900).fill(65) }))
+const cutTar = (at: number) => new Uint8Array(zlib.gzipSync(longTar.subarray(0, at)))
+const BINARY_HEADER = 2 * 512 // after the licence's header and body
+
+test.each<[string, Uint8Array, object | string]>([
+  ["a file", targz({ name: NAME, body }), FOUND],
+  ["a file of the old kind", targz({ name: NAME, type: "\0", body }), FOUND],
+  [
+    "a file named by a PAX header",
+    targz({ name: "./PaxHeaders/x", type: "x", body: bytes(`${NAME.length + 9} path=${NAME}\n`) }, { name: "o", body }),
+    FOUND
+  ],
+  [
+    "a file named by a GNU long name",
+    targz({ name: "././@LongLink", type: "L", body: bytes(NAME + "\0") }, { name: "o", body }),
+    FOUND
+  ],
+  ["a directory", targz({ name: NAME, type: "5" }), NOT_REGULAR],
+  ["a link", targz({ name: NAME, type: "2", linkname: "/bin/sh" }), NOT_REGULAR],
+  ["a file past the limit", targz({ name: NAME, body: new Uint8Array(LIMIT + 1) }), TOO_BIG],
+  ["no archive", bytes("not gzip"), expect.stringContaining(unreadable(""))],
+  ["an archive cut in its header", cutTar(BINARY_HEADER + 300), unreadable("unexpected EOF")],
+  ["an archive cut in the file", cutTar(BINARY_HEADER + 512 + 100), "unexpected EOF"],
+  ["half a gzip stream", targz({ name: NAME, body }).slice(0, -30), unreadable("unexpected EOF")]
+])("a .tar.gz with %s", async (_, archive, want) => {
+  expect<unknown>(await extracted(extractTarGz, archive)).toEqual(want)
 })
 
-// Sizes and checksums, including data descriptors.
-test("zip: sizes, CRC 0 and data descriptors as archive/zip reads them", async () => {
-  const body = enc.encode("zip body here")
-  const setCentral = (z: Uint8Array, off: number, v: number) => {
-    const central = z.length - 22 - 46 - NAME.length
-    new DataView(z.buffer, z.byteOffset).setUint32(central + off, v, true)
-    return z
+/** A zip with fields of its directory's entry changed, by their offsets in it. */
+const zipWith = (fields: ReadonlyArray<readonly [offset: number, size: 2 | 4, value: number]>, descriptor?: number) => {
+  const zip = zipped(NAME, body, descriptor)
+  const view = new DataView(zip.buffer, zip.byteOffset)
+  const entry = zip.length - 22 - 46 - NAME.length
+  for (const [offset, size, value] of fields) {
+    if (size === 2) view.setUint16(entry + offset, value, true)
+    else view.setUint32(entry + offset, value, true)
   }
-  const ok = { body: "zip body here", mode: 0o755 }
-  // A CRC of 0 in the directory, with no data descriptor, is not checked.
-  expect(await extract("zip", setCentral(zipped(NAME, body), 16, 0))).toEqual(ok)
-  // More than the directory's size is not a zip; less is cut short.
-  expect(await extract("zip", setCentral(zipped(NAME, body), 24, body.length - 1))).toEqual({
-    error: "zip: not a valid zip file"
-  })
-  expect(await extract("zip", setCentral(zipped(NAME, body), 24, body.length + 1))).toEqual({
-    error: "unexpected EOF"
-  })
-  // A data descriptor's CRC must agree with the directory's, and then is checked even when 0.
-  expect(await extract("zip", zipped(NAME, body, zlib.crc32(body)))).toEqual(ok)
-  expect(await extract("zip", zipped(NAME, body, 7))).toEqual({ error: "zip: checksum error" })
-  expect(await extract("zip", setCentral(zipped(NAME, body, 0), 16, 0))).toEqual({ error: "zip: checksum error" })
+  return zip
+}
+const [MADE_BY, CHECKSUM, LENGTH, MODE] = [4, 16, 24, 38]
+const unixMode = (mode: number) =>
+  zipWith([
+    [MADE_BY, 2, 0x0314],
+    [MODE, 4, (mode << 16) >>> 0]
+  ])
+
+test.each<[string, Uint8Array, object | string]>([
+  ["a file", zipped(NAME, body), FOUND],
+  ["a file made on Unix", unixMode(0o100755), FOUND],
+  ["a link", unixMode(0o120755), NOT_REGULAR],
+  ["a folder made on Windows", zipWith([[MODE, 4, 0x10]]), NOT_REGULAR],
+  ["another file", zipped("other", body), `the archive does not hold ${NAME}`],
+  ["a file past the limit", zipped(NAME, new Uint8Array(LIMIT + 1)), TOO_BIG],
+  ["no archive", bytes("not a zip"), unreadable("zip: not a valid zip file")],
+  ["a wrong checksum", zipWith([[CHECKSUM, 4, 1]]), "zip: checksum error"],
+  ["no checksum", zipWith([[CHECKSUM, 4, 0]]), FOUND],
+  ["a checksum after the file", zipped(NAME, body, zlib.crc32(body)), FOUND],
+  ["two checksums that differ", zipped(NAME, body, 7), "zip: checksum error"],
+  ["a checksum of 0 after the file", zipWith([[CHECKSUM, 4, 0]], 0), "zip: checksum error"],
+  ["more than it says", zipWith([[LENGTH, 4, body.length - 1]]), "zip: not a valid zip file"],
+  ["less than it says", zipWith([[LENGTH, 4, body.length + 1]]), "unexpected EOF"]
+])("a .zip with %s", async (_, archive, want) => {
+  expect<unknown>(await extracted(extractZip, archive)).toEqual(want)
 })
 
-// Errors reading an entry's body are not wrapped.
-test("tar: errors reading the entry's body are not wrapped", async () => {
-  const raw = zlib.gunzipSync(targz({ name: NAME, body: new Uint8Array(5000).fill(65) }))
-  // LICENSE is two blocks; the binary's header is the third. Cut in its body, then in its header.
-  expect(await extract("tar", new Uint8Array(zlib.gzipSync(raw.subarray(0, 512 * 3 + 1000))))).toEqual({
-    error: "unexpected EOF"
-  })
-  expect(await extract("tar", new Uint8Array(zlib.gzipSync(raw.subarray(0, 512 * 2 + 300))))).toEqual({
-    error: "the archive could not be read: unexpected EOF"
-  })
-  // A gzip stream cut short is an unexpected EOF too.
-  const gz = targz({ name: NAME, body: enc.encode("x") })
-  expect(await extract("tar", gz.subarray(0, gz.length - 30))).toEqual({
-    error: "the archive could not be read: unexpected EOF"
-  })
-  // The output's own open error is not wrapped.
-  const dir = tempDir()
-  const path = join(dir, "a.tar.gz")
-  fs.writeFileSync(path, targz({ name: NAME, body: enc.encode("x") }))
-  const out = join(dir, "out")
+test("nothing is written over a file that's there", async () => {
+  const out = join(tempDir(), "out")
   fs.writeFileSync(out, "")
-  const err = await extractTarGz(path, NAME, out, 1024).then(
-    () => "",
-    (e: unknown) => (e instanceof Error ? e.message : String(e))
-  )
-  expect(err).toBe(`open ${out}: file exists`)
+  expect(await extracted(extractTarGz, targz({ name: NAME, body }), out)).toBe(`open ${out}: file exists`)
 })

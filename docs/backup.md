@@ -119,7 +119,7 @@ Files are created 0600 and directories 0700, owned by you, and the restored root
 
 ## What has been tested
 
-Tests cover backup and restore on scratch data, with a fake backend and tiny models. That includes a busy database, an interrupted restore and damaged files.
+Tests cover backup and restore on scratch data, with a fake backend and tiny models. That includes a busy database, an interrupted restore and damaged files. `make rehearse` repeats the main steps with a compiled build: a backup, a damaged file, a killed restore and its undo, and a restore into the same root and a new one.
 
 **Not tested:** restoring on a second computer, signing in with a real provider after a restore, and installing a real model after one.
 

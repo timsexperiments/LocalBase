@@ -14,6 +14,23 @@ export class CommandError extends Data.TaggedError("CommandError")<{ readonly ms
 
 export const commandError = (msg: string): CommandError => new CommandError({ msg })
 
+/** Says a full disk or a refused file in plain words, with its path and what to do. */
+export const explainFileError = (err: unknown): unknown => {
+  if (!(err instanceof FileSystemError)) return err
+  switch (err.code) {
+    case "ENOSPC":
+    case "EDQUOT":
+      return commandError(`There is no room left to write ${err.path}. Free some disk space, then try again.`)
+    case "EACCES":
+    case "EPERM":
+      return commandError(`This account isn't allowed to use ${err.path}. Check who owns it and its permissions.`)
+    case "EROFS":
+      return commandError(`${err.path} can't be written, because its disk is read-only.`)
+    default:
+      return err
+  }
+}
+
 /** Runs a synchronous filesystem call on `path`. */
 export const onFile = <A>(path: string, call: () => A): Effect.Effect<A, FileSystemError> =>
   Effect.try({ try: call, catch: (cause) => FileSystemError.from(path, cause) })

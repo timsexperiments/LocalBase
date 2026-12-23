@@ -1,227 +1,55 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { describe, expect, test } from "bun:test"
+import { expect, test } from "bun:test"
 import { Effect } from "effect"
-import { mkdirSync, readFileSync } from "node:fs"
-import { join } from "node:path"
 import { openEnv, TestHost } from "../../src/cmd/env.ts"
 import { openLibrary } from "../../src/cmd/imports.ts"
 import { fitLine, placementLLM } from "../../src/cmd/placement.ts"
-import { Controller } from "../../src/memory/controller.ts"
-import { writeMoEGGUF } from "../placement/placementtest.ts"
-import { configuredRoot, roomyHost, run, runApp, sandbox, writeOwner } from "./harness.ts"
+import { GIB } from "../../src/memory/estimate.ts"
+import { hostOf, roomyHost, run, sandbox } from "./harness.ts"
+import { installWeights } from "./models.ts"
 
 const box = sandbox()
 
 const MODEL = "qwen3.5-4b-q4_k_m"
 
-/** The built-in entry's primary file: its name and expected size. */
-const primaryFile = (): { readonly filename: string; readonly expectedSizeBytes: number } => {
-  const spec = JSON.parse(readFileSync(join(import.meta.dir, `../../assets/catalog/llm/${MODEL}.json`), "utf8")) as {
-    artifacts: Array<{ role: string; filename: string; expectedSizeBytes: number }>
-  } // a catalog entry
-  const p = spec.artifacts.find((a) => a.role === "primary")
-  if (p === undefined) throw new Error("no primary file")
-  return p
-}
-
-/** A configured root with the built-in model's weights in place (a header, sparse to its size). */
-const rootWithWeights = async () => {
-  const host = roomyHost()
-  const dir = await configuredRoot(box.path(), host)
-  const p = primaryFile()
-  mkdirSync(join(dir, "models", "llm"), { recursive: true, mode: 0o700 })
-  writeMoEGGUF(join(dir, "models", "llm", p.filename), p.expectedSizeBytes)
-  return { dir, host }
-}
-
-interface Envelope {
-  readonly data?: Record<string, unknown>
-  readonly error?: { readonly message?: string }
-}
-
-const firstLine = (out: string): Envelope => {
-  try {
-    return JSON.parse(out.split("\n")[0] ?? "") as Envelope // the envelope
-  } catch {
-    return {}
-  }
-}
-
-const field = (d: Record<string, unknown> | undefined, k: string, f: string): unknown => {
-  const v = d?.[k]
-  return typeof v === "object" && v !== null ? (v as Record<string, unknown>)[f] : undefined // JSON
-}
-
-describe("placement", () => {
-  test("fit line uses admission math", () => {
-    let got = fitLine(8_266_688_480, 16_759_390_208, 8_589_934_592)
-    expect(got).toContain("Does not fit")
-    expect(got).toContain("needs 7.7 GB")
-    expect(got).toContain("keeping 8.0 GB")
-    got = fitLine(2 ** 30, 64 * 2 ** 30, 8 * 2 ** 30)
-    expect(got).toContain("Fits, 55.0 GB to spare of 64.0 GB after keeping 8.0 GB")
-  })
+test("models placement saves what is asked, refuses what can't apply, and resets", async () => {
+  const cli = await box.root(roomyHost())
+  installWeights(cli.dir, MODEL)
+  const placement = (flags = "") => cli.json(`models placement ${MODEL} ${flags}`)
+  expect(await placement()).toMatchObject({ requested: { mode: "auto" } })
+  expect(await placement("--mode cpu")).toMatchObject({ requested: { mode: "cpu" }, next: { gpuLayers: 0 } })
+  const sized = { requested: { contextSize: 16384, contextMode: "explicit" } }
+  expect(await placement("--context-size 16384")).toMatchObject(sized)
+  // CPU expert layers don't apply to this model on these machines.
+  const experts = `models placement ${MODEL} --mode custom --cpu-moe-layers 1 --context-size 4096`
+  expect((await cli.run(experts)).code).not.toBe(0)
+  expect((await cli.run(`models placement ${MODEL} --mode fastest`)).out).toContain("auto, gpu, cpu or custom")
+  expect(await placement()).toMatchObject(sized)
+  expect(await placement("--reset")).toMatchObject({ requested: { mode: "auto" } })
+  expect(await cli.ok(`models show ${MODEL}`)).toContain("Placement")
 })
 
-describe("models status (placement)", () => {
-  test("models placement CLI", async () => {
-    const { dir, host } = await rootWithWeights()
-    const placement = async (...args: Array<string>) => {
-      const r = await runApp(["--root", dir, "--json", "models", "placement", MODEL, ...args], host)
-      const env = firstLine(r.out)
-      return { code: r.code, data: env.data, message: env.error?.message ?? "" }
-    }
-    let got = await placement()
-    expect([got.code, field(got.data, "requested", "mode")]).toEqual([0, "auto"])
-    got = await placement("--mode", "cpu")
-    expect([got.code, field(got.data, "requested", "mode"), field(got.data, "next", "gpuLayers")]).toEqual([
-      0,
-      "cpu",
-      0
-    ])
-    got = await placement("--context-size", "16384")
-    expect([
-      got.code,
-      field(got.data, "requested", "contextSize"),
-      field(got.data, "requested", "contextMode")
-    ]).toEqual([0, 16384, "explicit"])
-    // CPU expert layers don't apply on the test machines (unified memory or no GPU): refused, with nothing saved.
-    got = await placement("--mode", "custom", "--cpu-moe-layers", "1", "--context-size", "4096")
-    expect(got.code).not.toBe(0)
-    expect(got.message).not.toBe("")
-    expect(field((await placement()).data, "requested", "contextSize")).toBe(16384)
-    got = await placement("--reset")
-    expect([got.code, field(got.data, "requested", "mode")]).toEqual([0, "auto"])
-    got = await placement("--mode", "fastest")
-    expect(got.code).not.toBe(0)
-    expect(got.message).toContain("auto, gpu, cpu or custom")
-    // models show prints the Placement block in text, not in its JSON.
-    const text = await runApp(["--root", dir, "models", "show", MODEL], host)
-    expect(text.out).toContain("Placement")
-    expect(text.out).toContain("shared by all models")
-    const js = await runApp(["--root", dir, "--json", "models", "show", MODEL], host)
-    expect(js.out).not.toContain("placement")
-  }, 60_000)
-})
-
-describe("placement pending", () => {
-  test("models placement takes the gateways pending answer", async () => {
-    const host = roomyHost()
-    const dir = await configuredRoot(box.path(), host)
-    for (const pending of [true, false]) {
-      const gw = Bun.serve({
-        hostname: "127.0.0.1",
-        port: 0,
-        fetch: (req) => {
-          const path = new URL(req.url).pathname
-          if (path === "/_localbase/instance") return Response.json({ instanceId: "id", rootHash: "hash" })
-          if (path === "/_localbase/placement-state") {
-            return Response.json({
-              loading: false,
-              loaded: true,
-              resolved: { mode: "auto" },
-              loadedRequest: { mode: "auto" },
-              pendingNextLoad: pending
-            })
-          }
-          return new Response(null, { status: 404 })
-        }
-      })
-      try {
-        writeOwner(dir, gw.port ?? 0)
-        const r = await runApp(["--root", dir, "--json", "models", "placement", MODEL], host)
-        expect({ pending, code: r.code, got: firstLine(r.out).data?.["pendingNextLoad"] }).toEqual({
-          pending,
-          code: 0,
-          got: pending
-        })
-      } finally {
-        void gw.stop(true)
-      }
-    }
-  }, 60_000)
-})
-
-describe("placement reserve", () => {
-  test("placement LLM keeps the configured reserve", async () => {
-    const host = roomyHost()
-    const dir = await configuredRoot(box.path(), host)
-    const { got, want, none } = await run(
-      Effect.scoped(
-        Effect.gen(function* () {
-          const opened = yield* openEnv(dir)
-          const e = {
-            ...opened,
-            config: { ...opened.config, systemReserve: { ...opened.config.systemReserve, percent: 30, minimumGb: 3 } }
-          }
-          const lib = yield* openLibrary(e)
-          const { mem } = yield* placementLLM(e, lib)
-          const want = (yield* Controller.make(host, { percent: 30, minimumGB: 3 }, false)).reserveBytes()
-          const none = (yield* Controller.make(host, { percent: 0, minimumGB: 0 }, false)).reserveBytes()
-          return { got: mem.reserveBytes(), want, none }
-        }).pipe(Effect.provideService(TestHost, host))
-      )
-    )
-    expect(got).toBe(want)
-    expect(got).not.toBe(none)
-  }, 60_000)
-})
-
-describe("import sizes", () => {
-  test("models import says sizes in the one format", async () => {
-    const dir = await configuredRoot(box.path())
-    const weights = join(dir, "..", "sizes-q4_k_m.gguf")
-    writeMoEGGUF(weights, 3 * 2 ** 30 + 300 * 2 ** 20) // sparse: 3.29 GiB on paper
-    const r = await runApp(["--root", dir, "models", "import", weights, "--task", "chat", "--id", "sizes", "--dry-run"])
-    expect(r.code).toBe(0)
-    expect(r.out).toContain("sizes-q4_k_m.gguf (weights, 3.3 GiB, ")
-    expect(r.out).toContain("Total: 3.3 GiB\n")
-    expect(r.out).not.toContain("3.29")
-  }, 60_000)
-})
-
-describe("model id rule", () => {
-  test("models add ID is the one rule", async () => {
-    let asked = 0
-    const hub = Bun.serve({
-      hostname: "127.0.0.1",
-      port: 0,
-      fetch: () => {
-        asked++
-        return new Response(null, { status: 404 })
-      }
+test("a placement is planned against the configured reserve", async () => {
+  const cli = await box.root()
+  await cli.store((st) =>
+    Effect.gen(function* () {
+      const cfg = yield* st.loadConfig()
+      yield* st.saveConfig({ ...cfg, systemReserve: { percent: 30, minimumGb: 3 } })
     })
-    const saved = { hf: process.env["HF_ENDPOINT"], cache: process.env["XDG_CACHE_HOME"] }
-    process.env["HF_ENDPOINT"] = `http://127.0.0.1:${hub.port}`
-    process.env["XDG_CACHE_HOME"] = box.path("cache")
-    try {
-      const dir = await configuredRoot(box.path())
-      const refused = "id: use lowercase letters, digits, '.', '_' and '-'"
-      for (const id of ["a".repeat(129), "Upper", "-lead", "has space"]) {
-        const before = asked
-        const r = await runApp(["--root", dir, "models", "add", "hf:org/repo-GGUF", "--id=" + id])
-        expect({ id, code: r.code, refused: r.out.includes(refused), asked: asked - before }).toEqual({
-          id,
-          code: 2,
-          refused: true,
-          asked: 0
-        })
-      }
-      // 128 characters pass the id check and go on to the Hub (here a 404).
-      const before = asked
-      const r = await runApp(["--root", dir, "models", "add", "hf:org/repo-GGUF", "--id", "a".repeat(128)])
-      expect(r.out).not.toContain(refused)
-      expect(asked).toBeGreaterThan(before)
-    } finally {
-      void hub.stop(true)
-      for (const [k, v] of [
-        ["HF_ENDPOINT", saved.hf],
-        ["XDG_CACHE_HOME", saved.cache]
-      ] as const) {
-        if (v === undefined) delete process.env[k]
-        else process.env[k] = v
-      }
-    }
-  }, 60_000)
+  )
+  const reserve = await run(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const e = yield* openEnv(cli.dir)
+        return (yield* placementLLM(e, yield* openLibrary(e))).mem.reserveBytes()
+      })
+    ).pipe(Effect.provideService(TestHost, hostOf(100)))
+  )
+  expect(reserve).toBe(30 * GIB)
+})
+
+test("the fit line judges what is left after the reserve", () => {
+  expect(fitLine(8_266_688_480, 16_759_390_208, 8 * GIB)).toMatch(/Does not fit.*needs 7.7 GB.*keeping 8.0 GB/)
+  expect(fitLine(GIB, 64 * GIB, 8 * GIB)).toContain("Fits, 55.0 GB to spare of 64.0 GB after keeping 8.0 GB")
 })

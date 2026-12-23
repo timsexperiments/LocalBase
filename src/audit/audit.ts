@@ -210,7 +210,7 @@ export class Log {
           ["service_id", meta._tag === "Some" ? meta.value.serviceId : ""],
           ["result", ok ? "ok" : "failed"],
           ...attrs,
-          ...(change === "stopped" ? [["disabled", ok] as const] : [])
+          ...(change === "stopped" && !attrs.some(([name]) => name === "disabled") ? [["disabled", ok] as const] : [])
         )
       })
     return effect.pipe(

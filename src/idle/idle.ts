@@ -17,15 +17,6 @@ export class IdleTimeoutError extends Data.TaggedError("IdleTimeoutError")<{ rea
   }
 }
 
-/** Whether an error, or anything in its cause chain, is a stall. */
-export const isStall = (err: unknown): boolean => {
-  for (let e: unknown = err, i = 0; e !== undefined && e !== null && i < 16; i++) {
-    if (e instanceof IdleTimeoutError) return true
-    e = typeof e === "object" && "cause" in e ? e.cause : undefined
-  }
-  return false
-}
-
 type Fetch = (input: string | URL | Request, init?: RequestInit) => Promise<Response>
 
 /**

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** `start`, `stop`, `restart` and `status`. */
 import { Effect, Result } from "effect"
+import { basename, join } from "node:path"
 import { loadAccess } from "../auth/access.ts"
 import type { Ctx } from "../cli/cli.ts"
 import * as lease from "../lease/lease.ts"
@@ -9,7 +10,7 @@ import { struct } from "../shared/json.ts"
 import { describeOutage, type LogOutage } from "../obs/sink.ts"
 import { Manager } from "../service/manager.ts"
 import type { Inspection } from "../service/status.ts"
-import { type Cmd, sayIfInstalled, withEnv } from "./common.ts"
+import { type Cmd, sayIfInstalled, shownPath, withEnv } from "./common.ts"
 import { changeConfig, type Env } from "./env.ts"
 import { reportBrowserAccess } from "./doctor.ts"
 import { askGateway, gatewayDefaultModel } from "./gateway.ts"
@@ -93,6 +94,16 @@ const inspectionJSON = ({ service, gateway }: Inspection) =>
 
 const INSTALL_MISSING = { name: "install-missing", bool: true, help: "Allow the service to download selected models" }
 
+/** A gateway that is going to start answers well within this. */
+const READY_WAIT_MS = 10_000
+
+/** Where a gateway that exits before its log opens says why. */
+const startupOutput = ({ manager, definitionPath, root }: Inspection["service"]): string => {
+  if (manager === "systemd-user") return `journalctl --user -n 20 -u ${basename(definitionPath)}`
+  if (manager === "launchd") return `tail ${shownPath(join(root, "logs", "service-stderr.log"))}`
+  return "local-base logs --level error"
+}
+
 const managed = (restart: boolean) =>
   withEnv((c, e) =>
     Effect.gen(function* () {
@@ -105,17 +116,21 @@ const managed = (restart: boolean) =>
       }
       if (restart) yield* sayIfInstalled(c, e.root.dir, "This restarts the installed LocalBase service.")
       const manager = yield* Manager.make
-      const inn = yield* e.audit.serviceChange(
-        restart ? "restarted" : "started",
-        manager.start(e.root, restart, installMissing)
-      )
+      yield* e.audit.serviceChange(restart ? "restarted" : "started", manager.start(e.root, restart, installMissing))
+      yield* Effect.ignore(manager.waitReady(e.root, READY_WAIT_MS))
+      const inn = yield* manager.inspect(e.root, true)
       if (inn.service.state !== "running" && inn.service.state !== "starting") {
         return yield* commandError(
-          `LocalBase service manager reported ${inn.service.state} after ${restart ? "restart" : "start"}.`
+          `LocalBase service manager reported ${inn.service.state} after ${restart ? "restart" : "start"}. To see why: ${startupOutput(inn.service)}`
         )
       }
       c.info`${restart ? "Restarted" : "Started"} LocalBase service with ${inn.service.manager}.`
       printStatus(c, inn)
+      if (inn.gateway.state !== "ready")
+        c.info`The gateway hasn't answered yet. To see why: ${startupOutput(inn.service)}`
+      if (inn.service.manager === "systemd-user" && !(yield* manager.lingers())) {
+        c.info`This service stops when you sign out, and starts when you sign in. To keep it running, and start it at boot: loginctl enable-linger`
+      }
       if (inn.gateway.state === "ready" && !c.global.json) {
         const access = yield* Effect.result(loadAccess(e.root.dir))
         if (Result.isSuccess(access) && access.success === undefined) {

@@ -34,7 +34,7 @@ export const PRIVATE = {
   collectorToken: "zebra-collector-token"
 } as const
 
-export const TRACED = [
+const TRACED = [
   "chat",
   "stream",
   "loading",

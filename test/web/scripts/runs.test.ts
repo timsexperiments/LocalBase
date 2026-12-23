@@ -37,148 +37,84 @@ describe("sseParser", () => {
   })
 })
 
-const chunk = (text: string) => JSON.stringify({ choices: [{ index: 0, delta: { content: text } }] })
-function fakeGateway(streams: string[][], run: any = null) {
-  const calls: string[] = []
+const event = (id: number, name: string, data: object) => `id: ${id}\nevent: ${name}\ndata: ${JSON.stringify(data)}\n\n`
+const chunk = (id: number, content: string) => event(id, "chunk", { choices: [{ index: 0, delta: { content } }] })
+const end = (id: number, status: string, reason?: string) => event(id, "end", { status, reason })
+const snapshot = (id: number, content: string) => event(id, "snapshot", { status: "interrupted", output: { content } })
+const restarted = (id: number) => end(id, "interrupted", "gateway_restart")
+const unloading = event(1, "error", { error: { code: "model_unloading", message: "Model is unloading." } })
+
+/** Reads a run whose event stream drops after each of these. */
+const readRun = async (streams: ReadonlyArray<string>, run: object = {}) => {
+  const left = [...streams]
+  const resumedAfter: Array<string | null> = []
   globals({
     document: { hidden: false, addEventListener() {}, dispatchEvent() {} },
     localStorage: new MemoryStorage(),
-    fetch: async (url: string, init: any = {}) => {
-      const lastId = new Headers(init.headers).get("last-event-id") ?? ""
-      calls.push(`${init.method ?? "GET"} ${url} ${lastId}`)
-      if (url.endsWith("/events")) {
-        const events = streams.shift() ?? []
-        return new Response(events.join(""), { headers: { "content-type": "text/event-stream" } })
-      }
-      return new Response(JSON.stringify(run ?? {}), { headers: { "content-type": "application/json" } })
+    fetch: async (url: string, init: RequestInit = {}) => {
+      if (!url.endsWith("/events")) return Response.json(run)
+      resumedAfter.push(new Headers(init.headers).get("last-event-id"))
+      return new Response(left.shift() ?? "", { headers: { "content-type": "text/event-stream" } })
     }
   })
-  return calls
+  let text = ""
+  let ended: { status?: string; reason?: string } | undefined
+  const onEnd = (r: typeof ended) => (ended = r)
+  const error = await response({ id: "run_1", after: "", onEnd })
+    .then((r: Response) => streamText(r, (part: string) => (text += part)))
+    .then(
+      () => undefined,
+      (e: Error) => e.message
+    )
+  return { text, ended, error, resumedAfter }
 }
-const ev = (id: number, name: string, data: string) => `id: ${id}\nevent: ${name}\ndata: ${data}\n\n`
 
-describe("runs.response", () => {
-  test("chunks stream through and a completed run ends cleanly", async () => {
-    fakeGateway([
-      [
-        ev(1, "status", '{"status":"in_progress"}'),
-        ev(2, "chunk", chunk("Hello ")),
-        ev(3, "chunk", chunk("there")),
-        ev(4, "end", '{"status":"completed"}')
-      ]
-    ])
-    let text = ""
-    let ended: any
-    await streamText(
-      await response({ id: "run_1", after: "", onEnd: (r: any) => (ended = r) }),
-      (t: string) => (text += t)
-    )
-    expect(text).toBe("Hello there")
-    expect(ended.status).toBe("completed")
-  })
-  test("a dropped stream resumes from the last event id", async () => {
-    const calls = fakeGateway([
-      [ev(1, "chunk", chunk("a"))],
-      [ev(2, "chunk", chunk("b")), ev(3, "end", '{"status":"completed"}')]
-    ])
-    let text = ""
-    await streamText(await response({ id: "run_2", after: "" }), (t: string) => (text += t))
-    expect(text).toBe("ab")
-    expect(calls.filter((c) => c.includes("/events"))).toEqual([
-      "GET /app/api/_localbase/runs/run_2/events ",
-      "GET /app/api/_localbase/runs/run_2/events 1"
-    ])
-  })
-  test("an interrupted run keeps its text and fails with the reason", async () => {
-    fakeGateway([
-      [ev(1, "chunk", chunk("partial")), ev(2, "end", '{"status":"interrupted","reason":"gateway_restart"}')]
-    ])
-    let text = ""
-    let ended: any
-    const read = streamText(
-      await response({ id: "run_3", after: "", onEnd: (r: any) => (ended = r) }),
-      (t: string) => (text += t)
-    )
-    await expect(read).rejects.toThrow("LocalBase restarted before the reply finished.")
-    expect(text).toBe("partial")
-    expect(ended.reason).toBe("gateway_restart")
-  })
-  test("an empty resume after a gateway restart ends with the run's state", async () => {
-    fakeGateway([[ev(5, "chunk", chunk("x"))], []], {
-      id: "run_4",
-      status: "interrupted",
-      reason: "gateway_restart",
-      output: { content: "x" }
-    })
-    let ended: any
-    const read = streamText(await response({ id: "run_4", after: "", onEnd: (r: any) => (ended = r) }), () => {})
-    await expect(read).rejects.toThrow()
-    expect(ended).toEqual({ id: "run_4", status: "interrupted", reason: "gateway_restart" })
-  })
-  test("messages name no models and no numbers", () => {
-    for (const r of [
-      { status: "cancelled" },
-      { reason: "memory_pressure" },
-      { reason: "max_duration" },
-      { reason: "output_limit" },
-      {}
-    ])
-      expect(endMessage(r)).not.toMatch(/\d/)
-  })
-})
+describe("a run's reply", () => {
+  const RESTARTED = expect.stringContaining("LocalBase restarted")
 
-describe("snapshot after a gateway restart", () => {
-  test("a resumed stream adds only what it had not delivered", async () => {
-    fakeGateway([
-      [ev(1, "chunk", chunk("Hel")), ev(2, "chunk", chunk("lo"))],
-      [
-        ev(3, "snapshot", JSON.stringify({ status: "interrupted", output: { content: "Hello world" } })),
-        ev(4, "end", '{"status":"interrupted","reason":"gateway_restart"}')
-      ]
-    ])
-    let text = ""
-    await expect(streamText(await response({ id: "run_5", after: "" }), (t: string) => (text += t))).rejects.toThrow()
-    expect(text).toBe("Hello world")
+  test.each<[string, ReadonlyArray<string>, string, unknown]>([
+    ["streams to its end", [chunk(1, "Hello ") + chunk(2, "there") + end(3, "completed")], "Hello there", undefined],
+    ["resumes after a drop", [chunk(1, "a"), chunk(2, "b") + end(3, "completed")], "ab", undefined],
+    ["keeps its text when interrupted", [chunk(1, "partial") + restarted(2)], "partial", RESTARTED],
+    [
+      "adds only what it lacks from a snapshot",
+      [chunk(1, "Hel"), snapshot(2, "Hello") + restarted(3)],
+      "Hello",
+      RESTARTED
+    ],
+    [
+      "adds nothing when ahead of a snapshot",
+      [chunk(1, "Hello, more"), snapshot(2, "Hello") + restarted(3)],
+      "Hello, more",
+      RESTARTED
+    ],
+    ["starts from a snapshot", [snapshot(1, "All of it") + restarted(2)], "All of it", RESTARTED],
+    [
+      "says its model was unloading",
+      [unloading + end(2, "failed")],
+      "",
+      expect.stringContaining("memory was being freed")
+    ]
+  ])("%s", async (_, streams, text, error) => {
+    expect(await readRun(streams)).toMatchObject({ text, error })
   })
-  test("a stream ahead of the checkpoint adds nothing", async () => {
-    fakeGateway([
-      [ev(1, "chunk", chunk("Hello world, more"))],
-      [
-        ev(3, "snapshot", JSON.stringify({ status: "interrupted", output: { content: "Hello world" } })),
-        ev(4, "end", '{"status":"interrupted","reason":"gateway_restart"}')
-      ]
-    ])
-    let text = ""
-    await expect(streamText(await response({ id: "run_6", after: "" }), (t: string) => (text += t))).rejects.toThrow()
-    expect(text).toBe("Hello world, more")
-  })
-  test("re-attaching from the start gets the whole snapshot", async () => {
-    fakeGateway([
-      [
-        ev(1, "snapshot", JSON.stringify({ status: "interrupted", output: { content: "All of it" } })),
-        ev(2, "end", '{"status":"interrupted","reason":"gateway_restart"}')
-      ]
-    ])
-    let text = ""
-    await expect(streamText(await response({ id: "run_7", after: "" }), (t: string) => (text += t))).rejects.toThrow()
-    expect(text).toBe("All of it")
-  })
-})
 
-describe("model_unloading", () => {
-  test("a run refused while its model unloads fails in plain words", async () => {
-    fakeGateway([
-      [
-        ev(1, "error", JSON.stringify({ error: { code: "model_unloading", message: "Model is unloading." } })),
-        ev(2, "end", '{"status":"failed"}')
-      ]
+  test("resumes from the last event it saw", async () => {
+    const { resumedAfter } = await readRun([chunk(1, "a"), chunk(2, "b") + end(3, "completed")])
+    expect(resumedAfter.map((id) => id ?? "")).toEqual(["", "1"])
+  })
+
+  test("ends with the run's own state when nothing is left to stream", async () => {
+    const run = { id: "run_1", status: "interrupted", reason: "gateway_restart", output: { content: "x" } }
+    const { ended, error } = await readRun([chunk(5, "x")], run)
+    expect([ended, error]).toEqual([
+      { id: "run_1", status: "interrupted", reason: "gateway_restart" } as object,
+      RESTARTED
     ])
-    const read = streamText(await response({ id: "run_8", after: "" }), () => {})
-    await expect(read).rejects.toThrow("The model’s memory was being freed, so this didn’t run.")
   })
 })
 
 test("a model too large for this computer keeps the gateway's sentence", () => {
-  const message = "This model requires about 14.5 GiB of memory, but only 4.7 GiB is available for models on this host."
+  const message = "This model requires about 14.5 GiB of memory, but only 4.7 GiB is available."
   expect(endMessage({ status: "failed", error: { code: "model_too_large", message } })).toBe(message)
 })

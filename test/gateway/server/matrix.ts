@@ -5,7 +5,7 @@ import { LOCAL_ONCE_PATH } from "../../../src/auth/local.ts"
 import { routeSpecs } from "../../../src/gateway/table.ts"
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
-import { type BrowserAccess, registration } from "../../../src/auth/access.ts"
+import type { BrowserAccess } from "../../../src/auth/access.ts"
 import { CHAT_MODEL, type Gateway, newGateway, raw, type RawResponse, STT_MODEL } from "../gatewaytest.ts"
 
 const PARAM = /\{([a-z_]+)(\.\.\.)?\}/g
@@ -89,36 +89,6 @@ export const matrixPaths = (patterns: ReadonlyArray<string>): Map<string, string
   return paths
 }
 
-/** The error envelope's type and code, in either shape, or none. */
-export const envelopeKind = (body: string): readonly [string, string] => {
-  let v: unknown
-  try {
-    v = JSON.parse(body)
-  } catch {
-    return ["", ""]
-  }
-  if (typeof v !== "object" || v === null || !("error" in v)) return ["", ""]
-  const e = (v as { error: unknown }).error
-  if (typeof e !== "object" || e === null) return ["", ""]
-  const s = (x: unknown) => (x === undefined || x === null ? "" : String(x))
-  const o = e as Record<string, unknown>
-  return [s(o["type"]), s(o["code"])]
-}
-
-export const dash = (s: string | undefined): string => (s === undefined || s === "" ? "-" : s)
-
-/** What a route class is for. */
-export const PUBLIC_ROUTES: ReadonlyArray<string> = [
-  "/health",
-  "/health/ready",
-  "/{$}",
-  "GET /{$}",
-  "/app",
-  "GET /app",
-  "/app/",
-  "GET /app/assets/{name...}",
-  "/openapi.json"
-]
 export const SIGN_IN_ROUTES: ReadonlyArray<string> = [
   "/app/login",
   "/oidc/callback",
@@ -208,25 +178,3 @@ export const newMatrix = async (access?: BrowserAccess): Promise<Matrix> => {
     }
   })
 }
-
-/** Direct browser access with a magic link and an OIDC provider. */
-export const directAccess = (): BrowserAccess => ({
-  origin: "https://lb.example",
-  permissions: ["models:read"],
-  provider: {
-    kind: "direct",
-    teamDomain: "",
-    audience: "",
-    registrations: [
-      registration({ kind: "magic-link", id: "email", name: "Email" }),
-      registration({
-        kind: "oidc",
-        id: "idp",
-        name: "IdP",
-        issuer: "https://idp.invalid",
-        clientId: "c",
-        clientAuthentication: { kind: "none", clientSecret: "" }
-      })
-    ]
-  }
-})

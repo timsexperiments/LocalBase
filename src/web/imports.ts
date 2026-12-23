@@ -107,7 +107,7 @@ export const options = (reg: Registry, h: Host, rec: Recommendation, selected: s
   }))
 
 /** A custom (not built-in) backend rated supported or likely is among the choices. */
-export const customChoice = (reg: Registry, rec: Recommendation): boolean =>
+const customChoice = (reg: Registry, rec: Recommendation): boolean =>
   rec.options.some((o) => (o.rating === SUPPORTED || o.rating === LIKELY) && reg.get(o.backendId)?.builtIn === false)
 
 const backendView = (u: UI, modelID: string, s: Selection): BackendView => {

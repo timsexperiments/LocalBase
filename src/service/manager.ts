@@ -12,6 +12,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { randomUUID } from "node:crypto"
 import * as fs from "node:fs"
 import { basename } from "node:path"
+import { linuxRuntimeDir } from "../conf/environment.ts"
 import * as lease from "../lease/lease.ts"
 import { reason as errnoReason } from "../obs/sink.ts"
 import { parseRFC3339 } from "../shared/time.ts"
@@ -75,7 +76,11 @@ export const systemRunner =
     })
     return Effect.scoped(
       Effect.gen(function* () {
-        const handle = yield* spawner.spawn(ChildProcess.make(cmd, args)).pipe(Effect.mapError(() => cannotStart))
+        const runtimeDir = basename(cmd) === "systemctl" ? yield* linuxRuntimeDir : ""
+        const options = runtimeDir === "" ? {} : { env: { XDG_RUNTIME_DIR: runtimeDir }, extendEnv: true }
+        const handle = yield* spawner
+          .spawn(ChildProcess.make(cmd, args, options))
+          .pipe(Effect.mapError(() => cannotStart))
         const [stdout, stderr, code] = yield* Effect.all(
           [collect(handle.stdout), collect(handle.stderr), handle.exitCode],
           {
@@ -96,6 +101,12 @@ export const systemRunner =
       })
     )
   }
+
+/** What to do when systemctl can't reach this user's manager. */
+const systemdUnavailable = (): string =>
+  fs.existsSync("/run/systemd/system")
+    ? `The systemd user manager for this account isn't running. Sign in as this user directly, not through su or sudo, or run "sudo loginctl enable-linger $USER", then try again. To run without a service: local-base serve`
+    : "This system doesn't run systemd, so there is no service to manage. Run LocalBase in the foreground, or from whatever starts your programs: local-base serve"
 
 export const executable = (m: Pick<Metadata, "manager">): string =>
   m.manager === TASK_MANAGER ? powershell() : m.manager === "launchd" ? "/bin/launchctl" : "/usr/bin/systemctl"
@@ -240,6 +251,14 @@ export class Manager {
     })
   }
 
+  /** Whether systemd keeps this user's services running after sign-out and starts them at boot. */
+  lingers(): Effect.Effect<boolean> {
+    const uid = String(process.getuid?.() ?? "")
+    return this.runner(["/usr/bin/loginctl", "show-user", uid, "--property=Linger", "--value"]).pipe(
+      Effect.match({ onFailure: () => false, onSuccess: (r) => r.stdout.trim() === "yes" })
+    )
+  }
+
   /** What the service manager reports of m's service. */
   observe(m: Metadata): Effect.Effect<Observation, ServiceError> {
     const g = this
@@ -291,10 +310,7 @@ export class Manager {
         )
       )
       if (shown._tag === "Failure" || shown.success.code !== 0) {
-        return yield* new ServiceError({
-          message:
-            'The systemd user manager is unavailable. Ensure the user bus is running or use foreground "local-base serve".'
-        })
+        return yield* new ServiceError({ message: systemdUnavailable() })
       }
       const rec = new Map<string, string>()
       for (const line of shown.success.stdout.trim().split("\n")) {
@@ -458,7 +474,7 @@ export class Manager {
         yield* g.enable(m)
         return yield* g.inspect(r, false)
       }
-      if (obs.loaded || obs.active || obs.stopping || managedOwner) yield* g.stopManaged(r, m, true)
+      if (obs.loaded || obs.active || obs.stopping || managedOwner) yield* g.stopManaged(r, m, false)
       yield* writeDefinition(d, r.dir)
       yield* g.startManager(d)
       yield* l.handoff(token)
@@ -471,13 +487,21 @@ export class Manager {
     return lease.withOperation(r.dir, "stop", this.stopWithin(r)).pipe(Effect.withSpan("service.stop"))
   }
 
+  /**
+   * Stops the service for a caller that starts it again. It stays enabled, so if that caller is killed the
+   * service still starts at the next login.
+   */
+  pause(r: Root) {
+    return lease.withOperation(r.dir, "stop", this.stopWithin(r, false)).pipe(Effect.withSpan("service.pause"))
+  }
+
   /** {@link stop} for a caller that holds the operation lease. */
-  stopWithin(r: Root) {
+  stopWithin(r: Root, alsoDisable = true) {
     const g = this
     return Effect.gen(function* () {
       yield* refuseDefaultRootInTest(r.dir)
       const m = yield* metadataFor(r.dir)
-      yield* g.stopManaged(r, m, true)
+      yield* g.stopManaged(r, m, alsoDisable)
       return yield* g.inspect(r, false)
     })
   }
@@ -576,6 +600,7 @@ export class Manager {
       let state: string
       if (ownerSt === "invalid" || identityMismatch) state = "unknown"
       else if (foreground) state = active ? "foreground" : "unknown"
+      else if (!obs.available && !installed && man.state === "missing" && ownerSt === "missing") state = "not_installed"
       else if (!obs.available || (recorded !== undefined && !owned) || manifestIssue) state = "unknown"
       else if (obs.failed || ownerSt === "stale") state = "failed"
       else if (obs.stopping) state = "stopping"

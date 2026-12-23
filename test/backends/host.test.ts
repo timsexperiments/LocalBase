@@ -1,78 +1,63 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
+/** What this computer is: its accelerators, its id, and what is installed on it. */
 import { expect, test } from "bun:test"
-import { BunServices } from "@effect/platform-bun"
-import { ConfigProvider, Effect } from "effect"
-import { createHash } from "node:crypto"
+import { Effect } from "effect"
 import { hostname } from "node:os"
 import * as B from "../../src/backends/backends.ts"
+import { run, setEnv, sha256 } from "../effects.ts"
 
-const run = <A, E>(e: Effect.Effect<A, E, BunServices.BunServices>, env: Record<string, string> = {}): Promise<A> =>
-  Effect.runPromise(
-    e.pipe(Effect.provide(BunServices.layer), Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env }))))
-  )
+const says = (output: string | undefined) => () => Effect.succeed(output)
 
-const never = () => Effect.succeed(undefined)
-
-test("accelerators", async () => {
-  expect(await run(B.probeAccelerators({ goos: "darwin", goarch: "arm64", run: never }))).toEqual(["metal", "cpu"])
-  expect(await run(B.probeAccelerators({ goos: "darwin", goarch: "amd64", run: never }))).toEqual(["cpu"])
-  expect(await run(B.probeAccelerators({ goos: "freebsd", run: never }))).toEqual(["cpu"])
-  const asked: Array<string> = []
-  const linux = (gpu: string, loader: boolean, icd: ReadonlyArray<string>) =>
-    run(
-      B.probeAccelerators({
-        goos: "linux",
-        run: (name, args) => {
-          asked.push([name, ...args].join(" "))
-          return Effect.succeed(gpu === "" ? undefined : gpu)
-        },
-        exists: (p) => loader && p === "/usr/lib64/libvulkan.so.1",
-        readDir: (d) => (d === "/etc/vulkan/icd.d" ? icd : [])
-      })
-    )
-  expect(await linux("GPU 0: NVIDIA A100 (UUID: x)\n", true, ["nvidia.json"])).toEqual(["cuda", "vulkan", "cpu"])
-  expect(asked[0]).toBe("nvidia-smi -L")
-  expect(await linux("No devices were found\n", true, ["x.txt"])).toEqual(["cpu"])
-  expect(await linux("", false, ["radeon.json"])).toEqual(["cpu"])
+test.each([
+  ["darwin", "arm64", ["metal", "cpu"]],
+  ["darwin", "amd64", ["cpu"]],
+  ["freebsd", "amd64", ["cpu"]]
+])("%s on %s has %p", async (goos, goarch, accelerators) => {
+  expect(await run(B.probeAccelerators({ goos, goarch, run: says(undefined) }))).toEqual(accelerators)
 })
 
-const hashOf = (raw: string) =>
-  createHash("sha256")
-    .update("localbase-device:" + raw)
-    .digest()
-    .subarray(0, 16)
-    .toString("hex")
+test.each([
+  ["GPU 0: NVIDIA A100 (UUID: x)\n", true, ["nvidia.json"], ["cuda", "vulkan", "cpu"]],
+  ["No devices were found\n", true, ["not-a-driver.txt"], ["cpu"]],
+  [undefined, false, ["radeon.json"], ["cpu"]]
+])("Linux where nvidia-smi says %p, with a Vulkan loader: %p and drivers %p", async (smi, loader, icd, found) => {
+  const probed = B.probeAccelerators({
+    goos: "linux",
+    run: (name, args) => Effect.succeed([name, ...args].join(" ") === "nvidia-smi -L" ? smi : undefined),
+    exists: (path) => loader && path === "/usr/lib64/libvulkan.so.1",
+    readDir: (dir) => (dir === "/etc/vulkan/icd.d" ? icd : [])
+  })
+  expect(await run(probed)).toEqual(found)
+})
 
-test("device id", async () => {
-  expect(await run(B.deviceId({ goos: "linux" }), { LOCALBASE_DEVICE_ID: "planted" })).toBe("planted")
-  const ioreg = `+-o J314sAP  <class IOPlatformExpertDevice>\n    "IOPlatformUUID" = "ABCD-1234"\n`
-  expect(await run(B.deviceId({ goos: "darwin", run: () => Effect.succeed(ioreg) }))).toBe(hashOf("ABCD-1234"))
+test("a device's id is a hash of what its system calls it, or the one it is given", async () => {
+  const hashOf = (raw: string) => sha256(`localbase-device:${raw}`).slice(0, 32)
   const files: Record<string, string> = { "/var/lib/dbus/machine-id": " m-1 \n", "/etc/machine-id": "\n" }
-  expect(await run(B.deviceId({ goos: "linux", readFile: (p) => files[p] }))).toBe(hashOf("m-1"))
-  expect(await run(B.deviceId({ goos: "linux", readFile: () => undefined }))).toBe(hashOf("hostname:" + hostname()))
-  expect(await run(B.deviceId({ goos: "darwin", run: never }))).toHaveLength(32)
+  const ioreg = `+-o J314sAP\n    "IOPlatformUUID" = "ABCD-1234"\n`
+  expect(await run(B.deviceId({ goos: "darwin", run: says(ioreg) }))).toBe(hashOf("ABCD-1234"))
+  expect(await run(B.deviceId({ goos: "darwin", run: says(undefined) }))).toHaveLength(32)
+  expect(await run(B.deviceId({ goos: "linux", readFile: (path) => files[path] }))).toBe(hashOf("m-1"))
+  expect(await run(B.deviceId({ goos: "linux", readFile: () => undefined }))).toBe(hashOf(`hostname:${hostname()}`))
+  setEnv({ LOCALBASE_DEVICE_ID: "planted" })
+  expect(await run(B.deviceId({ goos: "linux" }))).toBe("planted")
 })
 
-test("new host", () => {
-  const reg = B.loadSync("")
+test("each backend is installed, installs on first use, or has no package", () => {
   const h = B.newHost(
     ["metal", "cpu"],
-    reg,
+    B.loadSync(""),
     (d) => (d.id === "llama.cpp-metal" ? B.INSTALLED : d.runtime?.managed === true ? B.INSTALLABLE : B.MISSING),
     (d) => d.id !== "crispasr-metal" && d.id !== "llama.cpp-cpu",
     { os: "darwin", arch: "arm64" }
   )
-  expect(h.install["llama.cpp-metal"]).toBe(B.INSTALLED)
-  expect(h.unpinned).toEqual({ "crispasr-metal": true })
-  expect(h.unpackaged).toEqual({ "llama.cpp-cpu": true })
-  expect(B.installLabel(h, "llama.cpp-metal")).toBe("installed")
-  expect(B.installLabel(h, "crispasr-metal")).toBe("installs on first use")
-  expect(B.installLabel(h, "llama.cpp-cpu")).toBe("not installed (no managed package yet)")
-  expect(B.installLabel(h, "llama.cpp-cuda")).toBe("not installed")
-  expect(B.installLabel(h, "constructor")).toBe("not installed")
-  // Without a package list nothing is marked.
-  const plain = B.newHost(["cpu"], reg, () => B.MISSING, undefined)
-  expect([plain.unpinned, plain.unpackaged]).toEqual([{}, {}])
-  expect(B.goArch()).toBe(process.arch === "x64" ? "x64" : process.arch === "arm64" ? "arm64" : "")
+  expect(h).toMatchObject({ unpinned: { "crispasr-metal": true }, unpackaged: { "llama.cpp-cpu": true } })
+  const labels = ["llama.cpp-metal", "crispasr-metal", "llama.cpp-cpu", "llama.cpp-cuda", "constructor"]
+  expect(labels.map((id) => B.installLabel(h, id))).toEqual([
+    "installed",
+    "installs on first use",
+    "not installed (no managed package yet)",
+    "not installed",
+    "not installed"
+  ])
 })

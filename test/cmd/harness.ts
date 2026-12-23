@@ -1,23 +1,30 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * The command tests' runApp: the real App, in process, writing
- * to buffers, with an optional fixed host in its Context (roomyHost). Every test names its own root
- * with --root under a temporary directory; HOME and LOCALBASE_ROOT point away from the real ones for
- * the whole file, so nothing reaches the user's root or service.
+ * The command tests' framework: the real App, in process, writing to buffers.
+ *
+ *   const box = sandbox()
+ *   test("...", async () => {
+ *     const cli = await box.root()
+ *     await cli.ok("keys create --name laptop")
+ *     await cli.refused("already exists", "keys create --name", "laptop")
+ *   })
+ *
+ * A command is split at its spaces; each further argument is passed whole. HOME and LOCALBASE_ROOT point
+ * away from the real ones for the whole file, so nothing reaches the user's root or service.
  */
 import { BunServices } from "@effect/platform-bun"
-import { afterAll, beforeAll } from "bun:test"
+import { afterAll, afterEach, beforeAll, expect, setDefaultTimeout } from "bun:test"
 import { ConfigProvider, Effect } from "effect"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
-import { createServer, type Server } from "node:net"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { createServer } from "node:net"
+import { dirname, join } from "node:path"
 import { app } from "../../src/cmd/app.ts"
 import { TestHost } from "../../src/cmd/env.ts"
 import { GIB } from "../../src/memory/estimate.ts"
 import * as Store from "../../src/store/store.ts"
-import type { HostProvider } from "../../src/memory/host.ts"
+import type { HostProvider, Snapshot } from "../../src/memory/host.ts"
+import { cleanupStack, removeDir, tempDir } from "../fixture.ts"
 
 export interface Ran {
   readonly code: number
@@ -25,77 +32,6 @@ export interface Ran {
   readonly out: string
   readonly stdout: string
   readonly stderr: string
-}
-
-/** Runs local-base with args; host, when given, is the computer the commands see. */
-export const runApp = async (args: ReadonlyArray<string>, host?: HostProvider): Promise<Ran> => {
-  const stdout = capture()
-  const stderr = capture()
-  const run = app({ stdout, stderr }).run(args)
-  const code = await Effect.runPromise(
-    run.pipe(
-      Effect.provideService(TestHost, host),
-      // The environment as it is now: the default provider reads it once per process.
-      Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv()),
-      Effect.provide(BunServices.layer)
-    )
-  )
-  return { code, out: stdout.text + stderr.text, stdout: stdout.text, stderr: stderr.text }
-}
-
-/** 64 GiB, 48 of it free, shaped like this computer otherwise. */
-export const roomyHost = (unified = process.platform === "darwin"): HostProvider => ({
-  topology: () => ({ unified, systemCapacity: 64 * GIB, gpuWorkingSetBytes: 0 }),
-  snapshot: Effect.succeed({ available: 48 * GIB, pressure: "normal" })
-})
-
-/**
- * A scratch directory for the file's tests, with HOME and LOCALBASE_ROOT moved into it (and put
- * back after).
- */
-export const sandbox = () => {
-  let dir = ""
-  const saved: Record<string, string | undefined> = {}
-  const names = ["HOME", "LOCALBASE_ROOT", "XDG_CONFIG_HOME", "OTEL_SDK_DISABLED"]
-  let n = 0
-  beforeAll(() => {
-    dir = realpathSync(mkdtempSync(join(tmpdir(), "lb-cmd-")))
-    for (const k of names) saved[k] = process.env[k]
-    process.env["HOME"] = join(dir, "home")
-    process.env["LOCALBASE_ROOT"] = ""
-    process.env["XDG_CONFIG_HOME"] = join(dir, "home", ".config")
-    process.env["OTEL_SDK_DISABLED"] = "true"
-  })
-  afterAll(() => {
-    for (const k of names) {
-      if (saved[k] === undefined) delete process.env[k]
-      else process.env[k] = saved[k]
-    }
-    rmSync(dir, { recursive: true, force: true })
-  })
-  return {
-    /** A new path under the scratch directory, not yet made. */
-    path: (name = "root"): string => join(dir, `${n++}`, name),
-    get dir(): string {
-      return dir
-    }
-  }
-}
-
-/** A root with the defaults saved, as `configure --defaults --no-create-key` leaves it. */
-export const configuredRoot = async (root: string, host?: HostProvider): Promise<string> => {
-  const r = await runApp(["--root", root, "configure", "--defaults", "--no-create-key"], host)
-  if (r.code !== 0) throw new Error(`configure: ${r.out}`)
-  return root
-}
-
-/** a loopback port the test holds, so a serve that gets that far fails at the bind. */
-export const busyPort = async (): Promise<{ readonly port: string; readonly close: () => void }> => {
-  const server: Server = createServer()
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
-  const address = server.address()
-  const port = typeof address === "object" && address !== null ? address.port : 0
-  return { port: String(port), close: () => server.close() }
 }
 
 /**
@@ -112,12 +48,39 @@ export const run = <A, E>(eff: Effect.Effect<A, E, BunServices.BunServices>): Pr
 
 /** A writer that keeps what was written. */
 export const capture = () => {
-  const writer = {
-    text: "",
-    write: (chunk: string): void => void (writer.text += chunk)
-  }
+  const writer = { text: "", write: (chunk: string): void => void (writer.text += chunk) }
   return writer
 }
+
+/** Runs local-base with args; host, when given, is the computer the commands see. */
+export const runApp = async (args: ReadonlyArray<string>, host?: HostProvider): Promise<Ran> => {
+  const stdout = capture()
+  const stderr = capture()
+  const code = await run(app({ stdout, stderr }).run(args).pipe(Effect.provideService(TestHost, host)))
+  return { code, out: stdout.text + stderr.text, stdout: stdout.text, stderr: stderr.text }
+}
+
+const words = (command: string, values: ReadonlyArray<string>) => [
+  ...command.split(" ").filter((w) => w !== ""),
+  ...values
+]
+
+/** A computer of this many GiB, with this much of it free. */
+export const hostOf = (
+  gib: number,
+  free = gib,
+  unified = true,
+  pressure: Snapshot["pressure"] = "normal"
+): HostProvider => ({
+  topology: () => ({ unified, systemCapacity: gib * GIB, gpuWorkingSetBytes: unified ? gib * GIB : 0 }),
+  snapshot: Effect.succeed({ available: free * GIB, pressure })
+})
+
+/** 64 GiB, 48 of it free, shaped like this computer otherwise. */
+export const roomyHost = (unified = process.platform === "darwin"): HostProvider => ({
+  topology: () => ({ unified, systemCapacity: 64 * GIB, gpuWorkingSetBytes: 0 }),
+  snapshot: Effect.succeed({ available: 48 * GIB, pressure: "normal" })
+})
 
 /** Runs f on a store opened on the database at path, and closes it. */
 export const onStore = <A, E>(path: string, f: (st: Store.Store) => Effect.Effect<A, E>): Promise<A> =>
@@ -149,6 +112,48 @@ export const auditLog = (rootDir: string): Array<AuditRecord> => {
     })
 }
 
+/** Commands run on one root. */
+export const cliOn = (dir: string, host?: HostProvider) => {
+  const db = join(dir, "local-base.db")
+  const command = (line: string, ...values: Array<string>) => runApp(["--root", dir, ...words(line, values)], host)
+  const exits = async (code: number, want: string, line: string, values: Array<string>) => {
+    const r = await command(line, ...values)
+    const said = r.out.includes(want) ? "" : `not said: ${want}`
+    const shown = r.code === code && said === "" ? "" : r.out.slice(0, 2000)
+    expect({ line, values, code: r.code, said, shown }).toEqual({ line, values, code, said: "", shown: "" })
+    return r
+  }
+  return {
+    dir,
+    db,
+    run: command,
+    /** The output of a run that must succeed. */
+    ok: async (line: string, ...values: Array<string>) => (await exits(0, "", line, values)).out,
+    /** The data of a --json run that must succeed. */
+    json: async (line: string, ...values: Array<string>) => {
+      const r = await exits(0, "", `--json ${line}`, values)
+      return JSON.parse(r.stdout.split("\n")[0] ?? "").data
+    },
+    /** A run refused as bad input (exit 2), saying want. */
+    refused: (want: string, line: string, ...values: Array<string>) => exits(2, want, line, values),
+    /** A run that fails (exit 1), saying want. */
+    fails: (want: string, line: string, ...values: Array<string>) => exits(1, want, line, values),
+    /** The same root as another computer sees it. */
+    on: (other: HostProvider) => cliOn(dir, other),
+    store: <A, E>(f: (st: Store.Store) => Effect.Effect<A, E>) => onStore(db, f),
+    audit: () => auditLog(dir),
+    /** A file under the root, or undefined. */
+    file: (name: string) => (existsSync(join(dir, name)) ? readFileSync(join(dir, name), "utf8") : undefined)
+  }
+}
+export type Cli = ReturnType<typeof cliOn>
+
+/** A root with the defaults saved, as `configure --defaults --no-create-key` leaves it. */
+export const configuredRoot = async (root: string, host?: HostProvider): Promise<string> => {
+  await cliOn(root, host).ok("configure --defaults --no-create-key")
+  return root
+}
+
 /** A server on a free loopback port. */
 export const serve = (handler: (req: Request) => Response | Promise<Response>) => {
   const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: handler })
@@ -174,20 +179,93 @@ export const writeOwner = (rootDir: string, port: number, over: Record<string, u
   writeFileSync(join(lock, "owner.json"), JSON.stringify(owner), { mode: 0o600 })
 }
 
-/** Commands run on one root. */
-export const cliOn = (rootDir: string) => {
-  const command = (...args: Array<string>) => runApp(["--root", rootDir, ...args])
-  const succeeded = async (...args: Array<string>): Promise<Ran> => {
-    const r = await command(...args)
-    if (r.code !== 0) throw new Error(`${args.join(" ")}: exit ${r.code}, ${r.out}`)
-    return r
+type Route = (req: Request) => unknown
+
+/** A test file's scratch directory, roots, servers and environment, all undone. */
+export const sandbox = () => {
+  setDefaultTimeout(60_000)
+  const dir = tempDir("lb-cmd-")
+  const cleanup = cleanupStack()
+  const saved = { ...process.env }
+  const own = {
+    HOME: join(dir, "home"),
+    LOCALBASE_ROOT: "",
+    XDG_CONFIG_HOME: join(dir, "home", ".config"),
+    XDG_CACHE_HOME: join(dir, "home", ".cache"),
+    OTEL_SDK_DISABLED: "true"
   }
-  /** The output of a run that must succeed. */
-  const ok = async (...args: Array<string>): Promise<string> => (await succeeded(...args)).out
-  /** The data of a successful --json run. */
-  const json = async (...args: Array<string>): Promise<Record<string, unknown>> => {
-    const r = await succeeded("--json", ...args)
-    return (JSON.parse(r.stdout.split("\n")[0] ?? "") as { data: Record<string, unknown> }).data
+  const restore = (to: Record<string, string | undefined>) => {
+    for (const k of Object.keys(process.env)) if (!(k in to)) delete process.env[k]
+    Object.assign(process.env, to)
   }
-  return { run: command, ok, json }
+  let n = 0
+  beforeAll(() => restore({ ...saved, ...own }))
+  afterEach(async () => {
+    await cleanup.run()
+    restore({ ...saved, ...own })
+  })
+  afterAll(() => {
+    restore(saved)
+    removeDir(dir)
+  }, 60_000)
+  /** A new path under the scratch directory; its parent exists, it doesn't. */
+  const path = (name = "root"): string => {
+    const p = join(dir, `${n++}`, name)
+    mkdirSync(dirname(p), { recursive: true })
+    return p
+  }
+  /** A server stopped after the test, and the requests it got. */
+  const server = (handler: Route) => {
+    const asked: Array<string> = []
+    const s = serve(async (req) => {
+      asked.push(`${req.method} ${new URL(req.url).pathname}`)
+      const answer = await handler(req)
+      return answer instanceof Response ? answer : Response.json(answer)
+    })
+    cleanup.add(s.stop)
+    return { ...s, asked }
+  }
+  return {
+    dir,
+    path,
+    server,
+    cleanup: cleanup.add,
+    /** Stops every server and frees every port now rather than after the test. */
+    stopServers: cleanup.run,
+    /** Sets environment variables for the rest of the test. */
+    env: (vars: Record<string, string>) => void Object.assign(process.env, vars),
+    /** A private file with this content. */
+    write: (name: string, content: string | Uint8Array): string => {
+      const p = path(name)
+      writeFileSync(p, content, { mode: 0o600 })
+      return p
+    },
+    /** Commands on the root at this path. */
+    cliAt: cliOn,
+    /** Commands on a new root that nothing has made yet. */
+    noRoot: (host?: HostProvider): Cli => cliOn(path(), host),
+    /** Commands on a new configured root. */
+    root: async (host?: HostProvider): Promise<Cli> => cliOn(await configuredRoot(path(), host), host),
+    /** A gateway that proves itself the root's owner and answers these routes; any other is a 404. */
+    gateway: (cli: Cli, routes: Record<string, Route>, identity: Record<string, unknown> = {}) => {
+      const s = server((req) => {
+        const route = routes[new URL(req.url).pathname]
+        if (route !== undefined) return route(req)
+        if (new URL(req.url).pathname === "/_localbase/instance") {
+          return { instanceId: "id", rootHash: "hash", ...identity }
+        }
+        return new Response(null, { status: 404 })
+      })
+      writeOwner(cli.dir, s.port)
+      return s
+    },
+    /** A loopback port held for the rest of the test, so a serve that gets that far fails at the bind. */
+    busyPort: async (): Promise<string> => {
+      const s = createServer()
+      await new Promise<void>((resolve) => s.listen(0, "127.0.0.1", resolve))
+      cleanup.add(() => s.close())
+      const address = s.address()
+      return String(typeof address === "object" && address !== null ? address.port : 0)
+    }
+  }
 }

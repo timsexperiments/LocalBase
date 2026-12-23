@@ -5,15 +5,28 @@
  * - "fake:reply <text>" answers <text>.
  * - "fake:context" is refused as a prompt over the context size; "fake:overflow" only while the
  *   request has more than four messages, so a compacted retry succeeds.
+ * - "fake:call <name> <arguments>" asks for that tool, and answers once it has the result.
  * - "fake:reasoning" adds reasoning_content.
  * - "fake:truncated" ends a stream without [DONE].
  * - "fake:slow <n>" streams n words 50 ms apart; "fake:burst <n>" with no pause.
+ * - "fake:event <json>" streams one word and then this as the last event.
  * - "fake:stall" streams one word and then nothing until the client leaves.
  *
  * Embeddings are made from each input's words, so texts that share words point the same way and a
  * page's ranking can be tested. They mean nothing else.
  */
-import { batchOverflow, body, crash, errorJson, type Handler, json, noteCancelled, str } from "./wire.ts"
+import {
+  appendLine,
+  batchOverflow,
+  body,
+  crash,
+  errorJson,
+  type Handler,
+  json,
+  noteCancelled,
+  str,
+  stringify
+} from "./wire.ts"
 
 const count = (value: string) => (/^[+-]?\d+$/.test(value) ? Number(value) : 0)
 const numbered = (n: number) => Array.from({ length: n }, (_, i) => `w${i + 1} `).join("")
@@ -73,7 +86,8 @@ const stream = (
         if (pauseMs > 0) await Bun.sleep(pauseMs)
       }
       if (left) return
-      if (mode !== "fake:truncated") {
+      if (mode.startsWith("fake:event ")) send(mode.slice("fake:event ".length))
+      else if (mode !== "fake:truncated") {
         const choices = [{ index: 0, delta: {}, finish_reason: "stop" }]
         const last = { id: "c", object: "chat.completion.chunk", created: 1, model }
         send(JSON.stringify({ ...last, choices, timings: TIMINGS }))
@@ -91,6 +105,7 @@ export const chat =
   (model: string): Handler =>
   async (request) => {
     const req = await body(request)
+    appendLine("FAKE_CHAT_LOG", stringify({ traceparent: request.headers.get("traceparent"), body: req }))
     await Bun.sleep(Number(process.env["FAKE_DELAY_MS"] ?? 0))
     const messages = (Array.isArray(req["messages"]) ? req["messages"] : []) as Array<Message | null>
     const mode = str(messages.findLast((m) => m?.role === "user")?.content)
@@ -109,6 +124,7 @@ export const chat =
     const maxTokens = typeof req["max_tokens"] === "number" ? Math.trunc(req["max_tokens"]) : 0
     let content = `hello from ${model} (max_tokens=${maxTokens})`
     let pauseMs = 10
+    if (mode.startsWith("fake:event ")) content = "part"
     if (mode.startsWith("fake:reply ")) content = mode.slice("fake:reply ".length)
     if (mode.startsWith("fake:slow ")) [content, pauseMs] = [numbered(count(mode.slice("fake:slow ".length))), 50]
     if (mode.startsWith("fake:burst ")) [content, pauseMs] = [numbered(count(mode.slice("fake:burst ".length))), 0]
@@ -116,6 +132,14 @@ export const chat =
       const options = req["stream_options"]
       const includeUsage = typeof options === "object" && options !== null && "include_usage" in options
       return stream(request, model, mode, content, pauseMs, includeUsage && options.include_usage === true)
+    }
+    const call = messages.at(-1)?.role === "tool" ? null : /^fake:call (\S+) (.*)$/.exec(mode)
+    if (call !== null) {
+      const [, name, args] = call
+      const tool = { id: "call_fake", type: "function", function: { name, arguments: args } }
+      const message = { role: "assistant", content: null, tool_calls: [tool] }
+      const choices = [{ index: 0, finish_reason: "tool_calls", message }]
+      return json({ id: "chatcmpl-fake", object: "chat.completion", created: 1, model, choices, usage: USAGE })
     }
     const message = {
       role: "assistant",

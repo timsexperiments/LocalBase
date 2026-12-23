@@ -5,7 +5,7 @@
  * generated from these definitions by `bun scripts/environment-docs.ts`.
  */
 import { Config, Data, Effect, Option, Redacted, Result } from "effect"
-import { readFileSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 import { feedUrlProblem, hostnameOf, parseUrl, whatwgUrl } from "../catalog/annotations.ts"
 import { parseHeaders, validateEndpoint } from "../obs/otlpconfig.ts"
 import { isHostName } from "../shared/address.ts"
@@ -357,6 +357,12 @@ export const namedVariable = (name: string): Effect.Effect<string> =>
 export const platformVariable = (
   name: "HOME" | "USERPROFILE" | "LOCALAPPDATA" | "TMPDIR" | "XDG_CACHE_HOME" | "XDG_CONFIG_HOME" | "XDG_RUNTIME_DIR"
 ): Effect.Effect<string> => namedVariable(name)
+
+/** The account's systemd runtime directory, or "". su and cron leave XDG_RUNTIME_DIR unset while it exists. */
+export const linuxRuntimeDir: Effect.Effect<string> = Effect.map(platformVariable("XDG_RUNTIME_DIR"), (set) => {
+  const standard = `/run/user/${process.getuid?.()}`
+  return set !== "" ? set : existsSync(standard) ? standard : ""
+})
 
 /** The OTEL_* variables that are set, as written, for a service definition to carry. */
 export const otelForService: Effect.Effect<Record<string, string>> = Effect.gen(function* () {

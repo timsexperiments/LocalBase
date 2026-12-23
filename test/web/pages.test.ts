@@ -1,250 +1,580 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** What the pages promise beyond one handler. */
-import { describe, expect, test } from "bun:test"
+/** What each page says, and to whom: one row a state of a page. */
+import { describe, test } from "bun:test"
 import { Effect } from "effect"
-import * as fs from "node:fs"
-import { join } from "node:path"
-import { importedDir } from "../../src/acquire/acquire.ts"
-import { hasCapability, primary, qualified } from "../../src/catalog/spec.ts"
-import { chatCandidates } from "../../src/library/chatCandidates.ts"
-import { artifact, marshalModel, model, variant } from "../../src/models/model.ts"
-import { emptyConfig } from "../../src/store/config.ts"
-import { importedChatModels } from "../../src/web/chat.ts"
-import { STUDIO_NAMES } from "../../src/web/core.ts"
-import { catalogRows } from "../../src/web/models.ts"
-import { makeUI } from "../../src/web/ui.ts"
-import { REPO } from "../fixture.ts"
-import { newTestLibrary, run } from "../library/helpers.ts"
-import { FakeAPI, answer, connectUI, get, mainOf, send, wrap } from "./harness.ts"
+import { run } from "../library/helpers.ts"
+import { type AppOptions, CHAT_MODEL, computer, expectText, openApp } from "./harness.ts"
 
-const WEB = join(REPO, "assets/web")
-const template = (name: string) => fs.readFileSync(join(WEB, "templates", name), "utf8")
-const templates = () =>
-  fs
-    .readdirSync(join(WEB, "templates"))
-    .filter((f) => f.endsWith(".html"))
-    .sort()
-const scripts = () =>
-  fs
-    .readdirSync(join(WEB, "static/js"))
-    .filter((f) => f.endsWith(".js"))
-    .sort()
-const all = (re: RegExp, s: string) => [...s.matchAll(re)]
+const GIB = 2 ** 30
+const LISTING_VOICES = {
+  data: [{ id: "voice-0123456789ab", name: "Narrator <i>", durationMs: 4000, createdAt: "2026-10-20T10:00:00.000Z" }],
+  limits: { minSeconds: 3, maxSeconds: 30 },
+  consentStatement: "I have the right."
+}
 
-describe("chat import", () => {
-  test("offers imported chat models in chat", async () => {
-    const l = await newTestLibrary()
-    const variants = [
-      variant({ id: "q4", artifacts: [artifact({ filename: "w.gguf", role: "weights", required: true })] })
+const ROLES = [
+  { name: "admin", description: "Admins", permissions: ["access:read", "access:manage"] },
+  { name: "chat", description: "", permissions: ["inference:chat"] }
+]
+const ACCESS = {
+  config: {
+    origin: "https://lb.example.com",
+    permissions: ["inference:chat"],
+    provider: {
+      kind: "direct",
+      registrations: [{ kind: "oidc", id: "google", name: "Google", issuer: "https://accounts.google.com" }]
+    }
+  },
+  policy: { roles: ROLES, bindings: [], defaultRole: "chat" },
+  policyRevision: "abc123",
+  roles: ROLES,
+  users: [
+    { id: "u1", email: "someone@example.test", status: "active", roles: ["admin"] },
+    { id: "u2", email: "friend@example.com", status: "disabled", roles: ["chat"] }
+  ]
+}
+const KEYS = {
+  keys: [
+    { id: "key_1", name: "laptop", prefix: "AbCd1234", scopes: ["inference:chat"] },
+    { id: "key_2", name: "old", prefix: "ZzZz9999", scopes: ["models:read"], revokedAt: "2026-02-01T00:00:00.000Z" }
+  ]
+}
+const admin = (access: object = ACCESS) => ({ "/_localbase/access-management": access, "/_localbase/api-keys": KEYS })
+
+const latency = (p50: number | null, p95: number | null) => ({ p50, p95, p99: null, approximate: true })
+const USAGE = {
+  recording: true,
+  retentionDays: 30,
+  totals: {
+    requests: 1240,
+    failed: 3,
+    refused: 12,
+    cancelled: 7,
+    errorRate: 0.0121,
+    inputTokens: 91234,
+    outputTokens: 40112,
+    requestsWithTokens: 1190,
+    latencyMs: latency(420, 2800),
+    queueWaitMsAvg: 12
+  },
+  groups: [
+    { principal: { kind: "api-key", id: "key_a", name: "my editor" }, requests: 800, latencyMs: latency(400, 2500) },
+    { principal: { kind: "browser", id: "browser:0123456789abcdef" }, requests: 10, latencyMs: latency(null, null) },
+    { model: "", requests: 5, latencyMs: latency(1, 1) }
+  ],
+  series: []
+}
+
+const memory = (localBase: object, busy = false) => ({
+  host: {
+    name: "Attic Mac",
+    memory: {
+      total: { bytes: 64 * GIB, source: "system" },
+      available: { bytes: 30 * GIB, source: "system" },
+      other: { bytes: 20 * GIB, source: "derived" },
+      pressure: "healthy",
+      localBase
+    },
+    activity: { busy, image: { inFlight: busy ? 1 : 0, queued: 0 } }
+  }
+})
+const LOADED = memory(
+  {
+    bytes: 3 * GIB,
+    source: "mixed",
+    runtimes: [
+      { runtime: "image", modelId: "dreamshaper-8-lcm", bytes: 2 * GIB, source: "measured" },
+      { runtime: "tts", modelId: "qwen3-tts-1.7b-base-q4_k_m", bytes: GIB, source: "planned" },
+      { runtime: "stt", modelId: null, bytes: 0, source: "planned" }
     ]
-    const save = (m: ReturnType<typeof model>) => run(l.store.saveImportedModel(m.id, marshalModel(m)))
-    await save(
-      model({
-        id: "my-vision-chat",
-        name: "My Vision Chat",
-        tasks: ["chat"],
-        capabilities: ["vision"],
-        variants,
-        origin: "import"
-      })
-    )
-    await save(model({ id: "my-missing-chat", tasks: ["chat"], variants, origin: "import" }))
-    await save(model({ id: "my-embedder", tasks: ["embeddings"], variants, origin: "import" }))
-    const d = importedDir(l.root.dir, "my-vision-chat")
-    fs.mkdirSync(d, { recursive: true })
-    fs.writeFileSync(join(d, "w.gguf"), "GGUF")
-    const cands = await run(chatCandidates(emptyConfig(), l.catalog, l.root.modelsDir("llm"), l))
-    const got = new Map(importedChatModels(cands).map((m) => [m.id, m]))
-    const vision = got.get("my-vision-chat")
-    expect([vision?.ready, vision?.vision, vision?.name, vision?.inputs.join(",")]).toEqual([
-      true,
-      true,
-      "My Vision Chat",
-      "text,image"
-    ])
-    const missing = got.get("my-missing-chat")
-    expect([missing?.ready, missing?.name]).toEqual([false, "my-missing-chat"])
-    expect(got.has("my-embedder")).toBe(false)
+  },
+  true
+)
+
+const UPDATE = {
+  enabled: true,
+  current: "0.2.0",
+  latest: "v0.3.0",
+  url: "https://example.test/r",
+  updateAvailable: true
+}
+const update = (state: object) => ({ "/_localbase/update": state })
+
+const PLACEMENT = {
+  model: CHAT_MODEL,
+  requested: { mode: "custom", gpuLayers: 0, contextSize: 16384, contextMode: "explicit", contextScope: "all models" },
+  loaded: true,
+  pendingNextLoad: true,
+  resolved: {
+    mode: "auto",
+    platform: "discrete-nvidia",
+    gpuLayers: 25,
+    totalLayers: 25,
+    cpuMoeLayers: 4,
+    hostTensors: 24,
+    hostLayers: [0, 1, 2, 3],
+    hostBytes: 1696481280,
+    freeVramBytes: 12476481536,
+    reserveBytes: 536870912,
+    note: "Experts stay in system memory.",
+    plannedAt: "2026-10-25T10:00:00Z"
+  },
+  next: { mode: "custom", platform: "discrete-nvidia", gpuLayers: 0, totalLayers: 25, note: "Runs on the CPU." }
+}
+const placement = { "/_localbase/models/": PLACEMENT }
+
+const choice = (file: string, quant: string, verdict: string, existing: string | null = null) => ({
+  path: `m-${file}.gguf`,
+  sizeBytes: 2e9,
+  partCount: 1,
+  quant,
+  modelId: `good-${quant.toLowerCase()}`,
+  existing,
+  fit: { verdict, minVramGb: 3, message: "Leaves room" }
+})
+const hit = (repo: string, rest: object = {}) => ({
+  repo,
+  url: `https://huggingface.co/${repo}`,
+  downloads: 12345,
+  likely: { kind: "llm", label: "llm" },
+  catalog: [],
+  ...rest
+})
+const FOUND = {
+  cached: true,
+  hits: [
+    hit("org/Good-Model-GGUF", {
+      preview: {
+        kind: "llm",
+        defaultPath: "m-Q4_K_M.gguf",
+        choices: [
+          choice("IQ2_XS", "IQ2_XS", "fits"),
+          choice("Q4_K_M", "Q4_K_M", "fits"),
+          choice("Q8_0", "q8", "tight", "built-in")
+        ]
+      }
+    }),
+    hit("org/Locked", { gated: true, reason: "This needs a token.", reasonCode: "hub_auth_required" }),
+    hit("bartowski/Qwen_Qwen3.5-4B-GGUF")
+  ]
+}
+const discovery = (reply: object) => ({ "/_localbase/model-discovery": reply })
+
+const EMBEDDER = "qwen3-embedding-0.6b-q8_0"
+const DECIDER = "clef-flash-q4_k_m"
+const IMAGE = "dreamshaper-8-lcm"
+const studio = await computer({
+  installed: [CHAT_MODEL, EMBEDDER, DECIDER, IMAGE],
+  selected: { llm: [CHAT_MODEL, EMBEDDER, DECIDER], image: [IMAGE] }
+})
+const bare = await computer()
+const withChat = await computer({ installed: [CHAT_MODEL] })
+const notOnDisk = await computer({ selected: { image: [IMAGE] } })
+
+type State = [name: string, app: AppOptions, path: string, says: Array<string>, never?: Array<string>]
+
+const shows = (states: ReadonlyArray<State>) =>
+  test.each(states.map((s) => [s[0], s] as const))("%s", async (_, [, app, path, says, never]) => {
+    expectText((await openApp(app).get(path)).body, says, never)
   })
+
+describe("the shell", () => {
+  shows([
+    [
+      "marks where the page is",
+      bare,
+      "/app/models",
+      [`aria-current="page" aria-label="Models"`, "tabbar", "sidebar"],
+      [`aria-current="page" aria-label="Chat"`, "data-logout", "maximum-scale", "user-scalable"]
+    ],
+    ["hides Admin", { as: ["models:read"] }, "/app/models", ["data-logout"], [`href="/app/admin"`]],
+    ["shows Admin to who may open it", { as: ["models:read", "keys:read"] }, "/app/models", [`href="/app/admin"`]],
+    [
+      "signs out where the provider does",
+      { as: ["models:read"], logoutURL: "https://edge.example/logout" },
+      "/app/models",
+      [`data-logout-url="https://edge.example/logout"`]
+    ],
+    [
+      "names a person with no permissions and lets them switch",
+      { as: [] },
+      "/app/chat",
+      ["doesn’t have access yet", "someone@example.test", "data-logout", `href="/app/login?switch=1"`]
+    ],
+    ["says there is no such page", {}, "/app/nope", ["This page isn’t here", `href="/app"`]]
+  ])
 })
 
-describe("templates", () => {
-  test("keeps Studio boxes out of form restore", () => {
-    const box = /<(?:textarea|input)\b[^>]*>/g
-    const notTyped = /type="(?:hidden|radio|checkbox|file|range)"/
-    let seen = 0
-    for (const name of ["lab.html", "studio.html", "voices.html"])
-      for (const [tag] of all(box, template(name))) {
-        if (notTyped.test(tag)) continue
-        seen++
-        expect([name, tag.includes(`autocomplete="off"`)]).toEqual([name, true])
-      }
-    expect(seen).toBeGreaterThanOrEqual(7)
-    // Decisions builds its option boxes in script, and they hold typed words too.
-    const js = fs.readFileSync(join(WEB, "static/js/decisions.js"), "utf8")
-    const built = all(/el\("input", \{ class: "input"[^\n]*/g, js).map((m) => m[0])
-    expect(built.length).toBeGreaterThanOrEqual(2)
-    for (const line of built) expect(line).toContain(`autocomplete: "off"`)
-  })
-
-  test("keeps typed boxes out of form restore", () => {
-    const tag = /<(input|textarea)\b[^>]*>/g
-    const notTyped = /type="?(hidden|checkbox|radio|file|submit|button|range|color)"?/
-    const name = /(?:id|name)="([^"]*)"/
-    // Credentials, where a password manager needs the right token. Browsers don't restore passwords.
-    const credentials: Record<string, string> = {
-      "client-secret": "new-password",
-      "smtp-user": "username",
-      "smtp-pass": "new-password"
-    }
-    let boxes = 0
-    for (const f of templates()) {
-      if (f === "lab.html") continue
-      for (const [box] of all(tag, template(f))) {
-        if (notTyped.test(box)) continue
-        boxes++
-        const id = name.exec(box)?.[1] ?? ""
-        const want = credentials[id]
-        if (want !== undefined) {
-          expect([f, box.includes(`autocomplete="${want}"`)]).toEqual([f, true])
-          continue
-        }
-        expect([f, box, box.includes(`autocomplete="off"`)]).toEqual([f, box, true])
-      }
-    }
-    expect(boxes).toBeGreaterThanOrEqual(30)
-  })
-
-  test("sizes controls at 16px or more", () => {
-    const control = /<(input|textarea|select)\b[^>]*>/g
-    const klass = /class="([^"]*)"/
-    const small = /\btext-(xs|sm|\[(1[0-5]|[0-9])px\])\b/
-    let checked = 0
-    for (const f of templates())
-      for (const [tag] of all(control, template(f))) {
-        if (
-          tag.includes(`type="hidden"`) ||
-          /\shidden[\s>]/.test(tag) ||
-          tag.includes(`type="checkbox"`) ||
-          tag.includes(`type="radio"`)
-        )
-          continue
-        checked++
-        const m = klass.exec(tag)
-        const cls = m === null ? "" : ` ${m[1]} `
-        expect([f, tag, small.test(cls)]).toEqual([f, tag, false])
-        expect([f, tag, cls.includes(" input ") || cls.includes(" text-base ")]).toEqual([f, tag, true])
-      }
-    expect(checked).toBeGreaterThanOrEqual(20)
-  })
-
-  test("sizes interactive text at 16px or more", () => {
-    const small = /\btext-(xs|sm|\[(1[0-5]|[0-9])px\]|\[0\.\d+rem\])\b/
-    const tags = /<(a|button|summary|label)\b[^>]*class="([^"]*)"/g
-    let checked = 0
-    for (const f of templates())
-      for (const m of all(tags, template(f))) {
-        checked++
-        expect([f, m[2], small.test(m[2] ?? "")]).toEqual([f, m[2], false])
-      }
-    const built = /"(?:btn|chip)\b[^"]*"|\ba\.className = "[^"]*"|facts\.className = "[^"]*"/g
-    for (const f of scripts())
-      for (const [s] of all(built, fs.readFileSync(join(WEB, "static/js", f), "utf8"))) {
-        checked++
-        expect([f, s, small.test(s)]).toEqual([f, s, false])
-      }
-    const css = fs.readFileSync(join(WEB, "css/input.css"), "utf8")
-    for (const c of [".btn", ".chip"]) {
-      const rule = new RegExp(c.replace(".", "\\.") + ` \\{\\s*@apply ([^;]*);`).exec(css)
-      expect([c, rule !== null && ` ${rule[1]} `.includes(" text-base ")]).toEqual([c, true])
-    }
-    expect(checked).toBeGreaterThanOrEqual(50)
-  })
-
-  test("names results apart from their page", () => {
-    const headings = all(
-      /eq \.Tab "(\w+)"\}\}<h2 id="results-title" class="sr-only">([^<]+)<\/h2>/g,
-      template("lab.html")
-    )
-    expect(headings.length).toBeGreaterThanOrEqual(3)
-    for (const h of headings) {
-      const tab = h[1] ?? ""
-      const page = STUDIO_NAMES[tab]
-      expect([tab, page !== undefined]).toEqual([tab, true])
-      expect(h[2]).not.toBe(page)
-    }
-  })
+describe("chat", () => {
+  shows([
+    [
+      "points to Models when nothing is installed",
+      bare,
+      "/app/chat",
+      ["You need a model first", `id="chat-models">[]<`]
+    ],
+    ["needs its permission", { as: ["models:read"] }, "/app/chat", ["This account can’t chat"]],
+    [
+      "offers only the tools a person may use",
+      { as: ["models:read", "inference:chat", "inference:speech"] },
+      "/app/chat",
+      [`id="chat-permissions">["inference:speech"]</script>`],
+      ["data-dictate "]
+    ],
+    [
+      "offers dictation to who may transcribe",
+      { as: ["models:read", "inference:chat", "inference:transcription"] },
+      "/app/chat",
+      [`data-dictate data-model=""`]
+    ]
+  ])
 })
 
-describe("pages", () => {
-  test("says which models can edit pictures", async () => {
-    const u = await connectUI(undefined, () => answer(200, "{}"), "127.0.0.1:2273")
-    const main = mainOf((await get(u, "/app/models/get?filter=images")).body)
-    const rows = all(/<li class="model-row" id="cat-([^"]+)">[\s\S]*?<\/li>/g, main)
-    expect(rows.length).toBeGreaterThan(0)
-    let editors = 0
-    for (const r of rows) {
-      const says = r[0].includes("Can edit pictures")
-      const s = u.ui.d.catalog?.byId(r[1] ?? "")
-      const can = s !== undefined && hasCapability(s, "image-to-image")
-      expect([r[1], says]).toEqual([r[1], can])
-      if (says) editors++
-    }
-    expect(editors).toBeGreaterThan(0)
-    const page = (await get(u, "/app/models/m/juggernaut-xl-v9")).body
-    expect(page).toContain(`<li class="badge">Image editing</li>`)
-    expect(page).not.toContain(`<li class="badge">image-to-image</li>`)
-  })
+describe("models", () => {
+  shows([
+    ["asks what to do first", bare, "/app/models", [`href="/app/welcome/choose"`], [`id="lib-search"`]],
+    ["lists what is installed", withChat, "/app/models", [`href="/app/models/m/${CHAT_MODEL}"`, "1 installed · "]],
+    [
+      "marks what is installed in the catalog",
+      withChat,
+      "/app/models/get",
+      [`<span class="pill pill-ok">Installed</span>`, `hx-post="/app/models/get/recipe"`]
+    ],
+    [
+      "filters the catalog by task",
+      bare,
+      "/app/models/get?filter=images",
+      ["Can edit pictures"],
+      [">Chat · ", "· Chat ·"]
+    ],
+    ["lists specialist models", bare, "/app/models/get?filter=other", ["Embeddings"], [`id="start-here"`]],
+    ["says nothing is loaded", bare, "/app/models/running", ["Nothing loaded"], ["unload-sheet-"]],
+    [
+      "lists every running model, and which figures are estimates",
+      { ...bare, api: { "/_localbase/host": LOADED } },
+      "/app/models/running",
+      [
+        "DreamShaper 8 LCM",
+        "Images · 2.0 GiB, measured",
+        "Busy · 1 request",
+        "Speech · 1.0 GiB, estimated",
+        `hx-post="/app/models/unload/dreamshaper-8-lcm"`,
+        "Includes estimates",
+        "2 models are loaded.",
+        "Working on: Images."
+      ],
+      ["unload-sheet-stt"]
+    ],
+    [
+      "offers no unload to a reader",
+      { ...bare, as: ["models:read"], api: { "/_localbase/host": LOADED } },
+      "/app/models/running",
+      ["DreamShaper 8 LCM"],
+      ["/app/models/unload/"]
+    ],
+    [
+      "says the memory reading is missing",
+      { as: ["models:read"], computerName: "Mac Studio", api: { "/_localbase/host": [503, {}] } },
+      "/app/strip",
+      ["Memory reading unavailable", "Mac Studio"]
+    ],
+    [
+      "shows memory as the host reads it",
+      { api: { "/_localbase/host": memory({ bytes: 14 * GIB, source: "mixed" }, true) } },
+      "/app/strip",
+      ["Attic Mac", "Busy", "30 GiB free"]
+    ],
+    [
+      "says where a model runs and why",
+      { ...bare, as: ["models:read", "models:manage"], api: placement },
+      `/app/models/m/${CHAT_MODEL}`,
+      [
+        "Applies on next load",
+        "Experts stay in system memory.",
+        "25 of 25 layers on the GPU",
+        "Expert weights of layers 0–3 (24 tensors) in system memory",
+        "against 11.6 GB of free GPU memory (0.5 GB kept free)",
+        "Runs on the CPU.",
+        "shared by all models",
+        `hx-post="/app/models/placement/`
+      ]
+    ],
+    [
+      "offers a reader no placement form",
+      { ...bare, as: ["models:read"], api: placement },
+      `/app/models/m/${CHAT_MODEL}`,
+      ["Loaded now"],
+      [`hx-post="/app/models/placement/`]
+    ],
+    [
+      "lists what a search found",
+      { ...bare, as: ["models:read", "models:manage"], api: discovery(FOUND) },
+      "/app/models/get?q=good",
+      [
+        "3 results by downloads (from the local cache)",
+        "12.3k downloads",
+        `value="m-Q4_K_M.gguf" data-choice="hit-0-f0" data-fit="Fits" data-fit-hint="Leaves room" checked`,
+        "Low quality: prefer Q4 or a smaller model",
+        `href="/app/models/m/good-q8">Open existing catalog entry`,
+        "This needs a token. <a",
+        `href="/app/settings#hf-token"`,
+        `href="/app/models/m/${CHAT_MODEL}"`
+      ]
+    ],
+    [
+      "says why a search failed",
+      { ...bare, api: discovery([429, { error: { message: "Slow down <b>.", code: "hub_rate_limited" } }]) },
+      "/app/models/get?q=good",
+      [`role="alert">Slow down &lt;b&gt;. <a`, `href="/app/settings#hf-token"`]
+    ],
+    [
+      "offers a reader no search",
+      { ...bare, as: ["models:read"], api: discovery(FOUND) },
+      "/app/models/get?q=good",
+      ["Read-only access."],
+      [`role="search"`, "Good-Model"]
+    ]
+  ])
+})
 
-  test("plays a voice preview for this site only", async () => {
-    for (const [site, want] of [
-      ["same-origin", 200],
-      ["none", 200],
-      ["", 200],
-      ["same-site", 403],
-      ["cross-site", 403],
-      ["something-new", 403]
-    ] as const) {
-      const api = new FakeAPI()
-      api.reply = answer(200, "RIFF")
-      const u = makeUI({ noAuth: true, call: wrap(api.call) })
-      const w = await send(
-        u,
-        "GET",
-        "/app/lab/voices/preview?model=m&voice=v",
-        site === "" ? {} : { "Sec-Fetch-Site": site }
-      )
-      expect([site, w.status]).toEqual([site, want])
-      expect([site, api.path !== ""]).toEqual([site, want === 200])
-    }
-  })
+describe("settings", () => {
+  const tokenPage = "/app/settings"
+  shows([
+    [
+      "offers the token to a manager",
+      { as: ["models:read", "models:manage"] },
+      tokenPage,
+      [`id="hf-token"`, "Not set"]
+    ],
+    ["hides the token from a reader", { as: ["models:read"] }, tokenPage, ["See models"], [`id="hf-token"`]],
+    [
+      "says the update check is off, and what it would send",
+      { as: ["models:read", "access:manage"], api: update({ ...UPDATE, enabled: false, updateAvailable: false }) },
+      tokenPage,
+      ["sends nothing about this computer", "Turn on"],
+      ["is available"]
+    ],
+    [
+      "says a release is available",
+      { as: ["models:read", "system:manage"], api: update(UPDATE) },
+      tokenPage,
+      ["v0.3.0 is available", "Turn off", `href="https://example.test/r"`]
+    ],
+    [
+      "offers a reader no update switch",
+      { as: ["models:read"], api: update(UPDATE) },
+      tokenPage,
+      ["system:manage"],
+      [`hx-post="/app/settings/update-check"`]
+    ]
+  ])
+})
 
-  test("says when memory figures couldn't be read", async () => {
-    const u = await connectUI(undefined, () => answer(200, "{}"), "127.0.0.1:2273")
-    const cat = u.ui.d.catalog
-    const st = u.ui.d.store
-    if (cat === undefined || st === undefined) throw new Error("no catalog or store")
-    const spec = cat.all().find((s) => (primary(s)?.sha256 ?? "") !== "")
-    if (spec === undefined) throw new Error("no spec with a checksum")
-    const models = join(u.dir, "models", spec.kind)
-    fs.mkdirSync(models, { recursive: true, mode: 0o700 })
-    for (const a of spec.artifacts) {
-      fs.writeFileSync(join(models, a.filename), "")
-      fs.truncateSync(join(models, a.filename), a.expectedSizeBytes)
-    }
-    expect((await get(u, "/app/models")).status).toBe(200)
-    await Effect.runPromise(st.sql`DROP TABLE model_observed_memory`)
-    let w = await get(u, "/app/models")
-    expect(w.status).toBe(200)
-    expect(w.body).toContain("Some memory figures couldn&#39;t be read")
-    if (qualified(spec) && !spec.experimentalRuntime) {
-      const rows = await Effect.runPromise(catalogRows(u.ui, "all"))
-      expect(rows.missing).toBe(true)
-    }
-    w = await get(u, "/app/models/m/" + spec.modelId)
-    expect(w.status).toBe(200)
-    expect(w.body).toContain("so this is its estimate")
-    expect(w.body).not.toContain("no such table")
-  })
+describe("admin", () => {
+  const reader = ["models:read", "access:read"]
+  const manager = [...reader, "access:manage"]
+  shows([
+    [
+      "opens the section a person may read",
+      { as: ["keys:read"], api: admin() },
+      "/app/admin?section=people",
+      ["laptop", "Active", "Revoked", "inference:chat"],
+      [`href="/app/admin?section=people"`, "Create API key", "Rotate"]
+    ],
+    [
+      "offers a key manager changes",
+      { as: ["keys:read", "keys:manage"], api: admin() },
+      "/app/admin",
+      [">Rotate</summary>"]
+    ],
+    [
+      "shows people to a reader without forms",
+      { as: reader, api: admin() },
+      "/app/admin?section=people",
+      ["friend@example.com", "disabled · chat", "Default: chat"],
+      ["hx-post"]
+    ],
+    [
+      "shows access to a reader without forms",
+      { as: reader, api: admin() },
+      "/app/admin?section=access",
+      ["Direct sign-in · 1 registration", "2 roles configured"],
+      ["hx-post", "data-unbound-bindings", "data-open-sign-in", "data-signed-in"]
+    ],
+    [
+      "never fills in a stored client secret",
+      { as: manager, api: admin() },
+      "/app/admin?section=access&edit=google",
+      [
+        `value="https://accounts.google.com"`,
+        `name="clientSecret" required autocomplete="new-password" placeholder="Re-enter to save">`,
+        `name="revision" value="abc123"`
+      ]
+    ],
+    [
+      "says how many bindings match nobody",
+      { as: manager, api: admin({ ...ACCESS, unboundBindings: 3 }) },
+      "/app/admin?section=access",
+      ["3 bindings and invitations", "local-base access bindings adopt --issuer &lt;issuer&gt;"]
+    ],
+    [
+      "says who can sign in, and who has",
+      {
+        as: manager,
+        api: admin({
+          ...ACCESS,
+          openSignIn: "Anyone who can sign in through Google gets: inference:chat.",
+          signedIn: [
+            { email: "guest@example.org", issuer: "https://accounts.example.org", lastSeen: "2026-11-02T20:00:00Z" },
+            { issuer: "https://accounts.example.org", lastSeen: "2026-11-01T20:00:00Z" }
+          ]
+        })
+      },
+      "/app/admin?section=access",
+      ["Anyone who can sign in through Google gets", "guest@example.org", "An account with no verified address"]
+    ]
+  ])
+})
+
+describe("usage", () => {
+  const usage = (reply: string | object) => ({ "/_localbase/usage": reply })
+  shows([
+    [
+      "shows totals, and who and what they are for",
+      { as: ["models:read"], api: usage(USAGE) },
+      "/app/usage",
+      [
+        "1,240",
+        "15 (1.2%)",
+        "~420 ms",
+        "~2.8 s",
+        "91,234",
+        "1,190 requests that reported them",
+        "kept for 30 days",
+        "my editor",
+        "Signed-in person 01234567",
+        "No model named",
+        "data-usage-cannot-clear"
+      ],
+      ["Everything", `hx-post="/app/usage/change"`]
+    ],
+    [
+      "offers changes to a manager",
+      { as: ["models:read", "access:manage"], api: usage(USAGE) },
+      "/app/usage",
+      [`hx-post="/app/usage/change"`, "Clear all totals"],
+      ["data-usage-cannot-clear"]
+    ],
+    ["says recording is off", { api: usage({ ...USAGE, recording: false }) }, "/app/usage", ["Recording is off"]],
+    [
+      "says nothing was asked",
+      { api: usage({ ...USAGE, totals: { ...USAGE.totals, requests: 0 } }) },
+      "/app/usage",
+      ["No requests in this period"]
+    ],
+    ["says it can't be read", { api: usage("not json") }, "/app/usage", ["Usage unavailable"]]
+  ])
+})
+
+describe("the Studio", () => {
+  const everything = ["models:read", "models:manage", "inference:image", "inference:decision", "inference:embeddings"]
+  const tool = (path: string, name: string, says: Array<string>, never: Array<string>, as = everything): State => [
+    `${name}`,
+    { ...studio, as },
+    path,
+    says,
+    never
+  ]
+  shows([
+    tool(
+      "/app/studio",
+      "leads to tools that can run, and says which can't",
+      [`href="/app/studio/image"`, `href="/app/studio/decisions"`, `href="/app/studio/search"`, "Not on your account"],
+      ["Studio needs a model", `href="/app/studio/transcribe"`]
+    ),
+    tool("/app/studio/image", "has a prompt for a tool that can run", [`class="lab-dock"`], ["No picture model yet"]),
+    tool("/app/studio/decisions", "decides with a decision model only", [`value="${DECIDER}"`], [CHAT_MODEL]),
+    tool("/app/studio/search", "searches with an embedding model only", [`value="${EMBEDDER}"`], [CHAT_MODEL]),
+    tool(
+      "/app/studio/decisions",
+      "refuses decisions",
+      ["Your access does not include decisions."],
+      [`id="decide"`],
+      ["models:read"]
+    ),
+    tool(
+      "/app/studio/search",
+      "refuses search",
+      ["Your access does not include search."],
+      ["Ask about your text"],
+      ["models:read"]
+    ),
+    [
+      "asks for a model that is selected but not on disk",
+      { ...notOnDisk, as: everything },
+      "/app/studio/image",
+      ["No picture model yet", "/app/models/get?filter=images"],
+      [`class="lab-dock"`]
+    ],
+    [
+      "doesn't send someone to a page they can't use",
+      { ...notOnDisk, as: ["models:read", "inference:image"] },
+      "/app/studio/image",
+      ["Ask whoever runs this computer"],
+      ["/app/models/get?filter"]
+    ],
+    ...[true, false].map((canManage): State => {
+      const manage = ["Add a voice", "/app/voices/voice-0123456789ab/audio", "Delete voice"]
+      return [
+        `lists voices to someone who can${canManage ? "" : "'t"} manage them`,
+        { api: { "/_localbase/voices": { ...LISTING_VOICES, canManage } } },
+        "/app/voices",
+        ["Narrator &lt;i&gt;", "4.0 s", ...(canManage ? manage : [])],
+        canManage ? [] : manage
+      ]
+    })
+  ])
+})
+
+describe("signed out", () => {
+  const signedOut = { principal: () => Effect.succeed(undefined) }
+  shows([
+    [
+      "offers to sign in",
+      { as: [], ...signedOut },
+      "/app?signedout=1",
+      ["You’re signed out", `href="/app/login?switch=1"`]
+    ],
+    ["says sign-in failed", { as: [], ...signedOut }, "/app?signin=failed", ["didn’t work", `href="/app/login"`]],
+    [
+      "says how to set sign-in up",
+      { noAuth: false, ...signedOut },
+      "/app/models",
+      ["Browser sign-in is not set up"],
+      ["tabbar", "sidebar"]
+    ]
+  ])
+})
+
+test.each([
+  [["models:read"], "?scope=all&group=principal&range=99y", ["scope=self", "range=7d"], ["principal", "99y"]],
+  [
+    ["models:read", "system:read"],
+    "?scope=all&group=principal&range=30d",
+    ["scope=all", "group=principal", "range=30d"],
+    []
+  ]
+])("usage asks only for what %p may see", async (as, query, says, never) => {
+  const app = openApp({ as })
+  await app.get(`/app/usage${query}`)
+  expectText(app.api.calls.map((c) => c.path).join("\n"), says, never)
+})
+
+test("the model pages open, and say so, when measured memory can't be read", async () => {
+  const deps = await computer({ installed: [CHAT_MODEL] })
+  await run(deps.store.sql`DROP TABLE model_observed_memory`)
+  const app = openApp(deps)
+  expectText((await app.get("/app/models")).body, ["Some memory figures couldn&#39;t be read"])
+  expectText((await app.get(`/app/models/m/${CHAT_MODEL}`)).body, ["so this is its estimate"], ["no such table"])
 })

@@ -6,7 +6,7 @@ This page says what has actually been run, and on what. "Not run" doesn't mean i
 | --- | --- | --- | --- | --- | --- |
 | **macOS, Apple Silicon** | Works | Works | Works | Works | Experimental |
 | **Linux x86-64, with a GPU** | Not run | Not run | Not run | Not run | Not supported |
-| **Linux x86-64, no GPU** | Works slowly, with a lowered memory reserve | Needs Vulkan | Not run | Needs Vulkan | Not supported |
+| **Linux x86-64, no GPU** | Works slowly, with a lowered memory reserve | Needs Vulkan | Not run | Works with Mesa's CPU Vulkan driver | Not supported |
 | **Windows x64** ([preview](install.md#windows-x64-preview)) | CPU | CPU | Kokoro, imported | CPU | Needs NVIDIA, not run |
 | **Linux ARM64, macOS Intel** | No runtime | No runtime | No runtime | No runtime | Not supported |
 
@@ -33,10 +33,20 @@ One test machine had 16 GB of memory and no GPU:
 - **With the default memory reserve,** the smallest chat model was refused. It needed 7.7 GB, and 6.5 GB was free after keeping 8 GB for the system.
 - **With the reserve lowered to 5% and at least 1 GiB,** it answered at about 7 tokens a second. A short reply took 28 to 73 seconds, mostly reasoning. Nobody has judged whether that setting is safe on a computer in daily use.
 
+## Linux in containers
+
+`test/platform/linux-check.ts` installs LocalBase in containers with systemd, and takes it through first run, the service, a crash, a reboot, an upgrade, a rollback and an uninstall.
+
+- **ARM64:** all of it passed on Ubuntu 24.04, Debian 12 and Fedora 43.
+- **x86-64, emulated on a Mac:** all of it passed on Debian 12. On Ubuntu and Fedora everything but the service did, because their systemd doesn't start under that emulation.
+- **Models, on emulated x86-64:** llama-server answered an embedding request on Ubuntu, Debian and Fedora. whisper-server answered on Ubuntu and Fedora with Mesa's CPU Vulkan driver, and transcribed a spoken sentence correctly on Ubuntu, the only one given speech. Debian 12 is too old for it. See [what Linux needs](install.md#what-linux-needs).
+
+A container isn't a real computer: signing in, a real reboot and GPUs are still to be tried.
+
 ## Not run anywhere yet
 
-- Any NVIDIA GPU, and Vulkan on Linux.
+- Any NVIDIA GPU, and Vulkan on a Linux GPU.
 - A Mac with 8 or 16 GB of memory.
-- `local-base start` on a real Linux host.
+- `local-base start` on a real Linux computer, outside a container.
 - Your own `llama-server` on Linux ARM64 or macOS Intel.
 - Real phones, microphones and screen readers.

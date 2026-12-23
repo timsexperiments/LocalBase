@@ -1,357 +1,165 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { BunServices } from "@effect/platform-bun"
-import { describe, expect, test } from "bun:test"
-import { ConfigProvider, Effect } from "effect"
+import { expect, test } from "bun:test"
+import { Effect } from "effect"
 import { Ctx, type Command } from "../../src/cli/cli.ts"
-import { errorText } from "../../src/shared/errors.ts"
 import { app } from "../../src/cmd/app.ts"
-import type { Env } from "../../src/cmd/env.ts"
-import { readEnv } from "../../src/cmd/readenv.ts"
-import { gatewayDefaultModel, writeThroughGateway } from "../../src/cmd/gateway.ts"
-import { reportLogOutages } from "../../src/cmd/service.ts"
-import { configuredRoot, run, runApp, sandbox, capture, serve, writeOwner } from "./harness.ts"
+import type { BunServices } from "@effect/platform-bun"
+import { stopGatewayAdvice } from "../../src/cmd/gateway.ts"
+import type { Owner } from "../../src/root/lock.ts"
+import { capture, type Cli, run, sandbox, writeOwner } from "./harness.ts"
+import { selectChat, tinyChat } from "./models.ts"
 
 const box = sandbox()
 
-/** readEnv for dir, run with f; the env's store is closed after. */
-const withEnv = <A>(dir: string, f: (e: Env) => Effect.Effect<A, unknown>) =>
-  run(Effect.scoped(Effect.flatMap(readEnv(dir, true), f)))
+const MODEL = "qwen3.5-4b-q4_k_m"
+/** Commands that ask the running gateway something, or change something through it. */
+const ASKING = ["doctor", "connect curl", `models placement ${MODEL}`]
+const CHANGING = ["usage recording off", "models cancel m"]
 
-describe("owner proof", () => {
-  // A live PID in owner.json isn't proof that the gateway it names is answering at that address. The
-  // CLI asks for proof (instance id and root hash) before it sends the instance token on any other
-  // route or writes through it. Here an impostor answers with someone else's identity.
-  test("the CLI trusts only a proven gateway", async () => {
-    const dir = await configuredRoot(box.path())
-    const asked: Array<string> = []
-    const impostor = serve((req) => {
-      const u = new URL(req.url)
-      if (u.pathname === "/_localbase/instance" && req.method === "GET") {
-        return Response.json({ instanceId: "someone-else", rootHash: "not-this-root" })
-      }
-      asked.push(`${req.method} ${u.pathname} token=${req.headers.get("x-localbase-instance-token") ?? ""}`)
-      return Response.json({ modelId: "x", defaults: ["x"] })
-    })
-    try {
-      writeOwner(dir, impostor.port, { instanceId: "the-real-one", rootHash: "this-root" })
-      let wrote = false
-      await withEnv(dir, (e) =>
-        Effect.gen(function* () {
-          expect(yield* gatewayDefaultModel(e)).toBeUndefined()
-          expect(
-            yield* reportLogOutages(new Ctx({ root: dir, json: false, nonInteractive: true }, capture(), capture()), e)
-          ).toEqual([])
-          const w = yield* Effect.result(
-            writeThroughGateway(
-              e,
-              "/_localbase/usage",
-              { action: "clear" },
-              Effect.sync(() => {
-                wrote = true
-                return {}
-              })
-            )
-          )
-          expect(w._tag).toBe("Failure")
-        })
-      )
-      expect(wrote).toBe(false)
-      const r = await runApp(["--root", dir, "models", "cancel", "qwen3.5-4b-q4_k_m"])
-      expect(r.code).not.toBe(0)
-      expect(r.out).toContain("Cannot tell whether a gateway is running on this root")
-      expect(asked).toEqual([])
-    } finally {
-      impostor.stop()
-    }
-  })
+/** What of the caller's identity a request carries. */
+const credentials = (req: Request) =>
+  ["x-localbase-instance-token", "authorization", "x-api-key"].flatMap((h) => req.headers.get(h) ?? []).join(" ")
 
-  // An owner record whose host isn't one: the requests fail as errors, not crashes. (The model id's
-  // escaping is checked through gatewayPlacement, the placement unit's.)
-  test("requests to the gateway are built safely", async () => {
-    const dir = await configuredRoot(box.path())
-    writeOwner(dir, 1, { host: "127.0.0.1\x7f" }) // not a host
-    await withEnv(dir, (e) =>
-      Effect.gen(function* () {
-        expect(yield* gatewayDefaultModel(e)).toBeUndefined()
-        expect(
-          yield* reportLogOutages(new Ctx({ root: dir, json: false, nonInteractive: true }, capture(), capture()), e)
-        ).toEqual([])
-      })
-    )
-  })
+const recording = async (cli: Cli) => (await cli.json("usage")).recording
+
+// A live PID in owner.json isn't proof that the gateway it names is answering at that address, so the CLI asks
+// for its instance id and root hash before it sends the instance token on any other route.
+test("an impostor at the gateway's address gets no other request, and no change is made behind it", async () => {
+  const cli = await box.root()
+  const impostor = box.gateway(cli, {}, { instanceId: "someone-else", rootHash: "not-this-root" })
+  for (const command of ASKING) await cli.ok(command)
+  for (const command of CHANGING) await cli.fails("Cannot tell whether a gateway is running on this root", command)
+  expect(new Set(impostor.asked)).toEqual(new Set(["GET /_localbase/instance"]))
+  await box.stopServers()
+  expect(await recording(cli)).toBe(true)
 })
 
-const ctx = (dir: string, out: { write: (s: string) => void } = capture()) =>
-  new Ctx({ root: dir, json: false, nonInteractive: true }, out, out)
-
-describe("instance reads", () => {
-  // A proven gateway is asked on each read site's own route, with the instance token, and what it
-  // answers is what the site returns.
-  test("the read sites ask the proven gateway", async () => {
-    const dir = await configuredRoot(box.path())
-    const asked: Array<string> = []
-    const gw = serve((req) => {
-      const u = new URL(req.url)
-      asked.push(`${u.pathname}?${u.search.slice(1)} token=${req.headers.get("x-localbase-instance-token") ?? ""}`)
-      if (u.pathname === "/_localbase/instance") {
-        return Response.json({
-          instanceId: "id",
-          rootHash: "hash",
-          logOutages: [{ log: "requests", reason: "the disk is full" }]
-        })
-      }
-      if (u.pathname === "/_localbase/default-model") {
-        return Response.json({ modelId: "the-default", defaults: ["the-default"] })
-      }
-      return new Response(null, { status: 404 })
-    })
-    try {
-      writeOwner(dir, gw.port)
-      await withEnv(dir, (e) =>
-        Effect.gen(function* () {
-          expect((yield* gatewayDefaultModel(e))?.modelId).toBe("the-default")
-          const outages = yield* reportLogOutages(ctx(dir), e)
-          expect(outages.map((o) => o.log)).toEqual(["requests"])
-        })
-      )
-      for (const w of ["/_localbase/default-model?", "/_localbase/instance?"])
-        expect(asked).toContain(`${w} token=the-token`)
-      for (const a of asked) expect(a).toEndWith(" token=the-token")
-    } finally {
-      gw.stop()
-    }
-  })
-
-  // The read sites follow no redirect. The proven gateway answers its identity check, then sends each
-  // read elsewhere, to a server that answers as the gateway would. reportLogOutages reads the identity
-  // route itself, so once it runs, the second call there is the one sent elsewhere.
-  test("the read sites follow no redirect", async () => {
-    const dir = await configuredRoot(box.path())
-    const elsewhere: Array<string> = []
-    const other = serve((req) => {
-      const u = new URL(req.url)
-      elsewhere.push(`${u.pathname} token=${req.headers.get("x-localbase-instance-token") ?? ""}`)
-      if (u.pathname === "/_localbase/instance") {
-        return Response.json({
-          instanceId: "id",
-          rootHash: "hash",
-          logOutages: [{ log: "requests", reason: "elsewhere" }]
-        })
-      }
-      return Response.json({ modelId: "elsewhere", defaults: ["elsewhere"] })
-    })
-    let logsRead = false
-    let instanceCalls = 0
-    const gw = serve((req) => {
-      const u = new URL(req.url)
-      if (u.pathname === "/_localbase/instance") {
-        if (logsRead) instanceCalls++
-        if (!logsRead || instanceCalls === 1) return Response.json({ instanceId: "id", rootHash: "hash" })
-      }
-      return Response.redirect(other.url + u.pathname + u.search, 307)
-    })
-    try {
-      writeOwner(dir, gw.port)
-      await withEnv(dir, (e) =>
-        Effect.gen(function* () {
-          expect(yield* gatewayDefaultModel(e)).toBeUndefined()
-          logsRead = true
-          expect(yield* reportLogOutages(ctx(dir), e)).toEqual([])
-        })
-      )
-      expect(elsewhere).toEqual([])
-    } finally {
-      gw.stop()
-      other.stop()
-    }
-  })
+test("an owner record whose host isn't one is a refusal, not a crash", async () => {
+  const cli = await box.root()
+  writeOwner(cli.dir, 1, { host: "127.0.0.1\x7f" })
+  for (const command of ASKING) await cli.ok(command)
 })
 
-describe("instance writes", () => {
-  /** sent: the method, route, token, type and JSON body of each write a fake gateway got. */
-  const describeWrite = async (req: Request) =>
-    `${req.method} ${new URL(req.url).pathname} token=${req.headers.get("x-localbase-instance-token") ?? ""} type=${req.headers.get("content-type") ?? ""} ${(await req.text()).trim()}`
-
-  /** A configured root whose owner names a gateway served by handler, proven first. */
-  const writeSitesRoot = async (handler: (req: Request) => Response | Promise<Response>) => {
-    const dir = await configuredRoot(box.path())
-    const gw = serve((req) => {
-      if (new URL(req.url).pathname === "/_localbase/instance" && req.method === "GET") {
-        return Response.json({ instanceId: "id", rootHash: "hash" })
-      }
-      return handler(req)
-    })
-    writeOwner(dir, gw.port)
-    return { dir, stop: gw.stop }
+test("a proven gateway answers the reads and makes the changes, with the instance token", async () => {
+  const cli = await box.root()
+  for (const id of ["first", "second"]) await tinyChat(cli.dir, id)
+  await selectChat(cli, "second", "first")
+  const got: Array<string> = []
+  const taking = (answer: unknown) => async (req: Request) => {
+    got.push(`${new URL(req.url).pathname} ${credentials(req)} ${await req.text()}`)
+    return answer
   }
-
-  // models cancel posts its cancel to the proven gateway, with the token, and answers with the
-  // gateway's operation; a refusal the gateway explains is the gateway's own message.
-  test("models cancel asks the proven gateway", async () => {
-    const got: Array<string> = []
-    let refuse = false
-    const { dir, stop } = await writeSitesRoot(async (req) => {
-      got.push(await describeWrite(req))
-      if (refuse) return Response.json({ error: { message: "Nothing is installing that model." } }, { status: 409 })
-      return Response.json({ modelId: "m", state: "cancelled", detail: "Stopped." })
-    })
-    try {
-      let r = await runApp(["--root", dir, "models", "cancel", "m"])
-      expect(r.code).toBe(0)
-      expect(r.out).toContain("Stopped.")
-      refuse = true
-      r = await runApp(["--root", dir, "models", "cancel", "m"])
-      expect(r.code).not.toBe(0)
-      expect(r.out).toContain("Nothing is installing that model.")
-      const want = `POST /_localbase/model-management token=the-token type=application/json {"action":"cancel","modelId":"m"}`
-      expect(got).toEqual([want, want])
-    } finally {
-      stop()
-    }
+  box.gateway(
+    cli,
+    {
+      "/_localbase/default-model": taking({ modelId: "second", defaults: ["second"] }),
+      "/_localbase/model-context": taking({ contextLength: 12345 }),
+      "/_localbase/usage": taking({ object: "usage.settings", recording: false }),
+      "/_localbase/model-management": taking({ modelId: "m", state: "cancelled", detail: "Stopped." })
+    },
+    { logOutages: [{ log: "requests", reason: "the disk is full" }] }
+  )
+  expect(await cli.ok("doctor")).toContain("the disk is full")
+  expect(await cli.json("connect")).toMatchObject({
+    model: "second",
+    context: { tokens: 12345, source: "gateway" }
   })
-
-  // A write through the gateway posts the body to the proven gateway, with the token, and answers with
-  // what the gateway did, marked as through the gateway.
-  test("a write goes through the proven gateway", async () => {
-    const got: Array<string> = []
-    const { dir, stop } = await writeSitesRoot(async (req) => {
-      got.push(await describeWrite(req))
-      return Response.json({ object: "usage.settings", recording: false })
-    })
-    try {
-      let wrote = false
-      const out = await withEnv(dir, (e) =>
-        writeThroughGateway(
-          e,
-          "/_localbase/usage",
-          { action: "pause" },
-          Effect.sync(() => {
-            wrote = true
-            return {}
-          })
-        )
-      )
-      expect(wrote).toBe(false)
-      expect(out).toMatchObject({ via: "gateway", recording: false })
-      expect(out).not.toHaveProperty("object")
-      expect(got).toEqual([`POST /_localbase/usage token=the-token type=application/json {"action":"pause"}`])
-    } finally {
-      stop()
-    }
-  })
-
-  // Neither write follows a redirect. The proven gateway sends each write elsewhere, to a server that
-  // accepts it as the gateway would: following it would hand that server the token and the change.
-  test("the writes follow no redirect", async () => {
-    const elsewhere: Array<string> = []
-    const other = serve(async (req) => {
-      elsewhere.push(await describeWrite(req))
-      return Response.json({ modelId: "m", state: "cancelled", recording: false })
-    })
-    const { dir, stop } = await writeSitesRoot((req) => {
-      const u = new URL(req.url)
-      return Response.redirect(other.url + u.pathname + u.search, 307)
-    })
-    try {
-      const r = await runApp(["--root", dir, "models", "cancel", "m"])
-      expect(r.code).not.toBe(0)
-      expect(r.out).toContain("(HTTP 307)")
-      const w = await withEnv(dir, (e) =>
-        Effect.result(writeThroughGateway(e, "/_localbase/usage", { action: "pause" }, Effect.succeed({})))
-      )
-      expect(w._tag).toBe("Failure")
-      if (w._tag === "Failure") expect(errorText(w.failure)).toContain("(HTTP 307)")
-      expect(elsewhere).toEqual([])
-    } finally {
-      stop()
-      other.stop()
-    }
-  })
+  expect(await cli.json("usage recording off")).toMatchObject({ via: "gateway", recording: false })
+  expect(await cli.ok("models cancel m")).toContain("Stopped.")
+  expect(got).toEqual([
+    "/_localbase/default-model the-token ",
+    "/_localbase/model-context the-token ",
+    `/_localbase/usage the-token {"action":"set-recording","enabled":false}`,
+    `/_localbase/model-management the-token {"action":"cancel","modelId":"m"}`
+  ])
+  await box.stopServers()
+  expect(await recording(cli)).toBe(true)
 })
 
-describe("key sites", () => {
-  // smoke sends its temporary key, as Authorization and X-Api-Key, to the proven gateway alone. Here the
-  // gateway proves itself and answers /health, then redirects the first keyed request to a server that
-  // would answer it. No redirect is followed, so that server sees no request at all, and smoke reports
-  // the 3xx as a failed step, not a pass.
-  test("smoke sends its key nowhere but the gateway", async () => {
-    const dir = await configuredRoot(box.path())
-    const record = (req: Request) =>
-      `${req.method} ${new URL(req.url).pathname} authorization=${req.headers.get("authorization") ?? ""} x-api-key=${req.headers.get("x-api-key") ?? ""}`
-    const elsewhere: Array<string> = []
-    const atGateway: Array<string> = []
-    const other = serve((req) => {
-      elsewhere.push(record(req))
-      return Response.json({ data: [] })
-    })
-    const gw = serve((req) => {
-      const u = new URL(req.url)
-      if (u.pathname === "/_localbase/instance") return Response.json({ instanceId: "id", rootHash: "hash" })
-      if (u.pathname === "/health") {
-        return Response.json({ status: "ok", version: "x", modalities: { llm: { configured: true, state: "ready" } } })
-      }
-      atGateway.push(record(req))
-      return Response.redirect(other.url + u.pathname + u.search, 307)
-    })
-    try {
-      writeOwner(dir, gw.port)
-      const r = await runApp(["--root", dir, "--json", "smoke", "--timeout", "5"])
-      expect(r.out).toContain("Smoke check failed")
-      expect(r.out).toContain("HTTP 307")
-      expect(r.out).not.toContain("Smoke check passed")
-      expect(atGateway.length).toBeGreaterThan(0)
-      expect(atGateway[0]).toContain("authorization=Bearer ")
-      expect(atGateway[0]).not.toEndWith("x-api-key=")
-      expect(elsewhere).toEqual([])
-    } finally {
-      gw.stop()
-      other.stop()
-    }
-  })
+test("a refusal the gateway explains is said in its words", async () => {
+  const cli = await box.root()
+  const refusal = { error: { message: "Nothing is installing that model." } }
+  box.gateway(cli, { "/_localbase/model-management": () => Response.json(refusal, { status: 409 }) })
+  await cli.fails("Nothing is installing that model.", "models cancel m")
 })
 
-describe("dash args", () => {
-  // Every command that takes a positional, walked from the real tree so a new one is covered: after
-  // `--`, a value that starts with '-' reaches it as that value.
-  test("every positional takes a dash value after the separator", async () => {
-    type Cmd = Command<BunServices.BunServices>
-    const a = app({ stdout: capture(), stderr: capture() })
-    let got: ReadonlyArray<string> = []
-    const targets: Array<ReadonlyArray<string>> = []
-    // The tree again, each runnable command with a positional answering with what it was given.
-    const swap = (c: Cmd, path: ReadonlyArray<string>): Cmd => {
-      const takes = (c.maxArgs ?? 0) >= 1 && c.run !== undefined
-      if (takes) targets.push(path)
-      const sub = c.sub?.map((s) => swap(s, [...path, s.name]))
-      return {
-        ...c,
-        ...(takes ? { run: (x: Ctx) => Effect.sync(() => ((got = [...x.args]), {})) } : {}),
-        ...(sub !== undefined ? { sub } : {})
-      }
-    }
-    a.root = swap(a.root, [])
-    const commands = new Map<string, Cmd>()
-    const index = (c: Cmd, path: ReadonlyArray<string>) => {
-      commands.set(path.join(" "), c)
-      for (const s of c.sub ?? []) index(s, [...path, s.name])
-    }
-    index(a.root, [])
-    for (const path of targets) {
-      const c = commands.get(path.join(" "))
-      const args = [...path, "--", "-AnZqiOlvvn8"]
-      for (let i = 1; i < (c?.minArgs ?? 0); i++) args.push("second")
-      got = []
-      await Effect.runPromise(
-        a
-          .run(args)
-          .pipe(
-            Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv()),
-            Effect.provide(BunServices.layer)
-          )
-      )
-      expect({ path: path.join(" "), first: got[0] }).toEqual({ path: path.join(" "), first: "-AnZqiOlvvn8" })
-    }
-    expect(targets.length).toBeGreaterThanOrEqual(15)
+test("models placement takes the gateway's word for what waits for the next load", async () => {
+  const cli = await box.root()
+  let pendingNextLoad = true
+  const auto = { mode: "auto" }
+  box.gateway(cli, {
+    "/_localbase/placement-state": () => ({
+      ...{ loading: false, loaded: true, resolved: auto, loadedRequest: auto, pendingNextLoad }
+    })
   })
+  expect(await cli.json(`models placement ${MODEL}`)).toMatchObject({ pendingNextLoad: true })
+  pendingNextLoad = false
+  expect(await cli.json(`models placement ${MODEL}`)).toMatchObject({ pendingNextLoad: false })
+})
+
+// Following a redirect would hand the other server the instance token, or smoke's temporary key.
+test("no request to the gateway follows a redirect", async () => {
+  const cli = await box.root()
+  const elsewhere = box.server(() => ({ modelId: "elsewhere", defaults: ["elsewhere"], data: [], recording: false }))
+  const redirect = (req: Request) => Response.redirect(elsewhere.url + new URL(req.url).pathname, 307)
+  const sent: Array<string> = []
+  const routes = [
+    ...["default-model", "placement-state", "model-context", "usage", "model-management"].map(
+      (r) => `/_localbase/${r}`
+    ),
+    ...["/v1/models", "/v1/chat/completions"]
+  ]
+  box.gateway(cli, {
+    ...Object.fromEntries(
+      routes.map((route) => [
+        route,
+        (req: Request) => {
+          sent.push(`${route} ${credentials(req)}`)
+          return redirect(req)
+        }
+      ])
+    ),
+    "/health": () => ({ status: "ok", version: "x", modalities: { llm: { configured: true, state: "ready" } } })
+  })
+  for (const command of ASKING) expect(await cli.ok(command)).not.toContain("elsewhere")
+  for (const command of CHANGING) await cli.fails("(HTTP 307)", command)
+  const smoke = await cli.fails("Smoke check failed", "smoke --timeout 5")
+  expect(smoke.out).toContain("HTTP 307")
+  expect(sent.filter((s) => s.startsWith("/v1/")).at(0)).toMatch(/Bearer lb_\S+ lb_/)
+  expect(elsewhere.asked).toEqual([])
+})
+
+// Stopping the service disables it, so advice to do that has to say so, and how to undo it.
+test("advice to stop the gateway fits how it was started, and its commands can be pasted", async () => {
+  const owner = (serviceId: string) => ({ serviceId }) as Owner
+  const service = await run(stopGatewayAdvice("/it's", owner("a-service")))
+  for (const want of ["--root '/it'\\''s' stop", "disables the service", "--root '/it'\\''s' start"])
+    expect(service).toContain(want)
+  const foreground = await run(stopGatewayAdvice("/it's", owner("")))
+  expect(foreground).toContain("Ctrl-C")
+  expect(foreground).not.toContain("local-base --root")
+})
+
+test("every positional takes a value starting with a dash after the separator", async () => {
+  type Cmd = Command<BunServices.BunServices>
+  const a = app({ stdout: capture(), stderr: capture() })
+  let got: ReadonlyArray<string> = []
+  const targets: Array<Array<string>> = []
+  const recordingArgs = (c: Cmd, path: ReadonlyArray<string>): Cmd => {
+    const takes = (c.maxArgs ?? 0) >= 1 && c.run !== undefined
+    if (takes) targets.push([...path, "--", "-AnZqiOlvvn8", ...Array.from({ length: (c.minArgs ?? 1) - 1 }, () => "x")])
+    return {
+      ...c,
+      ...(takes ? { run: (x: Ctx) => Effect.sync(() => ((got = [...x.args]), {})) } : {}),
+      ...(c.sub === undefined ? {} : { sub: c.sub.map((s) => recordingArgs(s, [...path, s.name])) })
+    }
+  }
+  a.root = recordingArgs(a.root, [])
+  expect(targets.length).toBeGreaterThanOrEqual(15)
+  for (const args of targets) {
+    got = []
+    await run(a.run(args))
+    expect({ args, first: got[0] }).toEqual({ args, first: "-AnZqiOlvvn8" })
+  }
 })

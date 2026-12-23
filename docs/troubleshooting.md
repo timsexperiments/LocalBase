@@ -64,6 +64,7 @@ A failed install prints a reason. See [install failures](install-failures.md).
 
 - **macOS: the binary exits with code 137 right after an upgrade.** It was probably copied over in place. [Replace it by rename](upgrade.md#manual-upgrade).
 - **Linux: the service stops when you log out.** Run `loginctl enable-linger "$USER"`. See [running as a service](install.md#running-as-a-service).
+- **Linux: "can't start because this computer has no libgomp.so.1", or it needs a newer glibc.** See [what Linux needs](install.md#what-linux-needs).
 - **Logs on Linux** are in the user journal, as well as `local-base logs`.
 
 ## A download says it started again

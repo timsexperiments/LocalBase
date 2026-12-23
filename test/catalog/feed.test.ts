@@ -1,12 +1,13 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** The catalog feed: parsing, annotations, settings, cache, refresh and status. */
-import { afterAll, describe, expect, test } from "bun:test"
+/** The catalog feed: its document, its settings, and refreshing it into the cache. */
+import { describe, expect, test } from "bun:test"
 import { Effect, Result } from "effect"
 import * as fs from "node:fs"
 import { join } from "node:path"
-import { annotationJson, feedUrlProblem, huggingFaceRepoOf, parseAnnotations } from "../../src/catalog/annotations.ts"
+import { annotationJson, parseAnnotations } from "../../src/catalog/annotations.ts"
 import { builtInEntries } from "../../src/catalog/builtin.ts"
+import { Catalog, loadLayers } from "../../src/catalog/catalog.ts"
 import {
   DEFAULT_FEED_URL,
   feedCacheDir,
@@ -16,144 +17,96 @@ import {
   loadRoot,
   MAX_FEED_BYTES,
   parseFeed,
-  readRemoteLayer,
   refreshFeed,
   status,
   writeFeedSettings
 } from "../../src/catalog/feed.ts"
 import { renderFeed } from "../../src/catalog/feedgen.ts"
+import { makeFeedCheck } from "../../src/catalog/scheduler.ts"
 import { MARKER_NAME } from "../../src/root/files.ts"
+import { failureOf, run, serveLocal, setEnv } from "../effects.ts"
 import { REPO } from "../fixture.ts"
-import { layers, tempDir, value } from "./helpers.ts"
+import { capture } from "../runtime/logs.ts"
+import { tempDir } from "../tempDirs.ts"
 
-interface Golden {
-  readonly annotations: {
-    readonly items: ReadonlyArray<unknown>
-    readonly result: { readonly annotations: ReadonlyArray<unknown>; readonly skipped: number }
+const PUBLISHED = fs.readFileSync(join(REPO, "catalog/feed-v2.json"), "utf8")
+const PLAIN = "must use https:// (plain http:// is allowed only for localhost)"
+
+test("annotations are read, applied to the models they are for, and skipped when invalid", () => {
+  const golden = JSON.parse(fs.readFileSync(join(import.meta.dir, "testdata/annotations.json"), "utf8"))
+  const plain = (value: unknown): unknown => JSON.parse(JSON.stringify(value ?? null))
+  const { annotations, skipped } = parseAnnotations(golden.annotations.items)
+  expect({ annotations: annotations.map(annotationJson), skipped } as unknown).toEqual(golden.annotations.result)
+
+  const published = parseAnnotations(Result.getOrThrow(parseFeed(PUBLISHED)).annotationItems)
+  expect({ annotations: published.annotations.length, skipped: published.skipped }).toEqual(golden.published)
+  const catalog = Effect.runSync(loadLayers("", { url: "feed", entries: [], annotations: published.annotations }))
+  for (const { modelId, ...expected } of golden.application) {
+    const spec = catalog.byId(modelId)!
+    const [summary, peaks, unsupported] = [
+      ...[catalog.annotationSummaryFor(spec), catalog.plannableFeedPeaks(spec), catalog.effectiveUnsupported(spec)]
+    ].map(plain)
+    expect({ summary, peaks, unsupported }, modelId).toEqual(expected)
   }
-  readonly published: { readonly annotations: number; readonly skipped: number }
-  readonly application: ReadonlyArray<{
-    readonly modelId: string
-    readonly summary: unknown
-    readonly peaks: unknown
-    readonly unsupported: unknown
-  }>
-  readonly urlProblems: ReadonlyArray<{ readonly url: string; readonly problem: string | null }>
-}
-
-const golden = JSON.parse(fs.readFileSync(join(import.meta.dir, "testdata/annotations.json"), "utf8")) as Golden
-const plain = (v: unknown): unknown => JSON.parse(JSON.stringify(v ?? null))
-
-describe("annotations and URLs", () => {
-  test("invalid annotation items are skipped and counted", () => {
-    const { annotations, skipped } = parseAnnotations(golden.annotations.items)
-    expect(skipped).toBe(golden.annotations.result.skipped)
-    expect(plain(annotations.map(annotationJson))).toEqual(golden.annotations.result.annotations)
-  })
-
-  test.each(golden.urlProblems.map((c) => [c.url, c.problem ?? ""] as const))("feed URL %j", (u, p) => {
-    expect(feedUrlProblem(u)).toBe(p)
-  })
-
-  test("published annotations apply to the built-in models", () => {
-    const f = parseFeed(fs.readFileSync(join(REPO, "catalog/feed-v2.json")))
-    if (!Result.isSuccess(f)) throw new Error("the published feed")
-    const { annotations, skipped } = parseAnnotations(f.success.annotationItems)
-    expect([annotations.length, skipped]).toEqual([golden.published.annotations, golden.published.skipped])
-    const cat = layers("", { url: "feed", entries: [], annotations })
-    for (const c of golden.application) {
-      const s = cat.byId(c.modelId)
-      expect(s).toBeDefined()
-      if (s === undefined) continue
-      expect(plain(cat.annotationSummaryFor(s))).toEqual(c.summary)
-      expect(plain(cat.plannableFeedPeaks(s))).toEqual(c.peaks)
-      expect(plain(cat.effectiveUnsupported(s))).toEqual(c.unsupported)
-    }
-  })
 })
 
-describe("feed documents", () => {
-  test("a deeply nested feed is refused", () => {
-    for (const doc of ["[".repeat(MAX_FEED_BYTES), '{"a":'.repeat(MAX_FEED_BYTES / 5)]) {
-      expect(Result.isFailure(parseFeed(doc))).toBe(true)
-    }
-  })
+test("the published feed is what its sources make", async () => {
+  const measurements = fs.readFileSync(join(REPO, "assets/memory-measurements.json"), "utf8")
+  expect(await run(renderFeed(measurements, join(REPO, "assets/catalog")))).toBe(PUBLISHED)
+})
 
-  test("the published feed is current", async () => {
-    const measurements = fs.readFileSync(join(REPO, "assets/memory-measurements.json"), "utf8")
-    const v2 = await Effect.runPromise(renderFeed(measurements, join(REPO, "assets/catalog")))
-    expect(v2).toBe(fs.readFileSync(join(REPO, "catalog/feed-v2.json"), "utf8"))
-  })
+const feedOf = (models: ReadonlyArray<unknown>, extra: Record<string, unknown> = {}) => {
+  const body = { models, annotations: [] }
+  return { format: "localbase-catalog-feed", schemaVersion: 2, sha256: feedChecksum(body), ...body, ...extra }
+}
 
-  const body = { models: [], annotations: [] }
-  const doc = (extra: Record<string, unknown> = {}) => ({
-    format: "localbase-catalog-feed",
-    schemaVersion: 2,
-    sha256: feedChecksum(body),
-    ...body,
-    ...extra
-  })
-
+describe("a feed document", () => {
   test.each([
-    ["the published feed", fs.readFileSync(join(REPO, "catalog/feed-v2.json"), "utf8")],
-    ["a reformatted document", JSON.stringify(doc(), null, 4)],
-    ["a newer version that says it is readable", JSON.stringify(doc({ schemaVersion: 3, minReaderVersion: 2 }))]
-  ])("%s is read", (_name, text) => {
+    ["the published feed", PUBLISHED],
+    ["one that is formatted another way", JSON.stringify(feedOf([]), null, 4)],
+    ["a newer version that says it can be read", JSON.stringify(feedOf([], { schemaVersion: 3, minReaderVersion: 2 }))]
+  ])("is read: %s", (_, text) => {
     expect(Result.isSuccess(parseFeed(text))).toBe(true)
   })
 
-  const notFeed = "not a LocalBase catalog feed"
-  test.each([
+  const NOT_A_FEED = "not a LocalBase catalog feed"
+  test.each<[string, Record<string, unknown> | string, string]>([
     ["not JSON", "x", "The feed is not JSON."],
-    ["an array", "[]", notFeed],
-    ["another format", JSON.stringify(doc({ format: "other" })), notFeed],
-    ["a string version", JSON.stringify(doc({ schemaVersion: "2" })), notFeed],
-    ["a zero minimum reader", JSON.stringify(doc({ minReaderVersion: 0 })), notFeed],
-    ["version 1", JSON.stringify(doc({ schemaVersion: 1 })), "uses schema version 1"],
-    ["an unreadable version", JSON.stringify(doc({ schemaVersion: 3, minReaderVersion: 3 })), "schema version 3"],
-    ["a newer version with no minimum", JSON.stringify(doc({ schemaVersion: 3 })), "schema version 3"],
-    ["a bad sha256", JSON.stringify(doc({ sha256: "x" })), "malformed (sha256:"],
-    ["models not an array", JSON.stringify(doc({ models: {} })), "malformed (models:"],
-    ["annotations not an array", JSON.stringify(doc({ annotations: 1 })), "malformed (annotations:"],
-    ["too many models", JSON.stringify(doc({ models: Array.from({ length: 5001 }, () => 0) })), "malformed (models:"],
-    ["altered contents", JSON.stringify(doc({ extra: 1 })), "does not match its contents"]
-  ])("%s is refused", (_name, text, why) => {
-    const r = parseFeed(text)
-    expect(Result.isFailure(r) && r.failure.message).toContain(why)
-  })
-
-  test("huggingFaceRepoOf", () => {
-    expect(huggingFaceRepoOf("https://huggingface.co/org/name/tree/main")).toBe("org/name")
-    expect(huggingFaceRepoOf("HTTP://HuggingFace.co/org/name")).toBe("org/name")
-    expect(huggingFaceRepoOf("https://huggingface.co/org")).toBe("")
-    expect(huggingFaceRepoOf("https://github.com/org/name")).toBe("")
-    expect(huggingFaceRepoOf("huggingface.co/org/name")).toBe("")
+    ["an array", "[]", NOT_A_FEED],
+    ["another format", { format: "other" }, NOT_A_FEED],
+    ["a version that is text", { schemaVersion: "2" }, NOT_A_FEED],
+    ["a zero minimum reader", { minReaderVersion: 0 }, NOT_A_FEED],
+    ["version 1", { schemaVersion: 1 }, "uses schema version 1"],
+    ["a newer minimum reader", { schemaVersion: 3, minReaderVersion: 3 }, "schema version 3"],
+    ["a newer version with no minimum", { schemaVersion: 3 }, "schema version 3"],
+    ["a malformed checksum", { sha256: "x" }, "malformed (sha256:"],
+    ["models that are no list", { models: {} }, "malformed (models:"],
+    ["annotations that are no list", { annotations: 1 }, "malformed (annotations:"],
+    ["too many models", { models: Array.from({ length: 5001 }, () => 0) }, "malformed (models:"],
+    ["contents its checksum does not match", { extra: 1 }, "does not match its contents"],
+    ["deep nesting of lists", "[".repeat(MAX_FEED_BYTES), ""],
+    ["deep nesting of objects", '{"a":'.repeat(MAX_FEED_BYTES / 5), ""]
+  ])("is refused: %s", (_, change, problem) => {
+    const read = parseFeed(typeof change === "string" ? change : JSON.stringify(feedOf([], change)))
+    expect(Result.isFailure(read) && read.failure.message).toContain(problem)
   })
 })
 
-describe("settings", () => {
-  test("environment, file, default", async () => {
+describe("the feed's address", () => {
+  test("comes from the environment, the root's settings, then the default", async () => {
     const root = tempDir()
-    expect(feedSettings(root, "")).toEqual({ url: DEFAULT_FEED_URL, source: "default", problem: "" })
-    expect(feedSettings(root, "off")).toEqual({ url: "", source: "environment", problem: "" })
-    expect(feedSettings(root, "https://mirror.example/f.json").url).toBe("https://mirror.example/f.json")
-
-    await value(writeFeedSettings(root, "https://mirror.example/a<b>.json"))
-    expect(fs.readFileSync(feedSettingsPath(root), "utf8")).toBe(
-      '{\n  "url": "https://mirror.example/a\\u003cb\\u003e.json"\n}\n'
-    )
-    expect(feedSettings(root, "")).toEqual({
-      url: "https://mirror.example/a<b>.json",
-      source: "settings",
-      problem: ""
-    })
-    await value(writeFeedSettings(root, ""))
-    expect(feedSettings(root, "")).toEqual({ url: "", source: "settings", problem: "" })
-    await value(writeFeedSettings(root, "default"))
-    await value(writeFeedSettings(root, "default"))
+    const read = (env = "") => feedSettings(root, env)
+    const save = (address: string) => run(writeFeedSettings(root, address))
+    expect(read()).toEqual({ url: DEFAULT_FEED_URL, source: "default", problem: "" })
+    await save("https://mirror.example/a<b>.json")
+    expect(read()).toEqual({ url: "https://mirror.example/a<b>.json", source: "settings", problem: "" })
+    expect(read("off")).toEqual({ url: "", source: "environment", problem: "" })
+    expect(read("https://other.example/f.json").url).toBe("https://other.example/f.json")
+    await save("")
+    expect(read()).toEqual({ url: "", source: "settings", problem: "" })
+    for (let i = 0; i < 2; i++) await save("default")
     expect(fs.existsSync(feedSettingsPath(root))).toBe(false)
-    const refused = await Effect.runPromise(Effect.flip(writeFeedSettings(root, "http://example.com")))
-    expect(refused.message).toBe("must use https:// (plain http:// is allowed only for localhost)")
+    expect((await failureOf(writeFeedSettings(root, "http://example.com")))?.message).toBe(PLAIN)
   })
 
   test.each([
@@ -164,69 +117,20 @@ describe("settings", () => {
     [`{"url":""}`, "url is not a URL"],
     [`{"url":1}`, "url:"],
     [`{"url":"ftp://a"}`, "url must use https://"]
-  ])("an invalid settings file %s", (text, why) => {
+  ])("is the default, with a problem told, when the settings are %s", (text, problem) => {
     const root = tempDir()
     fs.writeFileSync(feedSettingsPath(root), text)
     const settings = feedSettings(root, "")
     expect([settings.url, settings.source]).toEqual([DEFAULT_FEED_URL, "default"])
-    expect(settings.problem).toContain(why)
+    expect(settings.problem).toContain(problem)
   })
 })
-
-// ---- a feed server
 
 const community = (id: string) => ({
   ...builtInEntries().find((e) => e["kind"] === "stt"),
-  modelId: id,
-  displayName: id,
-  source: "https://huggingface.co/community/tiny",
-  artifacts: [
-    {
-      sourcePath: `${id}.bin`,
-      filename: `${id}.bin`,
-      expectedSizeBytes: 4096,
-      sha256: "c".repeat(64),
-      role: "primary"
-    }
-  ]
+  ...{ modelId: id, source: "https://huggingface.co/community/tiny" },
+  artifacts: [{ ...{ sourcePath: id, filename: id, expectedSizeBytes: 4096, sha256: "c".repeat(64) }, role: "primary" }]
 })
-
-const feedDoc = (models: ReadonlyArray<unknown>) => {
-  const body = { models, annotations: [] }
-  return JSON.stringify({
-    format: "localbase-catalog-feed",
-    schemaVersion: 2,
-    minReaderVersion: 2,
-    sha256: feedChecksum(body),
-    ...body
-  })
-}
-
-interface Route {
-  status?: number
-  body?: string
-  headers?: Record<string, string>
-}
-
-const servers: Array<ReturnType<typeof Bun.serve>> = []
-afterAll(() => {
-  for (const s of servers.splice(0)) s.stop(true)
-})
-
-const serve = (handler: (req: Request) => Route) => {
-  const requests: Array<Request> = []
-  const server = Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    fetch: (req) => {
-      requests.push(req)
-      const r = handler(req)
-      return new Response(r.body ?? "", { status: r.status ?? 200, headers: r.headers ?? {} })
-    }
-  })
-  servers.push(server)
-  return { url: `http://127.0.0.1:${server.port}`, requests }
-}
 
 const newRoot = () => {
   const root = tempDir()
@@ -234,226 +138,143 @@ const newRoot = () => {
   return root
 }
 
-describe("refresh", () => {
-  test("a redirect is judged by the network policy", async () => {
-    let reached = 0
-    const target = serve(() => {
-      reached++
-      return {}
+describe("a refresh", () => {
+  /** Makes this address the feed's, and refreshes it into root. */
+  const refreshFrom = (address: string, root = newRoot(), options: Parameters<typeof refreshFeed>[1] = {}) => {
+    setEnv({ LOCALBASE_CATALOG_FEED_URL: address })
+    return run(refreshFeed(root, { force: true, ...options }))
+  }
+
+  const redirectTo = (location: string) => new Response(null, { status: 302, headers: { location } })
+
+  test.each<[string, (port: number) => string, string | undefined, number]>([
+    ["its own host", () => "/feed.json", undefined, 1],
+    ["another host", (port) => `http://localhost:${port}/feed.json`, "refusing to connect", 0],
+    ["a plain address elsewhere", () => "http://example.com/feed.json", `redirected to a URL that ${PLAIN}`, 0],
+    ["this computer by another spelling", (port) => `http://127.1:${port}/x`, `redirected to a URL that ${PLAIN}`, 0]
+  ])("follows a redirect only where a feed may be: %s", async (_, location, problem, reached) => {
+    let answered = 0
+    const feed = serveLocal((request) => {
+      if (request.url.endsWith("/moved")) return redirectTo(location(feed.port))
+      answered++
+      return Response.json(feedOf([community("one")]))
     })
-    const away = target.url.replace("127.0.0.1", "localhost")
-    const feed = serve((req) => {
-      if (new URL(req.url).pathname === "/moved") return { status: 302, headers: { location: `${away}/feed.json` } }
-      reached++
-      return {}
-    })
-    const refresh = (path: string) =>
-      value(refreshFeed(tempDir(), { force: true }), { LOCALBASE_CATALOG_FEED_URL: feed.url + path })
-    const res = await refresh("/moved")
-    expect(res.outcome).toBe("failed")
-    expect(res.error).toContain("refusing to connect")
-    expect(reached).toBe(0)
-    await refresh("/feed.json")
-    expect(reached).toBe(1)
+    const refreshed = await refreshFrom(`${feed.url}/moved`)
+    expect(refreshed.outcome).toBe(problem === undefined ? "updated" : "failed")
+    expect(refreshed.error).toContain(problem ?? "")
+    expect(answered).toBe(reached)
   })
 
-  test("a redirect to a URL a feed may not have is refused", async () => {
-    const feed = serve(() => ({ status: 301, headers: { location: "http://example.com/feed.json" } }))
-    const res = await value(refreshFeed(tempDir(), { force: true }), { LOCALBASE_CATALOG_FEED_URL: feed.url })
-    expect(res.error).toBe(
-      "The feed redirected to a URL that must use https:// (plain http:// is allowed only for localhost)."
-    )
+  test.each<[string, () => Response, string]>([
+    ["304 with nothing cached", () => new Response(null, { status: 304 }), "The feed server answered 304."],
+    ["too much", () => new Response("x".repeat(MAX_FEED_BYTES + 1)), "The feed is larger than 8 MiB."],
+    ["no feed", () => new Response("{"), "The feed is not JSON."]
+  ])("fails when the server answers %s", async (_, answer, error) => {
+    const root = newRoot()
+    expect(await refreshFrom(serveLocal(answer).url, root)).toMatchObject({ outcome: "failed", error })
+    expect(fs.existsSync(join(feedCacheDir(root), "feed.json"))).toBe(false)
   })
 
-  // 127.1 is not 127.0.0.1 as written, even though both reach the same address.
-  test("a redirect is judged by the host as written", async () => {
-    let reached = 0
-    const feed = serve((req) => {
-      if (new URL(req.url).pathname === "/moved") {
-        return { status: 302, headers: { location: `http://127.1:${new URL(req.url).port}/feed.json` } }
-      }
-      reached++
-      return {}
+  test("fails when the download breaks off", async () => {
+    const broken = () => new ReadableStream({ pull: (c) => c.error(new Error("connection reset by peer")) })
+    const fetch = Object.assign(async () => new Response(broken()), { preconnect: globalThis.fetch.preconnect })
+    expect(await refreshFrom("https://feed.example/f.json", newRoot(), { fetch })).toMatchObject({
+      ...{ outcome: "failed", error: "The feed download failed (connection reset by peer)." }
     })
-    const res = await value(refreshFeed(tempDir(), { force: true }), {
-      LOCALBASE_CATALOG_FEED_URL: feed.url + "/moved"
-    })
-    expect(res.error).toBe(
-      "The feed redirected to a URL that must use https:// (plain http:// is allowed only for localhost)."
-    )
-    expect(reached).toBe(0)
   })
 
-  test("a relative redirect keeps the feed's host", async () => {
-    const feed = serve((req) =>
-      new URL(req.url).pathname === "/moved"
-        ? { status: 302, headers: { location: "/feed.json" } }
-        : { body: feedDoc([community("tiny-one")]) }
-    )
-    const res = await value(refreshFeed(tempDir(), { force: true }), {
-      LOCALBASE_CATALOG_FEED_URL: feed.url + "/moved"
-    })
-    expect(res.outcome).toBe("updated")
-  })
-
-  // The state write fails quietly; the cache write says so.
-  test("a cache directory that cannot be made is a failed refresh, not a crash", async () => {
+  test("fails when the feed can't be reached or cached", async () => {
     const root = newRoot()
     fs.writeFileSync(join(root, "cache"), "not a directory")
-    const unreachable = await value(refreshFeed(root, { force: true }), {
-      LOCALBASE_CATALOG_FEED_URL: "http://127.0.0.1:1/feed.json"
-    })
-    expect(unreachable.outcome).toBe("failed")
+    const unreachable = await refreshFrom("http://127.0.0.1:1/feed.json", root)
     expect(unreachable.error).toStartWith("Could not reach the feed (")
-
-    const feed = serve(() => ({ body: feedDoc([community("tiny-one")]) }))
-    const res = await value(refreshFeed(root, { force: true }), { LOCALBASE_CATALOG_FEED_URL: feed.url + "/feed.json" })
-    expect(res.outcome).toBe("failed")
-    expect(res.error).toStartWith("The feed could not be cached (")
+    const { url } = serveLocal(() => Response.json(feedOf([community("one")])))
+    const uncached = await refreshFrom(url, root)
+    expect([unreachable.outcome, uncached.outcome]).toEqual(["failed", "failed"])
+    expect(uncached.error).toStartWith("The feed could not be cached (")
   })
 
-  test("a body that breaks off is a failed download", async () => {
-    const broken: typeof globalThis.fetch = Object.assign(
-      async () =>
-        new Response(
-          new ReadableStream({
-            pull: (c) => c.error(new Error("connection reset by peer"))
-          }),
-          { status: 200 }
-        ),
-      { preconnect: globalThis.fetch.preconnect }
-    )
-    const res = await value(refreshFeed(tempDir(), { force: true, fetch: broken }), {
-      LOCALBASE_CATALOG_FEED_URL: "https://feed.example/feed.json"
-    })
-    expect(res).toEqual({
-      outcome: "failed",
-      url: "https://feed.example/feed.json",
-      error: "The feed download failed (connection reset by peer)."
-    })
-  })
-
-  test("a 304 without a cached copy is an ordinary answer", async () => {
-    const feed = serve(() => ({ status: 304 }))
-    const res = await value(refreshFeed(tempDir(), { force: true }), { LOCALBASE_CATALOG_FEED_URL: feed.url })
-    expect(res.error).toBe("The feed server answered 304.")
-  })
-
-  test("download, cache, fresh, unchanged, failure kept apart from the cache", async () => {
+  test("downloads once a day, asks whether it changed, and keeps the last good copy", async () => {
     const root = newRoot()
-    let doc = feedDoc([community("tiny-one")])
-    const first = doc
-    let status_ = 200
-    const feed = serve((req) =>
-      req.headers.get("if-none-match") === '"v1"' && status_ === 200 && doc === first
-        ? { status: 304 }
-        : { status: status_, body: doc, headers: { etag: '"v1"' } }
-    )
-    const env = { LOCALBASE_CATALOG_FEED_URL: feed.url + "/feed.json" }
+    const asked: Array<string | null> = []
+    const answers = {
+      full: () => new Response(JSON.stringify(feedOf(models)), { headers: { etag: '"v1"' } }),
+      unchanged: () => new Response(null, { status: 304 }),
+      down: () => new Response(null, { status: 503 }),
+      broken: () => new Response("{")
+    }
+    let models = [community("one")]
+    let answer = answers.full
     let now = Date.parse("2026-12-01T00:00:00Z")
-    const refresh = (force = false) => value(refreshFeed(root, { force, now: () => now }), env)
+    const { url } = serveLocal((request) => {
+      asked.push(request.headers.get("if-none-match"))
+      return answer()
+    })
+    const refresh = (force = false) => refreshFrom(url, root, { force, now: () => now })
+    const cached = (name: string) => JSON.parse(fs.readFileSync(join(feedCacheDir(root), name), "utf8"))
+    const loaded = () => run(loadRoot(root))
 
-    expect(await refresh()).toEqual({ outcome: "updated", url: env.LOCALBASE_CATALOG_FEED_URL!, error: "" })
-    const cached = JSON.parse(fs.readFileSync(join(feedCacheDir(root), "feed.json"), "utf8"))
-    expect(Object.keys(cached)).toEqual(["url", "fetchedAt", "etag", "feed"])
-    expect(cached.fetchedAt).toBe("2026-12-01T00:00:00.000Z")
-    expect(cached.etag).toBe('"v1"')
-    expect(fs.readFileSync(join(feedCacheDir(root), "state.json"), "utf8")).toBe(
-      `{"url":"${env.LOCALBASE_CATALOG_FEED_URL}","checkedAt":"2026-12-01T00:00:00.000Z","lastError":null}\n`
-    )
-    expect((fs.statSync(join(feedCacheDir(root), "feed.json")).mode & 0o777).toString(8)).toBe("600")
+    expect(await refresh()).toEqual({ outcome: "updated", url, error: "" })
+    expect(cached("feed.json")).toMatchObject({ url, fetchedAt: "2026-12-01T00:00:00.000Z", etag: '"v1"' })
+    expect(cached("state.json")).toEqual({ url, checkedAt: "2026-12-01T00:00:00.000Z", lastError: null })
+    expect(fs.statSync(join(feedCacheDir(root), "feed.json")).mode & 0o777).toBe(0o600)
 
     expect((await refresh()).outcome).toBe("fresh")
-    now += 25 * 60 * 60 * 1000
-    expect((await refresh()).outcome).toBe("unchanged") // 304
-    expect(feed.requests.at(-1)?.headers.get("if-none-match")).toBe('"v1"')
+    now += 25 * 3_600_000
+    answer = answers.unchanged
+    expect((await refresh()).outcome).toBe("unchanged")
+    expect(asked).toEqual([null, '"v1"'])
+    expect((await loaded()).byId("one")).toMatchObject({ trust: "community", layerPath: `${url}#models[0]` })
 
-    const cat = await value(loadRoot(root), env)
-    expect(cat.byId("tiny-one")?.trust).toBe("community")
-    expect(cat.byId("tiny-one")?.layerPath).toBe(`${env.LOCALBASE_CATALOG_FEED_URL}#models[0]`)
-    const layer = await value(readRemoteLayer(root), env)
-    expect(layer?.entries.length).toBe(1)
+    for (const [failing, error] of [
+      [answers.broken, "The feed is not JSON."],
+      [answers.down, "The feed server answered 503."]
+    ] as const) {
+      answer = failing
+      expect(await refresh(true)).toEqual({ outcome: "failed", url, error })
+      expect(cached("state.json").lastError).toBe(error)
+      expect((await loaded()).byId("one")).toBeDefined()
+    }
 
-    status_ = 503
-    const failed = await refresh(true)
-    expect(failed).toEqual({
-      outcome: "failed",
-      url: env.LOCALBASE_CATALOG_FEED_URL!,
-      error: "The feed server answered 503."
-    })
-    expect(JSON.parse(fs.readFileSync(join(feedCacheDir(root), "state.json"), "utf8")).lastError).toBe(
-      "The feed server answered 503."
-    )
-    expect((await value(loadRoot(root), env)).byId("tiny-one")).toBeDefined()
-
-    status_ = 200
-    doc = "{"
-    expect((await refresh(true)).error).toBe("The feed is not JSON.")
-    doc = feedDoc([community("tiny-one"), community("tiny-two")])
+    const shipped = { ...builtInEntries()[0], notes: "from the feed" } as Record<string, unknown>
+    models = [community("one"), community("two"), shipped as never]
+    answer = answers.full
     expect((await refresh(true)).outcome).toBe("updated")
-
-    const st = await value(status(root, await value(loadRoot(root), env), now), env)
-    expect(st).toMatchObject({
-      enabled: true,
-      url: env.LOCALBASE_CATALOG_FEED_URL,
-      source: "environment",
-      problem: null,
-      stale: false,
-      lastError: null,
-      entries: 2,
-      builtIn: 0,
-      added: ["tiny-one", "tiny-two"],
-      skipped: 0,
-      schemaVersion: 2,
-      annotations: 0,
-      annotationsSkipped: 0
+    const catalog = await loaded()
+    expect(catalog.byId(String(shipped["modelId"]))).toMatchObject({ trust: "qualified" })
+    expect(catalog.byId(String(shipped["modelId"]))?.notes).not.toBe("from the feed")
+    expect(await run(status(root, catalog, now))).toMatchObject({
+      ...{ enabled: true, url, source: "environment", problem: null, stale: false, lastError: null, entries: 3 },
+      ...{ builtIn: 1, added: ["one", "two"], skipped: 0, schemaVersion: 2, annotations: 0, annotationsSkipped: 0 }
     })
   })
 
-  test("a directory that is not a root gets no files; an off feed does nothing", async () => {
+  test("writes nothing into a directory that is not a root, and does nothing when the feed is off", async () => {
     const dir = tempDir()
-    const feed = serve(() => ({ body: feedDoc([]) }))
-    expect((await value(refreshFeed(dir), { LOCALBASE_CATALOG_FEED_URL: feed.url })).outcome).toBe("updated")
+    expect((await refreshFrom(serveLocal(() => Response.json(feedOf([]))).url, dir)).outcome).toBe("updated")
     expect(fs.existsSync(feedCacheDir(dir))).toBe(false)
-    expect((await value(refreshFeed(dir), { LOCALBASE_CATALOG_FEED_URL: "off" })).outcome).toBe("disabled")
-    const st = await value(status(dir, undefined, Date.now()), { LOCALBASE_CATALOG_FEED_URL: "off" })
-    expect(st).toEqual({
-      enabled: false,
-      url: null,
-      source: "environment",
-      problem: null,
-      fetchedAt: null,
-      checkedAt: null,
-      revision: null,
-      stale: false,
-      lastError: null,
-      entries: 0,
-      builtIn: 0,
-      added: [],
-      skipped: 0,
-      schemaVersion: null,
-      annotations: 0,
-      annotationsSkipped: 0
+    expect((await refreshFrom("off", dir)).outcome).toBe("disabled")
+    expect(await run(status(dir, undefined, Date.now()))).toEqual({
+      ...{ enabled: false, url: null, source: "environment", problem: null, fetchedAt: null, checkedAt: null },
+      ...{ revision: null, stale: false, lastError: null, entries: 0, builtIn: 0, added: [], skipped: 0 },
+      ...{ schemaVersion: null, annotations: 0, annotationsSkipped: 0 }
     })
   })
 
-  test("a feed that says it is too large is refused", async () => {
-    const feed = serve(() => ({ body: "x".repeat(MAX_FEED_BYTES + 1) }))
-    const res = await value(refreshFeed(tempDir()), { LOCALBASE_CATALOG_FEED_URL: feed.url })
-    expect(res.error).toBe("The feed is larger than 8 MiB.")
-  })
-
-  test("feed entries for shipped ids never load", async () => {
-    const root = newRoot()
-    const builtIn: Record<string, unknown> = { ...builtInEntries()[0], notes: "from the feed" }
-    const feed = serve(() => ({ body: feedDoc([builtIn, community("tiny-three")]) }))
-    const env = { LOCALBASE_CATALOG_FEED_URL: feed.url }
-    await value(refreshFeed(root), env)
-    const cat = await value(loadRoot(root), env)
-    const id = String(builtIn["modelId"])
-    expect(cat.byId(id)?.trust).toBe("qualified")
-    expect(cat.byId(id)?.notes).not.toBe("from the feed")
-    const st = await value(status(root, cat, Date.now()), env)
-    expect([st.entries, st.builtIn, st.added]).toEqual([2, 1, ["tiny-three"]])
+  test("that fails the same way twice is logged once, without the address's query", async () => {
+    setEnv({ LOCALBASE_CATALOG_FEED_URL: "https://127.0.0.1:1/feed.json?token=x" })
+    const logs = capture()
+    const check = makeFeedCheck(newRoot(), new Catalog())
+    await run(Effect.andThen(check, check).pipe(Effect.provide(logs.layer)))
+    expect(logs.records).toMatchObject([
+      {
+        level: "Warn",
+        message: "The remote catalog feed could not be refreshed; the last good copy stays in use.",
+        ann: { event: "catalog_feed.refresh_failed" },
+        attrs: { url: "https://127.0.0.1:1/feed.json" }
+      }
+    ])
+    expect(String(logs.records[0]!.attrs["error"])).toStartWith("Could not reach the feed (")
+    expect(JSON.stringify(logs.records[0])).not.toContain("token=x")
   })
 })

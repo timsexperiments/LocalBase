@@ -1,466 +1,256 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** A restore's commit, its failures and crashes, and its undo. */
-import { Database } from "bun:sqlite"
+/** What a restore makes of a root, and where it may go. */
 import { describe, expect, test } from "bun:test"
-import { Effect, Exit } from "effect"
+import { Effect } from "effect"
 import * as fs from "node:fs"
 import { join } from "node:path"
-import { stage, type Staged, undo } from "../../src/backup/backup.ts"
-import { journalPath } from "../../src/backup/journal.ts"
-import { BEFORE_PREFIX } from "../../src/backup/layout.ts"
-import type { Options } from "../../src/backup/options.ts"
-import { CHANGED_KEY_LINE, HELD_KEY_LINE, REVOKED_LINE, SIGN_OUT_LINE } from "../../src/backup/layout.ts"
-import { ROWS_LEFT_OUT, ownedByMe } from "../../src/backup/secrets.ts"
+import { Refused, stage } from "../../src/backup/backup.ts"
+import { BEFORE_PREFIX, CHANGED_KEY_LINE, HELD_KEY_LINE, REVOKED_LINE, SIGN_OUT_LINE } from "../../src/backup/layout.ts"
+import { modeAfterSettling, ModeStayedError } from "../../src/backup/restoreDatabase.ts"
+import { ROWS_LEFT_OUT } from "../../src/backup/secrets.ts"
 import { checkRootFiles } from "../../src/obs/rootfiles.ts"
 import { RESTORE_JOURNAL_NAME } from "../../src/root/files.ts"
-import { open as openRoot } from "../../src/root/root.ts"
+import { lockAs } from "../../src/root/lock.ts"
+import { init, open as openRoot } from "../../src/root/root.ts"
 import * as voices from "../../src/voices/voices.ts"
 import {
   backedUpRoot,
   cleanUpAfterAll,
-  create,
   editDB,
+  entryOf,
   fail,
-  isPutBack,
+  goodBackup,
+  inAnotherProcess,
   leftovers,
   newRoot,
   ok,
-  pack,
-  read,
-  restore,
-  result,
-  rootAsItIs,
-  exitOf,
+  refusalOf,
+  reportOf,
+  restored,
+  type Scene,
   SECRET_HF,
+  setScene,
+  during,
   tempDir,
   testEnv,
   text,
   tree,
   VOICE_ID,
+  withEnv,
   withStore,
+  withUmask,
+  works,
   write
 } from "./helpers.ts"
 
 cleanUpAfterAll()
 
-const stageOf = (file: string, target: string, replace: boolean) => ok(stage(file, target, replace))
-
-/** Runs a commit, with the test's environment, and gives back its failure's text, or "" for success. */
-const commitError = async (s: Staged): Promise<string> => {
-  const r = await result(s.commit())
-  return r._tag === "Failure" ? text(r.failure) : ""
-}
-
-describe("a restore", () => {
-  test("deletes the rows it leaves out", async () => {
-    const { r } = await newRoot(tempDir())
-    const e = await read((await create(r, false)).output)
-    editDB(
-      e,
-      `INSERT INTO local_sessions (id, token_hash, created_at, last_seen_at, idle_expires_at, absolute_expires_at) VALUES ('crafted', 'crafted', 1, 9999999999, 9999999999, 9999999999)`,
-      `INSERT INTO local_login_links (token_hash, created_at, expires_at) VALUES ('crafted', 1, 9999999999)`,
-      `INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES ('access.first-run-link-shown', '1', 'x')`,
-      `INSERT INTO model_observed_memory (model_id, artifact_sha256, launch_shape, peak_bytes, method, observed_at) VALUES ('m', 'crafted', 's', 1, 'm', 'x')`
-    )
-    const crafted = join(tempDir(), "crafted.lbbackup")
-    pack(crafted, e)
-    const target = join(tempDir(), "target")
-    await restore(crafted, target, false)
-    const db = new Database(join(target, "local-base.db"))
-    try {
-      for (const table of ROWS_LEFT_OUT) {
-        expect([table, db.query(`SELECT COUNT(*) FROM ${table}`).values()[0]?.[0]]).toEqual([table, 0])
+describe("a restored root", () => {
+  test.each([0, 0o077])("is new, private and whole under umask %o", (mask) =>
+    withUmask(mask, async () => {
+      const { secret } = await newRoot()
+      const parent = tempDir()
+      const target = join(parent, "deep", "new")
+      await ok((await ok(stage(await goodBackup(), target, false))).commit())
+      expect(leftovers(parent)).toEqual([])
+      const root = await ok(openRoot(target))
+      expect(await ok(checkRootFiles(root.dir))).toEqual([])
+      for (const name of ["", ...fs.readdirSync(target, { recursive: true }).map(String)]) {
+        const info = fs.lstatSync(join(target, name))
+        expect([name, info.mode & 0o777, info.uid]).toEqual([
+          name,
+          info.isDirectory() ? 0o700 : 0o600,
+          process.getuid?.() ?? -1
+        ])
       }
-      expect(db.query(`SELECT COUNT(*) FROM settings WHERE key = 'access.first-run-link-shown'`).values()[0]?.[0]).toBe(
-        0
-      )
-    } finally {
-      db.close()
-    }
-  })
+      const config = await withStore(root.db, (st) => st.loadConfig())
+      expect([config.root, config.hfToken]).toEqual([root.dir, SECRET_HF])
+      expect(await works(root.db, secret)).toBe(true)
+      expect(fs.existsSync(voices.path(root.dir, VOICE_ID) ?? "")).toBe(true)
+      expect(fs.readdirSync(target).filter((n) => /^(models|runs|service|\.before-restore.*)$/.test(n))).toEqual([])
+    })
+  )
 
-  test("keeps revocations", async () => {
-    const { r } = await newRoot(tempDir())
-    const { leaked, removed } = await withStore(r.db, (st) =>
-      Effect.gen(function* () {
-        for (const stmt of [
-          `INSERT INTO auth_users (id, status, created_at, updated_at) VALUES ('user-removed', 'active', 'x', 'x')`,
-          `INSERT INTO auth_users (id, status, created_at, updated_at) VALUES ('user-disabled', 'active', 'x', 'x')`,
-          `INSERT INTO auth_users (id, status, created_at, updated_at) VALUES ('user-by-mail', 'active', 'x', 'x')`,
-          `INSERT INTO auth_user_emails (user_id, email) VALUES ('user-by-mail', 'moved@example.com')`,
-          `INSERT INTO auth_users (id, status, created_at, updated_at) VALUES ('user-pending', 'pending', 'x', 'x')`,
-          `INSERT INTO auth_users (id, status, created_at, updated_at) VALUES ('user-active-now', 'pending', 'x', 'x')`
-        ]) {
-          yield* st.sql.unsafe(stmt)
-        }
-        const leaked = (yield* st.createAPIKey("leaked", ["inference:chat"])).key
-        const removed = (yield* st.createAPIKey("removed since", ["inference:chat"])).key
-        return { leaked, removed }
-      })
-    )
-    const res = await create(r, false)
-
-    // After the backup: one key leaks and is revoked, one is deleted, one is made, a user goes.
-    await withStore(r.db, (st) =>
-      Effect.gen(function* () {
-        yield* st.revokeAPIKey(leaked.id)
-        yield* st.deleteAPIKey(removed.id)
-        yield* st.createAPIKey("made since", ["inference:chat"])
-        for (const stmt of [
-          `DELETE FROM auth_users WHERE id = 'user-1'`,
-          `UPDATE auth_users SET status = 'removed' WHERE id = 'user-removed'`,
-          `UPDATE auth_users SET status = 'disabled' WHERE id = 'user-disabled'`,
-          // The same address under another id: a withdrawn invitation made again and withdrawn.
-          `DELETE FROM auth_user_emails WHERE user_id = 'user-by-mail'`,
-          `DELETE FROM auth_users WHERE id = 'user-by-mail'`,
-          `INSERT INTO auth_users (id, status, created_at, updated_at) VALUES ('another-id', 'removed', 'x', 'x')`,
-          `INSERT INTO auth_user_emails (user_id, email) VALUES ('another-id', 'moved@example.com')`,
-          `UPDATE auth_users SET status = 'active' WHERE id = 'user-active-now'`
-        ]) {
-          yield* st.sql.unsafe(stmt)
-        }
-      })
-    )
-
-    const { report } = await restore(res.output, r.dir, true)
-    expect(report.revocationsKept).toBe(1)
-    expect(report.keysLeftOut.map((k) => k.name)).toEqual(["removed since"])
-    expect(report.keysLost.map((k) => k.name)).toEqual(["made since"])
-    expect(report.returningUsers).toBe(1)
-    expect(report.userStatusesKept).toBe(3)
-    expect(report.usersGoingBackToAnOlderStatus).toBe(1)
-    expect(report.rules).toEqual([SIGN_OUT_LINE, HELD_KEY_LINE, REVOKED_LINE, CHANGED_KEY_LINE])
-
-    await withStore(r.db, (st) =>
-      Effect.gen(function* () {
-        const k = yield* st.apiKeyById(leaked.id)
-        expect(k.revokedAt).toBeDefined()
-        for (const [id, want] of Object.entries({
-          "user-removed": "removed",
-          "user-disabled": "disabled",
-          "user-by-mail": "removed",
-          "user-pending": "pending",
-          "user-1": "active",
-          "user-active-now": "pending"
-        })) {
-          const rows = yield* st.sql.unsafe(`SELECT status FROM auth_users WHERE id = ?`, [id]).values
-          expect([id, rows[0]?.[0]]).toEqual([id, want])
-        }
-      })
-    )
-  })
-
-  // A long-lived root can hold many revoked keys, so a bare count reads as that many that work.
-  test("counts keys by state", async () => {
-    const { r, secret: active } = await newRoot(tempDir())
-    const others = await withStore(r.db, (st) =>
-      Effect.gen(function* () {
-        const out: Array<string> = []
-        for (let i = 0; i < 2; i++) {
-          const { key, raw } = yield* st.createAPIKey(`revoked-${i}`, ["inference:chat"])
-          yield* st.revokeAPIKey(key.id)
-          out.push(raw)
-        }
-        const { key, raw } = yield* st.createAPIKey("expired", ["inference:chat"])
-        yield* st.sql.unsafe(`UPDATE api_keys SET expires_at = '2020-01-01T00:00:00.000Z' WHERE id = ?`, [key.id])
-        out.push(raw)
-        return out
-      })
-    )
-    const target = join(tempDir(), "target")
-    const { report } = await restore((await create(r, false)).output, target, false)
-    expect(report.keys).toEqual({ total: 4, active: 1, revoked: 2, expired: 1 })
-    expect(report.rules.join(" ")).toContain("revoked ones stay revoked")
-    await withStore(join(target, "local-base.db"), (st) =>
-      Effect.gen(function* () {
-        const k = yield* st.resolveAPIKey(active)
-        expect(k?.revokedAt).toBeUndefined()
-        for (const secret of others) {
-          const k = yield* Effect.orElseSucceed(st.resolveAPIKey(secret), () => undefined)
-          expect(k === undefined || k === null || k.revokedAt !== undefined || k.name === "expired").toBe(true)
-        }
-      })
-    )
-  })
-
-  test.each([0, 0o077])("into a new root, under umask %d", async (mask) => {
-    const { secret, res } = await backedUpRoot()
-    const parent = tempDir()
-    const was = process.umask(mask)
-    const target = join(parent, "deep", "new")
-    try {
-      await restore(res.output, target, false)
-    } finally {
-      process.umask(was)
-    }
-    expect(leftovers(parent)).toEqual([])
-    const opened = await ok(openRoot(target))
-    expect((await ok(checkRootFiles(opened.dir))).length).toBe(0)
-    const walk = (p: string) => {
-      const info = fs.lstatSync(p)
-      expect([p, info.mode & 0o777]).toEqual([p, info.isDirectory() ? 0o700 : 0o600])
-      expect(ownedByMe(info)).toBe(true)
-      if (info.isDirectory()) for (const n of fs.readdirSync(p)) walk(join(p, n))
-    }
-    walk(target)
-    await withStore(opened.db, (st) =>
-      Effect.gen(function* () {
-        const cfg = yield* st.loadConfig()
-        expect(cfg.root).toBe(opened.dir)
-        expect(cfg.hfToken).toBe(SECRET_HF)
-        expect(yield* st.resolveAPIKey(secret)).toBeDefined()
-      })
-    )
-    expect(fs.existsSync(voices.path(opened.dir, VOICE_ID) ?? "")).toBe(true)
-    for (const n of fs.readdirSync(target)) {
-      expect(["models", "runs", "service"].includes(n) || n.startsWith(".before-restore")).toBe(false)
-    }
-  })
-
-  test("replace", async () => {
-    const parent = tempDir()
-    const { r, res } = await backedUpRoot(parent)
-    const model = join(r.dir, "models", "llm", "a.gguf")
+  test("keeps the models, runs and logs of the one it replaces, and its settings aside", async () => {
+    const { r, target, file } = await setScene()
+    const model = join(target, "models/llm/a.gguf")
     const inode = fs.statSync(model).ino
-    // Changes after the backup, which replacing must undo, and keep aside.
-    write(join(r.dir, "catalog.d", "later.json"), "{}")
-    expect(text(await fail(stage(res.output, r.dir, false)))).toContain("--replace")
-    const { done } = await restore(res.output, r.dir, true)
+    write(join(target, "catalog.d/later.json"), "{}")
+    expect(text(await fail(stage(file, target, false)))).toContain("--replace")
+    const { beforeDir } = await ok((await ok(stage(file, target, true))).commit())
     expect(fs.statSync(model).ino).toBe(inode)
     for (const kept of ["logs/events.jsonl", "runs/run_1.json", "runtime/ui-csrf.key", "service/manifest.json"]) {
-      expect([kept, fs.existsSync(join(r.dir, kept))]).toEqual([kept, true])
+      expect([kept, fs.existsSync(join(target, kept))]).toEqual([kept, true])
     }
-    expect(fs.existsSync(join(r.dir, "catalog.d", "later.json"))).toBe(false)
-    expect(done.beforeDir.split("/").pop()?.startsWith(BEFORE_PREFIX)).toBe(true)
-    expect(fs.statSync(done.beforeDir).mode & 0o777).toBe(0o700)
-    expect(fs.existsSync(join(done.beforeDir, "catalog.d", "later.json"))).toBe(true)
+    expect(fs.existsSync(join(target, "catalog.d/later.json"))).toBe(false)
+    expect(fs.existsSync(join(beforeDir, "catalog.d/later.json"))).toBe(true)
+    expect(beforeDir.startsWith(join(target, BEFORE_PREFIX))).toBe(true)
+    expect(fs.statSync(beforeDir).mode & 0o777).toBe(0o700)
     await ok(openRoot(r.dir))
-    expect(leftovers(parent)).toEqual([])
   })
 
-  describe("refuses targets", () => {
-    test("a directory that isn't a root, a file, another user's, / and home", async () => {
-      const { res } = await backedUpRoot()
-      const d = tempDir()
-      write(join(d, "photos", "a.jpg"), "mine")
-      const before = tree(d)
-      for (const replace of [false, true]) {
-        expect(text(await fail(stage(res.output, join(d, "photos"), replace)))).toContain("not this LocalBase root")
-      }
-      expect(tree(d)).toBe(before)
-      write(join(d, "f"), "x")
-      expect(text(await fail(stage(res.output, join(d, "f"), false)))).toContain("not a directory")
-      if (process.getuid?.() !== 0) await fail(stage(res.output, "/usr", false))
-      for (const target of ["/", testEnv.HOME ?? "/"]) await fail(stage(res.output, target, true))
+  test("has no session, sign-in link or measurement that was put in the file", async () => {
+    const { db } = await restored({
+      onto: "a new root",
+      file: [
+        `INSERT INTO local_sessions (id, token_hash, created_at, last_seen_at, idle_expires_at, absolute_expires_at) VALUES ('crafted', 'crafted', 1, 9999999999, 9999999999, 9999999999)`,
+        `INSERT INTO local_login_links (token_hash, created_at, expires_at) VALUES ('crafted', 1, 9999999999)`,
+        `INSERT INTO settings (key, value, updated_at) VALUES ('access.first-run-link-shown', '1', 'x')`,
+        `INSERT INTO model_observed_memory (model_id, artifact_sha256, launch_shape, peak_bytes, method, observed_at) VALUES ('m', 'crafted', 's', 1, 'm', 'x')`
+      ]
     })
-    test("an unfinished restore", async () => {
-      const { res } = await backedUpRoot()
-      const { r: r2 } = await newRoot(tempDir())
-      write(join(r2.dir, RESTORE_JOURNAL_NAME), "{}")
-      expect(text(await fail(stage(res.output, r2.dir, true)))).toContain("restore --undo")
+    await withStore(db, (st) =>
+      Effect.gen(function* () {
+        for (const table of ROWS_LEFT_OUT) {
+          expect([table, yield* st.sql.unsafe(`SELECT COUNT(*) FROM ${table}`).values]).toEqual([table, [[0]]])
+        }
+        expect(yield* st.setting("access.first-run-link-shown")).toBeUndefined()
+      })
+    )
+  })
+
+  const user = (id: string, status: string) =>
+    `INSERT INTO auth_users (id, status, created_at, updated_at) VALUES ('${id}', '${status}', 'x', 'x')`
+  const email = (id: string) => `INSERT INTO auth_user_emails (user_id, email) VALUES ('${id}', 'moved@example.com')`
+
+  test("keeps out whoever was removed or disabled since", async () => {
+    const { report, db } = await restored({
+      file: [
+        user("removed", "active"),
+        user("disabled", "active"),
+        user("by-mail", "active"),
+        email("by-mail"),
+        user("was-pending", "pending"),
+        user("gone", "active")
+      ],
+      root: [
+        user("removed", "removed"),
+        user("disabled", "disabled"),
+        user("another-id", "removed"),
+        email("another-id"),
+        user("was-pending", "active")
+      ]
     })
+    expect(report).toMatchObject({ returningUsers: 1, userStatusesKept: 3, usersGoingBackToAnOlderStatus: 1 })
+    expect(report.rules).toEqual([SIGN_OUT_LINE, HELD_KEY_LINE, REVOKED_LINE, CHANGED_KEY_LINE])
+    const statuses = await withStore(db, (st) => st.sql.unsafe("SELECT id, status FROM auth_users").values)
+    expect(Object.fromEntries(statuses.map(([id, status]) => [String(id), status]))).toMatchObject({
+      removed: "removed",
+      disabled: "disabled",
+      "by-mail": "removed",
+      "was-pending": "pending",
+      gone: "active"
+    })
+  })
+
+  test("the report counts keys by what they can do", async () => {
+    const key = (id: string, more: string) =>
+      `INSERT INTO api_keys (id, name, prefix, key_hash, created_at, last_rotated_at, scopes, ${more.split("=")[0]}) VALUES ('${id}', '${id}', 'p', '${id}', 'x', 'x', '[]', ${more.split("=")[1]})`
+    const { keys, rules } = await reportOf({
+      onto: "a new root",
+      file: [key("a", "revoked_at='x'"), key("b", "revoked_at='x'"), key("c", "expires_at='2020-01-01T00:00:00.000Z'")]
+    })
+    expect(keys).toEqual({ total: 4, active: 1, revoked: 2, expired: 1 })
+    expect(rules.join(" ")).toContain("revoked ones stay revoked")
   })
 })
 
-/** Every place a restore can stop, as it runs. */
-const steps = async (file: string, target: string, replace: boolean): Promise<Array<string>> => {
-  const out: Array<string> = []
-  const s = await stageOf(file, target, replace)
-  s.opts = {
-    step: (name) => {
-      out.push(name)
-      return undefined
+describe("the journal mode of a restored database", () => {
+  const modeOf = (path: string) => [...fs.readFileSync(path).subarray(18, 20)]
+
+  test.each(["a new root", "its root"] as const)("is the store's to choose, not the file's: onto %s", async (onto) => {
+    const claiming = (e: Parameters<typeof editDB>[0]) => {
+      editDB(e, "PRAGMA journal_mode=WAL")
+      expect([...entryOf(e, "local-base.db").body.subarray(18, 20)]).toEqual([2, 2])
     }
-  }
-  await ok(s.commit())
-  return out
-}
-
-/** Replaces s's directory sync. A restore that finishes syncs after the journal, the moves, and its removal. */
-const failSyncs = (s: Staged, f: (call: number) => Error | undefined) => {
-  let call = 0
-  const o: Options = {
-    dirSync: () => {
-      call++
-      const e = f(call)
-      if (e !== undefined) throw e
-    }
-  }
-  s.opts = o
-}
-
-const errno = (code: string) => Object.assign(new Error(code), { code })
-
-describe("a restore that fails", () => {
-  test("goes back after a failure or a crash at every step", async () => {
-    const { r } = await newRoot(join(tempDir(), "probe"))
-    const all = await steps((await create(r, false)).output, r.dir, true)
-    expect(all.length).toBeGreaterThanOrEqual(8)
-    for (const name of all) {
-      for (const crash of [false, true]) {
-        const parent = tempDir()
-        const { r, res: b } = await backedUpRoot(parent)
-        const before = rootAsItIs(r.dir, "runtime", ".before-restore")
-        const s = await stageOf(b.output, r.dir, true)
-        s.opts = {
-          step: (at) => {
-            if (at !== name) return undefined
-            if (crash) throw new Error("crash")
-            return new Error(`injected at ${at}`)
-          }
-        }
-        if (crash) {
-          const exit = await exitOf(s.commit())
-          expect([name, Exit.isFailure(exit) && Exit.hasDies(exit)]).toEqual([name, true])
-          const why = text(await fail(openRoot(r.dir)))
-          expect(why).toContain("a restore did not finish")
-          expect(why).toContain("restore --undo")
-          await ok(undo(r.dir))
-        } else {
-          expect([name, await commitError(s)]).toEqual([name, expect.stringContaining("put back")])
-        }
-        await ok(openRoot(r.dir))
-        isPutBack(before, r.dir, "runtime")
-        expect(leftovers(parent)).toEqual([])
-      }
-    }
-  }, 120_000)
-
-  test.each([1, 2])("that can't reach the disk at sync %d goes back", async (failing) => {
-    const parent = tempDir()
-    const { r, res } = await backedUpRoot(parent)
-    const before = rootAsItIs(r.dir, "runtime", ".before-restore")
-    const s = await stageOf(res.output, r.dir, true)
-    failSyncs(s, (call) => (call === failing ? errno("EIO") : undefined))
-    expect(await commitError(s)).toContain("put back")
-    await ok(openRoot(r.dir))
-    isPutBack(before, r.dir, "runtime")
-    expect(leftovers(parent)).toEqual([])
+    const honest = await restored({ onto })
+    const claimed = await restored({ onto, entries: claiming })
+    expect(modeOf(claimed.db)).toEqual(modeOf(honest.db))
+    expect(await works(claimed.db, claimed.secret)).toBe(true)
   })
 
-  // Going back can hit the same disk. The journal has to survive that, or nothing can finish the job.
-  test("an undo that can't reach the disk can run again", async () => {
-    const { r, res } = await backedUpRoot()
-    const before = rootAsItIs(r.dir, "runtime", ".before-restore")
-    const s = await stageOf(res.output, r.dir, true)
-    let failing = true
-    // From the sync after the files moved in, so that there's something to put back.
-    failSyncs(s, (call) => (failing && call >= 3 ? errno("EIO") : undefined))
-    expect(await commitError(s)).toContain("so did putting things back")
-    expect(text(await fail(openRoot(r.dir)))).toContain("a restore did not finish")
-    failing = false
-    await ok(undo(r.dir))
-    await ok(openRoot(r.dir))
-    isPutBack(before, r.dir, "runtime")
+  test.each([
+    ["delete", ""],
+    ["WAL", "its journal mode stayed wal"],
+    ["x\x1b[2Jy", "its journal mode didn't change"],
+    ["", "its journal mode didn't change"]
+  ])("SQLite answering %p is shown only in SQLite's own words", (answer, want) => {
+    expect(modeAfterSettling(answer)?.message ?? "").toBe(want)
   })
 
-  test.each(["EINVAL", "ENOTSUP"])("works where directories can't sync: %s", async (unsupported) => {
-    const { r } = await newRoot(tempDir())
-    const s = await stageOf((await create(r, false)).output, r.dir, true)
-    failSyncs(s, () => errno(unsupported))
-    expect([unsupported, await commitError(s)]).toEqual([unsupported, ""])
-  })
-
-  // After the journal is gone the restore has happened, so a failed sync must not report otherwise.
-  test("that finished stays finished", async () => {
-    const { r } = await newRoot(tempDir())
-    const s = await stageOf((await create(r, false)).output, r.dir, true)
-    let failed = false
-    failSyncs(s, () => {
-      if (fs.existsSync(journalPath(r.dir))) return undefined
-      failed = true
-      return errno("EIO")
-    })
-    expect(await commitError(s)).toBe("")
-    expect(failed).toBe(true)
-    await ok(openRoot(r.dir))
-  })
-
-  // A restored root gets the checks a gateway gets before the restore counts as finished.
-  test("is verified before it finishes", async () => {
-    const { r, res } = await backedUpRoot()
-    const before = rootAsItIs(r.dir, "runtime")
-    const s = await stageOf(res.output, r.dir, true)
-    s.opts = {
-      step: (at) => {
-        // What is already moved in stops being trustworthy, just before the check.
-        if (at === "in local-base.db") fs.chmodSync(join(r.dir, "ui-access.json"), 0o666)
-        return undefined
-      }
-    }
-    const why = await commitError(s)
-    expect(why).toContain("put back")
-    expect(why).toContain("other users can change")
-    isPutBack(before, r.dir, "runtime")
+  test.each<[Error, Scene["onto"], string]>([
+    [
+      new ModeStayedError({ mode: "wal" }),
+      "a new root",
+      "This backup's database can't be used: its journal mode stayed wal, so nothing was changed."
+    ],
+    [new Error("disk I/O error"), "its root", "The database can't be used: disk I/O error"]
+  ])("a restore that can't settle it refuses: %s", async (err, onto, says) => {
+    expect(await refusalOf({ onto, opts: { settle: () => Effect.fail(err) } })).toBe(says)
   })
 })
 
-describe("undo treats the journal as input", () => {
-  const good = ".before-restore-20260101-000000"
-  const cases: Record<string, readonly [(outside: string) => string, ((dir: string) => void) | undefined, string]> = {
-    "a path out of the root as the old files": [
-      () => `{"version":1,"before":"../../elsewhere"}`,
-      undefined,
-      "doesn't make"
-    ],
-    "an absolute path": [(o) => `{"version":1,"before":"${o}"}`, undefined, "doesn't make"],
-    "a name off the list": [() => `{"version":1,"before":"${good}","had":["../../.ssh"]}`, undefined, "doesn't touch"],
-    "a staging path": [(o) => `{"version":1,"before":"${good}","staging":"${o}"}`, undefined, "doesn't make"],
-    "not a journal": [() => `nonsense`, undefined, "can't be read"],
-    "an unknown field": [() => `{"version":1,"before":"${good}","delete":"everything"}`, undefined, "can't be read"],
-    "old files in a directory others can reach": [
-      () => `{"version":1,"before":"${good}"}`,
-      (d) => {
-        fs.mkdirSync(join(d, good))
-        fs.chmodSync(join(d, good), 0o755)
-      },
-      "private directory"
-    ],
-    "old files that are a link": [
-      () => `{"version":1,"before":"${good}"}`,
-      (d) => fs.symlinkSync(tempDir(), join(d, good)),
-      "private directory"
-    ],
-    "a link among the old files": [
-      () => `{"version":1,"before":"${good}"}`,
-      (d) => {
-        fs.mkdirSync(join(d, good), 0o700)
-        fs.symlinkSync("/etc/passwd", join(d, good, "ui-access.json"))
-      },
-      "link"
-    ]
-  }
-  for (const [name, [journal, setup, want]] of Object.entries(cases)) {
-    test(name, async () => {
-      const parent = tempDir()
-      const { r } = await newRoot(parent)
-      const outside = join(parent, "outside")
-      write(join(outside, "keep"), "keep")
-      setup?.(r.dir)
-      write(join(r.dir, RESTORE_JOURNAL_NAME), journal(outside))
-      const before = tree(parent, "root/runtime")
-      expect(text(await fail(undo(r.dir)))).toContain(want)
-      expect(tree(parent, "root/runtime")).toBe(before)
-    })
-  }
-
-  test("a planted journal on a fresh root can't delete a root", async () => {
-    const { r } = await newRoot(tempDir())
-    // It claims this root was new, and that nothing was there before.
-    write(join(r.dir, RESTORE_JOURNAL_NAME), `{"version":1,"before":"${good}","newRoot":true}`)
-    await ok(undo(r.dir))
-    // What it can reach is on the constant list. Models, logs and the rest remain.
-    for (const kept of ["models/llm/a.gguf", "logs/events.jsonl", "runs/run_1.json"]) {
-      expect([kept, fs.existsSync(join(r.dir, kept))]).toEqual([kept, true])
+describe("a restore refuses to go", () => {
+  test("into a directory that isn't a root, over a file, or into another user's, / or the home folder", async () => {
+    const d = tempDir()
+    write(join(d, "photos/a.jpg"), "mine")
+    write(join(d, "f"), "x")
+    const before = tree(d)
+    const refused = async (target: string, replace: boolean) =>
+      text(await fail(stage(await goodBackup(), target, replace)))
+    for (const replace of [false, true]) {
+      expect(await refused(join(d, "photos"), replace)).toContain("not this LocalBase root")
     }
+    expect(await refused(join(d, "f"), false)).toContain("not a directory")
+    if (process.getuid?.() !== 0) await refused("/usr", false)
+    for (const target of ["/", testEnv["HOME"] ?? "/"]) await refused(target, true)
+    expect(tree(d)).toBe(before)
   })
 
-  test("a journal others can write is refused first", async () => {
-    const { r } = await newRoot(tempDir())
-    write(join(r.dir, RESTORE_JOURNAL_NAME), `{"version":1,"before":"${good}"}`)
-    fs.chmodSync(join(r.dir, RESTORE_JOURNAL_NAME), 0o666)
-    expect(text(await fail(openRoot(r.dir)))).toContain("other users can change it")
-    expect(text(await fail(undo(r.dir)))).toContain("other users can change it")
+  test("over an unfinished restore", async () => {
+    const { r, res } = await backedUpRoot()
+    write(join(r.dir, RESTORE_JOURNAL_NAME), "{}")
+    expect(text(await fail(stage(res.output, r.dir, true)))).toContain("restore --undo")
+  })
+
+  const DEFAULT = " This is the default root, the one your installed LocalBase uses."
+  const onDefaultRoot = <A>(f: (root: string) => Promise<A>) => {
+    const home = tempDir()
+    return withEnv({ HOME: home, LOCALBASE_ROOT: "" }, () => f(join(home, ".local/share/local-base")))
+  }
+
+  test.each([
+    ["com.localbase.gateway.test", DEFAULT],
+    ["com.localbase.gateway.test", ""],
+    ["", DEFAULT],
+    ["", ""]
+  ])("over a running gateway, naming what stops it: service %p, note %p", async (service, note) => {
+    await onDefaultRoot(async (defaultRoot) => {
+      const root = await ok(init(note === "" ? join(tempDir(), "a root") : defaultRoot))
+      const unlock = await ok(lockAs(root, "127.0.0.1", 1, service, service === "" ? "" : "a-token"))
+      const why = await fail(stage(await goodBackup(), root.dir, true))
+      expect(why).toBeInstanceOf(Refused)
+      const cli = `local-base --root '${root.dir}'`
+      expect(text(why)).toBe(
+        service === ""
+          ? `A gateway (pid ${process.pid}) started with local-base serve is running on ${root.dir}.${note} Stop it where it is running, with Ctrl-C or by ending that process. The service commands don't control it.`
+          : `A gateway (pid ${process.pid}) is running on ${root.dir}.${note} Stop it first: ${cli} stop. That also disables the service, until you run: ${cli} start`
+      )
+      await ok(unlock)
+    })
+  })
+
+  test("and other commands refuse a root while it runs there", async () => {
+    await onDefaultRoot(async (target) => {
+      let said = ""
+      const s = await ok(stage(await goodBackup(), target, false))
+      s.opts = during("before", () => (said = inAnotherProcess("open-root", target).out))
+      await ok(s.commit())
+      expect(said).toStartWith("REFUSED")
+      expect(said).toContain(
+        `A restore is running on '${target}'.${DEFAULT} Wait for it to finish, then run this again.`
+      )
+    })
   })
 })

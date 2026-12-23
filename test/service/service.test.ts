@@ -1,29 +1,21 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { describe, expect, test } from "bun:test"
+/** The background service of a root: its definition, what the system's manager is asked, and whose gateway it is. */
+import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 import { Effect } from "effect"
 import * as fs from "node:fs"
 import { dirname, join } from "node:path"
 import { lockAs } from "../../src/root/lock.ts"
 import { defaultRoot, Root } from "../../src/root/root.ts"
 import { UnsafeFileError } from "../../src/safefile/safefile.ts"
+import { type CommandResult, executable, Manager, waitStopped } from "../../src/service/manager.ts"
 import {
-  type CommandResult,
-  executable,
-  Manager,
-  refuseDefaultRootInTest,
-  waitStopped
-} from "../../src/service/manager.ts"
-import {
-  domain,
   installedInvocation,
-  type Metadata,
   manifestPath,
   metadataFor,
   newDefinition,
   parseLaunchctl,
   parseLaunchdEnabled,
-  quoteSystemd,
   readManifest,
   renderLaunchd,
   renderSystemd,
@@ -32,6 +24,7 @@ import {
   writeDefinition
 } from "../../src/service/service.ts"
 import { answersReady, readHealth, verifiedOwnerState } from "../../src/service/status.ts"
+import { cleanupStack } from "../fixture.ts"
 import {
   answerAsTheGateway,
   describeRequest,
@@ -46,294 +39,295 @@ import {
   tempDir
 } from "./helpers.ts"
 
-const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e))
+const undo = cleanupStack()
+afterEach(undo.run)
+beforeEach(() => resetEnv())
 
-test("parse launchctl", () => {
-  const out =
-    "gui/501/com.localbase.gateway.x = {\n\tactive count = 1\n\tstate = running\n\tpid = 4242\n\tlast exit code = (never exited)\n\tendpoints = {\n\t\tstate = nested\n\t}\n}\n"
-  expect(parseLaunchctl(out)).toEqual({ state: "running", pid: 4242, lastExit: undefined })
-  expect(parseLaunchctl("x = {\n\tstate = running\n\tstate = waiting\n}\n")).toBeInstanceOf(ServiceError)
-  expect(parseLaunchctl("x = {\n\tstate = running\n")).toBeInstanceOf(ServiceError)
-  expect(parseLaunchctl("x = {\n\tstate = waiting\n\tlast exit code = 78\n}\n")).toMatchObject({ lastExit: 78 })
+const messageOf = async (e: Effect.Effect<unknown, unknown>) => {
+  const err = await failure(e)
+  return err instanceof Error ? err.message : err
+}
+
+describe("what launchctl prints", () => {
+  test.each([
+    ["\tstate = running\n\tpid = 4242\n\tlast exit code = (never exited)", { state: "running", pid: 4242 }],
+    ["\tstate = waiting\n\tendpoints = {\n\t\tstate = nested\n\t}\n\tlast exit code = 78", { pid: 0, lastExit: 78 }],
+    [
+      "\tstate = running\n\tstate = waiting",
+      new ServiceError({ message: "launchctl returned duplicate top-level state." })
+    ],
+    ["\tstate = running\n\topen = {", new ServiceError({ message: "launchctl returned malformed service state." })],
+    ["\tpid = 1", new ServiceError({ message: "launchctl returned malformed service state." })]
+  ])("of a service, %p, is %p", (fields, want) => {
+    const got = parseLaunchctl(`gui/501/com.localbase.gateway.x = {\n${fields}\n}\n`)
+    if (want instanceof ServiceError) expect(got).toEqual(want)
+    else expect(got).toMatchObject(want)
+  })
+
+  test("of the disabled ones says which start at login", () => {
+    const list = 'disabled services = {\n\t"gateway.a" => enabled\n\t"gateway.b" => disabled\n}\n'
+    expect(["gateway.a", "gateway.b", "other"].map((id) => parseLaunchdEnabled(list, id))).toEqual([
+      true,
+      false,
+      undefined
+    ])
+  })
 })
 
-test("parse launchd enabled", () => {
-  const out =
-    'disabled services = {\n\t"com.localbase.gateway.a" => enabled\n\t"com.localbase.gateway.b" => disabled\n}\n'
-  expect(parseLaunchdEnabled(out, "com.localbase.gateway.a")).toBe(true)
-  expect(parseLaunchdEnabled(out, "com.localbase.gateway.b")).toBe(false)
-  expect(parseLaunchdEnabled(out, "other")).toBeUndefined()
-})
-
-test("render systemd", () => {
-  const got = renderSystemd(
-    { serviceId: "com.localbase.gateway.h" },
-    { program: "/opt/local base/lb", arguments: ["--root", "/r 1", "serve"] },
-    "/r 1",
+describe("a definition", () => {
+  const PROGRAM = `/opt/a$b%h "c"/<lb>&`
+  const ROOT = `/r 1/%i;x/q"uo'te\\back/zoë`
+  const parts = [
+    { serviceId: "com.localbase.gateway.x" },
+    { program: PROGRAM, arguments: ["--root", ROOT, "serve"] },
+    ROOT,
     "tok",
-    { OTEL_TRACES_SAMPLER: "always_on", OTEL_EXPORTER_OTLP_ENDPOINT: "http://x:4318" }
-  )
-  for (const want of [
-    `ExecStart="/opt/local base/lb" "--root" "/r 1" "serve"`,
-    `WorkingDirectory=/r\\x201`,
-    `Environment="LOCALBASE_SERVICE_TOKEN=tok"`,
-    'Environment="OTEL_EXPORTER_OTLP_ENDPOINT=http://x:4318"\nEnvironment="OTEL_TRACES_SAMPLER=always_on"'
-  ]) {
-    expect(got).toContain(want)
-  }
-  expect(quoteSystemd(`a$b%c"d\\e`, true)).toBe(`"a$$b%%c\\"d\\\\e"`)
+    { OTEL_TRACES_SAMPLER: "always_on", OTEL_EXPORTER_OTLP_HEADERS: "authorization=Bearer $a %b" }
+  ] as const
+
+  test("for systemd quotes what systemd would read as its own", () => {
+    const unit = renderSystemd(...parts)
+    const lines = unit
+      .split("\n")
+      .filter((line) => /^(ExecStart|WorkingDirectory|Environment|UMask|Restart)=/.test(line))
+    expect(lines).toEqual([
+      `ExecStart="/opt/a$$b%%h \\"c\\"/<lb>&" "--root" "/r 1/%%i;x/q\\"uo'te\\\\back/zoë" "serve"`,
+      `WorkingDirectory=/r\\x201/%%i;x/q\\x22uo'te\\x5cback/zoë`,
+      "Restart=on-failure",
+      "UMask=0077",
+      `Environment="LOCALBASE_SERVICE_ID=com.localbase.gateway.x"`,
+      `Environment="LOCALBASE_SERVICE_TOKEN=tok"`,
+      `Environment="OTEL_EXPORTER_OTLP_HEADERS=authorization=Bearer $a %%b"`,
+      `Environment="OTEL_TRACES_SAMPLER=always_on"`
+    ])
+  })
+
+  test.skipIf(process.platform !== "darwin")("for launchd is read back as what was asked", async () => {
+    const plist = join(tempDir(), "agent.plist")
+    fs.writeFileSync(plist, await ok(renderLaunchd(...parts)))
+    const read = Bun.spawnSync(["plutil", "-convert", "json", "-o", "-", plist]).stdout.toString()
+    expect(JSON.parse(read)).toEqual({
+      Label: "com.localbase.gateway.x",
+      Program: PROGRAM,
+      ProgramArguments: [PROGRAM, "--root", ROOT, "serve"],
+      WorkingDirectory: ROOT,
+      RunAtLoad: true,
+      KeepAlive: true,
+      ExitTimeOut: 15,
+      Umask: 0o077,
+      ProcessType: "Interactive",
+      EnvironmentVariables: {
+        LOCALBASE_SERVICE_ID: "com.localbase.gateway.x",
+        LOCALBASE_SERVICE_TOKEN: "tok",
+        ...parts[4]
+      },
+      StandardOutPath: "/dev/null",
+      StandardErrorPath: `${ROOT}/logs/service-stderr.log`
+    })
+  })
+
+  const defined = async (root: string) =>
+    ok(newDefinition(root, { program: "/p", arguments: ["--root", root, "serve"] }, "tok"))
+
+  test("is written with a manifest that says what the service runs", async () => {
+    resetEnv({ OTEL_TRACES_SAMPLER: "always_on" })
+    const { dir } = await newRoot()
+    const d = await defined(dir)
+    await ok(writeDefinition(d, dir))
+    expect(d.contents).toContain("OTEL_TRACES_SAMPLER")
+    expect(fs.readFileSync(d.metadata.definitionPath, "utf8")).toBe(d.contents)
+    expect(readManifest(dir)).toEqual({ state: "valid", manifest: d.manifest })
+    expect(installedInvocation(dir)).toEqual({ program: "/p", arguments: ["--root", dir, "serve"] })
+    for (const file of [d.metadata.definitionPath, manifestPath(dir)])
+      expect(fs.statSync(file).mode & 0o777).toBe(0o600)
+  })
+
+  test("for launchd isn't written when its log is a planted link", async () => {
+    const root = tempDir()
+    const d = await defined(root)
+    const launchd = { ...d, metadata: { ...d.metadata, manager: "launchd" } }
+    const log = join(root, "logs", "service-stderr.log")
+    const victim = join(tempDir(), "victim")
+    fs.writeFileSync(victim, "mine")
+    fs.mkdirSync(dirname(log))
+    fs.symlinkSync(victim, log)
+    expect(await failure(writeDefinition(launchd, root))).toBeInstanceOf(UnsafeFileError)
+    expect([fs.readFileSync(victim, "utf8"), fs.existsSync(d.metadata.definitionPath)]).toEqual(["mine", false])
+    fs.rmSync(log)
+    await ok(writeDefinition(launchd, root))
+    expect(fs.statSync(log).mode & 0o777).toBe(0o600)
+  })
+
+  test.each<[string, object, string]>([
+    ["whole", {}, "valid"],
+    ["with a field in another case", { ServiceToken: "t", serviceToken: undefined }, "valid"],
+    ["with a field nobody knows", { extra: 1 }, "invalid"],
+    ["of another version", { version: 2 }, "invalid"],
+    ["without its token", { serviceToken: "" }, "invalid"],
+    ["without a program", { invocation: {} }, "invalid"]
+  ])("has a manifest that, %s, is %s", async (_, change, state) => {
+    const { dir } = await newRoot()
+    await ok(writeDefinition(await defined(dir), dir))
+    const manifest = JSON.parse(fs.readFileSync(manifestPath(dir), "utf8")) as object
+    fs.writeFileSync(manifestPath(dir), JSON.stringify({ ...manifest, ...change }))
+    expect(readManifest(dir).state).toBe(state as "valid")
+  })
+
+  test("that isn't there has no manifest and runs nothing", () => {
+    expect([readManifest(tempDir()).state, installedInvocation(tempDir())]).toEqual(["missing", undefined])
+  })
 })
 
-// The systemd user unit and the launchd plist for awkward paths, arguments and telemetry, byte for byte.
-test("rendered units and plists match the golden ones", async () => {
-  const g = JSON.parse(fs.readFileSync(join(import.meta.dir, "testdata/units.json"), "utf8")) as {
-    readonly hash: string
-    readonly cases: ReadonlyArray<{
-      readonly name: string
-      readonly program: string
-      readonly args: ReadonlyArray<string>
-      readonly root: string
-      readonly otel: Record<string, string>
-      readonly token: string
-      readonly systemd: string
-      readonly launchd: string
-    }>
-  }
-  expect(g.cases.length).toBeGreaterThan(0)
-  for (const c of g.cases) {
-    const inv = { program: c.program, arguments: c.args }
-    const m = { serviceId: "com.localbase.gateway." + g.hash }
-    expect([c.name, renderSystemd(m, inv, c.root, c.token, c.otel)]).toEqual([c.name, c.systemd])
-    expect([c.name, await ok(renderLaunchd(m, inv, c.root, c.token, c.otel))]).toEqual([c.name, c.launchd])
-  }
-})
-
-// launchd opens the stderr path itself, so preparing it must not create or touch anything through a
-// planted link.
-test("prepare stderr refuses a link", async () => {
-  let root = tempDir()
-  const logs = join(root, "logs")
-  fs.mkdirSync(logs, { mode: 0o700 })
-  const victim = join(tempDir(), "victim")
-  fs.writeFileSync(victim, "mine", { mode: 0o644 })
-  fs.symlinkSync(victim, join(logs, "service-stderr.log"))
-  const metadata: Metadata = {
-    platform: "darwin",
-    manager: "launchd",
-    serviceId: "x",
-    unitName: "x",
-    definitionPath: join(tempDir(), "unit.plist")
-  }
-  const d = {
-    metadata,
-    contents: "x",
-    manifest: (await ok(newDefinition(root, { program: "/p", arguments: [] }, "t"))).manifest
-  }
-  expect(await failure(writeDefinition(d, root))).toBeInstanceOf(UnsafeFileError)
-  expect(fs.readFileSync(victim, "utf8")).toBe("mine")
-  expect(fs.existsSync(metadata.definitionPath)).toBe(false)
-
-  // A normal root gets the private file.
-  root = tempDir()
-  expect(await failure(writeDefinition(d, root))).toBeUndefined()
-  expect(fs.statSync(join(root, "logs", "service-stderr.log")).mode & 0o777).toBe(0o600)
-})
-
-/**
- * A Manager standing in for launchctl or systemctl with the service installed and not running,
- * accepting every change asked of it. calls is every command it was asked to run.
- */
+/** The system's manager with the service installed and not running, and every command it's asked to run. */
 const stoppedManager = () => {
-  const calls: Array<ReadonlyArray<string>> = []
-  const g = new Manager((args) =>
-    Effect.sync((): CommandResult => {
-      calls.push([...args])
-      const joined = args.slice(1).join(" ")
-      if (args.length >= 3 && args[1] === "print" && (args[2] ?? "").split("/").length - 1 === 2) {
-        return { code: 113, stdout: "", stderr: "Could not find service" } // launchd: not loaded
-      }
-      if (joined.includes("--user show ")) {
-        return {
-          code: 0,
-          stdout: "LoadState=not-found\nActiveState=inactive\nSubState=dead\nMainPID=0\nNRestarts=0\n",
-          stderr: ""
-        }
-      }
-      if (joined.includes("is-enabled")) return { code: 1, stdout: "disabled\n", stderr: "" }
-      return { code: 0, stdout: "", stderr: "" }
+  const asked: Array<string> = []
+  const answer = (command: string): CommandResult => {
+    if (/ print gui\/\d+\/./.test(command)) return { code: 113, stdout: "", stderr: "Could not find service" }
+    if (command.includes(" is-enabled ")) return { code: 1, stdout: "disabled\n", stderr: "" }
+    if (command.includes(" show "))
+      return { code: 0, stdout: "LoadState=not-found\nActiveState=inactive\nSubState=dead\nMainPID=0\n", stderr: "" }
+    return { code: 0, stdout: "", stderr: "" }
+  }
+  const manager = new Manager((argv) =>
+    Effect.sync(() => {
+      asked.push(argv.join(" "))
+      return answer(argv.join(" "))
     })
   )
-  return { g, calls }
+  const changes = () => asked.filter((command) => !/ (print|print-disabled|show|is-enabled) /.test(command))
+  return { manager, asked, changes }
 }
 
-// A test run is refused the default root before any command runs. HOME is a scratch directory here,
-// so "the default root" is too, and nothing real is reached even if the refusal were gone.
-test("a test is refused the default root", async () => {
-  resetEnv()
-  const { g, calls } = stoppedManager()
-  const r = new Root(await ok(defaultRoot))
-  const ops: Array<[string, Effect.Effect<unknown, unknown>]> = [
-    ["stopWithin", g.stopWithin(r)],
-    ["remove", g.remove(r)],
-    // start takes the root's lease before it refuses: under the scratch environment, that is scratch too.
-    ["start", g.start(r, false, false)]
-  ]
-  for (const [name, op] of ops) {
-    expect([name, errorText(await failure(op))]).toEqual([
-      name,
-      `A test tried to manage the service on the default root ${r.dir}. Give it a scratch root.`
-    ])
-  }
-  expect(calls).toEqual([])
-  expect(await failure(refuseDefaultRootInTest(tempDir()))).toBeUndefined()
-})
+const operations: Array<[string, (m: Manager, r: Root) => Effect.Effect<unknown, unknown>]> = [
+  ["stop", (m, r) => m.stopWithin(r)],
+  ["remove", (m, r) => m.remove(r)],
+  ["start", (m, r) => m.start(r, false, false)],
+  ["restart", (m, r) => m.start(r, true, false)]
+]
 
-const skipAsRoot = process.getuid?.() === 0
-
-/** A scratch root with a service definition and manifest, under a scratch home. */
-const installed = async () => {
-  resetEnv()
-  const r = await newRoot()
-  const m = await ok(metadataFor(r.dir))
-  for (const p of [m.definitionPath, manifestPath(r.dir)]) {
-    fs.mkdirSync(dirname(p), { recursive: true, mode: 0o700 })
-    fs.writeFileSync(p, "{}", { mode: 0o600 })
-  }
-  return { r, m }
-}
-
-/** Makes a file's directory refuse to let it go; returns the undo. */
-const keep = (path: string) => {
-  fs.chmodSync(dirname(path), 0o500)
-  return () => fs.chmodSync(dirname(path), 0o700)
-}
-
-describe("remove", () => {
-  // A definition that stays would start the service again at the next login, so a removal that
-  // leaves it says so, and doesn't report the service removed.
-  test.skipIf(skipAsRoot)("removing a service says its definition stayed", async () => {
-    const { r, m } = await installed()
-    const undo = keep(m.definitionPath)
-    try {
-      expect(errorText(await failure(stoppedManager().g.remove(r)))).toBe(
-        `Stopped the LocalBase service, but could not remove its definition, ${m.definitionPath}: permission denied. ` +
-          "Remove that file by hand, or the service may start again at the next login."
-      )
-      expect(fs.existsSync(m.definitionPath)).toBe(true)
-    } finally {
-      undo()
-    }
-  })
-
-  // A manifest that stays keeps LocalBase reporting a service, so that is said too.
-  test.skipIf(skipAsRoot)("removing a service says its manifest stayed", async () => {
-    const { r, m } = await installed()
-    const undo = keep(manifestPath(r.dir))
-    try {
-      expect(errorText(await failure(stoppedManager().g.remove(r)))).toBe(
-        `Stopped the LocalBase service, but could not remove ${manifestPath(r.dir)}: permission denied. ` +
-          "Remove that file by hand, or LocalBase will still report a service here."
-      )
-      expect(fs.existsSync(m.definitionPath)).toBe(false)
-    } finally {
-      undo()
-    }
-  })
-
-  // Files already gone are what removing wants, and aren't errors.
-  test("removing a service with nothing left is fine", async () => {
-    const { r, m } = await installed()
-    for (const p of [m.definitionPath, manifestPath(r.dir)]) fs.rmSync(p)
-    expect(await failure(stoppedManager().g.remove(r))).toBeUndefined()
-  })
-
-  // An empty directory is removed too, and a failure gives the system's text alone.
-  test("a definition that is an empty directory is removed, a full one is reported", async () => {
-    const { r, m } = await installed()
-    fs.rmSync(m.definitionPath)
-    fs.mkdirSync(m.definitionPath)
-    expect(await failure(stoppedManager().g.remove(r))).toBeUndefined()
-    expect(fs.existsSync(m.definitionPath)).toBe(false)
-    const again = await installed()
-    fs.rmSync(again.m.definitionPath)
-    fs.mkdirSync(join(again.m.definitionPath, "inside"), { recursive: true })
-    expect(errorText(await failure(stoppedManager().g.remove(again.r)))).toBe(
-      `Stopped the LocalBase service, but could not remove its definition, ${again.m.definitionPath}: directory not empty. ` +
-        "Remove that file by hand, or the service may start again at the next login."
+describe.each(operations)("to %s", (name, operate) => {
+  test("the service of the default root is refused in a test", async () => {
+    const { manager, asked } = stoppedManager()
+    const root = new Root(await ok(defaultRoot))
+    expect(await messageOf(operate(manager, root))).toBe(
+      `A test tried to manage the service on the default root ${root.dir}. Give it a scratch root.`
     )
-    fs.rmSync(again.m.definitionPath, { recursive: true })
+    expect(asked).toEqual([])
   })
 
-  // Every command a removal runs goes through the Manager it was asked of, in order.
-  test("remove runs every command through its manager", async () => {
-    const { r, m } = await installed()
-    const { g, calls } = stoppedManager()
-    const inspected = await ok(g.remove(r))
-    expect(inspected.service.state).toBe("not_installed")
-    const inspect: Array<Array<string>> =
-      m.manager === "launchd"
-        ? [
-            ["print", domain()],
-            ["print", target(m)],
-            ["print-disabled", domain()]
-          ]
-        : [
-            [
-              "--user",
-              "show",
-              m.unitName,
-              "--property=LoadState,ActiveState,SubState,MainPID,ExecMainCode,ExecMainStatus,NRestarts",
-              "--no-pager"
-            ],
-            ["--user", "is-enabled", m.unitName]
-          ]
-    const want = [
-      ...inspect, // stopManaged
-      ...inspect, // stopManager, before
-      m.manager === "launchd" ? ["disable", target(m)] : ["--user", "disable", m.unitName],
-      ...inspect, // the poll: stopped
-      ...(m.manager !== "launchd" ? [["--user", "daemon-reload"]] : []),
-      ...inspect // the final inspect
-    ].map((c) => [executable(m), ...c].join(" "))
-    expect(calls.map((c) => c.join(" "))).toEqual(want)
+  test("a root that someone else's gateway holds is refused, and changes nothing", async () => {
+    const { manager, changes } = stoppedManager()
+    const { root } = await ownedRootAt("127.0.0.1", answerAsTheGateway)
+    expect(await messageOf(operate(manager, root))).toBe(
+      `Cannot ${name === "remove" ? "stop" : name} LocalBase for ${root.dir}: a foreground gateway owns the root. Stop it explicitly before managing the user service.`
+    )
+    expect(changes()).toEqual([])
   })
 })
 
-// The stop is confirmed when the root has no owner and no backend port answers; else it says which
-// is left once the time is up.
-test("wait stopped", async () => {
-  const r = await newRoot()
-  const never = () => Effect.succeed(false)
-  expect(await failure(waitStopped(r, [9000], never, 1000))).toBeUndefined()
-  const always = () => Effect.succeed(true)
-  expect(errorText(await failure(waitStopped(r, [9000, 9002], always, 300)))).toBe(
-    "something still listens on backend port 9000, 9002"
-  )
-  let calls = 0
-  const goneSoon = () => Effect.sync(() => ++calls < 3)
-  expect(await failure(waitStopped(r, [9000], goneSoon, 5000))).toBeUndefined()
-  const release = await ok(lockAs(r, "127.0.0.1", 25411, "", ""))
-  try {
-    expect(errorText(await failure(waitStopped(r, [], never, 300)))).toBe("the gateway did not stop")
-  } finally {
-    await ok(release)
-  }
-})
-
-// Nothing that talks to the owner follows a redirect. Here the recorded address redirects every
-// route to a server that answers exactly as the real gateway would, so following it would prove the
-// owner, read its health and its readiness, and hand that server the instance token.
-test("the owner probes follow no redirect", async () => {
-  const elsewhere: Array<string> = []
-  const other = Bun.serve({
-    port: 0,
-    hostname: "127.0.0.1",
-    fetch: (req) => {
-      elsewhere.push(describeRequest(req))
-      return answerAsTheGateway(req)
+describe("removing a service", () => {
+  const installed = async () => {
+    const r = await newRoot()
+    const m = await ok(metadataFor(r.dir))
+    const manifest = manifestPath(r.dir)
+    for (const file of [m.definitionPath, manifest]) {
+      fs.mkdirSync(dirname(file), { recursive: true, mode: 0o700 })
+      fs.writeFileSync(file, "{}")
     }
+    return { r, m, definition: m.definitionPath, manifest }
+  }
+
+  test("disables it, then takes its files, and asks nothing else", async () => {
+    const { r, m, definition, manifest } = await installed()
+    const { manager, changes } = stoppedManager()
+    expect((await ok(manager.remove(r))).service.state).toBe("not_installed")
+    expect(changes()).toEqual(
+      m.manager === "launchd"
+        ? [`${executable(m)} disable ${target(m)}`]
+        : [`${executable(m)} --user disable ${m.unitName}`, `${executable(m)} --user daemon-reload`]
+    )
+    expect([definition, manifest].filter((file) => fs.existsSync(file))).toEqual([])
+    await ok(manager.remove(r))
   })
-  try {
+
+  const LOGIN = "or the service may start again at the next login."
+  const REPORT = "or LocalBase will still report a service here."
+  test.skipIf(process.getuid?.() === 0).each<["definition" | "manifest", string, string]>([
+    ["definition", "its definition, ", LOGIN],
+    ["manifest", "", REPORT]
+  ])("says when its %s stays", async (which, name, consequence) => {
+    const { r, ...files } = await installed()
+    const file = files[which]
+    fs.chmodSync(dirname(file), 0o500)
+    undo.add(() => fs.chmodSync(dirname(file), 0o700))
+    expect(await messageOf(stoppedManager().manager.remove(r))).toBe(
+      `Stopped the LocalBase service, but could not remove ${name}${file}: permission denied. Remove that file by hand, ${consequence}`
+    )
+    expect([files.definition, files.manifest].map((f) => fs.existsSync(f))).toEqual([which === "definition", true])
+  })
+
+  test("takes an empty directory in the definition's place, but not a full one", async () => {
+    const { r, definition } = await installed()
+    const { manager } = stoppedManager()
+    fs.rmSync(definition)
+    fs.mkdirSync(definition)
+    await ok(manager.remove(r))
+    expect(fs.existsSync(definition)).toBe(false)
+    fs.mkdirSync(join(definition, "inside"), { recursive: true })
+    expect(await messageOf(manager.remove(r))).toContain(`${definition}: directory not empty. `)
+  })
+})
+
+describe("waiting for a stop", () => {
+  const listeningFor = (times: number) => {
+    let asked = 0
+    return () => Effect.sync(() => asked++ < times)
+  }
+
+  test.each([
+    ["nothing listens", 0, 1000, undefined],
+    ["the backends stop listening", 3, 5000, undefined],
+    ["a backend stays", Infinity, 300, "something still listens on backend port 9000, 9002"]
+  ])("when %s", async (_, times, limit, problem) => {
+    expect(await messageOf(waitStopped(await newRoot(), [9000, 9002], listeningFor(times), limit))).toBe(problem)
+  })
+
+  test("when the gateway stays", async () => {
+    const r = await newRoot()
+    await ok(lockAs(r, "127.0.0.1", 25160, "", ""))
+    expect(await messageOf(waitStopped(r, [], listeningFor(0), 300))).toBe("the gateway did not stop")
+  })
+})
+
+describe("the gateway recorded on a root", () => {
+  test("is active once it proves itself, and shown with its health", async () => {
+    const { root } = await ownedRootAt("127.0.0.1", answerAsTheGateway)
+    expect(await ok(verifiedOwnerState(root))).toMatchObject({ state: "active", detail: "" })
+    expect(await ok(stoppedManager().manager.inspect(root, false))).toMatchObject({
+      service: { state: "foreground", pid: process.pid, baseUrl: expect.stringMatching(/^http:\/\/127\.0\.0\.1:\d+$/) },
+      gateway: { state: "ready", health: { status: "ok" } }
+    })
+  })
+
+  test("is unknown when something else answers", async () => {
+    const { root } = await ownedRootAt("127.0.0.1", () => Response.json({ instanceId: "someone-else" }))
+    expect(await ok(verifiedOwnerState(root))).toMatchObject({
+      state: "unknown",
+      detail: "gateway process is present but did not prove its instance identity"
+    })
+  })
+
+  test("can't send its token elsewhere by a redirect", async () => {
+    const elsewhere: Array<string> = []
+    const other = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch: (req) => {
+        elsewhere.push(describeRequest(req))
+        return answerAsTheGateway(req)
+      }
+    })
+    undo.add(() => other.stop(true))
     const { root, owner } = await ownedRootAt("127.0.0.1", (req) =>
       Response.redirect(`http://127.0.0.1:${other.port}${new URL(req.url).pathname}`, 307)
     )
@@ -341,107 +335,26 @@ test("the owner probes follow no redirect", async () => {
     expect(await ok(readHealth(owner))).toBeUndefined()
     expect(await ok(answersReady(`http://127.0.0.1:${owner.port}/health`))).toBe(false)
     expect(elsewhere).toEqual([])
-  } finally {
-    void other.stop(true)
-  }
-})
-
-test("a proven owner is active, an unproven one unknown", async () => {
-  const { root } = await ownedRootAt("127.0.0.1", answerAsTheGateway)
-  expect(await ok(verifiedOwnerState(root))).toMatchObject({ state: "active", detail: "" })
-  const { root: other } = await ownedRootAt("127.0.0.1", () => Response.json({ instanceId: "someone-else" }))
-  expect(await ok(verifiedOwnerState(other))).toMatchObject({
-    state: "unknown",
-    detail: "gateway process is present but did not prove its instance identity"
   })
-})
 
-// Bun's own fetch would proxy loopback too.
-const host = nonLoopbackIPv4()
-test.skipIf(host === "")("the owner probes do not go through a proxy", async () => {
-  const { root } = await ownedRootAt(host, (req) =>
-    new URL(req.url).pathname === "/through-the-client" ? Response.json({}) : answerAsTheGateway(req)
-  )
-  const proxy = recordingProxy()
-  const child = Bun.spawn(["bun", join(import.meta.dir, "probe.ts"), root.dir], {
-    env: { ...process.env, ...env, HTTP_PROXY: proxy.url, http_proxy: proxy.url, NO_PROXY: "", no_proxy: "" },
-    stdout: "pipe",
-    stderr: "pipe"
+  const host = nonLoopbackIPv4()
+  test.skipIf(host === "")("is asked directly, never through a proxy", async () => {
+    const { root } = await ownedRootAt(host, (req) =>
+      new URL(req.url).pathname === "/through-the-client" ? Response.json({}) : answerAsTheGateway(req)
+    )
+    const proxy = recordingProxy()
+    const probe = Bun.spawn(["bun", join(import.meta.dir, "probe.ts"), root.dir], {
+      env: { ...process.env, ...env, HTTP_PROXY: proxy.url, http_proxy: proxy.url, NO_PROXY: "", no_proxy: "" },
+      stdout: "pipe"
+    })
+    const result = /^RESULT (.*)$/m.exec(await new Response(probe.stdout).text())?.[1]
+    expect(JSON.parse(result ?? "null")).toEqual({
+      state: "active",
+      detail: "",
+      health: true,
+      ready: true,
+      called: 200
+    })
+    expect(proxy.seen).toEqual([])
   })
-  const out = await new Response(child.stdout).text()
-  expect(await child.exited).toBe(0)
-  const line = out.split("\n").find((l) => l.startsWith("RESULT "))
-  expect(JSON.parse(line?.slice("RESULT ".length) ?? "null")).toEqual({
-    state: "active",
-    detail: "",
-    health: true,
-    ready: true,
-    called: 200
-  })
-  expect(proxy.seen).toEqual([])
-})
-
-test("manifests: missing, invalid and valid, ", async () => {
-  const dir = tempDir()
-  expect(readManifest(dir).state).toBe("missing")
-  fs.mkdirSync(join(dir, "service"))
-  const write = (v: unknown) => fs.writeFileSync(manifestPath(dir), JSON.stringify(v))
-  const valid = {
-    version: 1,
-    root: dir,
-    rootHash: "h",
-    manager: "launchd",
-    serviceId: "s",
-    definitionPath: "/d",
-    definitionFingerprint: "f",
-    serviceToken: "t",
-    invocation: { program: "/p", arguments: ["--root", dir, "serve"], serviceToken: "t" }
-  }
-  write(valid)
-  expect(readManifest(dir).state).toBe("valid")
-  expect(installedInvocation(dir)).toEqual({ program: "/p", arguments: ["--root", dir, "serve"] })
-  write({ ...valid, extra: 1 })
-  expect(readManifest(dir).state).toBe("invalid") // DisallowUnknownFields
-  write({ ...valid, version: 2 })
-  expect(readManifest(dir).state).toBe("invalid")
-  write({ ...valid, serviceToken: "" })
-  expect(readManifest(dir).state).toBe("invalid")
-  write({ ...valid, ServiceToken: "t", serviceToken: undefined })
-  expect(readManifest(dir).state).toBe("valid") // keys match case-insensitively
-  expect(installedInvocation(join(dir, "nowhere"))).toBeUndefined()
-})
-
-test("a definition is written with its manifest, which records it", async () => {
-  resetEnv({ OTEL_TRACES_SAMPLER: "always_on" })
-  const r = await newRoot()
-  const d = await ok(newDefinition(r.dir, { program: "/p", arguments: ["--root", r.dir, "serve"] }, "tok"))
-  expect(d.contents).toContain("OTEL_TRACES_SAMPLER")
-  expect(await failure(writeDefinition(d, r.dir))).toBeUndefined()
-  expect(fs.readFileSync(d.metadata.definitionPath, "utf8")).toBe(d.contents)
-  const m = readManifest(r.dir)
-  expect(m.state).toBe("valid")
-  expect(m.manifest).toEqual(d.manifest)
-  expect(Object.keys(JSON.parse(fs.readFileSync(manifestPath(r.dir), "utf8")) as object)).toEqual([
-    "version",
-    "root",
-    "rootHash",
-    "manager",
-    "serviceId",
-    "definitionPath",
-    "definitionFingerprint",
-    "serviceToken",
-    "invocation"
-  ])
-  resetEnv()
-})
-
-test("inspect: a foreground gateway, proven and ready", async () => {
-  resetEnv()
-  const { root } = await ownedRootAt("127.0.0.1", answerAsTheGateway)
-  const i = await ok(stoppedManager().g.inspect(root, false))
-  expect(i.service.state).toBe("foreground")
-  expect(i.service.pid).toBe(process.pid)
-  expect(i.gateway.state).toBe("ready")
-  expect(i.gateway.health).toEqual({ status: "ok" })
-  expect(i.service.baseUrl).toStartWith("http://127.0.0.1:")
 })

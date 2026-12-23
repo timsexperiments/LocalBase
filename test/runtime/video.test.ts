@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// The media launch arguments.
+// The launch arguments of sd-server, and what the programs behind media runtimes are asked.
 import { expect, test } from "bun:test"
 import { spawnSync } from "node:child_process"
 import * as fs from "node:fs"
@@ -11,129 +11,70 @@ import { LaunchError } from "../../src/runtime/errors.ts"
 import { helpText } from "../../src/runtime/hostPlacement.ts"
 import { requireSdGPUContract } from "../../src/runtime/image.ts"
 import { type SdVideoPlan, sdVideoArgs, videoEligible } from "../../src/runtime/video.ts"
-import { catalog, tempDir, withEnv } from "./llmtest.ts"
+import { setEnv } from "../effects.ts"
+import { catalog, tempDir } from "./llmtest.ts"
 
-const DIR = "/tmp/localbase-video-launch-contract/"
+/** Speech to video with every option, on a GPU with its own memory. */
+const everyOption: SdVideoPlan = {
+  ...{ mode: "s2v", decoderKind: "vae", diffusion: "/m/diffusion.gguf", textEncoder: "/m/t5xxl.gguf" },
+  ...{ decoder: "/m/vae.safetensors", audioEncoder: "/m/wav2vec2.safetensors" },
+  ...{ cpuOffload: true, flashAttention: true, vaeConvDirect: false, discrete: true, acceleratorBytes: 8 * GIB },
+  ...{ host: "127.0.0.1", port: 8091 }
+}
+const textOnly = { mode: "t2v", decoderKind: "tae", audioEncoder: "", vaeConvDirect: true, discrete: false } as const
 
-/** S2V, every option, a discrete 12 GiB GPU, 8 GiB demand. */
-const contractPlan = (): SdVideoPlan => ({
-  mode: "s2v",
-  decoderKind: "vae",
-  diffusion: `${DIR}diffusion.gguf`,
-  textEncoder: `${DIR}t5xxl.gguf`,
-  decoder: `${DIR}vae.safetensors`,
-  audioEncoder: `${DIR}wav2vec2.safetensors`,
-  cpuOffload: true,
-  flashAttention: true,
-  vaeConvDirect: false,
-  host: "127.0.0.1",
-  port: 8091,
-  discrete: true,
-  acceleratorBytes: 8 * GIB
+const MODELS = "--diffusion-model /m/diffusion.gguf --t5xxl /m/t5xxl.gguf"
+const LISTEN = "--listen-ip 127.0.0.1 --listen-port 8091"
+
+test.each<[string, Partial<SdVideoPlan>, string]>([
+  [
+    "every option",
+    {},
+    `${MODELS} --vae /m/vae.safetensors --audio-encoder /m/wav2vec2.safetensors --offload-to-cpu --diffusion-fa ${LISTEN} --max-vram 8`
+  ],
+  [
+    "text only on unified memory",
+    textOnly,
+    `${MODELS} --tae /m/vae.safetensors --offload-to-cpu --diffusion-fa --vae-conv-direct ${LISTEN}`
+  ],
+  [
+    "half a GiB",
+    { ...textOnly, cpuOffload: false, discrete: true, acceleratorBytes: 6.5 * GIB },
+    `${MODELS} --tae /m/vae.safetensors --diffusion-fa --vae-conv-direct ${LISTEN} --max-vram 6.5`
+  ]
+])("sd-server's video arguments with %s", (_, over, args) => {
+  expect(sdVideoArgs({ ...everyOption, ...over }).join(" ")).toBe(args)
 })
 
-test("sd-server video arguments", () => {
-  expect(sdVideoArgs(contractPlan())).toEqual([
-    "--diffusion-model",
-    `${DIR}diffusion.gguf`,
-    "--t5xxl",
-    `${DIR}t5xxl.gguf`,
-    "--vae",
-    `${DIR}vae.safetensors`,
-    "--audio-encoder",
-    `${DIR}wav2vec2.safetensors`,
-    "--offload-to-cpu",
-    "--diffusion-fa",
-    "--listen-ip",
-    "127.0.0.1",
-    "--listen-port",
-    "8091",
-    "--max-vram",
-    "8"
-  ])
-  // T2V on unified memory with a TAE decoder: no audio encoder, no --max-vram.
-  expect(
-    sdVideoArgs({
-      ...contractPlan(),
-      mode: "t2v",
-      decoderKind: "tae",
-      audioEncoder: "",
-      vaeConvDirect: true,
-      discrete: false
-    })
-  ).toEqual([
-    "--diffusion-model",
-    `${DIR}diffusion.gguf`,
-    "--t5xxl",
-    `${DIR}t5xxl.gguf`,
-    "--tae",
-    `${DIR}vae.safetensors`,
-    "--offload-to-cpu",
-    "--diffusion-fa",
-    "--vae-conv-direct",
-    "--listen-ip",
-    "127.0.0.1",
-    "--listen-port",
-    "8091"
-  ])
-  expect(sdVideoArgs({ ...contractPlan(), acceleratorBytes: 6 * GIB + GIB / 2 }).at(-1)).toBe("6.5")
-})
-
-// A pinned sd-server must accept the contract plan's arguments and refuse one it doesn't know.
 test.skipIf(process.env["LOCALBASE_SD_SERVER_BINARY"] === undefined)("sd-server accepts the video arguments", () => {
-  const bin = process.env["LOCALBASE_SD_SERVER_BINARY"]!
-  const args = sdVideoArgs(contractPlan())
-  expect(spawnSync(bin, [...args, "--help"]).status).toBe(0)
-  expect(spawnSync(bin, [...args, "--localbase-video-launch-contract-invalid", "--help"]).status).not.toBe(0)
+  const status = (...more: Array<string>) =>
+    spawnSync(process.env["LOCALBASE_SD_SERVER_BINARY"]!, [...sdVideoArgs(everyOption), ...more, "--help"]).status
+  expect(status()).toBe(0)
+  expect(status("--not-an-argument-of-sd-server")).not.toBe(0)
 })
 
-test("video eligible refuses with what the targets say", async () => {
-  const cat = await catalog()
-  const topo = { unified: true, systemCapacity: 64 * GIB, gpuWorkingSetBytes: 48 * GIB }
+test("a video model that cannot run here is refused with what it needs", async () => {
+  const topology = { unified: true, systemCapacity: 64 * GIB, gpuWorkingSetBytes: 48 * GIB }
   const onAMac = process.platform === "darwin" && process.arch === "arm64"
-  let seen = 0
-  for (const spec of cat.all()) {
-    if (spec.videoRuntime === undefined) continue
-    seen++
-    const err = videoEligible(spec, true, topo)
-    if (err === undefined) {
-      expect([spec.modelId, onAMac && videoRunsAnywhere(spec)]).toEqual([spec.modelId, true])
-      continue
-    }
-    expect([spec.modelId, onAMac && videoRunsAnywhere(spec)]).toEqual([spec.modelId, false])
-    expect(err).toBeInstanceOf(LaunchError)
-    const launch = err as LaunchError
-    expect(launch.code).toBe("model_hardware_ineligible")
-    expect(launch.message).toBe(`${spec.modelId}: ${videoRefusal(spec)}`)
-    expect(launch.message).not.toContain("NVIDIA")
-    expect(launch.message).not.toContain("Linux")
+  const videos = (await catalog()).all().filter((spec) => spec.videoRuntime !== undefined)
+  expect(videos.length).toBeGreaterThan(0)
+  for (const spec of videos) {
+    const message = `${spec.modelId}: ${videoRefusal(spec)}`
+    const refusal = new LaunchError({ code: "model_hardware_ineligible", message })
+    expect(videoEligible(spec, true, topology)).toEqual(onAMac && videoRunsAnywhere(spec) ? undefined : refusal)
   }
-  expect(seen).toBeGreaterThan(0)
 })
 
-/** A program that writes the environment it was given to a file. */
-const envDumper = () => {
+test.each([
+  ["for its GPU support", requireSdGPUContract],
+  ["for its help", helpText]
+])("a program asked %s does not get the gateway's credentials", (_, ask) => {
   const dir = tempDir()
-  const bin = join(dir, "dump")
-  const out = join(dir, "env.txt")
-  fs.writeFileSync(bin, '#!/bin/sh\n/usr/bin/env > "$ENV_DUMP"\n', { mode: 0o700 })
-  return { bin, out, env: { ENV_DUMP: out, HF_TOKEN: "planted-token", LOCALBASE_API_KEY: "planted-key" } }
-}
-
-const checkEnvDump = (out: string) => {
-  const b = fs.readFileSync(out, "utf8")
-  expect(b).not.toContain("planted-")
-  expect(b).toContain("ENV_DUMP=")
-}
-
-test("asking a backend program keeps credentials back: the image contract", async () => {
-  const { bin, out, env } = envDumper()
-  await withEnv(env, async () => void requireSdGPUContract(bin))
-  checkEnvDump(out)
-})
-
-test("asking a backend program keeps credentials back: a flag in the help", async () => {
-  const { bin, out, env } = envDumper()
-  await withEnv(env, async () => void helpText(bin))
-  checkEnvDump(out)
+  const [program, dump] = [join(dir, "program"), join(dir, "env.txt")]
+  fs.writeFileSync(program, '#!/bin/sh\n/usr/bin/env > "$ENV_DUMP"\n', { mode: 0o700 })
+  setEnv({ ENV_DUMP: dump, HF_TOKEN: "planted-token", LOCALBASE_API_KEY: "planted-key" })
+  ask(program)
+  const environment = fs.readFileSync(dump, "utf8")
+  expect(environment).not.toContain("planted-")
+  expect(environment).toContain("ENV_DUMP=")
 })

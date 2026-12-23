@@ -1,7 +1,9 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
+/** The environment variables: which values each refuses, and which settings they replace for a run. */
 import { expect, test } from "bun:test"
 import { ConfigProvider, Effect, Redacted, Result } from "effect"
+import { applyEnv } from "../../src/conf/env.ts"
 import {
   checkEnvironment,
   environment,
@@ -10,6 +12,7 @@ import {
   readVariables,
   variables
 } from "../../src/conf/environment.ts"
+import { emptyConfig } from "../../src/store/config.ts"
 import { runApp, sandbox } from "../cmd/harness.ts"
 
 const box = sandbox()
@@ -44,9 +47,7 @@ test.each([
   ["OTEL_EXPORTER_OTLP_HEADERS", "authorization=%PLANTED", "OTLP header 1 is not valid percent-encoding."],
   ["OTEL_EXPORTER_OTLP_TRACES_HEADERS", "PLANTED name=1", "OTLP header 1 has an invalid name."]
 ])("%s=%s is refused by name, without its value", (name, value, want) => {
-  const message = problem(given({ [name]: value }, readVariables(environment)))
-  expect(message).toBe(`${name}: ${want}`)
-  expect(message).not.toContain("PLANTED")
+  expect(problem(given({ [name]: value }, readVariables(environment)))).toBe(`${name}: ${want}`)
 })
 
 test("space around an address is ignored", () => {
@@ -83,4 +84,21 @@ test("an invalid variable stops a command as bad input, but not its help", async
 test("a service definition carries only the OTEL_* variables that are set", () => {
   const env = { OTEL_TRACES_SAMPLER: "always_on", OTEL_SERVICE_NAME: "other", LOCALBASE_PORT: "25201" }
   expect(given(env, otelForService)).toEqual(Result.succeed({ OTEL_TRACES_SAMPLER: "always_on" }))
+})
+
+test.each([
+  [{ LOCALBASE_HOST: "g.example" }, { gatewayHost: "g.example" }],
+  [{ LOCALBASE_PORT: "8080" }, { gatewayPort: 8080 }],
+  [{ LOCALBASE_LLM_HOST: "l.example" }, { llmHost: "l.example" }],
+  [{ LOCALBASE_LLM_PORT: "8081" }, { llmPort: 8081 }],
+  [{ LOCALBASE_STT_HOST: "s.example" }, { sttHost: "s.example" }],
+  [{ LOCALBASE_STT_PORT: "8082" }, { sttPort: 8082 }],
+  [{ LOCALBASE_CTX_SIZE: "4096" }, { ctxSize: 4096 }],
+  [{ LOCALBASE_HOST: "", LOCALBASE_CTX_SIZE: "" }, {}],
+  [{ LOCALBASE_HOST: "g.example", LOCALBASE_CTX_SIZE: "100" }, {}]
+])("%p replaces only %p", (env, want) => {
+  const saved = { gatewayHost: "g", gatewayPort: 1, llmHost: "l", llmPort: 2, sttHost: "s", sttPort: 3, ctxSize: 4 }
+  const cfg = { ...emptyConfig(), ...saved }
+  given(env as Record<string, string>, applyEnv(cfg))
+  expect(cfg).toEqual({ ...emptyConfig(), ...saved, ...want })
 })

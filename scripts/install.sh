@@ -37,6 +37,11 @@ case "$(uname -m)" in
   *) die "unsupported architecture: $(uname -m)" ;;
 esac
 
+if [ "$os" = macos ]; then unpackers=unzip; else unpackers='tar gzip'; fi
+for tool in curl awk $unpackers; do
+  command -v "$tool" > /dev/null 2>&1 || die "$tool is missing. Install it with your package manager, then run this again."
+done
+
 version=${LOCALBASE_VERSION:-latest}
 if [ -n "${LOCALBASE_RELEASE_URL:-}" ]; then
   release_url=$LOCALBASE_RELEASE_URL
@@ -53,9 +58,9 @@ install_dir=${LOCALBASE_INSTALL_DIR:-"$HOME/.local/bin"}
 # Outside the data directory: LocalBase refuses to initialize a nonempty one.
 license_dir=${LOCALBASE_LICENSE_DIR:-"$HOME/.local/share/doc/local-base"}
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/local-base-install.XXXXXX")
-trap 'rm -rf "$tmp"' 0 HUP INT TERM
+trap 'rm -rf "$tmp" "$install_dir/.local-base.new" "$install_dir/.local-base.previous.new"' 0 HUP INT TERM
 
-curl -fsSL "$release_url/$archive" -o "$tmp/$archive" || die "could not download $release_url/$archive"
+curl -fsSL "$release_url/$archive" -o "$tmp/$archive" || die "could not download $release_url/$archive. Check your connection and the space in ${TMPDIR:-/tmp}, then run this again."
 curl -fsSL "$release_url/checksums.txt" -o "$tmp/checksums.txt" || die "could not download checksums.txt"
 awk -v name="$archive" '$2 == name { print $1 "  " $2 }' "$tmp/checksums.txt" > "$tmp/archive.sha256"
 [ -s "$tmp/archive.sha256" ] || die "checksum entry missing for $archive"
@@ -64,7 +69,7 @@ if command -v shasum > /dev/null 2>&1; then
 elif command -v sha256sum > /dev/null 2>&1; then
   (cd "$tmp" && sha256sum -c archive.sha256 > /dev/null) || die "checksum mismatch for $archive"
 else
-  die "install shasum or sha256sum to verify downloads"
+  die "sha256sum is missing. Install it with your package manager, then run this again."
 fi
 
 mkdir "$tmp/unpacked"
@@ -76,10 +81,10 @@ fi
 chmod 755 "$tmp/unpacked/$name"
 new_version=$("$tmp/unpacked/$name" --version) || die "the downloaded binary does not run on this machine"
 
-mkdir -p "$install_dir" "$license_dir"
+mkdir -p "$install_dir" "$license_dir" || die "could not make $install_dir and $license_dir. Choose others with LOCALBASE_INSTALL_DIR and LOCALBASE_LICENSE_DIR."
 # Replace by rename within one directory. Copying over a binary in place can
 # make macOS kill it, because the kernel caches code signatures per inode.
-cp "$tmp/unpacked/$name" "$install_dir/.local-base.new"
+cp "$tmp/unpacked/$name" "$install_dir/.local-base.new" || die "could not write to $install_dir. Check its permissions and free space, or choose another with LOCALBASE_INSTALL_DIR."
 if [ -e "$install_dir/local-base" ]; then
   cp -p "$install_dir/local-base" "$install_dir/.local-base.previous.new"
   mv -f "$install_dir/.local-base.previous.new" "$install_dir/local-base.previous"

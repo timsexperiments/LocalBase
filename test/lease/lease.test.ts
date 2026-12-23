@@ -1,308 +1,189 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { afterAll, describe, expect, test } from "bun:test"
-import { ConfigProvider, Effect, Fiber } from "effect"
+/** The lease one operation on a root holds: nobody else gets it, and it never outlives its process. */
+import { beforeEach, describe, expect, test } from "bun:test"
+import { Effect, Fiber } from "effect"
 import * as fs from "node:fs"
-import { tmpdir } from "node:os"
-import { dirname, join } from "node:path"
+import { join } from "node:path"
 import * as L from "../../src/lease/lease.ts"
-import { fullSync } from "../../src/safefile/safefile.ts"
+import { cleanUpAfterAll, plant, resetEnv, run, tempRoot } from "../root/helpers.ts"
 
-const dirs: Array<string> = []
-const tempDir = () => {
-  const d = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), "lb-lease-")))
-  dirs.push(d)
-  return d
-}
-afterAll(() => {
-  for (const d of dirs) fs.rmSync(d, { recursive: true, force: true })
-})
+cleanUpAfterAll()
+beforeEach(() => resetEnv())
 
-/** Runs an effect with XDG_RUNTIME_DIR set; nothing reaches the real runtime directory. */
-const inRuntime =
-  (runtime: string) =>
-  <A, E>(e: Effect.Effect<A, E>): Promise<A> =>
-    Effect.runPromise(
-      e.pipe(Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: { XDG_RUNTIME_DIR: runtime } }))))
-    )
+const messageOf = async (e: Effect.Effect<unknown, { readonly message: string }>) =>
+  run(Effect.match(e, { onFailure: (err) => err.message, onSuccess: () => "succeeded" }))
 
-const failure = <A, E>(e: Effect.Effect<A, E>): Effect.Effect<E | undefined> =>
-  Effect.match(e, { onFailure: (err) => err, onSuccess: () => undefined })
-
-const deadPID = () => {
-  const p = Bun.spawnSync(["true"])
-  return p.pid
+/** A root nobody has an operation on yet, and the files of its lease. */
+const freshRoot = async () => {
+  const root = tempRoot()
+  const paths = await run(L.operationPaths(root))
+  return {
+    root,
+    paths,
+    acquire: (operation: string) => run(L.acquireOperation(root, operation)),
+    isHeld: () => L.isDir(paths.lock),
+    record: () => JSON.parse(fs.readFileSync(paths.owner, "utf8")) as Record<string, unknown>
+  }
 }
 
-describe("busy", () => {
-  // When something else holds the root, the error says so, for a caller that can wait.
-  test("a lease says when it is busy", async () => {
-    const dir = tempDir()
-    const run = inRuntime(dir)
-    const rootDir = join(dir, "root")
-    const held = await run(L.acquireOperation(rootDir, "first"))
-    try {
-      const err = await run(failure(L.acquireOperationWith(rootDir, "second", { wait: 100 })))
-      expect(err).toBeInstanceOf(L.OperationBusyError)
-      expect(err?.message).toBe(
-        `Timed out waiting to second LocalBase root ${rootDir}; another LocalBase operation is still active or its owner cannot be verified.`
-      )
-    } finally {
-      await run(held.release)
-    }
+const free = { pid: 0, operation: "", held: false }
+
+describe("an operation", () => {
+  test("holds its root by name until it's released", async () => {
+    const { root, acquire, isHeld } = await freshRoot()
+    expect(await run(L.held(root))).toEqual(free)
+    const l = await acquire("restore")
+    expect(await run(L.held(root))).toEqual({ pid: process.pid, operation: "restore", held: true })
+    expect([await run(L.running(root, "restore")), await run(L.running(root, "configure"))]).toEqual([true, false])
+    await run(l.release)
+    expect([await run(L.held(root)), isHeld()]).toEqual([free, false])
+    expect(await run(L.withOperation(root, "configure", Effect.sync(isHeld)))).toBe(true)
+    expect(isHeld()).toBe(false)
   })
 
-  test("the operation wait is ten seconds", () => {
-    expect(L.waitLimit({})).toBe(10_000)
-    expect(L.waitLimit({ wait: 1000 })).toBe(1000)
-  })
-
-  // A busy root is refused at the wait a test sets, not at the 10 s a lease waits for itself.
-  test("a busy lease is refused at its wait", async () => {
-    const dir = tempDir()
-    const run = inRuntime(dir)
-    const rootDir = join(dir, "root")
-    const wait = 100
-    const held = await run(L.acquireOperation(rootDir, "first"))
-    try {
-      const start = performance.now()
-      const err = await run(failure(L.acquireOperationWith(rootDir, "second", { wait })))
-      const took = performance.now() - start
-      expect(err).toBeInstanceOf(L.OperationBusyError)
-      expect(took).toBeGreaterThanOrEqual(wait - 1)
-      expect(took).toBeLessThanOrEqual(Math.min(10 * wait, 10_000 / 4))
-    } finally {
-      await run(held.release)
-    }
-  })
-})
-
-describe("operation lease", () => {
-  // A stat failing with anything but ENOENT is not a lease mid-creation: the metadata is invalid.
-  test("a lease path that is a plain file is invalid metadata, not busy", async () => {
-    const dir = tempDir()
-    const run = inRuntime(dir)
-    const rootDir = join(dir, "root")
-    const p = await run(L.operationPaths(rootDir))
-    fs.mkdirSync(p.dir, { recursive: true, mode: 0o700 })
-    fs.writeFileSync(p.lock, "", { mode: 0o600 })
-    const start = performance.now()
-    const err = await run(failure(L.acquireOperationWith(rootDir, "second", { wait: 5000 })))
-    expect(err).toBeInstanceOf(L.LeaseError)
-    expect(err?.message).toBe(`Cannot coordinate LocalBase operations for ${rootDir}: operation metadata is invalid.`)
-    expect(performance.now() - start).toBeLessThan(2500)
-  })
-
-  // kill(2) takes a 32-bit pid_t: a larger recorded pid is cut to it, so 2^31 asks about a process group that
-  // is not there, and 2^32 + pid asks about pid.
-  test("presence cuts a pid to pid_t", () => {
-    expect(L.presence(2 ** 31)).toBe(0)
-    expect(L.presence(2 ** 32 + process.pid)).toBe(1)
-    expect(L.presence(deadPID())).toBe(0)
-  })
-
-  test("waits, reclaims, hands off, is claimed", async () => {
-    const runtime = tempDir()
-    const run = inRuntime(runtime)
-    const rootDir = join(tempDir(), "root")
-    let l = await run(L.acquireOperation(rootDir, "configure"))
-    const p = await run(L.operationPaths(rootDir))
-    const o = L.readOperationOwner(p.owner)
-    expect(o !== undefined && L.validOwner(o)).toBe(true)
-    expect(o?.operation).toBe("configure")
-    expect(o?.rootHash).toBe(L.hash(rootDir))
-
-    // A second operation waits for the first.
-    let got = 0
+  test("waits for the one before it", async () => {
+    const { root, acquire } = await freshRoot()
+    const first = await acquire("first")
+    const order: Array<string> = []
     const second = await run(
       Effect.forkDetach(
-        Effect.gen(function* () {
-          const l2 = yield* L.acquireOperation(rootDir, "second")
-          got = performance.now()
-          yield* l2.release
-        })
+        L.withOperation(
+          root,
+          "second",
+          Effect.sync(() => order.push("second starts"))
+        )
       )
     )
-    await Bun.sleep(200)
-    const released = performance.now()
-    await run(l.release)
+    await Bun.sleep(150)
+    order.push("first ends")
+    await run(first.release)
     await run(Fiber.join(second))
-    expect(got).toBeGreaterThanOrEqual(released)
-    expect(L.isDir(p.lock)).toBe(false)
+    expect(order).toEqual(["first ends", "second starts"])
+  })
 
-    // A lease whose process is gone is reclaimed.
-    fs.mkdirSync(p.lock, 0o700)
-    await run(
-      L.writeJSONAtomic(p.owner, {
-        version: 1,
-        operationId: crypto.randomUUID(),
-        operation: "dead",
-        root: rootDir,
-        rootHash: L.hash(rootDir),
-        pid: deadPID(),
-        startedAt: new Date().toISOString()
-      })
+  test("is refused as busy once it has waited, ten seconds unless told otherwise", async () => {
+    expect(L.waitLimit({})).toBe(10_000)
+    const { root, acquire } = await freshRoot()
+    await acquire("first")
+    const began = performance.now()
+    const err = await run(Effect.flip(L.acquireOperationWith(root, "second", { wait: 100 })))
+    const waited = performance.now() - began
+    expect(err).toBeInstanceOf(L.OperationBusyError)
+    expect(err.message).toStartWith(`Timed out waiting to second LocalBase root ${root}; another LocalBase operation`)
+    expect([waited >= 99, waited < 2500]).toEqual([true, true])
+  })
+
+  test("is refused at once when the lease is no lease", async () => {
+    const { root, paths } = await freshRoot()
+    plant(paths.lock, 0o600, "")
+    const began = performance.now()
+    expect(await messageOf(L.acquireOperationWith(root, "second", { wait: 5000 }))).toBe(
+      `Cannot coordinate LocalBase operations for ${root}: operation metadata is invalid.`
     )
-    l = await run(L.acquireOperation(rootDir, "after-crash"))
-
-    // Service start hands the lease to the gateway holding the token.
-    const token = "11111111-2222-4333-8444-555555555555"
-    await run(l.handoff(token))
-    await run(l.release) // no-op once handed off
-    expect(L.isDir(p.lock)).toBe(true)
-    let served = await run(L.serveInitialization(rootDir, token))
-    expect(served.claimed).toBe(true)
-    const claimed = L.readOperationOwner(p.owner)
-    expect(claimed?.operation).toBe("serve-initialize")
-    expect(claimed?.handoffToken).toBe("")
-    expect(claimed?.pid).toBe(process.pid)
-    await run(served.release)
-    expect(L.isDir(p.lock)).toBe(false)
-
-    // Without a handoff to claim, a service gateway takes a fresh lease.
-    served = await run(L.serveInitialization(rootDir, token))
-    expect(served.claimed).toBe(false)
-    await run(served.release)
+    expect(performance.now() - began).toBeLessThan(2500)
   })
 
-  test("a claimed lease cannot be handed off", async () => {
-    const runtime = tempDir()
-    const run = inRuntime(runtime)
-    const rootDir = join(tempDir(), "root")
-    const l = await run(L.acquireOperation(rootDir, "service-start"))
-    await run(l.handoff("token"))
-    const served = await run(L.serveInitialization(rootDir, "token"))
-    const err = await run(failure(served.handoff("again")))
-    expect(err?.message).toBe("Cannot hand off claimed LocalBase operation ownership.")
-    await run(served.release)
+  test("takes the lease of a process that died", async () => {
+    const { acquire, paths, record } = await freshRoot()
+    await acquire("dead")
+    const dead = Bun.spawnSync(["true"]).pid
+    expect(L.presence(dead)).toBe(0)
+    fs.writeFileSync(paths.owner, JSON.stringify({ ...record(), pid: dead }))
+    await acquire("after a crash")
+    expect(record()).toMatchObject({ operation: "after a crash", pid: process.pid })
   })
 
-  test("withOperation releases after the work", async () => {
-    const runtime = tempDir()
-    const run = inRuntime(runtime)
-    const rootDir = join(tempDir(), "root")
-    const p = await run(L.operationPaths(rootDir))
-    const inside = await run(
-      L.withOperation(
-        rootDir,
-        "configure",
-        Effect.sync(() => L.isDir(p.lock))
-      )
-    )
-    expect(inside).toBe(true)
-    expect(L.isDir(p.lock)).toBe(false)
+  test("asks about a pid as the system would cut it", () => {
+    expect([L.presence(2 ** 31), L.presence(2 ** 32 + process.pid)]).toEqual([0, 1])
   })
 
-  test("held and running", async () => {
-    const runtime = tempDir()
-    const run = inRuntime(runtime)
-    const rootDir = join(tempDir(), "root")
-    expect(await run(L.held(rootDir))).toEqual({ pid: 0, operation: "", held: false })
-    const l = await run(L.acquireOperation(rootDir, "restore"))
-    expect(await run(L.held(rootDir))).toEqual({ pid: process.pid, operation: "restore", held: true })
-    expect(await run(L.running(rootDir, "restore"))).toBe(true)
-    expect(await run(L.running(rootDir, "configure"))).toBe(false)
-    await run(l.release)
+  test("writes its record to the disk before it gets its name, or fails and leaves nothing", async () => {
+    const { root, paths, isHeld } = await freshRoot()
+    const seen: Array<boolean> = []
+    const sync = () => void seen.push(fs.existsSync(paths.owner))
+    await run(Effect.flatMap(L.acquireOperationWith(root, "synced", { sync }), (l) => l.release))
+    expect(seen).toEqual([false])
+    const broken = () => {
+      throw new Error("PLANTED")
+    }
+    expect(await messageOf(L.acquireOperationWith(root, "broken", { sync: broken }))).toContain("PLANTED")
+    expect(isHeld()).toBe(false)
   })
 })
 
-describe("release", () => {
-  const holdMutation = async (run: ReturnType<typeof inRuntime>, p: L.OpPaths) => {
-    fs.mkdirSync(p.mutation, 0o700)
-    await run(L.writeJSONAtomic(join(p.mutation, "owner.json"), { version: 1, token: "held", pid: process.pid }))
+describe("a lease handed to the gateway a service starts", () => {
+  const TOKEN = "11111111-2222-4333-8444-555555555555"
+
+  test("outlives the command that started it, and is claimed by the gateway with its token", async () => {
+    const { root, acquire, isHeld, record } = await freshRoot()
+    const l = await acquire("service-start")
+    await run(l.handoff(TOKEN))
+    await run(l.release)
+    expect(isHeld()).toBe(true)
+    const served = await run(L.serveInitialization(root, TOKEN))
+    expect(served.claimed).toBe(true)
+    expect(record()).toMatchObject({ operation: "serve-initialize", pid: process.pid })
+    expect(record()["handoffToken"]).toBeUndefined()
+    expect(await messageOf(served.handoff("again"))).toBe("Cannot hand off claimed LocalBase operation ownership.")
+    await run(served.release)
+    expect(isHeld()).toBe(false)
+  })
+
+  test("isn't another gateway's to claim", async () => {
+    const { root, acquire, record } = await freshRoot()
+    await run((await acquire("service-start")).handoff(TOKEN))
+    const claim = L.serveInitialization(root, "another-token")
+    await run(Effect.ignore(Effect.timeout(claim, 200)))
+    expect(record()).toMatchObject({ operation: "service-start-handoff", handoffToken: TOKEN })
+  })
+
+  test("isn't waited for when there is none", async () => {
+    const { root } = await freshRoot()
+    expect((await run(L.serveInitialization(root, TOKEN))).claimed).toBe(false)
+  })
+})
+
+describe("a release", () => {
+  /** Holds the lock that edits of a lease take, as a live process would. */
+  const holdEdits = (paths: L.OpPaths) => {
+    plant(join(paths.mutation, "owner.json"), 0o600, JSON.stringify({ version: 1, token: "held", pid: process.pid }))
   }
 
-  // A lease is released even when the mutation lock cannot be taken.
-  test("without the mutation lock", async () => {
-    const run = inRuntime(tempDir())
-    const rootDir = join(tempDir(), "root")
-    const l = await run(L.acquireOperation(rootDir, "install model"))
-    const p = await run(L.operationPaths(rootDir))
-    await holdMutation(run, p)
+  test("works while something else edits the lease", async () => {
+    const { acquire, paths, isHeld } = await freshRoot()
+    const l = await acquire("install model")
+    holdEdits(paths)
     l.paths.mutationWait = 50
     await run(l.release)
-    expect(L.isDir(p.lock)).toBe(false)
-    fs.rmSync(p.mutation, { recursive: true, force: true })
-    const began = performance.now()
-    const l2 = await run(L.acquireOperation(rootDir, "next"))
-    await run(l2.release)
-    expect(performance.now() - began).toBeLessThan(1000)
+    expect(isHeld()).toBe(false)
   })
 
-  // Releasing without the mutation lock only ever removes this lease.
-  test("without the mutation lock keeps another lease", async () => {
-    const run = inRuntime(tempDir())
-    const rootDir = join(tempDir(), "root")
-    const stale = await run(L.acquireOperation(rootDir, "first"))
-    await run(stale.release)
-    const current = await run(L.acquireOperation(rootDir, "second"))
-    const p = await run(L.operationPaths(rootDir))
-    await holdMutation(run, p)
-    try {
-      stale.paths.mutationWait = 50
-      await run(stale.release)
-      expect(L.isDir(p.lock)).toBe(true)
-    } finally {
-      fs.rmSync(p.mutation, { recursive: true, force: true })
-      await run(current.release)
+  test("leaves the lease someone took since", async () => {
+    const { acquire, paths, record } = await freshRoot()
+    const first = await acquire("first")
+    await run(first.release)
+    await acquire("second")
+    for (const edited of [false, true]) {
+      if (edited) holdEdits(paths)
+      first.paths.mutationWait = 50
+      await run(first.release)
+      expect(record()["operation"]).toBe("second")
     }
   })
 
-  // A removal that fails, as it can on a full copy-on-write volume, keeps trying.
-  test("retries a removal that fails", async () => {
-    const run = inRuntime(tempDir())
-    const rootDir = join(tempDir(), "root")
-    const l = await run(L.acquireOperation(rootDir, "install model"))
-    let fails = 3
-    l.remove = (path) => {
-      if (fails-- > 0) {
-        // As a partial removal does: the owner record goes first.
-        fs.rmSync(join(path, "owner.json"), { force: true })
-        throw Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" })
-      }
-      fs.rmSync(path, { recursive: true, force: true })
-    }
+  test("that a full disk stops half way tries again until it's done", async () => {
+    const { acquire, isHeld } = await freshRoot()
+    const l = await acquire("install model")
+    let failures = 3
     l.retry = 10
-    const p = await run(L.operationPaths(rootDir))
-    await run(l.release)
-    const deadline = performance.now() + 5000
-    while (L.isDir(p.lock)) {
-      if (performance.now() > deadline) throw new Error("the lease never cleared")
-      await Bun.sleep(5)
+    l.remove = (path) => {
+      if (failures-- === 0) return fs.rmSync(path, { recursive: true })
+      fs.rmSync(join(path, "owner.json"), { force: true })
+      throw Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" })
     }
-    const l2 = await run(L.acquireOperation(rootDir, "next"))
-    await run(l2.release)
+    await run(l.release)
+    for (const deadline = performance.now() + 5000; isHeld() && performance.now() < deadline;) await Bun.sleep(5)
+    expect(isHeld()).toBe(false)
   })
-})
-
-// An operation lease's record is synced before it gets its name, and a failed sync leaves the old one.
-test("a lease record is synced before its name", async () => {
-  const path = join(tempDir(), "owner.json")
-  fs.writeFileSync(path, `{"old":true}`, { mode: 0o600 })
-  const synced: Array<string> = []
-  const sync = (fd: number, name: string) => {
-    synced.push(name)
-    expect(fs.readFileSync(path, "utf8")).not.toContain(`"new"`)
-    fullSync(fd)
-  }
-  await Effect.runPromise(L.writeJSONAtomic(path, { new: true }, { sync }))
-  expect(synced.length).toBe(1)
-  expect(synced[0]).not.toBe(path)
-
-  const err = await Effect.runPromise(
-    failure(
-      L.writeJSONAtomic(
-        path,
-        { newer: true },
-        {
-          sync: () => {
-            throw new Error("planted sync failure")
-          }
-        }
-      )
-    )
-  )
-  expect(err?.message).toContain("planted sync failure")
-  expect(fs.readFileSync(path, "utf8")).toBe(`{"new":true}`)
-  expect(fs.readdirSync(dirname(path))).toEqual(["owner.json"])
 })

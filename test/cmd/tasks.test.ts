@@ -1,0 +1,157 @@
+// SPDX-FileCopyrightText: TimsExperiments
+// SPDX-License-Identifier: AGPL-3.0-or-later
+import { expect, test } from "bun:test"
+import { existsSync, readFileSync, truncateSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
+import { Effect } from "effect"
+import { openEnv, storeOf } from "../../src/cmd/env.ts"
+import { withOperation } from "../../src/lease/lease.ts"
+import { provisionModel } from "../../src/library/provision.ts"
+import { sleep } from "../effects.ts"
+import { hostOf, roomyHost, run, sandbox } from "./harness.ts"
+import { catalogFile, tinyChat } from "./models.ts"
+
+const box = sandbox()
+
+const CHAT = "qwen3.5-4b-q4_k_m"
+
+test("the defaults can be shown and validated without creating a root", async () => {
+  const cli = box.noRoot(roomyHost())
+  expect((await cli.fails("", "config show")).out).not.toContain("reset")
+  await cli.ok("config validate --file", box.write("defaults.toml", (await cli.run("config show --defaults")).stdout))
+  expect(existsSync(cli.dir)).toBe(false)
+})
+
+test.each([
+  ["chat", "qwen3.5-4b"],
+  ["coding", "qwen3.5-4b"],
+  ["embeddings", "qwen3-embedding"],
+  ["decisions", "clef"],
+  ["transcription", "whisper-base"],
+  ["speech", "qwen3-tts"],
+  ["image", "dreamshaper"],
+  ["image-edit", "juggernaut"]
+])("a fresh machine is recommended a small model for %s, and gets no root", async (task, model) => {
+  const cli = box.noRoot(roomyHost(true))
+  const plan = await cli.json(`models recommend --task ${task}`)
+  expect(plan).toMatchObject({ initialized: false, unchecked: expect.arrayContaining(["inference"]) })
+  expect(plan.recommendedModelId).toStartWith(model)
+  expect(existsSync(cli.dir)).toBe(false)
+})
+
+test.each([
+  ["--max-weights-mb 0", roomyHost(true), "over_weight_budget"],
+  [`--model ${CHAT} --vram 4`, roomyHost(true), "over_vram_limit"],
+  ["", hostOf(64, 10), "free_memory"],
+  ["", hostOf(64, 4, false, "critical"), "critical_memory_pressure"]
+])("a chat plan with %j on this computer recommends nothing, and says why", async (flags, host, reason) => {
+  const plan = await box.noRoot(host).json(`models recommend --task chat ${flags}`)
+  expect(plan).toMatchObject({ status: "no_match", recommendedModelId: null })
+  expect(plan.models[0].reasons).toContain(reason)
+})
+
+test("a plan says what it could not check", async () => {
+  const cli = box.noRoot(roomyHost(false))
+  const split = await cli.json("models recommend --task embeddings --max-weights-mb 1000")
+  expect(split).toMatchObject({ recommendedModelId: "qwen3-embedding-0.6b-q8_0" })
+  expect(split.unchecked).toContain("memory_admission")
+  const coding = "models recommend --task coding --api"
+  expect((await cli.json(`${coding} responses`)).unchecked).toContain("client_compatibility")
+  expect((await cli.json(`${coding} responses-stateful`)).status).toBe("unsupported_api")
+})
+
+test.each([
+  `--task embeddings --model ${CHAT}`,
+  "--task chat --kind llm",
+  "--task toString",
+  "--api responses",
+  "--task coding --max-weights-mb=-1"
+])("models recommend %s is bad input", (flags) => box.noRoot().refused("", `models recommend ${flags}`))
+
+test("provision needs a pinned, eligible model, and leaves the chat default to a specialist", async () => {
+  const cli = box.noRoot(roomyHost())
+  const provision = "models provision --task embeddings"
+  const { changes } = await cli.json(provision)
+  expect(changes.previousDefault).toBeTruthy()
+  expect(changes.nextDefault).toBe(changes.previousDefault)
+  await cli.refused("pin --model", `${provision} --apply`)
+  await cli.refused("No eligible candidate", `${provision} --model ${changes.select} --max-weights-mb 0 --apply`)
+  expect(existsSync(cli.dir)).toBe(false)
+})
+
+test("provision verifies the files it has, saves the default, and can be repeated offline", async () => {
+  const cli = await box.root(roomyHost())
+  const weights = await tinyChat(cli.dir, "tiny-chat")
+  await cli.refused("--task chat", "models provision --task coding --model tiny-chat")
+  await cli.refused("library import", "models recommend --task chat --model outside-catalog")
+  const provision = "models provision --task chat --model tiny-chat --max-weights-mb 0 --apply"
+  for (let i = 0; i < 2; i++) expect(await cli.json(provision)).toMatchObject({ verified: true })
+  expect(await cli.ok("config show")).toContain('activeLlmModel = "tiny-chat"')
+  writeFileSync(weights, "oops")
+  expect((await cli.run(provision)).out).toContain("weight budget")
+  expect(readFileSync(weights, "utf8")).toBe("oops")
+})
+
+test.each(["reset", "uninstall"])("%s says what it would delete, and needs --yes", async (action) => {
+  const cli = await box.root()
+  const removed = action === "uninstall" ? cli.dir : cli.db
+  expect(await cli.json(`${action} --dry-run`)).toMatchObject({
+    ...{ recursive: action === "uninstall", remove: expect.arrayContaining([removed]) }
+  })
+  await cli.refused("--dry-run or --yes", `${action} --dry-run --yes`)
+  await cli.refused("Re-run with --yes", action)
+  await cli.ok("config show")
+})
+
+test("usage is cleared only with --yes", async () => {
+  const cli = await box.root()
+  await cli.refused("Re-run with --yes", "usage clear")
+  await cli.ok("usage clear --yes")
+})
+
+test.each(["reset --yes", "uninstall --yes", "models remove-weights qwen3-embedding-4b-q4_k_m --yes"])(
+  "%s waits for the operation that has the root",
+  async (command) => {
+    const cli = await box.root()
+    let done = false
+    const { running, waited } = await run(
+      withOperation(
+        cli.dir,
+        "another operation",
+        Effect.promise(async () => {
+          const running = cli.ok(command).finally(() => (done = true))
+          await sleep(1000)
+          return { running, waited: !done }
+        })
+      )
+    )
+    await running
+    expect(waited).toBe(true)
+  }
+)
+
+test("a default that changed while a model was installed is not replaced", async () => {
+  const cli = await box.root(roomyHost())
+  await tinyChat(cli.dir, "tiny-chat")
+  const plan = { modelId: "tiny-chat", kind: "llm", replacesDefault: "a-former-default", startsService: false } as const
+  const selecting = Effect.gen(function* () {
+    const e = yield* openEnv(cli.dir)
+    const { selected } = yield* provisionModel({ ...e, store: storeOf(e) }, { ...plan, weightBudget: 0 }, () => {})
+    return yield* selected
+  })
+  expect((await run(Effect.flip(Effect.scoped(selecting)))).message).toContain("Default changed during installation")
+})
+
+test("remove-weights previews an unselected model's files, and protects a selected one's", async () => {
+  const cli = await box.root()
+  const id = "qwen3-embedding-4b-q4_k_m"
+  const { filename, expectedSizeBytes } = catalogFile(id)
+  const file = join(cli.dir, "models", "llm", filename)
+  writeFileSync(file, "")
+  truncateSync(file, expectedSizeBytes)
+  expect(await cli.json(`models remove-weights ${id}`)).toMatchObject({ bytes: expectedSizeBytes, applied: false })
+  expect(existsSync(file)).toBe(true)
+  await cli.refused("Cannot remove weights", `models remove-weights ${CHAT} --yes`)
+  expect(await cli.json(`models remove-weights ${id} --yes`)).toMatchObject({ applied: true })
+  expect(existsSync(file)).toBe(false)
+})

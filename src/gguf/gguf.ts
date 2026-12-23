@@ -878,8 +878,3 @@ export const readTensorTable = Effect.fnUntraced(function* (path: string) {
 export const readGeometry = Effect.fnUntraced(function* (path: string) {
   return readGeometrySync(path)
 })
-
-/** {@link readCapabilityHeaderSync} as an Effect: undefined on any failure. */
-export const readCapabilityHeader = Effect.fnUntraced(function* (path: string) {
-  return readCapabilityHeaderSync(path)
-})

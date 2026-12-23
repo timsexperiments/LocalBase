@@ -8,9 +8,10 @@ import { spawnSync } from "node:child_process"
 import * as http from "node:http"
 import * as net from "node:net"
 import * as ChildEnv from "../childenv/childenv.ts"
-import { failure, type RuntimeError } from "./errors.ts"
+import { failure, type LaunchError, type RuntimeError } from "./errors.ts"
 import { redactOutputURLs } from "./events.ts"
-import { groupAlive, listenerPIDs, startGuard } from "./survivors.ts"
+import { loaderRefusal } from "./linuxLibraries.ts"
+import { groupAlive, linuxStat, listenerPIDs, startGuard } from "./survivors.ts"
 
 /** How much output is kept for the placement check and startup errors. */
 export const STARTUP_CAPTURE = 4 << 20
@@ -73,8 +74,9 @@ const quietKill = (target: number, signal: NodeJS.Signals) => {
   }
 }
 
-/** The process group of pid, from ps, or undefined. */
+/** The process group of pid, from /proc on Linux and ps elsewhere, or undefined. */
 export const processGroup = (pid: number): number | undefined => {
+  if (process.platform === "linux") return linuxStat(pid)?.group
   const r = spawnSync("ps", ["-o", "pgid=", "-p", String(pid)], {
     timeout: 2000,
     encoding: "utf8",
@@ -233,9 +235,12 @@ export class Process {
   }
 
   /** Polls url until it answers 200, the process exits, or the startup budget runs out. */
-  waitHealthy(url: string, budgetMs: number): Effect.Effect<void, RuntimeError> {
+  waitHealthy(url: string, budgetMs: number): Effect.Effect<void, RuntimeError | LaunchError> {
     const self = this
     const exitedDuring = () => {
+      const refusal =
+        process.platform === "linux" ? loaderRefusal(self.name, decoder.decode(self.startupLog())) : undefined
+      if (refusal !== undefined) return refusal
       const status = self.exitErr()
       const hint =
         process.platform === "win32" && status === "exit status 53"

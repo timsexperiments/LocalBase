@@ -8,8 +8,9 @@ import { DocumentError } from "./conf.ts"
 
 /**
  * Whether apply restarts the managed service, or why it refuses before saving, as a DocumentError: auto
- * restarts for restart-required changes unless the gateway is foreground, unknown or stopping; always
- * restarts; --wait needs a running gateway or a restart.
+ * restarts for restart-required changes unless the gateway is foreground, unknown or stopping, and only
+ * saves when there is neither a gateway nor a service manager; always restarts; --wait needs a running
+ * gateway or a restart.
  */
 export const restartDecision = (
   policy: string,
@@ -28,7 +29,7 @@ export const restartDecision = (
         "Cannot automatically restart this gateway. Use --restart never to save, then restart its owner explicitly."
       )
     }
-    restart = true
+    restart = managerAvailable || state !== "not_installed"
   }
   if (restart && (!managerAvailable || unsafe)) {
     return fail("Cannot safely restart this gateway with the service manager.")

@@ -1,14 +1,14 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** The diagnostics archive, its limits and what the manifest says. */
-import { afterAll, describe, expect, test } from "bun:test"
-import { Effect, Result } from "effect"
+/** The diagnostics bundle: how the archive is published, what the manifest says, and what never enters it. */
 import { Database } from "bun:sqlite"
+import { describe, expect, test } from "bun:test"
+import { Effect, Result } from "effect"
 import * as fs from "node:fs"
-import { tmpdir } from "node:os"
-import { basename, join } from "node:path"
+import { join } from "node:path"
+import { loadRoot } from "../../src/catalog/feed.ts"
 import {
-  boundedDiagnosticLogs,
+  collect,
   databaseProblem,
   diagnosticManagerState,
   type Entry,
@@ -18,157 +18,174 @@ import {
   secureParent,
   writeArchive
 } from "../../src/diagnostics/diagnostics.ts"
+import { emptyConfig } from "../../src/store/config.ts"
+import * as Store from "../../src/store/store.ts"
+import { cleanUpAfterAll, mode, newRoot, tempDir } from "../root/helpers.ts"
+import { run, StepHost } from "../runtime/llmtest.ts"
 
-const dirs: Array<string> = []
-afterAll(() => {
-  for (const d of dirs) {
-    fs.chmodSync(d, 0o700)
-    fs.rmSync(d, { recursive: true, force: true })
-  }
-})
-const tempDir = () => {
-  const d = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), "lb-diag-")))
-  dirs.push(d)
-  return d
-}
+cleanUpAfterAll()
 
+const text = (s: string) => new TextEncoder().encode(s)
 const entries: ReadonlyArray<Entry> = [
-  { name: "manifest.json", data: new TextEncoder().encode(`{"a":1}`) },
-  { name: "logs/events.jsonl", data: new TextEncoder().encode("x\n") }
+  { name: "manifest.json", data: text(`{"a":1}`) },
+  { name: "logs/events.jsonl", data: text("x\n") }
 ]
-
-const failure = async (path: string, es: ReadonlyArray<Entry> = entries) => {
-  const r = await Effect.runPromise(Effect.result(writeArchive(path, es)))
-  return Result.isFailure(r) ? r.failure.message : "published"
-}
-
-const leftovers = (dir: string) => fs.readdirSync(dir).filter((n) => n.startsWith(".localbase-diagnostics-"))
+const unzip = (...args: ReadonlyArray<string>) => Bun.spawnSync(["unzip", ...args]).stdout.toString()
 
 describe("the archive", () => {
-  test("is published safely", async () => {
+  test("is a private compressed ZIP of the entries", async () => {
     const dir = tempDir()
     const path = join(dir, "bundle.zip")
-    const size = await Effect.runPromise(writeArchive(path, entries))
-    const st = fs.statSync(path)
-    expect(st.mode & 0o777).toBe(0o600)
-    expect(st.size).toBe(size)
-    const list = Bun.spawnSync(["unzip", "-Z1", path]).stdout.toString().trim().split("\n")
-    expect(list).toEqual(["manifest.json", "logs/events.jsonl"])
-    expect(Bun.spawnSync(["unzip", "-p", path, "logs/events.jsonl"]).stdout.toString()).toBe("x\n")
-    expect(Bun.spawnSync(["unzip", "-v", path]).stdout.toString()).toContain("Defl")
-    expect(leftovers(dir)).toEqual([])
+    expect(await Effect.runPromise(writeArchive(path, entries))).toBe(fs.statSync(path).size)
+    expect(mode(path)).toBe(0o600)
+    expect(unzip("-Z1", path)).toBe("manifest.json\nlogs/events.jsonl\n")
+    expect(unzip("-p", path, "logs/events.jsonl")).toBe("x\n")
+    expect(fs.readdirSync(dir)).toEqual(["bundle.zip"])
+  })
 
-    expect(await failure(path)).toBe("Secure diagnostics archive publication; output already exists failed.")
-    expect(leftovers(dir)).toEqual([])
-    const link = join(tempDir(), "link")
-    fs.symlinkSync(dir, link)
-    expect(await failure(join(link, "other.zip"))).toBe("Secure diagnostics directory open failed.")
-    expect(await failure(join(dir, "missing", "b.zip"))).toBe("Secure diagnostics directory open failed.")
-    expect(await failure(join("relative", "b.zip"))).toBe("Secure output parent is invalid.")
-    const ro = join(dir, "ro")
-    fs.mkdirSync(ro, { mode: 0o500 })
-    if (process.getuid?.() !== 0) {
-      expect(await failure(join(ro, "b.zip"))).toBe("Secure diagnostics temporary file creation failed.")
-      expect(leftovers(ro)).toEqual([])
-    }
-    fs.chmodSync(ro, 0o700)
-    const big = [{ name: "big", data: new Uint8Array(MAX_DIAGNOSTICS_SOURCE + 1) }]
-    expect(await failure(join(dir, "big.zip"), big)).toBe("Diagnostics archive exceeds the uncompressed size limit.")
-    // macOS's /tmp is /private/tmp: the alias is read as its target, not refused as a link.
-    if (process.platform === "darwin") expect(await Effect.runPromise(secureParent("/tmp"))).toBe("/private/tmp")
-    expect((await Effect.runPromise(secureParent(dir + "/"))).endsWith(basename(dir))).toBe(true)
+  const oversized = [{ name: "big", data: new Uint8Array(MAX_DIAGNOSTICS_SOURCE + 1) }]
+  test.each<[string, (dir: string) => string, string, ReadonlyArray<Entry>?]>([
+    [
+      "over a file that exists",
+      (dir) => {
+        fs.writeFileSync(join(dir, "b.zip"), "mine")
+        return join(dir, "b.zip")
+      },
+      "Secure diagnostics archive publication; output already exists failed."
+    ],
+    [
+      "through a linked folder",
+      (dir) => {
+        fs.symlinkSync(tempDir(), join(dir, "link"))
+        return join(dir, "link", "b.zip")
+      },
+      "Secure diagnostics directory open failed."
+    ],
+    ["in a missing folder", (dir) => join(dir, "missing", "b.zip"), "Secure diagnostics directory open failed."],
+    ["at a relative path", () => join("relative", "b.zip"), "Secure output parent is invalid."],
+    [
+      "in a read-only folder",
+      (dir) => {
+        fs.chmodSync(dir, 0o500)
+        return join(dir, "b.zip")
+      },
+      "Secure diagnostics temporary file creation failed."
+    ],
+    ["past its size limit", (dir) => join(dir, "b.zip"), "exceeds the uncompressed size limit.", oversized]
+  ])("is not written %s", async (_, place, message, contents = entries) => {
+    const dir = tempDir()
+    const path = place(dir)
+    const before = fs.readdirSync(dir)
+    const written = await Effect.runPromise(Effect.flip(writeArchive(path, contents)))
+    expect(written.message).toContain(message)
+    expect(fs.readdirSync(dir)).toEqual(before)
+    if (before.includes("b.zip")) expect(fs.readFileSync(path, "utf8")).toBe("mine")
+  })
+
+  test.if(process.platform === "darwin")("may go in /tmp, which macOS links to /private/tmp", async () => {
+    expect(await Effect.runPromise(secureParent("/tmp"))).toBe("/private/tmp")
+  })
+
+  test.each([
+    ["out.zip", /\/out\.zip$/],
+    ["", /\/localbase-diagnostics-\d+-[0-9a-f-]{36}\.zip$/],
+    ["out.tar", "Diagnostics output must end in .zip."],
+    ["a\nb.zip", "Diagnostics output path contains invalid characters."]
+  ])("output path %j", (requested, want) => {
+    const said = Result.match(outputPath(requested, tempDir()), { onSuccess: (p) => p, onFailure: (e) => e.message })
+    expect(said).toMatch(want)
   })
 })
 
-test("an unfinished write wins in the manifest", () => {
-  for (const [openFailed, unfinished, want] of [
+describe("the manifest", () => {
+  test.each([
     [false, false, ""],
     [true, false, "database_unavailable"],
     [false, true, "unfinished_write"],
     [true, true, "unfinished_write"]
-  ] as const) {
+  ])("database unreadable %p, write unfinished %p: %j", (openFailed, unfinished, want) => {
     expect(databaseProblem(openFailed, unfinished)).toBe(want)
-  }
+  })
+
+  test.each([
+    ["running", true],
+    ["", false],
+    ["a b", false],
+    ["x".repeat(129), false]
+  ])("service manager state %j may be shown: %p", (state, shown) => {
+    expect(diagnosticManagerState(state)).toBe(shown)
+  })
+
+  test("names a busy database, and drops the root's path from other reasons", () => {
+    const path = join(tempDir(), "x.db")
+    using holder = new Database(path)
+    using reader = new Database(path)
+    holder.run("BEGIN EXCLUSIVE")
+    const problems = new ReadProblems("/the/root")
+    try {
+      reader.run("SELECT * FROM sqlite_master")
+    } catch (locked) {
+      problems.add("peaks", locked)
+    }
+    problems.add("settings", new Error("open /the/root/local-base.db: no"))
+    expect(problems.text).toEqual(["peaks: the database is busy", "settings: open <root>/local-base.db: no"])
+  })
 })
 
-test("a busy read is named as busy, and other reasons lose the root's path", () => {
-  const dir = tempDir()
-  const db = join(dir, "x.db")
-  const a = new Database(db)
-  a.run("CREATE TABLE t (x)")
-  a.run("BEGIN EXCLUSIVE")
-  const b = new Database(db)
-  b.run("PRAGMA busy_timeout = 0")
-  let busy: unknown
-  try {
-    b.query("SELECT * FROM t").all()
-  } catch (e) {
-    busy = e
-  }
-  a.run("ROLLBACK")
-  a.close()
-  b.close()
-  const p = new ReadProblems(dir)
-  p.add("reading the memory peaks seen for m", busy)
-  p.add("reading the saved settings", new Error(`open ${dir}/local-base.db: no`))
-  expect(p.text).toEqual([
-    "reading the memory peaks seen for m: the database is busy",
-    "reading the saved settings: open <root>/local-base.db: no"
-  ])
-})
-
-test("the output path", () => {
-  const cwd = tempDir()
-  const ok = (requested: string) => Result.getOrThrow(outputPath(requested, cwd))
-  const refusal = (requested: string) =>
-    Result.match(outputPath(requested, cwd), { onSuccess: () => "", onFailure: (e) => e.message })
-  expect(ok("out.zip")).toBe(join(cwd, "out.zip"))
-  expect(ok("")).toMatch(
-    /\/localbase-diagnostics-\d+-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.zip$/
-  )
-  expect(refusal("out.tar")).toBe("Diagnostics output must end in .zip.")
-  expect(refusal("a\nb.zip")).toBe("Diagnostics output path contains invalid characters.")
-  expect(outputPath("out.tar", cwd).pipe(Result.isFailure)).toBe(true)
-})
-
-test("the service manager's state and the log window", () => {
-  expect(diagnosticManagerState("running")).toBe(true)
-  expect(diagnosticManagerState("")).toBe(false)
-  expect(diagnosticManagerState("a b")).toBe(false)
-  expect(diagnosticManagerState("x".repeat(129))).toBe(false)
-  const r = boundedDiagnosticLogs([])
-  expect(Result.isSuccess(r) && r.success.chosen.length).toBe(0)
-})
-
-test("collect makes a manifest of what it could read", async () => {
-  const { init } = await import("../../src/root/root.ts")
-  const Store = await import("../../src/store/store.ts")
-  const { emptyConfig } = await import("../../src/store/config.ts")
-  const { StepHost, run } = await import("../runtime/llmtest.ts")
-  const { collect } = await import("../../src/diagnostics/diagnostics.ts")
-  const r = await Effect.runPromise(init(tempDir()))
-  const { loadRoot } = await import("../../src/catalog/feed.ts")
-  const model = (await Effect.runPromise(loadRoot(r.dir))).all().find((s) => s.kind === "llm")?.modelId ?? ""
-  const st = await Effect.runPromise(Store.open(r.db))
-  await Effect.runPromise(
-    st.saveConfig({
+describe("collect", () => {
+  const configuredRoot = async () => {
+    const dir = newRoot()
+    const model = (await Effect.runPromise(loadRoot(dir))).all().find((s) => s.kind === "llm")!.modelId
+    const st = await Effect.runPromise(Store.open(join(dir, "local-base.db")))
+    const config = {
       ...emptyConfig(),
-      root: r.dir,
+      root: dir,
       active: { llm: model },
-      selected: { llm: [model] }
+      selected: { llm: [model] },
+      otelEndpoint: "https://collector.example",
+      otelHeaders: "authorization=planted-secret-header"
+    }
+    await Effect.runPromise(st.saveConfig(config))
+    await Effect.runPromise(st.close)
+    return { dir, model }
+  }
+  const bundle = async (dir: string) => {
+    const { entries } = await run(collect(dir, undefined, new StepHost(64)))
+    const [manifest, logs] = entries.map((e) => new TextDecoder().decode(e.data))
+    return { manifest: JSON.parse(manifest!), logs: logs!, all: manifest! + logs! }
+  }
+
+  test("reports what it could read, and says what it couldn't", async () => {
+    const { dir, model } = await configuredRoot()
+    const { manifest } = await bundle(dir)
+    expect(manifest).toMatchObject({
+      schemaVersion: 1,
+      configuration: { available: true, data: { activeModels: { llm: model } } },
+      models: { available: true, data: { models: [{ id: model, selected: true, complete: false }] } },
+      service: { available: false, error: "service_unavailable" },
+      observability: { available: true, data: { enabled: true, endpoint: "https://collector.example/" } },
+      voices: { available: true, data: { customVoices: 0 } },
+      logs: { available: true }
     })
-  )
-  await Effect.runPromise(st.close)
-  const b = await run(collect(r.dir, undefined, new StepHost(64)))
-  const manifest = JSON.parse(new TextDecoder().decode(b.entries[0]?.data))
-  expect(manifest.schemaVersion).toBe(1)
-  expect(manifest.configuration.available).toBe(true)
-  expect(manifest.configuration.data.activeModels.llm).toBe(model)
-  expect(manifest.models.available).toBe(true)
-  expect(manifest.models.data.models.map((m: { id: string }) => m.id)).toContain(model)
-  expect(manifest.service).toEqual({ available: false, error: "service_unavailable" })
-  expect(manifest.voices).toEqual({ available: true, data: { customVoices: 0 } })
-  expect(manifest.logs.available).toBe(true)
-  expect(JSON.stringify(manifest)).not.toContain(r.dir)
-  expect(b.entries[1]?.name).toBe("logs/events.jsonl")
-}, 60_000)
+  })
+
+  test("reports a damaged database instead of failing", async () => {
+    const { dir } = await configuredRoot()
+    fs.writeFileSync(join(dir, "local-base.db"), "not a database")
+    const { manifest } = await bundle(dir)
+    expect(manifest).toMatchObject({
+      configuration: { available: false },
+      database: { available: false, error: "database_unavailable" }
+    })
+  })
+
+  test("never holds the root's path or a stored secret", async () => {
+    const { dir } = await configuredRoot()
+    fs.mkdirSync(join(dir, "catalog.d"), { recursive: true })
+    fs.chmodSync(join(dir, "catalog.d"), 0)
+    const { manifest, all } = await bundle(dir)
+    expect(JSON.stringify(manifest.models.data.catalogIssues)).toContain("<root>/catalog.d")
+    expect(all).not.toContain(dir)
+    expect(all).not.toContain("planted-secret")
+  })
+})

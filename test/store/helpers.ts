@@ -1,33 +1,14 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** Shared by the store tests: temporary directories, a test's environment, and a second process. */
-import { ConfigProvider, Effect } from "effect"
+import { Effect } from "effect"
 import { createHash } from "node:crypto"
 import * as fs from "node:fs"
 import { join } from "node:path"
 import * as Store from "../../src/store/store.ts"
-import { tempDir } from "../root/helpers.ts"
+import { run, tempDir, testEnv } from "../root/helpers.ts"
 
-export { cleanUpAfterAll, tempDir } from "../root/helpers.ts"
-
-/**
- * The environment the store's effects read. HOME, XDG_CACHE_HOME, XDG_RUNTIME_DIR and TMPDIR are
- * always temporary, so no test reaches the real cache folder, root or coordination directory.
- */
-export const testEnv: Record<string, string> = {}
-export const resetEnv = (env: Record<string, string> = {}) => {
-  for (const k of Object.keys(testEnv)) delete testEnv[k]
-  Object.assign(
-    testEnv,
-    { HOME: tempDir(), XDG_CACHE_HOME: tempDir(), XDG_RUNTIME_DIR: tempDir(), TMPDIR: tempDir() },
-    env
-  )
-}
-resetEnv()
-
-/** Runs an effect with {@link testEnv}: its success, or it throws with the failure. */
-export const run = <A, E>(e: Effect.Effect<A, E>): Promise<A> =>
-  Effect.runPromise(e.pipe(Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: { ...testEnv } })))))
+export { cleanUpAfterAll, resetEnv, run, tempDir, testEnv } from "../root/helpers.ts"
 
 /** Runs an effect with {@link testEnv}: its failure, or it throws when it succeeds. */
 export const runFailure = async <A, E>(e: Effect.Effect<A, E>): Promise<E> => {
@@ -124,5 +105,50 @@ export const holdInAnotherProcess = async (
         }
       }
     }
+  }
+}
+
+/** Runs a test on an open store of its own, and closes it. */
+export const withStore = (use: (st: Store.Store) => Promise<void>, path?: string) => async () => {
+  const st = await open(path ?? newPath())
+  try {
+    await use(st)
+  } finally {
+    await close(st)
+  }
+}
+
+/** The bytes of a database and its -wal, written privately to another path. */
+export const copyFile = (from: string, to: string) => fs.writeFileSync(to, fs.readFileSync(from), { mode: 0o600 })
+
+/** A stopped database holding the setting known=stored, in the journal mode asked for. */
+export const stoppedDatabase = async (mode: "wal" | "delete" = "wal"): Promise<string> => {
+  const path = newPath()
+  const st = await open(path)
+  await run(st.setSetting("known", "stored"))
+  if (mode === "delete") await run(st.sql`PRAGMA journal_mode=DELETE`)
+  await close(st)
+  return path
+}
+
+/** A database as a kill leaves it: known="only in the wal" is only there, beside its -shm or without it. */
+export const crashedDatabase = async (withSHM = false): Promise<string> => {
+  const live = newPath()
+  const st = await open(live)
+  await run(st.sql`PRAGMA wal_autocheckpoint=0`)
+  await run(st.setSetting("known", "only in the wal"))
+  const path = newPath()
+  for (const suffix of withSHM ? ["", "-wal", "-shm"] : ["", "-wal"]) copyFile(live + suffix, path + suffix)
+  await close(st)
+  return path
+}
+
+/** The setting known, through a store opened for it. */
+export const known = async (path: string, opener = open): Promise<string | undefined> => {
+  const st = await opener(path)
+  try {
+    return await run(st.setting("known"))
+  } finally {
+    await close(st)
   }
 }

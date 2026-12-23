@@ -77,6 +77,9 @@ step "installer test on this machine's archive, with its stamped version and com
 LOCALBASE_EXPECT_COMMIT="$(git rev-parse HEAD)" LOCALBASE_EXPECT_VERSION=$version \
   scripts/release/test-installer.sh "$dist" "$port"
 
+step "upgrade, rollback, backup and restore, with builds that trust a test key"
+bun scripts/release/rehearse-upgrade.ts "$((port + 10))"
+
 cat << 'NOTE'
 
 == passed. Only a real tag run can prove:

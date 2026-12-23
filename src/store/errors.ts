@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** The store's typed failures. */
 import { Data } from "effect"
-import { SQLITE_BUSY, SQLITE_LOCKED, sqliteCode, sqliteMessage } from "./sqlite.ts"
+import { SQLITE_BUSY, SQLITE_FULL, SQLITE_IOERR, SQLITE_LOCKED, sqliteCode, sqliteMessage } from "./sqlite.ts"
 
 /** A failure of the store's own. cause is the error underneath, if any. */
 export class StoreError extends Data.TaggedError("StoreError")<{
@@ -41,6 +41,12 @@ export class KeyNotFoundError extends Data.TaggedError("KeyNotFoundError")<{ rea
 export const isBusy = (err: unknown): boolean => {
   const code = sqliteCode(err)
   return code === SQLITE_BUSY || code === SQLITE_LOCKED
+}
+
+/** Whether SQLite could not reach the disk: a full one gives either code, by the write that met it. */
+export const isDiskFailure = (err: unknown): boolean => {
+  const code = sqliteCode(err)
+  return code === SQLITE_FULL || code === SQLITE_IOERR
 }
 
 const BUSY_MESSAGE =

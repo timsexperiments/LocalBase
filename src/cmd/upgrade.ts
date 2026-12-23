@@ -13,12 +13,13 @@ import { applyOutcome, checkReplaceable, versionForAudit } from "../upgrade/deci
 import { gatewayOps, provenGatewayURL, waitGatewayIdle } from "../upgrade/gateway.ts"
 import {
   apply,
-  ApplyError,
+  type Candidate,
   compare,
   decideVersion,
   defaultSource,
   GateError,
   latest,
+  type Ops,
   PREVIOUS_SUFFIX,
   prepare,
   ready,
@@ -27,7 +28,8 @@ import {
   runVersion,
   SmokeFailed,
   thisPlatform,
-  trustedKeys
+  trustedKeys,
+  UpgradeError
 } from "../upgrade/upgrade.ts"
 import { releaseBuild, Version } from "../version/version.ts"
 import { type Cmd, withEnv } from "./common.ts"
@@ -77,6 +79,45 @@ const rollbackLine = (binary: string): string =>
     ? "Stop LocalBase and restore the previous executable from " + binary + PREVIOUS_SUFFIX
     : "mv " + binary + PREVIOUS_SUFFIX + " " + binary + " && local-base restart"
 
+/** Goes on when the terminal closes, which sends SIGHUP and fails every later write to it. */
+const ignoringHangup = <A, E, R>(effect: Effect.Effect<A, E, R>) => {
+  const ignore = () => {}
+  const output = [process.stdout, process.stderr]
+  return Effect.acquireUseRelease(
+    Effect.sync(() => {
+      process.on("SIGHUP", ignore)
+      for (const stream of output) stream.on("error", ignore)
+    }),
+    () => effect,
+    () =>
+      Effect.sync(() => {
+        process.off("SIGHUP", ignore)
+        for (const stream of output) stream.off("error", ignore)
+      })
+  )
+}
+
+/** Swaps the candidate in and says how it went, whatever interrupts it: stopping half way leaves the gateway stopped. */
+const applyAndReport = (c: Ctx, e: Env, binary: string, cand: Candidate, ops: Ops | undefined) =>
+  Effect.gen(function* () {
+    const target = cand.version
+    const res = yield* Effect.result(apply(cand, binary, ops ?? {}))
+    const err = Result.isFailure(res) ? res.failure : undefined
+    yield* e.audit.upgrade("audit.upgrade-applied", Version, target, cand.sha256, applyOutcome(err))
+    if (err !== undefined) {
+      if (err instanceof SmokeFailed) {
+        c.error`To go back: local-base upgrade rollback`
+        c.error`If that will not run: ${rollbackLine(binary)}`
+      }
+      return yield* Effect.fail(err)
+    }
+    c.info`Now running ${target}.`
+    if (ops === undefined) c.info`No gateway was running here. To start one: local-base start`
+    c.info`To go back: local-base upgrade rollback`
+    c.info`If that will not run: ${rollbackLine(binary)}`
+    return { current: Version, target, signedBy: cand.keyId, rolledBack: false, changed: true }
+  }).pipe(Effect.uninterruptible, ignoringHangup)
+
 const runUpgradeInstall = (c: Ctx, e: Env) =>
   Effect.gen(function* () {
     const badWait = inputf(`wait: expected a number of seconds from 0 to ${MAX_WAIT}`)
@@ -90,7 +131,7 @@ const runUpgradeInstall = (c: Ctx, e: Env) =>
     }
     const binary = yield* installedBinary
     yield* checkReplaceable(binary)
-    const ops = yield* gatewayOps(e, binary, (line) => c.info`${line}`)
+    const { state, ops } = yield* gatewayOps(e, binary, (line) => c.info`${line}`)
 
     // Which release, before asking anything of the gateway.
     const src = yield* defaultSource
@@ -103,6 +144,10 @@ const runUpgradeInstall = (c: Ctx, e: Env) =>
     if (kind === "same") {
       c.info`This is up to date: ${Version}.`
       data["changed"] = false
+      if (state === "down" && ops?.start !== undefined) {
+        c.info`The gateway's service is on, but no gateway is running.`
+        yield* ops.start
+      }
       return data
     }
     if (kind === "downgrade") {
@@ -117,42 +162,34 @@ const runUpgradeInstall = (c: Ctx, e: Env) =>
       return yield* commandError(`There is not enough room beside ${binary} for the download. Nothing was changed.`)
     }
 
-    // Busy, or not. --force skips asking.
-    if (ops !== undefined && !c.bool("force")) {
+    const untilIdle = Effect.gen(function* () {
+      if (state !== "managed" || c.bool("force")) return
       const target = { store: storeOf(e), audit: e.audit }
       yield* waitGatewayIdle(target, yield* provenGatewayURL(e.root), (wait ?? 0) * 1000, (line) => c.error`${line}`)
-    }
+    })
+    yield* untilIdle
 
     c.info`Downloading and verifying ${tag}...`
     const { goos, goarch } = thisPlatform()
     return yield* Effect.acquireUseRelease(
-      prepare(src, { tag, goos, goarch, dir: dirname(binary), keys: trustedKeys(), run: runVersion }),
+      prepare(src, { tag, goos, goarch, dir: dirname(binary), keys: trustedKeys(), run: runVersion }).pipe(
+        Effect.interruptible,
+        Effect.mapError((err) =>
+          err instanceof UpgradeError ? commandError(`${err.message}. Nothing was changed.`) : err
+        )
+      ),
       (cand) =>
         Effect.gen(function* () {
-          data["signedBy"] = cand.keyId
           let plan = `This replaces ${binary} (${Version} to ${target}) and keeps the old one for rollback.`
-          if (ops !== undefined) {
+          if (state === "down") plan += " It starts the gateway, whose service is on, and runs smoke."
+          if (state === "managed") {
             plan += " It stops the gateway, restarts it through the service manager, and runs smoke."
           }
           c.info`${plan}`
           yield* confirm(c, "upgrade changes the installed binary. Re-run with --yes to confirm.")
-          const res = yield* Effect.result(apply(cand, binary, ops ?? {}))
-          const err = Result.isFailure(res) ? res.failure : undefined
-          data["rolledBack"] = err instanceof ApplyError && err.rolledBack
-          yield* e.audit.upgrade("audit.upgrade-applied", Version, target, cand.sha256, applyOutcome(err))
-          if (err !== undefined) {
-            if (err instanceof SmokeFailed) {
-              c.error`To go back: local-base upgrade rollback`
-              c.error`If that will not run: ${rollbackLine(binary)}`
-            }
-            return yield* Effect.fail(err)
-          }
-          data["changed"] = true
-          c.info`Now running ${target}.`
-          if (ops === undefined) c.info`No gateway was running here. To start one: local-base start`
-          c.info`To go back: local-base upgrade rollback`
-          c.info`If that will not run: ${rollbackLine(binary)}`
-          return data
+          // Asked again: work may have started during the download.
+          yield* untilIdle
+          return yield* applyAndReport(c, e, binary, cand, ops)
         }),
       (cand) => Effect.sync(() => removeCandidate(cand))
     )
@@ -189,18 +226,20 @@ const runUpgradeRollback = (c: Ctx, e: Env) =>
     if (!existsSync(binary + PREVIOUS_SUFFIX)) {
       return yield* commandError("There is no previous version to go back to. Nothing was changed.")
     }
-    const ops = yield* gatewayOps(e, binary, (line) => c.info`${line}`)
+    const { ops } = yield* gatewayOps(e, binary, (line) => c.info`${line}`)
     // What it goes back to, for the record, if the file will say.
     const v = yield* Effect.result(runVersion(binary + PREVIOUS_SUFFIX))
     const to = Result.isSuccess(v) ? versionForAudit(v.success) : "unknown"
-    const done = yield* Effect.result(rollback(binary, ops ?? {}))
-    if (Result.isFailure(done)) {
-      yield* e.audit.upgrade("audit.upgrade-rolled-back", Version, to, "", "failed")
-      return yield* Effect.fail(done.failure)
-    }
-    yield* e.audit.upgrade("audit.upgrade-rolled-back", Version, to, "", "rolled-back")
-    c.info`Back on the previous version. To undo this: local-base upgrade rollback`
-    return { rolledBack: true }
+    return yield* Effect.gen(function* () {
+      const done = yield* Effect.result(rollback(binary, ops ?? {}))
+      if (Result.isFailure(done)) {
+        yield* e.audit.upgrade("audit.upgrade-rolled-back", Version, to, "", "failed")
+        return yield* Effect.fail(done.failure)
+      }
+      yield* e.audit.upgrade("audit.upgrade-rolled-back", Version, to, "", "rolled-back")
+      c.info`Back on the previous version. To undo this: local-base upgrade rollback`
+      return { rolledBack: true }
+    }).pipe(Effect.uninterruptible, ignoringHangup)
   })
 
 export const upgradeCommand = (): Cmd => ({

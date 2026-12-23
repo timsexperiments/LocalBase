@@ -1,9 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * An stt Service over two imported-like models served by the fake backend (as whisper-server), and an
- *  * image Service whose catalog model's files are missing.
- */
+/** Media runtimes: stt over two models served by the fake backend, and image whose model's files are missing. */
 import { Effect, Layer, Logger } from "effect"
 import * as fs from "node:fs"
 import { join } from "node:path"
@@ -11,107 +8,69 @@ import { loadSync } from "../../src/backends/definition.ts"
 import type { Controller } from "../../src/memory/controller.ts"
 import type { Demand } from "../../src/memory/estimate.ts"
 import { artifact, model, ROLE_WEIGHTS, variant } from "../../src/models/model.ts"
-import { type Config, emptyConfig } from "../../src/store/config.ts"
-import * as Store from "../../src/store/store.ts"
-import { ModelNotFoundError, type RuntimeFailure } from "../../src/runtime/errors.ts"
-import type { IdlePeer } from "../../src/runtime/recovery.ts"
-import { IdleRecovery } from "../../src/runtime/recovery.ts"
+import { ModelNotFoundError } from "../../src/runtime/errors.ts"
+import { type IdlePeer, IdleRecovery } from "../../src/runtime/recovery.ts"
 import { Service, serviceDeps, type ServiceDeps } from "../../src/runtime/service.ts"
-import type { Gate, Target } from "../../src/runtime/target.ts"
+import type { Target } from "../../src/runtime/target.ts"
+import { type Config, emptyConfig } from "../../src/store/config.ts"
+import { openStore } from "../effects.ts"
 import { ensureFakeBackend } from "../fixture.ts"
+import { afterTest } from "../tempDirs.ts"
 import { catalog, controller, freePort, run, StepHost, tempDir } from "./llmtest.ts"
-import { afterAll } from "bun:test"
 
-const cleanups: Array<() => Promise<void>> = []
-afterAll(async () => {
-  for (const c of cleanups.splice(0).reverse()) await c()
-})
+type Modality = ServiceDeps["modality"]
 
-export interface ServiceFixture {
-  readonly s: Service
-  readonly store: Store.Store
-  readonly cfg: Config
-  readonly activated: Array<string>
-  readonly dir: string
+/** A media runtime with its own root and store. Activation updates its configuration, as the gateway's does. */
+const newMediaService = async (
+  modality: Modality,
+  targetOf: (modelId: string, modelsDir: string) => Target | undefined,
+  selected: ReadonlyArray<string>,
+  active: string | undefined,
+  mem: Controller,
+  deps: Partial<ServiceDeps>,
+  logs: Layer.Layer<never> = Logger.layer([])
+) => {
+  const dir = tempDir()
+  const modelsDir = join(dir, "models", modality)
+  fs.mkdirSync(modelsDir, { recursive: true, mode: 0o700 })
+  const store = await openStore(dir)
+  const cfg: Config = {
+    ...emptyConfig(),
+    active: active === undefined ? {} : { [modality]: active },
+    selected: { [modality]: [...selected] }
+  }
+  const defaults: Parameters<typeof serviceDeps>[0] = {
+    ...{ modality, catalog: await catalog(), store, memory: mem, modelsDir, rootDir: dir },
+    ...{ config: () => cfg, host: "127.0.0.1", port: freePort() },
+    gate: (id) => {
+      const target = targetOf(id, modelsDir)
+      return target === undefined ? Effect.fail(new ModelNotFoundError()) : Effect.succeed({ target })
+    },
+    activate: (kind, id) => Effect.sync(() => void (cfg.active[kind] = id))
+  }
+  const s = await run(Service.make(serviceDeps({ ...defaults, ...deps })).pipe(Effect.provide(logs)))
+  afterTest(() => run(s.close()))
+  return { s, store, cfg, dir, mem }
 }
 
-/** Models "a" and "b" (fake whisper-server), a store and the queue defaults. */
-export const newTestService = async (
+/** Models "a" and "b", "a" active. */
+export const newTestService = (
   mem: Controller = controller(new StepHost(50)),
   deps: Partial<ServiceDeps> = {},
-  logs: Layer.Layer<never> = Logger.layer([])
-): Promise<ServiceFixture> => {
-  const dir = tempDir()
-  const cat = await catalog()
-  const reg = loadSync("")
-  const store = await Effect.runPromise(Store.open(join(dir, "local-base.db")))
-  const modelsDir = join(dir, "models", "stt")
-  fs.mkdirSync(modelsDir, { recursive: true, mode: 0o700 })
-  for (const n of ["a.bin", "b.bin"]) fs.writeFileSync(join(modelsDir, n), "ggml", { mode: 0o600 })
-  const cpu = { ...reg.get("whisper.cpp-metal")!, platforms: [{ os: "*", arch: "*", accelerator: "cpu" }] }
-  const gate: Gate = (id) => {
-    if (id !== "a" && id !== "b") return Effect.fail(new ModelNotFoundError())
-    const v = variant({
-      id: "v",
-      artifacts: [artifact({ filename: `${id}.bin`, role: ROLE_WEIGHTS, required: true })]
-    })
+  logs?: Layer.Layer<never>
+) => {
+  const whisper = loadSync("").get("whisper.cpp-metal")!
+  const backend: Target["backend"] = { ...whisper, platforms: [{ os: "*", arch: "*", accelerator: "cpu" }] }
+  const targetOf = (id: string, dir: string): Target | undefined => {
+    if (id !== "a" && id !== "b") return undefined
+    fs.writeFileSync(join(dir, `${id}.bin`), "ggml", { mode: 0o600 })
+    const weights = artifact({ filename: `${id}.bin`, role: ROLE_WEIGHTS, required: true })
+    const v = variant({ id: "v", artifacts: [weights] })
     const m = model({ id, tasks: ["transcription"], variants: [v] })
-    const t: Target = {
-      modelId: id,
-      model: m,
-      variant: v,
-      backend: cpu as Target["backend"],
-      dir: modelsDir,
-      manual: false,
-      imported: false
-    }
-    return Effect.succeed({ target: t })
+    return { modelId: id, model: m, variant: v, backend, dir, manual: false, imported: false }
   }
-  const activated: Array<string> = []
-  const cfg: Config = { ...emptyConfig(), active: { stt: "a" }, selected: { stt: ["a", "b"] } }
-  const s = await run(
-    Service.make(
-      serviceDeps({
-        modality: "stt",
-        catalog: cat,
-        store,
-        memory: mem,
-        config: () => cfg,
-        gate,
-        modelsDir,
-        rootDir: dir,
-        host: "127.0.0.1",
-        port: await freePort(),
-        binaries: { "whisper-server": ensureFakeBackend() },
-        activate: (kind, id) => Effect.sync(() => void activated.push(`${kind}:${id}`)),
-        ...deps
-      })
-    ).pipe(Effect.provide(logs))
-  )
-  cleanups.push(async () => {
-    await Effect.runPromise(s.close().pipe(Effect.provide(Logger.layer([]))))
-    await Effect.runPromise(store.close)
-  })
-  return { s, store, cfg, activated, dir }
-}
-
-/** Activation updates the configuration as the gateway's does. */
-export const newLoggedService = (host: StepHost, deps: Partial<ServiceDeps>, logs?: Layer.Layer<never>) => {
-  const holder: { cfg?: Config } = {}
-  return newTestService(
-    controller(host),
-    {
-      activate: (kind, id) =>
-        Effect.sync(() => {
-          holder.cfg!.active[kind] = id
-        }),
-      ...deps
-    },
-    logs
-  ).then((f) => {
-    holder.cfg = f.cfg
-    return f
-  })
+  const binaries = { "whisper-server": ensureFakeBackend() }
+  return newMediaService("stt", targetOf, ["a", "b"], "a", mem, { binaries, ...deps }, logs)
 }
 
 export const MISSING_IMAGE = "juggernaut-xl-v9"
@@ -135,131 +94,53 @@ export const recordedMediaAdmission = (): Recorded =>
 
 /** The least available memory that admits MISSING_IMAGE (reserve + demand). */
 export const missingImageBoundary = (): number => {
-  const g = recordedMediaAdmission()
-  const m = g.models.find((x) => x.modelId === MISSING_IMAGE)
-  if (m === undefined) throw new Error(`the recorded cases lack ${MISSING_IMAGE}`)
-  return g.reserveBytes + m.demand.unifiedBytes
+  const recorded = recordedMediaAdmission()
+  return recorded.reserveBytes + recorded.models.find((m) => m.modelId === MISSING_IMAGE)!.demand.unifiedBytes
 }
 
-export interface ImageFixture extends ServiceFixture {
-  readonly mem: Controller
-}
-
-/** An image service with MISSING_IMAGE selected and its files absent. */
-export const newMissingImageService = async (
-  host: StepHost,
-  recovery?: { readonly settleTimeoutMs?: number; readonly settleIntervalMs?: number },
-  logs: Layer.Layer<never> = Logger.layer([])
-): Promise<ImageFixture & { readonly recovery: IdleRecovery | undefined }> => {
-  const cat = await catalog()
-  const spec = cat.byId(MISSING_IMAGE)
-  if (spec === undefined || spec.imageRuntime !== undefined) {
-    throw new Error(`${MISSING_IMAGE} must be a catalog image model without an imageRuntime profile`)
-  }
-  const dir = tempDir()
-  const store = await Effect.runPromise(Store.open(join(dir, "local-base.db")))
-  const modelsDir = join(dir, "models", "image")
-  fs.mkdirSync(modelsDir, { recursive: true, mode: 0o700 })
+/** An image runtime with MISSING_IMAGE selected, its files absent, and idle recovery over its peers. */
+export const newMissingImageService = async (availableBytes: number, settle = { timeoutMs: 0, intervalMs: 0 }) => {
+  const host = new StepHost(0)
+  host.avail = availableBytes
   const mem = controller(host)
-  let rec: IdleRecovery | undefined
-  if (recovery !== undefined) {
-    rec = new IdleRecovery(mem)
-    rec.settleTimeoutMs = recovery.settleTimeoutMs ?? 0
-    rec.settleIntervalMs = recovery.settleIntervalMs ?? 0
-  }
-  const sd = loadSync("").get(SD_BACKEND)!
-  const gate: Gate = () => {
-    const v = variant({ id: "default" })
-    const m = model({ id: MISSING_IMAGE, tasks: ["image"], variants: [v] })
-    return Effect.succeed({
-      target: {
-        modelId: MISSING_IMAGE,
-        model: m,
-        variant: v,
-        backend: sd,
-        dir: modelsDir,
-        manual: false,
-        imported: false
-      }
-    })
-  }
-  const activated: Array<string> = []
-  const cfg: Config = { ...emptyConfig(), active: {}, selected: { image: [MISSING_IMAGE] } }
-  const s = await run(
-    Service.make(
-      serviceDeps({
-        modality: "image",
-        catalog: cat,
-        store,
-        memory: mem,
-        config: () => cfg,
-        gate,
-        modelsDir,
-        host: "127.0.0.1",
-        port: await freePort(),
-        recovery: rec,
-        activate: (kind, id) => Effect.sync(() => void activated.push(`${kind}:${id}`))
-      })
-    ).pipe(Effect.provide(logs))
-  )
-  cleanups.push(async () => {
-    await Effect.runPromise(s.close().pipe(Effect.provide(Logger.layer([]))))
-    await Effect.runPromise(store.close)
+  const recovery = new IdleRecovery(mem)
+  recovery.settleTimeoutMs = settle.timeoutMs
+  recovery.settleIntervalMs = settle.intervalMs
+  const v = variant({ id: "default" })
+  const targetOf = (_: string, dir: string): Target => ({
+    ...{ modelId: MISSING_IMAGE, variant: v, backend: loadSync("").get(SD_BACKEND)!, dir },
+    ...{ model: model({ id: MISSING_IMAGE, tasks: ["image"], variants: [v] }), manual: false, imported: false }
   })
-  return { s, store, cfg, activated, dir, mem, recovery: rec }
+  const f = await newMediaService("image", targetOf, [MISSING_IMAGE], undefined, mem, { recovery })
+  const target = (await run(f.s.d.gate!(MISSING_IMAGE, false))).target!
+  return { ...f, host, recovery, target, spec: f.s.d.catalog.byId(MISSING_IMAGE)! }
 }
 
-/** An idle runtime of another modality holding a resident reservation; stopping it returns its memory. */
-export class FakePeer implements IdlePeer {
-  claimed = false
-  stopped = false
-  freed: number
-  private constructor(
-    readonly id: string,
-    private readonly host: StepHost,
-    private readonly res: { release(): void },
-    readonly bytes: number,
-    readonly isIdle: boolean
-  ) {
-    this.freed = bytes
+/** Adds an idle or busy runtime of another modality; stopping it gives `freed` back to the host. */
+export const addPeer = async (
+  f: { readonly mem: Controller; readonly host: StepHost; readonly recovery: IdleRecovery },
+  id: string,
+  bytes: number,
+  { idle = true, freed = bytes } = {}
+) => {
+  const demand = { unifiedBytes: bytes, hostBytes: bytes, acceleratorBytes: bytes, confidence: "measured" }
+  const reservation = await Effect.runPromise(f.mem.reserve(id, demand))
+  reservation.materialize(4242)
+  const state = { claimed: false, stopped: false }
+  const stop = Effect.sync(() => {
+    if (state.stopped) return
+    state.stopped = true
+    reservation.release()
+    f.host.avail += freed
+  })
+  const peer: IdlePeer = {
+    runtimeId: () => id,
+    claimIdle: () => idle && !state.stopped && (state.claimed = true),
+    stopClaimed: () => stop,
+    unclaim: () => void (state.claimed = false),
+    idle: () => idle && !state.stopped && !state.claimed,
+    emergencyStop: () => stop
   }
-
-  static async make(mem: Controller, host: StepHost, id: string, bytes: number, idle: boolean): Promise<FakePeer> {
-    const res = await Effect.runPromise(
-      mem.reserve(id, { unifiedBytes: bytes, hostBytes: bytes, acceleratorBytes: bytes, confidence: "measured" })
-    )
-    res.materialize(4242)
-    return new FakePeer(id, host, res, bytes, idle)
-  }
-
-  runtimeId(): string {
-    return this.id
-  }
-  claimIdle(): boolean {
-    if (!this.isIdle || this.stopped) return false
-    this.claimed = true
-    return true
-  }
-  stopClaimed(): Effect.Effect<void> {
-    return Effect.sync(() => {
-      this.stopped = true
-      this.res.release()
-      this.host.avail += this.freed
-    })
-  }
-  unclaim(): void {
-    this.claimed = false
-  }
-  idle(): boolean {
-    return this.isIdle && !this.stopped && !this.claimed
-  }
-  emergencyStop(_: RuntimeFailure): Effect.Effect<void> {
-    return Effect.sync(() => {
-      if (!this.stopped) {
-        this.stopped = true
-        this.res.release()
-        this.host.avail += this.freed
-      }
-    })
-  }
+  f.recovery.add(peer)
+  return state
 }

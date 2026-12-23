@@ -1,13 +1,12 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** The route table on its own: usage labels, what is registered, the browser allow-list and telemetry names. */
-import { describe, expect, test } from "bun:test"
+/** What follows from the route table: usage labels, what the browser may call, telemetry names and audit classes. */
+import { expect, test } from "bun:test"
 import { Effect } from "effect"
 import { canonicalRoute } from "../../../src/obs/event.ts"
-import { TARGETS } from "../../../src/gateway/runs/runs.ts"
 import { allowedUIRoute, routeSpecs, usageRoutes } from "../../../src/gateway/table.ts"
 import { newGateway } from "../gatewaytest.ts"
-import { gatewayPatterns, MATRIX_EXTRA_PATHS, MATRIX_METHODS, matrixPaths } from "./matrix.ts"
+import { gatewayPatterns, MATRIX_METHODS, matrixPaths } from "./matrix.ts"
 
 test("usage labels come from the route table", () => {
   expect(Object.fromEntries(usageRoutes())).toEqual({
@@ -25,180 +24,111 @@ test("usage labels come from the route table", () => {
   })
 })
 
-describe("the table is what is registered", () => {
-  for (const ui of [false, true]) {
-    test(`ui ${ui}`, async () => {
-      const g = await newGateway(ui ? { ui: () => Effect.succeed(new Response("ui")) } : {})
-      const table = routeSpecs(ui).map((r) => r.pattern)
-      expect(g.server.routes).toEqual(table)
-      expect(new Set(table).size).toBe(table.length)
-      expect(table.includes("/app")).toBe(ui)
-      expect(table.includes("/{$}")).toBe(ui)
-      expect(table[table.length - 1]).toBe("/")
-    })
-  }
+test.each([false, true])("the table is what is registered, with a UI: %p", async (ui) => {
+  const g = await newGateway(ui ? { ui: () => Effect.succeed(new Response("ui")) } : {})
+  const table = routeSpecs(ui).map((r) => r.pattern)
+  expect(g.server.routes).toEqual(table)
+  expect(new Set(table).size).toBe(table.length)
+  expect([table.includes("/app"), table.at(-1)]).toEqual([ui, "/"])
 })
 
 test("every route has a telemetry name", () => {
-  const unnamed: Array<string> = []
-  for (const pattern of routeSpecs(true).map((r) => r.pattern)) {
-    const sp = pattern.indexOf(" ")
-    let path = sp >= 0 ? pattern.slice(sp + 1) : pattern
-    path = path.replaceAll("...}", "}").replace(/\{\$\}$/, "")
-    if (canonicalRoute(path).route === "unmatched-route") unnamed.push(pattern)
-  }
+  const path = (pattern: string) =>
+    pattern
+      .slice(pattern.indexOf(" ") + 1)
+      .replaceAll("...}", "}")
+      .replace(/\{\$\}$/, "")
+  const unnamed = routeSpecs(true).filter((r) => canonicalRoute(path(r.pattern)).route === "unmatched-route")
   expect(unnamed).toEqual([])
 })
 
-test("a named route is logged by name", async () => {
-  const g = await newGateway()
-  for (const path of ["/openapi.json", "/_localbase/runs/run_x", "/_localbase/usage"])
-    await (await g.fetch(path)).text()
-  const paths = g.logs.events("http.request").map((r) => r.ann["http.path"])
-  expect(paths).toContain("/openapi.json")
-  expect(paths).toContain("/_localbase/runs/{rest}")
-  expect(paths).toContain("/_localbase/usage")
-  expect(paths).not.toContain("unmatched-route")
-})
+/** Everything a page may call through /app/api, apart from the table so a change to either is noticed. */
+const BROWSER_MAY = `
+GET /_localbase/access-management
+POST /_localbase/access-management
+GET /_localbase/api-keys
+POST /_localbase/api-keys
+GET /_localbase/model-management
+POST /_localbase/model-management
+GET /_localbase/hf-token
+POST /_localbase/hf-token
+GET /_localbase/local-sessions
+POST /_localbase/local-sessions
+GET /_localbase/usage
+POST /_localbase/usage
+GET /_localbase/update
+POST /_localbase/update
+GET /_localbase/model-backend
+POST /_localbase/model-backend
+GET /_localbase/model-imports
+POST /_localbase/model-imports
+GET /_localbase/backends
+GET /_localbase/auth-profiles
+GET /_localbase/host
+PUT /_localbase/computer-name
+POST /_localbase/model-discovery
+GET /_localbase/models
+POST /_localbase/models/ID/unload
+GET /_localbase/models/ID/admission
+GET /_localbase/voices
+POST /_localbase/voices
+GET /_localbase/voices/ID
+PATCH /_localbase/voices/ID
+DELETE /_localbase/voices/ID
+GET /_localbase/voices/ID/audio
+GET /_localbase/runs
+GET /_localbase/runs/ID
+DELETE /_localbase/runs/ID
+GET /_localbase/runs/ID/events
+POST /_localbase/runs/ID/cancel
+GET /_localbase/runs/ID/result
+POST /_localbase/runs/v1/chat/completions
+POST /_localbase/runs/v1/systemone
+POST /_localbase/runs/v1/images/generations
+POST /_localbase/runs/v1/images/edits
+POST /_localbase/runs/v1/audio/speech
+POST /_localbase/runs/v1/audio/transcriptions
+POST /_localbase/runs/v1/audio/translations
+POST /v1/chat/completions
+POST /v1/embeddings
+POST /v1/systemone
+POST /v1/images/generations
+POST /v1/images/edits
+POST /v1/audio/speech
+POST /v1/audio/transcriptions
+POST /v1/videos
+GET /v1/videos/ID
+DELETE /v1/videos/ID
+GET /v1/videos/ID/content
+POST /v1/videos/ID/cancel
+`
+  .trim()
+  .split("\n")
 
-/** What the browser may call, written out apart from the table so a change to either is noticed. */
-const allowedByHand = (method: string, p: string): boolean => {
-  switch (p) {
-    case "/_localbase/access-management":
-    case "/_localbase/api-keys":
-    case "/_localbase/model-management":
-    case "/_localbase/hf-token":
-    case "/_localbase/local-sessions":
-    case "/_localbase/usage":
-    case "/_localbase/update":
-      return method === "GET" || method === "POST"
-    case "/_localbase/model-backend":
-    case "/_localbase/model-imports":
-      return method === "GET" || method === "POST"
-    case "/_localbase/backends":
-    case "/_localbase/auth-profiles":
-    case "/_localbase/host":
-      return method === "GET"
-    case "/_localbase/computer-name":
-      return method === "PUT"
-    case "/_localbase/model-discovery":
-      return method === "POST"
-    case "/_localbase/models":
-      return method === "GET"
-    case "/_localbase/runs":
-      return method === "GET"
-    case "/_localbase/voices":
-      return method === "GET" || method === "POST"
-    case "/v1/chat/completions":
-    case "/v1/embeddings":
-    case "/v1/systemone":
-    case "/v1/images/generations":
-    case "/v1/images/edits":
-    case "/v1/audio/speech":
-    case "/v1/audio/transcriptions":
-    case "/v1/videos":
-      return method === "POST"
-  }
-  if (p.startsWith("/_localbase/voices/") && p.length > "/_localbase/voices/".length) {
-    const rest = p.slice("/_localbase/voices/".length)
-    if (rest.endsWith("/audio") && rest.split("/").length - 1 === 1) return method === "GET"
-    if (!rest.includes("/")) return method === "GET" || method === "PATCH" || method === "DELETE"
-    return false
-  }
-  if (p.startsWith("/_localbase/models/")) {
-    const rest = p.slice("/_localbase/models/".length)
-    for (const [suffix, m] of [
-      ["/unload", "POST"],
-      ["/admission", "GET"]
-    ] as const) {
-      if (rest.endsWith(suffix)) {
-        const id = rest.slice(0, -suffix.length)
-        if (id !== "" && !id.includes("/")) return method === m
-      }
-    }
-  }
-  if (p.startsWith("/_localbase/runs/") && p.length > "/_localbase/runs/".length) {
-    const rest = p.slice("/_localbase/runs/".length)
-    if (rest.startsWith("v1/")) return Object.hasOwn(TARGETS, "/" + rest) && method === "POST"
-    const slash = rest.indexOf("/")
-    const id = slash < 0 ? rest : rest.slice(0, slash)
-    const action = slash < 0 ? "" : rest.slice(slash + 1)
-    if (id === "") return false
-    if (action === "") return method === "GET" || method === "DELETE"
-    if (action === "events") return method === "GET"
-    if (action === "cancel") return method === "POST"
-    if (action === "result") return method === "GET"
-    return false
-  }
-  if (p.startsWith("/v1/videos/") && p.length > "/v1/videos/".length) {
-    const rest = p.slice("/v1/videos/".length)
-    if (rest.endsWith("/content")) return method === "GET"
-    if (rest.endsWith("/cancel")) return method === "POST"
-    if (!rest.includes("/")) return method === "GET" || method === "DELETE"
-  }
-  return false
-}
-
-test("the browser may call exactly what is listed", () => {
-  const methods = [...MATRIX_METHODS, "get", "PROPFIND"]
-  const base = new Set<string>(["", "/"])
-  for (const p of matrixPaths(gatewayPatterns()).keys()) base.add(p)
-  for (const extra of MATRIX_EXTRA_PATHS["/app/api/"] ?? []) base.add("/" + extra)
-  // The exact paths named above.
-  const src = allowedByHand.toString()
-  for (const m of src.matchAll(/"(\/[^"]*)"/g)) base.add(m[1] ?? "")
-  for (const target of Object.keys(TARGETS)) base.add("/_localbase/runs" + target)
-  for (const p of [
-    "/_localbase/voices/",
-    "/_localbase/models/",
+test("a page may call exactly what is listed", () => {
+  const listed = [...new Set(BROWSER_MAY.map((line) => line.slice(line.indexOf(" ") + 1)))]
+  const likeAnId = /no-such-model|run_x|voice-0|not-a-voice|qwen|0000-/
+  const tried = new Set([
+    ...listed,
+    ...listed.flatMap((p) => ["/" + p, p.toUpperCase(), p.replaceAll("/", "%2F"), p.replace("/", "/../")]),
+    ...[...matrixPaths(gatewayPatterns()).keys()].filter((p) => !likeAnId.test(p)),
+    "/_localbase/voices/ID/x",
+    "/_localbase/voices/a/b/audio",
+    "/_localbase/models/ID",
+    "/_localbase/models/ID/placement",
+    "/_localbase/models/a/b/unload",
+    "/_localbase/models//unload",
     "/_localbase/runs/",
-    "/v1/videos/",
+    "/_localbase/runs/ID/x",
+    "/_localbase/runs/ID/events/x",
     "/_localbase/runs/v1/",
-    "/_localbase/runs/v1/nope"
-  ]) {
-    base.add(p)
-  }
-  const suffixes = [
-    "",
-    "/",
-    "//",
-    "/audio",
-    "/unload",
-    "/admission",
-    "/placement",
-    "/events",
-    "/cancel",
-    "/result",
-    "/content",
-    "/x/audio",
-    "/x/unload",
-    "/x/admission",
-    "/a/b",
-    "/a/b/c",
-    "/.",
-    "/..",
-    "/%2F",
-    "?x=1"
-  ]
-  const paths = new Set<string>()
-  for (const p of base) {
-    for (const s of suffixes) paths.add(p + s)
-    paths.add("/" + p)
-    paths.add(p.toUpperCase())
-    paths.add(p.replaceAll("/", "%2F"))
-    paths.add(p.replace("/", "/./"))
-    paths.add(p.replace("/", "/../"))
-    paths.add(p.replace(/\/$/, ""))
-  }
-  let allowed = 0
-  const wrong: Array<string> = []
-  for (const p of paths) {
-    for (const m of methods) {
-      const want = allowedByHand(m, p)
-      if (allowedUIRoute(m, p) !== want) wrong.push(`${m} ${JSON.stringify(p)}: the hand-written list says ${want}`)
-      if (want) allowed++
-    }
-  }
-  expect(wrong).toEqual([])
-  expect(allowed).toBeGreaterThanOrEqual(40)
+    "/_localbase/runs/v1/embeddings",
+    "/_localbase/runs/v1/videos",
+    "/v1/videos/",
+    "/v1/videos/a/b"
+  ])
+  const allowed = [...tried].flatMap((p) =>
+    [...MATRIX_METHODS, "get", "PROPFIND"].filter((m) => allowedUIRoute(m, p)).map((m) => `${m} ${p}`)
+  )
+  expect(allowed.sort()).toEqual(BROWSER_MAY.sort())
 })

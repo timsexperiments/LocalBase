@@ -10,7 +10,7 @@
  * guards happen back to back.
  */
 import { homedir } from "node:os"
-import { platformVariable } from "../conf/environment.ts"
+import { linuxRuntimeDir, platformVariable } from "../conf/environment.ts"
 import { privatePath } from "../windows/access.ts"
 import { Data, Duration, Effect, Result, Schema } from "effect"
 import { createHash, randomUUID } from "node:crypto"
@@ -99,13 +99,14 @@ export const waitLimit = (o: Options): number => (o.wait !== undefined && o.wait
 export const hash = (dir: string): string => createHash("sha256").update(dir).digest("hex")
 
 /**
- * Where operation leases live: `$XDG_RUNTIME_DIR/local-base`, else a per-user runtime directory.
+ * Where operation leases live: the session's runtime directory, else a per-user one. Every process of an
+ * account has to agree on it, or a command and the service's gateway don't see each other's leases.
  */
 export const coordinationDir: Effect.Effect<string> = Effect.gen(function* () {
   if (process.platform === "win32")
     return join((yield* platformVariable("LOCALAPPDATA")) || homedir(), "LocalBase", "runtime")
-  const xdg = yield* platformVariable("XDG_RUNTIME_DIR")
-  if (xdg !== "" && isAbsolute(xdg)) return join(xdg, "local-base")
+  const session = process.platform === "linux" ? yield* linuxRuntimeDir : yield* platformVariable("XDG_RUNTIME_DIR")
+  if (isAbsolute(session)) return join(session, "local-base")
   const home = yield* platformVariable("HOME")
   return process.platform === "darwin"
     ? join(home, "Library", "Application Support", "LocalBase", "runtime")
@@ -554,8 +555,3 @@ export const running = (canonicalRoot: string, operation: string): Effect.Effect
     const o = readOwner(p.owner)
     return o !== undefined && valid(o) && o.operation === operation && presence(o.pid) !== 0
   })
-
-/** Exposed for tests: the owner record at a lease's path, if it can be read. */
-export const readOperationOwner = readOwner
-/** Exposed for tests: whether a record is one the lease accepts. */
-export const validOwner = valid

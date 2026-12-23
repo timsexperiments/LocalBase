@@ -1,35 +1,10 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** Memory test hosts, and running effects with Bun's services. */
-import { BunServices } from "@effect/platform-bun"
-import { Effect, Result } from "effect"
-import type { ChildProcessSpawner } from "effect/process"
-import { AdmissionError } from "../../src/memory/admission.ts"
+/** Memory test hosts, controllers over them, and demands. */
+import { Effect } from "effect"
 import { Controller, type Reserve } from "../../src/memory/controller.ts"
 import { type Demand, GIB } from "../../src/memory/estimate.ts"
 import type { HostProvider, Snapshot, Topology } from "../../src/memory/host.ts"
-
-/** Runs an effect with Bun's services. */
-export const run = <A, E>(e: Effect.Effect<A, E, ChildProcessSpawner.ChildProcessSpawner>): Promise<A> =>
-  Effect.runPromise(e.pipe(Effect.provide(BunServices.layer)))
-
-/** The refusal's reason, another failure's message, or "" when it succeeded. */
-export const reason = async <A, E>(
-  e: Effect.Effect<A, E, ChildProcessSpawner.ChildProcessSpawner>
-): Promise<string> => {
-  const r = await run(Effect.result(e))
-  if (Result.isSuccess(r)) return ""
-  const err: unknown = r.failure
-  return err instanceof AdmissionError ? err.reason : err instanceof Error ? err.message : String(err)
-}
-
-/** The failure of an effect, or undefined. */
-export const failure = async <A, E>(
-  e: Effect.Effect<A, E, ChildProcessSpawner.ChildProcessSpawner>
-): Promise<E | undefined> => {
-  const r = await run(Effect.result(e))
-  return Result.isSuccess(r) ? undefined : r.failure
-}
 
 /** A host with fixed topology and an available figure that tests change; -1 is unavailable. */
 export class FakeHost implements HostProvider {
@@ -42,13 +17,6 @@ export class FakeHost implements HostProvider {
     this.avail < 0 ? { available: -1, pressure: "unknown" } : { available: this.avail, pressure: "normal" }
   )
 }
-
-/** A host whose processes are never measured, for tests of the host's figures alone. */
-export const unsampled = (h: HostProvider): HostProvider => ({
-  topology: () => h.topology(),
-  snapshot: Effect.suspend(() => h.snapshot),
-  footprint: () => Effect.succeed(undefined)
-})
 
 /** A host whose footprints are what measure says; undefined measures nothing. */
 export const measured = (
@@ -67,15 +35,6 @@ export const demand = (gb: number): Demand => {
 
 export const RESERVE: Reserve = { percent: 15, minimumGB: 8 }
 
-/** 64 GiB unified, reserve max(15%, 8 GiB) = 9.6 GiB. */
-export const newTestController = async (avail: number): Promise<{ c: Controller; h: FakeHost }> => {
-  const h = new FakeHost(
-    { unified: true, systemCapacity: 64 * GIB, gpuWorkingSetBytes: 52 * GIB },
-    Math.trunc(avail * GIB)
-  )
-  return { c: await run(Controller.make(h, RESERVE, false)), h }
-}
-
 /** A controller over a host, sampler and NVIDIA answer fixed, without spawning anything. */
 export const controllerOf = (h: HostProvider, reserve: Reserve = RESERVE, bypass = false): Controller =>
   new Controller({
@@ -85,3 +44,11 @@ export const controllerOf = (h: HostProvider, reserve: Reserve = RESERVE, bypass
     sampler: h.footprint ?? (() => Effect.succeed(undefined)),
     nvidia: h.nvidiaPresent ?? (() => false)
   })
+
+/** A unified host of 64 GiB, 52 GiB for the GPU, and its controller, which reserves 9.6 GiB. */
+export const unified = (availableGiB: number, topology: Partial<Topology> = {}) => {
+  const topo = { unified: true, systemCapacity: 64 * GIB, gpuWorkingSetBytes: 52 * GIB, ...topology }
+  const h = new FakeHost(topo, Math.trunc(availableGiB * GIB))
+  const measure: Parameters<typeof measured>[1] = { fn: undefined }
+  return { h, measure, c: controllerOf(measured(h, measure)) }
+}

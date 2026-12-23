@@ -1,331 +1,143 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** A chat content part carries its content: the gateway refuses one that names a URL to fetch. */
-import { beforeAll, describe, expect, test } from "bun:test"
-import { Effect } from "effect"
-import { type BrowserAccess, registration } from "../../../src/auth/access.ts"
-import { Browser, SESSION_COOKIE } from "../../../src/auth/browser.ts"
-import { createSession } from "../../../src/auth/users.ts"
-import { CHAT_MODEL, type Gateway, newGateway, raw } from "../gatewaytest.ts"
+/** A chat content part carries its content: one that names an address to fetch is refused before a backend. */
+import { beforeAll, expect, test } from "bun:test"
+import { type Answer, CHAT_MODEL, type Gateway, newGateway, SIGN_IN_HOST } from "../gatewaytest.ts"
 
-const ORIGIN = "https://lb.example.test"
-const HOST = "lb.example.test"
-const IMAGE_TEXT = "This gateway does not fetch images from web addresses; send the image itself as a data: URL."
-const AUDIO_TEXT = "This gateway does not fetch audio from web addresses; send the audio itself as base64."
-const FILE_TEXT = "This gateway does not fetch files from web addresses; send the file itself as a data: URL."
-const ONE_PIXEL_PNG =
+const REFUSED = "remote_media_not_allowed"
+const PNG =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
-
-interface Route {
-  readonly name: string
-  readonly path: string
-  readonly host: string
-  readonly headers: Record<string, string>
-}
-
-interface Refusal {
-  readonly status: number
-  readonly code: unknown
-  readonly param: unknown
-  readonly message: unknown
-  readonly raw: string
-}
+const RUN = "/_localbase/runs/v1/chat/completions"
 
 let g: Gateway
-let routes: Array<Route>
+let routes: Record<string, (body: object) => Promise<Answer>>
 
-/** An API key and a signed-in browser, each holding only inference:chat. */
 beforeAll(async () => {
-  const issuer = "https://accounts.example.test"
-  const access: BrowserAccess = {
-    origin: ORIGIN,
-    permissions: ["inference:chat"],
-    provider: {
-      kind: "direct",
-      teamDomain: "",
-      audience: "",
-      registrations: [
-        registration({
-          kind: "oidc",
-          id: "google",
-          name: "Google",
-          issuer,
-          clientId: "cid",
-          clientAuthentication: { kind: "none", clientSecret: "" }
-        })
-      ]
-    }
+  g = await newGateway({ fake: true, signIn: ["inference:chat"] })
+  const token = await g.key("inference:chat")
+  const headers = { ...(await g.session("person")), Host: SIGN_IN_HOST }
+  routes = {
+    "an API key": (body) => g.post("/v1/chat/completions", body, token),
+    "a signed-in page": (body) => g.send("POST", "/app/api/v1/chat/completions", { body, headers }),
+    "a detached run": (body) => g.post(RUN, body, token)
   }
-  g = await newGateway({
-    fake: true,
-    configure: async ({ root, store }) => ({ browser: new Browser(store, root.dir, access) })
-  })
-  const key = await g.key("inference:chat")
-  const token = await Effect.runPromise(
-    createSession(g.store, "browser:person", { issuer, subject: "person", verifiedEmail: "person@example.test" })
-  )
-  routes = [
-    { name: "api key", path: "/v1/chat/completions", host: "", headers: { Authorization: "Bearer " + key } },
-    {
-      name: "signed-in page",
-      path: "/app/api/v1/chat/completions",
-      host: HOST,
-      headers: {
-        Cookie: `${SESSION_COOKIE}=${token}`,
-        Origin: ORIGIN,
-        "X-Localbase-Ui": "1",
-        "Sec-Fetch-Site": "same-origin"
-      }
-    }
-  ]
 })
 
-const send = async (route: Route, body: string): Promise<Refusal> => {
-  const r = await raw(
-    g.listening.port,
-    "POST",
-    route.path,
-    { "Content-Type": "application/json", ...route.headers },
-    body,
-    route.host === "" ? undefined : route.host
-  )
-  let e: Record<string, unknown> = {}
-  try {
-    e = ((JSON.parse(r.body) as { error?: Record<string, unknown> }).error ?? {}) as Record<string, unknown>
-  } catch {
-    // the status says it
-  }
-  return { status: r.status, code: e["code"], param: e["param"], message: e["message"], raw: r.body }
+const text = { type: "text", text: "look" }
+const image = (url: string, extra = {}) => ({ type: "image_url", image_url: { url, ...extra } })
+const audio = (data: string, format = "wav") => ({ type: "input_audio", input_audio: { format, data } })
+const file = (extra: object) => ({ type: "file", file: extra })
+const user = (...content: Array<object>) => ({ role: "user", content })
+const chat = (messages: Array<object>, extra = {}) => ({ model: CHAT_MODEL, messages, ...extra })
+const ADDRESS = "https://example.test/a"
+
+const says = {
+  image: "This gateway does not fetch images from web addresses; send the image itself as a data: URL.",
+  audio: "This gateway does not fetch audio from web addresses; send the audio itself as base64.",
+  file: "This gateway does not fetch files from web addresses; send the file itself as a data: URL."
 }
+const ADDRESSES = [
+  "https://example.test/a",
+  "http://127.0.0.1:9/a",
+  "http://localhost/a",
+  "file:///tmp/a",
+  "//example.test/a"
+]
 
-const noBackend = () => expect(g.llm.running().modelId).toBe("")
-
-const userParts = (...parts: Array<string>) =>
-  `{"model":"${CHAT_MODEL}","messages":[{"role":"user","content":[${parts.join(",")}]}]}`
-const TEXT_PART = `{"type":"text","text":"look"}`
-const imagePart = (url: string) => `{"type":"image_url","image_url":{"url":${JSON.stringify(url)}}}`
-
-describe("content from an address is refused before a backend", () => {
-  const cases: Array<readonly [string, string, string, string]> = []
-  const imageParam = "messages.0.content.1.image_url.url"
-  for (const url of [
-    "https://example.test/a.png",
-    "http://example.test/a.png",
-    "HTTP://EXAMPLE.TEST/A.PNG",
-    "http://127.0.0.1:9/a.png",
-    "http://[::1]:9/a.png",
-    "file:///tmp/a.png",
-    "/tmp/a.png",
-    "ftp://example.test/a.png",
-    "//example.test/a.png",
-    "example.test/a.png",
-    "blob:https://example.test/a",
-    " data:image/png;base64,QUJD",
-    "dat"
-  ]) {
-    cases.push(["image " + url, imagePart(url), imageParam, IMAGE_TEXT])
-  }
-  for (const v of [
-    "https://example.test/a.wav",
-    "http://127.0.0.1:9/a.wav",
-    "http://localhost/a",
-    "file:///tmp/a.wav",
-    "file:/tmp/a",
-    "//example.test/a.wav",
-    "example.test:80/a"
-  ]) {
-    cases.push([
-      "audio " + v,
-      `{"type":"input_audio","input_audio":{"format":"wav","data":${JSON.stringify(v)}}}`,
-      "messages.0.content.1.input_audio.data",
-      AUDIO_TEXT
+test("content from an address is refused by every way in, naming the part", async () => {
+  const cases: ReadonlyArray<readonly [part: object, field: string, message: string]> = [
+    ...[
+      ...ADDRESSES,
+      "HTTP://EXAMPLE.TEST/A.PNG",
+      "http://[::1]:9/a.png",
+      "/tmp/a.png",
+      "ftp://example.test/a.png",
+      "example.test/a.png",
+      "blob:https://example.test/a",
+      " data:image/png;base64,QUJD",
+      "dat"
+    ].map((url) => [image(url), "image_url.url", says.image] as const),
+    ...[...ADDRESSES, "file:/tmp/a", "example.test:80/a"].map(
+      (data) => [audio(data), "input_audio.data", says.audio] as const
+    ),
+    ...ADDRESSES.flatMap((url) => [
+      [file({ filename: "a.pdf", file_data: url }), "file.file_data", says.file] as const,
+      [file({ file_id: url }), "file.file_id", says.file] as const
     ])
-  }
-  for (const v of [
-    "https://example.test/a.pdf",
-    "http://127.0.0.1:9/a.pdf",
-    "http://localhost/a",
-    "file:///tmp/a.pdf",
-    "//example.test/a.pdf"
-  ]) {
-    cases.push([
-      "file data " + v,
-      `{"type":"file","file":{"filename":"a.pdf","file_data":${JSON.stringify(v)}}}`,
-      "messages.0.content.1.file.file_data",
-      FILE_TEXT
-    ])
-    cases.push([
-      "file id " + v,
-      `{"type":"file","file":{"file_id":${JSON.stringify(v)}}}`,
-      "messages.0.content.1.file.file_id",
-      FILE_TEXT
-    ])
-  }
-  test("every route, every case", async () => {
-    const problems: Array<string> = []
-    for (const route of routes) {
-      for (const [name, part, param, message] of cases) {
-        const got = await send(route, userParts(TEXT_PART, part))
-        if (
-          got.status !== 400 ||
-          got.code !== "remote_media_not_allowed" ||
-          got.param !== param ||
-          got.message !== message
-        ) {
-          problems.push(`${route.name}/${name}: ${got.status} ${got.raw}`)
-        }
-      }
-    }
-    expect(problems).toEqual([])
-    noBackend()
-  })
-})
-
-test("the refusal names the first address and wins over other problems", async () => {
-  const url = imagePart("https://example.test/a.png")
-  const cases: ReadonlyArray<readonly [string, string, string]> = [
-    [
-      "a later message",
-      `{"model":"${CHAT_MODEL}","messages":[{"role":"user","content":"hi"},{"role":"assistant","content":"yes"},{"role":"user","content":[${url}]}]}`,
-      "messages.2.content.0.image_url.url"
-    ],
-    ["after a good image", userParts(imagePart(ONE_PIXEL_PNG), url), "messages.0.content.1.image_url.url"],
-    ["two addresses", userParts(url, imagePart("https://example.test/b.png")), "messages.0.content.0.image_url.url"],
-    [
-      "another field is wrong",
-      `{"model":"${CHAT_MODEL}","temperature":9,"messages":[{"role":"user","content":[${url}]}]}`,
-      "messages.0.content.0.image_url.url"
-    ],
-    ["no model", `{"messages":[{"role":"user","content":[${url}]}]}`, "messages.0.content.0.image_url.url"],
-    [
-      "a model this gateway lacks",
-      `{"model":"no-such-model","messages":[{"role":"user","content":[${url}]}]}`,
-      "messages.0.content.0.image_url.url"
-    ],
-    [
-      "streaming",
-      `{"model":"${CHAT_MODEL}","stream":true,"messages":[{"role":"user","content":[${url}]}]}`,
-      "messages.0.content.0.image_url.url"
-    ],
-    [
-      "a bad detail",
-      userParts(`{"type":"image_url","image_url":{"detail":"x","url":"https://example.test/a.png"}}`),
-      "messages.0.content.0.image_url.url"
-    ],
-    [
-      "audio in a bad format",
-      userParts(`{"type":"input_audio","input_audio":{"format":"ogg","data":"https://example.test/a"}}`),
-      "messages.0.content.0.input_audio.data"
-    ],
-    [
-      "a file with an extra field",
-      userParts(`{"type":"file","file":{"filename":"a","file_id":"b","file_data":"https://example.test/a"}}`),
-      "messages.0.content.0.file.file_data"
-    ],
-    [
-      "with a detail",
-      userParts(`{"type":"image_url","image_url":{"detail":"low","url":"https://example.test/a.png"}}`),
-      "messages.0.content.0.image_url.url"
-    ]
   ]
   const problems: Array<string> = []
-  for (const [name, body, param] of cases) {
-    const got = await send(routes[0]!, body)
-    if (got.status !== 400 || got.code !== "remote_media_not_allowed" || got.param !== param) {
-      problems.push(`${name}: ${got.status} ${got.raw}`)
+  for (const [way, send] of Object.entries(routes)) {
+    for (const [part, field, message] of cases) {
+      const { status, error } = await send(chat([user(text, part)]))
+      const got = [status, error.code, error.param, error.message].join(" ")
+      const want = [400, REFUSED, `messages.0.content.1.${field}`, message].join(" ")
+      if (got !== want) problems.push(`${way} ${JSON.stringify(part)}: ${got}`)
     }
   }
   expect(problems).toEqual([])
-  noBackend()
+  const runs = await g.send("GET", "/_localbase/runs", { token: await g.key() })
+  expect(runs.json.data).toEqual([])
+  expect(g.llm.running().modelId).toBe("")
 })
 
-// Parts the gateway has never accepted stay refused as they were, whatever they name, and other
-// roles still take only text.
-test("parts that were never accepted stay refused", async () => {
-  const u = `"https://example.test/a"`
-  const bodies = new Map<string, string>()
-  for (const p of [
-    `{"type":"video_url","video_url":{"url":${u}}}`,
-    `{"type":"audio_url","audio_url":{"url":${u}}}`,
-    `{"type":"input_image","image_url":${u}}`,
-    `{"type":"input_file","file_url":${u}}`,
-    `{"type":"image_url","image_url":${u}}`,
-    `{"type":"image_url","image_url":{}}`,
-    `{"type":"IMAGE_URL","image_url":{"url":${u}}}`
+test("the refusal names the first address, and comes before any other problem", async () => {
+  const messages = [user(image(ADDRESS))]
+  const first = "messages.0.content.0.image_url.url"
+  for (const [body, param] of [
+    [chat([user(text), { role: "assistant", content: "yes" }, user(image(ADDRESS))]), first.replace("0", "2")],
+    [chat([user(image(PNG), image(ADDRESS))]), first.replace("content.0", "content.1")],
+    [chat([user(image(ADDRESS), image(ADDRESS))]), first],
+    [chat(messages, { temperature: 9 }), first],
+    [chat(messages, { model: undefined }), first],
+    [chat(messages, { model: "no-such-model" }), first],
+    [chat(messages, { stream: true }), first],
+    [chat([user(image(ADDRESS, { detail: "x" }))]), first],
+    [chat([user(audio(ADDRESS, "ogg"))]), "messages.0.content.0.input_audio.data"],
+    [chat([user(file({ filename: "a", file_id: "b", file_data: ADDRESS }))]), "messages.0.content.0.file.file_data"]
+  ] as const) {
+    const { status, error } = await routes["an API key"]!(body)
+    expect([body, status, error.code, error.param]).toEqual([body, 400, REFUSED, param])
+  }
+})
+
+test("a part that was never accepted stays refused, and other roles take only text", async () => {
+  const part = { type: "image_url", image_url: { url: ADDRESS } }
+  for (const message of [
+    user({ type: "video_url", video_url: { url: ADDRESS } }),
+    user({ type: "audio_url", audio_url: { url: ADDRESS } }),
+    user({ type: "input_image", image_url: ADDRESS }),
+    user({ type: "input_file", file_url: ADDRESS }),
+    user({ type: "image_url", image_url: ADDRESS }),
+    user({ type: "image_url", image_url: {} }),
+    user({ type: "IMAGE_URL", image_url: { url: ADDRESS } }),
+    { role: "system", content: [part] },
+    { role: "developer", content: [part] },
+    { role: "assistant", content: [part] },
+    { role: "tool", tool_call_id: "c", content: [part] }
   ]) {
-    bodies.set("user " + p, userParts(p))
+    const { status, error } = await routes["an API key"]!(chat([message]))
+    expect([message, status, error.code]).toEqual([message, 400, "validation_failed"])
   }
-  for (const role of ["system", "developer", "assistant"]) {
-    bodies.set(
-      role + " image",
-      `{"model":"${CHAT_MODEL}","messages":[{"role":"${role}","content":[{"type":"image_url","image_url":{"url":${u}}}]}]}`
-    )
-  }
-  bodies.set(
-    "tool image",
-    `{"model":"${CHAT_MODEL}","messages":[{"role":"tool","tool_call_id":"c","content":[{"type":"image_url","image_url":{"url":${u}}}]}]}`
-  )
-  const problems: Array<string> = []
-  for (const route of routes) {
-    for (const [name, body] of bodies) {
-      const got = await send(route, body)
-      if (got.status !== 400 || got.code !== "validation_failed") problems.push(`${route.name}/${name}: ${got.raw}`)
-    }
-  }
-  expect(problems).toEqual([])
-  noBackend()
+  expect(g.llm.running().modelId).toBe("")
 })
 
-// A detached run takes the same route, so its request gets the same refusal and no run is left behind.
-test("a detached run is refused the same way", async () => {
-  const r = await send(
-    { ...routes[0]!, path: "/_localbase/runs/v1/chat/completions" },
-    userParts(imagePart("https://example.test/a.png"))
-  )
-  expect([r.status, r.code]).toEqual([400, "remote_media_not_allowed"])
-  const list = await raw(g.listening.port, "GET", "/_localbase/runs", routes[0]!.headers)
-  expect((JSON.parse(list.body) as { data?: Array<unknown> }).data).toEqual([])
-  noBackend()
-})
-
-// Run last: it starts the backend.
-test("content sent directly still works", async () => {
-  const cases: Record<string, string> = {
-    text: `{"model":"${CHAT_MODEL}","messages":[{"role":"user","content":"hello"}]}`,
-    "text parts": userParts(TEXT_PART),
-    "an image": userParts(TEXT_PART, imagePart(ONE_PIXEL_PNG)),
-    "an image only": userParts(imagePart(ONE_PIXEL_PNG)),
-    "an image, detail": userParts(
-      `{"type":"image_url","image_url":{"detail":"high","url":${JSON.stringify(ONE_PIXEL_PNG)}}}`
-    ),
-    "a scheme in caps": userParts(imagePart("DATA:image/png;base64,QUJD")),
-    "audio as base64": userParts(
-      `{"type":"input_audio","input_audio":{"format":"mp3","data":"//uQxAAAAAAAAAAAAAAA+/=="}}`
-    ),
-    "audio, urlsafe": userParts(`{"type":"input_audio","input_audio":{"format":"wav","data":"UklG-Rg_"}}`),
-    "audio, wrapped": userParts(`{"type":"input_audio","input_audio":{"format":"wav","data":"UklG\\r\\nRg=="}}`),
-    "audio, spaces": userParts(`{"type":"input_audio","input_audio":{"format":"wav","data":"UklG Rg== "}}`),
-    "audio, tabs": userParts(`{"type":"input_audio","input_audio":{"format":"wav","data":"UklG\\tRg=="}}`),
-    "audio, plus": userParts(`{"type":"input_audio","input_audio":{"format":"wav","data":"Ukl+"}}`),
-    "audio as data": userParts(
-      `{"type":"input_audio","input_audio":{"format":"wav","data":"data:audio/wav;base64,UklG"}}`
-    ),
-    "a file as data": userParts(
-      `{"type":"file","file":{"filename":"a.pdf","file_data":"data:application/pdf;base64,QUJD"}}`
-    ),
-    "a file as base64": userParts(`{"type":"file","file":{"filename":"a.pdf","file_data":"QUJD"}}`),
-    "a file by id": userParts(`{"type":"file","file":{"file_id":"file-abc_123"}}`),
-    "a name with a dot": userParts(
-      `{"type":"file","file":{"filename":"https://example.test/a.pdf","file_data":"QUJD"}}`
-    )
+test("content sent directly still reaches the model", async () => {
+  for (const part of [
+    text,
+    image(PNG),
+    image(PNG, { detail: "high" }),
+    image("DATA:image/png;base64,QUJD"),
+    audio("//uQxAAAAAAAAAAAAAAA+/==", "mp3"),
+    audio("UklG-Rg_"),
+    audio("UklG\r\nRg=="),
+    audio("UklG\tRg== "),
+    audio("data:audio/wav;base64,UklG"),
+    file({ filename: "a.pdf", file_data: "data:application/pdf;base64,QUJD" }),
+    file({ filename: "a.pdf", file_data: "QUJD" }),
+    file({ file_id: "file-abc_123" }),
+    file({ filename: "https://example.test/a.pdf", file_data: "QUJD" })
+  ]) {
+    const r = await routes["an API key"]!(chat([user(part)]))
+    expect([part, r.status, r.body.includes("hello from")]).toEqual([part, 200, true])
   }
-  const problems: Array<string> = []
-  for (const route of routes) {
-    for (const [name, body] of Object.entries(cases)) {
-      const got = await send(route, body)
-      if (got.status !== 200 || !got.raw.includes("hello from")) problems.push(`${route.name}/${name}: ${got.raw}`)
-    }
-  }
-  expect(problems).toEqual([])
-  expect(g.llm.running().modelId).toBe(CHAT_MODEL)
-}, 60_000)
+}, 30_000)

@@ -1,420 +1,339 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { afterAll, expect, test } from "bun:test"
+/** The event log and the audit log on disk: rotation, links, outages, and a second process on the same files. */
+import { describe, expect, test } from "bun:test"
+import { Effect } from "effect"
 import * as fs from "node:fs"
 import { join } from "node:path"
-import { ARCHIVES, describeOutage, ROTATE_BYTES, Sink } from "../../src/obs/sink.ts"
+import { Handler, LevelInfo, LevelWarn } from "../../src/obs/handler.ts"
+import { snapshot } from "../../src/obs/read.ts"
+import { ARCHIVES, AUDIT_OVERRUN, describeOutage, ROTATE_BYTES, Sink } from "../../src/obs/sink.ts"
 import {
   Captured,
-  cleanup,
   count,
-  failingSink,
+  info,
   isRoot,
-  nearFull,
+  leaveRoom,
+  openLog,
+  outsider,
   perm,
   read,
   size,
-  stopRotation,
-  tempDir,
-  victim,
-  victimUntouched,
-  wantUnsafe
+  stick,
+  tempDir
 } from "./helpers.ts"
 
-afterAll(cleanup)
+const LONG = "over the limit\n"
 
-test("a full log rotates and both files stay private", () => {
-  const dir = join(tempDir(), "logs")
-  const s = Sink.openSync(dir)
-  try {
+describe("rotation", () => {
+  test("happens when a line doesn't fit, and every file stays private", () => {
+    const { s, dir } = openLog()
     expect(perm(dir)).toBe(0o700)
-    expect(perm(s.path())).toBe(0o600)
-    // A line that exactly fills the file stays; the next one rotates.
-    nearFull(s, 6)
+    leaveRoom(s, 5)
     s.writeLine("fits\n")
-    expect(fs.existsSync(join(dir, "events.1.jsonl"))).toBe(false)
-    s.size = ROTATE_BYTES - 1
+    expect(fs.existsSync(s.archive(1))).toBe(false)
     s.writeLine("second\n")
-    const archive = join(dir, "events.1.jsonl")
-    expect(perm(archive)).toBe(0o600)
     expect(read(s.path())).toBe("second\n")
-    expect(read(archive).endsWith("fits\n")).toBe(true)
-  } finally {
-    s.close()
-  }
-})
+    expect(read(s.archive(1)).endsWith("fits\n")).toBe(true)
+    expect([perm(s.path()), perm(s.archive(1))]).toEqual([0o600, 0o600])
+  })
 
-test("five archives are kept", () => {
-  const dir = tempDir()
-  const s = Sink.openSync(dir)
-  try {
-    const kept = 5 // written out: a change to the constant must fail here
-    for (let i = 1; i <= kept + 3; i++) {
+  test("keeps five archives, the newest first", () => {
+    const { s, dir } = openLog()
+    for (let i = 1; i <= 8; i++) {
       s.writeLine(`generation ${i}\n`)
-      s.size = ROTATE_BYTES // the next write rotates
+      s.size = ROTATE_BYTES
     }
     s.writeLine("newest\n")
-    expect(read(s.path())).toBe("newest\n")
-    for (let i = 1; i <= kept; i++) {
-      expect(read(join(dir, `events.${i}.jsonl`))).toBe(`generation ${kept + 3 - i + 1}\n`)
-    }
-    expect(fs.existsSync(join(dir, `events.${kept + 1}.jsonl`))).toBe(false)
-    expect(fs.readdirSync(dir).length).toBe(kept + 1)
-  } finally {
+    expect(
+      fs
+        .readdirSync(dir)
+        .sort()
+        .map((name) => read(join(dir, name)))
+    ).toEqual([...[8, 7, 6, 5, 4].map((i) => `generation ${i}\n`), "newest\n"])
+  })
+
+  test("counts what a log held when it was opened", () => {
+    const { s, dir } = openLog()
+    s.writeLine("before\n")
     s.close()
-  }
+    const again = openLog(dir).s
+    again.writeLine("after\n")
+    expect(read(again.path())).toBe("before\nafter\n")
+    leaveRoom(again, 1)
+    again.close()
+    openLog(dir).s.writeLine("next\n")
+    expect(fs.existsSync(again.archive(1))).toBe(true)
+  })
+
+  test("still writes a line longer than a whole log", () => {
+    const { s } = openLog()
+    const line = new Uint8Array(ROTATE_BYTES + 10).fill(0x78)
+    s.writeLine(line)
+    expect(size(s.path())).toBe(line.length)
+  })
+
+  test("takes up a file a crash left between its two renames, as the newest archive", () => {
+    const { s } = openLog()
+    fs.writeFileSync(s.rotatingPath(), "left by a crash\n", { mode: 0o600 })
+    fs.writeFileSync(s.archive(1), "older\n", { mode: 0o600 })
+    leaveRoom(s, 6)
+    s.writeLine(LONG)
+    expect([read(s.archive(2)), read(s.archive(3))]).toEqual(["left by a crash\n", "older\n"])
+    expect(size(s.archive(1))).toBe(ROTATE_BYTES - 6)
+    expect(fs.existsSync(s.rotatingPath())).toBe(false)
+  })
 })
 
-test("reopening counts the existing size", () => {
-  const dir = tempDir()
-  let s = Sink.openSync(dir)
-  s.writeLine("before\n")
-  s.close()
-  s = Sink.openSync(dir)
-  expect(s.size).toBe(7)
-  s.writeLine("after\n")
-  expect(read(s.path())).toBe("before\nafter\n")
-  nearFull(s, 1)
-  s.close()
-  s = Sink.openSync(dir)
-  s.writeLine("next\n")
-  expect(fs.existsSync(join(dir, "events.1.jsonl"))).toBe(true)
-  s.close()
+describe("a planted link", () => {
+  test("in place of the log is refused", () => {
+    const [dir, other] = [tempDir(), outsider()]
+    fs.symlinkSync(other.path, join(dir, "events.jsonl"))
+    expect(() => Sink.openSync(dir)).toThrow("symbolic link")
+    other.expectUntouched()
+  })
+
+  test("is never written through by a rotation", () => {
+    const [{ s }, other] = [openLog(), outsider()]
+    fs.symlinkSync(other.path, s.archive(ARCHIVES))
+    s.size = ROTATE_BYTES
+    s.writeLine("moves the link along\n")
+    fs.renameSync(s.path(), s.path() + ".moved")
+    fs.symlinkSync(other.path, s.path())
+    s.size = ROTATE_BYTES
+    s.writeLine("meets the link\n")
+    other.expectUntouched()
+  })
+
+  test("in place of the audit log sends its events to stderr, without naming a path", () => {
+    const [{ s, dir, complaints }, other] = [openLog(), outsider()]
+    fs.symlinkSync(other.path, join(dir, "audit.jsonl"))
+    s.writeAudit("what someone did\n")
+    other.expectUntouched()
+    expect(complaints.text).toContain("what someone did")
+    expect(s.outages()).toMatchObject([{ log: "audit", onStderr: 1, reason: expect.stringMatching(/./) }])
+    expect(complaints.text + s.outages()[0]?.reason).not.toContain(dir)
+  })
 })
 
-test("an oversized line is still written", () => {
-  const s = Sink.openSync(tempDir())
-  const big = new Uint8Array(ROTATE_BYTES + 10).fill(0x78)
-  s.writeLine(big)
-  expect(size(s.path())).toBe(big.length)
-  s.close()
-})
-
-test("interleaved writers lose and double nothing across a rotation", async () => {
-  const dir = tempDir()
-  const s = Sink.openSync(dir)
-  nearFull(s, 200)
-  const writers = 8
-  const each = 50
-  await Promise.all(
-    Array.from({ length: writers }, async (_, w) => {
-      for (let i = 0; i < each; i++) {
-        s.writeLine(`w${w}-${i}\n`)
-        await Promise.resolve()
+describe("the event log", () => {
+  test.skipIf(isRoot)(
+    "that can't rotate stays bounded, says so once, and recovers with a count of what it lost",
+    () => {
+      const { s, complaints } = openLog()
+      const mirror = new Captured()
+      s.mirror = mirror
+      expect(s.outages()).toEqual([])
+      leaveRoom(s, 6)
+      const stuck = stick(s)
+      for (let i = 0; i < 3; i++) s.writeLine(LONG)
+      expect(size(s.path())).toBe(ROTATE_BYTES - 6)
+      expect([count(complaints.text, "dropping"), count(mirror.text, LONG)]).toEqual([1, 3])
+      const [outage] = s.outages()
+      if (outage === undefined) throw new Error("no outage")
+      expect(outage).toMatchObject({ log: "events", dropped: 3, path: s.path(), sizeBytes: s.size })
+      const said = describeOutage(outage, new Date(Date.parse(outage.since) + 90_000))
+      for (const want of ["events log", s.path(), "permission denied", "1m30s ago", "3 events lost"]) {
+        expect(said).toContain(want)
       }
-    })
-  )
-  const seen = new Map<string, number>()
-  for (const name of ["events.jsonl", "events.1.jsonl"]) {
-    for (const line of read(join(dir, name)).replaceAll("\x00", "").split("\n")) {
-      if (line !== "") seen.set(line, (seen.get(line) ?? 0) + 1)
+      stuck.free()
+      s.writeLine("back, and over the limit\n")
+      expect(read(s.path())).toBe("back, and over the limit\n")
+      expect(complaints.text).toContain("3 events")
+      expect(s.outages()).toEqual([])
     }
-  }
-  expect(fs.existsSync(join(dir, "events.1.jsonl"))).toBe(true)
-  for (let w = 0; w < writers; w++) for (let i = 0; i < each; i++) expect(seen.get(`w${w}-${i}`)).toBe(1)
-  s.close()
+  )
+
+  test("that can't rotate leaves its archives alone, however often it tries", () => {
+    const { s } = openLog()
+    const archives = Array.from({ length: ARCHIVES }, (_, i) => s.archive(i + 1))
+    for (const path of archives) fs.writeFileSync(path, path, { mode: 0o600 })
+    leaveRoom(s, 6)
+    fs.mkdirSync(join(s.rotatingPath(), "in the way"), { recursive: true, mode: 0o700 })
+    for (let i = 0; i < ARCHIVES + 2; i++) s.writeLine(LONG)
+    expect(archives.map(read)).toEqual(archives)
+  })
+
+  test.skipIf(isRoot)("that can't be opened again keeps its archives, and comes back when it can", () => {
+    const { s, complaints } = openLog()
+    leaveRoom(s, 6)
+    s.f?.close()
+    s.f = undefined // as a failed open leaves it
+    fs.writeFileSync(s.archive(1), "old", { mode: 0o600 })
+    const stuck = stick(s)
+    fs.chmodSync(s.path(), 0o000)
+    s.writeLine("lost\n")
+    s.writeLine("lost too\n")
+    expect([read(s.archive(1)), count(complaints.text, "dropping")]).toEqual(["old", 1])
+    stuck.free()
+    fs.chmodSync(s.path(), 0o600)
+    s.writeLine("back\n")
+    expect(read(s.path()).endsWith("back\n")).toBe(true)
+  })
+
+  test("whose archives can't move keeps the new line, and says what it lost without a path", () => {
+    const { s, dir, complaints } = openLog()
+    for (let i = 1; i <= ARCHIVES; i++) {
+      fs.mkdirSync(join(s.archive(i), "in the way"), { recursive: true, mode: 0o700 })
+    }
+    leaveRoom(s, 6)
+    s.writeLine(LONG)
+    expect(read(s.path())).toBe(LONG)
+    expect(complaints.text).toContain("could not keep the last events log")
+    expect(complaints.text).not.toContain(dir)
+  })
+
+  test("on a full disk loses the torn line and not the next", () => {
+    const { s, complaints } = openLog()
+    const write = s.write
+    s.write = (p) => ({ n: write(p.subarray(0, p.length / 2)).n, err: new Error("no space left on device") })
+    s.writeLine(`{"first":1}\n`)
+    expect(complaints.text).toContain("no space left")
+    expect(size(s.path())).toBe(s.size)
+    s.write = write
+    s.writeLine(`{"second":2}\n`)
+    expect(read(s.path()).split("\n").slice(1)).toEqual([`{"second":2}`, ""])
+  })
+
+  test("written to after it closes is quiet", () => {
+    const { s, complaints } = openLog()
+    expect(s.close()).toBeUndefined()
+    const mirror = new Captured()
+    s.mirror = mirror
+    s.writeLine("late\n")
+    expect([complaints.text, mirror.text]).toEqual(["", "late\n"])
+  })
 })
 
-test("a planted link is refused", () => {
-  const dir = tempDir()
-  const v = victim()
-  fs.symlinkSync(v.path, join(dir, "events.jsonl"))
-  let err: unknown
-  try {
-    Sink.openSync(dir)
-  } catch (e) {
-    err = e
-  }
-  wantUnsafe(err, "symbolic link")
-  victimUntouched(v)
-})
-
-test("rotation stays private and never writes through a link", () => {
-  const dir = tempDir()
-  const s = Sink.openSync(dir)
-  s.complaints = new Captured()
-  s.writeLine("first\n")
-  s.size = ROTATE_BYTES
-  s.writeLine("second\n")
-  for (const name of ["events.jsonl", "events.1.jsonl"]) expect(perm(join(dir, name))).toBe(0o600)
-  const v = victim()
-  s.size = ROTATE_BYTES
-  // Rotating renames the active path and opens it again; a link at that next open must be refused.
-  // Plant one in the archive's place too: it is renamed, not followed.
-  fs.symlinkSync(v.path, join(dir, "events.5.jsonl"))
-  s.writeLine("third\n")
-  s.size = ROTATE_BYTES
-  fs.renameSync(s.path(), s.path() + ".moved")
-  fs.symlinkSync(v.path, s.path())
-  s.writeLine("fourth\n")
-  victimUntouched(v)
-  s.close()
-})
-
-test.skipIf(isRoot)("a log that cannot rotate stays bounded, says so and recovers", () => {
-  const { s, complaints } = failingSink()
-  nearFull(s, 6)
-  const before = size(s.path())
-  stopRotation(s)
-  const mirrored = new Captured()
-  s.mirror = mirrored
-  for (let i = 0; i < 3; i++) s.writeLine("over the limit\n")
-  expect(size(s.path())).toBe(before)
-  expect(count(complaints.toString(), "dropping")).toBe(1)
-  expect(count(mirrored.toString(), "over the limit")).toBe(3)
-
-  // And it recovers by itself, saying how many were lost.
-  fs.chmodSync(s.dir, 0o700)
-  s.writeLine("back, and over the limit\n")
-  expect(read(s.path())).toBe("back, and over the limit\n")
-  expect(complaints.toString()).toContain("3 events")
-})
-
-// Retrying the rotation must not eat the archives.
-test("failed rotations leave the archives alone", () => {
-  const { s } = failingSink()
-  for (let i = 1; i <= ARCHIVES; i++) fs.writeFileSync(join(s.dir, `events.${i}.jsonl`), String(i), { mode: 0o600 })
-  nearFull(s, 6)
-  // Only the active file is stuck: the name it would move through is a directory with something in it.
-  fs.mkdirSync(join(s.rotatingPath(), "x"), { recursive: true, mode: 0o700 })
-  for (let i = 0; i < ARCHIVES + 2; i++) s.writeLine("over the limit\n")
-  for (let i = 1; i <= ARCHIVES; i++) expect(read(join(s.dir, `events.${i}.jsonl`))).toBe(String(i))
-})
-
-// A file that cannot be opened again must not move the archives either, and comes back when it can.
-test.skipIf(isRoot)("a log that cannot reopen keeps its archives", () => {
-  const { s, complaints } = failingSink()
-  nearFull(s, 6)
-  // Force the state a failed open leaves.
-  s.f?.close()
-  s.f = undefined
-  fs.writeFileSync(join(s.dir, "events.1.jsonl"), "old", { mode: 0o600 })
-  stopRotation(s)
-  fs.chmodSync(s.path(), 0o000)
-  s.writeLine("lost\n")
-  s.writeLine("lost too\n")
-  expect(read(join(s.dir, "events.1.jsonl"))).toBe("old")
-  expect(count(complaints.toString(), "dropping")).toBe(1)
-  fs.chmodSync(s.dir, 0o700)
-  fs.chmodSync(s.path(), 0o600)
-  s.writeLine("back\n")
-  expect(read(s.path()).endsWith("back\n")).toBe(true)
-})
-
-// A short write (a full disk) is reported and the size stays true. What it left is a torn line, so
-// the next line starts on its own: one torn line costs one event, not two.
-test("a short write is reported and does not tear the next line", () => {
-  const { s, complaints } = failingSink()
-  const real = s.write
-  s.write = (p) => ({ n: real(p.subarray(0, Math.floor(p.length / 2))).n, err: new Error("no space left on device") })
-  s.writeLine(`{"first":1}` + "\n")
-  expect(complaints.toString()).toContain("no space left")
-  expect(size(s.path())).toBe(s.size)
-  s.write = real
-  s.writeLine(`{"second":2}` + "\n")
-  const got = read(s.path()).split("\n")
-  expect(got.length).toBe(3)
-  expect(got[1]).toBe(`{"second":2}`)
-})
-
-// Archives that can't move cost the old logs, not the new line, and it is reported.
-test("archives that cannot move are reported and the line is kept", () => {
-  const { s, complaints } = failingSink()
-  for (let i = 1; i <= ARCHIVES; i++) {
-    fs.mkdirSync(join(s.dir, `events.${i}.jsonl`, "x"), { recursive: true, mode: 0o700 })
-  }
-  nearFull(s, 6)
-  s.writeLine("over the limit\n")
-  expect(read(s.path())).toBe("over the limit\n")
-  expect(complaints.toString()).toContain("could not keep the last events log")
-  expect(complaints.toString()).not.toContain(s.dir)
-  expect(complaints.toString()).not.toContain("dropping")
-})
-
-/** A sink with its audit log started, its limit nearly reached and rotation impossible. */
-const stuckAudit = () => {
-  const { s, complaints } = failingSink()
-  s.writeAudit("first\n")
-  const a = s.audit
-  if (a === undefined) throw new Error("no audit log")
-  fs.truncateSync(a.path(), ROTATE_BYTES - 6)
-  a.size = ROTATE_BYTES - 6
-  stopRotation(s)
-  return { s, a, complaints }
-}
-
-// The main log drops lines in an outage. An audit log keeps them, in a small overrun.
-test.skipIf(isRoot)("an audit log that cannot rotate keeps its events", () => {
-  const { s, a, complaints } = stuckAudit()
-  for (let i = 0; i < 3; i++) s.writeAudit("what someone did\n")
-  expect(count(read(a.path()), "what someone did")).toBe(3)
-  expect(count(complaints.toString(), "past its limit")).toBe(1)
-  const out = s.outages()
-  expect(out.length).toBe(1)
-  const o = out[0]
-  expect(o?.log).toBe("audit")
-  expect(o?.path).toBe(a.path())
-  expect(o?.dropped).toBe(0)
-  expect(o?.sizeBytes).toBe(a.size)
-  expect(o?.reason).toContain("permission denied")
-  expect(o?.since).not.toBe("")
-  expect(o?.reason).not.toContain(s.dir)
-
-  // And it catches up by itself.
-  fs.chmodSync(s.dir, 0o700)
-  s.writeAudit("back\n")
-  expect(s.outages()).toEqual([])
-  expect(read(a.path())).toBe("back\n")
-})
-
-// The overrun is small and it ends: past it the file stops growing and events go to stderr, whole,
-// and past that they are lost, and it says so once.
-test.skipIf(isRoot)("an audit log past its overrun goes to stderr, then reports loss", () => {
-  const { s, a, complaints } = stuckAudit()
-  fs.truncateSync(a.path(), ROTATE_BYTES + a.overrun)
-  a.size = ROTATE_BYTES + a.overrun
-  const before = a.size
-  s.writeAudit("keep this\n")
-  s.writeAudit("and this\n")
-  expect(size(a.path())).toBe(before)
-  expect(complaints.toString()).toContain("keep this\n")
-  expect(complaints.toString()).toContain("and this\n")
-  expect(count(complaints.toString(), "its events follow")).toBe(1)
-  let out = s.outages()
-  expect(out.length).toBe(1)
-  expect(out[0]?.onStderr).toBe(2)
-  expect(out[0]?.dropped).toBe(0)
-
-  a.spilled = a.overrun - 4
-  const written = complaints.length
-  s.writeAudit("over\n")
-  s.writeAudit("over\n")
-  expect(complaints.toString().slice(written)).not.toContain("over\n")
-  expect(count(complaints.toString(), "LOST")).toBe(1)
-  out = s.outages()
-  expect(out.length).toBe(1)
-  expect(out[0]?.dropped).toBe(2)
-})
-
-test("an audit log that cannot open does not lose the line silently", () => {
-  const { s, complaints } = failingSink()
-  fs.mkdirSync(join(s.dir, "audit.jsonl"), { mode: 0o700 })
-  s.writeAudit("what someone did\n")
-  expect(complaints.toString()).toContain("what someone did\n")
-  expect(s.auditErr()).toBeDefined()
-  const out = s.outages()
-  expect(out.length).toBe(1)
-  expect(out[0]?.log).toBe("audit")
-  expect(out[0]?.onStderr).toBe(1)
-})
-
-// The main log's outage is reported too, with what it lost, and ends when the log recovers.
-test.skipIf(isRoot)("the main log's outage is reported until it recovers", () => {
-  const { s } = failingSink()
-  expect(s.outages()).toEqual([])
-  nearFull(s, 6)
-  stopRotation(s)
-  s.writeLine("over the limit\n")
-  s.writeLine("over the limit\n")
-  const out = s.outages()
-  expect(out.length).toBe(1)
-  const o = out[0]
-  if (o === undefined) throw new Error("no outage")
-  expect(o.log).toBe("events")
-  expect(o.dropped).toBe(2)
-  expect(o.path).toBe(s.path())
-  expect(o.sizeBytes).toBe(s.size)
-  const since = Date.parse(o.since)
-  expect(Number.isNaN(since)).toBe(false)
-  const line = describeOutage(o, new Date(since + 90_000))
-  for (const want of ["events log", s.path(), "permission denied", "1m30s ago", "2 events lost"]) {
-    expect(line).toContain(want)
-  }
-  fs.chmodSync(s.dir, 0o700)
-  s.writeLine("over the limit\n")
-  expect(s.outages()).toEqual([])
-})
-
-// The command line writes its audit events to the same file as a running gateway, so what the
-// gateway counted is not the whole file.
-test.skipIf(isRoot)("another process's appends count towards the limit", () => {
-  const { s } = failingSink()
-  const other = Sink.openSync(s.dir)
-  try {
-    nearFull(s, 100)
+describe("another process on the same log", () => {
+  test.skipIf(isRoot)("counts towards its limit", () => {
+    const { s, dir } = openLog()
+    const other = openLog(dir).s
+    leaveRoom(s, 100)
     other.size = s.size
     other.writeLine("x".repeat(90) + "\n")
-    stopRotation(s)
-    s.writeLine("y".repeat(50) + "\n") // fits by what s counted alone
+    stick(s)
+    s.writeLine("y".repeat(50) + "\n")
     expect(size(s.path())).toBeLessThanOrEqual(ROTATE_BYTES)
-  } finally {
-    other.close()
-  }
-})
+  })
 
-// And it can rotate the file: the gateway then follows, or it would write to an archive.
-test("a file rotated by another process is followed", () => {
-  const { s } = failingSink()
-  const other = Sink.openSync(s.dir)
-  try {
-    nearFull(s, 6)
+  test("that rotates it is followed to the new file", () => {
+    const { s, dir } = openLog()
+    const other = openLog(dir).s
+    leaveRoom(s, 6)
     other.size = s.size
     other.writeLine("rotated by the other one\n")
     s.writeLine("mine, too long for what was left\n")
     expect(read(s.path())).toBe("rotated by the other one\nmine, too long for what was left\n")
-    expect(fs.existsSync(join(s.dir, "events.2.jsonl"))).toBe(false)
-    expect(size(join(s.dir, "events.1.jsonl"))).toBe(ROTATE_BYTES - 6)
-  } finally {
-    other.close()
+    expect([size(s.archive(1)), fs.existsSync(s.archive(2))]).toEqual([ROTATE_BYTES - 6, false])
+  })
+})
+
+describe("the audit log", () => {
+  const CHANGE = ["event", "audit.api-key-changed"] as const
+
+  test("is a private file of its own, that events only named like one stay out of", () => {
+    const { s, dir } = openLog()
+    const log = new Handler(s, LevelInfo)
+    log.log(LevelInfo, "A change.", CHANGE, ["action", "create"])
+    log.log(LevelWarn, "A request.", ["event", "http.request"])
+    log.log(LevelInfo, "Not quite.", ["event", "auditing.something"])
+    s.close()
+    const names = (file: string) => [...read(join(dir, file)).matchAll(/"eventName":"([^"]+)"/g)].map((m) => m[1])
+    expect(names("audit.jsonl")).toEqual([CHANGE[1]])
+    expect(names("events.jsonl")).toEqual([CHANGE[1], "http.request", "auditing.something"])
+    expect(perm(join(dir, "audit.jsonl"))).toBe(0o600)
+    expect(s.audit?.f?.closed).toBe(true)
+  })
+
+  test("outlasts a flood of other events, and only a reader that asks sees it", () => {
+    const { s, dir } = openLog()
+    info(s, "A change.", CHANGE, ["target_id", "the-one-that-matters"])
+    for (let i = 0; i <= ARCHIVES + 1; i++) {
+      s.size = ROTATE_BYTES
+      s.writeLine("a request\n")
+    }
+    const found = (audit: boolean) => Effect.runSync(snapshot(join(dir, ".."), { audit }, 10)).map((e) => e.raw)
+    expect(found(true)).toEqual([expect.stringContaining("the-one-that-matters")])
+    expect(found(false)).toEqual([])
+  })
+
+  test("rotates by itself, and keeps as many archives", () => {
+    const { s, dir } = openLog()
+    for (let i = 0; i <= ARCHIVES + 2; i++) {
+      s.writeAudit("a change\n")
+      if (s.audit !== undefined) s.audit.size = ROTATE_BYTES
+    }
+    expect(fs.readdirSync(dir).filter((name) => name.startsWith("audit")).length).toBe(ARCHIVES + 1)
+    expect(fs.existsSync(s.archive(1))).toBe(false)
+  })
+
+  test("answers for itself alone: whether its last write failed, whatever the event log did", () => {
+    const { s, dir } = openLog()
+    const write = () => info(s, "A change.", CHANGE)
+    s.f?.close()
+    write()
+    expect(s.auditErr()).toBeUndefined()
+    expect(read(join(dir, "audit.jsonl"))).not.toBe("")
+    const { audit } = s
+    if (audit === undefined) throw new Error("no audit log")
+    const working = audit.write
+    audit.write = () => ({ n: 0, err: Object.assign(new Error("permission denied"), { code: "EACCES" }) })
+    write()
+    expect(s.auditErr()).toBeDefined()
+    audit.write = working
+    write()
+    expect(s.auditErr()).toBeUndefined()
+  })
+
+  const stuckAudit = () => {
+    const { s, dir, complaints } = openLog()
+    s.writeAudit("first\n")
+    if (s.audit === undefined) throw new Error("no audit log")
+    leaveRoom(s.audit, 6)
+    return { s, dir, a: s.audit, complaints, free: stick(s).free }
   }
-})
 
-// A crash between the two renames leaves the rotating file. It is the newest archive.
-test("a file left mid-rotation becomes an archive", () => {
-  const { s } = failingSink()
-  fs.writeFileSync(s.rotatingPath(), "left by a crash\n", { mode: 0o600 })
-  fs.writeFileSync(s.archive(1), "older\n", { mode: 0o600 })
-  nearFull(s, 6)
-  s.writeLine("over the limit\n")
-  expect(read(s.archive(2))).toBe("left by a crash\n")
-  expect(read(s.archive(3))).toBe("older\n")
-  expect(size(s.archive(1))).toBe(ROTATE_BYTES - 6)
-  expect(fs.existsSync(s.rotatingPath())).toBe(false)
-})
+  test.skipIf(isRoot)("that can't rotate goes past its limit and keeps every event, until it can", () => {
+    const { s, dir, a, complaints, free } = stuckAudit()
+    for (let i = 0; i < 3; i++) s.writeAudit("what someone did\n")
+    expect([count(read(a.path()), "what someone did"), count(complaints.text, "past its limit")]).toEqual([3, 1])
+    const outage = { log: "audit", path: a.path(), dropped: 0, sizeBytes: a.size }
+    expect(s.outages()).toMatchObject([{ ...outage, reason: expect.stringContaining("permission denied") }])
+    expect(s.outages()[0]?.reason).not.toContain(dir)
+    free()
+    s.writeAudit("back\n")
+    expect([s.outages(), read(a.path())]).toEqual([[], "back\n"])
+  })
 
-// A planted link is the case most likely to name a path: it stays out of the complaint and the reason.
-test("a planted link does not put the path in a complaint", () => {
-  const { s, complaints } = failingSink()
-  const target = join(tempDir(), "elsewhere")
-  fs.writeFileSync(target, "", { mode: 0o600 })
-  fs.symlinkSync(target, join(s.dir, "audit.jsonl"))
-  s.writeAudit("what someone did\n")
-  expect(read(target)).toBe("")
-  expect(complaints.toString()).not.toContain(s.dir)
-  const out = s.outages()
-  expect(out.length).toBe(1)
-  expect(out[0]?.reason).not.toContain(s.dir)
-  expect(out[0]?.reason).not.toBe("")
-  expect(complaints.toString()).toContain("what someone did")
-})
+  test.skipIf(isRoot)("past its overrun goes to stderr, and past that says once that events are lost", () => {
+    const { s, a, complaints } = stuckAudit()
+    leaveRoom(a, -AUDIT_OVERRUN)
+    s.writeAudit("keep this\n")
+    s.writeAudit("and this\n")
+    expect(size(a.path())).toBe(ROTATE_BYTES + AUDIT_OVERRUN)
+    expect(complaints.text).toMatch(/its events follow[^]*keep this\n[^]*and this\n/)
+    expect(count(complaints.text, "its events follow")).toBe(1)
+    expect(s.outages()).toMatchObject([{ onStderr: 2, dropped: 0 }])
+    a.spilled = AUDIT_OVERRUN - 4
+    s.writeAudit("lost\n")
+    s.writeAudit("lost\n")
+    expect(complaints.text).not.toContain("lost\n")
+    expect(count(complaints.text, "LOST")).toBe(1)
+    expect(s.outages()).toMatchObject([{ dropped: 2 }])
+  })
 
-// doctor is where someone decides whether to act, so a copy on stderr doesn't read as safe.
-test("an outage says how long the stderr copy lasts", () => {
-  const line = describeOutage(
-    { log: "audit", path: "", sizeBytes: 0, reason: "", since: "", dropped: 0, onStderr: 2 },
-    new Date()
-  )
-  expect(line).toContain("2 kept only in the service's stderr")
-  expect(line.includes("newest 1 MiB survives the next start")).toBe(process.platform === "darwin")
-})
-
-// Writing after Close is the end of shutdown, not a failing log.
-test("writing after close is quiet", () => {
-  const { s, complaints } = failingSink()
-  expect(s.close()).toBeUndefined()
-  const mirrored = new Captured()
-  s.mirror = mirrored
-  s.writeLine("late\n")
-  expect(complaints.length).toBe(0)
-  expect(mirrored.toString()).toBe("late\n")
+  test("that can't be opened sends its events to stderr", () => {
+    const { s, dir, complaints } = openLog()
+    fs.mkdirSync(join(dir, "audit.jsonl"), { mode: 0o700 })
+    s.writeAudit("what someone did\n")
+    expect(complaints.text).toContain("what someone did\n")
+    expect(s.auditErr()).toBeDefined()
+    const [outage] = s.outages()
+    if (outage === undefined) throw new Error("no outage")
+    expect(outage).toMatchObject({ log: "audit", onStderr: 1 })
+    const said = describeOutage(outage, new Date())
+    expect(said).toContain("1 kept only in the service's stderr")
+    expect(said.includes("newest 1 MiB survives the next start")).toBe(process.platform === "darwin")
+  })
 })

@@ -13,7 +13,14 @@ import * as Metrics from "../obs/Metrics.ts"
 import type { Store } from "../store/handle.ts"
 import { joinHostPort } from "../shared/address.ts"
 import { errorText } from "../shared/errors.ts"
-import { BackendStartError, failure, type RuntimeFailure, StartupFailedError, unavailable } from "./errors.ts"
+import {
+  BackendStartError,
+  failure,
+  LaunchError,
+  type RuntimeFailure,
+  StartupFailedError,
+  unavailable
+} from "./errors.ts"
 import {
   logAdmissionRejected,
   logStartFailed,
@@ -66,7 +73,7 @@ export const settle = (memory: Controller, demand: Demand, hooks: Hooks) =>
 
 /**
  * Logs a failed start and fails with it. A backend the person chose, or an imported model, reports
- * its own error.
+ * its own error, and one this computer can't run says what is missing.
  */
 export const startFailed =
   (runtime: string, ownBackendId: string | undefined) =>
@@ -75,9 +82,11 @@ export const startFailed =
     return logStartFailed(runtime, detail).pipe(
       Effect.andThen(
         Effect.fail(
-          ownBackendId === undefined
-            ? new StartupFailedError({ detail })
-            : new BackendStartError({ backendId: ownBackendId, detail })
+          cause instanceof LaunchError
+            ? cause
+            : ownBackendId === undefined
+              ? new StartupFailedError({ detail })
+              : new BackendStartError({ backendId: ownBackendId, detail })
         )
       )
     )

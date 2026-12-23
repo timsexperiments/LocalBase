@@ -105,7 +105,7 @@ const runBackup = (c: Ctx) =>
       )
       .pipe(saysWhenInterrupted(c, "Interrupted. Nothing was kept, and its working files are gone."))
     // On stderr, so it is seen even when the output goes somewhere else.
-    c.error`${res.warning}`
+    for (const line of res.warning.split("\n")) c.error`${line}`
     for (const caution of res.cautions) c.error`${caution}`
     if (res.dryRun) c.info`Dry run: nothing was written. It would go to ${res.output}.`
     else c.info`Wrote ${res.output} (${bytesText(res.bytes)}), private to you.`

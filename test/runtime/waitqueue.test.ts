@@ -3,86 +3,59 @@
 import { expect, test } from "bun:test"
 import { Effect, Exit, Fiber } from "effect"
 import { failure, QueueTimeoutError, type RuntimeFailure } from "../../src/runtime/errors.ts"
-import { answer, newQueued, type Queued, removeQueued, waitQueued } from "../../src/runtime/waitqueue.ts"
+import { answer, newQueued, type Queued, waitQueued } from "../../src/runtime/waitqueue.ts"
 
 interface TestLease {
   released: number
 }
 
-const queueOf = (w: Queued<TestLease, RuntimeFailure>) => ({ q: [w], pumps: { n: 0 } })
-const noRelease = () => Effect.sync(() => expect("released").toBe("not released"))
+/** One queued request, and what waiting for its answer does. */
+const queued = () => {
+  const request: Queued<TestLease, RuntimeFailure> = newQueued("m", "")
+  const f = { request, queue: [request], pumps: 0, lease: { released: 0 } }
+  const release = (lease: TestLease) => Effect.sync(() => void lease.released++)
+  const wait = (deadlineMs: number) => waitQueued(f.queue, request, deadlineMs, () => f.pumps++, release)
+  return { ...f, state: () => [f.queue.length, f.pumps, f.lease.released], wait }
+}
 
-test("a waiter past the deadline leaves the queue", async () => {
-  const w = newQueued<TestLease, RuntimeFailure>("m", "")
-  const { q, pumps } = queueOf(w)
-  const r = await Effect.runPromise(Effect.result(waitQueued(q, w, 10, () => pumps.n++, noRelease)))
-  expect(r._tag === "Failure" && r.failure).toBeInstanceOf(QueueTimeoutError)
-  expect([q.length, pumps.n]).toEqual([0, 1])
+test("a request past the deadline leaves the queue, and the next one is tried", async () => {
+  const f = queued()
+  expect(await Effect.runPromise(Effect.flip(f.wait(10)))).toBeInstanceOf(QueueTimeoutError)
+  expect(f.state()).toEqual([0, 1, 0])
 })
 
 test("a deadline does not cut off a request's own start", async () => {
-  const w = newQueued<TestLease, RuntimeFailure>("m", "")
-  const { q, pumps } = queueOf(w)
-  w.dispatching = true
-  const lease: TestLease = { released: 0 }
+  const f = queued()
+  f.request.dispatching = true
   setTimeout(() => {
-    // well past the deadline
-    q.shift()
-    w.lease = lease
-    answer(w, undefined)
+    f.queue.shift()
+    f.request.lease = f.lease
+    answer(f.request, undefined)
   }, 50)
-  const got = await Effect.runPromise(waitQueued(q, w, 5, () => pumps.n++, noRelease))
-  expect(got).toBe(lease)
-  expect(pumps.n).toBe(0)
+  expect(await Effect.runPromise(f.wait(5))).toBe(f.lease)
+  expect(f.state()).toEqual([0, 0, 0])
 })
 
-test("a cancelled request gives back a lease it was granted", async () => {
-  for (const granted of [false, true]) {
-    const w = newQueued<TestLease, RuntimeFailure>("m", "")
-    const { q, pumps } = queueOf(w)
-    const lease: TestLease = { released: 0 }
-    if (granted) {
-      // Granted, its answer not yet read.
-      q.length = 0
-      w.done = true
-      w.lease = lease
-    }
-    const fiber = Effect.runFork(
-      waitQueued(
-        q,
-        w,
-        60_000,
-        () => pumps.n++,
-        (l) => Effect.sync(() => l.released++)
-      )
-    )
-    await Effect.runPromise(Fiber.interrupt(fiber))
-    const exit = await Effect.runPromise(Fiber.await(fiber))
-    expect([granted, Exit.hasInterrupts(exit), q.length, pumps.n, lease.released]).toEqual([
-      granted,
-      true,
-      0,
-      1,
-      granted ? 1 : 0
-    ])
+test.each([
+  ["before it is granted a lease", false],
+  ["after, and gives the lease back", true]
+])("a request can be cancelled %s", async (_, granted) => {
+  const f = queued()
+  if (granted) {
+    f.queue.length = 0
+    Object.assign(f.request, { done: true, lease: f.lease })
   }
+  const fiber = Effect.runFork(f.wait(60_000))
+  await Effect.runPromise(Fiber.interrupt(fiber))
+  expect(Exit.hasInterrupts(await Effect.runPromise(Fiber.await(fiber)))).toBe(true)
+  expect(f.state()).toEqual([0, 1, granted ? 1 : 0])
 })
 
 test("a runtime's error reaches the request", async () => {
-  const w = newQueued<TestLease, RuntimeFailure>("m", "")
-  const { q, pumps } = queueOf(w)
+  const f = queued()
   const want = failure("start failed")
-  q.length = 0
-  answer(w, want)
-  const r = await Effect.runPromise(Effect.result(waitQueued(q, w, 60_000, () => pumps.n++, noRelease)))
-  expect(r._tag === "Failure" && r.failure).toBe(want)
-  expect(pumps.n).toBe(0)
-})
-
-test("remove drops only the waiter named", () => {
-  const [a, b, c] = ["a", "b", "c"].map((m) => newQueued<TestLease, RuntimeFailure>(m, ""))
-  const q = [a!, b!, c!]
-  removeQueued(q, b!)
-  removeQueued(q, b!) // no longer there: nothing happens
-  expect(q).toEqual([a!, c!])
+  f.queue.length = 0
+  answer(f.request, want)
+  expect(await Effect.runPromise(Effect.flip(f.wait(60_000)))).toBe(want)
+  expect(f.state()).toEqual([0, 0, 0])
 })

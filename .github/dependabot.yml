@@ -23,7 +23,7 @@ updates:
       # the Bun version the Kokoro runtime records in runtimes/kokoro/sources.json.
       - dependency-name: "@types/bun"
   - package-ecosystem: docker
-    directory: /test/platform/systemd-check
+    directory: /test/platform/linux-check
     schedule:
       interval: weekly
     open-pull-requests-limit: 3

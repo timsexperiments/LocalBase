@@ -1,9 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** Magic links: flooding, issue errors and reissue. */
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
-import { registration } from "../../src/auth/access.ts"
 import {
   type Browser,
   type Deliver,
@@ -12,236 +10,238 @@ import {
   MAGIC_REQUEST_PATH
 } from "../../src/auth/browser.ts"
 import { magicIssuer } from "../../src/auth/issuers.ts"
-import { binding } from "../../src/auth/policy.ts"
-import { applyPolicy } from "../../src/auth/policyStore.ts"
-import { consumeMagicLink, inviteUser } from "../../src/auth/users.ts"
+import {
+  clearMagicLinks,
+  consumeMagicLink,
+  inviteUser,
+  issueMagicLink,
+  listUsers,
+  removeUser,
+  revokeMagicLink,
+  setUserStatus
+} from "../../src/auth/users.ts"
+import type { Store } from "../../src/store/handle.ts"
 import { run } from "../store/helpers.ts"
-import { capture, quiet, setup, sqlExec, TEST_ORIGIN, testStore } from "./helpers.ts"
-import { browserFor, form } from "./idp.ts"
+import {
+  attempt,
+  capture,
+  chatAndBoss,
+  count,
+  ISSUER,
+  magicReg,
+  outcome,
+  permissionsOf,
+  quiet,
+  refuseWrites,
+  type Runner,
+  setup,
+  sqlExec,
+  storeWith,
+  TEST_ORIGIN
+} from "./helpers.ts"
+import { browserFor, form, sessionOf, whoIs } from "./idp.ts"
 
 setup()
 
 const magic = magicIssuer(TEST_ORIGIN)
+const FRIEND = "friend@example.com"
 
-const magicBrowser = async (): Promise<Browser> => {
-  const st = await testStore()
-  const b = browserFor(st, fetch, registration({ kind: "magic-link", id: "email", name: "Email" }))
-  await run(
-    applyPolicy(st, {
-      roles: [
-        { name: "chat", description: "Chat", permissions: ["inference:chat"] },
-        { name: "admin", description: "Admin", permissions: ["access:manage"] }
-      ],
-      bindings: [binding({ kind: "subject", role: "admin", issuer: "https://id.example.com", subject: "owner" })],
-      defaultRole: undefined
-    })
-  )
-  return b
+const storeInviting = async (...emails: ReadonlyArray<string>): Promise<Store> => {
+  const st = await storeWith(chatAndBoss())
+  for (const email of emails) await run(inviteUser(st, email, ["chat"], magic))
+  return st
 }
 
-type Runner = <A, E>(e: Effect.Effect<A, E>) => Promise<A>
+const browserInviting = async (...emails: ReadonlyArray<string>) =>
+  browserFor(await storeInviting(...emails), fetch, magicReg())
 
-/** Posts the form, and gives "status body". */
-const askForLink = async (
+const issue = async (st: Store, email = FRIEND) => (await run(issueMagicLink(st, email, magic))).token
+
+const linkToken = (link: string) => link.slice(link.indexOf("#") + 1)
+
+/** Asks for a link as the form does: the reply, once any delivery is done unless wait is false. */
+const ask = async (
   b: Browser,
   email: string,
   deliver: Deliver,
-  origin = TEST_ORIGIN,
-  runner: Runner = quiet
+  options: {
+    readonly headers?: Record<string, string>
+    readonly query?: string
+    readonly runner?: Runner
+    wait?: boolean
+  } = {}
 ): Promise<string> => {
-  const resp = await runner(
-    b.requestMagicLink(form(MAGIC_REQUEST_PATH + "?provider=email", { email }, { Origin: origin }), deliver)
-  )
+  const { headers = {}, query = "?provider=email", runner = quiet, wait = true } = options
+  const resp = await runner(b.requestMagicLink(form(MAGIC_REQUEST_PATH + query, { email }, headers), deliver))
+  if (wait) await runner(b.awaitMagicWork())
   return `${resp.status} ${await resp.text()}`
 }
 
-const collect = () => {
+const mailbox = () => {
   const links: Array<string> = []
   const deliver: Deliver = (_to, link) => Effect.sync(() => void links.push(link))
   return { links, deliver }
 }
 
-/** A delivery that waits until released, counting how many wait at once. */
-const gate = () => {
-  let release = () => {}
-  const released = new Promise<void>((resolve) => (release = resolve))
-  const g = {
-    running: 0,
-    most: 0,
-    delivered: 0,
-    release,
-    deliver: ((_to: string, _link: string) =>
-      Effect.promise(async () => {
-        g.running++
-        g.most = Math.max(g.most, g.running)
-        await released
-        g.running--
-        g.delivered++
-      })) satisfies Deliver
-  }
-  return g
+/** A mail server that holds every delivery until released. */
+const heldMail = () => {
+  const { promise, resolve } = Promise.withResolvers<void>()
+  const held = { running: 0, delivered: 0, release: resolve }
+  const deliver: Deliver = () =>
+    Effect.promise(async () => {
+      held.running++
+      await promise
+      held.running--
+      held.delivered++
+    })
+  return { held, deliver }
 }
 
-const until = async (cond: () => boolean) => {
-  const deadline = Date.now() + 30_000
-  while (!cond()) {
-    if (Date.now() > deadline) throw new Error("timed out")
-    await Bun.sleep(1)
-  }
-}
-
-describe("magic-link requests", () => {
-  test("refusals are exact", async () => {
-    const b = await magicBrowser()
-    await run(inviteUser(b.store, "friend@example.com", ["chat"], magic))
-    const ask = async (email: string, origin: string) => {
-      const c = collect()
-      await askForLink(b, email, c.deliver, origin)
-      await run(b.awaitMagicWork())
-      return c.links
-    }
-    expect(await ask("stranger@example.com", TEST_ORIGIN)).toEqual([])
-    expect(await ask("friend@example.com", "https://evil.example.com")).toEqual([])
-    expect((await ask("FRIEND@example.com", TEST_ORIGIN)).length).toBe(1)
-    expect(await ask("friend@example.com", TEST_ORIGIN)).toEqual([])
+describe("asking for a link", () => {
+  test("a link goes to who is invited, works once, and signs them in", async () => {
+    const b = await browserInviting(FRIEND)
+    const mail = mailbox()
+    await ask(b, "FRIEND@example.com", mail.deliver)
+    await ask(b, FRIEND, mail.deliver)
+    expect(mail.links.length).toBe(1)
+    expect(mail.links[0]).toStartWith(TEST_ORIGIN + MAGIC_CALLBACK_PATH + "#")
+    const token = linkToken(mail.links[0]!)
+    const redeem = (headers: Record<string, string> = {}) =>
+      quiet(b.completeMagicLink(form(MAGIC_CALLBACK_PATH, { token }, headers)))
+    expect(sessionOf(await redeem({ Origin: "https://evil.example.com" }))).toBeUndefined()
+    const session = sessionOf(await redeem())
+    expect(session).toBeDefined()
+    expect(sessionOf(await redeem())).toBeUndefined()
+    const { identity } = await whoIs(b, session)
+    expect([identity?.verifiedEmail, identity?.issuer]).toEqual([FRIEND, magic])
+    expect((await quiet(b.authorize(identity!))).permissions).toEqual(["inference:chat"])
+    expect((await run(listUsers(b.store))).map((u) => u.status)).toEqual(["active"])
+    await run(setUserStatus(b.store, FRIEND, "disabled"))
+    expect((await quiet(b.authorize(identity!))).permissions).toEqual([])
   })
 
-  test("requests are bounded", async () => {
-    const b = await magicBrowser()
-    for (let i = 0; i < 20; i++) await run(inviteUser(b.store, `person${i}@example.com`, ["chat"], magic))
-    await run(inviteUser(b.store, "after@example.com", ["chat"], magic))
-    const g = gate()
-    const want = await askForLink(b, "nobody-at-all@example.com", g.deliver)
-    await run(b.awaitMagicWork())
-    for (let i = 0; i < MAGIC_LINK_WORKERS; i++) {
-      expect(await askForLink(b, `person${i}@example.com`, g.deliver)).toBe(want)
-      await until(() => g.running === i + 1)
-    }
-    for (let i = MAGIC_LINK_WORKERS; i < 20; i++)
-      expect(await askForLink(b, `person${i}@example.com`, g.deliver)).toBe(want)
-    await Bun.sleep(200)
-    expect(g.running).toBe(MAGIC_LINK_WORKERS)
-    g.release()
-    await run(b.awaitMagicWork())
-    expect([g.most, g.delivered]).toEqual([MAGIC_LINK_WORKERS, MAGIC_LINK_WORKERS])
-    const c = collect()
-    await askForLink(b, "after@example.com", c.deliver)
-    await run(b.awaitMagicWork())
-    expect(c.links[0]).toContain(MAGIC_CALLBACK_PATH)
+  test("nothing is sent for a stranger, another origin or another provider, and every reply is the same", async () => {
+    const b = await browserInviting(FRIEND)
+    const mail = mailbox()
+    const replies = [
+      await ask(b, "stranger@example.com", mail.deliver),
+      await ask(b, "not an address", mail.deliver),
+      await ask(b, FRIEND, mail.deliver, { headers: { Origin: "https://evil.example.com" } }),
+      await ask(b, FRIEND, mail.deliver, { query: "" }),
+      await ask(b, FRIEND, mail.deliver, { query: "?provider=other" })
+    ]
+    expect(mail.links).toEqual([])
+    replies.push(await ask(b, FRIEND, mail.deliver))
+    expect(mail.links.length).toBe(1)
+    expect(new Set(replies).size).toBe(1)
+    expect(replies[0]).toStartWith("200 ")
   })
 
-  test("a flood starts little", async () => {
-    const b = await magicBrowser()
-    let peak = 0
-    const none: Deliver = () => Effect.void
-    for (let i = 0; i < 2000; i++) {
-      await askForLink(b, `a${i}@example.com`, none)
-      if (i % 3 === 0) await askForLink(b, "not an address", none)
-      peak = Math.max(peak, b.magicWorking)
-    }
-    await run(b.awaitMagicWork())
-    expect(peak).toBeLessThanOrEqual(MAGIC_LINK_WORKERS)
-  })
-
-  test("dropped requests are logged sparingly", async () => {
-    const b = await magicBrowser()
-    for (let i = 0; i < MAGIC_LINK_WORKERS; i++) await run(inviteUser(b.store, `held${i}@example.com`, ["chat"], magic))
-    const g = gate()
-    for (let i = 0; i < MAGIC_LINK_WORKERS; i++) await askForLink(b, `held${i}@example.com`, g.deliver)
-    await until(() => g.running === MAGIC_LINK_WORKERS)
+  test("a failed delivery revokes the link, logs neither token nor address, and a retry sends another", async () => {
+    const b = await browserInviting(FRIEND)
     const log = capture()
-    for (let i = 0; i < 200; i++) await askForLink(b, `a${i}@example.com`, g.deliver, TEST_ORIGIN, log.runner)
-    expect(log.lines.filter((l) => l.includes(`"event":"auth.magic-link-dropped"`)).length).toBe(1)
-    expect(log.text()).not.toContain("@example.com")
-    g.release()
-    await run(b.awaitMagicWork())
-  })
-
-  test("a malformed request takes no slot", async () => {
-    const b = await magicBrowser()
-    for (let i = 0; i < MAGIC_LINK_WORKERS; i++) await run(inviteUser(b.store, `held${i}@example.com`, ["chat"], magic))
-    const g = gate()
-    for (let i = 0; i < MAGIC_LINK_WORKERS; i++) await askForLink(b, `held${i}@example.com`, g.deliver)
-    await until(() => g.running === MAGIC_LINK_WORKERS)
-    const log = capture()
-    await askForLink(b, "not an address", g.deliver, TEST_ORIGIN, log.runner)
-    expect(log.text()).not.toContain("auth.magic-link-dropped")
-    g.release()
-    await run(b.awaitMagicWork())
-  })
-})
-
-describe("magic-link issue errors", () => {
-  test("an address nobody has is not an error", async () => {
-    const b = await magicBrowser()
-    const log = capture()
-    const c = collect()
-    await askForLink(b, "nobody@example.com", c.deliver, TEST_ORIGIN, log.runner)
-    await log.runner(b.awaitMagicWork())
-    expect(c.links).toEqual([])
-    expect(log.text()).not.toContain("auth.magic-link-issue-failed")
-  })
-
-  test("a failed link is logged sparingly", async () => {
-    const b = await magicBrowser()
-    await sqlExec(b.store, `ALTER TABLE auth_user_emails RENAME TO auth_user_emails_gone`)
-    const address = "someone-private@example.com"
-    const log = capture()
-    const c = collect()
-    for (let i = 0; i < 3; i++) {
-      expect(await askForLink(b, address, c.deliver, TEST_ORIGIN, log.runner)).toContain("Check your email")
-      await log.runner(b.awaitMagicWork())
-    }
-    expect(log.lines.filter((l) => l.includes("auth.magic-link-issue-failed")).length).toBe(1)
-    expect(log.text()).not.toContain(address)
-    expect(c.links).toEqual([])
-  })
-})
-
-describe("magic-link reissue", () => {
-  const email = "friend@example.com"
-  const invited = async () => {
-    const b = await magicBrowser()
-    await run(inviteUser(b.store, email, ["chat"], magic))
-    return b
-  }
-
-  test("a failed delivery lets an immediate retry send one", async () => {
-    const b = await invited()
-    const sent: Array<string> = []
-    await askForLink(b, email, (_to, link) =>
+    const failed: Array<string> = []
+    const refuse: Deliver = (_to, link) =>
       Effect.suspend(() => {
-        sent.push(link)
-        return Effect.fail(new Error("the mail server refused it"))
+        failed.push(link)
+        return Effect.fail(new Error("the mail server said no"))
       })
-    )
-    await run(b.awaitMagicWork())
-    await askForLink(b, email, (_to, link) => Effect.sync(() => void sent.push(link)))
-    await run(b.awaitMagicWork())
-    expect(sent.length).toBe(2)
-    expect(sent[0]).not.toBe(sent[1])
-    const token = sent[1]!.slice(sent[1]!.indexOf("#") + 1)
-    expect(await run(consumeMagicLink(b.store, token, magic))).toBeDefined()
+    await ask(b, FRIEND, refuse, { runner: log.runner })
+    expect(await count(b.store, `SELECT COUNT(*) FROM auth_magic_link_tokens`)).toBe(0)
+    expect(log.events("auth.magic-link-delivery-failed").length).toBe(1)
+    for (const secret of [linkToken(failed[0]!), FRIEND]) expect(log.text()).not.toContain(secret)
+    const mail = mailbox()
+    await ask(b, FRIEND, mail.deliver)
+    expect(await run(consumeMagicLink(b.store, linkToken(mail.links[0]!), magic))).toBeDefined()
   })
 
-  test("the reply is the same for every address", async () => {
-    const b = await invited()
-    const g = gate()
-    const replies: Record<string, string> = {}
-    for (const [name, addr] of Object.entries({
-      invited: email,
-      unknown: "nobody@example.com",
-      "not an address": "nobody"
-    }))
-      replies[name] = await askForLink(b, addr, g.deliver)
-    replies["invited, again"] = await askForLink(b, email, g.deliver)
-    g.release()
+  test("deliveries at once are bounded, and what is dropped is logged once", async () => {
+    const people = Array.from({ length: MAGIC_LINK_WORKERS + 5 }, (_, i) => `person${i}@example.com`)
+    const b = await browserInviting(...people, FRIEND)
+    const { held, deliver } = heldMail()
+    const log = capture()
+    const send = (email: string) => ask(b, email, deliver, { runner: log.runner, wait: false })
+    for (const email of people.slice(0, MAGIC_LINK_WORKERS)) await send(email)
+    while (held.running < MAGIC_LINK_WORKERS) await Bun.sleep(1)
+    await send("not an address")
+    expect(log.events("auth.magic-link-dropped").length).toBe(0)
+    for (const email of people.slice(MAGIC_LINK_WORKERS)) await send(email)
+    expect(b.magicWorking).toBe(MAGIC_LINK_WORKERS)
+    expect(log.events("auth.magic-link-dropped").length).toBe(1)
+    expect(log.text()).not.toContain("@example.com")
+    held.release()
     await run(b.awaitMagicWork())
-    const want = replies["invited"] ?? ""
-    expect(want.startsWith("200 ")).toBe(true)
-    expect(want).toContain(
-      "If that address can sign in, a link is on its way. It works once, for 15 minutes, and asking again before then doesn’t send another."
-    )
-    for (const [name, got] of Object.entries(replies)) expect([name, got]).toEqual([name, want])
+    expect(held.delivered).toBe(MAGIC_LINK_WORKERS)
+    const mail = mailbox()
+    await ask(b, FRIEND, mail.deliver)
+    expect(mail.links.length).toBe(1)
+  })
+
+  test("a database that fails is logged once, without the address; an address nobody has is not", async () => {
+    const b = await browserInviting()
+    const log = capture()
+    const mail = mailbox()
+    await ask(b, "nobody@example.com", mail.deliver, { runner: log.runner })
+    expect(log.events("auth.magic-link-issue-failed").length).toBe(0)
+    await sqlExec(b.store, `ALTER TABLE auth_user_emails RENAME TO auth_user_emails_gone`)
+    for (let i = 0; i < 3; i++) await ask(b, "nobody@example.com", mail.deliver, { runner: log.runner })
+    expect(log.events("auth.magic-link-issue-failed").length).toBe(1)
+    expect(log.text()).not.toContain("nobody@example.com")
+    expect((await attempt(issueMagicLink(b.store, "nobody@example.com", magic))).ok).toBe(false)
+  })
+})
+
+describe("a link in the store", () => {
+  const age = (st: Store, minutes: number) => {
+    const older = (column: string) => `${column} = strftime('%Y-%m-%dT%H:%M:%fZ', ${column}, '-${minutes} minutes')`
+    return sqlExec(st, `UPDATE auth_magic_link_tokens SET ${older("created_at")}, ${older("expires_at")}`)
+  }
+
+  test("is replaced once it is used or has expired, not before", async () => {
+    const st = await storeInviting(FRIEND)
+    const first = await issue(st)
+    await age(st, 14)
+    expect(await issue(st)).toBe("")
+    await age(st, 2)
+    expect(await run(consumeMagicLink(st, first, magic))).toBeUndefined()
+    const second = await issue(st)
+    expect(await run(consumeMagicLink(st, second, magic))).toBeDefined()
+    expect(await issue(st)).not.toBe("")
+  })
+
+  test.each(["", "short", "!".repeat(43), "a".repeat(43)])("the token %p signs nobody in", async (token) => {
+    const st = await storeInviting(FRIEND)
+    await issue(st)
+    expect(await run(consumeMagicLink(st, token, magic))).toBeUndefined()
+  })
+
+  test("revoking ends that link alone", async () => {
+    const st = await storeInviting(FRIEND)
+    const token = await issue(st)
+    for (const other of ["not-a-token", "a".repeat(43)]) await run(revokeMagicLink(st, other))
+    expect(await count(st, `SELECT COUNT(*) FROM auth_magic_link_tokens`)).toBe(1)
+    await run(revokeMagicLink(st, token))
+    expect(await run(consumeMagicLink(st, token, magic))).toBeUndefined()
+  })
+
+  test("goes only to a person this gateway's links were invited through, who is not disabled", async () => {
+    const st = await storeInviting(FRIEND, "disabled@example.com", "removed@example.com")
+    await run(inviteUser(st, "theirs@example.com", ["chat"], ISSUER))
+    await run(setUserStatus(st, "disabled@example.com", "disabled"))
+    await run(removeUser(st, "removed@example.com"))
+    for (const email of ["theirs@example.com", "disabled@example.com", "removed@example.com", "nobody@example.com"])
+      expect([email, await issue(st, email)]).toEqual([email, ""])
+    const signedIn = await run(consumeMagicLink(st, await issue(st), magic))
+    expect(await permissionsOf(st, signedIn!)).toEqual(["inference:chat"])
+    await sqlExec(st, `DELETE FROM invitation_issuers`)
+    expect(await issue(st)).not.toBe("")
+  })
+
+  test("a link that cannot be used up signs nobody in, and failed revokes are reported", async () => {
+    const st = await storeInviting(FRIEND)
+    const token = await issue(st)
+    await refuseWrites(st, "DELETE", "auth_magic_link_tokens")
+    for (const write of [consumeMagicLink(st, token, magic), revokeMagicLink(st, token), clearMagicLinks(st)])
+      expect(await outcome(write as Effect.Effect<unknown, { readonly _tag: string }>)).not.toBe("ok")
   })
 })

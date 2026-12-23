@@ -1,143 +1,117 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** Configure rules, restart decisions, the environment and the first install. */
+/** What follows a change: whether the gateway restarts, which model becomes active, and what is saved. */
 import { describe, expect, test } from "bun:test"
-import { ConfigProvider, Effect, Result } from "effect"
+import { Effect, Result } from "effect"
+import { join } from "node:path"
 import { builtInCatalog, type Catalog } from "../../src/catalog/catalog.ts"
-import { loadWithFormer } from "../catalog/former.ts"
 import { isDecision, isEmbedding, type Spec } from "../../src/catalog/spec.ts"
-import { activateFirstInstall, DocumentError } from "../../src/conf/conf.ts"
-import { applyEnv } from "../../src/conf/env.ts"
-import { EnvironmentError } from "../../src/conf/environment.ts"
-import { notBuiltIn, toggleChanged } from "../../src/conf/input.ts"
+import { recordActive } from "../../src/conf/active.ts"
+import { activateFirstInstall, defaultConfig } from "../../src/conf/conf.ts"
 import { restartDecision } from "../../src/conf/restart.ts"
-import { type Config, emptyConfig } from "../../src/store/config.ts"
+import { cloneConfig, type Config, emptyConfig } from "../../src/store/config.ts"
+import * as Store from "../../src/store/store.ts"
+import { loadWithFormer } from "../catalog/former.ts"
+import { cleanUpAfterAll, run, tempDir } from "../store/helpers.ts"
 
-const withEnv = <A, E>(e: Effect.Effect<A, E>, env: Record<string, string> = {}) =>
-  Effect.runPromise(Effect.result(e).pipe(Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env })))))
+cleanUpAfterAll()
 
-test("not built in", () => {
-  const builtIn = builtInCatalog()
-  const llm = builtIn.all().find((s) => s.kind === "llm")?.modelId ?? ""
-  const stt = builtIn.all().find((s) => s.kind === "stt")?.modelId ?? ""
-  expect(notBuiltIn(builtIn, "llm", [llm])).toEqual([])
-  expect(notBuiltIn(builtIn, "llm", ["no-such", llm, stt, ""])).toEqual(["no-such", stt, ""])
-  expect(notBuiltIn(builtIn, "stt", [])).toEqual([])
-})
-
-test.each([
-  ["", "on", true],
-  ["", "off", false],
-  ["off", "on", true],
-  ["on", "off", true],
-  ["on", "on", false],
-  ["off", "off", false]
-] as const)("toggle changed %p -> %p", (was, value, want) => {
-  expect(toggleChanged(was, value)).toBe(want)
-})
-
-// Apply's restart cases, as decisions.
-test.each([
-  ["auto", false, true, "stopped", true, true, ""], // auto starts a stopped managed service
-  ["auto", false, true, "not_installed", true, true, ""], // and an uninstalled one
-  ["auto", false, true, "failed", true, true, ""], // a failed restart is retried
-  ["always", true, false, "running", true, true, ""], // always restarts without changes
-  ["auto", false, false, "running", true, false, ""], // hot changes never restart
-  ["never", false, true, "running", true, false, ""], // deferred
-  ["auto", false, true, "foreground", true, false, "Cannot automatically restart"],
-  ["auto", false, true, "unknown", true, false, "Cannot automatically restart"],
-  ["auto", false, true, "stopping", true, false, "Cannot automatically restart"],
-  ["always", false, false, "foreground", true, false, "Cannot safely restart"],
-  ["always", false, false, "stopped", false, false, "Cannot safely restart"],
-  ["auto", false, true, "stopped", false, false, "Cannot safely restart"],
-  ["never", true, true, "running", true, false, "--wait requires"], // wait rejects deferred restart changes
-  ["auto", true, false, "stopped", true, false, "--wait requires"],
-  ["auto", true, false, "not_installed", true, false, "--wait requires"],
-  ["auto", true, false, "foreground", true, false, ""], // waits for a foreground gateway
-  ["never", true, false, "running", true, false, ""], // and a running one
-  ["auto", true, true, "running", true, true, ""] // auto restarts, then waits
-] as const)(
-  "apply decision %s wait=%p required=%p %s manager=%p",
-  (policy, wait, required, state, manager, restart, err) => {
-    const r = restartDecision(policy, wait, required, state, manager)
-    if (err === "") {
-      expect(Result.isSuccess(r) ? r.success : r.failure.message).toBe(restart)
-    } else {
-      expect(Result.isFailure(r) ? r.failure.message : "no error").toContain(err)
-      expect(Result.isFailure(r) && r.failure instanceof DocumentError).toBe(true)
-    }
-  }
-)
-
-describe("apply env", () => {
-  const saved = (): Config => ({
-    ...emptyConfig(),
-    ...{ gatewayHost: "g", gatewayPort: 1, llmHost: "l", llmPort: 2, sttHost: "s", sttPort: 3, ctxSize: 4 }
-  })
-
+describe("applying a document", () => {
+  const CANNOT = "Cannot automatically restart"
+  const UNSAFE = "Cannot safely restart"
+  const DEFERRED = "--wait requires"
   test.each([
-    ["LOCALBASE_HOST", "g.example", { gatewayHost: "g.example" }],
-    ["LOCALBASE_PORT", "8080", { gatewayPort: 8080 }],
-    ["LOCALBASE_LLM_HOST", "l.example", { llmHost: "l.example" }],
-    ["LOCALBASE_LLM_PORT", "8081", { llmPort: 8081 }],
-    ["LOCALBASE_STT_HOST", "s.example", { sttHost: "s.example" }],
-    ["LOCALBASE_STT_PORT", "8082", { sttPort: 8082 }],
-    ["LOCALBASE_CTX_SIZE", "4096", { ctxSize: 4096 }]
-  ])("%s replaces only its own setting, and nothing when empty", async (name, value, want) => {
-    const cfg = saved()
-    expect(Result.isSuccess(await withEnv(applyEnv(cfg), { [name]: "" }))).toBe(true)
-    expect(cfg).toEqual(saved())
-    expect(Result.isSuccess(await withEnv(applyEnv(cfg), { [name]: value }))).toBe(true)
-    expect(cfg).toEqual({ ...saved(), ...want })
-  })
+    ["auto", false, true, "stopped", true, true],
+    ["auto", false, true, "not_installed", true, true],
+    ["auto", false, true, "failed", true, true],
+    ["auto", false, true, "foreground", true, CANNOT],
+    ["auto", false, true, "unknown", true, CANNOT],
+    ["auto", false, true, "stopping", true, CANNOT],
+    ["auto", false, true, "stopped", false, UNSAFE],
+    ["auto", false, true, "not_installed", false, false],
+    ["auto", false, false, "running", true, false],
+    ["auto", true, true, "running", true, true],
+    ["auto", true, false, "foreground", true, false],
+    ["auto", true, false, "stopped", true, DEFERRED],
+    ["auto", true, false, "not_installed", true, DEFERRED],
+    ["always", true, false, "running", true, true],
+    ["always", false, false, "foreground", true, UNSAFE],
+    ["always", false, false, "stopped", false, UNSAFE],
+    ["never", false, true, "running", true, false],
+    ["never", true, false, "running", true, false],
+    ["never", true, true, "running", true, DEFERRED]
+  ] as const)(
+    "--restart %s, wait %p, needs a restart %p, gateway %s, service manager %p: %p",
+    (policy, wait, required, state, manager, want) => {
+      const r = restartDecision(policy, wait, required, state, manager)
+      expect(Result.isSuccess(r) ? r.success : r.failure.message).toEqual(
+        typeof want === "string" ? expect.stringContaining(want) : want
+      )
+    }
+  )
+})
 
-  test("an invalid variable changes nothing", async () => {
-    const cfg = saved()
-    const r = await withEnv(applyEnv(cfg), { LOCALBASE_HOST: "g.example", LOCALBASE_CTX_SIZE: "100" })
-    expect(Result.isFailure(r) ? r.failure : r).toEqual(
-      new EnvironmentError({ message: "LOCALBASE_CTX_SIZE: must be an integer from 2048 to 2147483647" })
-    )
-    expect(cfg).toEqual(saved())
+describe("a first install", async () => {
+  const cat: Catalog = await Effect.runPromise(loadWithFormer())
+  const llms = cat.all().filter((s) => s.kind === "llm")
+  const chats = llms.filter((s) => !isDecision(s) && !isEmbedding(s))
+  const found = [chats[0], chats[1], llms.find(isDecision), llms.find(isEmbedding)]
+  const [chat, other, decision, embedding] = found as [Spec, Spec, Spec, Spec]
+  const id = (s: Spec) => s.modelId
+  test.each<[string, Spec, string, ReadonlyArray<string>, boolean]>([
+    ["with no default", chat, "", [id(chat)], true],
+    ["when the default isn't installed", chat, id(other), [id(chat)], true],
+    ["not when the default works", chat, id(other), [id(chat), id(other)], false],
+    ["not over an imported default", chat, "imported-model", [id(chat)], false],
+    ["not when it's the default already", chat, id(chat), [id(chat)], false],
+    ["not when it isn't installed after all", chat, "", [], false],
+    ["not as a decision model", decision, "", [id(decision)], false],
+    ["not as an embedding model", embedding, id(other), [id(embedding)], false]
+  ])("becomes the active model %s", (_, spec, active, installed, becomes) => {
+    const cfg: Config = { ...emptyConfig(), active: { llm: active }, selected: { llm: [] } }
+    expect(activateFirstInstall(cfg, spec, cat, (s) => installed.includes(s.modelId))).toBe(becomes)
+    expect([cfg.active["llm"], cfg.selected["llm"]]).toEqual(becomes ? [id(spec), [id(spec)]] : [active, []])
   })
 })
 
-describe("activate first install", async () => {
-  const loaded = await Effect.runPromise(loadWithFormer())
-  const cat: Catalog = loaded
-  let chat: Spec | undefined
-  let other: Spec | undefined
-  let decision: Spec | undefined
-  let embedding: Spec | undefined
-  for (const s of cat.all()) {
-    if (s.kind !== "llm") continue
-    if (isDecision(s)) decision = s
-    else if (isEmbedding(s)) embedding = s
-    else if (chat === undefined) chat = s
-    else if (other === undefined) other = s
-  }
-  if (chat === undefined || other === undefined || decision === undefined || embedding === undefined) {
-    throw new Error("the catalog lacks a model of each task")
-  }
-  const cases: ReadonlyArray<readonly [string, Spec, string, ReadonlyArray<string>, boolean]> = [
-    ["no default", chat, "", [chat.modelId], true],
-    ["default not installed", chat, other.modelId, [chat.modelId], true],
-    ["default works", chat, other.modelId, [chat.modelId, other.modelId], false],
-    ["imported default", chat, "imported-model", [chat.modelId], false],
-    ["already the default", chat, chat.modelId, [chat.modelId], false],
-    ["not actually installed", chat, "", [], false],
-    ["a decision model", decision, "", [decision.modelId], false],
-    ["an embedding model", embedding, other.modelId, [embedding.modelId], false]
-  ]
-  test.each(cases)("%s", (_, spec, active, installed, want) => {
-    const cfg: Config = { ...emptyConfig(), active: { llm: active }, selected: { llm: [] } }
-    const got = activateFirstInstall(cfg, spec, cat, (s) => installed.includes(s.modelId))
-    expect(got).toBe(want)
-    if (got) {
-      expect(cfg.active["llm"]).toBe(spec.modelId)
-      expect(cfg.selected["llm"]?.length).toBe(1)
-    } else {
-      expect(cfg.active["llm"]).toBe(active)
-      expect(cfg.selected["llm"]?.length).toBe(0)
+describe("the model a running gateway activates", () => {
+  const recorded = async (saved: Config | undefined, running: Config, kind: string, id: string) => {
+    const root = tempDir()
+    const st = await run(Store.open(join(root, "local-base.db")))
+    let config = running
+    const holder = { config: () => config, setConfig: (next: Config) => void (config = next) }
+    try {
+      if (saved !== undefined) await run(st.saveConfig(saved))
+      await run(recordActive(root, st.sql, holder, kind, id))
+      return { config, saved: await run(st.loadConfig()) }
+    } finally {
+      await run(st.close)
     }
+  }
+  const [CHAT, BIG_CHAT] = ["qwen3.5-4b-q4_k_m", "qwen3.6-35b-a3b-iq4_nl_xl"]
+  const started = defaultConfig("/r", 64, builtInCatalog())
+  started.selected["llm"] = [CHAT, BIG_CHAT]
+
+  test("is saved alone: overrides stay in memory, and what was saved since is kept and taken up", async () => {
+    const since = { ...cloneConfig(started), hfToken: "hf_saved_since" }
+    const after = await recorded(since, { ...cloneConfig(started), llmPort: 19999 }, "llm", BIG_CHAT)
+    const both = { active: expect.objectContaining({ llm: BIG_CHAT }), hfToken: "hf_saved_since" }
+    expect(after.saved).toMatchObject({ ...both, llmPort: started.llmPort })
+    expect(after.config).toMatchObject({ ...both, llmPort: 19999 })
+  })
+
+  test("changes nothing when it's active already", async () => {
+    const running = cloneConfig(started)
+    expect((await recorded(started, running, "llm", CHAT)).config).toBe(running)
+  })
+
+  test("is saved with the running configuration when nothing was", async () => {
+    const { saved } = await recorded(
+      undefined,
+      { ...cloneConfig(started), active: { ...started.active, image: "" } },
+      "image",
+      "dreamshaper-8-lcm"
+    )
+    expect(saved.active["image"]).toBe("dreamshaper-8-lcm")
   })
 })

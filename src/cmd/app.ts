@@ -13,6 +13,7 @@ import { App, inputf, type Writer } from "../cli/cli.ts"
 import { checkEnvironment } from "../conf/environment.ts"
 import { Version } from "../version/version.ts"
 import { explainError } from "./busy.ts"
+import { explainFileError } from "./errors.ts"
 import type { Cmd } from "./common.ts"
 import { configCommand } from "./config.ts"
 import { configureCommand } from "./configure.ts"
@@ -70,7 +71,7 @@ export const app = (io: AppIO = {}): App<BunServices.BunServices> =>
     versionDetails: buildJSON,
     summary: "Local AI installer, manager, and OpenAI-compatible gateway",
     default: "configure",
-    explainError,
+    explainError: (err) => explainError(explainFileError(err)),
     prepare: Effect.mapError(checkEnvironment, (e) => inputf(e.message)),
     root: { name: "", sub: commands() },
     ...(io.stdout === undefined ? {} : { stdout: io.stdout }),

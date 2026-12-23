@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { afterAll, expect, test } from "bun:test"
+/** What a gateway checks in its root before it starts, what it keeps of its stderr, and why it refused to start. */
+import { describe, expect, test } from "bun:test"
+import { Effect } from "effect"
 import * as fs from "node:fs"
 import { dirname, join } from "node:path"
 import {
@@ -12,176 +14,137 @@ import {
 } from "../../src/obs/rootfiles.ts"
 import { boundServiceStderr, inspectServiceStderr, MAX_SERVICE_STDERR, stderrPaths } from "../../src/obs/stderr.ts"
 import { UnsafeFileError } from "../../src/safefile/safefile.ts"
-import { cleanup, perm, read, runFail, runOk, tempDir, victim, victimUntouched, wantUnsafe } from "./helpers.ts"
+import { outcome, outsider, perm, read, size, tempDir } from "./helpers.ts"
 
-afterAll(cleanup)
-
-const stderrFixture = (bytes: number) => {
-  const root = tempDir()
-  const [active, archive] = stderrPaths(root)
-  fs.mkdirSync(dirname(active), { recursive: true, mode: 0o700 })
-  if (bytes >= 0) {
-    const b = Buffer.alloc(bytes, "o")
-    // Marks the two ends, to see which part survives.
-    if (bytes > 8) {
-      b.write("OLDEST__", 0)
-      b.write("NEWEST__", bytes - 8)
-    }
-    fs.writeFileSync(active, b, { mode: 0o644 })
+describe("the service's captured stderr", () => {
+  const captured = (text?: string) => {
+    const root = tempDir()
+    const [active, archive] = stderrPaths(root)
+    fs.mkdirSync(dirname(active), { mode: 0o700 })
+    if (text !== undefined) fs.writeFileSync(active, text)
+    return { root, active, archive, bound: () => outcome(boundServiceStderr(root)) }
   }
-  return { root, active, archive }
-}
 
-test("captured stderr keeps its newest 1 MiB", () => {
-  // Nothing captured: nothing to do.
-  let f = stderrFixture(-1)
-  runOk(boundServiceStderr(f.root))
-  expect(fs.existsSync(f.archive)).toBe(false)
-  // At the limit: left alone.
-  f = stderrFixture(MAX_SERVICE_STDERR)
-  runOk(boundServiceStderr(f.root))
-  expect(fs.statSync(f.active).size).toBe(MAX_SERVICE_STDERR)
-  expect(fs.existsSync(f.archive)).toBe(false)
-  // Over it: the newest 1 MiB moves to the private archive, and the active file empties, in place.
-  f = stderrFixture(MAX_SERVICE_STDERR + 100)
-  const before = fs.statSync(f.active)
-  runOk(boundServiceStderr(f.root))
-  const after = fs.statSync(f.active)
-  expect(after.size).toBe(0)
-  expect(after.ino).toBe(before.ino)
-  let got = fs.readFileSync(f.archive)
-  expect(got.length).toBe(MAX_SERVICE_STDERR)
-  expect(got.subarray(got.length - 8).toString()).toBe("NEWEST__")
-  expect(got.includes("OLDEST__")).toBe(false)
-  expect(perm(f.archive)).toBe(0o600)
-  // A later bound replaces the archive; only one is kept.
-  fs.writeFileSync(f.active, Buffer.alloc(MAX_SERVICE_STDERR + 1, "n"))
-  runOk(boundServiceStderr(f.root))
-  got = fs.readFileSync(f.archive)
-  expect(got.includes("NEWEST__")).toBe(false)
-  expect(fs.readdirSync(dirname(f.active)).length).toBe(2)
+  test.each([
+    ["missing", undefined],
+    ["full", "x".repeat(MAX_SERVICE_STDERR)]
+  ])("is left alone when %s", (_, text) => {
+    const { active, archive, bound } = captured(text)
+    bound()
+    expect([read(active).length, fs.existsSync(archive)]).toEqual([text?.length ?? 0, false])
+  })
+
+  test("past its limit moves its newest part to the one private archive, and empties in place", () => {
+    const { active, archive, bound } = captured("OLDEST" + "x".repeat(MAX_SERVICE_STDERR - 6) + "NEWEST")
+    const { ino } = fs.statSync(active)
+    bound()
+    expect([size(active), fs.statSync(active).ino]).toEqual([0, ino])
+    expect([size(archive), perm(archive)]).toEqual([MAX_SERVICE_STDERR, 0o600])
+    expect([read(archive).endsWith("NEWEST"), read(archive).includes("OLDEST")]).toEqual([true, false])
+    fs.writeFileSync(active, "n".repeat(MAX_SERVICE_STDERR + 1))
+    bound()
+    expect([read(archive).includes("NEWEST"), fs.readdirSync(dirname(active)).length]).toEqual([false, 2])
+  })
+
+  test("is described without what it says, and not at all when empty", () => {
+    const { root, active, archive } = captured()
+    expect(inspectServiceStderr(root)).toBeUndefined()
+    fs.writeFileSync(active, "")
+    expect(inspectServiceStderr(root)).toBeUndefined()
+    fs.writeFileSync(active, "private text")
+    const about = { path: active, modifiedAt: expect.stringMatching(/./) }
+    expect(inspectServiceStderr(root)).toMatchObject({ ...about, bytes: 12, archiveBytes: 0 })
+    fs.writeFileSync(archive, "old")
+    fs.truncateSync(active, 0)
+    expect(inspectServiceStderr(root)).toMatchObject({ bytes: 0, archiveBytes: 3 })
+  })
+
+  test("is refused as a link, and nothing is said of the file it points at", () => {
+    const { root, active, archive, bound } = captured()
+    const other = outsider()
+    fs.symlinkSync(other.path, active)
+    expect(bound()).toMatchObject({ _tag: "UnsafeFileError", problem: expect.stringContaining("symbolic link") })
+    expect(inspectServiceStderr(root)).toBeUndefined()
+    other.expectUntouched()
+    expect(fs.existsSync(archive)).toBe(false)
+  })
 })
 
-test("captured stderr is described without its contents", () => {
-  const { root, active, archive } = stderrFixture(-1)
-  expect(inspectServiceStderr(root)).toBeUndefined()
-  fs.writeFileSync(active, "", { mode: 0o600 })
-  expect(inspectServiceStderr(root)).toBeUndefined()
-  fs.writeFileSync(active, "private stderr text", { mode: 0o600 })
-  const got = inspectServiceStderr(root)
-  expect(got?.bytes).toBe(19)
-  expect(got?.archiveBytes).toBe(0)
-  expect(got?.path).toBe(active)
-  expect(got?.modifiedAt).not.toBe("")
-  fs.writeFileSync(archive, "old", { mode: 0o600 })
-  fs.truncateSync(active, 0)
-  const archived = inspectServiceStderr(root)
-  expect(archived?.bytes).toBe(0)
-  expect(archived?.archiveBytes).toBe(3)
-  // A symlink is not a capture: never followed, and its size not reported.
-  const target = join(tempDir(), "elsewhere")
-  fs.writeFileSync(target, "not ours", { mode: 0o600 })
-  fs.rmSync(active)
-  fs.rmSync(archive)
-  fs.symlinkSync(target, active)
-  expect(inspectServiceStderr(root)).toBeUndefined()
-})
-
-test("bounding stderr refuses a link", () => {
-  const root = tempDir()
-  const [active, archive] = stderrPaths(root)
-  fs.mkdirSync(dirname(active), { recursive: true, mode: 0o700 })
-  const target = join(tempDir(), "victim")
-  const big = "x".repeat(MAX_SERVICE_STDERR + 5)
-  fs.writeFileSync(target, big, { mode: 0o644 })
-  fs.symlinkSync(target, active)
-  wantUnsafe(runFail(boundServiceStderr(root)), "symbolic link")
-  expect(fs.statSync(target).size).toBe(big.length)
-  expect(fs.existsSync(archive)).toBe(false)
-})
-
-test("unsafe files and directories under the root are found", () => {
-  const root = tempDir()
-  for (const d of ["logs", "runs", "runtime"]) fs.mkdirSync(join(root, d), { mode: 0o700 })
-  for (const f of [
-    "logs/events.jsonl",
-    "logs/events.1.jsonl",
-    "logs/audit.jsonl",
-    "logs/audit.1.jsonl",
-    "logs/service-stderr.log",
-    "runs/run_a.json",
-    "runtime/model-operations.json"
-  ]) {
-    fs.writeFileSync(join(root, f), "x", { mode: 0o600 })
-  }
-  expect(runOk(checkRootFiles(root))).toEqual([])
-  expect(runOk(checkRootFiles(tempDir()))).toEqual([])
-  const v = victim()
-  for (const rel of [
-    "logs/events.jsonl",
-    "logs/events.2.jsonl",
-    "logs/audit.jsonl",
-    "logs/audit.2.jsonl",
+describe("a root's own files", () => {
+  const FILES = [
+    ...["events", "events.2", "audit", "audit.2"].map((name) => `logs/${name}.jsonl`),
     "logs/service-stderr.log",
     "logs/service-stderr.log.1",
     "runs/run_a.json",
-    "runtime/model-operations.json"
-  ]) {
-    const p = join(root, rel)
-    fs.rmSync(p, { force: true })
-    fs.symlinkSync(v.path, p)
+    "runtime/model-operations.json",
+    "runtime/start-refusal.json"
+  ]
+  const problems = (root: string) =>
+    Effect.runSync(checkRootFiles(root)).map((e) => [e.path.slice(root.length + 1), e.problem])
+  const LINK = expect.stringContaining("symbolic link")
+
+  const rootWith = (place: (path: string) => void) => {
+    const root = tempDir()
+    for (const dir of ["logs", "runs", "runtime"]) fs.mkdirSync(join(root, dir), { mode: 0o700 })
+    for (const file of FILES) place(join(root, file))
+    return root
   }
-  const got = runOk(checkRootFiles(root))
-  expect(got.length).toBe(8)
-  for (const e of got) expect(e.problem).toContain("symbolic link")
-  victimUntouched(v)
-  // A linked directory is one problem, and nothing is read through it.
-  const root2 = tempDir()
-  fs.symlinkSync(tempDir(), join(root2, "logs"))
-  const linked = runOk(checkRootFiles(root2))
-  expect(linked.length).toBe(1)
-  expect(linked[0]?.path.endsWith("logs")).toBe(true)
+
+  test("are safe when they're real and private, or not there", () => {
+    expect(problems(rootWith((path) => fs.writeFileSync(path, "x", { mode: 0o600 })))).toEqual([])
+    expect(problems(tempDir())).toEqual([])
+  })
+
+  test("are each named when they're links", () => {
+    const other = outsider()
+    const found = problems(rootWith((path) => fs.symlinkSync(other.path, path)))
+    expect(found.sort()).toEqual(FILES.map((file) => [file, LINK]).sort())
+    other.expectUntouched()
+  })
+
+  test.each(["logs", "runs", "runtime"])("aren't looked for through a linked %s directory", (dir) => {
+    const root = tempDir()
+    fs.symlinkSync(rootWith((path) => fs.symlinkSync("/dev/null", path)) + `/${dir}`, join(root, dir))
+    expect(problems(root)).toEqual([[dir, LINK]])
+  })
+
+  test("are refused when a file is in a directory's place", () => {
+    const root = tempDir()
+    fs.writeFileSync(join(root, "logs"), "")
+    expect(problems(root)).toEqual([["logs", "it is not a directory"]])
+  })
 })
 
-// Retries of the same cause log once; a new cause, or a clean start, resets it.
-test("a start refusal is new once per cause", () => {
-  const root = tempDir()
-  fs.mkdirSync(join(root, "runtime"), { recursive: true, mode: 0o700 })
-  const now = new Date(Date.UTC(2026, 10, 2, 12, 0, 0))
-  const a = UnsafeFileError.make(join(root, "runs", "run_a.json"), "it is a symbolic link")
-  expect(runOk(recordStartRefusal(root, a, now))).toBe(true)
-  for (let i = 0; i < 5; i++) expect(runOk(recordStartRefusal(root, a, new Date(now.getTime() + 60_000)))).toBe(false)
-  expect(runOk(startRefusal(root))?.since).toBe("2026-11-02T12:00:00Z")
-  expect(runOk(recordStartRefusal(root, UnsafeFileError.make(a.path, "it has another hard link"), now))).toBe(true)
-  runOk(clearStartRefusal(root))
-  expect(runOk(startRefusal(root))).toBeUndefined()
-  expect(runOk(recordStartRefusal(root, a, now))).toBe(true)
-  // With no runtime directory yet, it makes one.
-  const fresh = tempDir()
-  runOk(recordStartRefusal(fresh, a, now))
-  expect(runOk(startRefusal(fresh))).toBeDefined()
-  // A linked runtime directory can't be recorded through, and still counts as new.
-  const linked = tempDir()
-  const elsewhere = tempDir()
-  fs.symlinkSync(elsewhere, join(linked, "runtime"))
-  for (let i = 0; i < 2; i++) expect(runOk(recordStartRefusal(linked, a, now))).toBe(true)
-  expect(fs.readdirSync(elsewhere)).toEqual([])
-})
+describe("a refusal to start", () => {
+  const NOW = new Date(Date.UTC(2026, 10, 2, 12))
+  const refusal = (problem = "it is a symbolic link") => UnsafeFileError.make("/r/runs/run_a.json", problem)
+  const record = (root: string, cause = refusal(), at = NOW) => outcome(recordStartRefusal(root, cause, at))
 
-test("a start refusal is logged unless the log is the unsafe file", () => {
-  let root = tempDir()
-  let logs = join(root, "logs")
-  const cause = UnsafeFileError.make(join(root, "runs", "run_a.json"), "it is a symbolic link")
-  runOk(logStartRefusal(root, logs, cause))
-  const got = read(join(logs, "events.jsonl"))
-  expect(got).toContain("gateway.start-refused")
-  expect(got).toContain("run_a.json")
-  // When the log is the unsafe file, nothing is written through it.
-  const v = victim()
-  root = tempDir()
-  logs = join(root, "logs")
-  fs.mkdirSync(logs, { mode: 0o700 })
-  fs.symlinkSync(v.path, join(logs, "events.jsonl"))
-  runOk(logStartRefusal(root, logs, UnsafeFileError.make(join(logs, "events.jsonl"), "it is a symbolic link")))
-  victimUntouched(v)
+  test("is new once for each cause, until a start succeeds", () => {
+    const root = tempDir()
+    expect(record(root)).toBe(true)
+    expect(record(root, refusal(), new Date(NOW.getTime() + 60_000))).toBe(false)
+    expect(outcome(startRefusal(root))?.since).toBe("2026-11-02T12:00:00Z")
+    expect(record(root, refusal("it has another hard link"))).toBe(true)
+    outcome(clearStartRefusal(root))
+    expect(outcome(startRefusal(root))).toBeUndefined()
+    expect(record(root)).toBe(true)
+  })
+
+  test("is never recorded through a linked directory, and then counts as new each time", () => {
+    const [root, elsewhere] = [tempDir(), tempDir()]
+    fs.symlinkSync(elsewhere, join(root, "runtime"))
+    expect([record(root), record(root), fs.readdirSync(elsewhere)]).toEqual([true, true, []])
+  })
+
+  test("is logged, unless the log is the unsafe file", () => {
+    const logs = join(tempDir(), "logs")
+    outcome(logStartRefusal(dirname(logs), logs, refusal()))
+    expect(read(join(logs, "events.jsonl"))).toMatch(/gateway\.start-refused.*run_a\.json/)
+    const other = outsider()
+    fs.rmSync(join(logs, "events.jsonl"))
+    fs.symlinkSync(other.path, join(logs, "events.jsonl"))
+    outcome(logStartRefusal(dirname(logs), logs, refusal()))
+    other.expectUntouched()
+  })
 })

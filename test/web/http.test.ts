@@ -1,98 +1,78 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** Body limits, uploaded files and routing. */
 import { describe, expect, test } from "bun:test"
-import { Effect } from "effect"
-import { FakeAPI, answer, get, multipartForm, plainUI, post, send, upload, withCSRF, wrap } from "./harness.ts"
+import { Templates } from "../../src/web/template/templates.ts"
+import { bytes, openApp } from "./harness.ts"
 
-const text = (s: string) => new TextEncoder().encode(s)
+const TOO_LARGE = "The recording is too large."
 
-/** A body that never ends, counting what was pulled from it. */
-const endless = () => {
-  const counter = { pulled: 0 }
-  const chunk = new Uint8Array(64 << 10)
-  const stream = new ReadableStream<Uint8Array>({
-    pull(c) {
-      counter.pulled += chunk.length
-      c.enqueue(chunk)
-    }
-  })
-  return { stream, counter }
-}
-
-/** An upload whose body is a stream. */
-const uploadStream = async (body: ReadableStream<Uint8Array>) => {
-  const api = new FakeAPI()
-  const web = plainUI({ noAuth: true, call: wrap(api.call) })
-  const headers = new Headers({
-    "Content-Type": "multipart/form-data; boundary=b",
-    "HX-Request": "true",
-    "X-Localbase-Ui": "1",
-    "Sec-Fetch-Site": "same-origin"
-  })
-  withCSRF(web.ui, headers)
-  const request = { method: "POST", url: "/app/voices", host: "127.0.0.1:2273", headers, body }
-  const res = await Effect.runPromise(web.handle(request))
-  return { api, body: await res.text() }
+const sendRecording = async (pull: (c: ReadableStreamDefaultController<Uint8Array>) => void) => {
+  const app = openApp()
+  const body = new ReadableStream<Uint8Array>({ pull })
+  const answer = await app.sendOwn("/app/voices", "multipart/form-data; boundary=b", body)
+  return { app, answer }
 }
 
 describe("body limits", () => {
   test("a body past the limit is refused without being read whole", async () => {
-    const { stream, counter } = endless()
-    const { api, body } = await uploadStream(stream)
-    expect(body).toContain("The recording is too large.")
-    expect(api.calls.filter((c) => c.startsWith("POST"))).toEqual([])
-    expect(counter.pulled).toBeLessThan((13 << 20) + (256 << 10))
+    const chunk = new Uint8Array(64 << 10)
+    let pulled = 0
+    const { app, answer } = await sendRecording((c) => {
+      pulled += chunk.length
+      c.enqueue(chunk)
+    })
+    expect(answer.body).toContain(TOO_LARGE)
+    expect(app.api.changes).toEqual([])
+    expect(pulled).toBeLessThan((13 << 20) + (256 << 10))
   })
 
   test("a body that cannot be read is an error, not an empty body", async () => {
-    const broken = new ReadableStream<Uint8Array>({
-      pull(c) {
-        c.error(new Error("connection reset"))
-      }
-    })
-    const { api, body } = await uploadStream(broken)
-    expect(body).toContain("The recording is too large.")
-    expect(api.calls.filter((c) => c.startsWith("POST"))).toEqual([])
+    const { app, answer } = await sendRecording((c) => c.error(new Error("connection reset")))
+    expect(answer.body).toContain(TOO_LARGE)
+    expect(app.api.changes).toEqual([])
   })
 
-  test("a form post past 64 KiB is a 400", async () => {
-    const u = plainUI({ noAuth: true })
-    const w = await post(u, "/app/usage/change", { big: "x".repeat(64 << 10) })
-    expect([w.status, w.body]).toEqual([400, "Bad request\n"])
+  test("a form past 64 KiB is a 400", async () => {
+    const answer = await openApp().post("/app/usage/change", { big: "x".repeat(64 << 10) })
+    expect([answer.status, answer.body]).toEqual([400, "Bad request\n"])
   })
 })
 
 describe("uploaded files", () => {
-  test.each([
-    ["a.wav", "a.wav"],
-    ["../secret/dir/a.wav", "a.wav"]
-  ])("%s reaches the API as %s", async (sent, want) => {
-    const api = new FakeAPI()
-    api.reply = answer(200, `{"text":"hi"}`)
-    const u = plainUI({ noAuth: true, call: wrap(api.call) })
-    const form = multipartForm([], [["file", sent, text("RIFF")]])
-    await upload(u, "/app/lab/transcribe", form.body, form.ctype)
-    expect(api.bodyText).toContain(`filename="${want}"`)
-    expect(api.bodyText).not.toContain("secret")
+  test.each([["a.wav"], ["../secret/dir/a.wav"]])("%s reaches the API as a.wav", async (name) => {
+    const app = openApp()
+    await app.upload("/app/lab/transcribe", {}, { file: [name, "RIFF"] })
+    expect(app.api.last.text).toContain(`filename="a.wav"`)
+    expect(app.api.last.text).not.toContain("secret")
+  })
+
+  test("a voice reaches the API as it was sent", async () => {
+    const app = openApp({ api: { "POST /_localbase/voices": [201, { id: "voice-0123456789ab", name: "N" }] } })
+    const answer = await app.upload("/app/voices", { name: "N" }, { file: ["a.wav", "RIFF"] })
+    const [sent] = app.api.changes
+    expect(sent?.contentType).toBe("multipart/form-data; boundary=testboundary0123456789")
+    expect(sent?.text).toContain("RIFF")
+    expect(answer.body).toContain("Added N.")
   })
 
   test("a part with an empty file name is not a file", async () => {
-    const api = new FakeAPI()
-    const u = plainUI({ noAuth: true, call: wrap(api.call) })
-    const form = multipartForm([], [["file", "", text("RIFF")]])
-    const w = await upload(u, "/app/lab/transcribe", form.body, form.ctype)
-    expect(w.body).toContain("Choose or record audio first.")
-    expect(api.calls).toEqual([])
+    const app = openApp()
+    const answer = await app.upload("/app/lab/transcribe", {}, { file: ["", "RIFF"] })
+    expect(answer.body).toContain("Choose or record audio first.")
+    expect(app.api.calls).toEqual([])
   })
 })
 
 describe("routing", () => {
-  const u = plainUI({ noAuth: true })
+  const app = openApp()
 
-  test.each(["POST", "PUT", "DELETE"])("%s where only GET is served is a 405 naming it", async (method) => {
-    const w = await send(u, method, "/")
-    expect([w.status, w.headers.get("Allow"), w.body]).toEqual([405, "GET, HEAD", "Method Not Allowed\n"])
+  test("a method no route takes is a 405 naming those that are", async () => {
+    const answer = await app.send("PUT", "/")
+    expect([answer.status, answer.headers.get("Allow"), answer.body]).toEqual([
+      405,
+      "GET, HEAD",
+      "Method Not Allowed\n"
+    ])
   })
 
   test.each([
@@ -105,11 +85,67 @@ describe("routing", () => {
     ["/\\elsewhere.example//", "/%5Celsewhere.example/"],
     ["/app//models/m/a%2Fb%20c", "/app/models/m/a%2Fb%20c"]
   ])("%s is redirected to %s", async (target, want) => {
-    const w = await send(u, "GET", target)
-    expect([w.status, w.headers.get("Location")]).toEqual([307, want])
+    const answer = await app.get(target)
+    expect([answer.status, answer.headers.get("Location")]).toEqual([307, want])
   })
 
   test.each(["/app/assets/no%2Fsuch", "/foo", "/app/models/m"])("%s is not found", async (path) => {
-    expect((await get(u, path)).status).toBe(404)
+    expect((await app.get(path)).status).toBe(404)
   })
+})
+
+test.each([
+  ["same-origin", 200],
+  ["none", 200],
+  [undefined, 200],
+  ["same-site", 403],
+  ["cross-site", 403],
+  ["something-new", 403]
+])("a voice preview, which costs the model time, for a page that is %s is a %d", async (site, status) => {
+  const app = openApp()
+  const answer = await app.get("/app/lab/voices/preview?model=m&voice=v", { "Sec-Fetch-Site": site })
+  expect([answer.status, app.api.calls.length]).toEqual([status, status === 200 ? 1 : 0])
+})
+
+describe("sign-in pages", () => {
+  const { ui } = openApp()
+  const request = (host = "127.0.0.1") => ({ method: "GET", url: "/app/login", host, headers: new Headers() })
+
+  test.each([
+    ["help", () => ui.loginHelp(request(), 401)],
+    ["once", () => ui.loginOnce(request())],
+    ["expired", () => ui.loginExpired(request(), 410)],
+    ["too many", () => ui.loginTooMany(request())],
+    ["unavailable", () => ui.loginUnavailable(request(), 503)],
+    ["wrong address", () => ui.loginWrongAddress(request("other.test"), "https://sign-in.example")]
+  ])("%s allows nothing inline", async (_, render) => {
+    const answer = render()
+    const policy = answer.headers.get("Content-Security-Policy") ?? ""
+    for (const rule of ["default-src 'none'", "style-src 'self'", "font-src 'self'", "base-uri 'none'"])
+      expect(policy).toContain(rule)
+    expect(policy).not.toContain("unsafe-")
+    expect(await answer.text()).not.toMatch(/<style| style="/)
+  })
+})
+
+test("a page whose template fails is a logged 500 with none of the page", async () => {
+  const logged: Array<string> = []
+  const app = openApp({ log: (level, _, attrs) => void ("template" in attrs && logged.push(level)) })
+  const text = `{{define "layout"}}<p>part of a page</p>{{index .No 5}}{{end}}`
+  app.ui.pages.set("settings", new Templates([{ name: "settings", text }]))
+  const answer = await app.get("/app/settings")
+  expect(answer.status).toBe(500)
+  expect(answer.body).not.toContain("part of a page")
+  expect(logged).toEqual(["error"])
+})
+
+test("a video's ranges are cut from one fetch of it", async () => {
+  const video = "0123456789".repeat(100)
+  const headers = new Headers({ "Content-Type": "video/mp4" })
+  const app = openApp({ api: { "GET /v1/videos/job1/content": { status: 200, headers, body: bytes(video) } } })
+  for (const start of [0, 100, 200]) {
+    const answer = await app.get("/app/lab/video/job1/content", { Range: `bytes=${start}-${start + 98}` })
+    expect([answer.status, answer.body]).toEqual([206, video.slice(start, start + 99)])
+  }
+  expect(app.api.calls.filter((c) => c.path.endsWith("/content"))).toHaveLength(1)
 })

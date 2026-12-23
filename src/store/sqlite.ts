@@ -20,6 +20,8 @@ import { SqlClient, SqlConnection, SqlError as SqlErrors, Statement } from "effe
 export const SQLITE_BUSY = 5
 export const SQLITE_LOCKED = 6
 export const SQLITE_READONLY = 8
+export const SQLITE_IOERR = 10
+export const SQLITE_FULL = 13
 export const SQLITE_CANTOPEN = 14
 
 /** The primary SQLite result code somewhere in err's chain of causes, if SQLite's own error is there. */

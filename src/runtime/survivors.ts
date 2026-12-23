@@ -45,20 +45,32 @@ const run = (cmd: string, args: ReadonlyArray<string>): string | undefined => {
   return r.status === 0 ? r.stdout : undefined
 }
 
-/** The process's start time and executable, as ps (and /proc on Linux) give them. */
+/** A process's group and start time from /proc: minimal Linux installs have no ps. The start counts from boot. */
+export const linuxStat = (pid: number): { readonly group: number; readonly start: string } | undefined => {
+  try {
+    const stat = fs.readFileSync(`/proc/${pid}/stat`, "utf8")
+    // The name, in parentheses, can hold spaces and parentheses of its own.
+    const afterName = stat.slice(stat.lastIndexOf(")") + 2).split(" ")
+    const boot = fs.readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim()
+    return { group: Number(afterName[2]), start: `${boot} ${afterName[19]}` }
+  } catch {
+    return undefined
+  }
+}
+
+/** The process's start time and executable, from /proc on Linux and ps elsewhere. */
 export const processIdentity = (pid: number): { readonly start: string; readonly exe: string } | undefined => {
-  const start = run("ps", ["-o", "lstart=", "-p", String(pid)])?.trim() ?? ""
-  if (start === "") return undefined
-  let exe = ""
   if (process.platform === "linux") {
+    const start = linuxStat(pid)?.start
     try {
-      exe = fs.readlinkSync(`/proc/${pid}/exe`)
+      return start === undefined ? undefined : { start, exe: fs.readlinkSync(`/proc/${pid}/exe`) }
     } catch {
       return undefined
     }
-  } else {
-    exe = run("ps", ["-o", "comm=", "-p", String(pid)])?.trim() ?? ""
   }
+  const start = run("ps", ["-o", "lstart=", "-p", String(pid)])?.trim() ?? ""
+  if (start === "") return undefined
+  const exe = run("ps", ["-o", "comm=", "-p", String(pid)])?.trim() ?? ""
   return exe === "" ? undefined : { start, exe }
 }
 

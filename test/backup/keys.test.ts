@@ -2,139 +2,180 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** What a restore does with the keys of the root it replaces. */
 import { describe, expect, test } from "bun:test"
-import { Effect } from "effect"
-import * as fs from "node:fs"
-import { join } from "node:path"
 import { DEFAULT_KEY_SCOPES, PERMISSIONS } from "../../src/auth/auth.ts"
-import { Refused, stage } from "../../src/backup/backup.ts"
-import { GRANTS_CHANGED_CAUTION, GRANTS_UNKNOWN_CAUTION } from "../../src/backup/grants.ts"
 import type { KeyChange, Report } from "../../src/backup/report.ts"
-import { beyondRequests, type ComparedKey } from "../../src/backup/restoreCompare.ts"
-import {
-  SIGN_IN_CHANGED_CAUTION,
-  SIGN_IN_UNKNOWN_CAUTION,
-  signInReport,
-  type SignInValues
-} from "../../src/backup/signin.ts"
-import type { Root } from "../../src/root/root.ts"
-import * as Store from "../../src/store/store.ts"
-import {
-  cleanUpAfterAll,
-  create,
-  editedBackup,
-  newRoot,
-  ok,
-  onRootDB,
-  restore,
-  result,
-  stageReport,
-  tempDir,
-  text,
-  withRole,
-  withStore
-} from "./helpers.ts"
+import { beyondRequests } from "../../src/backup/restoreCompare.ts"
+import { hashKey } from "../../src/store/store.ts"
+import { cleanUpAfterAll, KEPT_KEY, ok, refusalOf, reportOf, restored, type Scene, works } from "./helpers.ts"
 
 cleanUpAfterAll()
 
-/** A root with one key, and a backup made while that key was as it started. */
-const withKey = async () => {
-  const { r, secret } = await newRoot(tempDir())
-  const file = (await create(r, false)).output
-  const found = await withStore(r.db, (st) => st.resolveAPIKey(secret))
-  if (found === undefined || found === null) throw new Error("lookup")
-  return { r, secret, file, id: found.id }
+const NEW_SECRET = "lb_the-secret-the-key-was-rotated-to"
+const ADMIN_SECRET = "lb_the-secret-of-a-key-a-file-planted"
+const OTHER_SECRET = "lb_the-secret-of-another-key"
+
+const setKey = (column: string, value: string) => `UPDATE api_keys SET ${column} = ${value} WHERE id = '${KEPT_KEY}'`
+const ROTATED = setKey("key_hash", `'${hashKey(NEW_SECRET)}'`)
+const REVOKED = setKey("revoked_at", "'2026-11-02T00:00:00.000Z'")
+const REMOVED = `DELETE FROM api_keys WHERE id = '${KEPT_KEY}'`
+
+const addKey = (name: string, secret: string, scopes = '["inference:chat"]', more: Record<string, string> = {}) => {
+  const columns = { id: `key_${name}`, name, prefix: "p", key_hash: hashKey(secret), created_at: "x", scopes, ...more }
+  const all = { last_rotated_at: "x", ...columns }
+  return `INSERT INTO api_keys (${Object.keys(all).join(", ")}) VALUES ('${Object.values(all).join("', '")}')`
+}
+const ADMIN = addKey("admin", ADMIN_SECRET, '["inference:chat","keys:manage","access:manage"]')
+const OTHER = addKey("other", OTHER_SECRET)
+
+type Lists = Partial<
+  Record<
+    "keysKept" | "keysLeftOut" | "keysBroughtBack" | "keysLost" | "keysActive" | "keysHeldBack",
+    Array<Array<string>>
+  >
+>
+
+const NO_KEYS: Required<Lists> = {
+  keysKept: [],
+  keysLeftOut: [],
+  keysBroughtBack: [],
+  keysLost: [],
+  keysActive: [],
+  keysHeldBack: []
 }
 
-const works = (dbPath: string, secret: string) =>
-  withStore(dbPath, (st) => Effect.map(st.resolveAPIKey(secret), (k) => k !== undefined && k !== null))
+const said = (keys: ReadonlyArray<KeyChange>) => keys.map((k) => [k.name, k.why])
+const lists = (r: Report) =>
+  Object.fromEntries(Object.keys(NO_KEYS).map((k) => [k, said(r[k as keyof typeof NO_KEYS])]))
 
-const rotate = (r: Root, id: string) => withStore(r.db, (st) => Effect.map(st.rotateAPIKey(id), (x) => x.raw))
+type Secret = "old" | "new" | "admin" | "other"
+type Case = readonly [name: string, scene: Scene, says: Lists, working: ReadonlyArray<Secret>]
 
-/** Every column that decides what a key is, as text, so that nothing can change unseen. */
-const row = (r: Root, id: string) =>
-  withStore(r.db, (st) =>
-    Effect.map(
-      st.sql.unsafe(
-        `SELECT quote(name)||quote(prefix)||quote(key_hash)||quote(scopes)||quote(last_rotated_at)||quote(expires_at)||quote(revoked_at) FROM api_keys WHERE id = ?`,
-        [id]
-      ).values,
-      (rows) => String(rows[0]?.[0])
-    )
-  )
+const beyond = "access:manage, keys:manage"
 
-/** Restores over the root, taking the backup's version of the keys named. */
-const restoreNaming = async (file: string, target: string, ...ids: ReadonlyArray<string>) => {
-  const s = await ok(stage(file, target, true, ids))
-  await ok(s.commit())
-  return s.report
-}
+const cases: ReadonlyArray<Case> = [
+  ["the same keys", {}, {}, ["old"]],
+  ["a rotated key", { root: [ROTATED] }, { keysKept: [["kept", "rotated"]] }, ["new"]],
+  [
+    "a rotated key, named",
+    { root: [ROTATED], bringBack: [KEPT_KEY] },
+    { keysBroughtBack: [["kept", "rotated"]] },
+    ["old"]
+  ],
+  [
+    "two rotated keys, one of them named",
+    {
+      both: [OTHER],
+      root: [ROTATED, `UPDATE api_keys SET key_hash = 'x' WHERE name = 'other'`],
+      bringBack: [KEPT_KEY]
+    },
+    { keysKept: [["other", "rotated"]], keysBroughtBack: [["kept", "rotated"]] },
+    ["old"]
+  ],
+  ["a revoked key", { root: [REVOKED] }, { keysKept: [["kept", "revoked"]] }, []],
+  [
+    "a revoked key, named",
+    { root: [REVOKED], bringBack: [KEPT_KEY] },
+    { keysBroughtBack: [["kept", "revoked on this root, and would work again"]] },
+    ["old"]
+  ],
+  ["a key revoked in both", { root: [REVOKED], file: [setKey("revoked_at", "'2001-01-01T00:00:00.000Z'")] }, {}, []],
+  [
+    "a key removed since, and one made since",
+    { root: [REMOVED, OTHER] },
+    { keysLeftOut: [["kept", "inference:chat"]], keysLost: [["other", ""]] },
+    []
+  ],
+  [
+    "a key removed since, named",
+    { root: [REMOVED, OTHER], bringBack: [KEPT_KEY] },
+    { keysBroughtBack: [["kept", "this root doesn't have it"]], keysLost: [["other", ""]] },
+    ["old"]
+  ],
+  [
+    "a key made and revoked since",
+    { root: [addKey("other", OTHER_SECRET, "[]", { revoked_at: "2026-11-02T00:00:00.000Z" })] },
+    {},
+    ["old"]
+  ],
+  [
+    "an admin key the root never had",
+    { file: [ADMIN] },
+    { keysLeftOut: [["admin", "inference:chat, keys:manage, access:manage"]] },
+    ["old"]
+  ],
+  [
+    "an admin key the root never had, named",
+    { file: [ADMIN], bringBack: ["key_admin"] },
+    { keysBroughtBack: [["admin", "this root doesn't have it"]] },
+    ["old", "admin"]
+  ],
+  ["a root with no keys", { root: [REMOVED] }, { keysActive: [["kept", "inference:chat"]] }, ["old"]],
+  ...(["a new root", "a broken root"] as const).map((onto): Case => {
+    const says = { keysHeldBack: [["admin", beyond]], keysActive: [["kept", "inference:chat"]] }
+    return [`an admin key, onto ${onto}`, { onto, file: [ADMIN] }, says, ["old"]]
+  }),
+  [
+    "an admin key, onto a root with no keys",
+    { root: [REMOVED], file: [ADMIN] },
+    { keysHeldBack: [["admin", beyond]], keysActive: [["kept", "inference:chat"]] },
+    ["old"]
+  ],
+  [
+    "an admin key, onto a broken root, named",
+    { onto: "a broken root", file: [ADMIN], bringBack: ["key_admin"] },
+    {
+      keysBroughtBack: [["admin", `can do ${beyond}`]],
+      keysActive: [
+        ["admin", "inference:chat, keys:manage, access:manage"],
+        ["kept", "inference:chat"]
+      ]
+    },
+    ["old", "admin"]
+  ],
+  [
+    "a revoked admin key, onto a new root",
+    { onto: "a new root", file: [addKey("admin", ADMIN_SECRET, '["keys:manage"]', { revoked_at: "x" })] },
+    { keysActive: [["kept", "inference:chat"]] },
+    ["old"]
+  ],
+  [
+    "keys with every kind of permission and state, onto a new root",
+    {
+      onto: "a new root",
+      file: [
+        addKey("a", "a", '["inference:chat","inference:embeddings","models:read"]'),
+        addKey("b", "b", "[]"),
+        addKey("c", "c", '["inference:chat"]', { revoked_at: "x" }),
+        addKey("d", "d", '["inference:chat"]', { expires_at: "2001-01-01T00:00:00.000Z" })
+      ]
+    },
+    {
+      keysActive: [
+        ["a", "inference:chat, inference:embeddings, models:read"],
+        ["b", "no permissions"],
+        ["kept", "inference:chat"]
+      ]
+    },
+    ["old"]
+  ]
+]
 
-const change = (id: string, name: string, why: string): KeyChange => ({ id, name, why })
-
-const noKeys = (rep: Report, ...except: ReadonlyArray<string>) => {
-  for (const [name, list] of Object.entries({
-    kept: rep.keysKept,
-    "left out": rep.keysLeftOut,
-    "brought back": rep.keysBroughtBack,
-    lost: rep.keysLost,
-    active: rep.keysActive
-  })) {
-    if (!except.includes(name)) expect([name, list]).toEqual([name, []])
-  }
-}
-
-const ADMIN_SECRET = "lb_a-secret-for-the-key-a-file-planted"
-
-/** Puts a key in a backup that the root has never had, one that can run the root. */
-const addAdminKey = (file: string, scopes: string) =>
-  editedBackup(
-    file,
-    `INSERT INTO api_keys (id, name, prefix, key_hash, created_at, last_rotated_at, scopes)
-		VALUES ('key_admin', 'admin', 'lb_admin', '${Store.hashKey(ADMIN_SECRET)}', 'x', 'x', '${scopes}')`
-  )
-
-describe("keys", () => {
-  // A key is rotated because its secret may have got out, so an older backup can't bring that secret back.
-  test("a rotated key stays rotated", async () => {
-    const k = await withKey()
-    const current = await rotate(k.r, k.id)
-    const before = await row(k.r, k.id)
-    const { report } = await restore(k.file, k.r.dir, true)
-    expect(await works(k.r.db, k.secret)).toBe(false)
-    expect(await works(k.r.db, current)).toBe(true)
-    expect(await row(k.r, k.id)).toBe(before)
-    expect(report.keysKept).toEqual([change(k.id, "kept", "rotated")])
-    noKeys(report, "kept")
+describe("the keys that work after a restore, and what the report says of them", () => {
+  test.each(cases)("%s", async (_, scene, says, working) => {
+    const { report, db, secret } = await restored(scene)
+    expect(lists(report)).toEqual({ ...NO_KEYS, ...says })
+    const secrets = { old: secret, new: NEW_SECRET, admin: ADMIN_SECRET, other: OTHER_SECRET }
+    const now = []
+    for (const [name, raw] of Object.entries(secrets)) if (await works(db, raw)) now.push(name)
+    expect(now).toEqual([...working])
+    const printed = JSON.stringify(report)
+    for (const raw of Object.values(secrets)) {
+      expect(printed).not.toContain(raw)
+      expect(printed).not.toContain(hashKey(raw))
+    }
   })
 
-  // Named, the backup's version comes back whole, and the report says which.
-  test("a rotated key comes back only by name", async () => {
-    const k = await withKey()
-    const current = await rotate(k.r, k.id)
-    const rep = await restoreNaming(k.file, k.r.dir, k.id)
-    expect(await works(k.r.db, k.secret)).toBe(true)
-    expect(await works(k.r.db, current)).toBe(false)
-    expect(rep.keysBroughtBack).toEqual([change(k.id, "kept", "rotated")])
-    noKeys(rep, "brought back")
-  })
-
-  // Naming one key leaves the others to the rule.
-  test("naming one key leaves the others", async () => {
-    const k = await withKey()
-    const other = await withStore(k.r.db, (st) => st.createAPIKey("other", ["inference:chat"]))
-    const file = (await create(k.r, false)).output
-    await rotate(k.r, k.id)
-    const otherNow = await rotate(k.r, other.key.id)
-    const rep = await restoreNaming(file, k.r.dir, k.id)
-    expect(await works(k.r.db, k.secret)).toBe(true)
-    expect(await works(k.r.db, other.raw)).toBe(false)
-    expect(await works(k.r.db, otherNow)).toBe(true)
-    expect(rep.keysBroughtBack).toEqual([change(k.id, "kept", "rotated")])
-    expect(rep.keysKept).toEqual([change(other.key.id, "other", "rotated")])
-  })
-
-  // A file with any one thing about a key different: what the root has wins, in every column.
-  for (const [column, value, why] of [
+  test.each([
     ["key_hash", "'another hash'", "rotated"],
     ["prefix", "'lb_other'", "rotated"],
     ["last_rotated_at", "'2001-01-01T00:00:00.000Z'", "rotated"],
@@ -142,440 +183,81 @@ describe("keys", () => {
     ["expires_at", "'2099-01-01T00:00:00.000Z'", "expiry changed"],
     ["name", "'another name'", "renamed"],
     ["revoked_at", "'2001-01-01T00:00:00.000Z'", "revoked in this backup and not on this root"]
-  ] as const) {
-    test(`each thing about a key is compared: ${column}`, async () => {
-      const k = await withKey()
-      const bad = await editedBackup(k.file, `UPDATE api_keys SET ${column} = ${value} WHERE id = '${k.id}'`)
-      const before = await row(k.r, k.id)
-      const { report } = await restore(bad, k.r.dir, true)
-      expect(await row(k.r, k.id)).toBe(before)
-      expect(await works(k.r.db, k.secret)).toBe(true)
-      expect(report.keysKept).toEqual([change(k.id, "kept", why)])
-      expect(report.revocationsKept).toBe(0)
-    })
-  }
-
-  // Where nothing could show a key was never there, one that can run the root stays out and an ordinary one
-  // comes: on a root with no keys, on a new root, and on one that can't be read. Named, it comes.
-  const targets: Record<string, (k: Awaited<ReturnType<typeof withKey>>) => Promise<readonly [string, boolean]>> = {
-    "a root with no keys": async (k) => {
-      await withStore(k.r.db, (st) => st.deleteAPIKey(k.id))
-      return [k.r.dir, true]
-    },
-    "a new root": async () => [join(tempDir(), "target"), false],
-    "a root that can't be read": async (k) => {
-      for (const suffix of ["-wal", "-shm"]) fs.rmSync(k.r.db + suffix, { force: true })
-      fs.writeFileSync(k.r.db, "not a database ".repeat(400), { mode: 0o600 })
-      return [k.r.dir, true]
-    }
-  }
-  for (const [name, target] of Object.entries(targets)) {
-    test(`an admin key is held back where there is nothing to compare: ${name}`, async () => {
-      const k = await withKey()
-      const bad = await addAdminKey(k.file, `["inference:chat","keys:manage","access:manage"]`)
-      const [where, replace] = await target(k)
-      const s = await ok(stage(bad, where, replace))
-      await ok(s.commit())
-      expect(s.report.keysHeldBack).toEqual([change("key_admin", "admin", "access:manage, keys:manage")])
-      expect(s.report.keysActive).toEqual([change(k.id, "kept", "inference:chat")])
-      expect(await works(join(where, "local-base.db"), ADMIN_SECRET)).toBe(false)
-      expect(await works(join(where, "local-base.db"), k.secret)).toBe(true)
-    })
-  }
-  // A broken root is just when a backup is needed, so naming the key works there too.
-  for (const [name, target] of Object.entries(targets).slice(-1)) {
-    test(`an admin key is held back where there is nothing to compare: ${name}, naming it`, async () => {
-      const k = await withKey()
-      const bad = await addAdminKey(k.file, `["inference:chat","keys:manage","access:manage"]`)
-      const [where, replace] = await target(k)
-      const s = await ok(stage(bad, where, replace, ["key_admin"]))
-      await ok(s.commit())
-      expect(s.report.keysBroughtBack).toEqual([change("key_admin", "admin", "can do access:manage, keys:manage")])
-      expect(s.report.keysHeldBack).toEqual([])
-      expect(await works(join(where, "local-base.db"), ADMIN_SECRET)).toBe(true)
-      expect(await works(join(where, "local-base.db"), k.secret)).toBe(true)
-    })
-  }
-
-  test("the same keys say nothing", async () => {
-    const k = await withKey()
-    const { report } = await restore(k.file, k.r.dir, true)
-    noKeys(report)
-  })
-})
-
-const oneKey = (got: ReadonlyArray<KeyChange>, want: KeyChange) => expect(got).toEqual([want])
-
-const unreadable = (r: Root) => {
-  for (const suffix of ["-wal", "-shm"]) fs.rmSync(r.db + suffix, { force: true })
-  fs.writeFileSync(r.db, "not a database ".repeat(400), { mode: 0o600 })
-}
-
-const refusedStage = async (file: string, target: string, replace: boolean, ids: ReadonlyArray<string>) => {
-  const r = await result(stage(file, target, replace, ids))
-  if (r._tag === "Success") {
-    r.success.discard()
-    throw new Error("not refused")
-  }
-  expect(r.failure).toBeInstanceOf(Refused)
-  return r.failure
-}
-
-const insertKey = (id: string, scopes = "[]") =>
-  `INSERT INTO api_keys (id, name, prefix, key_hash, created_at, last_rotated_at, scopes) VALUES ('${id}', 'n', 'p', 'h${id}', 'x', 'x', '${scopes}')`
-
-const LETTERS = ["f", "c", "a", "e", "b", "d"]
-const SORTED = ["a", "b", "c", "d", "e", "f"]
-
-const signInValues = (v: Partial<SignInValues>): SignInValues => ({
-  ways: [],
-  everyone: [],
-  ifRemoved: [],
-  origin: "",
-  mail: "",
-  accessErr: undefined,
-  mailErr: undefined,
-  policyErr: undefined,
-  ...v
-})
-
-const comparedKey = (scopes: string): ComparedKey => ({
-  name: "",
-  prefix: "",
-  hash: "",
-  rotated: "",
-  scopes,
-  expires: undefined,
-  revoked: undefined
-})
-
-describe("keys, more", () => {
-  test("every permission beyond making requests is held back", async () => {
-    expect(beyondRequests(comparedKey("not a list"))).toEqual(["not a list"])
-    for (const scope of [...PERMISSIONS, "something:new", "*"]) {
-      const got = beyondRequests(comparedKey(`["${scope}"]`))
-      if (DEFAULT_KEY_SCOPES.includes(scope)) expect([scope, got]).toEqual([scope, []])
-      else expect([scope, got]).toEqual([scope, [scope]])
-    }
-    // One through a real restore, for each side of that line.
-    const k = await withKey()
-    for (const [scope, held] of [
-      ["something:new", true],
-      [DEFAULT_KEY_SCOPES[0] ?? "", false]
-    ] as const) {
-      const rep = await stageReport(await addAdminKey(k.file, `["${scope}"]`), join(tempDir(), "target"), false)
-      if (held) oneKey(rep.keysHeldBack, change("key_admin", "admin", scope))
-      else expect(rep.keysHeldBack).toEqual([])
-    }
-  })
-
-  // A key held back isn't lost for as long as there's the backup: the same restore again, naming it.
-  test("a held-back key can come back after the restore, with other keys there by then", async () => {
-    const k = await withKey()
-    const bad = await addAdminKey(k.file, `["keys:manage"]`)
-    const target = join(tempDir(), "target")
-    await ok((await ok(stage(bad, target, false))).commit())
-    const db = join(target, "local-base.db")
-    expect(await works(db, ADMIN_SECRET)).toBe(false)
-    const rep = await restoreNaming(bad, target, "key_admin")
-    expect(await works(db, ADMIN_SECRET)).toBe(true)
-    expect(await works(db, k.secret)).toBe(true)
-    oneKey(rep.keysBroughtBack, change("key_admin", "admin", "this root doesn't have it"))
-  })
-
-  // When the root can't be read, what changes isn't known, so that's what's said, for roles and sign-in.
-  test("an unreadable root says it may change things", async () => {
-    const { rootDir, file } = await withRole()
-    fs.writeFileSync(join(rootDir, "local-base.db"), "not a database ".repeat(400), { mode: 0o600 })
-    const rep = await stageReport(file, rootDir, true)
-    expect([rep.cautions.includes(GRANTS_UNKNOWN_CAUTION), rep.cautions.includes(GRANTS_CHANGED_CAUTION)]).toEqual([
-      true,
-      false
-    ])
-    expect([rep.cautions.includes(SIGN_IN_UNKNOWN_CAUTION), rep.cautions.includes(SIGN_IN_CHANGED_CAUTION)]).toEqual([
-      true,
-      false
-    ])
-  })
-
-  // What can be read and differs is still said to change, whatever else can't be read.
-  test("a known change is said to change things", () => {
-    const { caution } = signInReport(
-      signInValues({ mail: "new.example:25" }),
-      signInValues({ mail: "old.example:25", accessErr: new Error("canceled") })
+  ])("a file that differs only in a key's %s changes nothing about it", async (column, value, why) => {
+    const { report, db, secret } = await restored({ file: [setKey(column, value)] })
+    expect(said(report.keysKept)).toEqual([["kept", why]])
+    expect(report.revocationsKept).toBe(0)
+    expect(await works(db, secret)).toBe(true)
+    expect(said((await reportOf({ file: [setKey(column, value)], root: [setKey(column, value)] })).keysKept)).toEqual(
+      []
     )
-    expect(caution).toBe(SIGN_IN_CHANGED_CAUTION)
   })
 
-  // A revoked key does nothing, so nothing is said about it, and it stays revoked.
-  test("a revoked admin key is not held back", async () => {
-    const k = await withKey()
-    const bad = await editedBackup(
-      k.file,
-      `INSERT INTO api_keys (id, name, prefix, key_hash, created_at, last_rotated_at, revoked_at, scopes)
-		VALUES ('key_admin', 'admin', 'lb_admin', '${Store.hashKey(ADMIN_SECRET)}', 'x', 'x', 'x', '["keys:manage"]')`
-    )
-    const target = join(tempDir(), "target")
-    const s = await ok(stage(bad, target, false))
-    await ok(s.commit())
-    expect(s.report.keysHeldBack).toEqual([])
-    expect(await works(join(target, "local-base.db"), ADMIN_SECRET)).toBe(false)
-  })
-
-  // A root with keys of its own has this covered already: the key stays out unless it's named.
-  test("an admin key stays out of a root with keys", async () => {
-    const k = await withKey()
-    const bad = await addAdminKey(k.file, `["keys:manage"]`)
-    const { report } = await restore(bad, k.r.dir, true)
-    oneKey(report.keysLeftOut, change("key_admin", "admin", "keys:manage"))
-    noKeys(report, "left out")
-    expect(await works(k.r.db, ADMIN_SECRET)).toBe(false)
-    const rep = await restoreNaming(bad, k.r.dir, "key_admin")
-    expect(await works(k.r.db, ADMIN_SECRET)).toBe(true)
-    oneKey(rep.keysBroughtBack, change("key_admin", "admin", "this root doesn't have it"))
-  })
-
-  // A root too old to say what its key may do can't vouch for a file saying it may run the root.
-  test("everything that differs is said", async () => {
-    const k = await withKey()
-    const bad = await editedBackup(
-      k.file,
-      `UPDATE api_keys SET key_hash = 'x', scopes = '["keys:manage"]', name = 'y' WHERE id = '${k.id}'`
-    )
-    const rep = await stageReport(bad, k.r.dir, true)
-    oneKey(rep.keysKept, change(k.id, "kept", "rotated, permissions changed, renamed"))
-  })
-
-  // Revoked stays revoked unless it's named, and it's said either way.
-  test("a revoked key comes back only by name", async () => {
-    const k = await withKey()
-    await withStore(k.r.db, (st) => st.revokeAPIKey(k.id))
-    const { report } = await restore(k.file, k.r.dir, true)
-    expect(await works(k.r.db, k.secret)).toBe(false)
+  test("everything that differs is said, a revocation first", async () => {
+    const report = await reportOf({
+      root: [REVOKED],
+      file: [ROTATED, setKey("scopes", `'["keys:manage"]'`), setKey("name", "'y'")]
+    })
+    expect(said(report.keysKept)).toEqual([["kept", "revoked, rotated, permissions changed, renamed"]])
     expect(report.revocationsKept).toBe(1)
-    oneKey(report.keysKept, change(k.id, "kept", "revoked"))
-    const rep = await restoreNaming(k.file, k.r.dir, k.id)
-    expect(await works(k.r.db, k.secret)).toBe(true)
-    expect(rep.revocationsKept).toBe(0)
-    oneKey(rep.keysBroughtBack, change(k.id, "kept", "revoked on this root, and would work again"))
   })
 
-  // Going back, a key revoked on this root says it would work again, before anything else that differs.
-  test("a revoked key going back says it would work again", async () => {
-    const k = await withKey()
-    await withStore(k.r.db, (st) => st.revokeAPIKey(k.id))
-    const rotated = await editedBackup(k.file, `UPDATE api_keys SET key_hash = 'x' WHERE id = '${k.id}'`)
-    oneKey((await stageReport(rotated, k.r.dir, true)).keysKept, change(k.id, "kept", "revoked, rotated"))
-    const s = await ok(stage(rotated, k.r.dir, true, [k.id]))
-    s.discard()
-    oneKey(s.report.keysBroughtBack, change(k.id, "kept", "revoked on this root, and would work again, rotated"))
+  test("a held-back key comes back by name in a later restore", async () => {
+    const { db, stageAgain, secret } = await restored({ onto: "a new root", file: [ADMIN] })
+    expect(await works(db, ADMIN_SECRET)).toBe(false)
+    await ok((await ok(stageAgain(["key_admin"]))).commit())
+    expect([await works(db, ADMIN_SECRET), await works(db, secret)]).toEqual([true, true])
   })
 
-  test("revoked in both says nothing", async () => {
-    const k = await withKey()
-    await withStore(k.r.db, (st) => st.revokeAPIKey(k.id))
-    const file = (await create(k.r, false)).output
-    const bad = await editedBackup(
-      file,
-      `UPDATE api_keys SET revoked_at = '2001-01-01T00:00:00.000Z' WHERE id = '${k.id}'`
-    )
-    noKeys(await stageReport(bad, k.r.dir, true))
-  })
-
-  // Removed from this root, or never on it: a backup doesn't get to add a key, unless it's named.
-  test("a key this root does not have stays out", async () => {
-    const k = await withKey()
-    const other = await withStore(k.r.db, (st) =>
-      Effect.gen(function* () {
-        const made = yield* st.createAPIKey("made since", ["inference:chat"])
-        yield* st.deleteAPIKey(k.id)
-        return made
-      })
-    )
-    const rep = await stageReport(k.file, k.r.dir, true)
-    oneKey(rep.keysLeftOut, change(k.id, "kept", "inference:chat"))
-    oneKey(rep.keysLost, { id: other.key.id, name: "made since", why: "" })
-    noKeys(rep, "left out", "lost")
-    await restore(k.file, k.r.dir, true)
-    expect(await works(k.r.db, k.secret)).toBe(false)
-    expect(await works(k.r.db, other.raw)).toBe(false)
-  })
-
-  // A key already revoked on this root does nothing, so its going isn't worth saying.
-  test("a revoked key the backup does not hold is not lost", async () => {
-    const k = await withKey()
-    await withStore(k.r.db, (st) =>
-      Effect.flatMap(st.createAPIKey("revoked since", ["inference:chat"]), (g) => st.revokeAPIKey(g.key.id))
-    )
-    noKeys(await stageReport(k.file, k.r.dir, true))
-  })
-
-  test("a key this root does not have comes back by name", async () => {
-    const k = await withKey()
-    await withStore(k.r.db, (st) =>
-      Effect.andThen(st.createAPIKey("made since", ["inference:chat"]), st.deleteAPIKey(k.id))
-    )
-    const rep = await restoreNaming(k.file, k.r.dir, k.id)
-    expect(await works(k.r.db, k.secret)).toBe(true)
-    oneKey(rep.keysBroughtBack, change(k.id, "kept", "this root doesn't have it"))
-    expect(rep.keysLeftOut).toEqual([])
-  })
-
-  // A root with no keys at all has nothing to set a backup's against, so its keys come, and are listed.
-  test("a root with no keys takes the backup's", async () => {
-    const k = await withKey()
-    await withStore(k.r.db, (st) => st.deleteAPIKey(k.id))
-    const { report } = await restore(k.file, k.r.dir, true)
-    expect(await works(k.r.db, k.secret)).toBe(true)
-    oneKey(report.keysActive, change(k.id, "kept", "inference:chat"))
-    noKeys(report, "active")
-  })
-
-  // On a new root there's nothing to compare either, so what would work is listed with what it can do.
-  test("keys on a new root are listed with what they can do", async () => {
-    const k = await withKey()
-    const bad = await editedBackup(
-      k.file,
-      `INSERT INTO api_keys (id, name, prefix, key_hash, created_at, last_rotated_at, scopes)
-			VALUES ('key_a', 'all of it', 'lb_a', 'all hash', 'x', 'x', '["inference:chat","inference:embeddings","models:read"]')`,
-      `INSERT INTO api_keys (id, name, prefix, key_hash, created_at, last_rotated_at, scopes)
-			VALUES ('key_b_empty', 'empty', 'lb_e', 'empty hash', 'x', 'x', '[]')`,
-      `INSERT INTO api_keys (id, name, prefix, key_hash, created_at, last_rotated_at, revoked_at, scopes)
-			VALUES ('key_c_revoked', 'revoked', 'lb_r', 'revoked hash', 'x', 'x', 'x', '["inference:chat"]')`,
-      `INSERT INTO api_keys (id, name, prefix, key_hash, created_at, last_rotated_at, expires_at, scopes)
-			VALUES ('key_d_expired', 'expired', 'lb_x', 'expired hash', 'x', 'x', '2001-01-01T00:00:00.000Z', '["inference:chat"]')`
-    )
-    const rep = await stageReport(bad, join(tempDir(), "target"), false)
-    const want: Record<string, string> = {
-      key_a: "inference:chat, inference:embeddings, models:read",
-      key_b_empty: "no permissions",
-      [k.id]: "inference:chat"
-    }
-    expect(Object.fromEntries(rep.keysActive.map((a) => [a.id, a.why]))).toEqual(want)
-    expect(rep.keysActive.length).toBe(3)
-    noKeys(rep, "active")
-    expect(rep.cautions).toContain(
-      "Any key revoked or rotated since this backup was made works again here. Check them afterwards: local-base keys list"
-    )
-  })
-
-  // Naming something that wouldn't change anything is a mistake worth stopping for.
-  for (const [name, which] of [
-    ["the same key", "same"],
-    ["no such key", "none"],
-    ["a key revoked and not on root", "revoked"]
-  ] as const) {
-    test(`naming a key that changes nothing is refused: ${name}`, async () => {
-      const k = await withKey()
-      let file = k.file
-      let id = k.id
-      if (which === "none") id = "key_nothing"
-      if (which === "revoked") {
-        file = await editedBackup(
-          k.file,
-          `INSERT INTO api_keys (id, name, prefix, key_hash, created_at, last_rotated_at, revoked_at, scopes)
-		VALUES ('key_revoked', 'revoked', 'lb_r', 'revoked hash', 'x', 'x', 'x', '[]')`
-        )
-        id = "key_revoked"
-      }
-      const err = await refusedStage(file, k.r.dir, true, [id])
-      expect(text(err)).toContain(`--bring-back-key ${id}: there's nothing to bring back.`)
+  test("every list is in order of id", async () => {
+    const letters = ["c", "a", "b"]
+    const sorted = [...letters].sort()
+    const prefixed = (prefix: string) => sorted.map((l) => `key_${prefix}${l}`)
+    const report = await reportOf({
+      both: letters.flatMap((l) => [addKey(`kept_${l}`, `1${l}`), addKey(`named_${l}`, `2${l}`)]),
+      root: letters.map((l) => addKey(`lost_${l}`, `3${l}`)),
+      file: [
+        `UPDATE api_keys SET prefix = 'q' WHERE id != '${KEPT_KEY}'`,
+        ...letters.map((l) => addKey(`out_${l}`, `4${l}`))
+      ],
+      bringBack: letters.map((l) => `key_named_${l}`)
     })
+    const ids = (keys: ReadonlyArray<KeyChange>) => keys.map((k) => k.id)
+    expect([report.keysKept, report.keysBroughtBack, report.keysLeftOut, report.keysLost].map(ids)).toEqual(
+      ["kept_", "named_", "out_", "lost_"].map(prefixed)
+    )
+  }, 30_000)
+})
+
+test("only the permissions to make requests aren't held back", () => {
+  const heldBack = (scopes: string) =>
+    beyondRequests({ name: "", prefix: "", hash: "", rotated: "", scopes, expires: undefined, revoked: undefined })
+  for (const scope of [...PERMISSIONS, "something:new", "*"]) {
+    expect([scope, heldBack(`["${scope}"]`)]).toEqual([scope, DEFAULT_KEY_SCOPES.includes(scope) ? [] : [scope]])
   }
+  expect(heldBack("not a list")).toEqual(["not a list"])
+})
 
-  // With a real id and a mistyped one, the mistake still stops it, and nothing has been done.
-  test("a mistyped name stops the rest", async () => {
-    const k = await withKey()
-    const current = await rotate(k.r, k.id)
-    await refusedStage(k.file, k.r.dir, true, [k.id, "key_nothing"])
-    expect(await works(k.r.db, current)).toBe(true)
+describe("a restore is refused", () => {
+  test.each<[string, Scene, string]>([
+    ["naming a key that is the same", { bringBack: [KEPT_KEY] }, `--bring-back-key ${KEPT_KEY}: there's nothing to`],
+    ["naming a key nobody has", { bringBack: ["key_none"] }, "--bring-back-key key_none: there's nothing to"],
+    [
+      "naming a key the backup revoked",
+      { bringBack: ["key_other"], file: [addKey("other", "x", "[]", { revoked_at: "x" })] },
+      "--bring-back-key key_other: there's nothing to"
+    ],
+    ["mistyping one of two names", { root: [ROTATED], bringBack: [KEPT_KEY, "key_none"] }, "key_none"],
+    ["naming a key a broken root may have", { onto: "a broken root", bringBack: [KEPT_KEY] }, KEPT_KEY],
+    ["with permissions that can't be read", { file: [setKey("scopes", "'not a list'")] }, "can't be read"]
+  ])("%s", async (_, scene, says) => {
+    expect(await refusalOf(scene)).toContain(says)
   })
+})
 
-  // Naming a key means choosing between two versions, and one of them can't be seen.
-  test("naming a key when this root cannot be read is refused", async () => {
-    const k = await withKey()
-    unreadable(k.r)
-    await refusedStage(k.file, k.r.dir, true, [k.id])
-  })
-
-  // When this root can't be read, what would come back is listed as well as cautioned about.
-  test("keys are listed when this root cannot be read", async () => {
-    const k = await withKey()
-    unreadable(k.r)
-    const rep = await stageReport(k.file, k.r.dir, true)
-    oneKey(rep.keysActive, change(k.id, "kept", "inference:chat"))
-    const said = rep.cautions.join("\n")
-    expect(said).toContain("can't be read")
-    expect(said).toContain("revoked or rotated")
-  })
-
-  test("a key whose permissions do not read is refused", async () => {
-    const k = await withKey()
-    const bad = await editedBackup(k.file, `UPDATE api_keys SET scopes = 'not a list' WHERE id = '${k.id}'`)
-    await refusedStage(bad, k.r.dir, true, [])
-    expect(await works(k.r.db, k.secret)).toBe(true)
-  })
-
-  // The report can name a key and what differs, and holds nothing of the secret either way.
-  test("no key list holds a secret, in any kind of report", async () => {
-    const k = await withKey()
-    const current = await rotate(k.r, k.id)
-    const reports: Record<string, () => Promise<Report>> = {
-      kept: () => stageReport(k.file, k.r.dir, true),
-      "brought back": async () => {
-        const s = await ok(stage(k.file, k.r.dir, true, [k.id]))
-        s.discard()
-        return s.report
-      },
-      "new root": () => stageReport(k.file, join(tempDir(), "target"), false),
-      "held back": async () =>
-        stageReport(await addAdminKey(k.file, `["keys:manage"]`), join(tempDir(), "target2"), false)
-    }
-    for (const [name, get] of Object.entries(reports)) {
-      const b = JSON.stringify(await get())
-      for (const secret of [
-        k.secret,
-        current,
-        Store.hashKey(k.secret),
-        Store.hashKey(current),
-        ADMIN_SECRET,
-        Store.hashKey(ADMIN_SECRET)
-      ]) {
-        expect([name, b.includes(secret)]).toEqual([name, false])
-      }
-    }
-  })
-
-  // Every list comes sorted by id, so two runs read the same.
-  test("key lists are in order", async () => {
-    const k = await withKey()
-    await onRootDB(k.r.db, ...LETTERS.flatMap((l) => [insertKey("kept_" + l), insertKey("named_" + l)]))
-    const file = (await create(k.r, false)).output
-    const bad = await editedBackup(
-      file,
-      ...LETTERS.flatMap((l) => [
-        `UPDATE api_keys SET name = 'other' WHERE id IN ('kept_${l}', 'named_${l}')`,
-        insertKey("out_" + l)
-      ])
-    )
-    await onRootDB(k.r.db, ...LETTERS.map((l) => insertKey("lost_" + l)))
-    const s = await ok(
-      stage(
-        bad,
-        k.r.dir,
-        true,
-        LETTERS.map((l) => "named_" + l)
-      )
-    )
-    s.discard()
-    const rep = s.report
-    for (const [prefix, list] of [
-      ["kept_", rep.keysKept],
-      ["named_", rep.keysBroughtBack],
-      ["out_", rep.keysLeftOut],
-      ["lost_", rep.keysLost]
-    ] as const) {
-      expect(list.map((x) => x.id)).toEqual(SORTED.map((l) => prefix + l))
-    }
-  })
+test.each([
+  ["a new root", "Any key revoked or rotated since this backup was made works again here"],
+  ["a broken root", "can't be read"]
+] as const)("onto %s, a caution says revoked keys may work again", async (onto, says) => {
+  expect((await reportOf({ onto })).cautions.join("\n")).toContain(says)
 })

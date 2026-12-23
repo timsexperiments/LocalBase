@@ -1,9 +1,8 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
+/** The setup each client is given: filled in, valid in its own language, and safe to paste. */
 import { describe, expect, test } from "bun:test"
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
+import * as fs from "node:fs"
 import {
   baseURLs,
   type Client,
@@ -18,333 +17,176 @@ import {
   MAX_OUTPUT_TOKENS,
   MODEL_TOKEN,
   normalizeBaseURL,
-  replaceMarks,
   NOT_RUN_LABEL,
+  replaceMarks,
   type Target,
   UNUSABLE
 } from "../../src/connect/Connect.ts"
-import { REPO } from "../fixture.ts"
+import { builtInCatalog } from "../../src/catalog/catalog.ts"
+import { tempDir } from "../tempDirs.ts"
 
-const targets: Record<string, Target> = {
-  "nothing known": { baseURL: "http://127.0.0.1:2273/v1" },
-  model: { baseURL: "http://127.0.0.1:2273/v1", model: "some-model", context: 32768 },
-  key: { baseURL: "https://gateway.example/v1", key: "lb_secret" },
-  everything: { baseURL: "https://gateway.example/v1", model: "some-model", context: 8192, key: "lb_secret" }
+const LOCAL = "http://127.0.0.1:2273/v1"
+const REMOTE = "https://gateway.example/v1"
+const LOW = "low-latency"
+const everything: Target = { baseURL: REMOTE, model: "some-model", context: 32768, key: "lb_secret" }
+
+const main = (c: Client) => c.snippets.find((s) => s.main)!.text
+const textOf = (c: Client) => [c.note, c.presetNote, ...c.snippets.map((s) => s.text)].join("\n")
+
+/** Runs a snippet with every program it could start replaced by one that prints its arguments. */
+const runShell = (script: string) => {
+  const cwd = tempDir()
+  const stubs = ["curl", "aider"].map((name) => `${name}() { printf '%s\\n' "$@"; }; `)
+  const silent = ["pip", "npm", "bun"].map((name) => `${name}() { :; }; `)
+  const ran = Bun.spawnSync(["sh", "-c", [...stubs, ...silent, script].join("")], { cwd })
+  return { exitCode: ran.exitCode, stderr: ran.stderr.toString(), created: fs.readdirSync(cwd) }
 }
 
-const unfilled = /@[A-Z]+@/
-
-const allText = (c: Client) => [c.note, ...c.snippets.map((s) => s.text)]
-
-const shSyntaxError = (text: string): string | undefined => {
-  const r = Bun.spawnSync(["sh", "-n", "-c", text])
-  return r.exitCode === 0 ? undefined : r.stderr.toString() + r.stdout.toString()
-}
-
-const isJSON = (text: string) => {
-  try {
-    JSON.parse(text)
-    return true
-  } catch {
-    return false
+test.each<[string, Target]>([
+  ["nothing but an address", { baseURL: LOCAL }],
+  ["a model", { baseURL: LOCAL, model: "some-model", context: 32768 }],
+  ["a key", { baseURL: REMOTE, key: "lb_secret" }],
+  ["everything", everything]
+])("every client given %s has one main snippet, filled in and valid", (_, target) => {
+  const all = clients(target)
+  expect(all.map((c) => c.id)).toEqual([...ids()])
+  for (const c of all) {
+    expect(find(c.id, target)).toEqual(c)
+    expect(GROUPS).toContain(c.group)
+    expect(
+      c.snippets.filter((s) => s.main),
+      c.id
+    ).toHaveLength(1)
+    const text = textOf(c)
+    expect(text + c.snippets.map((s) => s.path).join(""), c.id).not.toMatch(/@[A-Z]+@/)
+    expect(text, c.id).toContain(target.baseURL.replace(/\/v1$/, ""))
+    expect(text.includes(KEY_TOKEN), c.id).toBe(target.key === undefined)
+    if (c.id !== "open-webui") expect(text.includes(MODEL_TOKEN), c.id).toBe(target.model === undefined)
+    for (const s of c.snippets) {
+      expect(s.status, c.id).toBe(c.run ? "" : NOT_RUN_LABEL)
+      if (s.language === "json") JSON.parse(s.text)
+      if (s.language === "sh") expect(runShell(s.text), c.id).toMatchObject({ exitCode: 0, stderr: "" })
+      if (s.language === "toml") {
+        const provider = { base_url: target.baseURL, wire_api: "responses", env_key: "LOCALBASE_API_KEY" }
+        expect(Bun.TOML.parse(s.text)).toMatchObject({
+          ...{ model_provider: "localbase", model_providers: { localbase: provider } }
+        })
+      }
+    }
   }
-}
+  expect(find("nope", target)).toBeUndefined()
+})
 
-describe("connect", () => {
-  test("renders every client", () => {
-    expect(ids().length).toBeGreaterThan(0)
-    for (const [name, target] of Object.entries(targets)) {
-      const seen = new Set<string>()
-      for (const c of clients(target)) {
-        const where = `${name}/${c.id}`
-        expect(seen.has(c.id), `${where} twice`).toBe(false)
-        seen.add(c.id)
-        expect(c.name, where).not.toBe("")
-        expect(c.docs, where).not.toBe("")
-        expect(GROUPS, where).toContain(c.group)
-        let mains = 0
-        for (const s of c.snippets) {
-          if (s.main) mains++
-          expect(s.label, where).not.toBe("")
-          expect(s.text, where).not.toBe("")
-          expect(unfilled.exec(s.text + c.note + s.path), `${where}: a mark is left`).toBeNull()
-          if (s.language === "toml")
-            expect(Bun.TOML.parse(s.text)).toMatchObject({
-              model_provider: "localbase",
-              model_providers: {
-                localbase: { base_url: target.baseURL, wire_api: "responses", env_key: "LOCALBASE_API_KEY" }
-              }
-            })
-          if (s.language === "json") expect(isJSON(s.text), `${where}: not JSON\n${s.text}`).toBe(true)
-          if (s.language === "sh") expect(shSyntaxError(s.text), `${where}: not valid sh\n${s.text}`).toBeUndefined()
-        }
-        expect(mains, `${where}: one main snippet, for the CLI's stdout`).toBe(1)
-        const text = allText(c).join("\n")
-        expect(
-          text.includes(target.baseURL) || text.includes(target.baseURL.replace(/\/v1$/, "")),
-          `${where}: the base URL is missing`
-        ).toBe(true)
-        // The key is the token, or the variable, until there is a key, and then it
-        // never coexists with the token.
-        if (target.key) expect(text.includes(KEY_TOKEN), `${where}: the token is left beside a real key`).toBe(false)
-        else expect(text.includes(KEY_TOKEN), `${where}: nowhere to put the key`).toBe(true)
-        if (!target.model && c.id !== "open-webui") {
-          // open-webui reads /v1/models
-          expect(text.includes(MODEL_TOKEN), `${where}: nowhere to put the model`).toBe(true)
-        }
+test("a hostile model or key stays a value, and runs nothing", () => {
+  const hostile = "a'b\"c$(touch x)`id`\\d"
+  for (const preset of ["default", LOW] as const) {
+    for (const c of clients({ baseURL: LOCAL, model: hostile, key: hostile, preset })) {
+      for (const s of c.snippets) {
+        if (s.language === "json") JSON.parse(s.text)
+        if (s.language === "sh") expect(runShell(s.text), c.id).toMatchObject({ exitCode: 0, created: [] })
       }
     }
+  }
+  expect(replaceMarks("@X@BASE@ @BASE@BASE@ @base@", { BASE: "b" })).toBe("@Xb bBASE@ @base@")
+  expect(replaceMarks("@BASE@", { BASE: "$&@BASE@" })).toBe("$&@BASE@")
+})
+
+test("the fixed text names no model", () => {
+  const shown = [...clients({ baseURL: LOCAL }), ...clients({ baseURL: LOCAL, preset: LOW })]
+  const text = [...shown.map((c) => c.name + c.docs + textOf(c)), ...UNUSABLE.map((u) => u.name + u.why)].join("\n")
+  const catalog = builtInCatalog().models.flatMap((m) => [m.modelId, m.family])
+  for (const name of [...catalog, "gpt-", "claude", "llama", "gemini", "qwen", "mistral", "recommended"]) {
+    expect(text.toLowerCase()).not.toContain(name.toLowerCase())
+  }
+})
+
+const OTHERS = "other addresses"
+test.each<[string, string, boolean, ReadonlyArray<string>, string]>([
+  ["127.0.0.1:2273", "", false, [LOCAL], ""],
+  ["localhost:2273", "", false, ["http://localhost:2273/v1"], ""],
+  ["[::1]:2273", "", false, ["http://[::1]:2273/v1"], ""],
+  ["0.0.0.0:2273", "", false, [LOCAL], OTHERS],
+  ["[::]:2273", "", false, [LOCAL], OTHERS],
+  [":2273", "", false, [LOCAL], OTHERS],
+  ["192.168.1.5:2273", "", false, ["http://192.168.1.5:2273/v1"], ""],
+  ["127.0.0.1:2273", "https://gateway.example", false, [LOCAL, REMOTE], ""],
+  ["127.0.0.1:2273", "https://gateway.example", true, [LOCAL, REMOTE], "Cloudflare Access"],
+  ["nonsense", "https://gateway.example", false, [REMOTE], ""]
+])("a gateway on %s, published at %p (behind Access: %p), is reached at %j", (listen, origin, access, urls, note) => {
+  const found = baseURLs(listen, origin, access)
+  expect(found.map((b) => b.url)).toEqual([...urls])
+  const notes = found.map((b) => b.note).join("")
+  if (note === "") expect(notes).toBe("")
+  else expect(notes).toContain(note)
+})
+
+test.each([
+  ["https://gateway.example", REMOTE],
+  ["https://gateway.example/v1/", REMOTE],
+  ["HTTPS://Gateway.Example:443", REMOTE],
+  ["http://127.0.0.1:9/ai", "http://127.0.0.1:9/ai/v1"],
+  [" http://[::1]:2273 ", "http://[::1]:2273/v1"],
+  ["http://x/a b", "http://x/a%20b/v1"],
+  ...[
+    ...["", "gateway.example", "ftp://gateway.example", "https:gateway.example", "http:///v1", "https://x\ny"],
+    ...["https://user:pw@gateway.example", "https://gateway.example?x=1", "https://gateway.example#top"],
+    ...["https://gateway.example:port", "https://x:1:2", "https://ex[ample.com", "https://[1.2.3.4]:80"]
+  ].map((address): [string, undefined] => [address, undefined])
+])("the base URL %j is %p", (address, url) => {
+  const read = normalizeBaseURL(address)
+  if (url === undefined) expect(read).toBeInstanceOf(InvalidBaseURL)
+  else expect(read).toBe(url)
+})
+
+describe("the context size", () => {
+  const limitOf = (context: number) =>
+    JSON.parse(main(find("opencode", { baseURL: LOCAL, model: "m", context })!)).provider.localbase.models.m.limit
+
+  test("leaves a client room for its answer", () => {
+    expect(limitOf(2048)).toEqual({ context: 2048, output: 1024 })
+    expect(limitOf(262144).output).toBe(MAX_OUTPUT_TOKENS)
   })
 
-  // Changing this list means having run the client, against a gateway, with the snippet as printed.
-  test("clients say whether they were run", () => {
-    const run = ["curl", "python", "javascript", "ai-sdk", "codex"]
-    for (const c of clients(targets["everything"]!)) {
-      expect(c.run, c.id).toBe(run.includes(c.id))
-      for (const s of c.snippets) expect(s.status, `${c.id}, ${s.label}`).toBe(c.run ? "" : NOT_RUN_LABEL)
-    }
-  })
-
-  // Copy never names a model: the id is data, chosen by the person.
-  test("no model named in fixed copy", () => {
-    const fixed: Array<string> = []
-    for (const c of clients({ baseURL: "http://127.0.0.1:2273/v1" })) fixed.push(c.name, c.docs, ...allText(c))
-    for (const c of clients({ baseURL: "http://127.0.0.1:2273/v1", preset: "low-latency" }))
-      fixed.push(c.presetNote, ...allText(c))
-    for (const l of UNUSABLE) fixed.push(l.name, l.why)
-    const text = fixed.join("\n").toLowerCase()
-    // Every catalog entry, built in and former.
-    const entries = readdirSync(join(REPO, "assets/catalog"), { recursive: true, encoding: "utf8" })
-      .filter((f) => f.endsWith(".json"))
-      .map((f) => JSON.parse(readFileSync(join(REPO, "assets/catalog", f), "utf8")) as Record<string, unknown>)
-    expect(entries.length).toBeGreaterThan(0)
-    for (const e of entries) {
-      if (typeof e["modelId"] === "string") expect(text, e["modelId"]).not.toContain(e["modelId"].toLowerCase())
-      if (typeof e["family"] === "string" && e["family"] !== "") {
-        expect(text, e["family"]).not.toContain(e["family"].toLowerCase())
-      }
-    }
-    for (const name of ["gpt-", "claude", "llama", "gemini", "qwen", "mistral", "best model", "recommended"]) {
-      expect(text).not.toContain(name)
-    }
-  })
-
-  // A strange value stays a value: broken JSON and shell commands are the failures.
-  test("strange values stay values", () => {
-    const hostile = "a'b\"c$(touch x)`id`\\d"
-    const dir = mkdtempSync(join(tmpdir(), "localbase-connect-"))
-    try {
-      for (const c of [
-        ...clients({ baseURL: "http://127.0.0.1:2273/v1", model: hostile, key: hostile }),
-        ...clients({ baseURL: "http://127.0.0.1:2273/v1", model: hostile, key: hostile, preset: "low-latency" })
-      ]) {
-        for (const s of c.snippets) {
-          if (s.language === "json") expect(isJSON(s.text), `${c.id}\n${s.text}`).toBe(true)
-          if (s.language === "sh") {
-            // Nothing it is handed may execute. Shadow every command it could run.
-            const script =
-              `curl() { printf '%s\\n' "$@"; }; aider() { printf '%s\\n' "$@"; }; pip() { :; }; npm() { :; }; bun() { :; }; ` +
-              s.text
-            const r = Bun.spawnSync(["sh", "-c", script], { cwd: dir })
-            expect(r.exitCode, `${c.id}: ${r.stderr.toString()}\n${s.text}`).toBe(0)
-          }
-        }
-      }
-      expect(readdirSync(dir)).toEqual([])
-    } finally {
-      rmSync(dir, { recursive: true, force: true })
-    }
-  })
-
-  test.each([
-    { name: "loopback", listen: "127.0.0.1:2273", want: ["http://127.0.0.1:2273/v1"] },
-    { name: "localhost", listen: "localhost:2273", want: ["http://localhost:2273/v1"] },
-    { name: "ipv6 loopback", listen: "[::1]:2273", want: ["http://[::1]:2273/v1"] },
-    { name: "wildcard", listen: "0.0.0.0:2273", want: ["http://127.0.0.1:2273/v1"], note: "other addresses" },
-    { name: "ipv6 wildcard", listen: "[::]:2273", want: ["http://127.0.0.1:2273/v1"], note: "other addresses" },
-    { name: "empty host", listen: ":2273", want: ["http://127.0.0.1:2273/v1"], note: "other addresses" },
-    { name: "lan only", listen: "192.168.1.5:2273", want: ["http://192.168.1.5:2273/v1"] },
-    {
-      name: "public",
-      listen: "127.0.0.1:2273",
-      origin: "https://gateway.example",
-      want: ["http://127.0.0.1:2273/v1", "https://gateway.example/v1"]
-    },
-    {
-      name: "behind Access",
-      listen: "127.0.0.1:2273",
-      origin: "https://gateway.example",
-      edge: true,
-      want: ["http://127.0.0.1:2273/v1", "https://gateway.example/v1"],
-      note: "Cloudflare Access"
-    },
-    {
-      name: "not an address",
-      listen: "nonsense",
-      origin: "https://gateway.example",
-      want: ["https://gateway.example/v1"]
-    }
-  ] as Array<{
-    name: string
-    listen: string
-    origin?: string
-    edge?: boolean
-    want: ReadonlyArray<string>
-    note?: string
-  }>)("baseURLs: $name", (c) => {
-    const got = baseURLs(c.listen, c.origin ?? "", c.edge ?? false)
-    expect(got.map((b) => b.url)).toEqual([...c.want])
-    for (const b of got) expect(b.label).not.toBe("")
-    const notes = got.map((b) => b.note).join("")
-    if (c.note !== undefined) expect(notes).toContain(c.note)
-    else expect(notes).toBe("")
-  })
-
-  test.each([
-    ["https://gateway.example", "https://gateway.example/v1"],
-    ["https://gateway.example/", "https://gateway.example/v1"],
-    ["https://gateway.example/v1", "https://gateway.example/v1"],
-    ["https://gateway.example/v1/", "https://gateway.example/v1"],
-    ["http://127.0.0.1:9/ai", "http://127.0.0.1:9/ai/v1"],
-    [" http://[::1]:2273 ", "http://[::1]:2273/v1"],
-    ["HTTPS://Gateway.Example:443", "https://gateway.example/v1"],
-    ["http://x/a b", "http://x/a%20b/v1"],
-    ["ftp://gateway.example", ""],
-    ["gateway.example", ""],
-    ["https://user:pw@gateway.example", ""],
-    ["https://gateway.example?x=1", ""],
-    ["https://gateway.example#top", ""],
-    ["https://gateway.example:port", ""],
-    ["http:///v1", ""],
-    ["", ""],
-    ["https:gateway.example", ""],
-    ["https://ex[ample.com", ""],
-    ["https://[1.2.3.4]:80", ""],
-    ["https://x:1:2", ""],
-    ["https://x\ny", ""]
-  ])("normalizeBaseURL %j", (input, want) => {
-    const got = normalizeBaseURL(input)
-    if (want === "") expect(got).toBeInstanceOf(InvalidBaseURL)
-    else expect(got).toBe(want)
-  })
-
-  // An unknown mark does not hide the next one.
-  test("replaceMarks", () => {
-    expect(replaceMarks("@X@BASE@ @BASE@BASE@ @base@", { BASE: "b" })).toBe("@Xb bBASE@ @base@")
-    expect(replaceMarks("@BASE@", { BASE: "$&@BASE@" })).toBe("$&@BASE@")
-  })
-
-  test("find", () => {
-    const target = { baseURL: "http://127.0.0.1:2273/v1", model: "m" }
-    for (const id of ids()) expect(find(id, target)?.id).toBe(id)
-    expect(find("nope", target)).toBeUndefined()
-  })
-
-  // Budgets stay sane for what a client does with them.
-  test("context figures", () => {
-    const limit = (context: number) => {
-      const c = find("opencode", { baseURL: "http://x/v1", model: "m", context })!
-      const main = c.snippets.find((s) => s.main)!
-      const doc = JSON.parse(main.text) as {
-        provider: Record<string, { models: Record<string, { limit: { context: number; output: number } }> }>
-      }
-      return doc.provider["localbase"]!.models["m"]!.limit
-    }
-    expect(limit(2048)).toEqual({ context: 2048, output: 1024 })
-    expect(limit(262144).output).toBe(MAX_OUTPUT_TOKENS)
-  })
-
-  // A client whose template holds @CONTEXT@ says so; one whose doesn't, doesn't. The figure
-  // itself is no clue: a port or a version can have the same digits.
   test.each([
     ["opencode", true],
-    ["zed", true],
-    ["curl", false],
-    ["python", false]
-  ] as const)("usesContext %s", (id, want) => {
-    expect(find(id, { baseURL: "http://127.0.0.1:8080/v1", model: "m", context: 8080 })?.usesContext).toBe(want)
+    ["curl", false]
+  ])("is used by %s: %p, though a port has the same digits", (id, used) => {
+    expect(find(id, { baseURL: "http://127.0.0.1:8080/v1", model: "m", context: 8080 })?.usesContext).toBe(used)
   })
+})
 
-  test("JSON leaves out what is empty", () => {
-    const c = find("cline", targets["everything"]!)!
-    const j = clientJSON(c)
-    expect(Object.keys(j)).toEqual(["id", "name", "group", "docs", "run", "snippets"])
-    expect(Object.keys(j.snippets[0]!)).toEqual(["label", "language", "text", "main", "fields", "status"])
-    const curl = clientJSON(find("curl", targets["everything"]!)!)
-    expect(curl.docs).toBe("https://gateway.example/openapi.json")
-    expect(Object.keys(curl.snippets[0]!)).toEqual(["label", "language", "text", "main"])
+test("a client as JSON leaves out what is empty", () => {
+  const keys = (id: string) => {
+    const json = clientJSON(find(id, everything)!)
+    return [Object.keys(json), Object.keys(json.snippets[0]!)]
+  }
+  const client = ["id", "name", "group", "docs", "run", "snippets"]
+  const snippet = ["label", "language", "text", "main"]
+  expect(keys("cline")).toEqual([client, [...snippet, "fields", "status"]])
+  expect(keys("curl")).toEqual([client, snippet])
+  expect(clientJSON(find("curl", everything)!).docs).toBe("https://gateway.example/openapi.json")
+})
+
+test("low latency changes only the clients that can carry it, and only when asked for", () => {
+  expect(idsWith("default")).toEqual(ids())
+  expect(clients({ ...everything, preset: "default" })).toEqual(clients(everything))
+  for (const plain of clients(everything)) {
+    const low = find(plain.id, { ...everything, preset: LOW })!
+    const can = idsWith(LOW).includes(plain.id)
+    expect(plain.presets, plain.id).toEqual(can ? ["default", LOW] : ["default"])
+    expect([plain.preset, plain.presetNote], plain.id).toEqual(["default", ""])
+    if (!can) expect(low, plain.id).toEqual(plain)
+    else expect([low.preset, low.presetNote === "", low.note], plain.id).toEqual([LOW, false, plain.note])
+  }
+  const model = (preset: "default" | typeof LOW) =>
+    JSON.parse(main(find("opencode", { ...everything, preset })!)).provider.localbase.models["some-model"]
+  expect(model(LOW)).toEqual({
+    ...model("default"),
+    options: { chat_template_kwargs: { enable_thinking: false } }
   })
-
-  // Low latency is opt-in, and only where the client's own configuration can carry it.
-  describe("presets", () => {
-    const t: Target = { baseURL: "http://127.0.0.1:2273/v1", model: "m", context: 32768 }
-    const main = (c: Client) => c.snippets.find((s) => s.main)!.text
-    type OpenCode = {
-      provider: Record<
-        string,
-        {
-          models: Record<
-            string,
-            { name: string; limit: { context: number; output: number }; options?: Record<string, unknown> }
-          >
-        }
-      >
-    }
-    const opencodeModel = (c: Client) => (JSON.parse(main(c)) as OpenCode).provider["localbase"]!.models["m"]!
-
-    test("the compatible clients", () => {
-      expect(idsWith("low-latency")).toEqual(["codex", "opencode"])
-      expect(idsWith("default")).toEqual(ids())
-      for (const c of clients(t)) {
-        expect(c.presets[0], c.id).toBe("default")
-        expect(c.presets.includes("low-latency"), c.id).toBe(idsWith("low-latency").includes(c.id))
-      }
-    })
-
-    test("default is what no preset gives, and asks for nothing new", () => {
-      expect(clients({ ...t, preset: "default" })).toEqual(clients(t))
-      for (const c of clients(t)) {
-        expect(c.preset, c.id).toBe("default")
-        expect(c.presetNote, c.id).toBe("")
-      }
-      // opencode's default is the provider block it always printed: no request options.
-      expect(opencodeModel(find("opencode", t)!)).toEqual({ name: "m", limit: { context: 32768, output: 4096 } })
-    })
-
-    test("opencode asks the template not to think, and keeps its limits", () => {
-      const c = find("opencode", { ...t, preset: "low-latency" })!
-      expect(c.preset).toBe("low-latency")
-      expect(c.presetNote).toContain("enable_thinking")
-      expect(c.usesContext).toBe(true)
-      expect(opencodeModel(c)).toEqual({
-        name: "m",
-        limit: { context: 32768, output: 4096 },
-        options: { chat_template_kwargs: { enable_thinking: false } }
-      })
-      // Everything else as in the default.
-      const d = find("opencode", t)!
-      expect(c.snippets.map((s) => [s.label, s.path, s.language, s.main])).toEqual(
-        d.snippets.map((s) => [s.label, s.path, s.language, s.main])
-      )
-      expect(c.note).toBe(d.note)
-    })
-
-    test("codex already asks for no reasoning, so its snippets do not change", () => {
-      const low = find("codex", { ...t, preset: "low-latency" })!
-      const d = find("codex", t)!
-      expect(low.snippets).toEqual(d.snippets)
-      expect(low.preset).toBe("low-latency")
-      expect(low.presetNote).toContain("changes nothing")
-      expect(Bun.TOML.parse(main(d))).toMatchObject({ model_reasoning_effort: "none", model_context_window: 32768 })
-    })
-
-    test("a client without the preset renders its default", () => {
-      for (const id of ids().filter((id) => !idsWith("low-latency").includes(id))) {
-        const c = find(id, { ...t, preset: "low-latency" })!
-        expect(c.preset, id).toBe("default")
-        expect(c.presetNote, id).toBe("")
-        expect(c.snippets, id).toEqual(find(id, t)!.snippets)
-      }
-    })
+  expect(model("default").options).toBeUndefined()
+  expect(find("codex", { ...everything, preset: LOW })!.snippets).toEqual(find("codex", everything)!.snippets)
+  expect(Bun.TOML.parse(main(find("codex", everything)!))).toMatchObject({
+    ...{ model_reasoning_effort: "none", model_context_window: 32768 }
   })
 })

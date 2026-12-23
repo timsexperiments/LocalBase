@@ -3,7 +3,7 @@
 import { describe, expect, test } from "bun:test"
 import { script } from "./support.ts"
 
-const { LIMITS, batches, capPassages, closest, cosine, marks, rank, readFrom, splitText } = await script("search-core")
+const { LIMITS, capPassages, closest, cosine, marks, rank, readFrom, splitText } = await script("search-core")
 
 const words = (s: string) => s.split(/\s+/).filter(Boolean)
 
@@ -51,13 +51,6 @@ describe("splitText", () => {
       "before",
       huge,
       "after"
-    ])
-  })
-
-  test("a passage remembers its source", () => {
-    expect(splitText("One.\n\nTwo.", { source: "notes.txt" }).map((x: any) => x.source)).toEqual([
-      "notes.txt",
-      "notes.txt"
     ])
   })
 
@@ -132,15 +125,6 @@ describe("cosine and rank", () => {
     expect(m.map((x: any) => x.rel)).toEqual([1, 0.75, 0])
     expect(m.map((x: any) => x.word)).toEqual(["Closer", "Closer", "Less close"])
     expect(marks([{ index: 0, score: 0.4 }]).map((x: any) => x.word)).toEqual(["Closer"])
-  })
-})
-
-describe("batches", () => {
-  test("2,000 passages go as 63 requests of at most 32", () => {
-    const b = batches(Array.from({ length: 2000 }, (_, i) => i))
-    expect(b.length).toBe(63)
-    expect(b.slice(0, 62).every((x: any) => x.length === 32)).toBe(true)
-    expect(b[62].length).toBe(16)
   })
 })
 

@@ -82,6 +82,7 @@ const writeBinary = async (out: string, chunks: AsyncIterable<Uint8Array>, limit
     throw e
   }
   try {
+    fs.fsyncSync(fd)
     fs.closeSync(fd)
   } catch (e) {
     throw fileError("close", out, e)

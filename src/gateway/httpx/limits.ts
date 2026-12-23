@@ -69,11 +69,6 @@ export const withDefaults = (l: Partial<Limits>): Limits => {
   return out
 }
 
-// Bun.serve's idle timeout is in whole seconds, at most 255; it has no header deadline or size option.
-export const serveOptions = (l: Partial<Limits>): { readonly idleTimeout: number } => ({
-  idleTimeout: Math.min(255, Math.max(1, Math.ceil(withDefaults(l).idle / SECOND)))
-})
-
 /** A read that passed the body's deadline. */
 export class DeadlineExceeded extends Error {
   constructor() {

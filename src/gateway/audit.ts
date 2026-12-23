@@ -44,7 +44,7 @@ export type ChangeDescriber = (r: RequestLine, body: Uint8Array, response: Uint8
 type FieldSpec = { readonly [name: string]: "string" | "strings" | FieldSpec }
 
 /** The named fields of a JSON object that are there and of the right type; none when the text isn't an object. */
-export const namedFields = (input: Uint8Array, spec: FieldSpec): Record<string, unknown> =>
+const namedFields = (input: Uint8Array, spec: FieldSpec): Record<string, unknown> =>
   fill(decodeBody(utf8Text(input))?.value, spec)
 
 const fill = (value: unknown, spec: FieldSpec): Record<string, unknown> => {

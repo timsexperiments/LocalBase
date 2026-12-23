@@ -1,48 +1,49 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/**
- * The browser tests' fixtures: an in-process OpenID provider, reached
- * through the Browser's fetch rather than a TLS server, and requests as the browser layer reads them.
- */
+/** An OpenID provider reached through the Browser's fetch, and requests as the browser layer reads them. */
 import { expect } from "bun:test"
-import { Effect } from "effect"
 import * as crypto from "node:crypto"
-import type { BrowserAccess, Registration } from "../../src/auth/access.ts"
-import { Browser, LOGIN_STATE_COOKIE, OIDC_CALLBACK_PATH, s256 } from "../../src/auth/browser.ts"
-import type { Store } from "../../src/store/handle.ts"
+import type { Registration } from "../../src/auth/access.ts"
+import { Browser, LOGIN_STATE_COOKIE, OIDC_CALLBACK_PATH, s256, SESSION_COOKIE } from "../../src/auth/browser.ts"
 import { type AuthRequest, encodeQuery, parseQuery, responseCookies } from "../../src/auth/web.ts"
-import { run, tempDir } from "../store/helpers.ts"
-import { quiet, TEST_ORIGIN } from "./helpers.ts"
+import type { Store } from "../../src/store/handle.ts"
+import { tempDir } from "../store/helpers.ts"
+import { direct, quiet, type Runner, TEST_ORIGIN, testStore } from "./helpers.ts"
 
-const enc = (b: Uint8Array | string) => Buffer.from(b).toString("base64url")
+export type Claims = Record<string, unknown>
+
+/** claims with overrides, where undefined removes one. */
+export const withClaims = (claims: Claims, overrides: Claims): Claims =>
+  Object.fromEntries(Object.entries({ ...claims, ...overrides }).filter(([, v]) => v !== undefined))
+
+export const segment = (v: unknown) => Buffer.from(JSON.stringify(v)).toString("base64url")
+
+export const signRS256 = (key: crypto.KeyObject, claims: Claims): string => {
+  const signed = segment({ alg: "RS256", kid: "k1", typ: "JWT" }) + "." + segment(claims)
+  return signed + "." + crypto.sign("sha256", Buffer.from(signed), key).toString("base64url")
+}
 
 let next = 0
 
-/** An OpenID provider that signs ID tokens with an RSA key and checks PKCE. */
+/** Signs ID tokens with an RSA key, and checks the client's secret, code, redirect and PKCE verifier. */
 export class FakeIdP {
   readonly url = `https://idp${++next}.example`
   readonly key = crypto.generateKeyPairSync("rsa", { modulusLength: 2048 })
   challenge = ""
   nonce = ""
-  /** Overrides; undefined deletes the claim. */
-  claims: Record<string, unknown> = {}
-  /** Replaces the signed token (a forged or corrupted one). */
-  tamper: ((token: string, claims: Record<string, unknown>) => string) | undefined = undefined
-  discovery: (() => Response) | undefined = undefined
-  readonly asked = new Map<string, number>()
+  claims: Claims = {}
+  /** Replaces the signed token. */
+  tamper: ((token: string, claims: Claims) => string) | undefined = undefined
 
-  sign(claims: Record<string, unknown>): string {
-    const signed = enc(JSON.stringify({ alg: "RS256", kid: "k1", typ: "JWT" })) + "." + enc(JSON.stringify(claims))
-    return signed + "." + enc(crypto.sign("sha256", Buffer.from(signed), this.key.privateKey))
+  sign(claims: Claims): string {
+    return signRS256(this.key.privateKey, claims)
   }
 
   readonly fetch = async (input: string, init?: RequestInit): Promise<Response> => {
     const u = new URL(input)
     if (u.origin !== this.url) throw new Error("connection refused")
-    this.asked.set(u.pathname, (this.asked.get(u.pathname) ?? 0) + 1)
     switch (u.pathname) {
       case "/.well-known/openid-configuration":
-        if (this.discovery !== undefined) return this.discovery()
         return Response.json({
           issuer: this.url,
           authorization_endpoint: this.url + "/authorize",
@@ -70,29 +71,26 @@ export class FakeIdP {
         )
           return new Response(null, { status: 400 })
         const now = Math.floor(Date.now() / 1000)
-        const claims: Record<string, unknown> = {
-          iss: this.url,
-          aud: "cid",
-          sub: "user-1",
-          nonce: this.nonce,
-          email: "Owner@Example.com",
-          email_verified: true,
-          iat: now,
-          exp: now + 3600
-        }
-        for (const [k, v] of Object.entries(this.claims)) {
-          if (v === undefined) delete claims[k]
-          else claims[k] = v
-        }
-        let token = this.sign(claims)
-        if (this.tamper !== undefined) token = this.tamper(token, claims)
-        return Response.json({ id_token: token })
+        const claims = withClaims(
+          {
+            iss: this.url,
+            aud: "cid",
+            sub: "user-1",
+            nonce: this.nonce,
+            email: "Owner@Example.com",
+            email_verified: true,
+            iat: now,
+            exp: now + 3600
+          },
+          this.claims
+        )
+        const token = this.sign(claims)
+        return Response.json({ id_token: this.tamper?.(token, claims) ?? token })
       }
     }
     return new Response(null, { status: 404 })
   }
 
-  /** A registration for this provider. */
   registration(id = "idp"): Registration {
     return {
       kind: "oidc",
@@ -105,18 +103,19 @@ export class FakeIdP {
   }
 }
 
-export const directConfig = (...regs: ReadonlyArray<Registration>): BrowserAccess => ({
-  provider: { kind: "direct", teamDomain: "", audience: "", registrations: [...regs] },
-  origin: TEST_ORIGIN,
-  permissions: ["inference:chat", "models:read"]
-})
+const SOME_PERMISSIONS = ["inference:chat", "models:read"]
 
-/** A Browser for these registrations, reaching identity providers through fetch. */
 export const browserFor = (
   st: Store,
   fetch: (input: string, init?: RequestInit) => Promise<Response>,
-  ...regs: ReadonlyArray<Registration>
-): Browser => new Browser(st, tempDir(), directConfig(...regs), fetch)
+  ...regs: Array<Registration>
+): Browser => new Browser(st, tempDir(), direct(SOME_PERMISSIONS, ...regs), fetch)
+
+/** A Browser with one OpenID provider. Everyone gets permissions unless the store has a policy. */
+export const oidcBrowser = async (permissions = SOME_PERMISSIONS) => {
+  const f = new FakeIdP()
+  return { f, b: new Browser(await testStore(), tempDir(), direct(permissions, f.registration()), f.fetch) }
+}
 
 export interface Cookie {
   readonly name: string
@@ -140,54 +139,62 @@ export const request = (
 export const get = (target: string, ...cookies: ReadonlyArray<Cookie | undefined>): AuthRequest =>
   request("GET", target, {}, undefined, ...cookies)
 
+const encode = (fields: Record<string, string>) =>
+  encodeQuery(new Map(Object.entries(fields).map(([k, v]) => [k, [v]])))
+
 /** A form post from the configured origin. */
 export const form = (target: string, fields: Record<string, string>, headers: Record<string, string> = {}) =>
   request(
     "POST",
     target,
     { Origin: TEST_ORIGIN, "Content-Type": "application/x-www-form-urlencoded", ...headers },
-    encodeQuery(new Map(Object.entries(fields).map(([k, v]) => [k, [v]])))
+    encode(fields)
   )
 
 export const cookieNamed = (resp: Response, name: string) => responseCookies(resp).find((c) => c.name === name)
 
-/** Runs startLogin and the callback; mutate may tamper with the authorization response. */
+export const sessionOf = (resp: Response) => cookieNamed(resp, SESSION_COOKIE)
+
+/** What a failed sign-in answers: back to the app, with no session. */
+export const expectSignInFailed = (resp: Response) =>
+  expect([resp.headers.get("Location"), sessionOf(resp)?.value ?? ""]).toEqual([TEST_ORIGIN + "/app?signin=failed", ""])
+
+/** The provider's answer, and the state cookie the browser sends with it. */
+export interface Callback {
+  query: Record<string, string>
+  cookie: Cookie
+}
+
+/** Starts a sign-in, with what the provider would send back. */
+export const startSignIn = async (b: Browser, f: FakeIdP, target = "/app/login", runner: Runner = quiet) => {
+  const start = await runner(b.startLogin(get(target)))
+  const location = new URL(start.headers.get("Location") ?? "about:blank")
+  expect([start.status, location.origin + location.pathname]).toEqual([303, f.url + "/authorize"])
+  const sent = (k: string) => location.searchParams.get(k) ?? ""
+  f.challenge = sent("code_challenge")
+  f.nonce = sent("nonce")
+  const callback: Callback = {
+    query: { state: sent("state"), code: "good-code" },
+    cookie: { name: LOGIN_STATE_COOKIE, value: cookieNamed(start, LOGIN_STATE_COOKIE)?.value ?? "" }
+  }
+  return { start, location, sent, callback }
+}
+
+export const finishSignIn = (b: Browser, c: Callback, runner: Runner = quiet) =>
+  runner(b.completeLogin(get(OIDC_CALLBACK_PATH + "?" + encode(c.query), c.cookie)))
+
+/** Signs in. change may alter the provider's answer first. */
 export const login = async (
   b: Browser,
   f: FakeIdP,
-  mutate?: (q: Map<string, Array<string>>, state: Cookie) => Cookie,
-  runner: <A, E>(e: Effect.Effect<A, E>) => Promise<A> = quiet
+  change: (c: Callback) => void = () => {},
+  runner: Runner = quiet
 ): Promise<Response> => {
-  const start = await runner(b.startLogin(get("/app/login")))
-  expect(start.status).toBe(303)
-  const loc = start.headers.get("Location") ?? ""
-  expect(loc.startsWith(f.url + "/authorize?")).toBe(true)
-  const q = parseQuery(loc.slice(loc.indexOf("?") + 1)).values
-  const v = (k: string) => q.get(k)?.[0] ?? ""
-  expect([v("code_challenge_method"), v("redirect_uri"), v("client_id")]).toEqual([
-    "S256",
-    TEST_ORIGIN + OIDC_CALLBACK_PATH,
-    "cid"
-  ])
-  f.challenge = v("code_challenge")
-  f.nonce = v("nonce")
-  const stateCookie = cookieNamed(start, LOGIN_STATE_COOKIE)
-  expect(stateCookie?.raw).toContain("Secure")
-  expect(stateCookie?.raw).toContain("HttpOnly")
-  expect(stateCookie?.value).toBe(v("state"))
-  let state: Cookie = { name: LOGIN_STATE_COOKIE, value: stateCookie?.value ?? "" }
-  const back = new Map<string, Array<string>>([
-    ["state", [v("state")]],
-    ["code", ["good-code"]]
-  ])
-  if (mutate !== undefined) state = mutate(back, state)
-  return runner(b.completeLogin(get(OIDC_CALLBACK_PATH + "?" + encodeQuery(back), state)))
+  const { callback } = await startSignIn(b, f, "/app/login", runner)
+  change(callback)
+  return finishSignIn(b, callback, runner)
 }
 
-/** Signs in through f and gives the session cookie. */
-export const signIn = async (b: Browser, f: FakeIdP): Promise<Cookie | undefined> =>
-  cookieNamed(await login(b, f), "__Host-localbase-session")
-
-export const text = (resp: Response): Promise<string> => resp.text()
-
-export const runEffect = <A, E>(e: Effect.Effect<A, E>) => run(e)
+/** Who a session cookie signs in. */
+export const whoIs = (b: Browser, ...cookies: ReadonlyArray<Cookie | undefined>) =>
+  quiet(b.authenticate(get("/app/session", ...cookies)))

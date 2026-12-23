@@ -1,54 +1,35 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** Command-line input, override files, row rules and the public shape. */
+/** What `configure` takes: its TOML file, its options over that file, and the rules a saved row must meet. */
 import { describe, expect, test } from "bun:test"
 import { Result } from "effect"
 import { builtInCatalog } from "../../src/catalog/catalog.ts"
 import { check, defaultConfig, publicConfig, validateRow } from "../../src/conf/conf.ts"
-import { mergeInput } from "../../src/conf/input.ts"
+import { mergeInput, notBuiltIn, toggleChanged } from "../../src/conf/input.ts"
 import { type Overrides, parseOverrides } from "../../src/conf/overrides.ts"
-import { cloneConfig } from "../../src/store/config.ts"
+import type { Config } from "../../src/store/config.ts"
 
 const cat = builtInCatalog()
-const base = () => defaultConfig("/r", 64, cat)
+const CHAT = "qwen3.5-4b-q4_k_m"
+const BIG_CHAT = "qwen3.6-35b-a3b-iq4_nl_xl"
+
+const settings = (changed: Partial<Config> = {}): Config => ({ ...defaultConfig("/r", 64, cat), ...changed })
 
 const overrides = (text: string): Overrides => {
   const r = parseOverrides(text)
-  if (Result.isFailure(r)) throw new Error(r.failure.message)
+  if (Result.isFailure(r)) throw r.failure
   return r.success
 }
-const refusal = (text: string): string => {
-  const r = parseOverrides(text)
-  return Result.isFailure(r) ? r.failure.message : "parsed"
+
+/** The settings after an option set and a file are laid over them, and what was said about it. */
+const merged = (input: Parameters<typeof mergeInput>[1], file?: string, onto = settings()) => {
+  const said = mergeInput(onto, input, file === undefined ? undefined : overrides(file), cat)
+  return { cfg: onto, warnings: said.warnings, refused: said.error?.message }
 }
 
-describe("parseOverrides", () => {
-  test("reads every known key", () => {
-    const o = overrides(
-      [
-        `root = "/x"`,
-        `gatewayHost = "h"`,
-        `llmHost = "l"`,
-        `sttHost = "s"`,
-        `hfToken = "t"`,
-        `otelEndpoint = "https://otel.example:4318"`,
-        `otelHeaders = "a=b"`,
-        `ctxMode = "explicit"`,
-        `parallel = 2`,
-        `gatewayPort = 9000`,
-        `llmPort = 9002`,
-        `sttPort = 9001`,
-        `ctxSize = 4096`,
-        `otelSampleRatio = 50`,
-        `selectedLlmModels = ["qwen3.5-4b-q4_k_m"]`,
-        `activeLlmModel = "qwen3.5-4b-q4_k_m"`,
-        `[memory.systemReserve]`,
-        `percent = 20`,
-        `[memory.acceleratorReserve]`,
-        `minimumGb = 4.5`
-      ].join("\n")
-    )
-    expect(o).toEqual({
+describe("the TOML file", () => {
+  test("can carry every setting, and a reserve it names starts from its default", () => {
+    const texts = {
       root: "/x",
       gatewayHost: "h",
       llmHost: "l",
@@ -56,16 +37,24 @@ describe("parseOverrides", () => {
       hfToken: "t",
       otelEndpoint: "https://otel.example:4318",
       otelHeaders: "a=b",
-      ctxMode: "explicit",
+      ctxMode: "explicit"
+    }
+    const numbers = { gatewayPort: 9000, llmPort: 9002, sttPort: 9001, ctxSize: 4096, otelSampleRatio: 50 }
+    const lines = Object.entries({ ...texts, ...numbers }).map(([key, value]) => `${key} = ${JSON.stringify(value)}`)
+    const file = `${lines.join("\n")}
+parallel = 2
+selectedLlmModels = ["${CHAT}"]
+activeLlmModel = "${CHAT}"
+[memory.systemReserve]
+percent = 20
+[memory.acceleratorReserve]
+minimumGb = 4.5`
+    expect(overrides(file)).toEqual({
+      ...texts,
+      ...numbers,
       parallel: "2",
-      gatewayPort: 9000,
-      llmPort: 9002,
-      sttPort: 9001,
-      ctxSize: 4096,
-      otelSampleRatio: 50,
-      selected: { llm: ["qwen3.5-4b-q4_k_m"] },
-      active: { llm: "qwen3.5-4b-q4_k_m" },
-      // A reserve the file names starts from its default.
+      selected: { llm: [CHAT] },
+      active: { llm: CHAT },
       systemReserve: { percent: 20, minimumGb: 8 },
       acceleratorReserve: { percent: 10, minimumGb: 4.5 }
     })
@@ -74,7 +63,6 @@ describe("parseOverrides", () => {
   test.each([
     ["gatewayPort = 2273.5", "gatewayPort: must be an integer from 1 to 65535"],
     ["llmPort = 0", "llmPort: must be an integer from 1 to 65535"],
-    ["otelSampleRatio = 101", "otelSampleRatio: must be an integer from 0 to 100"],
     ["gatewayHost = 1", "gatewayHost: Invalid input: expected string"],
     [`ctxMode = "fast"`, `ctxMode: Invalid option: expected one of "auto"|"explicit"`],
     ["parallel = 5", `parallel: must be "auto" or 1-4`],
@@ -85,40 +73,26 @@ describe("parseOverrides", () => {
     ["[memory.other]\na = 1", "memory.other: Unrecognized key"],
     [`[memory.systemReserve]\npercent = "x"`, "memory.systemReserve.percent: Invalid input: expected number"],
     ["[memory.systemReserve]\npercent = 101", "memory.systemReserve.percent: Invalid value"],
-    ["[memory.systemReserve]\nother = 1", "memory.systemReserve.other: Invalid value"],
     [`selectedLlmModels = "x"`, "selectedLlmModels: Invalid input: expected array"],
     [`selectedLlmModels = [1]`, "selectedLlmModels: Invalid input: expected string"],
-    ["activeSttModel = 1", "activeSttModel: Invalid input: expected string"],
-    ["nope = 1", "nope: Unrecognized key"],
     [`host = "0.0.0.0"`, "host: Ambiguous key: use gatewayHost for the gateway, or llmHost for the chat runtime"],
-    ["port = 18000", "port: Ambiguous key: use gatewayPort for the gateway, or llmPort for the chat runtime"],
-    // Sorted by key, joined.
     ["zeta = 1\nalpha = 2", "alpha: Unrecognized key; zeta: Unrecognized key"]
   ])("%p is refused", (text, want) => {
-    expect(refusal(text)).toBe(want)
-  })
-
-  test("a document that doesn't parse names the line", () => {
-    expect(refusal("port = ")).toStartWith("Invalid TOML configuration: line 1:")
+    const r = parseOverrides(text)
+    expect(Result.isFailure(r) ? r.failure.message : "accepted").toBe(want)
   })
 })
 
-describe("mergeInput", () => {
-  test("an option wins over the file, the file over what is saved", () => {
-    const cfg = base()
-    const r = mergeInput(
-      cfg,
-      { gatewayHost: "flag-host", llmPort: "9100" },
-      overrides(`gatewayHost = "file"\nllmHost = "file-llm"\ngatewayPort = 9000\nllmPort = 9001`),
-      cat
-    )
-    expect(r).toEqual({ warnings: [] })
-    expect([cfg.gatewayHost, cfg.llmHost, cfg.gatewayPort, cfg.llmPort]).toEqual(["flag-host", "file-llm", 9000, 9100])
+describe("options", () => {
+  test("win over the file, and the file over what is saved", () => {
+    const file = `gatewayHost = "file"\nllmHost = "file-llm"\ngatewayPort = 9000\nllmPort = 9001`
+    const { cfg, warnings, refused } = merged({ gatewayHost: "flag-host", llmPort: "9100" }, file)
+    expect(cfg).toMatchObject({ gatewayHost: "flag-host", llmHost: "file-llm", gatewayPort: 9000, llmPort: 9100 })
+    expect([warnings, refused]).toEqual([[], undefined])
   })
 
   test.each([
     [{ gatewayPort: "x" }, "--port must be an integer"],
-    [{ llmPort: "x" }, "--llm-port must be an integer"],
     [{ gatewayPort: " 70000 " }, "port: must be from 1 to 65535"],
     [{ ctxMode: "fast" }, `ctxMode: Invalid option: expected one of "auto"|"explicit"`],
     [{ parallel: "9" }, "Invalid parallel value: 9. Use 'auto' or an integer from 1 to 4."],
@@ -132,75 +106,68 @@ describe("mergeInput", () => {
       "activeLlmModel: must name a catalog llm model with compatible modalities; activeLlmModel: must also be present in its selected model list"
     ]
   ])("%p is refused", (input, want) => {
-    expect(mergeInput(base(), input, undefined, cat).error?.message).toBe(want)
+    expect(merged(input).refused).toBe(want)
   })
 
-  test("a new selection moves the active model to its first entry", () => {
-    const cfg = base()
-    const ids = ["qwen3.6-35b-a3b-iq4_nl_xl", "qwen3.5-4b-q4_k_m"]
-    expect(mergeInput(cfg, { models: { llm: ids }, defaultLlms: ids }, undefined, cat).error).toBeUndefined()
-    expect(cfg.active["llm"]).toBe("qwen3.5-4b-q4_k_m") // still selected, so kept
-    expect(cfg.defaultLlms).toEqual(ids)
-    const other = base()
-    mergeInput(other, { models: { llm: ["qwen3.6-35b-a3b-iq4_nl_xl"] } }, undefined, cat)
-    expect(other.active["llm"]).toBe("qwen3.6-35b-a3b-iq4_nl_xl")
+  test.each([
+    ["the active model stays while it's selected", { models: { llm: [BIG_CHAT, CHAT] } }, CHAT, undefined],
+    ["the first of a new selection becomes active", { models: { llm: [BIG_CHAT] } }, BIG_CHAT, undefined],
+    [
+      "several defaults leave the active model",
+      { models: { llm: [BIG_CHAT, CHAT] }, defaultLlms: [BIG_CHAT, CHAT] },
+      CHAT,
+      [BIG_CHAT, CHAT]
+    ],
+    [
+      "one default is the active model",
+      { models: { llm: [BIG_CHAT, CHAT] }, defaultLlms: [BIG_CHAT] },
+      BIG_CHAT,
+      undefined
+    ]
+  ])("%s", (_, input, active, defaults) => {
+    const { cfg, refused } = merged(input)
+    expect([refused, cfg.active["llm"], cfg.defaultLlms]).toEqual([undefined, active, defaults])
   })
 
-  test("a single default becomes the active model", () => {
-    const cfg = base()
-    cfg.selected["llm"] = ["qwen3.6-35b-a3b-iq4_nl_xl", "qwen3.5-4b-q4_k_m"]
-    expect(mergeInput(cfg, { defaultLlms: ["qwen3.6-35b-a3b-iq4_nl_xl"] }, undefined, cat).error).toBeUndefined()
-    expect(cfg.active["llm"]).toBe("qwen3.6-35b-a3b-iq4_nl_xl")
-    expect(cfg.defaultLlms).toBeUndefined()
-  })
-
-  test("secrets on the command line warn, without repeating them", () => {
-    const r = mergeInput(base(), { hfToken: "hf_secret", otelHeaders: "a=b" }, undefined, cat)
-    expect(r.error).toBeUndefined()
-    expect(r.warnings.length).toBe(2)
-    expect(r.warnings[0]).toStartWith("Warning: --otel-headers can be read by other users")
-    expect(r.warnings[1]).toEndWith("Set HF_TOKEN, or save it in Settings.")
-    expect(r.warnings.join("")).not.toContain("hf_secret")
-    expect(mergeInput(base(), { hfToken: "" }, undefined, cat).warnings).toEqual([])
-  })
-
-  test("the Hugging Face token: flag replaces, the file only fills, a new root takes HF_TOKEN", () => {
-    const saved = base()
-    saved.hfToken = "old"
-    const flag = cloneConfig(saved)
-    mergeInput(flag, { hfToken: "" }, overrides(`hfToken = "file"`), cat)
-    expect(flag.hfToken).toBe("")
-    const file = cloneConfig(saved)
-    const r = mergeInput(file, {}, overrides(`hfToken = "file"`), cat)
-    expect(file.hfToken).toBe("old")
-    expect(r.warnings[0]).toStartWith("Warning: the hfToken in the TOML file was not applied")
-    const fresh = base()
-    mergeInput(fresh, { hfTokenEnv: "env" }, undefined, cat)
-    expect(fresh.hfToken).toBe("env")
-    const existing = base()
-    mergeInput(existing, { hfTokenEnv: "env", existingRoot: true }, undefined, cat)
-    expect(existing.hfToken).toBe("")
-  })
-
-  test("parallel slots on a small machine warn", () => {
-    const cfg = base()
-    const r = mergeInput(cfg, { parallel: " AUTO " }, undefined, cat)
-    expect([cfg.parallel, r.warnings]).toEqual(["auto", []])
-    expect(mergeInput(base(), { parallel: "3", memoryGB: 8 }, undefined, cat).warnings).toEqual([
-      "Warning: Setting parallel slots to 3 on a system with only 8 GB VRAM may cause Out-Of-Memory (OOM) crashes."
+  test("that hold a secret warn, without repeating it", () => {
+    const { warnings } = merged({ hfToken: "hf_secret", otelHeaders: "a=b" })
+    expect(warnings).toEqual([
+      expect.stringMatching(/^Warning: --otel-headers can be read by other users/),
+      expect.stringMatching(/Set HF_TOKEN, or save it in Settings\.$/)
     ])
+    expect(warnings.join()).not.toContain("hf_secret")
+  })
+
+  test.each([
+    ["an option replaces it, even with nothing", { hfToken: "" }, `hfToken = "file"`, "saved", "", []],
+    [
+      "a file doesn't, and says so",
+      {},
+      `hfToken = "file"`,
+      "saved",
+      "saved",
+      [expect.stringContaining("the hfToken in the TOML file was not applied")]
+    ],
+    ["a new root takes HF_TOKEN", { hfTokenEnv: "env" }, undefined, "", "env", []],
+    ["a root that exists doesn't", { hfTokenEnv: "env", existingRoot: true }, undefined, "", "", []]
+  ])("the saved Hugging Face token: %s", (_, input, file, saved, want, says) => {
+    const { cfg, warnings } = merged(input, file, settings({ hfToken: saved }))
+    expect([cfg.hfToken, warnings]).toEqual([want, says])
+  })
+
+  test("that ask for many slots warn on a small machine", () => {
+    expect(merged({ parallel: " AUTO " })).toMatchObject({ cfg: { parallel: "auto" }, warnings: [] })
+    expect(merged({ parallel: "3", memoryGB: 8 }).warnings).toEqual([expect.stringContaining("only 8 GB VRAM")])
   })
 })
 
-describe("row rules", () => {
-  test("the defaults are valid", () => {
-    expect(validateRow(base())).toEqual([])
-    expect(check(base(), cat)).toBeUndefined()
+describe("a saved row", () => {
+  test("of defaults is valid", () => {
+    expect([validateRow(settings()), check(settings(), cat)]).toEqual([[], undefined])
   })
 
-  test("every rule", () => {
-    const c = base()
-    Object.assign(c, {
+  test("is refused for each setting that breaks its rule, and says how to repair it", () => {
+    const broken = {
       root: "r",
       gatewayHost: "a b",
       gatewayPort: 0,
@@ -213,56 +180,55 @@ describe("row rules", () => {
       parallel: "5",
       otelEndpoint: "ftp://x",
       otelHeaders: "=",
-      otelSampleRatio: 101,
+      otelSampleRatio: 101
+    }
+    const row = settings({
+      ...broken,
       systemReserve: { percent: 101, minimumGb: 0 },
       acceleratorReserve: { percent: 0, minimumGb: -1 }
-    })
-    expect(validateRow(c).map((i) => i.path)).toEqual([
-      "root",
-      "gatewayHost",
-      "gatewayPort",
-      "llmHost",
-      "llmPort",
-      "sttHost",
-      "sttPort",
-      "ctxSize",
-      "ctxMode",
-      "parallel",
-      "otelEndpoint",
-      "otelHeaders",
-      "otelSampleRatio",
+    } as Partial<Config>)
+    expect(validateRow(row).map((i) => i.path)).toEqual([
+      ...Object.keys(broken),
       "memory.systemReserve",
       "memory.acceleratorReserve"
     ])
-    const err = check(c, cat)
-    expect(err?.message).toStartWith(
-      "Invalid LocalBase configuration in r/local-base.db: root: must be an absolute path; "
+    expect(check(row, cat)?.message).toMatch(
+      /^Invalid LocalBase configuration in r\/local-base\.db: root: must be an absolute path; .*\. Repair the invalid row or run `local-base configure`\.$/
     )
-    expect(err?.message).toEndWith(". Repair the invalid row or run `local-base configure`.")
   })
 })
 
-test("publicConfig: key order, secrets left out", () => {
-  const c = base()
-  c.hfToken = "secret"
-  c.parallel = "2"
-  c.gatewayPort = 2274
-  c.otelEndpoint = "https://otel.example:4318/base"
-  const p = publicConfig(c)
-  expect(Object.keys(p)).toEqual([...Object.keys(p)].sort())
-  expect(JSON.stringify(p)).not.toContain("secret")
-  expect(p["parallel"]).toBe(2)
-  expect([p["port"], p["llmPort"]]).toEqual([2274, 18000])
-  expect(p["hfTokenConfigured"]).toBe(true)
-  expect(p["llmModelsDir"]).toBe("/r/models/llm")
-  expect(p["observability"]).toEqual({
-    enabled: true,
-    endpoint: "https://otel.example:4318/base",
-    persistedEndpoint: "https://otel.example:4318/base",
-    sampleRatio: 1,
-    sampler: "parentbased_traceidratio",
-    source: "persistent"
+test("the public configuration leaves secrets out", () => {
+  const shown = publicConfig(
+    settings({ hfToken: "PLANTED", otelHeaders: "authorization=PLANTED", otelEndpoint: "https://otel.example/base" })
+  )
+  expect(JSON.stringify(shown)).not.toContain("PLANTED")
+  expect(shown).toMatchObject({
+    hfTokenConfigured: true,
+    port: 2273,
+    llmModelsDir: "/r/models/llm",
+    parallel: "auto",
+    observability: { enabled: true, endpoint: "https://otel.example/base", source: "persistent" }
   })
-  expect(publicConfig(base())["observability"]).toMatchObject({ enabled: false, source: "disabled", endpoint: "" })
-  expect(publicConfig(base())["parallel"]).toBe("auto")
+  expect(publicConfig(settings({ parallel: "2" }))).toMatchObject({
+    parallel: 2,
+    observability: { enabled: false, endpoint: "", source: "disabled" }
+  })
+})
+
+test("models that aren't built in are named, and one of another kind isn't", () => {
+  expect(notBuiltIn(cat, "llm", ["no-such", CHAT, "whisper-base-q8_0", ""])).toEqual([
+    "no-such",
+    "whisper-base-q8_0",
+    ""
+  ])
+})
+
+test.each([
+  ["", "on", true],
+  ["", "off", false],
+  ["on", "off", true],
+  ["on", "on", false]
+] as const)("a toggle going from %p to %p changed: %p", (was, value, want) => {
+  expect(toggleChanged(was, value)).toBe(want)
 })

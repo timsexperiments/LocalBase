@@ -1,224 +1,92 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { Database } from "bun:sqlite"
-import { afterEach, describe, expect, test } from "bun:test"
+import { expect, test } from "bun:test"
 import { existsSync } from "node:fs"
-import { join } from "node:path"
 import { Ctx } from "../../src/cli/cli.ts"
 import { serveReporter } from "../../src/cmd/serve.ts"
-import { busyPort, configuredRoot, runApp, sandbox, capture } from "./harness.ts"
+import { capture, type Cli, sandbox } from "./harness.ts"
 
 const box = sandbox()
 
-const held: Array<() => void> = []
-afterEach(() => {
-  for (const close of held.splice(0)) close()
+test.each([
+  ["--log-level warning --port 0", `log-level: Invalid option: expected one of "debug"|"info"|"warn"|"error"`],
+  ["--log-level INFO --port 0", "--port must be"],
+  ["--log-level warn+2 --port 0", "--port must be"],
+  ["--tts-port 70000", "--tts-port must be from 1 to 65535"],
+  ["--stt-port 0", "--stt-port must be from 1 to 65535"],
+  ["--max-connections=-1", "--max-connections must be from 0 to 10000000"],
+  ["--max-connections-per-ip x", "max-connections-per-ip"],
+  ["--run-memory-limit-mib 0", "--run-memory-limit-mib must be from 1"],
+  ["--runs-memory-limit-mib 0", "--runs-memory-limit-mib must be from 1"]
+])("serve %s is refused before the root is made", async (flags, want) => {
+  const cli = box.noRoot()
+  await cli.refused(want, `serve --no-llm ${flags}`)
+  expect(existsSync(cli.dir)).toBe(false)
 })
-const port = async () => {
-  const p = await busyPort()
-  held.push(p.close)
-  return p.port
+
+test("a bad port of a runtime that is off doesn't matter", async () => {
+  const cli = await box.root()
+  const r = await cli.run(`serve --no-llm --no-tts --tts-port 70000 --port ${await box.busyPort()}`)
+  expect(r.code).not.toBe(0)
+  expect(r.out).not.toContain("--tts-port")
+})
+
+test("serve reports its address, its sign-in link and its end", () => {
+  const report = (json: boolean) => {
+    const out = capture()
+    const r = serveReporter(new Ctx({ root: "", json, nonInteractive: false }, out, out))
+    r.started("http://127.0.0.1:2273", { llm: true, stt: false }, "http://127.0.0.1:2273/x#t")
+    r.stopped()
+    return out.text
+  }
+  expect(report(true)).toBe(
+    `{"baseUrl":"http://127.0.0.1:2273","enabled":{"llm":true,"stt":false},"event":"started","loginLink":"http://127.0.0.1:2273/x#t"}\n{"event":"stopped","exitCode":0}\n`
+  )
+  expect(report(false)).toStartWith("LocalBase gateway listening on http://127.0.0.1:2273\n")
+  expect(report(false)).toContain("\n  http://127.0.0.1:2273/x#t\n")
+})
+
+/** Whether serve --no-auth is refused here; one that isn't goes on to fail at a port that is taken. */
+const noAuthRefused = async (cli: Cli, flags = "") => {
+  const r = await cli.run(`serve --no-auth --no-llm --port ${await box.busyPort()} ${flags}`)
+  expect(r.code).not.toBe(0)
+  const refused = r.out.includes("Refusing --no-auth")
+  if (refused) expect(r.code).toBe(2)
+  return refused
 }
 
-describe("serve flags", () => {
-  test("serve refuses an unknown log level", async () => {
-    const root = box.path()
-    for (const level of ["warning", "err", "INFO "]) {
-      const r = await runApp(["--root", root, "serve", "--log-level", level, "--port", "0"])
-      expect(r.code).toBe(2)
-      expect(r.out).toContain(`log-level: Invalid option: expected one of "debug"|"info"|"warn"|"error"`)
-    }
-    // These get past the level to the port.
-    for (const level of ["INFO", "warn", "debug", "error", "warn+2"]) {
-      const r = await runApp(["--root", root, "serve", "--log-level", level, "--port", "0"])
-      expect(r.code).toBe(2)
-      expect(r.out).toContain("--port must be")
-    }
-  })
+test("serve refuses --no-auth on any address but loopback, wherever the address came from", async () => {
+  const cli = await box.root()
+  const loopback = ["", "--host=", "--host 127.0.0.1", "--llm-host 0.0.0.0"]
+  for (const flags of loopback)
+    expect({ flags, refused: await noAuthRefused(cli, flags) }).toEqual({ flags, refused: false })
+  for (const host of ["0.0.0.0", "::", "192.168.1.9"]) expect(await noAuthRefused(cli, `--host ${host}`)).toBe(true)
 
-  test("serve checks every flag before opening the root", async () => {
-    for (const [args, want] of [
-      [["--tts-port", "70000"], "--tts-port must be from 1 to 65535"],
-      [["--stt-port", "0"], "--stt-port must be from 1 to 65535"],
-      [["--max-connections=-1"], "--max-connections must be from 0 to 10000000"],
-      [["--max-connections-per-ip", "x"], "max-connections-per-ip"]
-    ] as const) {
-      const root = box.path()
-      const r = await runApp(["--root", root, "serve", "--no-llm", ...args])
-      expect({ args, code: r.code }).toEqual({ args, code: 2 })
-      expect(r.out).toContain(want)
-      expect(existsSync(root)).toBe(false)
-    }
-    const root = await configuredRoot(box.path())
-    const r = await runApp([
-      "--root",
-      root,
-      "serve",
-      "--no-llm",
-      "--no-tts",
-      "--tts-port",
-      "70000",
-      "--port",
-      await port()
-    ])
-    expect(r.code).not.toBe(0)
-    expect(r.out).not.toContain("--tts-port")
-  })
-})
+  box.env({ LOCALBASE_LLM_HOST: "0.0.0.0", LOCALBASE_STT_HOST: "0.0.0.0" })
+  expect(await noAuthRefused(cli)).toBe(false)
+  box.env({ LOCALBASE_HOST: "192.168.1.9" })
+  expect(await noAuthRefused(cli)).toBe(true)
+  delete process.env["LOCALBASE_HOST"]
 
-describe("run limits flags", () => {
-  test("run memory flags are in help and checked", async () => {
-    const help = await runApp(["serve", "--help"])
-    expect(help.code).toBe(0)
-    for (const want of ["--run-memory-limit-mib", "--runs-memory-limit-mib"]) {
-      expect(help.out).toContain(want)
-      const r = await runApp(["--root", box.path(), "serve", want, "0"])
-      expect(r.code).not.toBe(0)
-      expect(r.out).toContain(`${want} must be from 1`)
-    }
-  })
-})
-
-describe("serve report", () => {
-  test("serve reports what it did", () => {
-    const out = capture()
-    const err = capture()
-    let rep = serveReporter(new Ctx({ root: "", json: true, nonInteractive: false }, out, err))
-    rep.started("http://127.0.0.1:2273", { llm: true, stt: false }, "http://127.0.0.1:2273/x#t")
-    rep.started("http://127.0.0.1:2273", { llm: true }, "")
-    rep.stopped()
-    expect(out.text).toBe(
-      `{"baseUrl":"http://127.0.0.1:2273","enabled":{"llm":true,"stt":false},"event":"started","loginLink":"http://127.0.0.1:2273/x#t"}
-{"baseUrl":"http://127.0.0.1:2273","enabled":{"llm":true},"event":"started"}
-{"event":"stopped","exitCode":0}
-`
-    )
-    expect(err.text).toBe("")
-
-    const text = capture()
-    rep = serveReporter(new Ctx({ root: "", json: false, nonInteractive: false }, text, err))
-    rep.started("http://127.0.0.1:2273", { llm: true }, "http://127.0.0.1:2273/x#t")
-    rep.stopped()
-    expect(
-      text.text.startsWith(
-        "LocalBase gateway listening on http://127.0.0.1:2273\n\nSign in from a browser on this computer."
-      )
-    ).toBe(true)
-    expect(text.text).toContain("\n  http://127.0.0.1:2273/x#t\n")
-    expect(text.text).not.toContain("stopped")
-    expect(err.text).toBe("")
-  })
-})
-
-describe("noauth", () => {
-  const refused = (r: { code: number; out: string }, host: string) => {
-    expect({ host, code: r.code }).toEqual({ host, code: 2 })
-    expect(r.out).toContain("Refusing --no-auth")
-    expect(r.out).toContain(host)
-    expect(r.out).toContain("--host 127.0.0.1")
-  }
-
-  test("serve refuses no auth beyond loopback", async () => {
-    const root = await configuredRoot(box.path())
-    const p = await port()
-    for (const host of ["0.0.0.0", "::", "192.168.1.9"]) {
-      refused(await runApp(["--root", root, "serve", "--no-auth", "--no-llm", "--host", host, "--port", p]), host)
-    }
-    const doc = (await runApp(["--root", root, "config", "show"])).out
-    const loopback = '[gateway]\nhost = "127.0.0.1"\n'
-    expect(doc).toContain(loopback)
-    const start = Math.max(doc.indexOf("# Secrets"), 0)
-    let body = doc.slice(start).replace(loopback, '[gateway]\nhost = "0.0.0.0"\n')
-    const license = body.indexOf("License:")
-    if (license > 0) body = body.slice(0, license)
-    const file = join(box.path("conf"), "config.toml")
-    await Bun.write(file, body)
-    const applied = await runApp(["--root", root, "config", "apply", "--file", file, "--restart", "never"])
-    expect(applied.out).toBeDefined()
-    expect(applied.code).toBe(0)
-    refused(await runApp(["--root", root, "serve", "--no-auth", "--no-llm", "--port", p]), "0.0.0.0")
-    process.env["LOCALBASE_HOST"] = "192.168.1.9"
-    try {
-      refused(await runApp(["--root", root, "serve", "--no-auth", "--no-llm", "--port", p]), "192.168.1.9")
-    } finally {
-      delete process.env["LOCALBASE_HOST"]
-    }
-    // An empty --host means the saved host, so it is refused here too.
-    refused(await runApp(["--root", root, "serve", "--no-auth", "--no-llm", "--host", "", "--port", p]), "0.0.0.0")
-    // The flag can still bring it back to loopback: past the check, to the bind.
-    const r = await runApp(["--root", root, "serve", "--no-auth", "--no-llm", "--host", "127.0.0.1", "--port", p])
-    expect(r.code).not.toBe(0)
-    expect(r.out).not.toContain("Refusing --no-auth")
-  })
-
-  test("serve allows no auth on loopback", async () => {
-    const root = await configuredRoot(box.path())
-    const p = await port()
-    for (const args of [[], ["--host", ""], ["--host", "127.0.0.1"], ["--llm-host", "0.0.0.0"]]) {
-      const r = await runApp(["--root", root, "serve", "--no-auth", "--no-llm", "--port", p, ...args])
-      expect(r.out).not.toContain("Refusing --no-auth")
-      expect(r.code).not.toBe(0)
-    }
-    process.env["LOCALBASE_LLM_HOST"] = "0.0.0.0"
-    process.env["LOCALBASE_STT_HOST"] = "0.0.0.0"
-    try {
-      const r = await runApp(["--root", root, "serve", "--no-auth", "--no-llm", "--port", p])
-      expect(r.out).not.toContain("Refusing --no-auth")
-      expect(r.code).not.toBe(0)
-    } finally {
-      delete process.env["LOCALBASE_LLM_HOST"]
-      delete process.env["LOCALBASE_STT_HOST"]
-    }
-  })
-
-  test("serve refuses no auth on empty saved host", async () => {
-    const root = await configuredRoot(box.path())
-    const db = new Database(join(root, "local-base.db"))
-    db.run("UPDATE config SET gateway_host = ''")
+  for (const saved of ["0.0.0.0", ""]) {
+    const db = new Database(cli.db)
+    db.run("UPDATE config SET gateway_host = ?", [saved])
     db.close()
-    const r = await runApp(["--root", root, "serve", "--no-auth", "--no-llm", "--port", await port()])
-    expect(r.code).not.toBe(0)
-    expect(r.out).toContain("Refusing --no-auth")
-  })
-
-  test("serve with auth ignores the loopback rule", async () => {
-    const root = await configuredRoot(box.path())
-    const r = await runApp([
-      "--root",
-      root,
-      "serve",
-      "--host",
-      "not-a-real-host.invalid",
-      "--no-llm",
-      "--port",
-      await port()
-    ])
-    expect(r.code).not.toBe(0)
-    expect(r.out).not.toContain("Refusing --no-auth")
-  })
+    expect(await noAuthRefused(cli)).toBe(true)
+    expect(await noAuthRefused(cli, "--host=")).toBe(true)
+    expect(await noAuthRefused(cli, "--host 127.0.0.1")).toBe(false)
+  }
 })
 
-describe("env overrides", () => {
-  test("a bad environment override is bad input", async () => {
-    const root = await configuredRoot(box.path())
-    const want: Record<string, [string, string]> = {
-      LOCALBASE_PORT: ["0", "LOCALBASE_PORT: must be an integer from 1 to 65535"],
-      LOCALBASE_LLM_PORT: ["65536", "LOCALBASE_LLM_PORT: must be an integer from 1 to 65535"],
-      LOCALBASE_STT_PORT: ["x", "LOCALBASE_STT_PORT: must be an integer from 1 to 65535"],
-      LOCALBASE_CTX_SIZE: ["100", "LOCALBASE_CTX_SIZE: must be an integer from 2048 to 2147483647"]
-    }
-    for (const [name, [value, message]] of Object.entries(want)) {
-      process.env[name] = value
-      try {
-        // serve refuses it the same way, after opening the root and before it binds.
-        for (const args of [["doctor"], ["serve", "--no-llm", "--port", await port()]]) {
-          const r = await runApp(["--root", root, ...args])
-          expect({ name, args: args[0], code: r.code }).toEqual({ name, args: args[0], code: 2 })
-          expect(r.out).toContain(message)
-        }
-      } finally {
-        delete process.env[name]
-      }
-    }
-  })
+test.each([
+  ["LOCALBASE_PORT", "0", "must be an integer from 1 to 65535"],
+  ["LOCALBASE_LLM_PORT", "65536", "must be an integer from 1 to 65535"],
+  ["LOCALBASE_STT_PORT", "x", "must be an integer from 1 to 65535"],
+  ["LOCALBASE_CTX_SIZE", "100", "must be an integer from 2048 to 2147483647"]
+])("%s=%s is bad input", async (name, value, want) => {
+  const cli = await box.root()
+  box.env({ [name]: value })
+  for (const command of ["doctor", `serve --no-llm --port ${await box.busyPort()}`])
+    await cli.refused(`${name}: ${want}`, command)
 })

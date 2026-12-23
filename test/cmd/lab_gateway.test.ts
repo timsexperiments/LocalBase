@@ -1,79 +1,45 @@
-import { describe, expect, test } from "bun:test"
-import * as net from "node:net"
+// SPDX-FileCopyrightText: TimsExperiments
+// SPDX-License-Identifier: AGPL-3.0-or-later
+import { expect, test } from "bun:test"
+import { Effect } from "effect"
 import { openEnv, storeOf } from "../../src/cmd/env.ts"
 import { probeModel } from "../../src/instance/smoke.ts"
-import { Effect } from "effect"
-import { run } from "./harness.ts"
-import { freePort } from "../fixture.ts"
+import { freePort, portFree } from "../fixture.ts"
+import { run, sandbox } from "./harness.ts"
 import { CHAT_SMALL, EMBEDDING, exerciseEveryModality, start } from "./lab.ts"
-import { sandbox } from "./harness.ts"
 
 const box = sandbox()
 
-const dial = (port: number): Promise<boolean> =>
-  new Promise((done) => {
-    const s = net.connect({ host: "127.0.0.1", port, timeout: 1000 })
-    s.once("connect", () => {
-      s.destroy()
-      done(true)
-    })
-    s.once("error", () => done(false))
-    s.once("timeout", () => {
-      s.destroy()
-      done(false)
-    })
+const MODALITIES = ["llm", "stt", "tts", "image"]
+
+test("a gateway puts its runtimes on the ports asked for, and stops them before it says it has stopped", async () => {
+  const runtimePortBase = freePort(5)
+  const g = await start(box.path("lab"), { runtimePortBase })
+  box.cleanup(g.stop)
+  await exerciseEveryModality(g)
+  const taken = MODALITIES.map((_, i) => !portFree(runtimePortBase + i))
+  expect(taken).toEqual(MODALITIES.map(() => true))
+
+  const cli = box.cliAt(g.root)
+  const headers = { authorization: `Bearer ${g.keys.user}` }
+  const model: any = await (await fetch(`${g.base}/v1/models/${CHAT_SMALL}`, { headers })).json()
+  expect(model.context_length).toBeGreaterThan(0)
+  expect(await cli.json(`connect --model ${CHAT_SMALL}`)).toMatchObject({
+    context: { tokens: model.context_length, source: "gateway" }
   })
+  await run(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const e = yield* openEnv(g.root)
+        yield* probeModel({ ...e, store: storeOf(e) }, CHAT_SMALL, "chat", "responses")
+        yield* probeModel({ ...e, store: storeOf(e) }, EMBEDDING, "embeddings", null)
+      })
+    )
+  )
 
-describe("shutdown order", () => {
-  // A real gateway with a backend up for every modality, stopped: "LocalBase stopped." must be the last word
-  // about them, or a reader of the log, or a service manager waiting on it, sees a stopped gateway with
-  // backends running.
-  test("runtimes stop before gateway stopped", async () => {
-    const g = await start(box.path("lab"), { ctxSize: 8192 })
-    try {
-      await exerciseEveryModality(g)
-      await run(
-        Effect.scoped(
-          Effect.gen(function* () {
-            const e = yield* openEnv(g.root)
-            const target = { ...e, store: storeOf(e) }
-            yield* probeModel(target, CHAT_SMALL, "chat", "responses")
-            yield* probeModel(target, EMBEDDING, "embeddings", null)
-          })
-        )
-      )
-    } finally {
-      await g.stop()
-    }
-    const stopped = new Set<string>()
-    let gatewayStopped = false
-    const late: Array<unknown> = []
-    for (const e of g.events()) {
-      if (e["eventName"] === "gateway.stopped") gatewayStopped = true
-      if (e["eventName"] === "runtime.stopped") {
-        if (gatewayStopped) late.push(e["runtime"])
-        stopped.add(String(e["runtime"]))
-      }
-    }
-    expect(late).toEqual([])
-    expect(gatewayStopped).toBe(true)
-    for (const runtime of ["llm", "image", "tts", "stt"]) expect([...stopped]).toContain(runtime)
-  }, 180_000)
-})
-
-describe("runtime port", () => {
-  // The flag reaches every runtime it can start here, on a real gateway: a scratch gateway must not
-  // need five flags to stay off another gateway's ports.
-  test("runtime port base serves", async () => {
-    const base = await freePort(5)
-    const g = await start(box.path("lab"), { ctxSize: 8192, runtimePortBase: base })
-    try {
-      await exerciseEveryModality(g)
-      const reached: Record<string, boolean> = {}
-      for (const [i, name] of ["llm", "stt", "tts", "image"].entries()) reached[name] = await dial(base + i)
-      expect(reached).toEqual({ llm: true, stt: true, tts: true, image: true })
-    } finally {
-      await g.stop()
-    }
-  }, 120_000)
+  expect(await g.stop()).toBe(0)
+  const names = g.events().map((e) => (e["eventName"] === "runtime.stopped" ? e["runtime"] : e["eventName"]))
+  const beforeStopped = names.slice(0, names.indexOf("gateway.stopped"))
+  expect(MODALITIES.filter((m) => !beforeStopped.includes(m))).toEqual([])
+  expect(names.slice(beforeStopped.length).filter((n) => MODALITIES.includes(String(n)))).toEqual([])
 })

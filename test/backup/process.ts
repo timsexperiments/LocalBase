@@ -6,9 +6,7 @@
  *
  * bun process.ts <action> <args…>
  *
- * crash-writer <db> <unfinished> <statements>  commit statements (split on
- * x1f) and maybe start a large
- * write, then be killed
+ * crash-writer <db> <unfinished> <statements>  commit statements (split on x1f), maybe start a large write, and be killed
  * idle-store <db> <commands> <replies>         Store.open and read, then write as told, over two FIFOs,
  * until the commands end
  * try-lock <db>                                ask for the lock a restore takes, without waiting

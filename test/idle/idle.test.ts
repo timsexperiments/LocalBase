@@ -1,120 +1,78 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { afterAll, expect, test } from "bun:test"
+/** A download is given up when the server falls silent, not when it's slow. */
+import { afterEach, expect, test } from "bun:test"
 import { ConfigProvider, Effect } from "effect"
 import * as http from "node:http"
 import type { AddressInfo } from "node:net"
-import { idleFetch, IdleTimeoutError, isStall, timeout } from "../../src/idle/idle.ts"
+import { idleFetch, IdleTimeoutError, timeout } from "../../src/idle/idle.ts"
+import { cleanupStack } from "../fixture.ts"
 
-const servers: Array<http.Server> = []
-afterAll(() => {
-  for (const s of servers) s.close()
-})
+const undo = cleanupStack()
+afterEach(undo.run)
 
-/** A node:http server, so each write is flushed as it is made. */
-const serve = async (handler: http.RequestListener) => {
-  const s = http.createServer(handler)
-  servers.push(s)
-  await new Promise<void>((resolve) => s.listen(0, "127.0.0.1", resolve))
-  const { port } = s.address() as AddressInfo
-  return `http://127.0.0.1:${port}/`
-}
-
-const get = (url: string, limitMs: number, init?: RequestInit) => idleFetch(fetch, limitMs)(url, init)
-
-const wantStall = (err: unknown) => {
-  expect(err).toBeInstanceOf(IdleTimeoutError)
-  expect(isStall(err)).toBe(true)
-}
-
-/** Reads the body, keeping what arrived before an error. */
-const readAll = async (res: Response) => {
-  const reader = res.body!.getReader()
+/** What arrived of a download, and how it failed; node:http flushes each write as it's made. */
+const download = async (
+  handler: http.RequestListener,
+  { limit = 1000, signal, pause = 0 }: { limit?: number; signal?: AbortSignal; pause?: number } = {}
+) => {
+  const server = http.createServer(handler)
+  undo.add(() => {
+    server.closeAllConnections()
+    server.close()
+  })
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
   let got = ""
   try {
-    for (;;) {
-      const { done, value } = await reader.read()
-      if (done) return { got, err: undefined }
-      got += new TextDecoder().decode(value)
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`
+    const res = await idleFetch(fetch, limit)(url, signal === undefined ? {} : { signal })
+    for await (const chunk of res.body ?? []) {
+      got += new TextDecoder().decode(chunk)
+      await Bun.sleep(pause)
     }
+    return { got, err: undefined }
   } catch (err) {
     return { got, err }
   }
 }
 
-test("a stall after some bytes", async () => {
-  const url = await serve((_req, res) => {
-    res.flushHeaders()
-    res.write("partial")
-  })
-  const res = await get(url, 100)
-  const began = Date.now()
-  const { got, err } = await readAll(res)
-  wantStall(err)
-  expect(got).toBe("partial")
-  expect(Date.now() - began).toBeLessThan(3000)
+test.each<[string, http.RequestListener, string]>([
+  ["after some bytes", (_, res) => void res.write("partial"), "partial"],
+  ["before it answers", () => {}, ""]
+])("a server that falls silent %s is given up on", async (_, handler, arrived) => {
+  const { got, err } = await download(handler)
+  expect(got).toBe(arrived)
+  expect(err).toBeInstanceOf(IdleTimeoutError)
+  expect((err as Error).message).toBe("the server sent nothing for 1000ms")
 })
 
-test("a stall before the response", async () => {
-  const url = await serve(() => {})
-  const err = await get(url, 100).then(
-    () => undefined,
-    (e: unknown) => e
-  )
-  wantStall(err)
-})
-
-// A slow download that keeps sending is fine, however long it takes in all.
-test("slow is not stalled", async () => {
-  const url = await serve(async (_req, res) => {
+test("a server that keeps sending may take as long as it likes", async () => {
+  const slowly: http.RequestListener = async (_, res) => {
     for (let i = 0; i < 6; i++) {
       res.write("x")
-      await Bun.sleep(50)
+      await Bun.sleep(200)
     }
     res.end()
-  })
-  const { got, err } = await readAll(await get(url, 150))
-  expect(err).toBeUndefined()
-  expect(got).toBe("xxxxxx")
-})
-
-// Time spent handling what arrived is not silence.
-test("time between reads does not count", async () => {
-  const url = await serve((_req, res) => res.end("abcdef"))
-  const res = await get(url, 100)
-  const reader = res.body!.getReader()
-  const first = await reader.read()
-  expect(first.done).toBe(false)
-  await Bun.sleep(300)
-  let rest = ""
-  for (;;) {
-    const { done, value } = await reader.read()
-    if (done) break
-    rest += new TextDecoder().decode(value)
   }
-  expect(new TextDecoder().decode(first.value) + rest).toBe("abcdef")
+  expect(await download(slowly, { limit: 1000 })).toEqual({ got: "xxxxxx", err: undefined })
 })
 
-// A cancel stays a cancel, so an install reports it as interrupted.
-test("a cancel is not a stall", async () => {
-  const url = await serve((_req, res) => res.flushHeaders())
-  const controller = new AbortController()
-  const res = await get(url, 60_000, { signal: controller.signal })
-  setTimeout(() => controller.abort(), 50)
-  const { err } = await readAll(res)
-  expect(err).toBeDefined()
-  expect(isStall(err)).toBe(false)
-  expect((err as Error).name).toBe("AbortError")
+test("time spent on what arrived isn't silence", async () => {
+  expect(await download((_, res) => void res.end("abcdef"), { limit: 300, pause: 600 })).toEqual({
+    got: "abcdef",
+    err: undefined
+  })
 })
 
-test.each([
+test("a cancel stays a cancel", async () => {
+  const { err } = await download((_, res) => res.flushHeaders(), { limit: 60_000, signal: AbortSignal.timeout(50) })
+  expect((err as Error).name).toBe("TimeoutError")
+})
+
+test.each<[Record<string, string>, number]>([
   [{}, 60_000],
   [{ LOCALBASE_DOWNLOAD_IDLE_TIMEOUT_MS: "250" }, 250]
-])("the timeout with %p is %p ms", async (env: Record<string, string>, want) => {
+])("with %p the limit is %d ms", async (env, want) => {
   const layer = ConfigProvider.layer(ConfigProvider.fromEnv({ env }))
   expect(await Effect.runPromise(timeout.pipe(Effect.provide(layer)))).toBe(want)
-})
-
-test("the message says how long the silence was", () => {
-  expect(new IdleTimeoutError({ afterMs: 100 }).message).toBe("the server sent nothing for 100ms")
 })

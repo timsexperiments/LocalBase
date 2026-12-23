@@ -1,187 +1,97 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** Shared by the install tests: a fake artifact server, specs, temporary directories, running installs. */
-import { afterAll } from "bun:test"
-import { ConfigProvider, Effect, Result } from "effect"
-import { createHash } from "node:crypto"
+/** Installs of a catalog model from a source the test controls. */
+import { Effect } from "effect"
 import * as fs from "node:fs"
 import * as net from "node:net"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { loadLayers } from "../../src/catalog/catalog.ts"
 import type { Artifact, SpecFields } from "../../src/catalog/spec.ts"
 import { type Event, model, type Options } from "../../src/install/install.ts"
+import { failureOf, serveLocal, sha256 } from "../effects.ts"
+import { afterTest, tempDir } from "../tempDirs.ts"
 
-const dirs: Array<string> = []
-const cleanups: Array<() => void> = []
+export type Bytes = Uint8Array<ArrayBuffer>
 
-afterAll(() => {
-  for (const c of cleanups.splice(0)) c()
-  for (const d of dirs.splice(0)) {
-    Bun.spawnSync(["chmod", "-R", "u+rwx", d])
-    fs.rmSync(d, { recursive: true, force: true })
-  }
-})
+export const BODY: Bytes = new TextEncoder().encode("model bytes ".repeat(1000))
+export const HALF = BODY.length / 2
 
-/** A fresh directory, removed after the test file. */
-export const tempDir = (): string => {
-  const d = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), "lb-install-")))
-  dirs.push(d)
-  return d
-}
-
-/** The environment installs run with: nothing from the real one. */
-export const env: Record<string, string> = {}
-
-export const provided = <A, E>(e: Effect.Effect<A, E>) =>
-  e.pipe(Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: { ...env } }))))
-
-/** Runs an effect with {@link env}: its success, or its failure as a value. */
-export const result = <A, E>(e: Effect.Effect<A, E>): Promise<Result.Result<A, E>> =>
-  Effect.runPromise(Effect.result(provided(e)))
-
-/** The failure of an effect, or undefined when it succeeded. */
-export const failure = async <A, E>(e: Effect.Effect<A, E>): Promise<E | undefined> => {
-  const r = await result(e)
-  return Result.isFailure(r) ? r.failure : undefined
-}
-
-export const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e))
-
-export const sha256Hex = (b: Uint8Array | string) => createHash("sha256").update(b).digest("hex")
-
-export const artifactOf = (name: string, data: Uint8Array): Artifact => ({
-  sourcePath: name,
-  filename: name,
-  expectedSizeBytes: data.length,
-  sha256: sha256Hex(data),
-  role: "primary"
+export const artifactOf = (name: string, data: Bytes): Artifact => ({
+  ...{ sourcePath: name, filename: name, expectedSizeBytes: data.length, sha256: sha256(data), role: "primary" }
 })
 
 const base = Effect.runSync(loadLayers("")).models[0]!
 
-export const specWith = (url: string, ...artifacts: Array<Artifact>): SpecFields => ({
+export const specOf = (url: string, ...artifacts: Array<Artifact>): SpecFields => ({
   ...base,
-  modelId: "char-model",
-  kind: "stt",
-  source: url + "/org/repo",
-  repositoryRevision: "abc",
-  artifacts
+  ...{ modelId: "test-model", kind: "stt", source: `${url}/org/repo`, repositoryRevision: "abc", artifacts }
 })
 
-export const plenty = () => Effect.succeed(2 ** 40)
-
-/** Installs into dir with the private opt-in and plenty of space. */
-export const installTo = (dir: string, s: SpecFields, report?: (e: Event) => void, o: Options = {}) =>
-  failure(model(s, dir, { available: plenty, allowPrivate: true, ...(report ? { report } : {}), ...o }))
-
-export const modelBytes = new TextEncoder().encode("model bytes ".repeat(1000))
-
-export const text = (b: Uint8Array) => new TextDecoder().decode(b)
-
-export const readOr = (path: string): string | undefined => {
-  try {
-    return fs.readFileSync(path, "utf8")
-  } catch {
-    return undefined
-  }
+/** The file, or the rest of it as `Range: bytes=N-` asks. */
+export const serveContent = (request: Request, data: Bytes): Response => {
+  const start = Number(/^bytes=(\d+)-$/.exec(request.headers.get("range") ?? "")?.[1] ?? 0)
+  if (start === 0 || start >= data.length) return new Response(data)
+  const range = `bytes ${start}-${data.length - 1}/${data.length}`
+  return new Response(data.slice(start), { status: 206, headers: { "Content-Range": range } })
 }
 
-export const exists = (path: string) => {
-  try {
-    fs.lstatSync(path)
-    return true
-  } catch {
-    return false
-  }
-}
-
-/**
- * The whole file, or with `Range: bytes=N-` the rest from N as a
- * 206 with its Content-Range.
- */
-export const serveContent = (req: Request, data: Uint8Array): Response => {
-  const range = req.headers.get("range")
-  const m = range === null ? null : /^bytes=(\d+)-$/.exec(range)
-  if (m !== null) {
-    const start = Number(m[1])
-    if (start < data.length) {
-      return new Response(data.slice(start), {
-        status: 206,
-        headers: { "Content-Range": `bytes ${start}-${data.length - 1}/${data.length}` }
-      })
-    }
-  }
-  return new Response(data)
-}
-
-/**
- * A body sent chunked, with no Content-Length, so a short one ends cleanly. It ends after a pause, so
- * the server can't count it before sending the headers.
- */
-export const chunked = (data: Uint8Array, init: ResponseInit = {}) =>
+/** A body with no Content-Length, so a short one ends cleanly. */
+export const chunked = (data: Bytes, headers: Record<string, string> = {}) =>
   new Response(
     new ReadableStream({
-      start(c) {
+      start: async (c) => {
         c.enqueue(data)
-        setTimeout(() => {
-          try {
-            c.close()
-          } catch {
-            // the client went away first
-          }
-        }, 10)
+        await Bun.sleep(10) // or the server counts the body before it sends the headers
+        c.close()
       }
     }),
-    init
+    { headers }
   )
 
-export interface ArtifactServer {
-  readonly url: string
-  readonly files: Map<string, Uint8Array>
-  readonly ranges: Array<string>
-  readonly auth: Array<string>
-  handle: ((req: Request, data: Uint8Array) => Response | Promise<Response> | undefined) | undefined
-  requests(): number
-}
+export type Answer = (request: Request, data: Bytes) => Response | Promise<Response> | undefined
 
-/** A server of files by base name, recording each request's Range and Authorization. */
-export const artifactServer = (files: Record<string, Uint8Array>): ArtifactServer => {
-  const s: ArtifactServer = {
-    url: "",
-    files: new Map(Object.entries(files)),
-    ranges: [],
-    auth: [],
-    handle: undefined,
-    requests: () => s.ranges.length
-  }
-  const server = Bun.serve({
-    port: 0,
-    hostname: "127.0.0.1",
-    fetch: async (req) => {
-      s.ranges.push(req.headers.get("range") ?? "")
-      s.auth.push(req.headers.get("authorization") ?? "")
-      const name = new URL(req.url).pathname.split("/").pop() ?? ""
-      const data = s.files.get(name)
-      if (data === undefined) return new Response(null, { status: 404 })
-      const answered = s.handle !== undefined ? await s.handle(req, data) : undefined
-      return answered ?? serveContent(req, data)
-    }
+/** One model directory and the source it installs from: `files` by name, unless `answer` answers. */
+export const newInstall = (files: Record<string, Bytes> = { "m.bin": BODY }) => {
+  const ranges: Array<string> = []
+  const { url } = serveLocal(async (request) => {
+    ranges.push(request.headers.get("range") ?? "")
+    const data = f.files[new URL(request.url).pathname.split("/").pop()!]
+    if (data === undefined) return new Response(null, { status: 404 })
+    return (await f.answer?.(request, data)) ?? serveContent(request, data)
   })
-  cleanups.push(() => void server.stop(true))
-  return Object.assign(s, { url: `http://127.0.0.1:${server.port}` })
+  const dir = tempDir("lb-install-")
+  const path = (name: string) => join(dir, name)
+  const f = {
+    ...{ url, files, ranges, dir, path, events: new Array<Event>() },
+    spec: specOf(url, artifactOf("m.bin", BODY)),
+    answer: undefined as Answer | undefined,
+    write: (name: string, data: Bytes) => fs.writeFileSync(path(name), data, { mode: 0o600 }),
+    /** The file's bytes, or undefined when there is no file. */
+    read: (name: string) => (fs.existsSync(path(name)) ? new Uint8Array(fs.readFileSync(path(name))) : undefined),
+    names: () => fs.readdirSync(dir).filter((name) => !name.startsWith(".")),
+    /** Installs the model: its failure, or undefined. */
+    install: (options: Options = {}) => failureOf(f.effect(options)),
+    effect: (options: Options = {}) =>
+      model(f.spec, dir, {
+        ...{ available: () => Effect.succeed(2 ** 40), allowPrivate: true, report: (e: Event) => f.events.push(e) },
+        ...options
+      })
+  }
+  return f
 }
 
-/** A raw TCP server that writes what answer writes, for answers HTTP servers won't send. */
+/** A TCP server that writes what answer writes, for answers HTTP servers won't send. */
 export const rawServer = (answer: (socket: net.Socket) => void): Promise<string> =>
-  new Promise((resolve) => {
+  new Promise((listening) => {
+    const sockets: Array<net.Socket> = []
     const server = net.createServer((socket) => {
+      sockets.push(socket)
       socket.once("data", () => answer(socket))
       socket.on("error", () => {})
     })
-    server.listen(0, "127.0.0.1", () => {
-      const addr = server.address()
-      resolve(`http://127.0.0.1:${typeof addr === "object" && addr !== null ? addr.port : 0}`)
+    afterTest(() => {
+      for (const socket of sockets) socket.destroy()
+      server.close()
     })
-    cleanups.push(() => server.close())
+    server.listen(0, "127.0.0.1", () => listening(`http://127.0.0.1:${(server.address() as net.AddressInfo).port}`))
   })

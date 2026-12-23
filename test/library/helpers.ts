@@ -1,263 +1,141 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** Shared by the library tests: a library on a fresh root, sources that send slowly, runners. */
-import { afterAll, afterEach } from "bun:test"
-import { BunServices } from "@effect/platform-bun"
-import { ConfigProvider, Effect, Layer, Logger, References } from "effect"
+/** A library on a new root, and sources its imports download from. */
+import { Effect } from "effect"
 import * as fs from "node:fs"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { importedDir, type Plan, resolve } from "../../src/acquire/acquire.ts"
-import { loadWithFormer } from "../catalog/former.ts"
-import type { Job } from "../../src/library/jobs.ts"
+import { importedDir, resolve } from "../../src/acquire/acquire.ts"
+import type { Hooks, Job } from "../../src/library/jobs.ts"
 import { type Library, open as openLibrary } from "../../src/library/library.ts"
+import { artifact, model, type Source, source, variant } from "../../src/models/model.ts"
 import { init, open as openRoot } from "../../src/root/root.ts"
 import { open as openStore } from "../../src/store/handle.ts"
-import { artifact, model, type Source, source, variant } from "../../src/models/model.ts"
-import { writeGGUF } from "../models/helpers.ts"
+import { ggufBytes } from "../acquire/helpers.ts"
+import { loadWithFormer } from "../catalog/former.ts"
+import * as effects from "../effects.ts"
+import { afterTest, tempDir } from "../tempDirs.ts"
+import { planOptions } from "./fixtures/planOptions.ts"
 
-const dirs: Array<string> = []
-const servers: Array<{ stop: (force?: boolean) => unknown }> = []
-const cleanups: Array<() => Promise<void>> = []
-const saved = new Map<string, string | undefined>()
+export { run } from "../effects.ts"
+export { afterTest as cleanup, tempDir } from "../tempDirs.ts"
 
-afterEach(async () => {
-  for (const c of cleanups.splice(0).reverse()) await c()
-  for (const s of servers.splice(0)) s.stop(true)
-  for (const [k, v] of saved) {
-    if (v === undefined) delete process.env[k]
-    else process.env[k] = v
-  }
-  saved.clear()
-})
+const { run, sleep, serveLocal, waitFor } = effects
 
-afterAll(() => {
-  for (const d of dirs.splice(0)) {
-    try {
-      fs.chmodSync(join(d, "root", "models", ".staging"), 0o700)
-    } catch {
-      // not there
-    }
-    fs.rmSync(d, { recursive: true, force: true })
-  }
-})
+/** Sets one environment variable until the test ends. */
+export const setEnv = (name: string, value: string) => effects.setEnv({ [name]: value })
 
-// No test may reach a proxy, or the real Hugging Face.
-for (const n of ["HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy", "HF_ENDPOINT"])
-  delete process.env[n]
+export const serve = (fetch: (request: Request) => Response | Promise<Response>): string => serveLocal(fetch).url
 
-/** Removed after the test. */
-export const tempDir = (): string => {
-  const d = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), "lb-library-")))
-  dirs.push(d)
-  return d
-}
-
-/** Set for this test, restored after it. */
-export const setEnv = (name: string, value: string) => {
-  if (!saved.has(name)) saved.set(name, process.env[name])
-  process.env[name] = value
-}
-
-/** Runs after this test. */
-export const cleanup = (f: () => Promise<void>) => cleanups.push(f)
-
-/** A logged line: level, message and annotations. */
-export interface Logged {
-  readonly level: string
-  readonly message: unknown
-  readonly annotations: Record<string, unknown>
-}
-
-/** Every line logged by effects run with {@link run} since the last {@link clearLogs}. */
-export const logs: Array<Logged> = []
-
-const logger = Logger.make(({ message, fiber, logLevel }) => {
-  logs.push({ level: logLevel, message, annotations: { ...fiber.getRef(References.CurrentLogAnnotations) } })
-})
-
-const currentEnv = (): Record<string, string> =>
-  Object.fromEntries(Object.entries(process.env).filter((e): e is [string, string] => e[1] !== undefined))
-
-/** Runs an effect with the environment as it is now, the platform's services, and the test logger. */
-export const run = <A, E>(e: Effect.Effect<A, E, BunServices.BunServices>): Promise<A> =>
-  Effect.runPromise(
-    e.pipe(
-      Effect.provide(
-        Layer.mergeAll(
-          BunServices.layer,
-          Logger.layer([logger]),
-          ConfigProvider.layer(ConfigProvider.fromEnv({ env: currentEnv() }))
-        )
-      )
-    )
-  )
-
-export const failure = async <A, E>(e: Effect.Effect<A, E, BunServices.BunServices>): Promise<E | undefined> => {
-  const r = await run(Effect.result(e))
-  return r._tag === "Success" ? undefined : r.failure
-}
-
-/** A library over a fresh root (a catalog that keeps withdrawn entries), its imports stopped after the test. */
+/** A library over a new root, its catalog with the withdrawn models. Its imports stop when the test ends. */
 export const newTestLibrary = async (): Promise<Library> => {
   const dir = tempDir()
   setEnv("XDG_RUNTIME_DIR", dir)
-  const r = await run(init(join(dir, "root")))
-  return openTestLibrary(r.dir)
-}
-
-/** A library over an existing root. */
-export const openTestLibrary = async (dir: string): Promise<Library> => {
-  const r = await run(openRoot(dir))
-  const st = await run(openStore(r.db))
-  const cat = await run(loadWithFormer())
-  const l = await run(openLibrary(r, st, cat, []))
-  cleanup(async () => {
-    await run(l.stopImports(5000))
-    await run(Effect.ignore(st.close))
+  const root = await run(init(join(dir, "root")).pipe(Effect.flatMap((made) => openRoot(made.dir))))
+  const store = await run(openStore(root.db))
+  const library = await run(openLibrary(root, store, await run(loadWithFormer()), []))
+  afterTest(async () => {
+    await run(library.stopImports(5000))
+    await run(Effect.ignore(store.close))
   })
-  return l
+  return library
 }
 
-/** Adds an import of one empty file from `from`, with the file here or missing. */
-export const addImport = async (l: Library, id: string, task: string, from: Partial<Source>, here: boolean) => {
-  const variants = [
-    variant({ id: "q4", artifacts: [artifact({ filename: "w.gguf", required: true, source: source(from) })] })
-  ]
-  await run(l.addDefinition(model({ id, name: `My ${id}`, tasks: [task], variants })))
-  if (!here) return
+export const onlyVariant = [variant({ id: "q4", artifacts: [artifact({ filename: "w.gguf", required: true })] })]
+
+/** Puts the import's file where a finished import has it. */
+export const placeImport = (l: Library, id: string, name = "w.gguf") => {
   fs.mkdirSync(importedDir(l.root.dir, id), { recursive: true })
-  fs.writeFileSync(join(importedDir(l.root.dir, id), "w.gguf"), "x")
+  fs.writeFileSync(join(importedDir(l.root.dir, id), name), "GGUF")
 }
 
-/** A server on a free loopback port, stopped after the test. */
-export const serve = (fetch: (req: Request) => Response | Promise<Response>): string => {
-  const s = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch, idleTimeout: 0 })
-  servers.push(s)
-  return `http://127.0.0.1:${s.port}`
+/** Adds an import of one file from `from`, with the file here or missing. */
+export const addImport = async (l: Library, id: string, task: string, from: Partial<Source>, here: boolean) => {
+  const file = artifact({ filename: "w.gguf", required: true, source: source(from) })
+  const variants = [variant({ id: "q4", artifacts: [file] })]
+  await run(l.addDefinition(model({ id, name: `My ${id}`, tasks: [task], variants })))
+  if (here) placeImport(l, id)
 }
 
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+const CHUNK = new Uint8Array(16 << 10)
+const MAX_CHUNKS = 4096
 
-/** Keeps sending until the client goes away (bounded, then holds the download open). */
+/** Sends without a length until the client goes away: 64 MiB at most, then nothing for 30 s. */
 export const slowSource = (): string =>
-  serve((req) => {
-    const chunk = new Uint8Array(16 << 10)
-    // Streamed: no Content-Length, so the size stays unknown.
-    if (req.headers.get("range") === "bytes=0-0")
-      return new Response(
-        new ReadableStream<Uint8Array>({
-          start(c) {
-            c.enqueue(chunk)
-            c.close()
-          }
-        })
-      )
-    let stopped = false
-    req.signal.addEventListener("abort", () => {
-      stopped = true
-    })
-    const body = new ReadableStream<Uint8Array>({
-      async pull(c) {
-        for (let sent = 0; sent < 64 << 20 && !stopped; sent += chunk.length) {
-          c.enqueue(chunk)
-          await sleep(5)
-        }
-        for (let i = 0; i < 3000 && !stopped; i++) await sleep(10)
-        c.close()
-      }
-    })
-    return new Response(body)
+  serve((request) => {
+    if (request.headers.get("range") === "bytes=0-0") {
+      const probe = new ReadableStream<Uint8Array>({ start: (c) => (c.enqueue(CHUNK), c.close()) })
+      return new Response(probe)
+    }
+    const gone = () => request.signal.aborted
+    const pull = async (c: ReadableStreamDefaultController<Uint8Array>) => {
+      for (let sent = 0; sent < MAX_CHUNKS && !gone(); sent++, await sleep(5)) c.enqueue(CHUNK)
+      for (let i = 0; i < 3000 && !gone(); i++) await sleep(10)
+      c.close()
+    }
+    return new Response(new ReadableStream({ pull }))
   })
 
-/** A small file an import accepts. */
-export const modelBytes = (): Uint8Array => {
-  const p = join(tempDir(), "m.gguf")
-  writeGGUF(p, { "general.architecture": "qwen3", "general.file_type": 15, "qwen3.context_length": 4096 }, 4096)
-  return new Uint8Array(fs.readFileSync(p))
-}
-
-/** A gate a test opens. */
-export class Gate {
-  private opened = false
-  private waiting: Array<() => void> = []
-  open(): void {
-    this.opened = true
-    for (const w of this.waiting.splice(0)) w()
-  }
-  wait(): Promise<void> {
-    return this.opened ? Promise.resolve() : new Promise((r) => this.waiting.push(r))
-  }
-}
-
-/**
- * Sends a file, holding back the last of it until the gate opens, so a download can be seen
- * running and then let finish.
- */
-export const gatedSource = (gate: Gate): string => {
-  const body = modelBytes()
-  return serve((req) => {
-    const length = { "Content-Length": String(body.length) }
-    if (req.method === "HEAD") return new Response(null, { headers: length })
-    // Bun sets Content-Length from the body it sends, so the size probe answers as a range instead.
-    if (req.headers.get("range") === "bytes=0-0")
-      return new Response(body.slice(0, 1), { status: 206, headers: { "Content-Range": `bytes 0-0/${body.length}` } })
-    const stream = new ReadableStream<Uint8Array>({
-      async start(c) {
-        c.enqueue(body.slice(0, body.length / 2))
-        await gate.wait()
-        c.enqueue(body.slice(body.length / 2))
-        c.close()
-      }
-    })
-    return new Response(stream, { headers: length })
+/** A model file whose second half waits for `rest`. */
+export const fileSource = (rest: Promise<void> = Promise.resolve()): string => {
+  const file = ggufBytes("qwen3", 4096)
+  const half = file.length / 2
+  return serve((request) => {
+    const headers = { "Content-Length": `${file.length}` }
+    if (request.method === "HEAD") return new Response(null, { headers })
+    if (request.headers.get("range") === "bytes=0-0") {
+      const range = { "Content-Range": `bytes 0-0/${file.length}` }
+      return new Response(file.slice(0, 1), { status: 206, headers: range })
+    }
+    const start = async (c: ReadableStreamDefaultController<Uint8Array>) => {
+      c.enqueue(file.slice(0, half))
+      await rest
+      c.enqueue(file.slice(half))
+      c.close()
+    }
+    return new Response(new ReadableStream({ start }), { headers })
   })
 }
 
-/** An import plan for source/<id>.gguf. */
-export const planFor = (l: Library, source: string, id: string): Promise<Plan> =>
-  run(
-    resolve(l.root.dir, {
-      source: `${source}/${id}.gguf`,
-      allowHttp: true,
-      allowPrivate: true,
-      confirmed: true,
-      id,
-      task: "chat"
-    })
-  )
+export const planFor = (rootDir: string, source: string, id: string) => resolve(rootDir, planOptions(source, id))
 
-/** Waits up to 10 s for a job to meet cond. */
-export const waitJob = async (l: Library, id: string, cond: (j: Job) => boolean): Promise<Job> => {
-  const deadline = Date.now() + 10_000
-  for (;;) {
-    const j = l.job(id)
-    if (j !== undefined && cond(j)) return j
-    if (Date.now() > deadline) throw new Error(`job ${JSON.stringify(j)}`)
-    await sleep(10)
+/** Starts importing `id` from source. */
+export const startImport = async (l: Library, source: string, id: string) => {
+  const job = await run(l.startImport(await run(planFor(l.root.dir, source, id)), ""))
+  const until = async (what: string, met: (job: Job) => boolean): Promise<Job> => {
+    await waitFor(`${id} to be ${what}`, () => met(l.job(job)!))
+    return l.job(job)!
+  }
+  return {
+    ...{ id, job },
+    now: () => l.job(job)!,
+    cancel: () => l.cancelImport(job),
+    downloading: () => until("downloading", (j) => j.state === "running" && j.progress.done > 0),
+    ended: () => until("over", (j) => j.state !== "running")
   }
 }
 
-export const downloading = (j: Job): boolean => j.state === "running" && j.progress.done > 0
-export const ended = (j: Job): boolean => j.state !== "running"
-
-/** Files in staging; a partial's validator goes with it, and isn't a file of the model. */
-export const stagedFiles = (l: Library): number => {
-  let n = 0
-  const walk = (d: string) => {
-    let entries: Array<fs.Dirent>
-    try {
-      entries = fs.readdirSync(d, { withFileTypes: true })
-    } catch {
-      return
-    }
-    for (const e of entries) {
-      if (e.isDirectory()) walk(join(d, e.name))
-      else if (!e.name.endsWith(".validator")) n++
-    }
-  }
-  walk(join(l.root.dir, "models", ".staging"))
-  return n
+/** A new library importing `id` from source. */
+export const importing = async (source: string, id: string, hooks: Hooks = {}) => {
+  const l = await newTestLibrary()
+  l.jobs.hooks = hooks
+  return { l, ...(await startImport(l, source, id)) }
 }
 
-export { sleep }
+/** Whether the library lists the import, and how many files it has in place. */
+export const published = async (l: Library, id: string) => {
+  const dir = importedDir(l.root.dir, id)
+  return {
+    listed: (await run(l.store.importedModelById(id))) !== undefined,
+    files: fs.existsSync(dir) ? fs.readdirSync(dir).length : 0
+  }
+}
+
+export const stagingDir = (l: Library) => join(l.root.dir, "models", ".staging")
+
+/** How many downloads are staged; the validator beside a partial one is not counted. */
+export const stagedFiles = (l: Library): number =>
+  fs.existsSync(stagingDir(l))
+    ? fs
+        .readdirSync(stagingDir(l), { recursive: true, withFileTypes: true })
+        .filter((entry) => entry.isFile() && !entry.name.endsWith(".validator")).length
+    : 0

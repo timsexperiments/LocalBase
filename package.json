@@ -24,7 +24,7 @@
     "check": "prettier --check src test bench scripts 'runtimes/**/*.ts' && tsgo --noEmit",
     "format": "prettier --write src test bench scripts 'runtimes/**/*.ts'",
     "test": "bun test",
-    "test:sdk": "bun test --timeout 60000 test/cmd/sdk.test.ts test/gateway/infer/{routes,responses,decisions}.test.ts test/gateway/server/{video_e2e,method_matrix}.test.ts",
+    "test:sdk": "bun test --timeout 60000 test/cmd/sdk.test.ts test/gateway/infer/{responses,decisions}.test.ts test/gateway/server/{video_e2e,method_matrix}.test.ts",
     "bench:agents": "bun bench/agents.ts"
   },
   "dependencies": {

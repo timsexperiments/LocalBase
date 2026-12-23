@@ -32,6 +32,7 @@ See the [versioning policy](docs/versioning.md) for what is stable before 1.0.
 - **Host and admission API:** `GET /_localbase/host` and `GET /_localbase/models/{id}/admission`. See [host and admission API](docs/host-api.md).
 - **CrispASR speech** on macOS and Windows, with `local-base speech marking on|off`. See [speech marking](docs/speech-marking.md).
 - **Failed installs say why.** See [install failures](docs/install-failures.md).
+- **Linux says what it needs:** a missing library or a system too old for a runtime is named with what to install, `doctor` checks for it, and `start` says when the service would stop at sign-out. See [what Linux needs](docs/install.md#what-linux-needs).
 - **`--dry-run`** for `reset` and `uninstall`, and `models remove-weights` to free disk space.
 - **Protection from locking yourself out:** an access change that would leave no administrator answers `409 would_lock_out_admins`.
 - **Each image's seed** in `data[i].seed`, and `X-Localbase-Audio-Truncated` on speech that was cut.
@@ -58,6 +59,8 @@ For everyone:
 - An environment variable that isn't valid stops the command with an error that names it. Some were ignored before. See [environment variables](docs/configuration.md#environment-variables).
 - The database and the data directory are private to your account.
 - The smallest context size is 2,048 tokens.
+- `start` and `restart` wait up to 10 seconds for the gateway to answer, and say where to look when it doesn't.
+- Without a service manager, `config apply` saves a change that needs a restart instead of refusing it.
 - Only a chat model can become the default chat model.
 - The command line and the admin API make the same checks and changes, and neither can undo a setting the other is saving.
 
@@ -71,11 +74,11 @@ For everyone:
 
 ### Known limits
 
-- Real NVIDIA hardware is untested, and Linux isn't qualified for everyday use.
+- Real NVIDIA hardware is untested, and Linux isn't qualified for everyday use. Its transcription, image and Qwen3 speech runtimes need glibc 2.38, so they don't run on Debian 12 or Ubuntu 22.04.
 - Memory defaults haven't been checked on a Mac with 8 or 16 GB. The smallest chat model may be refused on 16 GB.
 - Real phones and microphones are untested, and video hasn't had a real run through the web page.
 - The Windows executable has no publisher signature, so Windows may warn or block it.
-- Upgrades have been rehearsed only with test keys. An upgrade between two signed public releases needs a second release.
+- Upgrades have been rehearsed only with test keys, and not with a real Linux or Windows service. An upgrade between two signed public releases needs a second release.
 
 ## [0.1.0] - 2026-10-12
 

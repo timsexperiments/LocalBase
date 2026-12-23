@@ -27,6 +27,8 @@ import { type Cmd, shownPath } from "./common.ts"
 import type { Env } from "./env.ts"
 import { readEnvKeepingProblems } from "./readenv.ts"
 import { reportLogOutages } from "./service.ts"
+import { hasPinnedRuntime } from "../runtime/binaries.ts"
+import { missingLibraryLines } from "../runtime/linuxLibraries.ts"
 import { errorText } from "../shared/errors.ts"
 
 /**
@@ -128,6 +130,11 @@ export const doctorCommand = (): Cmd => ({
         }
         c.info`Status: ${hardwareStatus(s)}`
         const data: Record<string, unknown> = { hardware: specsJson(s) }
+        if (process.platform === "linux" && hasPinnedRuntime("llama-server")) {
+          const missing = missingLibraryLines()
+          for (const line of missing) c.info`Runtimes: ${line}`
+          if (missing.length > 0) data["missingLibraries"] = missing
+        }
         if (problem === "") {
           data["configuration"] = publicConfig(e.config, telemetry)
         } else {

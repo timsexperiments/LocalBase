@@ -8,7 +8,7 @@ import { utf8Text } from "./encode.ts"
 import { decodeBody, readBounded } from "./json.ts"
 import { isObject } from "../../shared/guards.ts"
 
-export const MANAGEMENT_MESSAGES: Readonly<Record<string, string>> = {
+const MANAGEMENT_MESSAGES: Readonly<Record<string, string>> = {
   invalid_api_key: "Authentication is required.",
   insufficient_permissions: "This identity cannot perform that action.",
   validation_failed: "The management request is invalid.",

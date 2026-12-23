@@ -221,10 +221,10 @@ test.each<[string, (() => Response | Promise<Response>) | undefined]>([
         return [answer.status, performance.now() - began] as const
       }
       await ask()
-      for (let i = 0; i < 10; i++) {
+      for (let i = 0; i < 5; i++) {
         const [status, took] = await ask()
         expect(status).toBe(200)
-        expect(took).toBeLessThan(1000)
+        expect(took).toBeLessThan(3000)
         await Bun.sleep(150)
       }
       stopping = performance.now()

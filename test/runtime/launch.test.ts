@@ -21,7 +21,7 @@ test.each([0, 2, 10, 50, 300])(
         bin: "/bin/sleep",
         args: ["60"],
         host: "127.0.0.1",
-        port: await freePort(),
+        port: freePort(),
         health: "/health",
         budgetMs: 30_000,
         demand: { unifiedBytes: 1, hostBytes: 1, acceleratorBytes: 1, confidence: "measured" },
