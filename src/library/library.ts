@@ -15,6 +15,7 @@ import {
   dir as backendsDir,
   type Registry
 } from "../backends/definition.ts"
+import { compareVersions } from "../backends/detect.ts"
 import {
   deviceId as probeDeviceId,
   goArch,
@@ -42,7 +43,7 @@ import {
 } from "../models/model.ts"
 import type { Root } from "../root/root.ts"
 import { FileSystemError } from "../safefile/safefile.ts"
-import { executable, hasPinnedRuntime, ownPrograms, resolveBinary } from "../runtime/binaries.ts"
+import { executable, hasPinnedRuntime, ownPrograms, pinnedTag, resolveBinary } from "../runtime/binaries.ts"
 import { failure, LaunchError, ModelNotFoundError, RuntimeError, type RuntimeFailure } from "../runtime/errors.ts"
 import type { Gate, GateAnswer, Target } from "../runtime/target.ts"
 import type { Store } from "../store/handle.ts"
@@ -92,6 +93,10 @@ const runsOnThisPlatform = (d: Definition): boolean =>
 
 const cpuOnly = (d: Definition): boolean => d.platforms.every((p) => p.accelerator === "cpu")
 
+/** Whether the pinned package is from before it could run this backend. */
+export const predates = (d: Definition, tag = pinnedTag(d.runtime?.executable ?? "")): boolean =>
+  tag !== undefined && compareVersions(tag, d.runtime?.since ?? "") < 0
+
 /** Reports a backend's install state from the managed runtime layout and the person's own programs. */
 export const installState =
   (runtimesDir: string, programs: Readonly<Record<string, string>>) =>
@@ -102,6 +107,7 @@ export const installState =
     if (d.runtime === undefined || !(d.runtime.managed || cpuOnly(d))) return MISSING
     const own = programs[d.runtime.executable]
     if (own) return executable(own) ? INSTALLED : MISSING
+    if (predates(d)) return MISSING
     if (typeof resolveBinary(runtimesDir, d.runtime.executable) === "string") return INSTALLED
     return hasPinnedRuntime(d.runtime.executable) ? INSTALLABLE : MISSING
   }
@@ -111,6 +117,7 @@ export const packaged = (d: Definition): boolean =>
   d.runtime !== undefined &&
   runsOnThisPlatform(d) &&
   hasPinnedRuntime(d.runtime.executable) &&
+  !predates(d) &&
   (d.runtime.managed || cpuOnly(d))
 
 export const catalogEntry = (root: Root, s: Spec): Entry => ({

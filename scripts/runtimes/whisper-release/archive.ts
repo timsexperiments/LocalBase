@@ -45,27 +45,22 @@ function readUInt32LE(bytes: Uint8Array, offset: number): number {
   return (bytes[offset]! | (bytes[offset + 1]! << 8) | (bytes[offset + 2]! << 16) | (bytes[offset + 3]! << 24)) >>> 0
 }
 
+const elfMachine = { "linux-x64": 0x3e, "linux-arm64": 0xb7 }
+
 function validateBinaryArchitecture(target: WhisperTarget, bytes: Uint8Array): void {
-  if (target === "linux-x64") {
-    const valid =
-      bytes.length >= 20 &&
-      bytes[0] === 0x7f &&
-      bytes[1] === 0x45 &&
-      bytes[2] === 0x4c &&
-      bytes[3] === 0x46 &&
-      bytes[4] === 2 &&
-      bytes[5] === 1 &&
-      bytes[18] === 0x3e &&
-      bytes[19] === 0
-    if (valid) return
-  } else {
-    const valid = bytes.length >= 8 && readUInt32LE(bytes, 0) === 0xfeedfacf && readUInt32LE(bytes, 4) === 0x0100000c
-    if (valid) return
-  }
-  throw new Error(`whisper-server does not match ${target} architecture.`)
+  const valid =
+    target === "macos-arm64"
+      ? bytes.length >= 8 && readUInt32LE(bytes, 0) === 0xfeedfacf && readUInt32LE(bytes, 4) === 0x0100000c
+      : bytes.length >= 20 &&
+        readUInt32LE(bytes, 0) === 0x464c457f &&
+        bytes[4] === 2 &&
+        bytes[5] === 1 &&
+        bytes[18] === elfMachine[target] &&
+        bytes[19] === 0
+  if (!valid) throw new Error(`whisper-server does not match ${target} architecture.`)
 }
 
-async function readTarGzRuntime(archivePath: string): Promise<Uint8Array> {
+async function readTarGzRuntime(target: WhisperTarget, archivePath: string): Promise<Uint8Array> {
   const extractor = createTarExtractor()
   const entries: RuntimeArchiveEntry[] = []
   let entryError: unknown
@@ -107,7 +102,7 @@ async function readTarGzRuntime(archivePath: string): Promise<Uint8Array> {
   ).pipe(extractor)
   await completed
 
-  return runtimeBinary("linux-x64", entries)
+  return runtimeBinary(target, entries)
 }
 
 async function readZipRuntime(archivePath: string): Promise<Uint8Array> {
@@ -194,7 +189,8 @@ export async function qualifyWhisperArchive(
   if (!(await archive.exists())) {
     throw new Error(`Archive does not exist: ${archivePath}.`)
   }
-  const binary = target === "linux-x64" ? await readTarGzRuntime(archivePath) : await readZipRuntime(archivePath)
+  const binary =
+    target === "macos-arm64" ? await readZipRuntime(archivePath) : await readTarGzRuntime(target, archivePath)
   validateBinaryArchitecture(target, binary)
   await mkdir(workDirectory, { recursive: true })
   const runtimePath = join(resolve(workDirectory), "whisper-server")

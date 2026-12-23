@@ -19,11 +19,11 @@ test("a valid tag names the branch that will pin it", async () => {
   expect(await Bun.file(output).text()).toBe("tag=whisper-v0.0.1\nbranch=tim/whisper-v0.0.1-manifest\n")
 })
 
-const qualifyLinux = async (files: Record<string, Uint8Array | string>) => {
+const qualifyLinux = async (files: Record<string, Uint8Array | string>, target = "linux-x64") => {
   const directory = tempDir()
-  const archive = join(directory, "whisper-server-linux-x64.tar.gz")
+  const archive = join(directory, `whisper-server-${target}.tar.gz`)
   await Bun.write(archive, await tarGz(files))
-  await qualifyWhisperArchive("linux-x64", archive, join(directory, "work"), undefined)
+  await qualifyWhisperArchive(target, archive, join(directory, "work"), undefined)
 }
 
 const linuxFiles = { "whisper-server": runtimeBinary("linux-x64"), [whisperLicenseFilename]: "MIT License\n" }
@@ -39,6 +39,11 @@ test.each<[string, Record<string, Uint8Array | string>, string]>([
 ])("a Linux archive with %s", async (_, files, refusal) => {
   if (refusal) await expect(qualifyLinux(files)).rejects.toThrow(refusal)
   else await qualifyLinux(files)
+})
+
+test("each Linux archive holds a binary for its own architecture", async () => {
+  await qualifyLinux({ ...linuxFiles, "whisper-server": runtimeBinary("linux-arm64") }, "linux-arm64")
+  await expect(qualifyLinux(linuxFiles, "linux-arm64")).rejects.toThrow("architecture")
 })
 
 // Captured from /usr/bin/codesign --display --verbose=4 /Applications/ChatGPT.app.
@@ -84,6 +89,7 @@ describePublishedRelease({
   invalidTags: ["whisper-v01.0.1", "v0.0.1"],
   archives: {
     "linux-x64": { name: "whisper-server-linux-x64.tar.gz", contents: Buffer.from("linux archive") },
+    "linux-arm64": { name: "whisper-server-linux-arm64.tar.gz", contents: Buffer.from("linux arm64 archive") },
     "macos-arm64": { name: "whisper-server-macos-arm64.zip", contents: Buffer.from("macos archive") }
   },
   assertAvailable: assertWhisperReleaseAvailable,

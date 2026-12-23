@@ -59,7 +59,7 @@ export const serviceDemand = Effect.fnUntraced(function* (
 ): Effect.fn.Return<Demand> {
   const estimate = estimatedDemand(catalog, t)
   const d =
-    process.platform === "win32" && cpuOnlyBackend(t.backend)
+    process.platform !== "darwin" && cpuOnlyBackend(t.backend)
       ? { ...estimate, hostBytes: Math.max(estimate.hostBytes, estimate.unifiedBytes), acceleratorBytes: 0 }
       : estimate
   const spec = catalog.byId(t.modelId)

@@ -116,7 +116,7 @@
     {
       "platform": "linux",
       "architecture": "arm64",
-      "tier": "cli-only",
+      "tier": "partial",
       "runtimes": {}
     }
   ]

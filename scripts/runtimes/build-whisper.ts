@@ -1,5 +1,7 @@
 import { $ } from "bun"
+import { availableParallelism } from "node:os"
 import { join } from "node:path"
+import { assertLinuxFloor } from "./lib/linux-floor"
 import { whisperLicenseFilename } from "./whisper-release/contracts"
 
 const WHISPER_SOURCE = {
@@ -51,9 +53,9 @@ async function main() {
   // build-time metallib so macOS cold starts skip the runtime shader compile.
   const patchNames =
     process.platform === "linux"
-      ? ["require-gpu-pci.patch"]
+      ? ["require-gpu-pci.patch", "require-key.patch"]
       : process.platform === "darwin"
-        ? ["precompiled-metal-library.patch"]
+        ? ["precompiled-metal-library.patch", "require-key.patch"]
         : []
   // The source lives inside the checkout, so without its own repository
   // `git apply` resolves paths against the outer worktree and silently skips
@@ -65,17 +67,24 @@ async function main() {
     await $`git -C ${sourcePath} apply ${patch}`
   }
 
+  const optionalVulkan = join(root, "liboptional-vulkan.a")
+  if (process.platform === "linux") {
+    const object = join(root, "optional-vulkan.o")
+    await $`cc -O2 -Wall -Wextra -Werror -c ${join(workspace, "scripts/runtimes/linux/optional-vulkan.c")} -o ${object}`
+    await $`ar rcs ${optionalVulkan} ${object}`
+  }
+
   console.log("Configuring whisper-server...")
   const platformFlags =
     process.platform === "linux"
-      ? ["-DGGML_NATIVE=OFF", "-DGGML_VULKAN=ON"]
+      ? ["-DGGML_NATIVE=OFF", "-DGGML_VULKAN=ON", `-DVulkan_LIBRARY=${optionalVulkan}`]
       : process.platform === "darwin"
         ? ["-DGGML_METAL_EMBED_PRECOMPILED=ON", "-DGGML_METAL_MACOSX_VERSION_MIN=14.0"]
         : []
   await $`cmake -S ${sourcePath} -B ${buildPath} -DCMAKE_BUILD_TYPE=Release -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_EXAMPLES=ON -DBUILD_SHARED_LIBS=OFF ${platformFlags}`
 
   console.log("Building whisper-server...")
-  await $`cmake --build ${buildPath} --config Release --target whisper-server --parallel`
+  await $`cmake --build ${buildPath} --config Release --target whisper-server --parallel ${availableParallelism()}`
 
   const binaryPath = join(buildPath, "bin", "whisper-server")
   if (!(await Bun.file(binaryPath).exists())) {
@@ -86,6 +95,7 @@ async function main() {
   await Bun.write(licenseOutputPath, Bun.file(join(sourcePath, "LICENSE")))
   await $`chmod +x ${outputPath}`
   if (process.platform === "linux") {
+    await assertLinuxFloor(outputPath, ["libgomp.so.1"])
     await $`bun run ${join(workspace, "scripts/runtimes/test-whisper-gpu.ts")} ${sourcePath} ${outputPath}`
   }
   console.log(`Built verified whisper-server: ${outputPath}`)

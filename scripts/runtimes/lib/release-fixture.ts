@@ -6,6 +6,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { gzipSync } from "fflate"
 import { pack } from "tar-stream"
+import { linuxRequirements } from "./linux-floor"
 import { parseManagedRuntimeManifest, type RuntimeName } from "./manifest"
 import { repositoryManifestPath } from "./paths"
 
@@ -28,12 +29,12 @@ export const tempDir = (): string => {
 const toBytes = (contents: Contents) => new Uint8Array(Buffer.from(contents as Uint8Array))
 const sha256 = (contents: Contents) => new Bun.CryptoHasher("sha256").update(contents).digest("hex")
 
-export const runtimeBinary = (target: Target): Uint8Array => {
+export const runtimeBinary = (target: Target | "linux-arm64"): Uint8Array => {
   const bytes = new Uint8Array(32)
   if (target === "macos-arm64") bytes.set([0xcf, 0xfa, 0xed, 0xfe, 0x0c, 0, 0, 1])
   else {
     bytes.set([0x7f, 0x45, 0x4c, 0x46, 2, 1])
-    bytes[18] = 0x3e
+    bytes[18] = target === "linux-x64" ? 0x3e : 0xb7
   }
   return bytes
 }
@@ -46,11 +47,7 @@ export const tarGz = async (entries: Record<string, Contents>): Promise<Uint8Arr
 }
 
 export const runtimeRequirements = {
-  "linux-x64": {
-    buildBaseline: "Ubuntu 24.04 x86_64",
-    gpu: "Vulkan loader and a compatible Vulkan GPU driver",
-    systemLibraries: "glibc and libstdc++ compatible with the Ubuntu 24.04 build baseline"
-  },
+  "linux-x64": linuxRequirements,
   "macos-arm64": {
     buildBaseline: "macOS 14 arm64",
     gpu: "Apple Metal",
@@ -82,11 +79,16 @@ interface Receipt {
   releaseId: number
 }
 
+interface Archive {
+  name: string
+  contents: Uint8Array
+}
+
 export interface PublishedRuntime<R extends Receipt> {
   runtime: RuntimeName
   tag: string
   invalidTags: ReadonlyArray<string>
-  archives: Record<Target, { name: string; contents: Uint8Array }>
+  archives: Record<Target, Archive> & { "linux-arm64"?: Archive }
   otherFiles?: Record<string, Contents>
   /** Changes to the published files that this runtime's own checks must refuse, with the reason. */
   refusals?: ReadonlyArray<[string, Record<string, Contents>, string]>
@@ -99,10 +101,14 @@ export interface PublishedRuntime<R extends Receipt> {
 export const describePublishedRelease = <R extends Receipt>(published: PublishedRuntime<R>) => {
   const { tag, archives, runtime } = published
   const linux = archives["linux-x64"]
-  const macos = archives["macos-arm64"]
+  const everyArchive = Object.values(archives)
   const publishedFiles = (changes: Record<string, Contents> = {}): Record<string, Contents> => {
-    const files = { [linux.name]: linux.contents, [macos.name]: macos.contents, ...published.otherFiles, ...changes }
-    const checksums = checksumFile({ [linux.name]: files[linux.name]!, [macos.name]: files[macos.name]! })
+    const files: Record<string, Contents> = {
+      ...Object.fromEntries(everyArchive.map(({ name, contents }) => [name, contents])),
+      ...published.otherFiles,
+      ...changes
+    }
+    const checksums = checksumFile(Object.fromEntries(everyArchive.map(({ name }) => [name, files[name]!])))
     return { "checksums.txt": checksums, ...files }
   }
   const verify = (
@@ -135,11 +141,12 @@ export const describePublishedRelease = <R extends Receipt>(published: Published
         const { [runtime]: replaced, ...originals } = before.targets[index]!.runtimes as Record<string, unknown>
         expect(others).toEqual(originals)
         const key = `${target.platform === "darwin" ? "macos" : target.platform}-${target.architecture}`
-        if (key !== "linux-x64" && key !== "macos-arm64") {
+        const archive = (archives as Record<string, Archive | undefined>)[key]
+        if (archive === undefined) {
           expect(pin).toEqual(replaced)
           continue
         }
-        const { name, contents } = archives[key]
+        const { name, contents } = archive
         pins.push(pin)
         expect(pin).toMatchObject({
           tag,
@@ -151,11 +158,16 @@ export const describePublishedRelease = <R extends Receipt>(published: Published
         })
         expect(pin).not.toHaveProperty("pendingPublication")
       }
-      expect(pins).toHaveLength(2)
+      expect(pins).toHaveLength(everyArchive.length)
     })
 
     const tampered = new Uint8Array(linux.contents.length)
-    const wrongChecksums = checksumFile({ [linux.name]: tampered, [macos.name]: macos.contents })
+    const checksumsWith = (linuxArchive: Record<string, Contents>) =>
+      checksumFile({
+        ...linuxArchive,
+        ...Object.fromEntries(everyArchive.filter((a) => a !== linux).map(({ name, contents }) => [name, contents]))
+      })
+    const wrongChecksums = checksumsWith({ [linux.name]: tampered })
     test.each<[string, () => Promise<unknown>]>([
       [
         "an archive whose bytes changed",
@@ -169,10 +181,7 @@ export const describePublishedRelease = <R extends Receipt>(published: Published
         }
       ],
       ["an archive checksums.txt disagrees with", () => verify(publishedFiles({ "checksums.txt": wrongChecksums }))],
-      [
-        "an archive missing from checksums.txt",
-        () => verify(publishedFiles({ "checksums.txt": checksumFile({ [macos.name]: macos.contents }) }))
-      ],
+      ["an archive missing from checksums.txt", () => verify(publishedFiles({ "checksums.txt": checksumsWith({}) }))],
       ["an extra asset", () => verify(publishedFiles({ "extra.bin": "x" }))],
       ["a missing asset", () => verify(publishedFiles(), (release) => release.assets.pop())],
       ...["checksums.txt", linux.name].map((name): [string, () => Promise<unknown>] => [

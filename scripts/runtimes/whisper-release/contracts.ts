@@ -4,9 +4,13 @@ import { safeFilenameSchema, sha256Schema } from "../lib/checksum"
 export const whisperTagSchema = z.string().regex(/^whisper-v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/)
 export const repositorySchema = z.string().regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/)
 export const filePathSchema = z.string().min(1)
-export const whisperTargetSchema = z.enum(["linux-x64", "macos-arm64"])
+export const whisperTargetSchema = z.enum(["linux-x64", "linux-arm64", "macos-arm64"])
 export const teamIdSchema = z.string().regex(/^[A-Z0-9]{10}$/)
-export const archiveFilenameSchema = z.enum(["whisper-server-linux-x64.tar.gz", "whisper-server-macos-arm64.zip"])
+export const archiveFilenameSchema = z.enum([
+  "whisper-server-linux-x64.tar.gz",
+  "whisper-server-linux-arm64.tar.gz",
+  "whisper-server-macos-arm64.zip"
+])
 export const whisperLicenseFilename = "LICENSE.whisper.cpp.txt"
 
 export type WhisperTarget = z.infer<typeof whisperTargetSchema>
@@ -27,6 +31,12 @@ export const archiveSpecification: Record<
     format: "tar.gz",
     platform: "linux",
     architecture: "x64"
+  },
+  "linux-arm64": {
+    assetName: "whisper-server-linux-arm64.tar.gz",
+    format: "tar.gz",
+    platform: "linux",
+    architecture: "arm64"
   },
   "macos-arm64": {
     assetName: "whisper-server-macos-arm64.zip",
@@ -59,7 +69,8 @@ export const whisperReleaseReceiptSchema = z
     runtimes: z
       .object({
         "macos-arm64": releaseReceiptEntrySchema,
-        "linux-x64": releaseReceiptEntrySchema
+        "linux-x64": releaseReceiptEntrySchema,
+        "linux-arm64": releaseReceiptEntrySchema
       })
       .strict()
   })

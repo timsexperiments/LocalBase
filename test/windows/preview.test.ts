@@ -31,7 +31,7 @@ test("Windows routing defaults to CPU, reserves CUDA for explicit selection and 
   expect(reg.get("crispasr-cpu")?.architectures.supported).toEqual(["kokoro"])
   expect(reg.get("stable-diffusion.cpp-cuda")?.architectures.supported).toEqual([])
   expect(reg.get("stable-diffusion.cpp-cpu")?.tasks).toEqual(["image"])
-  expect(B.builtinsFor("linux").defs.has("whisper.cpp-cpu")).toBe(false)
+  expect(B.builtinsFor("linux").defs.has("stable-diffusion.cpp-cpu")).toBe(false)
 })
 
 test("Windows NVIDIA probe keeps CPU available with missing and old drivers", async () => {

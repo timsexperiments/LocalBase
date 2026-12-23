@@ -3,16 +3,16 @@
 /** The command line for a media backend, chosen by its adapter. */
 import { Effect } from "effect"
 import { join } from "node:path"
-import { BACKEND_KEY_VARIABLE, bearerKey, secretPath } from "./access.ts"
+import { BACKEND_KEY_VARIABLE, bearerKey, keyAndSecretPath } from "./access.ts"
 import { type CommandContext, installedBinary, type ServiceCommand } from "./command.ts"
 import { failure, type RuntimeFailure } from "./errors.ts"
 import { sdServerCommand } from "./image.ts"
 import type { Life } from "./life.ts"
 import { crispasrCommand, type SpeechContext, ttsServerCommand } from "./speech.ts"
-import { replaceTemplates, type Target, taskOf, weights } from "./target.ts"
+import { cpuOnlyBackend, replaceTemplates, type Target, taskOf, weights } from "./target.ts"
 import { sdVideoCommand, type VideoContext } from "./video.ts"
 
-const whisperCommand = (
+export const whisperCommand = (
   c: CommandContext,
   life: Life,
   t: Target,
@@ -21,12 +21,13 @@ const whisperCommand = (
   file: string
 ): Effect.Effect<ServiceCommand, RuntimeFailure> =>
   Effect.map(installedBinary(c, life, "whisper-server", t), (bin) => {
-    const access = secretPath()
+    const access = keyAndSecretPath(BACKEND_KEY_VARIABLE)
+    const device = cpuOnlyBackend(t.backend) ? ["--no-gpu"] : []
     return {
       name: "whisper-server",
       bin,
       dir: "",
-      args: ["--model", file, "--host", host, "--port", String(port), "--request-path", access.basePath],
+      args: ["--model", file, "--host", host, "--port", String(port), "--request-path", access.basePath, ...device],
       access,
       health: "/health",
       startupMs: 0

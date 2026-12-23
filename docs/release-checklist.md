@@ -99,7 +99,7 @@ diff -qr "$draft" "$review"
 
 ## Publish
 
-- [ ] Publish the draft as the latest release. `gh api repos/timsexperiments/LocalBase/releases/latest -q .tag_name` must print the tag. Check it again after any runtime release, because the installer uses it.
+- [ ] Publish the draft as the latest release. `gh api repos/timsexperiments/LocalBase/releases/latest -q .tag_name` must print the tag. Check it again after any runtime release, because the installer uses it. Runtimes are [released on their own](internals/native-runtimes.md#release-a-runtime).
 - [ ] Download from the public addresses, verify again, and try the installer and the Windows ZIP on clean accounts.
 - [ ] Update the README's release status and publish any agreed advisory.
 - [ ] Update [the Homebrew tap](#homebrew-tap).

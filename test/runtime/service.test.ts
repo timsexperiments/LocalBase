@@ -3,12 +3,15 @@
 // What only a media runtime does; the lifecycle it shares with chat is in lifecycle.test.ts.
 import { expect, test } from "bun:test"
 import { Effect } from "effect"
+import { loadSync } from "../../src/backends/definition.ts"
 import { primary } from "../../src/catalog/spec.ts"
 import { GIB, observedMargin } from "../../src/memory/estimate.ts"
+import { BACKEND_KEY_VARIABLE } from "../../src/runtime/access.ts"
 import { failure, isStartupFailed, ModelNotFoundError } from "../../src/runtime/errors.ts"
 import { Life } from "../../src/runtime/life.ts"
 import { mediaShape } from "../../src/runtime/plan.ts"
 import { mediaBinary } from "../../src/runtime/service.ts"
+import { whisperCommand } from "../../src/runtime/serviceCommand.ts"
 import { setEnv } from "../effects.ts"
 import { startSampledService } from "./lifecycletest.ts"
 import { failureOf, run, tempDir, use, waitFor } from "./llmtest.ts"
@@ -65,3 +68,17 @@ test.skipIf(process.platform !== "darwin")(
   },
   30_000
 )
+
+test.each([
+  ["whisper.cpp-cpu", true],
+  ["whisper.cpp-vulkan", false]
+])("%s keeps whisper-server off the GPU: %p", async (id, off) => {
+  const { s } = await newTestService()
+  const { target } = await run(s.d.gate!("a"))
+  const t = { ...target!, backend: loadSync("").get(id)! }
+  const context = { modality: "stt", spec: () => undefined, binary: () => Effect.succeed("whisper-server") }
+  const { args, access } = await run(whisperCommand(context, new Life(), t, "127.0.0.1", 1, "m.bin"))
+  expect(args.includes("--no-gpu")).toBe(off)
+  expect(args).toContain(access.basePath)
+  expect(access.headers).toEqual({ authorization: `Bearer ${access.env[BACKEND_KEY_VARIABLE]}` })
+})
