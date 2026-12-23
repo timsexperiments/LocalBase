@@ -32,7 +32,11 @@ export const bearerKey = (variable: string): Access => {
 }
 
 /**
- * A path nobody can guess, for a server with no key. It goes on the command line, so it stops web
- * pages but not other accounts on this computer, which can list processes.
+ * A bearer key, and a path nobody can guess for a build that doesn't check the key. The path goes on
+ * the command line, so it stops web pages but not other accounts on this computer, which can list
+ * processes.
  */
-export const secretPath = (): Access => ({ env: {}, headers: {}, basePath: `/${newSecret()}` })
+export const keyAndSecretPath = (variable: string): Access => ({
+  ...bearerKey(variable),
+  basePath: `/${newSecret()}`
+})

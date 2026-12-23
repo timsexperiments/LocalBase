@@ -1,0 +1,14 @@
+{
+  "schema": "localbase.backend/v1",
+  "id": "whisper.cpp-cpu",
+  "name": "whisper.cpp (CPU)",
+  "engine": "whisper.cpp",
+  "adapter": "whisper-server/v1",
+  "tasks": ["transcription"],
+  "capabilities": [],
+  "formats": ["ggml"],
+  "architectures": {"supported": ["whisper"], "unsupported": ["parakeet", "qwen3-asr"]},
+  "platforms": [{"os":"linux","arch":"x64","accelerator":"cpu"},{"os":"linux","arch":"arm64","accelerator":"cpu"}],
+  "runtime": {"family": "whisper-server", "executable": "whisper-server", "managed": true, "since": "whisper-v0.0.3"},
+  "notes": "Turns recordings into text. CrispASR isn’t tested for this yet."
+}

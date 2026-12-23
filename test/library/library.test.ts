@@ -12,7 +12,7 @@ import { INSTALLED, loadSync, MISSING, newHost, recommend } from "../../src/back
 import { chatCandidates, installedBytes } from "../../src/library/chatCandidates.ts"
 import { safeFile } from "../../src/library/files.ts"
 import { installedModels, looseModelFile } from "../../src/library/installed.ts"
-import { installState } from "../../src/library/library.ts"
+import { installState, predates } from "../../src/library/library.ts"
 import { model as install } from "../../src/install/install.ts"
 import { fromSpec } from "../../src/models/fromSpec.ts"
 import { decodeModel, marshalModel, model, variantById } from "../../src/models/model.ts"
@@ -219,4 +219,14 @@ test("a backend is installed when the person has their own program for it, and o
   const here = { ...cpu, platforms: [{ os: "*", arch: "*", accelerator: "cpu" }] }
   const state = (path: string) => installState(tempDir(), { "llama-server": path })(here)
   expect([state(process.execPath), state("/nonexistent")]).toEqual([INSTALLED, MISSING])
+})
+
+test("a backend waits for the first runtime release that can run it", () => {
+  const [cpu, vulkan] = ["whisper.cpp-cpu", "whisper.cpp-vulkan"].map((id) => loadSync("").get(id)!)
+  expect(["whisper-v0.0.2", "whisper-v0.0.3", "whisper-v0.1.0"].map((tag) => predates(cpu!, tag))).toEqual([
+    true,
+    false,
+    false
+  ])
+  expect(predates(vulkan!, "whisper-v0.0.2")).toBe(false)
 })

@@ -25,6 +25,7 @@ import llamaVulkan from "../../assets/backends/builtin/llama.cpp-vulkan.json" wi
 import sdMetal from "../../assets/backends/builtin/stable-diffusion.cpp-metal.json" with { type: "text" }
 import sdVulkan from "../../assets/backends/builtin/stable-diffusion.cpp-vulkan.json" with { type: "text" }
 import ttsServer from "../../assets/backends/builtin/tts-server.json" with { type: "text" }
+import whisperCpu from "../../assets/backends/builtin/whisper.cpp-cpu.json" with { type: "text" }
 import whisperMetal from "../../assets/backends/builtin/whisper.cpp-metal.json" with { type: "text" }
 import whisperVulkan from "../../assets/backends/builtin/whisper.cpp-vulkan.json" with { type: "text" }
 import routingText from "../../assets/backends/routing.json" with { type: "text" }
@@ -73,7 +74,9 @@ const RuntimeSchema = Schema.Struct({
   /** file inside it */
   executable: text,
   /** a pinned package exists for this platform */
-  managed: flag
+  managed: flag,
+  /** the first release of the package that can run this backend; empty for any */
+  since: sparseText
 })
 /** Where a built-in backend's executable comes from. */
 export type Runtime = typeof RuntimeSchema.Type
@@ -232,6 +235,7 @@ const BUILTIN_FILES: ReadonlyArray<readonly [string, unknown]> = [
   ["stable-diffusion.cpp-metal.json", sdMetal],
   ["stable-diffusion.cpp-vulkan.json", sdVulkan],
   ["tts-server.json", ttsServer],
+  ["whisper.cpp-cpu.json", whisperCpu],
   ["whisper.cpp-metal.json", whisperMetal],
   ["whisper.cpp-vulkan.json", whisperVulkan]
 ]

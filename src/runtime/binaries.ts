@@ -140,6 +140,9 @@ export const release = (name: string, o: InstallOptions = {}): Release | undefin
   return undefined
 }
 
+/** The release an executable is pinned to on this platform. */
+export const pinnedTag = (name: string): string | undefined => release(name)?.artifact.tag
+
 /** A managed package for an executable on this platform. */
 export const hasPinnedRuntime = (name: string): boolean => release(name) !== undefined
 
