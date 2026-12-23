@@ -1,5 +1,5 @@
 # Distributions with systemd as PID 1 and an ordinary user, for linux-check.ts.
-FROM ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09 AS ubuntu
+FROM ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd AS ubuntu
 ENV DEBIAN_FRONTEND=noninteractive container=docker
 RUN apt-get update \
  && apt-get install -y --no-install-recommends systemd systemd-sysv dbus dbus-user-session libpam-systemd curl ca-certificates busybox-static \
@@ -18,7 +18,7 @@ RUN apt-get update \
 STOPSIGNAL SIGRTMIN+3
 CMD ["/sbin/init"]
 
-FROM fedora:43@sha256:f01112b9a1f1d0504ad962d9adfa401425033f8ab067e0a821904ebdde5b8ca5 AS fedora
+FROM fedora:45@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c AS fedora
 ENV container=docker
 RUN dnf install -y --setopt=install_weak_deps=False systemd dbus-broker systemd-pam curl ca-certificates busybox \
  && dnf clean all \
