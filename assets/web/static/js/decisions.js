@@ -372,8 +372,8 @@ function renderOne() {
 
 function howToRead() {
   const line = (word, text) => el("li", {}, el("b", {}, word), `: ${text}`);
-  return el("details", { class: "mt-2 text-sm text-muted" },
-    el("summary", { class: "decide-summary" }, "About these odds"),
+  return el("details", { class: "disclosure mt-2 text-sm text-muted" },
+    el("summary", {}, "About these odds"),
     el("ul", { class: "mt-1 grid gap-1 pb-1" },
       line("Strongly favored", "one answer is far ahead of the next."),
       line("Leaning", "one answer is ahead, with real room for another."),
@@ -409,7 +409,7 @@ const excerpt = (text, length = 240) => (text.length > length ? `${text.slice(0,
 
 function rowNode(row) {
   const answer = row.read
-    ? el("details", {}, el("summary", { class: "decide-summary font-semibold" }, `${row.read.verdict} · ${row.read.odds}`), bars(row.read))
+    ? el("details", { class: "disclosure" }, el("summary", {}, `${row.read.verdict} · ${row.read.odds}`), bars(row.read))
     : row.status === "failed"
       ? el("span", { class: "text-danger" }, row.error || STATUS_WORDS.failed)
       : el("span", { class: "text-muted" }, STATUS_WORDS[row.status] ?? "");

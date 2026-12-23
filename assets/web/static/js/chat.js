@@ -240,9 +240,8 @@ function showFailure(e, retry) {
   line.className = "text-sm";
   line.textContent = refusal.line;
   const why = document.createElement("details");
-  why.className = "text-sm text-muted";
+  why.className = "disclosure text-sm text-muted";
   const summary = document.createElement("summary");
-  summary.className = "cursor-pointer py-1";
   summary.textContent = "Why";
   const detail = document.createElement("p");
   detail.textContent = e.message;
@@ -559,7 +558,7 @@ function messageNode(m) {
     if (m.text) actions.append(copyButton(() => m.text, "Copy"));
     // Another answer to the same message, on the newest reply only.
     if (!abort && m === active.messages.at(-1) && (m.text || m.interrupted))
-      actions.append(button("Try again", "md-copy", () => retry(active), { "aria-label": "Try this reply again" }));
+      actions.append(button("Try again", "md-copy", () => retry(active), { "aria-label": "Try again for this reply" }));
     if (!m.text && !m.interrupted && !m.reasoning) {
       const none = document.createElement("span");
       none.className = "text-sm text-muted";
@@ -690,7 +689,7 @@ function renderPicker() {
     radio.type = "radio";
     radio.name = "model";
     radio.value = m.id;
-    radio.className = "mt-1 accent-[var(--lb-accent)]";
+    radio.className = "tick mt-0.5";
     radio.checked = m.id === active.model;
     radio.disabled = !m.ready;
     radio.addEventListener("change", () => {
@@ -1013,7 +1012,7 @@ async function reply(conversation, model) {
   let phase = { name: "waiting", since: Date.now() };
   const paintPhase = () => {
     // Once words are arriving there is nothing to wait for, and saying so would be wrong.
-    answer.pendingText = phase.name === "waiting" && answer.text ? "" : phaseLabel(phase.name, (Date.now() - phase.since) / 1000);
+    answer.pendingText = phase.name !== "compacting" && answer.text ? "" : phaseLabel(phase.name, (Date.now() - phase.since) / 1000);
     const w = list.querySelector(`article[data-id="${CSS.escape(answer.id)}"] [data-working]`);
     if (w) w.textContent = answer.pendingText;
   };
@@ -1081,7 +1080,9 @@ async function reply(conversation, model) {
       ...(detached ? { post: runPost } : {}),
       append: (t) => {
         streamed = true;
+        const isFirst = !answer.text;
         answer.text += t;
+        if (isFirst) paintPhase();
         update();
       },
       reasoning: (t) => {
@@ -1467,6 +1468,9 @@ const generation = $("#generation");
 const toolMode = { generate_image: "image", generate_video: "video", synthesize_speech: "tts" };
 const modeLabel = { image: "Image", video: "Video", tts: "Speech" };
 
+const TOOL_WORDS = { generate_image: "make pictures", synthesize_speech: "speak", generate_video: "make videos" };
+const TOOL_LIST = new Intl.ListFormat("en");
+
 function renderGeneration() {
   const body = $("[data-generation-body]");
   const parts = [];
@@ -1485,9 +1489,9 @@ function renderGeneration() {
   } else {
     const tools = generationTools(catalog, model, permissions);
     parts.push(note(tools.length
-      ? `Chat tools: ${tools.map((t) => t.function.name.replaceAll("_", " ")).join(", ")}.`
-      : "Text chat only. Tools need a tool-calling chat model and installed media models."));
-    parts.push(note("These apply to the model wherever it runs: chat, its tools, Model Lab and the studios. They are not saved and reset when the page reloads. Blank fields use model defaults."));
+      ? `In this chat the model can also ${TOOL_LIST.format(tools.map((t) => TOOL_WORDS[t.function.name] ?? t.function.name.replaceAll("_", " ")))}.`
+      : "Text only. Making pictures or speech in a chat needs a chat model that can use tools, and a model for each."));
+    parts.push(note("These settings last until the page reloads. A blank field uses the model’s own setting."));
     const heading = document.createElement("h3");
     heading.className = "font-bold";
     heading.textContent = modelName(model);

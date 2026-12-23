@@ -6,7 +6,8 @@ import type { Spec } from "../catalog/spec.ts"
 import { specJson, VIDEO_MODEL_REFUSAL, videoRunsAnywhere } from "../catalog/spec.ts"
 import { type Ctx, inputf, type Option } from "../cli/cli.ts"
 import { padLeft, padRight } from "../cli/table.ts"
-import { activateFirstInstall } from "../conf/conf.ts"
+import { enableInstalled } from "../conf/conf.ts"
+import { deviceBackends } from "../library/deviceBackends.ts"
 import { catalogInstalls, type InstalledModel, installedModels } from "../library/installed.ts"
 import { GIB } from "../memory/estimate.ts"
 import { detailLines, PLANNING_MINIMUM_NOTE } from "../meta/labels.ts"
@@ -19,7 +20,7 @@ import type { Voice } from "../store/store.ts"
 import { quoted } from "../termsafe/termsafe.ts"
 import { failedRead } from "./busy.ts"
 import { type Cmd, KINDS, structDeep, withEnv } from "./common.ts"
-import { changeConfig, type Env, memoryGB, storeOf } from "./env.ts"
+import { changeConfig, type Env, machineOf, storeOf } from "./env.ts"
 import { feedCommand } from "./feed.ts"
 import { cancelGatewayInstall, refreshGateway } from "./gateway.ts"
 import { modelsAdd, modelsRemoveEntry, modelsSearch } from "./hubcmd.ts"
@@ -48,6 +49,7 @@ const kindArg = (c: Ctx) => {
 /** The additive memory fields of CLI model listings. */
 const memoryJSON = (f: Fit): Record<string, unknown> => ({
   minVramGb: f.minVramGb,
+  gpuMemoryGb: f.gpuMemoryGb,
   minimumVramEstimateGb: f.minVramGb,
   memorySource: f.source,
   memoryLaunchShape: f.launchShape,
@@ -64,8 +66,8 @@ const specJSON = (s: Spec, extra: Record<string, unknown> = {}): Record<string, 
 })
 
 /** The fit with the peaks this machine has seen; a peak read that fails names its step. */
-export const cliFit = (e: Env, s: Spec, memGB: number): Effect.Effect<Fit, unknown> =>
-  Effect.flatMap(observedFit(e.store, e.catalog, s, memGB), ({ fit, err }) =>
+export const cliFit = (e: Env, s: Spec): Effect.Effect<Fit, unknown> =>
+  Effect.flatMap(observedFit(e.store, e.catalog, s, machineOf(e)), ({ fit, err }) =>
     err !== undefined
       ? Effect.fail(failedRead(`reading the memory peaks seen for ${s.modelId}`, err))
       : Effect.succeed(fit)
@@ -187,7 +189,7 @@ const queryCatalog = (e: Env, q: URLSearchParams) =>
       store: e.store,
       rootDir: e.root.dir,
       config: e.config,
-      memoryGb: memoryGB(e),
+      memory: machineOf(e),
       cli: true,
       catalog: e.catalog
     }
@@ -212,6 +214,8 @@ const queryCatalog = (e: Env, q: URLSearchParams) =>
     return { picked, listed }
   })
 
+const onGpu = (f: Fit): string => (f.gpuMemoryGb > 0 ? `, plus ${f.gpuMemoryGb} GB on the GPU` : "")
+
 const printCatalogModel = (c: Ctx, s: Spec, f: Fit): void => {
   c.info`${padRight(s.kind, 5)} | ${padRight(s.modelId, 38)} | size=${padRight(s.size, 10)} | plan_min=${padLeft(String(f.minVramGb), 3)} GB ${padRight(f.source, 8)} | fit=${padRight(f.fit, 8)} | storage=${fixed2(s.storageGb)} GB | status=${s.commercialStatus}`
   let line = `      in=${s.inputModalities.join(",")} out=${s.outputModalities.join(",")} features=${features(s).join(",")}`
@@ -220,8 +224,9 @@ const printCatalogModel = (c: Ctx, s: Spec, f: Fit): void => {
   c.info`${line}`
   for (const u of s.unsupportedCapabilities) c.info`      unsupported: ${u.id} (verified: ${u.reason})`
   if (f.source === "observed") {
-    c.info`      memory: ${f.minVramGb} GB (observed peak ${fixed1(f.demandBytes / GIB)} GB at ${f.launchShape}; ${f.referenceSource} ${fixed1(f.referenceBytes / GIB)} GB)`
+    c.info`      memory: ${f.minVramGb} GB (observed peak ${fixed1((f.observedPeakBytes ?? 0) / GIB)} GB at ${f.launchShape}; ${f.referenceSource} ${fixed1(f.referenceBytes / GIB)} GB)`
   }
+  if (f.gpuMemoryGb > 0) c.info`      gpu memory: ${f.gpuMemoryGb} GB`
   const video = videoCatalogLine(s)
   if (video !== "") c.info`      ${video}`
   c.info`      catch: ${s.catch}`
@@ -271,13 +276,12 @@ const modelsCatalog = (): Cmd => ({
 const listCatalog = (query: URLSearchParams) =>
   withReadEnv(false, (c, e) =>
     Effect.gen(function* () {
-      const memGB = memoryGB(e)
       const { picked, listed } = yield* queryCatalog(e, query)
       const out: Array<Record<string, unknown>> = []
       for (const m of picked) {
         const s = e.catalog.byId(m.id)
         if (s === undefined) continue
-        const f = yield* cliFit(e, s, memGB)
+        const f = yield* cliFit(e, s)
         printCatalogModel(c, s, f)
         out.push(specJSON(s, { ...memoryJSON(f), trust: s.trust, catalogTier: tier(s) }))
       }
@@ -299,21 +303,23 @@ const modelsRecommend = (): Cmd => ({
         if (taskOptions.some((o) => c.has(o.name))) return yield* taskPlan(c)
         const kind = (yield* kindArg(c)) || "llm"
         const e = yield* readEnv(c.global.root, false)
-        let vram = memoryGB(e)
-        const v = yield* c.int("vram")
-        if (v !== undefined) {
-          if (v <= 0) return yield* inputf("vram: must be a positive integer")
-          vram = v
-        }
-        const picks = recommend(e.catalog, kind, vram)
-        c.info`Recommended ${kind.toUpperCase()} models for <= ${vram}GB VRAM:`
+        const vram = yield* c.int("vram")
+        if (vram !== undefined && vram <= 0) return yield* inputf("vram: must be a positive integer")
+        const memory = machineOf(e)
+        const backendFor = yield* deviceBackends(e.root, e.store)
+        const runnable = yield* Effect.filter(e.catalog.all(), (s) =>
+          Effect.map(backendFor(s), ({ runs }) => runs !== "no")
+        )
+        const picks = recommend(e.catalog, runnable, kind, memory, vram)
+        const limit = vram ?? memory.totalGb
+        c.info`Recommended ${kind.toUpperCase()} models for ${limit} GB of ${vram === undefined ? "memory" : "GPU memory"}:`
         const out: Array<Record<string, unknown>> = []
         for (const s of picks) {
-          const f = yield* cliFit(e, s, vram)
-          c.info`- ${s.modelId} (${fixed2(s.storageGb)} GB, planning min ${f.minVramGb} GB ${f.source}, features=${features(s).join("/")})`
+          const f = yield* cliFit(e, s)
+          c.info`- ${s.modelId} (${fixed2(s.storageGb)} GB, planning min ${f.minVramGb} GB ${f.source}${onGpu(f)}, features=${features(s).join("/")})`
           out.push(specJSON(s, memoryJSON(f)))
         }
-        return { kind, vramGb: vram, models: out }
+        return { kind, vramGb: limit, models: out }
       })
     )
 })
@@ -375,7 +381,7 @@ const modelsInstall = (): Cmd => ({
           c.info`Installed: ${done.success}`
           installed.push({ modelId: id, path: done.success })
         }
-        yield* activateInstalled(c, e, ids)
+        yield* makeUsable(c, e, ids)
         yield* refreshGateway(c, e.root)
         c.info`\nAll selected models installed successfully.`
         return { installed }
@@ -386,33 +392,31 @@ const modelsInstall = (): Cmd => ({
       const path = yield* installModel(c, e, id)
       yield* e.audit.change("models", "install", "model", id)
       c.info`Installed: ${path}`
-      yield* activateInstalled(c, e, [id])
+      yield* makeUsable(c, e, [id])
       yield* refreshGateway(c, e.root)
       return { installed: [{ modelId: id, path }] }
     })
   )
 })
 
-/**
- * Makes the first of these chat models that can run the default when the current default cannot
- * (conf.activateFirstInstall).
- */
-const activateInstalled = (c: Ctx, e: Env, ids: ReadonlyArray<string>) =>
+/** Selects each model just installed, and makes it the default of its kind when the current default cannot run. */
+const makeUsable = (c: Ctx, e: Env, ids: ReadonlyArray<string>) =>
   Effect.gen(function* () {
-    const present = yield* catalogInstalls(e.root, e.catalog, "llm")
-    const isInstalled = (s: Spec) => present.includes(s.modelId)
-    const id = ids.find((id) => {
-      const s = e.catalog.byId(id)
-      return s !== undefined && activateFirstInstall(cloneConfig(e.config), s, e.catalog, isInstalled)
-    })
-    const spec = id === undefined ? undefined : e.catalog.byId(id)
-    if (id === undefined || spec === undefined) return
-    yield* changeConfig(e, (saved) => {
-      activateFirstInstall(saved, spec, e.catalog, isInstalled)
-      return Result.succeed(undefined)
-    })
-    yield* e.audit.change("default-models", "set", "model", id)
-    c.info`${id} is now the default LLM.`
+    for (const spec of ids.flatMap((id) => e.catalog.byId(id) ?? [])) {
+      const { kind, modelId } = spec
+      const present = yield* catalogInstalls(e.root, e.catalog, kind)
+      const isInstalled = (s: Spec) => present.includes(s.modelId)
+      if (!enableInstalled(cloneConfig(e.config), spec, e.catalog, isInstalled)) continue
+      const before = e.config.active[kind]
+      yield* changeConfig(e, (saved) => {
+        enableInstalled(saved, spec, e.catalog, isInstalled)
+        return Result.succeed(undefined)
+      })
+      yield* e.audit.change("models", "enable", "model", modelId)
+      if (e.config.active[kind] === before) continue
+      yield* e.audit.change("default-models", "set", "model", modelId)
+      c.info`${modelId} is now the default ${kind === "llm" ? "chat" : kind} model.`
+    }
   })
 
 const modelsShow = (): Cmd => ({
@@ -434,7 +438,7 @@ const modelsShow = (): Cmd => ({
           rootDir: e.root.dir,
           config: e.config,
           catalog: e.catalog,
-          memoryGb: memoryGB(e),
+          memory: machineOf(e),
           voices,
           cli: true
         },

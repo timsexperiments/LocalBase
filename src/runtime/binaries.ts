@@ -13,6 +13,7 @@ import { cudaComplete, cudaReceipt } from "../windows/cuda.ts"
 import pins from "../windows/runtimes.json" with { type: "json" }
 import buildPins from "../../assets/runtime/bundled-runtime-manifest.json" with { type: "json" }
 import managedPins from "../../assets/runtime/managed-runtime-manifest.json" with { type: "json" }
+import { environment, valueOf } from "../conf/environment.ts"
 import { idleFetch, timeout as idleTimeout } from "../idle/idle.ts"
 import { sha256File } from "../install/install.ts"
 import { parse } from "../shared/json.ts"
@@ -83,6 +84,15 @@ export const EXECUTABLE_FAMILY: Readonly<Record<string, string>> = {
   crispasr: "crispasr",
   ffmpeg: "ffmpeg"
 }
+
+/** The person's own programs, by executable, that replace the managed ones ("" for none). */
+export const ownPrograms: Effect.Effect<Readonly<Record<string, string>>> = Effect.all({
+  "llama-server": valueOf(environment.llamaServer),
+  "whisper-server": valueOf(environment.whisperServer),
+  "tts-server": valueOf(environment.ttsServer),
+  crispasr: valueOf(environment.crispasr),
+  "sd-server": valueOf(environment.sdServer)
+})
 
 const executableName = (name: string) => (process.platform === "win32" ? name.replace(/-cuda$/, "") + ".exe" : name)
 const target = (m: Manifest) => m.targets.find((t) => t.platform === process.platform && t.architecture === ARCH)

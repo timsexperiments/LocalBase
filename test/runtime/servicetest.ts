@@ -112,7 +112,7 @@ export const newMissingImageService = async (availableBytes: number, settle = { 
     ...{ model: model({ id: MISSING_IMAGE, tasks: ["image"], variants: [v] }), manual: false, imported: false }
   })
   const f = await newMediaService("image", targetOf, [MISSING_IMAGE], undefined, mem, { recovery })
-  const target = (await run(f.s.d.gate!(MISSING_IMAGE, false))).target!
+  const target = (await run(f.s.d.gate!(MISSING_IMAGE))).target!
   return { ...f, host, recovery, target, spec: f.s.d.catalog.byId(MISSING_IMAGE)! }
 }
 

@@ -51,6 +51,7 @@ export const STUDIO_JOURNEYS: ReadonlyArray<Journey> = [
       await tab.open("/app/studio/image")
       await pressInNewest(tab, "Stop")
       await tab.until("the stopped picture", newestSays("Stopped."))
+      await tab.until("the announcement", `document.getElementById("lab-said").textContent === "Stopped."`)
       const items = await tab.evaluate(`document.querySelectorAll("#lab-items > li").length`)
       const runs = await tab.evaluate(RUN_COUNT)
       await pressInNewest(tab, "Remove")

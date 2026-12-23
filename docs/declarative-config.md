@@ -6,7 +6,7 @@
 local-base config show > local-base.toml
 local-base config validate --file local-base.toml
 local-base config plan --file local-base.toml
-local-base config apply --file local-base.toml --wait
+local-base config apply --file local-base.toml
 ```
 
 On a new computer, `local-base config show --defaults` prints a starting file for that hardware, without creating anything. `--file -` reads from stdin.
@@ -56,7 +56,7 @@ minimumGb = 2
 | Setting | Meaning |
 | --- | --- |
 | `gateway.host`, `gateway.port` | Where the gateway listens |
-| `runtime.llmHost`, `runtime.llmPort` | Where the chat runtime listens. `sttHost` and `sttPort` do the same for transcription. Runtimes have no authentication, so `0.0.0.0` is treated as `127.0.0.1` |
+| `runtime.llmHost`, `runtime.llmPort` | Where the chat runtime listens. `sttHost` and `sttPort` do the same for transcription. Runtimes listen only on this computer, so `0.0.0.0` is treated as `127.0.0.1` |
 | `runtime.ctxSize` | The most context a chat model may use, 2048 or more |
 | `runtime.ctxMode` | `auto` lowers `ctxSize` to what memory allows. `explicit` uses it as it is, even if memory is tight |
 | `runtime.parallel` | How many chat requests run at once: `"auto"`, or 1 to 4 |
@@ -74,10 +74,10 @@ minimumGb = 2
 
 | `--restart` | What happens |
 | --- | --- |
-| `auto` (default) | Restarts the service if a change needs it. Refuses if the gateway was started with `serve`, because it can't restart that |
-| `always` | Restarts the service even with no changes |
+| `auto` (default) | Restarts the service if a change needs it and it is installed. Never installs one. Refuses if the gateway was started with `serve`, because it can't restart that |
+| `always` | Restarts the service even with no changes, and installs it if there is none |
 | `never` | Saves only, and says when a restart is needed |
 
-`--wait` waits up to 30 seconds for the gateway to accept requests. That doesn't mean a model is loaded.
+`--wait` waits up to 30 seconds for the gateway to accept requests. That doesn't mean a model is loaded. Where no gateway runs yet, use it with `--restart always`.
 
 If a restart fails, the settings stay saved, `apply` exits 1, and running it again tries once more. `show` and `plan` say when saved settings are still waiting for a restart. A flag given to `serve` wins over the file for as long as that gateway runs.

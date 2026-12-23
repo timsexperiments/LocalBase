@@ -2,41 +2,37 @@
 {{define "main"}}
 {{if .Imported}}{{template "imported-details" .}}{{else}}
 <article aria-labelledby="model-title">
-  <a href="/app/models" class="inline-flex min-h-11 items-center text-base font-semibold text-accent">← Library</a>
-  {{with .ReadNotice}}<p class="mt-3 text-sm font-semibold" role="status">{{.}}</p>{{end}}
-  <p class="eyebrow mt-2">{{.Task}} · {{.Spec.Provider}}</p>
-  <h1 id="model-title" class="mt-1 text-3xl font-bold tracking-tight break-words">{{.Spec.Name}}</h1>
-  <p class="mt-1 text-muted break-all">{{.Spec.ModelID}}</p>
+    {{with .ReadNotice}}<p class="mt-3 text-sm font-semibold" role="status">{{.}}</p>{{end}}
+  {{template "page-head" (dict "Href" "/app/models" "Back" "Library" "ID" "model-title" "Title" .Spec.Name)}}
+  <p class="page-lead">{{.Task}} · {{.Spec.Provider}} · <code class="text-sm wrap-anywhere">{{.Spec.ModelID}}</code></p>
+  {{if .Row.Installed}}{{else}}<div class="group-card mt-5 flex flex-wrap items-center gap-3"><p class="min-w-0 flex-1">{{size .Row.DownloadBytes}} to download.{{template "fit-words" .Row}}</p>{{template "catalog-action" .Row}}</div>{{end}}
 
-  <div class="mt-6 grid grid-cols-1 gap-3 min-[700px]:grid-cols-2">
-    <section class="card p-5" aria-labelledby="mem-h">
-      <h2 id="mem-h" class="font-bold">Memory on this machine</h2>
+  <div class="mt-5 grid grid-cols-1 gap-3 min-[700px]:grid-cols-2">
+    <section class="group-card" aria-labelledby="mem-h">
+      <h2 id="mem-h" class="group-title">Memory on this machine</h2>
       {{with .Fit}}
-      <p class="mt-2 text-sm font-semibold text-muted">Planning minimum</p>
-      <p class="text-2xl font-bold">{{.MinVramGB}} GB</p>
-      <p class="text-sm text-muted">{{.Source}} figure at these launch settings ({{.LaunchShape}}), plus a margin of 512 MiB or 10%, whichever is larger. It is not a hardware requirement; other settings or machines need different amounts. This machine has {{.SystemMemoryGB}} GB.</p>
-      <p class="mt-2">{{if eq .Fit "fits"}}<span class="badge badge-ok">Fits</span>{{else if eq .Fit "tight"}}<span class="badge badge-warn">Tight fit</span>{{else}}<span class="badge">May not fit</span>{{end}}</p>
-      {{else}}
-      <p class="mt-2 text-muted">A memory figure for this kind of model arrives in a later milestone.</p>
+      <p class="mt-2 flex flex-wrap items-center gap-2"><span class="text-2xl font-bold">{{.MinVramGB}} GB</span>
+        {{if eq .Fit "fits"}}<span class="badge badge-ok">Fits</span>{{else if eq .Fit "tight"}}<span class="badge badge-warn">Tight fit</span>{{else}}<span class="badge">May not fit</span>{{end}}</p>
+      <p class="mt-1 text-sm text-muted">What LocalBase asks for before it loads this model, out of {{.SystemMemoryGB}} GB here.{{if .GPUMemoryGB}} It also needs {{.GPUMemoryGB}} GB on the GPU.{{end}} {{.Basis}} with {{.LaunchShape}}. Other settings need different amounts.</p>
       {{end}}
     </section>
-    <section class="card p-5" aria-labelledby="files-h">
-      <h2 id="files-h" class="font-bold">Files</h2>
-      <p class="mt-1 text-sm text-muted">{{if .Disk}}{{gb .Disk}} installed{{else}}Not installed{{end}} · pinned revision <span class="break-all">{{.Spec.RepositoryRevision}}</span></p>
+    <section class="group-card" aria-labelledby="files-h">
+      <h2 id="files-h" class="group-title">Files</h2>
+      <p class="mt-1 text-sm text-muted">{{if .Disk}}{{gb .Disk}} installed{{else}}Not installed{{end}} · pinned revision <span class="wrap-anywhere">{{.Spec.RepositoryRevision}}</span></p>
       <ul class="mt-2 space-y-2 text-sm">
         {{range .Spec.Artifacts}}
-        <li class="break-all"><span class="font-semibold">{{.Filename}}</span> · {{gb .ExpectedSizeBytes}}{{if eq .Role "supplementary"}} · supplementary{{end}}</li>
+        <li class="wrap-anywhere"><span class="font-semibold">{{.Filename}}</span> · {{gb .ExpectedSizeBytes}}{{if eq .Role "supplementary"}} · supplementary{{end}}</li>
         {{end}}
       </ul>
     </section>
     {{with .Backend}}<div class="min-[700px]:col-span-2">{{template "backend-panel" .}}</div>{{end}}
     {{with .Placement}}<div class="min-[700px]:col-span-2">{{template "placement-card" .}}</div>{{end}}
-    <section class="card p-5 min-[700px]:col-span-2" aria-labelledby="about-h">
-      <h2 id="about-h" class="font-bold">About</h2>
+    <section class="group-card min-[700px]:col-span-2" aria-labelledby="about-h">
+      <h2 id="about-h" class="group-title">About</h2>
       {{if .Spec.Capabilities}}<ul class="mt-2 flex flex-wrap gap-1.5" aria-label="Capabilities">{{range .Spec.Capabilities}}<li class="badge">{{capability .ID}}</li>{{end}}</ul>{{end}}
       <p class="mt-2">{{.Spec.Notes}}</p>
       {{if .Spec.Catch}}<p class="mt-2 text-sm text-muted">{{.Spec.Catch}}</p>{{end}}
-      <a class="mt-3 inline-flex min-h-11 items-center text-base font-semibold text-accent underline-offset-4 hover:underline" href="{{.Spec.Source}}" rel="noopener noreferrer" hx-boost="false">Source repository</a>
+      <a class="mt-3 text-link inline-flex min-h-11 items-center" href="{{.Spec.Source}}" rel="noopener noreferrer" hx-boost="false">Source repository</a>
     </section>
   </div>
 </article>
@@ -46,30 +42,28 @@
 {{define "imported-details"}}
 {{$m := .Imported.Model}}
 <article aria-labelledby="model-title">
-  <a href="/app/models" class="inline-flex min-h-11 items-center text-base font-semibold text-accent">← Library</a>
-  <p class="eyebrow mt-2">{{range $i, $t := $m.Tasks}}{{if $i}}, {{end}}{{$t}}{{end}} · imported</p>
-  <h1 id="model-title" class="mt-1 text-3xl font-bold tracking-tight break-words">{{$m.Name}}</h1>
-  <p class="mt-1 text-muted break-all">{{$m.ID}}</p>
-  <div class="mt-6 grid grid-cols-1 gap-3 min-[700px]:grid-cols-2">
+    {{template "page-head" (dict "Href" "/app/models" "Back" "Library" "ID" "model-title" "Title" $m.Name)}}
+  <p class="page-lead">{{range $i, $t := $m.Tasks}}{{if $i}}, {{end}}{{$t}}{{end}} · imported · <code class="text-sm wrap-anywhere">{{$m.ID}}</code></p>
+  <div class="mt-5 grid grid-cols-1 gap-3 min-[700px]:grid-cols-2">
     {{with .Backend}}<div class="min-[700px]:col-span-2">{{template "backend-panel" .}}</div>{{end}}
     {{range $m.Variants}}
     {{$in := index $.Inspection .ID}}
-    <section class="card p-5" aria-label="Variant {{.ID}}">
-      <h2 class="font-bold">Variant {{.ID}}</h2>
+    <section class="group-card" aria-label="Variant {{.ID}}">
+      <h2 class="group-title">Variant {{.ID}}</h2>
       <dl class="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
         <dt class="text-muted">Format</dt><dd>{{if $in.Variant.Format.Known}}{{$in.Variant.Format.Value}} <span class="text-muted">({{$in.Variant.Format.Source}})</span>{{else}}unknown{{end}}</dd>
         <dt class="text-muted">Architecture</dt><dd>{{if $in.Variant.Architecture.Known}}{{$in.Variant.Architecture.Value}} <span class="text-muted">({{$in.Variant.Architecture.Source}})</span>{{else}}unknown{{end}}</dd>
         <dt class="text-muted">Precision</dt><dd>{{if $in.Variant.Precision.Known}}{{$in.Variant.Precision.Value}} <span class="text-muted">({{$in.Variant.Precision.Source}})</span>{{else}}unknown{{end}}</dd>
         <dt class="text-muted">Context</dt><dd>{{if $in.Variant.ContextLength.Known}}{{num $in.Variant.ContextLength.Value}} tokens <span class="text-muted">({{$in.Variant.ContextLength.Source}})</span>{{else}}unknown{{end}}</dd>
       </dl>
-      {{if $in.Missing}}<p class="mt-2 text-sm" role="alert">⚠ Missing files: {{range $i, $f := $in.Missing}}{{if $i}}, {{end}}{{$f}}{{end}}</p>{{end}}
+      {{if $in.Missing}}<p class="mt-2 text-sm" role="alert">Missing files: {{range $i, $f := $in.Missing}}{{if $i}}, {{end}}{{$f}}{{end}}</p>{{end}}
     </section>
-    <section class="card p-5" aria-label="Files of {{.ID}}">
-      <h2 class="font-bold">Files</h2>
+    <section class="group-card" aria-label="Files of {{.ID}}">
+      <h2 class="group-title">Files</h2>
       <ul class="mt-2 space-y-2 text-sm">
         {{range .Artifacts}}
-        <li class="break-all"><span class="font-semibold">{{.Filename}}</span> · {{.Role}} · {{size .SizeBytes}}<br>
-          <span class="text-muted">sha256 {{.SHA256}} — {{if eq .HashTrust "authoritative"}}matches the publisher's checksum{{else if eq .HashTrust "user"}}matches the checksum you supplied{{else}}computed after download; this records which file you have, not who published it{{end}}</span><br>
+        <li class="wrap-anywhere"><span class="font-semibold">{{.Filename}}</span> · {{.Role}} · {{size .SizeBytes}}<br>
+          <span class="text-muted">sha256 {{.SHA256}}: {{if eq .HashTrust "authoritative"}}matches the publisher’s checksum{{else if eq .HashTrust "user"}}matches the checksum you supplied{{else}}computed after download; this records which file you have, not who published it{{end}}</span><br>
           <span class="text-muted">{{if eq .Source.Kind "huggingface"}}Hugging Face {{.Source.Repo}} at {{.Source.Revision}}{{else if eq .Source.Kind "url"}}Custom source{{if .Source.AuthProfile}} (auth profile {{.Source.AuthProfile}}){{end}}{{else}}Local file{{end}}</span></li>
         {{end}}
       </ul>
@@ -83,9 +77,9 @@
 {{define "placement-card-frag"}}{{with .Placement}}{{template "placement-card" .}}{{end}}{{end}}
 
 {{define "placement-card"}}
-<section id="placement-card" class="card p-5" aria-labelledby="placement-h">
+<section id="placement-card" class="group-card" aria-labelledby="placement-h">
   <div class="flex flex-wrap items-center justify-between gap-2">
-    <h2 id="placement-h" class="font-bold">Placement</h2>
+    <h2 id="placement-h" class="group-title">Placement</h2>
     {{if .PendingNextLoad}}<span class="badge">Applies on next load</span>{{end}}
   </div>
   <p class="mt-1 text-sm text-muted">Where the model runs: on the GPU, on the CPU, or split between GPU memory and system memory.</p>
@@ -104,8 +98,8 @@
   {{if .CanManage}}
   <form class="mt-4 grid gap-3" hx-post="/app/models/placement/{{.ID}}" hx-target="#placement-card" hx-swap="outerHTML" hx-disabled-elt="find button">
     <div class="grid gap-1">
-      <label for="placement-mode" class="text-base font-semibold">Mode</label>
-      <select id="placement-mode" name="mode" class="input min-h-11">
+      <label for="placement-mode" class="field-label">Mode</label>
+      <select id="placement-mode" name="mode" class="input">
         {{$m := index .Requested "mode"}}
         <option value="auto" {{if eq $m "auto"}}selected{{end}}>Auto: on the GPU when it fits, otherwise the smallest split that fits</option>
         <option value="gpu" {{if eq $m "gpu"}}selected{{end}}>GPU only: never split; refused when it does not fit</option>
@@ -115,17 +109,17 @@
     </div>
     <div class="grid gap-3 min-[600px]:grid-cols-2">
       <div class="grid gap-1">
-        <label for="placement-gpu" class="text-base font-semibold">GPU layers (custom)</label>
-        <input autocomplete="off" id="placement-gpu" name="gpu_layers" type="number" min="0" inputmode="numeric" class="input min-h-11" value="{{.ReqInt "gpuLayers"}}" placeholder="All">
+        <label for="placement-gpu" class="field-label">GPU layers (custom)</label>
+        <input autocomplete="off" id="placement-gpu" name="gpu_layers" type="number" min="0" inputmode="numeric" class="input" value="{{.ReqInt "gpuLayers"}}" placeholder="All">
       </div>
       <div class="grid gap-1">
-        <label for="placement-moe" class="text-base font-semibold">Expert layers in system memory (custom)</label>
-        <input autocomplete="off" id="placement-moe" name="cpu_moe_layers" type="number" min="0" inputmode="numeric" class="input min-h-11" value="{{.ReqInt "cpuMoeLayers"}}" placeholder="None">
+        <label for="placement-moe" class="field-label">Expert layers in system memory (custom)</label>
+        <input autocomplete="off" id="placement-moe" name="cpu_moe_layers" type="number" min="0" inputmode="numeric" class="input" value="{{.ReqInt "cpuMoeLayers"}}" placeholder="None">
       </div>
     </div>
     <div class="grid gap-1">
-      <label for="placement-ctx" class="text-base font-semibold">Context size (tokens, shared by all models)</label>
-      <input autocomplete="off" id="placement-ctx" name="context_size" type="number" min="2048" inputmode="numeric" class="input min-h-11" value="{{.ReqInt "contextSize"}}">
+      <label for="placement-ctx" class="field-label">Context size (tokens, shared by all models)</label>
+      <input autocomplete="off" id="placement-ctx" name="context_size" type="number" min="2048" inputmode="numeric" class="input" value="{{.ReqInt "contextSize"}}">
       <input type="hidden" name="context_size_was" value="{{.ReqInt "contextSize"}}">
     </div>
     <div class="flex flex-wrap gap-2">

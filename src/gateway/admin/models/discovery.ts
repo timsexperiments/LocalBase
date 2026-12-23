@@ -106,7 +106,7 @@ export const modelDiscoveryAPI = (
     const cat = h.opts.catalog
     switch (req.action) {
       case "search": {
-        const found = yield* Effect.result(discover(client, cat, req.kind, req.query, h.opts.memoryGb, 20, 12))
+        const found = yield* Effect.result(discover(client, cat, req.kind, req.query, h.opts.machine, 20, 12))
         if (Result.isFailure(found)) return yield* fail(found.failure)
         return reply.json(200, {
           cached: found.success.cached,
@@ -116,7 +116,7 @@ export const modelDiscoveryAPI = (
         })
       }
       case "preview": {
-        const preview = yield* Effect.result(previewRepository(client, cat, req.repo, h.opts.memoryGb))
+        const preview = yield* Effect.result(previewRepository(client, cat, req.repo, h.opts.machine))
         if (Result.isFailure(preview)) return yield* fail(preview.failure)
         return reply.json(200, { preview: preview.success, repo: req.repo, url: repoUrl(req.repo) })
       }

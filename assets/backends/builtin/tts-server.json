@@ -11,5 +11,5 @@
   "companions": {"speech": ["projector"]},
   "platforms": [{"os":"darwin","arch":"arm64","accelerator":"metal"},{"os":"linux","arch":"x64","accelerator":"vulkan"}],
   "runtime": {"family": "tts-server", "executable": "tts-server", "managed": true},
-  "notes": "Transition backend for Qwen TTS until CrispASR is pinned."
+  "notes": "Speaks with llama.cpp’s own speech models."
 }

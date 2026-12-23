@@ -22,9 +22,9 @@ import {
   llmLaunch,
   llmTerms,
   MIB,
-  minimumMemoryGB,
   observedMargin,
-  resolveShape
+  resolveShape,
+  wholeGb
 } from "../../src/memory/estimate.ts"
 
 const catalog = builtInCatalog()
@@ -38,7 +38,7 @@ test.each<[string, Array<number>, Array<number> | null]>([
   ["clef-flash-q4_k_m", [9965762048, 7666759168, 9946551808], [10527703040, 8551874560, 9256828928]],
   ["whisper-base-q8_0", [767316617, 618639497, 364663433], null],
   ["whisper-large-v3-turbo", [2494821387, 2161426187, 2092168203], [2076017728, 1900625920, 2076017728]],
-  ["kokoro-82m-v1.0-q8", [1166106594, 1166106594, 0], [1027719168, 1027719168, 0]],
+  ["kokoro-82m-v1.0-q8", [1237992704, 1237992704, 0], null],
   ["z-image-turbo-q4_0", [14032149220, 7052827364, 14032149220], [13859679109, 7087439872, 13859679109]],
   ["fastwan2.2-ti2v-5b-q6_k", [16947204016, 10813034416, 6979321856], [17156810998, 13746454528, 6979321856]],
   ["wan2.2-s2v-14b-fp8", [34712345882, 23859584282, 19595788288], null]
@@ -50,7 +50,7 @@ test.each<[string, Array<number>, Array<number> | null]>([
 })
 
 test("margins and contexts", () => {
-  expect([0, 4, 20].map((gib) => minimumMemoryGB(gib * GIB))).toEqual([1, 5, 22])
+  expect([0, 4, 4.01].map((gib) => wholeGb(gib * GIB))).toEqual([1, 4, 5])
   expect([1, 10].map((gib) => observedMargin(gib * GIB))).toEqual([512 * MIB, GIB])
   expect([contextPerSequence(8192, 1), contextPerSequence(8000, 3)]).toEqual([8192, 2816])
 })

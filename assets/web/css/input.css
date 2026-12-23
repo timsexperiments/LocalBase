@@ -86,13 +86,19 @@
   }
   /* Keep 44px touch targets on every interactive control. */
   .btn {
-    @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-4 text-base font-semibold transition-colors;
+    @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-4 text-center text-base font-semibold transition-colors;
   }
   .btn-primary {
     @apply bg-accent text-on-accent hover:bg-accent-hover;
   }
   .btn-quiet {
     @apply border border-[var(--lb-edge)] bg-surface text-ink hover:bg-hover;
+  }
+  .btn-danger {
+    @apply border border-danger-line bg-danger-soft text-danger;
+  }
+  .text-link {
+    @apply font-semibold text-accent underline decoration-1 underline-offset-4 hover:decoration-2;
   }
   .chip {
     @apply inline-flex min-h-11 items-center rounded-full border border-[var(--lb-edge)] bg-surface px-4 text-base font-medium text-ink hover:bg-hover;
@@ -117,6 +123,44 @@
   }
   .input {
     @apply min-h-11 w-full rounded-xl border border-[var(--lb-edge)] bg-surface px-3 py-2 text-base text-ink placeholder:text-muted focus:outline-2 focus:outline-accent;
+  }
+  select.input {
+    padding-right: 2.5rem;
+    appearance: none;
+    background-image:
+      linear-gradient(45deg, transparent 50%, var(--lb-muted) 50%), linear-gradient(135deg, var(--lb-muted) 50%, transparent 50%);
+    background-position: right 1.25rem center, right calc(1.25rem - 5px) center;
+    background-size: 5px 5px;
+    background-repeat: no-repeat;
+  }
+  /* Forced colors drop gradients, and the arrow with them. */
+  @media (forced-colors: active) {
+    select.input {
+      appearance: auto;
+    }
+  }
+  .input::file-selector-button {
+    @apply mr-3 cursor-pointer rounded-lg border-0 bg-surface-muted px-3 py-1 text-base font-semibold text-ink;
+  }
+  .field-label {
+    @apply text-base font-semibold;
+  }
+  .tick {
+    @apply size-5 shrink-0 accent-[var(--lb-accent)];
+  }
+  .progress-bar {
+    @apply mt-3 block h-2 w-full overflow-hidden rounded-full border-0;
+    appearance: none;
+    background: var(--lb-surface-muted);
+  }
+  .progress-bar::-webkit-progress-bar {
+    background: var(--lb-surface-muted);
+  }
+  .progress-bar::-webkit-progress-value {
+    background: var(--lb-lamp);
+  }
+  .progress-bar::-moz-progress-bar {
+    background: var(--lb-lamp);
   }
 }
 
@@ -185,6 +229,7 @@
   }
   .md-copy {
     @apply inline-flex min-h-11 items-center rounded-xl border border-[var(--lb-edge)] bg-surface px-3.5 text-[0.9375rem] font-medium text-ink hover:bg-hover;
+    font-family: var(--lb-font-sans);
   }
   .composer-editing {
     @apply mb-2 flex items-center justify-between gap-3 px-1 text-sm font-medium;
@@ -197,6 +242,7 @@
   }
   .md-table {
     @apply overflow-x-auto;
+    overflow-wrap: break-word;
   }
   .md-table table {
     @apply w-full border-collapse text-sm;
@@ -250,17 +296,20 @@
 
 /* Disclosures whose summary is a flex row lose the native marker; draw one. */
 @layer components {
-  :is(.reasoning, .compaction, .discover-files, .discover-alternatives, .setting-more) > summary {
+  .disclosure > summary {
+    @apply flex min-h-11 cursor-pointer items-center font-semibold;
+  }
+  :is(.disclosure, .reasoning, .compaction, .setting-more) > summary {
     @apply list-none gap-2;
   }
-  :is(.reasoning, .compaction, .discover-files, .discover-alternatives, .setting-more) > summary::-webkit-details-marker {
+  :is(.disclosure, .reasoning, .compaction, .setting-more) > summary::-webkit-details-marker {
     display: none;
   }
-  :is(.reasoning, .compaction, .discover-files, .discover-alternatives, .setting-more) > summary::before {
+  :is(.disclosure, .reasoning, .compaction, .setting-more) > summary::before {
     content: "▸" / "";
     @apply inline-block w-3 text-muted transition-transform motion-reduce:transition-none;
   }
-  :is(.reasoning, .compaction, .discover-files, .discover-alternatives, .setting-more)[open] > summary::before {
+  :is(.disclosure, .reasoning, .compaction, .setting-more)[open] > summary::before {
     @apply rotate-90;
   }
 }
@@ -293,6 +342,18 @@
   }
   .page-lead {
     @apply mt-1 max-w-2xl text-muted;
+  }
+  .page-narrow {
+    @apply mx-auto max-w-2xl;
+  }
+  .page:has(> .page-narrow) > .page-strip {
+    @apply mx-auto max-w-2xl;
+  }
+  .page-head {
+    @apply -ml-2 flex items-start gap-1;
+  }
+  .page-head > .page-title {
+    @apply min-w-0 py-1.5 wrap-anywhere;
   }
 
   .sidebar {
@@ -430,9 +491,15 @@
   .list-group {
     @apply overflow-hidden rounded-2xl border border-bound bg-surface;
   }
+  details[open] > summary.list-row > svg:last-child {
+    transform: rotate(90deg);
+  }
   .list-group > li + li,
   .list-group > * + * {
     @apply border-t border-line;
+  }
+  .list-group > legend + * {
+    @apply border-t-0;
   }
   .list-row {
     @apply flex min-h-12 w-full items-center gap-3 px-4 py-2 text-left text-base font-semibold hover:bg-hover;
@@ -677,6 +744,15 @@
   .chip-row > .chip {
     @apply shrink-0;
   }
+  .catalog-row {
+    @apply flex-wrap;
+  }
+  .catalog-action {
+    @apply shrink-0;
+  }
+  .catalog-action-failed {
+    @apply grid basis-full justify-items-start gap-2;
+  }
   .search-field {
     @apply min-h-12 rounded-xl px-4;
   }
@@ -884,7 +960,7 @@
     background: var(--lb-gauge-models);
   }
   .page-strip {
-    @apply mb-3;
+    @apply mb-5;
   }
   .gauge-legend-part {
     display: contents;
@@ -912,10 +988,6 @@
   /* The whole name, wherever it was cut: the strip leads here. */
   .strip-here .strip-host b {
     @apply whitespace-normal wrap-anywhere;
-  }
-  /* Running is one column, with the strip at its head. */
-  #running-live {
-    @apply max-w-3xl;
   }
   .strip {
     @apply block rounded-xl border bg-surface px-3 pt-2 pb-2.5 text-ink hover:bg-hover;
@@ -1094,21 +1166,6 @@
   .choice-fit-no {
     @apply text-danger;
   }
-  /* Something is happening on this machine: the lamp, on a track that holds its shape. */
-  .welcome-bar {
-    @apply mt-3 block h-2 w-full overflow-hidden rounded-full border-0;
-    appearance: none;
-    background: var(--lb-surface-muted);
-  }
-  .welcome-bar::-webkit-progress-bar {
-    background: var(--lb-surface-muted);
-  }
-  .welcome-bar::-webkit-progress-value {
-    background: var(--lb-lamp);
-  }
-  .welcome-bar::-moz-progress-bar {
-    background: var(--lb-lamp);
-  }
   /* Selects whole on a tap: this page may only run its one script, so there's no Copy. */
   .command {
     @apply mt-3 overflow-x-auto rounded-xl bg-surface-muted px-3.5 py-3 text-sm select-all;
@@ -1118,7 +1175,7 @@
     min-height: auto;
   }
   .error-page {
-    @apply mx-auto mt-8 max-w-md text-left;
+    @apply pt-3;
   }
 }
 
@@ -1200,9 +1257,6 @@
 @layer components {
   .speech-count {
     @apply ml-auto flex shrink-0 items-center px-2 text-sm whitespace-nowrap text-muted;
-  }
-  .speech-progress {
-    @apply h-2 w-full max-w-64 accent-[var(--lb-accent)];
   }
   /* The native player with what it plays drawn above it. Tap to move. */
   .speech-wave {
@@ -1448,9 +1502,6 @@
       animation: decide-bar 240ms ease-out;
     }
   }
-  .decide-summary {
-    @apply cursor-pointer py-2.5;
-  }
   .decide-filter {
     @apply inline-flex min-h-11 cursor-pointer items-center rounded-full border border-bound px-3 text-sm font-semibold text-muted;
   }
@@ -1542,9 +1593,6 @@
 
 /* Studio: the landing and what its tools share. */
 @layer components {
-  .studio-head {
-    @apply -ml-2 flex items-center gap-1;
-  }
   /* Phones: what you made, then the tools. From 1100 px: tools on the left, what you made on
      the right, because there is room to see both at once. */
   .studio-body {

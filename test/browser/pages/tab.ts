@@ -160,6 +160,17 @@ export class Tab {
     }
   }
 
+  /** Saves a picture of the whole page, however far it scrolls. */
+  async captureWhole(name: string) {
+    const { cssContentSize } = await this.send("Page.getLayoutMetrics")
+    const { data } = await this.send("Page.captureScreenshot", {
+      format: "png",
+      captureBeyondViewport: true,
+      clip: { x: 0, y: 0, width: cssContentSize.width, height: cssContentSize.height, scale: 1 }
+    })
+    await Bun.write(join(this.out, `captures/${slug(name)}.png`), Buffer.from(data, "base64"))
+  }
+
   async press(key: Key) {
     const event = { key, code: key, windowsVirtualKeyCode: KEY_CODES[key] }
     // Enter only activates a control as a keyDown that carries text.

@@ -6,6 +6,7 @@
  * unchanged.
  */
 import { Effect } from "effect"
+import { addedText } from "./adminState.ts"
 import { apiErrorMessage } from "./api.ts"
 import type { Data, UI } from "./core.ts"
 import { type Req, type Res, httpError } from "./http.ts"
@@ -20,7 +21,7 @@ export interface VoiceView {
   readonly DurationMs: number
   readonly SizeBytes: number
   readonly SHA256: string
-  readonly CreatedAt: string
+  readonly Added: string
 }
 
 export interface VoiceList {
@@ -48,7 +49,7 @@ const voiceView = (v: unknown): VoiceView => ({
   DurationMs: num(field(v, "durationMs")),
   SizeBytes: num(field(v, "sizeBytes")),
   SHA256: str(field(v, "sha256")),
-  CreatedAt: str(field(v, "createdAt"))
+  Added: addedText(str(field(v, "createdAt")))
 })
 
 /** The API's voice list; undefined when the answer isn't one. */

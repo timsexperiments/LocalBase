@@ -20,6 +20,7 @@ import {
 } from "../../src/memory/host.ts"
 import { detectSpecs, parseGPUMemory, parseNvidiaSMI } from "../../src/memory/specs.ts"
 import { failureOf, run, setEnv } from "../effects.ts"
+import { nvidiaGpu } from "./gpus.ts"
 import { tempDir } from "../tempDirs.ts"
 import { controllerOf } from "./memorytest.ts"
 
@@ -49,8 +50,8 @@ test.each<[string, unknown, unknown]>([
   ["nvidia-smi without a GPU", parseNvidiaSMI("No devices were found"), []],
   [
     "nvidia-smi's free memory",
-    parseGPUMemory("0, NVIDIA GeForce RTX 3060, 11899, 12288\nbad line\n"),
-    [{ index: 0, name: "NVIDIA GeForce RTX 3060", freeBytes: 11899 * MIB, totalBytes: 12288 * MIB }]
+    parseGPUMemory("1, NVIDIA GeForce RTX 3060, GPU-1a2b, 00000000:0A:00.0, 11899, 12288\nbad line\n"),
+    [nvidiaGpu(1, { uuid: "GPU-1a2b", pci: "0000:0a:00.0" })]
   ],
   ["llama-server's devices", parseListDevices(metal("53084 MiB, 53083 MiB free")), 53084 * MIB],
   ["llama-server's devices without a size", parseListDevices(metal("0 MiB, 0 MiB free")), undefined],
@@ -128,7 +129,7 @@ describe("Metal's working-set limit", () => {
 })
 
 test("the first GPU's memory: starting loads count, resident ones are in its sample", async () => {
-  const gpus = [{ index: 0, name: "", freeBytes: 10 * GIB, totalBytes: 12 * GIB }]
+  const gpus = [{ ...nvidiaGpu(0), freeBytes: 10 * GIB }]
   const sample = () => Effect.sync(() => [...gpus])
   const pool = new GPUPool({ reserve: 512 * MIB, sample, nvidiaPresent: () => true })
   const refusal = (gib: number) => failureOf(pool.admit("image", gib * GIB))

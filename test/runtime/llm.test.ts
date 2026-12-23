@@ -7,7 +7,6 @@ import * as fs from "node:fs"
 import { join } from "node:path"
 import { primary } from "../../src/catalog/spec.ts"
 import { footprint } from "../../src/memory/host.ts"
-import { AUTO } from "../../src/placement/placement.ts"
 import { probeLlamaServer } from "../../src/runtime/capabilities.ts"
 import { failure } from "../../src/runtime/errors.ts"
 import { emptyConfig } from "../../src/store/config.ts"
@@ -60,31 +59,8 @@ test("beside an NVIDIA GPU a refusal says which memory was short", async () => {
   expect(await use(m, MODEL_A)).toBeDefined()
   const refusals = logs.events("runtime.memory-admission-rejected").map((r) => r.attrs)
   expect(refusals).toEqual([
-    expect.objectContaining({ pool: "system", nvidia_gpu_present: true, vram_admission: "gpu:0" })
+    expect.objectContaining({ pool: "system", nvidia_gpu_present: true, vram_admission: "separate" })
   ])
-}, 30_000)
-
-test("only a launch asks the gate to install", async () => {
-  const { m } = await newTestLLM(controller(new StepHost(50)))
-  m.setPlacementSource({
-    request: () => Effect.succeed({ mode: AUTO }),
-    device: () => Effect.succeed({ platform: "unified", gpuLayers: true, cpuMoe: true, hostAvailable: 2 ** 36 })
-  })
-  const calls: Array<boolean> = []
-  m.d.gate = (_id, install) => Effect.sync(() => (calls.push(install), { target: undefined }))
-  for (const question of [
-    () => failureOf(m.resolve("not-configured")),
-    () => failureOf(m.plan(MODEL_A)),
-    () => failureOf(m.previewPlacement(MODEL_A, { mode: AUTO })),
-    () => run(m.nextLoadBytes(MODEL_A)),
-    () => run(m.fitsNow(MODEL_A, 0)),
-    () => failureOf(m.previewAdmission(MODEL_A, false))
-  ]) {
-    await question()
-    expect(new Set(calls.splice(0))).toEqual(new Set([false]))
-  }
-  await use(m, MODEL_A)
-  expect(calls).toContain(true)
 }, 30_000)
 
 test.skipIf(process.platform !== "darwin")("reading a process's memory can be cut short", async () => {

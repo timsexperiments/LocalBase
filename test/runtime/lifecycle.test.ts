@@ -314,10 +314,7 @@ describe.each(KINDS.map((kind) => [kind.name, kind] as const))("%s runtime", (_,
 
     test("ends the gate's work", async () => {
       const gate = heldStep()
-      const blocked: Gate = (_id, install) =>
-        install
-          ? Effect.andThen(gate.wait, Effect.fail<RuntimeFailure>(new ModelNotFoundError()))
-          : Effect.succeed({ target: undefined })
+      const blocked: Gate = () => Effect.andThen(gate.wait, Effect.fail<RuntimeFailure>(new ModelNotFoundError()))
       const f = await kind.make({ gate: blocked })
       const request = acquireLater(f.runtime, f.first)
       await gate.reached()

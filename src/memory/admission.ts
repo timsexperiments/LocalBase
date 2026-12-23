@@ -44,7 +44,7 @@ export interface AdmissionFields {
   readonly diagnostics: AdmissionDiagnostics | undefined
   /**
    * Whether the refusing host has an NVIDIA GPU, for the refusal's log line (GPU memory is admitted
-   * in gpu:0 there). It is never shown to a client.
+   * in the GPU's own pool there). It is never shown to a client.
    */
   readonly nvidiaPresent: boolean
 }

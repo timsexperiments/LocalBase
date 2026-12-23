@@ -97,6 +97,7 @@ const reason = (code: string, message: string): Reason => ({ code, message })
  */
 export const assess = (m: Model, v: Variant, d: Definition, h: Host, missing: ReadonlyArray<string> = []): Finding => {
   const install = installOf(h, d.id)
+  const nothingToRun = lookup(h.unpackaged, d.id) === true
   const warnings: Array<Reason> = []
   const incompatible: Array<Reason> = []
   const unknown: Array<Reason> = []
@@ -133,6 +134,10 @@ export const assess = (m: Model, v: Variant, d: Definition, h: Host, missing: Re
   } else if (!accelOK) {
     incompatible.push(
       reason(CODE_NO_ACCELERATOR, `This build needs ${needAcc.join(" or ")}, which this device does not have.`)
+    )
+  } else if (nothingToRun) {
+    incompatible.push(
+      reason(CODE_NO_MANAGED_PACKAGE, "Not installed: LocalBase has no package of this backend for this device yet.")
     )
   }
 
@@ -218,9 +223,7 @@ export const assess = (m: Model, v: Variant, d: Definition, h: Host, missing: Re
       warn(CODE_INSTALLS_ON_FIRST_USE, "LocalBase installs this backend the first time it is used.")
       break
     case MISSING:
-      if (lookup(h.unpackaged, d.id) === true) {
-        warn(CODE_NO_MANAGED_PACKAGE, "Not installed: LocalBase has no package of this backend for this device yet.")
-      } else warn(CODE_NOT_INSTALLED, "Not installed on this device.")
+      if (!nothingToRun) warn(CODE_NOT_INSTALLED, "Not installed on this device.")
       break
   }
   if (!automatic(d)) {

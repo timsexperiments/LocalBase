@@ -56,6 +56,7 @@
 - [Architecture](architecture.md)
 - [Memory calibration](memory-calibration.md)
 - [Coding agent benchmark](agent-benchmark.md)
+- [Soak and load test](soak-test.md)
 - [Video qualification](video-qualification.md)
 - [Release checklist](release-checklist.md)
 - [Repository settings](repo-settings.md)

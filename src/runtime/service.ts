@@ -23,6 +23,7 @@ import {
   type RuntimeFailure,
   StartupFailedError
 } from "./errors.ts"
+import { onPlannedGpu } from "./gpuPin.ts"
 import type { Life } from "./life.ts"
 import { configuredIds } from "./llm.ts"
 import { backendHost, mediaShape } from "./plan.ts"
@@ -30,6 +31,7 @@ import { serviceCommand } from "./serviceCommand.ts"
 import { serviceDemand } from "./serviceDemand.ts"
 import {
   ensureInstalled,
+  gpus,
   type LoadDetails,
   makeSupervisor,
   type RefusalContext,
@@ -131,13 +133,13 @@ const makeService = Effect.fnUntraced(function* (d: ServiceDeps) {
 
   // ---- loading -----------------------------------------------------------------------------
 
-  /** Resolves the model through the gate for a launch; a launch's download ends with its life. */
+  /** Resolves the model through the gate, until the launch's life ends. */
   const launchTarget = Effect.fnUntraced(function* (
     life: Life,
     modelId: string
   ): Effect.fn.Return<Target, RuntimeFailure> {
     if (d.gate === undefined) return yield* noSelection()
-    const a = yield* life.bound(d.gate(modelId, true))
+    const a = yield* life.bound(d.gate(modelId))
     if (a.missing !== undefined) return yield* Effect.fail(a.missing)
     return a.target ?? (yield* noSelection())
   })
@@ -155,11 +157,8 @@ const makeService = Effect.fnUntraced(function* (d: ServiceDeps) {
     const target = yield* launchTarget(life, modelId)
     const needed = yield* demand(target)
     const spec = specFor(target)
-    // Only the default variant is checked here; the gate installs or refuses the others.
     const installed =
-      spec !== undefined && target.variant?.id === "default"
-        ? yield* Effect.result(ensureInstalled(d, life, modelId))
-        : Result.succeed(undefined)
+      spec !== undefined ? yield* Effect.result(ensureInstalled(d, life, modelId)) : Result.succeed(undefined)
     const previous = activeModel()
     const sized = Result.isSuccess(installed) || preflightsFromCatalog(modality, spec, target)
     const activates = d.activate !== undefined && !target.imported
@@ -204,14 +203,14 @@ const makeService = Effect.fnUntraced(function* (d: ServiceDeps) {
         host,
         d.port
       )
-      return {
+      return yield* onPlannedGpu(yield* gpus(d), target, true, {
         ...command,
         cwd: dir,
         host,
         port: d.port,
         budgetMs: startupMs || d.startupMs || DEFAULT_STARTUP_MS,
         annotations: { backend_id: backend.id }
-      }
+      })
     }),
     restore: {
       when: "memory-returns",
@@ -244,7 +243,7 @@ const makeService = Effect.fnUntraced(function* (d: ServiceDeps) {
     if (id === "") return yield* new NotConfiguredError()
     if (configuredIds(d.config(), d.kind).includes(id)) return id
     if (d.gate !== undefined) {
-      const a = yield* Effect.result(d.gate(id, false))
+      const a = yield* Effect.result(d.gate(id))
       const t = Result.isSuccess(a) ? a.success.target : undefined
       if (t?.imported && t.model !== undefined && hasTask(t.model, taskOf(modality))) return id
     }
@@ -265,19 +264,14 @@ const makeService = Effect.fnUntraced(function* (d: ServiceDeps) {
     RuntimeFailure
   > {
     if (d.gate === undefined) return yield* noSelection()
-    const a = yield* d.gate(id, false)
+    const a = yield* d.gate(id)
+    if (a.missing !== undefined) return yield* Effect.fail(a.missing)
     const t = a.target
     let missing: RuntimeFailure | undefined
-    if (a.missing !== undefined) {
-      // The selected variant's files aren't here, and a preview doesn't fetch them: sized from the
-      // variant's pinned file sizes.
-      if (!(a.missing instanceof NotInstalledError) || t === undefined) return yield* Effect.fail(a.missing)
-      if (!assumeInstalled) missing = a.missing
-    }
     if (t === undefined) return yield* noSelection()
     const needed = yield* demand(t)
     const spec = specFor(t)
-    if (spec !== undefined && t.variant?.id === "default" && !assumeInstalled) {
+    if (spec !== undefined && !assumeInstalled) {
       if (!(yield* installation(spec, d.modelsDir)).complete) missing = new NotInstalledError({ modelId: id })
     }
     if (missing !== undefined && !preflightsFromCatalog(modality, spec, t)) {

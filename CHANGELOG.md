@@ -22,6 +22,7 @@ See the [versioning policy](docs/versioning.md) for what is stable before 1.0.
 - **Model imports** from Hugging Face, direct links and local files, with private download headers, automatic backend detection and a choice of backend on each computer.
 - **Models by task:** `models recommend --task` and `models provision`. Previews with `models search --preview` and `models add --dry-run`. See [find and install models](docs/user-catalog.md).
 - **Placement:** run each model automatically, on the GPU only, on the CPU only or split between them.
+- **A choice of NVIDIA GPU:** on a computer with several, every model runs on the one its memory was planned for. Choose it with `CUDA_VISIBLE_DEVICES`. Not tried on real hardware. See [several NVIDIA GPUs](docs/platforms.md#several-nvidia-gpus).
 - **An ordered list of default chat models,** from which LocalBase picks the first that fits.
 - **Unload a model** from the web interface or with `POST /_localbase/models/{id}/unload`.
 - **Usage totals:** hourly counts by key, model and route, kept on this computer. See [usage](docs/usage.md).
@@ -30,6 +31,7 @@ See the [versioning policy](docs/versioning.md) for what is stable before 1.0.
 - **OpenTelemetry metrics** beside traces and logs, and Prometheus metrics at `GET /metrics`.
 - **One readable trace for each request,** from the queue and model load to the tokens, with no file names, paths or addresses in it. See [telemetry](docs/operations.md#telemetry).
 - **Host and admission API:** `GET /_localbase/host` and `GET /_localbase/models/{id}/admission`. See [host and admission API](docs/host-api.md).
+- **A backend with nothing to run is not offered:** where LocalBase has no package for a built-in backend and you have no program for it, its rating says so.
 - **CrispASR speech** on macOS and Windows, with `local-base speech marking on|off`. See [speech marking](docs/speech-marking.md).
 - **Failed installs say why.** See [install failures](docs/install-failures.md).
 - **Linux says what it needs:** a missing library or a system too old for a runtime is named with what to install, `doctor` checks for it, and `start` says when the service would stop at sign-out. See [what Linux needs](docs/install.md#what-linux-needs).
@@ -55,12 +57,17 @@ For everyone:
 - **`LOCALBASE_HOST`, `LOCALBASE_PORT` and `configure --host` and `--port` set the gateway's address.** They used to set the chat runtime's, which is now `LOCALBASE_LLM_HOST`, `LOCALBASE_LLM_PORT`, `configure --llm-host` and `--llm-port`. **Remove `LOCALBASE_HOST=0.0.0.0` from your environment unless you want other computers to reach the gateway.**
 - In a `config apply` file, the chat runtime's address is `runtime.llmHost` and `runtime.llmPort`. In a `configure --config` file it is `llmHost` and `llmPort`, and the gateway's is `gatewayHost` and `gatewayPort`. The old names are refused.
 - In `--json` output, `configuration.host` and `port` are the gateway's, and `llmHost` and `llmPort` the chat runtime's.
+- Installing a model makes it usable at once, and the default of its type if the current default isn't installed.
 - `models list` includes imported models and says where each model came from. In `--json` output each one is an object with `id`, `kind`, `source` and `complete`, not a string.
 - An environment variable that isn't valid stops the command with an error that names it. Some were ignored before. See [environment variables](docs/configuration.md#environment-variables).
 - The database and the data directory are private to your account.
 - The smallest context size is 2,048 tokens.
+- The planning minimum shown for a model is what LocalBase asks for before loading it, rounded up. FastWan showed 8 GB and needs 16 GB. On a computer whose GPU has its own memory, the GPU's part is shown beside it.
+- `models install kokoro-82m-v1.0-q8` downloads the files CrispASR runs, from the command line and the web interface. It used to download an ONNX file that nothing could run, and then report the model as not installed.
+- `models recommend` suggests only models that a backend on this computer can run, and names the backend.
+- A speech runtime stuck on an earlier request is stopped after 10 seconds, and the request answers 503 `backend_busy` with `Retry-After`. It used to wait two minutes.
 - `start` and `restart` wait up to 10 seconds for the gateway to answer, and say where to look when it doesn't.
-- Without a service manager, `config apply` saves a change that needs a restart instead of refusing it.
+- `config apply` restarts a service that is running or installed, and never installs one unless you pass `--restart always`. With neither, it saves the change.
 - Only a chat model can become the default chat model.
 - The command line and the admin API make the same checks and changes, and neither can undo a setting the other is saving.
 

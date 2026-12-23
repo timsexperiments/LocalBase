@@ -78,8 +78,7 @@ test.each<[string, (e: Env) => Effect.Effect<unknown, unknown>]>([
     (e) =>
       cliFit(
         e,
-        catalog.all().find((s) => primary(s)?.sha256)!,
-        64
+        catalog.all().find((s) => primary(s)?.sha256)!
       )
   ],
   [

@@ -22,6 +22,7 @@ import {
 } from "../catalog/spec.ts"
 import { compare, fold } from "../collate/collate.ts"
 import { capabilitiesFor, type Mismatch, mismatchJson } from "../runtime/capabilities.ts"
+import type { MachineMemory } from "../memory/host.ts"
 import { type Fit, fitFor, modelFit } from "../runtime/fit.ts"
 import type { Snapshot } from "../runtime/supervisor.ts"
 import { type Config, KINDS } from "../store/config.ts"
@@ -46,6 +47,8 @@ export interface Peak {
 
 export interface Memory {
   minimumVramEstimateGb: number
+  /** What it needs on a GPU with its own memory; 0 where the GPU shares the system's. */
+  gpuMemoryGb: number
   storageEstimateGb: number
   source: string
   demandBytes: number
@@ -241,7 +244,7 @@ export interface Input {
   readonly store: Store | undefined
   readonly rootDir: string
   readonly config: Config
-  readonly memoryGb: number
+  readonly memory: MachineMemory
   readonly voices?: ReadonlyArray<Voice>
   /** The LLM runtime state (gateway only). */
   readonly snapshot?: Snapshot | undefined
@@ -276,7 +279,7 @@ export const project = Effect.fnUntraced(function* (input: Input, spec: Spec) {
         ? err
         : new ReadError({ step: `reading the memory peaks seen for ${spec.modelId}`, cause: err, kind: READ_PEAKS })
     )
-    return fitFor(spec, input.memoryGb, undefined, [], feedPeaks(input.catalog, spec))
+    return fitFor(spec, input.memory, undefined, [], feedPeaks(input.catalog, spec))
   }
   if (input.cli === true) {
     const sha = primary(spec)?.sha256 ?? ""
@@ -286,9 +289,9 @@ export const project = Effect.fnUntraced(function* (input: Input, spec: Spec) {
         : Result.succeed<ReadonlyArray<ObservedPeak>>([])
     fit = Result.isFailure(r)
       ? peaksFailed(r.failure)
-      : fitFor(spec, input.memoryGb, undefined, r.success, feedPeaks(input.catalog, spec))
+      : fitFor(spec, input.memory, undefined, r.success, feedPeaks(input.catalog, spec))
   } else {
-    const r = yield* Effect.result(modelFit(input.store, input.catalog, spec, dir, input.memoryGb))
+    const r = yield* Effect.result(modelFit(input.store, input.catalog, spec, dir, input.memory))
     fit = Result.isFailure(r) ? peaksFailed(r.failure) : r.success
   }
   const figuresMissing = problems.length > 0
@@ -297,6 +300,7 @@ export const project = Effect.fnUntraced(function* (input: Input, spec: Spec) {
 
   const memory: Memory = {
     minimumVramEstimateGb: fit.minVramGb,
+    gpuMemoryGb: fit.gpuMemoryGb,
     storageEstimateGb: spec.storageGb,
     source: fit.source,
     demandBytes: fit.demandBytes,
@@ -324,6 +328,7 @@ export const project = Effect.fnUntraced(function* (input: Input, spec: Spec) {
   if (figuresMissing) {
     // These all rest on what was seen of it. The reference and the storage figure don't.
     memory.minimumVramEstimateGb = 0
+    memory.gpuMemoryGb = 0
     memory.demandBytes = 0
     memory.source = "unavailable"
     memory.fit.verdict = "unknown"
@@ -485,18 +490,25 @@ export const queryWithText = (
 }
 
 /**
- * `models recommend`'s picks: at most six of kind's catalog models whose planning minimum fits in vramGB.
+ * `models recommend`'s picks: at most six of these models of one kind that fit in this memory, or in gpuGb
+ * of the GPU's when given.
  * LLMs come largest first and leave out those with their own runtime; other kinds come smallest on disk
  * first. Video has none.
  */
-export const recommend = (cat: Catalog, kind: string, vramGb: number): Array<Spec> => {
-  const minGb = (s: Spec) => fitFor(s, 0, undefined, [], cat.plannableFeedPeaks(s)).minVramGb
-  const picks = cat
-    .all()
-    .filter(
-      (s) =>
-        s.kind === kind && kind !== "video" && minGb(s) <= vramGb && !(kind === "llm" && s.llmRuntime !== undefined)
-    )
+export const recommend = (
+  cat: Catalog,
+  models: ReadonlyArray<Spec>,
+  kind: string,
+  memory: MachineMemory,
+  gpuGb?: number
+): Array<Spec> => {
+  const fit = (s: Spec) => fitFor(s, memory, undefined, [], cat.plannableFeedPeaks(s))
+  const minGb = (s: Spec) => fit(s).minVramGb
+  const fits = (s: Spec) =>
+    gpuGb === undefined ? minGb(s) <= memory.totalGb : (fit(s).gpuMemoryGb || minGb(s)) <= gpuGb
+  const picks = models.filter(
+    (s) => s.kind === kind && kind !== "video" && fits(s) && !(kind === "llm" && s.llmRuntime !== undefined)
+  )
   picks.sort((a, b) => (kind === "llm" ? minGb(b) - minGb(a) : a.storageGb - b.storageGb))
   return picks.slice(0, 6)
 }

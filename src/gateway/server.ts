@@ -10,6 +10,7 @@ import { HttpServerRequest } from "effect/http"
 import type { ChildProcessSpawner } from "effect/process"
 import type { Principal } from "../auth/auth.ts"
 import type { AuthRequest } from "../auth/web.ts"
+import { machineMemory } from "../memory/host.ts"
 import type { Sampler } from "../obs/sampler.ts"
 import { Root } from "../root/root.ts"
 import * as Keys from "./admin/keys/keys.ts"
@@ -114,7 +115,7 @@ export class Server implements AuditHost {
         catalog: cfg.catalog,
         placement: cfg.placement,
         memory: cfg.memory,
-        memoryGb: cfg.memoryGB,
+        machine: machineMemory(cfg.memory.topology()),
         runtimes: { llm: cfg.llm, stt: cfg.stt, tts: cfg.tts, image: cfg.image, video: cfg.video },
         library: cfg.library,
         overrides: cfg.overrides,
@@ -167,7 +168,7 @@ export class Server implements AuditHost {
       store: cfg.store,
       modelsDir: (kind) => (cfg.root === undefined ? "" : cfg.root.modelsDir(kind)),
       catalog: cfg.catalog,
-      memoryGB: cfg.memoryGB,
+      machine: machineMemory(cfg.memory.topology()),
       runtimes: { llm: runtime, stt: cfg.stt, tts: cfg.tts, image: cfg.image, video: cfg.video },
       otel: cfg.otel ?? false,
       noAuth: cfg.noAuth,

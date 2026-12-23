@@ -1,0 +1,126 @@
+// SPDX-FileCopyrightText: TimsExperiments
+// SPDX-License-Identifier: AGPL-3.0-or-later
+/** Holds a backend to the NVIDIA GPU its model was planned for, by the means its program supports. */
+import { Effect } from "effect"
+import * as ChildEnv from "../childenv/childenv.ts"
+import { output, spawner } from "../memory/process.ts"
+import { type GPUMemory, plannedGpu } from "../memory/specs.ts"
+import { PlacementError } from "../placement/placement.ts"
+import type { LaunchCommand } from "./backend.ts"
+import { LaunchError } from "./errors.ts"
+import { PLACEMENT_SETTLE_MS, type Process, startupLogWith } from "./process.ts"
+import { gpuAccelerator, type Target } from "./target.ts"
+
+const QUESTION_TIMEOUT = "10 seconds"
+
+/** What a build that takes --require-gpu-pci answers to --localbase-capabilities. */
+const PCI_CAPABILITY: Readonly<Record<string, string>> = {
+  "whisper-server/v1": "localbase-whisper-gpu-pci-v1",
+  "sd-server/v1": "localbase-sd-gpu-pci-v1"
+}
+
+/** tts-server reads its address before any other flag, and llama-server takes one too. */
+const LIST_DEVICES = ["--host", "127.0.0.1", "--port", "1", "--list-devices"]
+const LISTED_DEVICE = /^\s+(\w+): (.+) \(\d+ MiB, \d+ MiB free\)$/gm
+const DEVICE_IN_USE = /using device (\S+) \(.*\) \(([^()]+)\) - \d+ MiB free/g
+
+const ask = Effect.fnUntraced(function* (command: LaunchCommand, args: ReadonlyArray<string>) {
+  const env = { ...ChildEnv.inherited(), ...command.env }
+  return yield* output(yield* spawner, command.bin, args, { env }).pipe(
+    Effect.timeoutOrElse({ duration: QUESTION_TIMEOUT, orElse: () => Effect.succeed(undefined) })
+  )
+})
+
+/**
+ * The name llama.cpp gives the GPU. It lists devices by model name alone; the Vulkan loader orders
+ * twins by PCI address, as nvidia-smi does.
+ */
+const deviceName = (listing: string, gpu: GPUMemory, twins: ReadonlyArray<GPUMemory>): string | undefined => {
+  const devices = [...listing.matchAll(LISTED_DEVICE)].map(([, device, name]) => ({ device: device!, name: name! }))
+  const cuda = devices.find((d) => d.device === "CUDA0") // the only one CUDA_VISIBLE_DEVICES leaves
+  return (cuda ?? devices.filter((d) => d.name === gpu.name)[twins.indexOf(gpu)])?.device
+}
+
+const usesOnly = (gpu: GPUMemory) =>
+  Effect.fnUntraced(function* (proc: Process) {
+    const log = (yield* startupLogWith(proc, "using device", PLACEMENT_SETTLE_MS)).toString("latin1")
+    const used = [...log.matchAll(DEVICE_IN_USE)].map((m) => m[2]!)
+    if (used.length > 0 && used.every((pci) => pci === gpu.pci)) return undefined
+    return new PlacementError({
+      code: "placement_mismatch",
+      message: `The model was planned for GPU ${gpu.index} (${gpu.pci}), but ${proc.name} reported ${used.join(", ") || "no GPU"}, so it was stopped.`
+    })
+  })
+
+const onListedDevice = Effect.fnUntraced(function* (
+  command: LaunchCommand,
+  gpus: ReadonlyArray<GPUMemory>,
+  gpu: GPUMemory,
+  needed: boolean
+) {
+  const listing = yield* ask(command, LIST_DEVICES)
+  if (listing === undefined) return undefined
+  const twins = gpus.filter((g) => g.name === gpu.name)
+  const device = deviceName(listing, gpu, twins)
+  if (device === undefined) {
+    if (!needed) return command
+    return yield* new LaunchError({
+      code: "backend_unavailable",
+      message: `${command.name} can't use ${gpu.name}, the GPU this model was planned for. Install NVIDIA's Vulkan driver, or choose CPU-only placement for a chat model.`
+    })
+  }
+  const pinned = {
+    ...command,
+    args: [...command.args, "--device", device],
+    env: { ...command.env, MTMD_BACKEND_DEVICE: device }
+  }
+  if (twins.length === 1) return pinned
+  const onGpu = usesOnly(gpu)
+  return {
+    ...pinned,
+    args: [...pinned.args, "-lv", "4"], // the level that prints the device in use
+    verify: (proc: Process) =>
+      Effect.flatMap(onGpu(proc), (refused) =>
+        refused !== undefined ? Effect.succeed(refused) : (command.verify?.(proc) ?? Effect.undefined)
+      )
+  }
+})
+
+const byPciAddress = Effect.fnUntraced(function* (command: LaunchCommand, gpu: GPUMemory, capability: string) {
+  const answer = yield* ask(command, ["--localbase-capabilities"])
+  if (answer?.trim() !== capability) return undefined
+  return { ...command, args: [...command.args, "--require-gpu-pci", gpu.pci] }
+})
+
+/**
+ * The command, held to the planned GPU. `needed` is false for a model kept off the GPU, which runs
+ * without one too. A target of undefined is the managed llama-server.
+ */
+export const onPlannedGpu = Effect.fnUntraced(function* (
+  gpus: ReadonlyArray<GPUMemory>,
+  target: Target | undefined,
+  needed: boolean,
+  command: LaunchCommand
+) {
+  const gpu = plannedGpu(gpus)
+  const accelerator = target === undefined ? "vulkan" : gpuAccelerator(target)
+  if (gpu === undefined || accelerator === "") return command
+  const cuda: LaunchCommand = { ...command, env: { ...command.env, CUDA_VISIBLE_DEVICES: gpu.uuid } }
+  if (accelerator === "cuda") return cuda
+
+  const adapter = target?.backend.adapter ?? "llama-server/v1"
+  const capability = PCI_CAPABILITY[adapter]
+  const listsDevices = adapter === "llama-server/v1" || adapter === "tts-server/v1"
+  const pinned: LaunchCommand | undefined =
+    capability !== undefined
+      ? yield* byPciAddress(cuda, gpu, capability)
+      : listsDevices
+        ? yield* onListedDevice(cuda, gpus, gpu, needed)
+        : undefined
+  if (pinned === undefined && gpus.length > 1) {
+    yield* Effect.logWarning(
+      `${command.name} has no way to be told which GPU to use with ${accelerator}, so it may not use GPU ${gpu.index}.`
+    ).pipe(Effect.annotateLogs({ event: "runtime.gpu-not-chosen", gpu_index: gpu.index }))
+  }
+  return pinned ?? cuda
+})

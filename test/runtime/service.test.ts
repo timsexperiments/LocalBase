@@ -32,24 +32,12 @@ test("a load past its own time limit fails its request, however short the queue'
   expect(Date.now() - began).toBeLessThan(15_000)
 }, 30_000)
 
-test("only a launch asks the gate to install", async () => {
-  const { s } = await newTestService()
-  const calls: Array<boolean> = []
-  const gate = s.d.gate!
-  s.d.gate = (id, install) => (calls.push(install), gate(id, install))
-  await failureOf(s.resolve("not-configured"))
-  await failureOf(s.previewAdmission("a", false))
-  expect(calls.splice(0)).toEqual([false, false])
-  await use(s, "b")
-  expect(calls).toEqual([true])
-}, 30_000)
-
 test("an ended switch downloads no backend", async () => {
   const { s } = await newTestService(undefined, { binaries: {}, runtimesDir: tempDir() })
   const life = new Life()
   const ended = failure("ended")
   life.cancel(ended)
-  const { target } = await run(s.d.gate!("a", false))
+  const { target } = await run(s.d.gate!("a"))
   expect(await failureOf(mediaBinary(s.d, life, "crispasr", target!))).toBe(ended)
 })
 
@@ -63,7 +51,7 @@ test.skipIf(process.platform !== "darwin")(
     const peaks = () => run(store.observedPeaks(spec.modelId, primary(spec)!.sha256))
     const recorded = (peakBytes: number) => async () => (await peaks()).some((p) => p.peakBytes === peakBytes)
     await waitFor("the first peak", recorded(7 * GIB))
-    const target = (await run(s.d.gate!(spec.modelId, false))).target!
+    const target = (await run(s.d.gate!(spec.modelId))).target!
     expect((await peaks()).map((p) => p.launchShape)).toEqual([mediaShape(target.backend.id)])
     expect((await run(s.demand(target))).unifiedBytes).toBeGreaterThanOrEqual(7 * GIB + observedMargin(7 * GIB))
 

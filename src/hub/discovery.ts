@@ -9,6 +9,7 @@ import { type AnnotationSummary, summarizeAnnotation, type Annotation } from "..
 import type { Catalog } from "../catalog/catalog.ts"
 import { decodeSpec, type Spec, type Unsupported } from "../catalog/spec.ts"
 import { writeUserEntry } from "../catalog/user.ts"
+import type { MachineMemory } from "../memory/host.ts"
 import { fitFor } from "../runtime/fit.ts"
 import { quoted } from "../termsafe/termsafe.ts"
 import { entryChoices } from "./choices.ts"
@@ -128,21 +129,21 @@ export const withFeedMarks = (spec: JsonObject, marks: ReadonlyArray<Unsupported
 }
 
 /** A generated entry's fit. */
-export const fitOf = (cat: Catalog, spec: JsonObject, systemGB: number): Fit | null => {
+export const fitOf = (cat: Catalog, spec: JsonObject, memory: MachineMemory): Fit | null => {
   const decoded = decodeSpec(JSON.stringify(spec))
   if (Result.isFailure(decoded)) return null
   let s: Spec = decoded.success
   // Reference measurements follow the id's catalog provenance.
   const existing = cat.byId(s.modelId)
   if (existing !== undefined) s = { ...s, trust: existing.trust, origin: existing.origin, tier: existing.tier }
-  const f = fitFor(s, systemGB, undefined, [], cat.plannableFeedPeaks(s))
+  const f = fitFor(s, memory, undefined, [], cat.plannableFeedPeaks(s))
   return {
     verdict: f.fit,
     minVramGb: f.minVramGb,
     message:
       f.fit === "wont-fit"
-        ? `Requires ${f.minVramGb}GB (${f.source}), you have ${systemGB}GB`
-        : `Leaves ${(systemGB - f.minVramGb).toFixed(1)}GB headroom (${f.source})`
+        ? `Requires ${f.minVramGb} GB (${f.source}), you have ${memory.totalGb} GB`
+        : `Leaves ${(memory.totalGb - f.minVramGb).toFixed(1)} GB to spare (${f.source})`
   }
 }
 
@@ -162,8 +163,8 @@ const downloadBytes = (e: Entry): number => {
   return Math.max(weights, pinned)
 }
 
-/** What adding a repository would pin, with each choice's fit on a machine of systemGB. */
-export const previewFor = (cat: Catalog, info: ModelInfo, systemGB: number): Result.Result<Preview, HubError> => {
+/** What adding a repository would pin, with each choice's fit on a computer with this memory. */
+export const previewFor = (cat: Catalog, info: ModelInfo, memory: MachineMemory): Result.Result<Preview, HubError> => {
   const availableR = entryChoices(info)
   if (Result.isFailure(availableR)) return Result.fail(availableR.failure)
   const available = availableR.success
@@ -179,7 +180,7 @@ export const previewFor = (cat: Catalog, info: ModelInfo, systemGB: number): Res
       quant: strOrNull(quantOf(f.path)),
       modelId: e.modelId,
       existing: strOrNull(catalogOwner(cat, e.modelId)),
-      fit: fitOf(cat, e.spec, systemGB),
+      fit: fitOf(cat, e.spec, memory),
       annotation: choiceAnnotation(cat, info, f.path)
     })
   }
@@ -207,7 +208,7 @@ export const discover = (
   cat: Catalog,
   kind: string,
   query: string,
-  systemGB: number,
+  memory: MachineMemory,
   limitIn: number,
   previewLimitIn: number
 ): Effect.Effect<{ readonly hits: Array<DiscoveryHit>; readonly cached: boolean }, HubError> =>
@@ -237,7 +238,7 @@ export const discover = (
           const info = yield* Effect.result(c.modelInfo(h.repo))
           const notesSha = info._tag === "Success" ? info.success.sha : (h.sha ?? "")
           const preview: Result.Result<Preview, HubError | InvalidRepoError> =
-            info._tag === "Success" ? previewFor(cat, info.success, systemGB) : Result.fail(info.failure)
+            info._tag === "Success" ? previewFor(cat, info.success, memory) : Result.fail(info.failure)
           if (Result.isSuccess(preview)) {
             return { ...base, preview: preview.success, reason: null, catalog: catalogNotes(cat, h.repo, notesSha) }
           }
@@ -260,9 +261,9 @@ export const previewRepository = (
   c: Client,
   cat: Catalog,
   repo: string,
-  systemGB: number
+  memory: MachineMemory
 ): Effect.Effect<Preview, HubError | InvalidRepoError> =>
-  c.modelInfo(repo).pipe(Effect.flatMap((info) => Effect.fromResult(previewFor(cat, info, systemGB))))
+  c.modelInfo(repo).pipe(Effect.flatMap((info) => Effect.fromResult(previewFor(cat, info, memory))))
 
 /** A built-in or remote entry already owns the id. */
 export class ConflictError extends Data.TaggedError("ConflictError")<{

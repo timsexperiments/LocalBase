@@ -6,6 +6,7 @@ import { join } from "node:path"
 import { axeSource } from "../chrome.ts"
 import { BROKEN, FINDINGS, INCOMPLETE, type Lab, PASSED } from "../lab.ts"
 import { CHAT_JOURNEYS } from "./chatJourneys.ts"
+import { showGallery } from "./gallery.ts"
 import { type Outcome, type Setting, travel } from "./journey.ts"
 import { JOURNEYS, makeLongPromptPicture, SIGN_IN } from "./journeys.ts"
 import { ALL_PAGES, expectedChecks, Ledger, type Matrix } from "./ledger.ts"
@@ -18,15 +19,15 @@ import { selfTest } from "./selfTest.ts"
 import { STUDIO_JOURNEYS } from "./studioJourneys.ts"
 import { openBrowser } from "./tab.ts"
 
-const PARTS = ["journeys", "matrix", "people", "screenshots"]
+const PARTS = ["journeys", "matrix", "people", "gallery", "screenshots"]
 
 const list = (name: string) => process.env[name]?.split(",").filter((item) => item !== "")
 
-const matrixFromEnv = (): Matrix => {
+const matrixFromEnv = (everyWidth: ReadonlyArray<number>): Matrix => {
   const only = list("E2E_PAGES")
   return {
     pages: only === undefined ? ALL_PAGES : ALL_PAGES.filter(({ name }) => only.includes(name)),
-    widths: list("E2E_WIDTHS")?.map(Number) ?? [320, 360, 390, 430, 768, 1280],
+    widths: list("E2E_WIDTHS")?.map(Number) ?? everyWidth,
     themes: list("E2E_THEMES") ?? ["light", "dark"]
   }
 }
@@ -80,8 +81,10 @@ export const runSuite = async (lab: Lab) => {
   if (part && !PARTS.includes(part)) throw new Error(`E2E_PART is one of ${PARTS.join(", ")}, not ${part}`)
   const wants = (name: string) => !part || part === name
 
-  const matrix = wants("matrix") ? matrixFromEnv() : undefined
+  const matrix = wants("matrix") ? matrixFromEnv([320, 360, 390, 430, 768, 1280]) : undefined
   const nothing = { browser: "Chrome", ledger: new Ledger(), outcomes: [], proved: [] }
+  if (part === "gallery")
+    return showGallery(lab, matrixFromEnv([390, 1440]), await axeSource(join(lab.dir, "axe")), list("E2E_STATES"))
   const app = part === "people" ? nothing : await checkApp(lab, wants("journeys"), matrix)
   const people = wants("people") ? await checkPeople(lab) : []
 

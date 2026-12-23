@@ -19,6 +19,8 @@
  * - GGML_FAKE_VIDEO_LOG=<path> gets each submitted video job's body as one JSON line.
  * - GGML_FAKE_PLACEMENT_BUG=cuda0 reports the first expert tensor on CUDA0.
  * - GGML_FAKE_COMPUTE_MIB sets the reported CUDA0 compute buffer (100).
+ * - GGML_FAKE_GPUS=<name>@<pci>,... are the Vulkan GPUs it lists, can be told to use and says it uses.
+ * - GGML_FAKE_CAPABILITIES is what it answers to --localbase-capabilities.
  * - GGML_FAKE_NO_GPU_LINES reports no devices and no offload, as a CPU-only build does.
  *
  * A request's text selects a failure. "fake:die" (chat message, embeddings input, decision state,
@@ -34,6 +36,11 @@ import { placementLines } from "./fakebackend/placement.ts"
 import { type Handler, say, stringify, text } from "./fakebackend/wire.ts"
 import { videoJob, videoSubmit } from "./fakebackend/video.ts"
 
+const gpus = (process.env["GGML_FAKE_GPUS"] ?? "").split(",").flatMap((gpu, i) => {
+  const [name, pci] = gpu.split("@")
+  return pci === undefined ? [] : [{ device: `Vulkan${i}`, name, pci }]
+})
+let gpu = gpus[0]
 let host = "127.0.0.1"
 let port = "8080"
 let model = ""
@@ -45,11 +52,23 @@ const args = process.argv.slice(2)
 for (let i = 0; i < args.length; i++) {
   const flag = args[i]
   if (flag === "--localbase-capabilities") {
-    // What Linux asks of an sd-server before running it.
-    console.log("localbase-sd-gpu-pci-v1")
+    console.log(process.env["GGML_FAKE_CAPABILITIES"] ?? "")
     process.exit(0)
   }
   if (flag === "--help") process.exit(0)
+  if (flag === "--list-devices") {
+    console.log("Available devices:")
+    for (const { device, name } of gpus) console.log(`  ${device}: ${name} (12288 MiB, 11899 MiB free)`)
+    process.exit(0)
+  }
+  if (flag === "--device" || flag === "--require-gpu-pci") {
+    const asked = args[++i]!
+    gpu = gpus.find(({ device, pci }) => asked === device || asked === pci)
+    if (gpu === undefined) {
+      say(`error: no GPU is ${asked}`)
+      process.exit(1)
+    }
+  }
   if (flag === "--host" || flag === "--listen-ip") host = args[++i]!
   else if (flag === "--port" || flag === "--listen-port") port = args[++i]!
   else if (flag === "--request-path") requestPath = args[++i]!
@@ -60,7 +79,11 @@ for (let i = 0; i < args.length; i++) {
 }
 
 // llama-server prints the placement lines only from verbosity 4; its default is 3.
-if (verbosity >= 4) placementLines(model, gpuLayers, cpuMoE)
+if (verbosity >= 4) {
+  if (gpu !== undefined)
+    say(`I llama_prepare_model_devices: using device ${gpu.device} (${gpu.name}) (${gpu.pci}) - 11899 MiB free`)
+  placementLines(model, gpuLayers, cpuMoE)
+}
 if (process.env["GGML_FAKE_IGNORE_TERM"]) {
   process.on("SIGTERM", () => {})
   process.on("SIGINT", () => {})

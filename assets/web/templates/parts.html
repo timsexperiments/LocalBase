@@ -17,33 +17,42 @@
 {{/* A qualified catalog model on Get models: the row opens its page; one
      action gets it, or says it is installed. Fit is in words. */}}
 {{define "catalog-row"}}
-<li class="model-row" id="cat-{{.ID}}">
+<li class="model-row catalog-row" id="cat-{{.ID}}">
   <span aria-hidden="true" class="model-avatar">{{.Initial}}</span>
   <a href="/app/models/m/{{.ID}}" class="flex min-h-11 min-w-0 flex-1 flex-col justify-center rounded-lg text-ink">
     <span class="block font-semibold leading-snug wrap-anywhere">{{.Name}}</span>
     <span class="block text-sm text-muted">{{.Task}} · {{size .DownloadBytes}}{{if not .Installed}} download{{end}}{{if and .Installed (eq .Fit "fits")}} · fits this computer{{else if and .Installed (eq .Fit "tight")}} · tight fit{{end}}</span>
     {{if .EditsPictures}}<span class="block text-sm text-muted">Can edit pictures</span>{{end}}
-    {{if .Forecast}}<span class="block text-sm text-muted">{{if eq .Fit "fits"}}Fits now.{{if .UsesBytes}} {{uses .UsesBytes}}{{end}}{{else if eq .Fit "close-others"}}Close other apps first.{{if .UsesBytes}} {{uses .UsesBytes}}{{end}}{{if .FreeFirstBytes}} Free {{aboutGib .FreeFirstBytes}} first.{{end}}{{else if eq .Fit "wont-fit"}}Too big for this computer.{{if .UsesBytes}} {{uses .UsesBytes}}{{end}}{{end}}</span>
-    {{else if .MayNotFit}}<span class="block text-sm text-muted">{{.MayNotFit}}</span>{{end}}
+    <span class="block text-sm text-muted">{{template "fit-words" .}}</span>
   </a>
-  <span class="catalog-action shrink-0" id="cat-{{.ID}}-action">
+  {{template "catalog-action" .}}
+</li>
+{{end}}
+
+{{/* Whether a model that isn't installed fits, in words. */}}
+{{define "fit-words"}}{{if .Forecast}}{{if eq .Fit "fits"}} Fits now.{{else if eq .Fit "close-others"}} Close other apps first{{if .FreeFirstBytes}}: free {{aboutGib .FreeFirstBytes}}{{end}}.{{else if eq .Fit "wont-fit"}} Too big for this computer.{{end}}{{if .UsesBytes}} {{uses .UsesBytes}}{{end}}{{else if .MayNotFit}} {{.MayNotFit}}{{end}}{{end}}
+
+{{/* The one thing to do about a catalog model. It replaces itself with what came of it. */}}
+{{define "catalog-action"}}
+<div class="catalog-action{{if .Failure}} catalog-action-failed{{end}}">
+  {{with .Failure}}<p class="notice notice-error" role="alert">{{.}}</p>{{end}}
   {{if .Installed}}<span class="pill pill-ok">Installed</span>
-  {{else if and (eq .Fit "wont-fit") (not .MayNotFit)}}<a class="btn btn-quiet rounded-full px-4" href="/app/models/m/{{.ID}}" aria-label="Why {{.Name}} doesn’t fit">Why?</a>
-  {{else if and $.CanManage .MayNotFit}}<button type="button" class="btn btn-quiet rounded-full px-5" aria-label="Get {{.Name}}" data-open-sheet="may-{{.ID}}" aria-haspopup="dialog">Get</button>
+  {{else if .Installing}}<a class="btn btn-quiet rounded-full" href="/app/welcome/getting?model={{.ID}}" hx-boost="false" aria-label="Installing {{.Name}}. See its progress.">Installing…</a>
+  {{else if and (eq .Fit "wont-fit") (not .MayNotFit)}}<span class="pill">Too big</span>
+  {{else if and .CanManage .MayNotFit}}<button type="button" class="btn btn-quiet rounded-full px-5" aria-label="Get {{.Name}}" data-open-sheet="may-{{.ID}}" aria-haspopup="dialog">Get</button>
   <dialog id="may-{{.ID}}" class="sheet lg:mb-auto lg:rounded-3xl lg:border-b" aria-labelledby="may-{{.ID}}-title">
     {{template "sheet-head" (dict "ID" (printf "may-%s-title" .ID) "Title" (printf "%s may not fit" .Name))}}
-    <form class="grid gap-3 px-4 pb-2" hx-post="/app/models/get/recipe" hx-target="closest .catalog-action" hx-swap="innerHTML">
+    <form class="grid gap-3 px-4 pb-2" hx-post="/app/models/get/install" hx-target="closest .catalog-action" hx-swap="outerHTML">
       <p class="text-muted">{{mayDetail .MayNotFit}} You can download it, but it may refuse to load when you start it.</p>
-      <input type="hidden" name="modelId" value="{{.ID}}"><input type="hidden" name="compact" value="1">
+      <input type="hidden" name="modelId" value="{{.ID}}">
       <button type="submit" class="btn btn-primary w-full">Download anyway</button>
     </form>
   </dialog>
-  {{else if $.CanManage}}<form hx-post="/app/models/get/recipe" hx-target="closest .catalog-action" hx-swap="innerHTML" hx-disabled-elt="find button">
-    <input type="hidden" name="modelId" value="{{.ID}}"><input type="hidden" name="compact" value="1">
-    <button type="submit" class="btn btn-quiet rounded-full px-5" aria-label="Get {{.Name}}">Get</button></form>
+  {{else if .CanManage}}<form hx-post="/app/models/get/install" hx-target="closest .catalog-action" hx-swap="outerHTML" hx-disabled-elt="find button">
+    <input type="hidden" name="modelId" value="{{.ID}}">
+    <button type="submit" class="btn btn-quiet rounded-full px-5" aria-label="{{if .Failure}}Try {{.Name}} again{{else}}Get {{.Name}}{{end}}">{{if .Failure}}Try again{{else}}Get{{end}}</button></form>
   {{end}}
-  </span>
-</li>
+</div>
 {{end}}
 
 {{/* Task filter chips (links, so Back works); one row that scrolls. */}}
@@ -116,8 +125,8 @@
 {{define "backend-panel"}}
 {{/* Model settings: the backend that runs this model on this device. Every
      registered backend stays selectable; findings are labels, not locks. */}}
-<section id="backend-panel" class="card p-5" aria-labelledby="backend-h">
-  <h2 id="backend-h" class="font-bold">Backend on this device</h2>
+<section id="backend-panel" class="group-card" aria-labelledby="backend-h">
+  <h2 id="backend-h" class="group-title">Backend on this device</h2>
   {{if .Error}}<p class="mt-2 text-danger" role="alert">{{.Error}}</p>{{else}}
   {{if .Unavailable}}
   <p class="mt-2" role="alert"><span class="badge badge-warn">Unavailable</span> You chose <span class="font-semibold">{{.BackendID}}</span>, which is no longer registered. Nothing else was picked in its place; choose a replacement.</p>
@@ -132,29 +141,29 @@
     <span class="badge">{{if eq .Mode "manual"}}Your choice{{else}}Automatic{{end}}</span>
     <span class="badge {{if eq .Rating "supported"}}badge-ok{{else if eq .Rating "likely"}}{{else}}badge-warn{{end}}">{{.RatingLabel}}</span></p>
   {{range .Reasons}}<p class="mt-1 text-sm text-muted">{{.}}</p>{{end}}
-  {{range .Warnings}}<p class="mt-1 text-sm">⚠ {{.}}</p>{{end}}
+  {{range .Warnings}}<p class="mt-1 text-sm">{{.}}</p>{{end}}
   {{if .DownloadBytes}}<p class="mt-1 text-sm">This variant needs {{size .DownloadBytes}} more to download before it can run.</p>{{end}}
   {{end}}
   {{if and (eq .Mode "manual") .Recommended}}<p class="mt-1 text-sm text-muted">Automatic selection would use {{.Recommended}}.</p>{{end}}
   {{with .Message}}<p class="mt-2 text-sm" role="status">{{.}}</p>{{end}}
   <form class="mt-3 grid gap-2" hx-post="/app/models/backend/{{.ModelID}}" hx-target="#backend-panel" hx-swap="outerHTML">
-    <label class="text-base font-semibold" for="backend-select">Run with</label>
-    <select id="backend-select" name="backend" class="input min-h-11">
+    <label class="field-label" for="backend-select">Run with</label>
+    <select id="backend-select" name="backend" class="input">
       {{if or (not .BackendID) .Unavailable}}<option value="" selected disabled>Choose a backend…</option>{{end}}
       {{range .Options}}
-      <option value="{{.ID}}" {{if .Selected}}selected{{end}}>{{.Name}} — {{.RatingLabel}}{{if .Recommended}} (recommended){{end}} · {{.Install}}</option>
+      <option value="{{.ID}}" {{if .Selected}}selected{{end}}>{{.Name}} · {{.RatingLabel}}{{if .Recommended}} (recommended){{end}} · {{.Install}}</option>
       {{end}}
     </select>
-    <p class="text-sm text-muted">Starting the model still checks its files, memory and hardware, and reports the backend's own errors.</p>
+    <p class="text-sm text-muted">Starting the model still checks its files, memory and hardware, and reports the backend’s own errors.</p>
     <div class="flex flex-wrap gap-2">
       <button type="submit" class="btn btn-primary">Use this backend</button>
       {{if eq .Mode "manual"}}<button type="submit" name="reset" value="1" class="btn btn-quiet">Reset to automatic</button>{{end}}
     </div>
   </form>
-  <details class="mt-3">
-    <summary class="min-h-11 cursor-pointer text-base font-semibold">Why each backend is rated this way</summary>
+  <details class="disclosure mt-2">
+    <summary>Why each backend is rated this way</summary>
     <ul class="mt-2 space-y-1 text-sm">
-      {{range .Options}}<li><span class="font-semibold">{{.Name}}</span>: {{.RatingLabel}}{{with .Reason}} — {{.}}{{end}}{{range .Warnings}}; {{.}}{{end}}</li>{{end}}
+      {{range .Options}}<li><span class="font-semibold">{{.Name}}</span>: {{.RatingLabel}}{{with .Reason}}. {{.}}{{end}}{{range .Warnings}} {{.}}{{end}}</li>{{end}}
     </ul>
   </details>
   {{end}}
@@ -167,17 +176,17 @@
     {{template "sheet-head" (dict "ID" "voice-add-title" "Title" "Add a voice")}}
     <form class="grid gap-4 px-4 pb-2" hx-post="{{.Post}}" hx-encoding="multipart/form-data" hx-target="{{.Target}}" hx-swap="outerHTML"
       hx-disabled-elt="find button[type=submit]" data-audio-form data-reset-on-success data-close-sheet-on-success>
-      <label class="grid gap-1"><span class="font-semibold">Name</span>
+      <label class="grid gap-1"><span class="field-label">Name</span>
         <input class="input" name="name" required maxlength="48" autocomplete="off"></label>
       <div class="grid gap-1"><span id="voice-recording-label" class="font-semibold">Recording <span class="font-normal text-muted">({{.List.Limits.MinSeconds}} to {{.List.Limits.MaxSeconds}} seconds of clear speech)</span></span>
         <div class="flex flex-wrap items-center gap-2">
           <input class="input min-w-0 flex-1" type="file" name="audio" aria-labelledby="voice-recording-label" accept="audio/*" data-audio-input required>
           <button type="button" class="btn btn-quiet rounded-full" data-record>Record</button>
         </div>
-        <p class="text-sm text-muted" data-audio-status aria-live="polite">Upload a file or record here; it is converted to WAV in the browser.</p>
+        <p class="text-sm text-muted" data-audio-status aria-live="polite">Choose a recording, or make one here.</p>
         <audio controls class="hidden w-full" data-audio-preview></audio>
       </div>
-      <label class="flex min-h-11 items-center gap-3 text-base"><input type="checkbox" name="consent" value="true" required class="size-5 shrink-0 accent-[var(--lb-accent)]"> <span>{{.List.ConsentStatement}}</span></label>
+      <label class="flex min-h-11 items-center gap-3 text-base"><input type="checkbox" name="consent" value="true" required class="tick"> <span>{{.List.ConsentStatement}}</span></label>
       <button type="submit" class="btn btn-primary w-full">Add voice</button>
     </form>
   </dialog>

@@ -364,10 +364,12 @@ describe("limits on what a backend sends", () => {
     expect((await own.chat("fake:burst 5", { stream: true })).body).toContain("[DONE]")
   })
 
-  test("a busy speech backend is waited out for a bounded time", async () => {
-    const { g: own } = await mediaGateway("tts", SPEECH_MODEL, { speechBusyForMs: 500 })
-    const r = await own.post("/v1/audio/speech", { model: SPEECH_MODEL, input: "fake:busy", voice: "default" })
-    expect(retryable(r)).toEqual([503, "service_unavailable", true])
+  test("a speech backend that stays busy is stopped, and the next request starts it again", async () => {
+    const { g: own, svc } = await mediaGateway("tts", SPEECH_MODEL, { speechBusyForMs: 500 })
+    const speak = (input: string) => own.post("/v1/audio/speech", { model: SPEECH_MODEL, input, voice: "default" })
+    expect(retryable(await speak("fake:busy"))).toEqual([503, "backend_busy", true])
+    expect(svc.running()).toBe("")
+    expect((await speak("hello")).status).toBe(200)
   })
 })
 

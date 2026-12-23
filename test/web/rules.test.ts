@@ -7,7 +7,7 @@ import { Req } from "../../src/web/http.ts"
 import { decodeRun } from "../../src/web/labruns.ts"
 import { languageName, segment as transcriptSegment } from "../../src/web/labtranscript.ts"
 import type { CatalogRow } from "../../src/web/models.ts"
-import { chooseFrom, installFailure, paceLeft, withForecast } from "../../src/web/welcome.ts"
+import { chooseFrom, installFailure, paceLeft, withLiveState } from "../../src/web/welcome.ts"
 import { run } from "../runtime/llmtest.ts"
 import { openApp, person } from "./harness.ts"
 
@@ -23,7 +23,9 @@ const row = (ID: string, rest: Partial<CatalogRow> = {}): CatalogRow => ({
   Forecast: false,
   MayNotFit: "",
   Installed: false,
+  Installing: false,
   EditsPictures: false,
+  CanManage: false,
   ...rest
 })
 
@@ -136,7 +138,7 @@ describe("forecasts", () => {
     ]
   ])("a model %s", async (_, admission, before, after) => {
     const { ui } = openApp({ api: { "/_localbase/models/m/admission": admission, "/_localbase/host": host } })
-    const [got] = await run(withForecast(ui, request(), [row("m", before)]))
+    const [got] = await run(withLiveState(ui, request(), [row("m", before)]))
     expect(got).toMatchObject(after)
   })
 })

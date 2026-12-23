@@ -149,32 +149,64 @@ const labEnvironment = (dir: string, rootDir: string, bin: string): Record<strin
   }
 }
 
+interface Keys {
+  readonly user: string
+  readonly admin: string
+}
+
 export interface Gateway {
   readonly root: string
   readonly base: string
-  readonly keys: { readonly user: string; readonly admin: string }
+  readonly keys: Keys
+  readonly pid: number
   /** SIGTERM, then SIGKILL after 30 s; the exit code. */
   readonly stop: () => Promise<number | null>
   /** The JSON events serve printed (a foreground gateway mirrors each). */
   readonly events: () => ReadonlyArray<Record<string, unknown>>
 }
 
-/** A root in dir and a gateway on it, its runtimes on ports from runtimePortBase, once it answers /health. */
-export const start = async (dir: string, o: { edit?: boolean; runtimePortBase?: number } = {}): Promise<Gateway> => {
-  const [bin, rootDir, logPath] = [join(dir, "bin"), join(dir, "root"), join(dir, "serve.log")]
+export interface ServeOptions {
+  readonly port?: number
+  /** The first of the runtimes' ports. */
+  readonly runtimePortBase?: number
+  readonly env?: Record<string, string>
+}
+
+const pathsIn = (dir: string) => ({
+  bin: join(dir, "bin"),
+  rootDir: join(dir, "root"),
+  logPath: join(dir, "serve.log")
+})
+
+/** A root in dir and a gateway on it, once it answers /health. */
+export const start = async (dir: string, o: ServeOptions & { edit?: boolean } = {}): Promise<Gateway> => {
+  const { bin, rootDir } = pathsIn(dir)
   for (const name of ["home", "run"]) fs.mkdirSync(join(dir, name), { recursive: true, mode: 0o700 })
   linkFakes(bin)
   writePrivate(dir, "host.json", HOST)
   const images = o.edit === true ? [IMAGE, EDIT] : [IMAGE]
   const keys = await writeRoot(rootDir, images)
   writeLabBackends(rootDir, bin)
-  const port = freePort()
+  const g = await serve(dir, keys, o)
+  try {
+    for (const id of [CHAT_SMALL, CHAT_LARGE, EMBEDDING, DECISION, STT, TTS, ...images]) await ensureBackend(g, id)
+    return g
+  } catch (e) {
+    await g.stop()
+    throw e
+  }
+}
+
+/** A gateway on the root that {@link start} made in dir, once it answers /health. */
+export const serve = async (dir: string, keys: Keys, o: ServeOptions = {}): Promise<Gateway> => {
+  const { bin, rootDir, logPath } = pathsIn(dir)
+  const port = o.port ?? freePort()
   const base = `http://127.0.0.1:${port}`
   const flags = `--host 127.0.0.1 --port ${port} --runtime-port-base ${o.runtimePortBase ?? freePort(5)} --ctx-size 8192`
   const log = fs.openSync(logPath, "a", 0o600)
   const proc = Bun.spawn(
     [process.execPath, join(REPO, "src/main.ts"), "--root", rootDir, "serve", ...flags.split(" ")],
-    { env: labEnvironment(dir, rootDir, bin), stdout: log, stderr: log, stdin: "ignore" }
+    { env: { ...labEnvironment(dir, rootDir, bin), ...o.env }, stdout: log, stderr: log, stdin: "ignore" }
   )
   fs.closeSync(log)
   const running = () => proc.exitCode === null && proc.signalCode === null
@@ -197,12 +229,11 @@ export const start = async (dir: string, o: { edit?: boolean; runtimePortBase?: 
       (r) => r.status === 200,
       () => false
     )
-  const g: Gateway = { root: rootDir, base, keys, stop, events }
+  const g: Gateway = { root: rootDir, base, keys, pid: proc.pid, stop, events }
   try {
     for (const deadline = Date.now() + 60_000; !(await healthy()); await Bun.sleep(50))
       if (!running() || Date.now() > deadline)
         throw new Error(`the gateway did not start: ${fs.readFileSync(logPath, "utf8")}`)
-    for (const id of [CHAT_SMALL, CHAT_LARGE, EMBEDDING, DECISION, STT, TTS, ...images]) await ensureBackend(g, id)
     return g
   } catch (e) {
     await stop()

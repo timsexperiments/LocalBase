@@ -50,7 +50,7 @@ There is one active model for each type: chat (which includes embeddings and dec
 
 Before a backend starts, `memory/controller.ts` reserves its demand against the memory that is free, less a reserve for the system. A model that can never fit is refused with 422, and one that doesn't fit now with 503.
 
-- `memory/host.ts` reads the machine. `memory/gpupool.ts` covers a discrete GPU, and `placement/` decides how to split a model between it and the CPU.
+- `memory/host.ts` reads the machine. `memory/gpupool.ts` covers a discrete GPU, and `placement/` decides how to split a model between it and the CPU. `runtime/gpuPin.ts` holds the backend to that GPU.
 - The demand is the peak seen on this machine, a checked-in measurement, one from the catalog feed, or an estimate (`memory/estimate.ts`), in that order. See [memory calibration](memory-calibration.md).
 - `runtime/recovery.ts` stops idle runtimes to make room. `runtime/pressure.ts` watches free memory every 2 seconds and stops runtimes when it runs short.
 

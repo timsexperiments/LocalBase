@@ -9,13 +9,13 @@ import { installation } from "../catalog/download.ts"
 import { hasCapability, isDecision, isEmbedding, totalArtifactBytes, type Spec } from "../catalog/spec.ts"
 import { ineligible } from "../conf/conf.ts"
 import { reserveBytes } from "../memory/controller.ts"
-import { GIB } from "../memory/estimate.ts"
-import type { HostProvider } from "../memory/host.ts"
+import { type HostProvider, machineMemory } from "../memory/host.ts"
 import type { Root } from "../root/root.ts"
 import { observedFit } from "../runtime/fit.ts"
 import type { Config } from "../store/config.ts"
 import { ReadError } from "../store/errors.ts"
 import type { Store } from "../store/handle.ts"
+import { deviceBackends } from "./deviceBackends.ts"
 
 const chat = (s: Spec) => s.kind === "llm" && s.llmRuntime === undefined
 export const TASKS: Readonly<Record<string, (s: Spec) => boolean>> = {
@@ -78,10 +78,11 @@ export const planTask = (e: TaskRoot, request: TaskRequest) =>
     const policy = e.config.systemReserve
     const reserve = reserveBytes({ percent: policy.percent, minimumGB: policy.minimumGb }, topology.systemCapacity)
     const disk = freeBytes(join(e.root.dir, "models"))
-    const unchecked = ["backend", "runtime_download", "inference"]
+    const unchecked = ["runtime_download", "inference"]
     if (api === "responses") unchecked.push("client_compatibility")
     if (!topology.unified || available < 0) unchecked.push("memory_admission")
     if (disk === null) unchecked.push("disk_space")
+    const backendFor = yield* deviceBackends(e.root, e.store)
     const models = []
     for (const s of e.catalog.all()) {
       if (id && s.modelId !== id) continue
@@ -94,7 +95,7 @@ export const planTask = (e: TaskRoot, request: TaskRequest) =>
         if (id) return yield* new UnsuitableModelError({ message: "This model does not support the requested task." })
         continue
       }
-      const { fit, err } = yield* observedFit(e.store, e.catalog, s, Math.floor(topology.systemCapacity / GIB))
+      const { fit, err } = yield* observedFit(e.store, e.catalog, s, machineMemory(topology))
       if (err !== undefined) return yield* new ReadError({ step: "reading memory peaks", cause: err, kind: "" })
       const files = yield* installation(s, join(e.root.dir, "models", s.kind))
       const present = files.complete && s.artifacts.length > 0
@@ -108,27 +109,32 @@ export const planTask = (e: TaskRoot, request: TaskRequest) =>
         reasons.push("missing_integrity_metadata")
       const restriction = ineligible(s, e.config.allowExperimental)
       if (restriction) reasons.push("ineligible")
-      if (limit !== undefined && fit.minVramGb > limit) reasons.push("over_vram_limit")
+      const { backendId, runs } = yield* backendFor(s)
+      if (runs === "no") reasons.push("no_backend")
+      if (limit !== undefined && (fit.gpuMemoryGb || fit.minVramGb) > limit) reasons.push("over_vram_limit")
       if (bytes === null && max !== undefined) reasons.push("size_unknown")
       if (bytes !== null && max !== undefined && bytes > max * 1_000_000) reasons.push("over_weight_budget")
       if (bytes !== null && disk !== null && bytes > disk) reasons.push("disk_space")
       // Discrete accelerators have separate pools. A system RAM snapshot cannot predict their placement.
       if (pressure === "critical") reasons.push("critical_memory_pressure")
       if (topology.unified) {
-        const needed = fit.minVramGb * GIB
+        const needed = fit.demandBytes
         if (topology.systemCapacity > 0 && needed + reserve > topology.systemCapacity) reasons.push("system_capacity")
         else if (available >= 0 && needed + reserve > available) reasons.push("free_memory")
-        if (topology.gpuWorkingSetBytes > 0 && needed > topology.gpuWorkingSetBytes) reasons.push("gpu_working_set")
+        if (topology.gpuWorkingSetBytes > 0 && fit.acceleratorBytes > topology.gpuWorkingSetBytes)
+          reasons.push("gpu_working_set")
       }
       models.push({
         modelId: s.modelId,
         kind: s.kind,
+        backendId: backendId || null,
         trust: s.trust,
         commercialStatus: s.commercialStatus,
         licenseNotes: s.catch,
         filesPresent: present,
         missingWeightBytes: bytes,
         planningMinimumGiB: fit.minVramGb,
+        gpuMemoryGiB: fit.gpuMemoryGb,
         memorySource: fit.source,
         reasons,
         restriction
@@ -142,6 +148,7 @@ export const planTask = (e: TaskRoot, request: TaskRequest) =>
         a.modelId.localeCompare(b.modelId)
     )
     const pick = models.find((m) => m.reasons.length === 0)
+    if (pick?.backendId === null) unchecked.push("backend")
     return {
       task,
       api: api || null,

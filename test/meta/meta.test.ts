@@ -33,9 +33,10 @@ test("a model's tier is the catalog's own, or follows from its trust", () => {
 })
 
 test.each(["llm", "stt", "tts", "image"])("at most six %s models are recommended, all fitting, best first", (kind) => {
-  const minimum = (s: Spec) => fitFor(s, 0, undefined, [], catalog.plannableFeedPeaks(s)).minVramGb
+  const machine = (totalGb: number) => ({ totalGb, unified: true })
+  const minimum = (s: Spec) => fitFor(s, machine(0), undefined, [], catalog.plannableFeedPeaks(s)).minVramGb
   for (const vram of [4, 8, 24, 1000]) {
-    const picks = recommend(catalog, kind, vram)
+    const picks = recommend(catalog, catalog.all(), kind, machine(vram))
     expect(picks.length).toBeLessThanOrEqual(6)
     expect(picks.every((s) => s.kind === kind && minimum(s) <= vram)).toBe(true)
     const order = picks.map((s) => (kind === "llm" ? -minimum(s) : s.storageGb))
@@ -43,12 +44,19 @@ test.each(["llm", "stt", "tts", "image"])("at most six %s models are recommended
     if (kind === "llm") expect(picks.some((s) => s.llmRuntime !== undefined)).toBe(false)
   }
   const offered = catalog.all().filter((s) => s.kind === kind && s.llmRuntime === undefined)
-  expect(recommend(catalog, kind, 1000)).toHaveLength(Math.min(offered.length, 6))
+  expect(recommend(catalog, catalog.all(), kind, machine(1000))).toHaveLength(Math.min(offered.length, 6))
 })
 
 test("a model is projected onto this computer, and a failed read of its measurements is told", async () => {
   const store = await openStore()
-  const input = { store, rootDir: tempDir(), catalog, memoryGb: 64, cli: true, config: emptyConfig() }
+  const input = {
+    store,
+    rootDir: tempDir(),
+    catalog,
+    memory: { totalGb: 64, unified: true },
+    cli: true,
+    config: emptyConfig()
+  }
   const spec = catalog.all().find((s) => s.kind === "llm" && s.trust === "qualified")!
   const before = await run(project(input, spec))
   expect(before.problems).toEqual([])

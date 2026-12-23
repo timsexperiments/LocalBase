@@ -12,7 +12,7 @@ import type { Catalog } from "../catalog/catalog.ts"
 import { loadRoot } from "../catalog/feed.ts"
 import type { Spec } from "../catalog/spec.ts"
 import { updateConfig } from "../conf/active.ts"
-import { activateFirstInstall, canBeDefaultLlm, ineligible } from "../conf/conf.ts"
+import { enableInstalled, canBeDefaultLlm, ineligible } from "../conf/conf.ts"
 import * as Install from "../install/install.ts"
 import { REASON_INTERRUPTED, REASON_UNKNOWN, reasonOfCause } from "../install/reason.ts"
 import { withOperation } from "../lease/lease.ts"
@@ -385,10 +385,10 @@ export class ModelManagement {
     Effect.uninterruptible
   )
 
-  /** A freshly installed chat model becomes the default when the current one can't run. */
-  activateFirstInstall(spec: Spec): Effect.Effect<void, ManagementFailure> {
+  /** A freshly installed model can be used at once, and becomes the default when the current one can't run. */
+  enableInstalled(spec: Spec): Effect.Effect<void, ManagementFailure> {
     return this.updateConfig((c) => {
-      activateFirstInstall(c, spec, this.opts.catalog, (other) => !this.missingFiles(other))
+      enableInstalled(c, spec, this.opts.catalog, (other) => !this.missingFiles(other))
       return Result.succeed(undefined)
     })
   }
@@ -696,11 +696,11 @@ export class ModelManagement {
   }
 
   /** Before the operation reads complete, which means ready to use. A failure here doesn't fail the install. */
-  private activateInstalled(spec: Spec) {
-    return this.activateFirstInstall(spec).pipe(
+  private makeUsable(spec: Spec) {
+    return this.enableInstalled(spec).pipe(
       Effect.catch((e) =>
-        Effect.logError("Could not make the installed model the default.").pipe(
-          Effect.annotateLogs({ event: "models.activate-failed", model_id: spec.modelId, error: e.message })
+        Effect.logError("Could not enable the installed model.").pipe(
+          Effect.annotateLogs({ event: "models.enable-failed", model_id: spec.modelId, error: e.message })
         )
       )
     )
@@ -760,7 +760,7 @@ export class ModelManagement {
         work = yield* Effect.forkChild(leased, { uninterruptible: true })
         if (cancelled) yield* Fiber.interrupt(work)
         const exit = yield* Fiber.await(work)
-        if (Exit.isSuccess(exit)) yield* self.activateInstalled(spec)
+        if (Exit.isSuccess(exit)) yield* self.makeUsable(spec)
         if (Exit.isSuccess(exit) || accepted) {
           m.operations.set(spec.modelId, self.outcome(spec, running, exit, cancelled))
         }

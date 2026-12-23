@@ -7,12 +7,11 @@
 import { Data, Effect } from "effect"
 import * as fs from "node:fs"
 import { dirname, join } from "node:path"
-import { hfEndpoint, hfToken as resolveHfToken } from "../hub/settings.ts"
+import { hfEndpoint } from "../hub/settings.ts"
 import { inspectFileSync, type Inspection, inspectVariantSync } from "../models/inspect.ts"
 import {
   type Artifact,
   artifact,
-  HASH_AUTHORITATIVE,
   HASH_OBSERVED,
   known,
   type Model,
@@ -34,18 +33,15 @@ import {
   removeQuietly,
   ResumeError,
   sha256File,
-  sizeOf,
   TransportError,
   TruncatedError
 } from "./download.ts"
 import { Budget, budgetFor, checkSpace, pruneStaging } from "./limits.ts"
 import { importedDir, type Plan, progress as progressOf, type ReportProgress, stagingDir } from "./plan.ts"
 import { AcquireError, redactorFor } from "./profiles.ts"
-import { escapePath } from "./resolveText.ts"
 
 /** What a person is told, in Progress.note. */
 export const NOTE_CANNOT_RESUME = "This source can't be resumed, so the download started again."
-export const NOTE_FETCHED_AGAIN = "A file did not match its checksum and was fetched again."
 
 /** A trusted checksum did not match; nothing was published. */
 export class HashMismatchError extends Data.TaggedError("HashMismatchError")<{
@@ -271,68 +267,4 @@ export const importPlan = Effect.fnUntraced(function* (
 ) {
   const f = yield* fetchPlan(rootDir, p, progress)
   return yield* f.publish
-})
-
-/**
- * Downloads a variant's missing artifacts from their pinned Hugging Face sources into dir, checks
- * each against its authoritative size and sha256, and moves it into place. A file already there is
- * kept when its sha256 matches, and otherwise fetched again, with a Progress.note saying so.
- */
-export const fetchPinned = Effect.fnUntraced(function* (
-  dir: string,
-  arts: ReadonlyArray<Artifact>,
-  savedToken: string,
-  progress: ReportProgress = () => Effect.void
-) {
-  yield* sys(dir, () => fs.mkdirSync(dir, { recursive: true, mode: 0o700 }))
-  const staging = join(dir, ".staging")
-  yield* sys(staging, () => fs.mkdirSync(staging, { recursive: true, mode: 0o700 }))
-  const endpoint = yield* hfEndpoint
-  const token = yield* resolveHfToken(savedToken)
-  const redactor = redactorFor(undefined)
-  redactor.add(token)
-  const client = yield* newClient(undefined, token, [], false, endpoint)
-  for (const a of arts) {
-    const final = join(dir, a.filename)
-    const have = sizeOf(final)
-    if (have !== undefined && (a.sizeBytes === 0 || have === a.sizeBytes)) {
-      if (a.sha256 === "") continue
-      yield* progress(progressOf({ phase: "verify", file: a.filename, done: have, total: have }))
-      const sum = yield* sha256File(final)
-      if (sum === a.sha256.toLowerCase()) continue
-      // The right size isn't the right file. The source is pinned, so what comes back is checked
-      // below, and a second mismatch is an error naming the file.
-      yield* progress(progressOf({ phase: "download", file: a.filename, note: NOTE_FETCHED_AGAIN }))
-      yield* sys(final, () => fs.unlinkSync(final))
-    }
-    if (a.source.kind !== "huggingface" || a.source.repo === "" || a.source.revision === "" || a.sha256 === "") {
-      return yield* fail(`${quoted(a.filename)} has no pinned source to download it from`)
-    }
-    const partial = join(staging, a.filename + ".partial")
-    yield* download(client, {
-      url: `${endpoint}/${a.source.repo}/resolve/${a.source.revision}/${escapePath(a.source.path)}`,
-      partial,
-      expected: a.sizeBytes,
-      pinned: true,
-      redactor,
-      budget: new Budget(staging, a.sizeBytes),
-      progress: (n) => progress(progressOf({ phase: "download", file: a.filename, done: n, total: a.sizeBytes }))
-    }).pipe(Effect.mapError(importError))
-    const sum = yield* sha256File(partial)
-    if (sum !== a.sha256.toLowerCase()) {
-      removeQuietly(partial)
-      return yield* new HashMismatchError({
-        file: a.filename,
-        expected: a.sha256,
-        actual: sum,
-        trust: HASH_AUTHORITATIVE
-      })
-    }
-    yield* sys(partial, () => fs.renameSync(partial, final))
-  }
-  try {
-    fs.rmdirSync(staging)
-  } catch {
-    // not empty, or already gone
-  }
 })

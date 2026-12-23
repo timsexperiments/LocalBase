@@ -7,7 +7,7 @@ import { join } from "node:path"
 import { builtInCatalog, type Catalog } from "../../src/catalog/catalog.ts"
 import { isDecision, isEmbedding, type Spec } from "../../src/catalog/spec.ts"
 import { recordActive } from "../../src/conf/active.ts"
-import { activateFirstInstall, defaultConfig } from "../../src/conf/conf.ts"
+import { enableInstalled, defaultConfig } from "../../src/conf/conf.ts"
 import { restartDecision } from "../../src/conf/restart.ts"
 import { cloneConfig, type Config, emptyConfig } from "../../src/store/config.ts"
 import * as Store from "../../src/store/store.ts"
@@ -22,8 +22,9 @@ describe("applying a document", () => {
   const DEFERRED = "--wait requires"
   test.each([
     ["auto", false, true, "stopped", true, true],
-    ["auto", false, true, "not_installed", true, true],
+    ["auto", false, true, "not_installed", true, false],
     ["auto", false, true, "failed", true, true],
+    ["auto", false, true, "failed with no service", true, false],
     ["auto", false, true, "foreground", true, CANNOT],
     ["auto", false, true, "unknown", true, CANNOT],
     ["auto", false, true, "stopping", true, CANNOT],
@@ -35,6 +36,7 @@ describe("applying a document", () => {
     ["auto", true, false, "stopped", true, DEFERRED],
     ["auto", true, false, "not_installed", true, DEFERRED],
     ["always", true, false, "running", true, true],
+    ["always", false, true, "not_installed", true, true],
     ["always", false, false, "foreground", true, UNSAFE],
     ["always", false, false, "stopped", false, UNSAFE],
     ["never", false, true, "running", true, false],
@@ -43,7 +45,11 @@ describe("applying a document", () => {
   ] as const)(
     "--restart %s, wait %p, needs a restart %p, gateway %s, service manager %p: %p",
     (policy, wait, required, state, manager, want) => {
-      const r = restartDecision(policy, wait, required, state, manager)
+      const r = restartDecision(policy, wait, required, {
+        state: state.replace(" with no service", ""),
+        managerAvailable: manager,
+        definitionInstalled: state !== "not_installed" && !state.endsWith(" with no service")
+      })
       expect(Result.isSuccess(r) ? r.success : r.failure.message).toEqual(
         typeof want === "string" ? expect.stringContaining(want) : want
       )
@@ -51,26 +57,27 @@ describe("applying a document", () => {
   )
 })
 
-describe("a first install", async () => {
+describe("an installed model", async () => {
   const cat: Catalog = await Effect.runPromise(loadWithFormer())
   const llms = cat.all().filter((s) => s.kind === "llm")
   const chats = llms.filter((s) => !isDecision(s) && !isEmbedding(s))
-  const found = [chats[0], chats[1], llms.find(isDecision), llms.find(isEmbedding)]
-  const [chat, other, decision, embedding] = found as [Spec, Spec, Spec, Spec]
+  const speech = cat.all().find((s) => s.kind === "tts")
+  const found = [chats[0], chats[1], llms.find(isDecision), llms.find(isEmbedding), speech]
+  const [chat, other, decision, embedding, voice] = found as [Spec, Spec, Spec, Spec, Spec]
   const id = (s: Spec) => s.modelId
-  test.each<[string, Spec, string, ReadonlyArray<string>, boolean]>([
-    ["with no default", chat, "", [id(chat)], true],
-    ["when the default isn't installed", chat, id(other), [id(chat)], true],
-    ["not when the default works", chat, id(other), [id(chat), id(other)], false],
-    ["not over an imported default", chat, "imported-model", [id(chat)], false],
-    ["not when it's the default already", chat, id(chat), [id(chat)], false],
-    ["not when it isn't installed after all", chat, "", [], false],
-    ["not as a decision model", decision, "", [id(decision)], false],
-    ["not as an embedding model", embedding, id(other), [id(embedding)], false]
-  ])("becomes the active model %s", (_, spec, active, installed, becomes) => {
-    const cfg: Config = { ...emptyConfig(), active: { llm: active }, selected: { llm: [] } }
-    expect(activateFirstInstall(cfg, spec, cat, (s) => installed.includes(s.modelId))).toBe(becomes)
-    expect([cfg.active["llm"], cfg.selected["llm"]]).toEqual(becomes ? [id(spec), [id(spec)]] : [active, []])
+  test.each<[string, Spec, string, ReadonlyArray<string>, string, boolean]>([
+    ["the default when there is none", chat, "", [id(chat)], id(chat), true],
+    ["the default when that isn't installed", chat, id(other), [id(chat)], id(chat), true],
+    ["the default of its own kind", voice, "", [id(voice)], id(voice), true],
+    ["usable beside a default that works", chat, id(other), [id(chat), id(other)], id(other), true],
+    ["usable beside an imported default", chat, "imported-model", [id(chat)], "imported-model", true],
+    ["usable, not the default, as a decision model", decision, "", [id(decision)], "", true],
+    ["usable, not the default, as an embedding model", embedding, id(other), [id(embedding)], id(other), true],
+    ["neither when its files are missing after all", chat, "", [], "", false]
+  ])("becomes %s", (_, spec, active, installed, nextActive, usable) => {
+    const cfg: Config = { ...emptyConfig(), active: { [spec.kind]: active }, selected: {} }
+    expect(enableInstalled(cfg, spec, cat, (s) => installed.includes(s.modelId))).toBe(usable)
+    expect([cfg.active[spec.kind], cfg.selected[spec.kind] ?? []]).toEqual([nextActive, usable ? [id(spec)] : []])
   })
 })
 

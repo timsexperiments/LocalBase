@@ -17,7 +17,8 @@ import {
   type LLMLaunch,
   measuredLLMDemand,
   MIB,
-  observedMargin,
+  observedDemand,
+  raisedToPeak,
   resolveShape
 } from "../memory/estimate.ts"
 import type { Plan as Placement, Request as PlacementRequest } from "../placement/placement.ts"
@@ -452,8 +453,7 @@ export const backendHost = (host: string): string => {
 export const applyObserved = (d: Demand, peaks: ReadonlyArray<ObservedPeak>, shape: string): Demand => {
   for (const pk of peaks) {
     if (pk.method === "footprint" && pk.peakBytes > 0 && pk.launchShape === shape) {
-      const b = pk.peakBytes + observedMargin(pk.peakBytes)
-      return { unifiedBytes: b, hostBytes: b, acceleratorBytes: b, confidence: "observed" }
+      return observedDemand(pk.peakBytes)
     }
   }
   return d
@@ -476,13 +476,5 @@ export const raiseToObserved = (d: Demand, peaks: ReadonlyArray<ObservedPeak>, s
       high = p.peakBytes
     }
   }
-  if (high <= 0) return d
-  const b = high + observedMargin(high)
-  if (b <= d.unifiedBytes) return d
-  return {
-    unifiedBytes: Math.max(d.unifiedBytes, b),
-    hostBytes: Math.max(d.hostBytes, b),
-    acceleratorBytes: Math.max(d.acceleratorBytes, b),
-    confidence: "observed"
-  }
+  return raisedToPeak(d, high)
 }

@@ -7,14 +7,7 @@
  */
 import { Data, Effect, Result } from "effect"
 import * as fs from "node:fs"
-import {
-  fetchPinned,
-  importedDir,
-  type Plan,
-  pruneStaging,
-  type ReportProgress,
-  type Result as Imported
-} from "../acquire/acquire.ts"
+import { importedDir, type Plan, pruneStaging, type Result as Imported } from "../acquire/acquire.ts"
 import {
   definition,
   type Definition,
@@ -49,15 +42,8 @@ import {
 } from "../models/model.ts"
 import type { Root } from "../root/root.ts"
 import { FileSystemError } from "../safefile/safefile.ts"
-import { executable, hasPinnedRuntime, resolveBinary } from "../runtime/binaries.ts"
-import {
-  failure,
-  LaunchError,
-  ModelNotFoundError,
-  NotInstalledError,
-  RuntimeError,
-  type RuntimeFailure
-} from "../runtime/errors.ts"
+import { executable, hasPinnedRuntime, ownPrograms, resolveBinary } from "../runtime/binaries.ts"
+import { failure, LaunchError, ModelNotFoundError, RuntimeError, type RuntimeFailure } from "../runtime/errors.ts"
 import type { Gate, GateAnswer, Target } from "../runtime/target.ts"
 import type { Store } from "../store/handle.ts"
 import { quoted } from "../termsafe/termsafe.ts"
@@ -106,19 +92,18 @@ const runsOnThisPlatform = (d: Definition): boolean =>
 
 const cpuOnly = (d: Definition): boolean => d.platforms.every((p) => p.accelerator === "cpu")
 
-/** Reports a backend's install state from the managed runtime layout (and a custom backend's own executable). */
+/** Reports a backend's install state from the managed runtime layout and the person's own programs. */
 export const installState =
-  (runtimesDir: string) =>
+  (runtimesDir: string, programs: Readonly<Record<string, string>>) =>
   (d: Definition): string => {
     if (!runsOnThisPlatform(d)) return MISSING
     if (d.launch !== undefined && d.launch.command !== "") return executable(d.launch.command) ? INSTALLED : MISSING
-    if (d.runtime === undefined) return MISSING
-    if (typeof resolveBinary(runtimesDir, d.runtime.executable) === "string") {
-      // a managed package for another build does not run this one
-      return d.runtime.managed || cpuOnly(d) ? INSTALLED : MISSING
-    }
-    if ((d.runtime.managed || cpuOnly(d)) && hasPinnedRuntime(d.runtime.executable)) return INSTALLABLE
-    return MISSING
+    // A program of the same name may be another build, which does not run this one.
+    if (d.runtime === undefined || !(d.runtime.managed || cpuOnly(d))) return MISSING
+    const own = programs[d.runtime.executable]
+    if (own) return executable(own) ? INSTALLED : MISSING
+    if (typeof resolveBinary(runtimesDir, d.runtime.executable) === "string") return INSTALLED
+    return hasPinnedRuntime(d.runtime.executable) ? INSTALLABLE : MISSING
   }
 
 /** Reports a managed package for a built-in backend on this platform. */
@@ -128,14 +113,33 @@ export const packaged = (d: Definition): boolean =>
   hasPinnedRuntime(d.runtime.executable) &&
   (d.runtime.managed || cpuOnly(d))
 
+export const catalogEntry = (root: Root, s: Spec): Entry => ({
+  model: fromSpec(s),
+  dir: root.modelsDir(s.kind),
+  imported: false,
+  spec: s
+})
+
+/** The backend that runs a model on a device: the one chosen for it there, else the recommended one. */
+export const selectionOf = Effect.fnUntraced(function* (
+  device: {
+    readonly registry: Registry
+    readonly host: Host
+    readonly deviceId: string
+    readonly store: Store | undefined
+  },
+  e: Entry,
+  inspections: ReadonlyMap<string, Inspection> = inspectEntry(e)
+) {
+  const c = device.store === undefined ? undefined : yield* device.store.backendChoice(e.model.id, device.deviceId)
+  const choice = c === undefined ? undefined : { mode: MODE_MANUAL, backendId: c.backendId, variantId: c.variantId }
+  return resolve(device.registry, e.model, device.host, inspections, choice)
+})
+
 const LLM_TASKS = ["chat", "embeddings", "decision"]
 
 /** The model view of one root on this device. */
 export class Library {
-  /** Lets a launch download a selected catalog variant's pinned files (serve --install-missing). */
-  installMissing = false
-  /** The saved Hugging Face token. */
-  hfToken: () => string = () => ""
   readonly jobs: Jobs
   /** Where changes made through this library are recorded; the gateway and its pages share it. */
   readonly changes = new ChangeLog()
@@ -148,9 +152,10 @@ export class Library {
     readonly catalog: Catalog,
     readonly registry: Registry,
     readonly deviceId: string,
-    accelerators: ReadonlyArray<string>
+    accelerators: ReadonlyArray<string>,
+    private readonly programs: Readonly<Record<string, string>>
   ) {
-    this.currentHost = newHost(accelerators, registry, installState(root.runtimesDir), packaged)
+    this.currentHost = newHost(accelerators, registry, installState(root.runtimesDir, programs), packaged)
     this.jobs = new Jobs(this)
   }
 
@@ -174,7 +179,7 @@ export class Library {
     this.currentHost = newHost(
       this.currentHost.accelerators,
       this.registry,
-      installState(this.root.runtimesDir),
+      installState(this.root.runtimesDir, this.programs),
       packaged
     )
   }
@@ -183,10 +188,6 @@ export class Library {
   host(): Host {
     this.refresh()
     return this.currentHost
-  }
-
-  private catalogEntry(s: Spec): Entry {
-    return { model: fromSpec(s), dir: this.root.modelsDir(s.kind), imported: false, spec: s }
   }
 
   imported() {
@@ -198,7 +199,7 @@ export class Library {
     // Refreshed each time the effect runs, not when it is built.
     return Effect.suspend(() => {
       this.refresh()
-      const catalog = this.catalog.all().map((s) => this.catalogEntry(s))
+      const catalog = this.catalog.all().map((s) => catalogEntry(this.root, s))
       return Effect.map(this.imported(), (imported) => [...catalog, ...imported])
     })
   }
@@ -214,7 +215,7 @@ export class Library {
     const self = this
     return Effect.gen(function* () {
       const s = self.catalog.byId(id)
-      if (s !== undefined) return self.catalogEntry(s)
+      if (s !== undefined) return catalogEntry(self.root, s)
       const found = (yield* self.imported()).find((e) => e.model.id === id)
       if (found === undefined) return yield* new NotFoundError()
       return found
@@ -227,12 +228,9 @@ export class Library {
 
   /** Resolves the backend that runs a model on this device. */
   selection(e: Entry) {
-    const self = this
-    return Effect.gen(function* () {
-      self.refresh()
-      const c = yield* self.store.backendChoice(e.model.id, self.deviceId)
-      const choice = c === undefined ? undefined : { mode: MODE_MANUAL, backendId: c.backendId, variantId: c.variantId }
-      return resolve(self.registry, e.model, self.host(), self.inspect(e), choice)
+    return Effect.suspend(() => {
+      const { registry, deviceId, store } = this
+      return selectionOf({ registry, deviceId, store, host: this.host() }, e)
     })
   }
 
@@ -300,13 +298,10 @@ export class Library {
     return this.gateFor(...LLM_TASKS)
   }
 
-  /**
-   * Resolves models of the given tasks through the selection, under the caller's fiber: a download a launch
-   * starts stops when the launch does. Only a launch (install) downloads, and only with installMissing.
-   */
+  /** Resolves models of the given tasks through the selection. */
   gateFor(...tasks: ReadonlyArray<string>): Gate {
     const self = this
-    return (modelId, install) =>
+    return (modelId) =>
       Effect.gen(function* () {
         const got = yield* Effect.result(self.get(modelId))
         if (Result.isFailure(got)) {
@@ -358,13 +353,6 @@ export class Library {
             })
           }
         }
-        if (!e.imported && t.variant.id !== "default" && s.needsDownload.length > 0) {
-          if (!install || !self.installMissing) return { target: t, missing: new NotInstalledError({ modelId }) }
-          const fetched = yield* Effect.result(
-            fetchPinned(e.dir, t.variant.artifacts, self.hfToken(), self.logNote(modelId))
-          )
-          if (Result.isFailure(fetched)) return { target: t, missing: failure(errorText(fetched.failure)) }
-        }
         if (e.imported && s.needsDownload.length > 0) {
           return {
             target: t,
@@ -376,16 +364,6 @@ export class Library {
         }
         return { target: t }
       })
-  }
-
-  /** What a download has to tell a person goes in the log, since a launch has no page. */
-  logNote(modelId: string): ReportProgress {
-    return (p) =>
-      p.note === ""
-        ? Effect.void
-        : Effect.logWarning(p.note).pipe(
-            Effect.annotateLogs({ event: "models.download-note", model_id: modelId, file: p.file })
-          )
   }
 
   /**
@@ -453,7 +431,7 @@ export const open = Effect.fnUntraced(function* (
 ) {
   const reg = yield* loadBackends(r.dir)
   const id = yield* probeDeviceId({})
-  const l = new Library(r, st, cat, reg, id, accelerators)
+  const l = new Library(r, st, cat, reg, id, accelerators, yield* ownPrograms)
   l.refresh()
   yield* pruneStaging(r.dir, "")
   return l

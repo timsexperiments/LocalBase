@@ -19,7 +19,9 @@ import { newGGUF, u32 } from "../gguf/builder.ts"
 import { hasExited, type Processes, waitUntilServing } from "./processes.ts"
 
 export const CHAT = "qwen3.5-4b-q4_k_m"
-const MODELS = {
+type Models = Record<"llm" | "stt" | "tts" | "image" | "video", Array<string>>
+const NO_MODELS: Models = { llm: [], stt: [], tts: [], image: [], video: [] }
+const MODELS: Models = {
   llm: [CHAT, "qwen3.8-27b-q4_k_m", "qwen3-embedding-0.6b-q8_0", "qwen3-embedding-4b-q4_k_m", "clef-flash-q4_k_m"],
   stt: ["whisper-base-q8_0"],
   tts: ["qwen3-tts-1.7b-base-q4_k_m"],
@@ -74,6 +76,8 @@ export interface GatewayOptions {
   /** Where its fake backends go. */
   readonly bin: string
   readonly env?: Record<string, string>
+  /** Starts with no models, as on the first run. */
+  readonly withoutModels?: boolean
   /** Runs once the root exists, before the gateway starts. */
   readonly prepareRoot?: (root: string, cli: Cli) => Promise<void> | void
 }
@@ -141,21 +145,23 @@ const ggufHeader = () =>
     .put(u32(4), u32(262144))
     .bytes()
 
-const createRoot = (dir: string) =>
+const createRoot = (dir: string, installed: Models) =>
   Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
         const root = yield* init(dir)
         const store = yield* Effect.acquireRelease(Store.open(root.db), (s) => Effect.ignore(s.close))
         const catalog = yield* loadWithFormer()
+        const isEmpty = Object.values(installed).every((ids) => ids.length === 0)
+        if (isEmpty) return (yield* store.createAPIKey("e2e", PERMISSIONS)).raw
         const config = defaultConfig(root.dir, 64, catalog)
-        config.selected = MODELS
-        config.active = Object.fromEntries(Object.entries(MODELS).map(([kind, ids]) => [kind, ids[0] ?? ""]))
+        config.selected = installed
+        config.active = Object.fromEntries(Object.entries(installed).map(([kind, ids]) => [kind, ids[0] ?? ""]))
         config.parallel = "1"
         config.allowExperimental = true
         yield* saveConfig(store.sql, config)
         mkdirSync(root.catalogDir, { recursive: true, mode: 0o700 })
-        for (const id of Object.values(MODELS).flat()) {
+        for (const id of Object.values(installed).flat()) {
           const model = catalog.byId(id)!
           const models = root.modelsDir(model.kind)
           mkdirSync(models, { recursive: true, mode: 0o700 })
@@ -218,9 +224,9 @@ const manage = async (base: string, key: string, path: string, body?: unknown) =
 }
 
 /** Selects the fake backend for each model that automatic selection found none for on this computer. */
-const chooseMissingBackends = async (base: string, key: string) => {
+const chooseMissingBackends = async (base: string, key: string, installed: Models) => {
   for (const { id, kind } of FAKES) {
-    for (const model of MODELS[kind]) {
+    for (const model of installed[kind]) {
       const { selection } = JSON.parse(await manage(base, key, `model-backend?model=${model}`)) as {
         readonly selection?: { readonly backendId?: string }
       }
@@ -241,13 +247,14 @@ const stopGateway = async (child: ChildProcess) => {
 
 export const startGateway = async (options: GatewayOptions): Promise<Gateway> => {
   const { dir, bin, processes, takePort } = options
+  const installed = options.withoutModels ? NO_MODELS : MODELS
   const hostFile = join(dir, "host.json")
   for (const path of [dir, bin]) mkdirSync(path, { recursive: true, mode: 0o700 })
   linkFakeBackends(bin)
   writeHost(hostFile, 48)
   for (const name of ["home", "run"]) mkdirSync(join(dir, name), { mode: 0o700 })
   const root = join(dir, "root")
-  const key = await createRoot(root)
+  const key = await createRoot(root, installed)
   defineFakeBackends(root, bin)
 
   const env = {
@@ -280,12 +287,12 @@ export const startGateway = async (options: GatewayOptions): Promise<Gateway> =>
 
   const port = await takePort()
   const args = ["--root", root, "serve", "--host", "127.0.0.1", "--port", String(port), "--ctx-size", "8192"]
-  for (const kind of Object.keys(MODELS)) args.push(`--${kind}-port`, String(await takePort()))
+  for (const kind of Object.keys(installed)) args.push(`--${kind}-port`, String(await takePort()))
   const logPath = join(dir, "serve.log")
   const child = await processes.start(process.execPath, [MAIN, ...args], { env, logPath })
   const base = `http://127.0.0.1:${port}`
   await waitUntilServing(`${base}/health`, child, logPath)
-  await chooseMissingBackends(base, key)
+  await chooseMissingBackends(base, key, installed)
 
   return {
     base,

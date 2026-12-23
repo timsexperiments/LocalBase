@@ -94,19 +94,21 @@ test("repositories, their choices and the entries made from them come out as rec
   expect(missing).toEqual([])
 })
 
+const MACHINE = { totalGb: 64, unified: true }
+
 test("searches, previews and catalog notes come out as recorded", async () => {
   const { client, missing } = recordedHub()
   for (const s of golden.searches) {
     matches(`${s.kind} ${s.query}`, await resultOf(client.search(s.kind, s.query, s.limit)), s.result)
   }
-  matches("discovery", await resultOf(discover(client, builtInCatalog(), "llm", "qwen coder", 64, 20, 12)), {
+  matches("discovery", await resultOf(discover(client, builtInCatalog(), "llm", "qwen coder", MACHINE, 20, 12)), {
     ...golden.discovery
   })
   const feed = Result.getOrThrow(parseFeed(fs.readFileSync(join(REPO, "catalog", "feed-v2.json"))))
   const { annotations } = parseAnnotations(feed.annotationItems)
   const catalog = Effect.runSync(loadLayers("", { url: "feed", entries: [], annotations }))
   for (const p of golden.previews) {
-    matches(p.repo, await resultOf(previewRepository(client, catalog, p.repo, 64)), p.preview)
+    matches(p.repo, await resultOf(previewRepository(client, catalog, p.repo, MACHINE)), p.preview)
     const info = await resultOf(client.modelInfo(p.repo))
     const sha = Result.isSuccess(info) ? info.success.sha : ""
     expect(plain(catalogNotes(catalog, p.repo, sha)), p.repo).toEqual(p.notes)

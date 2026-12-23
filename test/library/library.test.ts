@@ -1,25 +1,28 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** What is installed, which models can chat, imported definitions, and what a launch may download. */
+/** What is installed, which models can chat, imported definitions, and which files a model needs. */
 import { describe, expect, test } from "bun:test"
-import { Effect, Fiber, Result } from "effect"
+import { Result } from "effect"
 import * as fs from "node:fs"
 import { basename, join } from "node:path"
 import { importedDir } from "../../src/acquire/acquire.ts"
-import { progress } from "../../src/acquire/plan.ts"
+import { builtInCatalog } from "../../src/catalog/catalog.ts"
 import { isDecision, isEmbedding } from "../../src/catalog/spec.ts"
+import { INSTALLED, loadSync, MISSING, newHost, recommend } from "../../src/backends/backends.ts"
 import { chatCandidates, installedBytes } from "../../src/library/chatCandidates.ts"
 import { safeFile } from "../../src/library/files.ts"
 import { installedModels, looseModelFile } from "../../src/library/installed.ts"
-import { decodeModel, marshalModel, model } from "../../src/models/model.ts"
+import { installState } from "../../src/library/library.ts"
+import { model as install } from "../../src/install/install.ts"
+import { fromSpec } from "../../src/models/fromSpec.ts"
+import { decodeModel, marshalModel, model, variantById } from "../../src/models/model.ts"
 import { NotInstalledError } from "../../src/runtime/errors.ts"
 import { Service, serviceDeps } from "../../src/runtime/service.ts"
 import { emptyConfig } from "../../src/store/config.ts"
-import { failureOf, services, sleep, waitFor } from "../effects.ts"
+import { failureOf } from "../effects.ts"
 import { unified } from "../memory/memorytest.ts"
-import { capture } from "../runtime/logs.ts"
 import { afterTest } from "../tempDirs.ts"
-import { addImport, newTestLibrary, onlyVariant, placeImport, run, serve, setEnv, tempDir } from "./helpers.ts"
+import { addImport, newTestLibrary, onlyVariant, placeImport, run, tempDir } from "./helpers.ts"
 
 /** Files of these sizes in dir, without using the disk. */
 const sparse = (dir: string, files: ReadonlyArray<readonly [name: string, bytes: number]>) => {
@@ -156,78 +159,64 @@ test("an added definition is an import; deleting it takes its files too", async 
   expect(fs.existsSync(dir)).toBe(false)
 })
 
-describe("a model whose selected files are missing", () => {
+describe("Kokoro, whose own files no backend runs,", () => {
   const MODEL = "kokoro-82m-v1.0-q8"
-  const VARIANT = "crispasr-f16"
-
-  /** A library allowed to download what is missing, from a Hugging Face that answers like this. */
-  const missing = async (answer: (request: Request) => Response | Promise<Response>) => {
-    let asked = 0
-    setEnv(
-      "HF_ENDPOINT",
-      serve((request) => (asked++, answer(request)))
-    )
+  const voice = async () => {
     const l = await newTestLibrary()
-    l.installMissing = true
-    await run(l.setBackend(MODEL, "crispasr-cpu", VARIANT))
-    return { l, gate: l.gateFor("speech"), asked: () => asked }
+    await run(l.setBackend(MODEL, "crispasr-cpu", ""))
+    return { l, spec: l.catalog.byId(MODEL)! }
   }
-  const notFound = () => new Response(null, { status: 404 })
 
-  test("is downloaded for a launch only, never for a question", async () => {
-    const { gate, asked } = await missing(notFound)
-    const answered = await run(gate(MODEL, false))
-    expect(answered.missing).toBeInstanceOf(NotInstalledError)
-    expect([answered.target?.variant?.id, asked()]).toEqual([VARIANT, 0])
-    expect((await run(gate(MODEL, true))).missing).toBeDefined()
-    expect(asked()).toBeGreaterThan(0)
+  test("is installed by fetching what its backend loads", async () => {
+    const asked: Array<string> = []
+    const refuse = async (url: unknown) => (asked.push(String(url)), new Response(null, { status: 404 }))
+    const { l, spec } = await voice()
+    expect(await failureOf(install(spec, l.root.modelsDir("tts"), { fetch: refuse }))).toBeDefined()
+    expect(asked).toHaveLength(1)
+    expect(asked[0]).toMatch(/^https:\/\/huggingface\.co\/cstr\/kokoro-82m-GGUF\/resolve\/\w{40}\/kokoro-82m-f16\.gguf/)
   })
 
-  test("stops downloading when its launch is interrupted", async () => {
-    const { gate, asked } = await missing(async (request) => {
-      for (let i = 0; i < 3000 && !request.signal.aborted; i++) await sleep(10)
-      return new Response("")
-    })
-    const launch = Effect.runFork(gate(MODEL, true).pipe(Effect.provide(services)))
-    await waitFor("the download", () => asked() > 0)
-    launch.interruptUnsafe()
-    expect(await failureOf(Fiber.await(launch).pipe(Effect.timeout(5000)))).toBeUndefined()
-  })
-
-  test("is previewed at the size it will have, without a download", async () => {
-    const { l, gate, asked } = await missing(notFound)
-    const config = { ...emptyConfig(), selected: { tts: [MODEL] } }
+  test("runs once those files are here", async () => {
+    const { l, spec } = await voice()
     const deps = serviceDeps({
-      ...{ modality: "tts", kind: "tts", catalog: l.catalog, memory: unified(50).c, config: () => config, gate },
-      modelsDir: tempDir()
+      ...{ modality: "tts", kind: "tts", catalog: l.catalog, memory: unified(50).c, gate: l.gateFor("speech") },
+      ...{ modelsDir: l.root.modelsDir("tts"), config: () => ({ ...emptyConfig(), selected: { tts: [MODEL] } }) }
     })
     const service = await run(Service.make(deps))
     afterTest(() => run(service.close()))
-    const preview = (memoryOnly: boolean) => run(service.previewAdmission(MODEL, memoryOnly))
-    const refused = await run(Effect.result(service.previewAdmission(MODEL, false)))
-    expect(refused._tag === "Failure" ? refused.failure : refused.success.missing).toBeInstanceOf(NotInstalledError)
-    const absent = await preview(true)
-    const entry = await run(l.get(MODEL))
-    const variant = entry.model.variants.find((v) => v.id === VARIANT)!
+    const missing = async () => (await run(service.previewAdmission(MODEL, false))).missing
+    expect(await missing()).toBeInstanceOf(NotInstalledError)
     sparse(
-      entry.dir,
-      variant.artifacts.map((a) => [a.filename, a.sizeBytes])
+      l.root.modelsDir("tts"),
+      spec.artifacts.map((a) => [a.filename, a.expectedSizeBytes])
     )
-    const present = await preview(false)
-    expect(present.missing).toBeUndefined()
-    expect([absent.demand, absent.preview]).toEqual([present.demand, present.preview])
-    expect(asked()).toBe(0)
+    expect(await missing()).toBeUndefined()
+    const { variant } = (await run(l.gateFor("speech")(MODEL))).target!
+    expect(variant!.artifacts.map((a) => a.filename)).toEqual(spec.artifacts.map((a) => a.filename))
   })
 })
 
-test("what a launch's download has to tell goes in the log, and only that", async () => {
-  const l = await newTestLibrary()
-  const logs = capture()
-  const note = l.logNote("m")
-  for (const say of [{ done: 5 }, { note: "It was fetched again." }]) {
-    await run(note(progress({ phase: "download", file: "m.gguf", ...say })).pipe(Effect.provide(logs.layer)))
+test("every built-in model installs files that a Mac's backends run", () => {
+  const registry = loadSync("")
+  const mac = newHost(
+    ["metal", "cpu"],
+    registry,
+    () => INSTALLED,
+    () => true,
+    { os: "darwin", arch: "arm64" }
+  )
+  for (const spec of builtInCatalog().all()) {
+    const m = fromSpec(spec)
+    const { backendId, variantId } = recommend(registry, m, mac)
+    expect([spec.modelId, backendId !== ""]).toEqual([spec.modelId, spec.modelId !== "wan2.2-s2v-14b-fp8"])
+    const files = variantById(m, variantId || "default")!.artifacts.map((a) => a.filename)
+    expect(files).toEqual(spec.artifacts.map((a) => a.filename))
   }
-  expect(logs.records).toMatchObject([
-    { level: "Warn", message: "It was fetched again.", ann: { model_id: "m", file: "m.gguf" } }
-  ])
+})
+
+test("a backend is installed when the person has their own program for it, and only if it runs", () => {
+  const cpu = loadSync("").get("llama.cpp-cpu")!
+  const here = { ...cpu, platforms: [{ os: "*", arch: "*", accelerator: "cpu" }] }
+  const state = (path: string) => installState(tempDir(), { "llama-server": path })(here)
+  expect([state(process.execPath), state("/nonexistent")]).toEqual([INSTALLED, MISSING])
 })

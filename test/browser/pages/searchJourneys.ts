@@ -26,14 +26,14 @@ const shown = (selector: string) => `document.querySelector("${selector}:not([hi
 const RESULTS = `[...(${shown("[data-results]")}?.querySelectorAll("[id^=search-where]") ?? [])].map((e) => e.textContent)`
 const IS_READING = `!!${shown("[data-reading]")}`
 
-const paste = async (tab: Tab, text: string) => {
+export const paste = async (tab: Tab, text: string) => {
   await tab.evaluate(`document.querySelector("[data-text-chip]").closest("button").click()`)
   await tab.until("the text box", `document.querySelector("#search-text").open`)
   await tab.evaluate(`${fill("[data-text-box]", text)}; ${click("#search-text [data-close-sheet]")}`)
 }
 const chipSays = (count: string) =>
   `document.querySelector("[data-text-chip]").textContent === "Text · ${count}" && !(${IS_READING})`
-const ask = async (tab: Tab, question: string) => {
+export const ask = async (tab: Tab, question: string) => {
   await tab.evaluate(`${fill("#lab-prompt", question)}; document.querySelector("[data-search-form]").requestSubmit()`)
   return tab.until("the results", `(${RESULTS}).length > 0 && ${RESULTS}`)
 }

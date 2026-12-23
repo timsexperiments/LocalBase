@@ -2218,8 +2218,8 @@
               "existing": null,
               "fit": {
                 "verdict": "fits",
-                "minVramGb": 3,
-                "message": "Leaves 61.0GB headroom (estimate)"
+                "minVramGb": 2,
+                "message": "Leaves 62.0 GB to spare (estimate)"
               },
               "annotation": null
             },
@@ -2232,8 +2232,8 @@
               "existing": null,
               "fit": {
                 "verdict": "fits",
-                "minVramGb": 3,
-                "message": "Leaves 61.0GB headroom (estimate)"
+                "minVramGb": 2,
+                "message": "Leaves 62.0 GB to spare (estimate)"
               },
               "annotation": null
             },
@@ -2246,8 +2246,8 @@
               "existing": null,
               "fit": {
                 "verdict": "fits",
-                "minVramGb": 3,
-                "message": "Leaves 61.0GB headroom (estimate)"
+                "minVramGb": 2,
+                "message": "Leaves 62.0 GB to spare (estimate)"
               },
               "annotation": null
             },
@@ -2260,8 +2260,8 @@
               "existing": null,
               "fit": {
                 "verdict": "fits",
-                "minVramGb": 3,
-                "message": "Leaves 61.0GB headroom (estimate)"
+                "minVramGb": 2,
+                "message": "Leaves 62.0 GB to spare (estimate)"
               },
               "annotation": null
             },
@@ -2274,8 +2274,8 @@
               "existing": null,
               "fit": {
                 "verdict": "fits",
-                "minVramGb": 3,
-                "message": "Leaves 61.0GB headroom (estimate)"
+                "minVramGb": 2,
+                "message": "Leaves 62.0 GB to spare (estimate)"
               },
               "annotation": null
             },
@@ -2288,8 +2288,8 @@
               "existing": null,
               "fit": {
                 "verdict": "fits",
-                "minVramGb": 3,
-                "message": "Leaves 61.0GB headroom (estimate)"
+                "minVramGb": 2,
+                "message": "Leaves 62.0 GB to spare (estimate)"
               },
               "annotation": null
             },
@@ -2302,8 +2302,8 @@
               "existing": null,
               "fit": {
                 "verdict": "fits",
-                "minVramGb": 3,
-                "message": "Leaves 61.0GB headroom (estimate)"
+                "minVramGb": 2,
+                "message": "Leaves 62.0 GB to spare (estimate)"
               },
               "annotation": null
             },
@@ -2316,8 +2316,8 @@
               "existing": null,
               "fit": {
                 "verdict": "fits",
-                "minVramGb": 3,
-                "message": "Leaves 61.0GB headroom (estimate)"
+                "minVramGb": 2,
+                "message": "Leaves 62.0 GB to spare (estimate)"
               },
               "annotation": null
             },
@@ -2330,8 +2330,8 @@
               "existing": null,
               "fit": {
                 "verdict": "fits",
-                "minVramGb": 3,
-                "message": "Leaves 61.0GB headroom (estimate)"
+                "minVramGb": 2,
+                "message": "Leaves 62.0 GB to spare (estimate)"
               },
               "annotation": null
             },
@@ -2344,8 +2344,8 @@
               "existing": null,
               "fit": {
                 "verdict": "fits",
-                "minVramGb": 3,
-                "message": "Leaves 61.0GB headroom (estimate)"
+                "minVramGb": 2,
+                "message": "Leaves 62.0 GB to spare (estimate)"
               },
               "annotation": null
             },
@@ -2358,8 +2358,8 @@
               "existing": null,
               "fit": {
                 "verdict": "fits",
-                "minVramGb": 3,
-                "message": "Leaves 61.0GB headroom (estimate)"
+                "minVramGb": 2,
+                "message": "Leaves 62.0 GB to spare (estimate)"
               },
               "annotation": null
             },
@@ -2372,8 +2372,8 @@
               "existing": null,
               "fit": {
                 "verdict": "fits",
-                "minVramGb": 3,
-                "message": "Leaves 61.0GB headroom (estimate)"
+                "minVramGb": 2,
+                "message": "Leaves 62.0 GB to spare (estimate)"
               },
               "annotation": null
             },
@@ -2386,8 +2386,8 @@
               "existing": null,
               "fit": {
                 "verdict": "fits",
-                "minVramGb": 3,
-                "message": "Leaves 61.0GB headroom (estimate)"
+                "minVramGb": 2,
+                "message": "Leaves 62.0 GB to spare (estimate)"
               },
               "annotation": null
             },
@@ -2400,8 +2400,8 @@
               "existing": null,
               "fit": {
                 "verdict": "fits",
-                "minVramGb": 3,
-                "message": "Leaves 61.0GB headroom (estimate)"
+                "minVramGb": 2,
+                "message": "Leaves 62.0 GB to spare (estimate)"
               },
               "annotation": null
             },
@@ -2414,8 +2414,8 @@
               "existing": null,
               "fit": {
                 "verdict": "fits",
-                "minVramGb": 3,
-                "message": "Leaves 61.0GB headroom (estimate)"
+                "minVramGb": 2,
+                "message": "Leaves 62.0 GB to spare (estimate)"
               },
               "annotation": null
             },
@@ -2428,8 +2428,8 @@
               "existing": null,
               "fit": {
                 "verdict": "fits",
-                "minVramGb": 3,
-                "message": "Leaves 61.0GB headroom (feed)"
+                "minVramGb": 2,
+                "message": "Leaves 62.0 GB to spare (feed)"
               },
               "annotation": {
                 "repo": "bartowski/Qwen_Qwen3.5-0.8B-GGUF",
@@ -2463,8 +2463,8 @@
               "existing": null,
               "fit": {
                 "verdict": "fits",
-                "minVramGb": 3,
-                "message": "Leaves 61.0GB headroom (estimate)"
+                "minVramGb": 2,
+                "message": "Leaves 62.0 GB to spare (estimate)"
               },
               "annotation": null
             },
@@ -2477,8 +2477,8 @@
               "existing": null,
               "fit": {
                 "verdict": "fits",
-                "minVramGb": 3,
-                "message": "Leaves 61.0GB headroom (estimate)"
+                "minVramGb": 2,
+                "message": "Leaves 62.0 GB to spare (estimate)"
               },
               "annotation": null
             },
@@ -2491,8 +2491,8 @@
               "existing": null,
               "fit": {
                 "verdict": "fits",
-                "minVramGb": 3,
-                "message": "Leaves 61.0GB headroom (estimate)"
+                "minVramGb": 2,
+                "message": "Leaves 62.0 GB to spare (estimate)"
               },
               "annotation": null
             },
@@ -2505,8 +2505,8 @@
               "existing": null,
               "fit": {
                 "verdict": "fits",
-                "minVramGb": 3,
-                "message": "Leaves 61.0GB headroom (estimate)"
+                "minVramGb": 2,
+                "message": "Leaves 62.0 GB to spare (estimate)"
               },
               "annotation": null
             },
@@ -2519,8 +2519,8 @@
               "existing": null,
               "fit": {
                 "verdict": "fits",
-                "minVramGb": 3,
-                "message": "Leaves 61.0GB headroom (estimate)"
+                "minVramGb": 2,
+                "message": "Leaves 62.0 GB to spare (estimate)"
               },
               "annotation": null
             },
@@ -2533,8 +2533,8 @@
               "existing": null,
               "fit": {
                 "verdict": "fits",
-                "minVramGb": 3,
-                "message": "Leaves 61.0GB headroom (estimate)"
+                "minVramGb": 2,
+                "message": "Leaves 62.0 GB to spare (estimate)"
               },
               "annotation": null
             },
@@ -2548,7 +2548,7 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 3,
-                "message": "Leaves 61.0GB headroom (estimate)"
+                "message": "Leaves 61.0 GB to spare (estimate)"
               },
               "annotation": {
                 "repo": "bartowski/Qwen_Qwen3.5-0.8B-GGUF",
@@ -2571,8 +2571,8 @@
               "existing": null,
               "fit": {
                 "verdict": "fits",
-                "minVramGb": 4,
-                "message": "Leaves 60.0GB headroom (estimate)"
+                "minVramGb": 3,
+                "message": "Leaves 61.0 GB to spare (estimate)"
               },
               "annotation": null
             }
@@ -2635,8 +2635,8 @@
               "existing": null,
               "fit": {
                 "verdict": "fits",
-                "minVramGb": 3,
-                "message": "Leaves 61.0GB headroom (estimate)"
+                "minVramGb": 2,
+                "message": "Leaves 62.0 GB to spare (estimate)"
               },
               "annotation": null
             },
@@ -2650,7 +2650,7 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 3,
-                "message": "Leaves 61.0GB headroom (estimate)"
+                "message": "Leaves 61.0 GB to spare (estimate)"
               },
               "annotation": null
             },
@@ -2664,7 +2664,7 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 3,
-                "message": "Leaves 61.0GB headroom (estimate)"
+                "message": "Leaves 61.0 GB to spare (estimate)"
               },
               "annotation": null
             },
@@ -2678,7 +2678,7 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 3,
-                "message": "Leaves 61.0GB headroom (estimate)"
+                "message": "Leaves 61.0 GB to spare (estimate)"
               },
               "annotation": {
                 "repo": "Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF",
@@ -2709,7 +2709,7 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 3,
-                "message": "Leaves 61.0GB headroom (estimate)"
+                "message": "Leaves 61.0 GB to spare (estimate)"
               },
               "annotation": null
             },
@@ -2723,7 +2723,7 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 3,
-                "message": "Leaves 61.0GB headroom (estimate)"
+                "message": "Leaves 61.0 GB to spare (estimate)"
               },
               "annotation": null
             },
@@ -2737,7 +2737,7 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 3,
-                "message": "Leaves 61.0GB headroom (estimate)"
+                "message": "Leaves 61.0 GB to spare (estimate)"
               },
               "annotation": null
             },
@@ -2750,8 +2750,8 @@
               "existing": null,
               "fit": {
                 "verdict": "fits",
-                "minVramGb": 4,
-                "message": "Leaves 60.0GB headroom (estimate)"
+                "minVramGb": 3,
+                "message": "Leaves 61.0 GB to spare (estimate)"
               },
               "annotation": null
             }
@@ -2797,8 +2797,8 @@
               "existing": null,
               "fit": {
                 "verdict": "wont-fit",
-                "minVramGb": 168,
-                "message": "Requires 168GB (estimate), you have 64GB"
+                "minVramGb": 152,
+                "message": "Requires 152 GB (estimate), you have 64 GB"
               },
               "annotation": null
             },
@@ -2810,9 +2810,9 @@
               "modelId": "qwen3-coder-next-q4_k_m",
               "existing": null,
               "fit": {
-                "verdict": "tight",
-                "minVramGb": 53,
-                "message": "Leaves 11.0GB headroom (estimate)"
+                "verdict": "fits",
+                "minVramGb": 48,
+                "message": "Leaves 16.0 GB to spare (estimate)"
               },
               "annotation": {
                 "repo": "Qwen/Qwen3-Coder-Next-GGUF",
@@ -2857,8 +2857,8 @@
               "existing": null,
               "fit": {
                 "verdict": "tight",
-                "minVramGb": 59,
-                "message": "Leaves 5.0GB headroom (estimate)"
+                "minVramGb": 54,
+                "message": "Leaves 10.0 GB to spare (estimate)"
               },
               "annotation": null
             },
@@ -2871,8 +2871,8 @@
               "existing": null,
               "fit": {
                 "verdict": "tight",
-                "minVramGb": 61,
-                "message": "Leaves 3.0GB headroom (estimate)"
+                "minVramGb": 56,
+                "message": "Leaves 8.0 GB to spare (estimate)"
               },
               "annotation": null
             },
@@ -2885,8 +2885,8 @@
               "existing": null,
               "fit": {
                 "verdict": "wont-fit",
-                "minVramGb": 70,
-                "message": "Requires 70GB (estimate), you have 64GB"
+                "minVramGb": 64,
+                "message": "Requires 64 GB (estimate), you have 64 GB"
               },
               "annotation": null
             },
@@ -2899,8 +2899,8 @@
               "existing": null,
               "fit": {
                 "verdict": "wont-fit",
-                "minVramGb": 90,
-                "message": "Requires 90GB (estimate), you have 64GB"
+                "minVramGb": 82,
+                "message": "Requires 82 GB (estimate), you have 64 GB"
               },
               "annotation": null
             }
@@ -2961,8 +2961,8 @@
               "existing": null,
               "fit": {
                 "verdict": "fits",
-                "minVramGb": 23,
-                "message": "Leaves 41.0GB headroom (estimate)"
+                "minVramGb": 21,
+                "message": "Leaves 43.0 GB to spare (estimate)"
               },
               "annotation": null
             },
@@ -2976,7 +2976,7 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 10,
-                "message": "Leaves 54.0GB headroom (measured)"
+                "message": "Leaves 54.0 GB to spare (measured)"
               },
               "annotation": {
                 "repo": "ggml-org/Clef-Flash-GGUF",
@@ -3024,8 +3024,8 @@
               "existing": null,
               "fit": {
                 "verdict": "fits",
-                "minVramGb": 14,
-                "message": "Leaves 50.0GB headroom (estimate)"
+                "minVramGb": 13,
+                "message": "Leaves 51.0 GB to spare (estimate)"
               },
               "annotation": null
             }
@@ -3090,7 +3090,7 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 1,
-                "message": "Leaves 63.0GB headroom (estimate)"
+                "message": "Leaves 63.0 GB to spare (estimate)"
               },
               "annotation": null
             },
@@ -3104,7 +3104,7 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 1,
-                "message": "Leaves 63.0GB headroom (estimate)"
+                "message": "Leaves 63.0 GB to spare (estimate)"
               },
               "annotation": {
                 "repo": "ggerganov/whisper.cpp",
@@ -3128,7 +3128,7 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 1,
-                "message": "Leaves 63.0GB headroom (estimate)"
+                "message": "Leaves 63.0 GB to spare (estimate)"
               },
               "annotation": null
             },
@@ -3142,7 +3142,7 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 1,
-                "message": "Leaves 63.0GB headroom (estimate)"
+                "message": "Leaves 63.0 GB to spare (estimate)"
               },
               "annotation": null
             },
@@ -3156,7 +3156,7 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 1,
-                "message": "Leaves 63.0GB headroom (estimate)"
+                "message": "Leaves 63.0 GB to spare (estimate)"
               },
               "annotation": {
                 "repo": "ggerganov/whisper.cpp",
@@ -3180,7 +3180,7 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 1,
-                "message": "Leaves 63.0GB headroom (estimate)"
+                "message": "Leaves 63.0 GB to spare (estimate)"
               },
               "annotation": null
             },
@@ -3194,7 +3194,7 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 5,
-                "message": "Leaves 59.0GB headroom (estimate)"
+                "message": "Leaves 59.0 GB to spare (estimate)"
               },
               "annotation": null
             },
@@ -3208,7 +3208,7 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 3,
-                "message": "Leaves 61.0GB headroom (estimate)"
+                "message": "Leaves 61.0 GB to spare (estimate)"
               },
               "annotation": null
             },
@@ -3222,7 +3222,7 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 3,
-                "message": "Leaves 61.0GB headroom (estimate)"
+                "message": "Leaves 61.0 GB to spare (estimate)"
               },
               "annotation": null
             },
@@ -3236,7 +3236,7 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 5,
-                "message": "Leaves 59.0GB headroom (estimate)"
+                "message": "Leaves 59.0 GB to spare (estimate)"
               },
               "annotation": null
             },
@@ -3250,7 +3250,7 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 3,
-                "message": "Leaves 61.0GB headroom (estimate)"
+                "message": "Leaves 61.0 GB to spare (estimate)"
               },
               "annotation": null
             },
@@ -3264,7 +3264,7 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 2,
-                "message": "Leaves 62.0GB headroom (estimate)"
+                "message": "Leaves 62.0 GB to spare (estimate)"
               },
               "annotation": null
             },
@@ -3278,7 +3278,7 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 2,
-                "message": "Leaves 62.0GB headroom (estimate)"
+                "message": "Leaves 62.0 GB to spare (estimate)"
               },
               "annotation": null
             },
@@ -3291,8 +3291,8 @@
               "existing": "built-in",
               "fit": {
                 "verdict": "fits",
-                "minVramGb": 3,
-                "message": "Leaves 61.0GB headroom (measured)"
+                "minVramGb": 2,
+                "message": "Leaves 62.0 GB to spare (measured)"
               },
               "annotation": {
                 "repo": "ggerganov/whisper.cpp",
@@ -3327,7 +3327,7 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 5,
-                "message": "Leaves 59.0GB headroom (estimate)"
+                "message": "Leaves 59.0 GB to spare (estimate)"
               },
               "annotation": null
             },
@@ -3341,7 +3341,7 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 2,
-                "message": "Leaves 62.0GB headroom (estimate)"
+                "message": "Leaves 62.0 GB to spare (estimate)"
               },
               "annotation": null
             },
@@ -3355,7 +3355,7 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 2,
-                "message": "Leaves 62.0GB headroom (estimate)"
+                "message": "Leaves 62.0 GB to spare (estimate)"
               },
               "annotation": {
                 "repo": "ggerganov/whisper.cpp",
@@ -3379,7 +3379,7 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 3,
-                "message": "Leaves 61.0GB headroom (estimate)"
+                "message": "Leaves 61.0 GB to spare (estimate)"
               },
               "annotation": null
             },
@@ -3393,7 +3393,7 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 2,
-                "message": "Leaves 62.0GB headroom (estimate)"
+                "message": "Leaves 62.0 GB to spare (estimate)"
               },
               "annotation": null
             },
@@ -3407,7 +3407,7 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 2,
-                "message": "Leaves 62.0GB headroom (estimate)"
+                "message": "Leaves 62.0 GB to spare (estimate)"
               },
               "annotation": null
             },
@@ -3421,7 +3421,7 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 3,
-                "message": "Leaves 61.0GB headroom (estimate)"
+                "message": "Leaves 61.0 GB to spare (estimate)"
               },
               "annotation": null
             },
@@ -3434,8 +3434,8 @@
               "existing": null,
               "fit": {
                 "verdict": "fits",
-                "minVramGb": 2,
-                "message": "Leaves 62.0GB headroom (estimate)"
+                "minVramGb": 1,
+                "message": "Leaves 63.0 GB to spare (estimate)"
               },
               "annotation": null
             },
@@ -3449,7 +3449,7 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 2,
-                "message": "Leaves 62.0GB headroom (estimate)"
+                "message": "Leaves 62.0 GB to spare (estimate)"
               },
               "annotation": {
                 "repo": "ggerganov/whisper.cpp",
@@ -3473,7 +3473,7 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 2,
-                "message": "Leaves 62.0GB headroom (estimate)"
+                "message": "Leaves 62.0 GB to spare (estimate)"
               },
               "annotation": null
             },
@@ -3486,8 +3486,8 @@
               "existing": null,
               "fit": {
                 "verdict": "fits",
-                "minVramGb": 2,
-                "message": "Leaves 62.0GB headroom (estimate)"
+                "minVramGb": 1,
+                "message": "Leaves 63.0 GB to spare (estimate)"
               },
               "annotation": null
             },
@@ -3501,7 +3501,7 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 2,
-                "message": "Leaves 62.0GB headroom (estimate)"
+                "message": "Leaves 62.0 GB to spare (estimate)"
               },
               "annotation": null
             },
@@ -3515,7 +3515,7 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 2,
-                "message": "Leaves 62.0GB headroom (estimate)"
+                "message": "Leaves 62.0 GB to spare (estimate)"
               },
               "annotation": null
             },
@@ -3529,7 +3529,7 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 1,
-                "message": "Leaves 63.0GB headroom (estimate)"
+                "message": "Leaves 63.0 GB to spare (estimate)"
               },
               "annotation": null
             },
@@ -3543,7 +3543,7 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 1,
-                "message": "Leaves 63.0GB headroom (estimate)"
+                "message": "Leaves 63.0 GB to spare (estimate)"
               },
               "annotation": {
                 "repo": "ggerganov/whisper.cpp",
@@ -3567,7 +3567,7 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 1,
-                "message": "Leaves 63.0GB headroom (estimate)"
+                "message": "Leaves 63.0 GB to spare (estimate)"
               },
               "annotation": null
             },
@@ -3581,7 +3581,7 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 1,
-                "message": "Leaves 63.0GB headroom (estimate)"
+                "message": "Leaves 63.0 GB to spare (estimate)"
               },
               "annotation": null
             },
@@ -3595,7 +3595,7 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 1,
-                "message": "Leaves 63.0GB headroom (feed)"
+                "message": "Leaves 63.0 GB to spare (feed)"
               },
               "annotation": {
                 "repo": "ggerganov/whisper.cpp",
@@ -3630,7 +3630,7 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 1,
-                "message": "Leaves 63.0GB headroom (estimate)"
+                "message": "Leaves 63.0 GB to spare (estimate)"
               },
               "annotation": null
             }
@@ -3713,8 +3713,8 @@
               "existing": "built-in",
               "fit": {
                 "verdict": "fits",
-                "minVramGb": 3,
-                "message": "Leaves 61.0GB headroom (estimate)"
+                "minVramGb": 2,
+                "message": "Leaves 62.0 GB to spare (estimate)"
               },
               "annotation": {
                 "repo": "Qwen/Qwen3-Embedding-0.6B-GGUF",
@@ -3738,7 +3738,7 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 3,
-                "message": "Leaves 61.0GB headroom (estimate)"
+                "message": "Leaves 61.0 GB to spare (estimate)"
               },
               "annotation": null
             }
@@ -3777,8 +3777,8 @@
               "existing": null,
               "fit": {
                 "verdict": "fits",
-                "minVramGb": 16,
-                "message": "Leaves 48.0GB headroom (estimate)"
+                "minVramGb": 15,
+                "message": "Leaves 49.0 GB to spare (estimate)"
               },
               "annotation": {
                 "repo": "stabilityai/stable-diffusion-xl-base-1.0",
@@ -3827,8 +3827,8 @@
               "existing": null,
               "fit": {
                 "verdict": "fits",
-                "minVramGb": 33,
-                "message": "Leaves 31.0GB headroom (estimate)"
+                "minVramGb": 39,
+                "message": "Leaves 25.0 GB to spare (estimate)"
               },
               "annotation": null
             }
@@ -3853,8 +3853,8 @@
               "existing": null,
               "fit": {
                 "verdict": "fits",
-                "minVramGb": 17,
-                "message": "Leaves 47.0GB headroom (estimate)"
+                "minVramGb": 15,
+                "message": "Leaves 49.0 GB to spare (estimate)"
               },
               "annotation": null
             }
@@ -3880,7 +3880,7 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 5,
-                "message": "Leaves 59.0GB headroom (estimate)"
+                "message": "Leaves 59.0 GB to spare (estimate)"
               },
               "annotation": {
                 "repo": "Lykon/dreamshaper-8-lcm",
@@ -3958,8 +3958,8 @@
               "existing": null,
               "fit": {
                 "verdict": "fits",
-                "minVramGb": 17,
-                "message": "Leaves 47.0GB headroom (estimate)"
+                "minVramGb": 15,
+                "message": "Leaves 49.0 GB to spare (estimate)"
               },
               "annotation": null
             }
@@ -4155,8 +4155,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 15,
-                  "message": "Leaves 49.0GB headroom (estimate)"
+                  "minVramGb": 14,
+                  "message": "Leaves 50.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -4169,8 +4169,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 18,
-                  "message": "Leaves 46.0GB headroom (estimate)"
+                  "minVramGb": 16,
+                  "message": "Leaves 48.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -4183,8 +4183,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 20,
-                  "message": "Leaves 44.0GB headroom (estimate)"
+                  "minVramGb": 19,
+                  "message": "Leaves 45.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -4197,8 +4197,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 22,
-                  "message": "Leaves 42.0GB headroom (estimate)"
+                  "minVramGb": 20,
+                  "message": "Leaves 44.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -4211,8 +4211,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 21,
-                  "message": "Leaves 43.0GB headroom (estimate)"
+                  "minVramGb": 19,
+                  "message": "Leaves 45.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -4225,8 +4225,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 25,
-                  "message": "Leaves 39.0GB headroom (estimate)"
+                  "minVramGb": 23,
+                  "message": "Leaves 41.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -4239,8 +4239,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 24,
-                  "message": "Leaves 40.0GB headroom (estimate)"
+                  "minVramGb": 22,
+                  "message": "Leaves 42.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -4253,8 +4253,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 28,
-                  "message": "Leaves 36.0GB headroom (estimate)"
+                  "minVramGb": 25,
+                  "message": "Leaves 39.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -4267,8 +4267,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 34,
-                  "message": "Leaves 30.0GB headroom (estimate)"
+                  "minVramGb": 31,
+                  "message": "Leaves 33.0 GB to spare (estimate)"
                 },
                 "annotation": null
               }
@@ -4303,9 +4303,9 @@
                 "modelId": "qwen3-coder-30b-a3b-instruct-bf16",
                 "existing": null,
                 "fit": {
-                  "verdict": "wont-fit",
-                  "minVramGb": 65,
-                  "message": "Requires 65GB (estimate), you have 64GB"
+                  "verdict": "tight",
+                  "minVramGb": 59,
+                  "message": "Leaves 5.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -4318,8 +4318,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 20,
-                  "message": "Leaves 44.0GB headroom (estimate)"
+                  "minVramGb": 19,
+                  "message": "Leaves 45.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -4332,8 +4332,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 19,
-                  "message": "Leaves 45.0GB headroom (estimate)"
+                  "minVramGb": 18,
+                  "message": "Leaves 46.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -4346,8 +4346,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 14,
-                  "message": "Leaves 50.0GB headroom (estimate)"
+                  "minVramGb": 13,
+                  "message": "Leaves 51.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -4360,8 +4360,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 14,
-                  "message": "Leaves 50.0GB headroom (estimate)"
+                  "minVramGb": 13,
+                  "message": "Leaves 51.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -4374,8 +4374,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 18,
-                  "message": "Leaves 46.0GB headroom (estimate)"
+                  "minVramGb": 16,
+                  "message": "Leaves 48.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -4388,8 +4388,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 16,
-                  "message": "Leaves 48.0GB headroom (estimate)"
+                  "minVramGb": 15,
+                  "message": "Leaves 49.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -4402,8 +4402,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 20,
-                  "message": "Leaves 44.0GB headroom (estimate)"
+                  "minVramGb": 19,
+                  "message": "Leaves 45.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -4416,8 +4416,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 22,
-                  "message": "Leaves 42.0GB headroom (estimate)"
+                  "minVramGb": 20,
+                  "message": "Leaves 44.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -4430,8 +4430,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 22,
-                  "message": "Leaves 42.0GB headroom (estimate)"
+                  "minVramGb": 20,
+                  "message": "Leaves 44.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -4444,8 +4444,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 20,
-                  "message": "Leaves 44.0GB headroom (estimate)"
+                  "minVramGb": 19,
+                  "message": "Leaves 45.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -4458,8 +4458,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 25,
-                  "message": "Leaves 39.0GB headroom (estimate)"
+                  "minVramGb": 23,
+                  "message": "Leaves 41.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -4472,8 +4472,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 24,
-                  "message": "Leaves 40.0GB headroom (estimate)"
+                  "minVramGb": 22,
+                  "message": "Leaves 42.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -4486,8 +4486,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 28,
-                  "message": "Leaves 36.0GB headroom (estimate)"
+                  "minVramGb": 26,
+                  "message": "Leaves 38.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -4500,8 +4500,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 36,
-                  "message": "Leaves 28.0GB headroom (estimate)"
+                  "minVramGb": 33,
+                  "message": "Leaves 31.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -4514,8 +4514,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 12,
-                  "message": "Leaves 52.0GB headroom (estimate)"
+                  "minVramGb": 11,
+                  "message": "Leaves 53.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -4528,8 +4528,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 12,
-                  "message": "Leaves 52.0GB headroom (estimate)"
+                  "minVramGb": 11,
+                  "message": "Leaves 53.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -4542,8 +4542,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 14,
-                  "message": "Leaves 50.0GB headroom (estimate)"
+                  "minVramGb": 12,
+                  "message": "Leaves 52.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -4556,8 +4556,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 13,
-                  "message": "Leaves 51.0GB headroom (estimate)"
+                  "minVramGb": 12,
+                  "message": "Leaves 52.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -4570,8 +4570,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 16,
-                  "message": "Leaves 48.0GB headroom (estimate)"
+                  "minVramGb": 14,
+                  "message": "Leaves 50.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -4584,8 +4584,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 15,
-                  "message": "Leaves 49.0GB headroom (estimate)"
+                  "minVramGb": 13,
+                  "message": "Leaves 51.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -4598,8 +4598,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 17,
-                  "message": "Leaves 47.0GB headroom (estimate)"
+                  "minVramGb": 15,
+                  "message": "Leaves 49.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -4612,8 +4612,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 21,
-                  "message": "Leaves 43.0GB headroom (estimate)"
+                  "minVramGb": 19,
+                  "message": "Leaves 45.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -4626,8 +4626,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 25,
-                  "message": "Leaves 39.0GB headroom (estimate)"
+                  "minVramGb": 23,
+                  "message": "Leaves 41.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -4640,8 +4640,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 30,
-                  "message": "Leaves 34.0GB headroom (estimate)"
+                  "minVramGb": 27,
+                  "message": "Leaves 37.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -4654,8 +4654,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 39,
-                  "message": "Leaves 25.0GB headroom (estimate)"
+                  "minVramGb": 36,
+                  "message": "Leaves 28.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -4668,8 +4668,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 11,
-                  "message": "Leaves 53.0GB headroom (estimate)"
+                  "minVramGb": 10,
+                  "message": "Leaves 54.0 GB to spare (estimate)"
                 },
                 "annotation": null
               }
@@ -4705,8 +4705,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "tight",
-                  "minVramGb": 64,
-                  "message": "Leaves 0.0GB headroom (estimate)"
+                  "minVramGb": 58,
+                  "message": "Leaves 6.0 GB to spare (estimate)"
                 },
                 "annotation": null
               }
@@ -4742,8 +4742,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 17,
-                  "message": "Leaves 47.0GB headroom (estimate)"
+                  "minVramGb": 15,
+                  "message": "Leaves 49.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -4756,8 +4756,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 21,
-                  "message": "Leaves 43.0GB headroom (estimate)"
+                  "minVramGb": 19,
+                  "message": "Leaves 45.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -4770,8 +4770,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 23,
-                  "message": "Leaves 41.0GB headroom (estimate)"
+                  "minVramGb": 21,
+                  "message": "Leaves 43.0 GB to spare (estimate)"
                 },
                 "annotation": null
               }
@@ -4807,8 +4807,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 18,
-                  "message": "Leaves 46.0GB headroom (estimate)"
+                  "minVramGb": 16,
+                  "message": "Leaves 48.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -4821,8 +4821,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 18,
-                  "message": "Leaves 46.0GB headroom (estimate)"
+                  "minVramGb": 16,
+                  "message": "Leaves 48.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -4836,7 +4836,7 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 5,
-                  "message": "Leaves 59.0GB headroom (estimate)"
+                  "message": "Leaves 59.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -4849,8 +4849,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 6,
-                  "message": "Leaves 58.0GB headroom (estimate)"
+                  "minVramGb": 5,
+                  "message": "Leaves 59.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -4863,8 +4863,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 7,
-                  "message": "Leaves 57.0GB headroom (estimate)"
+                  "minVramGb": 6,
+                  "message": "Leaves 58.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -4877,8 +4877,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 7,
-                  "message": "Leaves 57.0GB headroom (estimate)"
+                  "minVramGb": 6,
+                  "message": "Leaves 58.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -4891,8 +4891,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 7,
-                  "message": "Leaves 57.0GB headroom (estimate)"
+                  "minVramGb": 6,
+                  "message": "Leaves 58.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -4905,8 +4905,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 7,
-                  "message": "Leaves 57.0GB headroom (estimate)"
+                  "minVramGb": 6,
+                  "message": "Leaves 58.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -4920,7 +4920,7 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 7,
-                  "message": "Leaves 57.0GB headroom (estimate)"
+                  "message": "Leaves 57.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -4933,8 +4933,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 8,
-                  "message": "Leaves 56.0GB headroom (estimate)"
+                  "minVramGb": 7,
+                  "message": "Leaves 57.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -4947,8 +4947,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 8,
-                  "message": "Leaves 56.0GB headroom (estimate)"
+                  "minVramGb": 7,
+                  "message": "Leaves 57.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -4962,7 +4962,7 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 8,
-                  "message": "Leaves 56.0GB headroom (estimate)"
+                  "message": "Leaves 56.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -4976,7 +4976,7 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 8,
-                  "message": "Leaves 56.0GB headroom (estimate)"
+                  "message": "Leaves 56.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -4989,8 +4989,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 10,
-                  "message": "Leaves 54.0GB headroom (estimate)"
+                  "minVramGb": 9,
+                  "message": "Leaves 55.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -5003,8 +5003,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 10,
-                  "message": "Leaves 54.0GB headroom (estimate)"
+                  "minVramGb": 9,
+                  "message": "Leaves 55.0 GB to spare (estimate)"
                 },
                 "annotation": null
               }
@@ -5040,8 +5040,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 3,
-                  "message": "Leaves 61.0GB headroom (estimate)"
+                  "minVramGb": 2,
+                  "message": "Leaves 62.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -5055,7 +5055,7 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 3,
-                  "message": "Leaves 61.0GB headroom (estimate)"
+                  "message": "Leaves 61.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -5069,7 +5069,7 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 3,
-                  "message": "Leaves 61.0GB headroom (estimate)"
+                  "message": "Leaves 61.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -5083,7 +5083,7 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 3,
-                  "message": "Leaves 61.0GB headroom (estimate)"
+                  "message": "Leaves 61.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -5097,7 +5097,7 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 3,
-                  "message": "Leaves 61.0GB headroom (estimate)"
+                  "message": "Leaves 61.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -5111,7 +5111,7 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 3,
-                  "message": "Leaves 61.0GB headroom (estimate)"
+                  "message": "Leaves 61.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -5125,7 +5125,7 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 3,
-                  "message": "Leaves 61.0GB headroom (estimate)"
+                  "message": "Leaves 61.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -5138,8 +5138,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 4,
-                  "message": "Leaves 60.0GB headroom (estimate)"
+                  "minVramGb": 3,
+                  "message": "Leaves 61.0 GB to spare (estimate)"
                 },
                 "annotation": null
               }
@@ -5175,8 +5175,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 17,
-                  "message": "Leaves 47.0GB headroom (estimate)"
+                  "minVramGb": 15,
+                  "message": "Leaves 49.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -5189,8 +5189,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 21,
-                  "message": "Leaves 43.0GB headroom (estimate)"
+                  "minVramGb": 19,
+                  "message": "Leaves 45.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -5203,8 +5203,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 23,
-                  "message": "Leaves 41.0GB headroom (estimate)"
+                  "minVramGb": 21,
+                  "message": "Leaves 43.0 GB to spare (estimate)"
                 },
                 "annotation": null
               }
@@ -5240,8 +5240,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "wont-fit",
-                  "minVramGb": 166,
-                  "message": "Requires 166GB (estimate), you have 64GB"
+                  "minVramGb": 151,
+                  "message": "Requires 151 GB (estimate), you have 64 GB"
                 },
                 "annotation": null
               },
@@ -5254,8 +5254,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "tight",
-                  "minVramGb": 54,
-                  "message": "Leaves 10.0GB headroom (estimate)"
+                  "minVramGb": 50,
+                  "message": "Leaves 14.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -5268,8 +5268,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "tight",
-                  "minVramGb": 61,
-                  "message": "Leaves 3.0GB headroom (estimate)"
+                  "minVramGb": 56,
+                  "message": "Leaves 8.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -5282,8 +5282,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "tight",
-                  "minVramGb": 60,
-                  "message": "Leaves 4.0GB headroom (estimate)"
+                  "minVramGb": 54,
+                  "message": "Leaves 10.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -5296,8 +5296,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "wont-fit",
-                  "minVramGb": 70,
-                  "message": "Requires 70GB (estimate), you have 64GB"
+                  "minVramGb": 64,
+                  "message": "Requires 64 GB (estimate), you have 64 GB"
                 },
                 "annotation": null
               },
@@ -5310,8 +5310,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "wont-fit",
-                  "minVramGb": 90,
-                  "message": "Requires 90GB (estimate), you have 64GB"
+                  "minVramGb": 82,
+                  "message": "Requires 82 GB (estimate), you have 64 GB"
                 },
                 "annotation": null
               },
@@ -5323,9 +5323,9 @@
                 "modelId": "qwen3-coder-next-iq4_nl",
                 "existing": null,
                 "fit": {
-                  "verdict": "tight",
-                  "minVramGb": 49,
-                  "message": "Leaves 15.0GB headroom (estimate)"
+                  "verdict": "fits",
+                  "minVramGb": 45,
+                  "message": "Leaves 19.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -5338,8 +5338,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 47,
-                  "message": "Leaves 17.0GB headroom (estimate)"
+                  "minVramGb": 43,
+                  "message": "Leaves 21.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -5351,9 +5351,9 @@
                 "modelId": "qwen3-coder-next-mxfp4_moe",
                 "existing": null,
                 "fit": {
-                  "verdict": "tight",
-                  "minVramGb": 52,
-                  "message": "Leaves 12.0GB headroom (estimate)"
+                  "verdict": "fits",
+                  "minVramGb": 48,
+                  "message": "Leaves 16.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -5366,8 +5366,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 33,
-                  "message": "Leaves 31.0GB headroom (estimate)"
+                  "minVramGb": 30,
+                  "message": "Leaves 34.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -5380,8 +5380,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 33,
-                  "message": "Leaves 31.0GB headroom (estimate)"
+                  "minVramGb": 30,
+                  "message": "Leaves 34.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -5394,8 +5394,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 42,
-                  "message": "Leaves 22.0GB headroom (estimate)"
+                  "minVramGb": 38,
+                  "message": "Leaves 26.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -5408,8 +5408,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 38,
-                  "message": "Leaves 26.0GB headroom (estimate)"
+                  "minVramGb": 35,
+                  "message": "Leaves 29.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -5421,9 +5421,9 @@
                 "modelId": "qwen3-coder-next-q4_0",
                 "existing": null,
                 "fit": {
-                  "verdict": "tight",
-                  "minVramGb": 50,
-                  "message": "Leaves 14.0GB headroom (estimate)"
+                  "verdict": "fits",
+                  "minVramGb": 45,
+                  "message": "Leaves 19.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -5435,9 +5435,9 @@
                 "modelId": "qwen3-coder-next-q4_k_m",
                 "existing": null,
                 "fit": {
-                  "verdict": "tight",
-                  "minVramGb": 53,
-                  "message": "Leaves 11.0GB headroom (estimate)"
+                  "verdict": "fits",
+                  "minVramGb": 48,
+                  "message": "Leaves 16.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -5449,9 +5449,9 @@
                 "modelId": "qwen3-coder-next-q4_k_s",
                 "existing": null,
                 "fit": {
-                  "verdict": "tight",
-                  "minVramGb": 50,
-                  "message": "Leaves 14.0GB headroom (estimate)"
+                  "verdict": "fits",
+                  "minVramGb": 45,
+                  "message": "Leaves 19.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -5464,8 +5464,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 25,
-                  "message": "Leaves 39.0GB headroom (estimate)"
+                  "minVramGb": 23,
+                  "message": "Leaves 41.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -5478,8 +5478,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 25,
-                  "message": "Leaves 39.0GB headroom (estimate)"
+                  "minVramGb": 23,
+                  "message": "Leaves 41.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -5492,8 +5492,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 28,
-                  "message": "Leaves 36.0GB headroom (estimate)"
+                  "minVramGb": 26,
+                  "message": "Leaves 38.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -5506,8 +5506,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 27,
-                  "message": "Leaves 37.0GB headroom (estimate)"
+                  "minVramGb": 24,
+                  "message": "Leaves 40.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -5520,8 +5520,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 33,
-                  "message": "Leaves 31.0GB headroom (estimate)"
+                  "minVramGb": 30,
+                  "message": "Leaves 34.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -5534,8 +5534,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 32,
-                  "message": "Leaves 32.0GB headroom (estimate)"
+                  "minVramGb": 29,
+                  "message": "Leaves 35.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -5548,8 +5548,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 43,
-                  "message": "Leaves 21.0GB headroom (estimate)"
+                  "minVramGb": 39,
+                  "message": "Leaves 25.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -5562,8 +5562,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 42,
-                  "message": "Leaves 22.0GB headroom (estimate)"
+                  "minVramGb": 39,
+                  "message": "Leaves 25.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -5576,8 +5576,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 30,
-                  "message": "Leaves 34.0GB headroom (estimate)"
+                  "minVramGb": 27,
+                  "message": "Leaves 37.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -5590,8 +5590,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 40,
-                  "message": "Leaves 24.0GB headroom (estimate)"
+                  "minVramGb": 36,
+                  "message": "Leaves 28.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -5604,8 +5604,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 37,
-                  "message": "Leaves 27.0GB headroom (estimate)"
+                  "minVramGb": 34,
+                  "message": "Leaves 30.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -5618,8 +5618,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 40,
-                  "message": "Leaves 24.0GB headroom (estimate)"
+                  "minVramGb": 37,
+                  "message": "Leaves 27.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -5632,8 +5632,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "tight",
-                  "minVramGb": 54,
-                  "message": "Leaves 10.0GB headroom (estimate)"
+                  "minVramGb": 49,
+                  "message": "Leaves 15.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -5645,9 +5645,9 @@
                 "modelId": "qwen3-coder-next-ud-q4_k_s",
                 "existing": null,
                 "fit": {
-                  "verdict": "tight",
-                  "minVramGb": 50,
-                  "message": "Leaves 14.0GB headroom (estimate)"
+                  "verdict": "fits",
+                  "minVramGb": 46,
+                  "message": "Leaves 18.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -5660,8 +5660,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "tight",
-                  "minVramGb": 54,
-                  "message": "Leaves 10.0GB headroom (estimate)"
+                  "minVramGb": 49,
+                  "message": "Leaves 15.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -5674,8 +5674,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 22,
-                  "message": "Leaves 42.0GB headroom (estimate)"
+                  "minVramGb": 20,
+                  "message": "Leaves 44.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -5688,8 +5688,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "tight",
-                  "minVramGb": 64,
-                  "message": "Leaves 0.0GB headroom (estimate)"
+                  "minVramGb": 58,
+                  "message": "Leaves 6.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -5702,8 +5702,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "tight",
-                  "minVramGb": 60,
-                  "message": "Leaves 4.0GB headroom (estimate)"
+                  "minVramGb": 55,
+                  "message": "Leaves 9.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -5716,8 +5716,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "tight",
-                  "minVramGb": 64,
-                  "message": "Leaves 0.0GB headroom (estimate)"
+                  "minVramGb": 58,
+                  "message": "Leaves 6.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -5730,8 +5730,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "wont-fit",
-                  "minVramGb": 71,
-                  "message": "Requires 71GB (estimate), you have 64GB"
+                  "minVramGb": 64,
+                  "message": "Requires 64 GB (estimate), you have 64 GB"
                 },
                 "annotation": null
               },
@@ -5744,8 +5744,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "wont-fit",
-                  "minVramGb": 78,
-                  "message": "Requires 78GB (estimate), you have 64GB"
+                  "minVramGb": 71,
+                  "message": "Requires 71 GB (estimate), you have 64 GB"
                 },
                 "annotation": null
               },
@@ -5758,8 +5758,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "wont-fit",
-                  "minVramGb": 92,
-                  "message": "Requires 92GB (estimate), you have 64GB"
+                  "minVramGb": 84,
+                  "message": "Requires 84 GB (estimate), you have 64 GB"
                 },
                 "annotation": null
               }
@@ -5795,8 +5795,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 33,
-                  "message": "Leaves 31.0GB headroom (estimate)"
+                  "minVramGb": 30,
+                  "message": "Leaves 34.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -5809,8 +5809,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 33,
-                  "message": "Leaves 31.0GB headroom (estimate)"
+                  "minVramGb": 30,
+                  "message": "Leaves 34.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -5823,8 +5823,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 8,
-                  "message": "Leaves 56.0GB headroom (estimate)"
+                  "minVramGb": 7,
+                  "message": "Leaves 57.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -5837,8 +5837,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 10,
-                  "message": "Leaves 54.0GB headroom (estimate)"
+                  "minVramGb": 9,
+                  "message": "Leaves 55.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -5851,8 +5851,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 11,
-                  "message": "Leaves 53.0GB headroom (estimate)"
+                  "minVramGb": 10,
+                  "message": "Leaves 54.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -5865,8 +5865,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 11,
-                  "message": "Leaves 53.0GB headroom (estimate)"
+                  "minVramGb": 10,
+                  "message": "Leaves 54.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -5879,8 +5879,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 11,
-                  "message": "Leaves 53.0GB headroom (estimate)"
+                  "minVramGb": 10,
+                  "message": "Leaves 54.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -5893,8 +5893,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 13,
-                  "message": "Leaves 51.0GB headroom (estimate)"
+                  "minVramGb": 12,
+                  "message": "Leaves 52.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -5907,8 +5907,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 13,
-                  "message": "Leaves 51.0GB headroom (estimate)"
+                  "minVramGb": 12,
+                  "message": "Leaves 52.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -5921,8 +5921,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 13,
-                  "message": "Leaves 51.0GB headroom (estimate)"
+                  "minVramGb": 12,
+                  "message": "Leaves 52.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -5935,8 +5935,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 13,
-                  "message": "Leaves 51.0GB headroom (estimate)"
+                  "minVramGb": 12,
+                  "message": "Leaves 52.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -5949,8 +5949,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 15,
-                  "message": "Leaves 49.0GB headroom (estimate)"
+                  "minVramGb": 13,
+                  "message": "Leaves 51.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -5963,8 +5963,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 15,
-                  "message": "Leaves 49.0GB headroom (estimate)"
+                  "minVramGb": 13,
+                  "message": "Leaves 51.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -5977,8 +5977,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 18,
-                  "message": "Leaves 46.0GB headroom (estimate)"
+                  "minVramGb": 17,
+                  "message": "Leaves 47.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -5991,8 +5991,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 18,
-                  "message": "Leaves 46.0GB headroom (estimate)"
+                  "minVramGb": 17,
+                  "message": "Leaves 47.0 GB to spare (estimate)"
                 },
                 "annotation": null
               }
@@ -6028,8 +6028,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 9,
-                  "message": "Leaves 55.0GB headroom (estimate)"
+                  "minVramGb": 8,
+                  "message": "Leaves 56.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -6042,8 +6042,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 4,
-                  "message": "Leaves 60.0GB headroom (estimate)"
+                  "minVramGb": 3,
+                  "message": "Leaves 61.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -6056,8 +6056,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 4,
-                  "message": "Leaves 60.0GB headroom (estimate)"
+                  "minVramGb": 3,
+                  "message": "Leaves 61.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -6071,7 +6071,7 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 4,
-                  "message": "Leaves 60.0GB headroom (estimate)"
+                  "message": "Leaves 60.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -6085,7 +6085,7 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 4,
-                  "message": "Leaves 60.0GB headroom (estimate)"
+                  "message": "Leaves 60.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -6099,7 +6099,7 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 4,
-                  "message": "Leaves 60.0GB headroom (estimate)"
+                  "message": "Leaves 60.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -6112,8 +6112,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 5,
-                  "message": "Leaves 59.0GB headroom (estimate)"
+                  "minVramGb": 4,
+                  "message": "Leaves 60.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -6126,8 +6126,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 5,
-                  "message": "Leaves 59.0GB headroom (estimate)"
+                  "minVramGb": 4,
+                  "message": "Leaves 60.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -6140,8 +6140,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 6,
-                  "message": "Leaves 58.0GB headroom (estimate)"
+                  "minVramGb": 5,
+                  "message": "Leaves 59.0 GB to spare (estimate)"
                 },
                 "annotation": null
               }
@@ -6177,8 +6177,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 18,
-                  "message": "Leaves 46.0GB headroom (estimate)"
+                  "minVramGb": 16,
+                  "message": "Leaves 48.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -6191,8 +6191,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 22,
-                  "message": "Leaves 42.0GB headroom (estimate)"
+                  "minVramGb": 20,
+                  "message": "Leaves 44.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -6205,8 +6205,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 28,
-                  "message": "Leaves 36.0GB headroom (estimate)"
+                  "minVramGb": 26,
+                  "message": "Leaves 38.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -6219,8 +6219,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 36,
-                  "message": "Leaves 28.0GB headroom (estimate)"
+                  "minVramGb": 33,
+                  "message": "Leaves 31.0 GB to spare (estimate)"
                 },
                 "annotation": null
               }
@@ -6257,7 +6257,7 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 5,
-                  "message": "Leaves 59.0GB headroom (estimate)"
+                  "message": "Leaves 59.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -6270,8 +6270,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 6,
-                  "message": "Leaves 58.0GB headroom (estimate)"
+                  "minVramGb": 5,
+                  "message": "Leaves 59.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -6284,8 +6284,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 6,
-                  "message": "Leaves 58.0GB headroom (estimate)"
+                  "minVramGb": 5,
+                  "message": "Leaves 59.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -6299,7 +6299,7 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 6,
-                  "message": "Leaves 58.0GB headroom (estimate)"
+                  "message": "Leaves 58.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -6313,7 +6313,7 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 5,
-                  "message": "Leaves 59.0GB headroom (estimate)"
+                  "message": "Leaves 59.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -6326,8 +6326,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 6,
-                  "message": "Leaves 58.0GB headroom (estimate)"
+                  "minVramGb": 5,
+                  "message": "Leaves 59.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -6341,7 +6341,7 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 6,
-                  "message": "Leaves 58.0GB headroom (estimate)"
+                  "message": "Leaves 58.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -6354,8 +6354,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 6,
-                  "message": "Leaves 58.0GB headroom (estimate)"
+                  "minVramGb": 5,
+                  "message": "Leaves 59.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -6368,8 +6368,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 6,
-                  "message": "Leaves 58.0GB headroom (estimate)"
+                  "minVramGb": 5,
+                  "message": "Leaves 59.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -6382,8 +6382,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 7,
-                  "message": "Leaves 57.0GB headroom (estimate)"
+                  "minVramGb": 6,
+                  "message": "Leaves 58.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -6396,8 +6396,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 7,
-                  "message": "Leaves 57.0GB headroom (estimate)"
+                  "minVramGb": 6,
+                  "message": "Leaves 58.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -6410,8 +6410,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 7,
-                  "message": "Leaves 57.0GB headroom (estimate)"
+                  "minVramGb": 6,
+                  "message": "Leaves 58.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -6424,8 +6424,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 7,
-                  "message": "Leaves 57.0GB headroom (estimate)"
+                  "minVramGb": 6,
+                  "message": "Leaves 58.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -6438,8 +6438,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 7,
-                  "message": "Leaves 57.0GB headroom (estimate)"
+                  "minVramGb": 6,
+                  "message": "Leaves 58.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -6453,7 +6453,7 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 7,
-                  "message": "Leaves 57.0GB headroom (estimate)"
+                  "message": "Leaves 57.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -6466,8 +6466,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 7,
-                  "message": "Leaves 57.0GB headroom (estimate)"
+                  "minVramGb": 6,
+                  "message": "Leaves 58.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -6480,8 +6480,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 7,
-                  "message": "Leaves 57.0GB headroom (estimate)"
+                  "minVramGb": 6,
+                  "message": "Leaves 58.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -6494,8 +6494,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 8,
-                  "message": "Leaves 56.0GB headroom (estimate)"
+                  "minVramGb": 7,
+                  "message": "Leaves 57.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -6508,8 +6508,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 8,
-                  "message": "Leaves 56.0GB headroom (estimate)"
+                  "minVramGb": 7,
+                  "message": "Leaves 57.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -6523,7 +6523,7 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 7,
-                  "message": "Leaves 57.0GB headroom (estimate)"
+                  "message": "Leaves 57.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -6537,7 +6537,7 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 8,
-                  "message": "Leaves 56.0GB headroom (estimate)"
+                  "message": "Leaves 56.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -6550,8 +6550,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 9,
-                  "message": "Leaves 55.0GB headroom (estimate)"
+                  "minVramGb": 8,
+                  "message": "Leaves 56.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -6564,8 +6564,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 10,
-                  "message": "Leaves 54.0GB headroom (estimate)"
+                  "minVramGb": 9,
+                  "message": "Leaves 55.0 GB to spare (estimate)"
                 },
                 "annotation": null
               },
@@ -6578,8 +6578,8 @@
                 "existing": null,
                 "fit": {
                   "verdict": "fits",
-                  "minVramGb": 18,
-                  "message": "Leaves 46.0GB headroom (estimate)"
+                  "minVramGb": 16,
+                  "message": "Leaves 48.0 GB to spare (estimate)"
                 },
                 "annotation": null
               }

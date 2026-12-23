@@ -6,7 +6,7 @@ Experimental models are hidden until you allow them. Set `allowExperimental = tr
 
 | Model | Takes | Status |
 | --- | --- | --- |
-| `fastwan2.2-ti2v-5b-q6_k` | Text, and an optional first frame as a PNG | Text to video has been run on Apple Silicon. A first frame hasn't been measured |
+| `fastwan2.2-ti2v-5b-q6_k` | Text, and an optional first frame as a PNG | Both have been run on Apple Silicon. Memory was measured only for text |
 | `wan2.2-s2v-14b-fp8` | A portrait and speech | Can't run on any computer LocalBase supports today |
 
 - Clips are silent, except that the speech model's clip carries the audio you gave it. Adding a separate voiceover doesn't match lips to it.

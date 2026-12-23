@@ -70,7 +70,11 @@ describe("a picture", () => {
     expectText(started.body, [`hx-get="/app/lab/runs/run_1" hx-trigger="every 2s"`, "a paper &lt;boat&gt;"])
     studio.runs.get("run_1")!.status = "completed"
     const page = "/app/lab/runs/run_1"
-    expectText((await studio.get(page)).body, [`src="/app/lab/results/`, `download="image.png"`], ["every 2s"])
+    expectText(
+      (await studio.get(page)).body,
+      [`src="/app/lab/results/`, `download="image.png"`, `data-announce="The picture is ready."`],
+      ["every 2s"]
+    )
     await studio.get(page)
     expect(studio.api.calls.filter((c) => c.path.endsWith("/result"))).toHaveLength(1)
     expectText((await studio.get("/app/studio/image")).main, [`id="run-run_1"`])

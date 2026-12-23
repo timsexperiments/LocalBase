@@ -15,20 +15,31 @@ import { tempDir } from "../tempDirs.ts"
 import { installSparse } from "./llmtest.ts"
 
 const catalog = builtInCatalog()
+const UNIFIED = { totalGb: 64, unified: true }
+const SEPARATE = { totalGb: 64, unified: false }
 const hashed = catalog.all().find((s) => s.kind === "llm" && (primary(s)?.sha256 ?? "") !== "")!
 
 test.each([
   ["qwen3.5-4b-q4_k_m", 5, "measured", "ctx=8192;slots=1;kv=q8_0/q8_0"],
-  ["qwen3.6-35b-a3b-iq4_nl_xl", 24, "estimate", "ctx=8192;slots=1;kv=q8_0/q8_0"],
-  ["qwen3-embedding-0.6b-q8_0", 3, "estimate", "ctx=8192;slots=1;kv=f16/f16"],
-  ["clef-q4_k_m", 25, "estimate", "ctx=8192;slots=1;kv=q8_0/q8_0"],
+  ["qwen3.6-35b-a3b-iq4_nl_xl", 21, "estimate", "ctx=8192;slots=1;kv=q8_0/q8_0"],
+  ["qwen3-embedding-0.6b-q8_0", 2, "estimate", "ctx=8192;slots=1;kv=f16/f16"],
+  ["clef-q4_k_m", 23, "estimate", "ctx=8192;slots=1;kv=q8_0/q8_0"],
   ["whisper-base-q8_0", 1, "estimate", "default"],
-  ["whisper-large-v3-turbo", 3, "measured", "default"],
-  ["z-image-turbo-q4_0", 15, "measured", "default"],
-  ["wan2.2-s2v-14b-fp8", 21, "estimate", "default"]
+  ["whisper-large-v3-turbo", 2, "measured", "default"],
+  ["z-image-turbo-q4_0", 13, "measured", "default"],
+  ["wan2.2-s2v-14b-fp8", 33, "estimate", "default"]
 ])("%s fits with %d GB from its %s", (modelId, minVramGb, source, launchShape) => {
-  const f = fitFor(catalog.byId(modelId)!, 64, undefined, [], [])
+  const f = fitFor(catalog.byId(modelId)!, UNIFIED, undefined, [], [])
   expect([f.minVramGb, f.source, f.launchShape]).toEqual([minVramGb, source, launchShape])
+})
+
+test.each([
+  ["unified", UNIFIED, "fastwan2.2-ti2v-5b-q6_k", 16, 0],
+  ["separate", SEPARATE, "fastwan2.2-ti2v-5b-q6_k", 13, 7],
+  ["unified", UNIFIED, "qwen3.5-4b-q4_k_m", 5, 0],
+  ["separate", SEPARATE, "qwen3.5-4b-q4_k_m", 4, 4]
+])("with %s GPU memory %s shows each pool it needs", (_, machine, modelId, minVramGb, gpuMemoryGb) => {
+  expect(fitFor(catalog.byId(modelId)!, machine, undefined, [], [])).toMatchObject({ minVramGb, gpuMemoryGb })
 })
 
 test("a model's fit says when the peaks seen for it cannot be read", async () => {
@@ -37,7 +48,7 @@ test("a model's fit says when the peaks seen for it cannot be read", async () =>
   const models = join(dir, "models")
   mkdirSync(models)
   installSparse(models, hashed)
-  const fit = modelFit(store, catalog, hashed, models, 64)
+  const fit = modelFit(store, catalog, hashed, models, UNIFIED)
   expect(await run(fit)).toBeDefined()
   await run(store.sql`DROP TABLE model_observed_memory`)
   const failed = await run(Effect.flip(fit))
@@ -47,9 +58,9 @@ test("a model's fit says when the peaks seen for it cannot be read", async () =>
 
 test("an observed peak replaces the figure, until it cannot be read", async () => {
   const store = await openStore()
-  const plain = fitFor(hashed, 64, undefined, [], catalog.plannableFeedPeaks(hashed))
-  const observed = () => run(observedFit(store, catalog, hashed, 64))
-  expect(await run(observedFit(undefined, catalog, hashed, 64))).toEqual({ fit: plain, err: undefined })
+  const plain = fitFor(hashed, UNIFIED, undefined, [], catalog.plannableFeedPeaks(hashed))
+  const observed = () => run(observedFit(store, catalog, hashed, UNIFIED))
+  expect(await run(observedFit(undefined, catalog, hashed, UNIFIED))).toEqual({ fit: plain, err: undefined })
   expect(await observed()).toEqual({ fit: plain, err: undefined })
   const peakBytes = 3 * 2 ** 30
   const { modelId } = hashed

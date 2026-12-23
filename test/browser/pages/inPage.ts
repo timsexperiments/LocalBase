@@ -112,8 +112,9 @@ export const focusOpener = (index: number) => `(() => {
   return (${NAME_OF})(opener);
 })()`
 
+/** An animation inside a closed <details> never ends, because the browser doesn't draw it. */
 export const FINITE_ANIMATIONS_END = `Promise.all(document.getAnimations()
-  .filter((a) => a.playState === "running" && a.effect?.getComputedTiming().endTime !== Infinity)
+  .filter((a) => a.playState === "running" && a.effect?.target?.checkVisibility() && a.effect?.getComputedTiming().endTime !== Infinity)
   .map((a) => a.finished.catch(() => {}))).then(() => true)`
 
 export const RUNNING_ANIMATIONS = `document.getAnimations()

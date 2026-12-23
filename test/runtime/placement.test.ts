@@ -24,6 +24,7 @@ import { hostPlacement } from "../../src/runtime/hostPlacement.ts"
 import type { LLM } from "../../src/runtime/llm.ts"
 import { planArgs } from "../../src/runtime/plan.ts"
 import { setEnv } from "../effects.ts"
+import { nvidiaGpu } from "../memory/gpus.ts"
 import { writeMoEGGUF } from "../placement/placementtest.ts"
 import { controller, failureOf, MODEL_A, MODEL_B, newTestLLM, run, StepHost, use } from "./llmtest.ts"
 
@@ -72,7 +73,7 @@ test("a GPU whose memory was taken since planning refuses the load for now", asy
   const poolWith = (freeBytes: number) =>
     new GPUPool({
       reserve: RESERVE_BYTES,
-      sample: () => Effect.succeed([{ index: 0, name: "", freeBytes, totalBytes: 24 * GIB }]),
+      sample: () => Effect.succeed([{ ...nvidiaGpu(0), freeBytes, totalBytes: 24 * GIB }]),
       nvidiaPresent: () => true
     })
   const { m, gpu } = await onSmallGPU()

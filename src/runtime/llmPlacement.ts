@@ -16,12 +16,9 @@ import {
   UNIFIED
 } from "../placement/placement.ts"
 import type { LLMPlan } from "./plan.ts"
-import type { Process } from "./process.ts"
+import { PLACEMENT_SETTLE_MS, type Process, startupLogWith } from "./process.ts"
 
-/** How long the placement lines are awaited after llama-server answers its health check. */
-export const PLACEMENT_SETTLE_MS = 2000
 const CPU_PLACEMENT_SETTLE_MS = 250
-const SETTLE_POLL_MS = 25
 const OFFLOAD_MARKER = "layers to GPU"
 
 export interface Placing {
@@ -104,12 +101,7 @@ export const verifyPlacement = (proc: Process, plan: LLMPlan): Effect.Effect<Pla
   if (p === undefined || (p.platform === UNIFIED && p.args.length === 0)) return Effect.succeed(undefined)
   return Effect.gen(function* () {
     // With no GPU layers the line may never come, so it is not waited for as long.
-    const deadline = Date.now() + (p.gpuLayers === 0 ? CPU_PLACEMENT_SETTLE_MS : PLACEMENT_SETTLE_MS)
-    let log = Buffer.from(proc.startupLog())
-    while (!log.includes(OFFLOAD_MARKER) && Date.now() < deadline) {
-      yield* Effect.sleep(SETTLE_POLL_MS)
-      log = Buffer.from(proc.startupLog())
-    }
-    return check(log, p)
+    const wait = p.gpuLayers === 0 ? CPU_PLACEMENT_SETTLE_MS : PLACEMENT_SETTLE_MS
+    return check(yield* startupLogWith(proc, OFFLOAD_MARKER, wait), p)
   })
 }

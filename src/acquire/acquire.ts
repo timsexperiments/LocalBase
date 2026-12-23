@@ -16,16 +16,7 @@ export {
   RefusedError,
   redirectPolicy
 } from "./client.ts"
-export {
-  fetchPinned,
-  fetchPlan,
-  Fetched,
-  HashMismatchError,
-  importPlan,
-  NOTE_CANNOT_RESUME,
-  NOTE_FETCHED_AGAIN,
-  type Result
-} from "./fetch.ts"
+export { fetchPlan, Fetched, HashMismatchError, importPlan, NOTE_CANNOT_RESUME, type Result } from "./fetch.ts"
 export {
   checkSpace,
   CODE_CANCELLED,

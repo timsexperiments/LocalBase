@@ -36,20 +36,21 @@ export class DocumentError extends Data.TaggedError("DocumentError")<{ readonly 
 export const canBeDefaultLlm = (s: Spec): boolean => s.kind === "llm" && !isDecision(s) && !isEmbedding(s)
 
 /**
- * Selects a newly installed chat model and makes it the default when the current default cannot run:
- * none is set, or a catalog model with files missing. A working default is left alone, as is an
- * imported one, which the catalog does not know. Reports whether it changed c.
+ * Selects a newly installed model, and makes it the default of its kind when the current default
+ * cannot run: none is set, or a catalog model with files missing. A working default is left alone, as
+ * is an imported one, which the catalog does not know. Reports whether it changed c.
  */
-export const activateFirstInstall = (c: Config, s: Spec, cat: Catalog, installed: (s: Spec) => boolean): boolean => {
-  if (!canBeDefaultLlm(s) || !installed(s) || c.active["llm"] === s.modelId) return false
-  const id = c.active["llm"] ?? ""
-  if (id !== "") {
-    const cur = cat.byId(id)
-    if (cur === undefined || installed(cur)) return false
-  }
-  const selected = c.selected["llm"] ?? []
-  if (!selected.includes(s.modelId)) c.selected["llm"] = [...selected, s.modelId]
-  c.active["llm"] = s.modelId
+export const enableInstalled = (c: Config, s: Spec, cat: Catalog, installed: (s: Spec) => boolean): boolean => {
+  if (!installed(s)) return false
+  const { kind, modelId } = s
+  const selected = c.selected[kind] ?? []
+  const active = c.active[kind] ?? ""
+  const current = cat.byId(active)
+  const works = active !== "" && (current === undefined || installed(current))
+  const becomesDefault = !works && (kind !== "llm" || canBeDefaultLlm(s))
+  if (selected.includes(modelId) && !becomesDefault) return false
+  if (!selected.includes(modelId)) c.selected[kind] = [...selected, modelId]
+  if (becomesDefault) c.active[kind] = modelId
   return true
 }
 
@@ -58,10 +59,13 @@ export const activateFirstInstall = (c: Config, s: Spec, cat: Catalog, installed
  * that fits memoryGB.
  */
 export const defaultConfig = (root: string, memoryGB: number, cat: Catalog): Config => {
+  const memory = { totalGb: memoryGB, unified: true }
   let stt = "whisper-base-q8_0"
   const fitting = cat
     .all()
-    .filter((s) => s.kind === "stt" && fitFor(s, 0, undefined, [], cat.plannableFeedPeaks(s)).minVramGb <= memoryGB)
+    .filter(
+      (s) => s.kind === "stt" && fitFor(s, memory, undefined, [], cat.plannableFeedPeaks(s)).minVramGb <= memoryGB
+    )
   // Array.prototype.sort is stable.
   fitting.sort((a, b) => a.storageGb - b.storageGb)
   const pick = fitting.length > 2 ? fitting[2] : fitting[0]

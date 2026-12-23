@@ -133,6 +133,7 @@ export const makeUI = (d: Deps): WebUI => {
   add("GET /app/models/get", need("models:read", discover.getModels))
   add("POST /app/models/get/preview", mutating("models:manage", discover.discoverPreview))
   add("POST /app/models/get/add", mutating("models:manage", discover.discoverAdd))
+  add("POST /app/models/get/install", mutating("models:manage", welcome.getFromCatalog))
   add("POST /app/models/get/recipe", mutating("models:manage", discover.discoverRecipe))
   add("GET /app/models/running", need("models:read", models.running))
   add("GET /app/strip", need("models:read", home.stripFragment))

@@ -15,7 +15,7 @@ import { type Req, type Res } from "./http.ts"
 import { encodeJSON, field, num, optionalString, parseJSON, str } from "./json.ts"
 import { isObject } from "../shared/guards.ts"
 import { type CatalogRow, MISSING_FIGURES_NOTICE, catalogRows, hasChatModel, taskFilter } from "./models.ts"
-import { welcomeChoices, withForecast } from "./welcome.ts"
+import { welcomeChoices, withLiveState } from "./welcome.ts"
 
 const DISCOVERY_KINDS: ReadonlyArray<{ readonly Value: string; readonly Label: string }> = [
   { Value: "llm", Label: "Chat" },
@@ -449,7 +449,7 @@ export const getModels = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
     const filter = taskFilter(r)
     const got = yield* catalogRows(u, filter)
     if (got.missing) data.ReadNotice = MISSING_FIGURES_NOTICE
-    let rows: Array<CatalogRow> = yield* withForecast(u, r, got.rows)
+    let rows: Array<CatalogRow> = yield* withLiveState(u, r, got.rows)
     data.Tasks = got.tasks
     data.AnyForecast = rows.some((x) => x.Forecast)
     data.Filter = filter
@@ -556,8 +556,6 @@ export const discoverRecipe = Effect.fnUntraced(function* (u: UI, r: Req, w: Res
     data.Notice = `Installing ${res.value.displayName} (${res.value.modelId}).`
     data.ModelID = res.value.modelId
   }
-  // A catalog row has room for a word, not a sentence.
-  if (r.postFormValue("compact") === "1") return yield* u.fragment(w, "get", "catalog-installing", data)
   yield* u.fragment(w, "get", "discover-result", data)
 })
 

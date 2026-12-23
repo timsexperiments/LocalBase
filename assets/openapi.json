@@ -3982,7 +3982,7 @@
         "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
       },
       "Unavailable": {
-        "description": "Try again: memory pressure (`insufficient_memory`), a restarting backend (`service_unavailable`), a model being unloaded (`model_unloading`), a failed start (`backend_startup_failed`), a backend that placed its work differently from the plan (`placement_mismatch`).",
+        "description": "Try again: memory pressure (`insufficient_memory`), a restarting backend (`service_unavailable`), a model being unloaded (`model_unloading`), a failed start (`backend_startup_failed`), a speech runtime stopped because it was stuck (`backend_busy`), a backend that placed its work differently from the plan (`placement_mismatch`).",
         "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}},
         "headers": {"Retry-After": {"description": "Seconds to wait before retrying.", "schema": {"type": "integer"}}}
       }
@@ -4304,7 +4304,14 @@
               "memory": {
                 "type": "object",
                 "properties": {
-                  "minimumVramEstimateGb": {"type": "integer"},
+                  "minimumVramEstimateGb": {
+                    "type": "integer",
+                    "description": "The memory LocalBase asks for before it loads the model, in whole GiB."
+                  },
+                  "gpuMemoryGb": {
+                    "type": "integer",
+                    "description": "What it needs on a GPU with its own memory, or 0."
+                  },
                   "storageEstimateGb": {"type": "number"},
                   "source": {"type": "string", "enum": ["estimate", "measured", "feed", "observed"]},
                   "demandBytes": {"type": "integer"},
@@ -4368,6 +4375,7 @@
                 },
                 "required": [
                   "minimumVramEstimateGb",
+                  "gpuMemoryGb",
                   "storageEstimateGb",
                   "source",
                   "demandBytes",
@@ -5090,6 +5098,7 @@
           "audio_too_short",
           "backend_not_selected",
           "backend_startup_failed",
+          "backend_busy",
           "backend_unavailable",
           "catalog_conflict",
           "conflict",

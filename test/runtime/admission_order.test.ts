@@ -3,6 +3,7 @@
 // Which evidence sizes a chat model, and the context a computer without a GPU gets.
 import { expect, test } from "bun:test"
 import { Effect } from "effect"
+import { rmSync } from "node:fs"
 import { join } from "node:path"
 import { load as loadBackends } from "../../src/backends/definition.ts"
 import type { Annotation, MemoryPeak } from "../../src/catalog/annotations.ts"
@@ -134,10 +135,9 @@ test("a preview may assume files that are not here yet", async () => {
     ...{ modelId: MODEL_A, model, variant: model.variants[0], backend, dir: models },
     ...{ manual: false, imported: false }
   }
-  let missing: NotInstalledError | undefined
-  m.d.gate = () => Effect.sync(() => ({ target, missing }))
+  m.d.gate = () => Effect.succeed({ target })
   const here = await run(m.previewAdmission(MODEL_A, false))
-  missing = new NotInstalledError({ modelId: MODEL_A })
+  rmSync(models, { recursive: true })
   expect(await failureOf(m.previewAdmission(MODEL_A, false))).toBeInstanceOf(NotInstalledError)
   expect((await run(m.previewAdmission(MODEL_A, true))).demand).toEqual(here.demand)
 })

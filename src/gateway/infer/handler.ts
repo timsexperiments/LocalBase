@@ -6,6 +6,7 @@ import { HttpServerRequest, HttpServerResponse } from "effect/http"
 import type { Catalog } from "../../catalog/catalog.ts"
 import type { Spec } from "../../catalog/spec.ts"
 import type { Library } from "../../library/library.ts"
+import type { MachineMemory } from "../../memory/host.ts"
 import type { Endpoint } from "../../runtime/access.ts"
 import { capabilitiesFor, has, type Resolved } from "../../runtime/capabilities.ts"
 import type { NotInstalledError, RuntimeFailure } from "../../runtime/errors.ts"
@@ -80,14 +81,14 @@ export interface Options {
   readonly store?: Store | undefined
   readonly modelsDir: (kind: string) => string
   readonly catalog: Catalog
-  readonly memoryGB: number
+  readonly machine: MachineMemory
   readonly runtimes: Runtimes
   /** Whether traces are exported. */
   readonly otel: boolean
   readonly noAuth: boolean
   readonly library?: Library | undefined
   readonly voices?: VoiceStore | undefined
-  /** How long a busy tts-server is waited out; undefined is 120 s. */
+  /** How long a busy speech backend is waited out before it is stopped; undefined is 10 s. */
   readonly speechBusyForMs?: number | undefined
   /** The relay's limits; undefined is 64 MiB and 5 minutes. */
   readonly relayBodyLimit?: number | undefined
@@ -129,7 +130,7 @@ export class Handler {
 
   /** A model's memory figure on this machine. */
   fit(spec: Spec): Effect.Effect<Fit, ReadError> {
-    return modelFit(this.opts.store, this.opts.catalog, spec, this.opts.modelsDir(spec.kind), this.opts.memoryGB)
+    return modelFit(this.opts.store, this.opts.catalog, spec, this.opts.modelsDir(spec.kind), this.opts.machine)
   }
 }
 

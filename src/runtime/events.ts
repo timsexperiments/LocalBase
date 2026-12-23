@@ -18,6 +18,7 @@ import {
 } from "./errors.ts"
 import type { Controller } from "../memory/controller.ts"
 import { type Demand, GIB } from "../memory/estimate.ts"
+import { isGpuPool } from "../memory/gpupool.ts"
 import { refusalText } from "../memory/refusal.ts"
 import { redactUrl } from "../acquire/profiles.ts"
 import { Group } from "../obs/handler.ts"
@@ -47,8 +48,8 @@ export const logAdmissionRejected = (
       ? "Insufficient GPU working set to start the requested runtime alongside the runtimes already loaded."
       : "Insufficient memory to start the requested runtime."
   const attrs: Array<readonly [string, unknown]> = [...admissionAttributes(err), ...context]
-  // On an NVIDIA host, GPU memory is admitted in the separate gpu:0 pool for discrete placements.
-  if (err.nvidiaPresent) attrs.push(["nvidia_gpu_present", true], ["vram_admission", "gpu:0"])
+  // On an NVIDIA host, GPU memory is admitted in the GPU's own pool for discrete placements.
+  if (err.nvidiaPresent) attrs.push(["nvidia_gpu_present", true], ["vram_admission", "separate"])
   return Effect.logWarning(message).pipe(
     Effect.annotateLogs({
       event: "runtime.memory-admission-rejected",
@@ -68,8 +69,9 @@ const gib = (b: number) => `${fixed1(b / GIB)} GiB`
  */
 export const admissionApiError = (ae: AdmissionError): ApiError.ApiError => {
   if (ae.permanent) {
-    const [what, where] =
-      ae.poolId === "gpu:0" ? ["GPU memory", "models on this GPU"] : ["memory", "models on this host"]
+    const [what, where] = isGpuPool(ae.poolId)
+      ? ["GPU memory", "models on this GPU"]
+      : ["memory", "models on this host"]
     return new ApiError.ApiError({
       status: 422,
       type: "invalid_request_error",
@@ -79,7 +81,7 @@ export const admissionApiError = (ae: AdmissionError): ApiError.ApiError => {
     })
   }
   let message = refusalText(ae, "this model")
-  if (ae.poolId === "gpu:0") {
+  if (isGpuPool(ae.poolId)) {
     message = `Not enough free GPU memory to load this model with its placement right now: it needs ${fixed1(ae.requestedBytes / GIB)} GiB on the GPU, ${fixed1(ae.availableBytes / GIB)} GiB is free and ${fixed1(ae.reserveBytes / GIB)} GiB is kept free. Retry shortly, or choose a placement that keeps more in system memory.`
   }
   if (ae.poolId === "gpu-working-set") {

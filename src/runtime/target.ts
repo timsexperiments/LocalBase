@@ -26,13 +26,11 @@ export interface Target {
 
 /**
  * Resolves a model for launch. It fails with ModelNotFoundError for an unknown id and a LaunchError
- * when the selection cannot launch. install is for a launch alone: it lets the gate fetch files the
- * selected variant is missing. A question about a model leaves it unset and downloads nothing: it
- * gets the target together with a NotInstalledError instead (`missing`).
+ * when the selection cannot launch.
  */
-export type Gate = (modelId: string, install: boolean) => Effect.Effect<GateAnswer, RuntimeFailure>
+export type Gate = (modelId: string) => Effect.Effect<GateAnswer, RuntimeFailure>
 
-/** A gate's answer: the target, and for a question, the NotInstalledError a launch would meet. */
+/** A gate's answer: the target, and why it can't launch. */
 export interface GateAnswer {
   /** undefined: no selection applies and the managed llama-server runs it. */
   readonly target: Target | undefined

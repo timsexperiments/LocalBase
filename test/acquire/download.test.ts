@@ -8,7 +8,7 @@ import type * as http from "node:http"
 import { dirname, join } from "node:path"
 import { newClient } from "../../src/acquire/client.ts"
 import { download, validatorPath } from "../../src/acquire/download.ts"
-import { Fetched, fetchPinned, fetchPlan, HashMismatchError, NOTE_FETCHED_AGAIN } from "../../src/acquire/fetch.ts"
+import { Fetched, fetchPlan } from "../../src/acquire/fetch.ts"
 import {
   Budget,
   budgetFor,
@@ -23,21 +23,12 @@ import {
   removeStaging,
   STAGING_MAX_AGE_MS
 } from "../../src/acquire/limits.ts"
-import {
-  type Available,
-  importedDir,
-  plan,
-  type Plan,
-  plannedFile,
-  type Progress,
-  stagingDir
-} from "../../src/acquire/plan.ts"
+import { type Available, importedDir, plan, type Plan, plannedFile, stagingDir } from "../../src/acquire/plan.ts"
 import { resolve } from "../../src/acquire/resolve.ts"
-import { artifact, source } from "../../src/models/model.ts"
 import { FileSystemError } from "../../src/safefile/safefile.ts"
 import { failureOf, run, serveLocal, setEnv, sha256 } from "../effects.ts"
 import { afterTest, tempDir } from "../tempDirs.ts"
-import { endless, from, ggufBytes, serve, serveFile, serveNode, serveRange } from "./helpers.ts"
+import { endless, from, ggufBytes, serve, serveNode, serveRange } from "./helpers.ts"
 
 const tryDownload = async (
   url: string,
@@ -49,43 +40,6 @@ const tryDownload = async (
   const budget = new Budget(dirname(partial), expected)
   return failureOf(download(client, { url, partial, expected, budget, ...rule }))
 }
-
-describe("a pinned file", () => {
-  const right = Buffer.from("the pinned bytes ".repeat(100))
-  const wrong = Buffer.from(right)
-  wrong[3]! ^= 0xff
-
-  /** Fetches the pinned file into a directory that already holds `present`, from a source that has `served`. */
-  const fetching = async (present: Uint8Array, served: Uint8Array) => {
-    const hub = serveFile(new Uint8Array(served))
-    setEnv({ HF_ENDPOINT: hub.url })
-    const dir = tempDir()
-    const path = join(dir, "m.gguf")
-    fs.writeFileSync(path, present, { mode: 0o600 })
-    const notes: Array<string> = []
-    const progress = (p: Progress) => Effect.sync(() => void (p.note !== "" && notes.push(p.note)))
-    const from = source({ kind: "huggingface", repo: "org/repo", revision: "a".repeat(40), path: "m.gguf" })
-    const pinned = artifact({ filename: "m.gguf", sizeBytes: right.length, sha256: sha256(right), source: from })
-    const failed = await failureOf(fetchPinned(dir, [pinned], "", progress))
-    return { failed, notes, requests: hub.requests.length, has: fs.existsSync(path) && fs.readFileSync(path) }
-  }
-
-  test("already here with the right bytes is not fetched", async () => {
-    expect(await fetching(right, right)).toEqual({ failed: undefined, notes: [], requests: 0, has: right })
-  })
-
-  test("already here with the wrong bytes is replaced", async () => {
-    expect(await fetching(wrong, right)).toMatchObject({ failed: undefined, has: right })
-  })
-
-  test("wrong at its source too is fetched again once, then refused by name and removed", async () => {
-    const { failed, notes, has } = await fetching(wrong, wrong)
-    expect(failed).toBeInstanceOf(HashMismatchError)
-    expect(failed).toMatchObject({ file: "m.gguf" })
-    expect(notes).toEqual([NOTE_FETCHED_AGAIN])
-    expect(has).toBe(false)
-  })
-})
 
 describe("resuming", () => {
   const SIZE = 1 << 16

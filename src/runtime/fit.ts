@@ -15,7 +15,8 @@ import {
   measuredCatalog,
   selectFeedPeak
 } from "../memory/catalogEstimate.ts"
-import { launchShape, minimumMemoryGB } from "../memory/estimate.ts"
+import { type Demand, launchShape, observedDemand, raisedToPeak, systemBytes, wholeGb } from "../memory/estimate.ts"
+import type { MachineMemory } from "../memory/host.ts"
 import { READ_PEAKS, ReadError } from "../store/errors.ts"
 import type { ObservedPeak } from "../store/records.ts"
 import type { Store } from "../store/handle.ts"
@@ -23,7 +24,10 @@ import { taskOf } from "./target.ts"
 
 /** The `memory` object of a /v1/models entry, with the detail /_localbase/models shows. */
 export interface Fit {
+  /** What admission asks the system's memory for, in whole GiB. */
   minVramGb: number
+  /** What it needs on the GPU of a computer whose GPU has its own memory, else 0. */
+  gpuMemoryGb: number
   source: string
   launchShape: string
   observedPeakBytes: number | null
@@ -31,6 +35,7 @@ export interface Fit {
   systemMemoryGb: number
   // Detail for /_localbase/models (not in the JSON).
   demandBytes: number
+  acceleratorBytes: number
   referenceBytes: number
   referenceSource: string
   referenceShape: string
@@ -61,37 +66,39 @@ const media = (spec: Spec): boolean => taskOf(spec.kind) !== ""
  */
 export const fitFor = (
   spec: Spec,
-  systemGB: number,
+  { totalGb, unified }: MachineMemory,
   g: Geometry | undefined,
   observed: ReadonlyArray<ObservedPeak>,
   feed: ReadonlyArray<MemoryPeak>
 ): Fit => {
-  let ref = estimateCatalog(spec, g).acceleratorBytes
+  let ref: Demand = estimateCatalog(spec, g)
   let source = "estimate"
   const shape = referenceShape(spec, g)
   let figureShape = shape
   let feedPeak: MemoryPeak | undefined
   const measured = measuredCatalog(spec, g)
   if (measured !== undefined) {
-    ref = measured.acceleratorBytes
+    ref = measured
     source = "measured"
   } else {
     feedPeak = selectFeedPeak(spec, feed, g)
     if (feedPeak !== undefined) {
-      ref = feedDemand(spec, feedPeak, totalArtifactBytes(spec), 0).acceleratorBytes
+      ref = feedDemand(spec, feedPeak, totalArtifactBytes(spec), 0)
       source = "feed"
       figureShape = feedPeak.launchShape
     }
   }
   const f: Fit = {
     minVramGb: 0,
+    gpuMemoryGb: 0,
     source,
     launchShape: figureShape,
     observedPeakBytes: null,
     fit: "",
-    systemMemoryGb: systemGB,
+    systemMemoryGb: totalGb,
     demandBytes: 0,
-    referenceBytes: ref,
+    acceleratorBytes: 0,
+    referenceBytes: systemBytes(ref, unified),
     referenceSource: source,
     referenceShape: shape,
     observed: undefined,
@@ -117,17 +124,18 @@ export const fitFor = (
     }
   }
   if (pick !== undefined) {
-    demand = pick.peakBytes
-    if (media(spec)) demand = Math.max(demand, ref)
+    demand = media(spec) ? raisedToPeak(ref, pick.peakBytes) : observedDemand(pick.peakBytes)
     f.source = "observed"
     f.launchShape = pick.launchShape
     f.observedPeakBytes = pick.peakBytes
     f.observed = pick
   }
-  f.demandBytes = demand
-  f.minVramGb = minimumMemoryGB(demand)
-  if (systemGB < f.minVramGb) f.fit = "wont-fit"
-  else if (systemGB - f.minVramGb < 4 || (systemGB > 0 && f.minVramGb / systemGB > 0.75)) f.fit = "tight"
+  f.demandBytes = systemBytes(demand, unified)
+  f.acceleratorBytes = demand.acceleratorBytes
+  f.minVramGb = wholeGb(f.demandBytes)
+  if (!unified && demand.acceleratorBytes > 0) f.gpuMemoryGb = wholeGb(demand.acceleratorBytes)
+  if (totalGb <= f.minVramGb) f.fit = "wont-fit"
+  else if (totalGb - f.minVramGb < 4 || f.minVramGb / totalGb > 0.75) f.fit = "tight"
   else f.fit = "fits"
   return f
 }
@@ -141,11 +149,11 @@ export const modelFit = Effect.fnUntraced(function* (
   cat: Catalog | undefined,
   spec: Spec,
   dir: string,
-  systemGB: number
+  memory: MachineMemory
 ) {
   const feed = cat?.plannableFeedPeaks(spec) ?? []
   const { complete } = yield* installation(spec, dir)
-  if (!complete) return fitFor(spec, systemGB, undefined, [], feed)
+  if (!complete) return fitFor(spec, memory, undefined, [], feed)
   let geo: Geometry | undefined
   const p = primary(spec)
   const filename = p?.filename ?? ""
@@ -165,7 +173,7 @@ export const modelFit = Effect.fnUntraced(function* (
     }
     peaks = r.success
   }
-  return fitFor(spec, systemGB, geo, peaks, feed)
+  return fitFor(spec, memory, geo, peaks, feed)
 })
 
 /**
@@ -176,7 +184,7 @@ export const observedFit = Effect.fnUntraced(function* (
   st: Store | undefined,
   cat: Catalog,
   s: Spec,
-  systemGB: number
+  memory: MachineMemory
 ) {
   let observed: ReadonlyArray<ObservedPeak> = []
   let err: unknown
@@ -186,5 +194,5 @@ export const observedFit = Effect.fnUntraced(function* (
     if (Result.isFailure(r)) err = r.failure
     else observed = r.success
   }
-  return { fit: fitFor(s, systemGB, undefined, observed, cat.plannableFeedPeaks(s)), err }
+  return { fit: fitFor(s, memory, undefined, observed, cat.plannableFeedPeaks(s)), err }
 })

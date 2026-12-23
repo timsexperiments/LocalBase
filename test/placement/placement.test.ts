@@ -56,7 +56,6 @@ test("a device whose memory check is bypassed is refused only what it can't do",
   const device = { ...gpu(GIB), ignoreMemory: true }
   expect(planOf(m, KV, device, { mode: GPU })).toMatchObject({ gpuLayers: m.layers + 1 })
   expect(planOf(m, KV, { ...device, hostAvailable: 0, gpuLayers: false }, { mode: AUTO }).gpuLayers).toBe(m.layers + 1)
-  expect(refusalOf(m, KV, { ...device, gpuCount: 2 }, { mode: GPU }).code).toBe("placement_unsupported")
   expect(refusalOf(m, KV, { ...device, cpuMoe: false }, { mode: CUSTOM, cpuMoeLayers: 1 }).code).toBe(
     "placement_unsupported"
   )
@@ -119,7 +118,6 @@ test.each<[string, Device, Request]>([
   ["experts on the CPU without a GPU", cpuOnly({ cpuMoe: true }), { mode: CUSTOM, cpuMoeLayers: 4 }],
   ["more layers than there are", gpu(12 * GIB), { mode: CUSTOM, cpuMoeLayers: 99 }],
   ["fewer layers than none", gpu(12 * GIB), { mode: CUSTOM, gpuLayers: -1 }],
-  ["two GPUs", gpu(12 * GIB, { gpuCount: 2 }), { mode: AUTO }],
   ["a mode there is not", gpu(12 * GIB), { mode: "fastest" }]
 ])("%s is unsupported, and says so", (_, device, request) => {
   const refused = refusalOf(gptoss().model, KV, device, request)
