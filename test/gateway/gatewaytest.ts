@@ -364,7 +364,6 @@ export const newGateway = async (o: Options = {}): Promise<Gateway> => {
     resolver,
     llm,
     noAuth: false,
-    memoryGB: 64,
     memory,
     root,
     runsDir: "",

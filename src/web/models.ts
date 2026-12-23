@@ -15,6 +15,7 @@ import { installedBytes as libraryInstalledBytes } from "../library/chatCandidat
 import { type Entry, hasFiles, inspectEntry } from "../library/library.ts"
 import { complete } from "../models/inspect.ts"
 import { hasTask, modelSource, totalBytes } from "../models/model.ts"
+import { type MachineMemory, machineMemory } from "../memory/host.ts"
 import { describeLaunchShape } from "../meta/labels.ts"
 import { fitFor, modelFit } from "../runtime/fit.ts"
 import type { ObservedPeak } from "../store/records.ts"
@@ -59,9 +60,8 @@ export const hasChatModel = Effect.fnUntraced(function* (u: UI) {
   return imports.some((e) => hasTask(e.model, "chat") && hasFiles(e))
 })
 
-/** The machine's memory in whole GiB, rounded. */
-export const memoryGB = (u: UI): number =>
-  u.d.memory === undefined ? 0 : Math.trunc(u.d.memory.topology().systemCapacity / GIB + 0.5)
+export const machineOf = (u: UI): MachineMemory =>
+  u.d.memory === undefined ? { totalGb: 0, unified: true } : machineMemory(u.d.memory.topology())
 
 /** Bytes free for an unprivileged user under dir, or -1. */
 export const freeDisk = (dir: string): number => {
@@ -166,7 +166,7 @@ const rows = Effect.fnUntraced(function* (u: UI) {
       From: "",
       FilesMissing: false
     }
-    const f = yield* Effect.result(modelFit(u.d.store, u.d.catalog, s, join(u.rootDir, "models", s.kind), memoryGB(u)))
+    const f = yield* Effect.result(modelFit(u.d.store, u.d.catalog, s, join(u.rootDir, "models", s.kind), machineOf(u)))
     if (Result.isFailure(f)) missing = true
     else {
       row.MemoryGB = f.success.minVramGb
@@ -282,7 +282,7 @@ const catalogRow = Effect.fnUntraced(function* (u: UI, s: Spec) {
     MayNotFit: "",
     CanManage: false
   }
-  const f = yield* Effect.result(modelFit(u.d.store, u.d.catalog, s, join(u.rootDir, "models", s.kind), memoryGB(u)))
+  const f = yield* Effect.result(modelFit(u.d.store, u.d.catalog, s, join(u.rootDir, "models", s.kind), machineOf(u)))
   if (Result.isFailure(f)) return { row, missing: true }
   row.Fit = f.success.fit
   row.UsesBytes = f.success.demandBytes
@@ -516,7 +516,7 @@ export const details = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
     } else peaks = res.success
   }
   const place = s.kind === "llm" && parts !== undefined ? yield* parts.placement(u, r, s.modelId) : undefined
-  const fit = fitFor(s, memoryGB(u), geo, peaks, u.d.catalog?.plannableFeedPeaks(s) ?? [])
+  const fit = fitFor(s, machineOf(u), geo, peaks, u.d.catalog?.plannableFeedPeaks(s) ?? [])
   const { row } = yield* catalogRow(u, s)
   if (!row.Installed) yield* withLiveState(u, r, [row])
   yield* u.render(r, w, "details", {
@@ -527,6 +527,7 @@ export const details = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
     Disk: installedBytes(u, s),
     Fit: {
       MinVramGB: fit.minVramGb,
+      GPUMemoryGB: fit.gpuMemoryGb,
       Basis: MEMORY_BASIS[fit.source] ?? "Estimated",
       LaunchShape: describeLaunchShape(fit.launchShape),
       Fit: fit.fit,

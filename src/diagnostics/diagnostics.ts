@@ -17,8 +17,7 @@ import { installation } from "../catalog/download.ts"
 import { loadRoot, status as feedStatus } from "../catalog/feed.ts"
 import { feedUrlForDiagnostics } from "../catalog/scheduler.ts"
 import type { Spec } from "../catalog/spec.ts"
-import { GIB } from "../memory/estimate.ts"
-import type { HostProvider } from "../memory/host.ts"
+import { type HostProvider, type MachineMemory, machineMemory } from "../memory/host.ts"
 import { detectSpecs } from "../memory/specs.ts"
 import { diagnosticsEvent } from "../obs/diagnostics.ts"
 import { resolveOtelWithEnvironment } from "../obs/otelresolve.ts"
@@ -121,7 +120,7 @@ export const diagnosticModels = (
   st: Store | undefined,
   cat: Catalog,
   cfg: Config,
-  systemGB: number,
+  memory: MachineMemory,
   problems: ReadProblems
 ) =>
   Effect.gen(function* () {
@@ -137,10 +136,10 @@ export const diagnosticModels = (
       const inst = yield* installation(s, modelDir)
       const complete = inst.complete
       if (!selected.has(s.modelId) && !complete) continue
-      const { fit, err } = yield* observedFit(st, cat, s, systemGB)
+      const { fit, err } = yield* observedFit(st, cat, s, memory)
       if (err !== undefined) problems.add("reading the memory peaks seen for " + s.modelId, err)
       const report = yield* capabilitiesFor(st, cat, s, modelDir)
-      list.push(modelEntry(s, cfg, active, complete, fit, report, systemGB))
+      list.push(modelEntry(s, cfg, active, complete, fit, report, memory))
     }
     const redact = (t: string) => t.replaceAll(dir, "<root>")
     const issues = cat.diagnostics.map((d) => ({
@@ -179,7 +178,7 @@ const modelEntry = (
     readonly evidence: ReadonlyArray<string>
     readonly runtimeBuild: string
   },
-  systemGB: number
+  memory: MachineMemory
 ): Obj => ({
   id: s.modelId,
   kind: s.kind,
@@ -203,7 +202,7 @@ const modelEntry = (
     launchShape: fit.launchShape,
     observedPeakBytes: fit.observed === undefined ? null : fit.observed.peakBytes,
     verdict: fit.fit,
-    systemMemoryGb: systemGB
+    systemMemoryGb: memory.totalGb
   }
 })
 
@@ -216,7 +215,7 @@ export const collect = (dir: string, svc: ServiceManager | undefined, host: Host
   Effect.gen(function* () {
     const generatedAt = new Date().toISOString()
     const specs = yield* detectSpecs()
-    const systemGB = Math.round(host.topology().systemCapacity / GIB)
+    const memory = machineMemory(host.topology())
     const hardware = available({
       os: specs.osName,
       arch: osArch(),
@@ -245,10 +244,7 @@ export const collect = (dir: string, svc: ServiceManager | undefined, host: Host
     }
     const store = st
     const finish = store === undefined ? Effect.void : Effect.ignore(store.close)
-    return yield* Effect.ensuring(
-      gather(dir, store, databaseErr, problems, svc, systemGB, generatedAt, hardware),
-      finish
-    )
+    return yield* Effect.ensuring(gather(dir, store, databaseErr, problems, svc, memory, generatedAt, hardware), finish)
   })
 
 const configurationSection = (st: Store | undefined, haveCatalog: boolean, problems: ReadProblems) =>
@@ -365,7 +361,7 @@ const gather = (
   databaseErr: unknown,
   problems: ReadProblems,
   svc: ServiceManager | undefined,
-  systemGB: number,
+  memory: MachineMemory,
   generatedAt: string,
   hardware: Obj
 ) =>
@@ -376,7 +372,7 @@ const gather = (
     let models = unavailable("models_unavailable")
     let modelData: Obj | undefined
     if (cfg !== undefined && Option.isSome(cat)) {
-      modelData = yield* diagnosticModels(dir, st, cat.value, cfg, systemGB, problems)
+      modelData = yield* diagnosticModels(dir, st, cat.value, cfg, memory, problems)
       models = available(modelData)
     }
 

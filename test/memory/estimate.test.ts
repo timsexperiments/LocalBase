@@ -22,9 +22,9 @@ import {
   llmLaunch,
   llmTerms,
   MIB,
-  minimumMemoryGB,
   observedMargin,
-  resolveShape
+  resolveShape,
+  wholeGb
 } from "../../src/memory/estimate.ts"
 
 const catalog = builtInCatalog()
@@ -50,7 +50,7 @@ test.each<[string, Array<number>, Array<number> | null]>([
 })
 
 test("margins and contexts", () => {
-  expect([0, 4, 20].map((gib) => minimumMemoryGB(gib * GIB))).toEqual([1, 5, 22])
+  expect([0, 4, 4.01].map((gib) => wholeGb(gib * GIB))).toEqual([1, 4, 5])
   expect([1, 10].map((gib) => observedMargin(gib * GIB))).toEqual([512 * MIB, GIB])
   expect([contextPerSequence(8192, 1), contextPerSequence(8000, 3)]).toEqual([8192, 2816])
 })

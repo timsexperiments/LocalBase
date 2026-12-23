@@ -226,6 +226,7 @@ export const detailLines = (
     "Memory",
     `  Planning min:   ${mem.minimumVramEstimateGb} GB (${label(MEMORY_FIGURE_LABELS, mem.source).toLowerCase()})`
   )
+  if (mem.gpuMemoryGb > 0) lines.push(`  GPU memory:     ${mem.gpuMemoryGb} GB`)
   lines.push(
     `  ${label(MEMORY_FIGURE_LABELS, mem.reference.source)}: ${formatGB(mem.reference.bytes)} with ${describeLaunchShape(mem.reference.launchShape)} (${describeMemoryBasis(mem.reference.source, mem.reference.hardware ?? "")})`
   )
@@ -283,7 +284,7 @@ export { MEASUREMENT_HARDWARE }
 export const PLANNING_MINIMUM_LABEL = "Planning minimum"
 
 export const PLANNING_MINIMUM_NOTE =
-  "LocalBase's planning minimum is the estimated or measured accelerator demand at the stated launch settings plus a margin of 512 MiB or 10%, whichever is larger. It is not a hardware requirement, and other settings or machines need different amounts."
+  "The planning minimum is the memory LocalBase asks for before it loads the model at the stated launch settings, rounded up. The memory reserve is on top. Other settings or machines need different amounts."
 
 /** Says how a reference figure was obtained, such as "measured on Apple M-series 64 GiB, macOS 26". */
 export const describeMemoryBasis = (source: string, hardware: string): string => {

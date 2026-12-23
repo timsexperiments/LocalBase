@@ -9,8 +9,7 @@ import { installation } from "../catalog/download.ts"
 import { hasCapability, isDecision, isEmbedding, totalArtifactBytes, type Spec } from "../catalog/spec.ts"
 import { ineligible } from "../conf/conf.ts"
 import { reserveBytes } from "../memory/controller.ts"
-import { GIB } from "../memory/estimate.ts"
-import type { HostProvider } from "../memory/host.ts"
+import { type HostProvider, machineMemory } from "../memory/host.ts"
 import type { Root } from "../root/root.ts"
 import { observedFit } from "../runtime/fit.ts"
 import type { Config } from "../store/config.ts"
@@ -94,7 +93,7 @@ export const planTask = (e: TaskRoot, request: TaskRequest) =>
         if (id) return yield* new UnsuitableModelError({ message: "This model does not support the requested task." })
         continue
       }
-      const { fit, err } = yield* observedFit(e.store, e.catalog, s, Math.floor(topology.systemCapacity / GIB))
+      const { fit, err } = yield* observedFit(e.store, e.catalog, s, machineMemory(topology))
       if (err !== undefined) return yield* new ReadError({ step: "reading memory peaks", cause: err, kind: "" })
       const files = yield* installation(s, join(e.root.dir, "models", s.kind))
       const present = files.complete && s.artifacts.length > 0
@@ -108,17 +107,18 @@ export const planTask = (e: TaskRoot, request: TaskRequest) =>
         reasons.push("missing_integrity_metadata")
       const restriction = ineligible(s, e.config.allowExperimental)
       if (restriction) reasons.push("ineligible")
-      if (limit !== undefined && fit.minVramGb > limit) reasons.push("over_vram_limit")
+      if (limit !== undefined && (fit.gpuMemoryGb || fit.minVramGb) > limit) reasons.push("over_vram_limit")
       if (bytes === null && max !== undefined) reasons.push("size_unknown")
       if (bytes !== null && max !== undefined && bytes > max * 1_000_000) reasons.push("over_weight_budget")
       if (bytes !== null && disk !== null && bytes > disk) reasons.push("disk_space")
       // Discrete accelerators have separate pools. A system RAM snapshot cannot predict their placement.
       if (pressure === "critical") reasons.push("critical_memory_pressure")
       if (topology.unified) {
-        const needed = fit.minVramGb * GIB
+        const needed = fit.demandBytes
         if (topology.systemCapacity > 0 && needed + reserve > topology.systemCapacity) reasons.push("system_capacity")
         else if (available >= 0 && needed + reserve > available) reasons.push("free_memory")
-        if (topology.gpuWorkingSetBytes > 0 && needed > topology.gpuWorkingSetBytes) reasons.push("gpu_working_set")
+        if (topology.gpuWorkingSetBytes > 0 && fit.acceleratorBytes > topology.gpuWorkingSetBytes)
+          reasons.push("gpu_working_set")
       }
       models.push({
         modelId: s.modelId,
@@ -129,6 +129,7 @@ export const planTask = (e: TaskRoot, request: TaskRequest) =>
         filesPresent: present,
         missingWeightBytes: bytes,
         planningMinimumGiB: fit.minVramGb,
+        gpuMemoryGiB: fit.gpuMemoryGb,
         memorySource: fit.source,
         reasons,
         restriction

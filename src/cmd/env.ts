@@ -13,7 +13,13 @@ import { inputf, type Writer } from "../cli/cli.ts"
 import { updateConfig, writeConfig } from "../conf/active.ts"
 import { check, defaultConfig, InvalidError, validateModels } from "../conf/conf.ts"
 import { GIB } from "../memory/estimate.ts"
-import { type HostProvider, type LabHostError, makeHostProvider } from "../memory/host.ts"
+import {
+  type HostProvider,
+  type LabHostError,
+  type MachineMemory,
+  machineMemory,
+  makeHostProvider
+} from "../memory/host.ts"
 import { resolveOtelWithEnvironment } from "../obs/otelresolve.ts"
 import * as root from "../root/root.ts"
 import * as Store from "../store/store.ts"
@@ -50,6 +56,9 @@ export interface Env {
 
 /** This machine's memory in whole GiB. */
 export const memoryGB = (e: Pick<Env, "host">): number => Math.floor(e.host.topology().systemCapacity / GIB + 0.5)
+
+/** What a model's memory figures are for: this computer. */
+export const machineOf = (e: Pick<Env, "host">): MachineMemory => machineMemory(e.host.topology())
 
 /** The open store of an env that has one: openEnv's always does. */
 export const storeOf = (e: Env): Store.Store => {

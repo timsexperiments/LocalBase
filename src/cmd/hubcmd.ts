@@ -6,7 +6,7 @@ import { existsSync } from "node:fs"
 import { join } from "node:path"
 import { loadRoot } from "../catalog/feed.ts"
 import { decodeStrict, type Spec, totalArtifactBytes } from "../catalog/spec.ts"
-import { type Env, hostFor, memoryGB, openEnv } from "./env.ts"
+import { type Env, hostFor, machineOf, openEnv } from "./env.ts"
 import { readEnv } from "./readenv.ts"
 import { userEntryPath } from "../catalog/user.ts"
 import { type Ctx, inputf } from "../cli/cli.ts"
@@ -68,7 +68,7 @@ const searchHub = (c: Ctx, kind: string, query: string, limit: number) =>
     const dir = yield* root.canonical(yield* root.resolve(c.global.root))
     const client = new Client({ root: dir, token: yield* hfToken(yield* savedToken(c, dir)) })
     const details = c.bool("preview")
-      ? yield* discover(client, yield* loadRoot(dir), kind, query, memoryGB({ host: yield* hostFor }), limit, 12)
+      ? yield* discover(client, yield* loadRoot(dir), kind, query, machineOf({ host: yield* hostFor }), limit, 12)
       : undefined
     const { hits, cached } = details ?? (yield* client.search(kind, query, limit))
     return { hits, cached, details }
@@ -231,7 +231,7 @@ const previewEntry = (c: Ctx, e: Env, { entry, spec, replaced }: Resolved) =>
   Effect.gen(function* () {
     const path = yield* Effect.fromResult(userEntryPath(e.root.dir, entry.modelId))
     const model = yield* Effect.fromResult(decodeStrict(spec))
-    const fit = fitOf(e.catalog, spec, memoryGB(e))
+    const fit = fitOf(e.catalog, spec, machineOf(e))
     printEntry(c, entry, model, replaced ? "Would update" : "Would add", path)
     c.info`  Total files:   ${formatFileSize(totalArtifactBytes(model))} including companions`
     c.info`  Memory:        ${fit?.message ?? "unknown"}`

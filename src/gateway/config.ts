@@ -35,7 +35,6 @@ export interface Config {
   readonly video?: Service | undefined
   readonly videoJobs?: VideoManager | undefined
   readonly noAuth: boolean
-  readonly memoryGB: number
   readonly root?: Root | undefined
   readonly memory: Controller
   readonly browser?: Browser | undefined

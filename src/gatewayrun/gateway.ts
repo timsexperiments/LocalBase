@@ -143,7 +143,6 @@ export const makeGateway = Effect.fnUntraced(function* (input: GatewayInput) {
     video: runtimes.video,
     videoJobs: runtimes.videoJobs,
     noAuth,
-    memoryGB: runtimes.memoryGB,
     root,
     runMemoryLimit: options.runMemoryLimit,
     runsMemoryLimit: options.runsMemoryLimit,

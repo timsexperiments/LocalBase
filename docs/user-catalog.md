@@ -28,26 +28,26 @@ A tool-calling label means a model can call tools, not that it does so well. Try
 
 ### The built-in catalog
 
-"Planning minimum" is the memory LocalBase plans for, before [the reserve](memory-reserve-guide.md). `local-base models catalog` shows the figures for your computer.
+"Planning minimum" is the memory LocalBase asks for before it loads the model, on a computer with unified memory. [The reserve](memory-reserve-guide.md) is on top. `local-base models catalog` shows the figures for your computer.
 
 | Job | Model | What it is | Planning minimum |
 | --- | --- | --- | --- |
 | Chat, compact | `qwen3.5-4b-q4_k_m` | Qwen3.5-4B, text only | 5 GB |
-| Chat, larger | `qwen3.8-27b-q4_k_m` | Qwen3.8-27B, text only | 21 GB, estimated |
-| Chat, larger, with images | `qwen3.6-35b-a3b-iq4_nl_xl` | Qwen3.6-35B-A3B, mixture of experts | 24 GB, estimated |
-| Embeddings | `qwen3-embedding-0.6b-q8_0` | 1024 dimensions | 3 GB, estimated |
+| Chat, larger | `qwen3.8-27b-q4_k_m` | Qwen3.8-27B, text only | 19 GB, estimated |
+| Chat, larger, with images | `qwen3.6-35b-a3b-iq4_nl_xl` | Qwen3.6-35B-A3B, mixture of experts | 21 GB, estimated |
+| Embeddings | `qwen3-embedding-0.6b-q8_0` | 1024 dimensions | 2 GB, estimated |
 | Embeddings, larger | `qwen3-embedding-4b-q4_k_m` | 2560 dimensions | 5 GB, estimated |
 | Decisions | `clef-flash-q4_k_m` | Cloudflare Clef Flash, 9B | 10 GB |
-| Decisions, larger | `clef-q4_k_m` | Cloudflare Clef, 27B | 25 GB, estimated |
+| Decisions, larger | `clef-q4_k_m` | Cloudflare Clef, 27B | 23 GB, estimated |
 | Transcription | `whisper-base-q8_0` | Whisper base, many languages | 1 GB, estimated |
-| Transcription and translation | `whisper-large-v3-turbo` | Whisper large-v3-turbo | 3 GB |
+| Transcription and translation | `whisper-large-v3-turbo` | Whisper large-v3-turbo | 2 GB |
 | Speech | `qwen3-tts-1.7b-base-q4_k_m` | Qwen3-TTS, with voice cloning | 5 GB |
 | Speech, small, experimental | `kokoro-82m-v1.0-q8` | Kokoro-82M, English | 1 GB |
 | Images, fast | `dreamshaper-8-lcm` | Stable Diffusion 1.5, 4 steps | 5 GB |
-| Images | `flux2-klein-4b-q4_0` | FLUX.2-klein-4B, 4 steps | 13 GB |
-| Images | `z-image-turbo-q4_0` | Z-Image-Turbo, 8 steps | 15 GB |
-| Image editing | `juggernaut-xl-v9` | Juggernaut XL v9 (SDXL) | 16 GB |
-| Video, experimental | `fastwan2.2-ti2v-5b-q6_k` | FastWan2.2, text and first frame | 8 GB |
+| Images | `flux2-klein-4b-q4_0` | FLUX.2-klein-4B, 4 steps | 12 GB |
+| Images | `z-image-turbo-q4_0` | Z-Image-Turbo, 8 steps | 13 GB |
+| Image editing | `juggernaut-xl-v9` | Juggernaut XL v9 (SDXL) | 15 GB |
+| Video, experimental | `fastwan2.2-ti2v-5b-q6_k` | FastWan2.2, text and first frame | 16 GB |
 
 Experimental models need `allowExperimental = true` in a [configuration file](declarative-config.md). The catalog also lists `wan2.2-s2v-14b-fp8`, a speech-to-video model that can't run on any computer LocalBase supports yet.
 

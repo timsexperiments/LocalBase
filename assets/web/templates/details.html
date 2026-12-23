@@ -13,7 +13,7 @@
       {{with .Fit}}
       <p class="mt-2 flex flex-wrap items-center gap-2"><span class="text-2xl font-bold">{{.MinVramGB}} GB</span>
         {{if eq .Fit "fits"}}<span class="badge badge-ok">Fits</span>{{else if eq .Fit "tight"}}<span class="badge badge-warn">Tight fit</span>{{else}}<span class="badge">May not fit</span>{{end}}</p>
-      <p class="mt-1 text-sm text-muted">The memory to plan for, out of {{.SystemMemoryGB}} GB here. {{.Basis}} with {{.LaunchShape}}, and some room to spare. Other settings need different amounts.</p>
+      <p class="mt-1 text-sm text-muted">What LocalBase asks for before it loads this model, out of {{.SystemMemoryGB}} GB here.{{if .GPUMemoryGB}} It also needs {{.GPUMemoryGB}} GB on the GPU.{{end}} {{.Basis}} with {{.LaunchShape}}. Other settings need different amounts.</p>
       {{end}}
     </section>
     <section class="group-card" aria-labelledby="files-h">

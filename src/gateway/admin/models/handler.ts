@@ -11,6 +11,7 @@ import type { Library } from "../../../library/library.ts"
 import { type ManagementOptions, ModelManagement } from "../../../library/management.ts"
 import type { Placement } from "../../../library/placementChange.ts"
 import type { Controller } from "../../../memory/controller.ts"
+import type { MachineMemory } from "../../../memory/host.ts"
 import type { LLM } from "../../../runtime/llm.ts"
 import { type Actor, ChangeLog } from "../../../shared/changeLog.ts"
 import type { ReadError } from "../../../store/errors.ts"
@@ -25,7 +26,7 @@ export interface Options extends Omit<ManagementOptions, "changes"> {
   /** undefined: no placement routes. */
   readonly placement?: Placement | undefined
   readonly memory?: Controller | undefined
-  readonly memoryGb: number
+  readonly machine: MachineMemory
   /** undefined: no imports or backend selections. */
   readonly library?: Library | undefined
   /** Who a request is from (default: the principal the gateway's auth resolved). */

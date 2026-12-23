@@ -11,6 +11,7 @@ import { NotInstalledError } from "../../src/runtime/errors.ts"
 import { fitFor } from "../../src/runtime/fit.ts"
 import { mediaShape, raiseToObserved } from "../../src/runtime/plan.ts"
 import { catalogServiceDemand } from "../../src/runtime/serviceDemand.ts"
+import { taskOf } from "../../src/runtime/target.ts"
 import type { ObservedPeak } from "../../src/store/records.ts"
 import { catalog, controller, StepHost, use, waitFor } from "./llmtest.ts"
 import { capture } from "./logs.ts"
@@ -151,14 +152,21 @@ test("a failed peak read keeps the estimate and says so", async () => {
   expect(logs.events("memory.observed-read-failed").length).toBe(1)
 })
 
-test("the fit figure of a media model is what admission uses", async () => {
-  const spec = (await catalog()).byId(MISSING_IMAGE)!
-  const fit = (...peaks: Array<ObservedPeak>) => fitFor(spec, 64, undefined, peaks, [])
-  const { referenceBytes } = fit()
-  const small = 1 << 20
-  expect(fit(seen(small, { launchShape: "default" })).demandBytes).toBe(referenceBytes)
-  const larger = fit(seen(small), seen(referenceBytes * 2, { launchShape: "default" }))
-  expect([larger.demandBytes, larger.source]).toEqual([referenceBytes * 2, "observed"])
+test.each([
+  ["unified", true],
+  ["separate", false]
+])("with %s GPU memory every media model shows what admission asks for", async (_, unified) => {
+  const cat = await catalog()
+  for (const spec of cat.all().filter((s) => taskOf(s.kind) !== "")) {
+    const estimate = catalogServiceDemand(cat, spec, 0)
+    for (const peaks of [[], [seen(1 << 20)], [seen(estimate.unifiedBytes * 2), seen(9, { launchShape: "default" })]]) {
+      const demand = raiseToObserved(estimate, peaks, SHAPE)
+      const fit = fitFor(spec, { totalGb: 64, unified }, undefined, peaks, cat.plannableFeedPeaks(spec))
+      expect(fit.demandBytes, spec.modelId).toBe(unified ? demand.unifiedBytes : demand.hostBytes)
+      expect(fit.minVramGb).toBe(Math.ceil(fit.demandBytes / GIB))
+      expect(fit.gpuMemoryGb).toBe(unified ? 0 : Math.ceil(demand.acceleratorBytes / GIB))
+    }
+  }
 })
 
 test("a switch is judged with the running model's memory, and undone when that does not come free", async () => {

@@ -4304,7 +4304,14 @@
               "memory": {
                 "type": "object",
                 "properties": {
-                  "minimumVramEstimateGb": {"type": "integer"},
+                  "minimumVramEstimateGb": {
+                    "type": "integer",
+                    "description": "The memory LocalBase asks for before it loads the model, in whole GiB."
+                  },
+                  "gpuMemoryGb": {
+                    "type": "integer",
+                    "description": "What it needs on a GPU with its own memory, or 0."
+                  },
                   "storageEstimateGb": {"type": "number"},
                   "source": {"type": "string", "enum": ["estimate", "measured", "feed", "observed"]},
                   "demandBytes": {"type": "integer"},
@@ -4368,6 +4375,7 @@
                 },
                 "required": [
                   "minimumVramEstimateGb",
+                  "gpuMemoryGb",
                   "storageEstimateGb",
                   "source",
                   "demandBytes",

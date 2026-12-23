@@ -11,7 +11,7 @@ import type { Demand } from "./estimate.ts"
 import { footprintWith, type HostProvider, type Snapshot, type Topology } from "./host.ts"
 import { spawner } from "./process.ts"
 import { nvidiaPresentWith } from "./specs.ts"
-import { GIB } from "./estimate.ts"
+import { GIB, systemBytes } from "./estimate.ts"
 
 /** A pool reserve: max(percent of capacity, minimum GiB). */
 export interface Reserve {
@@ -160,7 +160,7 @@ export class Controller {
 
   /** What a demand counts for against this host's pool. */
   projected(d: Demand): number {
-    return this.host.topology().unified ? d.unifiedBytes : d.hostBytes
+    return systemBytes(d, this.host.topology().unified)
   }
 
   /** The memory kept for the rest of the computer. */

@@ -6,6 +6,7 @@ import { HttpServerRequest, HttpServerResponse } from "effect/http"
 import type { Catalog } from "../../catalog/catalog.ts"
 import type { Spec } from "../../catalog/spec.ts"
 import type { Library } from "../../library/library.ts"
+import type { MachineMemory } from "../../memory/host.ts"
 import type { Endpoint } from "../../runtime/access.ts"
 import { capabilitiesFor, has, type Resolved } from "../../runtime/capabilities.ts"
 import type { NotInstalledError, RuntimeFailure } from "../../runtime/errors.ts"
@@ -80,7 +81,7 @@ export interface Options {
   readonly store?: Store | undefined
   readonly modelsDir: (kind: string) => string
   readonly catalog: Catalog
-  readonly memoryGB: number
+  readonly machine: MachineMemory
   readonly runtimes: Runtimes
   /** Whether traces are exported. */
   readonly otel: boolean
@@ -129,7 +130,7 @@ export class Handler {
 
   /** A model's memory figure on this machine. */
   fit(spec: Spec): Effect.Effect<Fit, ReadError> {
-    return modelFit(this.opts.store, this.opts.catalog, spec, this.opts.modelsDir(spec.kind), this.opts.memoryGB)
+    return modelFit(this.opts.store, this.opts.catalog, spec, this.opts.modelsDir(spec.kind), this.opts.machine)
   }
 }
 

@@ -33,15 +33,33 @@ const LLAMA_SLOT_FIXED_BYTES = 16 * MIB
 /** The measured reference launch: 8K, one slot. */
 export const LLM_REFERENCE_CONTEXT = 8192
 
-/** Whole GiB holding bytes plus max(512 MiB, 10%). */
-export const minimumMemoryGB = (bytes: number): number => {
-  const req = bytes + Math.max(MINIMUM_MARGIN_BYTES, bytes * MINIMUM_MARGIN_RATIO)
-  return Math.max(1, Math.ceil(req / GIB))
-}
+/** The least whole GiB that hold bytes, never 0. */
+export const wholeGb = (bytes: number): number => Math.max(1, Math.ceil(bytes / GIB))
+
+/** What admission asks the system's memory for. */
+export const systemBytes = (d: Demand, unified: boolean): number => (unified ? d.unifiedBytes : d.hostBytes)
 
 /** The margin added to an observed peak for admission. */
 export const observedMargin = (peak: number): number =>
   Math.trunc(Math.max(MINIMUM_MARGIN_BYTES, peak * MINIMUM_MARGIN_RATIO))
+
+/** The demand of a runtime seen to peak at this footprint. */
+export const observedDemand = (peak: number): Demand => {
+  const b = peak + observedMargin(peak)
+  return { unifiedBytes: b, hostBytes: b, acceleratorBytes: b, confidence: "observed" }
+}
+
+/** The demand, raised to what a footprint peak asks for if that is more. */
+export const raisedToPeak = (d: Demand, peak: number): Demand => {
+  const seen = observedDemand(peak)
+  if (peak <= 0 || seen.unifiedBytes <= d.unifiedBytes) return d
+  return {
+    unifiedBytes: seen.unifiedBytes,
+    hostBytes: Math.max(d.hostBytes, seen.hostBytes),
+    acceleratorBytes: Math.max(d.acceleratorBytes, seen.acceleratorBytes),
+    confidence: "observed"
+  }
+}
 
 /** Geometry plus allowances for compute and slot terms. */
 export interface LLMShape {

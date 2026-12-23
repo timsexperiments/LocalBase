@@ -59,10 +59,13 @@ export const enableInstalled = (c: Config, s: Spec, cat: Catalog, installed: (s:
  * that fits memoryGB.
  */
 export const defaultConfig = (root: string, memoryGB: number, cat: Catalog): Config => {
+  const memory = { totalGb: memoryGB, unified: true }
   let stt = "whisper-base-q8_0"
   const fitting = cat
     .all()
-    .filter((s) => s.kind === "stt" && fitFor(s, 0, undefined, [], cat.plannableFeedPeaks(s)).minVramGb <= memoryGB)
+    .filter(
+      (s) => s.kind === "stt" && fitFor(s, memory, undefined, [], cat.plannableFeedPeaks(s)).minVramGb <= memoryGB
+    )
   // Array.prototype.sort is stable.
   fitting.sort((a, b) => a.storageGb - b.storageGb)
   const pick = fitting.length > 2 ? fitting[2] : fitting[0]

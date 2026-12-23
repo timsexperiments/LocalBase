@@ -15,7 +15,9 @@ An image, video, speech or transcription model is different: its peak depends on
 
 A record applies only to the launch it was measured at: context size, slots and cache type for a chat model, the fixed launch for the others. Any other launch uses the next source.
 
-LocalBase adds a margin of 512 MiB or 10%, whichever is larger, to an observed peak, and to the "planning minimum" that `models catalog` and `models show` print. That minimum is for one stated launch. It isn't a hardware requirement.
+LocalBase adds a margin of 512 MiB or 10%, whichever is larger, to an observed peak. The other figures are used as they are.
+
+The "planning minimum" that `models catalog` and `models show` print is the same figure admission uses, rounded up to a whole GiB. On a computer whose GPU has its own memory, the GPU's part is shown beside it. The minimum is for one stated launch. It isn't a hardware requirement.
 
 The figure is a reservation, not a limit. The [reserve](memory-reserve-guide.md) and the pressure monitor still apply while a model runs.
 

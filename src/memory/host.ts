@@ -22,6 +22,18 @@ export interface Topology {
   readonly gpuWorkingSetBytes: number
 }
 
+/** The computer a model's memory figures are for. */
+export interface MachineMemory {
+  /** Whole GiB, rounded; 0 when not known. */
+  readonly totalGb: number
+  readonly unified: boolean
+}
+
+export const machineMemory = ({ systemCapacity, unified }: Topology): MachineMemory => ({
+  totalGb: Math.round(systemCapacity / GIB),
+  unified
+})
+
 /** One reading of available memory. available < 0 = unavailable. */
 export interface Snapshot {
   readonly available: number
