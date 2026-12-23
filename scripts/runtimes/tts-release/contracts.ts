@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { linuxRequirements } from "../lib/linux-floor"
 import { safeFilenameSchema, sha256Schema } from "../lib/checksum"
 
 export const ttsReleaseTagSchema = z.string().regex(/^tts-server-v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/)
@@ -34,9 +35,9 @@ export const ttsSourceProvenanceSchema = z
       .object({
         "linux-x64": z
           .object({
-            buildBaseline: z.literal("Ubuntu 24.04 x86_64"),
-            gpu: z.literal("Vulkan loader and a compatible Vulkan GPU driver"),
-            systemLibraries: z.literal("glibc and libstdc++ compatible with the Ubuntu 24.04 build baseline")
+            buildBaseline: z.literal(linuxRequirements.buildBaseline),
+            gpu: z.literal(linuxRequirements.gpu),
+            systemLibraries: z.literal(linuxRequirements.systemLibraries)
           })
           .strict(),
         "macos-arm64": z

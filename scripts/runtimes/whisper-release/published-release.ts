@@ -14,11 +14,8 @@ import {
   type WhisperReleaseReceipt
 } from "./contracts"
 
-const expectedAssetNames = [
-  "checksums.txt",
-  "whisper-server-linux-x64.tar.gz",
-  "whisper-server-macos-arm64.zip"
-] as const
+const expectedArchives = whisperTargetSchema.options.map((target) => archiveSpecification[target].assetName)
+const expectedAssetNames = ["checksums.txt", ...expectedArchives].sort()
 
 const githubAssetSchema = z
   .object({
@@ -40,12 +37,11 @@ const githubReleaseSchema = z
   .passthrough()
   .superRefine((release, context) => {
     const names = release.assets.map((asset) => asset.name).sort()
-    const expected = [...expectedAssetNames].sort()
-    if (names.length !== expected.length || names.some((name, index) => name !== expected[index])) {
+    if (JSON.stringify(names) !== JSON.stringify(expectedAssetNames)) {
       context.addIssue({
         code: "custom",
         path: ["assets"],
-        message: "must contain exactly checksums.txt and the two canonical Whisper archives"
+        message: "must contain exactly checksums.txt and the canonical Whisper archives"
       })
     }
   })
@@ -182,9 +178,8 @@ export async function verifyPublishedWhisperRelease(
     throw new Error("Checksum mismatch for published checksums.txt.")
   }
   const checksums = parseChecksumFile(new TextDecoder().decode(checksumBytes))
-  const expectedArchives = whisperTargetSchema.options.map((target) => archiveSpecification[target].assetName)
   if (checksums.size !== expectedArchives.length || expectedArchives.some((name) => !checksums.has(name))) {
-    throw new Error("checksums.txt must contain exactly the two canonical Whisper archive checksums.")
+    throw new Error("checksums.txt must contain exactly the canonical Whisper archive checksums.")
   }
 
   const runtimeEntries = await Promise.all(

@@ -1,6 +1,7 @@
 import { $ } from "bun"
 import { availableParallelism } from "node:os"
 import { join } from "node:path"
+import { assertLinuxFloor, linuxRequirements } from "./lib/linux-floor"
 
 export const LLAMA_CPP_TAG = "b10419"
 export const LLAMA_CPP_REVISION = "aee56b3abfeb134218fe5c496c329a1faac1ef28"
@@ -79,6 +80,7 @@ async function main() {
   if (!(await Bun.file(binary).exists())) {
     throw new Error("The native build completed without tts-server.")
   }
+  if (process.platform === "linux") await assertLinuxFloor(binary, ["libvulkan.so.1"])
   await Bun.write(join(root, "tts-server"), Bun.file(binary))
   await $`chmod +x ${join(root, "tts-server")}`
 
@@ -106,11 +108,7 @@ async function main() {
         ],
         localSources,
         runtimeRequirements: {
-          "linux-x64": {
-            buildBaseline: "Ubuntu 24.04 x86_64",
-            gpu: "Vulkan loader and a compatible Vulkan GPU driver",
-            systemLibraries: "glibc and libstdc++ compatible with the Ubuntu 24.04 build baseline"
-          },
+          "linux-x64": linuxRequirements,
           "macos-arm64": {
             buildBaseline: "macOS 14 arm64",
             gpu: "Apple Metal",

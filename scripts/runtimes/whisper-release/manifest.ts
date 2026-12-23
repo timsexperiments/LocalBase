@@ -1,23 +1,24 @@
 import { managedRuntimeManifestSchema, parseManagedRuntimeManifest } from "../lib/manifest"
 import {
+  archiveSpecification,
   filePathSchema,
   parseJson,
   whisperReleaseReceiptSchema,
   whisperRuntimeEntry,
   whisperTargetSchema,
-  type WhisperReleaseReceipt
+  type WhisperReleaseReceipt,
+  type WhisperTarget
 } from "./contracts"
 import { z } from "zod"
 
 type RuntimeManifest = z.infer<typeof managedRuntimeManifestSchema>
 
-function manifestTarget(manifest: RuntimeManifest, target: "linux-x64" | "macos-arm64") {
-  const expected =
-    target === "linux-x64" ? { platform: "linux", architecture: "x64" } : { platform: "darwin", architecture: "arm64" }
+function manifestTarget(manifest: RuntimeManifest, target: WhisperTarget) {
+  const expected = archiveSpecification[target]
   const entry = manifest.targets.find(
     (candidate) => candidate.platform === expected.platform && candidate.architecture === expected.architecture
   )
-  if (!entry || entry.tier !== "managed") {
+  if (!entry || entry.tier === "cli-only") {
     throw new Error(`Managed manifest target ${target} is missing.`)
   }
   return entry

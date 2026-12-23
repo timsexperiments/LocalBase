@@ -5,6 +5,9 @@ node_modules/
 dist/
 /release/
 /local-base
+/build-whisper/
+/build-sd-server/
+/build-tts-server/
 
 # Local research, scratch data and model files
 .design/

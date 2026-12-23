@@ -3,6 +3,7 @@ import { defineCommand } from "citty"
 import { basename, join } from "node:path"
 import { z } from "zod"
 import { readSdArchiveEntries, type ArchiveEntry } from "./sd-release/archive-reader"
+import { linuxRequirements } from "./lib/linux-floor"
 import { filePathSchema, repositorySchema, sdReleaseTagSchema, validateSdReleaseTag } from "./sd-release/contracts"
 import { updateSdManifestFile, verifySdManifestFile } from "./sd-release/manifest"
 import { assertSdReleaseAvailable, verifyPublishedSdRelease } from "./sd-release/published-release"
@@ -72,9 +73,9 @@ const sourceProvenanceSchema = z
       .object({
         "linux-x64": z
           .object({
-            buildBaseline: z.literal("Ubuntu 24.04 x86_64"),
-            gpu: z.literal("Vulkan loader and a compatible Vulkan GPU driver"),
-            systemLibraries: z.literal("glibc and libstdc++ compatible with the Ubuntu 24.04 build baseline")
+            buildBaseline: z.literal(linuxRequirements.buildBaseline),
+            gpu: z.literal(linuxRequirements.gpu),
+            systemLibraries: z.literal(linuxRequirements.systemLibraries)
           })
           .strict(),
         "macos-arm64": z

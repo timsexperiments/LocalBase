@@ -1,5 +1,7 @@
 import { $ } from "bun"
+import { availableParallelism } from "node:os"
 import { dirname, join } from "node:path"
+import { assertLinuxFloor, linuxRequirements } from "./lib/linux-floor"
 
 type SourceArchive = {
   name: string
@@ -146,12 +148,13 @@ async function main() {
           "-DGGML_METAL_MACOSX_VERSION_MIN=14.0"
         ]
   await $`cmake -S ${sourcePath} -B ${buildPath} -DCMAKE_BUILD_TYPE=Release -DSD_BUILD_EXAMPLES=ON -DSD_SERVER_BUILD_FRONTEND=OFF -DSD_BUILD_SHARED_LIBS=OFF -DSD_BUILD_SHARED_GGML_LIB=OFF -DSD_WEBP=ON -DSD_WEBM=ON ${platformFlags}`
-  await $`cmake --build ${buildPath} --config Release --target sd-server --parallel`
+  await $`cmake --build ${buildPath} --config Release --target sd-server --parallel ${availableParallelism()}`
 
   const binary = join(buildPath, "bin", "sd-server")
   if (!(await Bun.file(binary).exists())) {
     throw new Error("The native build completed without sd-server.")
   }
+  if (process.platform === "linux") await assertLinuxFloor(binary, ["libgomp.so.1", "libvulkan.so.1"])
   await $`bun ${join(workspace, "scripts/runtimes/sd-gpu-pci-contract.ts")} --binary ${binary}`
   await Bun.write(join(root, "sd-server"), Bun.file(binary))
   await $`chmod +x ${join(root, "sd-server")}`
@@ -187,11 +190,7 @@ async function main() {
           }))
         ),
         runtimeRequirements: {
-          "linux-x64": {
-            buildBaseline: "Ubuntu 24.04 x86_64",
-            gpu: "Vulkan loader and a compatible Vulkan GPU driver",
-            systemLibraries: "glibc and libstdc++ compatible with the Ubuntu 24.04 build baseline"
-          },
+          "linux-x64": linuxRequirements,
           "macos-arm64": {
             buildBaseline: "macOS 14 arm64",
             gpu: "Apple Metal",

@@ -7,7 +7,7 @@ export type RuntimeName = z.infer<typeof runtimeNameSchema>
 
 const platformSchema = z.enum(["darwin", "linux"])
 const architectureSchema = z.enum(["arm64", "x64"])
-const platformSupportTierSchema = z.enum(["managed", "cli-only"])
+const platformSupportTierSchema = z.enum(["managed", "partial", "cli-only"])
 
 /**
  * Digest a manifest entry carries until its release is published. Entries that
@@ -74,7 +74,7 @@ export const managedRuntimeManifestSchema = z
     const expectedTargets = new Map<string, z.infer<typeof platformSupportTierSchema>>([
       ["darwin:arm64", "managed"],
       ["darwin:x64", "cli-only"],
-      ["linux:arm64", "cli-only"],
+      ["linux:arm64", "partial"],
       ["linux:x64", "managed"]
     ])
     const seenTargets = new Set<string>()
@@ -135,7 +135,7 @@ export const managedRuntimeManifestSchema = z
             })
           }
         }
-      } else if (Object.keys(target.runtimes).length > 0) {
+      } else if (target.tier === "cli-only" && Object.keys(target.runtimes).length > 0) {
         ctx.addIssue({
           code: "custom",
           message: "CLI-only targets cannot define LocalBase-managed runtimes",
@@ -156,7 +156,6 @@ export const managedRuntimeManifestSchema = z
   })
 
 export type PlatformTarget = { os: string; cpu: string }
-export type PlatformSupportTier = "managed" | "cli-only" | "unsupported"
 export type ManagedRuntimeRelease = z.infer<typeof managedRuntimeArtifactSchema> & { name: RuntimeName }
 
 export function parseManagedRuntimeManifest(input: unknown) {
