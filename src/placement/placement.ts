@@ -4,6 +4,7 @@
 import { Data, Effect } from "effect"
 import { statSync } from "node:fs"
 import { GgufError, pathError, readTensorTableSync } from "../gguf/gguf.ts"
+import { gpuPoolId } from "../memory/gpupool.ts"
 import { quoted } from "../termsafe/termsafe.ts"
 
 export const AUTO = "auto"
@@ -51,12 +52,12 @@ export interface Device {
   /** The reserve already taken out of hostAvailable, for the refusal. */
   readonly keptBytes?: number
   readonly platform: string
-  /** Free VRAM on GPU 0 (discrete). */
+  /** Free VRAM on the GPU planned for (discrete). */
   readonly freeVram?: number
   /** Usable system memory for the host side. */
   readonly hostAvailable?: number
-  /** NVIDIA GPUs seen; more than one is refused. */
-  readonly gpuCount?: number
+  /** nvidia-smi's index of that GPU. */
+  readonly gpuIndex?: number
   /** The backend has --n-cpu-moe. */
   readonly cpuMoe?: boolean
   /** The backend can offload layers (-ngl). */
@@ -364,12 +365,6 @@ export const resolve = (m: Model, kv: number, d: Device, r: Request): Plan | Pla
   if (mode !== AUTO && mode !== GPU && mode !== CPU && mode !== CUSTOM) {
     return unsupported(`Unknown placement mode ${quoted(mode)}. Use auto, gpu, cpu or custom.`)
   }
-  const gpuCount = d.gpuCount ?? 0
-  if (gpuCount > 1) {
-    return unsupported(
-      `This machine has ${gpuCount} NVIDIA GPUs. LocalBase places a model on one GPU only: start the gateway with CUDA_VISIBLE_DEVICES set to a single GPU (for example CUDA_VISIBLE_DEVICES=0), or choose CPU-only placement.`
-    )
-  }
   const total = m.layers + 1
   const s = measure(m)
   const p: Plan = {
@@ -392,7 +387,7 @@ export const resolve = (m: Model, kv: number, d: Device, r: Request): Plan | Pla
     hostExperts: []
   }
   if (d.platform === DISCRETE) {
-    p.pool = "gpu:0"
+    p.pool = gpuPoolId(d.gpuIndex ?? 0)
     p.freeVramBytes = d.freeVram ?? 0
   }
   const expertLayers = s.experts.byLayer.size

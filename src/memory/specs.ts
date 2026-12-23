@@ -5,6 +5,7 @@ import { nvidiaProgram } from "../windows/system32.ts"
 import { cpus, totalmem } from "node:os"
 import { Effect } from "effect"
 import { readFileSync } from "node:fs"
+import { inherited } from "../childenv/childenv.ts"
 import { struct } from "../shared/json.ts"
 import { GIB } from "./estimate.ts"
 import { output, type Spawner, spawner } from "./process.ts"
@@ -23,7 +24,7 @@ export interface Specs {
   readonly gpuVramGb: number
   readonly isMac: boolean
   readonly isAppleSilicon: boolean
-  /** The GPUs nvidia-smi reports (Linux and Windows). Discrete placements are admitted against GPU 0's free memory. */
+  /** The GPUs nvidia-smi reports (Linux and Windows). Models are planned for one of them (plannedGpu). */
   readonly nvidiaGpus: ReadonlyArray<NvidiaGPU>
 }
 
@@ -207,23 +208,35 @@ export const detectSpecs = Effect.fnUntraced(function* () {
 
 /** One NVIDIA GPU's memory now. */
 export interface GPUMemory {
+  /** nvidia-smi's index, which follows the PCI address. */
   readonly index: number
   readonly name: string
+  readonly uuid: string
+  /** DDDD:BB:DD.F in lowercase, as Vulkan runtimes write it. */
+  readonly pci: string
   readonly freeBytes: number
   readonly totalBytes: number
 }
 
-/** Reads nvidia-smi's "index, name, free MiB, total MiB" lines. */
+/** Reads nvidia-smi's "index, name, UUID, PCI address, free MiB, total MiB" lines. */
 export const parseGPUMemory = (out: string): Array<GPUMemory> => {
   const gpus: Array<GPUMemory> = []
   for (const line of lines(out)) {
     const f = line.split(",")
-    if (f.length !== 4) continue
+    if (f.length !== 6) continue
     const index = atoi(f[0]!.trim())
-    const free = atoi(f[2]!.trim())
-    const total = atoi(f[3]!.trim())
+    const free = atoi(f[4]!.trim())
+    const total = atoi(f[5]!.trim())
     if (index === undefined || free === undefined || total === undefined) continue
-    gpus.push({ index, name: f[1]!.trim(), freeBytes: free * 2 ** 20, totalBytes: total * 2 ** 20 })
+    gpus.push({
+      ...{
+        index,
+        name: f[1]!.trim(),
+        uuid: f[2]!.trim(),
+        pci: f[3]!.trim().toLowerCase().slice(-"0000:00:00.0".length)
+      },
+      ...{ freeBytes: free * 2 ** 20, totalBytes: total * 2 ** 20 }
+    })
   }
   return gpus
 }
@@ -232,8 +245,21 @@ export const parseGPUMemory = (out: string): Array<GPUMemory> => {
 export const gpuMemoryNowWith = (sp: Spawner): Effect.Effect<ReadonlyArray<GPUMemory>> =>
   process.platform !== "linux" && process.platform !== "win32"
     ? Effect.succeed([])
-    : smi(sp, "index,name,memory.free,memory.total").pipe(
+    : smi(sp, "index,name,uuid,pci.bus_id,memory.free,memory.total").pipe(
         Effect.map((out) => (out === undefined ? [] : parseGPUMemory(out)))
       )
 
 export const gpuMemoryNow = Effect.flatMap(spawner, gpuMemoryNowWith)
+
+/**
+ * The one GPU models are planned for and run on: the first CUDA_VISIBLE_DEVICES names, by nvidia-smi's
+ * index or by UUID, else the first there is.
+ */
+export const plannedGpu = (
+  gpus: ReadonlyArray<GPUMemory>,
+  visible: string | undefined = inherited()["CUDA_VISIBLE_DEVICES"]
+): GPUMemory | undefined => {
+  if (visible === undefined) return gpus[0]
+  const first = visible.split(",")[0]!.trim()
+  return gpus.find((g) => (first.startsWith("GPU-") ? g.uuid.startsWith(first) : String(g.index) === first))
+}

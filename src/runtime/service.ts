@@ -23,6 +23,7 @@ import {
   type RuntimeFailure,
   StartupFailedError
 } from "./errors.ts"
+import { onPlannedGpu } from "./gpuPin.ts"
 import type { Life } from "./life.ts"
 import { configuredIds } from "./llm.ts"
 import { backendHost, mediaShape } from "./plan.ts"
@@ -30,6 +31,7 @@ import { serviceCommand } from "./serviceCommand.ts"
 import { serviceDemand } from "./serviceDemand.ts"
 import {
   ensureInstalled,
+  gpus,
   type LoadDetails,
   makeSupervisor,
   type RefusalContext,
@@ -204,14 +206,14 @@ const makeService = Effect.fnUntraced(function* (d: ServiceDeps) {
         host,
         d.port
       )
-      return {
+      return yield* onPlannedGpu(yield* gpus(d), target, true, {
         ...command,
         cwd: dir,
         host,
         port: d.port,
         budgetMs: startupMs || d.startupMs || DEFAULT_STARTUP_MS,
         annotations: { backend_id: backend.id }
-      }
+      })
     }),
     restore: {
       when: "memory-returns",

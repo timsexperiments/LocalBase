@@ -15,7 +15,7 @@ import { failure, LaunchError, type RuntimeFailure } from "./errors.ts"
 import { fileExists } from "./files.ts"
 import { BACKEND_KEY_VARIABLE, bearerKey } from "./access.ts"
 import { type CommandContext, installedBinary, type ServiceCommand } from "./command.ts"
-import { jsNumber, requireSdGPUContract } from "./image.ts"
+import { jsNumber } from "./image.ts"
 import type { Life } from "./life.ts"
 import type { Target } from "./target.ts"
 import { errorText } from "../shared/errors.ts"
@@ -159,10 +159,6 @@ export const sdVideoCommand = (
       discrete,
       acceleratorBytes: discrete ? yield* c.acceleratorBytes(t) : 0
     })
-    if (process.platform === "linux") {
-      const r = requireSdGPUContract(bin)
-      if (r !== undefined) return yield* r
-    }
     return {
       name: "sd-server",
       bin,

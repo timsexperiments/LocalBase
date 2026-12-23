@@ -9,7 +9,7 @@ import { spawnSync } from "node:child_process"
 import * as ChildEnv from "../childenv/childenv.ts"
 import type { Controller } from "../memory/controller.ts"
 import type { GPUMemory } from "../memory/specs.ts"
-import { gpuMemoryNow } from "../memory/specs.ts"
+import { gpuMemoryNow, plannedGpu } from "../memory/specs.ts"
 import { AUTO, CPU_ONLY, type Device, DISCRETE, type Request, UNIFIED } from "../placement/placement.ts"
 import type { Store } from "../store/handle.ts"
 import type { PlacementSource } from "./llm.ts"
@@ -82,14 +82,14 @@ export const hostPlacement = (
             d.gpuLayers = false
           } else if (platform === UNIFIED) d.platform = UNIFIED
           else {
-            const gpus = yield* gpuNow()
-            if (gpus.length === 0) {
+            const gpu = plannedGpu(yield* gpuNow())
+            if (gpu === undefined) {
               d.platform = CPU_ONLY
               d.gpuLayers = false
             } else {
               d.platform = DISCRETE
-              d.gpuCount = gpus.length
-              d.freeVram = gpus[0]!.freeBytes
+              d.gpuIndex = gpu.index
+              d.freeVram = gpu.freeBytes
             }
           }
           return d

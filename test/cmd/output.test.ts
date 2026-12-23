@@ -12,7 +12,9 @@ import { writeOut } from "../../src/cmd/logs.ts"
 import { printUsage } from "../../src/cmd/usage.ts"
 import { specs } from "../../src/memory/specs.ts"
 import type { Report } from "../../src/usage/usage.ts"
+import { setEnv } from "../effects.ts"
 import { REPO } from "../fixture.ts"
+import { nvidiaGpu } from "../memory/gpus.ts"
 import { capture, run, sandbox } from "./harness.ts"
 
 const box = sandbox()
@@ -157,10 +159,12 @@ test("output nothing can take ends the command with an error", async () => {
 test("doctor says what each NVIDIA GPU has free, and how to choose between two", () => {
   const card = { name: "NVIDIA GeForce RTX 3060", memoryMiB: 12288 }
   const host = specs({ osName: "Ubuntu", gpuName: card.name, nvidiaGpus: [card] })
-  const free = { index: 0, name: card.name, freeBytes: 11899 * 2 ** 20, totalBytes: 12288 * 2 ** 20 }
+  const free = nvidiaGpu(0, { name: card.name })
   const one = gpuLines(host, [free]).join("\n")
   expect(one).toContain("NVIDIA GPU 0: NVIDIA GeForce RTX 3060, 11.6 GB free of 12.0 GB")
   expect(one).not.toContain("CUDA_VISIBLE_DEVICES")
   const two = { ...host, nvidiaGpus: [card, { name: "NVIDIA A10", memoryMiB: 23028 }] }
-  expect(gpuLines(two, []).join("\n")).toContain("CUDA_VISIBLE_DEVICES")
+  expect(gpuLines(two, [free, nvidiaGpu(1)]).join("\n")).toContain("only one GPU, GPU 0.")
+  setEnv({ CUDA_VISIBLE_DEVICES: "7" })
+  expect(gpuLines(host, [free]).join("\n")).toContain("names no GPU here")
 })

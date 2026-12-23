@@ -16,6 +16,7 @@ import type { Catalog } from "../catalog/catalog.ts"
 import { installation } from "../catalog/download.ts"
 import { AdmissionError } from "../memory/admission.ts"
 import type { Controller } from "../memory/controller.ts"
+import type { GPUMemory } from "../memory/specs.ts"
 import type { Demand } from "../memory/estimate.ts"
 import * as Metrics from "../obs/Metrics.ts"
 import { RunSpan } from "../otlp/trace.ts"
@@ -89,8 +90,12 @@ export interface RuntimeDeps {
   activate?: ((kind: string, modelId: string) => Effect.Effect<void>) | undefined
   /** Stops idle runtimes of other modalities when a model is refused for memory. */
   recovery?: IdleRecovery | undefined
+  /** The NVIDIA GPUs here; without it, none. */
+  gpus?: Effect.Effect<ReadonlyArray<GPUMemory>> | undefined
   hooks: Hooks
 }
+
+export const gpus = (d: Pick<RuntimeDeps, "gpus">) => d.gpus ?? Effect.succeed([])
 
 /** What a kind keeps with a loaded model. */
 export interface LoadDetails {

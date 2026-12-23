@@ -476,6 +476,21 @@ export const startProcess = Effect.fnUntraced(function* (
   return proc
 })
 
+/** How long a startup line is awaited after a backend answers its health check. */
+export const PLACEMENT_SETTLE_MS = 2000
+const SETTLE_POLL_MS = 25
+
+/** The startup output once it holds marker, or what there is after waitMs. */
+export const startupLogWith = Effect.fnUntraced(function* (proc: Process, marker: string, waitMs: number) {
+  const deadline = Date.now() + waitMs
+  let log = Buffer.from(proc.startupLog())
+  while (!log.includes(marker) && Date.now() < deadline) {
+    yield* Effect.sleep(SETTLE_POLL_MS)
+    log = Buffer.from(proc.startupLog())
+  }
+  return log
+})
+
 /** Whether something holds the address: a connection, or a bind that fails with EADDRINUSE. */
 export const portBusy = (host: string, port: number): Effect.Effect<boolean> =>
   Effect.callback<boolean>((resume) => {

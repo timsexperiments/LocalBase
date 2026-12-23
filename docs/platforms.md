@@ -28,6 +28,10 @@ This page says what has actually been run, and on what. "Not run" doesn't mean i
 
 `local-base models backend <id>` says which of these can run a model on your computer, and why not.
 
+## Several NVIDIA GPUs
+
+LocalBase uses one GPU, the first that `nvidia-smi` lists, for every model. To use another, set `CUDA_VISIBLE_DEVICES` to its number in `nvidia-smi` or its UUID where the gateway starts. `local-base doctor` says which one it uses. This has been tested only with stand-in programs, not on real hardware.
+
 ## Linux without a GPU
 
 One test machine had 16 GB of memory and no GPU:

@@ -9,7 +9,6 @@ import { videoRefusal, videoRunsAnywhere } from "../../src/catalog/spec.ts"
 import { GIB } from "../../src/memory/estimate.ts"
 import { LaunchError } from "../../src/runtime/errors.ts"
 import { helpText } from "../../src/runtime/hostPlacement.ts"
-import { requireSdGPUContract } from "../../src/runtime/image.ts"
 import { type SdVideoPlan, sdVideoArgs, videoEligible } from "../../src/runtime/video.ts"
 import { setEnv } from "../effects.ts"
 import { catalog, tempDir } from "./llmtest.ts"
@@ -65,15 +64,12 @@ test("a video model that cannot run here is refused with what it needs", async (
   }
 })
 
-test.each([
-  ["for its GPU support", requireSdGPUContract],
-  ["for its help", helpText]
-])("a program asked %s does not get the gateway's credentials", (_, ask) => {
+test("a program asked for its help does not get the gateway's credentials", () => {
   const dir = tempDir()
   const [program, dump] = [join(dir, "program"), join(dir, "env.txt")]
   fs.writeFileSync(program, `#!/bin/sh\n/usr/bin/env > "${dump}"\n`, { mode: 0o700 })
   setEnv({ HF_TOKEN: "planted-token", LOCALBASE_API_KEY: "planted-key" })
-  ask(program)
+  helpText(program)
   const environment = fs.readFileSync(dump, "utf8")
   expect(environment).not.toContain("planted-")
   expect(environment).toContain("PATH=")

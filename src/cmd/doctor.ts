@@ -10,7 +10,7 @@ import { abandoned } from "../backup/layout.ts"
 import type { Ctx } from "../cli/cli.ts"
 import { applyEnv } from "../conf/env.ts"
 import { publicConfig } from "../conf/conf.ts"
-import { type GPUMemory, detectSpecs, gpuMemoryNow, type Specs, specsJson } from "../memory/specs.ts"
+import { type GPUMemory, detectSpecs, gpuMemoryNow, plannedGpu, type Specs, specsJson } from "../memory/specs.ts"
 import { hardwareStatus } from "../memory/status.ts"
 import { formatGB } from "../meta/labels.ts"
 import { isObject } from "../shared/guards.ts"
@@ -74,9 +74,14 @@ export const gpuLines = (s: Specs, gpus: ReadonlyArray<GPUMemory>): Array<string
           : `NVIDIA GPU ${i}: ${g.name}, ${formatGB(g.memoryMiB * 2 ** 20)}`
       )
     })
-    if (s.nvidiaGpus.length > 1) {
+    const planned = plannedGpu(gpus)
+    if (gpus.length > 0 && planned === undefined) {
       lines.push(
-        `Placement: ${s.nvidiaGpus.length} NVIDIA GPUs; LocalBase places a model on one. Set CUDA_VISIBLE_DEVICES to a single GPU (for example CUDA_VISIBLE_DEVICES=0).`
+        "Placement: CUDA_VISIBLE_DEVICES names no GPU here, so chat models run on the CPU. Set it to a GPU's number or UUID."
+      )
+    } else if (s.nvidiaGpus.length > 1) {
+      lines.push(
+        `Placement: LocalBase uses only one GPU${planned === undefined ? "" : `, GPU ${planned.index}`}. To use another, set CUDA_VISIBLE_DEVICES to its number or UUID.`
       )
     } else {
       lines.push(

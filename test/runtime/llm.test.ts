@@ -60,7 +60,7 @@ test("beside an NVIDIA GPU a refusal says which memory was short", async () => {
   expect(await use(m, MODEL_A)).toBeDefined()
   const refusals = logs.events("runtime.memory-admission-rejected").map((r) => r.attrs)
   expect(refusals).toEqual([
-    expect.objectContaining({ pool: "system", nvidia_gpu_present: true, vram_admission: "gpu:0" })
+    expect.objectContaining({ pool: "system", nvidia_gpu_present: true, vram_admission: "separate" })
   ])
 }, 30_000)
 

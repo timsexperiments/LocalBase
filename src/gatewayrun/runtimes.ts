@@ -14,6 +14,8 @@ import { open as openLibrary } from "../library/library.ts"
 import { Controller } from "../memory/controller.ts"
 import { GIB } from "../memory/estimate.ts"
 import { GPUPool } from "../memory/gpupool.ts"
+import { spawner } from "../memory/process.ts"
+import { type GPUMemory, gpuMemoryNowWith } from "../memory/specs.ts"
 import { type HostProvider, makeHostProvider, probeGpuWorkingSet } from "../memory/host.ts"
 import { RESERVE_BYTES } from "../placement/placement.ts"
 import type { Root } from "../root/root.ts"
@@ -128,6 +130,14 @@ export const makeRuntimes = Effect.fnUntraced(function* (input: RuntimeInput) {
   })
   const selectionKey = (modelId: string) => library.selectionKey(modelId)
   const recovery = new IdleRecovery(memory)
+  const spawn = yield* spawner
+  let known: ReadonlyArray<GPUMemory> = []
+  // The GPUs stay the same while the gateway runs, and nvidia-smi can time out.
+  const gpus = Effect.suspend(() =>
+    known.length > 0
+      ? Effect.succeed(known)
+      : Effect.tap(gpuMemoryNowWith(spawn), (found) => Effect.sync(() => (known = found)))
+  )
   const placement = yield* hostPlacement({ store, deviceId: library.deviceId, memory })
   const gpuPool = yield* GPUPool.make(RESERVE_BYTES, bypassMemoryCheck)
 
@@ -151,6 +161,7 @@ export const makeRuntimes = Effect.fnUntraced(function* (input: RuntimeInput) {
     ...(install !== undefined ? { install } : {}),
     activate,
     recovery,
+    gpus,
     queueCapacity: settings.queue.capacity,
     queueTimeoutMs: settings.queue.timeoutMs
   }

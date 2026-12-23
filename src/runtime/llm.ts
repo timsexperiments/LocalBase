@@ -20,6 +20,7 @@ import { probeLlamaServer } from "./capabilities.ts"
 import { DefaultChooser, type DefaultChoice, NOT_INSTALLED } from "./defaultModel.ts"
 import { failure, ModelNotFoundError, NotInstalledError, type RuntimeFailure } from "./errors.ts"
 import { logAdmissionRejected } from "./events.ts"
+import { onPlannedGpu } from "./gpuPin.ts"
 import { Life } from "./life.ts"
 import { llmCommand } from "./llmCommand.ts"
 import { applyPlacement, verifyPlacement } from "./llmPlacement.ts"
@@ -28,6 +29,7 @@ import type { LLMPlan } from "./plan.ts"
 import { DEFAULT_STARTUP_BUDGET_MS, LARGE_STARTUP_BUDGET_MS } from "./process.ts"
 import {
   ensureInstalled,
+  gpus,
   type LoadDetails,
   makeSupervisor,
   type Resident,
@@ -67,7 +69,7 @@ export interface LLMDeps extends RuntimeDeps {
   /** Runs before a switch computes admission. */
   beforeSwitch?: Effect.Effect<void> | undefined
   placement?: PlacementSource | undefined
-  /** Admits a discrete placement's GPU bytes on gpu:0. */
+  /** Admits a discrete placement's GPU bytes on the GPU planned for. */
   gpuPool?: GPUPool | undefined
 }
 
@@ -158,7 +160,7 @@ const makeLLM = Effect.fnUntraced(function* (d: LLMDeps, initial: Config) {
       ? Effect.void
       : Effect.flatMap(d.placement.request(modelId), (request) => placeWith(modelId, plan, t, request))
 
-  /** A discrete placement also reserves its GPU bytes on gpu:0 while it loads. */
+  /** A discrete placement also reserves its GPU bytes on that GPU while it loads. */
   const admitGpu = (modelId: string, plan: LLMPlan, name: string): Effect.Effect<void, RuntimeFailure, Scope.Scope> => {
     const p = plan.placement
     if (d.gpuPool === undefined || p === undefined || p.platform !== DISCRETE || p.gpuLayers <= 0) return Effect.void
@@ -219,7 +221,7 @@ const makeLLM = Effect.fnUntraced(function* (d: LLMDeps, initial: Config) {
         return yield* failure(`model file ${basename(plan.modelPath)} is not installed`)
       }
       const command = yield* llmCommand(d, life, plan, target)
-      return {
+      return yield* onPlannedGpu(yield* gpus(d), target, plan.placement?.gpuLayers !== 0, {
         ...command,
         host: plan.host,
         port: plan.port,
@@ -227,7 +229,7 @@ const makeLLM = Effect.fnUntraced(function* (d: LLMDeps, initial: Config) {
         annotations: { ctx_size: plan.ctxSize, slots: plan.parallel.slots },
         admit: admitGpu(modelId, plan, command.name),
         verify: (proc) => verifyPlacement(proc, plan)
-      }
+      })
     }),
     restore: { when: "at-once" },
     peakKey: ({ details: { spec, plan } }) => {

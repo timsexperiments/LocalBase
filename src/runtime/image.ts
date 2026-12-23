@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** sd-server (stable-diffusion.cpp) image runtimes: model-specific arguments and startup budgets. */
 import { Effect } from "effect"
-import { spawnSync } from "node:child_process"
 import { delimiter, dirname, join, resolve } from "node:path"
 import type { Generation, Spec } from "../catalog/spec.ts"
 import * as ChildEnv from "../childenv/childenv.ts"
@@ -87,8 +86,6 @@ export const sdServerCommand = (
     args.push("--listen-ip", host, "--listen-port", String(port))
     let env: ServiceCommand["env"]
     if (process.platform === "linux") {
-      const refused = requireSdGPUContract(bin)
-      if (refused !== undefined) return yield* refused
       let ld = dirname(bin)
       const v = ChildEnv.inherited()["LD_LIBRARY_PATH"] ?? ""
       if (v !== "") ld += delimiter + v
@@ -100,19 +97,3 @@ export const sdServerCommand = (
     const access = bearerKey(BACKEND_KEY_VARIABLE)
     return { name: "sd-server", bin, dir: dirname(bin), args, env, access, health: "/", startupMs }
   })
-
-/**
- * Refuses a Linux sd-server that cannot pin itself to the GPU; CPU fallback is disabled. The program
- * is asked without the gateway's credentials.
- */
-export const requireSdGPUContract = (bin: string): RuntimeFailure | undefined => {
-  const r = spawnSync(bin, ["--localbase-capabilities"], {
-    timeout: 5000,
-    env: ChildEnv.inherited(),
-    encoding: "utf8"
-  })
-  if (r.error === undefined && r.status === 0 && (r.stdout ?? "").trim() === "localbase-sd-gpu-pci-v1") return undefined
-  return failure(
-    "Unsupported Linux sd-server runtime: --require-gpu-pci is required. Install the LocalBase PCI-capable sd-server release or replace the user-managed sd-server. CPU-only fallback is disabled."
-  )
-}

@@ -1,10 +1,14 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** The gpu:0 admission pool for discrete NVIDIA placement. */
+/** The admission pool of the GPU that discrete NVIDIA placements are planned for. */
 import { Effect } from "effect"
 import { type AdmissionError, admissionError } from "./admission.ts"
 import { spawner } from "./process.ts"
-import { type GPUMemory, gpuMemoryNowWith, nvidiaPresentWith } from "./specs.ts"
+import { type GPUMemory, gpuMemoryNowWith, nvidiaPresentWith, plannedGpu } from "./specs.ts"
+
+const POOL_PREFIX = "gpu:"
+export const gpuPoolId = (index: number): string => `${POOL_PREFIX}${index}`
+export const isGpuPool = (poolId: string): boolean => poolId.startsWith(POOL_PREFIX)
 
 /** Held from admission until the runtime stops. */
 export class GPUReservation {
@@ -59,20 +63,20 @@ export class GPUPool {
     return reservation
   }
 
-  /** Reserves bytes on GPU 0 for runtime id, or fails with the refusal (pool gpu:0). */
+  /** Reserves bytes on the planned GPU for runtime id, or fails with the refusal (pool gpu:<index>). */
   admit(_id: string, bytes: number): Effect.Effect<GPUReservation, AdmissionError> {
     if (this.bypass) return Effect.sync(() => this.hold(bytes))
     return Effect.flatMap(
       Effect.suspend(() => this.sample()),
       (gpus) => {
+        const g = plannedGpu(gpus)
         const base = {
-          poolId: "gpu:0",
+          poolId: gpuPoolId(g?.index ?? 0),
           requestedBytes: bytes,
           reserveBytes: this.reserve,
           confidence: "derived",
           nvidiaPresent: this.nvidiaPresent()
         }
-        const g = gpus[0]
         if (g === undefined) return Effect.fail(admissionError({ ...base, reason: "measurement-unavailable" }))
         if (bytes > g.totalBytes - this.reserve) {
           return Effect.fail(

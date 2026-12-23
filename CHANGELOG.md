@@ -22,6 +22,7 @@ See the [versioning policy](docs/versioning.md) for what is stable before 1.0.
 - **Model imports** from Hugging Face, direct links and local files, with private download headers, automatic backend detection and a choice of backend on each computer.
 - **Models by task:** `models recommend --task` and `models provision`. Previews with `models search --preview` and `models add --dry-run`. See [find and install models](docs/user-catalog.md).
 - **Placement:** run each model automatically, on the GPU only, on the CPU only or split between them.
+- **A choice of NVIDIA GPU:** on a computer with several, every model runs on the one its memory was planned for. Choose it with `CUDA_VISIBLE_DEVICES`. Not tried on real hardware. See [several NVIDIA GPUs](docs/platforms.md#several-nvidia-gpus).
 - **An ordered list of default chat models,** from which LocalBase picks the first that fits.
 - **Unload a model** from the web interface or with `POST /_localbase/models/{id}/unload`.
 - **Usage totals:** hourly counts by key, model and route, kept on this computer. See [usage](docs/usage.md).
