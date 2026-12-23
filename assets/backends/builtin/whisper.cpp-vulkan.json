@@ -10,5 +10,5 @@
   "architectures": {"supported": ["whisper"], "unsupported": ["parakeet", "qwen3-asr"]},
   "platforms": [{"os":"linux","arch":"x64","accelerator":"vulkan"}],
   "runtime": {"family": "whisper-server", "executable": "whisper-server", "managed": true},
-  "notes": "Transition backend until CrispASR speech recognition is qualified."
+  "notes": "Turns recordings into text. CrispASR isn’t tested for this yet."
 }
