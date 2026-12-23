@@ -35,6 +35,8 @@ make run
 
 **For changes to the installer, the service or upgrades on Linux,** run `bun test/platform/linux-check.ts`. It needs Docker, and takes the whole journey in throwaway Ubuntu, Debian and Fedora containers with systemd. Name one, such as `debian`, to run only that. `--arch x64` runs the x86-64 build, and with `--models` it downloads about 1 GB for each one and runs real models.
 
+**For changes to runtimes, memory or model launches,** run `bun test/platform/models-check.ts` on a Mac with Apple Silicon. It runs a real model of every kind on a throwaway data directory, and prints a table. It downloads about 15 GB, or less with `--models <dir>`, which copies the files you already have.
+
 ## Never touch a real install
 
 Tests and experiments must never use your real data directory, service or port.

@@ -19,6 +19,7 @@ Use disposable data directories.
 - [ ] Install, sign in from the printed link, chat, stream, cancel, restart and uninstall. Test the macOS and Linux services and Windows Task Scheduler, and the Windows ZIP on a fresh computer.
 - [ ] For 0.2.0, point the build at a copy of a 0.1.0 data directory. It must refuse it and leave it unchanged.
 - [ ] On a Mac, `make rehearse` passes its upgrade and restore steps. CI runs it on Linux, without the service. A real signed upgrade needs two compatible releases, so record it as pending until then.
+- [ ] On a Mac, `bun test/platform/models-check.ts --video` passes, and the image, video and speech it leaves look and sound right.
 - [ ] Try a computer with 8 or 16 GB of memory.
 - [ ] On a real phone: sign-in, a stream in the background, sharing, a screen reader and microphone recording.
 - [ ] Run video and GPU placement on real NVIDIA hardware before claiming support.
