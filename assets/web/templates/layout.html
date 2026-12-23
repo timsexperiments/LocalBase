@@ -143,6 +143,14 @@
 {{define "icon-plus"}}<svg aria-hidden="true" viewBox="0 0 24 24" class="size-5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5.5v13M5.5 12h13"/></svg>{{end}}
 {{define "icon-send"}}<svg aria-hidden="true" viewBox="0 0 24 24" class="size-5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V6M6.5 11.5 12 6l5.5 5.5"/></svg>{{end}}
 
+{{/* A page's title under the way back to the page above it: dict "Href" "Back" "ID" "Title". */}}
+{{define "page-head"}}
+<div class="page-head">
+  <a class="icon-btn" href="{{.Href}}" aria-label="Back to {{.Back}}">{{template "icon-back"}}</a>
+  <h1 id="{{.ID}}" class="page-title">{{.Title}}</h1>
+</div>
+{{end}}
+
 {{/* A sheet's title and its close button. */}}
 {{define "sheet-head"}}
 <div class="flex items-center justify-between gap-3 px-4 pt-3 pb-2">
@@ -154,10 +162,10 @@
 {{/* A named confirmation: dict "Label" "Text" "Confirm" and the hidden fields as "Fields". */}}
 {{define "confirm"}}
 <details class="confirm">
-  <summary class="btn min-h-11 border border-danger-line bg-danger-soft text-danger">{{.Label}}</summary>
+  <summary class="btn btn-danger">{{.Label}}</summary>
   <div class="mt-2 grid gap-2 rounded-xl border border-danger-line p-3" role="group" aria-label="Confirm {{.Label}}">
     <p class="text-sm">{{.Text}}</p>
-    <button type="submit" class="btn min-h-11 justify-self-start border border-danger-line bg-danger-soft text-danger" name="action" value="{{.Action}}">{{.Confirm}}</button>
+    <button type="submit" class="btn btn-danger justify-self-start" name="action" value="{{.Action}}">{{.Confirm}}</button>
   </div>
 </details>
 {{end}}
@@ -167,7 +175,8 @@
 {{define "icon-transcribe"}}<svg aria-hidden="true" viewBox="0 0 24 24" class="size-5 shrink-0" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 7h15M4.5 12h15M4.5 17h9"/></svg>{{end}}
 {{define "icon-video"}}<svg aria-hidden="true" viewBox="0 0 24 24" class="size-5 shrink-0" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="5" width="16" height="14" rx="2"/><path d="m10.5 9.5 4 2.5-4 2.5Z"/></svg>{{end}}
 {{define "icon-decide"}}<svg aria-hidden="true" viewBox="0 0 24 24" class="size-5 shrink-0" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5.5v13M8 8h11M8 12h6.5M8 16h2.5"/></svg>{{end}}
-{{define "tool-icon"}}{{if eq . "image"}}{{template "icon-image"}}{{else if eq . "video"}}{{template "icon-video"}}{{else if eq . "speech"}}{{template "icon-voices"}}{{else if eq . "transcribe"}}{{template "icon-transcribe"}}{{else}}{{template "icon-decide"}}{{end}}{{end}}
+{{define "icon-search"}}<svg aria-hidden="true" viewBox="0 0 24 24" class="size-5 shrink-0" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="5.5"/><path d="m15.2 15.2 4.3 4.3"/></svg>{{end}}
+{{define "tool-icon"}}{{if eq . "image"}}{{template "icon-image"}}{{else if eq . "video"}}{{template "icon-video"}}{{else if eq . "speech"}}{{template "icon-voices"}}{{else if eq . "transcribe"}}{{template "icon-transcribe"}}{{else if eq . "search"}}{{template "icon-search"}}{{else}}{{template "icon-decide"}}{{end}}{{end}}
 
 {{/* A generated picture. shell.js shows the tool's icon and "Expired" if the file
      is gone or will not decode, so there is never a broken-image icon. */}}

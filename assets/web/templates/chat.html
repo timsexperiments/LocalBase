@@ -147,7 +147,7 @@
     <h2 id="generation-title" class="text-lg font-bold">Generation controls</h2>
     <button type="button" class="btn btn-quiet size-11 p-0" data-close-generation aria-label="Close">{{template "icon-close"}}</button>
   </div>
-  <div class="grid gap-4 overflow-y-auto p-5" data-generation-body></div>
+  <div class="grid gap-4 overflow-y-auto px-4 pt-1 pb-3" data-generation-body></div>
 </dialog>
 
 <script type="application/json" id="chat-models">{{.ModelsJSON}}</script>
@@ -166,7 +166,7 @@
 {{define "chat-history"}}
 <div class="flex min-h-0 flex-1 flex-col gap-3">
   <button type="button" class="btn btn-quiet w-full" data-new-chat>{{template "icon-plus"}}New chat</button>
-  <input autocomplete="off" type="search" class="input min-h-11" data-search placeholder="Search chats" aria-label="Search chats">
+  <input autocomplete="off" type="search" class="input" data-search placeholder="Search chats" aria-label="Search chats">
   <nav aria-label="Chats" class="-mx-1 min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-1">
     <ul class="grid grid-cols-[minmax(0,1fr)] gap-0.5" data-conversations></ul>
     <p class="px-2 py-3 text-sm text-muted" data-no-conversations hidden></p>

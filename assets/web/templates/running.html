@@ -1,6 +1,6 @@
 {{define "title"}}Running · LocalBase{{end}}
 {{define "main"}}
-<section aria-labelledby="running-title">
+<section aria-labelledby="running-title" class="max-w-3xl">
   <div class="flex items-center justify-between gap-3">
     <h1 id="running-title" class="page-title">Running</h1>
     <button type="button" class="btn btn-quiet" hx-get="/app/models/running" hx-target="#running-live" hx-select="#running-live" hx-swap="outerHTML">Refresh</button>

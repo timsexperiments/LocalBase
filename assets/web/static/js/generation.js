@@ -17,7 +17,7 @@ const el = (tag, props = {}, ...children) => {
 let fieldId = 0;
 function field(label, control) {
   control.id = `gen-${++fieldId}`;
-  return el("div", { class: "grid gap-1" }, el("label", { class: "text-sm font-semibold", htmlFor: control.id }, label), control);
+  return el("div", { class: "grid gap-1" }, el("label", { class: "field-label", htmlFor: control.id }, label), control);
 }
 
 const hint = (text, alert = false) => el("p", { class: `text-sm ${alert ? "text-danger" : "text-muted"}`, ...(alert ? { role: "alert" } : {}) }, text);
@@ -63,7 +63,7 @@ export function settingsFields(mode, model, initial, report) {
       number("Maximum output tokens", settings.llm.max_tokens, { min: 1 }, (max_tokens) => set("llm", { max_tokens })),
     );
     if (model.catalog.contextWindowTokens)
-      nodes.push(hint(`Catalog context window: ${model.catalog.contextWindowTokens.toLocaleString()} tokens, shared by input and output. Runtime limits may be lower.`));
+      nodes.push(hint(`A conversation can hold up to ${model.catalog.contextWindowTokens.toLocaleString()} tokens, less when memory is short.`));
   }
   if (mode === "image") {
     const size = el("select", { class: "input" }, el("option", { value: "" }, "Model default"),
@@ -85,7 +85,7 @@ export function settingsFields(mode, model, initial, report) {
     nodes.push(hint("Blank fields use the model defaults; a blank seed is random."));
   }
   if (mode === "video" && cap?.kind === "video") {
-    nodes.push(hint(`${cap.width} × ${cap.height}, ${cap.frames} frames at ${cap.fps} fps, ${(cap.frames / cap.fps).toFixed(2)} seconds. Size, duration and seed are fixed by the qualified profile.`));
+    nodes.push(hint(`${cap.width} × ${cap.height}, ${cap.frames} frames at ${cap.fps} fps, ${(cap.frames / cap.fps).toFixed(2)} seconds. Size, duration and seed are fixed for this model.`));
     if (cap.mode !== "s2v") {
       const negative = el("textarea", { class: "input min-h-20", maxLength: 16384, placeholder: "Model default", value: settings.video.negative_prompt ?? "" });
       negative.addEventListener("input", () => onChange({ ...settings, video: { negative_prompt: negative.value || undefined } }));

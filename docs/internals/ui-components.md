@@ -18,18 +18,21 @@ The mark is always the same shape, in one color or with its lamp, at 16 px or la
 
 | Component | Where |
 | --- | --- |
-| Sidebar, `.nav-item` | 1024 px and wider |
-| Tab bar, `.tabbar`, `.tab`, and the More sheet | Narrower than 1024 px |
+| Sidebar, `.nav-item` | 768 px and wider, icons only below 1100 px |
+| Tab bar, `.tabbar`, `.tab`, and the More sheet | Narrower than 768 px |
 | Run pill, `.run-pill` | Every page, while something is generating |
 | Page title and lead, `.page-title`, `.page-lead` | Every page |
+| Title with the way back, `page-head` | Studio tools, a model, Import, Backends |
+| One narrow column, `.page-narrow` (the strip follows it) | Settings, Usage, Connect, error pages |
 
 ## Controls
 
 | Component | Where |
 | --- | --- |
-| Buttons, `.btn`, `.btn-primary`, `.btn-quiet`, `.icon-btn` | Everywhere |
+| Buttons, `.btn`, `.btn-primary`, `.btn-quiet`, `.btn-danger`, `.icon-btn` | Everywhere |
+| Links in text, `.text-link` | Everywhere |
 | Chips, `.chip`, `.lab-chip` | Docks, filters |
-| Inputs, `.input` | Forms |
+| Inputs, `.input`, their names, `.field-label`, and boxes and radios, `.tick` | Forms |
 | Segmented, `.segmented`, `.decide-types` | Models, Admin, Decisions |
 | Sheets, `.sheet`, `sheet-head`, `confirm` | Everywhere |
 | Composer, `.composer-box`, `.lab-dock`, `lab-field` | Chat, Studio |
@@ -40,7 +43,11 @@ The mark is always the same shape, in one color or with its lamp, at 16 px or la
 | --- | --- |
 | Grouped lists, `.list-group`, `.list-row`, `.list-label` | Settings, More, Models |
 | Model rows, `model-row`, `.model-avatar` | Models, Running now |
-| Cards, `.card` | Details, Running now |
+| Titled cards, `.group-card`, `.group-title` | Details, Admin, Usage, Connect, Import, Backends |
+| Other cards, `.card` | Get models, chat notices |
+| Disclosures, `.disclosure` | Everywhere |
+| Progress, `.progress-bar` | First run, Import, Speech |
+| Catalog rows and their action, `catalog-row`, `catalog-action`, `fit-words` | Get models, a model that isn't installed |
 | Pills and badges, `.pill`, `.badge` | Models, Running now |
 | Notices, `.notice` | Everywhere |
 | Empty states, `empty-state`, `.lab-empty` | Voices, Admin, Running now, Studio |

@@ -1,10 +1,7 @@
 {{define "title"}}{{with .ToolName}}{{.}} · {{end}}LocalBase{{end}}
 {{define "main"}}
 <section aria-labelledby="lab-title" class="lab">
-  <div class="studio-head">
-    <a class="icon-btn" href="/app/studio" aria-label="Back to Studio">{{template "icon-back"}}</a>
-    <h1 id="lab-title" class="page-title">{{.ToolName}}</h1>
-  </div>
+  {{template "page-head" (dict "Href" "/app/studio" "Back" "Studio" "ID" "lab-title" "Title" .ToolName)}}
 
   {{if eq .Tab "decisions"}}{{template "decisions" .}}{{else if eq .Tab "search"}}{{template "search" .}}{{else}}
   <section aria-labelledby="results-title" class="lab-results mt-4">
@@ -50,47 +47,47 @@
     {{if gt (len .Models) 1}}{{template "lab-model-sheet" .Models}}{{else}}<input type="hidden" name="model" value="{{(index .Models 0).ID}}"{{if (index .Models 0).Edits}} data-edits{{end}}>{{end}}
     <dialog id="image-change" class="sheet lg:mb-auto lg:rounded-3xl lg:border-b" aria-labelledby="image-change-title">
       {{template "sheet-head" (dict "ID" "image-change-title" "Title" "How much to change")}}
-      <p class="px-5 pb-2 text-sm text-muted">Results depend on the model. The new picture keeps this one’s shape.</p>
+      <p class="px-4 pb-2 text-sm text-muted">Results depend on the model. The new picture keeps this one’s shape.</p>
       <fieldset class="list-group mx-4 mb-2"><legend class="sr-only">How much to change</legend>
-        {{range .Changes}}<label class="list-row cursor-pointer"><input type="radio" name="change" value="{{.ID}}" data-label="{{.Label}}" {{if eq .ID "some"}}checked{{end}} class="size-5 accent-[var(--lb-accent)]"><span class="flex-1">{{.Name}}<span class="block text-sm font-normal text-muted">{{.Note}}</span></span></label>{{end}}
+        {{range .Changes}}<label class="list-row cursor-pointer"><input type="radio" name="change" value="{{.ID}}" data-label="{{.Label}}" {{if eq .ID "some"}}checked{{end}} class="tick"><span class="flex-1">{{.Name}}<span class="block text-sm font-normal text-muted">{{.Note}}</span></span></label>{{end}}
       </fieldset>
     </dialog>
     <dialog id="image-shape" class="sheet lg:mb-auto lg:rounded-3xl lg:border-b" aria-labelledby="image-shape-title">
       {{template "sheet-head" (dict "ID" "image-shape-title" "Title" "Shape")}}
       <fieldset class="list-group mx-4 mb-3"><legend class="sr-only">Shape</legend>
-        <label class="list-row cursor-pointer"><input type="radio" name="shape" value="square" data-label="Square" checked class="size-5 accent-[var(--lb-accent)]"><span aria-hidden="true" class="shape-glyph shape-square"></span><span class="flex-1">Square</span></label>
-        <label class="list-row cursor-pointer"><input type="radio" name="shape" value="portrait" data-label="Portrait" class="size-5 accent-[var(--lb-accent)]"><span aria-hidden="true" class="shape-glyph shape-portrait"></span><span class="flex-1">Portrait</span></label>
-        <label class="list-row cursor-pointer"><input type="radio" name="shape" value="landscape" data-label="Landscape" class="size-5 accent-[var(--lb-accent)]"><span aria-hidden="true" class="shape-glyph shape-landscape"></span><span class="flex-1">Landscape</span></label>
+        <label class="list-row cursor-pointer"><input type="radio" name="shape" value="square" data-label="Square" checked class="tick"><span aria-hidden="true" class="shape-glyph shape-square"></span><span class="flex-1">Square</span></label>
+        <label class="list-row cursor-pointer"><input type="radio" name="shape" value="portrait" data-label="Portrait" class="tick"><span aria-hidden="true" class="shape-glyph shape-portrait"></span><span class="flex-1">Portrait</span></label>
+        <label class="list-row cursor-pointer"><input type="radio" name="shape" value="landscape" data-label="Landscape" class="tick"><span aria-hidden="true" class="shape-glyph shape-landscape"></span><span class="flex-1">Landscape</span></label>
       </fieldset>
-      <fieldset class="list-group mx-4 mb-2"><legend class="list-label mt-0 px-1">Resolution</legend>
-        <label class="list-row cursor-pointer"><input type="radio" name="resolution" value="standard" checked class="size-5 accent-[var(--lb-accent)]"><span class="flex-1">Standard</span></label>
-        <label class="list-row cursor-pointer"><input type="radio" name="resolution" value="large" class="size-5 accent-[var(--lb-accent)]"><span class="flex-1">Large <span class="font-normal text-muted">· takes longer</span></span></label>
-      </fieldset>
+      <fieldset class="mx-4 mb-2"><legend class="list-label mt-0">Resolution</legend><div class="list-group">
+        <label class="list-row cursor-pointer"><input type="radio" name="resolution" value="standard" checked class="tick"><span class="flex-1">Standard</span></label>
+        <label class="list-row cursor-pointer"><input type="radio" name="resolution" value="large" class="tick"><span class="flex-1">Large <span class="font-normal text-muted">· takes longer</span></span></label>
+      </div></fieldset>
     </dialog>
     <dialog id="image-look" class="sheet lg:mb-auto lg:rounded-3xl lg:border-b" aria-labelledby="image-look-title">
       {{template "sheet-head" (dict "ID" "image-look-title" "Title" "Look")}}
-      <p class="px-5 pb-2 text-sm text-muted">A look adds a few words to your prompt. Results depend on the model.</p>
+      <p class="px-4 pb-2 text-sm text-muted">A look adds a few words to your prompt. Results depend on the model.</p>
       <fieldset class="list-group mx-4 mb-2"><legend class="sr-only">Look</legend>
-        {{range $i, $l := .Looks}}<label class="list-row cursor-pointer"><input type="radio" name="look" value="{{$l.ID}}" data-label="{{$l.Name}}" {{if eq $i 0}}checked{{end}} class="size-5 accent-[var(--lb-accent)]"><span class="flex-1">{{$l.Name}}</span></label>{{end}}
+        {{range $i, $l := .Looks}}<label class="list-row cursor-pointer"><input type="radio" name="look" value="{{$l.ID}}" data-label="{{$l.Name}}" {{if eq $i 0}}checked{{end}} class="tick"><span class="flex-1">{{$l.Name}}</span></label>{{end}}
       </fieldset>
     </dialog>
     <dialog id="image-count" class="sheet lg:mb-auto lg:rounded-3xl lg:border-b" aria-labelledby="image-count-title">
       {{template "sheet-head" (dict "ID" "image-count-title" "Title" "Number of pictures")}}
-      <p class="px-5 pb-2 text-sm text-muted">Each picture takes its turn, so more means a longer wait.</p>
+      <p class="px-4 pb-2 text-sm text-muted">Each picture takes its turn, so more means a longer wait.</p>
       <fieldset class="list-group mx-4 mb-2"><legend class="sr-only">Number of pictures</legend>
-        <label class="list-row cursor-pointer"><input type="radio" name="count" value="1" data-label="1 picture" checked class="size-5 accent-[var(--lb-accent)]"><span class="flex-1">1 picture</span></label>
-        <label class="list-row cursor-pointer"><input type="radio" name="count" value="2" data-label="2 pictures" class="size-5 accent-[var(--lb-accent)]"><span class="flex-1">2 pictures</span></label>
-        <label class="list-row cursor-pointer"><input type="radio" name="count" value="4" data-label="4 pictures" class="size-5 accent-[var(--lb-accent)]"><span class="flex-1">4 pictures</span></label>
+        <label class="list-row cursor-pointer"><input type="radio" name="count" value="1" data-label="1 picture" checked class="tick"><span class="flex-1">1 picture</span></label>
+        <label class="list-row cursor-pointer"><input type="radio" name="count" value="2" data-label="2 pictures" class="tick"><span class="flex-1">2 pictures</span></label>
+        <label class="list-row cursor-pointer"><input type="radio" name="count" value="4" data-label="4 pictures" class="tick"><span class="flex-1">4 pictures</span></label>
       </fieldset>
     </dialog>
     <dialog id="lab-more" class="sheet lg:mb-auto lg:rounded-3xl lg:border-b" aria-labelledby="lab-more-title">
       {{template "sheet-head" (dict "ID" "lab-more-title" "Title" "More settings")}}
       <div class="grid gap-3 px-4 pb-2">
-        <label class="grid gap-1"><span class="font-semibold">Avoid <span class="font-normal text-muted">(negative prompt)</span></span>
+        <label class="grid gap-1"><span class="field-label">Avoid <span class="font-normal text-muted">(negative prompt)</span></span>
           <input class="input" name="negative_prompt" maxlength="16384" autocomplete="off"></label>
         <div class="grid grid-cols-2 gap-3">
-          <label class="grid gap-1"><span class="font-semibold">Seed</span><input class="input" name="seed" inputmode="numeric" pattern="[0-9]*" autocomplete="off" placeholder="Random"></label>
-          <label class="grid gap-1"><span class="font-semibold">Steps</span><input class="input" name="steps" inputmode="numeric" pattern="[0-9]*" autocomplete="off" placeholder="Default"></label>
+          <label class="grid gap-1"><span class="field-label">Seed</span><input class="input" name="seed" inputmode="numeric" pattern="[0-9]*" autocomplete="off" placeholder="Random"></label>
+          <label class="grid gap-1"><span class="field-label">Steps</span><input class="input" name="steps" inputmode="numeric" pattern="[0-9]*" autocomplete="off" placeholder="Default"></label>
         </div>
         <p class="text-sm text-muted">A seed stays here until you clear it, so the same prompt can repeat a picture.</p>
       </div>
@@ -100,7 +97,7 @@
   {{if not .CanEdit}}
   <dialog id="image-needs-edit" class="sheet lg:mb-auto lg:rounded-3xl lg:border-b" aria-labelledby="image-needs-edit-title">
     {{template "sheet-head" (dict "ID" "image-needs-edit-title" "Title" "Editing needs another model")}}
-    <div class="grid gap-3 px-5 pb-3">
+    <div class="grid gap-3 px-4 pb-3">
       <p class="text-sm text-muted">None of the picture models on this computer can edit a picture.{{if .CanManage}} Get one that can. This picture stays here for 30 minutes from when it was made.{{else}} Ask whoever runs this computer to add one.{{end}}</p>
       {{if .CanManage}}<a class="btn btn-primary rounded-full" href="/app/models/get?filter=images">Get a model</a>{{end}}
     </div>
@@ -123,14 +120,14 @@
     {{if gt (len .Models) 1}}<dialog id="lab-model" class="sheet lg:mb-auto lg:rounded-3xl lg:border-b" aria-labelledby="lab-model-title">
       {{template "sheet-head" (dict "ID" "lab-model-title" "Title" "Model")}}
       <fieldset class="list-group mx-4 mb-2" hx-get="/app/lab/video/options" hx-target="#lab-video-options" hx-swap="outerHTML" hx-trigger="change" hx-include="this" hx-disabled-elt="unset"><legend class="sr-only">Model</legend>
-        {{range $i, $m := .Models}}<label class="list-row cursor-pointer"><input type="radio" name="model" value="{{$m.ID}}" data-label="{{$m.Name}}" {{if eq $i 0}}checked{{end}} class="size-5 accent-[var(--lb-accent)]"><span class="flex-1">{{$m.Name}}{{if $m.Active}} <span class="font-normal text-muted">· current</span>{{end}}</span></label>{{end}}
+        {{range $i, $m := .Models}}<label class="list-row cursor-pointer"><input type="radio" name="model" value="{{$m.ID}}" data-label="{{$m.Name}}" {{if eq $i 0}}checked{{end}} class="tick"><span class="flex-1">{{$m.Name}}{{if $m.Active}} <span class="font-normal text-muted">· current</span>{{end}}</span></label>{{end}}
       </fieldset>
     </dialog>{{end}}
     <dialog id="lab-more" class="sheet lg:mb-auto lg:rounded-3xl lg:border-b" aria-labelledby="lab-more-title">
       {{template "sheet-head" (dict "ID" "lab-more-title" "Title" "More settings")}}
       <div class="grid gap-3 px-4 pb-2">
         {{template "lab-video-options" .}}
-        <label class="grid gap-1"><span class="font-semibold">Avoid <span class="font-normal text-muted">(negative prompt)</span></span>
+        <label class="grid gap-1"><span class="field-label">Avoid <span class="font-normal text-muted">(negative prompt)</span></span>
           <input class="input" name="negative_prompt" maxlength="16384" autocomplete="off"></label>
       </div>
     </dialog>
@@ -154,7 +151,7 @@
     {{if gt (len .Models) 1}}<dialog id="lab-model" class="sheet lg:mb-auto lg:rounded-3xl lg:border-b" aria-labelledby="lab-model-title">
       {{template "sheet-head" (dict "ID" "lab-model-title" "Title" "Model")}}
       <fieldset class="list-group mx-4 mb-2" hx-get="/app/lab/voices" hx-target="#lab-voices" hx-swap="outerHTML" hx-trigger="change" hx-include="this" hx-disabled-elt="unset"><legend class="sr-only">Model</legend>
-        {{range $i, $m := .Models}}<label class="list-row cursor-pointer"><input type="radio" name="model" value="{{$m.ID}}" data-label="{{$m.Name}}" {{if eq $i 0}}checked{{end}} class="size-5 accent-[var(--lb-accent)]"><span class="flex-1">{{$m.Name}}</span></label>{{end}}
+        {{range $i, $m := .Models}}<label class="list-row cursor-pointer"><input type="radio" name="model" value="{{$m.ID}}" data-label="{{$m.Name}}" {{if eq $i 0}}checked{{end}} class="tick"><span class="flex-1">{{$m.Name}}</span></label>{{end}}
       </fieldset>
     </dialog>{{end}}
     <dialog id="lab-voice" class="sheet lg:mb-auto lg:rounded-3xl lg:border-b" aria-labelledby="lab-voice-title">
@@ -203,10 +200,10 @@
     <dialog id="lab-language" class="sheet lg:mb-auto lg:rounded-3xl lg:border-b" aria-labelledby="lab-language-title">
       {{template "sheet-head" (dict "ID" "lab-language-title" "Title" "Language")}}
       <fieldset class="list-group mx-4 mb-3"><legend class="sr-only">Language spoken</legend>
-        <label class="list-row cursor-pointer"><input type="radio" name="language" value="auto" data-label="Detect language" checked class="size-5 accent-[var(--lb-accent)]"><span class="flex-1">Detect it</span></label>
-        {{range .Languages}}<label class="list-row cursor-pointer"><input type="radio" name="language" value="{{.Code}}" data-label="{{.Name}}" class="size-5 accent-[var(--lb-accent)]"><span class="flex-1">{{.Name}}</span></label>{{end}}
+        <label class="list-row cursor-pointer"><input type="radio" name="language" value="auto" data-label="Detect language" checked class="tick"><span class="flex-1">Detect it</span></label>
+        {{range .Languages}}<label class="list-row cursor-pointer"><input type="radio" name="language" value="{{.Code}}" data-label="{{.Name}}" class="tick"><span class="flex-1">{{.Name}}</span></label>{{end}}
       </fieldset>
-      <label class="mx-5 mb-3 flex min-h-11 items-center gap-3 text-base"><input type="checkbox" name="translate" class="size-5 accent-[var(--lb-accent)]"> Translate to English</label>
+      <label class="mx-4 mb-3 flex min-h-11 items-center gap-3 text-base"><input type="checkbox" name="translate" class="tick"> Translate to English</label>
     </dialog>
   </form>
   {{end}}
@@ -230,7 +227,7 @@
   <form id="decide" hx-boost="false" aria-label="Ask a question" class="lg:flex lg:flex-1 lg:flex-col">
     <p id="decide-error" role="alert" class="decide-error" hidden></p>
     <div data-form-open class="decide-form">
-      <label class="grid gap-1"><span class="font-semibold">Question</span>
+      <label class="grid gap-1"><span class="field-label">Question</span>
         <textarea id="lab-prompt" class="input decide-question-field" name="question" rows="2" required maxlength="2000" placeholder="What do you want to ask?" autocomplete="off" data-grow></textarea></label>
       <fieldset class="decide-types">
         <legend class="sr-only">Question type</legend>
@@ -238,7 +235,7 @@
         <label><input type="radio" name="decide-type" value="noul" class="sr-only">Yes or no</label>
         <label><input type="radio" name="decide-type" value="score" class="sr-only">Rate</label>
       </fieldset>
-      <label class="grid gap-1"><span class="font-semibold" data-situation-title>Situation</span>
+      <label class="grid gap-1"><span class="field-label" data-situation-title>Situation</span>
         <textarea id="decide-situation" class="input min-h-20" rows="3" autocomplete="off"></textarea></label>
       <div data-batch-tools class="flex flex-wrap items-center gap-2" hidden>
         <button type="button" class="btn btn-quiet" data-pick-file>Load a file</button>
@@ -281,14 +278,14 @@
 
   <dialog id="decide-template" class="sheet lg:mb-auto lg:rounded-3xl lg:border-b" aria-labelledby="decide-template-title">
     {{template "sheet-head" (dict "ID" "decide-template-title" "Title" "Examples")}}
-    <p class="px-5 pb-2 text-sm text-muted">Fills in the question. Nothing runs until you send it.</p>
+    <p class="px-4 pb-2 text-sm text-muted">Fills in the question. Nothing runs until you send it.</p>
     <ul class="list-group mx-4 mb-3" data-templates></ul>
-    <div class="mx-5 mb-3 grid justify-items-start gap-2 text-sm text-muted" data-old-saved hidden>
-      <p>Examples saved on this browser before an update aren’t shown, because they could be someone else’s.</p>
+    <div class="mx-4 mb-3 grid justify-items-start gap-2 text-sm text-muted" data-old-saved hidden>
+      <p>Some examples saved in this browser aren’t shown, because they could be someone else’s.</p>
       <button type="button" class="btn btn-quiet rounded-full" data-clear-old-saved>Clear old examples on this device</button>
     </div>
     <div data-saved-box hidden>
-      <h3 class="list-label mx-5 mt-0">Saved in this browser</h3>
+      <h3 class="list-label mx-4 mt-0">Saved in this browser</h3>
       <ul class="list-group mx-4 mb-3" data-saved></ul>
     </div>
   </dialog>
@@ -393,7 +390,7 @@
 <dialog id="lab-model" class="sheet lg:mb-auto lg:rounded-3xl lg:border-b" aria-labelledby="lab-model-title">
   {{template "sheet-head" (dict "ID" "lab-model-title" "Title" "Model")}}
   <fieldset class="list-group mx-4 mb-2"><legend class="sr-only">Model</legend>
-    {{range $i, $m := .}}<label class="list-row cursor-pointer"><input type="radio" name="model" value="{{$m.ID}}" data-label="{{$m.Name}}" {{if $m.EnglishOnly}}data-english-only{{end}} {{if $m.Edits}}data-edits{{end}} {{if eq $i 0}}checked{{end}} class="size-5 accent-[var(--lb-accent)]"><span class="flex-1">{{$m.Name}}{{if $m.Active}} <span class="font-normal text-muted">· current</span>{{end}}<span class="block text-sm font-normal text-muted" data-cant-edit hidden>Can’t edit pictures</span></span></label>{{end}}
+    {{range $i, $m := .}}<label class="list-row cursor-pointer"><input type="radio" name="model" value="{{$m.ID}}" data-label="{{$m.Name}}" {{if $m.EnglishOnly}}data-english-only{{end}} {{if $m.Edits}}data-edits{{end}} {{if eq $i 0}}checked{{end}} class="tick"><span class="flex-1">{{$m.Name}}{{if $m.Active}} <span class="font-normal text-muted">· current</span>{{end}}<span class="block text-sm font-normal text-muted" data-cant-edit hidden>Can’t edit pictures</span></span></label>{{end}}
   </fieldset>
 </dialog>
 {{end}}
@@ -403,7 +400,7 @@
   {{with .VoiceError}}<p class="notice notice-error" role="alert">{{.}}</p>{{end}}
   <fieldset class="list-group"><legend class="sr-only">Voice</legend>
     {{range $v := .Voices}}<div class="flex items-center">
-      <label class="list-row min-w-0 flex-1 cursor-pointer"><input type="radio" name="voice" value="{{$v.ID}}" data-label="{{$v.Name}}" {{if $v.Checked}}checked{{end}} required class="size-5 accent-[var(--lb-accent)]"><span class="min-w-0 flex-1 wrap-anywhere">{{$v.Name}}{{if $v.Mine}} <span class="text-sm font-normal text-muted">· Mine</span>{{end}}</span></label>
+      <label class="list-row min-w-0 flex-1 cursor-pointer"><input type="radio" name="voice" value="{{$v.ID}}" data-label="{{$v.Name}}" {{if $v.Checked}}checked{{end}} required class="tick"><span class="min-w-0 flex-1 wrap-anywhere">{{$v.Name}}{{if $v.Mine}} <span class="text-sm font-normal text-muted">· Mine</span>{{end}}</span></label>
       <button type="button" class="icon-btn mr-2 shrink-0" data-voice-preview="{{$v.Preview}}" aria-label="Play a sample of {{$v.Name}}" aria-pressed="false">{{template "icon-play-small"}}</button>
     </div>{{else}}<p class="list-row text-muted">No voices for this model.</p>{{end}}
   </fieldset>
@@ -426,7 +423,7 @@
     <p class="min-w-0 flex-1 image-facts">{{with .VoiceName}}{{.}}. {{end}}You can leave this page; it keeps going.</p>
     <button type="button" class="btn btn-quiet shrink-0 rounded-full" hx-post="/app/lab/speech/{{.ID}}/stop" hx-target="#run-{{.ID}}" hx-swap="outerHTML"{{if eq .Status "stopping"}} disabled{{end}}>Stop</button>
   </div>
-  <div class="lab-progress flex-col gap-2 px-4"><span>{{.Message}}</span>{{if gt .Parts 1}}<progress class="speech-progress" max="{{.Parts}}" value="{{.Part}}" aria-label="Parts made">{{.Part}} of {{.Parts}}</progress>{{end}}</div>
+  <div class="lab-progress flex-col gap-2 px-4"><span>{{.Message}}</span>{{if gt .Parts 1}}<progress class="progress-bar mt-0 max-w-64" max="{{.Parts}}" value="{{.Part}}" aria-label="Parts made">{{.Part}} of {{.Parts}}</progress>{{end}}</div>
   {{else}}
   <p class="image-facts">{{or .VoiceName "Speech"}}{{with .Length}} · {{.}}{{end}}{{with .Ago}} · {{.}}{{end}}</p>
   {{with .Message}}<p class="text-sm {{if eq $.Status "completed"}}font-semibold{{else if eq $.Status "failed"}}text-danger{{else}}text-muted{{end}}"{{if or (eq $.Status "failed") (eq $.Status "completed")}} role="alert"{{end}}>{{.}}</p>{{end}}
@@ -603,7 +600,7 @@
      a full-screen viewer. Polling replaces the whole item, so only a
      just-started batch (.Fresh) shimmers. */}}
 {{define "image-item"}}
-<li id="run-{{.ID}}" class="image-run"{{if .Active}} hx-get="/app/lab/runs/{{.ID}}" hx-trigger="every 2s" hx-swap="outerHTML" data-poll{{end}}>
+<li id="run-{{.ID}}" class="image-run"{{if .Active}} hx-get="/app/lab/runs/{{.ID}}" hx-trigger="every 2s" hx-swap="outerHTML" data-poll{{end}} data-announce="{{.Announce}}" data-announce-into="lab-said">
   {{$item := .}}{{$shape := or .Shape "square"}}
   {{with .Caption}}<h3 class="image-title">{{.}}</h3>{{end}}
   {{if .Active}}

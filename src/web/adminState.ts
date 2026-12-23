@@ -175,7 +175,7 @@ export const accessStateOf = (v: unknown): AccessState | undefined => {
     SignedIn: records(v.signedIn).map((o) => ({
       Email: str(o.email),
       Issuer: str(o.issuer),
-      LastSeen: str(o.lastSeen)
+      LastSeen: addedText(str(o.lastSeen))
     }))
   }
 }
@@ -210,10 +210,10 @@ export const keyOf = (o: Record<string, unknown>): APIKey => ({
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 
-/** "Jan 2, 2006" for an RFC 3339 time, in the time's own offset. */
+/** "Jan 2, 2006" for an RFC 3339 time, on this computer's calendar. */
 export const addedText = (s: string): string => {
-  const m = parseRFC3339(s) === undefined ? null : /^(\d{4})-(\d{2})-(\d{2})/.exec(s)
-  return m === null ? "" : `${MONTHS[Number(m[2]) - 1] ?? ""} ${Number(m[3])}, ${m[1]}`
+  const at = parseRFC3339(s) === undefined ? undefined : new Date(s)
+  return at === undefined ? "" : `${MONTHS[at.getMonth()] ?? ""} ${at.getDate()}, ${at.getFullYear()}`
 }
 
 /** The signed-in person's verified email, if any. */
