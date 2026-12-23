@@ -6,6 +6,9 @@ on:
       - .github/workflows/release-tts-server.yml
       - .github/workflows/sync-tts-server-manifest.yml
       - scripts/runtimes/build-tts-server.ts
+      - scripts/runtimes/lib/**
+      - scripts/runtimes/linux/**
+      - scripts/runtimes/smoke-server.ts
       - scripts/runtimes/tts-release.ts
       - scripts/runtimes/tts-release.test.ts
       - scripts/runtimes/tts-release/**
@@ -53,7 +56,7 @@ jobs:
   linux-x64:
     needs: preflight
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -62,23 +65,17 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - name: Install build prerequisites
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential cmake libvulkan-dev glslc spirv-headers
-      - name: Build verified llama.cpp source with tts-server
-        run: bun run scripts/runtimes/build-tts-server.ts
-      - name: Verify Vulkan configuration and runtime linkage
+      - name: Build verified llama.cpp source with tts-server for the oldest supported Linux
+        run: scripts/runtimes/linux/run.sh build bun run scripts/runtimes/build-tts-server.ts
+      - name: Verify Vulkan configuration
         run: |
           grep -Fxq 'GGML_NATIVE:BOOL=OFF' build-tts-server/build/CMakeCache.txt
           grep -Fxq 'GGML_VULKAN:BOOL=ON' build-tts-server/build/CMakeCache.txt
-          ldd_output="$(ldd build-tts-server/tts-server 2>&1 || true)"
-          printf '%s\n' "$ldd_output"
-          # A negated command never stops a step under bash -e, so each refusal is an explicit exit.
-          if grep -q 'not found' <<<"$ldd_output"; then echo "tts-server is missing a shared library" >&2; exit 1; fi
-          grep -q 'libvulkan.so.1' <<<"$ldd_output"
-          if grep -Eq 'libggml|libllama' <<<"$ldd_output"; then echo "tts-server links libggml or libllama dynamically" >&2; exit 1; fi
           strings build-tts-server/tts-server | grep -Fxq '/v1/generate'
+      - name: It starts and answers only the gateway's key
+        run: |
+          scripts/runtimes/linux/run.sh debian-vulkan bun run scripts/runtimes/smoke-server.ts tts-server build-tts-server/tts-server
+          scripts/runtimes/linux/run.sh ubuntu-vulkan bun run scripts/runtimes/smoke-server.ts tts-server build-tts-server/tts-server
       - name: Package and qualify canonical archive
         run: |
           cp build-tts-server/SOURCE.tts-server.json SOURCE.tts-server.json
@@ -126,6 +123,8 @@ jobs:
           printf '%s\n' "$links"
           if grep -Eq 'libggml|libllama' <<<"$links"; then echo "tts-server links libggml or libllama dynamically" >&2; exit 1; fi
           strings build-tts-server/tts-server | grep -Fxq '/v1/generate'
+      - name: It starts and answers only the gateway's key
+        run: bun run scripts/runtimes/smoke-server.ts tts-server build-tts-server/tts-server
       - name: Package canonical archive
         run: |
           cd build-tts-server

@@ -5,6 +5,9 @@ on:
     paths:
       - .github/workflows/release-sd-server.yml
       - scripts/runtimes/build-sd-server.ts
+      - scripts/runtimes/lib/**
+      - scripts/runtimes/linux/**
+      - scripts/runtimes/smoke-server.ts
       - scripts/runtimes/sd-release.ts
       - scripts/runtimes/sd-release.test.ts
       - scripts/runtimes/sd-release/**
@@ -55,7 +58,7 @@ jobs:
   linux-x64:
     needs: preflight
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -64,31 +67,24 @@ jobs:
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
-      - name: Install build prerequisites
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential cmake libvulkan-dev glslc spirv-headers
-      - name: Build verified patched source
-        run: bun run scripts/runtimes/build-sd-server.ts
-      - name: Verify Vulkan configuration and runtime linkage
+      - name: Build verified patched source for the oldest supported Linux
+        run: scripts/runtimes/linux/run.sh build bun run scripts/runtimes/build-sd-server.ts
+      - name: Verify Vulkan configuration
         run: |
           grep -Fxq 'GGML_NATIVE:BOOL=OFF' build-sd-server/build/CMakeCache.txt
           grep -Fxq 'SD_VULKAN:BOOL=ON' build-sd-server/build/CMakeCache.txt
-          ldd_output="$(ldd build-sd-server/sd-server 2>&1 || true)"
-          printf '%s\n' "$ldd_output"
-          # A negated command never stops a step under bash -e, so each refusal is an explicit exit.
-          if grep -q 'not found' <<<"$ldd_output"; then echo "sd-server is missing a shared library" >&2; exit 1; fi
-          grep -q 'libvulkan.so.1' <<<"$ldd_output"
-          if grep -Eq 'libwebp|libwebm|libggml' <<<"$ldd_output"; then echo "sd-server links libwebp, libwebm or libggml dynamically" >&2; exit 1; fi
-          build-sd-server/sd-server --help >/dev/null
           strings build-sd-server/sd-server | grep -Fxq 'inline_wav_audio'
           strings build-sd-server/sd-server | grep -Fxq 'WAV must contain PCM16 or IEEE float32 samples'
+      - name: It starts and answers only the gateway's key
+        run: |
+          scripts/runtimes/linux/run.sh debian-vulkan bun run scripts/runtimes/smoke-server.ts sd-server build-sd-server/sd-server
+          scripts/runtimes/linux/run.sh ubuntu-vulkan bun run scripts/runtimes/smoke-server.ts sd-server build-sd-server/sd-server
       - name: It accepts the gateway's video launch arguments
         # Setting the binary turns the test on, and Bun fails when no test has this name.
         env:
-          LOCALBASE_SD_SERVER_BINARY: ${{ github.workspace }}/build-sd-server/sd-server
-        run: |
-          bun install --frozen-lockfile
+          DOCKER_RUN_OPTIONS: --env LOCALBASE_SD_SERVER_BINARY=${{ github.workspace }}/build-sd-server/sd-server
+        run: >-
+          scripts/runtimes/linux/run.sh ubuntu-vulkan
           bun test test/runtime/video.test.ts -t '^sd-server accepts the video arguments$'
       - name: Package and qualify canonical archive
         run: |
@@ -148,8 +144,9 @@ jobs:
         env:
           LOCALBASE_SD_SERVER_BINARY: ${{ github.workspace }}/build-sd-server/sd-server
         run: |
-          bun install --frozen-lockfile
           bun test test/runtime/video.test.ts -t '^sd-server accepts the video arguments$'
+      - name: It starts and answers only the gateway's key
+        run: bun run scripts/runtimes/smoke-server.ts sd-server build-sd-server/sd-server
       - name: Package canonical archive
         run: |
           cd build-sd-server
