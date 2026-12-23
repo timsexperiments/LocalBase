@@ -6,7 +6,7 @@ import type { Spec } from "../catalog/spec.ts"
 import { specJson, VIDEO_MODEL_REFUSAL, videoRunsAnywhere } from "../catalog/spec.ts"
 import { type Ctx, inputf, type Option } from "../cli/cli.ts"
 import { padLeft, padRight } from "../cli/table.ts"
-import { activateFirstInstall } from "../conf/conf.ts"
+import { enableInstalled } from "../conf/conf.ts"
 import { catalogInstalls, type InstalledModel, installedModels } from "../library/installed.ts"
 import { GIB } from "../memory/estimate.ts"
 import { detailLines, PLANNING_MINIMUM_NOTE } from "../meta/labels.ts"
@@ -375,7 +375,7 @@ const modelsInstall = (): Cmd => ({
           c.info`Installed: ${done.success}`
           installed.push({ modelId: id, path: done.success })
         }
-        yield* activateInstalled(c, e, ids)
+        yield* makeUsable(c, e, ids)
         yield* refreshGateway(c, e.root)
         c.info`\nAll selected models installed successfully.`
         return { installed }
@@ -386,33 +386,31 @@ const modelsInstall = (): Cmd => ({
       const path = yield* installModel(c, e, id)
       yield* e.audit.change("models", "install", "model", id)
       c.info`Installed: ${path}`
-      yield* activateInstalled(c, e, [id])
+      yield* makeUsable(c, e, [id])
       yield* refreshGateway(c, e.root)
       return { installed: [{ modelId: id, path }] }
     })
   )
 })
 
-/**
- * Makes the first of these chat models that can run the default when the current default cannot
- * (conf.activateFirstInstall).
- */
-const activateInstalled = (c: Ctx, e: Env, ids: ReadonlyArray<string>) =>
+/** Selects each model just installed, and makes it the default of its kind when the current default cannot run. */
+const makeUsable = (c: Ctx, e: Env, ids: ReadonlyArray<string>) =>
   Effect.gen(function* () {
-    const present = yield* catalogInstalls(e.root, e.catalog, "llm")
-    const isInstalled = (s: Spec) => present.includes(s.modelId)
-    const id = ids.find((id) => {
-      const s = e.catalog.byId(id)
-      return s !== undefined && activateFirstInstall(cloneConfig(e.config), s, e.catalog, isInstalled)
-    })
-    const spec = id === undefined ? undefined : e.catalog.byId(id)
-    if (id === undefined || spec === undefined) return
-    yield* changeConfig(e, (saved) => {
-      activateFirstInstall(saved, spec, e.catalog, isInstalled)
-      return Result.succeed(undefined)
-    })
-    yield* e.audit.change("default-models", "set", "model", id)
-    c.info`${id} is now the default LLM.`
+    for (const spec of ids.flatMap((id) => e.catalog.byId(id) ?? [])) {
+      const { kind, modelId } = spec
+      const present = yield* catalogInstalls(e.root, e.catalog, kind)
+      const isInstalled = (s: Spec) => present.includes(s.modelId)
+      if (!enableInstalled(cloneConfig(e.config), spec, e.catalog, isInstalled)) continue
+      const before = e.config.active[kind]
+      yield* changeConfig(e, (saved) => {
+        enableInstalled(saved, spec, e.catalog, isInstalled)
+        return Result.succeed(undefined)
+      })
+      yield* e.audit.change("models", "enable", "model", modelId)
+      if (e.config.active[kind] === before) continue
+      yield* e.audit.change("default-models", "set", "model", modelId)
+      c.info`${modelId} is now the default ${kind === "llm" ? "chat" : kind} model.`
+    }
   })
 
 const modelsShow = (): Cmd => ({

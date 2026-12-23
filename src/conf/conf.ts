@@ -36,20 +36,21 @@ export class DocumentError extends Data.TaggedError("DocumentError")<{ readonly 
 export const canBeDefaultLlm = (s: Spec): boolean => s.kind === "llm" && !isDecision(s) && !isEmbedding(s)
 
 /**
- * Selects a newly installed chat model and makes it the default when the current default cannot run:
- * none is set, or a catalog model with files missing. A working default is left alone, as is an
- * imported one, which the catalog does not know. Reports whether it changed c.
+ * Selects a newly installed model, and makes it the default of its kind when the current default
+ * cannot run: none is set, or a catalog model with files missing. A working default is left alone, as
+ * is an imported one, which the catalog does not know. Reports whether it changed c.
  */
-export const activateFirstInstall = (c: Config, s: Spec, cat: Catalog, installed: (s: Spec) => boolean): boolean => {
-  if (!canBeDefaultLlm(s) || !installed(s) || c.active["llm"] === s.modelId) return false
-  const id = c.active["llm"] ?? ""
-  if (id !== "") {
-    const cur = cat.byId(id)
-    if (cur === undefined || installed(cur)) return false
-  }
-  const selected = c.selected["llm"] ?? []
-  if (!selected.includes(s.modelId)) c.selected["llm"] = [...selected, s.modelId]
-  c.active["llm"] = s.modelId
+export const enableInstalled = (c: Config, s: Spec, cat: Catalog, installed: (s: Spec) => boolean): boolean => {
+  if (!installed(s)) return false
+  const { kind, modelId } = s
+  const selected = c.selected[kind] ?? []
+  const active = c.active[kind] ?? ""
+  const current = cat.byId(active)
+  const works = active !== "" && (current === undefined || installed(current))
+  const becomesDefault = !works && (kind !== "llm" || canBeDefaultLlm(s))
+  if (selected.includes(modelId) && !becomesDefault) return false
+  if (!selected.includes(modelId)) c.selected[kind] = [...selected, modelId]
+  if (becomesDefault) c.active[kind] = modelId
   return true
 }
 
