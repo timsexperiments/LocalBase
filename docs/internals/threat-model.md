@@ -53,7 +53,7 @@ Backends listen on loopback, which any web page in a browser on this computer ca
 | Backend | What stops a web page |
 | --- | --- |
 | llama-server, CrispASR | A key, passed in the environment. Only their health checks answer without it |
-| whisper-server | It has no key, so its routes are under a path nobody can guess. The path is on its command line, where other accounts on this computer can read it |
+| whisper-server | Its routes are under a path nobody can guess. The path is on its command line, where other accounts on this computer can read it. On macOS and Linux, builds after `whisper-v0.0.2` also require the key |
 | sd-server on Windows | It refuses other origins and host names itself |
 | sd-server on macOS and Linux | **Nothing in `sd-server-v0.0.2`:** a page can use it and read the answers. Later builds require the key |
 | tts-server | **Nothing in `tts-server-v0.0.1`:** a page can make it generate speech, but not read it unless the page rebinds its name to `127.0.0.1`. Later builds require the key |
