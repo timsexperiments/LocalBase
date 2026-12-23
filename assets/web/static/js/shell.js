@@ -112,17 +112,18 @@ checkPictures();
 
 // --- polled status ----------------------------------------------------------------
 // A polled region says what it shows in data-announce; the sentence goes to
-// the live region named by data-announce-into only when it changes, so a
-// refresh every few seconds stays quiet for screen readers.
+// the live region named by data-announce-into only when that region's own
+// sentence changes, so a refresh every few seconds stays quiet for screen readers.
 const announced = new Map();
 function announceChanges() {
   for (const el of document.querySelectorAll("[data-announce][data-announce-into]")) {
-    const key = el.dataset.announceInto;
+    const into = el.dataset.announceInto;
+    const key = `${into} ${el.id}`;
     const text = el.dataset.announce;
     if (!announced.has(key)) announced.set(key, text); // the first view is not news
     else if (announced.get(key) !== text) {
       announced.set(key, text);
-      const box = document.getElementById(key);
+      const box = document.getElementById(into);
       if (box) box.textContent = text;
     }
   }
@@ -133,6 +134,7 @@ document.addEventListener("htmx:afterSettle", (event) => {
   announceChanges();
 });
 document.addEventListener("htmx:historyRestore", () => announced.clear());
+announceChanges();
 // A polled region holding an open sheet (a confirmation) waits: a refresh
 // would replace the sheet under the person's finger.
 document.addEventListener("htmx:beforeRequest", (event) => {
@@ -337,6 +339,16 @@ function watchDock() {
 }
 watchDock();
 document.addEventListener("htmx:afterSettle", watchDock);
+
+function showCurrentChip() {
+  for (const chip of document.querySelectorAll('.chip-row > [aria-current="true"]')) {
+    const row = chip.parentElement;
+    const box = chip.getBoundingClientRect(), room = row.getBoundingClientRect();
+    if (box.right > room.right) row.scrollLeft += box.left - room.left - (room.width - box.width) / 2;
+  }
+}
+showCurrentChip();
+document.addEventListener("htmx:afterSettle", showCurrentChip);
 
 // First run: the button says what picking this model will do.
 document.addEventListener("change", (event) => {

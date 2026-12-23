@@ -449,6 +449,9 @@ export const labItem = Effect.fnUntraced(function* (u: UI, r: Req, run: LabRun) 
       }
     }
   }
+  v.Announce = v.Message
+  if (v.Image !== "")
+    v.Announce = v.Pictures !== undefined && v.Pictures.length > 1 ? "The pictures are ready." : "The picture is ready."
   return v
 })
 
