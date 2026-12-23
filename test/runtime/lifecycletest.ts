@@ -10,7 +10,7 @@ import { type Process, ProcessRegistry } from "../../src/runtime/process.ts"
 import type { LoadDetails, RuntimeDeps, Supervisor } from "../../src/runtime/supervisor.ts"
 import type { Store } from "../../src/store/store.ts"
 import { capture } from "./logs.ts"
-import { controller, MODEL_A, MODEL_B, newTestLLM, run, services, StepHost } from "./llmtest.ts"
+import { controller, installSparse, MODEL_A, MODEL_B, newTestLLM, run, services, StepHost } from "./llmtest.ts"
 import { newTestService } from "./servicetest.ts"
 
 export interface RuntimeFixture {
@@ -118,9 +118,10 @@ export const startSampledService = async (hooks: Hooks, logs?: ReturnType<typeof
   const f = await newTestService(undefined, { hooks }, logs?.layer)
   const spec = f.s.d.catalog.all().find((c) => c.kind === "stt" && (primary(c)?.sha256 ?? "") !== "")
   if (spec === undefined) throw new Error("no catalog speech model with a checksum")
+  installSparse(f.s.d.modelsDir, spec)
   const gate = f.s.d.gate!
-  f.s.d.gate = (_, install) =>
-    Effect.map(gate("a", install), (a) => ({ ...a, target: a.target && { ...a.target, modelId: spec.modelId } }))
+  f.s.d.gate = () =>
+    Effect.map(gate("a"), (a) => ({ ...a, target: a.target && { ...a.target, modelId: spec.modelId } }))
   ;(await run(f.s.acquire(spec.modelId))).release()
   return { ...f, spec }
 }

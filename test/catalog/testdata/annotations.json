@@ -407,50 +407,8 @@
     },
     {
       "modelId": "kokoro-82m-v1.0-q8",
-      "summary": {
-        "repo": "onnx-community/Kokoro-82M-v1.0-ONNX",
-        "revision": "1939ad2a8e416c0acfeecc08a694d14ef25f2231",
-        "file": "onnx/model_quantized.onnx",
-        "modelId": "kokoro-82m-v1.0-q8",
-        "status": "verified",
-        "revisionMatch": true,
-        "unsupportedCapabilities": [],
-        "memoryPeaks": [
-          {
-            "variant": "model_quantized (q8)",
-            "launchShape": "ctx=512",
-            "peakBytes": 1027719168,
-            "backendAcceleratorBytes": 0,
-            "hostBufferBytes": 0,
-            "peakRssBytes": 1027719168,
-            "measuredAt": "2026-10-13",
-            "hardware": "Apple M-series 64 GiB, macOS 26"
-          }
-        ],
-        "recipe": {
-          "modelId": "kokoro-82m-v1.0-q8",
-          "fileCount": 4,
-          "totalBytes": 92364770,
-          "files": [
-            { "path": "onnx/model_quantized.onnx", "sizeBytes": 92361116 },
-            { "path": "config.json", "sizeBytes": 44 },
-            { "path": "tokenizer.json", "sizeBytes": 3497 },
-            { "path": "tokenizer_config.json", "sizeBytes": 113 }
-          ]
-        }
-      },
-      "peaks": [
-        {
-          "variant": "model_quantized (q8)",
-          "launchShape": "ctx=512",
-          "peakBytes": 1027719168,
-          "backendAcceleratorBytes": 0,
-          "hostBufferBytes": 0,
-          "peakRssBytes": 1027719168,
-          "measuredAt": "2026-10-13",
-          "hardware": "Apple M-series 64 GiB, macOS 26"
-        }
-      ],
+      "summary": null,
+      "peaks": [],
       "unsupported": []
     },
     {

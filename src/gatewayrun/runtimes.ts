@@ -178,8 +178,6 @@ export const makeRuntimes = Effect.fnUntraced(function* (input: RuntimeInput) {
   )
   manager = llm
   recovery.add(llm)
-  library.installMissing = installMissing
-  library.hfToken = () => llm.config().hfToken
 
   // The media modalities: one supervised backend each.
   const binaries = yield* ownPrograms

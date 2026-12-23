@@ -63,6 +63,7 @@ For everyone:
 - The database and the data directory are private to your account.
 - The smallest context size is 2,048 tokens.
 - The planning minimum shown for a model is what LocalBase asks for before loading it, rounded up. FastWan showed 8 GB and needs 16 GB. On a computer whose GPU has its own memory, the GPU's part is shown beside it.
+- `models install kokoro-82m-v1.0-q8` downloads the files CrispASR runs, from the command line and the web interface. It used to download an ONNX file that nothing could run, and then report the model as not installed.
 - A speech runtime stuck on an earlier request is stopped after 10 seconds, and the request answers 503 `backend_busy` with `Retry-After`. It used to wait two minutes.
 - `start` and `restart` wait up to 10 seconds for the gateway to answer, and say where to look when it doesn't.
 - `config apply` restarts a service that is running or installed, and never installs one unless you pass `--restart always`. With neither, it saves the change.

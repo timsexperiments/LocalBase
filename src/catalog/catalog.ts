@@ -31,6 +31,7 @@ import {
   type Unsupported,
   userControlled
 } from "./spec.ts"
+import { withRunnableFiles } from "./runnableFiles.ts"
 import { isObject } from "../shared/guards.ts"
 import { compareBytes } from "../shared/order.ts"
 
@@ -400,14 +401,16 @@ export const composeLayers = (
     if (Result.isFailure(decoded)) {
       return Result.fail(new CatalogLoadError({ message: `catalog entry ${id}: ${decoded.failure.message}` }))
     }
-    models.push({
-      ...decoded.success,
-      trust: e.trust,
-      origin: e.origin,
-      tier: e.tier,
-      layerPath: e.path,
-      patchedFields: [...e.patched]
-    })
+    models.push(
+      withRunnableFiles({
+        ...decoded.success,
+        trust: e.trust,
+        origin: e.origin,
+        tier: e.tier,
+        layerPath: e.path,
+        patchedFields: [...e.patched]
+      })
+    )
   }
   const kept = dropFeedEntriesTakingFiles(models, diagnostics)
   return Result.succeed(new Catalog({ models: kept, diagnostics, annotations }))

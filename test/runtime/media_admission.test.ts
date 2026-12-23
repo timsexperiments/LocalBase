@@ -182,14 +182,10 @@ test("a switch is judged with the running model's memory, and undone when that d
   expect(measuredAt()).toEqual([10 * GIB + GIB + 4])
 
   logs.clear()
-  const installs: Array<boolean> = []
-  const gate = s.d.gate!
-  s.d.gate = (id, install) => (installs.push(install), gate(id, install))
   host.avail = 11.5 * GIB
   expect(await use(s, "b")).toBeInstanceOf(AdmissionError)
   expect(measuredAt()).toEqual([11.5 * GIB])
   expect(cfg.active["stt"]).toBe("a")
   host.avail = 30 * GIB
   await waitFor("the restored model", () => s.running() === "a")
-  expect(installs).not.toContain(false)
 }, 30_000)

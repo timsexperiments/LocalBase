@@ -7,14 +7,7 @@
  */
 import { Data, Effect, Result } from "effect"
 import * as fs from "node:fs"
-import {
-  fetchPinned,
-  importedDir,
-  type Plan,
-  pruneStaging,
-  type ReportProgress,
-  type Result as Imported
-} from "../acquire/acquire.ts"
+import { importedDir, type Plan, pruneStaging, type Result as Imported } from "../acquire/acquire.ts"
 import {
   definition,
   type Definition,
@@ -50,14 +43,7 @@ import {
 import type { Root } from "../root/root.ts"
 import { FileSystemError } from "../safefile/safefile.ts"
 import { executable, hasPinnedRuntime, ownPrograms, resolveBinary } from "../runtime/binaries.ts"
-import {
-  failure,
-  LaunchError,
-  ModelNotFoundError,
-  NotInstalledError,
-  RuntimeError,
-  type RuntimeFailure
-} from "../runtime/errors.ts"
+import { failure, LaunchError, ModelNotFoundError, RuntimeError, type RuntimeFailure } from "../runtime/errors.ts"
 import type { Gate, GateAnswer, Target } from "../runtime/target.ts"
 import type { Store } from "../store/handle.ts"
 import { quoted } from "../termsafe/termsafe.ts"
@@ -131,10 +117,6 @@ const LLM_TASKS = ["chat", "embeddings", "decision"]
 
 /** The model view of one root on this device. */
 export class Library {
-  /** Lets a launch download a selected catalog variant's pinned files (serve --install-missing). */
-  installMissing = false
-  /** The saved Hugging Face token. */
-  hfToken: () => string = () => ""
   readonly jobs: Jobs
   /** Where changes made through this library are recorded; the gateway and its pages share it. */
   readonly changes = new ChangeLog()
@@ -300,13 +282,10 @@ export class Library {
     return this.gateFor(...LLM_TASKS)
   }
 
-  /**
-   * Resolves models of the given tasks through the selection, under the caller's fiber: a download a launch
-   * starts stops when the launch does. Only a launch (install) downloads, and only with installMissing.
-   */
+  /** Resolves models of the given tasks through the selection. */
   gateFor(...tasks: ReadonlyArray<string>): Gate {
     const self = this
-    return (modelId, install) =>
+    return (modelId) =>
       Effect.gen(function* () {
         const got = yield* Effect.result(self.get(modelId))
         if (Result.isFailure(got)) {
@@ -358,13 +337,6 @@ export class Library {
             })
           }
         }
-        if (!e.imported && t.variant.id !== "default" && s.needsDownload.length > 0) {
-          if (!install || !self.installMissing) return { target: t, missing: new NotInstalledError({ modelId }) }
-          const fetched = yield* Effect.result(
-            fetchPinned(e.dir, t.variant.artifacts, self.hfToken(), self.logNote(modelId))
-          )
-          if (Result.isFailure(fetched)) return { target: t, missing: failure(errorText(fetched.failure)) }
-        }
         if (e.imported && s.needsDownload.length > 0) {
           return {
             target: t,
@@ -376,16 +348,6 @@ export class Library {
         }
         return { target: t }
       })
-  }
-
-  /** What a download has to tell a person goes in the log, since a launch has no page. */
-  logNote(modelId: string): ReportProgress {
-    return (p) =>
-      p.note === ""
-        ? Effect.void
-        : Effect.logWarning(p.note).pipe(
-            Effect.annotateLogs({ event: "models.download-note", model_id: modelId, file: p.file })
-          )
   }
 
   /**

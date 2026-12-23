@@ -96,8 +96,7 @@ test("a media model starts only on the planned GPU", async () => {
   setEnv({ GGML_FAKE_CAPABILITIES: WHISPER, GGML_FAKE_GPUS: vulkanGpus(first) })
   const { s } = await newTestService(undefined, { gpus: Effect.succeed(gpus) })
   const gate = s.d.gate!
-  s.d.gate = (id, install) =>
-    Effect.map(gate(id, install), (answer) => ({ ...answer, target: { ...answer.target!, backend } }))
+  s.d.gate = (id) => Effect.map(gate(id), (answer) => ({ ...answer, target: { ...answer.target!, backend } }))
   expect(await use(s, "a")).toBeUndefined()
   setEnv({ GGML_FAKE_GPUS: vulkanGpus(twin) })
   expect(await use(s, "b")).toBeDefined()

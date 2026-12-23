@@ -5,8 +5,7 @@
  * pinned-metadata. The file format, and an LLM's architecture, stay unknown until the file's header
  * is inspected: a file name is never evidence.
  */
-import { Schema } from "effect"
-import overlay from "../../assets/models/catalog-variants.json" with { type: "json" }
+import { runnableVariant } from "../catalog/runnableFiles.ts"
 import {
   type Artifact as SpecArtifact,
   name,
@@ -31,19 +30,8 @@ import {
   ROLE_WEIGHTS,
   SOURCE_PINNED,
   source,
-  type Variant,
-  variant,
-  VariantSchema
+  variant
 } from "./model.ts"
-
-/** The extra variants of built-in catalog models. */
-const overlayVariants: ReadonlyMap<string, ReadonlyArray<Variant>> = new Map(
-  Object.entries(
-    Schema.decodeUnknownSync(Schema.Struct({ models: Schema.Record(Schema.String, Schema.Array(VariantSchema)) }))(
-      overlay
-    ).models
-  )
-)
 
 const hfRepo = (src: string): string => {
   const s = src.startsWith("https://huggingface.co/") ? src.slice("https://huggingface.co/".length) : src
@@ -157,7 +145,7 @@ const qualifiedOn = (s: Spec): ReadonlyArray<string> => {
     case "stt":
       return ["whisper.cpp-metal", "whisper.cpp-vulkan"]
     case "tts":
-      return s.ttsRuntime?.kind === "kokoro-onnx" ? [] : ["tts-server"]
+      return ["tts-server"]
     case "image":
       return ["stable-diffusion.cpp-metal", "stable-diffusion.cpp-vulkan"]
     case "video": {
@@ -176,10 +164,7 @@ const qualifiedOn = (s: Spec): ReadonlyArray<string> => {
   return []
 }
 
-/**
- * A catalog entry as a logical model. Only built-in entries record qualified backends and gain
- * their extra variants.
- */
+/** A catalog entry as a logical model. Only built-in entries record qualified backends. */
 export const fromSpec = (s: Spec): Model => {
   const arch = specArchitecture(s)
   const artifacts: Array<Artifact> = s.artifacts.map((a) =>
@@ -198,7 +183,7 @@ export const fromSpec = (s: Spec): Model => {
       })
     })
   )
-  const v = variant({
+  const declared = variant({
     id: "default",
     ...(arch !== "" ? { architecture: of(arch, SOURCE_PINNED) } : {}),
     ...(s.quant !== "" ? { precision: of(s.quant.toUpperCase(), SOURCE_PINNED) } : {}),
@@ -208,8 +193,6 @@ export const fromSpec = (s: Spec): Model => {
     artifacts,
     ...(usesReferenceMeasurements(s) ? { qualifiedOn: qualifiedOn(s) } : {})
   })
-  const variants: Array<Variant> = [v]
-  if (s.trust === "qualified") variants.push(...(overlayVariants.get(s.modelId) ?? []))
   return model({
     id: s.modelId,
     name: name(s),
@@ -217,6 +200,6 @@ export const fromSpec = (s: Spec): Model => {
     sourceUrl: s.source,
     tasks: [specTask(s)],
     capabilities: specCapabilities(s),
-    variants
+    variants: [runnableVariant(s) ?? declared]
   })
 }

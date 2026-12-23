@@ -121,20 +121,17 @@ const makeLLM = Effect.fnUntraced(function* (d: LLMDeps, initial: Config) {
     return s === undefined || (s.kind === "llm" && !isDecision(s) && !isEmbedding(s))
   }
 
-  /**
-   * Resolves the model through the gate. A launch passes its own life, which a download the gate
-   * starts ends with, and `install`; a question downloads nothing.
-   */
-  const resolveTarget = (life: Life, modelId: string, install: boolean) => {
+  /** Resolves the model through the gate, until the life ends. */
+  const resolveTarget = (life: Life, modelId: string) => {
     type Answer = { readonly target: Target | undefined; readonly err: RuntimeFailure | undefined }
     if (d.gate === undefined) return Effect.succeed<Answer>({ target: undefined, err: undefined })
-    return life.bound(d.gate(modelId, install)).pipe(
+    return life.bound(d.gate(modelId)).pipe(
       Effect.map((a): Answer => ({ target: a.target, err: a.missing })),
       Effect.catch((err: RuntimeFailure) => Effect.succeed<Answer>({ target: undefined, err }))
     )
   }
 
-  const targetInQuestion = (modelId: string) => resolveTarget(new Life(), modelId, false)
+  const targetInQuestion = (modelId: string) => resolveTarget(new Life(), modelId)
 
   // ---- placement ---------------------------------------------------------------------------
 
@@ -189,7 +186,7 @@ const makeLLM = Effect.fnUntraced(function* (d: LLMDeps, initial: Config) {
     // A catalog model's install check (and its consent error) comes first, then the selection.
     const cataloged = d.catalog.byId(modelId) !== undefined
     if (cataloged) yield* ensureInstalled(d, life, modelId)
-    const { target, err } = yield* resolveTarget(life, modelId, true)
+    const { target, err } = yield* resolveTarget(life, modelId)
     if (err !== undefined) return yield* Effect.fail(err)
     if (target === undefined && !cataloged) yield* ensureInstalled(d, life, modelId)
     const plan = yield* planner.plan(modelId, target)
@@ -297,11 +294,7 @@ const makeLLM = Effect.fnUntraced(function* (d: LLMDeps, initial: Config) {
   ): Effect.fn.Return<Demand, RuntimeFailure | typeof NOT_INSTALLED> {
     const needsFiles = !isRunning(id) && !assumeInstalled
     const { target, err } = yield* targetInQuestion(id)
-    // NotInstalledError: the selected variant's files aren't here, and a question doesn't fetch them.
-    if (err !== undefined) {
-      if (!(err instanceof NotInstalledError)) return yield* Effect.fail(err)
-      if (needsFiles) return yield* Effect.fail(NOT_INSTALLED)
-    }
+    if (err !== undefined) return yield* Effect.fail(err)
     const spec = planner.specFor(id, target)
     if (spec !== undefined && needsFiles && !(yield* installation(spec, d.modelsDir)).complete) {
       return yield* Effect.fail(NOT_INSTALLED)

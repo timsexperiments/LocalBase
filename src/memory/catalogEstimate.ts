@@ -310,8 +310,7 @@ export const measuredCatalog = (s: Spec, geometry: Geometry | undefined): Demand
       overhead = WHISPER_ACCELERATOR_OH
       break
     case "tts":
-      r = byModel("tts", s.modelId)
-      if (isKokoro(s)) overhead = 0
+      if (!isKokoro(s)) r = byModel("tts", s.modelId)
       break
     case "image": {
       const m = byModel("image", s.modelId)

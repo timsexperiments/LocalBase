@@ -42,7 +42,7 @@ A tool-calling label means a model can call tools, not that it does so well. Try
 | Transcription | `whisper-base-q8_0` | Whisper base, many languages | 1 GB, estimated |
 | Transcription and translation | `whisper-large-v3-turbo` | Whisper large-v3-turbo | 2 GB |
 | Speech | `qwen3-tts-1.7b-base-q4_k_m` | Qwen3-TTS, with voice cloning | 5 GB |
-| Speech, small, experimental | `kokoro-82m-v1.0-q8` | Kokoro-82M, English | 1 GB |
+| Speech, small, experimental | `kokoro-82m-v1.0-q8` | Kokoro-82M, English | 2 GB, estimated |
 | Images, fast | `dreamshaper-8-lcm` | Stable Diffusion 1.5, 4 steps | 5 GB |
 | Images | `flux2-klein-4b-q4_0` | FLUX.2-klein-4B, 4 steps | 12 GB |
 | Images | `z-image-turbo-q4_0` | Z-Image-Turbo, 8 steps | 13 GB |
