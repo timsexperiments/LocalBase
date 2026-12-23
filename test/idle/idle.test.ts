@@ -14,7 +14,7 @@ afterEach(undo.run)
 /** What arrived of a download, and how it failed; node:http flushes each write as it's made. */
 const download = async (
   handler: http.RequestListener,
-  { limit = 100, signal, pause = 0 }: { limit?: number; signal?: AbortSignal; pause?: number } = {}
+  { limit = 1000, signal, pause = 0 }: { limit?: number; signal?: AbortSignal; pause?: number } = {}
 ) => {
   const server = http.createServer(handler)
   undo.add(() => {
@@ -43,22 +43,25 @@ test.each<[string, http.RequestListener, string]>([
   const { got, err } = await download(handler)
   expect(got).toBe(arrived)
   expect(err).toBeInstanceOf(IdleTimeoutError)
-  expect((err as Error).message).toBe("the server sent nothing for 100ms")
+  expect((err as Error).message).toBe("the server sent nothing for 1000ms")
 })
 
 test("a server that keeps sending may take as long as it likes", async () => {
   const slowly: http.RequestListener = async (_, res) => {
     for (let i = 0; i < 6; i++) {
       res.write("x")
-      await Bun.sleep(50)
+      await Bun.sleep(200)
     }
     res.end()
   }
-  expect(await download(slowly, { limit: 150 })).toEqual({ got: "xxxxxx", err: undefined })
+  expect(await download(slowly, { limit: 1000 })).toEqual({ got: "xxxxxx", err: undefined })
 })
 
 test("time spent on what arrived isn't silence", async () => {
-  expect(await download((_, res) => void res.end("abcdef"), { pause: 300 })).toEqual({ got: "abcdef", err: undefined })
+  expect(await download((_, res) => void res.end("abcdef"), { limit: 300, pause: 600 })).toEqual({
+    got: "abcdef",
+    err: undefined
+  })
 })
 
 test("a cancel stays a cancel", async () => {

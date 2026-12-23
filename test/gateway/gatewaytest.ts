@@ -35,7 +35,8 @@ import { PressureMonitor } from "../../src/runtime/pressure.ts"
 import { IdleRecovery } from "../../src/runtime/recovery.ts"
 import { open as openLibrary } from "../../src/library/library.ts"
 import { Recorder as UsageRecorder } from "../../src/usage/usage.ts"
-import { ensureFakeBackend, tempDir, removeDir } from "../fixture.ts"
+import { cleanupStack, ensureFakeBackend, tempDir } from "../fixture.ts"
+import { afterTest, inTest } from "../tempDirs.ts"
 import { capture, type Captured } from "../runtime/logs.ts"
 import { catalog, controller, freePort, installSparse, run, StepHost } from "../runtime/llmtest.ts"
 
@@ -152,12 +153,8 @@ export const waitFor = async (ms: number, ok: () => boolean | Promise<boolean>):
   }
 }
 
-const cleanups: Array<() => Promise<void>> = []
-const dirs: Array<string> = []
-afterAll(async () => {
-  for (const c of cleanups.splice(0).reverse()) await c()
-  for (const d of dirs.splice(0)) removeDir(d)
-})
+const sharedGateways = cleanupStack()
+afterAll(sharedGateways.run)
 
 export interface Gateway {
   readonly server: Server
@@ -238,7 +235,6 @@ export interface Options extends Partial<Omit<GatewayConfig, "store" | "catalog"
 
 export const newGateway = async (o: Options = {}): Promise<Gateway> => {
   const dir = tempDir("lb-gateway-")
-  dirs.push(dir)
   const root = await Effect.runPromise(R.init(dir))
   const store = await Effect.runPromise(Store.open(root.db))
   const cat = await catalog()
@@ -382,9 +378,12 @@ export const newGateway = async (o: Options = {}): Promise<Gateway> => {
   const listened = listen(server, { host: "127.0.0.1", port: 0, connLimits, onBodyRead }).pipe(Scope.provide(scope))
   const traced = tracer === undefined ? listened : Effect.provideService(listened, Tracer.Tracer, tracer)
   const listening = await run(Effect.provide(traced, surroundings))
-  cleanups.push(async () => {
+  const closeLater = inTest() ? afterTest : sharedGateways.add
+  closeLater(async () => {
     await Effect.runPromise(Scope.close(scope, Exit.void))
-    await Effect.runPromise(Effect.provide(llm.close(), loggers))
+    const { stt, tts, image, video } = { ...extra, ...rest }
+    for (const runtime of [llm, stt, tts, image, video])
+      if (runtime !== undefined) await Effect.runPromise(Effect.provide(runtime.close(), loggers))
     await Effect.runPromise(store.close)
   })
   const url = `http://127.0.0.1:${listening.port}`

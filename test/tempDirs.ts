@@ -22,6 +22,9 @@ export const removeDir = (dir: string) => rmSync(dir, { recursive: true, force: 
 /** Undoes something when the current test ends, the last added first. */
 export const afterTest = (undo: () => unknown) => void undos.push(undo)
 
+/** Whether a test is running, rather than a file being set up. */
+export const inTest = () => testRuns
+
 export const startTest = () => {
   testRuns = true
 }
