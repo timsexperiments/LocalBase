@@ -15,6 +15,7 @@ import { installedBytes as libraryInstalledBytes } from "../library/chatCandidat
 import { type Entry, hasFiles, inspectEntry } from "../library/library.ts"
 import { complete } from "../models/inspect.ts"
 import { hasTask, modelSource, totalBytes } from "../models/model.ts"
+import { describeLaunchShape } from "../meta/labels.ts"
 import { fitFor, modelFit } from "../runtime/fit.ts"
 import type { ObservedPeak } from "../store/records.ts"
 import type { Data, UI } from "./core.ts"
@@ -23,6 +24,7 @@ import { field, num, parseJSON, str } from "./json.ts"
 import * as F from "./funcs.ts"
 import { type Req, type Res, notFound } from "./http.ts"
 import { compareBytes } from "../shared/order.ts"
+import { withLiveState } from "./welcome.ts"
 
 export const GIB = F.GIB
 
@@ -257,8 +259,35 @@ export interface CatalogRow {
   Forecast: boolean
   MayNotFit: string
   Installed: boolean
+  Installing: boolean
   EditsPictures: boolean
+  CanManage: boolean
 }
+
+/** One model as a catalog row, and whether its memory figure was read. */
+const catalogRow = Effect.fnUntraced(function* (u: UI, s: Spec) {
+  const row: CatalogRow = {
+    ID: s.modelId,
+    Name: CatalogSpec.name(s),
+    Initial: F.initial(CatalogSpec.name(s)),
+    Task: task(s)[0],
+    Installed: installedBytes(u, s) > 0,
+    Installing: false,
+    EditsPictures: CatalogSpec.hasCapability(s, "image-to-image"),
+    DownloadBytes: s.artifacts.reduce((n, a) => n + a.expectedSizeBytes, 0),
+    UsesBytes: 0,
+    FreeFirstBytes: 0,
+    Fit: "",
+    Forecast: false,
+    MayNotFit: "",
+    CanManage: false
+  }
+  const f = yield* Effect.result(modelFit(u.d.store, u.d.catalog, s, join(u.rootDir, "models", s.kind), memoryGB(u)))
+  if (Result.isFailure(f)) return { row, missing: true }
+  row.Fit = f.success.fit
+  row.UsesBytes = f.success.demandBytes
+  return { row, missing: false }
+})
 
 /** The qualified models this computer can install, by task, those that fit first. */
 export const catalogRows = Effect.fnUntraced(function* (u: UI, filter: string) {
@@ -270,27 +299,9 @@ export const catalogRows = Effect.fnUntraced(function* (u: UI, filter: string) {
     const [t] = task(s)
     tasks.push(t)
     if (!matchesTask(filter, t)) continue
-    const row: CatalogRow = {
-      ID: s.modelId,
-      Name: CatalogSpec.name(s),
-      Initial: F.initial(CatalogSpec.name(s)),
-      Task: t,
-      Installed: installedBytes(u, s) > 0,
-      EditsPictures: CatalogSpec.hasCapability(s, "image-to-image"),
-      DownloadBytes: s.artifacts.reduce((n, a) => n + a.expectedSizeBytes, 0),
-      UsesBytes: 0,
-      FreeFirstBytes: 0,
-      Fit: "",
-      Forecast: false,
-      MayNotFit: ""
-    }
-    const f = yield* Effect.result(modelFit(u.d.store, u.d.catalog, s, join(u.rootDir, "models", s.kind), memoryGB(u)))
-    if (Result.isFailure(f)) missing = true
-    else {
-      row.Fit = f.success.fit
-      row.UsesBytes = f.success.demandBytes
-    }
-    out.push(row)
+    const read = yield* catalogRow(u, s)
+    missing ||= read.missing
+    out.push(read.row)
   }
   const fitRank: Record<string, number> = { fits: 0, tight: 1, "": 2, "wont-fit": 3 }
   out.sort((a, b) => {
@@ -464,6 +475,13 @@ export interface DetailsParts {
   readonly placement: (u: UI, r: Req, id: string) => Effect.Effect<unknown>
 }
 
+const MEMORY_BASIS: Readonly<Record<string, string>> = {
+  estimate: "Estimated",
+  measured: "Measured by LocalBase",
+  feed: "Measured by LocalBase",
+  observed: "Seen on this computer"
+}
+
 export const detailsParts: { current: DetailsParts | undefined } = { current: undefined }
 
 export const details = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
@@ -499,16 +517,18 @@ export const details = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   }
   const place = s.kind === "llm" && parts !== undefined ? yield* parts.placement(u, r, s.modelId) : undefined
   const fit = fitFor(s, memoryGB(u), geo, peaks, u.d.catalog?.plannableFeedPeaks(s) ?? [])
+  const { row } = yield* catalogRow(u, s)
+  if (!row.Installed) yield* withLiveState(u, r, [row])
   yield* u.render(r, w, "details", {
     ReadNotice: readNotice,
+    Row: row,
     Spec: specView(s),
     Task: t,
     Disk: installedBytes(u, s),
     Fit: {
       MinVramGB: fit.minVramGb,
-      Source: fit.source,
-      LaunchShape: fit.launchShape,
-      ObservedPeakBytes: fit.observedPeakBytes ?? undefined,
+      Basis: MEMORY_BASIS[fit.source] ?? "Estimated",
+      LaunchShape: describeLaunchShape(fit.launchShape),
       Fit: fit.fit,
       SystemMemoryGB: fit.systemMemoryGb
     },

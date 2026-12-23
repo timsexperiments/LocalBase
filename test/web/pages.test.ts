@@ -162,6 +162,7 @@ const FOUND = {
 const discovery = (reply: object) => ({ "/_localbase/model-discovery": reply })
 
 const EMBEDDER = "qwen3-embedding-0.6b-q8_0"
+const INSTALLING = { models: [{ id: CHAT_MODEL, operation: { action: "install", state: "running" } }] }
 const DECIDER = "clef-flash-q4_k_m"
 const IMAGE = "dreamshaper-8-lcm"
 const studio = await computer({
@@ -239,8 +240,15 @@ describe("models", () => {
       "marks what is installed in the catalog",
       withChat,
       "/app/models/get",
-      [`<span class="pill pill-ok">Installed</span>`, `hx-post="/app/models/get/recipe"`]
+      [`<span class="pill pill-ok">Installed</span>`, `hx-post="/app/models/get/install"`]
     ],
+    ...["/app/models/get", `/app/models/m/${CHAT_MODEL}`].map((path): State => [
+      `says a model is installing on ${path}`,
+      { ...bare, api: { "/_localbase/model-management": INSTALLING } },
+      path,
+      [`href="/app/welcome/getting?model=${CHAT_MODEL}"`],
+      [`value="${CHAT_MODEL}"`]
+    ]),
     [
       "filters the catalog by task",
       bare,
@@ -332,7 +340,7 @@ describe("models", () => {
       "offers a reader no search",
       { ...bare, as: ["models:read"], api: discovery(FOUND) },
       "/app/models/get?q=good",
-      ["Read-only access."],
+      ["You can look, but not add models."],
       [`role="search"`, "Good-Model"]
     ]
   ])

@@ -10,10 +10,10 @@ import * as CatalogSpec from "../catalog/spec.ts"
 import type { Data, UI } from "./core.ts"
 import * as F from "./funcs.ts"
 import { hostName } from "./host.ts"
-import { type Req, type Res, redirect } from "./http.ts"
+import { type Req, type Res, notFound, redirect } from "./http.ts"
 import { field, num, optionalNumber, record, records, str } from "./json.ts"
 import { isObject } from "../shared/guards.ts"
-import { type CatalogRow, catalogRows, freeDisk, installedBytes } from "./models.ts"
+import { type CatalogRow, catalogRows, freeDisk, installedBytes, task } from "./models.ts"
 
 /** The API's answer, or undefined when the request failed. */
 const ask = (u: UI, r: Req, path: string) =>
@@ -43,12 +43,16 @@ export interface WelcomeChoice extends CatalogRow {
 
 export const welcomeChoices = Effect.fnUntraced(function* (u: UI, r: Req) {
   const { rows } = yield* catalogRows(u, "chat")
-  return chooseFrom(yield* withForecast(u, r, rows), freeDisk(u.rootDir))
+  return chooseFrom(yield* withLiveState(u, r, rows), freeDisk(u.rootDir))
 })
 
-/** Asks the gateway whether each model that isn't installed would fit right now. */
-export const withForecast = Effect.fnUntraced(function* (u: UI, r: Req, rows: Array<CatalogRow>) {
+/** Asks the gateway which models are installing, and whether each other one would fit right now. */
+export const withLiveState = Effect.fnUntraced(function* (u: UI, r: Req, rows: Array<CatalogRow>) {
+  const ids = yield* installing(u, r)
+  const canManage = Auth.can(u.caller(r), "models:manage")
   for (const row of rows) {
+    row.CanManage = canManage
+    row.Installing = ids.includes(row.ID)
     if (row.Installed) continue
     const a = yield* ask(u, r, `/_localbase/models/${encodeURIComponent(row.ID)}/admission?assumeInstalled=1`)
     if (a === undefined) continue
@@ -120,14 +124,26 @@ export const welcomeChoose = Effect.fnUntraced(function* (u: UI, r: Req, w: Res)
   yield* renderChooseAsking(u, r, w, "", "")
 })
 
-/** The model being installed right now, or "". */
-export const downloading = Effect.fnUntraced(function* (u: UI, r: Req) {
+/** The models being installed right now. */
+const installing = Effect.fnUntraced(function* (u: UI, r: Req) {
   const answer = yield* ask(u, r, "/_localbase/model-management")
-  const running = records(answer?.models).find((m) => {
-    const op = record(m.operation)
-    return op.action === "install" && op.state === "running"
-  })
-  return str(running?.id)
+  return records(answer?.models)
+    .filter(({ operation }) => {
+      const { action, state } = record(operation)
+      return action === "install" && state === "running"
+    })
+    .map(({ id }) => str(id))
+})
+
+/** The chat model being installed right now, or "". */
+export const downloading = Effect.fnUntraced(function* (u: UI, r: Req) {
+  const ids = yield* installing(u, r)
+  return (
+    ids.find((id) => {
+      const s = u.d.catalog?.byId(id)
+      return s !== undefined && task(s)[1]
+    }) ?? ""
+  )
 })
 
 /** Draws choose, asking first about a model that may not fit. */
@@ -142,6 +158,7 @@ const renderChooseAsking = Effect.fnUntraced(function* (u: UI, r: Req, w: Res, f
     DiskShort: choices.length > 0 && !choices.some((c) => !c.TooBigDisk),
     AnyForecast: choices.some((c) => c.Forecast),
     SmallRule: "5 GB",
+    AnySmall: choices.some((c) => c.Small),
     CanManage: Auth.can(u.caller(r), "models:manage")
   }
   if (picked >= 0) {
@@ -149,6 +166,30 @@ const renderChooseAsking = Effect.fnUntraced(function* (u: UI, r: Req, w: Res, f
     if (ask !== "") data.Confirm = choices[picked]
   }
   yield* u.render(r, w, "welcome", data)
+})
+
+/** Starts installing a catalog model, and says why it couldn't ("" when it did). */
+const startInstall = Effect.fnUntraced(function* (u: UI, r: Req, id: string) {
+  const install = { modelId: id, action: "install" }
+  const started = yield* Effect.result(u.api(r, "POST", "/_localbase/model-management", install, record))
+  if (Result.isFailure(started)) return started.failure.message
+  return started.success.state === "failed" ? str(started.success.detail) : ""
+})
+
+/** Gets a model from its row in the catalog, or from its own page. */
+export const getFromCatalog = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
+  const s = u.d.catalog?.byId(r.postFormValue("modelId"))
+  if (s === undefined) return notFound(w)
+  const Failure = yield* startInstall(u, r, s.modelId)
+  yield* u.fragment(w, "get", "catalog-action", {
+    ID: s.modelId,
+    Name: CatalogSpec.name(s),
+    Fit: "",
+    MayNotFit: "",
+    CanManage: true,
+    Installing: Failure === "",
+    Failure
+  })
 })
 
 /** Starts the download of the chosen model. */
@@ -166,17 +207,13 @@ export const welcomeGet = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
     yield* renderChooseAsking(u, r, w, "", id)
     return
   }
-  const install = { modelId: id, action: "install" }
-  const started = yield* Effect.result(u.api(r, "POST", "/_localbase/model-management", install, record))
-  if (Result.isFailure(started)) {
-    yield* renderChooseAsking(u, r, w, started.failure.message, "")
+  const failure = yield* startInstall(u, r, id)
+  const first = r.postFormValue("from") !== "models"
+  if (failure !== "" && first) {
+    yield* renderChooseAsking(u, r, w, failure, "")
     return
   }
-  if (started.success.state === "failed") {
-    yield* renderChooseAsking(u, r, w, str(started.success.detail), "")
-    return
-  }
-  chose(u, r, id)
+  if (first) chose(u, r, id)
   loadPage(w, r, "/app/welcome/getting?model=" + encodeURIComponent(id))
 })
 
@@ -332,6 +369,15 @@ const finishInstall = Effect.fnUntraced(function* (u: UI, r: Req, id: string) {
   )
 })
 
+const progressData = Effect.fnUntraced(function* (u: UI, r: Req, v: WelcomeInstall, msg: string) {
+  return {
+    Install: v,
+    Failure: msg,
+    Host: yield* nameOfHost(u, r),
+    FirstModel: chosenOf(u).get(ownerOf(u, r)) === v.ID
+  }
+})
+
 export const welcomeGetting = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   const id = r.queryGet("model")
   const { v, msg } = yield* readInstall(u, r, id)
@@ -339,7 +385,7 @@ export const welcomeGetting = Effect.fnUntraced(function* (u: UI, r: Req, w: Res
     redirect(w, yield* finishChosen(u, r, id), 303)
     return
   }
-  yield* u.render(r, w, "welcome", { Step: "getting", Install: v, Failure: msg, Host: yield* nameOfHost(u, r) })
+  yield* u.render(r, w, "welcome", { Step: "getting", ...(yield* progressData(u, r, v, msg)) })
 })
 
 export const welcomeProgress = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
@@ -350,7 +396,7 @@ export const welcomeProgress = Effect.fnUntraced(function* (u: UI, r: Req, w: Re
     w.writeHeader(204)
     return
   }
-  yield* u.fragment(w, "welcome", "welcome-progress", { Install: v, Failure: msg, Host: yield* nameOfHost(u, r) })
+  yield* u.fragment(w, "welcome", "welcome-progress", yield* progressData(u, r, v, msg))
 })
 
 /** This computer's name, on its own. */

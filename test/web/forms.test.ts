@@ -454,6 +454,29 @@ describe("first run", () => {
     expect(accepted.headers.get("HX-Redirect")).toContain("/app/welcome/getting")
   })
 
+  test.each([
+    [{ state: "running" }, "/app/welcome/getting?model="],
+    [{ state: "failed", detail: "No room." }, `role="alert">No room.`],
+    [[409, refusal("Something else is installing.")] as const, `role="alert">Something else is installing.`]
+  ])("getting a model from the catalog answers %j", async (reply, says) => {
+    const app = openApp({ catalog: idle.catalog, api: { "POST /_localbase/model-management": reply } })
+    const answer = await app.post("/app/models/get/install", { modelId: CHAT_MODEL })
+    expect(app.api.changes.map(({ json }) => json)).toEqual([{ modelId: CHAT_MODEL, action: "install" }])
+    expectText(answer.body, [says])
+  })
+
+  test("a model from the catalog leads back to the catalog, not to a first chat", async () => {
+    const models = [{ id: CHAT_MODEL, operation: { action: "install", state: "running" } }]
+    const app = openApp({
+      catalog: idle.catalog,
+      api: { "/_localbase/model-management": { state: "running", models } }
+    })
+    const progress = () => app.get(`/app/welcome/progress?model=${CHAT_MODEL}`, { "HX-Request": "true" })
+    expectText((await progress()).body, ["your Library"], ["moves to Chat"])
+    await app.post(get, { modelId: CHAT_MODEL, anyway: CHAT_MODEL })
+    expectText((await progress()).body, ["moves to Chat"], ["your Library"])
+  })
+
   test("another site's link never finishes an install; the person's own poll does", async () => {
     const state = { state: "complete", models: [{ id: CHAT_MODEL, installed: true }] }
     const app = openApp({ catalog: idle.catalog, api: { "/_localbase/model-management": state } })
