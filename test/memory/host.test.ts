@@ -120,9 +120,9 @@ describe("Metal's working-set limit", () => {
 
   test("is asked without the gateway's credentials", async () => {
     const dump = join(tempDir(), "env.txt")
-    setEnv({ ENV_DUMP: dump, HF_TOKEN: "planted-token" })
-    await run(probeGpuWorkingSet(await mac(), llamaServer(`/usr/bin/env > "$ENV_DUMP"`)))
-    expect(fs.readFileSync(dump, "utf8")).toContain("ENV_DUMP=")
+    setEnv({ HF_TOKEN: "planted-token" })
+    await run(probeGpuWorkingSet(await mac(), llamaServer(`/usr/bin/env > "${dump}"`)))
+    expect(fs.readFileSync(dump, "utf8")).toContain("PATH=")
     expect(fs.readFileSync(dump, "utf8")).not.toContain("planted-")
   })
 })
@@ -140,6 +140,8 @@ test("the first GPU's memory: starting loads count, resident ones are in its sam
   expect(await refusal(13)).toMatchObject({ permanent: true })
   gpus.length = 0
   expect(await refusal(1)).toMatchObject({ reason: "measurement-unavailable" })
+  const bypassed = new GPUPool({ reserve: 512 * MIB, bypass: true, sample, nvidiaPresent: () => true })
+  expect(await failureOf(bypassed.admit("image", 13 * GIB))).toBeUndefined()
 })
 
 test("the lab host reads its file on every sample, and a file it cannot read measures nothing", async () => {

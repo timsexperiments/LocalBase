@@ -430,12 +430,6 @@ export const readCustomSync = (path: string): Definition | BackendError => {
   return problem === undefined ? r.definition : fail(problem)
 }
 
-export const readCustom = Effect.fnUntraced(function* (path: string) {
-  const r = readCustomSync(path)
-  if (r instanceof BackendError) return yield* r
-  return r
-})
-
 /**
  * Reads the built-in definitions and the root's custom ones ("" for the built-ins alone). A broken
  * custom file is reported in skipped() and left out; it cannot shadow a built-in id.

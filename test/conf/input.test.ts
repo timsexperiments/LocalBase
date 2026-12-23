@@ -5,7 +5,7 @@ import { describe, expect, test } from "bun:test"
 import { Result } from "effect"
 import { builtInCatalog } from "../../src/catalog/catalog.ts"
 import { check, defaultConfig, publicConfig, validateRow } from "../../src/conf/conf.ts"
-import { mergeInput, notBuiltIn, toggleChanged } from "../../src/conf/input.ts"
+import { mergeInput, notInCatalog, toggleChanged } from "../../src/conf/input.ts"
 import { type Overrides, parseOverrides } from "../../src/conf/overrides.ts"
 import type { Config } from "../../src/store/config.ts"
 
@@ -216,8 +216,8 @@ test("the public configuration leaves secrets out", () => {
   })
 })
 
-test("models that aren't built in are named, and one of another kind isn't", () => {
-  expect(notBuiltIn(cat, "llm", ["no-such", CHAT, "whisper-base-q8_0", ""])).toEqual([
+test("models that aren't in the catalog are named, and one of another kind isn't", () => {
+  expect(notInCatalog(cat, "llm", ["no-such", CHAT, "whisper-base-q8_0", ""])).toEqual([
     "no-such",
     "whisper-base-q8_0",
     ""

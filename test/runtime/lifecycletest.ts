@@ -38,7 +38,6 @@ interface Kind {
   readonly name: string
   readonly id: string
   readonly component: string
-  readonly spanArea: string
   /** What runs after a switch from the first model to a second one that does not start. */
   readonly afterFailedSwitch: "first" | undefined
   readonly make: (options?: Options, extra?: Layer.Layer<never>) => Promise<RuntimeFixture>
@@ -81,7 +80,6 @@ export const KINDS: ReadonlyArray<Kind> = [
     name: "chat",
     id: "llm",
     component: "llama-server",
-    spanArea: "llm",
     afterFailedSwitch: "first",
     make: async (options = {}, extra = Layer.empty) => {
       const parts = instrument(extra)
@@ -101,7 +99,6 @@ export const KINDS: ReadonlyArray<Kind> = [
     name: "media",
     id: "stt",
     component: "whisper-server",
-    spanArea: "service",
     afterFailedSwitch: undefined,
     make: async (options = {}, extra = Layer.empty) => {
       const parts = instrument(extra)

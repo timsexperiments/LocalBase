@@ -18,7 +18,15 @@ import { lookupFailure, toWebResponse } from "../httpx/errors.ts"
 import { BrowserPrincipal } from "../httpx/principal.ts"
 import { markAuthenticated, setAuth } from "../httpx/recorder.ts"
 import { escapePath, forwardedQuery, isRunEvents, pathOf, rawQueryOf } from "./paths.ts"
-import { localNavigation, localPrincipal, localUIAccess, LocalLimit, type LoginPages, mapResponse } from "./local.ts"
+import {
+  localNavigation,
+  localPrincipal,
+  localUIAccess,
+  LocalLimit,
+  LocalRefusals,
+  type LoginPages,
+  mapResponse
+} from "./local.ts"
 
 export { forwardedQuery, isRunEvents, isUIAccessPath, pathOf } from "./paths.ts"
 
@@ -75,6 +83,7 @@ const forwardOf = (r: AuthRequest, target: string, stripCredentials: boolean): A
 /** The browser access layer for one gateway. */
 export class Access {
   readonly localFails = new LocalLimit()
+  readonly localRefusals = new LocalRefusals()
 
   constructor(readonly opts: Options) {}
 

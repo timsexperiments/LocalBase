@@ -21,7 +21,7 @@ export interface ServeOptions extends GatewayConfig.ServeFlags {
   readonly allowRoot?: boolean | undefined
   /** Download selected models that are missing (`--install-missing`, or the configuration says to). */
   readonly installMissing?: boolean | undefined
-  /** Start models despite memory warnings (`--bypass-memory-check`). */
+  /** Load models that don't fit in memory too (`--bypass-memory-check`). */
   readonly bypassMemoryCheck?: boolean | undefined
   /** Bounds on detached chat runs, in bytes; undefined for the defaults. */
   readonly runMemoryLimit?: number | undefined

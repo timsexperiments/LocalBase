@@ -33,9 +33,10 @@ trap cleanup EXIT
 
 export HOME="$work/home"
 mkdir -p "$HOME"
-unset LOCALBASE_ROOT LOCALBASE_INSTALL_DIR LOCALBASE_LICENSE_DIR LOCALBASE_VERSION
+unset LOCALBASE_ROOT LOCALBASE_INSTALL_DIR LOCALBASE_LICENSE_DIR LOCALBASE_VERSION LOCALBASE_SIGNATURE
 bin="$HOME/.local/bin/local-base"
-installer() { LOCALBASE_RELEASE_URL="file://$1" sh "$repo/scripts/install.sh"; }
+# Releases are signed after this has passed. test/install/script.test.ts covers signatures.
+installer() { LOCALBASE_SIGNATURE=skip LOCALBASE_RELEASE_URL="file://$1" sh "$repo/scripts/install.sh"; }
 step() { printf '== %s\n' "$1"; }
 fail() { printf 'FAILED: %s\n' "$1" >&2; exit 1; }
 

@@ -145,6 +145,20 @@ test("a person counts for every role they get, however they get it", async () =>
   )
 })
 
+test("inviting back a removed person takes holding all they would get back", async () => {
+  const g = await configured()
+  const delegate = await g.key("access:manage", "access:read", "inference:chat")
+  const again = invite("small@example.test", "chat")
+  await change(g, [HOST, user("remove-user", "small@example.test"), "200"])
+  for (const wider of [
+    applyPolicy(ROLES, [OWNER, bindEmail("owner", "small@example.test")]),
+    applyPolicy(ROLES, [OWNER, bindDomain("owner", "example.test")]),
+    applyPolicy(ROLES, [OWNER], "owner")
+  ])
+    await change(g, [HOST, wider, "200"], [delegate, again, EXCEEDS])
+  await change(g, [HOST, applyPolicy(ROLES, [OWNER]), "200"], [delegate, again, "201"])
+})
+
 test("replacing what everyone who signs in may do takes holding both the old and the new", async () => {
   const g = await newGateway()
   const delegate = await g.key("access:manage", "access:read", "inference:chat")

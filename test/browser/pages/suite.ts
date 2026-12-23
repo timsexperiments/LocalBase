@@ -12,12 +12,13 @@ import { ALL_PAGES, expectedChecks, Ledger, type Matrix } from "./ledger.ts"
 import { checkMatrix, PageChecks } from "./matrix.ts"
 import { checkPeople } from "./people.ts"
 import { report, type Results } from "./report.ts"
+import { takeScreenshots } from "./screenshots.ts"
 import { SEARCH_JOURNEYS } from "./searchJourneys.ts"
 import { selfTest } from "./selfTest.ts"
 import { STUDIO_JOURNEYS } from "./studioJourneys.ts"
 import { openBrowser } from "./tab.ts"
 
-const PARTS = ["journeys", "matrix", "people"]
+const PARTS = ["journeys", "matrix", "people", "screenshots"]
 
 const list = (name: string) => process.env[name]?.split(",").filter((item) => item !== "")
 
@@ -57,6 +58,7 @@ const checkApp = async (lab: Lab, withJourneys: boolean, matrix: Matrix | undefi
   const signedIn = await travel(SIGN_IN.name, tab, () => SIGN_IN.run(setting))
   if (signedIn.failure !== undefined) throw new Error("signing in failed, so nothing else can run")
   const outcomes: Array<Outcome> = [signedIn]
+  if (process.env.E2E_PART === "screenshots") await takeScreenshots(tab)
   if (withJourneys) {
     for (const { name, run } of chosenJourneys()) outcomes.push(await travel(name, tab, () => run(setting)))
   }

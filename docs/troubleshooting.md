@@ -17,7 +17,7 @@ local-base diagnostics   # a redacted ZIP to attach to a bug report
 | `503 insufficient_memory` | Not enough memory is free right now | Close other apps, wait for idle models to be evicted, or use a smaller model |
 | `503` with `memory_pressure` or `memory_emergency` in the logs | The system ran short while running, so LocalBase evicted or stopped runtimes | Retry after `Retry-After`. Run less at once |
 
-See [why a model was refused](model-refusals.md) and [the memory reserve](memory-reserve-guide.md). `local-base models recommend` lists what fits. `--bypass-memory-check` on `serve` starts despite memory warnings, and can make the machine swap or kill processes, so use it only when you understand that risk.
+See [why a model was refused](model-refusals.md) and [the memory reserve](memory-reserve-guide.md). `local-base models recommend` lists what fits. `--bypass-memory-check` on `serve` turns off every check of system and GPU memory, and nothing else: a placement the backend or computer doesn't support is still refused. It can make the machine swap or kill processes, or make the model fail to load, so use it only when you understand that risk.
 
 **A media model refused for more than it needs:** an image, video, speech or transcription model is sized from the highest memory peak seen for its file and backend, when that is above its estimate. A peak from an unusually large request keeps counting. `local-base models show <modelId>` lists them, and `local-base models forget-peaks <modelId>` clears them. Its next load is then sized from its estimate.
 

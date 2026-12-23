@@ -21,7 +21,7 @@ import {
   revokeAllSessions,
   revokeLocalSession
 } from "../../src/auth/local.ts"
-import { loopbackHost, PROXY_HEADERS } from "../../src/auth/loopback.ts"
+import { loopbackHost } from "../../src/auth/loopback.ts"
 import { firstRunLink, localLinkBase, localLinkURL, NotLoopbackError } from "../../src/auth/start.ts"
 import {
   createSession,
@@ -266,7 +266,18 @@ describe("what counts as this machine", () => {
     ["a rebinding host", { host: "attacker.example:2273" }, false],
     ["another port", { host: "127.0.0.1:9999" }, false],
     ["no port", { host: "127.0.0.1" }, false],
-    ...PROXY_HEADERS.map((h): [string, Partial<AuthRequest>, boolean] => [
+    ...[
+      "Forwarded",
+      "X-Forwarded-For",
+      "X-Forwarded-Server",
+      "X-Real-Ip",
+      "Via",
+      "Cdn-Loop",
+      "Cf-Connecting-Ip",
+      "Cf-Visitor",
+      "True-Client-Ip",
+      "Tailscale-User-Login"
+    ].map((h): [string, Partial<AuthRequest>, boolean] => [
       `the proxy header ${h}`,
       { headers: new Headers({ [h]: "1.2.3.4" }) },
       false

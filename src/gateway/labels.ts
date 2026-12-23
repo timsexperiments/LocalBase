@@ -9,7 +9,7 @@ const UNTRACED_LABELS = ["/health", "/health/ready", "/metrics", "/_localbase/in
 
 /** What a page or a client asks again and again while a job runs, or a page loads with. */
 const POLLS =
-  /^\/(?:app\/(?:strip|assets\/.+|welcome\/progress|studio\/tile\/[^/]+|models\/import\/jobs\/[^/]+|lab\/(?:runs|speech|video)\/[^/]+)|_localbase\/runs\/[^/]+)$/
+  /^\/(?:app\/(?:strip|assets\/.+|welcome\/progress|studio\/tile\/[^/]+|models\/import\/jobs\/[^/]+|lab\/(?:runs|speech|video)\/[^/]+)|_localbase\/(?:runs\/[^/]+|model-imports))$/
 
 /** Whether a request is a probe, a poll or a file of a page, which would bury the traces of real work. */
 export const isPoll = (method: string, label: string, path: string, fromPage: boolean): boolean =>

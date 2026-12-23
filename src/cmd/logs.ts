@@ -4,19 +4,20 @@
 import { Data, Effect } from "effect"
 import { Writable } from "node:stream"
 import { inputf, type Writer } from "../cli/cli.ts"
+import { shownValue } from "../cli/printable.ts"
 import { rawJSON } from "../shared/json.ts"
 import { type Filters, follow, human, snapshot } from "../obs/read.ts"
 import * as root from "../root/root.ts"
 import { parseRFC3339 } from "../usage/usage.ts"
+import { isBrokenPipe } from "./brokenPipe.ts"
 import type { Cmd } from "./common.ts"
 import { stopsCleanlyOnSignal } from "./signals.ts"
 
-/** A line of logs --follow --json that stdout refused. */
+/** A line of logs --follow that stdout refused. */
 export class StdoutWriteError extends Data.TaggedError("StdoutWriteError")<{ readonly cause: unknown }> {
   override get message(): string {
     const c = this.cause
-    const code = typeof c === "object" && c !== null && "code" in c ? c.code : undefined
-    return `write /dev/stdout: ${code === "EPIPE" ? "broken pipe" : c instanceof Error ? c.message : String(c)}`
+    return `write /dev/stdout: ${c instanceof Error ? c.message : String(c)}`
   }
 }
 
@@ -122,8 +123,11 @@ export const logsCommand = (): Cmd => ({
       c.streaming()
       // SIGINT or SIGTERM ends the follow, and the command, cleanly.
       stopsCleanlyOnSignal()
-      yield* follow(r.dir, f, (e) =>
-        c.global.json ? writeOut(c.stdout, e.raw + "\n") : Effect.sync(() => c.info`${human(e)}`)
+      yield* follow(r.dir, f, (e) => writeOut(c.stdout, (c.global.json ? e.raw : shownValue(human(e))) + "\n")).pipe(
+        Effect.catchIf(
+          (err) => isBrokenPipe(err.cause),
+          () => Effect.void
+        )
       )
       return undefined
     })

@@ -216,6 +216,17 @@ const removeQuietly = (path: string) => {
   }
 }
 
+/** Removes this user's temporary files that writes of path left when their process was killed. */
+export const removeAbandonedWrites = (path: string) => {
+  const prefix = basename(path) + "."
+  for (const name of fs.readdirSync(dirname(path))) {
+    if (!name.startsWith(prefix) || !/^[0-9a-f]{16}\.tmp$/.test(name.slice(prefix.length))) continue
+    const left = join(dirname(path), name)
+    const info = fs.lstatSync(left, { throwIfNoEntry: false })
+    if (info?.isFile() && info.uid === currentUid({})) removeQuietly(left)
+  }
+}
+
 const toBytes = (data: Uint8Array | string) => (typeof data === "string" ? new TextEncoder().encode(data) : data)
 
 /** {@link writePrivateAtomic} as a plain call that throws. */

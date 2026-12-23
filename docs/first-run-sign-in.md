@@ -40,7 +40,7 @@ The local session doesn't go through the sign-in policy, so this page's link kee
 - **A web page in a browser on this computer.** Rebinding fails the `Host` check, and cross-site requests fail the same-origin rules and the `SameSite=Strict` cookie.
 - **A link in a log, a preview or a prefetch.** The token is in the URL fragment, so it isn't sent to any server, and a `GET` never spends it.
 - **A copy of the database or a diagnostics bundle being replayed.** Only hashes are stored.
-- **Guessing.** Tokens are 32 random bytes, and redeem failures are rate limited.
+- **Guessing.** Tokens are 32 random bytes, and failed tries are limited to 10 a minute. Posts from other sites are refused without counting, so a web page can't block your sign-in.
 
 ## What it doesn't protect against
 

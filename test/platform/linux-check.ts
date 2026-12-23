@@ -121,6 +121,7 @@ const mainPid = (c: Container) => /pid (\d+)/.exec(c.user("local-base status").o
 
 const serviceJourney = async (c: Container) => {
   c.refuses("start without a user manager says what to do", "local-base start", /enable-linger.*local-base serve/s)
+  c.user("rm -r ~/.local/state/local-base/runtime")
   c.root(`loginctl enable-linger ${USER}`)
   await within(20, () => c.root("test -S /run/user/1000/bus").ok)
   c.root(`loginctl disable-linger ${USER} && systemctl start user@1000.service`)
@@ -162,11 +163,10 @@ const serviceJourney = async (c: Container) => {
 const upgradeJourney = (c: Container) => {
   const files = `LOCALBASE_RELEASE_URL=${RELEASES}`
   c.succeeds("upgrade --check", `${files} local-base upgrade --check`, new RegExp(`v${next}`))
-  // Its smoke test needs a model, so the exit code says nothing here.
-  c.user(`${files} local-base upgrade --yes`)
-  check("upgrade", health(c).output.includes(`"version":"${next}"`), health(c).output)
-  c.user("local-base upgrade rollback")
-  check("rollback", health(c).output.includes(`"version":"${current}"`), health(c).output)
+  c.succeeds("upgrade without a model", `${files} local-base upgrade --yes`, /Smoke was skipped/)
+  check("the new version runs", health(c).output.includes(`"version":"${next}"`), health(c).output)
+  c.succeeds("rollback", "local-base upgrade rollback", /Back on the previous version/)
+  check("the old version runs", health(c).output.includes(`"version":"${current}"`), health(c).output)
 }
 
 const uninstallJourney = (c: Container) => {

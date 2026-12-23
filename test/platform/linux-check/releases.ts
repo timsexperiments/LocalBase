@@ -62,6 +62,10 @@ export const buildReleases = (dir: string, arches: ReadonlyArray<Arch>) => {
     )
     fs.rmSync(stage, { recursive: true })
   }
-  fs.copyFileSync(join(repo, "scripts/install.sh"), join(dir, "install.sh"))
+  const installer = fs.readFileSync(join(repo, "scripts/install.sh"), "utf8")
+  fs.writeFileSync(
+    join(dir, "install.sh"),
+    installer.replace(/^release_keys='[^']*'$/m, `release_keys='${testKey.replace(":", " ")}'`)
+  )
   fs.writeFileSync(join(dir, "latest.json"), JSON.stringify({ tag_name: `v${next}`, html_url: "https://example.com" }))
 }

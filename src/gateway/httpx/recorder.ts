@@ -45,6 +45,8 @@ export interface UsageNote {
   /** The model came from a lease, so the gateway resolved it. */
   trusted: boolean
   outcome: string
+  /** What ended it, when that is not the model finishing. */
+  source: string
   status: number
   in: number
   out: number
@@ -82,6 +84,7 @@ export class Recorder {
     model: "",
     trusted: false,
     outcome: "",
+    source: "",
     status: 0,
     in: 0,
     out: 0,

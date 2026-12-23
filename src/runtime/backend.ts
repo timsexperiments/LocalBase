@@ -13,6 +13,7 @@ import * as Metrics from "../obs/Metrics.ts"
 import type { Store } from "../store/handle.ts"
 import { joinHostPort } from "../shared/address.ts"
 import { errorText } from "../shared/errors.ts"
+import type { Access, Endpoint } from "./access.ts"
 import {
   BackendStartError,
   failure,
@@ -47,11 +48,10 @@ export interface Hooks {
   readonly settleStepMs?: number | undefined
 }
 
-export interface Backend {
+export interface Backend extends Endpoint {
   readonly modelId: string
   readonly proc: Process
   readonly res: { bytes(): number; release(): void; materialize(pid: number): void }
-  readonly baseUrl: string
   /** Completed when the backend is stopped on purpose. */
   readonly stop: Deferred.Deferred<void>
   /** Ends with the backend, so a stop does not wait out a memory sample. */
@@ -98,7 +98,9 @@ export interface LaunchCommand {
   readonly bin: string
   readonly args: ReadonlyArray<string>
   readonly cwd?: string | undefined
-  readonly env?: ReadonlyArray<string> | undefined
+  /** Added to what the backend inherits. */
+  readonly env?: Readonly<Record<string, string>> | undefined
+  readonly access: Access
   readonly host: string
   readonly port: number
   readonly health: string
@@ -192,7 +194,7 @@ const start = (o: Launch, res: Backend["res"], spawned: (child: Process) => void
     )
     const started = yield* Effect.result(
       // Uninterruptible: a child spawned but not yet handed over would have no owner.
-      startProcess(o.name, o.bin, o.args, { cwd: o.cwd, env: o.env }).pipe(
+      startProcess(o.name, o.bin, o.args, { cwd: o.cwd, env: { ...o.env, ...o.access.env } }).pipe(
         Effect.tap((child) => Effect.sync(() => spawned(child))),
         Effect.uninterruptible
       )
@@ -201,8 +203,9 @@ const start = (o: Launch, res: Backend["res"], spawned: (child: Process) => void
     const child = started.success
     yield* recordBackend(o.root, o.runtime, o.port, child.pid, Deferred.await(child.done))
     child.foreignListenerOK = o.foreignListenerOK
-    const base = `http://${joinHostPort(o.host, o.port)}`
-    const healthy = yield* Effect.result(o.life.bound(child.waitHealthy(base + o.health, o.budgetMs)))
+    const { headers, basePath } = o.access
+    const baseUrl = `http://${joinHostPort(o.host, o.port)}${basePath}`
+    const healthy = yield* Effect.result(o.life.bound(child.waitHealthy(baseUrl + o.health, o.budgetMs, headers)))
     if (Result.isFailure(healthy)) {
       yield* child.stop(LOAD_STOP_GRACE_MS)
       return yield* o.failed(healthy.failure)
@@ -221,7 +224,8 @@ const start = (o: Launch, res: Backend["res"], spawned: (child: Process) => void
       modelId: o.modelId,
       proc: child,
       res,
-      baseUrl: base,
+      baseUrl,
+      headers,
       stop: Deferred.makeUnsafe<void>(),
       sampling: new Life(),
       stopped: undefined,

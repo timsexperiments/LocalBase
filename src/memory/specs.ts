@@ -89,8 +89,6 @@ export const detectNvidiaWith = (sp: Spawner): Effect.Effect<ReadonlyArray<Nvidi
     ? Effect.succeed([])
     : smi(sp, "name,memory.total").pipe(Effect.map((out) => (out === undefined ? [] : parseNvidiaSMI(out))))
 
-export const detectNvidia = Effect.flatMap(spawner, detectNvidiaWith)
-
 /** Whether an NVIDIA GPU is present, asked once per process. */
 export const nvidiaPresentWith = (sp: Spawner): Effect.Effect<boolean> =>
   nvidiaOnce !== undefined
@@ -119,6 +117,22 @@ const readText = (path: string): string | undefined => {
   } catch {
     return undefined
   }
+}
+
+/**
+ * The CPU's name on Linux. An arm64 kernel gives no "model name": a board may name itself in cpuinfo or in
+ * the device tree, and a virtual machine names nothing.
+ */
+export const linuxCpuModel = (cpuinfo: string, deviceTreeModel: string, arch: string): string => {
+  const fields = new Map<string, string>()
+  for (const line of cpuinfo.split("\n")) {
+    const colon = line.indexOf(":")
+    const name = line.slice(0, Math.max(colon, 0)).trim()
+    const value = line.slice(colon + 1).trim()
+    if (value !== "" && !fields.has(name)) fields.set(name, value)
+  }
+  const board = deviceTreeModel.replaceAll("\0", "").trim()
+  return fields.get("model name") ?? fields.get("Model") ?? (board || (fields.get("Hardware") ?? arch))
 }
 
 /**
@@ -173,16 +187,11 @@ export const detectSpecs = Effect.fnUntraced(function* () {
         const fields = line.trim().split(/\s+/)
         if (fields.length > 1 && fields[0] === "MemTotal:") ramGb = Math.round((Number(fields[1]) || 0) / 1024 / 1024)
       }
-      let cpuModel = "Unknown CPU"
-      for (const line of (readText("/proc/cpuinfo") ?? "").split("\n")) {
-        const colon = line.indexOf(":")
-        if (colon < 0) continue
-        const v = line.slice(colon + 1).trim()
-        if (line.slice(0, colon).startsWith("model name") && v !== "") {
-          cpuModel = v
-          break
-        }
-      }
+      const cpuModel = linuxCpuModel(
+        readText("/proc/cpuinfo") ?? "",
+        readText("/sys/firmware/devicetree/base/model") ?? "",
+        process.arch
+      )
       const nvidiaGpus = yield* detectNvidiaWith(sp)
       return specs({
         osName,

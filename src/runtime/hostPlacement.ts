@@ -27,7 +27,7 @@ export interface HostPlacementOptions {
 
 /** What a program prints for --help. */
 export const helpText = (bin: string): string => {
-  const r = spawnSync(bin, ["--help"], { timeout: 5000, env: ChildEnv.cleanRecord(), encoding: "utf8" })
+  const r = spawnSync(bin, ["--help"], { timeout: 5000, env: ChildEnv.inherited(), encoding: "utf8" })
   return `${r.stdout ?? ""}${r.stderr ?? ""}`
 }
 
@@ -56,7 +56,8 @@ export const hostPlacement = (
             cpuMoe: true,
             hostAvailable: 2 ** 62
           }
-          if (o.memory !== undefined) {
+          if (o.memory?.bypass === true) d.ignoreMemory = true
+          else if (o.memory !== undefined) {
             const room = yield* o.memory.headroom(["llm"])
             if (room >= 0) {
               d.hostAvailable = room

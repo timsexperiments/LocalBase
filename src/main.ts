@@ -10,9 +10,13 @@ import { taskArguments } from "./windows/task.ts"
 import { BunRuntime, BunServices } from "@effect/platform-bun"
 import { Cause, Effect, Exit, Runtime } from "effect"
 import { app } from "./cmd/app.ts"
+import { outliveReader } from "./cmd/brokenPipe.ts"
 import { liveFibers, startLabDebug } from "./cmd/labdebug.ts"
 import { stoppedCleanly } from "./cmd/signals.ts"
 import { environment, valueOf } from "./conf/environment.ts"
+
+outliveReader(process.stdout)
+outliveReader(process.stderr)
 
 const args =
   process.platform === "win32" && process.argv[2] === "--windows-task" ? taskArguments() : process.argv.slice(2)

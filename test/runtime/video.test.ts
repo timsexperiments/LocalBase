@@ -71,10 +71,10 @@ test.each([
 ])("a program asked %s does not get the gateway's credentials", (_, ask) => {
   const dir = tempDir()
   const [program, dump] = [join(dir, "program"), join(dir, "env.txt")]
-  fs.writeFileSync(program, '#!/bin/sh\n/usr/bin/env > "$ENV_DUMP"\n', { mode: 0o700 })
-  setEnv({ ENV_DUMP: dump, HF_TOKEN: "planted-token", LOCALBASE_API_KEY: "planted-key" })
+  fs.writeFileSync(program, `#!/bin/sh\n/usr/bin/env > "${dump}"\n`, { mode: 0o700 })
+  setEnv({ HF_TOKEN: "planted-token", LOCALBASE_API_KEY: "planted-key" })
   ask(program)
   const environment = fs.readFileSync(dump, "utf8")
   expect(environment).not.toContain("planted-")
-  expect(environment).toContain("ENV_DUMP=")
+  expect(environment).toContain("PATH=")
 })

@@ -7,9 +7,9 @@ For maintainers. The release stays a draft until someone has reviewed the actual
 - [ ] The commit is on `main`, the checkout is clean, and the `checks` job and the repository guards pass. Review skipped tests.
 - [ ] `package.json` has the version, and [the changelog](../CHANGELOG.md) has its release date. Read the notes with `scripts/release/build.sh notes`.
 - [ ] `LICENSE` and third-party notices are current. The history and archives hold no secrets or private material.
-- [ ] [Repository settings](repo-settings.md), protected tags and [Apple signing secrets](install.md#signing-setup-for-maintainers) are in place. Only trusted maintainers can publish or change signing workflows.
+- [ ] [Repository settings](repo-settings.md), protected tags and [Apple signing secrets](install.md#signing-setup-for-maintainers) are in place, the secrets in the protected [`release` environment](repo-settings.md#the-release-environment) and not in the repository. Only trusted maintainers can publish or change signing workflows.
 - [ ] The private key matches [the public key in the build](../assets/release-keys.json) and is backed up, as below.
-- [ ] From a clean checkout, `make bootstrap` and `make rehearse` pass.
+- [ ] From a clean checkout, `make bootstrap` and `make rehearse` pass. On a Mac with Homebrew, so does `scripts/release/rehearse.sh /tmp/release` followed by `bun scripts/release/rehearse-homebrew.ts /tmp/release/dist`.
 - [ ] For 0.2.0, the advisory for the [known issue in 0.1.0](../SECURITY.md#known-issue-in-010) is ready to publish.
 
 ### Product checks
@@ -100,4 +100,34 @@ diff -qr "$draft" "$review"
 
 - [ ] Publish the draft as the latest release. `gh api repos/timsexperiments/LocalBase/releases/latest -q .tag_name` must print the tag. Check it again after any runtime release, because the installer uses it.
 - [ ] Download from the public addresses, verify again, and try the installer and the Windows ZIP on clean accounts.
-- [ ] Update the README's release status and publish any agreed advisory. Publish the Homebrew formula only once it has been tested.
+- [ ] Update the README's release status and publish any agreed advisory.
+- [ ] Update [the Homebrew tap](#homebrew-tap).
+
+## Homebrew tap
+
+The release holds `local-base.rb`, whose addresses work only once the release is public. The rest of the tap's files are in [`packaging/homebrew/tap`](../packaging/homebrew/tap/). To create the tap, once, from this checkout at the released tag:
+
+```sh
+gh repo create timsexperiments/homebrew-tap --public --description "Homebrew formula for LocalBase"
+git clone https://github.com/timsexperiments/homebrew-tap.git ../homebrew-tap
+cp -R packaging/homebrew/tap/. ../homebrew-tap/
+cp LICENSE ../homebrew-tap/
+git -C ../homebrew-tap config user.name "$(git config user.name)"
+git -C ../homebrew-tap config user.email "$(git config user.email)"
+```
+
+The last two lines keep this checkout's public name and address on the tap's commits. Check that they are the ones you want to publish.
+
+For every release, `$review` being the files you downloaded and verified above:
+
+```sh
+mkdir -p ../homebrew-tap/Formula
+cp "$review/local-base.rb" ../homebrew-tap/Formula/
+git -C ../homebrew-tap add .
+git -C ../homebrew-tap commit -m "local-base ${tag#v}"
+git -C ../homebrew-tap push
+```
+
+- [ ] The tap's **Test** workflow passes on macOS and Linux.
+- [ ] `brew install timsexperiments/tap/local-base` works on a Mac that doesn't have it.
+- [ ] The first time, replace "There is no Homebrew tap yet" in [install](install.md#install-by-hand) with that command.

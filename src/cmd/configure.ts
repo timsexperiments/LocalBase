@@ -7,11 +7,11 @@ import { join } from "node:path"
 import { environment, secretOf, valueOf } from "../conf/environment.ts"
 import { DEFAULT_KEY_SCOPES } from "../auth/auth.ts"
 import { publicKey } from "../auth/keys.ts"
-import { builtInCatalog } from "../catalog/catalog.ts"
+import { loadRoot } from "../catalog/feed.ts"
 import { type Ctx, inputf, type Option, splitList } from "../cli/cli.ts"
 import { findError } from "../cli/printable.ts"
 import { InvalidError, publicConfig, summary } from "../conf/conf.ts"
-import { type Input, mergeInput, notBuiltIn, toggleChanged } from "../conf/input.ts"
+import { type Input, mergeInput, notInCatalog, toggleChanged } from "../conf/input.ts"
 import { type Overrides, parseOverrides } from "../conf/overrides.ts"
 import * as lease from "../lease/lease.ts"
 import { resolveOtelWithEnvironment } from "../obs/otelresolve.ts"
@@ -20,6 +20,7 @@ import * as root from "../root/root.ts"
 import { isNotExist } from "../safefile/safefile.ts"
 import * as Store from "../store/store.ts"
 import { type Cmd, inputError, KIND_LABEL, KINDS, withEnv } from "./common.ts"
+import { refreshGateway } from "./gateway.ts"
 import { intOpt } from "./options.ts"
 import { type Env, memoryGB, saveAs, storeOf } from "./env.ts"
 import { commandError, onFile } from "./errors.ts"
@@ -141,13 +142,14 @@ const prepare = (c: Ctx) =>
     if (overrides?.root !== undefined && c.global.root === "" && (yield* valueOf(environment.root)) === "") {
       c.global.root = overrides.root
     }
-    const builtIn = builtInCatalog()
+    const dir = yield* rootDir(c)
+    const catalog = yield* loadRoot(dir)
     for (const k of ["llm", "stt", "tts", "image"]) {
       if (!c.has(`${k}-models`)) continue
-      const invalid = notBuiltIn(builtIn, k, splitList(c.string(`${k}-models`)))
+      const invalid = notInCatalog(catalog, k, splitList(c.string(`${k}-models`)))
       if (invalid.length > 0) return yield* inputf(`Invalid ${k} model ids: ${invalid.join(", ")}`)
     }
-    return { overrides, existingRoot: existsSync(yield* rootDBPath(c)) }
+    return { overrides, existingRoot: existsSync(join(dir, "local-base.db")) }
   })
 
 /** Saves the configuration with its settings, and returns the toggles whose value that changes; unset counts as off. */
@@ -198,6 +200,7 @@ const configure = (c: Ctx, e: Env, overrides: Overrides | undefined, existingRoo
       const ids = cfg.selected[k] ?? []
       if (ids.length > 0) c.info`Selected ${KIND_LABEL[k] ?? k} models: ${ids.join(", ")}`
     }
+    yield* refreshGateway(c, e.root)
     const telemetry = yield* resolveOtelWithEnvironment(cfg.otelEndpoint, cfg.otelHeaders, cfg.otelSampleRatio)
     const createdKey = yield* createInitialKey(c, e)
     return { configuration: publicConfig(cfg, telemetry), ...(createdKey === undefined ? {} : { createdKey }) }
@@ -253,14 +256,9 @@ const configureInputOf = (c: Ctx, existingRoot: boolean, memGB: number, hfTokenE
   }
 }
 
-/** The database path of the root the command was given, canonical when it can be. */
-const rootDBPath = (c: Ctx) =>
-  Effect.gen(function* () {
-    let dir = yield* root.resolve(c.global.root)
-    const canon = yield* Effect.result(root.canonical(dir))
-    if (canon._tag === "Success") dir = canon.success
-    return join(dir, "local-base.db")
-  })
+/** The root the command was given, canonical when it can be. */
+const rootDir = (c: Ctx) =>
+  Effect.flatMap(root.resolve(c.global.root), (dir) => Effect.orElseSucceed(root.canonical(dir), () => dir))
 
 /**
  * Reads a configure TOML file. A file that isn't valid is bad input (exit 2),

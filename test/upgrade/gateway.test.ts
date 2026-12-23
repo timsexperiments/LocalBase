@@ -3,9 +3,10 @@
 /** The running gateway an upgrade meets: which ports it uses, how it's asked if it's busy, and how it restarts. */
 import { afterEach, describe, expect, test } from "bun:test"
 import { Effect, Result } from "effect"
-import { mkdirSync, writeFileSync } from "node:fs"
+import { writeFileSync } from "node:fs"
 import { join } from "node:path"
 import * as audit from "../../src/audit/audit.ts"
+import { loadRoot } from "../../src/catalog/feed.ts"
 import * as root from "../../src/root/root.ts"
 import { backendPorts } from "../../src/runtime/ports.ts"
 import { errorText } from "../../src/shared/errors.ts"
@@ -20,7 +21,8 @@ import {
   ReadyWait,
   waitGatewayIdle
 } from "../../src/upgrade/gateway.ts"
-import { configuredRoot, run, sandbox, writeOwner } from "../cmd/harness.ts"
+import { type Cli, configuredRoot, run, sandbox, writeOwner } from "../cmd/harness.ts"
+import { selectChat, tinyChat } from "../cmd/models.ts"
 import { cleanupStack } from "../fixture.ts"
 import { serveWith } from "./helpers.ts"
 
@@ -59,20 +61,26 @@ test.each([
 
 describe("restarting a managed gateway", () => {
   const READY_WAIT = 300
-  const restarted = async (script: string) => {
-    const r = await run(root.init(box.path()))
+  /** Runs one step on a new root whose installed binary is this script: how it ended, and what it told the person. */
+  const stepped = async (step: "start" | "smoke", script: string, prepare = async (_: Cli) => {}) => {
+    const cli = await box.root()
+    await prepare(cli)
+    const st = await run(Store.open(cli.db))
+    undo.add(() => run(Effect.ignore(st.close)))
+    const r = new root.Root(cli.dir)
     const binary = box.path("local-base")
-    mkdirSync(join(binary, ".."), { recursive: true })
     writeFileSync(binary, `#!/bin/sh\n${script}\n`, { mode: 0o755 })
-    const target = { root: r, config: emptyConfig(), audit: audit.make(r) }
-    const start = Effect.flatMap(
-      managedOps(target, binary, [], () => {}),
-      (ops) => ops.start ?? Effect.void
-    )
+    const target = {
+      ...{ root: r, store: st, audit: audit.make(r) },
+      ...{ config: await run(st.loadConfig()), catalog: await run(loadRoot(cli.dir)) }
+    }
+    const lines: Array<string> = []
+    const ops = await run(managedOps(target, binary, [], (line) => lines.push(line)))
     const began = Date.now()
-    const said = await failureOf(start.pipe(Effect.provideService(ReadyWait, READY_WAIT)))
-    return { said, waited: Date.now() - began >= READY_WAIT }
+    const said = await failureOf((ops[step] ?? Effect.void).pipe(Effect.provideService(ReadyWait, READY_WAIT)))
+    return { said, waited: Date.now() - began >= READY_WAIT, lines }
   }
+  const restarted = (script: string) => stepped("start", script)
 
   test("fails when nothing answers, once the wait is over", async () => {
     const { said, waited } = await restarted("exit 0")
@@ -80,8 +88,21 @@ describe("restarting a managed gateway", () => {
   })
 
   test("fails at once when the restart itself does", async () => {
-    const { said, waited } = await restarted("echo broken >&2; exit 1")
-    expect([said.includes("broken"), waited]).toEqual([true, false])
+    const { said, waited } = await restarted("echo broken >&2; echo again >&2; exit 1")
+    expect([said.includes("broken; again"), waited]).toEqual([true, false])
+  })
+
+  test("skips smoke without the default chat model, and says so", async () => {
+    const { said, lines } = await stepped("smoke", "exit 1")
+    expect([said, lines]).toEqual(["succeeded", [expect.stringContaining("Smoke was skipped")]])
+  })
+
+  test("runs smoke with it installed, and fails as smoke does", async () => {
+    const { said } = await stepped("smoke", "echo no answer; exit 1", async (cli) => {
+      await tinyChat(cli.dir, "tiny-chat")
+      await selectChat(cli, "tiny-chat")
+    })
+    expect(said).toContain("smoke: exit status 1: no answer")
   })
 })
 

@@ -5,6 +5,7 @@ import { Context, Effect, Exit, Scope, Stream } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import * as fs from "node:fs"
 import { isAbsolute, join } from "node:path"
+import { inherited } from "../childenv/childenv.ts"
 import { fromUnknown, VideoError, videoError } from "./errors.ts"
 import type { Media } from "./jobs.ts"
 
@@ -220,6 +221,8 @@ export class Converter {
         .spawn(
           ChildProcess.make(exe, ffmpegArgs(input, output, maxBytes), {
             cwd: tmp,
+            env: inherited(),
+            extendEnv: false,
             detached: true,
             stdin: "ignore",
             stderr: "ignore",

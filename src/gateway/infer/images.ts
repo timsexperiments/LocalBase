@@ -180,9 +180,9 @@ export const imageGeneration = (h: Handler) =>
       return yield* relay(
         h,
         scope,
-        lease.baseUrl + "/v1/images/generations",
+        lease,
+        "/v1/images/generations",
         body,
-        lease.modelId,
         {
           kind: "image",
           interrupted: () => lease.interrupted(),
@@ -333,9 +333,9 @@ export const imageEdit = (h: Handler) =>
       return yield* relay(
         h,
         scope,
-        lease.baseUrl + "/v1/images/edits",
+        lease,
+        "/v1/images/edits",
         upstream,
-        lease.modelId,
         {
           kind: "image",
           interrupted: () => lease.interrupted(),

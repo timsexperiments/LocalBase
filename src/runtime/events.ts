@@ -191,7 +191,6 @@ export const STOP_SWITCH = "switch" // replaced by another model
 export const STOP_SHUTDOWN = "shutdown" // the gateway is stopping
 export const STOP_CRASH = "crash" // the backend exited on its own (runtime.exited too)
 export const STOP_CANCEL = "cancel" // a job was cancelled (video)
-export const STOP_IDLE = "idle" // unloaded after idling (no such timer yet)
 export const STOP_UNLOAD = "unload" // explicitly unloaded
 
 /**

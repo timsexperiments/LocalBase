@@ -671,20 +671,22 @@ export class Browser {
       const got = yield* Effect.result(self.exchange(rt, code, state))
       if (got._tag === "Failure") {
         self.unspendLoginState(stateValue)
-        const now = Date.now()
-        // Anyone can start a sign-in and fail it.
-        if (self.failedLog.allow(now))
-          yield* Effect.logWarning("OpenID Connect sign-in failed.").pipe(
-            Effect.annotateLogs({
-              event: "auth.signin-failed",
-              error: got.failure.message,
-              held_back: self.failedLog.flush(now)
-            })
+        yield* self.logSampled(
+          Effect.logWarning("OpenID Connect sign-in failed.").pipe(
+            Effect.annotateLogs({ event: "auth.signin-failed", error: got.failure.message })
           )
+        )
         return failed()
       }
       return yield* self.establish(got.success.identity, got.success.owner)
     })
+  }
+
+  /** Anyone can start a sign-in and fail it, so a flood of them is counted rather than written. */
+  private logSampled(line: Effect.Effect<void>): Effect.Effect<void> {
+    const now = Date.now()
+    if (!this.failedLog.allow(now)) return Effect.void
+    return line.pipe(Effect.annotateLogs({ held_back: this.failedLog.flush(now) }))
   }
 
   /** Says how many failed sign-ins were counted rather than logged: for shutdown. */
@@ -711,8 +713,10 @@ export class Browser {
       if (decided._tag === "Failure") return failed()
       const d = decided.success
       if (d.permissions.length === 0) {
-        yield* Effect.logInfo("A sign-in that has no permissions here was refused.").pipe(
-          Effect.annotateLogs({ event: "auth.signin-denied", actor_id: owner })
+        yield* self.logSampled(
+          Effect.logInfo("A sign-in that has no permissions here was refused.").pipe(
+            Effect.annotateLogs({ event: "auth.signin-denied", actor_id: owner })
+          )
         )
         const policy = yield* Effect.result(loadPolicy(self.store.sql))
         // With several providers, the command says which one this sign-in came through.
@@ -795,8 +799,10 @@ export class Browser {
             yield* Effect.logError("Could not revoke a magic link that was not delivered.").pipe(
               Effect.annotateLogs({ event: "auth.magic-link-revoke-failed", error: String(revoked.failure.message) })
             )
-          yield* Effect.logWarning("Magic-link email delivery failed.").pipe(
-            Effect.annotateLogs({ event: "auth.magic-link-delivery-failed", error: errorText(sent.failure) })
+          yield* self.logSampled(
+            Effect.logWarning("Magic-link email delivery failed.").pipe(
+              Effect.annotateLogs({ event: "auth.magic-link-delivery-failed", error: errorText(sent.failure) })
+            )
           )
         }
       })

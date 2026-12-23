@@ -112,7 +112,9 @@ test("no prompt, key or token leaves the process in a span or a log record", asy
     "SECRET-person",
     "SECRET disk",
     "SECRET dir",
-    "SECRET-model"
+    "SECRET-model",
+    "SECRET-file",
+    "SECRET name"
   ]
   const boom = Effect.fn("boom.typed")(function* () {
     const cause = new Error("inner Authorization: Bearer SECRET-bearer")
@@ -132,6 +134,9 @@ test("no prompt, key or token leaves the process in a span or a log record", asy
       Effect.withSpan("boom.path")
     ),
     Effect.fail(ApiError.modelNotFound("SECRET-model")).pipe(Effect.withSpan("boom.answer")),
+    Effect.fail(
+      new Error("GET https://cdn.example.com/a/SECRET-file.gguf: 404; 'SECRET name.gguf', SECRET-file.wav")
+    ).pipe(Effect.withSpan("boom.file")),
     Effect.fail({ token: "SECRET-json-token" }).pipe(Effect.withSpan("boom.object")),
     Effect.fail('bad body {"prompt": "SECRET-prompt"}').pipe(Effect.withSpan("boom.content"))
   ]
@@ -152,10 +157,11 @@ test("no prompt, key or token leaves the process in a span or a log record", asy
   })
   await exporting(config(c.url), () => leaky.pipe(Effect.withSpan("leaky hf_SECRETsecret123")))
   const spans = c.spans()
-  expect(spans.length).toBe(9)
+  expect(spans.length).toBe(10)
   expect(c.raw()).not.toContain(join(import.meta.dir, ".."))
   const messages = Object.fromEntries(spans.map((s) => [s.name, s.status.message]))
   expect(messages["boom.path"]).toBe("ENOENT: open '<path>'; moved to <path>")
+  expect(messages["boom.file"]).toBe("GET https://cdn.example.com/<path> 404; '<file>', <file>")
   expect(messages["boom.answer"]).toBe("model_not_found")
   for (const secret of secrets) expect([secret, c.raw().includes(secret)]).toEqual([secret, false])
   const typed = spans.find((s) => s.name === "boom.typed")
@@ -163,7 +169,6 @@ test("no prompt, key or token leaves the process in a span or a log record", asy
   expect(typed?.events[0]?.attributes["exception.stacktrace"]).toContain("[cause]")
   const parent = spans.find((s) => s.name.startsWith("leaky"))
   expect(parent?.attributes).toMatchObject({
-    "url.full": "https://[REDACTED]@example.com/file",
     "gen_ai.usage.input_tokens": 7,
     authorization: "[REDACTED]"
   })

@@ -841,9 +841,9 @@ Install state of each catalog model.
 
 ### `POST /_localbase/model-management`
 
-Install, uninstall, enable, disable or activate a model, or cancel its install.
+Install, uninstall, enable, disable or activate a model, cancel its install, or take up saved changes.
 
-One install runs at a time, in the background. `GET` reports its progress. `models:manage`, or the instance token, cancel only: this machine's CLI can use the token from the root's lock file, on a request from loopback, for `action: cancel` and nothing else.
+One install runs at a time, in the background. `GET` reports its progress. `models:manage`, or the instance token, cancel and refresh only: this machine's CLI can use the token from the root's lock file, on a request from loopback, for `action: cancel` and `action: refresh` and nothing else. `refresh` has the gateway read the catalog and settings saved under its root again, which the CLI asks for after it changes them.
 
 **Needs:** `models:manage`.
 
@@ -851,8 +851,8 @@ One install runs at a time, in the background. `GET` reports its progress. `mode
 
 | Field | Type | Required | About |
 |---|---|---|---|
-| `action` | `install`, `uninstall`, `enable`, `disable`, `activate`, `cancel` | yes |  |
-| `modelId` | string | yes |  |
+| `action` | `install`, `uninstall`, `enable`, `disable`, `activate`, `cancel`, `refresh` | yes |  |
+| `modelId` | string |  | Required for every action but `refresh`, which takes none. |
 
 **Responses:**
 
@@ -1070,7 +1070,7 @@ Newest first, with no prompt or output text.
 
 Start a text-to-speech run.
 
-The `/v1/audio/speech` body, at most 32 MiB, and that route's permission. It runs on the server, independent of this connection. A request the route refuses before queueing gets that route's status and error, and no run exists.
+The `/v1/audio/speech` body, at most 32 MiB, and that route's permission. It runs on the server, independent of this connection. A request the route refuses before queueing gets that route's status and error, and no run exists. One stopped before it is queued gets 409 `run_stopped`.
 
 **Needs:** `inference:speech`.
 
@@ -1105,7 +1105,7 @@ The `/v1/audio/speech` body, at most 32 MiB, and that route's permission. It run
 
 Start a speech-to-text run.
 
-The `/v1/audio/transcriptions` body, at most 32 MiB, and that route's permission. It runs on the server, independent of this connection. A request the route refuses before queueing gets that route's status and error, and no run exists.
+The `/v1/audio/transcriptions` body, at most 32 MiB, and that route's permission. It runs on the server, independent of this connection. A request the route refuses before queueing gets that route's status and error, and no run exists. One stopped before it is queued gets 409 `run_stopped`.
 
 **Needs:** `inference:transcription`.
 
@@ -1142,7 +1142,7 @@ The `/v1/audio/transcriptions` body, at most 32 MiB, and that route's permission
 
 Start a speech-to-English run.
 
-The `/v1/audio/translations` body, at most 32 MiB, and that route's permission. It runs on the server, independent of this connection. A request the route refuses before queueing gets that route's status and error, and no run exists.
+The `/v1/audio/translations` body, at most 32 MiB, and that route's permission. It runs on the server, independent of this connection. A request the route refuses before queueing gets that route's status and error, and no run exists. One stopped before it is queued gets 409 `run_stopped`.
 
 **Needs:** `inference:transcription`.
 
@@ -1179,7 +1179,7 @@ The `/v1/audio/translations` body, at most 32 MiB, and that route's permission. 
 
 Start a chat run.
 
-The `/v1/chat/completions` body, at most 32 MiB, and that route's permission. It runs on the server, independent of this connection. A request the route refuses before queueing gets that route's status and error, and no run exists.
+The `/v1/chat/completions` body, at most 32 MiB, and that route's permission. It runs on the server, independent of this connection. A request the route refuses before queueing gets that route's status and error, and no run exists. One stopped before it is queued gets 409 `run_stopped`.
 
 **Needs:** `inference:chat`.
 
@@ -1224,7 +1224,7 @@ The `/v1/chat/completions` body, at most 32 MiB, and that route's permission. It
 
 Start an image-to-image run.
 
-The `/v1/images/edits` body, at most 32 MiB, and that route's permission. It runs on the server, independent of this connection. A request the route refuses before queueing gets that route's status and error, and no run exists.
+The `/v1/images/edits` body, at most 32 MiB, and that route's permission. It runs on the server, independent of this connection. A request the route refuses before queueing gets that route's status and error, and no run exists. One stopped before it is queued gets 409 `run_stopped`.
 
 **Needs:** `inference:image`.
 
@@ -1260,7 +1260,7 @@ The `/v1/images/edits` body, at most 32 MiB, and that route's permission. It run
 
 Start a text-to-image run.
 
-The `/v1/images/generations` body, at most 32 MiB, and that route's permission. It runs on the server, independent of this connection. A request the route refuses before queueing gets that route's status and error, and no run exists.
+The `/v1/images/generations` body, at most 32 MiB, and that route's permission. It runs on the server, independent of this connection. A request the route refuses before queueing gets that route's status and error, and no run exists. One stopped before it is queued gets 409 `run_stopped`.
 
 **Needs:** `inference:image`.
 
@@ -1302,7 +1302,7 @@ The `/v1/images/generations` body, at most 32 MiB, and that route's permission. 
 
 Start a decision run.
 
-The `/v1/systemone` body, at most 32 MiB, and that route's permission. It runs on the server, independent of this connection. A request the route refuses before queueing gets that route's status and error, and no run exists.
+The `/v1/systemone` body, at most 32 MiB, and that route's permission. It runs on the server, independent of this connection. A request the route refuses before queueing gets that route's status and error, and no run exists. One stopped before it is queued gets 409 `run_stopped`.
 
 **Needs:** `inference:decision`.
 
@@ -1957,6 +1957,7 @@ Every code this gateway's own routes answer with. `error.code` can also hold a c
 - `route_disabled`
 - `run_not_found`
 - `run_result_unavailable`
+- `run_stopped`
 - `runs_memory_full`
 - `service_unavailable`
 - `storage_unavailable`

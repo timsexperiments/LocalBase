@@ -154,7 +154,7 @@ export const waitIdle = <E, R>(
       }
       yield* sleep
     }
-  }).pipe(Effect.withSpan("upgrade.waitIdle"))
+  })
 
 /** What a binary said its version is, if it is one: whatever else it says stays out. */
 export const versionForAudit = (v: string): string => (compare(v, "v0.0.0").known ? v : "unknown")
@@ -171,7 +171,7 @@ export const applyOutcome = (err: unknown): "applied" | "rolled-back" | "smoke-f
  * Refuses a binary `upgrade` cannot replace: one Homebrew installed, one in a directory it can't
  * write, or one with no release for this platform.
  */
-export const checkReplaceable = Effect.fn("upgrade.checkReplaceable")(function* (
+export const checkReplaceable = Effect.fnUntraced(function* (
   binary: string,
   platform: { readonly goos: string; readonly goarch: string } = thisPlatform()
 ) {

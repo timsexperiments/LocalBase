@@ -6,6 +6,7 @@ import { spawnSync } from "node:child_process"
 import { delimiter, dirname, join, resolve } from "node:path"
 import type { Generation, Spec } from "../catalog/spec.ts"
 import * as ChildEnv from "../childenv/childenv.ts"
+import { BACKEND_KEY_VARIABLE, bearerKey } from "./access.ts"
 import { type CommandContext, installedBinary, type ServiceCommand } from "./command.ts"
 import { failure, type RuntimeFailure } from "./errors.ts"
 import { fileExists } from "./files.ts"
@@ -84,19 +85,20 @@ export const sdServerCommand = (
       if (o.prediction !== "") args.push("--prediction", o.prediction)
     }
     args.push("--listen-ip", host, "--listen-port", String(port))
-    const env = ChildEnv.inherited()
+    let env: ServiceCommand["env"]
     if (process.platform === "linux") {
       const refused = requireSdGPUContract(bin)
       if (refused !== undefined) return yield* refused
       let ld = dirname(bin)
-      const v = ChildEnv.cleanRecord()["LD_LIBRARY_PATH"] ?? ""
+      const v = ChildEnv.inherited()["LD_LIBRARY_PATH"] ?? ""
       if (v !== "") ld += delimiter + v
-      env.push(`LD_LIBRARY_PATH=${ld}`)
+      env = { LD_LIBRARY_PATH: ld }
     }
     // The budget follows the catalog weight total; other models keep the default.
     const total = spec?.artifacts.reduce((n, a) => n + a.expectedSizeBytes, 0) ?? 0
     const startupMs = total >= IMAGE_LARGE_STARTUP_BYTES ? IMAGE_LARGE_STARTUP_MS : IMAGE_DEFAULT_STARTUP_MS
-    return { name: "sd-server", bin, dir: dirname(bin), args, env, health: "/", startupMs }
+    const access = bearerKey(BACKEND_KEY_VARIABLE)
+    return { name: "sd-server", bin, dir: dirname(bin), args, env, access, health: "/", startupMs }
   })
 
 /**
@@ -106,7 +108,7 @@ export const sdServerCommand = (
 export const requireSdGPUContract = (bin: string): RuntimeFailure | undefined => {
   const r = spawnSync(bin, ["--localbase-capabilities"], {
     timeout: 5000,
-    env: ChildEnv.cleanRecord(),
+    env: ChildEnv.inherited(),
     encoding: "utf8"
   })
   if (r.error === undefined && r.status === 0 && (r.stdout ?? "").trim() === "localbase-sd-gpu-pci-v1") return undefined

@@ -210,7 +210,6 @@ const makeLLM = Effect.fnUntraced(function* (d: LLMDeps, initial: Config) {
 
   const kind: RuntimeKind<LlmDetails> = {
     runtime: "llm",
-    spanArea: "llm",
     rootDir: d.root,
     selectionKey: (modelId) => d.selectionKey?.(modelId) ?? Effect.succeed(""),
     slots: ({ plan }) => plan.parallel.slots,
@@ -413,7 +412,7 @@ export const LLM = { make: makeLLM }
 
 /** Records what a healthy llama-server says it supports. A failure only costs the report. */
 const probe = (store: Store, resident: Resident<LlmDetails>, spec: Spec) =>
-  probeLlamaServer(store, resident.baseUrl, spec).pipe(
+  probeLlamaServer(store, resident, spec).pipe(
     Effect.matchEffect({
       onFailure: (e) =>
         Effect.logDebug("Runtime capability probe failed.").pipe(

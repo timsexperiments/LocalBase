@@ -15,6 +15,7 @@ import { inputf } from "../cli/cli.ts"
 import { struct } from "../shared/json.ts"
 import * as root from "../root/root.ts"
 import type { Cmd } from "./common.ts"
+import { refreshGateway } from "./gateway.ts"
 import { isObject } from "../shared/guards.ts"
 
 const SOURCE_LABELS: Readonly<Record<string, string>> = {
@@ -74,6 +75,7 @@ export const feedCommand = (): Cmd => ({
         Effect.gen(function* () {
           const dir = yield* feedRoot(c.global.root)
           const res = yield* refreshFeed(dir, { force: c.optBool("force") === true })
+          if (res.outcome === "updated") yield* refreshGateway(c, new root.Root(dir))
           const st = yield* currentFeedStatus(dir)
           switch (res.outcome) {
             case "disabled":
@@ -150,6 +152,7 @@ export const feedCommand = (): Cmd => ({
           if (s.url !== "" && feed !== "off") {
             c.info`Run \`local-base models feed refresh\` to download it now; a running gateway checks within the hour.`
           }
+          yield* refreshGateway(c, new root.Root(dir))
           const data: Record<string, unknown> = { feed: yield* currentFeedStatus(dir) }
           return audited !== undefined ? audited.withResult(data) : data
         })

@@ -30,7 +30,7 @@ test("health names the active model until one runs, and says when a start failed
   const { m } = await newTestLLM(controller(new StepHost(50)))
   const health = () => [m.snapshot().state, m.snapshot().modelId, m.snapshot().slots]
   expect(health()).toEqual(["idle", MODEL_A, 0])
-  await withEnv({ FAKE_FAIL_MODEL: "Qwen3.5-9B" }, () => use(m, MODEL_A))
+  await withEnv({ GGML_FAKE_FAIL_MODEL: "Qwen3.5-9B" }, () => use(m, MODEL_A))
   expect(health()).toEqual(["failed", MODEL_A, 0])
   await use(m, MODEL_A)
   expect(health()).toEqual(["running", MODEL_A, 1])
@@ -99,7 +99,7 @@ test("capabilities that cannot be stored are not silent", async () => {
   await run(store.sql.unsafe(trigger))
   const { url } = serveLocal(() => Response.json({ build_info: "b", data: [] }))
   const logs = capture()
-  const probe = probeLlamaServer(store, url, (await catalog()).byId(MODEL_A)!)
+  const probe = probeLlamaServer(store, { baseUrl: url, headers: {} }, (await catalog()).byId(MODEL_A)!)
   expect(await failureOf(probe.pipe(Effect.provide(logs.layer)))).toBeDefined()
   expect(logs.events("store.runtime-capabilities-write-failed").length).toBe(1)
 })

@@ -12,6 +12,7 @@ import type { Config } from "./config.ts"
 import { authRequestOf, CurrentExchange, headersOf } from "./exchange.ts"
 import * as ApiError from "./httpx/errors.ts"
 import { instanceTokenMatches } from "./httpx/instance.ts"
+import { Sampler } from "../obs/sampler.ts"
 import { BrowserPrincipal, CurrentPrincipal } from "./httpx/principal.ts"
 import { CurrentRecorder, setAuth } from "./httpx/recorder.ts"
 
@@ -22,13 +23,18 @@ export const unauthorizedAnswer = Effect.map(ApiError.unauthorizedHere, ApiError
 export const forbiddenAnswer = Effect.map(ApiError.forbiddenHere, ApiError.toResponse)
 
 export class Identity {
+  /** Every request with a credential fails its lookup while the database does. */
+  private readonly lookupLog = new Sampler(60_000, 20)
+
   constructor(private readonly cfg: Config) {}
 
   /** A failed look at a key or session says nothing about it, so the request is marked and answers 503. */
   lookupFailed(err: unknown): Effect.Effect<void> {
-    return logAt("error", "Credential lookup failed.", { event: "auth.lookup-failed", error: errorText(err) }).pipe(
-      Effect.andThen(markLookupFailed)
-    )
+    const now = Date.now()
+    if (!this.lookupLog.allow(now)) return markLookupFailed
+    const held_back = this.lookupLog.flush(now)
+    const annotations = { event: "auth.lookup-failed", error: errorText(err), held_back }
+    return logAt("error", "Credential lookup failed.", annotations).pipe(Effect.andThen(markLookupFailed))
   }
 
   readonly resolveCredential: Effect.Effect<Principal, never, Request> = Effect.gen({ self: this }, function* () {
@@ -79,6 +85,12 @@ export class Identity {
     if (this.cfg.noAuth) return "local"
     return ownerId((yield* CurrentPrincipal) ?? ANONYMOUS)
   })
+
+  /** Whether the principal the guard let in holds permission; everyone does without authentication. */
+  holds(permission: string): Effect.Effect<boolean> {
+    if (this.cfg.noAuth) return Effect.succeed(true)
+    return Effect.map(CurrentPrincipal, (p) => can(p ?? ANONYMOUS, permission))
+  }
 
   /**
    * Runs next only for a caller with permission ("signed-in": any authenticated one). A browser

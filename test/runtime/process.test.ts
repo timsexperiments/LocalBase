@@ -179,19 +179,12 @@ test("a port is free once its listener goes, and a held one is refused with its 
   expect(await failureOf(checkPortFree("127.0.0.1", (await listen("::")).port))).toBeDefined()
 }, 30_000)
 
-test.each([
-  ["inherits", undefined],
-  ["is given", ["LOCALBASE_SERVICE_TOKEN=planted-service", "HF_TOKEN=planted-token", "KEPT_FOR_THE_BACKEND=kept-value"]]
-])(
-  "a backend does not get the credentials in the environment it %s",
-  async (_, env) => {
-    setEnv({ LOCALBASE_API_KEY: "planted-key", HF_TOKEN: "planted-token", KEPT_FOR_THE_BACKEND: "kept-value" })
-    setEnv({ OTEL_EXPORTER_OTLP_HEADERS: "planted-headers" })
-    const lines: Array<string> = []
-    const p = await start("/usr/bin/env", [], { env, onLine: (line) => Effect.sync(() => lines.push(line)) })
-    await ends(p, 60_000)
-    expect(lines.join("\n")).not.toContain("planted-")
-    expect(lines.join("\n")).toContain("kept-value")
-  },
-  30_000
-)
+test("a backend gets what it is launched with, and nothing else the gateway was started with", async () => {
+  setEnv({ DATABASE_URL: "planted-url", LLAMA_API_KEY: "planted-key", GGML_INHERITED: "inherited-value" })
+  const lines: Array<string> = []
+  const onLine = (line: string) => Effect.sync(() => lines.push(line))
+  await ends(await start("/usr/bin/env", [], { env: { LLAMA_API_KEY: "launch-key" }, onLine }), 60_000)
+  expect(lines.join("\n")).not.toContain("planted-")
+  expect(lines).toContain("GGML_INHERITED=inherited-value")
+  expect(lines).toContain("LLAMA_API_KEY=launch-key")
+}, 30_000)

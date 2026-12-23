@@ -372,8 +372,7 @@ export const create = (o: Options) =>
         if ((o.output ?? "") !== "") retry += " --output " + shellQuote(o.output ?? "")
         return Effect.fail(failure(busyMessage(o.root.dir, retry, e), e))
       }
-    ),
-    Effect.withSpan("backup.create")
+    )
   )
 
 const createBackup = (o: Options) =>

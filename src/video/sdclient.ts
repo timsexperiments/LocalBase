@@ -8,6 +8,7 @@ import { Effect, Schema, Result } from "effect"
 import { makeAgents, nodeRequest } from "../localhttp/nodeFetch.ts"
 import { marshalSorted } from "../shared/json.ts"
 import { quoted } from "../termsafe/termsafe.ts"
+import type { Endpoint } from "../runtime/access.ts"
 import { ClientError, invalidResponse, type VideoError, fromUnknown, videoError } from "./errors.ts"
 import type { BackendJob, Media } from "./jobs.ts"
 import { isObject } from "../shared/guards.ts"
@@ -129,14 +130,15 @@ export class Client {
 
   private constructor(
     /** scheme://host[:port], without a path */
-    private readonly origin: string
+    private readonly origin: string,
+    private readonly access: () => Endpoint["headers"]
   ) {}
 
   /**
    * Accepts only http://127.0.0.1:<port>/ or http://[::1]:<port>/, so a DNS change cannot redirect
-   * video traffic.
+   * video traffic. `access` gives the headers the backend running now needs.
    */
-  static make(baseUrl: string): Effect.Effect<Client, ClientError> {
+  static make(baseUrl: string, access: () => Endpoint["headers"] = () => ({})): Effect.Effect<Client, ClientError> {
     return Effect.suspend(() => {
       const m = BASE.exec(baseUrl)
       if (m === null || m[1]?.toLowerCase() !== "http") {
@@ -148,7 +150,7 @@ export class Client {
           })
         )
       }
-      return Effect.succeed(new Client(`http://${m[2] ?? ""}${m[3] ?? ""}`))
+      return Effect.succeed(new Client(`http://${m[2] ?? ""}${m[3] ?? ""}`, access))
     })
   }
 
@@ -192,7 +194,7 @@ export class Client {
   private job(method: string, url: string, body?: string): Effect.Effect<Envelope, ClientFailure> {
     const self = this
     return Effect.gen(function* () {
-      const headers = new Headers()
+      const headers = new Headers(self.access())
       if (body !== undefined) headers.set("Content-Type", "application/json")
       const res = yield* Effect.tryPromise({
         try: (signal) => nodeRequest({ url: new URL(url), method, headers, body, signal, agents }),

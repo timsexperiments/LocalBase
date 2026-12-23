@@ -151,7 +151,7 @@ const testing = () => /[._](test|spec)\.[cm]?[jt]sx?$/.test(Bun.main)
  * Keeps a test run away from the installed service: a test that forgot its root would otherwise stop
  * the real gateway on this machine.
  */
-export const refuseDefaultRootInTest = Effect.fn("service.refuseDefaultRootInTest")(function* (dir: string) {
+export const refuseDefaultRootInTest = Effect.fnUntraced(function* (dir: string) {
   if (testing() && (yield* isDefault(dir))) {
     return yield* new ServiceError({
       message: `A test tried to manage the service on the default root ${dir}. Give it a scratch root.`
@@ -163,7 +163,7 @@ export const refuseDefaultRootInTest = Effect.fn("service.refuseDefaultRootInTes
  * Waits up to limitMs for the gateway to stop: its owner gone from the root, and nothing listening
  * on its backends' ports. It says which is left when it gives up.
  */
-export const waitStopped = Effect.fn("service.waitStopped")(function* (
+export const waitStopped = Effect.fnUntraced(function* (
   r: Root,
   ports: ReadonlyArray<number>,
   listening: (port: number) => Effect.Effect<boolean>,
@@ -435,7 +435,7 @@ export class Manager {
       lease.acquireOperation(r.dir, "service-start"),
       (l) => this.startWithin(r, l, restart, installMissing),
       (l) => l.release
-    ).pipe(Effect.withSpan("service.start"))
+    )
   }
 
   /** Restarts the service for a caller holding the operation lease; the lease is handed to the new gateway. */
@@ -484,7 +484,7 @@ export class Manager {
 
   /** Stops and disables the service under the root operation lease. */
   stop(r: Root) {
-    return lease.withOperation(r.dir, "stop", this.stopWithin(r)).pipe(Effect.withSpan("service.stop"))
+    return lease.withOperation(r.dir, "stop", this.stopWithin(r))
   }
 
   /**
@@ -492,7 +492,7 @@ export class Manager {
    * service still starts at the next login.
    */
   pause(r: Root) {
-    return lease.withOperation(r.dir, "stop", this.stopWithin(r, false)).pipe(Effect.withSpan("service.pause"))
+    return lease.withOperation(r.dir, "stop", this.stopWithin(r, false))
   }
 
   /** {@link stop} for a caller that holds the operation lease. */
@@ -529,7 +529,7 @@ export class Manager {
         })
       }
       return yield* g.inspect(r, false)
-    }).pipe(Effect.withSpan("service.remove"))
+    })
   }
 
   /** Waits until the gateway answers /health/ready with ready and no restart is pending. */
@@ -677,12 +677,7 @@ export class Manager {
   }
 }
 
-const assertControllable = Effect.fn("service.assertControllable")(function* (
-  r: Root,
-  m: Metadata,
-  token: string,
-  op: string
-) {
+const assertControllable = Effect.fnUntraced(function* (r: Root, m: Metadata, token: string, op: string) {
   const { state, owner: o, detail } = yield* verifiedOwnerState(r)
   if (state === "invalid" || (state === "unknown" && o === undefined)) {
     return yield* new ServiceError({ message: `Cannot ${op} LocalBase for ${r.dir}: ${detail}.` })
@@ -702,7 +697,7 @@ const assertControllable = Effect.fn("service.assertControllable")(function* (
   }
 })
 
-const waitOwnerGone = Effect.fn("service.waitOwnerGone")(function* (r: Root) {
+const waitOwnerGone = Effect.fnUntraced(function* (r: Root) {
   const deadline = Date.now() + MANAGER_TIMEOUT_MS
   while (Date.now() < deadline) {
     const { state, detail } = ownerState(r)

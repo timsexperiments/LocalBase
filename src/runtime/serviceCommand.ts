@@ -3,6 +3,7 @@
 /** The command line for a media backend, chosen by its adapter. */
 import { Effect } from "effect"
 import { join } from "node:path"
+import { BACKEND_KEY_VARIABLE, bearerKey, secretPath } from "./access.ts"
 import { type CommandContext, installedBinary, type ServiceCommand } from "./command.ts"
 import { failure, type RuntimeFailure } from "./errors.ts"
 import { sdServerCommand } from "./image.ts"
@@ -19,15 +20,18 @@ const whisperCommand = (
   port: number,
   file: string
 ): Effect.Effect<ServiceCommand, RuntimeFailure> =>
-  Effect.map(installedBinary(c, life, "whisper-server", t), (bin) => ({
-    name: "whisper-server",
-    bin,
-    dir: "",
-    args: ["--model", file, "--host", host, "--port", String(port)],
-    env: undefined,
-    health: "/health",
-    startupMs: 0
-  }))
+  Effect.map(installedBinary(c, life, "whisper-server", t), (bin) => {
+    const access = secretPath()
+    return {
+      name: "whisper-server",
+      bin,
+      dir: "",
+      args: ["--model", file, "--host", host, "--port", String(port), "--request-path", access.basePath],
+      access,
+      health: "/health",
+      startupMs: 0
+    }
+  })
 
 export const serviceCommand = (
   c: CommandContext & SpeechContext & VideoContext,
@@ -70,7 +74,7 @@ export const serviceCommand = (
         bin: l.command,
         dir: "",
         args: l.args.map((a) => replaceTemplates(a, values)),
-        env: undefined,
+        access: bearerKey(BACKEND_KEY_VARIABLE),
         health: l.healthPath === "" ? "/health" : l.healthPath,
         startupMs: 0
       })

@@ -9,6 +9,7 @@ import type { Spec } from "../../src/catalog/spec.ts"
 import { Controller } from "../../src/memory/controller.ts"
 import { GIB } from "../../src/memory/estimate.ts"
 import type { HostProvider, Snapshot, Topology } from "../../src/memory/host.ts"
+import type { Endpoint } from "../../src/runtime/access.ts"
 import { failure, type RuntimeFailure } from "../../src/runtime/errors.ts"
 import { LLM, llmDeps, type LLMDeps } from "../../src/runtime/llm.ts"
 import type { LoadDetails, Supervisor } from "../../src/runtime/supervisor.ts"
@@ -38,11 +39,11 @@ export class StepHost implements HostProvider {
 }
 
 /** A controller over host whose processes are never measured. */
-export const controller = (host: HostProvider, nvidia = false): Controller =>
+export const controller = (host: HostProvider, nvidia = false, bypass = false): Controller =>
   new Controller({
     host,
     system: { percent: 15, minimumGB: 8 },
-    bypass: false,
+    bypass,
     sampler: () => Effect.succeed(undefined),
     nvidia: () => nvidia
   })
@@ -91,8 +92,8 @@ export const newTestLLM = async (
 }
 
 /** POSTs a chat completion to the lease's backend and returns the body. */
-export const chat = async (baseUrl: string): Promise<string> =>
-  (await fetch(`${baseUrl}/v1/chat/completions`, { method: "POST", body: `{"messages":[]}` })).text()
+export const chat = async ({ baseUrl, headers }: Endpoint): Promise<string> =>
+  (await fetch(`${baseUrl}/v1/chat/completions`, { method: "POST", headers, body: `{"messages":[]}` })).text()
 
 type Acquirer<D extends LoadDetails> = Pick<Supervisor<D>, "acquire">
 

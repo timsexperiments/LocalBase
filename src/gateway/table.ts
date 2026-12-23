@@ -397,6 +397,13 @@ const INDEX = (() => {
 /** What is counted, by the route that served it. */
 export const usageRoutes = (): ReadonlyMap<string, string> => INDEX.usage
 
+/** The permission of a /v1 route that a run may wrap. */
+export const inferencePermission = (target: string): Permission => {
+  const access = API_ROUTES.find((rt) => rt.pattern === target)?.access
+  if (typeof access === "object" && "require" in access && typeof access.require === "string") return access.require
+  throw new Error(`${target} has no single permission`)
+}
+
 /** What the browser may call through /app/api: an exact path's `ui` methods, or a pattern's `uiSub`. */
 export const allowedUIRoute = (method: string, path: string): boolean => {
   const methods = INDEX.uiExact.get(path)

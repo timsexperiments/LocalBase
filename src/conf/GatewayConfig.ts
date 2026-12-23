@@ -73,7 +73,7 @@ export class GatewayConfig extends Context.Service<GatewayConfig, GatewaySetting
 export { NotConfiguredError }
 
 const LOOPBACK = new Set(["127.0.0.1", "::1", "localhost"])
-export const isLoopback = (host: string) => LOOPBACK.has(host) || host.startsWith("127.")
+const isLoopback = (host: string) => LOOPBACK.has(host) || host.startsWith("127.")
 
 const pick = <A>(...candidates: ReadonlyArray<A | undefined>): A | undefined =>
   candidates.find((c): c is A => c !== undefined)

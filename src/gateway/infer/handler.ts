@@ -6,6 +6,7 @@ import { HttpServerRequest, HttpServerResponse } from "effect/http"
 import type { Catalog } from "../../catalog/catalog.ts"
 import type { Spec } from "../../catalog/spec.ts"
 import type { Library } from "../../library/library.ts"
+import type { Endpoint } from "../../runtime/access.ts"
 import { capabilitiesFor, has, type Resolved } from "../../runtime/capabilities.ts"
 import type { NotInstalledError, RuntimeFailure } from "../../runtime/errors.ts"
 import { type Fit, modelFit } from "../../runtime/fit.ts"
@@ -25,11 +26,10 @@ export const CurrentRequestId: Context.Reference<string> = Context.Reference<str
 )
 
 /** An admitted LLM request. */
-export interface LLMLease {
+export interface LLMLease extends Endpoint {
   readonly modelId: string
   readonly spec: Spec | undefined
   readonly plan: { readonly ctxSize: number; readonly parallel: { readonly slots: number } }
-  readonly baseUrl: string
   readonly waitedMs: number
   readonly active: number
   readonly slots: number
@@ -48,9 +48,8 @@ export interface LLMRuntime {
 }
 
 /** A media request's exclusive use of its backend. */
-export interface ServiceLease {
+export interface ServiceLease extends Endpoint {
   readonly modelId: string
-  readonly baseUrl: string
   readonly target: Target
   readonly waitedMs: number
   release(): void

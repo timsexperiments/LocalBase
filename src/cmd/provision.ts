@@ -14,6 +14,7 @@ import { probeModel } from "../instance/smoke.ts"
 import { verifiedOwnerState } from "../service/status.ts"
 import type { Cmd } from "./common.ts"
 import { type Env, openEnv, save, storeOf } from "./env.ts"
+import { refreshGateway } from "./gateway.ts"
 import { readEnv } from "./readenv.ts"
 
 /** Prints download progress on a terminal. */
@@ -171,6 +172,7 @@ const runProvision = (c: Ctx) =>
       startsService: probe
     })
     c.info`Verified and selected ${id}.`
+    yield* refreshGateway(c, e.root)
     if (probe) c.info`Inference check passed: ${yield* startAndCheck(e, id, plan.task, plan.api)}`
     return e.audit.withResult({
       changes,

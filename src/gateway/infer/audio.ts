@@ -185,7 +185,7 @@ export const transcription = (h: Handler) =>
         return cancelled()
       })
       const sent = yield* Effect.result(
-        backendCall(h, t, lease.baseUrl + "/inference", { headers: {}, body: upstream }, ac.signal, sttFetch)
+        backendCall(h, t, lease, "/inference", { headers: {}, body: upstream }, ac.signal, sttFetch)
       )
       if (sent._tag === "Failure") {
         if (yield* clientGone) return yield* gone
@@ -206,7 +206,7 @@ export const transcription = (h: Handler) =>
         return yield* Effect.flip(backendGone(t, "STT"))
       }
       if (!okStatus) {
-        yield* t.finish("error", 502, "")
+        yield* t.finish("error", 502, "backend_error")
         return yield* ApiError.upstreamFailure(`The upstream service failed with HTTP ${resp.status}.`)
       }
       const raw = decoder.decode(read.success)

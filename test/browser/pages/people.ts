@@ -133,36 +133,36 @@ const journeys: ReadonlyArray<{ readonly name: string; readonly run: (people: Pe
     }
   },
   {
-    name: "Back never shows the next person the last one's chat, even from the browser's page cache",
+    name: "Back never shows the next person the last one's chat, and the browser's page cache never holds it",
     run: async (people) => {
       const { tab } = people
-      const restored: Array<{ readonly held: boolean; readonly visible: boolean }> = []
-      await tab.onReport("reportReturn", (text) => void restored.push(JSON.parse(text)))
-      // Read once the page's own handlers have run, before anything it starts can hide the words.
+      const restored: Array<string> = []
+      await tab.onReport("reportReturn", (text) => void restored.push(text))
       await tab.send("Page.addScriptToEvaluateOnNewDocument", {
         source: `addEventListener("pageshow", ({ persisted }) => {
-          if (persisted) setTimeout(() => {
-            const hidden = [document.documentElement, document.body].some((e) => e.hidden || ["hidden", "none"].some((v) => [getComputedStyle(e).visibility, getComputedStyle(e).display].includes(v)));
-            const held = document.body.textContent.includes("orchard-from-alice");
-            reportReturn(JSON.stringify({ held, visible: held && !hidden }));
-          });
+          if (persisted && document.body.textContent.includes("orchard-from-alice")) reportReturn(location.pathname);
         })`
       })
       await people.signIn("alice")
       await people.say("orchard-from-alice")
+      const blanked = await tab.evaluate(`(() => {
+        dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+        return getComputedStyle(document.body).visibility === "hidden";
+      })()`)
+      need(blanked, "a page a browser restores from its cache is shown before it is fetched again")
+      await tab.settle()
+      restored.length = 0
       await people.signOut()
-      const look = async () => need(!(await tab.evaluate(inPage("orchard-from-alice"))), "Back showed Alice's chat")
+      let returns = 0
+      const look = async () => {
+        returns++
+        need(!(await tab.evaluate(inPage("orchard-from-alice"))), "Back showed Alice's chat")
+      }
       await people.backThroughChat(look)
-      await people.signIn("alice")
-      await people.say("orchard-from-alice")
-      await people.signOut()
       await people.signIn("bob")
       await people.backThroughChat(look)
-      need(
-        restored.some(({ held }) => held),
-        "no page with Alice's words came back from the page cache, so nothing was proved"
-      )
-      need(!restored.some(({ visible }) => visible), "a page came back from the cache with Alice's words on it")
+      need(returns > 0, "Back never reached Chat, so nothing was proved")
+      need(restored.length === 0, `the browser kept Alice's words in its page cache: ${restored.join(" ")}`)
       await people.signOut()
     }
   },

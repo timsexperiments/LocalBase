@@ -31,6 +31,7 @@ import { type AuthRequest, formatCookie, header, readBody } from "../../auth/web
 import { localSessionsRevokedEvent } from "../../audit/audit.ts"
 import * as ApiError from "../httpx/errors.ts"
 import { utf8Text } from "../httpx/encode.ts"
+import { Sampler } from "../../obs/sampler.ts"
 import { setAuth } from "../httpx/recorder.ts"
 import type { Access } from "./browser.ts"
 import { isRunEvents, pathOf } from "./paths.ts"
@@ -113,10 +114,31 @@ export const localPrincipal = (a: Access, r: AuthRequest): Effect.Effect<Princip
     return p
   })
 
-const localRefused = (reason: string) =>
-  Effect.logWarning("Local sign-in was refused.").pipe(
-    Effect.annotateLogs({ event: "auth.local-login-refused", reason })
-  )
+/** Local sign-ins that were refused. Anyone can cause one, so past a burst they are counted. */
+export class LocalRefusals {
+  private readonly sampler = new Sampler(60_000, 20)
+
+  log(reason: string): Effect.Effect<void> {
+    return Effect.suspend(() => {
+      const now = Date.now()
+      if (!this.sampler.allow(now)) return Effect.void
+      return Effect.logWarning("Local sign-in was refused.").pipe(
+        Effect.annotateLogs({ event: "auth.local-login-refused", reason, held_back: this.sampler.flush(now) })
+      )
+    })
+  }
+
+  /** Says how many were counted rather than logged: for shutdown. */
+  logHeldBack(): Effect.Effect<void> {
+    return Effect.suspend(() => {
+      const held = this.sampler.drain(Date.now())
+      if (held === 0) return Effect.void
+      return Effect.logWarning("Refused local sign-ins were counted rather than logged.").pipe(
+        Effect.annotateLogs({ event: "auth.local-login-refused-summary", held_back: held })
+      )
+    })
+  }
+}
 
 /**
  * GET and POST /app/login/once. GET only shows the page, so a link preview or prefetch cannot use a
@@ -127,27 +149,31 @@ export const localOnce = (a: Access, r: AuthRequest): Effect.Effect<Response> =>
     if (r.method !== "GET" && r.method !== "POST") return deny(405)
     const pages = a.opts.pages
     if (!localRequest(r)) {
-      yield* localRefused("not-loopback")
+      yield* a.localRefusals.log("not-loopback")
       return noStore(a.loginHelp(r, 403))
     }
     if (r.method === "GET") {
       if (pages === undefined) return deny(404)
       return noStore(pages.loginOnce(r))
     }
+    const expired = Effect.gen(function* () {
+      yield* a.localRefusals.log("expired")
+      return pages === undefined ? deny(410) : noStore(pages.loginExpired(r, 410))
+    })
+    // Not counted: any web page can post here, and must not use up the person's own tries.
+    if (!localFormOK(r)) return yield* expired
     if (a.localFails.blocked(Date.now())) {
-      yield* localRefused("rate-limited")
+      yield* a.localRefusals.log("rate-limited")
       const resp = pages === undefined ? deny(429) : noStore(pages.loginTooMany(r))
       resp.headers.set("Retry-After", "60")
       return resp
     }
-    const expired = Effect.gen(function* () {
+    const failedGuess = Effect.suspend(() => {
       a.localFails.fail()
-      yield* localRefused("expired")
-      return pages === undefined ? deny(410) : noStore(pages.loginExpired(r, 410))
+      return expired
     })
-    if (!localFormOK(r)) return yield* expired
     const token = yield* readLocalToken(r)
-    if (token === undefined) return yield* expired
+    if (token === undefined) return yield* failedGuess
     const spent = yield* Effect.result(consumeLocalLink(a.opts.store.sql, token))
     if (spent._tag === "Failure") {
       // Not known to be spent or expired, so it isn't called that, or counted as a bad try.
@@ -158,7 +184,7 @@ export const localOnce = (a: Access, r: AuthRequest): Effect.Effect<Response> =>
       resp.headers.set("Retry-After", "5")
       return resp
     }
-    if (!spent.success) return yield* expired
+    if (!spent.success) return yield* failedGuess
     const created = yield* Effect.result(createLocalSession(a.opts.store))
     if (created._tag === "Failure") {
       yield* Effect.logError("Could not create a local session.").pipe(

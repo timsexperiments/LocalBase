@@ -8,6 +8,7 @@ import { spawnSync } from "node:child_process"
 import * as http from "node:http"
 import * as net from "node:net"
 import * as ChildEnv from "../childenv/childenv.ts"
+import type { Endpoint } from "./access.ts"
 import { failure, type LaunchError, type RuntimeError } from "./errors.ts"
 import { redactOutputURLs } from "./events.ts"
 import { loaderRefusal } from "./linuxLibraries.ts"
@@ -37,8 +38,8 @@ export const LOAD_STOP_GRACE_MS = 2_000
 export interface ProcessOptions {
   /** The working directory ("" or undefined: inherit). */
   readonly cwd?: string | undefined
-  /** `NAME=value` entries (undefined: the gateway's own), scrubbed of credentials either way. */
-  readonly env?: ReadonlyArray<string> | undefined
+  /** Added to what the child inherits. */
+  readonly env?: Readonly<Record<string, string>> | undefined
   /** Replace OUTPUT_DRAIN_LIMIT_MS and OUTPUT_DRAIN_CAP_MS (tests). */
   readonly drainLimitMs?: number | undefined
   readonly drainCapMs?: number | undefined
@@ -235,7 +236,11 @@ export class Process {
   }
 
   /** Polls url until it answers 200, the process exits, or the startup budget runs out. */
-  waitHealthy(url: string, budgetMs: number): Effect.Effect<void, RuntimeError | LaunchError> {
+  waitHealthy(
+    url: string,
+    budgetMs: number,
+    headers: Endpoint["headers"] = {}
+  ): Effect.Effect<void, RuntimeError | LaunchError> {
     const self = this
     const exitedDuring = () => {
       const refusal =
@@ -252,7 +257,7 @@ export class Process {
       const deadline = Date.now() + budgetMs
       while (true) {
         if (Deferred.isDoneUnsafe(self.done) || self.exited) return yield* exitedDuring()
-        const ok = yield* probe(url, Math.min(2000, Math.max(1, deadline - Date.now())))
+        const ok = yield* probe(url, headers, Math.min(2000, Math.max(1, deadline - Date.now())))
         if (ok) {
           // An answer proves nothing if the child is gone: it may be another server on this port,
           // which the child failed to bind.
@@ -304,7 +309,7 @@ export const urlPort = (raw: string): number => {
 }
 
 /** One GET of the health URL: whether it answered 200 in time. node:http ignores proxy variables. */
-const probe = (url: string, timeoutMs: number): Effect.Effect<boolean> =>
+const probe = (url: string, headers: Endpoint["headers"], timeoutMs: number): Effect.Effect<boolean> =>
   Effect.callback<boolean>((resume) => {
     let done = false
     const finish = (ok: boolean) => {
@@ -312,7 +317,7 @@ const probe = (url: string, timeoutMs: number): Effect.Effect<boolean> =>
       done = true
       resume(Effect.succeed(ok))
     }
-    const req = http.get(url, { timeout: timeoutMs }, (res) => {
+    const req = http.get(url, { headers, timeout: timeoutMs }, (res) => {
       res.resume()
       res.once("end", () => finish(res.statusCode === 200))
       res.once("error", () => finish(false))
@@ -367,15 +372,6 @@ export const endGroup = (name: string, pgid: number) =>
     }
   })
 
-const toRecord = (env: ReadonlyArray<string>): Record<string, string> => {
-  const out: Record<string, string> = {}
-  for (const entry of env) {
-    const eq = entry.indexOf("=")
-    if (eq > 0) out[entry.slice(0, eq)] = entry.slice(eq + 1)
-  }
-  return out
-}
-
 /**
  * Launches bin with args in its own process group. Output lines are logged at debug level, bounded
  * per line, under the runtime's name. The process lives until it exits or is stopped, whatever
@@ -390,7 +386,7 @@ export const startProcess = Effect.fnUntraced(function* (
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
   const minimum = yield* References.MinimumLogLevel
   const debug = LogLevel.isGreaterThanOrEqualTo("Debug", minimum)
-  const env = options.env === undefined ? ChildEnv.cleanRecord() : toRecord(ChildEnv.clean(options.env))
+  const env = { ...ChildEnv.inherited(), ...options.env }
   const scope = yield* Scope.make("sequential")
   const handle = yield* spawner
     .spawn(

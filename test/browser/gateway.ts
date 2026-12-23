@@ -261,7 +261,7 @@ export const startGateway = async (options: GatewayOptions): Promise<Gateway> =>
     LOCALBASE_SD_SERVER: join(bin, "sd-server"),
     LOCALBASE_TTS_SERVER: join(bin, "tts-server"),
     LOCALBASE_WHISPER_SERVER: join(bin, "whisper-server"),
-    FAKE_DELAY_MS: "20",
+    GGML_FAKE_DELAY_MS: "20",
     OTEL_SDK_DISABLED: "true",
     ...options.env
   }

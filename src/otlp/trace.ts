@@ -14,8 +14,8 @@ export const StatusError = 2
 
 const MAX_STACK = 4096
 
-/** Query strings and headers carry signed-URL tokens and custom credentials. */
-const DROPPED_KEY = /^(?:url\.query$|http\.(?:request|response)\.header\.)/
+/** Addresses name files and carry signed-URL tokens, and headers carry custom credentials. */
+const DROPPED_KEY = /^(?:url\.(?:full|path|query)$|http\.(?:request|response)\.header\.)/
 const CONTENT_KEY = /(?:^|\.)(?:prompt|messages?|content|input|output|completion|body)$/i
 
 const exportedText = (text: string, max: number): string => withoutPaths(boundedText(text, max))
@@ -23,7 +23,7 @@ const exportedText = (text: string, max: number): string => withoutPaths(bounded
 const cleanValue = (key: string, value: unknown): unknown => {
   if (typeof value === "string") {
     if (sensitiveKey.test(key) || CONTENT_KEY.test(key)) return REDACTED
-    return exportedText(key === "url.full" ? value.replace(/[?#].*$/s, "") : value, MAX_MESSAGE)
+    return exportedText(value, MAX_MESSAGE)
   }
   if (typeof value === "number" || typeof value === "boolean" || typeof value === "bigint") return value
   return Array.isArray(value) ? value.map((v) => cleanValue(key, v)) : undefined
@@ -67,6 +67,15 @@ const redactedCause = (cause: Cause.Cause<unknown>): Cause.Cause<Error> =>
       return errors.map((e) => Cause.makeFailReason(e))
     })
   )
+
+/** What kind of failure it was, as a word from the code. */
+const failureType = (cause: Cause.Cause<unknown>): string => {
+  const code = cause.reasons.map(answerCode).find((c) => c !== undefined)
+  if (code !== undefined) return code
+  const error = Cause.squash(cause)
+  if (isObject(error) && typeof error["_tag"] === "string") return error["_tag"]
+  return error instanceof Error ? error.name : "_OTHER"
+}
 
 export interface SamplerConfig {
   /** An OTEL_TRACES_SAMPLER name. */
@@ -153,7 +162,7 @@ export class RunSpan implements Tracer.Span {
   readonly attributes = new Map<string, unknown>()
   status: Tracer.SpanStatus
   statusCode = StatusUnset
-  private failure: string | undefined
+  private failure: Error | undefined
 
   constructor(
     private readonly inner: Tracer.Span,
@@ -211,16 +220,19 @@ export class RunSpan implements Tracer.Span {
   }
 
   /** Marks the span failed although its Effect may succeed (a 5xx answer). type is a word from the code. */
-  setError(type: string): void {
+  setError(type: string, reason = type): void {
     this.statusCode = StatusError
-    this.failure = type
+    this.failure = redactedError(type, reason)
     this.attribute("error.type", type)
   }
 
   end(endTime: bigint, exit: Exit.Exit<unknown, unknown>): void {
     if (this.status._tag === "Ended") return
     const failed = exit._tag === "Failure" && !Cause.hasInterruptsOnly(exit.cause)
-    if (failed) this.statusCode = StatusError
+    if (failed) {
+      this.statusCode = StatusError
+      if (this.failure === undefined) this.attribute("error.type", failureType(exit.cause))
+    }
     this.status = { _tag: "Ended", startTime: this.status.startTime, endTime, exit }
     if (!this.sampled) return
     this.inner.end(endTime, this.exported(exit, failed))
@@ -228,7 +240,7 @@ export class RunSpan implements Tracer.Span {
   }
 
   private exported(exit: Exit.Exit<unknown, unknown>, failed: boolean): Exit.Exit<unknown, unknown> {
-    if (this.failure !== undefined) return Exit.fail(redactedError(this.failure, this.failure))
+    if (this.failure !== undefined) return Exit.fail(this.failure)
     return exit._tag === "Failure" && failed ? Exit.failCause(redactedCause(exit.cause)) : exit
   }
 }

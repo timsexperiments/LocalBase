@@ -3,7 +3,9 @@
 /** The gateway an upgrade works under: whether it can be restarted, how busy it is, and its stop, start and smoke. */
 import { Context, Effect } from "effect"
 import type { Log } from "../audit/audit.ts"
+import type { Catalog } from "../catalog/catalog.ts"
 import { dial } from "../instance/instance.ts"
+import { installedModels } from "../library/installed.ts"
 import { makeFetch } from "../localhttp/localhttp.ts"
 import type { Root } from "../root/root.ts"
 import { backendPorts, portListening } from "../runtime/ports.ts"
@@ -19,8 +21,16 @@ import { type Ops, UpgradeError } from "./upgrade.ts"
 export interface Target {
   readonly root: Root
   readonly config: Config
+  readonly catalog: Catalog
+  readonly store: Store
   readonly audit: Log
 }
+
+/** Whether the default chat model, which smoke sends a request to, is installed. */
+const canSmoke = ({ root, catalog, store, config }: Target) =>
+  Effect.map(installedModels(root, catalog, store, ["llm"]), (installed) =>
+    installed.some((model) => model.complete && model.id === config.active["llm"])
+  )
 
 /** Tells the person one line. */
 type Say = (line: string) => void
@@ -121,8 +131,9 @@ const runSelf = (binary: string, root: Root, command: string) =>
   )
 
 /** Stops and restarts through the service manager, confirming the backends' ports are free. */
-export const managedOps = ({ root, config, audit }: Target, binary: string, args: ReadonlyArray<string>, say: Say) =>
-  Effect.map(Manager.make, (manager): Ops => ({
+export const managedOps = (target: Target, binary: string, args: ReadonlyArray<string>, say: Say) => {
+  const { root, config, audit } = target
+  return Effect.map(Manager.make, (manager): Ops => ({
     stop: Effect.gen(function* () {
       say("Stopping the gateway...")
       yield* audit.serviceChange("stopped", manager.pause(root), ["purpose", "upgrade"], ["disabled", false])
@@ -139,10 +150,15 @@ export const managedOps = ({ root, config, audit }: Target, binary: string, args
         .pipe(Effect.mapError((e) => failed(`the gateway did not become ready: ${errorText(e)}`)))
     }),
     smoke: Effect.gen(function* () {
+      if (!(yield* canSmoke(target))) {
+        say("The gateway is ready. Smoke was skipped, because the default chat model isn't installed.")
+        return
+      }
       say("Running smoke...")
       yield* runSelf(binary, root, "smoke")
     })
   }))
+}
 
 /** What runs on this root, proven, and the arguments its service runs with. */
 export const gatewayFacts = (root: Root, binary: string) =>

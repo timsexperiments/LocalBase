@@ -72,8 +72,6 @@ export class Inference {
   schemaValidation = ""
   schemaSkipReasons = ""
   upstreamStatus = 0
-  /** Why it failed, when the outcome's source and status don't say. */
-  errorType = ""
   promptTokens: number | undefined
   completionTokens: number | undefined
   totalTokens: number | undefined
@@ -196,7 +194,7 @@ export class Inference {
       self.finished = true
       return Effect.gen(function* () {
         yield* hooks.finish(source)
-        yield* self.noteUsage(outcome, status)
+        yield* self.noteUsage(outcome, status, source)
         const totalMs = Date.now() - self.started
         const attrs: Array<readonly [string, unknown]> = [["model_id", self.modelId]]
         if (self.spec !== undefined)
@@ -256,7 +254,7 @@ export class Inference {
   }
 
   /** Tells the request's hourly totals what only the inference knows. */
-  private noteUsage(outcome: string, status: number): Effect.Effect<void> {
+  private noteUsage(outcome: string, status: number, source: string): Effect.Effect<void> {
     return Effect.map(CurrentRecorder, (rec) => {
       if (rec === undefined || this.span === undefined) return
       const n = rec.usage
@@ -264,6 +262,7 @@ export class Inference {
       n.trusted = true
       n.outcome = outcome
       n.status = status
+      n.source = source
       n.queue = this.queueWaitMs
       if (this.promptTokens !== undefined || this.completionTokens !== undefined) {
         n.hasTokens = true
@@ -293,7 +292,7 @@ export class Inference {
       if (this.schemaSkipReasons !== "") facts["localbase.json_schema.skip_reasons"] = this.schemaSkipReasons
     }
     for (const [key, value] of Object.entries(facts)) if (value !== undefined) sp.attribute(key, value)
-    if (outcome === "error" && sp instanceof RunSpan) sp.setError(this.errorType || source || String(status))
+    if (outcome === "error" && sp instanceof RunSpan) sp.setError(source || String(status))
   }
 
   private metrics(outcome: string, totalMs: number): Effect.Effect<void> {

@@ -19,7 +19,7 @@ export const newVideoJobs = (svc: Service, r: Root) =>
         Effect.annotateLogs({ event: "video.unavailable", category: "runtime", runtime: "video" }),
         Effect.as(undefined)
       )
-    const client = yield* Effect.result(VideoClient.make(svc.baseUrl() + "/"))
+    const client = yield* Effect.result(VideoClient.make(svc.baseUrl() + "/", svc.headers))
     if (client._tag === "Failure") return yield* unavailable(client.failure)
     const conv = yield* Converter.make({
       ensure: Effect.flatMap(valueOf(environment.ffmpeg), (own) => {

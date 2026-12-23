@@ -10,7 +10,7 @@ import { type Artifact, artifactSource, type SpecFields } from "./spec.ts"
 const PATH_SEGMENT_SAFE = /^[A-Za-z0-9\-_.~$&+:=@]$/
 
 /** A path segment with everything but unreserved characters and `$&+:=@` escaped. */
-export const escapeSegment = (s: string): string => {
+const escapeSegment = (s: string): string => {
   let out = ""
   for (const ch of s) {
     if (PATH_SEGMENT_SAFE.test(ch)) {

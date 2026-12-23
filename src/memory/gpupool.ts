@@ -22,6 +22,8 @@ export class GPUReservation {
 
 export interface GPUPoolOptions {
   readonly reserve: number
+  /** Refuses nothing (`--bypass-memory-check`). */
+  readonly bypass?: boolean
   /** Every NVIDIA GPU's memory now. */
   readonly sample: () => Effect.Effect<ReadonlyArray<GPUMemory>>
   readonly nvidiaPresent: () => boolean
@@ -29,6 +31,7 @@ export interface GPUPoolOptions {
 
 export class GPUPool {
   reserve: number
+  private readonly bypass: boolean
   sample: () => Effect.Effect<ReadonlyArray<GPUMemory>>
   private readonly nvidiaPresent: () => boolean
   /** @internal */
@@ -36,21 +39,29 @@ export class GPUPool {
 
   constructor(options: GPUPoolOptions) {
     this.reserve = options.reserve
+    this.bypass = options.bypass === true
     this.sample = options.sample
     this.nvidiaPresent = options.nvidiaPresent
   }
 
   /** A pool sampling nvidia-smi, with this reserve. */
-  static make(reserve: number) {
+  static make(reserve: number, bypass: boolean) {
     return Effect.gen(function* () {
       const sp = yield* spawner
       const present = yield* nvidiaPresentWith(sp)
-      return new GPUPool({ reserve, sample: () => gpuMemoryNowWith(sp), nvidiaPresent: () => present })
+      return new GPUPool({ reserve, bypass, sample: () => gpuMemoryNowWith(sp), nvidiaPresent: () => present })
     })
+  }
+
+  private hold(bytes: number): GPUReservation {
+    const reservation = new GPUReservation(this)
+    this.pending.set(reservation, bytes)
+    return reservation
   }
 
   /** Reserves bytes on GPU 0 for runtime id, or fails with the refusal (pool gpu:0). */
   admit(_id: string, bytes: number): Effect.Effect<GPUReservation, AdmissionError> {
+    if (this.bypass) return Effect.sync(() => this.hold(bytes))
     return Effect.flatMap(
       Effect.suspend(() => this.sample()),
       (gpus) => {
@@ -81,9 +92,7 @@ export class GPUPool {
             admissionError({ ...base, reason: "gpu-memory", availableBytes: g.freeBytes, pendingBytes: pending })
           )
         }
-        const r = new GPUReservation(this)
-        this.pending.set(r, bytes)
-        return Effect.succeed(r)
+        return Effect.succeed(this.hold(bytes))
       }
     )
   }

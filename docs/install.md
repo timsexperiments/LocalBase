@@ -6,20 +6,21 @@ Check [what runs where](platforms.md) first. If you have 0.1.0, read [upgrading 
 
 ## macOS and Linux
 
-The script checks the archive against the release's `checksums.txt`, never uses sudo and installs to `~/.local/bin`. Read it before you run it:
+The script checks the archive against the release's `checksums.txt`, and the maintainer's signature over that list [if your computer can](#the-release-signature). It never uses sudo and installs to `~/.local/bin`. Read it before you run it:
 
 ```sh
-curl -fsSLO https://github.com/timsexperiments/LocalBase/releases/latest/download/install.sh
+curl --proto '=https' --tlsv1.2 -fsSLO https://github.com/timsexperiments/LocalBase/releases/latest/download/install.sh
 less install.sh
 sh install.sh
 ```
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `LOCALBASE_VERSION` | `latest` | Release to install, such as `0.2.0` |
+| `LOCALBASE_VERSION` | `latest` | Release to install, such as `0.2.0`. Nothing is installed if another version is served |
 | `LOCALBASE_INSTALL_DIR` | `~/.local/bin` | Where the executable goes |
 | `LOCALBASE_LICENSE_DIR` | `~/.local/share/doc/local-base` | Where the license texts go |
-| `LOCALBASE_RELEASE_URL` | GitHub releases | Download from this base URL instead |
+| `LOCALBASE_RELEASE_URL` | GitHub releases | Download from this base URL instead: `https://`, `file://`, or `http://` on this computer |
+| `LOCALBASE_SIGNATURE` | `check` | `require` or `skip` the [release signature](#the-release-signature) |
 
 Then follow the [quickstart](../README.md#quickstart).
 
@@ -84,7 +85,7 @@ Press Ctrl+C to stop. To run in the background instead, use `.\local-base.exe st
 
 Data goes in `%LOCALAPPDATA%\LocalBase\data`. If you choose another place with `--root`, use a local NTFS drive that only your account, SYSTEM and Administrators can access.
 
-**What works:** chat, embeddings, transcription and image generation on the CPU, and Kokoro speech from imported weights with a matching voice. **NVIDIA is experimental** and unverified on real hardware. It needs driver 551.61 or later, and you choose it for each model with `models backend <id> --set llama.cpp-cuda` or `--set stable-diffusion.cpp-cuda`. Video needs NVIDIA and [experimental models](video-qualification.md) turned on.
+**What it has runtimes for:** chat, embeddings, transcription and image generation on the CPU, and Kokoro speech from imported weights with a matching voice. Nobody has [tried them on a real Windows computer](platforms.md) yet. **NVIDIA is experimental** and unverified on real hardware. It needs driver 551.61 or later, and you choose it for each model with `models backend <id> --set llama.cpp-cuda` or `--set stable-diffusion.cpp-cuda`. Video needs NVIDIA and [experimental models](video-qualification.md) turned on.
 
 ## Verify where a download came from
 
@@ -95,7 +96,17 @@ gh attestation verify checksums.txt --repo timsexperiments/LocalBase
 gh attestation verify local-base-macos-arm64.zip --repo timsexperiments/LocalBase
 ```
 
-Releases also carry `checksums.txt.sig`, the maintainer's signature. The [built-in updater](upgrade.md) checks it for you. The install script doesn't.
+### The release signature
+
+Releases from 0.2.0 on also carry `checksums.txt.sig`, the maintainer's Ed25519 signature. The [built-in updater](upgrade.md) always checks it.
+
+The install script checks it when `openssl` is OpenSSL 3 or newer, and refuses a release whose signature is wrong or missing. **The `openssl` that comes with macOS can't check it.** The script then says that the signature was not verified, and relies on the checksum. To install nothing unverified, install OpenSSL (`brew install openssl`) and run:
+
+```sh
+LOCALBASE_SIGNATURE=require sh install.sh
+```
+
+0.1.0 has no signature. To install it, set `LOCALBASE_SIGNATURE=skip`.
 
 ## Running as a service
 
@@ -134,7 +145,7 @@ If you turned lingering on only for LocalBase, turn it off with `loginctl disabl
 
 ## Signing setup for maintainers
 
-On a version tag, `.github/workflows/release.yml` signs and notarizes the macOS executables and creates a draft release with build attestations. It needs these repository secrets:
+On a version tag, `.github/workflows/release.yml` signs and notarizes the macOS executables and creates a draft release with build attestations. It needs these secrets, which belong in the protected [`release` environment](repo-settings.md#the-release-environment), except the team ID:
 
 | Secret | What it holds |
 | --- | --- |

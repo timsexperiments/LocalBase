@@ -15,7 +15,7 @@ LocalBase has **no telemetry by default**. Your prompts and outputs stay on your
 
 ## What OTLP export sends
 
-Export is off until you set an endpoint. When on, it sends logs, traces and metrics to **your** collector: request timing, status codes, token counts, model IDs, the names and IDs of API keys, and runtime events. Prompts, responses and credentials are never exported. See [telemetry](operations.md#telemetry).
+Export is off until you set an endpoint. When on, it sends logs, traces and metrics to **your** collector: request timing, status codes, token counts, model IDs, the IDs of API keys, and runtime events. Prompts, responses and credentials are never exported. See [telemetry](operations.md#telemetry).
 
 ## What is stored, and where
 

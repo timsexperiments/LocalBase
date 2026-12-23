@@ -47,7 +47,7 @@ export const appendLine = (variable: string, line: string) => {
   if (path) appendFileSync(path, line, { mode: 0o600 })
 }
 
-export const noteCancelled = () => appendLine("FAKE_CANCEL_LOG", "cancelled\n")
+export const noteCancelled = () => appendLine("GGML_FAKE_CANCEL_LOG", "cancelled\n")
 
 /** An answer that stops after its first bytes, the process with it. */
 const dieHalfway = () =>

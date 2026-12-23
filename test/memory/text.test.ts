@@ -5,7 +5,7 @@ import { admissionError } from "../../src/memory/admission.ts"
 import { GIB, MIB } from "../../src/memory/estimate.ts"
 import { bytesText, gibText, sizeText } from "../../src/memory/gib.ts"
 import { refusalText } from "../../src/memory/refusal.ts"
-import { specs } from "../../src/memory/specs.ts"
+import { linuxCpuModel, specs } from "../../src/memory/specs.ts"
 import { hardwareStatus } from "../../src/memory/status.ts"
 
 test.each([
@@ -23,6 +23,18 @@ test.each([
   [sizeText(4 * MIB + 1), `${4 * MIB + 1} bytes`]
 ])("a size reads %s", (text, want) => {
   expect(text).toBe(want)
+})
+
+const arm = "processor\t: 0\nBogoMIPS\t: 48.00\nCPU implementer\t: 0x41\n"
+
+test.each([
+  ["model\t\t: 142\nmodel name\t: Intel(R) Core(TM) i7\nmodel name\t: other", "", "Intel(R) Core(TM) i7"],
+  [`${arm}\nHardware\t: BCM2835\nModel\t\t: Raspberry Pi 4 Model B`, "", "Raspberry Pi 4 Model B"],
+  [arm, "NVIDIA Jetson AGX Orin\0", "NVIDIA Jetson AGX Orin"],
+  [arm, "", "arm64"],
+  ["", "", "arm64"]
+])("Linux's CPU in %j with the board %j is %s", (cpuinfo, board, want) => {
+  expect(linuxCpuModel(cpuinfo, board, "arm64")).toBe(want)
 })
 
 const nvidiaGpus = [{ name: "NVIDIA GeForce RTX 3060", memoryMiB: 12288 }]

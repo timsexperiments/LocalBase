@@ -1,0 +1,19 @@
+name: Require main
+
+on:
+  workflow_call:
+
+permissions: {}
+
+jobs:
+  check:
+    name: Dispatched from main
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Refuse a dispatch from any other ref
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo "::error::This workflow may only be dispatched from main, not $GITHUB_REF."
+            exit 1
+          fi

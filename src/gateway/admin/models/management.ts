@@ -3,7 +3,7 @@
 /**
  * /_localbase/model-management: GET (models:read) lists the catalog with install state; POST
  * (models:manage) runs an action. The command line on this machine, with the instance token, may cancel an
- * install, and nothing else.
+ * install and have the gateway take up what it saved under the root, and nothing else.
  */
 import { Effect, Schema } from "effect"
 import { HttpServerRequest, type HttpServerResponse } from "effect/http"
@@ -20,11 +20,16 @@ import { Reply } from "./reply.ts"
 const ACTIONS = ["install", "uninstall", "enable", "disable", "activate", "cancel"] as const
 
 const readAction = bodyReader(
-  Schema.Struct({
-    modelId: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200)),
-    action: Schema.Literals(ACTIONS)
-  })
+  Schema.Union([
+    Schema.Struct({
+      modelId: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200)),
+      action: Schema.Literals(ACTIONS)
+    }),
+    Schema.Struct({ action: Schema.Literal("refresh") })
+  ])
 )
+
+const CLI_ACTIONS: ReadonlyArray<string> = ["cancel", "refresh"]
 
 /** The body's declared length, or -1. */
 export const contentLength = (r: HttpServerRequest.HttpServerRequest): number => {
@@ -72,9 +77,11 @@ export const modelManagementAPI = (
     }
     const asked = body === undefined ? undefined : readAction(utf8Text(body))
     if (asked === undefined) return reply.error(ApiError.badRequest("Invalid model management payload."))
-    const { modelId, action } = asked
-    if (action !== "cancel" && !can(p, "models:manage")) return reply.error(yield* ApiError.forbiddenHere)
-    const result = yield* Effect.result(h.management[action](modelId, yield* h.actor))
+    if (!CLI_ACTIONS.includes(asked.action) && !can(p, "models:manage"))
+      return reply.error(yield* ApiError.forbiddenHere)
+    const result = yield* Effect.result(
+      asked.action === "refresh" ? h.management.refresh() : h.management[asked.action](asked.modelId, yield* h.actor)
+    )
     if (result._tag === "Failure") {
       const e = result.failure
       if (!(e instanceof Refused)) {

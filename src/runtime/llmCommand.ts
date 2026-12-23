@@ -5,6 +5,7 @@ import { Effect } from "effect"
 import type { ChildProcessSpawner } from "effect/process"
 import { dirname } from "node:path"
 import { errorText } from "../shared/errors.ts"
+import { type Access, BACKEND_KEY_VARIABLE, bearerKey } from "./access.ts"
 import { ensureBinary } from "./binaries.ts"
 import { failure, type RuntimeFailure } from "./errors.ts"
 import type { Life } from "./life.ts"
@@ -22,6 +23,7 @@ export interface LlmCommand {
   readonly bin: string
   readonly args: ReadonlyArray<string>
   readonly health: string
+  readonly access: Access
 }
 
 const asFailure = (e: unknown): RuntimeFailure =>
@@ -38,7 +40,8 @@ export const llmCommand = Effect.fnUntraced(function* (
     name: "llama-server",
     bin,
     args,
-    health: "/health"
+    health: "/health",
+    access: bearerKey("LLAMA_API_KEY")
   })
   if (t === undefined) {
     const bin =
@@ -83,7 +86,8 @@ export const llmCommand = Effect.fnUntraced(function* (
       name: d.id,
       bin: l.command,
       args: l.args.map((a) => replaceTemplates(a, values)),
-      health: l.healthPath === "" ? "/v1/models" : l.healthPath
+      health: l.healthPath === "" ? "/v1/models" : l.healthPath,
+      access: bearerKey(BACKEND_KEY_VARIABLE)
     }
   }
   return yield* failure(`${d.name} (adapter ${d.adapter}) does not run ${targetTask(t)} models`)

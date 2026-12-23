@@ -16,6 +16,7 @@ import { readSavedConfig } from "../conf/saved.ts"
 import * as root from "../root/root.ts"
 import { struct } from "../shared/json.ts"
 import { type Cmd, inputError, structDeep } from "./common.ts"
+import { refreshGateway } from "./gateway.ts"
 import { hostFor, memoryGB } from "./env.ts"
 import { commandError, onFile } from "./errors.ts"
 
@@ -137,6 +138,7 @@ const runConfigApply = (c: Ctx) =>
       wait: c.bool("wait"),
       warnings: c.stderr
     }).pipe(Effect.mapError(inputError))
+    if (activation !== "restarted") yield* refreshGateway(c, new root.Root(dir))
     printPlan(c, plan)
     c.info`Activation: ${activation}. Readiness: ${readiness}.`
     return struct({ ...planJSON(plan), ...outcome, activation, readiness })

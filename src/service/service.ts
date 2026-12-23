@@ -38,7 +38,7 @@ export {
 const sys = <A>(path: string, f: () => A): Effect.Effect<A, FileSystemError> =>
   Effect.try({ try: f, catch: (e) => FileSystemError.from(path, e) })
 
-export const metadataFor = Effect.fn("service.metadataFor")(function* (rootDir: string) {
+export const metadataFor = Effect.fnUntraced(function* (rootDir: string) {
   const platform = process.platform
   if (platform === "win32") {
     const serviceId = "LocalBase-" + hash(rootDir)
@@ -200,18 +200,18 @@ export const fingerprint = (b: Uint8Array | string): string => createHash("sha25
 /** Whether this process is a compiled binary rather than `bun` running a script. */
 const compiled = () => Bun.main.startsWith("/$bunfs/") || Bun.main.startsWith("B:/~BUN/")
 
+/** Homebrew deletes a version's own directory when it upgrades, and moves its `opt` link to the new one. */
+export const lastingPath = (executable: string): string => executable.replace(/\/Cellar\/([^/]+)\/[^/]+\//, "/opt/$1/")
+
 /**
  * This executable serving the root. A compiled binary is the program; run from source,
  * the program is bun and the entry script comes first in the arguments.
  */
-export const resolveInvocation = Effect.fn("service.resolveInvocation")(function* (
-  rootDir: string,
-  installMissing: boolean
-) {
+export const resolveInvocation = Effect.fnUntraced(function* (rootDir: string, installMissing: boolean) {
   const resolved = (path: string) => sys(path, () => evalSymlinks(path))
   const exe = yield* resolved(process.execPath)
   const args = ["--root", rootDir, "serve", ...(installMissing ? ["--install-missing"] : [])]
-  if (compiled()) return { program: exe, arguments: args } satisfies Invocation
+  if (compiled()) return { program: lastingPath(exe), arguments: args } satisfies Invocation
   const script = yield* resolved(Bun.main)
   return { program: exe, arguments: [script, ...args] } satisfies Invocation
 })
@@ -224,11 +224,7 @@ export interface Definition {
 }
 
 /** The definition for inv serving rootDir with token, in this platform's form. */
-export const newDefinition = Effect.fn("service.newDefinition")(function* (
-  rootDir: string,
-  inv: Invocation,
-  token: string
-) {
+export const newDefinition = Effect.fnUntraced(function* (rootDir: string, inv: Invocation, token: string) {
   const m = yield* metadataFor(rootDir)
   const otel = yield* otelForService
   if (m.manager === TASK_MANAGER && !compiled())
@@ -293,7 +289,7 @@ const manifestText = (m: Manifest): string =>
  * Writes the definition and then the manifest. launchd opens the stderr path itself, so for launchd
  * it is created private first, through nothing planted there.
  */
-export const writeDefinition = Effect.fn("service.writeDefinition")(function* (d: Definition, rootDir: string) {
+export const writeDefinition = Effect.fnUntraced(function* (d: Definition, rootDir: string) {
   if (d.metadata.manager === "launchd") {
     const logs = join(rootDir, "logs")
     yield* sys(logs, () => fs.mkdirSync(logs, { recursive: true, mode: 0o700 }))

@@ -183,9 +183,9 @@ const inferLLM = (
       return yield* relay(
         h,
         scope,
-        lease.baseUrl + o.path,
+        lease,
+        o.path,
         body,
-        lease.modelId,
         {
           kind: o.kind,
           responses: o.responses,

@@ -2,13 +2,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // The lifecycle the chat and media runtimes share, over the fake backend.
 import { describe, expect, test } from "bun:test"
-import { Deferred, Effect, Exit, Fiber, Layer, Option, Result, Scope, Tracer } from "effect"
+import { Deferred, Effect, Exit, Fiber, Layer, Result, Scope } from "effect"
 import * as fs from "node:fs"
 import * as http from "node:http"
 import { join } from "node:path"
 import { AdmissionError } from "../../src/memory/admission.ts"
 import { GIB } from "../../src/memory/estimate.ts"
-import { makeTracer } from "../../src/otlp/trace.ts"
 import {
   BusyError,
   failure,
@@ -114,7 +113,7 @@ describe.each(KINDS.map((kind) => [kind.name, kind] as const))("%s runtime", (_,
   }, 30_000)
 
   test("the queue deadline spares the request that starts a load, not the ones behind it", async () => {
-    await withEnv({ FAKE_STARTUP_MS: "1500" }, async () => {
+    await withEnv({ GGML_FAKE_STARTUP_MS: "1500" }, async () => {
       const f = await kind.make({ queueTimeoutMs: 150 })
       const first = acquireLater(f.runtime, f.first)
       await starting(f, f.first)
@@ -137,7 +136,7 @@ describe.each(KINDS.map((kind) => [kind.name, kind] as const))("%s runtime", (_,
   }, 30_000)
 
   test("a request cancelled during its load leaves at once, and the load goes on", async () => {
-    await withEnv({ FAKE_STARTUP_MS: "1000" }, async () => {
+    await withEnv({ GGML_FAKE_STARTUP_MS: "1000" }, async () => {
       const f = await kind.make()
       const cancelled = acquireLater(f.runtime, f.first)
       await starting(f, f.first)
@@ -154,7 +153,7 @@ describe.each(KINDS.map((kind) => [kind.name, kind] as const))("%s runtime", (_,
       const failing = join(tempDir(), "fail")
       const f = await kind.make({ queueTimeoutMs: 100 })
       if (how === "is killed") {
-        await withEnv({ FAKE_STARTUP_MS: "30000" }, async () => {
+        await withEnv({ GGML_FAKE_STARTUP_MS: "30000" }, async () => {
           const request = acquireLater(f.runtime, f.first)
           await starting(f, f.first)
           for (const backend of f.processes) process.kill(backend.pid, "SIGKILL")
@@ -162,7 +161,7 @@ describe.each(KINDS.map((kind) => [kind.name, kind] as const))("%s runtime", (_,
         })
       } else {
         fs.writeFileSync(failing, "x")
-        await withEnv({ FAKE_STARTUP_MS: "300", FAKE_FAIL_FILE: failing }, async () => {
+        await withEnv({ GGML_FAKE_STARTUP_MS: "300", GGML_FAKE_FAIL_FILE: failing }, async () => {
           expect(isStartupFailed(await use(f.runtime, f.first))).toBe(true)
         })
       }
@@ -181,7 +180,7 @@ describe.each(KINDS.map((kind) => [kind.name, kind] as const))("%s runtime", (_,
     f.logs.onRecord = (r) => {
       if (r.ann["event"] === "backend.start-failed") fs.rmSync(failing, { force: true })
     }
-    await withEnv({ FAKE_FAIL_FILE: failing }, async () => {
+    await withEnv({ GGML_FAKE_FAIL_FILE: failing }, async () => {
       expect(isStartupFailed(await use(f.runtime, f.second))).toBe(true)
     })
     expect(f.runningModel()).toBe(kind.afterFailedSwitch === "first" ? f.first : undefined)
@@ -249,7 +248,7 @@ describe.each(KINDS.map((kind) => [kind.name, kind] as const))("%s runtime", (_,
 
   // A starting model has not shown up in the host's free memory yet, so its demand must still count.
   test("a starting backend's memory counts until it is ready", async () => {
-    await withEnv({ FAKE_STARTUP_MS: "1000" }, async () => {
+    await withEnv({ GGML_FAKE_STARTUP_MS: "1000" }, async () => {
       const f = await kind.make()
       const big = { unifiedBytes: 40 * GIB, hostBytes: 40 * GIB, acceleratorBytes: 0, confidence: "derived" }
       const reserve = () => run(Effect.result(f.memory.reserve("peer", big)))
@@ -260,6 +259,31 @@ describe.each(KINDS.map((kind) => [kind.name, kind] as const))("%s runtime", (_,
       expect(await load.released).toBeUndefined()
       expect(Result.isSuccess(await reserve())).toBe(true)
     })
+  }, 30_000)
+
+  test("a backend answers only the gateway, with a secret that is new at each launch and kept nowhere", async () => {
+    const f = await kind.make()
+    const visit = async () => {
+      await use(f.runtime, f.first)
+      const { baseUrl, headers, proc } = f.runtime.resident()!
+      const status = async (base: string, given = {}) => (await fetch(`${base}/unknown`, { headers: given })).status
+      expect(await status(baseUrl, headers)).toBe(404)
+      expect(await status(new URL(baseUrl).origin)).toBe(401)
+      const secret = /[0-9a-f]{64}/.exec(baseUrl + JSON.stringify(headers))![0]
+      const records = join(f.root, "runtime", "backends")
+      const saved = fs.readdirSync(records).map((name) => fs.readFileSync(join(records, name), "utf8"))
+      expect(saved.length).toBe(1)
+      expect(saved.join() + JSON.stringify(f.logs.records)).not.toContain(secret)
+      if (kind.id === "llm") {
+        const { stdout } = Bun.spawnSync(["ps", "-ww", "-o", "args=", "-p", String(proc.pid)])
+        expect(stdout.toString()).toContain("--port")
+        expect(stdout.toString()).not.toContain(secret)
+      }
+      return secret
+    }
+    const first = await visit()
+    await f.run(f.runtime.emergencyStop(critical))
+    expect(await visit()).not.toBe(first)
   }, 30_000)
 
   test("an occupied port refuses the load", async () => {
@@ -303,7 +327,7 @@ describe.each(KINDS.map((kind) => [kind.name, kind] as const))("%s runtime", (_,
 
     test("ends a backend that is starting", async () => {
       const f = await kind.make()
-      await withEnv({ FAKE_STARTUP_MS: "60000" }, async () => {
+      await withEnv({ GGML_FAKE_STARTUP_MS: "60000" }, async () => {
         const request = acquireLater(f.runtime, f.first)
         await starting(f, f.first)
         await within(3000, f.run(end(f.runtime)))
@@ -368,7 +392,7 @@ describe.each(KINDS.map((kind) => [kind.name, kind] as const))("%s runtime", (_,
     async (stage) => {
       const scope = Scope.makeUnsafe()
       const f = await kind.make({}, Layer.succeed(Scope.Scope, scope))
-      await withEnv(stage === "starting" ? { FAKE_STARTUP_MS: "60000" } : {}, async () => {
+      await withEnv(stage === "starting" ? { GGML_FAKE_STARTUP_MS: "60000" } : {}, async () => {
         const request = acquireLater(f.runtime, f.first)
         if (stage === "starting") await starting(f, f.first)
         else await request.released
@@ -451,22 +475,6 @@ describe.each(KINDS.map((kind) => [kind.name, kind] as const))("%s runtime", (_,
     await use(f.runtime, f.first)
     expect(await f.run(sweepBackends(f.root))).toBe(1)
     await waitFor("the backend to end", () => f.processes.size === 0)
-  }, 30_000)
-
-  test("a load is traced under the request that started it", async () => {
-    const spans: Array<Tracer.Span> = []
-    const tracer = makeTracer({ sampler: "parentbased_always_on", sampleRatio: 1 }, (span) => spans.push(span))
-    const f = await kind.make({}, Layer.succeed(Tracer.Tracer, tracer))
-    ;(await run(f.runtime.acquire(f.first).pipe(Effect.withTracer(tracer)))).release()
-    await f.run(f.runtime.close())
-    const named = (name: string) => spans.find((span) => span.name === name)!
-    const switched = named(`${kind.spanArea}.switch`)
-    expect(Option.getOrThrow(switched.parent).spanId).toBe(named(`${kind.spanArea}.acquire`).spanId)
-    expect(Object.fromEntries(switched.attributes)).toMatchObject({
-      "localbase.runtime": kind.id,
-      "gen_ai.request.model": f.first
-    })
-    expect(named("runtime.launch").traceId).toBe(switched.traceId)
   }, 30_000)
 
   // Samples are macOS only.

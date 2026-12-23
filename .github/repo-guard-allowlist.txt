@@ -7,3 +7,6 @@ assets/web/static/brand/app-icon-192.png
 assets/web/static/brand/app-icon-512.png
 assets/web/static/fonts/figtree-latin-wght-v1.woff2
 assets/web/static/fonts/newsreader-latin-wght-v1.woff2
+# The README's screenshots, from the browser suite's scratch gateway.
+docs/images/chat.png
+docs/images/get-models.png

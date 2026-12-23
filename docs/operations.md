@@ -21,7 +21,7 @@ The time limit covers waiting only, not loading a model or writing an answer. To
 
 Generation started in the web interface carries on when you close the page. Its output is held in memory, and in `<root>/runs/` as plain text, until you dismiss it or 30 minutes after it ends.
 
-One chat run can hold 32 MiB, and all runs together 256 MiB. A run that goes over ends `failed` with what it had. When the total is full, new runs are refused with `runs_memory_full` until you remove finished ones. `serve --run-memory-limit-mib` and `--runs-memory-limit-mib` change this.
+One chat run can hold 32 MiB, and all runs together 256 MiB. A run that goes over ends `failed` with what it had. A request body being uploaded counts by its declared size, or by the route's limit when it declares none. When the total is full, new runs are refused with `runs_memory_full` until you remove finished ones. `serve --run-memory-limit-mib` and `--runs-memory-limit-mib` change this.
 
 A run in progress when the gateway stops comes back as `interrupted`, with the output it had.
 
@@ -60,7 +60,7 @@ local-base configure --otel-endpoint http://127.0.0.1:4318 --otel-sample-ratio 2
 local-base restart
 ```
 
-`--otel-headers` adds headers, such as a collector's token. `--otel-sample-ratio` is the percentage of traces to keep, 100 by default. The standard `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_EXPORTER_OTLP_HEADERS`, their trace and log forms, `OTEL_TRACES_SAMPLER` and `OTEL_TRACES_SAMPLER_ARG` override the saved settings. Metrics need the base endpoint.
+`--otel-headers` adds headers, such as a collector's token. `--otel-sample-ratio` is the percentage of traces to keep, 100 by default. The standard `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_EXPORTER_OTLP_HEADERS`, their trace and log forms, `OTEL_TRACES_SAMPLER` and `OTEL_TRACES_SAMPLER_ARG` override the saved settings. Metrics need the base endpoint. Only the gateway exports. A command that asks the gateway for something shows up as that request.
 
 To scrape metrics with Prometheus instead, use `GET /metrics` with a key that has `system:read`:
 
@@ -78,21 +78,22 @@ Each request is one trace. This chat had to switch models first, which took most
 POST /v1/chat/completions        774 ms   http.response.status_code=200 localbase.outcome=completed
 ├─ auth.authenticate             0.1 ms
 ├─ llm.acquire                   745 ms
-│  └─ llm.switch                 745 ms   gen_ai.request.model=qwen3.8-27b-q4_k_m
+│  └─ llm.load                   745 ms   gen_ai.request.model=qwen3.8-27b-q4_k_m
 │     ├─ runtime.stopBackend       7 ms
 │     └─ runtime.launch          697 ms
 └─ chat qwen3.8-27b-q4_k_m        25 ms   gen_ai.usage.output_tokens=5 gen_ai.response.time_to_first_chunk=0.02
 ```
 
-- A request that waits its turn has an `llm.queue` span. Speech, transcription, image and video models have the same spans under `service.`.
-- `localbase.outcome` is `completed`, `cancelled` or `error`. Only an error marks the span as failed, with its code in `error.type`.
-- A request with a W3C `traceparent` header continues the caller's trace. A run started in the background stays in the trace of the request that started it, and a call a page makes to the API stays in the page's trace.
+- A request that waits its turn has an `llm.queue` span. Speech, transcription, image and video models have the same spans under `tts.`, `stt.`, `image.` and `video.`.
+- `localbase.outcome` is `completed`, `cancelled` or `error`, and `error.type` says what kind of error. The step that failed is marked as failed. The request is too when the fault is LocalBase's: a `5xx`, or a stream that broke off after its `200`. A refusal such as a bad key or a full queue is not.
+- A request with a valid W3C `traceparent` header continues the caller's trace, whoever sends it. With a `parentbased_` sampler, which is the default, the caller also decides whether that trace is kept, whatever the ratio is. A run started in the background stays in the trace of the request that started it, and a call a page makes to the API stays in the page's trace.
 - Logs carry the trace and span ids.
+- A model import is an `import.fetch` span in the trace of the request that started it, with its downloads and checksums.
 - Health checks, status polls, page assets and database statements aren't traced.
 
 Names follow the OpenTelemetry conventions for HTTP and generative AI where they exist. The generative AI ones are still in development and may change.
 
-**Never exported:** prompts, output, request and response bodies, file names and contents, paths on this computer, email addresses, session ids, keys and their names, tokens, passwords, cookies, HTTP headers and query strings. Model ids are exported, and an imported model's id is taken from its file name unless you choose one.
+**Never exported:** prompts, output, request and response bodies, file names and contents, paths on this computer, the path of any web address, email addresses, session ids, keys and their names, tokens, passwords, cookies, HTTP headers and query strings. Model ids are exported, and an imported model's id is taken from its file name unless you choose one.
 
 A collector that is slow, down or refusing can lose telemetry, but doesn't slow or fail a request. Stopping LocalBase waits at most five seconds for what is left to send.
 

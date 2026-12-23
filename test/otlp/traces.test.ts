@@ -3,7 +3,7 @@
 /** What an operator's collector receives from a serving gateway. */
 import { afterAll, beforeAll, expect, test } from "bun:test"
 import { collector } from "./collector.ts"
-import { CHAT, OTHER_CHAT, sendEveryKind, startTraced, type Traced, UNTRACED } from "./scenarios.ts"
+import { CHAT, EMBEDDING, IMAGE, OTHER_CHAT, sendEveryKind, startTraced, type Traced, UNTRACED } from "./scenarios.ts"
 
 const START_LIMIT_MS = 60_000
 
@@ -39,9 +39,11 @@ const tree = (name: Traced): Array<string> => {
 
 const COMPLETIONS = "POST /v1/chat/completions"
 const authenticated = "  auth.authenticate"
-const load = (area: string, ...steps: ReadonlyArray<string>) => [
-  `  ${area}.acquire`,
-  `    ${area}.switch`,
+const RUNS = "POST /_localbase/runs/{rest}"
+const IMPORTS = "POST /_localbase/model-imports"
+const load = (runtime: string, ...steps: ReadonlyArray<string>) => [
+  `  ${runtime}.acquire`,
+  `    ${runtime}.load`,
   ...steps.map((step) => `      ${step}`)
 ]
 
@@ -49,6 +51,7 @@ test.each<[Traced, ReadonlyArray<string>]>([
   ["chat", [COMPLETIONS, authenticated, `  chat ${CHAT}`, "  llm.acquire"]],
   ["loading", [COMPLETIONS, authenticated, `  chat ${CHAT}`, ...load("llm", "runtime.launch")]],
   ["queued", [COMPLETIONS, authenticated, `  chat ${CHAT}`, "  llm.acquire", "    llm.queue"]],
+  ["queueFull", [COMPLETIONS, authenticated, "  llm.acquire failed: QueueFullError"]],
   [
     "switching",
     [COMPLETIONS, authenticated, `  chat ${OTHER_CHAT}`, ...load("llm", "runtime.launch", "runtime.stopBackend")]
@@ -65,23 +68,48 @@ test.each<[Traced, ReadonlyArray<string>]>([
     ]
   ],
   [
+    "crashed",
+    [
+      `${COMPLETIONS} failed: response_stream_error`,
+      authenticated,
+      `  chat ${CHAT} failed: response_stream_error`,
+      ...load("llm", "runtime.launch")
+    ]
+  ],
+  [
     "transcription",
     [
       "POST /v1/audio/transcriptions",
       authenticated,
-      ...load("service", "runtime.launch"),
+      ...load("stt", "runtime.launch"),
       "  transcription whisper-base-q8_0"
     ]
+  ],
+  ["embedding", ["POST /v1/embeddings", authenticated, `  embeddings ${EMBEDDING}`, ...load("llm", "runtime.launch")]],
+  [
+    "image",
+    ["POST /v1/images/generations", authenticated, `  image_generation ${IMAGE}`, ...load("image", "runtime.launch")]
   ],
   [
     "run",
     [
-      "POST /_localbase/runs/{rest}",
+      RUNS,
       authenticated,
       "  localbase.run",
       `    ${COMPLETIONS}`,
       `      chat ${CHAT}`,
-      ...load("llm", "runtime.launch").map((line) => `    ${line}`)
+      ...load("llm", "runtime.launch", "runtime.stopBackend").map((line) => `    ${line}`)
+    ]
+  ],
+  [
+    "runFailed",
+    [
+      RUNS,
+      authenticated,
+      "  localbase.run failed: backend_unreachable",
+      `    ${COMPLETIONS} failed: service_unavailable`,
+      `      chat ${CHAT} failed: backend_unreachable`,
+      "      llm.acquire"
     ]
   ],
   [
@@ -97,43 +125,60 @@ test.each<[Traced, ReadonlyArray<string>]>([
     ]
   ],
   ["change", ["POST /_localbase/api-keys", authenticated]],
+  ["importFile", [IMPORTS, authenticated, "  import.fetch", "    download.checksum"]],
+  ["importFailed", [IMPORTS, authenticated, "  import.fetch failed: HashMismatchError", "    download.checksum"]],
   ["unauthorized", ["GET /v1/models", authenticated]]
 ])("%s is one trace of what an operator would look for", (name, want) => {
   expect(tree(name)).toEqual([...want])
 })
 
-test.each<[Traced, Record<string, unknown>, Record<string, unknown>]>([
-  [
-    "stream",
-    { "http.response.status_code": 200, "localbase.outcome": "completed" },
-    {
-      "gen_ai.operation.name": "chat",
-      "gen_ai.provider.name": "llama-server",
-      "gen_ai.request.model": CHAT,
-      "gen_ai.usage.input_tokens": 3,
-      "gen_ai.usage.output_tokens": 5,
-      "gen_ai.response.finish_reasons": ["stop"],
-      "gen_ai.response.time_to_first_chunk": expect.any(Number),
-      "localbase.outcome": "completed"
-    }
-  ],
+const request = (status: number, outcome: string, error?: string) => ({
+  "http.route": "/v1/chat/completions",
+  "localbase.request_id": expect.stringMatching(/^lbreq_/),
+  "http.response.status_code": status,
+  "localbase.outcome": outcome,
+  "error.type": error
+})
+const inference = {
+  "gen_ai.operation.name": "chat",
+  "gen_ai.provider.name": "llama-server",
+  "gen_ai.request.model": CHAT
+}
+const answered = {
+  ...inference,
+  "localbase.outcome": "completed",
+  "gen_ai.usage.input_tokens": 3,
+  "gen_ai.usage.output_tokens": 5,
+  "gen_ai.response.finish_reasons": ["stop"]
+}
+
+test.each<[Traced, Record<string, unknown>, Record<string, unknown> | undefined]>([
+  ["chat", request(200, "completed"), answered],
+  ["stream", request(200, "completed"), { ...answered, "gen_ai.response.time_to_first_chunk": expect.any(Number) }],
   [
     "cancelled",
-    { "http.response.status_code": 499, "localbase.outcome": "cancelled" },
-    { "localbase.outcome": "cancelled", "localbase.inference.ended_by": "request_aborted" }
+    request(499, "cancelled"),
+    { ...inference, "localbase.outcome": "cancelled", "localbase.inference.ended_by": "request_aborted" }
   ],
-  ["failed", { "http.response.status_code": 503, "localbase.outcome": "error" }, { "localbase.outcome": "error" }]
-])("%s says how it ended, on the request and on the call to the model", (name, request, inference) => {
+  ["queueFull", request(429, "error", "inference_queue_full"), undefined],
+  ["failed", request(503, "error", "service_unavailable"), { ...inference, "localbase.outcome": "error" }],
+  ["crashed", request(200, "error", "response_stream_error"), { ...inference, "localbase.outcome": "error" }]
+])("%s says how it ended, on the request and on the call to the model", (name, wanted, called) => {
   const spans = spansOf(name)
-  expect(spans.find((s) => s.name === COMPLETIONS)?.attributes).toMatchObject({
-    "http.request.method": "POST",
-    "http.route": "/v1/chat/completions",
-    ...request
-  })
-  expect(spans.find((s) => s.name.startsWith("chat "))?.attributes).toMatchObject(inference)
-  const marked = spans.filter((s) => s.status.code === 2).map((s) => s.name)
-  expect(marked.includes(COMPLETIONS)).toBe(name === "failed")
-  if (name !== "failed") expect(marked).toEqual([])
+  const picked = (span: (typeof spans)[number] | undefined, keys: object) =>
+    span && Object.fromEntries(Object.keys(keys).map((key) => [key, span.attributes[key]]))
+  expect(
+    picked(
+      spans.find((s) => s.name === COMPLETIONS),
+      wanted
+    )
+  ).toEqual(wanted)
+  expect(
+    picked(
+      spans.find((s) => s.name.startsWith("chat ")),
+      called ?? {}
+    )
+  ).toEqual(called)
 })
 
 test("a request that had to wait says for how long", () => {
@@ -151,10 +196,17 @@ test("logs name the span they were written in, and only a failure is an error", 
         expect(spans.map((s) => s.spanId)).toContain(l.spanId)
         return `${l.severity} ${String(l.attributes["event.name"])}`
       })
-      .filter((line) => /inference|http/.test(line))
+      .filter((line) => /inference|http|run\./.test(line))
   expect(levels("chat")).toEqual(["INFO inference.completed", "INFO http.request"])
   expect(levels("cancelled")).toEqual(["INFO inference.completed", "INFO http.request"])
   expect(levels("failed")).toEqual(["ERROR inference.completed", "ERROR http.request"])
+  expect(levels("run")).toEqual([
+    "INFO run.started",
+    "INFO http.request",
+    "INFO inference.completed",
+    "INFO http.request",
+    "INFO run.completed"
+  ])
 })
 
 test("probes, polls and database statements are not traced, and nothing else starts a trace unasked", () => {

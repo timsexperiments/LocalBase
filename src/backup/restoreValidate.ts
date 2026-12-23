@@ -57,7 +57,7 @@ export const validate = (
       (s) => Effect.ignore(s.close)
     )
     return yield* validateOpen(st.sql, dir, dbPath, target, m, state, bringBack)
-  }).pipe(Effect.scoped, Effect.withSpan("backup.validate"))
+  }).pipe(Effect.scoped)
 
 const validateOpen = (
   sql: SqlClient.SqlClient,

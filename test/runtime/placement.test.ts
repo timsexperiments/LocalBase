@@ -54,8 +54,8 @@ test("experts that do not fit on the GPU go to the CPU, and a load keeps its pla
 }, 30_000)
 
 test.each([
-  ["layers on another device than planned", { FAKE_PLACEMENT_BUG: "cuda0" }, AUTO, "placement_mismatch"],
-  ["more compute memory than planned", { FAKE_COMPUTE_MIB: "900" }, AUTO, "placement_mismatch"],
+  ["layers on another device than planned", { GGML_FAKE_PLACEMENT_BUG: "cuda0" }, AUTO, "placement_mismatch"],
+  ["more compute memory than planned", { GGML_FAKE_COMPUTE_MIB: "900" }, AUTO, "placement_mismatch"],
   ["only the GPU, which cannot hold it", {}, GPU, "placement_does_not_fit"]
 ])(
   "a load is refused, never placed another way: %s",
@@ -84,13 +84,13 @@ test("a GPU whose memory was taken since planning refuses the load for now", asy
   expect(await use(m, MODEL_A)).toBeUndefined()
 }, 30_000)
 
-const withoutGPU = async (availableGiB: number, capacityGiB = 16) => {
+const withoutGPU = async (availableGiB: number, capacityGiB = 16, bypass = false) => {
   const host: HostProvider = {
     topology: () => ({ unified: false, systemCapacity: capacityGiB * GIB, gpuWorkingSetBytes: 0 }),
     snapshot: Effect.succeed({ available: availableGiB * GIB, pressure: "normal" }),
     footprint: () => Effect.succeed(undefined)
   }
-  const memory = controller(host)
+  const memory = controller(host, false, bypass)
   const { m, models, store } = await newTestLLM(memory)
   const { filename, expectedSizeBytes } = primary(m.d.catalog.byId(MODEL_B)!)!
   writeMoEGGUF(join(models, filename), expectedSizeBytes)
@@ -124,6 +124,12 @@ test.each([
   },
   30_000
 )
+
+test("--bypass-memory-check loads a model larger than the memory without a GPU", async () => {
+  const m = await withoutGPU(9, 10, true)
+  expect((await run(preview(m))).placement).toMatchObject({ gpuLayers: 0 })
+  expect(await use(m, MODEL_B)).toBeUndefined()
+}, 30_000)
 
 test("without a GPU the runtime plans a smaller context", async () => {
   const m = await withoutGPU(15)

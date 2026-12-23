@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** What commands ask of the gateway running on their root, and the changes they make through it. */
 import { Effect, Option } from "effect"
+import type { Ctx } from "../cli/cli.ts"
 import * as instance from "../instance/instance.ts"
 import type { Owner } from "../root/lock.ts"
 import * as root from "../root/root.ts"
@@ -110,6 +111,20 @@ export const cancelGatewayInstall = (e: Env, modelId: string) =>
       `The gateway running on this root did not accept this (HTTP ${status}). It may be an older version: run local-base restart.`
     )
   })
+
+/** Has a running gateway take up the catalog and configuration just saved, or says how to do it. */
+export const refreshGateway = (c: Ctx, r: root.Root) =>
+  Effect.gen(function* () {
+    const { client, state } = yield* instance.dial(r)
+    if (client === undefined) return state === "missing" || state === "stale"
+    return (yield* client.post("/_localbase/model-management", { action: "refresh" })).status === 200
+  }).pipe(
+    Effect.orElseSucceed(() => false),
+    Effect.map((refreshed) => {
+      if (refreshed) return
+      c.error`Saved. The running gateway did not take up this change: run local-base restart to apply it.`
+    })
+  )
 
 /** The running gateway's default chat model. */
 interface GatewayDefault {

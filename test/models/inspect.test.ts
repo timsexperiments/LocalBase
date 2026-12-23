@@ -22,6 +22,7 @@ import {
   variant
 } from "../../src/models/model.ts"
 import { type KV, newGGUF, u32, u64, writeGGUF } from "../gguf/builder.ts"
+import { MAX_SAFETENSORS_HEADER } from "../../src/models/safetensors.ts"
 import { tempDir } from "../tempDirs.ts"
 
 const weights = (filename: string, from: Partial<Source> = {}) =>
@@ -133,22 +134,51 @@ const inspectBytes = (name: string, body: Uint8Array | string) => {
   return inspectFileSync(path)
 }
 
+const safetensorsOf = (header: string, dataBytes: number) =>
+  Buffer.concat([
+    new Uint8Array(new BigUint64Array([BigInt(header.length)]).buffer),
+    bytes(header),
+    Buffer.alloc(dataBytes)
+  ])
+
+const tensorsAt = (...offsets: ReadonlyArray<readonly [number, number]>) =>
+  JSON.stringify(Object.fromEntries(offsets.map((at, i) => [i, { dtype: "U8", shape: [1], data_offsets: at }])))
+
+test.each([
+  ["larger than any real model's", `{${" ".repeat(MAX_SAFETENSORS_HEADER)}}`],
+  ["over each other", tensorsAt([4, 8], [0, 5])],
+  ["over each other", tensorsAt([0, 8], [2, 3])],
+  ["outside the file", tensorsAt([0, 9])],
+  ["outside the file", tensorsAt([-1, 4])],
+  ["outside the file", tensorsAt([4, 0])]
+])("a safetensors header that is or lists tensors %s is refused", (problem, header) => {
+  const file = inspectBytes("model.safetensors", safetensorsOf(header, 8))
+  expect(file).toMatchObject({ refused: true, problem: expect.stringContaining(problem) })
+})
+
 describe("pickles", () => {
   const u16 = (...values: ReadonlyArray<number>) => new Uint8Array(new Uint16Array(values).buffer)
   const u32s = (...values: ReadonlyArray<number>) => new Uint8Array(new Uint32Array(values).buffer)
 
-  /** A ZIP of stored entries, each holding "bytes". */
-  const zipOf = (...names: ReadonlyArray<string>): Uint8Array => {
+  /** A ZIP of stored entries, each holding "bytes". `claim` changes what the directory says of them. */
+  const zipOf = (...names: ReadonlyArray<string>): Uint8Array => zipClaiming(names, {})
+  const zipClaiming = (
+    names: ReadonlyArray<string>,
+    claim: { readonly packedBytes?: number; readonly offset?: number; readonly commentBytes?: number }
+  ): Uint8Array => {
     const body = bytes("bytes")
+    const comment = new Uint8Array(claim.commentBytes ?? 0)
     const locals: Array<Uint8Array> = []
     const directory: Array<Uint8Array> = []
     let offset = 0
     for (const name of names) {
       const encoded = new TextEncoder().encode(name)
-      const sizes = Buffer.concat([u32s(Bun.hash.crc32(body), body.length, body.length), u16(encoded.length, 0)])
-      const local = Buffer.concat([u32s(0x04034b50), u16(20, 0x800, 0, 0, 0), sizes, encoded, body])
+      const sizes = (packed: number) =>
+        Buffer.concat([u32s(Bun.hash.crc32(body), packed, body.length), u16(encoded.length, 0)])
+      const local = Buffer.concat([u32s(0x04034b50), u16(20, 0x800, 0, 0, 0), sizes(body.length), encoded, body])
       directory.push(
-        Buffer.concat([u32s(0x02014b50), u16(20, 20, 0x800, 0, 0, 0), sizes, u16(0, 0, 0), u32s(0, offset), encoded])
+        ...[u32s(0x02014b50), u16(20, 20, 0x800, 0, 0, 0), sizes(claim.packedBytes ?? body.length)],
+        ...[u16(comment.length, 0, 0), u32s(0, claim.offset ?? offset), encoded, comment]
       )
       locals.push(local)
       offset += local.length
@@ -159,38 +189,37 @@ describe("pickles", () => {
     return Buffer.concat([...locals, listing, end])
   }
 
-  /**
-   * A ZIP of "data.pkl" behind a prefix that holds another directory header where the end record's
-   * bare offset points. Readers take that header only when a zip64 extra gives its size.
-   */
-  const rebased = (withZip64Extra: boolean): Uint8Array => {
-    const zip = zipOf("data.pkl")
-    const bareOffset = new DataView(zip.buffer, zip.byteOffset + zip.length - 22).getUint32(16, true)
-    const extra = withZip64Extra ? 12 : 0
-    const prefix = new Uint8Array(bareOffset + 46 + extra + 64)
-    prefix.set(u32s(0x04034b50))
-    const header = new DataView(prefix.buffer, bareOffset)
-    header.setUint32(0, 0x02014b50, true)
-    header.setUint32(20, 0xffffffff, true)
-    header.setUint16(30, extra, true)
-    if (withZip64Extra) {
-      header.setUint16(46, 0x0001, true)
-      header.setUint16(48, 8, true)
-    }
-    return Buffer.concat([prefix, zip])
-  }
-
   test.each([
     ["protocol 2", bytes("\x80\x02}q\x00.")],
     ["protocol 5", bytes("\x80\x05\x95\x00\x00\x00\x00")],
     ["a checkpoint, as PyTorch writes one", zipOf("archive/data.pkl", "archive/data/0", "archive/version")],
     ["a pickle at the top of a zip", zipOf("data.pkl")],
     ["a pickle named in capitals", zipOf("archive/DATA.PKL")],
-    ["a pickle named with a Kelvin sign, which folds to k", zipOf("archive/data.p\u212Al")],
-    ["a zip whose bare offset holds a header that is refused", rebased(false)]
+    ["a pickle named with a Kelvin sign, which folds to k", zipOf("archive/data.p\u212Al")]
   ])("%s is refused whatever it is called", (_, body) => {
     expect(inspectBytes("pytorch_model.bin", body)).toMatchObject({
       ...{ refused: true, problem: "it is a pickle, which runs code when something loads it" }
+    })
+  })
+
+  test.each([
+    ["more entries than any real model", zipOf(...Array.from({ length: 65_537 }, (_, i) => `${i}`))],
+    ["a directory larger than any real model's", zipClaiming(Array(300).fill("a"), { commentBytes: 0xffff })],
+    ["entries over each other", zipClaiming(["a", "b"], { offset: 0 })],
+    ["entries over each other", zipClaiming(["a", "b"], { packedBytes: 41 })],
+    ["an entry outside its data", zipClaiming(["a"], { packedBytes: 6 })]
+  ])("a zip with %s is refused", (what, body) => {
+    expect(inspectBytes("model.bin", body)).toMatchObject({ refused: true, problem: `it is a ZIP with ${what}` })
+  })
+
+  test.each([
+    ["no directory", bytes("PK\x03\x04 and then nothing a zip would hold")],
+    ["a directory that lies about its count", zipOf("data.pkl").map((b, i, a) => (i === a.length - 12 ? 2 : b))],
+    ["a comment of another length", zipOf("data.pkl").map((b, i, a) => (i === a.length - 2 ? 9 : b))],
+    ["something before it", Buffer.concat([u32s(0x04034b50), zipOf("data.pkl")])]
+  ])("a zip with %s is refused, since its contents can't be checked", (_, body) => {
+    expect(inspectBytes("model.bin", body)).toMatchObject({
+      ...{ refused: true, problem: "it is a ZIP whose contents can't be checked" }
     })
   })
 
@@ -200,11 +229,8 @@ describe("pickles", () => {
     ["raw numbers that start like a pickle of a later protocol", bytes("\x80\x06\x00\x00\x00\x00")],
     ["raw numbers that start like a pickle of an earlier one", bytes("\x80\x00\x00\x00\x00\x00")],
     ["a zip of something else", zipOf("voices/a.wav", "readme.txt")],
-    ["a file that only looks like a zip", bytes("PK\x03\x04 and then nothing a zip would hold")],
-    ["a zip whose directory lies about its count", zipOf("data.pkl").map((b, i, a) => (i === a.length - 12 ? 2 : b))],
     ["a zip with a pickle in a directory's name", zipOf("data.pkl/weights", "data.pkl/")],
     ["a zip with names that only start like a pickle", zipOf("data.pk", "data.pkls", "data.p\u212A")],
-    ["a zip whose bare offset holds a header that is taken", rebased(true)],
     ["text", bytes('{"a":1}')]
   ])("%s is not refused", (_, body) => {
     expect(inspectBytes("model.bin", body).refused).toBe(false)

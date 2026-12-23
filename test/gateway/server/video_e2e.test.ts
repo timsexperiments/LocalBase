@@ -30,7 +30,7 @@ printf 'frame=%s\\nprogress=end\\n' "$frames"
 
 const closing: Array<() => Promise<unknown>> = []
 afterEach(async () => {
-  delete process.env["FAKE_VIDEO_LOG"]
+  delete process.env["GGML_FAKE_VIDEO_LOG"]
   for (const close of closing.splice(0)) await close()
 })
 
@@ -45,13 +45,13 @@ const videoGateway = async (host?: HostProvider) => {
     configure: async (env) => {
       const svc = await fakeService(env, "video", VIDEO_MODEL)
       const { dir } = env.root
-      process.env["FAKE_VIDEO_LOG"] = join(dir, "bodies.jsonl")
+      process.env["GGML_FAKE_VIDEO_LOG"] = join(dir, "bodies.jsonl")
       const ffmpeg = join(dir, "ffmpeg")
       fs.writeFileSync(ffmpeg, FAKE_FFMPEG, { mode: 0o700 })
       const converter = await run(Converter.make({ ensure: Effect.succeed(ffmpeg) }))
       const manager = await run(
         VideoManager.make({
-          backend: await run(VideoClient.make(svc.baseUrl() + "/")),
+          backend: await run(VideoClient.make(svc.baseUrl() + "/", svc.headers)),
           tempDir: join(dir, "tmp"),
           prepare: (media, d, max) => converter.prepare(media, d, max),
           pollIntervalMs: 20

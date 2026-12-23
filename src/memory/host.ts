@@ -5,7 +5,7 @@ import { freemem, totalmem } from "node:os"
 import { Data, Effect, Schema, Result } from "effect"
 import { readFileSync } from "node:fs"
 import { environment, valueOf } from "../conf/environment.ts"
-import { cleanRecord } from "../childenv/childenv.ts"
+import { inherited } from "../childenv/childenv.ts"
 import { GIB, MIB } from "./estimate.ts"
 import { output, type Spawner, spawner } from "./process.ts"
 import { sysctlInt } from "./specs.ts"
@@ -146,7 +146,7 @@ const newDarwinHost = Effect.fnUntraced(function* (sp: Spawner) {
 export const probeGpuWorkingSet = Effect.fnUntraced(function* (h: HostProvider, binary: string) {
   if (!(h instanceof DarwinHost) || h.pinned) return undefined
   if (h.probed > 0) return h.probed // read once
-  const out = yield* output(h.spawner, binary, ["--list-devices"], { env: cleanRecord(), combined: true })
+  const out = yield* output(h.spawner, binary, ["--list-devices"], { env: inherited(), combined: true })
   if (out === undefined) return undefined
   const v = parseListDevices(out)
   // A limit past all of memory is not a reading to believe.

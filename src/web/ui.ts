@@ -223,6 +223,7 @@ export const makeUI = (d: Deps): WebUI => {
       w.headers.set("X-Content-Type-Options", "nosniff")
       w.headers.set("Referrer-Policy", "same-origin")
       w.headers.set("Content-Security-Policy", CSP)
+      w.headers.set("Cache-Control", "no-store")
       return Effect.map(route(r, w), () => w.toResponse())
     })
 

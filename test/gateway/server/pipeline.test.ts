@@ -8,7 +8,7 @@ import { modelIdFromPath } from "../../../src/gateway/audit.ts"
 import { targetHost, temporaryAcceptError } from "../../../src/gateway/listener.ts"
 import { pathUnescape } from "../../../src/gateway/mux.ts"
 import { Sampler } from "../../../src/obs/sampler.ts"
-import { makeTracer, type RunSpan, StatusUnset } from "../../../src/otlp/trace.ts"
+import { makeTracer, type RunSpan } from "../../../src/otlp/trace.ts"
 import { type Gateway, newGateway, type Options, raw, waitFor } from "../gatewaytest.ts"
 import { matrixBody } from "./matrix.ts"
 
@@ -88,6 +88,17 @@ test("OPTIONS is refused before any handler, and logged under its route", async 
   expect(g.llm.snapshot().state).toBe("idle")
   const lines = g.logs.events("http.request").map((e) => [e.ann["http.path"], e.ann["http.status"]])
   expect(lines).toContainEqual(["/v1/models", 403])
+})
+
+test.each([
+  ["/\\evil.example//", "/%5Cevil.example/"],
+  ["//evil.example//", "/evil.example/"],
+  ["/v1//models?next=\\evil", "/v1/models?next=%5Cevil"],
+  ["/v1//models/a%2Fb", "/v1/models/a%2Fb"]
+])("%s is redirected within this gateway", async (target, location) => {
+  const g = await newGateway()
+  const r = await raw(g.listening.port, "GET", target)
+  expect([r.status, r.headers.get("location")]).toEqual([301, location])
 })
 
 test("a guarded handler is reached by no method without a credential", async () => {
@@ -189,16 +200,16 @@ describe("the request log", () => {
     expect(summaries(g).reduce((n, s) => n + Number(s[1]), lines(g))).toBe(50)
   })
 
-  test("counts only refusals as refused, and logs every server error", async () => {
+  test("counts only refusals as refused, and server errors apart from them", async () => {
     const { g, times } = await sampled(HOUR, 1)
     for (const status of [404, 403, 500])
       g.server.mux.handle(`/test/${status}`, Effect.succeed(HttpServerResponse.empty({ status })))
     await times(20, "/test/404")
     await times(3, "/test/403")
-    await times(10, "/test/500")
-    expect(g.logs.events("http.request").filter((e) => e.ann["http.status"] === 500).length).toBe(10)
+    await times(25, "/test/500")
+    expect(g.logs.events("http.request").filter((e) => e.ann["http.status"] === 500).length).toBe(20)
     await stop(g)
-    expect(summaries(g)).toEqual([["Warn", 22, 3, 0]])
+    expect(summaries(g)).toEqual([["Warn", 27, 3, 0]])
   })
 
   test("has nothing to sum up when it is quiet, or without authentication", async () => {
@@ -213,64 +224,19 @@ describe("the request log", () => {
 })
 
 describe("the server span", () => {
-  const PARENT = "0af7651916cd43dd8448eb211c80319c"
-  const PARENT_SPAN = "b7ad6b7169203331"
-  const traced = async () => {
-    const ended: Array<RunSpan> = []
-    const tracer = makeTracer({ sampler: "parentbased_always_on", sampleRatio: 1 }, (s) => ended.push(s))
-    const g = await newGateway({ tracer, noAuth: true })
-    return async (path: string, headers: Record<string, string> = {}) => {
-      ended.length = 0
-      const response = await g.send("GET", path, { headers })
-      const servers = () => ended.filter((s) => s.kind === "server")
-      await waitFor(100, () => servers().length > 0)
-      expect(servers().length).toBeLessThanOrEqual(1)
-      return { response, span: servers()[0] }
-    }
-  }
-
-  test("follows a remote parent and is named by its route", async () => {
-    const get = await traced()
-    const { response, span } = await get("/v1/models", {
-      traceparent: `00-${PARENT}-${PARENT_SPAN}-01`,
-      tracestate: "vendor=x"
-    })
-    expect(span).toMatchObject({
-      name: "GET /v1/models",
-      traceId: PARENT,
-      remoteParent: true,
-      traceState: "vendor=x",
-      statusCode: StatusUnset
-    })
-    expect(Object.fromEntries(span!.attributes)).toMatchObject({
-      "http.request.method": "GET",
-      "http.route": "/v1/models",
-      "http.response.status_code": 200,
-      "localbase.request_id": response.headers.get("x-localbase-request-id")
-    })
-  })
-
-  test("starts its own trace when the parent is malformed", async () => {
-    const get = await traced()
-    for (const [traceparent, followed] of [
-      [`01-${PARENT}-${PARENT_SPAN}-01-extra`, true],
-      [`ff-${PARENT}-${PARENT_SPAN}-01`, false],
-      [`00-${PARENT}-${PARENT_SPAN}-01-extra`, false],
-      [`00-${"0".repeat(32)}-${PARENT_SPAN}-01`, false],
-      ["garbage", false]
-    ] as const) {
-      const { span } = await get("/v1/models", { traceparent })
-      expect([traceparent, span?.remoteParent, span?.traceId === PARENT]).toEqual([traceparent, followed, followed])
-    }
-  })
-
   test.each([
     ["/v1/nope/a/b", "GET unmatched-route"],
     ["/app/api/_localbase/models", "GET /_localbase/models"],
     ["/app/strip-not-the-poll", "GET unmatched-route"],
     ["/app/strip", undefined]
   ])("of %s is %p", async (path, name) => {
-    expect((await (await traced())(path)).span?.name).toBe(name)
+    const ended: Array<RunSpan> = []
+    const tracer = makeTracer({ sampler: "parentbased_always_on", sampleRatio: 1 }, (s) => ended.push(s))
+    const g = await newGateway({ tracer, noAuth: true })
+    await g.send("GET", path)
+    const servers = () => ended.filter((s) => s.kind === "server").map((s) => s.name)
+    await waitFor(100, () => servers().length > 0)
+    expect(servers()).toEqual(name === undefined ? [] : [name])
   })
 })
 

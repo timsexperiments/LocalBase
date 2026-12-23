@@ -13,6 +13,7 @@ import { hasTask } from "../models/model.ts"
 import { joinHostPort } from "../shared/address.ts"
 import { errorText } from "../shared/errors.ts"
 import type { Config } from "../store/config.ts"
+import type { Endpoint } from "./access.ts"
 import { ensureBinary } from "./binaries.ts"
 import {
   failure,
@@ -174,7 +175,6 @@ const makeService = Effect.fnUntraced(function* (d: ServiceDeps) {
 
   const kind: RuntimeKind<MediaDetails> = {
     runtime: modality,
-    spanArea: "service",
     rootDir: d.rootDir,
     selectionKey: Effect.fnUntraced(function* (modelId) {
       const key = yield* d.selectionKey?.(modelId) ?? Effect.succeed("")
@@ -308,6 +308,8 @@ const makeService = Effect.fnUntraced(function* (d: ServiceDeps) {
     config: () => d.config(),
     /** Where the service's backend listens. */
     baseUrl: () => `http://${joinHostPort(host, d.port)}`,
+    /** What requests to the resident backend carry. */
+    headers: (): Endpoint["headers"] => lifecycle.resident()?.headers ?? {},
     resolve,
     demand,
     previewAdmission,

@@ -29,6 +29,8 @@ export interface Options extends PolicyOptions {
   readonly handler: InnerHandler
   /** Whose runs a request may see. */
   readonly owner: Effect.Effect<string, never, HttpServerRequest.HttpServerRequest>
+  /** Whether the caller holds the permission of the /v1 route a run wraps. */
+  readonly permitted: (target: string) => Effect.Effect<boolean>
   /** "" or absent keeps runs in memory only. */
   readonly dir?: string | undefined
 }
@@ -63,6 +65,7 @@ export class Manager {
     this.lifecycle = new RunLifecycle({
       handler: options.handler,
       owner: options.owner,
+      permitted: options.permitted,
       policy,
       retained: this.retained,
       checkpoints: this.checkpoints

@@ -111,6 +111,29 @@ describe("a root is as it was", () => {
   })
 })
 
+test.each([
+  ["a restore", undefined],
+  ["an undo", "before"]
+])("%s removes what a restore killed while writing its journal left, and nothing else", async (_, crashAt) => {
+  const set = await staged()
+  const at = (name: string) => join(set.r.dir, name)
+  const left = [1, 2].map((n) => `${RESTORE_JOURNAL_NAME}.${String(n).repeat(16)}.tmp`)
+  const others = [`${RESTORE_JOURNAL_NAME}.notes.tmp`, `notes.json.${"1".repeat(16)}.tmp`]
+  const link = `${RESTORE_JOURNAL_NAME}.${"a".repeat(16)}.tmp`
+  const leave = () => {
+    for (const name of [...left, ...others]) write(at(name), "{")
+    fs.symlinkSync(at(others[0]!), at(link))
+  }
+  if (crashAt === undefined) leave()
+  await committing(set, crashAt === undefined ? {} : stopAt(crashAt, "crash"))
+  if (crashAt !== undefined) {
+    leave()
+    await ok(undo(set.r.dir))
+  }
+  const temporary = fs.readdirSync(set.r.dir).filter((name) => name.endsWith(".tmp"))
+  expect(temporary.sort()).toEqual([...others, link].sort())
+})
+
 describe("a disk that fails", () => {
   const errno = (code: string) => Object.assign(new Error(code), { code })
   const syncing = (sync: (call: number) => Error | undefined) => {

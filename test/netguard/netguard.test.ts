@@ -1,10 +1,11 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** Which addresses a download may reach, however they're written, resolved, redirected to or proxied. */
-import { afterEach, beforeEach, describe, expect, test } from "bun:test"
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test"
 import { Effect } from "effect"
 import { HttpClient } from "effect/http"
 import type { LookupAddress } from "node:dns"
+import * as os from "node:os"
 import * as N from "../../src/netguard/netguard.ts"
 import { cleanupStack } from "../fixture.ts"
 
@@ -34,7 +35,17 @@ const ADDRESSES: Record<N.Class, ReadonlyArray<string>> = {
     ...["169.254.169.254", "169.254.0.1", "::ffff:169.254.169.254", "64:ff9b::a9fe:a9fe", "fd00:ec2::254", "fe80::1"],
     ...["100.100.100.200", "168.63.129.16", "192.0.0.192", "0.0.0.0", "0.1.2.3", "::", "224.0.0.1", "240.0.0.1"],
     ...["255.255.255.255", "ff02::1", "192.0.2.1", "198.51.100.1", "203.0.113.1", "198.18.0.1", "2001:db8::1"],
-    ...["2002:7f00:1::", "2001:0:7f00:1::", "::127.0.0.1", "::10.0.0.1", "fe80::1%en0", "", "not an address"]
+    ...[
+      "2002:7f00:1::",
+      "2001:0:7f00:1::",
+      "::127.0.0.1",
+      "::10.0.0.1",
+      "64:ff9b:1::a00:1",
+      "fec0::1",
+      "fe80::1%en0",
+      "",
+      "not an address"
+    ]
   ]
 }
 test.each(Object.entries(ADDRESSES).flatMap(([kind, ips]) => ips.map((ip) => [kind as N.Class, ip] as const)))(
@@ -43,6 +54,19 @@ test.each(Object.entries(ADDRESSES).flatMap(([kind, ips]) => ips.map((ip) => [ki
     expect(N.classify(ip)).toBe(kind)
   }
 )
+
+test("an address of this computer or its network is private, even a public one", () => {
+  const entry = { netmask: "", mac: "", internal: false }
+  const interfaces = spyOn(os, "networkInterfaces").mockReturnValue({
+    en0: [
+      { ...entry, family: "IPv4", address: "8.8.4.4", cidr: "8.8.4.4/24" },
+      { ...entry, family: "IPv6", address: "2606:4700:1::5", cidr: "2606:4700:1::5/64", scopeid: 0 }
+    ]
+  })
+  undo.add(() => interfaces.mockRestore())
+  const classes = ["8.8.4.4", "8.8.4.9", "2606:4700:1::9", "8.8.8.8", "2606:4700:2::9"].map(N.classify)
+  expect(classes).toEqual(["private", "private", "private", "public", "public"])
+})
 
 describe("a URL", () => {
   test.each([
@@ -244,6 +268,16 @@ describe("a proxy", () => {
     expect(await outcome({}, "http://models.example.com/")).toBe("reached")
     expect(proxy.reached.length).toBe(1)
   })
+
+  test.each(["file:///etc/hosts", "data:text/plain,secret", "blob:nodedata:1", "ftp://models.example.com/m.gguf"])(
+    "never leads anywhere but http and https: %s",
+    async (elsewhere) => {
+      setProxies({ HTTP_PROXY: serve(() => new Response(null, { status: 302, headers: { location: elsewhere } })).url })
+      const anywhere = { allowPrivate: true, allowHosts: ["", "models.example.com"] }
+      expect(await outcome(anywhere, elsewhere)).toBe("refused")
+      expect(await outcome(anywhere, "http://models.example.com/")).toBe("refused")
+    }
+  )
 
   test("is taken from the variable of the scheme, and never for this machine", () => {
     setProxies({ HTTPS_PROXY: "proxy.example:3128" })

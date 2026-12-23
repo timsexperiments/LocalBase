@@ -66,7 +66,7 @@ export const scopedStore = <E, R>(
 export const checkOtelEnvironment = Effect.mapError(resolveOtelWithEnvironment("", "", 100), (e) => inputf(e.message))
 
 /** initializes the root, opens (and migrates) its store, and writes the defaults on a fresh one. */
-export const openEnv = Effect.fn("cmd.openEnv")(function* (globalRoot: string, stderr?: Writer) {
+export const openEnv = Effect.fnUntraced(function* (globalRoot: string, stderr?: Writer) {
   yield* checkOtelEnvironment
   const r = yield* root.init(yield* root.resolve(globalRoot))
   const st = yield* scopedStore(Store.open(r.db))
@@ -106,7 +106,7 @@ export const openEnv = Effect.fn("cmd.openEnv")(function* (globalRoot: string, s
 export const save = (e: Env, cfg: Store.Config) => saveAs(e, cfg, false)
 
 /** {@link save}, or with `marking` also recording a pending restart and writing `settings` with it. */
-export const saveAs = Effect.fn("cmd.saveAs")(function* (
+export const saveAs = Effect.fnUntraced(function* (
   e: Env,
   cfg: Store.Config,
   marking: boolean,

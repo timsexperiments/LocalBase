@@ -216,4 +216,4 @@ export const extract = (fd: number, dir: string): Effect.Effect<Manifest, Refuse
     readSync(() => new GzipReader(fd), notABackup),
     (gz) => unpack(gz, dir),
     (gz) => Effect.sync(() => gz.close())
-  ).pipe(Effect.withSpan("backup.extract"))
+  )

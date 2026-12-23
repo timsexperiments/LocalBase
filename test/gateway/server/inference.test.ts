@@ -28,7 +28,7 @@ import { mediaGateway, MODALITIES, openModality, SPEECH_MODEL, TRANSCRIPTION_MOD
 
 const cleanup = cleanupStack()
 afterEach(async () => {
-  for (const name of ["FAKE_CANCEL_LOG", "FAKE_DELAY_MS", "FAKE_STARTUP_MS"]) delete process.env[name]
+  for (const name of ["GGML_FAKE_CANCEL_LOG", "GGML_FAKE_DELAY_MS", "GGML_FAKE_STARTUP_MS"]) delete process.env[name]
   await cleanup.run()
 })
 
@@ -277,7 +277,7 @@ describe("an emergency stop", () => {
   }
 
   test("answers a waiting request 503", async () => {
-    process.env["FAKE_DELAY_MS"] = "2000"
+    process.env["GGML_FAKE_DELAY_MS"] = "2000"
     const { own, critical } = await emergency()
     const [r] = await Promise.all([own.chat("hi"), critical()])
     expect(retryable(r)).toEqual([503, "service_unavailable", true])
@@ -294,7 +294,7 @@ describe("an emergency stop", () => {
 })
 
 test("a model is held from the moment it starts loading", async () => {
-  process.env["FAKE_STARTUP_MS"] = "800"
+  process.env["GGML_FAKE_STARTUP_MS"] = "800"
   const own = await newGateway({ fake: true, noAuth: true })
   expect(own.llm.loadedOrLoading()).toEqual([])
   const done = own.chat("hi")
@@ -350,7 +350,7 @@ describe("limits on what a backend sends", () => {
 
   test("a stream that goes quiet ends with an error, and so does the backend's work", async () => {
     const cancelLog = join(cleanup.dir(), "cancel.log")
-    process.env["FAKE_CANCEL_LOG"] = cancelLog
+    process.env["GGML_FAKE_CANCEL_LOG"] = cancelLog
     const own = await newGateway({ fake: true, noAuth: true, streamIdleLimitMs: 300 })
     const r = await own.chat("fake:stall", { stream: true })
     expect(r.body).toContain(`"content":"hello`)
@@ -359,7 +359,7 @@ describe("limits on what a backend sends", () => {
   })
 
   test("a stream may take its time to start", async () => {
-    process.env["FAKE_DELAY_MS"] = "900"
+    process.env["GGML_FAKE_DELAY_MS"] = "900"
     const own = await newGateway({ fake: true, noAuth: true, streamIdleLimitMs: 300 })
     expect((await own.chat("fake:burst 5", { stream: true })).body).toContain("[DONE]")
   })
@@ -396,7 +396,7 @@ describe("a lookup that fails is not an answer about what was looked up", () => 
 })
 
 test("a client that leaves before the backend answers is cancelled, not failed", async () => {
-  process.env["FAKE_DELAY_MS"] = "10000"
+  process.env["GGML_FAKE_DELAY_MS"] = "10000"
   const ended: Array<RunSpan> = []
   const tracing = makeTracer({ sampler: "parentbased_always_on", sampleRatio: 1 }, (s) => ended.push(s))
   let waiting = false

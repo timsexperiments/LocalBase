@@ -14,6 +14,7 @@ import { Data, Effect, Layer } from "effect"
 import { FetchHttpClient, HttpClient } from "effect/http"
 import * as dns from "node:dns"
 import type { LookupAddress, LookupAllOptions, LookupOneOptions } from "node:dns"
+import { networkInterfaces } from "node:os"
 import { makeAgents, nodeRequest, requestParts } from "../localhttp/nodeFetch.ts"
 import { quoted } from "../termsafe/termsafe.ts"
 import { contains, isLoopback, parseAddr, parsePrefix, unmap, type Addr, type Prefix } from "./addr.ts"
@@ -50,6 +51,8 @@ const NEVER = [
   "2001::/32", // Teredo: carries an IPv4 address it can reach
   "2001:db8::/32", // documentation
   "2002::/16", // 6to4: carries an IPv4 address
+  "64:ff9b:1::/48", // local-use NAT64: carries an IPv4 address of this network
+  "fec0::/10", // site-local, deprecated
   "fd00:ec2::254/128" // AWS metadata
 ].map(parsePrefix)
 
@@ -71,6 +74,12 @@ const NAT64 = parsePrefix("64:ff9b::/96")
 /** The deprecated IPv4-compatible form: never a real destination. */
 const COMPAT = parsePrefix("::/96")
 
+/** This computer's own addresses and the networks they are on, public ones included. */
+const onOwnNetwork = (a: Addr): boolean =>
+  Object.values(networkInterfaces())
+    .flatMap((addresses) => addresses ?? [])
+    .some(({ cidr }) => cidr !== null && contains(parsePrefix(cidr), a))
+
 /** What an address is. A string that isn't an address is never reachable. */
 export const classify = (ip: Addr | string | undefined): Class => {
   const parsed = typeof ip === "string" ? parseAddr(ip) : ip
@@ -79,12 +88,18 @@ export const classify = (ip: Addr | string | undefined): Class => {
   if (contains(NAT64, a)) return classify(a.slice(12))
   if (a.length === 16 && contains(COMPAT, a) && !isLoopback(a)) return Never
   if (NEVER.some((p) => contains(p, a))) return Never
-  if (PRIVATE.some((p) => contains(p, a))) return Private
+  if (PRIVATE.some((p) => contains(p, a)) || onOwnNetwork(a)) return Private
   return Public
 }
 
-export class BlockedError extends Data.TaggedError("BlockedError")<{ readonly host: string; readonly class: Class }> {
+export class BlockedError extends Data.TaggedError("BlockedError")<{
+  readonly host: string
+  readonly class: Class
+  readonly scheme?: string
+}> {
   override get message() {
+    if (this.scheme !== undefined)
+      return `refusing to open a ${this.scheme}: address: downloads use only http and https`
     return this.class === Never
       ? `refusing to connect to ${this.host}: downloads never use link-local, metadata or reserved addresses`
       : `refusing to connect to ${this.host}: it is a private or local address`
@@ -194,12 +209,14 @@ const localName = (host: string) => {
   return LOCAL_SUFFIXES.some((s) => h === s || h.endsWith("." + s))
 }
 
+const DOWNLOAD_PROTOCOLS = ["http:", "https:"]
+
 /** The host without brackets or port. */
 const hostname = (u: URL) => u.hostname.replace(/^\[|\]$/g, "")
 
 /**
- * Refuses a destination that can be judged without connecting: an address in any form, or a name
- * that only exists locally. This is what protects a request going through a proxy, which resolves
+ * Refuses a destination that can be judged without connecting: a scheme other than http and https
+ * (Bun's fetch also reads files and data URLs), an address in any form, or a name that only exists locally. This is what protects a request going through a proxy, which resolves
  * the name itself. A URL that doesn't parse is refused: nothing can fetch it to judge.
  */
 export const checkUrl = (p: Policy, url: URL | string): BlockedError | undefined => {
@@ -210,6 +227,8 @@ export const checkUrl = (p: Policy, url: URL | string): BlockedError | undefined
     return new BlockedError({ host: String(url), class: Never })
   }
   const host = hostname(u)
+  if (!DOWNLOAD_PROTOCOLS.includes(u.protocol))
+    return new BlockedError({ host, class: Never, scheme: u.protocol.slice(0, -1) })
   if (allowsHost(p, host)) return undefined
   const ip = literal(host)
   if (ip !== undefined) return check(p, host, ip)

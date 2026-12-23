@@ -41,7 +41,7 @@ export const checkDatabase = (dbPath: string, o: Options) =>
         yield* checkForeignKeys(sql)
       }),
     closeConn
-  ).pipe(Effect.withSpan("backup.checkDatabase"))
+  )
 
 /**
  * Refuses a database holding more than a root could, before anything reads it into

@@ -99,7 +99,7 @@ export const sha256File = (path: string): Effect.Effect<string, FileSystemError>
       return h.digest("hex")
     },
     catch: (e) => FileSystemError.from(path, e)
-  }).pipe(Effect.withSpan("download.sha256File"))
+  }).pipe(Effect.withSpan("download.checksum"))
 
 // ---- resuming
 
@@ -264,6 +264,10 @@ const attempt = Effect.fnUntraced(function* (client: Client, d: Download, offset
 /** Fetches d.url into d.partial, resuming from its current size. The caller verifies and publishes. */
 export const download = Effect.fn("download.file")(function* (client: Client, d: Download) {
   const { partial, expected } = d
+  yield* Effect.annotateCurrentSpan({
+    "server.address": new URL(d.url).hostname,
+    ...(expected > 0 ? { "localbase.download.bytes": expected } : {})
+  })
   for (let i = 0; i < 2; i++) {
     let offset = sizeOf(partial) ?? 0
     if (expected > 0 && offset > expected) {

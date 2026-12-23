@@ -316,9 +316,10 @@ export class Log {
   /** A backup being written: whether it holds secrets, and its size. */
   backupCreated(secretsIncluded: boolean, bytes: number) {
     return this.record(
-      "backup.created",
-      ["event", "backup.created"],
-      ["category", "audit"],
+      "Backup created.",
+      ["event", "audit.backup-created"],
+      ["actor_kind", "cli"],
+      ["actor_id", ""],
       ["component", "backup"],
       ["secretsIncluded", secretsIncluded],
       ["bytes", bytes]
@@ -328,9 +329,10 @@ export class Log {
   /** A backup being restored into this root. */
   backupRestored(r: Restored) {
     return this.record(
-      "backup.restored",
-      ["event", "backup.restored"],
-      ["category", "audit"],
+      "Backup restored.",
+      ["event", "audit.backup-restored"],
+      ["actor_kind", "cli"],
+      ["actor_id", ""],
       ["component", "backup"],
       ["secretsIncluded", r.secretsIncluded],
       ["revocationsKept", r.revocationsKept],

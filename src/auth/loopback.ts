@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** Where a request comes from. */
-import { type AuthRequest, header, ipIsLoopback } from "./web.ts"
+import { type AuthRequest, header, headerNames, ipIsLoopback } from "./web.ts"
 import { splitHostPort } from "../shared/address.ts"
 
 /**
@@ -9,16 +9,7 @@ import { splitHostPort } from "../shared/address.ts"
  * loopback socket when the proxy runs on this machine, so the socket alone says nothing about where the
  * person is.
  */
-export const PROXY_HEADERS = [
-  "Forwarded",
-  "X-Forwarded-For",
-  "X-Forwarded-Host",
-  "X-Forwarded-Proto",
-  "X-Real-Ip",
-  "Cf-Connecting-Ip",
-  "Cf-Ray",
-  "Cf-Access-Jwt-Assertion"
-]
+const PROXY_HEADER = /^(forwarded|x-forwarded-.+|x-real-ip|via|cdn-loop|cf-.+|true-client-ip|tailscale-.+)$/i
 
 /**
  * Whether an HTTP Host names this machine: localhost or a loopback address, with or without a port. Any
@@ -33,7 +24,7 @@ export const loopbackHost = (hostport: string): boolean => {
 }
 
 /** Whether a request carries any proxy or tunnel header. */
-export const proxied = (r: AuthRequest): boolean => PROXY_HEADERS.some((name) => header(r.headers, name) !== "")
+export const proxied = (r: AuthRequest): boolean => headerNames(r.headers).some((name) => PROXY_HEADER.test(name))
 
 /**
  * Whether a browser, if one sent this, sent it from this page's own origin. Clients that are not

@@ -315,6 +315,13 @@ export class Guard {
     return undefined
   }
 
+  /** Judges inviting a removed person back, which returns every binding and the default role to them. */
+  checkRestore(holds: ReadonlyArray<string>, email: string): AccessError | undefined {
+    const u = this.user(email)
+    if (u?.status === "removed" && missing(holds, this.userReach(u)).length > 0) return ERR_WIDER_USER
+    return undefined
+  }
+
   /**
    * Judges replacing the policy with next (undefined: clearing it). What stays the same needs nothing;
    * everything that changes needs what it touches, before and after. Moving between no policy and a

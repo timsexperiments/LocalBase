@@ -75,7 +75,7 @@ export const serveCommand = (): Cmd => ({
       "Enable API key authentication (--no-auth disables it: local development only, on loopback, never tunneled)"
     ),
     opt("auth-mode", "<bearer|x-api-key|either>", "Authentication header mode"),
-    flag("bypass-memory-check", "Start despite model memory warnings"),
+    flag("bypass-memory-check", "Load models that don't fit in system or GPU memory too"),
     opt("log-level", "<debug|info|warn|error>", "Minimum event severity (default info)")
   ],
   run: serve
@@ -94,7 +94,7 @@ const AUTH_MODES = ["bearer", "x-api-key", "either"] as const
 const isAuthMode = (s: string): s is (typeof AUTH_MODES)[number] => (AUTH_MODES as ReadonlyArray<string>).includes(s)
 
 /** serve's flags, checked before anything starts. */
-export const serveOptions = Effect.fn("cmd.serveOptions")(function* (c: Ctx) {
+export const serveOptions = Effect.fnUntraced(function* (c: Ctx) {
   let logLevel: number | undefined
   const level = c.string("log-level")
   if (level !== "") {

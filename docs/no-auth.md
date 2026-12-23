@@ -13,7 +13,7 @@
 | Request | Routes |
 | --- | --- |
 | A `Host` other than a loopback address or `localhost` | All |
-| Any proxy header: `Forwarded`, `X-Forwarded-*`, `X-Real-Ip`, `Cf-Connecting-Ip`, `Cf-Ray`, `Cf-Access-Jwt-Assertion` | All |
+| Any proxy header: `Forwarded`, `X-Forwarded-*`, `X-Real-Ip`, `Via`, `Cdn-Loop`, `CF-*`, `True-Client-Ip`, `Tailscale-*` | All |
 | An `Origin` other than this gateway's, or a `Sec-Fetch-Site` other than `same-origin` or `none` | `/v1/`, `/_localbase/`, `/app/api/`, `/app/session` |
 
 **Why loopback alone isn't enough:** any web page in a browser on your computer can send requests to it, a page can rebind its own name to `127.0.0.1`, and a tunnel on your computer connects from loopback. These rules exist to stop those.

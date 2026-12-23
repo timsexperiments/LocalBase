@@ -230,7 +230,8 @@ const generateSpeech = (h: Handler, lease: ServiceLease, req: SpeechRequest, t: 
       backendCall(
         h,
         t,
-        lease.baseUrl + path,
+        lease,
+        path,
         { headers: { "content-type": "application/json" }, body },
         signal,
         speechFetch
@@ -377,7 +378,7 @@ export const speech = (h: Handler) =>
         if (lease.interrupted()) return yield* Effect.flip(memoryInterrupted(t))
         switch (err.kind) {
           case "voice":
-            yield* t.finish("error", 400, "")
+            yield* t.finish("error", 400, "voice_not_supported")
             return yield* new ApiError.ApiError({
               status: 400,
               type: "invalid_request_error",
@@ -388,10 +389,10 @@ export const speech = (h: Handler) =>
           case "gone":
             return yield* Effect.flip(backendGone(t, "TTS"))
           case "busy":
-            yield* t.finish("error", 503, "")
+            yield* t.finish("error", 503, "backend_busy")
             return yield* ApiError.serviceUnavailable("TTS")
           default:
-            yield* t.finish("error", 502, "")
+            yield* t.finish("error", 502, "backend_error")
             return yield* ApiError.upstreamFailure(err.message)
         }
       }

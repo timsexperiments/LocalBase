@@ -13,6 +13,9 @@
 //                          X-Generated-Frames carries the frame count.
 //                          503 when another generation is running.
 //
+// Any web page in the user's browser can connect to a loopback port, so when
+// LOCALBASE_BACKEND_KEY is set, every request must carry it as a bearer token.
+//
 // Audio is flushed at the pipeline's own vocoder window boundaries, so the
 // streamed PCM is identical to what the one-shot llama-tts binary writes.
 
@@ -31,6 +34,7 @@
 #include <atomic>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <map>
 #include <memory>
@@ -339,6 +343,14 @@ int main(int argc, char ** argv) {
     httplib::Server svr;
     svr.set_payload_max_length(64 * 1024);
     svr.new_task_queue = [] { return new httplib::ThreadPool(4); };
+    svr.set_pre_routing_handler([](const httplib::Request & req, httplib::Response & res) {
+        const char * key = std::getenv("LOCALBASE_BACKEND_KEY");
+        if (key == nullptr || *key == '\0' || req.get_header_value("Authorization") == std::string("Bearer ") + key) {
+            return httplib::Server::HandlerResponse::Unhandled;
+        }
+        send_error(res, 401, "missing or wrong key");
+        return httplib::Server::HandlerResponse::Handled;
+    });
 
     svr.Get("/health", [&](const httplib::Request &, httplib::Response & res) {
         res.set_content(json{{"status", "ok"}, {"sample_rate", rt->sample_rate}}.dump(), "application/json");

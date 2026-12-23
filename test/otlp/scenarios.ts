@@ -14,6 +14,9 @@ import { removeDir, tempDir } from "../fixture.ts"
 
 export { CHAT }
 export const OTHER_CHAT = "qwen3.8-27b-q4_k_m"
+export const EMBEDDING = "qwen3-embedding-0.6b-q8_0"
+export const IMAGE = "dreamshaper-8-lcm"
+const QUEUE_CAPACITY = 16
 
 /** Private values, by where a request carries them. */
 export const PRIVATE = {
@@ -27,6 +30,7 @@ export const PRIVATE = {
   email: "zebra-person",
   homeUser: "zebra-home-user",
   homeFile: "zebra-home-file",
+  spacedFile: "zebra spaced name",
   model: "zebra-model-name",
   keyName: "zebra-key-name",
   refusedKey: "zebra-refused-key",
@@ -39,18 +43,25 @@ const TRACED = [
   "stream",
   "loading",
   "queued",
+  "crowd",
+  "queueFull",
   "switching",
   "refused",
   "failed",
+  "crashed",
   "cancelled",
   "transcription",
+  "embedding",
+  "image",
   "run",
+  "runFailed",
   "page",
   "change",
   "invitation",
   "hubToken",
   "import",
   "importFile",
+  "importFailed",
   "unmatched",
   "unauthorized"
 ] as const
@@ -73,7 +84,7 @@ export const startTraced = async (collectorUrl: string, env: Record<string, stri
     env: {
       OTEL_EXPORTER_OTLP_ENDPOINT: collectorUrl,
       OTEL_EXPORTER_OTLP_HEADERS: `x-token=${PRIVATE.collectorToken}`,
-      FAKE_STARTUP_MS: "300",
+      GGML_FAKE_STARTUP_MS: "300",
       ...env
     }
   })
@@ -163,13 +174,27 @@ export const sendEveryKind = async (gateway: Gateway) => {
   const held = await chat("cancelled", "fake:stall", { stream: true }, { signal: holding.signal })
   await held.body!.getReader().read()
   const queued = settled(chat("queued", reply), 200)
+  const leaving = new AbortController()
+  const crowd = Array.from({ length: QUEUE_CAPACITY - 1 }, () =>
+    chat("crowd", reply, {}, { signal: leaving.signal }).catch(() => undefined)
+  )
   await Bun.sleep(200)
+  await settled(chat("queueFull", reply), 429)
+  leaving.abort()
+  await Promise.all(crowd)
   holding.abort()
   await queued
 
   await settled(chat("switching", reply, { model: OTHER_CHAT }), 200)
   await settled(chat("refused", reply, { model: PRIVATE.model }), 404)
   await settled(chat("failed", `fake:die ${PRIVATE.prompt}`), 503)
+  const crashing = (await chat("crashed", "fake:slow 200", { stream: true })).body!.getReader()
+  await crashing.read()
+  await gateway.killBackends("llama-server")
+  while (!(await crashing.read()).done);
+  await settled(send("embedding", "/v1/embeddings", { json: { model: EMBEDDING, input: PRIVATE.prompt } }), 200)
+  const picture = { model: IMAGE, prompt: PRIVATE.prompt, size: "512x512" }
+  await settled(send("image", "/v1/images/generations", { json: picture }), 200)
 
   const audio = new FormData()
   audio.append("file", new Blob([new Uint8Array(wav(1))]), `${PRIVATE.audioName}.wav`)
@@ -177,20 +202,20 @@ export const sendEveryKind = async (gateway: Gateway) => {
   audio.append("prompt", PRIVATE.spokenHint)
   await settled(send("transcription", "/v1/audio/transcriptions", { method: "POST", body: audio }), 200)
 
-  const run = JSON.parse(
-    await settled(
-      send("run", "/_localbase/runs/v1/chat/completions", {
-        json: { model: CHAT, stream: true, messages: [{ role: "user", content: reply }] }
-      }),
-      202
-    )
-  ) as { readonly id: string }
-  await eventually("the run", async () => {
-    const answer = await fetch(`${gateway.base}/_localbase/runs/${run.id}`, {
-      headers: { authorization: `Bearer ${key}` }
-    })
-    return ((await answer.json()) as { readonly status: string }).status === "completed"
-  })
+  const field = async (path: string, name: string) => {
+    const answer = await fetch(gateway.base + path, { headers: { authorization: `Bearer ${key}` } })
+    return ((await answer.json()) as Record<string, unknown>)[name]
+  }
+  for (const [name, content, status] of [
+    ["run", reply, "completed"],
+    ["runFailed", "fake:die", "failed"]
+  ] as const) {
+    const json = { model: CHAT, stream: true, messages: [{ role: "user", content }] }
+    const run = JSON.parse(await settled(send(name, "/_localbase/runs/v1/chat/completions", { json }), 202)) as {
+      readonly id: string
+    }
+    await eventually(name, async () => (await field(`/_localbase/runs/${run.id}`, "status")) === status)
+  }
 
   const { cookie, linkToken } = await signIn(gateway)
   await settled(send("page", `/app/settings?note=${PRIVATE.query}`, { headers: { authorization: "", cookie } }), 200)
@@ -217,9 +242,11 @@ export const sendEveryKind = async (gateway: Gateway) => {
     send("hubToken", "/_localbase/hf-token", { json: { action: "save", token: `hf_${PRIVATE.hubToken}` } }),
     200
   )
-  const importing = (name: Traced, action: string, source: string, status: number) =>
+  const importing = (name: Traced, action: string, source: string, status: number, more: object = {}) =>
     settled(
-      send(name, "/_localbase/model-imports", { json: { action, source, task: "chat", id: "imported-model" } }),
+      send(name, "/_localbase/model-imports", {
+        json: { action, source, task: "chat", id: "imported-model", ...more }
+      }),
       status
     )
   await importing("import", "resolve", `/Users/${PRIVATE.homeUser}/models/${PRIVATE.homeFile}.gguf`, 400)
@@ -227,6 +254,11 @@ export const sendEveryKind = async (gateway: Gateway) => {
   mkdirSync(models)
   writeFileSync(join(models, `${PRIVATE.homeFile}.gguf`), "not a model")
   await importing("importFile", "start", join(models, `${PRIVATE.homeFile}.gguf`), 202)
+  writeFileSync(join(models, `${PRIVATE.spacedFile}.gguf`), "not the model")
+  const wrong = { id: "wrong-model", sha256: "0".repeat(64) }
+  const spaced = join(models, `${PRIVATE.spacedFile}.gguf`)
+  const { job } = JSON.parse(await importing("importFailed", "start", spaced, 202, wrong)) as { readonly job: string }
+  await eventually("the import", async () => (await field(`/_localbase/model-imports?id=${job}`, "state")) === "failed")
   const named = { authorization: `Bearer ${madeKey}` }
   await settled(send("unmatched", `/v1/${PRIVATE.path}?api_key=${PRIVATE.query}`, { headers: named }), 404)
   await settled(send("unauthorized", "/v1/models", { headers: { authorization: `Bearer ${PRIVATE.refusedKey}` } }), 401)

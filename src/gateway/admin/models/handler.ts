@@ -36,26 +36,13 @@ export interface Options extends Omit<ManagementOptions, "changes"> {
   readonly auditActor?: Effect.Effect<{ readonly kind: string; readonly id: string }, never, Req> | undefined
   /** An imported model's task ("" when there is none). */
   readonly importedTask?: ((id: string) => Effect.Effect<string, unknown>) | undefined
-  /** Reports reads that failed; the headers to answer with (default: {@link reportReads}). */
-  readonly reportReads?: ((problems: ReadonlyArray<ReadError>) => Effect.Effect<Record<string, string>>) | undefined
+  /** Reports reads that failed; the headers to answer with. */
+  readonly reportReads: (problems: ReadonlyArray<ReadError>) => Effect.Effect<Record<string, string>>
   /** Answers /_localbase/models/{id}/admission. */
   readonly admissionApi?: ((id: string) => Effect.Effect<HttpServerResponse.HttpServerResponse, never, Req>) | undefined
   /** How long an unload waits for in-flight requests; 0 or undefined is UNLOAD_WAIT_MS. */
   readonly unloadWaitMs?: number | undefined
 }
-
-/** Logs each failed read and names the kinds in X-Localbase-Warning. */
-export const reportReads = (problems: ReadonlyArray<ReadError>): Effect.Effect<Record<string, string>> =>
-  Effect.gen(function* () {
-    const kinds: Array<string> = []
-    for (const p of problems) {
-      if (!kinds.includes(p.kind)) kinds.push(p.kind)
-      yield* Effect.logError("A listing is missing something it couldn't read.").pipe(
-        Effect.annotateLogs({ event: "models.read-failed", step: p.step, error: p.message })
-      )
-    }
-    return kinds.length > 0 ? { "x-localbase-warning": kinds.join(", ") } : {}
-  })
 
 /** Model management, discovery, imports and the /_localbase/models routes for one gateway. */
 export class Handler {

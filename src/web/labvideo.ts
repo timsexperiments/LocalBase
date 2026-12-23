@@ -248,7 +248,6 @@ export const labActive = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   const items: Array<LabItemView> = Auth.can(u.caller(r), "inference:video") ? yield* videoItems(u, r) : []
   for (const it of [...items, ...speechItems(u, r)]) if (it.Active) counts[it.Tool] = (counts[it.Tool] ?? 0) + 1
   w.headers.set("Content-Type", "application/json")
-  w.headers.set("Cache-Control", "no-store")
   w.write(JSON.stringify(counts) + "\n")
 })
 

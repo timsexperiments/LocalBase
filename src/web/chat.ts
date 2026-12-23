@@ -104,7 +104,6 @@ const dictationModel = (u: UI): string => {
 export const chatDefault = Effect.fnUntraced(function* (u: UI, _r: Req, w: Res) {
   const c = u.d.llm === undefined ? undefined : yield* u.d.llm.defaultModel(true)
   w.headers.set("Content-Type", "application/json")
-  w.headers.set("Cache-Control", "no-store")
   w.write(JSON.stringify(defaultChoiceJSON(c)) + "\n")
 })
 
