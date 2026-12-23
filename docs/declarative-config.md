@@ -56,7 +56,7 @@ minimumGb = 2
 | Setting | Meaning |
 | --- | --- |
 | `gateway.host`, `gateway.port` | Where the gateway listens |
-| `runtime.llmHost`, `runtime.llmPort` | Where the chat runtime listens. `sttHost` and `sttPort` do the same for transcription. Runtimes have no authentication, so `0.0.0.0` is treated as `127.0.0.1` |
+| `runtime.llmHost`, `runtime.llmPort` | Where the chat runtime listens. `sttHost` and `sttPort` do the same for transcription. Runtimes listen only on this computer, so `0.0.0.0` is treated as `127.0.0.1` |
 | `runtime.ctxSize` | The most context a chat model may use, 2048 or more |
 | `runtime.ctxMode` | `auto` lowers `ctxSize` to what memory allows. `explicit` uses it as it is, even if memory is tight |
 | `runtime.parallel` | How many chat requests run at once: `"auto"`, or 1 to 4 |

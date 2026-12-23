@@ -44,7 +44,7 @@ The gateway listens only on this computer unless you change its host. `0.0.0.0` 
 
 To run a second gateway on one computer, give it its own `--root` and `--port`, and `--runtime-port-base <port>`, which takes five ports in a row for the runtimes. A gateway refuses to start a runtime on a port something else holds.
 
-Runtimes have no authentication, so they listen only on this computer.
+Runtimes listen only on this computer, and [not all of them ask for a key](internals/threat-model.md#backend-ports).
 
 ## Environment variables
 
