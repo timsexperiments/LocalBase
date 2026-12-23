@@ -224,7 +224,7 @@ describe("answers", () => {
 })
 
 const roomyButTiny: HostProvider = {
-  topology: () => ({ unified: true, systemCapacity: 64 * GIB, gpuWorkingSetBytes: 1 << 20 }),
+  topology: () => ({ unified: true, systemCapacity: 1 << 20, gpuWorkingSetBytes: 1 << 20 }),
   snapshot: Effect.succeed({ available: 60 * GIB, pressure: "normal" }),
   footprint: () => Effect.succeed(undefined)
 }
