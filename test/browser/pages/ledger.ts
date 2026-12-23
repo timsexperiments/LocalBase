@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** What a run checked and what it found. */
+import { CHAT } from "../gateway.ts"
 
 export interface Page {
   readonly name: string
@@ -28,6 +29,10 @@ export const ALL_PAGES: ReadonlyArray<Page> = [
   { name: "voices", path: "/app/voices" },
   { name: "connect", path: "/app/connect" },
   { name: "settings", path: "/app/settings" },
+  { name: "usage", path: "/app/usage" },
+  { name: "model", path: `/app/models/m/${CHAT}` },
+  { name: "import", path: "/app/models/import" },
+  { name: "backends", path: "/app/backends" },
   { name: "admin-people", path: "/app/admin?section=people" },
   { name: "admin-access", path: "/app/admin?section=access" },
   { name: "admin-keys", path: "/app/admin?section=keys" },

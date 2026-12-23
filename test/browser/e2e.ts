@@ -6,8 +6,9 @@
  *   test/browser/e2e.sh [--out dir] [--keep]
  *
  * E2E_PART runs one part: journeys, matrix (every page at each width and theme) or people (two people
- * signing in on one browser profile). screenshots, which runs only when named, takes the README's
- * pictures. E2E_PAGES, E2E_WIDTHS and E2E_THEMES, comma-separated, narrow the matrix, and
+ * signing in on one browser profile). Two more run only when named: gallery takes a picture of every page
+ * and state to look at, and screenshots takes the README's. E2E_PAGES, E2E_WIDTHS and E2E_THEMES,
+ * comma-separated, narrow the matrix and the gallery, E2E_STATES picks states of the gallery, and
  * E2E_JOURNEYS picks journeys by a part of their names.
  * LOCALBASE_E2E_CHROME names another Chrome, LOCALBASE_E2E_CACHE the download cache,
  * LOCALBASE_E2E_SCRATCH the parent of the scratch directory and LOCALBASE_TEST_PORTS the ports.

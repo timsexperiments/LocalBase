@@ -19,7 +19,7 @@ import {
 } from "./journey.ts"
 import type { Tab } from "./tab.ts"
 
-const newLoginLink = async ({ gateway }: Setting) => {
+export const newLoginLink = async ({ gateway }: Pick<Setting, "gateway">) => {
   const { data } = JSON.parse(await gateway.cli("--json", "access", "login-link"))
   need(data?.url, "login-link printed no address")
   return data.url as string
@@ -56,6 +56,8 @@ export const SIGN_IN: Journey = {
         `/run out/.test(document.querySelector(".welcome-title")?.textContent)`
       )
       need(!(await other.hasSessionCookie()), "a used link set a session cookie")
+      await other.open(await newLoginLink(setting))
+      await other.until("a new link opened over the used one to sign in", SIGNED_IN)
     } finally {
       await other.close()
     }

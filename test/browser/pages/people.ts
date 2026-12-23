@@ -3,7 +3,7 @@
 /** Two people who sign in on one browser profile, and what is kept between them. */
 import { mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import type { Cli } from "../gateway.ts"
+import type { Cli, Gateway } from "../gateway.ts"
 import type { Lab } from "../lab.ts"
 import { type SignIn, startSignIn } from "../signInProvider.ts"
 import { click, fill, IS_SENDING, need, type Outcome, replyIncludes, sendMessage, travel } from "./journey.ts"
@@ -39,7 +39,7 @@ const inPage = (text: string) => `document.body.textContent.includes(${JSON.stri
 const SAVES_CHATS = `document.querySelector("[data-history-toggle]").checked`
 const PERSON = `document.documentElement.dataset.person`
 
-class People {
+export class People {
   constructor(
     readonly tab: Tab,
     private readonly provider: SignIn
@@ -236,7 +236,7 @@ const journeys: ReadonlyArray<{ readonly name: string; readonly run: (people: Pe
 ]
 
 /** Signs in through a provider of its own, so it needs its own gateway and Chrome. */
-export const checkPeople = async (lab: Lab): Promise<ReadonlyArray<Outcome>> => {
+export const withPeople = async <A>(lab: Lab, use: (people: People, gateway: Gateway) => Promise<A>): Promise<A> => {
   const dir = join(lab.dir, "sign-in")
   mkdirSync(dir)
   const provider = await startSignIn(dir, lab.takePort)
@@ -248,13 +248,17 @@ export const checkPeople = async (lab: Lab): Promise<ReadonlyArray<Outcome>> => 
     provider.gateway = gateway.base
     const devTools = await lab.startChrome("people", ["--ignore-certificate-errors"])
     const { openTab } = await openBrowser(devTools, provider.origin, lab.out)
-    const people = new People(await openTab(), provider)
+    return await use(new People(await openTab(), provider), gateway)
+  } finally {
+    provider.stop()
+  }
+}
+
+export const checkPeople = (lab: Lab): Promise<ReadonlyArray<Outcome>> =>
+  withPeople(lab, async (people, gateway) => {
     const outcomes: Array<Outcome> = []
     for (const { name, run } of journeys) {
       outcomes.push(await travel(name, people.tab, () => run(people, gateway.cli)))
     }
     return outcomes
-  } finally {
-    provider.stop()
-  }
-}
+  })
