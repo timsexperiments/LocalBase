@@ -59,7 +59,7 @@ test.each([
 ])("%s is an HTML page", async (_, as, path, status) => {
   const answer = await openApp({ as }).get(path)
   expect([answer.status, answer.headers.get("Content-Type")]).toEqual([status, "text/html; charset=utf-8"])
-  if (as.length === 0) expect(answer.body).not.toContain("tabbar")
+  expect(answer.body.includes('class="tabbar"')).toBe(as.length > 0)
 })
 
 test("signed out, a page shows sign-in and nothing of the app", async () => {

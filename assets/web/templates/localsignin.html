@@ -46,6 +46,7 @@
   {{else if eq .Mode "too-many"}}
   <h1 class="welcome-title">Too many tries</h1>
   <p class="mt-3 text-muted">Wait a minute and try again.</p>
+  <a class="btn btn-primary mt-5 w-full" href="/app/login">Try again</a>
   {{else}}
   <h1 class="welcome-title">Sign in to LocalBase</h1>
   {{template "localhelp" .}}

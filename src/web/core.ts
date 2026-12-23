@@ -131,6 +131,7 @@ const templateFuncs: Record<string, TemplateFunc> = {
   size: F.sizeText,
   studioName: (tool: string) => STUDIO_NAMES[tool] ?? "",
   themeColor,
+  upper: (s: string) => s.toUpperCase(),
   uses: F.usesText
 }
 
@@ -214,10 +215,10 @@ export class UI {
         const p = yield* u.principal(r)
         if (!Auth.authenticated(p)) return yield* u.askToSignIn(r, w)
         if (p.permissions.length === 0) return yield* u.noAccess(r, w, p)
+        r.principal = p
         if (!Auth.can(p, permission)) {
           return yield* u.refuse(r, w, 403, "forbidden", { Permission: permission })
         }
-        r.principal = p
         yield* next(u, r, w)
       })
   }
@@ -398,10 +399,13 @@ export class UI {
   loginHelp(r: AuthRequest, status: number): Response {
     return this.signInPage(status, { Mode: "help", Local: localRequest(r) })
   }
-  /** Posts the token in the URL fragment. */
+  /**
+   * Posts the token in the URL fragment. The query keeps the answer's address apart from a link's: a new
+   * link opened over a used one would otherwise change only the fragment, and the browser would stay put.
+   */
   loginOnce(_r: AuthRequest): Response {
     const script = new TrustedScript(LOCAL_REDEEM_SCRIPT)
-    return this.signInPage(200, { Mode: "redeem", Local: true, Action: LOCAL_ONCE_PATH, Script: script })
+    return this.signInPage(200, { Mode: "redeem", Local: true, Action: `${LOCAL_ONCE_PATH}?redeem`, Script: script })
   }
   /** A wrong, used or expired link, all answered alike. */
   loginExpired(r: AuthRequest, status: number): Response {

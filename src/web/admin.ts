@@ -46,11 +46,11 @@ export const admin = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   // Either of two permissions opens the page, so the guard runs only to turn someone away.
   if (!Auth.authenticated(p)) return yield* u.need("access:read", () => Effect.void)(u, r, w)
   if (p.permissions.length === 0) return yield* u.noAccess(r, w, p)
+  r.principal = p
   const sections = adminSections(p)
   if (sections.length === 0) {
     return yield* u.refuse(r, w, 403, "forbidden", { Permission: "access:read or keys:read" })
   }
-  r.principal = p
   const asked = r.queryGet("section")
   const section = sections.includes(asked) ? asked : (sections[0] as string)
   yield* u.render(r, w, "admin", yield* adminData(u, r, section, {}))
