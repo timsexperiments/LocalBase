@@ -171,6 +171,15 @@ export const serviceUnavailable = (service: string) =>
     headers: { "retry-after": "5" }
   })
 
+export const backendBusy = (message: string) =>
+  new ApiError({
+    status: 503,
+    type: "api_error",
+    code: "backend_busy",
+    message,
+    headers: { "retry-after": "5" }
+  })
+
 export const backendStartupFailed = (message: string) =>
   new ApiError({
     status: 503,

@@ -62,6 +62,7 @@ For everyone:
 - An environment variable that isn't valid stops the command with an error that names it. Some were ignored before. See [environment variables](docs/configuration.md#environment-variables).
 - The database and the data directory are private to your account.
 - The smallest context size is 2,048 tokens.
+- A speech runtime stuck on an earlier request is stopped after 10 seconds, and the request answers 503 `backend_busy` with `Retry-After`. It used to wait two minutes.
 - `start` and `restart` wait up to 10 seconds for the gateway to answer, and say where to look when it doesn't.
 - `config apply` restarts a service that is running or installed, and never installs one unless you pass `--restart always`. With neither, it saves the change.
 - Only a chat model can become the default chat model.

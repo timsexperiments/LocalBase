@@ -29,6 +29,9 @@ export const SPEECH_MAX_INPUT_CHARS = 256
 export const SPEECH_MAX_PCM_BYTES = SPEECH_MAX_FRAMES * 1920 * 2
 export const SPEECH_PCM_TYPE = "audio/pcm;rate=24000;channels=1;encoding=s16le"
 export const SPEECH_TIMEOUT_MS = 120_000
+/** A cancelled generation frees the backend within seconds, so one busy for longer is stuck. */
+const BUSY_LIMIT_MS = 10_000
+const BUSY_RETRY_MS = 100
 
 export const BUILT_IN_VOICES = ["default", "harbor", "willow", "af_heart", "af_bella"]
 export const CUSTOM_VOICE = /^voice-[0-9a-f]{12}$/
@@ -239,6 +242,24 @@ const generateSpeech = (h: Handler, lease: ServiceLease, req: SpeechRequest, t: 
         Effect.tap((r) => Effect.sync(() => (t.upstreamStatus = r.status))),
         Effect.mapError(gone)
       )
+    const busyLimit = h.opts.speechBusyForMs ?? BUSY_LIMIT_MS
+    const accepted = Effect.fnUntraced(function* (path: string, body: string) {
+      const busyUntil = Date.now() + busyLimit
+      for (;;) {
+        const resp = yield* call(path, body)
+        if (resp.status !== 503) return resp
+        yield* Effect.promise(() => resp.body?.cancel() ?? Promise.resolve())
+        if (Date.now() > busyUntil) {
+          yield* lease.kill()
+          return yield* new SpeechFailure({
+            kind: "busy",
+            message:
+              "The speech runtime was stuck on an earlier request and has been stopped. Try again to start it afresh."
+          })
+        }
+        yield* Effect.sleep(BUSY_RETRY_MS)
+      }
+    })
     switch (target.backend.adapter) {
       case "crispasr/v1": {
         // WAV, not PCM: CrispASR always watermarks raw PCM (it cannot carry C2PA), so only WAV
@@ -254,7 +275,7 @@ const generateSpeech = (h: Handler, lease: ServiceLease, req: SpeechRequest, t: 
           }
           payload["voice"] = file
         }
-        const resp = yield* call("/v1/audio/speech", JSON.stringify(payload))
+        const resp = yield* accepted("/v1/audio/speech", JSON.stringify(payload))
         const wav = yield* audioBody(resp, SPEECH_MAX_PCM_BYTES * 4 + (1 << 20))
         if (resp.status !== 200) return yield* upstream(`Speech runtime rejected the request (HTTP ${resp.status}).`)
         const pcm = wavSamples(wav)
@@ -265,34 +286,19 @@ const generateSpeech = (h: Handler, lease: ServiceLease, req: SpeechRequest, t: 
       }
       case "tts-server/v1": {
         const body = JSON.stringify({ input: req.input, voice: req.voice })
-        const busyFor =
-          h.opts.speechBusyForMs !== undefined && h.opts.speechBusyForMs > 0
-            ? h.opts.speechBusyForMs
-            : SPEECH_TIMEOUT_MS
-        const busyUntil = Date.now() + busyFor
-        for (;;) {
-          const resp = yield* call("/v1/generate", body)
-          if (resp.status === 503) {
-            // A cancelled generation finishes its window before the slot frees.
-            yield* Effect.promise(() => resp.body?.cancel() ?? Promise.resolve())
-            if (Date.now() > busyUntil)
-              return yield* new SpeechFailure({ kind: "busy", message: "the speech backend stayed busy" })
-            yield* Effect.sleep(100)
-            continue
-          }
-          if (resp.status !== 200) return yield* upstream(`Speech runtime rejected the request (HTTP ${resp.status}).`)
-          if (
-            resp.headers.get("x-audio-format") !== "s16le" ||
-            resp.headers.get("x-sample-rate") !== String(SPEECH_SAMPLE_RATE)
-          ) {
-            return yield* upstream("Speech runtime returned an unexpected audio format.")
-          }
-          const pcm = yield* audioBody(resp, SPEECH_MAX_PCM_BYTES)
-          if (pcm.length === 0 || pcm.length % (1920 * 2) !== 0) {
-            return yield* upstream("Speech runtime returned audio that is not a whole number of frames.")
-          }
-          return pcm
+        const resp = yield* accepted("/v1/generate", body)
+        if (resp.status !== 200) return yield* upstream(`Speech runtime rejected the request (HTTP ${resp.status}).`)
+        if (
+          resp.headers.get("x-audio-format") !== "s16le" ||
+          resp.headers.get("x-sample-rate") !== String(SPEECH_SAMPLE_RATE)
+        ) {
+          return yield* upstream("Speech runtime returned an unexpected audio format.")
         }
+        const pcm = yield* audioBody(resp, SPEECH_MAX_PCM_BYTES)
+        if (pcm.length === 0 || pcm.length % (1920 * 2) !== 0) {
+          return yield* upstream("Speech runtime returned audio that is not a whole number of frames.")
+        }
+        return pcm
       }
     }
     return yield* upstream(`${target.backend.name} does not generate speech in this LocalBase build`)
@@ -390,7 +396,7 @@ export const speech = (h: Handler) =>
             return yield* Effect.flip(backendGone(t, "TTS"))
           case "busy":
             yield* t.finish("error", 503, "backend_busy")
-            return yield* ApiError.serviceUnavailable("TTS")
+            return yield* ApiError.backendBusy(err.message)
           default:
             yield* t.finish("error", 502, "backend_error")
             return yield* ApiError.upstreamFailure(err.message)

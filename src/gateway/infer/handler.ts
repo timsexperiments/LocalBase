@@ -87,7 +87,7 @@ export interface Options {
   readonly noAuth: boolean
   readonly library?: Library | undefined
   readonly voices?: VoiceStore | undefined
-  /** How long a busy tts-server is waited out; undefined is 120 s. */
+  /** How long a busy speech backend is waited out before it is stopped; undefined is 10 s. */
   readonly speechBusyForMs?: number | undefined
   /** The relay's limits; undefined is 64 MiB and 5 minutes. */
   readonly relayBodyLimit?: number | undefined
