@@ -72,9 +72,7 @@ export const applyDocument = (dir: string, desired: Store.Config, catalog: Catal
       let restart = o.restart === "always"
       if (restart || (plan.restartRequired && o.restart === "auto") || o.wait) {
         const { service } = yield* manager.inspect(r, false)
-        restart = yield* Effect.fromResult(
-          restartDecision(o.restart, o.wait, plan.restartRequired, service.state, service.managerAvailable)
-        )
+        restart = yield* Effect.fromResult(restartDecision(o.restart, o.wait, plan.restartRequired, service))
       }
 
       let outcome: ReturnType<audit.Log["outcome"]> = {}

@@ -22,8 +22,9 @@ describe("applying a document", () => {
   const DEFERRED = "--wait requires"
   test.each([
     ["auto", false, true, "stopped", true, true],
-    ["auto", false, true, "not_installed", true, true],
+    ["auto", false, true, "not_installed", true, false],
     ["auto", false, true, "failed", true, true],
+    ["auto", false, true, "failed with no service", true, false],
     ["auto", false, true, "foreground", true, CANNOT],
     ["auto", false, true, "unknown", true, CANNOT],
     ["auto", false, true, "stopping", true, CANNOT],
@@ -35,6 +36,7 @@ describe("applying a document", () => {
     ["auto", true, false, "stopped", true, DEFERRED],
     ["auto", true, false, "not_installed", true, DEFERRED],
     ["always", true, false, "running", true, true],
+    ["always", false, true, "not_installed", true, true],
     ["always", false, false, "foreground", true, UNSAFE],
     ["always", false, false, "stopped", false, UNSAFE],
     ["never", false, true, "running", true, false],
@@ -43,7 +45,11 @@ describe("applying a document", () => {
   ] as const)(
     "--restart %s, wait %p, needs a restart %p, gateway %s, service manager %p: %p",
     (policy, wait, required, state, manager, want) => {
-      const r = restartDecision(policy, wait, required, state, manager)
+      const r = restartDecision(policy, wait, required, {
+        state: state.replace(" with no service", ""),
+        managerAvailable: manager,
+        definitionInstalled: state !== "not_installed" && !state.endsWith(" with no service")
+      })
       expect(Result.isSuccess(r) ? r.success : r.failure.message).toEqual(
         typeof want === "string" ? expect.stringContaining(want) : want
       )

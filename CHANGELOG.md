@@ -63,7 +63,7 @@ For everyone:
 - The database and the data directory are private to your account.
 - The smallest context size is 2,048 tokens.
 - `start` and `restart` wait up to 10 seconds for the gateway to answer, and say where to look when it doesn't.
-- Without a service manager, `config apply` saves a change that needs a restart instead of refusing it.
+- `config apply` restarts a service that is running or installed, and never installs one unless you pass `--restart always`. With neither, it saves the change.
 - Only a chat model can become the default chat model.
 - The command line and the admin API make the same checks and changes, and neither can undo a setting the other is saving.
 
