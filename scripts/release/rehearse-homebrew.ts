@@ -74,7 +74,7 @@ try {
   await run("brew", "tap", TAP, tap)
   await run("brew", "install", FORMULA)
   await run("brew", "test", FORMULA)
-  await run("brew", "style", TAP)
+  await run("brew", "style", FORMULA)
   await run("brew", "audit", "--strict", FORMULA)
 } finally {
   if (fs.existsSync(join(prefix, "Cellar/local-base"))) await run("brew", "uninstall", FORMULA)
