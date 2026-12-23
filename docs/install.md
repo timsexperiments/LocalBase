@@ -85,7 +85,7 @@ Press Ctrl+C to stop. To run in the background instead, use `.\local-base.exe st
 
 Data goes in `%LOCALAPPDATA%\LocalBase\data`. If you choose another place with `--root`, use a local NTFS drive that only your account, SYSTEM and Administrators can access.
 
-**What works:** chat, embeddings, transcription and image generation on the CPU, and Kokoro speech from imported weights with a matching voice. **NVIDIA is experimental** and unverified on real hardware. It needs driver 551.61 or later, and you choose it for each model with `models backend <id> --set llama.cpp-cuda` or `--set stable-diffusion.cpp-cuda`. Video needs NVIDIA and [experimental models](video-qualification.md) turned on.
+**What it has runtimes for:** chat, embeddings, transcription and image generation on the CPU, and Kokoro speech from imported weights with a matching voice. Nobody has [tried them on a real Windows computer](platforms.md) yet. **NVIDIA is experimental** and unverified on real hardware. It needs driver 551.61 or later, and you choose it for each model with `models backend <id> --set llama.cpp-cuda` or `--set stable-diffusion.cpp-cuda`. Video needs NVIDIA and [experimental models](video-qualification.md) turned on.
 
 ## Verify where a download came from
 

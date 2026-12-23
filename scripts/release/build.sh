@@ -86,7 +86,7 @@ notes() {
   [ -n "$section" ] || { echo "CHANGELOG.md has no notes for this version" >&2; exit 1; }
   {
     printf '%s\n' "$section"
-    printf '\n## Windows\n\nThe Windows executable has no Authenticode signature. See the [setup instructions](docs/install.md).\n'
+    printf '\n## Install\n\nSee [installing LocalBase](docs/install.md) for macOS, Linux and Windows.\n'
   } | sed -E "s@\]\(([A-Za-z0-9._-]+(/|\.md))@]($blob/\1@g"
 }
 

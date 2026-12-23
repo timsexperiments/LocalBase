@@ -7,12 +7,14 @@ This page says what has actually been run, and on what. "Not run" doesn't mean i
 | **macOS, Apple Silicon** | Works | Works | Works | Works | Experimental |
 | **Linux x86-64, with a GPU** | Not run | Not run | Not run | Not run | Not supported |
 | **Linux x86-64, no GPU** | Works slowly, with a lowered memory reserve | Needs Vulkan | Not run | Works with Mesa's CPU Vulkan driver | Not supported |
-| **Windows x64** ([preview](install.md#windows-x64-preview)) | CPU | CPU | Kokoro, imported | CPU | Needs NVIDIA, not run |
+| **Windows x64** ([preview](install.md#windows-x64-preview)) | CPU, not run | CPU, not run | Kokoro, imported, not run | CPU, not run | Needs NVIDIA, not run |
 | **Linux ARM64, macOS Intel** | No runtime | No runtime | No runtime | No runtime | Not supported |
 
 "No runtime" means the gateway, the web interface and the CLI run, but LocalBase packages nothing to run a model with. Those requests answer `409 backend_not_selected`. You can set `LOCALBASE_LLAMA_SERVER` or add your own backend with `local-base backends add`. Nobody has tried that there.
 
 **These results came from development builds of 0.2.0, some of them older than the current code,** on a Mac with an M4 Max and 64 GB, and on GitHub's Linux and Intel Mac machines. The released archives still have to be checked. See the [release checklist](release-checklist.md).
+
+**On Windows,** GitHub's machines build LocalBase, start the gateway, open its sign-in page and restart it. No model has a recorded run there, and nobody has tried it on a real computer.
 
 ## Runtimes LocalBase can download
 
@@ -45,6 +47,7 @@ A container isn't a real computer: signing in, a real reboot and GPUs are still 
 
 ## Not run anywhere yet
 
+- A real Windows computer, and any model on Windows.
 - Any NVIDIA GPU, and Vulkan on a Linux GPU.
 - A Mac with 8 or 16 GB of memory.
 - `local-base start` on a real Linux computer, outside a container.

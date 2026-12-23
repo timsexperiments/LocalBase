@@ -13,7 +13,7 @@ See the [versioning policy](docs/versioning.md) for what is stable before 1.0.
 ### Added
 
 - **Windows x64 preview:** an unsigned ZIP with CPU inference, a background task that starts at sign-in, and experimental, unverified NVIDIA support. See [installation](docs/install.md#windows-x64-preview).
-- **A redesigned web interface:** Chat, Models, Running now, voices, Settings and Admin, and Studio pages for Image, Speech, Transcribe, Video and Decisions.
+- **A redesigned web interface:** Chat, Models, Running now, voices, Settings and Admin, and Studio pages for Image, Speech, Transcribe, Video, Decisions and Search.
 - **Runs that survive leaving the page:** generation started in the web interface carries on, and the page picks it up when you return. Their output is kept in `<root>/runs/` in plain text for up to 30 minutes after they end.
 - **First-run sign-in link:** `local-base access login-link`, for a browser on the same computer. See [first-run sign-in](docs/first-run-sign-in.md).
 - **Stateless Responses API:** `POST /v1/responses` for text, JSON Schema output and function calls, with streaming.
@@ -82,10 +82,12 @@ For everyone:
 
 ### Known limits
 
-- Real NVIDIA hardware is untested, and Linux isn't qualified for everyday use. Its transcription, image and Qwen3 speech runtimes need glibc 2.38, so they don't run on Debian 12 or Ubuntu 22.04.
+- **Linux isn't qualified for everyday use.** Its transcription, image and Qwen3 speech runtimes need glibc 2.38, so they don't run on Debian 12 or Ubuntu 22.04. They also need a Vulkan driver, because they have no CPU version. Mesa's driver works without a GPU, slowly. See [what Linux needs](docs/install.md#what-linux-needs).
+- **Windows hasn't been tried on a real computer,** only started on GitHub's machines, without a model. The executable has no publisher signature, so Windows may warn or block it.
+- Intel Macs and Linux on ARM64 have no model runtimes.
+- Real NVIDIA hardware is untested.
 - Memory defaults haven't been checked on a Mac with 8 or 16 GB. The smallest chat model may be refused on 16 GB.
 - Real phones and microphones are untested, and video hasn't had a real run through the web page.
-- The Windows executable has no publisher signature, so Windows may warn or block it.
 - Upgrades have been rehearsed only with test keys, and not with a real Linux or Windows service. An upgrade between two signed public releases needs a second release.
 
 ## [0.1.0] - 2026-10-12
