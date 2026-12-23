@@ -16,7 +16,7 @@ sh install.sh
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `LOCALBASE_VERSION` | `latest` | Release to install, such as `0.2.0` |
+| `LOCALBASE_VERSION` | `latest` | Release to install, such as `0.2.0`. Nothing is installed if another version is served |
 | `LOCALBASE_INSTALL_DIR` | `~/.local/bin` | Where the executable goes |
 | `LOCALBASE_LICENSE_DIR` | `~/.local/share/doc/local-base` | Where the license texts go |
 | `LOCALBASE_RELEASE_URL` | GitHub releases | Download from this base URL instead: `https://`, `file://`, or `http://` on this computer |

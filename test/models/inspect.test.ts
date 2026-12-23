@@ -189,35 +189,13 @@ describe("pickles", () => {
     return Buffer.concat([...locals, listing, end])
   }
 
-  /**
-   * A ZIP of "data.pkl" behind a prefix that holds another directory header where the end record's
-   * bare offset points. Readers take that header only when a zip64 extra gives its size.
-   */
-  const rebased = (withZip64Extra: boolean): Uint8Array => {
-    const zip = zipOf("data.pkl")
-    const bareOffset = new DataView(zip.buffer, zip.byteOffset + zip.length - 22).getUint32(16, true)
-    const extra = withZip64Extra ? 12 : 0
-    const prefix = new Uint8Array(bareOffset + 46 + extra + 64)
-    prefix.set(u32s(0x04034b50))
-    const header = new DataView(prefix.buffer, bareOffset)
-    header.setUint32(0, 0x02014b50, true)
-    header.setUint32(20, 0xffffffff, true)
-    header.setUint16(30, extra, true)
-    if (withZip64Extra) {
-      header.setUint16(46, 0x0001, true)
-      header.setUint16(48, 8, true)
-    }
-    return Buffer.concat([prefix, zip])
-  }
-
   test.each([
     ["protocol 2", bytes("\x80\x02}q\x00.")],
     ["protocol 5", bytes("\x80\x05\x95\x00\x00\x00\x00")],
     ["a checkpoint, as PyTorch writes one", zipOf("archive/data.pkl", "archive/data/0", "archive/version")],
     ["a pickle at the top of a zip", zipOf("data.pkl")],
     ["a pickle named in capitals", zipOf("archive/DATA.PKL")],
-    ["a pickle named with a Kelvin sign, which folds to k", zipOf("archive/data.p\u212Al")],
-    ["a zip whose bare offset holds a header that is refused", rebased(false)]
+    ["a pickle named with a Kelvin sign, which folds to k", zipOf("archive/data.p\u212Al")]
   ])("%s is refused whatever it is called", (_, body) => {
     expect(inspectBytes("pytorch_model.bin", body)).toMatchObject({
       ...{ refused: true, problem: "it is a pickle, which runs code when something loads it" }
@@ -235,16 +213,24 @@ describe("pickles", () => {
   })
 
   test.each([
+    ["no directory", bytes("PK\x03\x04 and then nothing a zip would hold")],
+    ["a directory that lies about its count", zipOf("data.pkl").map((b, i, a) => (i === a.length - 12 ? 2 : b))],
+    ["a comment of another length", zipOf("data.pkl").map((b, i, a) => (i === a.length - 2 ? 9 : b))],
+    ["something before it", Buffer.concat([u32s(0x04034b50), zipOf("data.pkl")])]
+  ])("a zip with %s is refused, since its contents can't be checked", (_, body) => {
+    expect(inspectBytes("model.bin", body)).toMatchObject({
+      ...{ refused: true, problem: "it is a ZIP whose contents can't be checked" }
+    })
+  })
+
+  test.each([
     ["whisper weights", bytes("lmgg\x00\x00\x00\x00")],
     ["raw numbers", bytes("\x00\x00\x80\x3f\x00\x00\x00\x40")],
     ["raw numbers that start like a pickle of a later protocol", bytes("\x80\x06\x00\x00\x00\x00")],
     ["raw numbers that start like a pickle of an earlier one", bytes("\x80\x00\x00\x00\x00\x00")],
     ["a zip of something else", zipOf("voices/a.wav", "readme.txt")],
-    ["a file that only looks like a zip", bytes("PK\x03\x04 and then nothing a zip would hold")],
-    ["a zip whose directory lies about its count", zipOf("data.pkl").map((b, i, a) => (i === a.length - 12 ? 2 : b))],
     ["a zip with a pickle in a directory's name", zipOf("data.pkl/weights", "data.pkl/")],
     ["a zip with names that only start like a pickle", zipOf("data.pk", "data.pkls", "data.p\u212A")],
-    ["a zip whose bare offset holds a header that is taken", rebased(true)],
     ["text", bytes('{"a":1}')]
   ])("%s is not refused", (_, body) => {
     expect(inspectBytes("model.bin", body).refused).toBe(false)

@@ -14,6 +14,7 @@ import { Data, Effect, Layer } from "effect"
 import { FetchHttpClient, HttpClient } from "effect/http"
 import * as dns from "node:dns"
 import type { LookupAddress, LookupAllOptions, LookupOneOptions } from "node:dns"
+import { networkInterfaces } from "node:os"
 import { makeAgents, nodeRequest, requestParts } from "../localhttp/nodeFetch.ts"
 import { quoted } from "../termsafe/termsafe.ts"
 import { contains, isLoopback, parseAddr, parsePrefix, unmap, type Addr, type Prefix } from "./addr.ts"
@@ -50,6 +51,8 @@ const NEVER = [
   "2001::/32", // Teredo: carries an IPv4 address it can reach
   "2001:db8::/32", // documentation
   "2002::/16", // 6to4: carries an IPv4 address
+  "64:ff9b:1::/48", // local-use NAT64: carries an IPv4 address of this network
+  "fec0::/10", // site-local, deprecated
   "fd00:ec2::254/128" // AWS metadata
 ].map(parsePrefix)
 
@@ -71,6 +74,12 @@ const NAT64 = parsePrefix("64:ff9b::/96")
 /** The deprecated IPv4-compatible form: never a real destination. */
 const COMPAT = parsePrefix("::/96")
 
+/** This computer's own addresses and the networks they are on, public ones included. */
+const onOwnNetwork = (a: Addr): boolean =>
+  Object.values(networkInterfaces())
+    .flatMap((addresses) => addresses ?? [])
+    .some(({ cidr }) => cidr !== null && contains(parsePrefix(cidr), a))
+
 /** What an address is. A string that isn't an address is never reachable. */
 export const classify = (ip: Addr | string | undefined): Class => {
   const parsed = typeof ip === "string" ? parseAddr(ip) : ip
@@ -79,7 +88,7 @@ export const classify = (ip: Addr | string | undefined): Class => {
   if (contains(NAT64, a)) return classify(a.slice(12))
   if (a.length === 16 && contains(COMPAT, a) && !isLoopback(a)) return Never
   if (NEVER.some((p) => contains(p, a))) return Never
-  if (PRIVATE.some((p) => contains(p, a))) return Private
+  if (PRIVATE.some((p) => contains(p, a)) || onOwnNetwork(a)) return Private
   return Public
 }
 

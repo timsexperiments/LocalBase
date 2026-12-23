@@ -10,11 +10,9 @@
  *   nor expired
  * - a request with `Origin` or `Sec-Fetch-Site` never authenticates with a key
  */
-import { Context, Effect, Layer, Option, Redacted } from "effect"
+import { Effect } from "effect"
 import { SqlClient } from "effect/sql"
 import { timingSafeEqual } from "node:crypto"
-import { GatewayConfig, isLoopback } from "../conf/GatewayConfig.ts"
-import * as ApiError from "../gateway/httpx/errors.ts"
 import { resolveAPIKey } from "../store/keys.ts"
 import type { Identity } from "./decision.ts"
 import { header, type HeaderSource } from "./web.ts"
@@ -147,65 +145,4 @@ export class Resolver {
       k === undefined ? ANONYMOUS : { kind: "api-key", id: k.id, name: k.name, permissions: canonical(k.scopes) }
     )
   }
-}
-
-/** Request headers in lowercase, as Effect's HttpServerRequest gives them. */
-export type HeaderMap = Readonly<Record<string, string | undefined>>
-
-/** The gateway's check of a /v1 request: who it is, and that it holds a permission. */
-export class Auth extends Context.Service<
-  Auth,
-  {
-    /** Resolves the caller, then checks it holds `permission`. */
-    readonly require: (headers: HeaderMap, permission: Permission) => Effect.Effect<Principal, ApiError.ApiError>
-  }
->()("localbase/auth/Auth") {
-  static readonly layer = Layer.effect(
-    Auth,
-    Effect.gen(function* () {
-      const config = yield* GatewayConfig
-      const sql = yield* SqlClient.SqlClient
-      const envKey = Option.getOrElse(Option.map(config.environmentKey, Redacted.value), () => "")
-      const resolver = new Resolver(sql, envKey, config.auth.mode)
-
-      const resolve = (headers: HeaderMap): Effect.Effect<Principal, ApiError.ApiError> =>
-        resolver
-          .resolveAPI(headers)
-          .pipe(
-            Effect.catch((cause) =>
-              Effect.logWarning("credential lookup failed", cause).pipe(
-                Effect.andThen(Effect.fail(ApiError.credentialLookupFailed()))
-              )
-            )
-          )
-
-      /** --no-auth: only direct loopback requests from this host are served. */
-      const noAuth = (headers: HeaderMap): Effect.Effect<Principal, ApiError.ApiError> => {
-        const host = (headers["host"] ?? "").replace(/:\d+$/, "").replace(/^\[|\]$/g, "")
-        if (!isLoopback(host)) {
-          return Effect.fail(ApiError.noAuthRefused("Requests without auth must use a loopback Host."))
-        }
-        if (headers["forwarded"] !== undefined || headers["x-forwarded-for"] !== undefined) {
-          return Effect.fail(ApiError.noAuthRefused("Requests without auth must not come through a proxy."))
-        }
-        const origin = headers["origin"]
-        if (origin !== undefined && !isLoopback(new URL(origin, "http://x").hostname)) {
-          return Effect.fail(ApiError.noAuthRefused("Requests without auth must not come from another origin."))
-        }
-        return Effect.succeed({ kind: "host", id: "", name: "", permissions: PERMISSIONS })
-      }
-
-      const require = Effect.fnUntraced(function* (headers: HeaderMap, permission: Permission) {
-        const principal = yield* config.auth.enabled ? resolve(headers) : noAuth(headers)
-        yield* Effect.annotateCurrentSpan({
-          "localbase.auth.kind": principal.kind
-        })
-        if (!authenticated(principal)) return yield* ApiError.unauthorized()
-        if (!can(principal, permission)) return yield* ApiError.forbidden()
-        return principal
-      })
-
-      return Auth.of({ require })
-    })
-  )
 }

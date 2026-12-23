@@ -18,11 +18,13 @@ const ZIP64_EXTRA_ID = 0x0001
 const IN_ZIP64_EXTRA = 0xffffffff
 const MAX_INT64 = 2n ** 63n - 1n
 
-/** An archive no honest tool writes. */
+/** An archive no honest tool writes, or one whose names can't be trusted. */
 export class ZipError extends Data.TaggedError("ZipError")<{ readonly message: string }> {}
 
 const tooManyEntries = () => new ZipError({ message: "it is a ZIP with more entries than any real model" })
 const tooLarge = () => new ZipError({ message: "it is a ZIP with a directory larger than any real model's" })
+
+const unsearchable = () => new ZipError({ message: "it is a ZIP whose contents can't be checked" })
 
 const view = (b: Uint8Array) => new DataView(b.buffer, b.byteOffset, b.byteLength)
 const u16 = (b: Uint8Array, at = 0) => view(b).getUint16(at, true)
@@ -90,12 +92,10 @@ interface Directory {
   readonly records: bigint
   readonly start: number
   readonly end: number
-  /** Where the directory begins, from the start of the archive: entries lie before it. */
-  readonly offset: number
 }
 
-/** Where the central directory is and what it claims, or undefined when the archive is not one to open. */
-const findDirectory = (fd: number, size: number): Directory | ZipError | undefined => {
+/** Where the central directory is and what it claims. */
+const findDirectory = (fd: number, size: number): Directory | ZipError => {
   let block: Uint8Array = new Uint8Array(0)
   let end = -1
   for (const len of [1024, 65 * 1024]) {
@@ -109,7 +109,7 @@ const findDirectory = (fd: number, size: number): Directory | ZipError | undefin
     }
     if (n === size) break
   }
-  if (end < 0) return undefined
+  if (end < 0) return unsearchable()
   let records = BigInt(u16(block, 10))
   let dirSize = BigInt(u32(block, 12))
   let dirOffset = BigInt(u32(block, 16))
@@ -121,9 +121,9 @@ const findDirectory = (fd: number, size: number): Directory | ZipError | undefin
         const p = u64(loc, 8)
         // Past int64 the offset is unusable, and the 32-bit record stands.
         if (p <= MAX_INT64) {
-          if (p > BigInt(size)) return undefined
+          if (p > BigInt(size)) return unsearchable()
           const rec = readAt(fd, 56, Number(p))
-          if (rec.length < 56 || u32(rec) !== EOCD64_SIG) return undefined
+          if (rec.length < 56 || u32(rec) !== EOCD64_SIG) return unsearchable()
           end = Number(p)
           records = u64(rec, 32)
           dirSize = u64(rec, 40)
@@ -132,18 +132,12 @@ const findDirectory = (fd: number, size: number): Directory | ZipError | undefin
       }
     }
   }
-  if (dirSize > MAX_INT64 || dirOffset > MAX_INT64) return undefined
-  let base = BigInt(end) - dirSize - dirOffset
-  const start = base + dirOffset
-  if (start < 0n || start >= BigInt(size)) return undefined
+  if (dirSize > MAX_INT64 || dirOffset > MAX_INT64) return unsearchable()
+  // Readers disagree on where an archive begins when its directory isn't where it says.
+  if (dirOffset + dirSize !== BigInt(end)) return unsearchable()
   if (records > BigInt(MAX_ZIP_ENTRIES)) return tooManyEntries()
   if (dirSize > BigInt(MAX_DIRECTORY_BYTES)) return tooLarge()
-  // An archive whose end record names the wrong base: a header at the directory's own offset wins.
-  if (base > 0n) {
-    const first = readAt(fd, CENTRAL_LEN + 3 * 0xffff, Number(dirOffset))
-    if (typeof directoryHeader(first, 0) === "object") base = 0n
-  }
-  return { records, start: Number(base + dirOffset), end, offset: Number(dirOffset) }
+  return { records, start: Number(dirOffset), end }
 }
 
 const layoutProblem = (entries: ReadonlyArray<DirectoryHeader>, dataEnd: number): ZipError | undefined => {
@@ -156,11 +150,11 @@ const layoutProblem = (entries: ReadonlyArray<DirectoryHeader>, dataEnd: number)
   return undefined
 }
 
-/** The raw names in a ZIP's central directory, or undefined when the archive is not one to open. */
-export const zipNames = (fd: number): ReadonlyArray<Uint8Array> | ZipError | undefined => {
+/** The raw names in a ZIP's central directory. */
+export const zipNames = (fd: number): ReadonlyArray<Uint8Array> | ZipError => {
   const directory = findDirectory(fd, fstatSync(fd).size)
-  if (directory === undefined || directory instanceof ZipError) return directory
-  const { records, start, end, offset } = directory
+  if (directory instanceof ZipError) return directory
+  const { records, start, end } = directory
   const bytes = readAt(fd, Math.min(end - start, MAX_DIRECTORY_BYTES), start)
   // Headers are read until one is not a header; the count must agree modulo 65536.
   const entries: Array<DirectoryHeader> = []
@@ -172,6 +166,6 @@ export const zipNames = (fd: number): ReadonlyArray<Uint8Array> | ZipError | und
     entries.push(h)
     pos = h.next
   }
-  if (BigInt(entries.length) % 65536n !== records % 65536n) return undefined
-  return layoutProblem(entries, offset) ?? entries.map((e) => e.name)
+  if (BigInt(entries.length) % 65536n !== records % 65536n) return unsearchable()
+  return layoutProblem(entries, start) ?? entries.map((e) => e.name)
 }

@@ -103,6 +103,15 @@ test.skipIf(capable === undefined).each([
 })
 
 test.each([
+  ["9.9.9", true],
+  ["v9.9.9", true],
+  ["9.9.10", false]
+])("a signed 9.9.9 is installed for LOCALBASE_VERSION=%p: %p", async (version, installed) => {
+  const result = await install(serveRelease(), { env: { LOCALBASE_VERSION: version } })
+  expect(result).toMatchObject({ installed, says: expect.stringContaining(installed ? "Installed" : "was sent 9.9.9") })
+})
+
+test.each([
   ["", true, "signature was NOT verified"],
   ["require", false, "cannot verify the release signature"],
   ["sometimes", false, "LOCALBASE_SIGNATURE must be"]

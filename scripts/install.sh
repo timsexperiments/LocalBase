@@ -147,6 +147,9 @@ else
 fi
 chmod 755 "$tmp/unpacked/$name"
 new_version=$("$tmp/unpacked/$name" --version) || die "the downloaded binary does not run on this machine"
+if [ "$version" != latest ] && [ "$new_version" != "${version#v}" ]; then
+  die "asked for LocalBase ${version#v} but was sent $new_version, so nothing was installed."
+fi
 
 mkdir -p "$install_dir" "$license_dir" || die "could not make $install_dir and $license_dir. Choose others with LOCALBASE_INSTALL_DIR and LOCALBASE_LICENSE_DIR."
 # Replace by rename within one directory. Copying over a binary in place can
