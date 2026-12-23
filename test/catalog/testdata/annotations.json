@@ -121,7 +121,7 @@
       "skipped": 4
     }
   },
-  "published": { "annotations": 78, "skipped": 0 },
+  "published": { "annotations": 77, "skipped": 0 },
   "application": [
     {
       "modelId": "qwen3.5-4b-q4_k_m",
@@ -407,7 +407,25 @@
     },
     {
       "modelId": "kokoro-82m-v1.0-q8",
-      "summary": null,
+      "summary": {
+        "repo": "cstr/kokoro-82m-GGUF",
+        "revision": "ab19534a3b5cc12bc2741478e9790eadb328654a",
+        "file": "kokoro-82m-f16.gguf",
+        "modelId": "kokoro-82m-v1.0-q8",
+        "status": "verified",
+        "revisionMatch": true,
+        "unsupportedCapabilities": [],
+        "memoryPeaks": [],
+        "recipe": {
+          "modelId": "kokoro-82m-v1.0-q8",
+          "fileCount": 2,
+          "totalBytes": 164250880,
+          "files": [
+            { "path": "kokoro-82m-f16.gguf", "sizeBytes": 163728096 },
+            { "path": "kokoro-voice-af_heart.gguf", "sizeBytes": 522784 }
+          ]
+        }
+      },
       "peaks": [],
       "unsupported": []
     },
@@ -628,32 +646,6 @@
           "hardware": "Apple M-series 64 GiB, macOS 26"
         }
       ],
-      "unsupported": []
-    },
-    {
-      "modelId": "wan2.2-s2v-14b-fp8",
-      "summary": {
-        "repo": "Comfy-Org/Wan_2.2_ComfyUI_Repackaged",
-        "revision": "c4f60d30c55a624e35427060fdd217579a6c1d77",
-        "file": "split_files/diffusion_models/wan2.2_s2v_14B_fp8_scaled.safetensors",
-        "modelId": "wan2.2-s2v-14b-fp8",
-        "status": "verified",
-        "revisionMatch": true,
-        "unsupportedCapabilities": [],
-        "memoryPeaks": [],
-        "recipe": {
-          "modelId": "wan2.2-s2v-14b-fp8",
-          "fileCount": 4,
-          "totalBytes": 23322713370,
-          "files": [
-            { "path": "split_files/diffusion_models/wan2.2_s2v_14B_fp8_scaled.safetensors", "sizeBytes": 16394832474 },
-            { "path": "umt5-xxl-encoder-Q8_0.gguf", "sizeBytes": 6043068256 },
-            { "path": "split_files/vae/wan_2.1_vae.safetensors", "sizeBytes": 253815318 },
-            { "path": "split_files/audio_encoders/wav2vec2_large_english_fp16.safetensors", "sizeBytes": 630997322 }
-          ]
-        }
-      },
-      "peaks": [],
       "unsupported": []
     }
   ],

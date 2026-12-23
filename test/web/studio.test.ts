@@ -242,7 +242,6 @@ describe("an edit", () => {
 
 describe("a video", () => {
   const MODEL = "fastwan2.2-ti2v-5b-q6_k"
-  const SPEECH_TO_VIDEO = "wan2.2-s2v-14b-fp8"
   const ID = "6f1c2c3e-8a7b-4c1d-9e2f-0123456789ab"
   const VIDEOS = "/v1/videos"
   const page = `/app/lab/video/${ID}`
@@ -250,7 +249,7 @@ describe("a video", () => {
   const openVideos = async () => {
     const job = { id: ID, status: "queued", created_at: Math.trunc(Date.now() / 1000) } as Record<string, unknown>
     const app = openApp({
-      ...(await computer({ installed: [MODEL, SPEECH_TO_VIDEO], selected: { video: [MODEL, SPEECH_TO_VIDEO] } })),
+      ...(await computer({ installed: [MODEL], selected: { video: [MODEL] } })),
       api: { [`POST ${VIDEOS}`]: [202, job], [`GET ${VIDEOS}`]: () => job }
     })
     const picture = bytes("\x89PNGfake")
@@ -270,7 +269,7 @@ describe("a video", () => {
     })
     expectText(made.body, [`hx-get="${page}"`, "Waiting for its turn", "a boat"])
     job.status = "in_progress"
-    expectText((await app.get("/app/studio/video")).main, ["Making the video", `value="${MODEL}"`], [SPEECH_TO_VIDEO])
+    expectText((await app.get("/app/studio/video")).main, ["Making the video", `value="${MODEL}"`])
     expect((await app.get("/app/lab/active")).body).toContain(`"video":1`)
     Object.assign(job, { status: "completed", content_type: "video/mp4", bytes: 10 })
     expectText((await app.get(page)).body, [`src="${page}/content`], ["every 2s"])

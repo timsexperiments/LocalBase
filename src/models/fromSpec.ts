@@ -5,9 +5,9 @@
  * pinned-metadata. The file format, and an LLM's architecture, stay unknown until the file's header
  * is inspected: a file name is never evidence.
  */
-import { runnableVariant } from "../catalog/runnableFiles.ts"
 import {
   type Artifact as SpecArtifact,
+  artifactSource,
   name,
   projector,
   type Spec,
@@ -21,10 +21,8 @@ import {
   model,
   of,
   ROLE_COMPANION,
-  ROLE_CONFIG,
   ROLE_PROJECTOR,
   ROLE_TEXT_ENCODER,
-  ROLE_TOKENIZER,
   ROLE_VAE,
   ROLE_VOICE,
   ROLE_WEIGHTS,
@@ -89,7 +87,7 @@ const specArchitecture = (s: Spec): string => {
     case "stt":
       return "whisper"
     case "tts":
-      if (s.ttsRuntime?.kind === "kokoro-onnx") return "kokoro"
+      if (s.ttsRuntime?.kind === "kokoro") return "kokoro"
       if (f.includes("qwen3-tts")) return "qwen3-tts"
       break
     case "image":
@@ -128,11 +126,7 @@ const specRole = (s: Spec, a: SpecArtifact): string => {
   const tts = s.ttsRuntime
   if (tts !== undefined) {
     if (tts.projectorArtifactFilename !== "" && tts.projectorArtifactFilename === a.filename) return ROLE_PROJECTOR
-    if (tts.referenceVoices.some((v) => v.artifactFilename === a.filename)) return ROLE_VOICE
-    if (tts.artifacts !== undefined) {
-      if (a.filename === tts.artifacts.tokenizer || a.filename === tts.artifacts.tokenizerConfig) return ROLE_TOKENIZER
-      if (a.filename === tts.artifacts.config) return ROLE_CONFIG
-    }
+    if ([...tts.referenceVoices, ...tts.voices].some((v) => v.artifactFilename === a.filename)) return ROLE_VOICE
   }
   return ROLE_COMPANION
 }
@@ -145,7 +139,7 @@ const qualifiedOn = (s: Spec): ReadonlyArray<string> => {
     case "stt":
       return ["whisper.cpp-metal", "whisper.cpp-vulkan"]
     case "tts":
-      return ["tts-server"]
+      return s.ttsRuntime?.kind === "kokoro" ? ["crispasr-metal", "crispasr-cpu"] : ["tts-server"]
     case "image":
       return ["stable-diffusion.cpp-metal", "stable-diffusion.cpp-vulkan"]
     case "video": {
@@ -177,8 +171,8 @@ export const fromSpec = (s: Spec): Model => {
       hashTrust: a.sha256 !== "" ? HASH_AUTHORITATIVE : "",
       source: source({
         kind: "huggingface",
-        repo: hfRepo(s.source),
-        revision: s.repositoryRevision,
+        repo: hfRepo(artifactSource(a).repositoryUrl || s.source),
+        revision: artifactSource(a).revision || s.repositoryRevision,
         path: a.sourcePath
       })
     })
@@ -200,6 +194,6 @@ export const fromSpec = (s: Spec): Model => {
     sourceUrl: s.source,
     tasks: [specTask(s)],
     capabilities: specCapabilities(s),
-    variants: [runnableVariant(s) ?? declared]
+    variants: [declared]
   })
 }

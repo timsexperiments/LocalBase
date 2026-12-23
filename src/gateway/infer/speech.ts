@@ -22,6 +22,7 @@ import { HttpServerRequest } from "effect/http"
 import { CurrentRequestId, clientGone, type Handler, leased, type ServiceLease } from "./handler.ts"
 import { backendCall, backendGone, cancelled, memoryInterrupted, runtimeError } from "./relay.ts"
 import { BodyTooLargeError, readBounded as readResponse } from "../../shared/body.ts"
+import { BUILT_IN as BUILT_IN_VOICES } from "../../voices/voices.ts"
 import { Inference } from "./telemetry.ts"
 import { MAX_LISTED_KEYS, shortKey } from "./validate.ts"
 
@@ -33,7 +34,6 @@ export const SPEECH_TIMEOUT_MS = 120_000
 const BUSY_LIMIT_MS = 10_000
 const BUSY_RETRY_MS = 100
 
-export const BUILT_IN_VOICES = ["default", "harbor", "willow", "af_heart", "af_bella"]
 export const CUSTOM_VOICE = /^voice-[0-9a-f]{12}$/
 
 const speechFetch = makeFetch(SPEECH_TIMEOUT_MS)

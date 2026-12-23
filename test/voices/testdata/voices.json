@@ -550,9 +550,9 @@
       "key": "af_heart"
     },
     {
-      "input": "AF_Bella",
+      "input": "AF_Heart",
       "error": "That name belongs to a built-in voice.",
-      "key": "af_bella"
+      "key": "af_heart"
     },
     {
       "input": "voice-0123456789ab",

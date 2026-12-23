@@ -32,7 +32,7 @@ Each record holds:
 - **Peak memory of the process,** sampled every 250 ms.
 - **For video,** also the largest drop in the system's free memory.
 
-**Still estimated:** `qwen3.6-35b-a3b-iq4_nl_xl`, `qwen3.8-27b-q4_k_m`, `clef-q4_k_m`, both embedding models, `whisper-base-q8_0` and `wan2.2-s2v-14b-fp8`.
+**Still estimated:** `qwen3.6-35b-a3b-iq4_nl_xl`, `qwen3.8-27b-q4_k_m`, `clef-q4_k_m`, both embedding models, `whisper-base-q8_0` and `kokoro-82m-v1.0-q8`.
 
 ## Adding a measurement
 

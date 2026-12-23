@@ -14,4 +14,3 @@ image/flux2-klein-4b-q4_0.json
 image/dreamshaper-8-lcm.json
 image/juggernaut-xl-v9.json
 video/fastwan2.2-ti2v-5b-q6_k.json
-video/wan2.2-s2v-14b-fp8.json

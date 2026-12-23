@@ -55,7 +55,7 @@ const estimated = (acc: number, host: number, unified: number, confidence: strin
   confidence
 })
 
-const isKokoro = (s: Spec) => s.ttsRuntime?.kind === "kokoro-onnx"
+const isKokoro = (s: Spec) => s.ttsRuntime?.kind === "kokoro"
 
 const whisperShapeFor = (
   s: Spec
@@ -310,7 +310,7 @@ export const measuredCatalog = (s: Spec, geometry: Geometry | undefined): Demand
       overhead = WHISPER_ACCELERATOR_OH
       break
     case "tts":
-      if (!isKokoro(s)) r = byModel("tts", s.modelId)
+      r = byModel("tts", s.modelId)
       break
     case "image": {
       const m = byModel("image", s.modelId)

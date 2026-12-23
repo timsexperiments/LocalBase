@@ -26,8 +26,7 @@ test.each([
   ["clef-q4_k_m", 23, "estimate", "ctx=8192;slots=1;kv=q8_0/q8_0"],
   ["whisper-base-q8_0", 1, "estimate", "default"],
   ["whisper-large-v3-turbo", 2, "measured", "default"],
-  ["z-image-turbo-q4_0", 13, "measured", "default"],
-  ["wan2.2-s2v-14b-fp8", 33, "estimate", "default"]
+  ["z-image-turbo-q4_0", 13, "measured", "default"]
 ])("%s fits with %d GB from its %s", (modelId, minVramGb, source, launchShape) => {
   const f = fitFor(catalog.byId(modelId)!, UNIFIED, undefined, [], [])
   expect([f.minVramGb, f.source, f.launchShape]).toEqual([minVramGb, source, launchShape])
@@ -119,10 +118,11 @@ test.each<{ model: string; detected?: Seen; probed?: Seen; capabilities: string;
       inputs: "declared text image"
     },
     {
-      model: "wan2.2-s2v-14b-fp8",
+      model: "fastwan2.2-ti2v-5b-q6_k",
       detected: ["speech-to-video !text-to-video !image-to-video", ""],
       capabilities: "speech-to-video:detected",
-      inputs: "declared text image audio"
+      inputs: "declared text image",
+      mismatches: "text-to-video image-to-video speech-to-video"
     }
   ]
 )("$model can do $capabilities", ({ model, detected, probed, capabilities, inputs, mismatches = "" }) => {

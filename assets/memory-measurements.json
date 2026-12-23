@@ -179,19 +179,6 @@
   "hardware": "Apple M-series 64 GiB, macOS 26"
  },
  {
-  "kind": "tts",
-  "modelId": "kokoro-82m-v1.0-q8",
-  "variant": "model_quantized (q8)",
-  "shape": {
-   "ctxTokens": 512
-  },
-  "backendAcceleratorBytes": 0,
-  "hostBufferBytes": 0,
-  "peakRssBytes": 1027719168,
-  "date": "2026-10-13",
-  "hardware": "Apple M-series 64 GiB, macOS 26"
- },
- {
   "kind": "image",
   "modelId": "dreamshaper-v8",
   "variant": "safetensors F16",
