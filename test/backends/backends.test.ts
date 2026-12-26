@@ -22,6 +22,9 @@ import {
 import { marshal } from "../../src/shared/json.ts"
 import { failureOf, run } from "../effects.ts"
 import { REPO } from "../fixture.ts"
+import { predates } from "../../src/library/library.ts"
+import { BUILD_PINS, EXECUTABLE_FAMILY } from "../../src/runtime/binaries.ts"
+import managedPins from "../../assets/runtime/managed-runtime-manifest.json" with { type: "json" }
 import { writeGGUF } from "../gguf/builder.ts"
 import { tempDir } from "../tempDirs.ts"
 import golden from "./backends.golden.json" with { type: "json" }
@@ -135,6 +138,35 @@ describe("a recommendation", () => {
       expect(options.find((o) => o.backendId === id)?.warnings.map((w) => w.code)).toContain(warning)
     }
   })
+})
+
+test("every platform a built-in backend names has a package LocalBase pins, apart from these", () => {
+  const targets = [...managedPins.targets, ...BUILD_PINS.targets]
+  const tag = (os: string, arch: string, executable: string) => {
+    const at = targets.filter((t) => t.platform === os && t.architecture === arch)
+    const runtimes = at.map((t): Readonly<Record<string, { readonly tag: string } | undefined>> => t.runtimes)
+    return runtimes.map((r) => r[EXECUTABLE_FAMILY[executable] ?? ""]?.tag).find((found) => found !== undefined)
+  }
+  const without = builtIn.all().flatMap((d) =>
+    d.platforms
+      .filter(({ os, arch, accelerator }) => {
+        const pinned = tag(os, arch, d.runtime?.executable ?? "")
+        const installs = d.runtime?.managed === true || accelerator === "cpu"
+        return pinned === undefined || !installs || predates(d, pinned)
+      })
+      .map(({ os, arch }) => `${d.id} ${os}/${arch}`)
+  )
+  expect(without.sort()).toEqual([
+    // These run only a program someone has installed.
+    "crispasr-cpu linux/x64",
+    "crispasr-vulkan linux/x64",
+    "llama.cpp-cpu darwin/x64",
+    "llama.cpp-cpu linux/arm64",
+    "llama.cpp-cuda linux/x64",
+    // The pinned Whisper is older than the release these need.
+    "whisper.cpp-cpu linux/arm64",
+    "whisper.cpp-cpu linux/x64"
+  ])
 })
 
 describe("a backend's rating", () => {

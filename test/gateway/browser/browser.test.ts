@@ -3,7 +3,7 @@
 /** Signing in from this computer, and what a signed-in page's requests become on their way to the API. */
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
-import { PERMISSIONS } from "../../../src/auth/auth.ts"
+import { type Permission, PERMISSIONS } from "../../../src/auth/auth.ts"
 import { issueLocalLink, LOCAL_COOKIE, LOCAL_ONCE_PATH } from "../../../src/auth/local.ts"
 import { withLookupState } from "../../../src/auth/lookup.ts"
 import { randomToken } from "../../../src/auth/users.ts"
@@ -11,9 +11,18 @@ import { type AuthRequest, responseCookies } from "../../../src/auth/web.ts"
 import { Access } from "../../../src/gateway/browser/browser.ts"
 import { LOCAL_REDEEM_FAILURES, localPrincipal } from "../../../src/gateway/browser/local.ts"
 import { BrowserPrincipal } from "../../../src/gateway/httpx/principal.ts"
-import { cases, type Gateway, newGateway, person, SIGN_IN_HOST } from "../gatewaytest.ts"
+import { cases, directAccess, type Gateway, newGateway, person, SIGN_IN_HOST } from "../gatewaytest.ts"
 
 const link = (g: Gateway) => Effect.runPromise(issueLocalLink(g.store.sql))
+const BROWSER_INFERENCE = [
+  "GET /_localbase/models",
+  "POST /v1/chat/completions",
+  "POST /v1/embeddings",
+  "POST /v1/images/generations",
+  "POST /v1/audio/speech",
+  "POST /v1/audio/transcriptions",
+  "POST /v1/videos"
+]
 const PROXIED = { "X-Forwarded-For": "203.0.113.9" }
 
 describe("a local link", () => {
@@ -141,6 +150,26 @@ test("a session reaches nothing the UI has no use for, though a key may", async 
     expect((await g.send("GET", "/app/api/_localbase/models", { headers })).status).toBe(200)
   }
   expect((await g.send("GET", "/v1/models", { token: await g.key("models:read") })).status).toBe(200)
+})
+
+test.each<[Permission, string]>([
+  ["models:read", "GET /_localbase/models"],
+  ["inference:chat", "POST /v1/chat/completions"],
+  ["inference:embeddings", "POST /v1/embeddings"],
+  ["inference:image", "POST /v1/images/generations"],
+  ["inference:speech", "POST /v1/audio/speech"],
+  ["inference:transcription", "POST /v1/audio/transcriptions"],
+  ["inference:video", "POST /v1/videos"]
+])("a person signed in with only %s reaches %s and no other of these", async (permission, own) => {
+  const g = await newGateway({ whole: true, access: directAccess(permission) })
+  const headers = { ...(await g.session()), Host: SIGN_IN_HOST }
+  const allowed: Array<string> = []
+  for (const route of BROWSER_INFERENCE) {
+    const [method, path] = route.split(" ") as [string, string]
+    const r = await g.send(method, "/app/api" + path, { headers })
+    if (r.status !== 403) allowed.push(route)
+  }
+  expect(allowed).toEqual([own])
 })
 
 test("without browser sign-in, pages people open explain it and the API paths just refuse", async () => {
