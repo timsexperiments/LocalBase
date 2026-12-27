@@ -1,9 +1,0 @@
-{
-  "name": "localbase-kokoro-runtime",
-  "private": true,
-  "type": "module",
-  "packageManager": "bun@1.4.2",
-  "dependencies": {
-    "kokoro-js": "1.2.1"
-  }
-}
