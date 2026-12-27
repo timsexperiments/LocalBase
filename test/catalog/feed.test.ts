@@ -9,7 +9,6 @@ import { annotationJson, parseAnnotations } from "../../src/catalog/annotations.
 import { builtInEntries } from "../../src/catalog/builtin.ts"
 import { Catalog, loadLayers } from "../../src/catalog/catalog.ts"
 import {
-  DEFAULT_FEED_URL,
   feedCacheDir,
   feedChecksum,
   feedSettings,
@@ -93,19 +92,17 @@ describe("a feed document", () => {
 })
 
 describe("the feed's address", () => {
-  test("comes from the environment, the root's settings, then the default", async () => {
+  test("comes from the environment, the root's settings, then is off", async () => {
     const root = tempDir()
     const read = (env = "") => feedSettings(root, env)
     const save = (address: string) => run(writeFeedSettings(root, address))
-    expect(read()).toEqual({ url: DEFAULT_FEED_URL, source: "default", problem: "" })
+    expect(read()).toEqual({ url: "", source: "default", problem: "" })
     await save("https://mirror.example/a<b>.json")
     expect(read()).toEqual({ url: "https://mirror.example/a<b>.json", source: "settings", problem: "" })
     expect(read("off")).toEqual({ url: "", source: "environment", problem: "" })
     expect(read("https://other.example/f.json").url).toBe("https://other.example/f.json")
     await save("")
     expect(read()).toEqual({ url: "", source: "settings", problem: "" })
-    for (let i = 0; i < 2; i++) await save("default")
-    expect(fs.existsSync(feedSettingsPath(root))).toBe(false)
     expect((await failureOf(writeFeedSettings(root, "http://example.com")))?.message).toBe(PLAIN)
   })
 
@@ -117,11 +114,11 @@ describe("the feed's address", () => {
     [`{"url":""}`, "url is not a URL"],
     [`{"url":1}`, "url:"],
     [`{"url":"ftp://a"}`, "url must use https://"]
-  ])("is the default, with a problem told, when the settings are %s", (text, problem) => {
+  ])("is off, with a problem told, when the settings are %s", (text, problem) => {
     const root = tempDir()
     fs.writeFileSync(feedSettingsPath(root), text)
     const settings = feedSettings(root, "")
-    expect([settings.url, settings.source]).toEqual([DEFAULT_FEED_URL, "default"])
+    expect([settings.url, settings.source]).toEqual(["", "default"])
     expect(settings.problem).toContain(problem)
   })
 })
@@ -139,6 +136,20 @@ const newRoot = () => {
 }
 
 describe("a refresh", () => {
+  test("downloads nothing until the user turns the feed on", async () => {
+    const root = newRoot()
+    let asked = 0
+    const answer = async () => {
+      asked++
+      return Response.json(feedOf([community("one")]))
+    }
+    const fetch = Object.assign(answer, { preconnect: globalThis.fetch.preconnect })
+    const refresh = () => run(refreshFeed(root, { force: true, fetch }))
+    expect([(await refresh()).outcome, asked]).toEqual(["disabled", 0])
+    await run(writeFeedSettings(root, "https://feed.example/f.json"))
+    expect([(await refresh()).outcome, asked]).toEqual(["updated", 1])
+  })
+
   /** Makes this address the feed's, and refreshes it into root. */
   const refreshFrom = (address: string, root = newRoot(), options: Parameters<typeof refreshFeed>[1] = {}) => {
     setEnv({ LOCALBASE_CATALOG_FEED_URL: address })

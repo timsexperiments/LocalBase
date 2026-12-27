@@ -21,6 +21,7 @@ The first release: a self-hosted, OpenAI-compatible gateway for local AI models,
 - **`local-base connect`** prints settings for other apps, including the [Vercel AI SDK](docs/ai-sdk.md), opencode and Codex CLI. See [connect an app](docs/connect.md).
 - **Model imports** from Hugging Face, direct links and local files, with private download headers, automatic backend detection and a choice of backend on each computer.
 - **Models by task:** `models recommend --task` and `models provision`. Previews with `models search --preview` and `models add --dry-run`. See [find and install models](docs/user-catalog.md).
+- **A catalog feed, off by default.** `local-base models feed use on` lets a running gateway fetch new models between releases. See [the catalog feed](docs/user-catalog.md#the-catalog-feed).
 - **Placement:** run each model automatically, on the GPU only, on the CPU only or split between them.
 - **A choice of NVIDIA GPU:** on a computer with several, every model runs on the one its memory was planned for. Choose it with `CUDA_VISIBLE_DEVICES`. Not tried on real hardware. See [several NVIDIA GPUs](docs/platforms.md#several-nvidia-gpus).
 - **An ordered list of default chat models,** from which LocalBase picks the first that fits.

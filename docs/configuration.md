@@ -65,7 +65,7 @@ An empty variable counts as unset. One that isn't valid stops the command with a
 | `LOCALBASE_CTX_SIZE` | integer from 2048 to 2147483647 | the saved setting | Chat context limit, in tokens |
 | `LOCALBASE_DEFAULT_MAX_TOKENS` | integer, 1 or more | 4096 | Tokens to generate when a request doesn't say |
 | `LOCALBASE_COMPUTER_NAME` | text | the saved setting, or the host name | Name to show for this computer |
-| `LOCALBASE_CATALOG_FEED_URL` | https URL, or `off` | the saved setting | Catalog feed address |
+| `LOCALBASE_CATALOG_FEED_URL` | https URL, or `off` | the saved setting, or `off` | [Catalog feed](user-catalog.md#the-catalog-feed) address |
 | `LOCALBASE_GPU_WORKING_SET_GB` | number of GiB above 0 | read from Metal | [GPU memory limit](gpu-memory-limit.md) on Apple Silicon |
 | `LOCALBASE_DOWNLOAD_CA_FILE` | path |  | PEM file of extra certificates to trust for downloads |
 | `LOCALBASE_DOWNLOAD_IDLE_TIMEOUT_MS` | integer, 1 or more | 60000 | How long a download may stall, in milliseconds |
