@@ -1,0 +1,588 @@
+// SPDX-FileCopyrightText: TimsExperiments
+// SPDX-License-Identifier: AGPL-3.0-or-later
+/** What each page says, and to whom: one row a state of a page. */
+import { describe, test } from "bun:test"
+import { Effect } from "effect"
+import { run } from "../library/helpers.ts"
+import { type AppOptions, CHAT_MODEL, computer, expectText, openApp } from "./harness.ts"
+
+const GIB = 2 ** 30
+const LISTING_VOICES = {
+  data: [{ id: "voice-0123456789ab", name: "Narrator <i>", durationMs: 4000, createdAt: "2026-10-20T10:00:00.000Z" }],
+  limits: { minSeconds: 3, maxSeconds: 30 },
+  consentStatement: "I have the right."
+}
+
+const ROLES = [
+  { name: "admin", description: "Admins", permissions: ["access:read", "access:manage"] },
+  { name: "chat", description: "", permissions: ["inference:chat"] }
+]
+const ACCESS = {
+  config: {
+    origin: "https://lb.example.com",
+    permissions: ["inference:chat"],
+    provider: {
+      kind: "direct",
+      registrations: [{ kind: "oidc", id: "google", name: "Google", issuer: "https://accounts.google.com" }]
+    }
+  },
+  policy: { roles: ROLES, bindings: [], defaultRole: "chat" },
+  policyRevision: "abc123",
+  roles: ROLES,
+  users: [
+    { id: "u1", email: "someone@example.test", status: "active", roles: ["admin"] },
+    { id: "u2", email: "friend@example.com", status: "disabled", roles: ["chat"] }
+  ]
+}
+const KEYS = {
+  keys: [
+    { id: "key_1", name: "laptop", prefix: "AbCd1234", scopes: ["inference:chat"] },
+    { id: "key_2", name: "old", prefix: "ZzZz9999", scopes: ["models:read"], revokedAt: "2026-02-01T00:00:00.000Z" }
+  ]
+}
+const admin = (access: object = ACCESS) => ({ "/_localbase/access-management": access, "/_localbase/api-keys": KEYS })
+
+const latency = (p50: number | null, p95: number | null) => ({ p50, p95, p99: null, approximate: true })
+const USAGE = {
+  recording: true,
+  retentionDays: 30,
+  totals: {
+    requests: 1240,
+    failed: 3,
+    refused: 12,
+    cancelled: 7,
+    errorRate: 0.0121,
+    inputTokens: 91234,
+    outputTokens: 40112,
+    requestsWithTokens: 1190,
+    latencyMs: latency(420, 2800),
+    queueWaitMsAvg: 12
+  },
+  groups: [
+    { principal: { kind: "api-key", id: "key_a", name: "my editor" }, requests: 800, latencyMs: latency(400, 2500) },
+    { principal: { kind: "browser", id: "browser:0123456789abcdef" }, requests: 10, latencyMs: latency(null, null) },
+    { model: "", requests: 5, latencyMs: latency(1, 1) }
+  ],
+  series: []
+}
+
+const memory = (localBase: object, busy = false) => ({
+  host: {
+    name: "Attic Mac",
+    memory: {
+      total: { bytes: 64 * GIB, source: "system" },
+      available: { bytes: 30 * GIB, source: "system" },
+      other: { bytes: 20 * GIB, source: "derived" },
+      pressure: "healthy",
+      localBase
+    },
+    activity: { busy, image: { inFlight: busy ? 1 : 0, queued: 0 } }
+  }
+})
+const LOADED = memory(
+  {
+    bytes: 3 * GIB,
+    source: "mixed",
+    runtimes: [
+      { runtime: "image", modelId: "dreamshaper-8-lcm", bytes: 2 * GIB, source: "measured" },
+      { runtime: "tts", modelId: "qwen3-tts-1.7b-base-q4_k_m", bytes: GIB, source: "planned" },
+      { runtime: "stt", modelId: null, bytes: 0, source: "planned" }
+    ]
+  },
+  true
+)
+
+const UPDATE = {
+  enabled: true,
+  current: "0.2.0",
+  latest: "v0.3.0",
+  url: "https://example.test/r",
+  updateAvailable: true
+}
+const update = (state: object) => ({ "/_localbase/update": state })
+
+const PLACEMENT = {
+  model: CHAT_MODEL,
+  requested: { mode: "custom", gpuLayers: 0, contextSize: 16384, contextMode: "explicit", contextScope: "all models" },
+  loaded: true,
+  pendingNextLoad: true,
+  resolved: {
+    mode: "auto",
+    platform: "discrete-nvidia",
+    gpuLayers: 25,
+    totalLayers: 25,
+    cpuMoeLayers: 4,
+    hostTensors: 24,
+    hostLayers: [0, 1, 2, 3],
+    hostBytes: 1696481280,
+    freeVramBytes: 12476481536,
+    reserveBytes: 536870912,
+    note: "Experts stay in system memory.",
+    plannedAt: "2026-10-25T10:00:00Z"
+  },
+  next: { mode: "custom", platform: "discrete-nvidia", gpuLayers: 0, totalLayers: 25, note: "Runs on the CPU." }
+}
+const placement = { "/_localbase/models/": PLACEMENT }
+
+const choice = (file: string, quant: string, verdict: string, existing: string | null = null) => ({
+  path: `m-${file}.gguf`,
+  sizeBytes: 2e9,
+  partCount: 1,
+  quant,
+  modelId: `good-${quant.toLowerCase()}`,
+  existing,
+  fit: { verdict, minVramGb: 3, message: "Leaves room" }
+})
+const hit = (repo: string, rest: object = {}) => ({
+  repo,
+  url: `https://huggingface.co/${repo}`,
+  downloads: 12345,
+  likely: { kind: "llm", label: "llm" },
+  catalog: [],
+  ...rest
+})
+const FOUND = {
+  cached: true,
+  hits: [
+    hit("org/Good-Model-GGUF", {
+      preview: {
+        kind: "llm",
+        defaultPath: "m-Q4_K_M.gguf",
+        choices: [
+          choice("IQ2_XS", "IQ2_XS", "fits"),
+          choice("Q4_K_M", "Q4_K_M", "fits"),
+          choice("Q8_0", "q8", "tight", "built-in")
+        ]
+      }
+    }),
+    hit("org/Locked", { gated: true, reason: "This needs a token.", reasonCode: "hub_auth_required" }),
+    hit("bartowski/Qwen_Qwen3.5-4B-GGUF")
+  ]
+}
+const discovery = (reply: object) => ({ "/_localbase/model-discovery": reply })
+
+const EMBEDDER = "qwen3-embedding-0.6b-q8_0"
+const INSTALLING = { models: [{ id: CHAT_MODEL, operation: { action: "install", state: "running" } }] }
+const DECIDER = "clef-flash-q4_k_m"
+const IMAGE = "dreamshaper-8-lcm"
+const studio = await computer({
+  installed: [CHAT_MODEL, EMBEDDER, DECIDER, IMAGE],
+  selected: { llm: [CHAT_MODEL, EMBEDDER, DECIDER], image: [IMAGE] }
+})
+const bare = await computer()
+const withChat = await computer({ installed: [CHAT_MODEL] })
+const notOnDisk = await computer({ selected: { image: [IMAGE] } })
+
+type State = [name: string, app: AppOptions, path: string, says: Array<string>, never?: Array<string>]
+
+const shows = (states: ReadonlyArray<State>) =>
+  test.each(states.map((s) => [s[0], s] as const))("%s", async (_, [, app, path, says, never]) => {
+    expectText((await openApp(app).get(path)).body, says, never)
+  })
+
+describe("the shell", () => {
+  shows([
+    [
+      "marks where the page is",
+      bare,
+      "/app/models",
+      [`aria-current="page" aria-label="Models"`, "tabbar", "sidebar"],
+      [`aria-current="page" aria-label="Chat"`, "data-logout", "maximum-scale", "user-scalable"]
+    ],
+    ["hides Admin", { as: ["models:read"] }, "/app/models", ["data-logout"], [`href="/app/admin"`]],
+    ["shows Admin to who may open it", { as: ["models:read", "keys:read"] }, "/app/models", [`href="/app/admin"`]],
+    [
+      "signs out where the provider does",
+      { as: ["models:read"], logoutURL: "https://edge.example/logout" },
+      "/app/models",
+      [`data-logout-url="https://edge.example/logout"`]
+    ],
+    [
+      "names a person with no permissions and lets them switch",
+      { as: [] },
+      "/app/chat",
+      ["doesn’t have access yet", "someone@example.test", "data-logout", `href="/app/login?switch=1"`]
+    ],
+    ["says there is no such page", {}, "/app/nope", ["This page isn’t here", `href="/app"`]]
+  ])
+})
+
+describe("chat", () => {
+  shows([
+    [
+      "points to Models when nothing is installed",
+      bare,
+      "/app/chat",
+      ["You need a model first", `id="chat-models">[]<`]
+    ],
+    ["needs its permission", { as: ["models:read"] }, "/app/chat", ["This account can’t chat"]],
+    [
+      "offers only the tools a person may use",
+      { as: ["models:read", "inference:chat", "inference:speech"] },
+      "/app/chat",
+      [`id="chat-permissions">["inference:speech"]</script>`],
+      ["data-dictate "]
+    ],
+    [
+      "offers dictation to who may transcribe",
+      { as: ["models:read", "inference:chat", "inference:transcription"] },
+      "/app/chat",
+      [`data-dictate data-model=""`]
+    ]
+  ])
+})
+
+describe("models", () => {
+  shows([
+    ["asks what to do first", bare, "/app/models", [`href="/app/welcome/choose"`], [`id="lib-search"`]],
+    ["lists what is installed", withChat, "/app/models", [`href="/app/models/m/${CHAT_MODEL}"`, "1 installed · "]],
+    [
+      "marks what is installed in the catalog",
+      withChat,
+      "/app/models/get",
+      [`<span class="pill pill-ok">Installed</span>`, `hx-post="/app/models/get/install"`]
+    ],
+    ...["/app/models/get", `/app/models/m/${CHAT_MODEL}`].map((path): State => [
+      `says a model is installing on ${path}`,
+      { ...bare, api: { "/_localbase/model-management": INSTALLING } },
+      path,
+      [`href="/app/welcome/getting?model=${CHAT_MODEL}"`],
+      [`value="${CHAT_MODEL}"`]
+    ]),
+    [
+      "filters the catalog by task",
+      bare,
+      "/app/models/get?filter=images",
+      ["Can edit pictures"],
+      [">Chat · ", "· Chat ·"]
+    ],
+    ["lists specialist models", bare, "/app/models/get?filter=other", ["Embeddings"], [`id="start-here"`]],
+    ["says nothing is loaded", bare, "/app/models/running", ["Nothing loaded"], ["unload-sheet-"]],
+    [
+      "lists every running model, and which figures are estimates",
+      { ...bare, api: { "/_localbase/host": LOADED } },
+      "/app/models/running",
+      [
+        "DreamShaper 8 LCM",
+        "Images · 2.0 GiB, measured",
+        "Busy · 1 request",
+        "Speech · 1.0 GiB, estimated",
+        `hx-post="/app/models/unload/dreamshaper-8-lcm"`,
+        "Includes estimates",
+        "2 models are loaded.",
+        "Working on: Images."
+      ],
+      ["unload-sheet-stt"]
+    ],
+    [
+      "offers no unload to a reader",
+      { ...bare, as: ["models:read"], api: { "/_localbase/host": LOADED } },
+      "/app/models/running",
+      ["DreamShaper 8 LCM"],
+      ["/app/models/unload/"]
+    ],
+    [
+      "says the memory reading is missing",
+      { as: ["models:read"], computerName: "Mac Studio", api: { "/_localbase/host": [503, {}] } },
+      "/app/strip",
+      ["Memory reading unavailable", "Mac Studio"]
+    ],
+    [
+      "shows memory as the host reads it",
+      { api: { "/_localbase/host": memory({ bytes: 14 * GIB, source: "mixed" }, true) } },
+      "/app/strip",
+      ["Attic Mac", "Busy", "30 GiB free"]
+    ],
+    [
+      "says where a model runs and why",
+      { ...bare, as: ["models:read", "models:manage"], api: placement },
+      `/app/models/m/${CHAT_MODEL}`,
+      [
+        "Applies on next load",
+        "Experts stay in system memory.",
+        "25 of 25 layers on the GPU",
+        "Expert weights of layers 0–3 (24 tensors) in system memory",
+        "against 11.6 GB of free GPU memory (0.5 GB kept free)",
+        "Runs on the CPU.",
+        "shared by all models",
+        `hx-post="/app/models/placement/`
+      ]
+    ],
+    [
+      "offers a reader no placement form",
+      { ...bare, as: ["models:read"], api: placement },
+      `/app/models/m/${CHAT_MODEL}`,
+      ["Loaded now"],
+      [`hx-post="/app/models/placement/`]
+    ],
+    [
+      "lists what a search found",
+      { ...bare, as: ["models:read", "models:manage"], api: discovery(FOUND) },
+      "/app/models/get?q=good",
+      [
+        "3 results by downloads (from the local cache)",
+        "12.3k downloads",
+        `value="m-Q4_K_M.gguf" data-choice="hit-0-f0" data-fit="Fits" data-fit-hint="Leaves room" checked`,
+        "Low quality: prefer Q4 or a smaller model",
+        `href="/app/models/m/good-q8">Open existing catalog entry`,
+        "This needs a token. <a",
+        `href="/app/settings#hf-token"`,
+        `href="/app/models/m/${CHAT_MODEL}"`
+      ]
+    ],
+    [
+      "says why a search failed",
+      { ...bare, api: discovery([429, { error: { message: "Slow down <b>.", code: "hub_rate_limited" } }]) },
+      "/app/models/get?q=good",
+      [`role="alert">Slow down &lt;b&gt;. <a`, `href="/app/settings#hf-token"`]
+    ],
+    [
+      "offers a reader no search",
+      { ...bare, as: ["models:read"], api: discovery(FOUND) },
+      "/app/models/get?q=good",
+      ["You can look, but not add models."],
+      [`role="search"`, "Good-Model"]
+    ]
+  ])
+})
+
+describe("settings", () => {
+  const tokenPage = "/app/settings"
+  shows([
+    [
+      "offers the token to a manager",
+      { as: ["models:read", "models:manage"] },
+      tokenPage,
+      [`id="hf-token"`, "Not set"]
+    ],
+    ["hides the token from a reader", { as: ["models:read"] }, tokenPage, ["See models"], [`id="hf-token"`]],
+    [
+      "says the update check is off, and what it would send",
+      { as: ["models:read", "access:manage"], api: update({ ...UPDATE, enabled: false, updateAvailable: false }) },
+      tokenPage,
+      ["sends nothing about this computer", "Turn on"],
+      ["is available"]
+    ],
+    [
+      "says a release is available",
+      { as: ["models:read", "system:manage"], api: update(UPDATE) },
+      tokenPage,
+      ["v0.3.0 is available", "Turn off", `href="https://example.test/r"`]
+    ],
+    [
+      "offers a reader no update switch",
+      { as: ["models:read"], api: update(UPDATE) },
+      tokenPage,
+      ["system:manage"],
+      [`hx-post="/app/settings/update-check"`]
+    ]
+  ])
+})
+
+describe("admin", () => {
+  const reader = ["models:read", "access:read"]
+  const manager = [...reader, "access:manage"]
+  shows([
+    [
+      "opens the section a person may read",
+      { as: ["keys:read"], api: admin() },
+      "/app/admin?section=people",
+      ["laptop", "Active", "Revoked", "inference:chat"],
+      [`href="/app/admin?section=people"`, "Create API key", "Rotate"]
+    ],
+    [
+      "offers a key manager changes",
+      { as: ["keys:read", "keys:manage"], api: admin() },
+      "/app/admin",
+      [">Rotate</summary>"]
+    ],
+    [
+      "shows people to a reader without forms",
+      { as: reader, api: admin() },
+      "/app/admin?section=people",
+      ["friend@example.com", "disabled · chat", "Default: chat"],
+      ["hx-post"]
+    ],
+    [
+      "shows access to a reader without forms",
+      { as: reader, api: admin() },
+      "/app/admin?section=access",
+      ["Direct sign-in · 1 registration", "2 roles configured"],
+      ["hx-post", "data-unbound-bindings", "data-open-sign-in", "data-signed-in"]
+    ],
+    [
+      "never fills in a stored client secret",
+      { as: manager, api: admin() },
+      "/app/admin?section=access&edit=google",
+      [
+        `value="https://accounts.google.com"`,
+        `name="clientSecret" required autocomplete="new-password" placeholder="Re-enter to save">`,
+        `name="revision" value="abc123"`
+      ]
+    ],
+    [
+      "says how many bindings match nobody",
+      { as: manager, api: admin({ ...ACCESS, unboundBindings: 3 }) },
+      "/app/admin?section=access",
+      ["3 bindings and invitations", "local-base access bindings adopt --issuer &lt;issuer&gt;"]
+    ],
+    [
+      "says who can sign in, and who has",
+      {
+        as: manager,
+        api: admin({
+          ...ACCESS,
+          openSignIn: "Anyone who can sign in through Google gets: inference:chat.",
+          signedIn: [
+            { email: "guest@example.org", issuer: "https://accounts.example.org", lastSeen: "2026-11-02T20:00:00Z" },
+            { issuer: "https://accounts.example.org", lastSeen: "2026-11-01T20:00:00Z" }
+          ]
+        })
+      },
+      "/app/admin?section=access",
+      ["Anyone who can sign in through Google gets", "guest@example.org", "An account with no verified address"]
+    ]
+  ])
+})
+
+describe("usage", () => {
+  const usage = (reply: string | object) => ({ "/_localbase/usage": reply })
+  shows([
+    [
+      "shows totals, and who and what they are for",
+      { as: ["models:read"], api: usage(USAGE) },
+      "/app/usage",
+      [
+        "1,240",
+        "15 (1.2%)",
+        "~420 ms",
+        "~2.8 s",
+        "91,234",
+        "1,190 requests that reported them",
+        "kept for 30 days",
+        "my editor",
+        "Signed-in person 01234567",
+        "No model named",
+        "data-usage-cannot-clear"
+      ],
+      ["Everything", `hx-post="/app/usage/change"`]
+    ],
+    [
+      "offers changes to a manager",
+      { as: ["models:read", "access:manage"], api: usage(USAGE) },
+      "/app/usage",
+      [`hx-post="/app/usage/change"`, "Clear all totals"],
+      ["data-usage-cannot-clear"]
+    ],
+    ["says recording is off", { api: usage({ ...USAGE, recording: false }) }, "/app/usage", ["Recording is off"]],
+    [
+      "says nothing was asked",
+      { api: usage({ ...USAGE, totals: { ...USAGE.totals, requests: 0 } }) },
+      "/app/usage",
+      ["No requests in this period"]
+    ],
+    ["says it can't be read", { api: usage("not json") }, "/app/usage", ["Usage unavailable"]]
+  ])
+})
+
+describe("the Studio", () => {
+  const everything = ["models:read", "models:manage", "inference:image", "inference:decision", "inference:embeddings"]
+  const tool = (path: string, name: string, says: Array<string>, never: Array<string>, as = everything): State => [
+    `${name}`,
+    { ...studio, as },
+    path,
+    says,
+    never
+  ]
+  shows([
+    tool(
+      "/app/studio",
+      "leads to tools that can run, and says which can't",
+      [`href="/app/studio/image"`, `href="/app/studio/decisions"`, `href="/app/studio/search"`, "Not on your account"],
+      ["Studio needs a model", `href="/app/studio/transcribe"`]
+    ),
+    tool("/app/studio/image", "has a prompt for a tool that can run", [`class="lab-dock"`], ["No picture model yet"]),
+    tool("/app/studio/decisions", "decides with a decision model only", [`value="${DECIDER}"`], [CHAT_MODEL]),
+    tool("/app/studio/search", "searches with an embedding model only", [`value="${EMBEDDER}"`], [CHAT_MODEL]),
+    tool(
+      "/app/studio/decisions",
+      "refuses decisions",
+      ["Your access does not include decisions."],
+      [`id="decide"`],
+      ["models:read"]
+    ),
+    tool(
+      "/app/studio/search",
+      "refuses search",
+      ["Your access does not include search."],
+      ["Ask about your text"],
+      ["models:read"]
+    ),
+    [
+      "asks for a model that is selected but not on disk",
+      { ...notOnDisk, as: everything },
+      "/app/studio/image",
+      ["No picture model yet", "/app/models/get?filter=images"],
+      [`class="lab-dock"`]
+    ],
+    [
+      "doesn't send someone to a page they can't use",
+      { ...notOnDisk, as: ["models:read", "inference:image"] },
+      "/app/studio/image",
+      ["Ask whoever runs this computer"],
+      ["/app/models/get?filter"]
+    ],
+    ...[true, false].map((canManage): State => {
+      const manage = ["Add a voice", "/app/voices/voice-0123456789ab/audio", "Delete voice"]
+      return [
+        `lists voices to someone who can${canManage ? "" : "'t"} manage them`,
+        { api: { "/_localbase/voices": { ...LISTING_VOICES, canManage } } },
+        "/app/voices",
+        ["Narrator &lt;i&gt;", "4.0 s", ...(canManage ? manage : [])],
+        canManage ? [] : manage
+      ]
+    })
+  ])
+})
+
+describe("signed out", () => {
+  const signedOut = { principal: () => Effect.succeed(undefined) }
+  shows([
+    [
+      "offers to sign in",
+      { as: [], ...signedOut },
+      "/app?signedout=1",
+      ["You’re signed out", `href="/app/login?switch=1"`]
+    ],
+    ["says sign-in failed", { as: [], ...signedOut }, "/app?signin=failed", ["didn’t work", `href="/app/login"`]],
+    [
+      "says how to set sign-in up",
+      { noAuth: false, ...signedOut },
+      "/app/models",
+      ["Browser sign-in is not set up"],
+      ["tabbar", "sidebar"]
+    ]
+  ])
+})
+
+test.each([
+  [["models:read"], "?scope=all&group=principal&range=99y", ["scope=self", "range=7d"], ["principal", "99y"]],
+  [
+    ["models:read", "system:read"],
+    "?scope=all&group=principal&range=30d",
+    ["scope=all", "group=principal", "range=30d"],
+    []
+  ]
+])("usage asks only for what %p may see", async (as, query, says, never) => {
+  const app = openApp({ as })
+  await app.get(`/app/usage${query}`)
+  expectText(app.api.calls.map((c) => c.path).join("\n"), says, never)
+})
+
+test("the model pages open, and say so, when measured memory can't be read", async () => {
+  const deps = await computer({ installed: [CHAT_MODEL] })
+  await run(deps.store.sql`DROP TABLE model_observed_memory`)
+  const app = openApp(deps)
+  expectText((await app.get("/app/models")).body, ["Some memory figures couldn&#39;t be read"])
+  expectText((await app.get(`/app/models/m/${CHAT_MODEL}`)).body, ["so this is its estimate"], ["no such table"])
+})

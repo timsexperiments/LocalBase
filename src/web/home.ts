@@ -1,0 +1,49 @@
+// SPDX-FileCopyrightText: TimsExperiments
+// SPDX-License-Identifier: AGPL-3.0-or-later
+/**
+ * Where /app leads, the app's not-found page, and the memory strip's refresh.
+ */
+import { Effect } from "effect"
+import * as Auth from "../auth/auth.ts"
+import type { UI } from "./core.ts"
+import { EMPTY_HOST } from "./host.ts"
+import { type Req, type Res, redirect } from "./http.ts"
+import { hasChatModel } from "./models.ts"
+
+/** The first-run hello for someone who can act on it, else Chat. */
+export const home = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
+  const p = yield* u.principal(r)
+  if (r.queryGet("signin") === "failed" && !Auth.authenticated(p)) {
+    u.renderLocalSignIn(w, 200, { Mode: "failed" })
+    return
+  }
+  if (r.queryGet("signedout") === "1" && !Auth.authenticated(p)) {
+    u.renderLocalSignIn(w, 200, { Mode: "signed-out", Provider: u.d.signInEnabled === true })
+    return
+  }
+  if (Auth.authenticated(p) && Auth.can(p, "models:manage") && !(yield* hasChatModel(u))) {
+    redirect(w, "/app/welcome", 302)
+    return
+  }
+  redirect(w, "/app/chat", 302)
+})
+
+export const notFound = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
+  const p = yield* u.principal(r)
+  if (Auth.authenticated(p) && p.permissions.length === 0) {
+    yield* u.noAccess(r, w, p)
+    return
+  }
+  if (Auth.authenticated(p)) r.principal = p
+  yield* u.refuse(r, w, 404, "notfound", {})
+})
+
+/** The strip's refresh: 204 when nothing a person can see has changed. */
+export const stripFragment = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
+  const strip = (yield* u.memoryStrip(r)) ?? u.memory(EMPTY_HOST)
+  if (r.header("X-Strip-Key") === strip.Key) {
+    w.writeHeader(204)
+    return
+  }
+  yield* u.fragment(w, "running", "memory-strip", strip)
+})

@@ -1,0 +1,300 @@
+// SPDX-FileCopyrightText: TimsExperiments
+// SPDX-License-Identifier: AGPL-3.0-or-later
+/**
+ * Custom voice profiles:
+ *
+ *     GET    /_localbase/voices             models:read    list, limits, consent statement
+ *     POST   /_localbase/voices             models:manage  multipart name, consent=true, audio (WAV)
+ *     GET    /_localbase/voices/{id}        models:read
+ *     PATCH  /_localbase/voices/{id}        models:manage  {"name": ...}
+ *     DELETE /_localbase/voices/{id}        models:manage
+ *     GET    /_localbase/voices/{id}/audio  models:manage  the normalized reference WAV
+ *
+ * Voices are model inputs stored under the root, so they follow the model permissions. Ids are never
+ * decoded; anything else is an unmatched route.
+ */
+import { Effect, Result } from "effect"
+import { HttpServerRequest, HttpServerResponse } from "effect/http"
+import * as fs from "node:fs"
+import { authenticated, can, ownerId } from "../../../auth/auth.ts"
+import { pathOf } from "../../browser/paths.ts"
+import { quoted } from "../../../termsafe/termsafe.ts"
+import {
+  CONSENT_STATEMENT,
+  ID_PATTERN,
+  LIMIT,
+  MAX_SECONDS,
+  MAX_UPLOAD_BYTES,
+  MIN_SECONDS,
+  parseName,
+  publicVoice,
+  type Voice,
+  VoiceError
+} from "../../../voices/voices.ts"
+import * as ApiError from "../../httpx/errors.ts"
+import { utf8Text } from "../../httpx/encode.ts"
+import { decodeBody, readBounded } from "../../httpx/json.ts"
+import { isObject, typeName } from "../../../shared/guards.ts"
+import { readMultipart } from "../../httpx/multipart.ts"
+import { error, fail } from "../respond.ts"
+import type { Options, Request, Response } from "./options.ts"
+import { errorText } from "../../../shared/errors.ts"
+
+/**
+ * What a voice upload's form may add to the audio's own limit (MAX_UPLOAD_BYTES): the body is refused
+ * past the two together.
+ */
+export const VOICE_MULTIPART_OVERHEAD = 16 * 1024
+
+const NO_STORE = { "cache-control": "no-store" }
+
+/** The answer for a voices error, with its status and param; undefined for any other failure. */
+export const voiceErrorResponse = (err: unknown): Response | undefined => {
+  if (!(err instanceof VoiceError)) return undefined
+  let status = 400
+  let param: string | undefined = "audio"
+  switch (err.code) {
+    case "voice_not_found":
+      status = 404
+      param = undefined
+      break
+    case "voice_name_taken":
+    case "voice_limit_reached":
+      status = 409
+      param = "name"
+      break
+    case "audio_too_large":
+      status = 413
+      break
+    case "consent_required":
+      param = "consent"
+      break
+    case "invalid_voice_name":
+      param = "name"
+      break
+  }
+  return error(status, err.code, err.message, param, NO_STORE)
+}
+
+const notFound = () => error(404, "voice_not_found", "Voice not found.", undefined, NO_STORE)
+
+/** A change, by id only: display names can be personal names, and audio never leaves the store. */
+const logVoice = (action: string, v: Voice) =>
+  Effect.logInfo("Custom voice " + action + ".").pipe(
+    Effect.annotateLogs({
+      event: "voices." + action,
+      category: "gateway",
+      component: "voices",
+      runtime: "tts",
+      voice_id: v.id,
+      ...(action === "created" ? { duration_ms: v.durationMs } : {})
+    })
+  )
+
+/** The name of a rename, or its refusal. */
+const parseRename = (): Effect.Effect<Result.Result<string, Response>, never, Request> =>
+  Effect.gen(function* () {
+    const limit = 1024
+    const request = yield* HttpServerRequest.HttpServerRequest
+    const body = yield* Effect.result(readBounded(limit))
+    const tooLarge = Number(request.headers["content-length"] ?? "NaN") > limit
+    if (tooLarge || (body._tag === "Success" && body.success.length > limit)) {
+      return Result.fail(
+        error(413, "validation_failed", "Voice update body exceeds the 1024 byte limit.", undefined, {
+          ...NO_STORE,
+          connection: "close"
+        })
+      )
+    }
+    const text = body._tag === "Success" ? utf8Text(body.success) : ""
+    const decoded = decodeBody(text)
+    if (body._tag === "Failure" || decoded === undefined) {
+      return Result.fail(fail(ApiError.badRequest("Send a JSON body with a name."), NO_STORE))
+    }
+    const invalid = (message: string) => Result.fail(error(400, "invalid_voice_name", message, "name", NO_STORE))
+    const input = decoded.value
+    if (!isObject(input)) return invalid("Invalid input: expected object, received " + typeName(input))
+    if (!Object.hasOwn(input, "name")) return invalid("Invalid input: expected string, received undefined")
+    const raw = input["name"]
+    if (typeof raw !== "string") return invalid("Invalid input: expected string, received " + typeName(raw))
+    const parsed = parseName(raw)
+    if (Result.isFailure(parsed)) return invalid(parsed.failure.message)
+    const extra = Object.keys(input)
+      .filter((k) => k !== "name")
+      .map(quoted)
+    if (extra.length === 0) return Result.succeed(raw)
+    if (extra.length === 1) return invalid("Unrecognized key: " + (extra[0] ?? ""))
+    return invalid("Unrecognized keys: " + extra.join(", "))
+  })
+
+/** The fields of a voice upload, or its refusal. */
+const parseCreate = (): Effect.Effect<
+  Result.Result<{ readonly name: string; readonly consent: boolean; readonly audio: Uint8Array }, Response>,
+  never,
+  Request
+> =>
+  Effect.gen(function* () {
+    const request = yield* HttpServerRequest.HttpServerRequest
+    const contentType = request.headers["content-type"] ?? ""
+    if (!contentType.toLowerCase().startsWith("multipart/form-data;")) {
+      return Result.fail(
+        error(
+          415,
+          "unsupported_media_type",
+          "Send multipart/form-data with name, consent and audio fields.",
+          undefined,
+          NO_STORE
+        )
+      )
+    }
+    const limit = MAX_UPLOAD_BYTES + VOICE_MULTIPART_OVERHEAD
+    const tooLarge = () =>
+      Result.fail(
+        error(413, "audio_too_large", `Audio exceeds the ${MAX_UPLOAD_BYTES / (1024 * 1024)} MiB limit.`, "audio", {
+          ...NO_STORE,
+          connection: "close"
+        })
+      )
+    if (Number(request.headers["content-length"] ?? "NaN") > limit) return tooLarge()
+    const invalidForm = () => Result.fail(fail(ApiError.badRequest("Invalid form data payload."), NO_STORE))
+    const body = yield* Effect.result(readBounded(limit))
+    if (body._tag === "Failure") return invalidForm()
+    if (body.success.length > limit) return tooLarge()
+    const read = readMultipart(contentType, body.success)
+    if ("error" in read) return invalidForm()
+    const first = (field: string) => read.form.get(field)?.[0]
+    const n = first("name")
+    const c = first("consent")
+    const a = first("audio")
+    if (n === undefined || n.isFile) {
+      return Result.fail(error(400, "invalid_voice_name", "Voice name is required.", "name", NO_STORE))
+    }
+    if (a === undefined || !a.isFile) {
+      return Result.fail(
+        error(400, "unsupported_audio_format", "Attach the reference recording as the audio field.", "audio", NO_STORE)
+      )
+    }
+    // The upload's filename and declared type are ignored; only its bytes count.
+    return Result.succeed({ name: n.value, consent: c !== undefined && !c.isFile && c.value === "true", audio: a.file })
+  })
+
+/** Serves /_localbase/voices and the paths below it. */
+export const voicesAPI = (o: Options): Effect.Effect<Response, never, Request> =>
+  Effect.gen(function* () {
+    const request = yield* HttpServerRequest.HttpServerRequest
+    const path = pathOf(request.url)
+    let kind = "collection"
+    let id = ""
+    if (path.startsWith("/_localbase/voices/")) {
+      const parts = path.slice("/_localbase/voices/".length).split("/")
+      const [first = "", second] = parts
+      if (parts.length === 1 && ID_PATTERN.test(first)) {
+        kind = "voice"
+        id = first
+      } else if (parts.length === 2 && second === "audio" && ID_PATTERN.test(first)) {
+        kind = "audio"
+        id = first
+      } else return yield* o.unmatched
+    } else if (path !== "/_localbase/voices") return yield* o.unmatched
+    const p = yield* o.caller
+    if (!authenticated(p)) return fail(yield* ApiError.unauthorizedHere, NO_STORE)
+    const store = o.voices
+    if (store === undefined) return fail(ApiError.notConfigured("Voices"), NO_STORE)
+    const canManage = can(p, "models:manage")
+    const canRead = can(p, "models:read")
+    const failed = (err: unknown) =>
+      Effect.gen(function* () {
+        const known = voiceErrorResponse(err)
+        if (known !== undefined) return known
+        yield* Effect.logError("Voice operation failed.").pipe(
+          Effect.annotateLogs({ event: "voices.failed", error: errorText(err) })
+        )
+        return fail(ApiError.serviceUnavailable("Voices"), NO_STORE)
+      })
+    const shown = (v: Voice): Voice => (canManage ? v : publicVoice(v))
+    const forbidden = Effect.map(ApiError.forbiddenHere, (e) => fail(e, NO_STORE))
+
+    if (kind === "collection") {
+      if (request.method === "GET") {
+        if (!canRead) return yield* forbidden
+        const list = yield* Effect.result(store.list())
+        if (list._tag === "Failure") return yield* failed(list.failure)
+        return ApiError.json(
+          200,
+          {
+            canManage,
+            consentStatement: CONSENT_STATEMENT,
+            data: list.success.map(shown),
+            limits: {
+              maxSeconds: MAX_SECONDS,
+              maxUploadBytes: MAX_UPLOAD_BYTES,
+              maxVoices: LIMIT,
+              minSeconds: MIN_SECONDS
+            },
+            object: "list"
+          },
+          NO_STORE
+        )
+      }
+      if (request.method !== "POST") {
+        // Checked here, not by the route table's gate: the method allowed depends on the path below the route.
+        return fail(ApiError.methodNotAllowed("GET, POST"), NO_STORE)
+      }
+      if (!canManage) return yield* forbidden
+      const form = yield* parseCreate()
+      if (Result.isFailure(form)) return form.failure
+      const { name, consent, audio } = form.success
+      const made = yield* Effect.result(store.create(name, consent, audio, ownerId(p)))
+      if (made._tag === "Failure") return yield* failed(made.failure)
+      yield* logVoice("created", made.success)
+      return ApiError.json(201, made.success, NO_STORE)
+    }
+
+    if (kind === "audio") {
+      if (request.method !== "GET") return fail(ApiError.methodNotAllowed("GET"), NO_STORE)
+      // The reference is a recording of a person; only managers replay it.
+      if (!canManage) return yield* forbidden
+      const resolved = yield* Effect.result(store.resolve(id))
+      if (resolved._tag === "Failure") return yield* failed(resolved.failure)
+      let bytes: Uint8Array
+      try {
+        if (resolved.success === "") return notFound()
+        bytes = fs.readFileSync(resolved.success)
+      } catch {
+        return notFound()
+      }
+      return HttpServerResponse.uint8Array(bytes, {
+        status: 200,
+        contentType: "audio/wav",
+        headers: { ...NO_STORE, "content-length": String(bytes.length), "x-content-type-options": "nosniff" }
+      })
+    }
+
+    switch (request.method) {
+      case "GET": {
+        if (!canRead) return yield* forbidden
+        const v = yield* Effect.result(store.get(id))
+        if (v._tag === "Failure") return yield* failed(v.failure)
+        if (v.success === undefined) return notFound()
+        return ApiError.json(200, shown(v.success), NO_STORE)
+      }
+      case "PATCH": {
+        if (!canManage) return yield* forbidden
+        const name = yield* parseRename()
+        if (Result.isFailure(name)) return name.failure
+        const v = yield* Effect.result(store.rename(id, name.success))
+        if (v._tag === "Failure") return yield* failed(v.failure)
+        yield* logVoice("renamed", v.success)
+        return ApiError.json(200, v.success, NO_STORE)
+      }
+      case "DELETE": {
+        if (!canManage) return yield* forbidden
+        const v = yield* Effect.result(store.remove(id))
+        if (v._tag === "Failure") return yield* failed(v.failure)
+        yield* logVoice("deleted", v.success)
+        return ApiError.json(200, { deleted: true, id: v.success.id, object: "localbase.voice" }, NO_STORE)
+      }
+    }
+    // Checked here, not by the route table's gate: the method allowed depends on the path below the route.
+    return fail(ApiError.methodNotAllowed("GET, PATCH, DELETE"), NO_STORE)
+  })

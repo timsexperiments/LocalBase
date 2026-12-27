@@ -1,0 +1,59 @@
+# What runs where
+
+This page says what has actually been run, and on what. "Not run" doesn't mean it fails, only that nobody has checked.
+
+| Platform | Chat | Images | Speech | Transcription | Video |
+| --- | --- | --- | --- | --- | --- |
+| **macOS, Apple Silicon** | Works | Works | Works | Works | Experimental |
+| **Linux x86-64, with a GPU** | Not run | Not run | Not run | Not run | Not supported |
+| **Linux x86-64, no GPU** | Works slowly, with a lowered memory reserve | Needs Vulkan | Not run | Works with Mesa's CPU Vulkan driver | Not supported |
+| **Windows x64** ([preview](install.md#windows-x64-preview)) | CPU, not run | CPU, not run | Kokoro, imported, not run | CPU, not run | Needs NVIDIA, not run |
+| **Linux ARM64, macOS Intel** | No runtime | No runtime | No runtime | No runtime | Not supported |
+
+"No runtime" means the gateway, the web interface and the CLI run, but LocalBase packages nothing to run a model with. Those requests answer `409 backend_not_selected`. You can set `LOCALBASE_LLAMA_SERVER`, put `llama-server` on your `PATH`, or add your own backend with `local-base backends add`. Nobody has tried that there.
+
+**These results came from development builds of 0.0.1, some of them older than the current code,** on a Mac with an M4 Max and 64 GB, and on GitHub's Linux and Intel Mac machines. The released archives still have to be checked. See the [release checklist](release-checklist.md).
+
+**On Windows,** GitHub's machines build LocalBase, start the gateway, open its sign-in page and restart it. No model has a recorded run there, and nobody has tried it on a real computer.
+
+## Runtimes LocalBase can download
+
+| Runtime | For | macOS, Apple Silicon | Linux x86-64 | Windows x64 |
+| --- | --- | --- | --- | --- |
+| llama.cpp | Chat, embeddings, decisions | Metal, CPU | Vulkan, CPU | CPU, CUDA |
+| whisper.cpp | Transcription | Metal | Vulkan | CPU |
+| stable-diffusion.cpp | Images, video | Metal | Vulkan, images only | CPU, CUDA |
+| tts-server | Speech | Metal | Vulkan | |
+| CrispASR | Speech | Metal, CPU | | CPU, Kokoro only |
+
+`local-base models backend <id>` says which of these can run a model on your computer, and why not.
+
+## Several NVIDIA GPUs
+
+LocalBase uses one GPU, the first that `nvidia-smi` lists, for every model. To use another, set `CUDA_VISIBLE_DEVICES` to its number in `nvidia-smi` or its UUID where the gateway starts. `local-base doctor` says which one it uses. This has been tested only with stand-in programs, not on real hardware.
+
+## Linux without a GPU
+
+One test machine had 16 GB of memory and no GPU:
+
+- **With the default memory reserve,** the smallest chat model was refused. It needed 7.7 GB, and 6.5 GB was free after keeping 8 GB for the system.
+- **With the reserve lowered to 5% and at least 1 GiB,** it answered at about 7 tokens a second. A short reply took 28 to 73 seconds, mostly reasoning. Nobody has judged whether that setting is safe on a computer in daily use.
+
+## Linux in containers
+
+`test/platform/linux-check.ts` installs LocalBase in containers with systemd, and takes it through first run, the service, a crash, a reboot, an upgrade, a rollback and an uninstall.
+
+- **ARM64:** all of it passed on Ubuntu 24.04, Debian 12 and Fedora 43.
+- **x86-64, emulated on a Mac:** all of it passed on Debian 12. On Ubuntu and Fedora everything but the service did, because their systemd doesn't start under that emulation.
+- **Models, on emulated x86-64:** llama-server answered an embedding request on Ubuntu, Debian and Fedora. whisper-server answered on Ubuntu and Fedora with Mesa's CPU Vulkan driver, and transcribed a spoken sentence correctly on Ubuntu, the only one given speech. Debian 12 is too old for it. See [what Linux needs](install.md#what-linux-needs).
+
+A container isn't a real computer: signing in, a real reboot and GPUs are still to be tried.
+
+## Not run anywhere yet
+
+- A real Windows computer, and any model on Windows.
+- Any NVIDIA GPU, and Vulkan on a Linux GPU.
+- A Mac with 8 or 16 GB of memory.
+- `local-base start` on a real Linux computer, outside a container.
+- Your own `llama-server` on Linux ARM64 or macOS Intel.
+- Real phones, microphones and screen readers.

@@ -1,0 +1,51 @@
+# Changelog
+
+Notable changes to LocalBase are documented here. This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and uses [Semantic Versioning](https://semver.org/).
+
+See the [versioning policy](docs/versioning.md) for what is stable before 1.0.
+
+## [Unreleased]
+
+## [0.0.1] - Unreleased
+
+The first release: a self-hosted, OpenAI-compatible gateway for local AI models, with a command line and a web interface. It runs chat, embeddings, speech, transcription, images and video, and checks that each model fits in memory before loading it.
+
+### Added
+
+- **Windows x64 preview:** an unsigned ZIP with CPU inference, a background task that starts at sign-in, and experimental, unverified NVIDIA support. See [installation](docs/install.md#windows-x64-preview).
+- **A web interface:** Chat, Models, Running now, voices, Settings and Admin, and Studio pages for Image, Speech, Transcribe, Video, Decisions and Search.
+- **Runs that survive leaving the page:** generation started in the web interface carries on, and the page picks it up when you return. Their output is kept in `<root>/runs/` in plain text for up to 30 minutes after they end.
+- **First-run sign-in link:** `local-base access login-link`, for a browser on the same computer. See [first-run sign-in](docs/first-run-sign-in.md).
+- **Stateless Responses API:** `POST /v1/responses` for text, JSON Schema output and function calls, with streaming.
+- **`POST /v1/decisions`,** beside `POST /v1/systemone`, for decision models.
+- **`local-base connect`** prints settings for other apps, including the [Vercel AI SDK](docs/ai-sdk.md), opencode and Codex CLI. See [connect an app](docs/connect.md).
+- **Model imports** from Hugging Face, direct links and local files, with private download headers, automatic backend detection and a choice of backend on each computer.
+- **Models by task:** `models recommend --task` and `models provision`. Previews with `models search --preview` and `models add --dry-run`. See [find and install models](docs/user-catalog.md).
+- **Placement:** run each model automatically, on the GPU only, on the CPU only or split between them.
+- **A choice of NVIDIA GPU:** on a computer with several, every model runs on the one its memory was planned for. Choose it with `CUDA_VISIBLE_DEVICES`. Not tried on real hardware. See [several NVIDIA GPUs](docs/platforms.md#several-nvidia-gpus).
+- **An ordered list of default chat models,** from which LocalBase picks the first that fits.
+- **Unload a model** from the web interface or with `POST /_localbase/models/{id}/unload`.
+- **Usage totals:** hourly counts by key, model and route, kept on this computer. See [usage](docs/usage.md).
+- **Backup and restore** of settings, keys and voices. See [backup](docs/backup.md).
+- **Signed upgrades:** `local-base upgrade` verifies a signed release and keeps the previous executable for `upgrade rollback`. See [upgrades](docs/upgrade.md).
+- **OpenTelemetry metrics** beside traces and logs, and Prometheus metrics at `GET /metrics`.
+- **One readable trace for each request,** from the queue and model load to the tokens, with no file names, paths or addresses in it. See [telemetry](docs/operations.md#telemetry).
+- **Host and admission API:** `GET /_localbase/host` and `GET /_localbase/models/{id}/admission`. See [host and admission API](docs/host-api.md).
+- **A backend with nothing to run is not offered:** where LocalBase has no package for a built-in backend and you have no program for it, its rating says so.
+- **CrispASR speech** on macOS and Windows, with `local-base speech marking on|off`. See [speech marking](docs/speech-marking.md).
+- **Failed installs say why.** See [install failures](docs/install-failures.md).
+- **Linux says what it needs:** a missing library or a system too old for a runtime is named with what to install, `doctor` checks for it, and `start` says when the service would stop at sign-out. See [what Linux needs](docs/install.md#what-linux-needs).
+- **`--dry-run`** for `reset` and `uninstall`, and `models remove-weights` to free disk space.
+- **Protection from locking yourself out:** an access change that would leave no administrator answers `409 would_lock_out_admins`.
+- **Each image's seed** in `data[i].seed`, and `X-Localbase-Audio-Truncated` on speech that was cut.
+
+### Known limits
+
+- **Linux isn't qualified for everyday use.** Its transcription, image and Qwen3 speech runtimes need glibc 2.38, so they don't run on Debian 12 or Ubuntu 22.04. They also need a Vulkan driver, because they have no CPU version. Mesa's driver works without a GPU, slowly. See [what Linux needs](docs/install.md#what-linux-needs).
+- **Windows hasn't been tried on a real computer,** only started on GitHub's machines, without a model. The executable has no publisher signature, so Windows may warn or block it.
+- Intel Macs and Linux on ARM64 have no model runtimes.
+- Real NVIDIA hardware is untested.
+- Memory defaults haven't been checked on a Mac with 8 or 16 GB. The smallest chat model may be refused on 16 GB.
+- Real phones and microphones are untested, and video hasn't had a real run through the web page.
+- Upgrades have been rehearsed only with test keys, and not with a real Linux or Windows service. An upgrade between two signed public releases needs a second release.
+- **A web page open in your browser can reach some model servers directly:** the image and video server on macOS and Linux, and the Qwen3 speech server. They need new builds first. The other model servers answer only the gateway. See [backend ports](docs/internals/threat-model.md#backend-ports).

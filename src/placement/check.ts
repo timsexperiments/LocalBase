@@ -1,0 +1,121 @@
+// SPDX-FileCopyrightText: TimsExperiments
+// SPDX-License-Identifier: AGPL-3.0-or-later
+/**
+ * The startup placement check: llama-server's own placement lines are compared with the plan, as raw
+ * bytes.
+ */
+import { decodeString } from "../gguf/gguf.ts"
+import { DISCRETE, expertRe, PlacementError, UNIFIED, type Plan } from "./placement.ts"
+
+// Only ASCII whitespace: JavaScript's \s would also take 0x85 and 0xA0.
+const overrideRe = /tensor ([^\t\n\f\r ]+) \([^\n]*?\) buffer type overridden to ([^\t\n\f\r ]+)/g
+const offloadedRe = /offloaded (\d+)\/(\d+) layers to GPU/g
+const computeRe = /CUDA0 compute buffer size =[\t\n\f\r ]*([0-9.]+) MiB/g
+
+const MIB = 2 ** 20
+/** Allowed over the planned workspace: 10% or 64 MiB, whichever is larger. */
+const WORKSPACE_SLACK = 64 * MIB
+
+const mismatch = (message: string) =>
+  new PlacementError({
+    code: "placement_mismatch",
+    message: "The model's placement on this device differs from the plan, so it was stopped: " + message
+  })
+
+/** 0 when it does not parse. */
+const parseNumber = (s: string) => {
+  const n = Number(s)
+  return Number.isFinite(n) ? n : 0
+}
+
+/** A log name (one char per byte) as text, decoded the way the GGUF reader decodes tensor names. */
+const asName = (s: string) => decodeString(Buffer.from(s, "latin1"))
+
+const asText = (log: Uint8Array | string) => (typeof log === "string" ? log : Buffer.from(log).toString("latin1"))
+
+const byCodePoint = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
+
+/** Validates a backend's startup output against its plan: undefined when it matches. */
+export const check = (log: Uint8Array | string, p: Plan): PlacementError | undefined => {
+  if (p.platform === UNIFIED && p.args.length === 0) return undefined // nothing was placed
+  const text = asText(log)
+  // Layers: the last offload report is the real load.
+  const offloads = [...text.matchAll(offloadedRe)]
+  const last = offloads.at(-1)
+  if (last !== undefined) {
+    const got = parseNumber(last[1]!)
+    if (got !== p.gpuLayers) {
+      return mismatch(`${got} of ${last[2]} layers were offloaded to the GPU, but the plan has ${p.gpuLayers}.`)
+    }
+  } else if (p.gpuLayers > 0) {
+    // A build given layers must report them. A plan of none has nothing to report:
+    // a CPU-only build prints no such line at all.
+    return mismatch("the backend did not report how many layers it offloaded.")
+  }
+
+  // Experts: exactly the planned set in host memory.
+  const want = new Set(p.hostExperts)
+  const host = new Set<string>()
+  const device = new Map<string, string>()
+  for (const m of text.matchAll(overrideRe)) {
+    const name = asName(m[1]!)
+    const buft = m[2]!
+    if (!expertRe.test(name)) continue
+    if (buft.startsWith("CPU") || buft === "CUDA_Host") {
+      host.add(name)
+      device.delete(name)
+    } else {
+      device.set(name, buft)
+      host.delete(name)
+    }
+  }
+  const onDevice: Array<string> = []
+  const missing: Array<string> = []
+  const extra: Array<string> = []
+  for (const n of want) {
+    const on = device.get(n)
+    if (on !== undefined && on !== "") onDevice.push(`${n} on ${on}`)
+    else if (!host.has(n)) missing.push(n)
+  }
+  for (const n of host) if (!want.has(n)) extra.push(n)
+  onDevice.sort(byCodePoint)
+  missing.sort(byCodePoint)
+  extra.sort(byCodePoint)
+  if (onDevice.length > 0) {
+    return mismatch(`expert tensors planned for system memory were loaded on the GPU: ${list(onDevice)}.`)
+  }
+  if (missing.length > 0) {
+    return mismatch(`expert tensors planned for system memory were not placed there: ${list(missing)}.`)
+  }
+  if (extra.length > 0) {
+    return mismatch(`expert tensors outside the plan were placed in system memory: ${list(extra)}.`)
+  }
+
+  // Workspace: the GPU compute buffer within the planned allowance.
+  if (p.platform === DISCRETE && p.gpuLayers > 0) {
+    const reports = [...text.matchAll(computeRe)]
+    const lastReport = reports.at(-1)
+    if (lastReport !== undefined) {
+      const mibs = parseNumber(lastReport[1]!)
+      const got = Math.trunc(mibs * MIB)
+      const allowed = p.workspaceBytes + Math.max(Math.trunc(p.workspaceBytes / 10), WORKSPACE_SLACK)
+      if (got > allowed) {
+        return mismatch(
+          `the GPU compute buffer is ${formatRounded(mibs)} MiB, but the plan allows ${Math.floor(allowed / MIB)} MiB (a ${Math.floor(p.workspaceBytes / MIB)} MiB workspace plus a margin).`
+        )
+      }
+    }
+  }
+  return undefined
+}
+
+const list = (xs: ReadonlyArray<string>) =>
+  xs.length > 6 ? `${xs.slice(0, 6).join(", ")} and ${xs.length - 6} more` : xs.join(", ")
+
+/** To the nearest integer, exact ties to even. */
+const formatRounded = (x: number): string => {
+  const f = Math.floor(x)
+  const d = x - f
+  const n = d > 0.5 || (d === 0.5 && f % 2 !== 0) ? f + 1 : f
+  return String(n)
+}

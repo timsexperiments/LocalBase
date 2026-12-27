@@ -1,0 +1,139 @@
+// SPDX-FileCopyrightText: TimsExperiments
+// SPDX-License-Identifier: AGPL-3.0-or-later
+import { Database } from "bun:sqlite"
+import { expect, test } from "bun:test"
+import { Effect } from "effect"
+import { chmodSync, existsSync, mkdirSync } from "node:fs"
+import { join } from "node:path"
+import { builtInCatalog } from "../../src/catalog/catalog.ts"
+import { recordActive } from "../../src/conf/active.ts"
+import { canBeDefaultLlm, ineligible } from "../../src/conf/conf.ts"
+import { cloneConfig, type Config } from "../../src/store/config.ts"
+import { LOCAL_PATH_IMPORTS_KEY, MAX_CONNECTIONS_KEY, PRIVATE_IMPORTS_KEY } from "../../src/store/settings.ts"
+import { type Cli, sandbox } from "./harness.ts"
+import { tinyChat } from "./models.ts"
+
+const box = sandbox()
+
+const saved = (cli: Cli) => cli.store((st) => st.loadConfig())
+const setting = (cli: Cli, key: string) => cli.store((st) => st.setting(key))
+const toml = (content: string) => `--config ${box.write("configure.toml", content)}`
+
+const [a, b] = builtInCatalog()
+  .all()
+  .filter((s) => s.kind === "llm" && canBeDefaultLlm(s) && ineligible(s, false) === "")
+  .map((s) => s.modelId) as [string, string]
+
+test("every setting flag reaches the saved configuration, over the --config file", async () => {
+  const cli = await box.root()
+  const file = toml(
+    'gatewayHost = "127.0.0.3"\ngatewayPort = 18009\nllmHost = "127.0.0.5"\nllmPort = 18010\n[memory.systemReserve]\npercent = 30\nminimumGb = 4\n'
+  )
+  await cli.ok(
+    [
+      `configure --no-create-key ${file} --host 127.0.0.2 --llm-host 127.0.0.6 --stt-host 127.0.0.4 --stt-port 18003`,
+      "--ctx-mode explicit --ctx-size 4096 --parallel 2 --hf-token hf_flag",
+      "--otel-endpoint http://127.0.0.1:4318 --otel-headers x-a=1 --otel-sample-ratio 25",
+      `--llm-models ${a},${b} --active-llm ${a} --default-llm-models ${b},${a}`
+    ].join(" ")
+  )
+  expect(await saved(cli)).toMatchObject({
+    ...{ gatewayHost: "127.0.0.2", gatewayPort: 18009, llmHost: "127.0.0.6", llmPort: 18010 },
+    ...{ sttHost: "127.0.0.4", sttPort: 18003, ctxMode: "explicit", ctxSize: 4096, parallel: "2", hfToken: "hf_flag" },
+    ...{ otelEndpoint: "http://127.0.0.1:4318", otelHeaders: "x-a=1", otelSampleRatio: 25 },
+    systemReserve: { percent: 30, minimumGb: 4 },
+    active: { llm: a },
+    defaultLlms: [b, a]
+  })
+  // One default is also the active model; two or more leave it alone.
+  await cli.ok(`configure --no-create-key --default-llm-models ${b}`)
+  expect(await saved(cli)).toMatchObject({ active: { llm: b } })
+})
+
+test.each([
+  ["--llm-models no-such-model", "Invalid llm model ids: no-such-model"],
+  ["--parallel 9", "Invalid parallel value: 9"],
+  ["--max-connections abc", "max-connections"],
+  ["--import-deadline-hours 0", "--import-deadline-hours must be from 1"],
+  ["port = ", "Invalid TOML configuration: "],
+  ['colour = "red"', "colour: Unrecognized key"]
+])("configure with %s is bad input and writes nothing", async (given, want) => {
+  const cli = await box.root()
+  const before = await saved(cli)
+  const flags = given.startsWith("--") ? given : toml(given)
+  await cli.refused(want, `configure --no-create-key --port 12345 --allow-private-imports ${flags}`)
+  expect(await saved(cli)).toEqual(before)
+  expect(await setting(cli, PRIVATE_IMPORTS_KEY)).toBeUndefined()
+})
+
+test("a model from the root's own catalog can be selected", async () => {
+  const cli = await box.root()
+  await tinyChat(cli.dir, "tiny-chat")
+  await cli.ok(`configure --no-create-key --llm-models ${a},tiny-chat --active-llm tiny-chat`)
+  expect(await saved(cli)).toMatchObject({ selected: { llm: [a, "tiny-chat"] }, active: { llm: "tiny-chat" } })
+})
+
+test("an unknown model id doesn't make a root", async () => {
+  const cli = box.noRoot()
+  await cli.refused("Invalid llm model ids: no-such-model", "configure --llm-models no-such-model")
+  expect(existsSync(cli.dir)).toBe(false)
+})
+
+test("a configure that fails partway saves nothing", async () => {
+  const cli = await box.root()
+  const before = await saved(cli)
+  const audited = cli.audit().length
+  const db = new Database(cli.db)
+  db.run(
+    `CREATE TRIGGER refuse_private BEFORE INSERT ON settings WHEN NEW.key = '${PRIVATE_IMPORTS_KEY}' BEGIN SELECT RAISE(ABORT, 'refused by the test'); END`
+  )
+  db.close()
+  await cli.fails("", "configure --no-create-key --ctx-size 4096 --max-connections 7 --allow-private-imports")
+  expect(await saved(cli)).toEqual(before)
+  expect(await setting(cli, MAX_CONNECTIONS_KEY)).toBeUndefined()
+  expect(cli.audit().length).toBe(audited)
+})
+
+test.each([
+  ["allow-private-imports", PRIVATE_IMPORTS_KEY],
+  ["allow-local-path-imports", LOCAL_PATH_IMPORTS_KEY]
+])("turning %s on or off is audited, once per change", async (flag, setting) => {
+  const cli = await box.root()
+  const changes = async (args: string) => {
+    const before = cli.audit().length
+    await cli.ok(`configure --no-create-key ${args}`)
+    return cli
+      .audit()
+      .slice(before + 1)
+      .map((r) => r.attributes)
+  }
+  const changed = (value: string) => [expect.objectContaining({ action: "set-setting", setting, value })]
+  expect(await changes(`--no-${flag}`)).toEqual([]) // unset is off
+  expect(await changes(`--${flag}`)).toEqual(changed("on"))
+  expect(await changes(`--${flag}`)).toEqual([])
+  expect(await changes("")).toEqual([])
+  expect(await changes(`--no-${flag}`)).toEqual(changed("off"))
+})
+
+test.skipIf(process.getuid?.() === 0)("a root this account can't make is refused with why", async () => {
+  const parent = box.path()
+  mkdirSync(parent, { mode: 0o500 })
+  box.cleanup(() => chmodSync(parent, 0o700))
+  const dir = join(parent, "root")
+  await box.cliAt(dir).fails(`This account isn't allowed to use ${dir}. Check who owns it`, "init")
+})
+
+test("models activated at once are all saved and in force", async () => {
+  const cli = await box.root()
+  const want = { llm: "model-a", stt: "model-b", tts: "model-c", image: "model-d", video: "model-e" }
+  await cli.store((st) =>
+    Effect.gen(function* () {
+      let config = cloneConfig(yield* st.loadConfig())
+      const running = { config: () => config, setConfig: (next: Config) => void (config = next) }
+      const activations = Object.entries(want).map(([kind, id]) => recordActive(cli.dir, st.sql, running, kind, id))
+      yield* Effect.all(activations, { concurrency: "unbounded" })
+      expect((yield* st.loadConfig()).active).toEqual(want)
+      expect(config.active).toEqual(want)
+    })
+  )
+})

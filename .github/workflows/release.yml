@@ -1,0 +1,271 @@
+name: Release
+
+# Version tags publish a draft release; a person reviews and publishes it.
+# Pull requests that touch the build run everything up to publishing, unsigned.
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - "scripts/**"
+      - "package.json"
+      - "bun.lock"
+      - "assets/release-keys.json"
+      - "packaging/**"
+      - ".github/workflows/release.yml"
+
+permissions:
+  contents: read
+
+# A new push to a pull request cancels that pull request's older run. Any other event gets a
+# group of its own, so a tag's run is never cancelled or dropped.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Resolve the version
+        id: version
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          version="$(scripts/release/build.sh version)"
+          if [ "$REF_TYPE" = tag ]; then
+            [ "$TAG" = "v$version" ] || { echo "tag $TAG does not match source version $version" >&2; exit 1; }
+            grep -F "## [$version] - " CHANGELOG.md | grep -Eq "^## \[[^]]+\] - [0-9]{4}-[0-9]{2}-[0-9]{2}$" || { echo "CHANGELOG.md needs a release date for $version" >&2; exit 1; }
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Require the tagged commit to be on main
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          base="$(gh api "repos/$GITHUB_REPOSITORY/compare/$GITHUB_SHA...main" --jq '.merge_base_commit.sha')"
+          [ "$base" = "$GITHUB_SHA" ] || { echo "The release commit must be on main" >&2; exit 1; }
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version-file: package.json
+      - name: Install syft
+        # At the version and checksum in scripts/tools.pins.
+        run: scripts/bootstrap.sh syft
+      - name: Build the archives and SBOM
+        # Stops if a binary trusts the upgrade test key.
+        run: PATH="$PWD/.cache/tools/bin:$PATH" scripts/release/build.sh archives "$RUNNER_TEMP/out"
+      - name: Keep the archives
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: archives
+          path: ${{ runner.temp }}/out/dist
+          if-no-files-found: error
+          compression-level: 0
+
+  sign-macos:
+    # Secret names are documented in docs/install.md.
+    if: github.ref_type == 'tag'
+    needs: build
+    environment: release
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - name: Fetch the archives
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: archives
+          path: archives
+      - name: Import the signing certificate
+        env:
+          BUILD_CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE }}
+          P12_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASS }}
+        run: |
+          certificate="$RUNNER_TEMP/certificate.p12"
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          keychain_password="$(uuidgen)"
+          echo -n "$BUILD_CERTIFICATE_BASE64" | base64 --decode -o "$certificate"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security import "$certificate" -k "$keychain" -P "$P12_PASSWORD" -T /usr/bin/codesign -T /usr/bin/security -A
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_password" "$keychain"
+          security list-keychains -d user -s "$keychain"
+          rm -f "$certificate"
+      - name: Sign and notarize
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_ID_PASSWORD }}
+          TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          # Apple can return an Invalid receipt even when submission itself succeeded.
+          notarize() {
+            xcrun notarytool submit "$1" \
+              --apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" --team-id "$TEAM_ID" \
+              --wait --output-format json > "$RUNNER_TEMP/receipt.json"
+            cat "$RUNNER_TEMP/receipt.json"
+            test "$(plutil -extract status raw "$RUNNER_TEMP/receipt.json")" = Accepted
+          }
+          mkdir signed
+          # This job never checks out or executes project code. Bun needs the
+          # same JIT entitlement as scripts/entitlements.plist.
+          entitlement="$RUNNER_TEMP/entitlements.plist"
+          plutil -create xml1 "$entitlement"
+          plutil -insert com\\.apple\\.security\\.cs\\.allow-jit -bool YES "$entitlement"
+          for arch in arm64 x64; do
+            name="local-base-macos-$arch"
+            unzip -p "archives/$name.zip" "$name" > "$RUNNER_TEMP/$name"
+            chmod 755 "$RUNNER_TEMP/$name"
+            codesign --force --options runtime --timestamp --sign "Developer ID Application:" \
+              --identifier com.timsexperiments.localbase --entitlements "$entitlement" "$RUNNER_TEMP/$name"
+            codesign --verify --strict --verbose=2 "$RUNNER_TEMP/$name"
+            cp "archives/$name.zip" signed/
+            zip -qjX "signed/$name.zip" "$RUNNER_TEMP/$name"
+            notarize "signed/$name.zip"
+          done
+      - name: Keep the signed archives
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signed-macos
+          path: signed
+          if-no-files-found: error
+      - name: Remove the temporary keychain
+        if: always()
+        run: security delete-keychain "$RUNNER_TEMP/signing.keychain-db" || true
+
+  package:
+    needs: [build, sign-macos]
+    # sign-macos is skipped on pull requests; packaging still runs, unsigned.
+    if: ${{ !cancelled() && needs.build.result == 'success' && (needs.sign-macos.result == 'success' || (github.event_name == 'pull_request' && needs.sign-macos.result == 'skipped')) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Fetch the archives
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: archives
+          path: out/dist
+      - name: Replace the macOS archives with the signed ones
+        if: needs.sign-macos.result == 'success'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: signed-macos
+          path: out/dist
+      - name: Add the installer, Homebrew formula and checksums
+        run: |
+          scripts/release/build.sh finish out
+          ruby -c out/dist/local-base.rb
+      - name: Keep the release files
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-files
+          path: out/dist
+          if-no-files-found: error
+
+  smoke:
+    needs: [build, package]
+    if: ${{ !cancelled() && needs.package.result == 'success' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Fetch the release files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-files
+          path: dist
+      - name: Install, verify and serve on a scratch root
+        env:
+          LOCALBASE_EXPECT_COMMIT: ${{ github.sha }}
+          LOCALBASE_EXPECT_VERSION: ${{ needs.build.outputs.version }}
+        run: scripts/release/test-installer.sh dist
+
+  windows-smoke:
+    needs: [build, package]
+    if: ${{ !cancelled() && needs.package.result == 'success' }}
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version-file: package.json
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-files
+          path: dist
+      - name: Verify and run the packaged Windows executable
+        shell: bash
+        env:
+          EXPECT_VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          (cd dist && sha256sum -c checksums.txt)
+          pwsh -NoProfile -NonInteractive -Command 'Expand-Archive -LiteralPath dist/local-base-windows-x64.zip -DestinationPath windows -ErrorAction Stop'
+          ./windows/local-base.exe --json --version | jq -e --arg version "$EXPECT_VERSION" --arg commit "$GITHUB_SHA" \
+            '.data | .version == $version and .commit == $commit and (.modified != true) and (.runtime | startswith("bun"))'
+          bun scripts/windows-smoke.ts windows/local-base.exe
+
+  publish:
+    if: ${{ !cancelled() && github.ref_type == 'tag' && needs.smoke.result == 'success' && needs.windows-smoke.result == 'success' }}
+    needs: [build, smoke, windows-smoke]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Fetch the release files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-files
+          path: dist
+      - name: Attest provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/local-base-*.zip
+            dist/local-base-*.tar.gz
+            dist/checksums.txt
+      - name: Attest the SBOM
+        uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
+        with:
+          subject-path: |
+            dist/local-base-macos-*.zip
+            dist/local-base-linux-*.tar.gz
+            dist/local-base-windows-x64.zip
+          sbom-path: dist/local-base.spdx.json
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          scripts/release/build.sh notes > notes.md
+          gh release create "$TAG" dist/* --draft --verify-tag --latest --title "LocalBase $VERSION" --notes-file notes.md

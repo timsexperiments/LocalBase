@@ -1,0 +1,281 @@
+// SPDX-FileCopyrightText: TimsExperiments
+// SPDX-License-Identifier: AGPL-3.0-or-later
+/**
+ * Settings: the account, the Hugging Face token, the computer's name, the default chat models and
+ * the daily update check. Every read and change goes through the API as the signed-in person.
+ */
+import { Effect } from "effect"
+import * as Auth from "../auth/auth.ts"
+import * as CatalogSpec from "../catalog/spec.ts"
+import { canChange } from "../usage/usage.ts"
+import { apiErrorMessage } from "./api.ts"
+import type { Data, UI } from "./core.ts"
+import { computerName } from "./funcs.ts"
+import { type Req, type Res, httpError } from "./http.ts"
+import { encodeJSON, field, optionalString, parseJSON, record, str, strings } from "./json.ts"
+import { isObject } from "../shared/guards.ts"
+
+/** What each permission lets a person do, in order. */
+const PERMISSION_LABELS: ReadonlyArray<readonly [string, string]> = [
+  ["inference:chat", "Chat"],
+  ["inference:image", "Create images"],
+  ["inference:video", "Create video"],
+  ["inference:speech", "Create speech"],
+  ["inference:transcription", "Transcribe audio"],
+  ["inference:embeddings", "Embeddings"],
+  ["inference:decision", "Decisions"],
+  ["models:read", "See models"],
+  ["models:manage", "Manage models"],
+  ["keys:read", "See API keys"],
+  ["keys:manage", "Manage API keys"],
+  ["access:read", "See access"],
+  ["access:manage", "Manage access"],
+  ["sessions:read", "See sessions"],
+  ["sessions:revoke", "Sign out sessions"]
+]
+
+/** The API's token status (never the token itself). */
+interface HfStatus {
+  readonly Configured: boolean
+  readonly Source: string | undefined
+  readonly EnvAvailable: boolean
+  readonly Check:
+    | {
+        readonly State: string
+        readonly Name: string | undefined
+        readonly Role: string | undefined
+        readonly Message: string
+      }
+    | undefined
+}
+
+const decodeHf = (v: unknown): HfStatus | undefined => {
+  if (!isObject(v)) return undefined
+  const o = v
+  const c = isObject(o.check) ? o.check : undefined
+  return {
+    Configured: o.configured === true,
+    Source: optionalString(o.source),
+    EnvAvailable: o.envAvailable === true,
+    Check:
+      c === undefined
+        ? undefined
+        : { State: str(c.state), Name: optionalString(c.name), Role: optionalString(c.role), Message: str(c.message) }
+  }
+}
+
+/** The token check in a sentence. */
+const describe = (s: HfStatus): string => {
+  const c = s.Check
+  if (c === undefined) return ""
+  if (c.State === "invalid") return "Hugging Face rejected this token. Save a fresh one."
+  if (c.State === "unreachable") return c.Message
+  const who = c.Name !== undefined && c.Name !== "" ? " for " + c.Name : ""
+  const role = c.Role !== undefined && c.Role !== "" ? ` (${c.Role} access)` : ""
+  return "Hugging Face accepted the token" + who + role + "."
+}
+
+export const settings = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
+  const p = u.caller(r)
+  const can = PERMISSION_LABELS.filter(([id]) => Auth.can(p, id)).map(([, label]) => label)
+  const data: Data = { Can: can.join(" · ") }
+  if (Auth.can(p, "models:manage")) {
+    data.Token = yield* tokenData(u, r, undefined, "", "")
+    data.ComputerName = yield* computerNameData(u, r, "", "")
+  }
+  if (Auth.can(p, "models:read") && u.d.llm !== undefined) data.Defaults = yield* defaultsData(u, r, "", "")
+  if (Auth.can(p, "models:read")) data.Updates = yield* updateData(u, r, "", "")
+  yield* u.render(r, w, "settings", data)
+})
+
+/** Reads the status (unless given) for the token card. */
+const tokenData = Effect.fnUntraced(function* (
+  u: UI,
+  r: Req,
+  status: HfStatus | undefined,
+  notice: string,
+  failure: string
+) {
+  let s = status
+  if (s === undefined) {
+    const res = yield* u.call(r, "GET", "/_localbase/hf-token", "", undefined)
+    const msg = apiErrorMessage(res)
+    if (msg !== "" || res.status !== 200) return { Error: msg !== "" ? msg : "Could not read the token status." }
+    s = decodeHf(parseJSON(res.body))
+    if (s === undefined) return { Error: "Could not read the token status." }
+  }
+  return { Status: s, Source: s.Source ?? "", Notice: notice, Error: failure }
+})
+
+/** Saves, checks or clears the token. */
+export const hfToken = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
+  const action = r.postFormValue("action")
+  const body: Record<string, unknown> = { action }
+  switch (action) {
+    case "save": {
+      const token = r.postFormValue("token").trim()
+      if (token === "") {
+        yield* tokenFragment(u, r, w, yield* tokenData(u, r, undefined, "", "Enter a token to save."))
+        return
+      }
+      body.token = token
+      break
+    }
+    case "validate":
+    case "clear":
+      break
+    default:
+      httpError(w, "Bad Request", 400)
+      return
+  }
+  const res = yield* u.call(r, "POST", "/_localbase/hf-token", "application/json", encodeJSON(body))
+  const msg = apiErrorMessage(res)
+  if (msg !== "" || res.status !== 200) {
+    yield* tokenFragment(
+      u,
+      r,
+      w,
+      yield* tokenData(u, r, undefined, "", msg !== "" ? msg : "Could not update the token.")
+    )
+    return
+  }
+  const next = decodeHf(parseJSON(res.body))
+  if (next === undefined) {
+    yield* tokenFragment(u, r, w, yield* tokenData(u, r, undefined, "", "Could not update the token."))
+    return
+  }
+  let notice = "Saved the token."
+  if (next.Check !== undefined) notice = describe(next)
+  else if (action === "clear" && next.Source === "env") notice = "Cleared the saved token; LocalBase now uses HF_TOKEN."
+  else if (action === "clear") notice = "Cleared the saved token."
+  yield* tokenFragment(u, r, w, yield* tokenData(u, r, next, notice, ""))
+})
+
+const tokenFragment = (u: UI, r: Req, w: Res, token: Data) => {
+  return u.render(r, w, "settings", token, "hf-token")
+}
+
+/** The name the owner gave this computer, if any, and its name without one. */
+const computerNameData = Effect.fnUntraced(function* (u: UI, r: Req, notice: string, failure: string) {
+  const answer = yield* u.api(r, "GET", "/_localbase/host", undefined, record).pipe(Effect.orElseSucceed(() => ({})))
+  const host = record(field(answer, "host"))
+  const hostName = optionalString(host.name)
+  const source = str(host.nameSource)
+  const name = hostName !== undefined && source === "setting" ? hostName : ""
+  const fallback = u.d.computerName || (source === "system" && hostName) || computerName()
+  return { Name: name, Fallback: fallback, Notice: notice, Failure: failure }
+})
+
+export const computerNameSave = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
+  let name = r.postFormValue("name").trim()
+  if (r.postFormValue("action") === "reset") name = ""
+  const saved = name === "" ? "It uses this computer's own name." : "Saved."
+  const { notice, failure } = yield* u.api(r, "PUT", "/_localbase/computer-name", { name }).pipe(
+    Effect.match({
+      onSuccess: () => ({ notice: saved, failure: "" }),
+      onFailure: (e) => ({ notice: "", failure: e.message })
+    })
+  )
+  yield* u.fragment(w, "settings", "computer-name", yield* computerNameData(u, r, notice, failure))
+})
+
+// ---- the default chat models
+
+const DEFAULT_SLOTS = 3
+
+const defaultsData = Effect.fnUntraced(function* (u: UI, r: Req, notice: string, failure: string) {
+  const res = yield* u.call(r, "GET", "/_localbase/default-chat-models", "", undefined)
+  const st = parseJSON(res.body)
+  const listed = field(st, "models")
+  if (res.status !== 200 || !isObject(st) || (listed !== undefined && listed !== null && !Array.isArray(listed))) {
+    const msg = apiErrorMessage(res)
+    return { Error: msg !== "" ? msg : "Could not read the default chat models." }
+  }
+  const models = strings(listed)
+  const effective = record(st.effective)
+  const opts: Array<{ ID: string; Name: string }> = []
+  const cat = u.d.catalog
+  if (u.d.llm !== undefined) {
+    for (const id of u.d.llm.config().selected.llm ?? []) {
+      const s = cat?.byId(id)
+      if (s !== undefined && !CatalogSpec.isDecision(s) && !CatalogSpec.isEmbedding(s)) {
+        opts.push({ ID: id, Name: CatalogSpec.name(s) })
+      }
+    }
+  }
+  const slots = Array.from({ length: DEFAULT_SLOTS }, (_, i) => {
+    return models[i] ?? ""
+  })
+  let name = str(effective.modelId)
+  const s = cat?.byId(name)
+  if (s !== undefined) name = CatalogSpec.name(s)
+  return {
+    Options: opts,
+    Slots: slots,
+    Effective: name,
+    Reason: str(effective.reason),
+    CanManage: Auth.can(u.caller(r), "models:manage"),
+    Notice: notice,
+    Error: failure
+  }
+})
+
+/** Saves the ordered list from the card's selects. */
+export const defaultModels = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
+  const ids: Array<string> = []
+  for (let i = 0; i < DEFAULT_SLOTS; i++) {
+    const id = r.postFormValue("default" + i)
+    if (id !== "" && !ids.includes(id)) ids.push(id)
+  }
+  const fragment = (notice: string, failure: string) =>
+    Effect.gen(function* () {
+      yield* u.render(r, w, "settings", yield* defaultsData(u, r, notice, failure), "default-models")
+    })
+  if (ids.length === 0) {
+    yield* fragment("", "Choose a first choice.")
+    return
+  }
+  const chosen = encodeJSON({ models: ids })
+  const res = yield* u.call(r, "POST", "/_localbase/default-chat-models", "application/json", chosen)
+  const msg = apiErrorMessage(res)
+  if (msg !== "" || res.status !== 200) {
+    yield* fragment("", msg !== "" ? msg : "Could not save the default chat models.")
+    return
+  }
+  yield* fragment("Saved. New conversations use the first model that fits in memory now.", "")
+})
+
+// ---- the daily update check
+
+const updateData = Effect.fnUntraced(function* (u: UI, r: Req, notice: string, failure: string) {
+  const p = u.caller(r)
+  const data: Data = {
+    CanManage: u.d.noAuth === true || canChange((perm) => Auth.can(p, perm)),
+    Notice: notice,
+    Error: failure
+  }
+  const res = yield* u.call(r, "GET", "/_localbase/update", "", undefined)
+  const st = parseJSON(res.body)
+  if (res.status !== 200 || !isObject(st)) {
+    data.Unavailable = true
+    return data
+  }
+  data.State = {
+    Object: str(st.object),
+    Enabled: st.enabled === true,
+    Current: str(st.current),
+    Latest: optionalString(st.latest),
+    URL: optionalString(st.url),
+    CheckedAt: optionalString(st.checkedAt),
+    UpdateAvailable: st.updateAvailable === true
+  }
+  return data
+})
+
+export const updateCheck = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
+  const body = { action: "set-check", enabled: r.postFormValue("enabled") === "on" }
+  const failure = yield* u
+    .api(r, "POST", "/_localbase/update", body)
+    .pipe(Effect.match({ onSuccess: () => "", onFailure: (e) => e.message }))
+  yield* u.render(r, w, "settings", { Updates: yield* updateData(u, r, "", failure) }, "update-check")
+})

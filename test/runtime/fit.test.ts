@@ -1,0 +1,152 @@
+// SPDX-FileCopyrightText: TimsExperiments
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// What a model needs to run here, and what it can do: declared, detected in its files, or probed.
+import { expect, test } from "bun:test"
+import { Effect } from "effect"
+import { mkdirSync } from "node:fs"
+import { join } from "node:path"
+import { builtInCatalog } from "../../src/catalog/catalog.ts"
+import { primary } from "../../src/catalog/spec.ts"
+import { analyzeChatTemplate, mismatchJson, resolveCapabilities } from "../../src/runtime/capabilities.ts"
+import { fitFor, modelFit, observedFit } from "../../src/runtime/fit.ts"
+import { ReadError } from "../../src/store/errors.ts"
+import { openStore, run } from "../effects.ts"
+import { tempDir } from "../tempDirs.ts"
+import { installSparse } from "./llmtest.ts"
+
+const catalog = builtInCatalog()
+const UNIFIED = { totalGb: 64, unified: true }
+const SEPARATE = { totalGb: 64, unified: false }
+const hashed = catalog.all().find((s) => s.kind === "llm" && (primary(s)?.sha256 ?? "") !== "")!
+
+test.each([
+  ["qwen3.5-4b-q4_k_m", 5, "measured", "ctx=8192;slots=1;kv=q8_0/q8_0"],
+  ["qwen3.6-35b-a3b-iq4_nl_xl", 21, "estimate", "ctx=8192;slots=1;kv=q8_0/q8_0"],
+  ["qwen3-embedding-0.6b-q8_0", 2, "estimate", "ctx=8192;slots=1;kv=f16/f16"],
+  ["clef-q4_k_m", 23, "estimate", "ctx=8192;slots=1;kv=q8_0/q8_0"],
+  ["whisper-base-q8_0", 1, "estimate", "default"],
+  ["whisper-large-v3-turbo", 2, "measured", "default"],
+  ["z-image-turbo-q4_0", 13, "measured", "default"]
+])("%s fits with %d GB from its %s", (modelId, minVramGb, source, launchShape) => {
+  const f = fitFor(catalog.byId(modelId)!, UNIFIED, undefined, [], [])
+  expect([f.minVramGb, f.source, f.launchShape]).toEqual([minVramGb, source, launchShape])
+})
+
+test.each([
+  ["unified", UNIFIED, "fastwan2.2-ti2v-5b-q6_k", 16, 0],
+  ["separate", SEPARATE, "fastwan2.2-ti2v-5b-q6_k", 13, 7],
+  ["unified", UNIFIED, "qwen3.5-4b-q4_k_m", 5, 0],
+  ["separate", SEPARATE, "qwen3.5-4b-q4_k_m", 4, 4]
+])("with %s GPU memory %s shows each pool it needs", (_, machine, modelId, minVramGb, gpuMemoryGb) => {
+  expect(fitFor(catalog.byId(modelId)!, machine, undefined, [], [])).toMatchObject({ minVramGb, gpuMemoryGb })
+})
+
+test("a model's fit says when the peaks seen for it cannot be read", async () => {
+  const dir = tempDir()
+  const store = await openStore(dir)
+  const models = join(dir, "models")
+  mkdirSync(models)
+  installSparse(models, hashed)
+  const fit = modelFit(store, catalog, hashed, models, UNIFIED)
+  expect(await run(fit)).toBeDefined()
+  await run(store.sql`DROP TABLE model_observed_memory`)
+  const failed = await run(Effect.flip(fit))
+  expect(failed).toBeInstanceOf(ReadError)
+  expect(failed).toMatchObject({ step: `reading the memory peaks seen for ${hashed.modelId}` })
+})
+
+test("an observed peak replaces the figure, until it cannot be read", async () => {
+  const store = await openStore()
+  const plain = fitFor(hashed, UNIFIED, undefined, [], catalog.plannableFeedPeaks(hashed))
+  const observed = () => run(observedFit(store, catalog, hashed, UNIFIED))
+  expect(await run(observedFit(undefined, catalog, hashed, UNIFIED))).toEqual({ fit: plain, err: undefined })
+  expect(await observed()).toEqual({ fit: plain, err: undefined })
+  const peakBytes = 3 * 2 ** 30
+  const { modelId } = hashed
+  const { launchShape } = plain
+  const artifactSha256 = primary(hashed)!.sha256
+  await run(store.recordObservedPeak({ modelId, artifactSha256, launchShape, peakBytes, method: "footprint" }))
+  expect(await observed()).toMatchObject({ fit: { source: "observed", observedPeakBytes: peakBytes }, err: undefined })
+  await run(store.close)
+  const unread = await observed()
+  expect(unread.err).toBeDefined()
+  expect(unread.fit.source).not.toBe("observed")
+})
+
+/** `embeddings !decision` → embeddings true, decision false. */
+const marks = (text: string): Array<[string, boolean]> =>
+  text.split(" ").map((mark) => (mark.startsWith("!") ? [mark.slice(1), false] : [mark, true]))
+const words = (text: string) => text.split(" ").filter((word) => word !== "")
+
+type Seen = readonly [capabilities: string, inputs: string]
+
+const EMBEDS: Seen = ["embeddings !long-context !mixture-of-experts", "text"]
+const DECIDES: Seen = ["decision long-context !mixture-of-experts", "text image"]
+
+test.each<{ model: string; detected?: Seen; probed?: Seen; capabilities: string; inputs: string; mismatches?: string }>(
+  [
+    {
+      model: "qwen3.5-4b-q4_k_m",
+      probed: ["!tool-calling reasoning", "text image"],
+      capabilities: "text-generation:declared reasoning:runtime",
+      inputs: "runtime text image",
+      mismatches: "tool-calling reasoning"
+    },
+    {
+      model: "qwen3-embedding-0.6b-q8_0",
+      detected: EMBEDS,
+      capabilities: "embeddings:detected multilingual:declared code-retrieval:declared",
+      inputs: "detected text"
+    },
+    {
+      model: "clef-flash-q4_k_m",
+      detected: DECIDES,
+      capabilities: "decision:detected long-context:detected",
+      inputs: "detected text image"
+    },
+    {
+      model: "clef-flash-q4_k_m",
+      detected: DECIDES,
+      probed: ["tool-calling !decision", "text"],
+      capabilities: "long-context:detected tool-calling:runtime",
+      inputs: "runtime text",
+      mismatches: "decision tool-calling"
+    },
+    {
+      model: "clef-q4_k_m",
+      capabilities: "decision:declared long-context:declared",
+      inputs: "declared text image"
+    },
+    {
+      model: "fastwan2.2-ti2v-5b-q6_k",
+      detected: ["speech-to-video !text-to-video !image-to-video", ""],
+      capabilities: "speech-to-video:detected",
+      inputs: "declared text image",
+      mismatches: "text-to-video image-to-video speech-to-video"
+    }
+  ]
+)("$model can do $capabilities", ({ model, detected, probed, capabilities, inputs, mismatches = "" }) => {
+  const got = resolveCapabilities(
+    catalog.byId(model)!,
+    detected && {
+      capabilities: new Map(marks(detected[0])),
+      inputModalities: detected[1] ? words(detected[1]) : undefined,
+      evidence: []
+    },
+    probed && {
+      ...{ modelId: "", artifactSha256: "", buildInfo: "" },
+      ...{ capabilities: Object.fromEntries(marks(probed[0])), inputModalities: words(probed[1]) }
+    }
+  )
+  expect(got.capabilities.map((c) => `${c.id}:${c.source}`)).toEqual(words(capabilities))
+  expect([got.inputSource, ...got.inputModalities]).toEqual(words(inputs))
+  expect(got.mismatches.map((m) => mismatchJson(m)["id"])).toEqual(words(mismatches))
+})
+
+test.each([
+  ["{% for m in messages %}{{ m.content }}{% endfor %}", false],
+  ["{% if tools %}<think>{% endif %}", true]
+])("tools and reasoning in the chat template %s: %p", (template, present) => {
+  const found = analyzeChatTemplate(template)
+  expect([found.get("tool-calling") === true, found.get("reasoning") === true]).toEqual([present, present])
+})

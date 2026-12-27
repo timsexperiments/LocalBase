@@ -1,0 +1,13 @@
+# Video support and limits
+
+**Video is experimental.** It runs on Macs with Apple Silicon, and in the [Windows preview](install.md#windows-x64-preview) with an NVIDIA GPU, which nobody has checked on real hardware. It isn't supported on Linux.
+
+Experimental models are hidden until you allow them. Set `allowExperimental = true` under `[models]` in a [configuration file](declarative-config.md), then apply it.
+
+| Model | Takes | Status |
+| --- | --- | --- |
+| `fastwan2.2-ti2v-5b-q6_k` | Text, and an optional first frame as a PNG | Both have been run on Apple Silicon. Memory was measured only for text |
+
+- Clips are silent. Adding a separate voiceover doesn't match lips to it.
+- Memory figures are what LocalBase reserves, not limits or promises. FastWan's was measured on Apple Silicon. See [memory calibration](memory-calibration.md).
+- Quality, motion, longer clips and running two jobs at once haven't been assessed.

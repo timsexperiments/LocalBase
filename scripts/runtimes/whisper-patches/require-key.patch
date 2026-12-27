@@ -1,0 +1,55 @@
+diff --git a/examples/server/require_key.h b/examples/server/require_key.h
+new file mode 100644
+index 0000000..dd4b3e7
+--- /dev/null
++++ b/examples/server/require_key.h
+@@ -0,0 +1,17 @@
++#pragma once
++
++#include <cstdlib>
++#include <string>
++
++#include "httplib.h"
++
++// Any web page in the user's browser can connect to a loopback port, so when LOCALBASE_BACKEND_KEY
++// is set, every request must carry it as a bearer token. A CORS preflight never does, and is refused.
++inline bool localbase_refuses(const httplib::Request& req, httplib::Response& res) {
++    const char* key = std::getenv("LOCALBASE_BACKEND_KEY");
++    if (key == nullptr || *key == '\0' || req.get_header_value("Authorization") == std::string("Bearer ") + key) {
++        return false;
++    }
++    res.status = 401;
++    return true;
++}
+diff --git a/examples/server/server.cpp b/examples/server/server.cpp
+index 2cd88d9..4105005 100644
+--- a/examples/server/server.cpp
++++ b/examples/server/server.cpp
+@@ -20,6 +20,7 @@
+ #include <atomic>
+ #include <functional>
+ #include <cstdlib>
++#include "require_key.h"
+ #if defined (_WIN32)
+ #include <windows.h>
+ #endif
+@@ -1223,6 +1224,10 @@ int main(int argc, char ** argv) {
+         }
+     });
+ 
++    svr->set_pre_routing_handler([](const Request &req, Response &res) {
++        return localbase_refuses(req, res) ? Server::HandlerResponse::Handled : Server::HandlerResponse::Unhandled;
++    });
++
+     svr->set_exception_handler([](const Request &, Response &res, std::exception_ptr ep) {
+         const char fmt[] = "500 Internal Server Error\n%s";
+         char buf[BUFSIZ];
+@@ -1240,7 +1245,7 @@ int main(int argc, char ** argv) {
+     svr->set_error_handler([](const Request &req, Response &res) {
+         if (res.status == 400) {
+             res.set_content("Invalid request", "text/plain");
+-        } else if (res.status != 500) {
++        } else if (res.status != 500 && res.status != 401) {
+             res.set_content("File Not Found (" + req.path + ")", "text/plain");
+             res.status = 404;
+         }

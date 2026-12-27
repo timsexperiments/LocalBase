@@ -1,0 +1,167 @@
+// SPDX-FileCopyrightText: TimsExperiments
+// SPDX-License-Identifier: AGPL-3.0-or-later
+/**
+ * /_localbase/usage: GET reports usage (a caller's own, or everyone's for those who may see it); POST
+ * clears it or changes its settings.
+ */
+import { Effect, Schema } from "effect"
+import { HttpServerRequest } from "effect/http"
+import { authenticated, can, type Principal } from "../../../auth/auth.ts"
+import { queryGet, queryOf } from "../../../auth/web.ts"
+import { canChange, canSeeAll, parseRange, parseRFC3339, type Query, reportJSON, ROUTES } from "../../../usage/usage.ts"
+import { type Actor, changeUsage, type UsageChange } from "../../../usage/change.ts"
+import * as ApiError from "../../httpx/errors.ts"
+import { utf8Text } from "../../httpx/encode.ts"
+import { readBounded, bodyReader } from "../../httpx/json.ts"
+import { fail } from "../respond.ts"
+import type { Options, Request, Response } from "./options.ts"
+import { errorText } from "../../../shared/errors.ts"
+import { text, maybe } from "../../../shared/schema.ts"
+
+const NO_STORE = { "cache-control": "no-store" }
+
+/** The caller of a change: the CLI by its instance token, or an authenticated principal who may change usage. */
+export const changeActor = (
+  o: Options,
+  needs: (p: Principal) => boolean
+): Effect.Effect<Actor | Response, never, Request> =>
+  Effect.gen(function* () {
+    const request = yield* HttpServerRequest.HttpServerRequest
+    if ((request.headers["x-localbase-instance-token"] ?? "") !== "") {
+      if (!(yield* o.localCLI)) return fail(yield* ApiError.unauthorizedHere, NO_STORE)
+      return { kind: "cli", id: "" }
+    }
+    const p = yield* o.caller
+    if (!authenticated(p)) return fail(yield* ApiError.unauthorizedHere, NO_STORE)
+    if (!needs(p)) return fail(yield* ApiError.forbiddenHere, NO_STORE)
+    const owner = o.usagePrincipal(p)
+    return { kind: owner.kind, id: owner.id }
+  })
+
+const read = (o: Options): Effect.Effect<Response, never, Request> =>
+  Effect.gen(function* () {
+    const p = yield* o.caller
+    if (!authenticated(p)) return fail(yield* ApiError.unauthorizedHere, NO_STORE)
+    const usage = o.usage
+    if (usage === undefined) return fail(ApiError.notConfigured("Usage"), NO_STORE)
+    const bad = (message: string, param: string) => fail(ApiError.badRequest(message, param), NO_STORE)
+    const request = yield* HttpServerRequest.HttpServerRequest
+    const query = queryOf(request.url)
+    let scope = queryGet(query, "scope")
+    switch (scope) {
+      case "":
+        scope = "self"
+        break
+      case "self":
+      case "all":
+        break
+      default:
+        return bad("scope must be self or all.", "scope")
+    }
+    const own = o.usagePrincipal(p).id
+    const principal = queryGet(query, "principal")
+    if (scope === "all" || (principal !== "" && principal !== own)) {
+      if (!canSeeAll((perm) => can(p, perm))) return fail(yield* ApiError.forbiddenHere, NO_STORE)
+    }
+    const group = query.get("group") ?? []
+    let who = principal
+    if (scope === "self") {
+      // A caller's own view stays its own, whatever it can see otherwise.
+      if (principal !== "" && principal !== own) {
+        return bad("scope=self covers your own usage. Use scope=all to name another principal.", "principal")
+      }
+      who = own
+    }
+    for (const g of group) {
+      if (g !== "principal" && g !== "model" && g !== "route")
+        return bad("group must be principal, model or route.", "group")
+    }
+    const route = queryGet(query, "route")
+    if (route !== "" && !ROUTES.includes(route)) return bad("route is not one of the routes usage counts.", "route")
+    const range = parseRange(queryGet(query, "range"), queryGet(query, "from"), queryGet(query, "to"), new Date())
+    if (range._tag === "Failure") return bad(range.failure.message + ".", "range")
+    const q: Query = {
+      from: range.success.from,
+      to: range.success.to,
+      principal: who,
+      model: queryGet(query, "model"),
+      route,
+      group
+    }
+    const report = yield* Effect.result(usage.report(q))
+    if (report._tag === "Failure") {
+      yield* Effect.logError("Could not read usage.").pipe(
+        Effect.annotateLogs({ event: "usage.read-failed", error: errorText(report.failure) })
+      )
+      return fail(ApiError.serviceUnavailable("Usage"), NO_STORE)
+    }
+    return ApiError.json(200, reportJSON({ ...report.success, scope }), NO_STORE)
+  })
+
+const readChange = bodyReader(
+  Schema.Struct({
+    action: text,
+    before: maybe(Schema.String),
+    days: maybe(Schema.Finite),
+    enabled: maybe(Schema.Boolean)
+  })
+)
+
+/** A request body as the change it asks for. */
+export const decodeUsageChange = (text: string): Effect.Effect<UsageChange, ApiError.ApiError> => {
+  const bad = (message: string, param?: string) => Effect.fail(ApiError.badRequest(message, param))
+  const asked = readChange(text)
+  if (asked === undefined) return bad("Invalid usage request.")
+  const { before, days, enabled } = asked
+  switch (asked.action) {
+    case "clear": {
+      if (days !== undefined || enabled !== undefined) return bad("clear takes only before.")
+      const at = before === undefined ? undefined : parseRFC3339(before)
+      if (before !== undefined && at === undefined) return bad("before must be an RFC 3339 time.", "before")
+      return Effect.succeed({ action: "clear", before: at })
+    }
+    case "set-retention":
+      return days === undefined || before !== undefined || enabled !== undefined || !Number.isInteger(days)
+        ? bad("set-retention takes days, a whole number.", "days")
+        : Effect.succeed({ action: "set-retention", days })
+    case "set-recording":
+      return enabled === undefined || before !== undefined || days !== undefined
+        ? bad("set-recording takes enabled.", "enabled")
+        : Effect.succeed({ action: "set-recording", enabled })
+    default:
+      return bad("action must be clear, set-retention or set-recording.", "action")
+  }
+}
+
+const change = (o: Options): Effect.Effect<Response, never, Request> =>
+  Effect.gen(function* () {
+    const actor = yield* changeActor(o, (p) => canChange((perm) => can(p, perm)))
+    if (!("kind" in actor)) return actor
+    const usage = o.usage
+    if (usage === undefined) return fail(ApiError.notConfigured("Usage"), NO_STORE)
+    const body = yield* Effect.result(readBounded(4096))
+    if (body._tag === "Failure") return fail(ApiError.badRequest("Invalid usage request."), NO_STORE)
+    if (body.success.length > 4096) return fail(ApiError.payloadTooLarge(), NO_STORE)
+    return yield* decodeUsageChange(utf8Text(body.success)).pipe(
+      Effect.flatMap((asked) => changeUsage(usage, asked, actor)),
+      Effect.map((settings) => ApiError.json(200, settings, NO_STORE)),
+      Effect.catchTags({
+        ApiError: (e) => Effect.succeed(fail(e, NO_STORE)),
+        Refused: (r) => Effect.succeed(fail(ApiError.badRequest(r.message, r.param), NO_STORE)),
+        Unavailable: (u) => Effect.succeed(fail(ApiError.serviceUnavailable(u.service), NO_STORE))
+      })
+    )
+  })
+
+export const usageAPI = (o: Options): Effect.Effect<Response, never, Request> =>
+  Effect.gen(function* () {
+    const request = yield* HttpServerRequest.HttpServerRequest
+    switch (request.method) {
+      case "GET":
+        return yield* read(o)
+      case "POST":
+        return yield* change(o)
+    }
+    // Checked here, not by the route table's gate: the 405 carries this handler's Cache-Control.
+    return fail(ApiError.methodNotAllowed("GET, POST"), NO_STORE)
+  })

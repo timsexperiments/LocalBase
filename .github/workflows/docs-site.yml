@@ -1,0 +1,87 @@
+name: Docs site
+
+# Pull requests build the site to catch breakage. Publishing stays off until a
+# maintainer enables GitHub Pages and sets the repository variable DOCS_PAGES_ENABLED
+# to true.
+on:
+  pull_request:
+    paths:
+      - "docs/**"
+      - "README.md"
+      - "CONTRIBUTING.md"
+      - "ROADMAP.md"
+      - "CHANGELOG.md"
+      - "SECURITY.md"
+      - "scripts/docs-site.sh"
+      - ".github/workflows/docs-site.yml"
+  push:
+    branches: [main]
+    paths:
+      - "docs/**"
+      - "README.md"
+      - "CONTRIBUTING.md"
+      - "ROADMAP.md"
+      - "CHANGELOG.md"
+      - "SECURITY.md"
+      - "scripts/docs-site.sh"
+      - ".github/workflows/docs-site.yml"
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docs-site-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event_name == 'release' && 'main' || github.sha }}
+      - name: Install mdBook
+        run: scripts/bootstrap.sh mdbook
+      - name: Find the latest release with a Windows download
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if release="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName,assets)"; then
+            tag="$(jq -r '
+              select((["local-base-windows-x64.zip", "checksums.txt", "local-base-source.tar.gz"] - [.assets[].name]) == [])
+              | .tagName | select(test("^v[0-9]+[.][0-9]+[.][0-9]+$"))
+            ' <<< "$release")"
+            echo "WINDOWS_RELEASE_TAG=$tag" >> "$GITHUB_ENV"
+          fi
+      - name: Build
+        # Strict everywhere: a page or link that doesn't resolve fails the pull request that makes
+        # it, not main afterwards.
+        run: scripts/docs-site.sh --strict "$RUNNER_TEMP/site"
+      - name: Keep the site for publishing
+        if: (github.ref == 'refs/heads/main' || github.event_name == 'release') && vars.DOCS_PAGES_ENABLED == 'true'
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: ${{ runner.temp }}/site
+
+  publish:
+    if: (github.ref == 'refs/heads/main' || github.event_name == 'release') && vars.DOCS_PAGES_ENABLED == 'true'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - name: Publish
+        id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

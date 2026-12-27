@@ -1,0 +1,202 @@
+// SPDX-FileCopyrightText: TimsExperiments
+// SPDX-License-Identifier: AGPL-3.0-or-later
+/** Chat, past the first reply: leaving and coming back, losing the connection, and the list of chats. */
+import {
+  click,
+  fill,
+  IS_SENDING,
+  type Journey,
+  LAST_REPLY,
+  need,
+  openNewChat,
+  replyIncludes,
+  RUN_COUNT,
+  sendMessage
+} from "./journey.ts"
+import type { Tab } from "./tab.ts"
+
+/** The fake backend's slow reply is w1 w2 … wN, so a gap or a repeat shows. */
+const needWholeReply = async (tab: Tab, words: number) => {
+  await tab.until("the whole reply", replyIncludes(`w${words}`), 30_000)
+  const reply: string = await tab.evaluate(LAST_REPLY)
+  const expected = Array.from({ length: words }, (_, i) => `w${i + 1}`).join(" ")
+  need(reply.trim().replace(/\s+/g, " ") === expected, `the reply has gaps or repeats: ${reply}`)
+}
+
+const say = async (tab: Tab, text: string) => {
+  await sendMessage(tab, `fake:reply Answer to ${text}`)
+  await tab.until("the reply", `(${replyIncludes(`Answer to ${text}`)}) && !(${IS_SENDING})`)
+}
+
+const TALK = `[...document.querySelectorAll("[data-messages] article")].map((a) => a.textContent.replace(/\\s+/g, " ").trim())`
+const EDIT = "[aria-label='Edit your message']"
+
+const SAVED_CHATS = `"localbase.chat.history.v2." + document.documentElement.dataset.person`
+const DRAWER = "#chat-drawer"
+const chatRow = (title: string) =>
+  `[...document.querySelectorAll("${DRAWER} .chat-row")].find((r) => r.querySelector(".chat-row-title").textContent === ${JSON.stringify(title)})`
+
+const savedChat = (id: string, title: string, text: string) => ({
+  id,
+  title,
+  workspace: "chat",
+  mode: "llm",
+  model: "m",
+  messages: [{ id: `${id}-1`, role: "user", text }]
+})
+
+export const CHAT_JOURNEYS: ReadonlyArray<Journey> = [
+  {
+    name: "leaving in mid-reply: a link leads back, and the whole reply is there",
+    run: async ({ tab }) => {
+      await openNewChat(tab)
+      const runs = await tab.evaluate(RUN_COUNT)
+      await sendMessage(tab, "fake:slow 200")
+      await tab.until("the reply to start", replyIncludes("w3 "))
+      await tab.open("/app/models")
+      const pill = `document.querySelector("[data-run-pill=dock]:not([hidden])")?.getAttribute("href")`
+      await tab.open(await tab.until("the link to the running chat", pill))
+      await needWholeReply(tab, 200)
+      await tab.until("the finished run to be cleared", `${RUN_COUNT}.then((n) => n === ${runs})`)
+    }
+  },
+  {
+    name: "a dropped connection in mid-reply resumes without losing or repeating a word",
+    run: async ({ tab }) => {
+      await openNewChat(tab)
+      await sendMessage(tab, "fake:slow 150")
+      await tab.until("the reply to start", replyIncludes("w3 "))
+      await tab.setOffline(true)
+      await Bun.sleep(1500)
+      await tab.setOffline(false)
+      await needWholeReply(tab, 150)
+    }
+  },
+  {
+    name: "a draft and its chat are still there after leaving the page",
+    run: async ({ tab }) => {
+      await openNewChat(tab)
+      await say(tab, "a kept chat")
+      await tab.evaluate(fill("#chat-input", "half a thought"))
+      const chat = await tab.evaluate("location.pathname + location.search")
+      await tab.open("/app/studio")
+      await tab.open(chat)
+      await tab.until("the draft", `document.querySelector("#chat-input").value === "half a thought"`)
+      await tab.until("the chat", replyIncludes("Answer to a kept chat"))
+      await tab.evaluate(fill("#chat-input", ""))
+    }
+  },
+  {
+    name: "Markdown in a reply renders as blocks and fits a phone",
+    run: async ({ tab }) => {
+      await tab.setScreen(360)
+      await openNewChat(tab)
+      const longWord = "x".repeat(160)
+      const columns = ["one", "two", "three", "four"].map((n) => `a wide column ${n}`)
+      await sendMessage(
+        tab,
+        [
+          "fake:reply Intro:",
+          "- one\n- two",
+          `\`\`\`js\nconst value = ${longWord}\n\`\`\``,
+          `| ${columns.join(" | ")} |\n|---|---|---|---|\n| 1 | 2 | 3 | 4 |`,
+          `\`code\` and [a link](https://example.com) ${longWord} end`
+        ].join("\n\n")
+      )
+      await tab.until("the reply", `(${replyIncludes("end")}) && !(${IS_SENDING})`)
+      const missing = await tab.evaluate(
+        `["li + li", "pre", "table", ":not(pre) > code", "a[href='https://example.com']"].filter((s) => !document.querySelector("[data-messages] article:last-child .reply").querySelector(s))`
+      )
+      need(missing.length === 0, `not rendered: ${missing}`)
+      const wider = `["html", "#chat-log"].filter((s) => { const e = document.querySelector(s); return e.scrollWidth > e.clientWidth; })`
+      need((await tab.evaluate(wider)).length === 0, "the reply is wider than the screen")
+    }
+  },
+  {
+    name: "the newest message can be edited: Cancel changes nothing, and sending replaces it",
+    run: async ({ tab }) => {
+      await openNewChat(tab)
+      await say(tab, "one")
+      await say(tab, "two")
+      const before = await tab.evaluate(TALK)
+      need(
+        (await tab.evaluate(`document.querySelectorAll("${EDIT}").length`)) === 1,
+        "not only the newest can be edited"
+      )
+
+      await tab.evaluate(click(EDIT))
+      const editing = `!document.querySelector("[data-editing]").hidden && document.querySelector("#chat-input").value.endsWith("Answer to two")`
+      await tab.until("the message in the box", editing)
+      await tab.evaluate(click("[data-cancel-edit]"))
+      await tab.until("the box to clear", `document.querySelector("#chat-input").value === ""`)
+      need(JSON.stringify(await tab.evaluate(TALK)) === JSON.stringify(before), "Cancel changed the chat")
+
+      await tab.evaluate(click(EDIT))
+      await tab.until("the message in the box", editing)
+      await say(tab, "three")
+      const after = (await tab.evaluate(TALK)).join(" / ")
+      need(
+        /Answer to one.*Answer to three/.test(after) && !after.includes("Answer to two"),
+        `the chat now reads: ${after}`
+      )
+    }
+  },
+  {
+    name: "a model too big for this computer says so, and offers no retry",
+    run: async ({ tab }) => {
+      await openNewChat(tab)
+      const message = "This model requires about 14.5 GiB of memory, but only 4.7 GiB is available."
+      const refusal = { error: { code: "model_too_large", param: "model", message } }
+      await tab.evaluate(`window.fetch = async () => new Response(${JSON.stringify(JSON.stringify(refusal))}, {
+        status: 422, headers: { "content-type": "application/json" }
+      }); true`)
+      await sendMessage(tab, "Hello")
+      const shown = `document.querySelector("[data-error-box]").textContent`
+      await tab.until("the refusal", `${shown}.includes("too big for this computer") && ${shown}.includes("14.5 GiB")`)
+      const buttons = await tab.evaluate(
+        `[...document.querySelectorAll("[data-error-box] button")].map((b) => b.textContent)`
+      )
+      need(buttons.join() === "Choose a model,Dismiss", `it offers: ${buttons}`)
+    }
+  },
+  {
+    name: "saved chats can be searched, renamed and deleted from the list",
+    run: async ({ tab }) => {
+      await tab.open("/app/settings")
+      const saving = `document.querySelector("[data-history-toggle]")`
+      await tab.evaluate(`if (!${saving}.checked) ${saving}.click()`)
+      const chats = [
+        savedChat("lake", "Trip to the lake", "Where should we stop for lunch?"),
+        savedChat("soup", "Soup", "How long does barley take?")
+      ]
+      await tab.evaluate(`localStorage.setItem(${SAVED_CHATS}, ${JSON.stringify(JSON.stringify(chats))})`)
+      await tab.open("/app/chat?new=1")
+      await tab.evaluate(click("[data-open-drawer]"))
+      await tab.until("the saved chats", `!!${chatRow("Soup")} && !!${chatRow("Trip to the lake")}`)
+
+      await tab.evaluate(fill(`${DRAWER} [data-search]`, "BARLEY"))
+      await tab.until("only the chat about barley", `!!${chatRow("Soup")} && !${chatRow("Trip to the lake")}`)
+      await tab.evaluate(fill(`${DRAWER} [data-search]`, ""))
+      await tab.until("every chat again", `!!${chatRow("Trip to the lake")}`)
+
+      await tab.evaluate(`${chatRow("Soup")}.querySelector(".chat-row-more").click(); ${click("[data-option-rename]")}`)
+      await tab.evaluate(
+        `${fill("#rename-input", "Barley soup")}; document.querySelector("[data-rename-form]").requestSubmit()`
+      )
+      await tab.until("the new name", `!!${chatRow("Barley soup")}`)
+
+      await tab.evaluate(
+        `${chatRow("Barley soup")}.querySelector(".chat-row-more").click(); ${click("[data-option-delete]")}`
+      )
+      const safeFirst = `!document.querySelector("[data-options-confirm]").hidden && document.activeElement?.hasAttribute("data-option-keep")`
+      await tab.until("a question before deleting, on its safe answer", safeFirst)
+      await tab.evaluate(click("[data-option-confirm]"))
+      await tab.until("the chat to go", `!${chatRow("Barley soup")}`)
+      const left = await tab.evaluate(`JSON.parse(localStorage.getItem(${SAVED_CHATS})).map((c) => c.id)`)
+      need(left.includes("lake") && !left.includes("soup"), `saved chats after deleting one: ${left}`)
+
+      await tab.open("/app/settings")
+      await tab.evaluate(`${saving}.click()`)
+    }
+  }
+]

@@ -1,0 +1,103 @@
+// SPDX-FileCopyrightText: TimsExperiments
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// A computer with several NVIDIA GPUs: every backend is held to the one its model was planned for.
+import { expect, test } from "bun:test"
+import { Effect } from "effect"
+import { definition } from "../../src/backends/definition.ts"
+import { plannedGpu } from "../../src/memory/specs.ts"
+import { bearerKey } from "../../src/runtime/access.ts"
+import type { LaunchCommand } from "../../src/runtime/backend.ts"
+import { onPlannedGpu } from "../../src/runtime/gpuPin.ts"
+import type { Target } from "../../src/runtime/target.ts"
+import { setEnv } from "../effects.ts"
+import { ensureFakeBackend } from "../fixture.ts"
+import { nvidiaGpu, vulkanGpus } from "../memory/gpus.ts"
+import { controller, failureOf, MODEL_A, newTestLLM, run, StepHost, use } from "./llmtest.ts"
+import { capture } from "./logs.ts"
+import { newTestService } from "./servicetest.ts"
+
+const [first, twin] = [nvidiaGpu(0), nvidiaGpu(1)]
+const a10 = nvidiaGpu(2, { name: "NVIDIA A10 (rev 2)" })
+const gpus = [first, twin, a10]
+const VULKAN_ORDER = vulkanGpus(a10, first, twin)
+
+const targetOn = (adapter: string, accelerator: string): Target => ({
+  ...{ modelId: "m", model: undefined, variant: undefined, dir: "", manual: false, imported: false },
+  backend: definition({ id: "b", adapter, platforms: [{ os: "*", arch: "*", accelerator }] })
+})
+
+const command = (): LaunchCommand => ({
+  ...{ name: "backend", bin: ensureFakeBackend(), args: ["-m", "x"], env: { KEPT: "1" } },
+  ...{ access: bearerKey("K"), host: "", port: 0, health: "", budgetMs: 0, annotations: {} }
+})
+
+test.each<[string, string | undefined, number | undefined]>([
+  ["the first without a choice", undefined, 0],
+  ["the one numbered", "2,0", 2],
+  ["the one whose UUID is given in short", "GPU-1a", 1],
+  ["none when none is named", "", undefined],
+  ["none when it isn't there", "7", undefined]
+])("models are planned for %s", (_, visible, index) => {
+  expect(plannedGpu(gpus, visible)?.index).toBe(index)
+})
+
+const LISTED = ["--device", "Vulkan0"]
+const WHISPER = "localbase-whisper-gpu-pci-v1"
+test.each<[string, string, string, ReadonlyArray<string>]>([
+  ["llama-server/v1", "vulkan", "", LISTED],
+  ["tts-server/v1", "vulkan", "", LISTED],
+  ["whisper-server/v1", "vulkan", WHISPER, ["--require-gpu-pci", a10.pci]],
+  ["sd-server/v1", "vulkan", "localbase-sd-gpu-pci-v1", ["--require-gpu-pci", a10.pci]],
+  ["sd-server/v1", "vulkan", "", []],
+  ["crispasr/v1", "vulkan", "", []],
+  ["llama-server/v1", "cuda", "", []],
+  ["sd-server/v1", "cuda", "", []]
+])("%s on %s, answering %p, gets the planned GPU", async (adapter, accelerator, capabilities, args) => {
+  setEnv({ CUDA_VISIBLE_DEVICES: "2", GGML_FAKE_GPUS: VULKAN_ORDER, GGML_FAKE_CAPABILITIES: capabilities })
+  const logs = capture()
+  const pinning = onPlannedGpu(gpus, targetOn(adapter, accelerator), true, command())
+  const pinned = await run(pinning.pipe(Effect.provide(logs.layer)))
+  expect(pinned.args).toEqual(["-m", "x", ...args])
+  expect(pinned.env).toMatchObject({ KEPT: "1", CUDA_VISIBLE_DEVICES: a10.uuid })
+  const cannotChoose = accelerator === "vulkan" && args.length === 0
+  expect(logs.events("runtime.gpu-not-chosen")).toHaveLength(cannotChoose ? 1 : 0)
+})
+
+test("a CPU backend, and a computer without an NVIDIA GPU, start as they are", async () => {
+  const plain = command()
+  expect(await run(onPlannedGpu(gpus, targetOn("llama-server/v1", "cpu"), true, plain))).toBe(plain)
+  expect(await run(onPlannedGpu([], targetOn("llama-server/v1", "vulkan"), true, plain))).toBe(plain)
+})
+
+test("a GPU Vulkan does not list refuses a model that needs it, and no other", async () => {
+  setEnv({ GGML_FAKE_GPUS: vulkanGpus(a10) })
+  const target = targetOn("llama-server/v1", "vulkan")
+  expect(await failureOf(onPlannedGpu(gpus, target, true, command()))).toMatchObject({ code: "backend_unavailable" })
+  expect((await run(onPlannedGpu(gpus, target, false, command()))).args).toEqual(["-m", "x"])
+})
+
+test.each([
+  ["in PCI order", VULKAN_ORDER, undefined],
+  ["in another order", vulkanGpus(twin, first, a10), "placement_mismatch"]
+])(
+  "a chat model on one of two identical GPUs listed %s runs on the planned one or not at all",
+  async (_, listed, code) => {
+    setEnv({ CUDA_VISIBLE_DEVICES: "1", GGML_FAKE_GPUS: listed })
+    const { m } = await newTestLLM(controller(new StepHost(50)), { gpus: Effect.succeed(gpus) })
+    const refused = await use(m, MODEL_A)
+    if (code === undefined) expect(refused).toBeUndefined()
+    else expect(refused).toMatchObject({ code })
+  },
+  30_000
+)
+
+test("a media model starts only on the planned GPU", async () => {
+  const { backend } = targetOn("whisper-server/v1", "vulkan")
+  setEnv({ GGML_FAKE_CAPABILITIES: WHISPER, GGML_FAKE_GPUS: vulkanGpus(first) })
+  const { s } = await newTestService(undefined, { gpus: Effect.succeed(gpus) })
+  const gate = s.d.gate!
+  s.d.gate = (id) => Effect.map(gate(id), (answer) => ({ ...answer, target: { ...answer.target!, backend } }))
+  expect(await use(s, "a")).toBeUndefined()
+  setEnv({ GGML_FAKE_GPUS: vulkanGpus(twin) })
+  expect(await use(s, "b")).toBeDefined()
+}, 30_000)

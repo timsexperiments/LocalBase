@@ -1,0 +1,51 @@
+{
+  "modelId": "kokoro-82m-v1.0-q8",
+  "displayName": "Kokoro 82M v1.0",
+  "kind": "tts",
+  "qualificationState": "experimental",
+  "provider": "hexgrad/cstr",
+  "family": "Kokoro",
+  "version": "v1.0",
+  "size": "82M",
+  "quant": "F16",
+  "storageGb": 0.16,
+  "source": "https://huggingface.co/cstr/kokoro-82m-GGUF",
+  "repositoryRevision": "ab19534a3b5cc12bc2741478e9790eadb328654a",
+  "artifacts": [
+    {
+      "sourcePath": "kokoro-82m-f16.gguf",
+      "filename": "kokoro-82m-f16.gguf",
+      "expectedSizeBytes": 163728096,
+      "sha256": "341d5e96c2d7f06fc71dbc8d955150a5b6e3a59840f8905cb3fbe9b12120df52",
+      "role": "primary"
+    },
+    {
+      "sourcePath": "kokoro-voice-af_heart.gguf",
+      "filename": "kokoro-voice-af_heart.gguf",
+      "expectedSizeBytes": 522784,
+      "sha256": "14463a5a5204a16a382b2da87b4b0206fcda225b44b7c4627999eb527f49c018",
+      "role": "supplementary",
+      "source": {
+        "repositoryUrl": "https://huggingface.co/cstr/kokoro-voices-GGUF",
+        "revision": "1c98db113c69e3feef9644cf0aaec5c0bea02a8e"
+      }
+    }
+  ],
+  "ttsRuntime": {
+    "kind": "kokoro",
+    "voices": [
+      {
+        "name": "af_heart",
+        "artifactFilename": "kokoro-voice-af_heart.gguf"
+      }
+    ],
+    "defaultVoice": "af_heart"
+  },
+  "inputModalities": ["text"],
+  "outputModalities": ["audio"],
+  "capabilities": ["text-to-speech"],
+  "outputFormat": "wav",
+  "commercialStatus": "open",
+  "catch": "Apache-2.0 weights.",
+  "notes": "F16 GGUF conversion of hexgrad/Kokoro-82M (82M parameters), run by CrispASR with the af_heart voice. English only. Human voice quality has not been assessed."
+}

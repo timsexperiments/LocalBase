@@ -1,0 +1,45 @@
+diff --git a/examples/server/main.cpp b/examples/server/main.cpp
+index 12430bb..3e1aadc 100644
+--- a/examples/server/main.cpp
++++ b/examples/server/main.cpp
+@@ -10,6 +10,7 @@
+ #include "async_jobs.h"
+ #include "common/common.h"
+ #include "common/resource_owners.hpp"
++#include "require_key.h"
+ #include "routes.h"
+ #include "runtime.h"
+ 
+@@ -123,6 +124,9 @@ int main(int argc, const char** argv) {
+     httplib::Server svr;
+ 
+     svr.set_pre_routing_handler([](const httplib::Request& req, httplib::Response& res) {
++        if (localbase_refuses(req, res)) {
++            return httplib::Server::HandlerResponse::Handled;
++        }
+         std::string origin = req.get_header_value("Origin");
+         if (origin.empty()) {
+             origin = "*";
+diff --git a/examples/server/require_key.h b/examples/server/require_key.h
+new file mode 100644
+index 0000000..dd4b3e7
+--- /dev/null
++++ b/examples/server/require_key.h
+@@ -0,0 +1,17 @@
++#pragma once
++
++#include <cstdlib>
++#include <string>
++
++#include "httplib.h"
++
++// Any web page in the user's browser can connect to a loopback port, so when LOCALBASE_BACKEND_KEY
++// is set, every request must carry it as a bearer token. A CORS preflight never does, and is refused.
++inline bool localbase_refuses(const httplib::Request& req, httplib::Response& res) {
++    const char* key = std::getenv("LOCALBASE_BACKEND_KEY");
++    if (key == nullptr || *key == '\0' || req.get_header_value("Authorization") == std::string("Bearer ") + key) {
++        return false;
++    }
++    res.status = 401;
++    return true;
++}
