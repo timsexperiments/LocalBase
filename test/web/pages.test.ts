@@ -131,8 +131,10 @@ const choice = (file: string, quant: string, verdict: string, existing: string |
   quant,
   modelId: `good-${quant.toLowerCase()}`,
   existing,
-  fit: { verdict, minVramGb: 3, message: "Leaves room" }
+  fit: { verdict, minVramGb: 3, message: "Leaves room" },
+  start: { backendId: "llama.cpp-metal", tryBackendId: null, message: "LocalBase would start it with llama.cpp." }
 })
+const wontStart = { backendId: null, tryBackendId: "llama.cpp-metal", message: "LocalBase won't start <this>." }
 const hit = (repo: string, rest: object = {}) => ({
   repo,
   url: `https://huggingface.co/${repo}`,
@@ -151,7 +153,7 @@ const FOUND = {
         choices: [
           choice("IQ2_XS", "IQ2_XS", "fits"),
           choice("Q4_K_M", "Q4_K_M", "fits"),
-          choice("Q8_0", "q8", "tight", "built-in")
+          { ...choice("Q8_0", "q8", "tight", "built-in"), start: wontStart }
         ]
       }
     }),
@@ -324,11 +326,14 @@ describe("models", () => {
         "12.3k downloads",
         `value="m-Q4_K_M.gguf" data-choice="hit-0-f0" data-fit="Fits" data-fit-hint="Leaves room" checked`,
         "Low quality: prefer Q4 or a smaller model",
+        "only add models from publishers you trust",
+        "won&#39;t start &lt;this&gt;. You can still add it and choose a backend on its page.",
         `href="/app/models/m/good-q8">Open existing catalog entry`,
         "This needs a token. <a",
         `href="/app/settings#hf-token"`,
         `href="/app/models/m/${CHAT_MODEL}"`
-      ]
+      ],
+      ["LocalBase would start it"]
     ],
     [
       "says why a search failed",

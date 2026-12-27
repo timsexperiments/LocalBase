@@ -4,6 +4,7 @@ import { expect, test } from "bun:test"
 import { Effect, Result } from "effect"
 import * as fs from "node:fs"
 import { dirname, join } from "node:path"
+import * as B from "../../src/backends/backends.ts"
 import { parseAnnotations } from "../../src/catalog/annotations.ts"
 import { builtInCatalog, loadLayers } from "../../src/catalog/catalog.ts"
 import { parseFeed } from "../../src/catalog/feed.ts"
@@ -12,13 +13,15 @@ import { commercialStatus, likelyKind } from "../../src/hub/classify.ts"
 import { cachePath, Client } from "../../src/hub/client.ts"
 import { catalogNotes, discover, previewRepository } from "../../src/hub/discovery.ts"
 import { entryJson, generateEntry, vPrediction } from "../../src/hub/entry.ts"
-import type { ModelInfo } from "../../src/hub/info.ts"
-import { HubError, modelIdFor, parseReference, quantOf, referenceJson } from "../../src/hub/reference.ts"
+import { type ModelInfo, parseModelInfo } from "../../src/hub/info.ts"
+import { auxiliaryGGUF, HubError, modelIdFor, parseReference, quantOf, referenceJson } from "../../src/hub/reference.ts"
+import { startOf } from "../../src/hub/starts.ts"
 import { failureOf, run, serveLocal } from "../effects.ts"
 import { REPO } from "../fixture.ts"
 import { capture } from "../runtime/logs.ts"
 import { tempDir } from "../tempDirs.ts"
 import { cachingRoot, HUB_TESTDATA, recordedHub } from "./helpers.ts"
+import repositories from "./testdata/repositories.json" with { type: "json" }
 
 interface Outcome {
   readonly ok?: unknown
@@ -114,6 +117,63 @@ test("searches, previews and catalog notes come out as recorded", async () => {
     expect(plain(catalogNotes(catalog, p.repo, sha)), p.repo).toEqual(p.notes)
   }
   expect(missing).toEqual([])
+})
+
+/** A repository as the Hub described it, with fewer files. */
+const repository = (id: string): ModelInfo => Result.getOrThrow(parseModelInfo(repositories.find((r) => r.id === id)))
+const defaultEntry = (id: string) =>
+  Result.getOrThrow(generateEntry(builtInCatalog(), repository(id), { repo: id, selector: "" }, ""))
+
+test("a speculative decoding helper is never offered as the model", () => {
+  const { files, default: picked } = Result.getOrThrow(entryChoices(repository("ggml-org/gpt-oss-20b-GGUF")))
+  expect([files.length, picked?.path]).toEqual([1, "gpt-oss-20b-MXFP4.gguf"])
+  const helpers = ["gemma-4-31B-it-speculator.eagle3-Q8_0", "MTP/dflash-Qwen4-35B-A3B-Q8_0", "V4-DSpark-Drafter-Q2_K"]
+  const models = ["Eagle2-9B-Q4_K_M", "Qwen3.5-4B-Eagle3-Live-Trans-v1-Q4_K_M", "Medusa-1.1-L2-7B.Q4_K_M"]
+  expect([...helpers, ...models].map((n) => auxiliaryGGUF(`${n}.gguf`))).toEqual([
+    true,
+    true,
+    true,
+    false,
+    false,
+    false
+  ])
+})
+
+test("an any-to-any GGUF is a chat model with its projector", () => {
+  const { spec, projector } = defaultEntry("ggml-org/gemma-4-12B-it-GGUF")
+  expect(spec).toMatchObject({ capabilities: ["text-generation"], inputModalities: ["text", "image"] })
+  expect(projector?.path).toStartWith("mmproj-")
+  expect(likelyKind("any-to-any", ["transformers"], "org/omni", "transformers").kind).toBeNull()
+})
+
+test.each(["nomic-ai/nomic-embed-text-v1.5-GGUF", "CompendiumLabs/bge-small-en-v1.5-gguf"])(
+  "%s is added for embeddings, not chat",
+  (id) => {
+    const { spec } = defaultEntry(id)
+    expect(spec).toMatchObject({ capabilities: ["embeddings"], llmRuntime: { capability: "embedding-only" } })
+  }
+)
+
+test("a .ckpt checkpoint is refused before it is downloaded", () => {
+  const choices = entryChoices(repository("CompVis/stable-diffusion-v-1-4-original"))
+  expect(Result.isFailure(choices) && choices.failure.message).toContain("LocalBase refuses .ckpt files")
+})
+
+test("a preview says when no backend would start the model", () => {
+  const registry = B.loadSync("")
+  const { spec } = defaultEntry("ggml-org/gpt-oss-20b-GGUF")
+  const on = (os: string, architecture: string) => {
+    const install = Object.fromEntries(registry.all().map((d) => [d.id, B.INSTALLABLE]))
+    const host = B.host({ os, arch: "arm64", accelerators: ["metal", "cpu"], install })
+    return startOf({ registry, host }, spec, architecture)
+  }
+  expect(on("darwin", "qwen3")).toMatchObject({ backendId: "llama.cpp-metal", tryBackendId: null })
+  const unlisted = on("darwin", "made-up")
+  expect(unlisted).toMatchObject({ backendId: null, tryBackendId: "llama.cpp-metal" })
+  expect(unlisted?.message).toContain("the made-up architecture isn't on its list")
+  expect(on("plan9", "qwen3")).toMatchObject({ backendId: null, tryBackendId: null })
+  // What the Hub says of a helper file says nothing of the model.
+  for (const helper of ["", "clip", "dflash", "eagle3", "gemma4-assistant"]) expect(on("darwin", helper)).toBeNull()
 })
 
 test("references, quantizations and licences are read as recorded", () => {

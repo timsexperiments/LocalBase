@@ -27,7 +27,8 @@ const MIN_IMAGE_CHECKPOINT_BYTES = 500_000_000
 const GGUF_EXT_RE = /\.gguf$/i
 const STT_FILE_RE = /ggml.*\.bin$/i
 const STT_SKIP_RE = /encoder|coreml|silero|vad/i
-const IMAGE_EXT_RE = /\.(safetensors|ckpt|gguf)$/i
+// Never .ckpt: it is a pickle, which can run code when loaded.
+const IMAGE_EXT_RE = /\.(safetensors|gguf)$/i
 const IMAGE_SKIP_RE =
   /vae|lora|lycoris|controlnet|refiner|inpaint|text[-_]?encoder|clip|t5|unet|embedding|adapter|mmproj/i
 const PIPE_DIR_RE = /^(split_files\/)?diffusion_models\/[^/]+$/
@@ -123,7 +124,7 @@ const NO_FILES: { readonly [kind: string]: string } = {
   llm: 'has no GGUF weights LocalBase can download. LocalBase runs language models as GGUF files; look for a repository with "GGUF" in its name (try `local-base models search`).',
   stt: "has no whisper.cpp ggml-*.bin files. LocalBase runs speech recognition with whisper.cpp; try ggerganov/whisper.cpp or a repository with ggml files.",
   image:
-    "has no single-file Stable Diffusion checkpoint (.safetensors, .ckpt or .gguf at the repository root). Multi-file pipelines outside FLUX.1, FLUX.2 klein and Z-Image-Turbo are not supported by models add."
+    "has no single-file Stable Diffusion checkpoint (.safetensors or .gguf at the repository root). LocalBase refuses .ckpt files, because loading one can run code. Multi-file pipelines outside FLUX.1, FLUX.2 klein and Z-Image-Turbo are not supported by models add."
 }
 
 const NO_DIFFUSERS_FILES =
@@ -146,7 +147,7 @@ export const entryChoices = (info: ModelInfo): Result.Result<Choices, HubError> 
   if (likely.kind === null) {
     return Result.fail(
       HubError.of(
-        `${info.id} looks like ${likely.label}. models add supports GGUF language models, whisper.cpp speech models, single-file Stable Diffusion checkpoints, FLUX.1, FLUX.2 klein and Z-Image-Turbo diffusion models, and image LoRAs for FLUX.1 schnell, FLUX.2 klein, Z-Image-Turbo, SDXL 1.0 and Stable Diffusion 1.5.`
+        `${info.id} looks like ${likely.label}. models add supports GGUF chat and embedding models, whisper.cpp speech models, single-file Stable Diffusion checkpoints, FLUX.1, FLUX.2 klein and Z-Image-Turbo diffusion models, and image LoRAs for FLUX.1 schnell, FLUX.2 klein, Z-Image-Turbo, SDXL 1.0 and Stable Diffusion 1.5.`
       )
     )
   }

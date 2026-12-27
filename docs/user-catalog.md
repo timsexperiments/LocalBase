@@ -69,11 +69,16 @@ Every entry pins a revision and each file's checksum. What it can add:
 | Type | From |
 | --- | --- |
 | Chat | A repository with GGUF files, including split files and image projectors |
+| Embeddings | A repository with GGUF files, marked as an embedding model |
 | Transcription | A repository with whisper.cpp `ggml-*.bin` files |
 | Images | A single-file Stable Diffusion checkpoint, FLUX.1, FLUX.2 klein or Z-Image-Turbo |
 | Image styles | A LoRA for FLUX.1 schnell, FLUX.2 klein, Z-Image-Turbo, SDXL 1.0 or Stable Diffusion 1.5. `lora_strength` (0 to 2) in a request changes how strongly it applies |
 
-Anything else is refused with the reason.
+Anything else is refused with the reason. So are `.ckpt` files, which can run code when they are loaded.
+
+**Only add models from publishers you trust.** Model files are opened with your user account.
+
+If LocalBase wouldn't start the model by itself on this computer, the preview says so before you download it. You can still add it and [choose a backend](#choose-a-backend).
 
 ### Gated and private repositories
 

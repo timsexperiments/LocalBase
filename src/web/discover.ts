@@ -13,6 +13,7 @@ import type { Data, UI } from "./core.ts"
 import * as F from "./funcs.ts"
 import { type Req, type Res } from "./http.ts"
 import { encodeJSON, field, num, optionalString, parseJSON, str } from "./json.ts"
+import { TRUST_NOTICE } from "../hub/starts.ts"
 import { isObject } from "../shared/guards.ts"
 import { type CatalogRow, MISSING_FIGURES_NOTICE, catalogRows, hasChatModel, taskFilter } from "./models.ts"
 import { welcomeChoices, withLiveState } from "./welcome.ts"
@@ -114,11 +115,21 @@ interface ChoiceData {
   readonly ModelID: string
   readonly Existing: string | undefined
   readonly Fit: FitView | undefined
+  /** Why LocalBase won't start the model by itself, "" when it will or can't tell. */
+  readonly WontStart: string
   readonly Annotation: AnnotationView | undefined
+}
+
+const wontStart = (start: unknown): string => {
+  if (start === undefined || sp(start, "backendId") !== undefined) return ""
+  const byHand =
+    sp(start, "tryBackendId") === undefined ? "" : " You can still add it and choose a backend on its page."
+  return s(start, "message") + byHand
 }
 
 const choiceData = (v: unknown): ChoiceData => {
   const fit = obj(v, "fit")
+  const start = obj(v, "start")
   return {
     Path: s(v, "path"),
     SizeBytes: n(v, "sizeBytes"),
@@ -130,6 +141,7 @@ const choiceData = (v: unknown): ChoiceData => {
       fit === undefined
         ? undefined
         : { Verdict: s(fit, "verdict"), MinVramGB: n(fit, "minVramGb"), Message: s(fit, "message") },
+    WontStart: wontStart(start),
     Annotation: annotationView(obj(v, "annotation"))
   }
 }
@@ -225,6 +237,7 @@ interface ChoiceView extends ChoiceData {
 interface FilesView {
   Repo: string
   readonly Card: string
+  readonly Trust: string
   readonly Choices: ReadonlyArray<ChoiceView> | undefined
   readonly Selected: ChoiceView | undefined
   readonly Open: boolean
@@ -369,6 +382,7 @@ const files = (card: string, p: PreviewData, match: boolean, canManage: boolean)
   return {
     Repo: "",
     Card: card,
+    Trust: TRUST_NOTICE,
     Open: !match,
     CanManage: canManage,
     Choices: out,

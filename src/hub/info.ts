@@ -17,7 +17,12 @@ export interface ModelInfo {
   /** The card's license: a string or a list of strings, undefined when absent. */
   readonly cardLicense: unknown
   readonly cardData: Readonly<Record<string, unknown>> | undefined
-  readonly gguf: { readonly architecture: string; readonly contextLength: number; readonly chatTemplate: string }
+  readonly gguf: {
+    readonly architecture: string
+    readonly contextLength: number
+    readonly chatTemplate: string
+    readonly poolingType: number | undefined
+  }
   readonly siblings: ReadonlyArray<Sibling>
   /** Set by LocalBase: eps or v, from the diffusers scheduler config ("" when unknown). */
   readonly schedulerPrediction: string
@@ -71,7 +76,8 @@ const InfoRecord = Schema.Struct({
     Schema.Struct({
       architecture: text,
       context_length: Schema.optionalKey(positive),
-      chat_template: text
+      chat_template: text,
+      pooling_type: Schema.optionalKey(Schema.Int)
     }),
     {}
   ),
@@ -109,7 +115,8 @@ export const parseModelInfo = (raw: unknown): Result.Result<ModelInfo, string> =
     gguf: {
       architecture: info.gguf.architecture,
       contextLength: info.gguf.context_length ?? 0,
-      chatTemplate: info.gguf.chat_template
+      chatTemplate: info.gguf.chat_template,
+      poolingType: info.gguf.pooling_type
     },
     siblings: info.siblings.map(({ rfilename, lfs }) => (lfs === undefined ? { rfilename } : { rfilename, lfs })),
     schedulerPrediction: ""

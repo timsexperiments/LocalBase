@@ -1,0 +1,235 @@
+[
+  {
+    "id": "ggml-org/gpt-oss-20b-GGUF",
+    "sha": "41e8a94d15d62070b36cf4553a0250717ecf46b8",
+    "pipeline_tag": "text-generation",
+    "tags": [
+      "gguf",
+      "quantized",
+      "text-generation",
+      "base_model:openai/gpt-oss-20b",
+      "base_model:quantized:openai/gpt-oss-20b",
+      "license:apache-2.0",
+      "endpoints_compatible",
+      "region:us",
+      "conversational"
+    ],
+    "gguf": {
+      "architecture": "gpt-oss",
+      "context_length": 131072
+    },
+    "siblings": [
+      {
+        "rfilename": "eagle3-gpt-oss-20b-BF16.gguf",
+        "size": 1722588800,
+        "lfs": {
+          "sha256": "b82e890aa1a5bc6270ea39434e8995e9039b2d706aed4e6a9346e5cc60ab65aa",
+          "size": 1722588800
+        }
+      },
+      {
+        "rfilename": "eagle3-gpt-oss-20b-Q8_0.gguf",
+        "size": 921488000,
+        "lfs": {
+          "sha256": "6955f98a701e97a8c969f3ff33be8ba17b35bd60e5ac96258d2c42d710c7d63f",
+          "size": 921488000
+        }
+      },
+      {
+        "rfilename": "gpt-oss-20b-MXFP4.gguf",
+        "size": 12109566624,
+        "lfs": {
+          "sha256": "27cd6c432c7672cb812a92f611cf3ba7bbc35928262bb1e1253ff4ee6ae35901",
+          "size": 12109566624
+        }
+      }
+    ]
+  },
+  {
+    "id": "ggml-org/gemma-4-12B-it-GGUF",
+    "sha": "501d13dba70e3c02b1b12c78fd9e6b08ad413960",
+    "pipeline_tag": "any-to-any",
+    "tags": [
+      "gguf",
+      "quantized",
+      "any-to-any",
+      "base_model:google/gemma-4-12B-it",
+      "base_model:quantized:google/gemma-4-12B-it",
+      "license:apache-2.0",
+      "endpoints_compatible",
+      "region:us",
+      "conversational"
+    ],
+    "gguf": {
+      "architecture": "gemma4",
+      "context_length": 262144
+    },
+    "siblings": [
+      {
+        "rfilename": "gemma-4-12B-it-BF16.gguf",
+        "size": 23832061120,
+        "lfs": {
+          "sha256": "7ddcd5e95ca59f07c2f76fb6c233cf29bae66bced50b36827d6391cb26fe3e3c",
+          "size": 23832061120
+        }
+      },
+      {
+        "rfilename": "gemma-4-12B-it-Q4_0.gguf",
+        "size": 7219673216,
+        "lfs": {
+          "sha256": "3712b9bd32cae83a22f67ee7a4466d8d7a4f21646ac8a07d19bf9418e8767a70",
+          "size": 7219673216
+        }
+      },
+      {
+        "rfilename": "gemma-4-12B-it-Q8_0.gguf",
+        "size": 12669641920,
+        "lfs": {
+          "sha256": "3730903965b3e57bcad0a387110322ce66409559c356a1ae1b61701024e5ce60",
+          "size": 12669641920
+        }
+      },
+      {
+        "rfilename": "mmproj-gemma-4-12B-it-BF16.gguf",
+        "size": 175115648,
+        "lfs": {
+          "sha256": "b9d4500e269ea3ad8a83b1fc55f553ed8c6b9ed35309b86c2fe9c4d8b47f9440",
+          "size": 175115648
+        }
+      },
+      {
+        "rfilename": "mmproj-gemma-4-12B-it-Q8_0.gguf",
+        "size": 158987648,
+        "lfs": {
+          "sha256": "6b1088334bda27d7f293dcf426c0efaf1f1f20b65415ea354b695dbed9a0d65d",
+          "size": 158987648
+        }
+      },
+      {
+        "rfilename": "mtp-gemma-4-12B-it-BF16.gguf",
+        "size": 861520032,
+        "lfs": {
+          "sha256": "9b67d8e3650fb3ff9b8865dfd536410453d93e24bae6eaf7618c911a3896f67e",
+          "size": 861520032
+        }
+      },
+      {
+        "rfilename": "mtp-gemma-4-12B-it-Q4_0.gguf",
+        "size": 253708960,
+        "lfs": {
+          "sha256": "b894e614824dfc2746b26d3c3ba78c50000a464382682502392b4325257b7602",
+          "size": 253708960
+        }
+      },
+      {
+        "rfilename": "mtp-gemma-4-12B-it-Q8_0.gguf",
+        "size": 465109152,
+        "lfs": {
+          "sha256": "16c90eb9f2b2891cc138f3d2b3bf11e23b2ced2aeab9a9d39d90fe446f2f0610",
+          "size": 465109152
+        }
+      }
+    ]
+  },
+  {
+    "id": "nomic-ai/nomic-embed-text-v1.5-GGUF",
+    "sha": "0188c9bf409793f810680a5a431e7b899c46104c",
+    "pipeline_tag": "sentence-similarity",
+    "tags": [
+      "gguf",
+      "feature-extraction",
+      "sentence-similarity",
+      "en",
+      "base_model:nomic-ai/nomic-embed-text-v1.5",
+      "base_model:quantized:nomic-ai/nomic-embed-text-v1.5",
+      "license:apache-2.0",
+      "region:us"
+    ],
+    "gguf": {
+      "architecture": "nomic-bert",
+      "context_length": 2048,
+      "pooling_type": 1
+    },
+    "siblings": [
+      {
+        "rfilename": "nomic-embed-text-v1.5.Q4_K_M.gguf",
+        "size": 84106624,
+        "lfs": {
+          "sha256": "d4e388894e09cf3816e8b0896d81d265b55e7a9fff9ab03fe8bf4ef5e11295ac",
+          "size": 84106624
+        }
+      },
+      {
+        "rfilename": "nomic-embed-text-v1.5.Q8_0.gguf",
+        "size": 146146432,
+        "lfs": {
+          "sha256": "3e24342164b3d94991ba9692fdc0dd08e3fd7362e0aacc396a9a5c54a544c3b7",
+          "size": 146146432
+        }
+      }
+    ]
+  },
+  {
+    "id": "CompendiumLabs/bge-small-en-v1.5-gguf",
+    "sha": "d32f8c040ea3b516330eeb75b72bcc2d3a780ab7",
+    "tags": ["gguf", "license:mit", "endpoints_compatible", "region:us", "feature-extraction"],
+    "gguf": {
+      "architecture": "bert",
+      "context_length": 512,
+      "pooling_type": 2
+    },
+    "siblings": [
+      {
+        "rfilename": "bge-small-en-v1.5-f16.gguf",
+        "size": 67308128,
+        "lfs": {
+          "sha256": "f0b2fef971e8366438bfd2d9aefea1b0115919389448806d290237f638bae999",
+          "size": 67308128
+        }
+      },
+      {
+        "rfilename": "bge-small-en-v1.5-q8_0.gguf",
+        "size": 36806944,
+        "lfs": {
+          "sha256": "ec38e8da142596baa913124ae50550de284b6916bf59577ef2f0cb9660c2f514",
+          "size": 36806944
+        }
+      }
+    ]
+  },
+  {
+    "id": "CompVis/stable-diffusion-v-1-4-original",
+    "sha": "f0bb45b49990512c454cf2c5670b0952ef2f9c71",
+    "pipeline_tag": "text-to-image",
+    "library_name": "stable-diffusion",
+    "tags": [
+      "stable-diffusion",
+      "text-to-image",
+      "arxiv:2207.12598",
+      "arxiv:2112.10752",
+      "arxiv:2103.00020",
+      "arxiv:2205.11487",
+      "arxiv:1910.09700",
+      "license:creativeml-openrail-m",
+      "region:us"
+    ],
+    "siblings": [
+      {
+        "rfilename": "sd-v1-4-full-ema.ckpt",
+        "size": 7703807346,
+        "lfs": {
+          "sha256": "14749efc0ae8ef0329391ad4436feb781b402f4fece4883c7ad8d10556d8a36a",
+          "size": 7703807346
+        }
+      },
+      {
+        "rfilename": "sd-v1-4.ckpt",
+        "size": 4265380512,
+        "lfs": {
+          "sha256": "fe4efff1e174c627256e44ec2991ba279b3816e364b49f9be2abc0b3ff3f8556",
+          "size": 4265380512
+        }
+      }
+    ]
+  }
+]

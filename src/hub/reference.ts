@@ -65,8 +65,10 @@ export const SHARD_RE = /-(\d{5})-of-(\d{5})\.gguf$/i
 // The quantization tag, followed by a separator or the end.
 const QUANT_RE = /(?:^|[-_.])((?:IQ|Q)\d(?:_[A-Z0-9]+)*|BF16|F16|F32|MXFP4(?:_MOE)?)(?:[-_.]|$)/i
 export const WEIGHT_EXT_RE = /\.(gguf|safetensors|ckpt|bin)$/i
+// Speculative decoding helpers and projectors, which don't run alone. "eagle3" counts only at the start of a
+// file name, because models have Eagle in their names too.
 const AUXILIARY_RE =
-  /(?:^|[/_.-])(?:mmproj|projectors?|mtp|draft|imatrix|importance[-_]matrix|adapters?|lora|tokenizers?|vocab)(?:[/_.-]|$)/i
+  /(?:^|\/)eagle-?3(?:[_.-]|$)|(?:^|[/_.-])(?:mmproj|projectors?|mtp|draft|drafters?|dflash\d*|dspark|speculators?|imatrix|importance[-_]matrix|adapters?|lora|tokenizers?|vocab)(?:[/_.-]|$)/i
 export const PREFERRED_QUANTS: ReadonlyArray<string> = ["Q4_K_M", "Q4_K_S", "Q5_K_M", "Q8_0"]
 export const IMAGE_QUANTS: ReadonlyArray<string> = ["Q8_0", "Q5_0", "Q5_1", "Q4_K", "Q4_0"]
 export const PIPELINE_QUANTS: ReadonlyArray<string> = ["Q4_0", "Q4_K", "Q4_K_S", "Q5_0", "Q8_0"]

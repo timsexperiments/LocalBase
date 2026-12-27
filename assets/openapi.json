@@ -4994,9 +4994,19 @@
                   },
                   "required": ["verdict", "minVramGb", "message"]
                 },
+                "start": {
+                  "type": ["object", "null"],
+                  "description": "Whether LocalBase would start the model by itself on this computer. Null when only the downloaded file will tell.",
+                  "properties": {
+                    "backendId": {"type": ["string", "null"], "description": "Null when automatic selection would pick no backend."},
+                    "tryBackendId": {"type": ["string", "null"], "description": "With no `backendId`: a backend that could be chosen by hand."},
+                    "message": {"type": "string"}
+                  },
+                  "required": ["backendId", "tryBackendId", "message"]
+                },
                 "annotation": {"anyOf": [{"$ref": "#/components/schemas/FeedAnnotation"}, {"type": "null"}]}
               },
-              "required": ["path", "sizeBytes", "partCount", "quant", "modelId", "existing", "fit", "annotation"]
+              "required": ["path", "sizeBytes", "partCount", "quant", "modelId", "existing", "fit", "start", "annotation"]
             }
           },
           "defaultPath": {"type": ["string", "null"]}

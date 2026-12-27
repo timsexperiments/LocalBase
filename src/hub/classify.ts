@@ -63,6 +63,7 @@ export const commercialStatus = (l: string): string => {
 
 const TEXT_PIPELINES = new Set(["text-generation", "text2text-generation", "conversational"])
 const VISION_PIPELINES = new Set(["image-text-to-text", "visual-question-answering"])
+const EMBEDDING_PIPELINES = new Set(["feature-extraction", "sentence-similarity"])
 const NON_GGML_SPEECH = new Set([
   "transformers",
   "ctranslate2",
@@ -229,6 +230,20 @@ export const isDecisionRepository = (tags: ReadonlyArray<string>, ggufArchitectu
     return l === "decision-model" || l === "systemone"
   }) || ggufArchitecture === "clef"
 
+/** A GGUF pooling type that makes one vector of a text: mean, cls or last. */
+const isVectorPooling = (poolingType: number | undefined): boolean =>
+  poolingType !== undefined && poolingType >= 1 && poolingType <= 3
+
+/** The pipeline marks an embedding model; without one, its tags or its GGUF pooling type do. */
+export const isEmbeddingRepository = (
+  pipelineTag: string,
+  tags: ReadonlyArray<string>,
+  poolingType?: number | undefined
+): boolean =>
+  pipelineTag === ""
+    ? isVectorPooling(poolingType) || (!tags.includes("conversational") && tags.some((t) => EMBEDDING_PIPELINES.has(t)))
+    : EMBEDDING_PIPELINES.has(pipelineTag)
+
 /** What LocalBase would run a repository as: kind null when it cannot; pipeline and lora only when set. */
 export interface Likely {
   readonly kind: string | null
@@ -253,8 +268,11 @@ export const likelyKind = (pipelineTag: string, tags: ReadonlyArray<string>, rep
   }
   if (VISION_PIPELINES.has(pipelineTag)) return runs("llm", "llm (vision)")
   if (TEXT_PIPELINES.has(pipelineTag)) return runs("llm", "llm")
-  if (pipelineTag === "feature-extraction" || pipelineTag === "sentence-similarity") {
-    return cannot("embeddings (not supported by models add)")
+  // A model that also takes or makes other media still chats as a GGUF.
+  if (pipelineTag === "any-to-any" && tags.includes("gguf")) return runs("llm", "llm (vision)")
+  if (isEmbeddingRepository(pipelineTag, tags)) {
+    if (tags.includes("gguf")) return runs("llm", "embeddings")
+    if (pipelineTag !== "") return cannot("embeddings (llama.cpp needs GGUF files)")
   }
   if (pipelineTag === "automatic-speech-recognition") {
     if (library !== "" && NON_GGML_SPEECH.has(library)) {

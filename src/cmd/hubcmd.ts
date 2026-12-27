@@ -16,6 +16,8 @@ import type { Entry } from "../hub/entry.ts"
 import { ADDABLE_KINDS, Client, parseReference, fitOf, SHA_RE, discover } from "../hub/hub.ts"
 import type { Reference } from "../hub/reference.ts"
 import { hfToken } from "../hub/settings.ts"
+import { type Start, startOf, TRUST_NOTICE } from "../hub/starts.ts"
+import { thisDevice } from "../library/deviceBackends.ts"
 import { addToCatalog, EntryNotRemovableError, removeFromCatalog } from "../library/hubModels.ts"
 import { capabilityLabel, formatFileSize, thousands } from "../meta/labels.ts"
 import { validId } from "../models/model.ts"
@@ -68,7 +70,16 @@ const searchHub = (c: Ctx, kind: string, query: string, limit: number) =>
     const dir = yield* root.canonical(yield* root.resolve(c.global.root))
     const client = new Client({ root: dir, token: yield* hfToken(yield* savedToken(c, dir)) })
     const details = c.bool("preview")
-      ? yield* discover(client, yield* loadRoot(dir), kind, query, machineOf({ host: yield* hostFor }), limit, 12)
+      ? yield* discover(
+          client,
+          yield* loadRoot(dir),
+          kind,
+          query,
+          machineOf({ host: yield* hostFor }),
+          limit,
+          12,
+          yield* thisDevice(new root.Root(dir))
+        )
       : undefined
     const { hits, cached } = details ?? (yield* client.search(kind, query, limit))
     return { hits, cached, details }
@@ -101,8 +112,14 @@ const printHits = (c: Ctx, kind: string, { hits, cached, details }: Found): void
   if (cached) c.info`(Results from the local cache.)`
 }
 
+/** What starts a model, and how to try one that nothing would. */
+const startText = (start: Start, modelId: string): string =>
+  start.tryBackendId === null
+    ? start.message
+    : `${start.message} To try it once added: local-base models backend ${modelId} --set ${start.tryBackendId}`
+
 const printPreviews = (c: Ctx, hits: NonNullable<Found["details"]>["hits"]): void => {
-  c.info`File estimates only. Runtime support and inference are unverified.`
+  c.info`Estimates only, from what Hugging Face publishes. Nothing has been run.`
   for (const hit of hits) {
     const options = hit.preview
     const pick = options?.choices.find((f) => f.path === options.defaultPath)
@@ -110,6 +127,7 @@ const printPreviews = (c: Ctx, hits: NonNullable<Found["details"]>["hits"]): voi
       ? pick.path + " · " + formatFileSize(pick.sizeBytes) + " · " + (pick.fit?.verdict ?? "fit unknown")
       : (hit.reason ?? (options ? "choose a file" : "not previewed"))
     c.info`${printable(hit.repo)}  ${printable(summary)}`
+    if (pick?.start?.backendId === null) c.info`  ${printable(startText(pick.start, pick.modelId))}`
   }
 }
 
@@ -190,7 +208,7 @@ const resolveEntry = (e: Env, { repo, selector }: Reference, id: string, expecte
     return resolved
   })
 
-const printEntry = (c: Ctx, entry: Entry, model: Spec, verb: string, path: string): void => {
+const printEntry = (c: Ctx, entry: Entry, model: Spec, verb: string, path: string, start: Start | null): void => {
   c.info`${verb} ${model.modelId} (${model.displayName})`
   c.info`  From:          ${entry.repo} at ${entry.revision}`
   for (const f of entry.weights) {
@@ -209,9 +227,18 @@ const printEntry = (c: Ctx, entry: Entry, model: Spec, verb: string, path: strin
     c.info`                 ${entry.detected.map(capabilityLabel).join(", ")} (detected from the chat template; unverified until tested)`
   }
   c.info`  Catalog:       User entry, not qualified by LocalBase (${path})`
+  if (start !== null) c.info`  Backend:       ${printable(startText(start, model.modelId))}`
+  c.info`  Trust:         ${TRUST_NOTICE}`
 }
 
-const entryResult = (entry: Entry, model: Spec, path: string, replaced: boolean, installedPath: string | null) => ({
+const entryResult = (
+  entry: Entry,
+  model: Spec,
+  path: string,
+  replaced: boolean,
+  installedPath: string | null,
+  start: Start | null
+) => ({
   modelId: model.modelId,
   path,
   repo: entry.repo,
@@ -223,34 +250,41 @@ const entryResult = (entry: Entry, model: Spec, path: string, replaced: boolean,
   declaredCapabilities: model.capabilities.map((cp) => cp.id),
   detectedCapabilities: entry.detected,
   contextWindowTokens: entry.contextLength ?? null,
+  start,
   replaced,
   installedPath
 })
 
-const previewEntry = (c: Ctx, e: Env, { entry, spec, replaced }: Resolved) =>
+const startFor = (e: Env, { spec, architecture }: Resolved) =>
+  Effect.map(thisDevice(e.root), (device) => startOf(device, spec, architecture))
+
+const previewEntry = (c: Ctx, e: Env, resolved: Resolved) =>
   Effect.gen(function* () {
+    const { entry, spec, replaced } = resolved
+    const start = yield* startFor(e, resolved)
     const path = yield* Effect.fromResult(userEntryPath(e.root.dir, entry.modelId))
     const model = yield* Effect.fromResult(decodeStrict(spec))
     const fit = fitOf(e.catalog, spec, machineOf(e))
-    printEntry(c, entry, model, replaced ? "Would update" : "Would add", path)
+    printEntry(c, entry, model, replaced ? "Would update" : "Would add", path, start)
     c.info`  Total files:   ${formatFileSize(totalArtifactBytes(model))} including companions`
     c.info`  Memory:        ${fit?.message ?? "unknown"}`
-    c.info`No entry or weights saved. Runtime support and inference are unverified.`
+    c.info`No entry or weights saved. Nothing has been run.`
     return {
       dryRun: true,
       fit,
       artifacts: model.artifacts,
       totalBytes: totalArtifactBytes(model),
       unchecked: ["runtime", "memory_admission", "inference"],
-      ...entryResult(entry, model, path, replaced, null)
+      ...entryResult(entry, model, path, replaced, null, start)
     }
   })
 
 const addEntry = (c: Ctx, e: Env, resolved: Resolved) =>
   Effect.gen(function* () {
+    const start = yield* startFor(e, resolved)
     const { entry, model, path, replaced } = yield* addToCatalog(e.root.dir, e.catalog, resolved)
     yield* e.audit.change("discovery", "add", "model", model.modelId)
-    printEntry(c, entry, model, replaced ? "Updated" : "Added", path)
+    printEntry(c, entry, model, replaced ? "Updated" : "Added", path, start)
     let installed: string | null = null
     if (c.optBool("install") === true) {
       installed = yield* installModel(c, e, model.modelId)
@@ -259,7 +293,7 @@ const addEntry = (c: Ctx, e: Env, resolved: Resolved) =>
       c.info`Install it with: local-base models install ${model.modelId}`
     }
     yield* refreshGateway(c, e.root)
-    const result = entryResult(entry, model, path, replaced, installed)
+    const result = entryResult(entry, model, path, replaced, installed, start)
     e.audit.withResult(result)
     return result
   })

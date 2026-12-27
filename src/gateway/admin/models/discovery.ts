@@ -104,9 +104,11 @@ export const modelDiscoveryAPI = (
         return reply.error(ApiError.serviceUnavailable("Model discovery"))
       })
     const cat = h.opts.catalog
+    const { library } = h.opts
+    const device = library === undefined ? undefined : { host: library.host(), registry: library.registry }
     switch (req.action) {
       case "search": {
-        const found = yield* Effect.result(discover(client, cat, req.kind, req.query, h.opts.machine, 20, 12))
+        const found = yield* Effect.result(discover(client, cat, req.kind, req.query, h.opts.machine, 20, 12, device))
         if (Result.isFailure(found)) return yield* fail(found.failure)
         return reply.json(200, {
           cached: found.success.cached,
@@ -116,7 +118,7 @@ export const modelDiscoveryAPI = (
         })
       }
       case "preview": {
-        const preview = yield* Effect.result(previewRepository(client, cat, req.repo, h.opts.machine))
+        const preview = yield* Effect.result(previewRepository(client, cat, req.repo, h.opts.machine, device))
         if (Result.isFailure(preview)) return yield* fail(preview.failure)
         return reply.json(200, { preview: preview.success, repo: req.repo, url: repoUrl(req.repo) })
       }
