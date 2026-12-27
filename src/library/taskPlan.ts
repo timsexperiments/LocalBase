@@ -64,6 +64,9 @@ const freeBytes = (path: string): number | null => {
   }
 }
 
+/** What closing other apps clears. A model stopped only by these still suits the computer. */
+const PASSING: ReadonlyArray<string> = ["free_memory", "critical_memory_pressure"]
+
 export const planTask = (e: TaskRoot, request: TaskRequest) =>
   Effect.gen(function* () {
     const { task, api, modelId: id, vramGb: limit, maxWeightsMb: max } = request
@@ -84,6 +87,8 @@ export const planTask = (e: TaskRoot, request: TaskRequest) =>
     if (disk === null) unchecked.push("disk_space")
     const backendFor = yield* deviceBackends(e.root, e.store)
     const models = []
+    // The strongest tested model the whole computer can hold. The largest files stand in for strength.
+    let best: { readonly modelId: string; readonly fileBytes: number; readonly freeFirst: number | null } | undefined
     for (const s of e.catalog.all()) {
       if (id && s.modelId !== id) continue
       if (!suits(s)) {
@@ -124,6 +129,18 @@ export const planTask = (e: TaskRoot, request: TaskRequest) =>
         if (topology.gpuWorkingSetBytes > 0 && fit.acceleratorBytes > topology.gpuWorkingSetBytes)
           reasons.push("gpu_working_set")
       }
+      const fileBytes = totalArtifactBytes(s)
+      if (
+        !id &&
+        s.trust === "qualified" &&
+        reasons.every((reason) => PASSING.includes(reason)) &&
+        topology.systemCapacity > 0 &&
+        fit.demandBytes + reserve <= topology.systemCapacity &&
+        fileBytes > (best?.fileBytes ?? 0)
+      ) {
+        const freeFirst = topology.unified && available >= 0 ? Math.max(fit.demandBytes + reserve - available, 0) : null
+        best = { modelId: s.modelId, fileBytes, freeFirst }
+      }
       models.push({
         modelId: s.modelId,
         kind: s.kind,
@@ -154,6 +171,8 @@ export const planTask = (e: TaskRoot, request: TaskRequest) =>
       api: api || null,
       status: pick ? "candidate" : "no_match",
       recommendedModelId: pick?.modelId ?? null,
+      bestModelId: best?.modelId ?? null,
+      bestFreeFirstBytes: best?.freeFirst ?? null,
       root: e.root.dir,
       activeModels: e.config.active,
       initialized: e.store !== undefined,

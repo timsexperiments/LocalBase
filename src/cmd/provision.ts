@@ -9,6 +9,7 @@ import { reason as installReason } from "../install/reason.ts"
 import { withOperation } from "../lease/lease.ts"
 import * as Provision from "../library/provision.ts"
 import { planTask, TASKS, UnsuitableModelError } from "../library/taskPlan.ts"
+import { GIB } from "../memory/estimate.ts"
 import { Manager } from "../service/manager.ts"
 import { probeModel } from "../instance/smoke.ts"
 import { verifiedOwnerState } from "../service/status.ts"
@@ -90,14 +91,24 @@ export const taskPlan = (c: Ctx) =>
       Effect.mapError((err) => (err instanceof UnsuitableModelError ? inputf(err.message) : err))
     )
     const pick = plan.models.find((m) => m.modelId === plan.recommendedModelId)
+    const best = plan.models.find((m) => m.modelId === plan.bestModelId)
     if (pick) {
-      c.info`First candidate for ${task}: ${pick.modelId}`
+      if (request.modelId) c.info`Candidate for ${task}: ${pick.modelId}`
+      else if (best === pick) c.info`Quick start and best for this computer, for ${task}: ${pick.modelId}`
+      else c.info`Quick start for ${task}: ${pick.modelId}`
       c.info`Additional model files: ${pick.missingWeightBytes === null ? "unknown" : Math.ceil(pick.missingWeightBytes / 1_000_000) + " MB"}. Runtime downloads are separate.`
       const onGpu = pick.gpuMemoryGiB > 0 ? `, plus ${pick.gpuMemoryGiB} GiB on the GPU` : ""
       c.info`Planning minimum: ${pick.planningMinimumGiB} GiB${onGpu} (${pick.memorySource}). Backend: ${pick.backendId ?? "known once downloaded"}. Review the license with models show before installing.`
       c.info`Not checked: ${plan.unchecked.join(", ")}.`
     } else {
-      c.info`No candidate for ${task}. Review the limits, available memory and catalog.`
+      c.info`No candidate for ${task} right now. Review the limits, available memory and catalog.`
+    }
+    if (best && best !== pick) {
+      const size = best.missingWeightBytes === null ? "unknown" : Math.ceil(best.missingWeightBytes / 1_000_000) + " MB"
+      c.info`Best for this computer: ${best.modelId}. Additional model files: ${size}. Planning minimum: ${best.planningMinimumGiB} GiB (${best.memorySource}).`
+      const free = plan.bestFreeFirstBytes ?? 0
+      if (free > 0) c.info`Close other apps before you use it: about ${Math.ceil(free / GIB)} GiB more must be free.`
+      else if (best.reasons.length) c.info`Close other apps before you use it: memory is short right now.`
     }
     for (const m of plan.models) if (m.reasons.length) c.info`${m.modelId}: ${m.reasons.join(", ")} ${m.restriction}`
     return plan

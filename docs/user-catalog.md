@@ -13,7 +13,14 @@ local-base models show qwen3.5-4b-q4_k_m
 local-base models install qwen3.5-4b-q4_k_m
 ```
 
-`recommend` changes nothing. It suggests only models that a backend on this computer can run. The tasks are `chat`, `coding`, `embeddings`, `decisions`, `transcription`, `speech`, `image`, `image-edit` and `video`. `--max-weights-mb` limits the download, not counting runtimes.
+`recommend` changes nothing. It names two models that a backend on this computer can run, or one when they are the same:
+
+- **Quick start:** the smallest tested download that fits in the memory free now, or one you already have.
+- **Best for this computer:** the strongest tested model that fits in the computer's whole memory, after [the reserve](memory-reserve-guide.md). It says when you must close other apps first. "Strongest" means the largest model files, a rough guide to quality.
+
+With `--json`, these are `recommendedModelId` and `bestModelId`. `bestFreeFirstBytes` is how much more memory must be free, or `null` when that isn't known. The web interface offers the same two for chat.
+
+The tasks are `chat`, `coding`, `embeddings`, `decisions`, `transcription`, `speech`, `image`, `image-edit` and `video`. `--max-weights-mb` limits the download, not counting runtimes.
 
 `models provision` does it in one step: it shows a plan, and with `--apply` it downloads the model, verifies it and makes it the default.
 

@@ -32,6 +32,9 @@
 {{/* Whether a model that isn't installed fits, in words. */}}
 {{define "fit-words"}}{{if .Forecast}}{{if eq .Fit "fits"}} Fits now.{{else if eq .Fit "close-others"}} Close other apps first{{if .FreeFirstBytes}}: free {{aboutGib .FreeFirstBytes}}{{end}}.{{else if eq .Fit "wont-fit"}} Too big for this computer.{{end}}{{if .UsesBytes}} {{uses .UsesBytes}}{{end}}{{else if .MayNotFit}} {{.MayNotFit}}{{end}}{{end}}
 
+{{/* Why a chat model is suggested. */}}
+{{define "start-words"}}{{if and .Quick .Best}}Quick start, and the best for this computer: the strongest tested model it can hold.{{else if .Quick}}Quick start: {{if .Installed}}already on this computer.{{else}}the smallest download that fits.{{end}}{{else if .Best}}Best for this computer: the strongest tested model it can hold.{{end}}{{if and .Best (not .Forecast) (eq .Room "close-others")}} Close other apps before you use it{{if .FreeFirstBytes}}: free {{aboutGib .FreeFirstBytes}}{{end}}.{{end}}{{end}}
+
 {{/* The one thing to do about a catalog model. It replaces itself with what came of it. */}}
 {{define "catalog-action"}}
 <div class="catalog-action{{if .Failure}} catalog-action-failed{{end}}">

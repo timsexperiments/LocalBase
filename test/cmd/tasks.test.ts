@@ -62,6 +62,29 @@ test.each([
   expect(plan.models[0].reasons).toContain(reason)
 })
 
+const BEST = "qwen3.6-35b-a3b-iq4_nl_xl"
+test.each([
+  [64, 48, CHAT, BEST, 0],
+  [64, 20, CHAT, BEST, 11],
+  [64, 10, null, BEST, 21],
+  [16, 16, CHAT, CHAT, 0],
+  [8, 8, null, null, null]
+])("with %d GiB, %d free, chat starts with %p and is best with %p", async (gib, free, quick, best, more) => {
+  const cli = box.noRoot(hostOf(gib, free))
+  const plan = await cli.json("models recommend --task chat")
+  expect(plan).toMatchObject({ recommendedModelId: quick, bestModelId: best })
+  if (more === null) expect(plan.bestFreeFirstBytes).toBeNull()
+  else expect(Math.ceil(plan.bestFreeFirstBytes / 2 ** 30)).toBe(more)
+})
+
+test("recommend names the best model once, and says when other apps must close", async () => {
+  const say = (free: number, gib = 64) => box.noRoot(hostOf(gib, free)).ok("models recommend --task chat")
+  expect(await say(20)).toMatch(
+    /Quick start for chat: [^]*Best for this computer: [^]*Close other apps before you use it/
+  )
+  expect(await say(16, 16)).toContain("Quick start and best for this computer")
+})
+
 test.skipIf(hasGpu).each(["transcription", "speech", "image", "image-edit"])(
   "without a GPU, nothing is recommended for %s, and the plan says why",
   async (task) => {

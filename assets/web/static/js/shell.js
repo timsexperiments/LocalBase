@@ -358,8 +358,6 @@ document.addEventListener("change", (event) => {
   const warning = form.querySelector("[data-confirm-model]");
   const confirming = warning?.dataset.confirmModel === choice.value;
   if (warning) warning.hidden = !confirming;
-  const hint = form.querySelector("[data-default-choice]");
-  if (hint) hint.hidden = !choice.defaultChecked;
   const label = form.querySelector("[data-action-label-text]");
   if (label) label.textContent = confirming ? "Download anyway" : choice.dataset.actionLabel;
 });

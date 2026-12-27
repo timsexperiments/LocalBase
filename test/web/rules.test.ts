@@ -19,6 +19,7 @@ const row = (ID: string, rest: Partial<CatalogRow> = {}): CatalogRow => ({
   DownloadBytes: 0,
   UsesBytes: 0,
   FreeFirstBytes: 0,
+  Room: "",
   Fit: "",
   Forecast: false,
   MayNotFit: "",
@@ -92,6 +93,30 @@ describe("first run", () => {
     expect(chooseFrom(rows, disk).find((c) => c.Pick)?.ID).toBe(want)
   })
 
+  const now = { Fit: "fits", Room: "now" }
+  const later = { Fit: "fits", Room: "close-others" }
+  test.each<[string, Array<CatalogRow>, Array<string>]>([
+    [
+      "the largest the computer can hold",
+      [row("s", { DownloadBytes: 3e9, ...now }), row("l", { DownloadBytes: 2e10, ...later })],
+      ["s quick", "l best"]
+    ],
+    [
+      "the same one",
+      [row("x", { DownloadBytes: 9e9, Fit: "wont-fit", Room: "never" }), row("s", { DownloadBytes: 3e9, ...now })],
+      ["s quick best", "x"]
+    ],
+    [
+      "none with the reserve in the way",
+      [row("s", { DownloadBytes: 3e9, ...now }), row("l", { DownloadBytes: 2e10, Fit: "tight", Room: "never" })],
+      ["s quick best", "l"]
+    ],
+    ["none that was not asked about", [small, big], ["small quick", "big"]]
+  ])("the best for this computer is %s, after quick start", (_, rows, want) => {
+    const marks = chooseFrom(rows, 100e9).map((c) => c.ID + (c.Quick ? " quick" : "") + (c.Best ? " best" : ""))
+    expect(marks).toEqual(want)
+  })
+
   test("estimates time left from the measured speed, once there is enough of it", () => {
     const marks = new Map<string, { at: number; bytes: number }>()
     const left = (seconds: number, bytes: number) => paceLeft(marks, "m", seconds * 1000, bytes, 3e9)
@@ -123,12 +148,17 @@ describe("forecasts", () => {
     ["refused for now", refused("derived", false), { Fit: "fits" }, { Fit: "close-others", Forecast: true }],
     ["refused for good", refused("derived", true), { Fit: "fits" }, { Fit: "wont-fit", MayNotFit: "", Forecast: true }],
     ["not answered", [500, ""], { Fit: "tight" }, { Fit: "tight", Forecast: false }],
-    ["already here", refused("derived", true), { Fit: "fits", Installed: true }, { Fit: "fits", Forecast: false }],
+    [
+      "already here",
+      refused("derived", true),
+      { Fit: "fits", Installed: true },
+      { Fit: "fits", Room: "never", Forecast: false }
+    ],
     [
       "refused on a guess",
       refused("estimated", false),
       { Fit: "fits" },
-      { Fit: "fits", Forecast: false, UsesBytes: 0 }
+      { Fit: "fits", Room: "close-others", Forecast: false, UsesBytes: 0 }
     ],
     [
       "refused for good on a guess",

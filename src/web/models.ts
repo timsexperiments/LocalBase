@@ -255,6 +255,8 @@ export interface CatalogRow {
   DownloadBytes: number
   UsesBytes: number
   FreeFirstBytes: number
+  /** What admission says of the memory it needs: now | close-others | never, or "" when not asked. */
+  Room: string
   Fit: string
   Forecast: boolean
   MayNotFit: string
@@ -277,6 +279,7 @@ const catalogRow = Effect.fnUntraced(function* (u: UI, s: Spec) {
     DownloadBytes: s.artifacts.reduce((n, a) => n + a.expectedSizeBytes, 0),
     UsesBytes: 0,
     FreeFirstBytes: 0,
+    Room: "",
     Fit: "",
     Forecast: false,
     MayNotFit: "",

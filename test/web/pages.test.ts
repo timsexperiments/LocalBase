@@ -235,6 +235,25 @@ describe("chat", () => {
 describe("models", () => {
   shows([
     ["asks what to do first", bare, "/app/models", [`href="/app/welcome/choose"`], [`id="lib-search"`]],
+    [
+      "suggests a quick start and the best for this computer",
+      {
+        ...bare,
+        api: {
+          "/_localbase/models/qwen3.5-4b-q4_k_m/admission": { admitted: true, demandSource: "measured" },
+          "/_localbase/models/qwen3.6-35b-a3b-iq4_nl_xl/admission": {
+            ...{ admitted: false, demandSource: "estimated", requestedBytes: 21 * 2 ** 30 },
+            ...{ reserveBytes: 8 * 2 ** 30, availableBytes: 20 * 2 ** 30 },
+            refusal: { code: "insufficient_memory", permanent: false }
+          }
+        }
+      },
+      "/app/welcome/choose",
+      [
+        "Quick start: the smallest download",
+        "strongest tested model it can hold. Close other apps before you use it: free "
+      ]
+    ],
     ["lists what is installed", withChat, "/app/models", [`href="/app/models/m/${CHAT_MODEL}"`, "1 installed · "]],
     [
       "marks what is installed in the catalog",

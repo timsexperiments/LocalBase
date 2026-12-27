@@ -453,16 +453,12 @@ export const getModels = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
     data.Tasks = got.tasks
     data.AnyForecast = rows.some((x) => x.Forecast)
     data.Filter = filter
-    // Nothing to chat with yet: the smallest that fits comes before anything to search.
+    // Nothing to chat with yet: quick start, and the best for this computer, come before anything to search.
     if (canManage && (filter === "all" || filter === "chat") && !(yield* hasChatModel(u))) {
-      for (const c of yield* welcomeChoices(u, r)) {
-        if (c.Pick) {
-          const row: CatalogRow = { ...c }
-          data.Recommended = row
-          // Once on the page is enough.
-          rows = rows.filter((x) => x.ID !== row.ID)
-        }
-      }
+      const start = (yield* welcomeChoices(u, r)).filter((c) => c.Pick || c.Best)
+      data.Recommended = start
+      // Once on the page is enough.
+      rows = rows.filter((x) => !start.some((c) => c.ID === x.ID))
     }
     data.Catalog = rows
   }
