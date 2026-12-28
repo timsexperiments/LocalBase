@@ -373,11 +373,10 @@ export async function saveChat(chat) {
   let error;
   try {
     let fit = true;
-    const whole = withTab(chat);
-    const [now] = (await write([{ chat: whole, files }]).catch((e) => {
+    const [now] = (await write([{ chat, files }]).catch((e) => {
       if (!files.length) throw e;
       fit = false;
-      return write([{ chat: whole }]);
+      return write([{ chat }]);
     })) ?? [];
     if (now?.unreadable) unreadable();
     if (now?.gone) {

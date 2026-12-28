@@ -202,6 +202,16 @@ describe("while the device has no room", () => {
 })
 
 describe("this tab's copy", () => {
+  test("of a chat that was removed with all the others goes too", async () => {
+    await store.saveChat(chat("c"))
+    const early = sessionStorage.getItem(store.keys().tab)!
+    await saving.startSaving()
+    await saving.stopSaving()
+    sessionStorage.setItem(store.keys().tab, early)
+    expect(await reload()).toMatchObject({ ids: [], saving: false })
+    expect(sessionStorage.getItem(store.keys().tab)).toBeNull()
+  })
+
   test("stays when saving goes off between the look and the write", async () => {
     await store.saveChat(chat("only here"))
     await store.write([], true)
