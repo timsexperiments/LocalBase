@@ -188,6 +188,8 @@ export interface RuntimeKind<D extends LoadDetails> {
 export type Lease<D extends LoadDetails> = D &
   Endpoint & {
     readonly modelId: string
+    /** The backend passes over audio without speech. */
+    readonly detectsVoice: boolean
     /** How long the request waited, excluding its own model's activation. */
     readonly waitedMs: number
     /** The queue when the lease was granted. */
@@ -297,6 +299,7 @@ const supervise = <D extends LoadDetails>(deps: RuntimeDeps, kind: RuntimeKind<D
       baseUrl: resident.baseUrl,
       headers: resident.headers,
       modelId: resident.modelId,
+      detectsVoice: resident.detectsVoice,
       waitedMs: waiter.dispatched - waiter.arrived,
       active: state.active,
       slots: kind.slots(resident.load.details),

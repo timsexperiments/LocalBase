@@ -2,8 +2,8 @@
 // Conversations live in this browser only (chat-store.js). Pure logic is in chat-core.js and
 // markdown.js.
 import {
-  addMessage, branchAt, chatContext, contextWindow, dropMessage, estimateTextTokens, goneFiles, groupChats, interruptReply, learnContext, overflowContext,
-  phaseLabel, planCompaction, promptBudget, showVersion, steerAbortReason, streamText, titleFrom, toolOverhead, touch, versionsOf, visibleMessages,
+  addMessage, branchAt, chatContext, dropMessage, goneFiles, groupChats, interruptReply,
+  phaseLabel, showVersion, steerAbortReason, streamText, titleFrom, touch, versionsOf, visibleMessages,
 } from "./chat-core.js";
 import * as store from "./chat-store.js";
 import { attachmentAccept, chatRequestError } from "./attachments.js";
@@ -71,8 +71,7 @@ const session = (() => {
 })();
 const loaded = await store.loadChats();
 ({ chats: conversations, saving: persistent, taken } = loaded);
-if (loaded.error) historyError = `Your saved chats could not be opened (${loaded.error.message})${persistent ? "" : ", so chats from now on last until this tab closes"}. Nothing was removed. Reload to try again.`;
-else if (loaded.unread) historyError = `${loaded.unread === 1 ? "One saved chat" : `${loaded.unread} saved chats`} could not be read. Nothing was removed.`;
+if (loaded.error || loaded.unread) historyError = (await import("./chat-saving.js")).whyNotAll(loaded);
 let active;
 // The work of each chat this page follows, by the chat's id: {controller, answer} while a reply
 // arrives, {controller, compactingSince} while "Compact" runs. It goes on when another chat is open.
@@ -98,8 +97,6 @@ const storage = (() => {
   }
 })();
 const instructionsOf = (c) => c.instructions ?? store.defaultInstructions();
-// Chat always budgets for the tool schemas and the system message.
-const overheadOf = (c) => toolOverhead + estimateTextTokens(instructionsOf(c));
 // The gateway's model metadata (for tools), loaded after the page.
 let catalog = [];
 const permissions = JSON.parse($("#chat-permissions").textContent || "[]");
@@ -171,27 +168,28 @@ const used = (c) => {
   conversations.sort((a, b) => b.updated - a.updated);
 };
 
-let saidWhy = false;
+const saidWhy = new WeakMap(); // the last problem with keeping each chat: the same one isn't said twice
 // Keeps a changed chat, with the parts of it that changed: on this device when saving is on, else in
 // this tab, so that leaving Chat and coming back, or a phone reloading the tab, loses nothing.
 async function save(c, ...changed) {
   if (changed.length) touch(c, ...changed);
-  if (!c.messages.length || c.removed) return;
+  if (!c.messages.length) return;
   let problem;
   try {
     const kept = await store.saveChat(c);
-    if (kept.gone) {
-      c.removed = true;
-      showError("This chat was removed in another tab, so it isn’t kept any more. It goes when you leave it.");
-    } else if (kept.error) problem = `This chat could not be saved on this device (${kept.error.message}). It is kept until this tab closes.`;
-    else if (kept.files === false) problem = "There was no room to save the files in this chat. The words are saved, but the files go when you leave this page.";
+    // Said again at each message, unless it has been restored since.
+    c.removed = kept.gone;
+    if (kept.gone) fail(c, () => showError("This chat was removed in another tab, so it isn’t kept any more. It goes when you leave it."));
+    else if (kept.error) problem = `could not be saved on this device (${kept.error.message}). It is kept until this tab closes${kept.files ? "" : ", but its files go when you leave this page"}.`;
+    else if (kept.on && !kept.files) problem = "is saved, but there was no room for its files. They go when you leave this page.";
     if (kept.changed) show(c);
     if (!kept.gone && !kept.error && kept.on !== persistent) await sync();
   } catch (e) {
-    problem = `This chat could not be kept (${e.message}). New messages here go when you leave the page.`;
+    problem = `could not be kept (${e.message}). New messages in it go when you leave this page.`;
   }
-  if (problem && !saidWhy) showError(problem);
-  saidWhy = !!problem;
+  // At once, also over another chat: later may be too late.
+  if (problem && problem !== saidWhy.get(c)) showError(`${c === active ? "This chat" : `“${c.title}”`} ${problem}`);
+  saidWhy.set(c, problem);
 }
 
 /** Draws a chat that another tab added to. */
@@ -209,14 +207,17 @@ async function sync(id) {
   if (!now || now.error) return;
   if (id && now.saving !== persistent) return sync();
   persistent = now.saving;
-  for (const gone of now.taken ?? now.gone) taken.add(gone);
+  const gone = new Set(now.gone);
+  for (const id of now.taken ?? gone) taken.add(id);
   for (const c of now.chats) {
-    const mine = conversations.find((x) => x.id === c.id);
-    if (!mine) conversations.push(c);
-    else if (store.mergeInto(mine, c)) show(mine);
+    let mine = conversations.find((x) => x.id === c.id);
+    if (!mine) conversations.push((mine = c));
+    mine.removed = false; // restored, if it was
+    if (store.mergeInto(mine, c)) show(mine);
   }
+  for (const c of [...conversations]) if (await elsewhere(c)) show(c);
   // A removed one that is replying stays until that ends, and then until it is left.
-  conversations = conversations.filter((c) => live.has(c.id) || !taken.has(c.id) || (c.removed && c === active));
+  conversations = conversations.filter((c) => live.has(c.id) || !gone.has(c.id) || (c.removed && c === active));
   conversations.sort((a, b) => b.updated - a.updated);
   if (conversations.includes(active)) return renderConversations();
   select("");
@@ -578,7 +579,7 @@ function messageNode(m) {
     }
     if (m.text) actions.append(copyIcon(() => m.text, "Copy reply"));
     // Another answer to the same message, on the newest reply only.
-    if (!liveHere() && m === active.messages.at(-1))
+    if (!liveHere() && m === active.messages.at(-1) && !(waiting.has(active.id) && isEmpty(m)))
       actions.append(iconButton("Try again", "Try again for this reply", () => retry(active)));
     if (m.text) actions.append(iconButton("Continue in a new chat", "Continue in a new chat", () => continueInNew(m)));
     if (!m.text && !m.interrupted && !m.reasoning) {
@@ -778,9 +779,12 @@ const compact = async (options) => (await import("./chat-compact.js")).compact(o
 // post sends a chat-completions request as the signed-in person.
 const post = (body, signal) => api("/v1/chat/completions", jsonRequest(body, signal));
 
-const planFor = (chat, model, messages, compaction, context, force) => planCompaction({
-  messages, compaction, force, overhead: overheadOf(chat),
-  budget: promptBudget(context, modelGenerationSettings(chat.settings ?? {}, model.id).llm.max_tokens),
+// What a model can take, and what to fold (sizes below).
+const contextSizes = () => import("./chat-context.js");
+const planFor = (sizes, chat, model, messages, compaction, context, force) => sizes.planCompaction({
+  // Chat always budgets for the tool schemas and the system message.
+  messages, compaction, force, overhead: sizes.toolOverhead + sizes.estimateTextTokens(instructionsOf(chat)),
+  budget: sizes.promptBudget(context, modelGenerationSettings(chat.settings ?? {}, model.id).llm.max_tokens),
 });
 const dropWarning = (error) => `Couldn’t summarize earlier messages (${error}); they were dropped from the model’s context.`;
 
@@ -946,6 +950,7 @@ const cancelDictation = () => dictation?.cancel();
 dictateButton?.addEventListener("click", async () => {
   dictation ??= (await import("./chat-dictation.js")).dictation({
     input, showError, announce, apiError,
+    messages: () => active.messages,
     note(text) {
       dictationNote = text;
       paintNote();
@@ -1037,16 +1042,39 @@ async function attach(files) {
 // Only one tab follows a reply: the one that asked for it, or the first to find it after that.
 const lockName = (answer) => `localbase.reply.${answer.id}`;
 
+const watched = new Map(); // replies another tab is getting: the answer's id, and its chat's
+/** Waits for another tab to be done with a reply, or closed, and then looks whether it still has to be fetched. */
+function watch(chat, answer) {
+  waiting.add(chat.id);
+  if (watched.has(answer.id)) return;
+  watched.set(answer.id, chat.id);
+  navigator.locks.request(lockName(answer), () => {}).then(async () => {
+    watched.delete(answer.id);
+    waiting.delete(chat.id);
+    await sync(chat.id).catch(() => {}); // what the other tab saved needs no fetching
+    await collect();
+    if (chat === active && !liveHere()) render(follow);
+  });
+}
+/** Whether another tab is getting a reply of this chat, which is then waited for. */
+async function elsewhere(chat) {
+  const answer = !live.has(chat.id) && chat.all.findLast((m) => m.role === "assistant" && isEmpty(m) && !m.interrupted);
+  if (!answer || watched.has(answer.id) || !(await navigator.locks.query()).held.some(({ name }) => name === lockName(answer))) return false;
+  watch(chat, answer);
+  return true;
+}
+
 /** Gets the reply to a chat's last message. `instead` is the earlier version it stands beside. */
 async function reply(conversation, model, instead) {
   const history = [...conversation.messages];
   const answer = { id: uuid(), role: "assistant", text: "", pending: true };
   addMessage(conversation, answer);
-  save(conversation);
   const controller = new AbortController();
   const work = { controller, answer };
   live.set(conversation.id, work);
+  // Before it is saved: another tab that reads it there looks who is getting it.
   navigator.locks.request(lockName(answer), () => work.over || new Promise((done) => (work.done = done)));
+  save(conversation);
   let phase = { name: "waiting", since: Date.now() };
   const paintPhase = () => {
     // Once words are arriving there is nothing to wait for, and saying so would be wrong.
@@ -1076,8 +1104,9 @@ async function reply(conversation, model, instead) {
   // Fold older turns into a summary when the prompt would not fit; returns
   // whether anything was folded.
   let compaction = conversation.compaction;
+  let sizes;
   const compactHistory = async (context, force) => {
-    const plan = planFor(conversation, model, history, compaction, context, force);
+    const plan = planFor(sizes, conversation, model, history, compaction, context, force);
     if (!plan) return false;
     setPhase("compacting");
     const result = await compact({ model, messages: history, compaction, ...plan, context, signal: controller.signal, post });
@@ -1102,7 +1131,8 @@ async function reply(conversation, model, instead) {
     },
   });
   try {
-    await compactHistory(contextWindow(storage, model), false);
+    sizes = await contextSizes();
+    await compactHistory(sizes.contextWindow(storage, model), false);
     let streamed = false;
     // The gateway's metadata for this model (tool calling); without it the
     // reply is plain text.
@@ -1145,9 +1175,9 @@ async function reply(conversation, model, instead) {
     } catch (e) {
       // An overflow reports the real runtime context: learn it, compact to
       // fit, and retry once if nothing was streamed yet.
-      const size = e instanceof Error && !streamed && !controller.signal.aborted ? overflowContext(e.message) : null;
+      const size = e instanceof Error && !streamed && !controller.signal.aborted ? sizes.overflowContext(e.message) : null;
       if (!size) throw e;
-      learnContext(storage, model.id, size);
+      sizes.learnContext(storage, model.id, size);
       if (!(await compactHistory(size, true))) throw e;
       protocol = await chat();
     }
@@ -1188,38 +1218,33 @@ async function reply(conversation, model, instead) {
   }
 }
 
-const savingModule = () => import("./chat-saving.js");
-/** Turns saving on, with the chats of this tab. */
-async function keepChats() {
-  try {
-    await (await savingModule()).startSaving(conversations.filter((c) => c.messages.length));
+// What chat-saving.js needs of this page.
+const keeper = {
+  warn, button, showError, announce,
+  chats: () => conversations.filter((c) => c.messages.length),
+  kept() {
     persistent = true;
     render();
-    announce("Chats are kept on this device. You can change that in Settings.");
-  } catch {
-    showError("Chats could not be saved here. Your browser may be out of space, or may not allow it.");
-  }
-}
+  },
+};
+const keepChats = async () => (await import("./chat-saving.js")).keepChats(keeper);
 
 // Said once, after a first reply: that chats go with the tab, and how to keep them.
 async function offerSaving() {
-  if (persistent || historyError || !(await savingModule()).offerOnce()) return;
-  const card = warn("This chat goes when you close this tab. Keep chats and their files on this device? They stay in this browser and never leave it.", "Not now");
-  card.append(button("Keep chats on this device", "btn btn-primary", () => {
-    card.remove();
-    keepChats();
-  }));
+  if (!persistent && !historyError) (await import("./chat-saving.js")).offerSaving(keeper);
 }
 
 const isEmpty = (answer) => !answer.text && !answer.reasoning && !answer.artifacts?.length;
 
 /** The work of a chat has ended. A message that steered it may have started the next already. */
 function settle(conversation, work) {
-  work.over = true;
-  work.done?.();
   if (live.get(conversation.id) === work) live.delete(conversation.id);
-  if (work.answer) work.answer.at = Date.now(); // the reply as it ended here wins over any earlier copy
-  save(conversation);
+  if (work.answer) work.answer.at = Date.now();
+  // A tab that waits for this reply finds it saved.
+  save(conversation).finally(() => {
+    work.over = true;
+    work.done?.();
+  });
   if (conversation === active) {
     setBusy();
     render(follow);
@@ -1257,9 +1282,13 @@ async function collect() {
   const lost = found.flatMap((run) => {
     const chat = conversations.find((c) => c.id === run.place?.conversation);
     const answer = chat?.all.find((m) => m.id === run.place.answer);
-    return answer && !collected.has(answer.id) && !live.has(chat.id) ? [{ run, chat, answer }] : [];
+    if (!answer || collected.has(answer.id) || live.has(chat.id)) return [];
+    if (!store.isWhole(answer)) return [{ run, chat, answer }];
+    if (!runs.ACTIVE.has(run.status)) runs.dismiss(run.id).catch(() => {}); // it is here already
+    return [];
   });
   waiting.clear();
+  for (const id of watched.values()) waiting.add(id);
   for (const { run, chat, answer } of lost.toSorted((x, y) => (y.chat === active) - (x.chat === active))) {
     if (live.has(chat.id)) continue;
     if (live.size < maxLive) reattach(run, chat, answer);
@@ -1269,7 +1298,7 @@ async function collect() {
 }
 
 // Follows a reply again, replaying it from the start into its message. Earlier tool rounds of that
-// reply are not replayed.
+// reply are not replayed. If that brings nothing new, the message is as it was.
 async function reattach(run, conversation, answer) {
   const controller = new AbortController();
   const work = { controller, answer };
@@ -1280,16 +1309,23 @@ async function reattach(run, conversation, answer) {
       return lock && new Promise((done) => (work.done = done));
     });
   });
-  if (!mine) {
+  if (!mine || store.isWhole(answer)) {
     live.delete(conversation.id);
-    waiting.add(conversation.id);
+    if (mine) work.done();
+    else watch(conversation, answer);
     setBusy();
     return render(follow);
   }
-  const before = answer.text;
+  const { text, reasoning, interrupted, at } = answer;
+  const before = { text, reasoning, interrupted, at };
+  const putBack = () => {
+    Object.assign(answer, before);
+    delete work.answer; // it didn't end now
+  };
   Object.assign(answer, { text: "", pending: true, pendingText: "Reconnecting…" });
   delete answer.reasoning;
   delete answer.interrupted;
+  delete answer.at;
   if (conversation === active) render();
   else renderConversations();
   setBusy();
@@ -1310,16 +1346,19 @@ async function reattach(run, conversation, answer) {
       answer.reasoning = (answer.reasoning ?? "") + t;
       update();
     });
+    if (text.length > answer.text.length && text.startsWith(answer.text)) putBack();
     announce(conversation === active ? "Reply finished" : `Reply finished in ${conversation.title}`);
   } catch (e) {
+    const removed = e.status === 404; // another tab has got it, and what that keeps comes here
+    const isNew = store.isFurther(answer, before);
+    if (!isNew) Object.assign(answer, { text, reasoning });
     if (controller.signal.aborted) {
       Object.assign(answer, interruptReply(answer, "Stopped"));
       announce("Stopped");
     } else {
-      answer.interrupted = true;
-      // The replay broke off before it reached what was here already.
-      if (before.startsWith(answer.text)) answer.text = before;
-      fail(conversation, () => ended?.status === "interrupted" && answer.text
+      if (!isNew && (at || removed)) putBack();
+      else answer.interrupted = true;
+      if (!removed) fail(conversation, () => ended?.status === "interrupted" && answer.text
         ? showError(e.message, () => continueReply(conversation), "Continue")
         : showFailure(e, () => retry(conversation)));
     }
@@ -1384,8 +1423,9 @@ async function compactNow() {
     if (node && conversation === active) node.textContent = phaseLabel("compacting", (Date.now() - work.compactingSince) / 1000);
   }, 1000);
   try {
-    const context = contextWindow(storage, model);
-    const plan = planFor(conversation, model, conversation.messages, conversation.compaction, context, true);
+    const sizes = await contextSizes();
+    const context = sizes.contextWindow(storage, model);
+    const plan = planFor(sizes, conversation, model, conversation.messages, conversation.compaction, context, true);
     if (!plan) return;
     const result = await compact({ model, messages: conversation.messages, compaction: conversation.compaction, ...plan, context, signal: work.controller.signal, post });
     conversation.compaction = result.compaction;
@@ -1562,7 +1602,6 @@ for (const s of $$("[data-search]")) s.addEventListener("input", () => {
 });
 // Another tab changed what is kept.
 store.onOtherTab(({ id }) => {
-  waiting.delete(id);
   sync(id).catch(() => {}); // the next save merges, whatever was missed
 });
 

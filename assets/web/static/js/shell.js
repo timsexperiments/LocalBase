@@ -1,6 +1,7 @@
 // The app shell (layout.html): bottom sheets, keyboard-safe layout and the
 // "Generating…" pill. Everything is delegated from document because boosted
 // navigation swaps <body>.
+import { holdsChats } from "./person.js";
 import * as runs from "./runs.js";
 
 const root = document.documentElement;
@@ -300,6 +301,9 @@ document.addEventListener("htmx:afterSettle", syncRuns);
 document.addEventListener("localbase:runs", syncRuns); // a page started or ended one
 syncKeyboard();
 syncRuns();
+
+// A chat removed in another tab also goes from what this tab keeps by itself, on every page.
+if (holdsChats()) import("./chat-saving.js").then((saving) => saving.keepTidy());
 
 // The prompt's real height, for the space kept under a page's results. It grows with what
 // it holds (a template chip, a long question), and a fixed space would let it cover them.

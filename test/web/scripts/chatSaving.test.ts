@@ -16,6 +16,7 @@ const DATABASE = `localbase.chats.${PERSON}`
 const OLD = `localbase.chat.history.v2.${PERSON}`
 const SAVING = `localbase.chat.saving.v3.${PERSON}`
 
+const page = { documentElement: { dataset: { person: PERSON } } }
 let databases: FakeDatabases
 let local: MemoryStorage
 beforeEach(() => {
@@ -25,7 +26,7 @@ beforeEach(() => {
     indexedDB: databases,
     localStorage: local,
     sessionStorage: new MemoryStorage(),
-    document: { documentElement: { dataset: { person: PERSON } } },
+    document: page,
     BroadcastChannel: class {
       postMessage() {}
       addEventListener() {}
@@ -72,6 +73,21 @@ describe("two tabs with one chat", () => {
     expect(texts(inB)).toHaveLength(3)
   })
 
+  test("both keep theirs when they are the first to, and also when the write before failed", async () => {
+    const [a, b] = [await script("chat-store", true), await script("chat-store", true)]
+    await Promise.all([a.write([{ chat: chat("a") }], true), b.write([{ chat: chat("b") }], true)])
+    expect((await reload()).ids).toEqual(["a", "b"])
+    let first = true
+    databases.refuse = () => {
+      const problem = first ? quota() : undefined
+      first = false
+      return problem
+    }
+    const both = [a.saveChat(chat("c")), b.saveChat(chat("d"))]
+    expect((await Promise.all(both)).map(({ on }) => on)).toEqual([false, true])
+    expect([...databases.rows(DATABASE, "chats").keys()].sort()).toEqual(["a", "b", "d"])
+  })
+
   test("a chat removed in one doesn't come back from the other", async () => {
     const { a, b, inB } = await twoTabs()
     await a.deleteChat("c")
@@ -111,7 +127,70 @@ describe("two tabs with one chat", () => {
   })
 })
 
+/** Which copy of a reply stays when two meet, whichever way round: the first of each. */
+test.each([
+  [
+    "a whole one, over an empty one that ended later",
+    { text: "all of it", at: 1 },
+    { text: "", interrupted: true, at: 9 }
+  ],
+  [
+    "a whole one, over a longer part from before its last step",
+    { text: "short", at: 9 },
+    { text: "a long part", interrupted: true, at: 1 }
+  ],
+  [
+    "the part with more, over one stopped later",
+    { text: "one two", interrupted: true, at: 1 },
+    { text: "one", interrupted: true, at: 9 }
+  ],
+  [
+    "the one with its reasoning",
+    { text: "", reasoning: "hm", at: 1, interrupted: true },
+    { text: "", interrupted: true, at: 9 }
+  ],
+  ["one that is still arriving, over less of it", { text: "one two" }, { text: "one", interrupted: true, at: 9 }],
+  ["the later of two whole ones", { text: "b", at: 9 }, { text: "a longer one", at: 1 }],
+  ["a stopped one, over the same not yet stopped", { text: "one", interrupted: true, at: 9 }, { text: "one" }]
+])("of two copies of a reply it keeps %s", (_, stays, goes) => {
+  for (const [mine, theirs] of [
+    [stays, goes],
+    [goes, stays]
+  ]) {
+    const here = chatOf([says("a", "assistant", "", { parent: null, ...mine })])
+    expect(store.mergeInto(here, chatOf([says("a", "assistant", "", { parent: null, ...theirs })]))).toBe(mine === goes)
+    const { text, reasoning, interrupted, at }: any = here.all[0]
+    expect({ text, reasoning, interrupted, at }).toEqual({
+      reasoning: undefined,
+      interrupted: undefined,
+      at: undefined,
+      ...stays
+    } as any)
+  }
+})
+
 describe("what this tab kept by itself", () => {
+  test("goes on any page once its chat is removed in another tab, and nothing else does", async () => {
+    await saving.startSaving()
+    for (const id of ["removed", "own"]) store.keepInTab(chat(id))
+    const here = sessionStorage
+    globals({ sessionStorage: new MemoryStorage() })
+    await store.deleteChat("removed")
+    globals({ sessionStorage: here })
+    saving.keepTidy()
+    await Bun.sleep(10)
+    expect(JSON.parse(here.getItem(store.keys().tab)!).map((c: any) => c.id)).toEqual(["own"])
+  })
+
+  test("is said to be without its files", async () => {
+    await saving.startSaving()
+    databases.refuse = quota
+    const file = { id: "f", name: "a.txt", kind: "text", size: 1, text: "x" }
+    const withFile = chatOf([says("1", "user", "hi", { parent: null, attachments: [file] })])
+    expect(await store.saveChat(withFile)).toMatchObject({ on: false, files: false })
+    expect(await store.saveChat(chat("d"))).toMatchObject({ on: false, files: true })
+  })
+
   test("isn't written over newer chats on the device when saving goes on", async () => {
     const c = chat("c")
     await store.saveChat(c)
@@ -136,6 +215,216 @@ describe("what this tab kept by itself", () => {
     expect(await reload()).toMatchObject({ ids: ["one", "saved", "two"], saving: true, error: undefined })
   })
 })
+
+describe("while the device has no room", () => {
+  const send = (c: any, text: string) => {
+    core.addMessage(c, says(text, "user", text))
+    return store.saveChat(c)
+  }
+
+  test("what is sent before and after a reload is shown, and is saved once there is room", async () => {
+    await saving.startSaving([chat("c")])
+    let [c] = (await reload()).chats
+    databases.refuse = quota
+    c.title = "Named while full"
+    core.touch(c, "title")
+    await send(c, "first")
+    const during = await reload()
+    ;[c] = during.chats
+    expect([texts(c), during.saving, during.error.name]).toEqual([["hi", "first"], true, "QuotaExceededError"])
+    await send(c, "second")
+    databases.refuse = undefined
+    for (const _ of [1, 2]) {
+      const { chats, error } = await reload()
+      expect([texts(chats[0]), chats[0].title, error]).toEqual([
+        ["hi", "first", "second"],
+        "Named while full",
+        undefined
+      ])
+    }
+    expect(sessionStorage.getItem(store.keys().tab)).toBeNull()
+  })
+
+  test("this tab's copy only grows, also when the page doesn't know all of it", async () => {
+    await saving.startSaving([chat("c")])
+    databases.refuse = quota
+    for (const text of ["first", "second"]) {
+      const c = chat("c")
+      const file = { id: `f-${text}`, name: "a.txt", kind: "text", size: 1, text: "x" }
+      core.addMessage(c, says(text, "user", text, { attachments: [file] }))
+      await store.saveChat(c)
+    }
+    databases.refuse = undefined
+    // A save of another copy brings along what only the tab's has.
+    const c = chat("c")
+    expect(await store.saveChat(c)).toMatchObject({ on: true, changed: true })
+    const [back] = (await reload()).chats
+    expect(texts(back).sort()).toEqual(["first", "hi", "second"])
+    expect(back.all.flatMap((m: any) => m.attachments ?? []).map((a: any) => a.id)).toEqual(["f-first", "f-second"])
+  })
+
+  test("a chat removed meanwhile stays removed", async () => {
+    await saving.startSaving([chat("c")])
+    const [c] = (await reload()).chats
+    databases.refuse = quota
+    await send(c, "first")
+    databases.refuse = undefined
+    await (
+      await script("chat-store", true)
+    ).transact("readwrite", async ({ chats, gone }: any) => {
+      chats.delete("c")
+      gone.put({ id: "c" })
+    })
+    for (const _ of [1, 2]) expect((await reload()).ids).toEqual([])
+    expect(sessionStorage.getItem(store.keys().tab)).toBeNull()
+  })
+})
+
+describe("this tab's copy", () => {
+  test("of a chat that was removed with all the others goes too", async () => {
+    await store.saveChat(chat("c"))
+    const early = sessionStorage.getItem(store.keys().tab)!
+    await saving.startSaving()
+    await saving.stopSaving()
+    sessionStorage.setItem(store.keys().tab, early)
+    expect(await reload()).toMatchObject({ ids: [], saving: false })
+    expect(sessionStorage.getItem(store.keys().tab)).toBeNull()
+  })
+
+  test("stays when saving goes off between the look and the write", async () => {
+    await store.saveChat(chat("only here"))
+    await store.write([], true)
+    databases.meanwhile = () => databases.rows(DATABASE, "meta").delete("saving")
+    expect(await reload()).toMatchObject({ ids: ["only here"], saving: false })
+    databases.meanwhile = undefined
+    expect((await reload()).ids).toEqual(["only here"])
+  })
+
+  test.each(["{damaged", "{}", "[5,null]"])("%s doesn't stop a save, on the device or in the tab", async (raw) => {
+    sessionStorage.setItem(store.keys().tab, raw)
+    expect(await store.saveChat(chat("in the tab"))).toMatchObject({ on: false, error: undefined })
+    await saving.startSaving()
+    sessionStorage.setItem(store.keys().tab, raw)
+    expect(await store.saveChat(chat("on the device"))).toMatchObject({ on: true })
+    expect((await reload()).ids).toEqual(["in the tab", "on the device"])
+  })
+
+  test("of a chat the device has a copy of that can't be read is shown, and both are left", async () => {
+    await saving.startSaving()
+    const later = { v: store.FORMAT + 1, id: "c", title: "x" }
+    databases.put(DATABASE, "chats", later)
+    await store.saveChat(chat("c"))
+    for (const _ of [1, 2]) expect(await reload()).toMatchObject({ ids: ["c"], unread: 1 })
+    expect(databases.rows(DATABASE, "chats").get("c")).toEqual(later)
+  })
+
+  test("that can't be read stays beside a save of the same chat", async () => {
+    const later = { v: store.FORMAT + 1, id: "c", title: "x" }
+    sessionStorage.setItem(store.keys().tab, JSON.stringify([later]))
+    await store.saveChat(chat("c"))
+    await saving.startSaving()
+    expect(JSON.parse(sessionStorage.getItem(store.keys().tab)!)).toEqual([later])
+  })
+})
+
+/** A sequence of numbers below 1 that is the same for the same seed. */
+const random = (seed: number) => () => {
+  seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648
+  return seed / 2_147_483_648
+}
+
+test("whatever two tabs do in a chat, every message is kept and the version controls lead to it", async () => {
+  for (let seed = 1; seed <= 400; seed++) {
+    const next = random(seed)
+    const pick = (list: ReadonlyArray<any>) => list[Math.floor(next() * list.length)]
+    databases.drop(true)
+    databases = new FakeDatabases()
+    globals({ indexedDB: databases, sessionStorage: new MemoryStorage() })
+    await saving.startSaving([chat("c")])
+    const tabs: Array<{ store: any; chat: any; answer?: any; instead?: any }> = []
+    for (const _ of [1, 2]) {
+      const own = await (seed === 1 ? script("chat-store", true) : Promise.resolve(stores[tabs.length]))
+      stores[tabs.length] = own
+      tabs.push({ store: own, chat: (await own.loadChats()).chats[0] })
+    }
+    let count = 0
+    const failed = new Set<string>()
+    const sent = new Set<string>(["c-1"])
+    const add = (c: any, role: "user" | "assistant", text: string) => {
+      const m = says(`${role[0]}${++count}`, role, text)
+      core.addMessage(c, m)
+      sent.add(m.id)
+      return m
+    }
+    const answerIn = (tab: any, instead?: any) => {
+      tab.answer = add(tab.chat, "assistant", "")
+      tab.answer.pending = true
+      tab.instead = instead
+    }
+    const end = (tab: any, came: boolean) => {
+      const { answer, chat: c } = tab
+      delete answer.pending
+      tab.answer = undefined
+      answer.at = Date.now()
+      if (came) answer.text = "an answer"
+      else {
+        failed.add(answer.id)
+        core.dropMessage(c, answer, tab.instead)
+      }
+    }
+    for (let step = 0; step < 24; step++) {
+      const tab = pick(tabs)
+      const { chat: c } = tab
+      if (tab.answer) end(tab, next() < 0.5)
+      else {
+        const line = c.messages
+        const what = next()
+        if (what < 0.35) {
+          add(c, "user", "more")
+          answerIn(tab)
+        } else if (what < 0.55) {
+          core.branchAt(c, pick(line.filter((m: any) => m.role === "user")))
+          add(c, "user", "edited")
+          answerIn(tab)
+        } else if (what < 0.8) {
+          const old = line.at(-1).role === "assistant" ? line.at(-1) : undefined
+          if (old) core.branchAt(c, old)
+          answerIn(tab, old)
+        } else core.showVersion(c, pick(core.versionsOf(c, pick(line))))
+      }
+      // Sometimes a tab hears of the other, and sometimes not.
+      if (next() < 0.7) await tab.store.saveChat(c)
+      if (next() < 0.5) {
+        const other = pick(tabs)
+        const { chats, bad } = await other.store.readKept("c")
+        expect([seed, bad]).toEqual([seed, []])
+        store.mergeInto(other.chat, chats[0])
+      }
+    }
+    for (const tab of tabs) if (tab.answer) end(tab, true)
+    for (const tab of [...tabs, ...tabs]) await tab.store.saveChat(tab.chat)
+    const kept = (await reload()).chats[0]
+    for (const c of [kept, ...tabs.map((tab) => tab.chat)]) {
+      const ids = new Set(c.all.map((m: any) => m.id))
+      expect([seed, [...sent].filter((id) => !ids.has(id) && !failed.has(id))]).toEqual([seed, []])
+      const seen = new Set<string>()
+      const look = (line: ReadonlyArray<any>) => {
+        for (const m of line) {
+          if (seen.has(m.id)) continue
+          seen.add(m.id)
+          for (const version of core.versionsOf(c, m))
+            if (!seen.has(version.id)) {
+              core.showVersion(c, version)
+              look([...c.messages])
+            }
+        }
+      }
+      look([...c.messages])
+      expect([seed, [...ids].filter((id: any) => !seen.has(id))]).toEqual([seed, []])
+    }
+  }
+})
+const stores: Array<any> = []
 
 describe("the device's chats", () => {
   test("aren't given a database by looking for them", async () => {
@@ -262,11 +551,28 @@ describe("the list an older version kept", () => {
   })
 })
 
+test("an old chat stays in its list when the database has a copy of it that can't be read", async () => {
+  await saving.startSaving()
+  const later = { v: store.FORMAT + 1, id: "one", title: "x" }
+  databases.put(DATABASE, "chats", later)
+  local.setItem(OLD, JSON.stringify([oldChat("one"), oldChat("two")]))
+  await reload()
+  expect(JSON.parse(local.getItem(OLD)!)).toMatchObject([{ id: "one", messages: [{ text: "about one" }] }])
+  expect((await reload()).ids).toEqual(["two"])
+})
+
 describe("a backup", () => {
   const backup = (...chats: ReadonlyArray<object>) =>
     new Blob([
       JSON.stringify({ app: "localbase", kind: "chats", version: 1, chats: chats.map(store.storedChat), files: [] })
     ])
+
+  test("says how many chats it couldn't read", async () => {
+    await saving.startSaving([chat("good")])
+    databases.put(DATABASE, "chats", { id: "bad" })
+    globals({ document: { ...page, createElement: () => ({ click() {} }) } })
+    expect(await files.backUp()).toEqual({ count: 1, unread: 1 })
+  })
 
   test("brings back a removed chat, and only adds to one that went on", async () => {
     const early = backup(chat("went on"), chat("removed"))

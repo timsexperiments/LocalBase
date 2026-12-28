@@ -70,7 +70,7 @@ An empty variable counts as unset. One that isn't valid stops the command with a
 | `LOCALBASE_DOWNLOAD_CA_FILE` | path |  | PEM file of extra certificates to trust for downloads |
 | `LOCALBASE_DOWNLOAD_IDLE_TIMEOUT_MS` | integer, 1 or more | 60000 | How long a download may stall, in milliseconds |
 | `LOCALBASE_LLAMA_SERVER` | path | the managed one | Your own `llama-server` |
-| `LOCALBASE_WHISPER_SERVER` | path | the managed one | Your own `whisper-server` |
+| `LOCALBASE_WHISPER_SERVER` | path | the managed one | Your own `whisper-server`. One without `--vad` and `--no-language-probabilities` can make up words for silence, and gets no `prompt` |
 | `LOCALBASE_SD_SERVER` | path | the managed one | Your own `sd-server` |
 | `LOCALBASE_TTS_SERVER` | path | the managed one | Your own `tts-server` |
 | `LOCALBASE_CRISPASR` | path | the managed one | Your own `crispasr` |

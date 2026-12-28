@@ -1,9 +1,10 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { expect, test } from "bun:test"
+import { describe, expect, test } from "bun:test"
 import { script } from "./support.ts"
 
 const { appendDictation, encodePcm16Wav, dictationForm } = await script("dictation")
+const { dictationContext } = await script("dictation-context")
 
 test.each([
   ["", "hello", "hello"],
@@ -33,4 +34,62 @@ test.each([
 test("the model is asked to detect the language", () => {
   const form: FormData = dictationForm(new Blob(["x"], { type: "audio/wav" }), "m")
   expect([form.get("model"), form.get("language"), form.get("response_format")]).toEqual(["m", "auto", "json"])
+})
+
+test.each([
+  ["", null],
+  ["Siobhan, Qwen.", "Siobhan, Qwen."]
+])("context %j is sent as %p", (context, sent) => {
+  expect((dictationForm(new Blob(["x"]), "m", context) as FormData).get("prompt")).toBe(sent)
+})
+
+describe("the context of a dictation", () => {
+  test.each([
+    ["names, the newest last", ["Siobhan met Torri.", "Now ask Siobhan about "], "Torri, Siobhan."],
+    ["code terms", ["set API_KEY and llama.cpp for gpt4 in `bun`"], "API_KEY, llama.cpp, gpt4, bun."],
+    ["a possessive name", ["that is Siobhan’s laptop"], "Siobhan."],
+    ["words that only start a sentence", ["Please do it. Thanks! Build it, then build again."], ""],
+    ["code, addresses and keys", ["see\n```ts\nconst Foo = 1\n``` https://Example.com/Bar a1B2c3D4e5 me@Corp.com"], ""],
+    [
+      "passwords and keys",
+      ["it is Hunter2, Summer24, P4ssw0rd1, sk-proj-abcdEFGH, hf_AbCdEfGh, ghp_abc, AKIAIOSFODNN7EXAMPLE"],
+      ""
+    ],
+    ["names with numbers", ["GPT-4 on an H100, an RTX4090 or an M4, then Qwen3"], "GPT-4, H100, RTX4090, M4, Qwen3."],
+    [
+      "longer names with numbers",
+      ["O'Brien ran Mistral7B and FLUX.1 on Windows11, not on an iPhone15"],
+      "O'Brien, Mistral7B, FLUX.1, Windows11, iPhone15."
+    ],
+    ["an unfinished code block", ["see\n```\nFoo"], ""],
+    ["a chat without capital letters", ["今日はQwenについて話しましょう。"], ""],
+    ["an empty chat", ["", ""], ""]
+  ])("of %s", (_, texts, want) => {
+    expect(dictationContext(texts)).toBe(want)
+  })
+
+  test.each([
+    ["encoded data", "aB+/".repeat(20_000)],
+    ["dots", "a.".repeat(40_000)],
+    ["quotes", "'-".repeat(40_000)],
+    ["backticks", "`a".repeat(40_000)],
+    ["long words", `${"a_".repeat(95)} `.repeat(420)],
+    ["at signs", "a@".repeat(40_000)]
+  ])("takes no time over 80 KB of %s", (_, text) => {
+    const began = performance.now()
+    expect(dictationContext([text, "Siobhan"])).toContain("Siobhan")
+    expect(performance.now() - began).toBeLessThan(1000)
+  })
+
+  test("keeps the newest names when there are too many", () => {
+    const names = Array.from(
+      { length: 200 },
+      (_, i) => `Name${String.fromCharCode(97 + (i % 26), 97 + Math.floor(i / 26))}`
+    )
+    const texts = Array.from({ length: 10 }, (_, i) => names.slice(i * 20, i * 20 + 20).join(" and "))
+    const kept = (dictationContext(texts) as string).replace(".", "").split(", ")
+    expect(kept.length).toBeGreaterThan(20)
+    expect(kept.length).toBeLessThan(100)
+    expect(kept).toEqual(names.slice(-kept.length))
+  })
 })

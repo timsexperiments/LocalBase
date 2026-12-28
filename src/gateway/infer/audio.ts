@@ -14,12 +14,14 @@ import { CurrentRequestId, clientGone, type Handler, leased } from "./handler.ts
 import { backendCall, backendGone, cancelled, memoryInterrupted, runtimeError } from "./relay.ts"
 import { BodyTooLargeError, readBounded as readResponse } from "../../shared/body.ts"
 import { Inference } from "./telemetry.ts"
+import { cleanJSON, cleanText, misled, type TranscriptFormat, wordsOf } from "./transcript.ts"
 import type { Obj } from "./validate.ts"
 import { isObject } from "../../shared/guards.ts"
 
 const MAX_TRANSCRIPTION_ANSWER = 64 << 20
 
-const TRANSCRIPTION_FORMATS = ["json", "text", "srt", "verbose_json", "vtt"]
+const isTranscriptFormat = (s: string): s is TranscriptFormat =>
+  ["json", "text", "srt", "verbose_json", "vtt"].includes(s)
 
 /** whisper-server gets ten minutes for one request. */
 const sttFetch = makeFetch(10 * 60_000)
@@ -55,10 +57,19 @@ export const validTranscription = (d: Obj): boolean => {
   return true
 }
 
-export const normalizeTranscriptionJSON = (d: Obj, format: string): Obj => {
+interface Asked {
+  readonly language: string
+  /** The audio was cut to its speech first. */
+  readonly skipsSilence: boolean
+}
+
+export const normalizeTranscriptionJSON = (d: Obj, format: string, asked: Asked): Obj => {
   const text = normalizeTranscriptText(d["text"] as string) // validated
   if (format !== "verbose_json") return { text }
-  const out: Obj = { ...d, text }
+  const detects = asked.language === "auto"
+  // Without speech, whisper-server names the language of an earlier request.
+  const language = text === "" ? (detects || asked.language === "" ? "unknown" : asked.language) : d["language"]
+  const out: Obj = { ...d, language, ...(detects ? { detected_language: language } : {}), text }
   const segs = d["segments"]
   if (Array.isArray(segs)) {
     out["segments"] = segs.map((s) => {
@@ -70,6 +81,7 @@ export const normalizeTranscriptionJSON = (d: Obj, format: string): Obj => {
         if (typeof m[k] !== "number") m[k] = 0
       }
       m["text"] = normalizeTranscriptText(m["text"] as string) // validated
+      if (asked.skipsSilence) delete m["words"] // their times are of the cut audio
       return m
     })
   }
@@ -107,12 +119,12 @@ export const transcription = (h: Handler) =>
       if (file.length !== 1 || !file[0]!.isFile) issues.push("file: file must be a valid File or Blob object")
       const model = single("model")
       if (model !== undefined && model.trim() === "") issues.push("model: model must not be empty")
-      single("language")
-      single("prompt")
-      let format = "json"
+      const language = single("language") ?? ""
+      const context = single("prompt") ?? ""
+      let format: TranscriptFormat = "json"
       const rf = single("response_format")
       if (rf !== undefined) {
-        if (!TRANSCRIPTION_FORMATS.includes(rf)) {
+        if (!isTranscriptFormat(rf)) {
           issues.push(`response_format: Invalid option: expected one of "json"|"text"|"srt"|"verbose_json"|"vtt"`)
           param = "response_format"
         } else format = rf
@@ -162,76 +174,100 @@ export const transcription = (h: Handler) =>
       yield* t.begin(lease.baseUrl)
       yield* Scope.addFinalizer(scope, t.finish("cancelled", 499, "request_aborted"))
 
-      // whisper-server has one /inference endpoint, and translation is a flag.
-      const upstream = new FormData()
-      for (const name of ["language", "prompt", "response_format", "temperature"]) {
-        const v = form.get(name) ?? []
-        if (v.length === 1) upstream.append(name, v[0]!.value)
-      }
-      for (const name of ["include[]", "timestamp_granularities[]"]) {
-        for (const v of form.get(name) ?? []) upstream.append(name, v.value)
-      }
-      if (model !== undefined && model !== "") upstream.append("model", model)
-      if (pathOf(request.url).endsWith("/translations")) upstream.append("translate", "true")
-      const f = file[0]!
-      upstream.append("file", new Blob([new Uint8Array(f.file)]), f.filename)
+      // whisper-server gives the times of words in the audio left after the silence is cut out, so a
+      // request for those times is heard whole.
+      const wantsWordTimes = (form.get("timestamp_granularities[]") ?? []).some((g) => g.value === "word")
+      const skipsSilence = lease.detectsVoice && !wantsWordTimes
       const ac = new AbortController()
       yield* Scope.addFinalizer(
         scope,
         Effect.sync(() => ac.abort())
       )
-      const gone = Effect.gen(function* () {
-        yield* t.finish("cancelled", 499, "request_aborted")
-        return cancelled()
-      })
-      const sent = yield* Effect.result(
-        backendCall(h, t, lease, "/inference", { headers: {}, body: upstream }, ac.signal, sttFetch)
-      )
-      if (sent._tag === "Failure") {
-        if (yield* clientGone) return yield* gone
-        if (lease.interrupted()) return yield* Effect.flip(memoryInterrupted(t))
-        return yield* Effect.flip(backendGone(t, "STT"))
-      }
-      const resp = sent.success
-      t.upstreamStatus = resp.status
-      const read = yield* Effect.result(readResponse(resp, MAX_TRANSCRIPTION_ANSWER))
-      const okStatus = resp.status >= 200 && resp.status <= 299
-      if ((read._tag === "Failure" || !okStatus) && lease.interrupted()) return yield* Effect.flip(memoryInterrupted(t))
-      if (read._tag === "Failure" && read.failure instanceof BodyTooLargeError) {
-        yield* t.finish("error", 502, "response_size_limit")
-        return yield* ApiError.upstreamFailure("The upstream service returned a response that is too large.")
-      }
-      if (read._tag === "Failure") {
-        if (yield* clientGone) return yield* gone
-        return yield* Effect.flip(backendGone(t, "STT"))
-      }
-      if (!okStatus) {
-        yield* t.finish("error", 502, "backend_error")
-        return yield* ApiError.upstreamFailure(`The upstream service failed with HTTP ${resp.status}.`)
-      }
-      const raw = decoder.decode(read.success)
-      if (format === "text" || format === "srt" || format === "vtt") {
-        if (looksLikeBackendError(resp.headers.get("content-type") ?? "", raw)) {
+
+      /** What the backend heard, or the answer to give when it has none. */
+      const hear = Effect.fnUntraced(function* (context: string) {
+        // whisper-server has one /inference endpoint, and translation is a flag.
+        const upstream = new FormData()
+        for (const name of ["language", "response_format", "temperature"]) {
+          const v = form.get(name) ?? []
+          if (v.length === 1) upstream.append(name, v[0]!.value)
+        }
+        if (context !== "") upstream.append("prompt", context)
+        if (lease.detectsVoice && wantsWordTimes) upstream.append("vad", "false")
+        for (const name of ["include[]", "timestamp_granularities[]"]) {
+          for (const v of form.get(name) ?? []) upstream.append(name, v.value)
+        }
+        if (model !== undefined && model !== "") upstream.append("model", model)
+        if (pathOf(request.url).endsWith("/translations")) upstream.append("translate", "true")
+        const f = file[0]!
+        upstream.append("file", new Blob([new Uint8Array(f.file)]), f.filename)
+        const gone = Effect.gen(function* () {
+          yield* t.finish("cancelled", 499, "request_aborted")
+          return { answer: cancelled() }
+        })
+        const sent = yield* Effect.result(
+          backendCall(h, t, lease, "/inference", { headers: {}, body: upstream }, ac.signal, sttFetch)
+        )
+        if (sent._tag === "Failure") {
+          if (yield* clientGone) return yield* gone
+          if (lease.interrupted()) return yield* Effect.flip(memoryInterrupted(t))
+          return yield* Effect.flip(backendGone(t, "STT"))
+        }
+        const resp = sent.success
+        t.upstreamStatus = resp.status
+        const read = yield* Effect.result(readResponse(resp, MAX_TRANSCRIPTION_ANSWER))
+        const okStatus = resp.status >= 200 && resp.status <= 299
+        if ((read._tag === "Failure" || !okStatus) && lease.interrupted())
+          return yield* Effect.flip(memoryInterrupted(t))
+        if (read._tag === "Failure" && read.failure instanceof BodyTooLargeError) {
+          yield* t.finish("error", 502, "response_size_limit")
+          return yield* ApiError.upstreamFailure("The upstream service returned a response that is too large.")
+        }
+        if (read._tag === "Failure") {
+          if (yield* clientGone) return yield* gone
+          return yield* Effect.flip(backendGone(t, "STT"))
+        }
+        if (!okStatus) {
+          yield* t.finish("error", 502, "backend_error")
+          return yield* ApiError.upstreamFailure(`The upstream service failed with HTTP ${resp.status}.`)
+        }
+        const invalid = Effect.gen(function* () {
           yield* t.finish("error", 502, "response_validation")
           return yield* ApiError.upstreamFailure("The upstream service returned an invalid response.")
+        })
+        const raw = decoder.decode(read.success)
+        const { status } = resp
+        if (format === "text" || format === "srt" || format === "vtt") {
+          if (looksLikeBackendError(resp.headers.get("content-type") ?? "", raw)) return yield* invalid
+          const text = cleanText(raw, format)
+          return {
+            status,
+            words: wordsOf(text, format),
+            body: format === "text" ? normalizeTranscriptText(text) : text
+          }
         }
-        const text = format === "text" ? normalizeTranscriptText(raw) : raw
-        const answer = HttpServerResponse.text(text, { status: resp.status, contentType: "text/plain; charset=utf-8" })
-        yield* t.finish("completed", resp.status, "")
-        return answer
-      }
-      let data: unknown
-      try {
-        data = JSON.parse(raw)
-      } catch {
-        data = undefined
-      }
-      if (!isObject(data) || !validTranscription(data)) {
-        yield* t.finish("error", 502, "response_validation")
-        return yield* ApiError.upstreamFailure("The upstream service returned an invalid response.")
-      }
-      const answer = ApiError.json(resp.status, normalizeTranscriptionJSON(data, format))
-      yield* t.finish("completed", resp.status, "")
+        let data: unknown
+        try {
+          data = JSON.parse(raw)
+        } catch {
+          data = undefined
+        }
+        if (!isObject(data) || !validTranscription(data)) return yield* invalid
+        const body = normalizeTranscriptionJSON(cleanJSON(data), format, { language, skipsSilence })
+        return { status, words: String(body["text"]), body }
+      })
+
+      // Without voice detection, Whisper repeats its context as if it had been said in a silence.
+      const given = skipsSilence ? context : ""
+      let heard = yield* hear(given)
+      if ("words" in heard && given.trim() !== "" && misled(given, heard.words)) heard = yield* hear("")
+      if ("answer" in heard) return heard.answer
+      const { status, body: made } = heard
+      const answer =
+        typeof made === "string"
+          ? HttpServerResponse.text(made, { status, contentType: "text/plain; charset=utf-8" })
+          : ApiError.json(status, made)
+      yield* t.finish("completed", status, "")
       return answer
     })
   )

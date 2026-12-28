@@ -88,7 +88,7 @@ test.each([
   ["coding", "qwen3.6-35b"],
   ["embeddings", "qwen3-embedding-4b"],
   ["decisions", "clef-q4"],
-  ["transcription", "whisper-large-v3-turbo"],
+  ["transcription", "whisper-large-v3-turbo-q5_0"],
   ...(hasGpu
     ? [
         ["speech", "qwen3-tts"],

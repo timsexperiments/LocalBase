@@ -25,10 +25,12 @@ import {
   TRANSCRIPT_LANGUAGES,
   type TranscriptRequest,
   knowsCantonese,
+  noSpeech,
   sttModels,
   transcriptCaption
 } from "./labtranscript.ts"
 import { readyVideoModels, recentPictures } from "./labvideo.ts"
+import { retiredSpeechModel } from "./models.ts"
 import { multipartBody } from "./multipart.ts"
 import { searchModels } from "./search.ts"
 import { STUDIO_NAMES, decisionModels, installedOnly, toolAvailable } from "./studio.ts"
@@ -257,6 +259,7 @@ export const lab = Effect.fnUntraced(function* (u: UI, r: Req, w: Res, tab: stri
     }
     case "transcribe":
       data.Models = chosenFirst(yield* sttModels(u))
+      if (data.CanManage) data.RetiredModel = retiredSpeechModel(u)
       data.Languages = TRANSCRIPT_LANGUAGES
       break
     case "decisions":
@@ -383,7 +386,8 @@ const startTranscript = Effect.fnUntraced(function* (
   const res = yield* u.call(r, "POST", path, ctype, body)
   const err = apiErrorMessage(res)
   if (err !== "") return yield* labOutcome(u, r, w, { Error: err })
-  yield* labOutcome(u, r, w, { Transcript: str(field(parseJSON(res.body), "text")) })
+  const text = str(field(parseJSON(res.body), "text"))
+  yield* labOutcome(u, r, w, text === "" ? { Notice: noSpeech(transcriptCaption(q.File)) } : { Transcript: text })
 })
 
 export interface MultipartField {

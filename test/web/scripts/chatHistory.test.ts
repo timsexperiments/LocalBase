@@ -4,6 +4,7 @@ import { describe, expect, test } from "bun:test"
 import { chatOf, delta, events, MemoryStorage, script } from "./support.ts"
 
 const core = await script("chat-core")
+const sizes = await script("chat-context")
 const folding = await script("chat-compact")
 const files = await script("chat-backup")
 const saving = await script("chat-saving")
@@ -336,6 +337,20 @@ test("chats are listed by when they were last used, pinned ones first", () => {
   ])
 })
 
+test("an answer that failed stays when another tab went on from it", () => {
+  const chat = chatOf([])
+  core.addMessage(chat, message("1", "user", "hi"))
+  const answer = message("2", "assistant", "") as any
+  core.addMessage(chat, answer)
+  core.addMessage(chat, message("3", "user", "from there"))
+  core.dropMessage(chat, answer)
+  expect([chat.all.length, answer.interrupted, store.parseChat(store.storedChat(chat)).messages.length]).toEqual([
+    3,
+    true,
+    3
+  ])
+})
+
 describe("the request context", () => {
   const messages = [
     message("1", "user", "Hello"),
@@ -382,11 +397,11 @@ describe("compaction", () => {
   ])
 
   test("folds nothing while the prompt fits", () => {
-    expect(core.planCompaction({ messages: turns, budget: 100_000 })).toBeNull()
+    expect(sizes.planCompaction({ messages: turns, budget: 100_000 })).toBeNull()
   })
 
   test("keeps the newest turns word for word", () => {
-    const plan = core.planCompaction({ messages: turns, budget: 500 })
+    const plan = sizes.planCompaction({ messages: turns, budget: 500 })
     expect(plan.through.id).toBe("a2")
     expect(plan.covered.map((m: any) => m.id)).toEqual(["u1", "a1", "u2", "a2"])
   })
@@ -422,9 +437,9 @@ describe("compaction", () => {
   test("learns the context size an overflow reports", () => {
     const storage = new MemoryStorage()
     const model = { id: "m", context: 131_072 }
-    expect(core.contextWindow(storage, model)).toBe(core.assumedRuntimeContext)
-    const size = core.overflowContext("exceeds the available context size (8192 tokens)")
-    expect(core.learnContext(storage, "m", size)).toBe(true)
-    expect(core.contextWindow(storage, model)).toBe(8192)
+    expect(sizes.contextWindow(storage, model)).toBe(sizes.assumedRuntimeContext)
+    const size = sizes.overflowContext("exceeds the available context size (8192 tokens)")
+    expect(sizes.learnContext(storage, "m", size)).toBe(true)
+    expect(sizes.contextWindow(storage, model)).toBe(8192)
   })
 })

@@ -77,8 +77,9 @@ document.addEventListener("click", async ({ target }) => {
     $("restore-file").click();
   } else if (target.closest?.("[data-history-backup]")) {
     try {
-      const n = await (await import("./chat-backup.js")).backUp();
-      say(n ? `Backed up ${count(n)}.` : "There are no chats to back up.");
+      const { count: n, unread } = await (await import("./chat-backup.js")).backUp();
+      say([n ? `Backed up ${count(n)}.` : "There are no chats to back up.",
+        unread && `${count(unread)} could not be read and ${unread === 1 ? "is" : "are"} not in a backup.`].filter(Boolean).join(" "));
     } catch {
       say("Your chats could not be read, so there is no backup.");
     }

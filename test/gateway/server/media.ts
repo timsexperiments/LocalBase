@@ -3,6 +3,7 @@
 /** A media runtime over the fake backend for a test gateway. */
 import { Effect } from "effect"
 import * as fs from "node:fs"
+import { join } from "node:path"
 import { loadSync } from "../../../src/backends/definition.ts"
 import type { Catalog } from "../../../src/catalog/catalog.ts"
 import type { Config as GatewayConfig } from "../../../src/gateway/server.ts"
@@ -78,6 +79,7 @@ export const fakeService = async (
         },
         modelsDir: dir,
         rootDir: env.root.dir,
+        cacheDir: join(env.root.dir, "cache"),
         host: "127.0.0.1",
         port: freePort(),
         binaries: { [binary]: ensureFakeBackend() },

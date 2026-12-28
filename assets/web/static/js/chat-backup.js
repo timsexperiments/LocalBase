@@ -38,11 +38,11 @@ export function exportChat(chat, model) {
 
 const backupVersion = 1;
 
-/** Downloads every chat with its versions and files; resolves to how many there are. */
+/** Downloads every chat with its versions and files; resolves to {count, unread}, unread being those that can't be read. */
 export async function backUp() {
-  const { chats, error } = await loadChats();
+  const { chats, error, unread } = await loadChats();
   if (error) throw error; // without the saved ones it would be no backup
-  if (!chats.length) return 0;
+  if (!chats.length) return { count: 0, unread };
   const files = [];
   for (const chat of chats) {
     await loadFiles(chat);
@@ -56,7 +56,7 @@ export async function backUp() {
   download(`localbase-chats-${day(now)}.json`, "application/json",
     `{"app":"localbase","kind":"chats","version":${backupVersion},"exported":${JSON.stringify(now.toISOString())},"chats":[`,
     ...list(chats.map(storedChat)), `],"files":[`, ...list(files), "]}\n");
-  return chats.length;
+  return { count: chats.length, unread };
 }
 
 const isText = (v) => typeof v === "string";

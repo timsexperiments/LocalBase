@@ -3,6 +3,8 @@
 /** What the media command builders share. */
 import { Effect } from "effect"
 import type { Spec } from "../catalog/spec.ts"
+import * as ChildEnv from "../childenv/childenv.ts"
+import { output, type RunOptions, spawner } from "../memory/process.ts"
 import { errorText } from "../shared/errors.ts"
 import type { Access } from "./access.ts"
 import { failure, type RuntimeFailure } from "./errors.ts"
@@ -21,6 +23,8 @@ export interface ServiceCommand {
   readonly health: string
   /** 0: the service default. */
   readonly startupMs: number
+  /** A transcription backend that passes over audio without speech. */
+  readonly detectsVoice?: boolean | undefined
 }
 
 /** What a command builder needs from its service. */
@@ -31,6 +35,20 @@ export interface CommandContext {
   /** The managed (or overridden) executable for name. */
   readonly binary: (life: Life, name: string, t: Target) => Effect.Effect<string, RuntimeFailure>
 }
+
+const QUESTION_TIMEOUT = "10 seconds"
+
+/** What a backend's program prints for args such as --help, or undefined when it fails or hangs. */
+export const askProgram = Effect.fnUntraced(function* (
+  program: { readonly bin: string; readonly env?: Readonly<Record<string, string>> | undefined },
+  args: ReadonlyArray<string>,
+  options: Omit<RunOptions, "env"> = {}
+) {
+  const env = { ...ChildEnv.inherited(), ...program.env }
+  return yield* output(yield* spawner, program.bin, args, { ...options, env }).pipe(
+    Effect.timeoutOrElse({ duration: QUESTION_TIMEOUT, orElse: () => Effect.succeed(undefined) })
+  )
+})
 
 /** The executable for name, reporting a failure as the backend not being installed. */
 export const installedBinary = (c: CommandContext, life: Life, name: string, t: Target) =>

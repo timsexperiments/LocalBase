@@ -1,6 +1,10 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** The UI's files, imported `with { type: "file" }` (a path) or `with { type: "text" }` (the text). */
+/** Embedded files, imported `with { type: "file" }` (a path) or `with { type: "text" }` (the text). */
+declare module "*.bin" {
+  const path: string
+  export default path
+}
 declare module "*.css" {
   const value: string
   export default value
