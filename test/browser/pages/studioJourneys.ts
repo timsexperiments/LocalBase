@@ -176,8 +176,10 @@ export const STUDIO_JOURNEYS: ReadonlyArray<Journey> = [
       await tab.until("the language", `document.querySelector("[data-chip-label=language]").textContent === "Spanish"`)
       need(!(await tab.evaluate(`document.getElementById("lab-language").open`)), "the list stayed open")
 
+      const before = await tab.evaluate(`${NEWEST}?.id ?? ""`)
       await makeTranscript(tab, dir)
-      await tab.until("the transcript", `!!${NEWEST}?.querySelector("[data-seek]")`, 30_000)
+      const made = `!!${NEWEST}?.querySelector("[data-seek]") && ${NEWEST}.id !== ${JSON.stringify(before)}`
+      await tab.until("the transcript", made, 30_000)
       const audio = `${NEWEST}.querySelector("audio")`
       await tab.until("the player", `${audio}.readyState > 0`)
       await tab.evaluate(`${NEWEST}.querySelectorAll("[data-seek]")[1].click()`)
