@@ -47,7 +47,7 @@
     <label class="choice{{if or (and (eq .Fit "wont-fit") (not .MayNotFit)) .TooBigDisk}} choice-off{{end}}">
       <input type="radio" name="modelId" value="{{.ID}}" data-action-label="{{if .Installed}}Use this model{{else}}Download {{size .DownloadBytes}}{{end}}" {{if .Pick}}checked{{end}} {{if or (and (eq .Fit "wont-fit") (not .MayNotFit)) .TooBigDisk}}disabled{{end}} required>
       <span class="min-w-0">
-        <span class="choice-name">{{.Name}}{{if .Small}} <span class="choice-tag">Small download</span>{{end}}</span>
+        <span class="choice-name">{{.Name}}{{if .Quick}} <span class="choice-tag">Quick start</span>{{end}}{{if .Best}} <span class="choice-tag">Best for this computer</span>{{end}}</span>
         <span class="block text-sm text-muted">{{if .Installed}}Already on this computer.{{else}}Downloads {{size .DownloadBytes}}.{{end}}{{if and .UsesBytes (or .Forecast .Installed)}} {{uses .UsesBytes}}{{end}}</span>
         {{if .TooBigDisk}}<span class="choice-fit choice-fit-no">Not enough disk space</span>
         {{else if .MayNotFit}}<span class="choice-fit">{{.MayNotFit}}</span>
@@ -56,12 +56,12 @@
         {{else if and (eq .Fit "fits") .Forecast}}<span class="choice-fit">Fits now</span>
         {{else if and (eq .Fit "tight") .Installed}}<span class="choice-fit">Fits, with little room left</span>
         {{else if and (eq .Fit "fits") .Installed}}<span class="choice-fit">Fits this computer</span>{{end}}
-        {{if and .Pick .Small (not $.Confirm)}}<span class="mt-1 block text-sm text-muted" data-default-choice>Selected to keep your first download small.</span>{{end}}
+        {{if or .Quick .Best}}<span class="mt-1 block text-sm text-muted">{{template "start-words" .}}</span>{{end}}
       </span>
     </label>
     {{end}}
   </fieldset>
-  <p class="mt-3 px-1 text-sm text-muted">{{if .AnyForecast}}This can change before a long download finishes. {{end}}{{if .AnySmall}}Small download means under {{.SmallRule}}. {{end}}You can add or change models any time.</p>
+  <p class="mt-3 px-1 text-sm text-muted">{{if .AnyForecast}}This can change before a long download finishes. {{end}}You can add or change models any time.</p>
   <div class="welcome-actions">
     {{if and .CanManage .Picked}}<button type="submit" class="btn btn-primary w-full"{{if .Confirm}} name="anyway" value="{{.Confirm.ID}}"{{end}}><span data-action-label-text>{{if .Confirm}}Download anyway{{else if .Picked.Installed}}Use this model{{else}}Download {{size .Picked.DownloadBytes}}{{end}}</span></button>
     {{else if and .CanManage .DiskShort}}<p class="text-muted">There isn’t enough disk space for any of these. Free some space, then come back.</p>

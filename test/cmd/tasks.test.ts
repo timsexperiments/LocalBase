@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { expect, test } from "bun:test"
+import { beforeEach, expect, test } from "bun:test"
 import { existsSync, readFileSync, truncateSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { Effect } from "effect"
@@ -8,11 +8,17 @@ import { deviceId, probeAccelerators } from "../../src/backends/host.ts"
 import { openEnv, storeOf } from "../../src/cmd/env.ts"
 import { withOperation } from "../../src/lease/lease.ts"
 import { provisionModel } from "../../src/library/provision.ts"
-import { sleep } from "../effects.ts"
+import { planTask } from "../../src/library/taskPlan.ts"
+import { readEnv } from "../../src/cmd/readenv.ts"
+import { setEnv, sleep } from "../effects.ts"
 import { hostOf, roomyHost, run, sandbox } from "./harness.ts"
 import { catalogFile, tinyChat } from "./models.ts"
 
 const box = sandbox()
+
+// A GPU no computer has, so plans don't depend on the one these tests run on.
+const GPU_INDEX = 7
+beforeEach(() => setEnv({ CUDA_VISIBLE_DEVICES: String(GPU_INDEX) }))
 
 const CHAT = "qwen3.5-4b-q4_k_m"
 
@@ -62,6 +68,91 @@ test.each([
   expect(plan.models[0].reasons).toContain(reason)
 })
 
+const BEST = "qwen3.6-35b-a3b-iq4_nl_xl"
+test.each([
+  [64, 48, CHAT, BEST, 0],
+  [64, 20, CHAT, BEST, 11],
+  [64, 10, null, BEST, 21],
+  [16, 16, CHAT, CHAT, 0],
+  [8, 8, null, null, null]
+])("with %d GiB, %d free, chat starts with %p and is best with %p", async (gib, free, quick, best, more) => {
+  const cli = box.noRoot(hostOf(gib, free))
+  const plan = await cli.json("models recommend --task chat")
+  expect(plan).toMatchObject({ recommendedModelId: quick, bestModelId: best })
+  if (more === null) expect(plan.bestFreeFirstBytes).toBeNull()
+  else expect(Math.ceil(plan.bestFreeFirstBytes / 2 ** 30)).toBe(more)
+})
+
+test.each([
+  ["chat", "qwen3.6-35b"],
+  ["coding", "qwen3.6-35b"],
+  ["embeddings", "qwen3-embedding-4b"],
+  ["decisions", "clef-q4"],
+  ...(hasGpu
+    ? [
+        ["transcription", "whisper-large-v3-turbo"],
+        ["speech", "qwen3-tts"],
+        ["image", null],
+        ["image-edit", "juggernaut"]
+      ]
+    : []),
+  // Video runs only on Apple silicon.
+  ...(hasGpu ? [["video", accelerators.includes("metal") ? "fastwan" : null]] : [])
+] as Array<[string, string | null]>)("with 64 GiB, the best model for %s is %p", async (task, model) => {
+  for (const unified of [true, false]) {
+    const { bestModelId } = await box.noRoot(hostOf(64, 64, unified)).json(`models recommend --task ${task}`)
+    if (model === null) expect(bestModelId).toBeNull()
+    else expect(bestModelId).toStartWith(model)
+  }
+})
+
+test("without unified memory, the best model also says when other apps must close, and its GPU memory", async () => {
+  const cli = box.noRoot(hostOf(64, 2, false))
+  const plan = await cli.json("models recommend --task chat")
+  expect(plan).toMatchObject({ bestModelId: BEST, gpuMemoryBytes: null })
+  expect(Math.ceil(plan.bestFreeFirstBytes / 2 ** 30)).toBe(29)
+  const said = await cli.ok("models recommend --task chat")
+  expect(said).toMatch(/Best for this computer[^\n]* GiB on the GPU[^\n]*Review the license/)
+  expect(said).toContain("about 29 GiB more must be free")
+  // The same model is both, and still needs the room.
+  expect(await box.noRoot(hostOf(16, 2, false)).ok("models recommend --task chat")).toMatch(
+    /Quick start and best for this computer[^]*Close other apps/
+  )
+})
+
+test("a model planned to need more than the NVIDIA GPU has isn't the best, unless it can run partly on the CPU", async () => {
+  const dir = box.noRoot().dir
+  const planFor = async (task: string, gib: number) => {
+    const gpu = { ...{ index: GPU_INDEX, name: "GPU", uuid: "GPU-1", pci: "" }, freeBytes: gib * 2 ** 30 }
+    const planned = Effect.gen(function* () {
+      const e = yield* readEnv(dir, true)
+      const gpus = [{ ...gpu, totalBytes: gib * 2 ** 30 }]
+      const request = { task, api: "", modelId: "", vramGb: undefined, maxWeightsMb: undefined }
+      return yield* planTask({ ...e, host: hostOf(64, 64, false), gpus }, request)
+    })
+    return run(Effect.scoped(planned))
+  }
+  const best = async (task: string, gib: number) => (await planFor(task, gib)).bestModelId
+  expect(await best("chat", 8)).toBe(BEST)
+  if (!hasGpu) return
+  expect(await best("image-edit", 8)).toBeNull()
+  expect(await best("image-edit", 24)).toStartWith("juggernaut")
+  // The plan is an estimate, so the model can still be chosen.
+  const edit = (await planFor("image-edit", 12)).models.find((m) => m.modelId.startsWith("juggernaut"))
+  expect([edit?.exceedsGpu, edit?.reasons]).toEqual([true, []])
+  // Placement keeps some of the GPU free, so a model just under its size doesn't all fit.
+  const chat = (await planFor("chat", 4)).models.find((m) => m.modelId.startsWith("qwen3.5-4b"))
+  expect([chat?.gpuMemoryGiB, chat?.exceedsGpu]).toEqual([4, true])
+})
+
+test("recommend names the best model once, and says when other apps must close", async () => {
+  const say = (free: number, gib = 64) => box.noRoot(hostOf(gib, free)).ok("models recommend --task chat")
+  expect(await say(20)).toMatch(
+    /Quick start for chat: [^]*Best for this computer, [^]*Close other apps before you use it/
+  )
+  expect(await say(16, 16)).toContain("Quick start and best for this computer")
+})
+
 test.skipIf(hasGpu).each(["transcription", "speech", "image", "image-edit"])(
   "without a GPU, nothing is recommended for %s, and the plan says why",
   async (task) => {
@@ -93,7 +184,9 @@ test("a plan says what it could not check", async () => {
   expect(split.unchecked).toContain("memory_admission")
   const coding = "models recommend --task coding --api"
   expect((await cli.json(`${coding} responses`)).unchecked).toContain("client_compatibility")
-  expect((await cli.json(`${coding} responses-stateful`)).status).toBe("unsupported_api")
+  expect(await cli.json(`${coding} responses-stateful`)).toMatchObject({
+    ...{ status: "unsupported_api", bestModelId: null, bestFreeFirstBytes: null }
+  })
 })
 
 test.each([

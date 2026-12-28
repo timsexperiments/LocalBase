@@ -31,14 +31,14 @@ export const welcome = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   })
 })
 
-/** The stated rule behind the "Small download" label: size only. */
-const SMALL_DOWNLOAD = 5_000_000_000
-
 /** One chat model on the choosing page. */
 export interface WelcomeChoice extends CatalogRow {
   TooBigDisk: boolean
-  Small: boolean
   Pick: boolean
+  /** The smallest download that fits. */
+  Quick: boolean
+  /** The largest that fits this computer's whole memory, whatever else is open. */
+  Best: boolean
 }
 
 export const welcomeChoices = Effect.fnUntraced(function* (u: UI, r: Req) {
@@ -53,11 +53,16 @@ export const withLiveState = Effect.fnUntraced(function* (u: UI, r: Req, rows: A
   for (const row of rows) {
     row.CanManage = canManage
     row.Installing = ids.includes(row.ID)
-    if (row.Installed) continue
     const a = yield* ask(u, r, `/_localbase/models/${encodeURIComponent(row.ID)}/admission?assumeInstalled=1`)
     if (a === undefined) continue
-    if (a.demandSource === "estimated") continue
     const refusal = isObject(a.refusal) ? a.refusal : undefined
+    if (a.admitted === true) row.Room = "now"
+    else if (refusal?.permanent === true) row.Room = "never"
+    else if (refusal?.code === "insufficient_memory") {
+      row.Room = "close-others"
+      row.FreeFirstBytes = Math.max(num(a.requestedBytes) + num(a.reserveBytes) - num(a.availableBytes), 0)
+    }
+    if (row.Installed || a.demandSource === "estimated") continue
     if (a.admitted === true) {
       row.Fit = "fits"
       row.Forecast = true
@@ -69,12 +74,7 @@ export const withLiveState = Effect.fnUntraced(function* (u: UI, r: Req, rows: A
       row.Forecast = true
     } else continue
     const requested = optionalNumber(a.requestedBytes)
-    if (requested !== undefined) {
-      row.UsesBytes = requested
-      if (row.Fit === "close-others") {
-        row.FreeFirstBytes = Math.max(requested + num(a.reserveBytes) - num(a.availableBytes), 0)
-      }
-    }
+    if (requested !== undefined) row.UsesBytes = requested
   }
   let free = -1
   const h = yield* u.readHost(r)
@@ -87,17 +87,23 @@ export const withLiveState = Effect.fnUntraced(function* (u: UI, r: Req, rows: A
   return rows
 })
 
-/** Picks the smallest that fits both memory and disk, so the first download is small. */
+/**
+ * Marks two choices and puts them first: "quick start", the smallest that fits memory and disk, which is
+ * also the one picked, and "best for this computer", the largest that fits its whole memory, as in
+ * `models recommend` (library/taskPlan.ts).
+ */
 export const chooseFrom = (rows: ReadonlyArray<CatalogRow>, disk: number): Array<WelcomeChoice> => {
   const out: Array<WelcomeChoice> = []
   let pick = -1
   let fallback = -1
+  let best = -1
   rows.forEach((row, i) => {
     const c: WelcomeChoice = {
       ...row,
-      Small: !row.Installed && row.DownloadBytes < SMALL_DOWNLOAD,
       TooBigDisk: !row.Installed && disk >= 0 && row.DownloadBytes > disk,
-      Pick: false
+      Pick: false,
+      Quick: false,
+      Best: false
     }
     const cur = out[pick]
     const better =
@@ -105,14 +111,20 @@ export const chooseFrom = (rows: ReadonlyArray<CatalogRow>, disk: number): Array
       (row.Installed && cur !== undefined && !cur.Installed) ||
       (cur !== undefined && row.Installed === cur.Installed && row.DownloadBytes < cur.DownloadBytes)
     if (!c.TooBigDisk && row.Fit !== "wont-fit" && better) pick = i
+    const holds = row.Room === "now" || row.Room === "close-others"
+    if (!c.TooBigDisk && row.Fit !== "wont-fit" && holds && row.DownloadBytes > (out[best]?.DownloadBytes ?? 0))
+      best = i
     // Only consider models with a warning when nothing clearly fits.
     if (!c.TooBigDisk && c.MayNotFit !== "" && (fallback < 0 || c.DownloadBytes < out[fallback]!.DownloadBytes))
       fallback = i
     out.push(c)
   })
+  if (pick >= 0) out[pick]!.Quick = true
+  if (best >= 0) out[best]!.Best = true
   if (pick < 0) pick = fallback
-  if (pick >= 0) (out[pick] as WelcomeChoice).Pick = true
-  return out
+  if (pick >= 0) out[pick]!.Pick = true
+  const rank = (c: WelcomeChoice) => (c.Quick ? 0 : c.Best ? 1 : 2)
+  return out.sort((a, b) => rank(a) - rank(b))
 }
 
 export const welcomeChoose = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
@@ -157,8 +169,6 @@ const renderChooseAsking = Effect.fnUntraced(function* (u: UI, r: Req, w: Res, f
     Failure: failure,
     DiskShort: choices.length > 0 && !choices.some((c) => !c.TooBigDisk),
     AnyForecast: choices.some((c) => c.Forecast),
-    SmallRule: "5 GB",
-    AnySmall: choices.some((c) => c.Small),
     CanManage: Auth.can(u.caller(r), "models:manage")
   }
   if (picked >= 0) {
