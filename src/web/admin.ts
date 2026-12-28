@@ -9,6 +9,7 @@
 import { Data, Effect, Result } from "effect"
 import { marshalIndent } from "../shared/json.ts"
 import * as Auth from "../auth/auth.ts"
+import * as Usage from "../usage/usage.ts"
 import { type Policy, type Role, starterPolicy } from "../auth/policy.ts"
 import {
   accessStateOf,
@@ -19,12 +20,15 @@ import {
   inviteRoles,
   keyOf,
   keyStatus,
+  keyUseOf,
+  lastUseText,
   pickerGroups,
   policyValue,
   roleViews,
   userViews
 } from "./adminState.ts"
 import type { ApiError } from "./api.ts"
+import { CONNECT_PRESETS } from "./connect.ts"
 import type { Data as PageData, UI } from "./core.ts"
 import { type Req, type Res, httpError } from "./http.ts"
 import { parseInteger, parseJSON, record, records, str } from "./json.ts"
@@ -33,6 +37,8 @@ export { addedText }
 
 const ACCESS = "/_localbase/access-management"
 const KEYS = "/_localbase/api-keys"
+/** The longest usage totals can be kept. */
+const YEAR_MS = 365 * 24 * 60 * 60_000
 const DEFAULT_PERMISSIONS = ["inference:chat", "models:read"]
 
 /** The sections a principal can open. */
@@ -56,6 +62,22 @@ export const admin = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   yield* u.render(r, w, "admin", yield* adminData(u, r, section, {}))
 })
 
+/** Connect's sets of permissions, as the picker's starting points. */
+const PRESETS = CONNECT_PRESETS.map((p) => ({ Label: p.Label, Codes: p.Scopes.join(" ") }))
+
+const FORM_OF: Readonly<Record<string, string>> = {
+  "save-provider": "provider",
+  "configure-email-delivery": "email",
+  "test-email-delivery": "email",
+  "apply-policy": "policy"
+}
+
+/** The Access form to show: the one asked for, or the one whose change was just refused. */
+const openForm = (r: Req, refused: boolean): string => {
+  if (refused) return FORM_OF[r.postFormValue("action")] ?? ""
+  return r.queryGet("edit") !== "" ? "provider" : r.queryGet("form")
+}
+
 const getAccess = (u: UI, r: Req) => u.api(r, "GET", ACCESS, undefined, accessStateOf)
 
 const accessData = Effect.fnUntraced(function* (u: UI, r: Req, data: PageData) {
@@ -68,12 +90,33 @@ const accessData = Effect.fnUntraced(function* (u: UI, r: Req, data: PageData) {
   if (st.policy !== undefined) data.PolicyJSON = marshalIndent(policyValue(st.policy))
   data.ProviderPerms = pickerGroups(st.Config?.Permissions ?? DEFAULT_PERMISSIONS)
   data.NewRolePerms = pickerGroups(DEFAULT_PERMISSIONS)
+  data.Presets = PRESETS
+  data.Form = openForm(r, data.Error !== undefined)
   data.Edit = editRegistration(st, r.queryGet("edit"), r.postFormValue("registrationId"))
+})
+
+/** When keys were last used, for a person who may see everyone's usage. */
+const keyUse = Effect.fnUntraced(function* (u: UI, r: Req) {
+  const p = u.caller(r)
+  if (u.d.noAuth !== true && !Usage.canSeeAll((perm) => Auth.can(p, perm))) return undefined
+  const from = encodeURIComponent(new Date(Date.now() - YEAR_MS).toISOString())
+  const path = `/_localbase/usage?scope=all&group=principal&from=${from}`
+  return yield* u.api(r, "GET", path, undefined, keyUseOf).pipe(Effect.orElseSucceed(() => undefined))
 })
 
 const keyData = Effect.fnUntraced(function* (u: UI, r: Req, data: PageData) {
   const keys = yield* u.api(r, "GET", KEYS, undefined, (v) => records(record(v).keys).map(keyOf))
-  data.Keys = keys.map((k) => ({ Key: k, Status: keyStatus(k), Picker: pickerGroups(k.Scopes) }))
+  data.Presets = PRESETS
+  const use = keys.length === 0 ? undefined : yield* keyUse(u, r)
+  data.ShowsKeyUse = use !== undefined
+  data.Keys = keys.map((k) => ({
+    Key: k,
+    Status: keyStatus(k),
+    Picker: pickerGroups(k.Scopes),
+    Created: addedText(k.CreatedAt),
+    Expires: addedText(k.ExpiresAt ?? ""),
+    LastUse: lastUseText(use, k.ID)
+  }))
   data.NewKeyPerms = pickerGroups(DEFAULT_PERMISSIONS)
 })
 

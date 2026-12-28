@@ -11,9 +11,11 @@ import { authenticated, can } from "../../../auth/auth.ts"
 import * as ApiError from "../../httpx/errors.ts"
 import { utf8Text } from "../../httpx/encode.ts"
 import { bodyReader, readBounded } from "../../httpx/json.ts"
-import { storageJson } from "../../../library/files.ts"
-import { operationJson } from "../../../library/management.ts"
-import { Refused } from "../../../shared/refusal.ts"
+import { type ManagementFailure, storageJson } from "../../../library/files.ts"
+import { NotFoundError } from "../../../library/library.ts"
+import { completed, operationJson } from "../../../library/management.ts"
+import { removeModel } from "../../../library/remove.ts"
+import { Refused, Unavailable } from "../../../shared/refusal.ts"
 import type { Handler } from "./handler.ts"
 import { Reply } from "./reply.ts"
 
@@ -24,6 +26,10 @@ const readAction = bodyReader(
     Schema.Struct({
       modelId: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200)),
       action: Schema.Literals(ACTIONS)
+    }),
+    Schema.Struct({
+      modelId: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200)),
+      action: Schema.Literal("remove")
     }),
     Schema.Struct({ action: Schema.Literal("refresh") })
   ])
@@ -44,6 +50,25 @@ export const readUpTo = (max: number) =>
     Effect.map((b): Uint8Array | undefined => b),
     Effect.orElseSucceed(() => undefined)
   )
+
+const failed = Effect.fnUntraced(function* (reply: Reply, e: Refused | ManagementFailure) {
+  if (e instanceof Refused) return reply.refused(e)
+  yield* Effect.logError("Model management failed.").pipe(
+    Effect.annotateLogs({ event: "models.management-failed", error: e.message })
+  )
+  return reply.error(ApiError.serviceUnavailable("Model management"))
+})
+
+const remove = Effect.fnUntraced(function* (h: Handler, reply: Reply, id: string) {
+  const removed = yield* Effect.result(removeModel(h.management, h.opts.library, id, yield* h.actor))
+  if (removed._tag === "Success") {
+    return reply.json(200, { ...operationJson(completed("remove")), freedBytes: removed.success })
+  }
+  const e = removed.failure
+  if (e instanceof NotFoundError) return reply.error(ApiError.modelNotFound(id))
+  if (e instanceof Unavailable) return reply.error(ApiError.serviceUnavailable(e.service))
+  return yield* failed(reply, e)
+})
 
 export const modelManagementAPI = (
   h: Handler
@@ -79,19 +104,11 @@ export const modelManagementAPI = (
     if (asked === undefined) return reply.error(ApiError.badRequest("Invalid model management payload."))
     if (!CLI_ACTIONS.includes(asked.action) && !can(p, "models:manage"))
       return reply.error(yield* ApiError.forbiddenHere)
+    if (asked.action === "remove") return yield* remove(h, reply, asked.modelId)
     const result = yield* Effect.result(
       asked.action === "refresh" ? h.management.refresh() : h.management[asked.action](asked.modelId, yield* h.actor)
     )
-    if (result._tag === "Failure") {
-      const e = result.failure
-      if (!(e instanceof Refused)) {
-        yield* Effect.logError("Model management failed.").pipe(
-          Effect.annotateLogs({ event: "models.management-failed", error: e.message })
-        )
-        return reply.error(ApiError.serviceUnavailable("Model management"))
-      }
-      return reply.refused(e)
-    }
+    if (result._tag === "Failure") return yield* failed(reply, result.failure)
     const op = result.success
     return reply.json(op.state === "running" ? 202 : 200, operationJson(op))
   })

@@ -123,12 +123,13 @@ export const SEARCH_JOURNEYS: ReadonlyArray<Journey> = [
         for (const [status, code, says] of [
           [502, "backend_error", "The model stopped answering."],
           [404, "model_not_found", "That model isn't selected any more. Choose another."],
-          [409, "model_not_installed", "That model isn't installed yet."],
+          [409, "model_install_consent_required", "That model isn't installed yet."],
+          [409, "backend_unavailable", "This computer can't run it."],
           [422, "model_too_large", "That model doesn't fit on this computer. Choose another."],
           [403, "forbidden", "Your access does not include search."],
           [401, "unauthorized", "Your session ended. Reload the page to sign in again."]
         ] as const) {
-          search.rule = () => refuse(status, code)
+          search.rule = () => refuse(status, code, "This computer can't run it.")
           await paste(tab, `Text for ${code}`)
           await tab.until(
             `"${says}"`,
@@ -186,6 +187,13 @@ export const SEARCH_JOURNEYS: ReadonlyArray<Journey> = [
         await tab.until("the file to be read", chipSays("3 passages"))
         const results = await ask(tab, "quokka gate")
         need(results[0] === "Passage 3 · notes.md", `results: ${results}`)
+
+        await tab.evaluate(click("[data-show-passage]"))
+        const source = `document.querySelector("#search-source[open] mark")?.textContent === "The quokka came to the gate."
+          && document.querySelector("#search-source-title").textContent === "notes.md"
+          && document.querySelector("[data-source-text]").textContent.startsWith("# Garden")`
+        await tab.until("the passage in its file", source)
+        await tab.evaluate(click("#search-source [data-close-sheet]"))
 
         const picture = join(dir, "picture.txt")
         await Bun.write(picture, new Uint8Array([0xff, 0xd8, 0xff, 0x00, 0x10]))

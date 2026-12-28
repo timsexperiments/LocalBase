@@ -37,18 +37,28 @@
     {{if .Secret}}
     <div class="grid gap-2 rounded-xl border border-accent p-3" data-copy-scope role="group" aria-label="New API key secret">
       <p class="font-bold">Copy this secret now</p>
+      {{with .KeyName}}<p class="text-sm wrap-anywhere">Key: {{.}}</p>{{end}}
       <p class="text-sm text-muted">It will not be shown again. The snippets below hold it until you leave this page.</p>
       <code class="block rounded-lg bg-surface-muted p-3 wrap-anywhere" data-copy-text data-connect-secret>{{.Secret}}</code>
       <button type="button" class="btn btn-primary justify-self-start" data-copy>Copy secret</button>
     </div>
+    {{with .WaitingFor}}
+    <div role="status">
+      <p class="flex items-center gap-2 text-sm text-muted" hx-get="/app/connect/received?key={{.}}" hx-trigger="every 3s" hx-target="this" hx-swap="outerHTML" hx-sync="this:drop" data-poll>Waiting for the first request with this key…</p>
+    </div>
+    {{end}}
     {{else if .CanCreateKey}}
     <form class="grid gap-3" hx-post="/app/connect/key" hx-target="#connect-body" hx-swap="outerHTML" hx-include="#connect-choices">
-      <p class="text-sm text-muted">{{(index .Presets 0).Detail}}</p>
-      <button type="submit" name="preset" value="chat" class="btn btn-primary justify-self-start">Create a key for chat</button>
-    </form>
-    <details class="confirm">
-      <summary class="btn btn-quiet">More choices</summary>
-      <form class="mt-3 grid gap-3" hx-post="/app/connect/key" hx-target="#connect-body" hx-swap="outerHTML" hx-include="#connect-choices">
+      <label class="grid gap-1"><span class="field-label">App</span>
+        <select class="input" name="client">
+          <option value="">Another app</option>
+          {{range .Groups}}<optgroup label="{{.Label}}">{{range .Clients}}<option value="{{.ID}}" {{if eq .ID $.Client}}selected{{end}}>{{.Name}}</option>{{end}}</optgroup>{{end}}
+        </select></label>
+      <details class="disclosure">
+        <summary>Name and permissions</summary>
+        <div class="mt-2 grid gap-3">
+        <label class="grid gap-1"><span class="field-label">Name</span>
+          <input class="input" name="name" maxlength="128" placeholder="Named after the app" autocomplete="off"></label>
         <fieldset class="grid gap-1">
           <legend class="field-label">What it can do</legend>
           {{range .Presets}}
@@ -56,11 +66,10 @@
             <span class="min-w-0"><span class="block font-semibold">{{.Label}}</span><span class="block text-sm text-muted">{{.Detail}}</span></span></label>
           {{end}}
         </fieldset>
-        <label class="grid gap-1"><span class="field-label">Name</span>
-          <input class="input" name="name" maxlength="128" placeholder="The app it is for" autocomplete="off"></label>
-        <button type="submit" class="btn btn-primary justify-self-start">Create key</button>
-      </form>
-    </details>
+        </div>
+      </details>
+      <button type="submit" class="btn btn-primary justify-self-start">Create key</button>
+    </form>
     <a class="text-link inline-flex min-h-11 items-center" href="/app/admin?section=keys">See and revoke keys in Admin</a>
     {{else}}
     <p class="text-sm text-muted">Someone who manages keys can create one in Admin. On the computer running LocalBase:</p>
@@ -106,6 +115,8 @@
   <p class="sr-only" role="status" data-copy-status></p>
 </div>
 {{end}}
+
+{{define "connect-received"}}<p class="text-sm font-semibold">{{if .Received}}First request received.{{end}}</p>{{end}}
 
 {{define "connect-snippets"}}
 <div id="connect-snippets" class="grid min-w-0 gap-4">

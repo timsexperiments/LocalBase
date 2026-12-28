@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * Settings: the account, the Hugging Face token, the computer's name, the default chat models and
- * the daily update check. Every read and change goes through the API as the signed-in person.
+ * Settings: the account, the Hugging Face token, the computer's name, the default chat models, the
+ * context size and the daily update check. Every read and change goes through the API as the signed-in person.
  */
 import { Effect } from "effect"
 import * as Auth from "../auth/auth.ts"
@@ -12,11 +12,11 @@ import { apiErrorMessage } from "./api.ts"
 import type { Data, UI } from "./core.ts"
 import { computerName } from "./funcs.ts"
 import { type Req, type Res, httpError } from "./http.ts"
-import { encodeJSON, field, optionalString, parseJSON, record, str, strings } from "./json.ts"
+import { encodeJSON, field, optionalString, parseInteger, parseJSON, record, str, strings } from "./json.ts"
 import { isObject } from "../shared/guards.ts"
 
 /** What each permission lets a person do, in order. */
-const PERMISSION_LABELS: ReadonlyArray<readonly [string, string]> = [
+export const PERMISSION_LABELS: ReadonlyArray<readonly [string, string]> = [
   ["inference:chat", "Chat"],
   ["inference:image", "Create images"],
   ["inference:video", "Create video"],
@@ -31,7 +31,9 @@ const PERMISSION_LABELS: ReadonlyArray<readonly [string, string]> = [
   ["access:read", "See access"],
   ["access:manage", "Manage access"],
   ["sessions:read", "See sessions"],
-  ["sessions:revoke", "Sign out sessions"]
+  ["sessions:revoke", "Sign out sessions"],
+  ["system:read", "See metrics and everyone’s usage"],
+  ["system:manage", "Manage usage counts and update checks"]
 ]
 
 /** The API's token status (never the token itself). */
@@ -82,6 +84,7 @@ export const settings = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   if (Auth.can(p, "models:manage")) {
     data.Token = yield* tokenData(u, r, undefined, "", "")
     data.ComputerName = yield* computerNameData(u, r, "", "")
+    if (u.d.llm !== undefined) data.Context = yield* contextData(u, "", "")
   }
   if (Auth.can(p, "models:read") && u.d.llm !== undefined) data.Defaults = yield* defaultsData(u, r, "", "")
   if (Auth.can(p, "models:read")) data.Updates = yield* updateData(u, r, "", "")
@@ -243,6 +246,47 @@ export const defaultModels = Effect.fnUntraced(function* (u: UI, r: Req, w: Res)
     return
   }
   yield* fragment("Saved. New conversations use the first model that fits in memory now.", "")
+})
+
+// ---- the context size
+
+const CONTEXT_SIZES = [4096, 8192, 16_384, 32_768, 65_536, 131_072, 262_144]
+
+const contextData = Effect.fnUntraced(function* (u: UI, notice: string, failure: string) {
+  const cfg = u.d.llm?.config()
+  const size = cfg?.ctxMode === "explicit" ? cfg.ctxSize : 0
+  const sizes = size === 0 || CONTEXT_SIZES.includes(size) ? CONTEXT_SIZES : [...CONTEXT_SIZES, size]
+  return {
+    Size: size,
+    Sizes: [...sizes].sort((a, b) => a - b),
+    Override: yield* contextOverride(u),
+    Notice: notice,
+    Error: failure
+  }
+})
+
+/** The size the gateway was started with, which wins over the saved one; 0 when there is none. */
+const contextOverride = Effect.fnUntraced(function* (u: UI) {
+  const plan = u.d.llm?.plan
+  const active = u.d.llm?.config().active.llm ?? ""
+  if (plan === undefined || active === "") return 0
+  return yield* plan.call(u.d.llm, active).pipe(
+    Effect.map((p) => p.budget.process_override ?? 0),
+    Effect.orElseSucceed(() => 0)
+  )
+})
+
+export const contextSize = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
+  const asked = r.postFormValue("size")
+  const size = asked === "auto" ? null : parseInteger(asked)
+  if (size === undefined) return httpError(w, "Bad Request", 400)
+  const { notice, failure } = yield* u.api(r, "PUT", "/_localbase/context-size", { contextSize: size }).pipe(
+    Effect.match({
+      onSuccess: () => ({ notice: "Saved. It applies the next time a model loads.", failure: "" }),
+      onFailure: (e) => ({ notice: "", failure: e.message })
+    })
+  )
+  yield* u.render(r, w, "settings", yield* contextData(u, notice, failure), "context-size")
 })
 
 // ---- the daily update check

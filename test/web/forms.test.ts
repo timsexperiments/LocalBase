@@ -123,7 +123,14 @@ describe("people and access", () => {
       app: app(),
       post,
       form: { section: "access", action: "apply-policy", policy: "{nope" },
-      says: ["The policy is not valid JSON."]
+      says: ["The policy is not valid JSON.", `id="policy" open`]
+    },
+    "a sign-in the API refuses, with its form still open": {
+      app: app([400, refusal("No such issuer.")]),
+      post,
+      form: oidc,
+      sends: sends({ action: "upsert-oidc" }),
+      says: ["No such issuer.", "data-provider-form"]
     },
     "clearing the policy": {
       app: app(),
@@ -188,6 +195,19 @@ describe("keys", () => {
         } satisfies Case
       ])
     ),
+    "a key named after its app": {
+      app,
+      post: "/app/connect/key",
+      form: { preset: "chat", client: "zed", name: " " },
+      sends: [create, { name: "Zed" }],
+      says: ["Key: Zed", `data-client="zed" open`]
+    },
+    "a key for no app in particular": {
+      app,
+      post: "/app/connect/key",
+      form: { preset: "chat", client: "" },
+      sends: [create, { name: "Connected app (chat)" }]
+    },
     "an app's key for a preset there isn't": {
       app,
       post: "/app/connect/key",
@@ -239,6 +259,20 @@ describe("settings", () => {
       form: { enabled: "on" },
       sends: ["POST /_localbase/update", { action: "set-check", enabled: true }]
     },
+    "a context size for every model": {
+      app: idle,
+      post: "/app/settings/context-size",
+      form: { size: "32768" },
+      sends: ["PUT /_localbase/context-size", { contextSize: 32768 }],
+      says: ["applies the next time"]
+    },
+    "an automatic context size": {
+      app: idle,
+      post: "/app/settings/context-size",
+      form: { size: "auto" },
+      sends: ["PUT /_localbase/context-size", { contextSize: null }]
+    },
+    "no context size": { post: "/app/settings/context-size", form: { size: "big" }, status: 400 },
     "the computer's name, trimmed": {
       app: { api: { "PUT ": { name: "Attic Mac", nameSource: "setting" } } },
       post: "/app/settings/computer-name",
@@ -347,7 +381,7 @@ describe("models", () => {
       { action: "preview", repo: "org/Other" },
       `id="hit-4-files"`,
       "Memory fit is unknown.",
-      `value="only.gguf" data-choice="hit-4-f0" data-fit="" data-fit-hint="" checked`
+      `value="only.gguf" data-choice="hit-4-f0" data-size="1 KB" data-room="" checked`
     ),
     "previewing into a card with a hostile id": discovering(
       preview,
@@ -370,6 +404,21 @@ describe("models", () => {
       {},
       "Added, but the install did not start: disk full"
     ),
+    "getting a file from its row": discovering(
+      added("running"),
+      "add",
+      { ...file, card: "hit-0" },
+      { action: "add", repo: "org/Good", selector: "q4.gguf", install: true },
+      `href="/app/welcome/getting?model=good-q4"`
+    ),
+    "getting a file from its row when that fails": discovering(
+      added("failed", "disk full"),
+      "add",
+      { ...file, card: "hit-0" },
+      {},
+      "did not start: disk full",
+      "Try again"
+    ),
     "adding no file": {
       app: idle,
       post: "/app/models/get/add",
@@ -383,23 +432,21 @@ describe("models", () => {
       { action: "install-recipe", modelId: "rec" },
       "Installing Recipe Model (rec)."
     ),
-    "a placement, with its context size when that changed": place(
+    "a placement": place(
       {
         action: "save",
         mode: "custom",
         gpu_layers: "10",
-        cpu_moe_layers: "",
-        context_size: "32768",
-        context_size_was: "16384"
+        cpu_moe_layers: ""
       },
-      [`PUT ${placement}`, { mode: "custom", gpuLayers: 10, contextSize: 32768 }]
+      [`PUT ${placement}`, { mode: "custom", gpuLayers: 10 }]
     ),
     "the automatic placement again": place({ action: "reset" }, [`DELETE ${placement}`, {}])
   })
 
   test("a placement leaves out what wasn't changed", async () => {
     const app = openApp(idle)
-    const form = { action: "save", mode: "auto", cpu_moe_layers: "", context_size: "16384", context_size_was: "16384" }
+    const form = { action: "save", mode: "auto", cpu_moe_layers: "" }
     await app.post(`/app/models/placement/${CHAT_MODEL}`, form)
     expect(Object.keys(app.api.sent[0]!)).toEqual(["mode"])
   })
@@ -463,6 +510,45 @@ describe("first run", () => {
     const answer = await app.post("/app/models/get/install", { modelId: CHAT_MODEL })
     expect(app.api.changes.map(({ json }) => json)).toEqual([{ modelId: CHAT_MODEL, action: "install" }])
     expectText(answer.body, [says])
+  })
+
+  const manage = "/_localbase/model-management"
+
+  test("removing a model opens the Library, or says why it couldn't", async () => {
+    const app = openApp({ ...idle, api: { [`POST ${manage}`]: { state: "complete", freedBytes: 5e9 } } })
+    const remove = () => app.post(`/app/models/remove/${CHAT_MODEL}`)
+    expect((await remove()).headers.get("HX-Redirect")).toBe("/app/models?freed=5000000000")
+    expect(app.api.sent).toEqual([{ modelId: CHAT_MODEL, action: "remove" }])
+    app.api.replies = { [`POST ${manage}`]: [409, refusal("It is working on <b>something</b>.", "model_busy")] }
+    const refused = await remove()
+    expect(refused.headers.get("HX-Redirect")).toBeNull()
+    expectText(refused.body, [`role="alert">It is working on &lt;b&gt;something`])
+  })
+
+  test("a download can be cancelled, resumed and discarded", async () => {
+    const halfway = await computer({ partial: [CHAT_MODEL] })
+    const state = (state: string) => ({ models: [{ id: CHAT_MODEL, operation: { action: "install", state } }] })
+    const app = openApp({
+      ...halfway,
+      api: { [`GET ${manage}`]: state("cancelled"), [`POST ${manage}`]: { state: "x" } }
+    })
+    const act = (action: string, form = {}) =>
+      app.post("/app/models/download", { modelId: CHAT_MODEL, action, ...form })
+    expectText((await act("cancel")).body, [`value="resume"`], ["every 2s"])
+    app.api.replies[`GET ${manage}`] = state("running")
+    expectText((await act("resume")).body, [`value="cancel"`, "every 2s"])
+    app.api.replies[`GET ${manage}`] = state("cancelled")
+    expectText((await act("cancel", { from: "getting" })).body, ["Download cancelled", "Resume"], ["every 1s"])
+    expect((await act("discard", { from: "getting" })).headers.get("HX-Redirect")).toBe("/app/models/get")
+    expect(app.api.sent.map((s) => s.action)).toEqual(["cancel", "install", "cancel", "remove"])
+    expect((await act("uninstall")).status).toBe(404)
+  })
+
+  test("discarding never removes a model whose download finished meanwhile", async () => {
+    const app = openApp(await computer({ installed: [CHAT_MODEL] }))
+    const answer = await app.post("/app/models/download", { modelId: CHAT_MODEL, action: "discard" })
+    expect(answer.headers.get("HX-Refresh")).toBe("true")
+    expect(app.api.changes).toEqual([])
   })
 
   test("a model from the catalog leads back to the catalog, not to a first chat", async () => {

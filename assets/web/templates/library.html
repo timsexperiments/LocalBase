@@ -4,6 +4,9 @@
   {{template "models-header" .}}
   {{with .ReadNotice}}<p class="mt-3 text-sm font-semibold" role="status">{{.}}</p>{{end}}
 
+  {{with .Removed}}<p class="notice mt-4" role="status">Removed.{{if .Freed}} {{gb .Freed}} is free again.{{end}}</p>{{end}}
+  {{with .Downloads}}<div class="mt-4 grid gap-2">{{range .}}{{template "download-card" .}}{{end}}</div>{{end}}
+
   {{if .Listed}}<form id="lib-search" class="mt-4" action="/app/models" method="get" role="search"
         hx-get="/app/models" hx-target="#model-list" hx-select="#model-list" hx-swap="outerHTML" hx-push-url="true"
         hx-trigger="input changed delay:250ms from:#model-q, submit">
