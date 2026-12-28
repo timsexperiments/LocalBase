@@ -440,6 +440,8 @@ const supervise = <D extends LoadDetails>(deps: RuntimeDeps, kind: RuntimeKind<D
     const previous = state.current
     if (next.preflight !== undefined) yield* requireFit(load.demand, next.preflight)
     yield* next.beforeStop
+    // Idle models go before the memory kept for the computer does.
+    const evicted = load.demand.tight === true ? yield* deps.recovery?.evictIdle() ?? Effect.succeed(0) : 0
     if (previous !== undefined) {
       yield* stopResident(previous, STOP_SWITCH)
       const switchesModel = next.replaces !== "" && next.replaces !== modelId
@@ -447,6 +449,7 @@ const supervise = <D extends LoadDetails>(deps: RuntimeDeps, kind: RuntimeKind<D
         yield* settleOrRestore(switchLife, previous, next.replaces, load)
       }
     }
+    if (evicted > 0) yield* Effect.ignore(switchLife.bound(settle(memory, load.demand, hooks)))
     if (switchLife.done) return yield* Effect.fail(switchLife.cause!)
     const started = yield* Effect.result(start(switchLife, key, load))
     if (Result.isFailure(started)) {

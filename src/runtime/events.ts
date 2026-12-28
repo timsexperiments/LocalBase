@@ -120,9 +120,15 @@ export const settleAfterStop = (
     }
   }).pipe(Effect.withTracerEnabled(false))
 
-/** A model about to load smaller, or into the reserve, because too little memory is free. */
-export const logSmallerLoad = (runtime: string, modelId: string, ctxSize: number | undefined, demand: Demand) =>
-  Effect.logInfo("Too little memory is free for the usual load, so a smaller or slower one is used.").pipe(
+/** A model loaded smaller, or into the reserve, because too little memory was free. */
+export const logSmallerLoad = (
+  runtime: string,
+  modelId: string,
+  ctxSize: number | undefined,
+  demand: Demand,
+  intoReserve: boolean
+) =>
+  Effect.logInfo("Too little memory was free for the usual load, so a smaller or slower one was used.").pipe(
     Effect.annotateLogs({
       event: "runtime.load-reduced",
       category: "runtime",
@@ -130,7 +136,7 @@ export const logSmallerLoad = (runtime: string, modelId: string, ctxSize: number
       model_id: modelId,
       ...(ctxSize === undefined ? {} : { ctx_size: ctxSize }),
       demand_bytes: demand.unifiedBytes,
-      into_reserve: demand.tight === true
+      into_reserve: intoReserve
     })
   )
 

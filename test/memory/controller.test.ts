@@ -8,7 +8,7 @@ import { type Demand, GIB } from "../../src/memory/estimate.ts"
 import type { HostProvider } from "../../src/memory/host.ts"
 import { nvidiaPresent } from "../../src/memory/specs.ts"
 import { failureOf, run } from "../effects.ts"
-import { controllerOf, demand, FakeHost, RESERVE, unified } from "./memorytest.ts"
+import { controllerOf, demand, FakeHost, measured, RESERVE, unified } from "./memorytest.ts"
 
 /** The refusal's reason, or "" when admitted. */
 const reason = async (admission: Effect.Effect<unknown, Error>) => {
@@ -113,6 +113,31 @@ describe("where the system reports its own pressure", () => {
     expect(c.tight()).toBe(true)
     reservation.release()
     expect(c.tight()).toBe(false)
+  })
+
+  test("a tight load leaves room for what a loaded model was admitted for and doesn't hold yet", async () => {
+    const { h, measure } = unified(30)
+    const host = { ...measured(h, measure), topology: () => h.topology(), reportsPressure: true }
+    const c = controllerOf(host)
+    const chat = await run(c.reserve("llm", demand(12)))
+    chat.materialize(1)
+    h.avail = 20 * GIB
+    measure.fn = () => 10 * GIB
+    expect(await reason(c.checkAdmission(tight(16)))).toBe("system-memory")
+    expect(await reason(c.checkAdmission(tight(14)))).toBe("")
+  })
+
+  test.each([
+    [2, "normal", "healthy"],
+    [1.2, "normal", "constrained"],
+    [0.9, "normal", "critical"],
+    [0.9, "unknown", "critical"]
+  ])("a 3 GiB reserve still stops models at 1 GiB: %d free, %s", async (available, pressure, want) => {
+    const { h } = unified(available)
+    const snapshot = Effect.succeed({ available: h.avail, pressure })
+    const host = { topology: h.topology, snapshot, reportsPressure: true }
+    const c = controllerOf(host, { percent: 1, minimumGB: 3 })
+    expect((await run(c.poll())).state).toBe(want)
   })
 
   test("a tight load is refused while the system warns", async () => {

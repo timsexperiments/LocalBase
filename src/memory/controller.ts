@@ -28,11 +28,19 @@ export const WARNING_RESERVE_MULTIPLIER = 1.25
 /**
  * Where the system reports its own pressure, the reserve is a preference. As shares of it: what a
  * tight load must leave, below what idle models stop, and below what every model stops. The gaps
- * keep a tight load that uses a little more than planned from being stopped at once.
+ * keep a tight load that uses a little more than planned from being stopped at once. The floors keep
+ * a small reserve from shrinking to nothing; a reserve below a floor stays whole.
  */
-export const TIGHT_SHARE = 1 / 3
-export const TIGHT_WARNING_SHARE = 1 / 4
-export const TIGHT_CRITICAL_SHARE = 1 / 6
+interface TightLimit {
+  readonly share: number
+  readonly floor: number
+}
+const TIGHT_KEPT: TightLimit = { share: 1 / 3, floor: 2 * GIB }
+const TIGHT_WARNING: TightLimit = { share: 1 / 4, floor: 1.5 * GIB }
+const TIGHT_CRITICAL: TightLimit = { share: 1 / 6, floor: GIB }
+
+const tightBytes = (reserve: number, { share, floor }: TightLimit): number =>
+  Math.min(reserve, Math.max(floor, Math.trunc(reserve * share)))
 
 export const RECOVERY_SAMPLES = 3
 
@@ -181,14 +189,14 @@ export class Controller {
   }
 
   /** Whether a demand may leave less than the reserve. */
-  private mayTakeReserve(d: Demand): boolean {
+  mayTakeReserve(d: Demand): boolean {
     return d.tight === true && this.host.reportsPressure === true
   }
 
   /** What must stay free beside a demand. */
   private keptBytes(d: Demand): number {
     const reserve = this.reserveBytes()
-    return this.mayTakeReserve(d) ? Math.trunc(reserve * TIGHT_SHARE) : reserve
+    return this.mayTakeReserve(d) ? tightBytes(reserve, TIGHT_KEPT) : reserve
   }
 
   /** How short of memory the computer is with this much available: normal, constrained, critical or unknown. */
@@ -200,11 +208,11 @@ export class Controller {
       if (available < reserve) return "critical"
       return available < reserve * WARNING_RESERVE_MULTIPLIER ? "constrained" : "normal"
     }
-    if (reported === "unknown" || reported === "critical") return reported
-    if (available < reserve * TIGHT_CRITICAL_SHARE) return "critical"
+    if (reported === "critical" || available < tightBytes(reserve, TIGHT_CRITICAL)) return "critical"
+    if (reported === "unknown") return reported
     // macOS can warn with plenty free, so its warning counts only once the reserve is in use.
     const warned = reported !== "normal" && available < reserve
-    return warned || available < reserve * TIGHT_WARNING_SHARE ? "constrained" : "normal"
+    return warned || available < tightBytes(reserve, TIGHT_WARNING) ? "constrained" : "normal"
   }
 
   /** Whether a loaded or starting runtime took part of the reserve. */
@@ -230,11 +238,12 @@ export class Controller {
   reserve(id: string, d: Demand): Effect.Effect<Reservation, AdmissionError | ReservationExistsError> {
     const self = this
     return Effect.gen(function* () {
+      const measured = yield* self.sampleResident(() => self.mayTakeReserve(d))
       const seen = self.epoch
       const snap = yield* self.host.snapshot
       if (self.reservations.has(id)) return yield* new ReservationExistsError({ runtime: id })
       if (!self.bypass) {
-        const err = self.evaluate(d, snap, new Set(), new Map(), seen)
+        const err = self.evaluate(d, snap, new Set(), measured, seen)
         if (err !== undefined) return yield* err
       }
       const entry: Entry = {
@@ -275,7 +284,7 @@ export class Controller {
     const rel = new Set(releasing)
     const self = this
     return Effect.gen(function* () {
-      const measured = yield* self.sampleResident((id) => rel.has(id))
+      const measured = yield* self.sampleResident((id) => rel.has(id) || self.mayTakeReserve(d))
       const seen = self.epoch
       const snap = yield* self.host.snapshot
       const err = self.evaluate(d, snap, rel, measured, seen)
@@ -283,12 +292,16 @@ export class Controller {
     })
   }
 
-  /** The reservations as evaluate counts them. seen is the epoch of the sample they are judged against. */
+  /**
+   * The reservations as evaluate counts them. seen is the epoch of the sample they are judged against.
+   * growth is what the loaded runtimes were admitted for and don't hold yet, such as an empty prompt cache.
+   */
   private ledger(
     releasing: ReadonlySet<string>,
     measured: ReadonlyMap<string, number>,
     seen: number
-  ): { readonly pending: number; readonly freed: number; readonly resident: number } {
+  ): { readonly pending: number; readonly freed: number; readonly resident: number; readonly growth: number } {
+    let growth = 0
     let pending = 0
     let freed = 0
     let resident = 0
@@ -303,8 +316,9 @@ export class Controller {
       }
       resident += r.accelerator
       if (!inSample) pending += r.projected
+      else growth += Math.max(0, r.projected - (measured.get(id) ?? r.projected))
     }
-    return { pending, freed, resident }
+    return { pending, freed, resident, growth }
   }
 
   private evaluate(
@@ -324,7 +338,9 @@ export class Controller {
       confidence: d.confidence,
       nvidiaPresent: this.nvidia()
     }
-    const { pending, freed, resident } = this.ledger(releasing, measured, seen)
+    const { freed, resident, growth, ...counted } = this.ledger(releasing, measured, seen)
+    // The whole reserve absorbs that growth; a tight load leaves too little for it.
+    const pending = counted.pending + (this.mayTakeReserve(d) ? growth : 0)
     // reject attaches the figures behind the refusal.
     const reject = (f: Partial<AdmissionFields>): AdmissionError => {
       let reservedBytes = 0

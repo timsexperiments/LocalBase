@@ -139,7 +139,7 @@ export interface Reduction {
   readonly ctx?: number
 }
 
-const REDUCED_CONTEXTS = [16384, 8192]
+const REDUCED_CONTEXTS = [32768, 16384, 8192]
 
 /** What to give up, least first, before a plan is refused for memory. A context someone fixed stays. */
 export const reductionsOf = (plan: LLMPlan, contextIsFixed: boolean): ReadonlyArray<Reduction> => {
@@ -392,7 +392,7 @@ export const planLLM = (input: PlanInput): LLMPlan | RuntimeError => {
   const b = contextBudget({ cfg, spec, geometry, decision, ctxOverride, recommended, preWindow, window, ctxSize, par })
   if (reducedCtx !== undefined) {
     b.reasons.push(
-      `Too little memory was free, so this load has ${fmtInt(b.effective_context)} tokens of context. It gets its usual context the next time it loads with enough memory free.`
+      `Too little memory was free, so this load has ${fmtInt(b.effective_context)} tokens of context. It gets its usual context back once enough memory is free.`
     )
   }
   return {
@@ -488,6 +488,18 @@ export const applyObserved = (d: Demand, peaks: ReadonlyArray<ObservedPeak>, sha
     }
   }
   return d
+}
+
+/** An observed demand for the same launch without its prompt cache, which its peak may or may not have included. */
+export const withoutPromptCache = (observed: Demand, estimate: Demand): Demand => {
+  const less = (seen: number, estimated: number) =>
+    Math.min(seen, Math.max(estimated, seen - PROMPT_CACHE_RAM_MIB * 2 ** 20))
+  return {
+    ...observed,
+    unifiedBytes: less(observed.unifiedBytes, estimate.unifiedBytes),
+    hostBytes: less(observed.hostBytes, estimate.hostBytes),
+    acceleratorBytes: less(observed.acceleratorBytes, estimate.acceleratorBytes)
+  }
 }
 
 /**

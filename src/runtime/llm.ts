@@ -44,6 +44,8 @@ import { type Target, targetTask } from "./target.ts"
 export type { DefaultChoice } from "./defaultModel.ts"
 
 const LARGE_STARTUP_WEIGHTS = 10 * GIB
+/** How often, at most, a model loaded small is restarted at its usual size. */
+const RESTART_INTERVAL_MS = 5 * 60_000
 
 /** Where a load's placement inputs come from. */
 export interface PlacementSource {
@@ -209,7 +211,7 @@ const makeLLM = Effect.fnUntraced(function* (d: LLMDeps, initial: Config) {
     if (target === undefined && !cataloged) yield* ensureInstalled(d, life, modelId)
     // Placed once per load and kept with it: it does not follow free VRAM.
     const { plan, demand } = yield* chosenLoad(modelId, target, (p) => place(modelId, p, target))
-    if (plan.reduced || demand.tight === true) yield* logSmallerLoad("llm", modelId, plan.ctxSize, demand)
+    const intoReserve = d.memory.mayTakeReserve(demand)
     const running = current()?.modelId
     // Only a chat model becomes the active LLM: a decision or embedding request must not make the
     // next default a model that rejects chat.
@@ -220,14 +222,45 @@ const makeLLM = Effect.fnUntraced(function* (d: LLMDeps, initial: Config) {
       replaces: running ?? "",
       preflight: running === undefined ? undefined : switchPreflight(running, modelId),
       beforeStop: Effect.void,
-      afterStart: activates ? d.activate!("llm", modelId) : Effect.void
+      afterStart: Effect.andThen(
+        plan.reduced || intoReserve ? logSmallerLoad("llm", modelId, plan.ctxSize, demand, intoReserve) : Effect.void,
+        activates ? d.activate!("llm", modelId) : Effect.void
+      )
     }
+  })
+
+  let restarts = 0
+  let lastRestart = 0
+
+  /** Whether the idle model was loaded small and its usual load now fits, with room to spare and nothing else stopped. */
+  const outgrown = Effect.fnUntraced(function* (modelId: string) {
+    const small = () => {
+      const resident = lifecycle.resident()
+      return resident?.modelId === modelId && resident.load.details.plan.reduced && !lifecycle.busy()
+    }
+    if (!small() || Date.now() - lastRestart < RESTART_INTERVAL_MS) return false
+    const fits = Effect.gen(function* () {
+      const target = yield* switchTarget(modelId, true)
+      const full = yield* planner.plan(modelId, target)
+      const demand = yield* planner.demandFor(modelId, full, target)
+      yield* d.memory.checkAdmission(padDemand(demand, GIB), ["llm"])
+      yield* place(modelId, full, target)
+    })
+    // Another request may have come first.
+    if (!(yield* Effect.isSuccess(fits)) || !small() || Date.now() - lastRestart < RESTART_INTERVAL_MS) return false
+    lastRestart = Date.now()
+    return true
   })
 
   const kind: RuntimeKind<LlmDetails> = {
     runtime: "llm",
     rootDir: d.root,
-    selectionKey: (modelId) => d.selectionKey?.(modelId) ?? Effect.succeed(""),
+    selectionKey: Effect.fnUntraced(function* (modelId) {
+      const key = yield* d.selectionKey?.(modelId) ?? Effect.succeed("")
+      // A new key restarts the model, which then gets the size there is room for.
+      if (yield* outgrown(modelId)) restarts++
+      return restarts === 0 ? key : `${key}|${restarts}`
+    }),
     slots: ({ plan }) => plan.parallel.slots,
     prepare,
     command: Effect.fnUntraced(function* (life, { modelId, details: { plan, target } }) {

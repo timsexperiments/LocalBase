@@ -14,7 +14,7 @@ import { CPU_ONLY, type Device } from "../placement/placement.ts"
 import type { Config } from "../store/config.ts"
 import type { Store } from "../store/handle.ts"
 import { failure, type RuntimeFailure } from "./errors.ts"
-import { applyObserved, type LLMPlan, planLLM, type Reduction, reductionsOf } from "./plan.ts"
+import { applyObserved, type LLMPlan, planLLM, type Reduction, reductionsOf, withoutPromptCache } from "./plan.ts"
 import { declaredDemand, projectorFile, type Target, targetTask, weights } from "./target.ts"
 
 export interface PlannerDeps {
@@ -161,7 +161,7 @@ export class LlmPlanner {
         const peaks = yield* Effect.result(store.observedPeaks(spec.modelId, sha))
         if (Result.isSuccess(peaks)) {
           const d = applyObserved(plan.demand, peaks.success, shape)
-          if (d.confidence === "observed") return d
+          if (d.confidence === "observed") return plan.reduced ? withoutPromptCache(d, plan.demand) : d
         }
       }
       if (plan.demand.confidence === "measured") return plan.demand

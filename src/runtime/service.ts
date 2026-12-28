@@ -161,7 +161,6 @@ const makeService = Effect.fnUntraced(function* (d: ServiceDeps) {
   const prepare = Effect.fnUntraced(function* (life: Life, modelId: string) {
     const target = yield* launchTarget(life, modelId)
     const { demand: needed } = yield* chosenLoad(target)
-    if (needed.tight === true) yield* logSmallerLoad(modality, modelId, undefined, needed)
     const spec = specFor(target)
     const installed =
       spec !== undefined ? yield* Effect.result(ensureInstalled(d, life, modelId)) : Result.succeed(undefined)
@@ -174,7 +173,9 @@ const makeService = Effect.fnUntraced(function* (d: ServiceDeps) {
       replaces: previous,
       preflight: sized ? refusalContext(previous, modelId) : undefined,
       beforeStop: Effect.andThen(activates ? d.activate!(d.kind, modelId) : Effect.void, Effect.fromResult(installed)),
-      afterStart: Effect.void
+      afterStart: d.memory.mayTakeReserve(needed)
+        ? logSmallerLoad(modality, modelId, undefined, needed, true)
+        : Effect.void
     }
   })
 
@@ -226,7 +227,8 @@ const makeService = Effect.fnUntraced(function* (d: ServiceDeps) {
         yield* d.activate(d.kind, replaced)
         return true
       }),
-      demand: (life, modelId) => Effect.flatMap(launchTarget(life, modelId), demand),
+      demand: (life, modelId) =>
+        Effect.map(Effect.flatMap(launchTarget(life, modelId), chosenLoad), (load) => load.demand),
       isActive: (modelId) => activeModel() === modelId
     },
     peakKey: ({ details: { target } }) => {

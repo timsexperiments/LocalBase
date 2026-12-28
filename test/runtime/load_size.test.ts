@@ -2,10 +2,18 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // A chat model loads smaller, then into the reserve, before it is refused for memory.
 import { expect, test } from "bun:test"
+import { Effect } from "effect"
+import { join } from "node:path"
+import { primary } from "../../src/catalog/spec.ts"
 import { AdmissionError } from "../../src/memory/admission.ts"
-import { GIB } from "../../src/memory/estimate.ts"
+import { GIB, launchShape } from "../../src/memory/estimate.ts"
+import { CPU_ONLY } from "../../src/placement/placement.ts"
+import { hostPlacement } from "../../src/runtime/hostPlacement.ts"
+import { IdleRecovery } from "../../src/runtime/recovery.ts"
 import type { Config } from "../../src/store/config.ts"
-import { controller, MODEL_A, newTestLLM, run, StepHost, use } from "./llmtest.ts"
+import { writeMoEGGUF } from "../placement/placementtest.ts"
+import { controller, MODEL_A, MODEL_B, newTestLLM, run, StepHost, use } from "./llmtest.ts"
+import { addPeer } from "./servicetest.ts"
 
 class Mac extends StepHost {
   readonly reportsPressure = true
@@ -50,4 +58,89 @@ test("a preview answers as the load would", async () => {
   const { m } = await newTestLLM(controller(new Mac(14)))
   const { preview, demand } = await run(m.previewAdmission(MODEL_A, false))
   expect([preview.err, demand.tight]).toEqual([undefined, true])
+})
+
+test("a model loaded small gets its usual load back once there is room", async () => {
+  const host = new Mac(14)
+  const { m } = await newTestLLM(controller(host))
+  await use(m, MODEL_A)
+  host.avail = 6 * GIB
+  await use(m, MODEL_A)
+  expect(m.running().plan?.reduced).toBe(true)
+  host.avail = 48 * GIB
+  await use(m, MODEL_A)
+  expect(m.running().plan?.reduced).toBe(false)
+})
+
+test("a computer without a GPU shrinks a load its placement has no room for", async () => {
+  const memory = controller(new StepHost(14))
+  const { m, models, store } = await newTestLLM(memory)
+  const { filename, expectedSizeBytes } = primary(m.d.catalog.byId(MODEL_B)!)!
+  writeMoEGGUF(join(models, filename), expectedSizeBytes)
+  const gpus = () => Effect.succeed([])
+  m.setPlacementSource(await run(hostPlacement({ store, deviceId: "d", platform: CPU_ONLY, memory, gpus })))
+  m.setConfig({ ...m.config(), ctxSize: 32768 })
+  expect(await use(m, MODEL_B)).toBeUndefined()
+  expect(m.running().plan?.reduced).toBe(true)
+})
+
+/** MODEL_A's runtime with an idle 4 GiB image model beside it. */
+const besideIdleImage = async (host: StepHost) => {
+  const mem = controller(host)
+  const recovery = new IdleRecovery(mem)
+  recovery.settleTimeoutMs = 300
+  recovery.settleIntervalMs = 20
+  const { m } = await newTestLLM(mem, { recovery })
+  m.setConfig({ ...m.config(), ctxSize: 32768 })
+  recovery.add(m)
+  return { m, mem, image: await addPeer({ mem, host, recovery }, "image", 4 * GIB) }
+}
+
+test("idle models stop before a load takes from the reserve", async () => {
+  const host = new Mac(48)
+  const { m, mem, image } = await besideIdleImage(host)
+  host.avail = 11.5 * GIB
+  expect(await use(m, MODEL_A)).toBeUndefined()
+  expect([mem.tight(), image.stopped]).toEqual([true, true])
+})
+
+test("a switch counts both the model it replaces and the idle ones it can stop", async () => {
+  const host = new StepHost(48)
+  const { m, mem, image } = await besideIdleImage(host)
+  await use(m, MODEL_B)
+  const held = mem.reserved().get("llm")!
+  host.avail = 13 * GIB
+  const release = mem.release.bind(mem)
+  mem.release = (id, entry) => {
+    release(id, entry)
+    if (id === "llm" && entry.projected === held) host.avail += held
+  }
+  expect(await use(m, MODEL_A)).toBeUndefined()
+  expect(image.stopped).toBe(true)
+})
+
+test("a load that no longer fits when it starts is sized again", async () => {
+  const host = new StepHost(23.2)
+  const mem = controller(host)
+  const { m } = await newTestLLM(mem, { recovery: new IdleRecovery(mem) })
+  m.setConfig({ ...m.config(), ctxSize: 32768 })
+  const reserve = mem.reserve.bind(mem)
+  mem.reserve = (id, demand) => {
+    host.avail = 22.5 * GIB
+    return reserve(id, demand)
+  }
+  expect(await use(m, MODEL_A)).toBeUndefined()
+  expect(m.running().plan?.reduced).toBe(true)
+})
+
+test("without its prompt cache a model counts for less than its peak with one", async () => {
+  const { m, store } = await newTestLLM(controller(new StepHost(22)))
+  m.setConfig({ ...m.config(), ctxSize: 32768, ctxMode: "explicit" })
+  const { demand, launch } = await run(m.plan(MODEL_A))
+  const artifactSha256 = primary(m.d.catalog.byId(MODEL_A)!)!.sha256
+  const peakBytes = Math.trunc(demand.unifiedBytes * 0.95)
+  const peak = { modelId: MODEL_A, artifactSha256, launchShape: launchShape(launch), method: "footprint", peakBytes }
+  await run(store.recordObservedPeak(peak))
+  expect(await use(m, MODEL_A)).toBeUndefined()
+  expect(m.running().plan?.promptCacheMiB).toBe(0)
 })
