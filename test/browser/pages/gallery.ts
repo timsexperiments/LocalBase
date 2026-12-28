@@ -4,8 +4,10 @@
  * A picture of every page and of the states a page can be in, for a person to look at. Each state is
  * also checked for accessibility violations and for overflow on the narrowest phone.
  */
-import { mkdirSync, writeFileSync } from "node:fs"
+import { Effect } from "effect"
+import { mkdirSync, truncateSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
+import { loadWithFormer } from "../../catalog/former.ts"
 import { CHAT } from "../gateway.ts"
 import { type Hub, startHub } from "../hub.ts"
 import { FINDINGS, type Lab, PASSED } from "../lab.ts"
@@ -39,6 +41,17 @@ interface State {
 }
 
 const NARROWEST = 320
+
+/** Leaves part of the running download on disk, since the hub's proxy never sends any of it. */
+const leavePartial = async ({ gateway, tab }: Scene) => {
+  const id = await tab.evaluate(`document.querySelector("[id^=download-act-]").id.slice("download-act-".length)`)
+  const model = (await Effect.runPromise(loadWithFormer())).byId(String(id))!
+  const models = join(gateway.root, "models", model.kind)
+  const { filename, expectedSizeBytes } = model.artifacts[0]!
+  mkdirSync(models, { recursive: true, mode: 0o700 })
+  writeFileSync(join(models, `${filename}.partial`), "", { mode: 0o600 })
+  truncateSync(join(models, `${filename}.partial`), Math.floor(expectedSizeBytes / 3))
+}
 
 /** A change of theme fades each color, and a picture taken during that shows neither theme. */
 const END_TRANSITIONS = `for (const animation of document.getAnimations()) if (animation instanceof CSSTransition) animation.finish()`
@@ -247,7 +260,9 @@ const INSTALLED: ReadonlyArray<State> = [
   { name: "library-installing", arrange: at("/app/models") },
   {
     name: "library-cancelled",
-    arrange: async ({ tab }) => {
+    arrange: async (scene) => {
+      const { tab } = scene
+      await leavePartial(scene)
       await tab.evaluate(click("[id^=download-] button[value=cancel]"))
       await tab.until("the cancel", `!!document.querySelector("[id^=download-] button[value=resume]")`)
     }

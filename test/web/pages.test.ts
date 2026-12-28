@@ -477,7 +477,7 @@ describe("models", () => {
       { ...bare, api: discovery({ preview: GOOD }) },
       `/app/models/get?hub=1&q=${encodeURIComponent("https://huggingface.co/org/Good-Model-GGUF/blob/main/m-IQ2_XS.gguf")}`,
       ["1 result<", "Good-Model-GGUF", `name="selector" value="m-IQ2_XS.gguf" data-row-selector`],
-      ["Recently updated"]
+      ["Last updated"]
     ],
     [
       "looks through the tested models as a person types, by every word",

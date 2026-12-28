@@ -48,8 +48,8 @@
       <div class="mt-3 flex flex-wrap items-center justify-between gap-2">
         <p class="text-sm text-muted" aria-live="polite">{{len .Cards}} result{{if ne (len .Cards) 1}}s{{end}}{{if .Cached}}, from the local cache{{end}}</p>
         {{if not .Pasted}}<nav class="segmented" aria-label="Sort results">
-          <a href="/app/models/get?q={{.Query}}&filter={{.Filter}}&hub=1" {{if eq .Sort "downloads"}}aria-current="page"{{end}}>Most downloaded</a>
-          <a href="/app/models/get?q={{.Query}}&filter={{.Filter}}&hub=1&sort=updated" {{if eq .Sort "updated"}}aria-current="page"{{end}}>Recently updated</a>
+          <a href="/app/models/get?q={{.Query}}&filter={{.Filter}}&hub=1" {{if eq .Sort "downloads"}}aria-current="page"{{end}}>Downloads</a>
+          <a href="/app/models/get?q={{.Query}}&filter={{.Filter}}&hub=1&sort=updated" {{if eq .Sort "updated"}}aria-current="page"{{end}}>Last updated</a>
         </nav>{{end}}
       </div>
       <ul class="list-group mt-3" aria-label="Hugging Face models">
