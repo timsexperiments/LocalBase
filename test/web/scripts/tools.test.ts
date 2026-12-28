@@ -4,6 +4,7 @@ import { describe, expect, test } from "bun:test"
 import { delta, events, script, useGlobals } from "./support.ts"
 
 const tools = await script("tools")
+const media = await script("chat-media")
 const globals = useGlobals()
 
 const answering = (response: () => Response) => globals({ fetch: async () => response() })
@@ -77,9 +78,9 @@ describe("generation tools", () => {
   test.each([
     ["temperature", () => tools.chatParameters({ temperature: 3 })],
     ["maximum output tokens", () => tools.chatParameters({ max_tokens: 0 })],
-    ["image size", () => tools.imageParameters({ size: "9x9" })],
-    ["seed", () => tools.imageParameters({ seed: -1 })],
-    ["steps", () => tools.imageParameters({ steps: 151 })]
+    ["image size", () => media.imageParameters({ size: "9x9" })],
+    ["seed", () => media.imageParameters({ seed: -1 })],
+    ["steps", () => media.imageParameters({ steps: 151 })]
   ])("an out-of-range %s is refused", (field, parameters) => {
     expect(parameters).toThrow(`Invalid ${field}.`)
   })

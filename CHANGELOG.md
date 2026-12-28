@@ -10,6 +10,9 @@ See the [versioning policy](docs/versioning.md) for what is stable before 1.0.
 
 - **Chat keeps every chat, and the files in them.** With "Keep chats on this device" on, there is no limit of 30 any more, chats are listed by when you last used them, and attached files are there after a reload. Chats saved before move over by themselves.
 
+- **Replies and messages keep their versions.** "Try again" adds another answer beside the one there is, and any of your messages can be edited. Step through the versions with the arrows. A retry that fails leaves the old reply.
+- **You can use another chat while a reply arrives.** The reply goes on, a dot marks its chat, and it is there when you return, up to three at a time.
+
 ### Changed
 
 - **A chat's temperature, length and media settings stay with that chat**, not only until the page reloads.

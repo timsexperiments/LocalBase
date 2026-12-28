@@ -125,20 +125,15 @@ export const CHAT_JOURNEYS: ReadonlyArray<Journey> = [
     }
   },
   {
-    name: "the newest message can be edited: Cancel changes nothing, and sending replaces it",
+    name: "any message can be edited: Cancel changes nothing, and the original stays as a version",
     run: async ({ tab }) => {
       await openNewChat(tab)
       await say(tab, "one")
       await say(tab, "two")
       const before = await tab.evaluate(TALK)
-      need(
-        (await tab.evaluate(`document.querySelectorAll("${EDIT}").length`)) === 1,
-        "not only the newest can be edited"
-      )
-
       await tab.evaluate(click(EDIT))
-      const editing = `!document.querySelector("[data-editing]").hidden && document.querySelector("#chat-input").value.endsWith("Answer to two")`
-      await tab.until("the message in the box", editing)
+      const editing = `!document.querySelector("[data-editing]").hidden && document.querySelector("#chat-input").value.endsWith("Answer to one")`
+      await tab.until("the first message in the box", editing)
       await tab.evaluate(click("[data-cancel-edit]"))
       await tab.until("the box to clear", `document.querySelector("#chat-input").value === ""`)
       need(JSON.stringify(await tab.evaluate(TALK)) === JSON.stringify(before), "Cancel changed the chat")
@@ -146,11 +141,62 @@ export const CHAT_JOURNEYS: ReadonlyArray<Journey> = [
       await tab.evaluate(click(EDIT))
       await tab.until("the message in the box", editing)
       await say(tab, "three")
-      const after = (await tab.evaluate(TALK)).join(" / ")
-      need(
-        /Answer to one.*Answer to three/.test(after) && !after.includes("Answer to two"),
-        `the chat now reads: ${after}`
-      )
+      const talk = async () => (await tab.evaluate(TALK)).join(" / ") as string
+      need(!/Answer to (one|two)/.test(await talk()), `the chat now reads: ${await talk()}`)
+
+      await tab.open(await tab.evaluate("location.pathname + location.search"))
+      await tab.until("the edited chat", replyIncludes("Answer to three"))
+      await tab.evaluate(click("[data-step='-1']"))
+      const original = await talk()
+      need(/Answer to one.*Answer to two/.test(original), `the original now reads: ${original}`)
+      const focus = await tab.evaluate(`document.activeElement?.dataset.step ?? document.activeElement?.outerHTML`)
+      need(focus === "1", `after the first version the focus is on ${focus}`)
+    }
+  },
+  {
+    name: "Try again keeps the reply there was, also when the new one fails",
+    run: async ({ tab }) => {
+      await openNewChat(tab)
+      await say(tab, "a question")
+      const again = click("[aria-label='Try again for this reply']")
+      const versions = `document.querySelector("[data-messages] article:last-child .versions")?.textContent ?? ""`
+      await tab.evaluate(again)
+      await tab.until("a second version", `(${versions}).includes("2 of 2")`)
+
+      const refuse = await tab.intercept("*/_localbase/runs/v1/chat/completions", () => ({
+        status: 500,
+        body: { error: { message: "Out of order." } }
+      }))
+      await tab.evaluate(again)
+      await tab.until("the failure", `/Out of order/.test(document.querySelector("[data-error-box]").textContent)`)
+      await refuse()
+      tab.problems.length = 0
+      need((await tab.evaluate(versions)).includes("2 of 2"), "a failed retry changed the versions")
+      need(await tab.evaluate(replyIncludes("Answer to a question")), "a failed retry took the reply away")
+    }
+  },
+  {
+    name: "another chat can be opened and used while a reply arrives, and the reply is found after",
+    run: async ({ tab }) => {
+      await openNewChat(tab)
+      await sendMessage(tab, "fake:slow 200")
+      await tab.until("the reply to start", replyIncludes("w3 "))
+      const slow: string = await tab.evaluate("location.pathname + location.search")
+      await tab.evaluate(click(".chat-head [data-new-chat]"))
+      await tab.until("an empty chat", `document.querySelectorAll("[data-messages] article").length === 0`)
+      need(!(await tab.evaluate(IS_SENDING)), "Stop is shown in a chat with nothing to stop")
+      await tab.evaluate(click("[data-open-drawer]"))
+      const dots = `document.querySelectorAll("#chat-drawer .chat-row-dot").length`
+      need((await tab.evaluate(dots)) === 1, "the chat that is replying has no dot")
+      await tab.evaluate(`${chatRow("fake:slow 200")}.querySelector("a").click()`)
+      await tab.until("the reply again", replyIncludes("w3 "))
+
+      // A chat that isn't open after a reload is collected too.
+      await tab.open("/app/chat?new=1")
+      await tab.evaluate(click("[data-open-drawer]"))
+      await tab.until("the reply to end", `${dots} === 0`, 30_000)
+      await tab.open(slow)
+      await needWholeReply(tab, 200)
     }
   },
   {

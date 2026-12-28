@@ -653,6 +653,12 @@
   .chat-group {
     @apply px-3 pt-3 pb-1 text-xs font-semibold text-muted;
   }
+  .chat-row-dot {
+    @apply mr-1.5 inline-block size-2 align-middle;
+  }
+  .versions {
+    @apply inline-flex items-center text-sm text-muted tabular-nums;
+  }
   .chat-row {
     @apply flex min-w-0 items-center gap-0.5 rounded-xl;
   }

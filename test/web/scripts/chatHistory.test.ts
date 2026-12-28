@@ -4,6 +4,7 @@ import { describe, expect, test } from "bun:test"
 import { chatOf, delta, events, MemoryStorage, script } from "./support.ts"
 
 const core = await script("chat-core")
+const folding = await script("chat-compact")
 const store = await script("chat-store")
 
 const message = (id: string, role: "user" | "assistant", text: string, more: object = {}) => ({
@@ -66,6 +67,39 @@ describe("a saved chat", () => {
       expect(merged.messages.at(-1).text).toBe("from here")
       expect(core.versionsOf(merged, merged.messages[2]).map((m: any) => m.id)).toEqual(["3", "4"])
     }
+  })
+})
+
+describe("versions", () => {
+  const talk = () => {
+    const chat = chatOf([])
+    for (const id of ["u1", "a1", "u2", "a2"])
+      core.addMessage(chat, message(id, id[0] === "u" ? "user" : "assistant", id))
+    return chat
+  }
+  const line = (chat: any) => chat.messages.map((m: any) => m.id).join(" ")
+
+  test("an edited message leaves the original, and what followed it as it was left", () => {
+    const chat = talk()
+    core.branchAt(chat, chat.messages[3])
+    core.addMessage(chat, message("a2b", "assistant", "again"))
+    core.showVersion(chat, chat.all[3])
+    core.branchAt(chat, chat.messages[0])
+    core.addMessage(chat, message("u1b", "user", "edited"))
+    core.addMessage(chat, message("a1b", "assistant", "new"))
+    expect(line(chat)).toBe("u1b a1b")
+    core.showVersion(chat, core.versionsOf(chat, chat.messages[0])[0])
+    expect(line(chat)).toBe("u1 a1 u2 a2")
+  })
+
+  test("another answer that never came leaves the one there was", () => {
+    const chat = talk()
+    const old = chat.messages[3]
+    core.branchAt(chat, old)
+    const answer = message("a2b", "assistant", "")
+    core.addMessage(chat, answer)
+    core.dropMessage(chat, answer, old)
+    expect([line(chat), core.versionsOf(chat, old)]).toEqual(["u1 a1 u2 a2", [old]])
   })
 })
 
@@ -189,7 +223,7 @@ describe("compaction", () => {
   })
 
   const compact = (post: () => Promise<Response>, signal = new AbortController().signal) =>
-    core.compact({
+    folding.compact({
       model: { id: "m" },
       messages: turns,
       covered: turns.slice(0, 2),

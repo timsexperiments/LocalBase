@@ -2,8 +2,8 @@
 // Conversations live in this browser only (chat-store.js). Pure logic is in chat-core.js and
 // markdown.js.
 import {
-  addMessage, branchAt, chatContext, compact, contextWindow, dropMessage, goneFiles, groupChats, interruptReply, learnContext, overflowContext,
-  phaseLabel, planCompaction, promptBudget, steerAbortReason, streamText, titleFrom, toolOverhead, visibleMessages,
+  addMessage, branchAt, chatContext, contextWindow, dropMessage, goneFiles, groupChats, interruptReply, learnContext, overflowContext,
+  phaseLabel, planCompaction, promptBudget, showVersion, steerAbortReason, streamText, titleFrom, toolOverhead, versionsOf, visibleMessages,
 } from "./chat-core.js";
 import * as store from "./chat-store.js";
 import { attachmentAccept, chatRequestError, readAttachments } from "./attachments.js";
@@ -53,7 +53,7 @@ async function refreshDefault() {
 }
 // Conversations whose model the person chose in the picker (not saved).
 const picked = new Set();
-const fresh = () => ({ id: uuid(), title: "New chat", model: defaultModelId(), updated: Date.now(), all: [], messages: [] });
+const fresh = (id = uuid()) => ({ id, title: "New chat", model: defaultModelId(), updated: Date.now(), all: [], messages: [] });
 
 // --- state ----------------------------------------------------------------------
 
@@ -78,9 +78,14 @@ try {
   historyError = "Your saved chats could not be opened, so chats from now on last until this tab closes. Nothing was removed. Reload to try again, or clear them in Settings.";
 }
 let active;
-let abort = null; // the running reply or compaction
-let running = null; // {conversation, answer} while a reply streams
-let compactingSince = 0; // "Compact now" in progress
+// The work of each chat this page follows, by the chat's id: {controller, answer} while a reply
+// arrives, {controller, compactingSince} while "Compact" runs. It goes on when another chat is open.
+const live = new Map();
+const liveHere = () => live.get(active.id);
+// Each reply holds a connection, and a browser allows few to one address.
+const maxLive = 3;
+const waiting = new Set(); // chats with a reply this page isn't following yet, or another tab is
+const problems = new Map(); // what went wrong in a chat that wasn't open, to show when it is
 // Files attached to the draft; a read in progress is dropped (epoch) when
 // the conversation or model changes under it.
 let draft = [];
@@ -104,9 +109,11 @@ let catalog = [];
 const permissions = JSON.parse($("#chat-permissions").textContent || "[]");
 const mediaUrls = [];
 
+const uuidShape = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 function select(id) {
   if (active && id !== active.id) {
     dropRead();
+    dismissErrors();
     cancelDictation();
     draft = [];
     if (editing) {
@@ -114,13 +121,15 @@ function select(id) {
       input.value = "";
       $("[data-editing]").hidden = true;
     }
+    if (persistent && !liveHere()) store.unloadFiles(active);
   }
-  if (active && id !== active.id && persistent) store.unloadFiles(active);
   active = conversations.find((c) => c.id === id);
+  // An empty chat isn't kept once it is left.
+  conversations = conversations.filter((c) => c.messages.length || c === active);
   if (!active) {
-    // Reuse an empty conversation rather than adding one per visit.
-    active = conversations.find((c) => !c.messages.length) ?? fresh();
-    if (!conversations.includes(active)) conversations.unshift(active);
+    // The same id after a reload, so the unsent message is still this chat's.
+    active = fresh(uuidShape.test(id) ? id : undefined);
+    conversations.unshift(active);
   }
   openFiles(active);
   const url = new URL(location.href);
@@ -129,6 +138,26 @@ function select(id) {
   // The shell's "Generating…" pill hides for runs shown on this page.
   document.body.dataset.runPage = `/app/chat?conversation=${active.id}`;
   runs.notify();
+  setBusy();
+  problems.get(active.id)?.();
+  problems.delete(active.id);
+}
+
+/** Opens a chat of the list. A reply that is arriving in the one that was open goes on. */
+function open(id) {
+  select(id);
+  follow = true;
+  render();
+  if (drawer.open) drawer.close();
+  // On touch screens, opening the keyboard would hide the conversation.
+  if (preciseKeyboard.matches) input.focus();
+  collect();
+}
+
+/** Shows what went wrong in a chat: now if it is open, else when it is opened. */
+function fail(conversation, show) {
+  if (conversation === active) show();
+  else problems.set(conversation.id, show);
 }
 
 // The files of the open chat are read when it opens. Sending waits for them.
@@ -330,19 +359,23 @@ function renderConversations() {
       const title = document.createElement("span");
       title.className = "chat-row-title";
       title.textContent = c.title || "New chat";
+      if (live.has(c.id) || waiting.has(c.id)) {
+        const dot = document.createElement("span");
+        dot.className = "run-dot chat-row-dot";
+        const said = document.createElement("span");
+        said.className = "sr-only";
+        said.textContent = "Replying: ";
+        title.prepend(dot, said);
+      }
       a.append(title);
       const line = rowLine(c, query);
       if (line.textContent) a.append(line);
       if (c === active) a.setAttribute("aria-current", "page");
       a.addEventListener("click", (e) => {
+        // A click that asks for a new tab or window gets one.
+        if (e.metaKey || e.ctrlKey || e.shiftKey) return;
         e.preventDefault();
-        if (abort) return;
-        select(c.id);
-        render();
-        drawer.close();
-        // On touch screens, opening the keyboard would hide the conversation.
-        if (preciseKeyboard.matches) input.focus();
-        reattach();
+        open(c.id);
       });
       li.append(a);
       if (c.messages.length) {
@@ -519,9 +552,8 @@ function messageNode(m) {
       const actions = document.createElement("div");
       actions.className = "message-actions";
       if (m.text) actions.append(copyButton(() => m.text, "Copy"));
-      // The newest message only: anything earlier would change what later replies answered.
-      const newest = active.messages.findLast((x) => x.role === "user");
-      if (m === newest && !abort && m !== editing) actions.append(button("Edit", "md-copy", () => startEdit(m), { "aria-label": "Edit your message" }));
+      if (!liveHere() && m !== editing) actions.append(button("Edit", "md-copy", () => startEdit(m), { "aria-label": "Edit your message" }));
+      actions.append(...versionNav(m, "message"));
       if (actions.childElementCount) article.append(actions);
     }
     const gone = goneFiles(m).length;
@@ -576,22 +608,60 @@ function messageNode(m) {
     }
     if (m.text) actions.append(copyButton(() => m.text, "Copy"));
     // Another answer to the same message, on the newest reply only.
-    if (!abort && m === active.messages.at(-1) && (m.text || m.interrupted))
+    if (!liveHere() && m === active.messages.at(-1))
       actions.append(button("Try again", "md-copy", () => retry(active), { "aria-label": "Try again for this reply" }));
     if (!m.text && !m.interrupted && !m.reasoning) {
       const none = document.createElement("span");
       none.className = "text-sm text-muted";
-      none.textContent = "No response received.";
+      none.textContent = waiting.has(active.id) ? "The reply is arriving in another tab, or is next in line." : "No response received.";
       actions.append(none);
     }
     // Folding older turns by hand, offered on the last reply once there are
     // at least two turns still sent verbatim.
-    if (!abort && m === active.messages.at(-1) &&
+    if (!liveHere() && m === active.messages.at(-1) &&
       visibleMessages(active.messages, active.compaction).filter(({ role }) => role === "user").length >= 2)
       actions.append(button("Compact now", "md-copy", compactNow));
+    actions.prepend(...versionNav(m, "reply"));
     article.append(actions);
   }
   return article;
+}
+
+/** "‹ 2 of 3 ›" where a message or reply has other versions, or nothing. */
+function versionNav(m, what) {
+  const versions = versionsOf(active, m);
+  if (versions.length < 2 || liveHere()) return [];
+  const at = versions.indexOf(m);
+  const group = document.createElement("span");
+  group.className = "versions";
+  group.setAttribute("role", "group");
+  group.setAttribute("aria-label", `Versions of this ${what}`);
+  const go = (step, label, path) => {
+    const b = button("", "icon-btn", () => turnTo(versions[at + step], step), { "aria-label": `${label} version`, "data-step": step });
+    b.innerHTML = `<svg aria-hidden="true" viewBox="0 0 24 24" class="size-4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="${path}"/></svg>`;
+    b.disabled = !versions[at + step];
+    return b;
+  };
+  const count = document.createElement("span");
+  count.textContent = `${at + 1} of ${versions.length}`;
+  group.append(go(-1, "Previous", "M14.5 6 9 12l5.5 6"), count, go(1, "Next", "m9.5 6 5.5 6-5.5 6"));
+  return [group];
+}
+
+// Another version, in the same place on the screen and with the focus where it was.
+function turnTo(m, step) {
+  const versions = versionsOf(active, m);
+  const articleOf = (id) => list.querySelector(`article[data-id="${CSS.escape(id)}"]`);
+  const before = articleOf(active.messages.find((x) => versions.includes(x)).id).getBoundingClientRect().top;
+  if (editing) cancelEdit();
+  showVersion(active, m);
+  save(active);
+  render(false);
+  const article = articleOf(m.id);
+  follow = false;
+  log.scrollTop += article.getBoundingClientRect().top - before;
+  (article.querySelector(`[data-step="${step}"]:enabled`) ?? article.querySelector("[data-step]:enabled")).focus({ preventScroll: true });
+  announce(`Version ${versions.indexOf(m) + 1} of ${versions.length}`);
 }
 
 // dividerNode marks where the compacted prefix ends.
@@ -621,15 +691,15 @@ function dividerNode(c) {
   return details;
 }
 
-function compactingNode() {
+function compactingNode(since) {
   const p = document.createElement("p");
   p.className = "working text-sm text-muted";
   p.dataset.compacting = "";
-  p.textContent = phaseLabel("compacting", (Date.now() - compactingSince) / 1000);
+  p.textContent = phaseLabel("compacting", (Date.now() - since) / 1000);
   return p;
 }
 
-function render() {
+function render(toEnd = true) {
   $("#chat-title").textContent = active.title;
   $("[data-rename]").disabled = !active.messages.length;
   // A chat's name reaches the browser's history, so only for someone who chose to keep chats here.
@@ -641,11 +711,12 @@ function render() {
     nodes.push(messageNode(m));
     if (active.compaction?.through === m.id) nodes.push(dividerNode(active.compaction));
   }
-  if (compactingSince) nodes.push(compactingNode());
+  const since = liveHere()?.compactingSince;
+  if (since) nodes.push(compactingNode(since));
   list.replaceChildren(...nodes);
   empty.hidden = active.messages.length > 0;
   renderConversations();
-  scrollToEnd();
+  if (toEnd) scrollToEnd();
 }
 
 function rerenderMessage(m) {
@@ -712,8 +783,9 @@ function renderModel() {
 // While a reply streams, Stop shows; typing turns Send into "Send now", which
 // interrupts the reply (keeping its partial text) and starts the next turn.
 function updateSend() {
-  const busy = !!abort;
-  const steerable = busy && running?.conversation === active && !!input.value.trim();
+  const work = liveHere();
+  const busy = !!work;
+  const steerable = !!work?.answer && !!input.value.trim();
   stopButton.hidden = !busy;
   sendButton.hidden = busy && !steerable;
   const label = busy ? "Send now (interrupts reply)" : "Send";
@@ -722,10 +794,9 @@ function updateSend() {
 }
 
 function setBusy() {
-  if (abort) cancelDictation();
+  if (liveHere()) cancelDictation();
   updateSend();
   renderDraft();
-  for (const b of $$("[data-new-chat]")) b.disabled = !!abort;
 }
 
 async function apiError(response) {
@@ -736,6 +807,8 @@ async function apiError(response) {
   } catch {}
   return `The gateway answered ${response.status}.`;
 }
+
+const compact = async (options) => (await import("./chat-compact.js")).compact(options);
 
 // post sends a chat-completions request as the signed-in person.
 const post = (body, signal) => api("/v1/chat/completions", jsonRequest(body, signal));
@@ -771,17 +844,18 @@ function readyModel(conversation) {
 // send starts a reply, or explains why it cannot and returns false (the
 // caller keeps the draft). Sending while this conversation's reply streams
 // steers: that reply is marked interrupted and stopped.
-// Editing the newest message: nothing changes until it's sent, and Cancel leaves it all as it was.
+// Editing a message: nothing changes until it's sent, and then the original and what followed it are
+// an earlier version.
 let editing = null;
 const saidGone = new Set(); // chats whose missing files were mentioned
 function showEditing() {
   $("[data-editing]").hidden = !editing;
 }
 function startEdit(m) {
-  if (abort) return;
+  if (liveHere()) return;
   editing = m;
   input.value = m.text;
-  draft = m.attachments ? [...m.attachments] : [];
+  draft = (m.attachments ?? []).filter((a) => !a.gone);
   renderDraft();
   grow();
   updateSend();
@@ -806,12 +880,19 @@ function cancelEdit() {
 }
 $("[data-cancel-edit]").addEventListener("click", cancelEdit);
 
+function tooMany() {
+  if (live.size < maxLive) return false;
+  showError("Three replies are on their way in other chats. Wait for one to finish, or stop one.");
+  return true;
+}
+
 async function send(text) {
   const chat = active;
   await filesReady;
   if (chat !== active) return false;
-  const steering = !!abort && running?.conversation === active;
-  if (abort && !steering) return false;
+  const work = liveHere();
+  if (work && !work.answer) return false;
+  if (!work && tooMany()) return false;
   errorBox.replaceChildren();
   const model = readyModel(active);
   if (!model) return false;
@@ -828,19 +909,19 @@ async function send(text) {
     showError(problem);
     return false;
   }
-  if (steering) {
-    const old = running.answer;
+  if (work) {
+    const old = work.answer;
     Object.assign(old, interruptReply(old, "Interrupted"));
     delete old.protocol;
     delete old.pending;
     delete old.pendingText;
-    abort.abort(steerAbortReason);
+    work.controller.abort(steerAbortReason);
   }
   strip.refused(null);
   if (replaced >= 0) branchAt(conversation, editing);
   editing = null;
   showEditing();
-  if (!conversation.messages.length) conversation.title = text ? titleFrom(text) : "Attachments";
+  if (!conversation.all.length) conversation.title = text ? titleFrom(text) : "Attachments";
   const gone = conversation.messages.flatMap(goneFiles).length;
   if (gone && !saidGone.has(conversation.id)) {
     saidGone.add(conversation.id);
@@ -868,7 +949,7 @@ function renderDraft() {
   draftList.hidden = !draft.length;
   const accept = attachmentAccept(currentModel());
   attachInput.accept = accept;
-  attachButton.disabled = !canChat || !accept || !!abort || reading;
+  attachButton.disabled = !canChat || !accept || !!liveHere() || reading;
   paintNote();
 }
 
@@ -880,7 +961,7 @@ let dictationNote = "";
 
 function paintNote() {
   $("[data-composer-note]").textContent = reading ? "Reading files…" : dictationNote;
-  if (dictateButton) dictateButton.disabled = !canChat || !!abort;
+  if (dictateButton) dictateButton.disabled = !canChat || !!liveHere();
 }
 
 const cancelDictation = () => dictation?.cancel();
@@ -915,7 +996,7 @@ attachInput.addEventListener("change", async () => {
   const files = [...attachInput.files];
   attachInput.value = "";
   const model = currentModel();
-  if (!files.length || !model || abort || reading) return;
+  if (!files.length || !model || liveHere() || reading) return;
   const epoch = attachEpoch;
   reading = true;
   renderDraft();
@@ -937,14 +1018,19 @@ attachInput.addEventListener("change", async () => {
   }
 });
 
-async function reply(conversation, model) {
+// Only one tab follows a reply: the one that asked for it, or the first to find it after that.
+const lockName = (answer) => `localbase.reply.${answer.id}`;
+
+/** Gets the reply to a chat's last message. `instead` is the earlier version it stands beside. */
+async function reply(conversation, model, instead) {
   const history = [...conversation.messages];
   const answer = { id: uuid(), role: "assistant", text: "", pending: true };
   addMessage(conversation, answer);
   save(conversation);
   const controller = new AbortController();
-  abort = controller;
-  running = { conversation, answer };
+  const work = { controller, answer };
+  live.set(conversation.id, work);
+  navigator.locks.request(lockName(answer), () => work.over || new Promise((done) => (work.done = done)));
   let phase = { name: "waiting", since: Date.now() };
   const paintPhase = () => {
     // Once words are arriving there is nothing to wait for, and saying so would be wrong.
@@ -968,7 +1054,7 @@ async function reply(conversation, model) {
   const update = () => {
     if (!frame) frame = requestAnimationFrame(() => {
       frame = 0;
-      rerenderMessage(answer);
+      if (conversation === active) rerenderMessage(answer);
     });
   };
   // Fold older turns into a summary when the prompt would not fit; returns
@@ -982,7 +1068,7 @@ async function reply(conversation, model) {
     compaction = conversation.compaction = result.compaction;
     save(conversation);
     if (conversation === active) render();
-    if (result.error) warn(dropWarning(result.error));
+    if (result.error && conversation === active) warn(dropWarning(result.error));
     setPhase("waiting");
     return true;
   };
@@ -1054,20 +1140,21 @@ async function reply(conversation, model) {
       Object.assign(answer, interruptReply(answer, steered ? "Interrupted" : "Stopped"));
       delete answer.protocol;
       outcome = steered ? "" : "Stopped";
+      if (!steered && instead && isEmpty(answer)) dropMessage(conversation, answer, instead);
     } else {
       outcome = "Reply failed";
       const message = e instanceof TypeError ? "LocalBase couldn’t be reached. Check the connection and retry." : e.message;
-      if (!answer.text && !answer.reasoning && !answer.artifacts?.length) dropMessage(conversation, answer);
+      if (isEmpty(answer)) dropMessage(conversation, answer, instead);
       else answer.interrupted = true;
       // A session that ended (here or at the edge) needs a reload, not a retry.
-      queueMicrotask(() => e instanceof SessionRequiredError
+      queueMicrotask(() => fail(conversation, () => e instanceof SessionRequiredError
         ? showError(message, () => location.reload(), "Reload")
         : ended?.status === "interrupted" && answer.text
           ? showError(message, () => continueReply(conversation), "Continue")
           : answer.text
             // The reply is still there, with its own Try again; this only says what happened.
             ? showError(refusals[e.code] ? message : "The reply stopped before it finished.")
-            : showFailure(e, () => retry(conversation)));
+            : showFailure(e, () => retry(conversation))));
     }
   } finally {
     clearInterval(tick);
@@ -1075,17 +1162,27 @@ async function reply(conversation, model) {
     frame = 0;
     delete answer.pending;
     delete answer.pendingText;
-    // A steering send already owns the controller and busy state.
-    if (abort === controller) {
-      abort = null;
-      running = null;
-      setBusy();
-    }
-    save(conversation);
-    if (conversation === active) render();
-    if (outcome && outcome !== "Reply failed") announce(outcome);
+    settle(conversation, work);
+    if (outcome && (outcome !== "Reply failed" || conversation !== active)) announce(conversation === active ? outcome : `${outcome} in ${conversation.title}`);
     // Pick up model changes made elsewhere after each send.
     loadCatalog();
+  }
+}
+
+const isEmpty = (answer) => !answer.text && !answer.reasoning && !answer.artifacts?.length;
+
+/** The work of a chat has ended. A message that steered it may have started the next already. */
+function settle(conversation, work) {
+  work.over = true;
+  work.done?.();
+  if (live.get(conversation.id) === work) live.delete(conversation.id);
+  save(conversation);
+  if (conversation === active) {
+    setBusy();
+    render(follow);
+  } else {
+    if (persistent && !live.has(conversation.id)) store.unloadFiles(conversation);
+    renderConversations();
   }
 }
 
@@ -1097,43 +1194,71 @@ function placeOf(conversation, answer) {
 // A reply stopped by the gateway (restart, memory, time limit) keeps its
 // text; Continue asks for the rest as a new turn.
 function continueReply(conversation) {
-  if (abort || conversation !== active) return;
+  if (liveHere() || conversation !== active) return;
   errorBox.replaceChildren();
   send("Continue from where you stopped.");
 }
 
-// Re-attaches to a reply of the open conversation that is still running, or
-// finished while this page was away, replaying it from the start into its
-// message. Earlier tool rounds of that reply are not replayed.
-async function reattach() {
-  if (!canChat || abort || !(await runs.supported())) return;
+// Finds the replies that were running or finished while this page was away: the open chat's first, and
+// as many at a time as the page may follow. The rest wait with a dot in the list.
+const collected = new Set(); // answers already fetched
+async function collect() {
+  if (!canChat || !(await runs.supported())) return;
   let found;
   try {
-    found = (await runs.list()).find((r) => r.place?.conversation === active.id && active.messages.some((m) => m.id === r.place.answer));
+    found = await runs.list();
   } catch {
     return;
   }
-  if (!found || abort) return;
-  const conversation = active;
-  const answer = conversation.messages.find((m) => m.id === found.place.answer);
+  const lost = found.flatMap((run) => {
+    const chat = conversations.find((c) => c.id === run.place?.conversation);
+    const answer = chat?.all.find((m) => m.id === run.place.answer);
+    return answer && !collected.has(answer.id) && !live.has(chat.id) ? [{ run, chat, answer }] : [];
+  });
+  waiting.clear();
+  for (const { run, chat, answer } of lost.toSorted((x, y) => (y.chat === active) - (x.chat === active))) {
+    if (live.has(chat.id)) continue;
+    if (live.size < maxLive) reattach(run, chat, answer);
+    else if (runs.ACTIVE.has(run.status)) waiting.add(chat.id);
+  }
+  renderConversations();
+}
+
+// Follows a reply again, replaying it from the start into its message. Earlier tool rounds of that
+// reply are not replayed.
+async function reattach(run, conversation, answer) {
+  const controller = new AbortController();
+  const work = { controller, answer };
+  live.set(conversation.id, work);
+  const mine = await new Promise((resolve) => {
+    navigator.locks.request(lockName(answer), { ifAvailable: true }, (lock) => {
+      resolve(!!lock);
+      return lock && new Promise((done) => (work.done = done));
+    });
+  });
+  if (!mine) {
+    live.delete(conversation.id);
+    waiting.add(conversation.id);
+    setBusy();
+    return render(follow);
+  }
+  const before = answer.text;
   Object.assign(answer, { text: "", pending: true, pendingText: "Reconnecting…" });
   delete answer.reasoning;
   delete answer.interrupted;
-  const controller = new AbortController();
-  abort = controller;
-  running = { conversation, answer };
-  render();
+  if (conversation === active) render();
+  else renderConversations();
   setBusy();
   let ended = null;
   let frame = 0;
   const update = () => {
     if (!frame) frame = requestAnimationFrame(() => {
       frame = 0;
-      rerenderMessage(answer);
+      if (conversation === active) rerenderMessage(answer);
     });
   };
   try {
-    const response = await runs.response({ id: found.id, after: "", signal: controller.signal, onEnd: (run) => (ended = run) });
+    const response = await runs.response({ id: run.id, after: "", signal: controller.signal, onEnd: (last) => (ended = last) });
     await streamText(response, (t) => {
       answer.text += t;
       update();
@@ -1141,43 +1266,49 @@ async function reattach() {
       answer.reasoning = (answer.reasoning ?? "") + t;
       update();
     });
-    announce("Reply finished");
+    announce(conversation === active ? "Reply finished" : `Reply finished in ${conversation.title}`);
   } catch (e) {
     if (controller.signal.aborted) {
       Object.assign(answer, interruptReply(answer, "Stopped"));
       announce("Stopped");
     } else {
       answer.interrupted = true;
-      if (ended?.status === "interrupted" && answer.text) showError(e.message, () => continueReply(conversation), "Continue");
-      else showFailure(e, () => retry(conversation));
+      // The replay broke off before it reached what was here already.
+      if (before.startsWith(answer.text)) answer.text = before;
+      fail(conversation, () => ended?.status === "interrupted" && answer.text
+        ? showError(e.message, () => continueReply(conversation), "Continue")
+        : showFailure(e, () => retry(conversation)));
     }
   } finally {
     if (frame) cancelAnimationFrame(frame);
     delete answer.pending;
     delete answer.pendingText;
-    if (abort === controller) {
-      abort = null;
-      running = null;
-      setBusy();
+    settle(conversation, work);
+    if (ended) {
+      collected.add(answer.id);
+      runs.dismiss(run.id).catch(() => {});
+      if (waiting.size) collect();
     }
-    if (ended) runs.dismiss(found.id).catch(() => {});
-    save(conversation);
-    if (conversation === active) render();
   }
 }
 
-function retry(conversation) {
-  if (abort || conversation !== active) return;
+/** Another answer to the last message. The one there is stays, as an earlier version. */
+async function retry(conversation) {
+  await filesReady;
+  if (liveHere() || conversation !== active || tooMany()) return;
   errorBox.replaceChildren();
-  const last = conversation.messages.at(-1);
-  if (last?.role === "assistant") conversation.messages.pop();
   const model = readyModel(conversation);
-  if (model) reply(conversation, model);
+  if (!model) return;
+  const last = conversation.messages.at(-1);
+  const old = last?.role === "assistant" ? last : undefined;
+  if (old) branchAt(conversation, old);
+  used(conversation);
+  reply(conversation, model, old);
 }
 
 // compactNow folds all but the newest turn into a summary on request.
 async function compactNow() {
-  if (abort) return;
+  if (liveHere()) return;
   const conversation = active;
   const model = readyModel(conversation);
   if (!model) return;
@@ -1191,32 +1322,27 @@ async function compactNow() {
   }
   if (!plan) return;
   const controller = new AbortController();
-  abort = controller;
-  running = null;
-  compactingSince = Date.now();
+  const work = { controller, compactingSince: Date.now() };
+  live.set(conversation.id, work);
   errorBox.replaceChildren();
   setBusy();
   render();
   announce(phaseLabel("compacting", 0));
   const tick = setInterval(() => {
     const node = $("[data-compacting]", list);
-    if (node) node.textContent = phaseLabel("compacting", (Date.now() - compactingSince) / 1000);
+    if (node && conversation === active) node.textContent = phaseLabel("compacting", (Date.now() - work.compactingSince) / 1000);
   }, 1000);
   try {
     const result = await compact({ model, messages: conversation.messages, compaction: conversation.compaction, ...plan, context, signal: controller.signal, post });
     conversation.compaction = result.compaction;
-    if (result.error) warn(dropWarning(result.error));
+    if (result.error) fail(conversation, () => warn(dropWarning(result.error)));
     else announce("Earlier messages compacted");
   } catch (e) {
-    if (!controller.signal.aborted) showError(e instanceof Error ? e.message : "Compaction failed.");
+    if (!controller.signal.aborted) fail(conversation, () => showError(e instanceof Error ? e.message : "Compaction failed."));
     else announce("Stopped");
   } finally {
     clearInterval(tick);
-    compactingSince = 0;
-    if (abort === controller) abort = null;
-    setBusy();
-    save(conversation);
-    if (conversation === active) render();
+    settle(conversation, work);
   }
 }
 
@@ -1225,7 +1351,7 @@ form.addEventListener("submit", async (e) => {
   e.preventDefault();
   const text = input.value.trim();
   // Attachments alone can start a turn, but only text steers a running reply.
-  if (!canChat || reading || sending || (!text && (!draft.length || abort))) return;
+  if (!canChat || reading || sending || (!text && (!draft.length || liveHere()))) return;
   sending = true;
   const sent = await send(text).finally(() => (sending = false));
   if (sent) {
@@ -1238,7 +1364,7 @@ form.addEventListener("submit", async (e) => {
 });
 
 stopButton.addEventListener("click", () => {
-  abort?.abort();
+  liveHere()?.controller.abort();
   input.focus();
 });
 
@@ -1258,7 +1384,7 @@ function grow() {
 input.addEventListener("input", () => {
   grow();
   saveDraft();
-  if (abort) updateSend();
+  if (liveHere()) updateSend();
 });
 
 // --- drawer, picker, new conversation ------------------------------------------------
@@ -1286,7 +1412,7 @@ const chatActions = {
   },
 };
 async function openChatOptions(c) {
-  (await import("./chat-menu.js")).openMenu(c, chatActions, { busy: !!abort && c === active });
+  (await import("./chat-menu.js")).openMenu(c, chatActions, { busy: live.has(c.id) || waiting.has(c.id) });
 }
 $("[data-rename]").addEventListener("click", async () => (await import("./chat-menu.js")).openRename(active, chatActions));
 function deleteChat(c) {
@@ -1311,9 +1437,8 @@ document.addEventListener("click", (event) => {
 });
 for (const b of $$("[data-new-chat]"))
   b.addEventListener("click", async () => {
-    if (abort) return;
     await refreshDefault();
-    select("");
+    if (active.messages.length) select("");
     // A reused empty conversation follows the default unless the person chose.
     if (!active.messages.length && !picked.has(active.id)) active.model = defaultModelId();
     errorBox.replaceChildren();
@@ -1321,6 +1446,14 @@ for (const b of $$("[data-new-chat]"))
     if (drawer.open) drawer.close();
     input.focus();
   });
+// A reply in another chat is on this page already: no need to load it again.
+document.addEventListener("click", (e) => {
+  const pill = e.target.closest?.("[data-run-pill]");
+  const id = pill && new URL(pill.href).searchParams.get("conversation");
+  if (!id || !conversations.some((c) => c.id === id)) return;
+  e.preventDefault();
+  open(id);
+});
 // The count is said once typing pauses, not at every letter.
 let searchSaid = 0;
 for (const s of $$("[data-search]")) s.addEventListener("input", () => {
@@ -1334,7 +1467,8 @@ for (const s of $$("[data-search]")) s.addEventListener("input", () => {
 });
 // Another tab changed the saved chats. A chat with a reply arriving here is this tab's until that ends.
 store.onOtherTab(async (news) => {
-  const busy = (id) => running?.conversation.id === id;
+  const busy = (id) => live.has(id);
+  waiting.delete(news.changed);
   if (news.saving && !persistent) {
     persistent = true;
     for (const c of conversations) save(c);
@@ -1387,10 +1521,10 @@ select(new URLSearchParams(location.search).get("conversation") ?? "");
 render();
 restoreDraft();
 grow();
-reattach();
+collect();
 // A phone that suspended this tab may have missed the end of a reply.
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden && !abort) reattach();
+  if (!document.hidden) collect();
 });
 if (canChat) loadCatalog();
 if (historyError) showError(historyError);
