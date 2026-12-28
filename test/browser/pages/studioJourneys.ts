@@ -279,8 +279,7 @@ export const STUDIO_JOURNEYS: ReadonlyArray<Journey> = [
   {
     name: "a transcript of a file with HTML in its name shows the name and doesn't run it",
     run: async ({ tab, dir }) => {
-      // Without quotes, which the browser itself writes as %22 in a form.
-      const name = "<img src=x onerror=window.injected=1>"
+      const name = `<img src=x onerror="window.injected=1"> 100%`
       await tab.open("/app/studio/transcribe")
       await makeTranscript(tab, dir, `${name}.wav`)
       await tab.until("the name", `${newestSays(name)} && !!${NEWEST}.querySelector("[data-seek]")`, 30_000)

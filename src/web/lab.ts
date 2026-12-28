@@ -49,7 +49,7 @@ export const RESULT_LIMIT = 48
 export const RESULT_TTL = 30 * 60 * 1000
 /** Every result body held in memory, on a computer that is also running the models. */
 export const RESULT_BYTES = 256 << 20
-/** One person's share, so one person's results never push out someone else's. */
+/** One person's share. When everyone's together are over RESULT_BYTES, whoever holds the most loses their oldest. */
 export const RESULT_BYTES_EACH = 128 << 20
 
 /** The results, bounded by age, by count and bytes for each person, and by bytes in all. Each is bound to its owner. */

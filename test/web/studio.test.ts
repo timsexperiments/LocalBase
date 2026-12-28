@@ -358,6 +358,16 @@ describe("a transcript", () => {
     return { studio, save, files }
   }
 
+  test("is named after its file as it was, with the quotes a browser writes as %22", async () => {
+    const studio = openStudio({ api: { [`GET ${RUNS}/run_1/result`]: { text, segments: heard } } })
+    await studio.upload(SEND, form, { file: ["My %22best%22 100% take%20.wav", "RIFF"] })
+    expect(studio.api.last.text).toContain('filename="My \\"best\\" 100% take%20.wav"')
+    studio.runs.get("run_1")!.status = "completed"
+    expectText((await studio.get("/app/lab/runs/run_1")).body, ["My &#34;best&#34; 100% take%20.wav"])
+    const file = await studio.get("/app/lab/runs/run_1/export?format=txt")
+    expect(file.headers.get("content-disposition")).toContain('filename="My best 100_ take_20.txt"')
+  })
+
   test("is told which words to expect", async () => {
     const { studio } = await openTranscript({ text, segments: heard })
     expect(studio.api.changes[0]!.text).toContain(`name="prompt"\r\n\r\nAna Kovač, Rijeka\r\n`)

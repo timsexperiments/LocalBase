@@ -120,11 +120,12 @@ function setup(form) {
     };
     start.addEventListener("click", async () => {
       if (isRecording()) return;
-      say("Allow the microphone to start recording.");
       const [, max] = limits();
       const find = (part) => (form.isConnected ? form.querySelector(part) : null);
+      const opening = record({ find, max, showMax: Number.isFinite(max), done });
+      say("Allow the microphone to start recording.");
       try {
-        const started = await record({ find, max, showMax: Number.isFinite(max), done });
+        const started = await opening;
         if (!started) return;
         session = started;
         say("");
@@ -136,11 +137,7 @@ function setup(form) {
     });
     panel.querySelector("[data-record-stop]").addEventListener("click", () => session?.stop());
     // Closing the sheet turns the microphone off.
-    sheet?.addEventListener("close", () => {
-      if (!isRecording()) return;
-      dropRecording();
-      say("");
-    });
+    sheet?.addEventListener("close", dropRecording);
   }
 
   if (form.hasAttribute("data-reset-on-success")) {

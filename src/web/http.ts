@@ -146,13 +146,13 @@ const baseName = (filename: string): string => {
   return trimmed === "" ? "/" : trimmed.slice(trimmed.lastIndexOf("/") + 1)
 }
 
-/** A multipart field's first file. */
+/** A multipart field's first file. Browsers write a name's quotes as %22, and leave any other % as it is. */
 export const formFile = (
   form: Form,
   name: string
 ): { readonly filename: string; readonly file: Uint8Array } | undefined => {
   for (const p of form.get(name) ?? []) {
-    if (p.isFile && p.filename !== "") return { filename: baseName(p.filename), file: p.file }
+    if (p.isFile && p.filename !== "") return { filename: baseName(p.filename).replaceAll("%22", '"'), file: p.file }
   }
   return undefined
 }

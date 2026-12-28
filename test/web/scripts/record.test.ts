@@ -7,7 +7,8 @@ import { script, useGlobals } from "./support.ts"
 const globals = useGlobals()
 
 /** A microphone that opens when told to, and a page with the panel's clock on it. */
-const setup = async (broken: "AudioContext" | "MediaRecorder" | "start" | "" = "") => {
+const setup = async (broken: "AudioContext" | "MediaRecorder" | "start" | "" = "", stopsLate = false) => {
+  const recorders: Array<EventTarget> = []
   const opened: Array<{ readonly allow: () => void; live: boolean }> = []
   const place = { isConnected: true, textContent: "", style: {} }
   const getUserMedia = () =>
@@ -34,6 +35,7 @@ const setup = async (broken: "AudioContext" | "MediaRecorder" | "start" | "" = "
     constructor() {
       super()
       if (broken === "MediaRecorder") throw new Error("not supported")
+      recorders.push(this)
     }
     start() {
       if (broken === "start") throw new Error("no tracks")
@@ -41,7 +43,7 @@ const setup = async (broken: "AudioContext" | "MediaRecorder" | "start" | "" = "
     }
     stop() {
       this.state = "inactive"
-      this.dispatchEvent(new Event("stop"))
+      if (!stopsLate) this.dispatchEvent(new Event("stop"))
     }
   }
   globals({
@@ -55,7 +57,7 @@ const setup = async (broken: "AudioContext" | "MediaRecorder" | "start" | "" = "
   const { record, dropRecording, isRecording } = await script("record", true)
   const done: Array<unknown> = []
   const start = () => record({ find: () => place, max: 30, done: (blob: unknown) => done.push(blob) })
-  return { opened, place, done, start, dropRecording, isRecording }
+  return { opened, place, done, start, dropRecording, isRecording, recorders }
 }
 
 test.each(["AudioContext", "MediaRecorder", "start"] as const)("%s failing turns it off and says so", async (part) => {
@@ -73,7 +75,22 @@ test("one that is starting counts as recording, and dropping it turns the microp
   dropRecording()
   expect(isRecording()).toBe(false)
   opened[0]!.allow()
-  expect([await recording, opened[0]!.live, done]).toEqual([undefined, false, []])
+  expect([await recording, opened[0]!.live, done]).toEqual([undefined, false, [null]])
+})
+
+test("a dropped one says so before the next starts, and nothing when its recorder stops later", async () => {
+  const { opened, start, done, dropRecording, isRecording, recorders } = await setup("", true)
+  const first = start()
+  opened[0]!.allow()
+  await first
+  dropRecording()
+  expect([opened[0]!.live, done]).toEqual([false, [null]])
+  const second = start()
+  opened[1]!.allow()
+  await second
+  recorders[0]!.dispatchEvent(new Event("stop"))
+  expect([done, opened[1]!.live, isRecording()]).toEqual([[null], true, true])
+  dropRecording()
 })
 
 test("leaving the page while it opens turns it off", async () => {
@@ -93,5 +110,5 @@ test("a second start ends the first, and Stop ends the one that runs", async () 
   const session = await second
   expect(opened.map((o) => o.live)).toEqual([false, true])
   session.stop()
-  expect([opened[1]!.live, isRecording(), done]).toEqual([false, false, [expect.any(Blob)]])
+  expect([opened[1]!.live, isRecording(), done]).toEqual([false, false, [null, expect.any(Blob)]])
 })

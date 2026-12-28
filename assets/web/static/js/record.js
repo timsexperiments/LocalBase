@@ -25,7 +25,8 @@ const endTracks = (stream) => stream.getTracks().forEach((track) => track.stop()
  * Starts recording, or throws an error that says why not. Resolves to nothing when it was dropped while
  * the microphone opened. `find` looks up the panel's parts, which hold [data-record-time],
  * [data-record-word] and [data-record-level]; a page that no longer has them ends the recording. It stops
- * by itself after `max` seconds. `done` gets what was recorded, and whether it was cut there.
+ * by itself after `max` seconds. `done` gets what was recorded, and whether it was cut there; or nothing,
+ * at once, when it is dropped, so a dropped recording has no more to say once another starts.
  */
 export async function record({ find, max, showMax = false, done }) {
   dropRecording();
@@ -36,6 +37,7 @@ export async function record({ find, max, showMax = false, done }) {
     drop: () => {
       dropped = true;
       release();
+      done(null, false);
     },
   };
   let release = () => {
@@ -97,6 +99,10 @@ export async function record({ find, max, showMax = false, done }) {
   const free = release;
   release = () => {
     free();
+    clearInterval(timer);
+    cancelAnimationFrame(frame);
+    endTracks(stream);
+    context.close().catch(() => {});
     stop();
   };
   // Apart from the drawing, which a page in the background doesn't do.
@@ -133,12 +139,9 @@ export async function record({ find, max, showMax = false, done }) {
 
   recorder.addEventListener("dataavailable", (e) => chunks.push(e.data));
   recorder.addEventListener("stop", () => {
-    clearInterval(timer);
-    cancelAnimationFrame(frame);
-    endTracks(stream);
-    context.close().catch(() => {});
-    free();
-    done(dropped ? null : new Blob(chunks, { type: recorder.mimeType }), full);
+    if (dropped) return;
+    release();
+    done(new Blob(chunks, { type: recorder.mimeType }), full);
   });
   paint();
 

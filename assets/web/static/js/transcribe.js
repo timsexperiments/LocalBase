@@ -84,9 +84,10 @@ async function startRecording() {
     say("This browser can’t record here. Choose a file instead.");
     return;
   }
+  const opening = record({ find: q, max: MAX_SECONDS, done: finishRecording });
   say("Allow the microphone to start recording.");
   try {
-    const started = await record({ find: q, max: MAX_SECONDS, done: finishRecording });
+    const started = await opening;
     if (!started) return;
     session = started;
   } catch (error) {
@@ -104,6 +105,7 @@ function finishRecording(blob, full) {
   session = null;
   showPanel(false);
   const input = q("[data-audio-input]");
+  if (!blob) say("");
   if (!blob || !input) return;
   if (full) say("That is the most that fits at a time, so it stopped.");
   const transfer = new DataTransfer();
