@@ -37,7 +37,8 @@ While it works, it uses a private directory named `.local-base-temporary-…`, b
 |---|---|
 | `models/` | Large, and downloaded again. Restore lists which to install |
 | `runs/` | Replies in progress. No prompt or reply ever goes in a backup |
-| `logs/`, `bin/`, `cache/`, `runtime/`, `service/`, `catalog-feed.json` | Not settings, tied to this machine, or fetched again |
+| `logs/`, `bin/`, `cache/`, `runtime/`, `service/` | Not settings, tied to this machine, or fetched again |
+| The choice of catalog feed (`catalog-feed.json`) | A restored root starts with it off. Turn it on again with `models feed use` |
 | Sessions and sign-in links | A restore signs everyone out |
 | Measured memory | Measured on one machine, and measured again on the next load |
 | What the last check for a newer version found | Not a setting. A file could use it to show a version and link of its own as available. A restored root with the check on asks again |

@@ -433,7 +433,7 @@ test("a service command on the default root is refused in a test, and recorded a
 test("a feed setting on a root that cannot be opened has no audit fields", async () => {
   const cli = await box.root()
   writeFileSync(join(cli.dir, ".localbase-root.json"), "{", { mode: 0o600 })
-  const data = await cli.json("models feed use default")
+  const data = await cli.json("models feed use on")
   expect(data).toHaveProperty("feed")
   expect(data).not.toHaveProperty("auditWritten")
 })

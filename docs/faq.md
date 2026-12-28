@@ -1,7 +1,7 @@
 # FAQ
 
 **Does anything leave my machine?**
-No prompts or outputs. LocalBase uses the network to download what you ask for and to fetch its catalog feed. Telemetry is off unless you set up a collector. See [privacy](privacy.md).
+No prompts or outputs. LocalBase uses the network to download what you ask for. Telemetry is off unless you set up a collector. See [privacy](privacy.md).
 
 **Why does a request need a `model`?**
 LocalBase runs the model you name and doesn't substitute another. `GET /v1/models` lists the choices.

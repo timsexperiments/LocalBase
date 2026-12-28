@@ -61,7 +61,7 @@ See [the memory reserve](internals/memory-reserve.md) for the figures and the op
 `catalog/` builds one catalog from three layers, each overriding the one before:
 
 1. built-in entries, from `assets/catalog`;
-2. the published feed, [`catalog/feed-v2.json`](../catalog/feed-v2.json), downloaded about once a day;
+2. the published feed, [`catalog/feed-v2.json`](../catalog/feed-v2.json), only when the user turns it on;
 3. the user's files in `<root>/catalog.d/`.
 
 `hub/` searches Hugging Face and turns a repository into an entry. `acquire/` resolves and downloads files from any source, and `install/` installs a catalog entry with its checksums. Imported models are kept in the store rather than the catalog, in the form `models/` defines. `library/` holds the operations on all of them: install, import, select, place, unload and remove. See [imports and backend selection](internals/model-import-and-backend-selection.md).
