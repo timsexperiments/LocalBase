@@ -2,7 +2,7 @@
 
 LocalBase builds some runtimes itself: whisper-server, sd-server, tts-server and kokoro-tts, in CI, from pinned sources checked by checksum. The scripts are in `scripts/runtimes/`, and each has its own release workflow. llama.cpp, CrispASR and FFmpeg come from other projects' releases. Users never compile anything.
 
-The versions LocalBase downloads are pinned in `assets/runtime/` and `src/windows/runtimes.json`.
+The versions LocalBase downloads are pinned in `assets/runtime/` and `src/windows/runtimes.json`. Every platform uses the same llama.cpp build. After moving it, run `bun scripts/llama-architectures.ts` to update the model types LocalBase starts automatically, and load the ones `llama.cpp-metal.json` lists as supported.
 
 ## Patches
 

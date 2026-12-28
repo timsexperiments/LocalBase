@@ -7,11 +7,11 @@
       "tier": "managed",
       "runtimes": {
         "llama-server": {
-          "tag": "b11671",
-          "assetName": "llama-b11671-bin-macos-arm64.tar.gz",
-          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b11671/llama-b11671-bin-macos-arm64.tar.gz",
-          "expectedSizeBytes": 12201717,
-          "sha256": "0f9c093f77b9c194f2f097df6204d9f5f8758968815e7db0374e98b0485ef9df",
+          "tag": "b13520",
+          "assetName": "llama-b13520-bin-macos-arm64.tar.gz",
+          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13520/llama-b13520-bin-macos-arm64.tar.gz",
+          "expectedSizeBytes": 17858679,
+          "sha256": "5ea601869368bd9a826c7d6f56f775cfcd71d5d75ae09f85e66d04767de445ca",
           "format": "tar.gz",
           "stripComponents": 1
         },
@@ -66,11 +66,11 @@
       "tier": "managed",
       "runtimes": {
         "llama-server": {
-          "tag": "b11671",
-          "assetName": "llama-b11671-bin-ubuntu-vulkan-x64.tar.gz",
-          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b11671/llama-b11671-bin-ubuntu-vulkan-x64.tar.gz",
-          "expectedSizeBytes": 30508272,
-          "sha256": "fb449c1564dda0cdbfcc68d46bf9929b337e41fe76d5c512877cdec62c487cf3",
+          "tag": "b13520",
+          "assetName": "llama-b13520-bin-ubuntu-vulkan-x64.tar.gz",
+          "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13520/llama-b13520-bin-ubuntu-vulkan-x64.tar.gz",
+          "expectedSizeBytes": 29362028,
+          "sha256": "c0b95ce6ca50e5f6952ce8faf797bec2951478cd01c815a7df5ca66152cc95f3",
           "format": "tar.gz",
           "stripComponents": 1
         },
