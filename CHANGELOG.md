@@ -12,6 +12,9 @@ See the [versioning policy](docs/versioning.md) for what is stable before 1.0.
 
 ### Fixed
 
+- **Decisions shows why a decision failed** and offers "Try again" when trying again can help. Before, the page went on saying "Deciding…".
+- **Memory is shown in GiB, and downloads, files and disk space in GB.** Pages and commands mixed the two, so the same model had two sizes.
+- **The Backends page starts with what this computer can use.** Backends for other computers are in a list of their own.
 - **Pages work again right after an update** behind a proxy that caches scripts, such as Cloudflare. The browser could mix scripts of two versions, and buttons, such as the chat model menu, then did nothing.
 - **Chat says why a reply was refused.** When a model has no room to load or fails to start, the message now gives the reason and the figures, not only "The reply stopped before it finished."
 - **No gap under the message box on iPhone** after the keyboard closes, and the latest message and the fields of Chat's sheets stay in view while it is open.

@@ -164,7 +164,7 @@ test("a size that cannot fit is refused before anything is fetched", async () =>
   for (const step of [checkSpace(root, plan), fetchPlan(root, plan)]) {
     expect(await failureOf<unknown, Error>(step)).toMatchObject({
       code: CODE_NO_SPACE,
-      message: expect.stringContaining("1.0 GiB")
+      message: expect.stringContaining("1.1 GB")
     })
   }
   expect(fs.existsSync(stagingDir(root, plan))).toBe(false)

@@ -36,7 +36,7 @@ LocalBase uses one GPU, the first that `nvidia-smi` lists, for every model. To u
 
 One test machine had 16 GB of memory and no GPU:
 
-- **With the default memory reserve,** the smallest chat model was refused. It needed 7.7 GB, and 6.5 GB was free after keeping 8 GB for the system.
+- **With the default memory reserve,** the smallest chat model was refused. It needed 7.7 GiB, and 6.5 GiB was free after keeping 8 GiB for the system.
 - **With the reserve lowered to 5% and at least 1 GiB,** it answered at about 7 tokens a second. A short reply took 28 to 73 seconds, mostly reasoning. Nobody has judged whether that setting is safe on a computer in daily use.
 
 ## Linux in containers

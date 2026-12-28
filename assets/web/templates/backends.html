@@ -4,17 +4,23 @@
   {{template "page-head" (dict "Href" "/app/models/get" "Back" "Get models" "ID" "backends-title" "Title" "Backends")}}
   <p class="page-lead">A backend is the program that runs a model. LocalBase picks one for you; a model’s page lets you choose another. This computer can use {{range $i, $a := .Host.Accelerators}}{{if $i}}, {{end}}{{if eq $a "metal"}}Metal{{else if eq $a "vulkan"}}Vulkan{{else}}{{upper $a}}{{end}}{{end}}.</p>
   <ul class="mt-5 grid gap-3">
-    {{range .Backends}}
-    <li class="group-card">
-      <p class="font-semibold">{{.Def.Name}} <span class="badge">{{if .Def.BuiltIn}}built-in{{else}}custom{{end}}</span> <span class="badge">{{.Install}}</span></p>
-      <p class="mt-1 text-sm text-muted wrap-anywhere">{{.Def.ID}} · {{range $i, $t := .Def.Tasks}}{{if $i}}, {{end}}{{$t}}{{end}} · {{range $i, $f := .Def.Formats}}{{if $i}}, {{end}}{{$f}}{{end}}</p>
-      {{with .Def.Notes}}<p class="mt-1 text-sm">{{.}}</p>{{end}}
-    </li>
-    {{end}}
+    {{range .Backends}}{{template "backend-row" .}}{{end}}
   </ul>
+  {{with .Others}}<details class="reasoning mt-5">
+    <summary>{{len .}} for other computers</summary>
+    <ul class="mt-3 grid gap-3">{{range .}}{{template "backend-row" .}}{{end}}</ul>
+  </details>{{end}}
   {{range .Skipped}}<p class="notice notice-error mt-3" role="alert">Skipped definition {{.}}</p>{{end}}
   {{template "backend-add" .}}
 </section>
+{{end}}
+
+{{define "backend-row"}}
+<li class="group-card">
+  <p class="font-semibold">{{.Def.Name}} <span class="badge">{{if .Def.BuiltIn}}built-in{{else}}custom{{end}}</span>{{with .Install}} <span class="badge">{{.}}</span>{{end}}</p>
+  <p class="mt-1 text-sm text-muted wrap-anywhere">{{.Def.ID}} · {{range $i, $t := .Def.Tasks}}{{if $i}}, {{end}}{{$t}}{{end}} · {{range $i, $f := .Def.Formats}}{{if $i}}, {{end}}{{$f}}{{end}}</p>
+  {{with .Def.Notes}}<p class="mt-1 text-sm">{{.}}</p>{{end}}
+</li>
 {{end}}
 
 {{define "backend-add"}}

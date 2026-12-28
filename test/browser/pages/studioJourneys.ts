@@ -172,6 +172,24 @@ export const STUDIO_JOURNEYS: ReadonlyArray<Journey> = [
     }
   },
   {
+    name: "a decision that fails says why, and can be tried again",
+    run: async ({ tab }) => {
+      await tab.open("/app/studio/decisions")
+      await tab.evaluate(chooseTemplate("route"))
+      const refused = { status: 409, body: { error: { message: "No room for this model." } } }
+      const stop = await tab.intercept("*/v1/systemone*", () => refused)
+      const alert = `document.querySelector("[data-result] [role=alert]")?.textContent`
+      try {
+        await decide(tab, "A parcel never arrived")
+        await tab.until("the reason", `${alert} === "No room for this model."`)
+      } finally {
+        await stop()
+      }
+      await tab.evaluate(click("[data-result] button[form=decide]"))
+      await tab.until("the answer", `${VERDICT} === "Strongly favored"`)
+    }
+  },
+  {
     name: "a batch of decisions counts what needs review, and a lost connection pauses it",
     run: async ({ tab }) => {
       await tab.open("/app/studio/decisions")

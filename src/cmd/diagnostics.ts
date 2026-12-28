@@ -64,7 +64,7 @@ const printDiagnosticModels = (c: Ctx, data: Obj): void => {
     const id = v(o["id"])
     const mem = obj(o["memory"])
     const gb = typeof mem["minimumGb"] === "number" ? JSON.stringify(mem["minimumGb"]) : "0"
-    c.info`Memory for ${id}: ${gb} GB (${v(mem["source"])}), ${v(mem["verdict"])}`
+    c.info`Memory for ${id}: ${gb} GiB (${v(mem["source"])}), ${v(mem["verdict"])}`
     const trust = o["trust"]
     if (trust !== "qualified") {
       const patched = list(o["patchedFields"])

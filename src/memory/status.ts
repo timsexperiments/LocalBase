@@ -20,7 +20,7 @@ export const hardwareStatus = (s: Specs): string => {
   }
   if (s.isAppleSilicon) return "❌ Low memory. Limit to small models (1.5B) and small contexts."
   if (s.nvidiaGpus.length > 0) {
-    return `✅ Discrete NVIDIA GPU with ${s.ramGb} GB of system memory: models are placed against the GPU's free memory, and what does not fit stays in system memory.`
+    return `✅ Discrete NVIDIA GPU with ${s.ramGb} GiB of system memory: models are placed against the GPU's free memory, and what does not fit stays in system memory.`
   }
   if (s.gpuVramGb >= 16) return "✅ Excellent fit for multi-model coding setup (7B/14B models + local STT)."
   if (s.gpuVramGb >= 12) return "✅ Good fit for 7B models with plenty of context headroom."

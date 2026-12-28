@@ -424,7 +424,7 @@ export const unload = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   const message = str(field(error, "message"))
   const inFlight = num(field(error, "in_flight"))
   if (res.status === 200 && freed > 0) {
-    return yield* renderRunning(u, r, w, `Freed ${(freed / 1e9).toFixed(1)} GB. Its files stay installed.`, false)
+    return yield* renderRunning(u, r, w, `Freed ${F.gibText(freed)}. Its files stay installed.`, false)
   }
   if (res.status === 200) return yield* renderRunning(u, r, w, "Done. Its files stay installed.", false)
   if (code === "model_busy" && inFlight > 0) {

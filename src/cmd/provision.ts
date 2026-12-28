@@ -219,7 +219,7 @@ export const modelsProvisionCommand = (): Cmd => ({
       bool: true,
       help: "Start a managed gateway if needed and test this LLM, potentially switching models and downloading a runtime"
     },
-    { name: "vram", value: "<GB>", help: "Target VRAM ceiling" },
+    { name: "vram", value: "<GiB>", help: "Target VRAM ceiling" },
     { name: "apply", bool: true, help: "Install the pinned --model and save its selection" },
     { name: "select-only", bool: true, help: "Preserve the current default" }
   ],

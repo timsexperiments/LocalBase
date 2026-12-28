@@ -161,7 +161,7 @@ test("doctor says what each NVIDIA GPU has free, and how to choose between two",
   const host = specs({ osName: "Ubuntu", gpuName: card.name, nvidiaGpus: [card] })
   const free = nvidiaGpu(0, { name: card.name })
   const one = gpuLines(host, [free]).join("\n")
-  expect(one).toContain("NVIDIA GPU 0: NVIDIA GeForce RTX 3060, 11.6 GB free of 12.0 GB")
+  expect(one).toContain("NVIDIA GPU 0: NVIDIA GeForce RTX 3060, 11.6 GiB free of 12.0 GiB")
   expect(one).not.toContain("CUDA_VISIBLE_DEVICES")
   const two = { ...host, nvidiaGpus: [card, { name: "NVIDIA A10", memoryMiB: 23028 }] }
   expect(gpuLines(two, [free, nvidiaGpu(1)]).join("\n")).toContain("only one GPU, GPU 0.")

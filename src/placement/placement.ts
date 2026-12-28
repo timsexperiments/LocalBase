@@ -453,7 +453,7 @@ export const resolve = (m: Model, kv: number, d: Device, r: Request): Plan | Pla
   return p
 }
 
-/** Bytes as "N.N GB", ties to even, computed on integers so it is exact. */
+/** Bytes as "N.N GiB", ties to even, computed on integers so it is exact. */
 export const gib = (bytes: number): string => {
   const sign = bytes < 0 ? "-" : ""
   const b = Math.abs(bytes) * 10
@@ -461,7 +461,7 @@ export const gib = (bytes: number): string => {
   let q = Math.floor(b / unit)
   const r = b - q * unit
   if (2 * r > unit || (2 * r === unit && q % 2 === 1)) q++
-  return `${sign}${Math.floor(q / 10)}.${q % 10} GB`
+  return `${sign}${Math.floor(q / 10)}.${q % 10} GiB`
 }
 
 const doesNotFit = (sp: Split, d: Device): PlacementError => {

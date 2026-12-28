@@ -66,7 +66,7 @@ const onListedDevice = Effect.fnUntraced(function* (
     if (!needed) return command
     return yield* new LaunchError({
       code: "backend_unavailable",
-      message: `${command.name} can't use ${gpu.name}, the GPU this model was planned for. Install NVIDIA's Vulkan driver, or choose CPU-only placement for a chat model.`
+      message: `${command.name} can't use ${gpu.name}, the GPU this model was planned for. Install NVIDIA's Vulkan driver${command.name === "llama-server" ? ", or choose CPU-only placement for a chat model" : ""}.`
     })
   }
   const pinned = {

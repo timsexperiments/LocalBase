@@ -329,7 +329,7 @@ describe("models", () => {
   sendForms({
     "unloading frees memory": unloading(
       { unloaded: true, memoryFreedBytes: 4_200_000_000 },
-      "Freed 4.2 GB. Its files stay installed."
+      "Freed 3.9 GiB. Its files stay installed."
     ),
     "unloading a busy model": unloading(
       [409, { error: { code: "model_busy", in_flight: 2, message: "busy" } }],

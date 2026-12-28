@@ -112,7 +112,7 @@ test("without a GPU the plan, its note, the next load and admission give one fig
 }, 30_000)
 
 test.each([
-  ["what is left after the reserve", 9, 16, "after keeping 8.0 GB for your computer", "placement_does_not_fit"],
+  ["what is left after the reserve", 9, 16, "after keeping 8.0 GiB for your computer", "placement_does_not_fit"],
   ["what admission also counts", 8 + 3 + 0.5, 16, "", "placement_does_not_fit"],
   ["the computer", 9, 10, "", "model_too_large"]
 ])(

@@ -145,8 +145,8 @@ export const fitOf = (cat: Catalog, spec: JsonObject, memory: MachineMemory): Fi
     minVramGb: f.minVramGb,
     message:
       f.fit === "wont-fit"
-        ? `Requires ${f.minVramGb} GB (${f.source}), you have ${memory.totalGb} GB`
-        : `Leaves ${(memory.totalGb - f.minVramGb).toFixed(1)} GB to spare (${f.source})`
+        ? `Requires ${f.minVramGb} GiB (${f.source}), you have ${memory.totalGb} GiB`
+        : `Leaves ${(memory.totalGb - f.minVramGb).toFixed(1)} GiB to spare (${f.source})`
   }
 }
 

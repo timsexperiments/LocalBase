@@ -214,19 +214,19 @@ const queryCatalog = (e: Env, q: URLSearchParams) =>
     return { picked, listed }
   })
 
-const onGpu = (f: Fit): string => (f.gpuMemoryGb > 0 ? `, plus ${f.gpuMemoryGb} GB on the GPU` : "")
+const onGpu = (f: Fit): string => (f.gpuMemoryGb > 0 ? `, plus ${f.gpuMemoryGb} GiB on the GPU` : "")
 
 const printCatalogModel = (c: Ctx, s: Spec, f: Fit): void => {
-  c.info`${padRight(s.kind, 5)} | ${padRight(s.modelId, 38)} | size=${padRight(s.size, 10)} | plan_min=${padLeft(String(f.minVramGb), 3)} GB ${padRight(f.source, 8)} | fit=${padRight(f.fit, 8)} | storage=${fixed2(s.storageGb)} GB | status=${s.commercialStatus}`
+  c.info`${padRight(s.kind, 5)} | ${padRight(s.modelId, 38)} | size=${padRight(s.size, 10)} | plan_min=${padLeft(String(f.minVramGb), 3)} GiB ${padRight(f.source, 8)} | fit=${padRight(f.fit, 8)} | storage=${fixed2(s.storageGb)} GB | status=${s.commercialStatus}`
   let line = `      in=${s.inputModalities.join(",")} out=${s.outputModalities.join(",")} features=${features(s).join(",")}`
   if (s.qualificationState === "experimental") line += " qualification=experimental (unqualified)"
   if (s.trust !== "qualified") line += ` trust=${s.trust} source=${tier(s)}`
   c.info`${line}`
   for (const u of s.unsupportedCapabilities) c.info`      unsupported: ${u.id} (verified: ${u.reason})`
   if (f.source === "observed") {
-    c.info`      memory: ${f.minVramGb} GB (observed peak ${fixed1((f.observedPeakBytes ?? 0) / GIB)} GB at ${f.launchShape}; ${f.referenceSource} ${fixed1(f.referenceBytes / GIB)} GB)`
+    c.info`      memory: ${f.minVramGb} GiB (observed peak ${fixed1((f.observedPeakBytes ?? 0) / GIB)} GiB at ${f.launchShape}; ${f.referenceSource} ${fixed1(f.referenceBytes / GIB)} GiB)`
   }
-  if (f.gpuMemoryGb > 0) c.info`      gpu memory: ${f.gpuMemoryGb} GB`
+  if (f.gpuMemoryGb > 0) c.info`      gpu memory: ${f.gpuMemoryGb} GiB`
   const video = videoCatalogLine(s)
   if (video !== "") c.info`      ${video}`
   c.info`      catch: ${s.catch}`
@@ -296,7 +296,7 @@ const listCatalog = (query: URLSearchParams) =>
 const modelsRecommend = (): Cmd => ({
   name: "recommend",
   summary: "Recommend models by task or available VRAM",
-  options: [KIND_OPTION, { name: "vram", value: "<GB>", help: "Target VRAM in GB" }, ...taskOptions],
+  options: [KIND_OPTION, { name: "vram", value: "<GiB>", help: "Target VRAM in GiB" }, ...taskOptions],
   run: (c) =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -312,11 +312,11 @@ const modelsRecommend = (): Cmd => ({
         )
         const picks = recommend(e.catalog, runnable, kind, memory, vram)
         const limit = vram ?? memory.totalGb
-        c.info`Recommended ${kind.toUpperCase()} models for ${limit} GB of ${vram === undefined ? "memory" : "GPU memory"}:`
+        c.info`Recommended ${kind.toUpperCase()} models for ${limit} GiB of ${vram === undefined ? "memory" : "GPU memory"}:`
         const out: Array<Record<string, unknown>> = []
         for (const s of picks) {
           const f = yield* cliFit(e, s)
-          c.info`- ${s.modelId} (${fixed2(s.storageGb)} GB, planning min ${f.minVramGb} GB ${f.source}${onGpu(f)}, features=${features(s).join("/")})`
+          c.info`- ${s.modelId} (${fixed2(s.storageGb)} GB, planning min ${f.minVramGb} GiB ${f.source}${onGpu(f)}, features=${features(s).join("/")})`
           out.push(specJSON(s, memoryJSON(f)))
         }
         return { kind, vramGb: limit, models: out }

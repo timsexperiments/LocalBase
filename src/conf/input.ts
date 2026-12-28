@@ -262,7 +262,7 @@ export const mergeInput = (
   const memoryGB = input.memoryGB ?? 0
   if (p !== undefined && p > 1 && memoryGB < 16) {
     warnings.push(
-      `Warning: Setting parallel slots to ${p} on a system with only ${memoryGB} GB VRAM may cause Out-Of-Memory (OOM) crashes.`
+      `Warning: Setting parallel slots to ${p} on a system with only ${memoryGB} GiB VRAM may cause Out-Of-Memory (OOM) crashes.`
     )
   }
   return { warnings }

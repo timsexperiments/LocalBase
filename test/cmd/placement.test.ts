@@ -50,6 +50,6 @@ test("a placement is planned against the configured reserve", async () => {
 })
 
 test("the fit line judges what is left after the reserve", () => {
-  expect(fitLine(8_266_688_480, 16_759_390_208, 8 * GIB)).toMatch(/Does not fit.*needs 7.7 GB.*keeping 8.0 GB/)
-  expect(fitLine(GIB, 64 * GIB, 8 * GIB)).toContain("Fits, 55.0 GB to spare of 64.0 GB after keeping 8.0 GB")
+  expect(fitLine(8_266_688_480, 16_759_390_208, 8 * GIB)).toMatch(/Does not fit.*needs 7.7 GiB.*keeping 8.0 GiB/)
+  expect(fitLine(GIB, 64 * GIB, 8 * GIB)).toContain("Fits, 55.0 GiB to spare of 64.0 GiB after keeping 8.0 GiB")
 })

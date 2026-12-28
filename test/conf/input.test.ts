@@ -157,7 +157,7 @@ describe("options", () => {
 
   test("that ask for many slots warn on a small machine", () => {
     expect(merged({ parallel: " AUTO " })).toMatchObject({ cfg: { parallel: "auto" }, warnings: [] })
-    expect(merged({ parallel: "3", memoryGB: 8 }).warnings).toEqual([expect.stringContaining("only 8 GB VRAM")])
+    expect(merged({ parallel: "3", memoryGB: 8 }).warnings).toEqual([expect.stringContaining("only 8 GiB VRAM")])
   })
 })
 

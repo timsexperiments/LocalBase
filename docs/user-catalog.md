@@ -39,22 +39,22 @@ A tool-calling label means a model can call tools, not that it does so well. Try
 
 | Job | Model | What it is | Planning minimum |
 | --- | --- | --- | --- |
-| Chat, compact | `qwen3.5-4b-q4_k_m` | Qwen3.5-4B, text only | 5 GB |
-| Chat, larger | `qwen3.8-27b-q4_k_m` | Qwen3.8-27B, text only | 19 GB, estimated |
-| Chat, larger, with images | `qwen3.6-35b-a3b-iq4_nl_xl` | Qwen3.6-35B-A3B, mixture of experts | 21 GB, estimated |
-| Embeddings | `qwen3-embedding-0.6b-q8_0` | 1024 dimensions | 2 GB, estimated |
-| Embeddings, larger | `qwen3-embedding-4b-q4_k_m` | 2560 dimensions | 5 GB, estimated |
-| Decisions | `clef-flash-q4_k_m` | Cloudflare Clef Flash, 9B | 10 GB |
-| Decisions, larger | `clef-q4_k_m` | Cloudflare Clef, 27B | 23 GB, estimated |
-| Transcription | `whisper-base-q8_0` | Whisper base, many languages | 1 GB, estimated |
-| Transcription and translation | `whisper-large-v3-turbo` | Whisper large-v3-turbo | 2 GB |
-| Speech | `qwen3-tts-1.7b-base-q4_k_m` | Qwen3-TTS, with voice cloning | 5 GB |
-| Speech, small, experimental | `kokoro-82m-v1.0-q8` | Kokoro-82M, English | 2 GB, estimated |
-| Images, fast | `dreamshaper-8-lcm` | Stable Diffusion 1.5, 4 steps | 5 GB |
-| Images | `flux2-klein-4b-q4_0` | FLUX.2-klein-4B, 4 steps | 12 GB |
-| Images | `z-image-turbo-q4_0` | Z-Image-Turbo, 8 steps | 13 GB |
-| Image editing | `juggernaut-xl-v9` | Juggernaut XL v9 (SDXL) | 15 GB |
-| Video, experimental | `fastwan2.2-ti2v-5b-q6_k` | FastWan2.2, text and first frame | 16 GB |
+| Chat, compact | `qwen3.5-4b-q4_k_m` | Qwen3.5-4B, text only | 5 GiB |
+| Chat, larger | `qwen3.8-27b-q4_k_m` | Qwen3.8-27B, text only | 19 GiB, estimated |
+| Chat, larger, with images | `qwen3.6-35b-a3b-iq4_nl_xl` | Qwen3.6-35B-A3B, mixture of experts | 21 GiB, estimated |
+| Embeddings | `qwen3-embedding-0.6b-q8_0` | 1024 dimensions | 2 GiB, estimated |
+| Embeddings, larger | `qwen3-embedding-4b-q4_k_m` | 2560 dimensions | 5 GiB, estimated |
+| Decisions | `clef-flash-q4_k_m` | Cloudflare Clef Flash, 9B | 10 GiB |
+| Decisions, larger | `clef-q4_k_m` | Cloudflare Clef, 27B | 23 GiB, estimated |
+| Transcription | `whisper-base-q8_0` | Whisper base, many languages | 1 GiB, estimated |
+| Transcription and translation | `whisper-large-v3-turbo` | Whisper large-v3-turbo | 2 GiB |
+| Speech | `qwen3-tts-1.7b-base-q4_k_m` | Qwen3-TTS, with voice cloning | 5 GiB |
+| Speech, small, experimental | `kokoro-82m-v1.0-q8` | Kokoro-82M, English | 2 GiB, estimated |
+| Images, fast | `dreamshaper-8-lcm` | Stable Diffusion 1.5, 4 steps | 5 GiB |
+| Images | `flux2-klein-4b-q4_0` | FLUX.2-klein-4B, 4 steps | 12 GiB |
+| Images | `z-image-turbo-q4_0` | Z-Image-Turbo, 8 steps | 13 GiB |
+| Image editing | `juggernaut-xl-v9` | Juggernaut XL v9 (SDXL) | 15 GiB |
+| Video, experimental | `fastwan2.2-ti2v-5b-q6_k` | FastWan2.2, text and first frame | 16 GiB |
 
 Experimental models need `allowExperimental = true` in a [configuration file](declarative-config.md).
 

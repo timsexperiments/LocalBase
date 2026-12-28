@@ -150,7 +150,7 @@ test("a refusal gives advice that suits the computer", () => {
     { mode: AUTO }
   )
   expect(never.code).toBe("model_too_large")
-  for (const says of ["15.0 GB", "8.0 GB", "7.0 GB", "smaller model", "context", "memory.systemReserve"]) {
+  for (const says of ["15.0 GiB", "8.0 GiB", "7.0 GiB", "smaller model", "context", "memory.systemReserve"]) {
     expect(never.message).toContain(says)
   }
   expect(never.message).not.toContain("GPU")
@@ -161,9 +161,9 @@ test("a plan asked for without a mode is automatic, and says what it does", () =
   expect([p.mode, p.note]).toEqual([AUTO, describePlan(p, AUTO)])
 })
 
-test("GB figures round ties to even", () => {
+test("GiB figures round ties to even", () => {
   expect([0, GIB / 4, GIB / 2, (GIB * 3) / 4, 15 * GIB].map(gib)).toEqual([
-    ...["0.0 GB", "0.2 GB", "0.5 GB", "0.8 GB", "15.0 GB"]
+    ...["0.0 GiB", "0.2 GiB", "0.5 GiB", "0.8 GiB", "15.0 GiB"]
   ])
 })
 
