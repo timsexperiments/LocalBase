@@ -326,7 +326,7 @@
         <button type="button" class="btn btn-quiet gap-1 px-3" data-open-sheet="search-text" data-paste>{{template "icon-edit"}}Paste text</button>
         <button type="button" class="btn btn-quiet gap-1 px-3" data-pick-text>{{template "icon-file"}}Choose a file</button>
       </div>
-      <p class="mt-3 text-muted">Up to 2,000 passages. Your text is sent only to your LocalBase to be searched, and nothing is saved. Leaving the page forgets it.</p>
+      <p class="mt-3 text-muted">Any text, a text file or a PDF, up to 2,000 passages. Your text is sent only to your LocalBase to be searched, and nothing is saved. Leaving the page forgets it.</p>
       <p class="mt-3 text-sm text-muted">Search and chat share a place on this computer, so the next chat message may take a moment to start.</p>
     </div>
     <div class="mt-5 grid max-w-xl gap-2" data-reading hidden>
@@ -365,7 +365,7 @@
       </div>
     </div>
   </dialog>
-  <input class="sr-only text-base" type="file" accept=".txt,.md,text/plain,text/markdown" aria-label="Choose a file" tabindex="-1" data-text-file>
+  <input class="sr-only text-base" type="file" accept=".txt,.md,.pdf,text/plain,text/markdown,application/pdf" aria-label="Choose a file" tabindex="-1" data-text-file>
   {{end}}
 </div>
 {{end}}

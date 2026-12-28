@@ -1,2 +1,7 @@
 # file sha256 source
 htmx-2.0.10.min.js 71ea67185bfa8c98c39d31717c6fce5d852370fcdfd129db4543774d3145c0de https://github.com/bigskysoftware/htmx/releases/download/v2.0.10/htmx.min.js
+pdfjs-6.5.438.min.mjs 522ad2c83bc8a0010e7f0cc60d0892b77c8d2bf2c9702dc12288311d94270f42 https://registry.npmjs.org/pdfjs-dist/-/pdfjs-dist-6.5.438.tgz
+pdfjs-worker-6.5.438.min.mjs b4c8353ded0d88d2e2009574a29eb4e0c3ff7e942ecdf51ef5f71566a9667f31 https://registry.npmjs.org/pdfjs-dist/-/pdfjs-dist-6.5.438.tgz
+pdfjs-cmaps-6.5.438.gz dfad29bcdfb2adca95290184f06e1ff847a9cb9270dd1fa006e11a757771f184 https://registry.npmjs.org/pdfjs-dist/-/pdfjs-dist-6.5.438.tgz
+pdfjs-LICENSE 0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594 https://registry.npmjs.org/pdfjs-dist/-/pdfjs-dist-6.5.438.tgz
+pdfjs-cmaps-LICENSE aa92ab5a472974865a96fd4a4e9c13bb41bf6fe1b309cb6b8da48bc9e19839a2 https://registry.npmjs.org/pdfjs-dist/-/pdfjs-dist-6.5.438.tgz

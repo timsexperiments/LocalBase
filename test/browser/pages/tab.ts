@@ -227,6 +227,25 @@ export class Tab {
     }
   }
 
+  /** The addresses asked for from now on, by the page and by its workers. The list grows as they are. */
+  async recordRequests(): Promise<ReadonlyArray<string>> {
+    const urls: Array<string> = []
+    const sessions = new Set([this.sessionId])
+    this.client.onEvent(({ method, params, sessionId }) => {
+      if (sessionId === undefined || !sessions.has(sessionId)) return
+      if (method === "Network.requestWillBeSent") urls.push(params.request.url)
+      if (method !== "Target.attachedToTarget") return
+      sessions.add(params.sessionId)
+      const watch = async () => {
+        await this.client.send("Network.enable", {}, params.sessionId)
+        await this.client.send("Runtime.runIfWaitingForDebugger", {}, params.sessionId)
+      }
+      watch().catch(() => {}) // the worker may be gone already
+    })
+    await this.send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: true, flatten: true })
+    return urls
+  }
+
   async setOffline(offline: boolean) {
     const unlimited = { latency: 0, downloadThroughput: -1, uploadThroughput: -1 }
     await this.send("Network.emulateNetworkConditions", { offline, ...unlimited })

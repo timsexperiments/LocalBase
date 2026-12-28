@@ -44,6 +44,7 @@ Tests are under `test/`.
 | Request to CPU and disk | Imports, GGUF headers and structured output schemas have limits | `acquire/`, `gguf/`, `structuredoutput/` |
 | Gateway to backend | A gateway accepts only a backend it started, and gives it only the environment variables it needs | `runtime/`, `childenv/` |
 | Web page to backend | Each launch has a new secret that every request to the backend must carry. See [backend ports](#backend-ports) | `runtime/lifecycle` |
+| A PDF to the page that reads it | It is parsed in the browser, never in the gateway, by a worker that ends with the file. The worker's own policy lets it load LocalBase's scripts and reach nothing else. Size, pages, text and time are limited. Scripts and links in a PDF do nothing, and its text is only ever text | `web/assets`, `web/scripts/documents`, `browser/pages/pdfJourneys` |
 | Data directory | See below | `root/secure` |
 
 ## Backend ports

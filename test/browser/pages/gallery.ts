@@ -9,6 +9,7 @@ import { join } from "node:path"
 import { CHAT } from "../gateway.ts"
 import { type Hub, startHub } from "../hub.ts"
 import { FINDINGS, type Lab, PASSED } from "../lab.ts"
+import { shiftJisPdf, textPdf } from "../pdfs.ts"
 import { wav } from "../wav.ts"
 import { overflow } from "./inPage.ts"
 import {
@@ -25,6 +26,7 @@ import {
 import { newLoginLink } from "./journeys.ts"
 import { Ledger, type Matrix } from "./ledger.ts"
 import { PageChecks } from "./matrix.ts"
+import { attached, chooser } from "./pdfJourneys.ts"
 import { withPeople } from "./people.ts"
 import { ask, paste } from "./searchJourneys.ts"
 import { openBrowser, type Tab } from "./tab.ts"
@@ -84,6 +86,36 @@ const attach = async ({ tab, dir }: Scene) => {
   await openNewChat(tab)
   for (const name of names) await tab.chooseFile("[data-attach-input]", join(dir, name))
   await tab.evaluate(fill("#chat-input", "What do these say about Saturday morning?"))
+}
+
+const partlyScanned = textPdf(["The path floods twice a day.", null, "The harbor office opens at eight."])
+
+const attachPdf = async ({ tab, dir }: Scene) => {
+  await openNewChat(tab)
+  await chooser(tab, dir, "[data-attach-input]")("harbor-guide.pdf", partlyScanned)
+  await tab.until("the PDF", attached("harbor-guide.pdf"))
+}
+
+/** Its page waits for the character maps, which never come. */
+const readingPdf = async ({ tab, dir }: Scene, path: string, input: string, where: string) => {
+  await tab.open(path)
+  await tab.intercept("*/vendor/pdfjs-cmaps*", () => new Promise<undefined>(() => {}))
+  await chooser(tab, dir, input)("a-rather-long-name-for-a-tax-form.pdf", shiftJisPdf())
+  await tab.until("the page being read", `document.querySelector("${where}").textContent.includes("page 1 of 1")`)
+}
+
+const askForPassword = async ({ tab, dir }: Scene) => {
+  await openNewChat(tab)
+  const locked = textPdf(["Locked"], { password: "tr0mbone" })
+  await chooser(tab, dir, "[data-attach-input]")("harbor-accounts.pdf", locked)
+  await tab.until("the question", `!!document.querySelector("dialog[open] #document-password")`)
+}
+
+const searchPdf = async ({ tab, dir }: Scene) => {
+  await tab.open("/app/studio/search")
+  await chooser(tab, dir, "[data-text-file]")("harbor-guide.pdf", partlyScanned)
+  await tab.until("the text to be read", `/2 passages/.test(document.querySelector("[data-text-chip]").textContent)`)
+  await ask(tab, "When does the office open?")
 }
 
 const decide = async ({ tab }: Scene) => {
@@ -167,6 +199,12 @@ const INSTALLED: ReadonlyArray<State> = [
   { name: "chat-models", arrange: showing("/app/chat", "[data-open-picker]") },
   { name: "chat-generation", arrange: showing("/app/chat", "#composer [data-open-generation]") },
   { name: "chat-attachments", arrange: attach },
+  { name: "chat-pdf-partly", arrange: attachPdf },
+  {
+    name: "chat-pdf-reading",
+    arrange: (scene) => readingPdf(scene, "/app/chat?new=1", "[data-attach-input]", "[data-composer-note]")
+  },
+  { name: "chat-pdf-password", arrange: askForPassword },
   {
     name: "chat-streaming",
     arrange: async ({ tab }) => {
@@ -239,6 +277,11 @@ const INSTALLED: ReadonlyArray<State> = [
   { name: "transcribe-made", arrange: transcribe },
   { name: "decisions-answer", arrange: decide },
   { name: "search-results", arrange: searchPassages },
+  { name: "search-pdf", arrange: searchPdf },
+  {
+    name: "search-pdf-reading",
+    arrange: (scene) => readingPdf(scene, "/app/studio/search", "[data-text-file]", "[data-reading]")
+  },
   { name: "studio-recent", arrange: at("/app/studio") },
   { name: "voices-one", arrange: addVoice },
   { name: "voices-options", arrange: ({ tab }) => tab.evaluate(click("#voice-list [data-open-sheet^='voice-']")) },

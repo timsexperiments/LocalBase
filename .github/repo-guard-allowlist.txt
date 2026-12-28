@@ -10,3 +10,8 @@ assets/web/static/fonts/newsreader-latin-wght-v1.woff2
 # The README's screenshots, from the browser suite's scratch gateway.
 docs/images/chat.png
 docs/images/get-models.png
+#
+# pdf.js, which reads PDFs in the browser, from scripts/vendor-pdfjs.ts: its worker is over 1 MiB, and
+# its character maps for Chinese, Japanese and Korean are compressed.
+assets/web/static/vendor/pdfjs-worker-6.5.438.min.mjs
+assets/web/static/vendor/pdfjs-cmaps-6.5.438.gz

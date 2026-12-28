@@ -12,6 +12,7 @@ See the [versioning policy](docs/versioning.md) for what is stable before 1.0.
 - **Replies and messages keep their versions.** "Try again" adds another answer beside the one there is, and any of your messages can be edited. Step through the versions with the arrows. A retry that fails leaves the old reply.
 - **You can use another chat while a reply arrives.** The reply goes on, a dot marks its chat, and it is there when you return, up to three at a time.
 - **Paste or drop files** into Chat.
+- **Chat and Search read PDFs.** The text is taken out in your browser, page by page, so an answer can name a page and Search says which page a passage is on. Protected PDFs ask for their password. LocalBase says which pages have no readable text, such as scans, and when a PDF has more text than fits.
 - **Instructions:** tell the model how to answer, for one chat or for every chat, under Chat settings.
 - **Export a chat as Markdown**, and back up or restore every chat in Settings.
 - **Chat offers to keep chats on this device** once, after a first reply. It stays off unless you choose it.

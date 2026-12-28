@@ -3,16 +3,19 @@
 // vectors, and ranked here (search-core.js). The text and the vectors live in this module's memory
 // and nowhere else: not in localStorage, sessionStorage or IndexedDB, and the server keeps none of
 // it. Leaving the page, by a link or by closing it, forgets them.
-import { LIMITS, capPassages, closest, marks, readFrom, splitText } from "./search-core.js";
+import { LIMITS, capPassages, closest, marks, readFrom, sectioned, splitText } from "./search-core.js";
 
-const NOT_TEXT = "Choose a UTF-8 text or code file. PDF, Office documents, and archives are not supported.";
+const NOT_TEXT = "Choose a PDF, or a UTF-8 text or code file. Office documents and archives are not supported.";
+// More text than the passages that are searched can hold.
+const DOCUMENT_BYTES = 8 * 1024 * 1024;
 
 // What the page holds. All of it is dropped by forget().
 let root = null;
 let doc = null; // the text: { text, source, passages, dropped }
-let file = null; // the file the text came from, while the box still holds its text: { name, text }
+let file = null; // the file the text came from, while the box still holds its text: { name, text, notes }, with notes for a document
 let read = null; // what one model made of doc: { model, state } (state is readFrom's)
-let job = null; // what is being sent now: { kind: "text" | "question", model, controller, busy }
+let job = null; // what is being done now, sent: { kind: "text" | "question", model, controller, busy },
+// or a document being read here: { kind: "document", controller, name, at, total, unit }
 let pending = null; // a question waiting for the text to be read
 let lastQuestion = "";
 let results = null; // { question, hits, shown }
@@ -105,7 +108,8 @@ function failure(e, retry) {
 // takeText reads what the box holds now. Only a change starts again: the same text keeps what was read.
 function takeText() {
   const text = textBox()?.value ?? "";
-  const source = file && file.text === text ? file.name : "";
+  const from = file && file.text === text ? file : null;
+  const source = from?.name ?? "";
   if (doc ? doc.text === text && doc.source === source : text === "") return;
   stop();
   read = null;
@@ -114,7 +118,10 @@ function takeText() {
   error = null;
   modelChanged = false;
   if (text === "") doc = null;
-  else doc = { text, source, ...capPassages(splitText(text, { source })) };
+  else {
+    const passages = splitText(text, { source });
+    doc = { text, source, notes: from?.notes ?? [], ...capPassages(from?.notes ? sectioned(passages) : passages) };
+  }
   draw();
   if (doc?.passages.length) readText();
 }
@@ -215,7 +222,7 @@ async function ask(question) {
 
 function draw() {
   if (!root?.isConnected) return;
-  const ready = !!doc?.passages.length;
+  const ready = !!doc?.passages.length && job?.kind !== "document";
   $("[data-search-empty]").hidden = !!doc;
   $("[data-text-chip]").textContent = ready ? `Text · ${count(doc.passages.length)}` : "Text";
   const box = prompt();
@@ -233,17 +240,19 @@ function draw() {
 function drawWork() {
   const panel = $("[data-reading]");
   if (!panel) return;
-  const reading = job?.kind === "text";
-  const loading = !!job && !answered.has(job.model);
+  const opening = job?.kind === "document";
+  const reading = job?.kind === "text" || opening;
+  const loading = !!job && !opening && !answered.has(job.model);
   panel.hidden = !job || (!reading && !job.busy && !loading);
   if (panel.hidden) return;
   const countLine = $("[data-reading-count]");
   const meter = $("[data-reading-level]")?.parentElement;
   countLine.hidden = meter.hidden = !reading;
   if (reading) {
-    const done = read.state.next, total = doc.passages.length;
-    countLine.textContent = `Reading your text… ${done.toLocaleString("en-US")} of ${count(total)}`;
-    $("[data-reading-level]").style.width = `${Math.round((done / total) * 100)}%`;
+    const done = opening ? job.at : read.state.next, total = opening ? job.total : doc.passages.length;
+    countLine.textContent = !opening ? `Reading your text… ${done.toLocaleString("en-US")} of ${count(total)}`
+      : `Reading ${job.name}…${total ? ` ${job.unit} ${done} of ${total}` : ""}`;
+    $("[data-reading-level]").style.width = `${total ? Math.round((done / total) * 100) : 0}%`;
   }
   const note = $("[data-reading-note]");
   note.textContent = job.busy ? busyLine(job.busy) : loading ? "Loading the search model. The first search can take a minute." : "";
@@ -253,6 +262,7 @@ function drawWork() {
 function drawNotes() {
   const box = $("[data-search-notes]");
   const lines = [];
+  if (doc) lines.push(...doc.notes);
   if (doc && !doc.passages.length) lines.push("This text has nothing to search in it.");
   if (doc?.dropped) lines.push("That's more than 2,000 passages. Only the first 2,000 will be searched.");
   if (modelChanged && doc?.passages.length) lines.push("Changing the model reads your text again.");
@@ -290,7 +300,7 @@ function hitItem(hit) {
   return el("li", { class: "grid gap-2 rounded-2xl border border-bound bg-surface p-4", tabindex: "-1" },
     el("div", { class: "flex items-center gap-3 text-sm text-muted" },
       el("span", { class: "transcribe-meter w-12 shrink-0", role: "img", "aria-label": hit.word }, fill),
-      el("span", { id: where }, passage.source ? `Passage ${hit.passage + 1} · ${passage.source}` : `Passage ${hit.passage + 1}`)),
+      el("span", { id: where }, [`Passage ${hit.passage + 1}`, passage.source, passage.section].filter(Boolean).join(" · "))),
     el("p", { class: "whitespace-pre-wrap wrap-anywhere" }, passage.text),
     el("button", { type: "button", class: "btn btn-quiet justify-self-start", "aria-describedby": where, "data-copy-passage": String(hit.passage) }, "Copy"));
 }
@@ -299,6 +309,14 @@ function hitItem(hit) {
 
 async function takeFile(chosen) {
   if (!chosen) return;
+  let documents;
+  try {
+    documents = await import("./documents.js");
+  } catch {
+    error = { text: "Can't reach LocalBase right now. Check the connection and try again." };
+    return draw();
+  }
+  if (documents.isDocument(chosen)) return takeDocument(chosen, documents.readDocument);
   let text;
   try {
     text = new TextDecoder("utf-8", { fatal: true }).decode(await chosen.arrayBuffer());
@@ -311,6 +329,39 @@ async function takeFile(chosen) {
   file = { name: chosen.name, text };
   textBox().value = text;
   takeText();
+}
+
+async function takeDocument(chosen, readDocument) {
+  // The page behind the text's sheet shows the progress. What was typed there is taken now: when the
+  // sheet's close event did, it would stop this.
+  $("#search-text").close();
+  takeText();
+  stop();
+  pending = null;
+  error = null;
+  const { name } = chosen;
+  const me = (job = { kind: "document", controller: new AbortController(), name, at: 0, total: 0, unit: "" });
+  draw();
+  say(`Reading ${name}…`);
+  try {
+    const { text, notes } = await readDocument(chosen, {
+      maxBytes: DOCUMENT_BYTES,
+      signal: me.controller.signal,
+      onProgress: (at, total, unit) => { Object.assign(me, { at, total, unit }); if (job === me) drawWork(); },
+    });
+    if (job !== me) return;
+    // The box gives back what it was given with its line ends changed.
+    textBox().value = text;
+    file = { name, text: textBox().value, notes };
+    job = null;
+    takeText();
+    draw();
+  } catch (e) {
+    if (job !== me) return; // cancelled, or the page changed
+    job = null;
+    error = { text: e.message };
+    draw();
+  }
 }
 
 async function copy(button) {

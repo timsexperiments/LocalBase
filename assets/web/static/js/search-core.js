@@ -78,6 +78,18 @@ function trim(text, a, b) {
   return [a, b];
 }
 
+// sectioned takes the lines that mark a document's sections, such as [Page 3], out of its passages, and
+// gives each passage the section it is in. documents.js writes the marks.
+export function sectioned(passages) {
+  let section = "";
+  return passages.flatMap((p) => {
+    const mark = /^\[([A-Z][a-z]+ \d+)(?:: [^\]]*)?\]$/.exec(p.text);
+    if (!mark) return [{ ...p, section }];
+    section = mark[1];
+    return [];
+  });
+}
+
 // capPassages keeps the first max passages and says how many it dropped.
 export function capPassages(passages, max = LIMITS.passages) {
   return { passages: passages.slice(0, max), dropped: Math.max(0, passages.length - max) };

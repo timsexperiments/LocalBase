@@ -3,7 +3,8 @@
 import { describe, expect, test } from "bun:test"
 import { script } from "./support.ts"
 
-const { LIMITS, capPassages, closest, cosine, marks, rank, readFrom, splitText } = await script("search-core")
+const { LIMITS, capPassages, closest, cosine, marks, rank, readFrom, sectioned, splitText } =
+  await script("search-core")
 
 const words = (s: string) => s.split(/\s+/).filter(Boolean)
 
@@ -58,6 +59,16 @@ describe("splitText", () => {
     expect(splitText("")).toEqual([])
     expect(splitText(" \n\n\t \n")).toEqual([])
   })
+})
+
+test("sectioned takes the marks out and says which page each passage is on", () => {
+  const text = "Before\n\n[Page 1]\n\nOne.\n\nTwo.\n\n[Page 2: no readable text]\n\n[Page 3]\n\nSee [Page 9]."
+  expect(sectioned(splitText(text)).map((p: any) => [p.text, p.section])).toEqual([
+    ["Before", ""],
+    ["One.", "Page 1"],
+    ["Two.", "Page 1"],
+    ["See [Page 9].", "Page 3"]
+  ])
 })
 
 describe("capPassages", () => {
