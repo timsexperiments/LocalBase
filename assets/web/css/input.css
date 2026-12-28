@@ -339,7 +339,7 @@
   html:has([data-docked]) {
     scroll-padding-bottom: calc(var(--lb-tabbar-h) + env(safe-area-inset-bottom) + var(--lb-dock-h, 10rem) + 1rem);
   }
-  html:has([data-docked]):has(.run-pill-dock [data-run-pill]:not([hidden])) {
+  html:not([data-typing]):has([data-docked]):has(.run-pill-dock [data-run-pill]:not([hidden])) {
     scroll-padding-bottom: calc(var(--lb-tabbar-h) + env(safe-area-inset-bottom) + var(--lb-dock-h, 10rem) + 4.5rem);
   }
   @media (min-width: 768px) {
@@ -347,10 +347,17 @@
       scroll-padding-bottom: calc(var(--lb-dock-h, 10rem) + 1rem);
     }
   }
-  /* iOS keeps the caret clear of this padding on every key, and clears its keyboard by itself. In a
-     docked field the caret is always inside the padding, so any at all moves the page as you type. */
-  html[data-typing]:has([data-docked] :focus) {
-    scroll-padding-bottom: 0 !important;
+  /* The tab bar is away while typing. iOS keeps the caret clear of this padding on every key, and
+     clears its keyboard by itself, so padding that a docked field is always inside of moves the page
+     as you type. */
+  html[data-typing] {
+    scroll-padding-bottom: 1rem;
+  }
+  html[data-typing]:has([data-docked]) {
+    scroll-padding-bottom: calc(var(--lb-dock-h, 10rem) + 1rem);
+  }
+  html[data-typing]:has([data-fits-viewport], [data-docked] :focus) {
+    scroll-padding-bottom: 0;
   }
 }
 

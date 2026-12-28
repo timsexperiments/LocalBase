@@ -93,7 +93,7 @@ function reveal(el) {
   // Docked composers (chat, the Lab prompt) sit above the keyboard already.
   if (!typesText(el) || !el.isConnected || el.closest("[data-docked]")) return;
   const top = vv ? vv.offsetTop : 0;
-  const bottom = top + (vv ? vv.height : window.innerHeight);
+  const bottom = top + (vv ? vv.height : window.innerHeight) - parseFloat(getComputedStyle(root).scrollPaddingBottom); // a docked bar
   const r = el.getBoundingClientRect();
   if (r.top >= top + 8 && r.bottom <= bottom - 8) return;
   const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
