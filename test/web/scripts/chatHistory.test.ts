@@ -121,6 +121,10 @@ describe("two copies of a chat", () => {
       expect([store.mergeInto(kept, early), text(kept)]).toEqual([false, "hello there"])
       expect([store.mergeInto(early, whole()), text(early)]).toEqual([true, "hello there"])
     }
+    const [short, long] = [answered("hel"), answered("hello")]
+    store.mergeInto(short, long)
+    store.mergeInto(long, answered("he"))
+    expect([text(short), text(long)]).toEqual(["hello", "hello"])
     // One that is arriving here is followed here.
     const arriving = answered("he", { pending: true })
     store.mergeInto(arriving, whole())
@@ -157,32 +161,17 @@ describe("two copies of a chat", () => {
   })
 })
 
-test("a chat of 20,000 messages is read and joined in time that grows with it", () => {
-  const long = (n: number) =>
-    JSON.stringify(
-      store.storedChat(
-        chatOf(
-          Array.from({ length: n }, (_, i) =>
-            message(`m${i}`, i % 2 ? "assistant" : "user", "x", { parent: i ? `m${i - 1}` : null })
-          )
-        )
-      )
-    )
-  const best = (n: number) => {
-    const text = long(n)
-    return Math.min(
-      ...[1, 2, 3].map(() => {
-        const began = performance.now()
-        const chat = store.parseChat(JSON.parse(text))
-        store.mergeInto(chat, store.parseChat(JSON.parse(text)), true)
-        expect(chat.messages).toHaveLength(n)
-        return performance.now() - began
-      })
-    )
-  }
-  best(2500)
-  // Eight times the messages: about 8 times as long, and 64 if each looked through all the others.
-  expect(best(20_000)).toBeLessThan(24 * Math.max(best(2500), 1))
+test("a chat of 40,000 messages is read and joined at once", () => {
+  const messages = Array.from({ length: 40_000 }, (_, i) =>
+    message(`m${i}`, i % 2 ? "assistant" : "user", "x", { parent: i ? `m${i - 1}` : null })
+  )
+  const text = JSON.stringify(store.storedChat(chatOf(messages)))
+  // It takes well under 0.1 s, and more than 10 s if each message looks through all the others.
+  const began = performance.now()
+  const chat = store.parseChat(JSON.parse(text))
+  store.mergeInto(chat, store.parseChat(JSON.parse(text)), true)
+  expect(performance.now() - began).toBeLessThan(2000)
+  expect(chat.messages).toHaveLength(40_000)
 })
 
 test("messages that lead to each other end the line instead of hanging the page", () => {
