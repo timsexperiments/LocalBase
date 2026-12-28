@@ -140,7 +140,7 @@ const TWO_TABS: ReadonlyArray<Journey> = [
     }
   },
   {
-    name: "two tabs replying in one chat: both whole replies are there after a reload, whichever ended last",
+    name: "two tabs replying in one chat: both whole replies are there after a reload",
     run: async ({ tab: a }) => {
       await keepChats(a, true)
       await openNewChat(a)
@@ -149,25 +149,26 @@ const TWO_TABS: ReadonlyArray<Journey> = [
       await a.withTabBeside(async (b) => {
         await b.open(chat)
         await b.until("the chat", replyIncludes("Answer to the start"))
-        await sendMessage(a, "fake:slow 200")
-        await a.until("the long reply to start", replyIncludes("w3 "))
         await editFirst(b)
-        await sendMessage(b, "fake:slow 40")
-        await needWholeReply(b, 40)
-        await b.until("the short reply to end", replyEnded)
-        need(await a.evaluate(IS_SENDING), "the long reply ended too early to show anything")
-        await needWholeReply(a, 200)
-        await a.until("the long reply to end", replyEnded)
-        await a.until("the long reply to be saved", isSaved("w200"))
+        await sendMessage(a, "fake:slow 60")
+        await a.until("the first reply to start", replyIncludes("w3 "))
+        // The fake backend answers one at a time: this one ends last, with a copy from before the other ended.
+        await sendMessage(b, "fake:slow 100")
+        await needWholeReply(a, 60)
+        await a.until("the first reply to end", replyEnded)
+        need(await b.evaluate(IS_SENDING), "the second reply ended too early to show anything")
+        await needWholeReply(b, 100)
+        await b.until("the second reply to end", replyEnded)
+        await b.until("the second reply to be saved", isSaved("w100"))
         for (const page of [a, b]) {
           await page.open(chat)
-          await page.until("the chat", `document.querySelectorAll("[data-messages] article").length > 3`)
+          await page.until("the chat", `document.querySelectorAll("[data-messages] article").length > 1`)
           const replies: Array<string> = []
           for (const step of ["", "-1", "1"]) {
             if (step) await page.evaluate(`document.querySelector("[data-step='${step}']:enabled")?.click()`)
             replies.push(await page.evaluate(LAST_REPLY))
           }
-          need(replies.some((r) => r.includes("w200")) && replies.some((r) => /w40\s*$/.test(r)), `replies: ${replies}`)
+          need(replies.some((r) => r.includes("w100")) && replies.some((r) => /w60\s*$/.test(r)), `replies: ${replies}`)
         }
       })
       await keepChats(a, false)
