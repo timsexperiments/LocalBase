@@ -11,7 +11,7 @@ import * as Auth from "../auth/auth.ts"
 import * as CatalogSpec from "../catalog/spec.ts"
 import { type APIResult, apiErrorMessage, unloadingMessage } from "./api.ts"
 import type { UI } from "./core.ts"
-import { words } from "./funcs.ts"
+import { fileName, words } from "./funcs.ts"
 import type { Req, Res } from "./http.ts"
 import { field, optionalNumber, parseJSON, records, str } from "./json.ts"
 import { isObject } from "../shared/guards.ts"
@@ -65,6 +65,8 @@ export interface LabPicture {
   /** The result that holds it. */
   readonly ID: string
   readonly URL: string
+  /** Its name when saved. */
+  readonly File: string
   readonly Seed: number
   Removed: boolean
 }
@@ -289,11 +291,15 @@ export interface LabItemView {
   Elapsed: string
   Limit: string
   VoiceName: string
+  /** A video's or speech's name when saved. */
+  File: string
   Length: string
   Segments: Array<LabSegment> | undefined
   Source: string
   Language: string
   Translated: boolean
+  /** A transcript whose lines are being corrected. */
+  Editing: boolean
   Part: number
   Parts: number
   Bars: Array<WaveBar> | undefined
@@ -335,11 +341,13 @@ export const itemView = (v: Partial<LabItemView>): LabItemView => ({
   Elapsed: "",
   Limit: "",
   VoiceName: "",
+  File: "",
   Length: "",
   Segments: undefined,
   Source: "",
   Language: "",
   Translated: false,
+  Editing: false,
   Part: 0,
   Parts: 0,
   Bars: undefined,
@@ -473,7 +481,8 @@ const collect = Effect.fnUntraced(function* (u: UI, r: Req, run: LabRun, tool: s
   const out = parseJSON(res.body)
   switch (tool) {
     case "image": {
-      records(field(out, "data")).forEach((d, i) => {
+      const made = records(field(out, "data"))
+      made.forEach((d, i) => {
         const img = decodeBase64(str(d.b64_json))
         if (img === undefined) return
         const id = results(u).put(owner, "image/png", img)
@@ -481,6 +490,7 @@ const collect = Effect.fnUntraced(function* (u: UI, r: Req, run: LabRun, tool: s
           Index: String(i),
           ID: id,
           URL: "/app/lab/results/" + id,
+          File: fileName(note.caption, "picture", "png", made.length > 1 ? i + 1 : undefined),
           Seed: optionalNumber(d.seed) ?? (seed === undefined ? 0 : seed.Seed + i),
           Removed: false
         }
@@ -541,10 +551,16 @@ export const labRunsClearLost = Effect.fnUntraced(function* (u: UI, r: Req, w: R
 /** Re-renders one tray item (it polls while the run is active). */
 export const labRunGet = (u: UI, r: Req, w: Res) => labRunRender(u, r, w, r.pathValue("id"))
 
+/** A person's run as the gateway has it; undefined once it is dismissed or expired. */
+export const findRun = (u: UI, r: Req, id: string) =>
+  Effect.map(u.call(r, "GET", "/_localbase/runs/" + id, "", undefined), (res) => {
+    const run = res.status === 200 ? decodeRun(parseJSON(res.body)) : undefined
+    return run === undefined || (LAB_TARGETS[run.Target] ?? "") === "" ? undefined : run
+  })
+
 const labRunRender = Effect.fnUntraced(function* (u: UI, r: Req, w: Res, id: string) {
-  const res = yield* u.call(r, "GET", "/_localbase/runs/" + id, "", undefined)
-  const run = res.status === 200 ? decodeRun(parseJSON(res.body)) : undefined
-  if (run === undefined || (LAB_TARGETS[run.Target] ?? "") === "") {
+  const run = yield* findRun(u, r, id)
+  if (run === undefined) {
     // Gone (dismissed or expired): the item leaves the tray.
     w.headers.set("Content-Type", "text/html; charset=utf-8")
     return

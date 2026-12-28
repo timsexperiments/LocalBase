@@ -11,6 +11,7 @@ import * as Auth from "../auth/auth.ts"
 import type { Principal } from "../auth/auth.ts"
 import { apiErrorMessage } from "./api.ts"
 import type { UI } from "./core.ts"
+import { fileName } from "./funcs.ts"
 import { encodeJSON } from "./json.ts"
 import { type Req, type Res, httpError, serveContent, statusText } from "./http.ts"
 import { labOutcome, ownerOf, results } from "./lab.ts"
@@ -472,6 +473,7 @@ const speechItem = (u: UI, id: string, note: LabNote): LabItemView => {
     Tool: "speech",
     Caption: note.caption,
     Prompt: note.prompt,
+    File: fileName(note.caption, "speech", "wav"),
     At: note.at,
     Ago: agoText(note.at, Date.now()),
     Again: true,

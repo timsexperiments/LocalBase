@@ -93,7 +93,7 @@ document.addEventListener("click", (event) => {
   }
   const wave = event.target.closest?.("[data-wave]");
   if (wave) {
-    const audio = wave.parentElement.querySelector("audio");
+    const audio = wave.closest("[data-speech-player]").querySelector("audio");
     if (!audio?.duration) return;
     const box = wave.getBoundingClientRect();
     audio.currentTime = audio.duration * Math.min(1, Math.max(0, (event.clientX - box.left) / box.width));
@@ -112,6 +112,6 @@ document.addEventListener("close", (event) => {
 // The waveform follows the player. timeupdate does not bubble: capture it.
 document.addEventListener("timeupdate", (event) => {
   const audio = event.target;
-  const wave = audio.parentElement?.querySelector?.("[data-wave]");
+  const wave = audio.closest?.("[data-speech-player]")?.querySelector("[data-wave]");
   if (wave && audio.duration) wave.style.setProperty("--played", `${(audio.currentTime / audio.duration) * 100}%`);
 }, true);

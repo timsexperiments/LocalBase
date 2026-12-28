@@ -10,6 +10,7 @@ import { Effect } from "effect"
 import * as Auth from "../auth/auth.ts"
 import { type APIResult, apiErrorMessage } from "./api.ts"
 import type { UI } from "./core.ts"
+import { fileName } from "./funcs.ts"
 import { encodeJSON, num, parseJSON, str } from "./json.ts"
 import { isObject } from "../shared/guards.ts"
 import { type Req, type Res, formFile, multipartValue, notFound, serveContent } from "./http.ts"
@@ -352,6 +353,7 @@ const videoItem = (u: UI, job: VideoJobView, note: LabNote | undefined): LabItem
   if (note !== undefined) {
     v.Caption = note.caption
     v.Prompt = note.prompt
+    v.File = fileName(note.caption, "video", "mp4")
     const q = note.data.video
     if (q !== undefined) {
       v.Again = true

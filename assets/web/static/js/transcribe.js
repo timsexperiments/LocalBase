@@ -224,26 +224,114 @@ document.addEventListener("click", (event) => {
   }
 });
 
+// The line being played, by the time each line starts at.
+document.addEventListener("timeupdate", (event) => {
+  if (event.target.matches?.("[data-transcript-audio]")) markLine(event.target);
+}, true); // it does not bubble
+
+function markLine(audio) {
+  const times = [...audio.closest("li").querySelectorAll("[data-seek]")];
+  // A moved player lands a hair before the time it was given.
+  const at = times.findLastIndex((t) => Number(t.dataset.seek) <= audio.currentTime + 0.05);
+  const started = audio.currentTime > 0 && !audio.ended;
+  times.forEach((t, i) => {
+    const line = t.closest(".transcript-line");
+    if (started && i === at) line.setAttribute("aria-current", "true");
+    else line.removeAttribute("aria-current");
+  });
+}
+
+// --- correcting the words ------------------------------------------------------------
+const edits = () => [...document.querySelectorAll("[data-transcript-edit] textarea")];
+const unsaved = () => edits().some((area) => area.value !== area.defaultValue);
+
+// All heights are read before any is set, so a long transcript is laid out once.
+function fitLines() {
+  const lines = edits().filter((area) => area.hasAttribute("data-grow") && !area.style.height);
+  const heights = lines.map((area) => area.scrollHeight);
+  lines.forEach((area, i) => (area.style.height = `${heights[i] + 2}px`));
+}
+document.addEventListener("htmx:afterSettle", (event) => {
+  fitLines();
+  // The fields were just opened: event.target is the new item.
+  event.target.querySelector?.(":scope > [data-transcript-edit] textarea")?.focus({ preventScroll: true });
+});
+
+// --- choosing a language, and the words to expect ------------------------------------
+const plain = (text) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+
+// What a language can be found by: its name here, its code, and its name in that language.
+export function languageMatches(name, code, typed) {
+  const wanted = plain(typed.trim());
+  let own = "";
+  try {
+    own = new Intl.DisplayNames([code], { type: "language" }).of(code) ?? "";
+  } catch {
+    // A code this browser doesn't know has the other two.
+  }
+  return plain(name).includes(wanted) || code === wanted || plain(own).includes(wanted);
+}
+
+function findLanguage(typed) {
+  let found = 0;
+  for (const radio of document.querySelectorAll("[data-languages] input")) {
+    const fits = radio.value !== "yue" || modelHas("data-cantonese");
+    const on = fits && (!typed.trim() || (radio.value !== "auto" && languageMatches(radio.dataset.label, radio.value, typed)));
+    radio.closest("label").hidden = !on;
+    if (on) found += 1;
+  }
+  q("[data-language-none]").textContent = found ? "" : "No language by that name.";
+}
+
+document.addEventListener("input", (event) => {
+  if (event.target.matches?.("[data-language-find]")) findLanguage(event.target.value);
+  if (event.target.matches?.("[data-words]")) syncWords();
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Enter" || event.isComposing || !event.target.matches?.("[data-language-find], [data-words]")) return;
+  event.preventDefault(); // the form is sent by a recording or a file, not by a key
+  if (event.target.matches("[data-language-find]")) {
+    const first = document.querySelector("[data-languages] label:not([hidden]) input");
+    if (!event.target.value.trim() || !first) return;
+    first.checked = true;
+    first.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+  event.target.closest("dialog").close();
+});
+document.addEventListener("close", (event) => {
+  if (event.target.id !== "lab-language") return;
+  q("[data-language-find]").value = "";
+  findLanguage("");
+}, true);
+
+function syncWords() {
+  const field = q("[data-words]");
+  if (field) q("[data-words-chip]").textContent = field.value.trim() ? `Expecting ${field.value.trim()}` : "Words to expect";
+}
+
+const modelHas = (mark) => !!q("input[name=model]:checked, input[type=hidden][name=model]")?.hasAttribute(mark);
+
 // A model that hears English only has no language to choose, and not every other one can translate.
 function syncLanguage() {
   const f = form();
   if (!f) return;
-  const model = f.querySelector("input[name=model]:checked, input[type=hidden][name=model]");
-  const english = !!model?.hasAttribute("data-english-only");
+  const english = modelHas("data-english-only");
   const chip = f.querySelector("[data-open-sheet=lab-language]");
   const note = f.querySelector("[data-english-note]");
   if (chip) chip.hidden = english;
   if (note) note.hidden = !english;
   const translate = f.querySelector("[data-translate]");
   if (translate) {
-    translate.hidden = !model?.hasAttribute("data-translates");
+    translate.hidden = !modelHas("data-translates");
     if (translate.hidden) translate.querySelector("input").checked = false;
   }
-  if (english) {
-    const detect = f.querySelector("input[name=language][value=auto]");
-    if (detect) detect.checked = true;
+  const chosen = f.querySelector("input[name=language]:checked");
+  if (english || (chosen?.value === "yue" && !modelHas("data-cantonese"))) {
+    f.querySelector("input[name=language][value=auto]").checked = true;
     chip?.querySelector("[data-chip-label]")?.replaceChildren("Detect language");
   }
+  findLanguage(q("[data-language-find]").value);
+  syncWords();
 }
 document.addEventListener("change", (event) => {
   if (event.target.matches?.("form[data-transcribe] input[name=model]")) syncLanguage();
@@ -253,15 +341,18 @@ syncLanguage();
 
 // Leaving while recording: a boosted link waits, and a full navigation asks.
 document.addEventListener("htmx:confirm", (event) => {
-  if (!session || event.detail.elt?.closest?.("form[data-transcribe]")) return;
-  if (event.detail.elt?.tagName === "A") {
+  if (event.detail.elt?.tagName !== "A") return;
+  if (session) {
     event.preventDefault();
     say("Stop the recording first, or it will be lost.");
+  } else if (unsaved()) {
+    event.preventDefault();
+    if (window.confirm("Leave without saving your corrections?")) event.detail.issueRequest(true);
   }
 });
 // A full reload ends this page's memory too, so a recording not yet sent also asks.
 window.addEventListener("beforeunload", (event) => {
-  if (session || kept) event.preventDefault();
+  if (session || kept || unsaved()) event.preventDefault();
 });
 
 // A file dropped anywhere on a wide screen.

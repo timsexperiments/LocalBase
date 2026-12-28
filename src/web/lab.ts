@@ -13,12 +13,20 @@ import * as CatalogSpec from "../catalog/spec.ts"
 import { capabilitiesFor, has } from "../runtime/capabilities.ts"
 import { apiErrorMessage } from "./api.ts"
 import type { Data, UI } from "./core.ts"
+import { words } from "./funcs.ts"
 import { type Req, type Res, formFile, multipartValue, notFound, serveContent } from "./http.ts"
 import { field, parseJSON, str } from "./json.ts"
 import { IMAGE_CHANGES, IMAGE_LOOKS, avoids, imageForm, imageBody, randomSeed, startImages } from "./labimage.ts"
 import { type LabItemView, labRuns, labStart, notesOf, splitLost } from "./labruns.ts"
 import { voiceChoices, voiceClones } from "./labspeech.ts"
-import { TRANSCRIPT_LANGUAGES, type TranscriptRequest, sttModels, transcriptCaption } from "./labtranscript.ts"
+import {
+  CANTONESE,
+  TRANSCRIPT_LANGUAGES,
+  type TranscriptRequest,
+  knowsCantonese,
+  sttModels,
+  transcriptCaption
+} from "./labtranscript.ts"
 import { readyVideoModels, recentPictures } from "./labvideo.ts"
 import { multipartBody } from "./multipart.ts"
 import { searchModels } from "./search.ts"
@@ -122,6 +130,8 @@ export interface LabModel {
   EnglishOnly: boolean
   /** A transcription model that can put speech into English. */
   Translates?: boolean
+  /** A transcription model that knows Cantonese. */
+  Cantonese?: boolean
   /** A picture model that can start from a picture. */
   Edits: boolean
   /** A picture model that words to avoid change anything for. */
@@ -289,6 +299,9 @@ const firstB64 = (body: Uint8Array): string | undefined => {
 
 // ---- Transcribe
 
+/** The model hears about 220 tokens of these; longer ones would push each other out. */
+const WORDS_LIMIT = 500
+
 export const labTranscribe = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   const form = yield* r.multipartForm()
   if (form === undefined) {
@@ -303,7 +316,11 @@ export const labTranscribe = Effect.fnUntraced(function* (u: UI, r: Req, w: Res)
     File: file.filename,
     Model: value("model"),
     Language: value("language"),
-    Translate: value("translate") === "on"
+    Translate: value("translate") === "on",
+    Words: words(value("prompt")).join(" ").slice(0, WORDS_LIMIT)
+  }
+  if (q.Language === CANTONESE && !knowsCantonese(q.Model)) {
+    return yield* labOutcome(u, r, w, { Error: "This model doesn’t know Cantonese. Choose another language." })
   }
   if (q.Translate && q.Model !== "" && !(yield* modelCan(u, q.Model, "translation"))) {
     return yield* labOutcome(u, r, w, { Error: "This model can’t translate. Choose one that can." })
@@ -336,6 +353,7 @@ const startTranscript = Effect.fnUntraced(function* (
   // Whatever the person chose, else detect: with no language the runtime takes speech as English.
   // It stays safe on English-only models.
   fields.push({ name: "language", value: q.Language === "" ? "auto" : q.Language })
+  if (q.Words !== "") fields.push({ name: "prompt", value: q.Words })
   // verbose_json: the times of each stretch, where the model gives them.
   fields.push({ name: "response_format", value: "verbose_json" })
   const { body, ctype } = multipartBody(fields)

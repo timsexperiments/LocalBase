@@ -75,7 +75,7 @@ describe("a picture", () => {
     const page = "/app/lab/runs/run_1"
     expectText(
       (await studio.get(page)).body,
-      [`src="/app/lab/results/`, `download="image.png"`, `data-announce="The picture is ready."`],
+      [`src="/app/lab/results/`, `download="a paper boat.png"`, `data-announce="The picture is ready."`],
       ["every 2s"]
     )
     await studio.get(page)
@@ -308,6 +308,89 @@ describe("a transcript", () => {
     expectText((await studio.get("/app/lab/runs/run_1")).body, [], ["Try again"])
     expectText((await studio.post(again)).body, ["no longer here"])
     expect(studio.api.changes).toEqual([])
+  })
+
+  const heard = [
+    { start: 0, end: 1.5, text: " Anna Kovac called." },
+    { start: 1.5, end: 3, text: " She'll be late." }
+  ]
+  const text = " Anna Kovac called. She'll be late."
+  const openTranscript = async (result: object, options: AppOptions = {}) => {
+    const studio = openStudio({
+      ...options,
+      api: {
+        [`GET ${RUNS}/run_1/result`]: result,
+        ...options.api
+      }
+    })
+    await studio.upload(SEND, { ...form, prompt: "Ana  Kovač,\nRijeka" }, { file: ["talk.wav", "RIFFtalk"] })
+    studio.runs.get("run_1")!.status = "completed"
+    await studio.get("/app/lab/runs/run_1")
+    const save = (lines: ReadonlyArray<string>) => {
+      const body = new FormData()
+      for (const line of lines) body.append("line", line)
+      return studio.sendForm(`${SEND}/run_1/edit`, body)
+    }
+    const files = async () =>
+      Promise.all(
+        ["txt", "srt", "vtt"].map(
+          async (format) => (await studio.get(`/app/lab/runs/run_1/export?format=${format}`)).body
+        )
+      )
+    return { studio, save, files }
+  }
+
+  test("is told which words to expect", async () => {
+    const { studio } = await openTranscript({ text, segments: heard })
+    expect(studio.api.changes[0]!.text).toContain(`name="prompt"\r\n\r\nAna Kovač, Rijeka\r\n`)
+  })
+
+  test("is corrected line by line, and every export has the corrections", async () => {
+    const { studio, save, files } = await openTranscript({ text, segments: heard })
+    const fields = (await studio.get(`${SEND}/run_1/edit`)).body
+    expect([...fields.matchAll(/name="line"[^>]*>([^<]*)</g)].map((m) => m[1])).toEqual([
+      "Anna Kovac called.",
+      "She&#39;ll be late."
+    ])
+    const saved = await save(["Ana Kovač\r\ncalled <twice>.", "She'll be late."])
+    expectText(saved.body, ["Ana Kovač called &lt;twice&gt;."], ["Anna Kovac", 'name="line"'])
+    expect(await files()).toEqual([
+      "Ana Kovač called <twice>. She'll be late.\n",
+      expect.stringContaining("00:00:00,000 --> 00:00:01,500\nAna Kovač called <twice>.\n"),
+      expect.stringContaining("00:00:01.500 --> 00:00:03.000\nShe'll be late.\n")
+    ])
+    await save(["", "She'll be late."])
+    expect((await files())[1]).toBe("1\n00:00:01,500 --> 00:00:03,000\nShe'll be late.\n\n")
+  })
+
+  test("that has no times is corrected as one text", async () => {
+    const { save, files } = await openTranscript({ text })
+    await save(["Ana called.\r\nShe'll be late."])
+    expect((await files())[0]).toBe("Ana called.\nShe'll be late.\n")
+  })
+
+  test("keeps what was typed when it can't be saved", async () => {
+    const { studio, save, files } = await openTranscript({ text, segments: heard })
+    const before = await files()
+    const refused = async (lines: ReadonlyArray<string>, says: string) => {
+      const answer = await save(lines)
+      expect(answer.headers.get("HX-Retarget")).toBe("#lab-result")
+      expectText(answer.body, [says])
+    }
+    await refused(["one"], "changed in another tab")
+    await refused([" ", ""], "at least one line")
+    expect(await files()).toEqual(before)
+    studio.runs.delete("run_1")
+    await refused(["Ana called.", "She'll be late."], "no longer here")
+  })
+
+  test("in Cantonese is asked for only from a model that knows it", async () => {
+    const studio = openStudio()
+    const send = (model: string) => studio.upload(SEND, { model, language: "yue" }, { file: ["a.wav", "RIFF"] })
+    expectText((await send("whisper-base-q8_0")).body, ["doesn’t know Cantonese"])
+    expect(studio.api.changes).toEqual([])
+    await send("whisper-large-v3-turbo")
+    expect(studio.api.last.text).toContain(`name="language"\r\n\r\nyue\r\n`)
   })
 
   test("is translated only by a model that can", async () => {

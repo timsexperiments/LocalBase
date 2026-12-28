@@ -194,6 +194,12 @@ export const openApp = ({ as = "no-auth", api: replies, ...deps }: AppOptions = 
       const { body, contentType } = multipart(fields, files)
       return send("POST", url, { ...own, "Content-Type": contentType }, body)
     },
+    /** A form the page posts, as a browser encodes it. */
+    sendForm: async (url: string, form: FormData) => {
+      const encoded = new Response(form)
+      const type = encoded.headers.get("Content-Type")!
+      return send("POST", url, { ...own, "Content-Type": type }, await encoded.bytes())
+    },
     sendOwn: (url: string, contentType: string, body: ReadableStream<Uint8Array>) =>
       send("POST", url, { ...own, "Content-Type": contentType }, body),
     /** Changes what the person may do. */

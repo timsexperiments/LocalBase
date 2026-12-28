@@ -11,10 +11,15 @@ See the [versioning policy](docs/versioning.md) for what is stable before 1.0.
 - **A seed for videos:** `POST /v1/videos` takes a `seed`, and the AI SDK adapter passes it on. Without one, the model's own seed is used, as before.
 - **Edit your own picture:** "Edit a picture" on Image takes a PNG, JPEG or WebP, when a model here can edit. The page scales it down, turns it upright and leaves out where it was taken before it reaches LocalBase.
 - **"Animate" on a picture** starts a video from it. On Video, the starting picture is out of "More" and shown above the prompt.
+- **Correct a transcript** line by line before copying or exporting it. Text, SRT and VTT have the corrections.
+- **"Words to expect" on Transcribe** tells the model names and terms, so it spells them right more often.
+- **Transcribe has every language Whisper takes,** with a field to find one by its English or own name.
+- **Playback speed** of 1×, 1.5× or 2× for transcripts and speech. Saved files stay at normal speed. A transcript marks the line being played.
 
 ### Changed
 
 - **A model loads smaller or slower before it is refused.** When memory is short, a chat model gives up its prompt cache, then some of its context. On a Mac it may then take part of the memory kept for the computer, as long as macOS reports no pressure. Chat says when that happened. See [the memory reserve](docs/memory-reserve-guide.md#when-memory-is-short).
+- **Downloads are named after what they hold:** a picture after its prompt, a transcript after its recording, in place of `image.png` and `transcript.txt`.
 
 ### Fixed
 

@@ -226,8 +226,29 @@ test.each([
   ["EN", "English"],
   ["german", "German"],
   ["welsh", "Welsh"],
+  ["myanmar", "Burmese"],
+  ["nynorsk", "Norwegian Nynorsk"],
+  ["klingon", "Klingon"],
   [" ", ""]
 ])("the language %p is called %p", (code, name) => expect(languageName(code)).toBe(name))
+
+test.each([
+  ["A paper boat, on a rainy street.", undefined, "A paper boat, on a rainy street.png"],
+  ["../../etc/pass\u202Ewd\n<x>", undefined, "etc pass wd x.png"],
+  ["二つの船", 2, "二つの船 2.png"],
+  ["word ".repeat(40), undefined, `${"word ".repeat(12).trim()}.png`],
+  ["…", undefined, "picture.png"],
+  ["NUL", undefined, "picture.png"],
+  ["\uD800", undefined, "picture.png"]
+])("a file made from %p is saved under a safe name", (caption, n, name) => {
+  expect(F.fileName(caption, "picture", "png", n)).toBe(name)
+})
+
+test("a download's name is safe in its header, in any script", () => {
+  expect(F.attachment('a "b" é (1).txt')).toBe(
+    `attachment; filename="a _b_ _ (1).txt"; filename*=UTF-8''a%20%22b%22%20%C3%A9%20%281%29.txt`
+  )
+})
 
 test("a person's storage key tells people apart without saying who they are", () => {
   const key = (id: string) => F.personKey({ ...person([]), id })
