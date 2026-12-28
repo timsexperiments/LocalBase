@@ -348,7 +348,8 @@ export const CHAT_JOURNEYS: ReadonlyArray<Journey> = [
       await tab.until("the Find box, ready to type in", focused)
       const chosen = `document.getElementById(document.activeElement?.getAttribute("aria-activedescendant"))?.textContent ?? ""`
       await tab.evaluate(fill(".finder-input", "lantern hangs"))
-      await tab.until("the chat", `(${chosen}).includes("lantern")`)
+      // Found by its text: its name ends before these words.
+      await tab.until("the chat", `(${chosen}).includes("Answer to where")`)
       await tab.press("Enter")
       await tab.until("the chat to open", replyIncludes("Answer to where the lantern hangs"))
       await tab.evaluate(click("[data-open-finder]"))
