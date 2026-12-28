@@ -38,7 +38,7 @@ class Transaction {
   onabort: Handler
   private readonly asked: Array<{ readonly request: Request; readonly answer: () => void }> = []
   private state: "active" | "ended" = "active"
-  private before = new Map<string, Store>()
+  private before = new Map<string, Rows>()
 
   constructor(
     private readonly database: FakeDatabases,
@@ -48,7 +48,7 @@ class Transaction {
 
   /** Its turn: what is kept now is what it goes back to if it is aborted. */
   begin() {
-    this.before = new Map([...this.kept.stores].map(([name, s]) => [name, { ...s, rows: new Map(s.rows) }]))
+    this.before = new Map([...this.kept.stores].map(([name, { rows }]) => [name, new Map(rows)]))
     return this
   }
 
@@ -86,7 +86,13 @@ class Transaction {
   private end(error: any) {
     this.state = "ended"
     this.error = error
-    this.kept.stores = this.before
+    // In place: a transaction that waits its turn has these stores already.
+    for (const [name, { rows }] of this.kept.stores) {
+      const before = this.before.get(name)
+      if (before === undefined) this.kept.stores.delete(name)
+      rows.clear()
+      for (const [key, row] of before ?? []) rows.set(key, row)
+    }
     for (const { request } of this.asked) {
       request.error = new DOMException("The transaction was aborted.", "AbortError")
       request.onerror?.({ target: request })
@@ -171,10 +177,12 @@ export class FakeDatabases {
   /** An error every open fails with, while it is set. */
   shut: Error | undefined
   private readonly databases = new Map<string, Kept>()
+  /** Settles when the last open that was asked for has been answered: they go one after another. */
+  private opened: Promise<void> = Promise.resolve()
 
   open(name: string, version = 1) {
     const request = new Request()
-    void this.answer(request, name, version)
+    this.opened = this.opened.then(() => this.answer(request, name, version))
     return request
   }
 
