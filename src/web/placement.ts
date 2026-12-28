@@ -151,12 +151,6 @@ export const placementPost = Effect.fnUntraced(function* (u: UI, r: Req, w: Res)
         body[property] = n
       }
     }
-    const ctx = r.postFormValue("context_size")
-    if (ctx !== "" && ctx !== r.postFormValue("context_size_was")) {
-      const n = parseInteger(ctx)
-      if (n === undefined) return yield* fragment("", "The context size is a whole number of tokens.")
-      body.contextSize = n
-    }
     body.mode = mode
   }
   let b: Uint8Array | undefined

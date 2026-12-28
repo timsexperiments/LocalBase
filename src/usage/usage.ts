@@ -207,6 +207,8 @@ export interface Group extends Stats {
   readonly principal?: Principal
   readonly model?: string
   readonly route?: string
+  /** The start of the last hour with a request. */
+  readonly lastHour: Date
 }
 
 /** One step of the series. A step with no requests is left out. */
@@ -264,6 +266,7 @@ export const reportJSON = (r: Report): unknown => ({
         }),
     ...(g.model === undefined ? {} : { model: g.model }),
     ...(g.route === undefined ? {} : { route: g.route }),
+    lastHour: wireTime(g.lastHour),
     ...statsJSON(g)
   })),
   series: r.series.map((p) => ({
@@ -408,13 +411,18 @@ const percentile = (hist: ReadonlyMap<number, number>, total: number, p: number)
   return null
 }
 
-type Sums = ReadonlyMap<string, { readonly g: Omit<Group, keyof Stats>; readonly a: Accum }>
+interface Sum {
+  readonly g: Omit<Group, keyof Stats | "lastHour">
+  readonly a: Accum
+  /** Unix seconds. */
+  last: number
+}
 
 /** Sums the rows the query selects: overall, per group and per time step. */
 const aggregate = (rows: Iterable<{ readonly key: RowKey; readonly totals: Totals }>, q: Query, step: number) => {
   const group = q.group ?? []
   const all = new Accum()
-  const groups = new Map<string, { readonly g: Omit<Group, keyof Stats>; readonly a: Accum }>()
+  const groups = new Map<string, Sum>()
   const points = new Map<number, Accum>()
   for (const { key: k, totals: t } of rows) {
     if (
@@ -450,17 +458,19 @@ const aggregate = (rows: Iterable<{ readonly key: RowKey; readonly totals: Total
           ...(model === undefined ? {} : { model }),
           ...(route === undefined ? {} : { route })
         },
-        a: new Accum()
+        a: new Accum(),
+        last: k.hour
       }
       groups.set(id, e)
     }
+    e.last = Math.max(e.last, k.hour)
     e.a.add(k.status, t)
   }
   return { all, groups, points }
 }
 
 /** The groups, most requests first, with key labels. */
-const namedGroups = (groups: Sums, names: ReadonlyMap<string, string>): Array<Group> => {
+const namedGroups = (groups: ReadonlyMap<string, Sum>, names: ReadonlyMap<string, string>): Array<Group> => {
   const out: Array<Group> = [...groups.entries()]
     .sort(([a], [b]) => compareBytes(a, b))
     .map(([, e]) => {
@@ -469,6 +479,7 @@ const namedGroups = (groups: Sums, names: ReadonlyMap<string, string>): Array<Gr
       return {
         ...e.g,
         ...(p === undefined ? {} : { principal: name === undefined || name === "" ? p : { ...p, name } }),
+        lastHour: new Date(e.last * 1000),
         ...e.a.finish()
       }
     })

@@ -13,7 +13,7 @@ import type { MachineMemory } from "../memory/host.ts"
 import { fitFor } from "../runtime/fit.ts"
 import { quoted } from "../termsafe/termsafe.ts"
 import { describedModel, entryChoices } from "./choices.ts"
-import { type Client, repoUrl } from "./client.ts"
+import { type Client, repoUrl, type SearchSort } from "./client.ts"
 import { type Hit, type ModelInfo } from "./info.ts"
 import { type Entry, generateEntry, isJsonObject, type JsonObject } from "./entry.ts"
 import { HubError, type InvalidRepoError, quantOf } from "./reference.ts"
@@ -30,6 +30,8 @@ export const catalogOwner = (cat: Catalog, modelId: string): string => cat.byId(
 export interface Fit {
   readonly verdict: string
   readonly minVramGb: number
+  /** What it needs of a GPU with memory of its own; left out on a computer without one. */
+  readonly gpuMemoryGb?: number
   readonly message: string
 }
 
@@ -143,6 +145,7 @@ export const fitOf = (cat: Catalog, spec: JsonObject, memory: MachineMemory): Fi
   return {
     verdict: f.fit,
     minVramGb: f.minVramGb,
+    ...(f.gpuMemoryGb > 0 ? { gpuMemoryGb: f.gpuMemoryGb } : {}),
     message:
       f.fit === "wont-fit"
         ? `Requires ${f.minVramGb} GiB (${f.source}), you have ${memory.totalGb} GiB`
@@ -212,7 +215,7 @@ export interface DiscoveryHit extends Hit {
   readonly catalog: ReadonlyArray<CatalogNote>
 }
 
-/** Searches the Hub and previews the most downloaded addable results (at most previewLimit). */
+/** Searches the Hub and previews the first addable results (at most previewLimit). */
 export const discover = (
   c: Client,
   cat: Catalog,
@@ -221,12 +224,13 @@ export const discover = (
   memory: MachineMemory,
   limitIn: number,
   previewLimitIn: number,
-  device?: Device
+  device?: Device,
+  sort: SearchSort = "downloads"
 ): Effect.Effect<{ readonly hits: Array<DiscoveryHit>; readonly cached: boolean }, HubError> =>
   Effect.gen(function* () {
     const limit = limitIn <= 0 ? 20 : limitIn
     let budget = previewLimitIn <= 0 ? 12 : previewLimitIn
-    const { hits, cached } = yield* c.search(kind, query, limit)
+    const { hits, cached } = yield* c.search(kind, query, limit, sort)
     // Previews are taken in result order.
     const previewed = hits.map((h) => {
       if (h.likely.kind !== null && budget > 0) {

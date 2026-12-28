@@ -14,7 +14,15 @@ import { cachePath, Client } from "../../src/hub/client.ts"
 import { catalogNotes, discover, previewRepository } from "../../src/hub/discovery.ts"
 import { entryJson, generateEntry, vPrediction } from "../../src/hub/entry.ts"
 import { type ModelInfo, parseModelInfo } from "../../src/hub/info.ts"
-import { auxiliaryGGUF, HubError, modelIdFor, parseReference, quantOf, referenceJson } from "../../src/hub/reference.ts"
+import {
+  auxiliaryGGUF,
+  HubError,
+  modelIdFor,
+  parseReference,
+  pastedRepository,
+  quantOf,
+  referenceJson
+} from "../../src/hub/reference.ts"
 import { startOf } from "../../src/hub/starts.ts"
 import { failureOf, run, serveLocal } from "../effects.ts"
 import { REPO } from "../fixture.ts"
@@ -354,4 +362,36 @@ test("a fresh answer is cached, and a stale one stands in when the Hub fails", a
   expect(asked).toBe(3)
   answer = () => new Response(null, { status: 429 })
   expect((await failureOf(get))?.code).toBe("hub_rate_limited")
+})
+
+test.each([
+  ["https://huggingface.co/org/Model-GGUF", { repo: "org/Model-GGUF", selector: "" }],
+  ["huggingface.co/org/Model-GGUF/tree/main?x=1", { repo: "org/Model-GGUF", selector: "" }],
+  [" https://hf.co/org/m/blob/main/dir/m%20Q4.gguf ", { repo: "org/m", selector: "dir/m Q4.gguf" }],
+  ["https://huggingface.co/org/m/resolve/main/m.gguf?download=true", { repo: "org/m", selector: "m.gguf" }],
+  ["hf:org/m:Q4_K_M", { repo: "org/m", selector: "Q4_K_M" }],
+  ["org/m", { repo: "org/m", selector: "" }],
+  ["qwen coder", undefined],
+  ["https://example.com/org/m", undefined],
+  ["https://huggingface.co/../m", undefined],
+  ["", undefined]
+])("a person who pastes %j means %j", (text, want) => {
+  expect(pastedRepository(text)).toEqual(want)
+})
+
+test("a search by the latest change asks for that order, and keeps it across an image search's pages", async () => {
+  const asked: Array<string> = []
+  const { url } = serveLocal((request) => {
+    const { searchParams } = new URL(request.url)
+    asked.push(searchParams.get("sort") ?? "")
+    const first = searchParams.get("pipeline_tag") === "text-to-image"
+    const [id, lastModified, downloads] = first ? ["org/old", "2026-01-02", 9] : ["org/flux1-dev", "2026-10-02", 1]
+    return Response.json([{ id, lastModified, downloads, pipeline_tag: "text-to-image", tags: ["gguf"] }])
+  })
+  const client = new Client({ root: tempDir(), endpoint: url })
+  const repos = async (sort?: "updated") =>
+    (await run(client.search("image", "flux", 20, sort))).hits.map((h) => h.repo)
+  expect(await repos("updated")).toEqual(["org/flux1-dev", "org/old"])
+  expect(new Set(asked)).toEqual(new Set(["lastModified"]))
+  expect(await repos()).toEqual(["org/old", "org/flux1-dev"])
 })

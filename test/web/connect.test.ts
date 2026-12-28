@@ -41,6 +41,30 @@ describe("connect", () => {
     expectText(foreign.body, [CHAT_MODEL], ["evil"])
   })
 
+  test("says when a new key's app has called, to who may see its usage", async () => {
+    const usage = { recording: true, totals: { requests: 0 } }
+    const api = {
+      "POST /_localbase/api-keys": { key: { id: "key_1" }, secret: "lb_x" },
+      "/_localbase/usage": () => usage
+    }
+    const as = ["models:read", "keys:manage", "system:read"]
+    const app = openApp({ ...one, as, api })
+    const received = "/app/connect/received?key=key_1"
+    const create = async () => (await app.post("/app/connect/key", { preset: "chat" })).body
+    expectText(await create(), [`hx-get="${received}"`])
+    expect((await app.get(received)).status).toBe(204)
+    expect(app.api.last.path).toBe("/_localbase/usage?scope=all&range=24h&principal=key_1")
+    usage.totals.requests = 1
+    expectText((await app.get(received)).body, ["First request received"], ["hx-get"])
+
+    usage.recording = false
+    expectText(await create(), ["lb_x"], [received])
+    usage.recording = true
+    app.allow(["models:read", "keys:manage"])
+    expectText(await create(), ["lb_x"], [received])
+    expectText((await app.get(received)).body, [], ["First request received"])
+  })
+
   test("offers the addresses an app could use, and chooses the page's own", async () => {
     const app = reader({ ...one, listenAddr: () => "0.0.0.0:2273" })
     await run(

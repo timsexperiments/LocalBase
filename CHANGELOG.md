@@ -18,9 +18,23 @@ See the [versioning policy](docs/versioning.md) for what is stable before 1.0.
 - **Find a chat, page or model** with Cmd+K, or Ctrl+K on Windows and Linux. "?" lists the shortcuts: Esc stops a reply, and the up arrow in an empty box edits your last message.
 - **Pin a chat** to the top of the list, and **continue in a new chat** from any reply.
 - **Chat's model list says more:** which models read images or use tools, and whether each fits in memory now.
+- **Remove a model from its page.** The button says how much space that frees, and what else changes. LocalBase deletes only its own files: a file you imported stays where it was. Over the API it is `POST /_localbase/model-management` with `"action": "remove"`.
+- **Cancel a download, resume it or discard it,** on Models and on the model's page. Models shows a running download at the top.
+- **A model's page opens it where you use it:** "Chat", "Open in Image" and so on, with that model chosen. Backend, placement and files are under "Advanced".
+- **API keys show when they were made, when they expire and their last counted use,** from the hourly usage totals. Over the API, each group of `GET /_localbase/usage` has `lastHour`.
+- **Connect an app names the key after the app,** and says when its first request arrives.
+- **Usage shows requests over time** as a small chart, with the same figures as a table.
+- **Make default** on the page of a speech, transcription, image or video model.
+- **Settings has the context size,** for all chat models: automatic, or fixed. It was on each model's page before, though it always changed every model. Over the API it is `PUT /_localbase/context-size`.
+- **Search in Studio** takes several text files at once, and "Show in text" opens a passage where it stands in its file.
+- **Hugging Face results can be sorted by the latest change.** Over the API: `"sort": "updated"` in a `search` for `POST /_localbase/model-discovery`.
 
 ### Changed
 
+- **Get models has one search box.** It finds tested models as you type, and asks Hugging Face when you send the search. It also takes a link or a name such as `owner/model`. Results are short rows that open to their files.
+- **Pages say whether a model fits in the same three ways,** by the memory free now: "Fits now", "Close other apps first" and "Too big". Hugging Face results used the computer's total memory before. They are estimates, and count the memory of a separate GPU.
+- **Admin lists people and roles,** and each opens to be changed. Invite is at the top. Sign-in and email show their state with "Edit", and the policy as JSON is under "Advanced". Permissions are in plain words beside their codes, with the same starting points as Connect an app.
+- **Import a model asks for the source first.** The rest is under "More options", and what the model does is asked only when the source doesn't say.
 - **Chat is quieter.** On a phone the memory strip is one line until a model loads or memory is short. A reply's actions are small icons, and "Compact now" is in the chat's menu.
 - **In Chat's sidebar, New chat and your chats come first.** My voices, Connect an app and Settings are at the bottom of every page's sidebar.
 - **A chat's temperature, length and media settings stay with that chat**, not only until the page reloads.
@@ -30,6 +44,8 @@ See the [versioning policy](docs/versioning.md) for what is stable before 1.0.
 
 - **A chat that had a file works after a reload.** If the file wasn't kept, Chat sends your words and says that the model can't see the file.
 - **Turning off saved chats asks first**, because it removes them.
+- Search in Studio says why a model can't run here, instead of always saying that it isn't installed.
+- **Models shows which speech, transcription, image and video models are loaded.** They said "Ready" while Running listed them.
 - **Decisions shows why a decision failed** and offers "Try again" when trying again can help. Before, the page went on saying "Deciding…".
 - **Memory is shown in GiB, and downloads, files and disk space in GB.** Pages and commands mixed the two, so the same model had two sizes.
 - **The Backends page starts with what this computer can use.** Backends for other computers are in a list of their own.

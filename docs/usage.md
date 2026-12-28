@@ -4,7 +4,7 @@ LocalBase keeps hourly totals of what your apps ask it to do, so you can see whi
 
 **Counts only, stored on this computer, never prompts or replies; turn off or clear any time.**
 
-Recording is on by default, because it is local and holds no content. Open **Usage** from Settings or Admin, or run:
+Recording is on by default, because it is local and holds no content. Open **Usage** from Settings or Admin for a chart of requests over time and the totals, or run:
 
 ```bash
 local-base usage                              # the last 7 days

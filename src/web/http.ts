@@ -239,6 +239,16 @@ export const redirect = (w: Res, target: string, status: number): void => {
   w.writeHeader(status)
 }
 
+/** Opens another page after a form, for htmx a real page load. */
+export const goTo = (w: Res, r: Req, path: string): void => {
+  if (r.header("HX-Request") === "true") {
+    w.headers.set("HX-Redirect", path)
+    w.writeHeader(204)
+    return
+  }
+  redirect(w, path, 303)
+}
+
 /**
  * Serves a body held in memory: Last-Modified when `modified` is set, and one byte range, which
  * Safari needs to play media. A request for several ranges gets the whole body.

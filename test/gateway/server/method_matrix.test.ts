@@ -57,7 +57,7 @@ const TAKES: Readonly<Record<string, ReadonlyArray<string>>> = {
     "/_localbase/usage",
     "/_localbase/voices"
   ],
-  PUT: ["/_localbase/computer-name"],
+  PUT: ["/_localbase/computer-name", "/_localbase/context-size"],
   "GET, DELETE": [JOB],
   "GET, PATCH, DELETE": [VOICE],
   "GET, PUT, DELETE": [`${MODEL}/placement`]

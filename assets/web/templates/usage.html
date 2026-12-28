@@ -36,6 +36,7 @@
   {{else}}
   <section class="group-card grid gap-3" aria-labelledby="usage-totals-title">
     <h2 id="usage-totals-title" class="group-title">{{if eq .Scope "all"}}Everything{{else}}Your usage{{end}}</h2>
+    {{with .Chart}}{{template "usage-chart" .}}{{end}}
     {{template "usage-figures" .Totals}}
   </section>
   {{if .Rows}}
@@ -57,11 +58,11 @@
     <h2 id="usage-keep-title" class="group-title">What is kept</h2>
     <p class="text-sm text-muted">Hourly totals, kept for {{.RetentionDays}} days. No record of any single request, prompt or reply. Times are approximate, within about 12%.</p>
     {{if .CanManage}}
-    <form class="grid gap-2" hx-post="/app/usage/change" hx-target="#usage-body" hx-swap="outerHTML">
+    <form hx-post="/app/usage/change" hx-trigger="change" hx-target="#usage-body" hx-swap="outerHTML">
       <input type="hidden" name="action" value="recording">
       <input type="hidden" name="range" value="{{.Range}}"><input type="hidden" name="scope" value="{{.Scope}}"><input type="hidden" name="group" value="{{.Group}}">
-      <input type="hidden" name="enabled" value="{{if .Recording}}off{{else}}on{{end}}">
-      <button type="submit" class="btn btn-quiet justify-self-start">{{if .Recording}}Turn recording off{{else}}Turn recording on{{end}}</button>
+      <label class="flex min-h-11 cursor-pointer items-center gap-3"><span class="min-w-0 flex-1 font-semibold">Count requests</span>
+        <input type="checkbox" class="switch" id="usage-recording" name="enabled" value="on" {{if .Recording}}checked{{end}}></label>
     </form>
     <form class="grid gap-2" hx-post="/app/usage/change" hx-target="#usage-body" hx-swap="outerHTML">
       <input type="hidden" name="action" value="retention">
@@ -88,6 +89,26 @@
   </section>
   {{end}}
 </div>
+{{end}}
+
+{{/* Requests over time. Hovering a bar names it; the table under it holds the same figures. */}}
+{{define "usage-chart"}}
+<figure class="grid min-w-0 gap-1">
+  <figcaption class="text-sm text-muted">Requests by the {{.Unit}}. The most was {{num .Most}}, {{if eq .Unit "day"}}on {{end}}{{.MostLabel}}.</figcaption>
+  <svg class="h-32 w-full border-b border-bound" viewBox="0 0 1000 100" preserveAspectRatio="none" role="img" aria-label="Bars of requests by the {{.Unit}}, {{.First}} to {{.Last}}. The figures are in the table below.">
+    {{range .Bars}}<g><title>{{.Label}}: {{num .Requests}} request{{if ne .Requests 1}}s{{end}}{{if .Errors}}, {{num .Errors}} error{{if ne .Errors 1}}s{{end}}{{end}}</title><rect x="{{.SlotX}}" y="0" width="{{.SlotW}}" height="100" class="fill-transparent hover:fill-hover"/>{{if .H}}<rect x="{{.X}}" y="{{.Y}}" width="{{.W}}" height="{{.H}}" class="pointer-events-none fill-accent"/>{{end}}</g>{{end}}
+  </svg>
+  <p class="flex justify-between text-sm text-muted" aria-hidden="true"><span>{{.First}}</span><span>{{.Last}}</span></p>
+  <details class="disclosure">
+    <summary>Show as a table</summary>
+    <div class="max-h-80 overflow-y-auto" tabindex="0" role="region" aria-label="Requests by the {{.Unit}}">
+    <table class="w-full text-left text-sm">
+      <thead><tr><th scope="col" class="py-1">{{if eq .Unit "hour"}}Hour{{else}}Day{{end}}</th><th scope="col" class="py-1 text-right">Requests</th><th scope="col" class="py-1 text-right">Errors</th></tr></thead>
+      <tbody>{{range .Bars}}<tr class="border-t border-bound"><th scope="row" class="py-1 font-normal">{{.Label}}</th><td class="py-1 text-right">{{num .Requests}}</td><td class="py-1 text-right">{{num .Errors}}</td></tr>{{end}}</tbody>
+    </table>
+    </div>
+  </details>
+</figure>
 {{end}}
 
 {{define "usage-figures"}}

@@ -4,6 +4,7 @@
  * Model management, discovery, imports and the /_localbase/models routes for one gateway:
  * `import * as Models from "../gateway/admin/models/models.ts"`.
  */
+export { contextSizeAPI } from "./contextSize.ts"
 export { defaultChatModelsAPI } from "./defaultModels.ts"
 export { modelDiscoveryAPI, parseDiscovery } from "./discovery.ts"
 export { Handler, type Options } from "./handler.ts"
