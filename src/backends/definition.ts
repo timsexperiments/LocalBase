@@ -28,6 +28,7 @@ import ttsServer from "../../assets/backends/builtin/tts-server.json" with { typ
 import whisperCpu from "../../assets/backends/builtin/whisper.cpp-cpu.json" with { type: "text" }
 import whisperMetal from "../../assets/backends/builtin/whisper.cpp-metal.json" with { type: "text" }
 import whisperVulkan from "../../assets/backends/builtin/whisper.cpp-vulkan.json" with { type: "text" }
+import llamaArchitectures from "../../assets/backends/llama.cpp-architectures.json" with { type: "text" }
 import routingText from "../../assets/backends/routing.json" with { type: "text" }
 
 /** The definition format version this build reads. */
@@ -253,6 +254,11 @@ const RoutingSchema = Schema.Struct({
 /** The versioned rule table (routing.json). */
 export type Routing = typeof RoutingSchema.Type
 
+const readLlamaArchitectures = jsonReader(
+  Schema.Struct({ tag: Schema.String, architectures: Schema.Array(Schema.String) }),
+  { unknownKeys: "refuse" }
+)
+
 const readRouting = jsonReader(RoutingSchema, { unknownKeys: "refuse" })
 
 interface Builtins {
@@ -267,6 +273,10 @@ let builtins: Builtins | undefined
  * so one that does not load is a bug.
  */
 export const builtinsFor = (platform: string): Builtins => {
+  const llama = Result.getOrThrowWith(
+    readLlamaArchitectures(asText(llamaArchitectures)),
+    (e) => new Error(`llama.cpp architectures: ${e.message}`)
+  )
   const defs = new Map<string, Definition>()
   for (const [name, raw] of BUILTIN_FILES) {
     const r = decodeDefinition(asText(raw), true)
@@ -274,7 +284,11 @@ export const builtinsFor = (platform: string): Builtins => {
     const problem = validate(r.definition)
     if (problem !== undefined) throw new Error(`built-in backend ${name}: ${problem}`)
     const def = r.definition
-    defs.set(def.id, def)
+    if (def.engine === "llama.cpp" && def.adapter === "llama-server/v1") {
+      const { supported, unsupported } = def.architectures
+      const likely = llama.architectures.filter((a) => !supported.includes(a) && !unsupported.includes(a))
+      defs.set(def.id, { ...def, architectures: { supported, likely, unsupported } })
+    } else defs.set(def.id, def)
   }
   if (platform === "win32") {
     for (const [source, id, accelerator, executable] of [
