@@ -93,10 +93,11 @@ test.each([
         ["transcription", "whisper-large-v3-turbo"],
         ["speech", "qwen3-tts"],
         ["image", null],
-        ["image-edit", "juggernaut"],
-        ["video", "fastwan"]
+        ["image-edit", "juggernaut"]
       ]
-    : [])
+    : []),
+  // Video runs only on Apple silicon.
+  ...(hasGpu ? [["video", accelerators.includes("metal") ? "fastwan" : null]] : [])
 ] as Array<[string, string | null]>)("with 64 GiB, the best model for %s is %p", async (task, model) => {
   for (const unified of [true, false]) {
     const { bestModelId } = await box.noRoot(hostOf(64, 64, unified)).json(`models recommend --task ${task}`)
