@@ -1,0 +1,485 @@
+// SPDX-FileCopyrightText: TimsExperiments
+// SPDX-License-Identifier: AGPL-3.0-or-later
+/**
+ * One chat in two tabs while replies arrive: the functions of chat.js that get a reply, follow another
+ * tab's and keep the chat, with its real storage and runs scripts. What draws the page is left out.
+ */
+import { afterAll, afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test"
+import { readFileSync } from "node:fs"
+import { FakeDatabases } from "./fakeDatabase.ts"
+import { chatOf, delta, events, MemoryStorage, script, useGlobals } from "./support.ts"
+
+const core = await script("chat-core")
+const saving = await script("chat-saving")
+const globals = useGlobals()
+const DATABASE = "localbase.chats.ann"
+
+/** The parts of chat.js under test, as they are in the file. A name that is gone from it is an error. */
+const source = readFileSync(new URL("../../../assets/web/static/js/chat.js", import.meta.url), "utf8")
+const parts = [
+  ...["saidWhy", "lockName", "watched", "maxLive", "isEmpty", "collected"].map((name) => [`const ${name} =`, "\n"]),
+  ...["save", "sync", "watch", "elsewhere", "reply", "settle", "placeOf", "collect", "reattach", "fail"].map((name) => [
+    source.includes(`\nasync function ${name}(`) ? `async function ${name}(` : `function ${name}(`,
+    "\n}\n"
+  ])
+].map(([head, end]) => {
+  const from = source.indexOf(`\n${head}`)
+  if (from < 0) throw new Error(`chat.js has no "${head}"`)
+  return source.slice(from, source.indexOf(end!, from + 1) + end!.length)
+})
+const startPage = new Function(
+  "store",
+  "core",
+  "runs",
+  "navigator",
+  "loaded",
+  "say",
+  `"use strict";
+  const { addMessage, chatContext, dropMessage, interruptReply, phaseLabel, steerAbortReason, streamText, touch } = core;
+  const nothing = () => {}, uuid = () => crypto.randomUUID();
+  const render = nothing, renderConversations = nothing, rerenderMessage = nothing, openFiles = nothing, setBusy = nothing;
+  const scrollToEnd = nothing, announce = nothing, warn = nothing, loadCatalog = nothing, offerSaving = async () => {};
+  const setInterval = nothing, clearInterval = nothing, requestAnimationFrame = nothing, cancelAnimationFrame = nothing;
+  const CSS = { escape: String }, list = { querySelector: nothing }, storage = undefined, catalog = [], permissions = [];
+  const showError = say, showFailure = (e) => say(e.message), retry = nothing, continueReply = nothing;
+  const compact = nothing, post = nothing, dropWarning = nothing, media = undefined, mediaUrls = [], isRefusal = () => false;
+  const contextSizes = async () => ({ contextWindow: nothing, overflowContext: nothing }), planFor = nothing;
+  const instructionsOf = nothing, canChat = true, taken = new Set(), SessionRequiredError = class {};
+  const runChat = async ({ post, signal, append, reasoning }) => streamText(await post({}, signal), append, reasoning);
+  const live = new Map(), waiting = new Set(), problems = new Map();
+  let conversations = loaded.chats, persistent = loaded.saving, active = conversations[0], follow = true;
+  const select = nothing, show = nothing, liveHere = () => live.get(active.id);
+  ${parts.join("\n")}
+  return { chat: active, live, save, reply, collect, sync };`
+)
+
+/** A sequence of numbers below 1 that is the same for the same seed. */
+const random = (seed: number) => () => {
+  seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648
+  return seed / 2_147_483_648
+}
+const never = new Promise<never>(() => {})
+const turns = async (count: number) => {
+  for (let i = 0; i < count; i++) await new Promise<void>((done) => setImmediate(done))
+}
+
+interface Run {
+  readonly id: string
+  readonly words: ReadonlyArray<string>
+  sent: number
+  status: "in_progress" | "completed" | "failed" | "cancelled"
+}
+
+/** The gateway's runs, each answer to a request coming after a wait. */
+const gateway = (wait: () => Promise<void>, next: () => number) => {
+  const runs = new Map<string, Run>()
+  const all: Array<Run> = []
+  const work = async (run: Run, last: number) => {
+    while (run.status === "in_progress") {
+      await wait()
+      if (run.status !== "in_progress") return
+      if (run.sent === last) run.status = last === run.words.length ? "completed" : "failed"
+      else run.sent++
+    }
+  }
+  const json = (value: unknown, status = 200) => Response.json(value, { status })
+  const eventsOf = (run: Run) =>
+    new Response(
+      new ReadableStream({
+        async start(controller) {
+          const send = (id: number, event: string, data: unknown) =>
+            controller.enqueue(
+              new TextEncoder().encode(`id: ${id}\nevent: ${event}\ndata: ${JSON.stringify(data)}\n\n`)
+            )
+          for (let at = 0; ;) {
+            if (at < run.sent) send(at + 1, "chunk", delta({ content: run.words[at++] }))
+            else if (run.status !== "in_progress") break
+            else await turns(1)
+          }
+          send(run.sent + 1, "end", { id: run.id, status: run.status })
+          controller.close()
+        }
+      })
+    )
+  const fetch = async (url: string, { method = "GET" }: RequestInit) => {
+    const [id, what] = url.split("/_localbase/runs")[1]!.split("/").slice(1)
+    await wait()
+    if (id === undefined) return json({ data: [...runs.values()].map(({ id, status }) => ({ id, status })) })
+    if (id === "v1") {
+      const own = `run${all.length + 1}`
+      const words = Array.from({ length: 2 + Math.floor(next() * 5) }, (_, i) => `${own}-${i + 1} `)
+      const run: Run = { id: own, words, sent: 0, status: "in_progress" }
+      runs.set(run.id, run)
+      all.push(run)
+      void work(run, next() < 0.15 ? Math.floor(next() * words.length) : words.length)
+      return json({ id: run.id, status: run.status })
+    }
+    const run = runs.get(id)
+    if (run === undefined) return json({ error: { message: "No such run." } }, 404)
+    if (what === "events") return eventsOf(run)
+    if (what === "cancel" && run.status === "in_progress") run.status = "cancelled"
+    if (method === "DELETE") runs.delete(id)
+    return json(run)
+  }
+  return { all, runs, fetch }
+}
+
+/** The browser's locks, for all tabs. A tab that is left lets go of its own. */
+const lockManager = () => {
+  const held = new Map<string, { readonly tab: object; readonly free: () => void }>()
+  const queue: Array<{ readonly name: string; readonly tab: object; readonly take: () => void }> = []
+  const pass = (name: string) => {
+    held.delete(name)
+    const at = queue.findIndex((waiting) => waiting.name === name)
+    if (at >= 0) queue.splice(at, 1)[0]!.take()
+  }
+  const of = (tab: object) => ({
+    query: async () => ({ held: [...held.keys()].map((name) => ({ name })) }),
+    request: (name: string, ...rest: Array<any>) =>
+      new Promise<void>((done) => {
+        const [work, options] = [rest.pop(), rest.pop()]
+        const take = () => {
+          let over = false
+          const free = () => {
+            if (over) return
+            over = true
+            pass(name)
+            done()
+          }
+          held.set(name, { tab, free })
+          void Promise.resolve().then(async () => {
+            await (over || work({ name }))
+            free()
+          })
+        }
+        if (!held.has(name)) take()
+        else if (options?.ifAvailable) void Promise.resolve(work(null)).then(() => done())
+        else queue.push({ name, tab, take })
+      })
+  })
+  const leave = (tab: object) => {
+    for (let i = queue.length - 1; i >= 0; i--) if (queue[i]!.tab === tab) queue.splice(i, 1)
+    for (const lock of [...held.values()]) if (lock.tab === tab) lock.free()
+  }
+  return { of, leave }
+}
+
+let databases: FakeDatabases
+const channels = new Set<any>()
+beforeEach(() => {
+  globals({
+    document: { documentElement: { dataset: { person: "ann" } }, dispatchEvent() {} },
+    sessionStorage: new MemoryStorage(),
+    BroadcastChannel: class {
+      hear: (event: object) => void = () => {}
+      constructor() {
+        channels.add(this)
+      }
+      postMessage(data: unknown) {
+        for (const other of channels) if (other !== this) setImmediate(() => other.hear({ data }))
+      }
+      addEventListener(_: string, hear: (event: object) => void) {
+        this.hear = hear
+      }
+    }
+  })
+})
+afterEach(() => {
+  databases?.drop(true)
+  mock.restore()
+})
+afterAll(() => channels.clear()) // the pages here would go on hearing what other tests save
+
+/** Scripts of a page that is left do nothing more, and hear of nothing. */
+const until = (left: () => boolean, module: any) =>
+  Object.fromEntries(
+    Object.entries<any>(module).map(([name, value]) => [
+      name,
+      typeof value !== "function"
+        ? value
+        : (...args: Array<any>) => {
+            if (left()) return never
+            const result = value(...args)
+            return result instanceof Promise
+              ? result.then(
+                  (r) => (left() ? never : r),
+                  (e) => (left() ? never : Promise.reject(e))
+                )
+              : result
+          }
+    ])
+  )
+
+const scripts = await Promise.all(
+  [1, 2].map(async () => ({ store: await script("chat-store", true), runs: await script("runs", true) }))
+)
+
+const quota = () => new DOMException("Full.", "QuotaExceededError")
+
+describe("a page says what became of a chat", () => {
+  /** What the page says after each save, given what comes of it: an answer of the store, or an error. */
+  const saying = () => {
+    const said: Array<string> = []
+    let outcome: any
+    const store = {
+      saveChat: async () => {
+        if (outcome instanceof Error) throw outcome
+        return { on: true, files: true, ...outcome }
+      }
+    }
+    const [open, other] = ["one", "other"].map((id) =>
+      chatOf([{ id: "q", role: "user", text: "hi" }], { id, title: id })
+    )
+    const page = startPage(store, core, {}, {}, { chats: [open, other], saving: true }, (text: string) =>
+      said.push(text)
+    )
+    return async (result: any, chat = open) => {
+      outcome = result
+      await page.save(chat)
+      return said.splice(0)
+    }
+  }
+  const inTab = { on: false, error: new Error("Full.") }
+
+  test("once for each problem of each chat, and again when it changes or comes back", async () => {
+    const after = saying()
+    expect(await after(inTab)).toEqual([
+      expect.stringMatching(/^This chat could not be saved.*kept until this tab closes\.$/)
+    ])
+    expect(await after(inTab)).toEqual([])
+    expect(await after(quota())).toEqual([expect.stringMatching(/^This chat could not be kept/)])
+    expect(await after(quota())).toEqual([])
+    expect(await after({})).toEqual([])
+    expect(await after(quota())).toHaveLength(1)
+  })
+
+  test("by its name when another is open", async () => {
+    const after = saying()
+    await after(quota())
+    const other = chatOf([{ id: "q", role: "user", text: "hi" }], { id: "other", title: "other" })
+    expect(await after(quota(), other)).toEqual([expect.stringMatching(/^“other” could not be kept/)])
+  })
+
+  test("with its files, when only the page has those", async () => {
+    const after = saying()
+    expect(await after({ ...inTab, files: false })).toEqual([
+      expect.stringMatching(/its files go when you leave this page/)
+    ])
+    expect(await after({ files: false })).toEqual([expect.stringMatching(/^This chat is saved.*no room for its files/)])
+  })
+})
+
+describe("a reply followed again", () => {
+  const status = (code: number) => Object.assign(new Error("No such run."), { status: code })
+  /** A page with one reply, whose run ends as given when it is followed. */
+  const followed = async (reply: object, response: (how: any) => Response) => {
+    databases = new FakeDatabases()
+    globals({ indexedDB: databases, localStorage: new MemoryStorage() })
+    const answer = { id: "a", role: "assistant", parent: "q", ...reply }
+    await saving.startSaving([chatOf([{ id: "q", role: "user", text: "hi", parent: null }, answer])])
+    const { store } = scripts[0]!
+    const gone: Array<string> = []
+    const run = { id: "r", status: "completed", place: { conversation: "c", answer: "a" } }
+    const runs = {
+      ACTIVE: new Set(),
+      supported: async () => true,
+      list: async () => [run],
+      dismiss: async (id: string) => void gone.push(id),
+      response: async (how: any) => response(how)
+    }
+    const said: Array<string> = []
+    const navigator = { locks: lockManager().of({}) }
+    const page = startPage(store, core, runs, navigator, await store.loadChats(), (text: string) => said.push(text))
+    await page.collect()
+    do await turns(20)
+    while (page.live.size)
+    const { pending: _, pendingText: __, ...shown } = page.chat.all[1]
+    return {
+      shown: JSON.parse(JSON.stringify(shown)),
+      said,
+      gone,
+      kept: databases.rows(DATABASE, "chats").get("c").messages[1]
+    }
+  }
+  const removed = () => {
+    throw status(404)
+  }
+
+  test.each([
+    ["nothing yet", { text: "" }],
+    ["a part", { text: "half", reasoning: "why", interrupted: true, at: 7 }]
+  ])("is as it was, time included, when its run is gone: %s", async (_, reply) => {
+    const { shown, kept, said } = await followed(reply, removed)
+    const was = { id: "a", role: "assistant", parent: "q", ...reply }
+    expect([shown, kept, said]).toEqual([was, was, []])
+  })
+
+  test("is as it was when it can't be fetched, which is said", async () => {
+    const reply = { text: "half", interrupted: true, at: 7 }
+    const { shown, said } = await followed(reply, () => {
+      throw new Error("Out of order.")
+    })
+    expect([shown, said]).toEqual([{ id: "a", role: "assistant", parent: "q", ...reply }, ["Out of order."]])
+  })
+
+  test("isn't fetched when it is whole, and its run goes", async () => {
+    const { shown, gone } = await followed({ text: "whole", at: 7 }, removed)
+    expect([shown.text, shown.at, gone]).toEqual(["whole", 7, ["r"]])
+  })
+
+  test("is whole once its run has brought the rest", async () => {
+    const { shown, kept } = await followed({ text: "half", interrupted: true, at: 7 }, ({ onEnd }) => {
+      onEnd({ id: "r", status: "completed" })
+      return events(delta({ content: "half and half" }), "[DONE]")
+    })
+    expect([shown.text, shown.interrupted, kept.text]).toEqual(["half and half", undefined, "half and half"])
+    expect(shown.at).toBeGreaterThan(7)
+  })
+})
+
+test("a tab that waits for another's reply has its turn once that is saved", async () => {
+  databases = new FakeDatabases()
+  globals({ indexedDB: databases, localStorage: new MemoryStorage() })
+  await saving.startSaving([chatOf([{ id: "q", role: "user", text: "hi", parent: null }])])
+  const { store } = scripts[0]!
+  const slow = { ...store, saveChat: (chat: any) => turns(40).then(() => store.saveChat(chat)) }
+  const runs = {
+    supported: async () => true,
+    dismiss: async () => {},
+    response: async () => events(delta({ content: "whole" }), "[DONE]")
+  }
+  const locks = lockManager()
+  const page = startPage(slow, core, runs, { locks: locks.of({}) }, await store.loadChats(), () => {})
+  void page.reply(page.chat, { id: "m" })
+  const [name] = (await locks.of({}).query()).held.map((lock) => lock.name)
+  const texts = await new Promise(
+    (resolve) =>
+      void locks.of({}).request(name!, () =>
+        resolve(
+          databases
+            .rows(DATABASE, "chats")
+            .get("c")
+            .messages.map((m: any) => m.text)
+        )
+      )
+  )
+  expect(texts).toEqual(["hi", "whole"])
+})
+
+const SEEDS = 200
+test("whichever tab follows a reply, and whatever ends it, no words of it are lost", async () => {
+  const seen = { whole: 0, stopped: 0, left: 0 }
+  // The same seed does the same each time.
+  let now = Date.now()
+  spyOn(Date, "now").mockImplementation(() => now++)
+  for (let seed = 1; seed <= SEEDS; seed++) {
+    const next = random(seed)
+    const upTo = (most: number) => Math.floor(next() * (most + 1))
+    databases?.drop(true)
+    databases = new FakeDatabases()
+    const server = gateway(() => turns(upTo(12)), next)
+    globals({ indexedDB: databases, localStorage: new MemoryStorage(), fetch: server.fetch })
+    await saving.startSaving([chatOf([{ id: "q", role: "user", text: "hi", parent: null }])])
+    const locks = lockManager()
+    const said: Array<string> = []
+    const stopped = new Map<string, string>()
+    // In half of the runs the first tab is slow to save.
+    const slow = [next() < 0.5 ? 60 : 0, 0]
+    const open = async (i: number) => {
+      const { store, runs } = scripts[i]!
+      const tab = { i, left: false, saves: 0, page: undefined as any }
+      const slowly = {
+        ...store,
+        saveChat: async (chat: any) => {
+          tab.saves++
+          await turns(upTo(slow[i]!))
+          return (tab.left ? never : store.saveChat(chat)).finally(() => tab.saves--)
+        }
+      }
+      const here = (module: any) => until(() => tab.left, module)
+      const navigator = { locks: locks.of(tab) }
+      const loaded = await store.loadChats()
+      tab.page = startPage(
+        here(slowly),
+        core,
+        here(runs),
+        navigator,
+        loaded,
+        (text: string) => tab.left || said.push(text)
+      )
+      store.onOtherTab(({ id }: any) => void tab.page.sync(id).catch(() => {}))
+      void tab.page.sync("c")
+      void tab.page.collect()
+      return tab
+    }
+    const tabs = [await open(0), await open(1)]
+    const working = ({ page }: any) => page.live.get("c")
+    const runOf = (answer: any) => {
+      const places = JSON.parse(localStorage.getItem("localbase.runs.places.v2.ann") ?? "{}")
+      return [...server.runs.values()].find(({ id }) => places[id]?.answer === answer.id)
+    }
+    const goesOn = ({ answer, controller }: any) =>
+      !controller.signal.aborted && runOf(answer)?.status === "in_progress"
+    const sent = new Set<string>()
+    const replies = new Set<string>()
+    for (let step = 0; step < 14; step++) {
+      const tab = tabs[upTo(1)]!
+      const { page } = tab
+      const work = working(tab)
+      const what = next()
+      if (what < 0.45 && !work) {
+        const id = `sent${step}`
+        sent.add(id)
+        core.addMessage(page.chat, { id, role: "user", text: "more" })
+        void page.reply(page.chat, { id: "m" })
+      } else if (what < 0.55 && work?.answer?.text) {
+        stopped.set(work.answer.id, work.answer.text)
+        work.controller.abort()
+      } else if (what < 0.75 && !tab.saves && (!work || goesOn(work))) {
+        // Left where nothing is on its way to be saved, or with a reply that goes on without it.
+        if (work) seen.left++
+        tab.left = true
+        locks.leave(tab)
+        tabs[tab.i] = await open(tab.i)
+      } else if (what < 0.85) void page.collect()
+      await turns(upTo(30))
+      for (const t of tabs) if (working(t)?.answer) replies.add(working(t).answer.id)
+    }
+    // A tab looks again when it is shown.
+    for (let round = 0; round < 3; round++) {
+      do await turns(80)
+      while (tabs.some((tab) => working(tab) || tab.saves) || server.all.some((run) => run.status === "in_progress"))
+      for (const { page } of tabs) await page.collect()
+    }
+    await turns(80)
+
+    const kept = databases.rows(DATABASE, "chats").get("c").messages
+    const problems: Array<string> = said.filter((text) => /No such run/.test(text))
+    for (const id of sent) if (!kept.some((m: any) => m.id === id)) problems.push(`${id} isn't kept`)
+    for (const id of replies) {
+      const reply = kept.find((m: any) => m.id === id)
+      const start = stopped.get(id)
+      if (start !== undefined) {
+        if (!reply?.text.startsWith(start)) problems.push(`stopped at "${start}", kept "${reply?.text}"`)
+        seen.stopped++
+      }
+      for (const { page } of tabs) {
+        const shown = page.chat.all.find((m: any) => m.id === id)
+        if (reply && shown?.text !== reply.text) problems.push(`shown "${shown?.text}", kept "${reply.text}"`)
+        if (shown?.pending) problems.push(`"${shown.text}" is still arriving`)
+      }
+    }
+    // Each finished run's reply is there whole.
+    const whole = (run: Run) => kept.filter((m: any) => m.text === run.words.join("") && !m.interrupted).length
+    for (const run of server.all.filter(({ status }) => status === "completed")) {
+      if (whole(run)) seen.whole++
+      else
+        problems.push(
+          `${run.id} finished, and isn't kept: ${JSON.stringify(kept.map((m: any) => [m.text, m.interrupted]))}`
+        )
+    }
+    expect([seed, problems]).toEqual([seed, []])
+  }
+  // It did look at what it is for.
+  expect(Math.min(seen.whole, seen.stopped, seen.left)).toBeGreaterThan(SEEDS / 10)
+}, 60_000)

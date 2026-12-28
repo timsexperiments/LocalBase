@@ -73,6 +73,21 @@ describe("two tabs with one chat", () => {
     expect(texts(inB)).toHaveLength(3)
   })
 
+  test("both keep theirs when they are the first to, and also when the write before failed", async () => {
+    const [a, b] = [await script("chat-store", true), await script("chat-store", true)]
+    await Promise.all([a.write([{ chat: chat("a") }], true), b.write([{ chat: chat("b") }], true)])
+    expect((await reload()).ids).toEqual(["a", "b"])
+    let first = true
+    databases.refuse = () => {
+      const problem = first ? quota() : undefined
+      first = false
+      return problem
+    }
+    const both = [a.saveChat(chat("c")), b.saveChat(chat("d"))]
+    expect((await Promise.all(both)).map(({ on }) => on)).toEqual([false, true])
+    expect([...databases.rows(DATABASE, "chats").keys()].sort()).toEqual(["a", "b", "d"])
+  })
+
   test("a chat removed in one doesn't come back from the other", async () => {
     const { a, b, inB } = await twoTabs()
     await a.deleteChat("c")
@@ -112,7 +127,70 @@ describe("two tabs with one chat", () => {
   })
 })
 
+/** Which copy of a reply stays when two meet, whichever way round: the first of each. */
+test.each([
+  [
+    "a whole one, over an empty one that ended later",
+    { text: "all of it", at: 1 },
+    { text: "", interrupted: true, at: 9 }
+  ],
+  [
+    "a whole one, over a longer part from before its last step",
+    { text: "short", at: 9 },
+    { text: "a long part", interrupted: true, at: 1 }
+  ],
+  [
+    "the part with more, over one stopped later",
+    { text: "one two", interrupted: true, at: 1 },
+    { text: "one", interrupted: true, at: 9 }
+  ],
+  [
+    "the one with its reasoning",
+    { text: "", reasoning: "hm", at: 1, interrupted: true },
+    { text: "", interrupted: true, at: 9 }
+  ],
+  ["one that is still arriving, over less of it", { text: "one two" }, { text: "one", interrupted: true, at: 9 }],
+  ["the later of two whole ones", { text: "b", at: 9 }, { text: "a longer one", at: 1 }],
+  ["a stopped one, over the same not yet stopped", { text: "one", interrupted: true, at: 9 }, { text: "one" }]
+])("of two copies of a reply it keeps %s", (_, stays, goes) => {
+  for (const [mine, theirs] of [
+    [stays, goes],
+    [goes, stays]
+  ]) {
+    const here = chatOf([says("a", "assistant", "", { parent: null, ...mine })])
+    expect(store.mergeInto(here, chatOf([says("a", "assistant", "", { parent: null, ...theirs })]))).toBe(mine === goes)
+    const { text, reasoning, interrupted, at }: any = here.all[0]
+    expect({ text, reasoning, interrupted, at }).toEqual({
+      reasoning: undefined,
+      interrupted: undefined,
+      at: undefined,
+      ...stays
+    } as any)
+  }
+})
+
 describe("what this tab kept by itself", () => {
+  test("goes on any page once its chat is removed in another tab, and nothing else does", async () => {
+    await saving.startSaving()
+    for (const id of ["removed", "own"]) store.keepInTab(chat(id))
+    const here = sessionStorage
+    globals({ sessionStorage: new MemoryStorage() })
+    await store.deleteChat("removed")
+    globals({ sessionStorage: here })
+    saving.keepTidy()
+    await Bun.sleep(10)
+    expect(JSON.parse(here.getItem(store.keys().tab)!).map((c: any) => c.id)).toEqual(["own"])
+  })
+
+  test("is said to be without its files", async () => {
+    await saving.startSaving()
+    databases.refuse = quota
+    const file = { id: "f", name: "a.txt", kind: "text", size: 1, text: "x" }
+    const withFile = chatOf([says("1", "user", "hi", { parent: null, attachments: [file] })])
+    expect(await store.saveChat(withFile)).toMatchObject({ on: false, files: false })
+    expect(await store.saveChat(chat("d"))).toMatchObject({ on: false, files: true })
+  })
+
   test("isn't written over newer chats on the device when saving goes on", async () => {
     const c = chat("c")
     await store.saveChat(c)

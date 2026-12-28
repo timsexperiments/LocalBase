@@ -1,5 +1,5 @@
 // Turning saving on and off, and moving what an older version kept. Loaded when one of them happens.
-import { ask, draftKey, keepInTab, keys, loadChats, parseChat, parseEach, saveChat, storedChat, tell, transact, unreadable, write } from "./chat-store.js";
+import { ask, draftKey, keepInTab, keys, loadChats, onOtherTab, parseChat, parseEach, readKept, saveChat, storedChat, tell, transact, unreadable, write } from "./chat-store.js";
 import { personKey } from "./person.js";
 
 /** The list that was kept before: newest first, with no dates, so the order is all there is to keep. */
@@ -68,16 +68,45 @@ export async function startSaving(chats = []) {
   tell({});
 }
 
-/** Whether to offer saving now: once for each person on this browser. */
-export function offerOnce() {
+/** What Chat says when loadChats() couldn't open, save or read every chat. */
+export function whyNotAll({ error, saving, unread }) {
+  if (error && saving) return `Some chats could not be saved on this device (${error.message}). Nothing was removed. Reload to try again.`;
+  if (error) return `Your saved chats could not be opened (${error.message}), so chats from now on last until this tab closes. Nothing was removed. Reload to try again.`;
+  return `${unread === 1 ? "One saved chat" : `${unread} saved chats`} could not be read. Nothing was removed.`;
+}
+
+/** Turns saving on from Chat. `chats` gives the page's own, and `kept` tells the page that it is on. */
+export async function keepChats({ chats, kept, announce, showError }) {
+  try {
+    await startSaving(chats());
+    kept();
+    announce("Chats are kept on this device. You can change that in Settings.");
+  } catch {
+    showError("Chats could not be saved here. Your browser may be out of space, or may not allow it.");
+  }
+}
+
+/** Takes chats out of this tab's copy once they are removed in another tab. */
+export function keepTidy() {
+  const tidy = ({ id }) => readKept(id).catch(() => {}); // the next page tries again
+  tidy({});
+  onOtherTab(tidy);
+}
+
+/** Offers saving on Chat, once for each person on this browser. */
+export function offerSaving(page) {
   try {
     const { offered } = keys();
-    if (localStorage.getItem(offered) !== null) return false;
+    if (localStorage.getItem(offered) !== null) return;
     localStorage.setItem(offered, "1");
-    return true;
   } catch {
-    return false; // Storage is blocked: there is nothing to offer.
+    return; // Storage is blocked: there is nothing to offer.
   }
+  const card = page.warn("This chat goes when you close this tab. Keep chats and their files on this device? They stay in this browser and never leave it.", "Not now");
+  card.append(page.button("Keep chats on this device", "btn btn-primary", () => {
+    card.remove();
+    keepChats(page);
+  }));
 }
 
 /** Turns saving off and removes the saved chats and files. No tab that still shows one can bring it back. */

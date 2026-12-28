@@ -71,9 +71,7 @@ const session = (() => {
 })();
 const loaded = await store.loadChats();
 ({ chats: conversations, saving: persistent, taken } = loaded);
-if (loaded.error && persistent) historyError = `Some chats could not be saved on this device (${loaded.error.message}). Nothing was removed. Reload to try again.`;
-else if (loaded.error) historyError = `Your saved chats could not be opened (${loaded.error.message}), so chats from now on last until this tab closes. Nothing was removed. Reload to try again.`;
-else if (loaded.unread) historyError = `${loaded.unread === 1 ? "One saved chat" : `${loaded.unread} saved chats`} could not be read. Nothing was removed.`;
+if (loaded.error || loaded.unread) historyError = (await import("./chat-saving.js")).whyNotAll(loaded);
 let active;
 // The work of each chat this page follows, by the chat's id: {controller, answer} while a reply
 // arrives, {controller, compactingSince} while "Compact" runs. It goes on when another chat is open.
@@ -171,7 +169,7 @@ const used = (c) => {
   conversations.sort((a, b) => b.updated - a.updated);
 };
 
-let saidWhy = false;
+const saidWhy = new WeakMap(); // the last problem with keeping each chat: the same one isn't said twice
 // Keeps a changed chat, with the parts of it that changed: on this device when saving is on, else in
 // this tab, so that leaving Chat and coming back, or a phone reloading the tab, loses nothing.
 async function save(c, ...changed) {
@@ -183,15 +181,16 @@ async function save(c, ...changed) {
     // Said again at each message, unless it has been restored since.
     c.removed = kept.gone;
     if (kept.gone) fail(c, () => showError("This chat was removed in another tab, so it isn’t kept any more. It goes when you leave it."));
-    else if (kept.error) problem = `This chat could not be saved on this device (${kept.error.message}). It is kept until this tab closes.`;
-    else if (kept.files === false) problem = "There was no room to save the files in this chat. The words are saved, but the files go when you leave this page.";
+    else if (kept.error) problem = `could not be saved on this device (${kept.error.message}). It is kept until this tab closes${kept.files ? "" : ", but its files go when you leave this page"}.`;
+    else if (kept.on && !kept.files) problem = "is saved, but there was no room for its files. They go when you leave this page.";
     if (kept.changed) show(c);
     if (!kept.gone && !kept.error && kept.on !== persistent) await sync();
   } catch (e) {
-    problem = `This chat could not be kept (${e.message}). New messages here go when you leave the page.`;
+    problem = `could not be kept (${e.message}). New messages in it go when you leave this page.`;
   }
-  if (problem && !saidWhy) showError(problem);
-  saidWhy = !!problem;
+  // At once, also over another chat: later may be too late.
+  if (problem && problem !== saidWhy.get(c)) showError(`${c === active ? "This chat" : `“${c.title}”`} ${problem}`);
+  saidWhy.set(c, problem);
 }
 
 /** Draws a chat that another tab added to. */
@@ -1043,6 +1042,7 @@ function watch(chat, answer) {
   navigator.locks.request(lockName(answer), () => {}).then(async () => {
     watched.delete(answer.id);
     waiting.delete(chat.id);
+    await sync(chat.id).catch(() => {}); // what the other tab saved needs no fetching
     await collect();
     if (chat === active && !liveHere()) render(follow);
   });
@@ -1209,38 +1209,33 @@ async function reply(conversation, model, instead) {
   }
 }
 
-const savingModule = () => import("./chat-saving.js");
-/** Turns saving on, with the chats of this tab. */
-async function keepChats() {
-  try {
-    await (await savingModule()).startSaving(conversations.filter((c) => c.messages.length));
+// What chat-saving.js needs of this page.
+const keeper = {
+  warn, button, showError, announce,
+  chats: () => conversations.filter((c) => c.messages.length),
+  kept() {
     persistent = true;
     render();
-    announce("Chats are kept on this device. You can change that in Settings.");
-  } catch {
-    showError("Chats could not be saved here. Your browser may be out of space, or may not allow it.");
-  }
-}
+  },
+};
+const keepChats = async () => (await import("./chat-saving.js")).keepChats(keeper);
 
 // Said once, after a first reply: that chats go with the tab, and how to keep them.
 async function offerSaving() {
-  if (persistent || historyError || !(await savingModule()).offerOnce()) return;
-  const card = warn("This chat goes when you close this tab. Keep chats and their files on this device? They stay in this browser and never leave it.", "Not now");
-  card.append(button("Keep chats on this device", "btn btn-primary", () => {
-    card.remove();
-    keepChats();
-  }));
+  if (!persistent && !historyError) (await import("./chat-saving.js")).offerSaving(keeper);
 }
 
 const isEmpty = (answer) => !answer.text && !answer.reasoning && !answer.artifacts?.length;
 
 /** The work of a chat has ended. A message that steered it may have started the next already. */
 function settle(conversation, work) {
-  work.over = true;
-  work.done?.();
   if (live.get(conversation.id) === work) live.delete(conversation.id);
-  if (work.answer) work.answer.at = Date.now(); // the reply as it ended here wins over any earlier copy
-  save(conversation);
+  if (work.answer) work.answer.at = Date.now();
+  // A tab that waits for this reply finds it saved.
+  save(conversation).finally(() => {
+    work.over = true;
+    work.done?.();
+  });
   if (conversation === active) {
     setBusy();
     render(follow);
@@ -1278,7 +1273,10 @@ async function collect() {
   const lost = found.flatMap((run) => {
     const chat = conversations.find((c) => c.id === run.place?.conversation);
     const answer = chat?.all.find((m) => m.id === run.place.answer);
-    return answer && !collected.has(answer.id) && !live.has(chat.id) ? [{ run, chat, answer }] : [];
+    if (!answer || collected.has(answer.id) || live.has(chat.id)) return [];
+    if (!store.isWhole(answer)) return [{ run, chat, answer }];
+    if (!runs.ACTIVE.has(run.status)) runs.dismiss(run.id).catch(() => {}); // it is here already
+    return [];
   });
   waiting.clear();
   for (const id of watched.values()) waiting.add(id);
@@ -1291,7 +1289,7 @@ async function collect() {
 }
 
 // Follows a reply again, replaying it from the start into its message. Earlier tool rounds of that
-// reply are not replayed.
+// reply are not replayed. If that brings nothing new, the message is as it was.
 async function reattach(run, conversation, answer) {
   const controller = new AbortController();
   const work = { controller, answer };
@@ -1302,16 +1300,23 @@ async function reattach(run, conversation, answer) {
       return lock && new Promise((done) => (work.done = done));
     });
   });
-  if (!mine) {
+  if (!mine || store.isWhole(answer)) {
     live.delete(conversation.id);
-    watch(conversation, answer);
+    if (mine) work.done();
+    else watch(conversation, answer);
     setBusy();
     return render(follow);
   }
-  const before = answer.text;
+  const { text, reasoning, interrupted, at } = answer;
+  const before = { text, reasoning, interrupted, at };
+  const putBack = () => {
+    Object.assign(answer, before);
+    delete work.answer; // it didn't end now
+  };
   Object.assign(answer, { text: "", pending: true, pendingText: "Reconnecting…" });
   delete answer.reasoning;
   delete answer.interrupted;
+  delete answer.at;
   if (conversation === active) render();
   else renderConversations();
   setBusy();
@@ -1332,16 +1337,19 @@ async function reattach(run, conversation, answer) {
       answer.reasoning = (answer.reasoning ?? "") + t;
       update();
     });
+    if (text.length > answer.text.length && text.startsWith(answer.text)) putBack();
     announce(conversation === active ? "Reply finished" : `Reply finished in ${conversation.title}`);
   } catch (e) {
-    // The replay broke off before it reached what was here already.
-    if (before.startsWith(answer.text)) answer.text = before;
+    const removed = e.status === 404; // another tab has got it, and what that keeps comes here
+    const isNew = store.isFurther(answer, before);
+    if (!isNew) Object.assign(answer, { text, reasoning });
     if (controller.signal.aborted) {
       Object.assign(answer, interruptReply(answer, "Stopped"));
       announce("Stopped");
     } else {
-      answer.interrupted = true;
-      fail(conversation, () => ended?.status === "interrupted" && answer.text
+      if (!isNew && (at || removed)) putBack();
+      else answer.interrupted = true;
+      if (!removed) fail(conversation, () => ended?.status === "interrupted" && answer.text
         ? showError(e.message, () => continueReply(conversation), "Continue")
         : showFailure(e, () => retry(conversation)));
     }

@@ -119,6 +119,19 @@ export function storedChat(c) {
   };
 }
 
+/** Whether a reply ended as it should, and not before its end. */
+export const isWhole = (m) => !!m.at && !m.interrupted;
+/**
+ * Whether one copy of a message is further along than another: a whole reply before a part of one, then
+ * the part with more, then the later. So one that was cut short never takes words away.
+ */
+export function isFurther(m, than) {
+  if (isWhole(m) !== isWhole(than)) return isWhole(m);
+  const later = (m.at ?? 0) - (than.at ?? 0);
+  const more = m.text.length - than.text.length || (m.reasoning?.length ?? 0) - (than.reasoning?.length ?? 0);
+  return (isWhole(m) ? later || more : more || later) > 0;
+}
+
 /**
  * Brings what another copy of a chat has into this one, and says whether that changed it. Messages go
  * by their id, and the later change to each part wins. The messages here stay the same objects: they
@@ -145,9 +158,8 @@ export function mergeInto(chat, other, line) {
       if (!dropped.has(m.id)) changed = true;
       continue;
     }
-    // The same reply, further along: ended later, or not ended and longer. One arriving here is its own.
-    const later = (m.at ?? 0) - (mine.at ?? 0);
-    if (!mine.pending && (later > 0 || (!later && m.text.length > mine.text.length))) {
+    // One arriving here is its own.
+    if (!mine.pending && isFurther(m, mine)) {
       Object.assign(mine, { text: m.text, reasoning: m.reasoning, interrupted: m.interrupted, at: m.at });
       changed = true;
     }
@@ -364,8 +376,8 @@ function leaveTab(id, kept, instead) {
 
 /**
  * Keeps a chat where chats are kept now: on this device, or else in this tab. Resolves to {on: whether
- * it is on this device, gone: it was removed, files: false if they didn't fit, changed: another tab had
- * more, error: why it isn't on this device though it should be}. Throws when the tab has no room either.
+ * it is on this device, gone: it was removed, files: false if some are only on this page, changed: another
+ * tab had more, error: why it isn't on this device though it should be}. Throws when the tab has no room either.
  */
 export async function saveChat(chat) {
   const fresh = filesOf(chat).filter((a) => !a.stored && dataOf(a) !== undefined);
@@ -393,7 +405,7 @@ export async function saveChat(chat) {
     if (saysSaving()) error = e;
   }
   keepInTab(chat);
-  return { on: false, error };
+  return { on: false, files: !fresh.length, error };
 }
 
 /** Removes a chat for good: no other tab can bring it back. */
@@ -435,11 +447,19 @@ function saysSaving() {
   }
 }
 
-/** The kept chats, or one: {saving, chats, bad, gone}, gone being the ids of removed ones. */
-export const readKept = (id) => transact("readonly", async ({ chats, gone, meta }) => {
-  const [on, list, removed] = await Promise.all([meta.get("saving"), chats.getAll(id), gone.getAllKeys(id)].map(ask));
-  return { saving: !!on, ...parseEach(list), gone: removed };
-});
+/**
+ * The kept chats, or one: {saving, chats, bad, gone}, gone being the ids of removed ones. This tab's
+ * copies of those go too.
+ */
+export async function readKept(id) {
+  const kept = await transact("readonly", async ({ chats, gone, meta }) => {
+    const [on, list, removed] = await Promise.all([meta.get("saving"), chats.getAll(id), gone.getAllKeys(id)].map(ask));
+    return { saving: !!on, ...parseEach(list), gone: removed };
+  });
+  const gone = new Set(kept?.gone), list = tabList(), rest = list.filter((c) => !gone.has(c?.id));
+  if (rest.length < list.length) setTab(rest);
+  return kept;
+}
 
 /**
  * Every chat to show, last used first: {chats, saving, unread, gone, taken, error}. unread counts those
@@ -475,9 +495,8 @@ export async function loadChats() {
   const gone = new Set(kept?.gone), chats = new Map(kept?.chats.map((c) => [c.id, c]));
   for (const c of tab.chats) {
     const there = chats.get(c.id);
-    if (gone.has(c.id)) leaveTab(c.id);
-    else if (there) mergeInto(there, c, true);
-    else chats.set(c.id, c);
+    if (there) mergeInto(there, c, true);
+    else if (!gone.has(c.id)) chats.set(c.id, c);
   }
   bad = [...bad, ...tab.bad, ...(kept?.bad ?? [])];
   return {
