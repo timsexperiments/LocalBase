@@ -216,6 +216,36 @@ export const addedText = (s: string): string => {
   return at === undefined ? "" : `${MONTHS[at.getMonth()] ?? ""} ${at.getDate()}, ${at.getFullYear()}`
 }
 
+/** "today", or the date, for an RFC 3339 time. */
+export const dayText = (s: string, now: Date = new Date()): string => {
+  const day = addedText(s)
+  return day !== "" && day === addedText(now.toISOString()) ? "today" : day
+}
+
+/** When each key was last used, from the hourly totals. */
+export interface KeyUse {
+  readonly last: ReadonlyMap<string, string>
+  readonly recording: boolean
+  readonly retentionDays: number
+}
+
+export const keyUseOf = (v: unknown): KeyUse => {
+  const report = isObject(v) ? v : {}
+  const last = new Map<string, string>()
+  for (const g of records(report.groups)) {
+    if (isObject(g.principal) && g.principal.kind === "api-key") last.set(str(g.principal.id), str(g.lastHour))
+  }
+  return { last, recording: report.recording === true, retentionDays: num(report.retentionDays) }
+}
+
+/** A key's last use in words, or "" when the totals can't tell. */
+export const lastUseText = (use: KeyUse | undefined, id: string): string => {
+  const day = dayText(use?.last.get(id) ?? "")
+  if (day !== "") return "Last used " + day
+  if (use === undefined || !use.recording || use.retentionDays <= 0) return ""
+  return `Not used in the last ${use.retentionDays} days`
+}
+
 /** The signed-in person's verified email, if any. */
 export const callerEmail = (p: Auth.Principal): string =>
   p.kind === "browser-session" && p.identity !== undefined ? p.identity.verifiedEmail : ""

@@ -9,6 +9,7 @@
 import { Data, Effect, Result } from "effect"
 import { marshalIndent } from "../shared/json.ts"
 import * as Auth from "../auth/auth.ts"
+import * as Usage from "../usage/usage.ts"
 import { type Policy, type Role, starterPolicy } from "../auth/policy.ts"
 import {
   accessStateOf,
@@ -19,6 +20,8 @@ import {
   inviteRoles,
   keyOf,
   keyStatus,
+  keyUseOf,
+  lastUseText,
   pickerGroups,
   policyValue,
   roleViews,
@@ -33,6 +36,8 @@ export { addedText }
 
 const ACCESS = "/_localbase/access-management"
 const KEYS = "/_localbase/api-keys"
+/** The longest usage totals can be kept. */
+const YEAR_MS = 365 * 24 * 60 * 60_000
 const DEFAULT_PERMISSIONS = ["inference:chat", "models:read"]
 
 /** The sections a principal can open. */
@@ -71,9 +76,26 @@ const accessData = Effect.fnUntraced(function* (u: UI, r: Req, data: PageData) {
   data.Edit = editRegistration(st, r.queryGet("edit"), r.postFormValue("registrationId"))
 })
 
+/** When keys were last used, for a person who may see everyone's usage. */
+const keyUse = Effect.fnUntraced(function* (u: UI, r: Req) {
+  const p = u.caller(r)
+  if (u.d.noAuth !== true && !Usage.canSeeAll((perm) => Auth.can(p, perm))) return undefined
+  const from = encodeURIComponent(new Date(Date.now() - YEAR_MS).toISOString())
+  const path = `/_localbase/usage?scope=all&group=principal&from=${from}`
+  return yield* u.api(r, "GET", path, undefined, keyUseOf).pipe(Effect.orElseSucceed(() => undefined))
+})
+
 const keyData = Effect.fnUntraced(function* (u: UI, r: Req, data: PageData) {
   const keys = yield* u.api(r, "GET", KEYS, undefined, (v) => records(record(v).keys).map(keyOf))
-  data.Keys = keys.map((k) => ({ Key: k, Status: keyStatus(k), Picker: pickerGroups(k.Scopes) }))
+  const use = keys.length === 0 ? undefined : yield* keyUse(u, r)
+  data.Keys = keys.map((k) => ({
+    Key: k,
+    Status: keyStatus(k),
+    Picker: pickerGroups(k.Scopes),
+    Created: addedText(k.CreatedAt),
+    Expires: addedText(k.ExpiresAt ?? ""),
+    LastUse: lastUseText(use, k.ID)
+  }))
   data.NewKeyPerms = pickerGroups(DEFAULT_PERMISSIONS)
 })
 

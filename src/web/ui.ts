@@ -129,6 +129,7 @@ export const makeUI = (d: Deps): WebUI => {
   add("GET /app/usage", need("models:read", usage.usagePage))
   add("POST /app/usage/change", mutating("models:read", usage.usageChange))
   add("GET /app/connect", need("models:read", connect.connectPage))
+  add("GET /app/connect/received", need("keys:manage", connect.connectReceived))
   add("POST /app/connect/key", mutating("keys:manage", connect.connectKey))
   add("GET /app/assets/{name...}", (_, r, w) => Effect.sync(() => serveAsset(r, w)))
   add("GET /app/models", need("models:read", models.library))

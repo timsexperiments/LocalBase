@@ -286,7 +286,7 @@ const INSTALLED: ReadonlyArray<State> = [
     name: "connect-key",
     arrange: async ({ tab }) => {
       await tab.open("/app/connect")
-      await tab.evaluate(click("#connect-body button[value=chat]"))
+      await tab.evaluate(click("#connect-body form[hx-post='/app/connect/key'] button"))
       await tab.until("the key", `!!document.querySelector("[data-connect-secret]")`)
     }
   },

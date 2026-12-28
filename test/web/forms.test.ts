@@ -188,6 +188,19 @@ describe("keys", () => {
         } satisfies Case
       ])
     ),
+    "a key named after its app": {
+      app,
+      post: "/app/connect/key",
+      form: { preset: "chat", client: "zed", name: " " },
+      sends: [create, { name: "Zed" }],
+      says: ["Key: Zed", `data-client="zed" open`]
+    },
+    "a key for no app in particular": {
+      app,
+      post: "/app/connect/key",
+      form: { preset: "chat", client: "" },
+      sends: [create, { name: "Connected app (chat)" }]
+    },
     "an app's key for a preset there isn't": {
       app,
       post: "/app/connect/key",

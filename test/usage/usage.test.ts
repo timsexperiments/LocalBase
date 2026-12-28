@@ -386,7 +386,7 @@ describe("a report", () => {
       recording: true,
       retentionDays: 30,
       totals: stats,
-      groups: [{ principal: { kind: "api-key", id: "key_a" }, model: "m", ...stats }],
+      groups: [{ principal: { kind: "api-key", id: "key_a" }, model: "m", lastHour: "2026-11-02T12:00:00Z", ...stats }],
       series: [{ t: "2026-11-02T12:00:00Z", ...counts, p95Ms: 1 }]
     })
   })

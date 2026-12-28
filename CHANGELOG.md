@@ -11,7 +11,8 @@ See the [versioning policy](docs/versioning.md) for what is stable before 1.0.
 - **Remove a model from its page.** The button says how much space that frees, and what else changes. LocalBase deletes only its own files: a file you imported stays where it was. Over the API it is `POST /_localbase/model-management` with `"action": "remove"`.
 - **Cancel a download, resume it or discard it,** on Models and on the model's page. Models shows a running download at the top.
 - **A model's page opens it where you use it:** "Chat", "Open in Image" and so on, with that model chosen. Backend, placement and files are under "Advanced".
-
+- **API keys show when they were made, when they expire and when they were last used,** from the hourly usage totals. Over the API, each group of `GET /_localbase/usage` has `lastHour`.
+- **Connect an app names the key after the app,** and says when its first request arrives.
 - **Search in Studio** takes several text files at once, and "Show in text" opens a passage where it stands in its file.
 - **Hugging Face results can be sorted by the latest change.** Over the API: `"sort": "updated"` in a `search` for `POST /_localbase/model-discovery`.
 

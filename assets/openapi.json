@@ -6235,6 +6235,11 @@
                   "required": ["p50", "p95", "p99", "approximate"]
                 },
                 "queueWaitMsAvg": {"type": "number"},
+                "lastHour": {
+                  "type": "string",
+                  "format": "date-time",
+                  "description": "The start of the last hour with a request."
+                },
                 "principal": {
                   "type": "object",
                   "properties": {

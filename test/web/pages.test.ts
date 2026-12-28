@@ -541,6 +541,39 @@ describe("admin", () => {
       [">Rotate</summary>"]
     ],
     [
+      "says when a key was made, expires and was last used",
+      {
+        as: ["keys:read", "system:read"],
+        api: {
+          "/_localbase/api-keys": {
+            keys: [
+              { id: "key_1", name: "a", createdAt: "2026-01-05T12:00:00Z", expiresAt: "2999-03-04T12:00:00Z" },
+              { id: "key_2", name: "b", createdAt: "2026-01-05T12:00:00Z" }
+            ]
+          },
+          "/_localbase/usage?scope=all&group=principal&from=": {
+            recording: true,
+            retentionDays: 30,
+            groups: [{ principal: { kind: "api-key", id: "key_1" }, lastHour: "2026-02-03T12:00:00Z" }]
+          }
+        }
+      },
+      "/app/admin?section=keys",
+      [
+        "Created Jan 5, 2026 · Expires Mar 4, 2999",
+        "Last used Feb 3, 2026",
+        "Created Jan 5, 2026 · No expiry",
+        "Not used in the last 30 days"
+      ]
+    ],
+    [
+      "says nothing of a key's use to who may not see it",
+      { as: ["keys:read"], api: { ...admin(), "/_localbase/usage": { recording: true, retentionDays: 30 } } },
+      "/app/admin?section=keys",
+      ["laptop"],
+      ["Last used", "Not used"]
+    ],
+    [
       "shows people to a reader without forms",
       { as: reader, api: admin() },
       "/app/admin?section=people",
