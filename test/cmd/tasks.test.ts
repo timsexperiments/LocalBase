@@ -8,6 +8,8 @@ import { deviceId, probeAccelerators } from "../../src/backends/host.ts"
 import { openEnv, storeOf } from "../../src/cmd/env.ts"
 import { withOperation } from "../../src/lease/lease.ts"
 import { provisionModel } from "../../src/library/provision.ts"
+import { planTask } from "../../src/library/taskPlan.ts"
+import { readEnv } from "../../src/cmd/readenv.ts"
 import { sleep } from "../effects.ts"
 import { hostOf, roomyHost, run, sandbox } from "./harness.ts"
 import { catalogFile, tinyChat } from "./models.ts"
@@ -77,10 +79,64 @@ test.each([
   else expect(Math.ceil(plan.bestFreeFirstBytes / 2 ** 30)).toBe(more)
 })
 
+test.each([
+  ["chat", "qwen3.6-35b"],
+  ["coding", "qwen3.6-35b"],
+  ["embeddings", "qwen3-embedding-4b"],
+  ["decisions", "clef-q4"],
+  ...(hasGpu
+    ? [
+        ["transcription", "whisper-large-v3-turbo"],
+        ["speech", "qwen3-tts"],
+        ["image", null],
+        ["image-edit", "juggernaut"],
+        ["video", "fastwan"]
+      ]
+    : [])
+] as Array<[string, string | null]>)("with 64 GiB, the best model for %s is %p", async (task, model) => {
+  for (const unified of [true, false]) {
+    const { bestModelId } = await box.noRoot(hostOf(64, 64, unified)).json(`models recommend --task ${task}`)
+    if (model === null) expect(bestModelId).toBeNull()
+    else expect(bestModelId).toStartWith(model)
+  }
+})
+
+test("without unified memory, the best model also says when other apps must close, and its GPU memory", async () => {
+  const cli = box.noRoot(hostOf(64, 2, false))
+  const plan = await cli.json("models recommend --task chat")
+  expect(plan).toMatchObject({ bestModelId: BEST, gpuMemoryBytes: null })
+  expect(Math.ceil(plan.bestFreeFirstBytes / 2 ** 30)).toBe(29)
+  const said = await cli.ok("models recommend --task chat")
+  expect(said).toMatch(/Best for this computer[^\n]* GiB on the GPU[^\n]*Review the license/)
+  expect(said).toContain("about 29 GiB more must be free")
+  // The same model is both, and still needs the room.
+  expect(await box.noRoot(hostOf(16, 2, false)).ok("models recommend --task chat")).toMatch(
+    /Quick start and best for this computer[^]*Close other apps/
+  )
+})
+
+test("an NVIDIA GPU too small for a model rules it out, unless it can run partly on the CPU", async () => {
+  const dir = box.noRoot().dir
+  const best = async (task: string, gib: number) => {
+    const gpu = { ...{ index: 0, name: "GPU", uuid: "GPU-1", pci: "" }, freeBytes: gib * 2 ** 30 }
+    const planned = Effect.gen(function* () {
+      const e = yield* readEnv(dir, true)
+      const gpus = [{ ...gpu, totalBytes: gib * 2 ** 30 }]
+      const request = { task, api: "", modelId: "", vramGb: undefined, maxWeightsMb: undefined }
+      return yield* planTask({ ...e, host: hostOf(64, 64, false), gpus }, request)
+    })
+    return (await run(Effect.scoped(planned))).bestModelId
+  }
+  expect(await best("chat", 8)).toBe(BEST)
+  if (!hasGpu) return
+  expect(await best("image-edit", 8)).toBeNull()
+  expect(await best("image-edit", 24)).toStartWith("juggernaut")
+})
+
 test("recommend names the best model once, and says when other apps must close", async () => {
   const say = (free: number, gib = 64) => box.noRoot(hostOf(gib, free)).ok("models recommend --task chat")
   expect(await say(20)).toMatch(
-    /Quick start for chat: [^]*Best for this computer: [^]*Close other apps before you use it/
+    /Quick start for chat: [^]*Best for this computer, [^]*Close other apps before you use it/
   )
   expect(await say(16, 16)).toContain("Quick start and best for this computer")
 })
@@ -116,7 +172,9 @@ test("a plan says what it could not check", async () => {
   expect(split.unchecked).toContain("memory_admission")
   const coding = "models recommend --task coding --api"
   expect((await cli.json(`${coding} responses`)).unchecked).toContain("client_compatibility")
-  expect((await cli.json(`${coding} responses-stateful`)).status).toBe("unsupported_api")
+  expect(await cli.json(`${coding} responses-stateful`)).toMatchObject({
+    ...{ status: "unsupported_api", bestModelId: null, bestFreeFirstBytes: null }
+  })
 })
 
 test.each([

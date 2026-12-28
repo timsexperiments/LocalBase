@@ -9,6 +9,7 @@ import type { Spec } from "../catalog/spec.ts"
 import { complete } from "../models/inspect.ts"
 import type { Root } from "../root/root.ts"
 import { ownPrograms } from "../runtime/binaries.ts"
+import { cpuOnlyBackend } from "../runtime/target.ts"
 import type { Store } from "../store/handle.ts"
 import { catalogEntry, inspectEntry, installState, packaged, selectionOf } from "./library.ts"
 
@@ -16,9 +17,15 @@ export interface DeviceBackend {
   readonly backendId: string
   /** unknown: only the downloaded files will tell. */
   readonly runs: "yes" | "no" | "unknown"
+  /** Its build has no GPU support. */
+  readonly cpuOnly: boolean
 }
 
-const answer = (backendId: string, runs: DeviceBackend["runs"]): DeviceBackend => ({ backendId, runs })
+const answer = (backendId: string, runs: DeviceBackend["runs"], cpuOnly = false): DeviceBackend => ({
+  backendId,
+  runs,
+  cpuOnly
+})
 
 export const deviceBackends = Effect.fnUntraced(function* (root: Root, store: Store | undefined) {
   const registry = yield* loadBackends(root.dir)
@@ -36,7 +43,10 @@ export const deviceBackends = Effect.fnUntraced(function* (root: Root, store: St
     const readable = new Map([...inspectEntry(entry)].filter(([, { problems }]) => problems.length === 0))
     const { backendId, unavailable, recommendation } = yield* selectionOf(device, entry, readable)
     if (unavailable) return answer("", "no")
-    if (backendId !== "") return answer(backendId, "yes")
+    if (backendId !== "") {
+      const backend = registry.get(backendId)
+      return answer(backendId, "yes", backend !== undefined && cpuOnlyBackend(backend))
+    }
     const installed = readable.size > 0 && [...readable.values()].every(complete)
     const mayRun = recommendation.options.some(
       ({ rating, drops, install }) => rating === UNKNOWN && drops.length === 0 && install !== MISSING

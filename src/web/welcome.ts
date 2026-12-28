@@ -37,7 +37,7 @@ export interface WelcomeChoice extends CatalogRow {
   Pick: boolean
   /** The smallest download that fits. */
   Quick: boolean
-  /** The strongest that fits this computer's whole memory, whatever else is open. */
+  /** The largest that fits this computer's whole memory, whatever else is open. */
   Best: boolean
 }
 
@@ -89,7 +89,7 @@ export const withLiveState = Effect.fnUntraced(function* (u: UI, r: Req, rows: A
 
 /**
  * Marks two choices and puts them first: "quick start", the smallest that fits memory and disk, which is
- * also the one picked, and "best for this computer". The largest files stand in for strength, as in
+ * also the one picked, and "best for this computer", the largest that fits its whole memory, as in
  * `models recommend` (library/taskPlan.ts).
  */
 export const chooseFrom = (rows: ReadonlyArray<CatalogRow>, disk: number): Array<WelcomeChoice> => {

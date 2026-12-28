@@ -77,6 +77,13 @@ const taskRequest = (c: Ctx) =>
     return { task, api, modelId, vramGb, maxWeightsMb }
   })
 
+const planningMinimum = (m: {
+  readonly planningMinimumGiB: number
+  readonly gpuMemoryGiB: number
+  readonly memorySource: string
+}): string =>
+  `Planning minimum: ${m.planningMinimumGiB} GiB${m.gpuMemoryGiB > 0 ? `, plus ${m.gpuMemoryGiB} GiB on the GPU` : ""} (${m.memorySource}).`
+
 /** Plans --task and prints the plan. */
 export const taskPlan = (c: Ctx) =>
   Effect.gen(function* () {
@@ -84,7 +91,8 @@ export const taskPlan = (c: Ctx) =>
     const { task, api } = request
     if (api === "responses-stateful") {
       c.info`This gateway supports only stateless Responses. Send full text and function history.`
-      return { task, api, status: "unsupported_api", recommendedModelId: null, models: [] }
+      const none = { recommendedModelId: null, bestModelId: null, bestFreeFirstBytes: null }
+      return { task, api, status: "unsupported_api", ...none, models: [] }
     }
     if (api === "responses") c.info`Stateless text and function calls only. Client compatibility is unverified.`
     const plan = yield* planTask(yield* readEnv(c.global.root, true), request).pipe(
@@ -97,15 +105,19 @@ export const taskPlan = (c: Ctx) =>
       else if (best === pick) c.info`Quick start and best for this computer, for ${task}: ${pick.modelId}`
       else c.info`Quick start for ${task}: ${pick.modelId}`
       c.info`Additional model files: ${pick.missingWeightBytes === null ? "unknown" : Math.ceil(pick.missingWeightBytes / 1_000_000) + " MB"}. Runtime downloads are separate.`
-      const onGpu = pick.gpuMemoryGiB > 0 ? `, plus ${pick.gpuMemoryGiB} GiB on the GPU` : ""
-      c.info`Planning minimum: ${pick.planningMinimumGiB} GiB${onGpu} (${pick.memorySource}). Backend: ${pick.backendId ?? "known once downloaded"}. Review the license with models show before installing.`
+      c.info`${planningMinimum(pick)} Backend: ${pick.backendId ?? "known once downloaded"}. Review the license with models show before installing.`
       c.info`Not checked: ${plan.unchecked.join(", ")}.`
     } else {
       c.info`No candidate for ${task} right now. Review the limits, available memory and catalog.`
     }
-    if (best && best !== pick) {
-      const size = best.missingWeightBytes === null ? "unknown" : Math.ceil(best.missingWeightBytes / 1_000_000) + " MB"
-      c.info`Best for this computer: ${best.modelId}. Additional model files: ${size}. Planning minimum: ${best.planningMinimumGiB} GiB (${best.memorySource}).`
+    if (best) {
+      if (best !== pick) {
+        const size =
+          best.missingWeightBytes === null ? "unknown" : Math.ceil(best.missingWeightBytes / 1_000_000) + " MB"
+        c.info`Best for this computer, the largest tested model that fits: ${best.modelId}. Additional model files: ${size}. ${planningMinimum(best)} Review the license with models show before installing.`
+      }
+      if (best.kind === "llm" && plan.gpuMemoryBytes !== null && best.gpuMemoryGiB * GIB > plan.gpuMemoryBytes)
+        c.info`${best.modelId} is larger than the GPU's memory, so at least part of it would run on the CPU, which is slower.`
       const free = plan.bestFreeFirstBytes ?? 0
       if (free > 0) c.info`Close other apps before you use it: about ${Math.ceil(free / GIB)} GiB more must be free.`
       else if (best.reasons.length) c.info`Close other apps before you use it: memory is short right now.`
