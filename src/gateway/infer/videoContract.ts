@@ -78,8 +78,22 @@ export const validateVideoCreate = (v: unknown): Checker => {
   videoString(c, v, "negative_prompt", 0, 16_384, false)
   for (const k of ["width", "height", "frames", "fps"]) positiveInt(c, v, k)
   conditioning(c, v)
+  c.optInt(v, "seed", 0, 2_147_483_647)
   videoString(c, v, "input_reference", 0, 6_000_000, false)
-  c.strict(v, "", "model", "prompt", "negative_prompt", "width", "height", "frames", "fps", "input", "input_reference")
+  c.strict(
+    v,
+    "",
+    "model",
+    "prompt",
+    "negative_prompt",
+    "width",
+    "height",
+    "frames",
+    "fps",
+    "seed",
+    "input",
+    "input_reference"
+  )
   if (c.ok() && has(v, "input_reference")) {
     const input = v["input"]
     if (!isObject(input) || input["kind"] !== "text") {
@@ -139,7 +153,8 @@ export const qualifiedVideoInput = (req: Obj, spec: Spec | undefined): Obj | und
       flowShift: g.flowShift
     }
   }
-  if (g.seed !== undefined) candidate["seed"] = g.seed
+  const seed = has(req, "seed") ? req["seed"] : g.seed
+  if (seed !== undefined) candidate["seed"] = seed
   if (has(req, "negative_prompt")) candidate["negativePrompt"] = req["negative_prompt"]
   if (hasRef) {
     candidate["kind"] = "image"

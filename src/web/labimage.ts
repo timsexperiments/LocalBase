@@ -6,14 +6,12 @@
  * words to the prompt and the negative prompt; an edit starts from a kept picture.
  */
 import { randomInt } from "node:crypto"
-import { join } from "node:path"
-import { Effect, Result } from "effect"
-import { capabilitiesFor, has } from "../runtime/capabilities.ts"
+import { Effect } from "effect"
 import { apiErrorMessage } from "./api.ts"
 import type { UI } from "./core.ts"
 import { encodeJSON, parseInteger } from "./json.ts"
-import { type Req, type Res } from "./http.ts"
-import { labOutcome, ownerOf, results } from "./lab.ts"
+import { type Req, type Res, formFile } from "./http.ts"
+import { labOutcome, modelCan, ownerOf, results } from "./lab.ts"
 import { decodeStarted, labItem, notesOf, pictureOf, runsServed } from "./labruns.ts"
 import { multipartBody } from "./multipart.ts"
 
@@ -22,6 +20,13 @@ export const IMAGE_SHAPES: Readonly<Record<string, { readonly standard: string; 
   square: { standard: "512x512", large: "1024x1024" },
   portrait: { standard: "512x768", large: "768x1024" },
   landscape: { standard: "768x512", large: "1024x768" }
+}
+
+/** The shape closest to a size such as 896x1152, for a picture that brought its own. */
+export const nearestShape = (size: string): string => {
+  const [width = 0, height = 0] = size.split("x").map(Number)
+  if (width > height * 1.2) return "landscape"
+  return height > width * 1.2 ? "portrait" : "square"
 }
 
 /** A named set of words added to a prompt. */
@@ -157,14 +162,6 @@ const editBody = (q: ImageRequest, picture: Uint8Array, ctype: string) => {
 const imageSizeOffered = (size: string): boolean =>
   Object.values(IMAGE_SHAPES).some((s) => s.standard === size || s.large === size)
 
-/** Says whether a picture model can start from a picture, by the same answer the API goes by. */
-export const imageEdits = Effect.fnUntraced(function* (u: UI, id: string) {
-  const s = u.d.catalog?.byId(id)
-  if (s === undefined) return false
-  const res = yield* Effect.result(capabilitiesFor(u.d.store, u.d.catalog, s, join(u.rootDir, "models", s.kind)))
-  return Result.isSuccess(res) && has(res.success, "image-to-image")
-})
-
 /** Reads a PNG's or a JPEG's size, or undefined. */
 const imageSize = (b: Uint8Array): { width: number; height: number } | undefined => {
   const view = new DataView(b.buffer, b.byteOffset, b.byteLength)
@@ -194,12 +191,52 @@ const imageSize = (b: Uint8Array): { width: number; height: number } | undefined
   return undefined
 }
 
+/** The API's limit for one picture, and room for the form around it. */
+export const SOURCE_FORM_LIMIT = (8 << 20) + (64 << 10)
+/** The API's limits for a picture to edit. */
+const SOURCE_SIDE_MAX = 2048
+const SOURCE_AREA_MAX = 4_194_304
+
+/**
+ * A PNG with only what draws it: its times, words and place stay out. undefined when it isn't a whole PNG.
+ */
+export const plainPNG = (b: Uint8Array): Uint8Array | undefined => {
+  if (imageSize(b) === undefined || b[0] !== 0x89) return undefined
+  const view = new DataView(b.buffer, b.byteOffset, b.byteLength)
+  const kept = [b.subarray(0, 8)]
+  for (let at = 8; at + 12 <= b.length;) {
+    const end = at + 12 + view.getUint32(at)
+    const type = String.fromCharCode(...b.subarray(at + 4, at + 8))
+    if (end > b.length) return undefined
+    if (["IHDR", "PLTE", "tRNS", "IDAT", "IEND"].includes(type)) kept.push(b.subarray(at, end))
+    if (type === "IEND") return new Uint8Array(Buffer.concat(kept))
+    at = end
+  }
+  return undefined
+}
+
+/** Keeps a picture of the person's own to edit, prepared by the page, and answers where it is. */
+export const labImageSource = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
+  const form = yield* r.multipartForm()
+  const file = form === undefined ? undefined : formFile(form, "picture")
+  const picture = file === undefined ? undefined : plainPNG(file.file)
+  const { width, height } = (picture === undefined ? undefined : imageSize(picture)) ?? { width: 0, height: 0 }
+  const fits = Math.max(width, height) <= SOURCE_SIDE_MAX && width * height <= SOURCE_AREA_MAX
+  w.headers.set("Content-Type", "application/json")
+  if (picture === undefined || width * height === 0 || !fits) {
+    w.writeHeader(400)
+    w.write(JSON.stringify({ error: "This picture could not be used. Try another." }))
+    return
+  }
+  w.write(JSON.stringify({ url: "/app/lab/results/" + results(u).put(ownerOf(u, r), "image/png", picture) }))
+})
+
 const editRequest = Effect.fnUntraced(function* (u: UI, r: Req, q: ImageRequest) {
   const source = results(u).get(ownerOf(u, r), q.Source)
   if (source === undefined) {
     return { msg: "The picture to edit is no longer here. Pictures stay for 30 minutes." } as const
   }
-  if (u.d.catalog === undefined || !(yield* imageEdits(u, q.Model))) {
+  if (u.d.catalog === undefined || !(yield* modelCan(u, q.Model, "image-to-image"))) {
     return { msg: "This model can’t edit pictures. Choose one that can." } as const
   }
   const size = imageSize(source.body)
@@ -230,12 +267,9 @@ export const imageForm = (r: Req): { q: ImageRequest; msg: string } => {
     const res = v("resolution")
     if (res === "standard" || res === "large") q.Size = sizes[res]
   }
-  const seed = v("seed").trim()
-  if (seed !== "") {
-    const n = parseInteger(seed)
-    if (n === undefined || n < 0 || n > MAX_SEED) return { q, msg: "seed must be a whole number." }
-    q.Seed = n
-  }
+  const seed = parseSeed(v("seed"))
+  if (seed !== undefined && seed < 0) return { q, msg: SEED_ERROR }
+  q.Seed = seed ?? -1
   const steps = v("steps").trim()
   if (steps !== "") {
     const n = parseInteger(steps)
@@ -250,6 +284,20 @@ export const imageForm = (r: Req): { q: ImageRequest; msg: string } => {
 }
 
 const MAX_SEED = 2 ** 31 - 1
+export const SEED_ERROR = `A seed is a whole number up to ${MAX_SEED}.`
+
+/** A seed as typed: undefined for none, and -1 for what isn't one. */
+export const parseSeed = (typed: string): number | undefined => {
+  if (typed.trim() === "") return undefined
+  const n = parseInteger(typed.trim())
+  return n === undefined || n < 0 || n > MAX_SEED ? -1 : n
+}
+
+/**
+ * Whether words to avoid change anything: at a guidance of 1 the engine leaves the negative prompt out. A
+ * checkpoint without a profile runs at the engine's own guidance, which is higher.
+ */
+export const avoids = (guidance: number | undefined): boolean => guidance !== 1
 
 /** Starts one run for the batch and answers with its tray item; false: no runs here. */
 export const startImages = Effect.fnUntraced(function* (u: UI, r: Req, w: Res, q: ImageRequest) {
@@ -292,7 +340,7 @@ export const startImages = Effect.fnUntraced(function* (u: UI, r: Req, w: Res, q
   return true
 })
 
-/** Repeats one picture of a result: Regenerate with its seed, Vary with a new one. */
+/** Repeats one picture of a result: Regenerate with its seed, Another with a new one. */
 export const labImageAgain = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   const note = notesOf(u).get(ownerOf(u, r), r.pathValue("id"))
   const d = note?.data

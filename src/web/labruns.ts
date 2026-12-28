@@ -11,15 +11,15 @@ import * as Auth from "../auth/auth.ts"
 import * as CatalogSpec from "../catalog/spec.ts"
 import { type APIResult, apiErrorMessage, unloadingMessage } from "./api.ts"
 import type { UI } from "./core.ts"
-import { words } from "./funcs.ts"
+import { fileName, words } from "./funcs.ts"
 import type { Req, Res } from "./http.ts"
 import { field, optionalNumber, parseJSON, records, str } from "./json.ts"
 import { isObject } from "../shared/guards.ts"
 import { RESULT_TTL, decodeBase64, labOutcome, ownerOf, results } from "./lab.ts"
-import { type ImageRequest, IMAGE_SHAPES, changeByID, lookByID } from "./labimage.ts"
+import { type ImageRequest, IMAGE_SHAPES, changeByID, lookByID, nearestShape } from "./labimage.ts"
 import { type SpeechJob, type WaveBar, speechItems } from "./labspeech.ts"
-import { type LabSegment, languageName, segment } from "./labtranscript.ts"
-import { type VideoRequest, videoItems } from "./labvideo.ts"
+import { type LabSegment, type TranscriptRequest, languageName, segment } from "./labtranscript.ts"
+import { type VideoRequest, readyVideoModels, videoItems } from "./labvideo.ts"
 
 /** The media routes a Lab run may target, by tool. */
 const LAB_TARGETS: Readonly<Record<string, string>> = {
@@ -62,7 +62,11 @@ export const decodeRun = (v: unknown): LabRun | undefined => {
 
 export interface LabPicture {
   readonly Index: string
+  /** The result that holds it. */
+  readonly ID: string
   readonly URL: string
+  /** Its name when saved. */
+  readonly File: string
   readonly Seed: number
   Removed: boolean
 }
@@ -75,7 +79,7 @@ export interface NoteData {
   video: VideoRequest | undefined
   /** A transcript's audio: a result id. */
   source: string
-  translated: boolean
+  transcript: TranscriptRequest | undefined
   language: string
   segments: Array<LabSegment>
   pictures: Array<LabPicture>
@@ -97,7 +101,7 @@ export interface LabNote {
 export const pictureOf = (d: NoteData, index: string): LabPicture | undefined =>
   d.pictures.find((p) => p.Index === index)
 
-/** The notes kept, across everyone. */
+/** The notes kept, across everyone. Over it, whoever has the most loses their oldest. */
 export const NOTE_LIMIT = 512
 
 /** How long a note lasts: twice its result. A function, as lab.ts and this module import each other. */
@@ -114,14 +118,16 @@ export class LabNotes {
   put(owner: string, id: string, prompt: string): void {
     const now = Date.now()
     for (const [k, v] of this.items) if (now - v.at > noteTTL()) this.items.delete(k)
-    // Notes are small; the cap only stops them growing without end. The oldest goes first.
     while (this.items.size >= NOTE_LIMIT) {
-      let oldest: string | undefined
+      const each = new Map<string, number>()
+      for (const v of this.items.values()) each.set(v.owner, (each.get(v.owner) ?? 0) + 1)
+      const most = Math.max(...each.values())
+      let oldest: readonly [string, LabNote] | undefined
       for (const [k, v] of this.items) {
-        if (oldest === undefined || v.at < (this.items.get(oldest) as LabNote).at) oldest = k
+        if (each.get(v.owner) === most && (oldest === undefined || v.at < oldest[1].at)) oldest = [k, v]
       }
       if (oldest === undefined) break
-      this.items.delete(oldest)
+      this.items.delete(oldest[0])
     }
     this.items.set(id, {
       owner,
@@ -135,7 +141,7 @@ export class LabNotes {
         image: undefined,
         video: undefined,
         source: "",
-        translated: false,
+        transcript: undefined,
         language: "",
         segments: [],
         pictures: []
@@ -155,11 +161,11 @@ export class LabNotes {
     if (v !== undefined) v.data.image = { ...q }
   }
 
-  setTranscript(owner: string, id: string, source: string, translated: boolean): void {
+  setTranscript(owner: string, id: string, source: string, q: TranscriptRequest): void {
     const v = this.mine(owner, id)
     if (v !== undefined) {
       v.data.source = source
-      v.data.translated = translated
+      v.data.transcript = q
     }
   }
 
@@ -259,7 +265,8 @@ export interface LabItemView {
   Look: string
   LookName: string
   Model: string
-  Seed: number
+  /** "" when it isn't known. */
+  Seed: string
   /** Started from a picture. */
   Edited: boolean
   From: string
@@ -270,6 +277,8 @@ export interface LabItemView {
   /** Placeholders while it is made. */
   Tiles: Array<number> | undefined
   Image: string
+  /** A video can start from its pictures. */
+  Animate: boolean
   Audio: string
   Transcript: string
   Ago: string
@@ -285,11 +294,15 @@ export interface LabItemView {
   Elapsed: string
   Limit: string
   VoiceName: string
+  /** A video's or speech's name when saved. */
+  File: string
   Length: string
   Segments: Array<LabSegment> | undefined
   Source: string
   Language: string
   Translated: boolean
+  /** A transcript whose lines are being corrected. */
+  Editing: boolean
   Part: number
   Parts: number
   Bars: Array<WaveBar> | undefined
@@ -308,7 +321,7 @@ export const itemView = (v: Partial<LabItemView>): LabItemView => ({
   Look: "",
   LookName: "",
   Model: "",
-  Seed: 0,
+  Seed: "",
   Edited: false,
   From: "",
   Change: "",
@@ -316,6 +329,7 @@ export const itemView = (v: Partial<LabItemView>): LabItemView => ({
   Pictures: undefined,
   Tiles: undefined,
   Image: "",
+  Animate: false,
   Audio: "",
   Transcript: "",
   Ago: "",
@@ -330,11 +344,13 @@ export const itemView = (v: Partial<LabItemView>): LabItemView => ({
   Elapsed: "",
   Limit: "",
   VoiceName: "",
+  File: "",
   Length: "",
   Segments: undefined,
   Source: "",
   Language: "",
   Translated: false,
+  Editing: false,
   Part: 0,
   Parts: 0,
   Bars: undefined,
@@ -373,16 +389,18 @@ export const labItem = Effect.fnUntraced(function* (u: UI, r: Req, run: LabRun) 
     v.Caption = note.caption
     v.Prompt = note.prompt
     if (d.source !== "") v.Source = "/app/lab/results/" + d.source
-    v.Translated = d.translated
+    v.Translated = d.transcript?.Translate === true
+    v.Again = d.source !== "" && results(u).get(owner, d.source) !== undefined
     const q = d.image
     if (q !== undefined) {
       v.Size = q.Size
       v.Look = q.Look
       v.LookName = lookByID(q.Look).Name
-      v.Seed = q.Seed
+      v.Seed = String(q.Seed)
       for (const [shape, sizes] of Object.entries(IMAGE_SHAPES)) {
         if (sizes.standard === q.Size || sizes.large === q.Size) v.Shape = shape
       }
+      if (v.Shape === "") v.Shape = nearestShape(q.Size)
       v.Model = q.Model
       if (q.Source !== "") {
         v.Edited = true
@@ -436,8 +454,10 @@ export const labItem = Effect.fnUntraced(function* (u: UI, r: Req, run: LabRun) 
       const d = held.data
       const pictures = d.pictures.filter((p) => !p.Removed)
       v.Pictures = pictures
-      if (tool === "image" && pictures.length > 0) v.Image = (pictures[0] as LabPicture).URL
-      else if (d.text !== "" || tool === "transcribe") {
+      if (tool === "image" && pictures.length > 0) {
+        v.Image = (pictures[0] as LabPicture).URL
+        v.Animate = Auth.can(u.caller(r), "inference:video") && readyVideoModels(u).some((m) => m.Image)
+      } else if (d.text !== "" || tool === "transcribe") {
         v.Transcript = d.text
         v.Segments = [...d.segments]
         v.Language = languageName(d.language)
@@ -464,12 +484,16 @@ const collect = Effect.fnUntraced(function* (u: UI, r: Req, run: LabRun, tool: s
   const out = parseJSON(res.body)
   switch (tool) {
     case "image": {
-      records(field(out, "data")).forEach((d, i) => {
+      const made = records(field(out, "data"))
+      made.forEach((d, i) => {
         const img = decodeBase64(str(d.b64_json))
         if (img === undefined) return
+        const id = results(u).put(owner, "image/png", img)
         const pic: LabPicture = {
           Index: String(i),
-          URL: "/app/lab/results/" + results(u).put(owner, "image/png", img),
+          ID: id,
+          URL: "/app/lab/results/" + id,
+          File: fileName(note.caption, "picture", "png", made.length > 1 ? i + 1 : undefined),
           Seed: optionalNumber(d.seed) ?? (seed === undefined ? 0 : seed.Seed + i),
           Removed: false
         }
@@ -530,10 +554,16 @@ export const labRunsClearLost = Effect.fnUntraced(function* (u: UI, r: Req, w: R
 /** Re-renders one tray item (it polls while the run is active). */
 export const labRunGet = (u: UI, r: Req, w: Res) => labRunRender(u, r, w, r.pathValue("id"))
 
+/** A person's run as the gateway has it; undefined once it is dismissed or expired. */
+export const findRun = (u: UI, r: Req, id: string) =>
+  Effect.map(u.call(r, "GET", "/_localbase/runs/" + id, "", undefined), (res) => {
+    const run = res.status === 200 ? decodeRun(parseJSON(res.body)) : undefined
+    return run === undefined || (LAB_TARGETS[run.Target] ?? "") === "" ? undefined : run
+  })
+
 const labRunRender = Effect.fnUntraced(function* (u: UI, r: Req, w: Res, id: string) {
-  const res = yield* u.call(r, "GET", "/_localbase/runs/" + id, "", undefined)
-  const run = res.status === 200 ? decodeRun(parseJSON(res.body)) : undefined
-  if (run === undefined || (LAB_TARGETS[run.Target] ?? "") === "") {
+  const run = yield* findRun(u, r, id)
+  if (run === undefined) {
     // Gone (dismissed or expired): the item leaves the tray.
     w.headers.set("Content-Type", "text/html; charset=utf-8")
     return

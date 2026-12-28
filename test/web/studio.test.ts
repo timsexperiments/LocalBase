@@ -2,11 +2,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** Pictures and videos made in the Studio, over a runs API that keeps what it was asked for. */
 import { describe, expect, test } from "bun:test"
+import { closeSync, openSync, writeSync } from "node:fs"
+import { join } from "node:path"
 import { Effect, Fiber } from "effect"
 import { readMultipart } from "../../src/gateway/httpx/multipart.ts"
 import { Req } from "../../src/web/http.ts"
 import { RESULT_BYTES, RESULT_BYTES_EACH, RESULT_LIMIT, RESULT_TTL, ResultStore, results } from "../../src/web/lab.ts"
 import { LabNotes, NOTE_LIMIT, decodeRun, labItem, notesOf } from "../../src/web/labruns.ts"
+import { TRANSCRIPT_LINES } from "../../src/web/labtranscript.ts"
+import type { Voice } from "../../src/voices/voices.ts"
 import { run } from "../library/helpers.ts"
 import { type APICall, type AppOptions, base64, bytes, computer, expectText, openApp, person } from "./harness.ts"
 
@@ -16,6 +20,7 @@ interface Run {
   status: string
   reason?: string
   error?: object
+  createdAt?: string
 }
 
 const RUNS = "/_localbase/runs"
@@ -72,7 +77,7 @@ describe("a picture", () => {
     const page = "/app/lab/runs/run_1"
     expectText(
       (await studio.get(page)).body,
-      [`src="/app/lab/results/`, `download="image.png"`, `data-announce="The picture is ready."`],
+      [`src="/app/lab/results/`, `download="a paper boat.png"`, `data-announce="The picture is ready."`],
       ["every 2s"]
     )
     await studio.get(page)
@@ -127,7 +132,7 @@ describe("a picture", () => {
   })
 
   test.each([
-    ["seed", "1.5", "seed must be a whole number."],
+    ["seed", "1.5", "whole number up to"],
     ["steps", "-3", "steps must be a whole number."]
   ])("with %s %s is not asked for", async (name, value, says) => {
     const studio = openStudio()
@@ -141,24 +146,40 @@ describe("a picture", () => {
     expect(new Set(studio.api.sent.map((s) => s.seed)).size).toBeGreaterThan(1)
   })
 
-  test("of a batch is made again with its own seed, varied with another, or removed alone", async () => {
+  test("of a batch is made again with its own seed or another, or removed alone", async () => {
     const studio = openStudio()
     studio.seeds.push(7, 8)
     await studio.post(GENERATE, { prompt: "a boat", shape: "landscape", seed: "7", count: "2" })
     studio.runs.get("run_1")!.status = "completed"
     await studio.get("/app/lab/runs/run_1")
     studio.api.clear()
-    for (const mode of ["same", "vary"]) await studio.post("/app/lab/runs/run_1/again", { mode, picture: "1" })
-    const [same, vary] = studio.api.sent
+    for (const mode of ["same", "new"]) await studio.post("/app/lab/runs/run_1/again", { mode, picture: "1" })
+    const [same, another] = studio.api.sent
     expect(same).toMatchObject({ prompt: "a boat", size: "768x512", seed: 8 })
-    expect(vary).toMatchObject({ prompt: "a boat", size: "768x512" })
-    expect(vary!.seed).not.toBe(8)
-    expectText((await studio.post("/app/lab/runs/run_nope/again", { mode: "vary" })).body, ["no longer available"])
+    expect(another).toMatchObject({ prompt: "a boat", size: "768x512" })
+    expect(another!.seed).not.toBe(8)
+    expectText((await studio.post("/app/lab/runs/run_nope/again", { mode: "new" })).body, ["no longer available"])
     const left = await studio.post("/app/lab/runs/run_1/remove", { picture: "0" })
     expectText(left.body, ["view-run_1-1"], ["view-run_1-0"])
     expect(studio.api.last.method).not.toBe("DELETE")
     await studio.post("/app/lab/runs/run_1/remove", { picture: "1" })
     expect(studio.api.last.method).toBe("DELETE")
+  })
+
+  test("on the Studio's first page comes before runs that came to nothing", async () => {
+    const studio = openStudio()
+    for (const [i, status] of [
+      "completed",
+      "failed",
+      "in_progress",
+      "cancelled",
+      ...Array(5).fill("failed")
+    ].entries()) {
+      studio.add({ status, createdAt: new Date(Date.now() - 60_000 + i * 1000).toISOString() })
+    }
+    const { main } = await studio.get("/app/studio")
+    const tiles = [...main.matchAll(/id="tile-run_(\d)"/g)].map((m) => Number(m[1]))
+    expect(tiles).toEqual([3, 1, 9, 8, 7, 6])
   })
 
   test("lost to a restart is counted, and cleared from its own tool only", async () => {
@@ -208,8 +229,48 @@ describe("an edit", () => {
     expect(read.form.get("image")?.map((v) => v.file)).toEqual([picture])
     studio.runs.get("run_1")!.status = "completed"
     expectText((await studio.get("/app/lab/runs/run_1")).body, [`data-from="/app/lab/results/${source}"`])
-    await studio.post("/app/lab/runs/run_1/again", { mode: "vary" })
+    await studio.post("/app/lab/runs/run_1/again", { mode: "new" })
     expect(studio.api.last.path).toBe(`${RUNS}/v1/images/edits`)
+  })
+
+  test("starts from a picture of one's own, kept without what else its file says", async () => {
+    const chunk = (type: string, data: Uint8Array) => {
+      const head = Buffer.alloc(8)
+      head.writeUInt32BE(data.length)
+      head.write(type, 4, "latin1")
+      return Buffer.concat([head, data, Buffer.alloc(4)])
+    }
+    const size = (width: number, height: number) => {
+      const b = Buffer.alloc(13)
+      b.writeUInt32BE(width)
+      b.writeUInt32BE(height, 4)
+      return b
+    }
+    const file = (width: number, height: number, ...extra: ReadonlyArray<Buffer>) =>
+      new Uint8Array(
+        Buffer.concat([
+          PNG.subarray(0, 8),
+          chunk("IHDR", size(width, height)),
+          ...extra,
+          chunk("IDAT", bytes("pixels")),
+          chunk("IEND", bytes(""))
+        ])
+      )
+    const { studio } = await openEditor()
+    const add = async (picture: Uint8Array | string) => {
+      const answer = await studio.upload("/app/lab/image/source", {}, { picture: ["me.png", picture] })
+      return { status: answer.status, ...(JSON.parse(answer.body) as { url?: string; error?: string }) }
+    }
+    const { url } = await add(file(640, 896, chunk("eXIf", bytes("GPS 52.37")), chunk("tEXt", bytes("Author"))))
+    const source = url!.split("/").pop()!
+    const kept = file(640, 896)
+    expect(results(studio.ui).get(owner, source)?.body).toEqual(kept)
+    await studio.post(GENERATE, { ...edit, source })
+    const read = readMultipart(studio.api.last.contentType, studio.api.last.body)
+    expect("form" in read && read.form.get("image")?.map((v) => v.file)).toEqual([kept])
+    for (const bad of ["GIF89a", file(4096, 64), file(0, 64), kept.slice(0, -4)]) {
+      expect(await add(bad)).toEqual({ status: 400, error: expect.stringContaining("could not be used") })
+    }
   })
 
   test("never becomes a new picture instead, and never uses someone else's", async () => {
@@ -225,18 +286,203 @@ describe("an edit", () => {
     await studio.post(GENERATE, { ...edit, source })
     studio.api.clear()
     results(studio.ui).drop(source)
-    expectText((await studio.post("/app/lab/runs/run_1/again", { mode: "vary" })).body, ["no longer here"])
+    expectText((await studio.post("/app/lab/runs/run_1/again", { mode: "new" })).body, ["no longer here"])
     expect(studio.api.changes).toEqual([])
     studio.runs.get("run_1")!.status = "failed"
     expectText((await studio.get("/app/lab/runs/run_1")).body, [], ["Try again", "data-reuse"])
   })
 
-  test("is offered only with a model that can", async () => {
+  test("is offered only with a model that can, as are words to avoid", async () => {
     const able = (await openStudio(await both).get("/app/studio/image")).main
+    expect([...able.matchAll(/name="model" value="([^"]+)"[^>]*data-avoids/g)].map((m) => m[1])).toEqual([EDITOR])
+    expectText(able, [`name="negative_prompt" maxlength="16384" autocomplete="off" disabled`])
     const editors = [...able.matchAll(/name="model" value="([^"]+)"[^>]*data-edits/g)].map((m) => m[1])
     expect(editors).toEqual([EDITOR])
     const unable = openStudio(await computer({ installed: [PLAIN], selected: { image: [PLAIN] } }))
     expectText((await unable.get("/app/studio/image")).main, [`id="image-needs-edit"`], ["data-edits"])
+  })
+})
+
+describe("a transcript", () => {
+  const SEND = "/app/lab/transcribe"
+  const form = { model: "whisper-base-q8_0", language: "es" }
+
+  test("that failed is tried again with the same recording and settings, while that is kept", async () => {
+    const studio = openStudio()
+    await studio.upload(SEND, form, { file: ["talk.wav", "RIFFtalk"] })
+    const first = studio.api.last
+    studio.runs.get("run_1")!.status = "failed"
+    const again = `${SEND}/run_1/again`
+    expectText((await studio.get("/app/lab/runs/run_1")).body, [`hx-post="${again}"`, "Try again"])
+    studio.api.clear()
+    expect((await studio.post(again)).headers.get("HX-Retarget")).toBe("#lab-items")
+    const fields = ({ contentType, body }: APICall) => {
+      const read = readMultipart(contentType, body)
+      return "form" in read ? [...read.form] : undefined
+    }
+    expect(fields(studio.api.changes[0]!)).toEqual(fields(first))
+    studio.api.clear()
+    results(studio.ui).drop(notesOf(studio.ui).items.get("run_1")!.data.source)
+    expectText((await studio.get("/app/lab/runs/run_1")).body, [], ["Try again"])
+    expectText((await studio.post(again)).body, ["no longer here"])
+    expect(studio.api.changes).toEqual([])
+  })
+
+  const heard = [
+    { start: 0, end: 1.5, text: " Anna Kovac called." },
+    { start: 1.5, end: 3, text: " She'll be late." }
+  ]
+  const text = " Anna Kovac called. She'll be late."
+  const openTranscript = async (result: object, options: AppOptions = {}) => {
+    const studio = openStudio({
+      ...options,
+      api: {
+        [`GET ${RUNS}/run_1/result`]: result,
+        ...options.api
+      }
+    })
+    await studio.upload(SEND, { ...form, prompt: "Ana  Kovač,\nRijeka" }, { file: ["talk.wav", "RIFFtalk"] })
+    studio.runs.get("run_1")!.status = "completed"
+    await studio.get("/app/lab/runs/run_1")
+    const save = (lines: ReadonlyArray<string>) => {
+      const body = new FormData()
+      for (const line of lines) body.append("line", line)
+      return studio.sendForm(`${SEND}/run_1/edit`, body)
+    }
+    const files = async () =>
+      Promise.all(
+        ["txt", "srt", "vtt"].map(
+          async (format) => (await studio.get(`/app/lab/runs/run_1/export?format=${format}`)).body
+        )
+      )
+    return { studio, save, files }
+  }
+
+  test("is named after its file as it was, with the quotes a browser writes as %22", async () => {
+    const studio = openStudio({ api: { [`GET ${RUNS}/run_1/result`]: { text, segments: heard } } })
+    await studio.upload(SEND, form, { file: ["My %22best%22 100% take%20.wav", "RIFF"] })
+    expect(studio.api.last.text).toContain('filename="My \\"best\\" 100% take%20.wav"')
+    studio.runs.get("run_1")!.status = "completed"
+    expectText((await studio.get("/app/lab/runs/run_1")).body, ["My &#34;best&#34; 100% take%20.wav"])
+    const file = await studio.get("/app/lab/runs/run_1/export?format=txt")
+    expect(file.headers.get("content-disposition")).toContain('filename="My best 100_ take_20.txt"')
+  })
+
+  test("is told which words to expect", async () => {
+    const { studio } = await openTranscript({ text, segments: heard })
+    expect(studio.api.changes[0]!.text).toContain(`name="prompt"\r\n\r\nAna Kovač, Rijeka\r\n`)
+  })
+
+  test("is corrected line by line, and every export has the corrections", async () => {
+    const { studio, save, files } = await openTranscript({ text, segments: heard })
+    const fields = (await studio.get(`${SEND}/run_1/edit`)).body
+    expect([...fields.matchAll(/name="line"[^>]*>([^<]*)</g)].map((m) => m[1])).toEqual([
+      "Anna Kovac called.",
+      "She&#39;ll be late."
+    ])
+    const saved = await save(["Ana Kovač\r\ncalled <twice>.", "She'll be late."])
+    expectText(saved.body, ["Ana Kovač called &lt;twice&gt;."], ["Anna Kovac", 'name="line"'])
+    expect(await files()).toEqual([
+      "Ana Kovač called <twice>. She'll be late.\n",
+      expect.stringContaining("00:00:00,000 --> 00:00:01,500\nAna Kovač called <twice>.\n"),
+      expect.stringContaining("00:00:01.500 --> 00:00:03.000\nShe'll be late.\n")
+    ])
+    await save(["", "She'll be late."])
+    expect((await files())[1]).toBe("1\n00:00:01,500 --> 00:00:03,000\nShe'll be late.\n\n")
+  })
+
+  test("that has no times is corrected as one text", async () => {
+    const { save, files } = await openTranscript({ text })
+    await save(["Ana called.\r\nShe'll be late."])
+    expect((await files())[0]).toBe("Ana called.\nShe'll be late.\n")
+  })
+
+  test("keeps what was typed when it can't be saved", async () => {
+    const { studio, save, files } = await openTranscript({ text, segments: heard })
+    const before = await files()
+    const refused = async (lines: ReadonlyArray<string>, says: string) => {
+      const answer = await save(lines)
+      expect(answer.headers.get("HX-Retarget")).toBe("#lab-result")
+      expectText(answer.body, [says])
+    }
+    await refused(["one"], "changed in another tab")
+    await refused([" ", ""], "at least one line")
+    expect(await files()).toEqual(before)
+    studio.runs.delete("run_1")
+    await refused(["Ana called.", "She'll be late."], "no longer here")
+  })
+
+  test("of as many lines as the longest recording has is corrected, and a longer one says why not", async () => {
+    const of = (n: number) => {
+      const segments = Array.from({ length: n }, (_, i) => ({ start: i, end: i + 1, text: ` w${i}` }))
+      return { text: segments.map((s) => s.text).join(""), segments }
+    }
+    const long = await openTranscript(of(TRANSCRIPT_LINES))
+    const lines = Array.from({ length: TRANSCRIPT_LINES }, (_, i) => (i === 1500 ? "corrected" : `w${i}`))
+    await long.save(lines)
+    expect((await long.files())[0]).toContain("w1499 corrected w1501")
+    const tooLong = await openTranscript(of(TRANSCRIPT_LINES + 1))
+    expectText((await tooLong.studio.get(`${SEND}/run_1/edit`)).body, ["more than 10,000 lines"], ['name="line"'])
+    expectText((await tooLong.save([...lines, "x"])).body, ["too long or could not be read"], ["another tab"])
+  })
+
+  test("in Cantonese is asked for only from a model that knows it", async () => {
+    const studio = openStudio()
+    const send = (model: string) => studio.upload(SEND, { model, language: "yue" }, { file: ["a.wav", "RIFF"] })
+    expectText((await send("whisper-base-q8_0")).body, ["doesn’t know Cantonese"])
+    expect(studio.api.changes).toEqual([])
+    await send("whisper-large-v3-turbo")
+    expect(studio.api.last.text).toContain(`name="language"\r\n\r\nyue\r\n`)
+  })
+
+  test("is translated only by a model that can", async () => {
+    const [SMALL, TURBO] = ["whisper-base-q8_0", "whisper-large-v3-turbo"]
+    const deps = await computer({ installed: [SMALL, TURBO], selected: { stt: [SMALL, TURBO] } })
+    // What whisper.cpp files start with: the vocabulary, and how many layers hear and how many write.
+    const header = (vocab: number, audio: number, text: number) => {
+      const b = Buffer.alloc(48)
+      ;[0x67676d6c, vocab, 1500, 512, 8, audio, 448, 512, 8, text, 80, 1].forEach((n, i) => b.writeInt32LE(n, i * 4))
+      return b
+    }
+    for (const [id, start] of [
+      [SMALL, header(51865, 6, 6)],
+      [TURBO, header(51866, 32, 4)]
+    ] as const) {
+      const file = openSync(join(deps.rootDir, "models/stt", deps.catalog.byId(id)!.artifacts[0]!.filename), "r+")
+      writeSync(file, start, 0, start.length, 0)
+      closeSync(file)
+    }
+    const studio = openStudio(deps)
+    const page = (await studio.get("/app/studio/transcribe")).main
+    expect([...page.matchAll(/value="([^"]+)"[^>]*data-translates/g)].map((m) => m[1])).toEqual([SMALL])
+    const send = (model: string) => studio.upload(SEND, { model, translate: "on" }, { file: ["a.wav", "RIFF"] })
+    expectText((await send(TURBO)).body, ["can’t translate"])
+    expect(studio.api.changes).toEqual([])
+    await send(SMALL)
+    expect(studio.api.last.path).toBe(`${RUNS}/v1/audio/translations`)
+  })
+})
+
+describe("a recorded voice", () => {
+  const [OWN, CLONES] = ["kokoro-82m-v1.0-q8", "qwen3-tts-1.7b-base-q4_k_m"] as const
+  const page = async (installed: ReadonlyArray<string>, asked = "voice-1") => {
+    const voice: Voice = { ...({} as Voice), id: "voice-1", name: "Mine" }
+    const deps = await computer({ installed, selected: { tts: [...installed] } })
+    const studio = openStudio({ ...deps, voices: () => Effect.succeed([voice]) })
+    return (await studio.get("/app/studio/speech?voice=" + asked)).main
+  }
+  const chosen = (main: string, name: string) =>
+    [...main.matchAll(new RegExp(`name="${name}" value="([^"]+)"[^>]*checked`, "g"))].map((m) => m[1])
+
+  test("opens in Speech already chosen, with a model that can speak in it", async () => {
+    const main = await page([OWN, CLONES])
+    expect([chosen(main, "model"), chosen(main, "voice")]).toEqual([[CLONES], ["voice-1"]])
+    expectText(main, [], ["no longer here"])
+    expectText(await page([OWN]), ["can use your own voices"], ["no longer here"])
+  })
+
+  test("that was deleted says so in Speech", async () => {
+    expectText(await page([OWN, CLONES], "voice-2"), ["That voice is no longer here"])
   })
 })
 
@@ -277,13 +523,47 @@ describe("a video", () => {
 
   test("that failed says why, and tries again with the same words and picture", async () => {
     const { app, job, sent } = await openVideos()
+    const asked = app.api.sent[0]!
     Object.assign(job, { status: "failed", error: { code: "insufficient_memory", message: "x" } })
     expectText((await app.get(page)).body, ["isn’t enough free memory", "Try again", "/app/models/running"])
     app.api.clear()
     await app.post(`${page}/again`)
     expect(app.api.sent).toMatchObject([sent])
+    expect(app.api.sent[0]!.seed).toBe(asked.seed)
     app.api.replies[`POST ${VIDEOS}`] = [429, { error: { code: "video_job_busy", message: "x" } }]
     expectText((await app.post(`${page}/again`)).body, ["One video at a time"])
+  })
+
+  test("opens with a kept picture to animate, for someone who may", async () => {
+    const deps = await computer({ installed: [MODEL], selected: { video: [MODEL] } })
+    const studio = openStudio(deps)
+    await studio.post(GENERATE, { prompt: "a boat" })
+    studio.runs.get("run_1")!.status = "completed"
+    const item = (await studio.get("/app/lab/runs/run_1")).body
+    const link = /href="(\/app\/studio\/video\?picture=([0-9a-f]{32}))"/.exec(item)
+    expectText((await studio.get(link![1]!)).main, [`data-start-from="/app/lab/results/${link![2]}"`])
+    const gone = (await studio.get("/app/studio/video?picture=nope")).main
+    expectText(gone, ["no longer here"], ["data-start-from"])
+    const without = openStudio({ ...deps, as: ["models:read", "inference:image"] })
+    without.add({ status: "completed" })
+    expectText((await without.get("/app/lab/runs/run_1")).body, ["data-result-img"], ["Animate"])
+  })
+
+  test("made again is another take, unless a seed is asked for", async () => {
+    const { app, job } = await openVideos()
+    Object.assign(job, { status: "completed", content_type: "video/mp4", bytes: 10 })
+    expectText((await app.get(page)).body, [`hx-vals='{"mode":"new"}'`])
+    await app.post(`${page}/again`, { mode: "new" })
+    const send = (seed: string) => app.upload("/app/lab/video", { model: MODEL, prompt: "a boat", seed }, {})
+    await send("7")
+    const seeds = app.api.sent.map((s) => s.seed)
+    expect(seeds).toEqual([expect.any(Number), expect.any(Number), 7])
+    expect(seeds[0]).not.toBe(seeds[1])
+    await send("0")
+    expectText((await app.get(page)).body, [" · Seed 0"])
+    app.api.clear()
+    expectText((await send("-1")).body, ["whole number up to"])
+    expect(app.api.changes).toEqual([])
   })
 
   test("is removed through the API, and gone from the tray", async () => {
@@ -306,11 +586,22 @@ describe("what the Studio keeps", () => {
     put(store, "a", 50)
     put(store, "a", 50)
     expect([store.get("a", first), store.get("b", other) === undefined]).toEqual([undefined, false])
-    expect(store.each.get("a")).toBeLessThanOrEqual(RESULT_BYTES_EACH)
+    expect(store.each.get("a")?.bytes).toBeLessThanOrEqual(RESULT_BYTES_EACH)
     put(store, "c", 120)
     expect(store.bytes).toBeLessThanOrEqual(RESULT_BYTES)
     for (let i = 0; i < RESULT_LIMIT + 5; i++) store.put("a", "image/png", bytes("x"))
-    expect(store.items.size).toBe(RESULT_LIMIT)
+    expect(store.each.get("a")?.count).toBe(RESULT_LIMIT)
+  })
+
+  test("is not pushed out by someone who keeps more", () => {
+    const store = new ResultStore()
+    const small = put(store, "b", 1)
+    for (let i = 0; i < RESULT_LIMIT * 2; i++) store.put("a", "image/png", bytes("x"))
+    for (const owner of ["a", "c", "d", "a", "c", "d"]) for (let i = 0; i < 4; i++) put(store, owner, 30)
+    expect(store.get("b", small)).toBeDefined()
+    expect(store.bytes).toBeLessThanOrEqual(RESULT_BYTES)
+    const held = [...store.items.values()].reduce((sum, it) => sum + it.body.length, 0)
+    expect([held, store.order.length]).toEqual([store.bytes, store.items.size])
   })
 
   test("goes once it is too old", () => {
@@ -325,6 +616,13 @@ describe("what the Studio keeps", () => {
     const notes = new LabNotes()
     for (let i = 0; i <= NOTE_LIMIT; i++) notes.put("a", `run${i}`, "words")
     expect([notes.items.size, notes.get("a", `run${NOTE_LIMIT}`) === undefined]).toEqual([NOTE_LIMIT, false])
+  })
+
+  test("keeps the notes of someone with few when another has many", () => {
+    const notes = new LabNotes()
+    notes.put("b", "mine", "words")
+    for (let i = 0; i <= NOTE_LIMIT; i++) notes.put("a", `run${i}`, "words")
+    expect([notes.get("b", "mine")?.prompt, notes.get("a", "run0")]).toEqual(["words", undefined])
   })
 })
 

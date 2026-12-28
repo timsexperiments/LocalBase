@@ -11,11 +11,13 @@ import {
   LAST_REPLY,
   makeInStudio,
   makePicture,
+  MICROPHONES_OFF,
   need,
   openNewChat,
   replyIncludes,
   sendMessage,
-  type Setting
+  type Setting,
+  slowMicrophone
 } from "./journey.ts"
 import type { Tab } from "./tab.ts"
 
@@ -105,6 +107,17 @@ export const JOURNEYS: ReadonlyArray<Journey> = [
       await Bun.sleep(1000) // a recording needs a length
       await tab.evaluate(`document.querySelector("[data-dictate]").click()`)
       await tab.until("the transcript", `document.querySelector("#chat-input").value.includes("harbor")`, 30_000)
+    }
+  },
+  {
+    name: "dictation pressed twice while the microphone opens leaves it off",
+    run: async ({ tab }) => {
+      await openNewChat(tab)
+      await tab.evaluate(slowMicrophone)
+      const press = `document.querySelector("[data-dictate]").click()`
+      await tab.evaluate(`${press}; ${press}`)
+      await tab.until("the microphone to be off", MICROPHONES_OFF)
+      need(await tab.evaluate(`document.querySelector("[data-dictate-stop]").hidden`), "it still records")
     }
   },
   {

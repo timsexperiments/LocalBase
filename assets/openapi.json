@@ -6425,6 +6425,12 @@
           "height": {"type": "integer", "exclusiveMinimum": 0},
           "frames": {"type": "integer", "exclusiveMinimum": 0},
           "fps": {"type": "integer", "exclusiveMinimum": 0},
+          "seed": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647,
+            "description": "The same seed and request give the same video. Left out, the model's own seed is used."
+          },
           "input": {
             "oneOf": [
               {

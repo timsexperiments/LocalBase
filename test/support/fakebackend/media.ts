@@ -3,6 +3,7 @@
 /**
  * sd-server's images, tts-server's speech and whisper-server's transcription.
  * - An image prompt containing "fake:slow-image" takes 1.5 s; leaving first is logged.
+ * - A transcription prompt containing "fake:slow" takes 3 s.
  * - Speech: "fake:busy" is a 503, "fake:slow" takes 400 ms, "fake:cut" runs into the frame cap.
  */
 import { crc32, deflateSync } from "node:zlib"
@@ -107,6 +108,7 @@ export const transcription: Handler = async (request) => {
   const field = await form(request)
   const failure = crash(field("prompt"))
   if (failure !== undefined) return failure
+  if (field("prompt").includes("fake:slow")) await Bun.sleep(3000)
   const lines = [
     field("translate") === "true" ? "Translated: the harbor was quiet." : "The harbor was quiet this morning.",
     "A few gulls circled above the boats.",

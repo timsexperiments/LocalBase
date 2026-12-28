@@ -166,6 +166,33 @@ export const firstWords = (text: string): string => {
   return trim(all.slice(0, 6).join(" ")) + "…"
 }
 
+const FILE_NAME_LENGTH = 60
+
+/**
+ * A file's name from what it holds, in any script: without characters a system refuses or hides, and
+ * short enough to read. `n` tells a batch's files apart.
+ */
+export const fileName = (text: string, fallback: string, ext: string, n?: number): string => {
+  const tidy = (s: string) => s.replace(/^[\s.,;:-]+|[\s.,;:-]+$/g, "")
+  const chars = [...tidy(words(text.normalize("NFC").replace(/[\p{C}<>:"/\\|?*…]/gu, " ")).join(" "))]
+  let name = chars.join("")
+  if (chars.length > FILE_NAME_LENGTH) {
+    const cut = chars.slice(0, FILE_NAME_LENGTH).join("")
+    const space = cut.lastIndexOf(" ")
+    name = tidy(space > cut.length / 2 ? cut.slice(0, space) : cut)
+  }
+  // Windows keeps these names for itself.
+  if (name === "" || /^(con|prn|aux|nul|com\d|lpt\d)$/i.test(name)) name = fallback
+  return name + (n === undefined ? "" : ` ${n}`) + "." + ext
+}
+
+/** A download's header for a name from fileName: for old clients in plain letters, then as it is. */
+export const attachment = (name: string): string => {
+  const plain = name.replace(/[^\x20-\x7e]/g, "_").replace(/["%\\]/g, "_")
+  const encoded = encodeURIComponent(name).replace(/['()*]/g, (c) => "%" + c.charCodeAt(0).toString(16).toUpperCase())
+  return `attachment; filename="${plain}"; filename*=UTF-8''${encoded}`
+}
+
 /** A figure for a sentence. */
 export const aboutGib = (b: number): string => (b < GIB_FLOOR ? "less than 0.1 GiB" : "about " + gibText(b))
 
