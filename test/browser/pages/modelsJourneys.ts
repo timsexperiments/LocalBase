@@ -106,7 +106,11 @@ export const MODEL_JOURNEYS: ReadonlyArray<Journey> = [
       const recording = `document.querySelector("#usage-recording").checked`
       for (const said of ["Recording is off", "Recording is on"]) {
         await tab.evaluate(click("#usage-recording"))
-        await tab.until(said, `document.querySelector("#usage-body [role=status]")?.textContent.includes("${said}")`)
+        // The new switch does nothing until htmx has settled.
+        await tab.until(
+          said,
+          `document.querySelector("#usage-body [role=status]")?.textContent.includes("${said}") && !document.querySelector(".htmx-added, .htmx-swapping, .htmx-settling")`
+        )
       }
       need(await tab.evaluate(recording), "recording stayed off")
     }
