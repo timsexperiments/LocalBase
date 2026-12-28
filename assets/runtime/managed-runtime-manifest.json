@@ -16,11 +16,11 @@
           "stripComponents": 1
         },
         "whisper-server": {
-          "tag": "whisper-v0.0.2",
+          "tag": "whisper-v0.0.3",
           "assetName": "whisper-server-macos-arm64.zip",
-          "url": "https://github.com/timsexperiments/LocalBase/releases/download/whisper-v0.0.2/whisper-server-macos-arm64.zip",
-          "expectedSizeBytes": 3396088,
-          "sha256": "4a2c0e0fb878a85c8be689184ad9c471bd309562977b8ba4dd9078f881b01cea",
+          "url": "https://github.com/timsexperiments/LocalBase/releases/download/whisper-v0.0.3/whisper-server-macos-arm64.zip",
+          "expectedSizeBytes": 3374063,
+          "sha256": "5eda47d042fb53a09531131a5501ed95c9af290ab1c6eabde6bb3176ebaf0342",
           "format": "zip",
           "stripComponents": 0
         },
@@ -65,11 +65,11 @@
           "stripComponents": 1
         },
         "whisper-server": {
-          "tag": "whisper-v0.0.2",
+          "tag": "whisper-v0.0.3",
           "assetName": "whisper-server-linux-x64.tar.gz",
-          "url": "https://github.com/timsexperiments/LocalBase/releases/download/whisper-v0.0.2/whisper-server-linux-x64.tar.gz",
-          "expectedSizeBytes": 15162622,
-          "sha256": "9733673053c1ef2c51c7fa1b911fadfc66a13f412503c0062c3d13839a0cd8f1",
+          "url": "https://github.com/timsexperiments/LocalBase/releases/download/whisper-v0.0.3/whisper-server-linux-x64.tar.gz",
+          "expectedSizeBytes": 15103264,
+          "sha256": "3d2f28699c364d399439a4b1f6da777ba37ad0431abce143f7b00ece63d73b11",
           "format": "tar.gz",
           "stripComponents": 0
         },
@@ -97,7 +97,17 @@
       "platform": "linux",
       "architecture": "arm64",
       "tier": "partial",
-      "runtimes": {}
+      "runtimes": {
+        "whisper-server": {
+          "tag": "whisper-v0.0.3",
+          "assetName": "whisper-server-linux-arm64.tar.gz",
+          "url": "https://github.com/timsexperiments/LocalBase/releases/download/whisper-v0.0.3/whisper-server-linux-arm64.tar.gz",
+          "expectedSizeBytes": 15025383,
+          "sha256": "faf69aea92e5af1ef649b15b7388e3b1e106317dc7ad7c0d66a4c1f3c4941c02",
+          "format": "tar.gz",
+          "stripComponents": 0
+        }
+      }
     }
   ]
 }
