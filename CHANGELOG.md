@@ -61,6 +61,7 @@ See the [versioning policy](docs/versioning.md) for what is stable before 1.0.
 
 ### Fixed
 
+- **The page stays still while you type on an iPhone.** In Chat and the Studio, it could jump to the top and back on every key. Boxes that grow with their text no longer move what is around them, and a field behind the keyboard scrolls to where you can see it.
 - **A chat that had a file works after a reload.** If the file wasn't kept, Chat sends your words and says that the model can't see the file.
 - **Turning off saved chats asks first**, because it removes them.
 - **Silence no longer becomes words.** Transcripts of silence or noise had "[BLANK_AUDIO]" or made-up words such as "Thank you." Pages now say that no speech was heard. Very quiet or whispered words can be missed, and music or an alert sound can still leave a stray word.

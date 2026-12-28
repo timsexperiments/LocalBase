@@ -97,7 +97,10 @@ function reveal(el) {
   const r = el.getBoundingClientRect();
   if (r.top >= top + 8 && r.bottom <= bottom - 8) return;
   const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
-  el.scrollIntoView({ block: r.height > bottom - top - 16 ? "start" : "center", behavior: reduce ? "auto" : "smooth" });
+  // scrollIntoView would centre it in the whole window, behind the keyboard.
+  let box = el.parentElement;
+  while (box && !(box.scrollHeight > box.clientHeight && /auto|scroll/.test(getComputedStyle(box).overflowY))) box = box.parentElement;
+  (box ?? window).scrollBy({ top: r.top - top - Math.max(8, (bottom - top - r.height) / 2), behavior: reduce ? "auto" : "smooth" });
 }
 
 let revealTimer;

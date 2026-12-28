@@ -151,6 +151,9 @@ export const JOURNEYS: ReadonlyArray<Journey> = [
             return getComputedStyle(document.querySelector("nav.tabbar")).display === "none" && box.top >= 0 && box.top <= innerHeight - 44;
           })()`
         )
+        // Any padding here makes iOS move the page on every key, which this browser can't show.
+        const padding = await tab.evaluate(`getComputedStyle(document.documentElement).scrollPaddingBottom`)
+        need(padding === "0px", `${path} asks for ${padding} below the caret while typing`)
       }
       await tab.setScreen(390)
     }

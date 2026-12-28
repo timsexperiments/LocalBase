@@ -47,8 +47,8 @@
 @layer base {
   html {
     -webkit-text-size-adjust: 100%;
-    /* Focus and find-in-page scroll targets clear the tab bar and keyboard. */
-    scroll-padding-bottom: calc(var(--lb-tabbar-h) + env(safe-area-inset-bottom) + var(--lb-kb) + 1rem);
+    /* Focus and find-in-page scroll targets clear the tab bar. */
+    scroll-padding-bottom: calc(var(--lb-tabbar-h) + env(safe-area-inset-bottom) + 1rem);
   }
   @media (min-width: 768px) {
     html {
@@ -58,7 +58,7 @@
   /* A tool page's prompt is docked over the foot of the page (fixed on phones and tablets,
      sticky on desktops), so they clear it too. shell.js measures it as --lb-dock-h. */
   html:has(.lab-dock) {
-    scroll-padding-bottom: calc(var(--lb-tabbar-h) + env(safe-area-inset-bottom) + var(--lb-kb) + var(--lb-dock-h, 10rem) + 1rem);
+    scroll-padding-bottom: calc(var(--lb-tabbar-h) + env(safe-area-inset-bottom) + var(--lb-dock-h, 10rem) + 1rem);
   }
   @media (min-width: 768px) {
     html:has(.lab-dock) {
@@ -337,15 +337,20 @@
    the pill's bar when it is up. */
 @layer base {
   html:has([data-docked]) {
-    scroll-padding-bottom: calc(var(--lb-tabbar-h) + env(safe-area-inset-bottom) + var(--lb-kb) + var(--lb-dock-h, 10rem) + 1rem);
+    scroll-padding-bottom: calc(var(--lb-tabbar-h) + env(safe-area-inset-bottom) + var(--lb-dock-h, 10rem) + 1rem);
   }
   html:has([data-docked]):has(.run-pill-dock [data-run-pill]:not([hidden])) {
-    scroll-padding-bottom: calc(var(--lb-tabbar-h) + env(safe-area-inset-bottom) + var(--lb-kb) + var(--lb-dock-h, 10rem) + 4.5rem);
+    scroll-padding-bottom: calc(var(--lb-tabbar-h) + env(safe-area-inset-bottom) + var(--lb-dock-h, 10rem) + 4.5rem);
   }
   @media (min-width: 768px) {
     html:has([data-docked]) {
       scroll-padding-bottom: calc(var(--lb-dock-h, 10rem) + 1rem);
     }
+  }
+  /* iOS keeps the caret clear of this padding on every key, and clears its keyboard by itself. In a
+     docked field the caret is always inside the padding, so any at all moves the page as you type. */
+  html[data-typing]:has([data-docked] :focus) {
+    scroll-padding-bottom: 0 !important;
   }
 }
 
@@ -941,14 +946,13 @@
     @apply fixed inset-x-0 z-20 border-t border-line bg-canvas px-[max(0.75rem,env(safe-area-inset-left))] pt-2 pb-2 lg:sticky lg:bottom-0 lg:mt-6 lg:border-0 lg:px-0 lg:pb-4;
     bottom: calc(var(--lb-tabbar-h) + 1px + env(safe-area-inset-bottom)); /* the bar and its top border */
   }
-  html[data-typing] .lab-dock {
-    bottom: var(--lb-kb);
-  }
   @media (min-width: 768px) {
-    .lab-dock,
-    html[data-typing] .lab-dock {
+    .lab-dock {
       bottom: 0;
     }
+  }
+  html[data-typing] .lab-dock {
+    bottom: var(--lb-kb);
   }
   /* The Lab uses Chat's composer box: options in one row that scrolls
      sideways, then the field with its round action. */
