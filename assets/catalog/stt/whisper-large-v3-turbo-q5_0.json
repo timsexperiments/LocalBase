@@ -1,0 +1,28 @@
+{
+  "modelId": "whisper-large-v3-turbo-q5_0",
+  "displayName": "Whisper Large V3 Turbo (compact)",
+  "kind": "stt",
+  "provider": "OpenAI/ggml",
+  "family": "Whisper",
+  "version": "large-v3-turbo",
+  "size": "large",
+  "quant": "Q5_0",
+  "storageGb": 0.57,
+  "source": "https://huggingface.co/ggerganov/whisper.cpp",
+  "repositoryRevision": "5359861c739e955e79d9a303bcbc70fb988958b1",
+  "artifacts": [
+    {
+      "sourcePath": "ggml-large-v3-turbo-q5_0.bin",
+      "filename": "ggml-large-v3-turbo-q5_0.bin",
+      "expectedSizeBytes": 574041195,
+      "sha256": "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2",
+      "role": "primary"
+    }
+  ],
+  "inputModalities": ["audio"],
+  "outputModalities": ["text"],
+  "capabilities": ["speech-to-text", "multilingual"],
+  "commercialStatus": "open",
+  "catch": "MIT License.",
+  "notes": "whisper.cpp ggml Q5_0 conversion of OpenAI Whisper large-v3-turbo (809M parameters, multilingual): large-v3 with the decoder reduced from 32 to 4 layers. File header: 32 encoder and 4 decoder layers, 128 mel bins. Vocabulary and mel filters are bundled; no Core ML encoder required."
+}

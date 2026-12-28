@@ -6,6 +6,7 @@ llm/qwen3-embedding-4b-q4_k_m.json
 llm/clef-flash-q4_k_m.json
 llm/clef-q4_k_m.json
 stt/whisper-base-q8_0.json
+stt/whisper-large-v3-turbo-q5_0.json
 stt/whisper-large-v3-turbo.json
 tts/qwen3-tts-1.7b-base-q4_k_m.json
 tts/kokoro-82m-v1.0-q8.json

@@ -5,6 +5,7 @@ import { gatewayFetch } from "./tools.js";
 const SAMPLE_RATE = 16_000;
 const MAX_SECONDS = 60;
 const MAX_BYTES = 16 * 1024 * 1024;
+export const NO_SPEECH = "No speech was heard. Check your microphone.";
 const dictationCapture = { sampleRate: SAMPLE_RATE, maxSeconds: MAX_SECONDS };
 
 export function appendDictation(value, text) {
@@ -78,35 +79,23 @@ function microphone(signal) {
 export async function toWav(blob, signal, capture = dictationCapture) {
   const { sampleRate, maxSeconds } = capture;
   signal.throwIfAborted();
-  const context = new AudioContext();
-  let closed = false;
-  const close = () => {
-    if (closed) return;
-    closed = true;
-    context.close().catch(() => {});
-  };
-  signal.addEventListener("abort", close, { once: true });
+  // Decoding filters out what the lower rate can't hold. A buffer source doesn't, and turns it into noise.
+  const decoded = await new OfflineAudioContext(1, 1, sampleRate).decodeAudioData(await blob.arrayBuffer());
+  signal.throwIfAborted();
+  if (!Number.isFinite(decoded.duration) || decoded.duration <= 0) throw new Error("No audio was recorded.");
+  // Trim encoder padding and delayed final chunks at the recording limit.
+  const frames = Math.min(sampleRate * maxSeconds, Math.ceil(decoded.duration * sampleRate));
+  const offline = new OfflineAudioContext(1, frames, sampleRate);
+  const source = offline.createBufferSource();
+  source.buffer = decoded;
   try {
-    const decoded = await context.decodeAudioData(await blob.arrayBuffer());
+    source.connect(offline.destination);
+    source.start();
+    const rendered = await offline.startRendering();
     signal.throwIfAborted();
-    if (!Number.isFinite(decoded.duration) || decoded.duration <= 0) throw new Error("No audio was recorded.");
-    // Trim encoder padding and delayed final chunks at the recording limit.
-    const frames = Math.min(sampleRate * maxSeconds, Math.ceil(decoded.duration * sampleRate));
-    const offline = new OfflineAudioContext(1, frames, sampleRate);
-    const source = offline.createBufferSource();
-    source.buffer = decoded;
-    try {
-      source.connect(offline.destination);
-      source.start();
-      const rendered = await offline.startRendering();
-      signal.throwIfAborted();
-      return encodePcm16Wav(rendered.getChannelData(0), capture);
-    } finally {
-      source.disconnect();
-    }
+    return encodePcm16Wav(rendered.getChannelData(0), capture);
   } finally {
-    signal.removeEventListener("abort", close);
-    close();
+    source.disconnect();
   }
 }
 
@@ -114,7 +103,7 @@ export async function toWav(blob, signal, capture = dictationCapture) {
 export async function startRecording({ signal, capture = dictationCapture }) {
   signal.throwIfAborted();
   if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined" ||
-    typeof AudioContext === "undefined" || typeof OfflineAudioContext === "undefined")
+    typeof OfflineAudioContext === "undefined")
     throw new Error("Microphone dictation requires a supported browser on HTTPS or localhost.");
   const mimeType = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4"].find((type) => MediaRecorder.isTypeSupported(type));
   if (!mimeType) throw new Error("This browser cannot record supported microphone audio.");
@@ -234,20 +223,21 @@ export function dictationUnavailable(modelId) {
 }
 
 /** The request. With no language the runtime takes speech as English. */
-export function dictationForm(audio, modelId) {
+export function dictationForm(audio, modelId, context = "") {
   const form = new FormData();
   form.set("model", modelId);
   form.set("language", "auto");
   form.set("response_format", "json");
+  if (context) form.set("prompt", context);
   form.set("file", audio, "dictation.wav");
   return form;
 }
 
-/** Transcribes a recording as the signed-in person; resolves to the text. */
-export async function transcribe(audio, modelId, signal, apiError) {
+/** Transcribes a recording as the signed-in person; resolves to the text. `context` is from dictation-context.js. */
+export async function transcribe(audio, modelId, signal, apiError, context) {
   const response = await gatewayFetch("/app/api/v1/audio/transcriptions", {
     method: "POST",
-    body: dictationForm(audio, modelId),
+    body: dictationForm(audio, modelId, context),
     signal,
     credentials: "same-origin",
     cache: "no-store",

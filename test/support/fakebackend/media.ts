@@ -5,9 +5,12 @@
  * - An image prompt containing "fake:slow-image" takes 1.5 s; leaving first is logged.
  * - A transcription prompt containing "fake:slow" takes 3 s.
  * - Speech: "fake:busy" is a 503, "fake:slow" takes 400 ms, "fake:cut" runs into the frame cap.
+ * - A recording's file name says what is in it: "silence", which is a marker or the prompt repeated unless
+ *   voice detection cuts it out; "marker", a marker that voice detection lets through; "echo", speech the
+ *   prompt is heard in place of; or "japanese", which a prompt replaces with a stock phrase.
  */
 import { crc32, deflateSync } from "node:zlib"
-import { body, crash, form, type Handler, json, noteCancelled, str, text } from "./wire.ts"
+import { appendLine, body, crash, form, type Handler, json, noteCancelled, str, stringify, text } from "./wire.ts"
 
 const chunk = (type: string, data: Uint8Array) => {
   const typed = Buffer.concat([Buffer.from(type), data])
@@ -103,21 +106,66 @@ export const speech: Handler = async (request) => {
   })
 }
 
-/** A fixed transcript in the format asked for. A translation says so in its text. */
-export const transcription: Handler = async (request) => {
-  const field = await form(request)
-  const failure = crash(field("prompt"))
-  if (failure !== undefined) return failure
-  if (field("prompt").includes("fake:slow")) await Bun.sleep(3000)
-  const lines = [
-    field("translate") === "true" ? "Translated: the harbor was quiet." : "The harbor was quiet this morning.",
-    "A few gulls circled above the boats.",
-    "Nobody seemed in a hurry."
-  ]
-  const all = lines.map((line) => ` ${line}`).join("")
-  const format = field("response_format")
-  if (format === "text") return text(all)
-  if (format !== "verbose_json") return text(JSON.stringify({ text: all }) + "\n")
-  const segments = lines.map((line, id) => ({ end: (id + 1) * 1.2, id, start: id * 1.2, text: ` ${line}` }))
-  return text(JSON.stringify({ duration: 3.6, language: "en", segments, task: "transcribe", text: all }) + "\n")
+export const WHISPER_USAGE = `options:
+  -sns,      --suppress-nst           [false  ] suppress non-speech tokens
+  -sow,      --split-on-word          [false  ] split on word rather than on token
+  -nlp,      --no-language-probabilities [false  ] exclude language probabilities from verbose_json output
+             --vad                    [false  ] enable Voice Activity Detection (VAD)
+  -vm FNAME, --vad-model FNAME        [       ] VAD model path
+  -vt N,     --vad-threshold N        [0.50   ] VAD threshold for speech recognition
+  -vp N,     --vad-speech-pad-ms N    [30     ] VAD speech padding (extend segments)`
+
+const HARBOR = [
+  "The harbor was quiet this morning.",
+  "A few gulls circled above the boats.",
+  "Nobody seemed in a hurry."
+]
+const TRANSLATED = ["Translated: the harbor was quiet.", ...HARBOR.slice(1)]
+
+/** What is heard in a recording, by its file name. */
+const heard = (recording: string, prompt: string, cutsSilence: boolean, translate: boolean): Array<string> => {
+  if (recording.includes("silence")) return cutsSilence ? [] : prompt === "" ? ["[BLANK_AUDIO]"] : [prompt, prompt]
+  if (recording.includes("marker")) return ["[BLANK_AUDIO]"]
+  if (recording.includes("echo") && prompt !== "") return [prompt]
+  if (recording.includes("japanese")) return [prompt === "" ? "港は静かでした。" : "ご視聴ありがとうございました。"]
+  return translate ? TRANSLATED : HARBOR
 }
+
+const stamp = (seconds: number, mark: string) => `00:00:${seconds.toFixed(3).padStart(6, "0").replace(".", mark)}`
+
+/** A transcript in the format asked for. */
+export const transcription =
+  (detectsVoice: boolean): Handler =>
+  async (request) => {
+    const data = await request.formData().catch(() => new FormData())
+    const field = (name: string) => str(data.get(name))
+    const texts = Object.fromEntries([...data.entries()].filter(([, value]) => typeof value === "string"))
+    appendLine("GGML_FAKE_TRANSCRIPTION_LOG", stringify(texts))
+    const failure = crash(field("prompt"))
+    if (failure !== undefined) return failure
+    if (field("prompt").includes("fake:slow")) await Bun.sleep(3000)
+    const file = data.get("file")
+    const recording = file instanceof File ? file.name : ""
+    const cutsSilence = detectsVoice && field("vad") !== "false"
+    const lines = heard(recording, field("prompt"), cutsSilence, field("translate") === "true")
+    const segments = lines.map((line, id) => ({
+      end: (id + 1) * 1.2,
+      id,
+      start: id * 1.2,
+      text: ` ${line}`,
+      words: [{ word: line, start: 0, end: 1 }]
+    }))
+    const all = segments.map((s) => s.text).join("")
+    const format = field("response_format")
+    if (format === "text") return text(all)
+    if (format === "srt" || format === "vtt") {
+      const mark = format === "srt" ? "," : "."
+      const cues = segments.map(
+        (s) =>
+          `${format === "srt" ? `${s.id + 1}\n` : ""}${stamp(s.start, mark)} --> ${stamp(s.end, mark)}\n${s.text}\n\n`
+      )
+      return text((format === "vtt" ? "WEBVTT\n\n" : "") + cues.join(""))
+    }
+    if (format !== "verbose_json") return text(JSON.stringify({ text: all }) + "\n")
+    return text(JSON.stringify({ duration: 3.6, language: "en", segments, task: "transcribe", text: all }) + "\n")
+  }

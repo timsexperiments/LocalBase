@@ -50,6 +50,8 @@ export interface Hooks {
 
 export interface Backend extends Endpoint {
   readonly modelId: string
+  /** It passes over audio without speech. */
+  readonly detectsVoice: boolean
   readonly proc: Process
   readonly res: { bytes(): number; release(): void; materialize(pid: number): void }
   /** Completed when the backend is stopped on purpose. */
@@ -106,6 +108,8 @@ export interface LaunchCommand {
   readonly health: string
   readonly budgetMs: number
   readonly annotations: Readonly<Record<string, unknown>>
+  /** A transcription backend that passes over audio without speech. */
+  readonly detectsVoice?: boolean | undefined
   /** A further reservation, held only while the backend loads. */
   readonly admit?: Effect.Effect<void, RuntimeFailure, Scope.Scope> | undefined
   /** Refuses a healthy backend that did not start as planned. */
@@ -222,6 +226,7 @@ const start = (o: Launch, res: Backend["res"], spawned: (child: Process) => void
     )
     const backend: Backend = {
       modelId: o.modelId,
+      detectsVoice: o.detectsVoice === true,
       proc: child,
       res,
       baseUrl,

@@ -950,6 +950,7 @@ const cancelDictation = () => dictation?.cancel();
 dictateButton?.addEventListener("click", async () => {
   dictation ??= (await import("./chat-dictation.js")).dictation({
     input, showError, announce, apiError,
+    messages: () => active.messages,
     note(text) {
       dictationNote = text;
       paintNote();

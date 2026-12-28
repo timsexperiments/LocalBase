@@ -8,6 +8,7 @@ import { statfsSync } from "node:fs"
 import { join } from "node:path"
 import { Effect, Result } from "effect"
 import * as Auth from "../auth/auth.ts"
+import { retiredName } from "../catalog/builtin.ts"
 import * as CatalogSpec from "../catalog/spec.ts"
 import type { Spec } from "../catalog/spec.ts"
 import { readGeometrySync } from "../gguf/gguf.ts"
@@ -224,6 +225,9 @@ export const MISSING_FIGURES_NOTICE =
 
 const MISSING_IMPORTS_NOTICE = "Imported models couldn't be read, so they're left out. Try again in a moment."
 
+/** The name of the transcription model in use, if it has left the catalog; "" otherwise. */
+export const retiredSpeechModel = (u: UI): string => retiredName(u.d.llm?.config().active["stt"] ?? "") ?? ""
+
 export const library = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   const filter = taskFilter(r)
   const q = r.queryGet("q").trim()
@@ -243,6 +247,7 @@ export const library = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
     Removed: /^\d{1,15}$/.test(freed) ? { Freed: Number(freed) } : undefined,
     Downloads: yield* downloadCards(u, r),
     ReadNotice: importsMissing ? MISSING_IMPORTS_NOTICE : missing ? MISSING_FIGURES_NOTICE : "",
+    RetiredModel: retiredSpeechModel(u),
     Rows: shown,
     Listed: all.length,
     Installed: all.filter((row) => !row.FilesMissing).length,

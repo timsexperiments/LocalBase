@@ -18,6 +18,9 @@ See the [versioning policy](docs/versioning.md) for what is stable before 1.0.
 - **Find a chat, page or model** with Cmd+K, or Ctrl+K on Windows and Linux. "?" lists the shortcuts: Esc stops a reply, and the up arrow in an empty box edits your last message.
 - **Pin a chat** to the top of the list, and **continue in a new chat** from any reply.
 - **Chat's model list says more:** which models read images or use tools, and whether each fits in memory now.
+- **Dictation in Chat gets names right.** The transcription model is told the names and unusual words in your draft and recent messages. They go nowhere else.
+- **Whisper Large V3 Turbo (compact)** in the catalog, now the best transcription model for most computers. It is a third of the size of the full one.
+- **Models and Transcribe say when your transcription model has left the catalog** and more accurate ones are available. Nothing is switched for you.
 - **A seed for videos:** `POST /v1/videos` takes a `seed`, and the AI SDK adapter passes it on. Without one, the model's own seed is used, as before.
 - **Edit your own picture:** "Edit a picture" on Image takes a PNG, JPEG or WebP, when a model here can edit. The page scales it down, turns it upright and leaves out where it was taken before it reaches LocalBase.
 - **"Animate" on a picture** starts a video from it. On Video, the starting picture is out of "More" and shown above the prompt.
@@ -45,6 +48,7 @@ See the [versioning policy](docs/versioning.md) for what is stable before 1.0.
 
 ### Changed
 
+- **Transcription API:** a recording with no speech gives empty text. `verbose_json` no longer has `language_probabilities`, has `detected_language` only with `language=auto`, and has `words` in its segments only when you ask for word times. `prompt` is ignored with word times, or with your own `whisper-server` if it can't detect speech.
 - **Get models has one search box.** It finds tested models as you type, and asks Hugging Face when you send the search. It also takes a link or a name such as `owner/model`. Results are short rows that open to their files.
 - **Pages say whether a model fits in the same three ways,** by the memory free now: "Fits now", "Close other apps first" and "Too big". Hugging Face results used the computer's total memory before. They are estimates, and count the memory of a separate GPU.
 - **Admin lists people and roles,** and each opens to be changed. Invite is at the top. Sign-in and email show their state with "Edit", and the policy as JSON is under "Advanced". Permissions are in plain words beside their codes, with the same starting points as Connect an app.
@@ -59,6 +63,9 @@ See the [versioning policy](docs/versioning.md) for what is stable before 1.0.
 
 - **A chat that had a file works after a reload.** If the file wasn't kept, Chat sends your words and says that the model can't see the file.
 - **Turning off saved chats asks first**, because it removes them.
+- **Silence no longer becomes words.** Transcripts of silence or noise had "[BLANK_AUDIO]" or made-up words such as "Thank you." Pages now say that no speech was heard. Very quiet or whispered words can be missed, and music or an alert sound can still leave a stray word.
+- **Subtitle times start where the speech does,** not in the silence before it, and long words are no longer split in two.
+- **Recordings are clearer to the transcription model.** Turning them into 16 kHz audio in the browser folded high sounds back in as noise.
 - **On Linux, a model starts again right after it stops or LocalBase restarts.** For about a minute it could say its port was in use.
 - Search in Studio says why a model can't run here, instead of always saying that it isn't installed.
 - **Models shows which speech, transcription, image and video models are loaded.** They said "Ready" while Running listed them.

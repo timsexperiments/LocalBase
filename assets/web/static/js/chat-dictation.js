@@ -1,5 +1,5 @@
 // The microphone in Chat's composer. chat.js loads this the first time it is used.
-import { appendDictation, dictationUnavailable, startRecording, transcribe } from "./dictation.js";
+import { appendDictation, dictationUnavailable, NO_SPEECH, startRecording, transcribe } from "./dictation.js";
 
 const button = document.querySelector("[data-dictate]");
 const discard = document.querySelector("[data-dictate-discard]");
@@ -8,7 +8,7 @@ let current = null; // {abort, stop?, phase: "requesting" | "recording" | "trans
 
 const notes = { requesting: "Waiting for microphone…", recording: "Recording…", transcribing: "Transcribing…" };
 
-/** `page` is what the composer lends: note(text), input, changed(), showError(message), announce(message) and apiError(response). */
+/** `page` is what the composer lends: note(text), input, messages(), changed(), showError(message), announce(message) and apiError(response). */
 export function dictation(page) {
   function paint() {
     const phase = current?.phase;
@@ -38,6 +38,8 @@ export function dictation(page) {
       if (current === operation) paint();
     };
     try {
+      // The microphone doesn't wait for this, and names are only a help: dictation goes on without them.
+      const names = import("./dictation-context.js").catch(() => null);
       const recording = await startRecording({ signal });
       if (signal.aborted) return recording.cancel();
       operation.stop = () => recording.stop();
@@ -45,9 +47,11 @@ export function dictation(page) {
       const audio = await recording.finished;
       if (signal.aborted) return;
       phase("transcribing");
-      const text = await transcribe(audio, model, signal, page.apiError);
+      const context = (await names)?.dictationContext([...page.messages().slice(-8).map((m) => m.text), page.input.value]);
       if (signal.aborted) return;
-      if (!text.trim()) return page.showError("No speech was recognized. Try again.");
+      const text = await transcribe(audio, model, signal, page.apiError, context);
+      if (signal.aborted) return;
+      if (!text.trim()) return page.showError(NO_SPEECH);
       page.input.value = appendDictation(page.input.value, text);
       page.changed();
       page.announce("Dictation added to your message");
