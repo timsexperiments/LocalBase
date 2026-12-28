@@ -27,7 +27,7 @@ This page says what has actually been run, and on what. "Not run" doesn't mean i
 | tts-server | Speech | Metal | Vulkan | |
 | CrispASR | Speech | Metal, CPU | | CPU, Kokoro only |
 
-On Linux ARM64 it can download only whisper.cpp, with Vulkan and CPU.
+On Linux ARM64 it can download only whisper.cpp, for the CPU.
 
 `local-base models backend <id>` says which of these can run a model on your computer, and why not.
 
@@ -48,7 +48,8 @@ One test machine had 16 GB of memory and no GPU:
 
 - **ARM64:** all of it passed on Ubuntu 24.04, Debian 12 and Fedora 43.
 - **x86-64, emulated on a Mac:** all of it passed on Debian 12. On Ubuntu and Fedora everything but the service did, because their systemd doesn't start under that emulation.
-- **Models, on emulated x86-64:** llama-server answered an embedding request on Ubuntu, Debian and Fedora. whisper-server answered on Ubuntu and Fedora with Mesa's CPU Vulkan driver, and transcribed a spoken sentence correctly on Ubuntu, the only one given speech. Debian 12 is too old for it. See [what Linux needs](install.md#what-linux-needs).
+- **Models, on emulated x86-64:** llama-server answered an embedding request on Ubuntu, Debian and Fedora. See [what Linux needs](install.md#what-linux-needs).
+- **whisper-server by itself, on GitHub's x86-64 and ARM64 machines:** it transcribed a recording on the CPU in Debian 12 and Ubuntu 22.04 containers.
 
 A container isn't a real computer: signing in, a real reboot and GPUs are still to be tried.
 

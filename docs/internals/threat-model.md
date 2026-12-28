@@ -52,10 +52,10 @@ Backends listen on loopback, which any web page in a browser on this computer ca
 
 | Backend | What stops a web page |
 | --- | --- |
-| llama-server, CrispASR, tts-server | A key, passed in the environment. Only their health checks answer without it |
+| llama-server, CrispASR | A key, passed in the environment. Only their health checks answer without it |
 | whisper-server | Its routes are under a path nobody can guess. The path is on its command line, where other accounts on this computer can read it. On macOS and Linux it also requires the key |
 | sd-server on Windows | It refuses other origins and host names itself |
-| sd-server on macOS and Linux | The same key |
+| sd-server on macOS and Linux, tts-server | A key, passed in the environment. Nothing answers without it |
 | A custom `process-openai/v1` backend | A key, if [the backend checks it](../user-catalog.md#use-your-own-backend) |
 
 ## The data directory

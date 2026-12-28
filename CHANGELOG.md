@@ -65,11 +65,10 @@ The first release: a self-hosted, OpenAI-compatible gateway for local AI models,
 
 ### Known limits
 
-- **Linux isn't qualified for everyday use.** Its image and Qwen3 speech runtimes need a Vulkan driver, because they have no CPU version. Mesa's driver works without a GPU, slowly. See [what Linux needs](docs/install.md#what-linux-needs).
+- **Linux isn't qualified for everyday use.** Its image and Qwen3 speech runtimes need a Vulkan driver, because they have no CPU version. See [what Linux needs](docs/install.md#what-linux-needs).
 - **Windows hasn't been tried on a real computer,** only started on GitHub's machines, without a model. The executable has no publisher signature, so Windows may warn or block it.
-- Intel Macs and Linux on ARM64 have no model runtimes.
+- Intel Macs have no model runtimes, and Linux on ARM64 has one only for transcription.
 - Real NVIDIA hardware is untested.
 - Memory defaults haven't been checked on a Mac with 8 or 16 GB. The smallest chat model may be refused on 16 GB.
 - Real phones and microphones are untested, and video hasn't had a real run through the web page.
 - Upgrades have been rehearsed only with test keys, and not with a real Linux or Windows service. An upgrade between two signed public releases needs a second release.
-- **A web page open in your browser can reach some model servers directly:** the image and video server on macOS and Linux, and the Qwen3 speech server. They need new builds first. The other model servers answer only the gateway. See [backend ports](docs/internals/threat-model.md#backend-ports).
