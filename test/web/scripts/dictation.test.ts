@@ -52,10 +52,15 @@ describe("the context of a dictation", () => {
     ["code, addresses and keys", ["see\n```ts\nconst Foo = 1\n``` https://Example.com/Bar a1B2c3D4e5 me@Corp.com"], ""],
     [
       "passwords and keys",
-      ["it is Hunter2, P4ssw0rd1, sk-proj-abcdEFGH, hf_AbCdEfGh, ghp_abc, AKIAIOSFODNN7EXAMPLE"],
+      ["it is Hunter2, Summer24, P4ssw0rd1, sk-proj-abcdEFGH, hf_AbCdEfGh, ghp_abc, AKIAIOSFODNN7EXAMPLE"],
       ""
     ],
     ["names with numbers", ["GPT-4 on an H100, an RTX4090 or an M4, then Qwen3"], "GPT-4, H100, RTX4090, M4, Qwen3."],
+    [
+      "longer names with numbers",
+      ["O'Brien ran Mistral7B and FLUX.1 on Windows11, not on an iPhone15"],
+      "O'Brien, Mistral7B, FLUX.1, Windows11, iPhone15."
+    ],
     ["an unfinished code block", ["see\n```\nFoo"], ""],
     ["a chat without capital letters", ["今日はQwenについて話しましょう。"], ""],
     ["an empty chat", ["", ""], ""]

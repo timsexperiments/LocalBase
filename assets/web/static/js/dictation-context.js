@@ -12,10 +12,12 @@ const MAX_TERMS_PER_TEXT = 20;
 const CONTEXT_TOKENS = 200;
 const tokensOf = (term) => 1 + [...term].reduce((sum, c) => sum + (c < "\x80" ? 0.4 : 1), 0);
 
-const isCodeTerm = (word) => /\p{Ll}\p{Lu}|^\p{Lu}[\p{Lu}\p{N}]+$|_|\p{L}\.\p{L}|\p{L}-?\p{N}|\p{N}\p{L}/u.test(word);
+const isCodeTerm = (word) => /\p{Ll}\p{Lu}|^\p{Lu}[\p{Lu}\p{N}]+$|_|\p{L}\.\p{L}|\p{L}-?\p{N}|\p{Lu}\.\p{N}|\p{N}\p{L}/u.test(word);
 /** How long a run of letters and digits in a name gets, as in "whisper" or "Qwen3". Longer ones with digits are keys. */
 const LONGEST_MIXED = 6;
 const MODEL_NUMBER = /^\p{Lu}{1,5}\p{N}{1,5}$/u;
+/** Longer names with a number. By name, since "Hunter2" looks the same; or a model's size, as in "Mistral7B". */
+const NUMBERED_NAME = /^(?:(?:iPhone|iPad|iOS|macOS|Windows|Android|Python)\p{N}{1,3}|\p{Lu}\p{Ll}+\p{N}{1,3}B)$/u;
 const KEY_START = /^(?:sk|pk|rk|hf|gh[opusr]|github_pat|glpat|xox[abeprs]|npm|AKIA|ASIA|AIza|eyJ)(?:[-_]|(?<=AKIA|ASIA|AIza|eyJ))/;
 /** Passwords, keys and hashes: they mix letters and digits, or upper and lower case, as no name does. */
 const isSecret = (word) =>
@@ -23,7 +25,7 @@ const isSecret = (word) =>
   word.split(/[^\p{L}\p{N}]+/u).some((run) => {
     const switches = run.match(/\p{L}(?=\p{N})|\p{N}(?=\p{L})/gu)?.length ?? 0;
     const cases = run.match(/\p{Ll}(?=\p{Lu})/gu)?.length ?? 0;
-    return switches > 2 || cases > 4 || (switches > 0 && run.length > LONGEST_MIXED && !MODEL_NUMBER.test(run));
+    return switches > 2 || cases > 4 || (switches > 0 && run.length > LONGEST_MIXED && !MODEL_NUMBER.test(run) && !NUMBERED_NAME.test(run));
   });
 /** A web or mail address, or a piece too long to be a word, such as encoded data. */
 const isNoWord = (piece) => piece.length > 200 || piece.includes("://") || piece.indexOf("@") > 0;
@@ -35,7 +37,7 @@ function termsIn(text, lowercase) {
     const term = (code ?? word).replace(/['’]s$|[.'’-]+$/u, "");
     if (term.length < 2 || term.length > 30 || !/\p{L}/u.test(term) || isSecret(term)) continue;
     const plain = term.toLowerCase().replace("’", "'");
-    const isName = /^\p{Lu}\p{Ll}/u.test(term) && !lowercase.has(plain);
+    const isName = /^\p{Lu}(?:['’]\p{Lu})?\p{Ll}/u.test(term) && !lowercase.has(plain);
     if (!STARTERS.has(plain) && (code || isName || isCodeTerm(term))) terms.push(term);
   }
   return [...new Set(terms.reverse())].slice(0, MAX_TERMS_PER_TEXT).reverse();

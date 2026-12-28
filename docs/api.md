@@ -104,7 +104,7 @@ curl http://127.0.0.1:2273/v1/systemone \
 
 **Without `language`, audio is treated as English,** even by a multilingual model, so other languages come back as confident, wrong English. Send `language=auto` to detect it, or a code such as `es`. With `response_format=verbose_json`, `detected_language` says what the model heard. It is there only with `language=auto`.
 
-**A recording with no speech is not an error.** The text is empty, and so are `srt`, `vtt` and `segments`. LocalBase finds the speech first, so silence and steady noise leave no words. It can still miss very faint or whispered words, above all short ones, and singing. Music, a buzz or a short sound such as an alert can still leave a stray word, more often with the larger models. Times are always those of your recording.
+**A recording with no speech is not an error.** The text is empty, and so are `srt`, `vtt` and `segments`. LocalBase finds the speech first, so silence and steady noise, such as a fan, leave no words. It can miss very quiet speech, whispered words, above all short ones, and singing. Music, a buzz or a short sound such as an alert can still leave a stray word, more often with the larger models. Times are always those of your recording.
 
 **`prompt` helps with spelling.** Send names and unusual words, not sentences: `Siobhan, Qwen, LocalBase.` The model reads about the last 224 tokens. If it repeats them, or they spoil the transcript, LocalBase transcribes again without them.
 

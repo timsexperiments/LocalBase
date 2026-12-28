@@ -27,10 +27,10 @@ export interface TranscriptionContext extends CommandContext {
 const isSilero = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex") === SILERO_SHA256
 
 /**
- * whisper-server's own 0.5 and 30 ms drop whispers and very quiet speech. At 0.1 the
- * larger models start to write something for long steady noise. The padding keeps the quiet starts and ends of words.
+ * whisper-server's own 0.5 and 30 ms drop whispers and very quiet speech. At 0.15 Whisper Turbo writes
+ * "Thank you." for a fan that flutters. The padding keeps the quiet starts and ends of words.
  */
-const SENSITIVITY = { "--vad-threshold": "0.15", "--vad-speech-pad-ms": "200" }
+const SENSITIVITY = { "--vad-threshold": "0.2", "--vad-speech-pad-ms": "200" }
 
 /** The voice detector as a file whisper-server can open. It is written again when it is missing or changed. */
 const voiceDetector = (cacheDir: string) =>

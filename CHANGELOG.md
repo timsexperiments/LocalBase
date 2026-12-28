@@ -48,7 +48,7 @@ See the [versioning policy](docs/versioning.md) for what is stable before 1.0.
 
 ### Fixed
 
-- **Silence no longer becomes words.** Transcripts of silence or noise had "[BLANK_AUDIO]" or made-up words such as "Thank you." Pages now say that no speech was heard.
+- **Silence no longer becomes words.** Transcripts of silence or noise had "[BLANK_AUDIO]" or made-up words such as "Thank you." Pages now say that no speech was heard. Very quiet or whispered words can be missed, and music or an alert sound can still leave a stray word.
 - **Subtitle times start where the speech does,** not in the silence before it, and long words are no longer split in two.
 - **Recordings are clearer to the transcription model.** Turning them into 16 kHz audio in the browser folded high sounds back in as noise.
 - **On Linux, a model starts again right after it stops or LocalBase restarts.** For about a minute it could say its port was in use.

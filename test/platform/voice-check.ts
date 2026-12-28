@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
  * Runs the real whisper-server through a real gateway on this Mac, on a throwaway data directory: silence,
- * steady noise, whispers, quiet speech, names from context, times and another language.
+ * steady noise, a fluttering fan, whispers, quiet speech, names from context, times and another language.
  *
  *   bun test/platform/voice-check.ts [--model whisper-base-q8_0] [--models <dir>] [--port 28300]
  *
@@ -49,6 +49,20 @@ const noise = (seconds: number, loudest = 300) => {
     x = (x * 48271) % 2147483647
     samples.writeInt16LE((x % (loudest * 2)) - loudest, i)
   }
+  return samples
+}
+/** A fan that flutters this many times a second, this deeply. `dull` is lower for a duller sound. */
+const fan = (flutter: number, depth: number, dull: number, seed: number) => {
+  const sound = new Float64Array(8 * RATE)
+  for (let i = 0, x = seed, y = 0; i < sound.length; i++) {
+    x = (x * 48271) % 2147483647
+    y += dull * (x / 1073741823.5 - 1 - y)
+    sound[i] = y * (1 + depth * Math.sin((2 * Math.PI * flutter * i) / RATE))
+  }
+  const loudness = Math.sqrt(sound.reduce((sum, v) => sum + v * v, 0) / sound.length)
+  const samples = silence(8)
+  // -32 dB, as loud as a fan in the room.
+  sound.forEach((v, i) => samples.writeInt16LE(Math.round((v / loudness) * 823), i * 2))
   return samples
 }
 /** Mains hum: 50 Hz and its overtone. */
@@ -142,6 +156,13 @@ try {
   }
   await check("half a minute of noise, and hum, are empty", async () => {
     const heard = [await textOf(wavOf(noise(30, 600))), await textOf(wavOf(hum(8)))]
+    return [heard.every((text) => text === ""), JSON.stringify(heard)]
+  })
+  // Turbo hears words in each of these at a threshold of 0.15.
+  await check("a fluttering fan is empty", async () => {
+    const fans = [fan(2, 0.6, 0.05, 23757), fan(4, 0.3, 0.12, 47514), fan(6, 0.6, 0.12, 31676)]
+    const heard: Array<string> = []
+    for (const samples of fans) heard.push(await textOf(wavOf(samples)))
     return [heard.every((text) => text === ""), JSON.stringify(heard)]
   })
   const reminder = "Remind me to call the doctor tomorrow morning."
