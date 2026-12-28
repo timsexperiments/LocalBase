@@ -35,7 +35,14 @@ const matrixFromEnv = (everyWidth: ReadonlyArray<number>): Matrix => {
 }
 
 const chosenJourneys = () => {
-  const all = [...JOURNEYS, ...CHAT_JOURNEYS, ...MODEL_JOURNEYS, ...STUDIO_JOURNEYS, ...SEARCH_JOURNEYS, ...PDF_JOURNEYS]
+  const all = [
+    ...JOURNEYS,
+    ...CHAT_JOURNEYS,
+    ...MODEL_JOURNEYS,
+    ...STUDIO_JOURNEYS,
+    ...SEARCH_JOURNEYS,
+    ...PDF_JOURNEYS
+  ]
   const only = list("E2E_JOURNEYS")
   return only === undefined ? all : all.filter(({ name }) => only.some((part) => name.includes(part)))
 }

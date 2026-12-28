@@ -7,7 +7,7 @@ LocalBase is licensed under AGPL-3.0-or-later. Release archives carry this file 
 | Component | Version | License | Source |
 | --- | --- | --- | --- |
 | htmx | 2.0.10 | 0BSD | <https://github.com/bigskysoftware/htmx> |
-| pdf.js | 6.5.438 | Apache-2.0 | <https://github.com/mozilla/pdf.js> |
+| pdf.js, its parser changed by `scripts/vendor-pdfjs.ts` | 6.5.438 | Apache-2.0 | <https://github.com/mozilla/pdf.js> |
 | core-js, inside pdf.js | 3.51.0 | MIT | <https://github.com/zloirock/core-js> |
 | Adobe character maps, from pdf.js | 6.5.438 | BSD-3-Clause | <https://github.com/adobe-type-tools/cmap-resources> |
 | Tailwind CSS (compiled output) | 4.3.3 | MIT | <https://github.com/tailwindlabs/tailwindcss> |

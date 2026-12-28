@@ -46,6 +46,7 @@ const lock = (password: string) => {
 interface Page {
   /** What the page draws. */
   readonly content: string
+  /** Each is written out, or refers to an object. */
   readonly annotations?: ReadonlyArray<string>
 }
 
@@ -54,12 +55,17 @@ interface Options {
   readonly compress?: boolean
   readonly password?: string
   readonly catalog?: string
+  /** More objects. With one page and a font of one object, the first is object 6. */
+  readonly more?: ReadonlyArray<string>
 }
 
 const HELVETICA = ["<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"]
 
 /** Puts a PDF together. `font` is the font's object, then those it refers to, the first of them as object 4. */
-const pdf = (pages: ReadonlyArray<Page>, { font = HELVETICA, compress, password, catalog = "" }: Options = {}) => {
+const pdf = (
+  pages: ReadonlyArray<Page>,
+  { font = HELVETICA, compress, password, catalog = "", more = [] }: Options = {}
+) => {
   const lockedWith = password === undefined ? undefined : lock(password)
   const objects: Array<Buffer> = []
   const stream = (text: string) => {
@@ -80,6 +86,7 @@ const pdf = (pages: ReadonlyArray<Page>, { font = HELVETICA, compress, password,
     )
     objects.push(stream(content))
   }
+  for (const object of more) objects.push(latin1(object))
   if (lockedWith) objects.push(latin1(lockedWith.dictionary))
 
   const chunks = [latin1("%PDF-1.7\n")]
@@ -148,5 +155,43 @@ export const busyFormPdf = (elsewhere: string) =>
       catalog: `/OpenAction << /S /JavaScript /JS (app.launchURL\\("${elsewhere}/script"\\); globalThis.pdfRan = true) >> /AA << /O << /S /URI /URI (${elsewhere}/open) >> >>`
     }
   )
+
+/** One page with a text field, a ticked box, one that isn't and a button. */
+export const tickedPdf = () =>
+  pdf([
+    {
+      content: show([literal("Membership")]),
+      annotations: [
+        "<< /Type /Annot /Subtype /Widget /FT /Tx /T (notes) /V (First line\\rSecond line) /Rect [50 600 250 620] >>",
+        "<< /Type /Annot /Subtype /Widget /FT /Btn /T (yes) /V /Yes /AS /Yes /Rect [50 500 60 510] >>",
+        "<< /Type /Annot /Subtype /Widget /FT /Btn /T (no) /AS /Off /Rect [50 480 60 490] >>"
+      ]
+    }
+  ])
+
+/**
+ * A page with the same text field so many times, each with the same value of a megabyte. pdf.js alone
+ * makes a copy of the value for each: gigabytes, from a file of one.
+ */
+export const swollenFormPdf = (times: number) =>
+  pdf([{ content: show([literal("A form")]), annotations: Array(times).fill("7 0 R") }], {
+    more: [
+      `(${"swollen ".repeat(1 << 17)})`,
+      "<< /Type /Annot /Subtype /Widget /FT /Tx /T (a) /V 6 0 R /Rect [50 600 250 620] >>"
+    ]
+  })
+
+/** One line of a megabyte of codes, each of which stands for 500 characters. */
+export const swollenTextPdf = () => {
+  const unit = `<${"0061".repeat(500)}>`
+  // Small enough to stay on the page: pdf.js leaves out what is beside it.
+  return pdf([{ content: `BT /F 0.0005 Tf 50 780 Td (${"x".repeat(1 << 20)}) Tj ET` }], {
+    compress: true,
+    font: [
+      "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding /ToUnicode 4 0 R >>",
+      `/CIDInit /ProcSet findresource begin begincmap 1 begincodespacerange <00> <ff> endcodespacerange 1 beginbfchar\n<78> ${unit}\nendbfchar endcmap end`
+    ]
+  })
+}
 
 export const damagedPdf = () => new TextEncoder().encode("%PDF-1.7\nnothing that follows is a PDF\n%%EOF\n")

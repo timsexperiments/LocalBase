@@ -79,7 +79,11 @@ test("several files become one text, and each passage keeps its own file and pla
 test("a document's sections are where it says, whatever its words look like", () => {
   const mark = "[Page 1]\n\n"
   const words = "[Page 9]\n\n[Figure 2: The harbour wall failed in 1987]\n\nOrdinary text about quokkas"
-  const pdf = { name: "a.pdf", text: mark + words, sections: [{ name: "Page 1", start: mark.length, end: (mark + words).length }] }
+  const pdf = {
+    name: "a.pdf",
+    text: mark + words,
+    sections: [{ name: "Page 1", start: mark.length, end: (mark + words).length }]
+  }
   const { text, parts } = joinFiles([{ name: "b.md", text: "[Page 3]" }, pdf])
   const passages = splitParts(text, parts)
   expect(passages.map((p: any) => [p.source, p.section, p.text])).toEqual([

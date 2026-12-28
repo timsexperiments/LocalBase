@@ -1,3 +1,204 @@
-// The worker that parses PDFs. serveAsset lets it load scripts from here and reach nothing else.
+// Reads the text of a PDF with pdf.js. All of pdf.js runs in this worker, so that no more than the text
+// that was asked for reaches the page, whatever is in the file. document-pdf.js talks to it: it is sent
+// { open: bytes }, then { read: page, room }, one at a time, and answers with { done } or { failed: code }.
+// Meanwhile it may ask for { map: name } or { password: again }, and is sent the same back with the answer.
+// serveAsset lets this worker load scripts from here and reach nothing else.
 import "./promise-with-resolvers.js";
-import "../vendor/pdfjs-worker-6.5.438.min.mjs";
+import { getDocument } from "../vendor/pdfjs-6.5.438.min.mjs";
+import { WorkerMessageHandler } from "../vendor/pdfjs-worker-6.5.438.min.mjs";
+
+// Where pdf.js looks for its parser before it starts a worker for it.
+globalThis.pdfjsWorker = { WorkerMessageHandler };
+
+const coded = (code) => Object.assign(new Error(code), { code });
+
+let pdf;
+let answer; // the page's to the last question
+const ask = (question) => new Promise((resolve) => {
+  answer = resolve;
+  postMessage(question);
+});
+// Questions wait for each other: several fonts can want a map at once.
+let asking = Promise.resolve();
+const askInTurn = (question) => (asking = asking.then(() => ask(question)));
+
+addEventListener("message", async ({ data }) => {
+  if ("answer" in data) return answer(data.answer);
+  try {
+    postMessage({ done: await (data.open ? open(data.open) : read(data.read, data.room)) });
+  } catch (e) {
+    postMessage({ failed: e?.code === "tooMuchText" ? e.code : "" });
+  }
+});
+
+class Maps {
+  async fetch({ kind, filename }) {
+    if (kind !== "cMapUrl") throw new Error(`${kind} isn't used for text`);
+    return askInTurn({ map: filename });
+  }
+}
+
+async function open(data) {
+  const task = getDocument({
+    data,
+    verbosity: 0,
+    BinaryDataFactory: Maps,
+    useWorkerFetch: false,
+    // Nothing is drawn, so nothing that only drawing needs may run.
+    useWasm: false,
+    disableWorkerRendering: true,
+    disableFontFace: true,
+    useSystemFonts: false,
+    isOffscreenCanvasSupported: false,
+    isImageDecoderSupported: false,
+    enableXfa: false,
+  });
+  let again = false;
+  task.onPassword = async (give) => {
+    const password = await askInTurn({ password: again });
+    again = true;
+    give(password);
+  };
+  pdf = await task.promise;
+  return pdf.numPages;
+}
+
+// The page being read: how many more characters may come from it, what was typed into it, and what is
+// known to be missing.
+let now;
+
+// take counts characters before anything is made of them.
+function take(count) {
+  now.room -= count;
+  if (now.room >= 0) return;
+  now.full = true; // pdf.js may keep the error to itself
+  throw coded("tooMuchText");
+}
+
+async function read(n, room) {
+  now = { room, full: false, written: [], ticked: false, partial: false };
+  const page = await pdf.getPage(n);
+  const chunks = page.streamTextContent().getReader();
+  const lines = textLines();
+  for (;;) {
+    const { value, done } = await chunks.read();
+    if (done || now.full) break;
+    value.items.forEach(lines.add);
+  }
+  if (!now.full) await page.getAnnotations();
+  if (now.full) throw coded("tooMuchText");
+  const { text, partial } = readable([lines.text(), ...now.written].filter(Boolean).join("\n\n"));
+  page.cleanup();
+  return { text, partial: partial || now.partial, ticked: now.ticked };
+}
+
+// pdf.js would put a page's text together whatever its size, and copy each field of a form with all that
+// it refers to. A small file can repeat one long text thousands of times that way. So
+// scripts/vendor-pdfjs.ts has it ask here first.
+globalThis.weighText = (text) => {
+  take(text.length);
+  return text;
+};
+
+// textLines joins the pieces of a page in the order the PDF has them, with a blank line where the next
+// line is further away than the lines of a paragraph are.
+function textLines() {
+  let text = "", last = null, ended = false;
+  return {
+    text: () => text,
+    add({ str, hasEOL, height, transform }) {
+      if (str.trim()) {
+        const y = transform[5];
+        if (ended && last && Math.abs(last.y - y) > 1.8 * Math.max(last.height, height)) text += "\n";
+        last = { y, height };
+        ended = false;
+      }
+      text += str;
+      if (hasEOL) {
+        text += "\n";
+        ended = true;
+      }
+    },
+  };
+}
+
+// readAnnotations reads what was typed into a form or onto the page, which isn't part of the page's own
+// text. It gets a page's annotations as the file has them, and leaves none for pdf.js.
+const HIDDEN = 2 | 32, PASSWORD = 1 << 13, PUSH_BUTTON = 1 << 16; // from the PDF format, as are the keys
+
+globalThis.readAnnotations = (annotations, xref, decode) => {
+  // A field can have its keys from the fields it is in. A damaged file can put one inside itself.
+  const inherited = (dict, key) => {
+    for (let depth = 0; dict?.get && depth < 50; depth++, dict = dict.get("Parent")) {
+      const value = dict.get(key);
+      if (value !== undefined && value !== null) return value;
+    }
+  };
+  const string = (raw) => {
+    take(Math.ceil(raw.length / 2)); // two bytes can make one character
+    const text = decode(raw);
+    take(text.length >> 1);
+    return text;
+  };
+  const values = (value) => {
+    if (typeof value === "string") return string(value);
+    if (typeof value?.name === "string") return string(value.name);
+    if (!Array.isArray(value)) {
+      now.partial = true;
+      return "";
+    }
+    const texts = [];
+    for (const item of value) {
+      const one = xref.fetchIfRef(item);
+      texts.push(Array.isArray(one) ? "" : values(one));
+    }
+    return texts.join(", ");
+  };
+  const name = (dict) => {
+    const names = [];
+    for (let depth = 0; dict?.get && depth < 50; depth++, dict = dict.get("Parent"))
+      if (typeof dict.get("T") === "string") names.unshift(string(dict.get("T")));
+    return names.join(".");
+  };
+  const add = (annotation) => {
+    const dict = xref.fetchIfRef(annotation);
+    const kind = dict?.get?.("Subtype")?.name;
+    if ((kind !== "FreeText" && kind !== "Widget") || dict.get("F") & HIDDEN) return;
+    if (kind === "FreeText") {
+      const contents = dict.get("Contents");
+      if (contents) now.written.push(values(contents));
+      return;
+    }
+    const type = inherited(dict, "FT")?.name, flags = inherited(dict, "Ff");
+    if (type === "Btn") {
+      const state = (dict.get("AS") ?? inherited(dict, "V"))?.name;
+      if (state && state !== "Off" && !(flags & PUSH_BUTTON)) now.ticked = true;
+    }
+    if ((type !== "Tx" && type !== "Ch") || flags & PASSWORD) return;
+    const given = inherited(dict, "V") ?? inherited(dict, "DV");
+    const value = given === undefined ? "" : values(given);
+    if (!value) return;
+    const label = dict.get("TU");
+    now.written.push(`${(typeof label === "string" && string(label)) || name(dict)}: ${value}`);
+  };
+  for (const annotation of Array.isArray(annotations) ? annotations : []) {
+    try {
+      add(annotation);
+    } catch (e) {
+      if (now.full) break;
+      now.partial = true;
+    }
+  }
+  return [];
+};
+
+// readable drops control characters. A PDF that doesn't say what its codes stand for gives those, or
+// characters that stand for nothing: a page made mostly of them has no readable text, and one with more
+// than a few, as bullets can be, is missing some.
+function readable(text) {
+  const lines = text.replace(/\r\n?/g, "\n");
+  const clean = lines.replace(/[\0-\x08\x0b-\x1f\x7f]/g, "").trim();
+  const good = clean.replace(/[\s\ufffd\ue000-\uf8ff]/g, "").length;
+  const bad = lines.replace(/[^\0-\x08\x0b-\x1f\x7f\ufffd\ue000-\uf8ff]/g, "").length;
+  return { text: good > bad ? clean : "", partial: bad > 4 && bad * 20 > good };
+}

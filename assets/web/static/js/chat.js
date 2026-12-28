@@ -108,8 +108,8 @@ const mediaUrls = [];
 const uuidShape = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 function select(id) {
   if (active && id !== active.id) {
-    dropRead();
     dismissErrors();
+    dropRead();
     cancelDictation();
     draft = [];
     if (editing) {
@@ -936,7 +936,8 @@ let dictation = null; // set once the microphone has been used
 let dictationNote = "";
 
 function paintNote() {
-  $("[data-composer-note]").textContent = reading ? "Reading files…" : dictationNote;
+  // A read in progress says there how far it is.
+  if (!reading) $("[data-composer-note]").textContent = dictationNote;
   if (dictateButton) dictateButton.disabled = !canChat || !!liveHere();
 }
 
@@ -1002,22 +1003,25 @@ document.addEventListener("drop", (e) => {
 
 async function attach(files) {
   const model = currentModel();
-  if (!files.length || !canChat || !model || reading) return;
+  if (!files.length || !canChat || !model) return;
+  if (reading) return showError("Files are still being read, so these weren’t added. Add them afterwards.");
   if (liveHere()) return showError("Files can be added once this reply has finished.");
   const mine = (reading = new AbortController());
+  const note = $("[data-composer-note]");
+  note.textContent = "Reading files…";
+  errorBox.replaceChildren();
   renderDraft();
   try {
     // Every file of the chat is sent with each message, so they all count toward its limit.
     const retained = active.messages.flatMap((m) => (m.attachments ?? []).filter((a) => !a.gone));
     const { progressLine, readAttachments } = await import("./chat-files.js");
-    const onProgress = progressLine($("[data-composer-note]"), () => {
+    const onProgress = progressLine(note, () => {
       mine.abort();
       input.focus();
     });
     const { added, notes } = await readAttachments(files, model, draft, { retained, signal: mine.signal, onProgress });
     if (mine !== reading) return;
     draft = [...draft, ...added];
-    errorBox.replaceChildren();
     announce(`Attached ${added.map((a) => a.name).join(", ")}`);
     for (const note of notes) warn(note);
   } catch (e) {
@@ -1523,10 +1527,10 @@ document.addEventListener("click", (event) => {
 for (const b of $$("[data-new-chat]"))
   b.addEventListener("click", async () => {
     await refreshDefault();
+    errorBox.replaceChildren();
     if (active.messages.length) select("");
     // A reused empty conversation follows the default unless the person chose.
     if (!active.messages.length && !picked.has(active.id)) active.model = defaultModelId();
-    errorBox.replaceChildren();
     render();
     if (drawer.open) drawer.close();
     input.focus();

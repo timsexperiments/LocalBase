@@ -2,7 +2,17 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** PDFs in Chat and Search: read in the page by pdf.js, which is fetched when one is chosen. */
 import { join } from "node:path"
-import { busyFormPdf, damagedPdf, JAPANESE, shiftJisPdf, textPdf, unicodePdf } from "../pdfs.ts"
+import {
+  busyFormPdf,
+  damagedPdf,
+  JAPANESE,
+  shiftJisPdf,
+  swollenFormPdf,
+  swollenTextPdf,
+  textPdf,
+  tickedPdf,
+  unicodePdf
+} from "../pdfs.ts"
 import { click, fill, IS_SENDING, type Journey, need, openNewChat, replyIncludes, sendMessage } from "./journey.ts"
 import type { Tab } from "./tab.ts"
 
@@ -117,6 +127,87 @@ export const PDF_JOURNEYS: ReadonlyArray<Journey> = [
       const note = "Pages 2–3 and 5 of partly.pdf have no readable text"
       await tab.until("which pages had none", `${ERRORS}.includes(${JSON.stringify(note)})`)
       await tab.capture("chat-pdf-partly")
+
+      await choose("ticked.pdf", tickedPdf())
+      await tab.until("the form", attached("ticked.pdf"))
+      const boxes = "ticked.pdf has ticked boxes on page 1"
+      await tab.until("that it has ticked boxes", `${ERRORS}.includes(${JSON.stringify(boxes)})`)
+      need((await sendAndSee(tab)).includes("Membership\n\nnotes: First line\nSecond line"), "typed lines ran together")
+    }
+  },
+  {
+    name: "a small PDF that swells to gigabytes is refused, and the page goes on answering",
+    run: async ({ tab, dir }) => {
+      for (const { path, input, errors } of [
+        { path: "/app/chat?new=1", input: "[data-attach-input]", errors: ERRORS },
+        {
+          path: "/app/studio/search",
+          input: "[data-text-file]",
+          errors: `document.querySelector("[data-search-error]").textContent`
+        }
+      ]) {
+        await tab.open(path)
+        await tab.until("the page", `!!document.querySelector("${input}")`)
+        await tab.evaluate(`(() => {
+          let last = performance.now()
+          globalThis.longestWait = 0
+          setInterval(() => {
+            const now = performance.now()
+            longestWait = Math.max(longestWait, now - last)
+            last = now
+          }, 10)
+        })()`)
+        const choose = chooser(tab, dir, input)
+        for (const [name, bytes] of [
+          ["form-600.pdf", swollenFormPdf(600)],
+          ["form-4000.pdf", swollenFormPdf(4000)],
+          ["text.pdf", swollenTextPdf()]
+        ] as const) {
+          await choose(name, bytes)
+          await tab.until(`why ${name} was refused`, `${errors}.includes("${name} has too much text")`)
+        }
+        const waited = (await tab.evaluate("longestWait")) as number
+        need(waited < 1000, `${path} stood still for ${Math.round(waited)} ms`)
+      }
+    }
+  },
+  {
+    name: "what happens in Chat while a PDF is read leaves its progress and Cancel, or says what became of it",
+    run: async ({ tab, dir }) => {
+      await openNewChat(tab)
+      const choose = chooser(tab, dir, "[data-attach-input]")
+      await choose("notes.txt", new TextEncoder().encode("plain words"))
+      await tab.until("the text file", attached("notes.txt"))
+      let release = () => {}
+      const held = new Promise<undefined>((done) => (release = () => done(undefined)))
+      const stop = await tab.intercept("*/vendor/pdfjs-cmaps*", () => held)
+      const progress = `/Reading held.pdf.*page 1 of 1/s.test(${NOTE}) && !!document.querySelector("[data-composer-note] button")`
+
+      await choose("held.pdf", shiftJisPdf())
+      await tab.until("how far it is", progress)
+      await tab.evaluate(click("[data-attachments] li button"))
+      await tab.until("the text file to go", `${ATTACHED}.length === 0`)
+      need(await tab.evaluate(progress), "removing a file took the progress away")
+      await tab.evaluate(click("[data-new-chat]"))
+      await Bun.sleep(300)
+      need(await tab.evaluate(progress), "New chat took the progress away")
+
+      await tab.evaluate(give("drop", "second.pdf", textPdf(["Second"])))
+      await tab.until("a word about the second file", `${ERRORS}.includes("these weren’t added")`)
+      release()
+      await tab.until("the first PDF", attached("held.pdf"))
+      need((await tab.evaluate(ATTACHED)).length === 1, "the second PDF was added")
+      need(await tab.evaluate(`${ERRORS}.includes("these weren’t added")`), "the word about it went too soon")
+      await stop()
+
+      await sendAndSee(tab)
+      const never = await tab.intercept("*/js/document-pdf-worker*", () => new Promise<undefined>(() => {}))
+      await choose("late.pdf", textPdf(["Late"]))
+      await tab.until("the reading to start", `${NOTE}.includes("Reading late.pdf")`)
+      await tab.evaluate(click("[data-new-chat]"))
+      await tab.until("why it stopped", `${ERRORS}.includes("File reading was canceled")`)
+      need(await tab.evaluate(`${NOTE} === ""`), "the progress stayed")
+      await never()
     }
   },
   {
@@ -210,6 +301,17 @@ export const PDF_JOURNEYS: ReadonlyArray<Journey> = [
       const result = await ask("quokka gate")
       need(result.includes("Passage 2 · garden.pdf · Page 3"), `the first result is ${result}`)
       await tab.capture("search-pdf")
+
+      const captions = "[Page 9]\n\n\n[Figure 2: The harbour wall failed in 1987]\n\n\nOrdinary text about penguins"
+      await choose("captions.pdf", textPdf([captions]))
+      await tab.until("the captions to be read", chip("3 passages"))
+      const figure = await ask("harbour wall failed")
+      need(
+        figure.includes("Passage 2 · captions.pdf · Page 1") && figure.includes("[Figure 2: The harbour wall"),
+        `a caption was taken for a page: ${figure}`
+      )
+      await choose("garden.pdf", textPdf(["Tomatoes need sun.", null, "The quokka came to the gate."]))
+      await tab.until("the PDF to be read again", chip("2 passages"))
 
       await choose("scan.pdf", textPdf([null]))
       await tab.until(

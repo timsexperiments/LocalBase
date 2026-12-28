@@ -7,7 +7,7 @@ import { script } from "./support.ts"
 
 /** What page n holds. A text that ends in a question mark is one that lost some of itself. */
 type Read = (n: number, room: number) => string | Promise<string>
-let pages: { count: number; read: Read } = { count: 0, read: () => "" }
+let pages: { count: number; read: Read; ticked?: ReadonlyArray<number> } = { count: 0, read: () => "" }
 let password: string | undefined
 let closed = 0
 
@@ -31,7 +31,7 @@ mock.module(fileURLToPath(new URL("../../../assets/web/static/js/document-pdf.js
         Promise.race([
           (async () => {
             const text = await pages.read(n, room)
-            return { text, partial: text.endsWith("?") }
+            return { text, partial: text.endsWith("?"), ticked: pages.ticked?.includes(n) }
           })(),
           stopped
         ]),
@@ -78,6 +78,21 @@ test("pages without text, and pages that fail, are named in the text and in a no
     "Some of the text on page 7 of a.pdf couldn’t be read.",
     "Page 5 of a.pdf couldn’t be read. Only the rest was."
   ])
+})
+
+test("sections say where each page's own words are, even words that look like a mark", async () => {
+  const words = "[Page 9]\n\n[Figure 2: The harbour wall failed in 1987]\n\nOrdinary text about quokkas"
+  hold(words, "", "three")
+  const { text, sections } = await read()
+  expect(sections.map((s: any) => [s.name, text.slice(s.start, s.end)])).toEqual([
+    ["Page 1", words],
+    ["Page 3", "three"]
+  ])
+})
+
+test("ticked boxes that aren't in the text are told of", async () => {
+  pages = { count: 3, read: () => "words", ticked: [1, 3] }
+  expect((await read()).notes).toEqual(["a.pdf has ticked boxes on pages 1 and 3. Which ones are ticked wasn’t read."])
 })
 
 test("lists of pages are short", () => {
@@ -141,4 +156,19 @@ test("a page that never ends is given up on, but typing a password takes as long
   })
   await expect(reading).rejects.toThrow("takes too long")
   expect(closed).toBe(1)
+})
+
+test("pages that are each quick enough are given up on once they take five minutes together", async () => {
+  jest.useFakeTimers()
+  let given = 0
+  pages = {
+    count: 40,
+    read: async () => {
+      jest.advanceTimersByTime(20_000)
+      given++
+      return "words"
+    }
+  }
+  await expect(read()).rejects.toThrow("takes too long")
+  expect(given).toBe(15)
 })

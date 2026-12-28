@@ -8,8 +8,12 @@
  * character maps, which PDFs in Chinese, Japanese and Korean may need, become one file: gzip of a line
  * of JSON, {name: [offset, length]}, followed by the maps.
  *
+ * The parser is changed in two places, so that what a page holds is weighed before it is put together:
+ * a small file can make pdf.js build gigabytes. Each character's text goes through weighText, and a
+ * page's annotations go to readAnnotations, both in assets/web/static/js/document-pdf-worker.js.
+ *
  * For another version, change VERSION and SHA256, run it, put the digests it prints in vendor/PINS, and
- * rename the files in src/web/assets.ts and assets/web/static/js/document-pdf.js.
+ * rename the files in src/web/assets.ts and assets/web/static/js/document-pdf*.js.
  */
 import { createHash } from "node:crypto"
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
@@ -21,6 +25,16 @@ import { gunzipSync, gzipSync } from "node:zlib"
 const VERSION = "6.5.438"
 const SHA256 = "7461aefcd27c4ef0dd76f9ca5760f09466eb6b3f934432670c12132e7b3d6faa"
 const VENDOR = resolve(import.meta.dir, "../assets/web/static/vendor")
+
+const NOTICE = "/* Changed by LocalBase, see scripts/vendor-pdfjs.ts */"
+/** What is in the parser, and what takes its place. */
+const CHANGES = [
+  ["u||m.str.push(d)", "u||m.str.push(globalThis.weighText(d))"],
+  [
+    `util_shadow(this,"annotations",Array.isArray(e)?e:[])`,
+    `util_shadow(this,"annotations",globalThis.readAnnotations(e,this.xref,stringToPDFString))`
+  ]
+] as const
 
 const { values } = parseArgs({ options: { check: { type: "boolean", default: false } } })
 const sha256 = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex")
@@ -38,6 +52,13 @@ try {
   if (unpacked.exitCode !== 0) throw new Error("the archive could not be unpacked")
   const file = (path: string) => readFileSync(join(dir, "package", path))
 
+  let parser = file("legacy/build/pdf.worker.min.mjs").toString("utf8")
+  for (const [theirs, ours] of CHANGES) {
+    if (parser.split(theirs).length !== 2) throw new Error(`the parser doesn't have ${theirs} once`)
+    parser = parser.replace(theirs, NOTICE + ours)
+  }
+  const changed = Buffer.from(parser)
+
   const maps = readdirSync(join(dir, "package/cmaps"))
     .filter((name) => name.endsWith(".bcmap"))
     .sort()
@@ -52,11 +73,11 @@ try {
     ...(
       [
         [`pdfjs-${VERSION}.min.mjs`, "legacy/build/pdf.min.mjs"],
-        [`pdfjs-worker-${VERSION}.min.mjs`, "legacy/build/pdf.worker.min.mjs"],
         ["pdfjs-LICENSE", "LICENSE"],
         ["pdfjs-cmaps-LICENSE", "cmaps/LICENSE"]
       ] as const
     ).map(([name, from]) => [name, file(from), file(from)] as const),
+    [`pdfjs-worker-${VERSION}.min.mjs`, changed, changed],
     [`pdfjs-cmaps-${VERSION}.gz`, pack, gzipSync(pack, { level: 9 })]
   ]
   for (const [name, bytes, stored] of files) {
