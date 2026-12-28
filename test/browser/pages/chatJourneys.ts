@@ -270,6 +270,45 @@ const OTHER_TAB_REPLIES: ReadonlyArray<Journey> = [
     }
   },
   {
+    name: "a reply is whole in both tabs when the one that got it is slow to save it and its run is gone",
+    run: async ({ tab: a }) => {
+      await keepChats(a, true)
+      await openNewChat(a)
+      await say(a, "the start")
+      const chat: string = await a.evaluate(ADDRESS)
+      await a.withTabBeside(async (b) => {
+        await b.open(chat)
+        await b.until("the chat", replyIncludes("Answer to the start"))
+        const later = (ms: number) => () => Bun.sleep(ms).then(() => undefined)
+        const stops = [
+          await a.intercept("*/_localbase/runs/run*", later(80)),
+          await b.intercept("*/_localbase/runs/*/events", later(250))
+        ]
+        await sendMessage(a, "fake:slow 20")
+        await b.until("a word about where the reply arrives", ARRIVING, 4000)
+        await a.evaluate(`{
+          const put = IDBObjectStore.prototype.put
+          IDBObjectStore.prototype.put = function (value) {
+            for (const end = performance.now() + 150; performance.now() < end; );
+            return put.call(this, value)
+          }
+        }`)
+        await a.until("the reply to end", replyEnded)
+        await needWholeReply(b, 20)
+        await Bun.sleep(800) // for what the other tab may still do to it
+        await needWholeReply(a, 20)
+        await needWholeReply(b, 20)
+        const [saved] = await a.evaluate(SAVED)
+        const { text, interrupted } = saved.messages.at(-1)
+        need(text.trim().endsWith("w20") && !interrupted, `saved: ${JSON.stringify(saved.messages.at(-1))}`)
+        const said = await b.evaluate(`document.querySelector("[data-error-box]").textContent`)
+        need(said === "", `the other tab says: ${said}`)
+        for (const stop of stops) await stop()
+      })
+      await keepChats(a, false)
+    }
+  },
+  {
     name: "a reply whose tab is closed goes on in the tab that is left",
     run: async ({ tab: a }) => {
       await keepChats(a, true)
@@ -354,6 +393,64 @@ const STORAGE: ReadonlyArray<Journey> = [
       }
       need((await savedText(tab)).includes("Answer to the first while full"), "the first message is not on the device")
       await keepChats(tab, false)
+    }
+  },
+  {
+    name: "with the device full, Chat says that files aren't kept, and says so when this tab fills up too",
+    run: async ({ tab, dir }) => {
+      await keepChats(tab, true)
+      const says = (text: string) =>
+        `document.querySelector("[data-error-box]").textContent.includes(${JSON.stringify(text)})`
+      const file = join(dir, "note.txt")
+      await Bun.write(file, "a note")
+      await openNewChat(tab)
+      await tab.evaluate(
+        `IDBObjectStore.prototype.put = () => { throw new DOMException("Full.", "QuotaExceededError") }`
+      )
+      await say(tab, "a first")
+      await tab.until("a word about this tab", says("It is kept until this tab closes."))
+      await tab.chooseFile("[data-attach-input]", file)
+      await tab.until("the file", `!!document.querySelector("[data-attachments] li")`)
+      // The fake backend answers a message with a file in words of its own.
+      await sendMessage(tab, "What does it say?")
+      await tab.until("a word about the file", says("its files go when you leave this page"))
+      await tab.until("the reply to end", `(${replyIncludes("hello from")}) && ${replyEnded}`)
+
+      await tab.evaluate(`Storage.prototype.setItem = () => { throw new DOMException("Full.", "QuotaExceededError") }`)
+      await say(tab, "a second")
+      await tab.until("a word about the message", says("could not be kept"))
+      await tab.evaluate(click(".chat-head [data-new-chat]"))
+      await tab.until("an empty chat", `document.querySelectorAll("[data-messages] article").length === 0`)
+      need(!(await tab.evaluate(says("could not be kept"))), "the word about one chat stays over the next")
+      await say(tab, "another chat")
+      await tab.until("a word about the other chat", says("This chat could not be kept"))
+      await tab.open("/app/models")
+      await keepChats(tab, false)
+    }
+  },
+  {
+    name: "a tab on another page lets go of its copy of a chat that is deleted elsewhere",
+    run: async ({ tab: a }) => {
+      await keepChats(a, true)
+      await openNewChat(a)
+      await say(a, "a lamp")
+      const chat: string = await a.evaluate(ADDRESS)
+      const copy = `Object.entries(sessionStorage).some(([key, value]) => /chat[.]tab/.test(key) && value.includes("a lamp"))`
+      await a.evaluate(`IDBObjectStore.prototype.put = () => { throw new DOMException("Full.", "QuotaExceededError") }`)
+      await say(a, "while it is full")
+      await a.until("this tab's copy", copy)
+      await a.open("/app/models")
+      await a.withTabBeside(async (b) => {
+        await b.open(chat)
+        await b.until("the chat", replyIncludes("Answer to a lamp"))
+        need(await a.evaluate(copy), "the copy went before the chat did")
+        await b.evaluate(click("[data-chat-menu]"))
+        await b.until("the chat's menu", `document.querySelector("[data-option-delete]")?.checkVisibility()`)
+        await b.evaluate(click("[data-option-delete]"))
+        await b.evaluate(click("[data-option-confirm]"))
+        await a.until("the copy to go", `!${copy}`)
+      })
+      await keepChats(a, false)
     }
   },
   {
