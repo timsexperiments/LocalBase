@@ -44,7 +44,7 @@ export const deviceBackends = Effect.fnUntraced(function* (root: Root, store: St
     const { backendId, unavailable, recommendation } = yield* selectionOf(device, entry, readable)
     if (unavailable) return answer("", "no")
     if (backendId !== "") {
-      const backend = registry.get(backendId)
+      const backend = device.registry.get(backendId)
       return answer(backendId, "yes", backend !== undefined && cpuOnlyBackend(backend))
     }
     const installed = readable.size > 0 && [...readable.values()].every(complete)
