@@ -195,6 +195,17 @@ export const lab = Effect.fnUntraced(function* (u: UI, r: Req, w: Res, tab: stri
     }
     case "video": {
       const models = readyVideoModels(u)
+      const asked = r.queryGet("picture")
+      if (asked !== "" && models.length > 0) {
+        const able = models.findIndex((m) => m.Image)
+        if (able < 0) data.Notice = "No video model here can start from a picture."
+        else if (results(u).get(ownerOf(u, r), asked)?.ctype !== "image/png") {
+          data.Notice = "That picture is no longer here. Choose another, or describe the video."
+        } else {
+          data.StartFrom = "/app/lab/results/" + asked
+          models.unshift(...models.splice(able, 1))
+        }
+      }
       data.Models = models
       if (models.length > 0) data.VideoModel = models[0]
       data.RecentPictures = yield* recentPictures(u, r)

@@ -54,6 +54,7 @@ import s42 from "../../assets/web/static/js/voices.js" with { type: "file" }
 import s43 from "../../assets/web/static/vendor/PINS" with { type: "file" }
 import s44 from "../../assets/web/static/vendor/htmx-2.0.10.min.js" with { type: "file" }
 import s45 from "../../assets/web/static/vendor/htmx-LICENSE" with { type: "file" }
+import s46 from "../../assets/web/static/js/picture.js" with { type: "file" }
 import t_admin from "../../assets/web/templates/admin.html" with { type: "text" }
 import t_backends from "../../assets/web/templates/backends.html" with { type: "text" }
 import t_chat from "../../assets/web/templates/chat.html" with { type: "text" }
@@ -110,6 +111,7 @@ export const STATIC_FILES: ReadonlyArray<readonly [string, string]> = [
   ["js/lab.js", s28],
   ["js/markdown.js", s29],
   ["js/person.js", s30],
+  ["js/picture.js", s46],
   ["js/requests.js", s31],
   ["js/runs.js", s32],
   ["js/search-core.js", s33],

@@ -153,6 +153,7 @@ export const makeUI = (d: Deps): WebUI => {
   add("GET /app/studio/tile/{id}", need("models:read", studio.studioTile))
   add("GET /app/lab/voices", need("models:read", lab.labVoiceOptions))
   add("POST /app/lab/image", mutating("inference:image", lab.labImage))
+  add("POST /app/lab/image/source", uploading("inference:image", image.SOURCE_FORM_LIMIT, image.labImageSource))
   add("POST /app/lab/speech", mutating("inference:speech", speech.labSpeech))
   add("POST /app/lab/transcribe", uploading("inference:transcription", 26 << 20, lab.labTranscribe))
   add("POST /app/lab/transcribe/{id}/again", mutating("inference:transcription", lab.labTranscribeAgain))

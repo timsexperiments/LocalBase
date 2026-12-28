@@ -16,10 +16,10 @@ import type { Req, Res } from "./http.ts"
 import { field, optionalNumber, parseJSON, records, str } from "./json.ts"
 import { isObject } from "../shared/guards.ts"
 import { RESULT_TTL, decodeBase64, labOutcome, ownerOf, results } from "./lab.ts"
-import { type ImageRequest, IMAGE_SHAPES, changeByID, lookByID } from "./labimage.ts"
+import { type ImageRequest, IMAGE_SHAPES, changeByID, lookByID, nearestShape } from "./labimage.ts"
 import { type SpeechJob, type WaveBar, speechItems } from "./labspeech.ts"
 import { type LabSegment, type TranscriptRequest, languageName, segment } from "./labtranscript.ts"
-import { type VideoRequest, videoItems } from "./labvideo.ts"
+import { type VideoRequest, readyVideoModels, videoItems } from "./labvideo.ts"
 
 /** The media routes a Lab run may target, by tool. */
 const LAB_TARGETS: Readonly<Record<string, string>> = {
@@ -62,6 +62,8 @@ export const decodeRun = (v: unknown): LabRun | undefined => {
 
 export interface LabPicture {
   readonly Index: string
+  /** The result that holds it. */
+  readonly ID: string
   readonly URL: string
   readonly Seed: number
   Removed: boolean
@@ -270,6 +272,8 @@ export interface LabItemView {
   /** Placeholders while it is made. */
   Tiles: Array<number> | undefined
   Image: string
+  /** A video can start from its pictures. */
+  Animate: boolean
   Audio: string
   Transcript: string
   Ago: string
@@ -316,6 +320,7 @@ export const itemView = (v: Partial<LabItemView>): LabItemView => ({
   Pictures: undefined,
   Tiles: undefined,
   Image: "",
+  Animate: false,
   Audio: "",
   Transcript: "",
   Ago: "",
@@ -384,6 +389,7 @@ export const labItem = Effect.fnUntraced(function* (u: UI, r: Req, run: LabRun) 
       for (const [shape, sizes] of Object.entries(IMAGE_SHAPES)) {
         if (sizes.standard === q.Size || sizes.large === q.Size) v.Shape = shape
       }
+      if (v.Shape === "") v.Shape = nearestShape(q.Size)
       v.Model = q.Model
       if (q.Source !== "") {
         v.Edited = true
@@ -437,8 +443,10 @@ export const labItem = Effect.fnUntraced(function* (u: UI, r: Req, run: LabRun) 
       const d = held.data
       const pictures = d.pictures.filter((p) => !p.Removed)
       v.Pictures = pictures
-      if (tool === "image" && pictures.length > 0) v.Image = (pictures[0] as LabPicture).URL
-      else if (d.text !== "" || tool === "transcribe") {
+      if (tool === "image" && pictures.length > 0) {
+        v.Image = (pictures[0] as LabPicture).URL
+        v.Animate = Auth.can(u.caller(r), "inference:video") && readyVideoModels(u).some((m) => m.Image)
+      } else if (d.text !== "" || tool === "transcribe") {
         v.Transcript = d.text
         v.Segments = [...d.segments]
         v.Language = languageName(d.language)
@@ -468,9 +476,11 @@ const collect = Effect.fnUntraced(function* (u: UI, r: Req, run: LabRun, tool: s
       records(field(out, "data")).forEach((d, i) => {
         const img = decodeBase64(str(d.b64_json))
         if (img === undefined) return
+        const id = results(u).put(owner, "image/png", img)
         const pic: LabPicture = {
           Index: String(i),
-          URL: "/app/lab/results/" + results(u).put(owner, "image/png", img),
+          ID: id,
+          URL: "/app/lab/results/" + id,
           Seed: optionalNumber(d.seed) ?? (seed === undefined ? 0 : seed.Seed + i),
           Removed: false
         }

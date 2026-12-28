@@ -9,6 +9,8 @@ See the [versioning policy](docs/versioning.md) for what is stable before 1.0.
 ### Added
 
 - **A seed for videos:** `POST /v1/videos` takes a `seed`, and the AI SDK adapter passes it on. Without one, the model's own seed is used, as before.
+- **Edit your own picture:** "Edit a picture" on Image takes a PNG, JPEG or WebP, when a model here can edit. The page scales it down, turns it upright and leaves out where it was taken before it reaches LocalBase.
+- **"Animate" on a picture** starts a video from it. On Video, the starting picture is out of "More" and shown above the prompt.
 
 ### Changed
 
@@ -28,7 +30,6 @@ See the [versioning policy](docs/versioning.md) for what is stable before 1.0.
 - **"Make again" makes another video.** It sent the same seed each time, so the clip came out the same. A seed can be fixed under "More", and each video shows the one it used.
 - **"Avoid" is shown only for picture and video models it has an effect on.** The others ignore it.
 - **"Vary" on a picture is now "Another",** which is what it does: the same words with a new seed.
-
 
 ## [0.0.1] - Unreleased
 

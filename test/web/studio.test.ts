@@ -215,6 +215,46 @@ describe("an edit", () => {
     expect(studio.api.last.path).toBe(`${RUNS}/v1/images/edits`)
   })
 
+  test("starts from a picture of one's own, kept without what else its file says", async () => {
+    const chunk = (type: string, data: Uint8Array) => {
+      const head = Buffer.alloc(8)
+      head.writeUInt32BE(data.length)
+      head.write(type, 4, "latin1")
+      return Buffer.concat([head, data, Buffer.alloc(4)])
+    }
+    const size = (width: number, height: number) => {
+      const b = Buffer.alloc(13)
+      b.writeUInt32BE(width)
+      b.writeUInt32BE(height, 4)
+      return b
+    }
+    const file = (width: number, height: number, ...extra: ReadonlyArray<Buffer>) =>
+      new Uint8Array(
+        Buffer.concat([
+          PNG.subarray(0, 8),
+          chunk("IHDR", size(width, height)),
+          ...extra,
+          chunk("IDAT", bytes("pixels")),
+          chunk("IEND", bytes(""))
+        ])
+      )
+    const { studio } = await openEditor()
+    const add = async (picture: Uint8Array | string) => {
+      const answer = await studio.upload("/app/lab/image/source", {}, { picture: ["me.png", picture] })
+      return { status: answer.status, ...(JSON.parse(answer.body) as { url?: string; error?: string }) }
+    }
+    const { url } = await add(file(640, 896, chunk("eXIf", bytes("GPS 52.37")), chunk("tEXt", bytes("Author"))))
+    const source = url!.split("/").pop()!
+    const kept = file(640, 896)
+    expect(results(studio.ui).get(owner, source)?.body).toEqual(kept)
+    await studio.post(GENERATE, { ...edit, source })
+    const read = readMultipart(studio.api.last.contentType, studio.api.last.body)
+    expect("form" in read && read.form.get("image")?.map((v) => v.file)).toEqual([kept])
+    for (const bad of ["GIF89a", file(4096, 64), file(0, 64), kept.slice(0, -4)]) {
+      expect(await add(bad)).toEqual({ status: 400, error: expect.stringContaining("could not be used") })
+    }
+  })
+
   test("never becomes a new picture instead, and never uses someone else's", async () => {
     const { studio, picture, source } = await openEditor()
     const theirs = results(studio.ui).put("someone-else", "image/png", picture)
@@ -362,6 +402,21 @@ describe("a video", () => {
     expect(app.api.sent[0]!.seed).toBe(asked.seed)
     app.api.replies[`POST ${VIDEOS}`] = [429, { error: { code: "video_job_busy", message: "x" } }]
     expectText((await app.post(`${page}/again`)).body, ["One video at a time"])
+  })
+
+  test("opens with a kept picture to animate, for someone who may", async () => {
+    const deps = await computer({ installed: [MODEL], selected: { video: [MODEL] } })
+    const studio = openStudio(deps)
+    await studio.post(GENERATE, { prompt: "a boat" })
+    studio.runs.get("run_1")!.status = "completed"
+    const item = (await studio.get("/app/lab/runs/run_1")).body
+    const link = /href="(\/app\/studio\/video\?picture=([0-9a-f]{32}))"/.exec(item)
+    expectText((await studio.get(link![1]!)).main, [`data-start-from="/app/lab/results/${link![2]}"`])
+    const gone = (await studio.get("/app/studio/video?picture=nope")).main
+    expectText(gone, ["no longer here"], ["data-start-from"])
+    const without = openStudio({ ...deps, as: ["models:read", "inference:image"] })
+    without.add({ status: "completed" })
+    expectText((await without.get("/app/lab/runs/run_1")).body, ["data-result-img"], ["Animate"])
   })
 
   test("made again is another take, unless a seed is asked for", async () => {

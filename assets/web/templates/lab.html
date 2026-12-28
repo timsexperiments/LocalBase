@@ -29,12 +29,15 @@
     <div class="composer-box lab-box">
       <div class="image-source" data-image-source hidden>
         <img class="image-source-thumb" alt="">
-        <p class="min-w-0 flex-1 text-sm"><span class="block font-semibold">Editing this picture</span><span class="block text-muted">Change the words below.</span></p>
+        <p class="min-w-0 flex-1 text-sm"><span class="block font-semibold">Editing this picture</span><span class="block text-muted" data-source-note>Change the words below.</span></p>
         <button type="button" class="icon-btn" data-source-clear aria-label="Stop editing this picture">{{template "icon-x"}}</button>
       </div>
       <p class="sr-only" role="status" data-source-status></p>
+      <p class="px-2 text-sm text-muted empty:hidden" role="status" data-source-said></p>
       <input type="hidden" name="source">
+      {{if .CanEdit}}<input type="file" class="sr-only text-base" accept="image/png,image/jpeg,image/webp" data-own-picture tabindex="-1" aria-label="Picture to edit">{{end}}
       <div class="lab-chips">
+        {{if .CanEdit}}<button type="button" class="chip lab-chip" data-pick-picture>Edit a picture</button>{{end}}
         {{template "lab-chip" (dict "Sheet" "image-shape" "Name" "shape" "Label" "Shape" "Value" "Square")}}
         {{template "lab-chip" (dict "Sheet" "image-change" "Name" "change" "Label" "How much to change" "Value" "Change some")}}
         {{template "lab-chip" (dict "Sheet" "image-look" "Name" "look" "Label" "Look" "Value" "Plain")}}
@@ -107,20 +110,37 @@
 
   {{if eq .Tab "video"}}
   {{if not .CanVideo}}{{template "lab-denied" "video generation"}}{{else if not .Models}}{{template "lab-none" (dict "Word" "video" "Filter" "video" "CanGet" .CanManage)}}{{else}}
-  <form class="lab-dock" data-docked aria-label="Make a video" hx-post="/app/lab/video" hx-encoding="multipart/form-data" hx-target="#lab-result" hx-swap="outerHTML" hx-disabled-elt="find button[type=submit]" data-video-form>
+  <form class="lab-dock" data-docked aria-label="Make a video"{{with .StartFrom}} data-start-from="{{.}}"{{end}} hx-post="/app/lab/video" hx-encoding="multipart/form-data" hx-target="#lab-result" hx-swap="outerHTML" hx-disabled-elt="find button[type=submit]" data-video-form>
     <div class="composer-box lab-box">
+      <div class="image-source" data-video-start hidden>
+        <img class="image-source-thumb" alt="Starting picture, as it will be used">
+        <p class="min-w-0 flex-1 text-sm"><span class="block font-semibold">Starting picture</span><span class="block text-muted">Cropped to fill the video.</span></p>
+        <button type="button" class="icon-btn" data-video-clear aria-label="Remove the starting picture">{{template "icon-x"}}</button>
+      </div>
+      <p class="px-2 text-sm text-muted empty:hidden" role="status" data-video-said></p>
       <div class="lab-chips">
         {{if gt (len .Models) 1}}{{template "lab-chip" (dict "Sheet" "lab-model" "Name" "model" "Label" "Model" "Value" (index .Models 0).Name)}}{{end}}
-        <button type="button" class="chip lab-chip gap-1" data-open-sheet="lab-more" aria-haspopup="dialog" data-video-chip{{if not .VideoModel.Image}} hidden{{end}}><span class="font-normal text-muted">Start from</span> <span data-video-chip-value>Words</span></button>
+        <button type="button" class="chip lab-chip gap-1" data-open-sheet="video-start" aria-haspopup="dialog" data-video-chip{{if not .VideoModel.Image}} hidden{{end}}><span class="font-normal text-muted">Start from</span> <span data-video-chip-value>Words</span></button>
         <button type="button" class="chip lab-chip" data-open-sheet="lab-more" aria-haspopup="dialog">More</button>
       </div>
       {{template "lab-field" (dict "Name" "prompt" "Label" "Prompt" "Max" 16384 "Placeholder" "Describe the video" "Action" "Generate video")}}
     </div>
-    {{if eq (len .Models) 1}}<input type="hidden" name="model" value="{{(index .Models 0).ID}}">{{end}}
+    {{if eq (len .Models) 1}}<input type="hidden" name="model" value="{{.VideoModel.ID}}"{{if .VideoModel.Image}} data-frame="{{.VideoModel.Width}}x{{.VideoModel.Height}}"{{end}}>{{end}}
+    <dialog id="video-start" class="sheet lg:mb-auto lg:rounded-3xl lg:border-b" aria-labelledby="video-start-title">
+      {{template "sheet-head" (dict "ID" "video-start-title" "Title" "Starting picture")}}
+      <div class="grid gap-3 px-4 pb-3">
+        <p class="text-sm text-muted">The video starts with this picture and moves on from it. It’s optional.</p>
+        <input class="input max-w-full" type="file" name="input_reference" aria-label="Starting picture" accept="image/png,image/jpeg,image/webp" data-video-source>
+        {{with .RecentPictures}}<div class="grid gap-1"><span class="text-sm text-muted">Or use a recent picture</span>
+          <ul class="flex gap-2 overflow-x-auto p-0.5">{{range .}}<li class="shrink-0"><button type="button" class="video-recent" data-video-use="{{.URL}}" aria-label="Use this picture"><img src="{{.URL}}" alt="" class="size-full object-cover" data-result-img></button></li>{{end}}</ul>
+        </div>{{end}}
+        <p class="text-sm text-muted empty:hidden" role="status" data-video-said></p>
+      </div>
+    </dialog>
     {{if gt (len .Models) 1}}<dialog id="lab-model" class="sheet lg:mb-auto lg:rounded-3xl lg:border-b" aria-labelledby="lab-model-title">
       {{template "sheet-head" (dict "ID" "lab-model-title" "Title" "Model")}}
       <fieldset class="list-group mx-4 mb-2" hx-get="/app/lab/video/options" hx-target="#lab-video-options" hx-swap="outerHTML" hx-trigger="change" hx-include="this" hx-disabled-elt="unset"><legend class="sr-only">Model</legend>
-        {{range $i, $m := .Models}}<label class="list-row cursor-pointer"><input type="radio" name="model" value="{{$m.ID}}" data-label="{{$m.Name}}" {{if eq $i 0}}checked{{end}} class="tick"><span class="flex-1">{{$m.Name}}{{if $m.Active}} <span class="font-normal text-muted">· current</span>{{end}}</span></label>{{end}}
+        {{range $i, $m := .Models}}<label class="list-row cursor-pointer"><input type="radio" name="model" value="{{$m.ID}}" data-label="{{$m.Name}}" {{if $m.Image}}data-frame="{{$m.Width}}x{{$m.Height}}"{{end}} {{if eq $i 0}}checked{{end}} class="tick"><span class="flex-1">{{$m.Name}}{{if $m.Active}} <span class="font-normal text-muted">· current</span>{{end}}{{if not $m.Image}}<span class="block text-sm font-normal text-muted">Starts from words only</span>{{end}}</span></label>{{end}}
       </fieldset>
     </dialog>{{end}}
     <dialog id="lab-more" class="sheet lg:mb-auto lg:rounded-3xl lg:border-b" aria-labelledby="lab-more-title">
@@ -577,21 +597,6 @@
 <div id="lab-video-options" class="grid gap-3">
   {{with .VideoModel}}
   <p class="text-sm text-muted">{{.Length}}, {{.Shape}}. It can take up to {{.Limit}} and uses a lot of memory while it runs.</p>
-  {{if .Image}}
-  <div class="grid gap-2"><span id="lab-start-label" class="font-semibold">Starting picture <span class="font-normal text-muted">(optional)</span></span>
-    <input class="input max-w-full" type="file" name="input_reference" aria-labelledby="lab-start-label" accept="image/png,image/jpeg,image/webp" data-video-source data-width="{{.Width}}" data-height="{{.Height}}">
-    {{with $.RecentPictures}}<div class="grid gap-1"><span class="text-sm text-muted">Or use a recent picture</span>
-      <ul class="flex gap-2 overflow-x-auto">{{range .}}<li class="shrink-0"><button type="button" class="video-recent" data-video-use="{{.URL}}" aria-label="Use this picture"><img src="{{.URL}}" alt="" class="size-full object-cover" data-result-img></button></li>{{end}}</ul>
-    </div>{{end}}
-    <p class="text-sm text-muted" data-video-status aria-live="polite">It is cropped to fill the frame.</p>
-    <div class="flex items-end gap-2">
-      <img alt="Starting picture, as it will be used" class="hidden max-h-48 w-auto rounded-xl" data-video-preview>
-      <button type="button" class="btn btn-quiet" data-video-clear hidden>Remove picture</button>
-    </div>
-  </div>
-  {{else}}
-  <p class="text-sm text-muted">This model starts from words only.</p>
-  {{end}}
   {{if .Avoids}}<label class="grid gap-1"><span class="field-label">Avoid <span class="font-normal text-muted">(negative prompt)</span></span>
     <input class="input" name="negative_prompt" maxlength="16384" autocomplete="off"></label>{{end}}
   {{end}}
@@ -659,6 +664,7 @@
     <button type="button" class="viewer-act" data-edit-picture="{{$p.URL}}" data-prompt="{{$i.Prompt}}" data-look="{{$i.Look}}" title="Start a new picture from this one">{{template "icon-edit"}}<span>Edit</span></button>
     <button type="button" class="viewer-act" data-close-sheet hx-post="/app/lab/runs/{{$i.ID}}/again" hx-vals='{"mode":"new","picture":"{{$p.Index}}"}' hx-target="#lab-result" hx-swap="outerHTML" title="The same prompt with a new seed">{{template "icon-shuffle"}}<span>Another</span></button>
     {{end}}
+    {{if $i.Animate}}<a class="viewer-act" href="/app/studio/video?picture={{$p.ID}}" title="Start a video from this picture">{{template "icon-play-small"}}<span>Animate</span></a>{{end}}
     <button type="button" class="viewer-act" data-view-details aria-expanded="false" aria-controls="details-{{$i.ID}}-{{$p.Index}}">{{template "icon-info"}}<span>Details</span></button>
     <div class="viewer-panel" id="details-{{$i.ID}}-{{$p.Index}}" hidden>
         <p class="whitespace-pre-wrap wrap-anywhere">{{$i.Prompt}}</p>

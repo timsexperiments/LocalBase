@@ -1,6 +1,7 @@
 // Image only (loaded on the Image tab, as video.js is on Video): the picture viewer, and Edit
 // with a picture as its source. Every other tool loads lab.js without it.
 import { fill, syncChips } from "./lab-prompt.js";
+import { coverPicture, editSize, openPicture } from "./picture.js";
 
 // --- the picture viewer ---------------------------------------------------------------
 // One <dialog> per picture; previous and next move between them.
@@ -190,7 +191,7 @@ const canEdit = (form) => !!form?.querySelector('[name="model"][data-edits]');
 
 // The picture being edited, or none. While editing, only models that can edit
 // are on offer, and stopping goes back to the model that was chosen.
-function setSource(form, url = "") {
+function setSource(form, url = "", own = false) {
   const row = form.querySelector("[data-image-source]");
   if (!row) return;
   const editing = !!url && canEdit(form);
@@ -200,8 +201,11 @@ function setSource(form, url = "") {
   row.hidden = !editing;
   form.elements.source.value = editing ? url.split("/").pop() : "";
   form.toggleAttribute("data-editing", editing);
-  document.getElementById("lab-prompt").placeholder = editing ? "Describe what to change" : "Describe the picture";
-  form.querySelector("[data-source-status]").textContent = editing ? "Editing this picture. Change the words below." : "";
+  // An own picture has no words yet: they say how the new one looks, not what to do.
+  const note = own ? "Describe how it should look, all of it." : "Change the words below.";
+  row.querySelector("[data-source-note]").textContent = note;
+  document.getElementById("lab-prompt").placeholder = !editing ? "Describe the picture" : own ? "Describe the new picture" : "Describe what to change";
+  form.querySelector("[data-source-status]").textContent = editing ? `Editing this picture. ${note}` : "";
   const models = [...form.querySelectorAll('input[type=radio][name="model"]')];
   const chosen = models.find((r) => r.checked);
   if (editing && chosen && !chosen.hasAttribute("data-edits")) {
@@ -221,6 +225,50 @@ function setSource(form, url = "") {
   syncChips(form);
   syncAvoid(form);
 }
+
+// A picture of one's own: it is made ready here, and only that copy is sent to LocalBase.
+const adding = new WeakSet();
+
+function saySource(form, text) {
+  form.querySelector("[data-source-said]").textContent = text;
+}
+
+async function addPicture(form, file) {
+  adding.add(form);
+  saySource(form, "Adding the picture…");
+  try {
+    const image = await openPicture(file);
+    const body = new FormData();
+    body.append("picture", await coverPicture(image, ...editSize(image.naturalWidth, image.naturalHeight)), "picture.png");
+    const headers = { ...JSON.parse(document.body.getAttribute("hx-headers")), "HX-Request": "true" };
+    const response = await fetch("/app/lab/image/source", { method: "POST", headers, body }).catch(() => {
+      throw new Error("LocalBase could not be reached. Choose the picture again.");
+    });
+    const answer = await response.json().catch(() => ({}));
+    if (!answer.url) throw new Error(answer.error ?? "The picture could not be added. Reload the page and try again.");
+    saySource(form, "");
+    setSource(form, answer.url, true);
+    document.getElementById("lab-prompt").focus({ preventScroll: true });
+  } catch (error) {
+    saySource(form, error.message);
+  } finally {
+    adding.delete(form);
+  }
+}
+
+document.addEventListener("click", (event) => {
+  event.target.closest?.("[data-pick-picture]")?.form.querySelector("[data-own-picture]").click();
+});
+document.addEventListener("change", (event) => {
+  const input = event.target;
+  if (!input.matches?.("[data-own-picture]") || !input.files[0] || adding.has(input.form)) return;
+  addPicture(input.form, input.files[0]);
+  input.value = ""; // so the same file can be chosen again
+});
+// Not before the picture is there, or a new one would be made from the words alone.
+document.addEventListener("htmx:beforeRequest", (event) => {
+  if (adding.has(event.detail.elt)) event.preventDefault();
+});
 
 // Once a run has started, the next picture starts fresh.
 document.addEventListener("htmx:afterRequest", (event) => {

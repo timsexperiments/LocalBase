@@ -116,13 +116,9 @@ export const recentPictures = (u: UI, r: Req) =>
     return out
   })
 
-/** Refreshes the profile and picture input on a model change. */
-export const labVideoOptions = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
-  yield* u.render(r, w, "lab", {
-    VideoModel: videoModel(u, r.queryGet("model")),
-    RecentPictures: yield* recentPictures(u, r)
-  })
-})
+/** Refreshes the settings that depend on the model. */
+export const labVideoOptions = (u: UI, r: Req, w: Res) =>
+  u.render(r, w, "lab", { VideoModel: videoModel(u, r.queryGet("model")) })
 
 export const labVideo = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   const form = yield* r.multipartForm()
