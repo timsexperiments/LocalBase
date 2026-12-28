@@ -98,12 +98,63 @@ describe("management", () => {
     await manage(g, [{ action: "refresh", modelId: OTHER }, "400 validation_failed"])
   })
 
+  test("removes a model in one step, whatever it was chosen for, and another becomes the default", async () => {
+    const g = await withInstalled(CHAT_MODEL, OTHER)
+    const { size } = fs.statSync(file(g, CHAT_MODEL))
+    fs.writeFileSync(file(g, CHAT_MODEL) + ".partial", "half")
+    await manage(g, [act("enable"), "200"])
+    await post(g, DEFAULTS, [HOST, { models: [CHAT_MODEL, OTHER] }, "200"])
+    const refused = await ask(g, READER, "POST", MANAGEMENT, act("remove", CHAT_MODEL))
+    expect(outcome(refused)).toBe("403 insufficient_permissions")
+    await manage(g, [act("remove", CHAT_MODEL), "200", `"action":"remove"`, `"freedBytes":${size + 4}`])
+    expect(fs.readdirSync(g.root.modelsDir("llm")).filter((name) => name.includes(".partial"))).toEqual([])
+    expect([CHAT_MODEL, OTHER].map((id) => fs.existsSync(file(g, id)))).toEqual([false, true])
+    expect(await savedConfig(g)).toMatchObject({ active: { llm: OTHER }, selected: { llm: [OTHER] } })
+    expect((await savedConfig(g)).defaultLlms).toBeUndefined()
+    // The last one goes too. The computer then waits for a first model, as a new one does.
+    await manage(g, [act("remove"), "200"], [act("remove", "nope"), "404 model_not_found"])
+    expect(fs.existsSync(file(g, OTHER))).toBe(false)
+    expect((await savedConfig(g)).active["llm"]).toBe(OTHER)
+  })
+
+  test("keeps the files a removed model shares with one still here, and only those", async () => {
+    const [q4, q8] = ["flux2-klein-4b-q4_0", "flux2-klein-4b-q8_0"] as const
+    const g = await newGateway()
+    const dir = g.root.modelsDir("image")
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
+    for (const id of [q4, q8]) installSparse(dir, g.cat.byId(id)!)
+    await manage(g, [act("enable", q4), "200"], [act("enable", q8), "200"], [act("remove", q4), "200"])
+    const names = (id: string) => g.cat.byId(id)!.artifacts.map((a) => a.filename)
+    expect(fs.readdirSync(dir).sort()).toEqual(names(q8).sort())
+    await manage(g, [act("remove", q8), "200"])
+    expect(fs.readdirSync(dir)).toEqual([])
+  })
+
+  test("removes an import's own folder, never the file it was copied from or a folder behind a link", async () => {
+    const library = await newTestLibrary()
+    const g = await newGateway({ library })
+    const original = join(g.root.dir, "original.gguf")
+    fs.writeFileSync(original, "GGUF")
+    for (const id of ["mine", "linked"]) await addImport(library, id, "chat", { kind: "local", path: original }, true)
+    const folder = (id: string) => join(library.root.dir, "models", "imported", id)
+    const elsewhere = join(g.root.dir, "elsewhere")
+    fs.renameSync(folder("linked"), elsewhere)
+    fs.symlinkSync(elsewhere, folder("linked"))
+    await manage(g, [act("remove", "mine"), "200", `"freedBytes":4`], [act("remove", "linked"), "409 unsafe_path"])
+    expect([original, folder("mine"), join(elsewhere, "w.gguf")].map((p) => fs.existsSync(p))).toEqual([
+      true,
+      false,
+      true
+    ])
+    expect((await Effect.runPromise(library.imported())).map((e) => e.model.id)).toEqual(["linked"])
+  })
+
   test("removes nothing through a link", async () => {
     const g = await withInstalled(CHAT_MODEL)
     const kept = join(g.root.dir, "kept")
     fs.writeFileSync(kept, "x")
     fs.symlinkSync(kept, file(g, OTHER))
-    await manage(g, [act("uninstall"), "409 unsafe_path", "symlink"])
+    await manage(g, [act("uninstall"), "409 unsafe_path", "symlink"], [act("remove"), "409 unsafe_path", "symlink"])
     expect(fs.existsSync(kept)).toBe(true)
   })
 

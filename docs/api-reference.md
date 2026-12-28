@@ -841,9 +841,9 @@ Install state of each catalog model.
 
 ### `POST /_localbase/model-management`
 
-Install, uninstall, enable, disable or activate a model, cancel its install, or take up saved changes.
+Install, remove, uninstall, enable, disable or activate a model, cancel its install, or take up saved changes.
 
-One install runs at a time, in the background. `GET` reports its progress. `models:manage`, or the instance token, cancel and refresh only: this machine's CLI can use the token from the root's lock file, on a request from loopback, for `action: cancel` and `action: refresh` and nothing else. `refresh` has the gateway read the catalog and settings saved under its root again, which the CLI asks for after it changes them.
+One install runs at a time, in the background. `GET` reports its progress. `models:manage`, or the instance token, cancel and refresh only: this machine's CLI can use the token from the root's lock file, on a request from loopback, for `action: cancel` and `action: refresh` and nothing else. `refresh` has the gateway read the catalog and settings saved under its root again, which the CLI asks for after it changes them. `remove` takes a catalog model or an import out of memory, stops offering it, lets another installed model become the default if it was the default, and deletes its files and any unfinished download, except files another model uses. `uninstall` deletes a catalog model's files only when nothing has it chosen or loaded.
 
 **Needs:** `models:manage`.
 
@@ -851,7 +851,7 @@ One install runs at a time, in the background. `GET` reports its progress. `mode
 
 | Field | Type | Required | About |
 |---|---|---|---|
-| `action` | `install`, `uninstall`, `enable`, `disable`, `activate`, `cancel`, `refresh` | yes |  |
+| `action` | `install`, `remove`, `uninstall`, `enable`, `disable`, `activate`, `cancel`, `refresh` | yes |  |
 | `modelId` | string |  | Required for every action but `refresh`, which takes none. |
 
 **Responses:**
@@ -862,7 +862,7 @@ One install runs at a time, in the background. `GET` reports its progress. `mode
 - `401`: The key is missing or not accepted (`invalid_api_key`). A request carrying `Origin` or `Sec-Fetch-Site` never authenticates with a key.
 - `403`: The key lacks the permission this route needs (`insufficient_permissions`).
 - `405`: Wrong method (`method_not_allowed`); see the `Allow` header.
-- `409`: Not possible now: `conflict` (including a cancel with no install of this model running and no operation recorded for it), `unsafe_path`, `storage_unavailable` or `insufficient_storage`.
+- `409`: Not possible now: `conflict` (including a cancel with no install of this model running and no operation recorded for it), `model_busy` (a `remove` while something runs on the model), `unsafe_path`, `storage_unavailable` or `insufficient_storage`.
 - `413`: The body is over this route's limit.
 - `503`: Try again: memory pressure (`insufficient_memory`), a restarting backend (`service_unavailable`), a model being unloaded (`model_unloading`), a failed start (`backend_startup_failed`), a speech runtime stopped because it was stuck (`backend_busy`), a backend that placed its work differently from the plan (`placement_mismatch`).
 

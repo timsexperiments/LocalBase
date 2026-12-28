@@ -26,7 +26,18 @@ import { compareBytes } from "../shared/order.ts"
 import { Refused, refused } from "../shared/refusal.ts"
 import { cloneConfig, type Config } from "../store/config.ts"
 import type { Store } from "../store/handle.ts"
-import { asFailure, type Checked, ManagementFailure, SHA256_RE, safeFile, type Storage, storageAt } from "./files.ts"
+import {
+  artifactPaths,
+  asFailure,
+  type Checked,
+  type Facts,
+  factsOf,
+  ManagementFailure,
+  safeFile,
+  type Storage,
+  storageAt
+} from "./files.ts"
+import { deselect, planRemoval, type Removal } from "./remove.ts"
 
 /** The runtimes model management reads and unloads. */
 export interface Runtimes {
@@ -66,7 +77,7 @@ export interface Operation {
   readonly error?: { readonly reason: string } | undefined
 }
 
-const completed = (action: string): Operation => ({
+export const completed = (action: string): Operation => ({
   action,
   state: "complete",
   detail: "Complete",
@@ -103,14 +114,6 @@ export const CANCEL_WAIT_MS = 5000
 
 /** How often a running install's progress is written to the operations file, at most. */
 const PERSIST_EVERY_MS = 2000
-
-/** What is known of a model's files. */
-export interface Facts {
-  readonly installed: boolean
-  readonly installedBytes: number
-  /** The download's size; undefined when the catalog lacks authoritative sizes or hashes. */
-  readonly downloadBytes: number | undefined
-}
 
 /** The install running now. */
 interface Installing {
@@ -220,7 +223,7 @@ export class ModelManagement {
 
   private services(): Array<Service | undefined> {
     const r = this.opts.runtimes
-    return [r.stt, r.tts, r.image]
+    return [r.stt, r.tts, r.image, r.video]
   }
 
   /** "" when none is. */
@@ -234,28 +237,12 @@ export class ModelManagement {
   }
 
   artifactPaths(spec: Spec): Array<string> {
-    return spec.artifacts.map((a) => join(this.opts.root.modelsDir(spec.kind), a.filename))
+    return artifactPaths(this.opts.root.dir, spec)
   }
 
   /** What is on disk of a model, and whether its download size is authoritative. */
   inspectModel(spec: Spec): Checked<Facts> {
-    let installed = true
-    let installedBytes = 0
-    let authoritative = spec.artifacts.length > 0
-    let total = 0
-    for (const a of spec.artifacts) {
-      const path = join(this.opts.root.modelsDir(spec.kind), a.filename)
-      const info = safeFile(this.opts.root.dir, path)
-      if (Result.isFailure(info)) return Result.fail(info.failure)
-      const partial = safeFile(this.opts.root.dir, path + ".partial")
-      if (Result.isFailure(partial)) return Result.fail(partial.failure)
-      if (info.success !== undefined) installedBytes += info.success.size
-      if (partial.success !== undefined) installedBytes += partial.success.size
-      installed = installed && info.success !== undefined && info.success.size === a.expectedSizeBytes
-      if (a.expectedSizeBytes <= 0 || !SHA256_RE.test(a.sha256)) authoritative = false
-      else total += a.expectedSizeBytes
-    }
-    return Result.succeed({ installed, installedBytes, downloadBytes: authoritative ? total : undefined })
+    return factsOf(this.opts.root.dir, spec)
   }
 
   /** The models a runtime holds or is switching to. */
@@ -530,47 +517,64 @@ export class ModelManagement {
     return Result.succeed(undefined)
   }
 
-  /** Removes a model's files that no other catalog model shares, under the root lease. */
-  private removeFiles(spec: Spec): Effect.Effect<void, Refused | ManagementFailure> {
+  private planRemoval(spec: Spec, config: Config): Checked<Removal> {
+    return planRemoval(
+      { rootDir: this.opts.root.dir, catalog: this.opts.catalog, config, held: this.heldModels() },
+      spec
+    )
+  }
+
+  /** Refuses a removal that couldn't finish, before anything is unloaded or changed. */
+  checkRemoval(spec: Spec): Effect.Effect<void, Refused | ManagementFailure> {
+    return Effect.suspend(() => {
+      const found = this.admit(spec.modelId, "remove")
+      if (Result.isFailure(found)) return Effect.fail(found.failure)
+      return Effect.asVoid(Effect.fromResult(this.planRemoval(spec, this.llm.config())))
+    })
+  }
+
+  /** Stops offering spec, then deletes its files; the bytes that freed. */
+  removeInstalled(spec: Spec): Effect.Effect<number, Refused | ManagementFailure> {
     const self = this
-    const modelId = spec.modelId
-    const kind = spec.kind
+    return Effect.gen(function* () {
+      yield* self.updateConfig((c) => {
+        deselect(self.opts.root.dir, self.opts.catalog, c, spec)
+        return Result.succeed(undefined)
+      })
+      const freed = yield* self.removeFiles(spec, true)
+      self.progress.operations.set(spec.modelId, completed("remove"))
+      yield* self.progress.persist(true)
+      return freed
+    })
+  }
+
+  /**
+   * Removes a model's files that no other model uses, under the root lease; the bytes that freed. The only
+   * chat model stays chosen when it goes, so `evenChosen` lets one be removed.
+   */
+  private removeFiles(spec: Spec, evenChosen = false): Effect.Effect<number, Refused | ManagementFailure> {
+    const self = this
+    const { kind, modelId } = spec
     return withOperation(
       this.opts.root.dir,
       "uninstall model",
       Effect.gen(function* () {
         const fresh = yield* self.opts.store.loadConfig().pipe(Effect.mapError(asStoreFailure))
-        if (
-          (fresh.selected[kind] ?? []).includes(modelId) ||
-          fresh.active[kind] === modelId ||
-          self.referencedModels().has(modelId)
-        ) {
+        const chosen = (fresh.selected[kind] ?? []).includes(modelId) || fresh.active[kind] === modelId
+        const loaded = evenChosen ? self.heldModels() : self.referencedModels()
+        if ((chosen && !evenChosen) || loaded.has(modelId)) {
           return yield* refused(
             409,
             "conflict",
             "Disable the model and wait for runtime reconciliation before uninstalling."
           )
         }
-        const shared = new Set<string>()
-        for (const other of self.opts.catalog.all()) {
-          if (other.modelId === modelId) continue
-          for (const p of self.artifactPaths(other)) {
-            shared.add(p)
-            shared.add(p + ".partial")
-          }
+        const plan = self.planRemoval(spec, fresh)
+        if (Result.isFailure(plan)) return yield* Effect.fail(plan.failure)
+        for (const { path } of plan.success.files) {
+          yield* Effect.try({ try: () => fs.unlinkSync(path), catch: (e) => new ManagementFailure({ cause: e }) })
         }
-        const present: Array<string> = []
-        for (const p of self.artifactPaths(spec)) {
-          for (const t of [p, p + ".partial"]) {
-            if (shared.has(t) || present.includes(t)) continue
-            const info = safeFile(self.opts.root.dir, t)
-            if (Result.isFailure(info)) return yield* Effect.fail(info.failure)
-            if (info.success !== undefined) present.push(t)
-          }
-        }
-        for (const p of present) {
-          yield* Effect.try({ try: () => fs.unlinkSync(p), catch: (e) => new ManagementFailure({ cause: e }) })
-        }
+        return plan.success.bytes
       })
     ).pipe(Effect.mapError(asFailure))
   }
