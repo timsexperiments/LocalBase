@@ -2,7 +2,7 @@
 {{define "main"}}
 <section aria-labelledby="import-title">
   {{template "page-head" (dict "Href" "/app/models/get" "Back" "Get models" "ID" "import-title" "Title" "Import a model")}}
-  <p class="page-lead">Bring a model file from a Hugging Face repository or a direct link. Nothing downloads until you confirm.</p>
+  <p class="page-lead">Bring a model file from a Hugging Face repository or a direct link. Nothing downloads until you confirm. {{.Trust}}</p>
   <form class="group-card mt-5 grid gap-3" hx-post="/app/models/import/resolve" hx-target="#import-plan" hx-swap="outerHTML">
     <label class="grid gap-1"><span class="field-label">Source</span>
       <input class="input" name="source" required autocomplete="off" spellcheck="false" placeholder="org/repo or https://…" value="{{.Form.Source}}"></label>

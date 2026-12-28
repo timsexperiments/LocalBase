@@ -132,9 +132,14 @@ const choice = (file: string, quant: string, verdict: string, existing: string |
   modelId: `good-${quant.toLowerCase()}`,
   existing,
   fit: { verdict, minVramGb: 3, message: "Leaves room" },
-  start: { backendId: "llama.cpp-metal", tryBackendId: null, message: "LocalBase would start it with llama.cpp." }
+  start: { backendId: "llama.cpp-metal", tryBackendId: null, warn: false, message: "LocalBase would choose llama.cpp." }
 })
-const wontStart = { backendId: null, tryBackendId: "llama.cpp-metal", message: "LocalBase won't start <this>." }
+const wontStart = {
+  backendId: null,
+  tryBackendId: "llama.cpp-metal",
+  warn: true,
+  message: "LocalBase won't start <this>."
+}
 const hit = (repo: string, rest: object = {}) => ({
   repo,
   url: `https://huggingface.co/${repo}`,
@@ -333,7 +338,7 @@ describe("models", () => {
         `href="/app/settings#hf-token"`,
         `href="/app/models/m/${CHAT_MODEL}"`
       ],
-      ["LocalBase would start it"]
+      ["LocalBase would choose"]
     ],
     [
       "says why a search failed",

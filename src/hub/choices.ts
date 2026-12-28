@@ -6,10 +6,11 @@ import { base } from "../acquire/resolveText.ts"
 import type { Catalog } from "../catalog/catalog.ts"
 import { compare } from "../collate/collate.ts"
 import { quoted } from "../termsafe/termsafe.ts"
-import { IMAGE_PIPELINES, likelyKind } from "./classify.ts"
+import { IMAGE_PIPELINES, isRerankerRepository, likelyKind, RERANKER } from "./classify.ts"
 import type { ModelInfo } from "./info.ts"
 import {
   auxiliaryGGUF,
+  auxiliaryIn,
   type File,
   HubError,
   IMAGE_QUANTS,
@@ -38,12 +39,43 @@ const PIPE_SKIP_RE =
 export const SAFETENSORS_RE = /\.safetensors$/i
 const COMFY_RE = /comfy/i
 
-const llmChoices = (files: ReadonlyArray<File>): Array<File> =>
-  files.filter((f) => {
-    if (!GGUF_EXT_RE.test(f.path) || auxiliaryGGUF(f.path)) return false
+/** The architectures of speculative decoding helpers. */
+const HELPER_ARCHITECTURE_RE = /^(dflash|dspark|eagle\d*)$|[-_](assistant|dspark|draft)$/
+/** The most a 16-bit file of this many parameters takes, with its tokenizer. */
+const largestHelper = (parameters: number): number => parameters * 2.2 + 64_000_000
+
+const llmChoices = (info: ModelInfo, files: ReadonlyArray<File>): Array<File> => {
+  const { architecture, parameters } = info.gguf
+  const models = files.filter((f) => {
     const m = SHARD_RE.exec(f.path)
-    return m === null || m[1] === "00001"
+    return GGUF_EXT_RE.test(f.path) && (m === null || m[1] === "00001")
   })
+  const named = models.filter((f) => !auxiliaryGGUF(f.path))
+  // The Hub describes one file. If that is a helper, only a file too large to be it can be the model.
+  if (HELPER_ARCHITECTURE_RE.test(architecture)) {
+    return named.filter((f) => parameters > 0 && (SHARD_RE.test(f.path) || f.size > largestHelper(parameters)))
+  }
+  return named.length > 0 || architecture === "" ? named : models.filter((f) => !auxiliaryIn(info.id, f.path))
+}
+
+const FAMILY_RE = /^[a-z]+/
+
+/** What the Hub says of the model itself: nothing when the file it describes is a helper, or may be another model. */
+export const describedModel = (
+  info: ModelInfo,
+  choices: ReadonlyArray<File>
+): { readonly architecture: string; readonly poolingType: number | undefined } => {
+  const families = new Set(
+    choices.map((f) => {
+      const stem = base(f.path).toLowerCase().replace(quantOf(f.path).toLowerCase(), "")
+      return FAMILY_RE.exec(stem)?.[0] ?? ""
+    })
+  )
+  const { architecture, poolingType } = info.gguf
+  return architecture === "clip" || HELPER_ARCHITECTURE_RE.test(architecture) || families.size > 1
+    ? { architecture: "", poolingType: undefined }
+    : { architecture, poolingType }
+}
 
 const sttChoices = (files: ReadonlyArray<File>): Array<File> =>
   files.filter((f) => {
@@ -127,6 +159,9 @@ const NO_FILES: { readonly [kind: string]: string } = {
     "has no single-file Stable Diffusion checkpoint (.safetensors or .gguf at the repository root). LocalBase refuses .ckpt files, because loading one can run code. Multi-file pipelines outside FLUX.1, FLUX.2 klein and Z-Image-Turbo are not supported by models add."
 }
 
+const ONLY_HELPERS =
+  "has only helper GGUF files, such as speculative decoding drafts or projectors, which don't run alone. Look for the model they were made for."
+
 const NO_DIFFUSERS_FILES =
   "is a diffusers folder layout (model_index.json with separate unet, text encoder and VAE folders), which sd.cpp cannot load. Look for a single-file .safetensors or GGUF release of the same model."
 
@@ -143,7 +178,10 @@ export interface Choices {
 
 /** The files an entry could pin, after the kind check. */
 export const entryChoices = (info: ModelInfo): Result.Result<Choices, HubError> => {
-  const likely = likelyKind(info.pipelineTag, info.tags, info.id, info.library)
+  const kindOf = likelyKind(info.pipelineTag, info.tags, info.id, info.library)
+  const reranker =
+    kindOf.kind === "llm" && kindOf.label !== "decision" && isRerankerRepository("", [], info.gguf.poolingType)
+  const likely = reranker ? RERANKER : kindOf
   if (likely.kind === null) {
     return Result.fail(
       HubError.of(
@@ -159,7 +197,7 @@ export const entryChoices = (info: ModelInfo): Result.Result<Choices, HubError> 
     lora !== ""
       ? loraChoices(files)
       : kind === "llm"
-        ? llmChoices(files)
+        ? llmChoices(info, files)
         : kind === "stt"
           ? sttChoices(files)
           : pipe !== ""
@@ -172,7 +210,8 @@ export const entryChoices = (info: ModelInfo): Result.Result<Choices, HubError> 
       why = `has no ${IMAGE_PIPELINES[pipe]?.label ?? ""} diffusion model file sd.cpp can load (GGUF or BF16/FP16/FP8 safetensors at the root or in diffusion_models/).`
     } else if (kind === "image" && info.siblings.some((s) => s.rfilename === "model_index.json")) {
       why = NO_DIFFUSERS_FILES
-    } else why = NO_FILES[kind] ?? ""
+    } else if (kind === "llm" && files.some((f) => GGUF_EXT_RE.test(f.path))) why = ONLY_HELPERS
+    else why = NO_FILES[kind] ?? ""
     return Result.fail(HubError.of(info.id + " " + why))
   }
   const def = lora !== "" ? loraDefault(chosen) : pipe !== "" ? pipelineDefault(chosen) : defaultChoice(kind, chosen)

@@ -115,13 +115,13 @@ interface ChoiceData {
   readonly ModelID: string
   readonly Existing: string | undefined
   readonly Fit: FitView | undefined
-  /** Why LocalBase won't start the model by itself, "" when it will or can't tell. */
-  readonly WontStart: string
+  /** A problem to know of before downloading, "" when none is known. */
+  readonly Problem: string
   readonly Annotation: AnnotationView | undefined
 }
 
-const wontStart = (start: unknown): string => {
-  if (start === undefined || sp(start, "backendId") !== undefined) return ""
+const problemOf = (start: unknown): string => {
+  if (start === undefined || !b(start, "warn")) return ""
   const byHand =
     sp(start, "tryBackendId") === undefined ? "" : " You can still add it and choose a backend on its page."
   return s(start, "message") + byHand
@@ -141,7 +141,7 @@ const choiceData = (v: unknown): ChoiceData => {
       fit === undefined
         ? undefined
         : { Verdict: s(fit, "verdict"), MinVramGB: n(fit, "minVramGb"), Message: s(fit, "message") },
-    WontStart: wontStart(start),
+    Problem: problemOf(start),
     Annotation: annotationView(obj(v, "annotation"))
   }
 }

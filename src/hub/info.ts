@@ -22,6 +22,8 @@ export interface ModelInfo {
     readonly contextLength: number
     readonly chatTemplate: string
     readonly poolingType: number | undefined
+    /** The parameters of the file the Hub describes, 0 when unknown. */
+    readonly parameters: number
   }
   readonly siblings: ReadonlyArray<Sibling>
   /** Set by LocalBase: eps or v, from the diffusers scheduler config ("" when unknown). */
@@ -77,7 +79,9 @@ const InfoRecord = Schema.Struct({
       architecture: text,
       context_length: Schema.optionalKey(positive),
       chat_template: text,
-      pooling_type: Schema.optionalKey(Schema.Int)
+      // Hints only: an odd value is ignored.
+      pooling_type: Schema.optionalKey(Schema.Unknown),
+      total: Schema.optionalKey(Schema.Unknown)
     }),
     {}
   ),
@@ -94,6 +98,9 @@ const HitRecord = Schema.Struct({
   tags: texts,
   gated
 })
+
+const integerOr = <A>(value: unknown, other: A): number | A =>
+  typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : other
 
 const decodeInfo = Schema.decodeUnknownResult(InfoRecord)
 const decodeHits = Schema.decodeUnknownResult(Schema.NullOr(Schema.Array(HitRecord)))
@@ -116,7 +123,8 @@ export const parseModelInfo = (raw: unknown): Result.Result<ModelInfo, string> =
       architecture: info.gguf.architecture,
       contextLength: info.gguf.context_length ?? 0,
       chatTemplate: info.gguf.chat_template,
-      poolingType: info.gguf.pooling_type
+      poolingType: integerOr(info.gguf.pooling_type, undefined),
+      parameters: integerOr(info.gguf.total, 0)
     },
     siblings: info.siblings.map(({ rfilename, lfs }) => (lfs === undefined ? { rfilename } : { rfilename, lfs })),
     schedulerPrediction: ""

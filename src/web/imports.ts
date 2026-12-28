@@ -12,6 +12,7 @@ import type { Registry } from "../backends/definition.ts"
 import { INCOMPATIBLE, LIKELY, SUPPORTED, UNKNOWN, messages } from "../backends/detect.ts"
 import { INSTALLABLE, INSTALLED, MISSING, type Host, installLabel } from "../backends/host.ts"
 import type { Recommendation, Selection } from "../backends/routing.ts"
+import { TRUST_NOTICE } from "../hub/starts.ts"
 import { cancelImport, chooseBackend, type ImportRequest, resolveImport, startImport } from "../library/imports.ts"
 import type { Job } from "../library/jobs.ts"
 import { type Entry, type Library, NotFoundError } from "../library/library.ts"
@@ -229,7 +230,12 @@ const profileNames = (u: UI) =>
   )
 
 export const importPage = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
-  yield* u.render(r, w, "import", { Tasks: TASKS, Profiles: yield* profileNames(u), Form: EMPTY_FORM })
+  yield* u.render(r, w, "import", {
+    Tasks: TASKS,
+    Profiles: yield* profileNames(u),
+    Form: EMPTY_FORM,
+    Trust: TRUST_NOTICE
+  })
 })
 
 const CANT_IMPORT = "This LocalBase can’t import models."

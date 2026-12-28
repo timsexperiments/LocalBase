@@ -112,7 +112,7 @@ const printHits = (c: Ctx, kind: string, { hits, cached, details }: Found): void
   if (cached) c.info`(Results from the local cache.)`
 }
 
-/** What starts a model, and how to try one that nothing would. */
+/** The backend of a model, and how to try one when none would be chosen. */
 const startText = (start: Start, modelId: string): string =>
   start.tryBackendId === null
     ? start.message
@@ -127,7 +127,7 @@ const printPreviews = (c: Ctx, hits: NonNullable<Found["details"]>["hits"]): voi
       ? pick.path + " · " + formatFileSize(pick.sizeBytes) + " · " + (pick.fit?.verdict ?? "fit unknown")
       : (hit.reason ?? (options ? "choose a file" : "not previewed"))
     c.info`${printable(hit.repo)}  ${printable(summary)}`
-    if (pick?.start?.backendId === null) c.info`  ${printable(startText(pick.start, pick.modelId))}`
+    if (pick?.start?.warn === true) c.info`  ${printable(startText(pick.start, pick.modelId))}`
   }
 }
 
@@ -255,8 +255,8 @@ const entryResult = (
   installedPath
 })
 
-const startFor = (e: Env, { spec, architecture }: Resolved) =>
-  Effect.map(thisDevice(e.root), (device) => startOf(device, spec, architecture))
+const startFor = (e: Env, { spec, described }: Resolved) =>
+  Effect.map(thisDevice(e.root), (device) => startOf(device, spec, described))
 
 const previewEntry = (c: Ctx, e: Env, resolved: Resolved) =>
   Effect.gen(function* () {

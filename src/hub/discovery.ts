@@ -12,7 +12,7 @@ import { writeUserEntry } from "../catalog/user.ts"
 import type { MachineMemory } from "../memory/host.ts"
 import { fitFor } from "../runtime/fit.ts"
 import { quoted } from "../termsafe/termsafe.ts"
-import { entryChoices } from "./choices.ts"
+import { describedModel, entryChoices } from "./choices.ts"
 import { type Client, repoUrl } from "./client.ts"
 import { type Hit, type ModelInfo } from "./info.ts"
 import { type Entry, generateEntry, isJsonObject, type JsonObject } from "./entry.ts"
@@ -176,6 +176,7 @@ export const previewFor = (
   const availableR = entryChoices(info)
   if (Result.isFailure(availableR)) return Result.fail(availableR.failure)
   const available = availableR.success
+  const described = describedModel(info, available.files)
   const choices: Array<Choice> = []
   for (const f of available.files.slice(0, MAX_CHOICES)) {
     const r = generateEntry(cat, info, { repo: info.id, selector: f.path }, "")
@@ -189,7 +190,7 @@ export const previewFor = (
       modelId: e.modelId,
       existing: strOrNull(catalogOwner(cat, e.modelId)),
       fit: fitOf(cat, e.spec, memory),
-      start: device === undefined ? null : startOf(device, e.spec, info.gguf.architecture),
+      start: device === undefined ? null : startOf(device, e.spec, described),
       annotation: choiceAnnotation(cat, info, f.path)
     })
   }
@@ -299,8 +300,8 @@ export interface Resolved {
   readonly entry: Entry
   /** entry.spec, with the feed's marks when its annotation is for this revision. */
   readonly spec: JsonObject
-  /** The GGUF architecture the Hub publishes ("" if none). */
-  readonly architecture: string
+  /** What the Hub says of the GGUF. */
+  readonly described: ReturnType<typeof describedModel>
   /** The user catalog already has the id. */
   readonly replaced: boolean
 }
@@ -326,7 +327,8 @@ export const resolveHubEntry = Effect.fnUntraced(function* (
   const first = entry.weights[0]
   const found = first === undefined ? undefined : annotationForFile(cat, info.id, info.sha, first.path)
   const spec = found?.match === true ? withFeedMarks(entry.spec, found.annotation.unsupportedCapabilities) : entry.spec
-  return { entry, spec, architecture: info.gguf.architecture, replaced } satisfies Resolved
+  const choices = yield* Effect.fromResult(entryChoices(info))
+  return { entry, spec, described: describedModel(info, choices.files), replaced } satisfies Resolved
 })
 
 /** Writes a resolved entry to the user catalog, replacing one with the same id. */

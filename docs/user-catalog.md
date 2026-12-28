@@ -78,7 +78,7 @@ Anything else is refused with the reason. So are `.ckpt` files, which can run co
 
 **Only add models from publishers you trust.** Model files are opened with your user account.
 
-If LocalBase wouldn't start the model by itself on this computer, the preview says so before you download it. You can still add it and [choose a backend](#choose-a-backend).
+If LocalBase wouldn't choose a backend for the model by itself on this computer, the preview says so before you download it. You can still add it and [choose a backend](#choose-a-backend).
 
 ### Gated and private repositories
 

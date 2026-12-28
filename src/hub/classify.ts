@@ -234,15 +234,30 @@ export const isDecisionRepository = (tags: ReadonlyArray<string>, ggufArchitectu
 const isVectorPooling = (poolingType: number | undefined): boolean =>
   poolingType !== undefined && poolingType >= 1 && poolingType <= 3
 
-/** The pipeline marks an embedding model; without one, its tags or its GGUF pooling type do. */
+const EMBEDDING_NAME_RE = /embed/i
+const RERANKER_RE = /rerank|cross-encoder/i
+
+/** A model that scores a text against a query. */
+export const isRerankerRepository = (repo: string, tags: ReadonlyArray<string>, poolingType?: number): boolean =>
+  poolingType === 4 ||
+  RERANKER_RE.test(repo) ||
+  (!EMBEDDING_NAME_RE.test(repo) && tags.some((t) => RERANKER_RE.test(t)))
+
+/**
+ * Whether a GGUF repository is for embeddings. A vector pooling type outweighs a text pipeline, which
+ * converters often set. Without one, a conversational model is a chat model unless its name says otherwise.
+ */
 export const isEmbeddingRepository = (
+  repo: string,
   pipelineTag: string,
   tags: ReadonlyArray<string>,
   poolingType?: number | undefined
-): boolean =>
-  pipelineTag === ""
-    ? isVectorPooling(poolingType) || (!tags.includes("conversational") && tags.some((t) => EMBEDDING_PIPELINES.has(t)))
-    : EMBEDDING_PIPELINES.has(pipelineTag)
+): boolean => {
+  const tagged = EMBEDDING_PIPELINES.has(pipelineTag)
+  if (isVectorPooling(poolingType)) return tagged || pipelineTag === "" || TEXT_PIPELINES.has(pipelineTag)
+  if (tags.includes("conversational")) return tagged && EMBEDDING_NAME_RE.test(repo)
+  return tagged || (pipelineTag === "" && tags.some((t) => EMBEDDING_PIPELINES.has(t)))
+}
 
 /** What LocalBase would run a repository as: kind null when it cannot; pipeline and lora only when set. */
 export interface Likely {
@@ -257,6 +272,8 @@ const WHISPER_RE = /whisper/i
 const cannot = (label: string): Likely => ({ kind: null, label })
 const runs = (kind: string, label: string): Likely => ({ kind, label })
 
+export const RERANKER = cannot("a reranker (not supported)")
+
 /** Classifies a repository from its pipeline tag, tags and library. */
 export const likelyKind = (pipelineTag: string, tags: ReadonlyArray<string>, repo: string, lib: string): Likely => {
   const library = lib.toLowerCase()
@@ -267,12 +284,14 @@ export const likelyKind = (pipelineTag: string, tags: ReadonlyArray<string>, rep
     return runs("llm", "decision")
   }
   if (VISION_PIPELINES.has(pipelineTag)) return runs("llm", "llm (vision)")
+  const language = pipelineTag === "" || TEXT_PIPELINES.has(pipelineTag) || EMBEDDING_PIPELINES.has(pipelineTag)
+  if (language && tags.includes("gguf") && isRerankerRepository(repo, tags)) return RERANKER
   if (TEXT_PIPELINES.has(pipelineTag)) return runs("llm", "llm")
   // A model that also takes or makes other media still chats as a GGUF.
   if (pipelineTag === "any-to-any" && tags.includes("gguf")) return runs("llm", "llm (vision)")
-  if (isEmbeddingRepository(pipelineTag, tags)) {
-    if (tags.includes("gguf")) return runs("llm", "embeddings")
-    if (pipelineTag !== "") return cannot("embeddings (llama.cpp needs GGUF files)")
+  if (isEmbeddingRepository(repo, pipelineTag, tags) && tags.includes("gguf")) return runs("llm", "embeddings")
+  if (EMBEDDING_PIPELINES.has(pipelineTag)) {
+    return tags.includes("gguf") ? runs("llm", "llm") : cannot("embeddings (llama.cpp needs GGUF files)")
   }
   if (pipelineTag === "automatic-speech-recognition") {
     if (library !== "" && NON_GGML_SPEECH.has(library)) {

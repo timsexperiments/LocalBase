@@ -272,7 +272,7 @@ export const generateEntry = (
   const family = repoName.replace(GGUF_SUFFIX_RE, "") || repoName
   const quant = quantOf(first.path) || "unknown"
   const decision = isDecisionRepository(info.tags, info.gguf.architecture)
-  const embedding = !decision && isEmbeddingRepository(info.pipelineTag, info.tags, info.gguf.poolingType)
+  const embedding = !decision && isEmbeddingRepository(repo, info.pipelineTag, info.tags, info.gguf.poolingType)
   const vision =
     projector !== undefined &&
     !embedding &&

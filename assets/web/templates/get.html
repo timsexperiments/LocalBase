@@ -149,7 +149,7 @@
       <p class="font-semibold">{{if and .Recommended .Quant}}Suggested download{{else}}Selected download{{end}} · {{.QuantLabel}}</p>
       <p class="text-sm">{{.Advice}}</p>
       {{if not .Fit}}<p class="text-sm">Memory fit is unknown. Check your available memory before installing.</p>{{end}}
-      {{with .WontStart}}<p class="text-sm font-semibold wrap-anywhere">{{.}}</p>{{end}}
+      {{with .Problem}}<p class="text-sm font-semibold wrap-anywhere">{{.}}</p>{{end}}
       <code class="text-xs wrap-anywhere">{{.Path}}</code>
       {{if gt .PartCount 1}}<p class="text-sm text-muted">{{.PartCount}} parts · all downloaded together · total size below</p>{{end}}
       <dl class="grid grid-cols-3 gap-2 text-sm">
