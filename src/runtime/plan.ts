@@ -134,6 +134,20 @@ export interface ContextBudget {
   reasons: Array<string>
 }
 
+/** A launch that needs less memory: no prompt cache, and with ctx, that much context in one slot. */
+export interface Reduction {
+  readonly ctx?: number
+}
+
+const REDUCED_CONTEXTS = [16384, 8192]
+
+/** What to give up, least first, before a plan is refused for memory. A context someone fixed stays. */
+export const reductionsOf = (plan: LLMPlan, contextIsFixed: boolean): ReadonlyArray<Reduction> => {
+  if (plan.embedding || plan.decision) return []
+  const contexts = contextIsFixed ? [] : REDUCED_CONTEXTS.filter((ctx) => ctx < plan.launch.ctxTokens)
+  return [{}, ...contexts.map((ctx) => ({ ctx }))]
+}
+
 /** Everything needed to launch and admit llama-server. */
 export interface LLMPlan {
   modelId: string
@@ -153,6 +167,8 @@ export interface LLMPlan {
   demand: Demand
   budget: ContextBudget
   launch: LLMLaunch
+  /** Made smaller than configured, for want of memory. */
+  reduced: boolean
   /** The CPU/GPU split resolved for this load; undefined without placement planning. */
   placement: Placement | undefined
   /** When the placement was resolved (epoch ms), 0 without one. */
@@ -186,6 +202,7 @@ export interface PlanInput {
   readonly task?: string | undefined
   readonly projector?: string | undefined
   readonly artifactBytes?: number | undefined
+  readonly reduction?: Reduction | undefined
 }
 
 export const fmtInt = (n: number): string => {
@@ -323,16 +340,24 @@ export const planLLM = (input: PlanInput): LLMPlan | RuntimeError => {
   let ctx = Math.min(recommended, cfg.ctxSize)
   if (cfg.ctxMode === "explicit") ctx = cfg.ctxSize
   if (ctxOverride > 0) ctx = ctxOverride
+  const reducedCtx = input.reduction?.ctx
+  if (reducedCtx !== undefined) ctx = Math.min(ctx, reducedCtx)
   const preWindow = ctx
   let window = ctx
   if (spec?.contextWindowTokens !== undefined) window = Math.min(ctx, spec.contextWindowTokens)
 
   const kvType = embedding || geometry === undefined || !geometry.q8Compatible ? "f16" : DEFAULT_KV_CACHE_TYPE
-  const promptCacheMiB = !embedding && !decision ? PROMPT_CACHE_RAM_MIB : 0
+  const promptCacheMiB = !embedding && !decision && input.reduction === undefined ? PROMPT_CACHE_RAM_MIB : 0
   let kvGB: ((s: number) => number) | undefined
   if (decision) kvGB = () => 0
   else if (geometry !== undefined) kvGB = (s) => kvCacheBytes(geometry, window, s, kvType, kvType) / GIB
-  const allocated = allocateParallel(cfg.parallel, input.memoryGB, artifactBytes / GIB, window, kvGB)
+  const allocated = allocateParallel(
+    reducedCtx === undefined ? cfg.parallel : "1",
+    input.memoryGB,
+    artifactBytes / GIB,
+    window,
+    kvGB
+  )
   if (allocated instanceof Error) return allocated
   const par = allocated
   if (scaled && par.isAuto) {
@@ -365,6 +390,11 @@ export const planLLM = (input: PlanInput): LLMPlan | RuntimeError => {
   }
 
   const b = contextBudget({ cfg, spec, geometry, decision, ctxOverride, recommended, preWindow, window, ctxSize, par })
+  if (reducedCtx !== undefined) {
+    b.reasons.push(
+      `Too little memory was free, so this load has ${fmtInt(b.effective_context)} tokens of context. It gets its usual context the next time it loads with enough memory free.`
+    )
+  }
   return {
     modelId: input.modelId,
     modelPath,
@@ -383,6 +413,7 @@ export const planLLM = (input: PlanInput): LLMPlan | RuntimeError => {
     demand,
     budget: b,
     launch,
+    reduced: input.reduction !== undefined,
     placement: undefined,
     placedAt: 0,
     logPlacement: false,

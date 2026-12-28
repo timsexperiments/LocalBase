@@ -181,10 +181,28 @@ export const JOURNEYS: ReadonlyArray<Journey> = [
     }
   },
   {
-    name: "too little memory: chat explains, and Try again works once there is room",
+    name: "little memory: chat still answers, and says it may be slower",
     run: async ({ tab, gateway }) => {
       await gateway.unload(CHAT)
       gateway.setAvailableMemory(11)
+      try {
+        await openNewChat(tab)
+        await sendMessage(tab, "fake:reply in a small space")
+        await tab.until("the reply", replyIncludes("in a small space"), 30_000)
+        const advice = `/slower/.test(document.querySelector("#memory-strip .strip-advice")?.textContent)`
+        await tab.until("the strip to say so", advice)
+        await tab.capture("reduced-load")
+      } finally {
+        await gateway.unload(CHAT)
+        gateway.setAvailableMemory(48)
+      }
+    }
+  },
+  {
+    name: "too little memory: chat explains, and Try again works once there is room",
+    run: async ({ tab, gateway }) => {
+      await gateway.unload(CHAT)
+      gateway.setAvailableMemory(3)
       try {
         await openNewChat(tab)
         await sendMessage(tab, "fake:reply room now")
@@ -193,10 +211,10 @@ export const JOURNEYS: ReadonlyArray<Journey> = [
         await tab.capture("memory-refusal")
         const why = await tab.evaluate(`document.querySelector("[data-error-box] details p").textContent`)
         need(/needs? .*GiB/.test(String(why)), `the refusal's Why says: ${why}`)
-        const free = `document.querySelector("[data-strip-free]")?.textContent === "11 GiB free"`
+        const free = `document.querySelector("[data-strip-free]")?.textContent === "3 GiB free"`
         await tab.until("the gauge to show what is free", free)
         const spoken = await tab.accessibleName("#memory-strip .strip")
-        need(/[a-z.,:;]\s+11 GiB free/.test(spoken), `the memory strip reads as: ${spoken}`)
+        need(/[a-z.,:;]\s+3 GiB free/.test(spoken), `the memory strip reads as: ${spoken}`)
       } finally {
         gateway.setAvailableMemory(48)
       }

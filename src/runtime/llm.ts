@@ -19,12 +19,13 @@ import type { Store } from "../store/handle.ts"
 import { probeLlamaServer } from "./capabilities.ts"
 import { DefaultChooser, type DefaultChoice, NOT_INSTALLED } from "./defaultModel.ts"
 import { failure, ModelNotFoundError, NotInstalledError, type RuntimeFailure } from "./errors.ts"
-import { logAdmissionRejected } from "./events.ts"
+import { logAdmissionRejected, logSmallerLoad } from "./events.ts"
 import { onPlannedGpu } from "./gpuPin.ts"
 import { Life } from "./life.ts"
 import { llmCommand } from "./llmCommand.ts"
 import { applyPlacement, verifyPlacement } from "./llmPlacement.ts"
 import { LlmPlanner } from "./llmPlan.ts"
+import { chooseLoad } from "./loadSize.ts"
 import type { LLMPlan } from "./plan.ts"
 import { DEFAULT_STARTUP_BUDGET_MS, LARGE_STARTUP_BUDGET_MS } from "./process.ts"
 import {
@@ -177,6 +178,23 @@ const makeLLM = Effect.fnUntraced(function* (d: LLMDeps, initial: Config) {
 
   // ---- loading -----------------------------------------------------------------------------
 
+  /** The load a request for a model gets with the memory there is now. */
+  const chosenLoad = Effect.fnUntraced(function* <E>(
+    modelId: string,
+    target: Target | undefined,
+    ready: (plan: LLMPlan) => Effect.Effect<void, E>
+  ) {
+    const sized = Effect.fnUntraced(function* (plan: LLMPlan) {
+      yield* ready(plan)
+      return { plan, demand: yield* planner.demandFor(modelId, plan, target) }
+    })
+    const full = yield* planner.plan(modelId, target)
+    const smaller = planner
+      .reductions(full, target)
+      .map((reduction) => Effect.flatMap(planner.plan(modelId, target, reduction), sized))
+    return yield* chooseLoad(d, "llm", [sized(full), ...smaller])
+  })
+
   const prepare = Effect.fnUntraced(function* (
     life: Life,
     modelId: string,
@@ -189,10 +207,9 @@ const makeLLM = Effect.fnUntraced(function* (d: LLMDeps, initial: Config) {
     const { target, err } = yield* resolveTarget(life, modelId)
     if (err !== undefined) return yield* Effect.fail(err)
     if (target === undefined && !cataloged) yield* ensureInstalled(d, life, modelId)
-    const plan = yield* planner.plan(modelId, target)
-    // Resolved once per load and kept with it: it does not follow free VRAM.
-    yield* place(modelId, plan, target)
-    const demand = yield* planner.demandFor(modelId, plan, target)
+    // Placed once per load and kept with it: it does not follow free VRAM.
+    const { plan, demand } = yield* chosenLoad(modelId, target, (p) => place(modelId, p, target))
+    if (plan.reduced || demand.tight === true) yield* logSmallerLoad("llm", modelId, plan.ctxSize, demand)
     const running = current()?.modelId
     // Only a chat model becomes the active LLM: a decision or embedding request must not make the
     // next default a model that rejects chat.
@@ -230,6 +247,8 @@ const makeLLM = Effect.fnUntraced(function* (d: LLMDeps, initial: Config) {
     }),
     restore: { when: "at-once" },
     peakKey: ({ details: { spec, plan } }) => {
+      // Without its prompt cache it needs less than the launch these peaks stand for.
+      if (plan.reduced) return undefined
       const sha = spec === undefined ? "" : (primary(spec)?.sha256 ?? "")
       return sha === "" ? undefined : { artifactSha256: sha, launchShape: launchShape(plan.launch) }
     },
@@ -287,11 +306,11 @@ const makeLLM = Effect.fnUntraced(function* (d: LLMDeps, initial: Config) {
 
   const admissionIds = () => ["llm", ...(d.recovery?.idleIds("llm") ?? [])]
 
-  /** The demand a switch to id would be admitted with, installing nothing. */
-  const switchDemand = Effect.fnUntraced(function* (
+  /** The model a switch to id would load, installing nothing. */
+  const switchTarget = Effect.fnUntraced(function* (
     id: string,
     assumeInstalled: boolean
-  ): Effect.fn.Return<Demand, RuntimeFailure | typeof NOT_INSTALLED> {
+  ): Effect.fn.Return<Target | undefined, RuntimeFailure | typeof NOT_INSTALLED> {
     const needsFiles = !isRunning(id) && !assumeInstalled
     const { target, err } = yield* targetInQuestion(id)
     if (err !== undefined) return yield* Effect.fail(err)
@@ -299,17 +318,23 @@ const makeLLM = Effect.fnUntraced(function* (d: LLMDeps, initial: Config) {
     if (spec !== undefined && needsFiles && !(yield* installation(spec, d.modelsDir)).complete) {
       return yield* Effect.fail(NOT_INSTALLED)
     }
+    return target
+  })
+
+  /** The demand of a switch to id at its full size. */
+  const switchDemand = Effect.fnUntraced(function* (id: string) {
+    const target = yield* switchTarget(id, false)
     return yield* planner.demandFor(id, yield* planner.plan(id, target), target)
   })
 
   /**
-   * Why a switch to id would be refused now with margin bytes to spare, or undefined. Starts and
-   * stops nothing.
+   * Why a switch to id, at its full size and beside the whole reserve, would be refused now with
+   * margin bytes to spare, or undefined. Starts and stops nothing.
    */
   const fitsNow = (id: string, margin: number): Effect.Effect<unknown> =>
     Effect.suspend(() => {
       if (isRunning(id) && margin === 0) return Effect.undefined
-      return switchDemand(id, false).pipe(
+      return switchDemand(id).pipe(
         Effect.flatMap((demand) =>
           d.memory.checkAdmission(margin > 0 ? padDemand(demand, margin) : demand, admissionIds())
         ),
@@ -326,9 +351,10 @@ const makeLLM = Effect.fnUntraced(function* (d: LLMDeps, initial: Config) {
     assumeInstalled: boolean
   ): Effect.fn.Return<{ readonly preview: AdmissionPreview; readonly demand: Demand }, RuntimeFailure> {
     const running = isRunning(id)
-    const demand = yield* switchDemand(id, assumeInstalled).pipe(
+    const target = yield* switchTarget(id, assumeInstalled).pipe(
       Effect.mapError((e) => (e === NOT_INSTALLED ? new NotInstalledError({ modelId: id }) : e))
     )
+    const { demand } = yield* chosenLoad(id, target, () => Effect.void)
     const preview = yield* d.memory.preview(demand, admissionIds())
     return { preview: running ? { ...preview, err: undefined } : preview, demand }
   })

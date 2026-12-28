@@ -32,8 +32,9 @@ Needs `models:read`.
 | `memory.localBase.source` | `measured`, `planned`, `mixed` or `none` |
 | `runtimes[].source` | `measured`, or `planned` while starting or where the platform can't measure it, as on Linux |
 | `memory.other` | Total minus available minus LocalBase, clamped at 0. `null` if total or available is unknown. Includes what the system holds |
-| `memory.pressure` | `healthy`, `constrained`, `critical` or `null`. It's the state admission refuses on, from available memory against the reserve, not a macOS pressure API |
+| `memory.pressure` | `healthy`, `constrained`, `critical` or `null`. It's the state admission refuses on: available memory against the reserve and, on a Mac, macOS's own pressure level |
 | `memory.settling` | `true` while memory has recovered but `pressure` hasn't yet, so requests can still be refused for memory. Absent otherwise. It clears exactly when those refusals stop, so wait for it to clear before telling someone to retry. A rising `available` alone doesn't mean that. |
+| `memory.reducedLoad` | `true` while a model is loaded with less context or no prompt cache, or in memory kept for the computer, because too little was free. Absent otherwise |
 | `activity.busy` | True when any type has a request in flight or queued, or a detached run hasn't finished |
 
 `memory` covers the system pool. On a discrete GPU, VRAM isn't in it.
@@ -45,6 +46,7 @@ Needs `models:read`.
 Needs `models:read`. It says what a request would meet now, using the real admission path. It returns `modelId`, `runtime`, `admitted`, `requestedBytes`, `reserveBytes`, `availableBytes`, `pool`, `demandSource` and `refusal`.
 
 - **`refusal`** is the refusal's own status, code, message and `Retry-After`, plus `permanent`.
+- **`requestedBytes` and `reserveBytes`** are for the load the request would get, which can be [smaller than usual](memory-reserve-guide.md#when-memory-is-short).
 - **`availableBytes`** counts this runtime and any idle one that recovery could stop, so it can exceed what's free now.
 - **A model not on disk** answers `admitted: false` with `model_install_consent_required`. For a chat model its figures are then `null`.
 - **`?assumeInstalled=1`** answers the memory question alone for a model not yet on disk. `demandSource` says where the figure came from (`estimated`, `measured`, `feed`, `observed` or `derived`), and an estimate can change once the file can be read.
