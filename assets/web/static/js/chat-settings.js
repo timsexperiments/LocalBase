@@ -1,7 +1,8 @@
 // The sheet of a chat's own settings. chat.js loads this the first time it is opened.
-import { defaultInstructions, instructionsLimit, setDefaultInstructions } from "./chat-store.js";
+import { defaultInstructions, instructionsLimit, keys } from "./chat-store.js";
 import { settingsFields } from "./generation.js";
-import { generationTools, modelGenerationSettings, modelName, toolModels } from "./tools.js";
+import { generationTools, modelName, toolModels } from "./chat-tools.js";
+import { modelGenerationSettings } from "./tools.js";
 
 const sheet = document.querySelector("#generation");
 const toolMode = { generate_image: "image", generate_video: "video", synthesize_speech: "tts" };
@@ -22,6 +23,11 @@ sheet.addEventListener("click", (e) => {
   if (e.target === sheet) sheet.close();
 });
 
+function setDefaultInstructions(text) {
+  if (text.trim()) localStorage.setItem(keys().instructions, text);
+  else localStorage.removeItem(keys().instructions);
+}
+
 function instructions(label, value, placeholder, hint, set) {
   const id = `instructions-${label.length}`;
   const field = make("div", "grid gap-1", "");
@@ -37,12 +43,12 @@ function instructions(label, value, placeholder, hint, set) {
   return field;
 }
 
-/** Opens the sheet for a chat; changed() keeps what was set. */
+/** Opens the sheet for a chat; changed(field) keeps what was set. */
 export function openSettings({ chat, catalog, permissions, changed }) {
   const own = instructions("Instructions for this chat", chat.instructions ?? "", defaultInstructions() || "For example: answer in short, plain sentences.",
     "Sent with every message of this chat.", (text) => {
       chat.instructions = text.trim() ? text : undefined;
-      changed();
+      changed("instructions");
     });
   const forAll = make("details", "reasoning", "");
   forAll.append(make("summary", "", "Instructions for every chat"), instructions("Instructions for every chat", defaultInstructions(), "",
@@ -58,7 +64,7 @@ export function openSettings({ chat, catalog, permissions, changed }) {
   const model = catalog.find((m) => m.id === chat.model);
   const setFor = (id) => (settings) => {
     chat.settings = { ...chat.settings, [id]: settings };
-    changed();
+    changed("settings");
   };
   const fields = (mode, target) => settingsFields(mode, target, modelGenerationSettings(chat.settings ?? {}, target.id), setFor(target.id));
   if (!model) parts.push(note("Choose an installed model to adjust its controls."));

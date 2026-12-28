@@ -2,7 +2,7 @@
 
 LocalBase comes with a small catalog of tested models. You can also add models from Hugging Face, from a link or from a file on your computer.
 
-In the web interface, open **Get models**. **Find more models** searches Hugging Face, and **Import a model file** takes a repository or a link. The rest of this page uses the command line. Add `--json` to any command for a script.
+In the web interface, open **Get models**. The search box finds tested models as you type. Send the search to look on Hugging Face too, or paste a link to a repository there. **Import a model file** takes a file, a repository or a link. The rest of this page uses the command line. Add `--json` to any command for a script.
 
 ## Start with a task
 
@@ -47,7 +47,7 @@ A tool-calling label means a model can call tools, not that it does so well. Try
 | Decisions | `clef-flash-q4_k_m` | Cloudflare Clef Flash, 9B | 10 GiB |
 | Decisions, larger | `clef-q4_k_m` | Cloudflare Clef, 27B | 23 GiB, estimated |
 | Transcription | `whisper-base-q8_0` | Whisper base, many languages | 1 GiB, estimated |
-| Transcription and translation | `whisper-large-v3-turbo` | Whisper large-v3-turbo | 2 GiB |
+| Transcription, larger | `whisper-large-v3-turbo` | Whisper large-v3-turbo, many languages, no translation | 2 GiB |
 | Speech | `qwen3-tts-1.7b-base-q4_k_m` | Qwen3-TTS, with voice cloning | 5 GiB |
 | Speech, small, experimental | `kokoro-82m-v1.0-q8` | Kokoro-82M, English | 2 GiB, estimated |
 | Images, fast | `dreamshaper-8-lcm` | Stable Diffusion 1.5, 4 steps | 5 GiB |
@@ -143,6 +143,10 @@ exec vllm serve "$@"
 ```
 
 ## Remove a model
+
+In the web interface, open the model in Models and choose "Remove". It says first how much space that frees. If the model is loaded it leaves memory, and if it was the default another installed model takes its place. A file you imported from this computer stays where it was, and so do files another model uses.
+
+On the command line:
 
 ```sh
 local-base models remove-weights qwen3.5-4b-q4_k_m   # preview removing a catalog model's files

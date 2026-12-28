@@ -10,9 +10,10 @@ import * as CatalogSpec from "../catalog/spec.ts"
 import type { Data, UI } from "./core.ts"
 import * as F from "./funcs.ts"
 import { hostName } from "./host.ts"
-import { type Req, type Res, notFound, redirect } from "./http.ts"
-import { field, num, optionalNumber, record, records, str } from "./json.ts"
+import { type Req, type Res, goTo, notFound, redirect } from "./http.ts"
+import { num, optionalNumber, record, records, str } from "./json.ts"
 import { isObject } from "../shared/guards.ts"
+import { removalOf } from "./removal.ts"
 import { type CatalogRow, catalogRows, freeDisk, installedBytes, task } from "./models.ts"
 
 /** The API's answer, or undefined when the request failed. */
@@ -62,27 +63,18 @@ export const withLiveState = Effect.fnUntraced(function* (u: UI, r: Req, rows: A
       row.Room = "close-others"
       row.FreeFirstBytes = Math.max(num(a.requestedBytes) + num(a.reserveBytes) - num(a.availableBytes), 0)
     }
-    if (row.Installed || a.demandSource === "estimated") continue
-    if (a.admitted === true) {
-      row.Fit = "fits"
-      row.Forecast = true
-    } else if (refusal !== undefined && refusal.permanent === true) {
-      row.Fit = "wont-fit"
-      row.Forecast = true
-    } else if (refusal !== undefined && refusal.code === "insufficient_memory") {
-      row.Fit = "close-others"
-      row.Forecast = true
-    } else continue
+    if (row.Installed || row.Room === "") continue
+    row.Fit = row.Room === "now" ? "fits" : row.Room === "never" ? "wont-fit" : "close-others"
+    if (a.demandSource === "estimated") continue
+    row.Forecast = true
     const requested = optionalNumber(a.requestedBytes)
     if (requested !== undefined) row.UsesBytes = requested
   }
-  let free = -1
-  const h = yield* u.readHost(r)
-  if (h !== undefined && h.memory.total !== undefined && h.memory.available !== undefined) {
-    free = F.memoryRows(h.memory.total, h.memory.available, h.memory.localBase.bytes)[2]
-  }
+  const total = (yield* u.readHost(r))?.memory.total ?? 0
   for (const row of rows) {
-    if (row.Fit === "wont-fit" && !row.Forecast && !row.Installed) row.MayNotFit = F.mayNotFitText(row.UsesBytes, free)
+    if (row.Fit !== "wont-fit" || row.Forecast || row.Installed) continue
+    row.Room = "never"
+    row.MayNotFit = F.mayNotFitText(row.UsesBytes, total)
   }
   return rows
 })
@@ -168,7 +160,7 @@ const renderChooseAsking = Effect.fnUntraced(function* (u: UI, r: Req, w: Res, f
     Choices: choices,
     Failure: failure,
     DiskShort: choices.length > 0 && !choices.some((c) => !c.TooBigDisk),
-    AnyForecast: choices.some((c) => c.Forecast),
+    AnyForecast: choices.some((c) => c.Room !== ""),
     CanManage: Auth.can(u.caller(r), "models:manage")
   }
   if (picked >= 0) {
@@ -179,7 +171,7 @@ const renderChooseAsking = Effect.fnUntraced(function* (u: UI, r: Req, w: Res, f
 })
 
 /** Starts installing a catalog model, and says why it couldn't ("" when it did). */
-const startInstall = Effect.fnUntraced(function* (u: UI, r: Req, id: string) {
+export const startInstall = Effect.fnUntraced(function* (u: UI, r: Req, id: string) {
   const install = { modelId: id, action: "install" }
   const started = yield* Effect.result(u.api(r, "POST", "/_localbase/model-management", install, record))
   if (Result.isFailure(started)) return started.failure.message
@@ -207,7 +199,7 @@ export const welcomeGet = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   const id = r.postFormValue("modelId")
   const s = u.d.catalog?.byId(id)
   if (s !== undefined && installedBytes(u, s) > 0) {
-    loadPage(w, r, yield* finishInstall(u, r, id))
+    goTo(w, r, yield* finishInstall(u, r, id))
     return
   }
   if (
@@ -224,7 +216,7 @@ export const welcomeGet = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
     return
   }
   if (first) chose(u, r, id)
-  loadPage(w, r, "/app/welcome/getting?model=" + encodeURIComponent(id))
+  goTo(w, r, "/app/welcome/getting?model=" + encodeURIComponent(id))
 })
 
 const chosenOf = (u: UI) => u.keep("welcome.chosen", () => new Map<string, string>())
@@ -246,18 +238,8 @@ const finishChosen = Effect.fnUntraced(function* (u: UI, r: Req, id: string) {
   return yield* finishInstall(u, r, id)
 })
 
-/** Sends htmx to a real page load. */
-const loadPage = (w: Res, r: Req, path: string): void => {
-  if (r.header("HX-Request") === "true") {
-    w.headers.set("HX-Redirect", path)
-    w.writeHeader(204)
-    return
-  }
-  redirect(w, path, 303)
-}
-
 /** A model's download as the gateway reports it. */
-interface WelcomeInstall {
+export interface WelcomeInstall {
   ID: string
   Name: string
   Installed: boolean
@@ -266,6 +248,8 @@ interface WelcomeInstall {
   Total: number
   Word: string
   Left: string
+  /** Someone cancelled it. */
+  Cancelled: boolean
   Failed: boolean
   Reason: string
   Detail: string
@@ -324,7 +308,20 @@ const installWords = (detail: string): string => {
   return "Working on it."
 }
 
-const readInstall = Effect.fnUntraced(function* (u: UI, r: Req, id: string) {
+/** Every model's install state, and why it couldn't be read ("" when it could). */
+export const readInstalls = (u: UI, r: Req) =>
+  u.api(r, "GET", "/_localbase/model-management", undefined, record).pipe(
+    Effect.match({
+      onSuccess: (answer) => ({ models: records(answer.models), msg: "" }),
+      onFailure: (e) => ({ models: [], msg: e.message })
+    })
+  )
+
+export const readInstall = (u: UI, r: Req, id: string) =>
+  Effect.map(readInstalls(u, r), ({ models, msg }) => ({ v: installOf(u, models, id), msg }))
+
+/** One model's install, from the state of them all. */
+export const installOf = (u: UI, models: ReadonlyArray<Record<string, unknown>>, id: string): WelcomeInstall => {
   const v: WelcomeInstall = {
     ID: id,
     Name: id,
@@ -334,20 +331,20 @@ const readInstall = Effect.fnUntraced(function* (u: UI, r: Req, id: string) {
     Total: 0,
     Word: "",
     Left: "",
+    Cancelled: false,
     Failed: false,
     Reason: "",
     Detail: ""
   }
   const s = u.d.catalog?.byId(id)
   if (s !== undefined) v.Name = CatalogSpec.name(s)
-  const answer = yield* Effect.result(u.api(r, "GET", "/_localbase/model-management", undefined, record))
-  if (Result.isFailure(answer)) return { v, msg: answer.failure.message }
-  for (const m of records(field(answer.success, "models"))) {
+  for (const m of models) {
     if (m.id !== id) continue
     v.Installed = m.installed === true
     const op = isObject(m.operation) ? m.operation : undefined
     if (op !== undefined) {
       v.State = str(op.state)
+      v.Cancelled = v.State === "cancelled"
       v.Word = installWords(str(op.detail))
       v.Done = num(op.downloadedBytes)
       v.Total = num(op.totalBytes)
@@ -355,7 +352,7 @@ const readInstall = Effect.fnUntraced(function* (u: UI, r: Req, id: string) {
         v.Failed = true
         v.Detail = str(op.detail)
         v.Reason = installFailure(v.Detail, v.Total, freeDisk(u.rootDir))
-      } else {
+      } else if (!v.Cancelled) {
         v.Left = paceLeft(
           u.keep("welcome.pace", () => new Map<string, { at: number; bytes: number }>()),
           id,
@@ -366,8 +363,8 @@ const readInstall = Effect.fnUntraced(function* (u: UI, r: Req, id: string) {
       }
     }
   }
-  return { v, msg: "" }
-})
+  return v
+}
 
 /** Makes the finished model the one new chats use, and says where to go. */
 const finishInstall = Effect.fnUntraced(function* (u: UI, r: Req, id: string) {
@@ -379,12 +376,22 @@ const finishInstall = Effect.fnUntraced(function* (u: UI, r: Req, id: string) {
   )
 })
 
+/** Whether this person is getting id as their first model. */
+export const firstModel = (u: UI, r: Req, id: string): boolean => chosenOf(u).get(ownerOf(u, r)) === id
+
+/** What an unfinished download left on disk. */
+const keptBytes = (u: UI, id: string): number => {
+  const s = u.d.catalog?.byId(id)
+  return s === undefined ? 0 : (removalOf(u, s, undefined)?.Bytes ?? 0)
+}
+
 const progressData = Effect.fnUntraced(function* (u: UI, r: Req, v: WelcomeInstall, msg: string) {
   return {
-    Install: v,
+    Install: { ...v, Kept: v.Failed || v.Cancelled ? keptBytes(u, v.ID) : 0 },
     Failure: msg,
     Host: yield* nameOfHost(u, r),
-    FirstModel: chosenOf(u).get(ownerOf(u, r)) === v.ID
+    FirstModel: firstModel(u, r, v.ID),
+    CanManage: Auth.can(u.caller(r), "models:manage")
   }
 })
 
@@ -398,15 +405,17 @@ export const welcomeGetting = Effect.fnUntraced(function* (u: UI, r: Req, w: Res
   yield* u.render(r, w, "welcome", { Step: "getting", ...(yield* progressData(u, r, v, msg)) })
 })
 
-export const welcomeProgress = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
-  const id = r.queryGet("model")
+export const welcomeProgress = (u: UI, r: Req, w: Res) => drawProgress(u, r, w, r.queryGet("model"), "")
+
+/** Draws a download's progress again; failure says why the last action didn't work. */
+export const drawProgress = Effect.fnUntraced(function* (u: UI, r: Req, w: Res, id: string, failure: string) {
   const { v, msg } = yield* readInstall(u, r, id)
   if (msg === "" && v.Installed) {
     w.headers.set("HX-Redirect", yield* finishChosen(u, r, id))
     w.writeHeader(204)
     return
   }
-  yield* u.fragment(w, "welcome", "welcome-progress", yield* progressData(u, r, v, msg))
+  yield* u.fragment(w, "welcome", "welcome-progress", yield* progressData(u, r, v, failure || msg))
 })
 
 /** This computer's name, on its own. */

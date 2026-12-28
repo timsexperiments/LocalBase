@@ -100,15 +100,15 @@ export class Req {
     return this.postForm?.get(name) ?? this.queryGet(name)
   }
 
-  /** The parts of a multipart body under the route's limit; undefined when it can't be read. */
-  multipartForm(): Effect.Effect<Form | undefined> {
+  /** The parts of a multipart body under the route's limit, `most` of them; undefined when it can't be read. */
+  multipartForm(most?: number): Effect.Effect<Form | undefined> {
     const self = this
     return Effect.gen(function* () {
       const contentType = self.header("content-type")
       if (!contentType.toLowerCase().startsWith("multipart/form-data")) return undefined
       const b = yield* self.body(self.bodyLimit)
       if (b === undefined) return undefined
-      const res = readMultipart(contentType, b)
+      const res = readMultipart(contentType, b, most)
       return "form" in res ? res.form : undefined
     })
   }
@@ -146,13 +146,13 @@ const baseName = (filename: string): string => {
   return trimmed === "" ? "/" : trimmed.slice(trimmed.lastIndexOf("/") + 1)
 }
 
-/** A multipart field's first file. */
+/** A multipart field's first file. Browsers write a name's quotes as %22, and leave any other % as it is. */
 export const formFile = (
   form: Form,
   name: string
 ): { readonly filename: string; readonly file: Uint8Array } | undefined => {
   for (const p of form.get(name) ?? []) {
-    if (p.isFile && p.filename !== "") return { filename: baseName(p.filename), file: p.file }
+    if (p.isFile && p.filename !== "") return { filename: baseName(p.filename).replaceAll("%22", '"'), file: p.file }
   }
   return undefined
 }
@@ -237,6 +237,16 @@ export const locationOf = (target: string): string =>
 export const redirect = (w: Res, target: string, status: number): void => {
   w.headers.set("Location", locationOf(target))
   w.writeHeader(status)
+}
+
+/** Opens another page after a form, for htmx a real page load. */
+export const goTo = (w: Res, r: Req, path: string): void => {
+  if (r.header("HX-Request") === "true") {
+    w.headers.set("HX-Redirect", path)
+    w.writeHeader(204)
+    return
+  }
+  redirect(w, path, 303)
 }
 
 /**

@@ -10,10 +10,11 @@ import { loadAccess } from "../auth/access.ts"
 import * as Auth from "../auth/auth.ts"
 import { loopbackHost } from "../auth/loopback.ts"
 import * as Connect from "../connect/Connect.ts"
+import * as Usage from "../usage/usage.ts"
 import { chatModels } from "./chat.ts"
 import type { Data, UI } from "./core.ts"
 import { type Req, type Res, httpError } from "./http.ts"
-import { record, str } from "./json.ts"
+import { num, record, str } from "./json.ts"
 
 /** A set of scopes a key can be created with. The first is the one tap. */
 export interface ConnectPreset {
@@ -81,7 +82,7 @@ export const connectPage = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   yield* u.render(r, w, "connect", yield* connectData(u, r, "", ""))
 })
 
-/** Creates a key with a preset's scopes, and shows the page with it filled in. */
+/** Creates a key with a preset's scopes, named after its app, and shows the page with it filled in. */
 export const connectKey = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   const id = r.postFormValue("preset")
   const preset = CONNECT_PRESETS.find((p) => p.ID === id)
@@ -90,15 +91,43 @@ export const connectKey = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
     return
   }
   let name = r.postFormValue("name").trim()
+  if (name === "") name = Connect.clients({ baseURL: "" }).find((c) => c.id === r.postFormValue("client"))?.name ?? ""
   if (name === "") name = "Connected app (" + preset.Label.toLowerCase() + ")"
   const body = { action: "create", name, scopes: preset.Scopes }
-  const { secret, failure } = yield* u.api(r, "POST", "/_localbase/api-keys", body, record).pipe(
+  const { secret, key, failure } = yield* u.api(r, "POST", "/_localbase/api-keys", body, record).pipe(
     Effect.match({
-      onSuccess: (answer) => ({ secret: str(answer.secret), failure: "" }),
-      onFailure: (e) => ({ secret: "", failure: e.message })
+      onSuccess: (answer) => ({ secret: str(answer.secret), key: record(answer.key), failure: "" }),
+      onFailure: (e) => ({ secret: "", key: {}, failure: e.message })
     })
   )
-  yield* u.render(r, w, "connect", yield* connectData(u, r, secret, failure), "connect-body")
+  const data = yield* connectData(u, r, secret, failure)
+  if (secret !== "") {
+    data.KeyName = name
+    const id = str((key as Record<string, unknown>).id)
+    // Nothing is shown to someone who can't see the answer, or while nothing is counted.
+    const seen = id === "" ? undefined : yield* requestsWith(u, r, id)
+    if (seen !== undefined) data.WaitingFor = id
+  }
+  yield* u.render(r, w, "connect", data, "connect-body")
+})
+
+/** How many requests a key has made today and yesterday, or undefined when this person can't be told. */
+const requestsWith = Effect.fnUntraced(function* (u: UI, r: Req, key: string) {
+  const p = u.caller(r)
+  if (!Usage.canSeeAll((perm) => Auth.can(p, perm))) return undefined
+  const path = "/_localbase/usage?scope=all&range=24h&principal=" + encodeURIComponent(key)
+  const report = yield* u
+    .api(r, "GET", path, undefined, record)
+    .pipe(Effect.orElseSucceed((): Record<string, unknown> => ({})))
+  return report.recording === true ? num(record(report.totals).requests) : undefined
+})
+
+/** Whether a new key's app has called yet: 204 until it has, so the page keeps asking. */
+export const connectReceived = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
+  const key = r.queryGet("key")
+  const n = key === "" ? undefined : yield* requestsWith(u, r, key)
+  if (n === 0) return w.writeHeader(204)
+  yield* u.render(r, w, "connect", { Received: n !== undefined }, "connect-received")
 })
 
 const connectData = Effect.fnUntraced(function* (u: UI, r: Req, secret: string, failure: string) {
@@ -129,6 +158,7 @@ const connectData = Effect.fnUntraced(function* (u: UI, r: Req, secret: string, 
     Models: models,
     Model: model,
     Groups: groups,
+    Client: ids.includes(r.formValue("client")) ? r.formValue("client") : "",
     CanCreateKey: Auth.can(p, "keys:manage") && u.d.noAuth !== true,
     StatelessResponses: true,
     Presets: CONNECT_PRESETS,

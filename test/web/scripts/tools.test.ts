@@ -4,6 +4,7 @@ import { describe, expect, test } from "bun:test"
 import { delta, events, script, useGlobals } from "./support.ts"
 
 const tools = await script("tools")
+const making = await script("chat-tools")
 const media = await script("chat-media")
 const globals = useGlobals()
 
@@ -32,7 +33,7 @@ describe("requests to the gateway", () => {
 describe("generation tools", () => {
   test("a chat model is offered only what the person may use", () => {
     const names = (chatting: object, permissions: ReadonlyArray<string>) =>
-      tools.generationTools(models, chatting, permissions).map((t: any) => t.function.name)
+      making.generationTools(models, chatting, permissions).map((t: any) => t.function.name)
     expect(names(chatModel, ["inference:image", "inference:speech"])).toEqual(["generate_image"])
     expect(names(chatModel, [])).toEqual([])
     expect(names(model("plain", "llm"), ["inference:image"])).toEqual([])

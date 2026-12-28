@@ -1,6 +1,6 @@
 // Generation controls for the chat model and
 // each tool model. Blank fields use the model's defaults.
-import { imageLora, imageSizes } from "./tools.js";
+import { imageLora, imageSizes } from "./chat-tools.js";
 
 const el = (tag, props = {}, ...children) => {
   const node = document.createElement(tag);

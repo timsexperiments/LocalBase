@@ -3,8 +3,9 @@
 // between sections and what is said when something goes wrong.
 //
 // A reader is loaded when a file needs it. It has open(file, { signal, askPassword }), which gives
-// { count, read(n, room), close() }: read gives { text, partial } of section n, counted from 1, with
-// partial when some of its text couldn't be read, or fails with tooMuchText past room characters. It stops at signal, and throws an error with a code from `says`.
+// { count, read(n, room), close() }: read gives { text, partial, ticked } of section n, counted from 1,
+// with partial when some of its text couldn't be read and ticked when it has ticked boxes, or fails with
+// tooMuchText past room characters. It stops at signal, and throws an error with a code from `says`.
 
 const MiB = 1024 * 1024;
 const kinds = {
@@ -24,6 +25,7 @@ const says = {
     return `${pages} of ${name} ${many ? "have" : "has"} no readable text, so only the rest was read. ${many ? "They" : "It"} may be blank or scanned, or in a font that can’t be read.`;
   },
   partial: (name, pages) => `Some of the text on ${pages.replace(/^P/, "p")} of ${name} couldn’t be read.`,
+  ticked: (name, pages) => `${name} has ticked boxes on ${pages.replace(/^P/, "p")}. Which ones are ticked wasn’t read.`,
   unread: (name, pages) => `${pages} of ${name} couldn’t be read. Only the rest was.`,
   tooLarge: (name, limit) => `${name} is too large. A document can be up to ${limit / MiB} MiB.`,
   tooLong: (name, count, limit, unit) => `${name} has ${count.toLocaleString("en-US")} ${unit}s. Up to ${limit.toLocaleString("en-US")} can be read.`,
@@ -57,7 +59,9 @@ const askOnPage = async (...asked) => (await import("./document-password.js")).a
 
 /**
  * The text of a document, with a line such as [Page 3] before each section, and notes to show about
- * what isn't in it. Throws the reason it can't be used, or signal's own when that stopped it.
+ * what isn't in it. `sections` says where each section's own text is: { name, start, end }. Only that
+ * tells a mark from words of the document that look like one.
+ * Throws the reason it can't be used, or signal's own when that stopped it.
  * onProgress gets the section being read, 0 until the first, how many there are and what one is called.
  */
 export async function readDocument(file, { maxBytes, signal, onProgress, askPassword = askOnPage }) {
@@ -98,8 +102,8 @@ export async function readDocument(file, { maxBytes, signal, onProgress, askPass
 
     const encoder = new TextEncoder();
     const deadline = Date.now() + TOTAL_MS;
-    const parts = [], noText = [], unread = [], partial = [];
-    let bytes = 0;
+    const sections = [], noText = [], unread = [], partial = [], ticked = [];
+    let all = "", bytes = 0;
     for (let n = 1; n <= count; n++) {
       allow(Math.min(SECTION_MS, deadline - Date.now()));
       onProgress?.(n, count, unit);
@@ -107,6 +111,7 @@ export async function readDocument(file, { maxBytes, signal, onProgress, askPass
       try {
         const read = await reader.read(n, maxBytes - bytes);
         text = read.text;
+        if (read.ticked) ticked.push(n);
         if (text && read.partial) {
           partial.push(n);
           mark = ": some of its text could not be read";
@@ -122,8 +127,10 @@ export async function readDocument(file, { maxBytes, signal, onProgress, askPass
         noText.push(n);
         mark = ": no readable text";
       }
-      parts.push(`[${kind.section} ${n}${mark}]${text && `\n\n${text}`}`);
-      bytes += encoder.encode(parts.at(-1)).byteLength + 2;
+      const part = `${all && "\n\n"}[${kind.section} ${n}${mark}]${text && `\n\n${text}`}`;
+      all += part;
+      if (text) sections.push({ name: `${kind.section} ${n}`, start: all.length - text.length, end: all.length });
+      bytes += encoder.encode(part).byteLength;
       if (bytes > maxBytes) throw new Error(says.tooMuchText(name, n - 1, count, maxBytes, unit));
     }
     if (unread.length === count) throw { code: "damaged" };
@@ -131,8 +138,9 @@ export async function readDocument(file, { maxBytes, signal, onProgress, askPass
     const notes = [];
     if (noText.length) notes.push(says.noText(name, sectionList(kind.section, noText)));
     if (partial.length) notes.push(says.partial(name, sectionList(kind.section, partial)));
+    if (ticked.length) notes.push(says.ticked(name, sectionList(kind.section, ticked)));
     if (unread.length) notes.push(says.unread(name, sectionList(kind.section, unread)));
-    return { text: parts.join("\n\n"), notes };
+    return { text: all, sections, notes };
   } catch (e) {
     halt.signal.throwIfAborted();
     throw e instanceof Error && !e.code ? e : new Error((says[e?.code] ?? says.damaged)(name));

@@ -6,14 +6,14 @@ const $ = (name) => document.querySelector(`[data-history-${name}]`);
 const say = (text) => ($("status").textContent = text);
 
 // Settings can be swapped in more than once on one page, so the listeners are the document's.
-function show() {
+async function show() {
   const toggle = $("toggle");
   if (!toggle) return;
   try {
-    toggle.checked = store.saving();
+    toggle.checked = await saving.saving();
+    toggle.disabled = false;
   } catch {
-    toggle.disabled = $("clear").disabled = true;
-    say("Device storage is unavailable.");
+    say("Your saved chats can’t be opened in this browser. Reload to try again.");
   }
 }
 
@@ -25,7 +25,7 @@ async function turnOff() {
     say("Saved chats could not be removed. Clear this site’s browser data to remove them.");
   }
   $("off").hidden = true;
-  show();
+  await show();
 }
 
 const count = (n) => (n === 1 ? "1 chat" : `${n} chats`);
@@ -57,10 +57,10 @@ document.addEventListener("change", async ({ target }) => {
     }
     return show();
   }
-  // Nothing goes until the person has seen what that removes.
-  const { chats, unread } = await store.loadChats().catch(() => ({ chats: [], unread: 1 }));
-  if (!chats.length && !unread) return turnOff();
   target.checked = true;
+  // Nothing goes until the person has seen what that removes.
+  const { chats, unread, error } = await store.loadChats();
+  if (!chats.length && !unread && !error) return turnOff();
   $("off").hidden = false;
   $("off-text").textContent = chats.length ? `This removes ${count(chats.length)} from this device. This can’t be undone.` : "This removes your saved chats from this device. This can’t be undone.";
   $("off-keep").focus();

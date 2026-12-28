@@ -4,8 +4,10 @@
  * A picture of every page and of the states a page can be in, for a person to look at. Each state is
  * also checked for accessibility violations and for overflow on the narrowest phone.
  */
-import { mkdirSync, writeFileSync } from "node:fs"
+import { Effect } from "effect"
+import { mkdirSync, truncateSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
+import { loadWithFormer } from "../../catalog/former.ts"
 import { CHAT } from "../gateway.ts"
 import { type Hub, startHub } from "../hub.ts"
 import { FINDINGS, type Lab, PASSED } from "../lab.ts"
@@ -13,6 +15,7 @@ import { shiftJisPdf, textPdf } from "../pdfs.ts"
 import { wav } from "../wav.ts"
 import { overflow } from "./inPage.ts"
 import {
+  chooseOwnPicture,
   click,
   fill,
   IS_SENDING,
@@ -41,6 +44,17 @@ interface State {
 }
 
 const NARROWEST = 320
+
+/** Leaves part of the running download on disk, since the hub's proxy never sends any of it. */
+const leavePartial = async ({ gateway, tab }: Scene) => {
+  const id = await tab.evaluate(`document.querySelector("[id^=download-act-]").id.slice("download-act-".length)`)
+  const model = (await Effect.runPromise(loadWithFormer())).byId(String(id))!
+  const models = join(gateway.root, "models", model.kind)
+  const { filename, expectedSizeBytes } = model.artifacts[0]!
+  mkdirSync(models, { recursive: true, mode: 0o700 })
+  writeFileSync(join(models, `${filename}.partial`), "", { mode: 0o600 })
+  truncateSync(join(models, `${filename}.partial`), Math.floor(expectedSizeBytes / 3))
+}
 
 /** A change of theme fades each color, and a picture taken during that shows neither theme. */
 const END_TRANSITIONS = `for (const animation of document.getAnimations()) if (animation instanceof CSSTransition) animation.finish()`
@@ -238,6 +252,22 @@ const INSTALLED: ReadonlyArray<State> = [
   { name: "image-made", arrange: ({ tab }) => makePicture(tab, "A paper boat on a dark lake, seen from the shore") },
   { name: "image-viewer", arrange: ({ tab }) => tab.evaluate(click("#lab-items .image-open")) },
   { name: "image-shape", arrange: showing("/app/studio/image", "[data-open-sheet=image-shape]") },
+  {
+    name: "image-own",
+    arrange: async ({ tab }) => {
+      await chooseOwnPicture(tab)
+      await tab.evaluate(fill("#lab-prompt", "The same street in the snow, at dusk"))
+    }
+  },
+  {
+    name: "video-start",
+    arrange: async ({ tab }) => {
+      await tab.open("/app/studio/video")
+      await tab.evaluate(`${click("[data-open-sheet=video-start]")}; ${click("[data-video-use]")}`)
+      await tab.until("the starting picture", `!document.querySelector("[data-video-start]").hidden`)
+    }
+  },
+  { name: "video-more", arrange: showing("/app/studio/video", "[data-open-sheet=lab-more]") },
   { name: "image-more", arrange: showing("/app/studio/image", "[data-open-sheet=lab-more]") },
   {
     name: "image-making",
@@ -275,6 +305,16 @@ const INSTALLED: ReadonlyArray<State> = [
   },
   { name: "speech-voice", arrange: showing("/app/studio/speech", "[data-open-sheet=lab-voice]") },
   { name: "transcribe-made", arrange: transcribe },
+  {
+    name: "transcribe-correct",
+    arrange: async ({ tab }) => {
+      await tab.evaluate(click("#lab-items [aria-label='Correct the words']"))
+      await tab.until("the lines", `!!document.querySelector("#lab-items textarea")`)
+      await Bun.sleep(500) // the moved player draws its controls again
+    }
+  },
+  { name: "transcribe-languages", arrange: showing("/app/studio/transcribe", "[data-open-sheet=lab-language]") },
+  { name: "transcribe-words", arrange: showing("/app/studio/transcribe", "[data-open-sheet=lab-words]") },
   { name: "decisions-answer", arrange: decide },
   { name: "search-results", arrange: searchPassages },
   { name: "search-pdf", arrange: searchPdf },
@@ -286,11 +326,23 @@ const INSTALLED: ReadonlyArray<State> = [
   { name: "voices-one", arrange: addVoice },
   { name: "voices-options", arrange: ({ tab }) => tab.evaluate(click("#voice-list [data-open-sheet^='voice-']")) },
   { name: "voices-add", arrange: showing("/app/voices", "[data-open-sheet=voice-add]") },
+  {
+    name: "voices-recording",
+    arrange: async ({ tab }) => {
+      await tab.open("/app/voices")
+      await tab.evaluate(`${click("[data-open-sheet=voice-add]")}; ${click("#voice-add [data-record]")}`)
+      await tab.until(
+        "the clock",
+        `/^0:0[1-9]/.test(document.querySelector("#voice-add [data-record-time]").textContent)`
+      )
+    }
+  },
   { name: "library-no-match", arrange: at("/app/models?q=nothing-like-this") },
   { name: "model-not-installed", arrange: at(`/app/models/m/${UNINSTALLED}`) },
+  { name: "model-remove", arrange: showing(`/app/models/m/${CHAT}`, "[data-open-sheet=remove-model]") },
   { name: "get-images", arrange: at("/app/models/get?filter=images") },
   { name: "get-found", arrange: at("/app/models/get?q=harbor&kind=llm") },
-  { name: "get-found-files", arrange: ({ tab }) => tab.evaluate(click(".disclosure .disclosure summary")) },
+  { name: "get-found-files", arrange: ({ tab }) => tab.evaluate(click(".hub-row summary")) },
   { name: "get-none-found", arrange: at("/app/models/get?q=nothing&kind=llm") },
   {
     name: "get-installing",
@@ -300,7 +352,25 @@ const INSTALLED: ReadonlyArray<State> = [
       await tab.until("the download", `/Installing/.test(document.querySelector("#catalog").textContent)`)
     }
   },
-  { name: "model-installing", arrange: ({ tab }) => tab.evaluate(click(".catalog-action a")) },
+  { name: "library-installing", arrange: at("/app/models") },
+  {
+    name: "library-cancelled",
+    arrange: async (scene) => {
+      const { tab } = scene
+      await leavePartial(scene)
+      await tab.evaluate(click("[id^=download-] button[value=cancel]"))
+      await tab.until("the cancel", `!!document.querySelector("[id^=download-] button[value=resume]")`)
+    }
+  },
+  {
+    name: "model-installing",
+    arrange: async ({ tab }) => {
+      await tab.evaluate(click("[id^=download-] button[value=resume]"))
+      await tab.until("the download", `!!document.querySelector("[id^=download-] button[value=cancel]")`)
+      await tab.open("/app/models/get?filter=transcription")
+      await tab.evaluate(click(".catalog-action a"))
+    }
+  },
   { name: "import-plan", arrange: checkImport },
   {
     name: "import-running",
@@ -326,7 +396,7 @@ const INSTALLED: ReadonlyArray<State> = [
     name: "connect-key",
     arrange: async ({ tab }) => {
       await tab.open("/app/connect")
-      await tab.evaluate(click("#connect-body button[value=chat]"))
+      await tab.evaluate(click("#connect-body form[hx-post='/app/connect/key'] button"))
       await tab.until("the key", `!!document.querySelector("[data-connect-secret]")`)
     }
   },
@@ -392,7 +462,11 @@ const MEMBER: ReadonlyArray<State> = [
 
 const OWNER: ReadonlyArray<State> = [
   { name: "owner-people", arrange: at("/app/admin?section=people") },
-  { name: "owner-access", arrange: at("/app/admin?section=access") }
+  { name: "owner-invite", arrange: showing("/app/admin?section=people", "[data-open-sheet=invite]") },
+  { name: "owner-role", arrange: showing("/app/admin?section=people", "[data-open-sheet=role-0]") },
+  { name: "owner-access", arrange: at("/app/admin?section=access") },
+  { name: "owner-sign-in", arrange: at("/app/admin?section=access&form=provider") },
+  { name: "owner-email", arrange: at("/app/admin?section=access&form=email") }
 ]
 
 class Photographer {

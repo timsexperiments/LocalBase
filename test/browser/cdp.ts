@@ -77,8 +77,13 @@ export const connect = async (url: string, timeoutMs = 30_000): Promise<Client> 
 }
 
 /** Runs an expression in the page, waits for a promise it returns, and gives back its value. */
-export const evaluate = async (send: Send, expression: string, sessionId?: string): Promise<Json> => {
-  const params = { expression, awaitPromise: true, returnByValue: true }
+export const evaluate = async (
+  send: Send,
+  expression: string,
+  sessionId?: string,
+  userGesture = false
+): Promise<Json> => {
+  const params = { expression, awaitPromise: true, returnByValue: true, userGesture }
   const { result, exceptionDetails } = await send("Runtime.evaluate", params, sessionId)
   if (exceptionDetails) {
     throw new Error(`in the page: ${exceptionDetails.exception?.description ?? exceptionDetails.text}`.slice(0, 400))

@@ -37,14 +37,20 @@
 </div>
 {{end}}
 
-{{/* A permission picker: dict "Groups" "Name" "Disabled" "Prefix" (unique ids). */}}
+{{/* A permission picker: dict "Groups" "Name" "Disabled" "Presets". A preset ticks what an app usually needs. */}}
 {{define "perm-picker"}}
-<div class="grid gap-3 min-[600px]:grid-cols-2">
+<div class="grid gap-3" data-perm-picker>
+  {{if and .Presets (not .Disabled)}}
+  <div class="grid gap-1" role="group" aria-label="Start from">
+    <p class="field-label" aria-hidden="true">Start from</p>
+    <div class="flex flex-wrap gap-2">{{range .Presets}}<button type="button" class="btn btn-quiet" data-perm-preset="{{.Codes}}">{{.Label}}</button>{{end}}</div>
+  </div>
+  {{end}}
   {{range .Groups}}
-  <fieldset class="grid content-start gap-1 rounded-xl border border-bound p-3">
+  <fieldset class="grid content-start rounded-xl border border-bound px-3 pb-1">
     <legend class="px-1 text-sm font-semibold">{{.Label}}</legend>
     {{range .Perms}}
-    <label class="flex min-h-11 items-center gap-2 text-base"><input type="checkbox" class="tick" name="{{$.Name}}" value="{{.ID}}" {{if .Checked}}checked{{end}} {{if $.Disabled}}disabled{{end}}><code>{{.ID}}</code></label>
+    <label class="flex min-h-11 items-center gap-2 text-base"><input type="checkbox" class="tick" name="{{$.Name}}" value="{{.ID}}" {{if .Checked}}checked{{end}} {{if $.Disabled}}disabled{{end}}><span class="min-w-0 flex-1">{{.Words}}</span><code class="text-sm text-muted">{{.ID}}</code></label>
     {{end}}
   </fieldset>
   {{end}}
@@ -80,15 +86,22 @@
     {{if not .VerifiedEmail}}<p class="text-sm text-muted">This sign-in did not supply a verified email. Use Advanced JSON or the CLI to bind the first administrator.</p>{{end}}
     <div class="flex flex-wrap gap-2">
       <button type="submit" name="action" value="starter-policy" class="btn btn-primary" {{if not .VerifiedEmail}}disabled{{end}}>Create roles</button>
-      <a class="btn btn-quiet" href="/app/admin?section=access#policy">Advanced JSON</a>
+      <a class="btn btn-quiet" href="/app/admin?section=access&amp;form=policy#policy">Advanced JSON</a>
     </div>
   </form>
 </section>
 {{else}}
-<section class="group-card" aria-labelledby="invite-title">
-  <h2 id="invite-title" class="group-title">Invite a person</h2>
-  <p class="mt-1 text-sm text-muted">Their verified sign-in email claims this invitation on first login.</p>
-  <form class="mt-3 grid gap-3" hx-post="/app/admin/access" hx-target="#admin-section" hx-swap="outerHTML" hx-disabled-elt="find button">
+{{with .InviteURL}}
+<div class="group-card grid gap-2 border-accent" role="group" aria-label="Invitation link" hx-history="false">
+  <p class="font-semibold">Invitation link</p>
+  <code class="text-sm wrap-anywhere" data-secret>{{.}}</code>
+  <button type="button" class="btn btn-quiet justify-self-start" data-copy-secret>Copy link</button>
+</div>
+{{end}}
+<dialog id="invite" class="sheet lg:mb-auto lg:rounded-3xl lg:border-b" aria-labelledby="invite-title">
+  {{template "sheet-head" (dict "ID" "invite-title" "Title" "Invite a person")}}
+  <form class="grid gap-3 px-4 pb-2" hx-post="/app/admin/access" hx-target="#admin-section" hx-swap="outerHTML" hx-disabled-elt="find button">
+    <p class="text-sm text-muted">Their verified sign-in email claims this invitation on first login.</p>
     <input type="hidden" name="section" value="people"><input type="hidden" name="action" value="invite-user">
     <div class="grid gap-1"><label class="field-label" for="invite-email">Email</label><input id="invite-email" class="input" type="email" name="email" required autocomplete="off"></div>
     <fieldset class="grid gap-1"><legend class="field-label">Roles</legend>
@@ -96,90 +109,101 @@
     </fieldset>
     <label class="flex min-h-11 items-center gap-2 text-base"><input type="checkbox" class="tick" name="sendEmail" value="1" {{if not $s.EmailDelivery}}disabled{{end}}> Send invitation email</label>
     {{if not $s.EmailDelivery}}<p class="-mt-2 text-sm text-muted">To send invitations, set up Email delivery under Access.</p>{{end}}
-    <button type="submit" class="btn btn-primary justify-self-start">Create invitation</button>
+    <button type="submit" class="btn btn-primary w-full">Create invitation</button>
   </form>
-  {{with .InviteURL}}
-  <div class="mt-3 grid gap-2 rounded-xl border border-accent p-3" role="group" aria-label="Invitation link" hx-history="false">
-    <p class="font-semibold">Invitation link</p>
-    <code class="text-sm wrap-anywhere" data-secret>{{.}}</code>
-    <button type="button" class="btn btn-quiet justify-self-start" data-copy-secret>Copy link</button>
+</dialog>
+<section aria-labelledby="people-title">
+  <div class="mb-2 flex items-center justify-between gap-3">
+    <h2 id="people-title" class="list-label my-0">People · {{len $s.Users}}</h2>
+    <button type="button" class="btn btn-primary rounded-full" data-open-sheet="invite" aria-haspopup="dialog">{{template "icon-plus"}}Invite</button>
   </div>
-  {{end}}
-</section>
-
-<section class="group-card" aria-labelledby="people-title">
-  <div class="flex flex-wrap items-center justify-between gap-2">
-    <h2 id="people-title" class="group-title">People <span class="text-sm font-normal text-muted">· {{len $s.Users}} managed</span></h2>
-    <a class="btn btn-quiet text-base" href="/app/admin?section=people">Refresh</a>
-  </div>
-  <ul class="mt-3 grid gap-3">
-    {{range .Users}}
-    <li class="rounded-xl border border-bound p-3">
-      <form class="grid gap-2" hx-post="/app/admin/access" hx-target="#admin-section" hx-swap="outerHTML" hx-disabled-elt="find button">
-        <input type="hidden" name="section" value="people"><input type="hidden" name="email" value="{{.Email}}">
-        <div class="flex flex-wrap items-start justify-between gap-2">
-          <div class="min-w-0"><p class="font-semibold wrap-anywhere">{{.Email}}{{if .Self}} <span class="text-sm font-normal text-muted">(you)</span>{{end}}</p>{{with .Added}}<p class="text-sm text-muted">Added {{.}}</p>{{end}}</div>
-          <span class="badge {{if eq .Status "active"}}badge-ok{{end}}">{{.Status}}</span>
-        </div>
-        <fieldset class="flex flex-wrap gap-x-4" {{if eq .Status "disabled"}}disabled{{end}}><legend class="sr-only">Roles for {{.Email}}</legend>
-          {{range .Roles}}<label class="flex min-h-11 items-center gap-2 text-base"><input type="checkbox" class="tick" name="roles" value="{{.Name}}" {{if .Checked}}checked{{end}}>{{.Name}}</label>{{end}}
-        </fieldset>
-        <div class="flex flex-wrap gap-2">
-          <button type="submit" name="action" value="replace-user-roles" class="btn btn-quiet" {{if eq .Status "disabled"}}disabled{{end}}>Save roles</button>
-          {{if eq .Status "disabled"}}<button type="submit" name="action" value="enable-user" class="btn btn-quiet">Enable access</button>
-          {{else}}<button type="submit" name="action" value="disable-user" class="btn btn-quiet" {{if .Self}}disabled{{end}}>Disable access</button>{{end}}
-          {{if not .Self}}{{template "confirm" (dict "Label" "Forget record" "Action" "remove-user" "Confirm" "Confirm forget" "Text" "Forget this user and linked identity? This is not revocation: they may regain access through a default role or another policy binding. Use Disable to block access.")}}{{end}}
-        </div>
-        {{if .Self}}<p class="text-sm text-muted">You can’t disable or forget your own account, and must keep a role with access:manage.</p>{{end}}
-      </form>
+  <ul class="list-group">
+    {{range $i, $p := .Users}}
+    <li>
+      <button type="button" class="list-row" data-open-sheet="person-{{$i}}" aria-haspopup="dialog">
+        <span class="min-w-0 flex-1"><span class="block wrap-anywhere">{{.Email}}{{if .Self}} <span class="text-sm font-normal text-muted">(you)</span>{{end}}</span>
+          <span class="block text-sm font-normal text-muted">{{with .RoleNames}}{{.}}{{else}}No roles{{end}}</span></span>
+        {{if ne .Status "active"}}<span class="pill">{{.Status}}</span>{{end}}{{template "icon-chevron"}}
+      </button>
+      <dialog id="person-{{$i}}" class="sheet lg:mb-auto lg:rounded-3xl lg:border-b" aria-labelledby="person-{{$i}}-title">
+        {{template "sheet-head" (dict "ID" (printf "person-%s-title" $i) "Title" .Email)}}
+        <form class="grid gap-3 px-4 pb-2" hx-post="/app/admin/access" hx-target="#admin-section" hx-swap="outerHTML" hx-disabled-elt="find button">
+          <input type="hidden" name="section" value="people"><input type="hidden" name="email" value="{{.Email}}">
+          <p class="text-sm text-muted">{{.Status}}{{with .Added}} · Added {{.}}{{end}}</p>
+          <fieldset class="grid" {{if eq .Status "disabled"}}disabled{{end}}><legend class="field-label">Roles</legend>
+            {{range .Roles}}<label class="flex min-h-11 items-center gap-2 text-base"><input type="checkbox" class="tick" name="roles" value="{{.Name}}" {{if .Checked}}checked{{end}}>{{.Name}}</label>{{end}}
+          </fieldset>
+          <button type="submit" name="action" value="replace-user-roles" class="btn btn-primary w-full" {{if eq .Status "disabled"}}disabled{{end}}>Save roles</button>
+          <div class="flex flex-wrap gap-2">
+            {{if eq .Status "disabled"}}<button type="submit" name="action" value="enable-user" class="btn btn-quiet">Enable access</button>
+            {{else}}<button type="submit" name="action" value="disable-user" class="btn btn-quiet" {{if .Self}}disabled{{end}}>Disable access</button>{{end}}
+            {{if not .Self}}{{template "confirm" (dict "Label" "Forget record" "Action" "remove-user" "Confirm" "Confirm forget" "Text" "Forget this user and linked identity? This is not revocation: they may regain access through a default role or another policy binding. Use Disable to block access.")}}{{end}}
+          </div>
+          {{if .Self}}<p class="text-sm text-muted">You can’t disable or forget your own account, and must keep a role with access:manage.</p>{{end}}
+        </form>
+      </dialog>
     </li>
-    {{else}}<li class="text-sm text-muted">No managed users.</li>{{end}}
+    {{else}}<li class="px-6 py-10 text-center text-muted">Nobody has been invited yet.</li>{{end}}
   </ul>
 </section>
 
-<section class="group-card" aria-labelledby="roles-title">
-  <div class="flex flex-wrap items-end justify-between gap-3">
-    <h2 id="roles-title" class="group-title">Roles <span class="text-sm font-normal text-muted">· {{len $s.Roles}}</span></h2>
-    <form class="flex flex-wrap items-end gap-2" hx-post="/app/admin/access" hx-target="#admin-section" hx-swap="outerHTML" hx-disabled-elt="find button">
-      <input type="hidden" name="section" value="people"><input type="hidden" name="action" value="default-role">
-      <div class="grid gap-1"><label class="field-label" for="default-role">Default for eligible sign-ins</label>
-        <select id="default-role" class="input w-auto" name="name">
-          <option value="">No default role</option>
-          {{range $s.Roles}}<option value="{{.Name}}" {{if eq .Name $.DefaultRole}}selected{{end}}>{{.Name}}</option>{{end}}
-        </select></div>
-      <button type="submit" class="btn btn-quiet">Set default</button>
-    </form>
+<section aria-labelledby="roles-title">
+  <div class="mb-2 flex items-center justify-between gap-3">
+    <h2 id="roles-title" class="list-label my-0">Roles · {{len $s.Roles}}</h2>
+    <button type="button" class="btn btn-quiet rounded-full" data-open-sheet="new-role" aria-haspopup="dialog">{{template "icon-plus"}}Create a role</button>
   </div>
-  <ul class="mt-3 grid gap-3 lg:grid-cols-2">
+  <ul class="list-group">
     {{range $i, $role := .RoleViews}}
-    <li class="rounded-xl border border-bound p-3">
-      <form class="grid gap-2" hx-post="/app/admin/access" hx-target="#admin-section" hx-swap="outerHTML" hx-disabled-elt="find button">
-        <input type="hidden" name="section" value="people"><input type="hidden" name="name" value="{{$role.Name}}">
-        <p class="font-semibold">{{$role.Name}}</p>
-        <div class="grid gap-1"><label class="field-label" for="role-desc-{{$i}}">Description</label><input autocomplete="off" id="role-desc-{{$i}}" class="input" name="description" maxlength="256" value="{{$role.Description}}"></div>
-        <details class="reasoning"><summary>{{len $role.Permissions}} permissions</summary>{{template "perm-picker" (dict "Groups" $role.Picker "Name" "permissions")}}</details>
-        <div class="flex flex-wrap gap-2">
-          <button type="submit" name="action" value="save-role" class="btn btn-quiet">Save role</button>
+    <li>
+      <button type="button" class="list-row" data-open-sheet="role-{{$i}}" aria-haspopup="dialog">
+        <span class="min-w-0 flex-1"><span class="block">{{$role.Name}}</span>
+          <span class="block text-sm font-normal text-muted">{{with $role.Description}}{{.}} · {{end}}{{len $role.Permissions}} permission{{if ne (len $role.Permissions) 1}}s{{end}}</span></span>
+        {{if eq $role.Name $.DefaultRole}}<span class="pill">Default</span>{{end}}{{template "icon-chevron"}}
+      </button>
+      <dialog id="role-{{$i}}" class="sheet lg:mb-auto lg:rounded-3xl lg:border-b" aria-labelledby="role-{{$i}}-title">
+        {{template "sheet-head" (dict "ID" (printf "role-%s-title" $i) "Title" $role.Name)}}
+        <form class="grid gap-3 px-4 pb-2" hx-post="/app/admin/access" hx-target="#admin-section" hx-swap="outerHTML" hx-disabled-elt="find button">
+          <input type="hidden" name="section" value="people"><input type="hidden" name="name" value="{{$role.Name}}">
+          <div class="grid gap-1"><label class="field-label" for="role-desc-{{$i}}">Description</label><input autocomplete="off" id="role-desc-{{$i}}" class="input" name="description" maxlength="256" value="{{$role.Description}}"></div>
+          {{template "perm-picker" (dict "Groups" $role.Picker "Name" "permissions" "Presets" $.Presets)}}
+          <button type="submit" name="action" value="save-role" class="btn btn-primary w-full">Save role</button>
           {{template "confirm" (dict "Label" "Remove" "Action" "remove-role" "Confirm" "Confirm remove" "Text" "Remove this role? Assigned or policy-bound roles cannot be removed.")}}
-        </div>
-      </form>
+        </form>
+      </dialog>
     </li>
     {{end}}
+    <li>
+      <button type="button" class="list-row" data-open-sheet="default-role-sheet" aria-haspopup="dialog">
+        <span class="min-w-0 flex-1"><span class="block">Default role</span>
+          <span class="block text-sm font-normal text-muted">For eligible sign-ins without a role of their own</span></span>
+        <span class="text-sm font-normal text-muted">{{with .DefaultRole}}{{.}}{{else}}None{{end}}</span>{{template "icon-chevron"}}
+      </button>
+      <dialog id="default-role-sheet" class="sheet lg:mb-auto lg:rounded-3xl lg:border-b" aria-labelledby="default-role-title">
+        {{template "sheet-head" (dict "ID" "default-role-title" "Title" "Default role")}}
+        <form class="grid gap-3 px-4 pb-2" hx-post="/app/admin/access" hx-target="#admin-section" hx-swap="outerHTML" hx-disabled-elt="find button">
+          <input type="hidden" name="section" value="people"><input type="hidden" name="action" value="default-role">
+          <div class="grid gap-1"><label class="field-label" for="default-role">Default for eligible sign-ins</label>
+            <select id="default-role" class="input" name="name">
+              <option value="">No default role</option>
+              {{range $s.Roles}}<option value="{{.Name}}" {{if eq .Name $.DefaultRole}}selected{{end}}>{{.Name}}</option>{{end}}
+            </select></div>
+          <button type="submit" class="btn btn-primary w-full">Set default</button>
+        </form>
+      </dialog>
+    </li>
   </ul>
 </section>
 
-<section class="group-card" aria-labelledby="new-role-title">
-  <h2 id="new-role-title" class="group-title">Create a role</h2>
-  <form class="mt-3 grid gap-3" hx-post="/app/admin/access" hx-target="#admin-section" hx-swap="outerHTML" hx-disabled-elt="find button">
+<dialog id="new-role" class="sheet lg:mb-auto lg:rounded-3xl lg:border-b" aria-labelledby="new-role-title">
+  {{template "sheet-head" (dict "ID" "new-role-title" "Title" "Create a role")}}
+  <form class="grid gap-3 px-4 pb-2" hx-post="/app/admin/access" hx-target="#admin-section" hx-swap="outerHTML" hx-disabled-elt="find button">
     <input type="hidden" name="section" value="people"><input type="hidden" name="action" value="create-role">
-    <div class="grid gap-3 min-[600px]:grid-cols-2">
-      <div class="grid gap-1"><label class="field-label" for="new-role-name">Name</label><input autocomplete="off" id="new-role-name" class="input" name="name" required pattern="[a-z][a-z0-9-]*" maxlength="64" placeholder="video-creator"></div>
-      <div class="grid gap-1"><label class="field-label" for="new-role-desc">Description</label><input autocomplete="off" id="new-role-desc" class="input" name="description" maxlength="256" placeholder="Can create and inspect videos"></div>
-    </div>
-    <details class="reasoning"><summary>Permissions · 2 selected</summary>{{template "perm-picker" (dict "Groups" .NewRolePerms "Name" "permissions")}}</details>
-    <button type="submit" class="btn btn-primary justify-self-start">Create role</button>
+    <div class="grid gap-1"><label class="field-label" for="new-role-name">Name</label><input autocomplete="off" id="new-role-name" class="input" name="name" required pattern="[a-z][a-z0-9-]*" maxlength="64" placeholder="video-creator"></div>
+    <div class="grid gap-1"><label class="field-label" for="new-role-desc">Description</label><input autocomplete="off" id="new-role-desc" class="input" name="description" maxlength="256" placeholder="Can create and inspect videos"></div>
+    {{template "perm-picker" (dict "Groups" .NewRolePerms "Name" "permissions" "Presets" .Presets)}}
+    <button type="submit" class="btn btn-primary w-full">Create role</button>
   </form>
-</section>
+</dialog>
 {{end}}
 {{end}}
 
@@ -195,29 +219,34 @@
 <section class="group-card"><h2 class="group-title">Access policy</h2><p class="mt-1">{{with $s.Policy}}{{len .Roles}} roles configured{{else}}Not configured{{end}}</p></section>
 {{else}}
 {{$e := .Edit}}
-<section class="group-card" aria-labelledby="signin-title">
-  <div class="flex flex-wrap items-start justify-between gap-2">
-    <div><h2 id="signin-title" class="group-title">Browser sign-in</h2><p class="text-sm text-muted">{{template "provider-label" $cfg}}</p></div>
-    {{if $cfg}}<span class="badge badge-ok">Configured</span>{{end}}
+<section aria-labelledby="signin-title">
+  <h2 id="signin-title" class="list-label mt-0">Sign-in and email</h2>
+  <div class="list-group">
+    <div class="setting-row">
+      <span class="min-w-0 flex-1"><span class="block font-semibold">Browser sign-in</span><span class="block text-sm text-muted wrap-anywhere">{{template "provider-label" $cfg}}{{with $cfg}} · {{.Origin}}{{end}}</span></span>
+      {{if and $cfg (eq $cfg.Provider.Kind "direct")}}<a class="btn btn-quiet" href="/app/admin?section=access&amp;edit=new#provider">Add registration</a>
+      {{else}}<a class="btn btn-quiet" href="/app/admin?section=access&amp;form=provider#provider" aria-label="{{if $cfg}}Edit{{else}}Set up{{end}} browser sign-in">{{if $cfg}}Edit{{else}}Set up{{end}}</a>{{end}}
+    </div>
+    {{if and $cfg (eq $cfg.Provider.Kind "direct")}}{{range $cfg.Provider.Registrations}}
+    <div class="setting-row pl-8">
+      <span class="min-w-0 flex-1"><span class="block font-semibold">{{.Name}}</span><span class="block text-sm text-muted wrap-anywhere">{{.ID}} · {{if eq .Kind "oidc"}}{{.Issuer}}{{else}}Email magic link{{end}}</span></span>
+      <a class="btn btn-quiet" href="/app/admin?section=access&amp;edit={{.ID}}#provider" aria-label="Edit {{.Name}}">Edit</a>
+    </div>
+    {{end}}{{end}}
+    <div class="setting-row">
+      <span class="min-w-0 flex-1"><span class="block font-semibold">Email delivery</span><span class="block text-sm text-muted wrap-anywhere">{{with $s.EmailDelivery}}{{.Host}}:{{.Port}} · {{.From}}{{else}}Not configured{{end}}</span></span>
+      <a class="btn btn-quiet" href="/app/admin?section=access&amp;form=email#email" aria-label="{{if $s.EmailDelivery}}Edit{{else}}Set up{{end}} email delivery">{{if $s.EmailDelivery}}Edit{{else}}Set up{{end}}</a>
+    </div>
   </div>
-  {{if and $cfg (eq $cfg.Provider.Kind "direct")}}
-  <ul class="mt-3 grid gap-2" aria-label="Sign-in registrations">
-    {{range $cfg.Provider.Registrations}}
-    <li class="rounded-xl border border-bound p-3">
-      <form class="flex flex-wrap items-start justify-between gap-2" hx-post="/app/admin/access" hx-target="#admin-section" hx-swap="outerHTML" hx-disabled-elt="find button">
-        <input type="hidden" name="section" value="access"><input type="hidden" name="registrationId" value="{{.ID}}">
-        <div class="min-w-0"><p class="font-semibold">{{.Name}}</p><p class="text-sm text-muted wrap-anywhere">{{.ID}} · {{if eq .Kind "oidc"}}{{.Issuer}}{{else}}Email magic link{{end}}</p></div>
-        <div class="flex flex-wrap gap-2">
-          <a class="btn btn-quiet" href="/app/admin?section=access&amp;edit={{.ID}}#provider">Edit</a>
-          {{template "confirm" (dict "Label" "Remove" "Action" "remove-registration" "Confirm" "Confirm" "Text" "Remove this registration? Removing the last one disables browser access.")}}
-        </div>
-      </form>
-    </li>
-    {{end}}
-  </ul>
-  <a class="btn btn-quiet mt-2" href="/app/admin?section=access&amp;edit=new#provider">Add registration</a>
-  {{end}}
-  <form id="provider" class="mt-4 grid gap-3" data-provider-form hx-post="/app/admin/access" hx-target="#admin-section" hx-swap="outerHTML" hx-disabled-elt="find button">
+</section>
+
+{{if eq .Form "provider"}}
+<section class="group-card" id="provider" aria-labelledby="provider-title">
+  <div class="flex items-center justify-between gap-2">
+    <h2 id="provider-title" class="group-title">{{if $e.Existing}}Edit {{$e.Name}}{{else}}Browser sign-in{{end}}</h2>
+    <a class="btn btn-quiet" href="/app/admin?section=access">Close</a>
+  </div>
+  <form class="mt-3 grid gap-3" data-provider-form hx-post="/app/admin/access" hx-target="#admin-section" hx-swap="outerHTML" hx-disabled-elt="find button">
     <input type="hidden" name="section" value="access"><input type="hidden" name="action" value="save-provider">
     <div class="grid gap-3 min-[600px]:grid-cols-2">
       <div class="grid gap-1"><label class="field-label" for="provider-kind">Provider</label>
@@ -252,12 +281,20 @@
     </details>
     <button type="submit" class="btn btn-primary justify-self-start">{{if eq $e.Provider "cloudflare-access"}}Save provider{{else}}Save registration{{end}}</button>
   </form>
+  {{if $e.Existing}}
+  <form class="mt-3" hx-post="/app/admin/access" hx-target="#admin-section" hx-swap="outerHTML" hx-disabled-elt="find button">
+    <input type="hidden" name="section" value="access"><input type="hidden" name="registrationId" value="{{$e.ID}}">
+    {{template "confirm" (dict "Label" "Remove" "Action" "remove-registration" "Confirm" "Confirm" "Text" "Remove this registration? Removing the last one disables browser access.")}}
+  </form>
+  {{end}}
 </section>
+{{end}}
 
-<section class="group-card" aria-labelledby="smtp-title">
-  <div class="flex flex-wrap items-start justify-between gap-2">
-    <div><h2 id="smtp-title" class="group-title">Email delivery</h2><p class="text-sm text-muted">{{with $s.EmailDelivery}}{{.Host}}:{{.Port}} · {{.From}}{{else}}SMTP is not configured{{end}}</p></div>
-    {{if $s.EmailDelivery}}<span class="badge badge-ok">Configured</span>{{end}}
+{{if eq .Form "email"}}
+<section class="group-card" id="email" aria-labelledby="smtp-title">
+  <div class="flex items-center justify-between gap-2">
+    <h2 id="smtp-title" class="group-title">Email delivery</h2>
+    <a class="btn btn-quiet" href="/app/admin?section=access">Close</a>
   </div>
   <form class="mt-3 grid gap-3" hx-post="/app/admin/access" hx-target="#admin-section" hx-swap="outerHTML" hx-disabled-elt="find button">
     <input type="hidden" name="section" value="access">
@@ -287,8 +324,11 @@
   </form>
   {{end}}
 </section>
+{{end}}
 
-<section class="group-card" aria-labelledby="policy-title" id="policy">
+<details class="disclosure" id="policy"{{if eq .Form "policy"}} open{{end}}>
+<summary>Advanced</summary>
+<section class="group-card mt-2" aria-labelledby="policy-title">
   <h2 id="policy-title" class="group-title">Access policy</h2>
   <p class="mt-1 text-sm text-muted">JSON roles and identity bindings. At least one binding must retain <code>access:manage</code>.</p>
   <form class="mt-3 grid gap-3" hx-post="/app/admin/access" hx-target="#admin-section" hx-swap="outerHTML" hx-disabled-elt="find button">
@@ -301,6 +341,7 @@
     </div>
   </form>
 </section>
+</details>
 {{end}}
 {{end}}
 
@@ -316,7 +357,7 @@
       <div class="grid gap-1"><label class="field-label" for="key-name">Name</label><input autocomplete="off" id="key-name" class="input" name="name" required maxlength="128"></div>
       <div class="grid gap-1"><label class="field-label" for="key-expiry">Expires after days <span class="font-normal text-muted">(optional)</span></label><input autocomplete="off" id="key-expiry" class="input" type="number" inputmode="numeric" name="expiresDays" min="1" max="3650"></div>
     </div>
-    <details class="reasoning"><summary>Scopes · 2 selected</summary>{{template "perm-picker" (dict "Groups" .NewKeyPerms "Name" "scopes")}}</details>
+    <details class="reasoning"><summary>What it can do</summary>{{template "perm-picker" (dict "Groups" .NewKeyPerms "Name" "scopes" "Presets" .Presets)}}</details>
     <button type="submit" class="btn btn-primary w-full">Create key</button>
   </form>
 </dialog>
@@ -326,19 +367,21 @@
     <h2 id="keys-title" class="list-label my-0">Keys · {{len .Keys}}</h2>
     {{if .CanManageKeys}}<button type="button" class="btn btn-primary rounded-full" data-open-sheet="new-key" aria-haspopup="dialog">{{template "icon-plus"}}Create API key</button>{{end}}
   </div>
+  {{if .ShowsKeyUse}}<p class="mb-2 text-sm text-muted">Use is counted for chats, pictures, speech and other model work, not for reading lists, and only while <a class="underline" href="/app/usage">Usage</a> is counting.</p>{{end}}
   <ul class="list-group" aria-label="API keys">
     {{range .Keys}}{{$k := .Key}}{{$active := eq .Status "Active"}}
     <li class="px-4 py-3">
       <form class="grid gap-2" hx-post="/app/admin/keys" hx-target="#admin-section" hx-swap="outerHTML" hx-disabled-elt="find button">
         <input type="hidden" name="keyId" value="{{$k.ID}}">
         <div class="flex flex-wrap items-start justify-between gap-2">
-          <div class="min-w-0"><p class="font-semibold wrap-anywhere">{{$k.Name}}</p><p class="text-sm text-muted">{{$k.Prefix}}…</p></div>
+          <div class="min-w-0"><p class="font-semibold wrap-anywhere">{{$k.Name}}</p><p class="text-sm text-muted">{{$k.Prefix}}…{{with .Created}} · Created {{.}}{{end}}{{if .Expires}} · {{if eq .Status "Expired"}}Expired{{else}}Expires{{end}} {{.Expires}}{{else}} · No expiry{{end}}</p>
+            {{with .LastUse}}<p class="text-sm text-muted">{{.}}</p>{{end}}</div>
           <span class="badge {{if $active}}badge-ok{{end}}">{{.Status}}</span>
         </div>
         <p class="text-xs text-muted wrap-anywhere">{{$k.ID}}</p>
         {{if $.CanManageKeys}}
-        <details class="reasoning"><summary>{{len $k.Scopes}} scopes</summary>
-          {{template "perm-picker" (dict "Groups" .Picker "Name" "scopes" "Disabled" (not $active))}}
+        <details class="reasoning"><summary>What it can do · {{len $k.Scopes}}</summary>
+          {{template "perm-picker" (dict "Groups" .Picker "Name" "scopes" "Disabled" (not $active) "Presets" $.Presets)}}
           <button type="submit" name="action" value="set-scopes" class="btn btn-quiet mt-2" {{if not $active}}disabled{{end}}>Save scopes</button>
         </details>
         {{if $active}}

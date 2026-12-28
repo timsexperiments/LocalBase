@@ -17,6 +17,16 @@ document.addEventListener("click", async (e) => {
   setTimeout(() => (button.textContent = label), 2000);
 });
 
+// A preset ticks its permissions and unticks the rest; nothing is saved until the form is.
+document.addEventListener("click", (e) => {
+  const preset = e.target.closest?.("[data-perm-preset]");
+  if (!preset) return;
+  const wanted = preset.dataset.permPreset.split(" ");
+  for (const box of preset.closest("[data-perm-picker]").querySelectorAll("input[type=checkbox]")) {
+    box.checked = wanted.includes(box.value);
+  }
+});
+
 function syncProvider(form) {
   const kind = form.querySelector("[data-provider-select]")?.value;
   const publicClient = form.querySelector("[data-public-client]")?.checked;

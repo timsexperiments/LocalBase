@@ -84,12 +84,33 @@ const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v)
 // A chat keeps every message in `all`, each naming its `parent`; `messages` is the line being read.
 // Another answer, or an edited message, is a second child of the same parent, so nothing is lost.
 
-/** The line from the first message to `leaf`. */
+/** The line from the first message to `leaf`. It ends also when damaged messages lead to each other. */
 export function pathTo(all, leaf) {
   const byId = new Map(all.map((m) => [m.id, m]));
   const path = [];
-  for (let m = leaf; m; m = byId.get(m.parent)) path.unshift(m);
-  return path;
+  for (let m = leaf; m && path.length < all.length; m = byId.get(m.parent)) path.push(m);
+  return path.reverse();
+}
+
+// Each chat's messages by their parent. A message is only ever added to a list, or the list is replaced.
+const families = new WeakMap();
+function childrenOf(all, id) {
+  let known = families.get(all);
+  if (known?.size !== all.length) {
+    known = { size: all.length, children: new Map() };
+    for (const m of all) {
+      if (!known.children.has(m.parent)) known.children.set(m.parent, []);
+      known.children.get(m.parent).push(m);
+    }
+    families.set(all, known);
+  }
+  return known.children.get(id) ?? [];
+}
+
+/** Notes that parts of a chat changed now: between two copies of it, the latest change to each wins. */
+export function touch(chat, ...fields) {
+  chat.at ??= {};
+  for (const field of fields) chat.at[field] = Math.max(Date.now(), (chat.at[field] ?? 0) + 1);
 }
 
 /** Adds a message to the end of the line being read. */
@@ -97,10 +118,11 @@ export function addMessage(chat, message) {
   message.parent = chat.messages.at(-1)?.id ?? null;
   chat.all.push(message);
   chat.messages.push(message);
+  touch(chat, "leaf");
 }
 
 /** The message and what stands in its place in other versions, oldest first. */
-export const versionsOf = (chat, message) => chat.all.filter((m) => m.parent === message.parent && m.role === message.role);
+export const versionsOf = (chat, message) => childrenOf(chat.all, message.parent).filter((m) => m.role === message.role);
 
 /** Each message remembers which one followed it, so coming back to a version finds the same line. */
 function remember(chat) {
@@ -116,21 +138,28 @@ export function branchAt(chat, message) {
   chat.messages = chat.messages.slice(0, chat.messages.indexOf(message));
 }
 
-/** Shows the line through `message`, down to where that one was left. */
-export function showVersion(chat, message) {
-  remember(chat);
-  const path = pathTo(chat.all, message);
-  for (let at = message; at; ) {
-    const next = chat.all.filter((m) => m.parent === at.id);
+/** The line through `message`, down to where that one was left. */
+export function lineThrough(all, message) {
+  const path = pathTo(all, message);
+  for (let at = message; at && path.length < all.length; ) {
+    const next = childrenOf(all, at.id);
     at = next.find((m) => m.id === at.pick) ?? next.at(-1);
     if (at) path.push(at);
   }
-  chat.messages = path;
+  return path;
+}
+
+/** Shows the line through `message`. */
+export function showVersion(chat, message) {
+  remember(chat);
+  chat.messages = lineThrough(chat.all, message);
+  touch(chat, "leaf");
 }
 
 /** Takes out an answer that never came, and shows `instead`, the version it was to stand beside. */
 export function dropMessage(chat, message, instead) {
   chat.all = chat.all.filter((m) => m !== message);
+  chat.dropped = [...(chat.dropped ?? []), message.id]; // another tab may have it, and must not bring it back
   chat.messages = chat.messages.filter((m) => m !== message);
   if (instead) showVersion(chat, instead);
 }

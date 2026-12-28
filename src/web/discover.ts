@@ -15,19 +15,37 @@ import { type Req, type Res } from "./http.ts"
 import { encodeJSON, field, num, optionalString, parseJSON, str } from "./json.ts"
 import { TRUST_NOTICE } from "../hub/starts.ts"
 import { isObject } from "../shared/guards.ts"
+import { pastedRepository } from "../hub/reference.ts"
+import { repoUrl } from "../hub/client.ts"
+import { type Room, roomFor, roomWords } from "./room.ts"
 import { type CatalogRow, MISSING_FIGURES_NOTICE, catalogRows, hasChatModel, taskFilter } from "./models.ts"
 import { welcomeChoices, withLiveState } from "./welcome.ts"
 
-const DISCOVERY_KINDS: ReadonlyArray<{ readonly Value: string; readonly Label: string }> = [
-  { Value: "llm", Label: "Chat" },
-  { Value: "stt", Label: "Transcription" },
-  { Value: "image", Label: "Image" }
-]
+/** What Hugging Face is searched for under each filter; a kind LocalBase can't add from there is left out. */
+const HUB_KINDS: Readonly<Record<string, string>> = {
+  all: "llm",
+  other: "llm",
+  chat: "llm",
+  embeddings: "llm",
+  decisions: "llm",
+  images: "image",
+  transcription: "stt"
+}
 
-export const FIT_LABELS: Readonly<Record<string, string>> = {
-  fits: "Fits",
-  tight: "Tight fit",
-  "wont-fit": "May not fit"
+/** The filter of an address from before the search and the filter were one ("kind"). */
+const KIND_FILTERS: Readonly<Record<string, string>> = { llm: "chat", image: "images", stt: "transcription" }
+
+/** What a repository's model does, in the words of the other pages. */
+export const kindWords = (label: string): string => {
+  const known: Readonly<Record<string, string>> = {
+    llm: "Chat",
+    "llm (vision)": "Chat, reads pictures",
+    "llm (no pipeline tag)": "Chat",
+    decision: "Decisions",
+    stt: "Transcription",
+    "speech to text": "Transcription"
+  }
+  return known[label] ?? label.charAt(0).toUpperCase() + label.slice(1)
 }
 
 /** The errors a saved Hugging Face token can fix. */
@@ -104,7 +122,8 @@ const annotationView = (v: unknown): AnnotationView | undefined => {
 interface FitView {
   readonly Verdict: string
   readonly MinVramGB: number
-  readonly Message: string
+  /** What it needs of a GPU with memory of its own; 0 when the computer has none. */
+  readonly GPUMemoryGB: number
 }
 
 interface ChoiceData {
@@ -140,7 +159,7 @@ const choiceData = (v: unknown): ChoiceData => {
     Fit:
       fit === undefined
         ? undefined
-        : { Verdict: s(fit, "verdict"), MinVramGB: n(fit, "minVramGb"), Message: s(fit, "message") },
+        : { Verdict: s(fit, "verdict"), MinVramGB: n(fit, "minVramGb"), GPUMemoryGB: n(fit, "gpuMemoryGb") },
     Problem: problemOf(start),
     Annotation: annotationView(obj(v, "annotation"))
   }
@@ -167,6 +186,8 @@ interface HitView {
   readonly PipelineTag: string | undefined
   readonly Gated: boolean
   readonly SHA: string
+  /** The day it last changed, or "". */
+  readonly Updated: string
   readonly Likely: { readonly Kind: string | undefined; readonly Label: string }
   readonly Preview: PreviewData | undefined
   readonly Reason: string | undefined
@@ -184,7 +205,8 @@ const hitView = (v: unknown): HitView => {
     PipelineTag: sp(v, "pipelineTag"),
     Gated: b(v, "gated"),
     SHA: s(v, "sha"),
-    Likely: { Kind: sp(likely, "kind"), Label: s(likely, "label") },
+    Updated: s(v, "updatedAt").slice(0, 10),
+    Likely: { Kind: sp(likely, "kind"), Label: kindWords(s(likely, "label")) },
     Preview: previewData(obj(v, "preview")),
     Reason: sp(v, "reason"),
     ReasonCode: s(v, "reasonCode"),
@@ -226,7 +248,9 @@ interface ChoiceView extends ChoiceData {
   QuantLabel: string
   readonly Size: string
   FitLabel: string
-  Badge: string
+  readonly Room: Room
+  /** The person can get it from the row, without opening it. */
+  readonly Ready: boolean
   Memory: string
   Advice: string
   Peak: string
@@ -237,7 +261,6 @@ interface ChoiceView extends ChoiceData {
 interface FilesView {
   Repo: string
   readonly Card: string
-  readonly Trust: string
   readonly Choices: ReadonlyArray<ChoiceView> | undefined
   readonly Selected: ChoiceView | undefined
   readonly Open: boolean
@@ -259,8 +282,6 @@ interface CardView {
   readonly Name: string
   readonly Downloads: string
   Status: string
-  Fit: string
-  FitHint: string
   Match: F.CatalogIdentity | undefined
   Files: FilesView | undefined
   Reason: string
@@ -308,8 +329,31 @@ const feedStatus = (a: AnnotationView | undefined, showRevision: boolean): strin
   return label
 }
 
-/** The download part of a card, from a preview. */
-const files = (card: string, p: PreviewData, match: boolean, canManage: boolean): FilesView => {
+/** The room for each memory figure of these files. */
+const roomsFor = Effect.fnUntraced(function* (u: UI, previews: ReadonlyArray<PreviewData | undefined>) {
+  const rooms = new Map<string, Room>()
+  if (!previews.some((p) => p?.Choices.some((c) => c.Fit !== undefined))) return rooms
+  const gpu = yield* u.d.gpu ?? Effect.succeed(undefined)
+  for (const p of previews) {
+    for (const c of p?.Choices ?? []) {
+      const key = roomKey(p, c)
+      if (c.Fit !== undefined && !rooms.has(key)) rooms.set(key, yield* roomFor(u, p?.Kind ?? "", c.Fit, gpu))
+    }
+  }
+  return rooms
+})
+
+const roomKey = (p: PreviewData | undefined, c: ChoiceData): string => `${p?.Kind} ${c.Fit?.MinVramGB}`
+
+/** The download part of a card, from a preview; `wanted` is the file or quantization a person asked for by name. */
+const files = (
+  card: string,
+  p: PreviewData,
+  rooms: ReadonlyMap<string, Room>,
+  match: boolean,
+  canManage: boolean,
+  wanted = ""
+): FilesView => {
   const choices: Array<F.DownloadChoice> = p.Choices.map((c) => ({
     path: c.Path,
     sizeBytes: c.SizeBytes,
@@ -328,20 +372,25 @@ const files = (card: string, p: PreviewData, match: boolean, canManage: boolean)
       }
     }
   }
+  const asked = p.Choices.findIndex((c) => c.Path === wanted || c.Quant?.toLowerCase() === wanted.toLowerCase())
+  if (asked >= 0) selected = asked
   const out: Array<ChoiceView> = []
   order.forEach((i, k) => {
     const c = p.Choices[i] as ChoiceData
+    const room = rooms.get(roomKey(p, c)) ?? ""
+    const addable = c.Existing === undefined || c.Existing === "user"
     const v: ChoiceView = {
       ...c,
       Key: `${card}-f${k}`,
       Recommended: i === rec,
       Selected: i === selected,
-      Addable: c.Existing === undefined || c.Existing === "user",
+      Addable: addable,
+      Room: room,
+      Ready: canManage && addable && room !== "never" && c.Problem === "",
       Low: F.lowQualityQuant(c.Quant),
       Size: formatFileSize(c.SizeBytes),
       QuantLabel: "Quantization unknown",
       FitLabel: "",
-      Badge: "",
       Memory: "",
       Advice: "",
       Peak: "",
@@ -361,11 +410,8 @@ const files = (card: string, p: PreviewData, match: boolean, canManage: boolean)
     } else {
       v.Advice = "Quantization is not identified. Check the publisher’s notes and estimated fit before installing."
     }
-    if (!v.Low) v.FitLabel = c.Fit !== undefined ? (FIT_LABELS[c.Fit.Verdict] ?? "") : "Fit unknown"
-    if (c.Fit !== undefined) {
-      v.Badge = FIT_LABELS[c.Fit.Verdict] ?? ""
-      v.Memory = `~${c.Fit.MinVramGB.toFixed(1)} GiB`
-    }
+    if (!v.Low) v.FitLabel = roomWords(room) || "Fit unknown"
+    if (c.Fit !== undefined) v.Memory = `~${c.Fit.MinVramGB.toFixed(1)} GiB`
     const peak = headlinePeak(c.Annotation)
     if (peak !== undefined) {
       v.Peak = describePeak(peak)
@@ -376,7 +422,6 @@ const files = (card: string, p: PreviewData, match: boolean, canManage: boolean)
   return {
     Repo: "",
     Card: card,
-    Trust: TRUST_NOTICE,
     Open: !match,
     CanManage: canManage,
     Choices: out,
@@ -384,7 +429,14 @@ const files = (card: string, p: PreviewData, match: boolean, canManage: boolean)
   }
 }
 
-const card = (k: number, h: HitView, idents: ReadonlyArray<F.CatalogIdentity>, canManage: boolean): CardView => {
+const card = (
+  k: number,
+  h: HitView,
+  rooms: ReadonlyMap<string, Room>,
+  idents: ReadonlyArray<F.CatalogIdentity>,
+  canManage: boolean,
+  wanted = ""
+): CardView => {
   const slash = h.Repo.indexOf("/")
   const c: CardView = {
     Hit: h,
@@ -394,8 +446,6 @@ const card = (k: number, h: HitView, idents: ReadonlyArray<F.CatalogIdentity>, c
     Org: slash < 0 ? h.Repo : h.Repo.slice(0, slash),
     Name: slash < 0 ? "" : h.Repo.slice(slash + 1),
     Status: "",
-    Fit: "",
-    FitHint: "",
     Match: undefined,
     Files: undefined,
     Reason: "",
@@ -406,18 +456,12 @@ const card = (k: number, h: HitView, idents: ReadonlyArray<F.CatalogIdentity>, c
   const i = F.qualifiedCatalogMatch(h.Repo, idents)
   if (i >= 0) c.Match = idents[i]
   if (h.Preview !== undefined) {
-    c.Files = files(c.ID, h.Preview, c.Match !== undefined, canManage)
+    c.Files = files(c.ID, h.Preview, rooms, c.Match !== undefined, canManage, wanted)
     c.Files.Repo = h.Repo
   }
   let annotation: AnnotationView | undefined
   const sel = c.Files?.Selected
-  if (sel !== undefined) {
-    annotation = sel.Annotation
-    if (sel.Fit !== undefined) {
-      c.Fit = FIT_LABELS[sel.Fit.Verdict] ?? ""
-      c.FitHint = sel.Fit.Message
-    }
-  }
+  if (sel !== undefined) annotation = sel.Annotation
   if (annotation !== undefined) c.Status = feedStatus(annotation, true)
   else if (h.Catalog.length > 0) c.Status = feedStatus(h.Catalog[0], h.SHA !== "")
   if (h.Preview === undefined) {
@@ -450,42 +494,70 @@ const card = (k: number, h: HitView, idents: ReadonlyArray<F.CatalogIdentity>, c
 export const getModels = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   const canManage = Auth.can(u.caller(r), "models:manage")
   const q = r.queryGet("q").trim()
-  let kind = r.queryGet("kind")
-  if (kind !== "stt" && kind !== "image") kind = "llm"
-  const data: Data = { Query: q, Kind: kind, Kinds: DISCOVERY_KINDS, CanManage: canManage }
-  if (q === "") {
-    const filter = taskFilter(r)
-    const got = yield* catalogRows(u, filter)
-    if (got.missing) data.ReadNotice = MISSING_FIGURES_NOTICE
-    let rows: Array<CatalogRow> = yield* withLiveState(u, r, got.rows)
-    data.Tasks = got.tasks
-    data.AnyForecast = rows.some((x) => x.Forecast)
-    data.Filter = filter
-    // Nothing to chat with yet: quick start, and the best for this computer, come before anything to search.
-    if (canManage && (filter === "all" || filter === "chat") && !(yield* hasChatModel(u))) {
-      const start = (yield* welcomeChoices(u, r)).filter((c) => c.Pick || c.Best)
-      data.Recommended = start
-      // Once on the page is enough.
-      rows = rows.filter((x) => !start.some((c) => c.ID === x.ID))
-    }
-    data.Catalog = rows
+  const older = KIND_FILTERS[r.queryGet("kind")]
+  const filter = older !== undefined && r.queryGet("filter") === "" ? older : taskFilter(r)
+  const kind = HUB_KINDS[filter] ?? ""
+  const pasted = pastedRepository(q)
+  const sort = r.queryGet("sort") === "updated" ? "updated" : "downloads"
+  // Hugging Face is asked only when the person sends the search, never while they type.
+  const asked = q !== "" && canManage && (r.queryGet("hub") === "1" || older !== undefined)
+  const got = yield* catalogRows(u, filter, pasted?.repo ?? q)
+  let rows: Array<CatalogRow> = yield* withLiveState(u, r, got.rows)
+  const data: Data = {
+    Query: q,
+    Filter: filter,
+    HubKind: kind,
+    Pasted: pasted !== undefined,
+    Sort: sort,
+    Trust: TRUST_NOTICE,
+    CanManage: canManage,
+    Tasks: got.tasks,
+    AnyForecast: rows.some((x) => x.Room !== "")
   }
-  for (const k of DISCOVERY_KINDS) if (k.Value === kind) data.KindLabel = k.Label.toLowerCase()
-  if (q !== "" && canManage) {
-    const res = yield* discovery(u, r, { action: "search", kind, query: q }, (v) => ({
-      cached: b(v, "cached"),
-      hits: arr(v, "hits").map(hitView)
-    }))
+  if (got.missing) data.ReadNotice = MISSING_FIGURES_NOTICE
+  // Nothing to chat with yet: quick start, and the best for this computer, come before anything to search.
+  if (q === "" && canManage && (filter === "all" || filter === "chat") && !(yield* hasChatModel(u))) {
+    const start = (yield* welcomeChoices(u, r)).filter((c) => c.Pick || c.Best)
+    data.Recommended = start
+    // Once on the page is enough.
+    rows = rows.filter((x) => !start.some((c) => c.ID === x.ID))
+  }
+  data.Catalog = rows
+  if (asked && (pasted !== undefined || kind !== "")) {
+    data.Asked = true
+    const res = yield* pasted === undefined ? searchHub(u, r, kind, q, sort) : openRepository(u, r, pasted.repo)
     if ("failure" in res) data.Failure = res.failure
     else {
       const idents = catalogIdentities(u)
-      data.Cards = res.value.hits.map((h, i) => card(i, h, idents, canManage))
-      data.Cached = res.value.cached
-      data.Searched = true
+      const { hits, cached } = res.value
+      const rooms = yield* roomsFor(
+        u,
+        hits.map((h) => h.Preview)
+      )
+      data.Cards = hits.map((h, i) => card(i, h, rooms, idents, canManage, pasted?.selector))
+      data.Cached = cached
     }
   }
   yield* u.render(r, w, "get", data)
 })
+
+const searchHub = (u: UI, r: Req, kind: string, query: string, sort: string) =>
+  discovery(u, r, { action: "search", kind, query, sort }, (v) => ({
+    cached: b(v, "cached"),
+    hits: arr(v, "hits").map(hitView)
+  }))
+
+/** The one repository a person pasted, as a search result. */
+const openRepository = (u: UI, r: Req, repo: string) =>
+  discovery(u, r, { action: "preview", repo }, (v) => {
+    const Preview = previewData(obj(v, "preview"))
+    if (Preview === undefined) return undefined
+    const label = Preview.Kind === "image" ? "image" : Preview.Kind
+    return {
+      cached: false,
+      hits: [{ ...hitView({ repo, url: repoUrl(repo), likely: { kind: label, label } }), Preview }]
+    }
+  })
 
 /** Reads a repository's files ("Show files"). */
 export const discoverPreview = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
@@ -501,7 +573,7 @@ export const discoverPreview = Effect.fnUntraced(function* (u: UI, r: Req, w: Re
     return yield* u.fragment(w, "get", "discover-preview-failed", data)
   }
   const match = F.qualifiedCatalogMatch(repo, catalogIdentities(u)) >= 0
-  const f = files(cardID, preview, match, true)
+  const f = files(cardID, preview, yield* roomsFor(u, [preview]), match, true)
   f.Repo = repo
   yield* u.fragment(w, "get", "discover-files", f)
 })
@@ -511,22 +583,47 @@ const operationOf = (v: unknown) => {
   return op === undefined ? undefined : { State: s(op, "state"), Detail: s(op, "detail") }
 }
 
-/** Saves the chosen file to the catalog, and installs it on request. */
-export const discoverAdd = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
-  const repo = r.postFormValue("repo")
-  const selector = r.postFormValue("selector")
-  const install = r.postFormValue("install") === "1"
-  const data: Data = {}
-  if (selector === "") {
-    data.Failure = { Message: "Choose a file to add.", Token: false }
-    return yield* u.fragment(w, "get", "discover-result", data)
-  }
-  const res = yield* discovery(u, r, { action: "add", install, repo, selector }, (v) => ({
+const add = (u: UI, r: Req, repo: string, selector: string, install: boolean) =>
+  discovery(u, r, { action: "add", install, repo, selector }, (v) => ({
     modelId: s(v, "modelId"),
     displayName: s(v, "displayName"),
     replaced: b(v, "replaced"),
     operation: operationOf(v)
   }))
+
+/** Gets a result's file from its row, which then leads to the download. */
+const getFromRow = Effect.fnUntraced(function* (u: UI, r: Req, w: Res, Card: string, Repo: string, selector: string) {
+  const res = yield* add(u, r, Repo, selector, true)
+  const failed = "value" in res && res.value.operation?.State === "failed"
+  yield* u.fragment(w, "get", "hub-get", {
+    Card,
+    Repo,
+    Path: selector,
+    ModelID: "value" in res ? res.value.modelId : "",
+    Installing: "value" in res && !failed,
+    Failure:
+      "failure" in res
+        ? res.failure
+        : failed
+          ? { Message: "Added, but the install did not start: " + (res.value.operation?.Detail || "unknown error") }
+          : undefined
+  })
+})
+
+/** Saves the chosen file to the catalog, and installs it on request. */
+export const discoverAdd = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
+  const repo = r.postFormValue("repo")
+  const selector = r.postFormValue("selector")
+  const install = r.postFormValue("install") === "1"
+  // The row's own button; the other forms are inside the opened row.
+  const row = r.postFormValue("card")
+  if (row !== "") return yield* getFromRow(u, r, w, safeID(row), repo, selector)
+  const data: Data = {}
+  if (selector === "") {
+    data.Failure = { Message: "Choose a file to add.", Token: false }
+    return yield* u.fragment(w, "get", "discover-result", data)
+  }
+  const res = yield* add(u, r, repo, selector, install)
   if ("failure" in res) {
     data.Failure = res.failure
     return yield* u.fragment(w, "get", "discover-result", data)

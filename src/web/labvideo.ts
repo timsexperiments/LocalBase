@@ -10,10 +10,12 @@ import { Effect } from "effect"
 import * as Auth from "../auth/auth.ts"
 import { type APIResult, apiErrorMessage } from "./api.ts"
 import type { UI } from "./core.ts"
+import { fileName } from "./funcs.ts"
 import { encodeJSON, num, parseJSON, str } from "./json.ts"
 import { isObject } from "../shared/guards.ts"
 import { type Req, type Res, formFile, multipartValue, notFound, serveContent } from "./http.ts"
 import { type LabModel, labModels, labOutcome, ownerOf, results } from "./lab.ts"
+import { SEED_ERROR, avoids, parseSeed, randomSeed } from "./labimage.ts"
 import { type LabItemView, type LabNote, type LabPicture, agoText, itemView, labRuns, notesOf } from "./labruns.ts"
 import { speechItems } from "./labspeech.ts"
 import { installedOnly } from "./studio.ts"
@@ -29,6 +31,8 @@ export interface VideoLabModel extends LabModel {
   readonly FPS: number
   /** image-to-video: accepts a starting picture. */
   readonly Image: boolean
+  /** Whether words to avoid change anything. */
+  readonly Avoids: boolean
   /** ms */
   readonly Deadline: number
   /** The fixed profile in words. */
@@ -43,7 +47,7 @@ const roundedSeconds = (frames: number, fps: number) => Math.round(frames / fps)
 
 const videoLabModel = (
   m: LabModel,
-  p: { Width: number; Height: number; Frames: number; FPS: number; Image: boolean; Deadline: number }
+  p: { Width: number; Height: number; Frames: number; FPS: number; Image: boolean; Avoids: boolean; Deadline: number }
 ): VideoLabModel => ({
   ...m,
   ...p,
@@ -72,6 +76,7 @@ const elapsedText = (ms: number): string => {
 export interface VideoRequest {
   readonly Model: string
   readonly Negative: string
+  readonly Seed: number
   /** A result id: the prepared starting picture. */
   readonly Picture: string
 }
@@ -90,6 +95,7 @@ const videoModels = (u: UI): Array<VideoLabModel> => {
         Frames: q.maxFrames,
         FPS: q.fps,
         Image: rt.mode === "ti2v",
+        Avoids: avoids(q.generation.cfgScale),
         Deadline: q.jobDeadlineMs
       })
     )
@@ -111,13 +117,9 @@ export const recentPictures = (u: UI, r: Req) =>
     return out
   })
 
-/** Refreshes the profile and picture input on a model change. */
-export const labVideoOptions = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
-  yield* u.render(r, w, "lab", {
-    VideoModel: videoModel(u, r.queryGet("model")),
-    RecentPictures: yield* recentPictures(u, r)
-  })
-})
+/** Refreshes the settings that depend on the model. */
+export const labVideoOptions = (u: UI, r: Req, w: Res) =>
+  u.render(r, w, "lab", { VideoModel: videoModel(u, r.queryGet("model")) })
 
 export const labVideo = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   const form = yield* r.multipartForm()
@@ -125,11 +127,18 @@ export const labVideo = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
     return yield* labOutcome(u, r, w, { Error: "The picture is too large or could not be read." })
   }
   const value = (name: string) => multipartValue(form, name)
+  const seed = parseSeed(value("seed"))
+  if (seed !== undefined && seed < 0) return yield* labOutcome(u, r, w, { Error: SEED_ERROR })
   let pictureId = ""
   const file = formFile(form, "input_reference")
   const picture = file?.file
   if (picture !== undefined && picture.length > 0) pictureId = results(u).put(ownerOf(u, r), "image/png", picture)
-  const q: VideoRequest = { Model: value("model"), Negative: value("negative_prompt").trim(), Picture: pictureId }
+  const q: VideoRequest = {
+    Model: value("model"),
+    Negative: value("negative_prompt").trim(),
+    Seed: seed ?? randomSeed(),
+    Picture: pictureId
+  }
   yield* startVideo(u, r, w, value("prompt"), q, picture)
 })
 
@@ -177,6 +186,7 @@ const startVideo = Effect.fnUntraced(function* (
   req.model = m.ID
   if (q.Negative !== "") req.negative_prompt = q.Negative
   req.prompt = prompt
+  req.seed = q.Seed
   req.width = m.Width
   const res = yield* u.call(r, "POST", "/v1/videos", "application/json", encodeJSON(req))
   let msg = apiErrorMessage(res)
@@ -201,7 +211,7 @@ const startVideo = Effect.fnUntraced(function* (
   yield* u.fragment(w, "lab", "lab-item", v)
 })
 
-/** Makes a job's video again: same words, model and picture. */
+/** Makes a job's video again from the same words, model and picture: another take, or the same one. */
 export const labVideoAgain = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   const owner = ownerOf(u, r)
   const note = notesOf(u).get(owner, r.pathValue("id"))
@@ -217,7 +227,8 @@ export const labVideoAgain = Effect.fnUntraced(function* (u: UI, r: Req, w: Res)
     }
     picture = kept.body
   }
-  yield* startVideo(u, r, w, note.prompt, q, picture)
+  const Seed = r.postFormValue("mode") === "new" ? randomSeed() : q.Seed
+  yield* startVideo(u, r, w, note.prompt, { ...q, Seed }, picture)
 })
 
 /** The tray item while a job runs. */
@@ -342,9 +353,11 @@ const videoItem = (u: UI, job: VideoJobView, note: LabNote | undefined): LabItem
   if (note !== undefined) {
     v.Caption = note.caption
     v.Prompt = note.prompt
+    v.File = fileName(note.caption, "video", "mp4")
     const q = note.data.video
     if (q !== undefined) {
       v.Again = true
+      v.Seed = String(q.Seed)
       if (q.Picture !== "") v.Thumb = "/app/lab/results/" + q.Picture
       const m = videoModel(u, q.Model)
       if (m !== undefined) {

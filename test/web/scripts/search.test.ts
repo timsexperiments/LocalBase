@@ -3,7 +3,7 @@
 import { describe, expect, test } from "bun:test"
 import { script } from "./support.ts"
 
-const { LIMITS, capPassages, closest, cosine, marks, rank, readFrom, sectioned, splitText } =
+const { LIMITS, capPassages, closest, cosine, joinFiles, marks, rank, readFrom, splitParts, splitText } =
   await script("search-core")
 
 const words = (s: string) => s.split(/\s+/).filter(Boolean)
@@ -61,14 +61,34 @@ describe("splitText", () => {
   })
 })
 
-test("sectioned takes the marks out and says which page each passage is on", () => {
-  const text = "Before\n\n[Page 1]\n\nOne.\n\nTwo.\n\n[Page 2: no readable text]\n\n[Page 3]\n\nSee [Page 9]."
-  expect(sectioned(splitText(text)).map((p: any) => [p.text, p.section])).toEqual([
-    ["Before", ""],
-    ["One.", "Page 1"],
-    ["Two.", "Page 1"],
-    ["See [Page 9].", "Page 3"]
+test("several files become one text, and each passage keeps its own file and place", () => {
+  const { text, parts } = joinFiles([
+    { name: "a.md", text: "One.\n\nTwo." },
+    { name: "empty.txt", text: "" },
+    { name: "b.txt", text: "Three without an end" }
   ])
+  const passages = splitParts(text, parts)
+  expect(passages.map((p: any) => [p.source, p.text])).toEqual([
+    ["a.md", "One."],
+    ["a.md", "Two."],
+    ["b.txt", "Three without an end"]
+  ])
+  for (const p of passages) expect(text.slice(p.start, p.end)).toBe(p.text)
+})
+
+test("a document's sections are where it says, whatever its words look like", () => {
+  const mark = "[Page 1]\n\n"
+  const words = "[Page 9]\n\n[Figure 2: The harbour wall failed in 1987]\n\nOrdinary text about quokkas"
+  const pdf = { name: "a.pdf", text: mark + words, sections: [{ name: "Page 1", start: mark.length, end: (mark + words).length }] }
+  const { text, parts } = joinFiles([{ name: "b.md", text: "[Page 3]" }, pdf])
+  const passages = splitParts(text, parts)
+  expect(passages.map((p: any) => [p.source, p.section, p.text])).toEqual([
+    ["b.md", "", "[Page 3]"],
+    ["a.pdf", "Page 1", "[Page 9]"],
+    ["a.pdf", "Page 1", "[Figure 2: The harbour wall failed in 1987]"],
+    ["a.pdf", "Page 1", "Ordinary text about quokkas"]
+  ])
+  for (const p of passages) expect(text.slice(p.start, p.end)).toBe(p.text)
 })
 
 describe("capPassages", () => {

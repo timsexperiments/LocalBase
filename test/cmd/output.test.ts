@@ -145,7 +145,11 @@ test("output nothing can take ends the command with an error", async () => {
   }
   const report: Report = {
     ...{ object: "usage.report", scope: "all", recording: true, retentionDays: 30, series: [] },
-    ...{ range: { from: new Date(0), to: new Date(0), step: "day" }, totals: stats, groups: [stats] }
+    ...{
+      range: { from: new Date(0), to: new Date(0), step: "day" },
+      totals: stats,
+      groups: [{ lastHour: new Date(0), ...stats }]
+    }
   }
   const print = (write: (chunk: string) => void) =>
     printUsage(new Ctx({ root: "", json: false, nonInteractive: false }, { write }, capture()), report)

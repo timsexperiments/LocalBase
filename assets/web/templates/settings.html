@@ -11,7 +11,7 @@
       <label class="setting-row cursor-pointer">
         <span class="min-w-0 flex-1"><span class="block font-semibold">Keep chats on this device</span>
           <span class="block text-sm text-muted">Saved chats and their files stay in this browser after you sign out; others using it can see the chats’ names in its history. Turning this off removes them.</span></span>
-        <input type="checkbox" class="switch" data-history-toggle>
+        <input type="checkbox" class="switch" data-history-toggle disabled>
       </label>
       <div class="grid gap-2 px-4 py-3" role="group" aria-label="Confirm turning saving off" data-history-off hidden>
         <p class="text-sm" data-history-off-text></p>
@@ -40,11 +40,6 @@
           <button type="button" class="btn btn-danger justify-self-start" data-history-clear>Clear</button>
         </div>
       </details>
-      <a href="/app/chat" hx-boost="false" class="setting-row">
-        <span class="min-w-0 flex-1"><span class="block font-semibold">Instructions, temperature and length</span>
-          <span class="block text-sm text-muted">Each chat has its own, under Chat settings next to the message box.</span></span>
-        {{template "icon-chevron"}}
-      </a>
     </div>
     <p class="mt-2 px-1 text-sm font-semibold" role="status" data-history-status></p>
   </section>
@@ -61,6 +56,8 @@
   </section>
 
   {{with .Defaults}}{{template "default-models" .}}{{end}}
+
+  {{with .Context}}{{template "context-size" .}}{{end}}
 
   {{with .Updates}}{{template "update-check" .}}{{end}}
 
@@ -87,11 +84,19 @@
 <section id="update-check" aria-labelledby="update-check-title">
   <h2 id="update-check-title" class="list-label">Updates</h2>
   <div class="list-group">
+    {{if and .CanManage .State}}
+    <form hx-post="/app/settings/update-check" hx-trigger="change" hx-target="#update-check" hx-swap="outerHTML">
+      <label class="setting-row cursor-pointer">
+        {{template "update-check-words"}}
+        <input type="checkbox" class="switch" id="update-check-switch" name="enabled" value="on" {{if .State.Enabled}}checked{{end}}>
+      </label>
+    </form>
+    {{else}}
     <div class="setting-row">
-      <span class="min-w-0 flex-1"><span class="block font-semibold">Check for a newer version</span>
-        <span class="block text-sm text-muted">Asks GitHub once a day, and sends nothing about this computer. It never installs anything. <code>local-base upgrade --check</code> works any time, with this off.</span></span>
+      {{template "update-check-words"}}
       {{with .State}}<span class="pill {{if .Enabled}}pill-ok{{end}}">{{if .Enabled}}On{{else}}Off{{end}}</span>{{end}}
     </div>
+    {{end}}
     {{with .State}}{{if .UpdateAvailable}}
     <div class="setting-row">
       <span class="min-w-0 flex-1"><span class="block font-semibold">{{.Latest}} is available</span>
@@ -99,16 +104,33 @@
         {{with .URL}}<a class="text-link inline-flex min-h-11 items-center" href="{{.}}" rel="noreferrer" target="_blank">Release notes</a>{{end}}</span>
     </div>
     {{end}}{{end}}
-    {{if .CanManage}}{{with .State}}
-    <form class="px-4 py-3" hx-post="/app/settings/update-check" hx-target="#update-check" hx-swap="outerHTML">
-      <input type="hidden" name="enabled" value="{{if .Enabled}}off{{else}}on{{end}}">
-      <button type="submit" class="btn btn-quiet">{{if .Enabled}}Turn off{{else}}Turn on{{end}}</button>
-    </form>
-    {{end}}{{else}}
+    {{if not .CanManage}}
     <p class="px-4 py-3 text-sm text-muted">Changing this needs <code>system:manage</code> or <code>access:manage</code>. On the computer running LocalBase: <code>local-base upgrade check-updates on</code></p>
     {{end}}
   </div>
   {{with .Error}}<p class="mt-2 notice notice-error" role="alert">{{.}}</p>{{end}}
+</section>
+{{end}}
+
+{{define "update-check-words"}}<span class="min-w-0 flex-1"><span class="block font-semibold">Check for a newer version</span>
+        <span class="block text-sm text-muted">Asks GitHub once a day, and sends nothing about this computer. It never installs anything. <code>local-base upgrade --check</code> works any time, with this off.</span></span>{{end}}
+
+{{define "context-size"}}
+<section id="context-size" aria-labelledby="context-size-title">
+  <h2 id="context-size-title" class="list-label">Context size</h2>
+  <div class="list-group">
+    <form class="grid gap-1 px-4 py-3" hx-post="/app/settings/context-size" hx-trigger="change" hx-target="#context-size" hx-swap="outerHTML">
+      <label for="context-size-input" class="field-label">How much of a conversation chat models take in</label>
+      <select id="context-size-input" name="size" class="input" aria-describedby="context-size-help">
+        <option value="auto">Automatic: as much as fits in memory</option>
+        {{range .Sizes}}<option value="{{.}}" {{if eq . $.Size}}selected{{end}}>{{num .}} tokens</option>{{end}}
+      </select>
+    </form>
+  </div>
+  <p id="context-size-help" class="mt-2 px-1 text-sm text-muted">For all chat models, from the next time one loads. More tokens need more memory. With a fixed size, a model that doesn’t fit is refused rather than loaded with less.</p>
+  {{with .Override}}<p class="mt-2 px-1 text-sm font-semibold">LocalBase was started with {{num .}} tokens, which wins over this setting.</p>{{end}}
+  {{with .Notice}}<p class="mt-2 px-1 text-sm font-semibold" role="status">{{.}}</p>{{end}}
+  {{with .Error}}<p class="mt-2 px-1 text-sm font-semibold text-danger" role="alert">{{.}}</p>{{end}}
 </section>
 {{end}}
 

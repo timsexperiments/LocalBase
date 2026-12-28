@@ -11,7 +11,7 @@ The versions LocalBase downloads are pinned in `assets/runtime/` and `src/window
 | `require-gpu-pci.patch` | whisper-server and sd-server, on Linux | Adds `--require-gpu-pci DDDD:BB:DD.F`. The runtime starts only if exactly one discrete Vulkan GPU has that address, and never falls back to the CPU |
 | `precompiled-metal-library.patch` | whisper-server and sd-server, on macOS | Embeds a compiled Metal library, so shaders aren't compiled at startup. Devices it doesn't suit, and any run with `GGML_METAL_PRECOMPILED_DISABLE=1`, compile them as before |
 | `inline-wav-audio.patch` | sd-server | Takes speech for speech-to-video in the request |
-| `require-key.patch` | whisper-server and sd-server, each with its own | Answers only requests with the bearer key in `LOCALBASE_BACKEND_KEY`, when it is set. tts-server's own source does the same. Not in `whisper-v0.0.2`, `sd-server-v0.0.2` or `tts-server-v0.0.1` |
+| `require-key.patch` | whisper-server and sd-server, each with its own | Answers only requests with the bearer key in `LOCALBASE_BACKEND_KEY`, when it is set. tts-server's own source does the same. |
 
 ## Linux builds
 
@@ -54,25 +54,6 @@ A change that needs a new runtime can merge first if its backend definition has 
 
 Each release workflow runs from `main`, takes the new tag as `runtime_tag`, and never replaces a release. Signing the macOS build uses the protected `release` environment, so it waits for approval. The workflow then pushes a branch that moves the pin in `assets/runtime/managed-runtime-manifest.json`, and its summary links to the pull request to open. Merge that one before starting the next workflow, because they all change the same file.
 
-### Next: Linux on older systems, and transcription without a GPU
-
-1. Open the pull request. Its runs of the three release workflows build and test every platform, and publish nothing. Merge it once they pass.
-2. Run **Release Whisper Runtime** with `whisper-v0.0.3`, and merge its pull request.
-3. Run **Build sd-server Runtime** with `sd-server-v0.0.3`, and merge its pull request.
-4. Run **Build tts-server Runtime** with `tts-server-v0.0.2`, and merge its pull request.
-5. Check that `gh api repos/timsexperiments/LocalBase/releases/latest -q .tag_name` still prints the app's tag.
-
-The whisper pin turns on `whisper.cpp-cpu` for Linux, on x86-64 and ARM64. No code changes. These say what the old pins do, so change them in one more pull request:
-
-| File | Change |
-| --- | --- |
-| `docs/install.md`, what Linux needs | Transcription needs only `libgomp`. A Vulkan driver makes it faster. Everything runs from glibc 2.34. ARM64 has transcription |
-| `docs/platforms.md`, `README.md` | whisper.cpp runs on Linux with Vulkan or the CPU, and on ARM64 |
-| `docs/internals/threat-model.md` | whisper-server, sd-server and tts-server require the key on macOS and Linux |
-| `docs/internals/native-runtimes.md` | The releases without `require-key.patch`, and this section |
-| `test/platform/linux-check.ts` | Every distribution transcribes, with no Vulkan driver, and `--models` can transcribe on ARM64 |
-| `CHANGELOG.md` | Transcription on Linux without a GPU, and images and speech on Debian 12 and Ubuntu 22.04 |
-
-Then run `bun test/platform/linux-check.ts --arch x64 --models`.
+Afterwards, check that `gh api repos/timsexperiments/LocalBase/releases/latest -q .tag_name` still prints the app's tag, and run `bun test/platform/linux-check.ts --arch x64 --models`.
 
 Keep whisper-server's secret path. The Windows build comes from upstream and has no key.

@@ -224,6 +224,8 @@ const readVideoCreate: Effect.Effect<Obj, ApiError.ApiError, HttpServerRequest.H
       input: { kind: "text" }
     }
     if (get("negative_prompt") !== undefined) payload["negative_prompt"] = text("negative_prompt")
+    const seed = get("seed")
+    if (seed !== undefined) payload["seed"] = seed.isFile || seed.value.trim() === "" ? NaN : Number(seed.value)
     const ref = get("input_reference")
     if (ref !== undefined) {
       if (ref.isFile) {

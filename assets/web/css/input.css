@@ -858,6 +858,22 @@
   .catalog-action-failed {
     @apply grid basis-full justify-items-start gap-2;
   }
+  /* The button lies over the end of the summary: a button can't be inside one. */
+  .hub-row {
+    @apply relative;
+  }
+  .hub-row > details > summary {
+    @apply flex min-h-16 cursor-pointer list-none items-center py-2.5 pr-32 pl-4 hover:bg-hover focus-visible:-outline-offset-2;
+  }
+  .hub-row > details > summary::-webkit-details-marker {
+    display: none;
+  }
+  .hub-get {
+    @apply absolute top-2.5 right-4;
+  }
+  .hub-get-failed {
+    @apply static grid justify-items-start gap-2 px-4 pb-3;
+  }
   .search-field {
     @apply min-h-12 rounded-xl px-4;
   }
@@ -1330,6 +1346,9 @@
   .transcribe-panel {
     @apply grid gap-2 px-2 pt-1;
   }
+  .voice-script {
+    @apply mb-1 border-l-2 border-line pl-3;
+  }
   .transcribe-meter {
     @apply block h-2 overflow-hidden rounded-full bg-surface-muted;
   }
@@ -1337,8 +1356,11 @@
     @apply block h-full w-0 rounded-full bg-accent;
   }
   /* Stays in reach while the words scroll. */
-  .transcript-audio {
-    @apply sticky top-2 z-10 w-full;
+  .transcript-top {
+    @apply sticky top-0 z-10 bg-canvas pt-1;
+  }
+  .speed {
+    @apply min-w-14 shrink-0 px-2 tabular-nums;
   }
   .transcript-text {
     @apply grid gap-0.5 px-1 wrap-anywhere;
@@ -1348,6 +1370,12 @@
   }
   .transcript-line span {
     @apply min-w-0 flex-1 py-2.5;
+  }
+  .transcript-line[aria-current] {
+    @apply rounded-md bg-accent-soft;
+  }
+  .transcript-field {
+    @apply min-w-0 flex-1 resize-none;
   }
   /* A full-size target, with the time drawn small inside it. */
   .transcript-time {

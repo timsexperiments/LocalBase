@@ -1,7 +1,9 @@
-// Where chats are kept in this browser, for each person apart. While saving is on: IndexedDB, one
-// record for each chat and one for each attached file. While it is off: this tab only (sessionStorage,
-// text only). Everything read back is checked, because a backup or another version may have written it.
-import { pathTo, showVersion } from "./chat-core.js";
+// Where chats are kept in this browser, for each person apart. The database holds the chats, their
+// files, whether the person chose to keep chats here, and which chats were removed, so one transaction
+// can check and change all of it. Chats it can't take, or that aren't to be kept, are in this tab only
+// (sessionStorage, text only). A chat is never written over: every write merges, message by message.
+// Everything read back is checked, because a backup or another version may have written it.
+import { lineThrough, pathTo } from "./chat-core.js";
 import { personKey } from "./person.js";
 
 /** The version of a stored chat, and of a backup. */
@@ -15,6 +17,7 @@ const pick = (o, keys) => Object.fromEntries(keys.flatMap((k) => (o[k] === undef
 export const keys = () => {
   const person = personKey();
   return {
+    // The database says whether saving is on. This says it when the database can't be opened.
     saving: `localbase.chat.saving.v${FORMAT}.${person}`,
     tab: `localbase.chat.tab.v${FORMAT}.${person}`,
     instructions: `localbase.chat.instructions.v1.${person}`,
@@ -28,21 +31,25 @@ export const draftKey = () => `localbase.chat.draft.v2.${personKey()}`;
 
 // --- the stored form --------------------------------------------------------------
 
-const unreadable = () => {
+export const unreadable = () => {
   throw new Error("This saved chat could not be read.");
 };
 
-function parseFileRef(a) {
+export function parseFileRef(a) {
   if (!isObject(a) || !isString(a.id) || !isString(a.name) || !["image", "text"].includes(a.kind) || !(a.size >= 0)) unreadable();
   return { id: a.id, name: a.name, kind: a.kind, size: a.size };
 }
 
-function parseMessage(m, before) {
+// A time ahead of the clock would win over every change to come.
+const past = (at) => (at > 0 ? Math.min(at, Date.now()) : 0);
+
+function parseMessage(m, seen, last) {
   if (!isObject(m) || !isString(m.id) || !["user", "assistant"].includes(m.role) || !isString(m.text)) unreadable();
-  const message = { id: m.id, role: m.role, text: m.text, parent: m.parent === undefined ? (before.at(-1)?.id ?? null) : m.parent };
+  const message = { id: m.id, role: m.role, text: m.text, parent: m.parent === undefined ? (last?.id ?? null) : m.parent };
   // A parent always comes first, so no chat can loop.
-  if (before.some(({ id }) => id === m.id) || (message.parent !== null && !before.some(({ id }) => id === message.parent))) unreadable();
+  if (seen.has(m.id) || (message.parent !== null && !seen.has(message.parent))) unreadable();
   if (isString(m.pick)) message.pick = m.pick;
+  if (past(m.at)) message.at = past(m.at);
   if (m.interrupted === true) message.interrupted = true;
   if (m.attachmentsMissing === true) message.attachmentsMissing = true;
   if (isString(m.reasoning)) message.reasoning = m.reasoning.slice(0, reasoningLimit + 1);
@@ -68,19 +75,28 @@ function parseSettings(value) {
     [model, Object.fromEntries(["llm", "image", "video", "tts"].map((kind) => [kind, fields(kinds[kind])]))]));
 }
 
+/** What changes as a whole, each with the time it last changed in `at`. */
+const FIELDS = ["title", "model", "pinned", "instructions", "settings", "compaction"];
+
 /** Checks a stored chat, this version's or the one before; unknown fields go, and anything wrong throws. */
 export function parseChat(c, updated = 0) {
   if (!isObject(c) || !isString(c.id) || !c.id || !isString(c.title) || !isString(c.model) || !Array.isArray(c.messages) || c.v > FORMAT) unreadable();
-  const all = [];
-  for (const m of c.messages) all.push(parseMessage(m, all));
+  const all = [], byId = new Map();
+  for (const m of c.messages) {
+    const message = parseMessage(m, byId, all.at(-1));
+    byId.set(message.id, message);
+    all.push(message);
+  }
   const chat = {
     id: c.id, title: c.title.slice(0, 120), model: c.model,
     updated: Number.isFinite(c.updated) ? c.updated : updated,
-    all, messages: pathTo(all, all.find(({ id }) => id === c.leaf) ?? all.at(-1)),
+    at: Object.fromEntries([...FIELDS, "leaf"].flatMap((f) => (past(c.at?.[f]) ? [[f, past(c.at[f])]] : []))),
+    all, messages: pathTo(all, byId.get(c.leaf) ?? all.at(-1)),
   };
   if (c.pinned === true) chat.pinned = true;
   if (isString(c.instructions) && c.instructions.trim()) chat.instructions = c.instructions.slice(0, instructionsLimit);
   if (isObject(c.settings)) chat.settings = parseSettings(c.settings);
+  if (Array.isArray(c.dropped)) chat.dropped = c.dropped.filter(isString);
   const k = c.compaction;
   if (k !== undefined) {
     if (!isObject(k) || !isString(k.through) || !isString(k.summary) || !["summary", "dropped"].includes(k.method) || !Number.isInteger(k.count) || k.count < 0) unreadable();
@@ -93,154 +109,280 @@ export function parseChat(c, updated = 0) {
 export function storedChat(c) {
   return {
     v: FORMAT,
-    ...pick(c, ["id", "title", "model", "updated", "pinned", "instructions", "settings", "compaction"]),
+    ...pick(c, ["id", "updated", "at", "dropped", ...FIELDS]),
     leaf: c.messages.at(-1)?.id,
     messages: c.all.map((m) => ({
-      ...pick(m, ["id", "role", "text", "parent", "pick", "interrupted", "attachmentsMissing"]),
+      ...pick(m, ["id", "role", "text", "parent", "pick", "at", "interrupted", "attachmentsMissing"]),
       ...(m.attachments?.length ? { attachments: m.attachments.map(parseFileRef) } : {}),
       ...(m.reasoning ? { reasoning: m.reasoning.length > reasoningLimit ? `${m.reasoning.slice(0, reasoningLimit)}…` : m.reasoning } : {}),
     })),
   };
 }
 
-/** The list that was kept before: newest first, with no dates, so the order is all there is to keep. */
-export function parseOldHistory(raw) {
-  const list = JSON.parse(raw);
-  if (!Array.isArray(list)) unreadable();
-  return list.map((c, i) => parseChat(c, list.length - i));
+/**
+ * Brings what another copy of a chat has into this one, and says whether that changed it. Messages go
+ * by their id, and the later change to each part wins. The messages here stay the same objects: they
+ * can hold files and pictures that aren't stored. `line` says whether the line being read may change to
+ * the other copy's, if that one was turned to later; if not, it only grows.
+ */
+export function mergeInto(chat, other, line) {
+  const at = (chat.at ??= {}), theirs = other.at ?? {};
+  let changed = false;
+  for (const f of FIELDS) {
+    if (!((theirs[f] ?? 0) > (at[f] ?? 0))) continue;
+    [chat[f], at[f], changed] = [other[f], theirs[f], true];
+  }
+  chat.updated = Math.max(chat.updated, other.updated);
+  const turn = line && (theirs.leaf ?? 0) > (at.leaf ?? 0);
+  const byId = new Map(chat.all.map((m) => [m.id, m]));
+  const dropped = new Set([...(chat.dropped ?? []), ...(other.dropped ?? [])]);
+  const all = [...chat.all];
+  for (const m of other.all) {
+    const mine = byId.get(m.id);
+    if (!mine) {
+      byId.set(m.id, m);
+      all.push(m); // after its parent, which came before it there too
+      if (!dropped.has(m.id)) changed = true;
+      continue;
+    }
+    // The same reply, further along: ended later, or not ended and longer. One arriving here is its own.
+    const later = (m.at ?? 0) - (mine.at ?? 0);
+    if (!mine.pending && (later > 0 || (!later && m.text.length > mine.text.length))) {
+      Object.assign(mine, { text: m.text, reasoning: m.reasoning, interrupted: m.interrupted, at: m.at });
+      changed = true;
+    }
+    if (m.pick && (turn || !mine.pick)) mine.pick = m.pick;
+  }
+  if (dropped.size) {
+    // One that something follows stays: what follows would hang in the air.
+    const parents = new Set(all.map(({ parent }) => parent));
+    for (const id of dropped) if (!parents.has(id)) byId.delete(id);
+    chat.dropped = [...dropped];
+  }
+  chat.all = all.filter(({ id }) => byId.has(id));
+  if (turn) {
+    at.leaf = theirs.leaf;
+    chat.messages = other.messages.flatMap(({ id }) => byId.get(id) ?? []);
+  } else {
+    const end = chat.messages.findLast(({ id }) => byId.has(id)) ?? chat.all.at(-1);
+    chat.messages = end ? lineThrough(chat.all, end) : [];
+  }
+  return changed;
 }
 
-/** Two copies of one chat: the one used last, or else `a`, with every message either has. */
-export function mergeChats(a, b) {
-  const [newer, older] = b.updated > a.updated ? [b, a] : [a, b];
-  const others = new Map(older.all.map((m) => [m.id, m]));
-  // A reply that has arrived in one copy may still be empty in the other.
-  const all = newer.all.map((m) => {
-    const other = others.get(m.id);
-    others.delete(m.id);
-    return m.text ? m : (other ?? m);
+/** {chats, bad}: what could be read, without the empty ones, and what couldn't, as it was. */
+export function parseEach(list, parse = (c) => parseChat(c)) {
+  const chats = [], bad = [];
+  list.forEach((c, i) => {
+    try {
+      const chat = parse(c, i);
+      if (chat.all.length) chats.push(chat);
+    } catch {
+      bad.push(c);
+    }
   });
-  // One that never came, and was taken out of the newer copy, stays out.
-  const came = (m) => m.role === "user" || m.text || m.reasoning || older.all.some(({ parent }) => parent === m.id);
-  const merged = { ...newer, all: [...all, ...[...others.values()].filter(came)] };
-  merged.messages = newer.messages.map(({ id }) => merged.all.find((m) => m.id === id));
-  if (merged.messages.length) showVersion(merged, merged.messages.at(-1));
-  return merged;
+  return { chats, bad };
 }
 
-/** Brings a chat up to date with the copy another tab saved. True when that copy lacks a message this one has. */
-export function adopt(mine, theirs) {
-  const merged = mergeChats(theirs, mine);
-  // The messages here stay the same objects: they hold files and pictures that aren't stored with them.
-  const here = new Map(mine.all.map((m) => [m.id, m]));
-  const own = (m) => {
-    const held = here.get(m.id);
-    return held ? Object.assign(held, m, { interrupted: m.interrupted, attachments: held.attachments ?? m.attachments }) : m;
-  };
-  for (const key of ["pinned", "instructions", "settings", "compaction"]) delete mine[key];
-  Object.assign(mine, merged, { all: merged.all.map(own), messages: merged.messages.map(own) });
-  return mine.all.length > theirs.all.length;
-}
-
-const imageData = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/;
-/** A stored file: what a message names, whose chat it is in, and its content. */
-export function parseFile(f) {
-  const ref = parseFileRef(f);
-  if (!isString(f.chat) || !isString(f.data) || (ref.kind === "image" && !imageData.test(f.data))) unreadable();
-  return { ...ref, chat: f.chat, data: f.data };
-}
 const dataOf = (a) => (a.kind === "image" ? a.url : a.text);
 /** Every file of a chat, in any version of it, once each. */
 const filesOf = (c) => [...new Map(c.all.flatMap((m) => m.attachments ?? []).map((a) => [a.id, a])).values()];
 
 // --- the database -------------------------------------------------------------------
 
+const STORES = ["chats", "files", "gone", "meta"];
 const openWaitMs = 5000;
 let opened;
-function database() {
+/** The database. Undefined if there is none and none is to be made. */
+function database(create) {
   opened ??= new Promise((resolve, reject) => {
-    const request = indexedDB.open(keys().database, 1);
-    request.onupgradeneeded = () => {
-      request.result.createObjectStore("chats", { keyPath: "id" });
-      request.result.createObjectStore("files", { keyPath: "id" }).createIndex("chat", "chat");
+    const request = indexedDB.open(keys().database, 2);
+    let none = false;
+    request.onupgradeneeded = ({ oldVersion }) => {
+      if (!oldVersion && !create) {
+        none = true;
+        return request.transaction.abort();
+      }
+      const db = request.result;
+      if (!oldVersion) {
+        db.createObjectStore("chats", { keyPath: "id" });
+        db.createObjectStore("files", { keyPath: "id" }).createIndex("chat", "chat");
+      }
+      db.createObjectStore("gone", { keyPath: "id" }); // the removed chats' ids, so no tab brings one back
+      const meta = db.createObjectStore("meta", { keyPath: "id" });
+      if (oldVersion && localStorage.getItem(keys().saving) !== null) meta.put({ id: "saving" });
     };
     request.onsuccess = () => {
-      request.result.onversionchange = () => request.result.close();
-      resolve(request.result);
+      const db = request.result;
+      db.onversionchange = () => {
+        db.close();
+        opened = undefined;
+      };
+      db.onclose = () => (opened = undefined);
+      resolve(db);
     };
-    request.onerror = () => reject(request.error);
+    request.onerror = () => (none ? resolve() : reject(request.error));
     // A browser can leave this unanswered; the page must not wait for ever.
     setTimeout(() => reject(new Error("The browser didn’t open its storage.")), openWaitMs);
+  }).then((db) => {
+    if (!db) opened = undefined;
+    return db;
+  }, (error) => {
+    opened = undefined; // the next try may work
+    throw error;
   });
-  // A failure is not remembered: the next try may work.
-  opened.catch(() => (opened = undefined));
   return opened;
 }
 
-/** One transaction over both stores: all of it is kept, or none. */
-export async function transact(mode, work) {
-  const db = await database();
-  return new Promise((resolve, reject) => {
-    const t = db.transaction(["chats", "files"], mode);
-    const got = work(t.objectStore("chats"), t.objectStore("files"));
-    t.oncomplete = () => resolve(got?.result);
-    t.onabort = t.onerror = () => reject(t.error ?? new Error("The browser stopped the write."));
-  });
-}
-
-export const putAll = (list) => transact("readwrite", (chats, files) => {
-  for (const { chat, files: added = [] } of list) {
-    chats.put(storedChat(chat));
-    for (const f of added) files.put(f);
-  }
+/** A request's answer. */
+export const ask = (request) => new Promise((resolve, reject) => {
+  request.onsuccess = () => resolve(request.result);
+  request.onerror = () => reject(request.error);
 });
 
-const newFiles = (c) => filesOf(c).filter((a) => !a.stored && dataOf(a) !== undefined);
+/**
+ * One transaction over every store: all of it is kept, or none. work() gets the stores by name, and
+ * may wait only for them. Undefined if there is no database and `create` doesn't ask for one.
+ */
+export async function transact(mode, work, create) {
+  for (let again = true; ; again = false) {
+    const db = (await database(create)) ?? (create && (await database(create)));
+    if (!db) return;
+    try {
+      const t = db.transaction(STORES, mode);
+      const ended = new Promise((resolve, reject) => {
+        t.oncomplete = resolve;
+        t.onabort = () => reject(t.error ?? new DOMException("The browser stopped the write.", "AbortError"));
+      });
+      ended.catch(() => {});
+      let result;
+      try {
+        result = await work(Object.fromEntries(STORES.map((name) => [name, t.objectStore(name)])));
+      } catch (error) {
+        try {
+          t.abort();
+        } catch {
+          // It has ended already, and knows why.
+        }
+        throw t.error ?? error;
+      }
+      await ended;
+      return result;
+    } catch (error) {
+      // The browser or another version may have closed the database. Every write merges, so it can be
+      // done again, on a new connection.
+      if (!again || error.name === "QuotaExceededError") throw error;
+      db.close();
+      opened = undefined;
+    }
+  }
+}
 
 /**
- * Keeps a chat and its new files. If the files don't fit, the words are kept without them, and it
- * resolves to false.
+ * Merges chats into the ones kept, in one transaction. For each {chat, files, restore} it says {chat} as
+ * it is kept now, with `had` if it was there; {gone} if it was removed, which only restoring undoes;
+ * {off} if chats aren't kept on this device, which turnOn changes; or {unreadable}.
+ */
+export const write = (entries, turnOn) => transact("readwrite", async ({ chats, files, gone, meta }) => {
+  if (turnOn) meta.put({ id: "saving" });
+  const on = turnOn || (await ask(meta.get("saving")));
+  const kept = [];
+  for (const { chat, files: added = [], restore } of entries) {
+    if (restore) gone.delete(chat.id);
+    else if (await ask(gone.get(chat.id))) {
+      kept.push({ gone: true });
+      continue;
+    }
+    if (!on) {
+      kept.push({ off: true });
+      continue;
+    }
+    const stored = await ask(chats.get(chat.id));
+    let now = chat;
+    if (stored) {
+      try {
+        now = parseChat(stored);
+      } catch {
+        kept.push({ unreadable: true });
+        continue;
+      }
+      mergeInto(now, chat, true);
+    }
+    chats.put(storedChat(now));
+    for (const f of added) if (!(await ask(files.getKey(f.id)))) files.put(f);
+    kept.push({ chat: now, had: !!stored });
+  }
+  return kept;
+}, turnOn);
+
+// --- this tab -----------------------------------------------------------------------
+
+function tabList() {
+  const list = JSON.parse(sessionStorage.getItem(keys().tab) ?? "[]");
+  return Array.isArray(list) ? list : [];
+}
+/** Puts a chat in this tab's copy, or takes it out. Throws when the tab has no room. */
+export function keepInTab(id, chat) {
+  const before = tabList(), rest = before.filter((c) => c?.id !== id);
+  if (chat) rest.push(storedChat(chat));
+  else if (rest.length === before.length) return;
+  if (rest.length) sessionStorage.setItem(keys().tab, JSON.stringify(rest));
+  else sessionStorage.removeItem(keys().tab);
+}
+
+// --- keeping and reading chats ------------------------------------------------------
+
+/**
+ * Keeps a chat where chats are kept now: on this device, or else in this tab. Resolves to {on: whether
+ * it is on this device, gone: it was removed, files: false if they didn't fit, changed: another tab had
+ * more, error: why it isn't on this device though it should be}. Throws when the tab has no room either.
  */
 export async function saveChat(chat) {
-  const fresh = newFiles(chat);
+  const fresh = filesOf(chat).filter((a) => !a.stored && dataOf(a) !== undefined);
   const files = fresh.map((a) => ({ ...parseFileRef(a), chat: chat.id, data: dataOf(a) }));
+  let error;
   try {
-    await putAll([{ chat, files }]);
-  } catch (error) {
-    if (!files.length) throw error;
-    await putAll([{ chat }]);
-    tell({ changed: chat.id });
-    return false;
+    let fit = true;
+    const [now] = (await write([{ chat, files }]).catch((e) => {
+      if (!files.length) throw e;
+      fit = false;
+      return write([{ chat }]);
+    })) ?? [];
+    if (now?.unreadable) unreadable();
+    if (now?.gone) {
+      keepInTab(chat.id);
+      return { gone: true };
+    }
+    if (now?.chat) {
+      keepInTab(chat.id);
+      if (fit) for (const a of fresh) a.stored = true;
+      tell({ id: chat.id });
+      return { on: true, files: fit, changed: mergeInto(chat, now.chat) };
+    }
+  } catch (e) {
+    if (saysSaving()) error = e;
   }
-  for (const a of fresh) a.stored = true;
-  tell({ changed: chat.id });
-  return true;
+  keepInTab(chat.id, chat);
+  return { on: false, error };
 }
 
+/** Removes a chat for good: no other tab can bring it back. */
 export async function deleteChat(id) {
-  await transact("readwrite", (chats, files) => {
+  keepInTab(id);
+  await transact("readwrite", async ({ chats, files, gone }) => {
+    gone.put({ id });
     chats.delete(id);
-    files.index("chat").openKeyCursor(IDBKeyRange.only(id)).onsuccess = ({ target: { result: cursor } }) => {
-      if (!cursor) return;
-      files.delete(cursor.primaryKey);
-      cursor.continue();
-    };
+    for (const file of await ask(files.index("chat").getAllKeys(id))) files.delete(file);
   });
-  tell({ deleted: id });
-}
-
-/** One saved chat as it is now, or undefined. */
-export async function readChat(id) {
-  const stored = await transact("readonly", (chats) => chats.get(id));
-  return stored && parseChat(stored);
+  tell({ id });
 }
 
 /** Gives a chat's messages the files they name; one that isn't kept is marked gone. */
 export async function loadFiles(chat) {
   const wanted = chat.all.flatMap((m) => m.attachments ?? []).filter((a) => dataOf(a) === undefined && !a.gone);
   if (!wanted.length) return;
-  const files = saving() ? await transact("readonly", (_, stored) => stored.index("chat").getAll(chat.id)).catch(() => []) : [];
-  const kept = new Map(files.map((f) => [f.id, f]));
+  const files = await transact("readonly", ({ files: stored }) => ask(stored.index("chat").getAll(chat.id))).catch(() => {});
+  const kept = new Map(files?.map((f) => [f.id, f]));
   for (const a of wanted) {
     const file = kept.get(a.id);
     if (!file) a.gone = true;
@@ -253,49 +395,66 @@ export function unloadFiles(chat) {
   for (const m of chat.all) for (const a of m.attachments ?? []) if (a.stored) delete a[a.kind === "image" ? "url" : "text"];
 }
 
-// --- saving on and off --------------------------------------------------------------
-
-/** Whether this person chose to keep chats here. Throws where storage is blocked. */
-export function saving() {
-  const { saving: on, old } = keys();
-  return localStorage.getItem(on) !== null || localStorage.getItem(old) !== null;
-}
-
-export function tabChats() {
-  const { tab, old } = keys();
-  const raw = sessionStorage.getItem(tab);
-  if (raw !== null) return JSON.parse(raw).map((c) => parseChat(c));
-  const before = sessionStorage.getItem(old);
-  return before === null ? [] : parseOldHistory(before);
-}
-
-/** The chats to show, last used first: {chats, saving, unread}. unread counts saved ones left alone because they can't be read. */
-export async function loadChats() {
-  let on = false;
+/** What this browser says about saving when the database can't. */
+function saysSaving() {
   try {
-    on = saving();
+    const { saving, old } = keys();
+    return localStorage.getItem(saving) !== null || localStorage.getItem(old) !== null;
   } catch {
-    // Storage is blocked: chats last as long as the page.
+    return false; // Storage is blocked: chats last as long as the page.
   }
-  const chats = [];
-  let unread = 0;
-  if (on) {
-    if (localStorage.getItem(keys().old) !== null) await (await import("./chat-saving.js")).migrate();
-    for (const c of await transact("readonly", (stored) => stored.getAll())) {
+}
+
+/** The kept chats, or one: {saving, chats, bad, gone}, gone being the ids of removed ones. */
+export const readKept = (id) => transact("readonly", async ({ chats, gone, meta }) => {
+  const [on, list, removed] = await Promise.all([meta.get("saving"), chats.getAll(id), gone.getAllKeys(id)].map(ask));
+  return { saving: !!on, ...parseEach(list), gone: removed };
+});
+
+/**
+ * Every chat to show, last used first: {chats, saving, unread, taken, error}. unread counts those left
+ * alone because they can't be read, taken has the ids no new chat may use, and error says why the ones
+ * on this device can't be opened. What this tab kept by itself moves to the device if saving is on.
+ */
+export async function loadChats() {
+  let kept, error, tab = { chats: [], bad: [] }, bad = [];
+  try {
+    const { old } = keys();
+    if ((localStorage.getItem(old) ?? sessionStorage.getItem(old)) !== null) bad = await (await import("./chat-saving.js")).migrate();
+  } catch (e) {
+    error = e; // still where it was
+  }
+  try {
+    tab = parseEach(tabList());
+  } catch {
+    // Blocked, or damaged: nothing else has it.
+  }
+  try {
+    kept = await readKept();
+    if (kept?.saving ?? (!error && saysSaving())) {
+      const moved = await write(tab.chats.map((chat) => ({ chat })), !kept);
+      const left = tab.chats.filter((c, i) => moved[i].unreadable || keepInTab(c.id));
+      kept = await readKept();
+      tab.chats = left;
       try {
-        chats.push(parseChat(c));
+        localStorage.setItem(keys().saving, "1");
       } catch {
-        unread++;
+        // No room: the database says it too.
       }
     }
-  } else {
-    try {
-      chats.push(...tabChats());
-    } catch {
-      // The tab's own copy: nothing else has it, and nothing can be done with it.
-    }
+  } catch (e) {
+    if (saysSaving()) error = e;
   }
-  return { chats: chats.sort((a, b) => b.updated - a.updated), saving: on, unread };
+  const gone = new Set(kept?.gone), chats = new Map(kept?.chats.map((c) => [c.id, c]));
+  for (const c of tab.chats) {
+    if (gone.has(c.id)) keepInTab(c.id);
+    else if (!chats.has(c.id)) chats.set(c.id, c);
+  }
+  bad = [...bad, ...tab.bad, ...(kept?.bad ?? [])];
+  return {
+    chats: [...chats.values()].sort((a, b) => b.updated - a.updated), saving: !!kept?.saving, error,
+    unread: bad.length, taken: new Set([...gone, ...bad.map((c) => c?.id)]),
+  };
 }
 
 /** What a chat without instructions of its own uses. */
@@ -306,38 +465,14 @@ export function defaultInstructions() {
     return "";
   }
 }
-export function setDefaultInstructions(text) {
-  if (text.trim()) localStorage.setItem(keys().instructions, text);
-  else localStorage.removeItem(keys().instructions);
-}
-
-/** Whether to offer saving now: once for each person on this browser. */
-export function offerOnce() {
-  try {
-    const { offered } = keys();
-    if (localStorage.getItem(offered) !== null) return false;
-    localStorage.setItem(offered, "1");
-    return true;
-  } catch {
-    return false; // Storage is blocked: there is nothing to offer.
-  }
-}
-
-/** Keeps every chat in this tab. Throws when the tab has no room. */
-export function saveTab(chats) {
-  const { tab, old } = keys();
-  sessionStorage.setItem(tab, JSON.stringify(chats.map(storedChat)));
-  sessionStorage.removeItem(old);
-}
-
 // --- other tabs -----------------------------------------------------------------------
 
 let channel;
 const bus = () => (channel ??= new BroadcastChannel(keys().database));
+/** Tells other tabs that a chat changed, {id}, or that more did, {}. */
 export function tell(news) {
   bus().postMessage(news);
 }
-/** Calls back when another tab changes the saved chats: {changed: id}, {deleted: id}, {saving} or {cleared}. */
 export function onOtherTab(listen) {
   bus().addEventListener("message", ({ data }) => listen(data));
 }

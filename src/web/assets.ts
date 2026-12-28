@@ -76,6 +76,10 @@ import s_pdfjs_worker from "../../assets/web/static/vendor/pdfjs-worker-6.5.438.
 import s_pdfjs_cmaps from "../../assets/web/static/vendor/pdfjs-cmaps-6.5.438.gz" with { type: "file" }
 import s_pdfjs_license from "../../assets/web/static/vendor/pdfjs-LICENSE" with { type: "file" }
 import s_pdfjs_cmaps_license from "../../assets/web/static/vendor/pdfjs-cmaps-LICENSE" with { type: "file" }
+import s_chat_refusal from "../../assets/web/static/js/chat-refusal.js" with { type: "file" }
+import s_chat_tools from "../../assets/web/static/js/chat-tools.js" with { type: "file" }
+import s46 from "../../assets/web/static/js/picture.js" with { type: "file" }
+import s47 from "../../assets/web/static/js/record.js" with { type: "file" }
 import t_admin from "../../assets/web/templates/admin.html" with { type: "text" }
 import t_backends from "../../assets/web/templates/backends.html" with { type: "text" }
 import t_chat from "../../assets/web/templates/chat.html" with { type: "text" }
@@ -132,6 +136,8 @@ export const STATIC_FILES: ReadonlyArray<readonly [string, string]> = [
   ["js/lab.js", s28],
   ["js/markdown.js", s29],
   ["js/person.js", s30],
+  ["js/picture.js", s46],
+  ["js/record.js", s47],
   ["js/requests.js", s31],
   ["js/runs.js", s32],
   ["js/search-core.js", s33],
@@ -161,6 +167,8 @@ export const STATIC_FILES: ReadonlyArray<readonly [string, string]> = [
   ["js/document-pdf-worker.js", s_document_pdf_worker],
   ["js/promise-with-resolvers.js", s_promise_with_resolvers],
   ["js/document-password.js", s_document_password],
+  ["js/chat-refusal.js", s_chat_refusal],
+  ["js/chat-tools.js", s_chat_tools],
   ["vendor/PINS", s43],
   ["vendor/htmx-2.0.10.min.js", s44],
   ["vendor/htmx-LICENSE", s45],

@@ -8,7 +8,7 @@ See the [versioning policy](docs/versioning.md) for what is stable before 1.0.
 
 ### Added
 
-- **Chat keeps every chat, and the files in them.** With "Keep chats on this device" on, there is no limit of 30 any more, chats are listed by when you last used them, and attached files are there after a reload. Chats saved before move over by themselves.
+- **Chat keeps every chat, and the files in them.** With "Keep chats on this device" on, there is no limit of 30 any more, chats are listed by when you last used them, and attached files are there after a reload. Chats saved before move over by themselves. Two tabs can use one chat, and neither undoes what the other did.
 - **Replies and messages keep their versions.** "Try again" adds another answer beside the one there is, and any of your messages can be edited. Step through the versions with the arrows. A retry that fails leaves the old reply.
 - **You can use another chat while a reply arrives.** The reply goes on, a dot marks its chat, and it is there when you return, up to three at a time.
 - **Paste or drop files** into Chat.
@@ -19,24 +19,64 @@ See the [versioning policy](docs/versioning.md) for what is stable before 1.0.
 - **Find a chat, page or model** with Cmd+K, or Ctrl+K on Windows and Linux. "?" lists the shortcuts: Esc stops a reply, and the up arrow in an empty box edits your last message.
 - **Pin a chat** to the top of the list, and **continue in a new chat** from any reply.
 - **Chat's model list says more:** which models read images or use tools, and whether each fits in memory now.
+- **A seed for videos:** `POST /v1/videos` takes a `seed`, and the AI SDK adapter passes it on. Without one, the model's own seed is used, as before.
+- **Edit your own picture:** "Edit a picture" on Image takes a PNG, JPEG or WebP, when a model here can edit. The page scales it down, turns it upright and leaves out where it was taken before it reaches LocalBase.
+- **"Animate" on a picture** starts a video from it. On Video, the starting picture is out of "More" and shown above the prompt.
+- **Correct a transcript** line by line before copying or exporting it. Text, SRT and VTT have the corrections.
+- **"Words to expect" on Transcribe** tells the model names and terms, so it spells them right more often.
+- **Transcribe has every language Whisper takes,** with a field to find one by its English or own name.
+- **Playback speed** of 1×, 1.5× or 2× for transcripts and speech. Saved files stay at normal speed. A transcript marks the line being played.
+- **Recording a voice** shows the time and a level, stops at 30 seconds, and offers a few lines to read aloud.
+- **Transcription on Linux without a GPU or a Vulkan driver,** on x86-64 and ARM64.
+- **Images and Qwen3 speech on Debian 12 and Ubuntu 22.04,** with a Vulkan driver.
+- **Remove a model from its page.** The button says how much space that frees, and what else changes. LocalBase deletes only its own files: a file you imported stays where it was. Over the API it is `POST /_localbase/model-management` with `"action": "remove"`.
+- **Cancel a download, resume it or discard it,** on Models and on the model's page. Models shows a running download at the top.
+- **A model's page opens it where you use it:** "Chat", "Open in Image" and so on, with that model chosen. Backend, placement and files are under "Advanced".
+- **API keys show when they were made, when they expire and their last counted use,** from the hourly usage totals. Over the API, each group of `GET /_localbase/usage` has `lastHour`.
+- **Connect an app names the key after the app,** and says when its first request arrives.
+- **Usage shows requests over time** as a small chart, with the same figures as a table.
+- **Make default** on the page of a speech, transcription, image or video model.
+- **Settings has the context size,** for all chat models: automatic, or fixed. It was on each model's page before, though it always changed every model. Over the API it is `PUT /_localbase/context-size`.
+- **Search in Studio** takes several text files at once, and "Show in text" opens a passage where it stands in its file.
+- **Hugging Face results can be sorted by the latest change.** Over the API: `"sort": "updated"` in a `search` for `POST /_localbase/model-discovery`.
+
+### Security
+
+- **The image and speech backends require a key on macOS and Linux.** Before, a web page open on the same computer could use them.
 
 ### Changed
 
+- **Get models has one search box.** It finds tested models as you type, and asks Hugging Face when you send the search. It also takes a link or a name such as `owner/model`. Results are short rows that open to their files.
+- **Pages say whether a model fits in the same three ways,** by the memory free now: "Fits now", "Close other apps first" and "Too big". Hugging Face results used the computer's total memory before. They are estimates, and count the memory of a separate GPU.
+- **Admin lists people and roles,** and each opens to be changed. Invite is at the top. Sign-in and email show their state with "Edit", and the policy as JSON is under "Advanced". Permissions are in plain words beside their codes, with the same starting points as Connect an app.
+- **Import a model asks for the source first.** The rest is under "More options", and what the model does is asked only when the source doesn't say.
 - **Chat is quieter.** On a phone the memory strip is one line until a model loads or memory is short. A reply's actions are small icons, and "Compact now" is in the chat's menu.
 - **In Chat's sidebar, New chat and your chats come first.** My voices, Connect an app and Settings are at the bottom of every page's sidebar.
 - **A chat's temperature, length and media settings stay with that chat**, not only until the page reloads.
 - **A model loads smaller or slower before it is refused.** When memory is short, a chat model gives up its prompt cache, then some of its context. On a Mac it may then take part of the memory kept for the computer, as long as macOS reports no pressure. Chat says when that happened. See [the memory reserve](docs/memory-reserve-guide.md#when-memory-is-short).
+- **Downloads are named after what they hold:** a picture after its prompt, a transcript after its recording, in place of `image.png` and `transcript.txt`.
 
 ### Fixed
 
 - **A chat that had a file works after a reload.** If the file wasn't kept, Chat sends your words and says that the model can't see the file.
 - **Turning off saved chats asks first**, because it removes them.
+- **On Linux, a model starts again right after it stops or LocalBase restarts.** For about a minute it could say its port was in use.
+- Search in Studio says why a model can't run here, instead of always saying that it isn't installed.
+- **Models shows which speech, transcription, image and video models are loaded.** They said "Ready" while Running listed them.
 - **Decisions shows why a decision failed** and offers "Try again" when trying again can help. Before, the page went on saying "Deciding…".
 - **Memory is shown in GiB, and downloads, files and disk space in GB.** Pages and commands mixed the two, so the same model had two sizes.
 - **The Backends page starts with what this computer can use.** Backends for other computers are in a list of their own.
 - **Pages work again right after an update** behind a proxy that caches scripts, such as Cloudflare. The browser could mix scripts of two versions, and buttons, such as the chat model menu, then did nothing.
 - **Chat says why a reply was refused.** When a model has no room to load or fails to start, the message now gives the reason and the figures, not only "The reply stopped before it finished."
 - **No gap under the message box on iPhone** after the keyboard closes, and the latest message and the fields of Chat's sheets stay in view while it is open.
+- **A transcript that failed can be tried again** while its recording is still kept, without choosing or recording it again.
+- **"Translate to English" is offered only with models that can translate.** Whisper Turbo can't, and gave the words back in their own language.
+- **"Use in Speech" on My voices** opens Speech with that voice chosen.
+- **"Make again" makes another video.** It sent the same seed each time, so the clip came out the same. A seed can be fixed under "More", and each video shows the one it used.
+- **"Avoid" is shown only for picture and video models it has an effect on.** The others ignore it.
+- **"Vary" on a picture is now "Another",** which is what it does: the same words with a new seed.
+- **Recent on Studio starts with what was made or is being made,** ahead of runs that failed or were stopped.
+- **One person's recordings and pictures no longer push out someone else's** in Studio. The 48 results kept are now counted for each person. When memory for all of them is full, whoever holds the most loses their oldest.
 
 ## [0.0.1] - Unreleased
 
@@ -75,11 +115,10 @@ The first release: a self-hosted, OpenAI-compatible gateway for local AI models,
 
 ### Known limits
 
-- **Linux isn't qualified for everyday use.** Its transcription, image and Qwen3 speech runtimes need glibc 2.38, so they don't run on Debian 12 or Ubuntu 22.04. They also need a Vulkan driver, because they have no CPU version. Mesa's driver works without a GPU, slowly. See [what Linux needs](docs/install.md#what-linux-needs).
+- **Linux isn't qualified for everyday use.** Its image and Qwen3 speech runtimes need a Vulkan driver, because they have no CPU version. See [what Linux needs](docs/install.md#what-linux-needs).
 - **Windows hasn't been tried on a real computer,** only started on GitHub's machines, without a model. The executable has no publisher signature, so Windows may warn or block it.
-- Intel Macs and Linux on ARM64 have no model runtimes.
+- Intel Macs have no model runtimes, and Linux on ARM64 has one only for transcription.
 - Real NVIDIA hardware is untested.
 - Memory defaults haven't been checked on a Mac with 8 or 16 GB. The smallest chat model may be refused on 16 GB.
 - Real phones and microphones are untested, and video hasn't had a real run through the web page.
 - Upgrades have been rehearsed only with test keys, and not with a real Linux or Windows service. An upgrade between two signed public releases needs a second release.
-- **A web page open in your browser can reach some model servers directly:** the image and video server on macOS and Linux, and the Qwen3 speech server. They need new builds first. The other model servers answer only the gateway. See [backend ports](docs/internals/threat-model.md#backend-ports).
