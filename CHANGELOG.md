@@ -6,6 +6,15 @@ See the [versioning policy](docs/versioning.md) for what is stable before 1.0.
 
 ## [Unreleased]
 
+### Added
+
+- **Transcription on Linux without a GPU or a Vulkan driver,** on x86-64 and ARM64.
+- **Images and Qwen3 speech on Debian 12 and Ubuntu 22.04,** with a Vulkan driver.
+
+### Security
+
+- **The image and speech backends require a key on macOS and Linux.** Before, a web page open on the same computer could use them.
+
 ### Changed
 
 - **A model loads smaller or slower before it is refused.** When memory is short, a chat model gives up its prompt cache, then some of its context. On a Mac it may then take part of the memory kept for the computer, as long as macOS reports no pressure. Chat says when that happened. See [the memory reserve](docs/memory-reserve-guide.md#when-memory-is-short).
@@ -56,7 +65,7 @@ The first release: a self-hosted, OpenAI-compatible gateway for local AI models,
 
 ### Known limits
 
-- **Linux isn't qualified for everyday use.** Its transcription, image and Qwen3 speech runtimes need glibc 2.38, so they don't run on Debian 12 or Ubuntu 22.04. They also need a Vulkan driver, because they have no CPU version. Mesa's driver works without a GPU, slowly. See [what Linux needs](docs/install.md#what-linux-needs).
+- **Linux isn't qualified for everyday use.** Its image and Qwen3 speech runtimes need a Vulkan driver, because they have no CPU version. Mesa's driver works without a GPU, slowly. See [what Linux needs](docs/install.md#what-linux-needs).
 - **Windows hasn't been tried on a real computer,** only started on GitHub's machines, without a model. The executable has no publisher signature, so Windows may warn or block it.
 - Intel Macs and Linux on ARM64 have no model runtimes.
 - Real NVIDIA hardware is untested.

@@ -6,11 +6,12 @@ This page says what has actually been run, and on what. "Not run" doesn't mean i
 | --- | --- | --- | --- | --- | --- |
 | **macOS, Apple Silicon** | Works | Works | Works | Works | Experimental |
 | **Linux x86-64, with a GPU** | Not run | Not run | Not run | Not run | Not supported |
-| **Linux x86-64, no GPU** | Works slowly, with a lowered memory reserve | Needs Vulkan | Not run | Works with Mesa's CPU Vulkan driver | Not supported |
+| **Linux x86-64, no GPU** | Works slowly, with a lowered memory reserve | Needs a Vulkan driver, not run | Needs a Vulkan driver, not run | Works on the CPU | Not supported |
 | **Windows x64** ([preview](install.md#windows-x64-preview)) | CPU, not run | CPU, not run | Kokoro, imported, not run | CPU, not run | Needs NVIDIA, not run |
-| **Linux ARM64, macOS Intel** | No runtime | No runtime | No runtime | No runtime | Not supported |
+| **Linux ARM64** | No runtime | No runtime | No runtime | Works on the CPU | Not supported |
+| **macOS Intel** | No runtime | No runtime | No runtime | No runtime | Not supported |
 
-"No runtime" means the gateway, the web interface and the CLI run, but LocalBase packages nothing to run a model with. Those requests answer `409 backend_not_selected`. You can set `LOCALBASE_LLAMA_SERVER`, put `llama-server` on your `PATH`, or add your own backend with `local-base backends add`. Nobody has tried that there.
+"No runtime" means the gateway, the web interface and the CLI run, but LocalBase packages nothing to run such a model with. Those requests answer `409 backend_not_selected`. You can set `LOCALBASE_LLAMA_SERVER`, put `llama-server` on your `PATH`, or add your own backend with `local-base backends add`. Nobody has tried that there.
 
 **These results came from development builds of 0.0.1, some of them older than the current code,** on a Mac with an M4 Max and 64 GB, and on GitHub's Linux and Intel Mac machines. The released archives still have to be checked. See the [release checklist](release-checklist.md).
 
@@ -21,10 +22,12 @@ This page says what has actually been run, and on what. "Not run" doesn't mean i
 | Runtime | For | macOS, Apple Silicon | Linux x86-64 | Windows x64 |
 | --- | --- | --- | --- | --- |
 | llama.cpp | Chat, embeddings, decisions | Metal, CPU | Vulkan, CPU | CPU, CUDA |
-| whisper.cpp | Transcription | Metal | Vulkan | CPU |
+| whisper.cpp | Transcription | Metal | Vulkan, CPU | CPU |
 | stable-diffusion.cpp | Images, video | Metal | Vulkan, images only | CPU, CUDA |
 | tts-server | Speech | Metal | Vulkan | |
 | CrispASR | Speech | Metal, CPU | | CPU, Kokoro only |
+
+On Linux ARM64 it can download only whisper.cpp, with Vulkan and CPU.
 
 `local-base models backend <id>` says which of these can run a model on your computer, and why not.
 
