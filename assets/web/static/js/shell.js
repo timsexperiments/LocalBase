@@ -99,7 +99,11 @@ function reveal(el) {
   const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
   // scrollIntoView would centre it in the whole window, behind the keyboard.
   let box = el.parentElement;
-  while (box && !(box.scrollHeight > box.clientHeight && /auto|scroll/.test(getComputedStyle(box).overflowY))) box = box.parentElement;
+  for (; box; box = box.parentElement) {
+    const { overflowY, position } = getComputedStyle(box);
+    if (box.scrollHeight > box.clientHeight && /auto|scroll/.test(overflowY)) break;
+    if (position === "fixed") return; // a sheet: scrolling the page behind it moves nothing in it
+  }
   (box ?? window).scrollBy({ top: r.top - top - Math.max(8, (bottom - top - r.height) / 2), behavior: reduce ? "auto" : "smooth" });
 }
 

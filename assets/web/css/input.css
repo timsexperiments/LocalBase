@@ -55,8 +55,8 @@
       scroll-padding-bottom: 1rem;
     }
   }
-  /* A tool page's prompt is docked over the foot of the page (fixed on phones and tablets,
-     sticky on desktops), so they clear it too. shell.js measures it as --lb-dock-h. */
+  /* A tool page's prompt is docked over the foot of the page (fixed on phones, sticky
+     from 768px), so they clear it too. shell.js measures it as --lb-dock-h. */
   html:has(.lab-dock) {
     scroll-padding-bottom: calc(var(--lb-tabbar-h) + env(safe-area-inset-bottom) + var(--lb-dock-h, 10rem) + 1rem);
   }

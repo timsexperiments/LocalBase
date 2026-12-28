@@ -1489,11 +1489,10 @@ document.addEventListener("keydown", (e) => {
   e.preventDefault();
 });
 function grow() {
-  const box = input.parentElement;
-  box.style.minHeight = `${box.offsetHeight}px`; // the messages stay put while it is measured
+  input.style.marginBottom = `${input.offsetHeight}px`; // the messages stay put while it is measured
   input.style.height = "auto";
   input.style.height = `${input.scrollHeight}px`;
-  box.style.minHeight = "";
+  input.style.marginBottom = "";
 }
 input.addEventListener("input", () => {
   grow();

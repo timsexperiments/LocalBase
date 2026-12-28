@@ -159,6 +159,28 @@ export const JOURNEYS: ReadonlyArray<Journey> = [
     }
   },
   {
+    name: "a box that grows with its text is as small again as soon as the text is gone",
+    run: async ({ tab }) => {
+      for (const [path, field] of [
+        ["/app/chat", "#chat-input"],
+        ["/app/studio/image", "#lab-prompt"],
+        ["/app/studio/decisions", "#lab-prompt"]
+      ] as const) {
+        await tab.open(path)
+        const heights = await tab.evaluate(`(() => {
+          const area = document.querySelector("${field}");
+          return ["a", "a\\n".repeat(6), "a"].map((text) => {
+            area.value = text;
+            area.dispatchEvent(new Event("input", { bubbles: true }));
+            return area.offsetHeight;
+          });
+        })()`)
+        const [one, many, again] = heights as [number, number, number]
+        need(many > one && again === one, `${field} on ${path} went ${JSON.stringify(heights)}`)
+      }
+    }
+  },
+  {
     name: "Image makes a picture, and its viewer is accessible",
     run: async ({ tab, checks }) => {
       await makePicture(tab, "a paper boat")
