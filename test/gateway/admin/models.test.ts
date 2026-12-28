@@ -10,7 +10,9 @@ import type { ManagementOptions } from "../../../src/library/management.ts"
 import { HTTPStatusError } from "../../../src/install/reason.ts"
 import { acquireOperation } from "../../../src/lease/lease.ts"
 import type { Request } from "../../../src/placement/placement.ts"
+import { BusyError } from "../../../src/runtime/errors.ts"
 import type { LLMPlan } from "../../../src/runtime/plan.ts"
+import type { Service } from "../../../src/runtime/service.ts"
 import { cloneConfig, type Config, emptyConfig } from "../../../src/store/config.ts"
 import { tinyChat } from "../../cmd/models.ts"
 import { addImport, newTestLibrary } from "../../library/helpers.ts"
@@ -147,6 +149,23 @@ describe("management", () => {
       true
     ])
     expect((await Effect.runPromise(library.imported())).map((e) => e.model.id)).toEqual(["linked"])
+  })
+
+  test("leaves a model that is working alone", async () => {
+    const id = "flux2-klein-4b-q4_0"
+    const image = {
+      running: () => id,
+      activity: () => ({ inFlight: 1, queued: 0 }),
+      unload: () => Effect.fail(new BusyError({ modelId: id, inFlight: 1 })),
+      close: () => Effect.void
+    } as unknown as Service
+    const g = await newGateway({ image })
+    const dir = g.root.modelsDir("image")
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
+    installSparse(dir, g.cat.byId(id)!)
+    const files = fs.readdirSync(dir)
+    await manage(g, [act("remove", id), "409 model_busy", "Wait for it to finish"])
+    expect(fs.readdirSync(dir)).toEqual(files)
   })
 
   test("removes nothing through a link", async () => {

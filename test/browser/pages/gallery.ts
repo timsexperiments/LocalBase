@@ -231,6 +231,7 @@ const INSTALLED: ReadonlyArray<State> = [
   { name: "voices-add", arrange: showing("/app/voices", "[data-open-sheet=voice-add]") },
   { name: "library-no-match", arrange: at("/app/models?q=nothing-like-this") },
   { name: "model-not-installed", arrange: at(`/app/models/m/${UNINSTALLED}`) },
+  { name: "model-remove", arrange: showing(`/app/models/m/${CHAT}`, "[data-open-sheet=remove-model]") },
   { name: "get-images", arrange: at("/app/models/get?filter=images") },
   { name: "get-found", arrange: at("/app/models/get?q=harbor&kind=llm") },
   { name: "get-found-files", arrange: ({ tab }) => tab.evaluate(click(".disclosure .disclosure summary")) },
@@ -243,7 +244,23 @@ const INSTALLED: ReadonlyArray<State> = [
       await tab.until("the download", `/Installing/.test(document.querySelector("#catalog").textContent)`)
     }
   },
-  { name: "model-installing", arrange: ({ tab }) => tab.evaluate(click(".catalog-action a")) },
+  { name: "library-installing", arrange: at("/app/models") },
+  {
+    name: "library-cancelled",
+    arrange: async ({ tab }) => {
+      await tab.evaluate(click("[id^=download-] button[value=cancel]"))
+      await tab.until("the cancel", `!!document.querySelector("[id^=download-] button[value=resume]")`)
+    }
+  },
+  {
+    name: "model-installing",
+    arrange: async ({ tab }) => {
+      await tab.evaluate(click("[id^=download-] button[value=resume]"))
+      await tab.until("the download", `!!document.querySelector("[id^=download-] button[value=cancel]")`)
+      await tab.open("/app/models/get?filter=transcription")
+      await tab.evaluate(click(".catalog-action a"))
+    }
+  },
   { name: "import-plan", arrange: checkImport },
   {
     name: "import-running",

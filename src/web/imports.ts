@@ -540,7 +540,11 @@ const DETAILS_PARTS: DetailsParts = {
       if (!entry.imported) return { backend }
       return {
         backend,
-        imported: { Imported: { Model: modelView(entry.model) }, Inspection: inspectionView(l.inspect(entry)) }
+        imported: {
+          Entry: entry,
+          Imported: { Model: modelView(entry.model) },
+          Inspection: inspectionView(l.inspect(entry))
+        }
       }
     }),
   placement: (u, r, id) => placementData(u, r, id, "", "")

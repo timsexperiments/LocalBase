@@ -169,7 +169,16 @@ const FOUND = {
 const discovery = (reply: object) => ({ "/_localbase/model-discovery": reply })
 
 const EMBEDDER = "qwen3-embedding-0.6b-q8_0"
-const INSTALLING = { models: [{ id: CHAT_MODEL, operation: { action: "install", state: "running" } }] }
+const installState = (state: string) => ({
+  models: [
+    {
+      id: CHAT_MODEL,
+      operation: { action: "install", state, downloadedBytes: 1_000_000_000, totalBytes: 4_000_000_000 }
+    }
+  ]
+})
+const INSTALLING = installState("running")
+const CANCELLED = installState("cancelled")
 const DECIDER = "clef-flash-q4_k_m"
 const IMAGE = "dreamshaper-8-lcm"
 const studio = await computer({
@@ -177,7 +186,18 @@ const studio = await computer({
   selected: { llm: [CHAT_MODEL, EMBEDDER, DECIDER], image: [IMAGE] }
 })
 const bare = await computer()
-const withChat = await computer({ installed: [CHAT_MODEL] })
+const withChat = await computer({
+  installed: [CHAT_MODEL],
+  selected: { llm: [CHAT_MODEL] },
+  active: { llm: CHAT_MODEL }
+})
+const halfway = await computer({ partial: [CHAT_MODEL] })
+const OTHER_IMAGE = "sdxl-turbo"
+const twoPictures = await computer({
+  installed: [IMAGE, OTHER_IMAGE],
+  selected: { image: [OTHER_IMAGE, IMAGE] },
+  active: { image: OTHER_IMAGE }
+})
 const notOnDisk = await computer({ selected: { image: [IMAGE] } })
 
 type State = [name: string, app: AppOptions, path: string, says: Array<string>, never?: Array<string>]
@@ -268,13 +288,79 @@ describe("models", () => {
       "/app/models/get",
       [`<span class="pill pill-ok">Installed</span>`, `hx-post="/app/models/get/install"`]
     ],
-    ...["/app/models/get", `/app/models/m/${CHAT_MODEL}`].map((path): State => [
-      `says a model is installing on ${path}`,
+    [
+      "says a model is installing in the catalog",
       { ...bare, api: { "/_localbase/model-management": INSTALLING } },
-      path,
+      "/app/models/get",
       [`href="/app/welcome/getting?model=${CHAT_MODEL}"`],
       [`value="${CHAT_MODEL}"`]
+    ],
+    ...["/app/models", `/app/models/m/${CHAT_MODEL}`].map((path): State => [
+      `follows a running download on ${path}, and can cancel it`,
+      { ...bare, api: { "/_localbase/model-management": INSTALLING } },
+      path,
+      ["1.0 GB of 4.0 GB", `hx-get="/app/models/download?model=${CHAT_MODEL}"`, `value="cancel"`],
+      ["/app/models/get/install", `value="discard"`]
     ]),
+    ...["/app/models", `/app/models/m/${CHAT_MODEL}`].map((path): State => [
+      `offers to resume or discard an unfinished download on ${path}`,
+      { ...halfway, api: { "/_localbase/model-management": CANCELLED } },
+      path,
+      ["Download not finished.", "2.0 GB downloaded", `value="resume"`, `value="discard"`],
+      [`hx-get="/app/models/download`]
+    ]),
+    [
+      "shows a reader a download, and no way to stop it",
+      { ...bare, as: ["models:read"], api: { "/_localbase/model-management": INSTALLING } },
+      "/app/models",
+      ["1.0 GB of 4.0 GB"],
+      [`value="cancel"`]
+    ],
+    ["says what removing a model freed", withChat, "/app/models?freed=5300000000", ["5.3 GB is free again"]],
+    ["shows nothing else it was told was freed", withChat, "/app/models?freed=lots", [], ["free again"]],
+    [
+      "opens a chat with the model, and says what removing it does",
+      withChat,
+      `/app/models/m/${CHAT_MODEL}`,
+      [
+        `href="/app/chat?model=${CHAT_MODEL}"`,
+        "Remove, frees ",
+        "It is the default, and nothing else here can take its place.",
+        `hx-post="/app/models/remove/${CHAT_MODEL}"`
+      ],
+      ["/app/models/get/install"]
+    ],
+    ...[
+      [IMAGE, "image", "Open in Image"],
+      [EMBEDDER, "search", "Open in Search"],
+      [DECIDER, "decisions", "Open in Decisions"]
+    ].map(([id, tool, label]): State => [
+      `opens ${label?.slice(8)} with its model`,
+      studio,
+      `/app/models/m/${id}`,
+      [`href="/app/studio/${tool}?model=${id}"`, label ?? ""],
+      ["It is the default"]
+    ]),
+    [
+      "offers a reader neither a tool they can't use nor removal",
+      { ...withChat, as: ["models:read"] },
+      `/app/models/m/${CHAT_MODEL}`,
+      ["Advanced"],
+      ["/app/chat?model=", "/app/models/remove/"]
+    ],
+    [
+      "offers to turn on a model that is off",
+      { ...withChat, llm: bare.llm },
+      `/app/models/m/${CHAT_MODEL}`,
+      ["Turn on", `hx-post="/app/models/use/${CHAT_MODEL}"`],
+      ["/app/chat?model="]
+    ],
+    [
+      "chooses the model a tool was opened with",
+      twoPictures,
+      `/app/studio/image?model=${IMAGE}`,
+      [`value="${IMAGE}" data-label="DreamShaper 8 LCM"   checked`]
+    ],
     [
       "filters the catalog by task",
       bare,

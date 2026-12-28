@@ -6,6 +6,12 @@ See the [versioning policy](docs/versioning.md) for what is stable before 1.0.
 
 ## [Unreleased]
 
+### Added
+
+- **Remove a model from its page.** The button says how much space that frees, and what else changes. LocalBase deletes only its own files: a file you imported stays where it was. Over the API it is `POST /_localbase/model-management` with `"action": "remove"`.
+- **Cancel a download, resume it or discard it,** on Models and on the model's page. Models shows a running download at the top.
+- **A model's page opens it where you use it:** "Chat", "Open in Image" and so on, with that model chosen. Backend, placement and files are under "Advanced".
+
 ### Changed
 
 - **A model loads smaller or slower before it is refused.** When memory is short, a chat model gives up its prompt cache, then some of its context. On a Mac it may then take part of the memory kept for the computer, as long as macOS reports no pressure. Chat says when that happened. See [the memory reserve](docs/memory-reserve-guide.md#when-memory-is-short).

@@ -128,6 +128,9 @@ const templateFuncs: Record<string, TemplateFunc> = {
   list: (...v: Array<unknown>) => v,
   lower: (s: string) => s.toLowerCase(),
   mayDetail: F.mayNotFitDetail,
+  /** No backend runs the model yet, so the choice shouldn't be folded away. */
+  needsBackend: (b: { readonly BackendID: string; readonly Unavailable: boolean } | undefined) =>
+    b !== undefined && (b.BackendID === "" || b.Unavailable),
   num: F.num,
   pct: F.pct,
   seconds: (ms: number) => ms / 1000,

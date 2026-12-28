@@ -144,6 +144,10 @@ exec vllm serve "$@"
 
 ## Remove a model
 
+In the web interface, open the model in Models and choose "Remove". It says first how much space that frees. If the model is loaded it leaves memory, and if it was the default another installed model takes its place. A file you imported from this computer stays where it was, and so do files another model uses.
+
+On the command line:
+
 ```sh
 local-base models remove-weights qwen3.5-4b-q4_k_m   # preview removing a catalog model's files
 local-base models remove-entry my-model               # an entry you added; its files stay

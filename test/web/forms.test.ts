@@ -465,6 +465,45 @@ describe("first run", () => {
     expectText(answer.body, [says])
   })
 
+  const manage = "/_localbase/model-management"
+
+  test("removing a model opens the Library, or says why it couldn't", async () => {
+    const app = openApp({ ...idle, api: { [`POST ${manage}`]: { state: "complete", freedBytes: 5e9 } } })
+    const remove = () => app.post(`/app/models/remove/${CHAT_MODEL}`)
+    expect((await remove()).headers.get("HX-Redirect")).toBe("/app/models?freed=5000000000")
+    expect(app.api.sent).toEqual([{ modelId: CHAT_MODEL, action: "remove" }])
+    app.api.replies = { [`POST ${manage}`]: [409, refusal("It is working on <b>something</b>.", "model_busy")] }
+    const refused = await remove()
+    expect(refused.headers.get("HX-Redirect")).toBeNull()
+    expectText(refused.body, [`role="alert">It is working on &lt;b&gt;something`])
+  })
+
+  test("a download can be cancelled, resumed and discarded", async () => {
+    const halfway = await computer({ partial: [CHAT_MODEL] })
+    const state = (state: string) => ({ models: [{ id: CHAT_MODEL, operation: { action: "install", state } }] })
+    const app = openApp({
+      ...halfway,
+      api: { [`GET ${manage}`]: state("cancelled"), [`POST ${manage}`]: { state: "x" } }
+    })
+    const act = (action: string, form = {}) =>
+      app.post("/app/models/download", { modelId: CHAT_MODEL, action, ...form })
+    expectText((await act("cancel")).body, [`value="resume"`], ["every 2s"])
+    app.api.replies[`GET ${manage}`] = state("running")
+    expectText((await act("resume")).body, [`value="cancel"`, "every 2s"])
+    app.api.replies[`GET ${manage}`] = state("cancelled")
+    expectText((await act("cancel", { from: "getting" })).body, ["Download cancelled", "Resume"], ["every 1s"])
+    expect((await act("discard", { from: "getting" })).headers.get("HX-Redirect")).toBe("/app/models/get")
+    expect(app.api.sent.map((s) => s.action)).toEqual(["cancel", "install", "cancel", "remove"])
+    expect((await act("uninstall")).status).toBe(404)
+  })
+
+  test("discarding never removes a model whose download finished meanwhile", async () => {
+    const app = openApp(await computer({ installed: [CHAT_MODEL] }))
+    const answer = await app.post("/app/models/download", { modelId: CHAT_MODEL, action: "discard" })
+    expect(answer.headers.get("HX-Refresh")).toBe("true")
+    expect(app.api.changes).toEqual([])
+  })
+
   test("a model from the catalog leads back to the catalog, not to a first chat", async () => {
     const models = [{ id: CHAT_MODEL, operation: { action: "install", state: "running" } }]
     const app = openApp({

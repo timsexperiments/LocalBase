@@ -35,6 +35,33 @@
 {{/* Why a chat model is suggested. */}}
 {{define "start-words"}}{{if and .Quick .Best}}Quick start, and best for this computer: the largest tested model that fits.{{else if .Quick}}Quick start: {{if .Installed}}already on this computer.{{else}}the smallest download{{if ne .Room "close-others"}} that fits{{end}}.{{end}}{{else if .Best}}Best for this computer: the largest tested model that fits.{{end}}{{if and .Best (not .Forecast) (eq .Room "close-others")}} Close other apps before you use it{{if .FreeFirstBytes}}: free {{aboutGib .FreeFirstBytes}}{{end}}.{{end}}{{end}}
 
+{{/* A download that is running or was left unfinished. The card replaces itself; the buttons share an
+     id, so focus stays when one takes the other's place. */}}
+{{define "download-card"}}
+<section id="download-{{.ID}}" class="group-card grid gap-2" aria-label="Download of {{.Name}}"{{if .Running}} hx-get="/app/models/download?model={{.ID}}" hx-trigger="every 2s" hx-swap="outerHTML" hx-sync="this:drop" data-poll{{end}}>
+  <div class="flex flex-wrap items-baseline justify-between gap-x-3">
+    <h2 class="min-w-0 font-semibold wrap-anywhere">{{.Name}}</h2>
+    <p class="text-sm tabular-nums text-muted">{{if .Running}}{{if .Total}}{{size .Done}} of {{size .Total}}{{end}}{{else if .Kept}}{{size .Kept}} downloaded{{end}}</p>
+  </div>
+  {{if .Running}}
+  {{if .Total}}<progress class="progress-bar mt-0" max="{{.Total}}" value="{{.Done}}" aria-label="Download progress">{{pct .Done .Total}}%</progress>
+  {{else}}<div class="skeleton h-2 rounded-full" aria-hidden="true"></div>{{end}}
+  <p class="text-sm text-muted">{{with .Word}}{{.}}{{else}}Getting started.{{end}}{{with .Left}} {{.}}{{end}}</p>
+  {{else}}
+  <p class="text-sm" role="status">{{if .Failed}}{{.Reason}}{{else}}Download not finished.{{end}}{{if .Kept}} The downloaded part is kept.{{end}}</p>
+  {{end}}
+  {{with .Failure}}<p class="notice notice-error" role="alert">{{.}}</p>{{end}}
+  {{if .CanManage}}
+  <form class="flex flex-wrap items-start gap-2" hx-post="/app/models/download" hx-target="closest section" hx-swap="outerHTML" hx-sync="closest section:replace" hx-disabled-elt="find button">
+    <input type="hidden" name="modelId" value="{{.ID}}">
+    {{if .Running}}<button type="submit" id="download-act-{{.ID}}" name="action" value="cancel" class="btn btn-quiet" aria-label="Cancel the download of {{.Name}}">Cancel</button>
+    {{else}}<button type="submit" id="download-act-{{.ID}}" name="action" value="resume" class="btn btn-primary" aria-label="{{if .Kept}}Resume{{else}}Start{{end}} the download of {{.Name}}">{{if .Kept}}Resume{{else}}Try again{{end}}</button>
+    {{if .Kept}}{{template "confirm" (dict "Label" "Discard" "Text" (printf "This deletes the %s already downloaded." (size .Kept)) "Confirm" "Discard download" "Action" "discard")}}{{end}}{{end}}
+  </form>
+  {{end}}
+</section>
+{{end}}
+
 {{/* The one thing to do about a catalog model. It replaces itself with what came of it. */}}
 {{define "catalog-action"}}
 <div class="catalog-action{{if .Failure}} catalog-action-failed{{end}}">
@@ -42,7 +69,7 @@
   {{if .Installed}}<span class="pill pill-ok">Installed</span>
   {{else if .Installing}}<a class="btn btn-quiet rounded-full" href="/app/welcome/getting?model={{.ID}}" hx-boost="false" aria-label="Installing {{.Name}}. See its progress.">Installing…</a>
   {{else if and (eq .Fit "wont-fit") (not .MayNotFit)}}<span class="pill">Too big</span>
-  {{else if and .CanManage .MayNotFit}}<button type="button" class="btn btn-quiet rounded-full px-5" aria-label="Get {{.Name}}" data-open-sheet="may-{{.ID}}" aria-haspopup="dialog">Get</button>
+  {{else if and .CanManage .MayNotFit}}<button type="button" class="btn {{if .Main}}btn-primary{{else}}btn-quiet{{end}} rounded-full px-5" aria-label="Get {{.Name}}" data-open-sheet="may-{{.ID}}" aria-haspopup="dialog">Get</button>
   <dialog id="may-{{.ID}}" class="sheet lg:mb-auto lg:rounded-3xl lg:border-b" aria-labelledby="may-{{.ID}}-title">
     {{template "sheet-head" (dict "ID" (printf "may-%s-title" .ID) "Title" (printf "%s may not fit" .Name))}}
     <form class="grid gap-3 px-4 pb-2" hx-post="/app/models/get/install" hx-target="closest .catalog-action" hx-swap="outerHTML">
@@ -53,7 +80,7 @@
   </dialog>
   {{else if .CanManage}}<form hx-post="/app/models/get/install" hx-target="closest .catalog-action" hx-swap="outerHTML" hx-disabled-elt="find button">
     <input type="hidden" name="modelId" value="{{.ID}}">
-    <button type="submit" class="btn btn-quiet rounded-full px-5" aria-label="{{if .Failure}}Try {{.Name}} again{{else}}Get {{.Name}}{{end}}">{{if .Failure}}Try again{{else}}Get{{end}}</button></form>
+    <button type="submit" class="btn {{if .Main}}btn-primary{{else}}btn-quiet{{end}} rounded-full px-5" aria-label="{{if .Failure}}Try {{.Name}} again{{else}}Get {{.Name}}{{end}}">{{if .Failure}}Try again{{else}}Get{{end}}</button></form>
   {{end}}
 </div>
 {{end}}

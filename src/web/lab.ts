@@ -163,10 +163,14 @@ export const lab = Effect.fnUntraced(function* (u: UI, r: Req, w: Res, tab: stri
   const { kept, lost } = splitLost(yield* labRuns(u, r))
   const items: Array<LabItemView> = kept.filter((it) => it.Tool === tab)
   data.Items = items
+  // A model's own page opens the tool with that model chosen.
+  const asked = r.queryGet("model")
+  const chosenFirst = <M extends LabModel>(models: ReadonlyArray<M>): Array<M> =>
+    [...models].sort((a, b) => Number(b.ID === asked) - Number(a.ID === asked))
   data.Lost = lost.filter((it) => it.Tool === tab).length
   switch (tab) {
     case "image": {
-      const models = installedOnly(u, labModels(u, "image"))
+      const models = chosenFirst(installedOnly(u, labModels(u, "image")))
       let canEdit = false
       for (const m of models) {
         m.Edits = yield* imageEdits(u, m.ID)
@@ -179,14 +183,14 @@ export const lab = Effect.fnUntraced(function* (u: UI, r: Req, w: Res, tab: stri
       break
     }
     case "video": {
-      const models = readyVideoModels(u)
+      const models = chosenFirst(readyVideoModels(u))
       data.Models = models
       if (models.length > 0) data.VideoModel = models[0]
       data.RecentPictures = yield* recentPictures(u, r)
       break
     }
     case "speech": {
-      const models = installedOnly(u, labModels(u, "tts"))
+      const models = chosenFirst(installedOnly(u, labModels(u, "tts")))
       data.Models = models
       const first = models[0]
       if (first !== undefined) {
@@ -198,14 +202,14 @@ export const lab = Effect.fnUntraced(function* (u: UI, r: Req, w: Res, tab: stri
       break
     }
     case "transcribe":
-      data.Models = installedOnly(u, sttModels(u))
+      data.Models = chosenFirst(installedOnly(u, sttModels(u)))
       data.Languages = TRANSCRIPT_LANGUAGES
       break
     case "decisions":
-      data.Models = installedOnly(u, decisionModels(u))
+      data.Models = chosenFirst(installedOnly(u, decisionModels(u)))
       break
     case "search":
-      data.Models = yield* searchModels(u)
+      data.Models = chosenFirst(yield* searchModels(u))
       break
   }
   yield* u.render(r, w, "lab", data)

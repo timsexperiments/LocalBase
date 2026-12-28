@@ -25,6 +25,8 @@ import { field, num, parseJSON, str } from "./json.ts"
 import * as F from "./funcs.ts"
 import { type Req, type Res, notFound } from "./http.ts"
 import { compareBytes } from "../shared/order.ts"
+import { type DownloadCard, downloadCard, downloadCards } from "./downloads.ts"
+import { removalOf } from "./removal.ts"
 import { withLiveState } from "./welcome.ts"
 
 export const GIB = F.GIB
@@ -233,7 +235,10 @@ export const library = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
       continue
     shown.push(row)
   }
+  const freed = r.queryGet("freed")
   yield* u.render(r, w, "library", {
+    Removed: /^\d{1,15}$/.test(freed) ? { Freed: Number(freed) } : undefined,
+    Downloads: yield* downloadCards(u, r),
     ReadNotice: importsMissing ? MISSING_IMPORTS_NOTICE : missing ? MISSING_FIGURES_NOTICE : "",
     Rows: shown,
     Listed: all.length,
@@ -474,7 +479,7 @@ export interface DetailsParts {
     u: UI,
     r: Req,
     id: string
-  ) => Effect.Effect<{ readonly backend: unknown; readonly imported?: Data | undefined }>
+  ) => Effect.Effect<{ readonly backend: unknown; readonly imported?: (Data & { readonly Entry: Entry }) | undefined }>
   readonly placement: (u: UI, r: Req, id: string) => Effect.Effect<unknown>
 }
 
@@ -484,6 +489,36 @@ const MEMORY_BASIS: Readonly<Record<string, string>> = {
   feed: "Measured by LocalBase",
   observed: "Seen on this computer"
 }
+
+/** Where each kind of model is used, and what that takes. */
+const USED_IN: Readonly<Record<string, readonly [path: string, label: string, permission: string]>> = {
+  Chat: ["chat", "Chat", "inference:chat"],
+  Images: ["studio/image", "Open in Image", "inference:image"],
+  Video: ["studio/video", "Open in Video", "inference:video"],
+  Speech: ["studio/speech", "Open in Speech", "inference:speech"],
+  Transcription: ["studio/transcribe", "Open in Transcribe", "inference:transcription"],
+  Decisions: ["studio/decisions", "Open in Decisions", "inference:decision"],
+  Embeddings: ["studio/search", "Open in Search", "inference:embeddings"]
+}
+
+/** The page that uses a model of this kind, with it chosen; undefined when there is none, or it isn't theirs to use. */
+const mainAction = (u: UI, r: Req, id: string, kind: string) => {
+  const [path, Label, permission] = USED_IN[kind] ?? []
+  if (path === undefined || permission === undefined || !Auth.can(u.caller(r), permission)) return undefined
+  return { Href: `/app/${path}?model=${encodeURIComponent(id)}`, Label }
+}
+
+/** Offers an installed model to people and apps again ("enable"), or makes it the default of its kind. */
+export const use = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
+  const action = r.postFormValue("action") === "activate" ? "activate" : "enable"
+  const body = { modelId: r.pathValue("id"), action }
+  const done = yield* Effect.result(u.api(r, "POST", "/_localbase/model-management", body))
+  if (Result.isFailure(done)) {
+    return yield* u.fragment(w, "details", "remove-failure", { Failure: done.failure.message })
+  }
+  w.headers.set("HX-Refresh", "true")
+  w.writeHeader(204)
+})
 
 export const detailsParts: { current: DetailsParts | undefined } = { current: undefined }
 
@@ -496,7 +531,15 @@ export const details = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
     const b = yield* parts.backend(u, r, id)
     backend = b.backend
     if (s === undefined && b.imported !== undefined) {
-      yield* u.render(r, w, "details", { ...b.imported, Backend: backend })
+      const { Entry: e } = b.imported
+      const chat = hasTask(e.model, "chat")
+      const kind = chat ? "Chat" : hasTask(e.model, "embeddings") ? "Embeddings" : ""
+      yield* u.render(r, w, "details", {
+        ...b.imported,
+        Backend: backend,
+        Action: hasFiles(e) ? mainAction(u, r, id, kind) : undefined,
+        Remove: Auth.can(u.caller(r), "models:manage") ? removalOf(u, e, yield* u.readHost(r)) : undefined
+      })
       return
     }
   }
@@ -521,10 +564,22 @@ export const details = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   const place = s.kind === "llm" && parts !== undefined ? yield* parts.placement(u, r, s.modelId) : undefined
   const fit = fitFor(s, machineOf(u), geo, peaks, u.d.catalog?.plannableFeedPeaks(s) ?? [])
   const { row } = yield* catalogRow(u, s)
-  if (!row.Installed) yield* withLiveState(u, r, [row])
+  let card: DownloadCard | undefined
+  if (!row.Installed) {
+    yield* withLiveState(u, r, [row])
+    card = yield* downloadCard(u, r, id)
+  }
+  const canManage = Auth.can(u.caller(r), "models:manage")
+  const cfg = u.d.llm?.config() ?? emptyConfig
+  const on = (cfg.selected[s.kind] ?? []).includes(id) || cfg.active[s.kind] === id
   yield* u.render(r, w, "details", {
     ReadNotice: readNotice,
-    Row: row,
+    Row: { ...row, Main: true },
+    Download: card,
+    Action: row.Installed && on ? mainAction(u, r, id, t) : undefined,
+    Off: row.Installed && !on,
+    CanManage: canManage,
+    Remove: row.Installed && canManage ? removalOf(u, s, yield* u.readHost(r)) : undefined,
     Spec: specView(s),
     Task: t,
     Disk: installedBytes(u, s),
