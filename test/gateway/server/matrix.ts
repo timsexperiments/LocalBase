@@ -109,7 +109,7 @@ export const TOKEN_ROUTES: ReadonlyArray<string> = [
 /** The patterns the web UI registers, read from its source. */
 export const uiPatterns = (): Array<string> => {
   const src = readFileSync(join(import.meta.dir, "../../../src/web/ui.ts"), "utf8")
-  return [...src.matchAll(/(?<![.\w])add\("([^"]+)"/g)].map((m) => m[1] ?? "")
+  return [...src.matchAll(/(?<![.\w])add\(\s*"([^"]+)"/g)].map((m) => m[1] ?? "")
 }
 
 export const isSignInPath = (path: string): boolean => path.startsWith("/app/api") || SIGN_IN_ROUTES.includes(path)
