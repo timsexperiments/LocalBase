@@ -16,6 +16,7 @@ const DATABASE = `localbase.chats.${PERSON}`
 const OLD = `localbase.chat.history.v2.${PERSON}`
 const SAVING = `localbase.chat.saving.v3.${PERSON}`
 
+const page = { documentElement: { dataset: { person: PERSON } } }
 let databases: FakeDatabases
 let local: MemoryStorage
 beforeEach(() => {
@@ -25,7 +26,7 @@ beforeEach(() => {
     indexedDB: databases,
     localStorage: local,
     sessionStorage: new MemoryStorage(),
-    document: { documentElement: { dataset: { person: PERSON } } },
+    document: page,
     BroadcastChannel: class {
       postMessage() {}
       addEventListener() {}
@@ -491,7 +492,7 @@ describe("a backup", () => {
   test("says how many chats it couldn't read", async () => {
     await saving.startSaving([chat("good")])
     databases.put(DATABASE, "chats", { id: "bad" })
-    globals({ document: { ...document, createElement: () => ({ click() {} }) } })
+    globals({ document: { ...page, createElement: () => ({ click() {} }) } })
     expect(await files.backUp()).toEqual({ count: 1, unread: 1 })
   })
 
