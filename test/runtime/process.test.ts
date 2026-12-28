@@ -7,6 +7,7 @@ import * as net from "node:net"
 import { join } from "node:path"
 import {
   checkPortFree,
+  listsListener,
   killAllBackends,
   LineSplitter,
   OUTPUT_LINE_BUFFER,
@@ -178,6 +179,15 @@ test("a port is free once its listener goes, and a held one is refused with its 
   expect(refused?.message).toContain(`(pid ${process.pid})`)
   expect(await failureOf(checkPortFree("127.0.0.1", (await listen("::")).port))).toBeDefined()
 }, 30_000)
+
+test("only a listener holds a port, not a connection that has closed", () => {
+  const table = (state: string, port: string) =>
+    `  sl  local_address rem_address   st tx_queue rx_queue\n   0: 0100007F:${port} 0100007F:8A78 ${state} 00000000:00000000\n`
+  expect(listsListener(table("0A", "46A0"), 18080)).toBe(true)
+  expect(listsListener(table("06", "46A0"), 18080)).toBe(false)
+  expect(listsListener(table("0A", "46A1"), 18080)).toBe(false)
+  expect(listsListener(table("0A", "0050"), 80)).toBe(true)
+})
 
 test("a backend gets what it is launched with, and nothing else the gateway was started with", async () => {
   setEnv({ DATABASE_URL: "planted-url", LLAMA_API_KEY: "planted-key", GGML_INHERITED: "inherited-value" })

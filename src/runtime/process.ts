@@ -6,6 +6,7 @@ import { Context, Deferred, Duration, Effect, Exit, Fiber, LogLevel, References,
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { spawnSync } from "node:child_process"
 import * as http from "node:http"
+import * as fs from "node:fs"
 import * as net from "node:net"
 import * as ChildEnv from "../childenv/childenv.ts"
 import type { Endpoint } from "./access.ts"
@@ -491,7 +492,32 @@ export const startupLogWith = Effect.fnUntraced(function* (proc: Process, marker
   return log
 })
 
-/** Whether something holds the address: a connection, or a bind that fails with EADDRINUSE. */
+/** Whether /proc/net/tcp, or tcp6, lists a listener on the port. Its state is 0A. */
+export const listsListener = (table: string, port: number): boolean => {
+  const local = ":" + port.toString(16).toUpperCase().padStart(4, "0")
+  return table.split("\n").some((line) => {
+    const [, address, , state] = line.trim().split(/\s+/)
+    return state === "0A" && address?.endsWith(local) === true
+  })
+}
+
+/**
+ * Whether a bind refused with EADDRINUSE was refused for a listener. The backends open their port with
+ * SO_REUSEPORT alone, and for a minute after one closes, Linux refuses the port to a bind without it.
+ * The next backend can still open it.
+ */
+const heldByListener = (port: number): boolean => {
+  if (process.platform !== "linux") return true
+  try {
+    return ["/proc/net/tcp", "/proc/net/tcp6"].some(
+      (table) => fs.existsSync(table) && listsListener(fs.readFileSync(table, "latin1"), port)
+    )
+  } catch {
+    return true
+  }
+}
+
+/** Whether something holds the address: a connection, or a bind that a listener makes fail. */
 export const portBusy = (host: string, port: number): Effect.Effect<boolean> =>
   Effect.callback<boolean>((resume) => {
     const sock = net.connect({ host, port })
@@ -506,7 +532,9 @@ export const portBusy = (host: string, port: number): Effect.Effect<boolean> =>
       // On macOS a bind can succeed beside a wildcard listener, which a connection still reaches;
       // and a bind fails beside a listener a connection did not reach.
       const srv = net.createServer()
-      srv.once("error", (e: NodeJS.ErrnoException) => resume(Effect.succeed(e.code === "EADDRINUSE")))
+      srv.once("error", (e: NodeJS.ErrnoException) =>
+        resume(Effect.succeed(e.code === "EADDRINUSE" && heldByListener(port)))
+      )
       srv.listen({ host, port, exclusive: true }, () => srv.close(() => resume(Effect.succeed(false))))
     }
     sock.once("connect", () => finish(true))

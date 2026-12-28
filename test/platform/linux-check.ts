@@ -226,7 +226,7 @@ const modelJourney = (c: Container) => {
   c.user(
     "kill -INT $(local-base status | sed -n 's/.*pid \\([0-9]*\\).*/\\1/p'); sleep 3; (local-base serve > serve.log 2>&1 &); sleep 5"
   )
-  c.succeeds("whisper-server still answers once a driver is installed", transcribe, /"text":/)
+  c.succeeds("whisper-server answers right after a restart, with a driver installed", transcribe, /"text":/)
 }
 
 const isolatedJourney = (image: string, arch: Arch, releases: string) => {
