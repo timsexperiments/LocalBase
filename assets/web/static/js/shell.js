@@ -43,6 +43,7 @@ document.addEventListener("htmx:afterRequest", (event) => {
 // A [data-fits-viewport] page (chat) never scrolls: it shrinks to the space above
 // the keyboard. iOS still pans it to reveal the field, and can keep that pan after
 // the keyboard closes, which leaves a gap below the page, so the pan is undone.
+// An open dialog doesn't shrink, so its fields still need the pan.
 const touch = matchMedia("(pointer: coarse)");
 const vv = window.visualViewport;
 const nonText = /^(checkbox|radio|button|submit|reset|file|range|color|image|hidden)$/;
@@ -58,7 +59,7 @@ function syncKeyboard() {
   if (vv && Math.abs(vv.scale - 1) < 0.01) {
     const fits = document.querySelector("[data-fits-viewport]") !== null;
     inset = Math.max(0, Math.round(window.innerHeight - vv.height - (fits ? 0 : vv.offsetTop)));
-    if (fits && (window.scrollY > 0 || vv.offsetTop > 0)) window.scrollTo(0, 0);
+    if (fits && !document.querySelector("dialog[open]") && (window.scrollY > 0 || vv.offsetTop > 0)) window.scrollTo(0, 0);
   }
   root.style.setProperty("--lb-kb", `${inset}px`);
   root.toggleAttribute("data-typing", touch.matches && typesText(document.activeElement));
@@ -84,6 +85,7 @@ document.addEventListener("focusin", (event) => {
   revealTimer = setTimeout(() => reveal(event.target), 350);
 });
 document.addEventListener("focusout", () => setTimeout(syncKeyboard, 0));
+document.addEventListener("close", syncKeyboard, true); // a dialog's close does not bubble
 vv?.addEventListener("resize", () => {
   syncKeyboard();
   if (root.hasAttribute("data-typing")) reveal(document.activeElement);
