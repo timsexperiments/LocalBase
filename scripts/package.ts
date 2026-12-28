@@ -63,6 +63,8 @@ const notices = (metadata: string) => {
   return [
     text("THIRD_PARTY_NOTICES.md"),
     "htmx\n" + text("assets/web/static/vendor/htmx-LICENSE"),
+    "pdf.js\n" + text("assets/web/static/vendor/pdfjs-LICENSE"),
+    "Character maps in pdf.js\n" + text("assets/web/static/vendor/pdfjs-cmaps-LICENSE"),
     "Figtree font\n" + text("assets/web/static/fonts/LICENSE-figtree.txt"),
     "Newsreader font\n" + text("assets/web/static/fonts/LICENSE-newsreader.txt"),
     text(`packaging/licenses/Bun-${Bun.version}.md`),

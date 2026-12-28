@@ -19,22 +19,27 @@ export function splitText(text, { source = "", maxChars = LIMITS.passageChars } 
 }
 
 // joinFiles puts several files' texts into one, a blank line between them, and says where each is:
-// { text, parts: [{ name, start, end }] }.
+// { text, parts: [{ name, start, end, sections }] }. A document's sections, such as its pages, are
+// { name, start, end } in its own text, and in the whole text afterwards.
 export function joinFiles(files) {
   const parts = [];
   let text = "";
   for (const file of files) {
     if (text) text += "\n\n";
-    parts.push({ name: file.name, start: text.length, end: text.length + file.text.length });
+    const start = text.length;
+    const sections = file.sections?.map((s) => ({ name: s.name, start: start + s.start, end: start + s.end }));
+    parts.push({ name: file.name, start, end: start + file.text.length, sections });
     text += file.text;
   }
   return { text, parts };
 }
 
-// splitParts splits each part on its own, so no passage runs from one file into the next.
+// splitParts splits each part on its own, so no passage runs from one file into the next. Of a part with
+// sections only those are split, and each passage says which one it is in.
 export function splitParts(text, parts) {
-  return parts.flatMap(({ name, start, end }) =>
-    splitText(text.slice(start, end), { source: name }).map((p) => ({ ...p, start: p.start + start, end: p.end + start })));
+  return parts.flatMap(({ name: source, start, end, sections = [{ name: "", start, end }] }) =>
+    sections.flatMap((s) => splitText(text.slice(s.start, s.end), { source })
+      .map((p) => ({ ...p, section: s.name, start: p.start + s.start, end: p.end + s.start }))));
 }
 
 // paragraphs are the trimmed spans between blank lines.
@@ -51,11 +56,14 @@ function paragraphs(text) {
 // where a space follows. What's left after the last one is a sentence too.
 function sentences(text, a, b) {
   const spans = [];
-  const end = /[.!?…]+["'’”)\]]*(?=\s)/g;
-  end.lastIndex = a;
+  // Looking for the space in the pattern would try a long run of dots again from each dot. And only this
+  // part of the text is searched, or each part without a full stop would search the rest of it.
+  const part = text.slice(a, b);
+  const end = /[.!?…]+["'’”)\]]*/g;
   let from = a, m;
-  while ((m = end.exec(text)) && m.index < b) {
-    const stop = m.index + m[0].length;
+  while ((m = end.exec(part))) {
+    if (!/\s/.test(part[end.lastIndex] ?? "")) continue;
+    const stop = a + end.lastIndex;
     spans.push(trim(text, from, stop));
     from = stop;
   }

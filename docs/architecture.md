@@ -78,7 +78,9 @@ See [the memory reserve](internals/memory-reserve.md) for the figures and the op
 
 ## Web interface
 
-The server renders the pages. `web/` holds a module for each page, and the templates, styles, scripts and fonts are in `assets/web`. Pages use htmx and small JavaScript modules, with no bundler. A page calls the API through `/app/api`, which allows only what the route table marks for the browser and checks a CSRF token on every change. See [UI components](internals/ui-components.md).
+The server renders the pages. `web/` holds a module for each page, and the templates, styles, scripts and fonts are in `assets/web`. Pages use htmx and small JavaScript modules, with no bundler. The few libraries they need are copied into `assets/web/static/vendor`, and `PINS` there has each file's source and checksum. A page calls the API through `/app/api`, which allows only what the route table marks for the browser and checks a CSRF token on every change. See [UI components](internals/ui-components.md).
+
+`documents.js` turns a document into text in the browser, for Chat and Search. It holds the limits, progress, page marks and messages, and loads a reader for the kind of file. PDFs are the only kind so far: `document-pdf.js` starts a worker for each, and `document-pdf-worker.js` runs all of pdf.js in it, fetched when somebody chooses a PDF. The page gets a page's text and nothing else, and only up to the limit. `scripts/vendor-pdfjs.ts` copies pdf.js in, with a few small changes that count what it makes out of a file before it makes it.
 
 ## Telemetry
 

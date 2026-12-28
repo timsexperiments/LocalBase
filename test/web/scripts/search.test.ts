@@ -76,6 +76,25 @@ test("several files become one text, and each passage keeps its own file and pla
   for (const p of passages) expect(text.slice(p.start, p.end)).toBe(p.text)
 })
 
+test("a document's sections are where it says, whatever its words look like", () => {
+  const mark = "[Page 1]\n\n"
+  const words = "[Page 9]\n\n[Figure 2: The harbour wall failed in 1987]\n\nOrdinary text about quokkas"
+  const pdf = {
+    name: "a.pdf",
+    text: mark + words,
+    sections: [{ name: "Page 1", start: mark.length, end: (mark + words).length }]
+  }
+  const { text, parts } = joinFiles([{ name: "b.md", text: "[Page 3]" }, pdf])
+  const passages = splitParts(text, parts)
+  expect(passages.map((p: any) => [p.source, p.section, p.text])).toEqual([
+    ["b.md", "", "[Page 3]"],
+    ["a.pdf", "Page 1", "[Page 9]"],
+    ["a.pdf", "Page 1", "[Figure 2: The harbour wall failed in 1987]"],
+    ["a.pdf", "Page 1", "Ordinary text about quokkas"]
+  ])
+  for (const p of passages) expect(text.slice(p.start, p.end)).toBe(p.text)
+})
+
 describe("capPassages", () => {
   test("keeps the first 2,000 and says how many it dropped", () => {
     const many = Array.from({ length: 2003 }, (_, i) => ({ text: `p${i}`, start: 0, end: 0, source: "" }))
@@ -298,4 +317,18 @@ describe("readFrom", () => {
     expect(log.map((x) => x[0])).toEqual(["p0", "p32", "p32", "p64"])
     expect(s.entries.length).toBe(70)
   })
+})
+
+test.each([
+  ["one long run of dots", () => `${".".repeat(1_000_000)}x`],
+  ["dots and quotes in turn", () => '."'.repeat(500_000)],
+  ["long paragraphs without a full stop", () => `${"word ".repeat(300)}\n\n`.repeat(3000)],
+  ["a break and a long run of spaces", () => `\n${" ".repeat(1_000_000)}x`],
+  ["blank lines", () => `${"\n \n".repeat(300_000)}x`]
+])("splitting takes no longer than its text is long: %s", (_, make) => {
+  const text = make()
+  const start = performance.now()
+  expect(splitText(text).length).toBeGreaterThan(0)
+  // It takes well under a tenth of a second. Trying again from each character would take minutes.
+  expect(performance.now() - start).toBeLessThan(3000)
 })

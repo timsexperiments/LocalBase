@@ -24,12 +24,15 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 2 # for what this change touches
           persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
       - run: bun run check
+      - name: Compare a changed pdf.js with the archive it comes from
+        run: git diff --quiet HEAD^ -- assets/web/static/vendor scripts/vendor-pdfjs.ts || bun scripts/vendor-pdfjs.ts --check
 
   test:
     name: Tests (Linux, ${{ matrix.shard }} of 4)

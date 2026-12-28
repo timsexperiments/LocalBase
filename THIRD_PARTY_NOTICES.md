@@ -1,12 +1,15 @@
 # Third-party notices
 
-LocalBase is licensed under AGPL-3.0-or-later. Release archives carry this file as `THIRD_PARTY_NOTICES.txt`, followed by the license texts of htmx, the fonts, the Bun runtime and the JavaScript packages in the binary, which `scripts/package.ts` adds.
+LocalBase is licensed under AGPL-3.0-or-later. Release archives carry this file as `THIRD_PARTY_NOTICES.txt`, followed by the license texts of htmx, pdf.js, the fonts, the Bun runtime and the JavaScript packages in the binary, which `scripts/package.ts` adds.
 
 ## Inside the LocalBase binary
 
 | Component | Version | License | Source |
 | --- | --- | --- | --- |
 | htmx | 2.0.10 | 0BSD | <https://github.com/bigskysoftware/htmx> |
+| pdf.js, its parser changed by `scripts/vendor-pdfjs.ts` | 6.5.438 | Apache-2.0 | <https://github.com/mozilla/pdf.js> |
+| core-js, inside pdf.js | 3.51.0 | MIT | <https://github.com/zloirock/core-js> |
+| Adobe character maps, from pdf.js | 6.5.438 | BSD-3-Clause | <https://github.com/adobe-type-tools/cmap-resources> |
 | Tailwind CSS (compiled output) | 4.3.3 | MIT | <https://github.com/tailwindlabs/tailwindcss> |
 | Figtree font | Variable, Latin subset | OFL-1.1 | <https://github.com/erikdkennedy/figtree> and `assets/web/static/fonts/` |
 | Newsreader font | Variable, Latin subset | OFL-1.1 | <https://github.com/productiontype/Newsreader> and `assets/web/static/fonts/` |
@@ -35,11 +38,13 @@ The `whisper-server`, `sd-server` and `tts-server` packages are built by this pr
 
 LocalBase doesn't redistribute model weights. See [model licenses](docs/model-licenses.md).
 
-## Tailwind CSS license
+## Tailwind CSS and core-js license
 
 MIT License
 
-Copyright (c) Tailwind Labs, Inc.
+Tailwind CSS: Copyright (c) Tailwind Labs, Inc.
+
+core-js: Copyright (c) 2013–2025 Denis Pushkarev (zloirock.ru), Copyright (c) 2025–2026 CoreJS Company (core-js.io)
 
 Permission is hereby granted, free of charge, to any person obtaining a copy of
 this software and associated documentation files (the "Software"), to deal in

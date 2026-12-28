@@ -6,6 +6,7 @@ import * as fs from "node:fs"
 import { dirname, join, normalize } from "node:path"
 import { gunzipSync } from "node:zlib"
 import { STATIC_FILES, TEMPLATE_FILES, staticFile, versionOf } from "../../src/web/assets.ts"
+import { CSP } from "../../src/web/core.ts"
 import { words } from "../../src/web/funcs.ts"
 import { REPO } from "../fixture.ts"
 import { tempDir } from "../runtime/llmtest.ts"
@@ -72,6 +73,18 @@ describe("serving assets", () => {
     const imported = new URL("./chat-core.js", `http://localhost${src}`).pathname
     expect(await cache(imported)).toEqual([200, "public, max-age=31536000, immutable"])
     expect(await cache(imported.replace(/[0-9a-f]{12}/, "000000000000"))).toEqual([200, "no-store"])
+  })
+
+  test("what a script imports from the vendored files carries its version too, and pdf.js's worker reaches nothing", async () => {
+    const { body } = await app.get("/app/chat")
+    const src = /src="([^"]+\/js\/chat\.js)"/.exec(body)![1]!
+    const headers = async (name: string) => {
+      const answer = await app.get(new URL(`../${name}`, `http://localhost${src}`).pathname)
+      return ["Content-Type", "Cache-Control", "Content-Security-Policy"].map((header) => answer.headers.get(header))
+    }
+    const kept = ["text/javascript; charset=utf-8", "public, max-age=31536000, immutable"]
+    expect(await headers("vendor/pdfjs-6.5.438.min.mjs")).toEqual([...kept, CSP])
+    expect(await headers("js/document-pdf-worker.js")).toEqual([...kept, "default-src 'none'; script-src 'self'"])
   })
 
   test("a tab left open over an update loads the whole page when it follows a link", async () => {
