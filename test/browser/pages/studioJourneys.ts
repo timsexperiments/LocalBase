@@ -266,6 +266,14 @@ export const STUDIO_JOURNEYS: ReadonlyArray<Journey> = [
       await tab.until("the other one", `!!${NEWEST}.querySelector("[data-seek]") && ${IS_SETTLED}`, 30_000)
       need((await tab.evaluate(`${line}?.value`)) === words, "the correction is gone")
       need(await tab.evaluate(`!window.paused && !${audio}.paused`), "the player stopped")
+
+      const link = await tab.whenAsked(false, click("nav a[href='/app/voices']"))
+      need(link === "confirm Leave without saving your corrections?", `a link asked: ${link}`)
+      const away = await tab.whenAsked(false, `location.href = "/app/studio"`)
+      need(away === "beforeunload", `leaving asked: ${away}`)
+      need((await tab.evaluate(`${line}?.value`)) === words, "the correction is gone after staying")
+      await tab.evaluate(`[...${item}.querySelectorAll("button")].find((b) => b.textContent === "Cancel").click()`)
+      await tab.until("the lines to close", `!${item}.querySelector("textarea") && ${IS_SETTLED}`)
     }
   },
   {
