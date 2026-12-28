@@ -191,6 +191,8 @@ export const JOURNEYS: ReadonlyArray<Journey> = [
         const refusal = `/Not enough free memory/.test(document.querySelector("[data-error-box]")?.textContent)`
         await tab.until("the refusal", refusal)
         await tab.capture("memory-refusal")
+        const why = await tab.evaluate(`document.querySelector("[data-error-box] details p").textContent`)
+        need(/needs? .*GiB/.test(String(why)), `the refusal's Why says: ${why}`)
         const free = `document.querySelector("[data-strip-free]")?.textContent === "11 GiB free"`
         await tab.until("the gauge to show what is free", free)
         const spoken = await tab.accessibleName("#memory-strip .strip")

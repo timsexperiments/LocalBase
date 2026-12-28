@@ -706,6 +706,10 @@
   .chat-col > .tabbar {
     position: static;
   }
+  .chat-page {
+    @apply flex;
+    height: calc(100dvh - var(--lb-kb));
+  }
   .chat-composer {
     padding-bottom: 0.75rem;
   }

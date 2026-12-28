@@ -657,6 +657,10 @@ log.addEventListener("scroll", () => {
   follow = atEnd();
   if (follow) jump.hidden = true;
 });
+// The keyboard and a growing message box shorten the log: the latest message stays in view.
+new ResizeObserver(() => {
+  if (follow) scrollToEnd();
+}).observe(log);
 jump.addEventListener("click", () => {
   follow = true;
   scrollToEnd(true);

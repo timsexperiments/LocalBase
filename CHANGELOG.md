@@ -6,6 +6,11 @@ See the [versioning policy](docs/versioning.md) for what is stable before 1.0.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Chat says why a reply was refused.** When a model has no room to load or fails to start, the message now gives the reason and the figures, not only "The reply stopped before it finished."
+- **No gap under the message box on iPhone** after the keyboard closes, and the latest message stays in view while it is open.
+
 ## [0.0.1] - Unreleased
 
 The first release: a self-hosted, OpenAI-compatible gateway for local AI models, with a command line and a web interface. It runs chat, embeddings, speech, transcription, images and video, and checks that each model fits in memory before loading it.

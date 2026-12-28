@@ -114,7 +114,10 @@ describe("a run's reply", () => {
   })
 })
 
-test("a model too large for this computer keeps the gateway's sentence", () => {
-  const message = "This model requires about 14.5 GiB of memory, but only 4.7 GiB is available."
-  expect(endMessage({ status: "failed", error: { code: "model_too_large", message } })).toBe(message)
-})
+test.each(["model_too_large", "insufficient_memory", "backend_startup_failed"])(
+  "a run refused with %s keeps the gateway's sentence",
+  (code) => {
+    const message = "Not enough free memory to start this model: it needs 30.9 GiB."
+    expect(endMessage({ status: "failed", error: { code, message } })).toBe(message)
+  }
+)

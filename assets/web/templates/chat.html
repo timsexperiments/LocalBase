@@ -4,7 +4,7 @@
 {{define "boost"}}false{{end}}
 
 {{define "page"}}
-<div class="flex h-dvh">
+<div class="chat-page" data-fits-viewport>
   {{template "sidebar" .}}
   <dialog id="chat-drawer" aria-labelledby="drawer-title"
     class="m-0 h-dvh max-h-none w-[min(20rem,88vw)] max-w-none border-r border-line bg-surface p-0 text-ink backdrop:bg-black/40 min-[1100px]:hidden">
