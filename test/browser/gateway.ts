@@ -25,8 +25,8 @@ export const MODELS: Models = {
   llm: [CHAT, "qwen3.8-27b-q4_k_m", "qwen3-embedding-0.6b-q8_0", "qwen3-embedding-4b-q4_k_m", "clef-flash-q4_k_m"],
   stt: ["whisper-base-q8_0"],
   tts: ["qwen3-tts-1.7b-base-q4_k_m"],
-  image: ["dreamshaper-8-lcm"],
-  video: []
+  image: ["dreamshaper-8-lcm", "juggernaut-xl-v9"],
+  video: ["fastwan2.2-ti2v-5b-q6_k"]
 }
 
 const MAIN = join(REPO, "src/main.ts")

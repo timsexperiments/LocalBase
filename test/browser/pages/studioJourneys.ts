@@ -4,12 +4,14 @@
 import { join } from "node:path"
 import { wav } from "../wav.ts"
 import {
+  chooseOwnPicture,
   click,
   fill,
   type Journey,
   makeInStudio,
   LAST_REPLY,
   makePicture,
+  makeTranscript,
   need,
   openNewChat,
   RUN_COUNT,
@@ -81,6 +83,56 @@ export const STUDIO_JOURNEYS: ReadonlyArray<Journey> = [
     }
   },
   {
+    name: "a photo of one's own can be edited: upright, and without where it was taken",
+    run: async ({ tab }) => {
+      await chooseOwnPicture(tab)
+      const sent = await tab.evaluate(`(async () => {
+        const blob = await (await fetch(document.querySelector("[data-image-source] img").src)).blob();
+        const image = await createImageBitmap(blob);
+        const context = Object.assign(document.createElement("canvas"), { width: image.width, height: image.height }).getContext("2d");
+        context.drawImage(image, 0, 0);
+        const [red, , blue] = context.getImageData(image.width / 2, 20, 1, 1).data;
+        const says = new TextDecoder("latin1").decode(await blob.arrayBuffer());
+        return { width: image.width, height: image.height, redOnTop: red > blue, place: /Exif|eXIf|GPS/.test(says) };
+      })()`)
+      need(sent.height > sent.width && sent.redOnTop, `it isn't upright: ${JSON.stringify(sent)}`)
+      need(sent.width % 64 === 0 && sent.height % 64 === 0, `its size is ${sent.width}x${sent.height}`)
+      need(!sent.place, "it still says where it was taken")
+      await tab.evaluate(
+        `${fill("#lab-prompt", "a red and blue flag")}; document.querySelector(".lab-dock button[type=submit]").click()`
+      )
+      await tab.until(
+        "the edited picture",
+        `/Edited/.test(${NEWEST}?.querySelector(".image-facts")?.textContent)`,
+        30_000
+      )
+      need(
+        await tab.evaluate(`document.querySelector("[data-image-source]").hidden`),
+        "the next one would be an edit too"
+      )
+    }
+  },
+  {
+    name: "a picture is animated from its viewer, at the video model's own size",
+    run: async ({ tab }) => {
+      await makePicture(tab, "a kite over the dunes")
+      await tab.evaluate(click("#lab-items .image-open"))
+      await tab.evaluate(`document.querySelector("dialog.viewer[open] a[href*='/app/studio/video']").click()`)
+      const input = `document.querySelector("[data-video-source]")`
+      await tab.until("the starting picture", `${input}?.files.length === 1`)
+      const size = await tab.evaluate(
+        `createImageBitmap(${input}.files[0]).then((image) => image.width + "x" + image.height)`
+      )
+      need(size === "480x832", `it is ${size}`)
+      need(await tab.evaluate(`!document.querySelector("[data-video-start]").hidden`), "the page doesn't show it")
+      await tab.evaluate(click("[data-video-clear]"))
+      await tab.until(
+        "the picture to go",
+        `${input}.files.length === 0 && document.querySelector("[data-video-start]").hidden`
+      )
+    }
+  },
+  {
     name: "a long script is spoken in parts, and Stop keeps the parts it has",
     run: async ({ tab }) => {
       const script = "fake:slow The harbor was quiet this morning, and the boats were still. ".repeat(70)
@@ -110,6 +162,55 @@ export const STUDIO_JOURNEYS: ReadonlyArray<Journey> = [
       need(/^1\n00:00:00,000 --> [\d:,]+\n/.test(exports.srt), `SRT: ${exports.srt}`)
       need(/^WEBVTT\n\n00:00:00\.000/.test(exports.vtt), `VTT: ${exports.vtt}`)
       need(/harbor/.test(exports.txt), `text: ${exports.txt}`)
+    }
+  },
+  {
+    name: "a language is found by its own name, and a corrected transcript is what its files hold",
+    run: async ({ tab, dir }) => {
+      await tab.open("/app/studio/transcribe")
+      await tab.evaluate(`${click("[data-open-sheet=lab-language]")}; ${fill("[data-language-find]", "espanol")}`)
+      const shown = `[...document.querySelectorAll("[data-languages] label:not([hidden])")].map((l) => l.textContent.trim()).join()`
+      need((await tab.evaluate(shown)) === "Spanish", `it found ${await tab.evaluate(shown)}`)
+      await tab.evaluate(`document.querySelector("[data-language-find]").focus()`)
+      await tab.press("Enter")
+      await tab.until("the language", `document.querySelector("[data-chip-label=language]").textContent === "Spanish"`)
+      need(!(await tab.evaluate(`document.getElementById("lab-language").open`)), "the list stayed open")
+
+      await makeTranscript(tab, dir)
+      await tab.until("the transcript", `!!${NEWEST}?.querySelector("[data-seek]")`, 30_000)
+      const audio = `${NEWEST}.querySelector("audio")`
+      await tab.until("the player", `${audio}.readyState > 0`)
+      await tab.evaluate(`${NEWEST}.querySelectorAll("[data-seek]")[1].click()`)
+      const playing = `${NEWEST}.querySelector("[aria-current]")?.textContent ?? ""`
+      await tab.until("the line being played", `/gulls/.test(${playing})`)
+      await tab.evaluate(`${NEWEST}.querySelector("[data-speed]").click()`)
+      await tab.until(
+        "the faster speed",
+        `${audio}.playbackRate === 1.5 && ${NEWEST}.querySelector("[data-speed]").textContent === "1.5×"`
+      )
+
+      await pressInNewest(tab, "Correct the words")
+      const line = `${NEWEST}.querySelectorAll("textarea[name=line]")[1]`
+      await tab.until("the lines, ready to type in", `document.activeElement === ${NEWEST}.querySelector("textarea")`)
+      await tab.evaluate(`${line}.value = "A few terns circled above the boats."`)
+      await pressInNewest(tab, "Save")
+      await tab.until("the corrected line", `${newestSays("terns")} && !${NEWEST}.querySelector("textarea")`)
+      const file = `fetch(${NEWEST}.querySelector("a[href*='format=srt']").href)`
+      const srt = await tab.evaluate(`${file}.then(async (r) => r.headers.get("content-disposition") + await r.text())`)
+      need(/harbor walk\.srt/.test(srt) && /terns/.test(srt) && !/gulls/.test(srt), `SRT: ${srt}`)
+    }
+  },
+  {
+    name: "a transcript that fails can be tried again without choosing the file again",
+    run: async ({ tab, dir }) => {
+      await tab.open("/app/studio/transcribe")
+      const items = `document.querySelectorAll("#lab-items .lab-item-transcribe").length`
+      const before = await tab.evaluate(items)
+      await tab.evaluate(fill("[data-words]", "fake:die-body"))
+      await makeTranscript(tab, dir)
+      await tab.until("the failure", `!!${NEWEST}?.querySelector("[role=alert]")`, 30_000)
+      await pressInNewest(tab, "Try again")
+      await tab.until("another run", `${items} === ${before + 2}`, 30_000)
     }
   },
   {
@@ -232,6 +333,24 @@ export const STUDIO_JOURNEYS: ReadonlyArray<Journey> = [
       await tab.until("the voice in the list", `!document.getElementById("voice-add").open && !!${row}`)
       await tab.evaluate(`${row}.querySelector("form[hx-post$='/delete']").requestSubmit()`)
       await tab.until("the voice to go", `!${row}`)
+    }
+  },
+  {
+    name: "recording a voice shows the time, and stops by itself at the limit",
+    run: async ({ tab }) => {
+      await tab.open("/app/voices")
+      await tab.evaluate(`document.querySelector("#voice-add form").dataset.recordMost = "4"`)
+      await tab.evaluate(`${click("[data-open-sheet=voice-add]")}; ${click("#voice-add [data-record]")}`)
+      await tab.until(
+        "the clock",
+        `document.querySelector("#voice-add [data-record-time]").textContent === "0:02 of 0:04"`
+      )
+      const ready = `/^Ready. It stopped at 4 s/.test(document.querySelector("#voice-add [data-audio-status]").textContent)`
+      await tab.until("the end", ready)
+      const seconds = await tab.evaluate(
+        `document.querySelector("#voice-add [data-audio-input]").files[0].arrayBuffer().then((b) => new AudioContext().decodeAudioData(b)).then((a) => a.duration)`
+      )
+      need(seconds > 3 && seconds <= 4, `it is ${seconds} s long`)
     }
   },
   {

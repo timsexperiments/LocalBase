@@ -12,6 +12,7 @@ import { FINDINGS, type Lab, PASSED } from "../lab.ts"
 import { wav } from "../wav.ts"
 import { overflow } from "./inPage.ts"
 import {
+  chooseOwnPicture,
   click,
   fill,
   IS_SENDING,
@@ -186,6 +187,22 @@ const INSTALLED: ReadonlyArray<State> = [
   { name: "image-made", arrange: ({ tab }) => makePicture(tab, "A paper boat on a dark lake, seen from the shore") },
   { name: "image-viewer", arrange: ({ tab }) => tab.evaluate(click("#lab-items .image-open")) },
   { name: "image-shape", arrange: showing("/app/studio/image", "[data-open-sheet=image-shape]") },
+  {
+    name: "image-own",
+    arrange: async ({ tab }) => {
+      await chooseOwnPicture(tab)
+      await tab.evaluate(fill("#lab-prompt", "The same street in the snow, at dusk"))
+    }
+  },
+  {
+    name: "video-start",
+    arrange: async ({ tab }) => {
+      await tab.open("/app/studio/video")
+      await tab.evaluate(`${click("[data-open-sheet=video-start]")}; ${click("[data-video-use]")}`)
+      await tab.until("the starting picture", `!document.querySelector("[data-video-start]").hidden`)
+    }
+  },
+  { name: "video-more", arrange: showing("/app/studio/video", "[data-open-sheet=lab-more]") },
   { name: "image-more", arrange: showing("/app/studio/image", "[data-open-sheet=lab-more]") },
   {
     name: "image-making",
@@ -223,12 +240,32 @@ const INSTALLED: ReadonlyArray<State> = [
   },
   { name: "speech-voice", arrange: showing("/app/studio/speech", "[data-open-sheet=lab-voice]") },
   { name: "transcribe-made", arrange: transcribe },
+  {
+    name: "transcribe-correct",
+    arrange: async ({ tab }) => {
+      await tab.evaluate(click("#lab-items [aria-label='Correct the words']"))
+      await tab.until("the lines", `!!document.querySelector("#lab-items textarea")`)
+    }
+  },
+  { name: "transcribe-languages", arrange: showing("/app/studio/transcribe", "[data-open-sheet=lab-language]") },
+  { name: "transcribe-words", arrange: showing("/app/studio/transcribe", "[data-open-sheet=lab-words]") },
   { name: "decisions-answer", arrange: decide },
   { name: "search-results", arrange: searchPassages },
   { name: "studio-recent", arrange: at("/app/studio") },
   { name: "voices-one", arrange: addVoice },
   { name: "voices-options", arrange: ({ tab }) => tab.evaluate(click("#voice-list [data-open-sheet^='voice-']")) },
   { name: "voices-add", arrange: showing("/app/voices", "[data-open-sheet=voice-add]") },
+  {
+    name: "voices-recording",
+    arrange: async ({ tab }) => {
+      await tab.open("/app/voices")
+      await tab.evaluate(`${click("[data-open-sheet=voice-add]")}; ${click("#voice-add [data-record]")}`)
+      await tab.until(
+        "the clock",
+        `/^0:0[1-9]/.test(document.querySelector("#voice-add [data-record-time]").textContent)`
+      )
+    }
+  },
   { name: "library-no-match", arrange: at("/app/models?q=nothing-like-this") },
   { name: "model-not-installed", arrange: at(`/app/models/m/${UNINSTALLED}`) },
   { name: "get-images", arrange: at("/app/models/get?filter=images") },
