@@ -420,7 +420,7 @@ export const CHAT_JOURNEYS: ReadonlyArray<Journey> = [
     name: "on a phone Chat's memory strip is one line, and opens up when memory is short",
     run: async ({ tab }) => {
       await openNewChat(tab)
-      const height = `document.querySelector(".chat-strip .strip").getBoundingClientRect().height`
+      const height = `document.querySelector(".chat-strip").getBoundingClientRect().height`
       await tab.until(
         "a strip with nothing to say",
         `!!document.querySelector(".chat-strip :is(.strip-ready, .strip-busy)")`

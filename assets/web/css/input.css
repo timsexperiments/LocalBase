@@ -693,18 +693,14 @@
      model loads, memory is short or the computer can't be reached. */
   @media (max-width: 767px) {
     .chat-strip :is(.strip-ready, .strip-busy):not(.strip-short, .strip-off, .strip-stale) {
-      @apply relative min-h-0 border-transparent bg-transparent px-2 py-0;
+      /* The line is slim; what a finger can hit is not: it reaches over the space around it. */
+      @apply relative z-10 -mt-1 -mb-3.5 min-h-11 border-transparent bg-transparent px-2 pt-1 pb-0;
     }
     .chat-strip :is(.strip-ready, .strip-busy):not(.strip-short, .strip-off, .strip-stale) .gauge {
       display: none;
     }
     .chat-strip :is(.strip-ready, .strip-busy):not(.strip-short, .strip-off, .strip-stale) .strip-row {
       @apply mb-0 flex-nowrap;
-    }
-    /* The line is slim; what a finger can hit is not. */
-    .chat-strip :is(.strip-ready, .strip-busy)::after {
-      content: "";
-      @apply absolute inset-x-0 -top-1 -bottom-3.5;
     }
   }
   /* A long refusal scrolls inside itself: it never pushes the tab bar off a short screen, and
