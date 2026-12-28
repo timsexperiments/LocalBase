@@ -1233,6 +1233,9 @@
   .transcribe-panel {
     @apply grid gap-2 px-2 pt-1;
   }
+  .voice-script {
+    @apply mb-1 border-l-2 border-line pl-3;
+  }
   .transcribe-meter {
     @apply block h-2 overflow-hidden rounded-full bg-surface-muted;
   }

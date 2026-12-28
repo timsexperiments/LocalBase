@@ -1,3 +1,5 @@
+import { canRecord, record } from "./record.js";
+
 // Audio inputs on the Lab and My voices pages (forms marked data-audio-form):
 // record from the microphone or pick a file, then replace the file input's
 // value with a mono 16-bit WAV, the only format the server decodes. The
@@ -26,7 +28,8 @@ function encodeWav(samples, rate) {
   return new Blob([out], { type: "audio/wav" });
 }
 
-async function toWav(blob, rate) {
+/** `max` seconds at most: a recorder runs on for a moment after it is told to stop. */
+async function toWav(blob, rate, max = Infinity) {
   const context = new AudioContext();
   let decoded;
   try {
@@ -35,29 +38,39 @@ async function toWav(blob, rate) {
     context.close();
   }
   const target = rate || decoded.sampleRate;
-  const frames = Math.ceil(decoded.duration * target);
+  const seconds = Math.min(decoded.duration, max);
+  const frames = seconds === max ? Math.floor(max * target) : Math.ceil(seconds * target);
   const offline = new OfflineAudioContext(1, Math.max(frames, 1), target);
   const source = offline.createBufferSource();
   source.buffer = decoded;
   source.connect(offline.destination); // mixes down to the one channel
   source.start();
   const rendered = await offline.startRendering();
-  return { wav: encodeWav(rendered.getChannelData(0), target), seconds: decoded.duration };
+  return { wav: encodeWav(rendered.getChannelData(0), target), seconds };
 }
 
 function setup(form) {
   const input = form.querySelector("[data-audio-input]");
   const status = form.querySelector("[data-audio-status]");
   const preview = form.querySelector("[data-audio-preview]");
-  const record = form.querySelector("[data-record]");
+  const start = form.querySelector("[data-record]");
+  const panel = form.querySelector("[data-record-panel]");
   const rate = Number(form.dataset.audioRate) || 0;
-  let recorder;
+  // How long a recording may be, where the form says.
+  const limits = () => [Number(form.dataset.recordLeast) || 0, Number(form.dataset.recordMost) || Infinity];
 
   const say = (text) => { if (status) status.textContent = text; };
-  const use = async (blob, name) => {
+  const use = async (blob, name, max) => {
     say("Converting…");
     try {
-      const { wav, seconds } = await toWav(blob, rate);
+      const { wav, seconds } = await toWav(blob, rate, max);
+      const [least, most] = limits();
+      if (seconds < least || seconds > most) {
+        input.value = "";
+        preview?.classList.add("hidden");
+        say(`That is ${seconds.toFixed(1)} s. It needs ${least} to ${most} s.`);
+        return;
+      }
       const transfer = new DataTransfer();
       transfer.items.add(new File([wav], name.replace(/\.[^.]*$/, "") + ".wav", { type: "audio/wav" }));
       input.files = transfer.files;
@@ -84,37 +97,46 @@ function setup(form) {
     else if (file) say("Ready.");
   });
 
-  if (record) {
-    if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
-      record.hidden = true;
-    } else {
-      record.addEventListener("click", async () => {
-        if (recorder?.state === "recording") {
-          recorder.stop();
-          return;
-        }
-        let stream;
-        try {
-          stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        } catch {
-          say("Microphone access was not allowed.");
-          return;
-        }
-        const chunks = [];
-        recorder = new MediaRecorder(stream);
-        recorder.addEventListener("dataavailable", (e) => chunks.push(e.data));
-        recorder.addEventListener("stop", () => {
-          stream.getTracks().forEach((t) => t.stop());
-          record.textContent = "Record";
-          record.removeAttribute("aria-pressed");
-          use(new Blob(chunks, { type: recorder.mimeType }), "recording");
+  if (start && !canRecord()) start.hidden = true;
+  else if (start) {
+    const sheet = form.closest("dialog");
+    let session = null;
+    const show = (on) => {
+      panel.hidden = !on;
+      start.hidden = on;
+      input.hidden = on;
+    };
+    const done = (blob, full) => {
+      session = null;
+      show(false);
+      start.focus();
+      if (!blob) say("");
+      else {
+        const [, most] = limits();
+        use(blob, "recording", most).then(() => {
+          if (full && input.files.length) say(`Ready. It stopped at ${most} s, the most that is used.`);
         });
-        recorder.start();
-        record.textContent = "Stop";
-        record.setAttribute("aria-pressed", "true");
-        say("Recording… press Stop when done.");
-      });
-    }
+      }
+    };
+    start.addEventListener("click", async () => {
+      say("Allow the microphone to start recording.");
+      start.disabled = true;
+      const [, max] = limits();
+      const find = (part) => (form.isConnected ? form.querySelector(part) : null);
+      try {
+        session = await record({ find, max, showMax: Number.isFinite(max), done });
+        if (sheet && !sheet.open) session.drop(); // closed while the browser asked for the microphone
+        say("");
+        show(true);
+        panel.querySelector("[data-record-stop]").focus();
+      } catch (error) {
+        say(error.message);
+      }
+      start.disabled = false;
+    });
+    panel.querySelector("[data-record-stop]").addEventListener("click", () => session?.stop());
+    // Closing the sheet turns the microphone off.
+    sheet?.addEventListener("close", () => session?.drop());
   }
 
   if (form.hasAttribute("data-reset-on-success")) {

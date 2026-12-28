@@ -178,13 +178,20 @@
   <dialog id="voice-add" class="sheet lg:mb-auto lg:rounded-3xl lg:border-b" aria-labelledby="voice-add-title">
     {{template "sheet-head" (dict "ID" "voice-add-title" "Title" "Add a voice")}}
     <form class="grid gap-4 px-4 pb-2" hx-post="{{.Post}}" hx-encoding="multipart/form-data" hx-target="{{.Target}}" hx-swap="outerHTML"
-      hx-disabled-elt="find button[type=submit]" data-audio-form data-reset-on-success data-close-sheet-on-success>
+      hx-disabled-elt="find button[type=submit]" data-audio-form data-record-least="{{.List.Limits.MinSeconds}}" data-record-most="{{.List.Limits.MaxSeconds}}" data-reset-on-success data-close-sheet-on-success>
       <label class="grid gap-1"><span class="field-label">Name</span>
         <input class="input" name="name" required maxlength="48" autocomplete="off"></label>
       <div class="grid gap-1"><span id="voice-recording-label" class="font-semibold">Recording <span class="font-normal text-muted">({{.List.Limits.MinSeconds}} to {{.List.Limits.MaxSeconds}} seconds of clear speech)</span></span>
+        <p class="text-sm text-muted">Say anything, in any language. Or read this aloud, in your usual voice:</p>
+        <blockquote class="voice-script">The morning train was late again, so I walked along the river instead. By the time I reached the market, the rain had stopped and the bread was still warm.</blockquote>
         <div class="flex flex-wrap items-center gap-2">
           <input class="input min-w-0 flex-1" type="file" name="audio" aria-labelledby="voice-recording-label" accept="audio/*" data-audio-input required>
           <button type="button" class="btn btn-quiet rounded-full" data-record>Record</button>
+        </div>
+        <div class="transcribe-panel px-0" data-record-panel hidden>
+          <div class="flex items-center justify-between gap-2"><span class="record-time font-bold" data-record-time>0:00</span><span class="text-sm font-semibold" data-record-word aria-live="polite">Listening…</span></div>
+          <span class="transcribe-meter" aria-hidden="true"><i data-record-level></i></span>
+          <button type="button" class="btn btn-primary" data-record-stop>Stop</button>
         </div>
         <p class="text-sm text-muted" data-audio-status aria-live="polite">Choose a recording, or make one here.</p>
         <audio controls class="hidden w-full" data-audio-preview></audio>

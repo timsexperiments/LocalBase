@@ -19,6 +19,7 @@ interface Run {
   status: string
   reason?: string
   error?: object
+  createdAt?: string
 }
 
 const RUNS = "/_localbase/runs"
@@ -162,6 +163,22 @@ describe("a picture", () => {
     expect(studio.api.last.method).not.toBe("DELETE")
     await studio.post("/app/lab/runs/run_1/remove", { picture: "1" })
     expect(studio.api.last.method).toBe("DELETE")
+  })
+
+  test("on the Studio's first page comes before runs that came to nothing", async () => {
+    const studio = openStudio()
+    for (const [i, status] of [
+      "completed",
+      "failed",
+      "in_progress",
+      "cancelled",
+      ...Array(5).fill("failed")
+    ].entries()) {
+      studio.add({ status, createdAt: new Date(Date.now() - 60_000 + i * 1000).toISOString() })
+    }
+    const { main } = await studio.get("/app/studio")
+    const tiles = [...main.matchAll(/id="tile-run_(\d)"/g)].map((m) => Number(m[1]))
+    expect(tiles).toEqual([3, 1, 9, 8, 7, 6])
   })
 
   test("lost to a restart is counted, and cleared from its own tool only", async () => {

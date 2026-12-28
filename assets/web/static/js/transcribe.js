@@ -1,13 +1,10 @@
 import "./icon-names.js";
+import { canRecord, record } from "./record.js";
 
-// The Transcribe studio: recording with a level, and a transcript
-// whose times move the player. Converting and sending is audio.js. The level is
-// reassurance that it can hear you, not a measurement.
+// The Transcribe studio: a recording or a file, and a transcript whose times move the player.
+// Recording is record.js; converting and sending is audio.js.
 
 const MAX_SECONDS = 13 * 60; // what fits the upload limit as 16 kHz WAV
-const QUIET = 0.01;
-const LOUD = 0.95;
-const QUIET_AFTER_MS = 3000;
 
 let session = null;
 // What was last sent, kept until it has become a run: a failed send or a page change
@@ -81,120 +78,42 @@ document.addEventListener("htmx:afterSettle", () => {
   if (kept?.failed) showKept();
 });
 
-const clock = (seconds) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
-
-function elapsed(s) {
-  return (s.banked + (s.resumedAt ? performance.now() - s.resumedAt : 0)) / 1000;
-}
-
-function paint() {
-  const s = session;
-  if (!s) return;
-  const seconds = elapsed(s);
-  const time = q("[data-record-time]");
-  if (time) time.textContent = clock(seconds);
-  if (seconds >= MAX_SECONDS) {
-    say("That is the most that fits at a time, so it stopped.");
-    s.recorder.stop();
-    return;
-  }
-  if (s.recorder.state === "recording") {
-    s.analyser.getFloatTimeDomainData(s.samples);
-    let sum = 0, peak = 0;
-    for (const v of s.samples) {
-      sum += v * v;
-      peak = Math.max(peak, Math.abs(v));
-    }
-    const rms = Math.sqrt(sum / s.samples.length);
-    // Up at once, down calmly.
-    s.level = Math.max(Math.min(1, rms * 4), s.level * 0.92);
-    const bar = q("[data-record-level]");
-    if (bar) bar.style.width = `${Math.round(s.level * 100)}%`;
-    const now = performance.now();
-    if (rms >= QUIET) {
-      s.heardAt = now;
-      s.heard = true;
-    }
-    const word = peak >= LOUD ? "Too loud" : now - s.heardAt > QUIET_AFTER_MS ? "Very quiet" : s.heard ? "Hearing you" : "Listening…";
-    const box = q("[data-record-word]");
-    if (box && box.textContent !== word) box.textContent = word;
-  }
-  s.frame = requestAnimationFrame(paint);
-}
-
-function finish() {
-  const s = session;
-  if (!s) return;
-  session = null;
-  cancelAnimationFrame(s.frame);
-  s.stream.getTracks().forEach((t) => t.stop());
-  s.context.close().catch(() => {});
-  showPanel(false);
-  return s;
-}
-
 async function startRecording() {
-  if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
+  if (!canRecord()) {
     say("This browser can’t record here. Choose a file instead.");
     return;
   }
-  let stream;
   say("Allow the microphone to start recording.");
   try {
-    stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    session = await record({ find: q, max: MAX_SECONDS, done: finishRecording });
   } catch (error) {
-    say(error?.name === "NotAllowedError"
-      ? "The microphone is off for this site. Turn it on in the browser’s site settings, or choose a file."
-      : "No microphone was found. Choose a file instead.");
+    say(error.message);
     return;
   }
-  const context = new AudioContext();
-  const analyser = context.createAnalyser();
-  analyser.fftSize = 1024;
-  context.resume().catch(() => {});
-  context.createMediaStreamSource(stream).connect(analyser);
-  const chunks = [];
-  const recorder = new MediaRecorder(stream);
-  session = { stream, context, analyser, recorder, samples: new Float32Array(analyser.fftSize), level: 0, banked: 0, resumedAt: performance.now(), heardAt: performance.now(), frame: 0 };
-  recorder.addEventListener("dataavailable", (e) => chunks.push(e.data));
-  recorder.addEventListener("stop", () => {
-    const s = finish();
-    if (!s || s.discard) return;
-    const input = q("[data-audio-input]");
-    const transfer = new DataTransfer();
-    transfer.items.add(new File([new Blob(chunks, { type: recorder.mimeType })], "recording", { type: recorder.mimeType }));
-    input.files = transfer.files;
-    input.dispatchEvent(new Event("change", { bubbles: true }));
-  });
-  recorder.start();
   say("");
   const pause = q("[data-record-pause]");
   if (pause) pause.textContent = "Pause";
-  const word = q("[data-record-word]");
-  if (word) word.textContent = "Listening…";
   showPanel(true);
   q("[data-record-stop]")?.focus();
-  paint();
+}
+
+function finishRecording(blob, full) {
+  session = null;
+  showPanel(false);
+  const input = q("[data-audio-input]");
+  if (!blob || !input) return;
+  if (full) say("That is the most that fits at a time, so it stopped.");
+  const transfer = new DataTransfer();
+  transfer.items.add(new File([blob], "recording", { type: blob.type }));
+  input.files = transfer.files;
+  input.dispatchEvent(new Event("change", { bubbles: true }));
 }
 
 function togglePause(button) {
-  const s = session;
-  if (!s) return;
-  if (s.recorder.state === "recording") {
-    s.recorder.pause();
-    s.banked += performance.now() - s.resumedAt;
-    s.resumedAt = 0;
-    button.textContent = "Resume";
-    const word = q("[data-record-word]");
-    if (word) word.textContent = "Paused";
-    const bar = q("[data-record-level]");
-    if (bar) bar.style.width = "0";
-  } else {
-    s.recorder.resume();
-    s.resumedAt = performance.now();
-    s.heardAt = performance.now();
-    button.textContent = "Pause";
-  }
+  if (!session) return;
+  if (session.paused) session.resume();
+  else session.pause();
+  button.textContent = session.paused ? "Resume" : "Pause";
 }
 
 document.addEventListener("click", (event) => {
@@ -210,7 +129,7 @@ document.addEventListener("click", (event) => {
   } else if (t.matches("[data-record-start]")) startRecording();
   else if (t.matches("[data-pick-audio]")) q("[data-audio-input]")?.click();
   else if (t.matches("[data-record-pause]")) togglePause(t);
-  else if (t.matches("[data-record-stop]")) session?.recorder.stop();
+  else if (t.matches("[data-record-stop]")) session?.stop();
   else if (t.matches("[data-seek]")) {
     const audio = t.closest("li")?.querySelector("[data-transcript-audio]");
     if (audio) {

@@ -15,6 +15,7 @@ See the [versioning policy](docs/versioning.md) for what is stable before 1.0.
 - **"Words to expect" on Transcribe** tells the model names and terms, so it spells them right more often.
 - **Transcribe has every language Whisper takes,** with a field to find one by its English or own name.
 - **Playback speed** of 1×, 1.5× or 2× for transcripts and speech. Saved files stay at normal speed. A transcript marks the line being played.
+- **Recording a voice** shows the time and a level, stops at 30 seconds, and offers a few lines to read aloud.
 
 ### Changed
 
@@ -35,6 +36,7 @@ See the [versioning policy](docs/versioning.md) for what is stable before 1.0.
 - **"Make again" makes another video.** It sent the same seed each time, so the clip came out the same. A seed can be fixed under "More", and each video shows the one it used.
 - **"Avoid" is shown only for picture and video models it has an effect on.** The others ignore it.
 - **"Vary" on a picture is now "Another",** which is what it does: the same words with a new seed.
+- **Recent on Studio starts with what was made or is being made,** ahead of runs that failed or were stopped.
 
 ## [0.0.1] - Unreleased
 
