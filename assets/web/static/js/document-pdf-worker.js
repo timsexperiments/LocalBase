@@ -32,12 +32,12 @@ function refuse() {
 }
 globalThis.keep = (bytes) => {
   toKeep -= bytes;
-  if (toKeep < 0) refuse();
+  if (!(toKeep >= 0)) refuse();
 };
 // unpack is asked before a stream's buffer grows from one size to another.
 globalThis.unpack = (size, before) => {
   toUnpack -= size - before;
-  if (toUnpack < 0 || size > STREAM) refuse();
+  if (!(toUnpack >= 0 && size <= STREAM)) refuse();
 };
 // The browser's own unpacker makes everything before it can be counted. pdf.js uses its own without it.
 globalThis.DecompressionStream = undefined;
