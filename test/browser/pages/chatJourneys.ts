@@ -38,9 +38,12 @@ const EDIT = "[aria-label='Edit your message']"
 const PERSON = "document.documentElement.dataset.person"
 /** Where up to 30 chats were kept before they moved to IndexedDB. */
 const OLD_CHATS = `"localbase.chat.history.v2." + ${PERSON}`
+/** The saved chats' ids. Looking must not create the database: Chat would then find it without its stores. */
 const SAVED_IDS = `new Promise((resolve, reject) => {
   const opening = indexedDB.open("localbase.chats." + ${PERSON});
-  opening.onerror = () => reject(opening.error);
+  let isNew = false;
+  opening.onupgradeneeded = () => { isNew = true; opening.transaction.abort(); };
+  opening.onerror = () => isNew ? resolve([]) : reject(opening.error);
   opening.onsuccess = () => {
     const reading = opening.result.transaction("chats").objectStore("chats").getAllKeys();
     reading.onsuccess = () => { opening.result.close(); resolve(reading.result); };
