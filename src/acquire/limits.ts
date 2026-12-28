@@ -4,6 +4,7 @@
 import { Effect } from "effect"
 import * as fs from "node:fs"
 import { dirname, join } from "node:path"
+import { bytesText } from "../memory/gib.ts"
 import { FileSystemError } from "../safefile/safefile.ts"
 import { RefusedError } from "./client.ts"
 import { type Available, type Plan, stagingDir } from "./plan.ts"
@@ -37,7 +38,7 @@ const gib = (n: number): string => `${(n / 2 ** 30).toFixed(1)} GiB`
 const noSpace = (need: number, usable: number) =>
   new RefusedError({
     code: CODE_NO_SPACE,
-    message: `There is not enough free disk space for this model: it needs ${gib(need)}, and ${gib(Math.max(usable, 0))} can be used.`
+    message: `There is not enough free disk space for this model: it needs ${bytesText(need)}, and ${bytesText(Math.max(usable, 0))} can be used.`
   })
 
 /** The space available to an unprivileged user at the deepest existing ancestor of dir. */

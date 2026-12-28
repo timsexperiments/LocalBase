@@ -10,6 +10,7 @@ import { Budget, FREE_SPACE_RESERVE, freeBytes } from "../acquire/limits.ts"
 import { origin, redactorFor } from "../acquire/profiles.ts"
 import { downloadUrl, requiredBytes } from "../catalog/download.ts"
 import { type Artifact, primary, type SpecFields } from "../catalog/spec.ts"
+import { bytesText } from "../memory/gib.ts"
 import { hfEndpoint, hfToken as resolveHfToken } from "../hub/settings.ts"
 import { checkOwnedRegular, FileSystemError } from "../safefile/safefile.ts"
 import { errorText } from "../shared/errors.ts"
@@ -76,7 +77,6 @@ export interface Options {
   readonly timeoutMs?: number
 }
 
-const GIB = 1 << 30
 const DEADLINE = "the install passed its deadline"
 
 /** Runs a synchronous file system call, failing with its errno. */
@@ -153,7 +153,7 @@ const checkDiskSpace = Effect.fnUntraced(function* (s: SpecFields, dir: string, 
   const usable = free.success - FREE_SPACE_RESERVE
   if (need === 0 || need <= usable) return
   return yield* new DiskSpaceError({
-    message: `Insufficient disk space to install ${quoted(s.modelId)}: requires ${(need / GIB).toFixed(2)} GiB, ${(Math.max(usable, 0) / GIB).toFixed(2)} GiB can be used at ${dir}.`
+    message: `Insufficient disk space to install ${quoted(s.modelId)}: requires ${bytesText(need)}, ${bytesText(Math.max(usable, 0))} can be used at ${dir}.`
   })
 })
 

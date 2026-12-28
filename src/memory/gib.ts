@@ -7,19 +7,19 @@ import { GIB } from "./estimate.ts"
 /** A byte count in GiB to one decimal, or "an unknown amount" when it is not known (negative). */
 export const gibText = (v: number): string => (v < 0 ? "an unknown amount" : `${fixed1(v / GIB)} GiB`)
 
-const UNITS = ["KiB", "MiB", "GiB"] as const
+const UNITS = ["KB", "MB", "GB"] as const
 
 /**
- * The size of a file or a download: GiB, MiB or KiB to one decimal, else "N bytes". The unit is
- * picked after rounding, so a size that rounds to 1024.0 of one unit says 1.0 of the next.
+ * The size of a file or a download: GB, MB or KB to one decimal, else "N bytes". The unit is
+ * picked after rounding, so a size that rounds to 1000.0 of one unit says 1.0 of the next.
  * {@link sizeText} is for a limit.
  */
 export const bytesText = (n: number): string => {
-  if (n < 1024) return `${n} bytes`
-  let v = n / 1024
+  if (n < 1000) return `${n} bytes`
+  let v = n / 1000
   let u = 0
-  while (u < UNITS.length - 1 && (v >= 1024 || fixed1(v) === "1024.0")) {
-    v /= 1024
+  while (u < UNITS.length - 1 && (v >= 1000 || fixed1(v) === "1000.0")) {
+    v /= 1000
     u++
   }
   return `${fixed1(v)} ${UNITS[u]}`

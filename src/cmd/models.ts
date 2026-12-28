@@ -296,7 +296,7 @@ const listCatalog = (query: URLSearchParams) =>
 const modelsRecommend = (): Cmd => ({
   name: "recommend",
   summary: "Recommend models by task or available VRAM",
-  options: [KIND_OPTION, { name: "vram", value: "<GB>", help: "Target VRAM in GB" }, ...taskOptions],
+  options: [KIND_OPTION, { name: "vram", value: "<GiB>", help: "Target VRAM in GiB" }, ...taskOptions],
   run: (c) =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -312,7 +312,7 @@ const modelsRecommend = (): Cmd => ({
         )
         const picks = recommend(e.catalog, runnable, kind, memory, vram)
         const limit = vram ?? memory.totalGb
-        c.info`Recommended ${kind.toUpperCase()} models for ${limit} GB of ${vram === undefined ? "memory" : "GPU memory"}:`
+        c.info`Recommended ${kind.toUpperCase()} models for ${limit} GiB of ${vram === undefined ? "memory" : "GPU memory"}:`
         const out: Array<Record<string, unknown>> = []
         for (const s of picks) {
           const f = yield* cliFit(e, s)

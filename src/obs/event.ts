@@ -260,7 +260,7 @@ export const canonicalRoute = (path: string): { readonly route: string; readonly
     // Recorded under the model-management route.
     return { route: "/_localbase/model-management", uiPage: path }
   }
-  if (path.startsWith("/app/static/")) return { route: "/app/assets/{asset}", uiPage: "" }
+  if (path.startsWith("/app/assets/")) return { route: "/app/assets/{asset}", uiPage: "" }
   if (path === "/app/" || path.startsWith("/app/")) return { route: "/app", uiPage: path }
   return { route: "unmatched-route", uiPage: "" }
 }

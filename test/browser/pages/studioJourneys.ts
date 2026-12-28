@@ -177,7 +177,7 @@ export const STUDIO_JOURNEYS: ReadonlyArray<Journey> = [
       await tab.open("/app/studio/decisions")
       await tab.evaluate(chooseTemplate("route"))
       const refused = { status: 409, body: { error: { message: "No room for this model." } } }
-      const stop = await tab.intercept("*/v1/decisions*", () => refused)
+      const stop = await tab.intercept("*/v1/systemone*", () => refused)
       const alert = `document.querySelector("[data-result] [role=alert]")?.textContent`
       try {
         await decide(tab, "A parcel never arrived")

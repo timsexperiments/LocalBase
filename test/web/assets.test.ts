@@ -57,9 +57,37 @@ describe("serving assets", () => {
     const css = await app.get(`/app/assets/app.css?v=${versionOf("app.css")}`)
     expect(css.headers.get("Content-Type")).toBe("text/css; charset=utf-8")
     expect(css.headers.get("Cache-Control")).toContain("immutable")
-    const imported = await app.get("/app/assets/js/markdown.js")
-    expect([imported.status, imported.headers.get("Cache-Control")]).toEqual([200, "no-cache"])
+    const unversioned = await app.get("/app/assets/js/markdown.js")
+    expect([unversioned.status, unversioned.headers.get("Cache-Control")]).toEqual([200, "no-cache"])
     expect((await app.get("/app/assets/nope.js")).status).toBe(404)
+  })
+
+  test("the scripts a script imports carry its version, and an older version is never kept", async () => {
+    const page = await app.get("/app/chat")
+    const src = /src="([^"]+\/js\/chat\.js)"/.exec(page.body)![1]!
+    const cache = async (url: string) => {
+      const { status, headers } = await app.get(url)
+      return [status, headers.get("Cache-Control")]
+    }
+    const imported = new URL("./chat-core.js", `http://localhost${src}`).pathname
+    expect(await cache(imported)).toEqual([200, "public, max-age=31536000, immutable"])
+    expect(await cache(imported.replace(/[0-9a-f]{12}/, "000000000000"))).toEqual([200, "no-store"])
+  })
+
+  test("a tab left open over an update loads the whole page when it follows a link", async () => {
+    const { body } = await app.get("/app/voices")
+    const [, version] = /"X-Localbase-Scripts": "([^"]+)"/.exec(body)!
+    const follow = (scripts?: string) =>
+      app.get("/app/studio/speech?from=a", {
+        "HX-Request": "true",
+        "HX-Boosted": "true",
+        "X-Localbase-Scripts": scripts
+      })
+    expect((await follow(version)).body).toContain("<!doctype html>")
+    for (const old of [undefined, "000000000000"]) {
+      const { status, headers, body } = await follow(old)
+      expect([status, headers.get("HX-Redirect"), body]).toEqual([204, "/app/studio/speech?from=a", ""])
+    }
   })
 
   test("text is compressed for a browser that asks", async () => {
@@ -91,7 +119,7 @@ describe("page size", () => {
       for (const m of fs.readFileSync(join(STATIC, name), "utf8").matchAll(imports))
         follow(normalize(join(dirname(name), m[1] ?? m[2]!)))
     }
-    for (const m of html.matchAll(/\/app\/assets\/([^"?]+\.(?:css|js))/g)) follow(m[1]!)
+    for (const m of html.matchAll(/\/app\/assets\/(?:[0-9a-f]{12}\/)?([^"?]+\.(?:css|js))/g)) follow(m[1]!)
     return seen
   }
 

@@ -338,7 +338,7 @@ const files = (card: string, p: PreviewData, match: boolean, canManage: boolean)
       Selected: i === selected,
       Addable: c.Existing === undefined || c.Existing === "user",
       Low: F.lowQualityQuant(c.Quant),
-      Size: F.sizeText(c.SizeBytes),
+      Size: formatFileSize(c.SizeBytes),
       QuantLabel: "Quantization unknown",
       FitLabel: "",
       Badge: "",

@@ -10,6 +10,7 @@ import { resolveImport } from "../../src/library/imports.ts"
 import type { Library } from "../../src/library/library.ts"
 import { LOCAL_PATH_IMPORTS_KEY, PRIVATE_IMPORTS_KEY } from "../../src/store/settings.ts"
 import { addImport, newTestLibrary, run, serve, setEnv, slowSource, startImport, tempDir } from "../library/helpers.ts"
+import { host, INSTALLABLE, INSTALLED, MISSING } from "../../src/backends/host.ts"
 import { marshalModel, model } from "../../src/models/model.ts"
 import { failureOf } from "../effects.ts"
 import {
@@ -53,13 +54,15 @@ describe("a model's backend", () => {
   })
 
   test("is listed first when installed, and apart when only other computers can run it", async () => {
-    const { app } = await open()
-    const main = (await app.get("/app/backends")).main
-    const [here, others] = main.split("<details")
-    const states = [...here!.matchAll(/>(installed|installs on first use|not installed[^<]*)</g)].map((m) => m[1]!)
-    const order = states.map((s) => ["installed", "installs on first use"].indexOf(s)).map((i) => (i < 0 ? 2 : i))
-    expect(order).toEqual(order.toSorted((a, b) => a - b))
-    expectText(others!, ["for other computers", "built-in"], ["not installed"])
+    const { library, app } = await open()
+    const install = { "llama.cpp-cpu": MISSING, "llama.cpp-metal": INSTALLED, "whisper.cpp-metal": INSTALLABLE }
+    library.host = () => host({ os: "darwin", arch: "arm64", accelerators: ["metal", "cpu"], install })
+    const [here, others] = (await app.get("/app/backends")).main.split("<details")
+    const at = Object.keys(install).map((id) => here!.indexOf(`>${id} ·`))
+    expect(at.every((i) => i > 0)).toBe(true)
+    expect(at[1]!).toBeLessThan(at[2]!)
+    expect(at[2]!).toBeLessThan(at[0]!)
+    expectText(others!, ["for other computers", ">llama.cpp-vulkan ·"], ["not installed", ">llama.cpp-metal ·"])
   })
 
   test("that runs a command is registered from this computer only", async () => {
