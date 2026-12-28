@@ -171,6 +171,12 @@ function fitLines() {
   lines.forEach((area, i) => (area.style.height = `${heights[i] + 2}px`));
 }
 document.addEventListener("htmx:afterSettle", (event) => {
+  // Chrome leaves a player htmx has moved without its controls until they are switched on again.
+  const player = event.target.querySelector?.("audio[hx-preserve]");
+  if (player) {
+    player.controls = false;
+    player.controls = true;
+  }
   fitLines();
   // The fields were just opened: event.target is the new item.
   event.target.querySelector?.(":scope > [data-transcript-edit] textarea")?.focus({ preventScroll: true });
