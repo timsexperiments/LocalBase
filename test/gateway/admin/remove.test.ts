@@ -6,6 +6,7 @@ import { Effect, Result } from "effect"
 import * as fs from "node:fs"
 import { join } from "node:path"
 import { acquireOperation } from "../../../src/lease/lease.ts"
+import { writeUserEntry } from "../../../src/catalog/user.ts"
 import { planRemoval } from "../../../src/library/remove.ts"
 import type { Service } from "../../../src/runtime/service.ts"
 import { tinyChat } from "../../cmd/models.ts"
@@ -143,6 +144,35 @@ describe("a file two models name", () => {
     fs.rmSync(own[0]!)
     await manage(g, [act("remove", Q4), "200"])
     expect(fs.readdirSync(g.root.modelsDir("image"))).toEqual([])
+  })
+})
+
+describe("a style, which lists its base model's files as its own", () => {
+  const withStyle = async (id: string) => {
+    const g = await newGateway({ whole: true })
+    install(g, id)
+    const base = await Bun.file(join(import.meta.dir, `../../../assets/catalog/image/${id}.json`)).json()
+    const lora = { sourcePath: "s", filename: "style.safetensors", expectedSizeBytes: 9, sha256: "a".repeat(64) }
+    const entry = { ...base, modelId: "style", artifacts: [...base.artifacts, { ...lora, role: "supplementary" }] }
+    await run(writeUserEntry(g.root.dir, entry))
+    await manage(g, [{ action: "refresh" }, "200"], [act("enable", id), "200"], [act("disable", id), "200"])
+    const library = async () => (await g.send("GET", "/app/models", { headers: await g.localSession() })).body
+    return { g, library, partial: join(g.root.modelsDir("image"), "style.safetensors.partial") }
+  }
+
+  test("has no unfinished download when only the base model is here", async () => {
+    const { g, library } = await withStyle(Q4)
+    expect(await library()).not.toContain("Download not finished")
+    await manage(g, [act("remove", "style"), "200", `"freedBytes":0`])
+    expect(here(g, Q4)).toEqual([true, true, true])
+  })
+
+  test("is discarded without the base model, though that is off", async () => {
+    const { g, library, partial } = await withStyle(Q4)
+    fs.writeFileSync(partial, "half")
+    expect(await library()).toContain("Download not finished")
+    await manage(g, [act("remove", "style"), "200", `"freedBytes":4`])
+    expect([fs.existsSync(partial), ...here(g, Q4)]).toEqual([false, true, true, true])
   })
 })
 

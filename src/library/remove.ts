@@ -45,7 +45,8 @@ const pathKey = (path: string): string => path.toLowerCase()
 
 /**
  * The files removing spec deletes, unfinished downloads included. A file another model uses stays: one
- * that is loaded, chosen and complete, or has files of its own here.
+ * that is loaded, chosen and complete, or has files of its own here. When spec isn't whole itself, any complete
+ * model keeps its files: a style lists its base model's files, and discarding its download isn't about those.
  */
 export const planRemoval = (c: RemovalContext, spec: Spec): Checked<Removal> => {
   const own = artifactPaths(c.rootDir, spec)
@@ -55,6 +56,8 @@ export const planRemoval = (c: RemovalContext, spec: Spec): Checked<Removal> => 
       const info = safeFile(c.rootDir, p)
       return Result.isFailure(info) || info.success !== undefined
     })
+  const ownFacts = factsOf(c.rootDir, spec)
+  const whole = Result.isSuccess(ownFacts) && ownFacts.success.installed
   const kept = new Set<string>()
   const sharedWith: Array<string> = []
   const off: Array<{ readonly id: string; readonly shared: ReadonlyArray<string> }> = []
@@ -67,7 +70,9 @@ export const planRemoval = (c: RemovalContext, spec: Spec): Checked<Removal> => 
     const facts = factsOf(c.rootDir, other)
     const complete = Result.isFailure(facts) || facts.success.installed
     const uses =
-      c.held.has(other.modelId) || (chosen && complete) || paths.some((p) => !ownKeys.has(pathKey(p)) && here(p))
+      c.held.has(other.modelId) ||
+      ((chosen || !whole) && complete) ||
+      paths.some((p) => !ownKeys.has(pathKey(p)) && here(p))
     if (!uses) {
       if (Result.isSuccess(facts) && facts.success.installed) off.push({ id: other.modelId, shared })
       continue
