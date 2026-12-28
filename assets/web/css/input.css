@@ -572,7 +572,8 @@
     @apply flex min-h-11 cursor-pointer items-center rounded-lg px-2 wrap-anywhere hover:bg-hover;
   }
   .finder-option[aria-selected="true"] {
-    @apply bg-accent-soft outline-2 -outline-offset-2 outline-accent;
+    @apply bg-accent-soft;
+    box-shadow: inset 3px 0 0 var(--lb-accent);
   }
   .finder-none {
     @apply p-4 text-muted empty:hidden;
