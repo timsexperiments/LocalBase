@@ -7,7 +7,8 @@
  *   bun test/platform/linux-check.ts [ubuntu|debian|fedora ...] [--arch arm64|x64] [--models]
  *
  * It needs Docker and publishes no ports. The releases are built here and signed with a throwaway key.
- * --models needs x64, downloads about 1 GB inside the container, and runs a transcription and an embedding.
+ * --models downloads about 1 GB inside the container, and runs a transcription and an embedding. On ARM64 it
+ * only transcribes, because no other runtime is packaged for it.
  */
 import * as fs from "node:fs"
 import { tmpdir } from "node:os"
@@ -200,28 +201,32 @@ const modelJourney = (c: Container) => {
     `local-base config show 2>/dev/null | sed '${small}' > small.toml; local-base config apply --file small.toml`
   )
   c.succeeds("install a transcription model", `local-base models install ${TRANSCRIBED}`)
-  c.succeeds("install an embedding model", `local-base models provision --task embeddings --model ${EMBEDDED} --apply`)
+  const embeds = c.arch === "x64"
+  if (embeds) {
+    c.succeeds(
+      "install an embedding model",
+      `local-base models provision --task embeddings --model ${EMBEDDED} --apply`
+    )
+  }
   c.user(
     "local-base keys create --name check | sed -n 's/^secret=//p' > key; (local-base serve > serve.log 2>&1 &); sleep 5"
   )
   const post = (path: string, body: string) =>
     `curl -s -m 300 -H "Authorization: Bearer $(cat key)" ${body} http://127.0.0.1:${PORT}/v1/${path}`
   const embed = post("embeddings", `-H 'Content-Type: application/json' -d '{"model":"${EMBEDDED}","input":"hello"}'`)
+  const transcribe = post("audio/transcriptions", `-F model=${TRANSCRIBED} -F file=@/releases/speech.wav`)
   if (!c.root("ldconfig -p | grep -q libgomp.so.1").ok) {
-    c.succeeds("a missing library is named", embed, /libgomp\.so\.1.*install/)
+    c.succeeds("a missing library is named", embeds ? embed : transcribe, /libgomp\.so\.1.*install/)
     c.succeeds("doctor names it too", "local-base doctor", /libgomp\.so\.1.*install/)
     c.root(`${packages.install} ${packages.openmp}`)
   }
-  c.succeeds("llama-server answers", embed, /"embedding":\[/)
-  const transcribe = post("audio/transcriptions", `-F model=${TRANSCRIBED} -F file=@/releases/speech.wav`)
-  c.succeeds("transcription without Vulkan says where to look", transcribe, /models backend/)
+  if (embeds) c.succeeds("llama-server answers", embed, /"embedding":\[/)
+  c.succeeds("whisper-server answers without a Vulkan driver", transcribe, /"text":/)
   c.root(`${packages.install} ${packages.vulkan}`)
   c.user(
     "kill -INT $(local-base status | sed -n 's/.*pid \\([0-9]*\\).*/\\1/p'); sleep 3; (local-base serve > serve.log 2>&1 &); sleep 5"
   )
-  if (c.root("ldd --version | head -1 | grep -qE '2\\.(3[0-7]|2)'").ok) {
-    c.succeeds("an older Linux is told it can't transcribe", transcribe, /needs a newer/)
-  } else c.succeeds("whisper-server answers", transcribe, /"text":/)
+  c.succeeds("whisper-server answers right after a restart, with a driver installed", transcribe, /"text":/)
 }
 
 const isolatedJourney = (image: string, arch: Arch, releases: string) => {
@@ -305,8 +310,6 @@ const distros = positionals.length > 0 ? positionals : DISTROS
 if (arch === undefined || distros.some((d) => !(DISTROS as ReadonlyArray<string>).includes(d))) {
   throw new Error(`usage: linux-check.ts [${DISTROS.join("|")} ...] [--arch ${ARCHES.join("|")}] [--models]`)
 }
-if (values.models && arch !== "x64")
-  throw new Error("--models needs --arch x64: no runtime is packaged for Linux ARM64")
 
 const work = fs.mkdtempSync(join(tmpdir(), "localbase-linux-check-"))
 try {

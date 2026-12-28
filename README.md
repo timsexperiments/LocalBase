@@ -58,9 +58,10 @@ bun run build
 | Platform | Status |
 | --- | --- |
 | macOS, Apple Silicon | **First-class.** Every type of model has a runtime |
-| Linux x86-64 | Not qualified for everyday use. Chat runs on Vulkan or the CPU. Images and transcription need Vulkan. No video |
+| Linux x86-64 | Not qualified for everyday use. Chat and transcription run on Vulkan or the CPU. Images and Qwen3 speech need Vulkan. No video |
 | Windows x64 | **Preview**, unsigned, and not yet tried on a real computer. Chat, embeddings, transcription, images and Kokoro speech on the CPU. NVIDIA and video are experimental |
-| macOS Intel, Linux ARM64 | The gateway runs, but LocalBase has no model runtimes for them |
+| Linux ARM64 | The gateway runs, but LocalBase has a model runtime only for transcription |
+| macOS Intel | The gateway runs, but LocalBase has no model runtimes for it |
 
 [What runs where](docs/platforms.md) says what has actually been run, and what nobody has tried yet, such as NVIDIA hardware.
 
