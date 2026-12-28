@@ -117,7 +117,7 @@ test("without unified memory, the best model also says when other apps must clos
 
 test("an NVIDIA GPU too small for a model rules it out, unless it can run partly on the CPU", async () => {
   const dir = box.noRoot().dir
-  const best = async (task: string, gib: number) => {
+  const planFor = async (task: string, gib: number) => {
     const gpu = { ...{ index: 0, name: "GPU", uuid: "GPU-1", pci: "" }, freeBytes: gib * 2 ** 30 }
     const planned = Effect.gen(function* () {
       const e = yield* readEnv(dir, true)
@@ -125,12 +125,19 @@ test("an NVIDIA GPU too small for a model rules it out, unless it can run partly
       const request = { task, api: "", modelId: "", vramGb: undefined, maxWeightsMb: undefined }
       return yield* planTask({ ...e, host: hostOf(64, 64, false), gpus }, request)
     })
-    return (await run(Effect.scoped(planned))).bestModelId
+    return run(Effect.scoped(planned))
   }
+  const best = async (task: string, gib: number) => (await planFor(task, gib)).bestModelId
   expect(await best("chat", 8)).toBe(BEST)
   if (!hasGpu) return
   expect(await best("image-edit", 8)).toBeNull()
   expect(await best("image-edit", 24)).toStartWith("juggernaut")
+  // Planned at 11.8 GiB: close to a 12 GiB card's limit is not over it.
+  const klein = (await planFor("image", 12)).models.find((m) => m.modelId.startsWith("flux2-klein"))
+  expect(klein?.reasons).not.toContain("gpu_memory")
+  // Placement keeps some of the GPU free, so a model just under its size doesn't all fit.
+  const chat = (await planFor("chat", 4)).models.find((m) => m.modelId.startsWith("qwen3.5-4b"))
+  expect([chat?.gpuMemoryGiB, chat?.exceedsGpu]).toEqual([4, true])
 })
 
 test("recommend names the best model once, and says when other apps must close", async () => {

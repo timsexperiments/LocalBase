@@ -116,12 +116,13 @@ export const taskPlan = (c: Ctx) =>
           best.missingWeightBytes === null ? "unknown" : Math.ceil(best.missingWeightBytes / 1_000_000) + " MB"
         c.info`Best for this computer, the largest tested model that fits: ${best.modelId}. Additional model files: ${size}. ${planningMinimum(best)} Review the license with models show before installing.`
       }
-      if (best.kind === "llm" && plan.gpuMemoryBytes !== null && best.gpuMemoryGiB * GIB > plan.gpuMemoryBytes)
-        c.info`${best.modelId} is larger than the GPU's memory, so at least part of it would run on the CPU, which is slower.`
       const free = plan.bestFreeFirstBytes ?? 0
       if (free > 0) c.info`Close other apps before you use it: about ${Math.ceil(free / GIB)} GiB more must be free.`
       else if (best.reasons.length) c.info`Close other apps before you use it: memory is short right now.`
     }
+    for (const m of new Set([pick, best]))
+      if (m?.kind === "llm" && m.exceedsGpu)
+        c.info`${m.modelId} won't all fit in the GPU's memory, so part of it would run on the CPU, which is slower.`
     for (const m of plan.models) if (m.reasons.length) c.info`${m.modelId}: ${m.reasons.join(", ")} ${m.restriction}`
     return plan
   })
