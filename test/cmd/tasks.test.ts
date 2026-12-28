@@ -22,7 +22,7 @@ beforeEach(() => setEnv({ CUDA_VISIBLE_DEVICES: String(GPU_INDEX) }))
 
 const CHAT = "qwen3.5-4b-q4_k_m"
 
-/** Only chat, embeddings and decisions have a backend that runs without a GPU. */
+/** Speech, images and video have no backend that runs without a GPU. */
 const accelerators = await run(probeAccelerators())
 const hasGpu = accelerators.includes("metal") || accelerators.includes("vulkan")
 
@@ -38,9 +38,9 @@ test.each([
   ["coding", "qwen3.5-4b"],
   ["embeddings", "qwen3-embedding"],
   ["decisions", "clef"],
+  ["transcription", "whisper-base"],
   ...(hasGpu
     ? [
-        ["transcription", "whisper-base"],
         ["speech", "qwen3-tts"],
         ["image", "dreamshaper"],
         ["image-edit", "juggernaut"]
@@ -88,9 +88,9 @@ test.each([
   ["coding", "qwen3.6-35b"],
   ["embeddings", "qwen3-embedding-4b"],
   ["decisions", "clef-q4"],
+  ["transcription", "whisper-large-v3-turbo"],
   ...(hasGpu
     ? [
-        ["transcription", "whisper-large-v3-turbo"],
         ["speech", "qwen3-tts"],
         ["image", null],
         ["image-edit", "juggernaut"]
@@ -153,7 +153,7 @@ test("recommend names the best model once, and says when other apps must close",
   expect(await say(16, 16)).toContain("Quick start and best for this computer")
 })
 
-test.skipIf(hasGpu).each(["transcription", "speech", "image", "image-edit"])(
+test.skipIf(hasGpu).each(["speech", "image", "image-edit"])(
   "without a GPU, nothing is recommended for %s, and the plan says why",
   async (task) => {
     const plan = await box.noRoot(roomyHost()).json(`models recommend --task ${task}`)
