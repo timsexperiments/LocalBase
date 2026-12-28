@@ -6,17 +6,19 @@
  * owner, so the page can play or show it from 'self'.
  */
 import { randomBytes } from "node:crypto"
-import { Effect } from "effect"
+import { join } from "node:path"
+import { Effect, Result } from "effect"
 import * as Auth from "../auth/auth.ts"
 import * as CatalogSpec from "../catalog/spec.ts"
+import { capabilitiesFor, has } from "../runtime/capabilities.ts"
 import { apiErrorMessage } from "./api.ts"
 import type { Data, UI } from "./core.ts"
 import { type Req, type Res, formFile, multipartValue, notFound, serveContent } from "./http.ts"
 import { field, parseJSON, str } from "./json.ts"
-import { IMAGE_CHANGES, IMAGE_LOOKS, imageEdits, imageForm, imageBody, randomSeed, startImages } from "./labimage.ts"
+import { IMAGE_CHANGES, IMAGE_LOOKS, imageForm, imageBody, randomSeed, startImages } from "./labimage.ts"
 import { type LabItemView, labRuns, labStart, notesOf, splitLost } from "./labruns.ts"
 import { voiceChoices, voiceClones } from "./labspeech.ts"
-import { TRANSCRIPT_LANGUAGES, sttModels, transcriptCaption } from "./labtranscript.ts"
+import { TRANSCRIPT_LANGUAGES, type TranscriptRequest, sttModels, transcriptCaption } from "./labtranscript.ts"
 import { readyVideoModels, recentPictures } from "./labvideo.ts"
 import { multipartBody } from "./multipart.ts"
 import { searchModels } from "./search.ts"
@@ -118,6 +120,8 @@ export interface LabModel {
   readonly Active: boolean
   /** A transcription model that hears English only. */
   EnglishOnly: boolean
+  /** A transcription model that can put speech into English. */
+  Translates?: boolean
   /** A picture model that can start from a picture. */
   Edits: boolean
 }
@@ -139,6 +143,14 @@ export const labModels = (u: UI, kind: string): Array<LabModel> => {
   }
   return out.sort((a, b) => Number(b.Active) - Number(a.Active))
 }
+
+/** Says whether a model can do something, by the same answer the API goes by. */
+export const modelCan = Effect.fnUntraced(function* (u: UI, id: string, capability: string) {
+  const s = u.d.catalog?.byId(id)
+  if (s === undefined) return false
+  const res = yield* Effect.result(capabilitiesFor(u.d.store, u.d.catalog, s, join(u.rootDir, "models", s.kind)))
+  return Result.isSuccess(res) && has(res.success, capability)
+})
 
 // ---- the page
 
@@ -169,7 +181,7 @@ export const lab = Effect.fnUntraced(function* (u: UI, r: Req, w: Res, tab: stri
       const models = installedOnly(u, labModels(u, "image"))
       let canEdit = false
       for (const m of models) {
-        m.Edits = yield* imageEdits(u, m.ID)
+        m.Edits = yield* modelCan(u, m.ID, "image-to-image")
         canEdit = canEdit || m.Edits
       }
       data.Models = models
@@ -187,10 +199,17 @@ export const lab = Effect.fnUntraced(function* (u: UI, r: Req, w: Res, tab: stri
     }
     case "speech": {
       const models = installedOnly(u, labModels(u, "tts"))
+      // A voice asked for by id comes chosen, with a model that can speak in it.
+      const asked = r.queryGet("voice")
+      if (asked !== "") {
+        const able = models.findIndex((m) => voiceClones(u, m.ID))
+        if (able > 0) models.unshift(...models.splice(able, 1))
+        else if (able < 0 && models.length > 0) data.Notice = "No speech model here can use your own voices."
+      }
       data.Models = models
       const first = models[0]
       if (first !== undefined) {
-        data.Voices = yield* voiceChoices(u, first.ID, "")
+        data.Voices = yield* voiceChoices(u, first.ID, asked)
         data.VoiceClones = voiceClones(u, first.ID)
         if (Auth.can(p, "models:manage")) data.VoiceAdd = (yield* voiceData(u, r, undefined)).List
         data.VoiceModel = first.ID
@@ -198,7 +217,7 @@ export const lab = Effect.fnUntraced(function* (u: UI, r: Req, w: Res, tab: stri
       break
     }
     case "transcribe":
-      data.Models = installedOnly(u, sttModels(u))
+      data.Models = yield* sttModels(u)
       data.Languages = TRANSCRIPT_LANGUAGES
       break
     case "decisions":
@@ -265,25 +284,55 @@ export const labTranscribe = Effect.fnUntraced(function* (u: UI, r: Req, w: Res)
   }
   const file = formFile(form, "file")
   if (file === undefined) return yield* labOutcome(u, r, w, { Error: "Choose or record audio first." })
-  const value = (name: string) => multipartValue(form, name)
-  const audio = file.file
-  const fields: Array<MultipartField> = [{ name: "file", filename: file.filename, value: audio }]
-  const model = value("model").trim()
-  if (model !== "") fields.push({ name: "model", value: model })
+  const value = (name: string) => multipartValue(form, name).trim()
+  const q: TranscriptRequest = {
+    File: file.filename,
+    Model: value("model"),
+    Language: value("language"),
+    Translate: value("translate") === "on"
+  }
+  if (q.Translate && q.Model !== "" && !(yield* modelCan(u, q.Model, "translation"))) {
+    return yield* labOutcome(u, r, w, { Error: "This model can’t translate. Choose one that can." })
+  }
+  yield* startTranscript(u, r, w, q, file.file)
+})
+
+/** Transcribes a run's recording again, asked for the same way. */
+export const labTranscribeAgain = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
+  const owner = ownerOf(u, r)
+  const d = notesOf(u).get(owner, r.pathValue("id"))?.data
+  const kept = d === undefined ? undefined : results(u).get(owner, d.source)
+  if (d?.transcript === undefined || kept === undefined) {
+    return yield* labOutcome(u, r, w, { Error: "This recording is no longer here. Choose it again." })
+  }
+  yield* startTranscript(u, r, w, d.transcript, kept.body, d.source)
+})
+
+/** `source` is the result that already holds the audio. */
+const startTranscript = Effect.fnUntraced(function* (
+  u: UI,
+  r: Req,
+  w: Res,
+  q: TranscriptRequest,
+  audio: Uint8Array,
+  source?: string
+) {
+  const fields: Array<MultipartField> = [{ name: "file", filename: q.File, value: audio }]
+  if (q.Model !== "") fields.push({ name: "model", value: q.Model })
   // Whatever the person chose, else detect: with no language the runtime takes speech as English.
   // It stays safe on English-only models.
-  let language = value("language").trim()
-  if (language === "") language = "auto"
-  fields.push({ name: "language", value: language })
+  fields.push({ name: "language", value: q.Language === "" ? "auto" : q.Language })
   // verbose_json: the times of each stretch, where the model gives them.
   fields.push({ name: "response_format", value: "verbose_json" })
   const { body, ctype } = multipartBody(fields)
-  const translated = value("translate") === "on"
-  const path = translated ? "/v1/audio/translations" : "/v1/audio/transcriptions"
+  const path = q.Translate ? "/v1/audio/translations" : "/v1/audio/transcriptions"
   const owner = ownerOf(u, r)
-  const remember = (id: string) =>
-    notesOf(u).setTranscript(owner, id, results(u).put(owner, "audio/wav", audio), translated)
-  if (yield* labStart(u, r, w, path, ctype, transcriptCaption(file.filename), body, remember)) return
+  const remember = (id: string) => {
+    // Kept again under the same id, its time starts over with the new run.
+    if (source !== undefined) results(u).putAs(source, owner, "audio/wav", audio)
+    notesOf(u).setTranscript(owner, id, source ?? results(u).put(owner, "audio/wav", audio), q)
+  }
+  if (yield* labStart(u, r, w, path, ctype, transcriptCaption(q.File), body, remember)) return
   const res = yield* u.call(r, "POST", path, ctype, body)
   const err = apiErrorMessage(res)
   if (err !== "") return yield* labOutcome(u, r, w, { Error: err })

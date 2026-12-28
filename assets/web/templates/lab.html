@@ -196,14 +196,14 @@
       </div>
       <p class="px-2 text-sm text-muted" data-audio-status aria-live="polite"></p>
     </div>
-    {{if gt (len .Models) 1}}{{template "lab-model-sheet" .Models}}{{else}}<input type="hidden" name="model" value="{{(index .Models 0).ID}}" {{if (index .Models 0).EnglishOnly}}data-english-only{{end}}>{{end}}
+    {{if gt (len .Models) 1}}{{template "lab-model-sheet" .Models}}{{else}}<input type="hidden" name="model" value="{{(index .Models 0).ID}}" {{if (index .Models 0).EnglishOnly}}data-english-only{{end}} {{if (index .Models 0).Translates}}data-translates{{end}}>{{end}}
     <dialog id="lab-language" class="sheet lg:mb-auto lg:rounded-3xl lg:border-b" aria-labelledby="lab-language-title">
       {{template "sheet-head" (dict "ID" "lab-language-title" "Title" "Language")}}
       <fieldset class="list-group mx-4 mb-3"><legend class="sr-only">Language spoken</legend>
         <label class="list-row cursor-pointer"><input type="radio" name="language" value="auto" data-label="Detect language" checked class="tick"><span class="flex-1">Detect it</span></label>
         {{range .Languages}}<label class="list-row cursor-pointer"><input type="radio" name="language" value="{{.Code}}" data-label="{{.Name}}" class="tick"><span class="flex-1">{{.Name}}</span></label>{{end}}
       </fieldset>
-      <label class="mx-4 mb-3 flex min-h-11 items-center gap-3 text-base"><input type="checkbox" name="translate" class="tick"> Translate to English</label>
+      <label class="mx-4 mb-3 flex min-h-11 items-center gap-3 text-base"{{if not (index .Models 0).Translates}} hidden{{end}} data-translate><input type="checkbox" name="translate" class="tick"> Translate to English</label>
     </dialog>
   </form>
   {{end}}
@@ -390,7 +390,7 @@
 <dialog id="lab-model" class="sheet lg:mb-auto lg:rounded-3xl lg:border-b" aria-labelledby="lab-model-title">
   {{template "sheet-head" (dict "ID" "lab-model-title" "Title" "Model")}}
   <fieldset class="list-group mx-4 mb-2"><legend class="sr-only">Model</legend>
-    {{range $i, $m := .}}<label class="list-row cursor-pointer"><input type="radio" name="model" value="{{$m.ID}}" data-label="{{$m.Name}}" {{if $m.EnglishOnly}}data-english-only{{end}} {{if $m.Edits}}data-edits{{end}} {{if eq $i 0}}checked{{end}} class="tick"><span class="flex-1">{{$m.Name}}{{if $m.Active}} <span class="font-normal text-muted">· current</span>{{end}}<span class="block text-sm font-normal text-muted" data-cant-edit hidden>Can’t edit pictures</span></span></label>{{end}}
+    {{range $i, $m := .}}<label class="list-row cursor-pointer"><input type="radio" name="model" value="{{$m.ID}}" data-label="{{$m.Name}}" {{if $m.EnglishOnly}}data-english-only{{end}} {{if $m.Translates}}data-translates{{end}} {{if $m.Edits}}data-edits{{end}} {{if eq $i 0}}checked{{end}} class="tick"><span class="flex-1">{{$m.Name}}{{if $m.Active}} <span class="font-normal text-muted">· current</span>{{end}}<span class="block text-sm font-normal text-muted" data-cant-edit hidden>Can’t edit pictures</span></span></label>{{end}}
   </fieldset>
 </dialog>
 {{end}}
@@ -512,7 +512,10 @@
   {{else}}
   <p class="image-title video-title wrap-anywhere">{{or .Caption "Transcript"}}</p>
   {{with .Message}}<p class="image-facts {{if eq $.Status "failed"}}text-danger{{end}}"{{if eq $.Status "failed"}} role="alert"{{end}}>{{.}}</p>{{end}}
-  <div class="lab-item-foot result-actions"><button type="button" class="icon-btn ml-auto" hx-post="/app/lab/runs/{{.ID}}/remove" hx-target="#run-{{.ID}}" hx-swap="outerHTML" aria-label="Remove this transcript" title="Remove">{{template "icon-x"}}</button></div>
+  <div class="lab-item-foot result-actions">
+    {{if .Again}}<button type="button" class="btn btn-quiet rounded-full" hx-post="/app/lab/transcribe/{{.ID}}/again" hx-target="#lab-result" hx-swap="outerHTML" hx-disabled-elt="this">Try again</button>{{end}}
+    <button type="button" class="icon-btn ml-auto" hx-post="/app/lab/runs/{{.ID}}/remove" hx-target="#run-{{.ID}}" hx-swap="outerHTML" aria-label="Remove this transcript" title="Remove">{{template "icon-x"}}</button>
+  </div>
   {{end}}
 </li>
 {{end}}

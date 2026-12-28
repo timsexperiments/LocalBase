@@ -18,7 +18,7 @@ import { isObject } from "../shared/guards.ts"
 import { RESULT_TTL, decodeBase64, labOutcome, ownerOf, results } from "./lab.ts"
 import { type ImageRequest, IMAGE_SHAPES, changeByID, lookByID } from "./labimage.ts"
 import { type SpeechJob, type WaveBar, speechItems } from "./labspeech.ts"
-import { type LabSegment, languageName, segment } from "./labtranscript.ts"
+import { type LabSegment, type TranscriptRequest, languageName, segment } from "./labtranscript.ts"
 import { type VideoRequest, videoItems } from "./labvideo.ts"
 
 /** The media routes a Lab run may target, by tool. */
@@ -75,7 +75,7 @@ export interface NoteData {
   video: VideoRequest | undefined
   /** A transcript's audio: a result id. */
   source: string
-  translated: boolean
+  transcript: TranscriptRequest | undefined
   language: string
   segments: Array<LabSegment>
   pictures: Array<LabPicture>
@@ -135,7 +135,7 @@ export class LabNotes {
         image: undefined,
         video: undefined,
         source: "",
-        translated: false,
+        transcript: undefined,
         language: "",
         segments: [],
         pictures: []
@@ -155,11 +155,11 @@ export class LabNotes {
     if (v !== undefined) v.data.image = { ...q }
   }
 
-  setTranscript(owner: string, id: string, source: string, translated: boolean): void {
+  setTranscript(owner: string, id: string, source: string, q: TranscriptRequest): void {
     const v = this.mine(owner, id)
     if (v !== undefined) {
       v.data.source = source
-      v.data.translated = translated
+      v.data.transcript = q
     }
   }
 
@@ -373,7 +373,8 @@ export const labItem = Effect.fnUntraced(function* (u: UI, r: Req, run: LabRun) 
     v.Caption = note.caption
     v.Prompt = note.prompt
     if (d.source !== "") v.Source = "/app/lab/results/" + d.source
-    v.Translated = d.translated
+    v.Translated = d.transcript?.Translate === true
+    v.Again = d.source !== "" && results(u).get(owner, d.source) !== undefined
     const q = d.image
     if (q !== undefined) {
       v.Size = q.Size

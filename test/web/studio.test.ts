@@ -2,11 +2,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** Pictures and videos made in the Studio, over a runs API that keeps what it was asked for. */
 import { describe, expect, test } from "bun:test"
+import { closeSync, openSync, writeSync } from "node:fs"
+import { join } from "node:path"
 import { Effect, Fiber } from "effect"
 import { readMultipart } from "../../src/gateway/httpx/multipart.ts"
 import { Req } from "../../src/web/http.ts"
 import { RESULT_BYTES, RESULT_BYTES_EACH, RESULT_LIMIT, RESULT_TTL, ResultStore, results } from "../../src/web/lab.ts"
 import { LabNotes, NOTE_LIMIT, decodeRun, labItem, notesOf } from "../../src/web/labruns.ts"
+import type { Voice } from "../../src/voices/voices.ts"
 import { run } from "../library/helpers.ts"
 import { type APICall, type AppOptions, base64, bytes, computer, expectText, openApp, person } from "./harness.ts"
 
@@ -237,6 +240,77 @@ describe("an edit", () => {
     expect(editors).toEqual([EDITOR])
     const unable = openStudio(await computer({ installed: [PLAIN], selected: { image: [PLAIN] } }))
     expectText((await unable.get("/app/studio/image")).main, [`id="image-needs-edit"`], ["data-edits"])
+  })
+})
+
+describe("a transcript", () => {
+  const SEND = "/app/lab/transcribe"
+  const form = { model: "whisper-base-q8_0", language: "es" }
+
+  test("that failed is tried again with the same recording and settings, while that is kept", async () => {
+    const studio = openStudio()
+    await studio.upload(SEND, form, { file: ["talk.wav", "RIFFtalk"] })
+    const first = studio.api.last
+    studio.runs.get("run_1")!.status = "failed"
+    const again = `${SEND}/run_1/again`
+    expectText((await studio.get("/app/lab/runs/run_1")).body, [`hx-post="${again}"`, "Try again"])
+    studio.api.clear()
+    expect((await studio.post(again)).headers.get("HX-Retarget")).toBe("#lab-items")
+    const fields = ({ contentType, body }: APICall) => {
+      const read = readMultipart(contentType, body)
+      return "form" in read ? [...read.form] : undefined
+    }
+    expect(fields(studio.api.changes[0]!)).toEqual(fields(first))
+    studio.api.clear()
+    results(studio.ui).drop(notesOf(studio.ui).items.get("run_1")!.data.source)
+    expectText((await studio.get("/app/lab/runs/run_1")).body, [], ["Try again"])
+    expectText((await studio.post(again)).body, ["no longer here"])
+    expect(studio.api.changes).toEqual([])
+  })
+
+  test("is translated only by a model that can", async () => {
+    const [SMALL, TURBO] = ["whisper-base-q8_0", "whisper-large-v3-turbo"]
+    const deps = await computer({ installed: [SMALL, TURBO], selected: { stt: [SMALL, TURBO] } })
+    // What whisper.cpp files start with: the vocabulary, and how many layers hear and how many write.
+    const header = (vocab: number, audio: number, text: number) => {
+      const b = Buffer.alloc(48)
+      ;[0x67676d6c, vocab, 1500, 512, 8, audio, 448, 512, 8, text, 80, 1].forEach((n, i) => b.writeInt32LE(n, i * 4))
+      return b
+    }
+    for (const [id, start] of [
+      [SMALL, header(51865, 6, 6)],
+      [TURBO, header(51866, 32, 4)]
+    ] as const) {
+      const file = openSync(join(deps.rootDir, "models/stt", deps.catalog.byId(id)!.artifacts[0]!.filename), "r+")
+      writeSync(file, start, 0, start.length, 0)
+      closeSync(file)
+    }
+    const studio = openStudio(deps)
+    const page = (await studio.get("/app/studio/transcribe")).main
+    expect([...page.matchAll(/value="([^"]+)"[^>]*data-translates/g)].map((m) => m[1])).toEqual([SMALL])
+    const send = (model: string) => studio.upload(SEND, { model, translate: "on" }, { file: ["a.wav", "RIFF"] })
+    expectText((await send(TURBO)).body, ["can’t translate"])
+    expect(studio.api.changes).toEqual([])
+    await send(SMALL)
+    expect(studio.api.last.path).toBe(`${RUNS}/v1/audio/translations`)
+  })
+})
+
+describe("a recorded voice", () => {
+  const [OWN, CLONES] = ["kokoro-82m-v1.0-q8", "qwen3-tts-1.7b-base-q4_k_m"] as const
+  const page = async (installed: ReadonlyArray<string>) => {
+    const voice: Voice = { ...({} as Voice), id: "voice-1", name: "Mine" }
+    const deps = await computer({ installed, selected: { tts: [...installed] } })
+    const studio = openStudio({ ...deps, voices: () => Effect.succeed([voice]) })
+    return (await studio.get("/app/studio/speech?voice=voice-1")).main
+  }
+  const chosen = (main: string, name: string) =>
+    [...main.matchAll(new RegExp(`name="${name}" value="([^"]+)"[^>]*checked`, "g"))].map((m) => m[1])
+
+  test("opens in Speech already chosen, with a model that can speak in it", async () => {
+    const main = await page([OWN, CLONES])
+    expect([chosen(main, "model"), chosen(main, "voice")]).toEqual([[CLONES], ["voice-1"]])
+    expectText(await page([OWN]), ["can use your own voices"])
   })
 })
 

@@ -8,8 +8,9 @@
 import { Effect } from "effect"
 import type { UI } from "./core.ts"
 import { type Req, type Res, notFound } from "./http.ts"
-import { type LabModel, labModels, ownerOf } from "./lab.ts"
+import { labModels, modelCan, ownerOf } from "./lab.ts"
 import { notesOf } from "./labruns.ts"
+import { installedOnly } from "./studio.ts"
 
 /** One stretch of a transcript, with its times as people read and hear them. */
 export interface LabSegment {
@@ -44,6 +45,15 @@ export const spoken = (start: number): string => {
   const unit = (n: number, name: string) => (n === 1 ? "1 " + name : `${n} ${name}s`)
   if (total < 60) return unit(total, "second")
   return unit(Math.trunc(total / 60), "minute") + " " + unit(total % 60, "second")
+}
+
+/** What a transcript was asked for, to try again. */
+export interface TranscriptRequest {
+  readonly File: string
+  readonly Model: string
+  /** "" to detect it. */
+  readonly Language: string
+  readonly Translate: boolean
 }
 
 /** Offered by name; Detect leaves it to the model. */
@@ -84,11 +94,14 @@ const englishOnly = (u: UI, id: string): boolean => {
   return ENGLISH_ONLY_RE.test(id)
 }
 
-export const sttModels = (u: UI): Array<LabModel> => {
-  const models = labModels(u, "stt")
-  for (const m of models) m.EnglishOnly = englishOnly(u, m.ID)
+export const sttModels = Effect.fnUntraced(function* (u: UI) {
+  const models = installedOnly(u, labModels(u, "stt"))
+  for (const m of models) {
+    m.EnglishOnly = englishOnly(u, m.ID)
+    m.Translates = !m.EnglishOnly && (yield* modelCan(u, m.ID, "translation"))
+  }
   return models
-}
+})
 
 /** The tray's name for a transcript: a file's name, or that it was recorded. */
 export const transcriptCaption = (file: string): string =>

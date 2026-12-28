@@ -224,7 +224,7 @@ document.addEventListener("click", (event) => {
   }
 });
 
-// A model that hears English only has no language to choose and nothing to translate.
+// A model that hears English only has no language to choose, and not every other one can translate.
 function syncLanguage() {
   const f = form();
   if (!f) return;
@@ -234,11 +234,14 @@ function syncLanguage() {
   const note = f.querySelector("[data-english-note]");
   if (chip) chip.hidden = english;
   if (note) note.hidden = !english;
+  const translate = f.querySelector("[data-translate]");
+  if (translate) {
+    translate.hidden = !model?.hasAttribute("data-translates");
+    if (translate.hidden) translate.querySelector("input").checked = false;
+  }
   if (english) {
     const detect = f.querySelector("input[name=language][value=auto]");
     if (detect) detect.checked = true;
-    const translate = f.querySelector("[name=translate]");
-    if (translate) translate.checked = false;
     chip?.querySelector("[data-chip-label]")?.replaceChildren("Detect language");
   }
 }

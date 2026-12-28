@@ -6,14 +6,12 @@
  * words to the prompt and the negative prompt; an edit starts from a kept picture.
  */
 import { randomInt } from "node:crypto"
-import { join } from "node:path"
-import { Effect, Result } from "effect"
-import { capabilitiesFor, has } from "../runtime/capabilities.ts"
+import { Effect } from "effect"
 import { apiErrorMessage } from "./api.ts"
 import type { UI } from "./core.ts"
 import { encodeJSON, parseInteger } from "./json.ts"
 import { type Req, type Res } from "./http.ts"
-import { labOutcome, ownerOf, results } from "./lab.ts"
+import { labOutcome, modelCan, ownerOf, results } from "./lab.ts"
 import { decodeStarted, labItem, notesOf, pictureOf, runsServed } from "./labruns.ts"
 import { multipartBody } from "./multipart.ts"
 
@@ -157,14 +155,6 @@ const editBody = (q: ImageRequest, picture: Uint8Array, ctype: string) => {
 const imageSizeOffered = (size: string): boolean =>
   Object.values(IMAGE_SHAPES).some((s) => s.standard === size || s.large === size)
 
-/** Says whether a picture model can start from a picture, by the same answer the API goes by. */
-export const imageEdits = Effect.fnUntraced(function* (u: UI, id: string) {
-  const s = u.d.catalog?.byId(id)
-  if (s === undefined) return false
-  const res = yield* Effect.result(capabilitiesFor(u.d.store, u.d.catalog, s, join(u.rootDir, "models", s.kind)))
-  return Result.isSuccess(res) && has(res.success, "image-to-image")
-})
-
 /** Reads a PNG's or a JPEG's size, or undefined. */
 const imageSize = (b: Uint8Array): { width: number; height: number } | undefined => {
   const view = new DataView(b.buffer, b.byteOffset, b.byteLength)
@@ -199,7 +189,7 @@ const editRequest = Effect.fnUntraced(function* (u: UI, r: Req, q: ImageRequest)
   if (source === undefined) {
     return { msg: "The picture to edit is no longer here. Pictures stay for 30 minutes." } as const
   }
-  if (u.d.catalog === undefined || !(yield* imageEdits(u, q.Model))) {
+  if (u.d.catalog === undefined || !(yield* modelCan(u, q.Model, "image-to-image"))) {
     return { msg: "This model can’t edit pictures. Choose one that can." } as const
   }
   const size = imageSize(source.body)

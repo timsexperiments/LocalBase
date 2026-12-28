@@ -155,6 +155,7 @@ export const makeUI = (d: Deps): WebUI => {
   add("POST /app/lab/image", mutating("inference:image", lab.labImage))
   add("POST /app/lab/speech", mutating("inference:speech", speech.labSpeech))
   add("POST /app/lab/transcribe", uploading("inference:transcription", 26 << 20, lab.labTranscribe))
+  add("POST /app/lab/transcribe/{id}/again", mutating("inference:transcription", lab.labTranscribeAgain))
   add("GET /app/lab/results/{id}", need("models:read", lab.labResult))
   add("GET /app/lab/runs/{id}", need("models:read", runs.labRunGet))
   add("GET /app/lab/runs/{id}/export", need("models:read", transcript.labTranscriptExport))

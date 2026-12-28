@@ -49,7 +49,7 @@
       <dialog id="voice-{{.ID}}" class="sheet lg:mb-auto lg:rounded-3xl lg:border-b" aria-labelledby="voice-{{.ID}}-title">
         {{template "sheet-head" (dict "ID" (printf "voice-%s-title" .ID) "Title" .Name)}}
         <div class="grid gap-4 px-4 pb-2">
-          <a class="btn btn-quiet w-full" href="/app/studio/speech">Use in Speech</a>
+          <a class="btn btn-quiet w-full" href="/app/studio/speech?voice={{.ID}}">Use in Speech</a>
           <form class="grid gap-2" hx-post="/app/voices/{{.ID}}/rename" hx-target="#voice-list" hx-swap="outerHTML">
             <label class="grid gap-1"><span class="field-label">Name</span>
               <input class="input" name="name" required maxlength="48" value="{{.Name}}" autocomplete="off"></label>
