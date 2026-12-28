@@ -234,7 +234,7 @@ const INSTALLED: ReadonlyArray<State> = [
   { name: "model-remove", arrange: showing(`/app/models/m/${CHAT}`, "[data-open-sheet=remove-model]") },
   { name: "get-images", arrange: at("/app/models/get?filter=images") },
   { name: "get-found", arrange: at("/app/models/get?q=harbor&kind=llm") },
-  { name: "get-found-files", arrange: ({ tab }) => tab.evaluate(click(".disclosure .disclosure summary")) },
+  { name: "get-found-files", arrange: ({ tab }) => tab.evaluate(click(".hub-row summary")) },
   { name: "get-none-found", arrange: at("/app/models/get?q=nothing&kind=llm") },
   {
     name: "get-installing",

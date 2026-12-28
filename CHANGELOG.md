@@ -12,12 +12,17 @@ See the [versioning policy](docs/versioning.md) for what is stable before 1.0.
 - **Cancel a download, resume it or discard it,** on Models and on the model's page. Models shows a running download at the top.
 - **A model's page opens it where you use it:** "Chat", "Open in Image" and so on, with that model chosen. Backend, placement and files are under "Advanced".
 
+- **Hugging Face results can be sorted by the latest change.** Over the API: `"sort": "updated"` in a `search` for `POST /_localbase/model-discovery`.
+
 ### Changed
 
+- **Get models has one search box.** It finds tested models as you type, and asks Hugging Face when you send the search. It also takes a link or a name such as `owner/model`. Results are short rows that open to their files.
+- **Pages say whether a model fits in the same three ways,** by the memory free now: "Fits now", "Close other apps first" and "Too big". Hugging Face results used the computer's total memory before.
 - **A model loads smaller or slower before it is refused.** When memory is short, a chat model gives up its prompt cache, then some of its context. On a Mac it may then take part of the memory kept for the computer, as long as macOS reports no pressure. Chat says when that happened. See [the memory reserve](docs/memory-reserve-guide.md#when-memory-is-short).
 
 ### Fixed
 
+- **Models shows which speech, transcription, image and video models are loaded.** They said "Ready" while Running listed them.
 - **Decisions shows why a decision failed** and offers "Try again" when trying again can help. Before, the page went on saying "Deciding…".
 - **Memory is shown in GiB, and downloads, files and disk space in GB.** Pages and commands mixed the two, so the same model had two sizes.
 - **The Backends page starts with what this computer can use.** Backends for other computers are in a list of their own.

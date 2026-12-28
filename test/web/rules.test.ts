@@ -7,8 +7,9 @@ import { Req } from "../../src/web/http.ts"
 import { decodeRun } from "../../src/web/labruns.ts"
 import { languageName, segment as transcriptSegment } from "../../src/web/labtranscript.ts"
 import type { CatalogRow } from "../../src/web/models.ts"
+import { roomFor, roomWords } from "../../src/web/room.ts"
 import { chooseFrom, installFailure, paceLeft, withLiveState } from "../../src/web/welcome.ts"
-import { run } from "../runtime/llmtest.ts"
+import { controller, run, StepHost } from "../runtime/llmtest.ts"
 import { openApp, person } from "./harness.ts"
 
 const row = (ID: string, rest: Partial<CatalogRow> = {}): CatalogRow => ({
@@ -158,18 +159,36 @@ describe("forecasts", () => {
       "refused on a guess",
       refused("estimated", false),
       { Fit: "fits" },
-      { Fit: "fits", Room: "close-others", Forecast: false, UsesBytes: 0 }
+      { Fit: "close-others", Room: "close-others", Forecast: false, UsesBytes: 0 }
     ],
     [
       "refused for good on a guess",
       refused("estimated", true),
       { Fit: "wont-fit", UsesBytes: 80 * F.GIB },
-      { MayNotFit: "May not fit: about 80.0 GiB needed, this computer has 30.0 GiB free" }
+      {
+        Fit: "wont-fit",
+        Room: "never",
+        MayNotFit: "By a guess from its size it needs about 80.0 GiB, and this computer has 64.0 GiB."
+      }
     ]
   ])("a model %s", async (_, admission, before, after) => {
     const { ui } = openApp({ api: { "/_localbase/models/m/admission": admission, "/_localbase/host": host } })
     const [got] = await run(withLiveState(ui, request(), [row("m", before)]))
     expect(got).toMatchObject(after)
+  })
+})
+
+describe("room", () => {
+  // 64 GiB in all, 12 of them free.
+  const memory = controller(new StepHost(12))
+  test.each([
+    ["llm", 2, "Fits now"],
+    ["llm", 20, "Close other apps first"],
+    ["image", 20, "Close other apps first"],
+    ["llm", 90, "Too big"],
+    ["llm", 0, ""]
+  ])("%s asking for %d GiB: %s", async (kind, gib, want) => {
+    expect(roomWords(await run(roomFor(openApp({ memory }).ui, kind, gib)))).toBe(want)
   })
 })
 

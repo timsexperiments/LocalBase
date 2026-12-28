@@ -21,7 +21,7 @@
   <span aria-hidden="true" class="model-avatar">{{.Initial}}</span>
   <a href="/app/models/m/{{.ID}}" class="flex min-h-11 min-w-0 flex-1 flex-col justify-center rounded-lg text-ink">
     <span class="block font-semibold leading-snug wrap-anywhere">{{.Name}}</span>
-    <span class="block text-sm text-muted">{{.Task}} · {{size .DownloadBytes}}{{if not .Installed}} download{{end}}{{if and .Installed (eq .Fit "fits")}} · fits this computer{{else if and .Installed (eq .Fit "tight")}} · tight fit{{end}}</span>
+    <span class="block text-sm text-muted">{{.Task}} · {{size .DownloadBytes}}{{if not .Installed}} download{{end}}</span>
     {{if .EditsPictures}}<span class="block text-sm text-muted">Can edit pictures</span>{{end}}
     <span class="block text-sm text-muted">{{template "fit-words" .}}</span>
   </a>
@@ -29,11 +29,12 @@
 </li>
 {{end}}
 
-{{/* Whether a model that isn't installed fits, in words. */}}
-{{define "fit-words"}}{{if .Forecast}}{{if eq .Fit "fits"}} Fits now.{{else if eq .Fit "close-others"}} Close other apps first{{if .FreeFirstBytes}}: free {{aboutGib .FreeFirstBytes}}{{end}}.{{else if eq .Fit "wont-fit"}} Too big for this computer.{{end}}{{if .UsesBytes}} {{uses .UsesBytes}}{{end}}{{else if .MayNotFit}} {{.MayNotFit}}{{end}}{{end}}
+{{/* Whether a model has room here now, in the words every page uses (room.ts). */}}
+{{define "room-words"}}{{room .Room}}{{if .MayNotFit}}, by a guess from its size{{else if and (eq .Room "close-others") .FreeFirstBytes}}: free {{aboutGib .FreeFirstBytes}}{{end}}{{end}}
+{{define "fit-words"}}{{if .Room}} {{template "room-words" .}}.{{end}}{{if and .UsesBytes (not .MayNotFit)}} {{uses .UsesBytes}}{{end}}{{end}}
 
 {{/* Why a chat model is suggested. */}}
-{{define "start-words"}}{{if and .Quick .Best}}Quick start, and best for this computer: the largest tested model that fits.{{else if .Quick}}Quick start: {{if .Installed}}already on this computer.{{else}}the smallest download{{if ne .Room "close-others"}} that fits{{end}}.{{end}}{{else if .Best}}Best for this computer: the largest tested model that fits.{{end}}{{if and .Best (not .Forecast) (eq .Room "close-others")}} Close other apps before you use it{{if .FreeFirstBytes}}: free {{aboutGib .FreeFirstBytes}}{{end}}.{{end}}{{end}}
+{{define "start-words"}}{{if and .Quick .Best}}Quick start, and best for this computer: the largest tested model that fits.{{else if .Quick}}Quick start: {{if .Installed}}already on this computer.{{else}}the smallest download{{if ne .Room "close-others"}} that fits{{end}}.{{end}}{{else if .Best}}Best for this computer: the largest tested model that fits.{{end}}{{end}}
 
 {{/* A download that is running or was left unfinished. The card replaces itself; the buttons share an
      id, so focus stays when one takes the other's place. */}}
@@ -71,9 +72,9 @@
   {{else if and (eq .Fit "wont-fit") (not .MayNotFit)}}<span class="pill">Too big</span>
   {{else if and .CanManage .MayNotFit}}<button type="button" class="btn {{if .Main}}btn-primary{{else}}btn-quiet{{end}} rounded-full px-5" aria-label="Get {{.Name}}" data-open-sheet="may-{{.ID}}" aria-haspopup="dialog">Get</button>
   <dialog id="may-{{.ID}}" class="sheet lg:mb-auto lg:rounded-3xl lg:border-b" aria-labelledby="may-{{.ID}}-title">
-    {{template "sheet-head" (dict "ID" (printf "may-%s-title" .ID) "Title" (printf "%s may not fit" .Name))}}
+    {{template "sheet-head" (dict "ID" (printf "may-%s-title" .ID) "Title" (printf "%s may be too big" .Name))}}
     <form class="grid gap-3 px-4 pb-2" hx-post="/app/models/get/install" hx-target="closest .catalog-action" hx-swap="outerHTML">
-      <p class="text-muted">{{mayDetail .MayNotFit}} You can download it, but it may refuse to load when you start it.</p>
+      <p class="text-muted">{{.MayNotFit}} You can download it, but it may refuse to load when you start it.</p>
       <input type="hidden" name="modelId" value="{{.ID}}">
       <button type="submit" class="btn btn-primary w-full">Download anyway</button>
     </form>
@@ -89,10 +90,10 @@
 {{define "task-chips"}}
 <nav aria-label="Filter by task" class="chip-row">
   <a class="chip" href="{{.Base}}{{with .Query}}?q={{.}}{{end}}" {{if eq .Filter "all"}}aria-current="true"{{end}}
-     hx-get="{{.Base}}?filter=all" {{with .Include}}hx-include="{{.}}"{{end}} hx-target="{{.Target}}" hx-select="{{.Target}}" hx-swap="outerHTML" hx-push-url="true">All</a>
+     hx-get="{{.Base}}?filter=all{{if .Asked}}&hub=1{{end}}" {{with .Include}}hx-include="{{.}}"{{end}} hx-target="{{.Target}}" hx-select="{{.Target}}" hx-swap="outerHTML" hx-push-url="true">All</a>
   {{range .Tasks}}{{$f := lower .}}
   <a class="chip" href="{{$.Base}}?filter={{$f}}{{with $.Query}}&q={{.}}{{end}}" {{if eq $f $.Filter}}aria-current="true"{{end}}
-     hx-get="{{$.Base}}?filter={{$f}}" {{with $.Include}}hx-include="{{.}}"{{end}} hx-target="{{$.Target}}" hx-select="{{$.Target}}" hx-swap="outerHTML" hx-push-url="true">{{.}}</a>
+     hx-get="{{$.Base}}?filter={{$f}}{{if $.Asked}}&hub=1{{end}}" {{with $.Include}}hx-include="{{.}}"{{end}} hx-target="{{$.Target}}" hx-select="{{$.Target}}" hx-swap="outerHTML" hx-push-url="true">{{.}}</a>
   {{end}}
 </nav>
 {{end}}

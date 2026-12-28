@@ -38,7 +38,7 @@
 {{with .Failure}}<p class="notice notice-error mt-3" role="alert">{{.}}</p>{{end}}
 <form method="post" action="/app/welcome/get" class="welcome-form">
   {{with .Confirm}}<div class="notice mt-3 grid gap-2" role="alert" data-confirm-model="{{.ID}}">
-    <p><span class="font-semibold">{{.Name}} may not fit.</span> {{mayDetail .MayNotFit}} You can download it, but it may refuse to load when you start it.</p>
+    <p><span class="font-semibold">{{.Name}} may be too big.</span> {{.MayNotFit}} You can download it, but it may refuse to load when you start it.</p>
   </div>{{end}}
   <p class="mt-3 px-1 text-sm text-muted">{{if .AnyForecast}}Based on memory available now.{{else}}We can’t tell yet how much memory these need.{{end}}</p>
   <fieldset class="mt-2 grid gap-2">
@@ -50,12 +50,7 @@
         <span class="choice-name">{{.Name}}{{if .Quick}} <span class="choice-tag">Quick start</span>{{end}}{{if .Best}} <span class="choice-tag">Best for this computer</span>{{end}}</span>
         <span class="block text-sm text-muted">{{if .Installed}}Already on this computer.{{else}}Downloads {{size .DownloadBytes}}.{{end}}{{if and .UsesBytes (or .Forecast .Installed)}} {{uses .UsesBytes}}{{end}}</span>
         {{if .TooBigDisk}}<span class="choice-fit choice-fit-no">Not enough disk space</span>
-        {{else if .MayNotFit}}<span class="choice-fit">{{.MayNotFit}}</span>
-        {{else if eq .Fit "wont-fit"}}<span class="choice-fit choice-fit-no">Too big for this computer</span>
-        {{else if eq .Fit "close-others"}}<span class="choice-fit">Close other apps first{{if .FreeFirstBytes}}: free {{aboutGib .FreeFirstBytes}}{{end}}</span>
-        {{else if and (eq .Fit "fits") .Forecast}}<span class="choice-fit">Fits now</span>
-        {{else if and (eq .Fit "tight") .Installed}}<span class="choice-fit">Fits, with little room left</span>
-        {{else if and (eq .Fit "fits") .Installed}}<span class="choice-fit">Fits this computer</span>{{end}}
+        {{else if .Room}}<span class="choice-fit{{if and (eq .Room "never") (not .MayNotFit)}} choice-fit-no{{end}}">{{template "room-words" .}}</span>{{end}}
         {{if or .Quick .Best}}<span class="mt-1 block text-sm text-muted">{{template "start-words" .}}</span>{{end}}
       </span>
     </label>

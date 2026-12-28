@@ -347,7 +347,7 @@ describe("models", () => {
       { action: "preview", repo: "org/Other" },
       `id="hit-4-files"`,
       "Memory fit is unknown.",
-      `value="only.gguf" data-choice="hit-4-f0" data-fit="" data-fit-hint="" checked`
+      `value="only.gguf" data-choice="hit-4-f0" data-size="1 KB" data-room="" checked`
     ),
     "previewing into a card with a hostile id": discovering(
       preview,
@@ -369,6 +369,21 @@ describe("models", () => {
       file,
       {},
       "Added, but the install did not start: disk full"
+    ),
+    "getting a file from its row": discovering(
+      added("running"),
+      "add",
+      { ...file, card: "hit-0" },
+      { action: "add", repo: "org/Good", selector: "q4.gguf", install: true },
+      `href="/app/welcome/getting?model=good-q4"`
+    ),
+    "getting a file from its row when that fails": discovering(
+      added("failed", "disk full"),
+      "add",
+      { ...file, card: "hit-0" },
+      {},
+      "did not start: disk full",
+      "Try again"
     ),
     "adding no file": {
       app: idle,

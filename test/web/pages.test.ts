@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** What each page says, and to whom: one row a state of a page. */
-import { describe, test } from "bun:test"
+import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
 import { run } from "../library/helpers.ts"
 import { type AppOptions, CHAT_MODEL, computer, expectText, openApp } from "./harness.ts"
@@ -148,20 +148,19 @@ const hit = (repo: string, rest: object = {}) => ({
   catalog: [],
   ...rest
 })
+const GOOD = {
+  kind: "llm",
+  defaultPath: "m-Q4_K_M.gguf",
+  choices: [
+    choice("IQ2_XS", "IQ2_XS", "fits"),
+    choice("Q4_K_M", "Q4_K_M", "fits"),
+    { ...choice("Q8_0", "q8", "tight", "built-in"), start: wontStart }
+  ]
+}
 const FOUND = {
   cached: true,
   hits: [
-    hit("org/Good-Model-GGUF", {
-      preview: {
-        kind: "llm",
-        defaultPath: "m-Q4_K_M.gguf",
-        choices: [
-          choice("IQ2_XS", "IQ2_XS", "fits"),
-          choice("Q4_K_M", "Q4_K_M", "fits"),
-          { ...choice("Q8_0", "q8", "tight", "built-in"), start: wontStart }
-        ]
-      }
-    }),
+    hit("org/Good-Model-GGUF", { preview: GOOD }),
     hit("org/Locked", { gated: true, reason: "This needs a token.", reasonCode: "hub_auth_required" }),
     hit("bartowski/Qwen_Qwen3.5-4B-GGUF")
   ]
@@ -278,7 +277,8 @@ describe("models", () => {
       "/app/welcome/choose",
       [
         "Quick start: the smallest download",
-        "largest tested model that fits. Close other apps before you use it: free "
+        "largest tested model that fits.",
+        "Close other apps first: free about 9.0 GiB"
       ]
     ],
     ["lists what is installed", withChat, "/app/models", [`href="/app/models/m/${CHAT_MODEL}"`, "1 installed · "]],
@@ -430,33 +430,62 @@ describe("models", () => {
     [
       "lists what a search found",
       { ...bare, as: ["models:read", "models:manage"], api: discovery(FOUND) },
-      "/app/models/get?q=good",
+      "/app/models/get?q=good&hub=1",
       [
-        "3 results by downloads (from the local cache)",
-        "12.3k downloads",
-        `value="m-Q4_K_M.gguf" data-choice="hit-0-f0" data-fit="Fits" data-fit-hint="Leaves room" checked`,
+        "3 results, from the local cache",
+        "Chat · 12.3k downloads",
+        `value="m-Q4_K_M.gguf" data-choice="hit-0-f0" data-size="2.0 GB" data-room="Fits now" checked`,
+        `name="selector" value="m-Q4_K_M.gguf" data-row-selector`,
         "Low quality: prefer Q4 or a smaller model",
         "only add models from publishers you trust",
         "won&#39;t start &lt;this&gt;. You can still add it and choose a backend on its page.",
         `href="/app/models/m/good-q8">Open existing catalog entry`,
         "This needs a token. <a",
         `href="/app/settings#hf-token"`,
-        `href="/app/models/m/${CHAT_MODEL}"`
+        `href="/app/models/m/${CHAT_MODEL}" aria-label="View the tested version`
       ],
-      ["LocalBase would choose"]
+      ["LocalBase would choose", ">llm", "Tight fit"]
+    ],
+    [
+      "opens a pasted link, with the file it names chosen",
+      { ...bare, api: discovery({ preview: GOOD }) },
+      `/app/models/get?hub=1&q=${encodeURIComponent("https://huggingface.co/org/Good-Model-GGUF/blob/main/m-IQ2_XS.gguf")}`,
+      ["1 result<", "Good-Model-GGUF", `name="selector" value="m-IQ2_XS.gguf" data-row-selector`],
+      ["Recently updated"]
+    ],
+    [
+      "looks through the tested models as a person types, by every word",
+      bare,
+      "/app/models/get?q=4b+qwen3.5&filter=chat",
+      [`id="cat-${CHAT_MODEL}"`, "Choose “Search” to look there too."],
+      [`id="cat-${DECIDER}"`, `id="start-here"`]
+    ],
+    [
+      "says which kinds can't be searched for",
+      { ...bare, api: discovery(FOUND) },
+      "/app/models/get?q=good&filter=speech&hub=1",
+      ["No tested model matches.", "can’t add this kind from a search yet"],
+      ["Good-Model"]
+    ],
+    [
+      "says speech and picture models are loaded, as Running does",
+      { ...studio, api: { "/_localbase/host": LOADED } },
+      "/app/models?filter=images",
+      [`<span class="pill pill-warn">Busy</span>`],
+      [`<span class="pill">Ready</span>`]
     ],
     [
       "says why a search failed",
       { ...bare, api: discovery([429, { error: { message: "Slow down <b>.", code: "hub_rate_limited" } }]) },
-      "/app/models/get?q=good",
+      "/app/models/get?q=good&hub=1",
       [`role="alert">Slow down &lt;b&gt;. <a`, `href="/app/settings#hf-token"`]
     ],
     [
-      "offers a reader no search",
+      "searches only the tested models for a reader",
       { ...bare, as: ["models:read"], api: discovery(FOUND) },
-      "/app/models/get?q=good",
-      ["You can look, but not add models."],
-      [`role="search"`, "Good-Model"]
+      "/app/models/get?q=good&hub=1",
+      ["You can look, but not add models.", "Find a tested model"],
+      ["Good-Model", "Hugging Face", "/app/models/get/install"]
     ]
   ])
 })
@@ -700,4 +729,24 @@ test("the model pages open, and say so, when measured memory can't be read", asy
   const app = openApp(deps)
   expectText((await app.get("/app/models")).body, ["Some memory figures couldn&#39;t be read"])
   expectText((await app.get(`/app/models/m/${CHAT_MODEL}`)).body, ["so this is its estimate"], ["no such table"])
+})
+
+test("Hugging Face is asked only when a person sends a search", async () => {
+  const app = openApp({ ...bare, api: discovery(FOUND) })
+  for (const url of [
+    "/app/models/get",
+    "/app/models/get?q=good",
+    "/app/models/get?q=org/Good",
+    "/app/models/get?hub=1"
+  ])
+    await app.get(url)
+  expect(app.api.changes).toEqual([])
+  await app.get("/app/models/get?q=good&filter=images&hub=1&sort=updated")
+  await app.get("/app/models/get?q=good&kind=stt")
+  await app.get("/app/models/get?q=org/Good&hub=1")
+  expect(app.api.sent).toEqual([
+    { action: "search", kind: "image", query: "good", sort: "updated" },
+    { action: "search", kind: "stt", query: "good", sort: "downloads" },
+    { action: "preview", repo: "org/Good" }
+  ])
 })

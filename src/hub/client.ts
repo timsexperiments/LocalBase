@@ -17,6 +17,7 @@ import { endpointOf, hfEndpoint, hfToken } from "./settings.ts"
 import { BodyTooLargeError, readBounded } from "../shared/body.ts"
 import { HubError, InvalidRepoError, validRepoId } from "./reference.ts"
 import { isObject } from "../shared/guards.ts"
+import { compareBytes } from "../shared/order.ts"
 
 const CACHE_TTL_MS = 10 * 60 * 1000
 const REQUEST_TIMEOUT_MS = 15_000
@@ -234,12 +235,13 @@ export class Client {
     search: string,
     filter: string,
     pipelineTag: string,
-    optional: boolean
+    optional: boolean,
+    sort: SearchSort
   ): Effect.Effect<{ readonly hits: Array<Hit>; readonly cached: boolean }, HubError> {
     const self = this
     return Effect.gen(function* () {
       const pairs: Array<[string, string]> = [
-        ["sort", "downloads"],
+        ["sort", sort === "updated" ? "lastModified" : "downloads"],
         ["direction", "-1"],
         ["limit", String(limit)]
       ]
@@ -247,6 +249,7 @@ export class Client {
       if (pipelineTag !== "") pairs.push(["pipeline_tag", pipelineTag])
       if (search !== "") pairs.push(["search", search])
       for (const f of SEARCH_FIELDS) pairs.push(["expand[]", f])
+      if (sort === "updated") pairs.push(["expand[]", "lastModified"])
       const endpoint = yield* self.endpoint
       const page = yield* self
         .getJSON(`${endpoint}/api/models?${new URLSearchParams(pairs)}`, "search models")
@@ -267,14 +270,15 @@ export class Client {
   }
 
   /**
-   * Searches the Hub, most downloaded first: GGUF repositories for language models,
+   * Searches the Hub, the most downloaded or most recently updated first: GGUF repositories for language models,
    * recognition repositories for speech, text-to-image ones for images (plus image-to-image and
    * GGUF repositories of a pipeline LocalBase can launch).
    */
   search(
     kindIn: string,
     query: string,
-    limitIn: number
+    limitIn: number,
+    sort: SearchSort = "downloads"
   ): Effect.Effect<{ readonly hits: Array<Hit>; readonly cached: boolean }, HubError> {
     const kind = kindIn === "" ? "llm" : kindIn
     const limit = limitIn <= 0 ? 20 : limitIn
@@ -294,7 +298,7 @@ export class Client {
               { filter: "", pipeline: "image-to-image" },
               ...(search !== "" ? [{ filter: "gguf", pipeline: "" }] : [])
             ]
-    return Effect.forEach(queries, (q, i) => this.searchPage(limit, search, q.filter, q.pipeline, i > 0), {
+    return Effect.forEach(queries, (q, i) => this.searchPage(limit, search, q.filter, q.pipeline, i > 0, sort), {
       concurrency: "unbounded"
     }).pipe(
       Effect.map((pages) => {
@@ -312,7 +316,11 @@ export class Client {
             }
           }
         })
-        if (pages.length > 1) hits.sort((a, b) => b.downloads - a.downloads)
+        if (pages.length > 1) {
+          hits.sort((a, b) =>
+            sort === "updated" ? compareBytes(b.updatedAt ?? "", a.updatedAt ?? "") : b.downloads - a.downloads
+          )
+        }
         if (hits.length > limit) hits = hits.slice(0, limit)
         return { hits, cached: allCached }
       }),
@@ -322,6 +330,9 @@ export class Client {
 }
 
 const SCHEDULER_CONFIG = "scheduler/scheduler_config.json"
+
+export const SEARCH_SORTS = ["downloads", "updated"] as const
+export type SearchSort = (typeof SEARCH_SORTS)[number]
 
 const SEARCH_FIELDS = ["downloads", "likes", "pipeline_tag", "tags", "gated", "library_name", "sha"]
 

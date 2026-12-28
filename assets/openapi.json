@@ -1246,7 +1246,8 @@
                     "properties": {
                       "action": {"const": "search"},
                       "query": {"type": "string", "maxLength": 200},
-                      "kind": {"type": "string", "enum": ["llm", "stt", "image"], "description": "Defaults to `llm`."}
+                      "kind": {"type": "string", "enum": ["llm", "stt", "image"], "description": "Defaults to `llm`."},
+                      "sort": {"type": "string", "enum": ["downloads", "updated"], "description": "Defaults to `downloads`. `updated` puts the most recently changed first, and adds `updatedAt` to each hit."}
                     },
                     "required": ["action"],
                     "additionalProperties": false
@@ -1314,6 +1315,7 @@
                               "libraryName": {"type": ["string", "null"]},
                               "gated": {"type": "boolean"},
                               "sha": {"type": "string"},
+                              "updatedAt": {"type": "string", "format": "date-time", "description": "Only when sorted by `updated`."},
                               "likely": {
                                 "type": "object",
                                 "properties": {

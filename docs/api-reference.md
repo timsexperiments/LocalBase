@@ -757,7 +757,7 @@ Search the Hugging Face Hub, preview a repository, add one or install a recipe.
 
 **Request:** `application/json`. At most 2048 bytes.
 
-- `action: search`: `kind`, `query`
+- `action: search`: `kind`, `query`, `sort`
 - `action: preview`: `repo` (required)
 - `action: add`: `install`, `modelId`, `repo` (required), `selector`
 - `action: install-recipe`: `modelId` (required)

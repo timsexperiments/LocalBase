@@ -63,27 +63,18 @@ export const withLiveState = Effect.fnUntraced(function* (u: UI, r: Req, rows: A
       row.Room = "close-others"
       row.FreeFirstBytes = Math.max(num(a.requestedBytes) + num(a.reserveBytes) - num(a.availableBytes), 0)
     }
-    if (row.Installed || a.demandSource === "estimated") continue
-    if (a.admitted === true) {
-      row.Fit = "fits"
-      row.Forecast = true
-    } else if (refusal !== undefined && refusal.permanent === true) {
-      row.Fit = "wont-fit"
-      row.Forecast = true
-    } else if (refusal !== undefined && refusal.code === "insufficient_memory") {
-      row.Fit = "close-others"
-      row.Forecast = true
-    } else continue
+    if (row.Installed || row.Room === "") continue
+    row.Fit = row.Room === "now" ? "fits" : row.Room === "never" ? "wont-fit" : "close-others"
+    if (a.demandSource === "estimated") continue
+    row.Forecast = true
     const requested = optionalNumber(a.requestedBytes)
     if (requested !== undefined) row.UsesBytes = requested
   }
-  let free = -1
-  const h = yield* u.readHost(r)
-  if (h !== undefined && h.memory.total !== undefined && h.memory.available !== undefined) {
-    free = F.memoryRows(h.memory.total, h.memory.available, h.memory.localBase.bytes)[2]
-  }
+  const total = (yield* u.readHost(r))?.memory.total ?? 0
   for (const row of rows) {
-    if (row.Fit === "wont-fit" && !row.Forecast && !row.Installed) row.MayNotFit = F.mayNotFitText(row.UsesBytes, free)
+    if (row.Fit !== "wont-fit" || row.Forecast || row.Installed) continue
+    row.Room = "never"
+    row.MayNotFit = F.mayNotFitText(row.UsesBytes, total)
   }
   return rows
 })
@@ -169,7 +160,7 @@ const renderChooseAsking = Effect.fnUntraced(function* (u: UI, r: Req, w: Res, f
     Choices: choices,
     Failure: failure,
     DiskShort: choices.length > 0 && !choices.some((c) => !c.TooBigDisk),
-    AnyForecast: choices.some((c) => c.Forecast),
+    AnyForecast: choices.some((c) => c.Room !== ""),
     CanManage: Auth.can(u.caller(r), "models:manage")
   }
   if (picked >= 0) {

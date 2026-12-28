@@ -24,6 +24,7 @@ import { apiFailure, ApiError, type APIResult } from "./api.ts"
 import { assetURL, scriptsVersion, TEMPLATE_FILES, themeColor } from "./assets.ts"
 import { Csrf, sameOriginUI } from "./csrf.ts"
 import * as F from "./funcs.ts"
+import { roomWords } from "./room.ts"
 import { decodeHost, type HostReading, memoryView } from "./host.ts"
 import { Req, Res, httpError, redirect } from "./http.ts"
 import { encodeJSON, parseJSON } from "./json.ts"
@@ -115,6 +116,7 @@ const SCRIPTS_HEADER = "X-Localbase-Scripts"
 const templateFuncs: Record<string, TemplateFunc> = {
   aboutGib: F.aboutGib,
   asset: assetURL,
+  room: roomWords,
   scriptsVersion,
   canAdmin: (p: PrincipalView | undefined) => p !== undefined && (p.Can("access:read") || p.Can("keys:read")),
   capability: (id: string) => CAPABILITY_LABELS[id] ?? id,
@@ -127,7 +129,6 @@ const templateFuncs: Record<string, TemplateFunc> = {
   initial: F.initial,
   list: (...v: Array<unknown>) => v,
   lower: (s: string) => s.toLowerCase(),
-  mayDetail: F.mayNotFitDetail,
   /** No backend runs the model yet, so the choice shouldn't be folded away. */
   needsBackend: (b: { readonly BackendID: string; readonly Unavailable: boolean } | undefined) =>
     b !== undefined && (b.BackendID === "" || b.Unavailable),

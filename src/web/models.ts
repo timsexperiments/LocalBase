@@ -114,9 +114,16 @@ const importedFrom = (e: Entry): string => {
   return s.kind === "url" ? "a link" : "a file"
 }
 
-const importRow = (e: Entry, running: { readonly modelId: string; readonly active: number }): Row => {
+/** The models in memory now, and whether each is working: what Running lists. */
+const loadedNow = Effect.fnUntraced(function* (u: UI, r: Req) {
+  const running = u.d.llm?.running() ?? { modelId: "", plan: undefined, active: 0 }
+  const h = (yield* u.readHost(r)) ?? EMPTY_HOST
+  const list = runningRows(u, h, running.modelId, 0, running.active, { state: "", waiting: 0 })
+  return new Map(list.map((row) => [row.ID, row.Active > 0]))
+})
+
+const importRow = (e: Entry, live: ReadonlyMap<string, boolean>): Row => {
   const name = e.model.name === "" ? e.model.id : e.model.name
-  const loaded = running.modelId === e.model.id
   const bytes = [...inspectEntry(e).values()].filter(complete).map((i) => totalBytes(i.variant).total)
   return {
     ID: e.model.id,
@@ -129,8 +136,8 @@ const importRow = (e: Entry, running: { readonly modelId: string; readonly activ
     Trust: "",
     Enabled: true,
     Default: false,
-    Loaded: loaded,
-    Busy: loaded && running.active > 0,
+    Loaded: live.has(e.model.id),
+    Busy: live.get(e.model.id) === true,
     MemoryGB: 0,
     MemorySource: "",
     From: importedFrom(e),
@@ -140,16 +147,15 @@ const importRow = (e: Entry, running: { readonly modelId: string; readonly activ
 
 const byName = (a: string, b: string): number => compareBytes(a.toLowerCase(), b.toLowerCase())
 
-const rows = Effect.fnUntraced(function* (u: UI) {
+const rows = Effect.fnUntraced(function* (u: UI, r: Req) {
   let missing = false
   const cfg = u.d.llm?.config() ?? emptyConfig
-  const running = u.d.llm?.running() ?? { modelId: "", plan: undefined, active: 0 }
+  const live = yield* loadedNow(u, r)
   const out: Array<Row> = []
   for (const s of u.d.catalog?.all() ?? []) {
     const disk = installedBytes(u, s)
     if (disk === 0) continue
     const [t, chat] = task(s)
-    const loaded = running.modelId === s.modelId
     const row: Row = {
       ID: s.modelId,
       Name: CatalogSpec.name(s),
@@ -161,8 +167,8 @@ const rows = Effect.fnUntraced(function* (u: UI) {
       Trust: s.trust,
       Enabled: (cfg.selected[s.kind] ?? []).includes(s.modelId) || cfg.active[s.kind] === s.modelId,
       Default: cfg.active[s.kind] === s.modelId,
-      Loaded: loaded,
-      Busy: loaded && running.active > 0,
+      Loaded: live.has(s.modelId),
+      Busy: live.get(s.modelId) === true,
       MemoryGB: 0,
       MemorySource: "",
       From: "",
@@ -177,7 +183,7 @@ const rows = Effect.fnUntraced(function* (u: UI) {
     out.push(row)
   }
   const imports = yield* Effect.result(importsOf(u))
-  if (Result.isSuccess(imports)) out.push(...imports.success.map((e) => importRow(e, running)))
+  if (Result.isSuccess(imports)) out.push(...imports.success.map((e) => importRow(e, live)))
   const order: Record<string, number> = {
     Chat: 0,
     Decisions: 1,
@@ -209,6 +215,13 @@ export const taskFilter = (r: Req): string => {
 const matchesTask = (filter: string, t: string): boolean =>
   filter === "all" || (filter === "other" && t !== "Chat") || t.toLowerCase() === filter
 
+/** Whether text has every word of the query. */
+const matchesWords = (query: string, text: string): boolean =>
+  query
+    .toLowerCase()
+    .split(/\s+/)
+    .every((word) => text.toLowerCase().includes(word))
+
 /** The filter chips: the tasks that have at least one model. */
 const presentTasks = (tasks: ReadonlyArray<string>): Array<string> => {
   const out = TASK_ORDER.filter((t) => tasks.includes(t))
@@ -223,7 +236,7 @@ const MISSING_IMPORTS_NOTICE = "Imported models couldn't be read, so they're lef
 export const library = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   const filter = taskFilter(r)
   const q = r.queryGet("q").trim()
-  const { rows: all, missing, importsMissing } = yield* rows(u)
+  const { rows: all, missing, importsMissing } = yield* rows(u, r)
   const shown: Array<Row> = []
   let disk = 0
   const tasks: Array<string> = []
@@ -231,8 +244,7 @@ export const library = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
     disk += row.DiskBytes
     tasks.push(row.Task)
     if (!matchesTask(filter, row.Task)) continue
-    if (q !== "" && !`${row.Name} ${row.Task} ${row.Provider} ${row.ID}`.toLowerCase().includes(q.toLowerCase()))
-      continue
+    if (!matchesWords(q, `${row.Name} ${row.Task} ${row.Provider} ${row.ID}`)) continue
     shown.push(row)
   }
   const freed = r.queryGet("freed")
@@ -263,7 +275,9 @@ export interface CatalogRow {
   /** What admission says of the memory it needs: now | close-others | never, or "" when not asked. */
   Room: string
   Fit: string
+  /** The figures are measured or read from its files, not guessed from its size. */
   Forecast: boolean
+  /** Why a guess says it is too big, or "". It may be got anyway. */
   MayNotFit: string
   Installed: boolean
   Installing: boolean
@@ -298,7 +312,7 @@ const catalogRow = Effect.fnUntraced(function* (u: UI, s: Spec) {
 })
 
 /** The qualified models this computer can install, by task, those that fit first. */
-export const catalogRows = Effect.fnUntraced(function* (u: UI, filter: string) {
+export const catalogRows = Effect.fnUntraced(function* (u: UI, filter: string, query = "") {
   const out: Array<CatalogRow> = []
   const tasks: Array<string> = []
   let missing = false
@@ -307,6 +321,7 @@ export const catalogRows = Effect.fnUntraced(function* (u: UI, filter: string) {
     const [t] = task(s)
     tasks.push(t)
     if (!matchesTask(filter, t)) continue
+    if (!matchesWords(query, `${CatalogSpec.name(s)} ${t} ${s.provider} ${s.family} ${s.modelId} ${s.source}`)) continue
     const read = yield* catalogRow(u, s)
     missing ||= read.missing
     out.push(read.row)
@@ -565,10 +580,8 @@ export const details = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   const fit = fitFor(s, machineOf(u), geo, peaks, u.d.catalog?.plannableFeedPeaks(s) ?? [])
   const { row } = yield* catalogRow(u, s)
   let card: DownloadCard | undefined
-  if (!row.Installed) {
-    yield* withLiveState(u, r, [row])
-    card = yield* downloadCard(u, r, id)
-  }
+  yield* withLiveState(u, r, [row])
+  if (!row.Installed) card = yield* downloadCard(u, r, id)
   const canManage = Auth.can(u.caller(r), "models:manage")
   const cfg = u.d.llm?.config() ?? emptyConfig
   const on = (cfg.selected[s.kind] ?? []).includes(id) || cfg.active[s.kind] === id
