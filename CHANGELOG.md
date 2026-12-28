@@ -16,6 +16,8 @@ See the [versioning policy](docs/versioning.md) for what is stable before 1.0.
 - **Transcribe has every language Whisper takes,** with a field to find one by its English or own name.
 - **Playback speed** of 1×, 1.5× or 2× for transcripts and speech. Saved files stay at normal speed. A transcript marks the line being played.
 - **Recording a voice** shows the time and a level, stops at 30 seconds, and offers a few lines to read aloud.
+- **Transcription on Linux without a GPU or a Vulkan driver,** on x86-64 and ARM64.
+- **Images and Qwen3 speech on Debian 12 and Ubuntu 22.04,** with a Vulkan driver.
 - **Remove a model from its page.** The button says how much space that frees, and what else changes. LocalBase deletes only its own files: a file you imported stays where it was. Over the API it is `POST /_localbase/model-management` with `"action": "remove"`.
 - **Cancel a download, resume it or discard it,** on Models and on the model's page. Models shows a running download at the top.
 - **A model's page opens it where you use it:** "Chat", "Open in Image" and so on, with that model chosen. Backend, placement and files are under "Advanced".
@@ -26,6 +28,10 @@ See the [versioning policy](docs/versioning.md) for what is stable before 1.0.
 - **Settings has the context size,** for all chat models: automatic, or fixed. It was on each model's page before, though it always changed every model. Over the API it is `PUT /_localbase/context-size`.
 - **Search in Studio** takes several text files at once, and "Show in text" opens a passage where it stands in its file.
 - **Hugging Face results can be sorted by the latest change.** Over the API: `"sort": "updated"` in a `search` for `POST /_localbase/model-discovery`.
+
+### Security
+
+- **The image and speech backends require a key on macOS and Linux.** Before, a web page open on the same computer could use them.
 
 ### Changed
 
@@ -38,6 +44,7 @@ See the [versioning policy](docs/versioning.md) for what is stable before 1.0.
 
 ### Fixed
 
+- **On Linux, a model starts again right after it stops or LocalBase restarts.** For about a minute it could say its port was in use.
 - Search in Studio says why a model can't run here, instead of always saying that it isn't installed.
 - **Models shows which speech, transcription, image and video models are loaded.** They said "Ready" while Running listed them.
 - **Decisions shows why a decision failed** and offers "Try again" when trying again can help. Before, the page went on saying "Deciding…".
@@ -92,11 +99,10 @@ The first release: a self-hosted, OpenAI-compatible gateway for local AI models,
 
 ### Known limits
 
-- **Linux isn't qualified for everyday use.** Its transcription, image and Qwen3 speech runtimes need glibc 2.38, so they don't run on Debian 12 or Ubuntu 22.04. They also need a Vulkan driver, because they have no CPU version. Mesa's driver works without a GPU, slowly. See [what Linux needs](docs/install.md#what-linux-needs).
+- **Linux isn't qualified for everyday use.** Its image and Qwen3 speech runtimes need a Vulkan driver, because they have no CPU version. See [what Linux needs](docs/install.md#what-linux-needs).
 - **Windows hasn't been tried on a real computer,** only started on GitHub's machines, without a model. The executable has no publisher signature, so Windows may warn or block it.
-- Intel Macs and Linux on ARM64 have no model runtimes.
+- Intel Macs have no model runtimes, and Linux on ARM64 has one only for transcription.
 - Real NVIDIA hardware is untested.
 - Memory defaults haven't been checked on a Mac with 8 or 16 GB. The smallest chat model may be refused on 16 GB.
 - Real phones and microphones are untested, and video hasn't had a real run through the web page.
 - Upgrades have been rehearsed only with test keys, and not with a real Linux or Windows service. An upgrade between two signed public releases needs a second release.
-- **A web page open in your browser can reach some model servers directly:** the image and video server on macOS and Linux, and the Qwen3 speech server. They need new builds first. The other model servers answer only the gateway. See [backend ports](docs/internals/threat-model.md#backend-ports).
