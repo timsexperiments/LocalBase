@@ -28,6 +28,7 @@ import {
   userViews
 } from "./adminState.ts"
 import type { ApiError } from "./api.ts"
+import { CONNECT_PRESETS } from "./connect.ts"
 import type { Data as PageData, UI } from "./core.ts"
 import { type Req, type Res, httpError } from "./http.ts"
 import { parseInteger, parseJSON, record, records, str } from "./json.ts"
@@ -61,6 +62,22 @@ export const admin = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   yield* u.render(r, w, "admin", yield* adminData(u, r, section, {}))
 })
 
+/** Connect's sets of permissions, as the picker's starting points. */
+const PRESETS = CONNECT_PRESETS.map((p) => ({ Label: p.Label, Codes: p.Scopes.join(" ") }))
+
+const FORM_OF: Readonly<Record<string, string>> = {
+  "save-provider": "provider",
+  "configure-email-delivery": "email",
+  "test-email-delivery": "email",
+  "apply-policy": "policy"
+}
+
+/** The Access form to show: the one asked for, or the one whose change was just refused. */
+const openForm = (r: Req, refused: boolean): string => {
+  if (refused) return FORM_OF[r.postFormValue("action")] ?? ""
+  return r.queryGet("edit") !== "" ? "provider" : r.queryGet("form")
+}
+
 const getAccess = (u: UI, r: Req) => u.api(r, "GET", ACCESS, undefined, accessStateOf)
 
 const accessData = Effect.fnUntraced(function* (u: UI, r: Req, data: PageData) {
@@ -73,6 +90,8 @@ const accessData = Effect.fnUntraced(function* (u: UI, r: Req, data: PageData) {
   if (st.policy !== undefined) data.PolicyJSON = marshalIndent(policyValue(st.policy))
   data.ProviderPerms = pickerGroups(st.Config?.Permissions ?? DEFAULT_PERMISSIONS)
   data.NewRolePerms = pickerGroups(DEFAULT_PERMISSIONS)
+  data.Presets = PRESETS
+  data.Form = openForm(r, data.Error !== undefined)
   data.Edit = editRegistration(st, r.queryGet("edit"), r.postFormValue("registrationId"))
 })
 
@@ -87,6 +106,7 @@ const keyUse = Effect.fnUntraced(function* (u: UI, r: Req) {
 
 const keyData = Effect.fnUntraced(function* (u: UI, r: Req, data: PageData) {
   const keys = yield* u.api(r, "GET", KEYS, undefined, (v) => records(record(v).keys).map(keyOf))
+  data.Presets = PRESETS
   const use = keys.length === 0 ? undefined : yield* keyUse(u, r)
   data.Keys = keys.map((k) => ({
     Key: k,

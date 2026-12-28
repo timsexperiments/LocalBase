@@ -31,7 +31,9 @@ export const PERMISSION_LABELS: ReadonlyArray<readonly [string, string]> = [
   ["access:read", "See access"],
   ["access:manage", "Manage access"],
   ["sessions:read", "See sessions"],
-  ["sessions:revoke", "Sign out sessions"]
+  ["sessions:revoke", "Sign out sessions"],
+  ["system:read", "See metrics and everyone’s usage"],
+  ["system:manage", "Manage usage counts and update checks"]
 ]
 
 /** The API's token status (never the token itself). */

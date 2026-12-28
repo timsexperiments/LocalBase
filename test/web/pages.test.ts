@@ -614,6 +614,33 @@ describe("admin", () => {
       ["hx-post"]
     ],
     [
+      "lists people and roles, each with a sheet to change it",
+      { as: manager, api: admin() },
+      "/app/admin?section=people",
+      [
+        `data-open-sheet="invite"`,
+        `data-open-sheet="person-1"`,
+        `<dialog id="person-1"`,
+        `data-open-sheet="role-0"`,
+        `data-perm-preset="inference:chat models:read">Chat<`,
+        "Manage access</span><code"
+      ]
+    ],
+    [
+      "shows sign-in and email as rows until one is edited",
+      { as: manager, api: admin() },
+      "/app/admin?section=access",
+      ["Direct sign-in · 1 registration · https://lb.example.com", "edit=google#provider", "form=email#email"],
+      ["data-provider-form", `name="host"`, `id="policy" open`]
+    ],
+    [
+      "opens the email form alone",
+      { as: manager, api: admin() },
+      "/app/admin?section=access&form=email",
+      [`name="host"`],
+      ["data-provider-form"]
+    ],
+    [
       "shows access to a reader without forms",
       { as: reader, api: admin() },
       "/app/admin?section=access",

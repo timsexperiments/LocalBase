@@ -23,6 +23,7 @@ See the [versioning policy](docs/versioning.md) for what is stable before 1.0.
 
 - **Get models has one search box.** It finds tested models as you type, and asks Hugging Face when you send the search. It also takes a link or a name such as `owner/model`. Results are short rows that open to their files.
 - **Pages say whether a model fits in the same three ways,** by the memory free now: "Fits now", "Close other apps first" and "Too big". Hugging Face results used the computer's total memory before.
+- **Admin lists people and roles,** and each opens to be changed. Invite is at the top. Sign-in and email show their state with "Edit", and the policy as JSON is under "Advanced". Permissions are in plain words beside their codes, with the same starting points as Connect an app.
 - **Import a model asks for the source first.** The rest is under "More options", and what the model does is asked only when the source doesn't say.
 - **A model loads smaller or slower before it is refused.** When memory is short, a chat model gives up its prompt cache, then some of its context. On a Mac it may then take part of the memory kept for the computer, as long as macOS reports no pressure. Chat says when that happened. See [the memory reserve](docs/memory-reserve-guide.md#when-memory-is-short).
 

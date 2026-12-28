@@ -6,7 +6,10 @@ import { type Binding, type Policy, type Role, policyJSON } from "../auth/policy
 import { isObject } from "../shared/guards.ts"
 import { parseRFC3339 } from "../usage/usage.ts"
 import type { Req } from "./http.ts"
+import { PERMISSION_LABELS } from "./settings.ts"
 import { num, optionalString, records, str, strings } from "./json.ts"
+
+const PERMISSION_WORDS = new Map(PERMISSION_LABELS)
 
 /** The permission picker's groups, in order. */
 const PERMISSION_GROUPS: ReadonlyArray<{ readonly Label: string; readonly Prefix: string }> = [
@@ -20,7 +23,7 @@ const PERMISSION_GROUPS: ReadonlyArray<{ readonly Label: string; readonly Prefix
 
 export interface PermGroup {
   Label: string
-  Perms: Array<{ ID: string; Checked: boolean }>
+  Perms: Array<{ ID: string; Words: string; Checked: boolean }>
 }
 
 /** The picker with a selection. */
@@ -29,6 +32,7 @@ export const pickerGroups = (selected: ReadonlyArray<string>): Array<PermGroup> 
   for (const g of PERMISSION_GROUPS) {
     const perms = Auth.PERMISSIONS.filter((p) => p.startsWith(g.Prefix)).map((p) => ({
       ID: p,
+      Words: PERMISSION_WORDS.get(p) ?? p,
       Checked: selected.includes(p)
     }))
     if (perms.length > 0) out.push({ Label: g.Label, Perms: perms })
@@ -262,6 +266,7 @@ export const userViews = (st: AccessState, p: Auth.Principal) => {
     ...usr,
     Self: email !== "" && email.toLowerCase() === usr.Email.toLowerCase(),
     Added: addedText(usr.CreatedAt),
+    RoleNames: usr.Roles.join(", "),
     Roles: st.Roles.map((role): RoleOption => ({
       Name: role.Name,
       Description: role.Description,

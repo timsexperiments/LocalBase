@@ -123,7 +123,14 @@ describe("people and access", () => {
       app: app(),
       post,
       form: { section: "access", action: "apply-policy", policy: "{nope" },
-      says: ["The policy is not valid JSON."]
+      says: ["The policy is not valid JSON.", `id="policy" open`]
+    },
+    "a sign-in the API refuses, with its form still open": {
+      app: app([400, refusal("No such issuer.")]),
+      post,
+      form: oidc,
+      sends: sends({ action: "upsert-oidc" }),
+      says: ["No such issuer.", "data-provider-form"]
     },
     "clearing the policy": {
       app: app(),

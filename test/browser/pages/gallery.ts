@@ -352,7 +352,11 @@ const MEMBER: ReadonlyArray<State> = [
 
 const OWNER: ReadonlyArray<State> = [
   { name: "owner-people", arrange: at("/app/admin?section=people") },
-  { name: "owner-access", arrange: at("/app/admin?section=access") }
+  { name: "owner-invite", arrange: showing("/app/admin?section=people", "[data-open-sheet=invite]") },
+  { name: "owner-role", arrange: showing("/app/admin?section=people", "[data-open-sheet=role-0]") },
+  { name: "owner-access", arrange: at("/app/admin?section=access") },
+  { name: "owner-sign-in", arrange: at("/app/admin?section=access&form=provider") },
+  { name: "owner-email", arrange: at("/app/admin?section=access&form=email") }
 ]
 
 class Photographer {
