@@ -478,6 +478,10 @@
       inset-inline-start: var(--lb-sidebar-w);
     }
   }
+  html:has([data-fits-viewport]) .sheet {
+    margin-bottom: var(--lb-kb);
+    max-height: min(85dvh, 100dvh - var(--lb-kb) - 0.5rem);
+  }
   .sheet::backdrop {
     background: var(--lb-scrim);
   }
