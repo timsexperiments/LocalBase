@@ -138,9 +138,21 @@ const templateFuncs: Record<string, TemplateFunc> = {
   section: F.section,
   size: F.sizeText,
   studioName: (tool: string) => STUDIO_NAMES[tool] ?? "",
+  taskName: (task: string) => TASK_NAMES[task] ?? task,
   themeColor,
   upper: (s: string) => s.toUpperCase(),
   uses: F.usesText
+}
+
+/** What an imported model can do, in words. */
+export const TASK_NAMES: Readonly<Record<string, string>> = {
+  chat: "Chat",
+  embeddings: "Embeddings",
+  decision: "Decisions",
+  image: "Images",
+  video: "Video",
+  speech: "Speech",
+  transcription: "Transcription"
 }
 
 const templates = (...names: Array<string>): Templates =>

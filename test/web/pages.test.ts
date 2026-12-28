@@ -122,6 +122,12 @@ const PLACEMENT = {
   },
   next: { mode: "custom", platform: "discrete-nvidia", gpuLayers: 0, totalLayers: 25, note: "Runs on the CPU." }
 }
+const IMAGE_MODELS = ["flux2-klein-4b-q4_0", "z-image-turbo-q4_0"]
+const pictures = await computer({
+  installed: IMAGE_MODELS,
+  selected: { image: IMAGE_MODELS },
+  active: { image: "flux2-klein-4b-q4_0" }
+})
 const placement = { "/_localbase/models/": PLACEMENT }
 
 const choice = (file: string, quant: string, verdict: string, existing: string | null = null) => ({
@@ -416,9 +422,29 @@ describe("models", () => {
         "Expert weights of layers 0–3 (24 tensors) in system memory",
         "against 11.6 GiB of free GPU memory (0.5 GiB kept free)",
         "Runs on the CPU.",
-        "shared by all models",
+        `href="/app/settings#context-size"`,
         `hx-post="/app/models/placement/`
       ]
+    ],
+    [
+      "offers to make an image model the default",
+      { ...pictures, as: ["models:read", "models:manage"] },
+      "/app/models/m/z-image-turbo-q4_0",
+      [`hx-post="/app/models/use/z-image-turbo-q4_0"`, `value="activate"`, "Make default for images"]
+    ],
+    [
+      "says which image model is the default",
+      { ...pictures, as: ["models:read", "models:manage"] },
+      "/app/models/m/flux2-klein-4b-q4_0",
+      ["The default for images"],
+      ["Make default"]
+    ],
+    [
+      "offers a reader no default to change",
+      { ...pictures, as: ["models:read"] },
+      "/app/models/m/z-image-turbo-q4_0",
+      [],
+      ["Make default"]
     ],
     [
       "offers a reader no placement form",
@@ -501,17 +527,24 @@ describe("settings", () => {
     ],
     ["hides the token from a reader", { as: ["models:read"] }, tokenPage, ["See models"], [`id="hf-token"`]],
     [
+      "has one context size, fixed or not",
+      { ...bare, as: ["models:read", "models:manage"] },
+      tokenPage,
+      ["Automatic: as much as fits in memory", "32,768 tokens"],
+      ["selected>32,768", "was started with"]
+    ],
+    [
       "says the update check is off, and what it would send",
       { as: ["models:read", "access:manage"], api: update({ ...UPDATE, enabled: false, updateAvailable: false }) },
       tokenPage,
-      ["sends nothing about this computer", "Turn on"],
+      ["sends nothing about this computer", `name="enabled" value="on" >`],
       ["is available"]
     ],
     [
       "says a release is available",
       { as: ["models:read", "system:manage"], api: update(UPDATE) },
       tokenPage,
-      ["v0.3.0 is available", "Turn off", `href="https://example.test/r"`]
+      ["v0.3.0 is available", `name="enabled" value="on" checked>`, `href="https://example.test/r"`]
     ],
     [
       "offers a reader no update switch",

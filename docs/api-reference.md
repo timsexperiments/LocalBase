@@ -630,6 +630,29 @@ The registered backends, and this device.
 - `405`: Wrong method (`method_not_allowed`); see the `Allow` header.
 - `503`: Try again: memory pressure (`insufficient_memory`), a restarting backend (`service_unavailable`), a model being unloaded (`model_unloading`), a failed start (`backend_startup_failed`), a speech runtime stopped because it was stuck (`backend_busy`), a backend that placed its work differently from the plan (`placement_mismatch`).
 
+### `PUT /_localbase/context-size`
+
+Set the context size of every chat model.
+
+It applies the next time a model loads.
+
+**Needs:** `models:manage`.
+
+**Request:** `application/json`. At most 1024 bytes.
+
+| Field | Type | Required | About |
+|---|---|---|---|
+| `contextSize` | integer or null | yes | Tokens. `null` goes back to as much as fits in memory. |
+
+**Responses:**
+
+- `200`: The size now in force.
+- `400`: The request is invalid (`validation_failed` and more specific codes).
+- `401`: The key is missing or not accepted (`invalid_api_key`). A request carrying `Origin` or `Sec-Fetch-Site` never authenticates with a key.
+- `403`: The key lacks the permission this route needs (`insufficient_permissions`).
+- `405`: Wrong method (`method_not_allowed`); see the `Allow` header.
+- `503`: Try again: memory pressure (`insufficient_memory`), a restarting backend (`service_unavailable`), a model being unloaded (`model_unloading`), a failed start (`backend_startup_failed`), a speech runtime stopped because it was stuck (`backend_busy`), a backend that placed its work differently from the plan (`placement_mismatch`).
+
 ### `GET /_localbase/default-chat-models`
 
 The default chat models, and the one in force.

@@ -19,7 +19,7 @@ import { type MachineMemory, machineMemory } from "../memory/host.ts"
 import { describeLaunchShape } from "../meta/labels.ts"
 import { fitFor, modelFit } from "../runtime/fit.ts"
 import type { ObservedPeak } from "../store/records.ts"
-import type { Data, UI } from "./core.ts"
+import { type Data, TASK_NAMES, type UI } from "./core.ts"
 import { EMPTY_HOST, type HostReading, busyWith } from "./host.ts"
 import { field, num, parseJSON, str } from "./json.ts"
 import * as F from "./funcs.ts"
@@ -97,16 +97,6 @@ export interface Row {
   readonly FilesMissing: boolean
 }
 
-const IMPORT_TASKS: Readonly<Record<string, string>> = {
-  chat: "Chat",
-  embeddings: "Embeddings",
-  decision: "Decisions",
-  image: "Images",
-  video: "Video",
-  speech: "Speech",
-  transcription: "Transcription"
-}
-
 /** Where an import came from, without the link or the path: not everyone who can see the page may. */
 const importedFrom = (e: Entry): string => {
   const s = modelSource(e.model)
@@ -129,7 +119,7 @@ const importRow = (e: Entry, live: ReadonlyMap<string, boolean>): Row => {
     ID: e.model.id,
     Name: name,
     Initial: F.initial(name),
-    Task: IMPORT_TASKS[e.model.tasks[0] ?? ""] ?? "",
+    Task: TASK_NAMES[e.model.tasks[0] ?? ""] ?? "",
     Provider: importedFrom(e),
     IsChat: hasTask(e.model, "chat"),
     DiskBytes: bytes.reduce((n, b) => n + b, 0),
@@ -535,6 +525,14 @@ export const use = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   w.writeHeader(204)
 })
 
+/** What the default of each kind is used for. Chat's defaults are an ordered list in Settings. */
+const DEFAULT_FOR: Readonly<Record<string, string>> = {
+  stt: "transcription",
+  tts: "speech",
+  image: "images",
+  video: "video"
+}
+
 export const detailsParts: { current: DetailsParts | undefined } = { current: undefined }
 
 export const details = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
@@ -591,6 +589,8 @@ export const details = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
     Download: card,
     Action: row.Installed && on ? mainAction(u, r, id, t) : undefined,
     Off: row.Installed && !on,
+    IsDefault: cfg.active[s.kind] === id,
+    UsedFor: row.Installed && on ? DEFAULT_FOR[s.kind] : undefined,
     CanManage: canManage,
     Remove: row.Installed && canManage ? removalOf(u, s, yield* u.readHost(r)) : undefined,
     Spec: specView(s),

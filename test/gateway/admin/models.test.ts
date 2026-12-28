@@ -344,6 +344,18 @@ test("the default chat models are an order of the enabled ones", async () => {
   expect(g.llm.config().active["llm"]).toBe(CHAT_MODEL)
 })
 
+test("sets one context size for every chat model", async () => {
+  const g = await withInstalled(CHAT_MODEL)
+  const put = (contextSize: unknown, who = HOST) => ask(g, who, "PUT", "/_localbase/context-size", { contextSize })
+  expect((await put(32768)).json).toEqual({ contextSize: 32768, contextMode: "explicit" })
+  expect(await savedConfig(g)).toMatchObject({ ctxSize: 32768, ctxMode: "explicit" })
+  expect(g.llm.config().ctxSize).toBe(32768)
+  for (const bad of [2047, 1.5, "32768", undefined, 1e12]) expect(outcome(await put(bad))).toStartWith("400")
+  expect(outcome(await put(4096, READER))).toStartWith("403")
+  expect(g.llm.config().ctxSize).toBe(32768)
+  expect((await put(null)).json).toEqual({ contextSize: 131072, contextMode: "auto" })
+})
+
 test("discovery refuses what it doesn't know", async () => {
   const g = await newGateway()
   const refuse = (body: Body, want: string, ...says: ReadonlyArray<string>) =>

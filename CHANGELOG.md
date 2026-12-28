@@ -13,6 +13,9 @@ See the [versioning policy](docs/versioning.md) for what is stable before 1.0.
 - **A model's page opens it where you use it:** "Chat", "Open in Image" and so on, with that model chosen. Backend, placement and files are under "Advanced".
 - **API keys show when they were made, when they expire and when they were last used,** from the hourly usage totals. Over the API, each group of `GET /_localbase/usage` has `lastHour`.
 - **Connect an app names the key after the app,** and says when its first request arrives.
+- **Usage shows requests over time** as a small chart, with the same figures as a table.
+- **Make default** on the page of a speech, transcription, image or video model.
+- **Settings has the context size,** for all chat models: automatic, or fixed. It was on each model's page before, though it always changed every model. Over the API it is `PUT /_localbase/context-size`.
 - **Search in Studio** takes several text files at once, and "Show in text" opens a passage where it stands in its file.
 - **Hugging Face results can be sorted by the latest change.** Over the API: `"sort": "updated"` in a `search` for `POST /_localbase/model-discovery`.
 
@@ -20,6 +23,7 @@ See the [versioning policy](docs/versioning.md) for what is stable before 1.0.
 
 - **Get models has one search box.** It finds tested models as you type, and asks Hugging Face when you send the search. It also takes a link or a name such as `owner/model`. Results are short rows that open to their files.
 - **Pages say whether a model fits in the same three ways,** by the memory free now: "Fits now", "Close other apps first" and "Too big". Hugging Face results used the computer's total memory before.
+- **Import a model asks for the source first.** The rest is under "More options", and what the model does is asked only when the source doesn't say.
 - **A model loads smaller or slower before it is refused.** When memory is short, a chat model gives up its prompt cache, then some of its context. On a Mac it may then take part of the memory kept for the computer, as long as macOS reports no pressure. Chat says when that happened. See [the memory reserve](docs/memory-reserve-guide.md#when-memory-is-short).
 
 ### Fixed

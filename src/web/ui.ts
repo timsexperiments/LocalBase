@@ -146,6 +146,7 @@ export const makeUI = (d: Deps): WebUI => {
   add("POST /app/models/remove/{id...}", mutating("models:manage", removal.removePost))
   add("POST /app/models/use/{id...}", mutating("models:manage", models.use))
   add("GET /app/models/m/{id...}", need("models:read", models.details))
+  add("POST /app/settings/context-size", mutating("models:manage", settings.contextSize))
   add("POST /app/models/placement/{id...}", mutating("models:manage", placement.placementPost))
   add("GET /app/models/import", need("models:manage", imports.importPage))
   add("POST /app/models/import/resolve", mutating("models:manage", imports.importResolve))

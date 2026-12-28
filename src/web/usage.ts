@@ -11,6 +11,7 @@ import { apiErrorMessage } from "./api.ts"
 import type { Data, UI } from "./core.ts"
 import { type Req, type Res, httpError } from "./http.ts"
 import { num, parseInteger, parseJSON } from "./json.ts"
+import { usageChart } from "./usageChart.ts"
 import { isObject } from "../shared/guards.ts"
 
 /** What this is, on every state of the page. */
@@ -175,6 +176,7 @@ const usageData = Effect.fnUntraced(function* (u: UI, r: Req, notice: string, fa
   data.RetentionDays = num(report.retentionDays)
   data.Empty = totals.requests === 0
   data.Totals = figures(totals)
+  data.Chart = usageChart(report)
   const rows: Array<UsageRow> = []
   for (const g of Array.isArray(report.groups) ? report.groups : []) {
     if (!isObject(g)) continue

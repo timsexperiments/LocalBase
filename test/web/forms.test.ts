@@ -252,6 +252,20 @@ describe("settings", () => {
       form: { enabled: "on" },
       sends: ["POST /_localbase/update", { action: "set-check", enabled: true }]
     },
+    "a context size for every model": {
+      app: idle,
+      post: "/app/settings/context-size",
+      form: { size: "32768" },
+      sends: ["PUT /_localbase/context-size", { contextSize: 32768 }],
+      says: ["applies the next time"]
+    },
+    "an automatic context size": {
+      app: idle,
+      post: "/app/settings/context-size",
+      form: { size: "auto" },
+      sends: ["PUT /_localbase/context-size", { contextSize: null }]
+    },
+    "no context size": { post: "/app/settings/context-size", form: { size: "big" }, status: 400 },
     "the computer's name, trimmed": {
       app: { api: { "PUT ": { name: "Attic Mac", nameSource: "setting" } } },
       post: "/app/settings/computer-name",
@@ -411,23 +425,21 @@ describe("models", () => {
       { action: "install-recipe", modelId: "rec" },
       "Installing Recipe Model (rec)."
     ),
-    "a placement, with its context size when that changed": place(
+    "a placement": place(
       {
         action: "save",
         mode: "custom",
         gpu_layers: "10",
-        cpu_moe_layers: "",
-        context_size: "32768",
-        context_size_was: "16384"
+        cpu_moe_layers: ""
       },
-      [`PUT ${placement}`, { mode: "custom", gpuLayers: 10, contextSize: 32768 }]
+      [`PUT ${placement}`, { mode: "custom", gpuLayers: 10 }]
     ),
     "the automatic placement again": place({ action: "reset" }, [`DELETE ${placement}`, {}])
   })
 
   test("a placement leaves out what wasn't changed", async () => {
     const app = openApp(idle)
-    const form = { action: "save", mode: "auto", cpu_moe_layers: "", context_size: "16384", context_size_was: "16384" }
+    const form = { action: "save", mode: "auto", cpu_moe_layers: "" }
     await app.post(`/app/models/placement/${CHAT_MODEL}`, form)
     expect(Object.keys(app.api.sent[0]!)).toEqual(["mode"])
   })

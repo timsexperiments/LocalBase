@@ -4,21 +4,24 @@
   {{template "page-head" (dict "Href" "/app/models/get" "Back" "Get models" "ID" "import-title" "Title" "Import a model")}}
   <p class="page-lead">Bring a model file from a Hugging Face repository or a direct link. Nothing downloads until you confirm. {{.Trust}}</p>
   <form class="group-card mt-5 grid gap-3" hx-post="/app/models/import/resolve" hx-target="#import-plan" hx-swap="outerHTML">
-    <label class="grid gap-1"><span class="field-label">Source</span>
+    <label class="grid gap-1"><span class="field-label">Hugging Face repository or link</span>
       <input class="input" name="source" required autocomplete="off" spellcheck="false" placeholder="org/repo or https://…" value="{{.Form.Source}}"></label>
-    <div class="grid gap-3 min-[600px]:grid-cols-2">
+    <details class="disclosure">
+    <summary>More options</summary>
+    <div class="mt-2 grid gap-3 min-[600px]:grid-cols-2">
       <label class="grid gap-1"><span class="field-label">File in the repository <span class="font-normal text-muted">(optional)</span></span>
         <input class="input" name="file" autocomplete="off" spellcheck="false" value="{{.Form.File}}"></label>
       <label class="grid gap-1"><span class="field-label">What it does</span>
-        <select class="input" name="task"><option value="">From the source</option>{{range .Tasks}}<option value="{{.}}">{{.}}</option>{{end}}</select></label>
-      <label class="grid gap-1"><span class="field-label">Auth profile <span class="font-normal text-muted">(private headers)</span></span>
-        <select class="input" name="auth_profile"><option value="">None</option>{{range .Profiles}}<option value="{{.}}">{{.}}</option>{{end}}</select></label>
+        <select class="input" name="task"><option value="">From the source</option>{{template "task-options" .Tasks}}</select></label>
+      {{if .Profiles}}<label class="grid gap-1"><span class="field-label">Auth profile <span class="font-normal text-muted">(private headers)</span></span>
+        <select class="input" name="auth_profile"><option value="">None</option>{{range .Profiles}}<option value="{{.}}">{{.}}</option>{{end}}</select></label>{{end}}
       <label class="grid gap-1"><span class="field-label">Model id <span class="font-normal text-muted">(optional)</span></span>
         <input class="input" name="id" autocomplete="off" spellcheck="false" pattern="[a-z0-9][a-z0-9._-]{0,127}"></label>
       <label class="grid gap-1"><span class="field-label">SHA-256 you trust <span class="font-normal text-muted">(optional)</span></span>
         <input class="input" name="sha256" autocomplete="off" spellcheck="false" pattern="[0-9a-fA-F]{64}"></label>
     </div>
-    <label class="flex min-h-11 items-center gap-2 text-base"><input type="checkbox" name="allow_http" value="1" class="tick"> Allow a plain HTTP address (not encrypted)</label>
+    <label class="mt-2 flex min-h-11 items-center gap-2 text-base"><input type="checkbox" name="allow_http" value="1" class="tick"> Allow a plain HTTP address (not encrypted)</label>
+    </details>
     <button type="submit" class="btn btn-primary justify-self-start">Check source</button>
   </form>
   {{template "import-plan" .}}
@@ -37,7 +40,7 @@
       <dt class="text-muted">Source</dt><dd class="wrap-anywhere">{{.Display}}</dd>
       {{with .Revision}}<dt class="text-muted">Revision</dt><dd class="wrap-anywhere">{{.}} (fixed commit)</dd>{{end}}
       <dt class="text-muted">Model id</dt><dd class="wrap-anywhere">{{.ID}}</dd>
-      <dt class="text-muted">Task</dt><dd>{{if .Task}}{{.Task}}{{else}}Not stated by the source. Choose what it does above.{{end}}</dd>
+      {{if .Task}}<dt class="text-muted">What it does</dt><dd>{{taskName .Task}}</dd>{{end}}
       {{with .License}}<dt class="text-muted">License</dt><dd>{{.}}</dd>{{end}}
       <dt class="text-muted">Download</dt><dd>{{if .SizeKnown}}{{size .TotalBytes}}{{else}}Size checked when you confirm{{end}}</dd>
     </dl>
@@ -48,12 +51,17 @@
     {{else}}
     <ul class="space-y-1 text-sm">{{range .Files}}<li class="wrap-anywhere"><span class="font-semibold">{{.Filename}}</span> · {{.Role}}{{if .SizeBytes}} · {{size .SizeBytes}}{{end}} · {{if eq .HashTrust "authoritative"}}publisher checksum{{else if eq .HashTrust "user"}}your checksum{{else}}checksum recorded after download (identity only){{end}}</li>{{end}}</ul>
     {{end}}
-    <label class="grid gap-1"><span class="field-label">Backend</span>
+    {{if not .Task}}<label class="grid gap-1"><span class="field-label">What it does</span>
+      <select class="input" name="task" required><option value="">Choose, because the source doesn’t say</option>{{template "task-options" $.Tasks}}</select></label>{{end}}
+    <details class="disclosure"{{if not $.Recommended}} open{{end}}>
+    <summary>Backend: {{if $.Recommended}}{{$.Recommended}}{{else}}none detected yet{{end}}</summary>
+    <label class="mt-2 grid gap-1"><span class="field-label">Backend</span>
       <select class="input" name="backend">
         <option value="auto">Automatic{{if $.Recommended}}: {{$.Recommended}}{{else}} (none detected yet){{end}}</option>
         {{range $.Options}}<option value="{{.ID}}">{{.Name}} · {{.RatingLabel}} · {{.Install}}</option>{{end}}
       </select></label>
-    <p class="text-sm text-muted">{{if $.Recommended}}Detected from the source’s metadata and checked again after download.{{else}}Nothing was detected as compatible. You can still download it and choose any backend now or later.{{end}}</p>
+    <p class="mt-2 text-sm text-muted">{{if $.Recommended}}Detected from the source’s metadata and checked again after download.{{else}}Nothing was detected as compatible. You can still download it and choose any backend now or later.{{end}}</p>
+    </details>
     <input type="hidden" name="token" value="{{$.Token}}">
     {{if .Custom}}<label class="flex min-h-11 items-center gap-2 text-base"><input type="checkbox" name="confirm" value="1" required class="tick"> I trust this source{{if $.Insecure}} and accept the unencrypted transfer{{end}}</label>{{end}}
     <button type="submit" class="btn btn-primary justify-self-start">Download</button>
@@ -62,6 +70,8 @@
   {{template "import-job" .}}
 </div>
 {{end}}
+
+{{define "task-options"}}{{range .}}<option value="{{.}}">{{taskName .}}</option>{{end}}{{end}}
 
 {{define "import-job"}}
 {{with .Job}}

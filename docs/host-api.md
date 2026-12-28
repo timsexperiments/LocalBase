@@ -41,6 +41,8 @@ Needs `models:read`.
 
 **Computer name:** `PUT /_localbase/computer-name` with `{"name": "…"}` sets it (`models:manage`, at most 64 characters). An empty name goes back to the machine's. It stays out of logs and diagnostics.
 
+**Context size:** `PUT /_localbase/context-size` with `{"contextSize": 32768}` fixes it for every chat model (`models:manage`). `null` goes back to as much as fits in memory. It applies the next time a model loads. In the web interface it is under Settings.
+
 ## `GET /_localbase/models/{id}/admission`
 
 Needs `models:read`. It says what a request would meet now, using the real admission path. It returns `modelId`, `runtime`, `admitted`, `requestedBytes`, `reserveBytes`, `availableBytes`, `pool`, `demandSource` and `refusal`.
