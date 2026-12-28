@@ -12,6 +12,7 @@ See the [versioning policy](docs/versioning.md) for what is stable before 1.0.
 - **Cancel a download, resume it or discard it,** on Models and on the model's page. Models shows a running download at the top.
 - **A model's page opens it where you use it:** "Chat", "Open in Image" and so on, with that model chosen. Backend, placement and files are under "Advanced".
 
+- **Search in Studio** takes several text files at once, and "Show in text" opens a passage where it stands in its file.
 - **Hugging Face results can be sorted by the latest change.** Over the API: `"sort": "updated"` in a `search` for `POST /_localbase/model-discovery`.
 
 ### Changed

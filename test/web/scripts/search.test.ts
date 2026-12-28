@@ -3,7 +3,8 @@
 import { describe, expect, test } from "bun:test"
 import { script } from "./support.ts"
 
-const { LIMITS, capPassages, closest, cosine, marks, rank, readFrom, splitText } = await script("search-core")
+const { LIMITS, capPassages, closest, cosine, joinFiles, marks, rank, readFrom, splitParts, splitText } =
+  await script("search-core")
 
 const words = (s: string) => s.split(/\s+/).filter(Boolean)
 
@@ -58,6 +59,21 @@ describe("splitText", () => {
     expect(splitText("")).toEqual([])
     expect(splitText(" \n\n\t \n")).toEqual([])
   })
+})
+
+test("several files become one text, and each passage keeps its own file and place", () => {
+  const { text, parts } = joinFiles([
+    { name: "a.md", text: "One.\n\nTwo." },
+    { name: "empty.txt", text: "" },
+    { name: "b.txt", text: "Three without an end" }
+  ])
+  const passages = splitParts(text, parts)
+  expect(passages.map((p: any) => [p.source, p.text])).toEqual([
+    ["a.md", "One."],
+    ["a.md", "Two."],
+    ["b.txt", "Three without an end"]
+  ])
+  for (const p of passages) expect(text.slice(p.start, p.end)).toBe(p.text)
 })
 
 describe("capPassages", () => {

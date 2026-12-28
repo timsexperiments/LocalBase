@@ -187,6 +187,13 @@ export const SEARCH_JOURNEYS: ReadonlyArray<Journey> = [
         const results = await ask(tab, "quokka gate")
         need(results[0] === "Passage 3 · notes.md", `results: ${results}`)
 
+        await tab.evaluate(click("[data-show-passage]"))
+        const source = `document.querySelector("#search-source[open] mark")?.textContent === "The quokka came to the gate."
+          && document.querySelector("#search-source-title").textContent === "notes.md"
+          && document.querySelector("[data-source-text]").textContent.startsWith("# Garden")`
+        await tab.until("the passage in its file", source)
+        await tab.evaluate(click("#search-source [data-close-sheet]"))
+
         const picture = join(dir, "picture.txt")
         await Bun.write(picture, new Uint8Array([0xff, 0xd8, 0xff, 0x00, 0x10]))
         await tab.chooseFile("[data-text-file]", picture)

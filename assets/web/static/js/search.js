@@ -3,14 +3,14 @@
 // vectors, and ranked here (search-core.js). The text and the vectors live in this module's memory
 // and nowhere else: not in localStorage, sessionStorage or IndexedDB, and the server keeps none of
 // it. Leaving the page, by a link or by closing it, forgets them.
-import { LIMITS, capPassages, closest, marks, readFrom, splitText } from "./search-core.js";
+import { LIMITS, capPassages, closest, joinFiles, marks, readFrom, splitParts, splitText } from "./search-core.js";
 
 const NOT_TEXT = "Choose a UTF-8 text or code file. PDF, Office documents, and archives are not supported.";
 
 // What the page holds. All of it is dropped by forget().
 let root = null;
-let doc = null; // the text: { text, source, passages, dropped }
-let file = null; // the file the text came from, while the box still holds its text: { name, text }
+let doc = null; // the text: { text, parts, passages, dropped }
+let files = null; // the files the text came from, while the box still holds it: { text, parts }
 let read = null; // what one model made of doc: { model, state } (state is readFrom's)
 let job = null; // what is being sent now: { kind: "text" | "question", model, controller, busy }
 let pending = null; // a question waiting for the text to be read
@@ -105,8 +105,8 @@ function failure(e, retry) {
 // takeText reads what the box holds now. Only a change starts again: the same text keeps what was read.
 function takeText() {
   const text = textBox()?.value ?? "";
-  const source = file && file.text === text ? file.name : "";
-  if (doc ? doc.text === text && doc.source === source : text === "") return;
+  const parts = files?.text === text ? files.parts : null;
+  if (doc ? doc.text === text && doc.parts === parts : text === "") return;
   stop();
   read = null;
   results = null;
@@ -114,7 +114,7 @@ function takeText() {
   error = null;
   modelChanged = false;
   if (text === "") doc = null;
-  else doc = { text, source, ...capPassages(splitText(text, { source })) };
+  else doc = { text, parts, ...capPassages(parts ? splitParts(text, parts) : splitText(text)) };
   draw();
   if (doc?.passages.length) readText();
 }
@@ -281,7 +281,7 @@ function drawResults() {
 }
 
 // One result: where it came from, how close it is next to the others of this search (never a number),
-// its text, and Copy.
+// its text, Show in text and Copy.
 function hitItem(hit) {
   const passage = doc.passages[hit.passage];
   const where = `search-where-${hit.passage}`;
@@ -292,25 +292,49 @@ function hitItem(hit) {
       el("span", { class: "transcribe-meter w-12 shrink-0", role: "img", "aria-label": hit.word }, fill),
       el("span", { id: where }, passage.source ? `Passage ${hit.passage + 1} · ${passage.source}` : `Passage ${hit.passage + 1}`)),
     el("p", { class: "whitespace-pre-wrap wrap-anywhere" }, passage.text),
-    el("button", { type: "button", class: "btn btn-quiet justify-self-start", "aria-describedby": where, "data-copy-passage": String(hit.passage) }, "Copy"));
+    el("div", { class: "flex flex-wrap gap-2" },
+      el("button", { type: "button", class: "btn btn-quiet", "aria-haspopup": "dialog", "aria-describedby": where, "data-show-passage": String(hit.passage) }, "Show in text"),
+      el("button", { type: "button", class: "btn btn-quiet", "aria-describedby": where, "data-copy-passage": String(hit.passage) }, "Copy")));
+}
+
+// showSource opens the text a passage is from (its whole file, when there are several) at the passage.
+function showSource(passage) {
+  if (!passage) return;
+  const { start, end } = doc.parts?.find((p) => p.start <= passage.start && passage.end <= p.end) ?? { start: 0, end: doc.text.length };
+  const mark = el("mark", { tabindex: "-1", class: "rounded bg-accent-soft text-ink" }, passage.text);
+  $("#search-source-title").textContent = passage.source || "Your text";
+  $("[data-source-text]").replaceChildren(doc.text.slice(start, passage.start), mark, doc.text.slice(passage.end, end));
+  $("#search-source").showModal();
+  mark.focus({ preventScroll: true });
+  mark.scrollIntoView({ block: "center" });
 }
 
 // --- what the person does -----------------------------------------------------------------
 
-async function takeFile(chosen) {
-  if (!chosen) return;
-  let text;
-  try {
-    text = new TextDecoder("utf-8", { fatal: true }).decode(await chosen.arrayBuffer());
-    if (text.includes("\0")) throw new Error("binary");
-  } catch {
-    error = { text: NOT_TEXT };
-    draw();
-    return;
+// takeFiles reads the chosen files into the box. One that isn't text is named, and the others are still read.
+async function takeFiles(chosen) {
+  if (!chosen.length) return;
+  const mine = root;
+  const read = await Promise.all(chosen.map(async (file) => {
+    try {
+      const text = new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer());
+      // The box holds line ends as \n, whatever the file has.
+      return text.includes("\0") ? null : { name: file.name, text: text.replace(/\r\n?/g, "\n") };
+    } catch {
+      return null;
+    }
+  }));
+  if (root !== mine) return; // the page was left meanwhile
+  const texts = read.filter(Boolean);
+  if (texts.length) {
+    files = joinFiles(texts);
+    textBox().value = files.text;
+    takeText();
   }
-  file = { name: chosen.name, text };
-  textBox().value = text;
-  takeText();
+  if (texts.length === chosen.length) return;
+  const refused = chosen.filter((_, i) => !read[i]).map((file) => file.name).join(", ");
+  error = { text: chosen.length === 1 ? NOT_TEXT : `Not read: ${refused}. ${NOT_TEXT}` };
+  draw();
 }
 
 async function copy(button) {
@@ -332,7 +356,7 @@ function onClick(event) {
   else if (t.closest("[data-pick-text]")) $("[data-text-file]").click();
   else if (t.closest("[data-clear-text]")) {
     textBox().value = "";
-    file = null;
+    files = null;
     takeText();
     textBox().focus();
   } else if (t.closest("[data-cancel]")) {
@@ -347,13 +371,14 @@ function onClick(event) {
     results.shown = results.hits.length;
     drawResults();
     $("[data-result-list]").children[from]?.focus();
-  } else if (t.closest("[data-copy-passage]")) copy(t.closest("[data-copy-passage]"));
+  } else if (t.closest("[data-show-passage]")) showSource(doc?.passages[Number(t.closest("[data-show-passage]").dataset.showPassage)]);
+  else if (t.closest("[data-copy-passage]")) copy(t.closest("[data-copy-passage]"));
 }
 
 function onChange(event) {
   const t = event.target;
   if (t.matches("[data-text-file]")) {
-    takeFile(t.files?.[0]);
+    takeFiles([...t.files]);
     t.value = ""; // the same file chosen again is read again
   } else if (t.name === "model" && read && read.model !== model()) {
     // Vectors from two models can't be compared: the text is read again with the new one.
@@ -372,7 +397,8 @@ function onChange(event) {
 
 function forget() {
   stop();
-  doc = file = read = results = error = pending = null;
+  $("[data-source-text]")?.replaceChildren();
+  doc = files = read = results = error = pending = null;
   lastQuestion = "";
   modelChanged = false;
 }
@@ -389,6 +415,7 @@ function init() {
   root.addEventListener("click", onClick);
   root.addEventListener("change", onChange);
   $("#search-text").addEventListener("close", takeText);
+  $("#search-source").addEventListener("close", () => $("[data-source-text]")?.replaceChildren());
   form().addEventListener("submit", (event) => {
     event.preventDefault();
     const question = prompt().value.trim();
