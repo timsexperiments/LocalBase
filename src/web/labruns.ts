@@ -101,7 +101,7 @@ export interface LabNote {
 export const pictureOf = (d: NoteData, index: string): LabPicture | undefined =>
   d.pictures.find((p) => p.Index === index)
 
-/** The notes kept, across everyone. */
+/** The notes kept, across everyone. Over it, whoever has the most loses their oldest. */
 export const NOTE_LIMIT = 512
 
 /** How long a note lasts: twice its result. A function, as lab.ts and this module import each other. */
@@ -118,14 +118,16 @@ export class LabNotes {
   put(owner: string, id: string, prompt: string): void {
     const now = Date.now()
     for (const [k, v] of this.items) if (now - v.at > noteTTL()) this.items.delete(k)
-    // Notes are small; the cap only stops them growing without end. The oldest goes first.
     while (this.items.size >= NOTE_LIMIT) {
-      let oldest: string | undefined
+      const each = new Map<string, number>()
+      for (const v of this.items.values()) each.set(v.owner, (each.get(v.owner) ?? 0) + 1)
+      const most = Math.max(...each.values())
+      let oldest: readonly [string, LabNote] | undefined
       for (const [k, v] of this.items) {
-        if (oldest === undefined || v.at < (this.items.get(oldest) as LabNote).at) oldest = k
+        if (each.get(v.owner) === most && (oldest === undefined || v.at < oldest[1].at)) oldest = [k, v]
       }
       if (oldest === undefined) break
-      this.items.delete(oldest)
+      this.items.delete(oldest[0])
     }
     this.items.set(id, {
       owner,
@@ -263,7 +265,8 @@ export interface LabItemView {
   Look: string
   LookName: string
   Model: string
-  Seed: number
+  /** "" when it isn't known. */
+  Seed: string
   /** Started from a picture. */
   Edited: boolean
   From: string
@@ -318,7 +321,7 @@ export const itemView = (v: Partial<LabItemView>): LabItemView => ({
   Look: "",
   LookName: "",
   Model: "",
-  Seed: 0,
+  Seed: "",
   Edited: false,
   From: "",
   Change: "",
@@ -393,7 +396,7 @@ export const labItem = Effect.fnUntraced(function* (u: UI, r: Req, run: LabRun) 
       v.Size = q.Size
       v.Look = q.Look
       v.LookName = lookByID(q.Look).Name
-      v.Seed = q.Seed
+      v.Seed = String(q.Seed)
       for (const [shape, sizes] of Object.entries(IMAGE_SHAPES)) {
         if (sizes.standard === q.Size || sizes.large === q.Size) v.Shape = shape
       }

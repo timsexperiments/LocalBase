@@ -227,6 +227,10 @@ const transcriptFields = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   const run = yield* findRun(u, r, r.pathValue("id"))
   if (run === undefined) return yield* transcriptGone(u, r, w)
   const v = yield* labItem(u, r, run)
+  if ((v.Segments?.length ?? 0) > TRANSCRIPT_LINES) {
+    const most = TRANSCRIPT_LINES.toLocaleString("en-US")
+    return yield* transcriptError(u, r, w, `This transcript has more than ${most} lines, too many to correct here.`)
+  }
   v.Editing = v.Transcript !== ""
   yield* u.fragment(w, "lab", "lab-item", v)
 })
@@ -240,14 +244,19 @@ const transcriptError = (u: UI, r: Req, w: Res, message: string) => {
 const transcriptGone = (u: UI, r: Req, w: Res) =>
   transcriptError(u, r, w, "This transcript is no longer here. Transcripts stay for 30 minutes.")
 
-/** Room for the longest recording's words, in any script. */
-export const TRANSCRIPT_FORM_LIMIT = 1 << 20
+/** The longest recording that fits is under 15 minutes: room for eleven lines a second. */
+export const TRANSCRIPT_LINES = 10_000
+/** Room for as many lines, with what the form writes around each, and the words in any script. */
+export const TRANSCRIPT_FORM_LIMIT = 4 << 20
 
 /** Saves corrected lines: every later copy and export has them. A line left empty goes. */
 export const labTranscriptSave = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   const id = r.pathValue("id")
-  const form = yield* r.multipartForm()
-  const lines = (form?.get("line") ?? []).map((p) => (p.isFile ? "" : p.value))
+  const form = yield* r.multipartForm(TRANSCRIPT_LINES)
+  if (form === undefined) {
+    return yield* transcriptError(u, r, w, "These corrections are too long or could not be read, so nothing was saved.")
+  }
+  const lines = (form.get("line") ?? []).map((p) => (p.isFile ? "" : p.value))
   const run = yield* findRun(u, r, id)
   const d = notesOf(u).get(ownerOf(u, r), id)?.data
   if (run === undefined || d === undefined || d.text === "") return yield* transcriptGone(u, r, w)

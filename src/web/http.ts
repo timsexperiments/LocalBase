@@ -100,15 +100,15 @@ export class Req {
     return this.postForm?.get(name) ?? this.queryGet(name)
   }
 
-  /** The parts of a multipart body under the route's limit; undefined when it can't be read. */
-  multipartForm(): Effect.Effect<Form | undefined> {
+  /** The parts of a multipart body under the route's limit, `most` of them; undefined when it can't be read. */
+  multipartForm(most?: number): Effect.Effect<Form | undefined> {
     const self = this
     return Effect.gen(function* () {
       const contentType = self.header("content-type")
       if (!contentType.toLowerCase().startsWith("multipart/form-data")) return undefined
       const b = yield* self.body(self.bodyLimit)
       if (b === undefined) return undefined
-      const res = readMultipart(contentType, b)
+      const res = readMultipart(contentType, b, most)
       return "form" in res ? res.form : undefined
     })
   }

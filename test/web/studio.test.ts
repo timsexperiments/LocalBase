@@ -9,6 +9,7 @@ import { readMultipart } from "../../src/gateway/httpx/multipart.ts"
 import { Req } from "../../src/web/http.ts"
 import { RESULT_BYTES, RESULT_BYTES_EACH, RESULT_LIMIT, RESULT_TTL, ResultStore, results } from "../../src/web/lab.ts"
 import { LabNotes, NOTE_LIMIT, decodeRun, labItem, notesOf } from "../../src/web/labruns.ts"
+import { TRANSCRIPT_LINES } from "../../src/web/labtranscript.ts"
 import type { Voice } from "../../src/voices/voices.ts"
 import { run } from "../library/helpers.ts"
 import { type APICall, type AppOptions, base64, bytes, computer, expectText, openApp, person } from "./harness.ts"
@@ -401,6 +402,20 @@ describe("a transcript", () => {
     await refused(["Ana called.", "She'll be late."], "no longer here")
   })
 
+  test("of as many lines as the longest recording has is corrected, and a longer one says why not", async () => {
+    const of = (n: number) => {
+      const segments = Array.from({ length: n }, (_, i) => ({ start: i, end: i + 1, text: ` w${i}` }))
+      return { text: segments.map((s) => s.text).join(""), segments }
+    }
+    const long = await openTranscript(of(TRANSCRIPT_LINES))
+    const lines = Array.from({ length: TRANSCRIPT_LINES }, (_, i) => (i === 1500 ? "corrected" : `w${i}`))
+    await long.save(lines)
+    expect((await long.files())[0]).toContain("w1499 corrected w1501")
+    const tooLong = await openTranscript(of(TRANSCRIPT_LINES + 1))
+    expectText((await tooLong.studio.get(`${SEND}/run_1/edit`)).body, ["more than 10,000 lines"], ['name="line"'])
+    expectText((await tooLong.save([...lines, "x"])).body, ["too long or could not be read"], ["another tab"])
+  })
+
   test("in Cantonese is asked for only from a model that knows it", async () => {
     const studio = openStudio()
     const send = (model: string) => studio.upload(SEND, { model, language: "yue" }, { file: ["a.wav", "RIFF"] })
@@ -440,11 +455,11 @@ describe("a transcript", () => {
 
 describe("a recorded voice", () => {
   const [OWN, CLONES] = ["kokoro-82m-v1.0-q8", "qwen3-tts-1.7b-base-q4_k_m"] as const
-  const page = async (installed: ReadonlyArray<string>) => {
+  const page = async (installed: ReadonlyArray<string>, asked = "voice-1") => {
     const voice: Voice = { ...({} as Voice), id: "voice-1", name: "Mine" }
     const deps = await computer({ installed, selected: { tts: [...installed] } })
     const studio = openStudio({ ...deps, voices: () => Effect.succeed([voice]) })
-    return (await studio.get("/app/studio/speech?voice=voice-1")).main
+    return (await studio.get("/app/studio/speech?voice=" + asked)).main
   }
   const chosen = (main: string, name: string) =>
     [...main.matchAll(new RegExp(`name="${name}" value="([^"]+)"[^>]*checked`, "g"))].map((m) => m[1])
@@ -452,7 +467,12 @@ describe("a recorded voice", () => {
   test("opens in Speech already chosen, with a model that can speak in it", async () => {
     const main = await page([OWN, CLONES])
     expect([chosen(main, "model"), chosen(main, "voice")]).toEqual([[CLONES], ["voice-1"]])
-    expectText(await page([OWN]), ["can use your own voices"])
+    expectText(main, [], ["no longer here"])
+    expectText(await page([OWN]), ["can use your own voices"], ["no longer here"])
+  })
+
+  test("that was deleted says so in Speech", async () => {
+    expectText(await page([OWN, CLONES], "voice-2"), ["That voice is no longer here"])
   })
 })
 
@@ -529,6 +549,8 @@ describe("a video", () => {
     const seeds = app.api.sent.map((s) => s.seed)
     expect(seeds).toEqual([expect.any(Number), expect.any(Number), 7])
     expect(seeds[0]).not.toBe(seeds[1])
+    await send("0")
+    expectText((await app.get(page)).body, [" · Seed 0"])
     app.api.clear()
     expectText((await send("-1")).body, ["whole number up to"])
     expect(app.api.changes).toEqual([])
@@ -554,11 +576,22 @@ describe("what the Studio keeps", () => {
     put(store, "a", 50)
     put(store, "a", 50)
     expect([store.get("a", first), store.get("b", other) === undefined]).toEqual([undefined, false])
-    expect(store.each.get("a")).toBeLessThanOrEqual(RESULT_BYTES_EACH)
+    expect(store.each.get("a")?.bytes).toBeLessThanOrEqual(RESULT_BYTES_EACH)
     put(store, "c", 120)
     expect(store.bytes).toBeLessThanOrEqual(RESULT_BYTES)
     for (let i = 0; i < RESULT_LIMIT + 5; i++) store.put("a", "image/png", bytes("x"))
-    expect(store.items.size).toBe(RESULT_LIMIT)
+    expect(store.each.get("a")?.count).toBe(RESULT_LIMIT)
+  })
+
+  test("is not pushed out by someone who keeps more", () => {
+    const store = new ResultStore()
+    const small = put(store, "b", 1)
+    for (let i = 0; i < RESULT_LIMIT * 2; i++) store.put("a", "image/png", bytes("x"))
+    for (const owner of ["a", "c", "d", "a", "c", "d"]) for (let i = 0; i < 4; i++) put(store, owner, 30)
+    expect(store.get("b", small)).toBeDefined()
+    expect(store.bytes).toBeLessThanOrEqual(RESULT_BYTES)
+    const held = [...store.items.values()].reduce((sum, it) => sum + it.body.length, 0)
+    expect([held, store.order.length]).toEqual([store.bytes, store.items.size])
   })
 
   test("goes once it is too old", () => {
@@ -573,6 +606,13 @@ describe("what the Studio keeps", () => {
     const notes = new LabNotes()
     for (let i = 0; i <= NOTE_LIMIT; i++) notes.put("a", `run${i}`, "words")
     expect([notes.items.size, notes.get("a", `run${NOTE_LIMIT}`) === undefined]).toEqual([NOTE_LIMIT, false])
+  })
+
+  test("keeps the notes of someone with few when another has many", () => {
+    const notes = new LabNotes()
+    notes.put("b", "mine", "words")
+    for (let i = 0; i <= NOTE_LIMIT; i++) notes.put("a", `run${i}`, "words")
+    expect([notes.get("b", "mine")?.prompt, notes.get("a", "run0")]).toEqual(["words", undefined])
   })
 })
 

@@ -1,5 +1,5 @@
 import "./icon-names.js";
-import { canRecord, record } from "./record.js";
+import { canRecord, isRecording, record } from "./record.js";
 
 // The Transcribe studio: a recording or a file, and a transcript whose times move the player.
 // Recording is record.js; converting and sending is audio.js.
@@ -79,13 +79,16 @@ document.addEventListener("htmx:afterSettle", () => {
 });
 
 async function startRecording() {
+  if (isRecording()) return;
   if (!canRecord()) {
     say("This browser can’t record here. Choose a file instead.");
     return;
   }
   say("Allow the microphone to start recording.");
   try {
-    session = await record({ find: q, max: MAX_SECONDS, done: finishRecording });
+    const started = await record({ find: q, max: MAX_SECONDS, done: finishRecording });
+    if (!started) return;
+    session = started;
   } catch (error) {
     say(error.message);
     return;
@@ -164,12 +167,22 @@ function markLine(audio) {
 const edits = () => [...document.querySelectorAll("[data-transcript-edit] textarea")];
 const unsaved = () => edits().some((area) => area.value !== area.defaultValue);
 
-// All heights are read before any is set, so a long transcript is laid out once.
-function fitLines() {
-  const lines = edits().filter((area) => area.hasAttribute("data-grow") && !area.style.height);
+// Each line's field is as tall as its words. All heights are read before any is set, so a long
+// transcript is laid out once.
+function fitLines(lines) {
+  lines.forEach((area) => (area.style.height = "auto"));
   const heights = lines.map((area) => area.scrollHeight);
   lines.forEach((area, i) => (area.style.height = `${heights[i] + 2}px`));
 }
+const lineFields = () => edits().filter((area) => area.hasAttribute("data-line"));
+let fittedTo = window.innerWidth;
+window.addEventListener("resize", () => {
+  if (window.innerWidth === fittedTo) return; // a phone's keyboard or address bar
+  fittedTo = window.innerWidth;
+  const top = window.scrollY; // the page is short for a moment while its fields are measured
+  fitLines(lineFields());
+  window.scrollTo(0, top);
+});
 document.addEventListener("htmx:afterSettle", (event) => {
   // Chrome leaves a player htmx has moved without its controls until they are switched on again.
   const player = event.target.querySelector?.("audio[hx-preserve]");
@@ -177,7 +190,7 @@ document.addEventListener("htmx:afterSettle", (event) => {
     player.controls = false;
     player.controls = true;
   }
-  fitLines();
+  fitLines(lineFields().filter((area) => !area.style.height));
   // The fields were just opened: event.target is the new item.
   event.target.querySelector?.(":scope > [data-transcript-edit] textarea")?.focus({ preventScroll: true });
 });
@@ -211,6 +224,7 @@ function findLanguage(typed) {
 document.addEventListener("input", (event) => {
   if (event.target.matches?.("[data-language-find]")) findLanguage(event.target.value);
   if (event.target.matches?.("[data-words]")) syncWords();
+  if (event.target.matches?.("[data-line]")) fitLines([event.target]);
 });
 document.addEventListener("keydown", (event) => {
   if (event.key !== "Enter" || event.isComposing || !event.target.matches?.("[data-language-find], [data-words]")) return;

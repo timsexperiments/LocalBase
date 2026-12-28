@@ -42,6 +42,26 @@ export const fill = (selector: string, value: string) => `(() => {
 
 export const click = (selector: string) => `document.querySelector(${JSON.stringify(selector)}).click()`
 
+/** Nothing is being put in the page by htmx: a click in the moments that takes is lost. */
+export const IS_SETTLED = `!document.querySelector(".htmx-added, .htmx-swapping, .htmx-settling")`
+
+/** Makes the microphone take a while to open, and keeps every one for liveMicrophones. */
+export const slowMicrophone = `(() => {
+  const open = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+  window.microphones = [];
+  navigator.mediaDevices.getUserMedia = async (asked) => {
+    window.microphoneAsks = (window.microphoneAsks ?? 0) + 1;
+    const stream = await open(asked);
+    window.microphones.push(...stream.getTracks());
+    await new Promise((done) => setTimeout(done, 300));
+    window.microphonesGiven = (window.microphonesGiven ?? 0) + 1;
+    return stream;
+  };
+})()`
+
+/** Every microphone asked for has opened, and is off again. */
+export const MICROPHONES_OFF = `window.microphoneAsks > 0 && window.microphonesGiven === window.microphoneAsks && window.microphones.every((track) => track.readyState === "ended")`
+
 /** How many runs the gateway still holds for this person. */
 export const RUN_COUNT = `fetch("/app/api/_localbase/runs", { headers: { "x-localbase-ui": "1" } }).then((r) => r.json()).then((b) => b.data.length)`
 
@@ -97,9 +117,9 @@ export const chooseOwnPicture = async (tab: Tab) => {
 }
 
 /** Transcribes a file's few lines, which the fake backend always hears the same. */
-export const makeTranscript = async (tab: Tab, dir: string) => {
-  const file = join(dir, "harbor walk.wav")
-  await Bun.write(file, wav(4))
+export const makeTranscript = async (tab: Tab, dir: string, name = "harbor walk.wav", seconds = 4) => {
+  const file = join(dir, name)
+  await Bun.write(file, wav(seconds))
   await tab.chooseFile("form[data-transcribe] input[type=file]", file)
 }
 

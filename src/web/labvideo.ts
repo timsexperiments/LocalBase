@@ -357,7 +357,7 @@ const videoItem = (u: UI, job: VideoJobView, note: LabNote | undefined): LabItem
     const q = note.data.video
     if (q !== undefined) {
       v.Again = true
-      v.Seed = q.Seed
+      v.Seed = String(q.Seed)
       if (q.Picture !== "") v.Thumb = "/app/lab/results/" + q.Picture
       const m = videoModel(u, q.Model)
       if (m !== undefined) {

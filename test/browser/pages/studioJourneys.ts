@@ -7,15 +7,18 @@ import {
   chooseOwnPicture,
   click,
   fill,
+  IS_SETTLED,
   type Journey,
   makeInStudio,
   LAST_REPLY,
   makePicture,
   makeTranscript,
+  MICROPHONES_OFF,
   need,
   openNewChat,
   RUN_COUNT,
-  sendMessage
+  sendMessage,
+  slowMicrophone
 } from "./journey.ts"
 import type { Tab } from "./tab.ts"
 
@@ -24,7 +27,7 @@ const newestSays = (text: string) => `(${NEWEST}?.textContent ?? "").includes(${
 /** Presses a button of the newest item once htmx has bound it, which is a moment after each swap. */
 const pressInNewest = async (tab: Tab, label: string) => {
   const press = `(() => {
-    if (document.querySelector(".htmx-added, .htmx-swapping, .htmx-settling")) return false;
+    if (!(${IS_SETTLED})) return false;
     const named = (button) => (button.getAttribute("aria-label") ?? button.textContent.trim()).startsWith("${label}");
     const button = [...(${NEWEST}?.querySelectorAll("button") ?? [])].find(named);
     button?.click();
@@ -165,6 +168,27 @@ export const STUDIO_JOURNEYS: ReadonlyArray<Journey> = [
     }
   },
   {
+    name: "a picture to animate is kept when the video model changes while it loads",
+    run: async ({ tab }) => {
+      await makePicture(tab, "a paper kite")
+      const link = await tab.evaluate(`document.querySelector("#lab-items > li a[href*='video?picture=']").href`)
+      const release = Promise.withResolvers<undefined>()
+      const stop = await tab.intercept("*/app/lab/results/*", () => release.promise)
+      try {
+        await tab.evaluate(`location.href = ${JSON.stringify(link)}`)
+        const model = `document.querySelector("form[data-video-form] [name=model]")`
+        await tab.until("the video form", `location.pathname === "/app/studio/video" && !!${model} && ${IS_SETTLED}`)
+        await tab.evaluate(`${model}.dispatchEvent(new Event("change", { bubbles: true }))`)
+        release.resolve(undefined)
+        await tab.until("the starting picture", `document.querySelector("[data-video-source]").files.length === 1`)
+        need(await tab.evaluate(`!document.querySelector("[data-video-start]").hidden`), "the picture isn't shown")
+      } finally {
+        release.resolve(undefined)
+        await stop()
+      }
+    }
+  },
+  {
     name: "a language is found by its own name, and a corrected transcript is what its files hold",
     run: async ({ tab, dir }) => {
       await tab.open("/app/studio/transcribe")
@@ -200,6 +224,93 @@ export const STUDIO_JOURNEYS: ReadonlyArray<Journey> = [
       const file = `fetch(${NEWEST}.querySelector("a[href*='format=srt']").href)`
       const srt = await tab.evaluate(`${file}.then(async (r) => r.headers.get("content-disposition") + await r.text())`)
       need(/harbor walk\.srt/.test(srt) && /terns/.test(srt) && !/gulls/.test(srt), `SRT: ${srt}`)
+    }
+  },
+  {
+    name: "transcript corrections stay while another one is made, the player plays on, and lines fit their fields",
+    run: async ({ tab, dir }) => {
+      await tab.open("/app/studio/transcribe")
+      const before = await tab.evaluate(`${NEWEST}?.id ?? ""`)
+      await makeTranscript(tab, dir, "long walk.wav", 30)
+      const made = `!!${NEWEST}?.querySelector("[data-seek]") && ${NEWEST}.id !== ${JSON.stringify(before)} && ${IS_SETTLED}`
+      await tab.until("the transcript", made, 30_000)
+      const id = await tab.evaluate(`${NEWEST}.id`)
+      const item = `document.getElementById(${JSON.stringify(id)})`
+      const audio = `${item}.querySelector("audio")`
+      await tab.until("the player", `${audio}.readyState > 0`)
+      await tab.evaluate(
+        `${item}.querySelectorAll("[data-seek]")[1].click(); ${audio}.addEventListener("pause", () => { window.paused = true; })`
+      )
+      await tab.until("the player to play", `${audio}.currentTime > 1.3`)
+      await pressInNewest(tab, "Correct the words")
+      const line = `${item}.querySelectorAll("textarea[name=line]")[1]`
+      await tab.until("the lines", `!!${line} && ${IS_SETTLED}`)
+      const at = await tab.evaluate(`${audio}.currentTime`)
+      await tab.until("the player to play on", `!${audio}.paused && ${audio}.currentTime > ${at} + 0.3`)
+
+      const words = "A few terns circled above the boats, and then they came down to the water one after the other."
+      await tab.evaluate(
+        `${line}.value = ${JSON.stringify(words)}; ${line}.dispatchEvent(new Event("input", { bubbles: true }))`
+      )
+      const fits = `${line}.scrollHeight <= ${line}.clientHeight + 1`
+      need(await tab.evaluate(fits), "the line is cut off once typed")
+      const tall = await tab.evaluate(`${line}.clientHeight`)
+      await tab.setScreen(320)
+      await tab.until("the line to fit a narrower screen", `${fits} && ${line}.clientHeight > ${tall}`)
+      await tab.setScreen(390)
+      await tab.until("the line to fit the wider screen", `${fits} && ${line}.clientHeight === ${tall}`)
+
+      await tab.evaluate(fill("[data-words]", "fake:slow"))
+      await makeTranscript(tab, dir)
+      await tab.until("another being made", `${NEWEST}.id !== ${JSON.stringify(id)} && ${newestSays("Stop")}`)
+      await tab.until("the other one", `!!${NEWEST}.querySelector("[data-seek]") && ${IS_SETTLED}`, 30_000)
+      need((await tab.evaluate(`${line}?.value`)) === words, "the correction is gone")
+      need(await tab.evaluate(`!window.paused && !${audio}.paused`), "the player stopped")
+    }
+  },
+  {
+    name: "a transcript of a file with HTML in its name shows the name and doesn't run it",
+    run: async ({ tab, dir }) => {
+      const name = `<img src=x onerror="window.injected=1">`
+      await tab.open("/app/studio/transcribe")
+      await makeTranscript(tab, dir, `${name}.wav`)
+      await tab.until("the name", `${newestSays(name)} && !!${NEWEST}.querySelector("[data-seek]")`, 30_000)
+      await tab.open("/app/studio")
+      await tab.until(
+        "the name under Recent",
+        `document.querySelector("main").textContent.includes(${JSON.stringify(name)})`
+      )
+      need(!(await tab.evaluate(`!!window.injected || !!document.querySelector("img[src=x]")`)), "the name was HTML")
+    }
+  },
+  {
+    name: "recording ends every microphone after two presses, and when the page or sheet goes while it opens",
+    run: async ({ tab }) => {
+      await tab.open("/app/studio/transcribe")
+      await tab.evaluate(slowMicrophone)
+      const press = click("[data-record-start]")
+      await tab.evaluate(`${press}; ${press}`)
+      await tab.until("the recording", `!document.querySelector("[data-record-panel]").hidden`)
+      await tab.evaluate(press)
+      await Bun.sleep(1000) // a recording needs a length, and another microphone the time to open
+      await tab.evaluate(click("[data-record-stop]"))
+      await tab.until("every microphone to be off", MICROPHONES_OFF)
+      need((await tab.evaluate("window.microphoneAsks")) === 1, "a second press asked for the microphone again")
+
+      await tab.until("the transcript", `!!${NEWEST}?.querySelector("[data-seek]") && ${IS_SETTLED}`, 30_000)
+      await tab.evaluate(`${press}; ${click("nav a[href='/app/voices']")}`)
+      await tab.until("My voices", `!!document.querySelector("#voice-add")`)
+      need(await tab.evaluate("!!window.microphones"), "the page loaded anew, so this shows nothing")
+      await tab.until("the microphone to be off after leaving", MICROPHONES_OFF)
+
+      await tab.until("the page to settle", IS_SETTLED)
+      const record = click("#voice-add [data-record]")
+      await tab.evaluate(`${click("[data-open-sheet=voice-add]")}; ${record}; ${record}`)
+      const asks = await tab.evaluate("window.microphoneAsks")
+      need(asks === 3, `it asked for the microphone ${asks} times, not 3`)
+      await tab.evaluate(`document.getElementById("voice-add").close()`)
+      await tab.until("the microphone to be off after closing", MICROPHONES_OFF)
+      need(await tab.evaluate(`document.querySelector("#voice-add [data-record-panel]").hidden`), "it still records")
     }
   },
   {

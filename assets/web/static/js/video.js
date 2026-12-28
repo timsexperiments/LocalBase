@@ -6,7 +6,7 @@ import { coverPicture, openPicture } from "./picture.js";
 // picture the model accepts. The picture as chosen is kept for as long as the form, to crop it again
 // for another model.
 
-const chosen = new WeakMap(); // form -> { file, turn }
+const chosen = new WeakMap(); // form -> { file }, or { loading } while a kept picture is fetched
 
 const theForm = () => document.querySelector("form[data-video-form]");
 const inputOf = (form) => form.querySelector("[data-video-source]");
@@ -60,7 +60,7 @@ async function use(form, file) {
 }
 
 async function useKept(form, url) {
-  const mine = { file: url };
+  const mine = { loading: true };
   chosen.set(form, mine); // from here on, the video waits for it
   const response = await fetch(url).catch(() => null);
   const file = response?.ok ? await response.blob() : null;
@@ -74,7 +74,7 @@ document.addEventListener("change", (event) => {
   if (!form?.matches("[data-video-form]")) return;
   if (event.target.matches("[data-video-source]")) {
     if (event.target.files?.[0]) use(form, event.target.files[0]);
-  } else if (event.target.name === "model") use(form, chosen.get(form)?.file);
+  } else if (event.target.name === "model" && !chosen.get(form)?.loading) use(form, chosen.get(form)?.file);
 });
 
 document.addEventListener("click", (event) => {
@@ -91,8 +91,9 @@ document.addEventListener("click", (event) => {
 // Not before the picture is ready, or the video would start from the words alone.
 document.addEventListener("htmx:beforeRequest", (event) => {
   const form = event.detail.elt;
-  if (!form.matches?.("[data-video-form]") || !chosen.get(form)?.file || !frameOf(form)) return;
-  if (!inputOf(form).files.length) event.preventDefault();
+  if (!form.matches?.("[data-video-form]") || !frameOf(form)) return;
+  const picture = chosen.get(form);
+  if ((picture?.loading || picture?.file) && !inputOf(form).files.length) event.preventDefault();
 });
 
 // A page opened to animate a picture starts with it.

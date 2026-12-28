@@ -534,7 +534,7 @@
     </div>
     <p class="px-1 pb-1 text-sm text-muted">{{if .Segments}}A line left empty is removed. {{end}}Copies and exports use what you save.</p>
     {{if .Segments}}<div class="transcript-text">{{range .Segments}}
-      <p class="transcript-line"><button type="button" class="transcript-time" data-seek="{{.Start}}" aria-label="{{.Stamp}}, play from {{.Spoken}}">{{.Stamp}}</button><textarea class="input transcript-field" name="line" rows="1" aria-label="Line at {{.Stamp}}" data-grow>{{.Text}}</textarea></p>{{end}}
+      <p class="transcript-line"><button type="button" class="transcript-time" data-seek="{{.Start}}" aria-label="{{.Stamp}}, play from {{.Spoken}}">{{.Stamp}}</button><textarea class="input transcript-field" name="line" rows="1" aria-label="Line at {{.Stamp}}" data-line>{{.Text}}</textarea></p>{{end}}
     </div>
     {{else}}<textarea class="input min-h-40" name="line" rows="8" aria-label="Transcript">{{.Transcript}}</textarea>{{end}}
   </form>

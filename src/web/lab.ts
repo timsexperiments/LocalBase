@@ -43,7 +43,7 @@ export interface LabResult {
   readonly at: number
 }
 
-/** Batches of up to four. */
+/** Each person's results, in batches of up to four. */
 export const RESULT_LIMIT = 48
 export const RESULT_TTL = 30 * 60 * 1000
 /** Every result body held in memory, on a computer that is also running the models. */
@@ -51,13 +51,13 @@ export const RESULT_BYTES = 256 << 20
 /** One person's share, so one person's results never push out someone else's. */
 export const RESULT_BYTES_EACH = 128 << 20
 
-/** The results, bounded by count, bytes and age, each bound to the person who made it. */
+/** The results, bounded by age, by count and bytes for each person, and by bytes in all. Each is bound to its owner. */
 export class ResultStore {
   readonly items = new Map<string, LabResult>()
   /** Oldest first. */
   order: Array<string> = []
   bytes = 0
-  readonly each = new Map<string, number>()
+  readonly each = new Map<string, { readonly count: number; readonly bytes: number }>()
 
   put(owner: string, ctype: string, body: Uint8Array): string {
     const id = randomBytes(16).toString("hex")
@@ -66,8 +66,9 @@ export class ResultStore {
   }
 
   /**
-   * Keeps body under id. Expired results go first; then, oldest first, the person's own until they are within
-   * their share, then anyone's while the whole store is over its count or bytes.
+   * Keeps body under id. Expired results go first, then the person's own oldest until they are within their
+   * share. While the whole store is over its bytes, whoever holds the most loses their oldest, so nobody can
+   * push out the results of someone who has fewer.
    */
   putAs(id: string, owner: string, ctype: string, body: Uint8Array): void {
     this.drop(id)
@@ -78,19 +79,27 @@ export class ResultStore {
     }
     this.items.set(id, { owner, ctype, body, at: now })
     this.order.push(id)
-    this.bytes += body.length
-    this.each.set(owner, (this.each.get(owner) ?? 0) + body.length)
-    for (let i = 0; (this.each.get(owner) ?? 0) > RESULT_BYTES_EACH && i < this.order.length;) {
-      const k = this.order[i] as string
-      if (this.items.get(k)?.owner === owner) {
-        this.drop(k)
-        continue
-      }
-      i++
+    this.count(owner, 1, body.length)
+    for (let own = this.each.get(owner); own !== undefined; own = this.each.get(owner)) {
+      if (own.count <= RESULT_LIMIT && own.bytes <= RESULT_BYTES_EACH) break
+      this.dropOldest(owner)
     }
-    while (this.order.length > 0 && (this.order.length > RESULT_LIMIT || this.bytes > RESULT_BYTES)) {
-      this.drop(this.order[0] as string)
+    while (this.bytes > RESULT_BYTES) {
+      const [most] = [...this.each].reduce((a, b) => (b[1].bytes > a[1].bytes ? b : a))
+      this.dropOldest(most)
     }
+  }
+
+  private count(owner: string, results: number, bytes: number): void {
+    const was = this.each.get(owner) ?? { count: 0, bytes: 0 }
+    const now = { count: was.count + results, bytes: was.bytes + bytes }
+    if (now.count > 0) this.each.set(owner, now)
+    else this.each.delete(owner)
+    this.bytes += bytes
+  }
+
+  private dropOldest(owner: string): void {
+    this.drop(this.order.find((id) => this.items.get(id)?.owner === owner) ?? "")
   }
 
   forget(owner: string, id: string): void {
@@ -102,10 +111,7 @@ export class ResultStore {
     if (r === undefined) return
     this.items.delete(id)
     this.order = this.order.filter((k) => k !== id)
-    this.bytes -= r.body.length
-    const left = (this.each.get(r.owner) ?? 0) - r.body.length
-    if (left <= 0) this.each.delete(r.owner)
-    else this.each.set(r.owner, left)
+    this.count(r.owner, -1, -r.body.length)
   }
 
   get(owner: string, id: string): LabResult | undefined {
@@ -233,7 +239,11 @@ export const lab = Effect.fnUntraced(function* (u: UI, r: Req, w: Res, tab: stri
       data.Models = models
       const first = models[0]
       if (first !== undefined) {
-        data.Voices = yield* voiceChoices(u, first.ID, asked)
+        const voices = yield* voiceChoices(u, first.ID, asked)
+        data.Voices = voices
+        if (asked !== "" && data.Notice === undefined && !voices.some((v) => v.ID === asked)) {
+          data.Notice = "That voice is no longer here. Choose another."
+        }
         data.VoiceClones = voiceClones(u, first.ID)
         if (Auth.can(p, "models:manage")) data.VoiceAdd = (yield* voiceData(u, r, undefined)).List
         data.VoiceModel = first.ID

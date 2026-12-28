@@ -1,4 +1,4 @@
-import { canRecord, record } from "./record.js";
+import { canRecord, dropRecording, isRecording, record } from "./record.js";
 
 // Audio inputs on the Lab and My voices pages (forms marked data-audio-form):
 // record from the microphone or pick a file, then replace the file input's
@@ -119,24 +119,28 @@ function setup(form) {
       }
     };
     start.addEventListener("click", async () => {
+      if (isRecording()) return;
       say("Allow the microphone to start recording.");
-      start.disabled = true;
       const [, max] = limits();
       const find = (part) => (form.isConnected ? form.querySelector(part) : null);
       try {
-        session = await record({ find, max, showMax: Number.isFinite(max), done });
-        if (sheet && !sheet.open) session.drop(); // closed while the browser asked for the microphone
+        const started = await record({ find, max, showMax: Number.isFinite(max), done });
+        if (!started) return;
+        session = started;
         say("");
         show(true);
         panel.querySelector("[data-record-stop]").focus();
       } catch (error) {
         say(error.message);
       }
-      start.disabled = false;
     });
     panel.querySelector("[data-record-stop]").addEventListener("click", () => session?.stop());
     // Closing the sheet turns the microphone off.
-    sheet?.addEventListener("close", () => session?.drop());
+    sheet?.addEventListener("close", () => {
+      if (!isRecording()) return;
+      dropRecording();
+      say("");
+    });
   }
 
   if (form.hasAttribute("data-reset-on-success")) {
