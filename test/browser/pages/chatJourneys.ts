@@ -446,11 +446,14 @@ export const CHAT_JOURNEYS: ReadonlyArray<Journey> = [
         await openNewChat(tab)
         await tab.chooseFile("[data-attach-input]", file)
         await tab.until("the file", `!!document.querySelector("[data-attachments] li")`)
-        await say(tab, "a file")
-        const chat: string = await tab.evaluate("location.pathname + location.search")
+        // The fake backend answers a message with a file in words of its own.
+        const answered = replyIncludes("hello from")
+        await sendMessage(tab, "What does it say?")
+        await tab.until("the reply", `(${answered}) && !(${IS_SENDING})`)
+        const chat: string = await tab.evaluate(ADDRESS)
         await tab.open("/app/studio")
         await tab.open(chat)
-        await tab.until("the chat", replyIncludes("Answer to a file"))
+        await tab.until("the chat", answered)
       }
       const gone = `/can.t see/.test(document.querySelector("[data-messages]").textContent)`
       const bodies: Array<string> = []
@@ -458,18 +461,21 @@ export const CHAT_JOURNEYS: ReadonlyArray<Journey> = [
         bodies.push(body)
         return undefined
       })
-      await keepChats(tab, true)
-      await askAboutFile()
-      need(!(await tab.evaluate(gone)), "a saved chat lost its file")
-      await say(tab, "more")
-      need(bodies.at(-1)!.includes("Low tide at noon"), "the file was not sent again after a reload")
+      try {
+        await keepChats(tab, true)
+        await askAboutFile()
+        need(!(await tab.evaluate(gone)), "a saved chat lost its file")
+        await say(tab, "more")
+        need(bodies.at(-1)!.includes("Low tide at noon"), "the file was not sent again after a reload")
 
-      await keepChats(tab, false)
-      await askAboutFile()
-      await tab.until("a word about the missing file", gone)
-      await say(tab, "more without it")
-      need(!bodies.at(-1)!.includes("Low tide at noon"), "a file that is gone was sent")
-      await stop()
+        await keepChats(tab, false)
+        await askAboutFile()
+        await tab.until("a word about the missing file", gone)
+        await say(tab, "more without it")
+        need(!bodies.at(-1)!.includes("Low tide at noon"), "a file that is gone was sent")
+      } finally {
+        await stop()
+      }
     }
   }
 ]
