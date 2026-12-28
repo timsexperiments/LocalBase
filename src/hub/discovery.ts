@@ -12,11 +12,12 @@ import { writeUserEntry } from "../catalog/user.ts"
 import type { MachineMemory } from "../memory/host.ts"
 import { fitFor } from "../runtime/fit.ts"
 import { quoted } from "../termsafe/termsafe.ts"
-import { entryChoices } from "./choices.ts"
+import { describedModel, entryChoices } from "./choices.ts"
 import { type Client, repoUrl } from "./client.ts"
 import { type Hit, type ModelInfo } from "./info.ts"
 import { type Entry, generateEntry, isJsonObject, type JsonObject } from "./entry.ts"
 import { HubError, type InvalidRepoError, quantOf } from "./reference.ts"
+import { type Device, type Start, startOf } from "./starts.ts"
 
 const MAX_CHOICES = 40
 const PREVIEW_CONCURRENT = 4
@@ -41,6 +42,8 @@ export interface Choice {
   readonly modelId: string
   readonly existing: string | null
   readonly fit: Fit | null
+  /** null when only the downloaded file will tell. */
+  readonly start: Start | null
   readonly annotation: AnnotationSummary | null
 }
 
@@ -164,10 +167,16 @@ const downloadBytes = (e: Entry): number => {
 }
 
 /** What adding a repository would pin, with each choice's fit on a computer with this memory. */
-export const previewFor = (cat: Catalog, info: ModelInfo, memory: MachineMemory): Result.Result<Preview, HubError> => {
+export const previewFor = (
+  cat: Catalog,
+  info: ModelInfo,
+  memory: MachineMemory,
+  device?: Device
+): Result.Result<Preview, HubError> => {
   const availableR = entryChoices(info)
   if (Result.isFailure(availableR)) return Result.fail(availableR.failure)
   const available = availableR.success
+  const described = describedModel(info, available.files)
   const choices: Array<Choice> = []
   for (const f of available.files.slice(0, MAX_CHOICES)) {
     const r = generateEntry(cat, info, { repo: info.id, selector: f.path }, "")
@@ -181,6 +190,7 @@ export const previewFor = (cat: Catalog, info: ModelInfo, memory: MachineMemory)
       modelId: e.modelId,
       existing: strOrNull(catalogOwner(cat, e.modelId)),
       fit: fitOf(cat, e.spec, memory),
+      start: device === undefined ? null : startOf(device, e.spec, described),
       annotation: choiceAnnotation(cat, info, f.path)
     })
   }
@@ -210,7 +220,8 @@ export const discover = (
   query: string,
   memory: MachineMemory,
   limitIn: number,
-  previewLimitIn: number
+  previewLimitIn: number,
+  device?: Device
 ): Effect.Effect<{ readonly hits: Array<DiscoveryHit>; readonly cached: boolean }, HubError> =>
   Effect.gen(function* () {
     const limit = limitIn <= 0 ? 20 : limitIn
@@ -238,7 +249,7 @@ export const discover = (
           const info = yield* Effect.result(c.modelInfo(h.repo))
           const notesSha = info._tag === "Success" ? info.success.sha : (h.sha ?? "")
           const preview: Result.Result<Preview, HubError | InvalidRepoError> =
-            info._tag === "Success" ? previewFor(cat, info.success, memory) : Result.fail(info.failure)
+            info._tag === "Success" ? previewFor(cat, info.success, memory, device) : Result.fail(info.failure)
           if (Result.isSuccess(preview)) {
             return { ...base, preview: preview.success, reason: null, catalog: catalogNotes(cat, h.repo, notesSha) }
           }
@@ -261,9 +272,10 @@ export const previewRepository = (
   c: Client,
   cat: Catalog,
   repo: string,
-  memory: MachineMemory
+  memory: MachineMemory,
+  device?: Device
 ): Effect.Effect<Preview, HubError | InvalidRepoError> =>
-  c.modelInfo(repo).pipe(Effect.flatMap((info) => Effect.fromResult(previewFor(cat, info, memory))))
+  c.modelInfo(repo).pipe(Effect.flatMap((info) => Effect.fromResult(previewFor(cat, info, memory, device))))
 
 /** A built-in or remote entry already owns the id. */
 export class ConflictError extends Data.TaggedError("ConflictError")<{
@@ -288,6 +300,8 @@ export interface Resolved {
   readonly entry: Entry
   /** entry.spec, with the feed's marks when its annotation is for this revision. */
   readonly spec: JsonObject
+  /** What the Hub says of the GGUF. */
+  readonly described: ReturnType<typeof describedModel>
   /** The user catalog already has the id. */
   readonly replaced: boolean
 }
@@ -313,7 +327,8 @@ export const resolveHubEntry = Effect.fnUntraced(function* (
   const first = entry.weights[0]
   const found = first === undefined ? undefined : annotationForFile(cat, info.id, info.sha, first.path)
   const spec = found?.match === true ? withFeedMarks(entry.spec, found.annotation.unsupportedCapabilities) : entry.spec
-  return { entry, spec, replaced } satisfies Resolved
+  const choices = yield* Effect.fromResult(entryChoices(info))
+  return { entry, spec, described: describedModel(info, choices.files), replaced } satisfies Resolved
 })
 
 /** Writes a resolved entry to the user catalog, replacing one with the same id. */

@@ -65,8 +65,12 @@ export const SHARD_RE = /-(\d{5})-of-(\d{5})\.gguf$/i
 // The quantization tag, followed by a separator or the end.
 const QUANT_RE = /(?:^|[-_.])((?:IQ|Q)\d(?:_[A-Z0-9]+)*|BF16|F16|F32|MXFP4(?:_MOE)?)(?:[-_.]|$)/i
 export const WEIGHT_EXT_RE = /\.(gguf|safetensors|ckpt|bin)$/i
-const AUXILIARY_RE =
-  /(?:^|[/_.-])(?:mmproj|projectors?|mtp|draft|imatrix|importance[-_]matrix|adapters?|lora|tokenizers?|vocab)(?:[/_.-]|$)/i
+// Files that don't run alone: projectors, speculative decoding helpers, and data for making other files.
+const HELPER_TERM_RE =
+  /(?:^|[/_.-])(mmproj|projectors?|eagle-?3|mtp|draft|drafters?|dflash\d*|dspark|speculators?|imatrix|importance[-_]matrix|adapters?|lora|tokenizers?|vocab)(?=[/_.-]|$)/gi
+/** What a complete model may have in its name too, because it was made for or with a helper. */
+const SHARED_TERM_RE = /^(eagle|mtp|draft|drafter|dflash|dspark|speculator|imatrix)$/
+const IMATRIX_DATA_RE = /imatrix\.gguf$/i
 export const PREFERRED_QUANTS: ReadonlyArray<string> = ["Q4_K_M", "Q4_K_S", "Q5_K_M", "Q8_0"]
 export const IMAGE_QUANTS: ReadonlyArray<string> = ["Q8_0", "Q5_0", "Q5_1", "Q4_K", "Q4_0"]
 export const PIPELINE_QUANTS: ReadonlyArray<string> = ["Q4_0", "Q4_K", "Q4_K_S", "Q5_0", "Q8_0"]
@@ -88,7 +92,22 @@ export const quantOf = (p: string): string => {
   return m === null ? "" : (m[1] ?? "").toUpperCase()
 }
 
-export const auxiliaryGGUF = (p: string): boolean => base(p).toLowerCase().includes("mmproj") || AUXILIARY_RE.test(p)
+/** The helper terms in a name, without their version or plural. */
+const helperTerms = (name: string): Array<string> =>
+  [...name.matchAll(HELPER_TERM_RE)].map((m) => (m[1] ?? "").toLowerCase().replace(/[-\ds]+$/, ""))
+
+export const auxiliaryGGUF = (p: string): boolean =>
+  base(p).toLowerCase().includes("mmproj") || helperTerms(p).length > 0
+
+/** auxiliaryGGUF, for a repository of complete models: a term in the repository's own name doesn't mark a file. */
+export const auxiliaryIn = (repo: string, p: string): boolean => {
+  const shared = helperTerms(repo).filter((t) => SHARED_TERM_RE.test(t))
+  return (
+    base(p).toLowerCase().includes("mmproj") ||
+    IMATRIX_DATA_RE.test(p) ||
+    helperTerms(p).some((t) => !shared.includes(t))
+  )
+}
 
 const SLUG_INVALID_RE = /[^a-z0-9._-]+/g
 const SLUG_TRIM_RE = /^[-._]+|[-._]+$/g

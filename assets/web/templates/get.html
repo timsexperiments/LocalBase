@@ -142,12 +142,14 @@
   <summary>{{if .Open}}Download options{{else}}Use a community file instead{{end}}</summary>
   <form class="grid gap-3" data-discover-form hx-post="/app/models/get/add" hx-target="#{{.Card}}-result" hx-disabled-elt="find button">
     <input type="hidden" name="repo" value="{{.Repo}}">
+    <p class="text-sm text-muted">{{.Trust}}</p>
     <p class="text-sm text-muted" data-no-choice {{if .Selected}}hidden{{end}}>No balanced download fits the available estimate. Choose a file below, or try a smaller model.</p>
     {{range .Choices}}
     <div class="grid gap-2 rounded-xl border border-bound bg-surface p-3" data-choice-panel="{{.Key}}" role="group" aria-label="Chosen download" {{if not .Selected}}hidden{{end}}>
       <p class="font-semibold">{{if and .Recommended .Quant}}Suggested download{{else}}Selected download{{end}} · {{.QuantLabel}}</p>
       <p class="text-sm">{{.Advice}}</p>
       {{if not .Fit}}<p class="text-sm">Memory fit is unknown. Check your available memory before installing.</p>{{end}}
+      {{with .Problem}}<p class="text-sm font-semibold wrap-anywhere">{{.}}</p>{{end}}
       <code class="text-xs wrap-anywhere">{{.Path}}</code>
       {{if gt .PartCount 1}}<p class="text-sm text-muted">{{.PartCount}} parts · all downloaded together · total size below</p>{{end}}
       <dl class="grid grid-cols-3 gap-2 text-sm">
