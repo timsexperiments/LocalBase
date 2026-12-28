@@ -245,6 +245,7 @@ const INSTALLED: ReadonlyArray<State> = [
     arrange: async ({ tab }) => {
       await tab.evaluate(click("#lab-items [aria-label='Correct the words']"))
       await tab.until("the lines", `!!document.querySelector("#lab-items textarea")`)
+      await Bun.sleep(500) // the moved player draws its controls again
     }
   },
   { name: "transcribe-languages", arrange: showing("/app/studio/transcribe", "[data-open-sheet=lab-language]") },
