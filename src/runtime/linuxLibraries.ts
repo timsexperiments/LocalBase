@@ -41,7 +41,5 @@ export const missingLibraryLines = (loaderCache = "/etc/ld.so.cache"): ReadonlyA
     return []
   }
   const every = "libgomp.so.1"
-  return cache.includes(every)
-    ? []
-    : [`${every} is missing, so chat, transcription and images can't run. ${installHint(every)}`]
+  return cache.includes(every) ? [] : [`${every} is missing, so models can't run. ${installHint(every)}`]
 }

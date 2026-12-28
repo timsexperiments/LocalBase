@@ -6,6 +6,7 @@ import { Context, Deferred, Duration, Effect, Exit, Fiber, LogLevel, References,
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { spawnSync } from "node:child_process"
 import * as http from "node:http"
+import * as fs from "node:fs"
 import * as net from "node:net"
 import * as ChildEnv from "../childenv/childenv.ts"
 import type { Endpoint } from "./access.ts"
@@ -491,6 +492,38 @@ export const startupLogWith = Effect.fnUntraced(function* (proc: Process, marker
   return log
 })
 
+const LISTEN = "0A"
+const TIME_WAIT = "06"
+
+/**
+ * Whether a port refuses a bind only because connections to it closed a moment ago, from the contents of
+ * /proc/net/tcp and tcp6. A socket that is bound and not listening yet has no row there, so no row means held.
+ */
+export const onlyClosedConnections = (tables: string, port: number): boolean => {
+  const local = ":" + port.toString(16).toUpperCase().padStart(4, "0")
+  const states = tables
+    .split("\n")
+    .map((line) => line.trim().split(/\s+/))
+    .filter(([, address]) => address?.endsWith(local))
+    .map(([, , , state]) => state)
+  return states.includes(TIME_WAIT) && !states.includes(LISTEN)
+}
+
+/**
+ * Whether a bind refused with EADDRINUSE leaves the port to the next backend. whisper-server, sd-server and
+ * tts-server open theirs with SO_REUSEPORT alone. For a minute after one closes, Linux refuses the port to a
+ * bind without it, such as ours, but not to the next of them.
+ */
+const freeForBackend = (port: number): boolean => {
+  if (process.platform !== "linux") return false
+  try {
+    const tables = ["/proc/net/tcp", "/proc/net/tcp6"].filter((table) => fs.existsSync(table))
+    return onlyClosedConnections(tables.map((table) => fs.readFileSync(table, "latin1")).join("\n"), port)
+  } catch {
+    return false
+  }
+}
+
 /** Whether something holds the address: a connection, or a bind that fails with EADDRINUSE. */
 export const portBusy = (host: string, port: number): Effect.Effect<boolean> =>
   Effect.callback<boolean>((resume) => {
@@ -506,7 +539,9 @@ export const portBusy = (host: string, port: number): Effect.Effect<boolean> =>
       // On macOS a bind can succeed beside a wildcard listener, which a connection still reaches;
       // and a bind fails beside a listener a connection did not reach.
       const srv = net.createServer()
-      srv.once("error", (e: NodeJS.ErrnoException) => resume(Effect.succeed(e.code === "EADDRINUSE")))
+      srv.once("error", (e: NodeJS.ErrnoException) =>
+        resume(Effect.succeed(e.code === "EADDRINUSE" && !freeForBackend(port)))
+      )
       srv.listen({ host, port, exclusive: true }, () => srv.close(() => resume(Effect.succeed(false))))
     }
     sock.once("connect", () => finish(true))

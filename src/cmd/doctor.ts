@@ -135,7 +135,7 @@ export const doctorCommand = (): Cmd => ({
         }
         c.info`Status: ${hardwareStatus(s)}`
         const data: Record<string, unknown> = { hardware: specsJson(s) }
-        if (process.platform === "linux" && hasPinnedRuntime("llama-server")) {
+        if (process.platform === "linux" && (hasPinnedRuntime("llama-server") || hasPinnedRuntime("whisper-server"))) {
           const missing = missingLibraryLines()
           for (const line of missing) c.info`Runtimes: ${line}`
           if (missing.length > 0) data["missingLibraries"] = missing

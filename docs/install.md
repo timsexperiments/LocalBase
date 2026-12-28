@@ -28,14 +28,16 @@ Then follow the [quickstart](../README.md#quickstart).
 
 The installer needs `curl`, `tar`, `gzip` and `awk`. The service needs systemd. The models need some libraries that small and server installs leave out:
 
-| For | Debian and Ubuntu | Fedora | Oldest system |
-| --- | --- | --- | --- |
-| Chat, embeddings and decisions | `libgomp1` | `libgomp` | glibc 2.34: Ubuntu 22.04, Debian 12 |
-| Transcription, images and Qwen3 speech | `libgomp1 libvulkan1` and a Vulkan driver | `libgomp vulkan-loader` and a Vulkan driver | glibc 2.38: Ubuntu 24.04, Debian 13, Fedora 39 |
+| For | Debian and Ubuntu | Fedora |
+| --- | --- | --- |
+| Chat, embeddings, decisions and transcription | `libgomp1` | `libgomp` |
+| Images and Qwen3 speech | `libgomp1 libvulkan1` and a Vulkan driver | `libgomp vulkan-loader` and a Vulkan driver |
 
-`mesa-vulkan-drivers` is the Vulkan driver for AMD and Intel GPUs. It also has a slow one that runs on the CPU. NVIDIA's driver brings its own. `local-base doctor` says when `libgomp` is missing, and `local-base models backend <id>` says why a model has nothing to run it.
+The oldest systems they run on have glibc 2.34 and GCC 12's libstdc++, such as Ubuntu 22.04 and Debian 12. With a Vulkan driver, chat and transcription can use the GPU too.
 
-This is for x86-64. LocalBase has [no model runtimes for Linux on ARM64](platforms.md) yet.
+`mesa-vulkan-drivers` is the Vulkan driver for AMD and Intel GPUs. NVIDIA's driver brings its own. `local-base doctor` says when `libgomp` is missing, and `local-base models backend <id>` says why a model has nothing to run it.
+
+This is for x86-64. On ARM64, LocalBase [only has a runtime for transcription](platforms.md).
 
 ### Install by hand
 
