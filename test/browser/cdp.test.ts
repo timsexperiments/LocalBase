@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { afterEach, describe, expect, test } from "bun:test"
 import { type Client, connect, evaluate, type Json } from "./cdp.ts"
+import { Tab } from "./pages/tab.ts"
 
 type Command = { readonly id: number; readonly method: string; readonly params: Json; readonly sessionId?: string }
 
@@ -84,6 +85,24 @@ describe("commands", () => {
     await expect(waiting).rejects.toThrow("the connection to Chrome closed")
     await expect(send("Page.enable")).rejects.toThrow("the connection to Chrome closed")
   })
+})
+
+test("a dialog nobody expected is answered, and fails only the check that opened it", async () => {
+  let waiting = 0
+  const browser = await open(({ id, method }) => {
+    if (method === "Page.navigate") {
+      waiting = id
+      const params = { type: "beforeunload", message: "" }
+      browser.say({ method: "Page.javascriptDialogOpening", sessionId: "s", params })
+      return undefined
+    }
+    if (method === "Page.handleJavaScriptDialog") browser.say({ id: waiting, result: {} })
+    return { result: { result: { value: 1 } } }
+  })
+  const tab = new Tab(browser, "s", "c", "http://x", "")
+  await expect(tab.open("/next")).rejects.toThrow("the page opened a dialog: beforeunload")
+  expect(await tab.evaluate("1")).toBe(1)
+  expect(browser.received.find((c) => c.method === "Page.handleJavaScriptDialog")?.params).toEqual({ accept: true })
 })
 
 test("events reach a handler until it stops listening", async () => {

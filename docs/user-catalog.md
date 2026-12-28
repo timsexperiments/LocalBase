@@ -47,7 +47,7 @@ A tool-calling label means a model can call tools, not that it does so well. Try
 | Decisions | `clef-flash-q4_k_m` | Cloudflare Clef Flash, 9B | 10 GiB |
 | Decisions, larger | `clef-q4_k_m` | Cloudflare Clef, 27B | 23 GiB, estimated |
 | Transcription | `whisper-base-q8_0` | Whisper base, many languages | 1 GiB, estimated |
-| Transcription and translation | `whisper-large-v3-turbo` | Whisper large-v3-turbo | 2 GiB |
+| Transcription, larger | `whisper-large-v3-turbo` | Whisper large-v3-turbo, many languages, no translation | 2 GiB |
 | Speech | `qwen3-tts-1.7b-base-q4_k_m` | Qwen3-TTS, with voice cloning | 5 GiB |
 | Speech, small, experimental | `kokoro-82m-v1.0-q8` | Kokoro-82M, English | 2 GiB, estimated |
 | Images, fast | `dreamshaper-8-lcm` | Stable Diffusion 1.5, 4 steps | 5 GiB |

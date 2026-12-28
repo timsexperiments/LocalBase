@@ -54,7 +54,14 @@ const openIn = async (client: Client, browserContextId: string, base: string, ou
   return tab
 }
 
+/** A page asked something that the check didn't expect. */
+class UnexpectedDialog extends Error {}
+
 export class Tab {
+  /** What the page asks while whenAsked listens. */
+  private answer: ((asked: string) => boolean) | undefined
+  /** What it asked when nobody listened. */
+  private unexpected: string | undefined
   /** Errors since the last `problems.length = 0`: exceptions, console errors, failed loads and 5xx answers. */
   readonly problems: Array<string> = []
   /** Off while a self-test provokes failures that nobody needs a picture of. */
@@ -68,8 +75,45 @@ export class Tab {
     private readonly out: string
   ) {
     client.onEvent(({ method, params, sessionId: from }) => {
-      if (from === sessionId) this.noteProblem(method, params)
+      if (from !== sessionId) return
+      if (method === "Page.javascriptDialogOpening") this.answerDialog(`${params.type} ${params.message}`.trim())
+      else this.noteProblem(method, params)
     })
+  }
+
+  /** Chrome answers nothing else while a dialog is open, so each gets an answer at once. */
+  private answerDialog(asked: string) {
+    if (this.answer === undefined) this.unexpected ??= asked
+    const accept = this.answer?.(asked) ?? true
+    this.client.send("Page.handleJavaScriptDialog", { accept }, this.sessionId).catch(() => {}) // it may have closed
+  }
+
+  /** Fails the check that made the page ask, instead of leaving the dialog to the next one. */
+  private async withoutDialog<A>(answer: Promise<A>): Promise<A> {
+    try {
+      return await answer
+    } finally {
+      const asked = this.unexpected
+      this.unexpected = undefined
+      if (asked !== undefined) throw new UnexpectedDialog(`the page opened a dialog: ${asked}`)
+    }
+  }
+
+  /** Runs what makes the page ask, answers with accept, and returns the dialog's kind and words. */
+  async whenAsked(accept: boolean, expression: string): Promise<string> {
+    const asked = Promise.withResolvers<string>()
+    const timer = setTimeout(() => asked.reject(new Error("the page asked nothing in 5 s")), 5000)
+    this.answer = (words) => {
+      asked.resolve(words)
+      return accept
+    }
+    try {
+      const [words] = await Promise.all([asked.promise, this.evaluate(expression)])
+      return words
+    } finally {
+      clearTimeout(timer)
+      this.answer = undefined
+    }
   }
 
   private noteProblem(method: string, params: Json) {
@@ -89,11 +133,16 @@ export class Tab {
   }
 
   send(method: string, params: object = {}) {
-    return this.client.send(method, params, this.sessionId)
+    return this.withoutDialog(this.client.send(method, params, this.sessionId))
   }
 
   evaluate(expression: string) {
-    return evaluate(this.client.send, expression, this.sessionId)
+    return this.withoutDialog(evaluate(this.client.send, expression, this.sessionId))
+  }
+
+  /** Evaluates it as something the person did, without which Chrome lets no player start. */
+  evaluateAsPress(expression: string) {
+    return this.withoutDialog(evaluate(this.client.send, expression, this.sessionId, true))
   }
 
   /** Polls until expression is truthy and returns its value. Fails with the address, console and a capture. */
@@ -104,6 +153,7 @@ export class Tab {
         last = await this.evaluate(expression)
         if (last) return last
       } catch (error) {
+        if (error instanceof UnexpectedDialog) throw error
         last = String(error)
       }
     }
@@ -115,7 +165,13 @@ export class Tab {
   }
 
   async open(path: string) {
-    await this.send("Page.navigate", { url: path.startsWith("http") ? path : this.base + path })
+    try {
+      await this.send("Page.navigate", { url: path.startsWith("http") ? path : this.base + path })
+    } catch (error) {
+      // The page it leaves for is on its way, and the next navigation must not cross it.
+      if (error instanceof UnexpectedDialog) await this.settle()
+      throw error
+    }
     await this.settle()
   }
 

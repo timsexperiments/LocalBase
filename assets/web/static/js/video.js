@@ -1,123 +1,108 @@
 import "./icon-names.js";
+import { coverPicture, openPicture } from "./picture.js";
 
-// The Video studio's starting picture: an
-// image from a file or a recent result is scaled and center-cropped to
-// fill exactly the model's frame (data-width × data-height), encoded as PNG,
-// and put back in the file input, so the server receives the picture the
-// model accepts.
+// The Video studio's starting picture: from a file, a recent result, or a picture's Animate button. It
+// is cropped to fill the chosen model's frame and put in the file input, so the server receives a
+// picture the model accepts. The picture as chosen is kept for as long as the form, to crop it again
+// for another model.
 
-const maxSourceBytes = 25 << 20;
+const chosen = new WeakMap(); // form -> { file }, or { loading } while a kept picture is fetched
 
-function cover(image, width, height) {
-  const canvas = document.createElement("canvas");
-  canvas.width = width;
-  canvas.height = height;
-  const context = canvas.getContext("2d");
-  if (!context) throw new Error("This browser cannot prepare images.");
-  const scale = Math.max(width / image.naturalWidth, height / image.naturalHeight);
-  const cropWidth = width / scale;
-  const cropHeight = height / scale;
-  context.imageSmoothingQuality = "high";
-  context.drawImage(image, (image.naturalWidth - cropWidth) / 2, (image.naturalHeight - cropHeight) / 2,
-    cropWidth, cropHeight, 0, 0, width, height);
-  return canvas;
+const theForm = () => document.querySelector("form[data-video-form]");
+const inputOf = (form) => form.querySelector("[data-video-source]");
+const frameOf = (form) =>
+  form.querySelector("[name=model]:checked, input[type=hidden][name=model]")?.dataset.frame?.split("x").map(Number);
+
+function say(form, text) {
+  for (const box of form.querySelectorAll("[data-video-said]")) box.textContent = text;
 }
 
-const pngBlob = (canvas) => new Promise((resolve, reject) =>
-  canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("Could not encode the image."))), "image/png"));
-
-function loadImage(file) {
-  return new Promise((resolve, reject) => {
-    const url = URL.createObjectURL(file);
-    const image = new Image();
-    image.onload = () => { URL.revokeObjectURL(url); resolve(image); };
-    image.onerror = () => { URL.revokeObjectURL(url); reject(new Error("Could not read the image.")); };
-    image.src = url;
-  });
+// The row in the dock, the chip and the prompt's hint follow what the model takes and what is chosen.
+function show(form, png) {
+  const row = form.querySelector("[data-video-start]");
+  const thumb = row.querySelector("img");
+  if (thumb.src) URL.revokeObjectURL(thumb.src);
+  if (png) thumb.src = URL.createObjectURL(png);
+  else thumb.removeAttribute("src");
+  row.hidden = !png;
+  form.querySelector("[data-video-chip]").hidden = !frameOf(form);
+  form.querySelector("[data-video-chip-value]").textContent = png ? "Picture" : "Words";
+  form.querySelector("#lab-prompt").placeholder = png ? "Describe how it moves" : "Describe the video";
 }
 
-function syncChip(has) {
-  const value = document.querySelector("[data-video-chip-value]");
-  if (value) value.textContent = has ? "Picture" : "Words";
-}
-
-async function prepare(input, file) {
-  const box = input.parentElement;
-  const status = box.querySelector("[data-video-status]");
-  const preview = box.querySelector("[data-video-preview]");
-  const clear = box.querySelector("[data-video-clear]");
-  const say = (text) => { if (status) status.textContent = text; };
-  const none = () => {
-    input.value = "";
-    preview?.classList.add("hidden");
-    if (clear) clear.hidden = true;
-    syncChip(false);
-  };
-  if (!file) return none();
-  if (!file.type.startsWith("image/")) {
-    none();
-    say("Choose a PNG, JPEG or WebP image.");
+async function use(form, file) {
+  const input = inputOf(form);
+  const mine = { file };
+  chosen.set(form, mine);
+  const frame = frameOf(form);
+  input.value = "";
+  if (!file || !frame) {
+    show(form);
+    say(form, file ? "This model starts from words only." : "");
     return;
   }
-  if (file.size > maxSourceBytes) {
-    none();
-    say("Choose an image smaller than 25 MiB.");
-    return;
-  }
-  const width = Number(input.dataset.width), height = Number(input.dataset.height);
-  say("Preparing…");
+  say(form, "Preparing the picture…");
   try {
-    const canvas = cover(await loadImage(file), width, height);
-    const png = await pngBlob(canvas);
+    const png = await coverPicture(await openPicture(file), ...frame);
+    if (chosen.get(form) !== mine) return; // another was chosen meanwhile
     const transfer = new DataTransfer();
     transfer.items.add(new File([png], "start.png", { type: "image/png" }));
     input.files = transfer.files;
-    if (preview) {
-      if (preview.src) URL.revokeObjectURL(preview.src);
-      preview.src = URL.createObjectURL(png);
-      preview.classList.remove("hidden");
-    }
-    if (clear) clear.hidden = false;
-    syncChip(true);
-    say("Ready: cropped to fill the frame.");
-  } catch (cause) {
-    none();
-    say(cause instanceof Error ? cause.message : "Could not read the image.");
+    show(form, png);
+    say(form, "");
+    document.getElementById("video-start")?.close();
+  } catch (error) {
+    if (chosen.get(form) !== mine) return;
+    chosen.delete(form);
+    show(form);
+    say(form, error.message);
   }
 }
 
+async function useKept(form, url) {
+  const mine = { loading: true };
+  chosen.set(form, mine); // from here on, the video waits for it
+  const response = await fetch(url).catch(() => null);
+  const file = response?.ok ? await response.blob() : null;
+  if (chosen.get(form) !== mine) return;
+  await use(form, file);
+  if (!file) say(form, "That picture is no longer here. Choose another.");
+}
+
 document.addEventListener("change", (event) => {
-  const input = event.target;
-  if (input instanceof HTMLInputElement && input.matches("[data-video-source]")) prepare(input, input.files?.[0]);
+  const form = event.target.form;
+  if (!form?.matches("[data-video-form]")) return;
+  if (event.target.matches("[data-video-source]")) {
+    if (event.target.files?.[0]) use(form, event.target.files[0]);
+  } else if (event.target.name === "model" && !chosen.get(form)?.loading) use(form, chosen.get(form)?.file);
 });
 
-document.addEventListener("click", async (event) => {
-  const use = event.target.closest?.("[data-video-use]");
-  const input = document.querySelector("[data-video-source]");
-  if (use && input) {
-    const status = input.parentElement.querySelector("[data-video-status]");
-    try {
-      const response = await fetch(use.dataset.videoUse);
-      if (!response.ok) throw new Error("gone");
-      const blob = await response.blob();
-      await prepare(input, new File([blob], "recent.png", { type: blob.type }));
-    } catch {
-      if (status) status.textContent = "That picture has expired. Choose another.";
-    }
-    return;
-  }
-  if (event.target.closest?.("[data-video-clear]") && input) {
-    await prepare(input, null);
-    const status = input.parentElement.querySelector("[data-video-status]");
-    if (status) status.textContent = "It is cropped to fill the frame.";
+document.addEventListener("click", (event) => {
+  const form = theForm();
+  if (!form) return;
+  const kept = event.target.closest?.("[data-video-use]");
+  if (kept) useKept(form, kept.dataset.videoUse);
+  else if (event.target.closest?.("[data-video-clear]")) {
+    use(form, null);
+    document.getElementById("lab-prompt").focus({ preventScroll: true });
   }
 });
 
-// A model change redraws the options: the chip follows whether it takes a picture.
-document.addEventListener("htmx:afterSettle", () => {
-  const chip = document.querySelector("[data-video-chip]");
-  if (!chip) return;
-  const input = document.querySelector("[data-video-source]");
-  chip.hidden = !input;
-  syncChip(!!input?.files?.length);
+// Not before the picture is ready, or the video would start from the words alone.
+document.addEventListener("htmx:beforeRequest", (event) => {
+  const form = event.detail.elt;
+  if (!form.matches?.("[data-video-form]") || !frameOf(form)) return;
+  const picture = chosen.get(form);
+  if ((picture?.loading || picture?.file) && !inputOf(form).files.length) event.preventDefault();
 });
+
+// A page opened to animate a picture starts with it.
+function start() {
+  const form = theForm();
+  const url = form?.dataset.startFrom;
+  if (!url) return;
+  delete form.dataset.startFrom;
+  useKept(form, url);
+}
+document.addEventListener("htmx:load", start);
+start();

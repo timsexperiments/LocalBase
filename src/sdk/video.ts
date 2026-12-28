@@ -62,15 +62,8 @@ export function localBaseVideo(
         (o.aspectRatio && o.aspectRatio !== "adaptive" && w * p.height !== h * p.width)
       )
         throw Error("This model generates " + size + " at " + p.fps + " fps for " + p.frames + " frames.")
-      if (
-        o.n !== 1 ||
-        o.seed !== undefined ||
-        o.frameImages?.length ||
-        o.inputReferences?.length ||
-        o.generateAudio ||
-        !o.prompt
-      )
-        throw Error("Provide one text prompt and optionally one inline PNG, without seed or audio.")
+      if (o.n !== 1 || o.frameImages?.length || o.inputReferences?.length || o.generateAudio || !o.prompt)
+        throw Error("Provide one text prompt and optionally one inline PNG, without audio.")
       let reference: string | undefined
       if (o.image) {
         if (p.mode !== "ti2v" || o.image.type !== "file" || o.image.mediaType !== "image/png")
@@ -87,6 +80,7 @@ export function localBaseVideo(
           height: p.height,
           fps: p.fps,
           frames: p.frames,
+          seed: o.seed,
           input: { kind: "text" },
           input_reference: reference
         })

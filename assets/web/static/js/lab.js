@@ -119,6 +119,32 @@ document.addEventListener("click", async (event) => {
   }
 });
 
+// --- playback speed ----------------------------------------------------------------
+// The button beside a player. It changes only how the player sounds here, so what is saved stays
+// as it was made. A player's own menu can change the speed too: the button follows.
+const SPEEDS = [1, 1.5, 2];
+const speedText = (rate) => `${Number(rate.toFixed(2))}×`;
+
+function paintSpeed(button) {
+  const rate = button.parentElement.querySelector("audio").playbackRate;
+  button.textContent = speedText(rate);
+  button.setAttribute("aria-label", `Playback speed, ${speedText(rate)}`);
+  const note = button.closest("[data-speech-player]")?.querySelector("[data-speed-note]");
+  if (note) note.textContent = rate === 1 ? "" : `Playing at ${speedText(rate)}. The saved file stays at normal speed.`;
+}
+
+document.addEventListener("click", (event) => {
+  const button = event.target.closest?.("[data-speed]");
+  if (!button) return;
+  const audio = button.parentElement.querySelector("audio");
+  audio.playbackRate = SPEEDS.find((s) => s > audio.playbackRate) ?? SPEEDS[0];
+});
+document.addEventListener("ratechange", (event) => {
+  const button = event.target.parentElement?.querySelector("[data-speed]");
+  if (button) paintSpeed(button);
+}, true); // it does not bubble
+document.addEventListener("htmx:afterSettle", () => document.querySelectorAll("[data-speed]").forEach(paintSpeed));
+
 document.addEventListener("htmx:afterSettle", revealShare);
 fillFromStorage();
 revealShare();

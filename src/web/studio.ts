@@ -11,7 +11,7 @@ import * as CatalogSpec from "../catalog/spec.ts"
 import { STUDIO_NAMES, type UI } from "./core.ts"
 import { type Req, type Res, notFound } from "./http.ts"
 import { type LabModel, lab, labModels } from "./lab.ts"
-import { labRuns, splitLost } from "./labruns.ts"
+import { type LabItemView, labRuns, splitLost } from "./labruns.ts"
 import { readyVideoModels } from "./labvideo.ts"
 import { installedBytes } from "./models.ts"
 import { searchModels } from "./search.ts"
@@ -114,7 +114,9 @@ export const studio = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
     cards.push(c)
   }
   if (missing && !usable) for (const c of cards) c.Calm = true
-  const recent = kept.slice(0, STUDIO_RECENT_MAX)
+  // What there is to open, or soon will be, before what came to nothing. Each stays newest first.
+  const shows = (it: LabItemView) => it.Active || it.Image + it.Video + it.Audio + it.Transcript !== ""
+  const recent = [...kept.filter(shows), ...kept.filter((it) => !shows(it))].slice(0, STUDIO_RECENT_MAX)
   yield* u.render(r, w, "studio", {
     Cards: cards,
     Recent: recent,

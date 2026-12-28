@@ -67,6 +67,8 @@ import s_finder from "../../assets/web/static/js/finder.js" with { type: "file" 
 import s_refused from "../../assets/web/static/js/refused.js" with { type: "file" }
 import s_chat_refusal from "../../assets/web/static/js/chat-refusal.js" with { type: "file" }
 import s_chat_tools from "../../assets/web/static/js/chat-tools.js" with { type: "file" }
+import s46 from "../../assets/web/static/js/picture.js" with { type: "file" }
+import s47 from "../../assets/web/static/js/record.js" with { type: "file" }
 import t_admin from "../../assets/web/templates/admin.html" with { type: "text" }
 import t_backends from "../../assets/web/templates/backends.html" with { type: "text" }
 import t_chat from "../../assets/web/templates/chat.html" with { type: "text" }
@@ -123,6 +125,8 @@ export const STATIC_FILES: ReadonlyArray<readonly [string, string]> = [
   ["js/lab.js", s28],
   ["js/markdown.js", s29],
   ["js/person.js", s30],
+  ["js/picture.js", s46],
+  ["js/record.js", s47],
   ["js/requests.js", s31],
   ["js/runs.js", s32],
   ["js/search-core.js", s33],

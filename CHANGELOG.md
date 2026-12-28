@@ -18,6 +18,14 @@ See the [versioning policy](docs/versioning.md) for what is stable before 1.0.
 - **Find a chat, page or model** with Cmd+K, or Ctrl+K on Windows and Linux. "?" lists the shortcuts: Esc stops a reply, and the up arrow in an empty box edits your last message.
 - **Pin a chat** to the top of the list, and **continue in a new chat** from any reply.
 - **Chat's model list says more:** which models read images or use tools, and whether each fits in memory now.
+- **A seed for videos:** `POST /v1/videos` takes a `seed`, and the AI SDK adapter passes it on. Without one, the model's own seed is used, as before.
+- **Edit your own picture:** "Edit a picture" on Image takes a PNG, JPEG or WebP, when a model here can edit. The page scales it down, turns it upright and leaves out where it was taken before it reaches LocalBase.
+- **"Animate" on a picture** starts a video from it. On Video, the starting picture is out of "More" and shown above the prompt.
+- **Correct a transcript** line by line before copying or exporting it. Text, SRT and VTT have the corrections.
+- **"Words to expect" on Transcribe** tells the model names and terms, so it spells them right more often.
+- **Transcribe has every language Whisper takes,** with a field to find one by its English or own name.
+- **Playback speed** of 1×, 1.5× or 2× for transcripts and speech. Saved files stay at normal speed. A transcript marks the line being played.
+- **Recording a voice** shows the time and a level, stops at 30 seconds, and offers a few lines to read aloud.
 - **Transcription on Linux without a GPU or a Vulkan driver,** on x86-64 and ARM64.
 - **Images and Qwen3 speech on Debian 12 and Ubuntu 22.04,** with a Vulkan driver.
 - **Remove a model from its page.** The button says how much space that frees, and what else changes. LocalBase deletes only its own files: a file you imported stays where it was. Over the API it is `POST /_localbase/model-management` with `"action": "remove"`.
@@ -45,6 +53,7 @@ See the [versioning policy](docs/versioning.md) for what is stable before 1.0.
 - **In Chat's sidebar, New chat and your chats come first.** My voices, Connect an app and Settings are at the bottom of every page's sidebar.
 - **A chat's temperature, length and media settings stay with that chat**, not only until the page reloads.
 - **A model loads smaller or slower before it is refused.** When memory is short, a chat model gives up its prompt cache, then some of its context. On a Mac it may then take part of the memory kept for the computer, as long as macOS reports no pressure. Chat says when that happened. See [the memory reserve](docs/memory-reserve-guide.md#when-memory-is-short).
+- **Downloads are named after what they hold:** a picture after its prompt, a transcript after its recording, in place of `image.png` and `transcript.txt`.
 
 ### Fixed
 
@@ -59,6 +68,14 @@ See the [versioning policy](docs/versioning.md) for what is stable before 1.0.
 - **Pages work again right after an update** behind a proxy that caches scripts, such as Cloudflare. The browser could mix scripts of two versions, and buttons, such as the chat model menu, then did nothing.
 - **Chat says why a reply was refused.** When a model has no room to load or fails to start, the message now gives the reason and the figures, not only "The reply stopped before it finished."
 - **No gap under the message box on iPhone** after the keyboard closes, and the latest message and the fields of Chat's sheets stay in view while it is open.
+- **A transcript that failed can be tried again** while its recording is still kept, without choosing or recording it again.
+- **"Translate to English" is offered only with models that can translate.** Whisper Turbo can't, and gave the words back in their own language.
+- **"Use in Speech" on My voices** opens Speech with that voice chosen.
+- **"Make again" makes another video.** It sent the same seed each time, so the clip came out the same. A seed can be fixed under "More", and each video shows the one it used.
+- **"Avoid" is shown only for picture and video models it has an effect on.** The others ignore it.
+- **"Vary" on a picture is now "Another",** which is what it does: the same words with a new seed.
+- **Recent on Studio starts with what was made or is being made,** ahead of runs that failed or were stopped.
+- **One person's recordings and pictures no longer push out someone else's** in Studio. The 48 results kept are now counted for each person. When memory for all of them is full, whoever holds the most loses their oldest.
 
 ## [0.0.1] - Unreleased
 

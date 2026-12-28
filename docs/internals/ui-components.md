@@ -62,7 +62,10 @@ The mark is always the same shape, in one color or with its lamp, at 16 px or la
 | Landing, `.studio-card`, `.studio-tile`, `tool-icon` | Studio |
 | Picture gallery, viewer and editing, `.image-*`, `.viewer`, `.image-source` | Image |
 | Waveform, `.speech-*` | Speech |
-| Recording panel and transcript, `.transcribe-*`, `.transcript-*` | Transcribe |
+| Recording panel, `.transcribe-panel`, `record.js` | Transcribe, My voices |
+| Transcript and its line fields, `.transcript-*` | Transcribe |
+| Playback speed, `speed` | Transcribe, Speech |
+| Preparing a chosen picture, `picture.js` | Image, Video |
 | Results and batches, `.decide-*` | Decisions |
 
 Text in the interface doesn't name particular models.

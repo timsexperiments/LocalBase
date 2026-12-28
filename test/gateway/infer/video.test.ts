@@ -144,9 +144,15 @@ describe("qualification", () => {
     ["a negative prompt", { negative_prompt: "noise" }, { ...native, kind: "text", negativePrompt: "noise" }],
     ["an image input", { input: { kind: "image", image: { format: "png", data: still } } }, imageInput],
     ["a PNG reference", { input_reference: still }, imageInput],
+    ["a seed instead of the model's own", { seed: 0 }, { ...native, kind: "text", seed: 0 }],
     ["a data URL reference", { input_reference: "data:image/png;base64," + still }, imageInput]
   ])("accepts %s", (_name, change, want) => {
     expect(qualify({ ...fast, ...change })).toEqual(want)
+  })
+
+  test.each([-1, 1.5, 2 ** 31, "7", NaN])("refuses %p as a seed", (seed) => {
+    const issues = validateVideoCreate({ ...common, ...fast, seed })
+    expect(issues.ok()).toBe(false)
   })
 
   const only = "This local video model accepts exactly 480x832 (width x height), 81 frames at 16 fps; got "

@@ -80,6 +80,7 @@ export const startTraced = async (collectorUrl: string, env: Record<string, stri
     takePort,
     dir: join(dir, "gateway"),
     bin,
+    withoutVideo: true,
     prepareRoot: async (_, cli) => void (await cli("configure", "--allow-local-path-imports")),
     env: {
       OTEL_EXPORTER_OTLP_ENDPOINT: collectorUrl,
