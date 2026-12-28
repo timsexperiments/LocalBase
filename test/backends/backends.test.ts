@@ -24,6 +24,8 @@ import { failureOf, run } from "../effects.ts"
 import { REPO } from "../fixture.ts"
 import { predates } from "../../src/library/library.ts"
 import { BUILD_PINS, EXECUTABLE_FAMILY } from "../../src/runtime/binaries.ts"
+import llamaArchitectures from "../../assets/backends/llama.cpp-architectures.json" with { type: "json" }
+import { pinnedTag, runnable } from "../../scripts/llama-architectures.ts"
 import managedPins from "../../assets/runtime/managed-runtime-manifest.json" with { type: "json" }
 import { writeGGUF } from "../gguf/builder.ts"
 import { tempDir } from "../tempDirs.ts"
@@ -309,4 +311,35 @@ test("every definition file is built in, and versions compare by number", () => 
   expect([...B.BUILTIN_FILE_NAMES]).toEqual(files.sort())
   expect(B.compareVersions("b11671", "b10419")).toBeGreaterThan(0)
   expect(B.compareVersions("v1.2.10", "v1.2.9")).toBeGreaterThan(0)
+})
+
+describe("the llama.cpp model types", () => {
+  test("come from the one build every platform pins", () => {
+    // After moving the pins, run `bun scripts/llama-architectures.ts`.
+    expect(llamaArchitectures.tag).toBe(pinnedTag())
+  })
+
+  test("leave out projectors, drafts, speech, diffusion, encoder-decoders and what can't load", () => {
+    const names = ["clip", "eagle3", "dflash", "gemma4-assistant", "wavtokenizer-dec", "qwen3tts", "pockettts"]
+    names.push("moshi", "zonos3", "kokoro", "tiny-voca", "cohere_asr_v2", "t5", "llama", "dream", "gptj", "(unknown)")
+    const rows = names.map((n, i) => `    { LLM_ARCH_${n === "(unknown)" ? "UNKNOWN" : i}, "${n}" },`)
+    const diffusion = `bool llm_arch_is_diffusion(a) {\n case LLM_ARCH_${names.indexOf("dream")}:\n return true;`
+    // The loader has no case for gptj, though it is named.
+    const cases = names.flatMap((n, i) => (n === "gptj" || n === "(unknown)" ? [] : `case LLM_ARCH_${i}:`))
+    const loader = `llama_model_mapping(arch) {\n${cases.join("\n")}\ndefault:\n}\ncase LLM_ARCH_${names.indexOf("gptj")}:`
+    expect(runnable(`LLM_ARCH_NAMES = {\n${rows.join("\n")}\n};\n${diffusion}`, loader)).toEqual(["llama"])
+    for (const name of ["gptj", "t5"]) expect(llamaArchitectures.architectures).not.toContain(name)
+  })
+
+  test("are picked automatically, as likely", () => {
+    for (const [h, id] of [
+      [mac(), "llama.cpp-metal"],
+      [computer("linux", ["vulkan", "cpu"]), "llama.cpp-vulkan"]
+    ] as const) {
+      const picked = B.recommend(builtIn, chat(gguf("gemma4")), h)
+      expect(picked.backendId).toBe(id)
+      expect(picked.options.find((o) => o.backendId === id)?.rating).toBe(B.LIKELY)
+      expect(B.recommend(builtIn, chat(gguf("eagle3")), h).backendId).toBe("")
+    }
+  })
 })
