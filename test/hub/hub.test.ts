@@ -160,13 +160,13 @@ const described = (
 const offered = (info: ModelInfo) => Result.map(entryChoices(info), ({ files }) => files.map((f) => f.path))
 
 test("what the Hub says of a file tells a helper from a model named after one", () => {
-  const eagle3 = { architecture: "eagle3", total: 350_099_200 }
+  const eagle3 = { architecture: "eagle3", total: 350_099_200, totalFileSize: 336_157_216 }
   const helper = described("o/EAGLE3-gpt-oss-20b-GGUF", eagle3, {
     "EAGLE3-gpt-oss-20b.gguf": 336_157_216,
     "model.gguf": 713_569_696
   })
   const refused = entryChoices(helper)
-  expect(Result.isFailure(refused) && refused.failure.message).toContain("has only helper GGUF files")
+  expect(Result.isFailure(refused) && refused.failure.message).toContain("has only GGUF files that look like helpers")
   const beside = { "Qwen3.8-27B-Q2.gguf": 9_000_000_000, "helper.gguf": 1_143_006_816 }
   const assistant = described(
     "o/gemma-4-E2B-it-assistant-GGUF",
@@ -176,6 +176,13 @@ test("what the Hub says of a file tells a helper from a model named after one", 
   expect(Result.isFailure(offered(assistant))).toBe(true)
   const both = described("o/Qwen3.8-27B-DFlash2", { architecture: "dflash", total: 1_924_000_000 }, beside)
   expect(offered(both)).toEqual(Result.succeed(["Qwen3.8-27B-Q2.gguf"]))
+  // A model in three values a weight is smaller than its helper would be in 16 bits.
+  const ternary = described(
+    "o/Ternary-Bonsai-2-9B-gguf",
+    { architecture: "dflash", total: 1_470_621_184, totalFileSize: 1_574_233_856 },
+    { "Ternary-Bonsai-2-9B-DFlash2-Q8_0.gguf": 1_574_233_856, "Ternary-Bonsai-2-9B-Q2_0.gguf": 2_556_640_128 }
+  )
+  expect(offered(ternary)).toEqual(Result.succeed(["Ternary-Bonsai-2-9B-Q2_0.gguf"]))
   const named = described(
     "o/Signal-27B-DFlash2-Ultra",
     { architecture: "qwen35", total: 27_320_697_856 },

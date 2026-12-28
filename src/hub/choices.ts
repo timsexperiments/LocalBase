@@ -40,19 +40,23 @@ export const SAFETENSORS_RE = /\.safetensors$/i
 const COMFY_RE = /comfy/i
 
 /** The architectures of speculative decoding helpers. */
-const HELPER_ARCHITECTURE_RE = /^(dflash|dspark|eagle\d*)$|[-_](assistant|dspark|draft)$/
+const HELPER_ARCHITECTURE_RE = /^(dflash\d*|dspark|eagle\d*)$|[-_](assistant|dflash\d*|dspark|draft)$/
 /** The most a 16-bit file of this many parameters takes, with its tokenizer. */
 const largestHelper = (parameters: number): number => parameters * 2.2 + 64_000_000
 
 const llmChoices = (info: ModelInfo, files: ReadonlyArray<File>): Array<File> => {
-  const { architecture, parameters } = info.gguf
+  const { architecture, parameters, fileSize } = info.gguf
   const models = files.filter((f) => {
     const m = SHARD_RE.exec(f.path)
     return GGUF_EXT_RE.test(f.path) && (m === null || m[1] === "00001")
   })
   const named = models.filter((f) => !auxiliaryGGUF(f.path))
-  // The Hub describes one file. If that is a helper, only a file too large to be it can be the model.
+  // The Hub describes one file. If that is a helper, only a file too large to be it can be the model, unless
+  // the names already tell them apart.
   if (HELPER_ARCHITECTURE_RE.test(architecture)) {
+    const isDescribed = models.filter((f) => f.size === fileSize)
+    if (!auxiliaryGGUF(info.id) && isDescribed.length > 0 && isDescribed.every((f) => auxiliaryGGUF(f.path)))
+      return named
     return named.filter((f) => parameters > 0 && (SHARD_RE.test(f.path) || f.size > largestHelper(parameters)))
   }
   return named.length > 0 || architecture === "" ? named : models.filter((f) => !auxiliaryIn(info.id, f.path))
@@ -160,7 +164,7 @@ const NO_FILES: { readonly [kind: string]: string } = {
 }
 
 const ONLY_HELPERS =
-  "has only helper GGUF files, such as speculative decoding drafts or projectors, which don't run alone. Look for the model they were made for."
+  "has only GGUF files that look like helpers, such as speculative decoding drafts or projectors, which don't run alone. Look for the model they were made for."
 
 const NO_DIFFUSERS_FILES =
   "is a diffusers folder layout (model_index.json with separate unet, text encoder and VAE folders), which sd.cpp cannot load. Look for a single-file .safetensors or GGUF release of the same model."

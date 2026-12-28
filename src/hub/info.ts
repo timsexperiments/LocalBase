@@ -24,6 +24,8 @@ export interface ModelInfo {
     readonly poolingType: number | undefined
     /** The parameters of the file the Hub describes, 0 when unknown. */
     readonly parameters: number
+    /** Its size, 0 when unknown. */
+    readonly fileSize: number
   }
   readonly siblings: ReadonlyArray<Sibling>
   /** Set by LocalBase: eps or v, from the diffusers scheduler config ("" when unknown). */
@@ -81,7 +83,8 @@ const InfoRecord = Schema.Struct({
       chat_template: text,
       // Hints only: an odd value is ignored.
       pooling_type: Schema.optionalKey(Schema.Unknown),
-      total: Schema.optionalKey(Schema.Unknown)
+      total: Schema.optionalKey(Schema.Unknown),
+      totalFileSize: Schema.optionalKey(Schema.Unknown)
     }),
     {}
   ),
@@ -124,7 +127,8 @@ export const parseModelInfo = (raw: unknown): Result.Result<ModelInfo, string> =
       contextLength: info.gguf.context_length ?? 0,
       chatTemplate: info.gguf.chat_template,
       poolingType: integerOr(info.gguf.pooling_type, undefined),
-      parameters: integerOr(info.gguf.total, 0)
+      parameters: integerOr(info.gguf.total, 0),
+      fileSize: integerOr(info.gguf.totalFileSize, 0)
     },
     siblings: info.siblings.map(({ rfilename, lfs }) => (lfs === undefined ? { rfilename } : { rfilename, lfs })),
     schedulerPrediction: ""
