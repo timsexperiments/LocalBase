@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** What a person does: signing in, chatting, using Studio, and getting past what goes wrong. */
 import { join } from "node:path"
-import { CHAT } from "../gateway.ts"
+import { CHAT, MODELS } from "../gateway.ts"
 import { wav } from "../wav.ts"
 import {
   fill,
@@ -183,7 +183,8 @@ export const JOURNEYS: ReadonlyArray<Journey> = [
   {
     name: "little memory: chat still answers, and says it may be slower",
     run: async ({ tab, gateway }) => {
-      await gateway.unload(CHAT)
+      // What a model held never shows as free on this host, so none may be loaded.
+      for (const model of Object.values(MODELS).flat()) await gateway.unload(model)
       gateway.setAvailableMemory(14)
       try {
         await openNewChat(tab)
