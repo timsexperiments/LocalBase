@@ -230,6 +230,8 @@ const defaultPost = (body, signal) => api("/v1/chat/completions", jsonRequest(bo
 export async function runChat(options) {
   const { model, models, signal, append, artifact } = options;
   const tools = options.toolsEnabled ? generationTools(models, model, options.permissions) : [];
+  // One system message: some chat templates take no more.
+  const system = [options.instructions?.trim(), tools.length && toolSystemPrompt].filter(Boolean).join("\n\n");
   const history = [...options.messages];
   const result = [];
   let count = 0;
@@ -243,7 +245,7 @@ export async function runChat(options) {
         model: model.id,
         stream: true,
         ...chatParameters(modelGenerationSettings(options.preferences ?? {}, model.id).llm),
-        messages: tools.length ? [{ role: "system", content: toolSystemPrompt }, ...history] : history,
+        messages: system ? [{ role: "system", content: system }, ...history] : history,
         ...(tools.length ? { tools, tool_choice: round === 3 || count >= 4 ? "none" : "auto", parallel_tool_calls: false } : {}),
       }, signal),
       (text) => {

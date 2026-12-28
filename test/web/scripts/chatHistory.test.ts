@@ -5,6 +5,7 @@ import { chatOf, delta, events, MemoryStorage, script } from "./support.ts"
 
 const core = await script("chat-core")
 const folding = await script("chat-compact")
+const files = await script("chat-backup")
 const store = await script("chat-store")
 
 const message = (id: string, role: "user" | "assistant", text: string, more: object = {}) => ({
@@ -101,6 +102,58 @@ describe("versions", () => {
     core.dropMessage(chat, answer, old)
     expect([line(chat), core.versionsOf(chat, old)]).toEqual(["u1 a1 u2 a2", [old]])
   })
+})
+
+describe("a backup", () => {
+  const chat = chatOf([message("1", "user", "see", { attachments: [file] })])
+  const picture = { ...file, chat: "c", data: "data:image/png;base64,AAAA" }
+  const backup = (more: object = {}) =>
+    JSON.stringify({
+      app: "localbase",
+      kind: "chats",
+      version: 1,
+      chats: [store.storedChat(chat)],
+      files: [picture],
+      ...more
+    })
+
+  test("gives back chats with their files", () => {
+    const [entry] = files.parseBackup(backup())
+    expect([entry.chat.messages[0].text, entry.files]).toEqual(["see", [picture]])
+  })
+
+  test.each([
+    ["another file", "[1]", "isn’t a backup"],
+    ["text", "hello", "isn’t a backup"],
+    ["one from a newer version", backup({ version: 2 }), "newer version"],
+    ["a chat that makes no sense", backup({ chats: [{ id: "c" }] }), "damaged"],
+    [
+      "a picture that is a web address",
+      backup({ files: [{ ...picture, data: "https://example.test/a.png" }] }),
+      "damaged"
+    ],
+    [
+      "a picture that is a drawing with scripts",
+      backup({ files: [{ ...picture, data: "data:image/svg+xml;base64,AAAA" }] }),
+      "damaged"
+    ],
+    ["a file no message names", backup({ files: [{ ...picture, id: "other" }] }), "damaged"]
+  ])("%s is refused whole", (_, text, says) => {
+    expect(() => files.parseBackup(text)).toThrow(says)
+  })
+})
+
+test("an exported chat reads as it does on the page", () => {
+  const talk = chatOf(
+    [
+      message("1", "user", "see", { attachments: [file] }),
+      message("2", "assistant", "A **dog**", { interrupted: true })
+    ],
+    { title: "Pets\n# x", instructions: "Be brief" }
+  )
+  expect(files.markdown(talk, "Small")).toBe(
+    "# Pets # x\n\nModel: Small\n\n## Instructions\n\nBe brief\n\n## You\n\nsee\n\nFiles: a.png\n\n## Reply\n\nA **dog**\n\n*The reply was cut off here.*\n"
+  )
 })
 
 describe("the list kept before", () => {

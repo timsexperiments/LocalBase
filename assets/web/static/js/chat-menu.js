@@ -11,7 +11,7 @@ const confirming = (yes) => {
   $("[data-options-list]").hidden = yes;
 };
 
-/** Opens a chat's menu. `on` is what the page does with a choice: rename, remove. */
+/** Opens a chat's menu. `on` is what the page does with a choice: rename, exportChat, remove. */
 export function openMenu(c, on, { busy }) {
   [chat, page] = [c, on];
   $("[data-options-title]").textContent = c.title;
@@ -35,6 +35,10 @@ for (const dialog of [sheet, rename])
 $("[data-option-rename]").addEventListener("click", () => {
   sheet.close();
   openRename(chat, page);
+});
+$("[data-option-export]").addEventListener("click", () => {
+  sheet.close();
+  page.exportChat(chat);
 });
 $("[data-option-delete]").addEventListener("click", () => {
   confirming(true);

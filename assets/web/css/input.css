@@ -266,6 +266,10 @@
   .artifact {
     @apply mt-3 grid justify-items-start gap-2 rounded-xl border border-bound bg-surface p-3;
   }
+  /* Files held over the page land here. */
+  .composer-box[data-dropping] {
+    @apply border-dashed border-accent bg-accent-soft;
+  }
   .composer-box {
     @apply rounded-3xl border border-bound bg-surface focus-within:border-[var(--lb-edge)] focus-within:outline-2 focus-within:outline-accent;
   }

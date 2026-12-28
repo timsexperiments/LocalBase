@@ -24,16 +24,25 @@
         <summary>More about saved chats</summary>
         <p class="pb-2 text-sm text-muted">They come back when you sign in. Others signing in here don’t see the chats themselves, but they aren’t encrypted, so someone with this browser’s files could read them. Files you attach are saved with the chat. Pictures, speech and video made in a chat are not, and neither are passwords or keys.</p>
       </details>
+      <div class="grid gap-2 px-4 py-3">
+        <span><span class="block font-semibold">Backup</span>
+          <span class="block text-sm text-muted">One file with every chat, its versions and its files. It isn’t encrypted. Restoring adds to the chats here and keeps them on this device.</span></span>
+        <div class="flex flex-wrap gap-2">
+          <button type="button" class="btn btn-quiet" data-history-backup>Back up chats</button>
+          <button type="button" class="btn btn-quiet" data-history-restore>Restore a backup</button>
+          <input type="file" accept=".json,application/json" hidden data-history-restore-file aria-label="Choose a backup">
+        </div>
+      </div>
       <details class="confirm px-4 py-2">
         <summary class="btn btn-danger">Clear saved chats on this device</summary>
         <div class="mt-2 grid gap-2 rounded-xl border border-danger-line p-3" role="group" aria-label="Confirm clearing saved chats">
-          <p class="text-sm">Your saved chats on this device, and this tab’s, are removed. This can’t be undone.</p>
+          <p class="text-sm">Your saved chats on this device, this tab’s, and your instructions for every chat are removed. This can’t be undone.</p>
           <button type="button" class="btn btn-danger justify-self-start" data-history-clear>Clear</button>
         </div>
       </details>
       <a href="/app/chat" hx-boost="false" class="setting-row">
-        <span class="min-w-0 flex-1"><span class="block font-semibold">Generation controls</span>
-          <span class="block text-sm text-muted">Temperature, length and media settings are in Chat, next to the message box. Each chat has its own.</span></span>
+        <span class="min-w-0 flex-1"><span class="block font-semibold">Instructions, temperature and length</span>
+          <span class="block text-sm text-muted">Each chat has its own, under Chat settings next to the message box.</span></span>
         {{template "icon-chevron"}}
       </a>
     </div>

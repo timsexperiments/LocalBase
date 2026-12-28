@@ -43,7 +43,7 @@ export async function stopSaving() {
 /** Removes every chat, saved or in this tab, and what goes with them, from any version. */
 export async function clearChats() {
   await stopSaving();
-  const { tab, old, offered } = keys();
+  const { tab, old, offered, instructions } = keys();
   for (const key of [tab, old, draftKey(), "localbase.playground.history.v1", "localbase.chat.draft.v1"]) sessionStorage.removeItem(key);
-  for (const key of [offered, `localbase.runs.places.v2.${personKey()}`, "localbase.runs.places.v1", "localbase.playground.history.v1", "localbase.decisions.saved.v1"]) localStorage.removeItem(key);
+  for (const key of [offered, instructions, `localbase.runs.places.v2.${personKey()}`, "localbase.runs.places.v1", "localbase.playground.history.v1", "localbase.decisions.saved.v1"]) localStorage.removeItem(key);
 }

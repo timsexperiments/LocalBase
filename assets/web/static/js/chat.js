@@ -2,7 +2,7 @@
 // Conversations live in this browser only (chat-store.js). Pure logic is in chat-core.js and
 // markdown.js.
 import {
-  addMessage, branchAt, chatContext, contextWindow, dropMessage, goneFiles, groupChats, interruptReply, learnContext, overflowContext,
+  addMessage, branchAt, chatContext, contextWindow, dropMessage, estimateTextTokens, goneFiles, groupChats, interruptReply, learnContext, overflowContext,
   phaseLabel, planCompaction, promptBudget, showVersion, steerAbortReason, streamText, titleFrom, toolOverhead, versionsOf, visibleMessages,
 } from "./chat-core.js";
 import * as store from "./chat-store.js";
@@ -102,8 +102,9 @@ const storage = (() => {
     return { getItem: (k) => items.get(k) ?? null, setItem: (k, v) => items.set(k, String(v)) };
   }
 })();
-// Chat always budgets for the tool schemas and tool system prompt.
-const overhead = toolOverhead;
+const instructionsOf = (c) => c.instructions ?? store.defaultInstructions();
+// Chat always budgets for the tool schemas and the system message.
+const overheadOf = (c) => toolOverhead + estimateTextTokens(instructionsOf(c));
 // The gateway's model metadata (for tools), loaded after the page.
 let catalog = [];
 const permissions = JSON.parse($("#chat-permissions").textContent || "[]");
@@ -302,15 +303,19 @@ function showFailure(e, retry) {
 
 // warn adds a notice that doesn't stop the conversation (it stays until
 // dismissed or the next send).
-function warn(message) {
+function warn(message, dismiss = "Dismiss") {
   const card = document.createElement("div");
   card.className = "card mb-2 flex flex-wrap items-center justify-between gap-2 px-4 py-2";
   const text = document.createElement("p");
-  text.className = "min-w-0 flex-1 text-sm";
+  text.className = "min-w-48 flex-1 text-sm";
   text.textContent = message;
-  card.append(text, button("Dismiss", "btn btn-quiet", () => card.remove()));
+  card.append(text, button(dismiss, "btn btn-quiet", () => {
+    card.remove();
+    input.focus();
+  }));
   errorBox.append(card);
   announce(message);
+  return card;
 }
 
 function button(label, className, onClick, attrs = {}) {
@@ -399,8 +404,8 @@ function renderConversations() {
     const none = $("[data-no-conversations]", root);
     // Without saved history, say so even when the list has this session's chats.
     none.hidden = shown.length > 0 && (persistent || query);
-    none.textContent = query ? "No conversations match." : persistent ? "No saved conversations yet." :
-      "These conversations last until this tab closes. Turn on history in Settings to keep them.";
+    none.textContent = query ? "No chats match." : persistent ? "No saved chats yet." : "These chats last until this tab closes.";
+    if (!query && !persistent && !historyError) none.append(" ", button("Keep chats on this device", "text-link", keepChats));
   }
 }
 
@@ -992,11 +997,42 @@ function dropRead() {
 }
 
 attachButton.addEventListener("click", () => attachInput.click());
-attachInput.addEventListener("change", async () => {
+attachInput.addEventListener("change", () => {
   const files = [...attachInput.files];
   attachInput.value = "";
+  attach(files);
+});
+input.addEventListener("paste", (e) => {
+  // Copied words can come with a picture of themselves: then the words are what was meant.
+  const { files, types } = e.clipboardData;
+  if (!files.length || types.includes("text/plain")) return;
+  e.preventDefault();
+  attach([...files]);
+});
+// Files can be dropped anywhere on Chat. Without this the browser would leave the page to show them.
+const holdsFiles = (e) => e.dataTransfer?.types.includes("Files");
+const dropping = (on) => $(".composer-box").toggleAttribute("data-dropping", on);
+document.addEventListener("dragover", (e) => {
+  if (!holdsFiles(e)) return;
+  e.preventDefault();
+  const can = !attachButton.disabled && !$("dialog[open]");
+  e.dataTransfer.dropEffect = can ? "copy" : "none";
+  dropping(can);
+});
+document.addEventListener("dragleave", (e) => {
+  if (!e.relatedTarget) dropping(false);
+});
+document.addEventListener("drop", (e) => {
+  if (!holdsFiles(e)) return;
+  e.preventDefault();
+  dropping(false);
+  if (!$("dialog[open]")) attach([...e.dataTransfer.files]);
+});
+
+async function attach(files) {
   const model = currentModel();
-  if (!files.length || !model || liveHere() || reading) return;
+  if (!files.length || !canChat || !model || reading) return;
+  if (liveHere()) return showError("Files can be added once this reply has finished.");
   const epoch = attachEpoch;
   reading = true;
   renderDraft();
@@ -1016,7 +1052,7 @@ attachInput.addEventListener("change", async () => {
       renderDraft();
     }
   }
-});
+}
 
 // Only one tab follows a reply: the one that asked for it, or the first to find it after that.
 const lockName = (answer) => `localbase.reply.${answer.id}`;
@@ -1061,7 +1097,7 @@ async function reply(conversation, model, instead) {
   // whether anything was folded.
   let compaction = conversation.compaction;
   const compactHistory = async (context, force) => {
-    const plan = planCompaction({ messages: history, compaction, budget: promptBudget(context, modelGenerationSettings(conversation.settings ?? {}, model.id).llm.max_tokens), overhead, force });
+    const plan = planCompaction({ messages: history, compaction, budget: promptBudget(context, modelGenerationSettings(conversation.settings ?? {}, model.id).llm.max_tokens), overhead: overheadOf(conversation), force });
     if (!plan) return false;
     setPhase("compacting");
     const result = await compact({ model, messages: history, compaction, ...plan, context, signal: controller.signal, post });
@@ -1093,6 +1129,7 @@ async function reply(conversation, model, instead) {
     const full = catalog.find((m) => m.id === model.id) ?? { id: model.id, catalog: { features: [], capabilityResolution: null } };
     const chat = () => runChat({
       preferences: conversation.settings,
+      instructions: instructionsOf(conversation),
       model: full,
       models: catalog,
       signal: controller.signal,
@@ -1163,10 +1200,33 @@ async function reply(conversation, model, instead) {
     delete answer.pending;
     delete answer.pendingText;
     settle(conversation, work);
+    if (outcome === "Reply finished" && conversation === active) offerSaving();
     if (outcome && (outcome !== "Reply failed" || conversation !== active)) announce(conversation === active ? outcome : `${outcome} in ${conversation.title}`);
     // Pick up model changes made elsewhere after each send.
     loadCatalog();
   }
+}
+
+/** Turns saving on, with the chats of this tab. */
+async function keepChats() {
+  try {
+    await (await import("./chat-saving.js")).startSaving(conversations.filter((c) => c.messages.length));
+    persistent = true;
+    render();
+    announce("Chats are kept on this device. You can change that in Settings.");
+  } catch {
+    showError("Chats could not be saved here. Your browser may be out of space, or may not allow it.");
+  }
+}
+
+// Said once, after a first reply: that chats go with the tab, and how to keep them.
+function offerSaving() {
+  if (persistent || historyError || !store.offerOnce()) return;
+  const card = warn("This chat goes when you close this tab. Keep chats and their files on this device? They stay in this browser and never leave it.", "Not now");
+  card.append(button("Keep chats on this device", "btn btn-primary", () => {
+    card.remove();
+    keepChats();
+  }));
 }
 
 const isEmpty = (answer) => !answer.text && !answer.reasoning && !answer.artifacts?.length;
@@ -1315,7 +1375,7 @@ async function compactNow() {
   const context = contextWindow(storage, model);
   let plan;
   try {
-    plan = planCompaction({ messages: conversation.messages, compaction: conversation.compaction, budget: promptBudget(context, modelGenerationSettings(conversation.settings ?? {}, model.id).llm.max_tokens), overhead, force: true });
+    plan = planCompaction({ messages: conversation.messages, compaction: conversation.compaction, budget: promptBudget(context, modelGenerationSettings(conversation.settings ?? {}, model.id).llm.max_tokens), overhead: overheadOf(conversation), force: true });
   } catch (e) {
     showError(e.message);
     return;
@@ -1406,11 +1466,17 @@ const chatActions = {
     save(c);
     render();
   },
+  async exportChat(c) {
+    (await import("./chat-backup.js")).exportChat(c, modelLabel(c.model));
+    announce("Chat exported");
+  },
   remove(c) {
     deleteChat(c);
     $("[data-search]", drawer.open ? drawer : document)?.focus();
   },
 };
+// The choices that need more than the page has: loaded when chosen.
+const modelLabel = (id) => models.find((m) => m.id === id)?.name ?? id;
 async function openChatOptions(c) {
   (await import("./chat-menu.js")).openMenu(c, chatActions, { busy: live.has(c.id) || waiting.has(c.id) });
 }
@@ -1462,7 +1528,7 @@ for (const s of $$("[data-search]")) s.addEventListener("input", () => {
   const list = s.closest("nav")?.parentElement ?? s.parentElement;
   if (s.value.trim()) searchSaid = setTimeout(() => {
     const n = $$(".chat-row", list).length;
-    announce(n ? `${n} ${n === 1 ? "chat" : "chats"} found.` : "No conversations match.");
+    announce(n ? `${n} ${n === 1 ? "chat" : "chats"} found.` : "No chats match.");
   }, 500);
 });
 // Another tab changed the saved chats. A chat with a reply arriving here is this tab's until that ends.
@@ -1501,7 +1567,12 @@ store.onOtherTab(async (news) => {
 for (const opener of $$("[data-open-generation]")) opener.addEventListener("click", async () => {
   if (picker.open) picker.close();
   const chat = active;
-  (await import("./chat-settings.js")).openSettings({ chat, catalog, permissions, changed: () => save(chat) });
+  let pause;
+  const changed = () => {
+    clearTimeout(pause);
+    pause = setTimeout(() => save(chat), 300); // not at every letter
+  };
+  (await import("./chat-settings.js")).openSettings({ chat, catalog, permissions, changed });
 });
 
 // The gateway's model metadata; tools and the

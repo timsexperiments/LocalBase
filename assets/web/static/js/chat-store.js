@@ -7,6 +7,7 @@ import { personKey } from "./person.js";
 /** The version of a stored chat, and of a backup. */
 export const FORMAT = 3;
 const reasoningLimit = 20_000;
+export const instructionsLimit = 8000;
 const isString = (v) => typeof v === "string";
 const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 const pick = (o, keys) => Object.fromEntries(keys.flatMap((k) => (o[k] === undefined || o[k] === false ? [] : [[k, o[k]]])));
@@ -16,6 +17,7 @@ export const keys = () => {
   return {
     saving: `localbase.chat.saving.v${FORMAT}.${person}`,
     tab: `localbase.chat.tab.v${FORMAT}.${person}`,
+    instructions: `localbase.chat.instructions.v1.${person}`,
     offered: `localbase.chat.offered.v1.${person}`,
     database: `localbase.chats.${person}`,
     // Before IndexedDB: up to 30 chats as one list, in localStorage while saving was on, else in the tab.
@@ -77,6 +79,7 @@ export function parseChat(c, updated = 0) {
     all, messages: pathTo(all, all.find(({ id }) => id === c.leaf) ?? all.at(-1)),
   };
   if (c.pinned === true) chat.pinned = true;
+  if (isString(c.instructions) && c.instructions.trim()) chat.instructions = c.instructions.slice(0, instructionsLimit);
   if (isObject(c.settings)) chat.settings = parseSettings(c.settings);
   const k = c.compaction;
   if (k !== undefined) {
@@ -90,7 +93,7 @@ export function parseChat(c, updated = 0) {
 export function storedChat(c) {
   return {
     v: FORMAT,
-    ...pick(c, ["id", "title", "model", "updated", "pinned", "settings", "compaction"]),
+    ...pick(c, ["id", "title", "model", "updated", "pinned", "instructions", "settings", "compaction"]),
     leaf: c.messages.at(-1)?.id,
     messages: c.all.map((m) => ({
       ...pick(m, ["id", "role", "text", "parent", "pick", "interrupted", "attachmentsMissing"]),
@@ -270,6 +273,31 @@ export async function loadChats() {
     }
   }
   return { chats: chats.sort((a, b) => b.updated - a.updated), saving: on, unread };
+}
+
+/** What a chat without instructions of its own uses. */
+export function defaultInstructions() {
+  try {
+    return localStorage.getItem(keys().instructions) ?? "";
+  } catch {
+    return "";
+  }
+}
+export function setDefaultInstructions(text) {
+  if (text.trim()) localStorage.setItem(keys().instructions, text);
+  else localStorage.removeItem(keys().instructions);
+}
+
+/** Whether to offer saving now: once for each person on this browser. */
+export function offerOnce() {
+  try {
+    const { offered } = keys();
+    if (localStorage.getItem(offered) !== null) return false;
+    localStorage.setItem(offered, "1");
+    return true;
+  } catch {
+    return false; // Storage is blocked: there is nothing to offer.
+  }
 }
 
 /** Keeps every chat in this tab. Throws when the tab has no room. */

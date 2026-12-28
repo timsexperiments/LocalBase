@@ -85,7 +85,7 @@
               <span data-dictate-icon>{{template "icon-mic"}}</span><span data-dictate-stop hidden>{{template "icon-stop"}}</span><span data-dictate-cancel hidden>{{template "icon-close"}}</span>
             </button>
             {{end}}
-            <button type="button" class="icon-btn composer-spare" data-open-generation aria-haspopup="dialog" aria-label="Generation controls" title="Generation controls" {{if or (not .CanChat) (eq .Ready 0)}}disabled{{end}}>{{template "icon-sliders"}}</button>
+            <button type="button" class="icon-btn composer-spare" data-open-generation aria-haspopup="dialog" aria-label="Chat settings" title="Chat settings" {{if or (not .CanChat) (eq .Ready 0)}}disabled{{end}}>{{template "icon-sliders"}}</button>
             <button type="button" class="chat-model" data-open-picker aria-haspopup="dialog" aria-label="Choose a model"><span class="truncate" data-model-name>Choose a model</span><span aria-hidden="true">▾</span></button>
             <button type="button" class="btn btn-quiet shrink-0 text-base" data-dictate-discard hidden>Discard</button>
             <button type="button" class="btn size-11 shrink-0 rounded-full bg-ink p-0 text-canvas" data-stop hidden aria-label="Stop generation">{{template "icon-stop"}}</button>
@@ -109,7 +109,7 @@
   <form method="dialog" class="grid gap-2 overflow-y-auto px-4 pt-2 pb-3" data-picker-list></form>
   <div class="picker-more">
     <a href="/app/models" class="list-link">Manage models</a>
-    <button type="button" class="list-link" data-open-generation aria-haspopup="dialog" {{if or (not .CanChat) (eq .Ready 0)}}disabled{{end}}>Generation controls</button>
+    <button type="button" class="list-link" data-open-generation aria-haspopup="dialog" {{if or (not .CanChat) (eq .Ready 0)}}disabled{{end}}>Chat settings</button>
   </div>
 </dialog>
 
@@ -132,6 +132,7 @@
   </div>
   <div class="grid gap-2 px-4 pb-2" data-options-list>
     <button type="button" class="btn btn-quiet w-full" data-option-rename>Rename</button>
+    <button type="button" class="btn btn-quiet w-full" data-option-export>Export as Markdown</button>
     <button type="button" class="btn btn-quiet w-full" data-option-delete>Delete</button>
     <p class="text-sm text-muted" data-options-busy hidden>Stop the reply before deleting this chat.</p>
   </div>
@@ -144,7 +145,7 @@
 
 <dialog id="generation" aria-labelledby="generation-title" class="sheet lg:mb-auto lg:rounded-3xl lg:border-b">
   <div class="flex items-center justify-between gap-3 px-4 pt-3 pb-2">
-    <h2 id="generation-title" class="text-lg font-bold">Generation controls</h2>
+    <h2 id="generation-title" class="text-lg font-bold">Chat settings</h2>
     <button type="button" class="btn btn-quiet size-11 p-0" data-close-generation aria-label="Close">{{template "icon-close"}}</button>
   </div>
   <div class="grid gap-4 overflow-y-auto px-4 pt-1 pb-3" data-generation-body></div>

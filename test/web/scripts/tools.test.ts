@@ -59,6 +59,7 @@ describe("generation tools", () => {
       messages: [{ role: "user", content: "draw" }],
       toolsEnabled: true,
       permissions: ["inference:image"],
+      instructions: "Be brief.",
       signal: new AbortController().signal,
       append: () => {},
       artifact: (a: object) => shown.push(a),
@@ -69,6 +70,9 @@ describe("generation tools", () => {
       "/app/api/v1/images/generations",
       "/app/api/v1/chat/completions"
     ])
+    const system = requests[0]!.body.messages.filter((m: any) => m.role === "system")
+    expect(system).toHaveLength(1)
+    expect(system[0].content).toMatch(/^Be brief\.\n\n.*generation tools/)
     expect(Number.isInteger(requests[1]!.body.seed)).toBe(true)
     expect(shown.at(-1)).toMatchObject({ state: "complete", media: { kind: "image" } })
     expect(kept.map((m: any) => m.role)).toEqual(["assistant", "tool", "assistant"])

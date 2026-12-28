@@ -62,6 +62,7 @@ import s_chat_picker from "../../assets/web/static/js/chat-picker.js" with { typ
 import s_chat_saving from "../../assets/web/static/js/chat-saving.js" with { type: "file" }
 import s_chat_compact from "../../assets/web/static/js/chat-compact.js" with { type: "file" }
 import s_chat_media from "../../assets/web/static/js/chat-media.js" with { type: "file" }
+import s_chat_backup from "../../assets/web/static/js/chat-backup.js" with { type: "file" }
 import t_admin from "../../assets/web/templates/admin.html" with { type: "text" }
 import t_backends from "../../assets/web/templates/backends.html" with { type: "text" }
 import t_chat from "../../assets/web/templates/chat.html" with { type: "text" }
@@ -138,6 +139,7 @@ export const STATIC_FILES: ReadonlyArray<readonly [string, string]> = [
   ["js/chat-saving.js", s_chat_saving],
   ["js/chat-compact.js", s_chat_compact],
   ["js/chat-media.js", s_chat_media],
+  ["js/chat-backup.js", s_chat_backup],
   ["vendor/PINS", s43],
   ["vendor/htmx-2.0.10.min.js", s44],
   ["vendor/htmx-LICENSE", s45]

@@ -200,6 +200,68 @@ export const CHAT_JOURNEYS: ReadonlyArray<Journey> = [
     }
   },
   {
+    name: "a first reply offers to keep chats, once, and a backup brings them back",
+    run: async ({ tab, dir }) => {
+      await keepChats(tab, false)
+      await tab.evaluate(
+        `Object.keys(localStorage).filter((k) => k.includes("chat.offered")).forEach((k) => localStorage.removeItem(k))`
+      )
+      await openNewChat(tab)
+      await say(tab, "a kept one")
+      const offer = `[...document.querySelectorAll("[data-error-box] button")].find((b) => b.textContent === "Keep chats on this device")`
+      await tab.until("the offer", `!!${offer}`)
+      await tab.evaluate(`${offer}.click()`)
+      await tab.until("the chat to be saved", `${SAVED_IDS}.then((ids) => ids.length > 0)`)
+
+      await tab.open("/app/settings")
+      await tab.evaluate(`(() => {
+        const create = URL.createObjectURL.bind(URL);
+        URL.createObjectURL = (blob) => (window.backup = blob.text(), create(blob));
+        HTMLAnchorElement.prototype.click = () => {};
+      })()`)
+      await tab.evaluate(click("[data-history-backup]"))
+      const said = `document.querySelector("[data-history-status]").textContent`
+      await tab.until("the backup", `/Backed up/.test(${said})`)
+      const file = join(dir, "backup.json")
+      await Bun.write(file, await tab.evaluate("window.backup"))
+      await keepChats(tab, false)
+      await tab.chooseFile("[data-history-restore-file]", file)
+      await tab.until("the chats to come back", `/Restored/.test(${said})`)
+      need(
+        await tab.evaluate(`document.querySelector("[data-history-toggle]").checked`),
+        "restoring didn't turn saving on"
+      )
+      await openNewChat(tab)
+      await tab.evaluate(click("[data-open-drawer]"))
+      await tab.until("the restored chat", `document.querySelector("#chat-drawer").textContent.includes("a kept one")`)
+      await keepChats(tab, false)
+      await openNewChat(tab)
+      await say(tab, "again")
+      need(!(await tab.evaluate(`!!${offer}`)), "saving was offered twice")
+    }
+  },
+  {
+    name: "a dropped or pasted file is attached",
+    run: async ({ tab }) => {
+      await openNewChat(tab)
+      const give = (kind: string, name: string) => `(() => {
+        const data = new DataTransfer();
+        data.items.add(new File(["hello"], "${name}"));
+        const event = ${kind === "paste" ? `new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true })` : `new DragEvent("drop", { dataTransfer: data, bubbles: true, cancelable: true })`};
+        document.querySelector("${kind === "paste" ? "#chat-input" : "#chat-log"}").dispatchEvent(event);
+        return event.defaultPrevented;
+      })()`
+      const attached = (name: string) => `document.querySelector("[data-attachments]").textContent.includes("${name}")`
+      for (const [kind, name] of [
+        ["paste", "pasted.txt"],
+        ["drop", "dropped.txt"]
+      ] as const) {
+        need(await tab.evaluate(give(kind, name)), `the browser would handle the ${kind} itself`)
+        await tab.until(`the file from the ${kind}`, attached(name))
+      }
+    }
+  },
+  {
     name: "a model too big for this computer says so, and offers no retry",
     run: async ({ tab }) => {
       await openNewChat(tab)

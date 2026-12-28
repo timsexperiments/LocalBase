@@ -1,0 +1,103 @@
+// Chats as files: one chat as Markdown to read, or all of them as JSON to bring back. Loaded when
+// either is asked for.
+import { startSaving } from "./chat-saving.js";
+import { loadChats, loadFiles, mergeChats, parseChat, parseFile, putAll, storedChat, tell } from "./chat-store.js";
+
+/** Hands the person a file. */
+export function download(name, type, ...parts) {
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(new Blob(parts, { type }));
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
+}
+
+const day = (date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+
+/** A chat as it reads now, without its other versions. */
+export function markdown(chat, model) {
+  const part = (title, ...text) => `## ${title}\n\n${text.filter(Boolean).join("\n\n")}`;
+  return [
+    `# ${chat.title.replace(/\s+/g, " ")}`,
+    `Model: ${model}`,
+    ...(chat.instructions ? [part("Instructions", chat.instructions)] : []),
+    ...chat.messages.map((m) => part(m.role === "user" ? "You" : "Reply",
+      m.text,
+      m.attachments?.length && `Files: ${m.attachments.map(({ name }) => name).join(", ")}`,
+      m.interrupted && "*The reply was cut off here.*")),
+  ].join("\n\n") + "\n";
+}
+
+export function exportChat(chat, model) {
+  // Letters and digits of any script; the rest can mean something to a file system.
+  const name = chat.title.replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-|-$/g, "") || "chat";
+  download(`${name}.md`, "text/markdown", markdown(chat, model));
+}
+
+// --- every chat -----------------------------------------------------------------------
+
+const backupVersion = 1;
+
+/** Downloads every chat with its versions and files; resolves to how many there are. */
+export async function backUp() {
+  const { chats } = await loadChats();
+  if (!chats.length) return 0;
+  const files = [];
+  for (const chat of chats) {
+    await loadFiles(chat);
+    const kept = chat.all.flatMap((m) => m.attachments ?? []).filter((a) => !a.gone);
+    for (const a of new Map(kept.map((f) => [f.id, f])).values())
+      files.push({ id: a.id, chat: chat.id, name: a.name, kind: a.kind, size: a.size, data: a.kind === "image" ? a.url : a.text });
+  }
+  const now = new Date();
+  // In parts, because one string of everything can be longer than a browser allows.
+  const list = (items) => items.flatMap((item, i) => [i ? "," : "", JSON.stringify(item)]);
+  download(`localbase-chats-${day(now)}.json`, "application/json",
+    `{"app":"localbase","kind":"chats","version":${backupVersion},"exported":${JSON.stringify(now.toISOString())},"chats":[`,
+    ...list(chats.map(storedChat)), `],"files":[`, ...list(files), "]}\n");
+  return chats.length;
+}
+
+const largest = 500_000_000;
+
+/** Checks a backup whole, so that a damaged or altered one changes nothing. Returns [{chat, files}]. */
+export function parseBackup(text) {
+  let value;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    throw new Error("This isn’t a backup of chats. Nothing was changed.");
+  }
+  if (value?.app !== "localbase" || value.kind !== "chats" || !Array.isArray(value.chats) || !Array.isArray(value.files))
+    throw new Error("This isn’t a backup of chats. Nothing was changed.");
+  if (value.version > backupVersion) throw new Error("This backup is from a newer version of LocalBase. Update this one first. Nothing was changed.");
+  try {
+    const chats = new Map(value.chats.map((c) => [c.id, { chat: parseChat(c), files: [] }]));
+    for (const f of value.files.map(parseFile)) {
+      const entry = chats.get(f.chat);
+      if (!entry?.chat.all.some((m) => m.attachments?.some(({ id }) => id === f.id))) throw new Error();
+      entry.files.push(f);
+    }
+    return [...chats.values()];
+  } catch {
+    throw new Error("This backup is damaged. Nothing was changed.");
+  }
+}
+
+/** Adds a backup's chats to the ones here, and turns saving on. A chat that is here already gains what it lacks. */
+export async function restore(file) {
+  if (file.size > largest) throw new Error("This file is too large to be a backup of chats. Nothing was changed.");
+  const backup = parseBackup(await file.text());
+  await startSaving();
+  const here = new Map((await loadChats()).chats.map((c) => [c.id, c]));
+  const merged = [];
+  for (const { chat, files } of backup) {
+    const mine = here.get(chat.id);
+    if (mine) await loadFiles(mine);
+    const have = new Set(mine?.all.flatMap((m) => m.attachments ?? []).filter((a) => !a.gone).map(({ id }) => id));
+    merged.push({ chat: mine ? mergeChats(mine, chat) : chat, files: files.filter(({ id }) => !have.has(id)) });
+  }
+  await putAll(merged);
+  for (const { chat } of merged) tell({ changed: chat.id });
+  return { added: backup.filter(({ chat }) => !here.has(chat.id)).length, had: backup.filter(({ chat }) => here.has(chat.id)).length };
+}

@@ -1,4 +1,5 @@
 // The sheet of a chat's own settings. chat.js loads this the first time it is opened.
+import { defaultInstructions, instructionsLimit, setDefaultInstructions } from "./chat-store.js";
 import { settingsFields } from "./generation.js";
 import { generationTools, modelGenerationSettings, modelName, toolModels } from "./tools.js";
 
@@ -21,9 +22,39 @@ sheet.addEventListener("click", (e) => {
   if (e.target === sheet) sheet.close();
 });
 
+function instructions(label, value, placeholder, hint, set) {
+  const id = `instructions-${label.length}`;
+  const field = make("div", "grid gap-1", "");
+  const name = make("label", "field-label", label);
+  name.htmlFor = id;
+  const text = make("textarea", "input min-h-24", "");
+  Object.assign(text, { id, value, placeholder, maxLength: instructionsLimit });
+  text.addEventListener("input", () => set(text.value));
+  text.setAttribute("aria-describedby", `${id}-hint`);
+  const about = note(hint);
+  about.id = `${id}-hint`;
+  field.append(name, text, about);
+  return field;
+}
+
 /** Opens the sheet for a chat; changed() keeps what was set. */
 export function openSettings({ chat, catalog, permissions, changed }) {
-  const parts = [];
+  const own = instructions("Instructions for this chat", chat.instructions ?? "", defaultInstructions() || "For example: answer in short, plain sentences.",
+    "Sent with every message of this chat.", (text) => {
+      chat.instructions = text.trim() ? text : undefined;
+      changed();
+    });
+  const forAll = make("details", "reasoning", "");
+  forAll.append(make("summary", "", "Instructions for every chat"), instructions("Instructions for every chat", defaultInstructions(), "",
+    "Used by each chat that has none of its own. Kept in this browser until you empty it or clear your saved chats.", (text) => {
+      try {
+        setDefaultInstructions(text);
+      } catch {
+        forAll.querySelector("p").textContent = "This browser could not keep these instructions.";
+      }
+      own.querySelector("textarea").placeholder = text;
+    }));
+  const parts = [own, forAll];
   const model = catalog.find((m) => m.id === chat.model);
   const setFor = (id) => (settings) => {
     chat.settings = { ...chat.settings, [id]: settings };

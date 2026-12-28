@@ -28,7 +28,25 @@ async function turnOff() {
   show();
 }
 
+const count = (n) => (n === 1 ? "1 chat" : `${n} chats`);
+
+async function restore(input) {
+  const [file] = input.files;
+  input.value = "";
+  if (!file) return;
+  say("Restoring…");
+  try {
+    const { added, had } = await (await import("./chat-backup.js")).restore(file);
+    say([`Restored ${count(added)}.`, had && `${count(had)} here already ${had === 1 ? "was" : "were"} brought up to date.`].filter(Boolean).join(" "));
+  } catch (e) {
+    // The checks of the file say what is wrong with it; the browser's own errors don't say it to a person.
+    say(e.constructor === Error ? e.message : "The backup could not be kept. Your browser may be out of space.");
+  }
+  show();
+}
+
 document.addEventListener("change", async ({ target }) => {
+  if (target.matches?.("[data-history-restore-file]")) return restore(target);
   if (!target.matches?.("[data-history-toggle]")) return;
   if (target.checked) {
     try {
@@ -44,7 +62,7 @@ document.addEventListener("change", async ({ target }) => {
   if (!chats.length && !unread) return turnOff();
   target.checked = true;
   $("off").hidden = false;
-  $("off-text").textContent = chats.length ? `This removes ${chats.length === 1 ? "1 saved chat" : `${chats.length} saved chats`} from this device. This can’t be undone.` : "This removes your saved chats from this device. This can’t be undone.";
+  $("off-text").textContent = chats.length ? `This removes ${count(chats.length)} from this device. This can’t be undone.` : "This removes your saved chats from this device. This can’t be undone.";
   $("off-keep").focus();
 });
 
@@ -55,6 +73,15 @@ document.addEventListener("click", async ({ target }) => {
   } else if (target.closest?.("[data-history-off-keep]")) {
     $("off").hidden = true;
     $("toggle").focus();
+  } else if (target.closest?.("[data-history-restore]")) {
+    $("restore-file").click();
+  } else if (target.closest?.("[data-history-backup]")) {
+    try {
+      const n = await (await import("./chat-backup.js")).backUp();
+      say(n ? `Backed up ${count(n)}.` : "There are no chats to back up.");
+    } catch {
+      say("Your chats could not be read, so there is no backup.");
+    }
   } else if (target.closest?.("[data-history-clear]")) {
     try {
       await saving.clearChats();
