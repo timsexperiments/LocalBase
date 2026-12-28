@@ -77,7 +77,7 @@ export const crash = (asked: string): Response | undefined => {
 }
 
 /**
- * llama-server's 500 for an input over its physical batch size: "fake:batch" with the numbers,
+ * llama-server's 400 for an input over its physical batch size: "fake:batch" with the numbers,
  * "fake:batch-plain" without.
  */
 export const batchOverflow = (asked: string): Response | undefined => {
@@ -88,5 +88,5 @@ export const batchOverflow = (asked: string): Response | undefined => {
       : asked === "fake:batch-plain"
         ? `input is too large to process. ${limit}`
         : undefined
-  return message === undefined ? undefined : errorJson({ code: 500, message, type: "server_error" }, 500)
+  return message === undefined ? undefined : errorJson({ code: 400, message, type: "invalid_request_error" }, 400)
 }

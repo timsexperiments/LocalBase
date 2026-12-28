@@ -98,6 +98,7 @@ To remove a model, move its file to `assets/catalog/former/` and its line to `fo
 | `docs/api-reference.md` | `bun scripts/openapi-docs.ts`, after changing `assets/openapi.json` |
 | The variables in `docs/configuration.md` | `bun scripts/environment-docs.ts`, after changing `src/conf/environment.ts` |
 | `catalog/feed-v2.json` | `bun scripts/catalog-feed.ts`, after changing the catalog or the memory measurements |
+| `assets/backends/llama.cpp-architectures.json` | `bun scripts/llama-architectures.ts`, after moving the llama.cpp pins |
 | `assets/web/static/app.css` | `make css`, after changing templates or styles |
 
 Add `--check` to the first three to see whether the file is current without writing it.

@@ -69,3 +69,13 @@ describe("an image's seed", () => {
 test.each([`{"error":"x"}`, `[]`, `not json`])("a backend's error of %s becomes a 502", (body) => {
   expect(relayUpstreamError(500, body, "chat").answer.status).toBe(502)
 })
+
+test.each([
+  [500, "server_error"],
+  [400, "invalid_request_error"]
+])("a batch overflow sent as %i %s is a context_length_exceeded", (status, type) => {
+  const message =
+    "input (902 tokens) is too large to process. increase the physical batch size (current batch size: 512)"
+  const relayed = relayUpstreamError(status, JSON.stringify({ error: { code: status, message, type } }), "embeddings")
+  expect([relayed.answer.status, relayed.source]).toEqual([400, "context_length_exceeded"])
+})
