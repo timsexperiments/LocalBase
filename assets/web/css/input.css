@@ -479,7 +479,7 @@
     }
   }
   html:has([data-fits-viewport]) .sheet {
-    margin-bottom: var(--lb-kb);
+    inset-block-end: var(--lb-kb);
     max-height: min(85dvh, 100dvh - var(--lb-kb) - 0.5rem);
   }
   .sheet::backdrop {
