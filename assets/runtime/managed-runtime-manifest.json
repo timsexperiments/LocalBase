@@ -25,11 +25,11 @@
           "stripComponents": 0
         },
         "sd-server": {
-          "tag": "sd-server-v0.0.2",
+          "tag": "sd-server-v0.0.3",
           "assetName": "sd-server-macos-arm64.zip",
-          "url": "https://github.com/timsexperiments/LocalBase/releases/download/sd-server-v0.0.2/sd-server-macos-arm64.zip",
-          "expectedSizeBytes": 18260204,
-          "sha256": "cd3b0aa50e7c4018b457425f47a2f4ce3923e74f702fc7b4e5a328094e5a5b6a",
+          "url": "https://github.com/timsexperiments/LocalBase/releases/download/sd-server-v0.0.3/sd-server-macos-arm64.zip",
+          "expectedSizeBytes": 18117227,
+          "sha256": "1e16c76da673070eef2941c24f23725950b17a276729fb8030e8ffc190c9a5fb",
           "format": "zip",
           "stripComponents": 0
         },
@@ -74,11 +74,11 @@
           "stripComponents": 0
         },
         "sd-server": {
-          "tag": "sd-server-v0.0.2",
+          "tag": "sd-server-v0.0.3",
           "assetName": "sd-server-linux-x64.tar.gz",
-          "url": "https://github.com/timsexperiments/LocalBase/releases/download/sd-server-v0.0.2/sd-server-linux-x64.tar.gz",
-          "expectedSizeBytes": 29819305,
-          "sha256": "8969a2369927af26d34a0bd13716431b5bbeeb06919cef774a47dde8190a5a4e",
+          "url": "https://github.com/timsexperiments/LocalBase/releases/download/sd-server-v0.0.3/sd-server-linux-x64.tar.gz",
+          "expectedSizeBytes": 29733642,
+          "sha256": "5cc5d9bde6aea5708d4dca92f9db9b0344153f306f0fc6fda3d2fdcd35b87dfe",
           "format": "tar.gz",
           "stripComponents": 0
         },
