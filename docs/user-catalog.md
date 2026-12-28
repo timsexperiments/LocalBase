@@ -174,7 +174,6 @@ To say that a model can't do something, whatever its files claim:
 New models, and what the project learned about files on Hugging Face, can arrive between releases in [the feed](../catalog/feed-v2.json). **It is off by default,** and LocalBase then never contacts it. Turned on, a running gateway downloads it about once a day.
 
 - **It isn't signed.** Whoever can change the address it comes from can add models to it. You still choose what to install.
-
 - **It can only add models.** It can't change a built-in entry, and your own entries win over it.
 - **It is checked:** the whole document against its checksum, then each entry, which must pin its files. One that fails is skipped.
 - **It works offline.** The last good copy is kept.

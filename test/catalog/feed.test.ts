@@ -13,6 +13,7 @@ import {
   feedChecksum,
   feedSettings,
   feedSettingsPath,
+  readRemoteLayer,
   loadRoot,
   MAX_FEED_BYTES,
   parseFeed,
@@ -148,6 +149,10 @@ describe("a refresh", () => {
     expect([(await refresh()).outcome, asked]).toEqual(["disabled", 0])
     await run(writeFeedSettings(root, "https://feed.example/f.json"))
     expect([(await refresh()).outcome, asked]).toEqual(["updated", 1])
+    const cached = async () => (await run(readRemoteLayer(root))) !== undefined
+    expect(await cached()).toBe(true)
+    fs.rmSync(feedSettingsPath(root))
+    expect(await cached()).toBe(false)
   })
 
   /** Makes this address the feed's, and refreshes it into root. */

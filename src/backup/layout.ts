@@ -72,7 +72,7 @@ export const NOT_INCLUDED_TOP: Readonly<Record<string, string>> = {
   runtime: "Tied to this machine and this process",
   service: "Tied to this machine. `start` writes it again",
   cache: "Fetched again",
-  "catalog-feed.json": "A cache of the remote catalog, fetched again",
+  "catalog-feed.json": "Restore leaves the catalog feed off. Turn it on again if you use it",
   ".localbase-root.json": "Restore makes its own, since a marker names one root",
   "local-base.db-wal": "Part of the database, which is copied whole",
   "local-base.db-shm": "Part of the database, which is copied whole",
