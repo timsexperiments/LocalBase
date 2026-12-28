@@ -31,8 +31,9 @@ export const MODEL_JOURNEYS: ReadonlyArray<Journey> = [
   {
     name: "Models: removing a model deletes it, says what that freed, and leaves the others",
     run: async ({ tab }) => {
-      const gone = MODELS.llm.findLast((id) => id.includes("embedding"))
-      if (gone === undefined) throw new Error("the gateway has no embedding model")
+      // The journeys share a gateway, and no later one needs a second chat model.
+      const gone = MODELS.llm.find((id) => id !== CHAT)
+      if (gone === undefined) throw new Error("the gateway has only one chat model")
       const row = (id: string) => `!!document.querySelector("#model-list a[href='/app/models/m/${id}']")`
       await tab.open("/app/models")
       need(await tab.evaluate(row(gone)), "the model is not listed")
