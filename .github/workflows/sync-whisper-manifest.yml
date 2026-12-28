@@ -76,10 +76,10 @@ jobs:
         run: |
           set -euo pipefail
           git config user.name "LocalBase Release Automation"
-          git config user.email "release-automation@users.noreply.github.com"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           remote_line="$(git ls-remote --heads origin "refs/heads/$MANIFEST_BRANCH")"
           if [ -n "$remote_line" ]; then
-            remote_sha="${remote_line%% *}"
+            remote_sha="$(cut -f1 <<< "$remote_line")"
             git fetch origin "$MANIFEST_BRANCH"
             test "$remote_sha" = "$(git rev-parse "origin/$MANIFEST_BRANCH")"
             printf '%s\n' "$remote_sha" > "$RUNNER_TEMP/whisper-manifest-remote-sha"
@@ -131,7 +131,7 @@ jobs:
           else
             git push --force-with-lease="refs/heads/$MANIFEST_BRANCH:$remote_sha" origin "HEAD:refs/heads/$MANIFEST_BRANCH"
           fi
-      # A pull request opened with this job's token wouldn't start CI, so a person opens it.
+      # CI on a pull request opened with this job's token waits for approval, so a person opens it.
       - name: Link to the new pull request
         if: steps.default-manifest.outputs.synchronized == 'false' && steps.commit.outputs.changed == 'true'
         env:
