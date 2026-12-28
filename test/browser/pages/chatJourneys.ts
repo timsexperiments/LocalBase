@@ -297,15 +297,15 @@ const OTHER_TAB_REPLIES: ReadonlyArray<Journey> = [
     run: async ({ tab: a, dir }) => {
       await keepChats(a, true)
       await openNewChat(a)
-      await say(a, "a chat to restore")
+      await say(a, "a lamp")
       const chat: string = await a.evaluate(ADDRESS)
       const file = join(dir, "one-chat.json")
       const chats = await a.evaluate(SAVED)
       await Bun.write(file, JSON.stringify({ app: "localbase", kind: "chats", version: 1, chats, files: [] }))
-      const title = "fake:reply Answer to a chat to restore"
+      const title = "fake:reply Answer to a lamp"
       await a.withTabBeside(async (b) => {
         await b.open(chat)
-        await b.until("the chat", replyIncludes("Answer to a chat to restore"))
+        await b.until("the chat", replyIncludes("Answer to a lamp"))
         await b.evaluate(click("[data-open-drawer]"))
         await a.evaluate(click("[data-open-drawer]"))
         await openMenu(a, title)
