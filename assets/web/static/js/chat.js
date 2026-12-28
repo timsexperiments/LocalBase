@@ -653,10 +653,18 @@ function scrollToEnd(smooth = false) {
   log.scrollTo({ top: log.scrollHeight, behavior: smooth && !reduceMotion.matches ? "smooth" : "auto" });
   jump.hidden = true;
 }
+let logHeight = log.clientHeight;
 log.addEventListener("scroll", () => {
+  if (log.clientHeight !== logHeight) return; // the log was resized, not scrolled by the reader
   follow = atEnd();
   if (follow) jump.hidden = true;
 });
+// The keyboard and a growing message box shorten the log: the latest message stays in view.
+new ResizeObserver(() => {
+  logHeight = log.clientHeight;
+  if (atEnd()) follow = true;
+  if (follow && active.messages.length) scrollToEnd();
+}).observe(log);
 jump.addEventListener("click", () => {
   follow = true;
   scrollToEnd(true);
@@ -1130,7 +1138,7 @@ async function reply(conversation, model) {
           ? showError(message, () => continueReply(conversation), "Continue")
           : answer.text
             // The reply is still there, with its own Try again; this only says what happened.
-            ? showError("The reply stopped before it finished.")
+            ? showError(refusals[e.code] ? message : "The reply stopped before it finished.")
             : showFailure(e, () => retry(conversation)));
     }
   } finally {

@@ -254,8 +254,6 @@ export const unloadingMessage = "The model’s memory was being freed, so this d
 
 export function endMessage(run) {
   if (run?.error?.code === "model_unloading") return unloadingMessage;
-  if (run?.error?.code === "model_too_large" && run.error.message) return run.error.message;
-  if (run?.error?.code === "runs_memory_full" && run.error.message) return run.error.message;
   if (run?.status === "cancelled") return "Stopped.";
   if (run?.reason === "output_limit") return "The reply grew too long and was stopped.";
   switch (run?.reason) {
@@ -266,6 +264,8 @@ export function endMessage(run) {
     case "max_duration":
       return "The reply ran for the maximum time and was stopped.";
   }
+  // A refusal (no room for the model, a failed start) ends the run without an error event.
+  if (run?.status === "failed" && run.error?.message) return run.error.message;
   return "The reply stopped before it finished.";
 }
 

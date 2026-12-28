@@ -478,6 +478,10 @@
       inset-inline-start: var(--lb-sidebar-w);
     }
   }
+  html:has([data-fits-viewport]) .sheet {
+    inset-block-end: var(--lb-kb);
+    max-height: min(85dvh, 100dvh - var(--lb-kb) - 0.5rem);
+  }
   .sheet::backdrop {
     background: var(--lb-scrim);
   }
@@ -705,6 +709,10 @@
   }
   .chat-col > .tabbar {
     position: static;
+  }
+  .chat-page {
+    @apply flex;
+    height: calc(100dvh - var(--lb-kb));
   }
   .chat-composer {
     padding-bottom: 0.75rem;

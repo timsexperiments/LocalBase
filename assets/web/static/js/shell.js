@@ -40,6 +40,10 @@ document.addEventListener("htmx:afterRequest", (event) => {
 // keyboard covers. While a text field has focus on a touch screen,
 // html[data-typing] hides the tab bar, and a field the keyboard covers is
 // scrolled into view.
+// A [data-fits-viewport] page (chat) never scrolls: it and its sheets shrink to the
+// space above the keyboard. iOS still pans it to reveal the field, and can keep that
+// pan after the keyboard closes, which leaves a gap below the page, so the pan is
+// undone. innerHeight dips while iOS pans, so the page's own full height is used.
 const touch = matchMedia("(pointer: coarse)");
 const vv = window.visualViewport;
 const nonText = /^(checkbox|radio|button|submit|reset|file|range|color|image|hidden)$/;
@@ -52,7 +56,14 @@ function typesText(el) {
 
 function syncKeyboard() {
   let inset = 0;
-  if (vv && Math.abs(vv.scale - 1) < 0.01) inset = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop));
+  if (vv && Math.abs(vv.scale - 1) < 0.01) {
+    const fits = document.querySelector("[data-fits-viewport]");
+    const covered = fits
+      ? fits.getBoundingClientRect().height + parseFloat(getComputedStyle(root).getPropertyValue("--lb-kb")) - vv.height
+      : window.innerHeight - vv.height - vv.offsetTop;
+    inset = Math.max(0, Math.round(covered));
+    if (fits && (window.scrollY > 0 || vv.offsetTop > 0)) window.scrollTo(0, 0);
+  }
   root.style.setProperty("--lb-kb", `${inset}px`);
   root.toggleAttribute("data-typing", touch.matches && typesText(document.activeElement));
 }
@@ -80,6 +91,9 @@ document.addEventListener("focusout", () => setTimeout(syncKeyboard, 0));
 vv?.addEventListener("resize", () => {
   syncKeyboard();
   if (root.hasAttribute("data-typing")) reveal(document.activeElement);
+});
+vv?.addEventListener("scroll", () => {
+  if (document.querySelector("[data-fits-viewport]")) syncKeyboard();
 });
 document.addEventListener("htmx:afterSettle", syncKeyboard);
 
