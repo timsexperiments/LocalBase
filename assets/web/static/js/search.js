@@ -380,7 +380,8 @@ function forget() {
 const wired = new WeakSet();
 
 function init() {
-  const found = document.querySelector("[data-search]");
+  // Without a model for search, the page says so and has no form.
+  const found = document.querySelector("[data-search]:has([data-search-form])");
   if (found !== root) forget(); // another page: what this one held is gone
   root = found;
   if (!root || !form() || wired.has(root)) return draw();

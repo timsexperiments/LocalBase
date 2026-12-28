@@ -211,7 +211,7 @@ test("an event given nothing usable falls back to defaults", () => {
 
 test.each([
   ["/_localbase/backends", "/_localbase/model-management", "/_localbase/backends"],
-  ["/app/static/x.css", "/app/assets/{asset}", ""],
+  ["/app/assets/0123456789ab/js/x.js", "/app/assets/{asset}", ""],
   ["/nope", "unmatched-route", ""]
 ])("the route logged for %s is %s", (path, route, uiPage) => {
   expect(canonicalRoute(path)).toEqual({ route, uiPage })

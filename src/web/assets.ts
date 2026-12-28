@@ -184,7 +184,20 @@ export const versionOf = (name: string): string => {
   return cached(versions, name, () => createHash("sha256").update(bytes).digest("hex").slice(0, 12))
 }
 
-export const assetURL = (name: string): string => `/app/assets/${name}?v=${versionOf(name)}`
+/**
+ * The version of all the scripts together. It is a folder in their address, so the scripts a script
+ * imports by relative path carry it too. Otherwise a cache that keeps files longer than it is told, as
+ * Cloudflare's does, mixes the scripts of two releases and the page's own never start.
+ */
+export const scriptsVersion = (): string =>
+  cached(versions, "js/", () => {
+    const hash = createHash("sha256")
+    for (const [name] of STATIC_FILES) if (name.startsWith("js/")) hash.update(name).update(versionOf(name))
+    return hash.digest("hex").slice(0, 12)
+  })
+
+export const assetURL = (name: string): string =>
+  name.startsWith("js/") ? `/app/assets/${scriptsVersion()}/${name}` : `/app/assets/${name}?v=${versionOf(name)}`
 
 /** The link every page, the sign-in pages included, uses for the style sheet. */
 export const stylesheetURL = (): string => assetURL("app.css")
@@ -204,13 +217,15 @@ const TYPES: Readonly<Record<string, string>> = {
 
 /** Serves a static file by its exact name: immutable when asked for by version. */
 export const serveAsset = (r: Req, w: Res): void => {
-  const name = r.pathValue("name")
+  const [, folder, name = ""] = /^(?:([0-9a-f]{12})\/(?=js\/))?(.*)$/.exec(r.pathValue("name")) ?? []
   const bytes = staticFile(name)
   if (bytes === undefined) return notFound(w)
   const type = TYPES[name.slice(name.lastIndexOf(".") + 1)] ?? "application/octet-stream"
   w.headers.set("Content-Type", type)
-  const immutable = r.queryGet("v") === versionOf(name) || name.startsWith("fonts/")
-  w.headers.set("Cache-Control", immutable ? "public, max-age=31536000, immutable" : "no-cache")
+  const immutable = folder === scriptsVersion() || r.queryGet("v") === versionOf(name) || name.startsWith("fonts/")
+  // Another version's address must never keep these bytes: that version may be installed again.
+  const changing = folder === undefined ? "no-cache" : "no-store"
+  w.headers.set("Cache-Control", immutable ? "public, max-age=31536000, immutable" : changing)
   if (!type.startsWith("text/") && type !== "image/svg+xml") return w.write(bytes)
   w.headers.set("Vary", "Accept-Encoding")
   if (!r.header("Accept-Encoding").includes("gzip")) return w.write(bytes)
