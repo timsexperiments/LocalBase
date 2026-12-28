@@ -358,7 +358,7 @@ export const validResponse = (kind: InferKind, obj: Obj): boolean => {
 
 // llama-server's error for an input over the physical batch size (-b/-ub): "input (27634 tokens) is
 // too large to process. increase the physical batch size (current batch size: 8192)".
-const BATCH_OVERFLOW = /is too large to process\b.*\bbatch size/i
+const BATCH_OVERFLOW = /is too large to process\b.*\bphysical batch size/i
 const BATCH_INPUT = /input \((\d+) tokens\)/
 const BATCH_LIMIT = /batch size: (\d+)/
 
@@ -381,8 +381,8 @@ export const inputParam = (kind: string): string =>
 
 /**
  * Normalizes an OpenAI-shaped backend error. llama-server's context overflow becomes
- * context_length_exceeded, and so does an input over its physical batch size, which it reports as a
- * 500 server_error. The answer's status is what the inference records.
+ * context_length_exceeded, and so does an input over its physical batch size, which its
+ * versions report with different statuses and types. The answer's status is what the inference records.
  */
 export const relayUpstreamError = (
   status: number,
@@ -404,7 +404,7 @@ export const relayUpstreamError = (
   if (type === "exceed_context_size_error") {
     return tooLong(message, "messages")
   }
-  if (type === "server_error" && BATCH_OVERFLOW.test(message)) {
+  if (BATCH_OVERFLOW.test(message)) {
     return tooLong(batchOverflowMessage(message, kind), inputParam(kind))
   }
   return backendError(

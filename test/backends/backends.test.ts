@@ -319,12 +319,16 @@ describe("the llama.cpp model types", () => {
     expect(llamaArchitectures.tag).toBe(pinnedTag())
   })
 
-  test("leave out projectors, drafts, speech and diffusion", () => {
+  test("leave out projectors, drafts, speech, diffusion, encoder-decoders and what can't load", () => {
     const names = ["clip", "eagle3", "dflash", "gemma4-assistant", "wavtokenizer-dec", "qwen3tts", "pockettts"]
-    names.push("moshi", "zonos3", "kokoro", "tiny-voca", "cohere_asr_v2", "llama", "dream", "(unknown)")
+    names.push("moshi", "zonos3", "kokoro", "tiny-voca", "cohere_asr_v2", "t5", "llama", "dream", "gptj", "(unknown)")
     const rows = names.map((n, i) => `    { LLM_ARCH_${n === "(unknown)" ? "UNKNOWN" : i}, "${n}" },`)
     const diffusion = `bool llm_arch_is_diffusion(a) {\n case LLM_ARCH_${names.indexOf("dream")}:\n return true;`
-    expect(runnable(`LLM_ARCH_NAMES = {\n${rows.join("\n")}\n};\n${diffusion}`)).toEqual(["llama"])
+    // The loader has no case for gptj, though it is named.
+    const cases = names.flatMap((n, i) => (n === "gptj" || n === "(unknown)" ? [] : `case LLM_ARCH_${i}:`))
+    const loader = `llama_model_mapping(arch) {\n${cases.join("\n")}\ndefault:\n}\ncase LLM_ARCH_${names.indexOf("gptj")}:`
+    expect(runnable(`LLM_ARCH_NAMES = {\n${rows.join("\n")}\n};\n${diffusion}`, loader)).toEqual(["llama"])
+    for (const name of ["gptj", "t5"]) expect(llamaArchitectures.architectures).not.toContain(name)
   })
 
   test("are picked automatically, as likely", () => {
