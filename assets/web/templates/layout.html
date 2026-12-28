@@ -9,7 +9,8 @@
 <link rel="icon" href="{{asset "brand/favicon.svg"}}" type="image/svg+xml">
 <link rel="apple-touch-icon" href="{{asset "brand/app-icon-180.png"}}">
 <link rel="manifest" href="{{asset "brand/manifest.webmanifest"}}">
-<meta name="htmx-config" content='{"includeIndicatorStyles":false,"allowEval":false,"historyCacheSize":0}'>
+{{/* Back loads the whole page, so it can't swap in one whose scripts are of another version. */}}
+<meta name="htmx-config" content='{"includeIndicatorStyles":false,"allowEval":false,"historyCacheSize":0,"refreshOnHistoryMiss":true}'>
 <title>{{block "title" .}}LocalBase{{end}}</title>
 <link rel="preload" href="/app/assets/fonts/figtree-latin-wght-v1.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="{{asset "app.css"}}">
