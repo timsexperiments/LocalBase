@@ -110,7 +110,9 @@ export const WHISPER_USAGE = `options:
   -sow,      --split-on-word          [false  ] split on word rather than on token
   -nlp,      --no-language-probabilities [false  ] exclude language probabilities from verbose_json output
              --vad                    [false  ] enable Voice Activity Detection (VAD)
-  -vm FNAME, --vad-model FNAME        [       ] VAD model path`
+  -vm FNAME, --vad-model FNAME        [       ] VAD model path
+  -vt N,     --vad-threshold N        [0.50   ] VAD threshold for speech recognition
+  -vp N,     --vad-speech-pad-ms N    [30     ] VAD speech padding (extend segments)`
 
 const HARBOR = [
   "The harbor was quiet this morning.",

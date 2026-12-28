@@ -13,15 +13,27 @@ const CONTEXT_TOKENS = 200;
 const tokensOf = (term) => 1 + [...term].reduce((sum, c) => sum + (c < "\x80" ? 0.4 : 1), 0);
 
 const isCodeTerm = (word) => /\p{Ll}\p{Lu}|^\p{Lu}[\p{Lu}\p{N}]+$|_|\p{L}\.\p{L}|\p{L}-?\p{N}|\p{N}\p{L}/u.test(word);
-/** Keys and hashes switch between letters and digits all the time. */
-const isRandom = (word) => word.split(/[^\p{L}\p{N}]+/u).some((run) => (run.match(/\p{L}(?=\p{N})|\p{N}(?=\p{L})/gu)?.length ?? 0) > 2);
+/** How long a run of letters and digits in a name gets, as in "whisper" or "Qwen3". Longer ones with digits are keys. */
+const LONGEST_MIXED = 6;
+const MODEL_NUMBER = /^\p{Lu}{1,5}\p{N}{1,5}$/u;
+const KEY_START = /^(?:sk|pk|rk|hf|gh[opusr]|github_pat|glpat|xox[abeprs]|npm|AKIA|ASIA|AIza|eyJ)(?:[-_]|(?<=AKIA|ASIA|AIza|eyJ))/;
+/** Passwords, keys and hashes: they mix letters and digits, or upper and lower case, as no name does. */
+const isSecret = (word) =>
+  KEY_START.test(word) ||
+  word.split(/[^\p{L}\p{N}]+/u).some((run) => {
+    const switches = run.match(/\p{L}(?=\p{N})|\p{N}(?=\p{L})/gu)?.length ?? 0;
+    const cases = run.match(/\p{Ll}(?=\p{Lu})/gu)?.length ?? 0;
+    return switches > 2 || cases > 4 || (switches > 0 && run.length > LONGEST_MIXED && !MODEL_NUMBER.test(run));
+  });
+/** A web or mail address, or a piece too long to be a word, such as encoded data. */
+const isNoWord = (piece) => piece.length > 200 || piece.includes("://") || piece.indexOf("@") > 0;
 
 /** The names and code terms in a text, in order. `lowercase` holds the words seen without a capital. */
 function termsIn(text, lowercase) {
   const terms = [];
   for (const [, code, word] of text.matchAll(/`([\p{L}\p{N}_.-]+)`|([\p{L}\p{N}][\p{L}\p{N}_.'’-]*)/gu)) {
     const term = (code ?? word).replace(/['’]s$|[.'’-]+$/u, "");
-    if (term.length < 2 || term.length > 30 || !/\p{L}/u.test(term) || isRandom(term)) continue;
+    if (term.length < 2 || term.length > 30 || !/\p{L}/u.test(term) || isSecret(term)) continue;
     const plain = term.toLowerCase().replace("’", "'");
     const isName = /^\p{Lu}\p{Ll}/u.test(term) && !lowercase.has(plain);
     if (!STARTERS.has(plain) && (code || isName || isCodeTerm(term))) terms.push(term);
@@ -35,11 +47,13 @@ function termsIn(text, lowercase) {
  * over the language of a sentence, and may repeat it as if it had been said.
  */
 export function dictationContext(texts) {
-  const readable = texts.map((text) => text.replace(/```[^]*?(?:```|$)/g, " ").replace(/\S+(?::\/\/|@)\S+/g, " "));
-  const all = readable.join("\n");
+  // Every other part is inside a code block.
+  const prose = texts.map((text) => text.split("```").filter((_, i) => i % 2 === 0).join(" "));
+  const letters = prose.join("\n");
   // Without capital letters names can't be told apart, and Latin words would mislead Whisper.
-  if ((all.match(/\p{Lo}/gu)?.length ?? 0) > (all.match(/\p{Lu}|\p{Ll}/gu)?.length ?? 0)) return "";
-  const lowercase = new Set(all.match(/(?<![\p{L}\p{N}_.'’-])\p{Ll}[\p{L}'’-]*/gu) ?? []);
+  if ((letters.match(/\p{Lo}/gu)?.length ?? 0) > (letters.match(/\p{Lu}|\p{Ll}/gu)?.length ?? 0)) return "";
+  const readable = prose.map((text) => text.split(/\s+/).filter((piece) => !isNoWord(piece)).join(" "));
+  const lowercase = new Set(readable.join("\n").match(/(?<![\p{L}\p{N}_.'’-])\p{Ll}[\p{L}'’-]*/gu) ?? []);
   const newestFirst = new Set(readable.flatMap((text) => termsIn(text, lowercase)).reverse());
   const kept = [];
   let tokens = 0;

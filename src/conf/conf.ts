@@ -55,8 +55,8 @@ export const enableInstalled = (c: Config, s: Spec, cat: Catalog, installed: (s:
 }
 
 /**
- * A fresh configuration for root. The STT default is the third smallest STT model
- * that fits memoryGB.
+ * A fresh configuration for root. The STT default is the smallest STT model that
+ * fits memoryGB.
  */
 export const defaultConfig = (root: string, memoryGB: number, cat: Catalog): Config => {
   const memory = { totalGb: memoryGB, unified: true }

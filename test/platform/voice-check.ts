@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
  * Runs the real whisper-server through a real gateway on this Mac, on a throwaway data directory: silence,
- * noise, names from context, times and another language.
+ * steady noise, whispers, quiet speech, names from context, times and another language.
  *
  *   bun test/platform/voice-check.ts [--model whisper-base-q8_0] [--models <dir>] [--port 28300]
  *
@@ -42,12 +42,29 @@ const cli = (...args: ReadonlyArray<string>) => {
 }
 
 const silence = (seconds: number) => Buffer.alloc(seconds * RATE * 2)
-const noise = (seconds: number) => {
+const noise = (seconds: number, loudest = 300) => {
   const samples = silence(seconds)
   // A fixed sequence, so every run hears the same.
   for (let i = 0, x = 1; i < samples.length; i += 2) {
     x = (x * 48271) % 2147483647
-    samples.writeInt16LE((x % 600) - 300, i)
+    samples.writeInt16LE((x % (loudest * 2)) - loudest, i)
+  }
+  return samples
+}
+/** Mains hum: 50 Hz and its overtone. */
+const hum = (seconds: number) => {
+  const samples = silence(seconds)
+  for (let i = 0; i < samples.length; i += 2) {
+    const turn = (Math.PI * 100 * i) / 2 / RATE
+    samples.writeInt16LE(Math.round(1200 * Math.sin(turn) + 600 * Math.sin(2 * turn)), i)
+  }
+  return samples
+}
+/** Speech from across a room: this much of its loudness, with a little hiss. */
+const faint = (speech: Buffer, share: number) => {
+  const samples = noise(Math.ceil(speech.length / 2 / RATE), 20)
+  for (let i = 0; i + 1 < speech.length; i += 2) {
+    samples.writeInt16LE(Math.round(samples.readInt16LE(i) + speech.readInt16LE(i) * share), i)
   }
   return samples
 }
@@ -123,6 +140,28 @@ try {
       })
     }
   }
+  await check("half a minute of noise, and hum, are empty", async () => {
+    const heard = [await textOf(wavOf(noise(30, 600))), await textOf(wavOf(hum(8)))]
+    return [heard.every((text) => text === ""), JSON.stringify(heard)]
+  })
+  const reminder = "Remind me to call the doctor tomorrow morning."
+  // Each has to be heard, in words that every model gets right.
+  await check("whispers are heard", async () => {
+    const heard = [
+      await textOf(wavOf(spoken(reminder, "Whisper"))),
+      await textOf(wavOf(spoken("Please move the meeting to Thursday afternoon.", "Whisper"))),
+      await textOf(wavOf(spoken("No, not that one.", "Whisper")))
+    ]
+    const right = [/doctor/i, /thursday afternoon/i, /\w/].every((words, i) => words.test(heard[i]!))
+    return [right, heard.join(" | ")]
+  })
+  await check("a faint whisper and faint speech are heard", async () => {
+    const heard = [
+      await textOf(wavOf(faint(spoken(reminder, "Whisper"), 0.1))),
+      await textOf(wavOf(faint(spoken(reminder, "Samantha"), 0.02)))
+    ]
+    return [heard.every((text) => /doctor/i.test(text)), heard.join(" | ")]
+  })
   const sentence = spoken("I asked Siobhan whether Qwen runs in LocalBase with Vulkan.", "Samantha")
   await check("more names are spelled as in the context", async () => {
     const right = (text: string) =>

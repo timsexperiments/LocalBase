@@ -108,6 +108,25 @@ describe("whisper-server's voice detection", () => {
     expect(fs.readdirSync(cache)).toHaveLength(1)
   })
 
+  test("hears whispers: more sensitive than whisper-server's own settings, where the build allows it", async () => {
+    const { args } = await whisper(tempDir())
+    const valueOf = (flag: string) => Number(args[args.indexOf(flag) + 1])
+    expect(valueOf("--vad-threshold")).toBeLessThan(0.5)
+    expect(valueOf("--vad-speech-pad-ms")).toBeGreaterThan(30)
+
+    setEnv({ GGML_FAKE_USAGE: "--vad --vad-model FNAME --no-language-probabilities" })
+    const older = await whisper(tempDir())
+    expect(older.detectsVoice).toBe(true)
+    expect(older.args.filter((a) => a.startsWith("--vad-"))).toEqual(["--vad-model"])
+  })
+
+  test("leaves no part of the detector behind when it can't be put in place", async () => {
+    const cache = tempDir()
+    fs.mkdirSync(join(cache, "silero-vad-v5.1.2.bin"))
+    expect((await whisper(cache)).detectsVoice).toBe(false)
+    expect(fs.readdirSync(cache)).toEqual(["silero-vad-v5.1.2.bin"])
+  })
+
   test.each([
     ["no such options", "usage: whisper-server", []],
     ["only the option against sounds", "-sns, --suppress-nst  suppress", ["--suppress-nst"]],

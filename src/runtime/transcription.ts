@@ -7,7 +7,7 @@
 import { Effect } from "effect"
 import type { ChildProcessSpawner } from "effect/process"
 import { createHash } from "node:crypto"
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import sileroFile from "../../assets/runtime/silero-vad-v5.1.2.bin" with { type: "file" }
 import { errorText } from "../shared/errors.ts"
@@ -26,6 +26,12 @@ export interface TranscriptionContext extends CommandContext {
 
 const isSilero = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex") === SILERO_SHA256
 
+/**
+ * whisper-server's own 0.5 and 30 ms drop whispers and very quiet speech. Lower than this, steady sounds
+ * become words with the larger models. The padding keeps the quiet starts and ends of words.
+ */
+const SENSITIVITY = { "--vad-threshold": "0.2", "--vad-speech-pad-ms": "200" }
+
 /** The voice detector as a file whisper-server can open. It is written again when it is missing or changed. */
 const voiceDetector = (cacheDir: string) =>
   Effect.try({
@@ -41,8 +47,12 @@ const voiceDetector = (cacheDir: string) =>
       if (!isSilero(bytes)) throw new Error("the voice detector does not match its checksum")
       mkdirSync(cacheDir, { recursive: true, mode: 0o700 })
       const partial = `${path}.${process.pid}`
-      writeFileSync(partial, bytes, { mode: 0o600 })
-      renameSync(partial, path)
+      try {
+        writeFileSync(partial, bytes, { mode: 0o600 })
+        renameSync(partial, path)
+      } finally {
+        rmSync(partial, { force: true })
+      }
       return path
     },
     catch: (e) => failure(errorText(e))
@@ -67,8 +77,9 @@ const speechOptions = Effect.fnUntraced(function* (bin: string, cacheDir: string
     Effect.orElseSucceed(() => "")
   )
   if (detector === "") return { args, detectsVoice: false }
+  const sensitivity = Object.entries(SENSITIVITY).filter(([flag]) => takes(flag))
   return {
-    args: [...args, "--no-language-probabilities", "--vad", "--vad-model", detector],
+    args: [...args, "--no-language-probabilities", "--vad", "--vad-model", detector, ...sensitivity.flat()],
     detectsVoice: true
   }
 })
