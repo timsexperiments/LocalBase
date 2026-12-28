@@ -21,7 +21,7 @@ import type { Config } from "../store/config.ts"
 import type { Store } from "../store/store.ts"
 import type { Voice } from "../voices/voices.ts"
 import { apiFailure, ApiError, type APIResult } from "./api.ts"
-import { assetURL, TEMPLATE_FILES, themeColor } from "./assets.ts"
+import { assetURL, scriptsVersion, TEMPLATE_FILES, themeColor } from "./assets.ts"
 import { Csrf, sameOriginUI } from "./csrf.ts"
 import * as F from "./funcs.ts"
 import { decodeHost, type HostReading, memoryView } from "./host.ts"
@@ -109,9 +109,13 @@ export const STUDIO_NAMES: Readonly<Record<string, string>> = {
   search: "Search"
 }
 
+/** Which scripts the page that sent a request runs. */
+const SCRIPTS_HEADER = "X-Localbase-Scripts"
+
 const templateFuncs: Record<string, TemplateFunc> = {
   aboutGib: F.aboutGib,
   asset: assetURL,
+  scriptsVersion,
   canAdmin: (p: PrincipalView | undefined) => p !== undefined && (p.Can("access:read") || p.Can("keys:read")),
   capability: (id: string) => CAPABILITY_LABELS[id] ?? id,
   dict: (...pairs: Array<unknown>) =>
@@ -287,6 +291,14 @@ export class UI {
 
   private draw(r: Req, w: Res, status: number, page: string, data: Data, fragment?: string): Effect.Effect<void> {
     const self = this
+    // A followed link swaps the page but keeps the scripts already running. A tab left open over an
+    // update loads the whole page instead, or both versions would answer each click.
+    if (r.method === "GET" && r.header("HX-Boosted") === "true" && r.header(SCRIPTS_HEADER) !== scriptsVersion()) {
+      return Effect.sync(() => {
+        w.headers.set("HX-Redirect", r.rawQuery === "" ? r.rawPath : `${r.rawPath}?${r.rawQuery}`)
+        w.writeHeader(204)
+      })
+    }
     return Effect.gen(function* () {
       const t = self.page(page)
       const targeted = r.header("HX-Request") === "true" && r.header("HX-Boosted") !== "true"

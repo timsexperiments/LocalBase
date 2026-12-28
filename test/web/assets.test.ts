@@ -74,6 +74,22 @@ describe("serving assets", () => {
     expect(await cache(imported.replace(/[0-9a-f]{12}/, "000000000000"))).toEqual([200, "no-store"])
   })
 
+  test("a tab left open over an update loads the whole page when it follows a link", async () => {
+    const { body } = await app.get("/app/voices")
+    const [, version] = /"X-Localbase-Scripts": "([^"]+)"/.exec(body)!
+    const follow = (scripts?: string) =>
+      app.get("/app/studio/speech?from=a", {
+        "HX-Request": "true",
+        "HX-Boosted": "true",
+        "X-Localbase-Scripts": scripts
+      })
+    expect((await follow(version)).body).toContain("<!doctype html>")
+    for (const old of [undefined, "000000000000"]) {
+      const { status, headers, body } = await follow(old)
+      expect([status, headers.get("HX-Redirect"), body]).toEqual([204, "/app/studio/speech?from=a", ""])
+    }
+  })
+
   test("text is compressed for a browser that asks", async () => {
     const plain = await app.get("/app/assets/app.css")
     const zipped = await app.get("/app/assets/app.css", { "Accept-Encoding": "br, gzip" })

@@ -189,7 +189,7 @@ export const versionOf = (name: string): string => {
  * imports by relative path carry it too. Otherwise a cache that keeps files longer than it is told, as
  * Cloudflare's does, mixes the scripts of two releases and the page's own never start.
  */
-const scriptsVersion = (): string =>
+export const scriptsVersion = (): string =>
   cached(versions, "js/", () => {
     const hash = createHash("sha256")
     for (const [name] of STATIC_FILES) if (name.startsWith("js/")) hash.update(name).update(versionOf(name))
