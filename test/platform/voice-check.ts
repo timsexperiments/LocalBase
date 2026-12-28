@@ -70,7 +70,7 @@ const faint = (speech: Buffer, share: number) => {
 }
 const spoken = (text: string, voice: string) => {
   const file = join(scratch, "say.wav")
-  const said = Bun.spawnSync(["say", "-v", voice, "-o", file, `--data-format=LEI16@${RATE}`, text])
+  const said = Bun.spawnSync(["say", "-v", voice, "-o", file, `--data-format=LEI16@${RATE}`, text], { timeout: 60_000 })
   if (said.exitCode !== 0) throw new Error(`say: ${said.stderr}`)
   const wav = fs.readFileSync(file)
   return wav.subarray(wav.indexOf("data") + 8)

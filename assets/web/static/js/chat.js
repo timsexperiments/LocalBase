@@ -924,7 +924,8 @@ async function startDictation() {
     if (dictation === operation) paintNote();
   };
   try {
-    const { dictationContext } = await import("./dictation-context.js");
+    // The microphone doesn't wait for this, and names are only a help: dictation goes on without them.
+    const names = import("./dictation-context.js").catch(() => null);
     const recording = await startRecording({ signal });
     if (signal.aborted) {
       recording.cancel();
@@ -935,7 +936,8 @@ async function startDictation() {
     const audio = await recording.finished;
     if (signal.aborted) return;
     phase("transcribing");
-    const context = dictationContext([...active.messages.slice(-8).map((m) => m.text), input.value]);
+    const context = (await names)?.dictationContext([...active.messages.slice(-8).map((m) => m.text), input.value]);
+    if (signal.aborted) return;
     const text = await transcribe(audio, dictationModel, signal, apiError, context);
     if (signal.aborted) return;
     if (!text.trim()) showError(NO_SPEECH);
