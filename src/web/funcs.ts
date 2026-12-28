@@ -101,7 +101,7 @@ export const stripAdvice = (
   }
   if (!reducedLoad) return ["", ""]
   return [
-    "Little memory was free, so the model may be slower or remember less of a long chat. Close other apps, then free it to load it in full.",
+    "Little memory was free, so the model may be slower or remember less of a long chat. Close other apps to give it more room.",
     "Low memory: replies may be slower."
   ]
 }
