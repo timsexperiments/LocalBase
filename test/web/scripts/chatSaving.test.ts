@@ -488,6 +488,13 @@ describe("a backup", () => {
       JSON.stringify({ app: "localbase", kind: "chats", version: 1, chats: chats.map(store.storedChat), files: [] })
     ])
 
+  test("says how many chats it couldn't read", async () => {
+    await saving.startSaving([chat("good")])
+    databases.put(DATABASE, "chats", { id: "bad" })
+    globals({ document: { ...document, createElement: () => ({ click() {} }) } })
+    expect(await files.backUp()).toEqual({ count: 1, unread: 1 })
+  })
+
   test("brings back a removed chat, and only adds to one that went on", async () => {
     const early = backup(chat("went on"), chat("removed"))
     const c = chat("went on")
