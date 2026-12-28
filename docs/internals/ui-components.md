@@ -37,6 +37,7 @@ The mark is always the same shape, in one color or with its lamp, at 16 px or la
 | Inputs, `.input`, their names, `.field-label`, and boxes and radios, `.tick` | Forms |
 | Segmented, `.segmented`, `.decide-types` | Models, Admin, Decisions |
 | Sheets, `.sheet`, `sheet-head`, `confirm` | Everywhere |
+| A document's password, `document-password.js` | Chat, Search |
 | Composer, `.composer-box`, `.lab-dock`, `lab-field` | Chat, Studio |
 
 ## Lists and content

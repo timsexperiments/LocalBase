@@ -13,6 +13,7 @@ import { ALL_PAGES, expectedChecks, Ledger, type Matrix } from "./ledger.ts"
 import { checkMatrix, PageChecks } from "./matrix.ts"
 import { checkPeople } from "./people.ts"
 import { MODEL_JOURNEYS } from "./modelsJourneys.ts"
+import { PDF_JOURNEYS } from "./pdfJourneys.ts"
 import { report, type Results } from "./report.ts"
 import { takeScreenshots } from "./screenshots.ts"
 import { SEARCH_JOURNEYS } from "./searchJourneys.ts"
@@ -34,7 +35,14 @@ const matrixFromEnv = (everyWidth: ReadonlyArray<number>): Matrix => {
 }
 
 const chosenJourneys = () => {
-  const all = [...JOURNEYS, ...CHAT_JOURNEYS, ...MODEL_JOURNEYS, ...STUDIO_JOURNEYS, ...SEARCH_JOURNEYS]
+  const all = [
+    ...JOURNEYS,
+    ...CHAT_JOURNEYS,
+    ...MODEL_JOURNEYS,
+    ...STUDIO_JOURNEYS,
+    ...SEARCH_JOURNEYS,
+    ...PDF_JOURNEYS
+  ]
   const only = list("E2E_JOURNEYS")
   return only === undefined ? all : all.filter(({ name }) => only.some((part) => name.includes(part)))
 }

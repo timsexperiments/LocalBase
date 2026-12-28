@@ -6,7 +6,7 @@ import {
   phaseLabel, showVersion, steerAbortReason, streamText, titleFrom, touch, versionsOf, visibleMessages,
 } from "./chat-core.js";
 import * as store from "./chat-store.js";
-import { attachmentAccept, chatRequestError, readAttachments } from "./attachments.js";
+import { attachmentAccept, chatRequestError } from "./attachments.js";
 import { build, parse } from "./markdown.js";
 import { SessionRequiredError, api, jsonRequest, modelGenerationSettings, runChat } from "./tools.js";
 import * as runs from "./runs.js";
@@ -81,11 +81,10 @@ const liveHere = () => live.get(active.id);
 const maxLive = 3;
 const waiting = new Set(); // chats with a reply this page isn't following yet, or another tab is
 const problems = new Map(); // what went wrong in a chat that wasn't open, to show when it is
-// Files attached to the draft; a read in progress is dropped (epoch) when
+// Files attached to the draft; a read in progress (its AbortController) is dropped when
 // the conversation or model changes under it.
 let draft = [];
-let reading = false;
-let attachEpoch = 0;
+let reading = null;
 let follow = true;
 // Learned runtime context sizes; memory only when storage is blocked.
 const storage = (() => {
@@ -106,8 +105,8 @@ const mediaUrls = [];
 const uuidShape = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 function select(id) {
   if (active && id !== active.id) {
-    dropRead();
     dismissErrors();
+    dropRead();
     cancelDictation();
     draft = [];
     if (editing) {
@@ -930,7 +929,7 @@ function renderDraft() {
   draftList.hidden = !draft.length;
   const accept = attachmentAccept(currentModel());
   attachInput.accept = accept;
-  attachButton.disabled = !canChat || !accept || !!liveHere() || reading;
+  attachButton.disabled = !canChat || !accept || !!liveHere() || !!reading;
   paintNote();
 }
 
@@ -941,7 +940,8 @@ let dictation = null; // set once the microphone has been used
 let dictationNote = "";
 
 function paintNote() {
-  $("[data-composer-note]").textContent = reading ? "Reading files…" : dictationNote;
+  // A read in progress says there how far it is.
+  if (!reading) $("[data-composer-note]").textContent = dictationNote;
   if (dictateButton) dictateButton.disabled = !canChat || !!liveHere();
 }
 
@@ -966,9 +966,9 @@ dictateButton?.addEventListener("click", async () => {
 
 // dropRead abandons a file read in progress (the model or conversation changed).
 function dropRead() {
-  attachEpoch++;
   if (reading) {
-    reading = false;
+    reading.abort();
+    reading = null;
     showError("File reading was canceled because the model or conversation changed. Choose the files again.");
   }
 }
@@ -1008,24 +1008,32 @@ document.addEventListener("drop", (e) => {
 
 async function attach(files) {
   const model = currentModel();
-  if (!files.length || !canChat || !model || reading) return;
+  if (!files.length || !canChat || !model) return;
+  if (reading) return showError("Files are still being read, so these weren’t added. Add them afterwards.");
   if (liveHere()) return showError("Files can be added once this reply has finished.");
-  const epoch = attachEpoch;
-  reading = true;
+  const mine = (reading = new AbortController());
+  const note = $("[data-composer-note]");
+  note.textContent = "Reading files…";
+  errorBox.replaceChildren();
   renderDraft();
   try {
     // Every file of the chat is sent with each message, so they all count toward its limit.
     const retained = active.messages.flatMap((m) => (m.attachments ?? []).filter((a) => !a.gone));
-    const added = await readAttachments(files, model, draft, retained);
-    if (epoch !== attachEpoch) return;
+    const { progressLine, readAttachments } = await import("./chat-files.js");
+    const onProgress = progressLine(note, () => {
+      mine.abort();
+      input.focus();
+    });
+    const { added, notes } = await readAttachments(files, model, draft, { retained, signal: mine.signal, onProgress });
+    if (mine !== reading) return;
     draft = [...draft, ...added];
-    errorBox.replaceChildren();
     announce(`Attached ${added.map((a) => a.name).join(", ")}`);
+    for (const note of notes) warn(note);
   } catch (e) {
-    if (epoch === attachEpoch) showError(e instanceof Error ? e.message : "Could not read the files. Choose them again.");
+    if (!mine.signal.aborted) showError(e instanceof Error ? e.message : "Could not read the files. Choose them again.");
   } finally {
-    if (epoch === attachEpoch) {
-      reading = false;
+    if (mine === reading) {
+      reading = null;
       renderDraft();
     }
   }
@@ -1562,10 +1570,10 @@ document.addEventListener("click", (event) => {
 for (const b of $$("[data-new-chat]"))
   b.addEventListener("click", async () => {
     await refreshDefault();
+    errorBox.replaceChildren();
     if (active.messages.length) select("");
     // A reused empty conversation follows the default unless the person chose.
     if (!active.messages.length && !picked.has(active.id)) active.model = defaultModelId();
-    errorBox.replaceChildren();
     render();
     if (drawer.open) drawer.close();
     input.focus();

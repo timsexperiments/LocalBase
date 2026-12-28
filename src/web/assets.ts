@@ -66,6 +66,17 @@ import s_chat_media from "../../assets/web/static/js/chat-media.js" with { type:
 import s_chat_backup from "../../assets/web/static/js/chat-backup.js" with { type: "file" }
 import s_finder from "../../assets/web/static/js/finder.js" with { type: "file" }
 import s_refused from "../../assets/web/static/js/refused.js" with { type: "file" }
+import s_chat_files from "../../assets/web/static/js/chat-files.js" with { type: "file" }
+import s_documents from "../../assets/web/static/js/documents.js" with { type: "file" }
+import s_document_pdf from "../../assets/web/static/js/document-pdf.js" with { type: "file" }
+import s_document_pdf_worker from "../../assets/web/static/js/document-pdf-worker.js" with { type: "file" }
+import s_promise_with_resolvers from "../../assets/web/static/js/promise-with-resolvers.js" with { type: "file" }
+import s_document_password from "../../assets/web/static/js/document-password.js" with { type: "file" }
+import s_pdfjs from "../../assets/web/static/vendor/pdfjs-6.5.438.min.mjs" with { type: "file" }
+import s_pdfjs_worker from "../../assets/web/static/vendor/pdfjs-worker-6.5.438.min.mjs" with { type: "file" }
+import s_pdfjs_cmaps from "../../assets/web/static/vendor/pdfjs-cmaps-6.5.438.gz" with { type: "file" }
+import s_pdfjs_license from "../../assets/web/static/vendor/pdfjs-LICENSE" with { type: "file" }
+import s_pdfjs_cmaps_license from "../../assets/web/static/vendor/pdfjs-cmaps-LICENSE" with { type: "file" }
 import s_chat_refusal from "../../assets/web/static/js/chat-refusal.js" with { type: "file" }
 import s_chat_tools from "../../assets/web/static/js/chat-tools.js" with { type: "file" }
 import s46 from "../../assets/web/static/js/picture.js" with { type: "file" }
@@ -153,12 +164,23 @@ export const STATIC_FILES: ReadonlyArray<readonly [string, string]> = [
   ["js/chat-backup.js", s_chat_backup],
   ["js/finder.js", s_finder],
   ["js/refused.js", s_refused],
+  ["js/chat-files.js", s_chat_files],
+  ["js/documents.js", s_documents],
+  ["js/document-pdf.js", s_document_pdf],
+  ["js/document-pdf-worker.js", s_document_pdf_worker],
+  ["js/promise-with-resolvers.js", s_promise_with_resolvers],
+  ["js/document-password.js", s_document_password],
   ["js/chat-refusal.js", s_chat_refusal],
   ["js/chat-tools.js", s_chat_tools],
   ["js/chat-context.js", s_chat_context],
   ["vendor/PINS", s43],
   ["vendor/htmx-2.0.10.min.js", s44],
-  ["vendor/htmx-LICENSE", s45]
+  ["vendor/htmx-LICENSE", s45],
+  ["vendor/pdfjs-6.5.438.min.mjs", s_pdfjs],
+  ["vendor/pdfjs-worker-6.5.438.min.mjs", s_pdfjs_worker],
+  ["vendor/pdfjs-cmaps-6.5.438.gz", s_pdfjs_cmaps],
+  ["vendor/pdfjs-LICENSE", s_pdfjs_license],
+  ["vendor/pdfjs-cmaps-LICENSE", s_pdfjs_cmaps_license]
 ]
 
 // bun-types types an HTML import as a bundle; with `type: text` it is the text.
@@ -221,7 +243,8 @@ export const versionOf = (name: string): string => {
 /**
  * The version of all the scripts together. It is a folder in their address, so the scripts a script
  * imports by relative path carry it too. Otherwise a cache that keeps files longer than it is told, as
- * Cloudflare's does, mixes the scripts of two releases and the page's own never start.
+ * Cloudflare's does, mixes the scripts of two releases and the page's own never start. Vendored files
+ * they import are found the same way, and have their own version in their name.
  */
 export const scriptsVersion = (): string =>
   cached(versions, "js/", () => {
@@ -243,6 +266,7 @@ export const themeColor = (scheme: "light" | "dark"): string =>
 const TYPES: Readonly<Record<string, string>> = {
   css: "text/css; charset=utf-8",
   js: "text/javascript; charset=utf-8",
+  mjs: "text/javascript; charset=utf-8",
   svg: "image/svg+xml",
   png: "image/png",
   woff2: "font/woff2",
@@ -251,11 +275,14 @@ const TYPES: Readonly<Record<string, string>> = {
 
 /** Serves a static file by its exact name: immutable when asked for by version. */
 export const serveAsset = (r: Req, w: Res): void => {
-  const [, folder, name = ""] = /^(?:([0-9a-f]{12})\/(?=js\/))?(.*)$/.exec(r.pathValue("name")) ?? []
+  const [, folder, name = ""] = /^(?:([0-9a-f]{12})\/(?=(?:js|vendor)\/))?(.*)$/.exec(r.pathValue("name")) ?? []
   const bytes = staticFile(name)
   if (bytes === undefined) return notFound(w)
   const type = TYPES[name.slice(name.lastIndexOf(".") + 1)] ?? "application/octet-stream"
   w.headers.set("Content-Type", type)
+  // It parses files from anywhere. The page hands it all it needs, so past its scripts it may reach nothing.
+  if (name === "js/document-pdf-worker.js")
+    w.headers.set("Content-Security-Policy", "default-src 'none'; script-src 'self'")
   const immutable = folder === scriptsVersion() || r.queryGet("v") === versionOf(name) || name.startsWith("fonts/")
   // Another version's address must never keep these bytes: that version may be installed again.
   const changing = folder === undefined ? "no-cache" : "no-store"

@@ -33,11 +33,21 @@ declare module "*/PINS" {
   const path: string
   export default path
 }
-declare module "*/htmx-LICENSE" {
+declare module "*-LICENSE" {
   const path: string
   export default path
 }
 declare module "*.js" {
+  const path: string
+  export default path
+}
+
+declare module "*.mjs" {
+  const path: string
+  export default path
+}
+
+declare module "*.gz" {
   const path: string
   export default path
 }

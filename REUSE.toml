@@ -14,6 +14,19 @@ precedence = "override"
 SPDX-FileCopyrightText = "Big Sky Software"
 SPDX-License-Identifier = "0BSD"
 
+# pdf.js, whose legacy build includes core-js, and the character maps it comes with.
+[[annotations]]
+path = "assets/web/static/vendor/pdfjs-*"
+precedence = "override"
+SPDX-FileCopyrightText = ["Mozilla Foundation", "Denis Pushkarev", "CoreJS Company"]
+SPDX-License-Identifier = "Apache-2.0 AND MIT"
+
+[[annotations]]
+path = "assets/web/static/vendor/pdfjs-cmaps-*"
+precedence = "override"
+SPDX-FileCopyrightText = "1990-2009 Adobe Systems Incorporated"
+SPDX-License-Identifier = "BSD-3-Clause"
+
 # Compiled output that includes Tailwind CSS.
 [[annotations]]
 path = "assets/web/static/app.css"
