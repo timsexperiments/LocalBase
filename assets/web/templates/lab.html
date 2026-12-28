@@ -462,7 +462,7 @@
       <svg viewBox="0 0 192 24" preserveAspectRatio="none" class="speech-wave-base">{{range $.Bars}}<rect x="{{.X}}" y="{{.Y}}" width="2" height="{{.H}}" rx="1"/>{{end}}</svg>
       <svg viewBox="0 0 192 24" preserveAspectRatio="none" class="speech-wave-played">{{range $.Bars}}<rect x="{{.X}}" y="{{.Y}}" width="2" height="{{.H}}" rx="1"/>{{end}}</svg>
     </button>{{end}}
-    <div class="flex items-center gap-1"><audio controls preload="metadata" src="{{.}}" class="min-w-0 flex-1"></audio>{{template "speed"}}</div>
+    <div class="flex items-center gap-1"><audio controls preload="metadata" src="{{.}}" class="w-0 min-w-0 flex-1"></audio>{{template "speed"}}</div>
     <p class="px-1 text-sm text-muted empty:hidden" role="status" data-speed-note></p>
   </div>{{end}}
   <div class="lab-item-foot result-actions">
@@ -505,7 +505,7 @@
 </li>
 {{end}}
 
-{{define "transcript-audio"}}{{with .Source}}<div class="flex items-center gap-1"><audio id="audio-{{$.ID}}" hx-preserve controls preload="metadata" src="{{.}}" class="min-w-0 flex-1" data-transcript-audio></audio>{{template "speed"}}</div>{{end}}{{end}}
+{{define "transcript-audio"}}{{with .Source}}<div class="flex items-center gap-1"><audio id="audio-{{$.ID}}" hx-preserve controls preload="metadata" src="{{.}}" class="w-0 min-w-0 flex-1" data-transcript-audio></audio>{{template "speed"}}</div>{{end}}{{end}}
 
 {{/* Beside a player: each press goes on to the next speed (lab.js). */}}
 {{define "speed"}}<button type="button" class="btn btn-quiet speed" data-speed aria-label="Playback speed, 1×" title="Playback speed">1×</button>{{end}}
