@@ -93,6 +93,11 @@ const rename = async (tab: Tab, name: string) => {
   await tab.evaluate(`${fill("#rename-input", name)}; document.querySelector("[data-rename-form]").requestSubmit()`)
   await tab.until("the new name", `document.querySelector("#chat-title").textContent === ${JSON.stringify(name)}`)
 }
+/** Edits the chat's first message, so what is sent doesn't follow a question another tab is still answering. */
+const editFirst = async (tab: Tab) => {
+  await tab.evaluate(click(EDIT))
+  await tab.until("the message to edit", `!document.querySelector("[data-editing]").hidden`)
+}
 const replyEnded = `!(${IS_SENDING})`
 const isSaved = (text: string) => `${SAVED}.then((chats) => JSON.stringify(chats).includes(${JSON.stringify(text)}))`
 
@@ -110,6 +115,7 @@ const TWO_TABS: ReadonlyArray<Journey> = [
         await b.until("the chat", replyIncludes("Answer to the start"))
         await sendMessage(b, "fake:slow 200")
         await b.until("the reply to start", replyIncludes("w3 "))
+        await editFirst(a)
         await say(a, "the first tab")
         await rename(a, "Named in the first tab")
         await a.evaluate(click("[data-chat-menu]"))
@@ -145,6 +151,7 @@ const TWO_TABS: ReadonlyArray<Journey> = [
         await b.until("the chat", replyIncludes("Answer to the start"))
         await sendMessage(a, "fake:slow 200")
         await a.until("the long reply to start", replyIncludes("w3 "))
+        await editFirst(b)
         await sendMessage(b, "fake:slow 40")
         await needWholeReply(b, 40)
         await b.until("the short reply to end", replyEnded)
