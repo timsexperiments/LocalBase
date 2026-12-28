@@ -12,6 +12,24 @@ globalThis.pdfjsWorker = { WorkerMessageHandler };
 
 const coded = (code) => Object.assign(new Error(code), { code });
 
+// What pdf.js may make out of one file, in bytes: in all, and at once, since that stays in memory whole.
+// Whatever makes data pays first, each time it does: unpacking a stream, filling a font's character map,
+// and reading text. scripts/vendor-pdfjs.ts has pdf.js pay. Pictures are never unpacked. The most that
+// any of 74 real files took was 71 MiB, for 151 pages.
+const BUDGET = 512 * 1024 * 1024;
+const AT_ONCE = 128 * 1024 * 1024;
+let left = BUDGET;
+globalThis.spend = (bytes) => {
+  if (left < 0) throw coded("swollen");
+  left -= bytes > AT_ONCE ? Infinity : bytes;
+  if (left >= 0) return;
+  // Said at once, because pdf.js may keep the error to itself. The page ends this worker.
+  postMessage({ failed: "swollen" });
+  throw coded("swollen");
+};
+// The browser's own unpacker makes everything before it can be counted. pdf.js uses its own without it.
+globalThis.DecompressionStream = undefined;
+
 let pdf;
 let answer; // the page's to the last question
 const ask = (question) => new Promise((resolve) => {
@@ -69,6 +87,7 @@ let now;
 
 // take counts characters before anything is made of them.
 function take(count) {
+  spend(2 * count);
   now.room -= count;
   if (now.room >= 0) return;
   now.full = true; // pdf.js may keep the error to itself
@@ -76,7 +95,7 @@ function take(count) {
 }
 
 async function read(n, room) {
-  now = { room, full: false, written: [], ticked: false, partial: false };
+  now = { room, full: false, written: [], ticked: false, partial: false, unsure: false };
   const page = await pdf.getPage(n);
   const chunks = page.streamTextContent().getReader();
   const lines = textLines();
@@ -89,14 +108,13 @@ async function read(n, room) {
   if (now.full) throw coded("tooMuchText");
   const { text, partial } = readable([lines.text(), ...now.written].filter(Boolean).join("\n\n"));
   page.cleanup();
-  return { text, partial: partial || now.partial, ticked: now.ticked };
+  return { text, partial: partial || now.partial, ticked: now.ticked, unsure: now.unsure };
 }
 
-// pdf.js would put a page's text together whatever its size, and copy each field of a form with all that
-// it refers to. A small file can repeat one long text thousands of times that way. So
-// scripts/vendor-pdfjs.ts has it ask here first.
+// weighText gets each piece of a page's text before pdf.js puts them together. pdf.js then writes ligatures
+// and Arabic presentation forms out, and one can stand for as many as 18 characters.
 globalThis.weighText = (text) => {
-  take(text.length);
+  take(/[\ufb00-\ufdff\ufe70-\ufeff]/.test(text) ? text.normalize("NFKC").length : text.length);
   return text;
 };
 
@@ -149,6 +167,7 @@ globalThis.readAnnotations = (annotations, xref, decode) => {
     }
     const texts = [];
     for (const item of value) {
+      take(2); // the comma and space, whatever comes between them
       const one = xref.fetchIfRef(item);
       texts.push(Array.isArray(one) ? "" : values(one));
     }
@@ -157,7 +176,10 @@ globalThis.readAnnotations = (annotations, xref, decode) => {
   const name = (dict) => {
     const names = [];
     for (let depth = 0; dict?.get && depth < 50; depth++, dict = dict.get("Parent"))
-      if (typeof dict.get("T") === "string") names.unshift(string(dict.get("T")));
+      if (typeof dict.get("T") === "string") {
+        take(1); // the dot
+        names.unshift(string(dict.get("T")));
+      }
     return names.join(".");
   };
   const add = (annotation) => {
@@ -169,6 +191,8 @@ globalThis.readAnnotations = (annotations, xref, decode) => {
       if (contents) now.written.push(values(contents));
       return;
     }
+    // Its value may be with a parent that only the parent knows of.
+    if (!dict.get("Parent") && dict.get("T") === undefined) now.unsure = true;
     const type = inherited(dict, "FT")?.name, flags = inherited(dict, "Ff");
     if (type === "Btn") {
       const state = (dict.get("AS") ?? inherited(dict, "V"))?.name;
@@ -181,6 +205,8 @@ globalThis.readAnnotations = (annotations, xref, decode) => {
     const label = dict.get("TU");
     now.written.push(`${(typeof label === "string" && string(label)) || name(dict)}: ${value}`);
   };
+  // Another way to keep a form's values, which isn't read. They are usually in its fields as well.
+  if (xref.root?.get?.("AcroForm")?.get?.("XFA")) now.unsure = true;
   for (const annotation of Array.isArray(annotations) ? annotations : []) {
     try {
       add(annotation);

@@ -56,11 +56,14 @@ function paragraphs(text) {
 // where a space follows. What's left after the last one is a sentence too.
 function sentences(text, a, b) {
   const spans = [];
-  const end = /[.!?…]+["'’”)\]]*(?=\s)/g;
-  end.lastIndex = a;
+  // Looking for the space in the pattern would try a long run of dots again from each dot. And only this
+  // part of the text is searched, or each part without a full stop would search the rest of it.
+  const part = text.slice(a, b);
+  const end = /[.!?…]+["'’”)\]]*/g;
   let from = a, m;
-  while ((m = end.exec(text)) && m.index < b) {
-    const stop = m.index + m[0].length;
+  while ((m = end.exec(part))) {
+    if (!/\s/.test(part[end.lastIndex] ?? "")) continue;
+    const stop = a + end.lastIndex;
     spans.push(trim(text, from, stop));
     from = stop;
   }

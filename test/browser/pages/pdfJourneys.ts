@@ -5,13 +5,15 @@ import { join } from "node:path"
 import {
   busyFormPdf,
   damagedPdf,
+  dotsPdf,
+  hostilePdfs,
   JAPANESE,
+  picturePdf,
   shiftJisPdf,
-  swollenFormPdf,
-  swollenTextPdf,
   textPdf,
   tickedPdf,
-  unicodePdf
+  unicodePdf,
+  unsurePdf
 } from "../pdfs.ts"
 import { click, fill, IS_SENDING, type Journey, need, openNewChat, replyIncludes, sendMessage } from "./journey.ts"
 import type { Tab } from "./tab.ts"
@@ -60,6 +62,9 @@ const sendAndSee = async (tab: Tab) => {
   const parts = messages.findLast(({ role }) => role === "user")!.content as Array<{ text: string }>
   return parts.map(({ text }) => text).join("\n")
 }
+
+const boxHas = (text: string) => `document.querySelector("[data-text-box]").value.includes("${text}")`
+const IS_SPLIT = `/ passages?$/.test(document.querySelector("[data-text-chip]").textContent)`
 
 export const PDF_JOURNEYS: ReadonlyArray<Journey> = [
   {
@@ -132,12 +137,15 @@ export const PDF_JOURNEYS: ReadonlyArray<Journey> = [
       await tab.until("the form", attached("ticked.pdf"))
       const boxes = "ticked.pdf has ticked boxes on page 1"
       await tab.until("that it has ticked boxes", `${ERRORS}.includes(${JSON.stringify(boxes)})`)
+      await choose("unsure.pdf", unsurePdf())
+      await tab.until("that a value may be missing", `${ERRORS}.includes("typed into it may be missing")`)
       need((await sendAndSee(tab)).includes("Membership\n\nnotes: First line\nSecond line"), "typed lines ran together")
     }
   },
   {
     name: "a small PDF that swells to gigabytes is refused, and the page goes on answering",
     run: async ({ tab, dir }) => {
+      const hostile = hostilePdfs()
       for (const { path, input, errors } of [
         { path: "/app/chat?new=1", input: "[data-attach-input]", errors: ERRORS },
         {
@@ -158,13 +166,21 @@ export const PDF_JOURNEYS: ReadonlyArray<Journey> = [
           }, 10)
         })()`)
         const choose = chooser(tab, dir, input)
-        for (const [name, bytes] of [
-          ["form-600.pdf", swollenFormPdf(600)],
-          ["form-4000.pdf", swollenFormPdf(4000)],
-          ["text.pdf", swollenTextPdf()]
-        ] as const) {
+        for (const [name, bytes] of Object.entries(hostile)) {
           await choose(name, bytes)
-          await tab.until(`why ${name} was refused`, `${errors}.includes("${name} has too much text")`)
+          await tab.until(
+            `why ${name} was refused`,
+            `["has too much text", "unpacks to far more"].some((why) => ${errors}.includes("${name} " + why))`
+          )
+        }
+        await choose("picture.pdf", picturePdf())
+        await tab.until(
+          "the text beside a large picture",
+          path.includes("chat") ? attached("picture.pdf") : boxHas("Beside the picture")
+        )
+        if (path.includes("search")) {
+          await choose("dots.pdf", dotsPdf())
+          await tab.until("a long run of dots to be split", `${boxHas("....")} && ${IS_SPLIT}`)
         }
         const waited = (await tab.evaluate("longestWait")) as number
         need(waited < 1000, `${path} stood still for ${Math.round(waited)} ms`)

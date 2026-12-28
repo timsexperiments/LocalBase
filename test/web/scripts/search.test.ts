@@ -318,3 +318,17 @@ describe("readFrom", () => {
     expect(s.entries.length).toBe(70)
   })
 })
+
+test.each([
+  ["one long run of dots", () => `${".".repeat(1_000_000)}x`],
+  ["dots and quotes in turn", () => '."'.repeat(500_000)],
+  ["long paragraphs without a full stop", () => `${"word ".repeat(300)}\n\n`.repeat(3000)],
+  ["a break and a long run of spaces", () => `\n${" ".repeat(1_000_000)}x`],
+  ["blank lines", () => `${"\n \n".repeat(300_000)}x`]
+])("splitting takes no longer than its text is long: %s", (_, make) => {
+  const text = make()
+  const start = performance.now()
+  expect(splitText(text).length).toBeGreaterThan(0)
+  // It takes well under a tenth of a second. Trying again from each character would take minutes.
+  expect(performance.now() - start).toBeLessThan(3000)
+})

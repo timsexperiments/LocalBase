@@ -1,6 +1,6 @@
 // Reads the files chosen in Chat into attachments. chat.js loads this with the first file.
 import { attachmentError, attachmentLimits, attachmentStorageError, encodedBytes, imageTypes, supports, textExtensions } from "./attachments.js";
-import { isDocument, readDocument } from "./documents.js";
+import { bytesOf, isDocument, readDocument } from "./documents.js";
 
 function imageMime(bytes) {
   if ([137, 80, 78, 71, 13, 10, 26, 10].every((byte, i) => bytes[i] === byte)) return "image/png";
@@ -35,7 +35,7 @@ export async function readAttachments(files, model, existing, { retained = [], s
         throw new Error("Choose a PDF, or a UTF-8 text or code file. Office documents and archives are not supported.");
       const limit = image ? attachmentLimits.imageBytes : attachmentLimits.textBytes;
       if (file.size === 0 || file.size > limit) throw new Error(`${file.name}: choose a nonempty file under ${image ? "5 MiB" : "128 KiB"}.`);
-      const bytes = new Uint8Array(await file.arrayBuffer());
+      const bytes = new Uint8Array(await bytesOf(file));
       if (image) {
         const mime = imageMime(bytes);
         if (!mime) throw new Error(`${file.name}: choose a PNG, JPEG, or WebP image.`);

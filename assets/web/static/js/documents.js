@@ -2,9 +2,10 @@
 // the reader by the kind of file, and holds what readers share: limits, progress, cancelling, the marks
 // between sections and what is said when something goes wrong.
 //
-// A reader is loaded when a file needs it. It has open(file, { signal, askPassword }), which gives
-// { count, read(n, room), close() }: read gives { text, partial, ticked } of section n, counted from 1,
-// with partial when some of its text couldn't be read and ticked when it has ticked boxes, or fails with
+// A reader is loaded when a file needs it. It has open(bytes, { signal, askPassword }), which gives
+// { count, read(n, room), close() }: read gives { text, partial, ticked, unsure } of section n, counted
+// from 1, with partial when some of its text couldn't be read, ticked when it has ticked boxes and unsure
+// when something typed into a form may be missing, or fails with
 // tooMuchText past room characters. It stops at signal, and throws an error with a code from `says`.
 
 const MiB = 1024 * 1024;
@@ -18,6 +19,8 @@ const TOTAL_MS = 5 * 60_000;
 const says = {
   password: (name) => `${name} is protected by a password, so it wasn’t read.`,
   damaged: (name) => `${name} can’t be read. It’s damaged, or it isn’t really a PDF.`,
+  unopened: (name) => `${name} can’t be opened. It may have been moved, changed or taken away since it was chosen. Choose it again.`,
+  swollen: (name) => `${name} unpacks to far more than its size, so reading it was stopped.`,
   unavailable: () => "The part of LocalBase that reads documents didn’t load. Check the connection and try again.",
   empty: (name) => `${name} has no readable text. It may be a scan, which holds pictures of pages and not their words, or its fonts can’t be read.`,
   noText: (name, pages) => {
@@ -26,6 +29,7 @@ const says = {
   },
   partial: (name, pages) => `Some of the text on ${pages.replace(/^P/, "p")} of ${name} couldn’t be read.`,
   ticked: (name, pages) => `${name} has ticked boxes on ${pages.replace(/^P/, "p")}. Which ones are ticked wasn’t read.`,
+  unsure: (name) => `${name} is a form, and something typed into it may be missing.`,
   unread: (name, pages) => `${pages} of ${name} couldn’t be read. Only the rest was.`,
   tooLarge: (name, limit) => `${name} is too large. A document can be up to ${limit / MiB} MiB.`,
   tooLong: (name, count, limit, unit) => `${name} has ${count.toLocaleString("en-US")} ${unit}s. Up to ${limit.toLocaleString("en-US")} can be read.`,
@@ -40,6 +44,9 @@ const kindOf = (file) => {
   const extension = file.name.split(".").at(-1).toLowerCase();
   return Object.hasOwn(kinds, extension) ? kinds[extension] : Object.values(kinds).find(({ type }) => type === file.type);
 };
+
+/** The bytes of a chosen file, or a plain reason why the browser can't open it. */
+export const bytesOf = (file) => file.arrayBuffer().catch(() => { throw new Error(says.unopened(file.name)); });
 
 export const isDocument = (file) => !!kindOf(file);
 
@@ -85,9 +92,10 @@ export async function readDocument(file, { maxBytes, signal, onProgress, askPass
   try {
     allow(SECTION_MS);
     onProgress?.(0, 0, unit);
+    const data = await bytesOf(file);
     const { open } = await kind.reader().catch(() => { throw { code: "unavailable" }; });
     halt.signal.throwIfAborted();
-    reader = await open(file, {
+    reader = await open(data, {
       signal: halt.signal,
       // Nobody types against the clock.
       askPassword: async (again) => {
@@ -103,7 +111,7 @@ export async function readDocument(file, { maxBytes, signal, onProgress, askPass
     const encoder = new TextEncoder();
     const deadline = Date.now() + TOTAL_MS;
     const sections = [], noText = [], unread = [], partial = [], ticked = [];
-    let all = "", bytes = 0;
+    let all = "", bytes = 0, unsure = false;
     for (let n = 1; n <= count; n++) {
       allow(Math.min(SECTION_MS, deadline - Date.now()));
       onProgress?.(n, count, unit);
@@ -112,6 +120,7 @@ export async function readDocument(file, { maxBytes, signal, onProgress, askPass
         const read = await reader.read(n, maxBytes - bytes);
         text = read.text;
         if (read.ticked) ticked.push(n);
+        unsure ||= !!read.unsure;
         if (text && read.partial) {
           partial.push(n);
           mark = ": some of its text could not be read";
@@ -139,6 +148,7 @@ export async function readDocument(file, { maxBytes, signal, onProgress, askPass
     if (noText.length) notes.push(says.noText(name, sectionList(kind.section, noText)));
     if (partial.length) notes.push(says.partial(name, sectionList(kind.section, partial)));
     if (ticked.length) notes.push(says.ticked(name, sectionList(kind.section, ticked)));
+    if (unsure) notes.push(says.unsure(name));
     if (unread.length) notes.push(says.unread(name, sectionList(kind.section, unread)));
     return { text: all, sections, notes };
   } catch (e) {

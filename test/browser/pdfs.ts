@@ -48,6 +48,9 @@ interface Page {
   readonly content: string
   /** Each is written out, or refers to an object. */
   readonly annotations?: ReadonlyArray<string>
+  /** Refers to the streams to draw, in place of content's. */
+  readonly contents?: string
+  readonly resources?: string
 }
 
 interface Options {
@@ -56,7 +59,13 @@ interface Options {
   readonly password?: string
   readonly catalog?: string
   /** More objects. With one page and a font of one object, the first is object 6. */
-  readonly more?: ReadonlyArray<string>
+  readonly more?: ReadonlyArray<string | Packed>
+}
+
+/** A stream as it is stored, with what its dictionary says of it. */
+interface Packed {
+  readonly dictionary: string
+  readonly data: Uint8Array
 }
 
 const HELVETICA = ["<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"]
@@ -79,14 +88,22 @@ const pdf = (
   objects.push(latin1(`<< /Type /Catalog /Pages 2 0 R ${catalog} >>`))
   objects.push(latin1(`<< /Type /Pages /Count ${pages.length} /Kids [${at.map((n) => `${n} 0 R`).join(" ")}] >>`))
   for (const part of font) objects.push(part.startsWith("<<") ? latin1(part) : stream(part))
-  for (const { content, annotations = [] } of pages) {
-    const page = `/Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F 3 0 R >> >>`
+  for (const { content, annotations = [], contents, resources = "/Font << /F 3 0 R >>" } of pages) {
+    const page = `/Parent 2 0 R /MediaBox [0 0 595 842] /Resources << ${resources} >>`
     objects.push(
-      latin1(`<< /Type /Page ${page} /Contents ${objects.length + 2} 0 R /Annots [${annotations.join(" ")}] >>`)
+      latin1(
+        `<< /Type /Page ${page} /Contents ${contents ?? `${objects.length + 2} 0 R`} /Annots [${annotations.join(" ")}] >>`
+      )
     )
     objects.push(stream(content))
   }
-  for (const object of more) objects.push(latin1(object))
+  for (const object of more) {
+    if (typeof object === "string") objects.push(latin1(object))
+    else {
+      const start = `<< /Length ${object.data.length} ${object.dictionary} >>\nstream\n`
+      objects.push(Buffer.concat([latin1(start), object.data, latin1("\nendstream")]))
+    }
+  }
   if (lockedWith) objects.push(latin1(lockedWith.dictionary))
 
   const chunks = [latin1("%PDF-1.7\n")]
@@ -193,5 +210,88 @@ export const swollenTextPdf = () => {
     ]
   })
 }
+
+const FLATE = "/Filter /FlateDecode"
+const blank = (megabytes: number, byte = 32) => deflateSync(Buffer.alloc(megabytes << 20, byte))
+
+/** Small files that would each become gigabytes, one way each. */
+export const hostilePdfs = (): Readonly<Record<string, Uint8Array>> => {
+  const content = show([literal("A form")])
+  // A million empty strings. Joined, they are two megabytes of commas.
+  const empties = `[${"()".repeat(1 << 20)}]`
+  const uses = (times: number) => Array<string>(times).fill("7 0 R")
+  // One map that gives each of 65,536 codes 500 characters. Each font would unpack it again.
+  const map = `/CIDInit /ProcSet findresource begin begincmap 1 begincodespacerange <0000> <ffff> endcodespacerange 1 beginbfrange\n<0000> <ffff> <${"0061".repeat(500)}>\nendbfrange endcmap end`
+  const fonts = Array.from({ length: 20 }, (_, i) => i)
+  return {
+    "form-4000.pdf": swollenFormPdf(4000),
+    "text.pdf": swollenTextPdf(),
+    "empties.pdf": pdf([{ content, annotations: uses(100) }], {
+      more: [empties, "<< /Type /Annot /Subtype /Widget /FT /Ch /T (a) /V 6 0 R /Rect [50 600 250 620] >>"]
+    }),
+    "notes.pdf": pdf([{ content, annotations: uses(250) }], {
+      more: [empties, "<< /Type /Annot /Subtype /FreeText /Contents 6 0 R /Rect [50 600 250 620] >>"]
+    }),
+    "fonts.pdf": pdf(
+      [
+        {
+          content: `BT ${fonts.map((i) => `/G${i} 12 Tf () Tj`).join(" ")} ET`,
+          resources: `/Font << ${fonts.map((i) => `/G${i} ${i + 8} 0 R`).join(" ")} >>`
+        }
+      ],
+      {
+        more: [
+          { dictionary: FLATE, data: deflateSync(latin1(map)) },
+          "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /Any /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /DW 1000 >>",
+          ...fonts.map(
+            (i) =>
+              `<< /Type /Font /Subtype /Type0 /BaseFont /Any${i} /Encoding /Identity-H /DescendantFonts [7 0 R] /ToUnicode 6 0 R >>`
+          )
+        ]
+      }
+    ),
+    "twice.pdf": pdf([{ content: "", contents: "6 0 R" }], {
+      more: [{ dictionary: "/Filter [/FlateDecode /FlateDecode]", data: deflateSync(blank(300)) }]
+    }),
+    "repeated.pdf": pdf([{ content: "", contents: `[${"6 0 R ".repeat(100)}]` }], {
+      more: [{ dictionary: FLATE, data: blank(32) }]
+    })
+  }
+}
+
+/** A page with a picture of 300 MB, which only drawing it would unpack, and some text. */
+export const picturePdf = () =>
+  pdf(
+    [
+      {
+        content: `/P Do ${show([literal("Beside the picture")])}`,
+        resources: "/Font << /F 3 0 R >> /XObject << /P 6 0 R >>"
+      }
+    ],
+    {
+      more: [
+        {
+          dictionary: `/Type /XObject /Subtype /Image /Width 10240 /Height 10240 /ColorSpace /DeviceRGB /BitsPerComponent 8 ${FLATE}`,
+          data: blank(300, 255)
+        }
+      ]
+    }
+  )
+
+/** A line of 300,000 dots, too small to run off the page. */
+export const dotsPdf = () =>
+  pdf([{ content: `BT /F 0.001 Tf 50 700 Td (${".".repeat(300_000)}x) Tj ET` }], { compress: true })
+
+/** A form with a value that may be missing: a field that doesn't say which field it is part of. */
+export const unsurePdf = () =>
+  pdf(
+    [
+      {
+        content: show([literal("Application")]),
+        annotations: ["<< /Type /Annot /Subtype /Widget /Rect [50 600 250 620] >>"]
+      }
+    ],
+    { catalog: "/AcroForm << /Fields [<< /FT /Tx /T (surname) /V (Okonkwo) >>] >>" }
+  )
 
 export const damagedPdf = () => new TextEncoder().encode("%PDF-1.7\nnothing that follows is a PDF\n%%EOF\n")

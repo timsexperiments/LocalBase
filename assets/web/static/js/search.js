@@ -322,9 +322,15 @@ function showSource(passage) {
 
 // --- what the person does -----------------------------------------------------------------
 
-async function plainText(file) {
-  const text = new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer());
-  if (text.includes("\0")) throw new Error(NOT_TEXT);
+// plainText gives null for a file that isn't text.
+function plainText(bytes) {
+  let text;
+  try {
+    text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    return null;
+  }
+  if (text.includes("\0")) return null;
   // The box holds line ends as \n, whatever the file has.
   return text.replace(/\r\n?/g, "\n");
 }
@@ -370,10 +376,13 @@ async function takeFiles(chosen) {
         });
         texts.push({ name, text: read.text, sections: read.sections });
         notes.push(...read.notes);
-      } else texts.push({ name, text: await plainText(file) });
+      } else {
+        const text = plainText(await documents.bytesOf(file));
+        if (text === null) refused.push(name);
+        else texts.push({ name, text });
+      }
     } catch (e) {
-      if (isDocument) reasons.push(e.message);
-      else refused.push(name);
+      reasons.push(e.message);
     }
     if (root !== mine || (me && job !== me)) return; // left, or cancelled
   }

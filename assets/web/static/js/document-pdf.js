@@ -18,10 +18,7 @@ async function loadMaps() {
   };
 }
 
-export async function open(file, { signal, askPassword }) {
-  const data = await file.arrayBuffer();
-  signal.throwIfAborted();
-
+export async function open(data, { signal, askPassword }) {
   const worker = new Worker(new URL("./document-pdf-worker.js", import.meta.url), { type: "module" });
   let settle; // what the worker was last asked: { resolve, reject }
   let stopped; // why it was stopped

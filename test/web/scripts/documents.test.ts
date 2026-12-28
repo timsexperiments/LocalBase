@@ -7,7 +7,10 @@ import { script } from "./support.ts"
 
 /** What page n holds. A text that ends in a question mark is one that lost some of itself. */
 type Read = (n: number, room: number) => string | Promise<string>
-let pages: { count: number; read: Read; ticked?: ReadonlyArray<number> } = { count: 0, read: () => "" }
+let pages: { count: number; read: Read; ticked?: ReadonlyArray<number>; unsure?: boolean } = {
+  count: 0,
+  read: () => ""
+}
 let password: string | undefined
 let closed = 0
 
@@ -16,7 +19,7 @@ const fail = (code?: string) => {
 }
 
 mock.module(fileURLToPath(new URL("../../../assets/web/static/js/document-pdf.js", import.meta.url)), () => ({
-  open: async (_: File, { signal, askPassword }: any) => {
+  open: async (_: ArrayBuffer, { signal, askPassword }: any) => {
     for (let again = false; password !== undefined; again = true) {
       const given = await askPassword(again)
       if (given === null) fail("password")
@@ -31,7 +34,7 @@ mock.module(fileURLToPath(new URL("../../../assets/web/static/js/document-pdf.js
         Promise.race([
           (async () => {
             const text = await pages.read(n, room)
-            return { text, partial: text.endsWith("?"), ticked: pages.ticked?.includes(n) }
+            return { text, partial: text.endsWith("?"), ticked: pages.ticked?.includes(n), unsure: pages.unsure }
           })(),
           stopped
         ]),
@@ -95,6 +98,16 @@ test("ticked boxes that aren't in the text are told of", async () => {
   expect((await read()).notes).toEqual(["a.pdf has ticked boxes on pages 1 and 3. Which ones are ticked wasn’t read."])
 })
 
+test("a form whose values may be missing is told of once", async () => {
+  pages = { count: 3, read: () => "words", unsure: true }
+  expect((await read()).notes).toEqual(["a.pdf is a form, and something typed into it may be missing."])
+})
+
+test("a file the browser can't open is refused in plain words", async () => {
+  const gone = Object.assign(file(), { arrayBuffer: () => Promise.reject(new DOMException("raw", "NotReadableError")) })
+  await expect(read({}, gone)).rejects.toThrow("a.pdf can’t be opened. It may have been moved")
+})
+
 test("lists of pages are short", () => {
   expect(sectionList("Page", [4])).toBe("Page 4")
   expect(sectionList("Page", [2, 5, 6, 7, 9])).toBe("Pages 2, 5–7 and 9")
@@ -106,6 +119,7 @@ test.each([
   ["one whose every page fails", { count: 2, read: () => fail() }, "damaged"],
   ["one with too many pages", { count: 2001, read: () => "x" }, "2,001 pages. Up to 2,000"],
   ["one with too much text", { count: 9, read: () => "x".repeat(400) }, "its first 2 pages of 9 would fill"],
+  ["one that unpacks to too much", { count: 1, read: () => fail("swollen") }, "unpacks to far more than its size"],
   ["one page the reader gave up on", { count: 1, read: () => fail("tooMuchText") }, "less than its first page"]
 ])("%s is refused with the reason", async (_, given, reason) => {
   pages = given

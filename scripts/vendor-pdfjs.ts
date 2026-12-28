@@ -8,9 +8,9 @@
  * character maps, which PDFs in Chinese, Japanese and Korean may need, become one file: gzip of a line
  * of JSON, {name: [offset, length]}, followed by the maps.
  *
- * The parser is changed in two places, so that what a page holds is weighed before it is put together:
- * a small file can make pdf.js build gigabytes. Each character's text goes through weighText, and a
- * page's annotations go to readAnnotations, both in assets/web/static/js/document-pdf-worker.js.
+ * The parser is changed where it makes data out of the file, so that a small file can't have it make
+ * gigabytes unasked: CHANGES has each place. What they call is in
+ * assets/web/static/js/document-pdf-worker.js.
  *
  * For another version, change VERSION and SHA256, run it, put the digests it prints in vendor/PINS, and
  * rename the files in src/web/assets.ts and assets/web/static/js/document-pdf*.js.
@@ -26,9 +26,21 @@ const VERSION = "6.5.438"
 const SHA256 = "7461aefcd27c4ef0dd76f9ca5760f09466eb6b3f934432670c12132e7b3d6faa"
 const VENDOR = resolve(import.meta.dir, "../assets/web/static/vendor")
 
-const NOTICE = "/* Changed by LocalBase, see scripts/vendor-pdfjs.ts */"
+const NOTICE = `/*
+ * Changed by LocalBase: unpacking streams, storing character maps and putting text together are counted
+ * first, and a page's annotations are read by LocalBase. See CHANGES in scripts/vendor-pdfjs.ts.
+ */
+`
 /** What is in the parser, and what takes its place. */
 const CHANGES = [
+  // Every filter but Brotli's unpacks into this buffer.
+  [
+    "const a=new Uint8Array(n);a.set(t);return this.buffer=a}",
+    "globalThis.spend(n-t.byteLength);const a=new Uint8Array(n);a.set(t);return this.buffer=a}"
+  ],
+  ["let e=new Int8Array(16384);r.push(e);", "globalThis.spend(16384);let e=new Int8Array(16384);r.push(e);"],
+  // Every character map is filled here, and each font has its own.
+  ["set(e,t){this.#V=null;", "set(e,t){globalThis.spend(32+2*(t?.length??0));this.#V=null;"],
   ["u||m.str.push(d)", "u||m.str.push(globalThis.weighText(d))"],
   [
     `util_shadow(this,"annotations",Array.isArray(e)?e:[])`,
@@ -55,9 +67,9 @@ try {
   let parser = file("legacy/build/pdf.worker.min.mjs").toString("utf8")
   for (const [theirs, ours] of CHANGES) {
     if (parser.split(theirs).length !== 2) throw new Error(`the parser doesn't have ${theirs} once`)
-    parser = parser.replace(theirs, NOTICE + ours)
+    parser = parser.replace(theirs, () => ours)
   }
-  const changed = Buffer.from(parser)
+  const changed = Buffer.from(NOTICE + parser)
 
   const maps = readdirSync(join(dir, "package/cmaps"))
     .filter((name) => name.endsWith(".bcmap"))
