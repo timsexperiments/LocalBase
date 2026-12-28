@@ -11,11 +11,14 @@ const BLANK_AUDIO = /\[\s*BLANK_AUDIO\s*\]/g
 /** The others count only as a whole line, which is a whole segment. */
 const NO_SPEECH_LINE = /^\s*\[\s*(?:blank[ _]audio|silence|no[ _](?:speech|audio)|music(?: playing)?|noise)\s*\]\s*$/i
 
+/** Dots or music notes alone, which larger models write for a hum or a beep. */
+const NO_WORDS_LINE = /^\s*[.…♪♫][\s.…♪♫]*$/
+
 const withoutMarkers = (text: string): string =>
   text
     .replace(BLANK_AUDIO, "")
     .split("\n")
-    .filter((line) => !NO_SPEECH_LINE.test(line))
+    .filter((line) => !NO_SPEECH_LINE.test(line) && !NO_WORDS_LINE.test(line))
     .join("\n")
 
 const CUE = /^(?:\d+\n)?(\d+:\d\d:\d\d[.,]\d{3} --> [^\n]*)\n?([^]*)$/

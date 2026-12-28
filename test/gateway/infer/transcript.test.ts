@@ -10,6 +10,8 @@ describe("a marker for no speech is removed", () => {
     ["text", "[BLANK_AUDIO]\n", "\n"],
     ["text", " Good morning. [BLANK_AUDIO] It is late.", " Good morning.  It is late."],
     ["text", " One.\n [ Silence ]\n Two.\n", " One.\n Two.\n"],
+    ["text", " .", ""],
+    ["text", " One.\n ...\n ♪♪♪\n", " One.\n"],
     ["srt", `1\n${CUE}\n [BLANK_AUDIO]\n\n`, ""],
     ["srt", `1\n${CUE}\n [BLANK_AUDIO]\n\n2\n${CUE}\n Hi.\n\n`, `1\n${CUE}\n Hi.\n\n`],
     ["vtt", "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\n [BLANK_AUDIO]\n\n", "WEBVTT\n\n"],
@@ -31,13 +33,17 @@ describe("a marker for no speech is removed", () => {
   })
 })
 
-test.each([" Set it to [silence] and press start.", " (applause)", " [see note 4]", " The blank audio file."])(
-  "%j was said, so it stays",
-  (said) => {
-    expect(cleanText(said, "text")).toBe(said)
-    expect(cleanJSON({ text: said })).toEqual({ text: said })
-  }
-)
+test.each([
+  " Set it to [silence] and press start.",
+  " (applause)",
+  " [see note 4]",
+  " The blank audio file.",
+  " One...",
+  "\n\n One."
+])("%j was said, so it stays", (said) => {
+  expect(cleanText(said, "text")).toBe(said)
+  expect(cleanJSON({ text: said })).toEqual({ text: said })
+})
 
 test("the words of subtitles leave out numbers and times", () => {
   expect(wordsOf(`1\n${CUE}\n One.\n\n2\n${CUE}\n Two.\n\n`, "srt").trim()).toBe("One.  Two.")
