@@ -123,12 +123,13 @@ export const SEARCH_JOURNEYS: ReadonlyArray<Journey> = [
         for (const [status, code, says] of [
           [502, "backend_error", "The model stopped answering."],
           [404, "model_not_found", "That model isn't selected any more. Choose another."],
-          [409, "model_not_installed", "That model isn't installed yet."],
+          [409, "model_install_consent_required", "That model isn't installed yet."],
+          [409, "backend_unavailable", "This computer can't run it."],
           [422, "model_too_large", "That model doesn't fit on this computer. Choose another."],
           [403, "forbidden", "Your access does not include search."],
           [401, "unauthorized", "Your session ended. Reload the page to sign in again."]
         ] as const) {
-          search.rule = () => refuse(status, code)
+          search.rule = () => refuse(status, code, "This computer can't run it.")
           await paste(tab, `Text for ${code}`)
           await tab.until(
             `"${says}"`,

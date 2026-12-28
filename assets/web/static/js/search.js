@@ -85,6 +85,8 @@ async function embed(modelID, inputs, signal) {
   return data.map((d) => Float32Array.from(d.embedding));
 }
 
+const NOT_INSTALLED = ["model_install_consent_required", "model_assets_missing"];
+
 // failure is what the page says about an error, and what it offers.
 function failure(e, retry) {
   if (e instanceof SessionEnded) return { text: e.message, reload: true };
@@ -93,7 +95,10 @@ function failure(e, retry) {
     case undefined: return { text: e.message, retry };
     case 403: return { text: "Your access does not include search." };
     case 404: return { text: "That model isn't selected any more. Choose another." };
-    case 409: return { text: "That model isn't installed yet.", get: true };
+    case 409:
+      // The same status says why this computer can't run an installed model.
+      if (!NOT_INSTALLED.includes(e.code)) break;
+      return { text: "That model isn't installed yet.", get: true };
     case 422: return { text: "That model doesn't fit on this computer. Choose another." };
     case 502: return { text: "The model stopped answering.", retry };
   }

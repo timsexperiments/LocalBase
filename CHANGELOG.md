@@ -29,6 +29,7 @@ See the [versioning policy](docs/versioning.md) for what is stable before 1.0.
 
 ### Fixed
 
+- Search in Studio says why a model can't run here, instead of always saying that it isn't installed.
 - **Models shows which speech, transcription, image and video models are loaded.** They said "Ready" while Running listed them.
 - **Decisions shows why a decision failed** and offers "Try again" when trying again can help. Before, the page went on saying "Deciding…".
 - **Memory is shown in GiB, and downloads, files and disk space in GB.** Pages and commands mixed the two, so the same model had two sizes.
