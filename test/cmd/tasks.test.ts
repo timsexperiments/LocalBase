@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { expect, test } from "bun:test"
+import { beforeEach, expect, test } from "bun:test"
 import { existsSync, readFileSync, truncateSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { Effect } from "effect"
@@ -10,11 +10,15 @@ import { withOperation } from "../../src/lease/lease.ts"
 import { provisionModel } from "../../src/library/provision.ts"
 import { planTask } from "../../src/library/taskPlan.ts"
 import { readEnv } from "../../src/cmd/readenv.ts"
-import { sleep } from "../effects.ts"
+import { setEnv, sleep } from "../effects.ts"
 import { hostOf, roomyHost, run, sandbox } from "./harness.ts"
 import { catalogFile, tinyChat } from "./models.ts"
 
 const box = sandbox()
+
+// A GPU no computer has, so plans don't depend on the one these tests run on.
+const GPU_INDEX = 7
+beforeEach(() => setEnv({ CUDA_VISIBLE_DEVICES: String(GPU_INDEX) }))
 
 const CHAT = "qwen3.5-4b-q4_k_m"
 
@@ -115,10 +119,10 @@ test("without unified memory, the best model also says when other apps must clos
   )
 })
 
-test("an NVIDIA GPU too small for a model rules it out, unless it can run partly on the CPU", async () => {
+test("a model planned to need more than the NVIDIA GPU has isn't the best, unless it can run partly on the CPU", async () => {
   const dir = box.noRoot().dir
   const planFor = async (task: string, gib: number) => {
-    const gpu = { ...{ index: 0, name: "GPU", uuid: "GPU-1", pci: "" }, freeBytes: gib * 2 ** 30 }
+    const gpu = { ...{ index: GPU_INDEX, name: "GPU", uuid: "GPU-1", pci: "" }, freeBytes: gib * 2 ** 30 }
     const planned = Effect.gen(function* () {
       const e = yield* readEnv(dir, true)
       const gpus = [{ ...gpu, totalBytes: gib * 2 ** 30 }]
@@ -132,9 +136,9 @@ test("an NVIDIA GPU too small for a model rules it out, unless it can run partly
   if (!hasGpu) return
   expect(await best("image-edit", 8)).toBeNull()
   expect(await best("image-edit", 24)).toStartWith("juggernaut")
-  // Planned at 11.8 GiB: close to a 12 GiB card's limit is not over it.
-  const klein = (await planFor("image", 12)).models.find((m) => m.modelId.startsWith("flux2-klein"))
-  expect(klein?.reasons).not.toContain("gpu_memory")
+  // The plan is an estimate, so the model can still be chosen.
+  const edit = (await planFor("image-edit", 12)).models.find((m) => m.modelId.startsWith("juggernaut"))
+  expect([edit?.exceedsGpu, edit?.reasons]).toEqual([true, []])
   // Placement keeps some of the GPU free, so a model just under its size doesn't all fit.
   const chat = (await planFor("chat", 4)).models.find((m) => m.modelId.startsWith("qwen3.5-4b"))
   expect([chat?.gpuMemoryGiB, chat?.exceedsGpu]).toEqual([4, true])

@@ -130,9 +130,8 @@ export const planTask = (e: TaskRoot, request: TaskRequest) =>
       if (bytes !== null && disk !== null && bytes > disk) reasons.push("disk_space")
       // Discrete accelerators have separate pools. A system RAM snapshot cannot predict their placement.
       if (pressure === "critical") reasons.push("critical_memory_pressure")
-      // A language model can run partly on the CPU. Others need the GPU to hold them.
-      if (gpu !== undefined && s.kind !== "llm" && !cpuOnly && fit.acceleratorBytes > gpu.totalBytes)
-        reasons.push("gpu_memory")
+      // Placement keeps some of the GPU free.
+      const exceedsGpu = gpu !== undefined && !cpuOnly && fit.acceleratorBytes + RESERVE_BYTES > gpu.totalBytes
       if (topology.unified) {
         const needed = fit.demandBytes
         if (topology.systemCapacity > 0 && needed + reserve > topology.systemCapacity) reasons.push("system_capacity")
@@ -145,6 +144,8 @@ export const planTask = (e: TaskRoot, request: TaskRequest) =>
         !id &&
         !NO_BEST.includes(task) &&
         s.trust === "qualified" &&
+        // A language model can run partly on the CPU. Others need the GPU to hold them.
+        (s.kind === "llm" || !exceedsGpu) &&
         reasons.every((reason) => PASSING.includes(reason)) &&
         topology.systemCapacity > 0 &&
         fit.demandBytes + reserve <= topology.systemCapacity &&
@@ -164,8 +165,8 @@ export const planTask = (e: TaskRoot, request: TaskRequest) =>
         missingWeightBytes: bytes,
         planningMinimumGiB: fit.minVramGb,
         gpuMemoryGiB: fit.gpuMemoryGb,
-        /** Placement can't put all of it on the GPU. */
-        exceedsGpu: gpu !== undefined && !cpuOnly && fit.acceleratorBytes + RESERVE_BYTES > gpu.totalBytes,
+        /** It is planned to need more than the GPU has. An estimate, so it rules nothing out. */
+        exceedsGpu,
         memorySource: fit.source,
         reasons,
         restriction

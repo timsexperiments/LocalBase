@@ -121,8 +121,8 @@ export const taskPlan = (c: Ctx) =>
       else if (best.reasons.length) c.info`Close other apps before you use it: memory is short right now.`
     }
     for (const m of new Set([pick, best]))
-      if (m?.kind === "llm" && m.exceedsGpu)
-        c.info`${m.modelId} won't all fit in the GPU's memory, so part of it would run on the CPU, which is slower.`
+      if (m?.exceedsGpu)
+        c.info`${m.modelId} may need more memory than the GPU has.${m.kind === "llm" ? " Part of it would then run on the CPU, which is slower." : ""}`
     for (const m of plan.models) if (m.reasons.length) c.info`${m.modelId}: ${m.reasons.join(", ")} ${m.restriction}`
     return plan
   })
