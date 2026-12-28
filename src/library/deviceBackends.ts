@@ -27,16 +27,16 @@ const answer = (backendId: string, runs: DeviceBackend["runs"], cpuOnly = false)
   cpuOnly
 })
 
-export const deviceBackends = Effect.fnUntraced(function* (root: Root, store: Store | undefined) {
+/** The root's backends and this computer as detection sees it. */
+export const thisDevice = Effect.fnUntraced(function* (root: Root) {
   const registry = yield* loadBackends(root.dir)
   const programs = yield* ownPrograms
   const accelerators = yield* probeAccelerators({})
-  const device = {
-    registry,
-    store,
-    deviceId: yield* deviceId({}),
-    host: newHost(accelerators, registry, installState(root.runtimesDir, programs), packaged)
-  }
+  return { registry, host: newHost(accelerators, registry, installState(root.runtimesDir, programs), packaged) }
+})
+
+export const deviceBackends = Effect.fnUntraced(function* (root: Root, store: Store | undefined) {
+  const device = { ...(yield* thisDevice(root)), store, deviceId: yield* deviceId({}) }
   return Effect.fnUntraced(function* (s: Spec) {
     const entry = catalogEntry(root, s)
     // An install replaces damaged files, so only what can be read counts.

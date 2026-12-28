@@ -1127,14 +1127,14 @@
         "label": "speech to text (transformers weights; whisper.cpp needs ggml files)"
       },
       "choices": {
-        "error": "openai/whisper-large-v3 looks like speech to text (transformers weights; whisper.cpp needs ggml files). models add supports GGUF language models, whisper.cpp speech models, single-file Stable Diffusion checkpoints, FLUX.1, FLUX.2 klein and Z-Image-Turbo diffusion models, and image LoRAs for FLUX.1 schnell, FLUX.2 klein, Z-Image-Turbo, SDXL 1.0 and Stable Diffusion 1.5."
+        "error": "openai/whisper-large-v3 looks like speech to text (transformers weights; whisper.cpp needs ggml files). models add supports GGUF chat and embedding models, whisper.cpp speech models, single-file Stable Diffusion checkpoints, FLUX.1, FLUX.2 klein and Z-Image-Turbo diffusion models, and image LoRAs for FLUX.1 schnell, FLUX.2 klein, Z-Image-Turbo, SDXL 1.0 and Stable Diffusion 1.5."
       },
       "vPrediction": null,
       "entries": [
         {
           "selector": null,
           "result": {
-            "error": "openai/whisper-large-v3 looks like speech to text (transformers weights; whisper.cpp needs ggml files). models add supports GGUF language models, whisper.cpp speech models, single-file Stable Diffusion checkpoints, FLUX.1, FLUX.2 klein and Z-Image-Turbo diffusion models, and image LoRAs for FLUX.1 schnell, FLUX.2 klein, Z-Image-Turbo, SDXL 1.0 and Stable Diffusion 1.5."
+            "error": "openai/whisper-large-v3 looks like speech to text (transformers weights; whisper.cpp needs ggml files). models add supports GGUF chat and embedding models, whisper.cpp speech models, single-file Stable Diffusion checkpoints, FLUX.1, FLUX.2 klein and Z-Image-Turbo diffusion models, and image LoRAs for FLUX.1 schnell, FLUX.2 klein, Z-Image-Turbo, SDXL 1.0 and Stable Diffusion 1.5."
           }
         }
       ]
@@ -1148,7 +1148,7 @@
       },
       "likely": {
         "kind": "llm",
-        "label": "llm (no pipeline tag)"
+        "label": "embeddings"
       },
       "choices": {
         "ok": {
@@ -1165,19 +1165,6 @@
           "selector": null,
           "result": {
             "ok": {
-              "modelId": "qwen3-embedding-0.6b-q8_0",
-              "kind": "llm",
-              "repo": "Qwen/Qwen3-Embedding-0.6B-GGUF",
-              "revision": "370f27d7550e0def9b39c1f16d3fbaa13aa67728",
-              "license": "apache-2.0",
-              "pipelineTag": null,
-              "weights": [
-                {
-                  "path": "Qwen3-Embedding-0.6B-Q8_0.gguf",
-                  "size": 639150592,
-                  "sha256": "06507c7b42688469c4e7298b0a1e16deff06caf291cf0a5b278c308249c3e439"
-                }
-              ],
               "spec": {
                 "modelId": "qwen3-embedding-0.6b-q8_0",
                 "provider": "Qwen",
@@ -1205,10 +1192,26 @@
                 "inputModalities": ["text"],
                 "outputModalities": ["text"],
                 "contextWindowTokens": 32768,
-                "capabilities": ["text-generation"]
+                "llmRuntime": {
+                  "capability": "embedding-only"
+                },
+                "capabilities": ["embeddings"]
               },
+              "modelId": "qwen3-embedding-0.6b-q8_0",
+              "kind": "llm",
+              "repo": "Qwen/Qwen3-Embedding-0.6B-GGUF",
+              "revision": "370f27d7550e0def9b39c1f16d3fbaa13aa67728",
+              "license": "apache-2.0",
+              "pipelineTag": null,
+              "weights": [
+                {
+                  "path": "Qwen3-Embedding-0.6B-Q8_0.gguf",
+                  "size": 639150592,
+                  "sha256": "06507c7b42688469c4e7298b0a1e16deff06caf291cf0a5b278c308249c3e439"
+                }
+              ],
               "projector": null,
-              "detected": ["tool-calling", "reasoning"],
+              "detected": [],
               "contextLength": 32768
             }
           }
@@ -2221,6 +2224,7 @@
                 "minVramGb": 2,
                 "message": "Leaves 62.0 GB to spare (estimate)"
               },
+              "start": null,
               "annotation": null
             },
             {
@@ -2235,6 +2239,7 @@
                 "minVramGb": 2,
                 "message": "Leaves 62.0 GB to spare (estimate)"
               },
+              "start": null,
               "annotation": null
             },
             {
@@ -2249,6 +2254,7 @@
                 "minVramGb": 2,
                 "message": "Leaves 62.0 GB to spare (estimate)"
               },
+              "start": null,
               "annotation": null
             },
             {
@@ -2263,6 +2269,7 @@
                 "minVramGb": 2,
                 "message": "Leaves 62.0 GB to spare (estimate)"
               },
+              "start": null,
               "annotation": null
             },
             {
@@ -2277,6 +2284,7 @@
                 "minVramGb": 2,
                 "message": "Leaves 62.0 GB to spare (estimate)"
               },
+              "start": null,
               "annotation": null
             },
             {
@@ -2291,6 +2299,7 @@
                 "minVramGb": 2,
                 "message": "Leaves 62.0 GB to spare (estimate)"
               },
+              "start": null,
               "annotation": null
             },
             {
@@ -2305,6 +2314,7 @@
                 "minVramGb": 2,
                 "message": "Leaves 62.0 GB to spare (estimate)"
               },
+              "start": null,
               "annotation": null
             },
             {
@@ -2319,6 +2329,7 @@
                 "minVramGb": 2,
                 "message": "Leaves 62.0 GB to spare (estimate)"
               },
+              "start": null,
               "annotation": null
             },
             {
@@ -2333,6 +2344,7 @@
                 "minVramGb": 2,
                 "message": "Leaves 62.0 GB to spare (estimate)"
               },
+              "start": null,
               "annotation": null
             },
             {
@@ -2347,6 +2359,7 @@
                 "minVramGb": 2,
                 "message": "Leaves 62.0 GB to spare (estimate)"
               },
+              "start": null,
               "annotation": null
             },
             {
@@ -2361,6 +2374,7 @@
                 "minVramGb": 2,
                 "message": "Leaves 62.0 GB to spare (estimate)"
               },
+              "start": null,
               "annotation": null
             },
             {
@@ -2375,6 +2389,7 @@
                 "minVramGb": 2,
                 "message": "Leaves 62.0 GB to spare (estimate)"
               },
+              "start": null,
               "annotation": null
             },
             {
@@ -2389,6 +2404,7 @@
                 "minVramGb": 2,
                 "message": "Leaves 62.0 GB to spare (estimate)"
               },
+              "start": null,
               "annotation": null
             },
             {
@@ -2403,6 +2419,7 @@
                 "minVramGb": 2,
                 "message": "Leaves 62.0 GB to spare (estimate)"
               },
+              "start": null,
               "annotation": null
             },
             {
@@ -2417,6 +2434,7 @@
                 "minVramGb": 2,
                 "message": "Leaves 62.0 GB to spare (estimate)"
               },
+              "start": null,
               "annotation": null
             },
             {
@@ -2431,6 +2449,7 @@
                 "minVramGb": 2,
                 "message": "Leaves 62.0 GB to spare (feed)"
               },
+              "start": null,
               "annotation": {
                 "repo": "bartowski/Qwen_Qwen3.5-0.8B-GGUF",
                 "revision": "f36b1ea49a332ede8fe5f389bbf5b3575ef71f48",
@@ -2466,6 +2485,7 @@
                 "minVramGb": 2,
                 "message": "Leaves 62.0 GB to spare (estimate)"
               },
+              "start": null,
               "annotation": null
             },
             {
@@ -2480,6 +2500,7 @@
                 "minVramGb": 2,
                 "message": "Leaves 62.0 GB to spare (estimate)"
               },
+              "start": null,
               "annotation": null
             },
             {
@@ -2494,6 +2515,7 @@
                 "minVramGb": 2,
                 "message": "Leaves 62.0 GB to spare (estimate)"
               },
+              "start": null,
               "annotation": null
             },
             {
@@ -2508,6 +2530,7 @@
                 "minVramGb": 2,
                 "message": "Leaves 62.0 GB to spare (estimate)"
               },
+              "start": null,
               "annotation": null
             },
             {
@@ -2522,6 +2545,7 @@
                 "minVramGb": 2,
                 "message": "Leaves 62.0 GB to spare (estimate)"
               },
+              "start": null,
               "annotation": null
             },
             {
@@ -2536,6 +2560,7 @@
                 "minVramGb": 2,
                 "message": "Leaves 62.0 GB to spare (estimate)"
               },
+              "start": null,
               "annotation": null
             },
             {
@@ -2550,6 +2575,7 @@
                 "minVramGb": 3,
                 "message": "Leaves 61.0 GB to spare (estimate)"
               },
+              "start": null,
               "annotation": {
                 "repo": "bartowski/Qwen_Qwen3.5-0.8B-GGUF",
                 "revision": "f36b1ea49a332ede8fe5f389bbf5b3575ef71f48",
@@ -2574,6 +2600,7 @@
                 "minVramGb": 3,
                 "message": "Leaves 61.0 GB to spare (estimate)"
               },
+              "start": null,
               "annotation": null
             }
           ],
@@ -2638,6 +2665,7 @@
                 "minVramGb": 2,
                 "message": "Leaves 62.0 GB to spare (estimate)"
               },
+              "start": null,
               "annotation": null
             },
             {
@@ -2652,6 +2680,7 @@
                 "minVramGb": 3,
                 "message": "Leaves 61.0 GB to spare (estimate)"
               },
+              "start": null,
               "annotation": null
             },
             {
@@ -2666,6 +2695,7 @@
                 "minVramGb": 3,
                 "message": "Leaves 61.0 GB to spare (estimate)"
               },
+              "start": null,
               "annotation": null
             },
             {
@@ -2680,6 +2710,7 @@
                 "minVramGb": 3,
                 "message": "Leaves 61.0 GB to spare (estimate)"
               },
+              "start": null,
               "annotation": {
                 "repo": "Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF",
                 "revision": "f86cb2c1fa58255f8052cc32aeede1b7482d4361",
@@ -2711,6 +2742,7 @@
                 "minVramGb": 3,
                 "message": "Leaves 61.0 GB to spare (estimate)"
               },
+              "start": null,
               "annotation": null
             },
             {
@@ -2725,6 +2757,7 @@
                 "minVramGb": 3,
                 "message": "Leaves 61.0 GB to spare (estimate)"
               },
+              "start": null,
               "annotation": null
             },
             {
@@ -2739,6 +2772,7 @@
                 "minVramGb": 3,
                 "message": "Leaves 61.0 GB to spare (estimate)"
               },
+              "start": null,
               "annotation": null
             },
             {
@@ -2753,6 +2787,7 @@
                 "minVramGb": 3,
                 "message": "Leaves 61.0 GB to spare (estimate)"
               },
+              "start": null,
               "annotation": null
             }
           ],
@@ -2800,6 +2835,7 @@
                 "minVramGb": 152,
                 "message": "Requires 152 GB (estimate), you have 64 GB"
               },
+              "start": null,
               "annotation": null
             },
             {
@@ -2814,6 +2850,7 @@
                 "minVramGb": 48,
                 "message": "Leaves 16.0 GB to spare (estimate)"
               },
+              "start": null,
               "annotation": {
                 "repo": "Qwen/Qwen3-Coder-Next-GGUF",
                 "revision": "b82fb7382639d97b38fa7672e526c760c2fb358e",
@@ -2860,6 +2897,7 @@
                 "minVramGb": 54,
                 "message": "Leaves 10.0 GB to spare (estimate)"
               },
+              "start": null,
               "annotation": null
             },
             {
@@ -2874,6 +2912,7 @@
                 "minVramGb": 56,
                 "message": "Leaves 8.0 GB to spare (estimate)"
               },
+              "start": null,
               "annotation": null
             },
             {
@@ -2888,6 +2927,7 @@
                 "minVramGb": 64,
                 "message": "Requires 64 GB (estimate), you have 64 GB"
               },
+              "start": null,
               "annotation": null
             },
             {
@@ -2902,6 +2942,7 @@
                 "minVramGb": 82,
                 "message": "Requires 82 GB (estimate), you have 64 GB"
               },
+              "start": null,
               "annotation": null
             }
           ],
@@ -2964,6 +3005,7 @@
                 "minVramGb": 21,
                 "message": "Leaves 43.0 GB to spare (estimate)"
               },
+              "start": null,
               "annotation": null
             },
             {
@@ -2978,6 +3020,7 @@
                 "minVramGb": 10,
                 "message": "Leaves 54.0 GB to spare (measured)"
               },
+              "start": null,
               "annotation": {
                 "repo": "ggml-org/Clef-Flash-GGUF",
                 "revision": "6b4fe4c59098479652d94f0fe11a40facbebd1ec",
@@ -3027,6 +3070,7 @@
                 "minVramGb": 13,
                 "message": "Leaves 51.0 GB to spare (estimate)"
               },
+              "start": null,
               "annotation": null
             }
           ],
@@ -3092,6 +3136,7 @@
                 "minVramGb": 1,
                 "message": "Leaves 63.0 GB to spare (estimate)"
               },
+              "start": null,
               "annotation": null
             },
             {
@@ -3106,6 +3151,7 @@
                 "minVramGb": 1,
                 "message": "Leaves 63.0 GB to spare (estimate)"
               },
+              "start": null,
               "annotation": {
                 "repo": "ggerganov/whisper.cpp",
                 "revision": "5359861c739e955e79d9a303bcbc70fb988958b1",
@@ -3130,6 +3176,7 @@
                 "minVramGb": 1,
                 "message": "Leaves 63.0 GB to spare (estimate)"
               },
+              "start": null,
               "annotation": null
             },
             {
@@ -3144,6 +3191,7 @@
                 "minVramGb": 1,
                 "message": "Leaves 63.0 GB to spare (estimate)"
               },
+              "start": null,
               "annotation": null
             },
             {
@@ -3158,6 +3206,7 @@
                 "minVramGb": 1,
                 "message": "Leaves 63.0 GB to spare (estimate)"
               },
+              "start": null,
               "annotation": {
                 "repo": "ggerganov/whisper.cpp",
                 "revision": "5359861c739e955e79d9a303bcbc70fb988958b1",
@@ -3182,6 +3231,7 @@
                 "minVramGb": 1,
                 "message": "Leaves 63.0 GB to spare (estimate)"
               },
+              "start": null,
               "annotation": null
             },
             {
@@ -3196,6 +3246,7 @@
                 "minVramGb": 5,
                 "message": "Leaves 59.0 GB to spare (estimate)"
               },
+              "start": null,
               "annotation": null
             },
             {
@@ -3210,6 +3261,7 @@
                 "minVramGb": 3,
                 "message": "Leaves 61.0 GB to spare (estimate)"
               },
+              "start": null,
               "annotation": null
             },
             {
@@ -3224,6 +3276,7 @@
                 "minVramGb": 3,
                 "message": "Leaves 61.0 GB to spare (estimate)"
               },
+              "start": null,
               "annotation": null
             },
             {
@@ -3238,6 +3291,7 @@
                 "minVramGb": 5,
                 "message": "Leaves 59.0 GB to spare (estimate)"
               },
+              "start": null,
               "annotation": null
             },
             {
@@ -3252,6 +3306,7 @@
                 "minVramGb": 3,
                 "message": "Leaves 61.0 GB to spare (estimate)"
               },
+              "start": null,
               "annotation": null
             },
             {
@@ -3266,6 +3321,7 @@
                 "minVramGb": 2,
                 "message": "Leaves 62.0 GB to spare (estimate)"
               },
+              "start": null,
               "annotation": null
             },
             {
@@ -3280,6 +3336,7 @@
                 "minVramGb": 2,
                 "message": "Leaves 62.0 GB to spare (estimate)"
               },
+              "start": null,
               "annotation": null
             },
             {
@@ -3294,6 +3351,7 @@
                 "minVramGb": 2,
                 "message": "Leaves 62.0 GB to spare (measured)"
               },
+              "start": null,
               "annotation": {
                 "repo": "ggerganov/whisper.cpp",
                 "revision": "5359861c739e955e79d9a303bcbc70fb988958b1",
@@ -3329,6 +3387,7 @@
                 "minVramGb": 5,
                 "message": "Leaves 59.0 GB to spare (estimate)"
               },
+              "start": null,
               "annotation": null
             },
             {
@@ -3343,6 +3402,7 @@
                 "minVramGb": 2,
                 "message": "Leaves 62.0 GB to spare (estimate)"
               },
+              "start": null,
               "annotation": null
             },
             {
@@ -3357,6 +3417,7 @@
                 "minVramGb": 2,
                 "message": "Leaves 62.0 GB to spare (estimate)"
               },
+              "start": null,
               "annotation": {
                 "repo": "ggerganov/whisper.cpp",
                 "revision": "5359861c739e955e79d9a303bcbc70fb988958b1",
@@ -3381,6 +3442,7 @@
                 "minVramGb": 3,
                 "message": "Leaves 61.0 GB to spare (estimate)"
               },
+              "start": null,
               "annotation": null
             },
             {
@@ -3395,6 +3457,7 @@
                 "minVramGb": 2,
                 "message": "Leaves 62.0 GB to spare (estimate)"
               },
+              "start": null,
               "annotation": null
             },
             {
@@ -3409,6 +3472,7 @@
                 "minVramGb": 2,
                 "message": "Leaves 62.0 GB to spare (estimate)"
               },
+              "start": null,
               "annotation": null
             },
             {
@@ -3423,6 +3487,7 @@
                 "minVramGb": 3,
                 "message": "Leaves 61.0 GB to spare (estimate)"
               },
+              "start": null,
               "annotation": null
             },
             {
@@ -3437,6 +3502,7 @@
                 "minVramGb": 1,
                 "message": "Leaves 63.0 GB to spare (estimate)"
               },
+              "start": null,
               "annotation": null
             },
             {
@@ -3451,6 +3517,7 @@
                 "minVramGb": 2,
                 "message": "Leaves 62.0 GB to spare (estimate)"
               },
+              "start": null,
               "annotation": {
                 "repo": "ggerganov/whisper.cpp",
                 "revision": "5359861c739e955e79d9a303bcbc70fb988958b1",
@@ -3475,6 +3542,7 @@
                 "minVramGb": 2,
                 "message": "Leaves 62.0 GB to spare (estimate)"
               },
+              "start": null,
               "annotation": null
             },
             {
@@ -3489,6 +3557,7 @@
                 "minVramGb": 1,
                 "message": "Leaves 63.0 GB to spare (estimate)"
               },
+              "start": null,
               "annotation": null
             },
             {
@@ -3503,6 +3572,7 @@
                 "minVramGb": 2,
                 "message": "Leaves 62.0 GB to spare (estimate)"
               },
+              "start": null,
               "annotation": null
             },
             {
@@ -3517,6 +3587,7 @@
                 "minVramGb": 2,
                 "message": "Leaves 62.0 GB to spare (estimate)"
               },
+              "start": null,
               "annotation": null
             },
             {
@@ -3531,6 +3602,7 @@
                 "minVramGb": 1,
                 "message": "Leaves 63.0 GB to spare (estimate)"
               },
+              "start": null,
               "annotation": null
             },
             {
@@ -3545,6 +3617,7 @@
                 "minVramGb": 1,
                 "message": "Leaves 63.0 GB to spare (estimate)"
               },
+              "start": null,
               "annotation": {
                 "repo": "ggerganov/whisper.cpp",
                 "revision": "5359861c739e955e79d9a303bcbc70fb988958b1",
@@ -3569,6 +3642,7 @@
                 "minVramGb": 1,
                 "message": "Leaves 63.0 GB to spare (estimate)"
               },
+              "start": null,
               "annotation": null
             },
             {
@@ -3583,6 +3657,7 @@
                 "minVramGb": 1,
                 "message": "Leaves 63.0 GB to spare (estimate)"
               },
+              "start": null,
               "annotation": null
             },
             {
@@ -3597,6 +3672,7 @@
                 "minVramGb": 1,
                 "message": "Leaves 63.0 GB to spare (feed)"
               },
+              "start": null,
               "annotation": {
                 "repo": "ggerganov/whisper.cpp",
                 "revision": "5359861c739e955e79d9a303bcbc70fb988958b1",
@@ -3632,6 +3708,7 @@
                 "minVramGb": 1,
                 "message": "Leaves 63.0 GB to spare (estimate)"
               },
+              "start": null,
               "annotation": null
             }
           ],
@@ -3694,7 +3771,7 @@
     {
       "repo": "openai/whisper-large-v3",
       "preview": {
-        "error": "openai/whisper-large-v3 looks like speech to text (transformers weights; whisper.cpp needs ggml files). models add supports GGUF language models, whisper.cpp speech models, single-file Stable Diffusion checkpoints, FLUX.1, FLUX.2 klein and Z-Image-Turbo diffusion models, and image LoRAs for FLUX.1 schnell, FLUX.2 klein, Z-Image-Turbo, SDXL 1.0 and Stable Diffusion 1.5."
+        "error": "openai/whisper-large-v3 looks like speech to text (transformers weights; whisper.cpp needs ggml files). models add supports GGUF chat and embedding models, whisper.cpp speech models, single-file Stable Diffusion checkpoints, FLUX.1, FLUX.2 klein and Z-Image-Turbo diffusion models, and image LoRAs for FLUX.1 schnell, FLUX.2 klein, Z-Image-Turbo, SDXL 1.0 and Stable Diffusion 1.5."
       },
       "notes": []
     },
@@ -3716,6 +3793,7 @@
                 "minVramGb": 2,
                 "message": "Leaves 62.0 GB to spare (estimate)"
               },
+              "start": null,
               "annotation": {
                 "repo": "Qwen/Qwen3-Embedding-0.6B-GGUF",
                 "revision": "370f27d7550e0def9b39c1f16d3fbaa13aa67728",
@@ -3740,6 +3818,7 @@
                 "minVramGb": 3,
                 "message": "Leaves 61.0 GB to spare (estimate)"
               },
+              "start": null,
               "annotation": null
             }
           ],
@@ -3780,6 +3859,7 @@
                 "minVramGb": 15,
                 "message": "Leaves 49.0 GB to spare (estimate)"
               },
+              "start": null,
               "annotation": {
                 "repo": "stabilityai/stable-diffusion-xl-base-1.0",
                 "revision": "462165984030d82259a11f4367a4eed129e94a7b",
@@ -3830,6 +3910,7 @@
                 "minVramGb": 39,
                 "message": "Leaves 25.0 GB to spare (estimate)"
               },
+              "start": null,
               "annotation": null
             }
           ],
@@ -3856,6 +3937,7 @@
                 "minVramGb": 15,
                 "message": "Leaves 49.0 GB to spare (estimate)"
               },
+              "start": null,
               "annotation": null
             }
           ],
@@ -3882,6 +3964,7 @@
                 "minVramGb": 5,
                 "message": "Leaves 59.0 GB to spare (estimate)"
               },
+              "start": null,
               "annotation": {
                 "repo": "Lykon/dreamshaper-8-lcm",
                 "revision": "4645d8bc6a8e6b106d21606d63e8460cdad4f1a6",
@@ -3961,6 +4044,7 @@
                 "minVramGb": 15,
                 "message": "Leaves 49.0 GB to spare (estimate)"
               },
+              "start": null,
               "annotation": null
             }
           ],
@@ -4158,6 +4242,7 @@
                   "minVramGb": 14,
                   "message": "Leaves 50.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -4172,6 +4257,7 @@
                   "minVramGb": 16,
                   "message": "Leaves 48.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -4186,6 +4272,7 @@
                   "minVramGb": 19,
                   "message": "Leaves 45.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -4200,6 +4287,7 @@
                   "minVramGb": 20,
                   "message": "Leaves 44.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -4214,6 +4302,7 @@
                   "minVramGb": 19,
                   "message": "Leaves 45.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -4228,6 +4317,7 @@
                   "minVramGb": 23,
                   "message": "Leaves 41.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -4242,6 +4332,7 @@
                   "minVramGb": 22,
                   "message": "Leaves 42.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -4256,6 +4347,7 @@
                   "minVramGb": 25,
                   "message": "Leaves 39.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -4270,6 +4362,7 @@
                   "minVramGb": 31,
                   "message": "Leaves 33.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               }
             ],
@@ -4307,6 +4400,7 @@
                   "minVramGb": 59,
                   "message": "Leaves 5.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -4321,6 +4415,7 @@
                   "minVramGb": 19,
                   "message": "Leaves 45.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -4335,6 +4430,7 @@
                   "minVramGb": 18,
                   "message": "Leaves 46.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -4349,6 +4445,7 @@
                   "minVramGb": 13,
                   "message": "Leaves 51.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -4363,6 +4460,7 @@
                   "minVramGb": 13,
                   "message": "Leaves 51.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -4377,6 +4475,7 @@
                   "minVramGb": 16,
                   "message": "Leaves 48.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -4391,6 +4490,7 @@
                   "minVramGb": 15,
                   "message": "Leaves 49.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -4405,6 +4505,7 @@
                   "minVramGb": 19,
                   "message": "Leaves 45.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -4419,6 +4520,7 @@
                   "minVramGb": 20,
                   "message": "Leaves 44.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -4433,6 +4535,7 @@
                   "minVramGb": 20,
                   "message": "Leaves 44.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -4447,6 +4550,7 @@
                   "minVramGb": 19,
                   "message": "Leaves 45.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -4461,6 +4565,7 @@
                   "minVramGb": 23,
                   "message": "Leaves 41.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -4475,6 +4580,7 @@
                   "minVramGb": 22,
                   "message": "Leaves 42.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -4489,6 +4595,7 @@
                   "minVramGb": 26,
                   "message": "Leaves 38.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -4503,6 +4610,7 @@
                   "minVramGb": 33,
                   "message": "Leaves 31.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -4517,6 +4625,7 @@
                   "minVramGb": 11,
                   "message": "Leaves 53.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -4531,6 +4640,7 @@
                   "minVramGb": 11,
                   "message": "Leaves 53.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -4545,6 +4655,7 @@
                   "minVramGb": 12,
                   "message": "Leaves 52.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -4559,6 +4670,7 @@
                   "minVramGb": 12,
                   "message": "Leaves 52.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -4573,6 +4685,7 @@
                   "minVramGb": 14,
                   "message": "Leaves 50.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -4587,6 +4700,7 @@
                   "minVramGb": 13,
                   "message": "Leaves 51.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -4601,6 +4715,7 @@
                   "minVramGb": 15,
                   "message": "Leaves 49.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -4615,6 +4730,7 @@
                   "minVramGb": 19,
                   "message": "Leaves 45.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -4629,6 +4745,7 @@
                   "minVramGb": 23,
                   "message": "Leaves 41.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -4643,6 +4760,7 @@
                   "minVramGb": 27,
                   "message": "Leaves 37.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -4657,6 +4775,7 @@
                   "minVramGb": 36,
                   "message": "Leaves 28.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -4671,6 +4790,7 @@
                   "minVramGb": 10,
                   "message": "Leaves 54.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               }
             ],
@@ -4708,6 +4828,7 @@
                   "minVramGb": 58,
                   "message": "Leaves 6.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               }
             ],
@@ -4745,6 +4866,7 @@
                   "minVramGb": 15,
                   "message": "Leaves 49.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -4759,6 +4881,7 @@
                   "minVramGb": 19,
                   "message": "Leaves 45.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -4773,6 +4896,7 @@
                   "minVramGb": 21,
                   "message": "Leaves 43.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               }
             ],
@@ -4810,6 +4934,7 @@
                   "minVramGb": 16,
                   "message": "Leaves 48.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -4824,6 +4949,7 @@
                   "minVramGb": 16,
                   "message": "Leaves 48.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -4838,6 +4964,7 @@
                   "minVramGb": 5,
                   "message": "Leaves 59.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -4852,6 +4979,7 @@
                   "minVramGb": 5,
                   "message": "Leaves 59.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -4866,6 +4994,7 @@
                   "minVramGb": 6,
                   "message": "Leaves 58.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -4880,6 +5009,7 @@
                   "minVramGb": 6,
                   "message": "Leaves 58.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -4894,6 +5024,7 @@
                   "minVramGb": 6,
                   "message": "Leaves 58.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -4908,6 +5039,7 @@
                   "minVramGb": 6,
                   "message": "Leaves 58.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -4922,6 +5054,7 @@
                   "minVramGb": 7,
                   "message": "Leaves 57.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -4936,6 +5069,7 @@
                   "minVramGb": 7,
                   "message": "Leaves 57.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -4950,6 +5084,7 @@
                   "minVramGb": 7,
                   "message": "Leaves 57.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -4964,6 +5099,7 @@
                   "minVramGb": 8,
                   "message": "Leaves 56.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -4978,6 +5114,7 @@
                   "minVramGb": 8,
                   "message": "Leaves 56.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -4992,6 +5129,7 @@
                   "minVramGb": 9,
                   "message": "Leaves 55.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -5006,6 +5144,7 @@
                   "minVramGb": 9,
                   "message": "Leaves 55.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               }
             ],
@@ -5043,6 +5182,7 @@
                   "minVramGb": 2,
                   "message": "Leaves 62.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -5057,6 +5197,7 @@
                   "minVramGb": 3,
                   "message": "Leaves 61.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -5071,6 +5212,7 @@
                   "minVramGb": 3,
                   "message": "Leaves 61.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -5085,6 +5227,7 @@
                   "minVramGb": 3,
                   "message": "Leaves 61.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -5099,6 +5242,7 @@
                   "minVramGb": 3,
                   "message": "Leaves 61.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -5113,6 +5257,7 @@
                   "minVramGb": 3,
                   "message": "Leaves 61.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -5127,6 +5272,7 @@
                   "minVramGb": 3,
                   "message": "Leaves 61.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -5141,6 +5287,7 @@
                   "minVramGb": 3,
                   "message": "Leaves 61.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               }
             ],
@@ -5178,6 +5325,7 @@
                   "minVramGb": 15,
                   "message": "Leaves 49.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -5192,6 +5340,7 @@
                   "minVramGb": 19,
                   "message": "Leaves 45.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -5206,6 +5355,7 @@
                   "minVramGb": 21,
                   "message": "Leaves 43.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               }
             ],
@@ -5243,6 +5393,7 @@
                   "minVramGb": 151,
                   "message": "Requires 151 GB (estimate), you have 64 GB"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -5257,6 +5408,7 @@
                   "minVramGb": 50,
                   "message": "Leaves 14.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -5271,6 +5423,7 @@
                   "minVramGb": 56,
                   "message": "Leaves 8.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -5285,6 +5438,7 @@
                   "minVramGb": 54,
                   "message": "Leaves 10.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -5299,6 +5453,7 @@
                   "minVramGb": 64,
                   "message": "Requires 64 GB (estimate), you have 64 GB"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -5313,6 +5468,7 @@
                   "minVramGb": 82,
                   "message": "Requires 82 GB (estimate), you have 64 GB"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -5327,6 +5483,7 @@
                   "minVramGb": 45,
                   "message": "Leaves 19.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -5341,6 +5498,7 @@
                   "minVramGb": 43,
                   "message": "Leaves 21.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -5355,6 +5513,7 @@
                   "minVramGb": 48,
                   "message": "Leaves 16.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -5369,6 +5528,7 @@
                   "minVramGb": 30,
                   "message": "Leaves 34.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -5383,6 +5543,7 @@
                   "minVramGb": 30,
                   "message": "Leaves 34.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -5397,6 +5558,7 @@
                   "minVramGb": 38,
                   "message": "Leaves 26.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -5411,6 +5573,7 @@
                   "minVramGb": 35,
                   "message": "Leaves 29.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -5425,6 +5588,7 @@
                   "minVramGb": 45,
                   "message": "Leaves 19.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -5439,6 +5603,7 @@
                   "minVramGb": 48,
                   "message": "Leaves 16.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -5453,6 +5618,7 @@
                   "minVramGb": 45,
                   "message": "Leaves 19.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -5467,6 +5633,7 @@
                   "minVramGb": 23,
                   "message": "Leaves 41.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -5481,6 +5648,7 @@
                   "minVramGb": 23,
                   "message": "Leaves 41.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -5495,6 +5663,7 @@
                   "minVramGb": 26,
                   "message": "Leaves 38.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -5509,6 +5678,7 @@
                   "minVramGb": 24,
                   "message": "Leaves 40.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -5523,6 +5693,7 @@
                   "minVramGb": 30,
                   "message": "Leaves 34.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -5537,6 +5708,7 @@
                   "minVramGb": 29,
                   "message": "Leaves 35.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -5551,6 +5723,7 @@
                   "minVramGb": 39,
                   "message": "Leaves 25.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -5565,6 +5738,7 @@
                   "minVramGb": 39,
                   "message": "Leaves 25.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -5579,6 +5753,7 @@
                   "minVramGb": 27,
                   "message": "Leaves 37.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -5593,6 +5768,7 @@
                   "minVramGb": 36,
                   "message": "Leaves 28.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -5607,6 +5783,7 @@
                   "minVramGb": 34,
                   "message": "Leaves 30.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -5621,6 +5798,7 @@
                   "minVramGb": 37,
                   "message": "Leaves 27.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -5635,6 +5813,7 @@
                   "minVramGb": 49,
                   "message": "Leaves 15.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -5649,6 +5828,7 @@
                   "minVramGb": 46,
                   "message": "Leaves 18.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -5663,6 +5843,7 @@
                   "minVramGb": 49,
                   "message": "Leaves 15.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -5677,6 +5858,7 @@
                   "minVramGb": 20,
                   "message": "Leaves 44.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -5691,6 +5873,7 @@
                   "minVramGb": 58,
                   "message": "Leaves 6.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -5705,6 +5888,7 @@
                   "minVramGb": 55,
                   "message": "Leaves 9.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -5719,6 +5903,7 @@
                   "minVramGb": 58,
                   "message": "Leaves 6.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -5733,6 +5918,7 @@
                   "minVramGb": 64,
                   "message": "Requires 64 GB (estimate), you have 64 GB"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -5747,6 +5933,7 @@
                   "minVramGb": 71,
                   "message": "Requires 71 GB (estimate), you have 64 GB"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -5761,6 +5948,7 @@
                   "minVramGb": 84,
                   "message": "Requires 84 GB (estimate), you have 64 GB"
                 },
+                "start": null,
                 "annotation": null
               }
             ],
@@ -5798,6 +5986,7 @@
                   "minVramGb": 30,
                   "message": "Leaves 34.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -5812,6 +6001,7 @@
                   "minVramGb": 30,
                   "message": "Leaves 34.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -5826,6 +6016,7 @@
                   "minVramGb": 7,
                   "message": "Leaves 57.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -5840,6 +6031,7 @@
                   "minVramGb": 9,
                   "message": "Leaves 55.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -5854,6 +6046,7 @@
                   "minVramGb": 10,
                   "message": "Leaves 54.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -5868,6 +6061,7 @@
                   "minVramGb": 10,
                   "message": "Leaves 54.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -5882,6 +6076,7 @@
                   "minVramGb": 10,
                   "message": "Leaves 54.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -5896,6 +6091,7 @@
                   "minVramGb": 12,
                   "message": "Leaves 52.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -5910,6 +6106,7 @@
                   "minVramGb": 12,
                   "message": "Leaves 52.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -5924,6 +6121,7 @@
                   "minVramGb": 12,
                   "message": "Leaves 52.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -5938,6 +6136,7 @@
                   "minVramGb": 12,
                   "message": "Leaves 52.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -5952,6 +6151,7 @@
                   "minVramGb": 13,
                   "message": "Leaves 51.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -5966,6 +6166,7 @@
                   "minVramGb": 13,
                   "message": "Leaves 51.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -5980,6 +6181,7 @@
                   "minVramGb": 17,
                   "message": "Leaves 47.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -5994,6 +6196,7 @@
                   "minVramGb": 17,
                   "message": "Leaves 47.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               }
             ],
@@ -6031,6 +6234,7 @@
                   "minVramGb": 8,
                   "message": "Leaves 56.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -6045,6 +6249,7 @@
                   "minVramGb": 3,
                   "message": "Leaves 61.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -6059,6 +6264,7 @@
                   "minVramGb": 3,
                   "message": "Leaves 61.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -6073,6 +6279,7 @@
                   "minVramGb": 4,
                   "message": "Leaves 60.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -6087,6 +6294,7 @@
                   "minVramGb": 4,
                   "message": "Leaves 60.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -6101,6 +6309,7 @@
                   "minVramGb": 4,
                   "message": "Leaves 60.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -6115,6 +6324,7 @@
                   "minVramGb": 4,
                   "message": "Leaves 60.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -6129,6 +6339,7 @@
                   "minVramGb": 4,
                   "message": "Leaves 60.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -6143,6 +6354,7 @@
                   "minVramGb": 5,
                   "message": "Leaves 59.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               }
             ],
@@ -6180,6 +6392,7 @@
                   "minVramGb": 16,
                   "message": "Leaves 48.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -6194,6 +6407,7 @@
                   "minVramGb": 20,
                   "message": "Leaves 44.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -6208,6 +6422,7 @@
                   "minVramGb": 26,
                   "message": "Leaves 38.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -6222,6 +6437,7 @@
                   "minVramGb": 33,
                   "message": "Leaves 31.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               }
             ],
@@ -6259,6 +6475,7 @@
                   "minVramGb": 5,
                   "message": "Leaves 59.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -6273,6 +6490,7 @@
                   "minVramGb": 5,
                   "message": "Leaves 59.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -6287,6 +6505,7 @@
                   "minVramGb": 5,
                   "message": "Leaves 59.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -6301,6 +6520,7 @@
                   "minVramGb": 6,
                   "message": "Leaves 58.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -6315,6 +6535,7 @@
                   "minVramGb": 5,
                   "message": "Leaves 59.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -6329,6 +6550,7 @@
                   "minVramGb": 5,
                   "message": "Leaves 59.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -6343,6 +6565,7 @@
                   "minVramGb": 6,
                   "message": "Leaves 58.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -6357,6 +6580,7 @@
                   "minVramGb": 5,
                   "message": "Leaves 59.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -6371,6 +6595,7 @@
                   "minVramGb": 5,
                   "message": "Leaves 59.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -6385,6 +6610,7 @@
                   "minVramGb": 6,
                   "message": "Leaves 58.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -6399,6 +6625,7 @@
                   "minVramGb": 6,
                   "message": "Leaves 58.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -6413,6 +6640,7 @@
                   "minVramGb": 6,
                   "message": "Leaves 58.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -6427,6 +6655,7 @@
                   "minVramGb": 6,
                   "message": "Leaves 58.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -6441,6 +6670,7 @@
                   "minVramGb": 6,
                   "message": "Leaves 58.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -6455,6 +6685,7 @@
                   "minVramGb": 7,
                   "message": "Leaves 57.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -6469,6 +6700,7 @@
                   "minVramGb": 6,
                   "message": "Leaves 58.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -6483,6 +6715,7 @@
                   "minVramGb": 6,
                   "message": "Leaves 58.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -6497,6 +6730,7 @@
                   "minVramGb": 7,
                   "message": "Leaves 57.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -6511,6 +6745,7 @@
                   "minVramGb": 7,
                   "message": "Leaves 57.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -6525,6 +6760,7 @@
                   "minVramGb": 7,
                   "message": "Leaves 57.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -6539,6 +6775,7 @@
                   "minVramGb": 8,
                   "message": "Leaves 56.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -6553,6 +6790,7 @@
                   "minVramGb": 8,
                   "message": "Leaves 56.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -6567,6 +6805,7 @@
                   "minVramGb": 9,
                   "message": "Leaves 55.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               },
               {
@@ -6581,6 +6820,7 @@
                   "minVramGb": 16,
                   "message": "Leaves 48.0 GB to spare (estimate)"
                 },
+                "start": null,
                 "annotation": null
               }
             ],
@@ -7251,7 +7491,7 @@
     {
       "label": "add hf:openai/whisper-large-v3",
       "lines": [],
-      "error": "openai/whisper-large-v3 looks like speech to text (transformers weights; whisper.cpp needs ggml files). models add supports GGUF language models, whisper.cpp speech models, single-file Stable Diffusion checkpoints, FLUX.1, FLUX.2 klein and Z-Image-Turbo diffusion models, and image LoRAs for FLUX.1 schnell, FLUX.2 klein, Z-Image-Turbo, SDXL 1.0 and Stable Diffusion 1.5.",
+      "error": "openai/whisper-large-v3 looks like speech to text (transformers weights; whisper.cpp needs ggml files). models add supports GGUF chat and embedding models, whisper.cpp speech models, single-file Stable Diffusion checkpoints, FLUX.1, FLUX.2 klein and Z-Image-Turbo diffusion models, and image LoRAs for FLUX.1 schnell, FLUX.2 klein, Z-Image-Turbo, SDXL 1.0 and Stable Diffusion 1.5.",
       "file": null
     },
     {

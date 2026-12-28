@@ -4994,9 +4994,20 @@
                   },
                   "required": ["verdict", "minVramGb", "message"]
                 },
+                "start": {
+                  "type": ["object", "null"],
+                  "description": "The backend LocalBase would choose on this computer. It says nothing of whether the model fits in memory. Null when only the downloaded file will tell.",
+                  "properties": {
+                    "backendId": {"type": ["string", "null"], "description": "Null when automatic selection would pick no backend."},
+                    "tryBackendId": {"type": ["string", "null"], "description": "With no `backendId`: a backend that could be chosen by hand."},
+                    "warn": {"type": "boolean", "description": "Whether `message` is a problem to know of before downloading."},
+                    "message": {"type": "string"}
+                  },
+                  "required": ["backendId", "tryBackendId", "warn", "message"]
+                },
                 "annotation": {"anyOf": [{"$ref": "#/components/schemas/FeedAnnotation"}, {"type": "null"}]}
               },
-              "required": ["path", "sizeBytes", "partCount", "quant", "modelId", "existing", "fit", "annotation"]
+              "required": ["path", "sizeBytes", "partCount", "quant", "modelId", "existing", "fit", "start", "annotation"]
             }
           },
           "defaultPath": {"type": ["string", "null"]}

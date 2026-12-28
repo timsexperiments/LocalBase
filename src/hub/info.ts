@@ -17,7 +17,16 @@ export interface ModelInfo {
   /** The card's license: a string or a list of strings, undefined when absent. */
   readonly cardLicense: unknown
   readonly cardData: Readonly<Record<string, unknown>> | undefined
-  readonly gguf: { readonly architecture: string; readonly contextLength: number; readonly chatTemplate: string }
+  readonly gguf: {
+    readonly architecture: string
+    readonly contextLength: number
+    readonly chatTemplate: string
+    readonly poolingType: number | undefined
+    /** The parameters of the file the Hub describes, 0 when unknown. */
+    readonly parameters: number
+    /** Its size, 0 when unknown. */
+    readonly fileSize: number
+  }
   readonly siblings: ReadonlyArray<Sibling>
   /** Set by LocalBase: eps or v, from the diffusers scheduler config ("" when unknown). */
   readonly schedulerPrediction: string
@@ -71,7 +80,11 @@ const InfoRecord = Schema.Struct({
     Schema.Struct({
       architecture: text,
       context_length: Schema.optionalKey(positive),
-      chat_template: text
+      chat_template: text,
+      // Hints only: an odd value is ignored.
+      pooling_type: Schema.optionalKey(Schema.Unknown),
+      total: Schema.optionalKey(Schema.Unknown),
+      totalFileSize: Schema.optionalKey(Schema.Unknown)
     }),
     {}
   ),
@@ -88,6 +101,9 @@ const HitRecord = Schema.Struct({
   tags: texts,
   gated
 })
+
+const integerOr = <A>(value: unknown, other: A): number | A =>
+  typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : other
 
 const decodeInfo = Schema.decodeUnknownResult(InfoRecord)
 const decodeHits = Schema.decodeUnknownResult(Schema.NullOr(Schema.Array(HitRecord)))
@@ -109,7 +125,10 @@ export const parseModelInfo = (raw: unknown): Result.Result<ModelInfo, string> =
     gguf: {
       architecture: info.gguf.architecture,
       contextLength: info.gguf.context_length ?? 0,
-      chatTemplate: info.gguf.chat_template
+      chatTemplate: info.gguf.chat_template,
+      poolingType: integerOr(info.gguf.pooling_type, undefined),
+      parameters: integerOr(info.gguf.total, 0),
+      fileSize: integerOr(info.gguf.totalFileSize, 0)
     },
     siblings: info.siblings.map(({ rfilename, lfs }) => (lfs === undefined ? { rfilename } : { rfilename, lfs })),
     schedulerPrediction: ""

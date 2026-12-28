@@ -4,21 +4,24 @@ import { expect, test } from "bun:test"
 import { Effect, Result } from "effect"
 import * as fs from "node:fs"
 import { dirname, join } from "node:path"
+import * as B from "../../src/backends/backends.ts"
 import { parseAnnotations } from "../../src/catalog/annotations.ts"
 import { builtInCatalog, loadLayers } from "../../src/catalog/catalog.ts"
 import { parseFeed } from "../../src/catalog/feed.ts"
-import { entryChoices } from "../../src/hub/choices.ts"
+import { describedModel, entryChoices } from "../../src/hub/choices.ts"
 import { commercialStatus, likelyKind } from "../../src/hub/classify.ts"
 import { cachePath, Client } from "../../src/hub/client.ts"
 import { catalogNotes, discover, previewRepository } from "../../src/hub/discovery.ts"
 import { entryJson, generateEntry, vPrediction } from "../../src/hub/entry.ts"
-import type { ModelInfo } from "../../src/hub/info.ts"
-import { HubError, modelIdFor, parseReference, quantOf, referenceJson } from "../../src/hub/reference.ts"
+import { type ModelInfo, parseModelInfo } from "../../src/hub/info.ts"
+import { auxiliaryGGUF, HubError, modelIdFor, parseReference, quantOf, referenceJson } from "../../src/hub/reference.ts"
+import { startOf } from "../../src/hub/starts.ts"
 import { failureOf, run, serveLocal } from "../effects.ts"
 import { REPO } from "../fixture.ts"
 import { capture } from "../runtime/logs.ts"
 import { tempDir } from "../tempDirs.ts"
 import { cachingRoot, HUB_TESTDATA, recordedHub } from "./helpers.ts"
+import repositories from "./testdata/repositories.json" with { type: "json" }
 
 interface Outcome {
   readonly ok?: unknown
@@ -114,6 +117,166 @@ test("searches, previews and catalog notes come out as recorded", async () => {
     expect(plain(catalogNotes(catalog, p.repo, sha)), p.repo).toEqual(p.notes)
   }
   expect(missing).toEqual([])
+})
+
+/** A repository as the Hub described it, with fewer files. */
+const repository = (id: string): ModelInfo => Result.getOrThrow(parseModelInfo(repositories.find((r) => r.id === id)))
+const defaultEntry = (id: string) =>
+  Result.getOrThrow(generateEntry(builtInCatalog(), repository(id), { repo: id, selector: "" }, ""))
+
+test("a speculative decoding helper is never offered as the model", () => {
+  const { files, default: picked } = Result.getOrThrow(entryChoices(repository("ggml-org/gpt-oss-20b-GGUF")))
+  expect([files.length, picked?.path]).toEqual([1, "gpt-oss-20b-MXFP4.gguf"])
+  const helpers = ["MTP/dflash-Qwen4-35B-A3B-Q8_0", "V4-DSpark-Drafter-Q2_K", "Qwen3.5-4B-Eagle3-Live-Trans-v1-Q4_K_M"]
+  const models = ["Eagle2-9B-Q4_K_M", "eagle-3b-preview.Q4_K_M", "Medusa-1.1-L2-7B.Q4_K_M"]
+  expect([...helpers, ...models].map((n) => auxiliaryGGUF(`${n}.gguf`))).toEqual([
+    true,
+    true,
+    true,
+    false,
+    false,
+    false
+  ])
+})
+
+/** A repository with made-up checksums. files maps names to sizes. */
+const described = (
+  id: string,
+  gguf: object,
+  files: Record<string, number>,
+  pipeline_tag = "text-generation",
+  tags = [""]
+) =>
+  Result.getOrThrow(
+    parseModelInfo({
+      id,
+      sha: "0".repeat(40),
+      pipeline_tag,
+      tags: ["gguf", ...tags],
+      gguf,
+      siblings: Object.entries(files).map(([rfilename, size]) => ({ rfilename, lfs: { sha256: "0".repeat(64), size } }))
+    })
+  )
+const offered = (info: ModelInfo) => Result.map(entryChoices(info), ({ files }) => files.map((f) => f.path))
+
+test("what the Hub says of a file tells a helper from a model named after one", () => {
+  const eagle3 = { architecture: "eagle3", total: 350_099_200, totalFileSize: 336_157_216 }
+  const helper = described("o/EAGLE3-gpt-oss-20b-GGUF", eagle3, {
+    "EAGLE3-gpt-oss-20b.gguf": 336_157_216,
+    "model.gguf": 713_569_696
+  })
+  const refused = entryChoices(helper)
+  expect(Result.isFailure(refused) && refused.failure.message).toContain("has only GGUF files that look like helpers")
+  const beside = { "Qwen3.8-27B-Q2.gguf": 9_000_000_000, "helper.gguf": 1_143_006_816 }
+  const assistant = described(
+    "o/gemma-4-E2B-it-assistant-GGUF",
+    { architecture: "gemma4-assistant", total: 77_000_000 },
+    { "gemma-4-E2B-it-assistant.F16.gguf": 171_000_000 }
+  )
+  expect(Result.isFailure(offered(assistant))).toBe(true)
+  const both = described("o/Qwen3.8-27B-DFlash2", { architecture: "dflash", total: 1_924_000_000 }, beside)
+  expect(offered(both)).toEqual(Result.succeed(["Qwen3.8-27B-Q2.gguf"]))
+  // A model in three values a weight is smaller than its helper would be in 16 bits.
+  const ternary = described(
+    "o/Ternary-Bonsai-2-9B-gguf",
+    { architecture: "dflash", total: 1_470_621_184, totalFileSize: 1_574_233_856 },
+    { "Ternary-Bonsai-2-9B-DFlash2-Q8_0.gguf": 1_574_233_856, "Ternary-Bonsai-2-9B-Q2_0.gguf": 2_556_640_128 }
+  )
+  expect(offered(ternary)).toEqual(Result.succeed(["Ternary-Bonsai-2-9B-Q2_0.gguf"]))
+  const named = described(
+    "o/Signal-27B-DFlash2-Ultra",
+    { architecture: "qwen35", total: 27_320_697_856 },
+    {
+      "Signal-27B-DFlash2-Ultra-NVFP4.gguf": 16_871_807_008,
+      "Signal-27B-DFlash2-Ultra-draft-DFlash2-Q4_K_M.gguf": 1_143_006_816,
+      "Signal-27B-DFlash2-Ultra-mmproj-BF16.gguf": 931_146_432
+    }
+  )
+  expect(offered(named)).toEqual(Result.succeed(["Signal-27B-DFlash2-Ultra-NVFP4.gguf"]))
+  const data = described("o/Tiny-Imatrix-GGUF", { architecture: "llama" }, { "Tiny-imatrix.gguf": 5_000_000 })
+  expect(Result.isFailure(offered(data))).toBe(true)
+})
+
+test("a published fact about one of several models is not claimed of the others", () => {
+  const gguf = { architecture: "ernie4_5" }
+  const mixed = described("o/small", gguf, { "Bonsai-8B-Q1.gguf": 1e9, "ERNIE-4.5-0.3B-PT-Q4_0.gguf": 2e8 })
+  const one = described("o/one", gguf, { "ERNIE-4.5-Q4_0.gguf": 2e8, "ernie-4.5-q8_0.gguf": 4e8 })
+  const of = (info: ModelInfo) => describedModel(info, Result.getOrThrow(entryChoices(info)).files).architecture
+  expect([of(mixed), of(one)]).toEqual(["", "ernie4_5"])
+})
+
+test.each([
+  ["o/granite-embedding-107m-GGUF", "text-generation", 2, [], "embeddings"],
+  ["o/E5-Mistral-7B-Instruct-Embedding-GGUF", "feature-extraction", undefined, ["conversational"], "embeddings"],
+  ["o/Supra-Title-350M-GGUF", "feature-extraction", undefined, ["conversational"], "text-generation"],
+  ["o/odd", "text-generation", "mean", [], "text-generation"],
+  ["o/odd", "text-generation", 1.5, [], "text-generation"],
+  ["o/odd", "text-generation", null, [], "text-generation"],
+  ["o/jina-reranker-v1-tiny-en-GGUF", "", undefined, ["feature-extraction"], "reranker"],
+  ["o/bge-v2-m3-GGUF", "feature-extraction", 4, [], "reranker"]
+])("%s with pipeline %p and pooling %p is for %p %s", (id, pipeline, pooling_type, tags, use) => {
+  const info = described(id, { architecture: "bert", pooling_type }, { "m-Q4_K_M.gguf": 1e8 }, pipeline, tags)
+  const entry = generateEntry(builtInCatalog(), info, { repo: id, selector: "" }, "")
+  if (use === "reranker") expect(Result.isFailure(entry) && entry.failure.message).toContain("a reranker")
+  else expect(Result.getOrThrow(entry).spec).toMatchObject({ capabilities: [use] })
+})
+
+test("an any-to-any GGUF is a chat model with its projector", () => {
+  const { spec, projector } = defaultEntry("ggml-org/gemma-4-12B-it-GGUF")
+  expect(spec).toMatchObject({ capabilities: ["text-generation"], inputModalities: ["text", "image"] })
+  expect(projector?.path).toStartWith("mmproj-")
+  expect(likelyKind("any-to-any", ["transformers"], "org/omni", "transformers").kind).toBeNull()
+})
+
+test.each(["nomic-ai/nomic-embed-text-v1.5-GGUF", "CompendiumLabs/bge-small-en-v1.5-gguf"])(
+  "%s is added for embeddings, not chat",
+  (id) => {
+    const { spec } = defaultEntry(id)
+    expect(spec).toMatchObject({ capabilities: ["embeddings"], llmRuntime: { capability: "embedding-only" } })
+  }
+)
+
+test("a .ckpt checkpoint is refused before it is downloaded", () => {
+  const choices = entryChoices(repository("CompVis/stable-diffusion-v-1-4-original"))
+  expect(Result.isFailure(choices) && choices.failure.message).toContain("LocalBase refuses .ckpt files")
+})
+
+test("a preview says which backend would be chosen, and warns when none would", () => {
+  const registry = B.loadSync("")
+  const { spec } = defaultEntry("ggml-org/gpt-oss-20b-GGUF")
+  const on = (os: string, architecture: string) => {
+    const install = Object.fromEntries(registry.all().map((d) => [d.id, B.INSTALLABLE]))
+    const host = B.host({ os, arch: "arm64", accelerators: ["metal", "cpu"], install })
+    return startOf({ registry, host }, spec, { architecture })
+  }
+  expect(on("darwin", "qwen3")).toMatchObject({ backendId: "llama.cpp-metal", tryBackendId: null, warn: false })
+  const unlisted = on("darwin", "made-up")
+  expect(unlisted).toMatchObject({ backendId: null, tryBackendId: "llama.cpp-metal" })
+  expect(unlisted?.message).toContain("the made-up architecture isn't on its list")
+  expect(on("plan9", "qwen3")).toMatchObject({ backendId: null, tryBackendId: null })
+  expect(on("darwin", "")).toBeNull()
+  const own = { ...registry.get("llama.cpp-metal")!, id: "mine", name: "Mine" }
+  own.architectures = { ...own.architectures, supported: ["made-up"] }
+  const all = [...registry.all(), own]
+  const custom = {
+    all: () => all,
+    get: (id: string) => all.find((d) => d.id === id),
+    routing: () => registry.routing()
+  }
+  const mine = B.host({ os: "darwin", arch: "arm64", accelerators: ["metal"], install: { mine: B.INSTALLED } })
+  const byHand = startOf({ registry: custom as typeof registry, host: mine }, spec, { architecture: "made-up" })
+  expect(byHand).toMatchObject({ backendId: null, tryBackendId: "mine", warn: true })
+  expect(byHand?.message).toContain("but Mine should run it")
+  const embedder = defaultEntry("CompendiumLabs/bge-small-en-v1.5-gguf").spec
+  const host = B.host({
+    os: "darwin",
+    arch: "arm64",
+    accelerators: ["metal"],
+    install: { "llama.cpp-metal": B.INSTALLABLE }
+  })
+  const pooled = (poolingType?: number) => startOf({ registry, host }, embedder, { architecture: "bert", poolingType })
+  expect([pooled(2)?.warn, pooled()?.warn]).toEqual([false, true])
+  expect(pooled()?.message).toContain("no pooling type")
 })
 
 test("references, quantizations and licences are read as recorded", () => {

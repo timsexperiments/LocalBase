@@ -88,6 +88,7 @@ describe("an import", () => {
   test("is planned, confirmed and started, with a backend if one was chosen, and audited", async () => {
     const { library, app } = await open()
     await allow(library, PRIVATE_IMPORTS_KEY)
+    expectText((await app.get("/app/models/import")).body, ["only add models from publishers you trust"])
     const source = `${slowSource()}/m.gguf`
     for (const [id, backend] of [
       ["chose", "llama.cpp-cpu"],

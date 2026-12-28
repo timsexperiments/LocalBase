@@ -9,7 +9,7 @@ updates:
       actions:
         patterns: ["*"]
   - package-ecosystem: bun
-    directories: [/, /runtimes/kokoro]
+    directory: /
     schedule:
       interval: weekly
     open-pull-requests-limit: 3
@@ -17,10 +17,9 @@ updates:
       bun:
         patterns: ["*"]
     ignore:
-      # These types describe the Bun runtime, and each package.json pins that runtime in
+      # These types describe the Bun runtime, and package.json pins that runtime in
       # packageManager. Dependabot does not move that pin, so on its own it would put the types
-      # ahead of the Bun that LocalBase and its scripts run on. Bump both by hand, together with
-      # the Bun version the Kokoro runtime records in runtimes/kokoro/sources.json.
+      # ahead of the Bun that LocalBase and its scripts run on. Bump both by hand.
       - dependency-name: "@types/bun"
   - package-ecosystem: docker
     directory: /test/platform/linux-check

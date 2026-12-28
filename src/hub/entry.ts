@@ -15,6 +15,7 @@ import {
   IMAGE_LORA_BASES,
   IMAGE_PIPELINES,
   isDecisionRepository,
+  isEmbeddingRepository,
   license,
   likelyKind,
   PUBLIC_ENDPOINT
@@ -271,14 +272,16 @@ export const generateEntry = (
   const family = repoName.replace(GGUF_SUFFIX_RE, "") || repoName
   const quant = quantOf(first.path) || "unknown"
   const decision = isDecisionRepository(info.tags, info.gguf.architecture)
+  const embedding = !decision && isEmbeddingRepository(repo, info.pipelineTag, info.tags, info.gguf.poolingType)
   const vision =
     projector !== undefined &&
+    !embedding &&
     (likely.label === "llm (vision)" ||
       (decision && info.pipelineTag === "image-text-to-text") ||
       info.tags.some((t) => t === "vision" || t === "multimodal" || t === "image-text-to-text"))
   const coder = CODER_RE.test(repo) || info.tags.includes("code")
   if (decision) e.detected = ["decision"]
-  else if (info.gguf.chatTemplate !== "") {
+  else if (!embedding && info.gguf.chatTemplate !== "") {
     const op = analyzeChatTemplate(info.gguf.chatTemplate)
     for (const id of ["tool-calling", "reasoning"]) if (op.get(id) === true) e.detected.push(id)
   }
@@ -324,6 +327,10 @@ export const generateEntry = (
   if (decision) {
     spec["llmRuntime"] = { capability: "decision-only" }
     spec["capabilities"] = ["decision"]
+  } else if (embedding) {
+    // The file's header says how to pool.
+    spec["llmRuntime"] = { capability: "embedding-only" }
+    spec["capabilities"] = ["embeddings"]
   } else {
     const caps = ["text-generation"]
     if (coder) caps.push("code-generation")

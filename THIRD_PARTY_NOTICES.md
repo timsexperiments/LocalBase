@@ -28,7 +28,7 @@ These aren't in the LocalBase binary or archives. LocalBase downloads pinned, ch
 | FFmpeg, macOS builds by Martin Riedl | Video conversion | GPL-3.0-or-later, as the pinned macOS ARM64 build reports | <https://ffmpeg.martin-riedl.de> and <https://ffmpeg.org> |
 | FFmpeg, Linux and other builds through ffmpeg-static | Video conversion | GPL-3.0 | <https://github.com/eugeneware/ffmpeg-static> and <https://ffmpeg.org> |
 
-The `whisper-server`, `sd-server`, `tts-server` and `kokoro-tts` packages are built by this project from pinned sources and published on [its releases](https://github.com/timsexperiments/LocalBase/releases), each with its own license notices.
+The `whisper-server`, `sd-server` and `tts-server` packages are built by this project from pinned sources and published on [its releases](https://github.com/timsexperiments/LocalBase/releases), each with its own license notices.
 
 ## Models
 
