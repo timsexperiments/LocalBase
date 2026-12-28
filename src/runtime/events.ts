@@ -120,6 +120,26 @@ export const settleAfterStop = (
     }
   }).pipe(Effect.withTracerEnabled(false))
 
+/** A model loaded smaller, or into the reserve, because too little memory was free. */
+export const logSmallerLoad = (
+  runtime: string,
+  modelId: string,
+  ctxSize: number | undefined,
+  demand: Demand,
+  intoReserve: boolean
+) =>
+  Effect.logInfo("Too little memory was free for the usual load, so a smaller or slower one was used.").pipe(
+    Effect.annotateLogs({
+      event: "runtime.load-reduced",
+      category: "runtime",
+      runtime,
+      model_id: modelId,
+      ...(ctxSize === undefined ? {} : { ctx_size: ctxSize }),
+      demand_bytes: demand.unifiedBytes,
+      into_reserve: intoReserve
+    })
+  )
+
 /** A switch undone because memory did not settle. */
 export const logRolledBack = (modality: string, from: string, to: string, err: AdmissionError) =>
   logAdmissionRejected(modality, err, [

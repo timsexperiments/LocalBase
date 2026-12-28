@@ -23,9 +23,11 @@ import {
   type RuntimeFailure,
   StartupFailedError
 } from "./errors.ts"
+import { logSmallerLoad } from "./events.ts"
 import { onPlannedGpu } from "./gpuPin.ts"
 import type { Life } from "./life.ts"
 import { configuredIds } from "./llm.ts"
+import { chooseLoad } from "./loadSize.ts"
 import { backendHost, mediaShape } from "./plan.ts"
 import { serviceCommand } from "./serviceCommand.ts"
 import { serviceDemand } from "./serviceDemand.ts"
@@ -133,6 +135,9 @@ const makeService = Effect.fnUntraced(function* (d: ServiceDeps) {
 
   // ---- loading -----------------------------------------------------------------------------
 
+  /** The demand a request for a model is admitted with, given the memory there is now. */
+  const chosenLoad = (t: Target) => chooseLoad(d, modality, [Effect.map(demand(t), (needed) => ({ demand: needed }))])
+
   /** Resolves the model through the gate, until the launch's life ends. */
   const launchTarget = Effect.fnUntraced(function* (
     life: Life,
@@ -155,7 +160,7 @@ const makeService = Effect.fnUntraced(function* (d: ServiceDeps) {
   /** A model that fits becomes active before it is installed and started, and stays so if that fails. */
   const prepare = Effect.fnUntraced(function* (life: Life, modelId: string) {
     const target = yield* launchTarget(life, modelId)
-    const needed = yield* demand(target)
+    const { demand: needed } = yield* chosenLoad(target)
     const spec = specFor(target)
     const installed =
       spec !== undefined ? yield* Effect.result(ensureInstalled(d, life, modelId)) : Result.succeed(undefined)
@@ -168,7 +173,9 @@ const makeService = Effect.fnUntraced(function* (d: ServiceDeps) {
       replaces: previous,
       preflight: sized ? refusalContext(previous, modelId) : undefined,
       beforeStop: Effect.andThen(activates ? d.activate!(d.kind, modelId) : Effect.void, Effect.fromResult(installed)),
-      afterStart: Effect.void
+      afterStart: d.memory.mayTakeReserve(needed)
+        ? logSmallerLoad(modality, modelId, undefined, needed, true)
+        : Effect.void
     }
   })
 
@@ -220,7 +227,8 @@ const makeService = Effect.fnUntraced(function* (d: ServiceDeps) {
         yield* d.activate(d.kind, replaced)
         return true
       }),
-      demand: (life, modelId) => Effect.flatMap(launchTarget(life, modelId), demand),
+      demand: (life, modelId) =>
+        Effect.map(Effect.flatMap(launchTarget(life, modelId), chosenLoad), (load) => load.demand),
       isActive: (modelId) => activeModel() === modelId
     },
     peakKey: ({ details: { target } }) => {
@@ -269,7 +277,7 @@ const makeService = Effect.fnUntraced(function* (d: ServiceDeps) {
     const t = a.target
     let missing: RuntimeFailure | undefined
     if (t === undefined) return yield* noSelection()
-    const needed = yield* demand(t)
+    const { demand: needed } = yield* chosenLoad(t)
     const spec = specFor(t)
     if (spec !== undefined && !assumeInstalled) {
       if (!(yield* installation(spec, d.modelsDir)).complete) missing = new NotInstalledError({ modelId: id })

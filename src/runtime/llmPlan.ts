@@ -14,7 +14,7 @@ import { CPU_ONLY, type Device } from "../placement/placement.ts"
 import type { Config } from "../store/config.ts"
 import type { Store } from "../store/handle.ts"
 import { failure, type RuntimeFailure } from "./errors.ts"
-import { applyObserved, type LLMPlan, planLLM } from "./plan.ts"
+import { applyObserved, type LLMPlan, planLLM, type Reduction, reductionsOf, withoutPromptCache } from "./plan.ts"
 import { declaredDemand, projectorFile, type Target, targetTask, weights } from "./target.ts"
 
 export interface PlannerDeps {
@@ -64,7 +64,11 @@ export class LlmPlanner {
 
   readonly plan = Effect.fnUntraced(
     { self: this },
-    function* (modelId: string, t: Target | undefined): Effect.fn.Return<LLMPlan, RuntimeFailure> {
+    function* (
+      modelId: string,
+      t: Target | undefined,
+      reduction?: Reduction
+    ): Effect.fn.Return<LLMPlan, RuntimeFailure> {
       const s = this.deps
       const device = yield* this.state.device(t)
       const config = this.state.config()
@@ -74,6 +78,7 @@ export class LlmPlanner {
         modelId,
         memoryGB: s.memoryGB,
         ctxOverride: s.ctxOverride,
+        reduction,
         port: s.portOverride > 0 ? s.portOverride : config.llmPort
       }
       const plan =
@@ -83,6 +88,13 @@ export class LlmPlanner {
       return plan instanceof Error ? yield* plan : plan
     }
   )
+
+  /** The smaller launches to try before plan is refused for memory, largest first. */
+  reductions(plan: LLMPlan, t: Target | undefined): ReadonlyArray<Reduction> {
+    // Its launch is its own, so nothing here makes it smaller.
+    if (t?.backend.adapter === "process-openai/v1") return []
+    return reductionsOf(plan, this.state.config().ctxMode === "explicit" || this.deps.ctxOverride > 0)
+  }
 
   private cataloged(modelId: string) {
     const { catalog, modelsDir, modelFileOverride } = this.deps
@@ -149,7 +161,7 @@ export class LlmPlanner {
         const peaks = yield* Effect.result(store.observedPeaks(spec.modelId, sha))
         if (Result.isSuccess(peaks)) {
           const d = applyObserved(plan.demand, peaks.success, shape)
-          if (d.confidence === "observed") return d
+          if (d.confidence === "observed") return plan.reduced ? withoutPromptCache(d, plan.demand) : d
         }
       }
       if (plan.demand.confidence === "measured") return plan.demand

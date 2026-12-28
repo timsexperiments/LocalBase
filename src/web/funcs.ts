@@ -85,16 +85,25 @@ export const memoryRows = (
   return [shownModels, total - shownModels - free, free]
 }
 
-/** The way forward when memory is short. */
-export const stripAdvice = (pressure: string, settling: boolean): string => {
-  if (settling) return ""
+/** The way forward when memory is short, in full and for a phone. */
+export const stripAdvice = (
+  pressure: string,
+  settling: boolean,
+  reducedLoad: boolean
+): readonly [full: string, short: string] => {
+  if (settling) return ["", ""]
+  const mayNotStart = "A reply may not start."
   switch (pressure) {
     case "critical":
-      return "Free a loaded model or close other apps. You can still send, but a reply may not start."
+      return ["Free a loaded model or close other apps. You can still send, but a reply may not start.", mayNotStart]
     case "constrained":
-      return "If a reply won’t start, free a loaded model or close other apps. You can still send."
+      return ["If a reply won’t start, free a loaded model or close other apps. You can still send.", mayNotStart]
   }
-  return ""
+  if (!reducedLoad) return ["", ""]
+  return [
+    "Little memory was free, so the model may be slower or remember less of a long chat. Close other apps to give it more room.",
+    "Low memory: replies may be slower."
+  ]
 }
 
 /** How LocalBase's share was arrived at. */

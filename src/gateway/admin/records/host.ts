@@ -108,6 +108,7 @@ const hostMemory = (o: Options): Effect.Effect<Record<string, unknown>> =>
       pressure: available >= 0 ? o.memory.pressureState() : null,
       // Absent unless it is.
       ...(available >= 0 && o.memory.settling() ? { settling: true } : {}),
+      ...(o.memory.tight() || o.runtimes.llm?.running().plan?.reduced === true ? { reducedLoad: true } : {}),
       total: memoryFigure(total)
     }
   })

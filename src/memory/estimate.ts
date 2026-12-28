@@ -14,6 +14,8 @@ export interface Demand {
    * observed (this machine's peak).
    */
   readonly confidence: string
+  /** May take memory kept for the computer: nothing smaller fits beside the whole reserve. */
+  readonly tight?: boolean
 }
 
 export const MIB = 2 ** 20

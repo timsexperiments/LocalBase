@@ -24,7 +24,7 @@ export type Spawner = ChildProcessSpawner.ChildProcessSpawner
 
 /** The LLM manager, as these routes use it. */
 export interface LLMRuntime {
-  running(): { readonly modelId: string }
+  running(): { readonly modelId: string; readonly plan?: { readonly reduced: boolean } | undefined }
   activity(): { readonly inFlight: number; readonly queued: number }
   /** Fails when the model is neither configured nor imported. */
   resolve(model: string): Effect.Effect<unknown, unknown, Spawner>
@@ -64,7 +64,7 @@ export interface UsageOwner {
 export interface Options {
   readonly store: Store
   readonly catalog: Pick<Catalog, "byId">
-  readonly memory: Pick<Controller, "topology" | "snapshot" | "runtimes" | "pressureState" | "settling">
+  readonly memory: Pick<Controller, "topology" | "snapshot" | "runtimes" | "pressureState" | "settling" | "tight">
   /** undefined: usage is not counted here (its routes answer 501). */
   readonly usage?: Recorder | undefined
   /** undefined: no update check (its routes answer 501). */

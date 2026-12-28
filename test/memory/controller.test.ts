@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { expect, test } from "bun:test"
+import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
 import { AdmissionError, admissionAttributes } from "../../src/memory/admission.ts"
 import { Controller, RECOVERY_SAMPLES, reserveBytes } from "../../src/memory/controller.ts"
@@ -8,7 +8,7 @@ import { type Demand, GIB } from "../../src/memory/estimate.ts"
 import type { HostProvider } from "../../src/memory/host.ts"
 import { nvidiaPresent } from "../../src/memory/specs.ts"
 import { failureOf, run } from "../effects.ts"
-import { controllerOf, demand, FakeHost, RESERVE, unified } from "./memorytest.ts"
+import { controllerOf, demand, FakeHost, measured, RESERVE, unified } from "./memorytest.ts"
 
 /** The refusal's reason, or "" when admitted. */
 const reason = async (admission: Effect.Effect<unknown, Error>) => {
@@ -81,6 +81,69 @@ test("a sample taken before a runtime was ready still counts it as starting", as
   }
   expect(await reason(c.checkAdmission(demand(12)))).toBe("system-memory")
   expect(await reason(c.checkAdmission(demand(12)))).toBe("")
+})
+
+describe("where the system reports its own pressure", () => {
+  const mac = (availableGiB: number, pressure = "normal") => {
+    const { h } = unified(availableGiB)
+    const snapshot = Effect.sync(() => ({ available: h.avail, pressure }))
+    return controllerOf({ topology: h.topology, snapshot, reportsPressure: true })
+  }
+
+  test.each([
+    ["the reserve in use", 5, "normal", "healthy"],
+    ["a warning with the reserve free", 20, "constrained", "healthy"],
+    ["a warning with the reserve in use", 5, "constrained", "constrained"],
+    ["almost none free", 2, "normal", "constrained"],
+    ["none to spare", 1.5, "normal", "critical"],
+    ["a critical reading", 20, "critical", "critical"]
+  ])("%s", async (_, available, pressure, want) => {
+    expect((await run(mac(available, pressure).poll())).state).toBe(want)
+  })
+
+  const tight = (gib: number): Demand => ({ ...demand(gib), tight: true })
+
+  test("only a tight load takes from the reserve, down to a third of it", async () => {
+    const c = mac(20)
+    const refused = await failureOf(c.checkAdmission(demand(16)))
+    expect(refused).toMatchObject({ reason: "system-memory", permanent: false })
+    expect(await reason(c.checkAdmission(tight(17)))).toBe("system-memory")
+    expect(c.tight()).toBe(false)
+    const reservation = await run(c.reserve("a", tight(16)))
+    expect(c.tight()).toBe(true)
+    reservation.release()
+    expect(c.tight()).toBe(false)
+  })
+
+  test("a tight load leaves room for what a loaded model was admitted for and doesn't hold yet", async () => {
+    const { h, measure } = unified(30)
+    const host = { ...measured(h, measure), topology: () => h.topology(), reportsPressure: true }
+    const c = controllerOf(host)
+    const chat = await run(c.reserve("llm", demand(12)))
+    chat.materialize(1)
+    h.avail = 20 * GIB
+    measure.fn = () => 10 * GIB
+    expect(await reason(c.checkAdmission(tight(16)))).toBe("system-memory")
+    expect(await reason(c.checkAdmission(tight(14)))).toBe("")
+  })
+
+  test.each([
+    [2, "normal", "healthy"],
+    [1.2, "normal", "constrained"],
+    [0.9, "normal", "critical"],
+    [0.9, "unknown", "critical"]
+  ])("a 3 GiB reserve still stops models at 1 GiB: %d free, %s", async (available, pressure, want) => {
+    const { h } = unified(available)
+    const snapshot = Effect.succeed({ available: h.avail, pressure })
+    const host = { topology: h.topology, snapshot, reportsPressure: true }
+    const c = controllerOf(host, { percent: 1, minimumGB: 3 })
+    expect((await run(c.poll())).state).toBe(want)
+  })
+
+  test("a tight load is refused while the system warns", async () => {
+    expect(await reason(mac(20, "constrained").checkAdmission(tight(16)))).toBe("memory-pressure")
+    expect(await reason(mac(20, "constrained").checkAdmission(demand(5)))).toBe("")
+  })
 })
 
 test("bypass admits anything", async () => {

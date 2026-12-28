@@ -24,6 +24,24 @@ export const reserveBytes = (r: Reserve, capacity: number): number =>
   Math.max(Math.ceil(r.minimumGB * GIB), Math.floor((capacity * r.percent) / 100))
 
 export const WARNING_RESERVE_MULTIPLIER = 1.25
+
+/**
+ * Where the system reports its own pressure, the reserve is a preference. As shares of it: what a
+ * tight load must leave, below what idle models stop, and below what every model stops. The gaps
+ * keep a tight load that uses a little more than planned from being stopped at once. The floors keep
+ * a small reserve from shrinking to nothing; a reserve below a floor stays whole.
+ */
+interface TightLimit {
+  readonly share: number
+  readonly floor: number
+}
+const TIGHT_KEPT: TightLimit = { share: 1 / 3, floor: 2 * GIB }
+const TIGHT_WARNING: TightLimit = { share: 1 / 4, floor: 1.5 * GIB }
+const TIGHT_CRITICAL: TightLimit = { share: 1 / 6, floor: GIB }
+
+const tightBytes = (reserve: number, { share, floor }: TightLimit): number =>
+  Math.min(reserve, Math.max(floor, Math.trunc(reserve * share)))
+
 export const RECOVERY_SAMPLES = 3
 
 export class ReservationExistsError extends Data.TaggedError("ReservationExistsError")<{ readonly runtime: string }> {
@@ -36,6 +54,8 @@ interface Entry {
   /** pool bytes (unified, or host on a host-only pool) */
   readonly projected: number
   readonly accelerator: number
+  /** It took part of the reserve. */
+  readonly tight: boolean
   resident: boolean
   pid: number
   /** The sample epoch it became resident in: a sample that began earlier cannot show its memory. */
@@ -168,6 +188,38 @@ export class Controller {
     return reserveBytes(this.system, this.host.topology().systemCapacity)
   }
 
+  /** Whether a demand may leave less than the reserve. */
+  mayTakeReserve(d: Demand): boolean {
+    return d.tight === true && this.host.reportsPressure === true
+  }
+
+  /** What must stay free beside a demand. */
+  private keptBytes(d: Demand): number {
+    const reserve = this.reserveBytes()
+    return this.mayTakeReserve(d) ? tightBytes(reserve, TIGHT_KEPT) : reserve
+  }
+
+  /** How short of memory the computer is with this much available: normal, constrained, critical or unknown. */
+  private pressureAt(reported: string, available: number): string {
+    if (available < 0) return "unknown"
+    const reserve = this.reserveBytes()
+    if (this.host.reportsPressure !== true) {
+      if (reported !== "normal") return reported
+      if (available < reserve) return "critical"
+      return available < reserve * WARNING_RESERVE_MULTIPLIER ? "constrained" : "normal"
+    }
+    if (reported === "critical" || available < tightBytes(reserve, TIGHT_CRITICAL)) return "critical"
+    if (reported === "unknown") return reported
+    // macOS can warn with plenty free, so its warning counts only once the reserve is in use.
+    const warned = reported !== "normal" && available < reserve
+    return warned || available < tightBytes(reserve, TIGHT_WARNING) ? "constrained" : "normal"
+  }
+
+  /** Whether a loaded or starting runtime took part of the reserve. */
+  tight(): boolean {
+    return [...this.reservations.values()].some((r) => r.tight)
+  }
+
   /** @internal Reservation.materialize */
   materialize(id: string, entry: Entry, pid: number): void {
     if (this.reservations.get(id) !== entry) return
@@ -186,16 +238,18 @@ export class Controller {
   reserve(id: string, d: Demand): Effect.Effect<Reservation, AdmissionError | ReservationExistsError> {
     const self = this
     return Effect.gen(function* () {
+      const measured = yield* self.sampleResident(() => self.mayTakeReserve(d))
       const seen = self.epoch
       const snap = yield* self.host.snapshot
       if (self.reservations.has(id)) return yield* new ReservationExistsError({ runtime: id })
       if (!self.bypass) {
-        const err = self.evaluate(d, snap, new Set(), new Map(), seen)
+        const err = self.evaluate(d, snap, new Set(), measured, seen)
         if (err !== undefined) return yield* err
       }
       const entry: Entry = {
         projected: self.projected(d),
         accelerator: d.acceleratorBytes,
+        tight: self.mayTakeReserve(d),
         resident: false,
         pid: 0,
         residentAt: 0
@@ -230,7 +284,7 @@ export class Controller {
     const rel = new Set(releasing)
     const self = this
     return Effect.gen(function* () {
-      const measured = yield* self.sampleResident((id) => rel.has(id))
+      const measured = yield* self.sampleResident((id) => rel.has(id) || self.mayTakeReserve(d))
       const seen = self.epoch
       const snap = yield* self.host.snapshot
       const err = self.evaluate(d, snap, rel, measured, seen)
@@ -238,12 +292,16 @@ export class Controller {
     })
   }
 
-  /** The reservations as evaluate counts them. seen is the epoch of the sample they are judged against. */
+  /**
+   * The reservations as evaluate counts them. seen is the epoch of the sample they are judged against.
+   * growth is what the loaded runtimes were admitted for and don't hold yet, such as an empty prompt cache.
+   */
   private ledger(
     releasing: ReadonlySet<string>,
     measured: ReadonlyMap<string, number>,
     seen: number
-  ): { readonly pending: number; readonly freed: number; readonly resident: number } {
+  ): { readonly pending: number; readonly freed: number; readonly resident: number; readonly growth: number } {
+    let growth = 0
     let pending = 0
     let freed = 0
     let resident = 0
@@ -258,8 +316,9 @@ export class Controller {
       }
       resident += r.accelerator
       if (!inSample) pending += r.projected
+      else growth += Math.max(0, r.projected - (measured.get(id) ?? r.projected))
     }
-    return { pending, freed, resident }
+    return { pending, freed, resident, growth }
   }
 
   private evaluate(
@@ -271,15 +330,17 @@ export class Controller {
   ): AdmissionError | undefined {
     const topo = this.host.topology()
     const req = this.projected(d)
-    const reserve = reserveBytes(this.system, topo.systemCapacity)
+    const kept = this.keptBytes(d)
     let base: Partial<AdmissionFields> = {
       poolId: "system",
       requestedBytes: req,
-      reserveBytes: reserve,
+      reserveBytes: kept,
       confidence: d.confidence,
       nvidiaPresent: this.nvidia()
     }
-    const { pending, freed, resident } = this.ledger(releasing, measured, seen)
+    const { freed, resident, growth, ...counted } = this.ledger(releasing, measured, seen)
+    // The whole reserve absorbs that growth; a tight load leaves too little for it.
+    const pending = counted.pending + (this.mayTakeReserve(d) ? growth : 0)
     // reject attaches the figures behind the refusal.
     const reject = (f: Partial<AdmissionFields>): AdmissionError => {
       let reservedBytes = 0
@@ -289,7 +350,7 @@ export class Controller {
         ...base,
         ...f,
         reservedBytes,
-        diagnostics: this.diagnose(pool, d, snap, freed, pending, reserve)
+        diagnostics: this.diagnose(pool, d, snap, freed, pending, kept)
       })
     }
 
@@ -304,10 +365,11 @@ export class Controller {
         capacityBytes: topo.gpuWorkingSetBytes
       })
     }
-    if (topo.systemCapacity > 0 && req > Math.max(0, topo.systemCapacity - reserve)) {
+    const mostEver = Math.max(0, topo.systemCapacity - this.keptBytes({ ...d, tight: true }))
+    if (topo.systemCapacity > 0 && req > mostEver) {
       return reject({
         reason: "system-memory",
-        availableBytes: Math.max(0, topo.systemCapacity - reserve),
+        availableBytes: mostEver,
         permanent: true,
         capacityBytes: topo.systemCapacity
       })
@@ -330,10 +392,13 @@ export class Controller {
     if (snap.available < 0 || snap.pressure === "unknown") return reject({ reason: "measurement-unavailable" })
     const avail = snap.available + freed
     base = { ...base, availableBytes: avail, pendingBytes: pending }
-    if (snap.pressure !== "normal" || avail < reserve * WARNING_RESERVE_MULTIPLIER) {
+    if (this.pressureAt(snap.pressure, avail) !== "normal") return reject({ reason: "memory-pressure" })
+    const left = Math.max(0, avail - pending) - req
+    if (left < kept) return reject({ reason: "system-memory" })
+    // The load itself would turn the system's warning into a shortage.
+    if (this.pressureAt(snap.pressure, left) !== "normal" && this.mayTakeReserve(d)) {
       return reject({ reason: "memory-pressure" })
     }
-    if (Math.max(0, avail - pending) - req < reserve) return reject({ reason: "system-memory" })
     return undefined
   }
 
@@ -377,13 +442,7 @@ export class Controller {
   poll(): Effect.Effect<Transition> {
     if (this.bypass) return Effect.sync(() => this.transition())
     return Effect.map(this.host.snapshot, (snap) => {
-      const reserve = this.reserveBytes()
-      let pressure = snap.pressure
-      if (snap.available >= 0 && pressure === "normal") {
-        if (snap.available < reserve) pressure = "critical"
-        else if (snap.available < reserve * WARNING_RESERVE_MULTIPLIER) pressure = "constrained"
-      }
-      switch (pressure) {
+      switch (this.pressureAt(snap.pressure, snap.available)) {
         case "unknown":
           this.normalRun = 0
           break
@@ -473,10 +532,9 @@ export class Controller {
   preview(d: Demand, releasing: ReadonlyArray<string> = []): Effect.Effect<AdmissionPreview> {
     const rel = new Set(releasing)
     return Effect.map(this.reading(), (v) => {
-      const reserve = this.reserveBytes()
       let p: AdmissionPreview = {
         requestedBytes: this.projected(d),
-        reserveBytes: reserve,
+        reserveBytes: this.keptBytes(d),
         availableBytes: -1,
         poolId: "system",
         err: undefined

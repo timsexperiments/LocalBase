@@ -47,6 +47,11 @@ export const UNAVAILABLE: Snapshot = { available: -1, pressure: "unknown" }
 export interface HostProvider {
   readonly topology: () => Topology
   readonly snapshot: Effect.Effect<Snapshot>
+  /**
+   * The snapshot's pressure is the system's own reading, so a model may take part of the reserve and
+   * is stopped when the system runs short.
+   */
+  readonly reportsPressure?: boolean
   /** A host that measures its processes' footprints itself (tests use fixed figures). */
   readonly footprint?: (pid: number) => Effect.Effect<number | undefined>
   /** A host that says itself whether it has an NVIDIA GPU. */
@@ -114,8 +119,18 @@ export const parseListDevices = (out: string): number | undefined => {
   return mib * MIB
 }
 
-/** The Mac's provider, from vm_stat. */
+/** kern.memorystatus_vm_pressure_level in words. */
+const DARWIN_PRESSURE: Readonly<Record<number, string>> = { 1: "normal", 2: "constrained", 4: "critical" }
+
+/** A Mac's reading: vm_stat's output and the kernel's pressure level. */
+export const darwinSnapshot = (vmStat: string | undefined, level: number): Snapshot => {
+  const available = vmStat === undefined ? undefined : parseVMStat(vmStat)
+  return available === undefined ? UNAVAILABLE : { available, pressure: DARWIN_PRESSURE[level] ?? "unknown" }
+}
+
+/** The Mac's provider, from vm_stat and the kernel's pressure level. */
 export class DarwinHost implements HostProvider {
+  readonly reportsPressure = true
   /** Metal's limit once read; 0 means the heuristic in the topology stands. */
   probed = 0
   readonly snapshot: Effect.Effect<Snapshot>
@@ -126,11 +141,11 @@ export class DarwinHost implements HostProvider {
     readonly pinned: boolean,
     readonly spawner: Spawner
   ) {
-    this.snapshot = output(spawner, "/usr/bin/vm_stat", []).pipe(
-      Effect.map((out) => {
-        const avail = out === undefined ? undefined : parseVMStat(out)
-        return avail === undefined ? UNAVAILABLE : { available: avail, pressure: "normal" }
-      })
+    this.snapshot = Effect.zipWith(
+      output(spawner, "/usr/bin/vm_stat", []),
+      sysctlInt(spawner, "kern.memorystatus_vm_pressure_level"),
+      darwinSnapshot,
+      { concurrent: true }
     )
   }
 
@@ -240,6 +255,7 @@ export const labHost = (path: string): Effect.Effect<HostProvider, LabHostError>
     }
     return Effect.succeed({
       topology: () => topo,
+      reportsPressure: f.unified, // as a Mac does
       snapshot: Effect.sync(() => {
         const now = readLabHost(path)
         return typeof now === "string" ? UNAVAILABLE : { available: now.availableBytes, pressure: now.pressure }

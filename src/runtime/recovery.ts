@@ -31,6 +31,16 @@ export interface IdlePeer {
 /** Whether err is a memory refusal recovery may resolve. */
 export const recoverable = (err: unknown): err is AdmissionError => err instanceof AdmissionError && !err.permanent
 
+/** One try at loading a model. */
+export interface Attempt {
+  /** What it was sized at. */
+  readonly demand: Demand
+  /** Why it failed, if it did. */
+  readonly refused: RuntimeFailure | undefined
+  /** The model it replaced came back, after waiting for memory that never came. */
+  readonly undone: boolean
+}
+
 export class IdleRecovery {
   private readonly peers: Array<IdlePeer> = []
   /** When idle runtimes were last stopped for memory (epoch ms; 0 = never). */
@@ -53,7 +63,8 @@ export class IdleRecovery {
 
   /**
    * Stops idle peers of modality when that makes demand admissible and waits for the host to show
-   * the memory. Reports whether a retry should follow.
+   * the memory. The runtime's own current model counts as stopped, since the retry stops it. Reports
+   * whether a retry should follow.
    */
   recover(life: Life, modality: string, demand: Demand): Effect.Effect<boolean> {
     const self = this
@@ -61,7 +72,7 @@ export class IdleRecovery {
     if (memory === undefined) return Effect.succeed(false)
     const claims: Array<IdlePeer> = []
     return Effect.gen(function* () {
-      const ids: Array<string> = []
+      const ids = [modality]
       for (const p of [...self.peers]) {
         if (p.runtimeId() === modality || !p.claimIdle()) continue
         claims.push(p)
@@ -80,7 +91,7 @@ export class IdleRecovery {
       const deadline = Date.now() + timeout
       while (true) {
         if (life.done) return false // the switch was ended: no retry
-        const r = yield* Effect.result(memory.checkAdmission(demand)).pipe(Effect.withTracerEnabled(false))
+        const r = yield* Effect.result(memory.checkAdmission(demand, [modality])).pipe(Effect.withTracerEnabled(false))
         if (r._tag === "Success") return true
         if (!recoverable(r.failure) || Date.now() > deadline) return false
         yield* life.sleep(Math.min(interval, deadline - Date.now() + 1))
@@ -88,18 +99,23 @@ export class IdleRecovery {
     }).pipe(Effect.ensuring(Effect.sync(() => claims.forEach((p) => p.unclaim()))))
   }
 
-  /** A retry refused for memory again answers the first refusal. */
+  /**
+   * A load that fitted when it was sized and not when it started is sized again, even when nothing
+   * could be stopped for it. After room was made, a retry refused for memory answers the first refusal.
+   */
   retryAfterRecovery<R>(
     life: Life,
     modality: string,
-    attempt: Effect.Effect<readonly [Demand, RuntimeFailure | undefined], never, R>
+    attempt: Effect.Effect<Attempt, never, R>
   ): Effect.Effect<RuntimeFailure | undefined, never, R> {
     const self = this
     return Effect.gen(function* () {
-      const [demand, err] = yield* attempt
-      if (!recoverable(err) || !(yield* self.recover(life, modality, demand))) return err
-      const [, retryErr] = yield* attempt
-      return recoverable(retryErr) ? err : retryErr
+      const { demand, refused: err, undone } = yield* attempt
+      if (!recoverable(err) || undone) return err
+      const recovered = yield* self.recover(life, modality, demand)
+      if (life.done || (!recovered && demand.tight === true)) return err
+      const { refused: retryErr } = yield* attempt
+      return recovered && recoverable(retryErr) ? err : retryErr
     })
   }
 

@@ -18,6 +18,7 @@ export interface HostReading {
     readonly available: number | undefined
     readonly pressure: string | undefined
     readonly settling: boolean
+    readonly reducedLoad: boolean
     readonly other: number | undefined
     readonly localBase: {
       readonly bytes: number
@@ -44,6 +45,7 @@ export const EMPTY_HOST: HostReading = {
     available: undefined,
     pressure: undefined,
     settling: false,
+    reducedLoad: false,
     other: undefined,
     localBase: { bytes: 0, source: "", runtimes: [] }
   },
@@ -66,6 +68,7 @@ export const decodeHost = (v: unknown): HostReading | undefined => {
       available: figure(memory.available),
       pressure: optionalString(memory.pressure),
       settling: memory.settling === true,
+      reducedLoad: memory.reducedLoad === true,
       other: figure(memory.other),
       localBase: {
         bytes: num(localBase.bytes),
@@ -122,9 +125,10 @@ export const memoryView = (h: HostReading, llmState: string, configuredName: str
   const [word, state] = F.stripWord(llmState, pressure, m.settling, h.activity.busy)
   const name = hostName(configuredName, h)
   const places = [other, models].map((n) => (capacity > 0 ? Math.trunc((n * F.GAUGE_SEGMENT_COUNT) / capacity) : 0))
+  const [advice, shortAdvice] = F.stripAdvice(pressure, m.settling, m.reducedLoad)
   // Changes only when something a person can see does.
   const key = createHash("sha256")
-    .update(JSON.stringify([word, free, name, places]))
+    .update(JSON.stringify([word, free, name, places, advice]))
     .digest("hex")
     .slice(0, 16)
   return {
@@ -139,6 +143,7 @@ export const memoryView = (h: HostReading, llmState: string, configuredName: str
     Other: other,
     Models: models,
     Source: F.SOURCE_WORDS[m.localBase.source] ?? "",
-    Advice: F.stripAdvice(pressure, m.settling)
+    Advice: advice,
+    ShortAdvice: shortAdvice
   }
 }

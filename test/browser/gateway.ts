@@ -21,7 +21,7 @@ import { hasExited, type Processes, waitUntilServing } from "./processes.ts"
 export const CHAT = "qwen3.5-4b-q4_k_m"
 type Models = Record<"llm" | "stt" | "tts" | "image" | "video", Array<string>>
 const NO_MODELS: Models = { llm: [], stt: [], tts: [], image: [], video: [] }
-const MODELS: Models = {
+export const MODELS: Models = {
   llm: [CHAT, "qwen3.8-27b-q4_k_m", "qwen3-embedding-0.6b-q8_0", "qwen3-embedding-4b-q4_k_m", "clef-flash-q4_k_m"],
   stt: ["whisper-base-q8_0"],
   tts: ["qwen3-tts-1.7b-base-q4_k_m"],

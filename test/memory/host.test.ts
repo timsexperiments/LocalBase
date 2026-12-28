@@ -15,6 +15,7 @@ import {
   meminfo,
   parseFootprint,
   parseListDevices,
+  darwinSnapshot,
   parseVMStat,
   probeGpuWorkingSet
 } from "../../src/memory/host.ts"
@@ -33,6 +34,16 @@ test.each<[string, unknown, unknown]>([
   ["vm_stat", parseVMStat(`(page size of 16384 bytes)\n${PAGES}`), 175 * 16384],
   ["vm_stat without a page size", parseVMStat(PAGES), undefined],
   ["vm_stat without every count", parseVMStat("(page size of 4096 bytes)\nPages free: 1.\n"), undefined],
+  [
+    "a Mac under pressure",
+    darwinSnapshot(`(page size of 16384 bytes)\n${PAGES}`, 2),
+    { available: 175 * 16384, pressure: "constrained" }
+  ],
+  [
+    "a Mac whose pressure can't be read",
+    darwinSnapshot(`(page size of 16384 bytes)\n${PAGES}`, 0),
+    { available: 175 * 16384, pressure: "unknown" }
+  ],
   ["footprint", parseFootprint("Dirty Clean\n2160 KB  544 KB  0 B  409  TOTAL\n"), (2160 + 544) * 1024],
   ["footprint in larger units", parseFootprint("1.5 GB 0.5 MB TOTAL"), 1.5 * GIB + 0.5 * MIB],
   ["footprint with one figure", parseFootprint("12 KB TOTAL"), undefined],

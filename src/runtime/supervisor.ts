@@ -59,7 +59,7 @@ import {
 import type { Endpoint } from "./access.ts"
 import { type Fibers, scopedRuntime } from "./fibers.ts"
 import { Life } from "./life.ts"
-import type { IdlePeer, IdleRecovery } from "./recovery.ts"
+import type { Attempt, IdlePeer, IdleRecovery } from "./recovery.ts"
 import type { Gate, Target } from "./target.ts"
 import { answer, newQueued, type Queued, removeQueued, timeWait, waitQueued } from "./waitqueue.ts"
 
@@ -399,7 +399,7 @@ const supervise = <D extends LoadDetails>(deps: RuntimeDeps, kind: RuntimeKind<D
       const attempt = attemptSwitch(switchLife, modelId, key)
       const refused = yield* (
         deps.recovery === undefined
-          ? Effect.map(attempt, ([, reason]) => reason)
+          ? Effect.map(attempt, ({ refused }) => refused)
           : deps.recovery.retryAfterRecovery(switchLife, runtime, attempt)
       ).pipe(Effect.catchDefect((defect) => Effect.succeed<RuntimeFailure>(failure(errorText(defect)))))
       state.loading = undefined
@@ -417,22 +417,26 @@ const supervise = <D extends LoadDetails>(deps: RuntimeDeps, kind: RuntimeKind<D
       })
     )
 
-  /** One try at a switch: the demand it was sized at and why it failed, if it did. */
+  /** One try at a switch. */
   const attemptSwitch = (switchLife: Life, modelId: string, key: string) =>
     Effect.suspend(() => {
       let demand = NO_DEMAND
+      let undone = false
       const sized = (d: Demand) => void (demand = d)
-      return Effect.map(
-        Effect.result(performSwitch(switchLife, modelId, key, sized)),
-        (r) => [demand, Result.isFailure(r) ? r.failure : undefined] as const
-      )
+      const rolledBack = () => void (undone = true)
+      return Effect.map(Effect.result(performSwitch(switchLife, modelId, key, sized, rolledBack)), (r): Attempt => ({
+        demand,
+        refused: Result.isFailure(r) ? r.failure : undefined,
+        undone
+      }))
     })
 
   const performSwitch = Effect.fnUntraced(function* (
     switchLife: Life,
     modelId: string,
     key: string,
-    sized: (demand: Demand) => void
+    sized: (demand: Demand) => void,
+    rolledBack: () => void
   ): Effect.fn.Return<void, RuntimeFailure, Spawner> {
     const next = yield* kind.prepare(switchLife, modelId, () => state.current)
     const load: Load<D> = { modelId, demand: next.demand, details: next.details }
@@ -440,12 +444,19 @@ const supervise = <D extends LoadDetails>(deps: RuntimeDeps, kind: RuntimeKind<D
     const previous = state.current
     if (next.preflight !== undefined) yield* requireFit(load.demand, next.preflight)
     yield* next.beforeStop
+    const evicted = yield* makeRoom(load.demand)
+    let settled = false
     if (previous !== undefined) {
       yield* stopResident(previous, STOP_SWITCH)
       const switchesModel = next.replaces !== "" && next.replaces !== modelId
       if (next.preflight !== undefined && switchesModel && !switchLife.done) {
-        yield* settleOrRestore(switchLife, previous, next.replaces, load)
+        yield* settleOrRestore(switchLife, previous, next.replaces, load, rolledBack)
+        settled = true
       }
+    }
+    // What was stopped can take a moment to return its memory.
+    if ((previous !== undefined || evicted > 0) && !settled && !switchLife.done) {
+      yield* Effect.ignore(switchLife.bound(settle(memory, load.demand, hooks)))
     }
     if (switchLife.done) return yield* Effect.fail(switchLife.cause!)
     const started = yield* Effect.result(start(switchLife, key, load))
@@ -463,6 +474,14 @@ const supervise = <D extends LoadDetails>(deps: RuntimeDeps, kind: RuntimeKind<D
     yield* next.afterStart
   })
 
+  /** Stops idle models before a load takes memory kept for the computer, when it then fits. Returns how many. */
+  const makeRoom = Effect.fnUntraced(function* (demand: Demand) {
+    const { recovery } = deps
+    if (recovery === undefined || !memory.mayTakeReserve(demand)) return 0
+    const admitted = memory.checkAdmission(demand, [runtime, ...recovery.idleIds(runtime)])
+    return (yield* Effect.isSuccess(admitted)) ? yield* recovery.evictIdle() : 0
+  })
+
   const requireFit = Effect.fnUntraced(function* (demand: Demand, context: RefusalContext) {
     yield* memory
       .checkAdmission(demand, [runtime])
@@ -474,7 +493,8 @@ const supervise = <D extends LoadDetails>(deps: RuntimeDeps, kind: RuntimeKind<D
     switchLife: Life,
     previous: Resident<D>,
     replaced: string,
-    load: Load<D>
+    load: Load<D>,
+    rolledBack: () => void
   ): Effect.fn.Return<void, RuntimeFailure, Spawner> {
     const settled = yield* Effect.result(switchLife.bound(settle(memory, load.demand, hooks)))
     if (Result.isSuccess(settled)) return
@@ -483,6 +503,7 @@ const supervise = <D extends LoadDetails>(deps: RuntimeDeps, kind: RuntimeKind<D
       return yield* Effect.fail(switchLife.cause ?? refused)
     }
     if (restore.when === "memory-returns" && !(yield* restore.reactivate(replaced, load.modelId))) return
+    rolledBack()
     yield* logRolledBack(runtime, replaced, load.modelId, refused)
     if (restore.when === "at-once") yield* restart(switchLife, previous)
     else if (!state.closed) work.reloads.fork(reloadWhenAdmitted(restore, replaced))

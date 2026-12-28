@@ -1,6 +1,6 @@
 # Why a model was refused: 422 or 503
 
-Before loading a model, LocalBase checks it fits. The status code tells you whether trying again can help.
+Before loading a model, LocalBase checks it fits. When it doesn't, it tries [a smaller or slower load](memory-reserve-guide.md#when-memory-is-short) first, and refuses only when that doesn't fit either. The status code tells you whether trying again can help.
 
 | Response | Meaning | What to do |
 | --- | --- | --- |

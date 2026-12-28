@@ -279,7 +279,7 @@ const INSTALLED: ReadonlyArray<State> = [
     name: "chat-too-little-memory",
     arrange: async ({ tab, gateway }) => {
       await gateway.unload(CHAT)
-      gateway.setAvailableMemory(11)
+      gateway.setAvailableMemory(3)
       await openNewChat(tab)
       await sendMessage(tab, "Is there room?")
       await tab.until("the refusal", `/memory/.test(document.querySelector("[data-error-box]")?.textContent)`)

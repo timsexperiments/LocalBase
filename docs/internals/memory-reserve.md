@@ -2,6 +2,8 @@
 
 This is the reasoning behind [the memory reserve](../memory-reserve-guide.md), and an open proposal to lower its default. **The default hasn't changed.** The figures below follow from the rules. The proposed percentages and minimums are judgement, not measurements.
 
+**On a Mac the reserve is now a preference:** a load may take two thirds of it when nothing smaller fits, and macOS's own pressure level helps decide when models stop. The rules and figures below describe the whole reserve, which still applies in full on Linux and Windows. See [when memory is short](../memory-reserve-guide.md#when-memory-is-short).
+
 ## Summary
 
 - **On an 8 GiB computer, nothing can load.** The 8 GiB minimum equals all its memory.
