@@ -245,8 +245,117 @@ const TWO_TABS: ReadonlyArray<Journey> = [
   }
 ]
 
+const ARRIVING = `document.querySelector("[data-messages]").textContent.includes("arriving in another tab")`
+const AGAIN = `!!document.querySelector("[data-messages] article:last-child [aria-label^='Try again']")`
+
+/** A reply that another tab is getting. */
+const OTHER_TAB_REPLIES: ReadonlyArray<Journey> = [
+  {
+    name: "a reply that another tab is getting is said to be arriving there, and is shown when it lands",
+    run: async ({ tab: a }) => {
+      await keepChats(a, true)
+      await openNewChat(a)
+      await say(a, "the start")
+      const chat: string = await a.evaluate(ADDRESS)
+      await a.withTabBeside(async (b) => {
+        await b.open(chat)
+        await b.until("the chat", replyIncludes("Answer to the start"))
+        await sendMessage(b, "fake:slow 60")
+        await a.until("a word about where the reply arrives", ARRIVING, 2500)
+        need(!(await a.evaluate(AGAIN)), "Try again is offered for a reply that is arriving")
+        await needWholeReply(a, 60)
+        need(!(await a.evaluate(ARRIVING)), "the reply is there, and still said to be arriving")
+      })
+      await keepChats(a, false)
+    }
+  },
+  {
+    name: "a reply whose tab is closed goes on in the tab that is left",
+    run: async ({ tab: a }) => {
+      await keepChats(a, true)
+      for (const openedFirst of [true, false]) {
+        let chat = ""
+        await a.withTabBeside(async (b) => {
+          await openNewChat(b)
+          await say(b, "the start")
+          await sendMessage(b, "fake:slow 100")
+          await b.until("the reply to start", replyIncludes("w3 "))
+          chat = await b.evaluate(ADDRESS)
+          if (!openedFirst) return
+          await a.open(chat)
+          await a.until("a word about where the reply arrives", ARRIVING, 2500)
+        })
+        // Else it is opened while the other tab is closing.
+        if (!openedFirst) await a.open(chat)
+        await needWholeReply(a, 100)
+      }
+      await keepChats(a, false)
+    }
+  },
+  {
+    name: "a chat deleted in another tab and then restored is listed here again, and goes on being saved",
+    run: async ({ tab: a, dir }) => {
+      await keepChats(a, true)
+      await openNewChat(a)
+      await say(a, "a chat to restore")
+      const chat: string = await a.evaluate(ADDRESS)
+      const file = join(dir, "one-chat.json")
+      const chats = await a.evaluate(SAVED)
+      await Bun.write(file, JSON.stringify({ app: "localbase", kind: "chats", version: 1, chats, files: [] }))
+      const title = "fake:reply Answer to a chat to restore"
+      await a.withTabBeside(async (b) => {
+        await b.open(chat)
+        await b.until("the chat", replyIncludes("Answer to a chat to restore"))
+        await b.evaluate(click("[data-open-drawer]"))
+        await a.evaluate(click("[data-open-drawer]"))
+        await openMenu(a, title)
+        await a.evaluate(click("[data-option-delete]"))
+        await a.evaluate(click("[data-option-confirm]"))
+        await b.until("the chat to go here too", `!${chatRow(title)}`)
+        await a.open("/app/settings")
+        await a.chooseFile("[data-history-restore-file]", file)
+        await b.until("the chat to be back", `!!${chatRow(title)}`)
+        await b.evaluate(`${chatRow(title)}.querySelector("a").click()`)
+        await say(b, "after the restore")
+        await b.until("the message to be saved", isSaved("Answer to after the restore"))
+      })
+      await keepChats(a, false)
+    }
+  }
+]
+
 /** What went wrong with storage must not cost a chat. */
 const STORAGE: ReadonlyArray<Journey> = [
+  {
+    name: "messages sent while the device is full outlive reloads, and are saved once there is room",
+    run: async ({ tab }) => {
+      await keepChats(tab, true)
+      await openNewChat(tab)
+      await say(tab, "the start")
+      const chat: string = await tab.evaluate(ADDRESS)
+      const makeRoom = await tab.beforeEachPage(
+        `IDBObjectStore.prototype.put = () => { throw new DOMException("Full for a test.", "QuotaExceededError"); }`
+      )
+      try {
+        await tab.open(chat)
+        await say(tab, "the first while full")
+        await tab.open(chat)
+        await tab.until("the first message after a reload", replyIncludes("Answer to the first while full"))
+        await say(tab, "the second while full")
+      } finally {
+        await makeRoom()
+      }
+      for (const time of ["first", "second"]) {
+        await tab.open(chat)
+        await tab.until(`the chat, the ${time} time`, replyIncludes("Answer to the second while full"))
+        const talk = (await tab.evaluate(TALK)).join(" / ")
+        for (const text of ["the start", "the first while full", "the second while full"])
+          need(talk.split(`fake:reply Answer to ${text}`).length === 2, `"${text}" isn't there once: ${talk}`)
+      }
+      need((await savedText(tab)).includes("Answer to the first while full"), "the first message is not on the device")
+      await keepChats(tab, false)
+    }
+  },
   {
     name: "a chat from a later version is left as it is, and a message sent at its address starts another",
     run: async ({ tab }) => {
@@ -328,6 +437,7 @@ const STORAGE: ReadonlyArray<Journey> = [
 
 export const CHAT_JOURNEYS: ReadonlyArray<Journey> = [
   ...TWO_TABS,
+  ...OTHER_TAB_REPLIES,
   ...STORAGE,
   {
     name: "leaving in mid-reply: a link leads back, and the whole reply is there",

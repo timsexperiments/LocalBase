@@ -318,16 +318,46 @@ export const write = (entries, turnOn) => transact("readwrite", async ({ chats, 
 // --- this tab -----------------------------------------------------------------------
 
 function tabList() {
-  const list = JSON.parse(sessionStorage.getItem(keys().tab) ?? "[]");
-  return Array.isArray(list) ? list : [];
+  try {
+    const list = JSON.parse(sessionStorage.getItem(keys().tab));
+    if (Array.isArray(list)) return list;
+  } catch {
+    // Blocked, or no list at all: there is nothing to read in it.
+  }
+  return [];
 }
-/** Puts a chat in this tab's copy, or takes it out. Throws when the tab has no room. */
-export function keepInTab(id, chat) {
-  const before = tabList(), rest = before.filter((c) => c?.id !== id);
-  if (chat) rest.push(storedChat(chat));
-  else if (rest.length === before.length) return;
-  if (rest.length) sessionStorage.setItem(keys().tab, JSON.stringify(rest));
+function setTab(list) {
+  if (list.length) sessionStorage.setItem(keys().tab, JSON.stringify(list));
   else sessionStorage.removeItem(keys().tab);
+}
+/** A chat with what this tab's copy of it has besides. */
+function withTab(chat) {
+  const [copy] = parseEach(tabList().filter((c) => c?.id === chat.id)).chats;
+  if (!copy) return chat;
+  mergeInto(copy, chat, true);
+  return copy;
+}
+/** Puts a chat in this tab's copy. Throws when the tab has no room. */
+export function keepInTab(chat) {
+  const whole = withTab(chat);
+  leaveTab(chat.id, whole, whole);
+}
+/**
+ * Takes a chat out of this tab's copy, and puts `instead` there. Given the chat as it is kept, only
+ * what that has all of goes: not one that can't be read, nor one with more. Without it, the chat was removed.
+ */
+function leaveTab(id, kept, instead) {
+  const list = tabList();
+  const rest = list.filter((c) => {
+    if (c?.id !== id) return true;
+    try {
+      return kept && mergeInto(kept, parseChat(c));
+    } catch {
+      return true;
+    }
+  });
+  if (instead) rest.push(storedChat(instead));
+  if (instead || rest.length < list.length) setTab(rest);
 }
 
 // --- keeping and reading chats ------------------------------------------------------
@@ -343,18 +373,19 @@ export async function saveChat(chat) {
   let error;
   try {
     let fit = true;
-    const [now] = (await write([{ chat, files }]).catch((e) => {
+    const whole = withTab(chat);
+    const [now] = (await write([{ chat: whole, files }]).catch((e) => {
       if (!files.length) throw e;
       fit = false;
-      return write([{ chat }]);
+      return write([{ chat: whole }]);
     })) ?? [];
     if (now?.unreadable) unreadable();
     if (now?.gone) {
-      keepInTab(chat.id);
+      leaveTab(chat.id);
       return { gone: true };
     }
     if (now?.chat) {
-      keepInTab(chat.id);
+      leaveTab(chat.id, now.chat);
       if (fit) for (const a of fresh) a.stored = true;
       tell({ id: chat.id });
       return { on: true, files: fit, changed: mergeInto(chat, now.chat) };
@@ -362,13 +393,13 @@ export async function saveChat(chat) {
   } catch (e) {
     if (saysSaving()) error = e;
   }
-  keepInTab(chat.id, chat);
+  keepInTab(chat);
   return { on: false, error };
 }
 
 /** Removes a chat for good: no other tab can bring it back. */
 export async function deleteChat(id) {
-  keepInTab(id);
+  leaveTab(id);
   await transact("readwrite", async ({ chats, files, gone }) => {
     gone.put({ id });
     chats.delete(id);
@@ -412,30 +443,27 @@ export const readKept = (id) => transact("readonly", async ({ chats, gone, meta 
 });
 
 /**
- * Every chat to show, last used first: {chats, saving, unread, taken, error}. unread counts those left
- * alone because they can't be read, taken has the ids no new chat may use, and error says why the ones
- * on this device can't be opened. What this tab kept by itself moves to the device if saving is on.
+ * Every chat to show, last used first: {chats, saving, unread, gone, taken, error}. unread counts those
+ * left alone because they can't be read, gone has the ids of removed ones, taken the ids no new chat may
+ * use, and error says why the ones on this device can't be opened, or this tab's own can't be saved there.
+ * What this tab kept by itself moves to the device if saving is on.
  */
 export async function loadChats() {
-  let kept, error, tab = { chats: [], bad: [] }, bad = [];
+  let kept, error, bad = [];
   try {
     const { old } = keys();
     if ((localStorage.getItem(old) ?? sessionStorage.getItem(old)) !== null) bad = await (await import("./chat-saving.js")).migrate();
   } catch (e) {
     error = e; // still where it was
   }
-  try {
-    tab = parseEach(tabList());
-  } catch {
-    // Blocked, or damaged: nothing else has it.
-  }
+  const tab = parseEach(tabList());
   try {
     kept = await readKept();
     if (kept?.saving ?? (!error && saysSaving())) {
       const moved = await write(tab.chats.map((chat) => ({ chat })), !kept);
-      const left = tab.chats.filter((c, i) => moved[i].unreadable || keepInTab(c.id));
+      // Saving can have gone off meanwhile: then a chat stays here.
+      tab.chats.forEach((c, i) => (moved[i].chat || moved[i].gone) && leaveTab(c.id, moved[i].chat));
       kept = await readKept();
-      tab.chats = left;
       try {
         localStorage.setItem(keys().saving, "1");
       } catch {
@@ -447,13 +475,15 @@ export async function loadChats() {
   }
   const gone = new Set(kept?.gone), chats = new Map(kept?.chats.map((c) => [c.id, c]));
   for (const c of tab.chats) {
-    if (gone.has(c.id)) keepInTab(c.id);
-    else if (!chats.has(c.id)) chats.set(c.id, c);
+    const there = chats.get(c.id);
+    if (gone.has(c.id)) leaveTab(c.id);
+    else if (there) mergeInto(there, c, true);
+    else chats.set(c.id, c);
   }
   bad = [...bad, ...tab.bad, ...(kept?.bad ?? [])];
   return {
     chats: [...chats.values()].sort((a, b) => b.updated - a.updated), saving: !!kept?.saving, error,
-    unread: bad.length, taken: new Set([...gone, ...bad.map((c) => c?.id)]),
+    unread: bad.length, gone, taken: new Set([...gone, ...bad.map((c) => c?.id)]),
   };
 }
 

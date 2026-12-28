@@ -150,7 +150,10 @@ class Connection {
     if (this.closed) throw new DOMException("The database connection is closing.", "InvalidStateError")
     // It is made at once, and runs when it is its turn.
     const transaction = new Transaction(this.database, this.kept, mode)
-    this.kept.last = this.kept.last.then(() => transaction.begin().run())
+    this.kept.last = this.kept.last.then(() => {
+      if (mode === "readwrite") this.database.meanwhile?.()
+      return transaction.begin().run()
+    })
     return transaction
   }
 
@@ -163,6 +166,8 @@ class Connection {
 export class FakeDatabases {
   /** Gives the error the next write is to fail with, if any. */
   refuse: (() => Error | undefined) | undefined
+  /** Called when a transaction that writes begins, before its work: what another tab did just then. */
+  meanwhile: (() => void) | undefined
   /** An error every open fails with, while it is set. */
   shut: Error | undefined
   private readonly databases = new Map<string, Kept>()

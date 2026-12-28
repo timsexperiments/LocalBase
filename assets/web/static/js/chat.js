@@ -2,8 +2,8 @@
 // Conversations live in this browser only (chat-store.js). Pure logic is in chat-core.js and
 // markdown.js.
 import {
-  addMessage, branchAt, chatContext, contextWindow, dropMessage, estimateTextTokens, goneFiles, groupChats, interruptReply, learnContext, overflowContext,
-  phaseLabel, planCompaction, promptBudget, showVersion, steerAbortReason, streamText, titleFrom, toolOverhead, touch, versionsOf, visibleMessages,
+  addMessage, branchAt, chatContext, dropMessage, goneFiles, groupChats, interruptReply,
+  phaseLabel, showVersion, steerAbortReason, streamText, titleFrom, touch, versionsOf, visibleMessages,
 } from "./chat-core.js";
 import * as store from "./chat-store.js";
 import { attachmentAccept, chatRequestError, readAttachments } from "./attachments.js";
@@ -71,7 +71,8 @@ const session = (() => {
 })();
 const loaded = await store.loadChats();
 ({ chats: conversations, saving: persistent, taken } = loaded);
-if (loaded.error) historyError = `Your saved chats could not be opened (${loaded.error.message})${persistent ? "" : ", so chats from now on last until this tab closes"}. Nothing was removed. Reload to try again.`;
+if (loaded.error && persistent) historyError = `Some chats could not be saved on this device (${loaded.error.message}). Nothing was removed. Reload to try again.`;
+else if (loaded.error) historyError = `Your saved chats could not be opened (${loaded.error.message}), so chats from now on last until this tab closes. Nothing was removed. Reload to try again.`;
 else if (loaded.unread) historyError = `${loaded.unread === 1 ? "One saved chat" : `${loaded.unread} saved chats`} could not be read. Nothing was removed.`;
 let active;
 // The work of each chat this page follows, by the chat's id: {controller, answer} while a reply
@@ -99,8 +100,6 @@ const storage = (() => {
   }
 })();
 const instructionsOf = (c) => c.instructions ?? store.defaultInstructions();
-// Chat always budgets for the tool schemas and the system message.
-const overheadOf = (c) => toolOverhead + estimateTextTokens(instructionsOf(c));
 // The gateway's model metadata (for tools), loaded after the page.
 let catalog = [];
 const permissions = JSON.parse($("#chat-permissions").textContent || "[]");
@@ -177,14 +176,14 @@ let saidWhy = false;
 // this tab, so that leaving Chat and coming back, or a phone reloading the tab, loses nothing.
 async function save(c, ...changed) {
   if (changed.length) touch(c, ...changed);
-  if (!c.messages.length || c.removed) return;
+  if (!c.messages.length) return;
   let problem;
   try {
     const kept = await store.saveChat(c);
-    if (kept.gone) {
-      c.removed = true;
-      showError("This chat was removed in another tab, so it isn’t kept any more. It goes when you leave it.");
-    } else if (kept.error) problem = `This chat could not be saved on this device (${kept.error.message}). It is kept until this tab closes.`;
+    // Said again at each message, unless it has been restored since.
+    c.removed = kept.gone;
+    if (kept.gone) fail(c, () => showError("This chat was removed in another tab, so it isn’t kept any more. It goes when you leave it."));
+    else if (kept.error) problem = `This chat could not be saved on this device (${kept.error.message}). It is kept until this tab closes.`;
     else if (kept.files === false) problem = "There was no room to save the files in this chat. The words are saved, but the files go when you leave this page.";
     if (kept.changed) show(c);
     if (!kept.gone && !kept.error && kept.on !== persistent) await sync();
@@ -210,14 +209,17 @@ async function sync(id) {
   if (!now || now.error) return;
   if (id && now.saving !== persistent) return sync();
   persistent = now.saving;
-  for (const gone of now.taken ?? now.gone) taken.add(gone);
+  const gone = new Set(now.gone);
+  for (const id of now.taken ?? gone) taken.add(id);
   for (const c of now.chats) {
-    const mine = conversations.find((x) => x.id === c.id);
-    if (!mine) conversations.push(c);
-    else if (store.mergeInto(mine, c)) show(mine);
+    let mine = conversations.find((x) => x.id === c.id);
+    if (!mine) conversations.push((mine = c));
+    mine.removed = false; // restored, if it was
+    if (store.mergeInto(mine, c)) show(mine);
   }
+  for (const c of [...conversations]) if (await elsewhere(c)) show(c);
   // A removed one that is replying stays until that ends, and then until it is left.
-  conversations = conversations.filter((c) => live.has(c.id) || !taken.has(c.id) || (c.removed && c === active));
+  conversations = conversations.filter((c) => live.has(c.id) || !gone.has(c.id) || (c.removed && c === active));
   conversations.sort((a, b) => b.updated - a.updated);
   if (conversations.includes(active)) return renderConversations();
   select("");
@@ -579,7 +581,7 @@ function messageNode(m) {
     }
     if (m.text) actions.append(copyIcon(() => m.text, "Copy reply"));
     // Another answer to the same message, on the newest reply only.
-    if (!liveHere() && m === active.messages.at(-1))
+    if (!liveHere() && m === active.messages.at(-1) && !(waiting.has(active.id) && isEmpty(m)))
       actions.append(iconButton("Try again", "Try again for this reply", () => retry(active)));
     if (m.text) actions.append(iconButton("Continue in a new chat", "Continue in a new chat", () => continueInNew(m)));
     if (!m.text && !m.interrupted && !m.reasoning) {
@@ -779,9 +781,12 @@ const compact = async (options) => (await import("./chat-compact.js")).compact(o
 // post sends a chat-completions request as the signed-in person.
 const post = (body, signal) => api("/v1/chat/completions", jsonRequest(body, signal));
 
-const planFor = (chat, model, messages, compaction, context, force) => planCompaction({
-  messages, compaction, force, overhead: overheadOf(chat),
-  budget: promptBudget(context, modelGenerationSettings(chat.settings ?? {}, model.id).llm.max_tokens),
+// What a model can take, and what to fold (sizes below).
+const contextSizes = () => import("./chat-context.js");
+const planFor = (sizes, chat, model, messages, compaction, context, force) => sizes.planCompaction({
+  // Chat always budgets for the tool schemas and the system message.
+  messages, compaction, force, overhead: sizes.toolOverhead + sizes.estimateTextTokens(instructionsOf(chat)),
+  budget: sizes.promptBudget(context, modelGenerationSettings(chat.settings ?? {}, model.id).llm.max_tokens),
 });
 const dropWarning = (error) => `Couldn’t summarize earlier messages (${error}); they were dropped from the model’s context.`;
 
@@ -1029,16 +1034,38 @@ async function attach(files) {
 // Only one tab follows a reply: the one that asked for it, or the first to find it after that.
 const lockName = (answer) => `localbase.reply.${answer.id}`;
 
+const watched = new Map(); // replies another tab is getting: the answer's id, and its chat's
+/** Waits for another tab to be done with a reply, or closed, and then looks whether it still has to be fetched. */
+function watch(chat, answer) {
+  waiting.add(chat.id);
+  if (watched.has(answer.id)) return;
+  watched.set(answer.id, chat.id);
+  navigator.locks.request(lockName(answer), () => {}).then(async () => {
+    watched.delete(answer.id);
+    waiting.delete(chat.id);
+    await collect();
+    if (chat === active && !liveHere()) render(follow);
+  });
+}
+/** Whether another tab is getting a reply of this chat, which is then waited for. */
+async function elsewhere(chat) {
+  const answer = !live.has(chat.id) && chat.all.findLast((m) => m.role === "assistant" && isEmpty(m) && !m.interrupted);
+  if (!answer || watched.has(answer.id) || !(await navigator.locks.query()).held.some(({ name }) => name === lockName(answer))) return false;
+  watch(chat, answer);
+  return true;
+}
+
 /** Gets the reply to a chat's last message. `instead` is the earlier version it stands beside. */
 async function reply(conversation, model, instead) {
   const history = [...conversation.messages];
   const answer = { id: uuid(), role: "assistant", text: "", pending: true };
   addMessage(conversation, answer);
-  save(conversation);
   const controller = new AbortController();
   const work = { controller, answer };
   live.set(conversation.id, work);
+  // Before it is saved: another tab that reads it there looks who is getting it.
   navigator.locks.request(lockName(answer), () => work.over || new Promise((done) => (work.done = done)));
+  save(conversation);
   let phase = { name: "waiting", since: Date.now() };
   const paintPhase = () => {
     // Once words are arriving there is nothing to wait for, and saying so would be wrong.
@@ -1068,8 +1095,9 @@ async function reply(conversation, model, instead) {
   // Fold older turns into a summary when the prompt would not fit; returns
   // whether anything was folded.
   let compaction = conversation.compaction;
+  let sizes;
   const compactHistory = async (context, force) => {
-    const plan = planFor(conversation, model, history, compaction, context, force);
+    const plan = planFor(sizes, conversation, model, history, compaction, context, force);
     if (!plan) return false;
     setPhase("compacting");
     const result = await compact({ model, messages: history, compaction, ...plan, context, signal: controller.signal, post });
@@ -1094,7 +1122,8 @@ async function reply(conversation, model, instead) {
     },
   });
   try {
-    await compactHistory(contextWindow(storage, model), false);
+    sizes = await contextSizes();
+    await compactHistory(sizes.contextWindow(storage, model), false);
     let streamed = false;
     // The gateway's metadata for this model (tool calling); without it the
     // reply is plain text.
@@ -1137,9 +1166,9 @@ async function reply(conversation, model, instead) {
     } catch (e) {
       // An overflow reports the real runtime context: learn it, compact to
       // fit, and retry once if nothing was streamed yet.
-      const size = e instanceof Error && !streamed && !controller.signal.aborted ? overflowContext(e.message) : null;
+      const size = e instanceof Error && !streamed && !controller.signal.aborted ? sizes.overflowContext(e.message) : null;
       if (!size) throw e;
-      learnContext(storage, model.id, size);
+      sizes.learnContext(storage, model.id, size);
       if (!(await compactHistory(size, true))) throw e;
       protocol = await chat();
     }
@@ -1252,6 +1281,7 @@ async function collect() {
     return answer && !collected.has(answer.id) && !live.has(chat.id) ? [{ run, chat, answer }] : [];
   });
   waiting.clear();
+  for (const id of watched.values()) waiting.add(id);
   for (const { run, chat, answer } of lost.toSorted((x, y) => (y.chat === active) - (x.chat === active))) {
     if (live.has(chat.id)) continue;
     if (live.size < maxLive) reattach(run, chat, answer);
@@ -1274,7 +1304,7 @@ async function reattach(run, conversation, answer) {
   });
   if (!mine) {
     live.delete(conversation.id);
-    waiting.add(conversation.id);
+    watch(conversation, answer);
     setBusy();
     return render(follow);
   }
@@ -1304,13 +1334,13 @@ async function reattach(run, conversation, answer) {
     });
     announce(conversation === active ? "Reply finished" : `Reply finished in ${conversation.title}`);
   } catch (e) {
+    // The replay broke off before it reached what was here already.
+    if (before.startsWith(answer.text)) answer.text = before;
     if (controller.signal.aborted) {
       Object.assign(answer, interruptReply(answer, "Stopped"));
       announce("Stopped");
     } else {
       answer.interrupted = true;
-      // The replay broke off before it reached what was here already.
-      if (before.startsWith(answer.text)) answer.text = before;
       fail(conversation, () => ended?.status === "interrupted" && answer.text
         ? showError(e.message, () => continueReply(conversation), "Continue")
         : showFailure(e, () => retry(conversation)));
@@ -1376,8 +1406,9 @@ async function compactNow() {
     if (node && conversation === active) node.textContent = phaseLabel("compacting", (Date.now() - work.compactingSince) / 1000);
   }, 1000);
   try {
-    const context = contextWindow(storage, model);
-    const plan = planFor(conversation, model, conversation.messages, conversation.compaction, context, true);
+    const sizes = await contextSizes();
+    const context = sizes.contextWindow(storage, model);
+    const plan = planFor(sizes, conversation, model, conversation.messages, conversation.compaction, context, true);
     if (!plan) return;
     const result = await compact({ model, messages: conversation.messages, compaction: conversation.compaction, ...plan, context, signal: work.controller.signal, post });
     conversation.compaction = result.compaction;
@@ -1554,7 +1585,6 @@ for (const s of $$("[data-search]")) s.addEventListener("input", () => {
 });
 // Another tab changed what is kept.
 store.onOtherTab(({ id }) => {
-  waiting.delete(id);
   sync(id).catch(() => {}); // the next save merges, whatever was missed
 });
 

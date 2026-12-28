@@ -1,5 +1,5 @@
 // Turning saving on and off, and moving what an older version kept. Loaded when one of them happens.
-import { ask, draftKey, keepInTab, keys, loadChats, parseChat, parseEach, readKept, saveChat, tell, transact, unreadable, write } from "./chat-store.js";
+import { ask, draftKey, keepInTab, keys, loadChats, parseChat, parseEach, saveChat, storedChat, tell, transact, unreadable, write } from "./chat-store.js";
 import { personKey } from "./person.js";
 
 /** The list that was kept before: newest first, with no dates, so the order is all there is to keep. */
@@ -23,9 +23,9 @@ const remember = () => {
 
 /**
  * Moves the lists an older version kept, the device's to the database and the tab's to this tab's copy.
- * It can stop between any two steps: a list goes only once its chats are seen to be where they belong,
- * and moving them again adds nothing. Chats that can't be read stay in their list as they are; it
- * resolves to those.
+ * It can stop between any two steps: a chat leaves its list only once it is where it belongs, and moving
+ * it again adds nothing. One that can't be read stays in the list as it is, and so does one that the
+ * database has a copy of that can't be read. It resolves to those.
  */
 export async function migrate() {
   const { old } = keys();
@@ -40,19 +40,18 @@ export async function migrate() {
       unread.push(raw); // not a list at all
       continue;
     }
+    const left = list.bad;
     if (storage === localStorage) {
-      await write(list.chats.map((chat) => ({ chat })), true);
-      const { chats, bad, gone } = await readKept();
-      const there = new Set([...chats, ...bad].map(({ id }) => id).concat(gone));
-      if (!list.chats.every(({ id }) => there.has(id))) throw new Error("The older chats could not be moved.");
-    } else for (const chat of list.chats) keepInTab(chat.id, chat);
+      const moved = await write(list.chats.map((chat) => ({ chat })), true);
+      left.push(...list.chats.filter((_, i) => !moved[i].chat && !moved[i].gone).map(storedChat));
+    } else list.chats.forEach(keepInTab);
     // An older tab may have written it again meanwhile: then it is moved the next time.
     if (storage.getItem(old) === raw) {
-      if (!list.bad.length) storage.removeItem(old);
-      else if (list.bad.length < JSON.parse(raw).length) storage.setItem(old, JSON.stringify(list.bad));
+      if (!left.length) storage.removeItem(old);
+      else if (left.length < JSON.parse(raw).length) storage.setItem(old, JSON.stringify(left));
     }
     if (storage === localStorage) remember();
-    unread.push(...list.bad);
+    unread.push(...left);
   }
   return unread;
 }

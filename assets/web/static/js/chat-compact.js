@@ -1,5 +1,5 @@
 // Folding a chat's earlier messages into a summary. Loaded when a chat first needs it; what to fold is
-// decided in chat-core.js.
+// decided in chat-context.js.
 import { interruptedNote, streamText } from "./chat-core.js";
 
 function middle(text, limit) {
