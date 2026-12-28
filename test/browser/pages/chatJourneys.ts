@@ -348,6 +348,10 @@ export const CHAT_JOURNEYS: ReadonlyArray<Journey> = [
       await tab.until("the chat", `(${chosen}).includes("lantern")`)
       await tab.press("Enter")
       await tab.until("the chat to open", replyIncludes("Answer to where the lantern hangs"))
+      await tab.evaluate(click("[data-open-finder]"))
+      const pages = `document.getElementById("finder-Pages")?.parentElement.textContent`
+      need((await tab.until("the pages", pages)).startsWith("PagesChatModels"), "Find doesn't start with the pages")
+      await tab.press("Escape")
 
       await tab.evaluate(`document.querySelector("#chat-input").focus()`)
       await tab.evaluate(shortcut("?", false))

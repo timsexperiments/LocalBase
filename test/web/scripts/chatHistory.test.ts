@@ -69,6 +69,50 @@ describe("a saved chat", () => {
       expect(core.versionsOf(merged, merged.messages[2]).map((m: any) => m.id)).toEqual(["3", "4"])
     }
   })
+
+  describe("that another tab saved", () => {
+    const asked = message("1", "user", "hi")
+    const answered = (text: string, more: object = {}) =>
+      chatOf([asked, message("2", "assistant", text, { parent: "1" })], more)
+
+    test("brings its reply, its name and its pin", () => {
+      const mine = answered("", { pinned: true })
+      Object.assign(mine.messages[1]!, { interrupted: true })
+      expect(store.adopt(mine, answered("hello", { title: "Named there" }))).toBe(false)
+      expect([mine.messages.at(-1), mine.title, "pinned" in mine]).toMatchObject([
+        { text: "hello", interrupted: undefined },
+        "Named there",
+        false
+      ])
+    })
+
+    test("brings its reply to a chat that has gone on here, and is saved again with what it lacks", () => {
+      const mine = answered("", { updated: 9 })
+      core.addMessage(mine, message("3", "user", "and?"))
+      expect(store.adopt(mine, answered("hello"))).toBe(true)
+      expect(mine.messages.map((m: any) => m.text)).toEqual(["hi", "hello", "and?"])
+    })
+
+    test("keeps what only this tab holds, and lets a reply that never came go", () => {
+      const picture = { artifacts: [{ id: "a" }], attachments: [{ ...file, url: "data:here" }] }
+      const mine = chatOf([asked, message("2", "assistant", "hello", { parent: "1", ...picture })])
+      const theirs = store.parseChat(store.storedChat(mine))
+      const [, held] = mine.messages
+      core.branchAt(mine, mine.messages[1])
+      core.addMessage(mine, message("9", "assistant", ""))
+      expect(store.adopt(mine, theirs)).toBe(false)
+      expect(mine.messages).toMatchObject([{ id: "1" }, { id: "2", ...picture }])
+      expect(mine.all).toHaveLength(2)
+      expect(mine.messages[1]).toBe(held)
+    })
+
+    test("keeps this tab's pictures also when this copy is the newer one", () => {
+      const mine = answered("hello", { updated: 9 })
+      Object.assign(mine.messages[1]!, { artifacts: [{ id: "a" }] })
+      store.adopt(mine, answered("hello"))
+      expect(mine.messages[1]).toMatchObject({ artifacts: [{ id: "a" }] })
+    })
+  })
 })
 
 describe("versions", () => {

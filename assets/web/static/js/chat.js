@@ -1626,8 +1626,8 @@ store.onOtherTab(async (news) => {
     if (!theirs || busy(theirs.id)) return;
     const mine = conversations.find((c) => c.id === theirs.id);
     // The same object, so whatever holds the chat goes on holding it.
-    if (mine) Object.assign(mine, store.mergeChats(mine, theirs));
-    else conversations.push(theirs);
+    if (!mine) conversations.push(theirs);
+    else if (store.adopt(mine, theirs)) save(mine);
     conversations.sort((a, b) => b.updated - a.updated);
     if (mine && mine === active) openFiles(active);
   }

@@ -26,7 +26,7 @@ const studio = { Image: "image", Video: "video", Speech: "speech", Transcribe: "
 
 /** The pages of the sidebar, which already leaves out what this person may not open, and Studio's tools. */
 const pages = () => [
-  ...[...document.querySelectorAll(".sidebar nav a")].map((a) => ({ label: a.textContent.trim(), href: a.getAttribute("href") })),
+  ...[...document.querySelectorAll(".sidebar a.nav-item")].map((a) => ({ label: a.textContent.trim(), href: a.getAttribute("href") })),
   ...Object.entries(studio).map(([label, path]) => ({ label: `Studio: ${label}`, href: `/app/studio/${path}` })),
 ];
 

@@ -110,13 +110,36 @@ export function parseOldHistory(raw) {
   return list.map((c, i) => parseChat(c, list.length - i));
 }
 
-/** Two copies of one chat: the one used last, with every message either has. */
+/** Two copies of one chat: the one used last, or else `a`, with every message either has. */
 export function mergeChats(a, b) {
   const [newer, older] = b.updated > a.updated ? [b, a] : [a, b];
-  const have = new Set(newer.all.map(({ id }) => id));
-  const merged = { ...newer, all: [...newer.all, ...older.all.filter(({ id }) => !have.has(id))] };
+  const others = new Map(older.all.map((m) => [m.id, m]));
+  // A reply that has arrived in one copy may still be empty in the other.
+  const all = newer.all.map((m) => {
+    const other = others.get(m.id);
+    others.delete(m.id);
+    return m.text ? m : (other ?? m);
+  });
+  // One that never came, and was taken out of the newer copy, stays out.
+  const came = (m) => m.role === "user" || m.text || m.reasoning || older.all.some(({ parent }) => parent === m.id);
+  const merged = { ...newer, all: [...all, ...[...others.values()].filter(came)] };
+  merged.messages = newer.messages.map(({ id }) => merged.all.find((m) => m.id === id));
   if (merged.messages.length) showVersion(merged, merged.messages.at(-1));
   return merged;
+}
+
+/** Brings a chat up to date with the copy another tab saved. True when that copy lacks a message this one has. */
+export function adopt(mine, theirs) {
+  const merged = mergeChats(theirs, mine);
+  // The messages here stay the same objects: they hold files and pictures that aren't stored with them.
+  const here = new Map(mine.all.map((m) => [m.id, m]));
+  const own = (m) => {
+    const held = here.get(m.id);
+    return held ? Object.assign(held, m, { interrupted: m.interrupted, attachments: held.attachments ?? m.attachments }) : m;
+  };
+  for (const key of ["pinned", "instructions", "settings", "compaction"]) delete mine[key];
+  Object.assign(mine, merged, { all: merged.all.map(own), messages: merged.messages.map(own) });
+  return mine.all.length > theirs.all.length;
 }
 
 const imageData = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/;
