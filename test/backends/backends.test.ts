@@ -164,10 +164,7 @@ test("every platform a built-in backend names has a package LocalBase pins, apar
     "crispasr-vulkan linux/x64",
     "llama.cpp-cpu darwin/x64",
     "llama.cpp-cpu linux/arm64",
-    "llama.cpp-cuda linux/x64",
-    // The pinned Whisper is older than the release these need.
-    "whisper.cpp-cpu linux/arm64",
-    "whisper.cpp-cpu linux/x64"
+    "llama.cpp-cuda linux/x64"
   ])
 })
 
