@@ -53,8 +53,12 @@ export const DEFAULT_LLMS_KEY = "models.default-llm-models"
 export const KINDS: ReadonlyArray<string> = ["llm", "stt", "tts", "image", "video"]
 
 /** The ordered default chat model list: defaultLlms, or the active LLM alone. */
-export const defaultLlmList = (c: Config): ReadonlyArray<string> =>
+export const defaultLlmList = (c: Pick<Config, "active" | "defaultLlms">): ReadonlyArray<string> =>
   c.defaultLlms !== undefined && c.defaultLlms.length >= 2 ? c.defaultLlms : [c.active["llm"] ?? ""]
+
+/** Whether id is what is used when none of its kind is named. */
+export const isDefault = (c: Pick<Config, "active" | "defaultLlms">, kind: string, id: string): boolean =>
+  kind === "llm" ? defaultLlmList(c)[0] === id : c.active[kind] === id
 
 /** A copy, maps and lists included. */
 export const cloneConfig = (c: Config): Config => ({

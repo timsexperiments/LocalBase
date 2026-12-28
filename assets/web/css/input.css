@@ -761,6 +761,22 @@
   .catalog-action-failed {
     @apply grid basis-full justify-items-start gap-2;
   }
+  /* The button lies over the end of the summary: a button can't be inside one. */
+  .hub-row {
+    @apply relative;
+  }
+  .hub-row > details > summary {
+    @apply flex min-h-16 cursor-pointer list-none items-center py-2.5 pr-32 pl-4 hover:bg-hover focus-visible:-outline-offset-2;
+  }
+  .hub-row > details > summary::-webkit-details-marker {
+    display: none;
+  }
+  .hub-get {
+    @apply absolute top-2.5 right-4;
+  }
+  .hub-get-failed {
+    @apply static grid justify-items-start gap-2 px-4 pb-3;
+  }
   .search-field {
     @apply min-h-12 rounded-xl px-4;
   }

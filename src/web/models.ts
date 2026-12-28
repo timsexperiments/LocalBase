@@ -19,13 +19,16 @@ import { hasTask, modelSource, totalBytes } from "../models/model.ts"
 import { type MachineMemory, machineMemory } from "../memory/host.ts"
 import { describeLaunchShape } from "../meta/labels.ts"
 import { fitFor, modelFit } from "../runtime/fit.ts"
+import { type Config, isDefault } from "../store/config.ts"
 import type { ObservedPeak } from "../store/records.ts"
-import type { Data, UI } from "./core.ts"
+import { type Data, TASK_NAMES, type UI } from "./core.ts"
 import { EMPTY_HOST, type HostReading, busyWith } from "./host.ts"
 import { field, num, parseJSON, str } from "./json.ts"
 import * as F from "./funcs.ts"
 import { type Req, type Res, notFound } from "./http.ts"
 import { compareBytes } from "../shared/order.ts"
+import { type DownloadCard, downloadCard, downloadCards } from "./downloads.ts"
+import { removalOf } from "./removal.ts"
 import { withLiveState } from "./welcome.ts"
 
 export const GIB = F.GIB
@@ -74,7 +77,7 @@ export const freeDisk = (dir: string): number => {
   }
 }
 
-const emptyConfig = { selected: {} as Record<string, Array<string>>, active: {} as Record<string, string> }
+const emptyConfig: Pick<Config, "selected" | "active" | "defaultLlms"> = { selected: {}, active: {} }
 
 export interface Row {
   readonly ID: string
@@ -96,16 +99,6 @@ export interface Row {
   readonly FilesMissing: boolean
 }
 
-const IMPORT_TASKS: Readonly<Record<string, string>> = {
-  chat: "Chat",
-  embeddings: "Embeddings",
-  decision: "Decisions",
-  image: "Images",
-  video: "Video",
-  speech: "Speech",
-  transcription: "Transcription"
-}
-
 /** Where an import came from, without the link or the path: not everyone who can see the page may. */
 const importedFrom = (e: Entry): string => {
   const s = modelSource(e.model)
@@ -113,23 +106,30 @@ const importedFrom = (e: Entry): string => {
   return s.kind === "url" ? "a link" : "a file"
 }
 
-const importRow = (e: Entry, running: { readonly modelId: string; readonly active: number }): Row => {
+/** The models in memory now, and whether each is working: what Running lists. */
+const loadedNow = Effect.fnUntraced(function* (u: UI, r: Req) {
+  const running = u.d.llm?.running() ?? { modelId: "", plan: undefined, active: 0 }
+  const h = (yield* u.readHost(r)) ?? EMPTY_HOST
+  const list = runningRows(u, h, running.modelId, 0, running.active, { state: "", waiting: 0 })
+  return new Map(list.map((row) => [row.ID, row.Active > 0]))
+})
+
+const importRow = (e: Entry, live: ReadonlyMap<string, boolean>): Row => {
   const name = e.model.name === "" ? e.model.id : e.model.name
-  const loaded = running.modelId === e.model.id
   const bytes = [...inspectEntry(e).values()].filter(complete).map((i) => totalBytes(i.variant).total)
   return {
     ID: e.model.id,
     Name: name,
     Initial: F.initial(name),
-    Task: IMPORT_TASKS[e.model.tasks[0] ?? ""] ?? "",
+    Task: TASK_NAMES[e.model.tasks[0] ?? ""] ?? "",
     Provider: importedFrom(e),
     IsChat: hasTask(e.model, "chat"),
     DiskBytes: bytes.reduce((n, b) => n + b, 0),
     Trust: "",
     Enabled: true,
     Default: false,
-    Loaded: loaded,
-    Busy: loaded && running.active > 0,
+    Loaded: live.has(e.model.id),
+    Busy: live.get(e.model.id) === true,
     MemoryGB: 0,
     MemorySource: "",
     From: importedFrom(e),
@@ -139,16 +139,15 @@ const importRow = (e: Entry, running: { readonly modelId: string; readonly activ
 
 const byName = (a: string, b: string): number => compareBytes(a.toLowerCase(), b.toLowerCase())
 
-const rows = Effect.fnUntraced(function* (u: UI) {
+const rows = Effect.fnUntraced(function* (u: UI, r: Req) {
   let missing = false
   const cfg = u.d.llm?.config() ?? emptyConfig
-  const running = u.d.llm?.running() ?? { modelId: "", plan: undefined, active: 0 }
+  const live = yield* loadedNow(u, r)
   const out: Array<Row> = []
   for (const s of u.d.catalog?.all() ?? []) {
     const disk = installedBytes(u, s)
     if (disk === 0) continue
     const [t, chat] = task(s)
-    const loaded = running.modelId === s.modelId
     const row: Row = {
       ID: s.modelId,
       Name: CatalogSpec.name(s),
@@ -159,9 +158,9 @@ const rows = Effect.fnUntraced(function* (u: UI) {
       DiskBytes: disk,
       Trust: s.trust,
       Enabled: (cfg.selected[s.kind] ?? []).includes(s.modelId) || cfg.active[s.kind] === s.modelId,
-      Default: cfg.active[s.kind] === s.modelId,
-      Loaded: loaded,
-      Busy: loaded && running.active > 0,
+      Default: isDefault(cfg, s.kind, s.modelId),
+      Loaded: live.has(s.modelId),
+      Busy: live.get(s.modelId) === true,
       MemoryGB: 0,
       MemorySource: "",
       From: "",
@@ -176,7 +175,7 @@ const rows = Effect.fnUntraced(function* (u: UI) {
     out.push(row)
   }
   const imports = yield* Effect.result(importsOf(u))
-  if (Result.isSuccess(imports)) out.push(...imports.success.map((e) => importRow(e, running)))
+  if (Result.isSuccess(imports)) out.push(...imports.success.map((e) => importRow(e, live)))
   const order: Record<string, number> = {
     Chat: 0,
     Decisions: 1,
@@ -208,6 +207,13 @@ export const taskFilter = (r: Req): string => {
 const matchesTask = (filter: string, t: string): boolean =>
   filter === "all" || (filter === "other" && t !== "Chat") || t.toLowerCase() === filter
 
+/** Whether text has every word of the query. */
+const matchesWords = (query: string, text: string): boolean =>
+  query
+    .toLowerCase()
+    .split(/\s+/)
+    .every((word) => text.toLowerCase().includes(word))
+
 /** The filter chips: the tasks that have at least one model. */
 const presentTasks = (tasks: ReadonlyArray<string>): Array<string> => {
   const out = TASK_ORDER.filter((t) => tasks.includes(t))
@@ -225,7 +231,7 @@ export const retiredSpeechModel = (u: UI): string => retiredName(u.d.llm?.config
 export const library = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   const filter = taskFilter(r)
   const q = r.queryGet("q").trim()
-  const { rows: all, missing, importsMissing } = yield* rows(u)
+  const { rows: all, missing, importsMissing } = yield* rows(u, r)
   const shown: Array<Row> = []
   let disk = 0
   const tasks: Array<string> = []
@@ -233,11 +239,13 @@ export const library = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
     disk += row.DiskBytes
     tasks.push(row.Task)
     if (!matchesTask(filter, row.Task)) continue
-    if (q !== "" && !`${row.Name} ${row.Task} ${row.Provider} ${row.ID}`.toLowerCase().includes(q.toLowerCase()))
-      continue
+    if (!matchesWords(q, `${row.Name} ${row.Task} ${row.Provider} ${row.ID}`)) continue
     shown.push(row)
   }
+  const freed = r.queryGet("freed")
   yield* u.render(r, w, "library", {
+    Removed: /^\d{1,15}$/.test(freed) ? { Freed: Number(freed) } : undefined,
+    Downloads: yield* downloadCards(u, r),
     ReadNotice: importsMissing ? MISSING_IMPORTS_NOTICE : missing ? MISSING_FIGURES_NOTICE : "",
     RetiredModel: retiredSpeechModel(u),
     Rows: shown,
@@ -263,7 +271,9 @@ export interface CatalogRow {
   /** What admission says of the memory it needs: now | close-others | never, or "" when not asked. */
   Room: string
   Fit: string
+  /** The figures are measured or read from its files, not guessed from its size. */
   Forecast: boolean
+  /** Why a guess says it is too big, or "". It may be got anyway. */
   MayNotFit: string
   Installed: boolean
   Installing: boolean
@@ -298,7 +308,7 @@ const catalogRow = Effect.fnUntraced(function* (u: UI, s: Spec) {
 })
 
 /** The qualified models this computer can install, by task, those that fit first. */
-export const catalogRows = Effect.fnUntraced(function* (u: UI, filter: string) {
+export const catalogRows = Effect.fnUntraced(function* (u: UI, filter: string, query = "") {
   const out: Array<CatalogRow> = []
   const tasks: Array<string> = []
   let missing = false
@@ -307,6 +317,7 @@ export const catalogRows = Effect.fnUntraced(function* (u: UI, filter: string) {
     const [t] = task(s)
     tasks.push(t)
     if (!matchesTask(filter, t)) continue
+    if (!matchesWords(query, `${CatalogSpec.name(s)} ${t} ${s.provider} ${s.family} ${s.modelId} ${s.source}`)) continue
     const read = yield* catalogRow(u, s)
     missing ||= read.missing
     out.push(read.row)
@@ -479,7 +490,7 @@ export interface DetailsParts {
     u: UI,
     r: Req,
     id: string
-  ) => Effect.Effect<{ readonly backend: unknown; readonly imported?: Data | undefined }>
+  ) => Effect.Effect<{ readonly backend: unknown; readonly imported?: (Data & { readonly Entry: Entry }) | undefined }>
   readonly placement: (u: UI, r: Req, id: string) => Effect.Effect<unknown>
 }
 
@@ -488,6 +499,44 @@ const MEMORY_BASIS: Readonly<Record<string, string>> = {
   measured: "Measured by LocalBase",
   feed: "Measured by LocalBase",
   observed: "Seen on this computer"
+}
+
+/** Where each kind of model is used, and what that takes. */
+const USED_IN: Readonly<Record<string, readonly [path: string, label: string, permission: string]>> = {
+  Chat: ["chat", "Chat", "inference:chat"],
+  Images: ["studio/image", "Open in Image", "inference:image"],
+  Video: ["studio/video", "Open in Video", "inference:video"],
+  Speech: ["studio/speech", "Open in Speech", "inference:speech"],
+  Transcription: ["studio/transcribe", "Open in Transcribe", "inference:transcription"],
+  Decisions: ["studio/decisions", "Open in Decisions", "inference:decision"],
+  Embeddings: ["studio/search", "Open in Search", "inference:embeddings"]
+}
+
+/** The page that uses a model of this kind, with it chosen; undefined when there is none, or it isn't theirs to use. */
+const mainAction = (u: UI, r: Req, id: string, kind: string) => {
+  const [path, Label, permission] = USED_IN[kind] ?? []
+  if (path === undefined || permission === undefined || !Auth.can(u.caller(r), permission)) return undefined
+  return { Href: `/app/${path}?model=${encodeURIComponent(id)}`, Label }
+}
+
+/** Offers an installed model to people and apps again ("enable"), or makes it the default of its kind. */
+export const use = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
+  const action = r.postFormValue("action") === "activate" ? "activate" : "enable"
+  const body = { modelId: r.pathValue("id"), action }
+  const done = yield* Effect.result(u.api(r, "POST", "/_localbase/model-management", body))
+  if (Result.isFailure(done)) {
+    return yield* u.fragment(w, "details", "remove-failure", { Failure: done.failure.message })
+  }
+  w.headers.set("HX-Refresh", "true")
+  w.writeHeader(204)
+})
+
+/** What the default of each kind is used for. Chat's defaults are an ordered list in Settings. */
+const DEFAULT_FOR: Readonly<Record<string, string>> = {
+  stt: "transcription",
+  tts: "speech",
+  image: "images",
+  video: "video"
 }
 
 export const detailsParts: { current: DetailsParts | undefined } = { current: undefined }
@@ -501,7 +550,15 @@ export const details = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
     const b = yield* parts.backend(u, r, id)
     backend = b.backend
     if (s === undefined && b.imported !== undefined) {
-      yield* u.render(r, w, "details", { ...b.imported, Backend: backend })
+      const { Entry: e } = b.imported
+      const chat = hasTask(e.model, "chat")
+      const kind = chat ? "Chat" : hasTask(e.model, "embeddings") ? "Embeddings" : ""
+      yield* u.render(r, w, "details", {
+        ...b.imported,
+        Backend: backend,
+        Action: hasFiles(e) ? mainAction(u, r, id, kind) : undefined,
+        Remove: Auth.can(u.caller(r), "models:manage") ? removalOf(u, e, yield* u.readHost(r)) : undefined
+      })
       return
     }
   }
@@ -526,10 +583,22 @@ export const details = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   const place = s.kind === "llm" && parts !== undefined ? yield* parts.placement(u, r, s.modelId) : undefined
   const fit = fitFor(s, machineOf(u), geo, peaks, u.d.catalog?.plannableFeedPeaks(s) ?? [])
   const { row } = yield* catalogRow(u, s)
-  if (!row.Installed) yield* withLiveState(u, r, [row])
+  let card: DownloadCard | undefined
+  yield* withLiveState(u, r, [row])
+  if (!row.Installed) card = yield* downloadCard(u, r, id)
+  const canManage = Auth.can(u.caller(r), "models:manage")
+  const cfg = u.d.llm?.config() ?? emptyConfig
+  const on = (cfg.selected[s.kind] ?? []).includes(id) || cfg.active[s.kind] === id
   yield* u.render(r, w, "details", {
     ReadNotice: readNotice,
-    Row: row,
+    Row: { ...row, Main: true },
+    Download: card,
+    Action: row.Installed && on ? mainAction(u, r, id, t) : undefined,
+    Off: row.Installed && !on,
+    IsDefault: isDefault(cfg, s.kind, id),
+    UsedFor: row.Installed && on ? DEFAULT_FOR[s.kind] : undefined,
+    CanManage: canManage,
+    Remove: row.Installed && canManage ? removalOf(u, s, yield* u.readHost(r)) : undefined,
     Spec: specView(s),
     Task: t,
     Disk: installedBytes(u, s),

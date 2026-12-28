@@ -322,10 +322,10 @@
     <p id="search-said" class="sr-only" role="status"></p>
     <div class="lab-hello" data-search-empty>
       <p class="lab-hello-title">What would you like to search?</p>
-      {{/* In the page, not the dock as on Transcribe: less room, so tighter buttons keep "Choose a file" on one line at 360. */}}
+      {{/* In the page, not the dock as on Transcribe: less room, so tighter buttons keep both on one line at 360. */}}
       <div class="transcribe-start px-0">
         <button type="button" class="btn btn-quiet gap-1 px-3" data-open-sheet="search-text" data-paste>{{template "icon-edit"}}Paste text</button>
-        <button type="button" class="btn btn-quiet gap-1 px-3" data-pick-text>{{template "icon-file"}}Choose a file</button>
+        <button type="button" class="btn btn-quiet gap-1 px-3" data-pick-text>{{template "icon-file"}}Choose files</button>
       </div>
       <p class="mt-3 text-muted">Up to 2,000 passages. Your text is sent only to your LocalBase to be searched, and nothing is saved. Leaving the page forgets it.</p>
       <p class="mt-3 text-sm text-muted">Search and chat share a place on this computer, so the next chat message may take a moment to start.</p>
@@ -361,12 +361,16 @@
     <div class="grid gap-2 px-4 pb-3">
       <textarea id="search-text-box" class="input min-h-48 text-base" rows="8" autocomplete="off" aria-labelledby="search-text-title" data-text-box></textarea>
       <div class="flex flex-wrap gap-2">
-        <button type="button" class="btn btn-quiet" data-pick-text>{{template "icon-file"}}Choose a file</button>
+        <button type="button" class="btn btn-quiet" data-pick-text>{{template "icon-file"}}Choose files</button>
         <button type="button" class="btn btn-quiet" data-clear-text>Clear text</button>
       </div>
     </div>
   </dialog>
-  <input class="sr-only text-base" type="file" accept=".txt,.md,text/plain,text/markdown" aria-label="Choose a file" tabindex="-1" data-text-file>
+  <dialog id="search-source" class="sheet lg:mb-auto lg:max-w-2xl lg:rounded-3xl lg:border-b" aria-labelledby="search-source-title">
+    {{template "sheet-head" (dict "ID" "search-source-title" "Title" "Your text")}}
+    <div class="max-h-[65dvh] overflow-y-auto px-4 pb-3 whitespace-pre-wrap wrap-anywhere" data-source-text></div>
+  </dialog>
+  <input class="sr-only text-base" type="file" accept=".txt,.md,text/plain,text/markdown" aria-label="Choose files" tabindex="-1" multiple data-text-file>
   {{end}}
 </div>
 {{end}}

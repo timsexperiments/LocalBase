@@ -11,7 +11,7 @@ import { dirname, join } from "node:path"
 import type { Catalog } from "../catalog/catalog.ts"
 import { loadRoot } from "../catalog/feed.ts"
 import type { Spec } from "../catalog/spec.ts"
-import { updateConfig } from "../conf/active.ts"
+import { updateConfig, updateConfigLeased } from "../conf/active.ts"
 import { enableInstalled, canBeDefaultLlm, ineligible } from "../conf/conf.ts"
 import * as Install from "../install/install.ts"
 import { REASON_INTERRUPTED, REASON_UNKNOWN, reasonOfCause } from "../install/reason.ts"
@@ -26,7 +26,18 @@ import { compareBytes } from "../shared/order.ts"
 import { Refused, refused } from "../shared/refusal.ts"
 import { cloneConfig, type Config } from "../store/config.ts"
 import type { Store } from "../store/handle.ts"
-import { asFailure, type Checked, ManagementFailure, SHA256_RE, safeFile, type Storage, storageAt } from "./files.ts"
+import {
+  artifactPaths,
+  asFailure,
+  type Checked,
+  type Facts,
+  factsOf,
+  ManagementFailure,
+  safeFile,
+  type Storage,
+  storageAt
+} from "./files.ts"
+import { deselect, inUse, planRemoval, type Removal } from "./remove.ts"
 
 /** The runtimes model management reads and unloads. */
 export interface Runtimes {
@@ -66,7 +77,7 @@ export interface Operation {
   readonly error?: { readonly reason: string } | undefined
 }
 
-const completed = (action: string): Operation => ({
+export const completed = (action: string): Operation => ({
   action,
   state: "complete",
   detail: "Complete",
@@ -103,14 +114,6 @@ export const CANCEL_WAIT_MS = 5000
 
 /** How often a running install's progress is written to the operations file, at most. */
 const PERSIST_EVERY_MS = 2000
-
-/** What is known of a model's files. */
-export interface Facts {
-  readonly installed: boolean
-  readonly installedBytes: number
-  /** The download's size; undefined when the catalog lacks authoritative sizes or hashes. */
-  readonly downloadBytes: number | undefined
-}
 
 /** The install running now. */
 interface Installing {
@@ -220,7 +223,7 @@ export class ModelManagement {
 
   private services(): Array<Service | undefined> {
     const r = this.opts.runtimes
-    return [r.stt, r.tts, r.image]
+    return [r.stt, r.tts, r.image, r.video]
   }
 
   /** "" when none is. */
@@ -234,39 +237,19 @@ export class ModelManagement {
   }
 
   artifactPaths(spec: Spec): Array<string> {
-    return spec.artifacts.map((a) => join(this.opts.root.modelsDir(spec.kind), a.filename))
+    return artifactPaths(this.opts.root.dir, spec)
   }
 
   /** What is on disk of a model, and whether its download size is authoritative. */
   inspectModel(spec: Spec): Checked<Facts> {
-    let installed = true
-    let installedBytes = 0
-    let authoritative = spec.artifacts.length > 0
-    let total = 0
-    for (const a of spec.artifacts) {
-      const path = join(this.opts.root.modelsDir(spec.kind), a.filename)
-      const info = safeFile(this.opts.root.dir, path)
-      if (Result.isFailure(info)) return Result.fail(info.failure)
-      const partial = safeFile(this.opts.root.dir, path + ".partial")
-      if (Result.isFailure(partial)) return Result.fail(partial.failure)
-      if (info.success !== undefined) installedBytes += info.success.size
-      if (partial.success !== undefined) installedBytes += partial.success.size
-      installed = installed && info.success !== undefined && info.success.size === a.expectedSizeBytes
-      if (a.expectedSizeBytes <= 0 || !SHA256_RE.test(a.sha256)) authoritative = false
-      else total += a.expectedSizeBytes
-    }
-    return Result.succeed({ installed, installedBytes, downloadBytes: authoritative ? total : undefined })
+    return factsOf(this.opts.root.dir, spec)
   }
 
   /** The models a runtime holds or is switching to. */
   referencedModels(): Set<string> {
-    const out = new Set<string>()
+    const out = this.heldModels()
     const id = this.llm.snapshot().modelId
     if (id !== "") out.add(id)
-    for (const svc of this.services()) {
-      const running = svc?.running() ?? ""
-      if (running !== "") out.add(running)
-    }
     return out
   }
 
@@ -275,12 +258,7 @@ export class ModelManagement {
    * not loaded is not among them.
    */
   heldModels(): Set<string> {
-    const out = new Set<string>(this.llm.loadedOrLoading())
-    for (const svc of this.services()) {
-      const running = svc?.running() ?? ""
-      if (running !== "") out.add(running)
-    }
-    return out
+    return new Set([this.llm, ...this.services()].flatMap((runtime) => runtime?.loadedOrLoading() ?? []))
   }
 
   /**
@@ -360,17 +338,22 @@ export class ModelManagement {
     )
   }
 
-  /** Changes the saved configuration under the root lease and hands it to the runtimes. */
-  updateConfig<E>(change: (c: Config) => Result.Result<void, E>): Effect.Effect<void, E | ManagementFailure> {
+  /** Changes the saved configuration and hands it to the runtimes. It takes the root lease, unless the caller holds it. */
+  updateConfig<E>(
+    change: (c: Config) => Result.Result<void, E>,
+    leased = false
+  ): Effect.Effect<void, E | ManagementFailure> {
     let rejected: E | undefined
     const checked = (c: Config) =>
       Result.mapError(change(c), (e) => {
         rejected = e
         return e
       })
-    return updateConfig(this.opts.root.dir, this.opts.store.sql, checked, this.publish).pipe(
-      Effect.mapError((e) => (e === rejected ? (e as E) : new ManagementFailure({ cause: e })))
-    )
+    const { root, store } = this.opts
+    const update = leased
+      ? updateConfigLeased(store.sql, checked, this.publish)
+      : updateConfig(root.dir, store.sql, checked, this.publish)
+    return update.pipe(Effect.mapError((e) => (e === rejected ? (e as E) : new ManagementFailure({ cause: e }))))
   }
 
   /** Takes up the catalog and configuration another process saved under this root. */
@@ -527,50 +510,85 @@ export class ModelManagement {
     if (!f.success.installed) return Result.fail(refused(409, "conflict", "Install the model first."))
     if (!selected.includes(modelId)) c.selected[kind] = [...selected, modelId]
     if (action === "activate") c.active[kind] = modelId
+    // Turning one on also replaces a default whose files are gone.
+    else enableInstalled(c, spec, this.opts.catalog, (other) => !this.missingFiles(other))
     return Result.succeed(undefined)
   }
 
-  /** Removes a model's files that no other catalog model shares, under the root lease. */
-  private removeFiles(spec: Spec): Effect.Effect<void, Refused | ManagementFailure> {
+  private planRemoval(spec: Spec, config: Config): Checked<Removal> {
+    return planRemoval(
+      { rootDir: this.opts.root.dir, catalog: this.opts.catalog, config, held: this.heldModels() },
+      spec
+    )
+  }
+
+  /** Refuses a removal that couldn't finish, before anything is unloaded or changed. */
+  checkRemoval(spec: Spec): Effect.Effect<void, Refused | ManagementFailure> {
+    return Effect.suspend(() => {
+      const found = this.admit(spec.modelId, "remove")
+      if (Result.isFailure(found)) return Effect.fail(found.failure)
+      return Effect.asVoid(Effect.fromResult(this.planRemoval(spec, this.llm.config())))
+    })
+  }
+
+  /** Stops offering a model that is on its way out, under the root lease the caller holds. */
+  deselect(model: { readonly kind: string; readonly modelId: string }): Effect.Effect<void, ManagementFailure> {
+    return this.updateConfig((c) => {
+      deselect(this.opts.root.dir, this.opts.catalog, c, model)
+      return Result.succeed(undefined)
+    }, true)
+  }
+
+  /** Deletes a deselected model's files, under the root lease the caller holds; the bytes that freed. */
+  deleteFiles(spec: Spec): Effect.Effect<number, Refused | ManagementFailure> {
+    return Effect.flatMap(this.savedConfig(), (saved) =>
+      Effect.suspend(() => (this.heldModels().has(spec.modelId) ? inUse() : this.unlink(spec, saved)))
+    )
+  }
+
+  /** Records that a model is gone, so its last install isn't what is told of it. */
+  noteRemoved(modelId: string): Effect.Effect<void> {
+    this.progress.operations.set(modelId, completed("remove"))
+    return this.progress.persist(true)
+  }
+
+  private savedConfig(): Effect.Effect<Config, ManagementFailure> {
+    return this.opts.store.loadConfig().pipe(Effect.mapError(asStoreFailure))
+  }
+
+  /** Deletes a model's files that no other model uses, all in one turn, so that no load starts between them. */
+  private unlink(spec: Spec, config: Config): Effect.Effect<number, Refused | ManagementFailure> {
+    return Effect.suspend(() => {
+      const plan = this.planRemoval(spec, config)
+      if (Result.isFailure(plan)) return Effect.fail(plan.failure)
+      return Effect.try({
+        try: () => {
+          for (const { path } of plan.success.files) fs.unlinkSync(path)
+          return plan.success.bytes
+        },
+        catch: (cause) => new ManagementFailure({ cause })
+      })
+    })
+  }
+
+  /** Deletes the files of a model that nothing has chosen or loaded. */
+  private removeFiles(spec: Spec): Effect.Effect<number, Refused | ManagementFailure> {
     const self = this
-    const modelId = spec.modelId
-    const kind = spec.kind
+    const { kind, modelId } = spec
     return withOperation(
       this.opts.root.dir,
       "uninstall model",
       Effect.gen(function* () {
-        const fresh = yield* self.opts.store.loadConfig().pipe(Effect.mapError(asStoreFailure))
-        if (
-          (fresh.selected[kind] ?? []).includes(modelId) ||
-          fresh.active[kind] === modelId ||
-          self.referencedModels().has(modelId)
-        ) {
+        const saved = yield* self.savedConfig()
+        const chosen = (saved.selected[kind] ?? []).includes(modelId) || saved.active[kind] === modelId
+        if (chosen || self.referencedModels().has(modelId)) {
           return yield* refused(
             409,
             "conflict",
             "Disable the model and wait for runtime reconciliation before uninstalling."
           )
         }
-        const shared = new Set<string>()
-        for (const other of self.opts.catalog.all()) {
-          if (other.modelId === modelId) continue
-          for (const p of self.artifactPaths(other)) {
-            shared.add(p)
-            shared.add(p + ".partial")
-          }
-        }
-        const present: Array<string> = []
-        for (const p of self.artifactPaths(spec)) {
-          for (const t of [p, p + ".partial"]) {
-            if (shared.has(t) || present.includes(t)) continue
-            const info = safeFile(self.opts.root.dir, t)
-            if (Result.isFailure(info)) return yield* Effect.fail(info.failure)
-            if (info.success !== undefined) present.push(t)
-          }
-        }
-        for (const p of present) {
-          yield* Effect.try({ try: () => fs.unlinkSync(p), catch: (e) => new ManagementFailure({ cause: e }) })
-        }
+        return yield* self.unlink(spec, saved)
       })
     ).pipe(Effect.mapError(asFailure))
   }

@@ -1,10 +1,10 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** What each page says, and to whom: one row a state of a page. */
-import { describe, test } from "bun:test"
+import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
 import { run } from "../library/helpers.ts"
-import { type AppOptions, CHAT_MODEL, computer, expectText, openApp } from "./harness.ts"
+import { type AppOptions, CHAT_MODEL, OTHER_CHAT_MODEL, computer, expectText, openApp } from "./harness.ts"
 
 const GIB = 2 ** 30
 const LISTING_VOICES = {
@@ -122,6 +122,12 @@ const PLACEMENT = {
   },
   next: { mode: "custom", platform: "discrete-nvidia", gpuLayers: 0, totalLayers: 25, note: "Runs on the CPU." }
 }
+const IMAGE_MODELS = ["flux2-klein-4b-q4_0", "z-image-turbo-q4_0"]
+const pictures = await computer({
+  installed: IMAGE_MODELS,
+  selected: { image: IMAGE_MODELS },
+  active: { image: "flux2-klein-4b-q4_0" }
+})
 const placement = { "/_localbase/models/": PLACEMENT }
 
 const choice = (file: string, quant: string, verdict: string, existing: string | null = null) => ({
@@ -148,20 +154,19 @@ const hit = (repo: string, rest: object = {}) => ({
   catalog: [],
   ...rest
 })
+const GOOD = {
+  kind: "llm",
+  defaultPath: "m-Q4_K_M.gguf",
+  choices: [
+    choice("IQ2_XS", "IQ2_XS", "fits"),
+    choice("Q4_K_M", "Q4_K_M", "fits"),
+    { ...choice("Q8_0", "q8", "tight", "built-in"), start: wontStart }
+  ]
+}
 const FOUND = {
   cached: true,
   hits: [
-    hit("org/Good-Model-GGUF", {
-      preview: {
-        kind: "llm",
-        defaultPath: "m-Q4_K_M.gguf",
-        choices: [
-          choice("IQ2_XS", "IQ2_XS", "fits"),
-          choice("Q4_K_M", "Q4_K_M", "fits"),
-          { ...choice("Q8_0", "q8", "tight", "built-in"), start: wontStart }
-        ]
-      }
-    }),
+    hit("org/Good-Model-GGUF", { preview: GOOD }),
     hit("org/Locked", { gated: true, reason: "This needs a token.", reasonCode: "hub_auth_required" }),
     hit("bartowski/Qwen_Qwen3.5-4B-GGUF")
   ]
@@ -169,7 +174,16 @@ const FOUND = {
 const discovery = (reply: object) => ({ "/_localbase/model-discovery": reply })
 
 const EMBEDDER = "qwen3-embedding-0.6b-q8_0"
-const INSTALLING = { models: [{ id: CHAT_MODEL, operation: { action: "install", state: "running" } }] }
+const installState = (state: string) => ({
+  models: [
+    {
+      id: CHAT_MODEL,
+      operation: { action: "install", state, downloadedBytes: 1_000_000_000, totalBytes: 4_000_000_000 }
+    }
+  ]
+})
+const INSTALLING = installState("running")
+const CANCELLED = installState("cancelled")
 const DECIDER = "clef-flash-q4_k_m"
 const IMAGE = "dreamshaper-8-lcm"
 const studio = await computer({
@@ -177,7 +191,28 @@ const studio = await computer({
   selected: { llm: [CHAT_MODEL, EMBEDDER, DECIDER], image: [IMAGE] }
 })
 const bare = await computer()
-const withChat = await computer({ installed: [CHAT_MODEL] })
+const withChat = await computer({
+  installed: [CHAT_MODEL],
+  selected: { llm: [CHAT_MODEL] },
+  active: { llm: CHAT_MODEL }
+})
+const halfway = await computer({ partial: [CHAT_MODEL] })
+const OTHER_IMAGE = "sdxl-turbo"
+const twoPictures = await computer({
+  installed: [IMAGE, OTHER_IMAGE],
+  selected: { image: [OTHER_IMAGE, IMAGE] },
+  active: { image: OTHER_IMAGE }
+})
+const Q4 = "flux2-klein-4b-q4_0"
+const Q8 = "flux2-klein-4b-q8_0"
+const twins = await computer({ installed: [Q4, Q8], selected: { image: [Q4, Q8] }, active: { image: Q4 } })
+const bothChats = await computer({
+  installed: [CHAT_MODEL, OTHER_CHAT_MODEL],
+  selected: { llm: [OTHER_CHAT_MODEL, CHAT_MODEL] },
+  active: { llm: OTHER_CHAT_MODEL }
+})
+const listed = { ...bothChats.llm.config(), defaultLlms: [CHAT_MODEL, OTHER_CHAT_MODEL] }
+const ordered = { ...bothChats, llm: { ...bothChats.llm, config: () => listed } }
 const notOnDisk = await computer({ selected: { image: [IMAGE] } })
 
 type State = [name: string, app: AppOptions, path: string, says: Array<string>, never?: Array<string>]
@@ -258,7 +293,8 @@ describe("models", () => {
       "/app/welcome/choose",
       [
         "Quick start: the smallest download",
-        "largest tested model that fits. Close other apps before you use it: free "
+        "largest tested model that fits.",
+        "Close other apps first: free about 9.0 GiB"
       ]
     ],
     ["lists what is installed", withChat, "/app/models", [`href="/app/models/m/${CHAT_MODEL}"`, "1 installed · "]],
@@ -268,19 +304,105 @@ describe("models", () => {
       "/app/models/get",
       [`<span class="pill pill-ok">Installed</span>`, `hx-post="/app/models/get/install"`]
     ],
-    ...["/app/models/get", `/app/models/m/${CHAT_MODEL}`].map((path): State => [
-      `says a model is installing on ${path}`,
+    [
+      "says a model is installing in the catalog",
       { ...bare, api: { "/_localbase/model-management": INSTALLING } },
-      path,
+      "/app/models/get",
       [`href="/app/welcome/getting?model=${CHAT_MODEL}"`],
       [`value="${CHAT_MODEL}"`]
+    ],
+    ...["/app/models", `/app/models/m/${CHAT_MODEL}`].map((path): State => [
+      `follows a running download on ${path}, and can cancel it`,
+      { ...bare, api: { "/_localbase/model-management": INSTALLING } },
+      path,
+      ["1.0 GB of 4.0 GB", `hx-get="/app/models/download?model=${CHAT_MODEL}"`, `value="cancel"`],
+      ["/app/models/get/install", `value="discard"`]
     ]),
+    ...["/app/models", `/app/models/m/${CHAT_MODEL}`].map((path): State => [
+      `offers to resume or discard an unfinished download on ${path}`,
+      { ...halfway, api: { "/_localbase/model-management": CANCELLED } },
+      path,
+      ["Download not finished.", "2.0 GB downloaded", `value="resume"`, `value="discard"`],
+      [`hx-get="/app/models/download`]
+    ]),
+    [
+      "shows a reader a download, and no way to stop it",
+      { ...bare, as: ["models:read"], api: { "/_localbase/model-management": INSTALLING } },
+      "/app/models",
+      ["1.0 GB of 4.0 GB"],
+      [`value="cancel"`]
+    ],
+    ["says what removing a model freed", withChat, "/app/models?freed=5300000000", ["5.3 GB is free again"]],
+    ["shows nothing else it was told was freed", withChat, "/app/models?freed=lots", [], ["free again"]],
+    [
+      "opens a chat with the model, and says what removing it does",
+      withChat,
+      `/app/models/m/${CHAT_MODEL}`,
+      [
+        `href="/app/chat?model=${CHAT_MODEL}"`,
+        "Remove, frees ",
+        "It is the default, and nothing else that is on can take its place.",
+        `hx-post="/app/models/remove/${CHAT_MODEL}"`
+      ],
+      ["/app/models/get/install"]
+    ],
+    ...[
+      [IMAGE, "image", "Open in Image"],
+      [EMBEDDER, "search", "Open in Search"],
+      [DECIDER, "decisions", "Open in Decisions"]
+    ].map(([id, tool, label]): State => [
+      `opens ${label?.slice(8)} with its model`,
+      studio,
+      `/app/models/m/${id}`,
+      [`href="/app/studio/${tool}?model=${id}"`, label ?? ""],
+      ["It is the default"]
+    ]),
+    [
+      "offers a reader neither a tool they can't use nor removal",
+      { ...withChat, as: ["models:read"] },
+      `/app/models/m/${CHAT_MODEL}`,
+      ["Advanced"],
+      ["/app/chat?model=", "/app/models/remove/"]
+    ],
+    [
+      "offers to turn on a model that is off",
+      { ...withChat, llm: bare.llm },
+      `/app/models/m/${CHAT_MODEL}`,
+      ["Turn on", `hx-post="/app/models/use/${CHAT_MODEL}"`],
+      ["/app/chat?model="]
+    ],
+    [
+      "chooses the model a tool was opened with",
+      twoPictures,
+      `/app/studio/image?model=${IMAGE}`,
+      [`value="${IMAGE}" data-label="DreamShaper 8 LCM"   checked`]
+    ],
     [
       "filters the catalog by task",
       bare,
       "/app/models/get?filter=images",
       ["Can edit pictures"],
       [">Chat · ", "· Chat ·"]
+    ],
+    [
+      "says which files stay with a model that shares them",
+      twins,
+      `/app/models/m/${Q4}`,
+      ["Files it shares with FLUX", " stay."],
+      ["This also removes"]
+    ],
+    [
+      "says the first of an ordered list is the default, whatever is active",
+      ordered,
+      `/app/models/m/${CHAT_MODEL}`,
+      ["It is the default. ", " takes its place."]
+    ],
+    [
+      "does not call the active model the default when a list says otherwise",
+      ordered,
+      `/app/models/m/${OTHER_CHAT_MODEL}`,
+      ["Remove, frees "],
+      ["It is the default"]
     ],
     ["lists specialist models", bare, "/app/models/get?filter=other", ["Embeddings"], [`id="start-here"`]],
     ["says nothing is loaded", bare, "/app/models/running", ["Nothing loaded"], ["unload-sheet-"]],
@@ -330,9 +452,29 @@ describe("models", () => {
         "Expert weights of layers 0–3 (24 tensors) in system memory",
         "against 11.6 GiB of free GPU memory (0.5 GiB kept free)",
         "Runs on the CPU.",
-        "shared by all models",
+        `href="/app/settings#context-size"`,
         `hx-post="/app/models/placement/`
       ]
+    ],
+    [
+      "offers to make an image model the default",
+      { ...pictures, as: ["models:read", "models:manage"] },
+      "/app/models/m/z-image-turbo-q4_0",
+      [`hx-post="/app/models/use/z-image-turbo-q4_0"`, `value="activate"`, "Make default for images"]
+    ],
+    [
+      "says which image model is the default",
+      { ...pictures, as: ["models:read", "models:manage"] },
+      "/app/models/m/flux2-klein-4b-q4_0",
+      ["The default for images"],
+      ["Make default"]
+    ],
+    [
+      "offers a reader no default to change",
+      { ...pictures, as: ["models:read"] },
+      "/app/models/m/z-image-turbo-q4_0",
+      [],
+      ["Make default"]
     ],
     [
       "offers a reader no placement form",
@@ -344,33 +486,62 @@ describe("models", () => {
     [
       "lists what a search found",
       { ...bare, as: ["models:read", "models:manage"], api: discovery(FOUND) },
-      "/app/models/get?q=good",
+      "/app/models/get?q=good&hub=1",
       [
-        "3 results by downloads (from the local cache)",
-        "12.3k downloads",
-        `value="m-Q4_K_M.gguf" data-choice="hit-0-f0" data-fit="Fits" data-fit-hint="Leaves room" checked`,
+        "3 results, from the local cache",
+        "Chat · 12.3k downloads",
+        `value="m-Q4_K_M.gguf" data-choice="hit-0-f0" data-size="2.0 GB" data-room="Fits now" checked`,
+        `name="selector" value="m-Q4_K_M.gguf" data-row-selector`,
         "Low quality: prefer Q4 or a smaller model",
         "only add models from publishers you trust",
         "won&#39;t start &lt;this&gt;. You can still add it and choose a backend on its page.",
         `href="/app/models/m/good-q8">Open existing catalog entry`,
         "This needs a token. <a",
         `href="/app/settings#hf-token"`,
-        `href="/app/models/m/${CHAT_MODEL}"`
+        `href="/app/models/m/${CHAT_MODEL}" aria-label="View the tested version`
       ],
-      ["LocalBase would choose"]
+      ["LocalBase would choose", ">llm", "Tight fit"]
+    ],
+    [
+      "opens a pasted link, with the file it names chosen",
+      { ...bare, api: discovery({ preview: GOOD }) },
+      `/app/models/get?hub=1&q=${encodeURIComponent("https://huggingface.co/org/Good-Model-GGUF/blob/main/m-IQ2_XS.gguf")}`,
+      ["1 result<", "Good-Model-GGUF", `name="selector" value="m-IQ2_XS.gguf" data-row-selector`],
+      ["Last updated"]
+    ],
+    [
+      "looks through the tested models as a person types, by every word",
+      bare,
+      "/app/models/get?q=4b+qwen3.5&filter=chat",
+      [`id="cat-${CHAT_MODEL}"`, "Choose “Search” to look there too."],
+      [`id="cat-${DECIDER}"`, `id="start-here"`]
+    ],
+    [
+      "says which kinds can't be searched for",
+      { ...bare, api: discovery(FOUND) },
+      "/app/models/get?q=good&filter=speech&hub=1",
+      ["No tested model matches.", "can’t add this kind from a search yet"],
+      ["Good-Model"]
+    ],
+    [
+      "says speech and picture models are loaded, as Running does",
+      { ...studio, api: { "/_localbase/host": LOADED } },
+      "/app/models?filter=images",
+      [`<span class="pill pill-warn">Busy</span>`],
+      [`<span class="pill">Ready</span>`]
     ],
     [
       "says why a search failed",
       { ...bare, api: discovery([429, { error: { message: "Slow down <b>.", code: "hub_rate_limited" } }]) },
-      "/app/models/get?q=good",
+      "/app/models/get?q=good&hub=1",
       [`role="alert">Slow down &lt;b&gt;. <a`, `href="/app/settings#hf-token"`]
     ],
     [
-      "offers a reader no search",
+      "searches only the tested models for a reader",
       { ...bare, as: ["models:read"], api: discovery(FOUND) },
-      "/app/models/get?q=good",
-      ["You can look, but not add models."],
-      [`role="search"`, "Good-Model"]
+      "/app/models/get?q=good&hub=1",
+      ["You can look, but not add models.", "Find a tested model"],
+      ["Good-Model", "Hugging Face", "/app/models/get/install"]
     ]
   ])
 })
@@ -386,17 +557,24 @@ describe("settings", () => {
     ],
     ["hides the token from a reader", { as: ["models:read"] }, tokenPage, ["See models"], [`id="hf-token"`]],
     [
+      "has one context size, fixed or not",
+      { ...bare, as: ["models:read", "models:manage"] },
+      tokenPage,
+      ["Automatic: as much as fits in memory", "32,768 tokens"],
+      ["selected>32,768", "was started with"]
+    ],
+    [
       "says the update check is off, and what it would send",
       { as: ["models:read", "access:manage"], api: update({ ...UPDATE, enabled: false, updateAvailable: false }) },
       tokenPage,
-      ["sends nothing about this computer", "Turn on"],
+      ["sends nothing about this computer", `name="enabled" value="on" >`],
       ["is available"]
     ],
     [
       "says a release is available",
       { as: ["models:read", "system:manage"], api: update(UPDATE) },
       tokenPage,
-      ["v0.3.0 is available", "Turn off", `href="https://example.test/r"`]
+      ["v0.3.0 is available", `name="enabled" value="on" checked>`, `href="https://example.test/r"`]
     ],
     [
       "offers a reader no update switch",
@@ -426,11 +604,73 @@ describe("admin", () => {
       [">Rotate</summary>"]
     ],
     [
+      "says when a key was made, expires and was last used",
+      {
+        as: ["keys:read", "system:read"],
+        api: {
+          "/_localbase/api-keys": {
+            keys: [
+              { id: "key_1", name: "a", createdAt: "2026-01-05T12:00:00Z", expiresAt: "2999-03-04T12:00:00Z" },
+              { id: "key_2", name: "b", createdAt: "2026-01-05T12:00:00Z" }
+            ]
+          },
+          "/_localbase/usage?scope=all&group=principal&from=": {
+            recording: true,
+            retentionDays: 30,
+            groups: [{ principal: { kind: "api-key", id: "key_1" }, lastHour: "2026-02-03T12:00:00Z" }]
+          }
+        }
+      },
+      "/app/admin?section=keys",
+      [
+        "Created Jan 5, 2026 · Expires Mar 4, 2999",
+        "Last counted use Feb 3, 2026",
+        "Created Jan 5, 2026 · No expiry",
+        "No use counted",
+        "not for reading lists"
+      ],
+      ["Not used"]
+    ],
+    [
+      "says nothing of a key's use to who may not see it",
+      { as: ["keys:read"], api: { ...admin(), "/_localbase/usage": { recording: true, retentionDays: 30 } } },
+      "/app/admin?section=keys",
+      ["laptop"],
+      ["counted"]
+    ],
+    [
       "shows people to a reader without forms",
       { as: reader, api: admin() },
       "/app/admin?section=people",
       ["friend@example.com", "disabled · chat", "Default: chat"],
       ["hx-post"]
+    ],
+    [
+      "lists people and roles, each with a sheet to change it",
+      { as: manager, api: admin() },
+      "/app/admin?section=people",
+      [
+        `data-open-sheet="invite"`,
+        `data-open-sheet="person-1"`,
+        `<dialog id="person-1"`,
+        `data-open-sheet="role-0"`,
+        `data-perm-preset="inference:chat models:read">Chat<`,
+        "Manage access</span><code"
+      ]
+    ],
+    [
+      "shows sign-in and email as rows until one is edited",
+      { as: manager, api: admin() },
+      "/app/admin?section=access",
+      ["Direct sign-in · 1 registration · https://lb.example.com", "edit=google#provider", "form=email#email"],
+      ["data-provider-form", `name="host"`, `id="policy" open`]
+    ],
+    [
+      "opens the email form alone",
+      { as: manager, api: admin() },
+      "/app/admin?section=access&form=email",
+      [`name="host"`],
+      ["data-provider-form"]
     ],
     [
       "shows access to a reader without forms",
@@ -614,4 +854,32 @@ test("the model pages open, and say so, when measured memory can't be read", asy
   const app = openApp(deps)
   expectText((await app.get("/app/models")).body, ["Some memory figures couldn&#39;t be read"])
   expectText((await app.get(`/app/models/m/${CHAT_MODEL}`)).body, ["so this is its estimate"], ["no such table"])
+})
+
+test("Models reads the install state once, however many models there are", async () => {
+  const app = openApp({ ...bare, api: { "/_localbase/model-management": INSTALLING } })
+  await app.get("/app/models")
+  const paths = app.api.calls.map(({ path }) => path)
+  expect(paths.filter((path) => path === "/_localbase/model-management")).toHaveLength(1)
+  expect(paths.length).toBeLessThanOrEqual(5)
+})
+
+test("Hugging Face is asked only when a person sends a search", async () => {
+  const app = openApp({ ...bare, api: discovery(FOUND) })
+  for (const url of [
+    "/app/models/get",
+    "/app/models/get?q=good",
+    "/app/models/get?q=org/Good",
+    "/app/models/get?hub=1"
+  ])
+    await app.get(url)
+  expect(app.api.changes).toEqual([])
+  await app.get("/app/models/get?q=good&filter=images&hub=1&sort=updated")
+  await app.get("/app/models/get?q=good&kind=stt")
+  await app.get("/app/models/get?q=org/Good&hub=1")
+  expect(app.api.sent).toEqual([
+    { action: "search", kind: "image", query: "good", sort: "updated" },
+    { action: "search", kind: "stt", query: "good", sort: "downloads" },
+    { action: "preview", repo: "org/Good" }
+  ])
 })

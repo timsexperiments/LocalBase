@@ -9,7 +9,7 @@ import { HttpServerRequest, type HttpServerResponse } from "effect/http"
 import { authenticated, can } from "../../../auth/auth.ts"
 import { name as specName } from "../../../catalog/spec.ts"
 import { ADDABLE_KINDS } from "../../../hub/classify.ts"
-import { Client, repoUrl } from "../../../hub/client.ts"
+import { Client, repoUrl, SEARCH_SORTS } from "../../../hub/client.ts"
 import { ConflictError, discover, previewRepository } from "../../../hub/discovery.ts"
 import { HubError, InvalidRepoError } from "../../../hub/reference.ts"
 import { hfToken } from "../../../hub/settings.ts"
@@ -31,7 +31,8 @@ export const parseDiscovery = bodyReader(
     Schema.Struct({
       action: Schema.Literal("search"),
       query: between(0, 200).pipe(Schema.withDecodingDefaultKey(Effect.succeed(""))),
-      kind: Schema.Literals(ADDABLE_KINDS).pipe(Schema.withDecodingDefaultKey(Effect.succeed("llm" as const)))
+      kind: Schema.Literals(ADDABLE_KINDS).pipe(Schema.withDecodingDefaultKey(Effect.succeed("llm" as const))),
+      sort: Schema.Literals(SEARCH_SORTS).pipe(Schema.withDecodingDefaultKey(Effect.succeed("downloads" as const)))
     }),
     Schema.Struct({ action: Schema.Literal("preview"), repo }),
     Schema.Struct({
@@ -108,7 +109,9 @@ export const modelDiscoveryAPI = (
     const device = library === undefined ? undefined : { host: library.host(), registry: library.registry }
     switch (req.action) {
       case "search": {
-        const found = yield* Effect.result(discover(client, cat, req.kind, req.query, h.opts.machine, 20, 12, device))
+        const found = yield* Effect.result(
+          discover(client, cat, req.kind, req.query, h.opts.machine, 20, 12, device, req.sort)
+        )
         if (Result.isFailure(found)) return yield* fail(found.failure)
         return reply.json(200, {
           cached: found.success.cached,

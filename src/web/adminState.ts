@@ -6,7 +6,10 @@ import { type Binding, type Policy, type Role, policyJSON } from "../auth/policy
 import { isObject } from "../shared/guards.ts"
 import { parseRFC3339 } from "../usage/usage.ts"
 import type { Req } from "./http.ts"
+import { PERMISSION_LABELS } from "./settings.ts"
 import { num, optionalString, records, str, strings } from "./json.ts"
+
+const PERMISSION_WORDS = new Map(PERMISSION_LABELS)
 
 /** The permission picker's groups, in order. */
 const PERMISSION_GROUPS: ReadonlyArray<{ readonly Label: string; readonly Prefix: string }> = [
@@ -20,7 +23,7 @@ const PERMISSION_GROUPS: ReadonlyArray<{ readonly Label: string; readonly Prefix
 
 export interface PermGroup {
   Label: string
-  Perms: Array<{ ID: string; Checked: boolean }>
+  Perms: Array<{ ID: string; Words: string; Checked: boolean }>
 }
 
 /** The picker with a selection. */
@@ -29,6 +32,7 @@ export const pickerGroups = (selected: ReadonlyArray<string>): Array<PermGroup> 
   for (const g of PERMISSION_GROUPS) {
     const perms = Auth.PERMISSIONS.filter((p) => p.startsWith(g.Prefix)).map((p) => ({
       ID: p,
+      Words: PERMISSION_WORDS.get(p) ?? p,
       Checked: selected.includes(p)
     }))
     if (perms.length > 0) out.push({ Label: g.Label, Perms: perms })
@@ -216,6 +220,36 @@ export const addedText = (s: string): string => {
   return at === undefined ? "" : `${MONTHS[at.getMonth()] ?? ""} ${at.getDate()}, ${at.getFullYear()}`
 }
 
+/** "today", or the date, for an RFC 3339 time. */
+export const dayText = (s: string, now: Date = new Date()): string => {
+  const day = addedText(s)
+  return day !== "" && day === addedText(now.toISOString()) ? "today" : day
+}
+
+/** When each key was last used, from the hourly totals. */
+export interface KeyUse {
+  readonly last: ReadonlyMap<string, string>
+}
+
+export const keyUseOf = (v: unknown): KeyUse => {
+  const report = isObject(v) ? v : {}
+  const last = new Map<string, string>()
+  for (const g of records(report.groups)) {
+    if (isObject(g.principal) && g.principal.kind === "api-key") last.set(str(g.principal.id), str(g.lastHour))
+  }
+  return { last }
+}
+
+/**
+ * A key's last use in words, or "" when the totals can't tell. A key without one may still have been used:
+ * for what isn't counted, while counting was off, or in totals since cleared.
+ */
+export const lastUseText = (use: KeyUse | undefined, id: string): string => {
+  const day = dayText(use?.last.get(id) ?? "")
+  if (day !== "") return "Last counted use " + day
+  return use === undefined ? "" : "No use counted"
+}
+
 /** The signed-in person's verified email, if any. */
 export const callerEmail = (p: Auth.Principal): string =>
   p.kind === "browser-session" && p.identity !== undefined ? p.identity.verifiedEmail : ""
@@ -232,6 +266,7 @@ export const userViews = (st: AccessState, p: Auth.Principal) => {
     ...usr,
     Self: email !== "" && email.toLowerCase() === usr.Email.toLowerCase(),
     Added: addedText(usr.CreatedAt),
+    RoleNames: usr.Roles.join(", "),
     Roles: st.Roles.map((role): RoleOption => ({
       Name: role.Name,
       Description: role.Description,

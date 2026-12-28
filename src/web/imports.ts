@@ -313,6 +313,8 @@ export const importStart = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   const f: ImportForm = { ...remembered }
   const file = r.formValue("file").trim()
   if (file !== "") f.File = file
+  const task = r.formValue("task")
+  if (task !== "") f.Task = task
   f.Backend = r.formValue("backend")
   f.Confirm = r.formValue("confirm") === "1"
   const data: Data = { Tasks: TASKS }
@@ -540,7 +542,11 @@ const DETAILS_PARTS: DetailsParts = {
       if (!entry.imported) return { backend }
       return {
         backend,
-        imported: { Imported: { Model: modelView(entry.model) }, Inspection: inspectionView(l.inspect(entry)) }
+        imported: {
+          Entry: entry,
+          Imported: { Model: modelView(entry.model) },
+          Inspection: inspectionView(l.inspect(entry))
+        }
       }
     }),
   placement: (u, r, id) => placementData(u, r, id, "", "")

@@ -2,7 +2,7 @@
 
 LocalBase comes with a small catalog of tested models. You can also add models from Hugging Face, from a link or from a file on your computer.
 
-In the web interface, open **Get models**. **Find more models** searches Hugging Face, and **Import a model file** takes a repository or a link. The rest of this page uses the command line. Add `--json` to any command for a script.
+In the web interface, open **Get models**. The search box finds tested models as you type. Send the search to look on Hugging Face too, or paste a link to a repository there. **Import a model file** takes a file, a repository or a link. The rest of this page uses the command line. Add `--json` to any command for a script.
 
 ## Start with a task
 
@@ -144,6 +144,10 @@ exec vllm serve "$@"
 ```
 
 ## Remove a model
+
+In the web interface, open the model in Models and choose "Remove". It says first how much space that frees. If the model is loaded it leaves memory, and if it was the default another installed model takes its place. A file you imported from this computer stays where it was, and so do files another model uses.
+
+On the command line:
 
 ```sh
 local-base models remove-weights qwen3.5-4b-q4_k_m   # preview removing a catalog model's files

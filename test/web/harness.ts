@@ -262,16 +262,27 @@ const idleLLM = (config: Config): LLMView => ({
 
 export interface ComputerOptions {
   readonly installed?: ReadonlyArray<string>
+  /** Models with an unfinished 2 GB download. */
+  readonly partial?: ReadonlyArray<string>
   /** Selected models by kind (default: none). */
   readonly selected?: Record<string, Array<string>>
-  /** The model in use by kind (default: none). */
+  /** The default model of each kind. */
   readonly active?: Record<string, string>
 }
 
 /** Deps of a computer with the built-in catalog, a store and memory, and an idle runtime. */
-export const computer = async ({ installed = [], selected = {}, active = {} }: ComputerOptions = {}) => {
+export const computer = async ({ installed = [], partial = [], selected = {}, active = {} }: ComputerOptions = {}) => {
   const cat = await catalog()
   const rootDir = installedRoot(cat, ...installed)
+  for (const id of partial) {
+    const spec = cat.byId(id)
+    if (spec === undefined) throw new Error(`no model ${id}`)
+    const dir = join(rootDir, "models", spec.kind)
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
+    const file = join(dir, `${spec.artifacts[0]!.filename}.partial`)
+    fs.writeFileSync(file, "", { mode: 0o600 })
+    fs.truncateSync(file, 2_000_000_000)
+  }
   return {
     catalog: cat,
     rootDir,

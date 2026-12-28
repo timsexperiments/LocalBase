@@ -8,6 +8,7 @@ import { LOCAL_ONCE_PATH } from "../auth/local.ts"
 import {
   type ChangeDescriber,
   computerNameChange,
+  contextSizeChange,
   defaultModelsChange,
   discoveryChange,
   hfTokenChange,
@@ -53,6 +54,7 @@ export type HandlerKey =
   | "backends"
   | "modelBackend"
   | "modelManagement"
+  | "contextSize"
   | "defaultChatModels"
   | "modelDiscovery"
   | "modelImports"
@@ -289,6 +291,14 @@ export const API_ROUTES: ReadonlyArray<RouteSpec> = [
     audit: "models",
     byOperation: true,
     describe: modelsChange
+  },
+  {
+    pattern: "/_localbase/context-size",
+    access: { checks: { PUT: manage } },
+    handler: "contextSize",
+    audit: "context-size",
+    byOperation: true,
+    describe: contextSizeChange
   },
   {
     pattern: "/_localbase/default-chat-models",

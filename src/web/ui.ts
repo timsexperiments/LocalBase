@@ -23,6 +23,8 @@ import * as speech from "./labspeech.ts"
 import * as transcript from "./labtranscript.ts"
 import * as video from "./labvideo.ts"
 import * as models from "./models.ts"
+import * as removal from "./removal.ts"
+import * as downloads from "./downloads.ts"
 import * as placement from "./placement.ts"
 import * as settings from "./settings.ts"
 import * as studio from "./studio.ts"
@@ -127,6 +129,7 @@ export const makeUI = (d: Deps): WebUI => {
   add("GET /app/usage", need("models:read", usage.usagePage))
   add("POST /app/usage/change", mutating("models:read", usage.usageChange))
   add("GET /app/connect", need("models:read", connect.connectPage))
+  add("GET /app/connect/received", need("keys:manage", connect.connectReceived))
   add("POST /app/connect/key", mutating("keys:manage", connect.connectKey))
   add("GET /app/assets/{name...}", (_, r, w) => Effect.sync(() => serveAsset(r, w)))
   add("GET /app/models", need("models:read", models.library))
@@ -138,7 +141,12 @@ export const makeUI = (d: Deps): WebUI => {
   add("GET /app/models/running", need("models:read", models.running))
   add("GET /app/strip", need("models:read", home.stripFragment))
   add("POST /app/models/unload/{id...}", mutating("models:manage", models.unload))
+  add("GET /app/models/download", need("models:read", downloads.download))
+  add("POST /app/models/download", mutating("models:manage", downloads.downloadPost))
+  add("POST /app/models/remove/{id...}", mutating("models:manage", removal.removePost))
+  add("POST /app/models/use/{id...}", mutating("models:manage", models.use))
   add("GET /app/models/m/{id...}", need("models:read", models.details))
+  add("POST /app/settings/context-size", mutating("models:manage", settings.contextSize))
   add("POST /app/models/placement/{id...}", mutating("models:manage", placement.placementPost))
   add("GET /app/models/import", need("models:manage", imports.importPage))
   add("POST /app/models/import/resolve", mutating("models:manage", imports.importResolve))
