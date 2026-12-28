@@ -6,6 +6,10 @@ See the [versioning policy](docs/versioning.md) for what is stable before 1.0.
 
 ## [Unreleased]
 
+### Added
+
+- **A seed for videos:** `POST /v1/videos` takes a `seed`, and the AI SDK adapter passes it on. Without one, the model's own seed is used, as before.
+
 ### Changed
 
 - **A model loads smaller or slower before it is refused.** When memory is short, a chat model gives up its prompt cache, then some of its context. On a Mac it may then take part of the memory kept for the computer, as long as macOS reports no pressure. Chat says when that happened. See [the memory reserve](docs/memory-reserve-guide.md#when-memory-is-short).
@@ -21,6 +25,9 @@ See the [versioning policy](docs/versioning.md) for what is stable before 1.0.
 - **A transcript that failed can be tried again** while its recording is still kept, without choosing or recording it again.
 - **"Translate to English" is offered only with models that can translate.** Whisper Turbo can't, and gave the words back in their own language.
 - **"Use in Speech" on My voices** opens Speech with that voice chosen.
+- **"Make again" makes another video.** It sent the same seed each time, so the clip came out the same. A seed can be fixed under "More", and each video shows the one it used.
+- **"Avoid" is shown only for picture and video models it has an effect on.** The others ignore it.
+- **"Vary" on a picture is now "Another",** which is what it does: the same words with a new seed.
 
 
 ## [0.0.1] - Unreleased

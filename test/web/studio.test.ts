@@ -130,7 +130,7 @@ describe("a picture", () => {
   })
 
   test.each([
-    ["seed", "1.5", "seed must be a whole number."],
+    ["seed", "1.5", "whole number up to"],
     ["steps", "-3", "steps must be a whole number."]
   ])("with %s %s is not asked for", async (name, value, says) => {
     const studio = openStudio()
@@ -144,19 +144,19 @@ describe("a picture", () => {
     expect(new Set(studio.api.sent.map((s) => s.seed)).size).toBeGreaterThan(1)
   })
 
-  test("of a batch is made again with its own seed, varied with another, or removed alone", async () => {
+  test("of a batch is made again with its own seed or another, or removed alone", async () => {
     const studio = openStudio()
     studio.seeds.push(7, 8)
     await studio.post(GENERATE, { prompt: "a boat", shape: "landscape", seed: "7", count: "2" })
     studio.runs.get("run_1")!.status = "completed"
     await studio.get("/app/lab/runs/run_1")
     studio.api.clear()
-    for (const mode of ["same", "vary"]) await studio.post("/app/lab/runs/run_1/again", { mode, picture: "1" })
-    const [same, vary] = studio.api.sent
+    for (const mode of ["same", "new"]) await studio.post("/app/lab/runs/run_1/again", { mode, picture: "1" })
+    const [same, another] = studio.api.sent
     expect(same).toMatchObject({ prompt: "a boat", size: "768x512", seed: 8 })
-    expect(vary).toMatchObject({ prompt: "a boat", size: "768x512" })
-    expect(vary!.seed).not.toBe(8)
-    expectText((await studio.post("/app/lab/runs/run_nope/again", { mode: "vary" })).body, ["no longer available"])
+    expect(another).toMatchObject({ prompt: "a boat", size: "768x512" })
+    expect(another!.seed).not.toBe(8)
+    expectText((await studio.post("/app/lab/runs/run_nope/again", { mode: "new" })).body, ["no longer available"])
     const left = await studio.post("/app/lab/runs/run_1/remove", { picture: "0" })
     expectText(left.body, ["view-run_1-1"], ["view-run_1-0"])
     expect(studio.api.last.method).not.toBe("DELETE")
@@ -211,7 +211,7 @@ describe("an edit", () => {
     expect(read.form.get("image")?.map((v) => v.file)).toEqual([picture])
     studio.runs.get("run_1")!.status = "completed"
     expectText((await studio.get("/app/lab/runs/run_1")).body, [`data-from="/app/lab/results/${source}"`])
-    await studio.post("/app/lab/runs/run_1/again", { mode: "vary" })
+    await studio.post("/app/lab/runs/run_1/again", { mode: "new" })
     expect(studio.api.last.path).toBe(`${RUNS}/v1/images/edits`)
   })
 
@@ -228,14 +228,16 @@ describe("an edit", () => {
     await studio.post(GENERATE, { ...edit, source })
     studio.api.clear()
     results(studio.ui).drop(source)
-    expectText((await studio.post("/app/lab/runs/run_1/again", { mode: "vary" })).body, ["no longer here"])
+    expectText((await studio.post("/app/lab/runs/run_1/again", { mode: "new" })).body, ["no longer here"])
     expect(studio.api.changes).toEqual([])
     studio.runs.get("run_1")!.status = "failed"
     expectText((await studio.get("/app/lab/runs/run_1")).body, [], ["Try again", "data-reuse"])
   })
 
-  test("is offered only with a model that can", async () => {
+  test("is offered only with a model that can, as are words to avoid", async () => {
     const able = (await openStudio(await both).get("/app/studio/image")).main
+    expect([...able.matchAll(/name="model" value="([^"]+)"[^>]*data-avoids/g)].map((m) => m[1])).toEqual([EDITOR])
+    expectText(able, [`name="negative_prompt" maxlength="16384" autocomplete="off" disabled`])
     const editors = [...able.matchAll(/name="model" value="([^"]+)"[^>]*data-edits/g)].map((m) => m[1])
     expect(editors).toEqual([EDITOR])
     const unable = openStudio(await computer({ installed: [PLAIN], selected: { image: [PLAIN] } }))
@@ -351,13 +353,30 @@ describe("a video", () => {
 
   test("that failed says why, and tries again with the same words and picture", async () => {
     const { app, job, sent } = await openVideos()
+    const asked = app.api.sent[0]!
     Object.assign(job, { status: "failed", error: { code: "insufficient_memory", message: "x" } })
     expectText((await app.get(page)).body, ["isn’t enough free memory", "Try again", "/app/models/running"])
     app.api.clear()
     await app.post(`${page}/again`)
     expect(app.api.sent).toMatchObject([sent])
+    expect(app.api.sent[0]!.seed).toBe(asked.seed)
     app.api.replies[`POST ${VIDEOS}`] = [429, { error: { code: "video_job_busy", message: "x" } }]
     expectText((await app.post(`${page}/again`)).body, ["One video at a time"])
+  })
+
+  test("made again is another take, unless a seed is asked for", async () => {
+    const { app, job } = await openVideos()
+    Object.assign(job, { status: "completed", content_type: "video/mp4", bytes: 10 })
+    expectText((await app.get(page)).body, [`hx-vals='{"mode":"new"}'`])
+    await app.post(`${page}/again`, { mode: "new" })
+    const send = (seed: string) => app.upload("/app/lab/video", { model: MODEL, prompt: "a boat", seed }, {})
+    await send("7")
+    const seeds = app.api.sent.map((s) => s.seed)
+    expect(seeds).toEqual([expect.any(Number), expect.any(Number), 7])
+    expect(seeds[0]).not.toBe(seeds[1])
+    app.api.clear()
+    expectText((await send("-1")).body, ["whole number up to"])
+    expect(app.api.changes).toEqual([])
   })
 
   test("is removed through the API, and gone from the tray", async () => {

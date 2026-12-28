@@ -393,6 +393,7 @@ Answers 202 with the job. A job that cannot fit fails with `insufficient_memory`
 | `model` | string | yes |  |
 | `negative_prompt` | string |  |  |
 | `prompt` | string | yes |  |
+| `seed` | integer |  | The same seed and request give the same video. Left out, the model's own seed is used. |
 | `width` | integer |  |  |
 
 **Request:** `multipart/form-data`.

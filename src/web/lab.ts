@@ -15,7 +15,7 @@ import { apiErrorMessage } from "./api.ts"
 import type { Data, UI } from "./core.ts"
 import { type Req, type Res, formFile, multipartValue, notFound, serveContent } from "./http.ts"
 import { field, parseJSON, str } from "./json.ts"
-import { IMAGE_CHANGES, IMAGE_LOOKS, imageForm, imageBody, randomSeed, startImages } from "./labimage.ts"
+import { IMAGE_CHANGES, IMAGE_LOOKS, avoids, imageForm, imageBody, randomSeed, startImages } from "./labimage.ts"
 import { type LabItemView, labRuns, labStart, notesOf, splitLost } from "./labruns.ts"
 import { voiceChoices, voiceClones } from "./labspeech.ts"
 import { TRANSCRIPT_LANGUAGES, type TranscriptRequest, sttModels, transcriptCaption } from "./labtranscript.ts"
@@ -124,6 +124,8 @@ export interface LabModel {
   Translates?: boolean
   /** A picture model that can start from a picture. */
   Edits: boolean
+  /** A picture model that words to avoid change anything for. */
+  Avoids?: boolean
 }
 
 export const labModels = (u: UI, kind: string): Array<LabModel> => {
@@ -183,6 +185,7 @@ export const lab = Effect.fnUntraced(function* (u: UI, r: Req, w: Res, tab: stri
       for (const m of models) {
         m.Edits = yield* modelCan(u, m.ID, "image-to-image")
         canEdit = canEdit || m.Edits
+        m.Avoids = avoids(u.d.catalog?.byId(m.ID)?.imageRuntime?.generation.cfgScale)
       }
       data.Models = models
       data.CanEdit = canEdit

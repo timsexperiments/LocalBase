@@ -140,7 +140,7 @@ Then send the voice's id, such as `voice-0123456789ab`, as `voice`.
 
 ## Video
 
-`POST /v1/videos` starts a job. Read it until it finishes, then download `/content`. For a model that takes a first frame, send `input_reference` as a PNG file or a `data:image/png;base64,…` URL that matches the model's size. Video is experimental. See [video support](video-qualification.md).
+`POST /v1/videos` starts a job. Read it until it finishes, then download `/content`. For a model that takes a first frame, send `input_reference` as a PNG file or a `data:image/png;base64,…` URL that matches the model's size. **Without a `seed`, the same prompt gives the same video.** Send your own, from 0 to 2147483647, for variety. Video is experimental. See [video support](video-qualification.md).
 
 ## API keys
 

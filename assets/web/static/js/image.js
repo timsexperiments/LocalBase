@@ -172,6 +172,20 @@ function chooseRadios(form, pairs) {
   }
 }
 
+// Words to avoid are asked for only where the model takes them into account.
+function syncAvoid(form = document.querySelector("form.lab-dock")) {
+  const field = form?.querySelector("[data-avoid]");
+  if (!field) return;
+  const on = !!form.querySelector("[name=model][data-avoids]:checked, input[type=hidden][name=model][data-avoids]");
+  field.hidden = !on;
+  field.querySelector("input").disabled = !on;
+}
+document.addEventListener("change", (event) => {
+  if (event.target.matches?.("form.lab-dock input[name=model]")) syncAvoid(event.target.form);
+});
+document.addEventListener("htmx:load", () => syncAvoid());
+syncAvoid();
+
 const canEdit = (form) => !!form?.querySelector('[name="model"][data-edits]');
 
 // The picture being edited, or none. While editing, only models that can edit
@@ -205,6 +219,7 @@ function setSource(form, url = "") {
     if (note) note.hidden = !off;
   }
   syncChips(form);
+  syncAvoid(form);
 }
 
 // Once a run has started, the next picture starts fresh.

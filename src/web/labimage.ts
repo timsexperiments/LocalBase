@@ -220,12 +220,9 @@ export const imageForm = (r: Req): { q: ImageRequest; msg: string } => {
     const res = v("resolution")
     if (res === "standard" || res === "large") q.Size = sizes[res]
   }
-  const seed = v("seed").trim()
-  if (seed !== "") {
-    const n = parseInteger(seed)
-    if (n === undefined || n < 0 || n > MAX_SEED) return { q, msg: "seed must be a whole number." }
-    q.Seed = n
-  }
+  const seed = parseSeed(v("seed"))
+  if (seed !== undefined && seed < 0) return { q, msg: SEED_ERROR }
+  q.Seed = seed ?? -1
   const steps = v("steps").trim()
   if (steps !== "") {
     const n = parseInteger(steps)
@@ -240,6 +237,20 @@ export const imageForm = (r: Req): { q: ImageRequest; msg: string } => {
 }
 
 const MAX_SEED = 2 ** 31 - 1
+export const SEED_ERROR = `A seed is a whole number up to ${MAX_SEED}.`
+
+/** A seed as typed: undefined for none, and -1 for what isn't one. */
+export const parseSeed = (typed: string): number | undefined => {
+  if (typed.trim() === "") return undefined
+  const n = parseInteger(typed.trim())
+  return n === undefined || n < 0 || n > MAX_SEED ? -1 : n
+}
+
+/**
+ * Whether words to avoid change anything: at a guidance of 1 the engine leaves the negative prompt out. A
+ * checkpoint without a profile runs at the engine's own guidance, which is higher.
+ */
+export const avoids = (guidance: number | undefined): boolean => guidance !== 1
 
 /** Starts one run for the batch and answers with its tray item; false: no runs here. */
 export const startImages = Effect.fnUntraced(function* (u: UI, r: Req, w: Res, q: ImageRequest) {
@@ -282,7 +293,7 @@ export const startImages = Effect.fnUntraced(function* (u: UI, r: Req, w: Res, q
   return true
 })
 
-/** Repeats one picture of a result: Regenerate with its seed, Vary with a new one. */
+/** Repeats one picture of a result: Regenerate with its seed, Another with a new one. */
 export const labImageAgain = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   const note = notesOf(u).get(ownerOf(u, r), r.pathValue("id"))
   const d = note?.data
