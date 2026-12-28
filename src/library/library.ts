@@ -288,15 +288,18 @@ export class Library {
     return Effect.as(this.store.saveImportedModel(stored.id, marshalModel(stored)), stored)
   }
 
-  /** Removes an imported model's definition, every device's choice for it, and its files. */
+  /**
+   * Removes an imported model's files, its definition and every device's choice for it. The files go first:
+   * after a failure or a crash the model is still listed, so it can be removed again.
+   */
   deleteImported(e: Entry) {
     const self = this
     return Effect.gen(function* () {
-      yield* self.store.deleteImportedModel(e.model.id)
       yield* Effect.try({
         try: () => fs.rmSync(e.dir, { recursive: true, force: true }),
         catch: (err) => FileSystemError.from(e.dir, err)
       })
+      yield* self.store.deleteImportedModel(e.model.id)
     })
   }
 

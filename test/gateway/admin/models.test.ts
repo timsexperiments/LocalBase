@@ -155,6 +155,7 @@ describe("management", () => {
     const id = "flux2-klein-4b-q4_0"
     const image = {
       running: () => id,
+      loadedOrLoading: () => [id],
       activity: () => ({ inFlight: 1, queued: 0 }),
       unload: () => Effect.fail(new BusyError({ modelId: id, inFlight: 1 })),
       close: () => Effect.void

@@ -30,6 +30,8 @@ export const catalogOwner = (cat: Catalog, modelId: string): string => cat.byId(
 export interface Fit {
   readonly verdict: string
   readonly minVramGb: number
+  /** What it needs of a GPU with memory of its own; left out on a computer without one. */
+  readonly gpuMemoryGb?: number
   readonly message: string
 }
 
@@ -143,6 +145,7 @@ export const fitOf = (cat: Catalog, spec: JsonObject, memory: MachineMemory): Fi
   return {
     verdict: f.fit,
     minVramGb: f.minVramGb,
+    ...(f.gpuMemoryGb > 0 ? { gpuMemoryGb: f.gpuMemoryGb } : {}),
     message:
       f.fit === "wont-fit"
         ? `Requires ${f.minVramGb} GiB (${f.source}), you have ${memory.totalGb} GiB`

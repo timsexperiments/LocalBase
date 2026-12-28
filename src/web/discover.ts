@@ -122,6 +122,8 @@ const annotationView = (v: unknown): AnnotationView | undefined => {
 interface FitView {
   readonly Verdict: string
   readonly MinVramGB: number
+  /** What it needs of a GPU with memory of its own; 0 when the computer has none. */
+  readonly GPUMemoryGB: number
 }
 
 interface ChoiceData {
@@ -154,7 +156,10 @@ const choiceData = (v: unknown): ChoiceData => {
     Quant: sp(v, "quant"),
     ModelID: s(v, "modelId"),
     Existing: sp(v, "existing"),
-    Fit: fit === undefined ? undefined : { Verdict: s(fit, "verdict"), MinVramGB: n(fit, "minVramGb") },
+    Fit:
+      fit === undefined
+        ? undefined
+        : { Verdict: s(fit, "verdict"), MinVramGB: n(fit, "minVramGb"), GPUMemoryGB: n(fit, "gpuMemoryGb") },
     Problem: problemOf(start),
     Annotation: annotationView(obj(v, "annotation"))
   }
@@ -327,10 +332,12 @@ const feedStatus = (a: AnnotationView | undefined, showRevision: boolean): strin
 /** The room for each memory figure of these files. */
 const roomsFor = Effect.fnUntraced(function* (u: UI, previews: ReadonlyArray<PreviewData | undefined>) {
   const rooms = new Map<string, Room>()
+  if (!previews.some((p) => p?.Choices.some((c) => c.Fit !== undefined))) return rooms
+  const gpu = yield* u.d.gpu ?? Effect.succeed(undefined)
   for (const p of previews) {
     for (const c of p?.Choices ?? []) {
       const key = roomKey(p, c)
-      if (c.Fit !== undefined && !rooms.has(key)) rooms.set(key, yield* roomFor(u, p?.Kind ?? "", c.Fit.MinVramGB))
+      if (c.Fit !== undefined && !rooms.has(key)) rooms.set(key, yield* roomFor(u, p?.Kind ?? "", c.Fit, gpu))
     }
   }
   return rooms

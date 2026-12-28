@@ -35,9 +35,13 @@ export const installWeights = (root: string, id: string) => {
   writeMoEGGUF(llmFile(root, file.filename), file.expectedSizeBytes)
 }
 
-/** A user catalog chat model whose one file holds content, installed; the file's path. */
-export const tinyChat = async (root: string, id: string, content = "GGUF"): Promise<string> => {
-  const filename = `${id}.gguf`
+/** A user catalog chat model whose one file holds content, installed; the file's path. Two may name one file. */
+export const tinyChat = async (
+  root: string,
+  id: string,
+  content = "GGUF",
+  filename = `${id}.gguf`
+): Promise<string> => {
   await run(
     writeUserEntry(root, {
       ...entry("qwen3.5-4b-q4_k_m"),

@@ -11,13 +11,13 @@ import { importedDir } from "../acquire/plan.ts"
 import type { Catalog } from "../catalog/catalog.ts"
 import type { Spec } from "../catalog/spec.ts"
 import { canBeDefaultLlm, ineligible } from "../conf/conf.ts"
+import { OperationBusyError, withOperation } from "../lease/lease.ts"
 import { modelKind, validId } from "../models/model.ts"
 import { BusyError, NotLoadedError } from "../runtime/errors.ts"
 import type { Actor } from "../shared/changeLog.ts"
 import { type Refused, refused, Unavailable } from "../shared/refusal.ts"
 import type { Config } from "../store/config.ts"
 import { artifactPaths, asFailure, type Checked, factsOf, ManagementFailure, safeFile } from "./files.ts"
-import { deleteImport } from "./imports.ts"
 import { type Entry, type Library, NotFoundError } from "./library.ts"
 import type { ModelManagement } from "./management.ts"
 import { loadedRuntime } from "./unload.ts"
@@ -36,6 +36,8 @@ export interface Removal {
   readonly bytes: number
   /** The models that keep some of its files. */
   readonly sharedWith: ReadonlyArray<string>
+  /** Models that are installed but off, whose files are these too: they go with it. */
+  readonly alsoGone: ReadonlyArray<string>
 }
 
 /** The files as a file system that ignores case tells them apart. */
@@ -55,6 +57,7 @@ export const planRemoval = (c: RemovalContext, spec: Spec): Checked<Removal> => 
     })
   const kept = new Set<string>()
   const sharedWith: Array<string> = []
+  const off: Array<{ readonly id: string; readonly shared: ReadonlyArray<string> }> = []
   for (const other of c.catalog.all()) {
     if (other.modelId === spec.modelId) continue
     const paths = artifactPaths(c.rootDir, other)
@@ -65,7 +68,10 @@ export const planRemoval = (c: RemovalContext, spec: Spec): Checked<Removal> => 
     const complete = Result.isFailure(facts) || facts.success.installed
     const uses =
       c.held.has(other.modelId) || (chosen && complete) || paths.some((p) => !ownKeys.has(pathKey(p)) && here(p))
-    if (!uses) continue
+    if (!uses) {
+      if (Result.isSuccess(facts) && facts.success.installed) off.push({ id: other.modelId, shared })
+      continue
+    }
     for (const p of shared) kept.add(pathKey(p))
     if (shared.some(here)) sharedWith.push(other.modelId)
   }
@@ -79,7 +85,8 @@ export const planRemoval = (c: RemovalContext, spec: Spec): Checked<Removal> => 
       if (info.success !== undefined) files.push({ path: p, bytes: info.success.size })
     }
   }
-  return Result.succeed({ files, bytes: files.reduce((n, f) => n + f.bytes, 0), sharedWith })
+  const alsoGone = off.filter(({ shared }) => shared.some((p) => !kept.has(pathKey(p)))).map(({ id }) => id)
+  return Result.succeed({ files, bytes: files.reduce((n, f) => n + f.bytes, 0), sharedWith, alsoGone })
 }
 
 /** A model as the configuration names it. */
@@ -88,20 +95,18 @@ interface Named {
   readonly modelId: string
 }
 
-/** The model that takes over as the default of the kind; undefined when nothing else here can. */
+/** The model that takes over as the default of the kind; undefined when nothing else that is on can. */
 export const nextDefault = (c: Omit<RemovalContext, "held">, { kind, modelId }: Named): Spec | undefined => {
-  const usable = c.catalog.all().filter((s) => {
-    if (s.kind !== kind || s.modelId === modelId || ineligible(s, c.config.allowExperimental) !== "") return false
-    if (kind === "llm" && !canBeDefaultLlm(s)) return false
+  const { active, defaultLlms = [], selected } = c.config
+  const inOrder = [...(kind === "llm" ? defaultLlms : []), active[kind] ?? "", ...(selected[kind] ?? [])]
+  for (const id of inOrder) {
+    const s = c.catalog.byId(id)
+    if (s === undefined || s.kind !== kind || id === modelId) continue
+    if (ineligible(s, c.config.allowExperimental) !== "" || (kind === "llm" && !canBeDefaultLlm(s))) continue
     const facts = factsOf(c.rootDir, s)
-    return Result.isSuccess(facts) && facts.success.installed
-  })
-  const preferred = [...((kind === "llm" ? c.config.defaultLlms : undefined) ?? []), ...(c.config.selected[kind] ?? [])]
-  for (const id of preferred) {
-    const found = usable.find((s) => s.modelId === id)
-    if (found !== undefined) return found
+    if (Result.isSuccess(facts) && facts.success.installed) return s
   }
-  return usable[0]
+  return undefined
 }
 
 /**
@@ -110,29 +115,29 @@ export const nextDefault = (c: Omit<RemovalContext, "held">, { kind, modelId }: 
  */
 export const deselect = (rootDir: string, catalog: Catalog, config: Config, model: Named): void => {
   const { kind, modelId } = model
-  const next = config.active[kind] === modelId ? nextDefault({ rootDir, catalog, config }, model) : undefined
-  if (kind === "llm" && config.active[kind] === modelId && next === undefined) return
-  const selected = (config.selected[kind] ?? []).filter((id) => id !== modelId)
-  if (config.active[kind] === modelId) {
-    config.active[kind] = next?.modelId ?? ""
-    if (next !== undefined && !selected.includes(next.modelId)) selected.push(next.modelId)
+  const active = config.active[kind] === modelId
+  const listed = kind === "llm" && config.defaultLlms?.includes(modelId) === true
+  const rest = (config.defaultLlms ?? []).filter((id) => id !== modelId)
+  const listEnds = listed && rest.length < 2
+  if (active || listEnds) {
+    const next = nextDefault({ rootDir, catalog, config }, model)
+    if (kind === "llm" && active && next === undefined) return
+    if (active || next !== undefined) config.active[kind] = next?.modelId ?? ""
   }
-  config.selected[kind] = selected
-  if (config.defaultLlms?.includes(modelId) === true) {
-    const rest = config.defaultLlms.filter((id) => id !== modelId)
-    config.defaultLlms = rest.length >= 2 ? rest : undefined
-    if (rest.length === 1) config.active["llm"] = rest[0]!
-  }
+  config.selected[kind] = (config.selected[kind] ?? []).filter((id) => id !== modelId)
+  if (listed) config.defaultLlms = listEnds ? undefined : rest
 }
 
-const inUse = () =>
+export const inUse = () =>
   refused(409, "model_busy", "This model is working on something. Wait for it to finish, or stop it, then try again.")
 
-/** Frees the model's memory, or refuses while something runs on it. */
+const isStarting = () => refused(409, "model_busy", "This model is starting. Wait until it is ready, then try again.")
+
+/** Frees the model's memory, or refuses while it starts or something runs on it. */
 const release = (models: ModelManagement, id: string) =>
   Effect.gen(function* () {
     const loaded = loadedRuntime(models, id)
-    if (loaded === undefined) return
+    if (loaded === undefined) return models.heldModels().has(id) ? yield* isStarting() : undefined
     yield* loaded.unload(id, 0).pipe(
       Effect.catch((e) => {
         if (e instanceof NotLoadedError) return Effect.succeed(0)
@@ -173,26 +178,28 @@ export const importBytes = (rootDir: string, e: Entry): Checked<number> => {
   })
 }
 
-const removeImport = (models: ModelManagement, library: Library, e: Entry) =>
+const deleteImportFiles = (models: ModelManagement, library: Library, e: Entry) =>
   Effect.gen(function* () {
-    if (models.installing !== "") {
-      return yield* refused(409, "conflict", "Wait for the current installation to finish.")
-    }
     const bytes = importBytes(library.root.dir, e)
     if (Result.isFailure(bytes)) return yield* Effect.fail(bytes.failure)
-    yield* release(models, e.model.id)
     if (models.heldModels().has(e.model.id)) return yield* inUse()
-    const named = { kind: modelKind(e.model), modelId: e.model.id }
-    const config = models.llm.config()
-    if (config.active[named.kind] === named.modelId || config.selected[named.kind]?.includes(named.modelId)) {
-      yield* models.updateConfig((c) => {
-        deselect(library.root.dir, models.opts.catalog, c, named)
-        return Result.succeed(undefined)
-      })
-    }
-    yield* deleteImport(library, e).pipe(Effect.mapError(asFailure))
+    yield* library.deleteImported(e)
     return bytes.success
   })
+
+/** Refuses the removal of an import that couldn't finish, before anything is unloaded or changed. */
+const checkImport = (models: ModelManagement, library: Library, e: Entry) =>
+  Effect.suspend(() => {
+    if (models.installing !== "") return refused(409, "conflict", "Wait for the current installation to finish.")
+    return Effect.asVoid(Effect.fromResult(importBytes(library.root.dir, e)))
+  })
+
+const filesKept = () =>
+  refused(
+    409,
+    "conflict",
+    "Something else is changing the models on this computer, so this one was not removed and its files are still here. Try again in a moment."
+  )
 
 /** Removes a catalog model or an import; the bytes it freed. */
 export const removeModel = Effect.fn("library.remove")(function* (
@@ -202,17 +209,40 @@ export const removeModel = Effect.fn("library.remove")(function* (
   actor: Actor
 ) {
   const spec = models.opts.catalog.byId(id)
-  let freed: number
-  if (spec === undefined) {
-    const entry = library === undefined ? undefined : yield* library.importedById(id).pipe(Effect.mapError(asFailure))
-    if (library === undefined || entry === undefined) return yield* new NotFoundError()
-    freed = yield* removeImport(models, library, entry)
-  } else {
-    yield* models.checkRemoval(spec)
-    yield* release(models, id)
-    if (models.heldModels().has(id)) return yield* inUse()
-    freed = yield* models.removeInstalled(spec)
-  }
+  const entry =
+    spec !== undefined || library === undefined
+      ? undefined
+      : yield* library.importedById(id).pipe(Effect.mapError(asFailure))
+  let kind: string
+  let check: Effect.Effect<void, Refused | ManagementFailure>
+  let deleteFiles: Effect.Effect<number, unknown>
+  if (spec !== undefined) {
+    ;({ kind } = spec)
+    check = models.checkRemoval(spec)
+    deleteFiles = models.deleteFiles(spec)
+  } else if (library !== undefined && entry !== undefined) {
+    kind = modelKind(entry.model)
+    check = checkImport(models, library, entry)
+    deleteFiles = deleteImportFiles(models, library, entry)
+  } else return yield* new NotFoundError()
+  yield* check
+  // The lease comes first, so that a root something else is changing leaves the model as it was.
+  const freed = yield* withOperation(
+    models.opts.root.dir,
+    "remove model",
+    Effect.gen(function* () {
+      yield* check
+      yield* release(models, id)
+      yield* models.deselect({ kind, modelId: id })
+      return yield* deleteFiles
+    })
+  ).pipe(
+    Effect.mapError((e) => {
+      if (e instanceof OperationBusyError) return filesKept()
+      return e instanceof Unavailable ? e : asFailure(e)
+    })
+  )
+  if (spec !== undefined) yield* models.noteRemoved(id)
   yield* models.opts.changes.changed("models", actor, { action: "remove", targetKind: "model", targetId: id })
   return freed
 }, Effect.uninterruptible)

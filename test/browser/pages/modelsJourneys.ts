@@ -29,6 +29,25 @@ export const MODEL_JOURNEYS: ReadonlyArray<Journey> = [
     }
   },
   {
+    name: "Models: removing a model deletes it, says what that freed, and leaves the others",
+    run: async ({ tab }) => {
+      const gone = MODELS.llm.findLast((id) => id.includes("embedding"))
+      if (gone === undefined) throw new Error("the gateway has no embedding model")
+      const row = (id: string) => `!!document.querySelector("#model-list a[href='/app/models/m/${id}']")`
+      await tab.open("/app/models")
+      need(await tab.evaluate(row(gone)), "the model is not listed")
+      await tab.open(`/app/models/m/${gone}`)
+      await tab.evaluate(click("[data-open-sheet=remove-model]"))
+      await tab.until("the question", `document.querySelector("#remove-model").open`)
+      await tab.evaluate(click("#remove-model button[type=submit]"))
+      await tab.until("what it freed", `/is free again/.test(document.querySelector("#main")?.textContent)`)
+      need(!(await tab.evaluate(row(gone))), "the removed model is still listed")
+      need(await tab.evaluate(row(CHAT)), "another model went too")
+      await tab.open(`/app/models/m/${gone}`)
+      need(!(await tab.evaluate(`!!document.querySelector("#remove-model")`)), "it can be removed again")
+    }
+  },
+  {
     name: "Connect: a key is named after its app, and the page says when its first request arrives",
     run: async ({ tab, gateway }) => {
       await tab.open("/app/connect")
@@ -50,7 +69,7 @@ export const MODEL_JOURNEYS: ReadonlyArray<Journey> = [
       )
       await tab.open("/app/admin?section=keys")
       need(
-        await tab.evaluate(`/Zed[^]*Last used today/.test(document.querySelector("#main").textContent)`),
+        await tab.evaluate(`/Zed[^]*Last counted use today/.test(document.querySelector("#main").textContent)`),
         "no last use"
       )
     }

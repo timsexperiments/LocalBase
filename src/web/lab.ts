@@ -9,6 +9,7 @@ import { randomBytes } from "node:crypto"
 import { Effect } from "effect"
 import * as Auth from "../auth/auth.ts"
 import * as CatalogSpec from "../catalog/spec.ts"
+import { isDefault } from "../store/config.ts"
 import { apiErrorMessage } from "./api.ts"
 import type { Data, UI } from "./core.ts"
 import { type Req, type Res, formFile, multipartValue, notFound, serveContent } from "./http.ts"
@@ -132,7 +133,7 @@ export const labModels = (u: UI, kind: string): Array<LabModel> => {
     out.push({
       ID: id,
       Name: s !== undefined ? CatalogSpec.name(s) : id,
-      Active: id === cfg.active[kind],
+      Active: isDefault(cfg, kind, id),
       EnglishOnly: false,
       Edits: false
     })

@@ -18,6 +18,7 @@ import { hasTask, modelSource, totalBytes } from "../models/model.ts"
 import { type MachineMemory, machineMemory } from "../memory/host.ts"
 import { describeLaunchShape } from "../meta/labels.ts"
 import { fitFor, modelFit } from "../runtime/fit.ts"
+import { type Config, isDefault } from "../store/config.ts"
 import type { ObservedPeak } from "../store/records.ts"
 import { type Data, TASK_NAMES, type UI } from "./core.ts"
 import { EMPTY_HOST, type HostReading, busyWith } from "./host.ts"
@@ -75,7 +76,7 @@ export const freeDisk = (dir: string): number => {
   }
 }
 
-const emptyConfig = { selected: {} as Record<string, Array<string>>, active: {} as Record<string, string> }
+const emptyConfig: Pick<Config, "selected" | "active" | "defaultLlms"> = { selected: {}, active: {} }
 
 export interface Row {
   readonly ID: string
@@ -156,7 +157,7 @@ const rows = Effect.fnUntraced(function* (u: UI, r: Req) {
       DiskBytes: disk,
       Trust: s.trust,
       Enabled: (cfg.selected[s.kind] ?? []).includes(s.modelId) || cfg.active[s.kind] === s.modelId,
-      Default: cfg.active[s.kind] === s.modelId,
+      Default: isDefault(cfg, s.kind, s.modelId),
       Loaded: live.has(s.modelId),
       Busy: live.get(s.modelId) === true,
       MemoryGB: 0,
@@ -589,7 +590,7 @@ export const details = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
     Download: card,
     Action: row.Installed && on ? mainAction(u, r, id, t) : undefined,
     Off: row.Installed && !on,
-    IsDefault: cfg.active[s.kind] === id,
+    IsDefault: isDefault(cfg, s.kind, id),
     UsedFor: row.Installed && on ? DEFAULT_FOR[s.kind] : undefined,
     CanManage: canManage,
     Remove: row.Installed && canManage ? removalOf(u, s, yield* u.readHost(r)) : undefined,

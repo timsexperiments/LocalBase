@@ -367,6 +367,7 @@
     <h2 id="keys-title" class="list-label my-0">Keys · {{len .Keys}}</h2>
     {{if .CanManageKeys}}<button type="button" class="btn btn-primary rounded-full" data-open-sheet="new-key" aria-haspopup="dialog">{{template "icon-plus"}}Create API key</button>{{end}}
   </div>
+  {{if .ShowsKeyUse}}<p class="mb-2 text-sm text-muted">Use is counted for chats, pictures, speech and other model work, not for reading lists, and only while <a class="underline" href="/app/usage">Usage</a> is counting.</p>{{end}}
   <ul class="list-group" aria-label="API keys">
     {{range .Keys}}{{$k := .Key}}{{$active := eq .Status "Active"}}
     <li class="px-4 py-3">

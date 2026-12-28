@@ -6,6 +6,8 @@
  */
 import { Effect } from "effect"
 import { GIB } from "../memory/estimate.ts"
+import type { GPUMemory } from "../memory/specs.ts"
+import { RESERVE_BYTES } from "../placement/placement.ts"
 import type { UI } from "./core.ts"
 
 /** now | close-others | never, or "" when it can't be told. */
@@ -20,22 +22,35 @@ const WORDS: Readonly<Record<Room, string>> = {
 
 export const roomWords = (room: string): string => WORDS[room as Room] ?? ""
 
-/** The room for a model of this kind that asks for `gib` of memory, by the same rule as a real start. */
-export const roomFor = Effect.fnUntraced(function* (u: UI, kind: string, gib: number) {
+/**
+ * The room for a model of this kind with this estimate. A GPU with memory of its own holds what it can of a
+ * chat model, and system memory the rest. It must hold all that any other model asks of it.
+ */
+export const roomFor = Effect.fnUntraced(function* (
+  u: UI,
+  kind: string,
+  need: { readonly MinVramGB: number; readonly GPUMemoryGB: number },
+  gpu?: Pick<GPUMemory, "freeBytes" | "totalBytes">
+) {
   const { memory } = u.d
-  if (memory === undefined || gib <= 0) return ""
-  const bytes = gib * GIB
-  const demand = {
-    unifiedBytes: bytes,
-    hostBytes: bytes,
-    // On a computer whose GPU has its own memory, the figure says nothing of that.
-    acceleratorBytes: memory.topology().unified ? bytes : 0,
-    confidence: "estimated",
+  if (memory === undefined || need.MinVramGB <= 0) return ""
+  const bytes = need.MinVramGB * GIB
+  const onGpu = need.GPUMemoryGB * GIB
+  const splits = kind === "llm"
+  const ask = (host: number) => {
+    const acceleratorBytes = memory.topology().unified ? host : 0
     // A chat model gives up some of its context and the reserve before it is refused.
-    tight: kind === "llm"
+    const demand = { unifiedBytes: host, hostBytes: host, acceleratorBytes, confidence: "estimated", tight: splits }
+    return Effect.map(memory.preview(demand, [kind]), ({ err }) => err)
   }
-  const { err } = yield* memory.preview(demand, [kind])
-  if (err === undefined) return "now"
-  if (err.permanent) return "never"
+  const free = Math.max(0, (gpu?.freeBytes ?? 0) - RESERVE_BYTES)
+  const most = Math.max(0, (gpu?.totalBytes ?? 0) - RESERVE_BYTES)
+  if (gpu !== undefined && !splits && onGpu > most) return "never"
+  const err = yield* ask(splits ? Math.max(0, bytes - free) : bytes)
+  if (err === undefined) return gpu !== undefined && !splits && onGpu > free ? "close-others" : "now"
+  if (err.permanent) {
+    const everFits = splits && gpu !== undefined && (yield* ask(Math.max(0, bytes - most)))?.permanent !== true
+    return everFits ? "close-others" : "never"
+  }
   return err.reason === "measurement-unavailable" ? "" : "close-others"
 })

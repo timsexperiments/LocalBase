@@ -8,6 +8,7 @@ import { importBytes, nextDefault, planRemoval } from "../library/remove.ts"
 import { modelKind, modelSource } from "../models/model.ts"
 import type { UI } from "./core.ts"
 import type { HostReading } from "./host.ts"
+import { isDefault } from "../store/config.ts"
 import { goTo, type Req, type Res } from "./http.ts"
 import { num, record } from "./json.ts"
 
@@ -23,6 +24,8 @@ export interface RemovalView {
   readonly Next: string
   /** The models that keep some of its files. */
   readonly Shared: string
+  /** The models that are off and go with it, since these are their files too. */
+  readonly AlsoGone: string
   readonly Import: boolean
   /** It was imported from a file on this computer, which stays. */
   readonly LocalFile: boolean
@@ -48,12 +51,12 @@ export const removalOf = (u: UI, model: CatalogSpec.Spec | Entry, h: HostReading
   const isEntry = "imported" in model
   const id = isEntry ? model.model.id : model.modelId
   const kind = isEntry ? modelKind(model.model) : model.kind
-  const isDefault = config.active[kind] === id
-  const next = isDefault ? nextDefault(context, { kind, modelId: id }) : undefined
+  const Default = isDefault(config, kind, id)
+  const next = Default ? nextDefault(context, { kind, modelId: id }) : undefined
   const view = {
     ID: id,
     Loaded: held.has(id),
-    Default: isDefault,
+    Default,
     Next: next === undefined ? "" : CatalogSpec.name(next)
   }
   if (isEntry) {
@@ -61,7 +64,15 @@ export const removalOf = (u: UI, model: CatalogSpec.Spec | Entry, h: HostReading
     if (Result.isFailure(bytes)) return undefined
     const Name = model.model.name === "" ? id : model.model.name
     const LocalFile = modelSource(model.model).kind === "local"
-    return { ...view, Name, Bytes: bytes.success, Shared: "", Import: true, LocalFile } satisfies RemovalView
+    return {
+      ...view,
+      Name,
+      Bytes: bytes.success,
+      Shared: "",
+      AlsoGone: "",
+      Import: true,
+      LocalFile
+    } satisfies RemovalView
   }
   const plan = planRemoval({ ...context, held }, model)
   if (Result.isFailure(plan) || plan.success.files.length === 0) return undefined
@@ -70,6 +81,7 @@ export const removalOf = (u: UI, model: CatalogSpec.Spec | Entry, h: HostReading
     Name: CatalogSpec.name(model),
     Bytes: plan.success.bytes,
     Shared: plan.success.sharedWith.map(nameOf).join(", "),
+    AlsoGone: plan.success.alsoGone.map(nameOf).join(", "),
     Import: false,
     LocalFile: false
   } satisfies RemovalView

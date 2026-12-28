@@ -11,7 +11,7 @@ import type { Data, UI } from "./core.ts"
 import * as F from "./funcs.ts"
 import { hostName } from "./host.ts"
 import { type Req, type Res, goTo, notFound, redirect } from "./http.ts"
-import { field, num, optionalNumber, record, records, str } from "./json.ts"
+import { num, optionalNumber, record, records, str } from "./json.ts"
 import { isObject } from "../shared/guards.ts"
 import { removalOf } from "./removal.ts"
 import { type CatalogRow, catalogRows, freeDisk, installedBytes, task } from "./models.ts"
@@ -308,7 +308,20 @@ const installWords = (detail: string): string => {
   return "Working on it."
 }
 
-export const readInstall = Effect.fnUntraced(function* (u: UI, r: Req, id: string) {
+/** Every model's install state, and why it couldn't be read ("" when it could). */
+export const readInstalls = (u: UI, r: Req) =>
+  u.api(r, "GET", "/_localbase/model-management", undefined, record).pipe(
+    Effect.match({
+      onSuccess: (answer) => ({ models: records(answer.models), msg: "" }),
+      onFailure: (e) => ({ models: [], msg: e.message })
+    })
+  )
+
+export const readInstall = (u: UI, r: Req, id: string) =>
+  Effect.map(readInstalls(u, r), ({ models, msg }) => ({ v: installOf(u, models, id), msg }))
+
+/** One model's install, from the state of them all. */
+export const installOf = (u: UI, models: ReadonlyArray<Record<string, unknown>>, id: string): WelcomeInstall => {
   const v: WelcomeInstall = {
     ID: id,
     Name: id,
@@ -325,9 +338,7 @@ export const readInstall = Effect.fnUntraced(function* (u: UI, r: Req, id: strin
   }
   const s = u.d.catalog?.byId(id)
   if (s !== undefined) v.Name = CatalogSpec.name(s)
-  const answer = yield* Effect.result(u.api(r, "GET", "/_localbase/model-management", undefined, record))
-  if (Result.isFailure(answer)) return { v, msg: answer.failure.message }
-  for (const m of records(field(answer.success, "models"))) {
+  for (const m of models) {
     if (m.id !== id) continue
     v.Installed = m.installed === true
     const op = isObject(m.operation) ? m.operation : undefined
@@ -352,8 +363,8 @@ export const readInstall = Effect.fnUntraced(function* (u: UI, r: Req, id: strin
       }
     }
   }
-  return { v, msg: "" }
-})
+  return v
+}
 
 /** Makes the finished model the one new chats use, and says where to go. */
 const finishInstall = Effect.fnUntraced(function* (u: UI, r: Req, id: string) {

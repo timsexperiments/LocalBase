@@ -229,8 +229,6 @@ export const dayText = (s: string, now: Date = new Date()): string => {
 /** When each key was last used, from the hourly totals. */
 export interface KeyUse {
   readonly last: ReadonlyMap<string, string>
-  readonly recording: boolean
-  readonly retentionDays: number
 }
 
 export const keyUseOf = (v: unknown): KeyUse => {
@@ -239,15 +237,17 @@ export const keyUseOf = (v: unknown): KeyUse => {
   for (const g of records(report.groups)) {
     if (isObject(g.principal) && g.principal.kind === "api-key") last.set(str(g.principal.id), str(g.lastHour))
   }
-  return { last, recording: report.recording === true, retentionDays: num(report.retentionDays) }
+  return { last }
 }
 
-/** A key's last use in words, or "" when the totals can't tell. */
+/**
+ * A key's last use in words, or "" when the totals can't tell. A key without one may still have been used:
+ * for what isn't counted, while counting was off, or in totals since cleared.
+ */
 export const lastUseText = (use: KeyUse | undefined, id: string): string => {
   const day = dayText(use?.last.get(id) ?? "")
-  if (day !== "") return "Last used " + day
-  if (use === undefined || !use.recording || use.retentionDays <= 0) return ""
-  return `Not used in the last ${use.retentionDays} days`
+  if (day !== "") return "Last counted use " + day
+  return use === undefined ? "" : "No use counted"
 }
 
 /** The signed-in person's verified email, if any. */

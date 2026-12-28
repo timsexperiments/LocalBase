@@ -123,8 +123,9 @@
     <form class="grid gap-3 px-4 pb-2" hx-post="/app/models/remove/{{.ID}}" hx-target="find [data-outcome]" hx-swap="innerHTML" hx-disabled-elt="find button">
       <p>{{if .Import}}This deletes the copy LocalBase keeps{{else}}This deletes its files from this computer{{end}}{{if .Bytes}} and frees {{size .Bytes}}{{end}}.{{if .LocalFile}} The file you imported stays where it is.{{else if .Import}} To use it again, you import it again.{{else}} You can download it again later.{{end}}</p>
       {{if .Loaded}}<p>It is loaded now, so it leaves memory first.</p>{{end}}
-      {{if .Default}}<p>{{if .Next}}It is the default. {{.Next}} takes its place.{{else}}It is the default, and nothing else here can take its place. What uses it stops working until you get another model.{{end}}</p>{{end}}
+      {{if .Default}}<p>{{if .Next}}It is the default. {{.Next}} takes its place.{{else}}It is the default, and nothing else that is on can take its place. What uses it stops working until you get or turn on another model.{{end}}</p>{{end}}
       {{if .Shared}}<p>Files it shares with {{.Shared}} stay.</p>{{end}}
+      {{if .AlsoGone}}<p>This also removes {{.AlsoGone}}, which is off and uses the same files.</p>{{end}}
       <div data-outcome></div>
       <button type="submit" class="btn btn-danger w-full">Remove</button>
     </form>

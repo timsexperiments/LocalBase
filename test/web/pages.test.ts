@@ -4,7 +4,7 @@
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
 import { run } from "../library/helpers.ts"
-import { type AppOptions, CHAT_MODEL, computer, expectText, openApp } from "./harness.ts"
+import { type AppOptions, CHAT_MODEL, OTHER_CHAT_MODEL, computer, expectText, openApp } from "./harness.ts"
 
 const GIB = 2 ** 30
 const LISTING_VOICES = {
@@ -203,6 +203,16 @@ const twoPictures = await computer({
   selected: { image: [OTHER_IMAGE, IMAGE] },
   active: { image: OTHER_IMAGE }
 })
+const Q4 = "flux2-klein-4b-q4_0"
+const Q8 = "flux2-klein-4b-q8_0"
+const twins = await computer({ installed: [Q4, Q8], selected: { image: [Q4, Q8] }, active: { image: Q4 } })
+const bothChats = await computer({
+  installed: [CHAT_MODEL, OTHER_CHAT_MODEL],
+  selected: { llm: [OTHER_CHAT_MODEL, CHAT_MODEL] },
+  active: { llm: OTHER_CHAT_MODEL }
+})
+const listed = { ...bothChats.llm.config(), defaultLlms: [CHAT_MODEL, OTHER_CHAT_MODEL] }
+const ordered = { ...bothChats, llm: { ...bothChats.llm, config: () => listed } }
 const notOnDisk = await computer({ selected: { image: [IMAGE] } })
 
 type State = [name: string, app: AppOptions, path: string, says: Array<string>, never?: Array<string>]
@@ -331,7 +341,7 @@ describe("models", () => {
       [
         `href="/app/chat?model=${CHAT_MODEL}"`,
         "Remove, frees ",
-        "It is the default, and nothing else here can take its place.",
+        "It is the default, and nothing else that is on can take its place.",
         `hx-post="/app/models/remove/${CHAT_MODEL}"`
       ],
       ["/app/models/get/install"]
@@ -373,6 +383,26 @@ describe("models", () => {
       "/app/models/get?filter=images",
       ["Can edit pictures"],
       [">Chat · ", "· Chat ·"]
+    ],
+    [
+      "says which files stay with a model that shares them",
+      twins,
+      `/app/models/m/${Q4}`,
+      ["Files it shares with FLUX", " stay."],
+      ["This also removes"]
+    ],
+    [
+      "says the first of an ordered list is the default, whatever is active",
+      ordered,
+      `/app/models/m/${CHAT_MODEL}`,
+      ["It is the default. ", " takes its place."]
+    ],
+    [
+      "does not call the active model the default when a list says otherwise",
+      ordered,
+      `/app/models/m/${OTHER_CHAT_MODEL}`,
+      ["Remove, frees "],
+      ["It is the default"]
     ],
     ["lists specialist models", bare, "/app/models/get?filter=other", ["Embeddings"], [`id="start-here"`]],
     ["says nothing is loaded", bare, "/app/models/running", ["Nothing loaded"], ["unload-sheet-"]],
@@ -594,17 +624,19 @@ describe("admin", () => {
       "/app/admin?section=keys",
       [
         "Created Jan 5, 2026 · Expires Mar 4, 2999",
-        "Last used Feb 3, 2026",
+        "Last counted use Feb 3, 2026",
         "Created Jan 5, 2026 · No expiry",
-        "Not used in the last 30 days"
-      ]
+        "No use counted",
+        "not for reading lists"
+      ],
+      ["Not used"]
     ],
     [
       "says nothing of a key's use to who may not see it",
       { as: ["keys:read"], api: { ...admin(), "/_localbase/usage": { recording: true, retentionDays: 30 } } },
       "/app/admin?section=keys",
       ["laptop"],
-      ["Last used", "Not used"]
+      ["counted"]
     ],
     [
       "shows people to a reader without forms",
@@ -822,6 +854,14 @@ test("the model pages open, and say so, when measured memory can't be read", asy
   const app = openApp(deps)
   expectText((await app.get("/app/models")).body, ["Some memory figures couldn&#39;t be read"])
   expectText((await app.get(`/app/models/m/${CHAT_MODEL}`)).body, ["so this is its estimate"], ["no such table"])
+})
+
+test("Models reads the install state once, however many models there are", async () => {
+  const app = openApp({ ...bare, api: { "/_localbase/model-management": INSTALLING } })
+  await app.get("/app/models")
+  const paths = app.api.calls.map(({ path }) => path)
+  expect(paths.filter((path) => path === "/_localbase/model-management")).toHaveLength(1)
+  expect(paths.length).toBeLessThanOrEqual(5)
 })
 
 test("Hugging Face is asked only when a person sends a search", async () => {

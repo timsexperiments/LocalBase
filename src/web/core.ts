@@ -14,6 +14,7 @@ import type { Catalog } from "../catalog/catalog.ts"
 import { CAPABILITY_LABELS } from "../catalog/annotations.ts"
 import type { Library } from "../library/library.ts"
 import type { Controller } from "../memory/controller.ts"
+import type { GPUMemory } from "../memory/specs.ts"
 import type { DefaultChoice } from "../runtime/llm.ts"
 import type { Snapshot } from "../runtime/supervisor.ts"
 import type { LLMPlan } from "../runtime/plan.ts"
@@ -45,6 +46,8 @@ export interface Deps {
   readonly catalog?: Catalog | undefined
   readonly llm?: LLMView | undefined
   readonly memory?: Controller | undefined
+  /** The GPU models are placed on, when it has memory of its own that can be read. */
+  readonly gpu?: Effect.Effect<Pick<GPUMemory, "freeBytes" | "totalBytes"> | undefined> | undefined
   readonly noAuth?: boolean | undefined
   readonly rootDir?: string | undefined
   /** The signed-in browser identity of a request (undefined when none). */

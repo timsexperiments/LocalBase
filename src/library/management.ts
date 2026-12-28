@@ -11,7 +11,7 @@ import { dirname, join } from "node:path"
 import type { Catalog } from "../catalog/catalog.ts"
 import { loadRoot } from "../catalog/feed.ts"
 import type { Spec } from "../catalog/spec.ts"
-import { updateConfig } from "../conf/active.ts"
+import { updateConfig, updateConfigLeased } from "../conf/active.ts"
 import { enableInstalled, canBeDefaultLlm, ineligible } from "../conf/conf.ts"
 import * as Install from "../install/install.ts"
 import { REASON_INTERRUPTED, REASON_UNKNOWN, reasonOfCause } from "../install/reason.ts"
@@ -37,7 +37,7 @@ import {
   type Storage,
   storageAt
 } from "./files.ts"
-import { deselect, planRemoval, type Removal } from "./remove.ts"
+import { deselect, inUse, planRemoval, type Removal } from "./remove.ts"
 
 /** The runtimes model management reads and unloads. */
 export interface Runtimes {
@@ -247,13 +247,9 @@ export class ModelManagement {
 
   /** The models a runtime holds or is switching to. */
   referencedModels(): Set<string> {
-    const out = new Set<string>()
+    const out = this.heldModels()
     const id = this.llm.snapshot().modelId
     if (id !== "") out.add(id)
-    for (const svc of this.services()) {
-      const running = svc?.running() ?? ""
-      if (running !== "") out.add(running)
-    }
     return out
   }
 
@@ -262,12 +258,7 @@ export class ModelManagement {
    * not loaded is not among them.
    */
   heldModels(): Set<string> {
-    const out = new Set<string>(this.llm.loadedOrLoading())
-    for (const svc of this.services()) {
-      const running = svc?.running() ?? ""
-      if (running !== "") out.add(running)
-    }
-    return out
+    return new Set([this.llm, ...this.services()].flatMap((runtime) => runtime?.loadedOrLoading() ?? []))
   }
 
   /**
@@ -347,17 +338,22 @@ export class ModelManagement {
     )
   }
 
-  /** Changes the saved configuration under the root lease and hands it to the runtimes. */
-  updateConfig<E>(change: (c: Config) => Result.Result<void, E>): Effect.Effect<void, E | ManagementFailure> {
+  /** Changes the saved configuration and hands it to the runtimes. It takes the root lease, unless the caller holds it. */
+  updateConfig<E>(
+    change: (c: Config) => Result.Result<void, E>,
+    leased = false
+  ): Effect.Effect<void, E | ManagementFailure> {
     let rejected: E | undefined
     const checked = (c: Config) =>
       Result.mapError(change(c), (e) => {
         rejected = e
         return e
       })
-    return updateConfig(this.opts.root.dir, this.opts.store.sql, checked, this.publish).pipe(
-      Effect.mapError((e) => (e === rejected ? (e as E) : new ManagementFailure({ cause: e })))
-    )
+    const { root, store } = this.opts
+    const update = leased
+      ? updateConfigLeased(store.sql, checked, this.publish)
+      : updateConfig(root.dir, store.sql, checked, this.publish)
+    return update.pipe(Effect.mapError((e) => (e === rejected ? (e as E) : new ManagementFailure({ cause: e }))))
   }
 
   /** Takes up the catalog and configuration another process saved under this root. */
@@ -514,6 +510,8 @@ export class ModelManagement {
     if (!f.success.installed) return Result.fail(refused(409, "conflict", "Install the model first."))
     if (!selected.includes(modelId)) c.selected[kind] = [...selected, modelId]
     if (action === "activate") c.active[kind] = modelId
+    // Turning one on also replaces a default whose files are gone.
+    else enableInstalled(c, spec, this.opts.catalog, (other) => !this.missingFiles(other))
     return Result.succeed(undefined)
   }
 
@@ -533,48 +531,64 @@ export class ModelManagement {
     })
   }
 
-  /** Stops offering spec, then deletes its files; the bytes that freed. */
-  removeInstalled(spec: Spec): Effect.Effect<number, Refused | ManagementFailure> {
-    const self = this
-    return Effect.gen(function* () {
-      yield* self.updateConfig((c) => {
-        deselect(self.opts.root.dir, self.opts.catalog, c, spec)
-        return Result.succeed(undefined)
+  /** Stops offering a model that is on its way out, under the root lease the caller holds. */
+  deselect(model: { readonly kind: string; readonly modelId: string }): Effect.Effect<void, ManagementFailure> {
+    return this.updateConfig((c) => {
+      deselect(this.opts.root.dir, this.opts.catalog, c, model)
+      return Result.succeed(undefined)
+    }, true)
+  }
+
+  /** Deletes a deselected model's files, under the root lease the caller holds; the bytes that freed. */
+  deleteFiles(spec: Spec): Effect.Effect<number, Refused | ManagementFailure> {
+    return Effect.flatMap(this.savedConfig(), (saved) =>
+      Effect.suspend(() => (this.heldModels().has(spec.modelId) ? inUse() : this.unlink(spec, saved)))
+    )
+  }
+
+  /** Records that a model is gone, so its last install isn't what is told of it. */
+  noteRemoved(modelId: string): Effect.Effect<void> {
+    this.progress.operations.set(modelId, completed("remove"))
+    return this.progress.persist(true)
+  }
+
+  private savedConfig(): Effect.Effect<Config, ManagementFailure> {
+    return this.opts.store.loadConfig().pipe(Effect.mapError(asStoreFailure))
+  }
+
+  /** Deletes a model's files that no other model uses, all in one turn, so that no load starts between them. */
+  private unlink(spec: Spec, config: Config): Effect.Effect<number, Refused | ManagementFailure> {
+    return Effect.suspend(() => {
+      const plan = this.planRemoval(spec, config)
+      if (Result.isFailure(plan)) return Effect.fail(plan.failure)
+      return Effect.try({
+        try: () => {
+          for (const { path } of plan.success.files) fs.unlinkSync(path)
+          return plan.success.bytes
+        },
+        catch: (cause) => new ManagementFailure({ cause })
       })
-      const freed = yield* self.removeFiles(spec, true)
-      self.progress.operations.set(spec.modelId, completed("remove"))
-      yield* self.progress.persist(true)
-      return freed
     })
   }
 
-  /**
-   * Removes a model's files that no other model uses, under the root lease; the bytes that freed. The only
-   * chat model stays chosen when it goes, so `evenChosen` lets one be removed.
-   */
-  private removeFiles(spec: Spec, evenChosen = false): Effect.Effect<number, Refused | ManagementFailure> {
+  /** Deletes the files of a model that nothing has chosen or loaded. */
+  private removeFiles(spec: Spec): Effect.Effect<number, Refused | ManagementFailure> {
     const self = this
     const { kind, modelId } = spec
     return withOperation(
       this.opts.root.dir,
       "uninstall model",
       Effect.gen(function* () {
-        const fresh = yield* self.opts.store.loadConfig().pipe(Effect.mapError(asStoreFailure))
-        const chosen = (fresh.selected[kind] ?? []).includes(modelId) || fresh.active[kind] === modelId
-        const loaded = evenChosen ? self.heldModels() : self.referencedModels()
-        if ((chosen && !evenChosen) || loaded.has(modelId)) {
+        const saved = yield* self.savedConfig()
+        const chosen = (saved.selected[kind] ?? []).includes(modelId) || saved.active[kind] === modelId
+        if (chosen || self.referencedModels().has(modelId)) {
           return yield* refused(
             409,
             "conflict",
             "Disable the model and wait for runtime reconciliation before uninstalling."
           )
         }
-        const plan = self.planRemoval(spec, fresh)
-        if (Result.isFailure(plan)) return yield* Effect.fail(plan.failure)
-        for (const { path } of plan.success.files) {
-          yield* Effect.try({ try: () => fs.unlinkSync(path), catch: (e) => new ManagementFailure({ cause: e }) })
-        }
-        return plan.success.bytes
+        return yield* self.unlink(spec, saved)
       })
     ).pipe(Effect.mapError(asFailure))
   }

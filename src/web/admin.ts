@@ -108,6 +108,7 @@ const keyData = Effect.fnUntraced(function* (u: UI, r: Req, data: PageData) {
   const keys = yield* u.api(r, "GET", KEYS, undefined, (v) => records(record(v).keys).map(keyOf))
   data.Presets = PRESETS
   const use = keys.length === 0 ? undefined : yield* keyUse(u, r)
+  data.ShowsKeyUse = use !== undefined
   data.Keys = keys.map((k) => ({
     Key: k,
     Status: keyStatus(k),
