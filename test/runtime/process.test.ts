@@ -7,7 +7,8 @@ import * as net from "node:net"
 import { join } from "node:path"
 import {
   checkPortFree,
-  listsListener,
+  onlyClosedConnections,
+  portBusy,
   killAllBackends,
   LineSplitter,
   OUTPUT_LINE_BUFFER,
@@ -180,13 +181,48 @@ test("a port is free once its listener goes, and a held one is refused with its 
   expect(await failureOf(checkPortFree("127.0.0.1", (await listen("::")).port))).toBeDefined()
 }, 30_000)
 
-test("only a listener holds a port, not a connection that has closed", () => {
-  const table = (state: string, port: string) =>
-    `  sl  local_address rem_address   st tx_queue rx_queue\n   0: 0100007F:${port} 0100007F:8A78 ${state} 00000000:00000000\n`
-  expect(listsListener(table("0A", "46A0"), 18080)).toBe(true)
-  expect(listsListener(table("06", "46A0"), 18080)).toBe(false)
-  expect(listsListener(table("0A", "46A1"), 18080)).toBe(false)
-  expect(listsListener(table("0A", "0050"), 80)).toBe(true)
+/** Opens a port as the packaged servers do, with SO_REUSEPORT alone, which Bun can't. */
+const PERL_PORT = `
+  use Socket; $| = 1;
+  socket(S, PF_INET, SOCK_STREAM, 0);
+  setsockopt(S, SOL_SOCKET, 15, 1) if $ARGV[0] eq "closed";
+  bind(S, sockaddr_in(0, INADDR_LOOPBACK)) or die;
+  my ($port) = sockaddr_in(getsockname(S));
+  if ($ARGV[0] eq "closed") {
+    listen(S, 5);
+    if (!fork) { socket(C, PF_INET, SOCK_STREAM, 0); connect(C, sockaddr_in($port, INADDR_LOOPBACK)); my $x = <C>; exit }
+    accept(A, S); print A "x\\n"; close A; wait; close S;
+  }
+  print "$port\\n"; sleep 30;
+`
+
+const perlPort = async (state: "bound" | "closed") => {
+  const child = Bun.spawn(["perl", "-e", PERL_PORT, state], { stdout: "pipe", stderr: "inherit" })
+  afterTest(() => child.kill("SIGKILL"))
+  const { value } = await child.stdout.getReader().read()
+  return Number(new TextDecoder().decode(value))
+}
+
+test("a port that is bound and not listening yet is held", async () => {
+  expect(await Effect.runPromise(portBusy("127.0.0.1", await perlPort("bound")))).toBe(true)
+}, 30_000)
+
+test.if(process.platform === "linux")(
+  "a port a backend has just closed is free",
+  async () => {
+    expect(await Effect.runPromise(portBusy("127.0.0.1", await perlPort("closed")))).toBe(false)
+  },
+  30_000
+)
+
+test("only closed connections on the port itself, with no listener, leave it free", () => {
+  const row = (state: string, port = "46A0") => `   0: 0100007F:${port} 0100007F:8A78 ${state} 00000000:00000000\n`
+  expect(onlyClosedConnections(row("06"), 18080)).toBe(true)
+  expect(onlyClosedConnections(row("06", "0050"), 80)).toBe(true)
+  expect(onlyClosedConnections(row("06") + row("0A"), 18080)).toBe(false)
+  expect(onlyClosedConnections(row("01"), 18080)).toBe(false)
+  expect(onlyClosedConnections(row("06", "46A1"), 18080)).toBe(false)
+  expect(onlyClosedConnections("", 18080)).toBe(false)
 })
 
 test("a backend gets what it is launched with, and nothing else the gateway was started with", async () => {

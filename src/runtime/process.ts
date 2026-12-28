@@ -492,32 +492,39 @@ export const startupLogWith = Effect.fnUntraced(function* (proc: Process, marker
   return log
 })
 
-/** Whether /proc/net/tcp, or tcp6, lists a listener on the port. Its state is 0A. */
-export const listsListener = (table: string, port: number): boolean => {
+const LISTEN = "0A"
+const TIME_WAIT = "06"
+
+/**
+ * Whether a port refuses a bind only because connections to it closed a moment ago, from the contents of
+ * /proc/net/tcp and tcp6. A socket that is bound and not listening yet has no row there, so no row means held.
+ */
+export const onlyClosedConnections = (tables: string, port: number): boolean => {
   const local = ":" + port.toString(16).toUpperCase().padStart(4, "0")
-  return table.split("\n").some((line) => {
-    const [, address, , state] = line.trim().split(/\s+/)
-    return state === "0A" && address?.endsWith(local) === true
-  })
+  const states = tables
+    .split("\n")
+    .map((line) => line.trim().split(/\s+/))
+    .filter(([, address]) => address?.endsWith(local))
+    .map(([, , , state]) => state)
+  return states.includes(TIME_WAIT) && !states.includes(LISTEN)
 }
 
 /**
- * Whether a bind refused with EADDRINUSE was refused for a listener. The backends open their port with
- * SO_REUSEPORT alone, and for a minute after one closes, Linux refuses the port to a bind without it.
- * The next backend can still open it.
+ * Whether a bind refused with EADDRINUSE leaves the port to the next backend. whisper-server, sd-server and
+ * tts-server open theirs with SO_REUSEPORT alone. For a minute after one closes, Linux refuses the port to a
+ * bind without it, such as ours, but not to the next of them.
  */
-const heldByListener = (port: number): boolean => {
-  if (process.platform !== "linux") return true
+const freeForBackend = (port: number): boolean => {
+  if (process.platform !== "linux") return false
   try {
-    return ["/proc/net/tcp", "/proc/net/tcp6"].some(
-      (table) => fs.existsSync(table) && listsListener(fs.readFileSync(table, "latin1"), port)
-    )
+    const tables = ["/proc/net/tcp", "/proc/net/tcp6"].filter((table) => fs.existsSync(table))
+    return onlyClosedConnections(tables.map((table) => fs.readFileSync(table, "latin1")).join("\n"), port)
   } catch {
-    return true
+    return false
   }
 }
 
-/** Whether something holds the address: a connection, or a bind that a listener makes fail. */
+/** Whether something holds the address: a connection, or a bind that fails with EADDRINUSE. */
 export const portBusy = (host: string, port: number): Effect.Effect<boolean> =>
   Effect.callback<boolean>((resume) => {
     const sock = net.connect({ host, port })
@@ -533,7 +540,7 @@ export const portBusy = (host: string, port: number): Effect.Effect<boolean> =>
       // and a bind fails beside a listener a connection did not reach.
       const srv = net.createServer()
       srv.once("error", (e: NodeJS.ErrnoException) =>
-        resume(Effect.succeed(e.code === "EADDRINUSE" && heldByListener(port)))
+        resume(Effect.succeed(e.code === "EADDRINUSE" && !freeForBackend(port)))
       )
       srv.listen({ host, port, exclusive: true }, () => srv.close(() => resume(Effect.succeed(false))))
     }
