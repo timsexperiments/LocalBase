@@ -18,7 +18,7 @@ import {
   splitScript,
   wavePeaks
 } from "../../src/web/labspeech.ts"
-import { segment, transcriptSRT, transcriptVTT } from "../../src/web/labtranscript.ts"
+import { correctedText, segment, transcriptSRT, transcriptVTT } from "../../src/web/labtranscript.ts"
 import { type Reply, bytes, computer, expectText, openApp } from "./harness.ts"
 
 const RATE = 24000
@@ -206,6 +206,25 @@ describe("speaking a script", () => {
 describe("a transcript", () => {
   const segments = [segment(0, 1.5, "One"), segment(3661.25, 3662, "二")]
 
+  test("has web subtitles that keep what looks like markup as words", () => {
+    expect(transcriptVTT([segment(0, 1, "a <b> & c --> d")])).toContain("\na &lt;b&gt; &amp; c --&gt; d\n")
+  })
+
+  test.each<[string, string, Array<string>, Array<string>, string]>([
+    ["a changed line", "One two. Three", ["One two.", "Three"], ["One, two.", "Three"], "One, two. Three"],
+    ["a line taken out", "One two three", ["One", "two", "three"], ["One", "", "three"], "One three"],
+    [
+      "lines that touch, as in Chinese",
+      "你好。今天很好。",
+      ["你好。", "今天很好。"],
+      ["你们好。", "今天很好。"],
+      "你们好。今天很好。"
+    ],
+    ["the same line twice", "No. No.", ["No.", "No."], ["No.", "Yes."], "No. Yes."],
+    ["words that aren't the lines'", "Something else", ["One", "two"], ["One", "2"], "One 2"]
+  ])("is corrected in place with %s", (_, text, before, after, want) => {
+    expect(correctedText(text, before, after)).toBe(want)
+  })
   test("has subtitles in both formats", () => {
     expect(transcriptSRT(segments)).toBe(
       "1\n00:00:00,000 --> 00:00:01,500\nOne\n\n2\n01:01:01,250 --> 01:01:02,000\n二\n\n"
@@ -228,7 +247,7 @@ describe("a transcript", () => {
     notes.items.get("untimed")!.data.text = "One"
     const answer = await app.get(`/app/lab/runs/${id}/export?format=${format}`)
     expect(answer.status).toBe(status)
-    if (status === 200) expect(answer.headers.get("Content-Disposition")).toContain(`transcript.${format}`)
+    if (status === 200) expect(answer.headers.get("Content-Disposition")).toContain(`"talk.${format}"`)
   })
 
   test.each([

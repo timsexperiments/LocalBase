@@ -69,7 +69,7 @@ The adapter accepts one user message with text, JSON, or inline images supported
 
 ## Video example
 
-Copy [video.ts](../src/sdk/video.ts) into your server project and install `@ai-sdk/provider@4`. The adapter discovers the fixed profile, starts a job, polls for completion and downloads the MP4. It attempts cancellation on timeout or interruption. It supports text prompts and inline PNG conditioning for compatible models. Speech-driven video uses the native job API. This adapter is specific to LocalBase jobs.
+Copy [video.ts](../src/sdk/video.ts) into your server project and install `@ai-sdk/provider@4`. The adapter discovers the fixed profile, starts a job, polls for completion and downloads the MP4. It attempts cancellation on timeout or interruption. It supports text prompts, a `seed` and inline PNG conditioning for compatible models. Speech-driven video uses the native job API. This adapter is specific to LocalBase jobs.
 
 ```ts
 import { experimental_generateVideo as generateVideo } from "ai"

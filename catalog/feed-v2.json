@@ -2,7 +2,7 @@
   "format": "localbase-catalog-feed",
   "schemaVersion": 2,
   "minReaderVersion": 2,
-  "sha256": "49b6d54ec61be77083f5c78d1f4f81aa992cdfa0f303bb5f24df52a05aabd718",
+  "sha256": "20ae41daab29d8f3f1e67a37669c954edac3f19f54f7953c1339330eb1d5e251",
   "models": [
     {
       "modelId": "qwen3.5-4b-q4_k_m",
@@ -406,8 +406,7 @@
       ],
       "capabilities": [
         "speech-to-text",
-        "multilingual",
-        "translation"
+        "multilingual"
       ],
       "commercialStatus": "open",
       "catch": "MIT License.",
