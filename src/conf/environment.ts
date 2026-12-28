@@ -183,8 +183,8 @@ export const environment = {
     help: "Name to show for this computer"
   }),
   catalogFeedUrl: variable("LOCALBASE_CATALOG_FEED_URL", feedUrl, "", {
-    defaultText: SAVED,
-    help: "Catalog feed address"
+    defaultText: SAVED + ", or `off`",
+    help: "[Catalog feed](user-catalog.md#the-catalog-feed) address"
   }),
   gpuWorkingSetGb: variable(
     "LOCALBASE_GPU_WORKING_SET_GB",

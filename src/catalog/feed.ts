@@ -1,13 +1,14 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * The remote catalog feed: the project publishes its catalog, which a gateway downloads about once a
- * day, so new models arrive without a release. The document is checked as a whole (format, version,
+ * The remote catalog feed, off unless the user turns it on: the project publishes its catalog, which a
+ * gateway then downloads about once a day, so new models arrive without a release. It is off by default
+ * because it is not signed: its checksum shows damage, not who wrote it. The document is checked as a whole (format, version,
  * a sha256 of its body), then each entry like any catalog entry. The last good download under
  * `<root>/cache/catalog-feed/` is what every process loads; a failed refresh keeps it.
  *
- * The feed URL is `LOCALBASE_CATALOG_FEED_URL`, then `<root>/catalog-feed.json`, then
- * {@link DEFAULT_FEED_URL}.
+ * The feed URL is `LOCALBASE_CATALOG_FEED_URL`, then `<root>/catalog-feed.json`. With
+ * neither, nothing is downloaded.
  */
 import { Data, Effect, Option, Result, Schema } from "effect"
 import { createHash } from "node:crypto"
@@ -29,7 +30,9 @@ import { isObject } from "../shared/guards.ts"
 
 export const FEED_FORMAT = "localbase-catalog-feed"
 export const FEED_SCHEMA_VERSION = 2
-export const DEFAULT_FEED_URL = "https://raw.githubusercontent.com/timsexperiments/LocalBase/main/catalog/feed-v2.json"
+/** The feed this project publishes. */
+export const PUBLISHED_FEED_URL =
+  "https://raw.githubusercontent.com/timsexperiments/LocalBase/main/catalog/feed-v2.json"
 /** How old the cached feed may get before a check downloads it again (ms). */
 export const FEED_TTL = 24 * 60 * 60 * 1000
 /** How often the gateway checks the feed (ms). */
@@ -116,7 +119,7 @@ export const parseFeed = (text: string | Uint8Array): Result.Result<Feed, FeedEr
 
 // ---- settings
 
-/** The feed URL in force: environment, then the root's settings, then the default. url "" means off. */
+/** The feed URL in force: environment, then the root's settings, then off. url "" means off. */
 export interface FeedSettings {
   readonly url: string
   /** default | settings | environment */
@@ -140,12 +143,12 @@ export const feedSettings = (rootDir: string, fromEnv: string): FeedSettings => 
   try {
     bytes = fs.readFileSync(path)
   } catch {
-    return { url: DEFAULT_FEED_URL, source: "default", problem: "" }
+    return { url: "", source: "default", problem: "" }
   }
   const invalid = (why: string): FeedSettings => ({
-    url: DEFAULT_FEED_URL,
+    url: "",
     source: "default",
-    problem: `${path} is invalid (${why}); using the default feed.`
+    problem: `${path} is invalid (${why}); the feed is off.`
   })
   const parsed = parseJson(bytes)
   if (Result.isFailure(parsed)) return invalid("not JSON")
@@ -162,27 +165,13 @@ export const readFeedSettings = Effect.fnUntraced(function* (rootDir: string) {
   return feedSettings(rootDir, yield* valueOf(environment.catalogFeedUrl))
 })
 
-/** Saves a URL, "" to turn the feed off, or "default". */
+/** Saves a URL, or "" to turn the feed off. */
 export const writeFeedSettings = Effect.fnUntraced(function* (rootDir: string, url: string) {
-  const path = feedSettingsPath(rootDir)
-  if (url === "default") {
-    yield* Effect.try({
-      try: () => fs.rmSync(path),
-      catch: (e) => e
-    }).pipe(
-      Effect.catch((e) =>
-        typeof e === "object" && e !== null && "code" in e && e.code === "ENOENT"
-          ? Effect.void
-          : Effect.fail(new FeedError({ message: e instanceof Error ? e.message : String(e) }))
-      )
-    )
-    return
-  }
   if (url !== "") {
     const p = feedUrlProblem(url)
     if (p !== "") return yield* new FeedError({ message: p })
   }
-  yield* writePrivateChecked(path, `{\n  "url": ${marshal(url === "" ? null : url)}\n}\n`)
+  yield* writePrivateChecked(feedSettingsPath(rootDir), `{\n  "url": ${marshal(url === "" ? null : url)}\n}\n`)
 })
 
 // ---- cache

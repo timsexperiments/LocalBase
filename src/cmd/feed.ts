@@ -9,7 +9,15 @@ import { existsSync } from "node:fs"
 import { join } from "node:path"
 import { environment } from "../conf/environment.ts"
 import * as audit from "../audit/audit.ts"
-import { type FeedStatus, loadRoot, readFeedSettings, refreshFeed, status, writeFeedSettings } from "../catalog/feed.ts"
+import {
+  type FeedStatus,
+  loadRoot,
+  PUBLISHED_FEED_URL,
+  readFeedSettings,
+  refreshFeed,
+  status,
+  writeFeedSettings
+} from "../catalog/feed.ts"
 import { feedUrlProblem } from "../catalog/annotations.ts"
 import { inputf } from "../cli/cli.ts"
 import { struct } from "../shared/json.ts"
@@ -19,7 +27,7 @@ import { refreshGateway } from "./gateway.ts"
 import { isObject } from "../shared/guards.ts"
 
 const SOURCE_LABELS: Readonly<Record<string, string>> = {
-  default: "the published LocalBase feed",
+  default: "the default",
   settings: "set with `local-base models feed use`",
   environment: "set by " + environment.catalogFeedUrl.name
 }
@@ -79,7 +87,7 @@ export const feedCommand = (): Cmd => ({
           const st = yield* currentFeedStatus(dir)
           switch (res.outcome) {
             case "disabled":
-              c.info`The remote catalog feed is off.`
+              c.info`The remote catalog feed is off, so nothing was downloaded. Turn it on with \`local-base models feed use on\`.`
               break
             case "fresh":
               c.info`The cached feed is less than a day old; nothing was downloaded. Use --force to download it now.`
@@ -116,20 +124,20 @@ export const feedCommand = (): Cmd => ({
     },
     {
       name: "use",
-      summary: "Choose the remote catalog feed URL, or turn the feed off",
+      summary: "Turn the remote catalog feed on or off, or choose its URL",
       usage: "<feed>",
       minArgs: 1,
       maxArgs: 1,
       examples: [
-        "local-base models feed use https://example.com/catalog/feed.json",
+        "local-base models feed use on",
         "local-base models feed use off",
-        "local-base models feed use default"
+        "local-base models feed use https://example.com/catalog/feed.json"
       ],
       run: (c) =>
         Effect.gen(function* () {
           const dir = yield* feedRoot(c.global.root)
           const feed = c.args[0] ?? ""
-          if (feed !== "default" && feed !== "off") {
+          if (feed !== "on" && feed !== "off") {
             if (feed === "") return yield* inputf("feed: Too small: expected string to have >=1 characters")
             const p = feedUrlProblem(feed)
             if (p !== "") return yield* inputf(`feed: ${p}`)
@@ -137,7 +145,7 @@ export const feedCommand = (): Cmd => ({
           if (!existsSync(join(dir, ".localbase-root.json"))) {
             return yield* inputf(`${dir} is not a LocalBase root yet. Run \`local-base init\` first.`)
           }
-          yield* writeFeedSettings(dir, feed === "off" ? "" : feed)
+          yield* writeFeedSettings(dir, feed === "off" ? "" : feed === "on" ? PUBLISHED_FEED_URL : feed)
           // None when the root can't be opened.
           const opened = yield* Effect.option(root.open(dir))
           const audited = opened._tag === "Some" ? audit.make(opened.value, c.stderr) : undefined
@@ -147,7 +155,7 @@ export const feedCommand = (): Cmd => ({
           if (s.source === "environment")
             c.error`Saved, but ${environment.catalogFeedUrl.name} is set and takes precedence while it is.`
           if (feed === "off") c.info`The remote catalog feed is off. Only the built-in and user catalogs load.`
-          else if (feed === "default") c.info`Using the published LocalBase feed.`
+          else if (feed === "on") c.info`Using the published LocalBase feed.`
           else c.info`Using the feed at ${feed}.`
           if (s.url !== "" && feed !== "off") {
             c.info`Run \`local-base models feed refresh\` to download it now; a running gateway checks within the hour.`

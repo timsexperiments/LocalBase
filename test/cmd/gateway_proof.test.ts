@@ -104,7 +104,7 @@ test("a running gateway is told when a command changes the models or settings it
     expect([command, told.splice(0)]).toEqual([command, [REFRESH]])
   }
   status = 503
-  expect(await cli.ok("models feed use default")).toContain(WARNING)
+  expect(await cli.ok("models feed use on")).toContain(WARNING)
   for (const command of ["models list", "config show"]) await cli.ok(command)
   expect(told).toEqual([REFRESH])
 })
