@@ -38,15 +38,27 @@ const EDIT = "[aria-label='Edit your message']"
 const PERSON = "document.documentElement.dataset.person"
 /** Where up to 30 chats were kept before they moved to IndexedDB. */
 const OLD_CHATS = `"localbase.chat.history.v2." + ${PERSON}`
-/** The saved chats' ids. Looking must not create the database: Chat would then find it without its stores. */
-const SAVED_IDS = `new Promise((resolve, reject) => {
+/** The saved chats. Looking must not create the database: Chat would then find it without its stores. */
+const SAVED = `new Promise((resolve, reject) => {
   const opening = indexedDB.open("localbase.chats." + ${PERSON});
   let isNew = false;
   opening.onupgradeneeded = () => { isNew = true; opening.transaction.abort(); };
   opening.onerror = () => isNew ? resolve([]) : reject(opening.error);
   opening.onsuccess = () => {
-    const reading = opening.result.transaction("chats").objectStore("chats").getAllKeys();
+    const reading = opening.result.transaction("chats").objectStore("chats").getAll();
     reading.onsuccess = () => { opening.result.close(); resolve(reading.result); };
+  };
+})`
+const SAVED_IDS = `${SAVED}.then((chats) => chats.map((c) => c.id))`
+const savedText = async (tab: Tab) => JSON.stringify(await tab.evaluate(SAVED))
+/** Puts a chat in the database as another version of LocalBase would have. */
+const putSaved = (chat: object) => `new Promise((resolve, reject) => {
+  const opening = indexedDB.open("localbase.chats." + ${PERSON});
+  opening.onsuccess = () => {
+    const writing = opening.result.transaction("chats", "readwrite");
+    writing.objectStore("chats").put(${JSON.stringify(chat)});
+    writing.oncomplete = () => { opening.result.close(); resolve(true); };
+    writing.onabort = () => reject(writing.error);
   };
 })`
 const DRAWER = "#chat-drawer"
@@ -75,7 +87,231 @@ const savedChat = (id: string, title: string, text: string) => ({
   messages: [{ id: `${id}-1`, role: "user", text }]
 })
 
+const rename = async (tab: Tab, name: string) => {
+  await tab.evaluate(click("[data-rename]"))
+  await tab.until("the name to change", `!!document.querySelector("#rename-input")?.checkVisibility()`)
+  await tab.evaluate(`${fill("#rename-input", name)}; document.querySelector("[data-rename-form]").requestSubmit()`)
+  await tab.until("the new name", `document.querySelector("#chat-title").textContent === ${JSON.stringify(name)}`)
+}
+const replyEnded = `!(${IS_SENDING})`
+const isSaved = (text: string) => `${SAVED}.then((chats) => JSON.stringify(chats).includes(${JSON.stringify(text)}))`
+
+/** Chat in two tabs: what one does must not undo what the other did. */
+const TWO_TABS: ReadonlyArray<Journey> = [
+  {
+    name: "two tabs in one chat: a message, a name and a pin given in one outlive a long reply in the other",
+    run: async ({ tab: a }) => {
+      await keepChats(a, true)
+      await openNewChat(a)
+      await say(a, "the start")
+      const chat: string = await a.evaluate(ADDRESS)
+      await a.withTabBeside(async (b) => {
+        await b.open(chat)
+        await b.until("the chat", replyIncludes("Answer to the start"))
+        await sendMessage(b, "fake:slow 200")
+        await b.until("the reply to start", replyIncludes("w3 "))
+        await say(a, "the first tab")
+        await rename(a, "Named in the first tab")
+        await a.evaluate(click("[data-chat-menu]"))
+        await a.until("the chat's menu", `document.querySelector("[data-option-pin]").checkVisibility()`)
+        await a.evaluate(click("[data-option-pin]"))
+        await a.open("/app/models")
+        await needWholeReply(b, 200)
+        await b.until("the reply to end", replyEnded)
+        await b.until("the whole reply to be saved", isSaved("w200"))
+        const kept = await savedText(b)
+        need(kept.includes("fake:reply Answer to the first tab"), "the first tab's message is gone")
+        need(/"text":"Answer to the first tab/.test(kept), "the first tab's answer is gone")
+        await b.open(chat)
+        const title = await b.evaluate(`document.querySelector("#chat-title").textContent`)
+        need(title === "Named in the first tab", `the chat is now named ${title}`)
+        need(
+          (await b.evaluate(SAVED)).some((c: { pinned?: boolean }) => c.pinned),
+          "the pin is gone"
+        )
+      })
+      await keepChats(a, false)
+    }
+  },
+  {
+    name: "two tabs replying in one chat: both whole replies are there after a reload, whichever ended last",
+    run: async ({ tab: a }) => {
+      await keepChats(a, true)
+      await openNewChat(a)
+      await say(a, "the start")
+      const chat: string = await a.evaluate(ADDRESS)
+      await a.withTabBeside(async (b) => {
+        await b.open(chat)
+        await b.until("the chat", replyIncludes("Answer to the start"))
+        await sendMessage(a, "fake:slow 200")
+        await a.until("the long reply to start", replyIncludes("w3 "))
+        await sendMessage(b, "fake:slow 40")
+        await needWholeReply(b, 40)
+        await b.until("the short reply to end", replyEnded)
+        need(await a.evaluate(IS_SENDING), "the long reply ended too early to show anything")
+        await needWholeReply(a, 200)
+        await a.until("the long reply to end", replyEnded)
+        await a.until("the long reply to be saved", isSaved("w200"))
+        for (const page of [a, b]) {
+          await page.open(chat)
+          await page.until("the chat", `document.querySelectorAll("[data-messages] article").length > 3`)
+          const replies: Array<string> = []
+          for (const step of ["", "-1", "1"]) {
+            if (step) await page.evaluate(`document.querySelector("[data-step='${step}']:enabled")?.click()`)
+            replies.push(await page.evaluate(LAST_REPLY))
+          }
+          need(replies.some((r) => r.includes("w200")) && replies.some((r) => /w40\s*$/.test(r)), `replies: ${replies}`)
+        }
+      })
+      await keepChats(a, false)
+    }
+  },
+  {
+    name: "saving turned on in another tab, then a backup restored: the newer messages stay",
+    run: async ({ tab: a, dir }) => {
+      await keepChats(a, false)
+      await openNewChat(a)
+      await say(a, "the early question")
+      await a.withTabBeside(async (b) => {
+        await keepChats(b, true)
+        await say(a, "the later question")
+        const file = join(dir, "empty-backup.json")
+        await Bun.write(file, '{"app":"localbase","kind":"chats","version":1,"chats":[],"files":[]}')
+        await a.open("/app/settings")
+        await a.chooseFile("[data-history-restore-file]", file)
+        await a.until(
+          "the end of restoring",
+          `/Restored/.test(document.querySelector("[data-history-status]").textContent)`
+        )
+        const kept = await savedText(a)
+        need(kept.includes("Answer to the early question"), "the chat was not saved")
+        need(kept.includes("Answer to the later question"), "the later messages are gone")
+      })
+      await keepChats(a, false)
+    }
+  },
+  {
+    name: "saving turned off in another tab: a removed chat doesn't come back, and Clear leaves this tab's own",
+    run: async ({ tab: a }) => {
+      await keepChats(a, false)
+      await openNewChat(a)
+      await say(a, "to be removed")
+      const chat: string = await a.evaluate(ADDRESS)
+      const listed = (text: string) =>
+        `document.querySelector("${DRAWER} [data-conversations]").textContent.includes("${text}")`
+      await a.withTabBeside(async (b) => {
+        await keepChats(b, true)
+        await b.until("this tab's chat to be saved", isSaved("to be removed"))
+        await keepChats(b, false)
+        for (const address of [chat, "/app/chat"]) {
+          await a.open(address)
+          await a.evaluate(click("[data-open-drawer]"))
+          need(!(await a.evaluate(listed("to be removed"))), "the removed chat is back")
+        }
+        need((await savedText(a)) === "[]", "the removed chat is on the device")
+
+        await openNewChat(a)
+        await say(a, "only here")
+        await b.open("/app/settings")
+        await b.evaluate(click("[data-history-clear]"))
+        await b.until(
+          "the end of clearing",
+          `/cleared/.test(document.querySelector("[data-history-status]").textContent)`
+        )
+        await a.evaluate(click("[data-open-drawer]"))
+        need(await a.evaluate(listed("only here")), "Clear in another tab emptied this tab's list")
+        await a.open("/app/chat")
+        await a.evaluate(click("[data-open-drawer]"))
+        await a.until("this tab's chat after a reload", listed("only here"))
+      })
+    }
+  }
+]
+
+/** What went wrong with storage must not cost a chat. */
+const STORAGE: ReadonlyArray<Journey> = [
+  {
+    name: "a chat from a later version is left as it is, and a message sent at its address starts another",
+    run: async ({ tab }) => {
+      await keepChats(tab, true)
+      const id = crypto.randomUUID()
+      await tab.evaluate(putSaved({ v: 99, id, title: "From the future", secret: "still here" }))
+      await tab.open(`/app/chat?conversation=${id}`)
+      await tab.until(
+        "a word about it",
+        `/Nothing was removed/.test(document.querySelector("[data-error-box]").textContent)`
+      )
+      await say(tab, "a new question")
+      await tab.until("the new chat to be saved", isSaved("Answer to a new question"))
+      need((await savedText(tab)).includes("still here"), "the unreadable chat was written over")
+      need(!(await tab.evaluate(ADDRESS)).includes(id), "the new chat has the unreadable one's id")
+      await keepChats(tab, false)
+    }
+  },
+  {
+    name: "chats an older version saved can be opened also when the browser's storage is full",
+    run: async ({ tab }) => {
+      await keepChats(tab, false)
+      const list = JSON.stringify([savedChat("full", "Kept when full", "Is there room?")])
+      await tab.evaluate(`(() => {
+        localStorage.setItem(${OLD_CHATS}, ${JSON.stringify(list)});
+        for (let size = 4_000_000; size >= 1; ) {
+          try { localStorage.setItem("filler" + localStorage.length, "x".repeat(size)); }
+          catch { size = Math.floor(size / 2); }
+        }
+        return true;
+      })()`)
+      try {
+        for (const time of ["first", "second"]) {
+          await tab.open("/app/chat?new=1")
+          await tab.evaluate(click("[data-open-drawer]"))
+          await tab.until(`the chat, the ${time} time`, `!!${chatRow("Kept when full")}`)
+        }
+      } finally {
+        await tab.evaluate(
+          `Object.keys(localStorage).filter((k) => k.startsWith("filler")).forEach((k) => localStorage.removeItem(k))`
+        )
+      }
+      await keepChats(tab, false)
+    }
+  },
+  {
+    name: "when saved chats can't be opened, new ones last until the tab closes, and are saved once they can",
+    run: async ({ tab }) => {
+      await keepChats(tab, true)
+      const repair = await tab.beforeEachPage(
+        `IDBFactory.prototype.open = () => { throw new DOMException("Broken for a test.", "UnknownError"); }`
+      )
+      try {
+        await openNewChat(tab)
+        await tab.until(
+          "the reason",
+          `document.querySelector("[data-error-box]").textContent.includes("Broken for a test.")`
+        )
+        await say(tab, "a question in bad times")
+        await openNewChat(tab)
+        await say(tab, "another one")
+        await tab.open("/app/chat")
+        await tab.evaluate(click("[data-open-drawer]"))
+        for (const question of ["a question in bad times", "another one"])
+          await tab.until(
+            "the chat after a reload",
+            `document.querySelector("${DRAWER}").textContent.includes("${question}")`
+          )
+      } finally {
+        await repair()
+      }
+      await tab.open("/app/chat")
+      await tab.until("the first chat to be saved", isSaved("a question in bad times"))
+      await tab.until("the second chat to be saved", isSaved("another one"))
+      await keepChats(tab, false)
+    }
+  }
+]
+
 export const CHAT_JOURNEYS: ReadonlyArray<Journey> = [
+  ...TWO_TABS,
+  ...STORAGE,
   {
     name: "leaving in mid-reply: a link leads back, and the whole reply is there",
     run: async ({ tab }) => {
@@ -149,16 +385,19 @@ export const CHAT_JOURNEYS: ReadonlyArray<Journey> = [
       await say(tab, "one")
       await say(tab, "two")
       const before = await tab.evaluate(TALK)
+      await tab.evaluate(fill("#chat-input", "half a thought"))
+      const draftIsBack = `document.querySelector("#chat-input").value === "half a thought"`
       await tab.evaluate(click(EDIT))
       const editing = `!document.querySelector("[data-editing]").hidden && document.querySelector("#chat-input").value.endsWith("Answer to one")`
       await tab.until("the first message in the box", editing)
       await tab.evaluate(click("[data-cancel-edit]"))
-      await tab.until("the box to clear", `document.querySelector("#chat-input").value === ""`)
+      await tab.until("the unsent message to come back", draftIsBack)
       need(JSON.stringify(await tab.evaluate(TALK)) === JSON.stringify(before), "Cancel changed the chat")
 
       await tab.evaluate(click(EDIT))
       await tab.until("the message in the box", editing)
       await say(tab, "three")
+      need(await tab.evaluate(draftIsBack), "sending the edit took the unsent message away")
       const talk = async () => (await tab.evaluate(TALK)).join(" / ") as string
       need(!/Answer to (one|two)/.test(await talk()), `the chat now reads: ${await talk()}`)
 

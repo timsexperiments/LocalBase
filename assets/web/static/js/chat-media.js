@@ -1,5 +1,6 @@
 // Making the pictures, speech and video a chat model asks for. Loaded when one first does.
-import { ArgumentsError, api, check, defaultGenerationSettings, defined, imageLora, imageSizes, isInt, jsonRequest, parseArguments } from "./tools.js";
+import { ArgumentsError, imageLora, imageSizes, parseArguments } from "./chat-tools.js";
+import { api, check, defaultGenerationSettings, defined, isInt, jsonRequest } from "./tools.js";
 
 export function imageParameters(s, model) {
   check(s.size === undefined || imageSizes.some(({ value }) => value === s.size), "image size");
@@ -147,4 +148,56 @@ export async function generateMedia(options) {
   const url = URL.createObjectURL(blob);
   register(url);
   return { kind: "audio", url };
+}
+
+// artifactNode shows a tool call: its progress, its error, or the media it
+// made. Media lives in this page only; history keeps text.
+export function artifactNode(a) {
+  const section = document.createElement("section");
+  section.className = "artifact";
+  section.dataset.artifact = `${a.id}:${a.state}`;
+  const title = document.createElement("h3");
+  title.className = "text-sm font-semibold capitalize";
+  title.textContent = a.label.replaceAll("_", " ");
+  section.append(title);
+  if (a.state !== "complete") {
+    const p = document.createElement("p");
+    p.className = `text-sm ${a.state === "error" ? "text-danger" : "working text-muted"}`;
+    p.textContent = a.detail;
+    section.append(p);
+    return section;
+  }
+  const media = a.media;
+  if (media.kind === "image") {
+    const img = document.createElement("img");
+    img.src = media.url;
+    img.alt = "Generated from your prompt";
+    img.className = "max-h-[60dvh] w-auto max-w-full rounded-xl";
+    section.append(img);
+  } else {
+    const player = document.createElement(media.kind);
+    player.controls = true;
+    player.src = media.url;
+    player.className = "w-full max-w-full rounded-xl";
+    if (media.kind === "video") {
+      player.playsInline = true;
+      player.preload = "metadata";
+      player.setAttribute("aria-label", "Generated video");
+      player.addEventListener("error", () => {
+        const note = document.createElement("p");
+        note.setAttribute("role", "status");
+        note.className = "text-sm text-muted";
+        note.textContent = "This browser could not play the video. Download the MP4 to play it in another player.";
+        player.after(note);
+      }, { once: true });
+    }
+    section.append(player);
+  }
+  const download = document.createElement("a");
+  download.href = media.url;
+  download.download = `localbase.${media.kind === "image" ? "png" : media.kind === "audio" ? "wav" : media.format}`;
+  download.className = "md-copy";
+  download.textContent = `Download ${media.kind}`;
+  section.append(download);
+  return section;
 }

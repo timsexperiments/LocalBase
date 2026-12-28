@@ -39,15 +39,19 @@ export const openBrowser = async (devTools: string, base: string, out: string): 
     version: version.Browser,
     openTab: async () => {
       const { browserContextId } = await client.send("Target.createBrowserContext")
-      const { targetId } = await client.send("Target.createTarget", { url: "about:blank", browserContextId })
-      const { sessionId } = await client.send("Target.attachToTarget", { targetId, flatten: true })
-      const tab = new Tab(client, sessionId, browserContextId, base, out)
-      for (const domain of ["Page", "Runtime", "Log", "Network"]) await tab.send(`${domain}.enable`)
-      // `:focus` only matches in a focused page, and another tab may hold the focus.
-      await tab.send("Emulation.setFocusEmulationEnabled", { enabled: true })
-      return tab
+      return openIn(client, browserContextId, base, out)
     }
   }
+}
+
+const openIn = async (client: Client, browserContextId: string, base: string, out: string) => {
+  const { targetId } = await client.send("Target.createTarget", { url: "about:blank", browserContextId })
+  const { sessionId } = await client.send("Target.attachToTarget", { targetId, flatten: true })
+  const tab = new Tab(client, sessionId, browserContextId, base, out)
+  for (const domain of ["Page", "Runtime", "Log", "Network"]) await tab.send(`${domain}.enable`)
+  // `:focus` only matches in a focused page, and another tab may hold the focus.
+  await tab.send("Emulation.setFocusEmulationEnabled", { enabled: true })
+  return tab
 }
 
 export class Tab {
@@ -243,6 +247,23 @@ export class Tab {
   async hasSessionCookie() {
     const { cookies } = await this.send("Network.getCookies", { urls: [this.base] })
     return cookies.some((cookie: Json) => cookie.httpOnly)
+  }
+
+  /** Runs use with a second tab of the same browser: they share cookies and storage, as two tabs of a person do. */
+  async withTabBeside(use: (beside: Tab) => Promise<void>) {
+    const beside = await openIn(this.client, this.contextId, this.base, this.out)
+    try {
+      await beside.setScreen(390)
+      await use(beside)
+    } finally {
+      await beside.send("Page.close")
+    }
+  }
+
+  /** Runs a script before every page's own, until the returned function is called. */
+  async beforeEachPage(source: string) {
+    const { identifier } = await this.send("Page.addScriptToEvaluateOnNewDocument", { source })
+    return () => this.send("Page.removeScriptToEvaluateOnNewDocument", { identifier })
   }
 
   /** Closes the tab with its cookies and storage. */

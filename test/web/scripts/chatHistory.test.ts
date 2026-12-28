@@ -6,6 +6,7 @@ import { chatOf, delta, events, MemoryStorage, script } from "./support.ts"
 const core = await script("chat-core")
 const folding = await script("chat-compact")
 const files = await script("chat-backup")
+const saving = await script("chat-saving")
 const store = await script("chat-store")
 
 const message = (id: string, role: "user" | "assistant", text: string, more: object = {}) => ({
@@ -57,62 +58,137 @@ describe("a saved chat", () => {
   ])("%s is refused", (_, value) => {
     expect(() => store.parseChat(value)).toThrow("could not be read")
   })
+})
 
-  test("another tab's copy adds to it: neither tab's messages are lost", () => {
-    const base = [message("1", "user", "hi"), message("2", "assistant", "hello", { parent: "1" })]
-    const here = chatOf(base, { updated: 9 })
-    const there = chatOf(base)
+describe("two copies of a chat", () => {
+  const base = () => [message("1", "user", "hi"), message("2", "assistant", "hello", { parent: "1" })]
+  const copies = (more: object = {}) => [chatOf(base(), more), chatOf(base(), more)] as [any, any]
+  const line = (chat: any) => chat.messages.map((m: any) => m.id).join(" ")
+
+  test("have the messages of both, on the line that was used last", () => {
+    const [here, there] = copies()
     core.addMessage(here, message("3", "user", "from here"))
     core.addMessage(there, message("4", "user", "from there"))
-    for (const merged of [store.mergeChats(here, there), store.mergeChats(there, here)]) {
-      expect(merged.messages.at(-1).text).toBe("from here")
-      expect(core.versionsOf(merged, merged.messages[2]).map((m: any) => m.id)).toEqual(["3", "4"])
-    }
+    there.at.leaf = here.at.leaf + 1
+    expect(store.mergeInto(here, there, true)).toBe(true)
+    expect([line(here), here.all.map((m: any) => m.id).join(" ")]).toEqual(["1 2 4", "1 2 3 4"])
+    expect(store.mergeInto(here, there, true)).toBe(false)
+    // The one being read isn't moved away from.
+    const [reading, other] = copies()
+    core.addMessage(reading, message("3", "user", "from here"))
+    core.addMessage(other, message("4", "user", "from there"))
+    other.at.leaf = reading.at.leaf + 1
+    store.mergeInto(reading, other)
+    expect(line(reading)).toBe("1 2 3")
+    expect(core.versionsOf(reading, reading.messages[2])).toHaveLength(2)
   })
 
-  describe("that another tab saved", () => {
-    const asked = message("1", "user", "hi")
+  test("a line that went on in the other goes on here", () => {
+    const [here, there] = copies()
+    core.addMessage(there, message("3", "user", "and?"))
+    store.mergeInto(here, there)
+    expect(line(here)).toBe("1 2 3")
+  })
+
+  const compaction = { through: "2", summary: "s", method: "summary", count: 2 }
+  test.each([
+    ["title", "Old", "New"],
+    ["model", "m", "n"],
+    ["pinned", undefined, true],
+    ["pinned", true, undefined],
+    ["instructions", "Be brief", undefined],
+    ["settings", { m: { llm: { temperature: 1 } } }, { m: { llm: { temperature: 0.2 } } }],
+    ["compaction", undefined, compaction]
+  ])("the later change to %s wins, whichever copy is merged into the other", (field, before, after) => {
+    const [older, newer] = copies({ [field]: before })
+    newer[field] = after
+    core.touch(newer, field)
+    core.addMessage(older, message("3", "user", "used after"))
+    older.updated = 99
+    expect(store.mergeInto(newer, older, true)).toBe(true)
+    expect(newer[field]).toEqual(after)
+    store.mergeInto(older, newer, true)
+    expect(older[field]).toEqual(after)
+  })
+
+  test("a reply that ended wins over the start of it, both ways", () => {
     const answered = (text: string, more: object = {}) =>
-      chatOf([asked, message("2", "assistant", text, { parent: "1" })], more)
-
-    test("brings its reply, its name and its pin", () => {
-      const mine = answered("", { pinned: true })
-      Object.assign(mine.messages[1]!, { interrupted: true })
-      expect(store.adopt(mine, answered("hello", { title: "Named there" }))).toBe(false)
-      expect([mine.messages.at(-1), mine.title, "pinned" in mine]).toMatchObject([
-        { text: "hello", interrupted: undefined },
-        "Named there",
-        false
-      ])
-    })
-
-    test("brings its reply to a chat that has gone on here, and is saved again with what it lacks", () => {
-      const mine = answered("", { updated: 9 })
-      core.addMessage(mine, message("3", "user", "and?"))
-      expect(store.adopt(mine, answered("hello"))).toBe(true)
-      expect(mine.messages.map((m: any) => m.text)).toEqual(["hi", "hello", "and?"])
-    })
-
-    test("keeps what only this tab holds, and lets a reply that never came go", () => {
-      const picture = { artifacts: [{ id: "a" }], attachments: [{ ...file, url: "data:here" }] }
-      const mine = chatOf([asked, message("2", "assistant", "hello", { parent: "1", ...picture })])
-      const theirs = store.parseChat(store.storedChat(mine))
-      const [, held] = mine.messages
-      core.branchAt(mine, mine.messages[1])
-      core.addMessage(mine, message("9", "assistant", ""))
-      expect(store.adopt(mine, theirs)).toBe(false)
-      expect(mine.messages).toMatchObject([{ id: "1" }, { id: "2", ...picture }])
-      expect(mine.all).toHaveLength(2)
-      expect(mine.messages[1]).toBe(held)
-    })
-
-    test("keeps this tab's pictures also when this copy is the newer one", () => {
-      const mine = answered("hello", { updated: 9 })
-      Object.assign(mine.messages[1]!, { artifacts: [{ id: "a" }] })
-      store.adopt(mine, answered("hello"))
-      expect(mine.messages[1]).toMatchObject({ artifacts: [{ id: "a" }] })
-    })
+      chatOf([message("1", "user", "hi"), message("2", "assistant", text, { parent: "1", ...more })]) as any
+    const whole = () => answered("hello there", { at: 7 })
+    const text = (chat: any) => chat.messages[1].text
+    for (const early of [answered(""), answered("hel"), answered("hello there and mor", { at: 6 })]) {
+      const kept = whole()
+      expect([store.mergeInto(kept, early), text(kept)]).toEqual([false, "hello there"])
+      expect([store.mergeInto(early, whole()), text(early)]).toEqual([true, "hello there"])
+    }
+    // One that is arriving here is followed here.
+    const arriving = answered("he", { pending: true })
+    store.mergeInto(arriving, whole())
+    expect(text(arriving)).toBe("he")
   })
+
+  test("a message taken out of one is not brought back by the other", () => {
+    const [here, there] = copies()
+    const answer = message("3", "assistant", "")
+    core.branchAt(here, here.messages[1])
+    core.addMessage(here, answer)
+    store.mergeInto(there, here)
+    core.dropMessage(here, answer, here.all[1])
+    expect(store.mergeInto(here, there, true)).toBe(false)
+    store.mergeInto(there, here, true)
+    expect([line(here), line(there), here.all.length, there.all.length]).toEqual(["1 2", "1 2", 2, 2])
+  })
+
+  test("keep the objects of the page, with the files and pictures that aren't stored", () => {
+    const held = { artifacts: [{ id: "a" }], attachments: [{ ...file, url: "data:here" }] }
+    const here = chatOf([message("1", "user", "hi"), message("2", "assistant", "hel", { parent: "1", ...held })])
+    const [, mine] = here.messages
+    store.mergeInto(
+      here,
+      chatOf([message("1", "user", "hi"), message("2", "assistant", "hello", { parent: "1", at: 5 })])
+    )
+    expect(here.messages[1]).toBe(mine)
+    expect(mine).toMatchObject({ text: "hello", ...held })
+  })
+
+  test("a time ahead of the clock doesn't win for ever", () => {
+    const { at } = store.parseChat({ ...store.storedChat(chatOf(base())), at: { title: Date.now() + 1e9 } })
+    expect(at.title).toBeLessThanOrEqual(Date.now())
+  })
+})
+
+test("a chat of 20,000 messages is read and joined in time that grows with it", () => {
+  const long = (n: number) =>
+    JSON.stringify(
+      store.storedChat(
+        chatOf(
+          Array.from({ length: n }, (_, i) =>
+            message(`m${i}`, i % 2 ? "assistant" : "user", "x", { parent: i ? `m${i - 1}` : null })
+          )
+        )
+      )
+    )
+  const best = (n: number) => {
+    const text = long(n)
+    return Math.min(
+      ...[1, 2, 3].map(() => {
+        const began = performance.now()
+        const chat = store.parseChat(JSON.parse(text))
+        store.mergeInto(chat, store.parseChat(JSON.parse(text)), true)
+        expect(chat.messages).toHaveLength(n)
+        return performance.now() - began
+      })
+    )
+  }
+  best(2500)
+  // Eight times the messages: about 8 times as long, and 64 if each looked through all the others.
+  expect(best(20_000)).toBeLessThan(24 * Math.max(best(2500), 1))
+})
+
+test("messages that lead to each other end the line instead of hanging the page", () => {
+  const loop = [message("1", "user", "a", { parent: "2" }), message("2", "assistant", "b", { parent: "1" })]
+  expect(core.pathTo(loop, loop[1])).toHaveLength(2)
+  expect(core.lineThrough(loop, loop[1])).toHaveLength(2)
 })
 
 describe("versions", () => {
@@ -151,6 +227,10 @@ describe("versions", () => {
 describe("a backup", () => {
   const chat = chatOf([message("1", "user", "see", { attachments: [file] })])
   const picture = { ...file, chat: "c", data: "data:image/png;base64,AAAA" }
+  const looped = {
+    ...store.storedChat(chatOf([])),
+    messages: [message("1", "user", "a", { parent: "2" }), message("2", "assistant", "b", { parent: "1" })]
+  }
   const backup = (more: object = {}) =>
     JSON.stringify({
       app: "localbase",
@@ -171,6 +251,7 @@ describe("a backup", () => {
     ["text", "hello", "isn’t a backup"],
     ["one from a newer version", backup({ version: 2 }), "newer version"],
     ["a chat that makes no sense", backup({ chats: [{ id: "c" }] }), "damaged"],
+    ["messages that lead to each other", backup({ chats: [looped], files: [] }), "damaged"],
     [
       "a picture that is a web address",
       backup({ files: [{ ...picture, data: "https://example.test/a.png" }] }),
@@ -217,9 +298,11 @@ describe("the list kept before", () => {
       message("3", "user", "and?")
     ]
     const compaction = { through: "2", summary: "s", method: "summary", count: 2 }
-    const [first, second] = store.parseOldHistory(
-      JSON.stringify([{ ...old("new", messages), compaction }, old("b", [])])
+    const { chats, bad } = saving.parseOldHistory(
+      JSON.stringify([{ ...old("new", messages), compaction }, old("empty", []), old("b", [messages[0]!])])
     )
+    const [first, second] = chats
+    expect([chats.length, bad]).toEqual([2, []])
     expect(first.messages.map((m: any) => [m.id, m.parent])).toEqual([
       ["1", null],
       ["2", "1"],
@@ -237,7 +320,7 @@ describe("the list kept before", () => {
     ["not JSON", "{"],
     ["not a list", "{}"]
   ])("%s is refused, not emptied", (_, raw) => {
-    expect(() => store.parseOldHistory(raw)).toThrow()
+    expect(() => saving.parseOldHistory(raw)).toThrow()
   })
 })
 

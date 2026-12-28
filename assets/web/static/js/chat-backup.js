@@ -1,7 +1,7 @@
 // Chats as files: one chat as Markdown to read, or all of them as JSON to bring back. Loaded when
 // either is asked for.
 import { startSaving } from "./chat-saving.js";
-import { loadChats, loadFiles, mergeChats, parseChat, parseFile, putAll, storedChat, tell } from "./chat-store.js";
+import { loadChats, loadFiles, parseChat, parseFileRef, storedChat, tell, unreadable, write } from "./chat-store.js";
 
 /** Hands the person a file. */
 export function download(name, type, ...parts) {
@@ -40,7 +40,8 @@ const backupVersion = 1;
 
 /** Downloads every chat with its versions and files; resolves to how many there are. */
 export async function backUp() {
-  const { chats } = await loadChats();
+  const { chats, error } = await loadChats();
+  if (error) throw error; // without the saved ones it would be no backup
   if (!chats.length) return 0;
   const files = [];
   for (const chat of chats) {
@@ -58,6 +59,15 @@ export async function backUp() {
   return chats.length;
 }
 
+const isText = (v) => typeof v === "string";
+const imageData = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/;
+/** A stored file: what a message names, whose chat it is in, and its content. */
+function parseFile(f) {
+  const ref = parseFileRef(f);
+  if (!isText(f.chat) || !isText(f.data) || (ref.kind === "image" && !imageData.test(f.data))) unreadable();
+  return { ...ref, chat: f.chat, data: f.data };
+}
+
 const largest = 500_000_000;
 
 /** Checks a backup whole, so that a damaged or altered one changes nothing. Returns [{chat, files}]. */
@@ -72,32 +82,29 @@ export function parseBackup(text) {
     throw new Error("This isn’t a backup of chats. Nothing was changed.");
   if (value.version > backupVersion) throw new Error("This backup is from a newer version of LocalBase. Update this one first. Nothing was changed.");
   try {
-    const chats = new Map(value.chats.map((c) => [c.id, { chat: parseChat(c), files: [] }]));
+    const chats = new Map(value.chats.map((c) => {
+      const chat = parseChat(c);
+      return [chat.id, { chat, files: [], named: new Set(chat.all.flatMap((m) => m.attachments ?? []).map(({ id }) => id)) }];
+    }));
     for (const f of value.files.map(parseFile)) {
       const entry = chats.get(f.chat);
-      if (!entry?.chat.all.some((m) => m.attachments?.some(({ id }) => id === f.id))) throw new Error();
+      if (!entry?.named.has(f.id)) throw new Error();
       entry.files.push(f);
     }
-    return [...chats.values()];
+    return [...chats.values()].filter(({ chat }) => chat.all.length).map(({ chat, files }) => ({ chat, files }));
   } catch {
     throw new Error("This backup is damaged. Nothing was changed.");
   }
 }
 
-/** Adds a backup's chats to the ones here, and turns saving on. A chat that is here already gains what it lacks. */
+/** Adds a backup's chats to the ones here, also ones removed since, and turns saving on. A chat that is here already gains what it lacks. */
 export async function restore(file) {
   if (file.size > largest) throw new Error("This file is too large to be a backup of chats. Nothing was changed.");
   const backup = parseBackup(await file.text());
   await startSaving();
-  const here = new Map((await loadChats()).chats.map((c) => [c.id, c]));
-  const merged = [];
-  for (const { chat, files } of backup) {
-    const mine = here.get(chat.id);
-    if (mine) await loadFiles(mine);
-    const have = new Set(mine?.all.flatMap((m) => m.attachments ?? []).filter((a) => !a.gone).map(({ id }) => id));
-    merged.push({ chat: mine ? mergeChats(mine, chat) : chat, files: files.filter(({ id }) => !have.has(id)) });
-  }
-  await putAll(merged);
-  for (const { chat } of merged) tell({ changed: chat.id });
-  return { added: backup.filter(({ chat }) => !here.has(chat.id)).length, had: backup.filter(({ chat }) => here.has(chat.id)).length };
+  const kept = await write(backup.map((entry) => ({ ...entry, restore: true })), true);
+  tell({});
+  if (kept.some(({ unreadable }) => unreadable)) throw new Error("Some chats were not restored: this browser has a copy of them that can’t be read.");
+  const had = kept.filter((k) => k.had).length;
+  return { added: kept.length - had, had };
 }

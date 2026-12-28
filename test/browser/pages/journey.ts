@@ -47,6 +47,7 @@ export const RUN_COUNT = `fetch("/app/api/_localbase/runs", { headers: { "x-loca
 export const keepChats = async (tab: Tab, on: boolean) => {
   await tab.open("/app/settings")
   const saving = `document.querySelector("[data-history-toggle]").checked`
+  await tab.until("the switch for saving", `!document.querySelector("[data-history-toggle]").disabled`)
   const was: boolean = await tab.evaluate(saving)
   if (was === on) return was
   await tab.evaluate(click("[data-history-toggle]"))
