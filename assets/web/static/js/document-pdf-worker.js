@@ -12,20 +12,32 @@ globalThis.pdfjsWorker = { WorkerMessageHandler };
 
 const coded = (code) => Object.assign(new Error(code), { code });
 
-// What pdf.js may make out of one file, in bytes: in all, and at once, since that stays in memory whole.
-// Whatever makes data pays first, each time it does: unpacking a stream, filling a font's character map,
-// and reading text. scripts/vendor-pdfjs.ts has pdf.js pay. Pictures are never unpacked. The most that
-// any of 74 real files took was 71 MiB, for 151 pages.
-const BUDGET = 512 * 1024 * 1024;
-const AT_ONCE = 128 * 1024 * 1024;
-let left = BUDGET;
-globalThis.spend = (bytes) => {
-  if (left < 0) throw coded("swollen");
-  left -= bytes > AT_ONCE ? Infinity : bytes;
-  if (left >= 0) return;
+// What pdf.js may make out of one file, in bytes. Whatever makes data is counted first, each time it does.
+// scripts/vendor-pdfjs.ts has pdf.js ask. Over a limit, the file is refused.
+const MiB = 1024 * 1024;
+// What stays until the file is done: fonts' character maps, and all text.
+let toKeep = 256 * MiB;
+// Streams, most of which are let go once read. A book can have pdf.js unpack one font hundreds of times:
+// 513 MiB was the most among seven white papers of 200 to 500 pages.
+let toUnpack = 1536 * MiB;
+// One stream stays whole while it is read, or while others are put after it.
+const STREAM = 128 * MiB;
+
+let refused = false;
+function refuse() {
   // Said at once, because pdf.js may keep the error to itself. The page ends this worker.
-  postMessage({ failed: "swollen" });
+  if (!refused) postMessage({ failed: "swollen" });
+  refused = true;
   throw coded("swollen");
+}
+globalThis.keep = (bytes) => {
+  toKeep -= bytes;
+  if (toKeep < 0) refuse();
+};
+// unpack is asked before a stream's buffer grows from one size to another.
+globalThis.unpack = (size, before) => {
+  toUnpack -= size - before;
+  if (toUnpack < 0 || size > STREAM) refuse();
 };
 // The browser's own unpacker makes everything before it can be counted. pdf.js uses its own without it.
 globalThis.DecompressionStream = undefined;
@@ -87,7 +99,7 @@ let now;
 
 // take counts characters before anything is made of them.
 function take(count) {
-  spend(2 * count);
+  keep(2 * count);
   now.room -= count;
   if (now.room >= 0) return;
   now.full = true; // pdf.js may keep the error to itself
@@ -205,8 +217,9 @@ globalThis.readAnnotations = (annotations, xref, decode) => {
     const label = dict.get("TU");
     now.written.push(`${(typeof label === "string" && string(label)) || name(dict)}: ${value}`);
   };
-  // Another way to keep a form's values, which isn't read. They are usually in its fields as well.
-  if (xref.root?.get?.("AcroForm")?.get?.("XFA")) now.unsure = true;
+  // XFA is another way to describe a form, which isn't read. Most forms with it have ordinary fields too.
+  const form = xref.root?.get?.("AcroForm");
+  if (form?.get?.("XFA") && !form.get("Fields")?.length) now.unsure = true;
   for (const annotation of Array.isArray(annotations) ? annotations : []) {
     try {
       add(annotation);

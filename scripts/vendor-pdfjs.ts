@@ -33,14 +33,14 @@ const NOTICE = `/*
 `
 /** What is in the parser, and what takes its place. */
 const CHANGES = [
-  // Every filter but Brotli's unpacks into this buffer.
+  // Every filter for data but Brotli's unpacks into this buffer. Brotli's makes pieces of this size.
   [
     "const a=new Uint8Array(n);a.set(t);return this.buffer=a}",
-    "globalThis.spend(n-t.byteLength);const a=new Uint8Array(n);a.set(t);return this.buffer=a}"
+    "globalThis.unpack(n,t.byteLength);const a=new Uint8Array(n);a.set(t);return this.buffer=a}"
   ],
-  ["let e=new Int8Array(16384);r.push(e);", "globalThis.spend(16384);let e=new Int8Array(16384);r.push(e);"],
+  ["let e=new Int8Array(16384);r.push(e);", "globalThis.unpack(a+16384,a);let e=new Int8Array(16384);r.push(e);"],
   // Every character map is filled here, and each font has its own.
-  ["set(e,t){this.#V=null;", "set(e,t){globalThis.spend(32+2*(t?.length??0));this.#V=null;"],
+  ["set(e,t){this.#V=null;", "set(e,t){globalThis.keep(32+2*(t?.length??0));this.#V=null;"],
   ["u||m.str.push(d)", "u||m.str.push(globalThis.weighText(d))"],
   [
     `util_shadow(this,"annotations",Array.isArray(e)?e:[])`,

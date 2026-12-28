@@ -3,6 +3,8 @@
 /** PDFs in Chat and Search: read in the page by pdf.js, which is fetched when one is chosen. */
 import { join } from "node:path"
 import {
+  blankFormPdf,
+  bookPdf,
   busyFormPdf,
   damagedPdf,
   dotsPdf,
@@ -137,6 +139,10 @@ export const PDF_JOURNEYS: ReadonlyArray<Journey> = [
       await tab.until("the form", attached("ticked.pdf"))
       const boxes = "ticked.pdf has ticked boxes on page 1"
       await tab.until("that it has ticked boxes", `${ERRORS}.includes(${JSON.stringify(boxes)})`)
+      await choose("blank.pdf", blankFormPdf())
+      await tab.until("the blank form", attached("blank.pdf"))
+      need(!(await tab.evaluate(`${ERRORS}.includes("may be missing")`)), "a blank form was said to miss a value")
+
       await choose("unsure.pdf", unsurePdf())
       await tab.until("that a value may be missing", `${ERRORS}.includes("typed into it may be missing")`)
       need((await sendAndSee(tab)).includes("Membership\n\nnotes: First line\nSecond line"), "typed lines ran together")
@@ -179,6 +185,8 @@ export const PDF_JOURNEYS: ReadonlyArray<Journey> = [
           path.includes("chat") ? attached("picture.pdf") : boxHas("Beside the picture")
         )
         if (path.includes("search")) {
+          await choose("book.pdf", bookPdf())
+          await tab.until("a book that unpacks one stream on every page", boxHas("Leaf 200"))
           await choose("dots.pdf", dotsPdf())
           await tab.until("a long run of dots to be split", `${boxHas("....")} && ${IS_SPLIT}`)
         }

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** Small PDFs, made here so that what each one holds can be read. */
 import { createHash } from "node:crypto"
-import { deflateSync } from "node:zlib"
+import { brotliCompressSync, constants, deflateSync } from "node:zlib"
 
 const latin1 = (text: string) => Buffer.from(text, "latin1")
 const hex = (bytes: Uint8Array) => `<${Buffer.from(bytes).toString("hex")}>`
@@ -253,10 +253,29 @@ export const hostilePdfs = (): Readonly<Record<string, Uint8Array>> => {
     "twice.pdf": pdf([{ content: "", contents: "6 0 R" }], {
       more: [{ dictionary: "/Filter [/FlateDecode /FlateDecode]", data: deflateSync(blank(300)) }]
     }),
+    "brotli.pdf": pdf([{ content: "", contents: "6 0 R" }], {
+      more: [
+        {
+          dictionary: "/Filter /BrotliDecode",
+          data: brotliCompressSync(Buffer.alloc(300 << 20, 32), { params: { [constants.BROTLI_PARAM_QUALITY]: 5 } })
+        }
+      ]
+    }),
     "repeated.pdf": pdf([{ content: "", contents: `[${"6 0 R ".repeat(100)}]` }], {
       more: [{ dictionary: FLATE, data: blank(32) }]
     })
   }
+}
+
+/** 200 pages that each unpack the same 2 MB, as a book does with its fonts. The worker counts 1.2 GB. */
+export const bookPdf = () => {
+  const count = 200
+  const shared = 4 + 2 * count
+  const pages = Array.from({ length: count }, (_, i) => ({
+    content: show([literal(`Leaf ${i + 1}`)]),
+    contents: `[${shared} 0 R ${5 + 2 * i} 0 R]`
+  }))
+  return pdf(pages, { more: [{ dictionary: FLATE, data: blank(2) }] })
 }
 
 /** A page with a picture of 300 MB, which only drawing it would unpack, and some text. */
@@ -281,6 +300,24 @@ export const picturePdf = () =>
 /** A line of 300,000 dots, too small to run off the page. */
 export const dotsPdf = () =>
   pdf([{ content: `BT /F 0.001 Tf 50 700 Td (${".".repeat(300_000)}x) Tj ET` }], { compress: true })
+
+/** A blank form that is described twice, as tax forms are: in ordinary fields, and in XFA. */
+export const blankFormPdf = () =>
+  pdf(
+    [
+      {
+        content: show([literal("Blank form")]),
+        annotations: ["6 0 R"]
+      }
+    ],
+    {
+      catalog: "/AcroForm << /Fields [6 0 R] /XFA [(datasets) 7 0 R] >>",
+      more: [
+        "<< /Type /Annot /Subtype /Widget /FT /Tx /T (surname) /Rect [50 600 250 620] >>",
+        { dictionary: "", data: latin1("<xfa:datasets/>") }
+      ]
+    }
+  )
 
 /** A form with a value that may be missing: a field that doesn't say which field it is part of. */
 export const unsurePdf = () =>
