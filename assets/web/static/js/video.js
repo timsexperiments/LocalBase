@@ -60,13 +60,13 @@ async function use(form, file) {
 }
 
 async function useKept(form, url) {
-  try {
-    const response = await fetch(url);
-    if (!response.ok) throw new Error("gone");
-    await use(form, await response.blob());
-  } catch {
-    say(form, "That picture is no longer here. Choose another.");
-  }
+  const mine = { file: url };
+  chosen.set(form, mine); // from here on, the video waits for it
+  const response = await fetch(url).catch(() => null);
+  const file = response?.ok ? await response.blob() : null;
+  if (chosen.get(form) !== mine) return;
+  await use(form, file);
+  if (!file) say(form, "That picture is no longer here. Choose another.");
 }
 
 document.addEventListener("change", (event) => {
