@@ -74,6 +74,7 @@ export const PDF_JOURNEYS: ReadonlyArray<Journey> = [
     run: async ({ tab, dir, gateway }) => {
       const requests = await tab.recordRequests()
       await openNewChat(tab)
+      const earlier = tab.problems.length // from other journeys' pages, in the same tab
       const choose = chooser(tab, dir, "[data-attach-input]")
       await choose("notes.txt", new TextEncoder().encode("plain words"))
       await tab.until("the text file", attached("notes.txt"))
@@ -104,7 +105,7 @@ export const PDF_JOURNEYS: ReadonlyArray<Journey> = [
       need(!(await tab.evaluate("!!globalThis.pdfRan")), "a script in a PDF ran")
       const away = requests.filter((url) => !url.startsWith(gateway.base) && !/^(data|blob|about):/.test(url))
       need(away.length === 0, `requests left this address: ${away.join(" ")}`)
-      const refused = tab.problems.filter((problem) => /Content Security Policy/.test(problem))
+      const refused = tab.problems.slice(earlier).filter((problem) => /Content Security Policy/.test(problem))
       need(refused.length === 0, `the page's policy was broken: ${refused.join(" ")}`)
     }
   },
