@@ -13,8 +13,10 @@ An app needs three things:
 | Field | What to use |
 | --- | --- |
 | Base URL | `http://127.0.0.1:2273/v1` on this computer, or your public address plus `/v1` |
-| API key | One made for that app. `--create-key` and the page's **Create a key for chat** allow chat and listing models, and nothing else |
+| API key | One made for that app. `--create-key` and the page's **Create key** allow chat and listing models, and nothing else |
 | Model | An id from `GET /v1/models`. There is no default |
+
+On the page, choose the app and its key is named after it. The page then says when the first request with that key arrives. It reads that from the [usage totals](usage.md), so you need permission to see everyone's usage, and recording must be on.
 
 The settings go to stdout and everything else to stderr, so you can send them straight into a file. They aren't merged with what the file held:
 

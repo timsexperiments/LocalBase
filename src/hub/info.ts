@@ -42,6 +42,8 @@ export interface Hit {
   readonly libraryName: string | null
   readonly gated: boolean
   readonly sha?: string
+  /** When the repository last changed (ISO 8601), only in results sorted by that. */
+  readonly updatedAt?: string
   readonly likely: Likely
 }
 
@@ -98,6 +100,7 @@ const HitRecord = Schema.Struct({
   pipeline_tag: text,
   library_name: text,
   sha: text,
+  lastModified: text,
   tags: texts,
   gated
 })
@@ -149,6 +152,7 @@ export const parseHits = (raw: unknown): Result.Result<Array<Hit>, string> => {
       libraryName: m.library_name || null,
       gated: isGated(m.gated),
       ...(SHA_RE.test(m.sha) ? { sha: m.sha.toLowerCase() } : {}),
+      ...(Number.isNaN(Date.parse(m.lastModified)) ? {} : { updatedAt: new Date(m.lastModified).toISOString() }),
       likely: likelyKind(m.pipeline_tag, m.tags, m.id, m.library_name)
     }))
   )

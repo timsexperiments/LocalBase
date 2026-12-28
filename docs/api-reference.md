@@ -631,6 +631,29 @@ The registered backends, and this device.
 - `405`: Wrong method (`method_not_allowed`); see the `Allow` header.
 - `503`: Try again: memory pressure (`insufficient_memory`), a restarting backend (`service_unavailable`), a model being unloaded (`model_unloading`), a failed start (`backend_startup_failed`), a speech runtime stopped because it was stuck (`backend_busy`), a backend that placed its work differently from the plan (`placement_mismatch`).
 
+### `PUT /_localbase/context-size`
+
+Set the context size of every chat model.
+
+It applies the next time a model loads.
+
+**Needs:** `models:manage`.
+
+**Request:** `application/json`. At most 1024 bytes.
+
+| Field | Type | Required | About |
+|---|---|---|---|
+| `contextSize` | integer or null | yes | Tokens. `null` goes back to as much as fits in memory. |
+
+**Responses:**
+
+- `200`: The size now in force.
+- `400`: The request is invalid (`validation_failed` and more specific codes).
+- `401`: The key is missing or not accepted (`invalid_api_key`). A request carrying `Origin` or `Sec-Fetch-Site` never authenticates with a key.
+- `403`: The key lacks the permission this route needs (`insufficient_permissions`).
+- `405`: Wrong method (`method_not_allowed`); see the `Allow` header.
+- `503`: Try again: memory pressure (`insufficient_memory`), a restarting backend (`service_unavailable`), a model being unloaded (`model_unloading`), a failed start (`backend_startup_failed`), a speech runtime stopped because it was stuck (`backend_busy`), a backend that placed its work differently from the plan (`placement_mismatch`).
+
 ### `GET /_localbase/default-chat-models`
 
 The default chat models, and the one in force.
@@ -758,7 +781,7 @@ Search the Hugging Face Hub, preview a repository, add one or install a recipe.
 
 **Request:** `application/json`. At most 2048 bytes.
 
-- `action: search`: `kind`, `query`
+- `action: search`: `kind`, `query`, `sort`
 - `action: preview`: `repo` (required)
 - `action: add`: `install`, `modelId`, `repo` (required), `selector`
 - `action: install-recipe`: `modelId` (required)
@@ -842,9 +865,9 @@ Install state of each catalog model.
 
 ### `POST /_localbase/model-management`
 
-Install, uninstall, enable, disable or activate a model, cancel its install, or take up saved changes.
+Install, remove, uninstall, enable, disable or activate a model, cancel its install, or take up saved changes.
 
-One install runs at a time, in the background. `GET` reports its progress. `models:manage`, or the instance token, cancel and refresh only: this machine's CLI can use the token from the root's lock file, on a request from loopback, for `action: cancel` and `action: refresh` and nothing else. `refresh` has the gateway read the catalog and settings saved under its root again, which the CLI asks for after it changes them.
+One install runs at a time, in the background. `GET` reports its progress. `models:manage`, or the instance token, cancel and refresh only: this machine's CLI can use the token from the root's lock file, on a request from loopback, for `action: cancel` and `action: refresh` and nothing else. `refresh` has the gateway read the catalog and settings saved under its root again, which the CLI asks for after it changes them. `remove` takes a catalog model or an import out of memory, stops offering it, lets another installed model that is on become the default if it was the default, and deletes its files and any unfinished download, except files another model uses. `uninstall` deletes a catalog model's files only when nothing has it chosen or loaded.
 
 **Needs:** `models:manage`.
 
@@ -852,7 +875,7 @@ One install runs at a time, in the background. `GET` reports its progress. `mode
 
 | Field | Type | Required | About |
 |---|---|---|---|
-| `action` | `install`, `uninstall`, `enable`, `disable`, `activate`, `cancel`, `refresh` | yes |  |
+| `action` | `install`, `remove`, `uninstall`, `enable`, `disable`, `activate`, `cancel`, `refresh` | yes |  |
 | `modelId` | string |  | Required for every action but `refresh`, which takes none. |
 
 **Responses:**
@@ -862,8 +885,9 @@ One install runs at a time, in the background. `GET` reports its progress. `mode
 - `400`: Invalid (`validation_failed`), or not allowed for this model (`invalid_request`).
 - `401`: The key is missing or not accepted (`invalid_api_key`). A request carrying `Origin` or `Sec-Fetch-Site` never authenticates with a key.
 - `403`: The key lacks the permission this route needs (`insufficient_permissions`).
+- `404`: `remove` names no catalog model or import (`model_not_found`).
 - `405`: Wrong method (`method_not_allowed`); see the `Allow` header.
-- `409`: Not possible now: `conflict` (including a cancel with no install of this model running and no operation recorded for it), `unsafe_path`, `storage_unavailable` or `insufficient_storage`.
+- `409`: Not possible now: `conflict` (including a cancel with no install of this model running and no operation recorded for it, and a `remove` while something else changes the models, which leaves the model as it was), `model_busy` (a `remove` while the model starts or something runs on it), `unsafe_path`, `storage_unavailable` or `insufficient_storage`.
 - `413`: The body is over this route's limit.
 - `503`: Try again: memory pressure (`insufficient_memory`), a restarting backend (`service_unavailable`), a model being unloaded (`model_unloading`), a failed start (`backend_startup_failed`), a speech runtime stopped because it was stuck (`backend_busy`), a backend that placed its work differently from the plan (`placement_mismatch`).
 

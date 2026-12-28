@@ -121,6 +121,7 @@ const handlers = (p: Parts): Record<HandlerKey, Route> => {
     backends: models(Models.backendsAPI),
     modelBackend: models(Models.modelBackendAPI),
     modelManagement: models(Models.modelManagementAPI),
+    contextSize: models(Models.contextSizeAPI),
     defaultChatModels: models(Models.defaultChatModelsAPI),
     modelDiscovery: models(Models.modelDiscoveryAPI),
     modelImports: models(Models.modelImportsAPI),

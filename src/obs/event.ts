@@ -19,6 +19,7 @@ export const RUNTIMES: ReadonlyArray<string> = ["gateway", "llm", "stt", "tts", 
 /** Route labels allowed in http.path. */
 export const API_ROUTES: ReadonlyArray<string> = [
   "/_localbase/computer-name",
+  "/_localbase/context-size",
   "/_localbase/default-chat-models",
   "/_localbase/default-model",
   "/_localbase/host",

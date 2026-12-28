@@ -139,6 +139,7 @@ function select(id) {
   }
   const url = new URL(location.href);
   url.searchParams.set("conversation", active.id);
+  url.searchParams.delete("model");
   history.replaceState(null, "", url);
   // The shell's "Generating…" pill hides for runs shown on this page.
   document.body.dataset.runPage = `/app/chat?conversation=${active.id}`;
@@ -1543,7 +1544,13 @@ async function loadCatalog() {
 
 // --- start --------------------------------------------------------------------------
 
-select(new URLSearchParams(location.search).get("conversation") ?? "");
+const opened = new URLSearchParams(location.search);
+select(opened.get("conversation") ?? "");
+// A model's own page opens a new chat with that model.
+if (!active.messages.length && ready.some((m) => m.id === opened.get("model"))) {
+  active.model = opened.get("model");
+  picked.add(active.id);
+}
 render();
 restoreDraft();
 grow();

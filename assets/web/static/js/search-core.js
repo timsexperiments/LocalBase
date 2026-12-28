@@ -18,6 +18,25 @@ export function splitText(text, { source = "", maxChars = LIMITS.passageChars } 
   return out;
 }
 
+// joinFiles puts several files' texts into one, a blank line between them, and says where each is:
+// { text, parts: [{ name, start, end }] }.
+export function joinFiles(files) {
+  const parts = [];
+  let text = "";
+  for (const file of files) {
+    if (text) text += "\n\n";
+    parts.push({ name: file.name, start: text.length, end: text.length + file.text.length });
+    text += file.text;
+  }
+  return { text, parts };
+}
+
+// splitParts splits each part on its own, so no passage runs from one file into the next.
+export function splitParts(text, parts) {
+  return parts.flatMap(({ name, start, end }) =>
+    splitText(text.slice(start, end), { source: name }).map((p) => ({ ...p, start: p.start + start, end: p.end + start })));
+}
+
 // paragraphs are the trimmed spans between blank lines.
 function paragraphs(text) {
   const spans = [];

@@ -336,7 +336,7 @@ input. Progress and diagnostics go to standard error.
 ## Administer through the gateway
 
 The local CLI is the primary setup and recovery path. After authentication is
-working, authorized callers can use the browser page at `/app?panel=admin` or
+working, authorized callers can use the browser page at `/app/admin` or
 the management endpoints:
 
 - `GET` and `POST /_localbase/access-management`

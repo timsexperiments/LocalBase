@@ -202,19 +202,12 @@ export const sizeText = (b: number): string => (b < 1e9 ? `${(b / 1e6).toFixed(0
 
 export const gb = (b: number): string => `${(b / 1e9).toFixed(1)} GB`
 
-/** Why a rough figure gives pause; a negative free is an unknown one. */
-export const mayNotFitText = (needs: number, free: number): string => {
-  let text = "May not fit"
-  if (needs > 0) {
-    text += ": " + aboutGib(needs) + " needed"
-    if (free >= 0) text += ", this computer has " + gibText(free) + " free"
-  }
-  return text
+/** Why a guess from a model's size says it is too big; 0 is an unknown figure. */
+export const mayNotFitText = (needs: number, total: number): string => {
+  if (needs <= 0) return "It looks too big, but that is a guess from its size."
+  const has = total > 0 ? `, and this computer has ${gibText(total)}` : ""
+  return `By a guess from its size it needs ${aboutGib(needs)}${has}.`
 }
-
-/** The figures of {@link mayNotFitText} alone. */
-export const mayNotFitDetail = (text: string): string =>
-  text.startsWith("May not fit: a") ? "A" + text.slice("May not fit: a".length) + "." : ""
 
 /** Groups a whole number's digits with commas. */
 export const num = (n: number): string => Math.trunc(n).toLocaleString("en-US")

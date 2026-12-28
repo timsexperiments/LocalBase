@@ -12,6 +12,8 @@ import { environment, valueOf } from "../conf/environment.ts"
 import type * as GatewayConfig from "../conf/GatewayConfig.ts"
 import { storedPlacement } from "../library/placementChange.ts"
 import { Server } from "../gateway/server.ts"
+import { spawner } from "../memory/process.ts"
+import { gpuMemoryNowWith, plannedGpu } from "../memory/specs.ts"
 import type { LogOutage } from "../obs/sink.ts"
 import { errorText } from "../shared/errors.ts"
 import { acknowledgeStatic, type Config as StoreConfig } from "../store/config.ts"
@@ -104,11 +106,13 @@ export const makeGateway = Effect.fnUntraced(function* (input: GatewayInput) {
   // The UI asks the gateway who the caller is and calls its API through `server`, which is assigned
   // before the listener opens, so no request finds it unset.
   let server: Server | undefined
+  const processes = yield* spawner
   const ui = makeUI({
     store,
     catalog,
     llm,
     memory,
+    gpu: memory.topology().unified ? undefined : Effect.map(gpuMemoryNowWith(processes), (gpus) => plannedGpu(gpus)),
     noAuth,
     rootDir: root.dir,
     principal: (ar) =>

@@ -16,14 +16,30 @@ See the [versioning policy](docs/versioning.md) for what is stable before 1.0.
 - **Transcribe has every language Whisper takes,** with a field to find one by its English or own name.
 - **Playback speed** of 1×, 1.5× or 2× for transcripts and speech. Saved files stay at normal speed. A transcript marks the line being played.
 - **Recording a voice** shows the time and a level, stops at 30 seconds, and offers a few lines to read aloud.
+- **Remove a model from its page.** The button says how much space that frees, and what else changes. LocalBase deletes only its own files: a file you imported stays where it was. Over the API it is `POST /_localbase/model-management` with `"action": "remove"`.
+- **Cancel a download, resume it or discard it,** on Models and on the model's page. Models shows a running download at the top.
+- **A model's page opens it where you use it:** "Chat", "Open in Image" and so on, with that model chosen. Backend, placement and files are under "Advanced".
+- **API keys show when they were made, when they expire and their last counted use,** from the hourly usage totals. Over the API, each group of `GET /_localbase/usage` has `lastHour`.
+- **Connect an app names the key after the app,** and says when its first request arrives.
+- **Usage shows requests over time** as a small chart, with the same figures as a table.
+- **Make default** on the page of a speech, transcription, image or video model.
+- **Settings has the context size,** for all chat models: automatic, or fixed. It was on each model's page before, though it always changed every model. Over the API it is `PUT /_localbase/context-size`.
+- **Search in Studio** takes several text files at once, and "Show in text" opens a passage where it stands in its file.
+- **Hugging Face results can be sorted by the latest change.** Over the API: `"sort": "updated"` in a `search` for `POST /_localbase/model-discovery`.
 
 ### Changed
 
+- **Get models has one search box.** It finds tested models as you type, and asks Hugging Face when you send the search. It also takes a link or a name such as `owner/model`. Results are short rows that open to their files.
+- **Pages say whether a model fits in the same three ways,** by the memory free now: "Fits now", "Close other apps first" and "Too big". Hugging Face results used the computer's total memory before. They are estimates, and count the memory of a separate GPU.
+- **Admin lists people and roles,** and each opens to be changed. Invite is at the top. Sign-in and email show their state with "Edit", and the policy as JSON is under "Advanced". Permissions are in plain words beside their codes, with the same starting points as Connect an app.
+- **Import a model asks for the source first.** The rest is under "More options", and what the model does is asked only when the source doesn't say.
 - **A model loads smaller or slower before it is refused.** When memory is short, a chat model gives up its prompt cache, then some of its context. On a Mac it may then take part of the memory kept for the computer, as long as macOS reports no pressure. Chat says when that happened. See [the memory reserve](docs/memory-reserve-guide.md#when-memory-is-short).
 - **Downloads are named after what they hold:** a picture after its prompt, a transcript after its recording, in place of `image.png` and `transcript.txt`.
 
 ### Fixed
 
+- Search in Studio says why a model can't run here, instead of always saying that it isn't installed.
+- **Models shows which speech, transcription, image and video models are loaded.** They said "Ready" while Running listed them.
 - **Decisions shows why a decision failed** and offers "Try again" when trying again can help. Before, the page went on saying "Deciding…".
 - **Memory is shown in GiB, and downloads, files and disk space in GB.** Pages and commands mixed the two, so the same model had two sizes.
 - **The Backends page starts with what this computer can use.** Backends for other computers are in a list of their own.

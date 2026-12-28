@@ -120,6 +120,19 @@ describe("an import", () => {
     ])
   })
 
+  test("asks what a model does only when its source doesn't say", async () => {
+    const { library, app } = await open()
+    await allow(library, PRIVATE_IMPORTS_KEY)
+    const asked = { source: `${slowSource()}/m.gguf`, allow_http: "1", id: "unsaid" }
+    const choice = 'name="task" required'
+    expectText((await app.post("/app/models/import/resolve", { ...asked, task: "chat" })).body, [], [choice])
+    const plan = (await app.post("/app/models/import/resolve", asked)).body
+    expectText(plan, [choice])
+    const token = /name="token" value="([^"]+)"/.exec(plan)?.[1] ?? ""
+    const start = { token, backend: "auto", confirm: "1", task: "embeddings" }
+    expectText((await app.post("/app/models/import/start", start)).body, [`id="import-job"`])
+  })
+
   test("is cancelled by a manager, and says so without calling it a failure", async () => {
     const { library, app } = await open()
     const { job, ended } = await startImport(library, slowSource(), "stopme")
