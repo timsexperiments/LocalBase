@@ -72,8 +72,13 @@ test("a model loaded small gets its usual load back once there is room", async (
   expect(m.running().plan?.reduced).toBe(false)
 })
 
-test("a computer without a GPU shrinks a load its placement has no room for", async () => {
-  const memory = controller(new StepHost(14))
+test.each([
+  ["now", 14, 64],
+  ["ever", 12.5, 13]
+])("a computer without a GPU shrinks a load its placement has no room for %s", async (_, available, total) => {
+  const host = new StepHost(available)
+  host.topology = () => ({ unified: true, systemCapacity: total * GIB, gpuWorkingSetBytes: 0 })
+  const memory = controller(host)
   const { m, models, store } = await newTestLLM(memory)
   const { filename, expectedSizeBytes } = primary(m.d.catalog.byId(MODEL_B)!)!
   writeMoEGGUF(join(models, filename), expectedSizeBytes)
@@ -82,6 +87,23 @@ test("a computer without a GPU shrinks a load its placement has no room for", as
   m.setConfig({ ...m.config(), ctxSize: 32768 })
   expect(await use(m, MODEL_B)).toBeUndefined()
   expect(m.running().plan?.reduced).toBe(true)
+})
+
+test("a restart at the usual size waits for the memory of the model it stops", async () => {
+  const host = new StepHost(18)
+  const mem = controller(host)
+  const { m } = await newTestLLM(mem, { recovery: new IdleRecovery(mem), hooks: { settleMs: 2000, settleStepMs: 20 } })
+  m.setConfig({ ...m.config(), ctxSize: 32768 })
+  await use(m, MODEL_A)
+  const held = mem.reserved().get("llm")!
+  host.avail = 17 * GIB
+  const release = mem.release.bind(mem)
+  mem.release = (id, entry) => {
+    release(id, entry)
+    if (entry.projected === held) setTimeout(() => (host.avail += held), 150)
+  }
+  expect(await use(m, MODEL_A)).toBeUndefined()
+  expect(m.running().plan?.reduced).toBe(false)
 })
 
 /** MODEL_A's runtime with an idle 4 GiB image model beside it. */
@@ -102,6 +124,13 @@ test("idle models stop before a load takes from the reserve", async () => {
   host.avail = 11.5 * GIB
   expect(await use(m, MODEL_A)).toBeUndefined()
   expect([mem.tight(), image.stopped]).toEqual([true, true])
+})
+
+test.each([new Mac(48), new StepHost(48)])("a load refused at any size stops nothing", async (host) => {
+  const { m, image } = await besideIdleImage(host)
+  host.avail = 5 * GIB
+  expect(await use(m, MODEL_A)).toBeInstanceOf(AdmissionError)
+  expect(image.stopped).toBe(false)
 })
 
 test("a switch counts both the model it replaces and the idle ones it can stop", async () => {

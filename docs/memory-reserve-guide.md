@@ -9,7 +9,7 @@ LocalBase tries these in turn, and refuses only when none fits:
 1. The usual load, stopping idle models of other types if that makes room.
 2. A chat model without its prompt cache, so a repeated prompt is read again.
 3. A chat model with 32,768, 16,384 and then 8,192 tokens of context, answering one request at a time. A context you fixed, with `--ctx-size` or explicit context mode, stays as it is.
-4. **On a Mac only,** the smallest of those in memory kept for the computer. Idle models of other types stop first. It must leave a third of the reserve, and at least 2 GiB, and macOS must report no memory pressure. Replies may be slower.
+4. **On a Mac with a GPU backend,** the smallest of those in memory kept for the computer. Idle models of other types stop first. It must leave a third of the reserve, and at least 2 GiB, and macOS must report no memory pressure. Replies may be slower.
 
 Chat and Running say when a model was loaded this way. A chat model goes back to its usual load when a request finds it idle and enough memory free, at most every five minutes.
 
@@ -19,9 +19,9 @@ Chat and Running say when a model was loaded this way. A chat model goes back to
 
 | Check | Rule | Result |
 | --- | --- | --- |
-| Can never fit | Even the smallest load is larger than total minus a third of the reserve, or than the GPU working-set limit | 422 `model_too_large` |
+| Can never fit | Even the smallest load is larger than total minus what step 4 leaves free, or than the GPU working-set limit | 422 `model_too_large` |
 | Pressure, no new loads, idle models stop | Free is under a quarter of the reserve or 1.5 GiB, or macOS warns while free is under the reserve | 503 `insufficient_memory` |
-| Not enough free now | The smallest load would leave less than a third of the reserve | 503 `insufficient_memory` |
+| Not enough free now | The smallest load would leave less than step 4 allows | 503 `insufficient_memory` |
 | Critical | Free is under a sixth of the reserve or 1 GiB, or macOS reports critical pressure | **Running models are stopped** |
 
 With 64 GiB, those lines are 3.2, 2.4 and 1.6 GiB. A reserve smaller than one of the GiB figures is used whole instead. All of these are judgement, not measurements.

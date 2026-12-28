@@ -7,6 +7,8 @@ import type { Demand } from "../memory/estimate.ts"
 import { PlacementError } from "../placement/placement.ts"
 import type { IdleRecovery } from "./recovery.ts"
 
+const TOO_LARGE: ReadonlyArray<string> = ["placement_does_not_fit", "model_too_large"]
+
 /**
  * The first of these loads, largest first, that fits beside the whole reserve once runtime and the
  * idle runtimes have stopped. When none does, the one needing least, which may take part of the
@@ -25,9 +27,8 @@ export const chooseLoad = Effect.fnUntraced(function* <A extends { readonly dema
     const sized = yield* Effect.result(next)
     if (Result.isFailure(sized)) {
       const { failure } = sized
-      if (!(failure instanceof PlacementError) || failure.code !== "placement_does_not_fit")
-        return yield* Effect.fail(failure)
-      unplaced ??= failure
+      if (!(failure instanceof PlacementError) || !TOO_LARGE.includes(failure.code)) return yield* Effect.fail(failure)
+      unplaced = failure
       continue
     }
     const load = sized.success
