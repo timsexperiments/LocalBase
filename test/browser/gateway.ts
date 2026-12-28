@@ -78,6 +78,8 @@ export interface GatewayOptions {
   readonly env?: Record<string, string>
   /** Starts with no models, as on the first run. */
   readonly withoutModels?: boolean
+  /** `configure` refuses a saved video model where video can't run, which is everywhere but Apple Silicon. */
+  readonly withoutVideo?: boolean
   /** Runs once the root exists, before the gateway starts. */
   readonly prepareRoot?: (root: string, cli: Cli) => Promise<void> | void
 }
@@ -247,7 +249,7 @@ const stopGateway = async (child: ChildProcess) => {
 
 export const startGateway = async (options: GatewayOptions): Promise<Gateway> => {
   const { dir, bin, processes, takePort } = options
-  const installed = options.withoutModels ? NO_MODELS : MODELS
+  const installed = options.withoutModels ? NO_MODELS : options.withoutVideo ? { ...MODELS, video: [] } : MODELS
   const hostFile = join(dir, "host.json")
   for (const path of [dir, bin]) mkdirSync(path, { recursive: true, mode: 0o700 })
   linkFakeBackends(bin)
