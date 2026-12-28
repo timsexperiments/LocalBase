@@ -279,7 +279,8 @@ jobs:
     name: Synchronize managed runtime manifest
     needs: release
     if: github.event_name == 'workflow_dispatch'
+    permissions:
+      contents: write
     uses: ./.github/workflows/sync-tts-server-manifest.yml
     with:
       runtime_tag: ${{ inputs.runtime_tag }}
-    secrets: inherit

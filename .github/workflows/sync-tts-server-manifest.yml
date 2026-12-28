@@ -23,21 +23,13 @@ jobs:
 
   synchronize:
     needs: require-main
-    environment: release
+    permissions:
+      contents: write
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - name: Create release automation token
-        id: app-token
-        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
-        with:
-          app-id: ${{ vars.RELEASE_AUTOMATION_APP_ID }}
-          private-key: ${{ secrets.RELEASE_AUTOMATION_PRIVATE_KEY }}
-          owner: ${{ github.repository_owner }}
-          repositories: ${{ github.event.repository.name }}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          token: ${{ steps.app-token.outputs.token }}
           fetch-depth: 0
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
@@ -52,7 +44,7 @@ jobs:
           --github-output "$GITHUB_OUTPUT"
       - name: Verify published release and write immutable receipt
         env:
-          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          GH_TOKEN: ${{ github.token }}
           RUNTIME_TAG: ${{ steps.runtime.outputs.tag }}
         run: >-
           bun run scripts/runtimes/tts-release.ts verify-published-release
@@ -66,11 +58,11 @@ jobs:
         run: |
           set -euo pipefail
           git config user.name "LocalBase Release Automation"
-          git config user.email "release-automation@users.noreply.github.com"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git fetch origin "$BASE_BRANCH"
           remote_line="$(git ls-remote --heads origin "refs/heads/$MANIFEST_BRANCH")"
           if [ -n "$remote_line" ]; then
-            remote_sha="${remote_line%% *}"
+            remote_sha="$(cut -f1 <<< "$remote_line")"
             printf '%s\n' "$remote_sha" > "$RUNNER_TEMP/tts-manifest-remote-sha"
             printf 'exists=true\n' >> "$GITHUB_OUTPUT"
           else
@@ -109,19 +101,11 @@ jobs:
             remote_sha="$(cat "$RUNNER_TEMP/tts-manifest-remote-sha")"
             git push --force-with-lease="refs/heads/$MANIFEST_BRANCH:$remote_sha" origin "HEAD:refs/heads/$MANIFEST_BRANCH"
           fi
-      - name: Open or update manifest pull request
+      # CI on a pull request opened with this job's token waits for approval, so a person opens it.
+      - name: Link to the new pull request
         if: steps.commit.outputs.changed == 'true'
         env:
-          GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          BASE_BRANCH: ${{ github.event.repository.default_branch }}
           MANIFEST_BRANCH: ${{ steps.runtime.outputs.branch }}
-          RUNTIME_TAG: ${{ steps.runtime.outputs.tag }}
         run: |
-          pr_number="$(gh api "repos/$GITHUB_REPOSITORY/pulls?state=open&head=$GITHUB_REPOSITORY_OWNER:$MANIFEST_BRANCH" --jq '.[0].number')"
-          title="chore: pin $RUNTIME_TAG tts-server runtime archives"
-          body="Pins verified tts-server runtime archive metadata from $RUNTIME_TAG."
-          if [ -n "$pr_number" ]; then
-            gh api --method PATCH "repos/$GITHUB_REPOSITORY/pulls/$pr_number" -f title="$title" -f body="$body" >/dev/null
-          else
-            gh pr create --base "$BASE_BRANCH" --head "$MANIFEST_BRANCH" --title "$title" --body "$body"
-          fi
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/$MANIFEST_BRANCH?expand=1"
+          echo "[Open the pull request]($url) that pins this runtime." >> "$GITHUB_STEP_SUMMARY"

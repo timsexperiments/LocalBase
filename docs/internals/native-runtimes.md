@@ -52,7 +52,7 @@ None of this has run on a real NVIDIA GPU.
 
 A change that needs a new runtime can merge first if its backend definition has `runtime.since`, the first release that can run it. Until the pin reaches that release, LocalBase doesn't offer the backend.
 
-Each release workflow runs from `main`, takes the new tag as `runtime_tag`, and never replaces a release. Signing the macOS build and opening the pull request use the protected `release` environment, so each may wait for approval. That pull request moves the pin in `assets/runtime/managed-runtime-manifest.json`. Merge that one before starting the next workflow, because they all change the same file.
+Each release workflow runs from `main`, takes the new tag as `runtime_tag`, and never replaces a release. Signing the macOS build uses the protected `release` environment, so it waits for approval. The workflow then pushes a branch that moves the pin in `assets/runtime/managed-runtime-manifest.json`, and its summary links to the pull request to open. Merge that one before starting the next workflow, because they all change the same file.
 
 ### Next: Linux on older systems, and transcription without a GPU
 
