@@ -7,6 +7,15 @@ export const personKey = () => document.documentElement.dataset.person ?? "none"
 const TAB = ["localbase.lab.fill", "localbase.decisions."];
 const held = () => Object.keys(sessionStorage).filter((key) => TAB.some((prefix) => key.startsWith(prefix)));
 
+/** Whether this tab keeps chats by itself (chat-store.js). */
+export function holdsChats() {
+  try {
+    return Object.keys(sessionStorage).some((key) => key.startsWith("localbase.chat.tab."));
+  } catch {
+    return false;
+  }
+}
+
 function forget(keep) {
   try {
     for (const key of held()) if (!keep(key)) sessionStorage.removeItem(key);

@@ -55,8 +55,22 @@ import s42 from "../../assets/web/static/js/voices.js" with { type: "file" }
 import s43 from "../../assets/web/static/vendor/PINS" with { type: "file" }
 import s44 from "../../assets/web/static/vendor/htmx-2.0.10.min.js" with { type: "file" }
 import s45 from "../../assets/web/static/vendor/htmx-LICENSE" with { type: "file" }
+import s_chat_store from "../../assets/web/static/js/chat-store.js" with { type: "file" }
+import s_chat_dictation from "../../assets/web/static/js/chat-dictation.js" with { type: "file" }
+import s_chat_settings from "../../assets/web/static/js/chat-settings.js" with { type: "file" }
+import s_chat_menu from "../../assets/web/static/js/chat-menu.js" with { type: "file" }
+import s_chat_picker from "../../assets/web/static/js/chat-picker.js" with { type: "file" }
+import s_chat_saving from "../../assets/web/static/js/chat-saving.js" with { type: "file" }
+import s_chat_compact from "../../assets/web/static/js/chat-compact.js" with { type: "file" }
+import s_chat_media from "../../assets/web/static/js/chat-media.js" with { type: "file" }
+import s_chat_backup from "../../assets/web/static/js/chat-backup.js" with { type: "file" }
+import s_finder from "../../assets/web/static/js/finder.js" with { type: "file" }
+import s_refused from "../../assets/web/static/js/refused.js" with { type: "file" }
+import s_chat_refusal from "../../assets/web/static/js/chat-refusal.js" with { type: "file" }
+import s_chat_tools from "../../assets/web/static/js/chat-tools.js" with { type: "file" }
 import s46 from "../../assets/web/static/js/picture.js" with { type: "file" }
 import s47 from "../../assets/web/static/js/record.js" with { type: "file" }
+import s_chat_context from "../../assets/web/static/js/chat-context.js" with { type: "file" }
 import t_admin from "../../assets/web/templates/admin.html" with { type: "text" }
 import t_backends from "../../assets/web/templates/backends.html" with { type: "text" }
 import t_chat from "../../assets/web/templates/chat.html" with { type: "text" }
@@ -128,6 +142,20 @@ export const STATIC_FILES: ReadonlyArray<readonly [string, string]> = [
   ["js/transcribe.js", s40],
   ["js/video.js", s41],
   ["js/voices.js", s42],
+  ["js/chat-store.js", s_chat_store],
+  ["js/chat-dictation.js", s_chat_dictation],
+  ["js/chat-settings.js", s_chat_settings],
+  ["js/chat-menu.js", s_chat_menu],
+  ["js/chat-picker.js", s_chat_picker],
+  ["js/chat-saving.js", s_chat_saving],
+  ["js/chat-compact.js", s_chat_compact],
+  ["js/chat-media.js", s_chat_media],
+  ["js/chat-backup.js", s_chat_backup],
+  ["js/finder.js", s_finder],
+  ["js/refused.js", s_refused],
+  ["js/chat-refusal.js", s_chat_refusal],
+  ["js/chat-tools.js", s_chat_tools],
+  ["js/chat-context.js", s_chat_context],
   ["vendor/PINS", s43],
   ["vendor/htmx-2.0.10.min.js", s44],
   ["vendor/htmx-LICENSE", s45]

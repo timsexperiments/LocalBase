@@ -238,7 +238,22 @@
     display: none;
   }
   .message-actions {
-    @apply mt-1 flex flex-wrap justify-end gap-2;
+    @apply mt-0.5 flex flex-wrap items-center justify-end;
+  }
+  .message-actions-reply {
+    @apply -ml-3 justify-start;
+  }
+  .message-actions .badge {
+    @apply ml-3;
+  }
+  /* With a mouse, what earlier messages offer shows when it is wanted. */
+  @media (hover: hover) and (pointer: fine) {
+    article:not(:last-child) > .message-actions:not(:has(.versions, .badge)) {
+      @apply opacity-0 transition-opacity;
+    }
+    article:is(:hover, :focus-within) > .message-actions {
+      opacity: 1 !important; /* over the rule above, which names more */
+    }
   }
   .md-table {
     @apply overflow-x-auto;
@@ -265,6 +280,10 @@
   }
   .artifact {
     @apply mt-3 grid justify-items-start gap-2 rounded-xl border border-bound bg-surface p-3;
+  }
+  /* Files held over the page land here. */
+  .composer-box[data-dropping] {
+    @apply border-dashed border-accent bg-accent-soft;
   }
   .composer-box {
     @apply rounded-3xl border border-bound bg-surface focus-within:border-[var(--lb-edge)] focus-within:outline-2 focus-within:outline-accent;
@@ -360,6 +379,9 @@
     @apply sticky top-0 hidden h-dvh shrink-0 flex-col gap-1 overflow-y-auto border-r border-line bg-surface px-3 pt-3 pb-3 lg:flex;
     width: var(--lb-sidebar-w);
   }
+  .sidebar-head {
+    @apply flex items-center justify-between;
+  }
   .brand {
     @apply flex min-h-11 items-center gap-2.5 rounded-xl px-2 text-lg font-bold;
   }
@@ -385,6 +407,9 @@
     }
     .sidebar .brand {
       @apply px-0;
+    }
+    .sidebar-head {
+      @apply flex-col;
     }
     .page {
       @apply px-6;
@@ -519,6 +544,55 @@
   }
 }
 
+/* Find: one box over the page. */
+@layer components {
+  .finder {
+    @apply mx-auto mt-[max(0.75rem,env(safe-area-inset-top))] mb-0 w-[min(36rem,100vw-1.5rem)] max-w-none overflow-hidden rounded-2xl border border-bound bg-surface p-0 text-ink shadow-pop min-[768px]:mt-[12dvh];
+  }
+  .finder[open] {
+    @apply flex flex-col;
+    max-height: min(32rem, 100dvh - var(--lb-kb) - 1.5rem);
+  }
+  .finder::backdrop {
+    background: var(--lb-scrim);
+  }
+  .finder-top {
+    @apply flex items-center gap-2 border-b border-line p-2;
+  }
+  .finder-input {
+    @apply min-h-11 min-w-0 flex-1 rounded-lg bg-transparent px-2 text-base placeholder:text-muted;
+  }
+  .finder-list {
+    @apply min-h-0 overflow-y-auto p-2 empty:hidden;
+  }
+  .finder-group {
+    @apply px-2 pt-2 pb-1 text-xs font-semibold text-muted;
+  }
+  .finder-option {
+    @apply flex min-h-11 cursor-pointer items-center rounded-lg px-2 wrap-anywhere hover:bg-hover;
+  }
+  .finder-option[aria-selected="true"] {
+    @apply bg-accent-soft;
+    box-shadow: inset 3px 0 0 var(--lb-accent);
+  }
+  .finder-none {
+    @apply p-4 text-muted empty:hidden;
+  }
+  .shortcuts {
+    @apply grid px-4 pb-2;
+  }
+  .shortcuts > div {
+    @apply flex min-h-11 items-center gap-4 border-b border-line py-1;
+  }
+  .shortcuts dt {
+    @apply w-32 shrink-0;
+  }
+  .shortcuts kbd {
+    @apply rounded-md border border-bound bg-surface-muted px-1.5 py-0.5 text-sm;
+    font-family: var(--lb-font-sans);
+  }
+}
+
 /* "Generating…": a run in progress elsewhere in the app; tap to return. */
 @layer components {
   .run-pill {
@@ -616,6 +690,20 @@
       @apply mb-1;
     }
   }
+  /* On a phone the strip is one slim line while there is nothing to say, and its full self when a
+     model loads, memory is short or the computer can't be reached. */
+  @media (max-width: 767px) {
+    .chat-strip :is(.strip-ready, .strip-busy):not(.strip-short, .strip-off, .strip-stale) {
+      /* The line is slim; what a finger can hit is not: it reaches over the space around it. */
+      @apply relative z-10 -mt-1 -mb-3.5 min-h-11 border-transparent bg-transparent px-2 pt-1 pb-0;
+    }
+    .chat-strip :is(.strip-ready, .strip-busy):not(.strip-short, .strip-off, .strip-stale) .gauge {
+      display: none;
+    }
+    .chat-strip :is(.strip-ready, .strip-busy):not(.strip-short, .strip-off, .strip-stale) .strip-row {
+      @apply mb-0 flex-nowrap;
+    }
+  }
   /* A long refusal scrolls inside itself: it never pushes the tab bar off a short screen, and
      what to do next stays in view while it does. */
   [data-error-box] {
@@ -649,6 +737,15 @@
   }
   .chat-empty {
     @apply px-1;
+  }
+  .chat-group {
+    @apply px-3 pt-3 pb-1 text-xs font-semibold text-muted;
+  }
+  .chat-row-dot {
+    @apply mr-1.5 inline-block size-2 align-middle;
+  }
+  .versions {
+    @apply inline-flex items-center text-sm text-muted tabular-nums;
   }
   .chat-row {
     @apply flex min-w-0 items-center gap-0.5 rounded-xl;
@@ -1044,7 +1141,7 @@
   .strip-settling .strip-word {
     @apply font-medium text-ink;
   }
-  .strip-load .strip-word {
+  :is(.strip-load, .strip-busy) .strip-word {
     @apply font-semibold;
     color: var(--lb-lamp-text);
   }

@@ -4,6 +4,8 @@ import { describe, expect, test } from "bun:test"
 import { delta, events, script, useGlobals } from "./support.ts"
 
 const tools = await script("tools")
+const making = await script("chat-tools")
+const media = await script("chat-media")
 const globals = useGlobals()
 
 const answering = (response: () => Response) => globals({ fetch: async () => response() })
@@ -31,7 +33,7 @@ describe("requests to the gateway", () => {
 describe("generation tools", () => {
   test("a chat model is offered only what the person may use", () => {
     const names = (chatting: object, permissions: ReadonlyArray<string>) =>
-      tools.generationTools(models, chatting, permissions).map((t: any) => t.function.name)
+      making.generationTools(models, chatting, permissions).map((t: any) => t.function.name)
     expect(names(chatModel, ["inference:image", "inference:speech"])).toEqual(["generate_image"])
     expect(names(chatModel, [])).toEqual([])
     expect(names(model("plain", "llm"), ["inference:image"])).toEqual([])
@@ -58,6 +60,7 @@ describe("generation tools", () => {
       messages: [{ role: "user", content: "draw" }],
       toolsEnabled: true,
       permissions: ["inference:image"],
+      instructions: "Be brief.",
       signal: new AbortController().signal,
       append: () => {},
       artifact: (a: object) => shown.push(a),
@@ -68,6 +71,9 @@ describe("generation tools", () => {
       "/app/api/v1/images/generations",
       "/app/api/v1/chat/completions"
     ])
+    const system = requests[0]!.body.messages.filter((m: any) => m.role === "system")
+    expect(system).toHaveLength(1)
+    expect(system[0].content).toMatch(/^Be brief\.\n\n.*generation tools/)
     expect(Number.isInteger(requests[1]!.body.seed)).toBe(true)
     expect(shown.at(-1)).toMatchObject({ state: "complete", media: { kind: "image" } })
     expect(kept.map((m: any) => m.role)).toEqual(["assistant", "tool", "assistant"])
@@ -77,9 +83,9 @@ describe("generation tools", () => {
   test.each([
     ["temperature", () => tools.chatParameters({ temperature: 3 })],
     ["maximum output tokens", () => tools.chatParameters({ max_tokens: 0 })],
-    ["image size", () => tools.imageParameters({ size: "9x9" })],
-    ["seed", () => tools.imageParameters({ seed: -1 })],
-    ["steps", () => tools.imageParameters({ steps: 151 })]
+    ["image size", () => media.imageParameters({ size: "9x9" })],
+    ["seed", () => media.imageParameters({ seed: -1 })],
+    ["steps", () => media.imageParameters({ steps: 151 })]
   ])("an out-of-range %s is refused", (field, parameters) => {
     expect(parameters).toThrow(`Invalid ${field}.`)
   })

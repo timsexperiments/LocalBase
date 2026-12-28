@@ -77,94 +77,118 @@ export function thinkSplitter() {
   return { push, flush };
 }
 
-// --- device history --------------------------------------------------------------
-
-export const historyKey = "localbase.playground.history.v1";
-// Each person's chats under their own key, so the next person on this browser doesn't get them.
-// The older key above was shared; nothing reads it now, and Clear removes it.
-export const personKey = () => document.documentElement.dataset.person ?? "none";
-export const historyKeyFor = (person) => `localbase.chat.history.v2.${person}`;
-export const draftKeyFor = (person) => `localbase.chat.draft.v2.${person}`;
-const storedReasoningLimit = 20_000;
-const modes = ["llm", "image", "tts", "stt", "video", "embedding", "decision"];
-
 const isString = (v) => typeof v === "string";
 const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 
-/**
- * Validates stored history, dropping unknown keys; throws on anything else.
- */
-export function parseHistory(value) {
-  const fail = () => {
-    throw new Error("Saved history could not be read.");
-  };
-  if (!Array.isArray(value) || value.length > 30) fail();
-  return value.map((c) => {
-    if (!isObject(c) || !isString(c.id) || !isString(c.title) || c.title.length > 120 ||
-      !["chat", "lab"].includes(c.workspace) || !modes.includes(c.mode) || !isString(c.model) ||
-      !Array.isArray(c.messages)) fail();
-    const conversation = {
-      id: c.id, title: c.title, workspace: c.workspace, mode: c.mode, model: c.model,
-      messages: c.messages.map((m) => {
-        if (!isObject(m) || !isString(m.id) || !["user", "assistant"].includes(m.role) || !isString(m.text)) fail();
-        const message = { id: m.id, role: m.role, text: m.text };
-        if (m.attachmentsMissing !== undefined) {
-          if (typeof m.attachmentsMissing !== "boolean") fail();
-          message.attachmentsMissing = m.attachmentsMissing;
-        }
-        if (m.interrupted !== undefined) {
-          if (typeof m.interrupted !== "boolean") fail();
-          message.interrupted = m.interrupted;
-        }
-        if (m.reasoning !== undefined) {
-          if (!isString(m.reasoning) || m.reasoning.length > 200000) fail();
-          message.reasoning = m.reasoning;
-        }
-        return message;
-      }),
-    };
-    if (c.compaction !== undefined) {
-      const k = c.compaction;
-      if (!isObject(k) || !isString(k.through) || !isString(k.summary) || !["summary", "dropped"].includes(k.method) ||
-        !Number.isInteger(k.count) || k.count < 0) fail();
-      conversation.compaction = { through: k.through, summary: k.summary, method: k.method, count: k.count };
+// --- versions --------------------------------------------------------------------
+// A chat keeps every message in `all`, each naming its `parent`; `messages` is the line being read.
+// Another answer, or an edited message, is a second child of the same parent, so nothing is lost.
+
+/** The line from the first message to `leaf`. It ends also when damaged messages lead to each other. */
+export function pathTo(all, leaf) {
+  const byId = new Map(all.map((m) => [m.id, m]));
+  const path = [];
+  for (let m = leaf; m && path.length < all.length; m = byId.get(m.parent)) path.push(m);
+  return path.reverse();
+}
+
+// Each chat's messages by their parent. A message is only ever added to a list, or the list is replaced.
+const families = new WeakMap();
+function childrenOf(all, id) {
+  let known = families.get(all);
+  if (known?.size !== all.length) {
+    known = { size: all.length, children: new Map() };
+    for (const m of all) {
+      if (!known.children.has(m.parent)) known.children.set(m.parent, []);
+      known.children.get(m.parent).push(m);
     }
-    return conversation;
+    families.set(all, known);
+  }
+  return known.children.get(id) ?? [];
+}
+
+/** Notes that parts of a chat changed now: between two copies of it, the latest change to each wins. */
+export function touch(chat, ...fields) {
+  chat.at ??= {};
+  for (const field of fields) chat.at[field] = Math.max(Date.now(), (chat.at[field] ?? 0) + 1);
+}
+
+/** Adds a message to the end of the line being read. */
+export function addMessage(chat, message) {
+  message.parent = chat.messages.at(-1)?.id ?? null;
+  chat.all.push(message);
+  chat.messages.push(message);
+  touch(chat, "leaf");
+}
+
+/**
+ * The message and what stands in its place in other versions, oldest first. That can be a reply and a
+ * message: two tabs can go on from one question in both ways.
+ */
+export const versionsOf = (chat, message) => childrenOf(chat.all, message.parent);
+
+/** Each message remembers which one followed it, so coming back to a version finds the same line. */
+function remember(chat) {
+  chat.messages.forEach((m, i) => {
+    const next = chat.messages[i + 1];
+    if (next) m.pick = next.id;
   });
 }
 
-/** Saved conversations, or null when saving is off (no key). */
-export function readHistory(storage, key = historyKey) {
-  const raw = storage.getItem(key);
-  return raw === null ? null : parseHistory(JSON.parse(raw));
+/** Ends the line before `message`; what is added next is another version of it. */
+export function branchAt(chat, message) {
+  remember(chat);
+  chat.messages = chat.messages.slice(0, chat.messages.indexOf(message));
 }
 
-/** The stored form: text only, no media or credentials. */
-export function serializeHistory(conversations) {
-  return JSON.stringify(
-    conversations.slice(0, 30).map((c) => ({
-      id: c.id,
-      title: c.title,
-      workspace: c.workspace,
-      mode: c.mode,
-      model: c.model,
-      messages: c.messages.map(({ id, role, text, attachments, attachmentsMissing, interrupted, reasoning }) => ({
-        id,
-        role,
-        text,
-        ...(attachments?.length || attachmentsMissing ? { attachmentsMissing: true } : {}),
-        ...(interrupted ? { interrupted } : {}),
-        ...(reasoning
-          ? { reasoning: reasoning.length > storedReasoningLimit ? `${reasoning.slice(0, storedReasoningLimit)}…` : reasoning }
-          : {}),
-      })),
-      ...(c.compaction ? { compaction: c.compaction } : {}),
-    })),
-  );
+/** The line through `message`, down to where that one was left. */
+export function lineThrough(all, message) {
+  const path = pathTo(all, message);
+  for (let at = message; at && path.length < all.length; ) {
+    const next = childrenOf(all, at.id);
+    at = next.find((m) => m.id === at.pick) ?? next.at(-1);
+    if (at) path.push(at);
+  }
+  return path;
 }
 
-export function writeHistory(storage, conversations, key = historyKey) {
-  storage.setItem(key, serializeHistory(conversations));
+/** Shows the line through `message`. */
+export function showVersion(chat, message) {
+  remember(chat);
+  chat.messages = lineThrough(chat.all, message);
+  touch(chat, "leaf");
+}
+
+/** Takes out an answer that never came, and shows `instead`, the version it was to stand beside. */
+export function dropMessage(chat, message, instead) {
+  // Another tab has gone on from it: without it, what follows would hang in the air.
+  if (childrenOf(chat.all, message.id).length) return void (message.interrupted = true);
+  chat.all = chat.all.filter((m) => m !== message);
+  chat.dropped = [...(chat.dropped ?? []), message.id]; // another tab may have it, and must not bring it back
+  chat.messages = chat.messages.filter((m) => m !== message);
+  // Another tab may have taken that one out meanwhile.
+  if (chat.all.includes(instead)) showVersion(chat, instead);
+}
+
+// --- the list of chats --------------------------------------------------------------
+
+/** The list by when each chat was last used: [{label, chats}], pinned ones first. */
+export function groupChats(chats, now = new Date()) {
+  const daysAgo = (n) => new Date(now.getFullYear(), now.getMonth(), now.getDate() - n).getTime();
+  const recent = [[0, "Today"], [1, "Yesterday"], [7, "Last 7 days"], [30, "Last 30 days"]];
+  const labelOf = ({ pinned, updated }) => {
+    if (pinned) return "Pinned";
+    // Chats from before dates were kept have only their order.
+    if (updated < 1e12) return "Earlier";
+    return recent.find(([days]) => updated >= daysAgo(days))?.[1] ?? new Date(updated).toLocaleDateString("en", { month: "long", year: "numeric" });
+  };
+  const groups = new Map(chats.some(({ pinned }) => pinned) ? [["Pinned", []]] : []);
+  for (const chat of chats.toSorted((a, b) => b.updated - a.updated)) {
+    const label = labelOf(chat);
+    if (!groups.has(label)) groups.set(label, []);
+    groups.get(label).push(chat);
+  }
+  return [...groups].map(([label, list]) => ({ label, chats: list }));
 }
 
 // --- request context -------------------------------------------------------------
@@ -184,14 +208,22 @@ export function userMessageContent(text, attachments) {
   return parts;
 }
 
+/** The names of a message's files that this browser no longer has. An older chat didn't keep the names. */
+export const goneFiles = (message) => [
+  ...(message.attachments ?? []).filter((a) => a.gone).map(({ name }) => name),
+  ...(message.attachmentsMissing ? ["a file"] : []),
+];
+
 export function messageToChat(message) {
-  if (message.attachmentsMissing)
-    throw new Error("This saved conversation is missing its attachments. Start a new conversation and attach the files again.");
   if (message.protocol) return message.protocol;
-  if (message.role === "user")
-    return message.text || message.attachments?.length
-      ? [{ role: "user", content: userMessageContent(message.text, message.attachments ?? []) }]
-      : [];
+  if (message.role === "user") {
+    // The model is told too, so it can say it doesn't have the file rather than guess at it.
+    const gone = goneFiles(message);
+    const note = gone.length ? `[Attached here before, but no longer available: ${gone.join(", ")}]` : "";
+    const text = [message.text, note].filter(Boolean).join("\n\n");
+    const files = (message.attachments ?? []).filter((a) => !a.gone);
+    return text || files.length ? [{ role: "user", content: userMessageContent(text, files) }] : [];
+  }
   return message.text ? [{ role: "assistant", content: message.text }] : [];
 }
 
@@ -326,194 +358,6 @@ export async function streamText(response, append, reasoning) {
 export function titleFrom(text) {
   const words = (text || "").trim().split(/\s+/).slice(0, 5).join(" ").replace(/[\s\p{P}]+$/u, "");
   return (words || (text ? text.trim() : "") || "Attachments").slice(0, 60);
-}
-
-// --- compaction ------------------------------------------------------------------
-
-/** Compact once the prompt would use this share of the context window. */
-export const compactionRatio = 0.75;
-/** The browser can't see the runtime slot context; assume this until an overflow reports it. */
-export const assumedRuntimeContext = 32_768;
-const fallbackContext = 8192;
-const messageOverhead = 8;
-const imageTokens = 1024;
-/** Tool schemas and the tool system prompt Chat adds. */
-export const toolOverhead = 1500;
-export const contextKey = "localbase.playground.context.v1";
-
-/** Rough token count: ~3.5 ASCII characters per token, one per other char. */
-export function estimateTextTokens(text) {
-  let ascii = 0;
-  let other = 0;
-  for (const char of text) {
-    if (char.charCodeAt(0) < 128) ascii++;
-    else other++;
-  }
-  return Math.ceil(ascii / 3.5) + other;
-}
-
-export function estimateTokens(messages) {
-  let total = 0;
-  for (const message of messages) {
-    total += messageOverhead;
-    if (typeof message.content === "string") total += estimateTextTokens(message.content);
-    else if (Array.isArray(message.content))
-      for (const part of message.content) total += part.type === "text" ? estimateTextTokens(part.text) : imageTokens;
-    if (message.role === "assistant")
-      for (const call of message.tool_calls ?? [])
-        total += messageOverhead + estimateTextTokens(call.function.name + call.function.arguments);
-  }
-  return total;
-}
-
-function learnedContexts(storage) {
-  try {
-    const value = JSON.parse(storage.getItem(contextKey) ?? "{}");
-    if (!value || typeof value !== "object") return {};
-    return Object.fromEntries(Object.entries(value).filter((e) => typeof e[1] === "number" && Number.isInteger(e[1]) && e[1] > 0));
-  } catch {
-    return {};
-  }
-}
-
-/** Context size reported by a llama.cpp overflow error, if the text is one. */
-export function overflowContext(message) {
-  const match = /available context size \((\d+) tokens\)/i.exec(message);
-  const size = match ? Number(match[1]) : NaN;
-  return Number.isSafeInteger(size) && size > 0 ? size : null;
-}
-
-/** Remembers a model's runtime context; returns false if unchanged. */
-export function learnContext(storage, modelId, size) {
-  const contexts = learnedContexts(storage);
-  if (contexts[modelId] === size) return false;
-  try {
-    storage.setItem(contextKey, JSON.stringify({ ...contexts, [modelId]: size }));
-  } catch {
-    // Best-effort; the next overflow reports the size again.
-  }
-  return true;
-}
-
-/** Best known runtime context for a chat model ({id, context}). */
-export function contextWindow(storage, model) {
-  const learned = learnedContexts(storage)[model.id];
-  if (learned) return learned;
-  return model.context ? Math.min(model.context, assumedRuntimeContext) : fallbackContext;
-}
-
-/** Prompt budget: leave room for the reply and stay under the ratio. */
-export function promptBudget(context, maxTokens) {
-  const reserve = Math.min(maxTokens ?? 1024, Math.floor(context / 2));
-  return Math.floor(Math.min(context * compactionRatio, context - reserve));
-}
-
-/**
- * Chooses the messages to fold so the prompt fits `budget`, keeping at least
- * the newest turn (a user message and what follows it) verbatim.
- */
-export function planCompaction(options) {
-  const { messages, compaction, budget } = options;
-  const overhead = options.overhead ?? 0;
-  const visible = visibleMessages(messages, compaction);
-  const starts = visible.flatMap((message, index) => (message.role === "user" ? [index] : []));
-  const fits = (kept, extra) => overhead + estimateTokens(chatContext(kept)) + extra <= budget;
-  if (!options.force && fits(visible, compaction ? estimateTextTokens(compaction.summary) + 40 : 0)) return null;
-  for (let keep = options.keepTurns ?? 2; keep >= 1; keep--) {
-    const start = starts.at(-keep);
-    if (start === undefined || start === 0) continue;
-    const kept = visible.slice(start);
-    // Leave room for the summary that will replace the covered turns.
-    if (options.force || keep === 1 || fits(kept, Math.min(2048, Math.floor(budget / 4))))
-      return { covered: visible.slice(0, start), through: visible[start - 1] };
-  }
-  return null;
-}
-
-function middle(text, limit) {
-  if (text.length <= limit) return text;
-  const half = Math.max(0, Math.floor((limit - 20) / 2));
-  return `${text.slice(0, half)}\n[… ${text.length - half * 2} characters omitted …]\n${text.slice(-half)}`;
-}
-
-/** Plain-text transcript for the summarizer; reasoning and media are omitted. */
-export function transcript(messages, characters) {
-  const entries = messages.flatMap((message) => {
-    const names = (message.attachments ?? []).map(({ name }) => name);
-    const media = message.artifacts?.filter((a) => a.state === "complete");
-    const notes = [
-      ...(names.length ? [`[attached: ${names.join(", ")}]`] : []),
-      ...(message.attachmentsMissing && !names.length ? ["[attachments not available]"] : []),
-      ...(media?.length ? [`[generated: ${media.map((a) => a.label).join(", ")}]`] : []),
-      ...(message.interrupted ? [interruptedNote] : []),
-    ];
-    const text = [message.text.trim(), ...notes].filter(Boolean).join("\n");
-    return text ? [{ role: message.role === "user" ? "User" : "Assistant", text }] : [];
-  });
-  const share = Math.max(400, Math.floor(characters / (entries.length || 1)));
-  return entries.map(({ role, text }) => `${role}: ${middle(text, share)}`).join("\n\n");
-}
-
-export function stripThinking(text) {
-  return text.replace(/<think>[\s\S]*?<\/think>/g, "").replace(/<think>[\s\S]*$/, "").trim();
-}
-
-const summaryPrompt =
-  "You compress chat history. Write a concise summary of the conversation below as short bullet points. Preserve facts, decisions, names, numbers, file names, code identifiers, user preferences, and open questions. Do not add commentary, do not answer the conversation, and do not mention that you are summarizing.";
-
-/** The summarizer request body. */
-export function summaryRequest(options) {
-  const maxTokens = Math.min(2048, Math.floor(options.context / 4));
-  // ~3 characters per token keeps the summarizer prompt within ~60% of context.
-  const characters = Math.max(2000, Math.floor(options.context * 0.6 * 3));
-  const previous = options.previous ? `Earlier summary:\n${middle(options.previous, Math.floor(characters / 4))}\n\n` : "";
-  return {
-    model: options.model.id,
-    stream: true,
-    temperature: 0.2,
-    max_tokens: maxTokens,
-    // Reasoning templates would otherwise spend the budget thinking.
-    chat_template_kwargs: { enable_thinking: false },
-    messages: [
-      { role: "system", content: summaryPrompt },
-      { role: "user", content: `${previous}Conversation:\n${transcript(options.messages, characters - previous.length)}` },
-    ],
-  };
-}
-
-/**
- * Asks the chat model for a summary; throws when it fails or returns nothing.
- * `post(body, signal)` sends a chat-completions request and resolves to an ok
- * Response (or throws).
- */
-export async function summarize(options) {
-  let content = "";
-  await streamText(await options.post(summaryRequest(options), options.signal), (text) => {
-    content += text;
-  });
-  const summary = stripThinking(content);
-  if (!summary) throw new Error("The model returned an empty summary.");
-  return summary.length > 12_000 ? `${summary.slice(0, 12_000)}…` : summary;
-}
-
-/**
- * Compacts `covered` into the conversation's summary. If summarization fails
- * (and was not cancelled), falls back to dropping those messages from context.
- */
-export async function compact(options) {
-  const previous = options.compaction && options.messages.some(({ id }) => id === options.compaction?.through) ? options.compaction : undefined;
-  const count = (previous?.count ?? 0) + options.covered.length;
-  try {
-    const summary = await summarize({ ...options, messages: options.covered, previous: previous?.summary });
-    return { compaction: { through: options.through.id, summary, method: "summary", count } };
-  } catch (error) {
-    options.signal.throwIfAborted();
-    return {
-      // Keep the previous summary; only the newly covered turns are lost.
-      compaction: { through: options.through.id, summary: previous?.summary ?? "", method: "dropped", count },
-      error: error instanceof Error ? error.message : "Summarization failed.",
-    };
-  }
 }
 
 // --- steering --------------------------------------------------------------------

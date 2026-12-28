@@ -8,6 +8,16 @@ See the [versioning policy](docs/versioning.md) for what is stable before 1.0.
 
 ### Added
 
+- **Chat keeps every chat, and the files in them.** With "Keep chats on this device" on, there is no limit of 30 any more, chats are listed by when you last used them, and attached files are there after a reload. Chats saved before move over by themselves. Two tabs can use one chat, and neither undoes what the other did. When the device is full, Chat says so and keeps your messages in the tab until you close it.
+- **Replies and messages keep their versions.** "Try again" adds another answer beside the one there is, and any of your messages can be edited. Step through the versions with the arrows. A retry that fails leaves the old reply.
+- **You can use another chat while a reply arrives.** The reply goes on, a dot marks its chat, and it is there when you return, up to three at a time.
+- **Paste or drop files** into Chat.
+- **Instructions:** tell the model how to answer, for one chat or for every chat, under Chat settings.
+- **Export a chat as Markdown**, and back up or restore every chat in Settings.
+- **Chat offers to keep chats on this device** once, after a first reply. It stays off unless you choose it.
+- **Find a chat, page or model** with Cmd+K, or Ctrl+K on Windows and Linux. "?" lists the shortcuts: Esc stops a reply, and the up arrow in an empty box edits your last message.
+- **Pin a chat** to the top of the list, and **continue in a new chat** from any reply.
+- **Chat's model list says more:** which models read images or use tools, and whether each fits in memory now.
 - **Dictation in Chat gets names right.** The transcription model is told the names and unusual words in your draft and recent messages. They go nowhere else.
 - **Whisper Large V3 Turbo (compact)** in the catalog, now the best transcription model for most computers. It is a third of the size of the full one.
 - **Models and Transcribe say when your transcription model has left the catalog** and more accurate ones are available. Nothing is switched for you.
@@ -43,11 +53,16 @@ See the [versioning policy](docs/versioning.md) for what is stable before 1.0.
 - **Pages say whether a model fits in the same three ways,** by the memory free now: "Fits now", "Close other apps first" and "Too big". Hugging Face results used the computer's total memory before. They are estimates, and count the memory of a separate GPU.
 - **Admin lists people and roles,** and each opens to be changed. Invite is at the top. Sign-in and email show their state with "Edit", and the policy as JSON is under "Advanced". Permissions are in plain words beside their codes, with the same starting points as Connect an app.
 - **Import a model asks for the source first.** The rest is under "More options", and what the model does is asked only when the source doesn't say.
+- **Chat is quieter.** On a phone the memory strip is one line until a model loads or memory is short. A reply's actions are small icons, and "Compact now" is in the chat's menu.
+- **In Chat's sidebar, New chat and your chats come first.** My voices, Connect an app and Settings are at the bottom of every page's sidebar.
+- **A chat's temperature, length and media settings stay with that chat**, not only until the page reloads.
 - **A model loads smaller or slower before it is refused.** When memory is short, a chat model gives up its prompt cache, then some of its context. On a Mac it may then take part of the memory kept for the computer, as long as macOS reports no pressure. Chat says when that happened. See [the memory reserve](docs/memory-reserve-guide.md#when-memory-is-short).
 - **Downloads are named after what they hold:** a picture after its prompt, a transcript after its recording, in place of `image.png` and `transcript.txt`.
 
 ### Fixed
 
+- **A chat that had a file works after a reload.** If the file wasn't kept, Chat sends your words and says that the model can't see the file.
+- **Turning off saved chats asks first**, because it removes them.
 - **Silence no longer becomes words.** Transcripts of silence or noise had "[BLANK_AUDIO]" or made-up words such as "Thank you." Pages now say that no speech was heard. Very quiet or whispered words can be missed, and music or an alert sound can still leave a stray word.
 - **Subtitle times start where the speech does,** not in the silence before it, and long words are no longer split in two.
 - **Recordings are clearer to the transcription model.** Turning them into 16 kHz audio in the browser folded high sounds back in as noise.

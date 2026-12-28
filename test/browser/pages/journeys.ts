@@ -99,14 +99,25 @@ export const JOURNEYS: ReadonlyArray<Journey> = [
     }
   },
   {
-    name: "dictation puts what was said in the message box",
+    name: "dictation puts what was said in the message box, and is told the chat's names",
     run: async ({ tab }) => {
       await openNewChat(tab)
+      await sendMessage(tab, "fake:reply Siobhan is there")
+      await tab.until("the reply", replyIncludes("Siobhan is there"))
+      await tab.evaluate(`{
+        const send = window.fetch
+        window.fetch = (to, init) => {
+          if (init?.body instanceof FormData) window.told = init.body.get("prompt")
+          return send(to, init)
+        }
+      }`)
       await tab.evaluate(`document.querySelector("[data-dictate]").click()`)
       await tab.until("the recording", `!document.querySelector("[data-dictate-stop]").hidden`)
       await Bun.sleep(1000) // a recording needs a length
       await tab.evaluate(`document.querySelector("[data-dictate]").click()`)
       await tab.until("the transcript", `document.querySelector("#chat-input").value.includes("harbor")`, 30_000)
+      const told = await tab.evaluate("window.told")
+      need(told === "Siobhan.", `the transcription model was told ${JSON.stringify(told)}`)
     }
   },
   {

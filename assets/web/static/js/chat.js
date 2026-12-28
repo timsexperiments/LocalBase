@@ -1,17 +1,14 @@
 // Chat page. Replies stream from /app/api/v1/chat/completions as the signed-in person.
-// Conversations live in this browser only: in memory, and in localStorage
-// when "Save text history on this device" is on (the key and
-// shape are in chat-core.js). Pure logic is in chat-core.js and
+// Conversations live in this browser only (chat-store.js). Pure logic is in chat-core.js and
 // markdown.js.
 import {
-  chatContext, compact, contextWindow, interruptReply, learnContext, overflowContext, phaseLabel, planCompaction,
-  draftKeyFor, historyKeyFor, personKey, promptBudget, readHistory, steerAbortReason, streamText, titleFrom, toolOverhead, visibleMessages, writeHistory,
+  addMessage, branchAt, chatContext, dropMessage, goneFiles, groupChats, interruptReply,
+  phaseLabel, showVersion, steerAbortReason, streamText, titleFrom, touch, versionsOf, visibleMessages,
 } from "./chat-core.js";
+import * as store from "./chat-store.js";
 import { attachmentAccept, chatRequestError, readAttachments } from "./attachments.js";
 import { build, parse } from "./markdown.js";
-import { appendDictation, dictationUnavailable, NO_SPEECH, startRecording, transcribe } from "./dictation.js";
-import { SessionRequiredError, api, generationTools, jsonRequest, modelGenerationSettings, modelName, runChat, toolModels } from "./tools.js";
-import { settingsFields } from "./generation.js";
+import { SessionRequiredError, api, jsonRequest, modelGenerationSettings, runChat } from "./tools.js";
 import * as runs from "./runs.js";
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -56,17 +53,14 @@ async function refreshDefault() {
 }
 // Conversations whose model the person chose in the picker (not saved).
 const picked = new Set();
-const fresh = () => ({ id: uuid(), title: "New chat", workspace: "chat", mode: "llm", model: defaultModelId(), messages: [] });
+const fresh = (id = uuid()) => ({ id, title: "New chat", model: defaultModelId(), updated: Date.now(), all: [], messages: [] });
 
 // --- state ----------------------------------------------------------------------
 
-const historyKey = historyKeyFor(personKey());
 let conversations = [];
-let persistent = false;
+let persistent = false; // whether chats are saved on this device
 let historyError = "";
-// Without saved history this tab keeps its conversations in sessionStorage
-// (text only, gone when the tab closes), so leaving Chat and coming back,
-// or a phone reloading a backgrounded tab, loses nothing.
+let taken = new Set(); // ids of chats that were removed or can't be read: a new chat needs one of its own
 const session = (() => {
   try {
     sessionStorage.getItem("");
@@ -75,23 +69,18 @@ const session = (() => {
     return null;
   }
 })();
-try {
-  const saved = readHistory(localStorage, historyKey);
-  persistent = saved !== null;
-  conversations = saved ?? [];
-} catch {
-  historyError = "Saved history could not be read. You can clear it in Settings.";
-}
-if (!persistent && !historyError && session)
-  try {
-    conversations = readHistory(session, historyKey) ?? [];
-  } catch {
-    session.removeItem(historyKey);
-  }
+const loaded = await store.loadChats();
+({ chats: conversations, saving: persistent, taken } = loaded);
+if (loaded.error || loaded.unread) historyError = (await import("./chat-saving.js")).whyNotAll(loaded);
 let active;
-let abort = null; // the running reply or compaction
-let running = null; // {conversation, answer} while a reply streams
-let compactingSince = 0; // "Compact now" in progress
+// The work of each chat this page follows, by the chat's id: {controller, answer} while a reply
+// arrives, {controller, compactingSince} while "Compact" runs. It goes on when another chat is open.
+const live = new Map();
+const liveHere = () => live.get(active.id);
+// Each reply holds a connection, and a browser allows few to one address.
+const maxLive = 3;
+const waiting = new Set(); // chats with a reply this page isn't following yet, or another tab is
+const problems = new Map(); // what went wrong in a chat that wasn't open, to show when it is
 // Files attached to the draft; a read in progress is dropped (epoch) when
 // the conversation or model changes under it.
 let draft = [];
@@ -108,35 +97,36 @@ const storage = (() => {
     return { getItem: (k) => items.get(k) ?? null, setItem: (k, v) => items.set(k, String(v)) };
   }
 })();
-// Chat always budgets for the tool schemas and tool system prompt.
-const overhead = toolOverhead;
+const instructionsOf = (c) => c.instructions ?? store.defaultInstructions();
 // The gateway's model metadata (for tools), loaded after the page.
 let catalog = [];
 const permissions = JSON.parse($("#chat-permissions").textContent || "[]");
-// Generation settings per model id, for this page only.
-let preferences = {};
 const mediaUrls = [];
 
-
-const chatsOnly = () => conversations.filter((c) => c.workspace === "chat" && c.mode === "llm");
-
+const uuidShape = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 function select(id) {
   if (active && id !== active.id) {
     dropRead();
+    dismissErrors();
     cancelDictation();
     draft = [];
     if (editing) {
-      editing = null;
-      input.value = "";
-      $("[data-editing]").hidden = true;
+      input.value = unsent.text;
+      editing = unsent = null;
+      showEditing();
     }
+    if (!liveHere()) store.unloadFiles(active);
   }
   active = conversations.find((c) => c.id === id);
+  // An empty chat isn't kept once it is left.
+  conversations = conversations.filter((c) => (c.messages.length && !c.removed) || c === active);
   if (!active) {
-    // Reuse an empty conversation rather than adding one per visit.
-    active = chatsOnly().find((c) => !c.messages.length) ?? fresh();
-    if (!conversations.includes(active)) conversations.unshift(active);
+    // The same id after a reload, so the unsent message is still this chat's. Not one that another chat
+    // has or had, nor when that can't be known.
+    active = fresh(uuidShape.test(id) && !taken.has(id) && !loaded.error ? id : undefined);
+    conversations.unshift(active);
   }
+  openFiles(active);
   const url = new URL(location.href);
   url.searchParams.set("conversation", active.id);
   url.searchParams.delete("model");
@@ -144,24 +134,104 @@ function select(id) {
   // The shell's "Generating…" pill hides for runs shown on this page.
   document.body.dataset.runPage = `/app/chat?conversation=${active.id}`;
   runs.notify();
+  setBusy();
+  problems.get(active.id)?.();
+  problems.delete(active.id);
 }
 
-function save() {
-  const target = persistent ? localStorage : session;
-  if (!target) return;
+/** Opens a chat of the list. A reply that is arriving in the one that was open goes on. */
+function open(id) {
+  select(id);
+  follow = true;
+  render();
+  if (drawer.open) drawer.close();
+  // On touch screens, opening the keyboard would hide the conversation.
+  if (preciseKeyboard.matches) input.focus();
+  collect();
+}
+
+/** Shows what went wrong in a chat: now if it is open, else when it is opened. */
+function fail(conversation, show) {
+  if (conversation === active) show();
+  else problems.set(conversation.id, show);
+}
+
+// The files of the open chat are read when it opens. Sending waits for them.
+let filesReady = Promise.resolve();
+function openFiles(c) {
+  filesReady = store.loadFiles(c).catch(() => {}).then(() => {
+    if (c === active && c.all.some((m) => m.attachments?.length)) render();
+  });
+}
+
+const used = (c) => {
+  c.updated = Date.now();
+  conversations.sort((a, b) => b.updated - a.updated);
+};
+
+const saidWhy = new WeakMap(); // the last problem with keeping each chat: the same one isn't said twice
+// Keeps a changed chat, with the parts of it that changed: on this device when saving is on, else in
+// this tab, so that leaving Chat and coming back, or a phone reloading the tab, loses nothing.
+async function save(c, ...changed) {
+  if (changed.length) touch(c, ...changed);
+  if (!c.messages.length) return;
+  let problem;
   try {
-    // Empty conversations are not worth keeping.
-    writeHistory(target, conversations.filter((c) => c.messages.length || c === active), historyKey);
-  } catch {
-    if (persistent) showError("Device storage is unavailable, so this conversation was not saved.");
+    const kept = await store.saveChat(c);
+    // Said again at each message, unless it has been restored since.
+    c.removed = kept.gone;
+    if (kept.gone) fail(c, () => showError("This chat was removed in another tab, so it isn’t kept any more. It goes when you leave it."));
+    else if (kept.error) problem = `could not be saved on this device (${kept.error.message}). It is kept until this tab closes${kept.files ? "" : ", but its files go when you leave this page"}.`;
+    else if (kept.on && !kept.files) problem = "is saved, but there was no room for its files. They go when you leave this page.";
+    if (kept.changed) show(c);
+    if (!kept.gone && !kept.error && kept.on !== persistent) await sync();
+  } catch (e) {
+    problem = `could not be kept (${e.message}). New messages in it go when you leave this page.`;
   }
+  // At once, also over another chat: later may be too late.
+  if (problem && problem !== saidWhy.get(c)) showError(`${c === active ? "This chat" : `“${c.title}”`} ${problem}`);
+  saidWhy.set(c, problem);
+}
+
+/** Draws a chat that another tab added to. */
+function show(c) {
+  if (c !== active) return renderConversations();
+  openFiles(c);
+  render(follow);
+}
+
+/** Brings this page up to date with what is kept: one chat, or all, with whether chats are kept here. */
+async function sync(id) {
+  // Saving may have been turned on elsewhere. This page's own chats go first: they still hold their files.
+  if (!id && !persistent) for (const c of conversations) if (c.messages.length) await store.saveChat(c);
+  const now = await (id ? store.readKept(id) : store.loadChats());
+  if (!now || now.error) return;
+  if (id && now.saving !== persistent) return sync();
+  persistent = now.saving;
+  const gone = new Set(now.gone);
+  for (const id of now.taken ?? gone) taken.add(id);
+  for (const c of now.chats) {
+    let mine = conversations.find((x) => x.id === c.id);
+    if (!mine) conversations.push((mine = c));
+    mine.removed = false; // restored, if it was
+    if (store.mergeInto(mine, c)) show(mine);
+  }
+  for (const c of [...conversations]) if (await elsewhere(c)) show(c);
+  // A removed one that is replying stays until that ends, and then until it is left.
+  conversations = conversations.filter((c) => live.has(c.id) || !gone.has(c.id) || (c.removed && c === active));
+  conversations.sort((a, b) => b.updated - a.updated);
+  if (conversations.includes(active)) return renderConversations();
+  select("");
+  render();
 }
 
 // The unsent message survives leaving the page (this tab only).
-const draftKey = draftKeyFor(personKey());
+const draftKey = store.draftKey();
 function saveDraft() {
   try {
-    if (input.value) session?.setItem(draftKey, JSON.stringify({ conversation: active.id, text: input.value }));
+    // While a message is edited, what was in the box before is the draft.
+    const text = unsent?.text || input.value;
+    if (text) session?.setItem(draftKey, JSON.stringify({ conversation: active.id, text }));
     else session?.removeItem(draftKey);
   } catch {
     // Storage full or blocked: the draft lives in the page only.
@@ -211,71 +281,30 @@ function showError(message, retry, label = "Retry") {
   announce(message);
 }
 
-// The memory refusals (a model that can never fit; one that doesn't fit right now): a short
-// sentence and what to do next. The gateway's own sentence, with its figures, is one tap away.
-const refusals = {
-  model_too_large: { title: "This model is too big for this computer", line: "It won’t fit even with everything else closed. A smaller one will." },
-  insufficient_memory: { title: "Not enough free memory for this model", line: "Free memory from a loaded model or close other apps, then try again." },
-};
-
-// A retry while memory is settling would only be refused again, so it waits with the strip.
-function holdRetry() {
-  const retry = $("[data-refusal-retry]");
-  if (!retry) return;
-  const settling = !!$("[data-strip] .strip-settling");
-  retry.disabled = settling;
-  $("[data-refusal-wait]").hidden = !settling;
-}
-document.addEventListener("htmx:afterSettle", holdRetry);
-
-function showFailure(e, retry) {
-  const refusal = refusals[e.code];
+// Why a request failed. The memory refusals have a card of their own, loaded with the first one.
+const isRefusal = (e) => ["model_too_large", "insufficient_memory"].includes(e.code);
+async function showFailure(e, retry) {
+  const chat = active;
+  const refusal = isRefusal(e) && (await import("./chat-refusal.js").catch(() => {}));
   if (!refusal) return showError(e.message, retry);
-  // "Too big" won't change with what's free, so it's for the card, not for the strip.
-  strip.refused(e.code === "insufficient_memory" ? "Not enough memory for this model" : null, active?.model);
-  const card = errorCard();
-  const title = document.createElement("p");
-  title.className = "font-semibold text-danger";
-  title.textContent = refusal.title;
-  const line = document.createElement("p");
-  line.className = "text-sm";
-  line.textContent = refusal.line;
-  const why = document.createElement("details");
-  why.className = "disclosure text-sm text-muted";
-  const summary = document.createElement("summary");
-  summary.textContent = "Why";
-  const detail = document.createElement("p");
-  detail.textContent = e.message;
-  why.append(summary, detail);
-  const actions = document.createElement("div");
-  actions.className = "refusal-actions";
-  actions.append(button("Choose a model", "btn btn-primary", openPicker));
-  card.append(title, line, why);
-  if (e.code === "insufficient_memory") {
-    const wait = document.createElement("p");
-    wait.className = "text-sm font-semibold";
-    wait.dataset.refusalWait = "";
-    wait.textContent = "Memory just freed, ready in a few seconds.";
-    card.append(wait);
-    actions.append(button("Try again", "btn btn-quiet", retry, { "data-refusal-retry": "" }));
-  }
-  actions.append(button("Dismiss", "btn btn-quiet", dismissErrors));
-  card.append(actions);
-  holdRetry();
-  announce(`${refusal.title}. ${refusal.line}`);
+  fail(chat, () => refusal.showRefusal(e, { model: chat.model, retry, strip, errorCard, button, openPicker, dismissErrors, announce }));
 }
 
 // warn adds a notice that doesn't stop the conversation (it stays until
 // dismissed or the next send).
-function warn(message) {
+function warn(message, dismiss = "Dismiss") {
   const card = document.createElement("div");
   card.className = "card mb-2 flex flex-wrap items-center justify-between gap-2 px-4 py-2";
   const text = document.createElement("p");
-  text.className = "min-w-0 flex-1 text-sm";
+  text.className = "min-w-48 flex-1 text-sm";
   text.textContent = message;
-  card.append(text, button("Dismiss", "btn btn-quiet", () => card.remove()));
+  card.append(text, button(dismiss, "btn btn-quiet", () => {
+    card.remove();
+    input.focus();
+  }));
   errorBox.append(card);
   announce(message);
+  return card;
 }
 
 function button(label, className, onClick, attrs = {}) {
@@ -311,11 +340,11 @@ function rowLine(c, query) {
 
 function renderConversations() {
   for (const menu of $$("[data-conversations]")) {
-    const root = menu.closest("nav").parentElement;
+    const root = menu.closest(".sidebar, #chat-drawer");
     const query = $("[data-search]", root).value.trim().toLowerCase();
-    const shown = chatsOnly().filter((c) => c.messages.length || c === active).filter((c) =>
+    const shown = conversations.filter((c) => c.messages.length || c === active).filter((c) =>
       !query || c.title.toLowerCase().includes(query) || c.messages.some((m) => m.text.toLowerCase().includes(query)));
-    menu.replaceChildren(...shown.map((c) => {
+    const row = (c) => {
       const li = document.createElement("li");
       li.className = "chat-row";
       const a = document.createElement("a");
@@ -324,19 +353,23 @@ function renderConversations() {
       const title = document.createElement("span");
       title.className = "chat-row-title";
       title.textContent = c.title || "New chat";
+      if (live.has(c.id) || waiting.has(c.id)) {
+        const dot = document.createElement("span");
+        dot.className = "run-dot chat-row-dot";
+        const said = document.createElement("span");
+        said.className = "sr-only";
+        said.textContent = "Replying: ";
+        title.prepend(dot, said);
+      }
       a.append(title);
       const line = rowLine(c, query);
       if (line.textContent) a.append(line);
       if (c === active) a.setAttribute("aria-current", "page");
       a.addEventListener("click", (e) => {
+        // A click that asks for a new tab or window gets one.
+        if (e.metaKey || e.ctrlKey || e.shiftKey) return;
         e.preventDefault();
-        if (abort) return;
-        select(c.id);
-        render();
-        drawer.close();
-        // On touch screens, opening the keyboard would hide the conversation.
-        if (preciseKeyboard.matches) input.focus();
-        reattach();
+        open(c.id);
       });
       li.append(a);
       if (c.messages.length) {
@@ -345,12 +378,23 @@ function renderConversations() {
         li.append(more);
       }
       return li;
+    };
+    menu.replaceChildren(...groupChats(shown).map(({ label, chats }) => {
+      const group = document.createElement("section");
+      const name = document.createElement("h3");
+      name.className = "chat-group";
+      name.textContent = label;
+      const rows = document.createElement("ul");
+      rows.className = "grid grid-cols-[minmax(0,1fr)] gap-0.5";
+      rows.append(...chats.map(row));
+      group.append(name, rows);
+      return group;
     }));
     const none = $("[data-no-conversations]", root);
     // Without saved history, say so even when the list has this session's chats.
     none.hidden = shown.length > 0 && (persistent || query);
-    none.textContent = query ? "No conversations match." : persistent ? "No saved conversations yet." :
-      "These conversations last until this tab closes. Turn on history in Settings to keep them.";
+    none.textContent = query ? "No chats match." : persistent ? "No saved chats yet." : "These chats last until this tab closes.";
+    if (!query && !persistent && !historyError) none.append(" ", button("Keep chats on this device", "text-link", keepChats));
   }
 }
 
@@ -387,6 +431,35 @@ function copyButton(text, label) {
   return b;
 }
 
+const icons = {
+  Copy: "M9 9h9.5v9.5H9zM15 9V5.5H5.5V15H9",
+  Copied: "m5.5 12.5 4 4 9-9",
+  "Couldn’t copy": "M12 6.5v7M12 17h.01",
+  Edit: "m5 19 .8-3.6L15.6 5.6a1.8 1.8 0 0 1 2.6 0l.2.2a1.8 1.8 0 0 1 0 2.6L8.600 18.200Z",
+  "Try again": "M18.500 12a6.500 6.500 0 1 1-2-4.700M18.500 4.500v4h-4",
+  "Continue in a new chat": "M7 5.500v5a3.500 3.500 0 0 0 3.500 3.500H18M14.500 10.500 18 14l-3.500 3.500",
+  Previous: "M14.5 6 9 12l5.5 6",
+  Next: "m9.5 6 5.5 6-5.5 6",
+};
+/** A quiet round button: the icon says what the label does. */
+function iconButton(icon, label, onClick, attrs = {}) {
+  const b = button("", "icon-btn", onClick, { "aria-label": label, title: label, ...attrs });
+  drawIcon(b, icon);
+  return b;
+}
+function drawIcon(b, icon) {
+  b.innerHTML = `<svg aria-hidden="true" viewBox="0 0 24 24" class="size-[1.125rem]" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="${icons[icon]}"/></svg>`;
+}
+function copyIcon(text, label) {
+  const b = iconButton("Copy", label, async () => {
+    const said = await navigator.clipboard.writeText(text()).then(() => "Copied", () => "Couldn’t copy");
+    drawIcon(b, said);
+    announce(said);
+    setTimeout(() => drawIcon(b, "Copy"), 2000);
+  });
+  return b;
+}
+
 function heading(text) {
   const h = document.createElement("h2");
   h.className = "sr-only";
@@ -403,7 +476,7 @@ function chips(attachments, remove) {
   for (const a of attachments) {
     const li = document.createElement("li");
     li.className = `flex min-h-11 max-w-full items-center gap-2 rounded-xl border border-bound bg-surface py-1 pl-1 ${remove ? "pr-1" : "pr-3"} text-sm`;
-    if (a.kind === "image") {
+    if (a.kind === "image" && a.url) {
       const img = document.createElement("img");
       img.src = a.url;
       img.alt = a.name;
@@ -424,7 +497,7 @@ function chips(attachments, remove) {
     name.title = a.name;
     const size = document.createElement("span");
     size.className = "text-xs text-muted";
-    size.textContent = `${Math.max(1, Math.ceil(a.size / 1024))} KB`;
+    size.textContent = a.gone ? "Not kept" : `${Math.max(1, Math.ceil(a.size / 1024))} KB`;
     info.append(name, size);
     li.append(info);
     if (remove) li.append(button("✕", "btn btn-quiet size-10 shrink-0 border-0 p-0", () => remove(a), { "aria-label": `Remove ${a.name}` }));
@@ -433,58 +506,7 @@ function chips(attachments, remove) {
   return ul;
 }
 
-// artifactNode shows a tool call: its progress, its error, or the media it
-// made. Media lives in this page only; history keeps text.
-function artifactNode(a) {
-  const section = document.createElement("section");
-  section.className = "artifact";
-  section.dataset.artifact = `${a.id}:${a.state}`;
-  const title = document.createElement("h3");
-  title.className = "text-sm font-semibold capitalize";
-  title.textContent = a.label.replaceAll("_", " ");
-  section.append(title);
-  if (a.state !== "complete") {
-    const p = document.createElement("p");
-    p.className = `text-sm ${a.state === "error" ? "text-danger" : "working text-muted"}`;
-    p.textContent = a.detail;
-    section.append(p);
-    return section;
-  }
-  const media = a.media;
-  if (media.kind === "image") {
-    const img = document.createElement("img");
-    img.src = media.url;
-    img.alt = "Generated from your prompt";
-    img.className = "max-h-[60dvh] w-auto max-w-full rounded-xl";
-    section.append(img);
-  } else {
-    const player = document.createElement(media.kind);
-    player.controls = true;
-    player.src = media.url;
-    player.className = "w-full max-w-full rounded-xl";
-    if (media.kind === "video") {
-      player.playsInline = true;
-      player.preload = "metadata";
-      player.setAttribute("aria-label", "Generated video");
-      player.addEventListener("error", () => {
-        const note = document.createElement("p");
-        note.setAttribute("role", "status");
-        note.className = "text-sm text-muted";
-        note.textContent = "This browser could not play the video. Download the MP4 to play it in another player.";
-        player.after(note);
-      }, { once: true });
-    }
-    section.append(player);
-  }
-  const download = document.createElement("a");
-  download.href = media.url;
-  download.download = `localbase.${media.kind === "image" ? "png" : media.kind === "audio" ? "wav" : media.format}`;
-  download.className = "md-copy";
-  download.textContent = `Download ${media.kind}`;
-  section.append(download);
-  return section;
-}
-
+let media; // chat-media.js, once a tool has made something
 function messageNode(m) {
   const article = document.createElement("article");
   article.dataset.id = m.id;
@@ -501,16 +523,16 @@ function messageNode(m) {
     if (!m.pending && (m.text || m.attachments?.length)) {
       const actions = document.createElement("div");
       actions.className = "message-actions";
-      if (m.text) actions.append(copyButton(() => m.text, "Copy"));
-      // The newest message only: anything earlier would change what later replies answered.
-      const newest = active.messages.findLast((x) => x.role === "user");
-      if (m === newest && !abort && m !== editing) actions.append(button("Edit", "md-copy", () => startEdit(m), { "aria-label": "Edit your message" }));
+      if (m.text) actions.append(copyIcon(() => m.text, "Copy your message"));
+      if (!liveHere() && m !== editing) actions.append(iconButton("Edit", "Edit your message", () => startEdit(m)));
+      actions.append(...versionNav(m, "message"));
       if (actions.childElementCount) article.append(actions);
     }
-    if (m.attachmentsMissing) {
+    const gone = goneFiles(m).length;
+    if (gone) {
       const note = document.createElement("p");
       note.className = "mt-1 text-sm text-muted";
-      note.textContent = "Attachments from the earlier session are no longer available.";
+      note.textContent = `The model can’t see ${gone === 1 ? "this file" : "these files"} any more. Attach ${gone === 1 ? "it" : "them"} again if you still need ${gone === 1 ? "it" : "them"}.`;
       article.append(note);
     }
     return article;
@@ -532,7 +554,7 @@ function messageNode(m) {
   body.className = "reply";
   body.append(...build(parse(m.text), codeBlock));
   article.append(body);
-  for (const a of m.artifacts ?? []) article.append(artifactNode(a));
+  for (const a of m.artifacts ?? []) article.append(media.artifactNode(a));
   if (m.pending) {
     // Before the first word arrives, its place.
     if (!m.text) {
@@ -549,31 +571,64 @@ function messageNode(m) {
     article.append(working);
   } else {
     const actions = document.createElement("div");
-    actions.className = "mt-1 flex flex-wrap items-center gap-2";
+    actions.className = "message-actions message-actions-reply";
     if (m.interrupted) {
       const badge = document.createElement("span");
       badge.className = "badge";
       badge.textContent = m.text ? "Interrupted" : "Interrupted before a response";
       actions.append(badge);
     }
-    if (m.text) actions.append(copyButton(() => m.text, "Copy"));
+    if (m.text) actions.append(copyIcon(() => m.text, "Copy reply"));
     // Another answer to the same message, on the newest reply only.
-    if (!abort && m === active.messages.at(-1) && (m.text || m.interrupted))
-      actions.append(button("Try again", "md-copy", () => retry(active), { "aria-label": "Try again for this reply" }));
+    if (!liveHere() && m === active.messages.at(-1) && !(waiting.has(active.id) && isEmpty(m)))
+      actions.append(iconButton("Try again", "Try again for this reply", () => retry(active)));
+    if (m.text) actions.append(iconButton("Continue in a new chat", "Continue in a new chat", () => continueInNew(m)));
     if (!m.text && !m.interrupted && !m.reasoning) {
       const none = document.createElement("span");
       none.className = "text-sm text-muted";
-      none.textContent = "No response received.";
+      none.textContent = waiting.has(active.id) ? "The reply is arriving in another tab, or is next in line." : "No response received.";
       actions.append(none);
     }
-    // Folding older turns by hand, offered on the last reply once there are
-    // at least two turns still sent verbatim.
-    if (!abort && m === active.messages.at(-1) &&
-      visibleMessages(active.messages, active.compaction).filter(({ role }) => role === "user").length >= 2)
-      actions.append(button("Compact now", "md-copy", compactNow));
+    actions.prepend(...versionNav(m, "reply"));
     article.append(actions);
   }
   return article;
+}
+
+/** "‹ 2 of 3 ›" where a message or reply has other versions, or nothing. */
+function versionNav(m, what) {
+  const versions = versionsOf(active, m);
+  if (versions.length < 2 || liveHere()) return [];
+  const at = versions.indexOf(m);
+  const group = document.createElement("span");
+  group.className = "versions";
+  group.setAttribute("role", "group");
+  group.setAttribute("aria-label", `Versions of this ${what}`);
+  const go = (step, label) => {
+    const b = iconButton(label, `${label} version`, () => turnTo(versions[at + step], step), { "data-step": step });
+    b.disabled = !versions[at + step];
+    return b;
+  };
+  const count = document.createElement("span");
+  count.textContent = `${at + 1} of ${versions.length}`;
+  group.append(go(-1, "Previous"), count, go(1, "Next"));
+  return [group];
+}
+
+// Another version, in the same place on the screen and with the focus where it was.
+function turnTo(m, step) {
+  const versions = versionsOf(active, m);
+  const articleOf = (id) => list.querySelector(`article[data-id="${CSS.escape(id)}"]`);
+  const before = articleOf(active.messages.find((x) => versions.includes(x)).id).getBoundingClientRect().top;
+  if (editing) cancelEdit();
+  showVersion(active, m);
+  save(active);
+  render(false);
+  const article = articleOf(m.id);
+  follow = false;
+  log.scrollTop += article.getBoundingClientRect().top - before;
+  (article.querySelector(`[data-step="${step}"]:enabled`) ?? article.querySelector("[data-step]:enabled")).focus({ preventScroll: true });
+  announce(`Version ${versions.indexOf(m) + 1} of ${versions.length}`);
 }
 
 // dividerNode marks where the compacted prefix ends.
@@ -603,17 +658,17 @@ function dividerNode(c) {
   return details;
 }
 
-function compactingNode() {
+function compactingNode(since) {
   const p = document.createElement("p");
   p.className = "working text-sm text-muted";
   p.dataset.compacting = "";
-  p.textContent = phaseLabel("compacting", (Date.now() - compactingSince) / 1000);
+  p.textContent = phaseLabel("compacting", (Date.now() - since) / 1000);
   return p;
 }
 
-function render() {
+function render(toEnd = true) {
   $("#chat-title").textContent = active.title;
-  $("[data-rename]").disabled = !active.messages.length;
+  $("[data-rename]").disabled = $("[data-chat-menu]").disabled = !active.messages.length;
   // A chat's name reaches the browser's history, so only for someone who chose to keep chats here.
   document.title = `${persistent && active.messages.length ? active.title : "Chat"} · LocalBase`;
   renderModel();
@@ -623,11 +678,12 @@ function render() {
     nodes.push(messageNode(m));
     if (active.compaction?.through === m.id) nodes.push(dividerNode(active.compaction));
   }
-  if (compactingSince) nodes.push(compactingNode());
+  const since = liveHere()?.compactingSince;
+  if (since) nodes.push(compactingNode(since));
   list.replaceChildren(...nodes);
   empty.hidden = active.messages.length > 0;
   renderConversations();
-  scrollToEnd();
+  if (toEnd) scrollToEnd();
 }
 
 function rerenderMessage(m) {
@@ -689,66 +745,14 @@ function renderModel() {
   $("[data-open-picker]").setAttribute("aria-label", shown === "Choose a model" ? shown : `${shown}, change model`);
 }
 
-function renderPicker() {
-  const body = $("[data-picker-list]");
-  const row = (m) => {
-    const label = document.createElement("label");
-    label.className = "flex min-h-11 cursor-pointer items-start gap-3 rounded-xl border border-bound p-3 has-[:checked]:border-accent has-[:checked]:bg-accent-soft has-[:disabled]:cursor-default has-[:disabled]:opacity-70";
-    const radio = document.createElement("input");
-    radio.type = "radio";
-    radio.name = "model";
-    radio.value = m.id;
-    radio.className = "tick mt-0.5";
-    radio.checked = m.id === active.model;
-    radio.disabled = !m.ready;
-    radio.addEventListener("change", () => {
-      active.model = m.id;
-      strip.refused(null);
-      picked.add(active.id);
-      dropRead();
-      save();
-      renderModel();
-      picker.close();
-      renderDraft();
-    });
-    const text = document.createElement("span");
-    text.className = "grid min-w-0";
-    const name = document.createElement("span");
-    name.className = "font-semibold break-words";
-    name.textContent = m.name;
-    const facts = document.createElement("span");
-    facts.className = "text-muted";
-    facts.textContent = [m.ready ? "Ready" : "Not installed", m.default ? "Default" : ""]
-      .filter(Boolean).join(" · ");
-    text.append(name, facts);
-    label.append(radio, text);
-    return label;
-  };
-  const parts = [];
-  if (!ready.length) {
-    const p = document.createElement("p");
-    p.className = "text-muted";
-    p.textContent = "No chat model is ready. Install and enable one in the Library.";
-    parts.push(p);
-  }
-  parts.push(...ready.map(row));
-  const unavailable = models.filter((m) => !m.ready);
-  if (unavailable.length) {
-    const h = document.createElement("h3");
-    h.className = "mt-2 font-semibold text-muted";
-    h.textContent = "Not installed";
-    parts.push(h, ...unavailable.map(row));
-  }
-  body.replaceChildren(...parts);
-}
-
 // --- sending --------------------------------------------------------------------
 
 // While a reply streams, Stop shows; typing turns Send into "Send now", which
 // interrupts the reply (keeping its partial text) and starts the next turn.
 function updateSend() {
-  const busy = !!abort;
-  const steerable = busy && running?.conversation === active && !!input.value.trim();
+  const work = liveHere();
+  const busy = !!work;
+  const steerable = !!work?.answer && !!input.value.trim();
   stopButton.hidden = !busy;
   sendButton.hidden = busy && !steerable;
   const label = busy ? "Send now (interrupts reply)" : "Send";
@@ -757,10 +761,9 @@ function updateSend() {
 }
 
 function setBusy() {
-  if (abort) cancelDictation();
+  if (liveHere()) cancelDictation();
   updateSend();
   renderDraft();
-  for (const b of $$("[data-new-chat]")) b.disabled = !!abort;
 }
 
 async function apiError(response) {
@@ -772,14 +775,35 @@ async function apiError(response) {
   return `The gateway answered ${response.status}.`;
 }
 
+const compact = async (options) => (await import("./chat-compact.js")).compact(options);
+
 // post sends a chat-completions request as the signed-in person.
 const post = (body, signal) => api("/v1/chat/completions", jsonRequest(body, signal));
 
+// What a model can take, and what to fold (sizes below).
+const contextSizes = () => import("./chat-context.js");
+const planFor = (sizes, chat, model, messages, compaction, context, force) => sizes.planCompaction({
+  // Chat always budgets for the tool schemas and the system message.
+  messages, compaction, force, overhead: sizes.toolOverhead + sizes.estimateTextTokens(instructionsOf(chat)),
+  budget: sizes.promptBudget(context, modelGenerationSettings(chat.settings ?? {}, model.id).llm.max_tokens),
+});
 const dropWarning = (error) => `Couldn’t summarize earlier messages (${error}); they were dropped from the model’s context.`;
 
-function openPicker() {
-  renderPicker();
-  picker.showModal();
+async function openPicker() {
+  const { openPicker: open } = await import("./chat-picker.js");
+  open({
+    models,
+    chosen: active.model,
+    choose(id) {
+      active.model = id;
+      strip.refused(null);
+      picked.add(active.id);
+      dropRead();
+      save(active, "model");
+      renderModel();
+      renderDraft();
+    },
+  });
 }
 
 function readyModel(conversation) {
@@ -794,16 +818,20 @@ function readyModel(conversation) {
 // send starts a reply, or explains why it cannot and returns false (the
 // caller keeps the draft). Sending while this conversation's reply streams
 // steers: that reply is marked interrupted and stopped.
-// Editing the newest message: nothing changes until it's sent, and Cancel leaves it all as it was.
+// Editing a message: nothing changes until it's sent, and then the original and what followed it are
+// an earlier version.
 let editing = null;
+let unsent = null; // {text, files}: what was in the box when the edit began, put back when it ends
+const saidGone = new Set(); // chats whose missing files were mentioned
 function showEditing() {
   $("[data-editing]").hidden = !editing;
 }
 function startEdit(m) {
-  if (abort) return;
+  if (liveHere()) return;
+  unsent ??= { text: input.value, files: draft };
   editing = m;
   input.value = m.text;
-  draft = m.attachments ? [...m.attachments] : [];
+  draft = (m.attachments ?? []).filter((a) => !a.gone);
   renderDraft();
   grow();
   updateSend();
@@ -812,31 +840,44 @@ function startEdit(m) {
   input.focus();
   announce("Editing your message.");
 }
+/** Ends an edit and puts back what was in the box before it. */
+function endEdit() {
+  ({ text: input.value, files: draft } = unsent);
+  editing = unsent = null;
+  showEditing();
+}
 function cancelEdit() {
   if (!editing) return;
-  editing = null;
-  input.value = "";
-  draft = [];
+  endEdit();
   saveDraft();
   renderDraft();
   grow();
   updateSend();
-  showEditing();
   render();
   input.focus();
   announce("Edit cancelled.");
 }
 $("[data-cancel-edit]").addEventListener("click", cancelEdit);
 
-function send(text) {
-  const steering = !!abort && running?.conversation === active;
-  if (abort && !steering) return false;
+function tooMany() {
+  if (live.size < maxLive) return false;
+  showError("Three replies are on their way in other chats. Wait for one to finish, or stop one.");
+  return true;
+}
+
+async function send(text) {
+  const chat = active;
+  await filesReady;
+  if (chat !== active) return false;
+  const work = liveHere();
+  if (work && !work.answer) return false;
+  if (!work && tooMany()) return false;
   errorBox.replaceChildren();
   const model = readyModel(active);
   if (!model) return false;
   const conversation = active;
   const user = { id: uuid(), role: "user", text, ...(draft.length ? { attachments: draft } : {}) };
-  const replaced = editing && conversation.messages.includes(editing) ? conversation.messages.indexOf(editing) : -1;
+  const replaced = editing ? conversation.messages.indexOf(editing) : -1;
   let problem;
   try {
     problem = chatRequestError([...(replaced < 0 ? conversation.messages : conversation.messages.slice(0, replaced)), user], model);
@@ -847,20 +888,28 @@ function send(text) {
     showError(problem);
     return false;
   }
-  if (steering) {
-    const old = running.answer;
+  if (work) {
+    const old = work.answer;
     Object.assign(old, interruptReply(old, "Interrupted"));
     delete old.protocol;
     delete old.pending;
     delete old.pendingText;
-    abort.abort(steerAbortReason);
+    work.controller.abort(steerAbortReason);
   }
   strip.refused(null);
-  if (replaced >= 0) conversation.messages.length = replaced;
+  if (replaced >= 0) branchAt(conversation, editing);
   editing = null;
-  showEditing();
-  if (!conversation.messages.length) conversation.title = text ? titleFrom(text) : "Attachments";
-  conversation.messages.push(user);
+  if (!conversation.all.length) {
+    conversation.title = text ? titleFrom(text) : "Attachments";
+    touch(conversation, "title", "model");
+  }
+  const gone = conversation.messages.flatMap(goneFiles).length;
+  if (gone && !saidGone.has(conversation.id)) {
+    saidGone.add(conversation.id);
+    warn(`The model can’t see ${gone === 1 ? "a file" : "files"} from earlier in this chat, so it answers without ${gone === 1 ? "it" : "them"}.`);
+  }
+  addMessage(conversation, user);
+  used(conversation);
   draft = [];
   renderDraft();
   reply(conversation, model);
@@ -881,101 +930,38 @@ function renderDraft() {
   draftList.hidden = !draft.length;
   const accept = attachmentAccept(currentModel());
   attachInput.accept = accept;
-  attachButton.disabled = !canChat || !accept || !!abort || reading;
+  attachButton.disabled = !canChat || !accept || !!liveHere() || reading;
   paintNote();
 }
 
 // --- dictation ------------------------------------------------------------------
 
 const dictateButton = $("[data-dictate]");
-const discardButton = $("[data-dictate-discard]");
-const dictationModel = dictateButton?.dataset.model ?? "";
-let dictation = null; // {abort, stop?, phase: "requesting" | "recording" | "transcribing"}
+let dictation = null; // set once the microphone has been used
+let dictationNote = "";
 
 function paintNote() {
-  const phase = dictation?.phase;
-  $("[data-composer-note]").textContent = reading ? "Reading files…" : phase === "requesting" ? "Waiting for microphone…" :
-    phase === "recording" ? "Recording…" : phase === "transcribing" ? "Transcribing…" : "";
-  if (!dictateButton) return;
-  dictateButton.disabled = !canChat || !!abort;
-  dictateButton.setAttribute("aria-label", phase === "recording" ? "Stop recording for message" : phase ? "Cancel dictation for message" : "Dictate message");
-  $("[data-dictate-icon]", dictateButton).hidden = !!phase;
-  $("[data-dictate-stop]", dictateButton).hidden = phase !== "recording";
-  $("[data-dictate-cancel]", dictateButton).hidden = !phase || phase === "recording";
-  dictateButton.classList.toggle("text-danger", phase === "recording");
-  discardButton.hidden = phase !== "recording";
+  $("[data-composer-note]").textContent = reading ? "Reading files…" : dictationNote;
+  if (dictateButton) dictateButton.disabled = !canChat || !!liveHere();
 }
 
-function cancelDictation() {
-  if (!dictation) return;
-  dictation.abort.abort();
-  dictation = null;
-  paintNote();
-}
+const cancelDictation = () => dictation?.cancel();
 
-async function startDictation() {
-  cancelDictation();
-  const operation = { abort: new AbortController(), phase: "requesting" };
-  const { signal } = operation.abort;
-  dictation = operation;
-  paintNote();
-  const phase = (p) => {
-    operation.phase = p;
-    if (dictation === operation) paintNote();
-  };
-  try {
-    // The microphone doesn't wait for this, and names are only a help: dictation goes on without them.
-    const names = import("./dictation-context.js").catch(() => null);
-    const recording = await startRecording({ signal });
-    if (signal.aborted) {
-      recording.cancel();
-      return;
-    }
-    operation.stop = () => recording.stop();
-    phase("recording");
-    const audio = await recording.finished;
-    if (signal.aborted) return;
-    phase("transcribing");
-    const context = (await names)?.dictationContext([...active.messages.slice(-8).map((m) => m.text), input.value]);
-    if (signal.aborted) return;
-    const text = await transcribe(audio, dictationModel, signal, apiError, context);
-    if (signal.aborted) return;
-    if (!text.trim()) showError(NO_SPEECH);
-    else {
-      input.value = appendDictation(input.value, text);
-      grow();
-      updateSend();
-      announce("Dictation added to your message");
-    }
-  } catch (e) {
-    if (!signal.aborted) showError(e instanceof Error && e.name !== "NotAllowedError" ? e.message : "Microphone access was not allowed.");
-  } finally {
-    operation.abort.abort();
-    if (dictation === operation) {
-      dictation = null;
+dictateButton?.addEventListener("click", async () => {
+  dictation ??= (await import("./chat-dictation.js")).dictation({
+    input, showError, announce, apiError,
+    messages: () => active.messages,
+    note(text) {
+      dictationNote = text;
       paintNote();
-      input.focus();
-    }
-  }
-}
-
-dictateButton?.addEventListener("click", () => {
-  const unavailable = dictationUnavailable(dictationModel);
-  if (unavailable) {
-    showError(unavailable);
-    return;
-  }
-  if (dictation?.phase === "recording") dictation.stop?.();
-  else if (dictation) cancelDictation();
-  else startDictation();
-});
-discardButton?.addEventListener("click", () => {
-  cancelDictation();
-  announce("Recording discarded");
-  dictateButton.focus();
-});
-document.addEventListener("visibilitychange", () => {
-  if (document.hidden) cancelDictation();
+    },
+    changed() {
+      grow();
+      saveDraft();
+      updateSend();
+    },
+  });
+  dictation.toggle();
 });
 
 // dropRead abandons a file read in progress (the model or conversation changed).
@@ -988,17 +974,48 @@ function dropRead() {
 }
 
 attachButton.addEventListener("click", () => attachInput.click());
-attachInput.addEventListener("change", async () => {
+attachInput.addEventListener("change", () => {
   const files = [...attachInput.files];
   attachInput.value = "";
+  attach(files);
+});
+input.addEventListener("paste", (e) => {
+  // Copied words can come with a picture of themselves: then the words are what was meant.
+  const { files, types } = e.clipboardData;
+  if (!files.length || types.includes("text/plain")) return;
+  e.preventDefault();
+  attach([...files]);
+});
+// Files can be dropped anywhere on Chat. Without this the browser would leave the page to show them.
+const holdsFiles = (e) => e.dataTransfer?.types.includes("Files");
+const dropping = (on) => $(".composer-box").toggleAttribute("data-dropping", on);
+document.addEventListener("dragover", (e) => {
+  if (!holdsFiles(e)) return;
+  e.preventDefault();
+  const can = !attachButton.disabled && !$("dialog[open]");
+  e.dataTransfer.dropEffect = can ? "copy" : "none";
+  dropping(can);
+});
+document.addEventListener("dragleave", (e) => {
+  if (!e.relatedTarget) dropping(false);
+});
+document.addEventListener("drop", (e) => {
+  if (!holdsFiles(e)) return;
+  e.preventDefault();
+  dropping(false);
+  if (!$("dialog[open]")) attach([...e.dataTransfer.files]);
+});
+
+async function attach(files) {
   const model = currentModel();
-  if (!files.length || !model || abort || reading) return;
+  if (!files.length || !canChat || !model || reading) return;
+  if (liveHere()) return showError("Files can be added once this reply has finished.");
   const epoch = attachEpoch;
   reading = true;
   renderDraft();
   try {
-    // Every attachment open in this browser counts toward the memory limit.
-    const retained = conversations.flatMap((c) => c.messages.flatMap((m) => m.attachments ?? []));
+    // Every file of the chat is sent with each message, so they all count toward its limit.
+    const retained = active.messages.flatMap((m) => (m.attachments ?? []).filter((a) => !a.gone));
     const added = await readAttachments(files, model, draft, retained);
     if (epoch !== attachEpoch) return;
     draft = [...draft, ...added];
@@ -1012,16 +1029,44 @@ attachInput.addEventListener("change", async () => {
       renderDraft();
     }
   }
-});
+}
 
-async function reply(conversation, model) {
+// Only one tab follows a reply: the one that asked for it, or the first to find it after that.
+const lockName = (answer) => `localbase.reply.${answer.id}`;
+
+const watched = new Map(); // replies another tab is getting: the answer's id, and its chat's
+/** Waits for another tab to be done with a reply, or closed, and then looks whether it still has to be fetched. */
+function watch(chat, answer) {
+  waiting.add(chat.id);
+  if (watched.has(answer.id)) return;
+  watched.set(answer.id, chat.id);
+  navigator.locks.request(lockName(answer), () => {}).then(async () => {
+    watched.delete(answer.id);
+    waiting.delete(chat.id);
+    await sync(chat.id).catch(() => {}); // what the other tab saved needs no fetching
+    await collect();
+    if (chat === active && !liveHere()) render(follow);
+  });
+}
+/** Whether another tab is getting a reply of this chat, which is then waited for. */
+async function elsewhere(chat) {
+  const answer = !live.has(chat.id) && chat.all.findLast((m) => m.role === "assistant" && isEmpty(m) && !m.interrupted);
+  if (!answer || watched.has(answer.id) || !(await navigator.locks.query()).held.some(({ name }) => name === lockName(answer))) return false;
+  watch(chat, answer);
+  return true;
+}
+
+/** Gets the reply to a chat's last message. `instead` is the earlier version it stands beside. */
+async function reply(conversation, model, instead) {
   const history = [...conversation.messages];
   const answer = { id: uuid(), role: "assistant", text: "", pending: true };
-  conversation.messages.push(answer);
-  save();
+  addMessage(conversation, answer);
   const controller = new AbortController();
-  abort = controller;
-  running = { conversation, answer };
+  const work = { controller, answer };
+  live.set(conversation.id, work);
+  // Before it is saved: another tab that reads it there looks who is getting it.
+  navigator.locks.request(lockName(answer), () => work.over || new Promise((done) => (work.done = done)));
+  save(conversation);
   let phase = { name: "waiting", since: Date.now() };
   const paintPhase = () => {
     // Once words are arriving there is nothing to wait for, and saying so would be wrong.
@@ -1045,21 +1090,22 @@ async function reply(conversation, model) {
   const update = () => {
     if (!frame) frame = requestAnimationFrame(() => {
       frame = 0;
-      rerenderMessage(answer);
+      if (conversation === active) rerenderMessage(answer);
     });
   };
   // Fold older turns into a summary when the prompt would not fit; returns
   // whether anything was folded.
   let compaction = conversation.compaction;
+  let sizes;
   const compactHistory = async (context, force) => {
-    const plan = planCompaction({ messages: history, compaction, budget: promptBudget(context, modelGenerationSettings(preferences, model.id).llm.max_tokens), overhead, force });
+    const plan = planFor(sizes, conversation, model, history, compaction, context, force);
     if (!plan) return false;
     setPhase("compacting");
     const result = await compact({ model, messages: history, compaction, ...plan, context, signal: controller.signal, post });
     compaction = conversation.compaction = result.compaction;
-    save();
+    save(conversation, "compaction");
     if (conversation === active) render();
-    if (result.error) warn(dropWarning(result.error));
+    if (result.error && conversation === active) warn(dropWarning(result.error));
     setPhase("waiting");
     return true;
   };
@@ -1077,13 +1123,15 @@ async function reply(conversation, model) {
     },
   });
   try {
-    await compactHistory(contextWindow(storage, model), false);
+    sizes = await contextSizes();
+    await compactHistory(sizes.contextWindow(storage, model), false);
     let streamed = false;
     // The gateway's metadata for this model (tool calling); without it the
     // reply is plain text.
     const full = catalog.find((m) => m.id === model.id) ?? { id: model.id, catalog: { features: [], capabilityResolution: null } };
     const chat = () => runChat({
-      preferences,
+      preferences: conversation.settings,
+      instructions: instructionsOf(conversation),
       model: full,
       models: catalog,
       signal: controller.signal,
@@ -1104,7 +1152,8 @@ async function reply(conversation, model) {
         answer.reasoning = (answer.reasoning ?? "") + t;
         update();
       },
-      artifact: (a) => {
+      artifact: async (a) => {
+        media ??= await import("./chat-media.js");
         answer.artifacts = [...(answer.artifacts ?? []).filter((x) => x.id !== a.id), a];
         if (a.state !== "working") announce(a.state === "error" ? `${a.label.replaceAll("_", " ")} failed: ${a.detail}` : `${a.label.replaceAll("_", " ")} finished`);
         update();
@@ -1118,9 +1167,9 @@ async function reply(conversation, model) {
     } catch (e) {
       // An overflow reports the real runtime context: learn it, compact to
       // fit, and retry once if nothing was streamed yet.
-      const size = e instanceof Error && !streamed && !controller.signal.aborted ? overflowContext(e.message) : null;
+      const size = e instanceof Error && !streamed && !controller.signal.aborted ? sizes.overflowContext(e.message) : null;
       if (!size) throw e;
-      learnContext(storage, model.id, size);
+      sizes.learnContext(storage, model.id, size);
       if (!(await compactHistory(size, true))) throw e;
       protocol = await chat();
     }
@@ -1131,20 +1180,21 @@ async function reply(conversation, model) {
       Object.assign(answer, interruptReply(answer, steered ? "Interrupted" : "Stopped"));
       delete answer.protocol;
       outcome = steered ? "" : "Stopped";
+      if (!steered && instead && isEmpty(answer)) dropMessage(conversation, answer, instead);
     } else {
       outcome = "Reply failed";
       const message = e instanceof TypeError ? "LocalBase couldn’t be reached. Check the connection and retry." : e.message;
-      if (!answer.text && !answer.reasoning && !answer.artifacts?.length) conversation.messages.splice(conversation.messages.indexOf(answer), 1);
+      if (isEmpty(answer)) dropMessage(conversation, answer, instead);
       else answer.interrupted = true;
       // A session that ended (here or at the edge) needs a reload, not a retry.
-      queueMicrotask(() => e instanceof SessionRequiredError
+      queueMicrotask(() => fail(conversation, () => e instanceof SessionRequiredError
         ? showError(message, () => location.reload(), "Reload")
         : ended?.status === "interrupted" && answer.text
           ? showError(message, () => continueReply(conversation), "Continue")
           : answer.text
             // The reply is still there, with its own Try again; this only says what happened.
-            ? showError(refusals[e.code] ? message : "The reply stopped before it finished.")
-            : showFailure(e, () => retry(conversation)));
+            ? showError(isRefusal(e) ? message : "The reply stopped before it finished.")
+            : showFailure(e, () => retry(conversation))));
     }
   } finally {
     clearInterval(tick);
@@ -1152,17 +1202,47 @@ async function reply(conversation, model) {
     frame = 0;
     delete answer.pending;
     delete answer.pendingText;
-    // A steering send already owns the controller and busy state.
-    if (abort === controller) {
-      abort = null;
-      running = null;
-      setBusy();
-    }
-    save();
-    if (conversation === active) render();
-    if (outcome && outcome !== "Reply failed") announce(outcome);
+    settle(conversation, work);
+    if (outcome === "Reply finished" && conversation === active) offerSaving().catch(() => {});
+    if (outcome && (outcome !== "Reply failed" || conversation !== active)) announce(conversation === active ? outcome : `${outcome} in ${conversation.title}`);
     // Pick up model changes made elsewhere after each send.
     loadCatalog();
+  }
+}
+
+// What chat-saving.js needs of this page.
+const keeper = {
+  warn, button, showError, announce,
+  chats: () => conversations.filter((c) => c.messages.length),
+  kept() {
+    persistent = true;
+    render();
+  },
+};
+const keepChats = async () => (await import("./chat-saving.js")).keepChats(keeper);
+
+// Said once, after a first reply: that chats go with the tab, and how to keep them.
+async function offerSaving() {
+  if (!persistent && !historyError) (await import("./chat-saving.js")).offerSaving(keeper);
+}
+
+const isEmpty = (answer) => !answer.text && !answer.reasoning && !answer.artifacts?.length;
+
+/** The work of a chat has ended. A message that steered it may have started the next already. */
+function settle(conversation, work) {
+  if (live.get(conversation.id) === work) live.delete(conversation.id);
+  if (work.answer) work.answer.at = Date.now();
+  // A tab that waits for this reply finds it saved.
+  save(conversation).finally(() => {
+    work.over = true;
+    work.done?.();
+  });
+  if (conversation === active) {
+    setBusy();
+    render(follow);
+  } else {
+    if (!live.has(conversation.id)) store.unloadFiles(conversation);
+    renderConversations();
   }
 }
 
@@ -1174,43 +1254,83 @@ function placeOf(conversation, answer) {
 // A reply stopped by the gateway (restart, memory, time limit) keeps its
 // text; Continue asks for the rest as a new turn.
 function continueReply(conversation) {
-  if (abort || conversation !== active) return;
+  if (liveHere() || conversation !== active) return;
   errorBox.replaceChildren();
+  cancelEdit();
   send("Continue from where you stopped.");
 }
 
-// Re-attaches to a reply of the open conversation that is still running, or
-// finished while this page was away, replaying it from the start into its
-// message. Earlier tool rounds of that reply are not replayed.
-async function reattach() {
-  if (!canChat || abort || !(await runs.supported())) return;
+// Finds the replies that were running or finished while this page was away: the open chat's first, and
+// as many at a time as the page may follow. The rest wait with a dot in the list.
+const collected = new Set(); // answers already fetched
+async function collect() {
+  if (!canChat || !(await runs.supported())) return;
   let found;
   try {
-    found = (await runs.list()).find((r) => r.place?.conversation === active.id && active.messages.some((m) => m.id === r.place.answer));
+    found = await runs.list();
   } catch {
     return;
   }
-  if (!found || abort) return;
-  const conversation = active;
-  const answer = conversation.messages.find((m) => m.id === found.place.answer);
+  const lost = found.flatMap((run) => {
+    const chat = conversations.find((c) => c.id === run.place?.conversation);
+    const answer = chat?.all.find((m) => m.id === run.place.answer);
+    if (!answer || collected.has(answer.id) || live.has(chat.id)) return [];
+    if (!store.isWhole(answer)) return [{ run, chat, answer }];
+    if (!runs.ACTIVE.has(run.status)) runs.dismiss(run.id).catch(() => {}); // it is here already
+    return [];
+  });
+  waiting.clear();
+  for (const id of watched.values()) waiting.add(id);
+  for (const { run, chat, answer } of lost.toSorted((x, y) => (y.chat === active) - (x.chat === active))) {
+    if (live.has(chat.id)) continue;
+    if (live.size < maxLive) reattach(run, chat, answer);
+    else if (runs.ACTIVE.has(run.status)) waiting.add(chat.id);
+  }
+  renderConversations();
+}
+
+// Follows a reply again, replaying it from the start into its message. Earlier tool rounds of that
+// reply are not replayed. If that brings nothing new, the message is as it was.
+async function reattach(run, conversation, answer) {
+  const controller = new AbortController();
+  const work = { controller, answer };
+  live.set(conversation.id, work);
+  const mine = await new Promise((resolve) => {
+    navigator.locks.request(lockName(answer), { ifAvailable: true }, (lock) => {
+      resolve(!!lock);
+      return lock && new Promise((done) => (work.done = done));
+    });
+  });
+  if (!mine || store.isWhole(answer)) {
+    live.delete(conversation.id);
+    if (mine) work.done();
+    else watch(conversation, answer);
+    setBusy();
+    return render(follow);
+  }
+  const { text, reasoning, interrupted, at } = answer;
+  const before = { text, reasoning, interrupted, at };
+  const putBack = () => {
+    Object.assign(answer, before);
+    delete work.answer; // it didn't end now
+  };
   Object.assign(answer, { text: "", pending: true, pendingText: "Reconnecting…" });
   delete answer.reasoning;
   delete answer.interrupted;
-  const controller = new AbortController();
-  abort = controller;
-  running = { conversation, answer };
-  render();
+  delete answer.at;
+  if (conversation === active) render();
+  else renderConversations();
   setBusy();
   let ended = null;
   let frame = 0;
   const update = () => {
     if (!frame) frame = requestAnimationFrame(() => {
       frame = 0;
-      rerenderMessage(answer);
+      if (conversation === active) rerenderMessage(answer);
     });
   };
   try {
-    const response = await runs.response({ id: found.id, after: "", signal: controller.signal, onEnd: (run) => (ended = run) });
+    const response = await runs.response({ id: run.id, after: "", signal: controller.signal, onEnd: (last) => (ended = last) });
     await streamText(response, (t) => {
       answer.text += t;
       update();
@@ -1218,93 +1338,114 @@ async function reattach() {
       answer.reasoning = (answer.reasoning ?? "") + t;
       update();
     });
-    announce("Reply finished");
+    if (text.length > answer.text.length && text.startsWith(answer.text)) putBack();
+    announce(conversation === active ? "Reply finished" : `Reply finished in ${conversation.title}`);
   } catch (e) {
+    const removed = e.status === 404; // another tab has got it, and what that keeps comes here
+    const isNew = store.isFurther(answer, before);
+    if (!isNew) Object.assign(answer, { text, reasoning });
     if (controller.signal.aborted) {
       Object.assign(answer, interruptReply(answer, "Stopped"));
       announce("Stopped");
     } else {
-      answer.interrupted = true;
-      if (ended?.status === "interrupted" && answer.text) showError(e.message, () => continueReply(conversation), "Continue");
-      else showFailure(e, () => retry(conversation));
+      if (!isNew && (at || removed)) putBack();
+      else answer.interrupted = true;
+      if (!removed) fail(conversation, () => ended?.status === "interrupted" && answer.text
+        ? showError(e.message, () => continueReply(conversation), "Continue")
+        : showFailure(e, () => retry(conversation)));
     }
   } finally {
     if (frame) cancelAnimationFrame(frame);
     delete answer.pending;
     delete answer.pendingText;
-    if (abort === controller) {
-      abort = null;
-      running = null;
-      setBusy();
+    settle(conversation, work);
+    if (ended) {
+      collected.add(answer.id);
+      runs.dismiss(run.id).catch(() => {});
+      if (waiting.size) collect();
     }
-    if (ended) runs.dismiss(found.id).catch(() => {});
-    save();
-    if (conversation === active) render();
   }
 }
 
-function retry(conversation) {
-  if (abort || conversation !== active) return;
-  errorBox.replaceChildren();
-  const last = conversation.messages.at(-1);
-  if (last?.role === "assistant") conversation.messages.pop();
-  const model = readyModel(conversation);
-  if (model) reply(conversation, model);
+/** A new chat with this one's words and files up to a reply, so another direction leaves it as it is. */
+async function continueInNew(last) {
+  await filesReady;
+  const from = active;
+  const kept = from.messages.slice(0, from.messages.indexOf(last) + 1);
+  const { model, instructions, settings, compaction } = from;
+  const title = `${from.title.replace(/ \(continued\)$/, "").slice(0, 48)} (continued)`;
+  const chat = { ...fresh(), title, model, instructions, settings, ...(kept.some((m) => m.id === compaction?.through) ? { compaction } : {}) };
+  for (const { pick, ...m } of kept)
+    addMessage(chat, { ...m, ...(m.attachments ? { attachments: m.attachments.map(({ stored, ...a }) => ({ ...a, id: uuid() })) } : {}) });
+  conversations.unshift(chat);
+  save(chat);
+  open(chat.id);
+  input.focus();
+  announce("Continuing in a new chat");
 }
 
-// compactNow folds all but the newest turn into a summary on request.
+/** Another answer to the last message. The one there is stays, as an earlier version. */
+async function retry(conversation) {
+  await filesReady;
+  if (liveHere() || conversation !== active || tooMany()) return;
+  errorBox.replaceChildren();
+  const model = readyModel(conversation);
+  if (!model) return;
+  const last = conversation.messages.at(-1);
+  const old = last?.role === "assistant" ? last : undefined;
+  if (old) branchAt(conversation, old);
+  used(conversation);
+  reply(conversation, model, old);
+}
+
+// Folds all but the newest turn into a summary on request.
 async function compactNow() {
-  if (abort) return;
+  if (liveHere()) return;
   const conversation = active;
   const model = readyModel(conversation);
   if (!model) return;
-  const context = contextWindow(storage, model);
-  let plan;
-  try {
-    plan = planCompaction({ messages: conversation.messages, compaction: conversation.compaction, budget: promptBudget(context, modelGenerationSettings(preferences, model.id).llm.max_tokens), overhead, force: true });
-  } catch (e) {
-    showError(e.message);
-    return;
-  }
-  if (!plan) return;
-  const controller = new AbortController();
-  abort = controller;
-  running = null;
-  compactingSince = Date.now();
+  const work = { controller: new AbortController(), compactingSince: Date.now() };
+  live.set(conversation.id, work);
   errorBox.replaceChildren();
   setBusy();
   render();
   announce(phaseLabel("compacting", 0));
   const tick = setInterval(() => {
     const node = $("[data-compacting]", list);
-    if (node) node.textContent = phaseLabel("compacting", (Date.now() - compactingSince) / 1000);
+    if (node && conversation === active) node.textContent = phaseLabel("compacting", (Date.now() - work.compactingSince) / 1000);
   }, 1000);
   try {
-    const result = await compact({ model, messages: conversation.messages, compaction: conversation.compaction, ...plan, context, signal: controller.signal, post });
+    const sizes = await contextSizes();
+    const context = sizes.contextWindow(storage, model);
+    const plan = planFor(sizes, conversation, model, conversation.messages, conversation.compaction, context, true);
+    if (!plan) return;
+    const result = await compact({ model, messages: conversation.messages, compaction: conversation.compaction, ...plan, context, signal: work.controller.signal, post });
     conversation.compaction = result.compaction;
-    if (result.error) warn(dropWarning(result.error));
+    touch(conversation, "compaction");
+    if (result.error) fail(conversation, () => warn(dropWarning(result.error)));
     else announce("Earlier messages compacted");
   } catch (e) {
-    if (!controller.signal.aborted) showError(e instanceof Error ? e.message : "Compaction failed.");
-    else announce("Stopped");
+    if (work.controller.signal.aborted) announce("Stopped");
+    else fail(conversation, () => showError(e.message));
   } finally {
     clearInterval(tick);
-    compactingSince = 0;
-    if (abort === controller) abort = null;
-    setBusy();
-    save();
-    if (conversation === active) render();
+    settle(conversation, work);
   }
 }
 
-form.addEventListener("submit", (e) => {
+let sending = false; // a send waiting for the chat's files
+form.addEventListener("submit", async (e) => {
   e.preventDefault();
   const text = input.value.trim();
   // Attachments alone can start a turn, but only text steers a running reply.
-  if (!canChat || reading || (!text && (!draft.length || abort))) return;
-  if (send(text)) {
-    input.value = "";
+  if (!canChat || reading || sending || (!text && (!draft.length || liveHere()))) return;
+  sending = true;
+  const sent = await send(text).finally(() => (sending = false));
+  if (sent) {
+    if (unsent) endEdit();
+    else input.value = "";
     saveDraft();
+    renderDraft();
     grow();
     updateSend();
     input.focus();
@@ -1312,7 +1453,7 @@ form.addEventListener("submit", (e) => {
 });
 
 stopButton.addEventListener("click", () => {
-  abort?.abort();
+  liveHere()?.controller.abort();
   input.focus();
 });
 
@@ -1324,6 +1465,20 @@ input.addEventListener("keydown", (e) => {
     e.preventDefault();
     form.requestSubmit();
   }
+  if (e.key === "ArrowUp" && !input.value && !draft.length && !editing && !(e.shiftKey || e.altKey || e.metaKey || e.ctrlKey)) {
+    const last = active.messages.findLast((m) => m.role === "user");
+    if (!last || liveHere()) return;
+    e.preventDefault();
+    startEdit(last);
+  }
+});
+// Esc leaves an edit, or stops the reply. In a dialog, a menu or the search it has its own meaning.
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape" || e.defaultPrevented || e.isComposing || e.target.matches?.("[data-search]") || $("dialog[open], :popover-open")) return;
+  if (editing) cancelEdit();
+  else if (liveHere()) liveHere().controller.abort();
+  else return;
+  e.preventDefault();
 });
 function grow() {
   input.style.height = "auto";
@@ -1332,7 +1487,7 @@ function grow() {
 input.addEventListener("input", () => {
   grow();
   saveDraft();
-  if (abort) updateSend();
+  if (liveHere()) updateSend();
 });
 
 // --- drawer, picker, new conversation ------------------------------------------------
@@ -1346,83 +1501,52 @@ drawer.addEventListener("click", (e) => {
   if (e.target === drawer) drawer.close(); // the backdrop
 });
 $("[data-open-picker]").addEventListener("click", openPicker);
-// A chat's name is the person's to change.
-const renameSheet = $("#rename-chat");
-let renaming = null;
-// A row's own actions: open over the list, so the list is still there after.
-const optionsSheet = $("#chat-options");
-let optionsFor = null;
-function openChatOptions(c) {
-  optionsFor = c;
-  $("[data-options-title]").textContent = c.title || "New chat";
-  $("[data-options-confirm]").hidden = true;
-  $("[data-options-list]").hidden = false;
-  const busy = !!abort && c === active;
-  $("[data-option-delete]").disabled = busy;
-  $("[data-options-busy]").hidden = !busy;
-  optionsSheet.showModal();
+
+// What the menu's choices do.
+const chatActions = {
+  pin(c) {
+    c.pinned = !c.pinned;
+    save(c, "pinned");
+    renderConversations();
+    announce(`${c.pinned ? "Pinned" : "Unpinned"} ${c.title}`);
+  },
+  compact: () => compactNow(),
+  rename(c, name) {
+    c.title = name;
+    save(c, "title");
+    render();
+  },
+  async exportChat(c) {
+    (await import("./chat-backup.js")).exportChat(c, modelLabel(c.model));
+    announce("Chat exported");
+  },
+  remove(c) {
+    deleteChat(c);
+    $("[data-search]", drawer.open ? drawer : document)?.focus();
+  },
+};
+// The choices that need more than the page has: loaded when chosen.
+const modelLabel = (id) => models.find((m) => m.id === id)?.name ?? id;
+async function openChatOptions(c) {
+  (await import("./chat-menu.js")).openMenu(c, chatActions, {
+    busy: live.has(c.id) || waiting.has(c.id),
+    // Folding older turns by hand needs two that are still sent word for word.
+    canCompact: c === active && !live.has(c.id) && visibleMessages(c.messages, c.compaction).filter(({ role }) => role === "user").length >= 2,
+  });
 }
-function focusList() {
-  const list = drawer.open ? drawer : document;
-  $("[data-search]", list)?.focus();
-}
+$("[data-chat-menu]").addEventListener("click", () => openChatOptions(active));
+$("[data-rename]").addEventListener("click", async () => (await import("./chat-menu.js")).openRename(active, chatActions));
 function deleteChat(c) {
-  const name = c.title || "New chat";
   conversations.splice(conversations.indexOf(c), 1);
   if (c === active) {
     dismissErrors();
-    select(chatsOnly().find((other) => other.messages.length)?.id);
+    select(conversations.find((other) => other.messages.length)?.id);
   }
-  save();
+  taken.add(c.id);
+  store.deleteChat(c.id).catch((e) => showError(`This chat could not be deleted from this device (${e.message}). Reload the page and try again.`));
   render();
-  announce(`Deleted ${name}.`);
+  announce(`Deleted ${c.title}.`);
 }
-$("[data-close-options]").addEventListener("click", () => optionsSheet.close());
-optionsSheet.addEventListener("click", (e) => {
-  if (e.target === optionsSheet) optionsSheet.close();
-});
-$("[data-option-rename]").addEventListener("click", () => {
-  optionsSheet.close();
-  openRename(optionsFor);
-});
-$("[data-option-delete]").addEventListener("click", () => {
-  $("[data-options-list]").hidden = true;
-  $("[data-options-confirm]").hidden = false;
-  $("[data-option-keep]").focus();
-});
-$("[data-option-keep]").addEventListener("click", () => {
-  $("[data-options-confirm]").hidden = true;
-  $("[data-options-list]").hidden = false;
-  $("[data-option-delete]").focus();
-});
-$("[data-option-confirm]").addEventListener("click", () => {
-  const c = optionsFor;
-  optionsSheet.close();
-  deleteChat(c);
-  focusList();
-});
-function openRename(c) {
-  renaming = c;
-  $("#rename-input").value = c.title;
-  renameSheet.showModal();
-  $("#rename-input").select();
-}
-$("[data-rename]").addEventListener("click", () => openRename(active));
-$("[data-close-rename]").addEventListener("click", () => renameSheet.close());
-renameSheet.addEventListener("click", (e) => {
-  if (e.target === renameSheet) renameSheet.close();
-});
-$("[data-rename-form]").addEventListener("submit", (e) => {
-  e.preventDefault();
-  const name = $("#rename-input").value.trim();
-  if (name) {
-    (renaming ?? active).title = name.slice(0, 60);
-    save();
-    render();
-    renderConversations();
-  }
-  renameSheet.close();
-});
 // A suggestion starts the message; it never sends it.
 document.addEventListener("click", (event) => {
   const suggestion = event.target.closest?.("[data-suggest]");
@@ -1432,15 +1556,10 @@ document.addEventListener("click", (event) => {
   input.dispatchEvent(new Event("input", { bubbles: true }));
   input.focus();
 });
-$("[data-close-picker]").addEventListener("click", () => picker.close());
-picker.addEventListener("click", (e) => {
-  if (e.target === picker) picker.close();
-});
 for (const b of $$("[data-new-chat]"))
   b.addEventListener("click", async () => {
-    if (abort) return;
     await refreshDefault();
-    select("");
+    if (active.messages.length) select("");
     // A reused empty conversation follows the default unless the person chose.
     if (!active.messages.length && !picked.has(active.id)) active.model = defaultModelId();
     errorBox.replaceChildren();
@@ -1448,91 +1567,49 @@ for (const b of $$("[data-new-chat]"))
     if (drawer.open) drawer.close();
     input.focus();
   });
+// A reply in another chat is on this page already: no need to load it again.
+document.addEventListener("click", (e) => {
+  const pill = e.target.closest?.("[data-run-pill]");
+  const id = pill && new URL(pill.href).searchParams.get("conversation");
+  if (!id || !conversations.some((c) => c.id === id)) return;
+  e.preventDefault();
+  open(id);
+});
+// Find opens a chat here.
+document.addEventListener("localbase:open-chat", (e) => {
+  e.preventDefault();
+  if (e.detail === "new") $("[data-new-chat]").click();
+  else if (conversations.some((c) => c.id === e.detail)) open(e.detail);
+});
 // The count is said once typing pauses, not at every letter.
 let searchSaid = 0;
 for (const s of $$("[data-search]")) s.addEventListener("input", () => {
   renderConversations();
   clearTimeout(searchSaid);
-  const list = s.closest("nav")?.parentElement ?? s.parentElement;
+  const list = s.closest(".sidebar, #chat-drawer");
   if (s.value.trim()) searchSaid = setTimeout(() => {
     const n = $$(".chat-row", list).length;
-    announce(n ? `${n} ${n === 1 ? "chat" : "chats"} found.` : "No conversations match.");
+    announce(n ? `${n} ${n === 1 ? "chat" : "chats"} found.` : "No chats match.");
   }, 500);
 });
-window.addEventListener("storage", (e) => {
-  // Another tab changed saved history: pick it up when idle.
-  if (e.key !== historyKey || abort) return;
-  try {
-    const saved = readHistory(localStorage, historyKey);
-    persistent = saved !== null;
-    if (saved) {
-      const id = active.id;
-      conversations = saved;
-      if (!conversations.some((c) => c.id === id)) conversations.unshift(active);
-      else active = conversations.find((c) => c.id === id);
-      render();
-    }
-  } catch {}
+// Another tab changed what is kept.
+store.onOtherTab(({ id }) => {
+  sync(id).catch(() => {}); // the next save merges, whatever was missed
 });
 
 // --- generation controls ----------------------------------------------------------
 
-const generation = $("#generation");
-const toolMode = { generate_image: "image", generate_video: "video", synthesize_speech: "tts" };
-const modeLabel = { image: "Image", video: "Video", tts: "Speech" };
-
-const TOOL_WORDS = { generate_image: "make pictures", synthesize_speech: "speak", generate_video: "make videos" };
-const TOOL_LIST = new Intl.ListFormat("en");
-
-function renderGeneration() {
-  const body = $("[data-generation-body]");
-  const parts = [];
-  const note = (text) => {
-    const p = document.createElement("p");
-    p.className = "text-sm text-muted";
-    p.textContent = text;
-    return p;
-  };
-  const model = catalog.find((m) => m.id === active.model);
-  const setFor = (id) => (settings) => {
-    preferences = { ...preferences, [id]: settings };
-  };
-  if (!model) {
-    parts.push(note("Choose an installed model to adjust its controls."));
-  } else {
-    const tools = generationTools(catalog, model, permissions);
-    parts.push(note(tools.length
-      ? `In this chat the model can also ${TOOL_LIST.format(tools.map((t) => TOOL_WORDS[t.function.name] ?? t.function.name.replaceAll("_", " ")))}.`
-      : "Text only. Making pictures or speech in a chat needs a chat model that can use tools, and a model for each."));
-    parts.push(note("These settings last until the page reloads. A blank field uses the model’s own setting."));
-    const heading = document.createElement("h3");
-    heading.className = "font-bold";
-    heading.textContent = modelName(model);
-    parts.push(heading, settingsFields("llm", model, modelGenerationSettings(preferences, model.id), setFor(model.id)));
-    for (const tool of tools) {
-      const mode = toolMode[tool.function.name];
-      for (const target of toolModels(catalog, tool.function.name)) {
-        const details = document.createElement("details");
-        details.className = "reasoning";
-        const summary = document.createElement("summary");
-        summary.textContent = `${modelName(target)} · ${modeLabel[mode]}`;
-        details.append(summary, settingsFields(mode, target, modelGenerationSettings(preferences, target.id), setFor(target.id)));
-        parts.push(details);
-      }
-    }
-  }
-  body.replaceChildren(...parts);
-}
-
 // In the composer, and in the picker for screens too narrow for it there.
-for (const opener of $$("[data-open-generation]")) opener.addEventListener("click", () => {
+for (const opener of $$("[data-open-generation]")) opener.addEventListener("click", async () => {
   if (picker.open) picker.close();
-  renderGeneration();
-  generation.showModal();
-});
-$("[data-close-generation]").addEventListener("click", () => generation.close());
-generation.addEventListener("click", (e) => {
-  if (e.target === generation) generation.close();
+  const chat = active;
+  let pause;
+  const changed = (field) => {
+    touch(chat, field);
+    clearTimeout(pause);
+    pause = setTimeout(() => save(chat), 300); // not at every letter
+  };
+  (await import("./chat-settings.js")).openSettings({ chat, catalog, permissions, changed });
 });
 
 // The gateway's model metadata; tools and the
@@ -1558,10 +1635,10 @@ if (!active.messages.length && ready.some((m) => m.id === opened.get("model"))) 
 render();
 restoreDraft();
 grow();
-reattach();
+collect();
 // A phone that suspended this tab may have missed the end of a reply.
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden && !abort) reattach();
+  if (!document.hidden) collect();
 });
 if (canChat) loadCatalog();
 if (historyError) showError(historyError);

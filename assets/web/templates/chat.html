@@ -13,7 +13,7 @@
         <h2 id="drawer-title" class="text-lg font-bold">Chats</h2>
         <button type="button" class="btn btn-quiet size-11 p-0" data-close-drawer aria-label="Close chats">{{template "icon-close"}}</button>
       </div>
-      <div class="flex min-h-0 flex-1 flex-col px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-2">{{template "chat-history" .}}</div>
+      <div class="flex min-h-0 flex-1 flex-col px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-2"><div class="grid gap-3">{{template "chat-find" .}}</div>{{template "chat-list" .}}</div>
     </div>
   </dialog>
 
@@ -21,6 +21,7 @@
     <header class="chat-head">
       <button type="button" class="icon-btn min-[1100px]:hidden" data-open-drawer aria-haspopup="dialog" aria-label="Open chats">{{template "icon-menu"}}</button>
       <h1 class="chat-title"><button type="button" class="chat-rename" data-rename aria-haspopup="dialog" disabled><span id="chat-title" class="truncate">New chat</span><span class="sr-only">. Rename this chat.</span></button></h1>
+      <button type="button" class="icon-btn" data-chat-menu aria-haspopup="dialog" aria-label="Options for this chat" disabled>{{template "icon-more"}}</button>
       <button type="button" class="icon-btn min-[1100px]:hidden" data-new-chat aria-label="New chat">{{template "icon-plus"}}</button>
     </header>
     {{with .Strip}}<div class="chat-strip">{{template "memory-strip" .}}</div>{{end}}
@@ -71,7 +72,7 @@
     <form id="composer" aria-label="Message composer" data-docked class="chat-composer bg-canvas px-[max(0.75rem,env(safe-area-inset-left))] pt-2" novalidate>
       <div class="mx-auto max-w-3xl">
         <div data-error-box></div>
-        <p class="composer-editing" data-editing hidden><span>Editing your message. Sending replaces it and its reply.</span> <button type="button" class="md-copy" data-cancel-edit>Cancel</button></p>
+        <p class="composer-editing" data-editing hidden><span>Editing your message. The original and what followed stay as an earlier version.</span> <button type="button" class="md-copy" data-cancel-edit>Cancel</button></p>
         <div class="composer-box">
           <ul class="flex flex-wrap gap-2 px-2 pt-2" data-attachments aria-label="Attachments" hidden></ul>
           <label for="chat-input" class="sr-only">Message</label>
@@ -85,7 +86,7 @@
               <span data-dictate-icon>{{template "icon-mic"}}</span><span data-dictate-stop hidden>{{template "icon-stop"}}</span><span data-dictate-cancel hidden>{{template "icon-close"}}</span>
             </button>
             {{end}}
-            <button type="button" class="icon-btn composer-spare" data-open-generation aria-haspopup="dialog" aria-label="Generation controls" title="Generation controls" {{if or (not .CanChat) (eq .Ready 0)}}disabled{{end}}>{{template "icon-sliders"}}</button>
+            <button type="button" class="icon-btn composer-spare" data-open-generation aria-haspopup="dialog" aria-label="Chat settings" title="Chat settings" {{if or (not .CanChat) (eq .Ready 0)}}disabled{{end}}>{{template "icon-sliders"}}</button>
             <button type="button" class="chat-model" data-open-picker aria-haspopup="dialog" aria-label="Choose a model"><span class="truncate" data-model-name>Choose a model</span><span aria-hidden="true">▾</span></button>
             <button type="button" class="btn btn-quiet shrink-0 text-base" data-dictate-discard hidden>Discard</button>
             <button type="button" class="btn size-11 shrink-0 rounded-full bg-ink p-0 text-canvas" data-stop hidden aria-label="Stop generation">{{template "icon-stop"}}</button>
@@ -109,7 +110,7 @@
   <form method="dialog" class="grid gap-2 overflow-y-auto px-4 pt-2 pb-3" data-picker-list></form>
   <div class="picker-more">
     <a href="/app/models" class="list-link">Manage models</a>
-    <button type="button" class="list-link" data-open-generation aria-haspopup="dialog" {{if or (not .CanChat) (eq .Ready 0)}}disabled{{end}}>Generation controls</button>
+    <button type="button" class="list-link" data-open-generation aria-haspopup="dialog" {{if or (not .CanChat) (eq .Ready 0)}}disabled{{end}}>Chat settings</button>
   </div>
 </dialog>
 
@@ -131,7 +132,10 @@
     <button type="button" class="btn btn-quiet size-11 shrink-0 p-0" data-close-options aria-label="Close">{{template "icon-close"}}</button>
   </div>
   <div class="grid gap-2 px-4 pb-2" data-options-list>
+    <button type="button" class="btn btn-quiet w-full" data-option-pin></button>
     <button type="button" class="btn btn-quiet w-full" data-option-rename>Rename</button>
+    <button type="button" class="btn btn-quiet w-full" data-option-compact>Compact earlier messages</button>
+    <button type="button" class="btn btn-quiet w-full" data-option-export>Export as Markdown</button>
     <button type="button" class="btn btn-quiet w-full" data-option-delete>Delete</button>
     <p class="text-sm text-muted" data-options-busy hidden>Stop the reply before deleting this chat.</p>
   </div>
@@ -144,7 +148,7 @@
 
 <dialog id="generation" aria-labelledby="generation-title" class="sheet lg:mb-auto lg:rounded-3xl lg:border-b">
   <div class="flex items-center justify-between gap-3 px-4 pt-3 pb-2">
-    <h2 id="generation-title" class="text-lg font-bold">Generation controls</h2>
+    <h2 id="generation-title" class="text-lg font-bold">Chat settings</h2>
     <button type="button" class="btn btn-quiet size-11 p-0" data-close-generation aria-label="Close">{{template "icon-close"}}</button>
   </div>
   <div class="grid gap-4 overflow-y-auto px-4 pt-1 pb-3" data-generation-body></div>
@@ -157,21 +161,22 @@
 {{end}}
 
 {{define "sidebar-extra"}}
-<div class="sidebar-history mt-3 flex min-h-0 flex-1 flex-col border-t border-line pt-3">{{template "chat-history" .}}</div>
+<div class="sidebar-history flex min-h-0 flex-1 flex-col">{{template "chat-list" .}}</div>
 <div class="flex-1 min-[1100px]:hidden"></div>
 {{end}}
+{{define "sidebar-top"}}<div class="sidebar-history mt-1 grid gap-2">{{template "chat-find" .}}</div>{{end}}
 
 {{/* New conversation, search and the list; chat.js fills the list (twice:
      the sidebar and the phone drawer). */}}
-{{define "chat-history"}}
-<div class="flex min-h-0 flex-1 flex-col gap-3">
-  <button type="button" class="btn btn-quiet w-full" data-new-chat>{{template "icon-plus"}}New chat</button>
-  <input autocomplete="off" type="search" class="input" data-search placeholder="Search chats" aria-label="Search chats">
-  <nav aria-label="Chats" class="-mx-1 min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-1">
-    <ul class="grid grid-cols-[minmax(0,1fr)] gap-0.5" data-conversations></ul>
-    <p class="px-2 py-3 text-sm text-muted" data-no-conversations hidden></p>
-  </nav>
-</div>
+{{define "chat-find"}}
+<button type="button" class="btn btn-quiet w-full" data-new-chat>{{template "icon-plus"}}New chat</button>
+<input autocomplete="off" type="search" class="input" data-search placeholder="Search chats" aria-label="Search chats">
+{{end}}
+{{define "chat-list"}}
+<nav aria-label="Chats" class="-mx-1 min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-1">
+  <div data-conversations></div>
+  <p class="px-2 py-3 text-sm text-muted" data-no-conversations hidden></p>
+</nav>
 {{end}}
 
 {{define "icon-menu"}}<svg aria-hidden="true" viewBox="0 0 24 24" class="size-5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 8h15M4.5 16h15"/></svg>{{end}}

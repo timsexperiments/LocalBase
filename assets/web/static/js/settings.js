@@ -1,57 +1,99 @@
-// Settings that live in this browser: chat history (saving
-// is on when the history key exists; turning it off removes it).
-import { draftKeyFor, historyKey as sharedKey, historyKeyFor, personKey, readHistory, writeHistory } from "./chat-core.js";
+// Settings that live in this browser: whether chats are kept on this device.
+import * as saving from "./chat-saving.js";
+import * as store from "./chat-store.js";
 
-const historyKey = historyKeyFor(personKey());
+const $ = (name) => document.querySelector(`[data-history-${name}]`);
+const say = (text) => ($("status").textContent = text);
 
-const box = document.querySelector("[data-history-settings]");
-if (box) {
-  const toggle = box.querySelector("[data-history-toggle]");
-  const clear = box.querySelector("[data-history-clear]");
-  const status = box.querySelector("[data-history-status]");
-  const say = (text) => (status.textContent = text);
+// Settings can be swapped in more than once on one page, so the listeners are the document's.
+async function show() {
+  const toggle = $("toggle");
+  if (!toggle) return;
   try {
-    toggle.checked = localStorage.getItem(historyKey) !== null;
+    toggle.checked = await saving.saving();
+    toggle.disabled = false;
   } catch {
-    toggle.disabled = clear.disabled = true;
-    say("Device storage is unavailable.");
+    say("Your saved chats can’t be opened in this browser. Reload to try again.");
   }
-  toggle.addEventListener("change", () => {
+}
+
+async function turnOff() {
+  try {
+    await saving.stopSaving();
+    say("Saved chats removed. New chats won’t be saved.");
+  } catch {
+    say("Saved chats could not be removed. Clear this site’s browser data to remove them.");
+  }
+  $("off").hidden = true;
+  await show();
+}
+
+const count = (n) => (n === 1 ? "1 chat" : `${n} chats`);
+
+async function restore(input) {
+  const [file] = input.files;
+  input.value = "";
+  if (!file) return;
+  say("Restoring…");
+  try {
+    const { added, had } = await (await import("./chat-backup.js")).restore(file);
+    say([`Restored ${count(added)}.`, had && `${count(had)} here already ${had === 1 ? "was" : "were"} brought up to date.`].filter(Boolean).join(" "));
+  } catch (e) {
+    // The checks of the file say what is wrong with it; the browser's own errors don't say it to a person.
+    say(e.constructor === Error ? e.message : "The backup could not be kept. Your browser may be out of space.");
+  }
+  show();
+}
+
+document.addEventListener("change", async ({ target }) => {
+  if (target.matches?.("[data-history-restore-file]")) return restore(target);
+  if (!target.matches?.("[data-history-toggle]")) return;
+  if (target.checked) {
     try {
-      if (toggle.checked) {
-        let saved = [];
-        try {
-          saved = readHistory(localStorage, historyKey) ?? [];
-        } catch {}
-        writeHistory(localStorage, saved, historyKey);
-        say("History will be saved on this device.");
-      } else {
-        localStorage.removeItem(historyKey);
-        say("Saved history removed. New conversations won’t be saved.");
-      }
+      await saving.startSaving();
+      say("Chats will be saved on this device.");
     } catch {
-      toggle.checked = !toggle.checked;
-      say("Device storage is unavailable.");
+      say("Chats could not be saved here. Your browser may be out of space, or may not allow it.");
     }
-  });
-  clear.addEventListener("click", () => {
+    return show();
+  }
+  target.checked = true;
+  // Nothing goes until the person has seen what that removes.
+  const { chats, unread, error } = await store.loadChats();
+  if (!chats.length && !unread && !error) return turnOff();
+  $("off").hidden = false;
+  $("off-text").textContent = chats.length ? `This removes ${count(chats.length)} from this device. This can’t be undone.` : "This removes your saved chats from this device. This can’t be undone.";
+  $("off-keep").focus();
+});
+
+document.addEventListener("click", async ({ target }) => {
+  if (target.closest?.("[data-history-off-confirm]")) {
+    await turnOff();
+    $("toggle").focus();
+  } else if (target.closest?.("[data-history-off-keep]")) {
+    $("off").hidden = true;
+    $("toggle").focus();
+  } else if (target.closest?.("[data-history-restore]")) {
+    $("restore-file").click();
+  } else if (target.closest?.("[data-history-backup]")) {
     try {
-      localStorage.removeItem(historyKey);
-      // This tab's conversations and unsent message go too (Chat keeps them
-      // in sessionStorage when history is off), and the older shared key, which nothing reads.
-      sessionStorage.removeItem(historyKey);
-      sessionStorage.removeItem(draftKeyFor(personKey()));
-      localStorage.removeItem(`localbase.runs.places.v2.${personKey()}`);
-      localStorage.removeItem("localbase.runs.places.v1");
-      localStorage.removeItem(sharedKey);
-      localStorage.removeItem("localbase.decisions.saved.v1");
-      sessionStorage.removeItem(sharedKey);
-      sessionStorage.removeItem("localbase.chat.draft.v1");
-      toggle.checked = false;
-      clear.closest("details")?.removeAttribute("open");
+      const { count: n, unread } = await (await import("./chat-backup.js")).backUp();
+      say([n ? `Backed up ${count(n)}.` : "There are no chats to back up.",
+        unread && `${count(unread)} could not be read and ${unread === 1 ? "is" : "are"} not in a backup.`].filter(Boolean).join(" "));
+    } catch {
+      say("Your chats could not be read, so there is no backup.");
+    }
+  } else if (target.closest?.("[data-history-clear]")) {
+    try {
+      await saving.clearChats();
+      target.closest("details")?.removeAttribute("open");
       say("Saved chats cleared from this device.");
     } catch {
-      say("Saved device history could not be removed; clear this site’s browser data to remove it.");
+      say("Saved chats could not be removed. Clear this site’s browser data to remove them.");
     }
-  });
-}
+    show();
+  }
+});
+
+document.addEventListener("htmx:afterSettle", show);
+show();
