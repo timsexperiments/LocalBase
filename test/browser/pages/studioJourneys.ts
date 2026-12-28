@@ -238,7 +238,7 @@ export const STUDIO_JOURNEYS: ReadonlyArray<Journey> = [
       const item = `document.getElementById(${JSON.stringify(id)})`
       const audio = `${item}.querySelector("audio")`
       await tab.until("the player", `${audio}.readyState > 0`)
-      await tab.evaluate(
+      await tab.evaluateAsPress(
         `${item}.querySelectorAll("[data-seek]")[1].click(); ${audio}.addEventListener("pause", () => { window.paused = true; })`
       )
       await tab.until("the player to play", `${audio}.currentTime > 1.3`)
@@ -271,7 +271,8 @@ export const STUDIO_JOURNEYS: ReadonlyArray<Journey> = [
   {
     name: "a transcript of a file with HTML in its name shows the name and doesn't run it",
     run: async ({ tab, dir }) => {
-      const name = `<img src=x onerror="window.injected=1">`
+      // Without quotes, which the browser itself writes as %22 in a form.
+      const name = "<img src=x onerror=window.injected=1>"
       await tab.open("/app/studio/transcribe")
       await makeTranscript(tab, dir, `${name}.wav`)
       await tab.until("the name", `${newestSays(name)} && !!${NEWEST}.querySelector("[data-seek]")`, 30_000)

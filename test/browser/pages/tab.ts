@@ -92,6 +92,11 @@ export class Tab {
     return evaluate(this.client.send, expression, this.sessionId)
   }
 
+  /** Evaluates it as something the person did, without which Chrome lets no player start. */
+  evaluateAsPress(expression: string) {
+    return evaluate(this.client.send, expression, this.sessionId, true)
+  }
+
   /** Polls until expression is truthy and returns its value. Fails with the address, console and a capture. */
   async until(what: string, expression: string, timeoutMs = 15_000): Promise<Json> {
     let last: Json
