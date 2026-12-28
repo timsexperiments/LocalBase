@@ -8,9 +8,9 @@ import { Effect, Result } from "effect"
 import { WARN_INSECURE_HTTP } from "../acquire/plan.ts"
 import type { Plan } from "../acquire/plan.ts"
 import { loadProfiles } from "../acquire/profiles.ts"
-import type { Registry } from "../backends/definition.ts"
-import { INCOMPATIBLE, LIKELY, SUPPORTED, UNKNOWN, messages } from "../backends/detect.ts"
-import { INSTALLABLE, INSTALLED, MISSING, type Host, installLabel } from "../backends/host.ts"
+import type { Definition, Registry } from "../backends/definition.ts"
+import { INCOMPATIBLE, LIKELY, SUPPORTED, UNKNOWN, messages, runsOn } from "../backends/detect.ts"
+import { INSTALLABLE, INSTALLED, MISSING, type Host, installLabel, installOf } from "../backends/host.ts"
 import type { Recommendation, Selection } from "../backends/routing.ts"
 import { TRUST_NOTICE } from "../hub/starts.ts"
 import { cancelImport, chooseBackend, type ImportRequest, resolveImport, startImport } from "../library/imports.ts"
@@ -463,7 +463,8 @@ export const backendsPage = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) 
     return
   }
   const host = l.host()
-  const rows = l.registry.all().map((d) => ({
+  const here = (d: Definition) => runsOn(d, host) || installOf(host, d.id) === INSTALLED
+  const row = (d: Definition) => ({
     Def: {
       ID: d.id,
       Name: d.name,
@@ -472,13 +473,21 @@ export const backendsPage = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) 
       Formats: d.formats,
       Notes: d.notes
     },
-    Install: installLabel(host, d.id)
-  }))
+    Install: here(d) ? installLabel(host, d.id) : ""
+  })
+  const listed = l.registry.all()
+  const usable = listed.filter(here)
+  // Installed first, then what installs on first use.
+  const rank = (d: Definition) => {
+    const state = installOf(host, d.id)
+    return state === INSTALLED ? 0 : state === INSTALLABLE ? 1 : 2
+  }
   yield* u.render(r, w, "backends", {
     Host: { Accelerators: host.accelerators, OS: host.os, Arch: host.arch },
     Skipped: l.registry.skipped(),
     InstallLabels: INSTALL_LABELS,
-    Backends: rows
+    Backends: usable.sort((a, b) => rank(a) - rank(b)).map(row),
+    Others: listed.filter((d) => !here(d)).map(row)
   })
 })
 

@@ -52,6 +52,16 @@ describe("a model's backend", () => {
     expect(JSON.stringify(app.logged.records)).not.toContain("planted-value")
   })
 
+  test("is listed first when installed, and apart when only other computers can run it", async () => {
+    const { app } = await open()
+    const main = (await app.get("/app/backends")).main
+    const [here, others] = main.split("<details")
+    const states = [...here!.matchAll(/>(installed|installs on first use|not installed[^<]*)</g)].map((m) => m[1]!)
+    const order = states.map((s) => ["installed", "installs on first use"].indexOf(s)).map((i) => (i < 0 ? 2 : i))
+    expect(order).toEqual(order.toSorted((a, b) => a - b))
+    expectText(others!, ["for other computers", "built-in"], ["not installed"])
+  })
+
   test("that runs a command is registered from this computer only", async () => {
     const { library, app } = await open(["models:manage", "models:read", "system:manage", "access:manage"])
     expect((await app.post("/app/backends", { definition: "{}" })).status).toBe(404)

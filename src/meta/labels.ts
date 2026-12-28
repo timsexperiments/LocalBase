@@ -70,15 +70,15 @@ export const capabilityLabel = (id: string): string => CAPABILITY_LABELS[id] ?? 
 
 const GIB = 2 ** 30
 
-/** Bytes as GB with one decimal. */
-export const formatGB = (b: number): string => `${fixed1(b / GIB)} GB`
+/** Memory, in GiB with one decimal. Files are in GB: see {@link formatFileSize}. */
+export const formatGiB = (b: number): string => `${fixed1(b / GIB)} GiB`
 
 /** Scales small files so they do not show as 0.0 GB. */
 export const formatFileSize = (b: number | null | undefined): string => {
   if (b === null || b === undefined) return "Unknown size"
-  if (b < 1 << 20) return `${Math.max(1, goRound(b / 1024))} KB`
-  if (b < GIB) return `${fixed1(b / (1 << 20))} MB`
-  return formatGB(b)
+  if (b < 1e6) return `${Math.max(1, goRound(b / 1e3))} KB`
+  if (b < 1e9) return `${fixed1(b / 1e6)} MB`
+  return `${fixed1(b / 1e9)} GB`
 }
 
 /** Half away from zero. */
@@ -124,8 +124,8 @@ const round1 = (v: number): string => String(goRound(v * 10) / 10)
 
 /** The fit with the memory left over, or how far short it falls. */
 export const describeFit = (verdict: string, systemGb: number, headroom: number): string => {
-  const spare = headroom < 0 ? round1(-headroom) + " GB short" : round1(headroom) + " GB to spare"
-  return `${label(FIT_LABELS, verdict)}, ${spare} of ${round1(systemGb)} GB`
+  const spare = headroom < 0 ? round1(-headroom) + " GiB short" : round1(headroom) + " GiB to spare"
+  return `${label(FIT_LABELS, verdict)}, ${spare} of ${round1(systemGb)} GiB`
 }
 
 const SENTENCE_END = /[.!?]$/
@@ -224,15 +224,15 @@ export const detailLines = (
   lines.push(
     "",
     "Memory",
-    `  Planning min:   ${mem.minimumVramEstimateGb} GB (${label(MEMORY_FIGURE_LABELS, mem.source).toLowerCase()})`
+    `  Planning min:   ${mem.minimumVramEstimateGb} GiB (${label(MEMORY_FIGURE_LABELS, mem.source).toLowerCase()})`
   )
-  if (mem.gpuMemoryGb > 0) lines.push(`  GPU memory:     ${mem.gpuMemoryGb} GB`)
+  if (mem.gpuMemoryGb > 0) lines.push(`  GPU memory:     ${mem.gpuMemoryGb} GiB`)
   lines.push(
-    `  ${label(MEMORY_FIGURE_LABELS, mem.reference.source)}: ${formatGB(mem.reference.bytes)} with ${describeLaunchShape(mem.reference.launchShape)} (${describeMemoryBasis(mem.reference.source, mem.reference.hardware ?? "")})`
+    `  ${label(MEMORY_FIGURE_LABELS, mem.reference.source)}: ${formatGiB(mem.reference.bytes)} with ${describeLaunchShape(mem.reference.launchShape)} (${describeMemoryBasis(mem.reference.source, mem.reference.hardware ?? "")})`
   )
   for (const p of mem.observedPeaks) {
     const day = p.observedAt.length > 10 ? p.observedAt.slice(0, 10) : p.observedAt
-    lines.push(`  Seen on this machine: ${formatGB(p.peakBytes)} with ${describeLaunchShape(p.launchShape)}, ${day}`)
+    lines.push(`  Seen on this machine: ${formatGiB(p.peakBytes)} with ${describeLaunchShape(p.launchShape)}, ${day}`)
   }
   lines.push("  This machine:   " + describeFit(mem.fit.verdict, mem.fit.systemMemoryGb, mem.fit.headroomGb))
   lines.push("  Note:           " + PLANNING_MINIMUM_NOTE)
@@ -263,7 +263,7 @@ export const feedAnnotationLines = (a: AnnotationSummary): Array<string> => {
   }
   for (const p of a.memoryPeaks) {
     lines.push(
-      `  Measured peak:  ${formatGB(p.peakBytes)} with ${describeFeedShape(p.launchShape)} (${p.variant} on ${p.hardware}, ${p.measuredAt})`
+      `  Measured peak:  ${formatGiB(p.peakBytes)} with ${describeFeedShape(p.launchShape)} (${p.variant} on ${p.hardware}, ${p.measuredAt})`
     )
   }
   if (a.recipe !== null) {

@@ -12,7 +12,7 @@ import { applyEnv } from "../conf/env.ts"
 import { publicConfig } from "../conf/conf.ts"
 import { type GPUMemory, detectSpecs, gpuMemoryNow, plannedGpu, type Specs, specsJson } from "../memory/specs.ts"
 import { hardwareStatus } from "../memory/status.ts"
-import { formatGB } from "../meta/labels.ts"
+import { formatGiB } from "../meta/labels.ts"
 import { isObject } from "../shared/guards.ts"
 import { struct } from "../shared/json.ts"
 import { resolveOtelWithEnvironment } from "../obs/otelresolve.ts"
@@ -70,8 +70,8 @@ export const gpuLines = (s: Specs, gpus: ReadonlyArray<GPUMemory>): Array<string
       const now = gpus[i]
       lines.push(
         now !== undefined
-          ? `NVIDIA GPU ${now.index}: ${now.name}, ${formatGB(now.freeBytes)} free of ${formatGB(now.totalBytes)}`
-          : `NVIDIA GPU ${i}: ${g.name}, ${formatGB(g.memoryMiB * 2 ** 20)}`
+          ? `NVIDIA GPU ${now.index}: ${now.name}, ${formatGiB(now.freeBytes)} free of ${formatGiB(now.totalBytes)}`
+          : `NVIDIA GPU ${i}: ${g.name}, ${formatGiB(g.memoryMiB * 2 ** 20)}`
       )
     })
     const planned = plannedGpu(gpus)
@@ -86,17 +86,17 @@ export const gpuLines = (s: Specs, gpus: ReadonlyArray<GPUMemory>): Array<string
     } else {
       lines.push(
         "Placement: discrete NVIDIA GPU; models are planned against its free memory (" +
-          formatGB(RESERVE_BYTES) +
+          formatGiB(RESERVE_BYTES) +
           " kept free), and what does not fit stays in system memory."
       )
     }
   } else if (s.isAppleSilicon) {
     lines.push(
-      `GPU VRAM: ${s.gpuVramGb} GB (Unified Memory)`,
+      `GPU VRAM: ${s.gpuVramGb} GiB (Unified Memory)`,
       "Placement: unified memory; the GPU and CPU share it, so placement planning does not apply."
     )
   } else {
-    lines.push(`GPU VRAM: ${s.gpuVramGb} GB (Discrete Memory)`, "Placement: no GPU found; models run on the CPU.")
+    lines.push(`GPU VRAM: ${s.gpuVramGb} GiB (Discrete Memory)`, "Placement: no GPU found; models run on the CPU.")
   }
   return lines
 }
@@ -120,7 +120,7 @@ export const doctorCommand = (): Cmd => ({
         const s = yield* detectSpecs()
         c.info`OS: ${s.osName}`
         c.info`CPU: ${s.cpuModel}`
-        c.info`RAM: ${s.ramGb} GB`
+        c.info`RAM: ${s.ramGb} GiB`
         for (const l of gpuLines(s, yield* gpuMemoryNow)) c.info`${l}`
         if (problem === "") c.info`Parallel Slots: ${e.config.parallel}`
         const telemetry = yield* resolveOtelWithEnvironment(

@@ -13,7 +13,7 @@ import { type Ctx, inputf } from "../cli/cli.ts"
 import type { Library } from "../library/library.ts"
 import { invalidPlacement, type Placement, placementRequest, storedPlacement } from "../library/placementChange.ts"
 import { Controller } from "../memory/controller.ts"
-import { formatGB } from "../meta/labels.ts"
+import { formatGiB } from "../meta/labels.ts"
 import { struct } from "../shared/json.ts"
 import { CUSTOM, DISCRETE, GPU, CPU, PlacementError, planJSON, RESERVE_BYTES } from "../placement/placement.ts"
 import type { Request } from "../placement/placement.ts"
@@ -156,12 +156,12 @@ const placementTextLines = (st: PlacementState): Array<string> => {
     const n = num(p["cpuMoeLayers"])
     if (n > 0) row += `; experts of layers 0–${n - 1} (${num(p["hostTensors"])} tensors) in system memory`
     const host = num(p["hostBytes"])
-    if (host > 0) row += `; ${formatGB(host)} of system memory`
+    if (host > 0) row += `; ${formatGiB(host)} of system memory`
     lines.push(row)
     if (p["platform"] === DISCRETE) {
       const at = typeof p["plannedAt"] === "string" && p["plannedAt"] !== "" ? " at " + p["plannedAt"] : ""
       lines.push(
-        `                  planned${at} against ${formatGB(num(p["freeVramBytes"]))} of free GPU memory (${formatGB(RESERVE_BYTES)} kept free)`
+        `                  planned${at} against ${formatGiB(num(p["freeVramBytes"]))} of free GPU memory (${formatGiB(RESERVE_BYTES)} kept free)`
       )
     }
   }
@@ -294,9 +294,9 @@ export const showPlacementLines = (
 export const fitLine = (need: number, capacity: number, reserve: number): string => {
   const left = capacity - reserve - need
   if (left < 0) {
-    return `  This machine:   Does not fit: needs ${formatGB(need)}, ${formatGB(Math.max(0, capacity - reserve))} of ${formatGB(capacity)} after keeping ${formatGB(reserve)} for your computer`
+    return `  This machine:   Does not fit: needs ${formatGiB(need)}, ${formatGiB(Math.max(0, capacity - reserve))} of ${formatGiB(capacity)} after keeping ${formatGiB(reserve)} for your computer`
   }
-  return `  This machine:   Fits, ${formatGB(left)} to spare of ${formatGB(capacity)} after keeping ${formatGB(reserve)} for your computer`
+  return `  This machine:   Fits, ${formatGiB(left)} to spare of ${formatGiB(capacity)} after keeping ${formatGiB(reserve)} for your computer`
 }
 
 /**

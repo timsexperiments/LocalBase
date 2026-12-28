@@ -328,7 +328,7 @@ describe("models", () => {
         "Experts stay in system memory.",
         "25 of 25 layers on the GPU",
         "Expert weights of layers 0–3 (24 tensors) in system memory",
-        "against 11.6 GB of free GPU memory (0.5 GB kept free)",
+        "against 11.6 GiB of free GPU memory (0.5 GiB kept free)",
         "Runs on the CPU.",
         "shared by all models",
         `hx-post="/app/models/placement/`

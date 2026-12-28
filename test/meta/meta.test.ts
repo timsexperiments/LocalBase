@@ -10,7 +10,7 @@ import {
   describeMismatch,
   detailLines,
   formatFileSize,
-  formatGB,
+  formatGiB,
   thousands
 } from "../../src/meta/labels.ts"
 import { type Model, project, query, recommend, tier } from "../../src/meta/meta.ts"
@@ -120,13 +120,13 @@ test.each([
 })
 
 test("sizes, counts and fits in words", () => {
-  expect(formatGB(1.25 * 2 ** 30)).toBe("1.2 GB")
-  expect([null, 10, 1536, 5 * 2 ** 20, 3 * 2 ** 30].map(formatFileSize)).toEqual([
+  expect(formatGiB(1.25 * 2 ** 30)).toBe("1.2 GiB")
+  expect([null, 10, 1536, 5e6, 3e9].map(formatFileSize)).toEqual([
     ...["Unknown size", "1 KB", "2 KB", "5.0 MB", "3.0 GB"]
   ])
   expect([1234567, -1000].map(thousands)).toEqual(["1,234,567", "-1,000"])
-  expect(describeFit("tight", 16, 2.25)).toBe("Tight fit, 2.3 GB to spare of 16 GB")
-  expect(describeFit("wont-fit", 16, -4)).toBe("Won't fit, 4 GB short of 16 GB")
+  expect(describeFit("tight", 16, 2.25)).toBe("Tight fit, 2.3 GiB to spare of 16 GiB")
+  expect(describeFit("wont-fit", 16, -4)).toBe("Won't fit, 4 GiB short of 16 GiB")
 })
 
 test.each([

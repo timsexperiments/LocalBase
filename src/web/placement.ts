@@ -28,7 +28,7 @@ export interface PlacementSplit {
   readonly Lines: () => ReadonlyArray<string>
 }
 
-const gb = (b: number) => `${(b / 2 ** 30).toFixed(1)} GB`
+const gb = (b: number) => `${(b / 2 ** 30).toFixed(1)} GiB`
 
 /** Details, in words, of one split. */
 const splitLines = (p: Omit<PlacementSplit, "Lines">): Array<string> => {

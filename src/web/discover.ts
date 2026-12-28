@@ -8,7 +8,7 @@
 import { Effect } from "effect"
 import * as Auth from "../auth/auth.ts"
 import * as CatalogSpec from "../catalog/spec.ts"
-import { describeLaunchShape, formatFileSize, formatGB } from "../meta/labels.ts"
+import { describeLaunchShape, formatFileSize, formatGiB } from "../meta/labels.ts"
 import type { Data, UI } from "./core.ts"
 import * as F from "./funcs.ts"
 import { type Req, type Res } from "./http.ts"
@@ -277,12 +277,6 @@ export const compactCount = (v: number): string => {
   return String(v)
 }
 
-/** GiB above 1 GiB, else MiB. */
-const discoverySize = (v: number): string => {
-  if (v >= 2 ** 30) return `${(v / 2 ** 30).toFixed(1)} GiB`
-  return `${Math.max(1, Math.trunc(v / 2 ** 20 + 0.5))} MiB`
-}
-
 const catalogIdentities = (u: UI): Array<F.CatalogIdentity> =>
   (u.d.catalog?.all() ?? []).map((spec) => ({
     ID: spec.modelId,
@@ -302,7 +296,7 @@ const headlinePeak = (a: AnnotationView | undefined): MemoryPeakView | undefined
 const describePeak = (p: MemoryPeakView): string => {
   let shape = describeLaunchShape(p.LaunchShape)
   if (shape === p.LaunchShape) shape = p.LaunchShape.split(";").join(", ")
-  return formatGB(p.PeakBytes) + " with " + shape
+  return formatGiB(p.PeakBytes) + " with " + shape
 }
 
 const feedStatus = (a: AnnotationView | undefined, showRevision: boolean): string => {
@@ -344,7 +338,7 @@ const files = (card: string, p: PreviewData, match: boolean, canManage: boolean)
       Selected: i === selected,
       Addable: c.Existing === undefined || c.Existing === "user",
       Low: F.lowQualityQuant(c.Quant),
-      Size: discoverySize(c.SizeBytes),
+      Size: F.sizeText(c.SizeBytes),
       QuantLabel: "Quantization unknown",
       FitLabel: "",
       Badge: "",
@@ -370,7 +364,7 @@ const files = (card: string, p: PreviewData, match: boolean, canManage: boolean)
     if (!v.Low) v.FitLabel = c.Fit !== undefined ? (FIT_LABELS[c.Fit.Verdict] ?? "") : "Fit unknown"
     if (c.Fit !== undefined) {
       v.Badge = FIT_LABELS[c.Fit.Verdict] ?? ""
-      v.Memory = `~${c.Fit.MinVramGB.toFixed(1)} GB`
+      v.Memory = `~${c.Fit.MinVramGB.toFixed(1)} GiB`
     }
     const peak = headlinePeak(c.Annotation)
     if (peak !== undefined) {

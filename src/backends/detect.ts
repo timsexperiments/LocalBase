@@ -91,6 +91,12 @@ const EVIDENCE: ReadonlyArray<string> = [SOURCE_PINNED, SOURCE_DECLARED, SOURCE_
 
 const reason = (code: string, message: string): Reason => ({ code, message })
 
+/** Whether h is a computer d has a build for, with the hardware that build needs. */
+export const runsOn = (d: Definition, h: Host): boolean =>
+  d.platforms.some(
+    (p) => (p.os === h.os || p.os === "*") && (p.arch === h.arch || p.arch === "*") && has(h, p.accelerator)
+  )
+
 /**
  * Rates variant v of model m against backend d on host h. missing lists the variant's required files
  * that are not present; downloading is a separate concern, so missing files only add a warning.
