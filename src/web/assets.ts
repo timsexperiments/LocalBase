@@ -54,6 +54,12 @@ import s42 from "../../assets/web/static/js/voices.js" with { type: "file" }
 import s43 from "../../assets/web/static/vendor/PINS" with { type: "file" }
 import s44 from "../../assets/web/static/vendor/htmx-2.0.10.min.js" with { type: "file" }
 import s45 from "../../assets/web/static/vendor/htmx-LICENSE" with { type: "file" }
+import s_chat_store from "../../assets/web/static/js/chat-store.js" with { type: "file" }
+import s_chat_dictation from "../../assets/web/static/js/chat-dictation.js" with { type: "file" }
+import s_chat_settings from "../../assets/web/static/js/chat-settings.js" with { type: "file" }
+import s_chat_menu from "../../assets/web/static/js/chat-menu.js" with { type: "file" }
+import s_chat_picker from "../../assets/web/static/js/chat-picker.js" with { type: "file" }
+import s_chat_saving from "../../assets/web/static/js/chat-saving.js" with { type: "file" }
 import t_admin from "../../assets/web/templates/admin.html" with { type: "text" }
 import t_backends from "../../assets/web/templates/backends.html" with { type: "text" }
 import t_chat from "../../assets/web/templates/chat.html" with { type: "text" }
@@ -122,6 +128,12 @@ export const STATIC_FILES: ReadonlyArray<readonly [string, string]> = [
   ["js/transcribe.js", s40],
   ["js/video.js", s41],
   ["js/voices.js", s42],
+  ["js/chat-store.js", s_chat_store],
+  ["js/chat-dictation.js", s_chat_dictation],
+  ["js/chat-settings.js", s_chat_settings],
+  ["js/chat-menu.js", s_chat_menu],
+  ["js/chat-picker.js", s_chat_picker],
+  ["js/chat-saving.js", s_chat_saving],
   ["vendor/PINS", s43],
   ["vendor/htmx-2.0.10.min.js", s44],
   ["vendor/htmx-LICENSE", s45]

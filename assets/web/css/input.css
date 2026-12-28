@@ -650,6 +650,9 @@
   .chat-empty {
     @apply px-1;
   }
+  .chat-group {
+    @apply px-3 pt-3 pb-1 text-xs font-semibold text-muted;
+  }
   .chat-row {
     @apply flex min-w-0 items-center gap-0.5 rounded-xl;
   }

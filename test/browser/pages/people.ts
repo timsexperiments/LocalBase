@@ -6,7 +6,17 @@ import { join } from "node:path"
 import type { Cli, Gateway } from "../gateway.ts"
 import type { Lab } from "../lab.ts"
 import { type SignIn, startSignIn } from "../signInProvider.ts"
-import { click, fill, IS_SENDING, need, type Outcome, replyIncludes, sendMessage, travel } from "./journey.ts"
+import {
+  click,
+  fill,
+  IS_SENDING,
+  keepChats,
+  need,
+  type Outcome,
+  replyIncludes,
+  sendMessage,
+  travel
+} from "./journey.ts"
 import { openBrowser, type Tab } from "./tab.ts"
 
 const PERMISSIONS = ["inference:chat", "models:read"]
@@ -36,7 +46,6 @@ const configureSignIn =
   }
 
 const inPage = (text: string) => `document.body.textContent.includes(${JSON.stringify(text)})`
-const SAVES_CHATS = `document.querySelector("[data-history-toggle]").checked`
 const PERSON = `document.documentElement.dataset.person`
 
 export class People {
@@ -71,11 +80,8 @@ export class People {
     await this.tab.settle()
   }
 
-  async saveChats(on: boolean) {
-    await this.tab.open("/app/settings")
-    const was = await this.tab.evaluate(SAVES_CHATS)
-    if (was !== on) await this.tab.evaluate(click("[data-history-toggle]"))
-    return was as boolean
+  saveChats(on: boolean) {
+    return keepChats(this.tab, on)
   }
 
   async say(text: string) {

@@ -9,13 +9,20 @@
     <h2 id="history-title" class="list-label">Chat</h2>
     <div class="list-group">
       <label class="setting-row cursor-pointer">
-        <span class="min-w-0 flex-1"><span class="block font-semibold">Save text history on this device</span>
-          <span class="block text-sm text-muted">Saved chats stay on this device after you sign out; others using this browser can see their names in its history. Turning this off removes them.</span></span>
+        <span class="min-w-0 flex-1"><span class="block font-semibold">Keep chats on this device</span>
+          <span class="block text-sm text-muted">Saved chats and their files stay in this browser after you sign out; others using it can see the chats’ names in its history. Turning this off removes them.</span></span>
         <input type="checkbox" class="switch" data-history-toggle>
       </label>
+      <div class="grid gap-2 px-4 py-3" role="group" aria-label="Confirm turning saving off" data-history-off hidden>
+        <p class="text-sm" data-history-off-text></p>
+        <div class="flex flex-wrap gap-2">
+          <button type="button" class="btn btn-quiet" data-history-off-keep>Keep them</button>
+          <button type="button" class="btn btn-danger" data-history-off-confirm>Turn off and remove</button>
+        </div>
+      </div>
       <details class="setting-more px-4 py-1" data-history-more>
         <summary>More about saved chats</summary>
-        <p class="pb-2 text-sm text-muted">They come back when you sign in. Others signing in here don’t see the chats themselves, but they aren’t encrypted, so someone with this browser’s files could read them. Credentials, attachments and generated media are never saved.</p>
+        <p class="pb-2 text-sm text-muted">They come back when you sign in. Others signing in here don’t see the chats themselves, but they aren’t encrypted, so someone with this browser’s files could read them. Files you attach are saved with the chat. Pictures, speech and video made in a chat are not, and neither are passwords or keys.</p>
       </details>
       <details class="confirm px-4 py-2">
         <summary class="btn btn-danger">Clear saved chats on this device</summary>
@@ -26,7 +33,7 @@
       </details>
       <a href="/app/chat" hx-boost="false" class="setting-row">
         <span class="min-w-0 flex-1"><span class="block font-semibold">Generation controls</span>
-          <span class="block text-sm text-muted">Temperature, length and media settings are in Chat, next to the message box, for this page only.</span></span>
+          <span class="block text-sm text-muted">Temperature, length and media settings are in Chat, next to the message box. Each chat has its own.</span></span>
         {{template "icon-chevron"}}
       </a>
     </div>

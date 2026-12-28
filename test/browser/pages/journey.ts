@@ -43,6 +43,25 @@ export const click = (selector: string) => `document.querySelector(${JSON.string
 /** How many runs the gateway still holds for this person. */
 export const RUN_COUNT = `fetch("/app/api/_localbase/runs", { headers: { "x-localbase-ui": "1" } }).then((r) => r.json()).then((b) => b.data.length)`
 
+/** Settings asks before turning saving off removes anything. */
+export const keepChats = async (tab: Tab, on: boolean) => {
+  await tab.open("/app/settings")
+  const saving = `document.querySelector("[data-history-toggle]").checked`
+  const was: boolean = await tab.evaluate(saving)
+  if (was === on) return was
+  await tab.evaluate(click("[data-history-toggle]"))
+  const said = `/will be saved|won.t be saved/.test(document.querySelector("[data-history-status]").textContent)`
+  if (!on) {
+    await tab.until(
+      "saving to go off, or the question",
+      `${said} || !document.querySelector("[data-history-off]").hidden`
+    )
+    if (!(await tab.evaluate(said))) await tab.evaluate(click("[data-history-off-confirm]"))
+  }
+  await tab.until("the change of saving", `${said} && ${saving} === ${on}`)
+  return was
+}
+
 export const openNewChat = async (tab: Tab) => {
   await tab.open("/app/chat?new=1")
   await tab.until("the composer", `!!document.querySelector("#chat-input")`)

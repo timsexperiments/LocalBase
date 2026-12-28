@@ -1,8 +1,7 @@
 // Chat generation tools: a
 // tool-calling chat model may create images, speech and text-to-video clips
 // with the installed media models the person may use. Models are the
-// gateway's own metadata (/_localbase/models). Generation settings live in memory
-// for the page.
+// gateway's own metadata (/_localbase/models).
 import { streamText } from "./chat-core.js";
 
 /** The signed-in session ended; the page needs a reload to sign in again. */

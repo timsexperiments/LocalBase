@@ -1,6 +1,6 @@
 // Chat attachments: UTF-8 text and code files for every
 // chat model, PNG/JPEG/WebP images for models that accept images. Files are
-// read in the browser and sent inline; history never stores them. A model
+// read in the browser and sent inline. A model
 // here is the page's chat model JSON: {inputs: ["text", "image", …]}.
 import { messageToChat } from "./chat-core.js";
 
@@ -17,11 +17,11 @@ export const attachmentLimits = {
 
 const encoder = new TextEncoder();
 const encodedBytes = (value) => encoder.encode(value).byteLength;
-const attachmentBytes = (a) => encodedBytes(a.name) + (a.kind === "image" ? a.url.length : a.size);
+const attachmentBytes = (a) => encodedBytes(a.name) + (a.kind === "image" ? (a.url?.length ?? 0) : a.size);
 
 export function attachmentStorageError(attachments) {
   if (attachments.reduce((bytes, a) => bytes + attachmentBytes(a), 0) > attachmentLimits.conversationBytes)
-    return "Attachments open in this browser must total 16 MiB or less. Delete an attachment conversation, reload the page, or remove draft files.";
+    return "The files in one chat must total 16 MiB or less. Remove a file, or start a new chat.";
   return null;
 }
 
@@ -41,14 +41,14 @@ export function attachmentError(attachments, model) {
 }
 
 export function conversationAttachmentError(messages, model) {
-  const retainedError = attachmentStorageError(messages.flatMap((m) => m.attachments ?? []));
+  // A file that is gone isn't sent, so it can't stop the rest.
+  const sent = messages.map((m) => (m.attachments ?? []).filter((a) => !a.gone));
+  const retainedError = attachmentStorageError(sent.flat());
   if (retainedError) return retainedError;
-  for (const message of messages) {
-    const error = attachmentError(message.attachments ?? [], model);
+  for (const attachments of sent) {
+    const error = attachmentError(attachments, model);
     if (error) return error;
   }
-  if (messages.some((m) => m.attachmentsMissing))
-    return "This saved conversation is missing attachments from an earlier session. Start a new conversation to send messages or retry.";
   return null;
 }
 

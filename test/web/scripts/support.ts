@@ -49,4 +49,15 @@ export const events = (...data: ReadonlyArray<unknown>) =>
     headers: { "content-type": "text/event-stream" }
   })
 
+/** A chat as a page holds it: every message on one line. */
+export const chatOf = (messages: ReadonlyArray<object>, more: object = {}) => ({
+  id: "c",
+  title: "t",
+  model: "m",
+  updated: 5,
+  all: [...messages],
+  messages: [...messages],
+  ...more
+})
+
 export const delta = (delta: object) => ({ choices: [{ index: 0, delta }] })

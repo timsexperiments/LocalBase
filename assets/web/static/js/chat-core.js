@@ -77,94 +77,83 @@ export function thinkSplitter() {
   return { push, flush };
 }
 
-// --- device history --------------------------------------------------------------
-
-export const historyKey = "localbase.playground.history.v1";
-// Each person's chats under their own key, so the next person on this browser doesn't get them.
-// The older key above was shared; nothing reads it now, and Clear removes it.
-export const personKey = () => document.documentElement.dataset.person ?? "none";
-export const historyKeyFor = (person) => `localbase.chat.history.v2.${person}`;
-export const draftKeyFor = (person) => `localbase.chat.draft.v2.${person}`;
-const storedReasoningLimit = 20_000;
-const modes = ["llm", "image", "tts", "stt", "video", "embedding", "decision"];
-
 const isString = (v) => typeof v === "string";
 const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 
-/**
- * Validates stored history, dropping unknown keys; throws on anything else.
- */
-export function parseHistory(value) {
-  const fail = () => {
-    throw new Error("Saved history could not be read.");
-  };
-  if (!Array.isArray(value) || value.length > 30) fail();
-  return value.map((c) => {
-    if (!isObject(c) || !isString(c.id) || !isString(c.title) || c.title.length > 120 ||
-      !["chat", "lab"].includes(c.workspace) || !modes.includes(c.mode) || !isString(c.model) ||
-      !Array.isArray(c.messages)) fail();
-    const conversation = {
-      id: c.id, title: c.title, workspace: c.workspace, mode: c.mode, model: c.model,
-      messages: c.messages.map((m) => {
-        if (!isObject(m) || !isString(m.id) || !["user", "assistant"].includes(m.role) || !isString(m.text)) fail();
-        const message = { id: m.id, role: m.role, text: m.text };
-        if (m.attachmentsMissing !== undefined) {
-          if (typeof m.attachmentsMissing !== "boolean") fail();
-          message.attachmentsMissing = m.attachmentsMissing;
-        }
-        if (m.interrupted !== undefined) {
-          if (typeof m.interrupted !== "boolean") fail();
-          message.interrupted = m.interrupted;
-        }
-        if (m.reasoning !== undefined) {
-          if (!isString(m.reasoning) || m.reasoning.length > 200000) fail();
-          message.reasoning = m.reasoning;
-        }
-        return message;
-      }),
-    };
-    if (c.compaction !== undefined) {
-      const k = c.compaction;
-      if (!isObject(k) || !isString(k.through) || !isString(k.summary) || !["summary", "dropped"].includes(k.method) ||
-        !Number.isInteger(k.count) || k.count < 0) fail();
-      conversation.compaction = { through: k.through, summary: k.summary, method: k.method, count: k.count };
-    }
-    return conversation;
+// --- versions --------------------------------------------------------------------
+// A chat keeps every message in `all`, each naming its `parent`; `messages` is the line being read.
+// Another answer, or an edited message, is a second child of the same parent, so nothing is lost.
+
+/** The line from the first message to `leaf`. */
+export function pathTo(all, leaf) {
+  const byId = new Map(all.map((m) => [m.id, m]));
+  const path = [];
+  for (let m = leaf; m; m = byId.get(m.parent)) path.unshift(m);
+  return path;
+}
+
+/** Adds a message to the end of the line being read. */
+export function addMessage(chat, message) {
+  message.parent = chat.messages.at(-1)?.id ?? null;
+  chat.all.push(message);
+  chat.messages.push(message);
+}
+
+/** The message and what stands in its place in other versions, oldest first. */
+export const versionsOf = (chat, message) => chat.all.filter((m) => m.parent === message.parent && m.role === message.role);
+
+/** Each message remembers which one followed it, so coming back to a version finds the same line. */
+function remember(chat) {
+  chat.messages.forEach((m, i) => {
+    const next = chat.messages[i + 1];
+    if (next) m.pick = next.id;
   });
 }
 
-/** Saved conversations, or null when saving is off (no key). */
-export function readHistory(storage, key = historyKey) {
-  const raw = storage.getItem(key);
-  return raw === null ? null : parseHistory(JSON.parse(raw));
+/** Ends the line before `message`; what is added next is another version of it. */
+export function branchAt(chat, message) {
+  remember(chat);
+  chat.messages = chat.messages.slice(0, chat.messages.indexOf(message));
 }
 
-/** The stored form: text only, no media or credentials. */
-export function serializeHistory(conversations) {
-  return JSON.stringify(
-    conversations.slice(0, 30).map((c) => ({
-      id: c.id,
-      title: c.title,
-      workspace: c.workspace,
-      mode: c.mode,
-      model: c.model,
-      messages: c.messages.map(({ id, role, text, attachments, attachmentsMissing, interrupted, reasoning }) => ({
-        id,
-        role,
-        text,
-        ...(attachments?.length || attachmentsMissing ? { attachmentsMissing: true } : {}),
-        ...(interrupted ? { interrupted } : {}),
-        ...(reasoning
-          ? { reasoning: reasoning.length > storedReasoningLimit ? `${reasoning.slice(0, storedReasoningLimit)}…` : reasoning }
-          : {}),
-      })),
-      ...(c.compaction ? { compaction: c.compaction } : {}),
-    })),
-  );
+/** Shows the line through `message`, down to where that one was left. */
+export function showVersion(chat, message) {
+  remember(chat);
+  const path = pathTo(chat.all, message);
+  for (let at = message; at; ) {
+    const next = chat.all.filter((m) => m.parent === at.id);
+    at = next.find((m) => m.id === at.pick) ?? next.at(-1);
+    if (at) path.push(at);
+  }
+  chat.messages = path;
 }
 
-export function writeHistory(storage, conversations, key = historyKey) {
-  storage.setItem(key, serializeHistory(conversations));
+/** Takes out an answer that never came, and shows `instead`, the version it was to stand beside. */
+export function dropMessage(chat, message, instead) {
+  chat.all = chat.all.filter((m) => m !== message);
+  chat.messages = chat.messages.filter((m) => m !== message);
+  if (instead) showVersion(chat, instead);
+}
+
+// --- the list of chats --------------------------------------------------------------
+
+/** The list by when each chat was last used: [{label, chats}], pinned ones first. */
+export function groupChats(chats, now = new Date()) {
+  const daysAgo = (n) => new Date(now.getFullYear(), now.getMonth(), now.getDate() - n).getTime();
+  const recent = [[0, "Today"], [1, "Yesterday"], [7, "Last 7 days"], [30, "Last 30 days"]];
+  const labelOf = ({ pinned, updated }) => {
+    if (pinned) return "Pinned";
+    // Chats from before dates were kept have only their order.
+    if (updated < 1e12) return "Earlier";
+    return recent.find(([days]) => updated >= daysAgo(days))?.[1] ?? new Date(updated).toLocaleDateString("en", { month: "long", year: "numeric" });
+  };
+  const groups = new Map(chats.some(({ pinned }) => pinned) ? [["Pinned", []]] : []);
+  for (const chat of chats.toSorted((a, b) => b.updated - a.updated)) {
+    const label = labelOf(chat);
+    if (!groups.has(label)) groups.set(label, []);
+    groups.get(label).push(chat);
+  }
+  return [...groups].map(([label, list]) => ({ label, chats: list }));
 }
 
 // --- request context -------------------------------------------------------------
@@ -184,14 +173,22 @@ export function userMessageContent(text, attachments) {
   return parts;
 }
 
+/** The names of a message's files that this browser no longer has. An older chat didn't keep the names. */
+export const goneFiles = (message) => [
+  ...(message.attachments ?? []).filter((a) => a.gone).map(({ name }) => name),
+  ...(message.attachmentsMissing ? ["a file"] : []),
+];
+
 export function messageToChat(message) {
-  if (message.attachmentsMissing)
-    throw new Error("This saved conversation is missing its attachments. Start a new conversation and attach the files again.");
   if (message.protocol) return message.protocol;
-  if (message.role === "user")
-    return message.text || message.attachments?.length
-      ? [{ role: "user", content: userMessageContent(message.text, message.attachments ?? []) }]
-      : [];
+  if (message.role === "user") {
+    // The model is told too, so it can say it doesn't have the file rather than guess at it.
+    const gone = goneFiles(message);
+    const note = gone.length ? `[Attached here before, but no longer available: ${gone.join(", ")}]` : "";
+    const text = [message.text, note].filter(Boolean).join("\n\n");
+    const files = (message.attachments ?? []).filter((a) => !a.gone);
+    return text || files.length ? [{ role: "user", content: userMessageContent(text, files) }] : [];
+  }
   return message.text ? [{ role: "assistant", content: message.text }] : [];
 }
 

@@ -6,12 +6,19 @@ See the [versioning policy](docs/versioning.md) for what is stable before 1.0.
 
 ## [Unreleased]
 
+### Added
+
+- **Chat keeps every chat, and the files in them.** With "Keep chats on this device" on, there is no limit of 30 any more, chats are listed by when you last used them, and attached files are there after a reload. Chats saved before move over by themselves.
+
 ### Changed
 
+- **A chat's temperature, length and media settings stay with that chat**, not only until the page reloads.
 - **A model loads smaller or slower before it is refused.** When memory is short, a chat model gives up its prompt cache, then some of its context. On a Mac it may then take part of the memory kept for the computer, as long as macOS reports no pressure. Chat says when that happened. See [the memory reserve](docs/memory-reserve-guide.md#when-memory-is-short).
 
 ### Fixed
 
+- **A chat that had a file works after a reload.** If the file wasn't kept, Chat sends your words and says that the model can't see the file.
+- **Turning off saved chats asks first**, because it removes them.
 - **Decisions shows why a decision failed** and offers "Try again" when trying again can help. Before, the page went on saying "Deciding…".
 - **Memory is shown in GiB, and downloads, files and disk space in GB.** Pages and commands mixed the two, so the same model had two sizes.
 - **The Backends page starts with what this computer can use.** Backends for other computers are in a list of their own.

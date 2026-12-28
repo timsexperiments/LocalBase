@@ -1,17 +1,14 @@
 // Chat page. Replies stream from /app/api/v1/chat/completions as the signed-in person.
-// Conversations live in this browser only: in memory, and in localStorage
-// when "Save text history on this device" is on (the key and
-// shape are in chat-core.js). Pure logic is in chat-core.js and
+// Conversations live in this browser only (chat-store.js). Pure logic is in chat-core.js and
 // markdown.js.
 import {
-  chatContext, compact, contextWindow, interruptReply, learnContext, overflowContext, phaseLabel, planCompaction,
-  draftKeyFor, historyKeyFor, personKey, promptBudget, readHistory, steerAbortReason, streamText, titleFrom, toolOverhead, visibleMessages, writeHistory,
+  addMessage, branchAt, chatContext, compact, contextWindow, dropMessage, goneFiles, groupChats, interruptReply, learnContext, overflowContext,
+  phaseLabel, planCompaction, promptBudget, steerAbortReason, streamText, titleFrom, toolOverhead, visibleMessages,
 } from "./chat-core.js";
+import * as store from "./chat-store.js";
 import { attachmentAccept, chatRequestError, readAttachments } from "./attachments.js";
 import { build, parse } from "./markdown.js";
-import { appendDictation, dictationUnavailable, startRecording, transcribe } from "./dictation.js";
-import { SessionRequiredError, api, generationTools, jsonRequest, modelGenerationSettings, modelName, runChat, toolModels } from "./tools.js";
-import { settingsFields } from "./generation.js";
+import { SessionRequiredError, api, jsonRequest, modelGenerationSettings, runChat } from "./tools.js";
 import * as runs from "./runs.js";
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -56,17 +53,13 @@ async function refreshDefault() {
 }
 // Conversations whose model the person chose in the picker (not saved).
 const picked = new Set();
-const fresh = () => ({ id: uuid(), title: "New chat", workspace: "chat", mode: "llm", model: defaultModelId(), messages: [] });
+const fresh = () => ({ id: uuid(), title: "New chat", model: defaultModelId(), updated: Date.now(), all: [], messages: [] });
 
 // --- state ----------------------------------------------------------------------
 
-const historyKey = historyKeyFor(personKey());
 let conversations = [];
-let persistent = false;
+let persistent = false; // whether chats are saved on this device
 let historyError = "";
-// Without saved history this tab keeps its conversations in sessionStorage
-// (text only, gone when the tab closes), so leaving Chat and coming back,
-// or a phone reloading a backgrounded tab, loses nothing.
 const session = (() => {
   try {
     sessionStorage.getItem("");
@@ -76,18 +69,14 @@ const session = (() => {
   }
 })();
 try {
-  const saved = readHistory(localStorage, historyKey);
-  persistent = saved !== null;
-  conversations = saved ?? [];
+  const loaded = await store.loadChats();
+  conversations = loaded.chats;
+  persistent = loaded.saving;
+  if (loaded.unread) historyError = `${loaded.unread === 1 ? "One saved chat" : `${loaded.unread} saved chats`} could not be read. Nothing was removed.`;
 } catch {
-  historyError = "Saved history could not be read. You can clear it in Settings.";
+  // Nothing is saved over what is there: this visit's chats stay in this tab.
+  historyError = "Your saved chats could not be opened, so chats from now on last until this tab closes. Nothing was removed. Reload to try again, or clear them in Settings.";
 }
-if (!persistent && !historyError && session)
-  try {
-    conversations = readHistory(session, historyKey) ?? [];
-  } catch {
-    session.removeItem(historyKey);
-  }
 let active;
 let abort = null; // the running reply or compaction
 let running = null; // {conversation, answer} while a reply streams
@@ -113,12 +102,7 @@ const overhead = toolOverhead;
 // The gateway's model metadata (for tools), loaded after the page.
 let catalog = [];
 const permissions = JSON.parse($("#chat-permissions").textContent || "[]");
-// Generation settings per model id, for this page only.
-let preferences = {};
 const mediaUrls = [];
-
-
-const chatsOnly = () => conversations.filter((c) => c.workspace === "chat" && c.mode === "llm");
 
 function select(id) {
   if (active && id !== active.id) {
@@ -131,12 +115,14 @@ function select(id) {
       $("[data-editing]").hidden = true;
     }
   }
+  if (active && id !== active.id && persistent) store.unloadFiles(active);
   active = conversations.find((c) => c.id === id);
   if (!active) {
     // Reuse an empty conversation rather than adding one per visit.
-    active = chatsOnly().find((c) => !c.messages.length) ?? fresh();
+    active = conversations.find((c) => !c.messages.length) ?? fresh();
     if (!conversations.includes(active)) conversations.unshift(active);
   }
+  openFiles(active);
   const url = new URL(location.href);
   url.searchParams.set("conversation", active.id);
   history.replaceState(null, "", url);
@@ -145,19 +131,40 @@ function select(id) {
   runs.notify();
 }
 
-function save() {
-  const target = persistent ? localStorage : session;
-  if (!target) return;
+// The files of the open chat are read when it opens. Sending waits for them.
+let filesReady = Promise.resolve();
+function openFiles(c) {
+  filesReady = store.loadFiles(c).catch(() => {}).then(() => {
+    if (c === active && c.all.some((m) => m.attachments?.length)) render();
+  });
+}
+
+const used = (c) => {
+  c.updated = Date.now();
+  conversations.sort((a, b) => b.updated - a.updated);
+};
+
+let saidFull = false;
+// Keeps a changed chat: on this device when saving is on, else in this tab, so that leaving Chat and
+// coming back, or a phone reloading the tab, loses nothing.
+async function save(c) {
+  if (!c.messages.length) return;
   try {
-    // Empty conversations are not worth keeping.
-    writeHistory(target, conversations.filter((c) => c.messages.length || c === active), historyKey);
+    if (!persistent) store.saveTab(conversations.filter((x) => x.messages.length));
+    else if (!(await store.saveChat(c)))
+      showError("There was no room to save the files in this chat. The words are saved, but the files go when you leave this page.");
+    saidFull = false;
   } catch {
-    if (persistent) showError("Device storage is unavailable, so this conversation was not saved.");
+    if (saidFull) return;
+    saidFull = true;
+    showError(persistent
+      ? "This chat could not be saved: this browser may be out of space. Delete chats you don’t need, or export this one."
+      : "This tab has no more room, so new messages here go when you leave the page.");
   }
 }
 
 // The unsent message survives leaving the page (this tab only).
-const draftKey = draftKeyFor(personKey());
+const draftKey = store.draftKey();
 function saveDraft() {
   try {
     if (input.value) session?.setItem(draftKey, JSON.stringify({ conversation: active.id, text: input.value }));
@@ -312,9 +319,9 @@ function renderConversations() {
   for (const menu of $$("[data-conversations]")) {
     const root = menu.closest("nav").parentElement;
     const query = $("[data-search]", root).value.trim().toLowerCase();
-    const shown = chatsOnly().filter((c) => c.messages.length || c === active).filter((c) =>
+    const shown = conversations.filter((c) => c.messages.length || c === active).filter((c) =>
       !query || c.title.toLowerCase().includes(query) || c.messages.some((m) => m.text.toLowerCase().includes(query)));
-    menu.replaceChildren(...shown.map((c) => {
+    const row = (c) => {
       const li = document.createElement("li");
       li.className = "chat-row";
       const a = document.createElement("a");
@@ -344,6 +351,17 @@ function renderConversations() {
         li.append(more);
       }
       return li;
+    };
+    menu.replaceChildren(...groupChats(shown).map(({ label, chats }) => {
+      const group = document.createElement("section");
+      const name = document.createElement("h3");
+      name.className = "chat-group";
+      name.textContent = label;
+      const rows = document.createElement("ul");
+      rows.className = "grid grid-cols-[minmax(0,1fr)] gap-0.5";
+      rows.append(...chats.map(row));
+      group.append(name, rows);
+      return group;
     }));
     const none = $("[data-no-conversations]", root);
     // Without saved history, say so even when the list has this session's chats.
@@ -402,7 +420,7 @@ function chips(attachments, remove) {
   for (const a of attachments) {
     const li = document.createElement("li");
     li.className = `flex min-h-11 max-w-full items-center gap-2 rounded-xl border border-bound bg-surface py-1 pl-1 ${remove ? "pr-1" : "pr-3"} text-sm`;
-    if (a.kind === "image") {
+    if (a.kind === "image" && a.url) {
       const img = document.createElement("img");
       img.src = a.url;
       img.alt = a.name;
@@ -423,7 +441,7 @@ function chips(attachments, remove) {
     name.title = a.name;
     const size = document.createElement("span");
     size.className = "text-xs text-muted";
-    size.textContent = `${Math.max(1, Math.ceil(a.size / 1024))} KB`;
+    size.textContent = a.gone ? "Not kept" : `${Math.max(1, Math.ceil(a.size / 1024))} KB`;
     info.append(name, size);
     li.append(info);
     if (remove) li.append(button("✕", "btn btn-quiet size-10 shrink-0 border-0 p-0", () => remove(a), { "aria-label": `Remove ${a.name}` }));
@@ -506,10 +524,11 @@ function messageNode(m) {
       if (m === newest && !abort && m !== editing) actions.append(button("Edit", "md-copy", () => startEdit(m), { "aria-label": "Edit your message" }));
       if (actions.childElementCount) article.append(actions);
     }
-    if (m.attachmentsMissing) {
+    const gone = goneFiles(m).length;
+    if (gone) {
       const note = document.createElement("p");
       note.className = "mt-1 text-sm text-muted";
-      note.textContent = "Attachments from the earlier session are no longer available.";
+      note.textContent = `The model can’t see ${gone === 1 ? "this file" : "these files"} any more. Attach ${gone === 1 ? "it" : "them"} again if you still need ${gone === 1 ? "it" : "them"}.`;
       article.append(note);
     }
     return article;
@@ -688,59 +707,6 @@ function renderModel() {
   $("[data-open-picker]").setAttribute("aria-label", shown === "Choose a model" ? shown : `${shown}, change model`);
 }
 
-function renderPicker() {
-  const body = $("[data-picker-list]");
-  const row = (m) => {
-    const label = document.createElement("label");
-    label.className = "flex min-h-11 cursor-pointer items-start gap-3 rounded-xl border border-bound p-3 has-[:checked]:border-accent has-[:checked]:bg-accent-soft has-[:disabled]:cursor-default has-[:disabled]:opacity-70";
-    const radio = document.createElement("input");
-    radio.type = "radio";
-    radio.name = "model";
-    radio.value = m.id;
-    radio.className = "tick mt-0.5";
-    radio.checked = m.id === active.model;
-    radio.disabled = !m.ready;
-    radio.addEventListener("change", () => {
-      active.model = m.id;
-      strip.refused(null);
-      picked.add(active.id);
-      dropRead();
-      save();
-      renderModel();
-      picker.close();
-      renderDraft();
-    });
-    const text = document.createElement("span");
-    text.className = "grid min-w-0";
-    const name = document.createElement("span");
-    name.className = "font-semibold break-words";
-    name.textContent = m.name;
-    const facts = document.createElement("span");
-    facts.className = "text-muted";
-    facts.textContent = [m.ready ? "Ready" : "Not installed", m.default ? "Default" : ""]
-      .filter(Boolean).join(" · ");
-    text.append(name, facts);
-    label.append(radio, text);
-    return label;
-  };
-  const parts = [];
-  if (!ready.length) {
-    const p = document.createElement("p");
-    p.className = "text-muted";
-    p.textContent = "No chat model is ready. Install and enable one in the Library.";
-    parts.push(p);
-  }
-  parts.push(...ready.map(row));
-  const unavailable = models.filter((m) => !m.ready);
-  if (unavailable.length) {
-    const h = document.createElement("h3");
-    h.className = "mt-2 font-semibold text-muted";
-    h.textContent = "Not installed";
-    parts.push(h, ...unavailable.map(row));
-  }
-  body.replaceChildren(...parts);
-}
-
 // --- sending --------------------------------------------------------------------
 
 // While a reply streams, Stop shows; typing turns Send into "Send now", which
@@ -776,9 +742,21 @@ const post = (body, signal) => api("/v1/chat/completions", jsonRequest(body, sig
 
 const dropWarning = (error) => `Couldn’t summarize earlier messages (${error}); they were dropped from the model’s context.`;
 
-function openPicker() {
-  renderPicker();
-  picker.showModal();
+async function openPicker() {
+  const { openPicker: open } = await import("./chat-picker.js");
+  open({
+    models,
+    chosen: active.model,
+    choose(id) {
+      active.model = id;
+      strip.refused(null);
+      picked.add(active.id);
+      dropRead();
+      save(active);
+      renderModel();
+      renderDraft();
+    },
+  });
 }
 
 function readyModel(conversation) {
@@ -795,6 +773,7 @@ function readyModel(conversation) {
 // steers: that reply is marked interrupted and stopped.
 // Editing the newest message: nothing changes until it's sent, and Cancel leaves it all as it was.
 let editing = null;
+const saidGone = new Set(); // chats whose missing files were mentioned
 function showEditing() {
   $("[data-editing]").hidden = !editing;
 }
@@ -827,7 +806,10 @@ function cancelEdit() {
 }
 $("[data-cancel-edit]").addEventListener("click", cancelEdit);
 
-function send(text) {
+async function send(text) {
+  const chat = active;
+  await filesReady;
+  if (chat !== active) return false;
   const steering = !!abort && running?.conversation === active;
   if (abort && !steering) return false;
   errorBox.replaceChildren();
@@ -835,7 +817,7 @@ function send(text) {
   if (!model) return false;
   const conversation = active;
   const user = { id: uuid(), role: "user", text, ...(draft.length ? { attachments: draft } : {}) };
-  const replaced = editing && conversation.messages.includes(editing) ? conversation.messages.indexOf(editing) : -1;
+  const replaced = editing ? conversation.messages.indexOf(editing) : -1;
   let problem;
   try {
     problem = chatRequestError([...(replaced < 0 ? conversation.messages : conversation.messages.slice(0, replaced)), user], model);
@@ -855,11 +837,17 @@ function send(text) {
     abort.abort(steerAbortReason);
   }
   strip.refused(null);
-  if (replaced >= 0) conversation.messages.length = replaced;
+  if (replaced >= 0) branchAt(conversation, editing);
   editing = null;
   showEditing();
   if (!conversation.messages.length) conversation.title = text ? titleFrom(text) : "Attachments";
-  conversation.messages.push(user);
+  const gone = conversation.messages.flatMap(goneFiles).length;
+  if (gone && !saidGone.has(conversation.id)) {
+    saidGone.add(conversation.id);
+    warn(`The model can’t see ${gone === 1 ? "a file" : "files"} from earlier in this chat, so it answers without ${gone === 1 ? "it" : "them"}.`);
+  }
+  addMessage(conversation, user);
+  used(conversation);
   draft = [];
   renderDraft();
   reply(conversation, model);
@@ -887,90 +875,30 @@ function renderDraft() {
 // --- dictation ------------------------------------------------------------------
 
 const dictateButton = $("[data-dictate]");
-const discardButton = $("[data-dictate-discard]");
-const dictationModel = dictateButton?.dataset.model ?? "";
-let dictation = null; // {abort, stop?, phase: "requesting" | "recording" | "transcribing"}
+let dictation = null; // set once the microphone has been used
+let dictationNote = "";
 
 function paintNote() {
-  const phase = dictation?.phase;
-  $("[data-composer-note]").textContent = reading ? "Reading files…" : phase === "requesting" ? "Waiting for microphone…" :
-    phase === "recording" ? "Recording…" : phase === "transcribing" ? "Transcribing…" : "";
-  if (!dictateButton) return;
-  dictateButton.disabled = !canChat || !!abort;
-  dictateButton.setAttribute("aria-label", phase === "recording" ? "Stop recording for message" : phase ? "Cancel dictation for message" : "Dictate message");
-  $("[data-dictate-icon]", dictateButton).hidden = !!phase;
-  $("[data-dictate-stop]", dictateButton).hidden = phase !== "recording";
-  $("[data-dictate-cancel]", dictateButton).hidden = !phase || phase === "recording";
-  dictateButton.classList.toggle("text-danger", phase === "recording");
-  discardButton.hidden = phase !== "recording";
+  $("[data-composer-note]").textContent = reading ? "Reading files…" : dictationNote;
+  if (dictateButton) dictateButton.disabled = !canChat || !!abort;
 }
 
-function cancelDictation() {
-  if (!dictation) return;
-  dictation.abort.abort();
-  dictation = null;
-  paintNote();
-}
+const cancelDictation = () => dictation?.cancel();
 
-async function startDictation() {
-  cancelDictation();
-  const operation = { abort: new AbortController(), phase: "requesting" };
-  const { signal } = operation.abort;
-  dictation = operation;
-  paintNote();
-  const phase = (p) => {
-    operation.phase = p;
-    if (dictation === operation) paintNote();
-  };
-  try {
-    const recording = await startRecording({ signal });
-    if (signal.aborted) {
-      recording.cancel();
-      return;
-    }
-    operation.stop = () => recording.stop();
-    phase("recording");
-    const audio = await recording.finished;
-    if (signal.aborted) return;
-    phase("transcribing");
-    const text = await transcribe(audio, dictationModel, signal, apiError);
-    if (signal.aborted) return;
-    if (!text.trim()) showError("No speech was recognized. Try again.");
-    else {
-      input.value = appendDictation(input.value, text);
-      grow();
-      updateSend();
-      announce("Dictation added to your message");
-    }
-  } catch (e) {
-    if (!signal.aborted) showError(e instanceof Error && e.name !== "NotAllowedError" ? e.message : "Microphone access was not allowed.");
-  } finally {
-    operation.abort.abort();
-    if (dictation === operation) {
-      dictation = null;
+dictateButton?.addEventListener("click", async () => {
+  dictation ??= (await import("./chat-dictation.js")).dictation({
+    input, showError, announce, apiError,
+    note(text) {
+      dictationNote = text;
       paintNote();
-      input.focus();
-    }
-  }
-}
-
-dictateButton?.addEventListener("click", () => {
-  const unavailable = dictationUnavailable(dictationModel);
-  if (unavailable) {
-    showError(unavailable);
-    return;
-  }
-  if (dictation?.phase === "recording") dictation.stop?.();
-  else if (dictation) cancelDictation();
-  else startDictation();
-});
-discardButton?.addEventListener("click", () => {
-  cancelDictation();
-  announce("Recording discarded");
-  dictateButton.focus();
-});
-document.addEventListener("visibilitychange", () => {
-  if (document.hidden) cancelDictation();
+    },
+    changed() {
+      grow();
+      saveDraft();
+      updateSend();
+    },
+  });
+  dictation.toggle();
 });
 
 // dropRead abandons a file read in progress (the model or conversation changed).
@@ -992,8 +920,8 @@ attachInput.addEventListener("change", async () => {
   reading = true;
   renderDraft();
   try {
-    // Every attachment open in this browser counts toward the memory limit.
-    const retained = conversations.flatMap((c) => c.messages.flatMap((m) => m.attachments ?? []));
+    // Every file of the chat is sent with each message, so they all count toward its limit.
+    const retained = active.messages.flatMap((m) => (m.attachments ?? []).filter((a) => !a.gone));
     const added = await readAttachments(files, model, draft, retained);
     if (epoch !== attachEpoch) return;
     draft = [...draft, ...added];
@@ -1012,8 +940,8 @@ attachInput.addEventListener("change", async () => {
 async function reply(conversation, model) {
   const history = [...conversation.messages];
   const answer = { id: uuid(), role: "assistant", text: "", pending: true };
-  conversation.messages.push(answer);
-  save();
+  addMessage(conversation, answer);
+  save(conversation);
   const controller = new AbortController();
   abort = controller;
   running = { conversation, answer };
@@ -1047,12 +975,12 @@ async function reply(conversation, model) {
   // whether anything was folded.
   let compaction = conversation.compaction;
   const compactHistory = async (context, force) => {
-    const plan = planCompaction({ messages: history, compaction, budget: promptBudget(context, modelGenerationSettings(preferences, model.id).llm.max_tokens), overhead, force });
+    const plan = planCompaction({ messages: history, compaction, budget: promptBudget(context, modelGenerationSettings(conversation.settings ?? {}, model.id).llm.max_tokens), overhead, force });
     if (!plan) return false;
     setPhase("compacting");
     const result = await compact({ model, messages: history, compaction, ...plan, context, signal: controller.signal, post });
     compaction = conversation.compaction = result.compaction;
-    save();
+    save(conversation);
     if (conversation === active) render();
     if (result.error) warn(dropWarning(result.error));
     setPhase("waiting");
@@ -1078,7 +1006,7 @@ async function reply(conversation, model) {
     // reply is plain text.
     const full = catalog.find((m) => m.id === model.id) ?? { id: model.id, catalog: { features: [], capabilityResolution: null } };
     const chat = () => runChat({
-      preferences,
+      preferences: conversation.settings,
       model: full,
       models: catalog,
       signal: controller.signal,
@@ -1129,7 +1057,7 @@ async function reply(conversation, model) {
     } else {
       outcome = "Reply failed";
       const message = e instanceof TypeError ? "LocalBase couldn’t be reached. Check the connection and retry." : e.message;
-      if (!answer.text && !answer.reasoning && !answer.artifacts?.length) conversation.messages.splice(conversation.messages.indexOf(answer), 1);
+      if (!answer.text && !answer.reasoning && !answer.artifacts?.length) dropMessage(conversation, answer);
       else answer.interrupted = true;
       // A session that ended (here or at the edge) needs a reload, not a retry.
       queueMicrotask(() => e instanceof SessionRequiredError
@@ -1153,7 +1081,7 @@ async function reply(conversation, model) {
       running = null;
       setBusy();
     }
-    save();
+    save(conversation);
     if (conversation === active) render();
     if (outcome && outcome !== "Reply failed") announce(outcome);
     // Pick up model changes made elsewhere after each send.
@@ -1233,7 +1161,7 @@ async function reattach() {
       setBusy();
     }
     if (ended) runs.dismiss(found.id).catch(() => {});
-    save();
+    save(conversation);
     if (conversation === active) render();
   }
 }
@@ -1256,7 +1184,7 @@ async function compactNow() {
   const context = contextWindow(storage, model);
   let plan;
   try {
-    plan = planCompaction({ messages: conversation.messages, compaction: conversation.compaction, budget: promptBudget(context, modelGenerationSettings(preferences, model.id).llm.max_tokens), overhead, force: true });
+    plan = planCompaction({ messages: conversation.messages, compaction: conversation.compaction, budget: promptBudget(context, modelGenerationSettings(conversation.settings ?? {}, model.id).llm.max_tokens), overhead, force: true });
   } catch (e) {
     showError(e.message);
     return;
@@ -1287,17 +1215,20 @@ async function compactNow() {
     compactingSince = 0;
     if (abort === controller) abort = null;
     setBusy();
-    save();
+    save(conversation);
     if (conversation === active) render();
   }
 }
 
-form.addEventListener("submit", (e) => {
+let sending = false; // a send waiting for the chat's files
+form.addEventListener("submit", async (e) => {
   e.preventDefault();
   const text = input.value.trim();
   // Attachments alone can start a turn, but only text steers a running reply.
-  if (!canChat || reading || (!text && (!draft.length || abort))) return;
-  if (send(text)) {
+  if (!canChat || reading || sending || (!text && (!draft.length || abort))) return;
+  sending = true;
+  const sent = await send(text).finally(() => (sending = false));
+  if (sent) {
     input.value = "";
     saveDraft();
     grow();
@@ -1341,83 +1272,34 @@ drawer.addEventListener("click", (e) => {
   if (e.target === drawer) drawer.close(); // the backdrop
 });
 $("[data-open-picker]").addEventListener("click", openPicker);
-// A chat's name is the person's to change.
-const renameSheet = $("#rename-chat");
-let renaming = null;
-// A row's own actions: open over the list, so the list is still there after.
-const optionsSheet = $("#chat-options");
-let optionsFor = null;
-function openChatOptions(c) {
-  optionsFor = c;
-  $("[data-options-title]").textContent = c.title || "New chat";
-  $("[data-options-confirm]").hidden = true;
-  $("[data-options-list]").hidden = false;
-  const busy = !!abort && c === active;
-  $("[data-option-delete]").disabled = busy;
-  $("[data-options-busy]").hidden = !busy;
-  optionsSheet.showModal();
+
+// What the menu's choices do.
+const chatActions = {
+  rename(c, name) {
+    c.title = name;
+    save(c);
+    render();
+  },
+  remove(c) {
+    deleteChat(c);
+    $("[data-search]", drawer.open ? drawer : document)?.focus();
+  },
+};
+async function openChatOptions(c) {
+  (await import("./chat-menu.js")).openMenu(c, chatActions, { busy: !!abort && c === active });
 }
-function focusList() {
-  const list = drawer.open ? drawer : document;
-  $("[data-search]", list)?.focus();
-}
+$("[data-rename]").addEventListener("click", async () => (await import("./chat-menu.js")).openRename(active, chatActions));
 function deleteChat(c) {
-  const name = c.title || "New chat";
   conversations.splice(conversations.indexOf(c), 1);
   if (c === active) {
     dismissErrors();
-    select(chatsOnly().find((other) => other.messages.length)?.id);
+    select(conversations.find((other) => other.messages.length)?.id);
   }
-  save();
+  if (persistent) store.deleteChat(c.id).catch(() => showError("This chat could not be deleted from this device. Reload the page and try again."));
+  else store.saveTab(conversations.filter((x) => x.messages.length));
   render();
-  announce(`Deleted ${name}.`);
+  announce(`Deleted ${c.title}.`);
 }
-$("[data-close-options]").addEventListener("click", () => optionsSheet.close());
-optionsSheet.addEventListener("click", (e) => {
-  if (e.target === optionsSheet) optionsSheet.close();
-});
-$("[data-option-rename]").addEventListener("click", () => {
-  optionsSheet.close();
-  openRename(optionsFor);
-});
-$("[data-option-delete]").addEventListener("click", () => {
-  $("[data-options-list]").hidden = true;
-  $("[data-options-confirm]").hidden = false;
-  $("[data-option-keep]").focus();
-});
-$("[data-option-keep]").addEventListener("click", () => {
-  $("[data-options-confirm]").hidden = true;
-  $("[data-options-list]").hidden = false;
-  $("[data-option-delete]").focus();
-});
-$("[data-option-confirm]").addEventListener("click", () => {
-  const c = optionsFor;
-  optionsSheet.close();
-  deleteChat(c);
-  focusList();
-});
-function openRename(c) {
-  renaming = c;
-  $("#rename-input").value = c.title;
-  renameSheet.showModal();
-  $("#rename-input").select();
-}
-$("[data-rename]").addEventListener("click", () => openRename(active));
-$("[data-close-rename]").addEventListener("click", () => renameSheet.close());
-renameSheet.addEventListener("click", (e) => {
-  if (e.target === renameSheet) renameSheet.close();
-});
-$("[data-rename-form]").addEventListener("submit", (e) => {
-  e.preventDefault();
-  const name = $("#rename-input").value.trim();
-  if (name) {
-    (renaming ?? active).title = name.slice(0, 60);
-    save();
-    render();
-    renderConversations();
-  }
-  renameSheet.close();
-});
 // A suggestion starts the message; it never sends it.
 document.addEventListener("click", (event) => {
   const suggestion = event.target.closest?.("[data-suggest]");
@@ -1426,10 +1308,6 @@ document.addEventListener("click", (event) => {
   input.value = suggestion.dataset.suggest;
   input.dispatchEvent(new Event("input", { bubbles: true }));
   input.focus();
-});
-$("[data-close-picker]").addEventListener("click", () => picker.close());
-picker.addEventListener("click", (e) => {
-  if (e.target === picker) picker.close();
 });
 for (const b of $$("[data-new-chat]"))
   b.addEventListener("click", async () => {
@@ -1454,80 +1332,42 @@ for (const s of $$("[data-search]")) s.addEventListener("input", () => {
     announce(n ? `${n} ${n === 1 ? "chat" : "chats"} found.` : "No conversations match.");
   }, 500);
 });
-window.addEventListener("storage", (e) => {
-  // Another tab changed saved history: pick it up when idle.
-  if (e.key !== historyKey || abort) return;
-  try {
-    const saved = readHistory(localStorage, historyKey);
-    persistent = saved !== null;
-    if (saved) {
-      const id = active.id;
-      conversations = saved;
-      if (!conversations.some((c) => c.id === id)) conversations.unshift(active);
-      else active = conversations.find((c) => c.id === id);
-      render();
-    }
-  } catch {}
+// Another tab changed the saved chats. A chat with a reply arriving here is this tab's until that ends.
+store.onOtherTab(async (news) => {
+  const busy = (id) => running?.conversation.id === id;
+  if (news.saving && !persistent) {
+    persistent = true;
+    for (const c of conversations) save(c);
+  }
+  if (news.cleared) {
+    persistent = false;
+    conversations = conversations.filter((c) => busy(c.id));
+    if (!conversations.includes(active)) select("");
+  }
+  if (news.deleted && !busy(news.deleted)) {
+    conversations = conversations.filter((c) => c.id !== news.deleted);
+    if (!conversations.includes(active)) select("");
+  }
+  if (news.changed && persistent && !busy(news.changed)) {
+    const theirs = await store.readChat(news.changed).catch(() => undefined);
+    if (!theirs || busy(theirs.id)) return;
+    const mine = conversations.find((c) => c.id === theirs.id);
+    // The same object, so whatever holds the chat goes on holding it.
+    if (mine) Object.assign(mine, store.mergeChats(mine, theirs));
+    else conversations.push(theirs);
+    conversations.sort((a, b) => b.updated - a.updated);
+    if (mine && mine === active) openFiles(active);
+  }
+  render();
 });
 
 // --- generation controls ----------------------------------------------------------
 
-const generation = $("#generation");
-const toolMode = { generate_image: "image", generate_video: "video", synthesize_speech: "tts" };
-const modeLabel = { image: "Image", video: "Video", tts: "Speech" };
-
-const TOOL_WORDS = { generate_image: "make pictures", synthesize_speech: "speak", generate_video: "make videos" };
-const TOOL_LIST = new Intl.ListFormat("en");
-
-function renderGeneration() {
-  const body = $("[data-generation-body]");
-  const parts = [];
-  const note = (text) => {
-    const p = document.createElement("p");
-    p.className = "text-sm text-muted";
-    p.textContent = text;
-    return p;
-  };
-  const model = catalog.find((m) => m.id === active.model);
-  const setFor = (id) => (settings) => {
-    preferences = { ...preferences, [id]: settings };
-  };
-  if (!model) {
-    parts.push(note("Choose an installed model to adjust its controls."));
-  } else {
-    const tools = generationTools(catalog, model, permissions);
-    parts.push(note(tools.length
-      ? `In this chat the model can also ${TOOL_LIST.format(tools.map((t) => TOOL_WORDS[t.function.name] ?? t.function.name.replaceAll("_", " ")))}.`
-      : "Text only. Making pictures or speech in a chat needs a chat model that can use tools, and a model for each."));
-    parts.push(note("These settings last until the page reloads. A blank field uses the model’s own setting."));
-    const heading = document.createElement("h3");
-    heading.className = "font-bold";
-    heading.textContent = modelName(model);
-    parts.push(heading, settingsFields("llm", model, modelGenerationSettings(preferences, model.id), setFor(model.id)));
-    for (const tool of tools) {
-      const mode = toolMode[tool.function.name];
-      for (const target of toolModels(catalog, tool.function.name)) {
-        const details = document.createElement("details");
-        details.className = "reasoning";
-        const summary = document.createElement("summary");
-        summary.textContent = `${modelName(target)} · ${modeLabel[mode]}`;
-        details.append(summary, settingsFields(mode, target, modelGenerationSettings(preferences, target.id), setFor(target.id)));
-        parts.push(details);
-      }
-    }
-  }
-  body.replaceChildren(...parts);
-}
-
 // In the composer, and in the picker for screens too narrow for it there.
-for (const opener of $$("[data-open-generation]")) opener.addEventListener("click", () => {
+for (const opener of $$("[data-open-generation]")) opener.addEventListener("click", async () => {
   if (picker.open) picker.close();
-  renderGeneration();
-  generation.showModal();
-});
-$("[data-close-generation]").addEventListener("click", () => generation.close());
-generation.addEventListener("click", (e) => {
-  if (e.target === generation) generation.close();
+  const chat = active;
+  (await import("./chat-settings.js")).openSettings({ chat, catalog, permissions, changed: () => save(chat) });
 });
 
 // The gateway's model metadata; tools and the

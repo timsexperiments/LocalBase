@@ -1,11 +1,13 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** Chat, past the first reply: leaving and coming back, losing the connection, and the list of chats. */
+import { join } from "node:path"
 import {
   click,
   fill,
   IS_SENDING,
   type Journey,
+  keepChats,
   LAST_REPLY,
   need,
   openNewChat,
@@ -31,7 +33,17 @@ const say = async (tab: Tab, text: string) => {
 const TALK = `[...document.querySelectorAll("[data-messages] article")].map((a) => a.textContent.replace(/\\s+/g, " ").trim())`
 const EDIT = "[aria-label='Edit your message']"
 
-const SAVED_CHATS = `"localbase.chat.history.v2." + document.documentElement.dataset.person`
+const PERSON = "document.documentElement.dataset.person"
+/** Where up to 30 chats were kept before they moved to IndexedDB. */
+const OLD_CHATS = `"localbase.chat.history.v2." + ${PERSON}`
+const SAVED_IDS = `new Promise((resolve, reject) => {
+  const opening = indexedDB.open("localbase.chats." + ${PERSON});
+  opening.onerror = () => reject(opening.error);
+  opening.onsuccess = () => {
+    const reading = opening.result.transaction("chats").objectStore("chats").getAllKeys();
+    reading.onsuccess = () => { opening.result.close(); resolve(reading.result); };
+  };
+})`
 const DRAWER = "#chat-drawer"
 const chatRow = (title: string) =>
   `[...document.querySelectorAll("${DRAWER} .chat-row")].find((r) => r.querySelector(".chat-row-title").textContent === ${JSON.stringify(title)})`
@@ -160,16 +172,14 @@ export const CHAT_JOURNEYS: ReadonlyArray<Journey> = [
     }
   },
   {
-    name: "saved chats can be searched, renamed and deleted from the list",
+    name: "chats an older version saved move over, and can be searched, renamed and deleted from the list",
     run: async ({ tab }) => {
-      await tab.open("/app/settings")
-      const saving = `document.querySelector("[data-history-toggle]")`
-      await tab.evaluate(`if (!${saving}.checked) ${saving}.click()`)
+      await keepChats(tab, false)
       const chats = [
         savedChat("lake", "Trip to the lake", "Where should we stop for lunch?"),
         savedChat("soup", "Soup", "How long does barley take?")
       ]
-      await tab.evaluate(`localStorage.setItem(${SAVED_CHATS}, ${JSON.stringify(JSON.stringify(chats))})`)
+      await tab.evaluate(`localStorage.setItem(${OLD_CHATS}, ${JSON.stringify(JSON.stringify(chats))})`)
       await tab.open("/app/chat?new=1")
       await tab.evaluate(click("[data-open-drawer]"))
       await tab.until("the saved chats", `!!${chatRow("Soup")} && !!${chatRow("Trip to the lake")}`)
@@ -192,11 +202,47 @@ export const CHAT_JOURNEYS: ReadonlyArray<Journey> = [
       await tab.until("a question before deleting, on its safe answer", safeFirst)
       await tab.evaluate(click("[data-option-confirm]"))
       await tab.until("the chat to go", `!${chatRow("Barley soup")}`)
-      const left = await tab.evaluate(`JSON.parse(localStorage.getItem(${SAVED_CHATS})).map((c) => c.id)`)
+      await tab.open("/app/chat?new=1")
+      const left: Array<string> = await tab.evaluate(SAVED_IDS)
       need(left.includes("lake") && !left.includes("soup"), `saved chats after deleting one: ${left}`)
+      need((await tab.evaluate(`localStorage.getItem(${OLD_CHATS})`)) === null, "the old list is still there")
+      await keepChats(tab, false)
+      need((await tab.evaluate(SAVED_IDS)).length === 0, "turning saving off kept chats")
+    }
+  },
+  {
+    name: "a file stays with a saved chat, and one that wasn't kept doesn't stop the chat",
+    run: async ({ tab, dir }) => {
+      const file = join(dir, "tides.md")
+      await Bun.write(file, "Low tide at noon")
+      const askAboutFile = async () => {
+        await openNewChat(tab)
+        await tab.chooseFile("[data-attach-input]", file)
+        await tab.until("the file", `!!document.querySelector("[data-attachments] li")`)
+        await say(tab, "a file")
+        const chat: string = await tab.evaluate("location.pathname + location.search")
+        await tab.open("/app/studio")
+        await tab.open(chat)
+        await tab.until("the chat", replyIncludes("Answer to a file"))
+      }
+      const gone = `/can.t see/.test(document.querySelector("[data-messages]").textContent)`
+      const bodies: Array<string> = []
+      const stop = await tab.intercept("*/_localbase/runs/v1/chat/completions", (body) => {
+        bodies.push(body)
+        return undefined
+      })
+      await keepChats(tab, true)
+      await askAboutFile()
+      need(!(await tab.evaluate(gone)), "a saved chat lost its file")
+      await say(tab, "more")
+      need(bodies.at(-1)!.includes("Low tide at noon"), "the file was not sent again after a reload")
 
-      await tab.open("/app/settings")
-      await tab.evaluate(`${saving}.click()`)
+      await keepChats(tab, false)
+      await askAboutFile()
+      await tab.until("a word about the missing file", gone)
+      await say(tab, "more without it")
+      need(!bodies.at(-1)!.includes("Low tide at noon"), "a file that is gone was sent")
+      await stop()
     }
   }
 ]
