@@ -58,16 +58,15 @@ The site is built on every docs change but not published. To publish it to `http
 
 A repository secret can be read by any workflow on any branch that someone with write access pushes. A secret in a protected environment can only be read by a job that names the environment, from an allowed branch or tag, after a reviewer approves.
 
-Every job that signs, notarizes or syncs a runtime manifest already names `environment: release`. If the environment doesn't exist, GitHub creates it **without protection** the first time one of them runs, and the repository secrets keep working. To protect them, in this order:
+Every job that signs or notarizes already names `environment: release`. If the environment doesn't exist, GitHub creates it **without protection** the first time one of them runs, and the repository secrets keep working. To protect them, in this order:
 
 - [ ] Settings → Environments: create `release`, or open it if GitHub already made it.
 - [ ] Limit deployments to the `main` branch and `v*` tags.
 - [ ] Add yourself as required reviewer. Leave **Prevent self-review** off, or a sole maintainer can't approve a release.
-- [ ] Add `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASS`, `APPLE_ID`, `APPLE_ID_PASSWORD` and `RELEASE_AUTOMATION_PRIVATE_KEY` to it, then **delete the repository secrets of the same names**. Until then any branch can still read them.
+- [ ] Add `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASS`, `APPLE_ID` and `APPLE_ID_PASSWORD` to it, then **delete the repository secrets of the same names**. Until then any branch can still read them.
 - [ ] Leave `APPLE_TEAM_ID` a repository secret. It isn't confidential, and the jobs that test signed runtimes read it without the environment.
 
 ### The credentials
 
-- [ ] Give the GitHub App behind `RELEASE_AUTOMATION_PRIVATE_KEY` only what the manifest sync needs, on this repository alone.
 - [ ] Use an app-specific password for notarizing, not the account's password. See [install](install.md#signing-setup-for-maintainers).
 - [ ] Replace the certificate and that password when a maintainer leaves, or if a job that holds them ran something it shouldn't have.
