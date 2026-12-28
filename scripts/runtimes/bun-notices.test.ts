@@ -1,4 +1,4 @@
-// The helpers that regenerate the Bun notices the Kokoro runtime packages (scripts/runtimes/release-notices:
+// The helpers that regenerate the Bun notices LocalBase ships (scripts/runtimes/release-notices:
 // bun-<version>.txt and native/), with the generate-*-notices.ts scripts.
 import { expect, test } from "bun:test"
 import { packageClosure, type Lock } from "./bun-lock-closure"
