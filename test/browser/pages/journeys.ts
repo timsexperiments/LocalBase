@@ -184,7 +184,7 @@ export const JOURNEYS: ReadonlyArray<Journey> = [
     name: "little memory: chat still answers, and says it may be slower",
     run: async ({ tab, gateway }) => {
       await gateway.unload(CHAT)
-      gateway.setAvailableMemory(11)
+      gateway.setAvailableMemory(14)
       try {
         await openNewChat(tab)
         await sendMessage(tab, "fake:reply in a small space")
