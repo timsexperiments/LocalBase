@@ -291,10 +291,6 @@ const STORAGE: ReadonlyArray<Journey> = [
       )
       try {
         await openNewChat(tab)
-        await tab.until(
-          "the reason",
-          `document.querySelector("[data-error-box]").textContent.includes("Broken for a test.")`
-        )
         await say(tab, "a question in bad times")
         await openNewChat(tab)
         await say(tab, "another one")
@@ -305,6 +301,10 @@ const STORAGE: ReadonlyArray<Journey> = [
             "the chat after a reload",
             `document.querySelector("${DRAWER}").textContent.includes("${question}")`
           )
+        await tab.until(
+          "the reason",
+          `document.querySelector("[data-error-box]").textContent.includes("Broken for a test.")`
+        )
       } finally {
         await repair()
       }
