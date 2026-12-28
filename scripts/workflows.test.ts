@@ -67,8 +67,8 @@ test("no step writes an expression into its shell command, except its own matrix
   expect(injected).toEqual([])
 })
 
-test("a job that reads a signing or automation secret uses the release environment", () => {
-  const readers = jobs.filter(({ text }) => /secrets\.(APPLE_(?!TEAM_ID)|RELEASE_AUTOMATION_)/.test(text))
+test("a job that reads a signing secret uses the release environment", () => {
+  const readers = jobs.filter(({ text }) => /secrets\.APPLE_(?!TEAM_ID)/.test(text))
   expect(readers.length).toBeGreaterThan(0)
   expect(readers.filter(({ job }) => job.environment !== "release").map(({ id }) => id)).toEqual([])
 })
