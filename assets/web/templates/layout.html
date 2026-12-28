@@ -45,21 +45,29 @@
 {{define "sidebar"}}
 {{$s := section .Page}}
 <aside class="sidebar" aria-label="LocalBase">
-  <a href="/app" hx-boost="false" class="brand"><span aria-hidden="true" class="brand-mark">{{template "mark"}}</span><span class="rail-label">LocalBase</span></a>
+  <div class="sidebar-head">
+    <a href="/app" hx-boost="false" class="brand"><span aria-hidden="true" class="brand-mark">{{template "mark"}}</span><span class="rail-label">LocalBase</span></a>
+    <button type="button" class="icon-btn" data-open-finder aria-haspopup="dialog" aria-label="Find a chat, page or model" aria-keyshortcuts="Meta+K Control+K" title="Find (⌘K or Ctrl+K)">{{template "icon-search"}}</button>
+  </div>
+  {{block "sidebar-top" .}}{{end}}
   <nav aria-label="Primary" class="mt-2">
     <ul class="grid gap-0.5">
       <li><a class="nav-item" href="/app/chat" hx-boost="false" {{if eq $s "chat"}}aria-current="page"{{end}} title="Chat">{{template "icon-chat"}}<span class="rail-label">Chat</span></a></li>
       <li><a class="nav-item" href="/app/models" {{if eq $s "models"}}aria-current="page"{{end}} title="Models">{{template "icon-models"}}<span class="rail-label">Models</span></a></li>
       <li><a class="nav-item" href="/app/studio" {{if eq $s "studio"}}aria-current="page"{{end}} title="Studio">{{template "icon-studio"}}<span class="rail-label">Studio</span></a></li>
       <li><a class="nav-item" href="/app/models/running" {{if eq $s "running"}}aria-current="page"{{end}} title="Running">{{template "icon-running"}}<span class="rail-label">Running</span></a></li>
+    </ul>
+  </nav>
+  {{template "run-pill" "sidebar"}}
+  {{block "sidebar-extra" .}}<div class="flex-1"></div>{{end}}
+  <nav aria-label="More pages">
+    <ul class="grid gap-0.5">
       <li><a class="nav-item" href="/app/voices" {{if eq .Page "voices"}}aria-current="page"{{end}} title="My voices">{{template "icon-voices"}}<span class="rail-label">My voices</span></a></li>
       <li><a class="nav-item" href="/app/connect" {{if eq .Page "connect"}}aria-current="page"{{end}} title="Connect an app">{{template "icon-connect"}}<span class="rail-label">Connect an app</span></a></li>
       <li><a class="nav-item" href="/app/settings" {{if eq .Page "settings"}}aria-current="page"{{end}} title="Settings">{{template "icon-settings"}}<span class="rail-label">Settings</span></a></li>
       {{if canAdmin .Principal}}<li><a class="nav-item" href="/app/admin" {{if eq .Page "admin"}}aria-current="page"{{end}} title="Admin">{{template "icon-admin"}}<span class="rail-label">Admin</span></a></li>{{end}}
     </ul>
   </nav>
-  {{template "run-pill" "sidebar"}}
-  {{block "sidebar-extra" .}}<div class="flex-1"></div>{{end}}
   <div class="border-t border-line pt-3">
     <button type="button" class="account-button" popovertarget="account-menu" aria-haspopup="menu">
       <span aria-hidden="true" class="avatar">{{template "initial" .}}</span>
@@ -106,6 +114,7 @@
     </div>
     <nav aria-label="More">
       <ul class="list-group">
+        <li><button type="button" class="list-row" data-open-finder aria-haspopup="dialog">{{template "icon-search"}}<span class="flex-1">Find a chat, page or model</span></button></li>
         <li><a class="list-row" href="/app/voices" {{if eq .Page "voices"}}aria-current="page"{{end}}>{{template "icon-voices"}}<span class="flex-1">My voices</span>{{template "icon-chevron"}}</a></li>
         <li><a class="list-row" href="/app/connect" {{if eq .Page "connect"}}aria-current="page"{{end}}>{{template "icon-connect"}}<span class="flex-1">Connect an app</span>{{template "icon-chevron"}}</a></li>
         <li><a class="list-row" href="/app/settings" {{if eq .Page "settings"}}aria-current="page"{{end}}>{{template "icon-settings"}}<span class="flex-1">Settings</span>{{template "icon-chevron"}}</a></li>

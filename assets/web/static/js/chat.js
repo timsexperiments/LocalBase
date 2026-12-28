@@ -351,7 +351,7 @@ function rowLine(c, query) {
 
 function renderConversations() {
   for (const menu of $$("[data-conversations]")) {
-    const root = menu.closest("nav").parentElement;
+    const root = menu.closest(".sidebar, #chat-drawer");
     const query = $("[data-search]", root).value.trim().toLowerCase();
     const shown = conversations.filter((c) => c.messages.length || c === active).filter((c) =>
       !query || c.title.toLowerCase().includes(query) || c.messages.some((m) => m.text.toLowerCase().includes(query)));
@@ -438,6 +438,35 @@ function copyButton(text, label) {
       b.textContent = "Couldn’t copy";
     }
     setTimeout(() => (b.textContent = label), 2000);
+  });
+  return b;
+}
+
+const icons = {
+  Copy: "M9 9h9.5v9.5H9zM15 9V5.5H5.5V15H9",
+  Copied: "m5.5 12.5 4 4 9-9",
+  "Couldn’t copy": "M12 6.5v7M12 17h.01",
+  Edit: "m5 19 .8-3.6L15.6 5.6a1.8 1.8 0 0 1 2.6 0l.2.2a1.8 1.8 0 0 1 0 2.6L8.600 18.200Z",
+  "Try again": "M18.500 12a6.500 6.500 0 1 1-2-4.700M18.500 4.500v4h-4",
+  "Continue in a new chat": "M7 5.500v5a3.500 3.500 0 0 0 3.500 3.500H18M14.500 10.500 18 14l-3.500 3.500",
+  Previous: "M14.5 6 9 12l5.5 6",
+  Next: "m9.5 6 5.5 6-5.5 6",
+};
+/** A quiet round button: the icon says what the label does. */
+function iconButton(icon, label, onClick, attrs = {}) {
+  const b = button("", "icon-btn", onClick, { "aria-label": label, title: label, ...attrs });
+  drawIcon(b, icon);
+  return b;
+}
+function drawIcon(b, icon) {
+  b.innerHTML = `<svg aria-hidden="true" viewBox="0 0 24 24" class="size-[1.125rem]" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="${icons[icon]}"/></svg>`;
+}
+function copyIcon(text, label) {
+  const b = iconButton("Copy", label, async () => {
+    const said = await navigator.clipboard.writeText(text()).then(() => "Copied", () => "Couldn’t copy");
+    drawIcon(b, said);
+    announce(said);
+    setTimeout(() => drawIcon(b, "Copy"), 2000);
   });
   return b;
 }
@@ -556,8 +585,8 @@ function messageNode(m) {
     if (!m.pending && (m.text || m.attachments?.length)) {
       const actions = document.createElement("div");
       actions.className = "message-actions";
-      if (m.text) actions.append(copyButton(() => m.text, "Copy"));
-      if (!liveHere() && m !== editing) actions.append(button("Edit", "md-copy", () => startEdit(m), { "aria-label": "Edit your message" }));
+      if (m.text) actions.append(copyIcon(() => m.text, "Copy your message"));
+      if (!liveHere() && m !== editing) actions.append(iconButton("Edit", "Edit your message", () => startEdit(m)));
       actions.append(...versionNav(m, "message"));
       if (actions.childElementCount) article.append(actions);
     }
@@ -604,28 +633,24 @@ function messageNode(m) {
     article.append(working);
   } else {
     const actions = document.createElement("div");
-    actions.className = "mt-1 flex flex-wrap items-center gap-2";
+    actions.className = "message-actions message-actions-reply";
     if (m.interrupted) {
       const badge = document.createElement("span");
       badge.className = "badge";
       badge.textContent = m.text ? "Interrupted" : "Interrupted before a response";
       actions.append(badge);
     }
-    if (m.text) actions.append(copyButton(() => m.text, "Copy"));
+    if (m.text) actions.append(copyIcon(() => m.text, "Copy reply"));
     // Another answer to the same message, on the newest reply only.
     if (!liveHere() && m === active.messages.at(-1))
-      actions.append(button("Try again", "md-copy", () => retry(active), { "aria-label": "Try again for this reply" }));
+      actions.append(iconButton("Try again", "Try again for this reply", () => retry(active)));
+    if (m.text) actions.append(iconButton("Continue in a new chat", "Continue in a new chat", () => continueInNew(m)));
     if (!m.text && !m.interrupted && !m.reasoning) {
       const none = document.createElement("span");
       none.className = "text-sm text-muted";
       none.textContent = waiting.has(active.id) ? "The reply is arriving in another tab, or is next in line." : "No response received.";
       actions.append(none);
     }
-    // Folding older turns by hand, offered on the last reply once there are
-    // at least two turns still sent verbatim.
-    if (!liveHere() && m === active.messages.at(-1) &&
-      visibleMessages(active.messages, active.compaction).filter(({ role }) => role === "user").length >= 2)
-      actions.append(button("Compact now", "md-copy", compactNow));
     actions.prepend(...versionNav(m, "reply"));
     article.append(actions);
   }
@@ -641,15 +666,14 @@ function versionNav(m, what) {
   group.className = "versions";
   group.setAttribute("role", "group");
   group.setAttribute("aria-label", `Versions of this ${what}`);
-  const go = (step, label, path) => {
-    const b = button("", "icon-btn", () => turnTo(versions[at + step], step), { "aria-label": `${label} version`, "data-step": step });
-    b.innerHTML = `<svg aria-hidden="true" viewBox="0 0 24 24" class="size-4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="${path}"/></svg>`;
+  const go = (step, label) => {
+    const b = iconButton(label, `${label} version`, () => turnTo(versions[at + step], step), { "data-step": step });
     b.disabled = !versions[at + step];
     return b;
   };
   const count = document.createElement("span");
   count.textContent = `${at + 1} of ${versions.length}`;
-  group.append(go(-1, "Previous", "M14.5 6 9 12l5.5 6"), count, go(1, "Next", "m9.5 6 5.5 6-5.5 6"));
+  group.append(go(-1, "Previous"), count, go(1, "Next"));
   return [group];
 }
 
@@ -706,7 +730,7 @@ function compactingNode(since) {
 
 function render(toEnd = true) {
   $("#chat-title").textContent = active.title;
-  $("[data-rename]").disabled = !active.messages.length;
+  $("[data-rename]").disabled = $("[data-chat-menu]").disabled = !active.messages.length;
   // A chat's name reaches the browser's history, so only for someone who chose to keep chats here.
   document.title = `${persistent && active.messages.length ? active.title : "Chat"} · LocalBase`;
   renderModel();
@@ -1352,6 +1376,23 @@ async function reattach(run, conversation, answer) {
   }
 }
 
+/** A new chat with this one's words and files up to a reply, so another direction leaves it as it is. */
+async function continueInNew(last) {
+  await filesReady;
+  const from = active;
+  const kept = from.messages.slice(0, from.messages.indexOf(last) + 1);
+  const { model, instructions, settings, compaction } = from;
+  const title = `${from.title.replace(/ \(continued\)$/, "").slice(0, 48)} (continued)`;
+  const chat = { ...fresh(), title, model, instructions, settings, ...(kept.some((m) => m.id === compaction?.through) ? { compaction } : {}) };
+  for (const { pick, ...m } of kept)
+    addMessage(chat, { ...m, ...(m.attachments ? { attachments: m.attachments.map(({ stored, ...a }) => ({ ...a, id: uuid() })) } : {}) });
+  conversations.unshift(chat);
+  save(chat);
+  open(chat.id);
+  input.focus();
+  announce("Continuing in a new chat");
+}
+
 /** Another answer to the last message. The one there is stays, as an earlier version. */
 async function retry(conversation) {
   await filesReady;
@@ -1436,6 +1477,20 @@ input.addEventListener("keydown", (e) => {
     e.preventDefault();
     form.requestSubmit();
   }
+  if (e.key === "ArrowUp" && !input.value && !draft.length && !editing && !(e.shiftKey || e.altKey || e.metaKey || e.ctrlKey)) {
+    const last = active.messages.findLast((m) => m.role === "user");
+    if (!last || liveHere()) return;
+    e.preventDefault();
+    startEdit(last);
+  }
+});
+// Esc leaves an edit, or stops the reply. In a dialog, a menu or the search it has its own meaning.
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape" || e.defaultPrevented || e.isComposing || e.target.matches?.("[data-search]") || $("dialog[open], :popover-open")) return;
+  if (editing) cancelEdit();
+  else if (liveHere()) liveHere().controller.abort();
+  else return;
+  e.preventDefault();
 });
 function grow() {
   input.style.height = "auto";
@@ -1461,6 +1516,13 @@ $("[data-open-picker]").addEventListener("click", openPicker);
 
 // What the menu's choices do.
 const chatActions = {
+  pin(c) {
+    c.pinned = !c.pinned;
+    save(c);
+    renderConversations();
+    announce(`${c.pinned ? "Pinned" : "Unpinned"} ${c.title}`);
+  },
+  compact: () => compactNow(),
   rename(c, name) {
     c.title = name;
     save(c);
@@ -1478,8 +1540,13 @@ const chatActions = {
 // The choices that need more than the page has: loaded when chosen.
 const modelLabel = (id) => models.find((m) => m.id === id)?.name ?? id;
 async function openChatOptions(c) {
-  (await import("./chat-menu.js")).openMenu(c, chatActions, { busy: live.has(c.id) || waiting.has(c.id) });
+  (await import("./chat-menu.js")).openMenu(c, chatActions, {
+    busy: live.has(c.id) || waiting.has(c.id),
+    // Folding older turns by hand needs two that are still sent word for word.
+    canCompact: c === active && !live.has(c.id) && visibleMessages(c.messages, c.compaction).filter(({ role }) => role === "user").length >= 2,
+  });
 }
+$("[data-chat-menu]").addEventListener("click", () => openChatOptions(active));
 $("[data-rename]").addEventListener("click", async () => (await import("./chat-menu.js")).openRename(active, chatActions));
 function deleteChat(c) {
   conversations.splice(conversations.indexOf(c), 1);
@@ -1520,12 +1587,18 @@ document.addEventListener("click", (e) => {
   e.preventDefault();
   open(id);
 });
+// Find opens a chat here.
+document.addEventListener("localbase:open-chat", (e) => {
+  e.preventDefault();
+  if (e.detail === "new") $("[data-new-chat]").click();
+  else if (conversations.some((c) => c.id === e.detail)) open(e.detail);
+});
 // The count is said once typing pauses, not at every letter.
 let searchSaid = 0;
 for (const s of $$("[data-search]")) s.addEventListener("input", () => {
   renderConversations();
   clearTimeout(searchSaid);
-  const list = s.closest("nav")?.parentElement ?? s.parentElement;
+  const list = s.closest(".sidebar, #chat-drawer");
   if (s.value.trim()) searchSaid = setTimeout(() => {
     const n = $$(".chat-row", list).length;
     announce(n ? `${n} ${n === 1 ? "chat" : "chats"} found.` : "No chats match.");

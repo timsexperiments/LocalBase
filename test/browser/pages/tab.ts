@@ -12,7 +12,7 @@ export const slug = (text: string) =>
     .replace(/^-|-$/g, "")
     .slice(0, 90)
 
-const KEY_CODES = { Tab: 9, Enter: 13, Escape: 27 }
+const KEY_CODES = { Tab: 9, Enter: 13, Escape: 27, ArrowUp: 38, ArrowDown: 40 }
 export type Key = keyof typeof KEY_CODES
 
 /** Chrome's words for an evaluate that was in flight when the page navigated. */

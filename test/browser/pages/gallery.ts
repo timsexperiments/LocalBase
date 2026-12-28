@@ -48,6 +48,7 @@ const at = (path: string) => (scene: Scene) => scene.tab.open(path)
 const showing = (path: string, opener: string) => async (scene: Scene) => {
   await scene.tab.open(path)
   await scene.tab.evaluate(click(opener))
+  await scene.tab.until("what it opens", `!!document.querySelector("dialog[open]")`)
 }
 
 const LONG_REPLY = `Here is a short plan.
@@ -150,6 +151,19 @@ const INSTALLED: ReadonlyArray<State> = [
   },
   { name: "chat-long-top", arrange: ({ tab }) => tab.evaluate(`document.querySelector("#chat-log").scrollTo(0, 0)`) },
   { name: "chat-drawer", arrange: ({ tab }) => tab.evaluate(click("[data-open-drawer]")) },
+  {
+    name: "chat-menu",
+    arrange: async ({ tab }) => {
+      await openNewChat(tab)
+      await reply(tab, "fake:reply Low tide is at noon.", "noon.")
+      await tab.evaluate(click("[aria-label='Try again for this reply']"))
+      await tab.until("a second version", `!!document.querySelector(".versions") && !(${IS_SENDING})`)
+      await tab.evaluate(click("[data-chat-menu]"))
+      await tab.until("the menu", `!!document.querySelector("dialog[open]")`)
+    }
+  },
+  { name: "chat-versions", arrange: ({ tab }) => tab.evaluate(click("[data-close-options]")) },
+  { name: "find", arrange: showing("/app/chat", "[data-open-finder]") },
   { name: "chat-models", arrange: showing("/app/chat", "[data-open-picker]") },
   { name: "chat-generation", arrange: showing("/app/chat", "#composer [data-open-generation]") },
   { name: "chat-attachments", arrange: attach },

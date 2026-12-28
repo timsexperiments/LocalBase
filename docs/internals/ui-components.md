@@ -9,7 +9,7 @@ After changing a style or a class, run `make css` and commit `static/app.css`. T
 | Component | Where |
 | --- | --- |
 | Mark (`mark`) | `layout.html`, with files in `static/brand/` |
-| Memory strip (`memory-strip`, `.strip`) | Studio, Models, Get models |
+| Memory strip (`memory-strip`, `.strip`) | Studio, Models, Get models, and Chat, where on a phone it is one line until there is something to say |
 | Memory gauge (`gauge`, `memory-legend`) | The strip, Running now |
 
 The mark is always the same shape, in one color or with its lamp, at 16 px or larger and never on a busy picture.
@@ -18,7 +18,8 @@ The mark is always the same shape, in one color or with its lamp, at 16 px or la
 
 | Component | Where |
 | --- | --- |
-| Sidebar, `.nav-item` | 768 px and wider, icons only below 1100 px |
+| Sidebar, `.nav-item` | 768 px and wider, icons only below 1100 px. A page adds to it with `sidebar-top` and `sidebar-extra`, as Chat does |
+| Find and the shortcuts, `.finder`, `.shortcuts` | Every page, from `[data-open-finder]`, Cmd+K or Ctrl+K, and "?". `finder.js` loads when asked for |
 | Tab bar, `.tabbar`, `.tab`, and the More sheet | Narrower than 768 px |
 | Run pill, `.run-pill` | Every page, while something is generating |
 | Page title and lead, `.page-title`, `.page-lead` | Every page |
@@ -30,6 +31,7 @@ The mark is always the same shape, in one color or with its lamp, at 16 px or la
 | Component | Where |
 | --- | --- |
 | Buttons, `.btn`, `.btn-primary`, `.btn-quiet`, `.btn-danger`, `.icon-btn` | Everywhere |
+| What can be done with a message, `.message-actions`, and its versions, `.versions` | Chat |
 | Links in text, `.text-link` | Everywhere |
 | Chips, `.chip`, `.lab-chip` | Docks, filters |
 | Inputs, `.input`, their names, `.field-label`, and boxes and radios, `.tick` | Forms |

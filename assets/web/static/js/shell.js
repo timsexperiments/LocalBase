@@ -33,6 +33,26 @@ document.addEventListener("htmx:afterRequest", (event) => {
   }, { once: true });
 });
 
+// --- Find and shortcuts ---------------------------------------------------------------
+const finder = (open) => import("./finder.js").then((module) => module[open]());
+document.addEventListener("click", (event) => {
+  if (!event.target.closest?.("[data-open-finder]")) return;
+  event.target.closest("dialog")?.close();
+  finder("openFinder");
+});
+document.addEventListener("keydown", (event) => {
+  const { key, metaKey, ctrlKey, altKey, shiftKey } = event;
+  // Only where there is a shell, and never over a dialog.
+  if (event.defaultPrevented || altKey || !document.querySelector(".sidebar") || document.querySelector("dialog[open]")) return;
+  // On a Mac Ctrl+K edits text, so there it is Cmd only.
+  if (key.toLowerCase() === "k" && !shiftKey && (/Mac|iP/.test(navigator.platform) ? metaKey && !ctrlKey : ctrlKey && !metaKey)) {
+    event.preventDefault();
+    finder("openFinder");
+  } else if (key === "?" && !metaKey && !ctrlKey && !typesText(event.target)) {
+    finder("askShortcuts");
+  }
+});
+
 // --- the on-screen keyboard -------------------------------------------------------
 // With interactive-widget=resizes-content (Chrome on Android) the layout
 // viewport shrinks for the keyboard. iOS Safari overlays it instead, so the
@@ -165,8 +185,6 @@ document.addEventListener("htmx:afterOnLoad", (event) => {
   if (!event.detail.elt?.hasAttribute?.("data-strip")) return;
   stripNextTry = 0;
   stripWait = 3000;
-  showRefused();
-  askAdmission();
 });
 // Back can bring a page out of the browser's memory exactly as it was, whoever is signed in now,
 // and no-store doesn't prevent it. So a restored page is never shown:
@@ -177,71 +195,16 @@ addEventListener("pageshow", (event) => {
   location.reload();
 });
 
-// A refused chat request overrides “Ready” until the gateway would admit it.
-// Preview assumes stopped models and may be stale. If another attempt fails,
-// wait for memory to change before suggesting a retry again.
-let refusedWord = null;
-let refusedModel = null;
-let refusedAdmitted = false;
-let askingAdmission = false;
-let lookedFree = null; // { model, available }: the reading we last said "looks free" on
-let notBefore = null; // { model, available }: refused after saying so; wait for more than this
-const moreThanDrift = 2 ** 30; // A judgment, not measured: what's free moves about this much by itself.
-function showRefused() {
-  if (!refusedWord) return;
-  const strip = document.querySelector("[data-strip] .strip");
-  const word = strip?.querySelector("[data-strip-word]");
-  if (!word) return;
-  if (refusedAdmitted) {
-    if (strip.classList.contains("strip-settling")) return;
-    // Short by the gateway's own say, not because this function marked it after the refusal.
-    if (!strip.classList.contains("strip-short") || strip.dataset.refusedHere) {
-      strip.classList.remove("strip-short");
-      word.textContent = "Memory looks free. Try again.";
-      return;
-    }
-  }
-  word.textContent = refusedWord;
-  if (!strip.classList.contains("strip-short")) strip.dataset.refusedHere = "1";
-  strip.classList.add("strip-short");
-}
-// The gateway's preview, which changes nothing. Asked once per strip refresh, only while a refusal
-// stands, one at a time. No answer changes nothing.
-async function askAdmission() {
-  const model = refusedModel;
-  if (!refusedWord || !model || askingAdmission) return;
-  askingAdmission = true;
-  try {
-    const res = await fetch(`/app/api/_localbase/models/${encodeURIComponent(model)}/admission`, { headers: { "x-localbase-ui": "1" } });
-    if (!res.ok) return;
-    const answer = await res.json();
-    if (model !== refusedModel) return;
-    const available = answer.availableBytes ?? null;
-    const held = notBefore?.model === model && (available === null || available < notBefore.available + moreThanDrift);
-    refusedAdmitted = answer.admitted === true && !held;
-    if (refusedAdmitted) lookedFree = { model, available };
-    showRefused();
-  } catch {
-    // No answer: the words stand.
-  } finally {
-    askingAdmission = false;
-  }
-}
-document.addEventListener("localbase:refused", (event) => {
-  const cleared = refusedWord && !event.detail;
-  refusedWord = event.detail?.word ?? null;
-  refusedModel = event.detail?.model ?? null;
-  refusedAdmitted = false;
-  // Refused after we said it looked free: don't say so again on the same reading.
-  if (refusedWord && lookedFree?.model === refusedModel && lookedFree.available !== null) notBefore = lookedFree;
-  if (refusedWord) lookedFree = null;
-  showRefused();
-  if (cleared) {
-    stripNextTry = 0;
-    document.querySelector("[data-strip]")?.removeAttribute("hx-headers");
-  }
+// What a refused chat request leaves on the strip: nothing to load until there is one.
+let refusals = null;
+document.addEventListener("localbase:refused", async ({ detail }) => {
+  if (!detail && !refusals) return;
+  refusals ??= import("./refused.js");
+  if (!(await refusals).refused(detail)) return;
+  // Over: the next refresh redraws the strip.
+  stripNextTry = 0;
+  document.querySelector("[data-strip]")?.removeAttribute("hx-headers");
 });
-document.addEventListener("htmx:afterSettle", showRefused);
 // Reached, but it can't read its own state for a moment (a held store, say). What the strip last
 // said is out of date, so it doesn't go on saying it. The next good answer redraws it.
 document.addEventListener("htmx:responseError", (event) => {

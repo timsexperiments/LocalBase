@@ -17,6 +17,8 @@ import {
 } from "./journey.ts"
 import type { Tab } from "./tab.ts"
 
+const ADDRESS = "location.pathname + location.search"
+
 /** The fake backend's slow reply is w1 w2 … wN, so a gap or a repeat shows. */
 const needWholeReply = async (tab: Tab, words: number) => {
   await tab.until("the whole reply", replyIncludes(`w${words}`), 30_000)
@@ -47,6 +49,19 @@ const SAVED_IDS = `new Promise((resolve, reject) => {
 const DRAWER = "#chat-drawer"
 const chatRow = (title: string) =>
   `[...document.querySelectorAll("${DRAWER} .chat-row")].find((r) => r.querySelector(".chat-row-title").textContent === ${JSON.stringify(title)})`
+
+const openMenu = async (tab: Tab, title: string) => {
+  await tab.evaluate(`${chatRow(title)}.querySelector(".chat-row-more").click()`)
+  await tab.until("the chat's menu", `document.querySelector("[data-options-list]").checkVisibility()`)
+}
+
+/** Presses a character with what the browser's own shortcuts on this computer use beside it. */
+const shortcut = (key: string, withCommand: boolean) => `(() => {
+  const command = ${withCommand} && (/Mac/.test(navigator.platform) ? { metaKey: true } : { ctrlKey: true });
+  const event = new KeyboardEvent("keydown", { key: "${key}", bubbles: true, cancelable: true, ...command });
+  (document.activeElement ?? document.body).dispatchEvent(event);
+  return event.defaultPrevented;
+})()`
 
 const savedChat = (id: string, title: string, text: string) => ({
   id,
@@ -297,15 +312,15 @@ export const CHAT_JOURNEYS: ReadonlyArray<Journey> = [
       await tab.evaluate(fill(`${DRAWER} [data-search]`, ""))
       await tab.until("every chat again", `!!${chatRow("Trip to the lake")}`)
 
-      await tab.evaluate(`${chatRow("Soup")}.querySelector(".chat-row-more").click(); ${click("[data-option-rename]")}`)
+      await openMenu(tab, "Soup")
+      await tab.evaluate(click("[data-option-rename]"))
       await tab.evaluate(
         `${fill("#rename-input", "Barley soup")}; document.querySelector("[data-rename-form]").requestSubmit()`
       )
       await tab.until("the new name", `!!${chatRow("Barley soup")}`)
 
-      await tab.evaluate(
-        `${chatRow("Barley soup")}.querySelector(".chat-row-more").click(); ${click("[data-option-delete]")}`
-      )
+      await openMenu(tab, "Barley soup")
+      await tab.evaluate(click("[data-option-delete]"))
       const safeFirst = `!document.querySelector("[data-options-confirm]").hidden && document.activeElement?.hasAttribute("data-option-keep")`
       await tab.until("a question before deleting, on its safe answer", safeFirst)
       await tab.evaluate(click("[data-option-confirm]"))
@@ -316,6 +331,106 @@ export const CHAT_JOURNEYS: ReadonlyArray<Journey> = [
       need((await tab.evaluate(`localStorage.getItem(${OLD_CHATS})`)) === null, "the old list is still there")
       await keepChats(tab, false)
       need((await tab.evaluate(SAVED_IDS)).length === 0, "turning saving off kept chats")
+    }
+  },
+  {
+    name: "Find opens a chat from another page, and ? lists the shortcuts, but not while typing",
+    run: async ({ tab }) => {
+      await keepChats(tab, true)
+      await openNewChat(tab)
+      await say(tab, "where the lantern hangs")
+      await tab.open("/app/models")
+      need(await tab.evaluate(shortcut("k", true)), "the browser would handle the shortcut itself")
+      const focused = `document.activeElement?.getAttribute("role") === "combobox"`
+      await tab.until("the Find box, ready to type in", focused)
+      const chosen = `document.getElementById(document.activeElement?.getAttribute("aria-activedescendant"))?.textContent ?? ""`
+      await tab.evaluate(fill(".finder-input", "lantern hangs"))
+      await tab.until("the chat", `(${chosen}).includes("lantern")`)
+      await tab.press("Enter")
+      await tab.until("the chat to open", replyIncludes("Answer to where the lantern hangs"))
+
+      await tab.evaluate(`document.querySelector("#chat-input").focus()`)
+      await tab.evaluate(shortcut("?", false))
+      await tab.evaluate(`document.activeElement.blur()`)
+      need(!(await tab.evaluate(`!!document.querySelector("dialog[open]")`)), "? opened a list over a message")
+      await tab.evaluate(shortcut("?", false))
+      await tab.until("the shortcuts", `!!document.querySelector("dialog[open] .shortcuts")`)
+      await tab.press("Escape")
+      await tab.until("the list to close", `!document.querySelector(".shortcuts")`)
+      await keepChats(tab, false)
+    }
+  },
+  {
+    name: "Esc stops a reply, and Up in an empty box edits the last message",
+    run: async ({ tab }) => {
+      await openNewChat(tab)
+      await sendMessage(tab, "fake:slow 900")
+      await tab.until("the reply to start", replyIncludes("w3 "))
+      await tab.evaluate(`document.querySelector("#chat-input").focus()`)
+      await tab.press("Escape")
+      await tab.until("the reply to stop", `!(${IS_SENDING})`, 5000)
+      const box = `document.querySelector("#chat-input").value`
+      await tab.evaluate(fill("#chat-input", "x"))
+      await tab.press("ArrowUp")
+      need((await tab.evaluate(box)) === "x", "Up took the place of what was typed")
+      await tab.evaluate(fill("#chat-input", ""))
+      await tab.press("ArrowUp")
+      await tab.until("the last message in the box", `${box} === "fake:slow 900"`)
+      await tab.press("Escape")
+      await tab.until("the edit to end", `${box} === "" && document.querySelector("[data-editing]").hidden`)
+    }
+  },
+  {
+    name: "a chat can be pinned, compacted from its menu, and continued in a new one",
+    run: async ({ tab }) => {
+      await openNewChat(tab)
+      await say(tab, "first")
+      await say(tab, "second")
+      const from: string = await tab.evaluate(ADDRESS)
+      const visible = (option: string) => `document.querySelector("[data-option-${option}]").checkVisibility()`
+      await tab.evaluate(click("[data-chat-menu]"))
+      await tab.until("the chat's menu, with Compact", visible("compact"))
+      await tab.evaluate(click("[data-option-pin]"))
+      await tab.evaluate(click("[data-open-drawer]"))
+      await tab.until(
+        "the chat under Pinned",
+        `/^Pinned/.test(document.querySelector("#chat-drawer [data-conversations]").textContent.trim())`
+      )
+      await tab.evaluate(click("[data-close-drawer]"))
+
+      await tab.evaluate(click("[aria-label='Continue in a new chat']"))
+      await tab.until(
+        "a new chat",
+        `${ADDRESS} !== ${JSON.stringify(from)} && /continued/.test(document.querySelector("#chat-title").textContent)`
+      )
+      const talk = async () => (await tab.evaluate(TALK)).join(" / ") as string
+      need(/first/.test(await talk()) && !/second/.test(await talk()), `the new chat reads: ${await talk()}`)
+      await say(tab, "another way")
+      await tab.evaluate(click("[data-open-drawer]"))
+      await tab.evaluate(`${chatRow("fake:reply Answer to first")}.querySelector("a").click()`)
+      await tab.until("the first chat, as it was", replyIncludes("Answer to second"))
+      need(!/another way/.test(await talk()), "the first chat changed too")
+    }
+  },
+  {
+    name: "on a phone Chat's memory strip is one line, and opens up when memory is short",
+    run: async ({ tab }) => {
+      await openNewChat(tab)
+      const height = `document.querySelector(".chat-strip .strip").getBoundingClientRect().height`
+      await tab.until(
+        "a strip with nothing to say",
+        `!!document.querySelector(".chat-strip :is(.strip-ready, .strip-busy)")`
+      )
+      const slim: number = await tab.evaluate(height)
+      await tab.evaluate(
+        `document.dispatchEvent(new CustomEvent("localbase:refused", { detail: { word: "Not enough memory", model: "m" } }))`
+      )
+      await tab.until(
+        "the reason on the strip",
+        `document.querySelector(".chat-strip").textContent.includes("Not enough memory")`
+      )
+      const full: number = await tab.evaluate(height)
+      need(slim <= 32 && full > slim + 10, `the strip is ${slim} px, and ${full} px when memory is short`)
     }
   },
   {

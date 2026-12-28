@@ -69,7 +69,7 @@ export const stripWord = (
   if (state === "draining") return ["Finishing", "load"]
   if (settling) return ["Memory just freed, ready in a few seconds", "settling"]
   if (pressure === "critical") return ["Not enough memory", "short"]
-  if (busy) return ["Busy", "load"]
+  if (busy) return ["Busy", "busy"]
   if (pressure === "constrained") return ["Memory is tight", "short"]
   return ["Ready", "ready"]
 }

@@ -13,7 +13,7 @@
         <h2 id="drawer-title" class="text-lg font-bold">Chats</h2>
         <button type="button" class="btn btn-quiet size-11 p-0" data-close-drawer aria-label="Close chats">{{template "icon-close"}}</button>
       </div>
-      <div class="flex min-h-0 flex-1 flex-col px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-2">{{template "chat-history" .}}</div>
+      <div class="flex min-h-0 flex-1 flex-col px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-2"><div class="grid gap-3">{{template "chat-find" .}}</div>{{template "chat-list" .}}</div>
     </div>
   </dialog>
 
@@ -21,6 +21,7 @@
     <header class="chat-head">
       <button type="button" class="icon-btn min-[1100px]:hidden" data-open-drawer aria-haspopup="dialog" aria-label="Open chats">{{template "icon-menu"}}</button>
       <h1 class="chat-title"><button type="button" class="chat-rename" data-rename aria-haspopup="dialog" disabled><span id="chat-title" class="truncate">New chat</span><span class="sr-only">. Rename this chat.</span></button></h1>
+      <button type="button" class="icon-btn" data-chat-menu aria-haspopup="dialog" aria-label="Options for this chat" disabled>{{template "icon-more"}}</button>
       <button type="button" class="icon-btn min-[1100px]:hidden" data-new-chat aria-label="New chat">{{template "icon-plus"}}</button>
     </header>
     {{with .Strip}}<div class="chat-strip">{{template "memory-strip" .}}</div>{{end}}
@@ -131,7 +132,9 @@
     <button type="button" class="btn btn-quiet size-11 shrink-0 p-0" data-close-options aria-label="Close">{{template "icon-close"}}</button>
   </div>
   <div class="grid gap-2 px-4 pb-2" data-options-list>
+    <button type="button" class="btn btn-quiet w-full" data-option-pin></button>
     <button type="button" class="btn btn-quiet w-full" data-option-rename>Rename</button>
+    <button type="button" class="btn btn-quiet w-full" data-option-compact>Compact earlier messages</button>
     <button type="button" class="btn btn-quiet w-full" data-option-export>Export as Markdown</button>
     <button type="button" class="btn btn-quiet w-full" data-option-delete>Delete</button>
     <p class="text-sm text-muted" data-options-busy hidden>Stop the reply before deleting this chat.</p>
@@ -158,21 +161,22 @@
 {{end}}
 
 {{define "sidebar-extra"}}
-<div class="sidebar-history mt-3 flex min-h-0 flex-1 flex-col border-t border-line pt-3">{{template "chat-history" .}}</div>
+<div class="sidebar-history flex min-h-0 flex-1 flex-col">{{template "chat-list" .}}</div>
 <div class="flex-1 min-[1100px]:hidden"></div>
 {{end}}
+{{define "sidebar-top"}}<div class="sidebar-history mt-1 grid gap-2">{{template "chat-find" .}}</div>{{end}}
 
 {{/* New conversation, search and the list; chat.js fills the list (twice:
      the sidebar and the phone drawer). */}}
-{{define "chat-history"}}
-<div class="flex min-h-0 flex-1 flex-col gap-3">
-  <button type="button" class="btn btn-quiet w-full" data-new-chat>{{template "icon-plus"}}New chat</button>
-  <input autocomplete="off" type="search" class="input" data-search placeholder="Search chats" aria-label="Search chats">
-  <nav aria-label="Chats" class="-mx-1 min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-1">
-    <div data-conversations></div>
-    <p class="px-2 py-3 text-sm text-muted" data-no-conversations hidden></p>
-  </nav>
-</div>
+{{define "chat-find"}}
+<button type="button" class="btn btn-quiet w-full" data-new-chat>{{template "icon-plus"}}New chat</button>
+<input autocomplete="off" type="search" class="input" data-search placeholder="Search chats" aria-label="Search chats">
+{{end}}
+{{define "chat-list"}}
+<nav aria-label="Chats" class="-mx-1 min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-1">
+  <div data-conversations></div>
+  <p class="px-2 py-3 text-sm text-muted" data-no-conversations hidden></p>
+</nav>
 {{end}}
 
 {{define "icon-menu"}}<svg aria-hidden="true" viewBox="0 0 24 24" class="size-5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 8h15M4.5 16h15"/></svg>{{end}}

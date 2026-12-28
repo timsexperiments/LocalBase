@@ -11,11 +11,13 @@ const confirming = (yes) => {
   $("[data-options-list]").hidden = yes;
 };
 
-/** Opens a chat's menu. `on` is what the page does with a choice: rename, exportChat, remove. */
-export function openMenu(c, on, { busy }) {
+/** Opens a chat's menu. `on` is what the page does with a choice: pin, rename, compact, exportChat, remove. */
+export function openMenu(c, on, { busy, canCompact }) {
   [chat, page] = [c, on];
   $("[data-options-title]").textContent = c.title;
   confirming(false);
+  $("[data-option-pin]").textContent = c.pinned ? "Unpin" : "Pin";
+  $("[data-option-compact]").hidden = !canCompact;
   $("[data-option-delete]").disabled = busy;
   $("[data-options-busy]").hidden = !busy;
   sheet.showModal();
@@ -36,10 +38,11 @@ $("[data-option-rename]").addEventListener("click", () => {
   sheet.close();
   openRename(chat, page);
 });
-$("[data-option-export]").addEventListener("click", () => {
-  sheet.close();
-  page.exportChat(chat);
-});
+for (const [option, action] of Object.entries({ pin: "pin", compact: "compact", export: "exportChat" }))
+  $(`[data-option-${option}]`).addEventListener("click", () => {
+    sheet.close();
+    page[action](chat);
+  });
 $("[data-option-delete]").addEventListener("click", () => {
   confirming(true);
   $("[data-option-keep]").focus();

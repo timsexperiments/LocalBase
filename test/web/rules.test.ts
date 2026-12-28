@@ -211,6 +211,11 @@ describe("memory", () => {
   ])("a %s model under %s pressure, just freed %p, busy %p: %s", (state, pressure, freed, busy, word) => {
     expect(F.stripWord(state, pressure, freed, busy)[0]).toBe(word)
   })
+
+  test("only a model that is loading looks like one: a busy one has nothing to wait for", () => {
+    expect(F.stripWord("running", "healthy", false, true)).toEqual(["Busy", "busy"])
+    expect(F.stripWord("starting", "healthy", false, true)[1]).toBe("load")
+  })
 })
 
 test.each([
