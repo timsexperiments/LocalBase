@@ -97,8 +97,10 @@ export const STUDIO_JOURNEYS: ReadonlyArray<Journey> = [
       const file = join(dir, "exports.wav")
       await Bun.write(file, wav(4))
       await tab.open("/app/studio/transcribe")
+      const earlier = await tab.evaluate(`${NEWEST}?.id ?? ""`)
       await tab.chooseFile("form[data-transcribe] input[type=file]", file)
-      await tab.until("the transcript", `!!${NEWEST}?.querySelector("[data-seek]")`, 30_000)
+      const made = `${NEWEST}?.id !== ${JSON.stringify(earlier)} && !!${NEWEST}?.querySelector("[data-seek]")`
+      await tab.until("the transcript", made, 30_000)
       await tab.open("/app/studio/transcribe")
       const exports = await tab.evaluate(`(async () => {
         const files = {};
