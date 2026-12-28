@@ -71,7 +71,7 @@ describe("serving assets", () => {
     }
     const imported = new URL("./chat-core.js", `http://localhost${src}`).pathname
     expect(await cache(imported)).toEqual([200, "public, max-age=31536000, immutable"])
-    expect(await cache(imported.replace(/[0-9a-f]{12}/, "000000000000"))).toEqual([200, "no-cache"])
+    expect(await cache(imported.replace(/[0-9a-f]{12}/, "000000000000"))).toEqual([200, "no-store"])
   })
 
   test("text is compressed for a browser that asks", async () => {

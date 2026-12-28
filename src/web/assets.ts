@@ -223,7 +223,9 @@ export const serveAsset = (r: Req, w: Res): void => {
   const type = TYPES[name.slice(name.lastIndexOf(".") + 1)] ?? "application/octet-stream"
   w.headers.set("Content-Type", type)
   const immutable = folder === scriptsVersion() || r.queryGet("v") === versionOf(name) || name.startsWith("fonts/")
-  w.headers.set("Cache-Control", immutable ? "public, max-age=31536000, immutable" : "no-cache")
+  // Another version's address must never keep these bytes: that version may be installed again.
+  const changing = folder === undefined ? "no-cache" : "no-store"
+  w.headers.set("Cache-Control", immutable ? "public, max-age=31536000, immutable" : changing)
   if (!type.startsWith("text/") && type !== "image/svg+xml") return w.write(bytes)
   w.headers.set("Vary", "Accept-Encoding")
   if (!r.header("Accept-Encoding").includes("gzip")) return w.write(bytes)
