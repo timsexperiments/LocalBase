@@ -9,7 +9,7 @@ import {
 } from "./chat-core.js";
 import { attachmentAccept, chatRequestError, readAttachments } from "./attachments.js";
 import { build, parse } from "./markdown.js";
-import { appendDictation, dictationUnavailable, startRecording, transcribe } from "./dictation.js";
+import { appendDictation, dictationUnavailable, NO_SPEECH, startRecording, transcribe } from "./dictation.js";
 import { SessionRequiredError, api, generationTools, jsonRequest, modelGenerationSettings, modelName, runChat, toolModels } from "./tools.js";
 import { settingsFields } from "./generation.js";
 import * as runs from "./runs.js";
@@ -924,6 +924,8 @@ async function startDictation() {
     if (dictation === operation) paintNote();
   };
   try {
+    // The microphone doesn't wait for this, and names are only a help: dictation goes on without them.
+    const names = import("./dictation-context.js").catch(() => null);
     const recording = await startRecording({ signal });
     if (signal.aborted) {
       recording.cancel();
@@ -934,9 +936,11 @@ async function startDictation() {
     const audio = await recording.finished;
     if (signal.aborted) return;
     phase("transcribing");
-    const text = await transcribe(audio, dictationModel, signal, apiError);
+    const context = (await names)?.dictationContext([...active.messages.slice(-8).map((m) => m.text), input.value]);
     if (signal.aborted) return;
-    if (!text.trim()) showError("No speech was recognized. Try again.");
+    const text = await transcribe(audio, dictationModel, signal, apiError, context);
+    if (signal.aborted) return;
+    if (!text.trim()) showError(NO_SPEECH);
     else {
       input.value = appendDictation(input.value, text);
       grow();

@@ -3315,14 +3315,24 @@
               "partCount": 1,
               "quant": "Q5_0",
               "modelId": "whisper-large-v3-turbo-q5_0",
-              "existing": null,
+              "existing": "built-in",
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 2,
                 "message": "Leaves 62.0 GiB to spare (estimate)"
               },
               "start": null,
-              "annotation": null
+              "annotation": {
+                "repo": "ggerganov/whisper.cpp",
+                "revision": "5359861c739e955e79d9a303bcbc70fb988958b1",
+                "file": "ggml-large-v3-turbo-q5_0.bin",
+                "status": "qualified",
+                "modelId": "whisper-large-v3-turbo-q5_0",
+                "recipe": null,
+                "unsupportedCapabilities": [],
+                "memoryPeaks": [],
+                "revisionMatch": true
+              }
             },
             {
               "path": "ggml-large-v3-turbo-q8_0.bin",
@@ -3732,6 +3742,19 @@
         {
           "repo": "ggerganov/whisper.cpp",
           "revision": "5359861c739e955e79d9a303bcbc70fb988958b1",
+          "file": "ggml-large-v3-turbo-q5_0.bin",
+          "modelId": "whisper-large-v3-turbo-q5_0",
+          "status": "qualified",
+          "revisionMatch": true,
+          "unsupportedCapabilities": [],
+          "memoryPeaks": [],
+          "recipe": null,
+          "displayName": "Whisper Large V3 Turbo (compact)",
+          "installable": false
+        },
+        {
+          "repo": "ggerganov/whisper.cpp",
+          "revision": "5359861c739e955e79d9a303bcbc70fb988958b1",
           "file": "ggml-large-v3-turbo.bin",
           "modelId": "whisper-large-v3-turbo",
           "status": "qualified",
@@ -3751,19 +3774,6 @@
           ],
           "recipe": null,
           "displayName": "Whisper Large V3 Turbo",
-          "installable": false
-        },
-        {
-          "repo": "ggerganov/whisper.cpp",
-          "revision": "5359861c739e955e79d9a303bcbc70fb988958b1",
-          "file": "ggml-tiny-q8_0.bin",
-          "modelId": "whisper-tiny-q8_0",
-          "status": "verified",
-          "revisionMatch": true,
-          "unsupportedCapabilities": [],
-          "memoryPeaks": [],
-          "recipe": null,
-          "displayName": null,
           "installable": false
         }
       ]

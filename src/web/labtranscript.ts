@@ -207,6 +207,9 @@ export const sttModels = Effect.fnUntraced(function* (u: UI) {
 export const transcriptCaption = (file: string): string =>
   file === "" || file.startsWith("recording") ? "Recording" : file
 
+export const noSpeech = (caption: string): string =>
+  "No speech was heard" + (caption === "Recording" ? ". Check your microphone." : " in this file.")
+
 /** The words with each changed line put in its old place, so what stands between the lines stays. */
 export const correctedText = (text: string, before: ReadonlyArray<string>, after: ReadonlyArray<string>): string => {
   let out = ""

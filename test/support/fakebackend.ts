@@ -17,6 +17,8 @@
  * - GGML_FAKE_CHAT_LOG=<path> gets each chat's body and traceparent header as one JSON line.
  * - GGML_FAKE_TOOL_CALLS makes every chat model one that calls tools.
  * - GGML_FAKE_VIDEO_LOG=<path> gets each submitted video job's body as one JSON line.
+ * - GGML_FAKE_TRANSCRIPTION_LOG=<path> gets each transcription's text fields as one JSON line.
+ * - GGML_FAKE_USAGE is what it answers to --help, in place of whisper-server's options for speech.
  * - GGML_FAKE_PLACEMENT_BUG=cuda0 reports the first expert tensor on CUDA0.
  * - GGML_FAKE_COMPUTE_MIB sets the reported CUDA0 compute buffer (100).
  * - GGML_FAKE_GPUS=<name>@<pci>,... are the Vulkan GPUs it lists, can be told to use and says it uses.
@@ -31,7 +33,7 @@
 import { existsSync } from "node:fs"
 import { chat, embeddings } from "./fakebackend/chat.ts"
 import { decisions } from "./fakebackend/decisions.ts"
-import { images, speech, transcription } from "./fakebackend/media.ts"
+import { images, speech, transcription, WHISPER_USAGE } from "./fakebackend/media.ts"
 import { placementLines } from "./fakebackend/placement.ts"
 import { type Handler, say, stringify, text } from "./fakebackend/wire.ts"
 import { videoJob, videoSubmit } from "./fakebackend/video.ts"
@@ -55,7 +57,10 @@ for (let i = 0; i < args.length; i++) {
     console.log(process.env["GGML_FAKE_CAPABILITIES"] ?? "")
     process.exit(0)
   }
-  if (flag === "--help") process.exit(0)
+  if (flag === "--help") {
+    console.log(process.env["GGML_FAKE_USAGE"] ?? WHISPER_USAGE)
+    process.exit(0)
+  }
   if (flag === "--list-devices") {
     console.log("Available devices:")
     for (const { device, name } of gpus) console.log(`  ${device}: ${name} (12288 MiB, 11899 MiB free)`)
@@ -121,7 +126,7 @@ const routes: Record<string, Handler> = {
   "POST /v1/images/generations": images.generate,
   "POST /v1/images/edits": images.edit,
   "POST /v1/generate": speech,
-  "POST /inference": transcription,
+  "POST /inference": transcription(args.includes("--vad")),
   "POST /sdcpp/v1/vid_gen": videoSubmit
 }
 

@@ -2,16 +2,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** Holds a backend to the NVIDIA GPU its model was planned for, by the means its program supports. */
 import { Effect } from "effect"
-import * as ChildEnv from "../childenv/childenv.ts"
-import { output, spawner } from "../memory/process.ts"
 import { type GPUMemory, plannedGpu } from "../memory/specs.ts"
 import { PlacementError } from "../placement/placement.ts"
 import type { LaunchCommand } from "./backend.ts"
+import { askProgram } from "./command.ts"
 import { LaunchError } from "./errors.ts"
 import { PLACEMENT_SETTLE_MS, type Process, startupLogWith } from "./process.ts"
 import { gpuAccelerator, type Target } from "./target.ts"
-
-const QUESTION_TIMEOUT = "10 seconds"
 
 /** What a build that takes --require-gpu-pci answers to --localbase-capabilities. */
 const PCI_CAPABILITY: Readonly<Record<string, string>> = {
@@ -23,13 +20,6 @@ const PCI_CAPABILITY: Readonly<Record<string, string>> = {
 const LIST_DEVICES = ["--host", "127.0.0.1", "--port", "1", "--list-devices"]
 const LISTED_DEVICE = /^\s+(\w+): (.+) \(\d+ MiB, \d+ MiB free\)$/gm
 const DEVICE_IN_USE = /using device (\S+) \(.*\) \(([^()]+)\) - \d+ MiB free/g
-
-const ask = Effect.fnUntraced(function* (command: LaunchCommand, args: ReadonlyArray<string>) {
-  const env = { ...ChildEnv.inherited(), ...command.env }
-  return yield* output(yield* spawner, command.bin, args, { env }).pipe(
-    Effect.timeoutOrElse({ duration: QUESTION_TIMEOUT, orElse: () => Effect.succeed(undefined) })
-  )
-})
 
 /**
  * The name llama.cpp gives the GPU. It lists devices by model name alone; the Vulkan loader orders
@@ -58,7 +48,7 @@ const onListedDevice = Effect.fnUntraced(function* (
   gpu: GPUMemory,
   needed: boolean
 ) {
-  const listing = yield* ask(command, LIST_DEVICES)
+  const listing = yield* askProgram(command, LIST_DEVICES)
   if (listing === undefined) return undefined
   const twins = gpus.filter((g) => g.name === gpu.name)
   const device = deviceName(listing, gpu, twins)
@@ -87,7 +77,7 @@ const onListedDevice = Effect.fnUntraced(function* (
 })
 
 const byPciAddress = Effect.fnUntraced(function* (command: LaunchCommand, gpu: GPUMemory, capability: string) {
-  const answer = yield* ask(command, ["--localbase-capabilities"])
+  const answer = yield* askProgram(command, ["--localbase-capabilities"])
   if (answer?.trim() !== capability) return undefined
   return { ...command, args: [...command.args, "--require-gpu-pci", gpu.pci] }
 })

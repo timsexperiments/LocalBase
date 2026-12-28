@@ -19,5 +19,11 @@ const models: ReadonlyArray<JsonObject> = feed.models as ReadonlyArray<JsonObjec
 /** The entries on offer, in order.txt order. */
 export const builtInEntries = (): ReadonlyArray<JsonObject> => models.slice(0, BUILT_IN_FILES.length)
 
+/** The name of a model that was in the catalog and no longer is, or undefined. */
+export const retiredName = (id: string): string | undefined => {
+  const entry = models.slice(BUILT_IN_FILES.length).find((m) => m["modelId"] === id)
+  return entry && String(entry["displayName"])
+}
+
 /** Every id the published feed describes; a downloaded feed may not provide any of them. */
 export const reservedIds = (): ReadonlySet<string> => new Set(models.map((m) => String(m["modelId"])))

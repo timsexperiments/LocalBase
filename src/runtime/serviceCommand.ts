@@ -2,45 +2,25 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** The command line for a media backend, chosen by its adapter. */
 import { Effect } from "effect"
+import type { ChildProcessSpawner } from "effect/process"
 import { join } from "node:path"
-import { BACKEND_KEY_VARIABLE, bearerKey, keyAndSecretPath } from "./access.ts"
-import { type CommandContext, installedBinary, type ServiceCommand } from "./command.ts"
+import { BACKEND_KEY_VARIABLE, bearerKey } from "./access.ts"
+import type { ServiceCommand } from "./command.ts"
 import { failure, type RuntimeFailure } from "./errors.ts"
 import { sdServerCommand } from "./image.ts"
 import type { Life } from "./life.ts"
 import { crispasrCommand, type SpeechContext, ttsServerCommand } from "./speech.ts"
-import { cpuOnlyBackend, replaceTemplates, type Target, taskOf, weights } from "./target.ts"
+import { replaceTemplates, type Target, taskOf, weights } from "./target.ts"
+import { type TranscriptionContext, whisperCommand } from "./transcription.ts"
 import { sdVideoCommand, type VideoContext } from "./video.ts"
 
-export const whisperCommand = (
-  c: CommandContext,
-  life: Life,
-  t: Target,
-  host: string,
-  port: number,
-  file: string
-): Effect.Effect<ServiceCommand, RuntimeFailure> =>
-  Effect.map(installedBinary(c, life, "whisper-server", t), (bin) => {
-    const access = keyAndSecretPath(BACKEND_KEY_VARIABLE)
-    const device = cpuOnlyBackend(t.backend) ? ["--no-gpu"] : []
-    return {
-      name: "whisper-server",
-      bin,
-      dir: "",
-      args: ["--model", file, "--host", host, "--port", String(port), "--request-path", access.basePath, ...device],
-      access,
-      health: "/health",
-      startupMs: 0
-    }
-  })
-
 export const serviceCommand = (
-  c: CommandContext & SpeechContext & VideoContext,
+  c: SpeechContext & TranscriptionContext & VideoContext,
   life: Life,
   t: Target,
   host: string,
   port: number
-): Effect.Effect<ServiceCommand, RuntimeFailure> => {
+): Effect.Effect<ServiceCommand, RuntimeFailure, ChildProcessSpawner.ChildProcessSpawner> => {
   const d = t.backend
   const m = c.modality
   const w = weights(t)

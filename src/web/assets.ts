@@ -31,6 +31,7 @@ import s19 from "../../assets/web/static/js/connect.js" with { type: "file" }
 import s20 from "../../assets/web/static/js/decision-read.js" with { type: "file" }
 import s21 from "../../assets/web/static/js/decisions.js" with { type: "file" }
 import s22 from "../../assets/web/static/js/dictation.js" with { type: "file" }
+import s_dictation_context from "../../assets/web/static/js/dictation-context.js" with { type: "file" }
 import s23 from "../../assets/web/static/js/discover.js" with { type: "file" }
 import s24 from "../../assets/web/static/js/generation.js" with { type: "file" }
 import s25 from "../../assets/web/static/js/icon-names.js" with { type: "file" }
@@ -104,6 +105,7 @@ export const STATIC_FILES: ReadonlyArray<readonly [string, string]> = [
   ["js/decision-read.js", s20],
   ["js/decisions.js", s21],
   ["js/dictation.js", s22],
+  ["js/dictation-context.js", s_dictation_context],
   ["js/discover.js", s23],
   ["js/generation.js", s24],
   ["js/icon-names.js", s25],

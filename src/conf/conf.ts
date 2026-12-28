@@ -55,8 +55,8 @@ export const enableInstalled = (c: Config, s: Spec, cat: Catalog, installed: (s:
 }
 
 /**
- * A fresh configuration for root. The STT default is the third smallest STT model
- * that fits memoryGB.
+ * A fresh configuration for root. The STT default is the smallest STT model that
+ * fits memoryGB.
  */
 export const defaultConfig = (root: string, memoryGB: number, cat: Catalog): Config => {
   const memory = { totalGb: memoryGB, unified: true }
@@ -68,7 +68,7 @@ export const defaultConfig = (root: string, memoryGB: number, cat: Catalog): Con
     )
   // Array.prototype.sort is stable.
   fitting.sort((a, b) => a.storageGb - b.storageGb)
-  const pick = fitting.length > 2 ? fitting[2] : fitting[0]
+  const pick = fitting[0]
   if (pick !== undefined) stt = pick.modelId
   return {
     root,

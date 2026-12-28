@@ -30,12 +30,13 @@ function encodeWav(samples, rate) {
 
 /** `max` seconds at most: a recorder runs on for a moment after it is told to stop. */
 async function toWav(blob, rate, max = Infinity) {
-  const context = new AudioContext();
+  // Decoding filters out what a lower rate can't hold. A buffer source doesn't, and turns it into noise.
+  const context = rate ? new OfflineAudioContext(1, 1, rate) : new AudioContext();
   let decoded;
   try {
     decoded = await context.decodeAudioData(await blob.arrayBuffer());
   } finally {
-    context.close();
+    context.close?.();
   }
   const target = rate || decoded.sampleRate;
   const seconds = Math.min(decoded.duration, max);

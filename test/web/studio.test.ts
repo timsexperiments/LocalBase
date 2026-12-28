@@ -397,6 +397,20 @@ describe("a transcript", () => {
     expect((await files())[0]).toBe("Ana called.\nShe'll be late.\n")
   })
 
+  test("without words says so, has nothing to correct or export, and can be tried again", async () => {
+    const { studio, save, files } = await openTranscript({ text: "", segments: [] })
+    const says = ["No speech was heard in this file.", "Try again"]
+    expectText((await studio.get("/app/lab/runs/run_1")).body, says, ["Correct the words", "Export", "alert"])
+    expectText((await studio.get(`${SEND}/run_1/edit`)).body, says, ['name="line"'])
+    expect((await save(["Hello"])).headers.get("HX-Retarget")).toBe("#lab-result")
+    expect(await files()).not.toContainEqual(expect.stringContaining("Hello"))
+    expect((await studio.get("/app/lab/runs/run_1/export?format=txt")).status).toBe(404)
+
+    studio.api.clear()
+    expect((await studio.post(`${SEND}/run_1/again`)).headers.get("HX-Retarget")).toBe("#lab-items")
+    expect(studio.api.changes[0]!.text).toContain(`name="prompt"\r\n\r\nAna Kovač, Rijeka\r\n`)
+  })
+
   test("keeps what was typed when it can't be saved", async () => {
     const { studio, save, files } = await openTranscript({ text, segments: heard })
     const before = await files()
