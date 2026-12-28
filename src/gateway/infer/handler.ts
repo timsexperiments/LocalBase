@@ -52,6 +52,8 @@ export interface LLMRuntime {
 export interface ServiceLease extends Endpoint {
   readonly modelId: string
   readonly target: Target
+  /** A transcription backend that passes over audio without speech. */
+  readonly detectsVoice: boolean
   readonly waitedMs: number
   release(): void
   interrupted(): boolean

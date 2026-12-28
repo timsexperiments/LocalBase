@@ -2,7 +2,7 @@
   "format": "localbase-catalog-feed",
   "schemaVersion": 2,
   "minReaderVersion": 2,
-  "sha256": "d23294356eb65d09f1e5d446555e07604eab1ebffaf0a96961c456913b5d6bac",
+  "sha256": "49b6d54ec61be77083f5c78d1f4f81aa992cdfa0f303bb5f24df52a05aabd718",
   "models": [
     {
       "modelId": "qwen3.5-4b-q4_k_m",
@@ -341,6 +341,41 @@
       "commercialStatus": "open",
       "catch": "MIT License.",
       "notes": "whisper.cpp ggml Q8_0 conversion of OpenAI Whisper base (74M parameters, multilingual). File header: 6 encoder and 6 decoder layers, 80 mel bins. Vocabulary and mel filters are bundled; no Core ML encoder required."
+    },
+    {
+      "modelId": "whisper-large-v3-turbo-q5_0",
+      "displayName": "Whisper Large V3 Turbo (compact)",
+      "kind": "stt",
+      "provider": "OpenAI/ggml",
+      "family": "Whisper",
+      "version": "large-v3-turbo",
+      "size": "large",
+      "quant": "Q5_0",
+      "storageGb": 0.57,
+      "source": "https://huggingface.co/ggerganov/whisper.cpp",
+      "repositoryRevision": "5359861c739e955e79d9a303bcbc70fb988958b1",
+      "artifacts": [
+        {
+          "sourcePath": "ggml-large-v3-turbo-q5_0.bin",
+          "filename": "ggml-large-v3-turbo-q5_0.bin",
+          "expectedSizeBytes": 574041195,
+          "sha256": "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2",
+          "role": "primary"
+        }
+      ],
+      "inputModalities": [
+        "audio"
+      ],
+      "outputModalities": [
+        "text"
+      ],
+      "capabilities": [
+        "speech-to-text",
+        "multilingual"
+      ],
+      "commercialStatus": "open",
+      "catch": "MIT License.",
+      "notes": "whisper.cpp ggml Q5_0 conversion of OpenAI Whisper large-v3-turbo (809M parameters, multilingual): large-v3 with the decoder reduced from 32 to 4 layers. File header: 32 encoder and 4 decoder layers, 128 mel bins. Vocabulary and mel filters are bundled; no Core ML encoder required."
     },
     {
       "modelId": "whisper-large-v3-turbo",
@@ -3457,6 +3492,14 @@
       "revision": "5359861c739e955e79d9a303bcbc70fb988958b1",
       "file": "ggml-base-q8_0.bin",
       "modelId": "whisper-base-q8_0",
+      "kind": "stt",
+      "status": "qualified"
+    },
+    {
+      "repo": "ggerganov/whisper.cpp",
+      "revision": "5359861c739e955e79d9a303bcbc70fb988958b1",
+      "file": "ggml-large-v3-turbo-q5_0.bin",
+      "modelId": "whisper-large-v3-turbo-q5_0",
       "kind": "stt",
       "status": "qualified"
     },

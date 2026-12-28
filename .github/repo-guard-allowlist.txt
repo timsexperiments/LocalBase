@@ -10,3 +10,5 @@ assets/web/static/fonts/newsreader-latin-wght-v1.woff2
 # The README's screenshots, from the browser suite's scratch gateway.
 docs/images/chat.png
 docs/images/get-models.png
+# The voice detector that keeps silence out of transcripts. It is embedded, so it works offline.
+assets/runtime/silero-vad-v5.1.2.bin

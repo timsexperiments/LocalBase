@@ -6,12 +6,22 @@ See the [versioning policy](docs/versioning.md) for what is stable before 1.0.
 
 ## [Unreleased]
 
+### Added
+
+- **Dictation in Chat gets names right.** The transcription model is told the names and unusual words in your draft and recent messages. They go nowhere else.
+- **Whisper Large V3 Turbo (compact)** in the catalog, now the best transcription model for most computers. It is a third of the size of the full one. The full one stays for translation.
+- **Models and Transcribe say when your transcription model has left the catalog** and more accurate ones are available. Nothing is switched for you.
+
 ### Changed
 
+- **Transcription API:** a recording with no speech gives empty text. `verbose_json` no longer has `language_probabilities`, has `detected_language` only with `language=auto`, and has `words` in its segments only when you ask for word times. `prompt` is ignored with word times, or with your own `whisper-server` if it can't detect speech.
 - **A model loads smaller or slower before it is refused.** When memory is short, a chat model gives up its prompt cache, then some of its context. On a Mac it may then take part of the memory kept for the computer, as long as macOS reports no pressure. Chat says when that happened. See [the memory reserve](docs/memory-reserve-guide.md#when-memory-is-short).
 
 ### Fixed
 
+- **Silence no longer becomes words.** Transcripts of silence, noise or music had "[BLANK_AUDIO]" or made-up words such as "Thank you." Pages now say that no speech was heard.
+- **Subtitle times start where the speech does,** not in the silence before it, and long words are no longer split in two.
+- **Recordings are clearer to the transcription model.** Turning them into 16 kHz audio in the browser folded high sounds back in as noise.
 - **Decisions shows why a decision failed** and offers "Try again" when trying again can help. Before, the page went on saying "Deciding…".
 - **Memory is shown in GiB, and downloads, files and disk space in GB.** Pages and commands mixed the two, so the same model had two sizes.
 - **The Backends page starts with what this computer can use.** Backends for other computers are in a list of their own.

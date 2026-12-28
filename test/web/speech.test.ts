@@ -19,7 +19,7 @@ import {
   wavePeaks
 } from "../../src/web/labspeech.ts"
 import { segment, transcriptSRT, transcriptVTT } from "../../src/web/labtranscript.ts"
-import { type Reply, bytes, expectText, openApp } from "./harness.ts"
+import { type Reply, bytes, computer, expectText, openApp } from "./harness.ts"
 
 const RATE = 24000
 const FORMAT = { Channels: 1, Bits: 16, Rate: RATE }
@@ -238,5 +238,46 @@ describe("a transcript", () => {
     const app = openApp()
     await app.upload("/app/lab/transcribe", language === undefined ? {} : { language }, { file: ["a.wav", "RIFF"] })
     expect(app.api.last.text).toContain(`name="language"\r\n\r\n${want}\r\n`)
+  })
+
+  test.each([
+    ["recording.wav", "No speech was heard. Check your microphone."],
+    ["talk.wav", "No speech was heard in this file."]
+  ])("of silence in %s says so", async (file, says) => {
+    const direct = openApp({ api: { "POST /v1/audio/transcriptions": { text: "" } } })
+    expectText((await direct.upload("/app/lab/transcribe", {}, { file: [file, "RIFF"] })).body, [says])
+
+    const run = { id: "run_1", target: "/v1/audio/transcriptions", status: "queued" }
+    const app = openApp({
+      api: {
+        "GET /_localbase/runs": ({ path }) =>
+          path.endsWith("/result") ? { text: "", segments: [] } : path.endsWith("/run_1") ? run : { data: [run] },
+        "POST /_localbase/runs/v1/": [202, run]
+      }
+    })
+    await app.upload("/app/lab/transcribe", {}, { file: [file, "RIFF"] })
+    run.status = "completed"
+    for (let poll = 0; poll < 2; poll++)
+      expectText((await app.get("/app/lab/runs/run_1")).body, [says], ["data-transcript", "every 2s", "alert"])
+    expect(app.api.calls.filter((c) => c.path.endsWith("/result"))).toHaveLength(1)
+  })
+})
+
+describe("a transcription model that left the catalog", () => {
+  const using = async (stt: string, as?: ReadonlyArray<string>) => {
+    const deps = await computer({ active: { stt } })
+    return openApp({ ...deps, ...(as && { as }) })
+  }
+  const NOTICE = "Whisper Tiny (English) is no longer in the catalog."
+
+  test.each(["/app/models", "/app/studio/transcribe"])("is named on %s, with a way to others", async (page) => {
+    const { main } = await (await using("whisper-tiny-en-q8_0")).get(page)
+    expectText(main, [NOTICE, `href="/app/models/get?filter=transcription"`])
+    expectText((await (await using("whisper-base-q8_0")).get(page)).main, [], ["no longer in the catalog"])
+  })
+
+  test("is not named to someone who can't change it", async () => {
+    const app = await using("whisper-tiny-en-q8_0", ["inference:transcription"])
+    expectText((await app.get("/app/studio/transcribe")).main, [], [NOTICE])
   })
 })

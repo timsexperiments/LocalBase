@@ -205,7 +205,7 @@ export const environment = {
   }),
   whisperServer: variable("LOCALBASE_WHISPER_SERVER", path, "", {
     defaultText: MANAGED,
-    help: "Your own `whisper-server`"
+    help: "Your own `whisper-server`. One without `--vad` and `--no-language-probabilities` can make up words for silence, and gets no `prompt`"
   }),
   sdServer: variable("LOCALBASE_SD_SERVER", path, "", { defaultText: MANAGED, help: "Your own `sd-server`" }),
   ttsServer: variable("LOCALBASE_TTS_SERVER", path, "", { defaultText: MANAGED, help: "Your own `tts-server`" }),

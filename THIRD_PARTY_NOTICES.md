@@ -10,6 +10,7 @@ LocalBase is licensed under AGPL-3.0-or-later. Release archives carry this file 
 | Tailwind CSS (compiled output) | 4.3.3 | MIT | <https://github.com/tailwindlabs/tailwindcss> |
 | Figtree font | Variable, Latin subset | OFL-1.1 | <https://github.com/erikdkennedy/figtree> and `assets/web/static/fonts/` |
 | Newsreader font | Variable, Latin subset | OFL-1.1 | <https://github.com/productiontype/Newsreader> and `assets/web/static/fonts/` |
+| Silero VAD | 5.1.2, converted for whisper.cpp | MIT | <https://github.com/snakers4/silero-vad> and <https://huggingface.co/ggml-org/whisper-vad> |
 | Bun runtime | With its license text | MIT, with components under other licenses | <https://github.com/oven-sh/bun> |
 | Effect and its Bun and SQLite packages | With its license text | MIT | <https://github.com/Effect-TS/effect> |
 | ws | With its license text | MIT | <https://github.com/websockets/ws> |
@@ -39,6 +40,29 @@ LocalBase doesn't redistribute model weights. See [model licenses](docs/model-li
 MIT License
 
 Copyright (c) Tailwind Labs, Inc.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of
+this software and associated documentation files (the "Software"), to deal in
+the Software without restriction, including without limitation the rights to
+use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software is furnished to do so,
+subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
+FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN
+AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+## Silero VAD license
+
+MIT License
+
+Copyright (c) 2020-present Silero Team
 
 Permission is hereby granted, free of charge, to any person obtaining a copy of
 this software and associated documentation files (the "Software"), to deal in

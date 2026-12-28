@@ -27,12 +27,13 @@ function encodeWav(samples, rate) {
 }
 
 async function toWav(blob, rate) {
-  const context = new AudioContext();
+  // Decoding filters out what a lower rate can't hold. A buffer source doesn't, and turns it into noise.
+  const context = rate ? new OfflineAudioContext(1, 1, rate) : new AudioContext();
   let decoded;
   try {
     decoded = await context.decodeAudioData(await blob.arrayBuffer());
   } finally {
-    context.close();
+    context.close?.();
   }
   const target = rate || decoded.sampleRate;
   const frames = Math.ceil(decoded.duration * target);

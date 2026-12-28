@@ -25,6 +25,7 @@ test.each([
   ["qwen3-embedding-0.6b-q8_0", 2, "estimate", "ctx=8192;slots=1;kv=f16/f16"],
   ["clef-q4_k_m", 23, "estimate", "ctx=8192;slots=1;kv=q8_0/q8_0"],
   ["whisper-base-q8_0", 1, "estimate", "default"],
+  ["whisper-large-v3-turbo-q5_0", 2, "estimate", "default"],
   ["whisper-large-v3-turbo", 2, "measured", "default"],
   ["z-image-turbo-q4_0", 13, "measured", "default"]
 ])("%s fits with %d GB from its %s", (modelId, minVramGb, source, launchShape) => {

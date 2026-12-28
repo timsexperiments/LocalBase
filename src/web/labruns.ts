@@ -18,7 +18,7 @@ import { isObject } from "../shared/guards.ts"
 import { RESULT_TTL, decodeBase64, labOutcome, ownerOf, results } from "./lab.ts"
 import { type ImageRequest, IMAGE_SHAPES, changeByID, lookByID } from "./labimage.ts"
 import { type SpeechJob, type WaveBar, speechItems } from "./labspeech.ts"
-import { type LabSegment, languageName, segment } from "./labtranscript.ts"
+import { type LabSegment, languageName, noSpeech, segment } from "./labtranscript.ts"
 import { type VideoRequest, videoItems } from "./labvideo.ts"
 
 /** The media routes a Lab run may target, by tool. */
@@ -78,6 +78,8 @@ export interface NoteData {
   translated: boolean
   language: string
   segments: Array<LabSegment>
+  /** The recording had no words, so `text` stays empty. */
+  silent: boolean
   pictures: Array<LabPicture>
 }
 
@@ -138,6 +140,7 @@ export class LabNotes {
         translated: false,
         language: "",
         segments: [],
+        silent: false,
         pictures: []
       },
       collecting: Semaphore.makeUnsafe(1)
@@ -430,14 +433,16 @@ export const labItem = Effect.fnUntraced(function* (u: UI, r: Req, run: LabRun) 
       yield* held.collecting.withPermit(
         Effect.gen(function* () {
           const d = held.data
-          if (d.result === "" && d.text === "" && d.pictures.length === 0) yield* collect(u, r, run, tool, held)
+          if (d.result === "" && d.text === "" && !d.silent && d.pictures.length === 0)
+            yield* collect(u, r, run, tool, held)
         })
       )
       const d = held.data
       const pictures = d.pictures.filter((p) => !p.Removed)
       v.Pictures = pictures
       if (tool === "image" && pictures.length > 0) v.Image = (pictures[0] as LabPicture).URL
-      else if (d.text !== "" || tool === "transcribe") {
+      else if (d.silent) v.Message = noSpeech(v.Caption)
+      else if (d.text !== "") {
         v.Transcript = d.text
         v.Segments = [...d.segments]
         v.Language = languageName(d.language)
@@ -478,14 +483,14 @@ const collect = Effect.fnUntraced(function* (u: UI, r: Req, run: LabRun, tool: s
       return
     }
     case "transcribe": {
-      let text = str(field(out, "text")).trim()
-      if (text === "") text = "(No speech was recognized.)"
+      const text = str(field(out, "text")).trim()
       const segments: Array<LabSegment> = []
       for (const seg of records(field(out, "segments"))) {
         const t = str(seg.text).trim()
         if (t !== "") segments.push(segment(optionalNumber(seg.start) ?? 0, optionalNumber(seg.end) ?? 0, t))
       }
       note.data.text = text
+      note.data.silent = text === ""
       note.data.language = str(field(out, "language"))
       note.data.segments.push(...segments)
     }

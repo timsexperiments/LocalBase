@@ -1,9 +1,10 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { expect, test } from "bun:test"
+import { describe, expect, test } from "bun:test"
 import { script } from "./support.ts"
 
 const { appendDictation, encodePcm16Wav, dictationForm } = await script("dictation")
+const { dictationContext } = await script("dictation-context")
 
 test.each([
   ["", "hello", "hello"],
@@ -33,4 +34,38 @@ test.each([
 test("the model is asked to detect the language", () => {
   const form: FormData = dictationForm(new Blob(["x"], { type: "audio/wav" }), "m")
   expect([form.get("model"), form.get("language"), form.get("response_format")]).toEqual(["m", "auto", "json"])
+})
+
+test.each([
+  ["", null],
+  ["Siobhan, Qwen.", "Siobhan, Qwen."]
+])("context %j is sent as %p", (context, sent) => {
+  expect((dictationForm(new Blob(["x"]), "m", context) as FormData).get("prompt")).toBe(sent)
+})
+
+describe("the context of a dictation", () => {
+  test.each([
+    ["names, the newest last", ["Siobhan met Torri.", "Now ask Siobhan about "], "Torri, Siobhan."],
+    ["code terms", ["set API_KEY and llama.cpp for gpt4 in `bun`"], "API_KEY, llama.cpp, gpt4, bun."],
+    ["a possessive name", ["that is Siobhan’s laptop"], "Siobhan."],
+    ["words that only start a sentence", ["Please do it. Thanks! Build it, then build again."], ""],
+    ["code, addresses and keys", ["see\n```ts\nconst Foo = 1\n``` https://Example.com/Bar a1B2c3D4e5 me@Corp.com"], ""],
+    ["an unfinished code block", ["see\n```\nFoo"], ""],
+    ["a chat without capital letters", ["今日はQwenについて話しましょう。"], ""],
+    ["an empty chat", ["", ""], ""]
+  ])("of %s", (_, texts, want) => {
+    expect(dictationContext(texts)).toBe(want)
+  })
+
+  test("keeps the newest names when there are too many", () => {
+    const names = Array.from(
+      { length: 200 },
+      (_, i) => `Name${String.fromCharCode(97 + (i % 26), 97 + Math.floor(i / 26))}`
+    )
+    const texts = Array.from({ length: 10 }, (_, i) => names.slice(i * 20, i * 20 + 20).join(" and "))
+    const kept = (dictationContext(texts) as string).replace(".", "").split(", ")
+    expect(kept.length).toBeGreaterThan(20)
+    expect(kept.length).toBeLessThan(100)
+    expect(kept).toEqual(names.slice(-kept.length))
+  })
 })

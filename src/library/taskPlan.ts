@@ -32,6 +32,10 @@ export const TASKS: Readonly<Record<string, (s: Spec) => boolean>> = {
   video: (s) => s.kind === "video"
 }
 
+/** Two files of the same weights. The catalog lists the one to prefer first, which isn't always the larger. */
+const sameWeights = (a: Spec, b: Spec | undefined) =>
+  a.family === b?.family && a.version === b.version && a.size === b.size
+
 /** The named model can't do the task. */
 export class UnsuitableModelError extends Data.TaggedError("UnsuitableModelError")<{ readonly message: string }> {}
 
@@ -149,7 +153,8 @@ export const planTask = (e: TaskRoot, request: TaskRequest) =>
         reasons.every((reason) => PASSING.includes(reason)) &&
         topology.systemCapacity > 0 &&
         fit.demandBytes + reserve <= topology.systemCapacity &&
-        fileBytes > (best?.fileBytes ?? 0)
+        fileBytes > (best?.fileBytes ?? 0) &&
+        !sameWeights(s, best && e.catalog.byId(best.modelId))
       ) {
         const freeFirst = available >= 0 ? Math.max(fit.demandBytes + reserve - available, 0) : null
         best = { modelId: s.modelId, fileBytes, freeFirst }

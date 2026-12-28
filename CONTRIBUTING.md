@@ -37,6 +37,8 @@ make run
 
 **For changes to runtimes, memory or model launches,** run `bun test/platform/models-check.ts` on a Mac with Apple Silicon. It runs a real model of every kind on a throwaway data directory, and prints a table. It downloads about 15 GB, or less with `--models <dir>`, which copies the files you already have.
 
+**For changes to transcription,** run `bun test/platform/voice-check.ts` on a Mac. It takes about half a minute: silence, noise, names, times and other languages through the real whisper-server.
+
 ## Never touch a real install
 
 Tests and experiments must never use your real data directory, service or port.

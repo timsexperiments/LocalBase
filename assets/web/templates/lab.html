@@ -2,6 +2,7 @@
 {{define "main"}}
 <section aria-labelledby="lab-title" class="lab">
   {{template "page-head" (dict "Href" "/app/studio" "Back" "Studio" "ID" "lab-title" "Title" .ToolName)}}
+  {{template "retired-model" .RetiredModel}}
 
   {{if eq .Tab "decisions"}}{{template "decisions" .}}{{else if eq .Tab "search"}}{{template "search" .}}{{else}}
   <section aria-labelledby="results-title" class="lab-results mt-4">

@@ -94,6 +94,9 @@ export const sttModels = (u: UI): Array<LabModel> => {
 export const transcriptCaption = (file: string): string =>
   file === "" || file.startsWith("recording") ? "Recording" : file
 
+export const noSpeech = (caption: string): string =>
+  "No speech was heard" + (caption === "Recording" ? ". Check your microphone." : " in this file.")
+
 /** Formats seconds for SRT (a comma) or VTT (a dot). */
 const subtitleTime = (seconds: number, mark: string): string => {
   const ms = Math.round(Math.max(seconds, 0) * 1000)

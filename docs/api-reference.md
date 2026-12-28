@@ -59,7 +59,7 @@ Speech to text.
 | `include[]` | list of string |  |  |
 | `language` | string |  | With none, audio is treated as English, even on a multilingual model. Send `auto` to detect, or a code such as `es`. |
 | `model` | string |  |  |
-| `prompt` | string |  |  |
+| `prompt` | string |  | Names and unusual words to spell right. Ignored with word times, or when the runtime can't detect speech. |
 | `response_format` | `json`, `text`, `srt`, `verbose_json`, `vtt` |  |  |
 | `temperature` | number |  |  |
 | `timestamp_granularities[]` | list of `word`, `segment` |  |  |
@@ -94,7 +94,7 @@ Speech to English text.
 | `include[]` | list of string |  |  |
 | `language` | string |  | With none, audio is treated as English, even on a multilingual model. Send `auto` to detect, or a code such as `es`. |
 | `model` | string |  |  |
-| `prompt` | string |  |  |
+| `prompt` | string |  | Names and unusual words to spell right. Ignored with word times, or when the runtime can't detect speech. |
 | `response_format` | `json`, `text`, `srt`, `verbose_json`, `vtt` |  |  |
 | `temperature` | number |  |  |
 | `timestamp_granularities[]` | list of `word`, `segment` |  |  |
@@ -1117,7 +1117,7 @@ The `/v1/audio/transcriptions` body, at most 32 MiB, and that route's permission
 | `include[]` | list of string |  |  |
 | `language` | string |  | With none, audio is treated as English, even on a multilingual model. Send `auto` to detect, or a code such as `es`. |
 | `model` | string |  |  |
-| `prompt` | string |  |  |
+| `prompt` | string |  | Names and unusual words to spell right. Ignored with word times, or when the runtime can't detect speech. |
 | `response_format` | `json`, `text`, `srt`, `verbose_json`, `vtt` |  |  |
 | `temperature` | number |  |  |
 | `timestamp_granularities[]` | list of `word`, `segment` |  |  |
@@ -1154,7 +1154,7 @@ The `/v1/audio/translations` body, at most 32 MiB, and that route's permission. 
 | `include[]` | list of string |  |  |
 | `language` | string |  | With none, audio is treated as English, even on a multilingual model. Send `auto` to detect, or a code such as `es`. |
 | `model` | string |  |  |
-| `prompt` | string |  |  |
+| `prompt` | string |  | Names and unusual words to spell right. Ignored with word times, or when the runtime can't detect speech. |
 | `response_format` | `json`, `text`, `srt`, `verbose_json`, `vtt` |  |  |
 | `temperature` | number |  |  |
 | `timestamp_granularities[]` | list of `word`, `segment` |  |  |

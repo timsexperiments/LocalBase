@@ -68,7 +68,7 @@ export const defaultConfig = (root: string, memoryGB: number, cat: Catalog): Con
     )
   // Array.prototype.sort is stable.
   fitting.sort((a, b) => a.storageGb - b.storageGb)
-  const pick = fitting.length > 2 ? fitting[2] : fitting[0]
+  const pick = fitting[0]
   if (pick !== undefined) stt = pick.modelId
   return {
     root,

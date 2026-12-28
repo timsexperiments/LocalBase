@@ -6137,8 +6137,8 @@
       },
       "Transcription": {
         "type": "object",
-        "description": "`verbose_json` adds `task`, `language`, `duration` and `segments`.",
-        "properties": {"text": {"type": "string"}},
+        "description": "`verbose_json` adds `task`, `language`, `duration` and `segments`, and `detected_language` with `language=auto`.",
+        "properties": {"text": {"type": "string", "description": "Empty when the recording has no speech."}},
         "required": ["text"],
         "additionalProperties": true
       },
@@ -6151,7 +6151,10 @@
             "type": "string",
             "description": "With none, audio is treated as English, even on a multilingual model. Send `auto` to detect, or a code such as `es`."
           },
-          "prompt": {"type": "string"},
+          "prompt": {
+            "type": "string",
+            "description": "Names and unusual words to spell right. Ignored with word times, or when the runtime can't detect speech."
+          },
           "response_format": {"type": "string", "enum": ["json", "text", "srt", "verbose_json", "vtt"]},
           "temperature": {"type": "number", "minimum": 0, "maximum": 1},
           "timestamp_granularities[]": {"type": "array", "items": {"type": "string", "enum": ["word", "segment"]}},

@@ -264,10 +264,12 @@ export interface ComputerOptions {
   readonly installed?: ReadonlyArray<string>
   /** Selected models by kind (default: none). */
   readonly selected?: Record<string, Array<string>>
+  /** The model in use by kind (default: none). */
+  readonly active?: Record<string, string>
 }
 
 /** Deps of a computer with the built-in catalog, a store and memory, and an idle runtime. */
-export const computer = async ({ installed = [], selected = {} }: ComputerOptions = {}) => {
+export const computer = async ({ installed = [], selected = {}, active = {} }: ComputerOptions = {}) => {
   const cat = await catalog()
   const rootDir = installedRoot(cat, ...installed)
   return {
@@ -275,7 +277,7 @@ export const computer = async ({ installed = [], selected = {} }: ComputerOption
     rootDir,
     store: await run(Store.open(join(rootDir, "local-base.db"))),
     memory: controller(new StepHost(48)),
-    llm: idleLLM({ ...emptyConfig(), selected })
+    llm: idleLLM({ ...emptyConfig(), selected, active })
   }
 }
 
