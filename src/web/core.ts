@@ -14,6 +14,7 @@ import type { Catalog } from "../catalog/catalog.ts"
 import { CAPABILITY_LABELS } from "../catalog/annotations.ts"
 import type { Library } from "../library/library.ts"
 import type { Controller } from "../memory/controller.ts"
+import type { GPUMemory } from "../memory/specs.ts"
 import type { DefaultChoice } from "../runtime/llm.ts"
 import type { Snapshot } from "../runtime/supervisor.ts"
 import type { LLMPlan } from "../runtime/plan.ts"
@@ -24,6 +25,7 @@ import { apiFailure, ApiError, type APIResult } from "./api.ts"
 import { assetURL, scriptsVersion, TEMPLATE_FILES, themeColor } from "./assets.ts"
 import { Csrf, sameOriginUI } from "./csrf.ts"
 import * as F from "./funcs.ts"
+import { roomWords } from "./room.ts"
 import { decodeHost, type HostReading, memoryView } from "./host.ts"
 import { Req, Res, httpError, redirect } from "./http.ts"
 import { encodeJSON, parseJSON } from "./json.ts"
@@ -44,6 +46,8 @@ export interface Deps {
   readonly catalog?: Catalog | undefined
   readonly llm?: LLMView | undefined
   readonly memory?: Controller | undefined
+  /** The GPU models are placed on, when it has memory of its own that can be read. */
+  readonly gpu?: Effect.Effect<Pick<GPUMemory, "freeBytes" | "totalBytes"> | undefined> | undefined
   readonly noAuth?: boolean | undefined
   readonly rootDir?: string | undefined
   /** The signed-in browser identity of a request (undefined when none). */
@@ -115,6 +119,7 @@ const SCRIPTS_HEADER = "X-Localbase-Scripts"
 const templateFuncs: Record<string, TemplateFunc> = {
   aboutGib: F.aboutGib,
   asset: assetURL,
+  room: roomWords,
   scriptsVersion,
   canAdmin: (p: PrincipalView | undefined) => p !== undefined && (p.Can("access:read") || p.Can("keys:read")),
   capability: (id: string) => CAPABILITY_LABELS[id] ?? id,
@@ -127,16 +132,30 @@ const templateFuncs: Record<string, TemplateFunc> = {
   initial: F.initial,
   list: (...v: Array<unknown>) => v,
   lower: (s: string) => s.toLowerCase(),
-  mayDetail: F.mayNotFitDetail,
+  /** No backend runs the model yet, so the choice shouldn't be folded away. */
+  needsBackend: (b: { readonly BackendID: string; readonly Unavailable: boolean } | undefined) =>
+    b !== undefined && (b.BackendID === "" || b.Unavailable),
   num: F.num,
   pct: F.pct,
   seconds: (ms: number) => ms / 1000,
   section: F.section,
   size: F.sizeText,
   studioName: (tool: string) => STUDIO_NAMES[tool] ?? "",
+  taskName: (task: string) => TASK_NAMES[task] ?? task,
   themeColor,
   upper: (s: string) => s.toUpperCase(),
   uses: F.usesText
+}
+
+/** What an imported model can do, in words. */
+export const TASK_NAMES: Readonly<Record<string, string>> = {
+  chat: "Chat",
+  embeddings: "Embeddings",
+  decision: "Decisions",
+  image: "Images",
+  video: "Video",
+  speech: "Speech",
+  transcription: "Transcription"
 }
 
 const templates = (...names: Array<string>): Templates =>

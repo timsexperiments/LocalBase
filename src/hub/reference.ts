@@ -54,6 +54,27 @@ export const parseReference = (value: string): Result.Result<Reference, HubError
   return Result.succeed({ repo, selector: m[2] ?? "" })
 }
 
+const HUB_LINK_RE =
+  /^(?:https?:\/\/)?(?:www\.)?(?:huggingface\.co|hf\.co)\/([^/?#\s]+\/[^/?#\s]+)(?:\/(?:blob|resolve|raw)\/[^/?#\s]+\/([^?#\s]+))?/i
+
+/** The repository a person means by a link to it, `hf:<org>/<repo>` or `<org>/<repo>`; undefined for other words. */
+export const pastedRepository = (value: string): Reference | undefined => {
+  const text = trimWhitespace(value)
+  const link = HUB_LINK_RE.exec(text)
+  if (link !== null) {
+    let selector = link[2] ?? ""
+    try {
+      selector = decodeURIComponent(selector)
+    } catch {
+      selector = ""
+    }
+    return validRepoId(link[1] ?? "") ? { repo: link[1] ?? "", selector } : undefined
+  }
+  if (validRepoId(text)) return { repo: text, selector: "" }
+  const reference = parseReference(text)
+  return Result.isSuccess(reference) ? reference.success : undefined
+}
+
 /** A repository file stored in LFS (size and sha256 known). */
 export interface File {
   readonly path: string

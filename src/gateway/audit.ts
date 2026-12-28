@@ -402,5 +402,7 @@ export const voicesChange: ChangeDescriber = (r, _body, response) => {
   return undefined
 }
 
+export const contextSizeChange: ChangeDescriber = () => ({ action: "set", targetKind: "context-size", targetId: "" })
+
 /** Doesn't name the name: it is free text. */
 export const computerNameChange: ChangeDescriber = () => ({ action: "set", targetKind: "computer-name", targetId: "" })

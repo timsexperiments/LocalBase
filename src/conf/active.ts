@@ -21,35 +21,37 @@ export interface RunningConfig {
 }
 
 /**
- * Takes the root's lease, applies `change` to the saved configuration, checks the row, saves it, and
- * hands what was saved to `publish`. Reading under the lease keeps one writer from undoing another's
- * change. `unsaved` is what to start from on a root with no configuration yet.
+ * Applies `change` to the saved configuration, checks the row, saves it, and hands what was saved to
+ * `publish`, for a caller that holds the root's lease. `unsaved` is what to start from on a root with no
+ * configuration yet.
  */
-export const updateConfig = Effect.fnUntraced(function* <E>(
-  rootDir: string,
+export const updateConfigLeased = Effect.fnUntraced(function* <E>(
   sql: SqlClient.SqlClient,
   change: (saved: Config) => Result.Result<void, E>,
   publish: (saved: Config) => Effect.Effect<void>,
   unsaved?: () => Config
 ) {
-  yield* withOperation(
-    rootDir,
-    "update runtime configuration",
-    Effect.gen(function* () {
-      const load = loadConfig(sql)
-      const saved = cloneConfig(
-        yield* unsaved === undefined
-          ? load
-          : load.pipe(Effect.catchTag("NotConfiguredError", () => Effect.succeed(unsaved())))
-      )
-      const changed = change(saved)
-      if (Result.isFailure(changed)) return yield* Effect.fail(changed.failure)
-      const issues = validateRow(saved)
-      if (issues.length > 0) return yield* new InvalidError({ root: saved.root, issues })
-      yield* Effect.uninterruptible(Effect.andThen(saveConfig(sql, saved), publish(saved)))
-    })
+  const load = loadConfig(sql)
+  const saved = cloneConfig(
+    yield* unsaved === undefined
+      ? load
+      : load.pipe(Effect.catchTag("NotConfiguredError", () => Effect.succeed(unsaved())))
   )
+  const changed = change(saved)
+  if (Result.isFailure(changed)) return yield* Effect.fail(changed.failure)
+  const issues = validateRow(saved)
+  if (issues.length > 0) return yield* new InvalidError({ root: saved.root, issues })
+  yield* Effect.uninterruptible(Effect.andThen(saveConfig(sql, saved), publish(saved)))
 })
+
+/** The same, taking the root's lease: reading under it keeps one writer from undoing another's change. */
+export const updateConfig = <E>(
+  rootDir: string,
+  sql: SqlClient.SqlClient,
+  change: (saved: Config) => Result.Result<void, E>,
+  publish: (saved: Config) => Effect.Effect<void>,
+  unsaved?: () => Config
+) => withOperation(rootDir, "update runtime configuration", updateConfigLeased(sql, change, publish, unsaved))
 
 /**
  * Makes a model the active one of its kind. Only that value and the saved token reach the running
