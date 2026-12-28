@@ -113,8 +113,14 @@ const TWO_TABS: ReadonlyArray<Journey> = [
       await a.withTabBeside(async (b) => {
         await b.open(chat)
         await b.until("the chat", replyIncludes("Answer to the start"))
-        await sendMessage(b, "fake:slow 200")
-        await b.until("the reply to start", replyIncludes("w3 "))
+        // The fake backend answers one at a time, so this reply is held back until the first tab is done.
+        const { promise: firstTabIsDone, resolve: goOn } = Promise.withResolvers<void>()
+        const letThrough = await b.intercept("*/_localbase/runs/v1/chat/completions", async () => {
+          await firstTabIsDone
+          return undefined
+        })
+        await sendMessage(b, "fake:slow 20")
+        await b.until("the reply to be awaited", IS_SENDING)
         await editFirst(a)
         await say(a, "the first tab")
         await rename(a, "Named in the first tab")
@@ -122,9 +128,12 @@ const TWO_TABS: ReadonlyArray<Journey> = [
         await a.until("the chat's menu", `document.querySelector("[data-option-pin]").checkVisibility()`)
         await a.evaluate(click("[data-option-pin]"))
         await a.open("/app/models")
-        await needWholeReply(b, 200)
+        need(await b.evaluate(IS_SENDING), "the second tab's reply ended before the first tab was done")
+        goOn()
+        await needWholeReply(b, 20)
         await b.until("the reply to end", replyEnded)
-        await b.until("the whole reply to be saved", isSaved("w200"))
+        await letThrough()
+        await b.until("the whole reply to be saved", isSaved("w20"))
         const kept = await savedText(b)
         need(kept.includes("fake:reply Answer to the first tab"), "the first tab's message is gone")
         need(/"text":"Answer to the first tab/.test(kept), "the first tab's answer is gone")
