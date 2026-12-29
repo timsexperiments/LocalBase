@@ -1,7 +1,6 @@
 // Reads the text of a PDF with pdf.js. All of pdf.js runs in this worker, so that no more than the text
-// that was asked for reaches the page, whatever is in the file. document-pdf.js talks to it: it is sent
-// { open: bytes }, then { read: page, room }, one at a time, and answers with { done } or { failed: code }.
-// Meanwhile it may ask for { map: name } or { password: again }, and is sent the same back with the answer.
+// that was asked for reaches the page, whatever is in the file. document-worker.js says what the two send
+// each other. This one's questions are { map: name } and { password: again }.
 // serveAsset lets this worker load scripts from here and reach nothing else.
 import "./promise-with-resolvers.js";
 import { getDocument } from "../vendor/pdfjs-6.5.438.min.mjs";
@@ -46,7 +45,7 @@ let pdf;
 let answer; // the page's to the last question
 const ask = (question) => new Promise((resolve) => {
   answer = resolve;
-  postMessage(question);
+  postMessage({ question });
 });
 // Questions wait for each other: several fonts can want a map at once.
 let asking = Promise.resolve();

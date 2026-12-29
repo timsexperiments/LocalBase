@@ -3,6 +3,7 @@
 /** What readers share, with a reader that makes up its pages. Real PDFs are read in test/browser. */
 import { afterEach, expect, jest, mock, test } from "bun:test"
 import { fileURLToPath } from "node:url"
+import { docx, oldContainer, xlsx } from "../../browser/offices.ts"
 import { script } from "./support.ts"
 
 /** What page n holds. A text that ends in a question mark is one that lost some of itself. */
@@ -43,6 +44,17 @@ mock.module(fileURLToPath(new URL("../../../assets/web/static/js/document-pdf.js
   }
 }))
 
+// An Office file is read by what its worker runs, without the worker.
+const { openOffice } = await script("office")
+/** What a sheet's or slide's reader gives in place of a real file's. */
+let sections: any
+mock.module(fileURLToPath(new URL("../../../assets/web/static/js/document-office.js", import.meta.url)), () => ({
+  open: async (data: ArrayBuffer, { extension }: any) =>
+    sections
+      ? { ...sections, close: () => {} }
+      : { ...(await openOffice(new Uint8Array(data), extension)), close: () => {} }
+}))
+
 const { isDocument, readDocument, sectionList } = await script("documents")
 
 const hold = (...texts: ReadonlyArray<string>) => {
@@ -53,13 +65,22 @@ const read = (options: object = {}, given = file()) => readDocument(given, { max
 
 afterEach(() => {
   password = undefined
+  sections = undefined
   closed = 0
   jest.useRealTimers()
 })
 
 test("a document is known by its name or its type", () => {
-  const given = [file("A.PDF"), file("scan", "application/pdf"), file("a.txt"), file("constructor"), file("a.docx")]
-  expect(given.map(isDocument)).toEqual([true, true, false, false, false])
+  const word = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+  const documents = [
+    file("A.PDF"),
+    file("scan", "application/pdf"),
+    file("a.docx"),
+    file("letter", word),
+    file("a.xlsm")
+  ]
+  const others = [file("a.txt"), file("constructor"), file("a.odt"), file("a")]
+  expect([documents.every(isDocument), others.some(isDocument)]).toEqual([true, false])
 })
 
 test("pages come in order, each after its mark, and progress is told", async () => {
@@ -185,4 +206,66 @@ test("pages that are each quick enough are given up on once they take five minut
   }
   await expect(read()).rejects.toThrow("takes too long")
   expect(given).toBe(15)
+})
+
+test.each([
+  [
+    "a.docx",
+    oldContainer("EncryptedPackage"),
+    "a.docx is protected by a password, so it wasn’t read. In Word, save a copy"
+  ],
+  [
+    "a.xls",
+    oldContainer("Workbook"),
+    "a.xls is in Excel’s old format, which can’t be read. Open it in Excel, save it as an Excel workbook (.xlsx)"
+  ],
+  ["a.pptx", oldContainer("PowerPoint Document"), "a.pptx is in PowerPoint’s old format"],
+  ["a.docm", docx("x").subarray(0, 50), "a.docm can’t be read. It’s damaged, or it isn’t really a Word document."],
+  ["a.xlsx", docx("x"), "a.xlsx is really a Word document. Change the end of its name to .docx"],
+  [
+    "a.docx",
+    docx("", { more: [{ name: "word/media/image1.png", content: "png" }] }),
+    "a.docx has no text. If it holds pictures"
+  ],
+  ["a.docx", docx("<w:sdt>".repeat(300)), "a.docx is put together in a way that isn’t supported"],
+  ["a.docx", docx("many words ".repeat(200)), "and about its first 99% would fill that"]
+])("what is wrong with an Office file is said plainly: %s", async (name, bytes, reason) => {
+  await expect(read({}, new File([bytes], name))).rejects.toThrow(reason)
+})
+
+test("a Word document has no marks, and sheets are marked with their names", async () => {
+  const word = await read({}, new File([docx("One\nTwo")], "a.docx"))
+  expect(word).toEqual({ text: "One\n\nTwo", sections: [{ name: "", start: 0, end: 8 }], notes: [] })
+
+  const given = xlsx([
+    { name: "Boats", data: [["Osprey"]] },
+    { name: "Rates", state: "hidden", data: `<row><c><f>1+1</f></c></row>` },
+    { name: "Blank", data: "" }
+  ])
+  const { text, sections, notes } = await read({}, new File([given], "a.xlsx"))
+  expect(text).toBe(
+    "[Sheet “Boats”]\n\n| | A |\n| --- | --- |\n| 1 | Osprey |\n\n[Sheet “Rates” (hidden)]\n\n| | A |\n| --- | --- |\n| 1 | =1+1 (no saved result) |\n\n[Sheet “Blank”: no readable text]"
+  )
+  expect(sections.map((s: any) => s.name)).toEqual(["Sheet “Boats”", "Sheet “Rates”"])
+  expect(notes).toEqual([
+    "Sheet “Blank” of a.xlsx has no readable text, so only the rest was read. It may be blank, or hold only pictures or charts.",
+    "Sheet “Rates” of a.xlsx is hidden, and was read too.",
+    "a.xlsx has formulas without a saved result on sheet “Rates”. The formulas were read instead. Open it in Excel and save it to have the results."
+  ])
+})
+
+test("a workbook that is too long says how far it would have fitted, and long lists of sheets are cut short", async () => {
+  const rows = Array.from({ length: 200 }, (_, i) => [`row ${i}`])
+  const long = xlsx([
+    { name: "First", data: [["x"]] },
+    { name: "Long", data: rows }
+  ])
+  await expect(read({}, new File([long], "a.xlsx"))).rejects.toThrow(
+    /its first sheet of 2, and then sheet “Long” up to row \d+, would fill that/
+  )
+  const names = Array.from({ length: 9 }, (_, i) => `S${i + 1}`)
+  sections = { count: 9, names, hidden: names.map((_, i) => i + 1), read: () => ({ text: "x" }) }
+  expect((await read({}, file("a.xlsx"))).notes).toEqual([
+    "Sheets “S1”, “S2”, “S3”, “S4”, “S5” and 4 more of a.xlsx are hidden, and were read too."
+  ])
 })

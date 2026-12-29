@@ -32,7 +32,7 @@ export async function readAttachments(files, model, existing, { retained = [], s
       added.push({ ...identity, size: encodedBytes(read.text), text: read.text });
     } else {
       if (!image && !textExtensions.includes(extension))
-        throw new Error("Choose a PDF, or a UTF-8 text or code file. Office documents and archives are not supported.");
+        throw new Error("Choose a PDF, a Word, Excel or PowerPoint file, or a UTF-8 text or code file.");
       const limit = image ? attachmentLimits.imageBytes : attachmentLimits.textBytes;
       if (file.size === 0 || file.size > limit) throw new Error(`${file.name}: choose a nonempty file under ${image ? "5 MiB" : "128 KiB"}.`);
       const bytes = new Uint8Array(await bytesOf(file));

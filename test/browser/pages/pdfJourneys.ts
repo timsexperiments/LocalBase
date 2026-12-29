@@ -20,9 +20,9 @@ import {
 import { click, fill, IS_SENDING, type Journey, need, openNewChat, replyIncludes, sendMessage } from "./journey.ts"
 import type { Tab } from "./tab.ts"
 
-const NOTE = `document.querySelector("[data-composer-note]").textContent`
-const ERRORS = `document.querySelector("[data-error-box]").textContent`
-const ATTACHED = `[...document.querySelectorAll("[data-attachments] li")].map((li) => li.textContent)`
+export const NOTE = `document.querySelector("[data-composer-note]").textContent`
+export const ERRORS = `document.querySelector("[data-error-box]").textContent`
+export const ATTACHED = `[...document.querySelectorAll("[data-attachments] li")].map((li) => li.textContent)`
 const PASSWORD = "#document-password"
 /** Everything of pdf.js, and nothing else, is in files of this name. */
 const PDFJS = /\/vendor\/pdfjs-/
@@ -35,17 +35,28 @@ export const chooser = (tab: Tab, dir: string, input: string) => async (name: st
   await tab.chooseFile(input, path)
 }
 
+/** Keeps the longest time the page stood still in longestWait, in milliseconds. */
+export const WATCH_FOR_WAITS = `(() => {
+  let last = performance.now()
+  globalThis.longestWait = 0
+  setInterval(() => {
+    const now = performance.now()
+    longestWait = Math.max(longestWait, now - last)
+    last = now
+  }, 10)
+})()`
+
 /** Pastes or drops a file made of these bytes. */
-const give = (kind: "paste" | "drop", name: string, bytes: Uint8Array) => `(() => {
+export const give = (kind: "paste" | "drop", name: string, bytes: Uint8Array, type = "application/pdf") => `(() => {
   const data = new DataTransfer();
-  data.items.add(new File([Uint8Array.from(atob("${Buffer.from(bytes).toString("base64")}"), (c) => c.charCodeAt(0))], "${name}", { type: "application/pdf" }));
+  data.items.add(new File([Uint8Array.from(atob("${Buffer.from(bytes).toString("base64")}"), (c) => c.charCodeAt(0))], "${name}", { type: "${type}" }));
   const init = { bubbles: true, cancelable: true };
   if ("${kind}" === "paste") document.querySelector("#chat-input").dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, ...init }));
   else document.querySelector("#chat-log").dispatchEvent(new DragEvent("drop", { dataTransfer: data, ...init }));
 })()`
 
 /** Sends a message and gives what the model was sent, as text. */
-const sendAndSee = async (tab: Tab) => {
+export const sendAndSee = async (tab: Tab) => {
   let sent = ""
   const stop = await tab.intercept("*/_localbase/runs/v1/chat/completions", (body) => {
     sent = body
@@ -65,7 +76,7 @@ const sendAndSee = async (tab: Tab) => {
   return parts.map(({ text }) => text).join("\n")
 }
 
-const boxHas = (text: string) => `document.querySelector("[data-text-box]").value.includes("${text}")`
+export const boxHas = (text: string) => `document.querySelector("[data-text-box]").value.includes("${text}")`
 const IS_SPLIT = `/ passages?$/.test(document.querySelector("[data-text-chip]").textContent)`
 
 export const PDF_JOURNEYS: ReadonlyArray<Journey> = [
@@ -163,15 +174,7 @@ export const PDF_JOURNEYS: ReadonlyArray<Journey> = [
       ]) {
         await tab.open(path)
         await tab.until("the page", `!!document.querySelector("${input}")`)
-        await tab.evaluate(`(() => {
-          let last = performance.now()
-          globalThis.longestWait = 0
-          setInterval(() => {
-            const now = performance.now()
-            longestWait = Math.max(longestWait, now - last)
-            last = now
-          }, 10)
-        })()`)
+        await tab.evaluate(WATCH_FOR_WAITS)
         const choose = chooser(tab, dir, input)
         for (const [name, bytes] of Object.entries(hostile)) {
           await choose(name, bytes)
