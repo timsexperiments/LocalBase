@@ -62,6 +62,8 @@ local-base start
 
 Restore with the older version, not the newer one, which would change the database again.
 
+**If you put back only the database, not a LocalBase backup,** the older version can't read what this version encrypted in `ui-access.json`, `email-delivery.json` and `credentials/auth-profiles.json`. That happens once the gateway has run for 10 minutes, or when you save one of them. Set up that sign-in provider, email delivery or download profile again. The key stays where it is, for when you upgrade again.
+
 Runs in progress stop when the gateway does.
 
 ## Manual upgrade

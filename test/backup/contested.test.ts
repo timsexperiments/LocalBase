@@ -12,7 +12,8 @@ import { closeConn, isBusy, openReadOnly } from "../../src/backup/db.ts"
 import { bindingKeys } from "../../src/backup/issuers.ts"
 import { journalPath } from "../../src/backup/journal.ts"
 import { readComparedKeys, readComparedUsers } from "../../src/backup/restoreCompare.ts"
-import { configSecrets, copyDatabase, selectedModels } from "../../src/backup/secrets.ts"
+import { databaseSecrets, copyDatabase, selectedModels } from "../../src/backup/secrets.ts"
+import { plain } from "../../src/secrets/vault.ts"
 import { init as initRoot, open as openRoot } from "../../src/root/root.ts"
 import * as Store from "../../src/store/store.ts"
 import {
@@ -262,9 +263,9 @@ describe("a busy database", () => {
     const opts = shortBusyWaits(0)
     const conn = await ok(openReadOnly(r.db, opts))
     const reads = {
-      "reading the settings:": configSecrets(r.db, opts),
+      "reading the settings:": databaseSecrets(r.db, opts, plain),
       "reading the models:": selectedModels(r.db, opts),
-      "copying the database:": copyDatabase(r.db, join(tempDir(), "copy.db"), tempDir(), false, opts)
+      "copying the database:": copyDatabase(r.db, join(tempDir(), "copy.db"), tempDir(), false, opts, plain)
     }
     for (const [says, read] of Object.entries(reads)) {
       const err = await fail<unknown, unknown>(read)

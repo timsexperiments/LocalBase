@@ -108,7 +108,7 @@ export const loadCatalog = Effect.fnUntraced(function* (rootDir: string) {
 
 /** The saved configuration with the LOCALBASE_* overrides and --llm-host: what the runtimes run with. */
 export const startupConfig = Effect.fnUntraced(function* (store: Store, llmHost: string) {
-  const config: StoreConfig = yield* loadConfig(store.sql)
+  const config: StoreConfig = yield* loadConfig(store)
   yield* applyEnv(config).pipe(Effect.mapError((e) => new BadInput({ message: e.message })))
   if (llmHost !== "") config.llmHost = llmHost
   return config

@@ -43,7 +43,7 @@ const NOT_DRIVEN: Record<string, ReadonlyArray<string>> = {
       "auth-profiles list"
     ],
     ...["access show", "access oidc list", "access magic-link list", "access email show", "access policy show"],
-    ...["access users list", "access sessions list", "config validate", "config plan", "config show"],
+    ...["access users list", "access sessions list", "config validate", "config plan", "config show", "secrets status"],
     ...["models catalog", "models recommend", "models list", "models show", "models search", "models inspect"],
     ...["models export", "models feed refresh", "models feed status", "backends list", "backends show"]
   ],
@@ -337,6 +337,10 @@ describe("every change is audited", () => {
       ],
       ["auth-profiles remove audit-profile", "auth-profiles-changed remove auth-profile audit-profile"],
       [`models placement ${model} --reset`, `placement-changed clear model ${model}`],
+      async () => {
+        await cli.store((st) => st.sql`UPDATE config SET hf_token = 'localbase-sealed:v1:damaged'`)
+        return ["secrets forget --yes", "config-changed forget secrets"]
+      },
       () => {
         const path = join(cli.dir, "models", "llm", unselected.filename)
         writeFileSync(path, "")

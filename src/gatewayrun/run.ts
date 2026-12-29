@@ -19,6 +19,7 @@ import { canonicalOrSelf } from "../root/canonical.ts"
 import { PressureMonitor } from "../runtime/pressure.ts"
 import { errorText } from "../shared/errors.ts"
 import { KINDS } from "../store/config.ts"
+import { encryptFilesLater, logSecrets } from "../secrets/status.ts"
 import * as Store from "../store/store.ts"
 import { get as buildInfo, Version } from "../version/version.ts"
 import { makeGateway } from "./gateway.ts"
@@ -132,6 +133,9 @@ const serve = (options: ServeOptions, hooks: StopHooks) =>
     const enabled: Record<string, boolean> = {}
     for (const k of KINDS) enabled[k] = k === "llm" || (config.selected[k] ?? []).length > 0
     options.reporter?.started(baseURL, enabled, loginLink)
+
+    yield* logSecrets(root.dir, store)
+    yield* Effect.forkScoped(encryptFilesLater(root.dir))
 
     const listenerFailed = yield* watchListener(listening)
     yield* Effect.addFinalizer(() =>

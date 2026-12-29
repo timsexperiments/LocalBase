@@ -5,6 +5,7 @@ import { Effect, type Semaphore } from "effect"
 import { invalid, orUnavailable, refused, type Refused, Unavailable } from "../shared/refusal.ts"
 import type { Store } from "../store/handle.ts"
 import { apiKeyById } from "../store/keys.ts"
+import { SecretKeyError } from "../secrets/keyfile.ts"
 import { canonical, type Principal } from "./auth.ts"
 import { KeyCaller } from "./authority.ts"
 import type { Browser } from "./browser.ts"
@@ -51,7 +52,12 @@ export const refusedBy = (err: AccessError): Refused => {
 }
 
 /** A domain failure as its refusal; any other is a bad request. */
-export const asRefusal = (err: unknown): Refused => (err instanceof AccessError ? refusedBy(err) : invalid())
+export const asRefusal = (err: unknown): Refused =>
+  err instanceof AccessError
+    ? refusedBy(err)
+    : err instanceof SecretKeyError
+      ? refused(409, "secrets_key_unavailable", err.message)
+      : invalid()
 
 export interface AdminContext {
   readonly store: Store

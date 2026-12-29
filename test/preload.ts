@@ -3,7 +3,11 @@
 /** What runs around every test, preloaded by bunfig.toml. */
 import { afterAll, afterEach, beforeEach } from "bun:test"
 import { Config, Effect } from "effect"
-import { endRun, endTest, startTest } from "./tempDirs.ts"
+import { join } from "node:path"
+import { endRun, endTest, startTest, tempDir } from "./tempDirs.ts"
+
+// The key to stored secrets is kept outside a root, so without this a test would leave one in this user's own folder.
+process.env["LOCALBASE_SECRETS_KEY_FILE"] = join(tempDir("lb-key-"), "secrets.key")
 
 // Effect's default configuration is a copy of the environment from its first use, which must not be
 // in the middle of a test that changes the environment.

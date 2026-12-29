@@ -12,6 +12,8 @@ import { dirname, join } from "node:path"
 import { hfEndpoint } from "../hub/settings.ts"
 import { parse as goParse, toStringWithoutUser } from "../obs/url.ts"
 import { isNotExist, readOwnedRegular, UnsafeFileError, writePrivateChecked } from "../safefile/safefile.ts"
+import { isSealed } from "../secrets/envelope.ts"
+import { openSecrets, sealSecrets } from "../secrets/files.ts"
 import { quoted } from "../termsafe/termsafe.ts"
 import { compareBytes } from "../shared/order.ts"
 import { text, texts, orEmpty, jsonReader } from "../shared/schema.ts"
@@ -156,6 +158,11 @@ export const check = (p: Profile, endpoint: string): { readonly profile: Profile
     const canon = canonicalHeaderKey(name)
     if (!HEADER_NAME_RE.test(name)) return why(`header name ${quoted(name)} is not a valid HTTP header name`)
     if (RESERVED.has(canon)) return why(`header ${canon} is controlled by the downloader`)
+    if (isSealed(value)) {
+      return why(
+        `the value of header ${canon} can't be decrypted. Add the profile again with \`local-base auth-profiles add\``
+      )
+    }
     if (value === "" || /[\r\n\0]/.test(value) || Buffer.byteLength(value) > 16384) {
       return why(`header ${canon} needs a single-line value (at most 16 KiB)`)
     }
@@ -176,7 +183,9 @@ export const allows = (p: Profile, o: string): boolean => p.origins.includes(o)
 export const sets = (p: Profile, name: string): boolean =>
   Object.entries(p.headers).some(([k, v]) => v !== "" && k.toLowerCase() === name.toLowerCase())
 
-export const profilesPath = (rootDir: string): string => join(rootDir, "credentials", "auth-profiles.json")
+const PROFILES_FILE = "credentials/auth-profiles.json"
+
+export const profilesPath = (rootDir: string): string => join(rootDir, PROFILES_FILE)
 
 // ---- the file
 
@@ -231,7 +240,8 @@ export const readProfiles = Effect.fnUntraced(function* (rootDir: string) {
   }
   const file = readFile(read.success)
   if (Result.isFailure(file)) return yield* fail("the auth profile file is not valid JSON")
-  return new Profiles([...file.success.profiles])
+  const { profiles } = yield* openSecrets(rootDir, PROFILES_FILE, file.success)
+  return new Profiles([...profiles])
 })
 
 /**
@@ -278,7 +288,10 @@ const saveProfiles = Effect.fnUntraced(function* (rootDir: string, ps: Profiles)
     },
     catch: (e) => new AcquireError({ message: e instanceof Error ? e.message : String(e), cause: e })
   })
-  yield* writePrivateChecked(profilesPath(rootDir), marshalIndent({ profiles: ps.profiles }))
+  yield* writePrivateChecked(
+    profilesPath(rootDir),
+    marshalIndent(yield* sealSecrets(rootDir, PROFILES_FILE, { profiles: ps.profiles }))
+  )
 })
 
 /** Adds or replaces a profile. */

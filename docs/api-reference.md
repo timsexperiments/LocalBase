@@ -725,7 +725,7 @@ Save, clear or check the Hugging Face token.
 - `401`: The key is missing or not accepted (`invalid_api_key`). A request carrying `Origin` or `Sec-Fetch-Site` never authenticates with a key.
 - `403`: The key lacks the permission this route needs (`insufficient_permissions`).
 - `405`: Wrong method (`method_not_allowed`); see the `Allow` header.
-- `409`: `validate`: no token is saved or set (`hf_token_missing`).
+- `409`: `validate`: no token is saved or set (`hf_token_missing`). A secret couldn't be encrypted, so nothing was saved: the key to stored secrets is missing or can't be used (`secrets_key_unavailable`).
 - `413`: The body is over this route's limit.
 - `503`: Try again: memory pressure (`insufficient_memory`), a restarting backend (`service_unavailable`), a model being unloaded (`model_unloading`), a failed start (`backend_startup_failed`), a speech runtime stopped because it was stuck (`backend_busy`), a backend that placed its work differently from the plan (`placement_mismatch`).
 
@@ -1526,7 +1526,7 @@ Change browser access, a policy or a user.
 - `403`: The key lacks the permission (`insufficient_permissions`, in the management shape). A key can't give out more than it holds (`exceeds_caller_permissions`, `exceeds_caller_expiry`). A `--no-auth` gateway refusing the request answers in the OpenAI envelope (`no_auth_request_refused`).
 - `404`: Not found: `registration_not_found` or `managed_user_not_found`.
 - `405`: Wrong method. There is no body; see the `Allow` header.
-- `409`: Not possible now: `provider_not_configured`, `policy_not_configured`, `email_delivery_not_configured`, `email_delivery_unreadable` (email-delivery.json can't be read; the message says why), `email_delivery_in_use`, `managed_user_exists`, `policy_conflict`, `policy_revision_conflict` or `would_lock_out_admins`.
+- `409`: Not possible now: `provider_not_configured`, `policy_not_configured`, `email_delivery_not_configured`, `email_delivery_unreadable` (email-delivery.json can't be read; the message says why), `email_delivery_in_use`, `managed_user_exists`, `policy_conflict`, `policy_revision_conflict` or `would_lock_out_admins`. A secret couldn't be encrypted, so nothing was saved: the key to stored secrets is missing or can't be used (`secrets_key_unavailable`).
 - `413`: The body is over the 64 KiB limit (`payload_too_large`).
 - `499`: The client went away while sending the body (`request_aborted`).
 - `502`: The email could not be sent (`email_delivery_failed`).
@@ -1941,6 +1941,7 @@ A server that speaks the Model Context Protocol over Streamable HTTP. It is aske
 - `401`: The key is missing or not accepted (`invalid_api_key`). A request carrying `Origin` or `Sec-Fetch-Site` never authenticates with a key.
 - `403`: The key lacks the permission this route needs (`insufficient_permissions`).
 - `405`: Wrong method (`method_not_allowed`); see the `Allow` header.
+- `409`: A secret couldn't be encrypted, so nothing was saved: the key to stored secrets is missing or can't be used (`secrets_key_unavailable`).
 - `422`: The address is on your own network, and that wasn't chosen (`tool_server_own_network`). Only a caller with `system:manage` is told.
 - `429`: Too many of your tools are being used at once (`tools_busy`).
 - `502`: The server can't be used: `tool_server_unreachable`, `tool_server_sign_in`, `tool_server_refused` or `tool_server_failed`.
@@ -2002,6 +2003,7 @@ What is left out stays. Anything but the name asks the server for its tools agai
 - `403`: The key lacks the permission this route needs (`insufficient_permissions`).
 - `404`: None of your tool servers has that id (`tool_server_not_found`).
 - `405`: Wrong method (`method_not_allowed`); see the `Allow` header.
+- `409`: A secret couldn't be encrypted, so nothing was saved: the key to stored secrets is missing or can't be used (`secrets_key_unavailable`).
 - `422`: The address is on your own network, and that wasn't chosen (`tool_server_own_network`). Only a caller with `system:manage` is told.
 - `429`: Too many of your tools are being used at once (`tools_busy`).
 - `502`: The server can't be used: `tool_server_unreachable`, `tool_server_sign_in`, `tool_server_refused` or `tool_server_failed`.
@@ -2310,6 +2312,7 @@ Every code this gateway's own routes answer with. `error.code` can also hold a c
 - `run_result_unavailable`
 - `run_stopped`
 - `runs_memory_full`
+- `secrets_key_unavailable`
 - `service_unavailable`
 - `storage_unavailable`
 - `structured_output_validation_failed`

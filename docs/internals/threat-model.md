@@ -138,7 +138,8 @@ Voices belong to the gateway, not to a key or a person. Anyone with `models:read
 ## Accepted risks
 
 - **A flood through a tunnel can fill the connection limit,** since it all arrives from one address. Rate limit at the edge.
-- **Secrets at rest are plain text,** and backups hold the same ones. File modes are the only protection.
+- **Encrypted secrets don't stop software running as the same account,** which can read the key as the gateway does. [Encryption](../secrets.md) protects copies of the data directory. Backups hold the secrets as plain text.
+- **Whoever can write the database can put a tool server's address in place of another's** and have its secret sent there. A secret is bound to its row and owner, not to the address. They could also change who is an administrator.
 - **A writable parent directory can swap the whole data directory.** The checks above can't see that.
 - **Some backends can be used without the gateway,** by a web page or another account on this computer. See [backend ports](#backend-ports).
 - **Telemetry, sign-in providers, email and runtime downloads bypass the download guard.** They are set on this computer or need powerful permissions, and a collector or provider on the local network is normal.

@@ -3,6 +3,8 @@
 /** People's own tools through the gateway: whose they are, where they reach, and what runs without asking. */
 import { afterEach, expect, test } from "bun:test"
 import { Effect } from "effect"
+import * as fs from "node:fs"
+import { join } from "node:path"
 import { DEFAULT_KEY_SCOPES } from "../../../src/auth/auth.ts"
 import { makeServers, TOOLS } from "../../tools/servers.ts"
 import { outcome } from "../admin/admin.ts"
@@ -281,4 +283,23 @@ test("neither inputs, results, names, addresses nor secrets are logged, audited,
     ["audit.tools-refused", "turn-on-tool"],
     ["audit.tools-changed", "remove"]
   ])
+})
+
+test("a secret that can't be encrypted or read isn't saved or sent, and the page's words name no file", async () => {
+  const g = await newGateway()
+  const server = await add(g, serve().address, { secret: SECRET })
+  const other = await add(g, serve().address, { secret: "another-secret" })
+  fs.writeFileSync(join(g.root.dir, "encryption.json"), `{"version":1,"key":"0000000000000000"}`, { mode: 0o600 })
+  const refused = await ask(g, owner, "POST", "", { name: "Two", address: serve().address, secret: "another-secret" })
+  expect(outcome(refused)).toBe("409 secrets_key_unavailable")
+  expect(refused.json.error.message).toContain("local-base doctor")
+  expect(refused.body).not.toContain(g.root.dir)
+  // Another server's secret, put in its place, doesn't open.
+  await Effect.runPromise(
+    g.store
+      .sql`UPDATE tool_servers SET secret = (SELECT secret FROM tool_servers WHERE id = ${other.id}) WHERE id = ${server.id}`
+  )
+  const moved = await ask(g, owner, "POST", `/${server.id}/refresh`)
+  expect(moved.body).toContain("Edit it and type the secret again")
+  expect(moved.body).not.toContain("localbase-sealed")
 })

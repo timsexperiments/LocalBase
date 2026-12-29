@@ -9,7 +9,7 @@ import { type Profiles, validate as validateProfile } from "../acquire/profiles.
 import { builtInCatalog, type Catalog } from "../catalog/catalog.ts"
 import { downloadUrl } from "../catalog/download.ts"
 import { refuse } from "./errors.ts"
-import { bounded } from "./putback.ts"
+import { bounded } from "../secrets/putback.ts"
 
 /**
  * An entry of a backup's catalog.d. A root's catalog trusts those as the person's own, so a restore says what

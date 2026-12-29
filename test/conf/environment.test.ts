@@ -3,11 +3,12 @@
 /** The environment variables: which values each refuses, and which settings they replace for a run. */
 import { expect, test } from "bun:test"
 import { ConfigProvider, Effect, Redacted, Result } from "effect"
+import { resolve } from "node:path"
 import { applyEnv } from "../../src/conf/env.ts"
 import {
   checkEnvironment,
   environment,
-  otelForService,
+  variablesForService,
   readVariable,
   readVariables,
   variables
@@ -81,9 +82,12 @@ test("an invalid variable stops a command as bad input, but not its help", async
   }
 })
 
-test("a service definition carries only the OTEL_* variables that are set", () => {
+test("a service definition carries only the OTEL_* variables and the key file that are set", () => {
   const env = { OTEL_TRACES_SAMPLER: "always_on", OTEL_SERVICE_NAME: "other", LOCALBASE_PORT: "25201" }
-  expect(given(env, otelForService)).toEqual(Result.succeed({ OTEL_TRACES_SAMPLER: "always_on" }))
+  expect(given(env, variablesForService)).toEqual(Result.succeed({ OTEL_TRACES_SAMPLER: "always_on" }))
+  expect(given({ LOCALBASE_SECRETS_KEY_FILE: "keys/k" }, variablesForService)).toEqual(
+    Result.succeed({ LOCALBASE_SECRETS_KEY_FILE: resolve("keys/k") })
+  )
 })
 
 test.each([

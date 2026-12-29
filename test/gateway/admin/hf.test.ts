@@ -3,6 +3,8 @@
 /** The Hugging Face token: checked with the Hub before it is kept, and never shown again. */
 import { afterAll, expect, test } from "bun:test"
 import { Effect } from "effect"
+import * as fs from "node:fs"
+import { join } from "node:path"
 import { cloneConfig } from "../../../src/store/config.ts"
 import { cases, newGateway } from "../gatewaytest.ts"
 import { ask, HOST, keyPrincipal, outcome, post } from "./admin.ts"
@@ -92,4 +94,12 @@ test("who and what the route refuses", async () => {
     { action: "clear", x: 1 }
   ])
     await post(g, HF, [HOST, body, "400 validation_failed"])
+})
+
+test("a token that can't be encrypted isn't saved, and the answer says what to do", async () => {
+  const g = await newGateway()
+  fs.writeFileSync(join(g.root.dir, "encryption.json"), `{"version":1,"key":"0000000000000000"}`, { mode: 0o600 })
+  const r = await post(g, HF, [HOST, { ...save, validate: false }, "409 secrets_key_unavailable"])
+  expect(r.json.error.message).toContain("Put the right key there.")
+  expect((await Effect.runPromise(g.store.loadConfig())).hfToken).toBe("")
 })

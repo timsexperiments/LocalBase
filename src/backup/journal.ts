@@ -13,6 +13,8 @@ import { RESTORE_JOURNAL_NAME } from "../root/files.ts"
 import { clearStale, lock, ownerState } from "../root/lock.ts"
 import { init as initRoot, openForUndo } from "../root/root.ts"
 import { readOwnedRegular, removeAbandonedWrites, writePrivateAtomic } from "../safefile/safefile.ts"
+import { encryptFiles } from "../secrets/files.ts"
+import { RECORD_NAME } from "../secrets/record.ts"
 import * as Store from "../store/store.ts"
 import { BackupError, failure, messageOf, Refused, refuse } from "./errors.ts"
 import { BEFORE_PREFIX, stampOf, TEMPORARY_RE } from "./layout.ts"
@@ -123,6 +125,8 @@ export const commitStaged = (s: Staged) =>
     // It has finished. If this removal is lost in a power cut the journal comes back, the root refuses to
     // open, and the person is told to run the undo. Nothing is damaged.
     syncDirSync(s.opts, r.dir)
+    // The database's secrets were encrypted when it was opened. Without a key, doctor says that these aren't.
+    yield* Effect.ignore(encryptFiles(r.dir))
     const before = join(r.dir, j.before)
     try {
       fs.rmdirSync(before)
@@ -196,7 +200,7 @@ const verify = (dir: string) =>
     const bad = yield* checkRootFiles(dir)
     if (bad[0] !== undefined) return yield* bad[0]
     const st = yield* Effect.acquireRelease(Store.open(join(dir, "local-base.db")), (st) => Effect.ignore(st.close))
-    const cfg = yield* Effect.result(Store.loadConfig(st.sql))
+    const cfg = yield* Effect.result(Store.loadConfig(st))
     if (cfg._tag === "Failure") {
       if (cfg.failure instanceof Store.NotConfiguredError) return
       return yield* cfg.failure
@@ -266,6 +270,7 @@ export const undo = (dir: string, j: Journal, release: () => void, o: Options) =
       // This made the root, so it goes too, if that leaves nothing. It is never removed with its contents: a
       // journal must not be able to delete a root.
       quietly(() => fs.rmSync(join(dir, ".localbase-root.json")))
+      quietly(() => fs.rmSync(join(dir, RECORD_NAME)))
       quietly(() => fs.rmSync(join(dir, "runtime", "gateway.lock"), { recursive: true, force: true }))
       quietly(() => fs.rmdirSync(join(dir, "runtime")))
       quietly(() => fs.rmdirSync(dir))
