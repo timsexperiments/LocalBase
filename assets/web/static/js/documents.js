@@ -52,6 +52,7 @@ const says = {
   unsure: (name) => `${name} is a form, and something typed into it may be missing.`,
   hidden: (name, pages, _, many) => `${pages} of ${name} ${many ? "are" : "is"} hidden, and ${many ? "were" : "was"} read too.`,
   charts: (name, pages) => `${name} has charts or diagrams${pages && ` on ${inFile(pages)}`}. The words in them weren’t read.`,
+  equations: (name, pages) => `${name} has equations${pages && ` on ${inFile(pages)}`} that can’t be written as text. Each is marked [equation left out].`,
   unsaved: (name, pages) => `${name} has formulas without a saved result on ${inFile(pages)}. The formulas were read instead. Open it in Excel and save it to have the results.`,
   unread: (name, pages) => `${pages} of ${name} couldn’t be read. Only the rest was.`,
   tooLarge: (name, limit) => `${name} is too large. A document can be up to ${limit / MiB} MiB.`,
@@ -151,7 +152,7 @@ export async function readDocument(file, { maxBytes, signal, onProgress, askPass
     const encoder = new TextEncoder();
     const deadline = Date.now() + TOTAL_MS;
     const sections = [];
-    const found = { noText: [], partial: [], ticked: [], unsure: [], hidden: [...(reader.hidden ?? [])], charts: [], unsaved: [], unread: [] }; // in which sections
+    const found = { noText: [], partial: [], ticked: [], unsure: [], hidden: [...(reader.hidden ?? [])], charts: [], equations: [], unsaved: [], unread: [] }; // in which sections
     const { noText, unread } = found;
     let all = "", bytes = 0;
     for (let n = 1; n <= count; n++) {

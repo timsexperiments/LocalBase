@@ -58,6 +58,16 @@ describe("the archive", () => {
     expect(await read(bytes, "b.xml")).toBe(900)
   })
 
+  test("may have bytes after its end, and backslashes in its names, but not one name both ways", async () => {
+    expect(await read(new Uint8Array([...zip([a]), 0]), "a.xml")).toBe(900)
+    expect(await read(zip([{ ...a, name: "xl\\a.xml" }]), "xl/a.xml")).toBe(900)
+    const both = zip([
+      { ...a, name: "xl\\a.xml" },
+      { ...a, name: "xl/a.xml" }
+    ])
+    expect(await code(read(both, "xl/a.xml"))).toBe("odd")
+  })
+
   const says = (more: NonNullable<Entry["says"]>) => zip([a, { ...b, says: more }])
   test.each<[string, Uint8Array, string]>([
     [
@@ -77,7 +87,7 @@ describe("the archive", () => {
     ["packed bytes that aren't", zip([{ ...a, raw: { size: 9, crc: 9 } }]), "damaged"],
     ["a wrong number of entries", zip([a, b], { count: 1 }), "damaged"],
     ["half an archive", zip([a, b]).subarray(0, 100), "damaged"],
-    ["bytes after its end", new Uint8Array([...zip([a]), 1]), "damaged"],
+    ["a comment that goes on past its end", zip([a], { comment: "abc" }).subarray(0, -1), "damaged"],
     ["nothing", new Uint8Array(), "damaged"]
   ])("%s is refused", async (_, bytes, expected) => {
     expect(await code(read(bytes, "a.xml"))).toBe(expected)
@@ -130,6 +140,11 @@ describe("XML", () => {
   })
   test("reads UTF-16", async () => {
     expect(await read(new Uint8Array(Buffer.from(`\ufeff${sample}`, "utf16le")), 3)).toBe(expected)
+  })
+
+  test.each([1, 1000])("reads a Western encoding that the file names, %i bytes at a time", async (size) => {
+    const xml = `<?xml version="1.0" encoding="ISO-8859-1"?><r>50 £, 20 °C</r>`
+    expect(await read(new Uint8Array(Buffer.from(xml, "latin1")), size)).toBe("<r||>50 £, 20 °C</r>")
   })
 
   test("only the first version of an alternative is read", async () => {
@@ -317,6 +332,163 @@ Only for its looks`
   })
 })
 
+// Each of these once read as another number, or as none.
+const fraction = (above: string, below: string, more = "") =>
+  `<m:f><m:fPr>${more}<m:ctrlPr><w:rPr/></m:ctrlPr></m:fPr><m:num>${above}</m:num><m:den>${below}</m:den></m:f>`
+const power = (base: string, above: string) => `<m:sSup><m:e>${base}</m:e><m:sup>${above}</m:sup></m:sSup>`
+const maths = (text: string) => `<m:r><m:t>${text}</m:t></m:r>`
+const equations: ReadonlyArray<readonly [string, string, boolean?]> = [
+  [fraction(maths("3"), maths("4")), "(3)/(4)"],
+  [power(maths("10"), maths("6")), "10^(6)"],
+  [`${maths("1")}${fraction(maths("1"), maths("2"))}${maths("5")}`, "1 (1)/(2) 5"],
+  [`${maths("E=m")}${power(maths("c"), maths("2"))}`, "E=mc^(2)"],
+  [power(fraction(maths("a"), maths("b")), maths("-2")), "((a)/(b))^(-2)"],
+  [maths("𝑥=𝟏𝟎"), "x=10"],
+  [fraction(maths("5"), maths("2"), `<m:type m:val="noBar"/>`), "[equation left out]", true],
+  [`<m:rad><m:deg/><m:e>${maths("9")}</m:e></m:rad>`, "[equation left out]", true],
+  [`<m:sSub><m:e>${maths("1")}</m:e><m:sub>${maths("2")}</m:sub></m:sSub>`, "[equation left out]", true]
+]
+
+describe("numbers in Word", () => {
+  const text = async (body: string, extras = {}) => (await word(docx(body, extras))).text
+  const field = (code: string, result?: string, data = "") =>
+    `<w:r><w:fldChar w:fldCharType="begin">${data && `<w:ffData>${data}</w:ffData>`}</w:fldChar></w:r><w:r><w:instrText> ${code} </w:instrText></w:r>${result === undefined ? "" : `<w:r><w:fldChar w:fldCharType="separate"/></w:r>${run(result)}`}<w:r><w:fldChar w:fldCharType="end"/></w:r>`
+
+  test.each(equations)("an equation keeps its shape or is left out: %s", async (inside, expected, out = false) => {
+    const read = await word(docx(paragraph(`${run("is")}<m:oMath>${inside}</m:oMath>${run("so")}`)))
+    expect(read).toEqual({ text: `is ${expected} so`, partial: false, notes: out ? ["equations"] : [] })
+  })
+
+  test("a very long equation takes no time", async () => {
+    const from = performance.now()
+    const parts = fraction(maths("3"), maths("4")).repeat(50_000)
+    const { text } = await word(docx(paragraph(`<m:oMath>${parts}</m:oMath>`)), 2_000_000)
+    expect(text).toStartWith("(3)/(4) (3)/(4) ")
+    expect(performance.now() - from).toBeLessThan(4000)
+  })
+
+  test("equations of older kinds are left out", async () => {
+    const object = `<w:r><w:object><o:OLEObject ProgID="Equation.3"/></w:object></w:r>`
+    const body = paragraph(`${run("1")}${field("EQ \\f(1,2)")}${run(" or 1")}${object}`)
+    expect(await word(docx(body))).toEqual({
+      text: "1 [equation left out] or 1 [equation left out]",
+      partial: false,
+      notes: ["equations"]
+    })
+  })
+
+  const up = `<w:vertAlign w:val="superscript"/>`
+  const down = `<w:vertAlign w:val="subscript"/>`
+  test.each([
+    ["10", up, "6", " m", "10^(6) m"],
+    ["10", `<w:rStyle w:val="Up"/>`, "6", "", "10^(6)"],
+    ["10", `<w:position w:val="12"/>`, "6", "", "10^(6)"],
+    ["10", `<w:rStyle w:val="Up"/><w:vertAlign w:val="baseline"/>`, "6", "", "106"],
+    ["on the 1", up, "st", " of May", "on the 1st of May"],
+    ["LocalBase", up, "TM", "", "LocalBase™"],
+    ["Osprey", up, "2", ", a boat", "Osprey^(2), a boat"],
+    ["Osprey", up, "(2)", "", "Osprey^(2)"],
+    ["Osprey", up, "[2][3]", "", "Osprey[2][3]"],
+    ["H", down, "2", "O", "H2O"],
+    ["Fe(OH)", down, "3", "", "Fe(OH)3"],
+    ["log", down, "2", "8", "log_(2)8"],
+    ["10", down, "2", "", "10_(2)"],
+    ["", up, "all of it", "", "all of it"]
+  ])("raised and lowered text: %s, %s%s%s", async (before, look, moved, after, expected) => {
+    const styles = `<w:styles xmlns:w="w"><w:style w:type="character" w:styleId="Up"><w:rPr>${up}</w:rPr></w:style></w:styles>`
+    const body = paragraph(`${run(before)}${run(moved.slice(0, 1), look)}${run(moved.slice(1), look)}${run(after)}`)
+    expect(await text(body, { more: [{ name: "word/styles.xml", content: styles }] })).toBe(expected)
+  })
+
+  test("symbols are what their font shows", async () => {
+    const symbolFont = `<w:rFonts w:ascii="Symbol" w:hAnsi="Symbol"/>`
+    const body = paragraph(
+      `${run("3")}<w:r><w:sym w:font="Symbol" w:char="F0B4"/></w:r>${run("4 = 12, 5 ")}${run("m", symbolFont)}${run("g ")}${run("\uf0b3", symbolFont)}${run(" 2")}${field(`SYMBOL 180 \\f "Symbol"`)}${run("2")}`
+    )
+    expect(await text(body)).toBe("3×4 = 12, 5 μg ≥ 2×2")
+  })
+
+  test("the fields of old forms are read", async () => {
+    const box = (inside: string) => field("FORMCHECKBOX", undefined, `<w:checkBox><w:sizeAuto/>${inside}</w:checkBox>`)
+    const list = (inside: string, result?: string) =>
+      field(
+        "FORMDROPDOWN",
+        result,
+        `<w:ddList>${inside}<w:listEntry w:val="red"/><w:listEntry w:val="blue"/></w:ddList>`
+      )
+    const body = [
+      paragraph(
+        `${box("")}${run(" a ")}${box("<w:checked/>")}${run(" b ")}${box(`<w:default w:val="1"/>`)}${run(" c ")}${box(`<w:default w:val="1"/><w:checked w:val="0"/>`)}`
+      ),
+      paragraph(`${list("")}${run(", ")}${list(`<w:result w:val="1"/>`)}${run(", ")}${list("", "red")}`),
+      paragraph(field("FORMTEXT", "typed", "<w:textInput/>"))
+    ].join("")
+    expect(await text(body)).toBe("☐ a ☒ b ☒ c ☐\n\nred, blue, red\n\ntyped")
+  })
+
+  test("an item with no text still counts, unless it is hidden or deleted", async () => {
+    const list = `<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>`
+    const picture = paragraph("<w:r><w:drawing/></w:r>", list)
+    const hidden = paragraph("<w:r/>", `${list}<w:rPr><w:vanish/></w:rPr>`)
+    const deleted = `<w:tbl><w:tr><w:trPr><w:del/></w:trPr><w:tc>${item("gone")}</w:tc></w:tr></w:tbl>`
+    expect(await text(`${item("one")}${picture}${picture}${hidden}${deleted}${item("four")}`)).toBe("1. one\n4. four")
+  })
+
+  test("levels start again, and are written, as their list says", async () => {
+    const level = (n: number, format: string, text: string, more = "") =>
+      `<w:lvl w:ilvl="${n}"><w:start w:val="1"/><w:numFmt w:val="${format}"/>${more}<w:lvlText w:val="${text}"/></w:lvl>`
+    const numbering = `<w:numbering xmlns:w="w"><w:abstractNum w:abstractNumId="0">${level(0, "upperRoman", "%1.", `<w:pStyle w:val="One"/>`)}${level(1, "decimal", "%1.%2", `<w:lvlRestart w:val="0"/><w:pStyle w:val="Two"/><w:isLgl/>`)}</w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>`
+    const list = `<w:pPr><w:numPr><w:numId w:val="1"/></w:numPr></w:pPr>`
+    const styles = `<w:styles xmlns:w="w"><w:style w:styleId="One">${list}</w:style><w:style w:styleId="Two"><w:basedOn w:val="One"/></w:style></w:styles>`
+    const more = [
+      { name: "word/numbering.xml", content: numbering },
+      { name: "word/styles.xml", content: styles }
+    ]
+    const body = ["One", "Two", "One", "Two"].map((style) => paragraph("x", `<w:pStyle w:val="${style}"/>`)).join("")
+    expect(await text(body, { more })).toBe("I. x\n  1.1 x\nII. x\n  2.2 x")
+  })
+
+  test("a row that starts further in keeps its columns", async () => {
+    const rows = `<w:tr><w:tc>${paragraph("a")}</w:tc><w:tc>${paragraph("b")}</w:tc></w:tr><w:tr><w:trPr><w:gridBefore w:val="1"/></w:trPr><w:tc>${paragraph("2")}</w:tc></w:tr>`
+    expect(await text(`<w:tbl>${rows}</w:tbl>`)).toBe("| a | b |\n| --- | --- |\n|  | 2 |")
+  })
+
+  test("text that a style hides is left out", async () => {
+    const styles = `<w:styles xmlns:w="w"><w:style w:styleId="Off"><w:rPr><w:vanish/></w:rPr></w:style><w:style w:styleId="Too"><w:basedOn w:val="Off"/></w:style><w:style w:styleId="On"><w:basedOn w:val="Off"/><w:rPr><w:vanish w:val="0"/></w:rPr></w:style></w:styles>`
+    const body = [
+      paragraph(run("gone"), `<w:pStyle w:val="Too"/>`),
+      paragraph("kept", `<w:pStyle w:val="On"/>`),
+      paragraph(`${run("a")}${run("gone", `<w:rStyle w:val="Off"/>`)}${run("b")}`)
+    ].join("")
+    expect(await text(body, { more: [{ name: "word/styles.xml", content: styles }] })).toBe("kept\n\nab")
+  })
+
+  test("a field's code over several paragraphs is left out, and one that never ends is told of", async () => {
+    const mark = (type: string) => `<w:r><w:fldChar w:fldCharType="${type}"/></w:r>`
+    const code = [paragraph(`${run("a")}${mark("begin")}`), paragraph(`${field("PAGE", "code")}`)]
+    const rest = paragraph(`${mark("separate")}${run("b")}${mark("end")}`)
+    expect(await word(docx([...code, rest].join("")))).toEqual({ text: "a\n\nb", partial: false, notes: [] })
+    expect(await word(docx(code.join("")))).toEqual({ text: "a", partial: true, notes: [] })
+  })
+
+  test.each([
+    [
+      `${run("Harbour Trust\t")}${run("Page ")}${field("PAGE", "3")}${run(" of ")}${field("NUMPAGES", "9")}`,
+      "Harbour Trust"
+    ],
+    [`<w:fldSimple w:instr=" PAGE ">${run("3")}</w:fldSimple>${run(" | Harbour 2")}`, "| Harbour 2"],
+    [`${run("Boats, page ")}${field("PAGE", "3")}${run(" of 9")}`, "Boats,"],
+    [`${run("- ")}${field("PAGE", "3")}${run(" -")}`, ""],
+    [`${run("Printed ")}${field("DATE", "14 May")}`, "Printed 14 May"]
+  ])("the numbers of pages aren't read from a header: %#", async (inside, expected) => {
+    const header = `<w:hdr xmlns:w="w">${paragraph(inside)}</w:hdr>`
+    const more = [{ name: "word/header1.xml", content: header }]
+    expect(await text(paragraph("x"), { header: "", more })).toBe(
+      expected ? `x\n\nHeaders and footers:\n${expected}` : "x"
+    )
+  })
+})
+
 describe("Excel", () => {
   test("sheets come in the workbook's order with the cells that hold something, and hidden ones are named", async () => {
     const { file, texts } = await sections(
@@ -352,6 +524,74 @@ describe("Excel", () => {
       "| 4 | 36:00:00 | 2024-02-29 | 12 | 2024-02-29 |"
     ])
     expect(texts[0].notes).toEqual(["unsaved"])
+  })
+
+  test("a cell's text is found by its number, and one that isn't there is told of", async () => {
+    const data = `<row><c t="s"><v>1 </v></c><c t="s"><v>7</v></c><c t="s"><v>length</v></c></row>`
+    const { texts } = await sections(xlsx([{ name: "A", data }], { strings: ["no", "yes"] }), "xlsx")
+    expect(texts[0].text).toEndWith("| 1 | yes | (missing text) | (missing text) |")
+    expect(texts[0].partial).toBe(true)
+  })
+
+  test("raised, lowered and symbol text in a cell is marked", async () => {
+    const rich = (look: string, text: string) =>
+      `<r><t>10</t></r><r><rPr>${look}</rPr><t>${text}</t></r><r><t> g</t></r>`
+    const up = rich(`<vertAlign val="superscript"/>`, "6")
+    const data = `<row><c t="s"><v>0</v></c><c t="inlineStr"><is>${up}</is></c><c t="s"><v>1</v></c></row>`
+    const { texts } = await sections(
+      xlsx([{ name: "A", data }], { strings: [up, rich(`<rFont val="Symbol"/>`, "m")] }),
+      "xlsx"
+    )
+    expect(texts[0].text).toEndWith("| 1 | 10^(6) g | 10^(6) g | 10μ g |")
+  })
+
+  test.each([
+    [0.021472222222222222, "mm:ss.0", "00:30:55.2"],
+    [1.25 / 86_400, "[s].00", "0:00:01.25"],
+    [1.25 / 86_400, "ss.000", "00:00:01.250"],
+    [59.96 / 86_400, "mm:ss.0", "00:01:00.0"],
+    [45351.50001446759, "yyyy-mm-dd hh:mm:ss.000", "2024-02-29 12:00:01.250"],
+    [1.25 / 86_400, "h:mm:ss", "00:00:01"],
+    [1234, "00000", "01234"],
+    [-1234.5, "00000", "-1234.5"],
+    [-1234.5, "#,##0_);(#,##0)", "-1234.5"],
+    [1.5, "# ?/?", "1.5"],
+    [123456789012345, "0", "123456789012345"],
+    [1e21, "0", "1e+21"]
+  ])("%d as %s", (value, format, expected) => {
+    expect(shown(`${value}`, formatOf(format), false)).toBe(expected)
+  })
+
+  test("Excel's own format for tenths of a second keeps them", async () => {
+    const styles = `<styleSheet><cellXfs><xf numFmtId="47"/></cellXfs></styleSheet>`
+    const more = [{ name: "xl/styles.xml", content: styles }]
+    const data = `<row><c><v>0.021472222222222222</v></c></row>`
+    expect((await sections(xlsx([{ name: "A", data }], { more }), "xlsx")).texts[0].text).toContain("00:30:55.2")
+  })
+
+  test("a row that doesn't say which it is goes by its cells", async () => {
+    const data = `<row><c r="A5"><v>1</v></c><c r="B5"><v>2</v></c></row><row><c><v>3</v></c></row><row r="9"><c r="A9"><v>4</v></c></row>`
+    const { texts } = await sections(xlsx([{ name: "A", data }]), "xlsx")
+    expect(texts[0].text.split("\n").slice(2)).toEqual(["| 5 | 1 | 2 |", "| 6 | 3 |  |", "| 9 | 4 |  |"])
+    const far = await open(xlsx([{ name: "A", data: `<row><c r="A1048577"/></row>` }]), "xlsx")
+    expect(await code(far.read(1, ROOM))).toBe("damaged")
+  })
+
+  test("modules of macros aren't sheets, and charts are told of", async () => {
+    const relations = (type: string, target: string) =>
+      `<Relationships><Relationship Id="rId1" Type="x/${type}" Target="${target}"/></Relationships>`
+    const sheet = `<worksheet xmlns:r="r"><sheetData><row><c><v>1</v></c></row></sheetData><drawing r:id="rId1"/></worksheet>`
+    const more = [
+      {
+        name: "xl/workbook.xml",
+        content: `<workbook xmlns:r="r"><sheets><sheet name="Module1" state="veryHidden" r:id=""/><sheet name="A" r:id="rId3"/></sheets></workbook>`
+      },
+      { name: "xl/worksheets/sheet1.xml", content: sheet },
+      { name: "xl/worksheets/_rels/sheet1.xml.rels", content: relations("drawing", "../drawings/drawing1.xml") },
+      { name: "xl/drawings/_rels/drawing1.xml.rels", content: relations("chart", "../charts/chart1.xml") }
+    ]
+    const { file, texts } = await sections(xlsx([{ name: "A", data: "" }], { more }), "xlsx")
+    expect([file.names, file.hidden, texts[0].notes]).toEqual([["A"], [], ["charts"]])
   })
 
   test("dates count from 1900, with the day that never was, or from 1904", async () => {
@@ -452,6 +692,54 @@ describe("PowerPoint", () => {
       ["# Harbour plan\n\n- Open\n  - slowly\nplain\n\nSpeaker notes:\nSay hello.\nWave.", false],
       ["1. one\n2. two\n\n| Boat | Length |\n| --- | --- |\n| Osprey | 12 |", true],
       ["", false]
+    ])
+  })
+
+  test("the deck's sections don't make its slides come twice", async () => {
+    const list = (prefix: string) => `<${prefix}:sldIdLst><${prefix}:sldId id="256" r:id="rId1"/></${prefix}:sldIdLst>`
+    const content = `<p:presentation xmlns:p="p" xmlns:p14="p14" xmlns:r="r">${list("p")}<p:extLst><p:ext><p14:sectionLst><p14:section>${list("p14")}</p14:section></p14:sectionLst></p:ext></p:extLst></p:presentation>`
+    const more = [{ name: "ppt/presentation.xml", content }]
+    expect((await open(pptx([{ shapes: shape("x") }], { more }), "pptx")).count).toBe(1)
+  })
+
+  const line = (inside: string) => shape(`<a:p>${inside}</a:p>`)
+  const words = (text: string, look = "") => `<a:r><a:rPr${look}</a:rPr><a:t>${text}</a:t></a:r>`
+  test.each([
+    [`${words("10", ">")}${words("6", ` baseline="30000">`)}${words(" m", ">")}`, "10^(6) m"],
+    [
+      `${words("1", ">")}${words("st", ` baseline="30000">`)}${words(", H", ">")}${words("2", ` baseline="-25000">`)}${words("O", ">")}`,
+      "1st, H2O"
+    ],
+    [
+      `${words("5 ", ">")}${words("m", `><a:latin typeface="Symbol"/>`)}${words("g ", ">")}${words("\uf0b3", `><a:sym typeface="Symbol"/>`)}`,
+      "5 μg ≥"
+    ],
+    [`${words("Slide ", ">")}<a:fld type="slidenum"><a:rPr/><a:t>7</a:t></a:fld>`, "Slide"]
+  ])("raised text, symbols and slide numbers: %#", async (inside, expected) => {
+    expect((await sections(pptx([{ shapes: line(inside) }]), "pptx")).texts[0].text).toBe(expected)
+  })
+
+  test.each(equations)("an equation keeps its shape or is left out: %s", async (inside, expected, out = false) => {
+    const { texts } = await sections(
+      pptx([{ shapes: line(`${words("is", ">")}<a14:m><m:oMath>${inside}</m:oMath></a14:m>${words("so", ">")}`) }]),
+      "pptx"
+    )
+    expect(texts[0]).toEqual({ text: `is ${expected} so`, hidden: false, notes: out ? ["equations"] : [] })
+  })
+
+  test("lists have the letters and signs they are shown with", async () => {
+    const types = ["arabicPeriod", "alphaLcParenR", "alphaUcPeriod", "romanUcPeriod", "romanLcParenBoth", "arabicPlain"]
+    const items = types.map(
+      (type) => `<a:p><a:pPr><a:buAutoNum type="${type}" startAt="4"/></a:pPr>${words("x", ">")}</a:p>`
+    )
+    const texts = await Promise.all(items.map((one) => sections(pptx([{ shapes: shape(one + one) }]), "pptx")))
+    expect(texts.map(({ texts }) => texts[0].text.split("\n")[1])).toEqual([
+      "5. x",
+      "e) x",
+      "E. x",
+      "V. x",
+      "(v) x",
+      "5 x"
     ])
   })
 

@@ -44,6 +44,16 @@ function attributes(source) {
   };
 }
 
+const DECLARATION = 200;
+
+// What isn't UTF-8 or UTF-16 is read only when it says what it is, and has one byte for each character.
+function encodingOf(start) {
+  if (start[0] === 0xff && start[1] === 0xfe) return "utf-16le";
+  if (start[0] === 0xfe && start[1] === 0xff) return "utf-16be";
+  const said = /^<\?xml\s[^>]*?\sencoding\s*=\s*["']([\w-]+)["']/.exec(String.fromCharCode(...start.subarray(0, DECLARATION)))?.[1] ?? "";
+  return /^(iso-8859-([2-8]|1[03-5]?)|windows-125[0-8]|us-ascii)$/i.test(said) ? said : "utf-8";
+}
+
 /**
  * Reads one part. A handler has child(name, attribute), text(text) and end(), all of them optional. child
  * gives the handler for that element, null to pass over all of it, or nothing to have its contents come
@@ -51,13 +61,25 @@ function attributes(source) {
  */
 export async function readXml(pieces, root) {
   const parser = xmlParser(root);
-  let decoder;
+  let decoder, start = new Uint8Array(); // enough of the beginning to know the encoding
+  const begin = () => {
+    decoder = new TextDecoder(encodingOf(start), { fatal: true });
+    parser.write(decoder.decode(start, { stream: true }));
+  };
   try {
     for await (const piece of pieces) {
-      decoder ??= new TextDecoder(piece[0] === 0xff && piece[1] === 0xfe ? "utf-16le" : piece[0] === 0xfe && piece[1] === 0xff ? "utf-16be" : "utf-8", { fatal: true });
-      parser.write(decoder.decode(piece, { stream: true }));
+      if (decoder) {
+        parser.write(decoder.decode(piece, { stream: true }));
+        continue;
+      }
+      const both = new Uint8Array(start.length + piece.length);
+      both.set(start);
+      both.set(piece, start.length);
+      start = both;
+      if (start.length >= DECLARATION) begin();
     }
-    parser.write(decoder?.decode() ?? "");
+    if (!decoder) begin();
+    parser.write(decoder.decode());
   } catch (e) {
     throw e instanceof TypeError ? coded("damaged") : e; // not in the encoding it should be in
   }

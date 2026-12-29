@@ -28,6 +28,12 @@ export function openZip(bytes, limits = ZIP_LIMITS) {
   let end = bytes.length - 22;
   const first = Math.max(0, end - 0xffff);
   while (end >= first && !(u32(end) === END && end + 22 + u16(end + 20) === bytes.length)) end--;
+  if (end < first) {
+    // Some programs leave bytes after it. Then the last one counts.
+    end = bytes.length - 22;
+    while (end >= first && u32(end) !== END) end--;
+    if (end >= first && end + 22 + u16(end + 20) > bytes.length) throw damaged();
+  }
   if (end < first) throw damaged();
   const count = u16(end + 10), size = u32(end + 12), start = u32(end + 16);
   // ZIP64 is for archives and parts of 4 GiB, which no document that is read here can have.
@@ -47,7 +53,7 @@ export function openZip(bytes, limits = ZIP_LIMITS) {
     if (next > end) throw damaged();
     if (flags & ENCRYPTED || (method !== 0 && method !== 8)) throw coded("odd");
     if (packed === 0xffffffff || local === 0xffffffff || u16(at + 34)) throw coded("odd");
-    const name = names.decode(bytes.subarray(at + 46, at + 46 + length)).toLowerCase();
+    const name = names.decode(bytes.subarray(at + 46, at + 46 + length)).replaceAll("\\", "/").toLowerCase(); // old programs write xl\styles.xml
     if (entries.has(name)) throw coded("odd");
     // A part has its name, and how it is packed, a second time before it.
     if (local + 30 + length > start || u32(local) !== LOCAL) throw damaged();

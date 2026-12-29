@@ -86,7 +86,7 @@ The server renders the pages. `web/` holds a module for each page, and the templ
 
 `document-pdf-worker.js` runs all of pdf.js. `scripts/vendor-pdfjs.ts` copies pdf.js in, with a few small changes that count what it makes out of a file before it makes it.
 
-`document-office-worker.js` reads Word, Excel and PowerPoint files, without a library. `office-zip.js` reads the archive and unpacks its parts with the browser's `DecompressionStream`, `office-xml.js` reads XML as it is unpacked, and `office-word.js`, `office-excel.js` and `office-powerpoint.js` make text of it. The parts are never whole in memory, so a sheet of 100 MB needs little. Workers have no `DOMParser`, and on the page it would stop the page while it read.
+`document-office-worker.js` reads Word, Excel and PowerPoint files, without a library. `office-zip.js` reads the archive and unpacks its parts with the browser's `DecompressionStream`, `office-xml.js` reads XML as it is unpacked, and `office-word.js`, `office-excel.js` and `office-powerpoint.js` make text of it, with `office-marks.js` for raised text, symbols and equations. The parts are never whole in memory, so a sheet of 100 MB needs little. Workers have no `DOMParser`, and on the page it would stop the page while it read.
 
 ## Telemetry
 

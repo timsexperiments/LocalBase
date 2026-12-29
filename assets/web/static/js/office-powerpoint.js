@@ -2,12 +2,15 @@
 // slides are shown in. What repeats on every slide, such as its number and footer, is left out.
 import { coded } from "./document-worker.js";
 import { clean, counter, oneLine, table } from "./office.js";
+import { equation, LEFT_OUT, shifted, withSymbols } from "./office-marks.js";
+import { numeral } from "./office-word.js";
 
 export async function openPowerPoint(file, main) {
   const relations = await file.relations(main);
   const slides = [];
   await file.read(main, {
     child(name, attribute) {
+      if (name === "extLst") return null; // names the slides again, by the deck's sections
       if (name === "sldId") {
         file.keep(100);
         slides.push(relations.byId(attribute("*:id"))?.path);
@@ -53,6 +56,12 @@ function shapes(options, points = true) {
           child(name, attribute) {
             if (name === "tbl") return slideTable(options, texts);
             if (name === "graphicData" && /\/(chart|chartex|diagram)$/i.test(attribute("uri") ?? "")) options.found.add("charts");
+            if (name === "oleObj" && /^equation/i.test(attribute("progId") ?? "")) {
+              options.found.add("equations");
+              options.take(LEFT_OUT);
+              texts.push(LEFT_OUT);
+              return null;
+            }
           },
         };
       }
@@ -82,33 +91,55 @@ function shapes(options, points = true) {
 }
 
 // paragraphs reads a text body. In a slide's main text, each paragraph is a point unless it says otherwise.
-function paragraphs({ take }, points = false) {
+function paragraphs({ take, found }, points = false) {
   const lines = [], counts = [];
   const handler = {
     child(name) {
       if (name !== "p") return;
-      let text = "", level = 0, mark;
+      let text = "", level = 0, mark, type;
+      const marks = shifted(take, (more) => (text += more));
+      let shift = 0, latin, sym; // of the run being read
       const words = { text: (more) => {
-        take(more);
-        text += more;
+        const shown = withSymbols(more, latin).replace(/[\uf020-\uf0ff]+/g, (some) => withSymbols(some, sym));
+        take(shown);
+        marks.put(shown, shift);
       } };
+      const look = {
+        child: (name, attribute) => {
+          if (name === "latin") latin = attribute("typeface");
+          else if (name === "sym") sym = attribute("typeface");
+        },
+      };
       return {
         child(name, attribute) {
           switch (name) {
-            case "pPr": level = Math.min(8, Number(attribute("lvl") ?? 0) || 0); return;
+            case "pPr": level = Math.min(8, Number(attribute("lvl") ?? level) || 0); return;
             case "buNone": mark = ""; return null;
             case "buChar": case "buBlip": mark = "-"; return null;
-            case "buAutoNum": mark = Number(attribute("startAt") ?? 1) || 1; return null;
-            case "br": take(1); text += "\n"; return null;
+            case "buAutoNum": mark = Number(attribute("startAt") ?? 1) || 1; type = attribute("type") ?? ""; return null;
+            case "br": take(1); marks.put("\n"); return null;
+            case "fld":
+              if (attribute("type") === "slidenum") return null;
+              // falls through
+            case "r": shift = 0; latin = sym = undefined; return;
+            case "rPr": shift = Number(attribute("baseline")?.replace("%", "") ?? 0) || 0; return look;
             case "t": return words;
-            case "rPr": case "endParaRPr": return null;
+            case "oMath": return equation(take, (made) => {
+              if (made === null) {
+                found.add("equations");
+                take(LEFT_OUT);
+              }
+              marks.putApart(made ?? LEFT_OUT);
+            });
+            case "endParaRPr": case "oMathParaPr": return null;
           }
         },
         end() {
+          marks.end();
           text = clean(text);
           counts.length = Math.min(counts.length, typeof mark === "number" ? level + 1 : level);
           if (!text) return;
-          if (typeof mark === "number") mark = `${(counts[level] = (counts[level] ?? mark - 1) + 1)}.`;
+          if (typeof mark === "number") mark = autoNumber((counts[level] = (counts[level] ?? mark - 1) + 1), type);
           mark ??= points || level ? "-" : "";
           take(mark ? 2 * level + mark.length + 2 : 1);
           lines.push({ text, mark, level });
@@ -124,6 +155,13 @@ function paragraphs({ take }, points = false) {
       return lines.map(({ text, mark, level }) => (mark ? `${"  ".repeat(level)}${mark} ${text.replace(/\n/g, " ")}` : text)).join("\n");
     },
   };
+}
+
+// How a list says its numbers, by a type such as alphaLcParenR.
+function autoNumber(n, type) {
+  const [, kind = "", size = ""] = /^(alpha|roman)(Lc|Uc)/.exec(type) ?? [];
+  const number = numeral(n, `${size === "Uc" ? "upper" : "lower"}${{ alpha: "Letter", roman: "Roman" }[kind] ?? ""}`);
+  return type.endsWith("ParenBoth") ? `(${number})` : type.endsWith("ParenR") ? `${number})` : type.endsWith("Plain") ? number : `${number}.`;
 }
 
 function slideTable(options, texts) {

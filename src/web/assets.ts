@@ -76,6 +76,7 @@ import s_document_office from "../../assets/web/static/js/document-office.js" wi
 import s_document_office_worker from "../../assets/web/static/js/document-office-worker.js" with { type: "file" }
 import s_office from "../../assets/web/static/js/office.js" with { type: "file" }
 import s_office_zip from "../../assets/web/static/js/office-zip.js" with { type: "file" }
+import s_office_marks from "../../assets/web/static/js/office-marks.js" with { type: "file" }
 import s_office_xml from "../../assets/web/static/js/office-xml.js" with { type: "file" }
 import s_office_word from "../../assets/web/static/js/office-word.js" with { type: "file" }
 import s_office_excel from "../../assets/web/static/js/office-excel.js" with { type: "file" }
@@ -186,6 +187,7 @@ export const STATIC_FILES: ReadonlyArray<readonly [string, string]> = [
   ["js/document-office-worker.js", s_document_office_worker],
   ["js/office.js", s_office],
   ["js/office-zip.js", s_office_zip],
+  ["js/office-marks.js", s_office_marks],
   ["js/office-xml.js", s_office_xml],
   ["js/office-word.js", s_office_word],
   ["js/office-excel.js", s_office_excel],

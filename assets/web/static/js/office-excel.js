@@ -3,6 +3,7 @@
 // left out. Formulas are read as the results that were saved with them.
 import { coded } from "./document-worker.js";
 import { cell, clean, counter, utf8Length } from "./office.js";
+import { shifted, withSymbols } from "./office-marks.js";
 
 const COLUMNS = 16_384, ROWS = 1_048_576;
 
@@ -15,7 +16,9 @@ export async function openExcel(file, main) {
       if (name === "workbookPr") from1904 = /^(1|true)$/.test(attribute("date1904") ?? "");
       if (name !== "sheet") return;
       const label = clean(attribute("name") ?? "").replace(/\s+/g, " ").slice(0, 60);
-      const { path, type } = relations.byId(attribute("*:id")) ?? {};
+      const id = attribute("*:id");
+      if (id === "") return; // a module of macros from an old workbook, which Excel lists with the sheets
+      const { path, type } = relations.byId(id) ?? {};
       file.keep(300);
       sheets.push({ name: label || `${sheets.length + 1}`, hidden: /hidden$/i.test(attribute("state") ?? ""), path, type });
     },
@@ -30,20 +33,31 @@ export async function openExcel(file, main) {
     hidden: sheets.flatMap(({ hidden }, i) => (hidden ? [i + 1] : [])),
     async read(n, room) {
       const { path, type } = sheets[n - 1];
-      if (type === "chartsheet") return { text: "" };
+      if (type === "chartsheet") return { text: "", notes: ["charts"] };
       if (!path) throw coded("damaged");
       const cells = await readCells(file, path, { formats, strings, from1904, room });
-      return { text: tableOf(cells, room), notes: cells.unsaved ? ["unsaved"] : [] };
+      const notes = cells.unsaved ? ["unsaved"] : [];
+      if (await hasCharts(file, path, cells.drawing)) notes.push("charts");
+      return { text: tableOf(cells, room), partial: cells.missing, notes };
     },
   };
 }
 
+async function hasCharts(file, sheet, id) {
+  const drawing = id && (await file.relations(sheet)).byId(id)?.path;
+  if (!drawing) return false;
+  const inside = await file.relations(drawing);
+  return ["chart", "chartEx", "diagramData"].some((type) => inside.ofType(type).length);
+}
+
 const tooMuch = (row) => coded("tooMuchText", { row });
 
-// readCells gives the cells with something in them, one after another: { rows, columns, texts }.
+// readCells gives the cells with something in them, one after another, as { rows, columns, texts }. unsaved
+// says that a formula had no result, missing that a cell's text wasn't there, and drawing where its pictures are.
 async function readCells(file, path, { formats, strings, from1904, room }) {
   const rows = [], columns = [], texts = [];
-  let row = 0, column = 0, unsaved = false;
+  let row = 0, column = 0, unsaved = false, missing = false, drawing;
+  let unplaced = false; // the row doesn't say which it is, so its first cell does
   const { take } = counter(room);
   const counted = (text) => {
     try {
@@ -54,7 +68,9 @@ async function readCells(file, path, { formats, strings, from1904, room }) {
   };
 
   const one = (attribute) => {
-    const [, letters] = /^([A-Z]{1,3})[0-9]+$/i.exec(attribute("r") ?? "") ?? [];
+    const [, letters, digits] = /^([A-Z]{1,3})([0-9]+)$/i.exec(attribute("r") ?? "") ?? [];
+    if (digits && unplaced) row = rowNumber(digits);
+    unplaced = false;
     column = letters ? columnNumber(letters) : column + 1;
     if (column > COLUMNS) throw coded("damaged");
     const type = attribute("t") ?? "n", style = attribute("s");
@@ -63,7 +79,7 @@ async function readCells(file, path, { formats, strings, from1904, room }) {
     const words = { text: (more) => {
       if (value.length <= room) value += more;
     } };
-    const inline = { child: (name) => (name === "t" ? words : name === "rPh" ? null : undefined) };
+    const inline = richText({ take: () => {}, most: room, add: words.text });
     return {
       child(name) {
         if (name === "v") return words;
@@ -80,7 +96,13 @@ async function readCells(file, path, { formats, strings, from1904, room }) {
           if (formula === null || type === "str") return;
           text = formula ? `=${formula} (no saved result)` : "(no saved result)";
           unsaved = true;
-        } else if (type === "s") text = strings[value] ?? "";
+        } else if (type === "s") {
+          text = /^\s*[0-9]+\s*$/.test(value) ? strings[Number(value)] : undefined;
+          if (text === undefined) {
+            text = "(missing text)";
+            missing = true;
+          }
+        }
         else if (type === "b") text = value.trim() === "0" ? "FALSE" : "TRUE";
         else if (type === "d") text = value.trim().replace(/T00:00:00(\.0+)?Z?$/, "").replace("T", " ");
         else if (type === "n") text = shown(value, formats[style ?? 0], from1904);
@@ -98,16 +120,48 @@ async function readCells(file, path, { formats, strings, from1904, room }) {
   await file.read(path, {
     child(name, attribute) {
       if (name === "row") {
-        row = Number(attribute("r") ?? row + 1);
-        if (!(row >= 1 && row <= ROWS)) throw coded("damaged");
+        row = rowNumber(attribute("r") ?? row + 1);
+        unplaced = attribute("r") === undefined;
         column = 0;
         return;
       }
       if (name === "c") return one(attribute);
+      if (name === "drawing") drawing = attribute("*:id");
       if (name !== "worksheet" && name !== "sheetData") return null;
     },
   });
-  return { rows, columns, texts, unsaved };
+  return { rows, columns, texts, unsaved, missing, drawing };
+}
+
+function rowNumber(said) {
+  const row = Number(said);
+  if (!(row >= 1 && row <= ROWS)) throw coded("damaged");
+  return row;
+}
+
+// Text with formatting in it, of which only raised, lowered and symbol text count. Past `most` it is let go.
+function richText({ take, most = Infinity, add }, done) {
+  const marks = shifted(take, add);
+  let length = 0, shift = 0, font;
+  const words = { text: (more) => {
+    length += more.length;
+    if (length <= most + 4096) marks.put(withSymbols(more, font), shift);
+  } };
+  return {
+    child(name, attribute) {
+      if (name === "t") return words;
+      if (name === "rPh") return null;
+      if (name === "r") {
+        shift = 0;
+        font = undefined;
+      } else if (name === "vertAlign") shift = { superscript: 1, subscript: -1 }[attribute("val")] ?? 0;
+      else if (name === "rFont") font = attribute("val");
+    },
+    end() {
+      marks.end();
+      done?.();
+    },
+  };
 }
 
 // tableOf writes the cells as a table, or one by one where a table would be mostly empty.
@@ -163,17 +217,14 @@ async function readStrings(file, path) {
       if (name === "sst") return;
       if (name !== "si") return null;
       let text = "";
-      const words = { text: (more) => {
-        file.keep(2 * more.length);
+      const keep = (count) => file.keep(2 * count);
+      return richText({ take: keep, add: (more) => {
+        keep(more.length);
         text += more;
-      } };
-      return {
-        child: (name) => (name === "t" ? words : name === "rPh" ? null : undefined),
-        end: () => {
-          file.keep(40);
-          strings.push(unescaped(text));
-        },
-      };
+      } }, () => {
+        file.keep(40);
+        strings.push(unescaped(text));
+      });
     },
   });
   return strings;
@@ -181,7 +232,7 @@ async function readStrings(file, path) {
 
 // --- what numbers look like ------------------------------------------------------------
 
-/** What each cell style shows of a number: undefined, "percent", or { date, time, elapsed }. */
+/** What each cell style shows of a number: undefined, "percent", { zeros } or { date, time, elapsed, digits }. */
 async function readFormats(file, path) {
   const codes = new Map(), formats = [], known = new Map();
   if (!path) return formats;
@@ -214,12 +265,13 @@ async function readFormats(file, path) {
   return formats;
 }
 
-const DATE = { date: true }, TIME = { time: true }, BOTH = { date: true, time: true };
+const DATE = { date: true }, TIME = { time: true }, BOTH = { date: true, time: true }, TENTHS = { time: true, digits: 1 };
 function builtIn(id) {
   if (id === 9 || id === 10) return "percent";
   if (id === 22) return BOTH;
   if ((id >= 14 && id <= 17) || (id >= 27 && id <= 31) || id === 36 || (id >= 50 && id <= 58)) return DATE; // 27 on are East Asian
-  if ((id >= 18 && id <= 21) || (id >= 32 && id <= 35) || id === 45 || id === 47) return TIME;
+  if ((id >= 18 && id <= 21) || (id >= 32 && id <= 35) || id === 45) return TIME;
+  if (id === 47) return TENTHS;
   if (id === 46) return { time: true, elapsed: true };
 }
 
@@ -230,14 +282,16 @@ export function formatOf(code) {
   const bare = first.replace(/\[[^\]]*\]/g, "").replace(/general/i, "");
   const time = elapsed || /[hs]/i.test(bare);
   const date = !elapsed && (/[yd]/i.test(bare) || (!time && /m/i.test(bare)));
-  if (date || time) return { date, time, elapsed };
+  if (date || time) return { date, time, elapsed, digits: Math.min(3, /s\]?\.(0+)/i.exec(first)?.[1].length ?? 0) };
   if (bare.includes("%")) return "percent";
+  if (/^\s*0{2,30}\s*$/.test(bare)) return { zeros: bare.trim().length }; // 01234, as postal codes are kept
 }
 
 export function shown(value, format, from1904) {
   const number = Number(value);
   if (!Number.isFinite(number) || value.trim() === "") return value;
   if (format === "percent") return `${precise(number * 100)}%`;
+  if (format?.zeros) return Number.isInteger(number) && Math.abs(number) < 1e15 ? `${number < 0 ? "-" : ""}${`${Math.abs(number)}`.padStart(format.zeros, "0")}` : precise(number);
   if (format) return dateOf(number, format, from1904) ?? precise(number);
   return precise(number);
 }
@@ -246,17 +300,22 @@ export function shown(value, format, from1904) {
 const precise = (number) => String(Number(number.toPrecision(15)));
 
 const two = (n) => String(n).padStart(2, "0");
-function dateOf(number, { date, time, elapsed }, from1904) {
-  if (elapsed) {
-    const seconds = Math.round(Math.abs(number) * 86_400);
-    return `${number < 0 ? "-" : ""}${Math.floor(seconds / 3600)}:${two(Math.floor(seconds / 60) % 60)}:${two(seconds % 60)}`;
-  }
-  let seconds = Math.round(number * 86_400);
-  let day = Math.floor(seconds / 86_400);
+// digits is how many the format shows of a second's fraction.
+function dateOf(number, { date, time, elapsed, digits = 0 }, from1904) {
+  const second = 10 ** digits;
+  const clockOf = (total, short) => {
+    const seconds = Math.floor(total / second), rest = seconds % 60;
+    const tail = short && !rest && !digits ? "" : `:${two(rest)}${digits ? `.${String(total % second).padStart(digits, "0")}` : ""}`;
+    return [Math.floor(seconds / 3600), `${two(Math.floor(seconds / 60) % 60)}${tail}`];
+  };
+  if (elapsed) return `${number < 0 ? "-" : ""}${clockOf(Math.round(Math.abs(number) * 86_400 * second)).join(":")}`;
+  let left = Math.round(number * 86_400 * second);
+  let day = Math.floor(left / (86_400 * second));
   if (day < 0 || day > 2_958_465) return;
-  seconds -= day * 86_400;
-  const clock = `${two(Math.floor(seconds / 3600))}:${two(Math.floor(seconds / 60) % 60)}${seconds % 60 ? `:${two(seconds % 60)}` : ""}`;
-  if (!date || (day === 0 && !from1904)) return time || seconds ? clock : undefined;
+  left -= day * 86_400 * second;
+  const [hours, rest] = clockOf(left, true);
+  const clock = `${two(hours)}:${rest}`;
+  if (!date || (day === 0 && !from1904)) return time || left ? clock : undefined;
   let written;
   if (from1904) written = new Date(Date.UTC(1904, 0, 1 + day));
   else if (day === 60) written = "1900-02-29"; // a day that never was, which Excel has

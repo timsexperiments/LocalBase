@@ -3,6 +3,7 @@
 // and comments after the document. Hidden text is left out, as Word doesn't show it either.
 import { coded } from "./document-worker.js";
 import { clean, counter, oneLine, table } from "./office.js";
+import { equation, LEFT_OUT, shifted, symbol, withSymbols } from "./office-marks.js";
 
 const on = (attribute) => !/^(0|false|off|none)$/.test(attribute("*:val") ?? "1");
 
@@ -23,7 +24,7 @@ export async function openWord(file, main) {
       const options = { take, found, references, headers, styles, lists: lists.counters() };
       let share = 0;
       try {
-        const body = blocks(options);
+        const body = story(options);
         await file.read(main, { child: (name) => (name === "body" ? body.handler : undefined) }, (at) => (share = at));
         share = 1;
         const texts = [body.text()];
@@ -39,7 +40,7 @@ export async function openWord(file, main) {
               if (!wanted.has(id) || notes.has(id)) return null;
               const author = kind === "comment" ? attribute("*:author") ?? "" : "";
               take(author);
-              const note = blocks({ ...options, references: undefined });
+              const note = story({ ...options, references: undefined });
               return { ...note.handler, end: () => notes.set(id, `${author && `${author}: `}${note.text()}`) };
             },
           });
@@ -51,9 +52,10 @@ export async function openWord(file, main) {
         for (const id of headers) {
           const path = relations.byId(id)?.path;
           if (!path || !file.has(path)) continue;
-          const edge = blocks({ ...options, references: undefined });
+          const edge = story({ ...options, references: undefined, repeated: true });
           await file.read(path, { child: (name) => (name === "hdr" || name === "ftr" ? edge.handler : undefined) });
-          if (/[^\s\d]/.test(edge.text())) edges.add(edge.text()); // not just the page's number
+          const text = edge.text();
+          if (/[^\s\d.|/–—-]/.test(text)) edges.add(text); // not just the page's number
         }
         if (edges.size) texts.push(`Headers and footers:\n${[...edges].join("\n\n")}`);
         return { text: clean(texts.filter(Boolean).join("\n\n")), partial: found.partial, notes: [...found.notes] };
@@ -63,6 +65,18 @@ export async function openWord(file, main) {
       }
     },
   };
+}
+
+// story reads the document itself or something apart from it, such as a note. A field can go on over many
+// paragraphs of one, but not into another.
+function story(options) {
+  const fields = [];
+  const { handler, text } = blocks({ ...options, fields });
+  return { handler, text: () => {
+    // A field that never ended may have taken text with it.
+    if (fields.some(({ inCode, dropped }) => inCode && dropped)) options.found.partial = true;
+    return text();
+  } };
 }
 
 // blocks reads paragraphs and tables. handler is for what holds them, and text gives them together.
@@ -100,6 +114,9 @@ function blocks(options) {
           options.found.partial = true; // another document inside this one
           return null;
         case "del": case "moveFrom": return null;
+        case "oMathPara": case "oMath":
+          options.found.notes.add("equations");
+          return null;
       }
     },
   };
@@ -119,15 +136,41 @@ const edges = ({ headers }) => ({
 });
 
 function paragraph(options, before, { goOn, finish }) {
-  const { take, found, references, styles, lists } = options;
+  const { take, found, references, styles, lists, fields, repeated } = options;
   const state = before ?? { text: "", boxes: [], style: undefined, list: {}, level: undefined };
   let removed = false; // the paragraph's end was deleted
-  const fields = []; // open fields, true while in one's code, which isn't text
-  const put = (text) => {
-    if (fields.includes(true)) return;
-    take(text);
-    state.text += text;
+  let hidden = false; // its end, and so its number if it has nothing else
+  const marks = shifted(take, (more) => (state.text += more), state.text);
+  // Within a field's code there is no text. fields has those that are open.
+  const outside = () => {
+    const field = fields.find(({ inCode }) => inCode);
+    if (field) field.dropped = true;
+    return !field;
   };
+  const put = (text, shift) => {
+    if (!text || !outside()) return;
+    for (const field of fields) field.said = true;
+    take(text);
+    marks.put(text, shift);
+  };
+  const putEquation = (made) => {
+    if (made === "" || !outside()) return;
+    for (const field of fields) field.said = true;
+    if (made === null) {
+      found.notes.add("equations");
+      take(LEFT_OUT);
+    }
+    marks.putApart(made ?? LEFT_OUT);
+  };
+  // What stands for a field that has no result of its own.
+  const putInstead = ({ code, instead }) => {
+    if (instead) return put(instead);
+    if (/^\s*EQ\s/i.test(code)) return putEquation(null);
+    const [, number, font] = /^\s*SYMBOL\s+(0x[0-9a-f]+|[0-9]+)(?:[^"]*?\\f\s*"([^"]*)")?/i.exec(code) ?? [];
+    if (number) put(symbol(Number(number), font));
+  };
+  // The number of a page, which a header has on every page.
+  const isPage = (code) => repeated && /^\s*(PAGE|NUMPAGES|SECTIONPAGES)\b/i.test(code);
 
   const properties = {
     child(name, attribute) {
@@ -137,6 +180,7 @@ function paragraph(options, before, { goOn, finish }) {
         case "ilvl": state.list.level ??= Number(attribute("*:val")); return;
         case "numId": state.list.id ??= attribute("*:val"); return;
         case "del": case "moveFrom": removed = true; return;
+        case "vanish": hidden = on(attribute); return;
         case "sectPr": return edges(options);
         case "pPrChange": return null; // as it was before a change
       }
@@ -145,16 +189,27 @@ function paragraph(options, before, { goOn, finish }) {
 
   const refer = (kind, attribute, mark) => {
     const wanted = references?.[kind], id = attribute("*:id");
-    if (!wanted || id === undefined || fields.includes(true)) return;
+    if (!wanted || id === undefined || !outside()) return;
     if (!wanted.has(id)) wanted.set(id, mark(wanted.size + 1));
     put(kind === "comment" ? ` ${wanted.get(id)}` : wanted.get(id));
   };
 
   // A run's text is put when it ends, because its properties may hide it.
   const run = () => {
-    let text = "", hidden = false;
+    let text = "";
+    const own = {}; // what the run says of its looks
+    let looks;
+    const seen = () => {
+      if (!looks) {
+        const all = styles.get(state.style)?.looks ?? {}, some = styles.get(own.style)?.looks ?? {};
+        looks = { font: all.font, shift: all.shift, ...some, ...own };
+        // Hidden by both styles is shown, as Word has it.
+        looks.hidden = own.hidden ?? !!all.hidden !== !!some.hidden;
+      }
+      return !looks.hidden;
+    };
     const flush = () => {
-      if (!hidden) put(text);
+      if (text && seen()) put(withSymbols(text, looks.font), looks.shift || looks.position);
       text = "";
     };
     const words = { text: (more) => {
@@ -166,33 +221,57 @@ function paragraph(options, before, { goOn, finish }) {
       child(name, attribute) {
         switch (name) {
           case "rPr": return { child: (name, attribute) => {
-            if (name === "vanish") hidden = on(attribute);
+            if (name === "rStyle") own.style = attribute("*:val");
             else if (name === "rPrChange") return null;
+            else look(own, name, attribute);
           } };
           case "t": return words;
           case "tab": case "ptab": text += "\t"; return null;
           case "br": case "cr": text += "\n"; return null;
           case "noBreakHyphen": text += "-"; return null;
-          case "sym": text += symbol(attribute); return null;
+          case "sym": 
+            flush();
+            if (seen()) put(symbol(parseInt(attribute("*:char") ?? "", 16), attribute("*:font")), looks.shift || looks.position);
+            return null;
           case "fldChar": {
             flush();
             const type = attribute("*:fldCharType");
             if (type === "begin") {
               if (fields.length > 200) throw coded("odd");
-              fields.push(true);
-            } else if (type === "separate" && fields.length) fields[fields.length - 1] = false;
-            else if (type === "end") fields.pop();
+              const field = { inCode: true, code: "" };
+              return { child: formField(field), end: () => {
+                if (!seen()) field.instead = undefined;
+                fields.push(field);
+              } };
+            }
+            const field = fields.at(-1);
+            if (type === "separate" && field) field.inCode = isPage(field.code);
+            else if (type === "end" && field) {
+              fields.pop();
+              if (isPage(field.code)) marks.put(PAGE);
+              else if (!field.said) putInstead(field);
+            }
             return;
           }
+          case "instrText": return { text: (more) => {
+            const field = fields.at(-1);
+            if (field && field.code.length < 200) field.code += more.slice(0, 200);
+          } };
+          case "OLEObject":
+            if (/^equation/i.test(attribute("ProgID") ?? "")) {
+              flush();
+              putEquation(null);
+            }
+            return null;
           case "footnoteReference": flush(); refer("footnote", attribute, (n) => `[^${n}]`); return null;
           case "endnoteReference": flush(); refer("endnote", attribute, (n) => `[^e${n}]`); return null;
           case "commentReference": flush(); refer("comment", attribute, (n) => `[comment ${n}]`); return null;
-          case "delText": case "instrText": case "delInstrText": case "rt": return null;
+          case "delText": case "delInstrText": case "rt": return null;
           case "graphicData":
             if (/\/(chart|chartex|diagram)$/i.test(attribute("uri") ?? "")) found.notes.add("charts");
             return;
           case "txbxContent": {
-            const box = blocks(options);
+            const box = story(options);
             return { ...box.handler, end: () => state.boxes.push(box.text()) };
           }
           case "ruby":
@@ -205,20 +284,35 @@ function paragraph(options, before, { goOn, finish }) {
   };
 
   return {
-    child(name) {
+    child(name, attribute) {
       switch (name) {
         case "pPr": return properties;
         case "r": return run();
-        case "del": case "moveFrom": case "sdtPr": return null;
+        case "oMath": return equation(take, putEquation);
+        case "fldSimple": {
+          const code = (attribute("*:instr") ?? "").slice(0, 200);
+          if (isPage(code)) {
+            marks.put(PAGE);
+            return null;
+          }
+          if (/^\s*(EQ|SYMBOL)\s/i.test(code)) {
+            putInstead({ code });
+            return null;
+          }
+          return;
+        }
+        case "del": case "moveFrom": case "sdtPr": case "oMathParaPr": return null;
       }
     },
     end() {
+      marks.end();
       if (removed) return goOn(state);
       const style = styles.get(state.style);
-      const text = clean(state.text);
+      const text = clean(repeated ? withoutPages(state.text) : state.text);
       const level = state.level ?? style?.level;
-      const id = state.list.id ?? style?.list?.id;
-      const marked = text ? lists.next(id, state.list.level ?? style?.list?.level ?? 0) : null;
+      const id = state.list.id ?? style?.listId;
+      // One with nothing in it, or only a picture, has a number too.
+      const marked = text || !(hidden || style?.looks.hidden) ? lists.next(id, state.list.level ?? lists.levelOf(id, state.style) ?? style?.listLevel ?? 0) : null;
       const heading = level >= 0 && level < 9;
       const indent = "  ".repeat(marked?.level ?? 0);
       take((heading ? level + 2 : 0) + (marked ? marked.mark.length + (indent.length + 2) * text.split("\n").length : 0));
@@ -229,15 +323,6 @@ function paragraph(options, before, { goOn, finish }) {
     },
   };
 }
-
-// Word's ticked and empty boxes are often in a font of pictures.
-const SYMBOLS = { fe: "☒", fd: "☒", 52: "☑", a8: "☐", "6f": "☐", fc: "✓", fb: "✗", e0: "→" };
-const symbol = (attribute) => {
-  const code = parseInt(attribute("*:char") ?? "", 16);
-  if (/^wingdings$/i.test(attribute("*:font") ?? "")) return SYMBOLS[(code & 0xff).toString(16)] ?? "";
-  // Other fonts keep theirs where no characters are.
-  return code >= 32 && (code < 0xd800 || (code > 0xf8ff && code < 0xfffe)) ? String.fromCharCode(code) : "";
-};
 
 function wordTable(options, add) {
   const rows = table(options.take);
@@ -250,8 +335,15 @@ function wordTable(options, add) {
       let deleted = false;
       return {
         child(name) {
-          if (name === "trPr") return { child: (name) => { if (name === "del") deleted = true; } };
+          if (name === "trPr") return { child: (name, attribute) => {
+            if (name === "del") deleted = true;
+            else if (name === "gridBefore") {
+              const before = Number(attribute("*:val"));
+              if (before > 0) rows.cell("", before);
+            }
+          } };
           if (name !== "tc") return;
+          if (deleted) return null; // its lists don't count
           let span = 1, gone = false;
           const inside = blocks(options);
           return {
@@ -298,9 +390,10 @@ async function readStyles(file, path) {
               }
               case "basedOn": style.base = value; file.keep(2 * (value?.length ?? 0)); return;
               case "outlineLvl": style.level ??= Number(value); return;
-              case "ilvl": (style.list ??= {}).level = Number(value); return;
-              case "numId": (style.list ??= {}).id = value; return;
-              case "rPr": case "tblStylePr": case "pPrChange": return null;
+              case "ilvl": style.listLevel = Number(value); return;
+              case "numId": style.listId = value; return;
+              case "tblStylePr": case "pPrChange": return null;
+              default: look(style, name, attribute);
             }
           },
         };
@@ -310,7 +403,65 @@ async function readStyles(file, path) {
   const chain = (id, key) => {
     for (let depth = 0, style = styles.get(id); style && depth < 20; depth++, style = styles.get(style.base)) if (style[key] !== undefined) return style[key];
   };
-  return { get: (id) => (id === undefined ? undefined : { level: chain(id, "level"), list: chain(id, "list") }) };
+  const read = new Map();
+  return {
+    /** { level, listId, listLevel, looks }, or undefined for no style. */
+    get(id) {
+      if (!styles.has(id)) return;
+      if (!read.has(id)) {
+        const [level, listId, listLevel, font, hidden, shift, position] = ["level", "listId", "listLevel", "font", "hidden", "shift", "position"].map((key) => chain(id, key));
+        const looks = Object.fromEntries(Object.entries({ font, hidden, shift, position }).filter(([, value]) => value !== undefined));
+        file.keep(300);
+        read.set(id, { level, listId, listLevel, looks });
+      }
+      return read.get(id);
+    },
+  };
+}
+
+// look notes what a run or style says of how its text looks: hidden, raised (above 0) or lowered, and its font.
+function look(looks, name, attribute) {
+  const value = attribute("*:val");
+  if (name === "vanish") looks.hidden = on(attribute);
+  else if (name === "vertAlign") looks.shift = { superscript: 1, subscript: -1 }[value] ?? 0;
+  // Moved by at least 2 points, for less only sets a sign straight.
+  else if (name === "position") looks.position = Math.abs(Number(value)) >= 4 ? Number(value) : 0;
+  else if (name === "rFonts") looks.font = attribute("*:ascii") ?? attribute("*:hAnsi") ?? looks.font;
+}
+
+// Stands for a page's number until its paragraph is whole. No text has it.
+const PAGE = "\x01";
+const PAGE_WORDS = "pages?|pg\\.?|p\\.|seite|s\\.|página|pág\\.?|pagina|pag\\.?|strona|str\\.|strana|sida|side|sivu|страница|стр\\.|第";
+const PAGE_NUMBERS = new RegExp(`(?:(?<!\\p{L})(?:${PAGE_WORDS})\\s{0,9})?\x01(?:\\s{0,9}(?:of|von|de|di|av|af|van|z|sur|из|/|[页頁]\\s{0,3}共)\\s{0,9}(?:\x01|\\d{1,5}(?!\\d)))?\\s{0,3}[页頁]?`, "giu");
+const withoutPages = (text) => (text.includes(PAGE) ? text.replace(PAGE_NUMBERS, "") : text);
+
+// formField reads what a tick box or a drop-down list of an old form holds, which isn't in its text.
+function formField(field) {
+  return (name) => {
+    if (name === "checkBox") {
+      let ticked, usually = false;
+      return {
+        child: (name, attribute) => {
+          if (name === "checked") ticked = on(attribute);
+          else if (name === "default") usually = on(attribute);
+        },
+        end: () => (field.instead = ticked ?? usually ? "☒" : "☐"),
+      };
+    }
+    if (name === "ddList") {
+      let chosen, usually = 0;
+      const entries = [];
+      return {
+        child: (name, attribute) => {
+          const value = attribute("*:val") ?? "";
+          if (name === "result") chosen = Number(value);
+          else if (name === "default") usually = Number(value);
+          else if (name === "listEntry" && entries.length < 1000) entries.push(value.slice(0, 1000));
+        },
+        end: () => (field.instead = entries[chosen ?? usually]),
+      };
+    }
+  };
 }
 
 // readNumbering reads what the lists look like. counters gives a new count of all of them.
@@ -328,6 +479,9 @@ async function readNumbering(file, path) {
           if (name === "start") level.start = Number(value) || 0;
           else if (name === "numFmt") level.format = value;
           else if (name === "lvlText") level.text = value.slice(0, 40);
+          else if (name === "lvlRestart") level.restart = Number(value);
+          else if (name === "isLgl") level.legal = on(attribute);
+          else if (name === "pStyle") level.style = value.slice(0, 300);
           else return null;
         },
       };
@@ -369,14 +523,22 @@ async function readNumbering(file, path) {
     counters() {
       const counts = new Map(); // lists of one shape count on together, until one says where it starts
       const begun = new Set();
+      const levelAt = (list) => {
+        let shape = shapes.get(list?.shape);
+        if (shape?.link) shape = linked.get(shape.link) ?? shape;
+        return { shape, at: (n) => list?.levels.get(n) ?? shape?.levels.get(n) };
+      };
       return {
+        /** The level of a list that this paragraph style is for. */
+        levelOf(id, style) {
+          const { at } = levelAt(lists.get(id));
+          if (style !== undefined) for (let n = 0; n < 9; n++) if (at(n)?.style === style) return n;
+        },
         /** The mark of a list's next item, or null when it isn't in one. */
         next(id, level) {
           const list = lists.get(id);
           if (!list || !(level >= 0 && level < 9)) return null;
-          let shape = shapes.get(list.shape);
-          if (shape?.link) shape = linked.get(shape.link) ?? shape;
-          const at = (n) => list.levels.get(n) ?? shape?.levels.get(n);
+          const { shape, at } = levelAt(list);
           let count = counts.get(shape);
           if (!count) counts.set(shape, (count = []));
           if (!begun.has(id)) {
@@ -386,10 +548,11 @@ async function readNumbering(file, path) {
           const start = (n) => list.starts.get(n) ?? at(n)?.start ?? 1;
           for (let n = 0; n < level; n++) count[n] ??= start(n);
           count[level] = count[level] === undefined ? start(level) : count[level] + 1;
-          count.length = level + 1;
-          const { format = "bullet", text = "" } = at(level) ?? {};
+          // Those below it start again, unless they say after which level they do, or that they never do.
+          for (let n = level + 1; n < count.length; n++) if (level < (at(n)?.restart ?? n)) count[n] = undefined;
+          const { format = "bullet", text = "", legal } = at(level) ?? {};
           if (format === "bullet") return { mark: "-", level };
-          const mark = clean(text.replace(/%([1-9])/g, (_, n) => numeral(count[n - 1] ?? 1, at(n - 1)?.format)));
+          const mark = clean(text.replace(/%([1-9])/g, (_, n) => numeral(count[n - 1] ?? 1, legal ? "decimal" : at(n - 1)?.format)));
           return mark && format !== "none" ? { mark, level } : null;
         },
       };
