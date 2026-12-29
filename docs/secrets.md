@@ -52,7 +52,7 @@ Without that, a container whose data is on a volume would lose its key when it i
 
 ## If the key is lost
 
-Everything else keeps working. Secrets that can't be decrypted aren't used, and new ones are refused, so nothing is overwritten. LocalBase makes a new key only when nothing in the data directory is encrypted. Then it doesn't matter what became of the old one, which stays where it is. A settings file that can't be read counts as encrypted, and the message names it.
+Everything else keeps working. Secrets that can't be decrypted aren't used, and new ones are refused, so nothing is overwritten. LocalBase makes a new key only when nothing in the data directory is encrypted. Then it doesn't matter what became of the old one, which stays where it is. A settings file that can't be read counts as encrypted, and so does a broken one with an encrypted value in its text. The message names it, and saving those settings again repairs it.
 
 ```sh
 local-base secrets status    # what is wrong, and which secrets it affects

@@ -116,7 +116,7 @@ export const secretsStatus = Effect.fnUntraced(function* (rootDir: string, db: S
     asText: [...asText],
     databaseText,
     filesFailed: db === undefined ? "" : ((yield* setting(db.sql, FILES_FAILED_KEY)) ?? ""),
-    unread,
+    unread: unread.map((f) => f.why),
     oldText: db !== undefined && (yield* oldTextLeft(db.sql)),
     encrypted
   }

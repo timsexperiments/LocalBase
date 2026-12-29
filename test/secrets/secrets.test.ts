@@ -562,7 +562,7 @@ describe("with nothing encrypted, what became of the old key doesn't matter", ()
   })
 
   const spoil: Record<string, (path: string) => void> = {
-    "cut short": (path) => fs.truncateSync(path, 20),
+    "cut short": (path) => fs.truncateSync(path, fs.statSync(path).size - 5),
     "not readable": (path) => fs.chmodSync(path, 0o000)
   }
   test.each(Object.keys(spoil))(
@@ -588,6 +588,24 @@ describe("with nothing encrypted, what became of the old key doesn't matter", ()
       expect(await token(h)).toBe("hf_NEW")
     }
   )
+
+  test("a broken settings file without an encrypted secret blocks nothing, and saving repairs any broken one", async () => {
+    const { h, old } = await emptied()
+    const file = join(h.root, "email-delivery.json")
+    fs.rmSync(old)
+    fs.writeFileSync(file, "{", { mode: 0o600 })
+    await save(h, "hf_NEW")
+    expect(await token(h)).toBe("hf_NEW")
+    await save(h, "")
+    fs.rmSync(join(h.keys, keyFiles(h)[0]!))
+    plantFiles(h.root)
+    const email = (await h.run(loadEmail(h.root)))!
+    fs.writeFileSync(file, '{"password":"localbase-sealed:v1:0000000000000000:AAAA', { mode: 0o600 })
+    for (const f of ["ui-access.json", "credentials"]) fs.rmSync(join(h.root, f), { recursive: true })
+    await h.run(saveEmail(h.root, email))
+    expect((await h.run(loadEmail(h.root)))?.authentication.password).toBe(SECRETS.smtp)
+    expect(leaks(h.root)).toEqual([])
+  })
 })
 
 test("a forget that is killed once anything is gone has recorded it", async () => {

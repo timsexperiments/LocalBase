@@ -14,6 +14,7 @@ import { marshal } from "../shared/json.ts"
 import { jsonReader, text, whole } from "../shared/schema.ts"
 import { olderGateway } from "../root/lock.ts"
 import { printable } from "../termsafe/termsafe.ts"
+import type { SecretFile } from "./files.ts"
 import { sealedInRoot } from "./found.ts"
 import { type Context, isSealed, type Key, keyIdOf, seal, SEALED_NOW, unseal } from "./envelope.ts"
 import { RECORD_NAME } from "./record.ts"
@@ -105,7 +106,10 @@ export const plain: Vault = {
 class RootVault implements Vault {
   private readonly keys = new Map<string, Key>()
 
-  constructor(private readonly rootDir: string) {}
+  constructor(
+    private readonly rootDir: string,
+    private readonly replacing: SecretFile | undefined
+  ) {}
 
   /** The key with an id. A key that opened something is remembered, so its file is read once. */
   private keyWith(id: string): Effect.Effect<Key, SecretKeyError> {
@@ -175,7 +179,7 @@ class RootVault implements Vault {
         problem = key.failure
       }
       // The record or its key went, or the database came from elsewhere: go on with a key its secrets already have.
-      const sealed = yield* sealedInRoot(this.rootDir)
+      const sealed = yield* sealedInRoot(this.rootDir, this.replacing)
       if (sealed.length === 0) return undefined
       if (problem !== undefined && problem.lost === undefined) return yield* problem
       for (const id of new Set(sealed.flatMap((value) => keyIdOf(value) ?? []))) {
@@ -279,4 +283,5 @@ export const keyFileOf = (rootDir: string): Effect.Effect<string> =>
     return fs.existsSync(path) ? path : ""
   }).pipe(Effect.orElseSucceed(() => ""))
 
-export const vaultOf = (rootDir: string): Vault => new RootVault(canonical(rootDir))
+/** Encrypts and opens the secrets of a root, for a save of the whole file `replacing` if one is named. */
+export const vaultOf = (rootDir: string, replacing?: SecretFile): Vault => new RootVault(canonical(rootDir), replacing)

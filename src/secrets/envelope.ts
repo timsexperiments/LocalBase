@@ -6,7 +6,7 @@
  */
 import { createHash } from "node:crypto"
 
-const PREFIX = "localbase-sealed:"
+export const PREFIX = "localbase-sealed:"
 /** How a value encrypted by this version starts. */
 export const SEALED_NOW = PREFIX + "v1:"
 const SEALED = /^localbase-sealed:v1:([0-9a-f]{16}):([A-Za-z0-9_-]{38,})$/

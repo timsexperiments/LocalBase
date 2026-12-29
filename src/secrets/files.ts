@@ -7,7 +7,7 @@ import { join } from "node:path"
 import { FileSystemError, readOwnedRegular, writePrivateChecked } from "../safefile/safefile.ts"
 import { isObject } from "../shared/guards.ts"
 import { marshalIndent } from "../shared/json.ts"
-import { type Context, isSealed } from "./envelope.ts"
+import { type Context, isSealed, PREFIX } from "./envelope.ts"
 import { SecretKeyError } from "./keyfile.ts"
 import { sealChanged, type Vault, vaultOf } from "./vault.ts"
 
@@ -76,37 +76,49 @@ export const openSecrets = <A>(rootDir: string, file: SecretFile, doc: A) => ope
 
 /** What a file should say, with its secrets encrypted. One that didn't change stays as it is there. */
 export const sealSecrets = Effect.fnUntraced(function* <A>(rootDir: string, file: SecretFile, doc: A) {
-  const vault = vaultOf(rootDir)
+  const vault = vaultOf(rootDir, file)
   const before = new Map<string, string>()
   for (const s of SECRET_FILES[file](yield* readSecretFile(rootDir, file))) before.set(s.context.join("\0"), s.value)
   return yield* mapped(file, doc, (s) => sealChanged(vault, s.value, before.get(s.context.join("\0")) ?? "", s.context))
 })
 
-/** Why a file that is there can't be read, or undefined. It may hold encrypted secrets all the same. */
-const unreadable = (rootDir: string, file: SecretFile): Effect.Effect<string | undefined> => {
+/** A file that is there and can't be read, or isn't JSON. */
+interface Unread {
+  readonly file: SecretFile
+  readonly why: string
+  /** Whether it may hold encrypted secrets: they show in its text even when it isn't JSON. */
+  readonly maySeal: boolean
+}
+
+const unreadable = (rootDir: string, file: SecretFile): Effect.Effect<Unread | undefined> => {
   const path = join(rootDir, file)
   return readOwnedRegular(path).pipe(
     Effect.map((body) => {
+      const text = new TextDecoder().decode(body)
       try {
-        JSON.parse(new TextDecoder().decode(body))
+        JSON.parse(text)
         return undefined
       } catch {
-        return `${path} isn't valid JSON`
+        return { file, why: `${path} isn't valid JSON`, maySeal: text.includes(PREFIX) }
       }
     }),
     Effect.catch((e) =>
-      Effect.succeed("code" in e && e.code === "ENOENT" ? undefined : `${path} can't be read (${e.message})`)
+      Effect.succeed(
+        "code" in e && e.code === "ENOENT"
+          ? undefined
+          : { file, why: `${path} can't be read (${e.message})`, maySeal: true }
+      )
     )
   )
 }
 
-/** The secrets in a root's files, and why any file couldn't be read for them. */
+/** The secrets in a root's files, and the files that couldn't be read for them. */
 export const secretsInFiles = Effect.fnUntraced(function* (rootDir: string) {
   const found: Array<SecretField & { readonly file: SecretFile }> = []
-  const unread: Array<string> = []
+  const unread: Array<Unread> = []
   for (const file of SECRET_FILE_NAMES) {
-    const why = yield* unreadable(rootDir, file)
-    if (why !== undefined) unread.push(why)
+    const bad = yield* unreadable(rootDir, file)
+    if (bad !== undefined) unread.push(bad)
     else for (const s of SECRET_FILES[file](yield* readSecretFile(rootDir, file))) found.push({ ...s, file })
   }
   return { found, unread }
@@ -121,8 +133,8 @@ export const encryptFiles = Effect.fnUntraced(function* (rootDir: string) {
   yield* Effect.validate(
     SECRET_FILE_NAMES,
     Effect.fnUntraced(function* (file) {
-      const why = yield* unreadable(rootDir, file)
-      if (why !== undefined) return yield* new SecretKeyError({ message: why })
+      const bad = yield* unreadable(rootDir, file)
+      if (bad !== undefined) return yield* new SecretKeyError({ message: bad.why })
       const doc = yield* readSecretFile(rootDir, file)
       if (SECRET_FILES[file](doc).every((s) => isSealed(s.value))) return
       yield* write(rootDir, file, yield* mapped(file, doc, (s) => vault.seal(s.value, s.context)))
