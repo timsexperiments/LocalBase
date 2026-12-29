@@ -325,11 +325,7 @@ describe("models", () => {
         }
       },
       "/app/welcome/choose",
-      [
-        "Quick start: the smallest download",
-        "largest tested model that fits.",
-        "Close other apps first: free about 9.0 GiB"
-      ]
+      ["Quick start: a small download", "largest tested model that fits.", "Close other apps first: free about 9.0 GiB"]
     ],
     ["lists what is installed", withChat, "/app/models", [`href="/app/models/m/${CHAT_MODEL}"`, "1 installed · "]],
     [

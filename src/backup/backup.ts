@@ -19,6 +19,7 @@ import { readOwnedRegular } from "../safefile/safefile.ts"
 import * as Store from "../store/store.ts"
 import { isBusy, isUnfinishedWrite, retryBusy } from "./db.ts"
 import { BackupError, failure, messageOf } from "./errors.ts"
+import { type Cost, encrypting, openArchive, type Password } from "./encryption.ts"
 import { describeBindings } from "./issuers.ts"
 import {
   BEFORE_PREFIX,
@@ -66,7 +67,7 @@ import {
   writePrivate
 } from "./secrets.ts"
 import { vaultOf } from "../secrets/vault.ts"
-import { END, entryPadding, GzipWriter, headerBlocks, TYPE_REG } from "./tar.ts"
+import { END, entryPadding, GzipWriter, headerBlocks, type Transform, TYPE_REG } from "./tar.ts"
 import { rfc3339 } from "../shared/time.ts"
 
 export * from "./layout.ts"
@@ -77,6 +78,12 @@ export interface Options {
   /** "" is the default place */
   readonly output?: string
   readonly excludeSecrets?: boolean
+  /** Encrypts the whole backup. Without it, a backup is readable by anyone who has the file. */
+  readonly password?: Password
+  /** The options that gave the password, for a command to run again. */
+  readonly passwordOption?: string
+  /** (tests) a cheaper key */
+  readonly cost?: Cost
   readonly dryRun?: boolean
   readonly version?: string
   readonly now?: Date
@@ -89,20 +96,31 @@ export interface Result {
   readonly output: string
   bytes: number
   readonly dryRun: boolean
+  readonly encrypted: boolean
   readonly warning: string
   cautions: Array<string>
   readonly manifest: Manifest
 }
 
 /** Said every time a backup is made. */
-export const warning = (m: Manifest): string =>
-  m.secretNames.length > 0
+export const warning = (m: Manifest, encrypted = false): string => {
+  if (encrypted) {
+    const secrets =
+      m.secretNames.length > 0 ? "Your secrets are in it: " + m.secretNames.join(", ") + "." : "It holds no secrets."
+    return (
+      "This backup is encrypted with your password. " +
+      secrets +
+      "\nWithout the password nobody can open it, and a forgotten one can't be recovered. Keep it somewhere else."
+    )
+  }
+  return m.secretNames.length > 0
     ? "This file contains your secrets and is not encrypted: " +
-      m.secretNames.join(", ") +
-      ".\n" +
-      "Anyone who can read it can use them. Keep it like a password; LocalBase never uploads it."
+        m.secretNames.join(", ") +
+        ".\n" +
+        "Anyone who can read it can use them. Keep it like a password; LocalBase never uploads it."
     : "This file leaves out your secrets and is not encrypted. It is not anonymised: it still holds\n" +
-      "users' email addresses, API key hashes, voice recordings and usage totals."
+        "users' email addresses, API key hashes, voice recordings and usage totals."
+}
 
 /**
  * What the gateway reads past, by path, with why. A real root can hold a broken entry for years, since the
@@ -181,6 +199,15 @@ export const survey = (rootDir: string) =>
     return { files, left }
   })
 
+const writable = (dir: string): boolean => {
+  try {
+    fs.accessSync(dir, fs.constants.W_OK)
+    return true
+  } catch {
+    return false
+  }
+}
+
 /** Says where a backup goes, and refuses what would make it less than private. */
 const destination = (o: Options, now: Date) =>
   Effect.gen(function* () {
@@ -231,7 +258,7 @@ const destination = (o: Options, now: Date) =>
   })
 
 /** Writes the archive: the manifest first, then each file under files/. */
-const writeArchive = (archive: string, content: string, m: Manifest) =>
+const writeArchive = (archive: string, content: string, m: Manifest, through?: Transform) =>
   Effect.gen(function* () {
     const manifest = new TextEncoder().encode(marshalManifest(m))
     if (manifest.length > MAX_MANIFEST_BYTES) return yield* failure("the manifest is larger than a restore accepts")
@@ -241,7 +268,7 @@ const writeArchive = (archive: string, content: string, m: Manifest) =>
       return fd
     })
     yield* Effect.ensuring(
-      writeEntries(fd, content, m, manifest),
+      writeEntries(fd, content, m, manifest, through),
       Effect.sync(() => fs.closeSync(fd))
     )
   })
@@ -249,10 +276,10 @@ const writeArchive = (archive: string, content: string, m: Manifest) =>
 /** An error of the writer or of the files it reads. */
 const asFailure = (e: unknown): BackupError => failure(messageOf(e), e)
 
-/** Writes the gzip'd tar to fd. Should anything fail, the compressor is let go, and the caller removes the file. */
-const writeEntries = (fd: number, content: string, m: Manifest, manifest: Uint8Array) =>
+/** Writes the gzip'd tar to fd, encrypted if it goes through that. Should anything fail, the compressor is let go, and the caller removes the file. */
+const writeEntries = (fd: number, content: string, m: Manifest, manifest: Uint8Array, through?: Transform) =>
   Effect.acquireUseRelease(
-    Effect.sync(() => new GzipWriter(fd)),
+    Effect.sync(() => new GzipWriter(fd, through)),
     (gz) =>
       Effect.gen(function* () {
         const mtime = Math.floor(Date.parse(m.createdAt) / 1000) || 0
@@ -370,7 +397,8 @@ export const create = (o: Options) =>
       (e) => {
         let retry = "local-base --root " + shellQuote(o.root.dir) + " backup"
         if (o.dryRun === true) retry += " --dry-run"
-        if (o.excludeSecrets === true) retry += " --exclude-secrets"
+        if (o.password !== undefined) retry += o.passwordOption ?? ""
+        else retry += o.excludeSecrets === true ? " --exclude-secrets" : " --unencrypted-secrets"
         if ((o.output ?? "") !== "") retry += " --output " + shellQuote(o.output ?? "")
         return Effect.fail(failure(busyMessage(o.root.dir, retry, e), e))
       }
@@ -416,7 +444,7 @@ const createBackup = (o: Options) =>
           notIncluded.push({
             what: rel,
             why: exclude
-              ? "It holds a secret, and --exclude-secrets was given"
+              ? "It holds a secret, and this backup leaves secrets out"
               : "Its secrets can't be decrypted, because their key isn't here",
             bytes: 0,
             unknown: false
@@ -449,18 +477,29 @@ const createBackup = (o: Options) =>
         output: out,
         bytes: 0,
         dryRun: o.dryRun === true,
-        warning: warning(m),
+        encrypted: o.password !== undefined,
+        warning: warning(m, o.password !== undefined),
         cautions,
         manifest: m
       }
 
-      // A dry run does all of this too, so that its answer can be believed, and keeps nothing. It works
-      // beside the root, since the place it would write may not exist yet.
-      const place = o.dryRun === true ? dirname(o.root.dir) : dirname(out)
-      res.cautions.push(...sweep(place, dirname(o.root.dir)))
-      const stage = yield* Effect.acquireRelease(newTemporary(place, "backup"), (s) =>
-        Effect.sync(() => fs.rmSync(s, { recursive: true, force: true }))
-      )
+      // A dry run does all of this too, so that its answer can be believed, and keeps nothing.
+      const { password } = o
+      const home = dirname(o.root.dir)
+      const working = (place: string) =>
+        Effect.acquireRelease(newTemporary(place, "backup"), (s) =>
+          Effect.sync(() => fs.rmSync(s, { recursive: true, force: true }))
+        )
+      // The working files aren't encrypted. So they stay beside the root, and only the finished file reaches a
+      // USB stick or a folder that something copies elsewhere.
+      const beside = o.dryRun === true || writable(home) ? home : dirname(out)
+      if (password !== undefined && beside !== home) {
+        cautions.push(
+          `${home} can't be written, so the working files, which aren't encrypted, were in ${beside} for a moment.`
+        )
+      }
+      cautions.push(...sweep(beside, home, ...(o.dryRun === true ? [] : [dirname(out)])))
+      const stage = yield* working(beside)
       const content = join(stage, "content")
       yield* sys(content, () => fs.mkdirSync(content, 0o700))
       let total = 0
@@ -490,11 +529,14 @@ const createBackup = (o: Options) =>
       const bindings = yield* describeBindings(content, opts)
       m.issuers = bindings.issuers
       m.unbound = bindings.unbound
-      const archive = join(stage, "archive")
-      yield* writeArchive(archive, content, m)
+      const archive = join(
+        o.dryRun === true || beside === dirname(out) ? stage : yield* working(dirname(out)),
+        "archive"
+      )
+      yield* writeArchive(archive, content, m, password && (yield* encrypting(password, o.cost)))
       // The real defence against backup and restore disagreeing: a file its own restore would refuse is
       // never kept, or reported as a backup.
-      yield* selfCheck(archive, stage).pipe(
+      yield* selfCheck(archive, stage, password).pipe(
         Effect.mapError((e) => failure(`This backup would not restore, so it was not kept: ${messageOf(e)}`, e))
       )
       res.bytes = (yield* sys(archive, () => fs.statSync(archive))).size
@@ -508,7 +550,7 @@ const createBackup = (o: Options) =>
  * Reads a finished backup the way a restore does, into a directory that goes with the stage, with every check
  * a restore makes before it changes anything.
  */
-const selfCheck = (archive: string, stage: string) =>
+const selfCheck = (archive: string, stage: string, password?: Password) =>
   Effect.gen(function* () {
     const dir = join(stage, "selfcheck")
     yield* sys(dir, () => fs.mkdirSync(dir, 0o700))
@@ -516,7 +558,12 @@ const selfCheck = (archive: string, stage: string) =>
       sys(archive, () => fs.openSync(archive, fs.constants.O_RDONLY)),
       (fd) => Effect.sync(() => fs.closeSync(fd))
     )
-    const m = yield* extract(fd, dir)
+    const opened = yield* openArchive(fd, {
+      ask: () => Effect.succeed(password),
+      tries: 1,
+      expected: password !== undefined
+    })
+    const m = yield* extract(opened.archive, dir)
     yield* validate(dir, join(stage, "would-be-root"), m, { newRoot: true, hasData: false, opts: {} }, [])
   }).pipe(Effect.scoped)
 

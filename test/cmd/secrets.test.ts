@@ -81,7 +81,7 @@ test("HF_TOKEN that can't be encrypted doesn't stop a new root from being config
 test("a backup restored elsewhere brings the secrets back, under a key of that computer", async () => {
   const { cli, key } = await withSecrets()
   const file = join(box.path("out"), "..", "backup.tar.gz")
-  await cli.ok("backup --output", file)
+  await cli.ok("backup --unencrypted-secrets --output", file)
   const unpacked = Buffer.from(Bun.gunzipSync(fs.readFileSync(file))).toString("latin1")
   expect(unpacked).toContain(HF)
   for (const s of [
@@ -103,9 +103,11 @@ test("a backup restored elsewhere brings the secrets back, under a key of that c
 test("a backup leaves out what can't be read and says so, and restoring an older one heals the root", async () => {
   const { cli, key } = await withSecrets()
   const dir = join(box.path("out"), "..")
-  await cli.ok("backup --output", join(dir, "good.tar.gz"))
+  await cli.ok("backup --unencrypted-secrets --output", join(dir, "good.tar.gz"))
   loseKey(key)
-  expect(await cli.ok("backup --output", join(dir, "without.tar.gz"))).toContain("Hugging Face token")
+  expect(await cli.ok("backup --unencrypted-secrets --output", join(dir, "without.tar.gz"))).toContain(
+    "Hugging Face token"
+  )
   const there = box.noRoot()
   await there.ok("restore --yes", join(dir, "without.tar.gz"))
   expect(await token(there)).toBe("")
@@ -144,7 +146,7 @@ test("a mounted key whose link leads nowhere now is out of reach: forget deletes
 test("after a reset, or a restore over the root, another place to look gets a key of its own", async () => {
   const { cli, key } = await withSecrets()
   const file = join(box.path("out"), "..", "again.tar.gz")
-  await cli.ok("backup --output", file)
+  await cli.ok("backup --unencrypted-secrets --output", file)
   box.env({ LOCALBASE_SECRETS_KEY_FILE: `${key}-2` })
   expect((await cli.run("restore --yes --replace", file)).stderr).not.toContain("not encrypted")
   expect(await token(cli)).toBe(HF)
@@ -170,7 +172,7 @@ test("a forget that fails half way is in the audit log all the same", async () =
 test("a restore that can't encrypt says so and why", async () => {
   const { cli } = await withSecrets()
   const file = join(box.path("out"), "..", "b.tar.gz")
-  await cli.ok("backup --output", file)
+  await cli.ok("backup --unencrypted-secrets --output", file)
   const there = box.noRoot()
   box.env({ LOCALBASE_SECRETS_KEY_FILE: join(there.dir, "key") })
   const said = await there.run("restore --yes", file)

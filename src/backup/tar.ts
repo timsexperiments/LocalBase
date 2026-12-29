@@ -132,27 +132,44 @@ export const END = new Uint8Array(2 * BLOCK)
 
 // ---- writing --------------------------------------------------------------------------------------
 
+/** What bytes go through on their way to a file, in order: what comes first, each piece, and the end. */
+export interface Transform {
+  readonly start: () => Uint8Array
+  readonly push: (b: Uint8Array) => Uint8Array
+  readonly end: () => Uint8Array
+}
+
 /**
- * A gzip member written to fd as it's made, with backpressure. write and end resolve once the data is
- * on its way; end resolves once everything is written.
+ * A gzip member written to fd as it's made, through a transform if there is one, with backpressure. write and
+ * end resolve once the data is on its way; end resolves once everything is written.
  */
 export class GzipWriter {
   readonly #gz = zlib.createGzip()
   #error: unknown = undefined
   readonly #done: Promise<void>
 
-  constructor(readonly fd: number) {
-    this.#gz.on("data", (chunk: Buffer) => {
+  constructor(
+    readonly fd: number,
+    through?: Transform
+  ) {
+    const put = (bytes: () => Uint8Array) => {
       if (this.#error !== undefined) return
       try {
-        for (let off = 0; off < chunk.length;) off += fs.writeSync(fd, chunk, off)
+        const b = bytes()
+        for (let off = 0; off < b.length;) off += fs.writeSync(fd, b, off)
       } catch (e) {
         this.#error = e
         this.#gz.destroy()
       }
-    })
+    }
+    if (through !== undefined) put(through.start)
+    this.#gz.on("data", (chunk: Buffer) => put(() => through?.push(chunk) ?? chunk))
     this.#done = new Promise((resolve, reject) => {
-      this.#gz.on("end", () => (this.#error === undefined ? resolve() : reject(this.#error)))
+      this.#gz.on("end", () => {
+        if (through !== undefined) put(through.end)
+        if (this.#error === undefined) resolve()
+        else reject(this.#error)
+      })
       this.#gz.on("error", (e) => reject(this.#error ?? e))
       this.#gz.on("close", () => {
         if (this.#error !== undefined) reject(this.#error)
@@ -243,9 +260,20 @@ const readAtSync = (fd: number, len: number, position: number): Uint8Array => {
   return buf.subarray(0, off)
 }
 
-/** The length of the gzip member header at the start of fd. */
-const gzipHeaderLength = (fd: number): number => {
-  const head = readAtSync(fd, 10, 0)
+/** What an archive is read from, at any position. A read gives fewer bytes only at the end. */
+export interface Source {
+  readonly size: () => number
+  readonly read: (length: number, position: number) => Uint8Array
+}
+
+export const fileSource = (fd: number): Source => ({
+  size: () => fs.fstatSync(fd).size,
+  read: (length, position) => readAtSync(fd, length, position)
+})
+
+/** The length of the gzip member header at the start of a source. */
+const gzipHeaderLength = (from: Source): number => {
+  const head = from.read(10, 0)
   if (head.length === 0) throw new ArchiveError("EOF")
   if (head.length < 10) throw new ArchiveError(UNEXPECTED_EOF)
   if (head[0] !== 0x1f || head[1] !== 0x8b || head[2] !== 8) throw new ArchiveError("gzip: invalid header")
@@ -253,26 +281,26 @@ const gzipHeaderLength = (fd: number): number => {
   if ((flags & 0xe0) !== 0) throw new ArchiveError("gzip: invalid header")
   let pos = 10
   if ((flags & 0x04) !== 0) {
-    const x = readAtSync(fd, 2, pos)
+    const x = from.read(2, pos)
     if (x.length < 2) throw new ArchiveError(UNEXPECTED_EOF)
     pos += 2 + ((x[0] ?? 0) | ((x[1] ?? 0) << 8))
   }
   for (const flag of [0x08, 0x10]) {
     if ((flags & flag) === 0) continue
     for (;;) {
-      const c = readAtSync(fd, 1, pos)
+      const c = from.read(1, pos)
       if (c.length === 0) throw new ArchiveError(UNEXPECTED_EOF)
       pos++
       if (c[0] === 0) break
     }
   }
   if ((flags & 0x02) !== 0) pos += 2
-  if (fs.fstatSync(fd).size < pos) throw new ArchiveError(UNEXPECTED_EOF)
+  if (from.size() < pos) throw new ArchiveError(UNEXPECTED_EOF)
   return pos
 }
 
 /**
- * One gzip member read from a regular file: its decompressed bytes, then {@link finish}, which checks the
+ * One gzip member: its decompressed bytes, then {@link finish}, which checks the
  * trailer and that nothing follows it.
  */
 export class GzipReader {
@@ -282,20 +310,16 @@ export class GzipReader {
   #crc = 0
   #size = 0
 
-  constructor(readonly fd: number) {
-    this.#start = gzipHeaderLength(fd)
-    // Read by hand: a read stream's destroy closes the descriptor, which belongs to the caller.
+  constructor(readonly from: Source) {
+    this.#start = gzipHeaderLength(from)
     let stopped = false
-    const readFrom = async function* (position: number): AsyncGenerator<Buffer> {
+    const readFrom = async function* (position: number): AsyncGenerator<Uint8Array> {
       for (;;) {
         if (stopped) return
-        const buf = Buffer.alloc(1 << 16)
-        const n = await new Promise<number>((resolve, reject) =>
-          fs.read(fd, buf, 0, buf.length, position, (e, read) => (e === null ? resolve(read) : reject(e)))
-        )
-        if (n === 0) return
-        position += n
-        yield buf.subarray(0, n)
+        const b = from.read(1 << 16, position)
+        if (b.length === 0) return
+        position += b.length
+        yield b
       }
     }
     const input = Readable.from(readFrom(this.#start), { objectMode: false })
@@ -311,6 +335,7 @@ export class GzipReader {
           yield new Uint8Array(c.buffer, c.byteOffset, c.length)
         }
       } catch (e) {
+        if (e instanceof ArchiveError) throw e
         const message = e instanceof Error ? e.message : String(e)
         throw new ArchiveError(/unexpected end of file/i.test(message) ? UNEXPECTED_EOF : "flate: " + message)
       }
@@ -337,13 +362,13 @@ export class GzipReader {
    */
   finish(): { readonly trailing: boolean } {
     const end = this.#start + this.#inflate.bytesWritten
-    const trailer = readAtSync(this.fd, 8, end)
+    const trailer = this.from.read(8, end)
     if (trailer.length < 8) throw new ArchiveError(UNEXPECTED_EOF)
     const view = new DataView(trailer.buffer, trailer.byteOffset, 8)
     if (view.getUint32(0, true) !== this.#crc >>> 0 || view.getUint32(4, true) !== this.#size >>> 0) {
       throw new ArchiveError("gzip: invalid checksum")
     }
-    return { trailing: fs.fstatSync(this.fd).size > end + 8 }
+    return { trailing: this.from.size() > end + 8 }
   }
 }
 
@@ -511,7 +536,7 @@ export const readAll = async (
   path: string
 ): Promise<Array<{ readonly header: TarHeader; readonly body: Uint8Array }>> => {
   const fd = fs.openSync(path, fs.constants.O_RDONLY)
-  const gz = new GzipReader(fd)
+  const gz = new GzipReader(fileSource(fd))
   try {
     const tr = new TarReader(gz.bytes)
     const out: Array<{ header: TarHeader; body: Uint8Array }> = []

@@ -11,14 +11,15 @@
  * until the commands end
  * try-lock <db>                                ask for the lock a restore takes, without waiting
  * kill-commit <file> <root> <step>             stage a restore and be killed at a step of its commit
+ * encrypted-backup <root> <file> <password>    say it starts, and write an encrypted backup
  * open-root <dir>                              root.open, as every command does first
  * late-writer <db> <go> <trying>               open and read, then on <go> say <trying> and write
  * busy-writer <db>                            Store.open and write as fast as it can, until killed
  */
 import { Database } from "bun:sqlite"
-import { Effect } from "effect"
+import { Effect, Redacted } from "effect"
 import * as fs from "node:fs"
-import { stage } from "../../src/backup/backup.ts"
+import { create, stage } from "../../src/backup/backup.ts"
 import { open as openRoot } from "../../src/root/root.ts"
 import * as Store from "../../src/store/store.ts"
 import { readLine } from "./lines.ts"
@@ -116,6 +117,19 @@ const main = async () => {
         })
       )
       console.log("NOT KILLED", r._tag === "Failure" ? show(r.failure) : "")
+      return
+    }
+    case "encrypted-backup": {
+      const [dir = "", output = "", password = ""] = args
+      const cost = { N: 1 << 10, r: 8, p: 1 }
+      const r = await run(
+        Effect.gen(function* () {
+          const root = yield* openRoot(dir)
+          console.log("starting")
+          return yield* create({ root, output, password: Redacted.make(password), cost })
+        })
+      )
+      console.log(r._tag === "Failure" ? "FAILED " + show(r.failure) : "WROTE")
       return
     }
     case "open-root": {
