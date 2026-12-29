@@ -1,82 +1,39 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * Root operations: commands that change a root (configure, service start, access and model management) hold a
- * lease, the directory `<coordination>/<rootHash>.operation.lock` with an `owner.json`. A short mutation lock
- * (`<lease>.mutation`, taken by renaming a candidate directory into place) serializes edits of the owner
- * record.
- *
- * The file system calls are Node's synchronous ones inside effects, as in safefile: a check and the change it
- * guards happen back to back.
+ * Root operations: commands that change a root (configure, service start, access and model management) hold a lease,
+ * the lock `<coordination>/<rootHash>.operation.db` (lock.ts). `<rootHash>.operation.json` beside it says who took it
+ * last and for what. It is for messages: only the lock decides who holds a root.
  */
 import { homedir } from "node:os"
 import { linuxRuntimeDir, platformVariable } from "../conf/environment.ts"
 import { privatePath } from "../windows/access.ts"
 import { Data, Duration, Effect, Result, Schema } from "effect"
-import { createHash, randomUUID } from "node:crypto"
+import { createHash } from "node:crypto"
 import * as fs from "node:fs"
-import { basename, isAbsolute, join } from "node:path"
+import { isAbsolute, join } from "node:path"
 import { FileSystemError, writePrivateAtomicWith } from "../safefile/safefile.ts"
 import { marshal } from "../shared/json.ts"
-import { parseRFC3339 } from "../shared/time.ts"
+import { clearOlder, holds, isLocked, olderOwner, presence, tryLock, unlock } from "./lock.ts"
 import { integer, recordDecoder, text } from "./record.ts"
 
-/** How long a handed-off lease waits for the gateway to claim it. */
+export { presence }
+
+/** How long other operations let the gateway that a service start launched go first. */
 export const HANDOFF_TTL_MS = 10_000
 
 /** How long a lease waits for another operation. */
 export const OPERATION_WAIT_LIMIT_MS = 10_000
 
-const decodeOperationOwner = recordDecoder(
-  Schema.Struct({
-    version: integer,
-    operationId: text,
-    operation: text,
-    root: text,
-    rootHash: text,
-    pid: integer,
-    startedAt: text,
-    handoffToken: text,
-    handoffExpiresAt: text
-  })
+/** How often it looks. */
+const LOOK_MS = 25
+
+const decodeHolder = recordDecoder(
+  Schema.Struct({ pid: integer, operation: text, startedAt: text, nextToken: text, nextUntil: integer })
 )
 
-interface OperationOwner {
-  readonly version: number
-  readonly operationId: string
-  readonly operation: string
-  readonly root: string
-  readonly rootHash: string
-  readonly pid: number
-  readonly startedAt: string
-  readonly handoffToken: string
-  readonly handoffExpiresAt: string
-}
-
-/** The record as written: field order kept, the handoff fields left out when empty. */
-const ownerJSON = (o: OperationOwner) => ({
-  version: o.version,
-  operationId: o.operationId,
-  operation: o.operation,
-  root: o.root,
-  rootHash: o.rootHash,
-  pid: o.pid,
-  startedAt: o.startedAt,
-  ...(o.handoffToken === "" ? {} : { handoffToken: o.handoffToken }),
-  ...(o.handoffExpiresAt === "" ? {} : { handoffExpiresAt: o.handoffExpiresAt })
-})
-
-const valid = (o: OperationOwner): boolean =>
-  o.version === 1 &&
-  o.operationId !== "" &&
-  o.operation !== "" &&
-  Buffer.byteLength(o.operation) <= 64 &&
-  o.root !== "" &&
-  o.pid > 0 &&
-  o.startedAt !== "" &&
-  (o.handoffToken === "") === (o.handoffExpiresAt === "")
-
-const decodeMutationOwner = recordDecoder(Schema.Struct({ version: integer, token: text, pid: integer }))
+/** Who took a lease last. nextToken is the gateway that goes before others until nextUntil. */
+type Recorded = Result.Result.Success<ReturnType<typeof decodeHolder>>
 
 /** A lease failure other than {@link OperationBusyError}. */
 export class LeaseError extends Data.TaggedError("LeaseError")<{ readonly message: string }> {}
@@ -84,15 +41,12 @@ export class LeaseError extends Data.TaggedError("LeaseError")<{ readonly messag
 /** Why a lease was not granted when something else holds the root: waiting longer may work. */
 export class OperationBusyError extends Data.TaggedError("OperationBusyError")<{ readonly message: string }> {}
 
-/** The points of this module a test reaches into; `{}` is how it runs. */
 export interface Options {
-  /** How a written record is synced; safefile's fullSync by default. */
-  readonly sync?: (fd: number, path: string) => void
   /** How long a lease waits for another operation, in ms; 0 or unset is {@link OPERATION_WAIT_LIMIT_MS}. */
   readonly wait?: number
 }
 
-/** The wait a lease uses: {@link OPERATION_WAIT_LIMIT_MS}, or the shorter one a test set. */
+/** The wait a lease uses: {@link OPERATION_WAIT_LIMIT_MS}, or the one it was given. */
 export const waitLimit = (o: Options): number => (o.wait !== undefined && o.wait > 0 ? o.wait : OPERATION_WAIT_LIMIT_MS)
 
 /** sha256 of the canonical path: names a root's operation lease, and its service unit. */
@@ -113,85 +67,38 @@ export const coordinationDir: Effect.Effect<string> = Effect.gen(function* () {
     : join(home, ".local", "state", "local-base", "runtime")
 })
 
-/** The files of one root's lease. `mutationWait` bounds the wait for the mutation lock (tests shorten it). */
+/** The files of one root's lease. */
 export interface OpPaths {
   readonly dir: string
   readonly lock: string
-  readonly owner: string
-  readonly mutation: string
-  mutationWait: number
+  readonly record: string
+  /** Where versions before this one kept theirs. */
+  readonly older: string
 }
 
 export const operationPaths = (canonicalRoot: string): Effect.Effect<OpPaths> =>
   Effect.map(coordinationDir, (dir) => {
-    const lock = join(dir, `${hash(canonicalRoot)}.operation.lock`)
-    return { dir, lock, owner: join(lock, "owner.json"), mutation: `${lock}.mutation`, mutationWait: 10_000 }
+    const base = join(dir, `${hash(canonicalRoot)}.operation`)
+    return { dir, lock: `${base}.db`, record: `${base}.json`, older: `${base}.lock` }
   })
 
-const errno = (e: unknown): string | undefined =>
-  typeof e === "object" && e !== null && "code" in e && typeof e.code === "string" ? e.code : undefined
-
-/**
- * 1 present, 0 absent, -1 unknown (EPERM). The pid is cut to kill(2)'s 32-bit pid_t first; process.kill
- * refuses a pid outside that range instead of asking.
- */
-export const presence = (pid: number): 1 | 0 | -1 => {
+const readRecord = (p: OpPaths): Recorded | undefined => {
   try {
-    process.kill(pid | 0, 0)
-    return 1
-  } catch (e) {
-    return errno(e) === "ESRCH" ? 0 : -1
-  }
-}
-
-/** Whether nothing is at path. Other failures (ENOTDIR, EACCES) are not a lease mid-creation. */
-const ownerMissing = (path: string): boolean => {
-  try {
-    fs.statSync(path)
-    return false
-  } catch (e) {
-    return errno(e) === "ENOENT"
-  }
-}
-
-const readRecord = <A>(path: string, decode: (raw: string) => Result.Result<A, string>): A | undefined => {
-  let raw: string
-  try {
-    raw = fs.readFileSync(path, "utf8")
+    return Result.getOrUndefined(decodeHolder(fs.readFileSync(p.record, "utf8")))
   } catch {
     return undefined
   }
-  return Result.getOrUndefined(decode(raw))
 }
 
-/** The owner record of a lease, if it can be read (valid or not). */
-const readOwner = (path: string): OperationOwner | undefined => readRecord(path, decodeOperationOwner)
-
-export const isDir = (p: string): boolean => {
-  try {
-    return fs.lstatSync(p).isDirectory()
-  } catch {
-    return false
-  }
-}
-
-const removeAll = (p: string): void => fs.rmSync(p, { recursive: true, force: true })
-
-const removeQuietly = (p: string): void => {
-  try {
-    removeAll(p)
-  } catch {
-    // a failure to remove is ignored
-  }
+/** Says who holds a lease. It isn't synced, and a full disk doesn't stop the operation: nothing depends on it. */
+const writeRecord = (p: OpPaths, operation: string, nextToken = "", nextUntil = 0): Effect.Effect<void> => {
+  const record: Recorded = { pid: process.pid, operation, startedAt: new Date().toISOString(), nextToken, nextUntil }
+  return Effect.ignore(writePrivateAtomicWith(p.record, marshal(record), { sync: () => {} }))
 }
 
 /** Runs a synchronous call, failing with its errno. */
 const sys = <A>(path: string, f: () => A): Effect.Effect<A, FileSystemError> =>
   Effect.try({ try: f, catch: (e) => FileSystemError.from(path, e) })
-
-/** Writes v as JSON beside path, synced, then renames it into place. */
-export const writeJSONAtomic = (path: string, v: unknown, o: Options = {}): Effect.Effect<void, FileSystemError> =>
-  writePrivateAtomicWith(path, marshal(v), o)
 
 const ensurePrivateDir = (p: string): Effect.Effect<void, FileSystemError | LeaseError> =>
   Effect.gen(function* () {
@@ -208,173 +115,57 @@ const ensurePrivateDir = (p: string): Effect.Effect<void, FileSystemError | Leas
     if (process.platform !== "win32" && (info.mode & 0o077) !== 0) yield* sys(p, () => fs.chmodSync(p, 0o700))
   })
 
-const nowISO = () => new Date().toISOString()
-
-/** Runs fn holding the owner-record mutation lock. */
-const withMutation = <A, E, R>(
-  p: OpPaths,
-  fn: Effect.Effect<A, E, R>
-): Effect.Effect<A, E | FileSystemError | LeaseError, R> =>
-  Effect.gen(function* () {
-    const deadline = Date.now() + p.mutationWait
-    while (Date.now() < deadline) {
-      const token = randomUUID()
-      const candidate = `${p.mutation}.${token}.candidate`
-      yield* sys(candidate, () => fs.mkdirSync(candidate, 0o700))
-      yield* writeJSONAtomic(join(candidate, "owner.json"), { version: 1, token, pid: process.pid }).pipe(
-        Effect.tapError(() => Effect.sync(() => removeQuietly(candidate)))
-      )
-      let renameError: unknown
-      try {
-        fs.renameSync(candidate, p.mutation)
-      } catch (e) {
-        renameError = e
-      }
-      if (renameError === undefined) {
-        return yield* fn.pipe(
-          Effect.ensuring(
-            Effect.sync(() => {
-              if (readRecord(join(p.mutation, "owner.json"), decodeMutationOwner)?.token === token)
-                removeQuietly(p.mutation)
-            })
-          )
-        )
-      }
-      const code = errno(renameError)
-      removeQuietly(candidate)
-      if (code !== "EEXIST" && code !== "ENOTEMPTY") return yield* FileSystemError.from(p.mutation, renameError)
-      const o = readRecord(join(p.mutation, "owner.json"), decodeMutationOwner)
-      if (o !== undefined && o.version === 1 && o.pid > 0 && presence(o.pid) === 0) {
-        const abandoned = `${p.mutation}.${o.token}.abandoned`
-        let moved = false
-        try {
-          fs.renameSync(p.mutation, abandoned)
-          moved = true
-        } catch {
-          // someone else got there first
-        }
-        if (moved && readRecord(join(abandoned, "owner.json"), decodeMutationOwner)?.token === o.token) {
-          removeQuietly(abandoned)
-          continue
-        }
-      }
-      yield* Effect.sleep(Duration.millis(10))
-    }
-    return yield* new LeaseError({ message: `Timed out serializing LocalBase operation ownership for ${p.lock}.` })
-  })
-
-/**
- * Removes the lease of operationId when its owner is gone (or its handoff expired). Run it holding
- * the mutation lock.
- */
-const removeAbandonedLocked = (p: OpPaths, operationId: string): Effect.Effect<boolean, FileSystemError | LeaseError> =>
-  Effect.gen(function* () {
-    const o = readOwner(p.owner)
-    if (o === undefined || !valid(o) || o.operationId !== operationId) return false
-    if (o.handoffExpiresAt !== "") {
-      const t = parseRFC3339(o.handoffExpiresAt)
-      if (t !== undefined && t > Date.now()) return false
-    } else if (presence(o.pid) !== 0) {
-      return false
-    }
-    const abandoned = `${p.lock}.${operationId}.abandoned`
-    try {
-      fs.renameSync(p.lock, abandoned)
-    } catch (e) {
-      if (errno(e) === "ENOENT") return false
-      return yield* FileSystemError.from(p.lock, e)
-    }
-    if (readOwner(join(abandoned, "owner.json"))?.operationId !== operationId) {
-      return yield* new LeaseError({ message: `Operation ownership changed while reclaiming ${p.lock}.` })
-    }
-    removeQuietly(abandoned)
-    return true
-  })
-
 /** A held root operation. */
 export class Lease {
-  handedOff = false
-  /**
-   * How a release removes the lease, and how often (ms) it tries again; tests replace them. remove
-   * throws when it fails.
-   */
-  remove: (path: string) => void = removeAll
-  retry = 1000
+  private held = true
 
-  constructor(
-    readonly id: string,
-    readonly paths: OpPaths,
-    readonly claimed = false
-  ) {}
+  constructor(readonly paths: OpPaths) {}
 
-  /** Passes the lease to the gateway a service start launches: the gateway holding serviceToken claims it within 10 s. */
-  handoff(serviceToken: string): Effect.Effect<void, FileSystemError | LeaseError> {
-    if (this.claimed) {
-      return Effect.fail(new LeaseError({ message: "Cannot hand off claimed LocalBase operation ownership." }))
-    }
-    const lease = this
-    const paths = this.paths
-    return withMutation(
-      paths,
-      Effect.gen(function* () {
-        const o = readOwner(paths.owner)
-        if (o === undefined || !valid(o) || o.operationId !== lease.id || o.handoffToken !== "") {
-          return yield* new LeaseError({
-            message: `Cannot hand off LocalBase operation ownership for ${basename(paths.lock)}.`
-          })
-        }
-        const handed: OperationOwner = {
-          ...o,
-          operation: "service-start-handoff",
-          handoffToken: serviceToken,
-          handoffExpiresAt: new Date(Date.now() + HANDOFF_TTL_MS).toISOString()
-        }
-        yield* writeJSONAtomic(paths.owner, ownerJSON(handed))
-        lease.handedOff = true
-      })
+  /** Ends the lease, and lets the gateway that a service start launched, which has serviceToken, go before others. */
+  handoff(serviceToken: string): Effect.Effect<void> {
+    return Effect.suspend(() =>
+      this.held
+        ? Effect.andThen(
+            writeRecord(this.paths, "service-start-handoff", serviceToken, Date.now() + HANDOFF_TTL_MS),
+            this.release
+          )
+        : Effect.void
     )
   }
 
-  /**
-   * Ends the lease unless it was handed off. It never fails: when the removal can't happen now, it
-   * keeps trying in the background, so the root frees itself as soon as it can.
-   */
+  /** Ends the lease. Once is enough, and a second time does nothing. */
   get release(): Effect.Effect<void> {
-    return Effect.suspend(() => {
-      if (this.handedOff) return Effect.void
-      // Once this lease is known to be ours, a partial removal cannot change that, though it may
-      // already have taken the owner record.
-      let mine = false
-      const releaseNow = (): boolean => {
-        if (!mine) {
-          if (readOwner(this.paths.owner)?.operationId !== this.id) return true
-          mine = true
-        }
-        try {
-          this.remove(this.paths.lock)
-          return true
-        } catch {
-          return false
-        }
-      }
-      const attempt = Effect.suspend(() =>
-        releaseNow() ? Effect.void : Effect.fail(new LeaseError({ message: "release failed" }))
-      )
-      return withMutation(this.paths, attempt).pipe(
-        Effect.catch(() => {
-          // The mutation lock needs disk space and removing a lease does not. A lease left here
-          // would stay with this live process, nothing could reclaim it, and every operation on
-          // the root would time out until the process exited.
-          if (releaseNow()) return Effect.void
-          // Even a removal can fail on a full copy-on-write volume, so it keeps trying.
-          const retry: Effect.Effect<void> = Effect.suspend(() =>
-            releaseNow() ? Effect.void : Effect.andThen(Effect.sleep(Duration.millis(this.retry)), retry)
-          )
-          return Effect.asVoid(Effect.forkDetach(Effect.andThen(Effect.sleep(Duration.millis(this.retry)), retry)))
-        })
-      )
+    return Effect.sync(() => {
+      if (this.held) unlock(this.paths.lock)
+      this.held = false
     })
   }
+}
+
+/** Whether an unfinished service start keeps everyone but its gateway waiting. */
+const isPromised = (p: OpPaths, token: string): boolean => {
+  const next = readRecord(p)
+  if (next === undefined || next.nextToken === "" || next.nextToken === token) return false
+  const left = next.nextUntil - Date.now()
+  return left > 0 && left <= HANDOFF_TTL_MS
+}
+
+/** Why a lease was not granted, after its wait. */
+const busy = (p: OpPaths, canonicalRoot: string, operation: string): OperationBusyError => {
+  const start = `Timed out waiting to ${operation} LocalBase root ${canonicalRoot}; `
+  const older = olderOwner(p.older)
+  if (older !== undefined) {
+    return new OperationBusyError({
+      message:
+        start +
+        (older > 0
+          ? `an older version of LocalBase (process ${older}) is working on it. Let it finish or stop it, then try again. If that process is another program, delete the folder ${p.older}.`
+          : `an older version of LocalBase was working on it. If none runs any more, delete the folder ${p.older}, then try again.`)
+    })
+  }
+  const by = readRecord(p)
+  const who = by === undefined || by.operation === "" ? "" : ` (${by.operation}, process ${by.pid})`
+  return new OperationBusyError({ message: `${start}another LocalBase operation${who} is still active.` })
 }
 
 /**
@@ -384,74 +175,49 @@ export class Lease {
 export const acquireOperation = (canonicalRoot: string, operation: string) =>
   acquireOperationWith(canonicalRoot, operation, {})
 
-/** {@link acquireOperation} with a test's options. */
+/** {@link acquireOperation} with another wait, or with the token of the gateway that a service start launched. */
 export const acquireOperationWith = Effect.fnUntraced(function* (
   canonicalRoot: string,
   operation: string,
-  opts: Options
+  opts: Options,
+  token = ""
 ) {
   const p = yield* operationPaths(canonicalRoot)
   yield* ensurePrivateDir(p.dir)
+  // Someone waiting can still stop, but a lock that was taken is always given to the caller.
+  return yield* Effect.uninterruptibleMask((restore) => waitFor(p, canonicalRoot, operation, opts, token, restore))
+})
+
+const waitFor = Effect.fnUntraced(function* (
+  p: OpPaths,
+  canonicalRoot: string,
+  operation: string,
+  opts: Options,
+  token: string,
+  restore: <A, E, R>(e: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>
+) {
   const deadline = Date.now() + waitLimit(opts)
-  let invalidSince = 0
-  while (Date.now() < deadline) {
-    let mkdirError: unknown
-    try {
-      fs.mkdirSync(p.lock, 0o700)
-    } catch (e) {
-      mkdirError = e
+  for (;;) {
+    // Asked before the look, so that one follows even a pause of this process that lasts past the deadline.
+    const last = Date.now() >= deadline
+    const got = yield* Effect.try({
+      try: () => {
+        if (!tryLock(p.lock)) return false
+        // Asked while holding the lock, so that no other new version decides the same at once.
+        if (!isPromised(p, token) && olderOwner(p.older) === undefined) return true
+        unlock(p.lock)
+        return false
+      },
+      catch: (e) => new LeaseError({ message: e instanceof Error ? e.message : String(e) })
+    })
+    if (got) {
+      clearOlder(p.older)
+      yield* writeRecord(p, operation)
+      return new Lease(p)
     }
-    if (mkdirError === undefined) {
-      const owner: OperationOwner = {
-        version: 1,
-        operationId: randomUUID(),
-        operation,
-        root: canonicalRoot,
-        rootHash: hash(canonicalRoot),
-        pid: process.pid,
-        startedAt: nowISO(),
-        handoffToken: "",
-        handoffExpiresAt: ""
-      }
-      yield* writeJSONAtomic(p.owner, ownerJSON(owner), opts).pipe(
-        Effect.tapError(() => Effect.sync(() => removeQuietly(p.lock)))
-      )
-      return new Lease(owner.operationId, p)
-    }
-    if (errno(mkdirError) !== "EEXIST") return yield* FileSystemError.from(p.lock, mkdirError)
-    const reclaimed = yield* withMutation(
-      p,
-      Effect.suspend(() => {
-        const o = readOwner(p.owner)
-        if (o !== undefined && valid(o) && o.root === canonicalRoot && o.rootHash === hash(canonicalRoot)) {
-          return removeAbandonedLocked(p, o.operationId)
-        }
-        return Effect.succeed(false)
-      })
-    )
-    if (reclaimed) continue
-    const o = readOwner(p.owner)
-    if (o === undefined || !valid(o)) {
-      if (ownerMissing(p.owner)) {
-        invalidSince = 0
-        yield* Effect.sleep(Duration.millis(25))
-        continue
-      }
-      if (invalidSince === 0) invalidSince = Date.now()
-      if (Date.now() - invalidSince >= 250) {
-        return yield* new LeaseError({
-          message: `Cannot coordinate LocalBase operations for ${canonicalRoot}: operation metadata is invalid.`
-        })
-      }
-      yield* Effect.sleep(Duration.millis(25))
-      continue
-    }
-    invalidSince = 0
-    yield* Effect.sleep(Duration.millis(50))
+    if (last) return yield* busy(p, canonicalRoot, operation)
+    yield* restore(Effect.sleep(Duration.millis(LOOK_MS)))
   }
-  return yield* new OperationBusyError({
-    message: `Timed out waiting to ${operation} LocalBase root ${canonicalRoot}; another LocalBase operation is still active or its owner cannot be verified.`
-  })
 })
 
 /** The operation lease of a canonical root, released when the scope closes. */
@@ -466,92 +232,36 @@ export const withOperation = <A, E, R>(canonicalRoot: string, operation: string,
     (l) => l.release
   )
 
-type ClaimState = "claimed" | "missing" | "waiting"
+/** How long a gateway that a service start launched waits for that start to finish, which takes a while when busy. */
+const START_WAIT_MS = 30_000
 
-const claimHandoff = (p: OpPaths, canonicalRoot: string, serviceToken: string) =>
-  Effect.gen(function* () {
-    if (!isDir(p.lock)) return { state: "missing" as ClaimState, lease: undefined }
-    return yield* withMutation(
-      p,
-      Effect.gen(function* () {
-        const waiting = { state: "waiting" as ClaimState, lease: undefined }
-        if (!isDir(p.lock)) return { state: "missing" as ClaimState, lease: undefined }
-        const o = readOwner(p.owner)
-        if (
-          o === undefined ||
-          !valid(o) ||
-          o.root !== canonicalRoot ||
-          o.rootHash !== hash(canonicalRoot) ||
-          o.handoffToken === ""
-        ) {
-          return waiting
-        }
-        const t = parseRFC3339(o.handoffExpiresAt)
-        if (t === undefined || t <= Date.now()) {
-          yield* removeAbandonedLocked(p, o.operationId)
-          return { state: "missing" as ClaimState, lease: undefined }
-        }
-        if (o.handoffToken !== serviceToken) return waiting
-        const claimed: OperationOwner = {
-          version: 1,
-          operationId: randomUUID(),
-          operation: "serve-initialize",
-          root: canonicalRoot,
-          rootHash: hash(canonicalRoot),
-          pid: process.pid,
-          startedAt: nowISO(),
-          handoffToken: "",
-          handoffExpiresAt: ""
-        }
-        yield* writeJSONAtomic(p.owner, ownerJSON(claimed))
-        return { state: "claimed" as ClaimState, lease: new Lease(claimed.operationId, p, true) }
-      })
-    )
-  })
+/** The lease a starting gateway holds until it owns the gateway lock. serviceToken is "" for `serve`. */
+export const serveInitialization = (canonicalRoot: string, serviceToken: string) =>
+  acquireOperationWith(
+    canonicalRoot,
+    "serve-initialize",
+    serviceToken === "" ? {} : { wait: START_WAIT_MS },
+    serviceToken
+  )
 
-/**
- * The lease a starting gateway holds until it owns the gateway lock. A service-launched gateway
- * (serviceToken set) claims the lease its service start handed off.
- */
-export const serveInitialization = Effect.fnUntraced(function* (canonicalRoot: string, serviceToken: string) {
-  if (serviceToken === "") return yield* acquireOperation(canonicalRoot, "serve-initialize")
-  const p = yield* operationPaths(canonicalRoot)
-  const deadline = Date.now() + HANDOFF_TTL_MS
-  while (Date.now() < deadline) {
-    const { state, lease } = yield* claimHandoff(p, canonicalRoot, serviceToken)
-    if (state === "claimed" && lease !== undefined) return lease
-    if (state === "missing") return yield* acquireOperation(canonicalRoot, "serve-initialize")
-    yield* Effect.sleep(Duration.millis(25))
-  }
-  return yield* new LeaseError({
-    message: `Timed out waiting for LocalBase service start handoff for ${canonicalRoot}.`
-  })
-})
-
-/** Who holds a root's operation lease. pid 0 is someone unknown: a lease whose record can't be read. */
+/** Who holds a root's operation lease. pid 0 is someone unknown. */
 export interface Holder {
   readonly pid: number
   readonly operation: string
   readonly held: boolean
 }
 
-/**
- * Whether a root's operation lease is held, and by which process for which operation. A lease
- * directory whose record can't be read is held by someone unknown (pid 0); a valid record is held
- * while its process is present.
- */
+/** Whether a root's operation lease is held, and by which process for which operation. */
 export const held = (canonicalRoot: string): Effect.Effect<Holder> =>
   Effect.map(operationPaths(canonicalRoot), (p): Holder => {
-    if (!fs.existsSync(p.lock)) return { pid: 0, operation: "", held: false }
-    const o = readOwner(p.owner)
-    if (o === undefined || !valid(o)) return { pid: 0, operation: "", held: true }
-    if (presence(o.pid) === 0) return { pid: 0, operation: "", held: false }
-    return { pid: o.pid, operation: o.operation, held: true }
+    if (isLocked(p.lock)) {
+      const { pid = 0, operation = "" } = readRecord(p) ?? {}
+      return { pid: holds(p.lock) ? process.pid : pid === process.pid ? 0 : pid, operation, held: true }
+    }
+    const older = olderOwner(p.older)
+    return { pid: older ?? 0, operation: "", held: older !== undefined }
   })
 
-/** Whether a live process holds a root's operation lease for this operation. What can't be read isn't running. */
+/** Whether a process holds a root's operation lease for this operation. */
 export const running = (canonicalRoot: string, operation: string): Effect.Effect<boolean> =>
-  Effect.map(operationPaths(canonicalRoot), (p) => {
-    const o = readOwner(p.owner)
-    return o !== undefined && valid(o) && o.operation === operation && presence(o.pid) !== 0
-  })
+  Effect.map(held(canonicalRoot), (h) => h.held && h.operation === operation)

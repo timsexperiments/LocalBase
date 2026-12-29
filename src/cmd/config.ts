@@ -15,6 +15,7 @@ import { document, parseDocument, type Plan, planChanges, render } from "../conf
 import { readSavedConfig } from "../conf/saved.ts"
 import * as root from "../root/root.ts"
 import { struct } from "../shared/json.ts"
+import { whileWaiting } from "../shared/waiting.ts"
 import { type Cmd, inputError, structDeep } from "./common.ts"
 import { refreshGateway } from "./gateway.ts"
 import { hostFor, memoryGB } from "./env.ts"
@@ -133,11 +134,11 @@ const runConfigApply = (c: Ctx) =>
     }
     const dir = yield* configRoot(c)
     const { desired, cat } = yield* readDocument(c, dir)
-    const { plan, activation, readiness, outcome } = yield* applyDocument(dir, desired, cat, {
-      restart,
-      wait: c.bool("wait"),
-      warnings: c.stderr
-    }).pipe(Effect.mapError(inputError))
+    const { plan, activation, readiness, outcome } = yield* whileWaiting(
+      (line) => c.error`${line}`,
+      "the new configuration to take effect",
+      applyDocument(dir, desired, cat, { restart, wait: c.bool("wait"), warnings: c.stderr })
+    ).pipe(Effect.mapError(inputError))
     if (activation !== "restarted") yield* refreshGateway(c, new root.Root(dir))
     printPlan(c, plan)
     c.info`Activation: ${activation}. Readiness: ${readiness}.`

@@ -10,7 +10,8 @@ import * as fs from "node:fs"
 import { networkInterfaces, tmpdir } from "node:os"
 import { join } from "node:path"
 import { type Root, init } from "../../src/root/root.ts"
-import { ownerState } from "../../src/root/lock.ts"
+import { gatewayPaths, ownerState } from "../../src/root/lock.ts"
+import { tryLock, unlock } from "../../src/lease/lock.ts"
 
 const dirs: Array<string> = []
 const cleanups: Array<() => void> = []
@@ -76,12 +77,14 @@ export const failure = async <A, E>(e: Effect.Effect<A, E>): Promise<E | undefin
 /** A new root under a fresh directory. */
 export const newRoot = (): Promise<Root> => ok(init(join(tempDir(), "root")))
 
-/** Writes the owner record of a gateway at host:port with this test's live pid. */
+/** Holds the gateway lock as a gateway at host:port would, until the test file is done. */
 export const writeOwner = (r: Root, host: string, port: number) => {
-  const lock = join(r.dir, "runtime", "gateway.lock")
-  fs.mkdirSync(lock, { recursive: true, mode: 0o700 })
+  const { runtime, lock, record } = gatewayPaths(r.dir)
+  fs.mkdirSync(runtime, { recursive: true, mode: 0o700 })
+  if (!tryLock(lock)) throw new Error("the gateway lock is taken")
+  later(() => unlock(lock))
   fs.writeFileSync(
-    join(lock, "owner.json"),
+    record,
     JSON.stringify({
       version: 2,
       instanceId: "the-instance",
@@ -98,7 +101,7 @@ export const writeOwner = (r: Root, host: string, port: number) => {
 }
 
 /**
- * A root whose owner.json names this test's live PID and a gateway listening at host (port 0: any),
+ * A root whose gateway record names this test's live PID and a gateway listening at host (port 0: any),
  * served by handler.
  */
 export const ownedRootAt = async (host: string, handler: (req: Request) => Response | Promise<Response>) => {
