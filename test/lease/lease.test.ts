@@ -184,13 +184,18 @@ test("operations killed at any moment while others compete never block the root,
         stderr: "inherit"
       })
       const reader = p.stdout.getReader()
-      const first = await reader.read()
-      await Bun.sleep(Math.random() * 60)
-      p.kill("SIGKILL")
-      kills++
+      const decoder = new TextDecoder()
+      let text = ""
+      let killing: Promise<void> | undefined
+      for (let r = await reader.read(); !r.done; r = await reader.read()) {
+        text += decoder.decode(r.value)
+        // From its first turn on it takes and releases the lease all the time, so any moment is in the middle of that.
+        if (text.includes("\n", text.indexOf("\n") + 1))
+          killing ??= Bun.sleep(Math.random() * 60).then(() => void p.kill("SIGKILL"))
+      }
       await p.exited
-      let text = new TextDecoder().decode(first.value)
-      for (let r = await reader.read(); !r.done; r = await reader.read()) text += new TextDecoder().decode(r.value)
+      expect(p.signalCode).toBe("SIGKILL")
+      kills++
       said.push(...text.trim().split("\n"))
     }
   }
