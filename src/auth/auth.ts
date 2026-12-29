@@ -29,6 +29,7 @@ export const PERMISSIONS = [
   "models:read",
   "models:manage",
   "web:search",
+  "tools:manage",
   "keys:read",
   "keys:manage",
   "access:read",

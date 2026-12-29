@@ -8,6 +8,7 @@ import { parseRFC3339 } from "../shared/time.ts"
 import { errorText } from "../shared/errors.ts"
 import { KeyNotFoundError, StoreError } from "./errors.ts"
 import { now } from "./settings.ts"
+import { transaction } from "./transactions.ts"
 import { KEY_LOOKUP, KEY_ROW_COLUMNS } from "./keyQuery.ts"
 
 type Sql = SqlClient.SqlClient
@@ -169,4 +170,12 @@ export const setAPIKeyScopes = Effect.fnUntraced(function* (sql: Sql, id: string
 })
 
 /** Removes a key outright (keys the CLI minted for itself). */
-export const deleteAPIKey = (sql: Sql, id: string) => sql`DELETE FROM api_keys WHERE id = ${id}`.pipe(Effect.asVoid)
+/** Deletes a key, and the tool servers that were added with it. */
+export const deleteAPIKey = (sql: Sql, id: string) =>
+  transaction(
+    sql,
+    sql`DELETE FROM tool_servers WHERE owner = ${"api-key:" + id}`.pipe(
+      Effect.andThen(sql`DELETE FROM api_keys WHERE id = ${id}`),
+      Effect.asVoid
+    )
+  )

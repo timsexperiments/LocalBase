@@ -23,6 +23,9 @@ export const start = (s: string, max: number): string => {
   return s.slice(0, last >= 0xd800 && last <= 0xdbff ? max - 1 : max)
 }
 
+/** Text as it was laid out, without what can't be seen. */
+export const visible = (s: string): string => s.replace(/\r\n?/g, "\n").replace(UNSEEN, "")
+
 /** One line of text, without what can't be seen, of at most max characters. */
 export const plainLine = (s: string, max: number): string => {
   const line = s.replace(UNSEEN, "").replace(/\s+/g, " ").trim()
@@ -178,9 +181,7 @@ const read = (html: string, lower: string, dropped: (name: string) => boolean): 
 
 /** Text without what can't be seen, and with no more white space than its paragraphs need. */
 export const tidy = (s: string): string =>
-  s
-    .replace(/\r\n?/g, "\n")
-    .replace(UNSEEN, "")
+  visible(s)
     .replace(/[^\S\n]+/g, " ")
     .replace(/ ?\n ?/g, "\n")
     .replace(/\n{3,}/g, "\n\n")

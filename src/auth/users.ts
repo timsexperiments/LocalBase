@@ -247,6 +247,12 @@ export const removeUser = Effect.fnUntraced(function* (db: Db, rawEmail: string)
     Effect.gen(function* () {
       const u = yield* userByEmail(sql, email)
       if (u.status === "removed") return yield* notFound(email)
+      // Whoever signs in owns by who the provider says they are, which only their sessions tie to an address.
+      yield* exec(
+        sql,
+        `DELETE FROM tool_servers WHERE owner IN (SELECT owner_id FROM auth_browser_sessions WHERE verified_email = ?)`,
+        email
+      )
       for (const q of [
         `DELETE FROM auth_magic_link_tokens WHERE user_id = ?`,
         `DELETE FROM auth_user_roles WHERE user_id = ?`,
