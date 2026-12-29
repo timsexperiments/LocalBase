@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** One catalog model and its runtime profiles. Entries are decoded strictly: an unknown field is an error. */
 import { Data, Effect, Result, Schema } from "effect"
+import { badName, isPlainName } from "../shared/fileName.ts"
 import { isObject } from "../shared/guards.ts"
 import { describeSchemaError } from "../shared/schema.ts"
 import { quoted } from "../termsafe/termsafe.ts"
@@ -185,8 +186,16 @@ export const LAUNCH_SHAPED: ReadonlySet<string> = new Set([
 
 export class SpecDecodeError extends Data.TaggedError("SpecDecodeError")<{ readonly message: string }> {}
 
-const isUnsafeFilename = (name: string) =>
-  name === "" || name.includes("/") || name.includes("\\") || name === "." || name === ".."
+/** The files that an entry's settings name, beside its artifacts. */
+const namedFiles = ({ ttsRuntime: tts, imageRuntime, imageLaunchOptions, videoRuntime }: SpecFields) => {
+  const video = videoRuntime?.artifacts
+  return [
+    ...[tts?.projectorArtifactFilename, imageLaunchOptions?.lora?.artifactFilename],
+    ...[...(tts?.referenceVoices ?? []), ...(tts?.voices ?? [])].map((v) => v.artifactFilename),
+    ...Object.values(imageRuntime?.artifacts ?? {}),
+    ...[video?.diffusionModel, video?.textEncoder, video?.decoder.artifactFilename, video?.audioEncoder]
+  ].filter((name): name is string => name !== undefined && name !== "")
+}
 
 const KINDS = new Set(["llm", "stt", "tts", "image", "video"])
 
@@ -197,11 +206,10 @@ const problem = (s: SpecFields): string | undefined => {
   if (s.artifacts.length === 0) return "artifacts must not be empty"
   if (s.inputModalities.length === 0 || s.outputModalities.length === 0) return "modalities must not be empty"
   let primaries = 0
-  const names = new Set<string>()
+  const unsafe = [...s.artifacts.map((a) => a.filename), ...namedFiles(s)].find((name) => !isPlainName(name))
+  if (unsafe !== undefined) return `artifact filename ${quoted(unsafe)} is unsafe`
+  if (badName(s.artifacts.map((a) => a.filename)) !== undefined) return "artifact filenames must be unique"
   for (const a of s.artifacts) {
-    if (isUnsafeFilename(a.filename)) return `artifact filename ${quoted(a.filename)} is unsafe`
-    if (names.has(a.filename)) return "artifact filenames must be unique"
-    names.add(a.filename)
     if (a.role === "primary") primaries++
   }
   if (primaries !== 1) return "exactly one primary artifact is required"

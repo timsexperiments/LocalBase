@@ -12,10 +12,11 @@ import { environment, valueOf } from "../../conf/environment.ts"
 import { contextPerSequence } from "../../memory/estimate.ts"
 import { isObject } from "../../shared/guards.ts"
 import { prepare } from "../../structuredoutput/schema.ts"
-import type { JsonObject } from "../../structuredoutput/schema.ts"
+import type { JsonObject, StructuredOutputRejection } from "../../structuredoutput/schema.ts"
 import * as ApiError from "../httpx/errors.ts"
 import * as hooks from "../httpx/hooks.ts"
 import { readJSON } from "../httpx/json.ts"
+import { checkEngineFields, leaveOutEngineFields, prepareEngineSchema } from "./engineFields.ts"
 import { CurrentRequestId, type Handler, leased } from "./handler.ts"
 import { type InferKind, relay, runtimeError } from "./relay.ts"
 import { Inference, logAdmissionRejection } from "./telemetry.ts"
@@ -81,10 +82,11 @@ const define = (o: Obj, k: string, v: unknown) =>
   Object.defineProperty(o, k, { value: v, enumerable: true, writable: true, configurable: true })
 
 /**
- * Removes no-op tool fields, anchors tool schema patterns for llama.cpp's grammar
+ * Removes no-op tool fields and those of a shared engine, anchors tool schema patterns for llama.cpp's grammar
  * converter, and turns a named tool_choice into "required" over that one tool.
  */
 export const prepareChat = (req: Obj): void => {
+  leaveOutEngineFields(req)
   const tools0 = get(req, "tools")
   if (Array.isArray(tools0) && tools0.length === 0) delete req["tools"]
   const fns = get(req, "functions")
@@ -222,6 +224,7 @@ export const chat = Effect.fnUntraced(function* (h: Handler, responses = false) 
   const req = names ? asChat(body, names) : body
   if (typeof req === "string") return yield* ApiError.badRequest(req)
   const c = validateChat(req)
+  checkEngineFields(c, req)
   if (!c.ok()) return yield* c.error()
   const model = req["model"] as string // validated
   const spec = h.opts.catalog.byId(model)
@@ -251,20 +254,15 @@ export const chat = Effect.fnUntraced(function* (h: Handler, responses = false) 
   prepareChat(req)
   const prepStart = performance.now()
   const prepared = prepare(get(req, "response_format"))
+  const own = prepareEngineSchema(req)
   const prepMs = Math.trunc((performance.now() - prepStart) * 1000) / 1000
-  if (Result.isFailure(prepared)) {
-    const r = prepared.failure
-    return yield* new ApiError.ApiError({
-      status: 400,
-      type: "invalid_request_error",
-      code: r.code,
-      message: r.message,
-      param: "response_format.json_schema.schema"
-    })
-  }
+  const schemaError = (r: StructuredOutputRejection, param: string) =>
+    new ApiError.ApiError({ status: 400, type: "invalid_request_error", code: r.code, message: r.message, param })
+  if (Result.isFailure(prepared)) return yield* schemaError(prepared.failure, "response_format.json_schema.schema")
+  if (Result.isFailure(own)) return yield* schemaError(own.failure, "json_schema")
   const schema = prepared.success
   const streaming = req["stream"] === true
-  const explicit = has(req, "max_tokens") || has(req, "max_completion_tokens")
+  const explicit = ["max_tokens", "max_completion_tokens", "n_predict"].some((field) => has(req, field))
   return yield* inferLLM(
     h,
     model,

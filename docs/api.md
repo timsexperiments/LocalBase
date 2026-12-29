@@ -55,6 +55,18 @@ Each entry in `/v1/models` says what the model can do and what limits apply here
 - Tools work only on models with the `tool-calling` capability.
 - **A message carries its own media.** `image_url.url` must be a `data:` URL, and audio and files must hold base64, an id or a `data:` URL. A web address answers 400 `remote_media_not_allowed`, even in an earlier message.
 
+### llama.cpp's own options
+
+Fields that OpenAI doesn't have go on to the engine, so sampling options such as `top_k`, `min_p`, `repeat_penalty` and `dry_multiplier` work, and so does `chat_template_kwargs`. A few are different, because everyone here shares the engine:
+
+| Field | What happens |
+| --- | --- |
+| `n_predict` | The same as `max_tokens`: it must be more than 0, so `-1` for no limit is refused. It wins when both are sent |
+| `json_schema` | The same rules as a schema in `response_format` |
+| `grammar` | Refused when it is over 64 KiB or its groups are more than 64 deep |
+| `lora` | Refused. Whoever runs LocalBase chooses the adapters |
+| `id_slot`, `cache_prompt`, `n_cache_reuse`, `backend_sampling` | Left out. They don't change an answer |
+
 ### Structured output
 
 Chat and Responses accept `json_schema` formats in OpenAI's strict form. The root must be an object, every property must be required, and `additionalProperties` must be `false`.

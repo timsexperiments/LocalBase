@@ -13,6 +13,7 @@ import * as backends from "../backends/backends.ts"
 import { RESTORE_JOURNAL_NAME } from "../root/files.ts"
 import { FileSystemError } from "../safefile/safefile.ts"
 import { RECORD_NAME } from "../secrets/record.ts"
+import { isPlainName } from "../shared/fileName.ts"
 import { ID_PATTERN as VOICE_ID, MAX_UPLOAD_BYTES as VOICE_MAX_BYTES } from "../voices/voices.ts"
 import { BackupError, failure, messageOf } from "./errors.ts"
 import type { File } from "./manifest.ts"
@@ -153,7 +154,7 @@ export const holdable = (rel: string): boolean => {
   switch (dir) {
     case "catalog.d":
     case "backends.d":
-      return name.endsWith(".json") && !name.startsWith(".")
+      return name.endsWith(".json") && !name.startsWith(".") && isPlainName(name)
     case "voices":
       return name.endsWith(".wav") && VOICE_ID.test(name.slice(0, -4))
   }

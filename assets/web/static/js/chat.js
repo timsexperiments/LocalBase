@@ -7,7 +7,7 @@ import {
 } from "./chat-core.js";
 import * as store from "./chat-store.js";
 import { attachmentAccept, chatRequestError } from "./attachments.js";
-import { build, parse } from "./markdown.js";
+import { showMarkdown } from "./markdown.js";
 import { SessionRequiredError, api, jsonRequest, modelGenerationSettings } from "./tools.js";
 import * as runs from "./runs.js";
 
@@ -534,7 +534,20 @@ function chips(attachments, remove) {
 }
 
 let media; // chat-media.js, once a tool has made something
+/** A message, or only its words if it can't be shown: one must never cost the chat, or the list of chats. */
 function messageNode(m) {
+  try {
+    return drawMessage(m);
+  } catch (e) {
+    console.warn(e);
+    const article = document.createElement("article");
+    article.dataset.id = m.id;
+    article.className = "whitespace-pre-wrap wrap-anywhere";
+    article.append(heading(m.role === "user" ? "You" : "Reply"), m.text ?? "");
+    return article;
+  }
+}
+function drawMessage(m) {
   const article = document.createElement("article");
   article.dataset.id = m.id;
   if (m.role === "user") {
@@ -581,7 +594,7 @@ function messageNode(m) {
   }
   const body = document.createElement("div");
   body.dataset.key = body.className = "reply";
-  body.append(...build(parse(text), codeBlock));
+  showMarkdown(body, text, codeBlock);
   article.append(body);
   for (const a of m.artifacts ?? []) article.append(media.artifactNode(a));
   if (m.pending) {

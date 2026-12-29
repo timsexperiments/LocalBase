@@ -128,12 +128,15 @@ A content part carries its content: one that names an address answers 400 `remot
 | Field | Type | Required | About |
 |---|---|---|---|
 | `frequency_penalty` | number |  |  |
+| `grammar` | string or null |  | A GBNF grammar for llama.cpp: at most 64 KiB, with groups at most 64 deep. |
+| `json_schema` | object or null |  | llama.cpp's short form of `response_format`, with the same rules for the schema. |
 | `logit_bias` | object or null |  |  |
 | `max_completion_tokens` | number |  |  |
 | `max_tokens` | number |  | Defaults to 4096 when neither limit is sent, capped at the context available. |
 | `messages` | list of ChatMessage | yes |  |
 | `model` | string | yes | A model id from `GET /v1/models`. Required: there is no default for API callers. |
 | `n` | number |  |  |
+| `n_predict` | number |  | llama.cpp's name for `max_tokens`. It wins when both are sent. |
 | `presence_penalty` | number |  |  |
 | `response_format` | object or object |  |  |
 | `stop` | string or list of string or null |  |  |
@@ -1213,12 +1216,15 @@ The `/v1/chat/completions` body, at most 32 MiB, and that route's permission. It
 | Field | Type | Required | About |
 |---|---|---|---|
 | `frequency_penalty` | number |  |  |
+| `grammar` | string or null |  | A GBNF grammar for llama.cpp: at most 64 KiB, with groups at most 64 deep. |
+| `json_schema` | object or null |  | llama.cpp's short form of `response_format`, with the same rules for the schema. |
 | `logit_bias` | object or null |  |  |
 | `max_completion_tokens` | number |  |  |
 | `max_tokens` | number |  | Defaults to 4096 when neither limit is sent, capped at the context available. |
 | `messages` | list of ChatMessage | yes |  |
 | `model` | string | yes | A model id from `GET /v1/models`. Required: there is no default for API callers. |
 | `n` | number |  |  |
+| `n_predict` | number |  | llama.cpp's name for `max_tokens`. It wins when both are sent. |
 | `presence_penalty` | number |  |  |
 | `response_format` | object or object |  |  |
 | `stop` | string or list of string or null |  |  |

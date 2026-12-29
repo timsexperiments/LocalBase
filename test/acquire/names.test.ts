@@ -62,6 +62,10 @@ test.each([
 test("names are compared in lower case, dotted capital I included, and a shard's holds no newline", () => {
   expect(deriveId("İmage.gguf")).toBe("image")
   expect(refused("x.PİCKLE")).toBe(true)
+  expect(["x.hta", "x.LNK", "x.cmd"].every(refused)).toBe(true)
+  expect(["model.bin", "onnx__MatMul_3321", "a.onnx_data", "merges.txt", "chat_template.jinja"].some(refused)).toBe(
+    false
+  )
   expect(SHARD_RE.test("a\nb-00001-of-00002.gguf")).toBe(false)
 })
 

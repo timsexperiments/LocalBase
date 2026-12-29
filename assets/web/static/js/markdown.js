@@ -38,12 +38,17 @@ function startsBlock(line, next) {
     (line.includes("|") && next !== undefined && tableSeparator.test(next) && cells(line).length === cells(next).length);
 }
 
+// How deep quotes and lists, and marks in a line, may go. What is deeper stays text as it was written: no
+// answer means it, and every level is a call within a call, here and in the browser.
+const deepest = 32;
+
 /** Parses markdown into blocks. */
 export function parse(text) {
-  return blocks(text.replace(/\r\n?/g, "\n").split("\n"));
+  return blocks(text.replace(/\r\n?/g, "\n").split("\n"), 0);
 }
 
-function blocks(lines) {
+function blocks(lines, depth) {
+  if (depth > deepest) return [{ t: "p", c: [{ t: "text", v: lines.join("\n") }] }];
   const out = [];
   let i = 0;
   while (i < lines.length) {
@@ -84,7 +89,7 @@ function blocks(lines) {
         body.push(q ? q[1] : lines[i]);
         i++;
       }
-      out.push({ t: "quote", c: blocks(body) });
+      out.push({ t: "quote", c: blocks(body, depth + 1) });
       continue;
     }
     if ((m = item.exec(line))) {
@@ -114,7 +119,7 @@ function blocks(lines) {
           else break;
           i++;
         }
-        list.items.push(blocks(body));
+        list.items.push(blocks(body, depth + 1));
         while (i < lines.length && blank(lines[i]) && i + 1 < lines.length && item.exec(lines[i + 1])) {
           list.loose = true; // a blank line between items
           i++;
@@ -165,7 +170,8 @@ const inlinePatterns = [
 ];
 
 /** Parses inline markdown. */
-export function inline(text) {
+export function inline(text, depth = 0) {
+  if (depth > deepest) return [{ t: "text", v: text }];
   const out = [];
   const pushText = (v) => {
     if (!v) return;
@@ -198,20 +204,20 @@ export function inline(text) {
         out.push({ t: "link", href: m[1], c: [{ t: "text", v: m[1] }] });
         break;
       case "link":
-        if (safeHref(m[2])) out.push({ t: "link", href: m[2], c: inline(m[1]) });
-        else out.push(...inline(m[1]));
+        if (safeHref(m[2])) out.push({ t: "link", href: m[2], c: inline(m[1], depth + 1) });
+        else out.push(...inline(m[1], depth + 1));
         break;
       case "url":
         out.push({ t: "link", href: m[0], c: [{ t: "text", v: m[0] }] });
         break;
       case "strong":
-        out.push({ t: "strong", c: inline(m[1] ?? m[2]) });
+        out.push({ t: "strong", c: inline(m[1] ?? m[2], depth + 1) });
         break;
       case "em":
-        out.push({ t: "em", c: inline(m[1] ?? m[2]) });
+        out.push({ t: "em", c: inline(m[1] ?? m[2], depth + 1) });
         break;
       case "del":
-        out.push({ t: "del", c: inline(m[1]) });
+        out.push({ t: "del", c: inline(m[1], depth + 1) });
         break;
       case "br":
         out.push({ t: "br" });
@@ -255,6 +261,16 @@ function inlineNodes(list) {
     }
     return document.createTextNode("");
   });
+}
+
+/** Shows a reply in `body`: its markdown, or its plain text if that can't be done, whatever the reason. */
+export function showMarkdown(body, text, codeBlock) {
+  try {
+    for (const node of build(parse(text), codeBlock)) body.append(node);
+  } catch (e) {
+    console.warn(e);
+    body.replaceChildren(Object.assign(el("p", "whitespace-pre-wrap wrap-anywhere"), { textContent: text }));
+  }
 }
 
 /**

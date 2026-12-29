@@ -63,6 +63,8 @@ See the [versioning policy](docs/versioning.md) for what is stable before 1.0.
 - **Backups can have a password.** `local-base backup` asks for one, and then encrypts the whole file with your secrets in it, so that it restores on another computer. A forgotten password can't be recovered. For scripts there is `--password-file`. See [backup](docs/backup.md).
 - **`local-base secrets status` and `secrets forget`** say which stored secrets can't be read, and clear them if the key is lost.
 - **The image and speech backends require a key on macOS and Linux.** Before, a web page open on the same computer could use them.
+- **Names of files in a model you import are checked before anything is downloaded,** with the same rules on Windows, macOS and Linux. Catalog entries and backups follow them too. An import also leaves out more kinds of scripts and shortcuts.
+- **llama.cpp's own fields in a chat request have limits.** `json_schema` follows the rules of `response_format`, `n_predict` those of `max_tokens`, and `grammar` has a size and a depth. `lora` is refused, and the choice of a slot or its cache is left out. Sampling options work as before. See the [API guide](docs/api.md#llamacpps-own-options).
 
 ### Changed
 
@@ -109,6 +111,7 @@ See the [versioning policy](docs/versioning.md) for what is stable before 1.0.
 - **Recent on Studio starts with what was made or is being made,** ahead of runs that failed or were stopped.
 - **One person's recordings and pictures no longer push out someone else's** in Studio. The 48 results kept are now counted for each person. When memory for all of them is full, whoever holds the most loses their oldest.
 - **The commands that put back a secret work as printed.** After a restore, and in `local-base secrets status`, they left out the data directory, so one for another directory changed the default one. Those for a sign-in provider and for email left out options they need.
+- **One reply can no longer keep a chat from opening.** A reply with thousands of nested quotes left the chat and the list of chats empty, also after a reload. Such chats open again, and what is nested too deep to show is plain text.
 
 ## [0.0.1] - Unreleased
 

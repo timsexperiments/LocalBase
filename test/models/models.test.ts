@@ -94,17 +94,20 @@ test.each<[Partial<Model>, string]>([
     withFiles({ filename: "b", source: source({ url: "https://u@x/y" }) }),
     "variant v: URLs must not embed credentials; use an auth profile"
   ],
-  ...["", ".", "..", "a/b", "a\\b"].map((filename): [Partial<Model>, string] => [
+  ...["", ".", "..", "a/b", "a\\b", "nul.gguf", "a:b"].map((filename): [Partial<Model>, string] => [
     withFiles({ filename }),
     `variant v: artifact filename ${JSON.stringify(filename)} is invalid or repeated`
   ]),
-  [withFiles({ filename: "a" }, { filename: "a" }), 'variant v: artifact filename "a" is invalid or repeated']
+  [withFiles({ filename: "a" }, { filename: "a" }), 'variant v: artifact filename "a" is invalid or repeated'],
+  [withFiles({ filename: "a" }, { filename: "A" }), 'variant v: artifact filename "A" is invalid or repeated']
 ])("a model that is invalid says why: %#", (fields, problem) => {
   expect(validate(model({ id: "m", tasks: ["chat"], ...fields }))).toBe(problem)
 })
 
 test("a model id is lower case, starts with a letter or digit and is at most 128 long", () => {
   expect(["a", "a".repeat(128), "A", "a".repeat(129), "-a"].map(validId)).toEqual([true, true, false, false, false])
+  // It names a directory too.
+  expect(["nul", "com1.x", "a."].some(validId)).toBe(false)
 })
 
 test("a model's tasks and sizes are read from its record", () => {

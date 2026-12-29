@@ -10,7 +10,7 @@ import { GIB } from "../../../src/memory/estimate.ts"
 import type { HostProvider } from "../../../src/memory/host.ts"
 import { makeTracer, type RunSpan } from "../../../src/otlp/trace.ts"
 import type { RuntimeFailure } from "../../../src/runtime/errors.ts"
-import { cleanupStack } from "../../fixture.ts"
+import { cleanupStack, tempDir } from "../../fixture.ts"
 import { writeShape } from "../../gguf/builder.ts"
 import { addEachKind, newTestLibrary } from "../../library/helpers.ts"
 import { run, StepHost } from "../../runtime/llmtest.ts"
@@ -32,7 +32,13 @@ import { mediaGateway, MODALITIES, openModality, SPEECH_MODEL, TRANSCRIPTION_MOD
 
 const cleanup = cleanupStack()
 afterEach(async () => {
-  for (const name of ["GGML_FAKE_CANCEL_LOG", "GGML_FAKE_DELAY_MS", "GGML_FAKE_STARTUP_MS", "GGML_FAKE_TOOL_CALLS"])
+  for (const name of [
+    "GGML_FAKE_CANCEL_LOG",
+    "GGML_FAKE_CHAT_LOG",
+    "GGML_FAKE_DELAY_MS",
+    "GGML_FAKE_STARTUP_MS",
+    "GGML_FAKE_TOOL_CALLS"
+  ])
     delete process.env[name]
   await cleanup.run()
 })
@@ -216,6 +222,27 @@ describe("answers", () => {
     expect([good.status, good.headers.get("server-timing")]).toEqual([200, expect.stringContaining("prepare;dur=")])
     const bad = await reply(`{"a":0}`)
     expect([bad.status, bad.error.code]).toEqual([502, "structured_output_validation_failed"])
+  })
+
+  test("the engine's own json_schema is held to the same rules", async () => {
+    const send = (json_schema: unknown) => g.chat("fake:reply {}", { json_schema })
+    const refused = await send({ type: "array", items: text })
+    expect([refused.status, refused.error.code, refused.error.param]).toEqual([
+      400,
+      "unsupported_json_schema",
+      "json_schema"
+    ])
+    expect((await send(closed({ a: text }))).status).toBe(200)
+  })
+
+  test("a shared engine gets no choice of slot, and one limit on the reply", async () => {
+    const log = join(tempDir(), "chat.log")
+    process.env["GGML_FAKE_CHAT_LOG"] = log
+    const own = await newGateway({ fake: true, noAuth: true })
+    await own.chat("x", { n_predict: 7, top_k: 3, id_slot: 0, cache_prompt: true })
+    const { body } = JSON.parse(fs.readFileSync(log, "utf8").trim())
+    expect(body).toMatchObject({ n_predict: 7, top_k: 3 })
+    for (const field of ["max_tokens", "id_slot", "cache_prompt"]) expect(body).not.toHaveProperty(field)
   })
 
   test("tools are refused once the model is known not to take them", async () => {
