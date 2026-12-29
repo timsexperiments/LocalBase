@@ -36,5 +36,5 @@
   "capabilities": ["text-generation", "tool-calling"],
   "commercialStatus": "open",
   "catch": "Apache-2.0. Text and image input through the pinned Q8_0 vision projector. It can misread small print and handwriting.",
-  "notes": "The same weights as qwen3.5-4b-q4_k_m, with the Q8_0 vision projector of Qwen/Qwen3.5-4B from ggml-org/Qwen3.5-4B-GGUF, so a computer that has that model downloads only the projector. Projector header: PROJ. The upstream card also lists video input, which this entry does not declare."
+  "notes": "The same weights as qwen3.5-4b-q4_k_m, with the Q8_0 vision projector of Qwen/Qwen3.5-4B from ggml-org/Qwen3.5-4B-GGUF, so a computer that has that model downloads only the projector. Projector header: clip vision encoder (24 blocks, 16-pixel patches, 768-pixel input, qwen3vl_merger projector). The upstream card also lists video input, which this entry does not declare."
 }
