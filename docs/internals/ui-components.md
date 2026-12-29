@@ -38,6 +38,7 @@ The mark is always the same shape, in one color or with its lamp, at 16 px or la
 | Segmented, `.segmented`, `.decide-types` | Models, Admin, Decisions |
 | Sheets, `.sheet`, `sheet-head`, `confirm` | Everywhere |
 | A document's password, `document-password.js` | Chat, Search |
+| Web search: its sheet, and the question before a search, `chat-web-view.js` | Chat |
 | Composer, `.composer-box`, `.lab-dock`, `lab-field` | Chat, Studio |
 
 ## Lists and content
@@ -54,6 +55,7 @@ The mark is always the same shape, in one color or with its lamp, at 16 px or la
 | Pills and badges, `.pill`, `.badge` | Models, Running now |
 | Notices, `.notice` | Everywhere |
 | Empty states, `empty-state`, `.lab-empty` | Voices, Admin, Running now, Studio |
+| Searches and pages in a reply, numbered links and sources, `chat-web-view.js` | Chat |
 | Skeleton, `.skeleton` | Trays |
 
 ## Studio

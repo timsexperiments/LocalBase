@@ -1,0 +1,56 @@
+# Web search in Chat
+
+A chat can search the web and answer with its sources. It is off until you connect [SearXNG](https://docs.searxng.org/), a search service that you run yourself and that asks other search engines for you.
+
+## Set it up
+
+1. [Install SearXNG](https://docs.searxng.org/admin/installation.html) on this computer or another one of yours. Most public instances don't allow use by programs.
+2. Let it answer in JSON, which it doesn't by default. In its `settings.yml`, then restart it:
+
+   ```yaml
+   search:
+     formats:
+       - html
+       - json
+   ```
+
+3. In LocalBase, open **Settings**, then **Web search**, enter the address and choose **Save**. Saving searches for "wikipedia" and tells you if something is wrong. **Test** does that without saving.
+
+From a terminal, `local-base configure --web-search http://127.0.0.1:8080` saves the address without testing it, and `--web-search ""` turns search off. Over the API it is [`/_localbase/web-search`](api-reference.md).
+
+Setting it up needs `system:manage`. Searching needs `web:search`. The first time you set it up, roles that hold every other permission get it too. Give it to other roles in Admin.
+
+## Use it
+
+Choose the globe in a chat's message box and turn on **Search the web in this chat**. It is off in new chats unless you choose **Start new chats with this on**. The model must be able to use tools: the model list says which can.
+
+- **Search by itself:** the model searches when it needs to, and you see the words it used.
+- **Ask me first:** you see the words before they leave, and can change them or say no. The model then opens results without asking.
+
+Numbers in the answer lead to its sources, listed below it. A source shows where the model looked. It doesn't prove that the answer is right, so open the ones that matter.
+
+For one reply, the model can search 5 times and read 6 pages, and only pages that its searches found. It doesn't read a page whose site forbids it in `robots.txt`.
+
+## What leaves this computer
+
+| Who | Gets |
+| --- | --- |
+| Your SearXNG | The search words, up to 200 characters each time, and the address of the computer LocalBase runs on |
+| The search engines SearXNG asks | The search words, and SearXNG's address |
+| Each site a page is read from | The page's address, and the address of the computer LocalBase runs on |
+
+LocalBase makes these requests, not your browser, with no cookies, referrer or account, and without its name. The chat itself isn't sent, but the model writes the search words, so **they can repeat something you said**. Use "Ask me first" in a chat where that matters.
+
+Searches aren't logged, counted or exported. A saved chat holds its searches and sources as it holds its messages.
+
+**A web page can try to mislead the model.** LocalBase limits what a page can make it do, but not what the model believes. See the [threat model](internals/threat-model.md#web-search).
+
+## If it doesn't work
+
+| What it says or shows | What to do |
+| --- | --- |
+| The service doesn't answer in JSON | Add `json` to `search.formats`, as above |
+| The service can't be reached | Check that SearXNG runs, and the address. From another computer or a container, `127.0.0.1` means that one |
+| The service is busy, or refuses for now | Wait a little. If it goes on, look at SearXNG's `limiter` setting |
+| Nothing found, time after time | The engines may be refusing your SearXNG. Its own page says which |
+| No globe in Chat | Search isn't set up, or you don't have `web:search` |

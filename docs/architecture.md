@@ -74,6 +74,8 @@ See [the memory reserve](internals/memory-reserve.md) for the figures and the op
 
 ## Identity and permissions
 
+`websearch/` asks the SearXNG an administrator chose, and reads pages from its results as text, for Chat. The browser runs the tool loop (`chat-web.js`), and the gateway makes every request to the web.
+
 `auth/` covers API keys, browser sessions, OpenID Connect, Cloudflare Access, magic links, the local sign-in link and the policy that maps people to roles. Permissions are listed in `auth/auth.ts`. `audit/` records who changed what. The [threat model](internals/threat-model.md) says what this defends against.
 
 ## Web interface
