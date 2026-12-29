@@ -41,7 +41,7 @@ One computer, with an RTX 4070 SUPER of 12 GB, an Intel GPU beside it and NVIDIA
 
 - **Qwen3.5 4B, Qwen3 Embedding 0.6B, DreamShaper 8 LCM and Whisper Base** answered. Nobody has tried models that only partly fit, or long use.
 - **Qwen3 speech** crashed at its first request.
-- **With NVIDIA's Vulkan driver hidden,** chat, a question about a picture and embeddings ran on the CPU, and no part of a model went onto the Intel GPU. Transcription failed.
+- **With NVIDIA's Vulkan driver hidden,** chat, a question about a picture, embeddings and transcription ran on the CPU, and no part of a model went onto the Intel GPU.
 
 ## Linux without a GPU
 

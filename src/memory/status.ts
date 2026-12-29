@@ -3,13 +3,19 @@
 /** Doctor's verdict on this computer. */
 import type { Specs } from "./specs.ts"
 
+/** An NVIDIA GPU, and the models whose engine can't use it, such as "chat and embedding". */
+export interface UnusableGpu {
+  readonly name: string
+  readonly models: string
+}
+
 /**
  * Doctor's one-line verdict: what size of models this computer suits, by its unified memory on
- * Apple silicon, else by an NVIDIA GPU, else by its GPU memory. `unusable` names an NVIDIA GPU the engine can't use.
+ * Apple silicon, else by an NVIDIA GPU, else by its GPU memory.
  */
-export const hardwareStatus = (s: Specs, unusable?: string): string => {
+export const hardwareStatus = (s: Specs, unusable?: UnusableGpu): string => {
   if (unusable !== undefined) {
-    return `⚠️ The engine can't use ${unusable}, so chat and embedding models run on the CPU, with ${s.ramGb} GiB of system memory.`
+    return `⚠️ The engine can't use ${unusable.name}, so ${unusable.models} models run on the CPU, with ${s.ramGb} GiB of system memory.`
   }
   if (s.osName === "Windows" && s.nvidiaGpus.length === 0)
     return "CPU inference. Start with a small model and check available RAM before loading larger models."

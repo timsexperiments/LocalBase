@@ -46,7 +46,7 @@ On a computer with an NVIDIA GPU, a model is planned for one GPU (`plannedGpu` i
 
 `--list-devices` gives no PCI address, so two GPUs of the same model are told apart by their order, which the Vulkan loader takes from the PCI address. LocalBase then checks the address the backend reports as it loads, and stops it with `placement_mismatch` if it is another GPU.
 
-When `--list-devices` doesn't show the planned GPU, NVIDIA's Vulkan driver is missing. `src/runtime/hostPlacement.ts` then plans models for llama-server on the CPU, as on a computer without a GPU, starts it with `--device none` so that it takes no other GPU, and asks again after a minute. A model that is loaded stays on the CPU. The other backends refuse to load.
+When `--list-devices` doesn't show the planned GPU, NVIDIA's Vulkan driver is missing. `src/runtime/hostPlacement.ts` then plans models for llama-server on the CPU, as on a computer without a GPU, starts it with `--device none` so that it takes no other GPU, and asks again after a minute. A model that is loaded stays on the CPU. whisper-server is asked for the GPU before each start, and gets `--no-gpu` when it can't find it. The other backends refuse to load.
 
 On Vulkan this has run on one computer with one NVIDIA GPU, and not with two of the same model. On CUDA it has run on none.
 

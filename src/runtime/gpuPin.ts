@@ -10,11 +10,17 @@ import { LaunchError } from "./errors.ts"
 import { PLACEMENT_SETTLE_MS, type Process, startupLogWith } from "./process.ts"
 import { gpuAccelerator, type Target } from "./target.ts"
 
+type Program = Pick<LaunchCommand, "bin" | "env">
+
+const WHISPER_CAPABILITY = "localbase-whisper-gpu-pci-v1"
 /** What a build that takes --require-gpu-pci answers to --localbase-capabilities. */
 const PCI_CAPABILITY: Readonly<Record<string, string>> = {
-  "whisper-server/v1": "localbase-whisper-gpu-pci-v1",
+  "whisper-server/v1": WHISPER_CAPABILITY,
   "sd-server/v1": "localbase-sd-gpu-pci-v1"
 }
+
+/** What whisper-server says before it reads a model, when Vulkan doesn't show it the GPU. */
+const NO_SUCH_GPU = "requires exactly one matching discrete Vulkan GPU"
 
 /** tts-server reads its address before any other flag, and llama-server takes one too. */
 const LIST_DEVICES = ["--host", "127.0.0.1", "--port", "1", "--list-devices"]
@@ -87,15 +93,37 @@ const onListedDevice = Effect.fnUntraced(function* (
   }
 })
 
+const takesPci = (program: Program, capability: string) =>
+  Effect.map(askProgram(program, ["--localbase-capabilities"]), (answer) => answer?.trim() === capability)
+
+/** Whether this whisper-server, which takes a PCI address, finds the GPU; undefined when it doesn't answer. */
+const findsGpu = Effect.fnUntraced(function* (whisper: Program, gpu: GPUMemory) {
+  // An empty model name ends the program after it has looked for the GPU.
+  const args = ["--require-gpu-pci", gpu.pci, "--model", ""]
+  const said = yield* askProgram(whisper, args, { combined: true, anyExit: true })
+  return said === undefined ? undefined : !said.includes(NO_SUCH_GPU)
+})
+
+/** Whether this whisper-server can use the planned GPU; undefined when it can't say. */
+export const whisperSeesGpu = Effect.fnUntraced(function* (bin: string, gpu: GPUMemory) {
+  if (!(yield* takesPci({ bin }, WHISPER_CAPABILITY))) return undefined
+  return yield* findsGpu({ bin }, gpu)
+})
+
 const byPciAddress = Effect.fnUntraced(function* (command: LaunchCommand, gpu: GPUMemory, capability: string) {
-  const answer = yield* askProgram(command, ["--localbase-capabilities"])
-  if (answer?.trim() !== capability) return undefined
+  if (!(yield* takesPci(command, capability))) return undefined
+  if (capability === WHISPER_CAPABILITY && (yield* findsGpu(command, gpu)) === false) {
+    yield* Effect.logWarning(
+      `${gpu.name} can't be used for transcription, so it runs on the CPU. To use it, install NVIDIA's Vulkan driver, then restart LocalBase.`
+    ).pipe(Effect.annotateLogs({ event: "runtime.gpu-not-usable", gpu_index: gpu.index }))
+    return { ...command, args: [...command.args, "--no-gpu"] }
+  }
   return { ...command, args: [...command.args, "--require-gpu-pci", gpu.pci] }
 })
 
 /**
  * The command, held to the planned GPU. `needed` is false for a model kept off the GPU, which runs
- * on the CPU when the engine can't use that GPU. A target of undefined is the managed llama-server.
+ * on the CPU when the engine can't use that GPU, as transcription always does. A target of undefined is the managed llama-server.
  */
 export const onPlannedGpu = Effect.fnUntraced(function* (
   gpus: ReadonlyArray<GPUMemory>,

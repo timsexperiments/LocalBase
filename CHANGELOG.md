@@ -77,7 +77,7 @@ See the [versioning policy](docs/versioning.md) for what is stable before 1.0.
 
 ### Changed
 
-- **On Linux with an NVIDIA GPU but without NVIDIA's Vulkan driver, chat and embedding models run on the CPU.** They were refused before. The log and `local-base doctor` say which driver to install, and so does `local-base models placement <id>` for a chat model. Restart LocalBase after installing it.
+- **On Linux with an NVIDIA GPU but without NVIDIA's Vulkan driver, chat, embedding and transcription models run on the CPU.** They were refused before. The log and `local-base doctor` say which driver to install, and so does `local-base models placement <id>` for a chat model. Restart LocalBase after installing it.
 - **A backup without a password leaves your secrets out.** It held them as plain text before. If you run backups on a schedule, add `--password-file <file>`, or they no longer hold your secrets. `--unencrypted-secrets` gives what you had. Backups you already have still restore.
 - **Back up before you upgrade: the database changes with this version,** which keeps people's tool servers in it and encrypts its secrets. `local-base upgrade rollback` can't undo that, although the upgrade says it goes back. An older LocalBase refuses the changed database, so going back means [restoring a backup](docs/upgrade.md#after-a-database-change) made before.
 - **Transcription API:** a recording with no speech gives empty text. `verbose_json` no longer has `language_probabilities`, has `detected_language` only with `language=auto`, and has `words` in its segments only when you ask for word times. `prompt` is ignored with word times, or with your own `whisper-server` if it can't detect speech.
