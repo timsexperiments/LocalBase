@@ -15,16 +15,21 @@ import { deleteSetting, ROLES_KNOWN_KEY, setSetting, setting } from "../store/se
 import { canonical, type Permission, PERMISSIONS } from "./auth.ts"
 import { query, scanNullString, scanString, type Sql } from "./sqlscan.ts"
 
-/** Permissions that were added after the first. A role with no note may be older than these. */
-const ADDED: ReadonlySet<string> = new Set<Permission>([
-  "inference:decision",
-  "web:search",
-  "sessions:read",
-  "sessions:revoke",
-  "system:read",
-  "system:manage"
-])
-const FIRST: ReadonlyArray<string> = PERMISSIONS.filter((p) => !ADDED.has(p))
+/** The first permissions there were. A role with no note may be older than any other. Never add to these. */
+export const FIRST: ReadonlyArray<Permission> = [
+  "inference:chat",
+  "inference:embeddings",
+  "inference:image",
+  "inference:video",
+  "inference:speech",
+  "inference:transcription",
+  "models:read",
+  "models:manage",
+  "keys:read",
+  "keys:manage",
+  "access:read",
+  "access:manage"
+]
 
 interface Note {
   /** The permissions the role had a say on. */
@@ -35,8 +40,11 @@ interface Note {
 
 const same = (a: ReadonlyArray<string>, b: ReadonlyArray<string>) => a.join() === b.join()
 
-const knownTo = (held: ReadonlyArray<string>, note: Note | undefined): ReadonlyArray<string> =>
-  note !== undefined && same(note.held, held) ? note.known : FIRST
+/** When a version without notes changed the role, its note still proves what was withheld from it before. */
+const knownTo = (held: ReadonlyArray<string>, note: Note | undefined): ReadonlyArray<string> => {
+  if (note === undefined) return FIRST
+  return same(note.held, held) ? note.known : canonical([...FIRST, ...note.known.filter((p) => !note.held.includes(p))])
+}
 
 /** The permissions newer than a role that holds these, or none when it was limited. */
 export const newerThan = (held: ReadonlyArray<string>, note: Note | undefined): Array<string> => {

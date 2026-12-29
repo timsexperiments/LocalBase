@@ -14,6 +14,8 @@ const linkTo = (url, className, ...content) => Object.assign(make("a", className
 
 // --- the sheet ------------------------------------------------------------------------
 
+const managesModels = () => "managesModels" in document.querySelector("#composer").dataset;
+
 let sheet;
 function buildSheet() {
   sheet = make("dialog", "sheet lg:mb-auto lg:rounded-3xl lg:border-b");
@@ -53,7 +55,17 @@ export function openWeb({ state, chat, model, models, standard, changed }) {
   if (state !== "ready") {
     const { text, href, label } = unavailable(state);
     const next = href ? [Object.assign(make("a", "btn btn-primary w-full", label), { href })] : [];
-    return show(make("p", "", text), ...next);
+    if (chat.search) {
+      // Else every reply would go on saying that it comes without the web.
+      const off = button("btn btn-quiet w-full", "Turn off in this chat");
+      off.addEventListener("click", () => {
+        chat.search = undefined;
+        changed();
+        sheet.close();
+      });
+      next.push(off);
+    }
+    return show(make("p", "wrap-anywhere", text), ...next);
   }
 
   const toggle = Object.assign(make("input", "switch"), { type: "checkbox", checked: !!chat.search });
@@ -74,7 +86,8 @@ export function openWeb({ state, chat, model, models, standard, changed }) {
   const always = Object.assign(make("input", "tick"), { type: "checkbox", checked: !!standard });
   const alwaysRow = make("label", "flex min-h-11 cursor-pointer items-center gap-3", always, make("span", "", "Start new chats with this on"));
 
-  const unable = make("p", "notice", `${model?.name ?? "This model"} can’t use tools, so it can’t search. ${otherModel(models)}`);
+  const unable = make("p", "notice", `${model?.name ?? "This model"} can’t use tools, so it can’t search. ${otherModel(models, managesModels())}`);
+  if (managesModels() && !models.some((m) => m.ready && m.tools)) unable.append(" ", Object.assign(make("a", "text-link", "See models"), { href: "/app/models" }));
   unable.hidden = !model || model.tools;
 
   const set = () => {
@@ -132,7 +145,7 @@ export function ask(step, signal) {
 
 /** The web for a reply (see webFor), or nothing, with a warning that says why. */
 export function webOrWhy({ ready, models, warn, ...reply }) {
-  const why = whyNot(ready, reply.model, models);
+  const why = whyNot(ready, reply.model, models, managesModels());
   return why ? void warn(why) : webFor({ ...reply, ask });
 }
 

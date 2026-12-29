@@ -67,7 +67,7 @@
   {{if .SearchNeedsRole}}
   <section id="web-search" aria-labelledby="web-search-title">
     <h2 id="web-search-title" class="list-label">Web search</h2>
-    <div class="list-group"><p class="px-4 py-3 text-sm text-muted">Setting up web search needs <code>system:manage</code>, which your role doesn’t have. <a class="text-link" href="/app/admin?section=people">Roles in Admin</a> says how to add it.</p></div>
+    <div class="list-group"><p class="px-4 py-3 text-sm text-muted">Setting up web search needs <code>system:manage</code>, which your role doesn’t have. To add it, run this on the computer that runs LocalBase, with your role’s name: <code class="mt-1 block select-all wrap-anywhere">local-base access policy grant &lt;role&gt; --permissions system:manage</code></p></div>
   </section>
   {{end}}
 

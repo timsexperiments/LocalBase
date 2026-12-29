@@ -89,7 +89,7 @@ export const settings = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
     if (u.d.llm !== undefined) data.Context = yield* contextData(u, "", "")
   }
   if (Auth.can(p, "system:manage")) data.WebSearch = yield* webSearchData(u, r, "", "")
-  else data.SearchNeedsRole = managesRoles(p)
+  else data.SearchNeedsRole = yield* managesRoles(u.d.store, p)
   if (Auth.can(p, "models:read") && u.d.llm !== undefined) data.Defaults = yield* defaultsData(u, r, "", "")
   if (Auth.can(p, "models:read")) data.Updates = yield* updateData(u, r, "", "")
   yield* u.render(r, w, "settings", data)

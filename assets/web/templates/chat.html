@@ -69,7 +69,7 @@
       <button type="button" class="chip absolute bottom-3 left-1/2 -translate-x-1/2 gap-1 shadow-md" data-jump hidden aria-label="Jump to latest message">{{template "icon-down"}}<span aria-hidden="true">Latest</span></button>
     </main>
 
-    <form id="composer" data-web="{{.Web}}" aria-label="Message composer" data-docked class="chat-composer bg-canvas px-[max(0.75rem,env(safe-area-inset-left))] pt-2" novalidate>
+    <form id="composer" data-web="{{.Web}}"{{if .CanManage}} data-manages-models{{end}} aria-label="Message composer" data-docked class="chat-composer bg-canvas px-[max(0.75rem,env(safe-area-inset-left))] pt-2" novalidate>
       <div class="mx-auto max-w-3xl">
         <div data-error-box></div>
         <p class="composer-editing" data-editing hidden><span>Editing your message. The original and what followed stay as an earlier version.</span> <button type="button" class="md-copy" data-cancel-edit>Cancel</button></p>

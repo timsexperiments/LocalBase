@@ -93,7 +93,8 @@ export class WebSearch {
     const { action, address: given } = yield* readSetup
     const save = Effect.fnUntraced({ self: this }, function* (address: string) {
       const managesAccess = can(yield* this.o.caller, "access:manage")
-      const signIn = this.o.rootDir === "" ? Effect.succeed(undefined) : loadAccess(this.o.rootDir)
+      // Turning it off never waits on the sign-in settings: only who may search from now on does.
+      const signIn = address === "" || this.o.rootDir === "" ? Effect.succeed(undefined) : loadAccess(this.o.rootDir)
       const { roles, waiting, nobody, command } = yield* Effect.flatMap(signIn, (cfg) =>
         setWebSearch(this.o.store.sql, address, managesAccess, cfg)
       ).pipe(Effect.mapError(() => ApiError.serviceUnavailable("Configuration")))

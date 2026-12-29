@@ -111,14 +111,14 @@ export const chatDefault = Effect.fnUntraced(function* (u: UI, _r: Req, w: Res) 
 
 /**
  * Whether this person can search the web here: "ready", "denied" or "unset". For one who can do something
- * about it: "manage" can set it up, and "denied-role" and "unset-role" can see in Admin what their role lacks.
+ * about it: "manage" can set it up, and "denied-role" and "unset-role" are told what adds the permission to their role.
  */
 const webState = Effect.fnUntraced(function* (u: UI, r: Req) {
   const p = u.caller(r)
   const address = yield* (u.d.store?.setting(WEB_SEARCH_KEY) ?? Effect.succeed(undefined)).pipe(
     Effect.orElseSucceed(() => undefined)
   )
-  const role = managesRoles(p) ? "-role" : ""
+  const role = (yield* managesRoles(u.d.store, p)) ? "-role" : ""
   if (address) return Auth.can(p, "web:search") ? "ready" : "denied" + role
   return Auth.can(p, "system:manage") ? "manage" : "unset" + role
 })

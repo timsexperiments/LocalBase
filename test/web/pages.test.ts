@@ -4,6 +4,8 @@
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
 import { WEB_SEARCH_KEY } from "../../src/store/settings.ts"
+import { applyPolicy } from "../../src/auth/policyStore.ts"
+import { byEmail, policy, role } from "../auth/helpers.ts"
 import { run } from "../library/helpers.ts"
 import { type AppOptions, CHAT_MODEL, OTHER_CHAT_MODEL, computer, expectText, openApp } from "./harness.ts"
 
@@ -14,6 +16,7 @@ const LISTING_VOICES = {
   consentStatement: "I have the right."
 }
 
+const POLICY = policy([role("deputy", "access:read", "access:manage")], [byEmail("deputy", "owner@example.com")])
 const ROLES = [
   { name: "admin", description: "Admins", permissions: ["access:read", "access:manage"] },
   { name: "chat", description: "", permissions: ["inference:chat"] }
@@ -287,7 +290,15 @@ describe("chat", () => {
     expect(await state(["models:read"])).toEqual(["unset", false])
     expect(await state(chats)).toEqual(["unset", true])
     expect(await state([...chats, "web:search"])).toEqual(["unset", true])
+    // Without a policy there are no roles to speak of.
+    expect(await state(manager)).toEqual(["unset", true])
+    const card = async () => (await app.get("/app/settings")).body
+    expect(await card()).not.toContain("your role")
+    await run(applyPolicy(deps.store, POLICY))
     expect(await state(manager)).toEqual(["unset-role", true])
+    expect(await state(chats)).toEqual(["unset", true])
+    app.allow(manager)
+    expect(await card()).toContain("local-base access policy grant &lt;role&gt; --permissions system:manage")
     expect(await state([...manager, "system:manage"])).toEqual(["manage", true])
     await run(deps.store.setSetting(WEB_SEARCH_KEY, "http://searx.test"))
     expect(await state(chats)).toEqual(["denied", true])

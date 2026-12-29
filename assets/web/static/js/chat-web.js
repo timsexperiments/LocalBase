@@ -57,26 +57,27 @@ const cutTo = (text, tokens) => {
 };
 
 const askOwner = "Whoever runs this LocalBase can";
-const rolesLink = { href: "/app/admin?section=people", label: "See roles in Admin" };
+const grant = (permission) => `To add it, run this on the computer that runs LocalBase, with your role’s name: local-base access policy grant <role> --permissions ${permission}`;
 const notSetUp = "Web search isn’t set up on this LocalBase.";
 /** Why nobody or not this person can search, by the state the page came with: a sentence, and a link to what they can do. */
 export const unavailable = (state) => ({
   manage: { text: notSetUp, href: "/app/settings#web-search", label: "Set it up" },
   denied: { text: `Web search isn’t allowed for this account. ${askOwner} allow it.` },
-  "denied-role": { text: "Web search isn’t allowed for this account, because its role doesn’t have it.", ...rolesLink },
-  "unset-role": { text: `${notSetUp} Your role doesn’t let you set it up.`, ...rolesLink },
+  "denied-role": { text: `Web search isn’t allowed for this account, because its role doesn’t have it. ${grant("web:search")}` },
+  "unset-role": { text: `${notSetUp} Your role doesn’t let you set it up. ${grant("system:manage")}` },
 }[state] ?? { text: `${notSetUp} ${askOwner} set it up.` });
 
-/** What to do about a model that can't use tools, naming an installed one that can. */
-export const otherModel = (models) => {
+/** What to do about a model that can't use tools: choose one Chat has, or for who `manages` models, get one. */
+export const otherModel = (models, manages) => {
   const able = models.find((m) => m.ready && m.tools);
-  return able ? `Choose one that “Uses tools”, such as ${able.name}.` : "No installed model can. Get one that uses tools under Models.";
+  return able ? `Choose one that “Uses tools”, such as ${able.name}.`
+  : `None of the models in Chat can use tools. ${manages ? "Add one that does under Models." : `${askOwner} add one that does.`}`;
 };
 
 /** Why a chat that is set to search can't, or undefined. */
-export const whyNot = (ready, model, models) =>
+export const whyNot = (ready, model, models, manages) =>
   !ready ? "Web search isn’t available to you any more, so this reply comes without it."
-  : !model.tools ? `${model.name} can’t use tools, so it answers without searching the web. ${otherModel(models)}`
+  : !model.tools ? `${model.name} can’t use tools, so it answers without searching the web. ${otherModel(models, manages)}`
   : undefined;
 
 /**

@@ -8,6 +8,7 @@ import { newerThan, agedRoles } from "../../src/auth/roleAge.ts"
 import { applyPolicy, clearPolicy, loadPolicy } from "../../src/auth/policyStore.ts"
 import type { Store } from "../../src/store/handle.ts"
 import { ROLES_KNOWN_KEY, setSetting, setting } from "../../src/store/settings.ts"
+import { REPO } from "../fixture.ts"
 import { run } from "../store/helpers.ts"
 import { byEmail, outcome, policy, role, setup, sqlExec, testStore } from "./helpers.ts"
 
@@ -99,6 +100,35 @@ test("after going back to a version without notes and changing a role there, the
   await sqlExec(st, `DELETE FROM auth_role_permissions WHERE permission = 'web:search'`)
   expect(await newer(st)).toEqual(["web:search"])
   expect(await newer(st, "member")).toEqual([])
+})
+
+test("after going back, what a role was denied stays denied when an older version changes the role too", async () => {
+  const st = await store(without("system:manage"))
+  await sqlExec(st, `DELETE FROM auth_role_permissions WHERE permission = 'web:search'`)
+  expect(await newer(st)).toEqual([])
+  expect((await run(grantToRole(st, "admin", undefined))).added).toEqual([])
+  // Saving it here keeps that.
+  await save(st, without("system:manage", "web:search"))
+  expect(await newer(st)).toEqual([])
+
+  // Older than web:search and denied only keys:manage, which the older version gives it: nothing is left withheld.
+  const older = await store(without("web:search", "keys:manage"))
+  await age(older, "web:search")
+  await sqlExec(
+    older,
+    `INSERT INTO auth_role_permissions SELECT id, 'keys:manage' FROM auth_roles WHERE name = 'admin'`
+  )
+  expect(await newer(older)).toEqual(["web:search"])
+})
+
+test("a permission added later is newer than old roles without anyone listing it", () => {
+  const code = `
+    const { PERMISSIONS } = await import("./src/auth/auth.ts")
+    PERMISSIONS.push("later:made-up")
+    const { newerThan } = await import("./src/auth/roleAge.ts")
+    console.log(newerThan(${JSON.stringify(PERMISSIONS)}, undefined).join())`
+  const { stdout, stderr } = Bun.spawnSync([process.execPath, "-e", code], { cwd: REPO })
+  expect([stdout.toString().trim(), stderr.toString()]).toEqual(["later:made-up", ""])
 })
 
 test("notes that can't be read count as none, and go with the policy", async () => {

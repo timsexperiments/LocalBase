@@ -207,7 +207,7 @@ const configure = (c: Ctx, e: Env, overrides: Overrides | undefined, existingRoo
     const changed = yield* saveConfigured(e, cfg, yield* settingsOf(c))
     yield* e.audit.change("config", "configure", "configuration", "")
     if (webSearch !== undefined) {
-      const signIn = yield* loadAccess(e.root.dir)
+      const signIn = webSearch === "" ? undefined : yield* loadAccess(e.root.dir)
       const { roles, nobody, command } = yield* setWebSearch(storeOf(e).sql, webSearch, true, signIn)
       for (const { id, name } of roles) {
         yield* e.audit.change(ALLOWED.area, ALLOWED.action, ALLOWED.targetKind, id)

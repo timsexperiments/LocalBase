@@ -23,6 +23,10 @@ import { type Db, exec, query, scanNullString, scanString, type Sql } from "./sq
 /** Orders ASCII names as collate does. */
 const localeLess = (a: string, b: string): number => compare(a, b)
 
+/** Whether a policy is stored, so that people have roles. */
+export const hasPolicy = (sql: Sql) =>
+  Effect.map(query(sql, `SELECT 1 FROM auth_settings WHERE id = 'default'`), (rows) => rows.length > 0)
+
 /** The stored policy, or undefined when none is configured. */
 export const loadPolicy = Effect.fnUntraced(function* (sql: Sql) {
   const settings = yield* query(sql, `SELECT default_role_id FROM auth_settings WHERE id = 'default'`)

@@ -18,7 +18,7 @@ A chat can search the web and answer with its sources. It is off until you conne
 
 From a terminal, `local-base configure --web-search http://127.0.0.1:8080` saves the address without testing it, and `--web-search ""` turns search off. Over the API it is [`/_localbase/web-search`](api-reference.md).
 
-Setting it up needs `system:manage`. Searching needs `web:search`. The first time someone who manages access (`access:manage`) saves the address, roles that hold every other permission and are older than web search get it too, and the page names them. Give it to other roles in Admin.
+Setting it up needs `system:manage`. Searching needs `web:search`. The first time someone who manages access (`access:manage`) saves the address, roles that are older than web search and hold every permission from before it get it too, and the page names them. Give it to other roles in Admin.
 
 **If no role may search yet,** saving says so and what to do. You can only give a role what you may do yourself, so when nobody in Admin can, run this on the computer that runs LocalBase, with your role's name:
 

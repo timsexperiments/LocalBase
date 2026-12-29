@@ -338,19 +338,24 @@ test("without tools, or once it isn't allowed any more, a chat is told why it do
   expect(web.whyNot(true, plain, [plain, { ...able, name: "Absent", ready: false }, able])).toBe(
     "Small can’t use tools, so it answers without searching the web. Choose one that “Uses tools”, such as Handy."
   )
-  expect(web.whyNot(true, plain, [plain])).toContain("No installed model can.")
+  const none =
+    "Small can’t use tools, so it answers without searching the web. None of the models in Chat can use tools. "
+  expect(web.whyNot(true, plain, [plain], false)).toBe(none + "Whoever runs this LocalBase can add one that does.")
+  expect(web.whyNot(true, plain, [plain], true)).toBe(none + "Add one that does under Models.")
   expect(web.whyNot(false, MODEL, [able])).toContain("isn’t available to you")
 })
 
-test("whoever can't search is told why in a sentence, with a link when they can do something about it", () => {
+test("whoever can't search is told why, with a link or the command when they can do something about it", () => {
   const hrefs = ["manage", "denied", "denied-role", "unset", "unset-role"].map((state) => {
     const { text, href, label } = web.unavailable(state)
-    expect([state, text]).toEqual([state, expect.stringMatching(/^Web search isn’t .*\.$/)])
+    expect([state, text]).toEqual([state, expect.stringMatching(/^Web search isn’t .*\./)])
     expect(!href).toBe(!label)
     return href
   })
-  const admin = "/app/admin?section=people"
-  expect(hrefs).toEqual(["/app/settings#web-search", undefined, admin, undefined, admin])
+  expect(hrefs).toEqual(["/app/settings#web-search", undefined, undefined, undefined, undefined])
+  const command = "local-base access policy grant <role> --permissions "
+  expect(web.unavailable("denied-role").text).toEndWith(command + "web:search")
+  expect(web.unavailable("unset-role").text).toEndWith(command + "system:manage")
   for (const state of ["denied", "unset"])
     expect(web.unavailable(state).text).toContain("Whoever runs this LocalBase can")
 })

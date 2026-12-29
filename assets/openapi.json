@@ -3212,7 +3212,7 @@
         "operationId": "setWebSearch",
         "summary": "Set, test or turn off web search",
         "tags": ["Web search"],
-        "description": "The service is a SearXNG of your own with its JSON format on. `save` and `test` search it for one fixed word, and `save` keeps nothing when that fails. The address may be on this computer's network. The first time a caller with `access:manage` saves one, roles with every other permission that are older than `web:search` get it.",
+        "description": "The service is a SearXNG of your own with its JSON format on. `save` and `test` search it for one fixed word, and `save` keeps nothing when that fails. The address may be on this computer's network. The first time a caller with `access:manage` saves one, roles that are older than `web:search` and hold every permission from before it get it.",
         "x-localbase-permission": "system:manage",
         "x-localbase-stability": "unstable",
         "requestBody": {
@@ -3242,7 +3242,7 @@
                     "address": {"type": ["string", "null"], "description": "Null while web search is off."},
                     "results": {"type": "integer", "description": "How many results a test found."},
                     "roles": {"type": "array", "items": {"type": "string"}, "description": "The roles that got `web:search` because of this."},
-                    "waiting": {"type": "boolean", "description": "True when no role was looked at yet, because the caller lacks `access:manage`."},
+                    "waiting": {"type": "boolean", "description": "True when some roles would get `web:search` because of this, but the caller lacks `access:manage`, so none did."},
                     "nobody": {"type": "string", "enum": ["roles", "sign-in"], "description": "Present when nobody who signs in may search: no role has `web:search`, or, without roles, the permissions of everyone who signs in lack it."},
                     "command": {"type": "string", "description": "With `nobody`, for a caller with `access:manage`: the command to run on this computer to let the administrators' role search."}
                   },

@@ -294,14 +294,20 @@ const journeys: ReadonlyArray<{
       db.run("DELETE FROM settings WHERE key = 'access.roles-known'")
       db.close()
       await people.signIn("carol")
-      await needSaid("search unset for an old owner", "Your role doesn’t let you set it up.", "See roles in Admin")
+      await needSaid(
+        "search unset for an old owner",
+        "Your role doesn’t let you set it up.",
+        "local-base access policy grant <role> --permissions system:manage"
+      )
 
       const said = await cli("configure", "--no-create-key", "--web-search", "http://127.0.0.1:9")
       need(said.includes("local-base access policy grant owner --permissions web:search"), `setup says ${said}`)
-      await needSaid("search denied for an old owner", "its role doesn’t have it.", "See roles in Admin")
-      await tab.evaluate(`${SHEET}.querySelector("a").click()`)
-      await tab.until("Admin", `location.pathname === "/app/admin" && document.readyState === "complete"`)
-      await tab.settle()
+      await needSaid(
+        "search denied for an old owner",
+        "its role doesn’t have it.",
+        "local-base access policy grant <role> --permissions web:search"
+      )
+      await tab.open("/app/admin?section=people")
       const at: number = await tab.evaluate(
         `[...document.querySelectorAll("[data-open-sheet^=role-]")].findIndex((b) => b.textContent.includes("lacks 6 newer"))`
       )
@@ -315,7 +321,10 @@ const journeys: ReadonlyArray<{
       await checks.noteViolations("role with newer permissions", 390)
       await tab.capture("role-with-newer-permissions-390")
       await tab.open("/app/settings")
-      need(await tab.evaluate(`!!document.querySelector("#web-search a[href*=admin]")`), "Settings hides web search")
+      need(
+        await tab.evaluate(`!!document.querySelector("#web-search code")?.textContent.includes("system:manage")`),
+        "Settings doesn't say how to be let set search up"
+      )
 
       await cli(...command.split(" ").slice(1))
       await needSaid("search ready for the owner", "Search the web in this chat")

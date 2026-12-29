@@ -222,6 +222,11 @@ it can't tell a limit from age. It offers the later permissions
 (`inference:decision`, `web:search`, `sessions:*` and `system:*`) only if the
 role holds all the earlier ones. If you left them out on purpose, do nothing.
 
+Going back to a version from before this, and changing a role there, keeps the
+limits that LocalBase had noted. But a later permission that you remove there
+from a role that held everything looks like one it never had, so it is offered
+again.
+
 ## Provision browser users
 
 After applying a policy, provision people by their provider-verified email and

@@ -4,14 +4,23 @@
 import { Effect } from "effect"
 import type { SqlClient } from "effect/sql"
 import type { BrowserAccess } from "../auth/access.ts"
-import { type Permission, PERMISSIONS } from "../auth/auth.ts"
-import { type AgedRole, agedRoles, grantCommand, heldByRole, noteRoles } from "../auth/roleAge.ts"
+import type { Permission } from "../auth/auth.ts"
+import { type AgedRole, agedRoles, FIRST, grantCommand, heldByRole, noteRoles } from "../auth/roleAge.ts"
 import { setSetting, setting, WEB_SEARCH_KEY, WEB_SEARCH_ROLES_KEY } from "../store/settings.ts"
 import { transaction } from "../store/transactions.ts"
 
 type Sql = SqlClient.SqlClient
 
 const PERMISSION: Permission = "web:search"
+/** Every permission there was before it. Later ones say nothing about a role from then, so never add to these. */
+const EARLIER: ReadonlyArray<Permission> = [
+  ...FIRST,
+  "inference:decision",
+  "sessions:read",
+  "sessions:revoke",
+  "system:read",
+  "system:manage"
+]
 
 export interface Allowed {
   readonly id: string
@@ -31,8 +40,8 @@ export interface Saved {
   readonly command: string | undefined
 }
 
-/** Web search is newer than the role, and all it lacks: it held everything, and was not limited. */
-const isDue = (r: AgedRole) => r.newer.includes(PERMISSION) && r.held.length === PERMISSIONS.length - 1
+/** Web search is newer than the role, which holds everything from before it: it was not limited. */
+const isDue = (r: AgedRole) => r.newer.includes(PERMISSION) && EARLIER.every((p) => r.held.includes(p))
 
 /** The role to name in the command: of those that manage access, the one that may do most. */
 const administrators = (roles: ReadonlyArray<AgedRole>) =>
@@ -52,7 +61,7 @@ const whoLacks = (
 
 /**
  * Keeps the search service's address: "" turns web search off. The first time someone who manages access
- * saves one, roles that hold every other permission, and are older than this one, get it. One taken away
+ * saves one, roles that are older than this permission, and hold every one from before it, get it. One taken away
  * later stays away. `signIn` is how people sign in, undefined when they don't.
  */
 export const setWebSearch = (sql: Sql, address: string, managesAccess: boolean, signIn: BrowserAccess | undefined) =>

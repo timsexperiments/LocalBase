@@ -3,6 +3,8 @@
 /** Setting up web search, searching, and reading only what was found, without a trace of the words. */
 import { afterEach, expect, test } from "bun:test"
 import { Effect } from "effect"
+import { writeFileSync } from "node:fs"
+import { join } from "node:path"
 import { DEFAULT_KEY_SCOPES, PERMISSIONS } from "../../../src/auth/auth.ts"
 import { cleanupStack } from "../../fixture.ts"
 import { ACCESS, access, applyPolicy, bindEmail, cloudflare, HOST, outcome, post, role } from "../admin/admin.ts"
@@ -199,6 +201,33 @@ test("the first address lets the roles that may do everything else search, once"
   await post(g, ACCESS, [HOST, applyPolicy(roles, [bindEmail("full", "owner@example.test")]), "200"])
   await setUp(g)
   expect(await may()).toEqual([])
+})
+
+test("a role that held everything before web search gets it, whatever permissions came after", async () => {
+  const g = await newGateway()
+  await post(g, ACCESS, [HOST, cloudflare("inference:chat"), "200"])
+  const roles = [
+    role("full", ...PERMISSIONS.filter((p) => p !== "web:search")),
+    role("limited", ...PERMISSIONS.filter((p) => p !== "web:search" && p !== "system:manage"))
+  ]
+  await post(g, ACCESS, [HOST, applyPolicy(roles, [bindEmail("full", "owner@example.test")]), "200"])
+  await Effect.runPromise(g.store.sql`DELETE FROM settings WHERE key = 'access.roles-known'`)
+  const all = PERMISSIONS as unknown as Array<string>
+  all.push("later:made-up")
+  try {
+    const save = { action: "save", address: searxng().address }
+    expect((await g.as(HOST, "POST", SETUP, JSON.stringify(save))).json.roles).toEqual(["full"])
+  } finally {
+    all.pop()
+  }
+})
+
+test("web search can be turned off when the sign-in settings can't be read", async () => {
+  const g = await newGateway()
+  await setUp(g)
+  const token = await g.key("system:manage")
+  writeFileSync(join(g.root.dir, "ui-access.json"), "{")
+  expect((await g.post(SETUP, { action: "clear" }, token)).json).toEqual({ address: null })
 })
 
 test("saving says when nobody who signs in may search, and names the command to who may change roles", async () => {

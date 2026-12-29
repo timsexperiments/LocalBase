@@ -1,10 +1,13 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** The admin page's reading of the API's answers, and the views its template draws. */
+import { Effect } from "effect"
 import * as Auth from "../auth/auth.ts"
+import { hasPolicy } from "../auth/policyStore.ts"
 import { grantCommand } from "../auth/roleAge.ts"
 import { type Binding, type Policy, type Role, policyJSON } from "../auth/policy.ts"
 import { isObject } from "../shared/guards.ts"
+import type { Store } from "../store/handle.ts"
 import { parseRFC3339 } from "../usage/usage.ts"
 import type { Req } from "./http.ts"
 import { PERMISSION_LABELS } from "./settings.ts"
@@ -281,8 +284,11 @@ export const userViews = (st: AccessState, p: Auth.Principal) => {
   return out
 }
 
-/** Whether a person may see and change what roles may do. */
-export const managesRoles = (p: Auth.Principal): boolean => Auth.can(p, "access:read") && Auth.can(p, "access:manage")
+/** Whether there are roles, and this person may see and change what they may do. */
+export const managesRoles = (store: Store | undefined, p: Auth.Principal) =>
+  store !== undefined && Auth.can(p, "access:read") && Auth.can(p, "access:manage")
+    ? Effect.orElseSucceed(hasPolicy(store.sql), () => false)
+    : Effect.succeed(false)
 
 export const roleViews = (st: AccessState, p: Auth.Principal) =>
   st.Roles.map((role) => ({
