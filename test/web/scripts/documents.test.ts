@@ -210,6 +210,12 @@ test("Chat says which model could read a scan: one that is ready, or the smalles
   await expect(attach()).rejects.toThrow("get one that can under Models, such as Small.")
 })
 
+class Reader {
+  result = "data:image/jpeg;base64,eA=="
+  onload = () => {}
+  readAsDataURL = () => this.onload()
+}
+
 test.each([
   ["words", ["The ", "mill"], { text: "The mill", partial: false }],
   ["words in a code block", ["```markdown\n| a |\n```"], { text: "| a |", partial: false }],
@@ -218,11 +224,7 @@ test.each([
 ])("what a model writes of a page: %s", async (_, pieces, want) => {
   let sent: any
   globals({
-    FileReader: class {
-      result = "data:image/jpeg;base64,eA=="
-      onload = () => {}
-      readAsDataURL = () => this.onload()
-    },
+    FileReader: Reader,
     fetch: async (_: string, { body }: { body: string }) => {
       sent = JSON.parse(body)
       return events(...pieces.map((content) => delta({ content })), "[DONE]")
@@ -230,6 +232,12 @@ test.each([
   })
   expect(await readPicture("m", new ArrayBuffer(1))).toEqual(want)
   expect(sent.messages[0].content[1].image_url.url).toStartWith("data:image/jpeg;base64,")
+})
+
+test("a model with too little room for a page says what to change", async () => {
+  const error = { message: "request (2181 tokens) exceeds the available context size (2048 tokens), try increasing it" }
+  globals({ FileReader: Reader, fetch: async () => Response.json({ error }, { status: 400 }) })
+  await expect(readPicture("m", new ArrayBuffer(1))).rejects.toThrow("raise the context limit")
 })
 
 test("sections say where each page's own words are, even words that look like a mark", async () => {

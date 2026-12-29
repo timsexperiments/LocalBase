@@ -1,5 +1,6 @@
 // Has a chat model that sees write out the words in a picture of a page. chat-files.js loads this for a
 // PDF with scanned pages.
+import { overflowContext } from "./chat-context.js";
 import { streamText } from "./chat-core.js";
 import { api, jsonRequest } from "./tools.js";
 
@@ -23,7 +24,10 @@ export async function readPicture(model, jpeg, signal) {
     max_tokens: TOKENS,
     chat_template_kwargs: { enable_thinking: false },
     messages: [{ role: "user", content: [{ type: "text", text: ASK }, { type: "image_url", image_url: { url: await dataUrl(jpeg) } }] }],
-  }, signal));
+  }, signal)).catch((e) => {
+    if (!overflowContext(e.message)) throw e;
+    throw new Error("A scanned page doesn’t fit in what this model can take in at once. Whoever runs LocalBase can raise the context limit, or let the model answer one request at a time.");
+  });
   await streamText(response, (piece) => {
     text += piece;
     pieces++;
