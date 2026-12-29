@@ -14,8 +14,17 @@ export function download(name, type, ...parts) {
 
 const day = (date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 
+const inBrackets = (text) => text.replace(/[\\[\]]/g, "\\$&");
+/** The pages a reply cites or read, as a list that keeps their numbers. */
+function sources(m, known) {
+  const cited = new Set([...m.text.matchAll(/[[【,、]\s*(\d{1,4})(?=\s*[,、\]】])/g)].map((x) => Number(x[1])));
+  const list = [...known.values()].filter((s) => cited.has(s.n) || (s.read && m.web?.sources.some(({ n }) => n === s.n)));
+  return list.length && `Sources:\n\n${list.map(({ n, title, url }) => `- [${n}] [${inBrackets(title)}](<${url}>)`).join("\n")}`;
+}
+
 /** A chat as it reads now, without its other versions. */
 export function markdown(chat, model) {
+  const known = new Map(chat.messages.flatMap((m) => (m.web?.sources ?? []).map((s) => [s.n, s])));
   const part = (title, ...text) => `## ${title}\n\n${text.filter(Boolean).join("\n\n")}`;
   return [
     `# ${chat.title.replace(/\s+/g, " ")}`,
@@ -24,6 +33,7 @@ export function markdown(chat, model) {
     ...chat.messages.map((m) => part(m.role === "user" ? "You" : "Reply",
       m.text,
       m.attachments?.length && `Files: ${m.attachments.map(({ name }) => name).join(", ")}`,
+      m.role === "assistant" && sources(m, known),
       m.interrupted && "*The reply was cut off here.*")),
   ].join("\n\n") + "\n";
 }

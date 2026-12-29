@@ -37,6 +37,7 @@ import { MAX_RESULT } from "./runs/runs.ts"
 import { Status } from "./status.ts"
 import { allowedUIRoute, routeSpecs } from "./table.ts"
 import { UsageCounter } from "./usage.ts"
+import { WebSearch } from "./websearch.ts"
 
 export type { Config } from "./config.ts"
 export { CurrentExchange, type Exchange, INNER_ORIGIN, newExchange } from "./exchange.ts"
@@ -146,6 +147,7 @@ export class Server implements AuditHost {
         keys,
         records,
         models: self.models,
+        webSearch: new WebSearch({ store: cfg.store, caller: self.principal }),
         runs: self.runs,
         audit: self,
         withSpawner: (route) => Effect.provideContext(route, context) as Route

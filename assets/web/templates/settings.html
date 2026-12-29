@@ -63,6 +63,8 @@
 
   {{with .Token}}{{template "hf-token" .}}{{end}}
 
+  {{with .WebSearch}}{{template "web-search" .}}{{end}}
+
   {{if and .Principal (not .NoAuth)}}
   <section aria-labelledby="account-title">
     <h2 id="account-title" class="list-label">Account</h2>
@@ -156,6 +158,33 @@
     </form>
   </div>
   {{if and (eq .Source "saved") .Status.EnvAvailable}}<p class="mt-2 px-1 text-sm text-muted">Clearing it falls back to HF_TOKEN.</p>{{end}}
+  {{with .Notice}}<p class="mt-2 px-1 text-sm font-semibold" role="status">{{.}}</p>{{end}}
+  {{with .Error}}<p class="mt-2 px-1 text-sm font-semibold text-danger" role="alert">{{.}}</p>{{end}}
+</section>
+{{end}}
+
+{{define "web-search"}}
+<section id="web-search" aria-labelledby="web-search-title">
+  <h2 id="web-search-title" class="list-label">Web search</h2>
+  <div class="list-group">
+    <div class="setting-row">
+      <span class="min-w-0 flex-1"><span class="block font-semibold">Search the web in Chat</span>
+        <span class="block text-sm text-muted">Goes through a <a class="text-link" href="https://docs.searxng.org/admin/installation.html" target="_blank" rel="noopener noreferrer">SearXNG</a> of your own, a search service you run yourself. Most public ones refuse this. Give yours the <code>json</code> format, under <code>search</code>, <code>formats</code> in its <code>settings.yml</code>.</span></span>
+      <span class="pill {{if .Address}}pill-ok{{end}}">{{if .Address}}On{{else}}Off{{end}}</span>
+    </div>
+    <form class="grid gap-3 px-4 py-3" hx-post="/app/settings/web-search" hx-target="#web-search" hx-swap="outerHTML" hx-disabled-elt="find button">
+      <div class="grid gap-1">
+        <label for="web-search-address" class="field-label">SearXNG address</label>
+        <input id="web-search-address" class="input" type="url" name="address" value="{{.Typed}}" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="http://192.168.1.20:8080" maxlength="2000" required aria-describedby="web-search-help">
+      </div>
+      <div class="flex flex-wrap gap-2">
+        <button type="submit" name="action" value="save" class="btn btn-primary">Save</button>
+        <button type="submit" name="action" value="test" class="btn btn-quiet">Test</button>
+        {{if .Address}}<button type="submit" name="action" value="clear" formnovalidate class="btn btn-danger">Turn off</button>{{end}}
+      </div>
+    </form>
+  </div>
+  <p id="web-search-help" class="mt-2 px-1 text-sm text-muted">Saving and testing search for the word “wikipedia”. In a chat, the service gets the search words and never the chat. It, and each web page read, sees this computer’s address. Use https unless it is on this computer or your own network. Who may search is set in Admin, with “Search the web in Chat”.</p>
   {{with .Notice}}<p class="mt-2 px-1 text-sm font-semibold" role="status">{{.}}</p>{{end}}
   {{with .Error}}<p class="mt-2 px-1 text-sm font-semibold text-danger" role="alert">{{.}}</p>{{end}}
 </section>

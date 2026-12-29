@@ -231,6 +231,7 @@ describe("keys", () => {
 describe("settings", () => {
   const TOKEN = "POST /_localbase/hf-token"
   const post = "/app/settings/hf-token"
+  const SEARCH = "POST /_localbase/web-search"
   const change = "POST /_localbase/usage"
   const usage = "/app/usage/change"
   sendForms({
@@ -254,6 +255,33 @@ describe("settings", () => {
       says: [`role="alert">Not saved.`]
     },
     "an unknown token action": { post, form: { action: "drop" }, status: 400 },
+    "a search service": {
+      app: {
+        api: {
+          [SEARCH]: { address: "http://searx.test" },
+          "GET /_localbase/web-search": { address: "http://searx.test" }
+        }
+      },
+      post: "/app/settings/web-search",
+      form: { action: "save", address: " http://searx.test " },
+      sends: [SEARCH, { action: "save", address: "http://searx.test" }],
+      says: ["Saved. People who may search", "Turn off", `value="http://searx.test"`]
+    },
+    "a test of a search service": {
+      app: { api: { [SEARCH]: { results: 1 }, "GET /_localbase/web-search": { address: null } } },
+      post: "/app/settings/web-search",
+      form: { action: "test", address: "http://searx.test" },
+      sends: [SEARCH, { action: "test", address: "http://searx.test" }],
+      says: ["It works: 1 result for", `value="http://searx.test"`, ">Off<"]
+    },
+    "a search service without JSON": {
+      app: { api: { [SEARCH]: [502, refusal("Its JSON format is off.")] } },
+      post: "/app/settings/web-search",
+      form: { action: "save", address: "http://searx.test" },
+      sends: [SEARCH, {}],
+      says: [`role="alert">Its JSON format is off.`, `value="http://searx.test"`]
+    },
+    "an unknown web search action": { post: "/app/settings/web-search", form: { action: "drop" }, status: 400 },
     "the update check": {
       post: "/app/settings/update-check",
       form: { enabled: "on" },

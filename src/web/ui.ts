@@ -120,6 +120,7 @@ export const makeUI = (d: Deps): WebUI => {
   add("GET /app/chat/default", need("models:read", chat.chatDefault))
   add("GET /app/settings", need("models:read", settings.settings))
   add("POST /app/settings/hf-token", mutating("models:manage", settings.hfToken))
+  add("POST /app/settings/web-search", mutating("system:manage", settings.webSearch))
   add("POST /app/settings/computer-name", mutating("models:manage", settings.computerNameSave))
   add("POST /app/settings/update-check", mutating("models:read", settings.updateCheck))
   add("POST /app/settings/default-models", mutating("models:manage", settings.defaultModels))

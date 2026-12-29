@@ -26,6 +26,7 @@ export const PERMISSION_LABELS: ReadonlyArray<readonly [string, string]> = [
   ["inference:decision", "Decisions"],
   ["models:read", "See models"],
   ["models:manage", "Manage models"],
+  ["web:search", "Search the web in Chat"],
   ["keys:read", "See API keys"],
   ["keys:manage", "Manage API keys"],
   ["access:read", "See access"],
@@ -33,7 +34,7 @@ export const PERMISSION_LABELS: ReadonlyArray<readonly [string, string]> = [
   ["sessions:read", "See sessions"],
   ["sessions:revoke", "Sign out sessions"],
   ["system:read", "See metrics and everyone’s usage"],
-  ["system:manage", "Manage usage counts and update checks"]
+  ["system:manage", "Manage usage counts, update checks and web search"]
 ]
 
 /** The API's token status (never the token itself). */
@@ -86,6 +87,7 @@ export const settings = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
     data.ComputerName = yield* computerNameData(u, r, "", "")
     if (u.d.llm !== undefined) data.Context = yield* contextData(u, "", "")
   }
+  if (Auth.can(p, "system:manage")) data.WebSearch = yield* webSearchData(u, r, "", "")
   if (Auth.can(p, "models:read") && u.d.llm !== undefined) data.Defaults = yield* defaultsData(u, r, "", "")
   if (Auth.can(p, "models:read")) data.Updates = yield* updateData(u, r, "", "")
   yield* u.render(r, w, "settings", data)
@@ -180,6 +182,51 @@ export const computerNameSave = Effect.fnUntraced(function* (u: UI, r: Req, w: R
     })
   )
   yield* u.fragment(w, "settings", "computer-name", yield* computerNameData(u, r, notice, failure))
+})
+
+// ---- web search
+
+const WEB_SEARCH = "/_localbase/web-search"
+
+/** The saved address, and what was typed when that wasn't saved. */
+const webSearchData = Effect.fnUntraced(function* (u: UI, r: Req, notice: string, failure: string, typed = "") {
+  const read = yield* u.api(r, "GET", WEB_SEARCH, undefined, record).pipe(
+    Effect.match({
+      onSuccess: (a) => ({ address: str(a.address), failure }),
+      onFailure: (e) => ({ address: "", failure: failure || e.message })
+    })
+  )
+  return { Address: read.address, Typed: typed || read.address, Notice: notice, Error: read.failure }
+})
+
+const found = (n: number) =>
+  n === 0
+    ? "The search service answers, but it found nothing for the word “wikipedia”. Check that its search engines are on."
+    : `It works: ${n} ${n === 1 ? "result" : "results"} for the word “wikipedia”.`
+
+/** Saves, tests or clears the search service's address. */
+export const webSearch = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
+  const action = r.postFormValue("action")
+  const address = r.postFormValue("address").trim()
+  if (action !== "save" && action !== "test" && action !== "clear") return httpError(w, "Bad Request", 400)
+  const { notice, failure } = yield* u
+    .api(r, "POST", WEB_SEARCH, action === "clear" ? { action } : { action, address }, record)
+    .pipe(
+      Effect.match({
+        onSuccess: (a) => ({
+          notice:
+            action === "test"
+              ? found(typeof a.results === "number" ? a.results : 0)
+              : action === "save"
+                ? "Saved. People who may search the web can now turn it on in a chat."
+                : "Web search is off.",
+          failure: ""
+        }),
+        onFailure: (e) => ({ notice: "", failure: e.message })
+      })
+    )
+  const typed = action === "test" || failure !== "" ? address : ""
+  yield* u.fragment(w, "settings", "web-search", yield* webSearchData(u, r, notice, failure, typed))
 })
 
 // ---- the default chat models

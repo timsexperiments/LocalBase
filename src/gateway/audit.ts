@@ -389,6 +389,13 @@ export const hfTokenChange: ChangeDescriber = (_r, body) => {
   return { action, targetKind: "hf-token", targetId: "" }
 }
 
+/** Doesn't name the address: it can say where someone's own server is. */
+export const webSearchChange: ChangeDescriber = (_r, body) => {
+  const action = str(namedFields(body, { action: "string" })["action"])
+  if (action === "test") return undefined
+  return { action, targetKind: "web-search", targetId: "" }
+}
+
 export const voicesChange: ChangeDescriber = (r, _body, response) => {
   const id = r.path.startsWith("/_localbase/voices/") ? r.path.slice("/_localbase/voices/".length) : r.path
   switch (r.method) {

@@ -4,6 +4,7 @@
 import { writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { axeSource } from "../chrome.ts"
+import { startWeb } from "../web.ts"
 import { BROKEN, FINDINGS, INCOMPLETE, type Lab, PASSED } from "../lab.ts"
 import { CHAT_JOURNEYS } from "./chatJourneys.ts"
 import { showGallery } from "./gallery.ts"
@@ -20,6 +21,7 @@ import { SEARCH_JOURNEYS } from "./searchJourneys.ts"
 import { selfTest } from "./selfTest.ts"
 import { STUDIO_JOURNEYS } from "./studioJourneys.ts"
 import { openBrowser } from "./tab.ts"
+import { WEB_JOURNEYS } from "./webJourneys.ts"
 
 const PARTS = ["journeys", "matrix", "people", "gallery", "screenshots"]
 
@@ -41,7 +43,8 @@ const chosenJourneys = () => {
     ...MODEL_JOURNEYS,
     ...STUDIO_JOURNEYS,
     ...SEARCH_JOURNEYS,
-    ...PDF_JOURNEYS
+    ...PDF_JOURNEYS,
+    ...WEB_JOURNEYS
   ]
   const only = list("E2E_JOURNEYS")
   return only === undefined ? all : all.filter(({ name }) => only.some((part) => name.includes(part)))
@@ -55,7 +58,14 @@ const exitCode = ({ missing, outcomes, ledger }: Results) => {
 
 const checkApp = async (lab: Lab, withJourneys: boolean, matrix: Matrix | undefined) => {
   const axe = await axeSource(join(lab.dir, "axe"))
-  const gateway = await lab.startGateway("app")
+  using web = startWeb()
+  const gateway = await lab.startGateway("app", { env: web.env })
+  const saved = await fetch(`${gateway.base}/_localbase/web-search`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${gateway.keys[0]}`, "content-type": "application/json" },
+    body: JSON.stringify({ action: "save", address: web.search })
+  })
+  if (!saved.ok) throw new Error(`the search service wasn't saved: ${await saved.text()}`)
   const { version, openTab } = await openBrowser(await lab.startChrome("app"), gateway.base, lab.out)
   if (lab.chrome.pin !== undefined && !version.endsWith(`/${lab.chrome.pin.version}`)) {
     throw new Error(`Chrome says it is ${version}, and the pin is ${lab.chrome.pin.version}`)
@@ -64,7 +74,7 @@ const checkApp = async (lab: Lab, withJourneys: boolean, matrix: Matrix | undefi
   const ledger = new Ledger()
   const tab = await openTab()
   const checks = new PageChecks(tab, ledger, axe)
-  const setting: Setting = { gateway, tab, checks, openTab, dir: lab.dir }
+  const setting: Setting = { gateway, tab, checks, openTab, dir: lab.dir, web }
   const signedIn = await travel(SIGN_IN.name, tab, () => SIGN_IN.run(setting))
   if (signedIn.failure !== undefined) throw new Error("signing in failed, so nothing else can run")
   const outcomes: Array<Outcome> = [signedIn]

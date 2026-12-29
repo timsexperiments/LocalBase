@@ -55,7 +55,7 @@
             <p class="mt-1 text-muted">The first reply takes a moment while the model loads.</p>
             {{else}}
             <h2 class="chat-hello">Start a chat</h2>
-            <p class="mt-1 text-muted">{{with .Strip}}Everything stays on {{.Host}}.{{else}}Everything stays on this computer.{{end}}</p>
+            <p class="mt-1 text-muted" data-stays>{{with .Strip}}Everything stays on {{.Host}}.{{else}}Everything stays on this computer.{{end}}</p>
             {{end}}
             <p class="mt-2 text-muted" data-default-reason hidden></p>
             <div class="chat-suggest">
@@ -69,7 +69,7 @@
       <button type="button" class="chip absolute bottom-3 left-1/2 -translate-x-1/2 gap-1 shadow-md" data-jump hidden aria-label="Jump to latest message">{{template "icon-down"}}<span aria-hidden="true">Latest</span></button>
     </main>
 
-    <form id="composer" aria-label="Message composer" data-docked class="chat-composer bg-canvas px-[max(0.75rem,env(safe-area-inset-left))] pt-2" novalidate>
+    <form id="composer" data-web="{{.Web}}" aria-label="Message composer" data-docked class="chat-composer bg-canvas px-[max(0.75rem,env(safe-area-inset-left))] pt-2" novalidate>
       <div class="mx-auto max-w-3xl">
         <div data-error-box></div>
         <p class="composer-editing" data-editing hidden><span>Editing your message. The original and what followed stay as an earlier version.</span> <button type="button" class="md-copy" data-cancel-edit>Cancel</button></p>
@@ -86,6 +86,7 @@
               <span data-dictate-icon>{{template "icon-mic"}}</span><span data-dictate-stop hidden>{{template "icon-stop"}}</span><span data-dictate-cancel hidden>{{template "icon-close"}}</span>
             </button>
             {{end}}
+            {{if eq .Web "ready"}}<button type="button" class="icon-btn" data-web-search aria-haspopup="dialog" aria-label="Web search" title="Web search" {{if or (not .CanChat) (eq .Ready 0)}}disabled{{end}}>{{template "icon-globe"}}</button>{{end}}
             <button type="button" class="icon-btn composer-spare" data-open-generation aria-haspopup="dialog" aria-label="Chat settings" title="Chat settings" {{if or (not .CanChat) (eq .Ready 0)}}disabled{{end}}>{{template "icon-sliders"}}</button>
             <button type="button" class="chat-model" data-open-picker aria-haspopup="dialog" aria-label="Choose a model"><span class="truncate" data-model-name>Choose a model</span><span aria-hidden="true">▾</span></button>
             <button type="button" class="btn btn-quiet shrink-0 text-base" data-dictate-discard hidden>Discard</button>
@@ -184,5 +185,6 @@
 {{define "icon-stop"}}<svg aria-hidden="true" viewBox="0 0 24 24" class="size-4" fill="currentColor"><rect x="5" y="5" width="14" height="14" rx="2"/></svg>{{end}}
 {{define "icon-down"}}<svg aria-hidden="true" viewBox="0 0 24 24" class="size-4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5.5v13M6.5 13 12 18.5l5.5-5.5"/></svg>{{end}}
 {{define "icon-clip"}}<svg aria-hidden="true" viewBox="0 0 24 24" class="size-5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m19 11.5-7.1 7.1a4.5 4.5 0 0 1-6.4-6.4l7.4-7.3a3 3 0 0 1 4.2 4.2l-7.3 7.3a1.5 1.5 0 0 1-2.1-2.1l6.7-6.7"/></svg>{{end}}
+{{define "icon-globe"}}<svg aria-hidden="true" viewBox="0 0 24 24" class="size-5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="7.5"/><path d="M4.5 12h15M12 4.5c2.300 2.200 3.200 4.700 3.200 7.500s-.9 5.300-3.200 7.500c-2.300-2.200-3.200-4.700-3.200-7.500s.9-5.300 3.200-7.500"/></svg>{{end}}
 {{define "icon-mic"}}<svg aria-hidden="true" viewBox="0 0 24 24" class="size-5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="4" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v2.5"/></svg>{{end}}
 {{define "icon-sliders"}}<svg aria-hidden="true" viewBox="0 0 24 24" class="size-5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 8h8M17 8h2.5M4.5 16H7M11.5 16h8"/><circle cx="14.7" cy="8" r="2.2"/><circle cx="9.2" cy="16" r="2.2"/></svg>{{end}}

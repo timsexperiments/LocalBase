@@ -14,7 +14,8 @@ import {
   hfTokenChange,
   importsChange,
   modelsChange,
-  voicesChange
+  voicesChange,
+  webSearchChange
 } from "./audit.ts"
 import { TARGETS } from "./runs/runs.ts"
 
@@ -63,6 +64,9 @@ export type HandlerKey =
   | "usage"
   | "update"
   | "voices"
+  | "webSearch"
+  | "webSearchQuery"
+  | "webSearchPage"
   | "ui"
   | "unmatched"
   | "metrics"
@@ -169,6 +173,7 @@ const GET_POST = ["GET", "POST"]
 const read = "models:read"
 const manage = "models:manage"
 const video = "inference:video"
+const web = "web:search"
 
 /** An inference endpoint: POST only, one permission, counted. */
 const inference = (
@@ -367,6 +372,28 @@ export const API_ROUTES: ReadonlyArray<RouteSpec> = [
     uiSub: uiVoice,
     audit: "voices",
     describe: voicesChange
+  },
+  {
+    pattern: "/_localbase/web-search",
+    methods: GET_POST,
+    access: { require: "system:manage" },
+    handler: "webSearch",
+    audit: "web-search",
+    describe: webSearchChange
+  },
+  {
+    pattern: "/_localbase/web-search/query",
+    methods: POST,
+    access: { require: web },
+    handler: "webSearchQuery",
+    ui: POST
+  },
+  {
+    pattern: "/_localbase/web-search/page",
+    methods: POST,
+    access: { require: web },
+    handler: "webSearchPage",
+    ui: POST
   },
   { pattern: "/metrics", methods: GET_HEAD, access: { require: "system:read" }, handler: "metrics" }
 ]

@@ -137,32 +137,34 @@ const defaultPost = (body, signal) => api("/v1/chat/completions", jsonRequest(bo
 
 /**
  * One chat turn: streams the reply and runs up to four tool
- * calls over at most four rounds. Resolves to the protocol messages to keep
+ * calls over at most four rounds, or more with options.web (chat-web.js). Resolves to the protocol messages to keep
  * as the reply's context. options.post makes the chat-completions request
  * (default: directly; Chat runs it detached).
  */
 export async function runChat(options) {
-  const { model, models, signal, append } = options;
+  const { model, models, signal, append, web } = options;
   // Making media is loaded for a model that can ask for it.
   const making = options.toolsEnabled && modelHasCapability(model, "tool-calling") && (await import("./chat-tools.js"));
-  const tools = making ? making.generationTools(models, model, options.permissions) : [];
+  const makers = making ? making.generationTools(models, model, options.permissions) : [];
+  const tools = [...makers, ...(web?.tools ?? [])];
   // One system message: some chat templates take no more.
-  const system = [options.instructions?.trim(), tools.length && making.toolSystemPrompt].filter(Boolean).join("\n\n");
+  const system = [options.instructions?.trim(), makers.length && making.toolSystemPrompt, web?.prompt].filter(Boolean).join("\n\n");
   const history = [...options.messages];
   const result = [];
+  const last = (web?.rounds ?? 4) - 1;
   let count = 0;
   const browserIds = new Set(history.flatMap((message) =>
     message.role === "assistant" ? (message.tool_calls ?? []).map((call) => call.id) : message.role === "tool" ? [message.tool_call_id] : []));
-  for (let round = 0; round < 4; round++) {
+  for (let round = 0; round <= last; round++) {
     signal.throwIfAborted();
     let content = "";
-    const rawCalls = await streamText(
+    const stream = async () => streamText(
       await (options.post ?? defaultPost)({
         model: model.id,
         stream: true,
         ...chatParameters(modelGenerationSettings(options.preferences ?? {}, model.id).llm),
         messages: system ? [{ role: "system", content: system }, ...history] : history,
-        ...(tools.length ? { tools, tool_choice: round === 3 || count >= 4 ? "none" : "auto", parallel_tool_calls: false } : {}),
+        ...(tools.length ? { tools, tool_choice: round === last || (!web && count >= 4) ? "none" : "auto", parallel_tool_calls: false } : {}),
       }, signal),
       (text) => {
         content += text;
@@ -170,6 +172,10 @@ export async function runChat(options) {
       },
       options.reasoning,
     );
+    const rawCalls = await stream().catch((error) => {
+      if (content || !web?.shorten(error, history)) throw error;
+      return stream();
+    });
     signal.throwIfAborted();
     // Nine alphanumeric characters work with strict chat templates; the UI owns both sides of each tool call.
     const calls = rawCalls.map((call) => {
@@ -184,10 +190,11 @@ export async function runChat(options) {
     result.push(message);
     if (!calls.length) return result;
     if (!tools.length) throw new Error("This chat model has no available generation tools.");
-    if (round === 3 || count + calls.length > 4) throw new Error("Generation tool limit reached. Ask to continue in a new turn.");
+    const searches = new Set(web && calls.filter((call) => !makers.some((t) => t.function.name === call.function.name)));
+    count += calls.length - searches.size;
+    if (round === last || count > 4) throw new Error("Generation tool limit reached. Ask to continue in a new turn.");
     for (const call of calls) {
-      count++;
-      const response = { role: "tool", tool_call_id: call.id, content: await making.runTool(call, tools, options) };
+      const response = { role: "tool", tool_call_id: call.id, content: await (searches.has(call) ? web.run(call, history) : making.runTool(call, makers, options)) };
       history.push(response);
       result.push(response);
     }

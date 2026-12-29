@@ -43,6 +43,16 @@ function instructions(label, value, placeholder, hint, set) {
   return field;
 }
 
+/** Whether this chat can search the web, and where that is changed. */
+function webNote(chat) {
+  const state = document.querySelector("#composer").dataset.web;
+  if (state === "ready") return note(`Web search is ${chat.search ? "on" : "off"} in this chat. The globe beside the message box changes it.`);
+  if (state === "denied") return note("Web search isn’t allowed for this account. Whoever manages this LocalBase can allow it.");
+  const text = note("Web search isn’t set up on this LocalBase. ");
+  if (state === "manage") text.append(Object.assign(make("a", "text-link", "Set it up"), { href: "/app/settings#web-search" }));
+  return text;
+}
+
 /** Opens the sheet for a chat; changed(field) keeps what was set. */
 export function openSettings({ chat, catalog, permissions, changed }) {
   const own = instructions("Instructions for this chat", chat.instructions ?? "", defaultInstructions() || "For example: answer in short, plain sentences.",
@@ -87,6 +97,7 @@ export function openSettings({ chat, catalog, permissions, changed }) {
       }
     }
   }
+  parts.push(webNote(chat));
   sheet.querySelector("[data-generation-body]").replaceChildren(...parts);
   sheet.showModal();
 }

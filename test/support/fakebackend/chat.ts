@@ -6,6 +6,8 @@
  * - "fake:context" is refused as a prompt over the context size; "fake:overflow" only while the
  *   request has more than four messages, so a compacted retry succeeds.
  * - "fake:call <name> <arguments>" asks for that tool, and answers once it has the result.
+ * - "fake:steps <json>", also in the system message, gives a stream's answers in turn: a text, or a tool call
+ *   as [name, arguments]. The next comes once the one before is in the request.
  * - "fake:reasoning" adds reasoning_content.
  * - "fake:truncated" ends a stream without [DONE].
  * - "fake:slow <n>" streams n words 50 ms apart; "fake:burst <n>" with no pause.
@@ -43,6 +45,28 @@ const parts = (content: string) =>
 interface Message {
   readonly role?: unknown
   readonly content?: unknown
+}
+
+/** The answer whose turn it is among a request's "fake:steps", if it has any. */
+const stepOf = (messages: ReadonlyArray<Message | null>): string | readonly [string, object] | undefined => {
+  const last = messages.findLastIndex((m) => m?.role === "user")
+  const from = [messages[last], messages.find((m) => m?.role === "system")]
+  const steps = from.flatMap((m) => /^fake:steps (.*)$/m.exec(str(m?.content))?.[1] ?? [])[0]
+  if (steps === undefined) return undefined
+  return JSON.parse(steps)[messages.slice(last).filter((m) => m?.role === "assistant").length] ?? "That was all."
+}
+
+const streamCall = (model: string, [name, args]: readonly [string, object]) => {
+  const chunk = { id: "c", object: "chat.completion.chunk", created: 1, model }
+  const call = { index: 0, id: "call_fake", type: "function", function: { name, arguments: JSON.stringify(args) } }
+  const sent = [
+    JSON.stringify({ ...chunk, choices: [{ index: 0, delta: { tool_calls: [call] }, finish_reason: null }] }),
+    JSON.stringify({ ...chunk, choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }], timings: TIMINGS }),
+    "[DONE]"
+  ]
+  return new Response(sent.map((data) => `data: ${data}\n\n`).join(""), {
+    headers: { "content-type": "text/event-stream" }
+  })
 }
 
 /** The counts a real llama-server puts in the last chunk of every stream, and in every answer. */
@@ -129,6 +153,9 @@ export const chat =
     if (mode.startsWith("fake:slow ")) [content, pauseMs] = [numbered(count(mode.slice("fake:slow ".length))), 50]
     if (mode.startsWith("fake:burst ")) [content, pauseMs] = [numbered(count(mode.slice("fake:burst ".length))), 0]
     if (req["stream"] === true) {
+      const step = stepOf(messages)
+      if (typeof step === "string") content = step
+      else if (step !== undefined) return streamCall(model, step)
       const options = req["stream_options"]
       const includeUsage = typeof options === "object" && options !== null && "include_usage" in options
       return stream(request, model, mode, content, pauseMs, includeUsage && options.include_usage === true)

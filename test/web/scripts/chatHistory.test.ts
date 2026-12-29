@@ -425,7 +425,7 @@ describe("compaction", () => {
   test("drops the turns when the summary fails", async () => {
     const got = await compact(async () => events("[DONE]"))
     expect(got.compaction).toEqual({ through: "a1", summary: "", method: "dropped", count: 2 })
-    expect(got.error).toBe("The model returned an empty summary.")
+    expect(got.warning).toContain("(The model returned an empty summary.)")
   })
 
   test("changes nothing when cancelled", async () => {

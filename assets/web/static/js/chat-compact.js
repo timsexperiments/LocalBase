@@ -1,6 +1,7 @@
 // Folding a chat's earlier messages into a summary. Loaded when a chat first needs it; what to fold is
 // decided in chat-context.js.
-import { interruptedNote, streamText } from "./chat-core.js";
+import { contextWindow, planFor } from "./chat-context.js";
+import { interruptedNote, phaseLabel, streamText, touch } from "./chat-core.js";
 
 function middle(text, limit) {
   if (text.length <= limit) return text;
@@ -83,7 +84,56 @@ export async function compact(options) {
     return {
       // Keep the previous summary; only the newly covered turns are lost.
       compaction: { through: options.through.id, summary: previous?.summary ?? "", method: "dropped", count },
-      error: error instanceof Error ? error.message : "Summarization failed.",
+      warning: `Couldn’t summarize earlier messages (${error instanceof Error ? error.message : "Summarization failed."}); they were dropped from the model’s context.`,
     };
   }
+}
+
+/** Folds all but the newest turn of a chat that isn't replying, and says how long it takes in its line. */
+export async function compactChat({ chat, model, work, storage, post, instructions, announce, warn }) {
+  announce(phaseLabel("compacting", 0));
+  const tick = setInterval(() => {
+    const line = document.querySelector("[data-messages] [data-compacting]");
+    if (line) line.textContent = phaseLabel("compacting", (Date.now() - work.compactingSince) / 1000);
+  }, 1000);
+  try {
+    const { messages, compaction } = chat;
+    const context = contextWindow(storage, model);
+    const plan = planFor({ chat, model, instructions, messages, compaction, context, force: true });
+    if (!plan) return;
+    const result = await compact({ model, messages, compaction, ...plan, context, signal: work.controller.signal, post });
+    chat.compaction = result.compaction;
+    touch(chat, "compaction");
+    if (result.warning) warn(result.warning);
+    else announce("Earlier messages compacted");
+  } finally {
+    clearInterval(tick);
+  }
+}
+
+/** Marks where the folded messages end. */
+export function dividerNode(c) {
+  const count = `${c.count} earlier message${c.count === 1 ? "" : "s"}`;
+  const details = document.createElement("details");
+  details.className = "compaction";
+  const summary = document.createElement("summary");
+  summary.textContent = c.method === "summary" ? `Earlier messages compacted · ${count}` : `Earlier messages dropped from context · ${count}`;
+  const body = document.createElement("div");
+  body.className = "grid gap-2 pt-2 text-sm";
+  const note = (text) => {
+    const p = document.createElement("p");
+    p.className = "text-muted";
+    p.textContent = text;
+    return p;
+  };
+  if (c.method === "dropped") body.append(note("Summarization failed, so these messages are no longer sent to the model. They are still shown above."));
+  if (c.summary) {
+    const p = document.createElement("p");
+    p.className = "whitespace-pre-wrap wrap-anywhere";
+    p.textContent = c.summary;
+    body.append(p);
+  }
+  if (c.method === "summary") body.append(note("The model sees this summary instead of the messages above."));
+  details.append(summary, body);
+  return details;
 }
