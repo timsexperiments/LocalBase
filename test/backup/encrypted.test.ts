@@ -273,6 +273,32 @@ test("a backup killed at any moment leaves a whole file or none, and no secret w
   expect([leftovers(out), abandoned(r.dir), leftovers(dirname(r.dir))]).toEqual([[], [], []])
 }, 120_000)
 
+test("a backup killed just after it got its name restores, and any other second name is still refused", async () => {
+  const { r } = await newRoot()
+  const { output } = await encrypted(r)
+  const gone = Bun.spawn(["true"])
+  await gone.exited
+  const second = (name: string) => {
+    const dir = join(dirname(output), name)
+    fs.mkdirSync(dir, { mode: 0o700 })
+    fs.linkSync(output, join(dir, "archive"))
+    return dir
+  }
+
+  const dead = second(`.local-base-temporary-backup-${gone.pid}-1`)
+  const staged = await ok(open(output))
+  expect(staged.report.cautions.join(" ")).toContain(dead)
+  staged.discard()
+  expect(fs.existsSync(dead)).toBe(false)
+
+  for (const name of ["copies", `.local-base-temporary-backup-${process.pid}-1`]) {
+    const dir = second(name)
+    expect(text(await fail(open(output)))).toContain("another hard link")
+    expect(fs.readdirSync(dir)).toEqual(["archive"])
+    fs.rmSync(dir, { recursive: true })
+  }
+})
+
 test("where the root's folder can't be written, the working files go beside the backup, and it says so", async () => {
   const parent = tempDir()
   const { r } = await newRoot(parent)

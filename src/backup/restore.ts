@@ -105,6 +105,8 @@ const stageRestore = <E>(
         file
       )
     }
+    // A backup killed as it finished leaves the file its working name too, and a file with two is refused.
+    const beside = info !== undefined && info.nlink > 1 ? sweep(dirname(file)) : []
     const fd = yield* Effect.acquireRelease(
       openOwnedRegular(file, fs.constants.O_RDONLY).pipe(
         Effect.mapError((e) => (e instanceof UnsafeFileError ? new Refused({ why: e.message }) : e))
@@ -130,7 +132,7 @@ const stageRestore = <E>(
       }
     }
     const place = existingAncestor(dirname(target))
-    const swept = sweep(place)
+    const swept = [...beside, ...sweep(place)]
     const dir = yield* newTemporary(place, "restore")
     let ok = false
     yield* Effect.addFinalizer(() =>
