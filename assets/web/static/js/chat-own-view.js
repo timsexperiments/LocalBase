@@ -1,11 +1,14 @@
 // What a person sees of their own tools in Chat: the sheet that chooses which a chat may use, and the
 // question before one runs. Loaded when needed.
 import { contextWindow } from "./chat-context.js";
-import { chosenOf, fit, keyOf, leftOut, titleOf } from "./chat-own.js";
+import { chosenOf, fit, forgetGone, keyOf, leftOut } from "./chat-own.js";
 import { button, make, question } from "./chat-web-view.js";
 import { api } from "./tools.js";
 
 const note = (text) => make("p", "text-sm text-muted", text);
+/** A tool's title, which its server chose, with its real name beside it when that differs. */
+const named = ({ title, name }, say = (t) => t) =>
+  title && title !== name ? [say(title), " ", make("code", "text-sm font-normal text-muted", name)] : [say(name)];
 const link = (className, text) => Object.assign(make("a", className, text), { href: "/app/tools" });
 
 let sheet, opened;
@@ -54,7 +57,7 @@ function group(server, chosen, set) {
   const count = make("span", "block text-sm font-normal text-muted");
   const list = make("fieldset", "grid gap-1 pb-2", make("legend", "sr-only", `Tools of ${server.name}`), ...tools.map((t, i) =>
     make("label", "flex min-h-11 cursor-pointer items-start gap-3 rounded-xl px-1 py-1.5", ticks[i],
-      make("span", "min-w-0 flex-1", make("span", "block font-medium wrap-anywhere", titleOf(t)),
+      make("span", "min-w-0 flex-1", make("span", "block font-medium wrap-anywhere", ...named(t)),
         make("span", "line-clamp-2 text-sm text-muted wrap-anywhere", t.description || "It has no description.")))));
   const node = make("section", "border-b border-line",
     make("label", "setting-row cursor-pointer px-0", make("span", "min-w-0 flex-1 font-semibold wrap-anywhere", server.name, count), all),
@@ -77,6 +80,7 @@ export async function openOwn({ chat, model, storage, changed }) {
     return;
   }
   if (mine !== opened) return;
+  if (forgetGone(chat, servers)) changed();
   if (!servers.length)
     return show(note("A tool lets a model do more than write: look something up, or act in another app. You have none yet."), link("btn btn-primary w-full", "Add your first tool server"));
   const chosen = new Set(chat.own);
@@ -104,8 +108,8 @@ export async function openOwn({ chat, model, storage, changed }) {
   update();
 }
 
-/** Text with what can't be seen spelled out, so nothing in it goes unnoticed. */
-const legible = (text) => text.replace(/[\u007f-\u009f\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\p{Cs}\u{e0000}-\u{e0fff}]/gu,
+/** Text with what can't be seen spelled out, so nothing in it goes unnoticed: also spaces that look like the usual one. */
+export const legible = (text) => text.replace(/[\u007f-\u009f\u2800\ufff9-\ufffb\ufffe\uffff\p{Cs}\p{Default_Ignorable_Code_Point}]|[^\S \n\u3000]/gu,
   (c) => `\\u{${c.codePointAt(0).toString(16)}}`);
 
 /** Shows what a tool would be sent. Resolves to "once", "always" or null; rejects when the reply is stopped. */
@@ -122,7 +126,7 @@ export function askOwn(step, tool, server, signal) {
       make("p", "text-sm whitespace-pre-wrap text-muted wrap-anywhere", tool.description || "It has no description."));
     about.open = tool.state === "changed";
     const form = make("form", "card mb-2 grid gap-2 px-4 py-3",
-      make("p", "font-semibold wrap-anywhere", `Use “${titleOf(tool)}” from ${server.name}?`),
+      make("p", "font-semibold wrap-anywhere", ...named(tool, (t) => `Use “${t}” from ${server.name}?`)),
       ...(tool.state === "changed" ? [make("p", "notice", "Its description or inputs have changed since you last allowed it. Read them again.")] : []),
       input, about, note(marks[tool.marked]),
       make("div", "flex flex-wrap gap-2", button("btn btn-primary", "Allow once", "submit"), ...(tool.always_asks ? [] : [always]), no));

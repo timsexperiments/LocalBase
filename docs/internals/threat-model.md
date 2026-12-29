@@ -92,7 +92,7 @@ Search results and web pages are hostile text that a model reads beside someone'
 What remains:
 
 - **The gateway doesn't count searches or pages.** The page does, for each reply. Someone with `web:search` who calls the API can make as many as they like.
-- **Search words can carry something from the chat** to the search service and the engines behind it. A page can ask for that, and the limits above only make it little. "Ask me first" doesn't cover the pages the model then opens.
+- **Search words can carry something from the chat** to the search service and the engines behind it. A page can ask for that, and the limits above only make it little. With "Search by itself" nobody sees the words before they go. "Ask me first" shows them, but doesn't cover the pages the model then opens.
 - **Which result the model opens is also a signal.** A site with many pages made for it can learn a little from the one that is read.
 - **The search service and each site see this computer's address.**
 - **A model can believe a false page,** and repeat it with a source beside it. Text that a page hides with styles is read like the rest.
@@ -108,17 +108,21 @@ Someone with `tools:manage` names a server on the internet, and the gateway send
 | Probe the owner's network by adding an address | Only a `system:manage` holder can add, check or call a server on a private address, which must be marked as one. Anyone else's goes only to public addresses, over https, checked when the connection is made. They get the same answer for a private address as for one that doesn't answer |
 | Move a public name to a private address later | The same check, at each connection. A server that isn't marked as private never reaches one, for anybody |
 | Send a request on with a redirect | None is followed |
-| Get a secret | It is sent only to its server, in one header, never in an address. It is never in an answer, a log or an error, and is cut out of what the server says. Another origin needs it typed again |
+| Get a secret | It is sent only to its server, in one header, never in an address. It is never in an answer, a log or an error, and is cut out of what the server says. Another origin needs it typed again. A key inside an address is not known to be a secret: it is shown, reported and backed up as part of the address |
+| Leave a secret behind | A person's servers go when they are removed, a key's when it is revoked, and a restore doesn't bring either back. Each row keeps the provider, subject and address its owner signed in with, so this reaches whoever a removal keeps out, in the order a policy looks in |
 | Run a program here | There is no way to. Servers that run as a command aren't supported |
 | Have the model call a tool unseen | The gateway refuses a call that isn't marked as approved unless its person always allows that tool. The page shows the whole input first, with characters that don't show spelled out |
+| Have one approval run a tool twice | A call is sent again only after a 404 to a request that named a session, which means that the session was gone. Any other refusal ends it |
 | Change a tool after it was allowed | What was allowed is a digest of its title, description, inputs and marks. The gateway looks again when its list is over 10 minutes old, and refuses the old version |
-| Pose as another tool, or as LocalBase's own | The model sees `<server>__<tool>`, with the name the person chose. LocalBase's own have no two underscores. Titles and descriptions have hidden characters removed |
+| Pose as another tool, or as LocalBase's own | The model sees `<server>__<tool>`, with the name the person chose. LocalBase's own have no two underscores. Titles and descriptions have hidden characters removed, and the tool's real name stands beside a title that differs |
 | Instruct the model from an answer | It is marked as data like a web page, between lines with a random word. From then on in that chat, an address the model writes is text, not a link, and no picture loads |
 | Use up time, memory or disk | 4 MiB an answer, 20 seconds to list and 120 to call, 20 pages, 100 tools and 512 KiB a server, 20 servers a person, 6 requests at once |
 
 What remains:
 
 - **An approval is the page's word.** The gateway can't see the person choose, so whoever holds their session or key can approve calls.
+- **A secret the server disguises gets through.** It is recognised as it was sent and as JSON writes it, not in base64 or in pieces.
+- **Losing a role or a permission keeps the servers,** as disabling a person does. Only removing the person deletes them.
 - **A tool's marks are the server's word.** One that changes things and says it only reads can be always allowed.
 - **Inputs can carry something from the chat** to the server. A tool's answer can ask the model for that, and an always allowed tool then sends it without a question.
 - **The gateway doesn't count calls.** The page allows 8 a reply.

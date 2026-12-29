@@ -53,7 +53,7 @@ See the [versioning policy](docs/versioning.md) for what is stable before 1.0.
 
 ### Changed
 
-- **The database changes with this version,** which keeps people's tool servers in it. Going back to an earlier version needs a [backup](docs/backup.md) made before: an older LocalBase refuses the changed database.
+- **Back up before you upgrade: the database changes with this version,** which keeps people's tool servers in it. `local-base upgrade rollback` can't undo that, although the upgrade says it goes back. An older LocalBase refuses the changed database, so going back means [restoring a backup](docs/upgrade.md#after-a-database-change) made before.
 - **Transcription API:** a recording with no speech gives empty text. `verbose_json` no longer has `language_probabilities`, has `detected_language` only with `language=auto`, and has `words` in its segments only when you ask for word times. `prompt` is ignored with word times, or with your own `whisper-server` if it can't detect speech.
 - **Get models has one search box.** It finds tested models as you type, and asks Hugging Face when you send the search. It also takes a link or a name such as `owner/model`. Results are short rows that open to their files.
 - **Pages say whether a model fits in the same three ways,** by the memory free now: "Fits now", "Close other apps first" and "Too big". Hugging Face results used the computer's total memory before. They are estimates, and count the memory of a separate GPU.

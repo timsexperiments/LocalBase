@@ -247,11 +247,17 @@ const INITIAL: ReadonlyArray<string> = [
   `CREATE UNIQUE INDEX tts_custom_voices_name_key ON tts_custom_voices (name_key)`
 ]
 
-/** People's own tool servers, and what each offers. */
+/**
+ * People's own tool servers, and what each offers. issuer, subject and email say who signed in to add one, so
+ * that it goes when that person is removed; they are "" for a key's.
+ */
 const TOOLS: ReadonlyArray<string> = [
   `CREATE TABLE tool_servers (
     id TEXT PRIMARY KEY NOT NULL,
     owner TEXT NOT NULL,
+    issuer TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    email TEXT NOT NULL,
     name TEXT NOT NULL,
     address TEXT NOT NULL,
     own_network INTEGER NOT NULL,

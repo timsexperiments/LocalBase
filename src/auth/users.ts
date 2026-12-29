@@ -9,6 +9,7 @@ import { Data, Effect } from "effect"
 import { createHash, randomBytes } from "node:crypto"
 import { parseRFC3339 } from "../shared/time.ts"
 import { uuid } from "../store/keys.ts"
+import { dropOrphans } from "../store/tools.ts"
 import { transaction } from "../store/transactions.ts"
 import type { Identity } from "./decision.ts"
 import { AccessError, joinComma, now, validEmail, validRoleName } from "./policy.ts"
@@ -237,7 +238,7 @@ export const setUserStatus = Effect.fnUntraced(function* (db: Db, rawEmail: stri
   )
 })
 
-/** Marks a user removed and drops its roles and magic link. It returns the user as it was before. */
+/** Marks a user removed and drops its roles, magic link and tool servers. It returns the user as it was before. */
 export const removeUser = Effect.fnUntraced(function* (db: Db, rawEmail: string) {
   const email = validEmail(rawEmail)
   if (email === "") return yield* new UserValidationError()
@@ -247,12 +248,6 @@ export const removeUser = Effect.fnUntraced(function* (db: Db, rawEmail: string)
     Effect.gen(function* () {
       const u = yield* userByEmail(sql, email)
       if (u.status === "removed") return yield* notFound(email)
-      // Whoever signs in owns by who the provider says they are, which only their sessions tie to an address.
-      yield* exec(
-        sql,
-        `DELETE FROM tool_servers WHERE owner IN (SELECT owner_id FROM auth_browser_sessions WHERE verified_email = ?)`,
-        email
-      )
       for (const q of [
         `DELETE FROM auth_magic_link_tokens WHERE user_id = ?`,
         `DELETE FROM auth_user_roles WHERE user_id = ?`,
@@ -261,6 +256,7 @@ export const removeUser = Effect.fnUntraced(function* (db: Db, rawEmail: string)
         yield* exec(sql, q, u.id)
       }
       yield* exec(sql, `UPDATE auth_users SET status = 'removed', updated_at = ? WHERE id = ?`, now(), u.id)
+      yield* dropOrphans(sql)
       return u
     })
   )

@@ -8,6 +8,7 @@ const turn = await script("chat-run")
 const web = await script("chat-web")
 const own = await script("chat-own")
 const view = await script("chat-web-view")
+const ownView = await script("chat-own-view")
 const store = await script("chat-store")
 const context = await script("chat-context")
 const globals = useGlobals()
@@ -19,7 +20,7 @@ const FULL = {
   device: { installed: true, selected: true }
 }
 
-type Call = readonly [name: string, args: object | string]
+type Call = readonly [name: string, args: object | string, words?: string]
 
 const tool = (name: string, more: object = {}) => ({
   name,
@@ -60,6 +61,7 @@ const reply = async (
   const asks: Array<{ readonly step: any; readonly tool: any }> = []
   const warnings: Array<string> = []
   const left = [...steps]
+  let kept = 0
   const controller = o.controller ?? new AbortController()
   const chat: any = { own: o.chosen ?? ["s1/add", "s1/find"], search: o.search }
   globals({
@@ -81,9 +83,10 @@ const reply = async (
       sent.push(body)
       const step = left.shift() ?? "The end."
       if (typeof step === "string") return events(delta({ content: step }), "[DONE]")
-      const [name, args] = step
+      const [name, args, words] = step
+      const said = words === undefined ? [] : [delta({ content: words })]
       const fn = { name, arguments: typeof args === "string" ? args : JSON.stringify(args) }
-      return events(delta({ tool_calls: [{ index: 0, id: "x", function: fn }] }), "[DONE]")
+      return events(...said, delta({ tool_calls: [{ index: 0, id: "x", function: fn }] }), "[DONE]")
     }
   })
   const answer: any = { id: "a", role: "assistant", text: "" }
@@ -98,10 +101,11 @@ const reply = async (
     announce: () => {}
   }
   const outside = web.outsideText(given)
-  const kept = await (async () => {
+  const messages = await (async () => {
     const mine = await own.ownFor({
       ...given,
       outside,
+      keep: () => void kept++,
       warn: (text: string) => void warnings.push(text),
       ask: async (step: any, asked: any) => {
         asks.push({ step: structuredClone(step), tool: asked })
@@ -121,9 +125,9 @@ const reply = async (
       append: (t: string) => (answer.text += t)
     })
   })().catch((error: unknown) => error)
-  const told = Array.isArray(kept) ? kept.filter((m) => m.role === "tool").map((m) => m.content as string) : []
+  const told = Array.isArray(messages) ? messages.filter((m) => m.role === "tool").map((m) => m.content as string) : []
   const calls = gateway.filter(({ path }) => path.endsWith("/call"))
-  return { answer, gateway, calls, sent, asks, warnings, told, kept, chat }
+  return { answer, gateway, calls, sent, asks, warnings, told, kept: messages, forgot: kept, chat }
 }
 const add = (args: object | string = { text: "milk" }): Call => ["notes__add", args]
 const lines = (answer: any) => answer.web.steps.map(view.stepLine)
@@ -336,6 +340,39 @@ test("a model that only thinks its answer after a tool ran is asked for it once"
   expect(JSON.stringify(said.kept)).not.toContain("Write your answer")
   expect((await reply([add(), "", "", "Never."])).sent).toHaveLength(3)
   expect((await reply(["", "Never."])).sent).toHaveLength(1)
+  // What it wrote beside the call is its answer.
+  const beside = await reply([["notes__add", {}, "I add milk."], "", "I added milk."])
+  expect([beside.answer.text.trim(), beside.sent.length]).toEqual(["I add milk.", 2])
+  const earlier = await reply([["notes__add", {}, "First milk."], add(), "", "Never."])
+  expect([earlier.answer.text.trim(), earlier.sent.length]).toEqual(["First milk.", 3])
+})
+
+test("a tool's real name stands beside a title that differs, wherever it is named", async () => {
+  expect([{ name: "add" }, { name: "add", title: "add" }].map(own.titleOf)).toEqual(["add", "add"])
+  const servers = () => [server("s1", "Notes", [tool("delete_everything", { title: "Read notes" })])]
+  const { answer, asks } = await reply([["notes__delete_everything", {}]], {
+    servers,
+    chosen: ["s1/delete_everything"]
+  })
+  expect(asks[0]!.step.text).toBe("Read notes (delete_everything) · Notes")
+  expect(lines(answer)).toEqual(["Used Read notes (delete_everything) · Notes"])
+})
+
+test("a chat lets go of tools that are gone, and keeps those of a server that is only down", async () => {
+  const servers = () => [NOTES, server("s2", "Down", [], { tools: undefined, error: { code: "x", message: "No." } })]
+  const some = await reply(["Hi."], { servers, chosen: ["s1/add", "s1/gone", "s2/x", "s3/removed"] })
+  expect([some.chat.own, some.forgot]).toEqual([["s1/add", "s2/x"], 1])
+  const none = await reply(["Hi."], { servers: () => [], chosen: ["s3/removed"] })
+  expect([none.chat.own, none.forgot, none.answer.text]).toEqual([undefined, 1, "Hi."])
+  expect((await reply(["Hi."])).forgot).toBe(0)
+})
+
+test("what a tool is sent is shown with everything that can't be seen spelled out", () => {
+  const hidden = [0x3164, 0x2800, 0xfe0f, 0xe0100, 0x115f, 0xffa0, 0x200b, 0x202e, 0xe0041, 0xa0, 0x2003, 0x2028]
+  for (const code of hidden)
+    expect(ownView.legible(`a${String.fromCodePoint(code)}b`)).toBe(`a\\u{${code.toString(16)}}b`)
+  const plain = '{\n "text": "Zürich, 東京　駅 😀"\n}'
+  expect(ownView.legible(plain)).toBe(plain)
 })
 
 test("a chat keeps which tools it uses and what they did, and nothing that isn't one", () => {

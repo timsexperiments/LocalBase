@@ -51,7 +51,7 @@ While it works, it uses a private directory named `.local-base-temporary-…`, b
 local-base backup --exclude-secrets
 ```
 
-Secrets are removed from the copy, never from your root. The finished file holds none of them, though a working copy holds the token and OTLP headers for a moment, in the private working directory. Because a blank secret would stop the gateway, a sign-in provider that needs one is left out whole, as are the SMTP settings and download credentials. A tool server stays without its secret, and its owner types it again under Tools. The file lists each by name, with how to put it back, and `restore` prints that list.
+Secrets are removed from the copy, never from your root. The finished file holds none of them, though a working copy holds the token and OTLP headers for a moment, in the private working directory. Because a blank secret would stop the gateway, a sign-in provider that needs one is left out whole, as are the SMTP settings and download credentials. A tool server stays without its secret, and its owner types it again under Tools. A key written into a server's address stays, since it isn't known to be one. The file lists each by name, with how to put it back, and `restore` prints that list.
 
 **This does not anonymise.** The file still holds users' email addresses, API key hashes, voice recordings and usage totals.
 
@@ -82,6 +82,7 @@ If who can sign in or who has a role differs from this root, the last lines befo
 - **A key changed on this root keeps its current secret and permissions,** so a key you rotated because it leaked stays rotated. A key this root doesn't have stays out, whether it was removed here or the file added it. Keys made here since the backup stop working, and the report lists them.
 - **On a new root, a root with no keys, or one whose database can't be read,** the backup's ordinary keys come back: the ones that can only make requests, as a new key can. A key that can do more, even one that can only read keys, stays out until you name it, because a fresh root is where a file could bring in an administrator's key with nothing to show it was never there.
 - **To take the backup's version of a key, name it:** `--bring-back-key <id>`, once for each key. The report lists each one, and naming a key revoked on this root says that it would work again. Naming a key that would change nothing is refused, since it may be a mistyped id.
+- **A key or person that stays out brings no tool servers back,** nor their secrets.
 - **A key held back can still come back after the restore.** The last lines give the command: the same restore again, with `--bring-back-key`, so it signs everyone out and moves the current files aside again.
 
 **Download credentials are checked the way every download checks them.** The `huggingface` profile, whose origins also get the Hugging Face token, can name only Hugging Face's own hosts. A backup whose `huggingface` profile names others still restores, and those origins are left out wherever it's used, with a warning in the gateway's log.

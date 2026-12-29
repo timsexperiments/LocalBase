@@ -6,7 +6,7 @@ import { Effect } from "effect"
 import { DEFAULT_KEY_SCOPES } from "../../../src/auth/auth.ts"
 import { makeServers, TOOLS } from "../../tools/servers.ts"
 import { outcome } from "../admin/admin.ts"
-import { type Answer, type Gateway, newGateway, person } from "../gatewaytest.ts"
+import { type Answer, type Gateway, newGateway, person, PROVIDER } from "../gatewaytest.ts"
 
 const PATH = "/_localbase/tools"
 const SECRET = ["planted", "secret", "9f"].join("-")
@@ -58,15 +58,41 @@ test("tools are their owner's: nobody else sees, changes, uses or removes them",
   expect((await ask(g, owner, "GET", "")).json.servers).toEqual([])
 })
 
-test("it takes tools:manage, which a key doesn't get by default, and a deleted key's tools go with it", async () => {
+test("it takes tools:manage, which a key doesn't get by default, and an ended key's tools go with it", async () => {
   const g = await newGateway()
   const s = serve()
   const refused = "403 insufficient_permissions"
   expect(outcome(await g.send("GET", PATH, { token: await g.key(...DEFAULT_KEY_SCOPES) }))).toBe(refused)
-  const { id, raw } = await g.apiKey(MANAGES)
-  expect(outcome(await g.post(PATH, { name: "Notes", address: s.address }, raw))).toBe("200")
-  await Effect.runPromise(g.store.deleteAPIKey(id))
-  expect(await Effect.runPromise(g.store.sql`SELECT * FROM tools`)).toEqual([])
+  const ends = {
+    revoke: (keyId: string) =>
+      g.as(person("boss"), "POST", "/_localbase/api-keys", JSON.stringify({ action: "revoke", keyId })),
+    "revoke, on the command line": (keyId: string) => Effect.runPromise(g.store.revokeAPIKey(keyId)),
+    delete: (keyId: string) => Effect.runPromise(g.store.deleteAPIKey(keyId))
+  }
+  const [stays, ...keys] = [
+    await g.apiKey(MANAGES),
+    ...(await Promise.all(Object.keys(ends).map(() => g.apiKey(MANAGES))))
+  ]
+  for (const { raw } of [stays!, ...keys])
+    expect(outcome(await g.post(PATH, { name: "Notes", address: s.address, secret: SECRET }, raw))).toBe("200")
+  const owners = () => Effect.runPromise(g.store.sql`SELECT owner FROM tool_servers ORDER BY created_at`)
+  for (const [i, end] of Object.values(ends).entries()) {
+    await end(keys[i]!.id)
+    expect(await owners()).toEqual([stays!, ...keys.slice(i + 1)].map(({ id }) => ({ owner: `api-key:${id}` })))
+  }
+  await Effect.runPromise(g.store.rotateAPIKey(stays!.id))
+  expect(await owners()).toHaveLength(1)
+})
+
+test("a server is kept with who signed in to add it, by the address they have now", async () => {
+  const g = await newGateway()
+  const who = (email: string) => person("one", MANAGES, email)
+  await add(g, serve().address, {}, who("One@Example.com"))
+  const kept = () => Effect.runPromise(g.store.sql`SELECT owner, issuer, subject, email FROM tool_servers`)
+  const one = { owner: "one", issuer: PROVIDER, subject: "one" }
+  expect(await kept()).toEqual([{ ...one, email: "one@example.com" }])
+  await ask(g, who("renamed@example.com"), "GET", "")
+  expect(await kept()).toEqual([{ ...one, email: "renamed@example.com" }])
 })
 
 test("only someone who manages the system reaches this network, and nobody else learns what is there", async () => {

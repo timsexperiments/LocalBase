@@ -7,6 +7,7 @@
 import { Effect, Schema } from "effect"
 import { HttpServerRequest, type HttpServerResponse } from "effect/http"
 import { can, ownerId, type Principal } from "../auth/auth.ts"
+import { toLower } from "../auth/web.ts"
 import { isObject } from "../shared/guards.ts"
 import { parse } from "../shared/json.ts"
 import { flag, maybe, text, texts } from "../shared/schema.ts"
@@ -16,9 +17,11 @@ import {
   addToolServer,
   editToolServer,
   type Offered,
+  type Owner,
   removeToolServer,
   saveOffered,
   type ServerFields,
+  setOwnerEmail,
   setTool,
   type StoredServer,
   toolServers
@@ -181,12 +184,16 @@ export class Tools {
 
   private readonly who = Effect.fnUntraced({ self: this }, function* () {
     const caller = yield* this.o.caller
-    return { owner: ownerId(caller), manages: can(caller, "system:manage") }
+    const { issuer = "", subject = "", verifiedEmail = "" } = caller.identity ?? {}
+    const person: Owner = { id: ownerId(caller), issuer, subject, email: toLower(verifiedEmail) }
+    return { person, owner: person.id, manages: can(caller, "system:manage") }
   })
 
-  private servers(owner: string) {
-    return this.stored(toolServers(this.o.store.sql, owner))
-  }
+  private readonly servers = Effect.fnUntraced({ self: this }, function* (person: Owner) {
+    const have = yield* this.stored(toolServers(this.o.store.sql, person.id))
+    if (have.some((s) => s.email !== person.email)) yield* this.stored(setOwnerEmail(this.o.store.sql, person))
+    return have
+  })
 
   private readonly server = Effect.fnUntraced({ self: this }, function* (owner: string, id: string) {
     const [found] = yield* this.stored(toolServers(this.o.store.sql, owner, id))
@@ -279,8 +286,8 @@ export class Tools {
   readonly collection: Effect.Effect<Response, never, Request> = this.answer(
     Effect.gen({ self: this }, function* () {
       const { method } = yield* HttpServerRequest.HttpServerRequest
-      const { owner, manages } = yield* this.who()
-      const have = yield* this.servers(owner)
+      const { person, owner, manages } = yield* this.who()
+      const have = yield* this.servers(person)
       if (method === "GET") return { servers: have.map(shown), own_network: manages, most_servers: MAX_SERVERS }
       const { own_network: ownNetwork, ...given } = yield* readNew
       if (have.length >= MAX_SERVERS)
@@ -290,7 +297,7 @@ export class Tools {
       const id = uuid()
       const fields = yield* this.checked({ ...given, ownNetwork }, manages)
       const now = yield* this.listed(owner, manages, { ...fields, id })
-      yield* this.stored(addToolServer(this.o.store.sql, owner, id, fields, now))
+      yield* this.stored(addToolServer(this.o.store.sql, person, id, fields, now))
       return shown(yield* this.server(owner, id))
     })
   )
@@ -382,9 +389,9 @@ export class Tools {
   /** POST /_localbase/tools/ready: the tools of the servers a chat uses, asked for again when they are old. */
   readonly ready: Effect.Effect<Response, never, Request> = this.answer(
     Effect.gen({ self: this }, function* () {
-      const { owner, manages } = yield* this.who()
+      const { person, owner, manages } = yield* this.who()
       const wanted = new Set((yield* readReady).servers)
-      const mine = (yield* this.servers(owner)).filter((s) => wanted.has(s.id))
+      const mine = (yield* this.servers(person)).filter((s) => wanted.has(s.id))
       const servers = yield* Effect.forEach(
         mine,
         (s) =>

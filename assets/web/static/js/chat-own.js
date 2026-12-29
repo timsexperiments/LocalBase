@@ -16,7 +16,16 @@ const base = "/_localbase/tools";
 
 /** What a chat keeps of a tool it may use. */
 export const keyOf = (server, tool) => `${server.id}/${tool.name}`;
-export const titleOf = (tool) => tool.title || tool.name;
+/** What a person sees a tool called. Its server chose the title, so its real name stands beside one that differs. */
+export const titleOf = ({ title, name }) => (title && title !== name ? `${title} (${name})` : name);
+
+/** Lets go of tools that are no longer there. One of a server that didn't answer may be. Says whether any went. */
+export function forgetGone(chat, servers) {
+  const kept = (chat.own ?? []).filter((key) => servers.some((s) => key.startsWith(`${s.id}/`) && (s.error || s.tools.some((t) => keyOf(s, t) === key))));
+  if (kept.length === (chat.own?.length ?? 0)) return false;
+  chat.own = kept.length ? kept : undefined;
+  return true;
+}
 
 /** A schema without what a local model's runtime can't follow. A property may have any of these names. */
 function plain(schema) {
@@ -37,7 +46,7 @@ function offer(server, tool, taken) {
   let name = `${from}__${short}`;
   for (let n = 2; taken.has(name); n++) name = `${from}__${short}_${n}`;
   taken.add(name);
-  const description = [titleOf(tool), tool.description].filter(Boolean).join(". ");
+  const description = [tool.title || tool.name, tool.description].filter(Boolean).join(". ");
   return { type: "function", function: { name, description, parameters: plain(tool.inputs) } };
 }
 
@@ -78,9 +87,9 @@ const ready = async (own, signal) =>
 /**
  * A person's tools for one reply, as runChat takes them, or undefined when there are none to use. Steps
  * go to `answer.web`: {kind: "tool", text, input, result, state, note}. ask(step, tool, server) resolves
- * to "once", "always" or null.
+ * to "once", "always" or null. keep() is called when the chat has let go of tools that are gone.
  */
-export async function ownFor({ chat, answer, model, storage, outside, signal, changed, ask, announce, warn }) {
+export async function ownFor({ chat, answer, model, storage, outside, signal, changed, ask, announce, warn, keep = () => {} }) {
   if (!model.tools) return void warn(`${model.name} can’t use tools, so it answers without yours. Choose a model that “Uses tools”.`);
   let servers;
   try {
@@ -91,8 +100,9 @@ export async function ownFor({ chat, answer, model, storage, outside, signal, ch
       ? "Your own tools aren’t available to you any more, so this reply comes without them."
       : `Your tools can’t be used now: ${error.message}`);
   }
+  if (forgetGone(chat, servers)) keep();
   for (const { name, error } of servers) if (error) warn(`This reply comes without the tools of ${name}. ${error.message}`);
-  const chosen = chosenOf(servers, chat.own);
+  const chosen = chosenOf(servers, chat.own ?? []);
   if (!chosen.length) return;
   const now = () => fit(chosen, contextWindow(storage, model));
   const first = now();

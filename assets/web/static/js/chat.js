@@ -1151,6 +1151,10 @@ async function reply(conversation, model, instead) {
         update();
         save(conversation);
       },
+      keep() {
+        renderWeb();
+        save(conversation, "own");
+      },
     });
     const { runChat } = await loadTurn();
     const chat = () => runChat({

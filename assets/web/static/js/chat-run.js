@@ -31,7 +31,7 @@ export async function runChat(options) {
   const result = [];
   const last = (web?.rounds ?? 4) - 1;
   let count = 0;
-  let looked = false, reminded = false;
+  let looked = false, reminded = false, wrote = false;
   const browserIds = new Set(history.flatMap((message) =>
     message.role === "assistant" ? (message.tool_calls ?? []).map((call) => call.id) : message.role === "tool" ? [message.tool_call_id] : []));
   for (let round = 0; round <= last; round++) {
@@ -65,8 +65,10 @@ export async function runChat(options) {
       browserIds.add(id);
       return { ...call, id };
     });
-    // Some models answer only in their thoughts once a tool has told them something. They are asked once more.
-    if (looked && !calls.length && !content.trim() && !reminded && round < last) {
+    // Some models answer only in their thoughts once a tool has told them something. They are asked once more,
+    // unless the reply says something already.
+    wrote ||= !!content.trim();
+    if (looked && !calls.length && !wrote && !reminded && round < last) {
       reminded = true;
       history.push({ role: "user", content: "Write your answer to me now." });
       continue;

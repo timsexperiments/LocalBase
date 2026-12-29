@@ -46,6 +46,8 @@ A chat uses no tools until you choose them with the wrench. The choice is kept w
 
 **A tool that its server marks as changing things asks every time.** Such marks are the server's word, not a check. A server can call a tool harmless when it isn't, so read what a tool is sent and add only servers you trust.
 
+A server chooses its tools' titles. Where a title differs from the tool's real name, Chat and **Tools** show both.
+
 If a tool's description or inputs change after you allowed it, it asks again and says that it changed.
 
 ## Limits
@@ -55,6 +57,7 @@ If a tool's description or inputs change after you allowed it, it asks again and
 - The tools you turn on take room from the conversation: at most a quarter of what the model can hold, up to 4,000 tokens, and at most 24 tools. Chat says how many are left out. Small models also choose better among a few.
 - Text only. Pictures, sounds and files in an answer are left out, and the model is told so.
 - A tool that needs to ask you something while it runs can't.
+- Stopping a reply asks the server to stop the call. What the tool already did stays done.
 
 **LocalBase never starts a program for a tool.** Many tool servers are made to be started as a command ("stdio"). That is left out on purpose: such a program would run as you, with everything you can reach. Run it yourself, and give LocalBase its web address.
 
@@ -66,6 +69,10 @@ What goes in and comes out isn't logged, counted or exported. The [run file](pri
 
 Your secret is [stored in plain text](secrets.md) in LocalBase's database. The page never shows it again, and changing the server's address to another site asks you to type it again.
 
+**A key inside an address isn't treated as a secret.** Some services give you an address with the key in it, such as `https://tools.example/mcp?key=…`. LocalBase shows that address on the page and in a restore's report, and keeps it in every backup, `--exclude-secrets` included. If the server takes the key in a header, put it under **Secret** instead.
+
+Removing a server deletes its secret. All of someone's servers go when an administrator removes that person, and all of a key's when it is revoked. Taking away a role or a permission, or disabling a person, only stops their use.
+
 **What a tool answers can try to mislead the model.** LocalBase limits what that can make it do, but not what the model believes. See the [threat model](internals/threat-model.md#peoples-own-tools).
 
 ## If it doesn't work
@@ -76,5 +83,6 @@ Your secret is [stored in plain text](secrets.md) in LocalBase's database. The p
 | It asks you to sign in, or refuses the secret | Check the token. If the server only has a sign-in page, LocalBase can't use it yet |
 | That address is on your own network | Tick **On my own network** |
 | It doesn't speak the protocol | The address may be the site's own page. Look for one ending in `/mcp`. A server that only offers the older "HTTP+SSE" transport doesn't work |
+| It says that the tool may have run | The call was sent, and no answer came. Look in the app itself before you try again |
 | The model answers without the tool | Name the tool in your message, turn off the ones you don't need, or try a larger model |
 | No wrench in Chat | You have no tool servers yet, or not the permission |

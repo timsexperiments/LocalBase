@@ -4,15 +4,27 @@
 import { expect, test } from "bun:test"
 import { SCHEMA_VERSION } from "../../src/store/store.ts"
 import * as Tools from "../../src/store/tools.ts"
-import { cleanUpAfterAll, create, newRoot, onRootDB, read, reportOf, restored, withStore, works } from "./helpers.ts"
+import {
+  cleanUpAfterAll,
+  create,
+  KEPT_KEY,
+  newRoot,
+  onRootDB,
+  read,
+  reportOf,
+  restored,
+  withStore,
+  works
+} from "./helpers.ts"
 
 cleanUpAfterAll()
 
 const ID = "0b6f7c1e-93a5-4b0e-8d55-0123456789ab"
 const SECRET = "PLANTED_TOOL_SECRET"
-const server = (id: string, address: string, own: number, secret: string) =>
-  `INSERT INTO tool_servers (id, owner, name, address, own_network, header, secret, left_out, checked_at, created_at)
-   VALUES ('${id}', 'me', 'Notes', '${address}', ${own}, '', '${secret}', 0, 'x', 'x')`
+const server = (id: string, address: string, own: number, secret: string, owner = "me", email = "") =>
+  `INSERT INTO tool_servers
+     (id, owner, issuer, subject, email, name, address, own_network, header, secret, left_out, checked_at, created_at)
+   VALUES ('${id}', '${owner}', '', '', '${email}', 'Notes', '${address}', ${own}, '', '${secret}', 0, 'x', 'x')`
 const TWO = [
   server(ID, "http://192.168.1.9/mcp", 1, SECRET),
   server(ID.replace("0b", "1b"), "https://tools.example/mcp", 0, "")
@@ -62,4 +74,24 @@ test("a root that an older version last opened is backed up as it is", async () 
   await onRootDB(r.db, ...OLDER)
   const { manifest } = await create(r, true)
   expect([manifest.schema, SCHEMA_VERSION]).toEqual([1, 2])
+})
+
+test("a restore doesn't bring back the tool servers of a key or a person that stays out", async () => {
+  const email = "gone@example.com"
+  const both = [
+    `INSERT INTO auth_user_emails (user_id, email) VALUES ('user-1', '${email}')`,
+    server("key", "https://key.example/mcp", 0, SECRET, `api-key:${KEPT_KEY}`),
+    server("person", "https://person.example/mcp", 0, SECRET, "p", email),
+    server("other", "https://other.example/mcp", 0, SECRET)
+  ]
+  const servers = (db: string) =>
+    withStore(db, (st) => st.sql<{ id: string }>`SELECT id FROM tool_servers ORDER BY id`).then((r) =>
+      r.map((s) => s.id)
+    )
+  const revoked = `UPDATE api_keys SET revoked_at = '2001-01-01T00:00:00.000Z' WHERE id = '${KEPT_KEY}'`
+  const removed = "UPDATE auth_users SET status = 'removed' WHERE id = 'user-1'"
+  expect(await servers((await restored({ both })).db)).toEqual(["key", "other", "person"])
+  expect(await servers((await restored({ both, root: [revoked] })).db)).toEqual(["other", "person"])
+  expect(await servers((await restored({ both, root: [removed] })).db)).toEqual(["key", "other"])
+  expect(await servers((await restored({ both, root: [revoked], bringBack: [KEPT_KEY] })).db)).toContain("key")
 })

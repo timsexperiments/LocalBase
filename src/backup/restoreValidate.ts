@@ -29,6 +29,7 @@ import { bindingsOf, checkBindingRows, unboundNote } from "./issuers.ts"
 import { backendProblem, describe } from "./layout.ts"
 import type { Manifest } from "./manifest.ts"
 import { WEB_SEARCH_KEY } from "../store/settings.ts"
+import { dropOrphans } from "../store/tools.ts"
 import { OWN_SETTINGS, backupOwnSettings, liveOwnSettings, ownSettingsReport } from "./ownSettings.ts"
 import { bounded, putBack } from "./putback.ts"
 import { catalogEntries, downloadCredentials } from "./reports.ts"
@@ -186,6 +187,8 @@ const validateOpen = (
         "Any key revoked or rotated since this backup was made works again here. Check them afterwards: local-base keys list"
       )
     }
+    // Nor does it bring back what went with a key or a person who stays out.
+    if (yield* hasTools(sql)) yield* dropOrphans(sql)
     for (const list of [rep.keysKept, rep.keysLeftOut, rep.keysBroughtBack, rep.keysLost, rep.keysHeldBack]) {
       sortKeys(list)
     }

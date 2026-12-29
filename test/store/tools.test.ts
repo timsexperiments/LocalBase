@@ -15,6 +15,7 @@ const fields: Tools.ServerFields = {
   header: "",
   secret: "s3cret"
 }
+const ME: Tools.Owner = { id: "me", issuer: "https://idp.example", subject: "me", email: "me@example.com" }
 const offered = (...digests: ReadonlyArray<string>): Tools.Offered => ({
   tools: digests.map((digest) => ({ name: digest.split("-")[0]!, definition: "{}", digest })),
   leftOut: 0
@@ -40,7 +41,7 @@ test("a version 1 database keeps what it holds and gains tool servers; it can be
 test(
   "a server is its owner's alone, and goes with its tools",
   withStore(async ({ sql }) => {
-    await run(Tools.addToolServer(sql, "me", "a", fields, offered("add-1", "find-1")))
+    await run(Tools.addToolServer(sql, ME, "a", fields, offered("add-1", "find-1")))
     expect(await run(Tools.toolServers(sql, "other"))).toEqual([])
     await run(Tools.editToolServer(sql, "other", "a", { ...fields, name: "Mine now" }, offered()))
     await run(Tools.removeToolServer(sql, "other", "a"))
@@ -55,7 +56,7 @@ test(
   "a choice is for one version of a tool, a new tool starts off, and another address starts over",
   withStore(async ({ sql }) => {
     const tools = async () => (await run(Tools.toolServers(sql, "me", "a")))[0]!.tools
-    await run(Tools.addToolServer(sql, "me", "a", fields, offered("add-1")))
+    await run(Tools.addToolServer(sql, ME, "a", fields, offered("add-1")))
     await run(Tools.setTool(sql, "a", "add", "add-0", { always: true }))
     expect((await tools())[0]).toMatchObject({ on: true, seen: "add-1", allowed: "" })
     await run(Tools.setTool(sql, "a", "add", "add-1", { always: true }))

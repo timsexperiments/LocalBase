@@ -167,7 +167,7 @@ models:manage, web:search, tools:manage, keys:read, keys:manage, access:read,
 access:manage, sessions:read, sessions:revoke, system:read, system:manage
 ```
 
-`models:manage` covers model settings, the computer's name and the Hugging Face token. `system:manage` covers the search service, and `web:search` using it. `tools:manage` lets its holder add [tool servers](tools.md) of their own and call them, through [`/_localbase/tools`](api-reference.md). The tools a key adds are that key's alone, and go when it is deleted. A key can't be used from a web page: see [connect an app](connect.md#what-wont-work).
+`models:manage` covers model settings, the computer's name and the Hugging Face token. `system:manage` covers the search service, and `web:search` using it. `tools:manage` lets its holder add [tool servers](tools.md) of their own and call them, through [`/_localbase/tools`](api-reference.md). The tools a key adds are that key's alone, and go when it is revoked. A key can't be used from a web page: see [connect an app](connect.md#what-wont-work).
 
 ## Scripting the CLI
 

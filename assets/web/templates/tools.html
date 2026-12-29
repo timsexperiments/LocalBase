@@ -66,7 +66,7 @@
       <form method="post" hx-post="/app/tools/{{$id}}/tool" hx-trigger="change" hx-target="#tools-body" hx-swap="outerHTML">
         <input type="hidden" name="tool" value="{{.Name}}"><input type="hidden" name="digest" value="{{.Digest}}">
         <label class="flex min-h-11 cursor-pointer items-center gap-3">
-          <span class="min-w-0 flex-1"><span class="font-semibold wrap-anywhere">{{.Title}}</span>
+          <span class="min-w-0 flex-1"><span class="font-semibold wrap-anywhere">{{.Title}}</span>{{if ne .Title .Name}} <code class="text-sm text-muted wrap-anywhere">{{.Name}}</code>{{end}}
             {{if .New}}<span class="pill">New</span>{{end}}{{if .Changed}}<span class="pill">Changed</span>{{end}}{{if .Allowed}}<span class="pill">Runs without asking</span>{{end}}</span>
           <input type="checkbox" class="switch" id="tool-{{$id}}-{{.At}}" name="on" value="on" {{if .On}}checked{{end}}>
         </label>

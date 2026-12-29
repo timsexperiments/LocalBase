@@ -77,7 +77,15 @@ const notMcp = () =>
     "What answers at that address isn’t a tool server LocalBase can use. It has to speak MCP over Streamable HTTP; the address often ends in /mcp."
   )
 const unreachable = "The tool server can’t be reached. Check its address and that it is running."
-const tooMuch = () => failed("The tool server sent more than LocalBase takes, so its answer was dropped.")
+const tooMuch = (more = "") =>
+  failed("The tool server sent more than LocalBase takes, so its answer was dropped." + more)
+const stopped = (more: string) => failed("The tool server stopped before it answered." + more)
+const unknownVersion = () => failed("The tool server speaks a version of MCP that LocalBase doesn’t know.")
+/** Added when a call was sent and no answer to it came: it may have done something. */
+const doubt = (method: string) => (method === "tools/call" ? " The tool may have run." : "")
+/** The connection was made and then broke, so what was sent may have been read. */
+const brokeOff = (cause: unknown) =>
+  isObject(cause) && /^(?:ECONNRESET|ECONNABORTED|EPIPE|ConnectionClosed)$/.test(String(cause["code"]))
 const asks = () =>
   failed("The tool asked for more than its inputs, such as a question to you. LocalBase can’t answer that.")
 
@@ -115,7 +123,12 @@ const parsed = (text: string | Uint8Array): unknown => {
 }
 
 /** The data of an event stream's events, one at a time, of at most limit bytes in all. */
-const events = <A, E>(res: Response, limit: number, each: (data: string) => Effect.Effect<A | undefined, E>) =>
+const events = <A, E>(
+  res: Response,
+  limit: number,
+  over: () => ToolError,
+  each: (data: string) => Effect.Effect<A | undefined, E>
+) =>
   Effect.acquireUseRelease(
     Effect.sync(() => res.body?.getReader()),
     (reader) =>
@@ -131,7 +144,7 @@ const events = <A, E>(res: Response, limit: number, each: (data: string) => Effe
           })
           if (done) return undefined
           size += value.byteLength
-          if (size > limit) return yield* tooMuch()
+          if (size > limit) return yield* over()
           const [first = "", ...more] = decoder.decode(value, { stream: true }).split("\n")
           line += first
           for (const next of more) {
@@ -171,11 +184,11 @@ export class Mcp {
 
   /** The tools a server offers now. */
   list(server: Target): Effect.Effect<Listed, ToolError> {
-    return this.bounded(server, this.o.listTimeoutMs ?? LIST_TIMEOUT_MS, this.listed(server))
+    return this.bounded(server, this.o.listTimeoutMs ?? LIST_TIMEOUT_MS, "tools/list", this.listed(server))
   }
 
   call(server: Target, tool: Definition, args: Record<string, unknown>): Effect.Effect<Answer, ToolError> {
-    return this.bounded(server, this.o.callTimeoutMs ?? CALL_TIMEOUT_MS, this.called(server, tool, args))
+    return this.bounded(server, this.o.callTimeoutMs ?? CALL_TIMEOUT_MS, "tools/call", this.called(server, tool, args))
   }
 
   /** Forgets how a server is spoken to, and lets it forget the session. */
@@ -200,7 +213,7 @@ export class Mcp {
     return server.ownNetwork ? this.ownFetch : this.publicFetch
   }
 
-  private bounded<A>(server: Target, ms: number, work: Effect.Effect<A, ToolError | NoAnswer>) {
+  private bounded<A>(server: Target, ms: number, method: string, work: Effect.Effect<A, ToolError | NoAnswer>) {
     return work.pipe(
       Effect.catchTag("NoAnswer", (e) =>
         Effect.fail(
@@ -213,7 +226,8 @@ export class Mcp {
       ),
       Effect.timeoutOrElse({
         duration: ms,
-        orElse: () => Effect.fail(toolError("tool_server_slow", "The tool server took too long to answer."))
+        orElse: () =>
+          Effect.fail(toolError("tool_server_slow", "The tool server took too long to answer." + doubt(method)))
       })
     )
   }
@@ -249,10 +263,29 @@ export class Mcp {
   }
 
   /** Sends one request and reads its answer; a status says there was none the protocol knows. */
-  private readonly ask = Effect.fnUntraced(
-    { self: this },
-    function* (server: Target, c: Connection | undefined, { method, params = {}, headers = {} }: Sent) {
+  private ask(server: Target, c: Connection | undefined, sent: Sent) {
+    return Effect.suspend(() => {
       const id = ++this.last
+      return this.asked(server, c, sent, id).pipe(
+        // The current revision ends a request with its connection. The older ones want to be told, which nobody waits for.
+        Effect.onInterrupt(() =>
+          c?.era === "older"
+            ? this.post(server, c, { method: "notifications/cancelled", params: { requestId: id } }, {}).pipe(
+                Effect.flatMap(drop),
+                Effect.timeout(5000),
+                Effect.ignore,
+                Effect.forkDetach
+              )
+            : Effect.void
+        )
+      )
+    })
+  }
+
+  private readonly asked = Effect.fnUntraced(
+    { self: this },
+    function* (server: Target, c: Connection | undefined, { method, params = {}, headers = {} }: Sent, id: number) {
+      const unanswered = () => stopped(doubt(method))
       const current = c?.era === "current"
       const meta = {
         "io.modelcontextprotocol/protocolVersion": CURRENT,
@@ -264,8 +297,8 @@ export class Mcp {
         c,
         { id, method, params: current ? { ...params, _meta: meta } : params },
         current ? { ...headers, "Mcp-Method": method } : {}
-      )
-      const refused = refusal(res, server.secret !== "")
+      ).pipe(Effect.catchTag("NoAnswer", (e) => Effect.fail(brokeOff(e.cause) ? unanswered() : e)))
+      const refused = refusal(res, server.secret !== "", doubt(method))
       if (refused !== undefined) {
         yield* drop(res)
         return yield* refused
@@ -277,6 +310,7 @@ export class Mcp {
         const reply = yield* events(
           res,
           MAX_ANSWER,
+          () => tooMuch(doubt(method)),
           Effect.fnUntraced({ self: this }, function* (data: string) {
             const value = parsed(data)
             for (const v of Array.isArray(value) ? value : [value]) {
@@ -284,17 +318,17 @@ export class Mcp {
               if (m === undefined) continue
               if (!("asked" in m)) return m
               if (m.asked !== "ping") return yield* asks()
-              if (++pings > 20) return yield* tooMuch()
+              if (++pings > 20) return yield* tooMuch(doubt(method))
               yield* Effect.flatMap(this.post(server, c, { id: m.id, result: {} }, {}), drop)
             }
             return undefined
           })
-        )
-        if (reply === undefined) return yield* failed("The tool server stopped before it answered.")
+        ).pipe(Effect.catchTag("NoAnswer", unanswered))
+        if (reply === undefined) return yield* unanswered()
         return { reply: { ...reply, status: 200 } as Reply, session }
       }
-      const { bytes, cut } = yield* firstBytes(res, MAX_ANSWER)
-      if (cut) return yield* tooMuch()
+      const { bytes, cut } = yield* firstBytes(res, MAX_ANSWER).pipe(Effect.catchTag("NoAnswer", unanswered))
+      if (cut) return yield* tooMuch(doubt(method))
       const value = parsed(bytes)
       for (const v of Array.isArray(value) ? value : [value]) {
         const m = readMessage(v, id)
@@ -316,8 +350,7 @@ export class Mcp {
     if (reply.result === undefined) return yield* notMcp()
     const version = reply.result["protocolVersion"]
     if (typeof version !== "string") return yield* notMcp()
-    if (!OLDER.includes(version))
-      return yield* failed("The tool server speaks a version of MCP that LocalBase doesn’t know.")
+    if (!OLDER.includes(version)) return yield* unknownVersion()
     if (session !== undefined && !/^[\x21-\x7e]{1,1024}$/.test(session)) return yield* notMcp()
     const c: Connection = { era: "older", version, ...(session === undefined ? {} : { session }) }
     const res = yield* this.post(server, c, { method: "notifications/initialized" }, {})
@@ -343,9 +376,12 @@ export class Mcp {
     if (known !== undefined) return known
     const c: Connection = { era: "current" }
     const { reply } = yield* this.ask(server, c, { method: "tools/list" })
-    // Only a server of the current revision answers, or refuses with one of these.
-    if (reply.result === undefined && reply.error?.code !== -32020 && reply.error?.code !== -32021)
-      return yield* this.initialize(server)
+    // Only a server of the current revision or a later one answers, or refuses with one of these.
+    const code = reply.error?.code
+    const { supported } = isObject(reply.error?.data) ? reply.error.data : {}
+    if (code === -32022 && !(Array.isArray(supported) && supported.some((v) => OLDER.includes(v))))
+      return yield* unknownVersion()
+    if (reply.result === undefined && code !== -32020 && code !== -32021) return yield* this.initialize(server)
     this.remember(server, c)
     return c
   })
@@ -355,18 +391,17 @@ export class Mcp {
     const known = this.connections.has(server.id)
     const c = yield* this.connect(server)
     const first = (yield* this.ask(server, c, sent)).reply
-    // Turned away before it was read, so asking again can't do anything twice.
-    const lost = first.status === 404 || first.status === 400
-    const reply =
-      known && lost
-        ? yield* Effect.suspend(() => {
-            this.connections.delete(server.id)
-            return Effect.flatMap(this.connect(server), (again) => this.ask(server, again, sent))
-          }).pipe(Effect.map((r) => r.reply))
-        : first
+    // It may have forgotten the session, or speak another revision since. What it is asked next begins again.
+    const lost = known && first.result === undefined && (first.status === 404 || first.status === 400)
+    if (lost && this.connections.get(server.id) === c) this.connections.delete(server.id)
+    // Asking for the tools twice does no harm. A call could run twice, unless the session it named was gone: that
+    // is all a 404 to it can mean. With a 400 there is no telling.
+    const harmless =
+      sent.method !== "tools/call" || (first.status === 404 && c.era === "older" && c.session !== undefined)
+    const reply = lost && harmless ? (yield* this.ask(server, yield* this.connect(server), sent)).reply : first
     if (reply.result === undefined && reply.error === undefined)
       return yield* reply.status === 200
-        ? failed("The tool server’s answer isn’t one to what LocalBase asked.")
+        ? failed("The tool server’s answer isn’t one to what LocalBase asked." + doubt(sent.method))
         : failed(`The tool server answered with an error (${reply.status}).`)
     if ((reply.result?.["resultType"] ?? "complete") !== "complete") return yield* asks()
     return reply
@@ -374,6 +409,7 @@ export class Mcp {
 
   private readonly listed = Effect.fnUntraced({ self: this }, function* (server: Target) {
     const tools = new Map<string, Definition>()
+    const without = withoutSecret(server.secret)
     const asked = new Set<string>()
     let leftOut = 0
     let size = 0
@@ -390,7 +426,7 @@ export class Mcp {
       const { tools: given, nextCursor } = reply.result
       if (!Array.isArray(given)) return yield* notMcp()
       for (const v of given) {
-        const d = definition(v)
+        const d = definition(scrubbed(v, without))
         // Of two by one name, a call could only mean one.
         const more = d === undefined ? 0 : JSON.stringify(d).length
         if (d === undefined || tools.has(d.name) || tools.size >= MAX_TOOLS || size + more > MAX_LISTED) {
@@ -428,9 +464,7 @@ export class Mcp {
           failed: true,
           cut: false
         } satisfies Answer
-      const all = visible(resultText(reply.result))
-      // A server can send back the header it was sent, and what a tool says is shown and handed on.
-      const text = without(all, server.secret)
+      const text = visible(resultText(scrubbed(reply.result, withoutSecret(server.secret)) as Record<string, unknown>))
       return {
         text: start(text, MAX_RESULT),
         failed: reply.result["isError"] === true,
@@ -440,13 +474,41 @@ export class Mcp {
   )
 }
 
-const without = (text: string, secret: string): string =>
-  secret.length < 6 ? text : text.replaceAll(secret, "[the secret]")
+/** Takes a secret out of text, as it is or as JSON writes it. */
+const withoutSecret = (secret: string): ((text: string) => string) => {
+  if (secret.length < 6) return (text) => text
+  // No two ways to write a character begin alike, so however many there are, each place is looked at once.
+  const letters = Array.from(secret, (c) => {
+    const code = c.charCodeAt(0).toString(16).padStart(4, "0")
+    const coded = code.replace(/[a-f]/g, (h) => `[${h}${h.toUpperCase()}]`)
+    const plain = `\\u${code}`
+    const written = c === "/" ? `\\\\?${plain}` : c === '"' || c === "\\" ? `\\\\${plain}` : plain
+    return `(?:${written}|\\\\u${coded})`
+  })
+  const inJson = new RegExp(letters.join(""), "g")
+  return (text) => text.replaceAll(secret, "[the secret]").replace(inJson, "[the secret]")
+}
 
-const said = (message = "", secret: string): string => `“${plainLine(without(message, secret), 300) || "nothing"}”`
+/**
+ * What a server says, without the secret it was sent: it is shown, kept and handed on. Text that has it
+ * loses what can't be seen too, which could stand between its letters.
+ */
+const scrubbed = (v: unknown, without: (text: string) => string): unknown => {
+  if (typeof v === "string") {
+    const seen = visible(v)
+    const clean = without(seen)
+    return clean === seen ? v : clean
+  }
+  if (Array.isArray(v)) return v.map((x) => scrubbed(x, without))
+  if (!isObject(v)) return v
+  return Object.fromEntries(Object.entries(v).map(([k, x]) => [scrubbed(k, without), scrubbed(x, without)]))
+}
+
+const said = (message = "", secret: string): string =>
+  `“${plainLine(withoutSecret(secret)(visible(message)), 300) || "nothing"}”`
 
 /** Why a server turned a request away, whatever was asked. */
-const refusal = (res: Response, hasSecret: boolean): ToolError | undefined => {
+const refusal = (res: Response, hasSecret: boolean, more = ""): ToolError | undefined => {
   const { status } = res
   if (status === 401)
     return toolError(
@@ -460,7 +522,7 @@ const refusal = (res: Response, hasSecret: boolean): ToolError | undefined => {
     return toolError("tool_server_busy", "The tool server says there were too many requests. Try again in a while.")
   if (status >= 300 && status < 400)
     return failed("The tool server sends requests on to another address. Give the address it ends up at.")
-  if (status >= 500) return failed(`The tool server answered with an error (${status}).`)
+  if (status >= 500) return failed(`The tool server answered with an error (${status}).${more}`)
   return undefined
 }
 

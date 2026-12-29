@@ -156,7 +156,7 @@ const use = (width: number): Journey => ({
       need(calls(server).length === 0, "the tool ran before it was allowed")
       need(
         await tab.evaluate(
-          `${ASKING}.textContent.includes("Use “Add numbers” from Notes?") && ${ASKING}.querySelector("pre").textContent.includes('"b": 40')`
+          `${ASKING}.textContent.includes("Use “Add numbers” from Notes? add") && ${ASKING}.querySelector("pre").textContent.includes('"b": 40')`
         ),
         "the question doesn't show the tool and what it is sent"
       )
@@ -167,7 +167,7 @@ const use = (width: number): Journey => ({
       need(calls(server).length === 1, `the tool ran ${calls(server).length} times`)
       const check = async () => {
         const steps: ReadonlyArray<string> = await tab.evaluate(STEPS)
-        need(steps.join("|") === "Used Add numbers · Notes", `the steps are ${steps.join("|")}`)
+        need(steps.join("|") === "Used Add numbers (add) · Notes", `the steps are ${steps.join("|")}`)
         const shown: string = await tab.evaluate(`${LAST}.querySelector("details").textContent`)
         need(shown.includes('"a": 2') && shown.includes("Answered42"), `the step shows ${shown}`)
       }
@@ -190,15 +190,29 @@ const use = (width: number): Journey => ({
       await ended(tab, "Then I leave it.")
       need((await tab.evaluate(STEPS)).join() === "Didn’t use delete_note · Notes", "the no isn't shown")
       need(calls(server).length === 1, "the tool ran after a no")
-      await keepChats(tab, kept)
+      const chat = await tab.evaluate("location.pathname + location.search")
 
       await tab.open("/app/tools")
+      need(
+        await tab.evaluate(`[...${BODY}.querySelectorAll("li code")].some((c) => c.textContent === "add")`),
+        "the page doesn't show the real name beside the title"
+      )
       await tab.evaluate(`${BODY}.querySelector("[data-open-sheet^=tool-server-]").click()`)
       await tab.until("its options", `!!${SHEET}`)
       await checks.noteViolations("a tool server's options", width)
       await inEachTheme(tab, "tools-options", width)
       await tab.evaluate(`${SHEET}.querySelector("form[hx-post$='/remove']").requestSubmit()`)
       await says(tab, "No tools yet")
+
+      // Another server, so that the chat still has a wrench. It goes out once the chat learns that its tools are gone.
+      await add(tab, server.address, TOKEN)
+      await says(tab, "Added Notes.")
+      await tab.open(chat)
+      const lit = `/^Your tools: [1-9]/.test(document.querySelector("${WRENCH}")?.getAttribute("aria-label"))`
+      await tab.until("the wrench to be lit", lit)
+      await tab.evaluate(click(WRENCH))
+      await tab.until("the wrench to go out", `!(${lit})`)
+      await keepChats(tab, kept)
     }
   )
 })
